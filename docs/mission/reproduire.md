@@ -96,7 +96,7 @@ pas comparables à celles de la CI ; les résultats, eux, ne dépendent pas de l
 | Parcours minimal | `make -C c_port essai-parcours-minimal` (S1 et lent) | **réussi** ; chiffres dans `mesures-initiales.md` |
 | Parcours minimal sous valgrind | `PARCOURS_ARGS=--valgrind` | 0 erreur, aucune fuite ; 2 trames retardées au-delà de la fin de l'essai (constat N7) |
 | Formatage de la référence Rust | `cargo fmt --all --check` (dans `oracle/`) | **réussi** |
-| Normes (gcc-14 et clang-18, `-std=c23 -Werror`, corpus) | `make -C c_port normes` | NORMES_RESULTAT |
+| Normes (gcc-14 et clang-18, `-std=c23 -Werror`, corpus) | `make -C c_port normes` | **réussi** (code 0, 103 min sur machine chargée) : 10 groupes de modules compilés avec gcc-14 puis clang-18 en `-std=c23 -Wall -Wextra -Wpedantic -Werror`, sans avertissement C ; corpus rejoués avec chaque compilateur : 18 « IDENTIQUE », 0 écart (les seuls avertissements du journal viennent de la compilation des oracles Rust) |
 | ASan + UBSan, valgrind, fuzz, clippy et essais Rust, licences, secrets | — | **non relancés ici** (durée, machine partagée) ; tous au vert sur la CI de `main` à la même révision : <https://github.com/rtk-community/rtkc-station/actions/runs/50821758419> |
 | Contrôles de publication | `python3 -I tools/controle_publication.py` (avec `--essai`) | **réussis** sur la branche (noms, salle blanche, 61 pages sans lien mort, notes internes) |
 | Pages Vigie dans un navigateur | contrôle ponctuel (Chrome `/usr/bin/google-chrome` piloté par Playwright) des pages Accueil, État › Liaisons et Flux | constats A7 et A8 vus à l'écran ; essais Vigie du dépôt (`make essai-vigie-station`…) **non relancés** (durée) |
