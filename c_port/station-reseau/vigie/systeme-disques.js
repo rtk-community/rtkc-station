@@ -385,7 +385,12 @@
     if (en) { en.addEventListener("click", function () { enregistrer(o, d, main); }); }
     ssdBrancher(main, o);
     if (!dejaOuverte && location.hash === "#place") { dejaOuverte = true; place(o, d); }
+    derniers = { o: o, d: d };
   }
+  // Adresse « #place » prise sans recharger la page (lien de la même page) : la fenêtre s'ouvre aussitôt ; la
+  // page n'est plus rebranchée à chaque relecture (rendu partiel), elle ne l'attend donc pas.
+  var derniers = null;
+  window.addEventListener("hashchange", function () { if (derniers && location.hash === "#place") { dejaOuverte = true; place(derniers.o, derniers.d); } });
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme-disques.html", titre: { fr: "Système", en: "System" }, intervalle: 15000, injoignable: false,
     charger: charger, contenu: contenu, brancher: brancher });

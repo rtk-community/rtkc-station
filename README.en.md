@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Station de RTK Community (RTK Community Station)
+
+*[Version française (complète)](README.md) — the French README and documentation are the reference.*
+
+Free software for a **GNSS RTK base station**. It runs on a Raspberry Pi, or on any Linux machine
+with systemd. It reads the GNSS receiver, sends its corrections (RTCM 3) to one or more NTRIP
+casters, and offers a local web page (French or English) to set it up and watch it. It works on
+its own or connected to the RTK Community Hub
+([`rtk-community/rtkc-hub`](https://github.com/rtk-community/rtkc-hub)).
+
+## One Station, everything included
+
+There is **one program**, `rtkc-station`, with every feature available from the start: up to
+**4 receivers** on the same antenna, hourly recording, backup input, cross-checking between
+receivers and every caster. A new installation **starts with one receiver**; you add the others
+when you plug them in and choose each one's role by hand. Installations made with the two former
+editions ("Station" and "Station Master") keep all their settings and features.
+
+It also offers local outputs (local NTRIP caster, TCP server, serial port), RINEX and RTCM
+recording, takeover of an RTKBase installation with rollback, encrypted backups (off by
+default), and signed updates from a hub (off until you allow them).
+
+## Receivers
+
+| | State |
+| --- | --- |
+| Receiver sending **RTCM 3** | supported: the normal case |
+| u-blox (UBX) and Septentrio (SBF) raw data, converted by the Station | written, **not yet tried on hardware** |
+| **Unicore** proprietary raw format | **not supported**: set the receiver to RTCM 3 |
+| Setting up a new receiver from the page (each command shown before it is sent) | written, **not yet tried on hardware** |
+
+**Hardware seen in service**, as an RTCM 3 relay only (no command sent to the receiver):
+**Septentrio mosaic-X5**, **Unicore UM980** and **u-blox X20P**. Anything else has **not been
+tried on hardware**.
+
+## Project state
+
+**Experimental.** The Station is written in **C23** and checked bit for bit against a frozen
+Rust reference version ([`oracle/`](oracle/README.md)) that is used for tests only and never
+shipped. **There is no published release yet**, so the installer must build the Station on the
+machine:
+
+```sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+less install.sh                                   # read it before running it
+sudo bash install.sh --from-source --edition station
+```
+
+This needs systemd, `git` and a C23 compiler (gcc 14 or clang 18: Debian 13, Ubuntu 24.04 or
+later). `--edition station` answers in advance an old installer question; both answers install
+the same program. Then open `http://<machine address>:8080`; the wizard access code is in
+`journalctl -u rtkc-station`. All options: `bash install.sh --help`. Details (in French):
+[`INSTALL.md`](INSTALL.md), [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
+
+## License, contributing, security
+
+- License: **GNU Affero General Public License, version 3 or later** (AGPL-3.0-or-later), see
+  [`LICENSE`](LICENSE); third-party components in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+- Contributing: report problems in the issues; whether outside pull requests are accepted is not
+  decided yet, see [`CONTRIBUTING.md`](CONTRIBUTING.md). Never put a password, key or token in an
+  issue. No warranty and no guaranteed support.
+- Security: never report a vulnerability in a public issue, see [`SECURITY.md`](SECURITY.md).
