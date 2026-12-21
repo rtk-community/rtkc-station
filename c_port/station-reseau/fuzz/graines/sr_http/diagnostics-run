@@ -1,0 +1,7 @@
+POST
+/api/diagnostics/run
+content-type: application/json
+origin: http://127.0.0.1:1
+host: 127.0.0.1:1
+
+{}

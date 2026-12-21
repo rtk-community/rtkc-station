@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : éléments communs des pages « Réglages » (groupe reglages :
+// reglages, reglages-r2…r4, reglages-station, reglages-avance, reglages-donnees, reglages-appairage,
+// reglages-etats-vides). Design des dessins reglages*.html (générateur : pages.py reglages,
+// subpages.py, appairage.py, complements.py, etats.py) ; mêmes éléments que leur générateur (field,
+// card, panel_head, switch, btn, chipc, kv, save), avec les vraies valeurs de la Station (décision
+// D6) et « inconnu » / « non disponible » avec la raison (D7).
+//
+// Écritures : POST /api/vigie/settings/apply (plusieurs changements, une seule écriture et un seul
+// redémarrage, barre « Enregistrer ») et POST /api/settings/apply (un changement) ; la Station garde
+// une copie de station.toml, note le changement au journal et redémarre en 2 s ; la coquille montre
+// alors la Station injoignable puis relit tout. Les changements en cours de saisie restent dans la
+// page (brouillon) tant qu'ils ne sont pas enregistrés ou annulés.
+/* global Vigie */
+var VR = (function () {
+  "use strict";
+  var MONO = "'IBM Plex Mono',ui-monospace,monospace";
+  var DISP = "'Bricolage Grotesque','IBM Plex Sans',sans-serif";
+  var ICON = {
+    warn: '<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+    antenna: '<path d="M12 21V11"/><circle cx="12" cy="9" r="2"/><path d="M7.5 13a6 6 0 0 1 0-8M16.500 5a6 6 0 0 1 0 8M4.500 15.500a10 10 0 0 1 0-13M19.500 2.500a10 10 0 0 1 0 13"/><path d="M8 21h8"/>',
+    cast: '<path d="M12 20V12"/><path d="M8.500 15.500a5 5 0 1 1 7 0M5.500 18.500a9 9 0 1 1 13 0"/>',
+    sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    db: '<ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3"/>',
+    pin: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.2 9.5"/>',
+    home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/>',
+    hub: '<circle cx="12" cy="12" r="3"/><circle cx="4.500" cy="5" r="1.800"/><circle cx="19.500" cy="5" r="1.800"/><circle cx="4.500" cy="19" r="1.800"/><circle cx="19.500" cy="19" r="1.800"/><path d="m6 6.300 3.700 3.500M18 6.300l-3.700 3.500M6 17.700l3.700-3.500M18 17.700l-3.700-3.500"/>',
+    bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/>',
+    user: '<circle cx="12" cy="8.500" r="3.500"/><path d="M5 20c.8-3.500 3.500-5.500 7-5.500s6.200 2 7 5.500"/>',
+    down: '<path d="M12 4v11M7.500 11 12 15.500 16.500 11"/><path d="M4.500 20h15"/>',
+    arrow: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>',
+    stop: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.800V8.2z"/><path d="m9 9 6 6M15 9l-6 6"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+    x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
+    box: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M10.500 12h.01M15 12h3"/>',
+    retry: '<path d="M20 12a8 8 0 1 1-2.600-5.900"/><path d="M20 4v5h-5"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1"/><path d="M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',
+    power: '<path d="M12 3v8"/><path d="M6.300 6.800a8 8 0 1 0 11.400 0"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.300-1 .900-1 1.600v.600"/><path d="M12 17.200v.3"/>'
+  };
+  var esc = Vigie.esc;
+  var nid = 0;
+
+  function a(col, pct) { return "color-mix(in srgb," + col + " " + pct + "%,transparent)"; }
+  function ico(n, s, col, sw) {
+    return '<svg aria-hidden="true" width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="' + (col || "currentColor") +
+      '" stroke-width="' + (sw || 1.7) + '" stroke-linecap="round" stroke-linejoin="round" style="flex:none">' + ICON[n] + "</svg>";
+  }
+  // Encre des mots d'état (même règle que le générateur : color:var(--ok) → var(--okt)).
+  function inks(html) { return html.replace(/(^|[^\w-])color:var\(--(ok|warn|err|G|E)\)/g, "$1color:var(--$2t)"); }
+  function chipc(kind, text) {
+    var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--ink2)" }[kind];
+    var ic = { ok: "check", warn: "warn", err: "stop", mut: "clock" }[kind];
+    return '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;border-radius:999px;border:1px solid ' + a(col, 33) +
+      ";background:" + a(col, 10) + ";color:" + col + ';font-size:12.500px;font-weight:600;white-space:nowrap">' + ico(ic, 14, col, 2) + esc(text) + "</span>";
+  }
+  function panelHead(icon, title, meta) {
+    var m = meta ? '<span style="margin-left:auto;font-family:' + MONO + ';font-size:12px;color:var(--mut);text-align:right">' + esc(meta) + "</span>" : "";
+    return '<div style="display:flex;align-items:center;gap:10px;margin-bottom:18px"><span style="color:var(--mut);display:flex">' + ico(icon, 18) + "</span>" +
+      '<h2 style="margin:0;font-family:' + DISP + ';font-size:18px;font-weight:600;letter-spacing:-.01em">' + esc(title) + "</h2>" + m + "</div>";
+  }
+  function card(cls, inner, attrs) { return '<section class="p ' + cls + '"' + (attrs || "") + ">" + inner + "</section>"; }
+  // Bouton : kind « sec » (bordure), « pri » (encre), « danger » (rouge), « off » (désactivé, dessin).
+  function btn(text, icon, kind, attrs) {
+    var b = "display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;";
+    var st = kind === "pri" ? "background:var(--ink);color:var(--onacc);border:1px solid var(--ink)"
+      : kind === "danger" ? "background:var(--err);color:var(--onacc);border:1px solid var(--err)"
+        : "background:transparent;color:var(--ink);border:1px solid var(--line)";
+    if (kind === "off") {
+      return '<button type="button" disabled' + (attrs || "") + " style=\"display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--p2);color:var(--mut);font:600 14px 'IBM Plex Sans',sans-serif;cursor:not-allowed\">" +
+        (icon ? ico(icon, 16, "currentColor", 2) : "") + esc(text) + "</button>";
+    }
+    return '<button type="button"' + (attrs || "") + ' style="' + b + st + '">' + (icon ? ico(icon, 16, "currentColor", 2) : "") + esc(text) + "</button>";
+  }
+  function kv(k, v, col) {
+    return '<div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line)">' +
+      '<span style="font-size:13px;color:var(--mut)">' + esc(k) + '</span><span style="font-family:' + MONO + ";font-size:13.500px;color:" + (col || "var(--ink)") +
+      ';text-align:right">' + esc(v) + "</span></div>";
+  }
+  // Interrupteur : role=switch (amendement 4 du protocole, écart C1 listé), clavier et souris.
+  function sw(on, label, attrs, off) {
+    return '<span role="switch" tabindex="' + (off ? "-1" : "0") + '" aria-checked="' + (on ? "true" : "false") + '"' + (off ? ' aria-disabled="true"' : "") +
+      ' aria-label="' + esc(label) + '"' + (attrs || "") + ' style="position:relative;display:inline-block;width:38px;height:22px;border-radius:11px;flex:none;background:' +
+      (on ? "var(--ink)" : "var(--line)") + '"><span style="position:absolute;top:3px;left:' + (on ? 19 : 3) + "px;width:16px;height:16px;border-radius:50%;background:" +
+      (on ? "var(--bg)" : "var(--mut)") + '"></span></span>';
+  }
+  // Champ (field du générateur) : o = {label, ctl ('input'|'select'), value, options [[v, l]],
+  // hint, mod, bad, k (clé du brouillon), attrs, ro (lecture seule), type}.
+  function fd(o) {
+    var id = o.id || "v" + (++nid);
+    var h = o.hint ? ' aria-describedby="' + id + 'h"' : "";
+    var x = (o.k ? ' data-k="' + esc(o.k) + '"' : "") + (o.bad ? ' aria-invalid="true"' : "") + h + (o.attrs || "");
+    var ctl;
+    if (o.ctl === "select") {
+      // Lecture seule : la seule valeur réelle est proposée (pas « disabled », absent des dessins).
+      var ops = o.ro ? (o.options || []).filter(function (op) { return String(op[0]) === String(o.value); }) : (o.options || []);
+      ctl = '<select id="' + id + '"' + x + (o.ro ? ' aria-readonly="true"' : "") + ">" + ops.map(function (op) {
+        return '<option value="' + esc(op[0]) + '"' + (String(op[0]) === String(o.value) ? " selected" : "") + ">" + esc(op[1]) + "</option>";
+      }).join("") + "</select>";
+    } else {
+      ctl = '<input id="' + id + '"' + (o.type ? ' type="' + o.type + '"' : "") + ' value="' + esc(o.value === null || o.value === undefined ? "" : o.value) + '"' + x + (o.ro ? " readonly" : "") + ">";
+    }
+    return '<div class="fd ' + [o.bad ? "bad" : "", o.mod ? "mod" : ""].filter(Boolean).join(" ") + '"><label for="' + id + '">' + esc(o.label) + "</label>" + ctl +
+      (o.hint ? '<span class="hint" id="' + id + 'h">' + esc(o.hint) + "</span>" : "") + "</div>";
+  }
+  function ph(title, sub, right) {
+    return '<div class="ph"><div><h1>' + esc(title) + "</h1><p>" + esc(sub) + '</p></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' + (right || "") + "</div></div>";
+  }
+  // Ligne d'interrupteur des « Fonctions » (avancé) et de l'appairage.
+  function swRow(title, text, swHtml, first) {
+    return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14.5px">' +
+      esc(title) + '</div><div style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(text) + "</div></div>" + swHtml + "</div>";
+  }
+  function p(text, style) { return '<p style="' + style + '">' + esc(text) + "</p>"; }
+
+  // ---- nombres et textes
+  function num(v, lg, dec) {
+    if (typeof v !== "number" || !isFinite(v)) { return ""; }
+    var s = dec === undefined ? String(v) : v.toFixed(dec);
+    return lg === "fr" ? s.replace(".", ",") : s;
+  }
+  function lireNombre(s) {
+    var t = String(s === null || s === undefined ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
+    if (t === "" || !/^[-+]?\d*\.?\d+(e[-+]?\d+)?$/i.test(t)) { return null; }
+    var n = Number(t);
+    return isFinite(n) ? n : null;
+  }
+  function libelle(d, id) {
+    var l = d.vigie && d.vigie.pipelines ? d.vigie.pipelines.filter(function (x) { return x.id === id; })[0] : null;
+    return l && l.label ? l.label : id;
+  }
+  // Chaînes propres (récepteurs) des réglages, dans l'ordre de station.toml.
+  function recepteurs(set) {
+    return (set && set.pipelines || []).filter(function (q) { return !q.derived; });
+  }
+
+  // ---- brouillon (changements saisis, pas encore enregistrés)
+  var brouillon = {};
+  // Valeur réelle de chaque champ du brouillon, notée au dessin (modifie) : rechoisir la valeur réelle
+  // n'est pas un changement.
+  var reels = {};
+  function chaine(v) { return String(v === null || v === undefined ? "" : v); }
+  function val(k, reel) { return Object.prototype.hasOwnProperty.call(brouillon, k) ? brouillon[k] : reel; }
+  function modifie(k, reel) { reels[k] = chaine(reel); return Object.prototype.hasOwnProperty.call(brouillon, k) && String(brouillon[k]) !== chaine(reel); }
+  function oublier(prefixe) { Object.keys(brouillon).forEach(function (k) { if (!prefixe || k.indexOf(prefixe) === 0) { delete brouillon[k]; } }); }
+  // Nombre de vrais changements (valeur différente de la valeur réelle) dont la clé commence par `prefixe`.
+  function compter(prefixe) {
+    return Object.keys(brouillon).filter(function (k) {
+      return k.indexOf(prefixe) === 0 && !(Object.prototype.hasOwnProperty.call(reels, k) && String(brouillon[k]) === reels[k]);
+    }).length;
+  }
+  // Relie les champs data-k : la saisie reste dans le brouillon ; la page est redessinée au
+  // changement (barre « Enregistrer », champs modifiés).
+  function brancherChamps(main, o) {
+    main.querySelectorAll("[data-k]").forEach(function (el) {
+      if (el.tagName !== "INPUT" && el.tagName !== "SELECT") { return; }
+      el.addEventListener("change", function () {
+        var k = el.getAttribute("data-k");
+        if (Object.prototype.hasOwnProperty.call(reels, k) && String(el.value) === reels[k]) { delete brouillon[k]; } else { brouillon[k] = el.value; }
+        o.rendre();
+      });
+    });
+  }
+  // Interrupteurs : clic, Entrée ou Espace.
+  function brancherSwitch(el, fn) {
+    if (!el || el.getAttribute("aria-disabled") === "true") { return; }
+    el.addEventListener("click", fn);
+    el.addEventListener("keydown", function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); fn(); } });
+  }
+
+  // ---- écritures
+  var TXT = {
+    fr: {
+      envoi: "Envoi à la station…",
+      fait: function (w) { return "Enregistré : " + w + ". La station redémarre (2 s) et la page se recharge."; },
+      faitSans: function (w) { return "Enregistré : " + w + "."; },
+      refus: function (e) { return "Refusé par la station : " + e; },
+      connexion: "Connectez-vous (bouton du compte, en haut à droite) pour changer les réglages.",
+      motDePasse: "Choisissez d'abord le mot de passe de la station (page de connexion).",
+      injoignable: "La station ne répond pas : rien n'a été changé."
+    },
+    en: {
+      envoi: "Sending to the station…",
+      fait: function (w) { return "Saved: " + w + ". The station restarts (2 s) and the page reloads."; },
+      faitSans: function (w) { return "Saved: " + w + "."; },
+      refus: function (e) { return "Refused by the station: " + e; },
+      connexion: "Sign in (account button, top right) to change settings.",
+      motDePasse: "First choose the station password (sign-in page).",
+      injoignable: "The station does not answer: nothing was changed."
+    }
+  };
+  var message = { texte: "", kind: "" };
+  function erreurTexte(lg, e) {
+    if (e && e.statut === 401) { return e.code === "login_setup_required" ? TXT[lg].motDePasse : TXT[lg].connexion; }
+    if (e && e.statut) { return TXT[lg].refus(e.message || e.code || String(e.statut)); }
+    return TXT[lg].injoignable;
+  }
+  function annoncer(o, texte, kind) { message = { texte: texte, kind: kind || "" }; o.rendre(); }
+  // Zone de message (role=status), dans la partie ajoutée de chaque page.
+  function zoneMessage() {
+    if (!message.texte) { return '<p role="status" style="margin:0"></p>'; }
+    var col = message.kind === "err" ? "var(--errt)" : message.kind === "ok" ? "var(--okt)" : "var(--ink2)";
+    return '<p role="status" style="margin:0;font-size:14px;line-height:1.55;color:' + col + '">' + esc(message.texte) + "</p>";
+  }
+  // Un ou plusieurs changements ; `sansRelance` : la route ne redémarre pas la station (mot de passe).
+  function appliquer(o, lg, changes, apres) {
+    annoncer(o, TXT[lg].envoi, "");
+    var api = o.api, pr = changes.length === 1 && !/^(input_set|station_id_set)$/.test(changes[0].op)
+      ? api("/api/settings/apply", { methode: "POST", corps: { change: changes[0] } })
+      : api("/api/vigie/settings/apply", { methode: "POST", corps: { changes: changes } });
+    return pr.then(function (r) {
+      if (apres) { apres(r); }
+      annoncer(o, r && r.restart_in_s ? TXT[lg].fait(r.what || "") : TXT[lg].faitSans((r && r.what) || ""), "ok");
+      if (r && r.restart_in_s) { setTimeout(function () { o.rafraichir(); }, 2500); } else { o.rafraichir(); }
+      return r;
+    }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
+  }
+  function ecrire(o, lg, chemin, corps, apres) {
+    annoncer(o, TXT[lg].envoi, "");
+    return o.api(chemin, { methode: "POST", corps: corps }).then(function (r) {
+      if (apres) { apres(r); }
+      if (r && r.restart_in_s) { annoncer(o, TXT[lg].fait(r.what || ""), "ok"); setTimeout(function () { o.rafraichir(); }, 2500); }
+      return r;
+    }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
+  }
+
+  // ---- formulaires de la partie ajoutée (fonctions de l'ancien écran sans place dans le dessin) f =
+  // {titre, icone, champs: [fd…] ou html, bouton, kind, attrs, note} ; les champs portent data-f.
+  function formulaire(f) {
+    return card("c12", panelHead(f.icone || "sliders", f.titre, f.meta) + (f.note ? p(f.note, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.55") : "") +
+      (f.champs ? '<div class="fg fg2">' + f.champs + "</div>" : "") + (f.html || "") +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' + (f.boutons || "") + "</div>", f.attrs);
+  }
+  // Valeurs des champs data-f d'un formulaire.
+  function lire(racine) {
+    var v = {};
+    racine.querySelectorAll("[data-f]").forEach(function (el) {
+      var k = el.getAttribute("data-f");
+      if (el.getAttribute("role") === "switch") { v[k] = el.getAttribute("aria-checked") === "true"; } else if (el.type === "checkbox") { v[k] = el.checked; } else { v[k] = el.value; }
+    });
+    return v;
+  }
+
+  // ---- bloc « Récepteurs et hub » sans donnée (catalogue reglages-etats-vides.html) : vide (aucun
+  // récepteur déclaré), inconnu (état de l'appairage illisible, avec la raison). « Désactivé » n'existe
+  // pas sur la Station (D7) : la liaison au hub n'a pas d'interrupteur (une liaison tourne même quand
+  // son récepteur est suspendu) ; la carte du catalogue le dit. Rend null
+  // quand le bloc a des données.
+  var VIDES = {
+    fr: {
+      titre: "Récepteurs et hub", vide: "Vide", eteint: "Désactivé", inconnu: "Inconnu",
+      videT: "Rien encore enregistré", videX: "Aucun récepteur n'est déclaré sur cette station. Les récepteurs reliés au hub apparaîtront ici après le premier appairage.",
+      eteintT: "Désactivé : liaison au hub", eteintX: "La liaison au hub n'a pas d'interrupteur sur cette station : elle existe (après un appairage) ou non. On la retire dans Réglages › Appairage.", eteintA: "Ouvrir Réglages › Appairage",
+      inconnuT: "Donnée inconnue", inconnuX: function (r) { return "La station n'a pas pu lire l'état de l'appairage" + (r ? " (" + r + ")" : "") + ". La valeur n'est pas zéro : elle n'est pas connue."; }, inconnuA: "Réessayer"
+    },
+    en: {
+      titre: "Receivers and hub", vide: "Empty", eteint: "Turned off", inconnu: "Unknown",
+      videT: "Nothing recorded yet", videX: "No receiver is declared on this station. Receivers linked to the hub will appear here after the first pairing.",
+      eteintT: "Off: hub link", eteintX: "The hub link has no on/off switch on this station: it exists (after a pairing) or not. It is removed in Settings › Pairing.", eteintA: "Open Settings › Pairing",
+      inconnuT: "Unknown data", inconnuX: function (r) { return "The station could not read the pairing state" + (r ? " (" + r + ")" : "") + ". The value is not zero: it is not known."; }, inconnuA: "Retry"
+    }
+  };
+  function etatHub(set, rgErreur) {
+    var l = (set && set.pipelines || []).filter(function (q) { return !q.derived; });
+    if (rgErreur) { return "inconnu"; }
+    return l.length ? null : "vide";
+  }
+  function blocVide(etat, lg, raison, ici, cls) {
+    var t = VIDES[lg], ic = { vide: "clock", eteint: "power", inconnu: "help" }[etat];
+    var lien = etat === "eteint" ? '<a class="va" href="reglages-appairage.html">' + ico("sliders", 16) + "<span>" + esc(t.eteintA) + "</span></a>"
+      : etat === "inconnu" ? '<a class="va" href="' + esc(ici) + '">' + ico("retry", 16) + "<span>" + esc(t.inconnuA) + "</span></a>" : "";
+    return '<section class="p' + (cls ? " " + cls : "") + '"><div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;min-width:0"><span style="color:var(--mut);display:flex">' + ico("link", 18) +
+      "</span><h3 style=\"margin:0;font-family:'Bricolage Grotesque','IBM Plex Sans',sans-serif;font-size:17px;font-weight:600;letter-spacing:-.01em;min-width:0\">" + esc(t.titre) +
+      '</h3><span class="etq" style="margin-left:auto">' + ico(ic, 13, "currentColor", 2) + "<span>" + esc(t[etat]) + '</span></span></div><div class="vide" role="status"><span class="vi">' + ico(ic, 20) +
+      '</span><div style="min-width:0"><p class="vt">' + esc(t[etat + "T"]) + '</p><p class="vx">' + esc(etat === "inconnu" ? t.inconnuX(raison) : t[etat + "X"]) + "</p>" + lien + "</div></div></section>";
+  }
+  function vide(s) { return s === undefined || s === null || String(s).trim() === ""; }
+  function txt(s) { return vide(s) ? null : String(s).trim(); }
+  function types(s) { return vide(s) ? [] : String(s).split(/[\s,;]+/).filter(Boolean).map(Number).filter(function (n) { return n >= 0 && n < 65536 && Math.floor(n) === n; }); }
+
+  return {
+    MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
+    sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
+    brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
+    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
+    lire: lire, vide: vide, txt: txt, types: types, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
+  };
+})();

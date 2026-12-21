@@ -1,0 +1,253 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Contrôles propres au C du point 6 de la tranche 2. */
+#include "sd_th.h"
+
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <event2/event.h>
+
+#include "station/st_backup.h"
+#include "station/st_diag.h"
+#include "station/st_pilier.h"
+#include "station/st_system.h"
+#include "../src/sd_util.h"
+
+static void c_pilier(void)
+{
+    st_pilier *p = st_pilier_new();
+    C_CHECK(p != nullptr, "pilier : état créé");
+    if (!p) return;
+    st_pilier_task *t = (st_pilier_task *)1;
+    C_CHECK(st_pilier_task_new(p, "a", "b", nullptr, nullptr, 600000, &t) && t == nullptr,
+            "pilier : sans position déclarée, aucune tâche");
+    sj *s = st_pilier_status(p, 0, 600000);
+    C_CHECK(s && sj_len(sj_get(s, "chains")) == 0, "pilier : aucune chaîne suivie");
+    sj_free(s);
+    double e[3] = {4201000.0, 177000.0, 4779000.0};
+    C_CHECK(st_pilier_task_new(p, "a", "b", e, nullptr, 600000, &t) && t, "pilier : tâche créée");
+    /* Trames vides ou absurdes : aucune panique. */
+    uint8_t z[1] = {0};
+    C_CHECK(st_pilier_task_frame(t, true, z, 0, 1) && st_pilier_task_frame(t, false, z, 1, 2), "pilier : trames vides");
+    st_pilier_task_free(t);
+    C_CHECK(st_pilier_window_of("1") == 10000 && st_pilier_window_of(nullptr) == 600000, "pilier : fenêtre");
+    st_pilier_free(p);
+}
+
+static void c_system(void)
+{
+    char d[256], helper[300], req[320];
+    snprintf(d, sizeof d, "/tmp/essai-0/sd-c-power-%d", (int)getpid());
+    snprintf(helper, sizeof helper, "%s-helper", d);
+    FILE *f = fopen(helper, "w");
+    if (f) fclose(f);
+    ge_ds e = {0};
+    C_CHECK(st_request_power(d, "reboot", 6, helper, &e), "alimentation : demande déposée");
+    snprintf(req, sizeof req, "%s/power/request", d);
+    size_t n = 0;
+    char *r = st_read_small(req, 64, &n);
+    C_CHECK(r && n == 6 && !memcmp(r, "reboot", 6), "alimentation : contenu de la demande");
+    free(r);
+    ge_ds_free(&e);
+    C_CHECK(!st_request_power(d, "poweroff", 8, "/nonexistent/x", &e) && e.len, "alimentation : service absent");
+    ge_ds_free(&e);
+    unlink(req);
+    snprintf(req, sizeof req, "%s/power", d);
+    rmdir(req);
+    rmdir(d);
+    /* Renommage rtkc : unité sous son nouveau nom, ou l'ancienne (Station installée avant). */
+    C_CHECK(st_unite_installee(helper, "/nonexistent/ancien"), "unité : nouveau nom");
+    C_CHECK(st_unite_installee("/nonexistent/nouveau", helper), "unité : ancien nom reconnu");
+    C_CHECK(!st_unite_installee("/nonexistent/nouveau", "/nonexistent/ancien") &&
+                !st_unite_installee("/nonexistent/nouveau", nullptr),
+            "unité : ni l'une ni l'autre (contre-épreuve)");
+    C_CHECK(strcmp(ST_POWER_HELPER_PATH, "/etc/systemd/system/rtkc-station-power.path") == 0 &&
+                strcmp(ST_POWER_HELPER_PATH_ANCIEN, "/etc/systemd/system/rtkc-station-power.path") == 0,
+            "unité : noms du service d'alimentation");
+    unlink(helper);
+    /* Commandes : sortie, code, introuvable, délai, sortie bornée. */
+    sd_cmd c;
+    const char *a1[] = {"/bin/sh", "-c", "printf abc; printf err >&2; exit 3", nullptr};
+    C_CHECK(sd_cmd_run(a1, 5000, 1024, true, &c) == 0 && c.code == 3 && c.out.len == 3 && c.err.len == 3,
+            "commande : sorties et code");
+    sd_cmd_free(&c);
+    const char *a2[] = {"/nonexistent/prog", nullptr};
+    C_CHECK(sd_cmd_run(a2, 5000, 1024, true, &c) == 1, "commande : introuvable");
+    sd_cmd_free(&c);
+    const char *a3[] = {"/bin/sh", "-c", "sleep 5", nullptr};
+    C_CHECK(sd_cmd_run(a3, 200, 1024, true, &c) == 2, "commande : délai dépassé");
+    sd_cmd_free(&c);
+    const char *a4[] = {"/bin/sh", "-c", "head -c 70000 /dev/zero", nullptr};
+    C_CHECK(sd_cmd_run(a4, 5000, 65537, false, &c) == 0 && c.out.len == 65537 && c.out_over, "commande : sortie bornée");
+    sd_cmd_free(&c);
+    /* Filtre RUST_LOG (sous-ensemble d'EnvFilter). */
+    setenv("RUST_LOG", "warn,station_core::api=debug,station_core::api::x=off", 1);
+    st_log_init();
+    C_CHECK(st_log_enabled("warn", "autre") && !st_log_enabled("info", "autre") &&
+                st_log_enabled("debug", "station_core::api") && !st_log_enabled("error", "station_core::api::x"),
+            "journal : filtre");
+    setenv("RUST_LOG", "n'importe=quoi=", 1);
+    st_log_init();
+    C_CHECK(st_log_enabled("info", "x") && !st_log_enabled("debug", "x"), "journal : filtre illisible -> info");
+    unsetenv("RUST_LOG");
+    st_log_clear();
+    /* Battement : sans socket, rien. */
+    struct event_base *b = event_base_new();
+    C_CHECK(st_keepalive_start(b, nullptr, 20) == nullptr, "battement : sans socket");
+    st_keepalive *k = st_keepalive_start(b, "/nonexistent/sock", 20);
+    C_CHECK(k != nullptr, "battement : lancé");
+    struct timeval tv = {0, 60000};
+    event_base_loopexit(b, &tv);
+    event_base_dispatch(b);
+    st_keepalive_stop(k);
+    event_base_free(b);
+}
+
+/* Sauvegarde lancée depuis la page (`POST /api/backup/now`) : la boucle sauvegarde tout de suite,
+ * une seule à la fois, une ligne au journal backups.jsonl. */
+typedef struct {
+    st_bk_loop *l;
+    struct event_base *b;
+    int n;
+} bk_wait;
+
+static void bk_tick(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    bk_wait *w = arg;
+    if (!st_backup_loop_busy(w->l) || ++w->n > 200) event_base_loopbreak(w->b);
+}
+
+static void c_backup_now(void)
+{
+    char d[] = "/tmp/c-diag-sauvegarde-XXXXXX";
+    if (!mkdtemp(d)) return;
+    char p[512], cle[512];
+    snprintf(cle, sizeof cle, "%s/cle.txt", d);
+    ge_ds pub = {0}, e = {0};
+    C_CHECK(st_backup_keygen(cle, &pub, &e), "sauvegarde : paire de clés");
+    snprintf(p, sizeof p, "%s/station.toml", d);
+    FILE *f = fopen(p, "w");
+    if (f) {
+        fputs("# réglages\n", f);
+        fclose(f);
+    }
+    char copies[512];
+    snprintf(copies, sizeof copies, "%s/copies", d);
+    char *recips[1] = {pub.s};
+    st_backup_config cfg = {.dir = copies, .recipients = recips, .n_recipients = 1, .every_h = 24, .keep = 3};
+    setenv("STATION_BACKUP_DELAY_S", "100000", 1);
+    struct event_base *b = event_base_new();
+    const char *ex[1] = {cle};
+    st_bk_loop *l = b && pub.s ? st_backup_loop_start(b, &cfg, "essai", d, d, ex, 1) : nullptr;
+    unsetenv("STATION_BACKUP_DELAY_S");
+    C_CHECK(l != nullptr, "sauvegarde : boucle lancée");
+    ge_ds why = {0};
+    C_CHECK(st_backup_loop_now(nullptr, &why) == -1 && why.len, "sauvegarde : sans boucle");
+    ge_ds_free(&why);
+    if (l) {
+        C_CHECK(!st_backup_loop_busy(l), "sauvegarde : rien en cours avant");
+        C_CHECK(st_backup_loop_now(l, &why) == 1, "sauvegarde : lancée tout de suite");
+        if (st_backup_loop_busy(l)) C_CHECK(st_backup_loop_now(l, &why) == 0, "sauvegarde : une seule à la fois");
+        bk_wait w = {.l = l, .b = b};
+        struct event *t = event_new(b, -1, EV_PERSIST, bk_tick, &w);
+        struct timeval tv = {0, 20000};
+        if (t && event_add(t, &tv) == 0 && st_backup_loop_busy(l)) event_base_dispatch(b);
+        if (t) event_free(t);
+        C_CHECK(!st_backup_loop_busy(l), "sauvegarde : terminée");
+        snprintf(p, sizeof p, "%s/backups.jsonl", d);
+        char buf[4096] = {0};
+        f = fopen(p, "r");
+        size_t n = f ? fread(buf, 1, sizeof buf - 1, f) : 0;
+        if (f) fclose(f);
+        size_t lines = 0;
+        for (size_t k = 0; k < n; k++) lines += buf[k] == '\n';
+        C_CHECK(lines == 1 && strstr(buf, "\"ok\":true"), "sauvegarde : une ligne réussie au journal");
+        st_backup_loop_stop(l);
+    }
+    /* Clé publique illisible : la sauvegarde n'est pas annoncée comme lancée, la raison est donnée,
+     * rien n'est lancé ni écrit. */
+    char *bad[1] = {(char *)"age1pasunecle"};
+    st_backup_config cb = {.dir = copies, .recipients = bad, .n_recipients = 1, .every_h = 24, .keep = 3};
+    setenv("STATION_BACKUP_DELAY_S", "100000", 1);
+    st_bk_loop *lb = b ? st_backup_loop_start(b, &cb, "essai", d, d, ex, 1) : nullptr;
+    unsetenv("STATION_BACKUP_DELAY_S");
+    if (lb) {
+        ge_ds_free(&why);
+        C_CHECK(st_backup_loop_now(lb, &why) == -1 && why.len && strstr(why.s, "clés") && !st_backup_loop_busy(lb),
+                "sauvegarde : échec de démarrage visible");
+        st_backup_loop_stop(lb);
+    }
+    ge_ds_free(&why);
+    if (b) event_base_free(b);
+    ge_ds_free(&pub);
+    ge_ds_free(&e);
+    char cmd[600];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", d);
+    C_CHECK(system(cmd) == 0, "sauvegarde : dossier d'essai effacé");
+}
+
+/* Trou de flux et saut de l'heure murale (C seulement) : chrony remet à l'heure une Station partie
+ * 69 min en retard (Raspberry Pi sans pile d'horloge, coupure de courant). */
+static size_t gaps(const st_dg_track *t, const char **texte)
+{
+    size_t n = 0, g = 0;
+    const st_dg_event *e = st_dg_track_events(t, &n);
+    for (size_t k = 0; k < n; k++)
+        if (!strcmp(e[k].kind, "gap")) {
+            g++;
+            *texte = e[k].text;
+        }
+    return g;
+}
+
+static bool pas(st_dg_track *t, bool mono_connue, int64_t mur, int64_t mono, int64_t trame_mur, int64_t trame_mono)
+{
+    st_input_status in = {.label = "tcp://127.0.0.1:1", .state = "receiving", .frames = 1, .has_last_frame_ms = true,
+                          .last_frame_ms = trame_mur, .has_last_frame_mono = true, .last_frame_mono_ms = trame_mono};
+    st_pipeline_status p = {.id = "toit", .has_active_input = true, .active_input = 0, .inputs = &in, .n_inputs = 1};
+    return mono_connue ? st_dg_track_observe_mono(t, &p, mur, mono) : st_dg_track_observe(t, &p, mur);
+}
+
+static void c_saut_horloge(void)
+{
+    const int64_t W = 1797600000000, M = 100000, J = 4140000;
+    const char *txt = "";
+    for (int mono = 0; mono < 2; mono++) {
+        /* Flux continu (une trame par seconde) ; l'heure saute entre la dernière trame et le pas. */
+        st_dg_track *t = st_dg_track_new();
+        bool ok = t && pas(t, mono, W, M, W - 500, M - 500) && pas(t, mono, W + 5000 + J, M + 5000, W + 4500, M + 4500) &&
+                  pas(t, mono, W + 10000 + J, M + 10000, W + 9500 + J, M + 9500);
+        if (mono)
+            C_CHECK(ok && gaps(t, &txt) == 0, "flux continu, heure remise à l'heure : aucun trou (horloge monotone)");
+        else
+            C_CHECK(ok && gaps(t, &txt) == 1 && strstr(txt, "interrompu 4145 s"),
+                    "heure murale seule (comme le Rust) : le saut fait un faux trou de 4145 s");
+        st_dg_track_free(t);
+        /* Vrai trou de 20 s, l'heure saute pendant le trou. */
+        t = st_dg_track_new();
+        ok = t && pas(t, mono, W, M, W - 500, M - 500) && pas(t, mono, W + 20000, M + 20000, W + 5000, M + 5000) &&
+             pas(t, mono, W + 25000 + J, M + 25000, W + 24800 + J, M + 24800);
+        if (mono)
+            C_CHECK(ok && gaps(t, &txt) == 1 && strstr(txt, "interrompu 20 s"),
+                    "vrai trou de 20 s pendant le saut : 20 s (horloge monotone)");
+        else
+            C_CHECK(ok && gaps(t, &txt) == 1 && strstr(txt, "interrompu 4160 s"),
+                    "heure murale seule : 4160 s (saut compté)");
+        st_dg_track_free(t);
+    }
+}
+
+void c_bk_aller_retour(void);
+
+void run_c_specific(void)
+{
+    c_saut_horloge();
+    c_bk_aller_retour();
+    c_backup_now();
+    c_pilier();
+    c_system();
+}

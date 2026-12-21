@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# Lance une commande dans un espace de noms réseau sans sortie (unshare -rn fait par l'appelant) :
+# allume seulement l'interface lo (ioctl SIOCGIFFLAGS / SIOCSIFFLAGS, sans `ip`), puis exec.
+# Usage : unshare -rn python3 -I sans-reseau commande arguments…
+import fcntl
+import os
+import socket
+import struct
+import sys
+
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+ifr = struct.pack('16sH', b'lo', 0)
+flags = struct.unpack('16sH', fcntl.ioctl(s, 0x8913, ifr)[:18])[1]
+fcntl.ioctl(s, 0x8914, struct.pack('16sH', b'lo', flags | 1))
+s.close()
+# Contrôle : aucune route vers l'extérieur.
+t = socket.socket()
+t.settimeout(1)
+if t.connect_ex(('1.1.1.1', 443)) == 0:
+    sys.exit('sans-reseau : 1.1.1.1:443 joignable, refus de lancer le banc')
+t.close()
+os.execvp(sys.argv[1], sys.argv[1:])

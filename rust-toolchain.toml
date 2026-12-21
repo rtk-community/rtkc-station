@@ -1,0 +1,8 @@
+# Version de Rust fixée (décision du propriétaire du 08/12/2026) : celle de la CI du dépôt du hub
+# au moment de l'export. Une partie de la parité dépend de la bibliothèque standard de Rust
+# (par exemple smj_mu_rte : 1 009 écarts avec Rust 1.97, aucun avec 1.100.1). La changer
+# demande une PR à part, avec toutes les preuves refaites.
+[toolchain]
+channel = "1.100.1"
+# Formatage et lint de la référence Rust dans la CI (tâche « rust »).
+components = ["rustfmt", "clippy"]

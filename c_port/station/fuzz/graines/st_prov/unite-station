@@ -1,0 +1,7 @@
+# Station de RTK Community — service systemd (installé par deploy/station/install.sh).
+# Édition : rtkc-station (conviviale) ou rtkc-station-master (professionnelle).
+[Unit]
+Description=Station de RTK Community (base GNSS : récepteur → casters NTRIP, Hub de RTK Community)
+Documentation=https://github.com/rtk-community/rtkc-station/tree/main/docs/station
+After=network-online.target time-sync.target
+Want

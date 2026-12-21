@@ -1,0 +1,360 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Exécutable de la Station (port de crates/station : src/lib.rs, bin/station.rs et
+ * bin/master.rs ; lot A, tranche 2). Un seul programme pour les deux anciennes éditions (une
+ * seule Station, AGENTS.md § 1) : l'édition d'origine se lit au démarrage (st_provenance.h) ;
+ * `rtkc-station-master` n'est plus qu'une copie de ce programme, gardée pour la
+ * compatibilité.
+ *
+ * Le service (chargement par `mode::load`, API locale sur libevent) ; les arguments, les
+ * commandes hors service et l'assistant de mise en route sont dans station-cli (st_cli_main). */
+#define _POSIX_C_SOURCE 200809L
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <event2/event.h>
+
+#include "station/st_version.h"
+#include "station/st_api.h"
+#include "station/st_appairage.h"
+#include "station/st_chaines.h"
+#include "station/st_cli.h"
+#include "station/st_correction.h"
+#include "station/st_horloge.h"
+#include "station/st_hotplug.h"
+#include "station/st_loops.h"
+#include "station/st_config.h"
+#include "station/st_etats.h"
+#include "station/st_mode.h"
+#include "station/st_shared.h"
+#include "station/st_snmp_run.h"
+#include "station/st_hub.h"
+#include "station/st_hub_run.h"
+#include "station/st_netc.h"
+#include "station/st_notify.h"
+#include "station/st_manualupd.h"
+#include "station/st_sd.h"
+#include "station/st_update.h"
+#include "station/st_rxjob.h"
+#include "station/st_system.h"
+#include "station/st_valid.h"
+#include "../../station/src/st_util.h"
+
+#include "station/st_provenance.h"
+
+/* Édition d'origine de cette Station (lue par provenance(), au démarrage). */
+static bool g_master;
+static st_prov_source g_source = ST_PROV_DEFAUT;
+
+#define VERSION ST_VERSION /* station/VERSION (st_version.h) */
+
+static const char *edition_name(void) { return st_prov_nom(g_master); }
+
+static void on_signal(evutil_socket_t s, short w, void *arg)
+{
+    (void)s;
+    (void)w;
+    event_base_loopbreak(arg);
+}
+
+/* `lifecycle::exit(EXIT_RESTART, cause)` demandé par la détection à chaud : fin de la boucle, code 76. */
+typedef struct {
+    struct event_base *base;
+    const char *state_dir;
+    int code;
+} restart_t;
+static void on_restart(void *arg)
+{
+    restart_t *r = arg;
+    st_lifecycle_note_exit(r->state_dir, st_now_ms(), "récepteur branché ajouté à la configuration");
+    r->code = ST_EXIT_RESTART;
+    event_base_loopbreak(r->base);
+}
+
+static bool input_pause(void *arg, const char *p, size_t i) { return st_chaines_input_pause(arg, p, i); }
+static bool input_resume(void *arg, const char *p, size_t i) { return st_chaines_input_resume(arg, p, i); }
+static size_t outputs_reconnect(void *arg) { return st_chaines_reconnect_now(arg); }
+static size_t records_push_retry(void *arg) { return st_chaines_push_retry_now(arg); }
+/* Vigie, groupe « état » : rovers des casters locaux (page État › Liaisons). */
+static size_t rovers_of(void *arg, st_chaines_rover_fn fn, void *fnarg) { return st_chaines_rovers(arg, fn, fnarg); }
+
+/* `lifecycle::exit(code, cause)` demandé par la liaison au hub, l'API ou la confirmation d'une
+ * mise à jour manuelle : cause notée, fin de la boucle, code rendu par st_sd_exit_code. */
+static void on_exit_req(void *arg, int code, const char *cause)
+{
+    restart_t *r = arg;
+    st_sd_exit(r->base, r->state_dir, code, cause);
+}
+
+/* Contrôle de position (`pilier::run`) : un abonnement par flux écouté. */
+typedef struct {
+    st_sd *sd;
+    size_t k;
+    bool reference;
+} pilier_feed;
+
+static void pilier_raw(void *arg, const uint8_t *raw, size_t n)
+{
+    const pilier_feed *f = arg;
+    if (!st_sd_pilier_task_frame(f->sd, f->k, f->reference, raw, n, st_now_ms()))
+        fprintf(stderr, "WARN contrôle de position : mémoire épuisée\n");
+}
+
+static sj *snapshot_of(void *arg) { return st_shared_snapshot(arg, st_now_ms()); }
+static const st_pipeline_status *pipelines_of(void *arg, size_t *n) { return st_shared_pipelines(arg, n); }
+static sj *signal_of(void *arg, const char *id, int64_t from)
+{
+    (void)arg;
+    return st_sigqual_of_id(id, from);
+}
+static sj *flux_history(void *arg, uint64_t minutes, size_t points)
+{
+    return st_fluxhist_history(arg, st_now_ms(), minutes, points);
+}
+static sj *flux_report(void *arg, uint64_t hours)
+{
+    return st_fluxhist_report(arg, st_now_ms(), hours, signal_of, nullptr);
+}
+
+static int serve(const char *path)
+{
+    char *dir = nullptr;
+    const char *slash = strrchr(path, '/');
+    dir = slash ? st_strndup(path, (size_t)(slash - path)) : st_strdup(".");
+    if (!dir) return 1;
+    const char *upd = getenv("STATION_BASE_DIR") ? getenv("STATION_BASE_DIR") : dir;
+    st_config cfg;
+    ge_ds e = {0};
+    /* Ancienne Master reconnue sans fichier de provenance : dit d'où vient la décision (le fichier
+     * est écrit par st_mode_load juste après, les démarrages suivants le lisent). */
+    if (g_master && (g_source == ST_PROV_NOM || g_source == ST_PROV_SERVICE))
+        st_log("info", "station_core", "ancienne installation Master reconnue (%s) : réglages et fonctions gardés",
+               st_prov_source_text(g_source));
+    st_valid v = st_mode_load(path, upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE /* provenance seulement */, &cfg, &e);
+    if (v != ST_VALID_OK) {
+        if (v == ST_VALID_TRANCHE2)
+            fprintf(stderr, "Error: validation de la section [hub] (historique de clés) pas encore portée en C\n");
+        else
+            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+        ge_ds_free(&e);
+        free(dir);
+        return v == ST_VALID_TRANCHE2 ? 2 : 1;
+    }
+    /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
+     * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
+    {
+        st_rxj_result rr;
+        if (st_rxj_run_pending(upd, dir, &cfg, &rr)) {
+            st_log("warn", "station_core", "récepteur (ordre n° %lld) : %s — %s", (long long)rr.receiver_update_id,
+                   rr.state.p ? rr.state.p : "", rr.reason.p ? rr.reason.p : "");
+            st_rxj_result_free(&rr);
+        }
+    }
+    int rc = 1;
+    restart_t restart = {.state_dir = upd};
+    st_hotplug *hot = nullptr;
+    st_edition ed = g_master ? ST_EDITION_MASTER : ST_EDITION_STATION;
+    int64_t started = st_now_ms();
+    st_shared *shared = st_shared_new(&cfg, dir, ed, started);
+    st_last_restart last;
+    /* `lifecycle::view()` : gardé pour la page Système (point 6, st_sd.h). */
+    if (st_lifecycle_start(upd, started, VERSION, &last)) st_sd_keep_last_restart(&last);
+    struct event_base *base = shared ? event_base_new() : nullptr;
+    restart.base = base;
+    st_hub_link **links = nullptr;
+    st_hub_config *hubs = nullptr; /* copies des liaisons (port du récepteur complété) */
+    st_api *api = base ? st_api_new(base, &cfg, path, ed, shared) : nullptr;
+    if (api) st_api_set_exit(api, on_exit_req, &restart);
+    struct event *si = base ? evsignal_new(base, SIGINT, on_signal, base) : nullptr;
+    struct event *st = base ? evsignal_new(base, SIGTERM, on_signal, base) : nullptr;
+    st_chaines *chaines = nullptr;
+    pilier_feed *feeds = nullptr;
+    st_fluxhist *flux = nullptr;
+    st_fluxhist_task *flux_task = nullptr;
+    st_etats_task *etats_task = nullptr;
+    st_mu_confirm *confirm = nullptr;
+    if (api && si && st && !event_add(si, nullptr) && !event_add(st, nullptr)) {
+        /* Moteur des chaînes (`start`), puis, comme `run` de lib.rs : journal des changements
+         * d'état (`etats::run`), qualité du signal par chaîne (`sigqual::run`, lancé par le
+         * moteur), historique des flux (`fluxhist::run`). */
+        st_chaines_opts co = {.sigqual = true};
+        chaines = st_chaines_start(base, &cfg, dir, shared, &co);
+        if (!chaines) fprintf(stderr, "chaînes : mémoire épuisée ; aucune chaîne ne tourne\n");
+        /* Contrôle de position de l'antenne par la station (`pilier::run`) : trames brutes de la
+         * référence et de la chaîne surveillée (`raw_tx(…).subscribe()`). */
+        st_sd *sd = st_api_sd(api);
+        size_t npt = chaines && sd ? st_sd_pilier_tasks(sd) : 0;
+        feeds = npt ? calloc(2 * npt, sizeof *feeds) : nullptr;
+        for (size_t k = 0; feeds && k < 2 * npt; k++) {
+            feeds[k] = (pilier_feed){.sd = sd, .k = k / 2, .reference = k % 2 == 0};
+            if (!st_chaines_raw_watch(chaines, st_sd_pilier_stream(sd, k / 2, feeds[k].reference), pilier_raw,
+                                      &feeds[k]))
+                fprintf(stderr, "contrôle de position : mémoire épuisée\n");
+        }
+        if (npt && !feeds) fprintf(stderr, "contrôle de position : mémoire épuisée\n");
+        etats_task = st_etats_task_start(base, dir, snapshot_of, shared, 0);
+        flux = st_fluxhist_new();
+        flux_task = flux ? st_fluxhist_task_start(base, flux, pipelines_of, shared, nullptr, nullptr, 0) : nullptr;
+        /* Mise à jour envoyée depuis la page (sans hub) : confirmée après une minute de marche
+         * saine, sinon le lanceur revient à la version précédente (`manualupd::confirm`). */
+        {
+            sj *pend = nullptr, *rb = nullptr;
+            st_upd_start_state(upd, nullptr, &pend, &rb);
+            sj_free(rb);
+            const sj *og = pend ? sj_get(pend, "origin") : nullptr;
+            const char *os = nullptr;
+            size_t on = 0;
+            if (og && sj_as_str(og, &os, &on) && on == 6 && !memcmp(os, "manual", 6))
+                confirm = st_mu_confirm_start(base, shared, upd, pend, on_exit_req, &restart);
+            else
+                sj_free(pend);
+        }
+        /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
+        /* 16/12/2026 : jamais d'ajout automatique ; le récepteur détecté est seulement proposé, son
+         * rôle se choisit à la main dans Réglages (écart voulu avec le Rust, qui l'ajoute). */
+        hot = st_hotplug_start(base, path, st_edition_mode(g_master), false, on_restart, &restart);
+        if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
+        if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
+        /* Maintenance du récepteur : pause et reprise des entrées (`InputCtl`). */
+        if (chaines) st_api_set_inputs(api, input_pause, input_resume, chaines);
+        if (chaines) st_api_set_reconnect(api, outputs_reconnect, chaines);
+        /* Enregistrements : renvoi des périodes RINEX en échec (« Réessayer »). */
+        if (chaines) st_api_set_push_retry(api, records_push_retry, chaines);
+        if (chaines) st_api_set_rovers(api, rovers_of, chaines);
+        /* Alertes envoyées (ntfy, webhook, Telegram, courriel) : la file est active avant le
+         * premier relevé de la surveillance. */
+        if (cfg.has_notify) {
+            fprintf(stderr, "alertes envoyées : %zu canal(aux), niveau %s et plus\n", st_notify_channels(&cfg.notify),
+                    cfg.notify.min_level ? cfg.notify.min_level : "warning");
+            if (!st_notify_run_start(base, &cfg.notify, dir, cfg.name ? cfg.name : ""))
+                fprintf(stderr, "alertes envoyées : mémoire épuisée ; aucune alerte ne partira\n");
+        }
+        /* Une liaison par [[hub]] ; les rapports d'erreur partent par la première qui les accepte. */
+        links = cfg.n_hub ? calloc(cfg.n_hub, sizeof *links) : nullptr;
+        char fp[65];
+        bool fp_ok = st_config_fingerprint(&cfg, fp);
+        hubs = cfg.n_hub ? calloc(cfg.n_hub, sizeof *hubs) : nullptr;
+        bool reports_taken = false;
+        for (size_t i = 0; links && hubs && i < cfg.n_hub; i++) {
+            /* Port du récepteur pour les ordres de mise à jour : celui donné, sinon l'entrée série
+             * de la chaîne décrite par cette liaison (copie de la liaison, comme le `clone` du Rust). */
+            hubs[i] = cfg.hub[i];
+            const st_hub_config *h = &hubs[i];
+            if (h->receiver_updates && !h->receiver_target) {
+                const st_input *serial = nullptr;
+                for (size_t k = 0; k < cfg.n_pipelines && !serial; k++) {
+                    const st_pipeline *p = &cfg.pipelines[k];
+                    if (h->pipeline && strcmp(p->id, h->pipeline) != 0) continue;
+                    for (size_t q = 0; q < p->n_inputs && !serial; q++)
+                        if (p->inputs[q].kind == ST_IN_SERIAL) serial = &p->inputs[q];
+                    break;
+                }
+                if (serial) {
+                    hubs[i].receiver_target = serial->device;
+                    if (!hubs[i].has_receiver_baud) {
+                        hubs[i].has_receiver_baud = true;
+                        hubs[i].receiver_baud = serial->baud;
+                    }
+                }
+            }
+            links[i] = st_hub_link_new(h);
+            if (!links[i]) continue;
+            bool reports = h->reports && !reports_taken;
+            reports_taken |= reports;
+            const st_pipeline *described = nullptr;
+            for (size_t k = 0; k < cfg.n_pipelines && !described; k++)
+                if (!h->pipeline || strcmp(cfg.pipelines[k].id, h->pipeline) == 0) described = &cfg.pipelines[k];
+            sj *meta = described ? st_hub_metadata_doc(described) : nullptr;
+            if (meta && st_hub_ssr_mode(&cfg, described)) (void)sj_set(meta, "ssr_mode", sj_bool(true));
+            if (fp_ok)
+                st_hub_link_set_rotation(links[i], path, st_edition_mode(g_master), fp, on_exit_req,
+                                         &restart);
+            if (!st_hub_link_start(links[i], base, dir, &cfg, shared, g_master, reports, meta, i == 0))
+                fprintf(stderr, "hub : mémoire épuisée\n");
+        }
+        if (links) st_shared_set_hub_links(shared, links, cfg.n_hub);
+        if (st_api_listen(api, cfg.listen ? cfg.listen : "0.0.0.0:8080", &e) == 0) {
+            st_log("info", "station_core", "%s %s : interface sur http://%s", edition_name(), VERSION, cfg.listen);
+            /* Agent SNMP en lecture seule (facultatif) : une erreur est journalisée, le service continue. */
+            st_snmp_agent *snmp = nullptr;
+            if (cfg.has_snmp) {
+                ge_ds se = {0};
+                snmp = st_snmp_agent_start(base, &cfg.snmp, dir, g_master ? "master" : "station", st_api_monitor(api),
+                                           &se);
+                if (!snmp) fprintf(stderr, "agent SNMP : %s\n", se.s ? se.s : "");
+                ge_ds_free(&se);
+            }
+            /* Chien de garde systemd : prêt (system::sd_notify). */
+            st_sd_notify("READY=1");
+            event_base_dispatch(base);
+            st_snmp_agent_free(snmp);
+            /* `lifecycle::exit(code, …)` demandé (détection à chaud ou relance depuis la page) : son code. */
+            rc = restart.code ? restart.code : st_sd_exit_code();
+        } else {
+            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+        }
+    }
+    if (si) event_free(si);
+    if (st) event_free(st);
+    for (size_t i = 0; links && i < cfg.n_hub; i++)
+        if (links[i]) st_hub_link_halt(links[i]);
+    st_notify_run_stop();
+    st_netc_abort_all();
+    if (shared) st_shared_set_hub_links(shared, nullptr, 0);
+    for (size_t i = 0; links && i < cfg.n_hub; i++) st_hub_link_free(links[i]);
+    free(links);
+    free(hubs);
+    st_hub_globals_free();
+    st_hotplug_free(hot);
+    st_mu_confirm_free(confirm);
+    st_fluxhist_task_free(flux_task);
+    st_etats_task_free(etats_task);
+    st_chaines_free(chaines);
+    free(feeds);
+    st_api_free(api);
+    st_fluxhist_free(flux);
+    st_shared_free(shared);
+    if (base) event_base_free(base);
+    st_netc_cleanup();
+    st_config_free(&cfg);
+    ge_ds_free(&e);
+    free(dir);
+    return rc;
+}
+
+/* Avertissement « fichier de secret lisible par d'autres comptes » : au journal (tracing::warn!) et,
+ * si une liaison accepte les rapports, au hub (ReportLayer de reports.rs : toute alerte d'une
+ * cible station_core hors du client du hub). */
+static void secret_warn(const char *target, const char *message)
+{
+    st_log("warn", target, "%s", message);
+    st_hub_report("warning", target, message);
+}
+
+static bool provenance(const char *argv0, const char *config)
+{
+    bool master = false;
+    g_source = st_provenance_env(config, argv0, &master);
+    g_master = master;
+    return master;
+}
+
+int main(int argc, char **argv)
+{
+    /* Comme la bibliothèque standard de Rust : une écriture sur une connexion fermée rend EPIPE
+     * au lieu de tuer le processus. */
+    signal(SIGPIPE, SIG_IGN);
+    /* `--attendre-heure SECONDES` (ExecStartPre de rtkc-station.service, C seulement) : attente
+     * bornée de la synchronisation de l'heure avant le démarrage du service, puis sortie. Vue avant
+     * les arguments de station-cli : le reste de la ligne de commande est celui du Rust. */
+    if (argc == 3 && strcmp(argv[1], "--attendre-heure") == 0) return st_horloge_commande(argv[2]);
+    st_secret_set_warn(secret_warn);
+    /* Une seule Station, tout est pro d'origine : plus de mode simple/pro (st_edition_mode). */
+    /* Mises à jour signées : une ancienne Master accepte aussi le programme publié en « station ». */
+    st_prov_unique_set(true);
+    /* Arguments, commandes hors service et assistant de mise en route : station-cli. */
+    return st_cli_main_unique(argc, argv, provenance, serve);
+}

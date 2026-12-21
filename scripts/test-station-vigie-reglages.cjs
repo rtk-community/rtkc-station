@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Groupe « Réglages » de l'interface Vigie de la Station C (/vigie/reglages*.html), dans Chromium,
+// contre la vraie Station C lancée ici sur 127.0.0.1 (dossier jetable, faux récepteurs RTCM de
+// station-paquet/banc/faux_recepteur.c, boucle de relance sur le code de sortie 76 comme le service
+// systemd), et un faux hub d'appairage HTTPS (AC jetable du banc, openssl) sur 127.0.0.1. Toute autre
+// adresse est refusée. Politique de sécurité en mode bloquant : aucune violation ni erreur de script.
+// Chaque page : français et anglais, ordinateur (1440 px) et téléphone (360 px) ; une seule Station,
+// toutes les fonctions pour tous (décision du 16/12/2026) ; ce qui s'affiche vient de l'API de la même Station, ce qui s'enregistre est relu
+// (station.toml par /api/settings, vigie.json par /api/vigie/settings).
+// Usage : node scripts/test-station-vigie-reglages.cjs --station BIN --faux BIN --page NOM.html
+'use strict';
+// Playwright complet, ou « playwright-core » seul avec le Chrome de la machine (CSP_CHROME : CI).
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const https = require('https');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const PAGES = ['reglages.html', 'reglages-r2.html', 'reglages-r3.html', 'reglages-r4.html', 'reglages-station.html', 'reglages-avance.html',
+  'reglages-donnees.html', 'reglages-appairage.html', 'reglages-etats-vides.html'];
+function args() {
+  const a = {};
+  const v = process.argv.slice(2);
+  for (let i = 0; i + 1 < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
+  if (!a.station || !a.faux || !PAGES.includes(a.page)) {
+    console.error('usage : node scripts/test-station-vigie-reglages.cjs --station BIN --faux BIN --page ' + PAGES.join('|'));
+    process.exit(2);
+  }
+  return a;
+}
+let n = 0;
+function eq(obtenu, attendu, quoi) { n++; assert.deepStrictEqual(obtenu, attendu, quoi + ' : « ' + JSON.stringify(obtenu) + ' »'); console.log('ok    ' + quoi); }
+function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi); }
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+const portLibre = () => new Promise((r) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+
+// ---- Station d'essai : dossier jetable, faux récepteurs, relance sur 76.
+class Station {
+  constructor(bin, faux, { chaines = ['toit', 'mat'], mode = null, nom = 'rtkc-station', master = false } = {}) {
+    this.bin = bin; this.faux = faux; this.chaines = chaines; this.mode = mode; this.nomProg = nom; this.master = master;
+    this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'essai-vigie-reglages-'));
+    this.procs = []; this.fin = false; this.cookie = '';
+  }
+  async lancer() {
+    this.port = await portLibre();
+    this.url = 'http://127.0.0.1:' + this.port;
+    const toml = [];
+    if (this.mode) toml.push(`mode = "${this.mode}"`);
+    toml.push('[station]', 'name = "Essai Vigie"', '', '[api]', `listen = "127.0.0.1:${this.port}"`, '');
+    let k = 0;
+    for (const id of this.chaines) {
+      const pr = await portLibre(), pc = await portLibre();
+      this.procs.push(spawn(this.faux, ['rtcm', String(12471 + k++), String(pr)], { stdio: 'ignore' }));
+      toml.push('[[pipeline]]', `id = "${id}"`, '[[pipeline.input]]', 'kind = "tcp"', `address = "127.0.0.1:${pr}"`, '[[pipeline.output]]', 'kind = "file"',
+        `dir = "archives-${id}"`, '[[pipeline.output]]', 'kind = "ntrip_caster"', `listen = "127.0.0.1:${pc}"`, `mountpoint = "${id.toUpperCase()}"`, '');
+    }
+    fs.writeFileSync(path.join(this.dir, 'station.toml'), toml.join('\n'));
+    if (this.master) {
+      fs.mkdirSync(path.join(this.dir, 'mode-transition'), { mode: 0o700 });
+      fs.writeFileSync(path.join(this.dir, 'mode-transition', 'legacy-edition'), 'master\n', { mode: 0o600 });
+    }
+    // Nom du programme (argv0) : une ancienne Master garde le nom rtkc-station-master.
+    this.prog = path.join(this.dir, this.nomProg);
+    fs.symlinkSync(path.resolve(this.bin), this.prog);
+    this.demarrer();
+    await this.attendre();
+  }
+  demarrer() {
+    const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
+    this.proc = p;
+    p.on('exit', (code) => { if (!this.fin && code === 76) this.demarrer(); });
+  }
+  async attendre(ms = 30000) {
+    const t0 = Date.now();
+    for (;;) {
+      try { const r = await fetch(this.url + '/api/status'); if (r.status === 200) return; } catch (e) { /* pas encore */ }
+      if (Date.now() - t0 > ms) throw new Error('la Station ne répond pas : ' + fs.readFileSync(path.join(this.dir, 'station.log'), 'utf8').slice(-2000));
+      await dormir(150);
+    }
+  }
+  // Relance (code 76) après un changement enregistré : la Station s'arrête puis revient.
+  async relance(pid0) {
+    const t0 = Date.now();
+    while (this.proc.pid === pid0 && Date.now() - t0 < 15000) await dormir(100);
+    ok(this.proc.pid !== pid0, 'la Station a redémarré (code de sortie 76) après le changement');
+    await this.attendre();
+  }
+  async http(methode, chemin, corps, { origine = true, session = true } = {}) {
+    const h = {};
+    if (corps !== undefined) h['content-type'] = 'application/json';
+    if (origine) h.origin = origine === true ? this.url : origine;
+    if (arguments[3] && arguments[3].site) h['sec-fetch-site'] = arguments[3].site;
+    if (session && this.cookie) h.cookie = this.cookie;
+    const r = await fetch(this.url + chemin, { method: methode, headers: h, body: corps === undefined ? undefined : JSON.stringify(corps) });
+    const sc = r.headers.get('set-cookie');
+    if (sc && session) this.cookie = sc.split(';')[0];
+    const t = await r.text();
+    let j = null;
+    try { j = JSON.parse(t); } catch (e) { /* pas du JSON */ }
+    return { s: r.status, j, t, h: r.headers };
+  }
+  lire(c) { return this.http('GET', c).then((r) => r.j); }
+  async connexion() {
+    await this.http('POST', '/api/login/setup', { password: 'essai-reglages-1' });
+    const r = await this.http('POST', '/api/login', { password: 'essai-reglages-1' });
+    ok(r.s === 200 && r.j.logged_in, 'connexion à la Station d\'essai (mot de passe choisi)');
+  }
+  arreter() {
+    this.fin = true;
+    for (const p of [this.proc, ...this.procs]) if (p && p.exitCode === null) try { p.kill('SIGTERM'); } catch (e) { /* déjà fini */ }
+  }
+  nettoyer() { fs.rmSync(this.dir, { recursive: true, force: true }); }
+}
+
+// ---- Faux hub d'appairage (HTTPS, AC jetable du banc) : réponses du protocole d'appairage.
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const HUB_NONCE = 'AAECAwQFBgcICQoLDA0ODw==';
+function codeAppairage(fp, pub, sn, hn) {
+  const h = crypto.createHash('sha256').update(`rtkc-pairing-v1\n${fp}\n${pub}\n${sn}\n${hn}`).digest();
+  let bits = 0n;
+  for (let i = 0; i < 5; i++) bits = (bits << 8n) | BigInt(h[i]);
+  let c = '';
+  for (let i = 7; i >= 0; i--) c += CROCKFORD[Number((bits >> BigInt(i * 5)) & 31n)];
+  return c.slice(0, 4) + '-' + c.slice(4);
+}
+class FauxHub {
+  constructor(dir) {
+    const run = (...a) => execFileSync('openssl', a, { stdio: 'ignore' });
+    run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/ac.key`, '-out', `${dir}/ac.pem`, '-days', '2', '-subj', '/CN=AC du banc');
+    run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/hub.key`, '-out', `${dir}/hub.csr`, '-subj', '/CN=127.0.0.1');
+    fs.writeFileSync(`${dir}/ext.cnf`, 'subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n');
+    run('x509', '-req', '-in', `${dir}/hub.csr`, '-CA', `${dir}/ac.pem`, '-CAkey', `${dir}/ac.key`, '-CAcreateserial', '-out', `${dir}/hub.pem`, '-days', '2', '-extfile', `${dir}/ext.cnf`);
+    this.ca = fs.readFileSync(`${dir}/ac.pem`, 'utf8');
+    const der = Buffer.from(this.ca.split('\n').filter((l) => l && !l.startsWith('-----')).join(''), 'base64');
+    this.fp = crypto.createHash('sha256').update(der).digest('hex');
+    this.empreinte = this.fp.match(/../g).join(':').toUpperCase();
+    this.etat = 'pending'; this.motif = null; this.recu = []; this.n = 0;
+    this.srv = https.createServer({ cert: fs.readFileSync(`${dir}/hub.pem`), key: fs.readFileSync(`${dir}/hub.key`) }, (q, r) => this.repondre(q, r));
+  }
+  ecouter() { return new Promise((ok) => this.srv.listen(0, '127.0.0.1', () => { this.port = this.srv.address().port; ok(); })); }
+  repondre(q, r) {
+    let corps = '';
+    q.on('data', (x) => { corps += x; });
+    q.on('end', () => {
+      const j = (code, v) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(v)); };
+      const v = corps ? JSON.parse(corps) : null;
+      this.recu.push([q.method, q.url, v]);
+      if (q.url === '/.well-known/rtkc-hub') return j(200, { service: 'rtkc-hub', name: 'Hub du banc', pairing_port: this.port, pairing_url: `https://127.0.0.1:${this.port}` });
+      if (q.url === '/api/v1/station-ca') return j(200, { ca_pem: this.ca });
+      if (q.url === '/api/v1/pairing' && q.method === 'POST') {
+        this.n++;
+        // « pr1. » : version du protocole d'appairage.
+        this.id = 'pr1.banc' + this.n; this.pub = v.station_pub; this.commit = v.commit; this.demande = v;
+        return j(201, { id: this.id, ca_pem: this.ca, hub_nonce: HUB_NONCE, ca_fingerprint_sha256: this.empreinte });
+      }
+      if (q.url === `/api/v1/pairing/${this.id}/reveal`) {
+        this.code = codeAppairage(this.fp, this.pub, v.station_nonce, HUB_NONCE);
+        return j(200, { code: this.code, state: 'pending' });
+      }
+      if (q.url === `/api/v1/pairing/${this.id}` && q.method === 'GET') {
+        const rep = { state: this.etat, code: this.code, decided_by: 'admin' };
+        if (this.motif) rep.reason = this.motif;
+        if (this.etat === 'accepted') {
+          const pl = (this.demande.pipelines && this.demande.pipelines[0]) || this.demande.pipeline || 'toit';
+          rep.hub = { ca_pem: this.ca, update_signing_key: 'ed25519:' + 'A'.repeat(43) + '=', token: 'st1.banc.jeton', mountpoint: 'BANC0', caster_port: 2102,
+            bases: [{ pipeline: pl, mountpoint: 'BANC0', token: 'st1.banc.jeton', source_user: 'src', source_password: 'secret-src' }] };
+        }
+        return j(200, rep);
+      }
+      if (q.url === `/api/v1/pairing/${this.id}/confirm`) return j(200, { state: 'done' });
+      if (q.url === `/api/v1/pairing/${this.id}/withdraw`) return j(200, { state: 'cancelled' });
+      return j(404, { code: 'not_found', error: 'x' });
+    });
+  }
+  fermer() { this.srv.close(); }
+}
+
+// ---- Navigateur
+async function navigateur() {
+  return chromium.launch({ ...(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {}) });
+}
+async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
+  const ctx = await nav.newContext({ viewport: { width: largeur, height: 900 }, locale: langue === 'fr' ? 'fr-FR' : 'en-GB', timezoneId: 'Europe/Paris', acceptDownloads: true });
+  await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
+  const [nom, val] = st.cookie.split('=');
+  await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
+  const pr = await ctx.newPage();
+  pr.fautes = [];
+  pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text()); });
+  pr.on('pageerror', (e) => pr.fautes.push('erreur de script : ' + e.message));
+  pr.reponses = [];
+  pr.on('response', (r) => { if (r.status() >= 400) pr.reponses.push(r.status() + ' ' + r.request().method() + ' ' + new URL(r.url()).pathname); });
+  pr.ctx = ctx;
+  return pr;
+}
+async function aller(pr, st, page, langue = 'fr') {
+  await pr.goto(st.url + '/vigie/' + page);
+  const bloc = pr.locator(`[data-lang="${langue}"]`);
+  if (langue !== 'fr') {
+    // Anglais : menu « Affichage » du bloc français (le choix reste pour ce navigateur).
+    const fr = pr.locator('[data-lang="fr"]');
+    if (!(await bloc.locator('main h1').isVisible())) {
+      await fr.locator('main h1').waitFor();
+      await fr.locator('[data-act=menu]').first().click();
+      await fr.locator('[data-act=en]').first().click();
+    }
+  }
+  await bloc.locator('main h1').waitFor();
+  await pr.waitForTimeout(300);
+  return bloc;
+}
+async function sansFaute(pr, quoi) { await pr.waitForTimeout(200); eq(pr.fautes, [], quoi + ' : aucune erreur de script ni violation de la politique de sécurité (réponses en erreur : ' + JSON.stringify(pr.reponses) + ')'); }
+
+// ---- Essais communs : chaque page, deux langues, deux largeurs.
+const TITRES = {
+  'reglages.html': ['Réglages du récepteur 1', 'Receiver 1 settings'], 'reglages-r2.html': ['Réglages du récepteur 2', 'Receiver 2 settings'],
+  'reglages-r3.html': ['Réglages du récepteur 3', 'Receiver 3 settings'], 'reglages-r4.html': ['Réglages du récepteur 4', 'Receiver 4 settings'],
+  'reglages-station.html': ['Réglages de la station', 'Station settings'], 'reglages-avance.html': ['Réglages avancés', 'Advanced settings'],
+  'reglages-donnees.html': ['Données', 'Data'], 'reglages-appairage.html': ['Appairage avec le hub', 'Pairing with the hub'],
+  'reglages-etats-vides.html': ['Réglages : états sans donnée', 'Settings: states without data'],
+};
+async function affichage(nav, st, page) {
+  for (const largeur of [1440, 360]) {
+    for (const [i, langue] of ['fr', 'en'].entries()) {
+      const pr = await ouvrir(nav, st, { largeur, langue });
+      const b = await aller(pr, st, page, langue);
+      eq((await b.locator('main h1').innerText()).trim(), TITRES[page][i], `${page} (${langue}, ${largeur} px) : titre`);
+      const large = await pr.evaluate(() => document.documentElement.scrollWidth);
+      ok(large <= largeur, `${page} (${langue}, ${largeur} px) : rien ne dépasse de l'écran (${large} px)`);
+      ok((await b.locator('main').innerHTML()).includes('<!-- vigie:ajouts -->'), `${page} (${langue}) : partie ajoutée après <!-- vigie:ajouts -->`);
+      // Interrupteurs au curseur de la maquette (pas de « main »).
+      eq(await b.locator('[role=switch]').evaluateAll((l) => l.filter((e) => getComputedStyle(e).cursor === 'pointer').length), 0,
+        `${page} (${langue}, ${largeur} px) : interrupteurs sans curseur « main », comme la maquette`);
+      await sansFaute(pr, `${page} (${langue}, ${largeur} px)`);
+      await pr.ctx.close();
+    }
+  }
+}
+
+// Écrit le champ (data-k) puis « change » : la page garde la saisie dans son brouillon.
+async function saisir(b, sel, v) { const f = b.locator(sel).first(); await f.fill(String(v)); await f.dispatchEvent('change'); }
+async function choisir(b, sel, v) { const f = b.locator(sel).first(); await f.selectOption(String(v)); }
+
+// ---- Page par page
+async function pageRecepteur(nav, st, page) {
+  const set = await st.lire('/api/settings');
+  const rang = page === 'reglages.html' ? 1 : Number(page.match(/r(\d)/)[1]);
+  const pr = await ouvrir(nav, st);
+  let b = await aller(pr, st, page);
+  const q = set.pipelines.filter((x) => !x.derived)[rang - 1];
+  if (!q) {
+    const t = await b.locator('main').innerText();
+    ok(/n'a pas de récepteur/.test(t), `${page} : pas de récepteur ${rang}, la page le dit`);
+    await sansFaute(pr, page);
+    return pr.ctx.close();
+  }
+  const k = q.id + ':';
+  eq(await b.locator(`[data-k="${k}address"]`).inputValue(), q.inputs[0].address, `${page} : adresse TCP lue dans station.toml`);
+  ok((await b.locator('main').innerText()).includes('relié en TCP'), `${page} : connexion « relié en TCP »`);
+  // Choix « adresse TCP » dans la liste des ports pour une entrée TCP ;
+  // explications de l'identifiant et de l'écart d'alerte dans la partie ajoutée, pas sous les champs.
+  eq(await b.locator(`select[data-k="${k}device"] option[value=""]`).count(), 1, `${page} : entrée TCP, choix « adresse TCP » dans la liste des ports`);
+  eq(await b.locator('main div.fd').filter({ hasText: /^(Identifiant du récepteur|Écart qui déclenche une alerte)/ }).locator('span.hint').count(), 0,
+    `${page} : pas d'indice sous l'identifiant ni sous l'écart d'alerte (maquette)`);
+  ok(/Identifiant du récepteur : nom de la chaîne/.test(await b.locator('main').innerText()) && /Écart d'alerte fixé par la station/.test(await b.locator('main').innerText()),
+    `${page} : leurs explications sont dans la partie ajoutée`);
+  // Identifiant RTCM refusé (5000) : champ en erreur, rien n'est envoyé.
+  await saisir(b, `[data-k="${k}station_id"]`, '5000');
+  ok(await b.locator(`[data-k="${k}station_id"][aria-invalid="true"]`).count() === 1, `${page} : identifiant RTCM 5000 refusé dans la page (0 à 4095)`);
+  ok(await b.locator('main div.fd.bad.mod').count() === 1, `${page} : champ refusé dessiné comme la maquette (div.fd.bad.mod)`);
+  // Valeurs justes : identifiant 2417, jours gardés 400, enregistrées puis relues.
+  await saisir(b, `[data-k="${k}station_id"]`, '2417');
+  await saisir(b, `[data-k="${k}keep_days"]`, '400');
+  ok((await b.locator('main').innerText()).includes('2 changements'), `${page} : barre « 2 changements non enregistrés »`);
+  // Saisie en cours, telle que la maquette reglages.html la dessine (le banc de comparaison ne rejoue
+  // pas la saisie) : pastille orange en haut, champs modifiés, barre avec « Annuler » et « Enregistrer ».
+  ok(/2 changements non enregistrés/.test(await b.locator('main div.ph').innerText()), `${page} : pastille « 2 changements non enregistrés » en haut de page`);
+  eq(await b.locator('main div.fd.mod').count(), 2, `${page} : deux champs modifiés (div.fd.mod)`);
+  eq(await b.locator('main div.save > button').count(), 2, `${page} : barre « Enregistrer » avec ses deux boutons`);
+  const pid = st.proc.pid;
+  await b.locator('[data-ra="enregistrer"]').first().click();
+  await st.relance(pid);
+  const set2 = await st.lire('/api/settings');
+  const q2 = set2.pipelines.find((x) => x.id === q.id);
+  eq(q2.station.station_id, 2417, `${page} : identifiant RTCM 2417 enregistré dans station.toml (relu)`);
+  eq(q2.outputs.find((o) => o.kind === 'rinex' || o.kind === 'file' || o.kind === 'rtcm').keep_days, 400, `${page} : 400 jours gardés enregistrés (relu)`);
+  ok(set2.journal[0].what.includes('2417'), `${page} : changement noté au journal des réglages`);
+  b = await aller(pr, st, page);
+  eq(await b.locator(`[data-k="${k}station_id"]`).inputValue(), '2417', `${page} : la page relue montre 2417`);
+  // Sortie coupée puis rallumée (output_enable) : interrupteur de la ligne.
+  const sw = b.locator('[data-sortie]').first();
+  const avant = await sw.getAttribute('aria-checked');
+  await sw.click();
+  ok((await b.locator('main').innerText()).includes('1 changement'), `${page} : interrupteur de sortie (role=switch) → 1 changement`);
+  await sw.press('Space');
+  ok(!(await b.locator('main').innerText()).includes('1 changement'), `${page} : interrupteur au clavier (Espace) → plus de changement`);
+  eq(await b.locator('[data-sortie]').first().getAttribute('aria-checked'), avant, `${page} : interrupteur revenu à son état`);
+  await sansFaute(pr, page);
+  await pr.ctx.close();
+}
+
+async function pageStation(nav, st) {
+  const pr = await ouvrir(nav, st);
+  let b = await aller(pr, st, 'reglages-station.html');
+  const set = await st.lire('/api/settings');
+  eq(await b.locator('[data-s="name"]').inputValue(), set.station.name, 'Station : nom lu dans station.toml');
+  let pid = st.proc.pid;
+  await saisir(b, '[data-s="name"]', 'Ferme des Essais');
+  await st.relance(pid);
+  eq((await st.lire('/api/settings')).station.name, 'Ferme des Essais', 'Station : nom enregistré dans station.toml (relu)');
+  b = await aller(pr, st, 'reglages-station.html');
+  await saisir(b, '[data-v="commune"]', 'Saint-Essai');
+  await pr.waitForTimeout(600);
+  await choisir(b, '[data-v="pays"]', 'France');
+  await pr.waitForTimeout(600);
+  const vs = await st.lire('/api/vigie/settings');
+  eq([vs.commune, vs.pays], ['Saint-Essai', 'France'], 'Station : commune et pays enregistrés dans vigie.json (relus), sans redémarrage');
+  // Mot de passe : l'actuel faux → refus dit dans la page ; le bon → changé, la session reste.
+  await b.locator('[data-f="current"]').fill('pas-le-bon');
+  await b.locator('[data-f="password"]').fill('essai-reglages-2');
+  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
+  await b.locator('[data-ra="mdp"]').click();
+  await pr.waitForTimeout(800);
+  ok(/Refusé|refusé/.test(await b.locator('main [role=status]').first().innerText()), 'Station : mot de passe actuel faux → refus écrit dans la page');
+  // Ce refus (403) est voulu : le navigateur le note dans la console ; seul lui est retiré.
+  eq(pr.reponses.filter((r) => r.startsWith('403 ')), ['403 POST /api/settings/apply'], 'Station : un seul refus 403, celui du mot de passe faux');
+  pr.fautes = pr.fautes.filter((f) => !/status of 403 \(Forbidden\)/.test(f));
+  pr.reponses = pr.reponses.filter((r) => !r.startsWith('403 '));
+  b = await aller(pr, st, 'reglages-station.html');
+  await b.locator('[data-f="current"]').fill('essai-reglages-1');
+  await b.locator('[data-f="password"]').fill('essai-reglages-2');
+  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
+  await b.locator('[data-ra="mdp"]').click();
+  await pr.waitForTimeout(1200);
+  const r = await fetch(st.url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: st.url }, body: JSON.stringify({ password: 'essai-reglages-2' }) });
+  eq(r.status, 200, 'Station : nouveau mot de passe accepté par /api/login');
+  st.cookie = r.headers.get('set-cookie').split(';')[0];
+  // Alertes : ntfy vers 127.0.0.1 (rien ne sort), enregistrées dans station.toml.
+  b = await aller(pr, st, 'reglages-station.html');
+  pid = st.proc.pid;
+  await saisir(b, '[data-n="ntfy"]', 'http://127.0.0.1:9/essai');
+  await st.relance(pid);
+  eq((await st.lire('/api/settings')).notify.channels.ntfy, 'http://127.0.0.1:9/essai', 'Station : sujet ntfy enregistré (relu)');
+  pid = st.proc.pid;
+  await st.http('POST', '/api/settings/apply', { change: { op: 'notify_remove' } });
+  await st.relance(pid);
+  await sansFaute(pr, 'reglages-station.html');
+  await pr.ctx.close();
+}
+
+async function pageDonnees(nav, st) {
+  const pr = await ouvrir(nav, st);
+  const b = await aller(pr, st, 'reglages-donnees.html');
+  const v0 = await st.lire('/api/vigie/settings');
+  eq(await b.locator('[data-k="d:duree_jours"]').inputValue(), String(v0.duree_jours), 'Données : durée lue dans vigie.json');
+  await saisir(b, '[data-k="d:duree_jours"]', '400');
+  ok(/182/.test(await b.locator('main').innerText()) && await b.locator('div.fd.bad').count() >= 1, 'Données : 400 jours refusés (182 au plus), panneau « Valeur refusée »');
+  await saisir(b, '[data-k="d:duree_jours"]', '90');
+  await b.locator('[role=switch]').nth(1).click();
+  await b.locator('[data-ra="enregistrer"]').click();
+  await pr.waitForTimeout(1000);
+  const v1 = await st.lire('/api/vigie/settings');
+  eq([v1.duree_jours, v1.journal_acces], [90, !v0.journal_acces], 'Données : durée 90 jours et journal des accès enregistrés (relus)');
+  const r = await st.http('POST', '/api/vigie/settings', { duree_jours: 400 });
+  eq(r.s, 422, 'Données : la Station refuse aussi 400 jours (422)');
+  await st.http('POST', '/api/vigie/settings', { duree_jours: v0.duree_jours, journal_acces: v0.journal_acces });
+  await sansFaute(pr, 'reglages-donnees.html');
+  await pr.ctx.close();
+}
+
+async function pageAvance(nav, st, a) {
+  const pr = await ouvrir(nav, st);
+  let b = await aller(pr, st, 'reglages-avance.html');
+  // Plus de mode simple ni pro (décision du 16/12/2026) : ni interrupteur « Mode pro », ni choix du mode ;
+  // les trois fonctions (contrôle croisé, entrée de secours, secours et complément) sont offertes.
+  eq(await b.locator('[data-ra="pro"], [data-form="mode"], [data-ra="mode"]').count(), 0, 'Avancé : ni interrupteur « Mode pro » ni choix du mode');
+  eq(await b.locator('[role="switch"][data-ra]').count(), 3, 'Avancé : trois fonctions (contrôle croisé, secours, complément)');
+  eq(await b.locator('[role="switch"][data-ra="secours"]').getAttribute('aria-disabled'), null, 'Avancé : entrée de secours réglable');
+  ok(!/mode pro|mode simple/i.test(await b.locator('main').innerText()), 'Avancé : la page ne parle plus de mode simple ni pro');
+  // Réglages en fichier : export (aucun mot de passe dans le fichier), import.
+  const [tel] = await Promise.all([pr.waitForEvent('download'), b.locator('[data-ra="exporter"]').click()]);
+  const fichier = path.join(st.dir, 'export.json');
+  await tel.saveAs(fichier);
+  const ex = JSON.parse(fs.readFileSync(fichier, 'utf8'));
+  eq(ex.format, 'rtkc-station-reglages', 'Avancé : export, format « rtkc-station-reglages »');
+  ok(!/essai-reglages|password\s*=\s*"[^"]/.test(JSON.stringify(ex)), 'Avancé : export sans mot de passe');
+  let pid = st.proc.pid;
+  await st.http('POST', '/api/settings/apply', { change: { op: 'station_name', name: 'Nom à remplacer', tagline: null } });
+  await st.relance(pid);
+  await pr.waitForTimeout(2600);
+  b = await aller(pr, st, 'reglages-avance.html');
+  await b.locator('[data-fichier]').setInputFiles(fichier);
+  await pr.waitForTimeout(300);
+  pid = st.proc.pid;
+  await b.locator('[data-ra="importer"]').click();
+  await st.relance(pid);
+  const nomFichier = (ex.station_toml.match(/^name = "([^"]*)"/m) || [])[1];
+  eq((await st.lire('/api/settings')).station.name, nomFichier, 'Avancé : import → le nom du fichier exporté (« ' + nomFichier + ' ») remplace « Nom à remplacer » (relu)');
+  // Fichier exporté avant le renommage (ancien nom du format) : toujours accepté ; format inconnu : refusé.
+  eq((await st.http('POST', '/api/vigie/settings/import', { ...ex, format: 'autre-format' })).s, 422, 'Avancé : import d\'un format inconnu → 422');
+  pid = st.proc.pid;
+  const ancien = await st.http('POST', '/api/vigie/settings/import', { ...ex, format: 'rtkc-station-reglages' });
+  ok(ancien.s >= 200 && ancien.s < 300, 'Avancé : import d\'un fichier à l\'ancien nom de format (« rtkc-station-reglages ») accepté (' + ancien.s + ')');
+  await st.relance(pid);
+  // CSRF et session sur les routes ajoutées.
+  // Garde existante de la Station (st_origin_allowed) : Origin d'un autre site, ou requête marquée
+  // « cross-site » par le navigateur, refusée ; sans Origin ni Sec-Fetch-Site (client hors navigateur)
+  // la session reste exigée.
+  eq((await st.http('POST', '/api/vigie/settings/import', ex, { origine: 'http://127.0.0.2:8123' })).s, 403, 'Avancé : import depuis un autre site (Origin) → 403');
+  eq((await st.http('POST', '/api/vigie/reset', { confirm: true }, { origine: false, site: 'cross-site' })).s, 403, 'Avancé : remise à zéro « cross-site » → 403');
+  eq((await st.http('POST', '/api/vigie/reset', { confirm: true }, { session: false })).s, 401, 'Avancé : remise à zéro sans session → 401');
+  eq((await st.http('GET', '/api/vigie/settings/export', undefined, { session: false })).s, 401, 'Avancé : export sans session → 401');
+  eq((await st.http('POST', '/api/vigie/settings/apply', { changes: [] }, { origine: 'http://127.0.0.2:8123' })).s, 403, 'Avancé : changements groupés depuis un autre site → 403');
+  eq((await st.http('POST', '/api/vigie/settings/import', ex, { origine: false, session: false })).s, 401, 'Avancé : import sans session (client hors navigateur) → 401');
+  // Remise à zéro (Station d'essai locale seulement) : deux clics, réglages d'usine relus.
+  await pr.waitForTimeout(2600);
+  b = await aller(pr, st, 'reglages-avance.html');
+  await b.locator('[data-ra="zero"]').click();
+  ok(/Confirmer|confirmer/.test(await b.locator('[data-ra="zero"]').innerText()), 'Avancé : remise à zéro, premier clic → demande de confirmation');
+  pid = st.proc.pid;
+  await b.locator('[data-ra="zero"]').click();
+  await st.relance(pid);
+  // Réglages d'usine : nom « Ma base », premier récepteur seul ; mot de passe effacé (nouvelle connexion).
+  const lg = await (await fetch(st.url + '/api/login')).json();
+  eq(lg.configured, false, 'Avancé : remise à zéro → mot de passe de la page effacé');
+  await st.connexion();
+  const s3 = await st.lire('/api/settings');
+  eq([s3.station.name, s3.pipelines.length], ['Ma base', 1], 'Avancé : remise à zéro → réglages d\'usine (« Ma base », premier récepteur seul), relus');
+  await sansFaute(pr, 'reglages-avance.html');
+  await pr.ctx.close();
+}
+
+async function pageAppairage(nav, st) {
+  const hub = new FauxHub(st.dir);
+  await hub.ecouter();
+  const pr = await ouvrir(nav, st);
+  let b = await aller(pr, st, 'reglages-appairage.html');
+  ok((await b.locator('main').innerText()).includes('pas encore relié'), 'Appairage : état « pas encore relié » (aucune liaison dans station.toml)');
+  await saisir(b, '[data-k="ap:host"]', '127.0.0.1');
+  await saisir(b, '[data-k="ap:port"]', String(hub.port));
+  await b.locator('[data-ra="relier"]').click();
+  await b.locator('[aria-label^="Code à comparer"]').first().waitFor({ timeout: 15000 }).catch(async (e) => {
+    console.error('page : ' + (await b.locator('main [role=status]').first().innerText()) + ' ; réponses ' + JSON.stringify(pr.reponses) + ' ; hub ' + JSON.stringify(hub.recu).slice(0, 600));
+    throw e;
+  });
+  const affiche = (await b.locator('[aria-label^="Code à comparer"] span:not([aria-hidden])').allInnerTexts()).join('-');
+  eq(affiche, hub.code, 'Appairage : le code affiché est celui que calcule le hub (comparaison des deux écrans)');
+  ok((await b.locator('main').innerText()).includes('En attente de l\'administrateur'), 'Appairage : demande en attente');
+  ok(hub.demande && typeof hub.demande === 'object', 'Appairage : demande reçue par le hub');
+  // Refus avec motif → page « refusée » avec le motif du hub.
+  // Motif long → la pastille dit « Refusée » seule (elle ne passe pas
+  // à la ligne et débordait à 360 px), le motif entier est dans la carte.
+  const motif = 'Le nom QVNE est déjà pris par une base de Nantes. Proposez QVNB, merci.';
+  hub.etat = 'refused'; hub.motif = motif;
+  await b.getByText(`Motif : « ${motif} »`).waitFor({ timeout: 10000 });
+  ok(true, 'Appairage : refus du hub, motif affiché');
+  eq((await b.locator('main div.ph span').filter({ hasText: /^Refusée/ }).first().innerText()).trim(), 'Refusée', 'Appairage : motif long, pastille « Refusée » seule');
+  await pr.setViewportSize({ width: 360, height: 800 });
+  const l360 = await pr.evaluate(() => document.documentElement.scrollWidth);
+  ok(l360 <= 360, `Appairage refusé (motif long), 360 px : rien ne dépasse (${l360} px)`);
+  await pr.setViewportSize({ width: 1440, height: 900 });
+  await b.locator('[data-ra="annuler"]').first().click();
+  await pr.waitForTimeout(800);
+  // Nouvelle demande acceptée → liaison enregistrée, relance, page « reliée ».
+  hub.etat = 'pending'; hub.motif = null;
+  b = await aller(pr, st, 'reglages-appairage.html');
+  await saisir(b, '[data-k="ap:host"]', '127.0.0.1');
+  await saisir(b, '[data-k="ap:port"]', String(hub.port));
+  await b.locator('[data-ra="relier"]').click();
+  await b.locator('[aria-label^="Code à comparer"]').first().waitFor({ timeout: 15000 }).catch(async (e) => {
+    console.error('page : ' + (await b.locator('main').innerText()).slice(0, 400) + ' ; ' + (await b.locator('main [role=status]').first().innerText()) + ' ; réponses ' + JSON.stringify(pr.reponses) + ' ; hub ' + JSON.stringify(hub.recu.slice(-5).map((x) => [x[0], x[1]])) + fs.readFileSync(path.join(st.dir, 'station.log'), 'utf8').slice(-800));
+    throw e;
+  });
+  const pid = st.proc.pid;
+  hub.etat = 'accepted';
+  await st.relance(pid);
+  const set = await st.lire('/api/settings');
+  ok(set.pipelines.some((q) => q.hub_link), 'Appairage : liaison au hub enregistrée dans station.toml (relue)');
+  const rg = await st.lire('/api/vigie/reglages');
+  eq(rg.pairing.hubs[0].ca_sha256, hub.empreinte, 'Appairage : empreinte de l\'AC du hub (SHA-256) = celle du faux hub');
+  await pr.waitForTimeout(3000);
+  b = await aller(pr, st, 'reglages-appairage.html');
+  const t = await b.locator('main').innerText();
+  ok(/relié au hub/.test(t) && t.includes(hub.empreinte.slice(0, 11)), 'Appairage : page « reliée », empreinte du certificat du hub');
+  ok(t.includes(hub.code), 'Appairage : code comparé rappelé après la relance');
+  // Finitions : une ancienne liaison que la Station dit encore « done », vue depuis une page neuve (autre
+  // onglet, rien de suivi) : aucune annonce « Liaison enregistrée : la station redémarre ».
+  {
+    const p2 = await ouvrir(nav, st);
+    await p2.route('**/api/vigie/reglages', async (x) => {
+      const r = await x.fetch();
+      const j = await r.json();
+      j.pairing.flow = { code: hub.code, pipelines: [set.pipelines[0].id], remaining_ms: 400000, ttl_ms: 600000 };
+      await x.fulfill({ response: r, json: j });
+    });
+    let polls = 0;
+    await p2.route('**/api/pairing/poll', (x) => { polls++; return x.fulfill({ json: { state: 'done', code: hub.code } }); });
+    const b2 = await aller(p2, st, 'reglages-appairage.html');
+    await p2.waitForTimeout(4000);
+    const annonce = await b2.locator('main [role=status]').allInnerTexts();
+    ok(!annonce.some((x) => /la station redémarre/.test(x)), 'Appairage : ancienne liaison encore « done » (page neuve) → pas d\'annonce « Liaison enregistrée » (' + JSON.stringify(annonce) + ')');
+    ok(polls >= 1 && polls <= 4, `Appairage : ancienne liaison encore « done » → pas de boucle (${polls} interrogation(s) en 4 s)`);
+    await sansFaute(p2, 'reglages-appairage.html (ancienne liaison « done »)');
+    await p2.ctx.close();
+  }
+  // Liaison retirée (hub_remove) : deux clics.
+  const r = b.locator('[data-ra="retirerLiaison"]').first();
+  await r.click();
+  const pid2 = st.proc.pid;
+  await r.click();
+  await st.relance(pid2);
+  ok(!(await st.lire('/api/settings')).pipelines.some((q) => q.hub_link), 'Appairage : liaison retirée (relue)');
+  // Inconnu : /api/vigie/reglages illisible → bloc « Donnée inconnue » avec la raison.
+  await pr.route('**/api/vigie/reglages', (x) => x.fulfill({ status: 500, contentType: 'application/json', body: '{"code":"panne","error":"lecture impossible"}' }));
+  b = await aller(pr, st, 'reglages-appairage.html');
+  ok((await b.locator('main .vide[role=status]').innerText()).includes('lecture impossible'), 'Appairage : état de l\'appairage illisible → « Donnée inconnue » et sa raison');
+  await pr.unroute('**/api/vigie/reglages');
+  hub.fermer();
+  pr.fautes = pr.fautes.filter((f) => !/status of 500/.test(f));
+  await sansFaute(pr, 'reglages-appairage.html');
+  await pr.ctx.close();
+}
+
+async function pageEtats(nav, st) {
+  const pr = await ouvrir(nav, st);
+  const b = await aller(pr, st, 'reglages-etats-vides.html');
+  eq(await b.locator('main .cat > section.p').count(), 3, 'États vides : trois cartes (vide, désactivé, inconnu)');
+  ok((await b.locator('main').innerText()).includes('Le bloc a des données'), 'États vides : état actuel du bloc sur cette Station (avec données)');
+  await sansFaute(pr, 'reglages-etats-vides.html');
+  await pr.ctx.close();
+}
+
+// Ancienne Station en mode simple (clé `mode = "simple"` d'un ancien station.toml, acceptée et ignorée) à
+// un récepteur : toutes les fonctions, 4 récepteurs au plus ; un deuxième récepteur s'ajoute par la page
+// Station (« Ajouter un récepteur »).
+async function ancienneSimple(nav, a) {
+  const st = new Station(a.station, a.faux, { chaines: ['toit'], mode: 'simple' });
+  try {
+    await st.lancer();
+    await st.connexion();
+    const vg0 = await st.lire('/api/vigie');
+    ok(!('mode' in vg0) && vg0.max_receivers === 4, 'Ancienne clé « mode = simple » : ignorée, 4 récepteurs au plus');
+    const pr = await ouvrir(nav, st);
+    const b = await aller(pr, st, 'reglages-station.html');
+    const p = await portLibre();
+    const faux = spawn(a.faux, ['rtcm', '12479', String(p)], { stdio: 'ignore' });
+    st.procs.push(faux);
+    await choisir(b, '[data-form="rx"] [data-f="device"]', '');
+    await b.locator('[data-form="rx"] [data-f="address"]').fill('127.0.0.1:' + p);
+    const pid = st.proc.pid;
+    await b.locator('[data-ra="rxAjout"]').click();
+    await st.relance(pid);
+    const vg = await st.lire('/api/vigie');
+    eq([vg.mode, vg.receivers], [undefined, 2], 'Ancienne Station simple : deuxième récepteur ajouté, 2 récepteurs');
+    await sansFaute(pr, 'ancienne Station simple');
+    await pr.ctx.close();
+  } finally { st.arreter(); st.nettoyer(); }
+}
+
+// Ancienne Station Master : nom du programme rtkc-station-master et trace
+// mode-transition/legacy-edition → réglages gardés, toutes les fonctions, aucun interrupteur de mode.
+async function master(nav, a) {
+  const st = new Station(a.station, a.faux, { chaines: ['toit'], nom: 'rtkc-station-master', master: true });
+  try {
+    await st.lancer();
+    await st.connexion();
+    const vg = await st.lire('/api/vigie');
+    ok(!('mode' in vg) && vg.max_receivers === 4, 'Ancienne Master (un récepteur) : 4 récepteurs au plus, aucun mode');
+    const set = await st.lire('/api/settings');
+    eq([set.station.name, set.pipelines.length, set.pipelines[0].outputs.length], ['Essai Vigie', 1, 2], 'Ancienne Master : réglages gardés (nom, récepteur, sorties)');
+    const pr = await ouvrir(nav, st);
+    const b = await aller(pr, st, 'reglages-avance.html');
+    eq(await b.locator('[data-ra="pro"], [data-form="mode"]').count(), 0, 'Ancienne Master : aucun interrupteur de mode dans la page');
+    eq(await b.locator('[role="switch"][data-ra]').count(), 3, 'Ancienne Master : les trois fonctions dans la page');
+    await sansFaute(pr, 'ancienne Master');
+    await pr.ctx.close();
+  } finally { st.arreter(); st.nettoyer(); }
+}
+
+(async () => {
+  const a = args();
+  const nav = await navigateur();
+  try {
+    {
+      const st = new Station(a.station, a.faux, { chaines: ['toit', 'mat'] });
+      try {
+        await st.lancer();
+        await st.connexion();
+        const vg = await st.lire('/api/vigie');
+        ok(!('mode' in vg) && vg.max_receivers === 4, 'Station d\'essai : aucun mode, 4 récepteurs au plus');
+        await affichage(nav, st, a.page);
+        if (/^reglages(-r\d)?\.html$/.test(a.page)) await pageRecepteur(nav, st, a.page);
+        else if (a.page === 'reglages-station.html') await pageStation(nav, st);
+        else if (a.page === 'reglages-donnees.html') await pageDonnees(nav, st);
+        else if (a.page === 'reglages-avance.html') await pageAvance(nav, st, a);
+        else if (a.page === 'reglages-appairage.html') await pageAppairage(nav, st);
+        else if (a.page === 'reglages-etats-vides.html') await pageEtats(nav, st);
+      } finally { st.arreter(); st.nettoyer(); }
+    }
+    if (a.page === 'reglages-avance.html') { await ancienneSimple(nav, a); await master(nav, a); }
+    console.log(`${a.page} : ${n} vérifications, tout est bon`);
+  } finally { await nav.close(); }
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Doublure de rclone pour les essais de rinex.rs (oracle Rust et banc C) : seule la commande
+# `copyto SOURCE DÉPÔT:CHEMIN --copy-links` est connue ; la copie va dans
+# $FAUX_RCLONE_DIR/<dépôt>/<chemin>. Aucun réseau. Consignes lues dans $FAUX_RCLONE_DIR/ctl
+# (une par ligne) :
+#   sleep S        attendre S secondes avant chaque copie
+#   fail MOTIF     échouer (code 1, deux lignes sur stderr) si la cible contient MOTIF
+#   failnl MOTIF   échouer (code 3) avec une dernière ligne vide sur stderr
+#   silent MOTIF   échouer (code 4) sans rien écrire
+#   latin MOTIF    échouer (code 5) avec un octet hors UTF-8 sur stderr
+#   big            écrire plus de 1 Mio sur stdout, puis sortir sans copier
+#   bigerr         écrire plus de 64 Kio sur stderr, puis sortir sans copier
+#                  (sinon la copie se ferait ou non selon que la Station tue la doublure avant
+#                  ou après : course propre à la doublure, sans rapport avec la Station)
+#   out TEXTE      écrire TEXTE sur stdout
+# Journal : $FAUX_RCLONE_DIR/rclone.log (arguments, source /proc/<pid>/fd/<n> masquée).
+d=${FAUX_RCLONE_DIR:?FAUX_RCLONE_DIR absent}
+printf '%s\n' "$*" | sed 's#/proc/[0-9]*/fd/[0-9]*#SRC#' >> "$d/rclone.log"
+[ "$1" = copyto ] || { echo "commande inconnue : $1" >&2; exit 2; }
+src=$2
+dst=$3
+if [ -f "$d/ctl" ]; then
+    while IFS=' ' read -r cmd arg; do
+        case $cmd in
+        sleep) sleep "$arg" ;;
+        fail) case $dst in *"$arg"*)
+            printf 'erreur 1\n  NOTICE: échec simulé pour %s  \n' "$dst" >&2
+            exit 1 ;;
+            esac ;;
+        failnl) case $dst in *"$arg"*)
+            printf 'ligne\n\n' >&2
+            exit 3 ;;
+            esac ;;
+        silent) case $dst in *"$arg"*) exit 4 ;; esac ;;
+        latin) case $dst in *"$arg"*)
+            printf 'mauvais \351t\303\251\r\n' >&2
+            exit 5 ;;
+            esac ;;
+        big) head -c 1100000 /dev/zero | tr '\0' 'a'; exit 0 ;;
+        bigerr) head -c 70000 /dev/zero | tr '\0' 'b' >&2; exit 0 ;;
+        out) printf '%s\n' "$arg" ;;
+        esac
+    done < "$d/ctl"
+fi
+case $dst in
+*:*) ;;
+*) echo "destination sans dépôt" >&2; exit 1 ;;
+esac
+remote=${dst%%:*}
+path=${dst#*:}
+mkdir -p "$d/$remote/$(dirname "$path")" && cat "$src" > "$d/$remote/$path"

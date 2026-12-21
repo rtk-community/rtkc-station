@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Bibliothèques C que la Station C lie (page « À propos », /ui/bibliotheques.json), lues par
+# station-reseau/ui_construire.py. Une ligne par option de lien `-l…` de la ligne de liens de
+# l'exécutable (SRLIBS de reseau.mk, -lpthread, LDLIBS) : ui_construire.py refuse une option
+# absente d'ici, et l'essai `bibliotheques` (make test-station-c) compare la liste à ce que
+# l'exécutable charge vraiment (readelf -d). La licence est écrite ici, relue dans les fichiers de
+# licence des projets (colonne « source de la licence ») ; la version est lue à la construction
+# dans le fichier pkg-config de la bibliothèque (ou dans la base apk pour musl).
+#
+# lien	nom affiché	module pkg-config (version)	licence (SPDX)	source de la licence
+-levent_core	libevent	libevent_core	BSD-3-Clause	LICENSE de libevent (https://github.com/libevent/libevent)
+-levent_extra	libevent	libevent_extra	BSD-3-Clause	LICENSE de libevent
+-levent_openssl	libevent	libevent_openssl	BSD-3-Clause	LICENSE de libevent
+-lssl	OpenSSL	libssl	Apache-2.0	LICENSE.txt d'OpenSSL 3 (https://www.openssl.org/source/license.html)
+-lcrypto	OpenSSL	libcrypto	Apache-2.0	LICENSE.txt d'OpenSSL 3
+-lz	zlib	zlib	Zlib	LICENSE de zlib (https://zlib.net/zlib_license.html)
+-ljansson	Jansson	jansson	MIT	LICENSE de Jansson (https://github.com/akheron/jansson)
+# Fonctions de la bibliothèque C elle-même (mathématiques, fils d'exécution) : rangées sous la
+# bibliothèque C du système, choisie selon le compilateur (musl pour le paquet statique, glibc sinon).
+-lm	libc	-	-	-
+-lpthread	libc	-	-	-
+libc:musl	musl	apk:musl	MIT	COPYRIGHT de musl (https://musl.libc.org)
+libc:glibc	GNU C Library	-	LGPL-2.1-or-later	COPYING.LIB de la glibc (https://www.gnu.org/software/libc/)

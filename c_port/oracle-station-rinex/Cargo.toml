@@ -1,0 +1,40 @@
+# Oracle de parité du port C de station-core, lot A, tranche 2 (rinex en réseau, boucles de
+# fond, déclaration au hub) : projet Cargo séparé (espace de travail vide), hors du Cargo.toml
+# racine. Il joue les scénarios Rust sur 127.0.0.1 (doublure de rclone, faux hub) et écrit le
+# corpus que le programme d'essai C (station-rinex/tests) relit. Dépendances et Cargo.lock
+# recopiés d'oracle-station (versions du Cargo.lock racine).
+[package]
+name = "station-rinex-oracle"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+station-core = { path = "../../oracle/crates/station-core" }
+gnss-codec = { path = "../../oracle/crates/gnss-codec" }
+gnss-engine = { path = "../../oracle/crates/gnss-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+toml_edit = "0.25"
+chrono = "0.4"
+axum = "0.8"
+libc = "0.2"
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+flate2 = "1"
+tokio = { version = "1", features = ["full"] }
+url = "=2.5.8"
+idna = "=1.1.0"
+idna_adapter = "=1.2.2"
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = "=2.4.0"
+ring = "=0.17.14"
+bytes = "1"
+base64 = "0.22"
+
+[profile.release]
+debug = false

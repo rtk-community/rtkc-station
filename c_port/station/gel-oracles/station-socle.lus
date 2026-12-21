@@ -1,0 +1,8 @@
+68141b27c43a15e0c1e6de49ea5b98a18480b298c72b4cd236cc2c5bc683c38c  deploy/station/station.example.toml
+a27950bd118c368238ee32590fb50f88e06bf326f935d24bf5ad78d558dad4a4  crates/gnss-engine/tests/data/tlsg-galileo-extrait.rnx
+dd25400fe7d316f6cb2d67be21728c9a19c179758992e25011c6852ad9b8d8f8  c_port/station/tests/gel-socle/station-master-quatre-recepteurs.toml
+b37fd7bce743959d9c1e915c0d5be45ccb6550db5d50d89e36f94d3c7fc361e2  c_port/station/tests/gel-socle/chaines-brutes.txt
+d205b395b690886bf07d8658a5f8d414bd26fe58b3da8d9355b138de9c463b34  c_port/station/tests/gel-socle/generique.txt
+c822ee959625056f44da27d618730052489f2b12e42cb01fd304e90139cadcb0  c_port/station/tests/gel-socle/gzip-flate2.bin
+7c9923a6f14d6021ec0fcf738f797b2a0df10fc3ad45e30e437999a3c83c4386  c_port/station/tests/gel-socle/ign-calcul-gnss-en-ligne.txt
+9bf2fc277b73560e9ad7c8ae510a0470938961e8d41e56e379862ce75b12dfa2  c_port/station/tests/gel-socle/rtklib.pos

@@ -1,0 +1,140 @@
+# Sauvegarder les données de la Station (PC local, Google Drive, OneDrive)
+
+À faire **une fois**, à l'installation. Ensuite la Station sauvegarde toute seule. Rien de ce guide
+n'est allumé par défaut : tant que la section `[backup]` de `station.toml` est absente ou en
+commentaire, la Station ne sauvegarde et n'envoie rien nulle part.
+
+## 1. Ce qui est sauvegardé
+
+Dans une archive **chiffrée** (programme `age`), la Station met :
+
+| Donnée | Où elle est |
+| --- | --- |
+| Position de la base : coordonnées corrigées (`llh` ou `ecef`), hauteur d'antenne (`antenna_height_m`), type d'antenne (`antenna`) | `station.toml` |
+| Point de montage (`mountpoint`), casters, récepteurs, tous les réglages | `station.toml` |
+| Copies de `station.toml` d'**avant chaque correction** (on peut revenir en arrière) | à côté de `station.toml` |
+| Mots de passe, jetons, certificats | dossier `secrets/` |
+| Journaux (`corrections.jsonl`, `firmware.jsonl`, `backups.jsonl`…), curseurs du hub, sauvegardes de configuration des récepteurs | dossier d'état |
+
+**Pas sauvegardés** : les programmes, les firmwares des récepteurs, les enregistrements RINEX et
+RTCM (trop gros ; pour eux, voir le réglage `push` d'une sortie `rinex` (`[[pipeline.output]]`) dans `station.example.toml`).
+
+## 2. Pourquoi c'est sans risque d'envoyer ça dans un cloud
+
+La Station chiffre l'archive **avant** de l'envoyer, avec votre **clé publique**. La clé privée
+(celle qui déchiffre) reste sur votre ordinateur, jamais sur la Station. Google ou Microsoft ne
+voient qu'un fichier illisible : ni la position de la base, ni les mots de passe. Si le compte
+cloud est piraté, l'archive reste illisible.
+
+**Attention : perdre la clé privée = perdre les sauvegardes.** Gardez-en une copie à part (clé USB
+rangée, gestionnaire de mots de passe). Ne la mettez jamais dans le même cloud que les archives.
+
+## 3. Étape 1 : créer la paire de clés (sur votre PC, pas sur la Station)
+
+Sur votre PC (Windows : dans WSL ; Linux ou Mac : dans un terminal), avec le programme `age` :
+
+```bash
+age-keygen -o cle-station.txt
+```
+
+Le fichier `cle-station.txt` contient la clé **privée** ; la ligne « Public key: age1… » affichée
+à l'écran est la clé **publique**. Notez la clé publique : c'est elle qu'on donne à la Station.
+Sans `age` sur le PC, on peut aussi la créer avec la Station :
+`rtkc-station --backup-keygen cle-station.txt`, puis copier `cle-station.txt` sur le PC et
+l'**effacer de la Station**.
+
+## 4. Étape 2 : copie locale (clé USB, second disque, ou dossier réseau du PC)
+
+Dans `station.toml` :
+
+```toml
+[backup]
+dir = "/media/usb/rtkc-station"   # clé USB ou second disque branché sur la Station
+recipients = ["age1…"]                  # votre clé PUBLIQUE
+every_h = 24
+keep = 14
+```
+
+Pour avoir la copie **sur votre PC** : soit vous recopiez de temps en temps le dossier de la clé
+USB, soit vous montez un dossier partagé du PC sur la Station et vous mettez son chemin dans `dir`.
+Les archives restent chiffrées dans tous les cas.
+
+## 5. Étape 3 : copie dans le cloud (Google Drive ou OneDrive)
+
+La Station envoie vers le cloud avec **rclone**. Les identifiants du cloud restent dans la
+configuration de rclone, jamais dans `station.toml`.
+
+Sur la Station :
+
+```bash
+sudo apt install rclone
+sudo rclone config
+```
+
+Dans `rclone config` : « n » (nouveau dépôt), un nom (par exemple `monnuage`), puis le type
+**drive** pour Google Drive ou **onedrive** pour OneDrive. Rclone vous donne ensuite un lien à
+ouvrir dans le navigateur de votre PC pour accepter l'accès avec votre compte ; recopiez le code
+qu'il demande. (La Station n'a pas de navigateur : rclone propose cette méthode « sans écran ».)
+
+Puis dans `station.toml` :
+
+```toml
+[backup]
+dir = "/media/usb/rtkc-station"
+remote = "monnuage:rtkc/ma-station"   # nom du dépôt rclone : dossier dans votre cloud
+recipients = ["age1…"]
+every_h = 24
+keep = 14
+```
+
+Les deux destinations (`dir` et `remote`) peuvent être utilisées en même temps : la meilleure
+protection est une copie locale **et** une copie cloud.
+
+Cette étape est une **action réelle** (la Station contacte un service extérieur) : à ne faire
+qu'avec l'accord du propriétaire de la base. Rappel pour la vie privée : la position d'une base
+peut être sensible ; l'archive est chiffrée, mais indiquez ce stockage dans votre politique de
+confidentialité si la base n'est pas qu'à vous.
+
+## 6. Étape 4 : essayer tout de suite
+
+Sur la Station :
+
+```bash
+rtkc-station --backup-now
+```
+
+L'état (dernière sauvegarde, destinations, erreur éventuelle) s'affiche en bas de l'onglet **État**
+de la Station ; le détail est dans `backups.jsonl`. Vérifiez que l'archive apparaît dans le dossier
+`dir` **et** dans votre Google Drive ou OneDrive.
+
+## 7. Étape 5 : essayer la restauration (une fois, pour être sûr)
+
+Sur votre PC, avec la clé privée :
+
+```bash
+rtkc-station --list-backup archive.age --identity cle-station.txt
+rtkc-station --restore-backup archive.age --identity cle-station.txt --to dossier-neuf
+```
+
+La restauration se fait dans un **dossier neuf** : rien n'est remplacé sur la Station, et chaque
+fichier est vérifié (SHA-256). On recopie ensuite à la main ce qu'il faut, **Station arrêtée**.
+Sans le programme de la Station : `age -d -i cle-station.txt archive.age | tar xz`.
+
+## 8. En cas de panne : refaire une Station à l'identique
+
+1. Installer une Station neuve (guide [installer-station.md](installer-station.md)).
+2. Récupérer la dernière archive (clé USB, Google Drive ou OneDrive).
+3. La restaurer dans un dossier neuf (étape 5 ci-dessus).
+4. Station arrêtée, recopier `station.toml` et `secrets/` ; relancer.
+5. Contrôler dans la Station : coordonnées de la base, hauteur et type d'antenne, point de montage.
+
+## 9. Ce qui n'a pas été essayé
+
+- Le texte vient du manuel (§ 14) et de l'aide du programme ; je n'ai **pas** fait de sauvegarde
+  vers un vrai Google Drive ou OneDrive (il faut un compte et l'accord du propriétaire).
+- Les menus exacts de `rclone config` changent d'une version à l'autre : suivez les questions
+  affichées.
+
+Source : `docs/manuel/fr/manuel.md` (« Sauvegarde automatique chiffrée »),
+`c_port/station-cli/src/st_cli_usage.inc` (options), `deploy/station/station.example.toml`
+(`[station]`, `[backup]`), `c_port/station-diag/src/st_backup.c` (fichiers pris).

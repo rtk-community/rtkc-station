@@ -1,0 +1,22 @@
+# Faux secrets des essais de la Station, déclarés un par un, par leur valeur : un fichier reste
+# lu en entier, et une autre valeur dans le même fichier reste signalée. Repris du .gitleaks.toml
+# du dépôt du hub, réduit aux seules valeurs présentes dans ce dépôt.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "jetons de Station factices des essais Rust (oracle/crates/station-core/src/hub/tests*.rs)"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+regexes = [
+    '''^st1\.fixture\.synthetic-secret$''',
+    '''^st1\.synthetic\.fixture$''',
+]
+
+[[allowlists]]
+description = "identité age factice des essais de la Station (refus d'une clé secrète donnée comme destinataire)"
+targetRules = ["age-secret-key"]
+regexTarget = "secret"
+regexes = [
+    '''^AGE-SECRET-KEY-1GQ9778VQXMMJVE8SK7J6VT8UJ4HDQAJUVSFCWCM02D8GEWQ72PVQ2Y5J33$''',
+]

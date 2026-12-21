@@ -1,0 +1,3 @@
+Résultat de mon logiciel (exemple fabriqué)
+Station BASE
+X: 4100000.123 m  Y: 310000.456 m  Z: 4800000.789 m

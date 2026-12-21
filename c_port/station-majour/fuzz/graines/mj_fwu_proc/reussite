@@ -1,0 +1,10 @@
+#VERSIONA;"UM980","R4.10Build11833"
+þ
+booting...
+1. write efuse from uart
+þdownload to flash
+þþþþþbackup succeed
+þ1. write efuse from uart
+þresetting the cpu
+þ$devicename,COM1*67
+þ#VERSIONA;"UM980","R4.10Build20739"

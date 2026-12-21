@@ -1,0 +1,45 @@
+#!/bin/sh
+# Doublure de rclone pour les essais de backup.rs (oracle Rust et banc C) : commandes
+# `copyto SOURCE DÉPÔT:CHEMIN`, `lsf --files-only DÉPÔT:CHEMIN`, `deletefile DÉPÔT:CHEMIN`. Les
+# fichiers vont dans $FAUX_RCLONE_DIR/<dépôt>/<chemin>. Aucun réseau. Consignes lues dans
+# $FAUX_RCLONE_DIR/ctl (une par ligne) :
+#   failcopy       copyto échoue (code 1, deux lignes sur stderr)
+#   faillsf        lsf échoue (code 1)
+#   faildelete     deletefile échoue (code 1)
+#   extra NOM      lsf annonce aussi NOM (avec des espaces autour)
+#   silent         copyto échoue sans rien écrire
+# Journal : $FAUX_RCLONE_DIR/rclone.log (arguments, chemin de la source réduit à son nom).
+d=${FAUX_RCLONE_DIR:?FAUX_RCLONE_DIR absent}
+printf '%s\n' "$*" | sed 's# /[^ ]*/\([^/ ]*\.tar\.gz\.age\)# SRC/\1#' >> "$d/rclone.log"
+has() { [ -f "$d/ctl" ] && grep -qx "$1" "$d/ctl"; }
+loc() {
+    remote=${1%%:*}
+    path=${1#*:}
+    printf '%s/%s/%s' "$d" "$remote" "$path"
+}
+case $1 in
+copyto)
+    has failcopy && { printf 'erreur 1\n  NOTICE: échec simulé pour %s  \n' "$3" >&2; exit 1; }
+    has silent && exit 4
+    case $3 in *:*) ;; *) echo "destination sans dépôt" >&2; exit 1 ;; esac
+    t=$(loc "$3")
+    mkdir -p "$(dirname "$t")" && cat "$2" > "$t"
+    ;;
+lsf)
+    has faillsf && { echo "lsf impossible" >&2; exit 1; }
+    t=$(loc "$3")
+    [ -d "$t" ] && ls -1 "$t" | sort
+    if [ -f "$d/ctl" ]; then
+        grep '^extra ' "$d/ctl" | while read -r _ nom; do printf '  %s \n' "$nom"; done
+    fi
+    ;;
+deletefile)
+    has faildelete && { echo "suppression impossible" >&2; exit 1; }
+    t=$(loc "$2")
+    rm -f "$t"
+    ;;
+*)
+    echo "commande inconnue : $1" >&2
+    exit 2
+    ;;
+esac

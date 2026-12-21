@@ -1,0 +1,5 @@
+POST
+/api/settings/apply
+content-type: application/json
+
+{"change":{"op":"station_name","name":"x"}}

@@ -1,0 +1,174 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Port de station-core/src/rinex.rs, parties synchrones (lot A, tranche 1) : noms IGS longs,
+ * marqueur, jours, tampon RTCM d'une période sur disque (`open_spool`, `finish_spool`),
+ * relecture en deux passes (types d'observation et canaux, puis écriture au fil de l'eau ; même
+ * empreinte SHA-256 exigée), publication RINEX 3.04/3.05/4.02 (Hatanaka, gzip) par les
+ * écrivains `ge_*` de gnss-engine, `write_period` en mémoire, fichiers d'une période, journal
+ * des envois, reprise des tampons laissés (`recovery_start`, `recovery_inventory_after`,
+ * `publish_closed`, `recover_one`) et fenêtre d'amorçage (`EpochFrames`).
+ * Tranche 2 (st_rinex_run.h) : envoi rclone (`push_files`), rapports d'état, boucle `run`.
+ *
+ * Codes : 0 ; -1 erreur (texte dans err, `{:#}` d'anyhow) ; -2 mémoire épuisée ; -3 erreur
+ * système (`std::io::Error`, texte « … (os error N) » ou message dans err). */
+#ifndef ST_RINEX_H
+#define ST_RINEX_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gnss_engine/ge_obs.h"
+#include "gnss_engine/ge_stream.h"
+#include "station/st_config.h"
+#include "station/st_json.h"
+
+typedef struct {
+    const char *dir;
+    double version;
+    st_rinex_period period;
+    double interval_s;
+    uint32_t keep_days;
+    bool gzip, hatanaka;
+    const char *push;                  /* nullptr : aucun envoi */
+    const char *marker;
+    const st_station_rewrite *station; /* nullptr : aucune */
+} st_rinex_settings;
+
+/* `marker_from(id)`. */
+void st_marker_from(ge_ds *d, const char *id, size_t n);
+/* `file_names(marker, start, period, interval_s)`. */
+void st_rinex_file_names(const char *marker, int64_t start, st_rinex_period period, double interval_s, ge_ds *obs,
+                         ge_ds *nav);
+void st_rinex_obs_file_name(const st_rinex_settings *c, int64_t start, ge_ds *out);
+/* `day_of(start)` : « AAAAMMJJ » (format chrono, année signée hors 0..=9999). */
+void st_rinex_day_of(int64_t start, ge_ds *out);
+void st_rinex_spool_path(const st_rinex_settings *c, int64_t start, ge_ds *out);
+int64_t st_rinex_period_start(ge_epoch t, st_rinex_period period);
+bool st_rinex_keep(const st_rinex_settings *c, const ge_epoch_obs *e, const ge_epoch *last);
+/* `expected_period_files` / `published_period_files` (2 chemins au plus) / `period_files`
+ * (fichiers ordinaires existants). */
+void st_rinex_published_files(const st_rinex_settings *c, int64_t start, bool navigation, ge_ds *day, ge_ds files[2],
+                              size_t *n);
+void st_rinex_period_files(const st_rinex_settings *c, int64_t start, ge_ds *day, ge_ds files[2], size_t *n);
+/* `recovery_start(name, day, now, period)`. */
+bool st_rinex_recovery_start(const char *name, const char *day, int64_t now, st_rinex_period period, int64_t *out);
+
+typedef struct {
+    uint64_t bytes;
+    bool navigation;
+    bool retained; /* tampon gardé pour un envoi (Linux, `push`) */
+} st_rinex_published;
+
+/* `write_period_spool(cfg, spool, start, live)`. */
+[[nodiscard]] int st_rinex_write_period_spool(const st_rinex_settings *c, const char *spool, int64_t start,
+                                              const ge_nav_store *live, uint64_t *bytes, ge_ds *err);
+/* `write_period(cfg, feeder, start, epochs)` (navigation : `nav`, celle du décodeur). */
+[[nodiscard]] int st_rinex_write_period(const st_rinex_settings *c, const ge_nav_store *nav, int64_t start,
+                                        const ge_epoch_obs *epochs, size_t n, uint64_t *bytes, ge_ds *err);
+/* `append_push_journal(dir, line)` : erreur système seulement (-3, texte de std::io::Error). */
+[[nodiscard]] int st_rinex_push_journal(const char *dir, const sj *line, ge_ds *err);
+
+typedef struct {
+    int directory; /* descripteur du dossier du jour (partagé : compte de références) */
+    int *refs;
+    char *name;
+    int64_t start;
+} st_rinex_candidate;
+void st_rinex_candidates_free(st_rinex_candidate *v, size_t n);
+/* `recovery_inventory_after(cfg, now, entries, candidates, after)` : candidats triés. */
+[[nodiscard]] int st_rinex_inventory(const st_rinex_settings *c, int64_t now, size_t entries, size_t candidates,
+                                     int64_t after, st_rinex_candidate **out, size_t *n, bool *partial, ge_ds *err);
+/* `recover_one(cfg, candidate)` (le candidat reste à libérer). */
+[[nodiscard]] int st_rinex_recover_one(const st_rinex_settings *c, const st_rinex_candidate *cand,
+                                       st_rinex_published *out, ge_ds *err);
+
+/* Tampon retenu pour l'envoi (`PublishedPeriod::retained`, Linux) : descripteurs du fichier et
+ * de son dossier, nom et taille publiée. file = -1 : aucun. */
+typedef struct {
+    int file, dir;
+    char *name;
+    uint64_t len;
+} st_rinex_held;
+void st_rinex_held_free(st_rinex_held *h);
+/* `recover_one` avec le tampon retenu (si `push`) dans *held (initialisé à {-1, -1}). */
+[[nodiscard]] int st_rinex_recover_one_held(const st_rinex_settings *c, const st_rinex_candidate *cand,
+                                            st_rinex_published *out, st_rinex_held *held, ge_ds *err);
+/* `write_closed_bg` (partie bloquante) : tampon fermé `fd` (repris et fermé), publié depuis le
+ * dossier du jour avec la navigation `nav` ; *held comme ci-dessus. */
+[[nodiscard]] int st_rinex_write_closed(const st_rinex_settings *c, int fd, int64_t start, const ge_nav_store *nav,
+                                        st_rinex_published *out, st_rinex_held *held, ge_ds *err);
+
+/* ---- Durées de la clôture d'une période (propre au C, sans équivalent Rust) ---------------- *
+ * Étapes chronométrées sur une horloge monotone : `reprise` (inventaire de la passe de reprise),
+ * `snapshot` (tampon fermé, dossier du jour, identité du tampon vérifiée), `ecriture` (relecture
+ * du tampon, RINEX écrit et compressé), `publication` (fichiers temporaires créés, fsync,
+ * renommage, seconde vérification du tampon), `envoi` (rclone), `nettoyage` (tampon effacé).
+ * Les autres valeurs ne sont pas chronométrées : elles nomment l'étape d'une erreur (`occupee` :
+ * clôture refusée, publication précédente encore en cours ; `tampon` : ouverture ou écriture du
+ * tampon de la période ouverte). */
+typedef enum {
+    ST_RXP_REPRISE,
+    ST_RXP_SNAPSHOT,
+    ST_RXP_ECRITURE,
+    ST_RXP_PUBLICATION,
+    ST_RXP_ENVOI,
+    ST_RXP_NETTOYAGE,
+    ST_RXP_TIMED, /* nombre d'étapes chronométrées */
+    ST_RXP_OCCUPEE = ST_RXP_TIMED,
+    ST_RXP_TAMPON,
+    ST_RXP_COUNT,
+    ST_RXP_NONE = -1
+} st_rinex_phase;
+/* Nom de l'étape (« snapshot »…), nullptr hors de l'énumération. */
+const char *st_rinex_phase_name(int phase);
+/* Horloge monotone injectable (ns) ; appelée depuis la boucle et depuis le fil de publication. */
+typedef int64_t (*st_rinex_mono)(void *arg);
+int64_t st_rinex_mono_default(void *arg);
+typedef struct {
+    st_rinex_mono mono; /* nullptr : CLOCK_MONOTONIC */
+    void *mono_arg;
+    int64_t t0, mark, extra_ns; /* extra_ns : durée comptée avant t0 (inventaire d'une reprise) */
+    int cur;                    /* étape en cours (ST_RXP_NONE : aucune) */
+    int64_t ns[ST_RXP_TIMED];
+    bool seen[ST_RXP_TIMED];
+    bool stopped;
+    int64_t total_ns;
+} st_rinex_timing;
+/* Départ du chronomètre, dans l'étape `phase`. */
+void st_rinex_timing_start(st_rinex_timing *t, st_rinex_mono mono, void *arg, int phase);
+/* Ferme l'étape en cours et ouvre `phase` (sans effet si t est nullptr ou arrêté). */
+void st_rinex_timing_enter(st_rinex_timing *t, int phase);
+/* Ferme l'étape en cours (qui reste l'étape d'une éventuelle erreur) ; total en ns. */
+int64_t st_rinex_timing_stop(st_rinex_timing *t);
+/* `recover_one_held` et `write_closed` chronométrés (tm peut être nullptr : mêmes effets). */
+[[nodiscard]] int st_rinex_recover_one_held_timed(const st_rinex_settings *c, const st_rinex_candidate *cand,
+                                                  st_rinex_published *out, st_rinex_held *held, st_rinex_timing *tm,
+                                                  ge_ds *err);
+[[nodiscard]] int st_rinex_write_closed_timed(const st_rinex_settings *c, int fd, int64_t start,
+                                              const ge_nav_store *nav, st_rinex_published *out, st_rinex_held *held,
+                                              st_rinex_timing *tm, ge_ds *err);
+
+/* `open_spool(cfg, start, frames)` : descripteur (ajout) du tampon, trames écrites. */
+[[nodiscard]] int st_rinex_open_spool(const st_rinex_settings *c, int64_t start, const ge_sv *frames, size_t n,
+                                      int *fd, ge_ds *err);
+/* `finish_spool(writer, healthy)` : 0, ou -3 (« tampon ayant subi une erreur d'ecriture
+ * conserve ») ; le descripteur reste à fermer. */
+[[nodiscard]] int st_rinex_finish_spool(int fd, bool healthy, ge_ds *err);
+
+/* `EpochFrames` : fenêtre d'amorçage bornée. */
+typedef struct {
+    ge_sv *frames; /* copies possédées */
+    size_t n, cap;
+    size_t bytes;
+    bool valid;
+    size_t max_bytes, max_frames;
+} st_epoch_frames;
+void st_epoch_frames_new(st_epoch_frames *f, size_t max_bytes, size_t max_frames);
+void st_epoch_frames_free(st_epoch_frames *f);
+/* `push(frame)` : vrai au premier dépassement ; -2 (mémoire) dans *oom. */
+bool st_epoch_frames_push(st_epoch_frames *f, const void *p, size_t n, bool *oom);
+/* `rotate()` : vrai et *out (trames possédées, à libérer par st_epoch_frames_free) si la
+ * fenêtre était valide. */
+bool st_epoch_frames_rotate(st_epoch_frames *f, st_epoch_frames *out);
+
+#endif

@@ -1,0 +1,1 @@
+{"hub_instance_id":"hub-1","oldest_available_seq":1,"last_seq":3,"next_after":3,"events":[{"seq":1,"type":"a"},{"seq":2,"type":"b"},{"seq":3,"type":"state_changed"}]}

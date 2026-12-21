@@ -1,0 +1,59 @@
+name: Problème / Bug
+description: >-
+  Signaler un problème de la Station (pas une faille de sécurité : voir SECURITY.md).
+  / Report a Station problem (not a security vulnerability: see SECURITY.md).
+labels: ["problème"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Aucun mot de passe, clé, jeton, adresse privée ni point de montage réel dans ce formulaire.
+        / No password, key, token, private address or real mountpoint in this form.
+  - type: input
+    id: version
+    attributes:
+      label: Version (commit ou étiquette) / Version (commit or tag)
+      description: "rtkc-station --version"
+    validations:
+      required: true
+  - type: dropdown
+    id: machine
+    attributes:
+      label: Machine
+      options:
+        - Raspberry Pi (64 bits / 64-bit)
+        - Raspberry Pi (32 bits / 32-bit)
+        - PC x86_64
+        - Conteneur / Container
+        - Autre / Other
+    validations:
+      required: true
+  - type: input
+    id: recepteur
+    attributes:
+      label: Récepteur et format / Receiver and format
+      description: "ex. / e.g. u-blox (UBX), Septentrio (SBF), RTCM 3"
+  - type: textarea
+    id: etapes
+    attributes:
+      label: Pour reproduire / Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: observe
+    attributes:
+      label: Observé / Observed
+    validations:
+      required: true
+  - type: textarea
+    id: attendu
+    attributes:
+      label: Attendu / Expected
+    validations:
+      required: true
+  - type: textarea
+    id: journal
+    attributes:
+      label: Journal (relu, sans secret) / Log (checked, no secret)
+      description: "journalctl -u rtkc-station"
+      render: text

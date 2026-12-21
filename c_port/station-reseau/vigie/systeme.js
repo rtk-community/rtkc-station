@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « Système », sous-onglet « Machine ». Design : dessin
+// systeme.html (generateur/pages.py systeme). Sources : /api/monitor (processeur, température,
+// mémoire, le boîtier), /api/monitor/history (courbes, en mémoire depuis le démarrage du programme,
+// 24 h au plus), /api/diagnostics (interfaces réseau, route, alimentation, modèle), /api/system
+// (système d'exploitation), /api/vigie (numéro de série).
+/* global Vigie, VigieSys */
+(function () {
+  "use strict";
+  var S = VigieSys, esc = S.esc, nb = S.nb;
+  var LIMITE_TEMP = 80; // °C : seuil d'alerte de la surveillance (st_monitor.c)
+
+  var T = {
+    fr: {
+      h1: "Machine", intro: "Le micro-ordinateur qui fait tourner la Station. Courbes sur les dernières 24 heures.",
+      cpu: "Processeur", temp: "Température", mem: "Mémoire",
+      pointe: function (v, h) { return "pointe à " + v + " % à " + h; },
+      depuis: function (h) { return " (courbe depuis " + h + ", démarrage du programme)"; },
+      enCours: "courbe en préparation : un point toutes les 10 s",
+      limite: "limite " + LIMITE_TEMP + " °C", tempAbsente: "capteur de température absent : non mesurée",
+      memSub: function (u, t) { return u + " utilisés sur " + t; },
+      reseau: "Réseau", secours: "secours 4G prêt", passerelle: function (g, i) { return "passerelle " + g + " sur " + i; }, sansRoute: "aucune route par défaut",
+      cols: ["Interface", "Type", "Adresse", "Vitesse ou signal", "État"],
+      cable: "Câble réseau", wifi: "Wi-Fi", mobile: "Modem mobile", autre: "Autre",
+      utilisee: "Utilisée", prete: "Prête", coupee: "Coupée", qualite: function (q) { return "qualité " + q + " %"; },
+      boitier: "Le boîtier", modele: "Modèle", systeme: "Système", allume: "Allumé depuis", alim: "Alimentation",
+      heure: "Heure", serie: "Numéro de série", nom: "Nom sur le réseau", noyau: "Noyau", cpus: "Processeurs", charge: "Charge (1, 5, 15 min)",
+      modeleInconnu: "non annoncé par le système", serieAbsente: "non disponible : le système ne donne pas de numéro de série",
+      synchro: "synchronisée (NTP)", nonSynchro: "non synchronisée (NTP)", nonDispo: "non disponible",
+      alimNonMesuree: function (d) { return "non mesurée" + (d ? " : " + d : ""); },
+      alimSousTension: function (n) { return n + " sous-tension" + (n > 1 ? "s" : "") + " depuis le démarrage"; }
+    },
+    en: {
+      h1: "Machine", intro: "The small computer that runs the Station. Curves over the last 24 hours.",
+      cpu: "CPU", temp: "Temperature", mem: "Memory",
+      pointe: function (v, h) { return "peak at " + v + " % at " + h; },
+      depuis: function (h) { return " (curve since " + h + ", program start)"; },
+      enCours: "curve being built: one point every 10 s",
+      limite: "limit " + LIMITE_TEMP + " °C", tempAbsente: "no temperature sensor: not measured",
+      memSub: function (u, t) { return u + " used of " + t; },
+      reseau: "Network", secours: "4G backup ready", passerelle: function (g, i) { return "gateway " + g + " on " + i; }, sansRoute: "no default route",
+      cols: ["Interface", "Type", "Address", "Speed or signal", "State"],
+      cable: "Network cable", wifi: "Wi-Fi", mobile: "Mobile modem", autre: "Other",
+      utilisee: "In use", prete: "Ready", coupee: "Off", qualite: function (q) { return "quality " + q + " %"; },
+      boitier: "The box", modele: "Model", systeme: "System", allume: "On since", alim: "Power supply",
+      heure: "Clock", serie: "Serial number", nom: "Network name", noyau: "Kernel", cpus: "Processors", charge: "Load (1, 5, 15 min)",
+      modeleInconnu: "not reported by the system", serieAbsente: "not available: the system gives no serial number",
+      synchro: "synchronised (NTP)", nonSynchro: "not synchronised (NTP)", nonDispo: "not available",
+      alimNonMesuree: function (d) { return "not measured" + (d ? ": " + d : ""); },
+      alimSousTension: function (n) { return n + " under-voltage event" + (n > 1 ? "s" : "") + " since start-up"; }
+    }
+  };
+
+  function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
+  function charger(api) {
+    return Promise.all([lire(api, "/api/monitor"), lire(api, "/api/monitor/history?minutes=1440&points=96"), lire(api, "/api/diagnostics"), lire(api, "/api/system")])
+      .then(function (r) { return { mon: r[0], hist: r[1], diag: r[2], sys: r[3] }; });
+  }
+
+  function f1(x) { return (Math.round(x * 10) / 10).toFixed(1); }
+  // Courbe de la tuile (pages.py systeme spark) : rien n'est dessiné sous deux points.
+  function spark(vals, lo, hi, col) {
+    var W = 300, H = 56, pts = "";
+    var v = vals.filter(function (x) { return nb(x) !== null; });
+    var path = "";
+    if (v.length >= 2) {
+      v.forEach(function (x, i) {
+        var y = H - 4 - (Math.min(hi, Math.max(lo, x)) - lo) / (hi - lo) * (H - 8);
+        pts += (i ? "L" : "M") + f1(i / (v.length - 1) * W) + " " + f1(y);
+      });
+      path = '<path d="' + pts + "L" + W + " " + H + "L0 " + H + 'z" fill="' + col + '" fill-opacity=".12"/><path d="' + pts + '" fill="none" stroke="' + col +
+        '" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+    }
+    return '<svg aria-hidden="true" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" style="width:100%;height:' + H + 'px;display:block">' + path + "</svg>";
+  }
+  function tuile(label, val, unit, sub, svg) {
+    return '<div class="p c4" style="display:flex;flex-direction:column;gap:10px"><div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span style="font-size:13px;color:var(--ink2)">' + esc(label) + "</span>" +
+      '<span style="margin-left:auto" class="kpi"><span style="font-family:' + S.MONO + ';font-weight:500">' + esc(val) + '</span></span><span style="font-size:13px;color:var(--ink2)">' + esc(unit) + "</span></div>" +
+      svg + '<span style="font-size:12.5px;color:var(--mut)">' + esc(sub) + "</span></div>";
+  }
+  function serie(h, k) { return h && Array.isArray(h[k]) ? h[k] : []; }
+  // Sous-titre d'une courbe : pointe (processeur), début de la courbe s'il y a moins de 24 h.
+  function debut(lg, h) {
+    var t = serie(h, "t");
+    if (t.length < 2) { return ""; }
+    return t[t.length - 1] - t[0] < 23.5 * 3600000 ? T[lg].depuis(S.heureMinute(new Date(t[0]))) : "";
+  }
+
+  function tuiles(lg, mon, h) {
+    var t = T[lg], ho = (mon && mon.host) || {}, ts = serie(h, "t");
+    var cpu = serie(h, "cpu"), temp = serie(h, "temp"), mem = serie(h, "mem");
+    var sub;
+    var imax = -1;
+    cpu.forEach(function (x, i) { if (nb(x) !== null && (imax < 0 || x > cpu[imax])) { imax = i; } });
+    if (cpu.filter(function (x) { return nb(x) !== null; }).length < 2) { sub = t.enCours; }
+    else { sub = t.pointe(Vigie.nombre(Math.round(cpu[imax]), lg), S.heureMinute(new Date(ts[imax]))) + debut(lg, h); }
+    var html = tuile(t.cpu, nb(ho.cpu_pct) !== null ? Vigie.nombre(Math.round(ho.cpu_pct), lg) : "—", "%", sub, spark(cpu, 0, 100, "var(--G)"));
+    var tv = temp.filter(function (x) { return nb(x) !== null; });
+    var lo = Math.min(30, Math.floor(Math.min.apply(null, tv.concat([30])) - 5)), hi = Math.max(60, Math.ceil(Math.max.apply(null, tv.concat([60])) + 5));
+    html += tuile(t.temp, nb(ho.temp_c) !== null ? Vigie.nombre(Math.round(ho.temp_c), lg) : "—", "°C",
+      nb(ho.temp_c) === null ? t.tempAbsente : t.limite + (tv.length < 2 ? " · " + t.enCours : debut(lg, h)), spark(temp, lo, hi, "var(--E)"));
+    var tot = nb(ho.mem_total_mb), pct = nb(ho.mem_used_pct);
+    html += tuile(t.mem, pct !== null ? Vigie.nombre(Math.round(pct), lg) : "—", "%",
+      tot !== null && pct !== null ? t.memSub(S.taille(tot * pct / 100 * 1048576, lg), S.taille(tot * 1048576, lg)) + (mem.length < 2 ? " · " + t.enCours : "") : t.nonDispo,
+      spark(mem, 0, 100, "var(--B)"));
+    return html;
+  }
+
+  function typeInterface(lg, i) {
+    var t = T[lg], n = String(i.name || "");
+    if (i.wireless) { return t.wifi; }
+    if (/^(wwan|ppp|usb|wwp)/.test(n)) { return t.mobile; }
+    if (/^(eth|en)/.test(n)) { return t.cable; }
+    return t.autre;
+  }
+  function vitesse(lg, i) {
+    if (nb(i.speed_mbps) !== null && i.speed_mbps > 0) { return i.speed_mbps >= 1000 ? Vigie.nombre(i.speed_mbps / 1000, lg) + " Gb/s" : Vigie.nombre(i.speed_mbps, lg) + " Mb/s"; }
+    if (nb(i.wifi_quality) !== null) { return T[lg].qualite(Math.round(i.wifi_quality)); }
+    return "—";
+  }
+  function reseau(lg, diag) {
+    var t = T[lg], net = diag && diag.network, e = S.etatBloc("reseau", { diag: diag });
+    if (e !== "donnees") { return S.bloc("reseau", e, lg, "systeme.html"); }
+    var route = net.route_v4 || {}, ifs = net.interfaces.filter(function (i) { return i.name !== "lo"; });
+    var rows = ifs.map(function (i) {
+      var adr = Array.isArray(i.addresses) && i.addresses.length ? i.addresses.join(", ") : "—";
+      var etat = route.iface === i.name ? S.chipc("ok", t.utilisee) : i.state === "up" ? S.chipc("mut", t.prete) : S.chipc("mut", t.coupee);
+      return '<tr><td class="m">' + esc(i.name) + "</td><td>" + esc(typeInterface(lg, i)) + '</td><td class="m">' + esc(adr) + '</td><td class="m">' + esc(vitesse(lg, i)) + "</td><td>" + etat + "</td></tr>";
+    });
+    // En-tête : liaison mobile de secours prête (interface mobile en marche, hors route par défaut), sinon la passerelle.
+    var secours = ifs.some(function (i) { return typeInterface(lg, i) === t.mobile && i.state === "up" && route.iface !== i.name; });
+    return S.card("hub", t.reseau, secours ? t.secours : route.gateway ? t.passerelle(route.gateway, route.iface || "?") : t.sansRoute, S.tbl(t.cols, rows, 520), "c7");
+  }
+
+  function boitier(lg, d) {
+    var t = T[lg], p = d.page, ho = (p.mon && p.mon.host) || {}, dh = (p.diag && p.diag.host) || {}, sys = p.sys || {};
+    // Ni surveillance (/api/monitor) ni bilan (/api/diagnostics) : rien n'est connu du boîtier.
+    if (S.etatBloc("boitier", p) === "inconnu") { return S.bloc("boitier", "inconnu", lg, "systeme.html"); }
+    var modele = ho.model || dh.model || t.modeleInconnu;
+    var alim;
+    var pw = dh.power || {};
+    if (ho.power_measured && Array.isArray(ho.power) && ho.power.length) {
+      alim = ho.power.map(function (x) { return x.label ? x.label + " " + x.value : String(x.value !== undefined ? x.value : ""); }).join(", ");
+    } else if (nb(pw.kernel_undervoltage) && pw.kernel_undervoltage > 0) {
+      alim = t.alimNonMesuree(t.alimSousTension(pw.kernel_undervoltage));
+    } else {
+      var c = p.diag && p.diag.host && Array.isArray(p.diag.host.checks) ? p.diag.host.checks.filter(function (x) { return x.key === "power"; })[0] : null;
+      alim = t.alimNonMesuree(c && c.detail ? c.detail : "");
+    }
+    var up = nb(ho.uptime_s) !== null ? ho.uptime_s : nb(dh.uptime_s);
+    var serieNo = d.vigie && d.vigie.host && d.vigie.host.serial;
+    var body = S.kv(t.modele, modele) + S.kv(t.systeme, sys.os || t.nonDispo) + S.kv(t.allume, up !== null ? S.duree(up, lg) : t.nonDispo) +
+      S.kv(t.alim, alim) + S.kv(t.heure, ho.clock_synced === true ? t.synchro : ho.clock_synced === false ? t.nonSynchro : t.nonDispo) +
+      S.kv(t.serie, serieNo || t.serieAbsente);
+    // Fonctions de l'ancien écran (monitor.js) : nom, noyau, processeurs, charge.
+    body += S.kv(t.nom, ho.hostname || t.nonDispo) + S.kv(t.noyau, ho.kernel || t.nonDispo) +
+      S.kv(t.cpus, nb(ho.cpus) !== null ? String(ho.cpus) : t.nonDispo) +
+      S.kv(t.charge, Array.isArray(ho.load) ? ho.load.map(function (x) { return Vigie.nombre(x, lg, 2); }).join(" · ") : t.nonDispo);
+    return S.card("box", t.boitier, "", body, "c5");
+  }
+
+  function contenu(lg, d) {
+    var t = T[lg], p = d.page || {};
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + reseau(lg, p.diag) + boitier(lg, d) + "</div>";
+    return S.inks(S.svgvars(html));
+  }
+
+  Vigie.page({ onglet: "systeme.html", sous: "systeme.html", titre: { fr: "Système", en: "System" }, intervalle: 10000, injoignable: false,
+    charger: charger, contenu: contenu });
+})();

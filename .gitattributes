@@ -1,0 +1,33 @@
+# Fins de ligne Unix (LF) pour tout ce qui est lu ou exécuté sur Linux (Raspberry Pi, PC, image
+# de conteneur). Sans ces règles, Git pour Windows (core.autocrlf=true par défaut) extrait ces
+# fichiers en CRLF : « /bin/sh\r » introuvable, « set -eu\r » refusé.
+# Mêmes règles générales que dans le dépôt du hub ; ses règles propres à d'autres chemins
+# (hub, caster, banc) sont retirées : aucune ne visait un fichier de la Station.
+
+# Scripts
+*.sh            text eol=lf
+*.py            text eol=lf
+*.sql           text eol=lf
+
+# Images de conteneur et construction
+Dockerfile      text eol=lf
+Dockerfile.*    text eol=lf
+*.Dockerfile    text eol=lf
+Makefile        text eol=lf
+
+# Configuration
+*.yaml          text eol=lf
+*.yml           text eol=lf
+*.conf          text eol=lf
+*.template      text eol=lf
+*.service       text eol=lf
+*.auth          text eol=lf
+*.header        text eol=lf
+.env.example    text eol=lf
+
+# Statistiques de langages de GitHub (Linguist) : la Station livrée est en C23. La Station Rust de
+# référence (oracle/) et les oracles d'essai (c_port/oracle-*) ne servent qu'aux preuves de parité,
+# jamais livrés : ils ne comptent pas dans les langages affichés par GitHub (demande du propriétaire
+# du 14/12/2026). Les fichiers restent dans le dépôt, lus et essayés comme avant.
+oracle/**              linguist-vendored
+c_port/oracle-*/**     linguist-vendored

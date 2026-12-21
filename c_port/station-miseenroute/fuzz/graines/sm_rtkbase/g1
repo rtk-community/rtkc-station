@@ -1,0 +1,12 @@
+[receiver_stream_usb_1]
+stream_usb_1_label=F9P
+stream_usb_1_device=/dev/x
+stream_usb_1_format=ubx
+[ntrip_B]
+svr_addr_b=h
+mnt_name_b=B
+svr_pwd_b=x
+ntrip_b_source=usb_1
+[local_ntrip_caster]
+local_ntripc_user=u
+local_ntripc_pwd=p

@@ -1,0 +1,207 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* --reset-password : `reset_password_cli` de crates/station/src/lib.rs, `uiauth::read_masked`
+ * et `uiauth::reset_local` (station-core/src/uiauth.rs) ; lot A, tranche 2, point 7. Le
+ * mot de passe saisi ou tiré n'est gardé qu'en mémoire effacée (OPENSSL_cleanse). */
+#define _POSIX_C_SOURCE 200809L
+#include "cli_int.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
+
+#include "station/st_etats.h"
+#include "station/st_files.h"
+#include "station/st_system.h"
+#include "station/st_uiauth.h"
+#include "../../station/src/st_util.h"
+
+static void wipe(ge_ds *d)
+{
+    if (d->s) OPENSSL_cleanse(d->s, d->len);
+    ge_ds_free(d);
+}
+
+/* `read_masked(prompt)` : 1 saisie (dans out), 0 rien (pas de terminal, ou ligne vide), -1 et e. */
+static int read_masked(const char *prompt, ge_ds *out, st_err *e)
+{
+    if (!isatty(0)) return 0;
+    fputs(prompt, stderr);
+    fflush(stderr);
+    struct termios old;
+    bool saved = tcgetattr(0, &old) == 0;
+    if (saved) {
+        struct termios quiet = old;
+        quiet.c_lflag &= ~(tcflag_t)ECHO;
+        (void)tcsetattr(0, TCSANOW, &quiet);
+    }
+    int err = 0;
+    for (;;) {
+        char c;
+        ssize_t k = read(0, &c, 1);
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0) {
+            err = errno;
+            break;
+        }
+        if (k == 0) break;
+        ge_ds_ch(out, c);
+        if (c == '\n') break;
+    }
+    if (saved) (void)tcsetattr(0, TCSANOW, &old);
+    fputc('\n', stderr);
+    if (err) {
+        wipe(out);
+        st_err_io(e, err);
+        return -1;
+    }
+    if (!ge_utf8_valid(out->s ? out->s : "", out->len)) {
+        wipe(out);
+        st_err_set(e, "stream did not contain valid UTF-8");
+        return -1;
+    }
+    while (out->len && (out->s[out->len - 1] == '\n' || out->s[out->len - 1] == '\r')) out->s[--out->len] = 0;
+    return out->len ? 1 : 0;
+}
+
+static void err_secret(st_err *e, int r, const char *file)
+{
+    if (r == -EPERM)
+        st_err_set(e, "dossier de secret d'un autre propriétaire");
+    else if (r == -EFBIG)
+        st_err_set(e, "secret trop long");
+    else if (r == -EINVAL)
+        st_err_set(e, "dossier de secret remplacé");
+    else
+        st_err_io(e, -r);
+    if (file) st_err_context(e, "%s : écriture refusée", file);
+}
+
+/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. */
+static int reset_local(const st_config *c, const char *base, const char *chosen, size_t cn, ge_ds *shown, st_err *e)
+{
+    ge_ds gen = {0};
+    if (!chosen) {
+        uint8_t b[15];
+        if (RAND_bytes(b, sizeof b) != 1) memset(b, 0, sizeof b);
+        st_b64_encode(&gen, b, sizeof b, false);
+        OPENSSL_cleanse(b, sizeof b);
+        for (size_t i = 0; i < gen.len; i++)
+            if (gen.s[i] == '+' || gen.s[i] == '/') gen.s[i] = 'x';
+        chosen = gen.s ? gen.s : "";
+        cn = gen.len;
+    }
+    ge_ds line = {0}, m = {0};
+    if (!st_hash_password(chosen, cn, &line, &m)) {
+        st_err_set(e, "%s", m.s ? m.s : "");
+        ge_ds_free(&m);
+        wipe(&gen);
+        return -1;
+    }
+    ge_ds_free(&m);
+    ge_ds file = {0};
+    const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
+    st_rs_join(&file, base, f);
+    ge_ds_ch(&line, '\n');
+    int r = st_cf_replace_secret(file.s, line.s, line.len);
+    wipe(&line);
+    if (r < 0) {
+        err_secret(e, r, file.s);
+        ge_ds_free(&file);
+        wipe(&gen);
+        return -1;
+    }
+    ge_ds_free(&file);
+    ge_ds sess = {0};
+    st_rs_join(&sess, base, ST_SESS_FILE);
+    r = st_cf_remove_secret(sess.s);
+    ge_ds_free(&sess);
+    if (r < 0) {
+        if (r == -EINVAL)
+            st_err_set(e, "dossier de secret remplacé");
+        else
+            st_err_io(e, -r);
+        wipe(&gen);
+        return -1;
+    }
+    st_log("warn", "station_core::uiauth",
+           "connexion : mot de passe réinitialisé sur la machine, tous les appareils déconnectés");
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ge_ds at = {0};
+    st_rfc3339(&at, ts.tv_sec, (uint32_t)ts.tv_nsec);
+    st_etats_record_event_at(base, "securite", "warn", "Mot de passe réinitialisé sur la machine",
+                             "commande rtkc-station --reset-password ; tous les appareils sont déconnectés",
+                             "mot de passe oublié",
+                             "si personne ne l'a fait, quelqu'un a la main sur la machine elle-même (SSH, console) : "
+                             "changez ses accès",
+                             (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, at.s ? at.s : "");
+    ge_ds_free(&at);
+    *shown = gen;
+    return 0;
+}
+
+/* `systemctl try-restart rtkc-station.service` : vrai si lancé et réussi. */
+static bool try_restart(void)
+{
+    fflush(nullptr);
+    pid_t p = fork();
+    if (p < 0) return false;
+    if (p == 0) {
+        execlp("systemctl", "systemctl", "try-restart", "rtkc-station.service", (char *)nullptr);
+        _exit(127);
+    }
+    int st;
+    while (waitpid(p, &st, 0) < 0)
+        if (errno != EINTR) return false;
+    /* Command::status : binaire absent = erreur (comme le code 127 de l'enfant ici). */
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+int st_cli_reset_password(const char *config, st_err *e)
+{
+    st_config c;
+    if (config_load_cli(config, &c, e)) return -1;
+    ge_ds base = {0};
+    if (!st_rs_parent(config, &base)) ge_ds_cat(&base, ".");
+    ge_ds_catn(&base, "", 0);
+    ge_ds p = {0}, again = {0}, shown = {0};
+    int rc = -1;
+    int r = read_masked("Nouveau mot de passe de la station (8 caractères au moins ; vide = généré) : ", &p, e);
+    if (r < 0) goto out;
+    if (r == 1) {
+        if (read_masked("Encore une fois : ", &again, e) < 0) goto out;
+        if (again.len != p.len || (p.len && memcmp(again.s, p.s, p.len))) {
+            st_err_set(e, "les deux saisies diffèrent : rien n'a changé");
+            goto out;
+        }
+    }
+    if (reset_local(&c, base.s, r == 1 ? p.s : nullptr, p.len, &shown, e)) goto out;
+    if (shown.s) {
+        printf("nouveau mot de passe de la station : %s\n", shown.s);
+        printf("(affiché une seule fois : notez-le, puis changez-le dans Réglages › Station)\n");
+    } else {
+        printf("mot de passe de la station remplacé\n");
+    }
+    if (try_restart())
+        printf("service relancé : tous les appareils sont déconnectés\n");
+    else
+        printf("relancer le service (sudo systemctl restart rtkc-station) : tous les appareils seront "
+               "déconnectés\n");
+    rc = 0;
+out:
+    wipe(&p);
+    wipe(&again);
+    wipe(&shown);
+    ge_ds_free(&base);
+    st_config_free(&c);
+    return rc;
+}

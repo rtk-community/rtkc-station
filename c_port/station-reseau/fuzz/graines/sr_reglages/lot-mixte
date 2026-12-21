@@ -1,0 +1,1 @@
+{"changes":[{"op":"input_set","pipeline":"base","index":0,"address":"127.0.0.1:5015"},{"op":"station_name","name":"Essai","tagline":null},{"op":"mode_set","mode":"pro"}]}

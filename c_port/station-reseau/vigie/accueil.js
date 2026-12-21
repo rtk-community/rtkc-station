@@ -1,0 +1,1011 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « État », sous-onglet « Vue d'ensemble » (accueil).
+// Design : dessin accueil.html et ses états -alerte, -panne, -injoignable ; les éléments reprennent
+// les styles du générateur du dessin (generateur/gen.py : chipc, panel_head, btn, kv, node,
+// alert_card, journal, skyplot, bars, chart, chart_block, target), passés ensuite par les mêmes
+// règles que lui (inks : encre des mots d'état ; svgvars : couleurs des dessins dans « style »).
+//
+// Règle (décision D6 du 16/12/2026) : les textes et les valeurs sont ceux de la Station ; ce
+// qu'elle ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7). Sources :
+//   /api/status (chaînes, entrées, sorties, ciel, débit), /api/vigie (identité, mode, matériel),
+//   /api/agents (alertes), /api/vigie/24h (dernières 24 heures par 5 min, disponibilité),
+//   /api/position, /api/pilier et /api/pilier/history (contrôle de position), /api/hub/history
+//   (temps de réponse du hub), /api/journal/etats (journal récent), /api/update (logiciel),
+//   /api/monitor (le boîtier).
+/* global Vigie */
+(function () {
+  "use strict";
+
+  var MONO = "'IBM Plex Mono',ui-monospace,monospace";
+  var DISP = "'Bricolage Grotesque','IBM Plex Sans',sans-serif";
+  var SEUIL_CN0 = 35; // dB-Hz : signal faible (seuil affiché par la page, comme le dessin)
+  var BAISSE_CN0 = 2; // dB-Hz : quart d'heure « signal affaibli » (sous la médiane des 24 h de la chaîne)
+  var DIFFUSION = { ntrip: 1, ntrip_caster: 1, tcp_server: 1, serial: 1 };
+  var ACTIVES = { connected: 1, listening: 1, writing: 1 };
+  var SYS = { G: "G", E: "E", R: "R", C: "B" };
+  var NOM_SYS = { G: "GPS", E: "Galileo", R: "GLONASS", C: "BeiDou", J: "QZSS", I: "NavIC", S: "SBAS" };
+  var ORDRE_SYS = ["G", "E", "R", "C", "J", "I", "S"];
+
+  var choix = 0; // récepteur détaillé (rang dans la liste des chaînes)
+  var debit = { t: 0, octets: null, par: {}, bps: null, parBps: {} }; // débit envoyé, d'un relevé à l'autre
+
+  var ICON = {
+    flux: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
+    chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/>',
+    bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.2 9.5"/>',
+    warn: '<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+    stop: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.800V8.2z"/><path d="m9 9 6 6M15 9l-6 6"/>',
+    antenna: '<path d="M12 21V11"/><circle cx="12" cy="9" r="2"/><path d="M7.5 13a6 6 0 0 1 0-8M16.500 5a6 6 0 0 1 0 8M4.500 15.500a10 10 0 0 1 0-13M19.500 2.500a10 10 0 0 1 0 13"/><path d="M8 21h8"/>',
+    box: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M10.500 12h.01M15 12h3"/>',
+    hub: '<circle cx="12" cy="12" r="3"/><circle cx="4.500" cy="5" r="1.800"/><circle cx="19.500" cy="5" r="1.800"/><circle cx="4.500" cy="19" r="1.800"/><circle cx="19.500" cy="19" r="1.800"/><path d="m6 6.300 3.700 3.500M18 6.300l-3.700 3.500M6 17.700l3.700-3.500M18 17.700l-3.700-3.500"/>',
+    cast: '<path d="M12 20V12"/><path d="M8.500 15.500a5 5 0 1 1 7 0M5.500 18.500a9 9 0 1 1 13 0"/>',
+    pin: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+    down: '<path d="M12 4v11M7.500 11 12 15.500 16.500 11"/><path d="M4.500 20h15"/>',
+    retry: '<path d="M20 12a8 8 0 1 1-2.600-5.900"/><path d="M20 4v5h-5"/>',
+    arrow: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>'
+  };
+
+  // ---- textes
+  var T = {
+    fr: {
+      enService: "En service", aSurveiller: "À surveiller", arretee: "Diffusion arrêtée",
+      enDirect: function (h) { return "en direct · relevé à " + h; },
+      h1ok: "La station diffuse.",
+      h1warn: function (n) { return n > 1 ? "La station diffuse, " + n + " points à surveiller." : "La station diffuse, un point à surveiller."; },
+      h1err: "La station ne diffuse plus.",
+      subOk: function (n, duree, rovers) {
+        return (n > 1 ? "Les " + n + " récepteurs envoient leurs corrections." : "Le récepteur envoie ses corrections.") +
+          " Programme en marche depuis " + duree + ". " + roversTxt(rovers) + " en ce moment.";
+      },
+      subWarn: function (n, titres) {
+        return (n > 1 ? "Les " + n + " récepteurs diffusent et les rovers reçoivent leurs corrections." : "Le récepteur diffuse et les rovers reçoivent leurs corrections.") +
+          " " + titres;
+      },
+      subPartiel: function (k, n) { return k + " récepteur" + (k > 1 ? "s" : "") + " sur " + n + " diffuse" + (k > 1 ? "nt" : "") + "."; },
+      subErr: function (n, sans) {
+        return sans ? "Aucune sortie de diffusion n'est réglée : les rovers ne reçoivent aucune correction de cette base."
+          : "Arrêt sur " + (n > 1 ? "les " + n + " récepteurs" : "le récepteur") + ". Les rovers ne reçoivent plus aucune correction de cette base.";
+      },
+      voirAlertes: function (n) { return n > 1 ? "Voir les " + n + " alertes" : "Voir l'alerte"; },
+      relancer: "Relancer la liaison", diagReseau: "Diagnostic réseau", relance: "Relance demandée.",
+      relanceEchec: function (e) { return "Relance refusée : " + e; },
+      kRx: "Récepteurs qui diffusent", sur: function (n) { return "sur " + n; }, auMax: function (n) { return n + " au maximum"; },
+      kRovers: "Rovers servis", enCeMoment: "en ce moment", plusAucun: "plus aucun",
+      kDebit: "Débit envoyé", lesRx: function (n) { return n > 1 ? "les " + n + " récepteurs" : "le récepteur"; },
+      kDispo: "Disponibilité 24 h", mesurees: function (h) { return h ? "sur " + h + " mesurées" : "pas encore mesurée"; },
+      bandeAria: "Diffusion sur les dernières 24 heures, par quart d'heure",
+      hier: function (h) { return "hier " + h; }, maintenant: "maintenant",
+      bandeVide: "Pas encore de relevé : la bande se remplit par 5 min.",
+      bandeOk: "Aucune coupure sur les quarts d'heure mesurés.",
+      bandeFaible: function (h) { return "Signal affaibli depuis " + h + "."; },
+      bandeCoupures: function (n, h) { return n + " quart" + (n > 1 ? "s" : "") + " d'heure avec coupure, le dernier à " + h + "."; },
+      recepteurs: "Récepteurs", choisir: "choisissez celui à détailler",
+      diffuse: "Diffuse", surveiller: "À surveiller", arrete: "Arrêté", sansSortie: "Sans diffusion",
+      modeleInconnu: "matériel non annoncé (1033)", sat: "sat.",
+      ajouter: "Ajouter un récepteur", branches: function (n, m) { return n + " sur " + m + " branchés"; },
+      detail: "Détail", recepteur: function (k, l) { return "Récepteur " + k + (l ? " · " + l : ""); },
+      pointMontage: function (m, mp) { return m + ", point de montage " + mp; }, sansPoint: "sans point de montage",
+      ciel: "Carte du ciel", cielAria: "Carte du ciel : position des satellites au-dessus de l'antenne",
+      utilisesVus: function (u, v) { return u + " utilisés · " + v + " vus"; },
+      cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu mais pas utilisé.",
+      cielSansPos: function (n) { return "Position de " + n + " satellite" + (n > 1 ? "s" : "") + " inconnue : il faut les éphémérides et la position de la base."; },
+      faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " sous " + SEUIL_CN0 + " dB-Hz."; },
+      zone: function (a, b, e) { return "Zone hachurée : signal affaibli entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
+      signal: "Force du signal", seuil: "seuil " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " utilisés"; },
+      moy: function (v) { return "moy. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "sous le seuil : " + n; },
+      nonUtilise: function (n) { return "non utilisé : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
+      position: "Position", figee: "Référence figée", nonDeclaree: "Position non déclarée",
+      lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue",
+      ecartDirect: "Écart en direct", posAria: "Écart entre la position mesurée en direct et la position de référence, sur 24 heures",
+      etatPilier: { ok: "contrôle de position : stable", drift: "contrôle de position : écart à vérifier", moved: "contrôle de position : antenne déplacée" },
+      sansControle: "aucun contrôle de position réglé", calculAutonome: "calcul autonome, précision métrique",
+      precH: "Précision horizontale", precV: "Précision verticale", moyenne: "Moyenne", hAnt: "Hauteur d'antenne",
+      fenetre: function (m) { return "médiane sur " + m + " min"; }, nonDispo: "non disponible", nonDeclaree2: "non déclarée",
+      h24: "Dernières 24 heures", unPoint: "un point toutes les 5 min",
+      satUtil: "Satellites utilisés", sigMoy: "Signal moyen",
+      miniMaxi: function (a, b) { return "mini " + a + " · maxi " + b; }, pasDeRelevé: "aucun relevé",
+      bandes: function (n) { return n ? "Bandes colorées : périodes signalées (" + n + " coupure" + (n > 1 ? "s" : "") + " de la réception)." : "Bandes colorées : périodes signalées (aucune sur 24 heures)."; },
+      h24Vide: "Pas encore de relevé : un point s'ajoute toutes les 5 minutes, après 5 minutes de marche.",
+      h24Off: "Historiques désactivés dans les réglages : rien n'est gardé.",
+      liaisons: "Liaisons", antenneAuxRovers: "de l'antenne aux rovers",
+      antenne: "Antenne et récepteur", recoit: "Reçoit", muet: "Ne reçoit rien",
+      antenneFaits: function (n, k, l, e) { return n + " satellites, " + k + " constellation" + (k > 1 ? "s" : "") + (l !== null ? ", " + l + " ms de latence" : "") + (e ? ", entrée " + e : "") + "."; },
+      antenneMuette: function (e) { return "Aucune donnée du récepteur" + (e ? " : " + e : "") + "."; },
+      boitier: "Ce boîtier", enMarche: "En marche",
+      boitierFaits: function (j, cpu, t, libre) { return "Allumé depuis " + j + ". Processeur " + cpu + ", " + t + ", stockage libre " + libre + "."; },
+      tempInconnue: "température inconnue",
+      hub: "Hub", relie: "Relié", injoignable: "Injoignable", refuse: "Refusé", demarre: "En attente", sansHub: "Aucun hub",
+      hubSeul: "Aucun hub réglé : la Station fonctionne seule.",
+      hubOk: function (rtt, rev) { return (rtt !== null ? "Réponse en " + rtt + " ms." : "Temps de réponse pas encore mesuré.") + (rev !== null ? " Réglages révision " + rev + "." : ""); },
+      hubErr: function (e, s) { return (e ? e + "." : "Plus de réponse.") + (s !== null ? " Prochain essai dans " + s + " s." : ""); },
+      caster: "Caster", sorties: "Sorties", sansDiffusion: "Aucune sortie de diffusion réglée pour ce récepteur.",
+      sortieFaits: function (mp, n) { return (mp ? "Point de montage " + mp + ". " : "") + roversTxt(n) + " en ce moment."; },
+      sortieErr: function (e) { return e ? e + "." : "Rien ne part."; },
+      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" },
+      rtcmEnvoyes: "Messages RTCM envoyés", rtcmPrets: "Messages RTCM prêts à partir", aucunMessage: "aucun message reçu",
+      alertes: "Alertes", enCours: function (n) { return n + " en cours"; },
+      aucuneAlerte: "Aucune alerte en cours", rienAttention: "Rien ne demande votre attention.",
+      alertesInconnues: "inconnu", alertesInconnuesTitre: "Alertes inconnues",
+      alertesInconnuesPourquoi: "La Station n'a pas donné la liste de ses alertes (/api/agents sans réponse lisible) : rien ne dit qu'il n'y en a pas.",
+      derniereClose: function (h) { return " Dernier retour à la normale : " + h + "."; },
+      depuis: function (h, d) { return "depuis " + h + " · " + d; }, voirDetail: "Voir le détail", voirCiel: "Voir le ciel en détail", tester: "Tester la liaison",
+      testReseau: function (b, n, p) { return "Réseau : " + b + " vérification" + (b > 1 ? "s" : "") + " bonne" + (b > 1 ? "s" : "") + " sur " + n + "." + (p ? " À voir : " + p + "." : ""); },
+      testEchec: function (e) { return "Test impossible : " + e; },
+      journal: "Journal récent", journalVide: "Aucun changement d'état noté.",
+      logiciel: "Logiciel", versionInstallee: "Version installée", majDispo: "Mise à jour disponible", aJour: "Aucune mise à jour en attente",
+      majTexte: function (v) { return "Version " + v + " reçue du hub, prête à installer."; },
+      aJourTexte: "Les mises à jour arrivent par le hub, ou par un fichier envoyé depuis Système › Mises à jour.",
+      installer: function (v) { return "Installer la " + v; }, nouveautes: "Lire les nouveautés",
+      offreTexte: function (v, n) { return "Version " + v + (n ? " : " + n : ", proposée par le hub."); },
+      source: function (h) { return "Source des mises à jour : le hub " + h; },
+      fenetreMaj: function (a, b) { return a && b ? "Installation permise du " + a + " au " + b + "." : a ? "Installation permise à partir du " + a + "." : "Installation quand vous le décidez."; },
+      verifImpossible: "Vérification impossible", sansHubMaj: "Sans liaison au hub, le boîtier ne peut pas recevoir de mise à jour.",
+      aJourSans: "Aucun hub réglé : les mises à jour s'installent par un fichier.", allerMaj: "Système › Mises à jour : installer depuis un fichier, revenir à la version d'avant.",
+      instable: "Instable", hubInstable: function (f, rtt, hab) { return f + " échange" + (f > 1 ? "s" : "") + " sans réponse en 1 h." + (rtt !== null ? " Réponse en " + rtt + " ms" + (hab !== null ? " au lieu de " + hab + " ms d'habitude." : ".") : ""); },
+      sansInternet: "Sans Internet", sansInternetFaits: "Ni le hub ni le caster ne répondent. Les mesures restent gardées sur le boîtier.",
+      installeeLe: "Installée le", microRx: function (k) { return "Micrologiciel récepteur " + k; },
+      serie: "Numéro de série", serieAbsente: "non disponible (aucun numéro lisible)", nonAnnonce: "non annoncé",
+      injoignable: "Station injoignable",
+      dernierRelevé: function (h, d) { return "dernier relevé reçu à " + h + ", il y a " + d; },
+      h1Muet: "Cette page ne reçoit plus rien de la station.",
+      subMuet: "La station diffuse peut-être encore : c’est le lien entre cet écran et le boîtier qui est coupé. Les valeurs plus bas sont les dernières reçues, elles ne bougent plus.",
+      reessayer: "Réessayer maintenant", essaiAuto: "Nouvel essai automatique toutes les 2 secondes.",
+      queFaire: "Que faire",
+      faire: ["Vérifiez que cet appareil est sur le même réseau que la station (Wi-Fi ou câble).",
+        "Regardez le boîtier : voyant allumé, câble réseau branché.",
+        "Si le boîtier est éteint, rebranchez-le et attendez 2 minutes."],
+      pasPanne: "Ce n’est pas l’état « Diffusion arrêtée » : celui-là, c’est la station elle-même qui le dit.",
+      staleAria: function (h) { return "Dernières valeurs reçues à " + h + ", peut-être dépassées"; },
+      stale: function (h) { return "Dernières valeurs reçues à " + h + ". Elles sont peut-être dépassées."; },
+      jours: function (n) { return n + (n > 1 ? " jours" : " jour"); }, hierA: "hier ", O: "O"
+    },
+    en: {
+      enService: "Running", aSurveiller: "Watch", arretee: "Broadcast stopped",
+      enDirect: function (h) { return "live · read at " + h; },
+      h1ok: "The station is broadcasting.",
+      h1warn: function (n) { return n > 1 ? "The station is broadcasting, " + n + " things to watch." : "The station is broadcasting, one thing to watch."; },
+      h1err: "The station is no longer broadcasting.",
+      subOk: function (n, duree, rovers) {
+        return (n > 1 ? "All " + n + " receivers are sending corrections." : "The receiver is sending corrections.") +
+          " Program running for " + duree + ". " + roversTxtEn(rovers) + " right now.";
+      },
+      subWarn: function (n, titres) {
+        return (n > 1 ? "All " + n + " receivers are broadcasting and rovers are getting their corrections." : "The receiver is broadcasting and rovers are getting their corrections.") +
+          " " + titres;
+      },
+      subPartiel: function (k, n) { return k + " of " + n + " receivers broadcasting."; },
+      subErr: function (n, sans) {
+        return sans ? "No broadcast output is set: rovers get no corrections from this base."
+          : "Stopped on " + (n > 1 ? "all " + n + " receivers" : "the receiver") + ". Rovers no longer get any corrections from this base.";
+      },
+      voirAlertes: function (n) { return n > 1 ? "See the " + n + " alerts" : "See the alert"; },
+      relancer: "Restart the link", diagReseau: "Network diagnosis", relance: "Restart requested.",
+      relanceEchec: function (e) { return "Restart refused: " + e; },
+      kRx: "Receivers broadcasting", sur: function (n) { return "of " + n; }, auMax: function (n) { return n + " at most"; },
+      kRovers: "Rovers served", enCeMoment: "right now", plusAucun: "none left",
+      kDebit: "Data sent", lesRx: function (n) { return n > 1 ? "all " + n + " receivers" : "the receiver"; },
+      kDispo: "24 h availability", mesurees: function (h) { return h ? "over " + h + " measured" : "not measured yet"; },
+      bandeAria: "Broadcast over the last 24 hours, per quarter hour",
+      hier: function (h) { return "yesterday " + h; }, maintenant: "now",
+      bandeVide: "No readings yet: the strip fills every 5 min.",
+      bandeOk: "No outage over the measured quarter hours.",
+      bandeFaible: function (h) { return "Weak signal since " + h + "."; },
+      bandeCoupures: function (n, h) { return n + " quarter hour" + (n > 1 ? "s" : "") + " with an outage, the last at " + h + "."; },
+      recepteurs: "Receivers", choisir: "pick one to see its details",
+      diffuse: "Broadcasting", surveiller: "Watch", arrete: "Stopped", sansSortie: "Not broadcasting",
+      modeleInconnu: "hardware not announced (1033)", sat: "sats",
+      ajouter: "Add a receiver", branches: function (n, m) { return n + " of " + m + " connected"; },
+      detail: "Details", recepteur: function (k, l) { return "Receiver " + k + (l ? " · " + l : ""); },
+      pointMontage: function (m, mp) { return m + ", mountpoint " + mp; }, sansPoint: "no mountpoint",
+      ciel: "Sky plot", cielAria: "Sky plot: satellite positions above the antenna",
+      utilisesVus: function (u, v) { return u + " used · " + v + " seen"; },
+      cielNote: "Centre: zenith. Rings: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: satellite seen but not used.",
+      cielSansPos: function (n) { return "Position of " + n + " satellite" + (n > 1 ? "s" : "") + " unknown: ephemerides and the base position are needed."; },
+      faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " below " + SEUIL_CN0 + " dB-Hz."; },
+      zone: function (a, b, e) { return "Hatched area: weak signal between " + a + "° and " + b + "°, below " + e + "° elevation."; },
+      signal: "Signal strength", seuil: "threshold " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " used"; },
+      moy: function (v) { return "avg. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "below threshold: " + n; },
+      nonUtilise: function (n) { return "not used: " + n; }, aucunSignal: "No signal received from this receiver yet.",
+      position: "Position", figee: "Fixed reference", nonDeclaree: "Position not declared",
+      lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown",
+      ecartDirect: "Live offset", posAria: "Offset between the live position and the reference position, over 24 hours",
+      etatPilier: { ok: "position check: steady", drift: "position check: offset to check", moved: "position check: antenna moved" },
+      sansControle: "no position check set", calculAutonome: "standalone fix, metre accuracy",
+      precH: "Horizontal accuracy", precV: "Vertical accuracy", moyenne: "Averaging", hAnt: "Antenna height",
+      fenetre: function (m) { return "median over " + m + " min"; }, nonDispo: "not available", nonDeclaree2: "not declared",
+      h24: "Last 24 hours", unPoint: "one point every 5 min",
+      satUtil: "Satellites used", sigMoy: "Mean signal",
+      miniMaxi: function (a, b) { return "min " + a + " · max " + b; }, pasDeRelevé: "no readings",
+      bandes: function (n) { return n ? "Coloured bands: flagged periods (" + n + " reception outage" + (n > 1 ? "s" : "") + ")." : "Coloured bands: flagged periods (none over 24 hours)."; },
+      h24Vide: "No readings yet: a point is added every 5 minutes, after 5 minutes of running.",
+      h24Off: "History turned off in the settings: nothing is kept.",
+      liaisons: "Links", antenneAuxRovers: "from antenna to rovers",
+      antenne: "Antenna and receiver", recoit: "Receiving", muet: "Receiving nothing",
+      antenneFaits: function (n, k, l, e) { return n + " satellites, " + k + " constellation" + (k > 1 ? "s" : "") + (l !== null ? ", " + l + " ms latency" : "") + (e ? ", input " + e : "") + "."; },
+      antenneMuette: function (e) { return "No data from the receiver" + (e ? ": " + e : "") + "."; },
+      boitier: "This unit", enMarche: "Running",
+      boitierFaits: function (j, cpu, t, libre) { return "Up for " + j + ". CPU " + cpu + ", " + t + ", " + libre + " storage free."; },
+      tempInconnue: "temperature unknown",
+      hub: "Hub", relie: "Connected", injoignable: "Unreachable", refuse: "Refused", demarre: "Waiting", sansHub: "No hub",
+      hubSeul: "No hub set: the Station works on its own.",
+      hubOk: function (rtt, rev) { return (rtt !== null ? "Replies in " + rtt + " ms." : "Response time not measured yet.") + (rev !== null ? " Settings revision " + rev + "." : ""); },
+      hubErr: function (e, s) { return (e ? e + "." : "No reply.") + (s !== null ? " Next attempt in " + s + " s." : ""); },
+      caster: "Caster", sorties: "Outputs", sansDiffusion: "No broadcast output set for this receiver.",
+      sortieFaits: function (mp, n) { return (mp ? "Mountpoint " + mp + ". " : "") + roversTxtEn(n) + " right now."; },
+      sortieErr: function (e) { return e ? e + "." : "Nothing goes out."; },
+      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" },
+      rtcmEnvoyes: "RTCM messages sent", rtcmPrets: "RTCM messages ready to send", aucunMessage: "no message received",
+      alertes: "Alerts", enCours: function (n) { return n + " active"; },
+      aucuneAlerte: "No active alerts", rienAttention: "Nothing needs your attention.",
+      alertesInconnues: "unknown", alertesInconnuesTitre: "Alerts unknown",
+      alertesInconnuesPourquoi: "The Station did not give its list of alerts (/api/agents without a readable answer): nothing says there are none.",
+      derniereClose: function (h) { return " Last return to normal: " + h + "."; },
+      depuis: function (h, d) { return "since " + h + " · " + d; }, voirDetail: "See details", voirCiel: "See the sky in detail", tester: "Test the link",
+      testReseau: function (b, n, p) { return "Network: " + b + " of " + n + " checks passed." + (p ? " To look at: " + p + "." : ""); },
+      testEchec: function (e) { return "Test impossible: " + e; },
+      journal: "Recent log", journalVide: "No state change logged.",
+      logiciel: "Software", versionInstallee: "Installed version", majDispo: "Update available", aJour: "No update waiting",
+      majTexte: function (v) { return "Version " + v + " received from the hub, ready to install."; },
+      aJourTexte: "Updates come from the hub, or from a file sent from System › Updates.",
+      installer: function (v) { return "Install " + v; }, nouveautes: "Read what's new",
+      offreTexte: function (v, n) { return "Version " + v + (n ? ": " + n : ", offered by the hub."); },
+      source: function (h) { return "Update source: hub " + h; },
+      fenetreMaj: function (a, b) { return a && b ? "Installation allowed from " + a + " to " + b + "." : a ? "Installation allowed from " + a + "." : "Installation whenever you decide."; },
+      verifImpossible: "Cannot check", sansHubMaj: "Without the hub link the unit cannot receive updates.",
+      aJourSans: "No hub set: updates are installed from a file.", allerMaj: "System › Updates: install from a file, roll back to the previous version.",
+      instable: "Unstable", hubInstable: function (f, rtt, hab) { return f + " exchange" + (f > 1 ? "s" : "") + " without reply in 1 h." + (rtt !== null ? " Replies in " + rtt + " ms" + (hab !== null ? " instead of the usual " + hab + " ms." : ".") : ""); },
+      sansInternet: "No Internet", sansInternetFaits: "Neither the hub nor the caster answers. Measurements stay stored on the unit.",
+      installeeLe: "Installed on", microRx: function (k) { return "Receiver " + k + " firmware"; },
+      serie: "Serial number", serieAbsente: "not available (no readable number)", nonAnnonce: "not announced",
+      injoignable: "Station unreachable",
+      dernierRelevé: function (h, d) { return "last reading received at " + h + ", " + d + " ago"; },
+      h1Muet: "This page no longer hears from the station.",
+      subMuet: "The station may still be broadcasting: it is the link between this screen and the unit that is cut. The values below are the last ones received; they no longer change.",
+      reessayer: "Try again now", essaiAuto: "Automatic retry every 2 seconds.",
+      queFaire: "What to do",
+      faire: ["Check that this device is on the same network as the station (Wi-Fi or cable).",
+        "Look at the unit: light on, network cable plugged in.",
+        "If the unit is off, plug it back in and wait 2 minutes."],
+      pasPanne: "This is not the “Broadcast stopped” state: that one is reported by the station itself.",
+      staleAria: function (h) { return "Last values received at " + h + ", possibly out of date"; },
+      stale: function (h) { return "Last values received at " + h + ". They may be out of date."; },
+      jours: function (n) { return n + (n > 1 ? " days" : " day"); }, hierA: "yesterday ", O: "W"
+    }
+  };
+  function roversTxt(n) { return n + (n > 1 ? " rovers servis" : " rover servi"); }
+  function roversTxtEn(n) { return n + (n === 1 ? " rover served" : " rovers served"); }
+
+  // ---- éléments du dessin (generateur/gen.py)
+  var esc = Vigie.esc;
+  function a(col, pct) { return "color-mix(in srgb," + col + " " + pct + "%,transparent)"; }
+  // Une décimale, arrondi des milieux exacts au pair (comme le générateur du dessin).
+  function f1(x) {
+    var m = /^(-?)(\d+)\.(\d)50*$/.exec(x.toFixed(30));
+    if (m && Number(m[3]) % 2 === 0) { return (m[1] === "-" ? "-" : "") + m[2] + "." + m[3]; }
+    return x.toFixed(1);
+  }
+  function ico(n, s, col, sw) {
+    return '<svg aria-hidden="true" width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="' + (col || "currentColor") +
+      '" stroke-width="' + (sw || 1.7) + '" stroke-linecap="round" stroke-linejoin="round" style="flex:none">' + ICON[n] + "</svg>";
+  }
+  function chipc(kind, text) {
+    var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--ink2)" }[kind];
+    var ic = { ok: "check", warn: "warn", err: "stop", mut: "clock" }[kind];
+    return '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;border-radius:999px;border:1px solid ' + a(col, 33) +
+      ";background:" + a(col, 10) + ";color:" + col + ';font-size:12.500px;font-weight:600;white-space:nowrap">' + ico(ic, 14, col, 2) + esc(text) + "</span>";
+  }
+  function panelHead(icon, title, meta) {
+    var m = meta ? '<span style="margin-left:auto;font-family:' + MONO + ';font-size:12px;color:var(--mut);text-align:right">' + esc(meta) + "</span>" : "";
+    return '<div style="display:flex;align-items:center;gap:10px;margin-bottom:18px"><span style="color:var(--mut);display:flex">' + ico(icon, 18) + "</span>" +
+      '<h2 style="margin:0;font-family:' + DISP + ';font-size:18px;font-weight:600;letter-spacing:-.01em">' + esc(title) + "</h2>" + m + "</div>";
+  }
+  function btn(text, icon, kind, col, attr) {
+    var st = kind === "solid" ? "background:" + col + ";color:var(--onacc);border:1px solid " + col
+      : "background:transparent;color:var(--ink);border:1px solid var(--line)";
+    return '<button type="button"' + (attr || "") + ' style="display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;' +
+      "font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;" + st + '">' + (icon ? ico(icon, 16, "currentColor", 2) : "") + esc(text) + "</button>";
+  }
+  function kv(k, v, col) {
+    return '<div style="display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:9px 0;border-top:1px solid var(--line)">' +
+      '<span style="font-size:13px;color:var(--mut)">' + esc(k) + '</span><span style="font-family:' + MONO + ";font-size:13.500px;color:" + (col || "var(--ink)") +
+      ';text-align:right">' + esc(v) + "</span></div>";
+  }
+  function node(icon, title, host, chip, facts, col, last, broken) {
+    var linec = "border-left:2px " + (broken ? "dashed" : "solid") + " " + (broken ? col : "var(--line)");
+    var tail = last ? "" : '<div aria-hidden="true" style="flex:1;min-height:14px;' + linec + '"></div>';
+    var h = host ? '<span style="font-family:' + MONO + ';font-size:12px;color:var(--mut);overflow-wrap:anywhere">' + esc(host) + "</span>" : "";
+    return '<div style="display:flex;gap:14px"><div style="display:flex;flex-direction:column;align-items:center;gap:6px">' +
+      '<div style="width:40px;height:40px;border-radius:11px;background:var(--p2);border:1px solid ' + a(col, 40) + ";color:" + col +
+      ';display:flex;align-items:center;justify-content:center">' + ico(icon, 20) + "</div>" + tail + "</div>" +
+      '<div style="flex:1;min-width:0;padding-bottom:' + (last ? 0 : 18) + 'px;display:flex;flex-direction:column;gap:6px">' +
+      '<div style="display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap"><span style="font-size:15px;font-weight:600">' + esc(title) + "</span>" + chip + "</div>" + h +
+      '<p style="margin:0;font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(facts) + "</p></div></div>";
+  }
+  function alertCard(kind, title, body, since, actions) {
+    var col = "var(--" + kind + ")", ic = kind === "warn" ? "warn" : "stop";
+    return '<div style="display:flex;gap:14px;padding:16px;border-radius:12px;background:' + a(col, 8) + ";border:1px solid " + a(col, 35) + '">' +
+      '<span style="color:' + col + ';display:flex;padding-top:1px">' + ico(ic, 22, col, 1.9) + '</span><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px">' +
+      '<div style="display:flex;gap:6px 12px;flex-wrap:wrap;align-items:baseline"><h3 style="margin:0;font-size:15.500px;font-weight:600">' + esc(title) + "</h3>" +
+      '<span style="font-family:' + MONO + ';font-size:12px;color:var(--ink2)">' + esc(since) + "</span></div>" +
+      '<p style="margin:0;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(body) + '</p><div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">' + actions + "</div></div></div>";
+  }
+  function journal(rows) {
+    return rows.map(function (r) {
+      var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--mut)" }[r[2]];
+      return '<div style="display:flex;gap:12px;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)">' +
+        '<span style="font-family:' + MONO + ';font-size:12px;color:var(--mut);flex:0 0 82px">' + esc(r[0]) + "</span>" +
+        '<span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:' + col + ';flex:none;position:relative;top:-1px"></span>' +
+        '<span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(r[1]) + "</span></div>";
+    }).join("");
+  }
+  function shape(s, x, y, r, fill, stroke, sw) {
+    var st = 'fill="' + fill + '" stroke="' + (stroke || "none") + '" stroke-width="' + (sw || 0) + '"';
+    if (s === "G") { return '<circle cx="' + f1(x) + '" cy="' + f1(y) + '" r="' + r + '" ' + st + "/>"; }
+    if (s === "E") { return '<path d="M' + f1(x) + " " + f1(y - r * 1.25) + "l" + f1(r * 1.25) + " " + f1(r * 1.25) + "l" + f1(-r * 1.25) + " " + f1(r * 1.25) + "l" + f1(-r * 1.25) + " " + f1(-r * 1.25) + 'z" ' + st + "/>"; }
+    if (s === "R") { return '<path d="M' + f1(x) + " " + f1(y - r * 1.2) + "l" + f1(r * 1.15) + " " + f1(r * 2.05) + "h" + f1(-r * 2.3) + 'z" ' + st + "/>"; }
+    return '<rect x="' + f1(x - r * 0.95) + '" y="' + f1(y - r * 0.95) + '" width="' + f1(r * 1.9) + '" height="' + f1(r * 1.9) + '" rx="1" ' + st + "/>";
+  }
+  function forme(sys) { return SYS[sys] || "B"; }
+  function couleur(sys) { return SYS[sys] ? "var(--" + SYS[sys] + ")" : "var(--ink2)"; }
+  function legendShape(sys) {
+    return '<svg aria-hidden="true" width="14" height="14" viewBox="-7 -7 14 14" style="flex:none">' + shape(forme(sys), 0, 0, 4.2, couleur(sys)) + "</svg>";
+  }
+  // Mêmes règles que le générateur : encre des mots d'état, couleurs des dessins SVG dans « style ».
+  function inks(html) { return html.replace(/(^|[^\w-])color:var\(--(ok|warn|err|G|E)\)/g, "$1color:var(--$2t)"); }
+  function svgvars(html) {
+    return html.replace(/<(circle|path|rect|text)\b[^>]*>/g, function (tag) {
+      var found = [], re = / (fill|stroke)="(var\(--[A-Za-z0-9]+\))"/g, m;
+      while ((m = re.exec(tag))) { found.push(m[1] + ":" + m[2]); }
+      if (!found.length) { return tag; }
+      tag = tag.replace(/ (fill|stroke)="var\(--[A-Za-z0-9]+\)"/g, "");
+      var end = /\/>$/.test(tag) ? "/>" : ">";
+      return tag.slice(0, -end.length) + ' style="' + found.join(";") + '"' + end;
+    });
+  }
+
+  // ---- lecture des données
+  function nb(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+  function meilleur(cnr) {
+    var b = null;
+    Object.keys(cnr || {}).forEach(function (k) { var v = nb(cnr[k]); if (v !== null && (b === null || v > b)) { b = v; } });
+    return b;
+  }
+  function sats(p) {
+    return (p && Array.isArray(p.sky) ? p.sky : []).map(function (s) {
+      var cn = meilleur(s.cnr), sat = String(s.sat || "");
+      return { sys: String(s.sys || sat.charAt(0)), prn: sat.slice(1), nom: sat, az: nb(s.az), el: nb(s.el), cn: cn, used: cn !== null };
+    });
+  }
+  function entreeActive(p) {
+    var e = p && Array.isArray(p.inputs) ? p.inputs : [];
+    return e[nb(p && p.active_input) || 0] || e[0] || null;
+  }
+  function diffusions(p) { return (p && Array.isArray(p.outputs) ? p.outputs : []).filter(function (o) { return DIFFUSION[o.kind]; }); }
+  function recoit(p) { var e = entreeActive(p); return !!(e && e.state === "receiving"); }
+  // État d'une chaîne : diffuse (entrée qui reçoit, au moins une sortie de diffusion active), à
+  // surveiller (une alerte la concerne, ou une de ses sorties de diffusion est coupée), arrêtée.
+  function etatChaine(p, al) {
+    var d = diffusions(p);
+    if (!d.length) { return "mut"; }
+    var actives = d.filter(function (o) { return ACTIVES[o.state]; }).length;
+    if (!recoit(p) || !actives) { return "err"; }
+    var vise = al.some(function (x) { return Array.isArray(x.chains) && x.chains.indexOf(p.id) >= 0; });
+    return vise || actives < d.length ? "warn" : "ok";
+  }
+  function clients(p) { return diffusions(p).reduce(function (s, o) { return s + (nb(o.clients) || 0); }, 0); }
+  function envoyes(p) { return (p && Array.isArray(p.outputs) ? p.outputs : []).reduce(function (s, o) { return s + (nb(o.bytes_sent) || 0); }, 0); }
+
+  function duree(s, lg) {
+    s = Math.max(0, Math.floor(s));
+    if (s >= 2 * 86400) { return T[lg].jours(Math.floor(s / 86400)); }
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    if (h) { return h + " h " + m + " min"; }
+    return m ? m + " min" : s + " s";
+  }
+  function deux(n) { return String(n).padStart(2, "0"); }
+  function heureMinute(d) { return deux(d.getHours()) + ":" + deux(d.getMinutes()); }
+  function heureSeconde(d) { return heureMinute(d) + ":" + deux(d.getSeconds()); }
+  // « 10:29 », « hier 18:40 », « 3 déc. » (heure de l'appareil).
+  function quand(ms, lg) {
+    var d = new Date(ms), n = new Date(), j = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    if (ms >= j) { return heureMinute(d); }
+    if (ms >= j - 86400000) { return T[lg].hierA + heureMinute(d); }
+    return d.toLocaleDateString(lg === "en" ? "en-GB" : "fr-FR", { day: "numeric", month: "short" });
+  }
+  function date(ms, lg) { return new Date(ms).toLocaleDateString(lg === "en" ? "en-GB" : "fr-FR", { day: "numeric", month: "short", year: "numeric" }); }
+  function nombre(n, lg, dec) { return Vigie.nombre(n, lg, dec); }
+  function kbps(octetsParS, lg) { return octetsParS === null ? "—" : nombre(octetsParS * 8 / 1000, lg, octetsParS === 0 ? 0 : 1); }
+  function degres(v, pos, neg, lg) {
+    if (v === null) { return T[lg].inconnue; }
+    var s = Math.abs(v).toFixed(8).split("."), dec = s[1].replace(/(\d{3})(?=\d)/g, "$1 ");
+    return s[0] + (lg === "en" ? "." : ",") + dec + "° " + (v >= 0 ? pos : neg);
+  }
+
+  // Débit envoyé : écart des octets envoyés entre deux relevés (au moins 2 s d'écart).
+  function majDebit(chs) {
+    var now = Date.now(), tot = 0, par = {};
+    chs.forEach(function (p) { par[p.id] = envoyes(p); tot += par[p.id]; });
+    if (debit.octets !== null && now - debit.t >= 2000 && tot >= debit.octets) {
+      var s = (now - debit.t) / 1000;
+      debit.bps = (tot - debit.octets) / s;
+      debit.parBps = {};
+      chs.forEach(function (p) { if (debit.par[p.id] !== undefined && par[p.id] >= debit.par[p.id]) { debit.parBps[p.id] = (par[p.id] - debit.par[p.id]) / s; } });
+    }
+    if (debit.octets === null || now - debit.t >= 2000) { debit.t = now; debit.octets = tot; debit.par = par; }
+  }
+  // Dernier point des 24 h, en attendant deux relevés.
+  function bpsChaine(id, pts) {
+    if (debit.parBps[id] !== undefined) { return debit.parBps[id]; }
+    for (var k = pts.length - 1; k >= 0; k--) { if (pts[k].chain === id && nb(pts[k].out_bps) !== null) { return pts[k].out_bps; } }
+    return null;
+  }
+
+  // ---- page
+  function charger(api) {
+    var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
+    return Promise.all([lire("/api/vigie/24h"), lire("/api/position"), lire("/api/pilier"), lire("/api/pilier/history"),
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor")])
+      .then(function (r) {
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7] };
+      });
+  }
+
+  function contenu(lg, d, o) {
+    var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d);
+    var ids = o.chaines(d);
+    var chs = (Array.isArray(st.pipelines) ? st.pipelines : []).slice(0, 64);
+    if (!o.muet()) { majDebit(chs); }
+    if (choix >= chs.length) { choix = 0; }
+    var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
+    var etats = chs.map(function (p) { return etatChaine(p, al); });
+    var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
+    var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
+    var etat = !chs.length || !nDiff ? "panne" : (al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
+    var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
+    var rel = o.recu() || new Date();
+
+    var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
+    var p = chs[choix], ss = sats(p);
+    html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
+    html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d)) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    if (o.muet()) { html = staleFin(html); }
+    return inks(svgvars(html));
+  }
+
+  function hero(lg, d, etat, chs, etats, nDiff, sans, al, pts) {
+    var t = T[lg], st = d.status || {};
+    var col = { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
+    var kind = { normal: "ok", alerte: "warn", panne: "err" }[etat];
+    var mot = { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
+    var n = chs.length, rov = chs.reduce(function (s, p) { return s + clients(p); }, 0);
+    var h1, sub;
+    if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg), rov); }
+    else if (etat === "alerte") {
+      var titres = al.map(function (x) { return String(x.title || "") + "."; }).join(" ");
+      if (nDiff < n) { titres = t.subPartiel(nDiff, n) + (titres ? " " + titres : ""); }
+      h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
+    } else { h1 = t.h1err; sub = t.subErr(n, sans); }
+    var actions = "";
+    if (etat === "panne") {
+      actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
+        btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"') + "</div>";
+    } else if (etat === "alerte" && al.length) {
+      actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+    }
+    var panne = etat === "panne";
+    var dispo = dispo24(pts);
+    var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
+    var bps = debit.bps !== null ? debit.bps : sommeDernier(chs, pts);
+    var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
+      kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
+      kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
+      kpi(t.kDispo, dispo.pct === null ? "—" : nombre(dispo.pct, lg, 2), "%", "var(--ink)", t.mesurees(dispo.h));
+    var b = bande(lg, pts);
+    return '<section class="p" style="border-color:' + a(col, 40) + ';background:linear-gradient(0deg,var(--p),var(--p))">\n' +
+      '<div class="g" style="align-items:center">\n' +
+      '<div class="c7" style="display:flex;flex-direction:column;gap:14px;min-width:0">\n' +
+      '<div style="display:flex;align-items:center;gap:10px">' + chipc(kind, mot) +
+      '<span style="display:inline-flex;align-items:center;gap:8px;font-family:' + MONO + ';font-size:12px;color:var(--mut)"><span class="live" aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:var(--ink2)"></span>' +
+      esc(t.enDirect(heureSeconde(new Date(nb(st.now_ms) || Date.now())))) + "</span></div>\n" +
+      '<h1 class="h1" style="margin:0;font-family:' + DISP + ';font-weight:600;line-height:1.04;letter-spacing:-.025em;text-wrap:balance">' + esc(h1) + "</h1>\n" +
+      '<p style="margin:0;font-size:16px;line-height:1.55;color:var(--ink2);max-width:56ch">' + esc(sub) + "</p>" + actions + "\n</div>\n" +
+      '<div class="c5" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">\n' + kpis + "\n</div>\n" +
+      '<div class="c12" style="display:flex;flex-direction:column;gap:8px;min-width:0">\n' + b + "\n</div>\n</div>\n</section>";
+  }
+  function kpi(label, val, unit, c, sub) {
+    return '<div style="display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-radius:12px;background:var(--p2);min-width:0">' +
+      '<span style="font-size:12.500px;color:var(--mut)">' + esc(label) + "</span>" +
+      '<div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap"><span class="kpi" style="font-family:' + MONO + ";font-weight:500;letter-spacing:-.02em;color:" + c + ';line-height:1">' + esc(val) + "</span>" +
+      '<span style="font-size:13px;color:var(--ink2)">' + esc(unit) + '</span></div><span style="font-size:12px;color:var(--mut)">' + esc(sub) + "</span></div>";
+  }
+  function sommeDernier(chs, pts) {
+    var s = null;
+    chs.forEach(function (p) { var v = bpsChaine(p.id, pts); if (v !== null) { s = (s || 0) + v; } });
+    return s;
+  }
+  // Disponibilité 24 h : moyenne des parts de relevés où l'entrée a reçu, sur les seaux mesurés.
+  function dispo24(pts) {
+    var s = 0, n = 0, seaux = {};
+    pts.forEach(function (x) { if (nb(x.up_pct) !== null) { s += x.up_pct; n++; seaux[x.t] = 1; } });
+    var h = Object.keys(seaux).length * 5;
+    return { pct: n ? s / n : null, h: h ? (h >= 60 ? Math.floor(h / 60) + " h" + (h % 60 ? " " + (h % 60) + " min" : "") : h + " min") : "" };
+  }
+  // Bande des 96 quarts d'heure : pire seau de 5 min de chaque quart d'heure (toutes chaînes).
+  // Signal moyen de chaque chaîne : médiane sur les 24 heures.
+  function medianes(pts) {
+    var v = {}, m = {};
+    pts.forEach(function (x) { if (nb(x.cn0) !== null) { (v[x.chain] = v[x.chain] || []).push(x.cn0); } });
+    Object.keys(v).forEach(function (c) { var a = v[c].sort(function (x, y) { return x - y; }); m[c] = a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2; });
+    return m;
+  }
+  function bande(lg, pts) {
+    var t = T[lg], now = Date.now(), q = 900000, fin = Math.ceil(now / q) * q, debut = fin - 96 * q;
+    var pire = new Array(96).fill(null), faible = new Array(96).fill(false), coupures = 0, derniere = null, med = medianes(pts);
+    pts.forEach(function (x) {
+      var k = Math.floor((nb(x.t) - 1 - debut) / q);
+      if (k >= 0 && k < 96 && nb(x.up_pct) !== null) { pire[k] = pire[k] === null ? x.up_pct : Math.min(pire[k], x.up_pct); }
+      if (k >= 0 && k < 96 && nb(x.cn0) !== null && med[x.chain] !== undefined && x.cn0 <= med[x.chain] - BAISSE_CN0) { faible[k] = true; }
+    });
+    var premierFaible = null;
+    var seg = pire.map(function (v, i) {
+      var c = v === null ? "var(--line)" : v >= 99.5 ? (faible[i] ? "var(--warn)" : "var(--ok)") : v > 0 ? "var(--warn)" : "var(--err)";
+      if (v !== null && v < 99.5) { coupures++; derniere = debut + (i + 1) * q; }
+      if (faible[i] && (premierFaible === null || i < premierFaible) && v !== null && v >= 99.5) { premierFaible = i; }
+      var cls = { "var(--warn)": "hw", "var(--err)": "he" }[c] || "";
+      if (i === 95) { cls += " now"; }
+      var vive = c === "var(--warn)" || c === "var(--err)";
+      return '<div class="' + cls + '" style="flex:1 1 0;height:' + (vive ? 26 : 18) + "px;border-radius:2px;background:" + c + ";opacity:" + (vive ? "1" : ".55") + '"></div>';
+    }).join("");
+    var mesures = pire.some(function (v) { return v !== null; });
+    var note = !mesures ? t.bandeVide : coupures ? t.bandeCoupures(coupures, heureMinute(new Date(Math.min(derniere, now)))) : t.bandeOk;
+    if (mesures && premierFaible !== null) { note += " " + t.bandeFaible(heureMinute(new Date(debut + premierFaible * q))); }
+    return '<div role="img" aria-label="' + esc(t.bandeAria) + '" style="display:flex;gap:2px;align-items:flex-end;height:26px">' + seg + "</div>\n" +
+      '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + '">' +
+      esc(t.hier(heureMinute(new Date(debut + q > now - 86400000 ? debut : debut + q)))) + "</span><span>" + esc(note) + '</span><span style="font-family:' + MONO + '">' + esc(t.maintenant) + "</span></div>";
+  }
+
+  function recepteurs(lg, chs, etats, info, vg, pts) {
+    var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
+    var cartes = chs.map(function (p, k) {
+      var on = k === choix, i = info(p), rx = i.receiver || {}, ss = sats(p), u = ss.filter(function (s) { return s.used; });
+      var cn = u.length ? Math.round(u.reduce(function (s, x) { return s + x.cn; }, 0) / u.length) : null;
+      var bps = bpsChaine(p.id, pts), e = etats[k];
+      return '<a href="#" data-rx="' + k + '" class="rxc"' + (on ? ' aria-current="true"' : "") + ' style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid ' +
+        (on ? "var(--ink2)" : "var(--line)") + ";background:" + (on ? "var(--p2)" : "var(--p)") + ';color:var(--ink);min-width:0">\n' +
+        '<div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;font:600 13px ' + MONO +
+        ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (k + 1) + "</span>\n" +
+        '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(i.label || p.id) +
+        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rx.model || t.modeleInconnu) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
+        '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
+        '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
+        '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
+        '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
+    });
+    var max = nb(vg.max_receivers) || chs.length;
+    if (chs.length < max) {
+      cartes.push('<a href="reglages.html" data-aller="reglages.html" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
+        '<span style="width:32px;height:32px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center">' + ico("plus", 18) + '</span><span style="font-size:14px;font-weight:600;color:var(--ink)">' +
+        esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(chs.length, max)) + "</span></a>");
+    }
+    var p = chs[choix], i = p ? info(p) : {}, rx = i.receiver || {};
+    var titre = p ? t.recepteur(choix + 1, i.label || p.id) : t.recepteur(1, "");
+    var sous = p ? t.pointMontage(rx.model || t.modeleInconnu, i.mountpoint || t.sansPoint) : "";
+    return '<section aria-labelledby="rxh" style="display:flex;flex-direction:column;gap:12px">\n' +
+      '<div style="display:flex;align-items:baseline;gap:10px"><h2 id="rxh" style="margin:0;font-family:' + DISP + ';font-size:18px;font-weight:600">' + esc(t.recepteurs) + '</h2><span style="font-size:13px;color:var(--mut)">' + esc(t.choisir) + "</span></div>\n" +
+      '<div class="rx">' + cartes.join("") + "</div>\n" +
+      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:18px;border-top:1px solid var(--line)"><span style="font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)">' + esc(t.detail) + "</span>\n" +
+      '<span style="font-family:' + DISP + ';font-size:24px;font-weight:600;letter-spacing:-.01em">' + esc(titre) + '</span><span style="font-size:13px;color:var(--ink2)">' + esc(sous) + "</span></div></section>";
+  }
+
+  function ciel(lg, ss) {
+    var t = T[lg], u = ss.filter(function (s) { return s.used; }).length;
+    var o = ['<svg role="img" aria-label="' + esc(t.cielAria) + '" viewBox="-124 -124 248 248" style="width:100%;max-width:440px;display:block;margin:0 auto">'];
+    o.push('<circle r="100" fill="var(--p2)" stroke="var(--line)"/>');
+    o.push('<defs><linearGradient id="sw" x1="0" y1="0" x2="1" y2="0"><stop offset="0" style="stop-color:var(--ink)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--ink)" stop-opacity=".09"/></linearGradient></defs>');
+    o.push('<g class="sweep"><circle r="100" fill="none"/><path d="M0 0L0 -100A100 100 0 0 1 50 -86.600z" fill="url(#sw)"/><path d="M0 0V-100" style="stroke:var(--ink)" stroke-opacity=".22"/></g>');
+    var zone = zoneFaible(ss);
+    if (zone) {
+      var pt = function (az, r) { var g = az * Math.PI / 180; return f1(r * Math.sin(g)) + " " + f1(-r * Math.cos(g)); };
+      var ri = Math.round((90 - zone.el) / 90 * 100), grand = (zone.fin - zone.debut + 360) % 360 > 180 ? 1 : 0;
+      o.push('<path d="M' + pt(zone.debut, 100) + "A100 100 0 " + grand + " 1 " + pt(zone.fin, 100) + "L" + pt(zone.fin, ri) + "A" + ri + " " + ri + " 0 " + grand + " 0 " + pt(zone.debut, ri) +
+        'z" fill="var(--warn)" fill-opacity=".14" stroke="var(--warn)" stroke-dasharray="3 3"/>');
+    }
+    [66.7, 33.3].forEach(function (r) { o.push('<circle r="' + r + '" fill="none" stroke="var(--line)"/>'); });
+    o.push('<circle r="88.900" fill="none" stroke="var(--mut)" stroke-opacity=".55" stroke-dasharray="2 4"/>');
+    o.push('<path d="M-100 0H100M0-100V100" stroke="var(--line)"/>');
+    [["N", 0, -108], ["E", 112, 3.5], ["S", 0, 116], [t.O, -112, 3.5]].forEach(function (c) {
+      o.push('<text x="' + c[1] + '" y="' + c[2] + '" text-anchor="middle" font-family="' + MONO + '" font-size="9" font-weight="600" fill="var(--ink2)">' + c[0] + "</text>");
+    });
+    var sansPos = 0;
+    ss.forEach(function (d) {
+      if (d.az === null || d.el === null || d.el < 0) { sansPos++; return; }
+      var r = (90 - d.el) / 90 * 100, ang = d.az * Math.PI / 180, x = r * Math.sin(ang), y = -r * Math.cos(ang), col = couleur(d.sys), f = forme(d.sys);
+      if (!d.used) { o.push(shape(f, x, y, 4, "var(--p2)", col, 1.2)); }
+      else if (d.cn < SEUIL_CN0) { o.push(shape(f, x, y, 4.6, col, "var(--warn)", 1.8)); }
+      else { o.push(shape(f, x, y, 4.6, col)); }
+      var droite = x > 70;
+      o.push('<text x="' + f1(x + (droite ? -7.5 : 7.5)) + '" y="' + f1(y + 2.6) + '" text-anchor="' + (droite ? "end" : "start") + '" font-family="' + MONO + '" font-size="7" fill="' +
+        (d.used ? "var(--ink)" : "var(--mut)") + '">' + esc((SYS[d.sys] === "B" ? "C" : d.sys) + d.prn) + "</text>");
+    });
+    o.push("</svg>");
+    var presents = ORDRE_SYS.filter(function (s) { return ["G", "E", "R", "C"].indexOf(s) >= 0 || ss.some(function (d) { return d.sys === s; }); });
+    var legende = presents.map(function (s) {
+      return '<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink2)">' + legendShape(s) + NOM_SYS[s] + ' <span style="font-family:' + MONO + ';color:var(--ink)">' +
+        ss.filter(function (d) { return d.sys === s && d.used; }).length + "</span></span>";
+    }).join("");
+    var faibles = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0; }).length;
+    var note = zone ? '<p style="margin:0;font-size:13px;color:var(--warn);display:flex;gap:8px;align-items:flex-start">' + ico("warn", 16, "var(--warn)", 2) + "<span>" +
+      esc(t.zone(zone.debut, zone.fin, zone.el)) + "</span></p>"
+      : '<p style="margin:0;font-size:12.500px;color:var(--mut)">' + esc((sansPos ? t.cielSansPos(sansPos) + " " : "") + (faibles ? t.faibles(faibles) + " " : "") + t.cielNote) + "</p>";
+    return '<section class="p c5">' + panelHead("antenna", t.ciel, t.utilisesVus(u, ss.length)) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:16px">' + o.join("") + "\n" +
+      '<div style="display:flex;gap:8px 18px;flex-wrap:wrap;justify-content:center">' + legende + "</div>" + note + "</div></section>";
+  }
+
+  // Secteur où au moins 3 satellites utilisés sont sous le seuil : plus petit arc qui les contient
+  // (borné à 10° près), sous la plus haute de leurs hauteurs (arrondie à la dizaine au-dessus).
+  function zoneFaible(ss) {
+    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0 && d.az !== null && d.el !== null && d.el >= 0; });
+    if (f.length < 3) { return null; }
+    var az = f.map(function (d) { return ((d.az % 360) + 360) % 360; }).sort(function (x, y) { return x - y; });
+    var trou = 0, k0 = 0;
+    for (var k = 0; k < az.length; k++) {
+      var g = (k + 1 < az.length ? az[k + 1] : az[0] + 360) - az[k];
+      if (g > trou) { trou = g; k0 = k; }
+    }
+    if (360 - trou > 180) { return null; }
+    var debut = Math.floor(az[(k0 + 1) % az.length] / 5) * 5, fin = Math.ceil(az[k0] / 5) * 5;
+    var el = Math.min(90, Math.ceil(Math.max.apply(null, f.map(function (d) { return d.el; })) / 10) * 10);
+    return { debut: debut % 360, fin: fin % 360, el: el };
+  }
+
+  function signal(lg, ss) {
+    var t = T[lg], o = [];
+    var groupes = ORDRE_SYS.filter(function (s) { return ss.some(function (d) { return d.sys === s; }); });
+    groupes.forEach(function (s) {
+      var grp = ss.filter(function (d) { return d.sys === s; }).sort(function (x, y) { return x.prn < y.prn ? -1 : x.prn > y.prn ? 1 : 0; });
+      var used = grp.filter(function (d) { return d.used; });
+      var moy = used.length ? Math.round(used.reduce(function (z, d) { return z + d.cn; }, 0) / used.length) : null;
+      var cols = grp.map(function (d) {
+        var h = d.cn === null ? 6 : Math.max(6, Math.min(100, Math.round((d.cn - 20) / 35 * 100)));
+        var fill = !d.used ? "background:transparent;border:1px dashed var(--mut);box-sizing:border-box"
+          : d.cn < SEUIL_CN0 ? 'background:var(--warn)" class="hw' : "background:" + couleur(s);
+        return '<div style="flex:1 1 0;max-width:26px;display:flex;flex-direction:column;align-items:center;gap:5px" title="' + esc((SYS[s] === "B" ? "C" : s) + d.prn) + " : " + (d.cn === null ? "—" : Math.round(d.cn)) + ' dB-Hz">' +
+          '<div style="height:54px;width:100%;display:flex;align-items:flex-end"><div style="width:100%;height:' + h + "%;border-radius:3px 3px 1px 1px;" + fill + '"></div></div>' +
+          '<span style="font-family:' + MONO + ";font-size:10.500px;color:" + (d.used ? "var(--ink2)" : "var(--mut)") + '">' + esc(d.prn) + "</span></div>";
+      }).join("");
+      o.push('<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<div style="display:flex;align-items:center;gap:8px;font-size:13px">' + legendShape(s) + '<span style="font-weight:600">' + NOM_SYS[s] + "</span>" +
+        '<span style="color:var(--mut)">' + esc(t.utilises(used.length)) + '</span><span style="margin-left:auto;font-family:' + MONO + ';font-size:12.500px;color:var(--ink2)">' + esc(t.moy(moy === null ? "—" : moy)) + "</span></div>" +
+        '<div style="position:relative;display:flex;gap:4px"><div aria-hidden="true" style="position:absolute;left:0;right:0;top:31px;border-top:1px dashed var(--mut);opacity:.6"></div>' + cols + "</div></div>");
+    });
+    if (!o.length) { o.push('<p style="margin:0;font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(t.aucunSignal) + "</p>"); }
+    var faibles = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0; }).length, nonU = ss.filter(function (d) { return !d.used; }).length;
+    var pied = '<span style="display:inline-flex;align-items:center;gap:6px"><span aria-hidden="true" class="hw" style="width:12px;height:12px;border-radius:2px;background:var(--warn)"></span>' + esc(t.sousSeuil(faibles)) + "</span>" +
+      '<span style="display:inline-flex;align-items:center;gap:6px"><span aria-hidden="true" style="width:10px;height:10px;border-radius:2px;border:1px dashed var(--mut)"></span>' + esc(t.nonUtilise(nonU)) + "</span>";
+    return '<section class="p c4">' + panelHead("flux", t.signal, t.seuil) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:18px">' + o.join("") + "\n" +
+      '<div style="display:flex;gap:8px 18px;flex-wrap:wrap;font-size:12.500px;color:var(--ink2);padding-top:12px;border-top:1px solid var(--line)">' + pied + "</div></div></section>";
+  }
+
+  function position(lg, p, pg) {
+    var t = T[lg], id = p && p.id;
+    var pos = ((pg.position && pg.position.pipelines) || []).filter(function (x) { return x.id === id; })[0] || {};
+    var pil = ((pg.pilier && pg.pilier.chains) || []).filter(function (x) { return x.id === id; })[0] || null;
+    var llh = Array.isArray(pos.llh) ? pos.llh : [null, null, null];
+    var lat = nb(llh[0]), lon = nb(llh[1]), h = nb(llh[2]);
+    var med = pil && Array.isArray(pil.median_enu_m) ? pil.median_enu_m : null;
+    var sig = pil && pil.last && Array.isArray(pil.last.sigma_enu_m) ? pil.last.sigma_enu_m : null;
+    var ecart = med ? Math.round(Math.hypot(med[0], med[1]) * 1000) : null;
+    var etatP = pil ? String(pil.state || "") : "";
+    var colE = etatP === "moved" ? "var(--err)" : etatP === "drift" ? "var(--warn)" : "var(--ok)";
+    var histo = ((pg.pilierH && pg.pilierH.points) || []).filter(function (x) { return x.chain === id && Array.isArray(x.enu_m); });
+    var mm = function (v) { return v === null ? t.nonDispo : "± " + Math.round(v * 1000) + " mm"; };
+    var ligne = function (lab, val) {
+      return '<div><div style="font-size:12.500px;color:var(--mut)">' + esc(lab) + '</div><div style="font-family:' + MONO + ';font-size:19px;font-weight:500">' + esc(val) + "</div></div>";
+    };
+    return '<section class="p c3">' + panelHead("pin", t.position) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:16px">\n' +
+      "<div>" + (pos.declared ? chipc("ok", t.figee) : chipc("mut", t.nonDeclaree)) + "</div>\n" +
+      '<div style="display:flex;flex-direction:column;gap:10px">\n' +
+      ligne(t.lat, degres(lat, "N", "S", lg)) + "\n" + ligne(t.lon, degres(lon, "E", t.O, lg)) + "\n" +
+      ligne(t.haut, h === null ? t.inconnue : nombre(h, lg, 3) + " m") + "\n</div>\n" +
+      '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">' + cible(lg, histo, med, colE) + "\n" +
+      '<div style="flex:1 1 110px;display:flex;flex-direction:column;gap:2px"><span style="font-size:12.500px;color:var(--mut)">' + esc(t.ecartDirect) + "</span>" +
+      '<span style="font-family:' + MONO + ";font-size:26px;font-weight:500;color:" + (ecart === null ? "var(--mut)" : colE) + ';line-height:1.1">' + (ecart === null ? "—" : ecart + " mm") + "</span>" +
+      '<span style="font-size:12px;color:var(--mut)">' + esc(pil ? (t.etatPilier[etatP] || t.etatPilier.ok) : t.sansControle) + "</span></div></div>\n" +
+      "<div>" + kv(t.precH, sig ? mm(Math.hypot(sig[0], sig[1])) : t.nonDispo) + kv(t.precV, sig ? mm(sig[2]) : t.nonDispo) +
+      kv(t.moyenne, pil && nb(pil.window_s) ? t.fenetre(Math.round(pil.window_s / 60)) : t.nonDispo) +
+      kv(t.hAnt, nb(pos.antenna_height_m) !== null ? nombre(pos.antenna_height_m, lg, 3) + " m" : t.nonDeclaree2) + "</div>\n</div></section>";
+  }
+  // Cible : écart est/nord des 24 dernières heures (1 mm = 1,3 unité : 30 mm au cercle extérieur).
+  function cible(lg, histo, med, colE) {
+    var o = ['<svg role="img" aria-label="' + esc(T[lg].posAria) + '" viewBox="-50 -50 100 100" style="width:148px;height:148px;flex:none">'];
+    [39, 26, 13].forEach(function (r) { o.push('<circle r="' + r + '" fill="' + (r === 39 ? "var(--p2)" : "none") + '" stroke="var(--line)"/>'); });
+    o.push('<path d="M-39 0H39M0-39V39" stroke="var(--line)"/>');
+    var k = 1.3, borne = function (v) { return Math.max(-46, Math.min(46, v)); };
+    histo.slice(-288).forEach(function (x) {
+      o.push('<circle cx="' + f1(borne(x.enu_m[0] * 1000 * k)) + '" cy="' + f1(borne(-x.enu_m[1] * 1000 * k)) + '" r="1.300" fill="var(--ink2)" fill-opacity=".55"/>');
+    });
+    if (med) { o.push('<circle cx="' + f1(borne(med[0] * 1000 * k)) + '" cy="' + f1(borne(-med[1] * 1000 * k)) + '" r="3.200" fill="' + colE + '" stroke="var(--p)" stroke-width="1.200"/>'); }
+    o.push('<path d="M-3.500 0h7M0-3.500v7" stroke="var(--ink)" stroke-width="1.400"/>');
+    o.push('<text x="2" y="-27.500" font-family="' + MONO + '" font-size="6" fill="var(--mut)">20 mm</text><text x="2" y="-40.500" font-family="' + MONO + '" font-size="6" fill="var(--mut)">30 mm</text></svg>');
+    return o.join("");
+  }
+
+  function courbes(lg, p, pts, j24) {
+    var t = T[lg], id = p && p.id, now = Date.now(), pas = 300000, fin = Math.floor(now / pas) * pas, debut = fin - 287 * pas;
+    var serie = { sats: new Array(288).fill(null), cn0: new Array(288).fill(null), out: new Array(288).fill(null), up: new Array(288).fill(null) };
+    pts.forEach(function (x) {
+      if (x.chain !== id) { return; }
+      var i = Math.round((nb(x.t) - debut) / pas);
+      if (i < 0 || i > 287) { return; }
+      serie.sats[i] = nb(x.sats); serie.cn0[i] = nb(x.cn0); serie.up[i] = nb(x.up_pct);
+      serie.out[i] = nb(x.out_bps) === null ? null : x.out_bps * 8 / 1000;
+    });
+    var zones = [], coupures = 0;
+    serie.up.forEach(function (v, i) {
+      if (v === null || v >= 99.5) { return; }
+      var c = v > 0 ? "var(--warn)" : "var(--err)", z = zones[zones.length - 1];
+      if (z && z[1] === i - 1 && z[2] === c) { z[1] = i; } else { zones.push([i, i, c]); coupures++; }
+    });
+    var heures = [0, 72, 144, 216].map(function (i) { return heureMinute(new Date(debut + i * pas)); }).concat([heureMinute(new Date(now))]);
+    heures[0] = t.hier(heures[0]);
+    var bloc = function (titre, vals, unite, col, dec) {
+      var v = vals.filter(function (x) { return x !== null; });
+      var lo = v.length ? Math.floor(Math.min.apply(null, v)) : 0, hi = v.length ? Math.ceil(Math.max.apply(null, v)) : 1;
+      if (hi <= lo) { hi = lo + 1; }
+      var der = null;
+      for (var k = vals.length - 1; k >= 0 && der === null; k--) { der = vals[k]; }
+      var sub = v.length ? t.miniMaxi(nombre(Math.min.apply(null, v), lg, dec), nombre(Math.max.apply(null, v), lg, dec)) : t.pasDeRelevé;
+      return chartBlock(titre, der === null ? "—" : nombre(der, lg, der === 0 ? 0 : dec), unite, col, sub, chart(vals, lo, hi, col, zones), hi, lo, heures);
+    };
+    var vide = !pts.some(function (x) { return x.chain === id; });
+    var note = j24 && j24.enabled === false ? t.h24Off : vide ? t.h24Vide : t.bandes(coupures);
+    return '<section class="p c8">' + panelHead("clock", t.h24, t.unPoint) + "\n" +
+      '<div class="g g3">\n' + bloc(t.satUtil, serie.sats, "", "var(--G)", 0) + "\n" + bloc(t.sigMoy, serie.cn0, "dB-Hz", "var(--E)", 0) + "\n" +
+      bloc(t.kDebit, serie.out, "kb/s", "var(--B)", 1) + "\n</div>\n" +
+      '<p style="margin:16px 0 0;font-size:12.500px;color:var(--mut)">' + esc(note) + "</p></section>";
+  }
+  function chart(vals, lo, hi, col, zones) {
+    var W = 900, H = 120, N = vals.length;
+    var X = function (i) { return i / (N - 1) * W; }, Y = function (v) { return H - 6 - (v - lo) / (hi - lo) * (H - 14); };
+    var o = ['<svg aria-hidden="true" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="none" style="width:100%;height:' + H + 'px;display:block">'];
+    [0, 0.5, 1].forEach(function (f) { o.push('<path d="M0 ' + f1(8 + f * (H - 14)) + "H" + W + '" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/>'); });
+    zones.forEach(function (z) { o.push('<rect x="' + f1(X(z[0]) - 2) + '" y="2" width="' + f1(Math.max(5, X(z[1]) - X(z[0]) + 4)) + '" height="' + (H - 4) + '" fill="' + z[2] + '" fill-opacity=".2"/>'); });
+    // Trait coupé là où il n'y a pas de relevé ; surface sous chaque morceau.
+    var morceaux = [], cur = null;
+    vals.forEach(function (v, i) {
+      if (v === null) { cur = null; return; }
+      if (!cur) { cur = []; morceaux.push(cur); }
+      cur.push((cur.length ? "L" : "M") + f1(X(i)) + " " + f1(Y(v)));
+    });
+    morceaux.forEach(function (m) {
+      var x0 = m[0].slice(1).split(" ")[0], x1 = m[m.length - 1].slice(1).split(" ")[0];
+      if (m.length === 1) { // relevé isolé : un point
+        o.push('<circle cx="' + x0 + '" cy="' + m[0].slice(1).split(" ")[1] + '" r="2.500" fill="' + col + '"/>');
+        return;
+      }
+      o.push('<path d="' + m.join(" ") + "L" + x1 + " " + H + "L" + x0 + " " + H + 'z" fill="' + col + '" fill-opacity=".1"/>');
+      o.push('<path d="' + m.join(" ") + '" fill="none" stroke="' + col + '" stroke-width="2.200" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>');
+    });
+    o.push("</svg>");
+    return o.join("");
+  }
+  function chartBlock(title, val, unit, col, sub, svg, hi, lo, heures) {
+    return '<div style="display:flex;flex-direction:column;gap:10px;min-width:0">' +
+      '<div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span style="font-size:13px;color:var(--ink2)">' + esc(title) + "</span>" +
+      '<span style="margin-left:auto;font-family:' + MONO + ";font-size:22px;font-weight:500;color:" + col + '">' + esc(val) + '</span><span style="font-size:12.500px;color:var(--mut)">' + esc(unit) + "</span></div>" +
+      '<div style="display:flex;gap:8px"><div style="display:flex;flex-direction:column;justify-content:space-between;font-family:' + MONO + ';font-size:10.500px;color:var(--mut);padding:2px 0"><span>' + hi + "</span><span>" + lo + '</span></div><div style="flex:1;min-width:0">' + svg + "</div></div>" +
+      '<div style="display:flex;justify-content:space-between;font-family:' + MONO + ';font-size:10.500px;color:var(--mut);padding-left:26px">' + heures.map(function (h) { return "<span>" + esc(h) + "</span>"; }).join("") + "</div>" +
+      '<p style="margin:0;font-size:12.500px;color:var(--mut)">' + esc(sub) + "</p></div>";
+  }
+
+  function liaisons(lg, d, p, ss, etatP, mp) {
+    var t = T[lg], st = d.status || {}, pg = d.page || {}, host = (pg.monitor && pg.monitor.host) || null;
+    var e = entreeActive(p), vit = recoit(p), sysN = {};
+    ss.forEach(function (s) { if (s.used) { sysN[s.sys] = 1; } });
+    var n0 = node("antenna", t.antenne, "", vit ? chipc("ok", t.recoit) : chipc("err", t.muet),
+      vit ? t.antenneFaits(ss.filter(function (s) { return s.used; }).length, Object.keys(sysN).length, nb(p && p.obs && p.obs.latency_ms), e && e.label) : t.antenneMuette(e && e.last_error),
+      vit ? "var(--ok)" : "var(--err)", false, !vit);
+    var n1;
+    var pousses = diffusions(p).filter(function (x) { return x.kind === "ntrip"; });
+    var horsLigne = !!(st.hub && st.hub.state === "error" && pousses.length && !pousses.some(function (x) { return ACTIVES[x.state]; }));
+    if (host && horsLigne) {
+      n1 = node("box", t.boitier, host.hostname || "", chipc("err", t.sansInternet), t.sansInternetFaits, "var(--err)", false, true);
+    } else if (host) {
+      var libre = nb(host.disk_total_gb) !== null && nb(host.disk_used_pct) !== null ? nombre(host.disk_total_gb * (100 - host.disk_used_pct) / 100, lg, 0) + (lg === "en" ? " GB" : " Go") : t.nonDispo;
+      n1 = node("box", t.boitier, host.hostname || "", chipc("ok", t.enMarche),
+        t.boitierFaits(duree(nb(host.uptime_s) || 0, lg), nb(host.cpu_pct) !== null ? Math.round(host.cpu_pct) + " %" : "—",
+          nb(host.temp_c) !== null ? Math.round(host.temp_c) + " °C" : t.tempInconnue, libre), "var(--ok)");
+    } else {
+      n1 = node("box", t.boitier, "", chipc("mut", t.nonDispo), t.nonDispo, "var(--ink2)");
+    }
+    var hub = st.hub, n2;
+    if (!hub) { n2 = node("hub", t.hub, "", chipc("mut", t.sansHub), t.hubSeul, "var(--ink2)"); }
+    else {
+      var rtt = pg.hubH && nb(pg.hubH.rtt_ms) !== null ? Math.round(pg.hubH.rtt_ms) : null;
+      var suite = nb(hub.next_try_ms) !== null ? Math.max(0, Math.round((hub.next_try_ms - Date.now()) / 1000)) : null;
+      var rev = nb(hub.metadata_revision);
+      var url = hostUrl(hub.url);
+      var hp = pg.hubH && Array.isArray(pg.hubH.points) ? pg.hubH.points.filter(function (x) { return nb(x.t) !== null && x.t > Date.now() - 3600000; }) : [];
+      var echecs = hp.reduce(function (z, x) { return z + (nb(x.fail) || 0); }, 0), hab = pg.hubH && nb(pg.hubH.usual_ms) !== null ? Math.round(pg.hubH.usual_ms) : null;
+      if (hub.state === "ok" && echecs) { n2 = node("hub", t.hub, url, chipc("warn", t.instable), t.hubInstable(echecs, rtt, hab), "var(--warn)", false, true); }
+      else if (hub.state === "ok") { n2 = node("hub", t.hub, url, chipc("ok", t.relie), t.hubOk(rtt, rev), "var(--ok)"); }
+      else if (hub.state === "starting") { n2 = node("hub", t.hub, url, chipc("mut", t.demarre), t.hubErr(hub.last_error, suite), "var(--ink2)", false, true); }
+      else { n2 = node("hub", t.hub, url, chipc("err", hub.state === "refused" ? t.refuse : t.injoignable), t.hubErr(hub.last_error, suite), "var(--err)", false, true); }
+    }
+    var dif = diffusions(p), n3;
+    if (!dif.length) { n3 = node("cast", t.sorties, "", chipc("mut", t.sansSortie), t.sansDiffusion, "var(--ink2)", true); }
+    else {
+      var s = dif.filter(function (x) { return ACTIVES[x.state]; })[0] || dif[0], act = !!ACTIVES[s.state];
+      var titre = s.kind === "ntrip" || s.kind === "ntrip_caster" ? t.caster : t.sorties;
+      n3 = node("cast", titre, s.label || "", chipc(act ? "ok" : "err", t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
+        act ? t.sortieFaits(s.mountpoint || mp || "", clients(p)) : t.sortieErr(s.last_error), act ? "var(--ok)" : "var(--err)", true);
+    }
+    var types = Object.keys((p && p.types) || {}).sort(function (x, y) { return Number(x) - Number(y); });
+    var rtcm = types.length ? types.map(function (m) {
+      return '<span style="font-family:' + MONO + ';font-size:12px;padding:3px 8px;border-radius:6px;background:var(--p2);border:1px solid var(--line);color:var(--ink2)">' + esc(m) + "</span>";
+    }).join("") : '<span style="font-size:12.500px;color:var(--mut)">' + esc(t.aucunMessage) + "</span>";
+    return '<section class="p c4">' + panelHead("hub", t.liaisons, t.antenneAuxRovers) + "\n" +
+      '<div style="display:flex;flex-direction:column">' + n0 + n1 + n2 + n3 + "</div>\n" +
+      '<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px"><span style="font-size:12.500px;color:var(--mut)">' +
+      esc(etatP === "err" ? t.rtcmPrets : t.rtcmEnvoyes) + '</span><div style="display:flex;gap:6px;flex-wrap:wrap">' + rtcm + "</div></div></section>";
+  }
+  function hostUrl(u) { var m = /^[a-z]+:\/\/([^/]+)/i.exec(String(u || "")); return m ? m[1] : String(u || ""); }
+
+  // Action de la carte d'alerte selon la famille du diagnostic (station-diag : diag.*) : ciel (page Vigie
+  // État › Ciel et signal, etat-ciel.html), test du réseau (GET /api/diagnostics,
+  // vérifications du réseau lancées à la demande, résultat écrit à côté du bouton), détail.
+  var CIEL = { "diag.sky": 1, "diag.antenna": 1, "diag.interference": 1, "diag.constellation": 1, "diag.receiver_rf": 1 };
+  var LIAISON = { "diag.internet": 1, "diag.casters": 1, "diag.push": 1, "diag.latency": 1 };
+  var dernierTest = null;
+  function bouton(t, cls) {
+    if (CIEL[cls]) { return btn(t.voirCiel, "antenna", "ghost", null, ' data-aller="etat-ciel.html"'); }
+    if (LIAISON[cls]) { return btn(t.tester, "retry", "ghost", null, " data-tester"); }
+    return btn(t.voirDetail, "arrow", "ghost", null, ' data-aller="diagnostics.html"');
+  }
+
+  // Liste des alertes illisible (connues faux) : jamais « 0 en cours » ni « Aucune alerte » ; « inconnu »
+  // et la raison (D6, D7).
+  function alertesPanneau(lg, al, jr, panne, connues) {
+    var t = T[lg], body;
+    var entrees = jr && Array.isArray(jr.entries) ? jr.entries.slice() : [];
+    entrees.sort(function (x, y) { return String(y.at_utc).localeCompare(String(x.at_utc)); });
+    if (!connues) {
+      body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
+        '<span style="color:var(--mut);display:flex">' + ico("warn", 26, "var(--mut)", 1.8) + '</span><div><div style="font-size:15.500px;font-weight:600">' + esc(t.alertesInconnuesTitre) + "</div>" +
+        '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.alertesInconnuesPourquoi) + "</div></div></div>";
+    } else if (!al.length) {
+      var bonne = entrees.filter(function (x) { return x.level === "good"; })[0];
+      body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
+        '<span style="color:var(--ok);display:flex">' + ico("check", 26, "var(--ok)", 1.8) + '</span><div><div style="font-size:15.500px;font-weight:600">' + esc(t.aucuneAlerte) + "</div>" +
+        '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.rienAttention + (bonne ? t.derniereClose(quand(Date.parse(bonne.at_utc), lg)) : "")) + "</div></div></div>";
+    } else {
+      body = al.map(function (x) {
+        var dep = Date.parse(x.since_utc || ""), kind = x.level === "critical" || x.level === "error" ? "err" : "warn";
+        var since = isFinite(dep) ? t.depuis(heureMinute(new Date(dep)), duree((Date.now() - dep) / 1000, lg)) : "";
+        var texte = [x.cause].concat(Array.isArray(x.actions) ? x.actions : []).filter(function (s) { return s; }).map(function (s) { return String(s).replace(/\.?$/, "."); }).join(" ");
+        var actions = panne && kind === "err" ? btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") + btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"')
+          : bouton(t, String(x["class"] || x.family || ""));
+        return alertCard(kind, String(x.title || ""), texte, since, actions);
+      }).join("");
+    }
+    var rows = entrees.slice(0, 4).map(function (x) {
+      var k = x.level === "good" ? "ok" : x.level === "warn" ? "warn" : x.level === "crit" ? "err" : "mut";
+      return [quand(Date.parse(x.at_utc), lg), String(x.title || ""), k];
+    });
+    if (!rows.length) { rows = [["—", t.journalVide, "mut"]]; }
+    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? t.enCours(al.length) : t.alertesInconnues) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div>\n" +
+      '<div style="margin-top:18px"><div style="font-size:12.500px;color:var(--mut);margin-bottom:6px">' + esc(t.journal) + "</div>" + journal(rows) + "</div></section>";
+  }
+
+  function logiciel(lg, st, vg, up, chs, info) {
+    var t = T[lg], ver = (up && up.version) || st.version || "—", hub = st.hub, offre = hub && hub.update && hub.update.release;
+    var chip, texte, bouton;
+    if (offre && hub.state === "ok") {
+      var pv = String(offre.version || "");
+      chip = '<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;border-radius:999px;border:1px solid ' + a("var(--G)", 33) + ";background:" + a("var(--G)", 10) +
+        ';color:var(--G);font-size:12.500px;font-weight:600">' + ico("down", 14, "var(--G)", 2) + esc(t.majDispo) + "</span>";
+      texte = t.offreTexte(pv, offre.notes ? String(offre.notes) : "");
+      var nb4 = Date.parse(hub.update.not_before_utc || ""), na4 = Date.parse(hub.update.not_after_utc || "");
+      bouton = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + btn(t.installer(pv), "down", "solid", "var(--G)", ' data-aller="systeme-maj.html"') +
+        btn(t.nouveautes, null, "ghost", null, ' data-aller="systeme-maj.html"') + "</div>" +
+        '<div style="font-size:12.500px;color:var(--mut)">' + esc(t.source(hostUrl(hub.url))) + "</div>" +
+        '<div style="font-size:12.500px;color:var(--mut)">' + esc(t.fenetreMaj(isFinite(nb4) ? date(nb4, lg) : "", isFinite(na4) ? date(na4, lg) : "")) + "</div>";
+    } else {
+      chip = chipc("mut", hub && hub.state !== "ok" ? t.verifImpossible : t.aJour);
+      texte = !hub ? t.aJourSans : hub.state !== "ok" ? t.sansHubMaj : t.aJourTexte;
+      bouton = '<div style="font-size:13px;color:var(--mut)">' + esc(t.allerMaj) + "</div>";
+    }
+    var kvs = kv(t.installeeLe, nb(vg.installed_ms) !== null ? date(vg.installed_ms, lg) : t.nonDispo);
+    chs.forEach(function (p, k) { var rx = info(p).receiver || {}; kvs += kv(t.microRx(k + 1), rx.firmware || t.nonAnnonce); });
+    kvs += kv(t.serie, (vg.host && vg.host.serial) || t.serieAbsente);
+    return '<section class="p c5">' + panelHead("chip", t.logiciel) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:16px">\n' +
+      '<div style="display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap"><div><div style="font-size:12.500px;color:var(--mut)">' + esc(t.versionInstallee) + '</div><div style="font-family:' + MONO +
+      ';font-size:34px;font-weight:500;letter-spacing:-.02em;line-height:1.1">' + esc(ver) + '</div></div><div style="padding-bottom:6px">' + chip + "</div></div>\n" +
+      '<p style="margin:0;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(texte) + "</p>" + bouton + "\n" +
+      "<div>" + kvs + "</div>\n</div></section>";
+  }
+
+  // État injoignable (dessin accueil-injoignable.html) : bandeau en tête, dernières valeurs en gris.
+  function heroMuet(lg, rel) {
+    var t = T[lg], h = heureSeconde(rel), il = duree((Date.now() - rel.getTime()) / 1000, lg);
+    return '<section class="p" role="alert" style="border-color:var(--ink2)">\n<div class="g" style="align-items:start">\n' +
+      '<div class="c7" style="display:flex;flex-direction:column;gap:14px;min-width:0">\n' +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + chipc("mut", t.injoignable) + '<span style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(t.dernierRelevé(h, il)) + "</span></div>\n" +
+      '<h1 class="h1" style="margin:0;font-family:' + DISP + ';font-weight:600;line-height:1.04;letter-spacing:-.025em;text-wrap:balance">' + esc(t.h1Muet) + "</h1>\n" +
+      '<p style="margin:0;font-size:16px;line-height:1.55;color:var(--ink2);max-width:56ch">' + esc(t.subMuet) + "</p>\n" +
+      '<div style="display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center;margin-top:6px">' + btn(t.reessayer, "retry", "solid", "var(--ink)", " data-reessayer") + '<span role="status" style="font-size:13px;color:var(--mut)">' + esc(t.essaiAuto) + "</span></div>\n</div>\n" +
+      '<div class="c5" style="display:flex;flex-direction:column;gap:10px;padding:16px 18px;border-radius:12px;background:var(--p2);min-width:0">\n' +
+      '<h2 style="margin:0;font-size:14px;font-weight:600">' + esc(t.queFaire) + "</h2>\n" +
+      '<ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.5;color:var(--ink2)">\n' +
+      t.faire.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("\n") + "\n</ol>\n" +
+      '<p style="margin:0;font-size:12.500px;color:var(--mut)">' + esc(t.pasPanne) + "</p>\n</div>\n</div>\n</section>\n" +
+      '<div class="stale" role="group" aria-label="' + esc(t.staleAria(h)) + '">\n' +
+      '<p class="stalebar">' + ico("clock", 16, "var(--ink2)", 2) + "<span>" + esc(t.stale(h)) + "</span></p>";
+  }
+  function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
+
+  function brancher(main, d, o) {
+    if (!main) { return; }
+    main.querySelectorAll("[data-rx]").forEach(function (el) {
+      el.addEventListener("click", function (ev) { ev.preventDefault(); choix = Number(el.getAttribute("data-rx")) || 0; o.rendre(); });
+    });
+    main.querySelectorAll("[data-aller]").forEach(function (el) {
+      el.addEventListener("click", function (ev) { ev.preventDefault(); location.assign(o.adresse(el.getAttribute("data-aller"))); });
+    });
+    var re = main.querySelector("[data-reessayer]");
+    if (re) { re.addEventListener("click", function () { o.rafraichir(); }); }
+    // Le résultat du test réseau reste affiché une minute : la page se redessine toutes les 5 s.
+    function montrerTest(b) {
+      if (!dernierTest || Date.now() - dernierTest.at > 60000) { return; }
+      var t = T[o.langue()], r = dernierTest;
+      b.insertAdjacentHTML("afterend", r.erreur !== null
+        ? '<span role="alert" style="font-size:13px;color:var(--errt);align-self:center">' + esc(t.testEchec(r.erreur)) + "</span>"
+        : '<span role="status" style="font-size:13px;color:var(--ink2);align-self:center">' + esc(t.testReseau(r.bons, r.n, r.pire)) + "</span>");
+    }
+    main.querySelectorAll("[data-tester]").forEach(function (b) {
+      montrerTest(b);
+      b.addEventListener("click", function () {
+        b.disabled = true;
+        o.api("/api/diagnostics").then(function (r) {
+          var c = r && r.network && Array.isArray(r.network.checks) ? r.network.checks : [];
+          var pire = c.filter(function (x) { return x.level === "error" || x.level === "critical" || x.level === "warning"; })[0];
+          dernierTest = { at: Date.now(), erreur: null, n: c.length, bons: c.filter(function (x) { return x.level === "ok"; }).length,
+            pire: pire ? String(pire.title || "") + (pire.detail ? " : " + pire.detail : "") : "" };
+        }, function (e) {
+          dernierTest = { at: Date.now(), erreur: e && e.message ? String(e.message) : "" };
+        }).then(function () {
+          b.disabled = false;
+          var vieux = b.nextElementSibling;
+          if (vieux && vieux.tagName === "SPAN") { vieux.remove(); }
+          montrerTest(b);
+        });
+      });
+    });
+    main.querySelectorAll("[data-relancer]").forEach(function (rl) {
+      rl.addEventListener("click", function () {
+        var t = T[o.langue()];
+        rl.disabled = true;
+        o.api("/api/outputs/reconnect", { methode: "POST", corps: {} }).then(function () {
+          rl.insertAdjacentHTML("afterend", '<span role="status" style="font-size:13px;color:var(--ink2);align-self:center">' + esc(t.relance) + "</span>");
+          setTimeout(function () { o.rafraichir(); }, 2000);
+        }, function (e) {
+          rl.disabled = false;
+          rl.insertAdjacentHTML("afterend", '<span role="alert" style="font-size:13px;color:var(--errt);align-self:center">' + esc(t.relanceEchec(e && e.message ? e.message : "")) + "</span>");
+        });
+      });
+    });
+  }
+
+  Vigie.page({ onglet: "accueil.html", sous: "accueil.html", titre: { fr: "État", en: "Status" }, intervalle: 5000, injoignable: true,
+    charger: charger, contenu: contenu, brancher: brancher });
+})();

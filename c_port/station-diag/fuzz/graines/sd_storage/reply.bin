@@ -1,0 +1,1 @@
+{"ok":true,"status":{"available":true,"phase":"idle","datasets":[{"id":"a"}],"targets":[{"id":"t","kind":"ssd","free_bytes":5}]}}

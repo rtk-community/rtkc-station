@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Pages « État » de l'interface Vigie de la Station C (/vigie/etat-ciel.html, etat-position.html,
+// etat-liaisons.html, etat-journal.html, etat-etats-vides.html), dans Chromium, contre la vraie Station C
+// lancée par c_port/station-reseau/tools/essai_vigie_station.py sur 127.0.0.1, avec des faux récepteurs
+// (flux RTCM simulé) ; toute autre adresse est refusée. Politique de sécurité en mode bloquant (en-têtes
+// de la Station) : aucune violation ni erreur de script permise.
+// Vérifie, chaque bloc comparé aux réponses de l'API de la même Station :
+//   - ciel : un satellite par ligne (14 dans le tableau, les autres dans « Autres satellites »), une barre
+//     par satellite, choix du récepteur (mode pro), positions inconnues dites ;
+//   - position : position non déclarée, écart et historique vides (états de la maquette) ;
+//   - liaisons : une ligne par sortie, chemin des corrections, rover NTRIP branché sur le caster de la
+//     Station (vrai client sur 127.0.0.1, avec une phrase GGA) : identifiant masqué, point de montage,
+//     solution « fixe RTK » ; relance de la liaison au hub : fenêtre, envoi, refus 401 dit (aucun mot de
+//     passe choisi), Échap ferme ;
+//   - journal : état vide, filtres, téléchargement ;
+//   - états vides : 11 blocs, 3 cartes chacun ;
+//   - anglais, téléphone (360 px, sans défilement horizontal) pour chaque page.
+// Usage : node scripts/test-station-vigie-etat.cjs --station http://127.0.0.1:PORT
+'use strict';
+const assert = require('assert');
+const net = require('net');
+// Playwright complet, ou « playwright-core » seul avec le Chrome de la machine (CSP_CHROME : CI).
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
+
+function args() {
+  const a = {};
+  const v = process.argv.slice(2);
+  for (let i = 0; i + 1 < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
+  if (!a.station || new URL(a.station).hostname !== '127.0.0.1') {
+    console.error('usage : node scripts/test-station-vigie-etat.cjs --station http://127.0.0.1:PORT');
+    process.exit(2);
+  }
+  return a;
+}
+let n = 0;
+function eq(obtenu, attendu, quoi) { n++; assert.strictEqual(obtenu, attendu, quoi + ' : « ' + obtenu + ' »'); console.log('ok    ' + quoi); }
+function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi); }
+
+// Rover NTRIP d'essai : se branche sur le caster de la Station (127.0.0.1 seulement), envoie une phrase
+// GGA (solution fixe RTK, position du jeu de la maquette), puis reste branché jusqu'à close().
+function gga() {
+  const s = 'GPGGA,092914.00,4713.1018,N,00036.7769,W,4,12,0.8,87.4,M,47.0,M,1.0,0000';
+  let x = 0;
+  for (const c of s) x ^= c.charCodeAt(0);
+  return '$' + s + '*' + x.toString(16).toUpperCase().padStart(2, '0') + '\r\n';
+}
+function rover(port, mp) {
+  return new Promise((ok, ko) => {
+    const so = net.connect({ host: '127.0.0.1', port }, () => {
+      so.write(`GET /${mp} HTTP/1.1\r\nHost: 127.0.0.1\r\nNtrip-Version: Ntrip/2.0\r\nUser-Agent: NTRIP essai-vigie\r\n\r\n`);
+    });
+    let rep = '';
+    so.on('data', (d) => {
+      if (rep === null) return;
+      rep += d.toString('latin1');
+      if (/\r\n\r\n/.test(rep) || rep.length > 64) {
+        const premier = rep.split('\r\n')[0];
+        rep = null;
+        if (!/ 200 /.test(premier)) { so.destroy(); ko(new Error('caster : ' + premier)); return; }
+        so.write(gga());
+        ok(so);
+      }
+    });
+    so.on('error', ko);
+  });
+}
+
+(async () => {
+  const a = args();
+  const base = a.station;
+  const lire = async (c) => (await fetch(base + c)).json();
+  const navig = await chromium.launch({ ...(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {}) });
+  const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true });
+  await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
+  const fautes = [];
+  const ouvrir = async (page) => {
+    const pr = await ctx.newPage();
+    pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(page + ' : ' + m.text()); });
+    pr.on('pageerror', (e) => fautes.push(page + ' : erreur de script : ' + e.message));
+    await pr.goto(base + '/vigie/' + page);
+    await pr.locator('[data-lang="fr"] main h1').waitFor();
+    return pr;
+  };
+  // Anglais (menu « Affichage »), puis retour au français ; téléphone (360 px) sans défilement horizontal.
+  const anglaisTelephone = async (pr, page, titreEn) => {
+    const fr = pr.locator('[data-lang="fr"]'), en = pr.locator('[data-lang="en"]');
+    await fr.locator('[data-act=menu]').first().click();
+    await fr.locator('[data-act=en]').first().click();
+    await en.locator('main h1').waitFor();
+    eq((await en.locator('main h1').innerText()).trim(), titreEn, page + ' : anglais');
+    if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
+    await en.locator('[data-act=fr]').first().click();
+    if (await fr.locator('[data-act=fr]').first().isVisible()) await fr.locator('[data-act=menu]').first().click();
+    await fr.locator('main h1').waitFor();
+    await pr.setViewportSize({ width: 360, height: 800 });
+    await pr.waitForTimeout(300);
+    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), page + ' : téléphone (360 px), pas de défilement horizontal');
+    await pr.setViewportSize({ width: 1440, height: 900 });
+  };
+  let so = null;
+  try {
+    const st = await lire('/api/status'), vg = await lire('/api/vigie');
+    ok(!('mode' in vg) && vg.max_receivers === 4, 'une seule Station, tout pro d\'origine : /api/vigie sans « mode », 4 récepteurs au plus');
+    const chs = st.pipelines.slice(0, 4);
+
+    // ---- Ciel et signal
+    {
+      const pr = await ouvrir('etat-ciel.html');
+      const fr = pr.locator('[data-lang="fr"]');
+      eq((await fr.locator('main h1').innerText()).trim(), 'Ciel et signal', 'ciel : titre');
+      eq(await fr.locator('main [role=group] > a[data-rx]').count(), chs.length, 'ciel : un bouton par récepteur');
+      const verifier = async (p, quoi) => {
+        const lignes = await fr.locator('main section.p.c12 tbody tr').count();
+        eq(lignes, p.sky.length, quoi + ' : une ligne par satellite (14 dans le tableau, les autres plus bas)');
+        eq(await fr.locator('main section.p.c7 [title*="dB-Hz"]').count(), p.sky.length, quoi + ' : une barre par satellite');
+        const util = p.sky.filter((s) => Object.keys(s.cnr || {}).length).length;
+        ok((await fr.locator('main section.p.c5').first().innerText()).includes(util + ' utilisés · ' + p.sky.length + ' vus'), quoi + ' : satellites utilisés et vus');
+        if (p.sky.some((s) => s.az === null)) ok((await fr.locator('main').innerText()).includes('inconnue'), quoi + ' : position des satellites inconnue, dite');
+      };
+      await verifier(chs[0], 'ciel, récepteur 1');
+      if (chs.length > 1) {
+        await fr.locator('main [role=group] > a[data-rx="1"]').click();
+        await pr.waitForFunction(() => document.querySelector('[data-lang="fr"] main [role=group] > a[data-rx="1"]').getAttribute('aria-current') === 'true');
+        const st2 = await lire('/api/status');
+        await verifier(st2.pipelines[1], 'ciel, récepteur 2');
+      }
+      await anglaisTelephone(pr, 'ciel', 'Sky and signal');
+      await pr.close();
+    }
+
+    // ---- Position
+    {
+      const pos = await lire('/api/position');
+      const pr = await ouvrir('etat-position.html');
+      const fr = pr.locator('[data-lang="fr"]');
+      const t = await fr.locator('main').innerText();
+      if (!pos.pipelines[0].declared) ok(t.includes('Position non déclarée'), 'position : non déclarée, dit');
+      ok(t.includes('Rien encore enregistré'), 'position : écart et historique vides (états de la maquette)');
+      const refs = await lire('/api/vigie/references');
+      if (refs.entries.some((e) => e.chain === chs[0].id)) ok(await fr.locator('main section.p.c12 button[data-moyenne][disabled]').count() === 1, 'position : « nouvelle moyenne au hub » éteinte dans l\'historique (aucun hub réglé)');
+      else {
+        eq(await fr.locator('main section.p.c12 button').count(), 0, 'position : historique vide, sans bouton');
+        eq(await fr.locator('main button[data-moyenne][disabled]').count(), 1, 'position : « nouvelle moyenne au hub » éteinte dans la partie ajoutée (aucun hub réglé)');
+      }
+      ok(t.includes('Contrôle autonome'), 'position : contrôle autonome (ancien écran)');
+      // Demande de nouvelle moyenne (contrat 23) : sans hub réglé, la raison est écrite sur la page.
+      ok(t.includes('Non disponible : aucun hub n\'est réglé pour ce récepteur'), 'position : nouvelle moyenne au hub non disponible sans hub, raison écrite');
+      await anglaisTelephone(pr, 'position', 'Position');
+      await pr.close();
+    }
+
+    // ---- Liaisons
+    {
+      const sortie = chs[0].outputs.find((o) => o.kind === 'ntrip_caster');
+      ok(!!sortie, 'liaisons : la chaîne 1 a un caster local');
+      const m = /:(\d+)\/(\S+)/.exec(sortie.label);
+      so = await rover(Number(m[1]), m[2]);
+      const pr = await ouvrir('etat-liaisons.html');
+      const fr = pr.locator('[data-lang="fr"]');
+      const nsorties = chs.reduce((s, p) => s + p.outputs.length, 0);
+      eq(await fr.locator('main section.p.c7 tbody tr').count(), nsorties, 'liaisons : une ligne par sortie');
+      ok((await fr.locator('main section.p.c12').first().innerText()).includes('aucun hub'), 'liaisons : chemin, aucun hub réglé');
+      await pr.waitForFunction(() => /Rover [0-9A-F]{4}/.test(document.querySelector('[data-lang="fr"] main section.p.c5').innerText), null, { timeout: 20000 });
+      const rv = await lire('/api/vigie/rovers');
+      eq(rv.rovers.length, 1, 'rovers : un rover branché (/api/vigie/rovers)');
+      const tr = await fr.locator('main section.p.c5 tbody tr').first().innerText();
+      ok(tr.includes('Rover ' + rv.rovers[0].id.toUpperCase()) && tr.includes(m[2]), 'rovers : identifiant masqué et point de montage');
+      ok(tr.includes('fixe RTK'), 'rovers : solution tirée de sa phrase GGA');
+      ok(!/127\.0\.0\.1/.test(await fr.locator('main section.p.c5').innerText()), 'rovers : adresse du rover jamais montrée');
+      // Relance de la liaison au hub. La Station d'essai n'a pas de hub : la fenêtre le dit et le bouton
+      // est désactivé.
+      await fr.locator('main [data-relancer]').click();
+      await pr.locator('[data-lang="fr"] .dlg[role=dialog]').waitFor();
+      ok((await pr.locator('[data-lang="fr"] .dlg[role=dialog] h2').innerText()).includes('Relancer la liaison au hub'), 'relance : fenêtre de confirmation');
+      eq(await pr.evaluate(() => location.hash), '#relancer', 'relance : adresse « #relancer »');
+      ok((await pr.locator('[data-lang="fr"] .dlg[role=dialog]').innerText()).includes('Aucun hub'), 'relance sans hub : dit dans la fenêtre');
+      ok(await pr.locator('[data-lang="fr"] [data-confirmer]').isDisabled(), 'relance sans hub : bouton désactivé');
+      await pr.keyboard.press('Escape');
+      await pr.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
+      ok(true, 'relance : Échap ferme la fenêtre');
+      // Avec un hub (seul /api/status de cette page est complété d'un hub, 127.0.0.1) : le vrai POST part
+      // vers la Station, qui le refuse sans mot de passe choisi (401) ; la page dit le refus.
+      const ph = await ctx.newPage();
+      ph.on('pageerror', (e) => fautes.push('liaisons (hub) : erreur de script : ' + e.message));
+      await ph.route('**/api/status', async (r) => {
+        const v = await (await fetch(base + '/api/status')).json();
+        v.hub = { state: 'error', url: 'https://127.0.0.1:9', metadata_revision: null, last_error: 'essai', next_try_ms: null };
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+      });
+      await ph.goto(base + '/vigie/etat-liaisons.html#relancer');
+      const dh = ph.locator('[data-lang="fr"] .dlg[role=dialog]');
+      await dh.waitFor();
+      // Finitions : le premier bouton de la fenêtre garde le focus (accessibilité), avec le contour de focus du
+      // navigateur : aucun style posé par la page (les attributs style viennent tous des maquettes, et la feuille
+      // des maquettes n'a pas de règle de focus) ; l'écart avec la maquette, image sans focus, est déclaré (C2).
+      await ph.waitForFunction(() => document.activeElement && document.activeElement.matches('[data-lang="fr"] .dlg .pied > button:first-child'));
+      const fo = await ph.evaluate(() => {
+        const b = document.activeElement, c = getComputedStyle(b);
+        return { visible: b.matches(':focus-visible'), contour: c.outlineStyle, largeur: c.outlineWidth, style: b.style.getPropertyValue('outline') };
+      });
+      eq(JSON.stringify([fo.visible, fo.contour !== 'none' && fo.largeur !== '0px', fo.style]), JSON.stringify([true, true, '']),
+        'relance : premier bouton focalisé, contour de focus visible, aucun style posé par la page (' + JSON.stringify(fo) + ')');
+      await ph.keyboard.press('Tab');
+      const fo2 = await ph.evaluate(() => document.activeElement === document.querySelector('[data-lang="fr"] .dlg .pied > button:first-child'));
+      eq(fo2, false, 'relance : focus déplacé (Tab)');
+      await ph.keyboard.press('Shift+Tab');
+      const [rep] = await Promise.all([ph.waitForResponse((r) => r.url().endsWith('/api/vigie/hub/relancer')), ph.locator('[data-lang="fr"] [data-confirmer]').click()]);
+      eq(rep.status(), 401, 'relance : POST /api/vigie/hub/relancer refusé sans mot de passe choisi');
+      await ph.waitForFunction(() => /refusée/.test((document.querySelector('[data-lang="fr"] .dlg[role=dialog]') || {}).innerText || ''));
+      ok(true, 'relance : refus dit dans la fenêtre');
+      eq(await ph.evaluate(() => location.hash), '#resultat', 'relance : adresse « #resultat »');
+      await ph.locator('[data-lang="fr"] [data-fermer]').first().click();
+      await ph.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
+      ok(true, 'relance : « Fermer » ferme la fenêtre');
+      await ph.close();
+      await anglaisTelephone(pr, 'liaisons', 'Links');
+      await pr.close();
+      so.destroy();
+      so = null;
+    }
+
+    // ---- Journal
+    {
+      const j = await lire('/api/journal/etats');
+      const pr = await ouvrir('etat-journal.html');
+      const fr = pr.locator('[data-lang="fr"]');
+      for (const id of ['f-niveau', 'f-rx', 'f-periode']) ok(await fr.locator('main #' + id).count() === 1, 'journal : filtre ' + id);
+      eq(await fr.locator('main #f-rx option').count(), chs.length + 1, 'journal : « Tous » et un choix par récepteur');
+      if (!j.entries.length) ok((await fr.locator('main').innerText()).includes('Rien encore enregistré'), 'journal : vide, dit');
+      await fr.locator('main #f-periode').selectOption('30');
+      await pr.waitForTimeout(200);
+      eq(await fr.locator('main #f-periode').inputValue(), '30', 'journal : période changée');
+      const [dl] = await Promise.all([pr.waitForEvent('download'), fr.locator('main [data-telecharger]').click()]);
+      ok(/journal-station/.test(dl.suggestedFilename()), 'journal : téléchargement (' + dl.suggestedFilename() + ')');
+      await anglaisTelephone(pr, 'journal', 'Log');
+      await pr.close();
+    }
+
+    // ---- États vides
+    {
+      const pr = await ouvrir('etat-etats-vides.html');
+      const fr = pr.locator('[data-lang="fr"]');
+      eq(await fr.locator('main .cath').count(), 11, 'états vides : 11 blocs');
+      eq(await fr.locator('main .cat > *').count(), 33, 'états vides : vide, désactivé, inconnu pour chacun');
+      await anglaisTelephone(pr, 'états vides', 'Status: no-data states');
+      await pr.close();
+    }
+
+    eq(fautes.length, 0, 'aucune erreur de script ni violation de la politique de sécurité' + (fautes.length ? ' : ' + fautes.join(' | ') : ''));
+    console.log(`${n} vérifications : tout est bon`);
+  } finally {
+    if (so) so.destroy();
+    await navig.close();
+  }
+})().catch((e) => { console.error('ÉCHEC ' + e.message); process.exit(1); });

@@ -1,0 +1,6 @@
+POST
+/api/position/parse
+Content-Type: application/json
+Sec-Fetch-Site: same-origin
+
+{"text":"X: 4201000.5 m\nY: 177000.2 m\nZ: 4779000.7 m"}

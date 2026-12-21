@@ -1,0 +1,22 @@
+[package]
+name = "horodate"
+description = "Instants UTC du hub, de la Station et du rover : formats RFC 3339, JSON, motifs strftime et lectures au même octet près que chrono, sur la bibliothèque time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# large-dates : chrono acceptait les années -262143 à 262142 ; time s'arrête sinon à 9999.
+time = { version = "0.3.47", default-features = false, features = ["std", "large-dates"] }
+serde = { workspace = true }
+sqlx = { version = "0.9", default-features = false, features = ["postgres", "time"], optional = true }
+tz-rs = { version = "0.7.3", optional = true }
+
+[features]
+# Colonnes `timestamptz` (hub).
+sqlx = ["dep:sqlx"]
+# Heure locale du système (TZ, /etc/localtime), comme `chrono::Local`.
+local = ["dep:tz-rs"]
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -1,0 +1,28 @@
+name: Idée / Feature request
+description: Proposer une amélioration de la Station. / Suggest an improvement to the Station.
+labels: ["idée"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Les fonctions nouvelles arrivent éteintes par défaut, et doivent pouvoir vivre en mode simple
+        ou en mode pro. / New features arrive disabled by default, and must fit simple or pro mode.
+  - type: textarea
+    id: besoin
+    attributes:
+      label: Le besoin / The need
+      description: "Ce que vous voulez faire, et pourquoi. / What you want to do, and why."
+    validations:
+      required: true
+  - type: textarea
+    id: proposition
+    attributes:
+      label: Proposition / Proposal
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - simple
+        - pro
+        - les deux / both

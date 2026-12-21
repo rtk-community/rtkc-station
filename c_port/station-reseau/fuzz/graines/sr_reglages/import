@@ -1,0 +1,10 @@
+[station]
+name = "Import"
+[api]
+listen = "0.0.0.0:80"
+[[pipeline]]
+id = "toit"
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/ttyUSB0"
+baud = 115200

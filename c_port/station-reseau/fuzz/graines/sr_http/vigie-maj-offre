@@ -1,0 +1,4 @@
+GET
+/api/vigie/maj
+host: 127.0.0.1:1
+

@@ -1,0 +1,295 @@
+# Lot A, tranche 2 : port C23 du reste de crates/station-core et de crates/station (réseau, API
+# HTTP sur libevent, lien vers le hub, surveillance, SNMP, interface…). Inclus par le Makefile de
+# c_port ; dossier de compilation propre (SRBUILD, build-station16/reseau par défaut), oracle Rust
+# séparé (oracle-station-reseau) et exécutable Rust de référence du banc, cible Cargo commune
+# (ST16CARGO, /tmp/essai-0/station16-target par défaut).
+#   make station-reseau          bibliothèque, test_station_reseau, rtkc-station(-master)
+#   make test-station-reseau     oracle -> corpus -> comparaison, puis le banc de l'API
+#   make banc-station-reseau     banc de l'API : Rust et C sur 127.0.0.1
+#   make normes-station-reseau   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
+#   make asan-station-reseau     ASan + UBSan (fuites comprises) : corpus et banc
+#   make valgrind-station-reseau valgrind : corpus échantillonné et banc
+#   make fuzz-station-reseau     libFuzzer (clang) sur chaque entrée lue
+# Les cibles normes-station, asan-station, valgrind-station, fuzz-station et test-station les
+# appellent aussi.
+
+SRBUILD   ?= $(ST16BUILD)/reseau
+# L'appairage (station-appairage/src : protocole, session, inscription, relais) est compilé dans la
+# même bibliothèque : l'API l'appelle et il appelle le client du hub.
+SRSRCS    := $(wildcard station-reseau/src/*.c) $(wildcard station-appairage/src/*.c)
+SROBJS    := $(patsubst station-appairage/src/%.c,$(BUILD)/srobj/%.o,$(patsubst station-reseau/src/%.c,$(BUILD)/srobj/%.o,$(SRSRCS))) $(BUILD)/srobj/st_ui_data.o \
+             $(BUILD)/srobj/st_vigie_ui.o
+# Interface web : fichiers de l'ancienne interface (SRUI_DIR, station/station.mk) et la charte,
+# engendrés en C ; bibliotheques.json tiré de la ligne de liens et de bibliotheques-c.tsv.
+SRUI_SRC  := $(wildcard $(SRUI_DIR)/*) $(ST16RUST)/crates/charte/charte.css $(wildcard $(ST16RUST)/crates/charte/polices/*) \
+             station-reseau/ui_construire.py station-reseau/bibliotheques-c.tsv
+SRUI_C    := $(BUILD)/gen/st_ui_data.c
+SRBIN     := $(BUILD)/rtkc-station
+SRBINM    := $(BUILD)/rtkc-station-master
+SRTSRCS   := $(wildcard station-reseau/tests/*.c)
+SRTOBJS   := $(patsubst station-reseau/tests/%.c,$(BUILD)/srtobj/%.o,$(SRTSRCS)) $(BUILD)/tobj/harness.o
+SRLIB     := $(BUILD)/libstation_reseau.a
+SRTEST    := $(BUILD)/test_station_reseau
+SRHDRS    := $(STHDRS) $(wildcard station-reseau/src/*.h station-reseau/src/*.inc station-reseau/tests/*.h)
+# Jansson n'est appelé par aucune source de la Station : retiré de la ligne de liens (16/12/2026), pour
+# que bibliotheques.json (station-reseau/bibliotheques-c.tsv) ne nomme que ce qui est lié.
+SRLIBS    := -levent_extra -levent_openssl -levent_core -lssl -lcrypto -lz
+SRORACLE_DIR ?= $(ST16CARGO)
+SRORACLE  := $(SRORACLE_DIR)/release/station-reseau-oracle
+SRCORPUS  := $(SRBUILD)/corpus-station-reseau.txt
+SRRUST_DIR ?= $(ST16CARGO)
+SRRUST    := $(SRRUST_DIR)/release/rtkc-station
+# Le banc API lit un fichier RINEX des essais de gnss-engine, sous la racine de la Station Rust.
+SRBANC    := ST_RUST_RACINE=$(abspath $(ST16RUST)) python3 -I station-reseau/banc/api.py $(SRRUST)
+# Banc des alertes envoyées (notify.rs) : faux serveurs ntfy, webhook, HTTPS et SMTP.
+SRBANC_AL := python3 -I station-reseau/banc/alertes.py $(SRRUST)
+# Banc de la liaison au hub (hub.rs) : faux hub HTTP et HTTPS (AC du banc).
+SRBANC_HUB := python3 -I station-reseau/banc/hub.py $(SRRUST)
+
+.PHONY: station-reseau oracle-station-reseau corpus-station-reseau test-station-reseau \
+        normes-station-reseau asan-station-reseau valgrind-station-reseau fuzz-station-reseau \
+        station-rust-reseau banc-station-reseau
+
+$(BUILD)/srobj/%.o: station-reseau/src/%.c $(SRHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/srobj/%.o: station-appairage/src/%.c $(SRHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/srtobj/%.o: station-reseau/tests/%.c $(SRHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(SRUI_C): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
+	@mkdir -p $(dir $@)
+	$(ST_GEN_UI) $@
+
+$(BUILD)/srobj/st_ui_data.o: $(SRUI_C) include/station/st_ui.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# Interface Vigie de la Station C (décision du propriétaire du 15/12/2026 : l'interface est celle des
+# programmes C23) : tout ce qui est dans station-reseau/vigie/ (pages .html, scripts .js, feuilles
+# .css), la liste des pages faites (pages.js, écrite ici) et les polices de c_port/vigie/polices,
+# intégrés au programme par vigie/embarquer.c (C23, sans #embed). Liste fermée à la construction :
+# rien d'autre n'est servi, rien n'est lu sur le disque à l'exécution, rien ne vient de crates/.
+SRVIGIE_DIR  := station-reseau/vigie
+SRVIGIE_HTML := $(sort $(notdir $(wildcard $(SRVIGIE_DIR)/*.html)))
+SRVIGIE_JS   := $(sort $(notdir $(wildcard $(SRVIGIE_DIR)/*.js)))
+SRVIGIE_CSS  := $(sort $(notdir $(wildcard $(SRVIGIE_DIR)/*.css)))
+ifneq ($(filter pages.js,$(SRVIGIE_JS)),)
+$(error station-reseau/vigie/pages.js est écrit à la construction : ce nom est réservé)
+endif
+SRVIGIE_POLICES := BricolageGrotesque-variable.ttf IBMPlexSans-variable.ttf IBMPlexMono-Regular.ttf \
+                   IBMPlexMono-Medium.ttf IBMPlexMono-SemiBold.ttf
+SRVIGIE_LICENCES := OFL-BricolageGrotesque.txt OFL-IBMPlex.txt
+# Fichiers produits : un seul exemplaire (dossier de SRBUILD), quel que soit le compilateur ; la table
+# est aussi compilée par les cibles de fuzz qui compilent l'API (ajoutée à SRSRCS et, pour qu'elle
+# soit produite avant elles, à SRUI_SRC, dont dépendent leurs fichiers d'interface).
+SRVIGIE_GEN  := $(SRBUILD)/gen/vigie
+SRVIGIE_PAGES := $(SRVIGIE_GEN)/pages.js
+SRVIGIE_C    := $(SRVIGIE_GEN)/st_vigie_ui.c
+srvirgule    := ,
+SRVIGIE_FICHIERS = $(foreach f,$(SRVIGIE_HTML),'$(f):text/html; charset=utf-8:$(SRVIGIE_DIR)/$(f)') \
+                   $(foreach f,$(SRVIGIE_JS),'$(f):text/javascript; charset=utf-8:$(SRVIGIE_DIR)/$(f)') \
+                   $(foreach f,$(SRVIGIE_CSS),'$(f):text/css; charset=utf-8:$(SRVIGIE_DIR)/$(f)') \
+                   'pages.js:text/javascript; charset=utf-8:$(SRVIGIE_PAGES)' \
+                   $(foreach f,$(SRVIGIE_POLICES),'polices/$(f):font/ttf:vigie/polices/$(f)') \
+                   $(foreach f,$(SRVIGIE_LICENCES),'polices/$(f):text/plain; charset=utf-8:vigie/polices/$(f)')
+SRVIGIE_DEPS = $(addprefix $(SRVIGIE_DIR)/,$(SRVIGIE_HTML) $(SRVIGIE_JS) $(SRVIGIE_CSS)) $(SRVIGIE_DIR) $(SRVIGIE_PAGES) \
+               $(addprefix vigie/polices/,$(SRVIGIE_POLICES) $(SRVIGIE_LICENCES)) vigie/vigie_fichiers.h
+
+# Pages faites, pour les liens de la coquille (coquille.js) : une page pas encore faite ouvre
+# l'ancienne interface. Récrit quand une page est ajoutée ou retirée (date du dossier vigie/).
+$(SRVIGIE_PAGES): $(SRVIGIE_DIR) station-reseau/reseau.mk
+	@mkdir -p $(dir $@)
+	printf '%s\n' '// SPDX-License-Identifier: AGPL-3.0-or-later' '// Écrit par station-reseau/reseau.mk : pages Vigie intégrées au programme.' \
+	  'var VIGIE_PAGES = [$(subst $(eval) ,$(srvirgule),$(foreach f,$(SRVIGIE_HTML),"$(f)"))];' > $@.tmp
+	mv $@.tmp $@
+
+# Outil de construction (mêmes exigences que la Station). Il tourne sur la machine qui construit :
+# en construction croisée (c_port/station-paquet/construire.sh), CC vise la Station et CC_HOTE
+# reste le compilateur de la machine.
+CC_HOTE ?= $(CC)
+$(SRVIGIE_GEN)/embarquer: vigie/embarquer.c
+	@mkdir -p $(dir $@)
+	$(CC_HOTE) -std=$(CSTD) -Wall -Wextra -Wpedantic -Werror -O2 $< -o $@
+
+# Table produite : écrite à côté puis renommée, jamais laissée à moitié ; elle inclut l'en-tête de
+# la Station (déclarations, type vg_fichier) et se compile avec les seuls -Iinclude.
+$(SRVIGIE_C): $(SRVIGIE_GEN)/embarquer $(SRVIGIE_DEPS) station-reseau/reseau.mk
+	@mkdir -p $(dir $@)
+	$(SRVIGIE_GEN)/embarquer st_vigie_ui $(SRVIGIE_FICHIERS) | sed '2s|^#include "vigie_fichiers.h"$$|#include "station/st_vigie_ui.h"|' > $@.tmp
+	grep -q '^#include "station/st_vigie_ui.h"$$' $@.tmp
+	mv $@.tmp $@
+
+$(BUILD)/srobj/st_vigie_ui.o: $(SRVIGIE_C) include/station/st_vigie_ui.h vigie/vigie_fichiers.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+SRSRCS  += $(SRVIGIE_C)
+SRUI_SRC += $(SRVIGIE_C)
+
+# De bout en bout, sur 127.0.0.1 : la vraie Station C, deux faux récepteurs, la page Accueil dans
+# Chromium (scripts/test-station-vigie-accueil.cjs) ; avec MAQUETTES=dossier
+# (docs/maquettes/station-accueil/vigie/ de la branche travail/maquettes-complements) : chaque jeu de
+# station-reseau/tests/vigie/ comparé à sa maquette (scripts/vigie-comparer.cjs, septième amendement).
+$(BUILD)/faux_recepteur: station-paquet/banc/faux_recepteur.c $(BUILD)/libgnss_engine.a $(BUILD)/libgnss_codec.a
+	$(CC) $(CFLAGS) $< $(BUILD)/libgnss_engine.a $(BUILD)/libgnss_codec.a -lm -o $@
+.PHONY: essai-vigie-station essai-vigie-station-maquettes
+essai-vigie-station: station-reseau $(BUILD)/faux_recepteur
+	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES)
+essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
+	@test -n "$(MAQUETTES)" || { echo "MAQUETTES=dossier des maquettes de la Station"; exit 2; }
+	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES) --maquettes $(MAQUETTES)
+
+# Fonctions de l'ancienne page (Rust) liées au hub, remises dans la Vigie (correction suggérée, conseils
+# du flux, échanges avec le hub, SSR régional) et défauts des réglages : la vraie Station C, un faux hub
+# et un faux récepteur sur 127.0.0.1 (scripts/test-station-vigie-hub.cjs). HUB_VALGRIND=1 : sous valgrind.
+.PHONY: essai-vigie-hub
+essai-vigie-hub: station-reseau $(BUILD)/faux_recepteur
+	python3 -I station-reseau/tools/essai_vigie_hub.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur $(if $(HUB_VALGRIND),--valgrind)
+
+# Saut d'horloge (C seulement) : la vraie Station C et un faux récepteur sur 127.0.0.1, l'heure murale
+# de la Station avancée de 69 min pendant qu'elle tourne (libfaketime, horloge monotone vraie) ; le saut
+# est consigné « heure corrigée de +4140 s » et n'est compté ni comme coupure ni dans la disponibilité.
+.PHONY: essai-saut-horloge
+essai-saut-horloge: station-reseau $(BUILD)/faux_recepteur
+	python3 -I station-reseau/tools/essai_saut_horloge.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur
+
+# Demande de nouvelle moyenne au hub (contrat 23), de bout en bout sur 127.0.0.1 : la vraie Station C
+# et le vrai hub C (sous assainisseurs, base PostgreSQL jetable), pages dans Chromium
+# (scripts/test-station-vigie-moyenne.cjs). MOY_VALGRIND=1 : les Stations sous valgrind.
+# MOY_DEPOT : racine du dépôt dont viennent le hub et ses migrations (défaut : ce dépôt).
+MOY_DEPOT ?= $(abspath ..)
+MOY_HUB   ?= $(MOY_DEPOT)/c/rtkc-hub/build/mh-backoffice-san
+.PHONY: essai-vigie-moyenne-hub
+essai-vigie-moyenne-hub: station-reseau
+	@test -x "$(MOY_HUB)" || { echo "hub C absent : make -C $(MOY_DEPOT)/c/rtkc-hub build/mh-backoffice-san"; exit 2; }
+	$(MOY_DEPOT)/c/rtkc-hub/tools/base_jetable.sh python3 -I station-reseau/tools/essai_vigie_moyenne_hub.py \
+	  --station $(BUILD)/rtkc-station --hub $(MOY_HUB) --depot-hub $(MOY_DEPOT) $(if $(MOY_VALGRIND),--valgrind)
+
+# L'exécutable lance aussi le moteur des chaînes (station-chaines) et les boucles de fond
+# (station-rinex), comme `run` de lib.rs.
+SRBIN_LIBS := $(BUILD)/libstation_chaines.a $(BUILD)/libstation_rinex.a
+
+$(SRBIN): station-reseau/bin/rtkc_station.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRHDRS)
+	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRBIN_LIBS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+
+# Un seul programme (une seule Station) : `rtkc-station-master` n'est qu'une copie, octet pour
+# octet, de `rtkc-station`, gardée pour la compatibilité (ancien service, mise à jour par une
+# ancienne Master) ; l'édition d'origine se lit au démarrage (include/station/st_provenance.h).
+$(SRBINM): $(SRBIN)
+	cp -f $< $@
+
+$(SRLIB): $(SROBJS)
+	@rm -f $@
+	ar rcs $@ $^
+
+$(SRTEST): $(SRTOBJS) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SRTOBJS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) $(LDLIBS) -o $@
+
+station-reseau: $(SRLIB) $(SRTEST) $(SRBIN) $(SRBINM)
+
+oracle-station-reseau:
+	$(ST_RUST_GARDE)
+	cd oracle-station-reseau && CARGO_TARGET_DIR=$(SRORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
+
+$(SRCORPUS): oracle-station-reseau
+	@mkdir -p $(SRBUILD)
+	$(SRORACLE) > $(SRCORPUS).tmp && mv $(SRCORPUS).tmp $(SRCORPUS)
+
+corpus-station-reseau: $(SRCORPUS)
+
+station-rust-reseau:
+	$(ST_RUST_GARDE)
+	cd $(ST16RUST) && CARGO_TARGET_DIR=$(SRRUST_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked -p rtkc-station
+
+banc-station-reseau: station-rust-reseau
+	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
+	$(SRBANC) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
+	$(SRBANC_AL) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
+	$(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
+
+test-station-reseau: corpus-station-reseau
+	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
+	$(SRBUILD)/test_station_reseau $(SRCORPUS)
+	$(MAKE) -s banc-station-reseau
+
+normes-station-reseau: corpus-station-reseau station-rust-reseau
+	@set -e; for cc in $(NORMES_CC); do \
+	  echo "== station (tranche 2) : $$cc -std=c23"; \
+	  $(MAKE) -s CC=$$cc BUILD=$(SRBUILD)/normes-$$cc station-reseau; \
+	  $(SRBUILD)/normes-$$cc/test_station_reseau -q $(SRCORPUS); \
+	  $(SRBANC) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
+	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
+	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
+	done
+
+# Journaux des sanitiseurs et de valgrind : un dossier neuf par passage.
+asan-station-reseau: corpus-station-reseau station-rust-reseau
+	$(MAKE) -s BUILD=$(SRBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+		LDFLAGS="-fsanitize=address,undefined" station-reseau
+	$(STRUN) $(SRBUILD)/asan/test_station_reseau -q $(SRCORPUS)
+	@set -e; d=$(CURDIR)/$(SRBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
+	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  $(SRBANC) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
+	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
+	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
+	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
+
+# valgrind : au plus SRVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le
+# banc de l'API avec l'exécutable C sous valgrind.
+SRVG_N ?= 300
+valgrind-station-reseau: corpus-station-reseau station-rust-reseau
+	@command -v valgrind >/dev/null || { echo "valgrind absent"; exit 1; }
+	$(MAKE) -s BUILD=$(SRBUILD)/vg OPT="-O1 -g" station-reseau
+	awk -F '\t' 'n[$$1]++ < (($$1 ~ /^st_auth_(hash|check|verify)$$/) ? 30 : $(SRVG_N))' $(SRCORPUS) > $(SRBUILD)/corpus-station-reseau-vg.txt
+	valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+		$(SRBUILD)/vg/test_station_reseau -q $(SRBUILD)/corpus-station-reseau-vg.txt
+	@set -e; d=$(CURDIR)/$(SRBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
+	  $(SRBANC) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
+	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
+	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
+	  if grep -l . $$d/vg-*.log >/dev/null 2>&1; then cat $$d/vg-*.log; exit 1; fi
+
+# libFuzzer (clang, ASan + UBSan) : une cible par entrée lue, numérotée dans
+# station-reseau/fuzz/fz_reseau.c ; graines versionnées dans station-reseau/fuzz/graines/<cible>.
+SRFUZZ_CIBLES := sr_proc sr_snmp sr_auth sr_http sr_notify sr_rtcm sr_mail sr_smtp sr_httpc sr_hub sr_vigie sr_reglages sr_systeme
+SRFUZZ_UI     := $(SRBUILD)/fuzz/st_ui_data.c
+$(SRFUZZ_UI): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
+	@mkdir -p $(dir $@)
+	$(ST_GEN_UI) $@
+fuzz-station-reseau: $(SRFUZZ_UI)
+	@mkdir -p $(SRBUILD)/fuzz
+	@set -e; k=0; for c in $(SRFUZZ_CIBLES); do \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
+	  mkdir -p $(SRBUILD)/fuzz/corpus-$$c; \
+	  if ! $(SRBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
+	       -print_final_stats=1 $(SRBUILD)/fuzz/corpus-$$c station-reseau/fuzz/graines/$$c \
+	       > $(SRBUILD)/fuzz/fz_$$c.log 2>&1; then \
+	    tail -n 40 $(SRBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
+	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SRBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
+	  k=$$((k+1)); \
+	done
+
+fuzz-station: fuzz-station-reseau
+# Hors de la parité (Station Rust absente) : station/sans-rust.mk.
+ifneq ($(ST_RUST_LA),)
+normes-station: normes-station-reseau
+asan-station: asan-station-reseau
+valgrind-station: valgrind-station-reseau
+test-station: test-station-reseau
+endif

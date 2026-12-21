@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mise en route — Station de RTK Community</title>
+<link rel="stylesheet" href="/ui/charte.css">
+<style>
+  /* Couleurs, polices et thèmes : charte commune avec le hub (/ui/charte.css). */
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 var(--font); background: var(--bg); color: var(--ink); }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.35rem; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .track { display: flex; gap: 8px; margin: 0 0 18px; }
+  .track span { flex: 1; text-align: center; font-size: .85rem; color: var(--muted); padding-bottom: 6px; border-bottom: 3px solid var(--line); }
+  .track span.on { color: var(--ink); border-color: var(--accent); font-weight: 600; }
+  .track span.done { color: var(--good-ink); border-color: var(--good-ink); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  section h2 { margin: 0 0 6px; font-size: 1.15rem; }
+  section > p { color: var(--muted); margin: 0 0 14px; }
+  label { display: block; margin: 10px 0 4px; font-size: .9rem; color: var(--muted); }
+  input, select { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+  .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .row2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+  @media (max-width: 600px) { .row, .row2 { grid-template-columns: 1fr; } }
+  button { padding: 9px 16px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--link); font-weight: 600; font: inherit; font-weight: 600; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+  .actions { display: flex; gap: 10px; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; }
+  .ports { display: grid; gap: 8px; }
+  .port { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .port.sel { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .port small { color: var(--muted); display: block; }
+  .note { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .note.ok { background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .note.err { background: color-mix(in srgb, var(--err) 12%, transparent); }
+  .note.warn { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  .choice { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; cursor: pointer; }
+  .choice input { width: auto; margin-top: 5px; }
+  .choice small { color: var(--muted); display: block; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 8px; }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .5s; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0 0; }
+  dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+  footer { margin-top: 22px; color: var(--muted); font-size: .85rem; text-align: center; }
+  details.cfg { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  details.cfg summary { cursor: pointer; font-weight: 600; }
+  .cmds { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font: .8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  table.diff { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 8px; }
+  table.diff td, table.diff th { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
+  table.diff tr.ch td { font-weight: 600; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0 0; color: var(--ink); font-size: .95rem; }
+  .check input { width: auto; margin-top: 4px; }
+  ul.steps { margin: 8px 0 0; padding-left: 18px; font-size: .88rem; }
+  ul.steps li { margin: 2px 0; word-break: break-all; }
+</style>
+<script src="/ui/common.js"></script>
+<script src="/ui/i18n-en.js"></script>
+<script src="/ui/position.js"></script>
+</head>
+<body>
+<main>
+  <h1>Mise en route de votre base</h1>
+  <p class="lead" id="lead">Trois étapes : brancher le récepteur, fixer la position, se relier au caster.</p>
+  <div class="track" id="track" hidden><span>1 · Récepteur</span><span>2 · Position</span><span>3 · Caster</span><span>Fin</span></div>
+
+  <section id="s0">
+    <h2>Code de mise en route</h2>
+    <p>Pour que personne d'autre sur le réseau ne puisse configurer votre base, saisissez le code de dix caractères affiché dans le journal de la station (<code>docker compose logs station</code>, ou la console).</p>
+    <form id="f0"><label for="code">Code</label><input id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="13" placeholder="ABCDE-FGHJK" required autofocus>
+      <div class="actions"><span></span><button class="primary">Commencer</button></div></form>
+    <div id="n0" class="note err" hidden></div>
+  </section>
+
+  <section id="s1" hidden>
+    <h2>1 · Brancher le récepteur</h2>
+    <p>Branchez le récepteur (USB, série) puis choisissez-le. La station écoute seulement : aucune commande n'est envoyée au récepteur sans votre accord.</p>
+    <div class="ports" id="ports"></div>
+    <div class="choice" id="tcpchoice"><input type="radio" name="src" value="tcp" id="srctcp"><div><b>Récepteur en réseau (TCP)</b><small>adresse:port d'un récepteur ou d'une passerelle</small>
+      <input id="tcpaddr" placeholder="192.168.1.50:5015" style="margin-top:6px"></div></div>
+    <label for="baud">Vitesse du port série</label>
+    <select id="baud"><option value="">automatique</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option><option>57600</option><option>38400</option><option>9600</option></select>
+    <div id="n1" class="note" hidden></div>
+    <details class="cfg" id="cfgbox" hidden>
+      <summary>Configurer mon récepteur</summary>
+      <p style="color:var(--muted);margin:6px 0 0">Pour un récepteur neuf, ou qui n'émet pas ce qu'il faut. Rien n'est envoyé sans votre accord : aperçu d'abord, puis envoi commande par commande, chacune accusée par le récepteur.</p>
+      <div class="row2"><div><label for="rxmodel">Récepteur</label>
+        <select id="rxmodel">
+          <option value="ublox_brut">u-blox F9P / X20P — données brutes (conseillé)</option>
+          <option value="ublox_x20p">u-blox F9P / X20P — RTCM 3 natif</option>
+          <option value="unicore_um980">Unicore UM980 / UM982 — RTCM 3 natif</option>
+          <option value="septentrio_mosaic">Septentrio mosaic-X5 / G5 — RTCM 3 natif</option>
+        </select></div>
+        <div><label for="rxport">Port du récepteur relié ici</label>
+        <select id="rxport"><option value="usb">USB</option><option value="uart1">UART1 / COM1</option><option value="uart2">UART2 / COM2</option><option value="usb2">USB2 (mosaic)</option></select></div></div>
+      <label class="check"><input type="checkbox" id="rxpersist"> <span>Graver la configuration (elle survivra à une coupure d'alimentation). Conseil : essayez d'abord sans graver.</span></label>
+      <label class="check" id="rxbaudrow" hidden><input type="checkbox" id="rxbaud" checked> <span>Passer le port du récepteur à 115 200 bauds (envoyé en dernier, le port est ensuite rouvert à ce débit ; nécessaire aux données brutes)</span></label>
+      <div id="rxlogin" hidden>
+        <div class="row2"><div><label for="rxuser">Utilisateur du récepteur (firmware 4.15 et plus)</label><input id="rxuser" autocomplete="off"></div><div><label for="rxpw">Mot de passe</label><input id="rxpw" type="password" autocomplete="new-password"></div></div>
+        <label class="check"><input type="checkbox" id="rxsave"> <span>Le garder pour la station (fichier secrets/septentrio-login, lisible par la station seule)</span></label>
+      </div>
+      <div class="actions"><span></span><button id="rxpreview" type="button">Voir ce qui sera envoyé</button></div>
+      <div id="rxout" hidden></div>
+      <div id="rxconfirm" hidden>
+        <label class="check"><input type="checkbox" id="rxok"> <span>J'ai lu les commandes, je suis à côté du récepteur et je veux les envoyer.</span></label>
+        <div class="actions"><span></span><button id="rxapply" class="primary" type="button" disabled>Envoyer au récepteur</button></div>
+      </div>
+      <div id="nrx" class="note" hidden></div>
+      <div class="actions" id="rxafter" hidden><button id="rxrestore" type="button" hidden>Revenir aux réglages d'avant</button><button id="rxredetect" type="button">Écouter de nouveau le récepteur</button></div>
+    </details>
+    <div class="actions"><button id="rescan" type="button">Actualiser la liste</button><span><button id="detect" type="button">Écouter le récepteur</button> <button id="next1" class="primary" type="button" disabled>Suivant</button></span></div>
+  </section>
+
+  <section id="s2" hidden>
+    <h2>2 · Fixer la position de la base</h2>
+    <p>Les rovers calculent leur position par rapport à celle de la base : elle doit être fixe et connue.</p>
+    <label class="choice"><input type="radio" name="pos" value="survey" id="possurvey"><div><b>Mesurer avec le récepteur</b><small>moyenne de la position qu'il annonce ; quelques mètres de justesse, suffisant pour démarrer. Le contrôle du hub pourra la préciser ensuite.</small></div></label>
+    <div id="surveybox" hidden>
+      <div class="row2"><div><label for="dur">Durée</label><select id="dur"><option value="300">5 minutes</option><option value="1800" selected>30 minutes</option><option value="7200">2 heures</option><option value="86400">24 heures</option></select></div>
+        <div><label>&nbsp;</label><button id="survey" type="button">Démarrer la mesure</button></div></div>
+      <div class="bar"><i id="sbar"></i></div><div id="sres"></div>
+    </div>
+    <label class="choice"><input type="radio" name="pos" value="manual" id="posmanual"><div><b>Je connais la position</b><small>rapport de calcul (IGN « Calcul GNSS en ligne », reçu par mail), géomètre, service PPP en ligne : collez le rapport, ou saisissez la hauteur ellipsoïdale de l'antenne (ARP)</small></div></label>
+    <div id="posreport" hidden></div>
+    <div id="manualbox" class="row" hidden>
+      <div><label for="lat">Latitude (°)</label><input id="lat" inputmode="decimal" placeholder="45.1234567"></div>
+      <div><label for="lon">Longitude (°)</label><input id="lon" inputmode="decimal" placeholder="3.1234567"></div>
+      <div><label for="h">Hauteur ellipsoïdale (m)</label><input id="h" inputmode="decimal" placeholder="350.000"></div>
+    </div>
+    <label class="choice"><input type="radio" name="pos" value="later" id="poslater"><div><b>Plus tard</b><small>la position que le récepteur émet lui-même est relayée telle quelle</small></div></label>
+    <div id="n2" class="note" hidden></div>
+    <div class="actions"><button id="back2" type="button">Retour</button><button id="next2" class="primary" type="button">Suivant</button></div>
+  </section>
+
+  <section id="s3" hidden>
+    <h2>3 · Se relier au caster</h2>
+    <p>Le caster diffuse vos corrections aux rovers : Hub de RTK Community ou tout autre caster NTRIP. Ces informations vous sont données par son opérateur.</p>
+    <div class="row2"><div><label for="host">Adresse du caster</label><input id="host" placeholder="caster.exemple.org"></div><div><label for="port">Port</label><input id="port" value="2101" inputmode="numeric"></div></div>
+    <div class="row2"><div><label for="mount">Point de montage</label><input id="mount" placeholder="MABASE"></div><div><label for="ver">NTRIP</label><select id="ver"><option value="2">version 2</option><option value="1">version 1</option><option value="2tls">version 2 sur TLS</option></select></div></div>
+    <div class="row2"><div><label for="user">Utilisateur (si demandé)</label><input id="user" autocomplete="off"></div><div><label for="pw">Mot de passe de la source</label><input id="pw" type="password" autocomplete="new-password"></div></div>
+    <div class="row2"><div><label for="name">Nom de votre base (affiché ici seulement)</label><input id="name" placeholder="Base du club"></div><div><label for="sid">Identifiant RTCM (0–4095)</label><input id="sid" inputmode="numeric" placeholder="facultatif"></div></div>
+    <label for="releaseKey">Clé publique des mises à jour manuelles (facultatif)</label>
+    <input id="releaseKey" maxlength="52" placeholder="ed25519:…" autocomplete="off" spellcheck="false">
+    <p class="muted">Copiez la clé publique vérifiée auprès de l’éditeur. Sans clé, les mises à jour manuelles restent bloquées. Cette clé ne configure pas la confiance d’un Hub.</p>
+    <div id="n3" class="note" hidden></div>
+    <div class="actions"><button id="back3" type="button">Retour</button><span><button id="test" type="button">Essayer la connexion</button> <button id="next3" class="primary" type="button">Suivant</button></span></div>
+  </section>
+
+  <section id="s4" hidden>
+    <h2>Tout est prêt</h2>
+    <p>Vérifiez avant d'enregistrer. Le mot de passe est rangé à part, lisible par la station seule.</p>
+    <dl id="recap"></dl>
+    <div id="n4" class="note" hidden></div>
+    <div class="actions"><button id="back4" type="button">Retour</button><button id="save" class="primary" type="button">Enregistrer et démarrer</button></div>
+  </section>
+
+  <footer>Station de RTK Community — logiciel libre (AGPL-3.0). Cet assistant n'existe que tant que la station n'est pas configurée.</footer>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const S = { code: "", port: null, portLabel: "", input: null, detect: null, survey: null, timer: null, rx: null };
+function note(id, cls, html) { const n = $(id); n.className = "note " + (cls || ""); n.innerHTML = html; n.hidden = !html; }
+async function api(path, opt = {}) {
+  const r = await fetch(path, { method: opt.method || "GET", headers: { "content-type": "application/json", "x-setup-code": S.code }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("erreur " + r.status));
+  return j;
+}
+function show(n) {
+  for (let i = 0; i <= 4; i++) $("s" + i).hidden = i !== n;
+  $("track").hidden = n === 0;
+  [...$("track").children].forEach((s, i) => { s.className = i + 1 === n ? "on" : i + 1 < n ? "done" : ""; });
+  window.scrollTo(0, 0);
+}
+
+$("f0").onsubmit = async (e) => {
+  e.preventDefault();
+  S.code = $("code").value.trim();
+  try { const r = await api("api/setup/login", { method: "POST" }); $("lead").textContent = r.edition_name + " — trois étapes : brancher le récepteur, fixer la position, se relier au caster."; show(1); scan(); }
+  catch (err) { note("n0", "err", esc(err.message)); }
+};
+
+async function scan() {
+  const r = await api("api/setup/ports");
+  if (r.add) { document.querySelector("h1").textContent = "Ajouter un récepteur à votre station"; document.title = "Ajouter un récepteur"; }
+  const box = $("ports");
+  box.innerHTML = r.ports.length ? "" : '<p style="color:var(--muted);margin:0">Aucun port série trouvé : branchez le récepteur puis actualisez, ou utilisez un récepteur en réseau.</p>';
+  for (const p of r.ports) {
+    const d = document.createElement("div");
+    d.className = "port"; d.dataset.path = p.path; d.dataset.label = p.label + " " + (p.device || "");
+    d.innerHTML = `<input type="radio" name="src" style="width:auto"><div><b>${esc(p.label)}</b><small>${esc(p.device || p.path)}</small></div>`;
+    d.onclick = () => pick(d);
+    box.appendChild(d);
+  }
+}
+function pick(el) {
+  document.querySelectorAll(".port").forEach((p) => p.classList.toggle("sel", p === el));
+  if (el) { el.querySelector("input").checked = true; S.port = el.dataset.path; S.portLabel = el.dataset.label || ""; } else { S.port = null; S.portLabel = ""; }
+  S.detect = null; $("next1").disabled = true; note("n1", "", ""); rxReset(true);
+}
+$("srctcp").onchange = () => pick(null);
+$("tcpaddr").onfocus = () => { $("srctcp").checked = true; pick(null); };
+$("rescan").onclick = () => scan().catch((e) => note("n1", "err", esc(e.message)));
+function currentInput() {
+  if ($("srctcp").checked) return { kind: "tcp", address: $("tcpaddr").value.trim() };
+  if (!S.port) return null;
+  const b = $("baud").value;
+  return { kind: "serial", device: S.port, baud: b ? Number(b) : null };
+}
+$("detect").onclick = async () => {
+  const inp = currentInput();
+  if (!inp || (inp.kind === "tcp" && !inp.address)) { note("n1", "warn", "Choisissez un port ou indiquez l'adresse du récepteur en réseau."); return; }
+  $("detect").disabled = true; note("n1", "", "Écoute du récepteur" + (inp.kind === "serial" && !inp.baud ? ", vitesse par vitesse (jusqu'à 20 s)…" : "…"));
+  try {
+    const r = await api("api/setup/detect", { method: "POST", body: inp });
+    S.detect = r;
+    if (r.found) {
+      if (inp.kind === "serial") inp.baud = r.baud;
+      S.input = inp;
+      const ok = (r.protocol === "rtcm" || r.protocol === "ubx_brut" || r.protocol === "sbf_brut") && r.has_observations;
+      const proto = { ubx_brut: "UBX brut (converti en RTCM 3)", sbf_brut: "SBF brut (converti en RTCM 3)" }[r.protocol] || r.protocol.toUpperCase();
+      note("n1", ok ? "ok" : "warn", `<b>${ok ? "Récepteur reconnu" : "Récepteur trouvé, à régler"}</b> — ${esc(proto)}${r.baud ? " à " + r.baud + " bauds" : ""}${r.rtcm_types.length ? ", messages " + esc(r.rtcm_types.join(" ")) : ""}.<br>${esc(r.advice)}`);
+      $("next1").disabled = false;
+      $("possurvey").disabled = !r.position;
+      rxOffer(inp, r, ok);
+    } else {
+      note("n1", "err", `<b>Aucun flux reconnu.</b> ${esc(r.error || "")} ${esc(r.advice)}`);
+      // Rien de reconnu à cette vitesse : on peut quand même configurer (récepteur muet, neuf).
+      if (inp.kind === "tcp" || inp.baud) rxOffer(inp, r, false);
+    }
+  } catch (e) { note("n1", "err", esc(e.message)); }
+  $("detect").disabled = false;
+};
+
+// « Configurer mon récepteur » : proposé après l'écoute, ouvert d'office si le flux est à régler.
+function rxGuess(inp, r) {
+  const l = (S.portLabel || "").toLowerCase(), p = (r && r.protocol) || "";
+  const usbCdc = /ttyacm|usb-u-blox|septentrio/.test(l);
+  if (l.includes("septentrio") || p.startsWith("sbf")) return ["septentrio_mosaic", /-if0[2-9]/.test(l) ? "usb2" : "usb"];
+  if (l.includes("u-blox") || l.includes("ublox") || p.startsWith("ubx")) return ["ublox_brut", usbCdc ? "usb" : "uart1"];
+  return [null, inp.kind === "tcp" ? null : (usbCdc ? "usb" : "uart1")];
+}
+function rxOffer(inp, r, ok) {
+  S.rx = { input: { ...inp } };
+  const [m, port] = rxGuess(inp, r);
+  if (m) $("rxmodel").value = m;
+  if (port) $("rxport").value = port;
+  rxReset(false);
+  $("cfgbox").hidden = false;
+  $("cfgbox").open = !ok;
+  rxModel();
+}
+function rxReset(hideBox) {
+  if (hideBox) { $("cfgbox").hidden = true; S.rx = null; }
+  $("rxout").hidden = true; $("rxconfirm").hidden = true; $("rxok").checked = false; $("rxapply").disabled = true;
+  $("rxafter").hidden = true; note("nrx", "", "");
+}
+function rxBaudRow() {
+  const m = $("rxmodel").value, p = $("rxport").value, inp = S.rx && S.rx.input;
+  $("rxbaudrow").hidden = !(m.startsWith("ublox") && (p === "uart1" || p === "uart2") && inp && inp.kind === "serial" && inp.baud && inp.baud < 115200);
+}
+function rxModel() { $("rxlogin").hidden = $("rxmodel").value !== "septentrio_mosaic"; rxBaudRow(); rxReset(false); }
+$("rxmodel").onchange = rxModel;
+$("rxport").onchange = () => { rxBaudRow(); rxReset(false); };
+$("rxbaud").onchange = () => rxReset(false);
+$("rxpersist").onchange = () => rxReset(false);
+$("rxok").onchange = () => { $("rxapply").disabled = !$("rxok").checked; };
+function rxReq(confirm) {
+  const b = { input: S.rx.input, model: $("rxmodel").value, port: $("rxport").value, rate_hz: 1, persist: $("rxpersist").checked, confirm };
+  if (!$("rxbaudrow").hidden && $("rxbaud").checked) b.uart_baud = 115200;
+  const u = $("rxuser").value.trim();
+  if (b.model === "septentrio_mosaic" && u) b.login = { user: u, password: $("rxpw").value, save: $("rxsave").checked };
+  return b;
+}
+const fmtv = (v) => v === null || v === undefined ? "—" : String(v);
+$("rxpreview").onclick = async () => {
+  $("rxpreview").disabled = true; rxReset(false); note("nrx", "", "Préparation de l'aperçu…");
+  try {
+    const r = await api("api/setup/receiver/preview", { method: "POST", body: rxReq(false) });
+    let h = r.notes.map((n) => `<p style="margin:6px 0">${esc(n)}</p>`).join("");
+    h += r.warnings.map((w) => `<div class="note warn">${esc(w)}</div>`).join("");
+    if (r.diff) {
+      h += `<p style="margin:10px 0 0"><b>Réglages du récepteur</b> <span>(relus, rien n'est modifié) : ${r.diff.changed} valeur(s) à changer.</span></p><table class="diff"><tr><th>Clé</th><th>Actuelle</th><th>Voulue</th></tr>` +
+        r.diff.lines.map((l) => `<tr class="${l.changes ? "ch" : ""}"><td>${esc(l.name)}</td><td>${esc(fmtv(l.current))}</td><td>${esc(fmtv(l.wanted))}</td></tr>`).join("") + "</table>";
+      if (r.diff.unknown.length) h += `<div class="note warn"><span>Clés inconnues de ce récepteur : ${esc(r.diff.unknown.join(", "))}.</span> <span>L'envoi serait refusé : vérifiez le modèle choisi.</span></div>`;
+    }
+    if (r.diff_error) h += `<div class="note err"><span>Lecture des réglages impossible :</span> <span>${esc(r.diff_error)}</span></div>`;
+    h += `<p style="margin:10px 0 0"><b><span>${r.commands.length} commande(s)</span></b><span>, envoyées dans cet ordre :</span></p><div class="cmds" data-no-i18n>${r.commands.map(esc).join("\n")}</div>`;
+    $("rxout").innerHTML = h; $("rxout").hidden = false;
+    S.rx.restore = r.restore;
+    const already = r.diff && r.diff.changed === 0 && !r.diff.unknown.length && !r.persist;
+    if (already) note("nrx", "ok", "Le récepteur porte déjà ces réglages : rien à envoyer.");
+    else if (r.diff_error) note("nrx", "err", "Sans lecture des réglages, l'envoi est refusé (vitesse du port, ou récepteur d'un autre modèle).");
+    else { note("nrx", "", ""); $("rxconfirm").hidden = false; }
+  } catch (e) { note("nrx", "err", esc(e.message)); }
+  $("rxpreview").disabled = false;
+};
+$("rxapply").onclick = async () => {
+  if (!$("rxok").checked) return;
+  $("rxapply").disabled = true; $("rxpreview").disabled = true;
+  note("nrx", "", "Envoi au récepteur, commande par commande, puis lecture de sa sortie (environ 15 s)…");
+  try {
+    const r = await api("api/setup/receiver/apply", { method: "POST", body: rxReq(true) });
+    $("rxconfirm").hidden = true; $("rxok").checked = false;
+    if (r.already) { note("nrx", "ok", "Le récepteur porte déjà ces réglages : rien n'a été envoyé."); }
+    else {
+      const li = (r.steps || []).map((s) => {
+        const k = s.reply.kind, t = k === "ack" ? "✓" : "✗", why = k === "refused" ? "— refusée : " + s.reply.detail : k === "timeout" ? "— pas d'accusé" : "";
+        return `<li>${t} <span data-no-i18n>${esc(s.command.length > 90 ? s.command.slice(0, 90) + "…" : s.command)}</span> <span>${esc(why)}</span></li>`;
+      }).join("");
+      const v = r.verification;
+      let msg, cls;
+      if (!r.completed) {
+        cls = "err";
+        msg = `<b>Envoi arrêté</b> <span>${r.not_sent} commande(s) non envoyée(s).</span>` + (r.unauthorized ? " <span>Le récepteur exige un utilisateur : donnez-le ci-dessus puis recommencez.</span>" : "") + (r.persist ? "" : " <span>Rien n'a été gravé : couper l'alimentation du récepteur rétablit sa configuration.</span>");
+      } else if (v && v.ok) {
+        cls = "ok";
+        msg = `<b>Récepteur configuré et vérifié</b> <span>` + (v.ubx_rawx ? `${v.ubx_rawx} mesures brutes RXM-RAWX et ${v.ubx_sfrbx} trames de navigation lues en ${Math.round(v.seconds)} s.` : `${v.frames} trames RTCM 3 lues en ${Math.round(v.seconds)} s (${esc(Object.keys(v.types).join(" "))}).`) + "</span> <span>" + (r.persist ? "Configuration gravée." : "Rien n'est gravé : une fois l'écoute ci-dessous concluante, recommencez en cochant « Graver ».") + "</span>";
+      } else {
+        cls = "warn";
+        msg = `<b>Commandes accusées, sortie incomplète</b> <span>` + (v && v.missing && v.missing.length ? "messages absents " + esc(v.missing.join(" ")) + "." : "aucune mesure lue.") + "</span> <span>En levé automatique, la position (1005) n'arrive qu'après quelques minutes.</span>";
+      }
+      if (r.login_saved) msg += " <span>Utilisateur du récepteur gardé pour la station.</span>";
+      if (r.new_baud) {
+        msg += ` <span>Port du récepteur passé à ${r.new_baud} bauds.</span>`;
+        S.rx.input.baud = r.new_baud; if (S.input && S.input.kind === "serial") S.input.baud = r.new_baud;
+        const sel = $("baud"); if ([...sel.options].some((o) => o.value === String(r.new_baud))) sel.value = String(r.new_baud);
+        rxBaudRow();
+      }
+      note("nrx", cls, msg + `<ul class="steps">${li}</ul>`);
+      S.rx.backup = r.backup || null; S.rx.persisted = r.persist;
+    }
+    $("rxafter").hidden = false;
+    $("rxrestore").hidden = !S.rx.backup;
+  } catch (e) { note("nrx", "err", esc(e.message)); }
+  $("rxpreview").disabled = false;
+};
+$("rxrestore").onclick = async () => {
+  if (!S.rx || !S.rx.backup) return;
+  if (!confirm("Renvoyer au récepteur les valeurs relues avant l'envoi ?")) return;
+  $("rxrestore").disabled = true; note("nrx", "", "Retour aux réglages d'avant…");
+  try {
+    const r = await api("api/setup/receiver/restore", { method: "POST", body: { input: S.rx.input, backup: S.rx.backup, persist: !!S.rx.persisted, confirm: true } });
+    const kept = r.baud_kept ? " <span>Le débit du port du récepteur est laissé tel quel.</span>" : "";
+    if (r.already) note("nrx", "ok", "<span>Le récepteur porte déjà les réglages d'avant.</span>" + kept);
+    else note("nrx", r.conform ? "ok" : "err", (r.conform ? "<span>Réglages d'avant rétablis et relus conformes.</span>" : "<span>Retour arrière incomplet : relisez les réglages (aperçu) ou coupez l'alimentation du récepteur si rien n'avait été gravé.</span>") + kept);
+  } catch (e) { note("nrx", "err", esc(e.message)); }
+  $("rxrestore").disabled = false;
+};
+$("rxredetect").onclick = () => { $("cfgbox").open = false; $("detect").click(); };
+$("next1").onclick = () => { show(2); if (S.detect && S.detect.position) $("possurvey").checked = true; else $("posmanual").checked = true; posChoice(); };
+
+function posChoice() {
+  $("surveybox").hidden = !$("possurvey").checked; $("manualbox").hidden = !$("posmanual").checked;
+  // Rapport collé : la Station lit la position, le repère et l'origine, puis remplit les champs.
+  $("posreport").hidden = !$("posmanual").checked;
+  if ($("posmanual").checked && !$("posreport").firstChild && window.RtkcPosition) window.RtkcPosition.editor($("posreport"), { onPick: (p) => {
+    if (p.ecef) { note("n2", "warn", "Saisie X/Y/Z : collez plutôt le rapport, ou donnez latitude, longitude et hauteur."); return; }
+    $("lat").value = p.lat; $("lon").value = p.lon; $("h").value = p.h;
+    S.report = { lat: p.lat, lon: p.lon, h: p.h, frame: p.frame || null, origin: p.origin || null };
+    note("n2", "ok", "Position reprise du rapport : vérifiez-la ci-dessous, puis « Suivant ».");
+  } });
+  note("n2", "", $("poslater").checked ? "Sans position déclarée, la base dépend de la position que le récepteur émet : vérifiez qu'elle est fixe (mode base)." : "");
+  if ($("possurvey").checked && !S.detect?.position) note("n2", "warn", "Le récepteur n'annonce pas de position (ni 1005, ni GGA) : mesure impossible.");
+}
+for (const id of ["possurvey", "posmanual", "poslater"]) $(id).onchange = posChoice;
+$("survey").onclick = async () => {
+  try {
+    await api("api/setup/survey", { method: "POST", body: { input: S.input, seconds: Number($("dur").value) } });
+    $("survey").disabled = true; clearInterval(S.timer); S.timer = setInterval(pollSurvey, 2000); pollSurvey();
+  } catch (e) { note("n2", "err", esc(e.message)); }
+};
+async function pollSurvey() {
+  const s = await api("api/setup/survey"); S.survey = s;
+  $("sbar").style.width = Math.min(100, s.elapsed_s / s.seconds * 100) + "%";
+  const sd = s.std_enu_m ? Math.hypot(...s.std_enu_m) : null;
+  const from = { "1005": "messages 1005", sbf: "positions SBF", ubx: "positions NAV-PVT", gga: "phrases GGA" }[s.from] || "positions";
+  $("sres").innerHTML = s.mean ? `<dl><dt>Échantillons</dt><dd>${s.samples} (${from})</dd><dt>Dispersion</dt><dd>${sd.toFixed(2)} m</dd><dt>Temps écoulé</dt><dd>${Math.round(s.elapsed_s / 60)} min sur ${Math.round(s.seconds / 60)}</dd></dl>` : `<p style="color:var(--muted)">${s.error ? esc(s.error) : "En attente des premières positions…"}</p>`;
+  if (!s.running) { clearInterval(S.timer); $("survey").disabled = false; if (s.mean) note("n2", "ok", "Mesure terminée : cette moyenne sera la position déclarée."); }
+}
+function position() {
+  if ($("possurvey").checked) return S.survey && S.survey.mean ? S.survey.mean : undefined;
+  if ($("posmanual").checked) {
+    const p = { lat: parseFloat($("lat").value.replace(",", ".")), lon: parseFloat($("lon").value.replace(",", ".")), h: parseFloat($("h").value.replace(",", ".")) };
+    // Repère et origine du rapport collé (s'ils viennent de lui et que les nombres n'ont pas changé).
+    if (S.report && S.report.lat === p.lat && S.report.lon === p.lon && S.report.h === p.h) { S.posMeta = { frame: S.report.frame, origin: S.report.origin }; } else S.posMeta = null;
+    return [p.lat, p.lon, p.h].every(Number.isFinite) ? p : undefined;
+  }
+  return null;
+}
+$("back2").onclick = () => show(1);
+$("next2").onclick = () => {
+  const p = position();
+  if (p === undefined) { note("n2", "warn", $("possurvey").checked ? "Lancez la mesure et attendez au moins quelques échantillons (ou choisissez une autre option)." : "Latitude, longitude et hauteur sont nécessaires."); return; }
+  if (S.survey && S.survey.running && $("possurvey").checked && !confirm("La mesure n'est pas terminée. Garder la moyenne actuelle ?")) return;
+  if (S.survey && S.survey.running) api("api/setup/survey", { method: "DELETE" }).catch(() => {});
+  S.position = p; show(3);
+};
+
+function caster() {
+  const v = $("ver").value;
+  return { host: $("host").value.trim(), port: Number($("port").value) || 2101, mountpoint: $("mount").value.trim(), user: $("user").value.trim() || null, password: $("pw").value, version: v === "1" ? 1 : 2, tls: v === "2tls" };
+}
+$("test").onclick = async () => {
+  const c = caster();
+  if (!c.host || !c.mountpoint || !c.password) { note("n3", "warn", "Adresse, point de montage et mot de passe sont nécessaires."); return; }
+  $("test").disabled = true; note("n3", "", "Essai de connexion…");
+  try { const r = await api("api/setup/test-caster", { method: "POST", body: c }); note("n3", r.ok ? "ok" : "err", esc(r.message)); }
+  catch (e) { note("n3", "err", esc(e.message)); }
+  $("test").disabled = false;
+};
+$("back3").onclick = () => show(2);
+$("next3").onclick = () => {
+  const c = caster();
+  if (!c.host || !c.mountpoint || !c.password) { note("n3", "warn", "Adresse, point de montage et mot de passe sont nécessaires."); return; }
+  const sid = $("sid").value.trim();
+  if (sid && !(Number(sid) >= 0 && Number(sid) <= 4095)) { note("n3", "warn", "Identifiant RTCM : un nombre de 0 à 4095."); return; }
+  const inp = S.input, p = S.position;
+  $("recap").innerHTML = [
+    ["Récepteur", inp.kind === "tcp" ? "réseau " + inp.address : inp.device + " à " + inp.baud + " bauds"],
+    ["Position", p ? `${p.lat.toFixed(7)}°, ${p.lon.toFixed(7)}°, ${p.h.toFixed(2)} m` : "celle du récepteur"],
+    ["Caster", `${c.host}:${c.port} / ${c.mountpoint} (NTRIP ${c.version}${c.tls ? " sur TLS" : ""})`],
+    ["Nom", $("name").value.trim() || "—"],
+    ["Clé publique de publication", $("releaseKey").value.trim() || "—"],
+    ["Identifiant RTCM", sid || "celui du récepteur"],
+  ].map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+  show(4);
+};
+$("back4").onclick = () => show(3);
+$("save").onclick = async () => {
+  const sid = $("sid").value.trim();
+  const body = { name: $("name").value.trim(), update_signing_key: $("releaseKey").value.trim() || null, input: S.input, position: S.position, frame: S.position && S.posMeta ? S.posMeta.frame : null, origin: S.position && S.posMeta ? S.posMeta.origin : null, station_id: sid ? Number(sid) : null, caster: caster() };
+  $("save").disabled = true;
+  try {
+    await api("api/setup/save", { method: "POST", body });
+    note("n4", "ok", "Enregistré. La station redémarre ; cette page s'ouvrira sur votre base dans quelques secondes. Si rien ne se passe, redémarrez la station.");
+    const t0 = Date.now();
+    const wait = async () => {
+      try { const s = await (await fetch("api/status", { cache: "no-store" })).json(); if (!s.setup) { location.href = "./"; return; } } catch (e) {}
+      if (Date.now() - t0 < 120000) setTimeout(wait, 2000);
+    };
+    setTimeout(wait, 3000);
+  } catch (e) { note("n4", "err", esc(e.message)); $("save").disabled = false; }
+};
+</script>
+</body>
+</html>

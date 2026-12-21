@@ -1,0 +1,2 @@
+kern  :err   : 2026-11-11T10:00:00,123456+01:00 usb 2-1: device descriptor read/64, error -71
+kern  :info  : 2026-11-11T10:00:01,000000+01:00 usb 2-1: new SuperSpeed USB device number 3 using xhci-hcd

@@ -1,0 +1,8 @@
+# Compilation et corpus (jamais versionnés)
+/c_port/build*/
+/c_port/*/target/
+/target/
+/oracle/target/
+crash-*
+leak-*
+timeout-*

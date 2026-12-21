@@ -1,0 +1,5 @@
+POST
+/api/pairing/cancel
+content-type: application/json
+
+{}

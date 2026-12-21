@@ -1,0 +1,30 @@
+# Suppressions propres au banc de l'exécutable (station-cli) : l'assistant est arrêté par SIGTERM
+# comme le Rust ; la glibc ne rend pas alors les données de fuseau horaire (tzset), que
+# __libc_freeres libère seulement à une sortie normale.
+{
+   glibc-tzset-signal
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:tzset_internal
+}
+# Même cause pour les fils de l'assistant (routes du récepteur, st_rxsetup.c) : les fils sont tous
+# attendus (pthread_join), mais la glibc garde en cache la pile et le TLS des fils terminés, ainsi
+# que l'état du résolveur et de NSS (getaddrinfo) ; __libc_freeres ne les rend qu'à une sortie
+# normale.
+{
+   glibc-pile-de-fil-en-cache
+   Memcheck:Leak
+   match-leak-kinds: possible
+   ...
+   fun:_dl_allocate_tls
+   ...
+   fun:pthread_create*
+}
+{
+   glibc-resolveur-signal
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:getaddrinfo
+}

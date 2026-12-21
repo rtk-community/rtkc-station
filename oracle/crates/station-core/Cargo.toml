@@ -1,0 +1,43 @@
+[package]
+name = "station-core"
+description = "Cœur commun de Station de RTK Community et Station de RTK Community Master : entrées GNSS, tramage RTCM, sources NTRIP, API locale, client de l'API des stations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rtkc-pairing = { path = "../pairing-protocol" }
+gnss-codec = { path = "../gnss-codec" }
+gnss-engine = { path = "../gnss-engine" }
+ntrip = { path = "../ntrip" }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { version = "0.7", features = ["io"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+horodate = { path = "../horodate", features = ["local"] }
+semver = "1"
+toml = "1.2"
+toml_edit = "0.25"
+axum = { version = "0.8" }
+tokio-serial = { version = "5.4", default-features = false }
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Alertes par courriel (SMTP, TLS rustls : binaire statique), comme le hub.
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+base64 = { workspace = true }
+age = { version = "0.12", default-features = false }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

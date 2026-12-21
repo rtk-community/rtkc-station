@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Faux systemctl des bancs de paquet (conteneur d'essai seulement, jamais sur une vraie machine) :
+# juste ce que install.sh, mettre-a-jour.sh, retour-arriere.sh et voie-a.sh demandent. Un
+# service est lancé comme systemd le ferait : compte du service (setpriv, groupes compris),
+# variables Environment= de l'unité et de ses .d/*.conf, ExecStart tel quel (lanceur puis exec
+# du programme : le PID gardé est celui du programme). Les unités .path et .timer, et les
+# services sans programme qui dure (Type=oneshot), sont seulement notés actifs ou arrêtés. Ni
+# Restart=always ni chien de garde ni durcissement : les bancs ne les essaient pas.
+set -uo pipefail
+# systemd ne reçoit jamais l'horloge truquée d'un banc (libfaketime) : ses services non plus.
+[ -z "${LD_PRELOAD:-}" ] || exec env -u LD_PRELOAD -u FAKETIME "$0" "$@"
+ETAT=/run/faux-systemd
+mkdir -p "$ETAT"
+UNIT_DIR=/etc/systemd/system
+
+args=(); quiet=0; now=0; prop=(); value=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quiet|-q) quiet=1 ;;
+    --now) now=1 ;;
+    --value) value=1 ;;
+    --no-pager|--lines=*|--full) ;;
+    -p) prop+=("$2"); shift ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+verbe="${args[0]:-}"
+noms=("${args[@]:1}")
+
+# Nom complet de l'unité (sans suffixe : .service).
+complet() { case "$1" in *.service|*.path|*.timer|*.socket|*.target) echo "$1" ;; *) echo "$1.service" ;; esac; }
+
+un() { # verbe pour une unité : $1
+  local u; u="$(complet "$1")"
+  local nom="${u%.service}" unite="$UNIT_DIR/$u"
+  cle() { cat "$unite" "$unite.d"/*.conf 2>/dev/null | sed -n "s/^$1=//p"; }
+  pid() { cat "$ETAT/$nom.pid" 2>/dev/null; }
+  vivant() { local p; p=$(pid) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && ! grep -q '^State:.*Z' "/proc/$p/status" 2>/dev/null; }
+  processus() { case "$u" in *.service) [ "$(cle Type | tail -n1)" != oneshot ] ;; *) return 1 ;; esac; }
+  actif() { if processus; then vivant; else [ -f "$ETAT/$u.actif" ]; fi; }
+  demarrer() {
+    [ -f "$unite" ] || { echo "Unit $u not found." >&2; return 5; }
+    if ! processus; then touch "$ETAT/$u.actif"; return 0; fi
+    vivant && return 0
+    local env=() user exec
+    while IFS= read -r l; do env+=("$l"); done < <(cle Environment)
+    user=$(cle User | tail -n1); exec=$(cle ExecStart | tail -n1)
+    # shellcheck disable=SC2086
+    setsid env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "${env[@]}" \
+      setpriv --reuid "$user" --regid "$user" --init-groups sh -c 'umask 077; cd /; exec "$@"' sh $exec \
+      >> "/var/log/$nom.log" 2>&1 < /dev/null &
+    echo $! > "$ETAT/$nom.pid"
+    date -u +%s > "$ETAT/$nom.depuis"
+    echo $(( $(cat "$ETAT/$nom.restarts" 2>/dev/null || echo -1) + 1 )) > "$ETAT/$nom.restarts"
+  }
+  arreter() {
+    rm -f "$ETAT/$u.actif"
+    local p; p=$(pid) || return 0
+    [ -n "$p" ] || return 0
+    kill "$p" 2>/dev/null || true
+    for _ in $(seq 1 100); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+    kill -9 "$p" 2>/dev/null || true
+    rm -f "$ETAT/$nom.pid"
+  }
+  case "$verbe" in
+    cat) [ -f "$unite" ] || return 1; cat "$unite" "$unite.d"/*.conf 2>/dev/null ;;
+    show)
+      for p in "${prop[@]}"; do
+        case "$p" in
+          MainPID) v=$(vivant && pid || echo 0) ;;
+          NRestarts) v=$(cat "$ETAT/$nom.restarts" 2>/dev/null || echo 0) ;;
+          Environment) v=$(cle Environment | tr '\n' ' ' | sed 's/ $//') ;;
+          *) v=$(cle "$p" | tail -n1) ;;
+        esac
+        if [ "$value" = 1 ]; then echo "$v"; else echo "$p=$v"; fi
+      done ;;
+    is-active) if actif; then [ "$quiet" = 1 ] || echo active; return 0; fi
+               [ "$quiet" = 1 ] || echo inactive; return 3 ;;
+    is-enabled) [ -f "$unite" ] && [ -f "$ETAT/$u.enabled" ] && { [ "$quiet" = 1 ] || echo enabled; return 0; }
+                [ "$quiet" = 1 ] || echo disabled; return 1 ;;
+    enable) [ -f "$unite" ] || { echo "Unit $u not found." >&2; return 1; }
+            touch "$ETAT/$u.enabled"; [ "$now" = 1 ] && demarrer; return 0 ;;
+    disable) rm -f "$ETAT/$u.enabled"; [ "$now" = 1 ] && arreter; return 0 ;;
+    start) demarrer ;;
+    stop) arreter ;;
+    restart) arreter; demarrer ;;
+    reset-failed) ;;
+    status) if actif; then echo "● $u - actif$(vivant && echo ", PID $(pid) : $(tr '\0' ' ' < "/proc/$(pid)/cmdline")")"; else echo "● $u - inactif"; return 3; fi ;;
+    *) echo "faux systemctl : $verbe non pris en charge" >&2; return 1 ;;
+  esac
+}
+
+case "$verbe" in
+  daemon-reload) exit 0 ;;
+  '') echo "faux systemctl : verbe attendu" >&2; exit 1 ;;
+esac
+[ "${#noms[@]}" -gt 0 ] || { echo "faux systemctl : unité attendue" >&2; exit 1; }
+rc=0
+for n in "${noms[@]}"; do un "$n" || rc=$?; done
+exit "$rc"

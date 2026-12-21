@@ -1,0 +1,3 @@
+GET
+/api/hub/history?hours=168
+

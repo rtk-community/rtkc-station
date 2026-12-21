@@ -1,0 +1,4 @@
+GET /MP HTTP/1.1
+Ntrip-Version: Ntrip/2.0
+Authorization: Basic dTpw
+

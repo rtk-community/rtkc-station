@@ -1,0 +1,208 @@
+310
+
+[station]
+name = "Base du club"
+
+[[pipeline]]
+id = "base"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:5015"
+[pipeline.station]
+station_id = 12
+llh = [45.0, 3.0, 400.0]
+antenna = "ANN-MB-00"
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example"
+mountpoint = "CLUB"
+password_file = "secrets/club"
+
+349
+
+[[pipeline.output]]
+kind = "ntrip"
+name = "centipede"
+host = "caster.centipede.example"
+mountpoint = "CLUBC"
+password_file = "secrets/centipede"
+antenna = "null"
+drop_types = [1230]
+[[pipeline.output]]
+kind = "ntrip"
+name = "secours"
+host = "autre.example"
+mountpoint = "CLUBS"
+password_file = "secrets/autre"
+keep_types = [1005, 1077, 1087, 1097]
+
+198
+
+[[pipeline]]
+id = "base2"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:5016"
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example"
+mountpoint = "CLUB2"
+password_file = "secrets/club2"
+
+444
+# Station du club
+[station]
+name = "Base du club"
+
+[[pipeline]]
+id = "base"
+[pipeline.station]
+station_id = 7 # identifiant RTCM
+llh = [45.0, 3.0, 400.0]
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/ttyUSB0"
+baud = 115200
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example.org"
+mountpoint = "CLUB"
+user = "CLUB"
+password_file = "secrets/caster" # mot de passe à part
+
+[hub]
+url = "http://127.0.0.1:8443"
+token_file = "secrets/hub"
+
+389
+
+[[pipeline]]
+id = "a"
+[pipeline.station]
+station_id = 7
+llh = [45.0, 3.0, 400.0]
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:1"
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example.org"
+mountpoint = "CLUB"
+password_file = "secrets/club"
+[[pipeline]]
+id = "b"
+[pipeline.station]
+station_id = 8
+llh = [45.0, 3.0, 400.0]
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:2"
+
+235
+
+[[pipeline]]
+id = "a"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:1"
+[[pipeline]]
+id = "b"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:2"
+[[pipeline]]
+id = "c"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:3"
+
+347
+
+[[pipeline]]
+id = "b"
+{filtre}
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:2"
+[pipeline.station]
+station_id = 9
+{antenne}
+[[pipeline.output]]
+kind = "ntrip"
+host = "hub.example.org"
+port = 2101
+mountpoint = "BASEB"
+password_file = "secrets/b"
+{profil}
+[[hub]]
+url = "https://[2001:db8::1]:8443"
+token_file = "secrets/hub"
+pipeline = "b"
+
+32
+antenna = "ANTENNE_REELLE  NONE"
+26
+antenna = "ADVNULLANTENNA"
+32
+antenna = "ANTENNE_REELLE  NONE"
+313
+
+[[pipeline]]
+id = "a"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:1"
+[[pipeline]]
+id = "b"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:2"
+[[hub]]
+url = "http://127.0.0.1:8443"
+token_file = "secrets/a"
+pipeline = "a"
+[[hub]]
+url = "http://127.0.0.1:8443"
+token_file = "secrets/b"
+pipeline = "b"
+
+466
+# Station d'essai
+[station]
+name = "Essai conseils"
+
+[[pipeline]]
+id = "base"
+[pipeline.station]
+station_id = 7 # identifiant RTCM
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:5015"
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example.org"
+mountpoint = "MABASE"
+user = "MABASE"
+password_env = "PW"
+drop_types = [1230] # déjà retiré
+[[pipeline.output]]
+kind = "ntrip"
+host = "autre.example.org"
+mountpoint = "AUTRE"
+user = "AUTRE"
+password_env = "PW"
+
+209
+[station]
+name="rotation fixture"
+[[pipeline]]
+id="base"
+enabled=false
+[[pipeline.input]]
+kind="tcp"
+address="127.0.0.1:9"
+[hub]
+url="http://127.0.0.1:18080"
+token_file="secrets/token"
+update_signing_key="{}"
+

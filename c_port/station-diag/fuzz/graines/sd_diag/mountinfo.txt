@@ -1,0 +1,2 @@
+29 1 179:2 / / ro,noatime shared:1 - ext4 /dev/mmcblk0p2 rw,errors=remount-ro
+43 29 8:2 / /mnt/a\040b rw - xfs /dev/sdb1 ro

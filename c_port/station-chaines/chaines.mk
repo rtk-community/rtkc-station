@@ -1,0 +1,139 @@
+# Lot A, tranche 2 (moteur des chaînes) : port C23 sur libevent 2.1 de input.rs, output.rs, de la
+# boucle `route` et de `start_pipeline` de lib.rs, de pipeline.rs (moteur), localcaster.rs,
+# complete.rs et du client et de la source de crates/ntrip ; l'exécutable C lance en plus la
+# tâche RINEX et les boucles de fond (sigqual, fluxhist, etats). Inclus par le Makefile de c_port ;
+# dossier de compilation propre (SCBUILD, build-station16/chaines par défaut), oracle Rust séparé
+# (oracle-station-chaines, cible Cargo dans $(SCBUILD)/cargo).
+#   make station-chaines          bibliothèque, test_station_chaines, exécutables
+#   make test-station-chaines     oracle -> corpus -> comparaison, puis le banc des chaînes
+#   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
+#                                 faux casters, rovers, pty)
+#   make normes-station-chaines   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
+#   make asan-station-chaines     ASan + UBSan (fuites comprises) : corpus et banc
+#   make valgrind-station-chaines valgrind : corpus échantillonné et banc
+#   make fuzz-station-chaines     libFuzzer (clang) sur chaque nouvelle entrée lue
+# Les cibles normes-station, asan-station, valgrind-station, fuzz-station et test-station les
+# appellent aussi.
+
+SCBUILD    ?= $(ST16BUILD)/chaines
+SCSRCS     := $(wildcard station-chaines/src/*.c)
+SCOBJS     := $(patsubst station-chaines/src/%.c,$(BUILD)/scobj/%.o,$(SCSRCS))
+SCTSRCS    := $(wildcard station-chaines/tests/*.c)
+SCTOBJS    := $(patsubst station-chaines/tests/%.c,$(BUILD)/sctobj/%.o,$(SCTSRCS)) $(BUILD)/tobj/harness.o
+SCLIB      := $(BUILD)/libstation_chaines.a
+SCTEST     := $(BUILD)/test_station_chaines
+SCHDRS     := $(SRHDRS) $(wildcard station-chaines/src/*.h station-chaines/tests/*.h)
+SCLIBS     := $(SRLIBS) -lpthread
+SCORACLE_DIR ?= $(ST16CARGO)
+SCORACLE   := $(SCORACLE_DIR)/release/station-chaines-oracle
+SCCORPUS   := $(SCBUILD)/corpus-station-chaines.txt
+SCRUST_DIR ?= $(SRRUST_DIR)
+SCBANC     = python3 -I station-chaines/banc/chaines.py $(SCRUST_DIR)/release/rtkc-station
+
+.PHONY: station-chaines oracle-station-chaines corpus-station-chaines test-station-chaines banc-station-chaines jeux-station-chaines \
+        normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
+
+$(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/sctobj/%.o: station-chaines/tests/%.c $(SCHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(SCLIB): $(SCOBJS)
+	@rm -f $@
+	ar rcs $@ $^
+
+$(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SCLIBS) $(LDLIBS) -o $@
+
+station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)
+
+oracle-station-chaines:
+	$(ST_RUST_GARDE)
+	cd oracle-station-chaines && CARGO_TARGET_DIR=$(SCORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
+
+$(SCCORPUS): oracle-station-chaines
+	@mkdir -p $(SCBUILD)
+	$(SCORACLE) > $(SCCORPUS).tmp && mv $(SCCORPUS).tmp $(SCCORPUS)
+
+corpus-station-chaines: $(SCCORPUS)
+
+# Jeux du banc : produits par l'oracle s'ils manquent (dossier ST_JEUX, comme le banc).
+ST_JEUX ?= /tmp/essai-0/sc-jeux
+export ST_JEUX
+jeux-station-chaines: oracle-station-chaines
+	@test -d $(ST_JEUX) || $(SCORACLE) --jeux $(ST_JEUX)
+
+banc-station-chaines: station-rust-reseau jeux-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
+	$(SCBANC) $(CURDIR)/$(SCBUILD)/rtkc-station $(SCBANC_PREFIXE)
+
+test-station-chaines: corpus-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
+	$(SCBUILD)/test_station_chaines $(SCCORPUS)
+	$(MAKE) -s banc-station-chaines
+
+normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
+	@set -e; for cc in $(NORMES_CC); do \
+	  echo "== station (tranche 2, moteur des chaînes) : $$cc -std=c23"; \
+	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc station-chaines; \
+	  $(SCBUILD)/normes-$$cc/test_station_chaines -q $(SCCORPUS); \
+	  $(SCBANC) $(CURDIR)/$(SCBUILD)/normes-$$cc/rtkc-station; \
+	done
+
+asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+		LDFLAGS="-fsanitize=address,undefined" station-chaines
+	$(STRUN) $(SCBUILD)/asan/test_station_chaines -q $(SCCORPUS)
+	@set -e; d=$(CURDIR)/$(SCBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
+	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  $(SCBANC) $(CURDIR)/$(SCBUILD)/asan/rtkc-station; \
+	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
+
+# valgrind : au plus SCVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le
+# banc avec l'exécutable C sous valgrind (suppression versionnée de station-reseau).
+SCVG_N ?= 150
+# Scénarios du banc sous valgrind : ceux dont l'issue ne dépend pas de la vitesse de l'exécutable
+# (le rejeu en pty et la conversion SBF, dix fois plus lents sous valgrind, tournent sous ASan).
+SCVG_SCENARIOS ?= tcp-rtcm,ntrip-ubx,ntrip-fin,ntrip-bizarre,erreurs,flux,branchement,branchement-ajout
+valgrind-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
+	@command -v valgrind >/dev/null || { echo "valgrind absent"; exit 1; }
+	$(MAKE) -s BUILD=$(SCBUILD)/vg OPT="-O1 -g" station-chaines
+	awk -F '\t' 'n[$$1]++ < (($$1 == "sc_sink" || $$1 == "sc_route") ? 60 : $(SCVG_N))' $(SCCORPUS) > $(SCBUILD)/corpus-station-chaines-vg.txt
+	valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+		$(SCBUILD)/vg/test_station_chaines -q $(SCBUILD)/corpus-station-chaines-vg.txt
+	@set -e; d=$(CURDIR)/$(SCBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
+	  SC_SCENARIOS=$(SCVG_SCENARIOS) $(SCBANC) $(CURDIR)/$(SCBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
+	  if grep -l . $$d/vg-*.log >/dev/null 2>&1; then cat $$d/vg-*.log; exit 1; fi
+
+# libFuzzer (clang, ASan + UBSan) : une cible par entrée lue, numérotée dans
+# station-chaines/fuzz/fz_chaines.c ; graines versionnées dans station-chaines/fuzz/graines/<cible>.
+# sc_lc_requete : équivalent C de la cible Rust localcaster_request (fuzz/fuzz_targets).
+SCFUZZ_TOUTES := sc_lcaster sc_sink sc_route sc_ntrip sc_hotplug sc_receivers sc_lc_requete
+SCFUZZ_CIBLES ?= $(SCFUZZ_TOUTES)
+fuzz-station-chaines: $(SRVIGIE_C)
+	@mkdir -p $(SCBUILD)/fuzz
+	@set -e; for c in $(SCFUZZ_CIBLES); do \
+	  k=$$(echo "$(SCFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-chaines/fuzz/fz_chaines.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
+	  mkdir -p $(SCBUILD)/fuzz/corpus-$$c; \
+	  if ! $(SCBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
+	       -artifact_prefix=$(SCBUILD)/fuzz/ -print_final_stats=1 $(SCBUILD)/fuzz/corpus-$$c station-chaines/fuzz/graines/$$c \
+	       > $(SCBUILD)/fuzz/fz_$$c.log 2>&1; then \
+	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
+	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SCBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
+	done
+
+fuzz-station: fuzz-station-chaines
+# Hors de la parité (Station Rust absente) : station/sans-rust.mk.
+ifneq ($(ST_RUST_LA),)
+normes-station: normes-station-chaines
+asan-station: asan-station-chaines
+valgrind-station: valgrind-station-chaines
+test-station: test-station-chaines
+endif

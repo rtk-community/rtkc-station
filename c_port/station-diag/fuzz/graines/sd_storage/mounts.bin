@@ -1,0 +1,2 @@
+22 1 8:1 / /ssd rw,relatime shared:1 - ext4 /dev/sda1 rw
+23 1 179:1 / / ro - ext4 /dev/mmcblk0p1 rw

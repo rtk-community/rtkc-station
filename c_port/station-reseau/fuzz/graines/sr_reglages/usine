@@ -1,0 +1,14 @@
+[station]
+name = "Usine"
+[api]
+listen = "127.0.0.1:8080"
+[[pipeline]]
+id = "a"
+[[pipeline.input]]
+kind = "tcp"
+address = "127.0.0.1:9"
+[[pipeline]]
+id = "b"
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/ttyACM0"

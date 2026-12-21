@@ -1,0 +1,520 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « État », sous-onglet « Liaisons », avec la fenêtre
+// « Relancer la liaison au hub » et ses deux issues (réussite, échec). Design : dessins
+// etat-liaisons.html, etat-liaison-relancer.html, etat-liaison-relancee.html,
+// etat-liaison-echec.html (generateur : subpages.py etat_liaisons, complements.py liaison). Données
+// réelles (D6) :
+//   /api/status (chaînes, entrées, sorties, `clients` des serveurs locaux, hub) ; /api/monitor (nom du
+//   boîtier) ; /api/hub/history (temps de réponse du hub, 24 heures) ;
+//   /api/vigie/rovers (codé en C23 : rovers servis par le caster de la Station, identifiant masqué,
+//   solution et distance tirées de leur GGA ; ceux d'un caster extérieur ne sont connus que de lui) ;
+//   POST /api/vigie/hub/relancer et GET /api/vigie/hub/relance (codés en C23 : relance de la liaison
+//   au hub et son résultat).
+// Fenêtres : adresse « #relancer » (confirmation) et « #resultat » (dernière relance) ; le bouton les
+// ouvre sans recharger la page.
+// Partie ajoutée (ancien écran : détail de chaque sortie, erreur et prochain essai ; détail de la
+// liaison au hub) : après <!-- vigie:ajouts -->.
+/* global Vigie, VigieEtat */
+(function () {
+  "use strict";
+  var E = VigieEtat, esc = E.esc, MONO = E.MONO;
+  var fen = location.hash === "#relancer" ? "relancer" : location.hash === "#resultat" ? "resultat" : null;
+  var envoi = null; // relance en cours : {asked_ms, fin} ; résultat d'un refus : {erreur}
+  var minuterie = 0;
+  var conseil = null; // conseil choisi : {chaine, code, patch, mp, ok, texte}
+  var faits = {}; // conseils appliqués dans cette page : "chaîne:code" → vrai
+  var echOuvert = false, echLignes = {}; // volet des échanges ouvert ; lignes dépliées (heure + chemin)
+
+  var T = {
+    fr: {
+      titre: "Liaisons", intro: "Le chemin des corrections, de l'antenne jusqu'aux rovers, et l'état de chaque étape.",
+      relancer: "Relancer la liaison au hub", chemin: "Chemin des corrections", toutVa: "tout fonctionne",
+      aVoir: function (n) { return n + " étape" + (n > 1 ? "s" : "") + " à vérifier"; },
+      antennes: "Antennes", rx: function (n) { return n + " récepteur" + (n > 1 ? "s" : ""); },
+      boitier: "Ce boîtier", hub: "Hub", aucunHub: "aucun hub", relie: "relié", injoignable: "injoignable", attente: "en attente",
+      casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
+      sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
+      cols: ["Récepteur", "Caster", "Point de montage", "Âge des corrections", "Rovers", "État"],
+      local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
+      etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
+        refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"] },
+      roversT: "Rovers connectés", affiches: function (n) { return n + " affiché" + (n > 1 ? "s" : ""); },
+      roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis"],
+      sol: { fixed: ["ok", "fixe RTK"], float: ["warn", "flottant"], dgnss: ["warn", "DGNSS"], single: ["warn", "autonome"], none: ["mut", "sans position"], other: ["mut", "autre"] },
+      solInconnue: "inconnue", distInconnue: "inconnue",
+      masques: "Les noms des rovers sont masqués : la Station montre un identifiant tiré au hasard à son démarrage, jamais leur adresse ni leur position.",
+      exterieurs: function (n) { return "Rovers servis par " + (n > 1 ? "les " + n + " casters extérieurs" : "le caster extérieur") + " : non disponible ici, seul ce caster les connaît."; },
+      rtt: "Temps de réponse du hub", ms24: "ms, 24 heures", rttAria: "Temps de réponse du hub sur 24 heures",
+      blocs: {
+        rovers: { titre: "Rovers connectés", icone: "user", vide: "Les rovers servis apparaîtront ici au premier rover connecté.", fonction: "caster de la station", reglage: "Réglages › Récepteur 1",
+          raison: "Le caster ne dit plus qui est connecté." },
+        hub: { titre: "Temps de réponse du hub", icone: "hub", vide: "Le temps de réponse du hub apparaîtra ici après les premières réponses du hub.", fonction: "liaison au hub", reglage: "Réglages › Appairage",
+          raison: "L'historique du temps de réponse ne se lit pas." },
+        hubHist: { titre: "Temps de réponse du hub", icone: "hub", vide: "", fonction: "historiques", reglage: "Réglages › Données", raison: "" },
+        sorties: { titre: "Sorties", icone: "cast", vide: "Les sorties de la station (hub, caster, fichiers) apparaîtront ici dès qu'une sortie est déclarée.", raison: "" }
+      },
+      // fenêtres
+      dlgTitre: "Relancer la liaison au hub ?",
+      dlgP1: "La station refait tout de suite un échange avec le hub, sans attendre le prochain essai. Les rovers continuent de recevoir leurs corrections pendant ce temps : la diffusion n'est pas touchée.",
+      dlgP2: "À faire si le hub dit ne plus recevoir la station alors qu’ici tout fonctionne.",
+      dlgSansHub: "Aucun hub n'est réglé sur cette Station : il n'y a pas de liaison à relancer.",
+      annuler: "Annuler", relancerBtn: "Relancer la liaison", enCours: "Relance en cours…", fermer: "Fermer",
+      okTitre: "Liaison relancée",
+      okTxt: function (rtt, h, av, ap) {
+        return (rtt !== null ? "Le hub a répondu en " + rtt + " ms, à " + h + "." : "Le hub a répondu à " + h + ".") +
+          (ap === null ? " La révision des réglages envoyés par le hub n'est pas connue." : av === ap ? " Les réglages envoyés par le hub sont les mêmes qu’avant (révision " + ap + ")." :
+            " Le hub a envoyé de nouveaux réglages (révision " + (av === null ? "?" : av) + ", puis " + ap + ").");
+      },
+      errTitre: "La liaison n’a pas pu être relancée",
+      errTxt: function (e, s) {
+        return (e ? "Le hub n’a pas répondu : " + e + "." : "Le hub n’a pas répondu.") + " La diffusion vers les rovers continue. La station réessaie seule" + (s !== null ? " dans " + s + " secondes" : "") +
+          ". Vérifiez la connexion Internet du site, ou regardez le diagnostic du réseau.";
+      },
+      delai: "pas de réponse en 15 secondes", refus: function (e) { return "La relance a été refusée : " + e + "."; },
+      voirDiag: "Voir le diagnostic du réseau",
+      aucuneTitre: "Aucune relance demandée", aucuneTxt: "Aucune relance de la liaison au hub n'a été demandée depuis le démarrage de la Station.",
+      // partie ajoutée
+      detailSorties: "Détail des sorties", nouvelEssai: function (s) { return " Nouvel essai dans " + s + " s."; },
+      kinds: { ntrip: "Caster", ntrip_caster: "Caster de la station", tcp_server: "Serveur TCP", serial: "Port série", file: "Fichiers", rinex: "RINEX" },
+      liaisonHub: "Liaison au hub", adresse: "Adresse", etat: "État", revision: "Révision des réglages", erreur: "Dernière erreur", prochain: "Prochain essai",
+      derniereRelance: "Dernière relance", aucune: "aucune", dans: function (s) { return "dans " + s + " s"; },
+      hubEtats: { ok: "relié", error: "injoignable", refused: "refusé", starting: "démarrage", disabled: "suspendu" },
+      relOk: function (h) { return "réussie à " + h; }, relErr: function (h) { return "échouée à " + h; }, relAttente: "en cours",
+      // conseils du hub sur le flux (ancienne page Rust : renderAdvice ; POST /api/advice/apply)
+      conseils: "Conseils du hub sur le flux", conseilsRx: function (r) { return "récepteur " + r; },
+      conseilsIntro: "À appliquer vous-même, ou par le bouton quand un réglage est proposé.",
+      conseil: "Conseil : ", appliquer: "Appliquer", applique: function (q) { return "Appliqué le " + q + "."; },
+      patch: function (pt, mp) {
+        return pt.op === "drop_types" ? "Réglage proposé : retirer " + (pt.types || []).join(", ") + " de la sortie vers " + mp + "."
+          : pt.op === "glonass_biases" ? "Réglage proposé : émettre la 1230 « alignés, biais nuls » — seulement si votre récepteur aligne ses observations GLONASS (u-blox F9/X20, Unicore, Septentrio réglés ainsi)." : "";
+      },
+      conseilTitre: "Appliquer le conseil du hub ?", conseilQ: "Réécrire station.toml (copie gardée) et redémarrer la station ?",
+      conseilEnCours: "Relecture du conseil et réécriture de la configuration…", conseilOk: "Réglage appliqué. La station redémarre…",
+      conseilOkTitre: "Conseil appliqué", conseilErrTitre: "Le conseil n'a pas été appliqué",
+      conseilConnexion: "Connectez-vous (mot de passe de la Station) pour appliquer un conseil.",
+      // échanges avec le hub (ancienne page Rust : hubx.js ; GET /api/hub/exchanges)
+      echanges: "Échanges avec le hub", echangesResume: "Échanges avec le hub (requêtes, réponses et corps JSON masqués)",
+      echangesNb: function (n) { return n + " échange(s) en mémoire (400 au plus)"; }, exporter: "Exporter en JSON",
+      echangesNote: "Le jeton et les champs sensibles connus sont masqués. Les corps non JSON ou trop grands ne sont pas conservés. Cliquez une ligne pour voir le détail.",
+      echCols: ["Heure", "Requête", "Réponse", "Durée", "Octets envoyés / reçus"], echAucun: "Aucun échange pour l'instant.", reseau: "réseau",
+      echIllisible: "Échanges illisibles pour l'instant."
+    },
+    en: {
+      titre: "Links", intro: "The path of the corrections, from the antenna to the rovers, and the state of each step.",
+      relancer: "Restart the hub link", chemin: "Correction path", toutVa: "all working",
+      aVoir: function (n) { return n + " step" + (n > 1 ? "s" : "") + " to check"; },
+      antennes: "Antennas", rx: function (n) { return n + " receiver" + (n > 1 ? "s" : ""); },
+      boitier: "This box", hub: "Hub", aucunHub: "no hub", relie: "linked", injoignable: "unreachable", attente: "waiting",
+      casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
+      sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
+      cols: ["Receiver", "Caster", "Mountpoint", "Correction age", "Rovers", "Status"],
+      local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
+      etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
+        refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"] },
+      roversT: "Connected rovers", affiches: function (n) { return n + " shown"; },
+      roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for"],
+      sol: { fixed: ["ok", "RTK fixed"], float: ["warn", "float"], dgnss: ["warn", "DGNSS"], single: ["warn", "standalone"], none: ["mut", "no position"], other: ["mut", "other"] },
+      solInconnue: "unknown", distInconnue: "unknown",
+      masques: "Rover names are masked: the Station shows an identifier drawn at random at start-up, never their address or position.",
+      exterieurs: function (n) { return "Rovers served by " + (n > 1 ? "the " + n + " external casters" : "the external caster") + ": not available here, only that caster knows them."; },
+      rtt: "Hub response time", ms24: "ms, 24 hours", rttAria: "Hub response time over 24 hours",
+      blocs: {
+        rovers: { titre: "Connected rovers", icone: "user", vide: "The rovers served will appear here when the first rover connects.", fonction: "station caster", reglage: "Settings › Receiver 1",
+          raison: "The caster no longer says who is connected." },
+        hub: { titre: "Hub response time", icone: "hub", vide: "The hub response time will appear here after the first answers from the hub.", fonction: "hub link", reglage: "Settings › Pairing",
+          raison: "The response time history cannot be read." },
+        hubHist: { titre: "Hub response time", icone: "hub", vide: "", fonction: "history", reglage: "Settings › Data", raison: "" },
+        sorties: { titre: "Outputs", icone: "cast", vide: "The station outputs (hub, caster, files) will appear here as soon as an output is declared.", raison: "" }
+      },
+      dlgTitre: "Restart the hub link?",
+      dlgP1: "The station makes a new exchange with the hub right away, without waiting for the next attempt. Rovers keep receiving their corrections meanwhile: broadcasting is not touched.",
+      dlgP2: "Use it when the hub says it no longer receives the station while everything works here.",
+      dlgSansHub: "No hub is set on this Station: there is no link to restart.",
+      annuler: "Cancel", relancerBtn: "Restart the link", enCours: "Restarting…", fermer: "Close",
+      okTitre: "Link restarted",
+      okTxt: function (rtt, h, av, ap) {
+        return (rtt !== null ? "The hub answered in " + rtt + " ms, at " + h + "." : "The hub answered at " + h + ".") +
+          (ap === null ? " The revision of the settings sent by the hub is not known." : av === ap ? " The settings sent by the hub are the same as before (revision " + ap + ")." :
+            " The hub sent new settings (revision " + (av === null ? "?" : av) + ", then " + ap + ").");
+      },
+      errTitre: "The link could not be restarted",
+      errTxt: function (e, s) {
+        return (e ? "The hub did not answer: " + e + "." : "The hub did not answer.") + " Broadcasting to rovers goes on. The station retries on its own" + (s !== null ? " in " + s + " seconds" : "") +
+          ". Check the site Internet connection, or look at the network diagnosis.";
+      },
+      delai: "no answer within 15 seconds", refus: function (e) { return "The restart was refused: " + e + "."; },
+      voirDiag: "See the network diagnosis",
+      aucuneTitre: "No restart requested", aucuneTxt: "No restart of the hub link has been requested since the Station started.",
+      detailSorties: "Output details", nouvelEssai: function (s) { return " Next attempt in " + s + " s."; },
+      kinds: { ntrip: "Caster", ntrip_caster: "Station caster", tcp_server: "TCP server", serial: "Serial port", file: "Files", rinex: "RINEX" },
+      liaisonHub: "Hub link", adresse: "Address", etat: "State", revision: "Settings revision", erreur: "Last error", prochain: "Next attempt",
+      derniereRelance: "Last restart", aucune: "none", dans: function (s) { return "in " + s + " s"; },
+      hubEtats: { ok: "linked", error: "unreachable", refused: "refused", starting: "starting", disabled: "suspended" },
+      relOk: function (h) { return "succeeded at " + h; }, relErr: function (h) { return "failed at " + h; }, relAttente: "in progress",
+      conseils: "Hub advice on the stream", conseilsRx: function (r) { return "receiver " + r; },
+      conseilsIntro: "Apply it yourself, or with the button when a setting is proposed.",
+      conseil: "Advice: ", appliquer: "Apply", applique: function (q) { return "Applied on " + q + "."; },
+      patch: function (pt, mp) {
+        return pt.op === "drop_types" ? "Proposed setting: remove " + (pt.types || []).join(", ") + " from the output to " + mp + "."
+          : pt.op === "glonass_biases" ? "Proposed setting: send 1230 “aligned, zero biases” — only if your receiver aligns its GLONASS observations (u-blox F9/X20, Unicore, Septentrio set that way)." : "";
+      },
+      conseilTitre: "Apply the hub advice?", conseilQ: "Rewrite station.toml (copy kept) and restart the station?",
+      conseilEnCours: "Reading the advice again and rewriting the configuration…", conseilOk: "Setting applied. The station restarts…",
+      conseilOkTitre: "Advice applied", conseilErrTitre: "The advice was not applied",
+      conseilConnexion: "Sign in (Station password) to apply advice.",
+      echanges: "Exchanges with the hub", echangesResume: "Exchanges with the hub (requests, answers and masked JSON bodies)",
+      echangesNb: function (n) { return n + " exchange(s) in memory (400 at most)"; }, exporter: "Export as JSON",
+      echangesNote: "The token and known sensitive fields are masked. Non-JSON or too large bodies are not kept. Click a row to see the details.",
+      echCols: ["Time", "Request", "Answer", "Duration", "Bytes sent / received"], echAucun: "No exchange yet.", reseau: "network",
+      echIllisible: "Exchanges unreadable for now."
+    }
+  };
+
+  function hubDe(st) { var h = st.hub || (Array.isArray(st.hubs) ? st.hubs[0] : null); return h && h.state !== "disabled" ? h : (h || null); }
+  function port(label) { var m = /:(\d+)/.exec(String(label || "")); return m ? m[1] : ""; }
+  function hote(label) { var m = /^(?:[a-z]+:\/\/)?([^:/\s]+)/i.exec(String(label || "")); return m ? m[1] : String(label || ""); }
+  function pointMontage(o) { var m = /\/([^/\s]+)$/.exec(String(o.label || "")); return m ? m[1] : null; }
+
+  function bloc(lg, cle, etat, cls, o, lien) {
+    var b = T[lg].blocs[cle];
+    var c = E.carte(lg, { icone: b.icone, titre: b.titre, vide: b.vide, fonction: b.fonction, reglage: b.fonction ? [b.reglage, o.adresse(lien || "reglages.html")] : null, raison: b.raison },
+      etat, "etat-liaisons.html");
+    return '<section class="p ' + cls + '">' + c.tete + c.corps + "</section>";
+  }
+
+  function noeud(icon, titre, sous, kind) {
+    var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--mut)" }[kind];
+    return '<div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;flex:1 1 0;min-width:96px"><div style="width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:var(--p2);border:1px solid ' +
+      E.a(col, 40) + ";color:" + col + '">' + E.ico(icon, 26) + "</div>" + '<div style="font-weight:600;font-size:14.5px">' + esc(titre) + '</div><div style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(sous) + "</div></div>";
+  }
+
+  function chemin(lg, chs, st, pg) {
+    var t = T[lg], h = hubDe(st);
+    var recoit = chs.filter(function (p) { var e = E.entreeActive(p); return e && e.state === "receiving"; }).length;
+    var diff = [], nClients = 0;
+    chs.forEach(function (p) { E.diffusions(p).forEach(function (x) { diff.push(x); nClients += x.kind === "ntrip_caster" || x.kind === "tcp_server" ? E.nb(x.clients) || 0 : 0; }); });
+    var act = diff.filter(function (x) { return E.ACTIVES[x.state]; }).length;
+    var rov = pg.rovers && Array.isArray(pg.rovers.rovers) ? pg.rovers.rovers.length : nClients;
+    var mon = pg.monitor && pg.monitor.host ? pg.monitor.host.hostname : null;
+    var rtt = pg.hubH && E.nb(pg.hubH.rtt_ms) !== null ? Math.round(pg.hubH.rtt_ms) : null;
+    var et = [
+      ["antenna", t.antennes, t.rx(chs.length), !chs.length ? "err" : recoit === chs.length ? "ok" : recoit ? "warn" : "err"],
+      ["box", t.boitier, mon || "—", "ok"],
+      ["hub", t.hub, !h ? t.aucunHub : h.state === "ok" ? (rtt !== null ? rtt + " ms" : t.relie) : h.state === "error" || h.state === "refused" ? t.injoignable : t.attente,
+        !h ? "mut" : h.state === "ok" ? "ok" : h.state === "error" || h.state === "refused" ? "err" : "warn"],
+      ["cast", t.casters, t.sorties(diff.length), !diff.length ? "mut" : act === diff.length ? "ok" : act ? "warn" : "err"],
+      ["user", t.rovers, t.servis(rov), rov ? "ok" : "mut"]
+    ];
+    var n = et.filter(function (x) { return x[3] === "warn" || x[3] === "err"; }).length;
+    var c = et.map(function (x, j) {
+      return noeud(x[0], x[1], x[2], x[3]) + (j < et.length - 1 ? '<div aria-hidden="true" style="flex:0 1 60px;height:2px;margin-top:28px;background:var(--line)"></div>' : "");
+    }).join("");
+    return E.card("hub", t.chemin, n ? t.aVoir(n) : t.toutVa, '<div style="display:flex;align-items:flex-start;overflow-x:auto;padding-bottom:6px">' + c + "</div>", "c12");
+  }
+
+  function sorties(lg, chs, info, st, o) {
+    var t = T[lg], now = E.nb(st.now_ms) || Date.now(), rows = [], act = 0;
+    chs.forEach(function (p, k) {
+      var e = E.entreeActive(p), age = e && E.nb(e.last_frame_ms) !== null ? Math.max(0, now - e.last_frame_ms) / 1000 : null;
+      (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
+        var etat = t.etats[x.state] || ["warn", String(x.state || "")];
+        if (E.ACTIVES[x.state]) { act++; }
+        var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
+        var diffuse = E.DIFFUSION[x.kind] && E.ACTIVES[x.state];
+        var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
+        rows.push("<tr><td>" + esc((k + 1) + " · " + E.nomRx(p, info, k)) + '</td><td class="m">' + esc(caster) + '</td><td class="m">' + esc(pointMontage(x) || "—") +
+          '</td><td class="m">' + esc(diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—") + '</td><td class="m">' + esc(cl) + "</td><td>" + E.chipc(etat[0], etat[1]) + "</td></tr>");
+      });
+    });
+    if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
+    return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680), "c7");
+  }
+
+  function rovers(lg, chs, pg, o) {
+    var t = T[lg], r = pg.rovers;
+    var ext = 0;
+    chs.forEach(function (p) { ext += (Array.isArray(p.outputs) ? p.outputs : []).filter(function (x) { return x.kind === "ntrip"; }).length; });
+    var note = function () {
+      return '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.masques + (ext ? " " + t.exterieurs(ext) : "")) + "</p>";
+    };
+    if (!r || !Array.isArray(r.rovers) || r.known === false) { return bloc(lg, "rovers", "inconnu", "c5", o); }
+    if (!r.local_casters) { return bloc(lg, "rovers", "coupe", "c5", o, "reglages.html"); }
+    var ids = chs.map(function (p) { return p.id; });
+    var liste = r.rovers.filter(function (x) { return ids.indexOf(x.chain) >= 0; });
+    if (!liste.length) { return bloc(lg, "rovers", "vide", "c5", o); }
+    var now = Date.now();
+    var rows = liste.map(function (x) {
+      var s = x.solution && t.sol[x.solution] ? t.sol[x.solution] : null;
+      return '<tr><td class="m">' + esc("Rover " + String(x.id || "").toUpperCase()) + '</td><td class="m">' + esc(x.mountpoint || "—") + '</td><td class="m">' +
+        esc(E.nb(x.dist_km) !== null ? Vigie.nombre(x.dist_km, lg, 1) + " km" : t.distInconnue) + "</td><td>" + (s ? E.chipc(s[0], s[1]) : E.chipc("mut", t.solInconnue)) +
+        '</td><td class="m">' + esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—") + "</td></tr>";
+    });
+    return E.card("user", t.roversT, t.affiches(liste.length), E.tbl(t.roversCols, rows, 520) + note(), "c5");
+  }
+
+  function reponse(lg, st, pg, o) {
+    var t = T[lg], h = hubDe(st), hh = pg.hubH;
+    if (!h) { return bloc(lg, "hub", "coupe", "c12", o, "reglages-appairage.html"); }
+    if (!hh) { return bloc(lg, "hub", "inconnu", "c12", o); }
+    if (hh.enabled === false) { return bloc(lg, "hubHist", "coupe", "c12", o, "reglages-donnees.html"); }
+    var now = E.nb(st.now_ms) || Date.now(), debut = now - 86400000, max = 0, prec = null;
+    var pts = (Array.isArray(hh.points) ? hh.points : []).filter(function (x) { return E.nb(x.t) !== null && E.nb(x.mean_ms) !== null && x.t >= debut; })
+      .sort(function (x, y) { return x.t - y.t; }).map(function (x) {
+        var saut = prec !== null && x.t - prec > 15 * 60000;
+        prec = x.t; max = Math.max(max, x.mean_ms);
+        return [(x.t - debut) / 86400000, x.mean_ms, saut];
+      });
+    if (!pts.length) { return bloc(lg, "hub", "vide", "c12", o); }
+    var hi = Math.max(100, Math.ceil(max / 50) * 50);
+    return E.card("clock", t.rtt, t.ms24, E.lineChart([{ nom: t.hub, points: pts, col: "var(--G)", dash: "" }], 0, hi, 160, E.axe24(lg, now), [String(hi), String(hi / 2), "0"], t.rttAria), "c12");
+  }
+
+  // ---- conseils du hub sur le flux : une carte par liaison qui en donne (stream_advice du hub).
+  function liaisonDe(st, id) {
+    var hs = Array.isArray(st.hubs) ? st.hubs : [];
+    return hs.filter(function (h) { return h.pipeline === id; })[0] || ((st.pipelines || []).length < 2 ? hubDe(st) : null);
+  }
+  function conseilsDe(st, id) {
+    var h = liaisonDe(st, id), r = h && h.resources && h.resources.stream_advice, b = (r && r.body) || {};
+    return { mp: b.mountpoint || "", liste: Array.isArray(b.findings) ? b.findings.filter(function (f) { return f && typeof f.code === "string"; }) : [] };
+  }
+  function cartesConseils(lg, chs, info, st) {
+    var t = T[lg], o = [];
+    chs.forEach(function (p, k) {
+      var c = conseilsDe(st, p.id);
+      if (!c.liste.length) { return; }
+      var h = '<p style="margin:0 0 6px;font-size:13px;color:var(--mut)">' + esc(t.conseilsIntro) + "</p>";
+      h += c.liste.map(function (f) {
+        var fait = (Array.isArray(st.advice_applied) ? st.advice_applied : []).filter(function (x) {
+          return x.pipeline === p.id && x.code === f.code && Date.now() - Date.parse(x.at_utc) < 30 * 60000;
+        }).pop();
+        var col = f.severity === "warning" ? "var(--warnt)" : "var(--ink2)";
+        var x = '<div style="padding:10px 0;border-top:1px solid var(--line)"><p style="margin:0 0 4px;font-size:13.5px;line-height:1.5;color:' + col + '">' + esc(f.effect || f.code) + "</p>";
+        if (f.rtkbase_action) { x += '<p style="margin:0 0 4px;font-size:13px;color:var(--ink2)">' + esc(t.conseil + f.rtkbase_action) + "</p>"; }
+        if (f.station_patch) {
+          if (fait) { x += '<p style="margin:0 0 4px;font-size:13px;color:var(--okt)">' + esc(t.applique(E.date(Date.parse(fait.at_utc), lg) + " " + E.heureSeconde(Date.parse(fait.at_utc)))) + "</p>"; }
+          else {
+            x += '<p style="margin:0 0 6px;font-size:13px;color:var(--ink2)">' + esc(t.patch(f.station_patch, c.mp)) + "</p>" +
+              E.btn(t.appliquer, "check", "ghost", null, ' data-conseil="' + esc(p.id) + '" data-code="' + esc(f.code) + '"' + (faits[p.id + ":" + f.code] ? " disabled" : ""));
+          }
+        }
+        return x + '<p style="margin:4px 0 0;font-family:' + MONO + ';font-size:11.5px;color:var(--mut)">' + esc(f.code) + "</p></div>";
+      }).join("");
+      o.push(E.card("hub", t.conseils, t.conseilsRx((k + 1) + " · " + E.nomRx(p, info, k)), h, "c6"));
+    });
+    return o;
+  }
+  // ---- échanges avec le hub (volet replié ; lu seulement quand il est ouvert)
+  function niveau(x) {
+    if (x.status === null || x.status === undefined) { return "err"; }
+    return x.status < 300 ? "ok" : x.status === 403 || x.status === 404 || x.status === 409 ? "warn" : "err";
+  }
+  function carteEchanges(lg, pg) {
+    var t = T[lg], liste = pg.echanges && Array.isArray(pg.echanges.exchanges) ? pg.echanges.exchanges : null;
+    var corps = "";
+    if (echOuvert) {
+      if (!liste) { corps = '<p style="margin:8px 0 0;font-size:13.5px;color:var(--mut)">' + esc(t.echIllisible) + "</p>"; }
+      else {
+        var rows = liste.slice().reverse().map(function (x) {
+          var cle = String(x.at_utc) + " " + String(x.path), q = new Date(x.at_utc), ouvert = !!echLignes[cle];
+          var st = x.status !== null && x.status !== undefined ? x.status + (x.code ? " " + x.code : "") : "— " + (x.code || t.reseau);
+          var col = { ok: "var(--okt)", warn: "var(--warnt)", err: "var(--errt)" }[niveau(x)];
+          var hh = isFinite(q.getTime()) ? E.heureSeconde(q.getTime()) + "." + String(q.getMilliseconds()).padStart(3, "0") : "—";
+          return '<tr data-echange="' + esc(cle) + '" tabindex="0" aria-expanded="' + (ouvert ? "true" : "false") + '" style="cursor:pointer"><td class="m">' + esc(hh) + '</td><td class="m">' + esc(String(x.method || "") + " " + String(x.path || "")) +
+            '</td><td class="m" style="font-weight:600;color:' + col + '">' + esc(st) + '</td><td class="m">' + esc(String(E.nb(x.ms) !== null ? x.ms : "—") + " ms") + '</td><td class="m">' + esc(String(x.sent) + " / " + String(x.received)) + "</td></tr>" +
+            (ouvert ? '<tr><td colspan="5"><pre style="margin:4px 0 8px;padding:8px;max-height:320px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word;background:var(--p2);border-radius:8px">' +
+              esc(typeof x.body === "string" ? x.body : JSON.stringify(x.body === undefined ? null : x.body, null, 1)) + "</pre></td></tr>" : "");
+        });
+        corps = '<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0;font-size:13px;color:var(--mut)"><span>' + esc(t.echangesNb(liste.length)) + "</span>" +
+          E.lienBtn(t.exporter, "/api/hub/exchanges?n=400", "down", null, ' download="echanges-hub.json"') + "</div>" +
+          '<p style="margin:0 0 8px;font-size:12.5px;color:var(--mut)">' + esc(t.echangesNote) + "</p>" +
+          (rows.length ? E.tbl(t.echCols, rows, 640) : '<p style="margin:0;font-size:13.5px;color:var(--mut)">' + esc(t.echAucun) + "</p>");
+      }
+    }
+    return E.card("list", t.echanges, "", '<details data-echanges' + (echOuvert ? " open" : "") + '><summary style="cursor:pointer;min-height:32px;font-size:14px">' + esc(t.echangesResume) + "</summary>" + corps + "</details>", "c12");
+  }
+
+  function ajouts(lg, chs, info, st, pg) {
+    var t = T[lg], now = E.nb(st.now_ms) || Date.now(), o = [];
+    var lignes = [];
+    chs.forEach(function (p, k) {
+      (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
+        var etat = t.etats[x.state] || ["warn", String(x.state || "")];
+        var txt = (x.name ? x.name + " : " : "") + String(x.label || "") + " — " + etat[1] + (x.last_error ? ". " + x.last_error : "") +
+          (E.nb(x.next_retry_ms) !== null && x.state !== "connected" ? t.nouvelEssai(Math.max(0, Math.round((x.next_retry_ms - now) / 1000))) : "");
+        lignes.push(E.kvl((k + 1) + " · " + (t.kinds[x.kind] || x.kind), txt));
+      });
+    });
+    if (lignes.length) { o.push(E.card("cast", t.detailSorties, "", lignes.join(""), "c6")); }
+    var h = hubDe(st);
+    if (h) {
+      var rl = pg.relance && Array.isArray(pg.relance.links) ? pg.relance.links[0] : null;
+      var r = !rl || !rl.asked_ms ? t.aucune : !rl.done ? t.relAttente : rl.ok ? t.relOk(E.heureSeconde(rl.at_ms)) : t.relErr(E.heureSeconde(rl.at_ms));
+      o.push(E.card("hub", t.liaisonHub, "", E.kvl(t.adresse, h.url || "—") + E.kvl(t.etat, t.hubEtats[h.state] || String(h.state || "—")) +
+        E.kvl(t.revision, E.nb(h.metadata_revision) !== null ? String(h.metadata_revision) : "—") + E.kvl(t.erreur, h.last_error || "—") +
+        E.kvl(t.prochain, E.nb(h.next_try_ms) !== null ? t.dans(Math.max(0, Math.round((h.next_try_ms - now) / 1000))) : "—") + E.kvl(t.derniereRelance, r), "c6"));
+      o = o.concat(cartesConseils(lg, chs, info, st));
+      o.push(carteEchanges(lg, pg));
+    }
+    return o.length ? '<div class="g">' + o.join("") + "</div>" : "";
+  }
+
+  function charger(api) {
+    var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
+    return Promise.all([lire("/api/monitor"), lire("/api/hub/history"), lire("/api/vigie/rovers"), lire("/api/vigie/hub/relance"),
+      echOuvert ? lire("/api/hub/exchanges?n=400") : null])
+      .then(function (r) { return { monitor: r[0], hubH: r[1], rovers: r[2], relance: r[3], echanges: r[4] }; });
+  }
+
+  function contenu(lg, d, o) {
+    var t = T[lg], st = d.status || {}, pg = d.page || {}, chs = E.chaines(d, o), info = E.infos(d, o);
+    var html = E.pageHead(t.titre, t.intro, E.btn(t.relancer, "retry", "ghost", null, " data-relancer")) + "\n" +
+      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, st, o) + rovers(lg, chs, pg, o) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
+      ajouts(lg, chs, info, st, pg);
+    return E.finir(html);
+  }
+
+  // ---- fenêtres
+  function dlgHtml(lg, d, o) {
+    var t = T[lg], h = hubDe(d.status || {}), rl = d.page && d.page.relance && Array.isArray(d.page.relance.links) ? d.page.relance.links[0] : null;
+    var fermer = function (solide) { return E.btn(t.fermer, null, solide ? "solid" : "ghost", solide ? "var(--ink)" : null, " data-fermer"); };
+    var diag = E.lienBtn(t.voirDiag, o.adresse("diagnostics-reseau.html"), "search", "var(--ink)");
+    if (fen === "conseil" || fen === "conseil-attente") {
+      var q = "<p>" + esc(t.patch(conseil.patch, conseil.mp)) + "</p><p>" + esc(t.conseilQ) + "</p>";
+      var oui = fen === "conseil-attente" ? E.btn(t.conseilEnCours, "retry", "solid", "var(--ink)", " data-conseil-oui disabled") : E.btn(t.appliquer, "check", "solid", "var(--ink)", " data-conseil-oui");
+      return E.fenetre(t.conseilTitre, q, E.btn(t.annuler, null, "ghost", null, " data-fermer") + oui);
+    }
+    if (fen === "conseil-resultat") {
+      return conseil && conseil.ok ? E.resultat("ok", t.conseilOkTitre, conseil.texte, fermer(true)) : E.resultat("err", t.conseilErrTitre, conseil ? conseil.texte : "", fermer(false));
+    }
+    if (fen === "relancer" || fen === "attente") {
+      var corps = h ? "<p>" + esc(t.dlgP1) + "</p><p>" + esc(t.dlgP2) + "</p>" : "<p>" + esc(t.dlgSansHub) + "</p>";
+      var go = fen === "attente" ? E.btn(t.enCours, "retry", "solid", "var(--ink)", " data-confirmer disabled") :
+        E.btn(t.relancerBtn, "retry", "solid", "var(--ink)", " data-confirmer" + (h ? "" : " disabled"));
+      return E.fenetre(t.dlgTitre, corps, E.btn(t.annuler, null, "ghost", null, " data-fermer") + go);
+    }
+    if (envoi && envoi.erreur !== undefined) { return E.resultat("err", t.errTitre, t.refus(envoi.erreur), fermer(false) + diag); }
+    if (!rl || !rl.asked_ms) { return E.resultat("warn", t.aucuneTitre, t.aucuneTxt, fermer(true)); }
+    if (rl.done && rl.ok) {
+      return E.resultat("ok", t.okTitre, t.okTxt(E.nb(rl.rtt_ms) !== null ? Math.round(rl.rtt_ms) : null, E.heureSeconde(rl.at_ms), E.nb(rl.revision_before), E.nb(rl.revision)), fermer(true));
+    }
+    var e = !rl.done ? t.delai : rl.error || (h && h.last_error) || "";
+    var s = E.nb(rl.next_try_ms) !== null ? Math.max(0, Math.round((rl.next_try_ms - Date.now()) / 1000)) : null;
+    return E.resultat("err", t.errTitre, t.errTxt(e, s), fermer(false) + diag);
+  }
+
+  function montrer(main, d, o) {
+    var app = main && main.parentNode;
+    if (!app) { return; }
+    var vieux = app.querySelector(".voile");
+    if (vieux) { vieux.remove(); }
+    if (!fen) { return; }
+    app.insertAdjacentHTML("beforeend", E.finir(dlgHtml(o.langue(), d, o)));
+    var v = app.querySelector(".voile");
+    var fermer = function () {
+      if (/^conseil/.test(fen || "")) { conseil = null; }
+      fen = null; envoi = null; clearTimeout(minuterie);
+      history.replaceState(null, "", location.pathname + location.search);
+      v.remove();
+      var b = main.querySelector("[data-relancer]");
+      if (b) { b.focus(); }
+      o.rafraichir();
+    };
+    v.querySelectorAll("[data-fermer]").forEach(function (b) { b.addEventListener("click", fermer); });
+    v.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && fen !== "attente" && fen !== "conseil-attente") { fermer(); } });
+    var oui = v.querySelector("[data-conseil-oui]");
+    if (oui && fen === "conseil") {
+      oui.addEventListener("click", function () {
+        var t = T[o.langue()], c = conseil;
+        fen = "conseil-attente";
+        montrer(main, d, o);
+        o.api("/api/advice/apply", { methode: "POST", corps: { pipeline: c.chaine, finding: c.code, patch: c.patch } }).then(function () {
+          c.ok = true; c.texte = t.conseilOk; faits[c.chaine + ":" + c.code] = true;
+        }, function (e) {
+          c.ok = false;
+          c.texte = e instanceof Vigie.Muet ? (o.langue() === "fr" ? "Station injoignable" : "Station unreachable") : e && e.statut === 401 ? t.conseilConnexion : e && e.message ? String(e.message) : "";
+        }).then(function () { fen = "conseil-resultat"; montrer(main, d, o); });
+      });
+    }
+    var go = v.querySelector("[data-confirmer]");
+    if (go) {
+      go.addEventListener("click", function () {
+        fen = "attente"; envoi = null;
+        montrer(main, d, o);
+        o.api("/api/vigie/hub/relancer", { methode: "POST", corps: {} }).then(function (r) {
+          envoi = { asked_ms: r && E.nb(r.asked_ms), fin: Date.now() + 15000 };
+          suivre(main, d, o);
+        }, function (e) {
+          if (e instanceof Vigie.Muet) { envoi = { erreur: "Station injoignable" }; }
+          else { envoi = { erreur: e && e.message ? String(e.message) : "" }; }
+          fen = "resultat";
+          history.replaceState(null, "", "#resultat");
+          montrer(main, d, o);
+        });
+      });
+    }
+    var focus = v.querySelector("[data-confirmer]:not([disabled]), [data-conseil-oui]:not([disabled]), [data-fermer]");
+    if (focus) { focus.focus(); }
+  }
+
+  // Attente du résultat : relecture de /api/vigie/hub/relance chaque seconde, 15 s au plus.
+  function suivre(main, d, o) {
+    clearTimeout(minuterie);
+    o.api("/api/vigie/hub/relance").then(function (r) {
+      var l = r && Array.isArray(r.links) ? r.links[0] : null;
+      var fini = l && l.done && (!envoi.asked_ms || l.asked_ms === envoi.asked_ms);
+      if (!fini && Date.now() < envoi.fin) { minuterie = setTimeout(function () { suivre(main, d, o); }, 1000); return; }
+      d.page = d.page || {};
+      d.page.relance = r;
+      envoi = null;
+      fen = "resultat";
+      history.replaceState(null, "", "#resultat");
+      montrer(main, d, o);
+    }, function () {
+      if (Date.now() < envoi.fin) { minuterie = setTimeout(function () { suivre(main, d, o); }, 1000); return; }
+      envoi = { erreur: T[o.langue()].delai };
+      fen = "resultat";
+      montrer(main, d, o);
+    });
+  }
+
+  function brancher(main, d, o) {
+    if (!main) { return; }
+    var b = main.querySelector("[data-relancer]");
+    if (b) {
+      b.addEventListener("click", function () {
+        fen = "relancer"; envoi = null;
+        history.replaceState(null, "", "#relancer");
+        montrer(main, d, o);
+      });
+    }
+    // Conseils : liaison par identifiant (chaîne + code du conseil), le conseil est relu dans l'état à jour.
+    main.querySelectorAll("[data-conseil]").forEach(function (bc) {
+      bc.addEventListener("click", function () {
+        var id = bc.getAttribute("data-conseil"), code = bc.getAttribute("data-code"), c = conseilsDe(d.status || {}, id);
+        var f = c.liste.filter(function (x) { return x.code === code; })[0];
+        if (!f || !f.station_patch) { o.rafraichir(); return; }
+        conseil = { chaine: id, code: code, patch: f.station_patch, mp: c.mp, ok: false, texte: "" };
+        fen = "conseil";
+        montrer(main, d, o);
+      });
+    });
+    var ech = main.querySelector("[data-echanges]");
+    if (ech) {
+      ech.addEventListener("toggle", function () {
+        if (echOuvert === ech.open) { return; }
+        echOuvert = ech.open;
+        if (echOuvert) { o.rafraichir(); }
+      });
+    }
+    main.querySelectorAll("[data-echange]").forEach(function (tr) {
+      var basculer = function () { var k = tr.getAttribute("data-echange"); if (echLignes[k]) { delete echLignes[k]; } else { echLignes[k] = true; } o.rendre(); };
+      tr.addEventListener("click", basculer);
+      tr.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); basculer(); } });
+    });
+    montrer(main, d, o);
+  }
+
+  Vigie.page({ onglet: "accueil.html", sous: "etat-liaisons.html", titre: { fr: "Liaisons", en: "Links" }, intervalle: 5000,
+    charger: charger, contenu: contenu, brancher: brancher });
+})();

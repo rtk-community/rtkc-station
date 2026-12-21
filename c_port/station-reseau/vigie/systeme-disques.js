@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « Système », sous-onglet « Disques et données ». Design : dessin
+// systeme-disques.html (generateur/subpages.py sys_disques) et ses fenêtres systeme-place-confirmer, -faite, -echec
+// (complements.py place). Sources : /api/system (disques, volumes, place des données), /api/diagnostics (disques USB),
+// /api/records (taille des enregistrements par sortie), /api/settings (durées de conservation). Actions : « Enregistrer »
+// les durées (POST /api/settings/apply recording_set, une sortie à la fois : la Station redémarre après chacune), « Faire
+// de la place » (POST /api/records/purge, aperçu propre au C puis suppression confirmée). « Journaux (jours) » : durée de
+// conservation des journaux de la Station (états, réglages, conseils, corrections, micrologiciel), propre au C (POST
+// /api/vigie/settings journaux_jours, purge tout de suite puis chaque jour ; vide : sans limite de durée) ; les journaux
+// du système (journald) se règlent sur la machine. Adresse « systeme-disques.html#place » : la page s'ouvre sur la
+// fenêtre « Faire de la place ». Fonction de l'ancien écran (system.js) après <!-- vigie:ajouts --> : déplacement vers un
+// SSD.
+/* global Vigie, VigieSys */
+(function () {
+  "use strict";
+  var S = VigieSys, esc = S.esc, nb = S.nb;
+
+  var T = {
+    fr: {
+      h1: "Disques et données", intro: "Où sont rangées les données et combien de temps elles restent.",
+      disques: "Disques", cols: ["Disque", "Nom", "Taille", "Rôle", "Santé", "État"],
+      carte: "Carte mémoire", emmc: "Mémoire intégrée", usb: "Disque USB", ssd: "SSD", disque: "Disque",
+      systeme: "système", donnees: "données", nonMonte: "non monté",
+      sante: { passed: "bon état", failed: "défaut signalé", warning: "à surveiller", unknown: "inconnue" },
+      bon: "Bon", plein: "Plein", presque: "Presque plein", defaut: "Défaut", horsLigne: "Non monté", lecture: "Lecture seule",
+      volume: function (t) { return "Disque des données, " + t; }, utilises: function (u, t) { return u + " utilisés sur " + t; },
+      rinex: "Fichiers RINEX", rtcm: "RTCM brut", autres: "Autres fichiers", libre: "Libre",
+      volumeInconnu: "Le volume des données ne se lit pas.",
+      conservation: "Durée de conservation", fRinex: "Fichiers RINEX (jours)", fRtcm: "RTCM brut (jours)", fJournaux: "Journaux (jours)",
+      sansLimite: "sans limite", journauxNote: "Journaux de la Station : états, réglages, conseils, corrections, micrologiciel (vide : sans limite de durée). Les journaux du système (journald) se règlent sur la machine.",
+      journauxMal: "Journaux : vide (sans limite) ou de 7 à 3650 jours.", journauxFait: function (n) { return n ? "Journaux de la Station gardés " + n + " jours ; les lignes plus vieilles sont ôtées." : "Journaux de la Station gardés sans limite de durée."; }, aucune: "aucune sortie", enregistrer: "Enregistrer", fairePlace: "Faire de la place maintenant",
+      joursMal: "Entre 1 et 3650 jours.", rienChange: "Aucun changement.", enregistre: "Durées enregistrées",
+      enregistreTexte: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " réglée" + (n > 1 ? "s" : "") + ". La Station a redémarré après chaque changement."; },
+      enCours: function (k, n) { return "Sortie " + k + " sur " + n + " : la Station redémarre…"; }, refusEnr: "Durée non enregistrée",
+      retourAbsent: "La Station n'est pas revenue après son redémarrage dans le temps prévu.",
+      pTitre: "Faire de la place ?", pLecture: "Calcul de ce qui serait supprimé…",
+      pTexte: function (j, n, t) { return "Les fichiers plus vieux que " + j + " jours (durée de conservation la plus courte), et déjà envoyés au dépôt pour les sorties qui envoient, seront supprimés du boîtier : " + n + " fichier" + (n > 1 ? "s" : "") + ", " + t + "."; },
+      pRien: function (j) { return "Aucun fichier plus vieux que " + j + " jours à supprimer."; },
+      pGardes: "Gardés : pas encore envoyés", pGardesTexte: function (n, t) { return "Ces " + n + " fichier" + (n > 1 ? "s" : "") + (t ? " (" + t + ")" : "") + " ne sont pas encore au dépôt. Ils ne seront pas supprimés."; },
+      pCols: ["Fichier", "Récepteur", "Taille"], pSupprimer: function (n) { return "Supprimer " + n + " fichier" + (n > 1 ? "s" : ""); },
+      pFaite: function (t) { return t + " libérés"; },
+      pFaiteTexte: function (j, k, l) { return j + " jour" + (j > 1 ? "s" : "") + " de fichiers supprimé" + (j > 1 ? "s" : "") + " du boîtier." + (k ? " " + k + " jour" + (k > 1 ? "s" : "") + " gardé" + (k > 1 ? "s" : "") + " : leurs fichiers partiront au dépôt à la prochaine connexion." : "") + (l ? " " + l : ""); },
+      pLibre: function (f, t) { return "Disque des données : " + f + " libres sur " + t + "."; },
+      pEchec: "Rien n’a été supprimé", pPartiel: "Une partie seulement a été supprimée", pDiag: "Voir le diagnostic",
+      ssdTitre: "Déplacement vers un SSD", ssdMeta: "copie vérifiée avant bascule",
+      ssdTexte: "Copie vérifiée des données vers un SSD branché, puis bascule ; les données d'origine sont gardées. Demande le contrôleur de stockage installé avec la Station.",
+      ssdLire: "Lire les destinations SSD", ssdAucune: "Aucune destination SSD proposée.", ssdIndispo: "Contrôleur de stockage indisponible ou connexion refusée.",
+      ssdDonnees: "Données", ssdCible: "Destination", ssdApercu: "Préparer le déplacement", ssdFait: "Déplacement vérifié ; original conservé.",
+      ssdIncertain: "Résultat incertain : consulter l’état sans répéter.", ssdRefus: "Préparation refusée ou contrôleur indisponible.",
+      ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
+      volumes: "Volumes", vCols: ["Point de montage", "Libre", "Taille", "Écriture", "Alerte"], oui: "oui", non: "lecture seule",
+      alerte: { critical: "remplissage critique", warning: "presque plein" }, aucuneAlerte: "—",
+      ssdAlerte: function (d) { return d + " : données sur carte SD alors qu'un SSD est disponible."; }
+    },
+    en: {
+      h1: "Disks and data", intro: "Where the data is stored and how long it stays.",
+      disques: "Disks", cols: ["Disk", "Name", "Size", "Role", "Health", "State"],
+      carte: "Memory card", emmc: "Built-in memory", usb: "USB disk", ssd: "SSD", disque: "Disk",
+      systeme: "system", donnees: "data", nonMonte: "not mounted",
+      sante: { passed: "good", failed: "fault reported", warning: "to watch", unknown: "unknown" },
+      bon: "Good", plein: "Full", presque: "Almost full", defaut: "Fault", horsLigne: "Not mounted", lecture: "Read-only",
+      volume: function (t) { return "Data disk, " + t; }, utilises: function (u, t) { return u + " used of " + t; },
+      rinex: "RINEX files", rtcm: "Raw RTCM", autres: "Other files", libre: "Free",
+      volumeInconnu: "The data volume cannot be read.",
+      conservation: "Retention period", fRinex: "RINEX files (days)", fRtcm: "Raw RTCM (days)", fJournaux: "Logs (days)",
+      sansLimite: "no limit", journauxNote: "Station logs: states, settings, advice, corrections, firmware (empty: no time limit). System logs (journald) are set on the machine.",
+      journauxMal: "Logs: empty (no limit) or 7 to 3650 days.", journauxFait: function (n) { return n ? "Station logs kept " + n + " days; older lines are removed." : "Station logs kept with no time limit."; }, aucune: "no output", enregistrer: "Save", fairePlace: "Free up space now",
+      joursMal: "Between 1 and 3650 days.", rienChange: "No change.", enregistre: "Periods saved",
+      enregistreTexte: function (n) { return n + " output" + (n > 1 ? "s" : "") + " set. The Station restarted after each change."; },
+      enCours: function (k, n) { return "Output " + k + " of " + n + ": the Station restarts…"; }, refusEnr: "Period not saved",
+      retourAbsent: "The Station did not come back after its restart in the expected time.",
+      pTitre: "Free up space?", pLecture: "Working out what would be deleted…",
+      pTexte: function (j, n, t) { return "Files older than " + j + " days (shortest retention period), and already uploaded for the outputs that upload, will be deleted from the box: " + n + " file" + (n > 1 ? "s" : "") + ", " + t + "."; },
+      pRien: function (j) { return "No file older than " + j + " days to delete."; },
+      pGardes: "Kept: not uploaded yet", pGardesTexte: function (n, t) { return "These " + n + " file" + (n > 1 ? "s" : "") + (t ? " (" + t + ")" : "") + " are not in the repository yet. They will not be deleted."; },
+      pCols: ["File", "Receiver", "Size"], pSupprimer: function (n) { return "Delete " + n + " file" + (n > 1 ? "s" : ""); },
+      pFaite: function (t) { return t + " freed"; },
+      pFaiteTexte: function (j, k, l) { return j + " day" + (j > 1 ? "s" : "") + " of files deleted from the box." + (k ? " " + k + " day" + (k > 1 ? "s" : "") + " kept: their files will go to the repository at the next connection." : "") + (l ? " " + l : ""); },
+      pLibre: function (f, t) { return "Data disk: " + f + " free of " + t + "."; },
+      pEchec: "Nothing was deleted", pPartiel: "Only part was deleted", pDiag: "See the diagnosis",
+      ssdTitre: "Move to an SSD", ssdMeta: "copy checked before switching",
+      ssdTexte: "Checked copy of the data to a connected SSD, then switch; the original data is kept. Needs the storage controller installed with the Station.",
+      ssdLire: "Read the SSD targets", ssdAucune: "No SSD target offered.", ssdIndispo: "Storage controller unavailable or connection refused.",
+      ssdDonnees: "Data", ssdCible: "Target", ssdApercu: "Prepare the move", ssdFait: "Move checked; original kept.",
+      ssdIncertain: "Uncertain result: check the state without repeating.", ssdRefus: "Preparation refused or controller unavailable.",
+      ssdConfTitre: "Move the data?", ssdConf: function (f, b) { return "Writes pause during the copy: " + f + " files, " + b + ". The original data is kept."; }, ssdGo: "Move",
+      volumes: "Volumes", vCols: ["Mount point", "Free", "Size", "Writing", "Alert"], oui: "yes", non: "read-only",
+      alerte: { critical: "critical filling", warning: "almost full" }, aucuneAlerte: "—",
+      ssdAlerte: function (d) { return d + ": data on an SD card while an SSD is available."; }
+    }
+  };
+
+  var dejaOuverte = false; // #place : la fenêtre ne s'ouvre qu'une fois
+
+  function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
+  function charger(api) {
+    return Promise.all([lire(api, "/api/system"), lire(api, "/api/diagnostics"), lire(api, "/api/records"), lire(api, "/api/settings"), lire(api, "/api/vigie/settings")])
+      .then(function (r) { return { sys: r[0], diag: r[1], rec: r[2], cfg: r[3], vg: r[4] }; });
+  }
+
+  function base(dev) { return String(dev || "").replace(/^\/dev\//, ""); }
+  function usbs(p) {
+    var u = {};
+    (p.diag && p.diag.host && Array.isArray(p.diag.host.disks) ? p.diag.host.disks : []).forEach(function (x) { if (x.usb) { u[x.device] = true; } });
+    return u;
+  }
+  function stock(p) { return p.sys && p.sys.storage; }
+  function sorties(p) {
+    var out = [];
+    (p.cfg && Array.isArray(p.cfg.pipelines) ? p.cfg.pipelines : []).forEach(function (c) {
+      (Array.isArray(c.outputs) ? c.outputs : []).forEach(function (o) {
+        if (o.kind === "rinex" || o.kind === "file") { out.push({ pipeline: c.id, o: o }); }
+      });
+    });
+    return out;
+  }
+  // Volume des données : celui dont le point de montage contient le dossier d'état, le plus long.
+  function volumeDonnees(p) {
+    var st = stock(p), dir = (p.sys && p.sys.state_dir) || "", best = null, disk = null;
+    (st && Array.isArray(st.disks) ? st.disks : []).forEach(function (d) {
+      (d.volumes || []).forEach(function (v) {
+        var m = String(v.mount || "");
+        var dedans = m === "/" || dir === m || dir.indexOf(m.replace(/\/$/, "") + "/") === 0;
+        if (dedans && (!best || m.length > best.mount.length)) { best = v; disk = d; }
+      });
+    });
+    return best ? { v: best, d: disk } : null;
+  }
+
+  function disques(lg, p) {
+    var t = T[lg], st = stock(p), e = S.etatBloc("disques", p);
+    if (e !== "donnees") { return S.bloc("disques", e, lg, "systeme-disques.html"); }
+    var ds = st.disks;
+    var u = usbs(p), vd = volumeDonnees(p);
+    var rows = ds.map(function (d) {
+      var dev = String(d.device || ""), vols = Array.isArray(d.volumes) ? d.volumes : [];
+      var nom = d.kind === "SD" ? t.carte : d.kind === "eMMC" ? t.emmc : u[dev] ? t.usb : d.kind === "SSD" ? t.ssd : t.disque;
+      var roles = [];
+      vols.forEach(function (v) { if (v.mount === "/") { roles.push(t.systeme); } });
+      if (vd && vd.d === d) { roles.push(t.donnees); }
+      var role = roles.length ? roles.join(", ") : vols.length ? vols.map(function (v) { return v.mount; }).slice(0, 2).join(", ") : t.nonMonte;
+      var sante = t.sante[d.smart] || t.sante.unknown;
+      // Un volume en lecture seule (image du système, par exemple) est plein par nature : il ne compte pas.
+      var ecr = vols.filter(function (v) { return v.writable !== false; });
+      var crit = ecr.some(function (v) { return v.alert === "critical"; }), warn = ecr.some(function (v) { return v.alert === "warning"; });
+      var etat = d.smart === "failed" ? ["err", t.defaut] : !vols.length ? ["mut", t.horsLigne] : !ecr.length ? ["mut", t.lecture] : crit ? ["err", t.plein] : warn ? ["warn", t.presque] : ["ok", t.bon];
+      return "<tr><td>" + esc(nom) + '</td><td class="m">' + esc(base(dev)) + '</td><td class="m">' + esc(S.taille(d.size_bytes, lg)) + "</td><td>" + esc(role) + "</td><td>" + esc(sante) + "</td><td>" + S.chipc(etat[0], etat[1]) + "</td></tr>";
+    });
+    return S.card("disk", t.disques, "", S.tbl(t.cols, rows, 600), "c7");
+  }
+
+  function usage(lg, p) {
+    var t = T[lg], vd = volumeDonnees(p);
+    if (!vd || nb(vd.v.total_bytes) === null) { return S.carteVide({ lg: lg, icone: "chip", titre: t.volume("—"), etat: "inconnu", texte: t.volumeInconnu, cls: "c5" }); }
+    var tot = vd.v.total_bytes, libre = nb(vd.v.free_bytes) || 0, util = Math.max(0, tot - libre);
+    var rinex = 0, rtcm = 0;
+    (p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []).forEach(function (r) { if (r.kind === "rinex") { rinex += nb(r.size) || 0; } else { rtcm += nb(r.size) || 0; } });
+    var autres = Math.max(0, util - rinex - rtcm);
+    var seg = [[t.rinex, rinex, "var(--G)"], [t.rtcm, rtcm, "var(--E)"], [t.autres, autres, "var(--B)"], [t.libre, libre, "var(--line)"]];
+    var bar = seg.map(function (s) { return '<div style="width:' + Math.round(s[1] / tot * 100) + "%;background:" + s[2] + '"></div>'; }).join("");
+    var lst = seg.map(function (s) { return S.kv(s[0], S.taille(s[1], lg)); }).join("");
+    return S.card("chip", t.volume(S.taille(tot, lg)), "", '<div role="img" aria-label="' + esc(t.utilises(S.taille(util, lg), S.taille(tot, lg))) +
+      '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst, "c5");
+  }
+
+  // Durée commune affichée : celle de la première sortie du genre (chaque sortie a la sienne).
+  function duree(p, rinex) {
+    var s = sorties(p).filter(function (x) { return (x.o.kind === "rinex") === rinex; })[0];
+    return s ? nb(s.o.keep_days) : null;
+  }
+  function plusCourte(p) {
+    var m = null;
+    sorties(p).forEach(function (x) { var k = nb(x.o.keep_days); if (k !== null && (m === null || k < m)) { m = k; } });
+    return m === null ? 30 : m;
+  }
+  function conservation(lg, p) {
+    var t = T[lg], r = duree(p, true), c = duree(p, false), jj = p.vg ? nb(p.vg.journaux_jours) : null;
+    return S.card("clock", t.conservation, "", '<div class="fg fg3">' +
+      S.field(t.fRinex, r !== null ? String(r) : t.aucune, { id: "garderRinex", attr: r !== null ? ' inputmode="numeric" data-rinex="1"' : " disabled" }) +
+      S.field(t.fRtcm, c !== null ? String(c) : t.aucune, { id: "garderRtcm", attr: c !== null ? ' inputmode="numeric" data-rinex="0"' : " disabled" }) +
+      S.field(t.fJournaux, jj ? String(jj) : "", { id: "garderJournaux", attr: p.vg ? ' inputmode="numeric" placeholder="' + esc(t.sansLimite) + '" title="' + esc(t.journauxNote) + '"' : ' disabled title="' + esc(t.journauxNote) + '"' }) + "</div>" +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">' + S.btn(t.enregistrer, "check", "ghost", null, " data-enregistrer") + S.btn(t.fairePlace, "stop", "ghost", null, " data-place") + "</div>", "c12");
+  }
+
+  function ssd(lg, p) {
+    var t = T[lg], st = stock(p) || {};
+    var al = (st.placements || []).filter(function (x) { return x.sd_with_ssd_available; }).map(function (x) {
+      return '<p role="alert" style="margin:0 0 12px;font-size:14px;color:var(--warnt)">' + esc(t.ssdAlerte(x.data)) + "</p>";
+    }).join("");
+    return S.card("disk", t.ssdTitre, t.ssdMeta, al + '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.ssdTexte) + "</p>" +
+      '<div data-ssd style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' + S.btn(t.ssdLire, "search", "ghost", null, " data-ssd-lire") + "</div>" +
+      '<p role="status" data-ssd-res style="margin:12px 0 0;font-size:13px;color:var(--ink2)"></p>', "c12");
+  }
+
+  function volumes(lg, p) {
+    var t = T[lg], st = stock(p), rows = [];
+    (st && Array.isArray(st.disks) ? st.disks : []).forEach(function (d) {
+      (d.volumes || []).forEach(function (v) {
+        rows.push('<tr><td class="m">' + esc(v.mount) + " (" + esc(base(d.device)) + ')</td><td class="m">' + esc(S.taille(v.free_bytes, lg)) + '</td><td class="m">' + esc(S.taille(v.total_bytes, lg)) +
+          "</td><td>" + esc(v.writable === false ? t.non : t.oui) + "</td><td>" + esc(v.writable === false ? t.aucuneAlerte : t.alerte[v.alert] || t.aucuneAlerte) + "</td></tr>");
+      });
+    });
+    return rows.length ? S.card("disk", t.volumes, "", S.tbl(t.vCols, rows, 600), "c12") : "";
+  }
+
+  function contenu(lg, d) {
+    var t = T[lg], p = d.page || {};
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + disques(lg, p) + usage(lg, p) + conservation(lg, p) + "</div>" +
+      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + volumes(lg, p) + ssd(lg, p) + "</div>";
+    return S.inks(S.svgvars(html));
+  }
+
+  // ---- Faire de la place
+  function nomRecepteur(d, id) {
+    var ch = d.vigie && Array.isArray(d.vigie.pipelines) ? d.vigie.pipelines : [];
+    for (var k = 0; k < ch.length; k++) { if (ch[k].id === id) { return (k + 1) + " · " + (ch[k].label || id); } }
+    return id;
+  }
+  function tailleFichier(p, pipeline, index, day, nom) {
+    var r = (p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []).filter(function (x) { return x.pipeline === pipeline && x.index === index; })[0];
+    var j = r && Array.isArray(r.days) ? r.days.filter(function (x) { return x.day === day; })[0] : null;
+    var f = j && Array.isArray(j.files) ? j.files.filter(function (x) { return x.name === nom; })[0] : null;
+    return f ? nb(f.size) : null;
+  }
+  function place(o, d) {
+    var lg = o.langue(), t = T[lg], p = d.page || {}, jours = plusCourte(p);
+    var dlg = S.ouvrir(o, S.fenetreHtml(t.pTitre, "<p>" + esc(t.pLecture) + "</p>", S.annulerBtn(lg)));
+    if (!dlg) { return; }
+    o.api("/api/records/purge", { methode: "POST", corps: { older_than_days: jours, preview: true } }).then(function (r) {
+      var del = Array.isArray(r.deleted) ? r.deleted : [], kept = Array.isArray(r.kept) ? r.kept : [];
+      var nf = 0;
+      del.forEach(function (x) { nf += nb(x.files) || 0; });
+      var gardes = [], tg = 0;
+      kept.forEach(function (k) {
+        (Array.isArray(k.unsent) ? k.unsent : []).forEach(function (n) {
+          var sz = tailleFichier(p, k.pipeline, k.index, k.day, n);
+          if (sz !== null) { tg += sz; }
+          gardes.push('<tr><td class="m">' + esc(n) + "</td><td>" + esc(nomRecepteur(d, k.pipeline)) + '</td><td class="m">' + esc(sz !== null ? S.taille(sz, lg) : "—") + "</td></tr>");
+        });
+      });
+      var corps = "<p>" + esc(nf ? t.pTexte(jours, nf, S.taille(r.bytes, lg)) : t.pRien(jours)) + "</p>";
+      if (gardes.length) {
+        corps += '<h3 style="margin:18px 0 6px;font-family:' + S.DISP + ';font-size:16px;font-weight:600">' + esc(t.pGardes) + "</h3>" +
+          '<p style="margin:0 0 10px;font-size:13px">' + esc(t.pGardesTexte(gardes.length, tg ? S.taille(tg, lg) : "")) + "</p>" + S.tbl(t.pCols, gardes, 0);
+      }
+      var pied = nf ? S.annulerBtn(lg) + S.btn(t.pSupprimer(nf), "trash", "solid", "var(--err)", " data-ok") : S.fermerBtn(lg, true);
+      S.ouvrir(o, S.fenetreHtml(t.pTitre, corps, pied), function (dl) {
+        var ok = dl.querySelector("[data-ok]");
+        if (ok) { ok.addEventListener("click", function () { ok.disabled = true; supprimer(o, d, jours); }); }
+      });
+    }, function (e) {
+      S.ouvrir(o, S.resultatHtml("err", t.pEchec, S.message(e), S.fermerBtn(lg) + S.lienBtn(t.pDiag, o.adresse("diagnostics-machine.html"), "search", "var(--ink)")));
+    });
+  }
+  function supprimer(o, d, jours) {
+    var lg = o.langue(), t = T[lg];
+    o.api("/api/records/purge", { methode: "POST", corps: { older_than_days: jours, confirm: true } }).then(function (r) {
+      var del = Array.isArray(r.deleted) ? r.deleted : [], kept = Array.isArray(r.kept) ? r.kept : [];
+      var bons = del.filter(function (x) { return x.error === null; }), mauvais = del.filter(function (x) { return x.error !== null; });
+      return o.api("/api/system").then(function (s) { return s; }, function () { return null; }).then(function (s) {
+        var vd = s ? volumeDonnees({ sys: s }) : null;
+        var libre = vd ? t.pLibre(S.taille(vd.v.free_bytes, lg), S.taille(vd.v.total_bytes, lg)) : "";
+        if (!bons.length && mauvais.length) {
+          S.ouvrir(o, S.resultatHtml("err", t.pEchec, mauvais.map(function (x) { return x.day + " : " + x.error; }).join(" ; "),
+            S.fermerBtn(lg) + S.lienBtn(t.pDiag, o.adresse("diagnostics-machine.html"), "search", "var(--ink)")));
+        } else {
+          S.ouvrir(o, S.resultatHtml(mauvais.length ? "warn" : "ok", mauvais.length ? t.pPartiel : t.pFaite(S.taille(r.bytes, lg)),
+            t.pFaiteTexte(bons.length, kept.length, libre) + (mauvais.length ? " " + mauvais.map(function (x) { return x.day + " : " + x.error; }).join(" ; ") : ""), S.fermerBtn(lg, true)));
+        }
+      });
+    }, function (e) {
+      S.ouvrir(o, S.resultatHtml("err", t.pEchec, S.message(e), S.fermerBtn(lg) + S.lienBtn(t.pDiag, o.adresse("diagnostics-machine.html"), "search", "var(--ink)")));
+    });
+  }
+
+  // ---- Enregistrer les durées : une sortie à la fois ; la Station redémarre après chacune.
+  function attendreRetour() {
+    var debut = Date.now(), parti = false;
+    return new Promise(function (ok, ko) {
+      (function essai() {
+        fetch("/api/status", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+          if (r.ok && parti) { ok(); return; }
+          if (!r.ok) { parti = true; }
+          suite();
+        }, function () { parti = true; suite(); });
+      })();
+      function suite() {
+        if (Date.now() - debut > 90000) { ko(new Error("")); return; }
+        setTimeout(function () {
+          fetch("/api/status", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+            if (r.ok && (parti || Date.now() - debut > 6000)) { ok(); return; }
+            if (!r.ok) { parti = true; }
+            suite();
+          }, function () { parti = true; suite(); });
+        }, 1000);
+      }
+    });
+  }
+  function enregistrer(o, d, main) {
+    var lg = o.langue(), t = T[lg], p = d.page || {};
+    var voulu = {};
+    var mal = false;
+    main.querySelectorAll("[data-rinex]").forEach(function (f) {
+      var v = Number(f.value.trim());
+      if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) { mal = true; f.setAttribute("aria-invalid", "true"); } else { voulu[f.getAttribute("data-rinex")] = v; }
+    });
+    if (mal) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.joursMal, S.fermerBtn(lg, true))); return; }
+    // Journaux de la Station (propre au C) : vide ou 0 = sans limite, sinon 7 à 3650 jours.
+    var fj = main.querySelector("#garderJournaux"), jv = null;
+    if (fj && !fj.disabled && p.vg) {
+      var js = fj.value.trim(), jn = js === "" ? 0 : Number(js);
+      if (!(Number.isInteger(jn) && (jn === 0 || (jn >= 7 && jn <= 3650)))) { fj.setAttribute("aria-invalid", "true"); S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.journauxMal, S.fermerBtn(lg, true))); return; }
+      if (jn !== nb(p.vg.journaux_jours)) { jv = jn; }
+    }
+    var aFaire = sorties(p).filter(function (x) {
+      var k = x.o.kind === "rinex" ? "1" : "0";
+      return voulu[k] !== undefined && nb(x.o.keep_days) !== voulu[k];
+    });
+    if (!aFaire.length && jv === null) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, t.rienChange, S.fermerBtn(lg, true))); return; }
+    var k = 0;
+    function suivant() {
+      if (k >= aFaire.length) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, aFaire.length ? t.enregistreTexte(aFaire.length) : t.journauxFait(jv), S.fermerBtn(lg, true))); return; }
+      var x = aFaire[k], out = x.o, rinex = out.kind === "rinex";
+      var ch = { op: "recording_set", pipeline: x.pipeline, index: out.index, kind: rinex ? "rinex" : "rtcm", keep_days: voulu[rinex ? "1" : "0"] };
+      ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (c) { if (out[c] !== undefined && out[c] !== null) { ch[c] = out[c]; } });
+      S.ouvrir(o, S.resultatHtml("warn", t.conservation, t.enCours(k + 1, aFaire.length), ""), null, true);
+      o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
+        return attendreRetour().then(function () { k++; suivant(); }, function () { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.retourAbsent, S.fermerBtn(lg, true))); });
+      }, function (e) {
+        S.ouvrir(o, S.resultatHtml("err", t.refusEnr, S.message(e), S.fermerBtn(lg, true)));
+      });
+    }
+    if (jv === null) { suivant(); return; }
+    o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(suivant, function (e) {
+      S.ouvrir(o, S.resultatHtml("err", t.refusEnr, S.message(e), S.fermerBtn(lg, true)));
+    });
+  }
+
+  // ---- Déplacement vers un SSD (ancien écran, system.js) : POST /api/system/storage status,
+  // preview, puis apply après confirmation ; une fois envoyé, jamais répété depuis la page.
+  var ssdEnvoye = false;
+  function ssdBrancher(main, o) {
+    var b = main.querySelector("[data-ssd-lire]"), zone = main.querySelector("[data-ssd]"), res = main.querySelector("[data-ssd-res]");
+    if (!b) { return; }
+    b.addEventListener("click", function () {
+      var lg = o.langue(), t = T[lg];
+      b.disabled = true;
+      o.api("/api/system/storage", { methode: "POST", corps: { request: { command: "status" } } }).then(function (r) {
+        var cibles = r && Array.isArray(r.targets) ? r.targets : [], data = r && Array.isArray(r.datasets) ? r.datasets : [];
+        res.textContent = r && r.phase ? String(r.phase) : "";
+        b.disabled = false;
+        if (!cibles.length || !data.length) { res.textContent += (res.textContent ? " · " : "") + t.ssdAucune; return; }
+        var opt = function (l) { return l.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.id) + "</option>"; }).join(""); };
+        var anc = zone.querySelectorAll(".fd,[data-ssd-apercu]");
+        anc.forEach(function (x) { x.remove(); });
+        zone.insertAdjacentHTML("beforeend", '<div class="fd "><label for="ssdData">' + esc(t.ssdDonnees) + '</label><select id="ssdData">' + opt(data) + "</select></div>" +
+          '<div class="fd "><label for="ssdCible">' + esc(t.ssdCible) + '</label><select id="ssdCible">' + opt(cibles) + "</select></div>" +
+          S.btn(t.ssdApercu, "arrow", "ghost", null, " data-ssd-apercu" + (r.available && !ssdEnvoye ? "" : " disabled")));
+        zone.querySelector("[data-ssd-apercu]").addEventListener("click", function (ev) {
+          var pb = ev.currentTarget;
+          pb.disabled = true;
+          o.api("/api/system/storage", { methode: "POST", corps: { request: { command: "preview", dataset: zone.querySelector("#ssdData").value, target: zone.querySelector("#ssdCible").value } } }).then(function (pv) {
+            S.ouvrir(o, S.fenetreHtml(t.ssdConfTitre, "<p>" + esc(t.ssdConf(pv.files, S.taille(pv.bytes, lg))) + "</p>", S.annulerBtn(lg) + S.btn(t.ssdGo, "arrow", "solid", "var(--ink)", " data-ok")), function (dlg) {
+              dlg.querySelector("[data-ok]").addEventListener("click", function (e2) {
+                e2.currentTarget.disabled = true;
+                ssdEnvoye = true;
+                o.api("/api/system/storage", { methode: "POST", corps: { request: { command: "apply", plan_token: pv.plan_token, confirmed: true } } }).then(function (ap) {
+                  var bon = ap && ap.phase === "applied" && ap.original_retained;
+                  S.ouvrir(o, S.resultatHtml(bon ? "ok" : "warn", t.ssdTitre, bon ? t.ssdFait : t.ssdIncertain, S.fermerBtn(lg, true)));
+                }, function () { S.ouvrir(o, S.resultatHtml("warn", t.ssdTitre, t.ssdIncertain, S.fermerBtn(lg, true))); });
+              });
+            });
+            pb.disabled = ssdEnvoye;
+          }, function () { res.textContent = t.ssdRefus; pb.disabled = false; });
+        });
+      }, function () { res.textContent = t.ssdIndispo; b.disabled = false; });
+    });
+  }
+
+  function brancher(main, d, o) {
+    if (!main) { return; }
+    var pl = main.querySelector("[data-place]");
+    if (pl) { pl.addEventListener("click", function () { place(o, d); }); }
+    var en = main.querySelector("[data-enregistrer]");
+    if (en) { en.addEventListener("click", function () { enregistrer(o, d, main); }); }
+    ssdBrancher(main, o);
+    if (!dejaOuverte && location.hash === "#place") { dejaOuverte = true; place(o, d); }
+  }
+
+  Vigie.page({ onglet: "systeme.html", sous: "systeme-disques.html", titre: { fr: "Système", en: "System" }, intervalle: 15000, injoignable: false,
+    charger: charger, contenu: contenu, brancher: brancher });
+})();

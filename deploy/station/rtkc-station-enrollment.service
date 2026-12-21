@@ -1,0 +1,33 @@
+# Optional initial provisioning profile. Not installed/enabled by default.
+# Replace @BIN@ with rtkc-station (or the name of an older Station program).
+# Renamed with the rtkc prefix: the Alias= line below keeps the previous name. The published
+# copy has no such line (it would name the unit itself).
+[Unit]
+Description=RTKC Station initial private invitation enrollment
+After=network-online.target time-sync.target
+Wants=network-online.target
+Before=rtkc-station.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=rtkc
+Group=rtkc
+ExecStart=/usr/local/bin/@BIN@ --config /etc/rtkc-station/station.toml --enroll-invitation /etc/rtkc-station/invitation.json --enroll-attempts 6
+TimeoutStartSec=300
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/etc/rtkc-station
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]

@@ -1,0 +1,164 @@
+{
+  "schema": "rtkc.reseau.etat/1",
+  "moteur": {
+    "nom": "gnss-vrs",
+    "version": "0.1.0",
+    "demarre_le": "2026-11-19T16:05:40Z"
+  },
+  "ecrit_le": "2026-11-19T16:05:40Z",
+  "epoque": "2026-10-31T10:20:00Z",
+  "cadence_s": 30,
+  "reglages": {
+    "mode": "vrs+tuiles",
+    "tuile_km": null,
+    "pente_max_cm": null,
+    "refus_avant_renvoi_s": 3.0,
+    "tuiles": {
+      "forme": "carre",
+      "taille_km": null,
+      "taille_deg": 0.05,
+      "orientation_deg": 0.0
+    }
+  },
+  "bases": [
+    {
+      "nom": "B001",
+      "lat": 43.869796,
+      "lon": 1.4,
+      "dans_le_reseau": true,
+      "etat": "en_service",
+      "raison": null,
+      "raison_code": null,
+      "depuis": "2026-10-31T10:00:00Z",
+      "liaisons": 2,
+      "liaisons_fixees": 2,
+      "position_proposee": null
+    },
+    {
+      "nom": "B002",
+      "lat": 43.465102,
+      "lon": 1.722645,
+      "dans_le_reseau": true,
+      "etat": "en_service",
+      "raison": null,
+      "raison_code": null,
+      "depuis": "2026-10-31T10:00:00Z",
+      "liaisons": 2,
+      "liaisons_fixees": 2,
+      "position_proposee": null
+    },
+    {
+      "nom": "B003",
+      "lat": 43.465102,
+      "lon": 1.077355,
+      "dans_le_reseau": true,
+      "etat": "en_service",
+      "raison": null,
+      "raison_code": null,
+      "depuis": "2026-10-31T10:00:00Z",
+      "liaisons": 2,
+      "liaisons_fixees": 2,
+      "position_proposee": null
+    }
+  ],
+  "liaisons": [
+    {
+      "a": "B001",
+      "b": "B002",
+      "km": 52.0,
+      "fixee": true,
+      "satellites_fixes": 12,
+      "depuis": "2026-10-31T10:09:30Z"
+    },
+    {
+      "a": "B001",
+      "b": "B003",
+      "km": 52.0,
+      "fixee": true,
+      "satellites_fixes": 12,
+      "depuis": "2026-10-31T10:09:30Z"
+    },
+    {
+      "a": "B002",
+      "b": "B003",
+      "km": 52.2,
+      "fixee": true,
+      "satellites_fixes": 12,
+      "depuis": "2026-10-31T10:09:30Z"
+    }
+  ],
+  "triangles": [
+    {
+      "bases": [
+        "B001",
+        "B002",
+        "B003"
+      ],
+      "ferme": true,
+      "ecart_max_cycles": 0.0
+    }
+  ],
+  "temoins": [],
+  "tuiles": [
+    {
+      "id": 2306,
+      "lat": 43.6,
+      "lon": 1.45,
+      "servie": true,
+      "regle": "OK",
+      "bases": [
+        "B001",
+        "B002",
+        "B003"
+      ],
+      "pente_cm": null,
+      "abonnes": 1,
+      "sommets": [
+        [
+          43.625,
+          1.425
+        ],
+        [
+          43.625,
+          1.475
+        ],
+        [
+          43.575,
+          1.475
+        ],
+        [
+          43.575,
+          1.425
+        ]
+      ]
+    }
+  ],
+  "rovers": [
+    {
+      "session": "r-5058ec97",
+      "mode": "vbs",
+      "tuile": 2306,
+      "regle": "OK",
+      "servi_par": "tuile",
+      "depuis": "2026-10-31T10:15:00Z",
+      "fixe_annonce": true
+    },
+    {
+      "session": "r-bad16528",
+      "mode": "vrs",
+      "tuile": 2306,
+      "regle": "OK",
+      "servi_par": "personnelle",
+      "depuis": "2026-10-31T10:15:00Z",
+      "fixe_annonce": null
+    }
+  ],
+  "rovers_tronques": 0,
+  "charge": {
+    "rovers": 2,
+    "flux_tuiles": 1,
+    "flux_personnels": 1,
+    "cpu_ms_par_s": 3717.7,
+    "memoire_mio": 100.9
+  }
+}

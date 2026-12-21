@@ -1,0 +1,83 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Journal des modifications
+
+## 1.0 — première publication
+
+C'est la première version publique de la Station de RTK Community, le logiciel des bases GNSS RTK.
+
+### Ce que contient la version 1.0
+
+#### Deux éditions
+
+- **Station** (mode simple, recommandée) : un récepteur par chaîne, plus un second en secours
+  venant d'une autre chaîne, jusqu'à trois casters par récepteur, page simple.
+- **Master** (mode pro) : en plus, entrées de secours directes, jusqu'à quatre récepteurs par
+  chaîne, plus de trois casters par récepteur, console technique.
+- Même cœur et même précision dans les deux ; changement d'édition en une commande,
+  configuration gardée.
+
+#### La base
+
+- Écrite en C23, pour Raspberry Pi ou toute machine Linux 64 bits avec systemd.
+- Lecture du récepteur en RTCM 3, et conversion par la Station elle-même des formats bruts UBX
+  (u-blox) et SBF (Septentrio).
+- Envoi des corrections vers un ou plusieurs casters NTRIP, en NTRIP 1 ou 2, avec TLS possible.
+- Sorties locales pour les rovers du site : caster NTRIP local, serveur TCP, port série.
+- Enregistrement des données en RINEX et en RTCM.
+- Comparaison continue de plusieurs récepteurs branchés sur la même antenne.
+- Réglage d'un récepteur neuf depuis la page : chaque commande est montrée avant l'envoi, puis
+  envoyée seulement après votre accord.
+
+#### La page web
+
+- Assistant de mise en route : récepteur, position, caster.
+- État, qualité des flux, réglages, système, journal.
+- En français ou en anglais, en thème clair ou sombre.
+
+#### Installation et reprise de RTKBase
+
+- Installation en une commande, avec un service systemd durci, un compte sans privilège et un
+  pare-feu posé par défaut.
+- Reprise d'une base RTKBase (`--replace-rtkbase`) : réglages repris et vérifiés avant tout
+  arrêt, services de RTKBase arrêtés mais pas désinstallés, retour automatique à RTKBase si le
+  récepteur n'est pas reçu en 60 secondes, et retour à la main par `--rollback`.
+
+#### Sauvegarde
+
+- Sauvegarde chiffrée (clé `age`) de la configuration et des mots de passe, à intervalle
+  réglable, dans un dossier local et/ou vers un stockage distant.
+- Restauration vérifiée dans un dossier neuf, sans rien écraser.
+
+#### Liaison avec un hub et mises à jour
+
+- Appairage avec un hub par un code, ou par un fichier d'invitation.
+- Mises à jour proposées par le hub : signature vérifiée, installation à côté de l'ancienne
+  version, retour automatique à l'ancienne si la nouvelle ne démarre pas bien. Elles sont
+  éteintes tant que vous ne les autorisez pas.
+- Mise à jour par un fichier déposé dans la page, avec signature exigée.
+
+### À venir
+
+Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
+
+- Sauvegarde et restauration depuis la page, sans ligne de commande.
+- Un réglage, dans la page, pour changer la clé publique qui vérifie les mises à jour.
+- Vérification d'une signature de l'éditeur par le script d'installation (il ne vérifie
+  aujourd'hui qu'une empreinte).
+- Les profils de réseau : un petit fichier, à importer, qui décrit comment se relier à un réseau
+  de casters. Ils seront éteints par défaut.
+
+### Limites connues
+
+- **Essais sur le vrai matériel limités.** La plupart des essais utilisent des récepteurs et des
+  casters simulés sur la machine elle-même. Certaines commandes de réglage des récepteurs u-blox,
+  Unicore et Septentrio n'ont pas encore été envoyées à un vrai récepteur.
+- **Reprise de RTKBase** : si le récepteur envoie un format brut autre que UBX ou SBF (par exemple
+  Unicore), la reprise s'arrête et RTKBase reste en service. Il faut d'abord régler le récepteur
+  en RTCM 3.
+- **Master : entrées de secours** à écrire à la main dans le fichier de configuration ; la page
+  ne les propose pas.
+- **Paquets** : le programme est fourni pour les machines 64 bits (`aarch64` et `x86_64`).
+- **Le script d'installation ne vérifie qu'une empreinte** (SHA-256), prise au même endroit que le
+  programme, et pas encore une signature de l'éditeur.
+- **Pas de support garanti.** Voir la rubrique « Aide » du README.

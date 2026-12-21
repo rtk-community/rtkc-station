@@ -1,0 +1,106 @@
+# Station de RTK Community — configuration (même format pour les deux éditions).
+# Vérifier : rtkc-station --check   (ou rtkc-station-master --check)
+version = 1
+
+[station]
+name = "Ma base"
+
+[api]
+listen = "0.0.0.0:8080"
+# Connexion à l'interface (facultative), réglée depuis la page (Réglages > Connexion) :
+# user = "admin"
+# password_file = "secrets/ui-password"     # mot de passe haché (PBKDF2), écrit par la page
+
+[[pipeline]]
+id = "base"
+
+# Le récepteur (lecture seule : la station n'envoie aucune commande au récepteur).
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/ttyGNSS"
+baud = 115200
+# Autres entrées : kind = "tcp" (address = "192.0.2.10:5015"), "file" (path = …), "ntrip" (relais).
+# Récepteur qui ne sort pas d'éphémérides en RTCM (u-blox X20P) : une entrée « ephemeris » mêle
+# à la sortie les éphémérides du réseau (flux EPH du hub), sans jamais prendre la place du récepteur.
+# [[pipeline.input]]
+# kind = "ntrip"
+# host = "192.0.2.8"
+# mountpoint = "EPH"
+# role = "ephemeris"
+# Master seulement : une seconde [[pipeline.input]] sert d'entrée de secours (bascule après
+# `failover_after_s` sans observations ; identifiant de station + 1 pendant le secours, pour que
+# les rovers repartent proprement ; retour en fin d'époque après la même durée de vie continue).
+
+# Ce que la base déclare d'elle-même (facultatif). Sans position, celle du récepteur passe telle quelle.
+[pipeline.station]
+station_id = 0
+# llh = [lat, lon, hauteur ellipsoïdale]   ou   ecef = [x, y, z]
+# antenna_height_m = 0.0
+# antenna = "ANN-MB-00"
+# receiver = "ZED-F9P"
+# Plusieurs récepteurs sur une même antenne (séparateur) : même nom de groupe dans chaque chaîne ;
+# la station les compare (même récepteur lu deux fois, bande affaiblie, satellites manquants).
+# antenna_group = "toit"
+# Biais code-phase GLONASS (1230) fabriqués seulement si le récepteur n'en émet pas, et seulement
+# pour un récepteur qui aligne ses observations (u-blox F9/X20, Unicore, Septentrio réglés ainsi) :
+# une 1230 fausse dégrade le RTK GLONASS des rovers d'une autre marque. Jamais par défaut.
+# glonass_biases = "aligned"
+
+[pipeline.filter]
+drop_types = []
+
+# Le caster (Hub de RTK Community ou tout caster NTRIP).
+[[pipeline.output]]
+kind = "ntrip"
+host = "caster.example.org"
+port = 2101
+mountpoint = "MABASE"
+version = 2
+user = "MABASE"
+password_file = "secrets/source"
+# NTRIP sur TLS (port 443 en général) ; ca_file : autorité privée (celle du hub par exemple).
+# tls = true
+# ca_file = "hub-ca.pem"
+
+# Types retirés ou seuls gardés pour ce caster (Onocoy, Geodnet et Centipède n'attendent pas la
+# même chose) :
+# drop_types = [1230]
+# keep_types = [1005, 1077, 1087, 1097, 1127]
+
+# Sorties locales et enregistrements (les deux éditions) :
+# [[pipeline.output]]
+# kind = "tcp_server"
+# listen = "0.0.0.0:5016"
+# [[pipeline.output]]
+# kind = "rinex"
+# dir = "/var/lib/rtkc-station/enregistrements/base"
+# version = "4.02"            # ou 3.05, 3.04
+# period = "hourly"           # ou daily
+# interval_s = 1
+# keep_days = 30
+# push = "rgp:depot/MABA"     # envoi de chaque fichier fermé (dépôt rclone, identifiants dans rclone.conf)
+
+# Alertes envoyées (Réglages > Alertes envoyées) : jetons dans secrets/, jamais ici.
+# [notify]
+# ntfy = "https://ntfy.sh/ma-station-a1b2"
+# webhook = "https://domotique.local/api/webhook/station"
+# telegram_chat_id = "123456789"
+# telegram_token_file = "secrets/notify-telegram"
+# min_level = "warning"       # info, warning ou critical
+# quiet_s = 300
+
+# Sauvegarde automatique chiffrée (manuel § 14) : station.toml, secrets/, journaux, chiffrés par
+# age vers la clé publique du propriétaire (la clé privée ne reste pas sur la station).
+# [backup]
+# dir = "/media/usb/rtkc-station"     # copie locale
+# remote = "monnas:rtkc/station"      # dépôt rclone « nom:chemin » (identifiants dans rclone.conf)
+# recipients = ["age1…"]
+# every_h = 24
+# keep = 14
+
+# SNMP en lecture seule (v1/v2c) pour Zabbix, Nagios, LibreNMS (manuel § 14, Surveillance) :
+# communauté dans secrets/ (0600), jamais ici ; réseau local ou tunnel seulement.
+# [snmp]
+# listen = "0.0.0.0:1161"
+# community_file = "secrets/snmp-community"
+# root_oid = "1.3.6.1.4.1.8072.9999.9999.1"   # à remplacer par un numéro d'entreprise IANA

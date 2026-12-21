@@ -1,0 +1,5 @@
+GET /é?x=1 HTTP/1.1
+X-Titre: Bâle
+sans-deux-points
+:
+

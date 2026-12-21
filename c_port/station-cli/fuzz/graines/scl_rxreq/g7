@@ -1,0 +1,1 @@
+{"input": {"kind": "tcp", "address": "127.0.0.1:5015"}, "backup": "ubx-config-avant-20260101T000000Z.json", "confirm": true, "persist": true}

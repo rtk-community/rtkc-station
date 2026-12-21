@@ -1,0 +1,38 @@
+# Oracle de parité du port C de station-core, lot A, tranche 2 (appairage : protocole du code et
+# des messages signés, session d'appairage, inscription automatique, liaison remise par le hub,
+# empreinte de configuration) : projet Cargo séparé (espace de travail vide), hors du Cargo.toml
+# racine. Dépendances et Cargo.lock recopiés d'oracle-station-reseau (versions du Cargo.lock
+# racine), plus rtkc-pairing (crates/pairing-protocol).
+[package]
+name = "station-appairage-oracle"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+station-core = { path = "../../oracle/crates/station-core" }
+rtkc-pairing = { path = "../../oracle/crates/pairing-protocol" }
+gnss-codec = { path = "../../oracle/crates/gnss-codec" }
+gnss-engine = { path = "../../oracle/crates/gnss-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+toml_edit = "0.25"
+chrono = "0.4"
+axum = "0.8"
+libc = "0.2"
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+flate2 = "1"
+tokio = { version = "1", features = ["full"] }
+ring = "0.17"
+base64 = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport"] }
+nom = "8"
+url = "2"
+
+[profile.release]
+debug = false

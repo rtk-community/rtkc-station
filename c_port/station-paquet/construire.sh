@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Paquet de la Station C (port C23, c_port/station*) pour une Station en service : un seul
+# programme, rtkc-station (une seule Station, AGENTS.md § 1), et les fichiers d'installation
+# de deploy/station, sauf mettre-a-jour.sh, propre au paquet C (c_port/station-paquet/
+# mettre-a-jour.sh : passage d'une Station ou d'une ancienne Master au programme unique,
+# configuration contrôlée par le nouveau programme avant tout changement, programme, lanceur,
+# service et provenance d'avant gardés, retour-arriere.sh). rtkc-station-master est une copie
+# du même programme (fichier ordinaire, même empreinte) : les anciennes Master acceptent ainsi
+# l'archive par l'envoi manuel ou par le hub (elles y cherchent ce nom) ; le programme lit
+# l'édition d'origine au démarrage (docs/exploitation/station-unique.md).
+#
+#   c_port/station-paquet/construire.sh <aarch64|armv7|x86_64> <dossier de sortie> [version]
+#
+# Le programme porte le numéro de c_port/station/VERSION (ST_VERSION de station/station.mk). La
+# version du paquet est ce numéro par défaut ; une version donnée de la forme X.Y.Z doit lui être
+# égale (paquet publié), toute autre forme (« dev », « 0.0.0-essai ») ne nomme qu'un paquet d'essai.
+#
+# Produit <sortie>/rtkc-station-c-<version>-<cible>.tar.gz (cible : aarch64-unknown-linux-musl,
+# armv7-unknown-linux-musleabihf ou x86_64-unknown-linux-musl, les noms que lit
+# deploy/station/install.sh). armv7 : Raspberry Pi 32 bits et routeurs ARM 32 bits ; les entiers de
+# 128 bits de la lecture TOML sont portables depuis le 16/12/2026 (include/station/st_u128.h, sans
+# __int128).
+# Depuis la sortie du Rust (étape 2, c_port/docs/station-sortie-du-rust.md), c'est le seul paquet
+# publié de la Station ; il contient : programmes
+# statiques (musl), sans bibliothèque à installer sur la machine. Compilation croisée par
+# clang 18 (-std=c23 -Wall -Wextra -Wpedantic -Werror, comme `make normes`) contre une racine
+# Alpine 3.22 de l'architecture visée (musl, libevent, OpenSSL, zlib en .a), posée par
+# apk dans un conteneur Alpine épinglé par son empreinte : aucun programme de l'architecture
+# visée n'est exécuté pendant la construction. Les versions des paquets Alpine utilisés sont
+# écrites dans CONSTRUCTION, avec le commit.
+#
+# Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings.
+# Variables : ALPINE_IMAGE, ALPINE_MIROIR, RACINE (racine Alpine déjà posée, réutilisée),
+# CONSTRUCTION_DIR (dossier de compilation).
+set -euo pipefail
+
+ICI="$(cd "$(dirname "$0")" && pwd)"
+DEPOT="$(cd "$ICI/../.." && pwd)"
+NUMERO="$(tr -d '[:space:]' < "$DEPOT/c_port/station/VERSION")"
+ARCH="${1:?aarch64, armv7 ou x86_64}"; OUT="${2:?dossier de sortie}"; VERSION="${3:-$NUMERO}"
+# Triplet Alpine (racine, compilateur) et cible publiée (nom du paquet, comme les anciens paquets Rust).
+case "$ARCH" in
+  aarch64|x86_64) TRIPLE="$ARCH-alpine-linux-musl"; TARGET="$ARCH-unknown-linux-musl" ;;
+  armv7) TRIPLE="armv7-alpine-linux-musleabihf"; TARGET="armv7-unknown-linux-musleabihf" ;;
+  *) echo "architecture : aarch64, armv7 ou x86_64" >&2; exit 2 ;;
+esac
+case "$VERSION" in ''|*[!0-9A-Za-z._+-]*) echo "version invalide : $VERSION" >&2; exit 2 ;; esac
+case "$NUMERO" in ''|*[!0-9.]*) echo "c_port/station/VERSION invalide : $NUMERO" >&2; exit 2 ;; esac
+# Paquet publié (X.Y.Z) : même numéro que c_port/station/VERSION (relevé par
+# tools/paquet/nouvelle-version.sh), sinon le programme dirait une autre version que son paquet.
+if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' && [ "$VERSION" != "$NUMERO" ]; then
+  echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
+  echo "(tools/paquet/nouvelle-version.sh station $VERSION)" >&2
+  exit 2
+fi
+IMAGE="${ALPINE_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
+MIROIR="${ALPINE_MIROIR:-https://dl-cdn.alpinelinux.org/alpine/v3.22/main}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+TRAVAIL="${CONSTRUCTION_DIR:-$OUT/.construction-$ARCH}"
+RACINE="${RACINE:-$TRAVAIL/racine}"
+# (Jansson n'est plus lié depuis le 16/12/2026 : aucune source de la Station ne l'appelle.)
+PAQUETS="musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static zlib-dev zlib-static linux-headers"
+
+for outil in docker clang-18 ld.lld llvm-strip-18 python3 make sha256sum strings; do
+  command -v "$outil" >/dev/null || { echo "outil absent : $outil" >&2; exit 1; }
+done
+
+# 1. Racine Alpine de l'architecture visée (apk --arch, sans exécuter de programme visé).
+if [ ! -f "$RACINE/usr/lib/libevent_core.a" ]; then
+  mkdir -p "$RACINE"
+  CA=()
+  # Proxy à réécriture TLS (poste d'essai) : son AC, si elle est donnée.
+  [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ] && CA=(-v "$SSL_CERT_FILE:/etc/ssl/certs/ca-certificates.crt:ro")
+  docker run --rm "${CA[@]}" -v "$RACINE:/racine" "$IMAGE" sh -euc "
+    apk --arch $ARCH --root /racine --initdb --keys-dir /usr/share/apk/keys/$ARCH -X $MIROIR \
+        --no-scripts --no-cache add $PAQUETS >/dev/null
+    apk --arch $ARCH --root /racine --keys-dir /usr/share/apk/keys/$ARCH info -v 2>/dev/null | sort > /racine/.paquets
+    chown -R $(id -u):$(id -g) /racine"
+fi
+
+# 2. Compilation (cibles de c_port/Makefile, dossier propre).
+B="$TRAVAIL/build"
+CC="clang-18 --target=$TRIPLE --sysroot=$RACINE"
+# Outils de construction (vigie/embarquer) : compilés pour la machine qui construit.
+make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" ST_VERSION="$NUMERO" \
+  "$B/rtkc-station"
+
+# 3. Paquet : programmes C + fichiers d'installation de deploy/station (inchangés).
+D="rtkc-station-c-$VERSION-$TARGET"
+rm -rf "${OUT:?}/$D"
+mkdir -p "$OUT/$D"
+llvm-strip-18 -o "$OUT/$D/rtkc-station" "$B/rtkc-station"
+chmod 0755 "$OUT/$D/rtkc-station"
+file "$OUT/$D/rtkc-station" | grep -q "statically linked" || { echo "rtkc-station : binaire non statique" >&2; exit 1; }
+cp -- "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master"
+cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Master différente" >&2; exit 1; }
+cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
+   "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" \
+   "$DEPOT/deploy/station/station.example.toml" "$DEPOT/LICENSE" "$OUT/$D/"
+COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
+{
+  echo "Station de RTK Community, port C23 (c_port/station*), programme unique"
+  echo "version : $NUMERO (paquet $VERSION)"
+  echo "commit : $COMMIT"
+  echo "construit le : $(date -u '+%Y-%m-%d %H:%M UTC')"
+  echo "cible : $TARGET (statique, musl)"
+  echo "compilateur : $(clang-18 --version | head -n1) ; -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off"
+  echo "racine : $IMAGE, miroir $MIROIR"
+  echo "paquets Alpine :"
+  sed 's/^/  /' "$RACINE/.paquets" 2>/dev/null || true
+  # Liste de la page « À propos » telle qu'elle est dans le programme (bibliothèques C liées).
+  libs="$( { strings -n 8 "$OUT/$D/rtkc-station" || true; } | grep -m1 '^\[\["' || true)"
+  echo "bibliothèques liées (page « À propos ») : ${libs:-introuvable}"
+  echo "empreintes :"
+  (cd "$OUT/$D" && sha256sum rtkc-station rtkc-station-master | sed 's/^/  /')
+} > "$OUT/$D/CONSTRUCTION"
+tar -C "$OUT" --owner=0 --group=0 --numeric-owner -czf "$OUT/$D.tar.gz" "$D"
+rm -rf "${OUT:?}/$D"
+echo "$OUT/$D.tar.gz"

@@ -1,0 +1,6 @@
+POST
+/api/logout
+Cookie: rtkc_session=abcdefghijklmnopqrstuvwxyz
+Sec-Fetch-Site: same-origin
+
+{"all":true}

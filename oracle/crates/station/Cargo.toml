@@ -1,0 +1,29 @@
+[package]
+name = "rtkc-station"
+description = "Station de RTK Community (édition conviviale) et Station de RTK Community Master (édition professionnelle)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rtkc-station"
+path = "src/bin/station.rs"
+
+[[bin]]
+name = "rtkc-station-master"
+path = "src/bin/master.rs"
+
+[dependencies]
+station-core = { path = "../station-core" }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde_json = { workspace = true }
+horodate = { path = "../horodate" }
+tokio-serial = { version = "5.4", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+gnss-codec = { path = "../gnss-codec" }
+tempfile = "3"

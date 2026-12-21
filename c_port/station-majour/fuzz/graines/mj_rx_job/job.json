@@ -1,0 +1,21 @@
+{
+  "receiver_update_id": 7,
+  "pipeline": "base",
+  "brand": "septentrio",
+  "product": "mosaic-X5",
+  "version": "4.14.4",
+  "file": "/var/lib/rtkc-station/receiver/7-fw.suf",
+  "file_name": "fw.suf",
+  "sha256": "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a",
+  "size": 3,
+  "target": "/dev/ttyACM0",
+  "baud": 115200,
+  "not_after_utc": "2026-11-21T12:00:00Z",
+  "created_at_utc": "2026-11-21T10:00:00.123Z",
+  "proof": {
+    "hub_url": "http://127.0.0.1:9",
+    "not_before_utc": "2026-11-21T09:00:00Z",
+    "manifest": {"brand": "septentrio", "kind": "receiver_firmware", "size": 3},
+    "signature": "ed25519:AAAA"
+  }
+}

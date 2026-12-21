@@ -1,0 +1,52 @@
+Rapport de calcul en ligne
+(texte reconstitué au format du service IGN « Calcul GNSS en ligne » à partir d'un vrai
+rapport : nombres conservés, adresse, nom du fichier et identifiants retirés)
+
+                      SERVICE DE CALCUL GNSS EN LIGNE
+                      ===============================
+
+Date du calcul : 02/11/2025 09:41:17
+Logiciel : Bernese GNSS Software 5.2
+
+I/ ELEMENTS EN ENTREE
+---------------------
+
+FICHIER RINEX        : XXXX3060.25o
+DEBUT D'OBSERVATION  : 2025-11-01 00:00:00
+FIN D'OBSERVATION    : 2025-11-01 23:59:30
+INTERVALLE           : 30 s
+EN-TETE ANTENNE      : ADVNULLANTENNA   NONE
+EN-TETE ANT H/E/N    :     0.0000     0.0000     0.0000
+ANTENNE CENTRES DE PHASE (mm)
+   L1 N/E/H          :       0.00       0.00       0.00
+   L2 N/E/H          :       0.00       0.00       0.00
+
+II/ STATIONS DE REFERENCE UTILISEES
+-----------------------------------
+SMNE  BRST  MLVL  (RGP)
+
+III/ STRATEGIE
+--------------
+Orbites finales IGS, double différences, ambiguïtés fixées, ITRF2014 puis RGF93 v2b.
+
+IV/ RESULTATS
+-------------
+
+EPOQUE DES COORDONNEES : 2025.836
+
+POSITION RGF93 (v2b) - COORDONNEES CARTESIENNES (m)
+   X =   4218241.0011
+   Y =    218780.6086
+   Z =   4763242.5719
+
+COORDONNEES GEOGRAPHIQUES RGF93 (v2b) - ELLIPSOIDE IAG GRS80
+   LATITUDE  =   48.625242623 deg
+   LONGITUDE =    2.969006192 deg
+   HELL      =   170.5124 m
+
+PROJECTION LAMBERT-93
+   E =   720512.344 m
+   N =  6834215.876 m
+
+EXACTITUDE ESTIMEE (m)
+   E_N = 0.0041   E_E = 0.0038   E_H = 0.0176

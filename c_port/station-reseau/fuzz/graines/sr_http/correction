@@ -1,0 +1,5 @@
+POST
+/api/correction/apply
+content-type: application/json
+
+{"delta_enu_m":[0.1,0,0],"comment":"c"}

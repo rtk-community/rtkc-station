@@ -1,0 +1,144 @@
+# Station de RTK Community — repris de RTKBase (settings.conf).
+# Vérifier : rtkc-station --check
+#
+# Fixture d'essai : forme du station.toml du poste d’essai en édition Master, tel que la reprise du fork
+# RTKBase l'a écrit le 5/11 (quatre récepteurs sur la même antenne, EXA, EXA2 et EXA4 vers
+# caster.example.org, serveur TCP 5016), puis complété depuis les pages (connexion à l'interface, sortie
+# suspendue, RINEX quotidien, enregistrement RTCM, alertes). Position, sujet ntfy et noms des
+# fichiers de secret sont fictifs ; aucun secret ne figure ici.
+version = 1
+
+[station]
+name = "EXA"
+
+[api]
+listen = "0.0.0.0:8080"
+user = "admin"
+password_file = "secrets/ui-password"
+admin_without_code = true
+
+[[pipeline]]
+id = "septentrio-mosaic-x5"
+
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/serial/by-id/usb-Septentrio_Septentrio_USB_Device_3000001-if00"
+baud = 115200
+
+[pipeline.station]
+station_id = 0
+llh = [45.123456700, 5.765432100, 312.4000]
+antenna = "ADVNULLANTENNA"
+receiver = "Septentrio_Mosaic-X5"
+firmware = "4.15.1"
+antenna_group = "EXA"
+
+[[pipeline.output]]
+kind = "ntrip"
+name = "A caster.example.org"
+host = "caster.example.org"
+port = 2101
+mountpoint = "EXA"
+# NTRIP 1, comme str2str dans RTKBase.
+version = 1
+password_file = "secrets/ntrip_a"
+
+[[pipeline.output]]
+kind = "tcp_server"
+listen = "0.0.0.0:5016"
+
+[[pipeline.output]]
+kind = "rinex"
+dir = "/var/lib/rtkc-station/enregistrements/septentrio-mosaic-x5"
+version = "3.05"
+period = "daily"
+interval_s = 1.0
+keep_days = 30
+gzip = true
+hatanaka = true
+marker = "EXA000FRA"
+
+[[pipeline.output]]
+kind = "file"
+dir = "/var/lib/rtkc-station/rtcm/septentrio-mosaic-x5"
+keep_days = 7
+
+[[pipeline]]
+id = "um980"
+
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/serial/by-id/usb-FTDI_FT230X_Basic_UART_FX000001-if00-port0"
+baud = 115200
+
+[pipeline.station]
+station_id = 0
+llh = [45.123456700, 5.765432100, 312.4000]
+antenna = "ADVNULLANTENNA"
+receiver = "UM980"
+antenna_group = "EXA"
+
+[[pipeline.output]]
+kind = "ntrip"
+enabled = false
+name = "D caster.example.org"
+host = "caster.example.org"
+port = 2101
+mountpoint = "EXA3"
+version = 1
+password_file = "secrets/ntrip_d"
+
+[[pipeline]]
+id = "exa3-um980"
+
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/serial/by-id/usb-FTDI_FT230X_Basic_UART_FX000002-if00-port0"
+baud = 115200
+
+[pipeline.station]
+station_id = 0
+llh = [45.123456700, 5.765432100, 312.4000]
+antenna = "ADVNULLANTENNA"
+receiver = "EXA3 UM980"
+antenna_group = "EXA"
+
+[[pipeline.output]]
+kind = "ntrip"
+name = "B caster.example.org"
+host = "caster.example.org"
+port = 2101
+mountpoint = "EXA2"
+# NTRIP 1, comme str2str dans RTKBase.
+version = 1
+password_file = "secrets/ntrip_b"
+
+[[pipeline]]
+id = "x20p"
+
+[[pipeline.input]]
+kind = "serial"
+device = "/dev/serial/by-id/usb-u-blox_AG_-_www.u-blox.com_u-blox_GNSS_receiver-if00"
+baud = 115200
+
+[pipeline.station]
+station_id = 0
+llh = [45.123456700, 5.765432100, 312.4000]
+antenna = "ADVNULLANTENNA"
+receiver = "X20P"
+antenna_group = "EXA"
+
+[[pipeline.output]]
+kind = "ntrip"
+name = "C caster.example.org"
+host = "caster.example.org"
+port = 2101
+mountpoint = "EXA4"
+# NTRIP 1, comme str2str dans RTKBase.
+version = 1
+password_file = "secrets/ntrip_c"
+
+[notify]
+ntfy = "https://ntfy.example/station-fixture"
+min_level = "warning"
+quiet_s = 300

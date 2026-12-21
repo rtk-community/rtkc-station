@@ -1,0 +1,8 @@
+# c
+[[pipeline]]
+id = "a" # x
+station = { ecef = [1, 2, 3], x.y = 1 }
+[[pipeline.output]]
+drop_types = [1230,]
+[a.b]
+c = 1

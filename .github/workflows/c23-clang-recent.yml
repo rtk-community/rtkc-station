@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Contrôle supplémentaire de la Station C avec clang 23 (série stable de LLVM, depuis apt.llvm.org),
+# posé par l'outil d'export du dépôt du hub, comme le contrôle du même nom dans le dépôt du hub.
+# La base obligatoire reste gcc-14 et clang-18 (versions d'Ubuntu 24.04, celles des Stations), dans
+# station.yml ; ce contrôle attrape en plus ce qu'un compilateur récent voit et qu'un ancien ne voit
+# pas. Aucun secret, droits en lecture seule ; un brouillon ne le lance pas (minutes d'Actions).
+name: C23 avec le clang le plus récent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'c_port/**'
+      - '.github/workflows/c23-clang-recent.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'c_port/**'
+      - '.github/workflows/c23-clang-recent.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c23-clang-recent-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clang-recent:
+    name: C23, clang ${{ matrix.llvm }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        llvm: ['23']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: clang ${{ matrix.llvm }} depuis apt.llvm.org (clé vérifiée par son empreinte)
+        env:
+          LLVM: ${{ matrix.llvm }}
+        run: |
+          set -eu
+          empreinte=6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          lue=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | awk -F: '/^fpr:/ {print $10; exit}')
+          [ "$lue" = "$empreinte" ] || { echo "Empreinte inattendue : $lue"; exit 1; }
+          sudo install -d -m 0755 /etc/apt/keyrings
+          gpg --dearmor < "$RUNNER_TEMP/llvm.asc" | sudo tee /etc/apt/keyrings/llvm.gpg > /dev/null
+          . /etc/os-release
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-$LLVM main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q "clang-$LLVM" libevent-dev libjansson-dev libssl-dev zlib1g-dev
+          "clang-$LLVM" --version
+
+      # Toute la Station C (make all : bibliothèques, essais, programmes), -std=c23 -Wall -Wextra
+      # -Wpedantic -Werror : le moindre avertissement de clang 23 fait échouer.
+      - name: Compilation -std=c23 -Werror avec clang ${{ matrix.llvm }}
+        run: make -C c_port -k -j"$(nproc)" CC=clang-${{ matrix.llvm }} all < /dev/null

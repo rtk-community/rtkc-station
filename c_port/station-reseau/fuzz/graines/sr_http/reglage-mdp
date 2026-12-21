@@ -1,0 +1,5 @@
+POST
+/api/settings/apply
+content-type: application/json
+
+{"change":{"op":"ui_password_set","password":"abcdefgh","current":"x"}}

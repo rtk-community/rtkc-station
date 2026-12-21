@@ -1,0 +1,21 @@
+# libevent_openssl 2.1 crée une seule fois, au premier canal TLS, sa table de méthodes BIO
+# (variable statique `methods_bufferevent`) et ne la libère jamais : bloc encore atteignable à la
+# sortie, propre à la bibliothèque (aucune fonction pour la libérer).
+{
+   libevent_openssl_methodes_bio_statiques
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:BIO_meth_new
+   ...
+   fun:bufferevent_openssl_filter_new
+}
+{
+   libevent_openssl_methodes_bio_statiques_socket
+   Memcheck:Leak
+   match-leak-kinds: reachable
+   ...
+   fun:BIO_meth_new
+   ...
+   fun:bufferevent_openssl_socket_new
+}

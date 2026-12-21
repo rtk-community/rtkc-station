@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Station de RTK Community</title>
+<link rel="stylesheet" href="/ui/charte.css">
+<style>
+  /* Couleurs, polices et thèmes : charte commune avec le hub (/ui/charte.css). */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.5 var(--font); background: var(--bg); color: var(--ink); }
+  main { max-width: 1120px; margin: 0 auto; padding: 16px 16px 48px; }
+  /* Barre supérieure comme celle du hub (.top) : à plat, sur la surface, filet en bas, collée en haut. */
+  header.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 0 14px; flex-wrap: wrap; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  header.top .brand { font-size: 15px; font-weight: 700; margin: 0; padding: 12px 0; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  header.top .brand small { font-weight: 400; color: var(--muted); font-size: 13px; }
+  header.top .logo { width: 20px; height: 20px; color: var(--accent); flex: none; }
+  header.top .who { margin-left: auto; display: flex; gap: 6px; align-items: center; padding: 6px 0; }
+  @media (max-width: 700px) { header.top .brand small { display: none; } }
+  .hero { display: flex; align-items: center; gap: 22px; margin: 22px 0; padding: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .light { width: 74px; height: 74px; border-radius: 50%; flex: none; background: var(--muted); box-shadow: 0 0 0 8px color-mix(in srgb, var(--muted) 18%, transparent); transition: background .4s, box-shadow .4s; }
+  .light.ok { background: var(--ok); box-shadow: 0 0 0 8px color-mix(in srgb, var(--ok) 18%, transparent); }
+  .light.warn { background: var(--warn); box-shadow: 0 0 0 8px color-mix(in srgb, var(--warn) 18%, transparent); }
+  .light.error { background: var(--err); box-shadow: 0 0 0 8px color-mix(in srgb, var(--err) 18%, transparent); }
+  .light.ok.alive { animation: breathe 3.2s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 22%, transparent); } 50% { box-shadow: 0 0 0 16px color-mix(in srgb, var(--ok) 7%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .light.ok.alive { animation: none; } }
+  .hero h2 { margin: 0 0 4px; font-size: 1.25rem; }
+  .hero p { margin: 0; color: var(--muted); }
+  .hero .hubpill { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  .hero .hubpill small { color: var(--ink-2); }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 680px) { .steps { grid-template-columns: 1fr; } .hero { flex-direction: column; text-align: center; } }
+  .step { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; position: relative; }
+  .step .n { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .step h3 { margin: 4px 0 6px; font-size: 1.05rem; display: flex; align-items: center; gap: 8px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.error { background: var(--err); }
+  .step p { margin: 0; color: var(--muted); font-size: .92rem; }
+  section { margin-top: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  /* Titres de section comme les cartes du hub, avec un pictogramme coloré (tabs.js). */
+  section h3 { margin: 0 0 12px; font-size: 15px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+  .ico-s { width: 20px; height: 20px; flex: none; }
+  .sky { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .sys { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .sys b { font-size: 1.6rem; display: block; line-height: 1.1; }
+  .sys span { color: var(--muted); font-size: .85rem; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .5s; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 18px; margin: 0; }
+  .facts dt { color: var(--muted); font-size: .85rem; }
+  .facts dd { margin: 0 0 6px; font-variant-numeric: tabular-nums; }
+  details { margin-top: 10px; } summary { cursor: pointer; color: var(--link); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .92rem; margin-top: 8px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--ink-2); font-weight: 600; font-size: 13px; }
+  td, th { border-bottom-color: var(--grid); }
+  a { color: var(--link); }
+  footer { margin-top: 26px; color: var(--muted); font-size: .85rem; text-align: center; }
+  footer a { color: inherit; }
+  #about { text-align: left; margin-top: 12px; }
+  #about-libs { width: 100%; border-collapse: collapse; font-size: .8rem; }
+  #about-libs th, #about-libs td { text-align: left; padding: 2px 8px; border-bottom: 1px solid var(--line, #333); }
+  .err { color: var(--crit-ink); }
+  .skywrap { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 680px) { .skywrap { grid-template-columns: 1fr; } }
+  .polar text { font-size: 11px; fill: var(--muted); }
+  .polar .ring { fill: none; stroke: var(--line); }
+  .polar .sat text { fill: var(--ink); font-size: 9px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: .85rem; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+  .capban { display: flex; gap: 12px; align-items: flex-start; margin: 16px 0 0; padding: 12px 16px; border-radius: 12px; border: 2px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--card)); animation: cap-pulse 2.4s ease-in-out infinite; }
+  .capban.critical { border-color: var(--crit-ink); background: color-mix(in srgb, var(--err) 9%, var(--card)); animation-name: cap-pulse-crit; }
+  .capban .ico { font-size: 1.5rem; line-height: 1; color: var(--warn-ink); } .capban.critical .ico { color: var(--crit-ink); }
+  .capban b { display: block; } .capban ul { margin: 4px 0; padding-left: 18px; } .capban small { color: var(--muted); }
+  @keyframes cap-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn) 0%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--warn) 28%, transparent); } }
+  @keyframes cap-pulse-crit { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--err) 0%, transparent); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--err) 30%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { .capban { animation: none; } }
+  .unplug { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 16px 0 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 4px solid var(--muted); border-radius: 10px; background: var(--card); font-size: .92rem; }
+  .unplug .t { flex: 1 1 22em; }
+  .unplug a, .unplug button { font: inherit; font-size: .88rem; color: var(--link); background: none; border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; cursor: pointer; text-decoration: none; }
+  .unplug button.danger { color: var(--crit-ink); }
+  .unplug label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: .88rem; }
+  .linkbtn { font: inherit; font-size: .88rem; background: none; border: 0; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; }
+  .hub-row { display: flex; gap: 10px; align-items: center; margin: 0 0 10px; }
+  /* Relier au hub : un seul endroit, le bloc Hub des réglages (settings.js). */
+  #hubnone { display: none !important; }
+  .hub-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+  .hub-empty p { margin: 0; }
+  .hub-empty small { color: var(--muted); max-width: 62ch; }
+  .cta { display: inline-flex; align-items: center; min-height: 44px; padding: 9px 18px; border-radius: 6px; background: var(--tab-on); border: 1px solid var(--tab-on); color: #fff; font-weight: 600; text-decoration: none; }
+  .cta:hover { filter: brightness(1.1); }
+  .cta:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .hub-again { margin: 10px 0 0; font-size: .9rem; }
+  .hub-again a { color: inherit; }
+  .advice { border-left: 3px solid var(--warn); padding: 6px 10px; margin: 8px 0; background: color-mix(in srgb, var(--warn) 7%, transparent); border-radius: 0 8px 8px 0; }
+  .advice.info { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .advice small { color: var(--muted); display: block; }
+  .advice small.err { color: var(--crit-ink); }
+  .advice input { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--card); color: var(--ink); width: 10em; text-transform: uppercase; }
+  .advice button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--link); font-weight: 600; cursor: pointer; }
+  .fix { border-left: 3px solid var(--error, #c33); padding: 8px 10px; margin: 10px 0; background: color-mix(in srgb, var(--error, #c33) 6%, transparent); border-radius: 0 8px 8px 0; }
+  .fix.done { border-left-color: var(--ok, #2a8); background: color-mix(in srgb, var(--ok, #2a8) 7%, transparent); }
+  .fix p { margin: 4px 0; }
+  .fix small { color: var(--muted); display: block; margin: 4px 0; }
+  .fix form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+  .fix input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--muted); background: var(--card); color: var(--ink); width: 11em; text-transform: uppercase; }
+  .fix button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--link); font-weight: 600; cursor: pointer; }
+  .fix button.main { border-color: var(--error, #c33); font-weight: 600; }
+  .fix .err { color: var(--error, #c33); }
+  .events { list-style: none; padding: 0; margin: 8px 0 0; }
+  .events li { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .events time { color: var(--muted); font-size: .85rem; margin-right: 8px; }
+  /* Animations validées sur les maquettes (décision du propriétaire du 08/12/2026) : elles montrent ce qui
+     vient de changer. « Réduire les animations » les coupe toutes. */
+  main > * { animation: rise .45s cubic-bezier(.2, .7, .2, 1) both; }
+  main > :nth-child(4) { animation-delay: .05s; } main > :nth-child(5) { animation-delay: .1s; } main > :nth-child(6) { animation-delay: .15s; }
+  main > :nth-child(n+7) { animation-delay: .2s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  .chg { border-radius: 6px; animation: chg 1.1s ease-out; }
+  @keyframes chg { 0%, 100% { background: transparent; box-shadow: 0 0 0 0 transparent; } 15% { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 16%, transparent); } }
+  main button, main a, .linkbtn, tbody tr { transition: background-color .15s ease, border-color .15s ease, color .15s ease, transform .08s ease; }
+  main button:active:not(:disabled) { transform: scale(.98); }
+  main > :not(.hero) { transition: filter .9s ease-out; }
+  main.lost > :not(.hero) { filter: grayscale(1); }
+  body::before { content: ""; position: fixed; z-index: 90; top: 0; left: 0; right: 0; height: 2px; background: var(--accent); transform-origin: left; opacity: 0; pointer-events: none; }
+  body:not(.ready)::before { animation: loadbar 1.4s ease-in-out .3s infinite; }
+  @keyframes loadbar { 0% { opacity: 1; transform: scaleX(0); } 60% { opacity: 1; transform: scaleX(1); } 100% { opacity: 0; transform: scaleX(1); } }
+  @media (prefers-reduced-motion: reduce) {
+    main > *, .chg, body::before { animation: none !important; }
+    main button, main a, .linkbtn, tbody tr, main > :not(.hero) { transition: none !important; }
+  }
+</style>
+<script src="/ui/common.js"></script>
+<script src="/ui/i18n-en.js"></script>
+<script src="/ui/settings.js" defer></script>
+<script src="/ui/hubx.js" defer></script>
+<script src="/ui/monitor.js" defer></script>
+<script src="/ui/agents.js" defer></script>
+<script src="/ui/diag.js" defer></script>
+<script src="/ui/tabs.js" defer></script>
+<script src="/ui/receiver.js" defer></script>
+<script src="/ui/system.js" defer></script>
+<script src="/ui/records.js" defer></script>
+<script src="/ui/flux.js" defer></script>
+<script src="/ui/position.js" defer></script>
+<script src="/ui/webui.js" defer></script>
+</head>
+<body>
+<!-- Barre supérieure comme celle du hub : marque, onglets en texte soulignés (tabs.js), contrôles à droite (common.js). -->
+<header class="top">
+  <h1 class="brand"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M5 12a7 7 0 0 1 14 0M2 12a10 10 0 0 1 20 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Station de RTK Community<small id="tagline">La Source Ntrip de Centipède RTK</small></h1>
+  <div class="who" id="topctl"></div>
+</header>
+<main>
+
+  <div id="capban" class="capban" hidden data-tab="etat" role="alert"></div>
+  <div id="unplug" class="unplug" hidden data-tab="etat" role="status"></div>
+  <div id="rcvwrap" hidden data-tab="etat"><p class="rtabs-label" id="rcvlabel">Récepteur affiché</p><div id="rcv" class="rtabs" role="tablist" aria-labelledby="rcvlabel"></div></div>
+
+  <div class="hero" data-tab="etat">
+    <div id="light" class="light" role="img" aria-label="état"></div>
+    <div>
+      <h2 id="headline">Connexion à la station…</h2>
+      <p id="reason">Lecture de l'état.</p>
+      <p id="hubpill" class="hubpill" hidden></p>
+    </div>
+  </div>
+
+  <div class="steps" data-tab="etat">
+    <div class="step"><div class="n">1 · Récepteur</div><h3><span id="d1" class="dot"></span><span id="t1">—</span></h3><p id="p1"></p></div>
+    <div class="step"><div class="n">2 · Position</div><h3><span id="d2" class="dot"></span><span id="t2">—</span></h3><p id="p2"></p><p><button type="button" id="posopen" class="linkbtn" aria-expanded="false" aria-controls="posdetail">Voir la position et ce qu'en dit le hub</button></p></div>
+    <div class="step"><div class="n">3 · Caster et sorties</div><h3><span id="d3" class="dot"></span><span id="t3">—</span></h3><p id="p3"></p></div>
+  </div>
+
+  <section id="posdetail" data-tab="etat" hidden><h3>Position de la base</h3><div id="posbody"></div></section>
+
+  <section id="flux" data-tab="flux"></section>
+  <section id="agents" data-tab="agents" data-sub="bilan"></section>
+  <section id="diag" data-tab="agents" data-sub="recepteur reseau machine journaux"></section>
+
+  <section data-tab="etat">
+    <h3>Le ciel vu par votre antenne</h3>
+    <div class="skywrap">
+      <div><svg id="polar" class="polar" viewBox="-110 -110 220 220" role="img" aria-label="vue polaire des satellites"></svg>
+        <div class="legend" id="legend"></div><p id="polarnote" style="color:var(--muted);font-size:.85rem;margin:4px 0 0"></p></div>
+      <div id="sky" class="sky"></div>
+    </div>
+  </section>
+
+
+  <section data-tab="etat">
+    <details id="sharedwrap"><summary><b>Ce que votre base a partagé</b> <small style="color:var(--muted)">satellites, corrections envoyées, trames, identifiant</small></summary>
+    <dl class="facts" id="facts"></dl>
+    <details><summary>Messages RTCM envoyés</summary><table id="types"></table></details></details>
+  </section>
+
+  <p id="bk" hidden data-tab="etat" style="color:var(--muted);font-size:.9rem;margin:8px 0 0"></p>
+  <section id="monitor" data-tab="systeme" data-sub="machine"></section>
+  <section id="settings" data-tab="reglages"></section>
+  <section id="hub" hidden data-tab="reglages" data-sub="station">
+    <h3>Hub</h3>
+    <div id="hubnone" class="hub-empty" hidden>
+      <p id="hubnonetxt"></p>
+      <a id="hubpair" class="cta" href="#reglages/station" data-pair-open>Relier au hub</a>
+      <small>Il suffit de l'adresse du hub : son opérateur accepte ensuite la demande en comparant un code affiché des deux côtés.</small>
+    </div>
+    <p class="hub-row" id="hubrow"><span id="dh" class="dot"></span><span id="th">—</span></p>
+    <dl class="facts" id="hubfacts"></dl>
+    <div id="fix"></div>
+    <div id="advice"></div>
+    <details id="evwrap"><summary>Messages du hub</summary><ul class="events" id="events"></ul></details>
+    <details id="hubtech"><summary>Détails de la liaison</summary><div id="hubtechbody"></div><p class="hub-again"><a id="hubrepair" href="#reglages/station" data-pair-open>Refaire l'appairage ou relier à un autre hub</a></p></details>
+    <div id="hubx"></div>
+  </section>
+  <section id="records" data-tab="enregistrements"></section>
+  <section id="rcvlist" data-tab="systeme" data-sub="recepteur"></section>
+  <section id="savelist" data-tab="systeme" data-sub="sauvegardes"></section>
+  <section id="rcvmaint" data-tab="systeme" data-sub="recepteur"></section>
+  <section id="rcvweb" data-tab="systeme" data-sub="recepteur"></section>
+  <section id="system" data-tab="systeme"></section>
+  <footer>
+    <span id="ver">Station de RTK Community</span> · <a href="#" id="about-open">À propos</a>
+    <div id="about" hidden>
+      <p>Station de RTK Community — logiciel libre (AGPL-3.0). Les identifiants ne sont jamais affichés ici ; la position précise ne l'est qu'à un utilisateur connecté.</p>
+      <p>Bibliothèques libres utilisées par ce programme (versions compilées) :</p>
+      <table id="about-libs"><thead><tr><th>Bibliothèque</th><th>Version</th><th>Licence</th></tr></thead><tbody></tbody></table>
+    </div>
+  </footer>
+</main>
+<script>
+const SYS = { G: ["GPS", 32], R: ["GLONASS", 24], E: ["Galileo", 30], C: ["BeiDou", 46], J: ["QZSS", 7], S: ["SBAS", 10], I: ["NavIC", 8] };
+const OUT = {
+  connected: ["ok", "Relié", "Vos corrections sont diffusées."],
+  waiting_data: ["warn", "En attente", "La station attend les données du récepteur avant de se relier."],
+  connecting: ["warn", "Connexion…", "Ouverture de la liaison avec le caster."],
+  retry: ["warn", "Nouvel essai bientôt", "La liaison s'est coupée ; la station réessaie toute seule."],
+  conflict: ["warn", "Point de montage occupé", "Le caster a encore une ancienne session ; nouvel essai dans quelques secondes."],
+  auth_refused: ["error", "Mot de passe refusé", "Vérifiez le mot de passe de la source chez votre caster."],
+  not_found: ["error", "Point de montage inconnu", "Ce point de montage n'existe pas ou est en quarantaine chez le caster."],
+  error: ["error", "Erreur", ""],
+  disabled: ["", "Suspendue", "Sortie suspendue dans Réglages : rien ne lui est envoyé."],
+  listening: ["ok", "À l'écoute", "Les rovers et logiciels du site peuvent s'y connecter."],
+  writing: ["ok", "En écriture", "Les fichiers sont écrits."],
+};
+// Genre des sorties (api/status → outputs[].kind) : seules les sorties « ntrip » sont des casters.
+const KIND = { ntrip: "Caster", ntrip_caster: "Caster local", tcp_server: "Serveur TCP", serial: "Port série", file: "Enregistrement RTCM", rinex: "Enregistrement RINEX" };
+const isCaster = (x) => (x.kind || "ntrip") === "ntrip";
+// Libellé court : sans le chemin du dossier d'enregistrement (gardé au survol).
+const shortOut = (x) => String(x.label || "").replace(/\s+\/\S+/g, "").trim();
+const $ = (id) => document.getElementById(id);
+const fmtBytes = (n) => n > 1e9 ? (n / 1e9).toFixed(2) + " Go" : n > 1e6 ? (n / 1e6).toFixed(1) + " Mo" : n > 1e3 ? (n / 1e3).toFixed(0) + " ko" : n + " o";
+const fmtDur = (s) => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d} j ${h} h` : h ? `${h} h ${m} min` : `${m} min`; };
+function setDot(id, level) { $(id).className = "dot " + (level || ""); }
+// Récepteur affiché (plusieurs chaînes : un onglet par récepteur, choix gardé dans le navigateur).
+let SEL = 0;
+try { SEL = Number(localStorage.getItem("rtkc.station.rcv")) || 0; } catch (e) { /* ignoré */ }
+// Récepteurs configurés mais débranchés : une ligne compacte (depuis quand, Diagnostics, retirer la
+// chaîne) ; ils restent hors des onglets tant que « afficher les récepteurs débranchés » n'est pas coché.
+let UNPLUG_MSG = "";
+function renderUnplugged(s) {
+  const box = $("unplug"), all = s.pipelines, off = all.filter(RtkcUI.unplugged);
+  box.hidden = !off.length || all.length < 2;
+  if (box.hidden) return;
+  const since = (p) => { const t = Math.min(...p.inputs.map((i) => i.state_since_ms || Infinity)); return isFinite(t) ? new Date(t).toLocaleString("fr", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "le démarrage de la station"; };
+  const names = off.map((p) => `${esc(p.id)} (depuis ${esc(since(p))})`).join(", ");
+  const html = `<span class="t">${off.length === 1 ? "1 récepteur configuré n'est pas branché" : `${off.length} récepteurs configurés ne sont pas branchés`} : ${names}${UNPLUG_MSG ? ` — ${esc(UNPLUG_MSG)}` : ""}</span>
+    <a href="#agents">Diagnostics</a>
+    <a href="#systeme/recepteur">Gérer dans Système › Récepteurs</a>
+    <label><input type="checkbox" id="unplugshow" ${RtkcUI.showUnplugged() ? "checked" : ""}> afficher les récepteurs débranchés</label>`;
+  RtkcUI.morph(box, html);
+  box.onchange = (e) => { if (e.target.id === "unplugshow") { RtkcUI.showUnplugged(e.target.checked); if (LAST) show(LAST); } };
+  box.onclick = async (e) => {
+    const b = e.target.closest("button[data-rm]"); if (!b) return;
+    const id = b.dataset.rm;
+    if (!confirm(`Retirer le récepteur ${id} de la configuration ? Son récepteur n'est plus lu ni affiché ; sa liaison avec le hub est retirée avec elle. Une copie de station.toml est gardée et la station redémarre quelques secondes.`)) return;
+    try {
+      const r = await fetch("api/settings/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ change: { op: "receiver_remove", id } }) });
+      const j = await r.json().catch(() => ({}));
+      UNPLUG_MSG = r.ok ? "récepteur retiré, la station redémarre…" : (j.error || `refus (${r.status})`);
+    } catch (err) { UNPLUG_MSG = "station injoignable"; }
+    if (LAST) renderUnplugged(LAST);
+  };
+}
+function renderReceivers(s) {
+  const nav = $("rcv"), shown = RtkcUI.shownPipelines(s.pipelines), n = shown.length;
+  renderUnplugged(s);
+  if (!shown.includes(s.pipelines[SEL])) SEL = Math.max(0, s.pipelines.indexOf(shown[0]));
+  $("rcvwrap").hidden = n < 2;
+  if (n < 2) return;
+  const lvl = (p) => {
+    if (p.inputs.length && p.inputs.every((i) => i.state === "absent" || i.state === "disabled")) return "";
+    const ls = (p.outputs || []).filter((o) => o.state !== "disabled").map((o) => (OUT[o.state] || ["warn"])[0]);
+    return ls.includes("error") ? "error" : ls.includes("warn") ? "warn" : "ok";
+  };
+  const sub = (p) => {
+    if (p.inputs.length && p.inputs.every((i) => i.state === "disabled")) return "suspendue";
+    if (p.inputs.length && p.inputs.every((i) => i.state === "absent" || i.state === "disabled")) return "débranché";
+    const n = Object.values(p.obs.satellites || {}).reduce((a, b) => a + b, 0);
+    return n ? `${n} satellites` : "sans observation";
+  };
+  // Onglets accessibles (rôle tab, flèches gauche/droite, Début/Fin) : l'onglet choisi est plein.
+  const idx = shown.map((p) => s.pipelines.indexOf(p));
+  const html = shown.map((p, k) => { const i = idx[k]; return `<button type="button" role="tab" id="rtab-${i}" data-key="${esc(p.id)}" data-i="${i}" aria-selected="${i === SEL}" tabindex="${i === SEL ? 0 : -1}"><span class="dot ${lvl(p)}"></span><span class="rt-t">${esc(p.id)}<small>${esc(sub(p))}</small></span></button>`; }).join("");
+  RtkcUI.morph(nav, html);
+  const pick = (i, focus) => { SEL = i; try { localStorage.setItem("rtkc.station.rcv", SEL); } catch (e) { /* ignoré */ } if (LAST) show(LAST); if (focus) { const b = nav.querySelector(`[data-i="${i}"]`); if (b) b.focus(); } };
+  nav.onclick = (e) => { const b = e.target.closest("button[data-i]"); if (b) pick(Number(b.dataset.i)); };
+  nav.onkeydown = (e) => {
+    const k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], at = idx.indexOf(SEL);
+    if (k) { e.preventDefault(); pick(idx[(at + k + n) % n], true); } else if (e.key === "Home") { e.preventDefault(); pick(idx[0], true); } else if (e.key === "End") { e.preventDefault(); pick(idx[n - 1], true); }
+  };
+}
+let LAST = null;
+function posDetail(p) {
+  const sec = $("posdetail");
+  if (!sec.hidden && window.RtkcPosition && sec.dataset.for !== p.id) { sec.dataset.for = p.id; window.RtkcPosition.detail($("posbody"), p.id); }
+}
+$("posopen").addEventListener("click", () => {
+  const sec = $("posdetail"); sec.hidden = !sec.hidden; $("posopen").setAttribute("aria-expanded", String(!sec.hidden)); delete sec.dataset.for;
+  if (!sec.hidden && LAST) { posDetail(LAST.pipelines[SEL] || LAST.pipelines[0]); sec.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+});
+document.addEventListener("rtkc:alerts", () => { if (typeof LAST !== "undefined" && LAST) show(LAST); });
+function show(s) {
+  render(s);
+  posDetail(s.pipelines[SEL] || s.pipelines[0]);
+  const p = s.pipelines[SEL] || s.pipelines[0];
+  renderPolar(p);
+  renderHub((s.hubs || []).find((h) => h.pipeline === p.id) || (s.pipelines.length < 2 ? s.hub : null), p, s);
+}
+// Sauvegarde automatique chiffrée (jalon 10) : date et destinations, ou l'erreur.
+function renderBackup(b) {
+  const el = $("bk");
+  el.hidden = !b;
+  if (!b) return;
+  const where = [b.local ? "copie locale" : "", b.remote ? "dépôt distant" : ""].filter(Boolean).join(" et ");
+  el.textContent = !b.at_utc ? `Sauvegarde chiffrée prévue le ${new Date(b.next_utc).toLocaleString("fr")}.`
+    : b.ok ? `Dernière sauvegarde chiffrée le ${new Date(b.at_utc).toLocaleString("fr")} (${where}).`
+    : `Sauvegarde en échec le ${new Date(b.at_utc).toLocaleString("fr")} : ${b.error || "?"}`;
+  el.style.color = b.at_utc && !b.ok ? "var(--error, #c33)" : "var(--muted)";
+}
+$("about-open").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const box = $("about");
+  box.hidden = !box.hidden;
+  const body = $("about-libs").tBodies[0];
+  if (box.hidden || body.rows.length) return;
+  try {
+    const libs = await (await fetch("/ui/bibliotheques.json")).json();
+    for (const [nom, version, licence] of libs) {
+      const tr = body.insertRow();
+      for (const v of [nom, version, licence || "—"]) tr.insertCell().textContent = v;
+    }
+  } catch (_) {
+    body.insertRow().insertCell().textContent = "Liste indisponible.";
+  }
+});
+// Machine trop juste (api/status → capacity, point 13) : bandeau qui pulse doucement (couleur et
+// icône seulement si l'utilisateur a demandé moins d'animations).
+function renderCapacity(c) {
+  const box = $("capban");
+  box.hidden = !c || c.level === "ok";
+  if (box.hidden) return;
+  box.className = "capban " + c.level;
+  RtkcUI.morph(box, `<span class="ico" aria-hidden="true">${c.level === "critical" ? "✕" : "▲"}</span><div><b>${esc(c.title)}</b><ul>${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>${c.recommendation ? `<small>${esc(c.recommendation)}. Seuils : 512 Mo pour une station simple (256 Mo tolérés), 2 Go pour plusieurs récepteurs ou le mode base SSR. Rien n'est coupé.</small>` : ""}</div>`);
+}
+function render(s) {
+  renderCapacity(s.capacity);
+  renderReceivers(s);
+  const p = s.pipelines[SEL] || s.pipelines[0];
+  $("ver").textContent = s.edition_name + " " + s.version;
+  if (s.tagline) $("tagline").textContent = s.tagline;
+  renderBackup(s.backup);
+  const cc = s.crosscheck || [];
+
+  const inp = p.inputs[p.active_input ?? 0];
+  const age = inp && inp.last_frame_ms ? (s.now_ms - inp.last_frame_ms) / 1000 : null;
+  const live = age !== null && age >= 0 && age < 5;
+  // Récepteur débranché : en attente, pas une panne (il est repris dès qu'on le rebranche).
+  const disabled = p.inputs.length > 0 && p.inputs.every((i) => i.state === "disabled");
+  const unplugged = !disabled && !live && p.inputs.length && p.inputs.every((i) => i.state === "absent" || i.state === "disabled");
+  setDot("d1", live ? "ok" : disabled || unplugged ? "" : "error");
+  $("t1").textContent = live ? "Reçoit" : disabled ? "Suspendue" : unplugged ? "Débranché" : "Silencieux";
+  $("p1").textContent = live ? `${inp.label}. Latence ${p.obs.latency_ms === null || p.obs.latency_ms === undefined ? "?" : Math.round(p.obs.latency_ms)} ms.` : disabled ? "Ce récepteur est désactivé dans les réglages." : unplugged ? "Récepteur débranché : il reprend seul dès qu'il est rebranché." : (inp && inp.last_error ? inp.last_error : "Aucune donnée : vérifiez le câble et l'alimentation du récepteur.");
+
+  const src = p.obs.position_source;
+  setDot("d2", src === "declared" || src === "injected" ? "ok" : src === "receiver" ? "warn" : "error");
+  $("t2").textContent = src === "declared" ? "Déclarée" : src === "injected" ? "Déclarée (émise par la station)" : src === "receiver" ? "Celle du récepteur" : "Absente";
+  $("p2").textContent = src === "receiver" ? "Le récepteur fournit sa propre position ; une position fixée et vérifiée est préférable." : src ? "La position fixée est envoyée aux rovers." : "Aucune position de base dans le flux : les rovers ne peuvent pas l'utiliser.";
+
+  // Casters (sorties NTRIP vers un caster) comptés à part ; serveur TCP, caster local, port série et
+  // enregistrements ont leur propre état (« à l'écoute », « en écriture »), en vert quand tout va bien.
+  // Orange ou rouge seulement si une sortie va mal ; une sortie suspendue n'est pas une panne.
+  const outs = p.outputs || [];
+  const rank = { "": 0, ok: 0, warn: 1, error: 2 };
+  const lvlOf = (x) => (OUT[x.state] || ["warn"])[0];
+  const line = (x) => {
+    const [, title, txt] = OUT[x.state] || ["warn", x.state, ""];
+    let t = isCaster(x) ? (txt || x.last_error || "") : (x.state === "listening" || x.state === "writing" || x.state === "disabled" ? "" : (txt || x.last_error || ""));
+    if (x.state === "conflict" && x.conflict_hint) t = "Une autre machine semble alimenter ce point de montage.";
+    if (x.next_retry_ms && x.state !== "connected" && isCaster(x)) t += ` Nouvel essai dans ${Math.max(0, Math.round((x.next_retry_ms - s.now_ms) / 1000))} s.`;
+    if (x.kind === "tcp_server" && x.state === "listening") t = `${x.clients || 0} client(s) connecté(s).`;
+    const ant = x.antenna === "null" ? " · antenne ADVNULLANTENNA" : "";
+    const what = isCaster(x) ? `${x.name ? x.name + " : " : ""}${x.label}` : `${KIND[x.kind] || "Sortie"} · ${x.name ? x.name + " : " : ""}${shortOut(x)}`;
+    return { title, text: `${what}${ant} — ${title}${t ? ". " + t : ""}` };
+  };
+  const casters = outs.filter(isCaster), active = outs.filter((x) => x.state !== "disabled");
+  const activeCasters = casters.filter((x) => x.state !== "disabled");
+  const worst = active.map(lvlOf).reduce((a, b) => (rank[b] > rank[a] ? b : a), "ok");
+  const castersUp = activeCasters.filter((x) => x.state === "connected").length;
+  if (!outs.length) { setDot("d3", "warn"); $("t3").textContent = "Aucun caster"; $("p3").textContent = "Ajoutez un caster dans l'onglet Réglages."; }
+  else {
+    setDot("d3", active.length ? worst : "");
+    const others = active.filter((x) => !isCaster(x));
+    $("t3").textContent = activeCasters.length
+      ? (activeCasters.length === 1 ? (castersUp ? "Caster relié" : (OUT[activeCasters[0].state] || ["", activeCasters[0].state])[1]) : `${castersUp} caster${castersUp > 1 ? "s" : ""} relié${castersUp > 1 ? "s" : ""} sur ${activeCasters.length}`) + (others.length ? ` · ${others.length} autre${others.length > 1 ? "s" : ""} sortie${others.length > 1 ? "s" : ""} ${others.every((x) => lvlOf(x) === "ok") ? "en service" : "à vérifier"}` : "")
+      : active.length ? (worst === "ok" ? "Sorties locales en service" : "Sortie locale à vérifier") : "Sorties suspendues";
+    $("p3").innerHTML = outs.map((x) => `<span class="dot ${lvlOf(x)}"></span> <span title="${esc(x.label)}">${esc(line(x).text)}</span>`).join("<br>");
+  }
+
+  // Voyant et titre, cohérents avec les étapes 1·2·3 (décision du propriétaire, 10/11/2026) :
+  // la station diffuse (récepteur reçu, au moins un caster relié) → vert. Tout est en ordre → le halo respire ;
+  // il manque quelque chose (position, un caster, autre constat) → vert fixe et la phrase dit quoi.
+  // Elle ne diffuse pas → comme avant : couleur et raison données par la station.
+  const up = castersUp + active.filter((x) => !isCaster(x) && x.kind !== "file" && x.kind !== "rinex" && lvlOf(x) === "ok").length;
+  const down = active.filter((x) => lvlOf(x) !== "ok").length;
+  const posOk = src === "declared" || src === "injected";
+  if (live && up > 0) {
+    // Alertes actives (machine, position, flux) : jamais « Tout fonctionne » tant qu'il y en a.
+    const act = (window.RtkcAlerts || []).filter((a) => a.level === "warning" || a.level === "critical");
+    const missing = !src ? "La station diffuse, mais la position de la base (1005/1006) manque dans le flux : les rovers ne peuvent pas utiliser les corrections. Déclarez-la dans Réglages › récepteur › Position et antenne."
+      : act.length ? `${act[0].message.charAt(0).toUpperCase()}${act[0].message.slice(1)}${act.length > 1 ? ` (et ${act.length - 1} autre${act.length > 2 ? "s" : ""} point${act.length > 2 ? "s" : ""}, voir Diagnostics)` : ""}.`
+      : !posOk ? "La station diffuse avec la position annoncée par le récepteur ; une position déclarée et vérifiée est préférable."
+      : down ? "La station diffuse, mais une sortie n'est pas en service : voyez l'étape 3."
+      : s.health !== "ok" ? (s.health_reason || "La station diffuse, mais un point demande votre attention.") : "";
+    $("light").className = missing ? "light warn" : "light ok alive";
+    $("headline").textContent = missing ? "La station diffuse, mais tout n'est pas complet" : "Station en service";
+    $("reason").textContent = missing || "Tout fonctionne : le récepteur reçoit, la position est déclarée, les corrections sont diffusées.";
+  } else {
+    $("light").className = "light " + s.health;
+    $("headline").textContent = s.health === "ok" ? "Station en service" : s.health === "warn" && cc.length && s.health_reason === cc[0].message ? "Un récepteur demande votre attention" : s.health === "warn" ? "Station en attente ou à vérifier" : "Votre base a besoin d'attention";
+    $("reason").textContent = s.health === "ok" ? "Les récepteurs actifs envoient des données. Consultez ci-dessous la position et les sorties." : s.health_reason;
+  }
+
+  // Liaison de la Station au hub (une seule, celle de la machine) : pastille commune « Relié au
+  // hub » vivante, base de ce récepteur, dernière remontée ; orange ou rouge si elle tombe.
+  {
+    const hs = s.hubs || [], h = hs.find((x) => x.pipeline === p.id) || hs[0];
+    const box = $("hubpill");
+    if (!h || h.state === "disabled") box.hidden = true;
+    else {
+      const ok = h.state === "ok", bad = h.state === "refused" || h.state === "error";
+      const last = Math.max(0, ...Object.values(h.resources || {}).map((r) => r.fetched_ms || 0));
+      const ago = last ? Math.max(0, Math.round(((s.now_ms || Date.now()) - last) / 1000)) : null;
+      const host = (() => { try { return new URL(h.url).hostname; } catch (e) { return ""; } })();
+      const outs = p.outputs || [];
+      const mine = outs.find((o) => o.name === "Hub de RTK Community") || outs.find((o) => host && (o.label || "").includes(host + ":"));
+      const mp = mine ? ((mine.label || "").match(/\/([^/\s]+)$/) || [])[1] : null;
+      box.hidden = false;
+      box.innerHTML = `<span class="etat ${ok ? "relie live" : bad ? "interrompu" : "incomplet"}">${ok ? "Relié au hub" : bad ? "Liaison au hub interrompue" : "Liaison au hub en cours de rétablissement"}</span> <small>${mp ? `base ${esc(mp)} · ` : ""}${ago !== null ? `dernière remontée il y a ${ago < 90 ? ago + " s" : Math.round(ago / 60) + " min"} · ` : ""}<a href="#reglages/station">Station › Hub</a></small>`;
+    }
+  }
+  // Mis à jour sur place (pas de reconstruction) : la barre glisse vers sa nouvelle largeur, sans clignoter.
+  const sats = p.obs.satellites || {};
+  const keys = Object.keys(sats);
+  RtkcUI.morph($("sky"), keys.length ? keys.map((k) => {
+    const [nm, max] = SYS[k] || [k, 30];
+    const bands = (p.obs.bands[k] || []).join(" · ");
+    return `<div class="sys" data-key="${esc(k)}"><span>${nm}</span><b>${sats[k]}</b><span>${bands || "&nbsp;"}</span><div class="bar"><i style="width:${Math.min(100, sats[k] / max * 100 * 2.2)}%"></i></div></div>`;
+  }).join("") : '<p style="color:var(--muted);margin:0">Pas encore d\'observation reçue.</p>');
+  const total = keys.reduce((a, k) => a + sats[k], 0);
+  const sent = outs.reduce((a, x) => a + (x.bytes_sent || 0), 0);
+  const facts = [
+    ["Satellites suivis", total],
+    ["Corrections envoyées", fmtBytes(sent)],
+    [casters.length > 1 ? "Sessions avec les casters" : "Sessions avec le caster", casters.reduce((a, x) => a + (x.sessions || 0), 0)],
+    ["Trames reçues du récepteur", inp ? inp.frames.toLocaleString("fr") : 0],
+    ...(inp && (inp.sbf || inp.ubx) ? [["Format du récepteur", inp.sbf ? "SBF brut, converti en RTCM 3" : "UBX brut, converti en RTCM 3"]] : []),
+    ...rxHealthFacts(inp, s.now_ms),
+    ["Trames corrompues", inp ? inp.crc_errors : 0],
+    ["Identifiant de station", p.obs.station_id ?? "—"],
+  ];
+  RtkcUI.morph($("facts"), facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(""));
+  RtkcUI.morph($("types"), "<tr><th>Type</th><th>Nombre</th><th>Dernier</th></tr>" + Object.entries(p.types).map(([t, v]) => `<tr><td>${t}</td><td>${v.count}</td><td>il y a ${Math.round((s.now_ms - v.last_ms) / 1000)} s</td></tr>`).join(""));
+}
+// État matériel publié par le récepteur (ReceiverStatus Septentrio, UBX-MON-RF u-blox).
+const ANT = { ok: "alimentée, courant normal", short: "court-circuit ou surintensité", open: "circuit ouvert (câble coupé ?)", no_current: "aucun courant tiré (port sans alimentation d'un séparateur, ou câble coupé)", unknown: "non surveillée par le récepteur" };
+function rxHealthFacts(inp, now) {
+  const h = inp && inp.rx_health;
+  if (!h || !inp.rx_health_ms || now - inp.rx_health_ms > 120000) return [];
+  const bad = h.antenna === "short" || h.antenna === "open" || (h.antenna === "no_current" && inp.antenna_seen_ok);
+  const rows = [["Antenne (selon le récepteur)", bad ? `<b style="color:var(--bad,#c0392b)">${ANT[h.antenna]}</b>` : ANT[h.antenna] || h.antenna]];
+  if (h.temperature_c !== null && h.temperature_c !== undefined) rows.push(["Température du récepteur", `${Math.round(h.temperature_c)} °C`]);
+  if (h.cpu_load_pct !== null && h.cpu_load_pct !== undefined) rows.push(["Charge du récepteur", `${h.cpu_load_pct} %${h.cpu_overload ? " (surchargé)" : ""}`]);
+  if (h.jamming >= 2) rows.push(["Brouillage (selon le récepteur)", h.jamming === 3 ? "critique" : "avertissement"]);
+  return rows;
+}
+const SYSCOL = { G: "#2c6e8f", R: "#c0503b", E: "#2f9e5b", C: "#d99a1e", J: "#8a5bb5", S: "#7a7a7a", I: "#b0457b" };
+function renderPolar(p) {
+  const svg = $("polar"), sats = (p.sky || []).filter((x) => x.el !== null && x.el >= -5);
+  const r = (el) => 100 * (90 - Math.max(0, el)) / 90;
+  let h = "";
+  for (const el of [0, 30, 60]) h += `<circle class="ring" r="${r(el)}"/>`;
+  h += `<line class="ring" x1="-100" y1="0" x2="100" y2="0"/><line class="ring" x1="0" y1="-100" x2="0" y2="100"/>`;
+  h += `<text x="0" y="-102" text-anchor="middle">N</text><text x="104" y="4">E</text><text x="0" y="110" text-anchor="middle">S</text><text x="-110" y="4">O</text>`;
+  h += `<text x="3" y="${r(30) - 3}" style="font-size:9px">30°</text><text x="3" y="${r(60) - 3}" style="font-size:9px">60°</text>`;
+  for (const x of sats) {
+    const a = x.az * Math.PI / 180, d = r(x.el), cx = d * Math.sin(a), cy = -d * Math.cos(a);
+    const c = Math.max(0, ...Object.values(x.cnr || {}));
+    const size = c ? 3 + Math.max(0, Math.min(6, (c - 25) / 4)) : 3;
+    h += `<g class="sat"><title>${esc(x.sat)} — élévation ${Math.round(x.el)}°, azimut ${Math.round(x.az)}°${c ? `, ${c.toFixed(1).replace(".", ",")} dB-Hz` : ""}</title><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${size.toFixed(1)}" fill="${SYSCOL[x.sys] || "#888"}" fill-opacity="${c ? 0.9 : 0.35}"/><text x="${(cx + size + 1).toFixed(1)}" y="${(cy + 3).toFixed(1)}">${esc(x.sat)}</text></g>`;
+  }
+  svg.innerHTML = h;
+  const used = [...new Set(sats.map((x) => x.sys))];
+  $("legend").innerHTML = used.map((k) => `<span><i style="background:${SYSCOL[k] || "#888"}"></i>${esc((SYS[k] || [k])[0])}</span>`).join("");
+  const unplaced = (p.sky || []).length - sats.length;
+  $("polarnote").textContent = !sats.length
+    ? ((p.sky || []).length ? "Satellites reçus, en attente de leurs éphémérides ou d'une position pour les placer." : "")
+    : `Taille du point : force du signal.${p.sky_position === "receiver" ? " Directions calculées avec la position du récepteur." : ""}${unplaced > 0 ? ` ${unplaced} satellite(s) pas encore placé(s).` : ""}`;
+}
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const HUB = {
+  ok: ["ok", "Relié au hub"], starting: ["warn", "Connexion au hub…"], retry: ["warn", "Hub momentanément injoignable, nouvel essai automatique"],
+  refused: ["error", "Le hub refuse le jeton de la station (révoqué ou expiré) : demandez-en un nouveau à l'opérateur"], error: ["error", "Erreur avec le hub"],
+};
+const STATE = { active: "diffusée", degraded: "diffusée, mais signalée dégradée", quarantine: "mise en quarantaine : le caster ne la diffuse plus", validation: "en validation", archived: "archivée" };
+const VERDICT = { stable: ["ok", "position stable"], moved: ["error", "l'antenne semble avoir bougé"], ambiguous: ["warn", "contrôle incomplet (trop peu de voisines)"], unknown: ["warn", "pas encore assez de données"] };
+function renderHub(h, p, s) {
+  // Réglages › Station : la liaison se règle dans le bloc « Hub » ; ce bloc-ci ne montre que ce que le
+  // hub dit du récepteur affiché, et se cache s'il n'est pas relié (pas de doublon du bouton).
+  $("hub").hidden = !h;
+  $("hubnone").hidden = !!h;
+  for (const id of ["hubrow", "hubfacts", "fix", "advice", "evwrap", "hubtech"]) $(id).hidden = !h;
+  // Le bouton « Relier au hub » ouvre la page d'appairage sur le récepteur affiché.
+  const pair = "pairing?pipeline=" + encodeURIComponent(p.id);
+  if ($("hubpair").getAttribute("href") !== pair) { $("hubpair").setAttribute("href", pair); $("hubrepair").setAttribute("href", pair); }
+  if (!h) { $("hubnonetxt").textContent = `Le récepteur ${p.id} n'est pas relié à un Hub de RTK Community : pas de contrôle de position, de note de santé du flux ni de correction de coordonnée.`; return; }
+  const [lvl, txt] = HUB[h.state] || ["warn", h.state];
+  setDot("dh", lvl);
+  $("th").textContent = txt;
+  const r = h.resources || {}, st = r.status && r.status.body, pc = r.position_check && r.position_check.body;
+  const facts = [];
+  if (st) {
+    facts.push(["Pour le caster, votre base est", STATE[st.state] || st.state]);
+    if (st.health) facts.push(["Note de santé du flux", `${st.health.score} / 100`]);
+  }
+  if (pc) {
+    const [, label] = VERDICT[pc.verdict] || ["", pc.verdict];
+    facts.push(["Contrôle de position", label]);
+  }
+  const ru = h.receiver_update || {};
+  const RU = { planned: "planifiée", waiting: "en attente", downloading: "téléchargement", running: "en cours", installed: "installée", failed: "échec", refused: "refusée par la station", window_passed: "fenêtre passée" };
+  if (RU[ru.state]) facts.push(["Mise à jour du récepteur", RU[ru.state]]);
+  if (RU[ru.state] && (ru.after_version || ru.version)) facts.push(["Firmware du récepteur", ru.after_version || ru.version]);
+  facts.push(["Messages reçus du hub", (h.events || []).length]);
+  $("hubfacts").innerHTML = facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("");
+  renderFix(p, pc, s);
+  renderAdvice(p, (r.stream_advice && r.stream_advice.body) || {}, s);
+  const ev = (h.events || []).slice().reverse();
+  $("events").innerHTML = ev.length ? ev.map((e) => `<li><time>${esc(new Date(e.at_utc).toLocaleString("fr"))}</time>${esc(e.message)}</li>`).join("") : "<li style=\"color:var(--muted)\">Aucun message pour l'instant.</li>";
+  if (ev.some((e) => e.type === "operator_message" || e.severity !== "info")) $("evwrap").open = true;
+  renderHubTech(h, s);
+}
+// Détails de la liaison : lectures du hub (âge, validité), requêtes, télémétrie, rapports.
+function renderHubTech(h, s) {
+  const r = h.resources || {};
+  const ago = (t) => t ? ((s.now_ms - t) / 1000).toFixed(0) + " s" : "—";
+  const res = Object.entries(r).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${ago(v.fetched_ms)}</td><td>${esc(v.stale_after_s ?? "—")} s</td></tr>`).join("");
+  $("hubtechbody").innerHTML = `<dl class="facts">
+      <div><dt>Requêtes au hub</dt><dd>${esc(h.requests ?? 0)}</dd></div>
+      <div><dt>Télémétrie envoyée / refusée</dt><dd>${esc(h.telemetry_sent ?? 0)} / ${esc(h.telemetry_refused ?? 0)}</dd></div>
+      <div><dt>Rapports d'erreur envoyés / écartés</dt><dd>${esc(h.reports_sent ?? 0)} / ${esc(h.reports_dropped ?? 0)}</dd></div>
+      <div><dt>Événements</dt><dd>${esc(h.events_state ?? "—")} · curseur ${esc(h.event_cursor ?? "—")}</dd></div>
+    </dl>${h.last_error ? `<p class="err">${esc(h.last_error)}</p>` : ""}
+    <table><tr><th>Lecture</th><th>Âge</th><th>Validité</th></tr>${res || '<tr><td colspan="3">aucune</td></tr>'}</table>`;
+}
+// Correction suggérée par le hub (document 9) : affichée avec un bouton ; rien n'est appliqué
+// sans un utilisateur connecté (mot de passe de la station) et sa confirmation. Après application, la station redémarre et la
+// suggestion s'efface le temps que le hub refasse son contrôle (quelques minutes).
+const fmtM = (v) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(3).replace(".", ",");
+const BASIS = { network: "d'après les lignes de base avec les stations voisines", hub_reference: "d'après la référence que le hub a retenue pour votre base (adoption PPP ou correction réseau)", "network+hub_reference": "d'après le réseau et la référence retenue par le hub" };
+let FIX_STATE = { key: null, pending: false, msg: "", err: false };
+function renderFix(p, pc, s) {
+  const box = $("fix");
+  const sug = pc && Array.isArray(pc.suggested_delta_enu_m) ? pc.suggested_delta_enu_m : null;
+  const recent = (s.corrections || []).filter((c) => c.pipeline === p.id && Date.now() - Date.parse(c.at_utc) < 30 * 60e3).pop();
+  if (recent) {
+    box.innerHTML = `<div class="fix done"><p><strong>Correction appliquée</strong> le ${esc(new Date(recent.at_utc).toLocaleString("fr"))} (${esc(fmtEnu(recent.delta_enu_m))}).</p><small>Le hub la prend en compte à son prochain contrôle ; l'ancienne configuration est gardée dans ${esc(recent.backup || "une copie")}.</small></div>`;
+    return;
+  }
+  if (!sug) { box.innerHTML = ""; FIX_STATE = { key: null, pending: false, msg: "", err: false }; return; }
+  const key = p.id + ":" + sug.join(",");
+  if (FIX_STATE.key !== key) FIX_STATE = { key, pending: false, msg: "", err: false };
+  const declared = p.position_declared !== false;
+  box.innerHTML = `<div class="fix"><p><strong>Le hub suggère de corriger la coordonnée déclarée de votre base</strong> : ${esc(fmtEnu(sug))}, ${esc(BASIS[pc.suggested_delta_basis] || "")}.</p>
+    <small>Appliquer : la station déclare le changement au hub, ajoute cet écart à la coordonnée de station.toml (copie gardée), puis redémarre quelques secondes. Il faut être connecté (mot de passe de la station).</small>
+    ${declared ? `<form id="fixform"><button type="submit" class="main" ${FIX_STATE.pending ? "disabled" : ""}>Appliquer la correction</button></form>` : `<small>Ce récepteur n'a pas de coordonnée déclarée dans station.toml : corrigez-la dans le récepteur.</small>`}
+    ${FIX_STATE.msg ? `<p class="${FIX_STATE.err ? "err" : ""}">${esc(FIX_STATE.msg)}</p>` : ""}</div>`;
+  const f = $("fixform");
+  if (f) f.onsubmit = async (ev) => {
+    ev.preventDefault();
+    if (!confirm(`Ajouter ${fmtEnu(sug)} à la coordonnée déclarée de la base ${p.id}, le déclarer au hub et redémarrer la station ?`)) return;
+    FIX_STATE.pending = true; FIX_STATE.msg = "Déclaration au hub et réécriture de la configuration…"; FIX_STATE.err = false; renderFix(p, pc, s);
+    try {
+      const r = await fetch("api/correction/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pipeline: p.id, delta_enu_m: sug }) });
+      const j = await r.json();
+      if (r.ok) { FIX_STATE.msg = `Correction appliquée (déclaration n° ${j.declaration_id ?? "?"}). La station redémarre…`; FIX_STATE.pending = true; }
+      else { FIX_STATE.msg = j.error || `erreur ${r.status}`; FIX_STATE.err = true; FIX_STATE.pending = false; }
+    } catch (e) { FIX_STATE.msg = "station injoignable"; FIX_STATE.err = true; FIX_STATE.pending = false; }
+    renderFix(p, pc, s);
+  };
+}
+const fmtEnu = (d) => `est ${fmtM(d[0])} m, nord ${fmtM(d[1])} m, haut ${fmtM(d[2])} m`;
+// Conseils du hub ; ceux qui portent un réglage proposé (station_patch) ont un bouton
+// « Appliquer », confirmé par le propriétaire connecté : la station relit le conseil, réécrit
+// station.toml (copie gardée) et redémarre. Rien n'est appliqué sans ce clic.
+const PATCH_TXT = (pt, mp) => pt.op === "drop_types" ? `Réglage proposé : retirer ${pt.types.join(", ")} de la sortie vers ${mp}.` : pt.op === "glonass_biases" ? "Réglage proposé : émettre la 1230 « alignés, biais nuls » — seulement si votre récepteur aligne ses observations GLONASS (u-blox F9/X20, Unicore, Septentrio réglés ainsi)." : "";
+let ADV_STATE = {};
+function renderAdvice(p, body, s) {
+  const box = $("advice");
+  const adv = body.findings || [], mp = body.mountpoint || "";
+  const item = (f, i) => {
+    const key = p.id + ":" + f.code, st = ADV_STATE[key] || {};
+    const done = (s.advice_applied || []).filter((x) => x.pipeline === p.id && x.code === f.code && Date.now() - Date.parse(x.at_utc) < 30 * 60e3).pop();
+    const form = !f.station_patch ? "" : done ? `<small>Appliqué le ${esc(new Date(done.at_utc).toLocaleString("fr"))}.</small>`
+      : `<small>${esc(PATCH_TXT(f.station_patch, mp))}</small><form class="advform" data-i="${i}" style="display:flex;gap:8px;margin-top:6px"><button type="submit" ${st.pending ? "disabled" : ""}>Appliquer</button></form>${st.msg ? `<small class="${st.err ? "err" : ""}">${esc(st.msg)}</small>` : ""}`;
+    return `<div class="advice ${f.severity === "warning" ? "" : "info"}">${esc(f.effect)}${f.rtkbase_action ? `<small>Conseil : ${esc(f.rtkbase_action)}</small>` : ""}${form}<small>${esc(f.code)}</small></div>`;
+  };
+  box.innerHTML = adv.length ? "<p style=\"margin:12px 0 0;color:var(--muted)\">Conseils du hub sur votre flux (à appliquer vous-même, ou par le bouton quand un réglage est proposé) :</p>" + adv.map(item).join("") : "";
+  box.querySelectorAll("form.advform").forEach((fm) => fm.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const f = adv[+fm.dataset.i], key = p.id + ":" + f.code;
+    if (!confirm(`${PATCH_TXT(f.station_patch, mp)}\n\nRéécrire station.toml (copie gardée) et redémarrer la station ?`)) return;
+    ADV_STATE[key] = { pending: true, msg: "Relecture du conseil et réécriture de la configuration…" };
+    renderAdvice(p, body, s);
+    try {
+      const r = await fetch("api/advice/apply", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pipeline: p.id, finding: f.code, patch: f.station_patch }) });
+      const j = await r.json();
+      ADV_STATE[key] = r.ok ? { pending: true, msg: "Réglage appliqué. La station redémarre…" } : { pending: false, msg: j.error || `erreur ${r.status}`, err: true };
+    } catch (e) { ADV_STATE[key] = { pending: false, msg: "station injoignable", err: true }; }
+    renderAdvice(p, body, s);
+  });
+}
+async function poll() {
+  const main = document.querySelector("main");
+  // Les titres des trois étapes : celui qui vient de changer s'éclaire un court instant.
+  const marks = ["t1", "t2", "t3"].map((id) => $(id)).filter(Boolean), before = marks.map((el) => el.textContent);
+  try {
+    const r = await fetch("api/status", { cache: "no-store" }); const s = await r.json(); LAST = s; show(s);
+    if (main) main.classList.remove("lost");
+    marks.forEach((el, i) => { if (before[i] !== "—" && el.textContent !== before[i]) { el.classList.remove("chg"); void el.offsetWidth; el.classList.add("chg"); } });
+  }
+  catch (e) { $("light").className = "light error"; $("headline").textContent = "Station injoignable"; $("reason").textContent = "L'interface ne reçoit plus l'état de la station."; if (main) main.classList.add("lost"); }
+  document.body.classList.add("ready");
+  setTimeout(poll, 2000);
+}
+poll();
+</script>
+</body>
+</html>

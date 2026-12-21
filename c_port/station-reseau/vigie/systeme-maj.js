@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « Système », sous-onglet « Mises à jour ». Design : dessin systeme-maj.html
+// (generateur/subpages.py sys_maj). Sources : /api/vigie/maj (offre du hub : version, notes, fenêtre ; état ; préférences),
+// /api/update (version en service, bascule en attente), /api/vigie/maj (historique, propre au C), /api/system/os (système
+// d'exploitation). Une version proposée par le hub (contrat 17 : signature vérifiée, installation A/B, retour à la version
+// d'avant si la diffusion ne repart pas) s'installe dans la fenêtre que le hub a fixée, avec l'accord de la Station (propre
+// au C) : « Installer la … » et « Programmer cette nuit à … » donnent cet accord (POST /api/vigie/maj), le canal,
+// l'installation automatique et le créneau de nuit sont les préférences de la Station (POST /api/vigie/settings,
+// vigie.json) ; offre, état et préférences viennent de GET /api/vigie/maj. Fonctions de l'ancien écran (system.js) après
+// <!-- vigie:ajouts --> : installer depuis un fichier (manifeste signé, empreinte), système d'exploitation (actualiser,
+// mettre à jour, progression).
+/* global Vigie, VigieSys */
+(function () {
+  "use strict";
+  var S = VigieSys, esc = S.esc, nb = S.nb;
+  var MANIFESTE_MAX = 6000; // octets (en-tête x-update-manifest, comme l'ancien écran)
+
+  var T = {
+    fr: {
+      h1: "Mises à jour", intro: "Les nouvelles versions arrivent par le hub ; une version peut aussi s'installer depuis un fichier.",
+      dispo: function (v) { return "Version " + v + " disponible"; }, publiee: function (d) { return "jusqu'au " + d; },
+      installer: function (v) { return "Installer la " + v; }, programmer: "Programmer l'installation",
+      parHub: function (a, b) { return "La Station l'installe d'elle-même dans la fenêtre fixée par le hub" + (a ? ", du " + a : "") + (b ? " au " + b : "") + ". Retour à la version d'avant si la diffusion ne repart pas."; },
+      aucune: "Aucune mise à jour proposée", aucuneMeta: function (v) { return "version en service " + v; },
+      aucuneTexte: function (hub) { return hub ? "Le hub ne propose aucune version nouvelle pour cette Station." : "Aucun hub n'est réglé : une version s'installe depuis un fichier (plus bas)."; },
+      enAttente: function (v) { return "Bascule vers la " + v + " en cours de confirmation : la Station la garde si la diffusion repart, sinon elle revient à la version d'avant."; },
+      reglages: "Réglages des mises à jour", canal: "Canal", stable: "Stable", essai: "Essai",
+      auto: "Installer automatiquement", creneau: "Créneau de nuit",
+      autos: [["jamais", "jamais"], ["correctifs", "les correctifs (même version x.y)"], ["toutes", "toutes les versions"]],
+      creneaux: [["", "dès l'ouverture par le hub"], ["01:00", "01:00"], ["03:00", "03:00"], ["05:00", "05:00"]],
+      reglagesNote: "Stable : une version d'essai (2.9.0-rc.1) attend votre accord ; Essai : elle s'installe comme les autres. Aucun canal choisi : la Station prend ce que le hub propose. Les versions restent toujours dans la fenêtre fixée par le hub.",
+      enregistre: "Réglage enregistré.", refusReglage: "Réglage refusé",
+      programmerA: function (h) { return "Programmer cette nuit à " + h; },
+      etats: { waiting: "En attente", planned: "Fenêtre du hub pas encore ouverte", downloading: "Téléchargement en cours", applied: "Installée, redémarrage",
+        failed: "Échec", skipped: "Ignorée", window_passed: "Fenêtre du hub passée", rolled_back: "Revenue à la version d'avant", confirmed: "Confirmée",
+        disabled: "Mises à jour par le hub désactivées", idle: "Rien en cours", unavailable: "Non disponible" },
+      etatLigne: function (e, r) { return "État : " + e + (r ? " — " + r : "") + "."; },
+      accordMaintenant: "Installation demandée : la Station la lance au prochain passage (30 s au plus), si la fenêtre du hub est ouverte.",
+      accordProgramme: function (h) { return "Installation programmée cette nuit à " + h + " (heure de la Station), si la fenêtre du hub est ouverte."; },
+      annulerAccord: "Retirer l'accord", accordDonne: "Accord enregistré", accordRetire: "Accord retiré",
+      confInstaller: function (v) { return ["Installer la " + v + " ?", "La Station vérifie la signature, l'installe à côté de la version en service, puis redémarre (moins d'une minute sans diffusion). Si la diffusion ne repart pas, elle revient d'elle-même à la version d'avant."]; },
+      confProgrammer: function (v, h) { return ["Programmer la " + v + " à " + h + " ?", "La Station l'installera cette nuit à " + h + " (heure de la Station), dans la fenêtre fixée par le hub, avec la même vérification et le même retour arrière."]; },
+      sansCle: "Clé de publication non épinglée ([hub] update_signing_key) : la Station ne peut vérifier aucune version, l'installation est impossible.",
+      historique: "Historique", cols: ["Date", "Version", "Comment", "Résultat"], reussie: "Réussie", annulee: "Annulée",
+      parFichier: "Envoyée depuis un fichier", parLeHub: function (id) { return "Reçue du hub" + (id ? " (n° " + id + ")" : ""); },
+      retour: function (r) { return "Retour à la version d'avant" + (r ? " : " + r : ""); }, illisible: "marqueur illisible",
+      histInconnu: "Le journal des mises à jour ne se lit pas.",
+      partielle: "liste partielle",
+      fichier: "Installer depuis un fichier", fichierMeta: "manifeste signé",
+      fichierTexte: "Le programme ou son archive, avec le manifeste signé de la publication. Signature, empreinte, architecture et édition sont vérifiées avant toute écriture ; installation A/B avec retour automatique.",
+      fFichier: "Fichier de la publication", fManifeste: "Manifeste signé", fSha: "SHA-256 publié (conseillé)", envoyer: "Envoyer et installer",
+      manqueFichier: "Choisissez le fichier de la publication.", manqueManifeste: "Manifeste signé requis (6 000 octets au plus).",
+      envoi: function (n, t) { return "Envoi et vérification de " + n + " (" + t + ")…"; },
+      installee: "Version installée", installeeTexte: function (v) { return "Version " + v + " installée : la Station redémarre et se confirme d'elle-même après une minute de marche saine."; },
+      refus: "Installation refusée",
+      os: "Système d'exploitation", osMeta: function (n) { return n + " paquet" + (n > 1 ? "s" : "") + " en attente"; }, osAJour: "à jour",
+      osListe: function (d) { return "Liste des paquets du " + d + "."; }, osAbsent: "Service système absent : relancez install.sh pour l'installer ; sinon, sur la machine : sudo apt update && sudo apt full-upgrade.",
+      actualiser: "Actualiser la liste", mettreOs: "Mettre à jour le système", osEnCours: function (p, a, s) { return Math.round(p) + " % · " + (a === "upgrade" ? "mise à jour du système" : "actualisation de la liste") + (s ? " · " + s : ""); },
+      osFait: function (a, d, r) { return (a === "upgrade" ? "Système mis à jour" : "Liste des paquets actualisée") + " le " + d + "." + (r ? " Redémarrez la machine pour en profiter (Arrêt et redémarrage)." : ""); },
+      osEchec: function (s, d) { return "Échec (" + s + ") le " + d + ". La Station continue ; réessayez plus tard."; },
+      osConfirm: { refresh: ["Actualiser la liste des paquets ?", "La Station continue de diffuser pendant ce temps."],
+        upgrade: ["Mettre à jour le système d'exploitation ?", "De quelques minutes à une demi-heure ; ne coupez pas l'alimentation pendant ce temps. La Station continue de diffuser."] },
+      osLance: "Demande envoyée", osProg: "Avancement de la mise à jour du système", nonDispo: "non disponible"
+    },
+    en: {
+      h1: "Updates", intro: "New versions come through the hub; a version can also be installed from a file.",
+      dispo: function (v) { return "Version " + v + " available"; }, publiee: function (d) { return "until " + d; },
+      installer: function (v) { return "Install " + v; }, programmer: "Schedule the installation",
+      parHub: function (a, b) { return "The Station installs it on its own within the window set by the hub" + (a ? ", from " + a : "") + (b ? " to " + b : "") + ". It goes back to the previous version if broadcasting does not resume."; },
+      aucune: "No update offered", aucuneMeta: function (v) { return "running version " + v; },
+      aucuneTexte: function (hub) { return hub ? "The hub offers no new version for this Station." : "No hub is set: a version is installed from a file (below)."; },
+      enAttente: function (v) { return "Switch to " + v + " being confirmed: the Station keeps it if broadcasting resumes, otherwise it goes back to the previous version."; },
+      reglages: "Update settings", canal: "Channel", stable: "Stable", essai: "Test",
+      auto: "Install automatically", creneau: "Night slot",
+      autos: [["jamais", "never"], ["correctifs", "fixes (same x.y version)"], ["toutes", "all versions"]],
+      creneaux: [["", "as soon as the hub opens it"], ["01:00", "01:00"], ["03:00", "03:00"], ["05:00", "05:00"]],
+      reglagesNote: "Stable: a test version (2.9.0-rc.1) waits for your approval; Test: it installs like the others. No channel chosen: the Station takes what the hub offers. Versions always stay within the window set by the hub.",
+      enregistre: "Setting saved.", refusReglage: "Setting refused",
+      programmerA: function (h) { return "Schedule tonight at " + h; },
+      etats: { waiting: "Waiting", planned: "Hub window not open yet", downloading: "Downloading", applied: "Installed, restarting",
+        failed: "Failed", skipped: "Skipped", window_passed: "Hub window passed", rolled_back: "Back to the previous version", confirmed: "Confirmed",
+        disabled: "Updates through the hub disabled", idle: "Nothing in progress", unavailable: "Not available" },
+      etatLigne: function (e, r) { return "State: " + e + (r ? " — " + r : "") + "."; },
+      accordMaintenant: "Installation requested: the Station starts it at its next check (30 s at most), if the hub window is open.",
+      accordProgramme: function (h) { return "Installation scheduled tonight at " + h + " (Station time), if the hub window is open."; },
+      annulerAccord: "Withdraw approval", accordDonne: "Approval saved", accordRetire: "Approval withdrawn",
+      confInstaller: function (v) { return ["Install " + v + "?", "The Station checks the signature, installs it next to the running version, then restarts (less than a minute without broadcasting). If broadcasting does not resume, it goes back to the previous version on its own."]; },
+      confProgrammer: function (v, h) { return ["Schedule " + v + " at " + h + "?", "The Station will install it tonight at " + h + " (Station time), within the window set by the hub, with the same check and the same roll-back."]; },
+      sansCle: "Release key not pinned ([hub] update_signing_key): the Station cannot check any version, installation is impossible.",
+      historique: "History", cols: ["Date", "Version", "How", "Result"], reussie: "Succeeded", annulee: "Cancelled",
+      parFichier: "Uploaded from a file", parLeHub: function (id) { return "Received from the hub" + (id ? " (no. " + id + ")" : ""); },
+      retour: function (r) { return "Back to the previous version" + (r ? ": " + r : ""); }, illisible: "unreadable marker",
+      histInconnu: "The update log cannot be read.",
+      partielle: "partial list",
+      fichier: "Install from a file", fichierMeta: "signed manifest",
+      fichierTexte: "The program or its archive, with the signed release manifest. Signature, checksum, architecture and edition are checked before anything is written; A/B installation with automatic roll-back.",
+      fFichier: "Release file", fManifeste: "Signed manifest", fSha: "Published SHA-256 (advised)", envoyer: "Upload and install",
+      manqueFichier: "Choose the release file.", manqueManifeste: "Signed manifest required (6,000 bytes at most).",
+      envoi: function (n, t) { return "Uploading and checking " + n + " (" + t + ")…"; },
+      installee: "Version installed", installeeTexte: function (v) { return "Version " + v + " installed: the Station restarts and confirms itself after one minute of healthy running."; },
+      refus: "Installation refused",
+      os: "Operating system", osMeta: function (n) { return n + " package" + (n > 1 ? "s" : "") + " waiting"; }, osAJour: "up to date",
+      osListe: function (d) { return "Package list of " + d + "."; }, osAbsent: "System service missing: run install.sh again to install it; otherwise, on the machine: sudo apt update && sudo apt full-upgrade.",
+      actualiser: "Refresh the list", mettreOs: "Update the system", osEnCours: function (p, a, s) { return Math.round(p) + " % · " + (a === "upgrade" ? "system update" : "list refresh") + (s ? " · " + s : ""); },
+      osFait: function (a, d, r) { return (a === "upgrade" ? "System updated" : "Package list refreshed") + " on " + d + "." + (r ? " Restart the machine to use it (Shutdown and restart)." : ""); },
+      osEchec: function (s, d) { return "Failed (" + s + ") on " + d + ". The Station goes on; try again later."; },
+      osConfirm: { refresh: ["Refresh the package list?", "The Station keeps broadcasting meanwhile."],
+        upgrade: ["Update the operating system?", "From a few minutes to half an hour; do not cut the power meanwhile. The Station keeps broadcasting."] },
+      osLance: "Request sent", osProg: "System update progress", nonDispo: "not available"
+    }
+  };
+
+  function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
+  function charger(api) {
+    return Promise.all([lire(api, "/api/update"), lire(api, "/api/vigie/maj"), lire(api, "/api/system/os")])
+      .then(function (r) { return { upd: r[0], hist: r[1], os: r[2] }; });
+  }
+
+  function creneauDe(prefs) { return prefs && prefs.maj_creneau ? prefs.maj_creneau : "03:00"; }
+  function offre(lg, d) {
+    var t = T[lg], p = d.page, h = p.hist || {}, rel = h.offer, et = h.state || {}, prefs = h.prefs || {};
+    var ver = (p.upd && p.upd.version) || (d.status && d.status.version) || "—";
+    var attente = p.upd && p.upd.pending && p.upd.pending.version ? '<p style="margin:0 0 16px;font-size:14px;line-height:1.7;color:var(--ink2)">' + esc(t.enAttente(p.upd.pending.version)) + "</p>" : "";
+    if (!rel || !rel.version) {
+      return S.card("down", t.aucune, t.aucuneMeta(ver), attente + '<p style="margin:0;font-size:14px;line-height:1.7;color:var(--ink2)">' + esc(t.aucuneTexte(nb(h.hubs) > 0)) + "</p>", "c7");
+    }
+    var nb4 = S.utc(rel.not_before_utc), na4 = S.utc(rel.not_after_utc);
+    var a = nb4 !== null ? S.date(nb4, lg) : "", b = na4 !== null ? S.date(na4, lg) : "";
+    // Notes de version : une ligne par phrase (texte du hub).
+    var notes = String(rel.notes || "").split(/(?<=[.!?])\s+|\n+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var ul = notes.length ? '<ul style="margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.7;color:var(--ink2)">\n' + notes.map(function (x) { return "<li>" + esc(x.charAt(0).toUpperCase() + x.slice(1)) + "</li>"; }).join("") + "</ul>\n" : "";
+    var acc = prefs.maj_accord && prefs.maj_accord.update_id === rel.update_id ? prefs.maj_accord : null;
+    var sansCle = et.state === "disabled";
+    var off = sansCle ? ' disabled title="' + esc(t.sansCle) + '"' : "";
+    var cr = creneauDe(prefs);
+    var boutons = '<div style="display:flex;gap:10px;flex-wrap:wrap">' + S.btn(t.installer(rel.version), "down", "solid", "var(--G)", ' data-maj="installer" data-id="' + esc(rel.update_id) + '" data-version="' + esc(rel.version) + '"' + off) +
+      S.btn(t.programmerA(cr), "clock", "ghost", null, ' data-maj="programmer" data-id="' + esc(rel.update_id) + '" data-version="' + esc(rel.version) + '" data-creneau="' + esc(cr) + '"' + off) + "</div>\n";
+    var lignes = '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.parHub(a, b)) + "</p>";
+    if (sansCle) { lignes += '<p style="margin:8px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.sansCle) + "</p>"; }
+    if (acc) {
+      lignes += '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px"><p role="status" style="margin:0;flex:1 1 220px;font-size:14px;color:var(--ink2)">' +
+        esc(acc.creneau ? t.accordProgramme(acc.creneau) : t.accordMaintenant) + "</p>" + S.btn(t.annulerAccord, null, "ghost", null, ' data-maj="annuler"') + "</div>";
+    }
+    if (et.state && et.update_id === rel.update_id) {
+      lignes += '<p role="status" data-maj-etat style="margin:8px 0 0;font-size:13px;color:var(--ink2)">' + esc(t.etatLigne(t.etats[et.state] || et.state, et.reason || "")) + "</p>";
+    }
+    return S.card("down", t.dispo(rel.version), b ? t.publiee(b) : "", attente + ul + boutons + lignes, "c7");
+  }
+
+  var msgReglage = ""; // dernier résultat d'un réglage (montré jusqu'au prochain)
+  function reglages(lg, d) {
+    var t = T[lg], prefs = ((d.page || {}).hist || {}).prefs || null;
+    var off = prefs ? "" : " disabled";
+    var canal = prefs && prefs.maj_canal;
+    var seg = function (v, txt) { return '<button type="button" data-canal="' + v + '" aria-pressed="' + (canal === v) + '"' + off + ">" + esc(txt) + "</button>"; };
+    return S.card("sliders", t.reglages, "", '<div class="mrow"><span class="ml">' + esc(t.canal) + '</span><div class="seg" role="group" aria-label="' + esc(t.canal) + '">' +
+      seg("stable", t.stable) + seg("essai", t.essai) + "</div></div>" +
+      '<div class="fg" style="margin-top:16px">' + S.field(t.auto, prefs ? prefs.maj_auto : "jamais", { id: "majAuto", kind: "select", opts: t.autos, attr: off }) +
+      S.field(t.creneau, prefs && prefs.maj_creneau ? prefs.maj_creneau : "", { id: "majCreneau", kind: "select", opts: t.creneaux, attr: off }) + "</div>" +
+      '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(prefs ? t.reglagesNote : t.histInconnu) + "</p>" +
+      (msgReglage ? '<p role="status" data-maj-reglage style="margin:8px 0 0;font-size:13px;color:var(--ink2)">' + esc(msgReglage) + "</p>" : ""), "c5");
+  }
+
+  function historique(lg, h) {
+    var t = T[lg], e = S.etatBloc("historique", { hist: h });
+    if (e !== "donnees") { return S.bloc("historique", e, lg, "systeme-maj.html"); }
+    var l = h.entries;
+    var rows = l.map(function (e) {
+      var quand = S.utc(e.applied_at_utc) !== null ? S.utc(e.applied_at_utc) : S.utc(e.archived_utc);
+      var ok = e.kind === "installed";
+      var comment = !e.readable ? t.illisible : !ok ? t.retour(e.reason || "") : e.origin === "manual" ? t.parFichier : t.parLeHub(e.update_id);
+      return '<tr><td class="m">' + esc(quand !== null ? S.date(quand, lg) : "—") + '</td><td class="m">' + esc(e.version || "—") + "</td><td>" + esc(comment) + "</td><td>" +
+        S.chipc(ok ? "ok" : "warn", ok ? t.reussie : t.annulee) + "</td></tr>";
+    });
+    return S.card("clock", t.historique, h.partial ? t.partielle : "", S.tbl(t.cols, rows, 520), "c12");
+  }
+
+  // ---- ajouts : installer depuis un fichier, système d'exploitation
+  function fichier(lg) {
+    var t = T[lg];
+    return S.card("down", t.fichier, t.fichierMeta, '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.fichierTexte) + "</p>" +
+      '<div class="fg fg3">' +
+      '<div class="fd "><label for="majFichier">' + esc(t.fFichier) + '</label><input id="majFichier" type="file" accept=".tar.gz,.tgz,application/gzip,application/octet-stream"></div>' +
+      '<div class="fd "><label for="majManifeste">' + esc(t.fManifeste) + '</label><input id="majManifeste" type="file" accept=".json,application/json"></div>' +
+      S.field(t.fSha, "", { id: "majSha", attr: ' maxlength="64" spellcheck="false" autocomplete="off"' }) + "</div>" +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center">' + S.btn(t.envoyer, "down", "ghost", null, " data-envoyer") +
+      '<span role="status" data-envoi style="font-size:13px;color:var(--ink2)"></span></div>', "c7");
+  }
+  function quand(u, lg) { return nb(u) !== null ? S.dateHeure(u * 1000, lg) : "—"; }
+  function systemeOs(lg, os) {
+    var t = T[lg];
+    if (!os) { return S.carteVide({ lg: lg, icone: "chip", titre: t.os, etat: "inconnu", texte: t.nonDispo, cls: "c5" }); }
+    var p = os.progress || {}, pd = os.pending || null, enCours = p.phase === "running";
+    var meta = pd && !pd.error ? (pd.count ? t.osMeta(pd.count) : t.osAJour) : "";
+    var h = "";
+    if (enCours) {
+      var pct = Math.max(0, Math.min(100, nb(p.pct) || 0));
+      h += '<div role="progressbar" aria-label="' + esc(t.osProg) + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pct) + '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px"><div style="width:' +
+        Math.max(3, pct) + '%;background:var(--G)"></div></div><p role="status" style="margin:0 0 12px;font-size:14px;color:var(--ink2)">' + esc(t.osEnCours(pct, p.action, p.step)) + "</p>";
+    } else {
+      if (p.phase === "done") { h += '<p role="status" style="margin:0 0 12px;font-size:14px;color:var(--ink2)">' + esc(t.osFait(p.action, quand(p.finished_unix, lg), p.reboot_required)) + "</p>"; }
+      if (p.phase === "failed") { h += '<p role="alert" style="margin:0 0 12px;font-size:14px;color:var(--errt)">' + esc(t.osEchec(p.failed_step || "?", quand(p.finished_unix, lg))) + "</p>"; }
+      if (pd && pd.error) { h += '<p style="margin:0 0 12px;font-size:14px;color:var(--ink2)">' + esc(pd.error) + "</p>"; }
+      else if (pd) { h += '<p style="margin:0 0 12px;font-size:14px;color:var(--ink2)">' + esc(t.osListe(quand(pd.lists_unix, lg))) + "</p>"; }
+    }
+    var off = !os.available || enCours ? " disabled" : "";
+    h += '<div style="display:flex;gap:10px;flex-wrap:wrap">' + S.btn(t.actualiser, "retry", "ghost", null, ' data-os="refresh"' + off) +
+      S.btn(t.mettreOs + (pd && pd.count ? " (" + pd.count + ")" : ""), "down", "ghost", null, ' data-os="upgrade"' + off) + "</div>";
+    if (!os.available) { h += '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.osAbsent) + "</p>"; }
+    return S.card("chip", t.os, meta, h, "c5");
+  }
+
+  function contenu(lg, d) {
+    var t = T[lg], p = d.page || {};
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + offre(lg, d) + reglages(lg, d) + historique(lg, p.hist) + "</div>" +
+      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + fichier(lg) + systemeOs(lg, p.os) + "</div>";
+    return S.inks(S.svgvars(html));
+  }
+
+  function b64(buf) {
+    var s = "", u = new Uint8Array(buf);
+    for (var i = 0; i < u.length; i++) { s += String.fromCharCode(u[i]); }
+    return btoa(s);
+  }
+
+  function brancher(main, d, o) {
+    if (!main) { return; }
+    // Accord à l'offre du hub : « Installer », « Programmer », « Retirer l'accord ».
+    main.querySelectorAll("[data-maj]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var lg = o.langue(), t = T[lg], act = b.getAttribute("data-maj"), id = Number(b.getAttribute("data-id")), v = b.getAttribute("data-version");
+        var envoyer = function (bouton) {
+          if (bouton) { bouton.disabled = true; }
+          o.api("/api/vigie/maj", { methode: "POST", corps: act === "annuler" ? { action: act } : { action: act, update_id: id } }).then(function () {
+            S.ouvrir(o, S.resultatHtml("ok", act === "annuler" ? t.accordRetire : t.accordDonne,
+              act === "annuler" ? t.accordRetire + "." : act === "programmer" ? t.accordProgramme(b.getAttribute("data-creneau")) : t.accordMaintenant, S.fermerBtn(lg, true)));
+          }, function (e) { S.ouvrir(o, S.resultatHtml("err", t.refus, S.message(e), S.fermerBtn(lg, true))); });
+        };
+        if (act === "annuler") { envoyer(b); return; }
+        var c = act === "programmer" ? t.confProgrammer(v, b.getAttribute("data-creneau")) : t.confInstaller(v);
+        S.ouvrir(o, S.fenetreHtml(c[0], "<p>" + esc(c[1]) + "</p>", S.annulerBtn(lg) +
+          S.btn(act === "programmer" ? t.programmerA(b.getAttribute("data-creneau")) : t.installer(v), act === "programmer" ? "clock" : "down", "solid", "var(--G)", " data-ok")), function (dlg) {
+          dlg.querySelector("[data-ok]").addEventListener("click", function (ev) { envoyer(ev.currentTarget); });
+        });
+      });
+    });
+    // Préférences des mises à jour : enregistrées à chaque changement, relues par la page.
+    var regler = function (corps) {
+      var lg = o.langue(), t = T[lg];
+      o.api("/api/vigie/settings", { methode: "POST", corps: corps }).then(function () { msgReglage = t.enregistre; return o.rafraichir(); },
+        function (e) { msgReglage = t.refusReglage + " : " + S.message(e); return o.rafraichir(); });
+    };
+    main.querySelectorAll("[data-canal]").forEach(function (b) {
+      b.addEventListener("click", function () { regler({ maj_canal: b.getAttribute("aria-pressed") === "true" ? null : b.getAttribute("data-canal") }); });
+    });
+    var sa = main.querySelector("#majAuto"), sc = main.querySelector("#majCreneau");
+    if (sa) { sa.addEventListener("change", function () { regler({ maj_auto: sa.value }); }); }
+    if (sc) { sc.addEventListener("change", function () { regler({ maj_creneau: sc.value || null }); }); }
+    var env = main.querySelector("[data-envoyer]");
+    if (env) {
+      env.addEventListener("click", function () {
+        var lg = o.langue(), t = T[lg], st = main.querySelector("[data-envoi]");
+        var f = main.querySelector("#majFichier").files[0], m = main.querySelector("#majManifeste").files[0], sha = main.querySelector("#majSha").value.trim();
+        if (!f) { st.textContent = t.manqueFichier; return; }
+        if (!m || m.size > MANIFESTE_MAX) { st.textContent = t.manqueManifeste; return; }
+        env.disabled = true;
+        st.textContent = t.envoi(f.name, S.taille(f.size, lg));
+        Promise.all([m.arrayBuffer(), f.arrayBuffer()]).then(function (b) {
+          return fetch("/api/update/upload?sha256=" + encodeURIComponent(sha), { method: "POST", credentials: "same-origin",
+            headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] });
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            if (!r.ok) { throw new Error(j.error || "HTTP " + r.status); }
+            S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
+          });
+        }).catch(function (e) {
+          S.ouvrir(o, S.resultatHtml("err", t.refus, S.message(e), S.fermerBtn(lg, true)));
+        });
+      });
+    }
+    main.querySelectorAll("[data-os]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var lg = o.langue(), t = T[lg], act = b.getAttribute("data-os"), c = t.osConfirm[act];
+        S.ouvrir(o, S.fenetreHtml(c[0], "<p>" + esc(c[1]) + "</p>", S.annulerBtn(lg) + S.btn(act === "upgrade" ? t.mettreOs : t.actualiser, act === "upgrade" ? "down" : "retry", "solid", "var(--ink)", " data-ok")), function (dlg) {
+          dlg.querySelector("[data-ok]").addEventListener("click", function (ev) {
+            ev.currentTarget.disabled = true;
+            o.api("/api/system/os", { methode: "POST", corps: { action: act } }).then(function () { S.fermer(o); }, function (e) {
+              S.ouvrir(o, S.resultatHtml("err", c[0].replace(/ \?$|\?$/, ""), S.message(e), S.fermerBtn(lg, true)));
+            });
+          });
+        });
+      });
+    });
+  }
+
+  Vigie.page({ onglet: "systeme.html", sous: "systeme-maj.html", titre: { fr: "Système", en: "System" }, intervalle: 30000, injoignable: false,
+    charger: charger, contenu: contenu, brancher: brancher });
+})();

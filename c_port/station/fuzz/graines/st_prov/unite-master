@@ -1,0 +1,2 @@
+[Service]
+ExecStart=/usr/local/libexec/rtkc/station-launcher.sh /usr/local/bin/rtkc-station-master

@@ -1,0 +1,9 @@
+services:
+  station:
+    environment:
+      RTKC_STORAGE_LOCK_DIR: /run/rtkc-storage-leases
+      RTKC_STORAGE_DATASETS: ${RTKC_STORAGE_DATASETS:?set the registered producer datasets}
+      HOST_MAINTENANCE_SOCKET: /run/rtkc-storage/control.sock
+    volumes:
+      - ${RTKC_STORAGE_LEASE_DIR:?set the private controller lease directory}:/run/rtkc-storage-leases
+      - ${RTKC_STORAGE_SOCKET_DIR:?set the private controller socket directory}:/run/rtkc-storage:ro

@@ -1,0 +1,696 @@
+openapi: 3.1.0
+info:
+  title: Hub de RTK Community — API des stations (proposition v1)
+  version: "1.0-proposition-2026-11-01b"
+  summary: Routes proposées entre une station (RTKBase) et le hub ; rien n'est appelé avant revue.
+  description: |
+    Résumé machine des propositions 1 à 12 de `docs/contrat-api/`. En cas d'écart, le document
+    en français fait foi. Statut au 1/11/2026 après la revue : routes de **lecture**
+    implémentées sur le hub de test (`x-statut: implémenté`) ; écritures proposées seulement
+    (`x-statut: implémenté`). Transport : HTTPS vérifié partout, VPN compris (document 13,
+    servi par le hub depuis le 1/11, port 8443) ; HTTP seulement sur la boucle locale (403
+    `https_required` sinon).
+
+    Règles communes : temps en UTC ISO 8601 à la milliseconde avec `Z` ; toute erreur est du JSON
+    (`Erreur`) ; en-tête `Api-Version` sur chaque réponse ; jeton de station dans
+    `Authorization: Bearer st1.<token_id>.<secret>`, jamais dans l'URL ; aucune coordonnée et aucun
+    secret dans les réponses aux stations. La station interroge, le hub répond : aucun appel du hub
+    vers la station.
+servers:
+  - url: https://10.88.0.1:8443/api/v1
+    description: hub joint par le tunnel WireGuard, certificat de l'AC du hub (document 13)
+  - url: http://127.0.0.1/api/v1
+    description: boucle locale, essais seulement
+security:
+  - jetonStation: []
+tags:
+  - name: canal
+    description: version, état, générations, télémétrie (documents 1 à 8)
+  - name: retour
+    description: ce que le hub rend à la station (documents 9 à 12)
+paths:
+  /meta:
+    get:
+      x-statut: implémenté
+      tags: [canal]
+      summary: Version et portées servies (document 1)
+      security: []
+      responses:
+        "200":
+          description: Méta-données publiques
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [api_version, supported, time_scale]
+                properties:
+                  api_version: { type: string, examples: ["1.0"] }
+                  server: { type: string }
+                  time_scale: { const: UTC }
+                  supported: { type: array, items: { type: string } }
+                  deprecated: { type: array, items: { type: string } }
+                  station_scopes: { type: array, items: { $ref: "#/components/schemas/Portee" } }
+  /station/status:
+    get:
+      x-statut: implémenté
+      tags: [canal]
+      summary: Santé et fraîcheur du flux vu du caster (document 3)
+      x-portee: status:read
+      responses:
+        "200":
+          description: État de la source, fenêtre de 10 s
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EtatFlux" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /streams/{mp}/health:
+    get:
+      x-statut: implémenté
+      tags: [canal]
+      summary: Même contenu que /station/status, pour les comptes humains (document 3)
+      parameters:
+        - { name: mp, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: État de la source, fenêtre de 10 s
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EtatFlux" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/generations:
+    get:
+      x-statut: implémenté
+      tags: [canal]
+      summary: Dernières générations (sessions de source, références) (document 4)
+      x-portee: status:read
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200":
+          description: Générations, la plus récente d'abord
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Enveloppe"
+                  - type: object
+                    properties:
+                      source_generation: { type: integer }
+                      reference_generation: { type: integer }
+                      generations:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            kind: { enum: [source, reference] }
+                            generation: { type: integer }
+                            started_at_utc: { type: string, format: date-time }
+                            ended_at_utc: { type: [string, "null"], format: date-time }
+                            reason: { type: string }
+                            caster_session_id: { type: [integer, "null"] }
+                            bytes: { type: [integer, "null"] }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/telemetry:
+    post:
+      tags: [canal]
+      summary: Télémétrie de l'hôte, du réseau et du récepteur (document 8)
+      x-statut: implémenté
+      x-portee: telemetry:write
+      parameters:
+        - $ref: "#/components/parameters/CleIdempotence"
+        - $ref: "#/components/parameters/GenerationSource"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Telemetrie" }
+      responses:
+        "202":
+          description: Accepté
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+                  next_after_s: { type: integer }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/position-check:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Contrôle de position par le réseau, les voisines et le PPP (document 9)
+      x-portee: status:read
+      responses:
+        "200":
+          description: Verdict et écarts à la position déclarée (aucune coordonnée)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControlePosition" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/position-check/history:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Historique agrégé des écarts réseau (document 9)
+      x-portee: status:read
+      parameters:
+        - { name: hours, in: query, schema: { type: number, minimum: 1, maximum: 744, default: 168 } }
+      responses:
+        "200":
+          description: Points agrégés
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        at_utc: { type: string, format: date-time }
+                        offset_enu_m: { $ref: "#/components/schemas/Enu" }
+                        verdict: { $ref: "#/components/schemas/Verdict" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/reference-change:
+    post:
+      tags: [retour]
+      summary: Déclarer un changement volontaire de coordonnée avant la nouvelle 1005 (document 9)
+      x-statut: implémenté
+      x-portee: reference:declare
+      parameters:
+        - $ref: "#/components/parameters/CleIdempotence"
+        - $ref: "#/components/parameters/GenerationSource"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mountpoint, effective_at_utc, reason]
+              properties:
+                mountpoint: { type: string }
+                expected_reference_generation: { type: integer }
+                effective_at_utc: { type: string, format: date-time }
+                reason: { enum: [new_survey, antenna_moved, network_suggestion, correction] }
+                comment: { type: string, maxLength: 200 }
+      responses:
+        "202":
+          description: Nouvelle génération de référence ouverte
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accepted: { type: boolean }
+                  reference_generation: { type: integer }
+        "412": { description: "`expected_reference_generation` n'est plus la référence courante" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/operations/{key}:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Consultation sans effet d'une écriture enregistrée (document 6)
+      x-portee: operations:read
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: kind, in: query, schema: { enum: [telemetry, reference_change, metadata] } }
+        - { name: body_sha256, in: query, schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" } }
+        - { name: lookup_id, in: query, schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" } }
+      responses:
+        "200":
+          description: Opération enregistrée ; réponse d'origine
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Enveloppe"
+                  - type: object
+                    properties:
+                      lookup_id: { type: [string, "null"] }
+                      key: { type: string, format: uuid }
+                      kind: { type: string }
+                      state: { const: committed }
+                      source_generation: { type: [integer, "null"] }
+                      reference_generation: { type: [integer, "null"] }
+                      body_sha256: { type: string }
+                      committed_at_utc: { type: string, format: date-time }
+                      status_code: { type: integer }
+                      result: { type: object }
+                      retention_min_s: { type: integer }
+        "404": { description: "opération inconnue (`operation_unknown`) : résultat incertain" }
+        "409": { description: "type ou corps différent (`operation_mismatch`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/stream-advice:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Constats codés sur le flux et action suggérée dans RTKBase (document 10)
+      x-portee: status:read
+      responses:
+        "200":
+          description: Constats de la dernière fenêtre
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_version: { type: string }
+                  mountpoint: { type: string }
+                  observed_at_utc: { type: string, format: date-time }
+                  stale_after_s: { type: integer }
+                  window_s: { type: integer }
+                  findings: { type: array, items: { $ref: "#/components/schemas/Constat" } }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/fleet-context:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Modes communs du réseau vus par l'agent réseau du hub, pour les agents de la station (document 19)
+      x-portee: status:read
+      responses:
+        "200":
+          description: Familles de constats vues au même moment sur plusieurs bases ; jamais le nom des autres bases
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_version: { type: string }
+                  mountpoint: { type: string }
+                  observed_at_utc: { type: string, format: date-time }
+                  stale_after_s: { type: integer }
+                  reporting: { type: integer, description: "stations qui rendent leurs agents (15 min)" }
+                  watched: { type: integer, description: "bases jugées par la surveillance du hub (5 min)" }
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        family: { type: string }
+                        label: { type: string }
+                        cause: { type: string }
+                        level: { enum: [info, warning, critical] }
+                        count: { type: integer }
+                        total: { type: integer }
+                        sources: { type: array, items: { enum: [hub, stations] } }
+                        includes_you: { type: boolean }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/events:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Événements du hub pour la station, en lecture longue (document 11)
+      x-portee: status:read
+      parameters:
+        - { name: after, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: wait_s, in: query, schema: { type: integer, minimum: 0, maximum: 60, default: 30 } }
+      responses:
+        "200":
+          description: Événements de `seq` > `after` (liste vide après `wait_s` sans nouveauté)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Enveloppe"
+                  - type: object
+                    properties:
+                      oldest_available_seq: { type: integer }
+                      last_seq: { type: integer }
+                      retention_days: { type: integer }
+                      events: { type: array, items: { $ref: "#/components/schemas/Evenement" } }
+                      next_after: { type: integer }
+        "409":
+          description: "`after` au-delà du dernier événement (code `cursor_ahead` : autre instance ou restauration)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Erreur" }
+        "410":
+          description: "`after` antérieur à la rétention (code `events_expired`)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Erreur" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/metadata:
+    get:
+      x-statut: implémenté
+      tags: [retour]
+      summary: Métadonnées déclarées (antenne IGS, récepteur) (document 12)
+      x-portee: status:read
+      responses:
+        "200":
+          description: Métadonnées et génération courante
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Metadonnees" }
+        default: { $ref: "#/components/responses/Erreur" }
+    put:
+      tags: [retour]
+      summary: Déclarer ou mettre à jour les métadonnées (document 12)
+      x-statut: implémenté
+      x-portee: metadata:write
+      parameters:
+        - { name: If-Match, in: header, required: true, schema: { type: string }, description: génération courante }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Metadonnees" }
+      responses:
+        "200":
+          description: Enregistré
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Metadonnees" }
+        "412": { description: génération de source périmée (generation_mismatch) }
+        "422": { description: "antenne inconnue de l'ANTEX IGS (code `antenna_unknown`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/update:
+    get:
+      tags: [retour]
+      summary: Mise à jour de la Station planifiée pour cette base (contrat 17), par le tunnel seulement
+      x-statut: implémenté
+      x-portee: status:read
+      responses:
+        "200": { description: "entrée planifiée : version, manifeste signé (Ed25519), fenêtre" }
+        "204": { description: rien de planifié }
+        "403": { description: "hors du tunnel WireGuard du hub (code `vpn_required`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/update/{id}/binary:
+    get:
+      tags: [retour]
+      summary: Binaire de la version planifiée (Range accepté) (contrat 17)
+      x-statut: implémenté
+      x-portee: status:read
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: binaire }
+        "206": { description: reprise }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/update/{id}/report:
+    post:
+      tags: [retour]
+      summary: État rapporté par la station (contrat 17)
+      x-statut: implémenté
+      x-portee: telemetry:write
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: { enum: [downloading, applied, confirmed, failed, rolled_back, skipped] }
+                version: { type: string }
+                reason: { type: string, maxLength: 500 }
+                duration_s: { type: number }
+                stream_gap_s: { type: number }
+      responses:
+        "200": { description: enregistré }
+        "409": { description: "état final déjà rapporté (code `state_final`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/receiver-update:
+    get:
+      tags: [retour]
+      summary: Ordre de mise à jour du firmware du récepteur pour cette base (contrat 18), par le tunnel seulement
+      x-statut: implémenté
+      x-portee: receiver:update
+      responses:
+        "200": { description: "ordre en cours : firmware (marque, produit, version, taille, SHA-256), manifeste signé, fenêtre" }
+        "204": { description: aucun ordre }
+        "403": { description: "portée absente (`scope_missing`) ou hors du tunnel (`vpn_required`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/receiver-update/{id}/file:
+    get:
+      tags: [retour]
+      summary: Fichier du firmware (Range accepté) (contrat 18)
+      x-statut: implémenté
+      x-portee: receiver:update
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      responses:
+        "200": { description: fichier }
+        "206": { description: reprise }
+        default: { $ref: "#/components/responses/Erreur" }
+  /station/receiver-update/{id}/report:
+    post:
+      tags: [retour]
+      summary: État rapporté par la station (contrat 18)
+      x-statut: implémenté
+      x-portee: receiver:update
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: { enum: [downloading, running, installed, failed, refused] }
+                reason: { type: string, maxLength: 500 }
+                before_version: { type: string }
+                after_version: { type: string }
+      responses:
+        "200": { description: enregistré (ou rejoué à l'identique) }
+        "409": { description: "état final différent déjà rapporté (code `state_final`)" }
+        default: { $ref: "#/components/responses/Erreur" }
+components:
+  securitySchemes:
+    jetonStation:
+      type: http
+      scheme: bearer
+      description: "`st1.<token_id>.<secret>` ; empreinte argon2 seule côté hub (document 2)"
+  parameters:
+    CleIdempotence:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, maxLength: 64 }
+      description: UUID ; rejouer la même clé et le même corps rend la réponse enregistrée (en-tête Idempotent-Replayed), sans nouvel effet (document 6)
+    GenerationSource:
+      name: If-Match
+      in: header
+      required: true
+      schema: { type: string, examples: ['"2"'] }
+      description: source_generation courante entre guillemets ; 412 generation_mismatch sinon, 428 si absent
+  responses:
+    Erreur:
+      description: Erreur (toujours JSON, document 5)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Erreur" }
+  schemas:
+    Enveloppe:
+      type: object
+      required: [api_version, mountpoint, hub_instance_id, time_scale, observed_at_utc, stale_after_s]
+      properties:
+        api_version: { type: string }
+        mountpoint: { type: string }
+        hub_instance_id: { type: string, format: uuid }
+        time_scale: { const: UTC }
+        observed_at_utc: { type: string, format: date-time }
+        stale_after_s: { type: integer, minimum: 1, maximum: 3600 }
+    Portee:
+      enum: ["status:read", "telemetry:write", "reference:declare", "metadata:write", "operations:read", "receiver:update"]
+    Erreur:
+      type: object
+      required: [error, code, retryable, request_id]
+      properties:
+        error: { type: string, description: message lisible, susceptible d'évoluer }
+        code: { type: string, description: code stable pour la logique du client }
+        retryable: { type: boolean }
+        retry_after_s: { type: [integer, "null"] }
+        request_id: { type: string }
+    Enu:
+      type: array
+      description: écart Est, Nord, Haut en mètres
+      items: { type: number }
+      minItems: 3
+      maxItems: 3
+    Verdict:
+      enum: [stable, moved, ambiguous, unknown]
+    EtatFlux:
+      type: object
+      description: voir le document 3 pour le détail des champs
+      properties:
+        api_version: { type: string }
+        mountpoint: { type: string }
+        observed_at_utc: { type: string, format: date-time }
+        time_scale: { const: UTC }
+        hub_instance_id: { type: string, format: uuid }
+        seq: { type: integer, description: "numéro de fenêtre ; égal au précédent = même fenêtre (document 3)" }
+        stale_after_s: { type: integer }
+        state: { type: string }
+        features:
+          type: array
+          items: { type: string }
+          description: "fonctions du hub (document 19) : « agents » (champ agents de la télémétrie accepté), « fleet_context » (/station/fleet-context servi)"
+        source:
+          type: object
+          properties:
+            connected: { type: boolean }
+            generation: { type: integer, description: source_generation }
+            source_generation: { type: integer }
+            connected_since_utc: { type: [string, "null"], format: date-time }
+        stream:
+          type: object
+          properties:
+            last_received_utc:
+              type: [object, "null"]
+              description: "type de message → date de dernière réception (UTC, ms), conservée d'une fenêtre à l'autre"
+              additionalProperties: { type: string, format: date-time }
+        position:
+          type: object
+          description: écarts seulement côté station ; la 1005 est celle émise par la station
+        health: { type: object }
+    Telemetrie:
+      type: object
+      required: [api_version, mountpoint, sample_id, observed_at_utc]
+      properties:
+        api_version: { type: string }
+        mountpoint: { type: string }
+        sample_id: { type: string, format: uuid, description: "égal à Idempotency-Key" }
+        observed_at_utc: { type: string, format: date-time }
+        time_scale: { const: UTC }
+        host: { type: object }
+        network: { type: object }
+        receiver: { type: object }
+        services: { type: object }
+        antenna: { type: object }
+        agents:
+          type: object
+          description: "résumé des agents de la station (document 19), envoyé seulement si status.features contient « agents »"
+          properties:
+            v: { type: integer }
+            steps: { type: integer }
+            learning_ratio: { type: [number, "null"] }
+            diagnoses:
+              type: array
+              maxItems: 20
+              items:
+                type: object
+                additionalProperties: false
+                properties:
+                  class: { type: string, maxLength: 64 }
+                  family: { type: string, maxLength: 64 }
+                  level: { enum: [info, warning, critical] }
+                  confidence: { type: number, minimum: 0, maximum: 1 }
+                  agents: { type: array, maxItems: 8, items: { type: string, maxLength: 16 } }
+                  since_utc: { type: [string, "null"] }
+    ControlePosition:
+      type: object
+      properties:
+        api_version: { type: string }
+        mountpoint: { type: string }
+        observed_at_utc: { type: string, format: date-time }
+        stale_after_s: { type: integer }
+        hub_instance_id: { type: string, format: uuid }
+        time_scale: { const: UTC }
+        reference:
+          type: object
+          properties:
+            source: { type: [string, "null"] }
+            generation: { type: integer, description: reference_generation }
+            reference_generation: { type: integer }
+            source_generation: { type: integer }
+        verdict: { $ref: "#/components/schemas/Verdict" }
+        accuracy_qualified: { const: false }
+        methods:
+          type: object
+          properties:
+            network:
+              type: object
+              properties:
+                verdict: { $ref: "#/components/schemas/Verdict" }
+                identifiable: { type: boolean }
+                stations_linked: { type: integer }
+                offset_enu_m: { $ref: "#/components/schemas/Enu" }
+                final_weight: { type: number }
+            rtk_links:
+              type: array
+              items:
+                type: object
+                properties:
+                  reference: { type: string }
+                  baseline_km: { type: number }
+                  status: { type: string }
+                  fixed_ratio: { type: number }
+                  offset_enu_m: { $ref: "#/components/schemas/Enu" }
+                  sigma_u_m: { type: number }
+                  common_signals: { type: string }
+            ppp:
+              type: object
+              properties:
+                status: { type: string }
+                offset_enu_m: { $ref: "#/components/schemas/Enu" }
+                sigma_u_m: { type: number }
+        drift_mm_per_day:
+          type: [object, "null"]
+          properties:
+            e: { type: number }
+            n: { type: number }
+            u: { type: number }
+            over_hours: { type: number }
+        suggested_delta_enu_m:
+          oneOf:
+            - $ref: "#/components/schemas/Enu"
+            - type: "null"
+          description: jamais appliqué par le hub ; décision du propriétaire
+    Constat:
+      type: object
+      required: [code, severity]
+      properties:
+        code:
+          enum: [antenna_generic, antenna_mismatch, reference_msg_missing, legacy_obs_duplicate,
+                 legacy_obs_only, ephemeris_missing, rate_irregular, epoch_off_grid,
+                 half_cycle_frequent, signal_variants, msm_undecoded]
+        severity: { enum: [info, warning, critical] }
+        evidence: { type: object }
+        effect: { type: string }
+        rtkbase_action: { type: [string, "null"] }
+    Evenement:
+      type: object
+      required: [seq, at_utc, type, severity, message]
+      properties:
+        seq: { type: integer }
+        at_utc: { type: string, format: date-time }
+        type:
+          enum: [state_changed, alert_opened, alert_closed, position_verdict, reference_changed,
+                 advice_changed, token_rotation_due, operator_message]
+        severity: { enum: [info, warning, critical] }
+        message: { type: string }
+        data: { type: object }
+    Metadonnees:
+      type: object
+      description: |
+        Corps du PUT (proposé). La lecture (implémentée) rend l'enveloppe, `generation`
+        (source_generation), `declared` (`{doc, revision, updated_at_utc}` ou null) et
+        `from_rtcm_1033` (antenne, numéros de série, récepteur, micrologiciel).
+      properties:
+        api_version: { type: string }
+        mountpoint: { type: string }
+        generation: { type: integer }
+        antenna:
+          type: object
+          properties:
+            igs_type: { type: string, maxLength: 20 }
+            radome: { type: string, maxLength: 4 }
+            serial: { type: [string, "null"] }
+            arp_height_m: { type: [number, "null"], description: "repère au sol → ARP, positif vers le haut" }
+            eccentricity_en_m: { type: [array, "null"], items: { type: number }, minItems: 2, maxItems: 2 }
+            height_reference: { const: ARP }
+        receiver:
+          type: object
+          properties:
+            model: { type: string }
+            firmware: { type: [string, "null"] }
+            serial: { type: [string, "null"] }
+            msm_level: { enum: [4, 5, 6, 7] }
+            rate_hz: { type: number }
+        signals_declared:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+        updated_at_utc: { type: string, format: date-time }

@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# CI du dépôt de la Station (posée par l'outil d'export du dépôt du hub).
+# Tout se prouve ici, sans le hub : construction gcc-14 et clang 18 sans avertissement, parité au
+# bit près avec la Station Rust de référence, bancs sur 127.0.0.1, ASan, valgrind, fuzz, essais
+# de la référence Rust et de l'installation, licences, secrets, contrôles de publication.
+# Aucune connexion extérieure pendant les essais ; aucun secret utilisé ; droits en lecture seule.
+# Un brouillon ne lance que les contrôles courts (socle, secrets, publication) : minutes d'Actions comptées.
+name: Station
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: station-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Le socle GNSS et le contrat sont des copies du dépôt du hub (fichier EXPORT) : ils ne se
+  # modifient pas ici. Toute différence avec les empreintes de l'export fait échouer la CI.
+  socle:
+    name: socle et contrat identiques à l'export
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Empreintes du socle et du contrat
+        run: |
+          set -eu
+          motif='^[0-9a-f]{64}  (c_port/(src|engine/src|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/|c_port/tests/harness\.c$|docs/contrat-api/)'
+          grep -E "$motif" EXPORT > "$RUNNER_TEMP/attendu.txt"
+          sha256sum -c --quiet "$RUNNER_TEMP/attendu.txt"
+          find c_port/src c_port/engine/src c_port/include/c_port c_port/include/gnss_codec \
+            c_port/include/gnss_engine c_port/include/gc_test c_port/include/ge_test \
+            c_port/tests/harness.c docs/contrat-api -type f | LC_ALL=C sort > "$RUNNER_TEMP/present.txt"
+          cut -c67- "$RUNNER_TEMP/attendu.txt" | LC_ALL=C sort | diff - "$RUNNER_TEMP/present.txt"
+
+  # Aucun secret dans Git, sur tout l'historique. gitleaks à version et empreinte fixées (les
+  # mêmes que dans le dépôt du hub) ; faux secrets des essais déclarés par valeur dans .gitleaks.toml.
+  secrets:
+    name: secrets (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: |
+          set -eu
+          version=8.30.1
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/${archive}" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --redact --no-banner --exit-code 1
+
+  # Contrôles de publication : aucun nom interdit, aucune mention de la salle blanche, aucun lien
+  # interne mort (tools/controle_publication.py, d'abord son propre essai).
+  publication:
+    name: contrôles de publication
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Noms, salle blanche, liens
+        run: |
+          set -eu
+          python3 -I tools/controle_publication.py --essai
+          python3 -I tools/controle_publication.py
+
+  preuves:
+    name: ${{ matrix.cible }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cible: [normes, test, asan, valgrind]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 clang-18 valgrind python3-cryptography \
+            libevent-dev libjansson-dev libssl-dev zlib1g-dev libfaketime
+          # libfaketime : le banc des chaînes sous valgrind ralentit l'horloge (station-chaines/banc).
+          # Les bancs s'isolent dans un espace réseau privé (unshare -r -n).
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          unshare -r -n true
+      # Version de Rust fixée par rust-toolchain.toml (décision du propriétaire du 08/12/2026).
+      - name: Rust (version fixée)
+        run: |
+          set -eu
+          rustup toolchain install
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oracle
+      - name: Dépendances Rust (hors ligne ensuite)
+        run: |
+          set -eu
+          cargo fetch --locked --manifest-path oracle/Cargo.toml
+          for o in c_port/oracle-station*/; do cargo fetch --locked --manifest-path "$o/Cargo.toml"; done
+      - name: make ${{ matrix.cible }}
+        run: make -C c_port ST16CARGO="$RUNNER_TEMP/st16" FUZZ_SECONDS=30 ${{ matrix.cible }}
+
+  # Fuzz (libFuzzer, clang, ASan + UBSan) : FUZZ_SECONDS par cible, comme `make fuzz`, mais une
+  # tâche par module (chaque prérequis de fuzz-station, lu dans le Makefile : un module ajouté est
+  # fuzzé sans toucher ce fichier). En une seule tâche, compilation (2 min par cible) et fuzz
+  # dépassaient 2 h (14/12/2026) ; un module prend au plus 30 min environ.
+  fuzz-modules:
+    name: fuzz (liste des modules)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.liste.outputs.modules }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prérequis de fuzz-station
+        id: liste
+        run: |
+          set -eu
+          # -p -q : base de règles de make, sans rien lancer (code de retour non nul attendu).
+          { make -s -C c_port -p -q fuzz-station 2>/dev/null || true; } \
+            | sed -n 's/^fuzz-station:\(.*\)$/\1/p' | tr ' ' '\n' | grep -E '^fuzz-station-[a-z]+$' \
+            | sort -u > "$RUNNER_TEMP/modules.txt"
+          cat "$RUNNER_TEMP/modules.txt"
+          test "$(wc -l < "$RUNNER_TEMP/modules.txt")" -ge 2
+          echo "modules=$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))' < "$RUNNER_TEMP/modules.txt")" >> "$GITHUB_OUTPUT"
+
+  fuzz:
+    name: fuzz (${{ matrix.module }})
+    needs: fuzz-modules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.fuzz-modules.outputs.modules) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 libevent-dev libjansson-dev libssl-dev zlib1g-dev
+      - name: make ${{ matrix.module }}
+        run: make -C c_port FUZZ_SECONDS=30 ${{ matrix.module }}
+
+  # Station Rust de référence (figée) : formatage, lint et essais, avec la version de Rust fixée.
+  rust:
+    name: référence Rust (fmt, clippy, essais)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Station Rust de référence : dans oracle/, référence de test, jamais livrée.
+    defaults:
+      run:
+        working-directory: oracle
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust (version fixée, rustfmt et clippy)
+        run: |
+          set -eu
+          rustup toolchain install
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oracle
+      - name: Formatage
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Essais
+        run: cargo test --locked --workspace
+
+  # Installation, mises à jour et retour arrière (deploy/station) : chaque essai, contre la
+  # Station C et contre la Station Rust de référence. Sans réseau, sans matériel, sans service.
+  deploy:
+    name: installation et mises à jour (deploy/station)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 libevent-dev libjansson-dev libssl-dev zlib1g-dev
+      - name: Rust (version fixée)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: oracle
+      - name: Programmes (Station C, Station Rust de référence)
+        run: |
+          set -eu
+          make -s -C c_port -j"$(nproc)" BUILD="$RUNNER_TEMP/c" all
+          cargo build --locked --manifest-path oracle/Cargo.toml -p rtkc-station
+      - name: Essais de deploy/station
+        run: |
+          set -eu
+          C="$RUNNER_TEMP/c"; R="$PWD/oracle/target/debug"
+          for garde in "$C/rtkc-station" "$R/rtkc-station"; do
+            STATION_TEST_GUARD="$garde" bash deploy/station/test-station-launcher.sh
+          done
+          for p in "$C" "$R"; do
+            python3 deploy/station/test-import-source.py "$p/rtkc-station" "$p/rtkc-station-master"
+            python3 deploy/station/test-native-launcher.py "$p/rtkc-station" "$p/rtkc-station-master"
+          done
+          python3 deploy/station/test_unites_station.py
+          python3 deploy/station/test-review-install.py
+          python3 deploy/station/test-install-umask.py
+          python3 deploy/station/test-install-lien.py
+          python3 deploy/station/test-reprise-ancienne.py
+          python3 deploy/station/test-heure-unite.py
+          python3 deploy/station/test-rollback-catalogue.py
+          python3 deploy/station/test-station-request.py
+
+  # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
+  # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et
+  # vient de crates.io. cargo-deny à version fixée, construit depuis crates.io (--locked).
+  licences:
+    name: licences
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Texte de la licence (AGPL-3.0)
+        run: echo "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0  LICENSE" | sha256sum -c
+      - name: Rust (version fixée)
+        run: rustup toolchain install
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ runner.os }}-0.22.3
+      - name: cargo-deny 0.22.3
+        run: |
+          set -eu
+          command -v cargo-deny >/dev/null 2>&1 || cargo install cargo-deny --version 0.22.3 --locked
+          cargo-deny --version
+      - name: Licences et origines (référence Rust, puis chaque oracle)
+        run: |
+          set -eu
+          # --all-features : aussi les paquets des fonctions optionnelles (tous dans le Cargo.lock).
+          cargo deny --all-features --manifest-path oracle/Cargo.toml check licenses sources
+          for o in c_port/oracle-station*/; do
+            echo "== $o"
+            cargo deny --all-features --manifest-path "$o/Cargo.toml" check licenses sources
+          done

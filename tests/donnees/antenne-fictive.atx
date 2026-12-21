@@ -1,0 +1,24 @@
+     1.4            M                                       ANTEX VERSION / SYST
+A                                                           PCV TYPE / REFANT   
+Fichier d'essai fabrique pour RTK Community : valeurs           COMMENT             
+inventees, aucune calibration reelle. Ne pas utiliser       COMMENT             
+pour un calcul de position.                                 COMMENT             
+                                                            END OF HEADER       
+                                                            START OF ANTENNA    
+AS-ANT3BCAL01   NONE                                        TYPE / SERIAL NO    
+FIELD               ESSAI                    1    15-DEC-26 METH / BY / # / DATE
+     0.0                                                    DAZI                
+     0.0  80.0   5.0                                        ZEN1 / ZEN2 / DZEN  
+     2                                                      # OF FREQUENCIES    
+ESSAI_0001                                                  SINEX CODE          
+VALEURS INVENTEES POUR LES ESSAIS                           COMMENT             
+   G01                                                      START OF FREQUENCY  
+      1.50      2.00     60.00                              NORTH / EAST / UP   
+   NOAZI    0.00    0.39    0.77    1.11    1.41    1.66    1.85    1.96    2.00    1.96    1.85    1.66    1.41    1.11    0.77    0.39    0.00
+   G01                                                      END OF FREQUENCY    
+   G02                                                      START OF FREQUENCY  
+     -1.00      4.00     50.00                              NORTH / EAST / UP   
+   NOAZI    0.00    0.59    1.15    1.67    2.12    2.49    2.77    2.94    3.00    2.94    2.77    2.49    2.12    1.67    1.15    0.59    0.00
+   G02                                                      END OF FREQUENCY    
+                                                            END OF ANTENNA      
+                                                            START OF ANTENNA    

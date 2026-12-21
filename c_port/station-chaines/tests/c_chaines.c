@@ -1,0 +1,220 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Contrôles propres au C du moteur des chaînes : plafonds d'`AuthAttempts` (10 essais par
+ * adresse et par minute, 1 024 adresses), champs NTRIP refusés, `Selector` sans récepteur. */
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <event2/event.h>
+
+#include "gc_test/harness.h"
+#include "station/st_lcaster.h"
+#include "station/st_ntrip.h"
+#include "station/st_route.h"
+#include "station/st_chaines.h"
+#include "station/st_shared.h"
+#include "gnss_codec/gc_frame.h"
+#include "gnss_codec/gc_station.h"
+
+#define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
+
+static void sink(void *arg, const uint8_t *f, size_t n)
+{
+    (void)arg;
+    (void)f;
+    (void)n;
+}
+
+/* Trame 1033 complète annoncée par un récepteur. */
+static size_t frame_1033(const char *model, const char *fw, uint8_t *out, size_t cap)
+{
+    gc_receiver_info *i = calloc(1, sizeof *i);
+    uint8_t pl[GC_1033_MAX_LEN];
+    size_t pn = 0, n = 0;
+    if (!i) return 0;
+    i->station_id = 7;
+    gc_rtcm_str_set(&i->antenna, "TRM57971.00", 11);
+    gc_rtcm_str_set(&i->receiver, model, strlen(model));
+    gc_rtcm_str_set(&i->firmware, fw, strlen(fw));
+    if (gc_encode_1033(i, pl, sizeof pl, &pn) != GC_OK || gc_encode_frame(pl, pn, out, cap, &n) != GC_OK) n = 0;
+    free(i);
+    return n;
+}
+
+/* Propre au C (données Vigie) : matériel annoncé dans le 1033 du récepteur, lu avant réécriture. */
+static void c_announced(void)
+{
+    static const char T[] = "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"serial\"\n"
+                            "device = \"/dev/ttyACM0\"\nbaud = 115200\n";
+    st_config cfg;
+    CHECK("annonce : configuration", st_config_parse(T, sizeof T - 1, &cfg));
+    st_pipeline_status ps = {.id = "base"};
+    int64_t sw[256];
+    ps.switch_times_ms = sw;
+    st_router *r = st_router_new(&cfg, &cfg.pipelines[0], &ps, sink, sink, nullptr);
+    CHECK("annonce : routeur", r != nullptr);
+    uint8_t f[GC_MAX_FRAME];
+    size_t n = frame_1033("SEPT MOSAIC-X5\x01  ", "4.14.4", f, sizeof f);
+    CHECK("annonce : trame", n > 0);
+    CHECK("annonce : rien avant", !ps.announced.has);
+    /* Une époque d'observations (MSM4 sans satellite) rend l'entrée active. */
+    static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    uint8_t m[64];
+    size_t mn = 0;
+    CHECK("annonce : époque", gc_encode_frame(MSM, sizeof MSM, m, sizeof m, &mn) == GC_OK);
+    if (r && n && mn) {
+        (void)st_router_input(r, 0, 1, m, mn, 900);
+        (void)st_router_input(r, 0, 1, f, n, 1000);
+        CHECK("annonce : modèle, micrologiciel, antenne",
+              ps.announced.has && ps.announced.at_ms == 1000 && !strcmp(ps.announced.receiver, "SEPT MOSAIC-X5") &&
+                  !strcmp(ps.announced.firmware, "4.14.4") && !strcmp(ps.announced.antenna, "TRM57971.00") &&
+                  !ps.announced.receiver_serial[0]);
+        n = frame_1033("U-BLOX ZED-F9P", "HPG 1.32", f, sizeof f);
+        (void)st_router_input(r, 0, 1, f, n, 2000);
+        CHECK("annonce : remplacée", !strcmp(ps.announced.receiver, "U-BLOX ZED-F9P") && ps.announced.at_ms == 2000);
+    }
+    st_router_free(r);
+    st_config_free(&cfg);
+}
+
+/* Relance des sources NTRIP (`POST /api/outputs/reconnect`) : un fichier rejoué en boucle
+ * alimente une source NTRIP vers un port fermé ; elle passe en attente (`retry`), la relance
+ * remet l'attente à zéro. */
+typedef struct {
+    st_chaines *ch;
+    st_shared *sh;
+    struct event_base *base;
+    int step;
+    size_t relaunched;
+    int64_t retry_before, retry_after;
+    bool waited;
+} rc_t;
+
+static void rc_tick(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    rc_t *t = arg;
+    st_output_status *os = st_shared_output_mut(t->sh, 0, 0);
+    t->step++;
+    if (!t->waited && os && os->state && !strcmp(os->state, "retry") && os->has_next_retry_ms) {
+        t->waited = true;
+        t->retry_before = os->next_retry_ms;
+        t->relaunched = st_chaines_reconnect_now(t->ch);
+        t->retry_after = os->has_next_retry_ms ? os->next_retry_ms : -1;
+    }
+    if (t->waited || t->step > 200) event_base_loopbreak(t->base);
+}
+
+static void c_reconnect(void)
+{
+    char dir[] = "/tmp/c-chaines-relance-XXXXXX";
+    if (!mkdtemp(dir)) return;
+    static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    uint8_t m[64];
+    size_t mn = 0;
+    char path[256];
+    snprintf(path, sizeof path, "%s/flux.rtcm3", dir);
+    FILE *f = fopen(path, "wb");
+    if (f && gc_encode_frame(MSM, sizeof MSM, m, sizeof m, &mn) == GC_OK)
+        for (int k = 0; k < 50; k++) fwrite(m, 1, mn, f);
+    if (f) fclose(f);
+    char toml[2048];
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s\"\n"
+             "realtime = true\nrepeat = true\n[[pipeline.output]]\nkind = \"ntrip\"\nhost = \"127.0.0.1\"\n"
+             "port = 9\nmountpoint = \"RELANCE\"\n[[pipeline]]\nid = \"suspendue\"\nenabled = false\n"
+             "[[pipeline.input]]\nkind = \"file\"\npath = \"%s\"\n[[pipeline.output]]\nkind = \"ntrip\"\n"
+             "host = \"127.0.0.1\"\nport = 9\nmountpoint = \"ARRET\"\n",
+             path, path);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("relance : configuration", ok);
+    if (!ok) return;
+    rc_t t = {.base = event_base_new()};
+    t.sh = t.base ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    t.ch = t.sh ? st_chaines_start(t.base, &cfg, dir, t.sh, &co) : nullptr;
+    CHECK("relance : chaînes lancées", t.ch != nullptr);
+    CHECK("relance : rien en attente au départ", st_chaines_reconnect_now(t.ch) == 0);
+    CHECK("relance : sans moteur", st_chaines_reconnect_now(nullptr) == 0);
+    /* Enregistrements (page Vigie) : aucune sortie RINEX avec envoi dans ces chaînes. */
+    CHECK("renvoi RINEX : aucune sortie RINEX avec envoi", st_chaines_push_retry_now(t.ch) == 0);
+    CHECK("renvoi RINEX : sans moteur", st_chaines_push_retry_now(nullptr) == 0);
+    struct event *tick = t.ch ? event_new(t.base, -1, EV_PERSIST, rc_tick, &t) : nullptr;
+    struct timeval tv = {0, 50000};
+    if (tick && event_add(tick, &tv) == 0) event_base_dispatch(t.base);
+    CHECK("relance : source en attente après un refus", t.waited);
+    CHECK("relance : une source relancée, attente remise à zéro",
+          t.relaunched == 1 && t.retry_after >= 0 && t.retry_after <= t.retry_before);
+    if (tick) event_free(tick);
+    if (t.ch) {
+        st_chaines_stop(t.ch);
+        for (int k = 0; k < 100 && !st_chaines_finished(t.ch); k++) event_base_loop(t.base, EVLOOP_NONBLOCK);
+        st_chaines_free(t.ch);
+    }
+    st_shared_free(t.sh);
+    if (t.base) event_base_free(t.base);
+    st_config_free(&cfg);
+    unlink(path);
+    rmdir(dir);
+}
+
+/* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
+ * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
+ * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
+ * d'un octet nul est refusée, comme en Rust. */
+static void c_octets_nuls(void)
+{
+    static const char H[] = "GET /MP\0x HTTP/1.1\r\nAuthorization: Basic dTpw\0z\r\n\r\n";
+    st_lc_request rq;
+    CHECK("en-tête à octets nuls lu", st_lc_parse_request(H, sizeof H - 1, &rq));
+    CHECK("chemin entier, octet nul compris", rq.path_len == 5 && memcmp(rq.path, "/MP\0x", 5) == 0);
+    CHECK("autorisation entière, octet nul compris",
+          rq.authorization_len == 12 && memcmp(rq.authorization, "Basic dTpw\0z", 12) == 0);
+    st_lc_settings s = {.mountpoint = "MP", .user = "u", .password = "p", .name = "x"};
+    CHECK("autorisation suivie d'un octet nul refusée",
+          !st_lc_authorized_n(&s, rq.authorization, rq.authorization_len));
+    CHECK("octet nul final : refusé (ce n'est pas un blanc pour trim)", !st_lc_authorized_n(&s, "Basic dTpw\0", 11));
+    CHECK("la même sans l'octet nul acceptée", st_lc_authorized_n(&s, "Basic dTpw", 10) && st_lc_authorized(&s, "Basic dTpw"));
+    st_lc_request_free(&rq);
+}
+
+void run_c_specific(void)
+{
+    c_octets_nuls();
+    c_reconnect();
+    c_announced();
+    st_lc_attempts a = {0};
+    uint8_t ip[16] = {0};
+    int ok = 0;
+    for (int i = 0; i < 12; i++) ok += st_lc_attempts_allow(&a, ip, 1000) == 1;
+    CHECK("dix essais par adresse", ok == 10);
+    CHECK("minute écoulée", st_lc_attempts_allow(&a, ip, 61000) == 1);
+    for (int i = 1; i < 1100; i++) {
+        ip[0] = (uint8_t)(i & 0xff);
+        ip[1] = (uint8_t)(i >> 8);
+        (void)st_lc_attempts_allow(&a, ip, 62000);
+    }
+    CHECK("1 024 adresses au plus", a.n == 1024);
+    ip[0] = 0xfe;
+    ip[1] = 0xfe;
+    CHECK("adresse de trop refusée", st_lc_attempts_allow(&a, ip, 62000) == 0);
+    st_lc_attempts_free(&a);
+
+    CHECK("champ propre", st_ntrip_field_ok("MP_1"));
+    CHECK("fin de ligne refusée", !st_ntrip_field_ok("MP\r\nX: y"));
+    CHECK("DEL refusé", !st_ntrip_field_ok("a\x7f"));
+
+    st_selector s;
+    CHECK("selector vide", st_selector_init(&s, 0, 1000));
+    bool sw = false;
+    CHECK("tic sans entrée", !st_selector_on_tick(&s, 5));
+    (void)sw;
+    st_selector_free(&s);
+}

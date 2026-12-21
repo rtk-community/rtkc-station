@@ -1,0 +1,3 @@
+GET
+/api/pilier/history?chain=base&hours=48
+

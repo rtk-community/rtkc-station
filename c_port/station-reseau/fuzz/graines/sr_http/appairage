@@ -1,0 +1,5 @@
+POST
+/api/pairing/start
+content-type: application/json
+
+{"url":"https://127.0.0.1:1","pipelines":["base"],"code":1}

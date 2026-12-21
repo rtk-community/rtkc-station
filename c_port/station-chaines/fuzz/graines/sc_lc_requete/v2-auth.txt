@@ -1,0 +1,6 @@
+GET /MP HTTP/1.1
+Host: 127.0.0.1
+Ntrip-Version: Ntrip/2.0
+User-Agent: NTRIP essai/1.0
+Authorization: Basic dTpw
+

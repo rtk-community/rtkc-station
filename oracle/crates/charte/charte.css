@@ -1,0 +1,131 @@
+/*
+ * Charte commune du hub et de la Station (décision du propriétaire, 11/11/2026 :
+ * « le hub est mieux, aligne Station dessus »). Une seule source, lue à la compilation par les
+ * deux programmes (include_str!) et servie à /charte.css (hub) et /ui/charte.css (Station).
+ *
+ * 1. Jetons du hub, recopiés tels quels de crates/hub/static/index.html (couleurs des thèmes clair
+ *    et sombre, polices, ombres) : le hub les redéclare à l'identique, rien ne change chez lui.
+ * 2. Encres de texte lisibles (contraste AA, 4,5:1) pour les états vert, orange et rouge.
+ * 3. Noms de la Station (--bg, --card, --line, --ok, --err) rattachés aux jetons du hub.
+ * 4. Éléments communs nouveaux : pastille d'état (Relié, Prêt à activer, En service,
+ *    Interrompu…) avec halo lent qui respire quand l'état est vivant, bloc « Cause probable /
+ *    Que faire », état vide avec pictogramme. Tout mouvement s'arrête avec prefers-reduced-motion.
+ */
+:root {
+  color-scheme: light;
+  --page: #f4f4f1; --surface: #fcfcfb; --surface-2: #f0efec;
+  --hover: rgba(42,120,214,.06); --sel: rgba(42,120,214,.13);
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #6e6c66; --axis-ink: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,.13);
+  --accent: #2a78d6; --link: #1c5cab; --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a; --s4: #eda100;
+  --good: #0ca30c; --warn: #fab219; --crit: #d03b3b; --info: #2a78d6; --neutral: #898781;
+  --crit-ink: #b42323;
+  --ctl: #84837d; --tab-on: #2470cd; --tab-on-ink: #fff;
+  --cov-mosaic: #0b6b35; --cov-um980: #6cbf3a;
+  --shadow: 0 10px 30px rgba(0,0,0,.18); --shadow-sm: 0 2px 8px rgba(0,0,0,.12);
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --font-titres: "Bricolage Grotesque", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+/* Police des titres (maquette Vigie) : Bricolage Grotesque (SIL OFL 1.1), servie par le hub C et la Station C
+   seulement ; ailleurs, ou le temps qu'elle arrive, police du système (font-display: swap). */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  src: url("/polices/BricolageGrotesque-variable.ttf") format("truetype");
+  font-weight: 200 800; font-stretch: 75% 100%; font-display: swap;
+}
+/* Thème : automatique (système), clair ou sombre (choix gardé dans le navigateur, attribut data-theme). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #262624;
+    --hover: rgba(57,135,229,.09); --sel: rgba(57,135,229,.2);
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9c9a92;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.13);
+    --accent: #3987e5; --link: #86b6ef; --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --info: #3987e5;
+    --crit-ink: #ef7d7d;
+    --ctl: #7a7972;
+    --cov-mosaic: #1f9a4f; --cov-um980: #8ccf4a;
+    --shadow: 0 10px 30px rgba(0,0,0,.6); --shadow-sm: 0 2px 8px rgba(0,0,0,.5);
+  }
+}
+:root[data-theme=dark] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #262624;
+    --hover: rgba(57,135,229,.09); --sel: rgba(57,135,229,.2);
+    --ink: #f0efec; --ink-2: #c3c2b7; --muted: #9c9a92;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,.13);
+    --accent: #3987e5; --link: #86b6ef; --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --info: #3987e5;
+    --crit-ink: #ef7d7d;
+    --ctl: #7a7972;
+    --cov-mosaic: #1f9a4f; --cov-um980: #8ccf4a;
+    --shadow: 0 10px 30px rgba(0,0,0,.6); --shadow-sm: 0 2px 8px rgba(0,0,0,.5);
+  }
+/* Couleurs pour daltoniens (menu Affichage, attribut data-cvd=on, choix gardé dans le navigateur) : bleu, jaune et
+   vermillon de la maquette Vigie (docs/maquettes/station-accueil/vigie/accueil-alerte-daltonien.html), dans les deux thèmes. */
+:root[data-cvd=on] {
+    --good: #0072B2; --warn: #946C00; --crit: #B33100;
+    --good-ink: #00527F; --warn-ink: #6A4D00; --crit-ink: #932800;
+  }
+@media (prefers-color-scheme: dark) {
+  :root[data-cvd=on]:not([data-theme=light]) {
+    --good: #56B4E9; --warn: #F0E442; --crit: #FF7A45;
+    --good-ink: #56B4E9; --warn-ink: #F0E442; --crit-ink: #FF7A45;
+  }
+}
+:root[data-cvd=on][data-theme=dark] {
+    --good: #56B4E9; --warn: #F0E442; --crit: #FF7A45;
+    --good-ink: #56B4E9; --warn-ink: #F0E442; --crit-ink: #FF7A45;
+  }
+:root[data-theme=light] { color-scheme: light; }
+
+/* Titres de page et de carte (h1, h2) dans la police des titres, comme la maquette Vigie ; tout le
+   reste garde la police du système. */
+h1, h2 { font-family: var(--font-titres); }
+
+/* 2. Encres de texte des états (sur --surface et --page : 4,5:1 au moins dans les deux thèmes). */
+:root { --good-ink: #0a6e0a; --warn-ink: #8a5200; --info-ink: #1c5cab; --radius: 8px; --radius-lg: 12px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --good-ink: #6fd46f; --warn-ink: #f2be4a; --info-ink: #86b6ef; } }
+:root[data-theme=dark] { --good-ink: #6fd46f; --warn-ink: #f2be4a; --info-ink: #86b6ef; }
+
+/* 3. Noms de la Station. */
+:root { --bg: var(--page); --card: var(--surface); --panel: var(--surface); --line: var(--border); --ok: var(--good); --err: var(--crit); }
+
+/* 4. Pastille d'état commune : même dessin que les pastilles du hub (.pill), un mot par état.
+ *    relie / service (vert), pret (bleu), incomplet (orange), interrompu (rouge), sinon gris. */
+.etat { --c: var(--neutral); display: inline-flex; width: max-content; max-width: 100%; align-items: center; gap: 6px; padding: 0 10px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; line-height: 24px; white-space: nowrap; color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.etat::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.etat.relie, .etat.service, .etat.good { --c: var(--good); }
+.etat.pret, .etat.info { --c: var(--info); }
+.etat.incomplet, .etat.warn { --c: var(--warn); }
+.etat.interrompu, .etat.crit { --c: var(--crit); }
+/* Vivant (liaison établie, service vérifié) : halo lent qui respire autour du point. */
+.etat.live::before { animation: charte-halo 3.2s ease-in-out infinite; }
+@keyframes charte-halo { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 55%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 0%, transparent); } }
+
+/* Diagnostic en clair sous une raison orange ou rouge : « Cause probable », « Que faire ». */
+.diagnose { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 6px 0 0; font-size: 13px; }
+.diagnose dt { color: var(--ink-2); font-weight: 600; }
+.diagnose dd { margin: 0; }
+
+/* État vide : un pictogramme, une phrase. */
+.vide { display: flex; align-items: center; gap: 10px; padding: 14px; color: var(--ink-2); }
+.vide svg { flex: none; width: 28px; height: 28px; color: var(--accent); opacity: .85; }
+
+/* Règle commune (propriétaire, 11/11) : aucun bouton destructeur en rouge au repos. « Refuser »,
+ * « Supprimer », « Révoquer », « Archiver »… sont des boutons secondaires neutres ; le rouge
+ * n'apparaît que dans la confirmation (fenêtre du hub, formulaire de confirmation de la
+ * Station), qui dit ce qui s'arrête. */
+.btn.danger:not(dialog .btn),
+button.danger:not(form button):not(dialog button) {
+  color: var(--ink) !important; background: var(--surface-2) !important;
+  border-color: var(--border) !important; font-weight: 500 !important;
+}
+.btn.danger:not(dialog .btn):hover,
+button.danger:not(form button):not(dialog button):hover { background: var(--hover) !important; }
+
+@media (prefers-reduced-motion: reduce) { .etat.live::before { animation: none; } }
+/* Bouton « animations » (barre du haut de la Station et du hub) : coupe tout mouvement, comme le réglage de l'appareil. */
+:root[data-motion=off] *, :root[data-motion=off] *::before, :root[data-motion=off] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

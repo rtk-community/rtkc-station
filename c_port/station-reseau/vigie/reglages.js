@@ -1,0 +1,490 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Interface Vigie de la Station C : onglet « Réglages », sous-onglets « Récepteur 1 » à « Récepteur 4 »
+// (reglages.html, reglages-r2.html, reglages-r3.html, reglages-r4.html : même script, le récepteur
+// vient du nom de la page). Design : dessins reglages.html, reglages-r2.html, reglages-r3.html
+// (générateur pages.py, reglages). Données : /api/settings (station.toml lu par la Station),
+// /api/status (état des sorties), /api/vigie (libellés), /api/position, /api/antennes/liste (liste des
+// antennes de l'IGS, si téléchargée). Écritures : barre « Enregistrer » (un seul envoi, un seul
+// redémarrage) et formulaires de la partie ajoutée (fonctions de l'ancien écran : sorties,
+// enregistrement complet, position, antenne, chaînes, récepteur).
+/* global Vigie, VR */
+(function () {
+  "use strict";
+  var esc = VR.esc;
+  var BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
+  var rang = (function () { var m = /reglages-r(\d)\.html$/.exec(location.pathname); return m ? Number(m[1]) - 1 : 0; })();
+  var page = rang ? "reglages-r" + (rang + 1) + ".html" : "reglages.html";
+  var ouvert = null; // formulaire ouvert dans la partie ajoutée : "out:<index>", "add", "pos", "chaines", "rx"
+
+  var T = {
+    fr: {
+      titre: "Réglages", h1: function (n) { return "Réglages du récepteur " + n; },
+      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Réglages lus dans station.toml de la station" + (hub ? ", relié au hub " + hub : "") + " ; ce que vous enregistrez ici relance la station (2 s)."; },
+      pasDeRx: function (n) { return "La station n'a pas de récepteur " + n + "."; },
+      nChg: function (n) { return n > 1 ? n + " changements non enregistrés" : "1 changement non enregistré"; },
+      ajour: "Tout est enregistré",
+      connexion: "Connexion au récepteur", usb: "branché en USB", serie: "branché sur le port série", tcp: "relié en TCP", autre: function (k) { return "entrée " + k; },
+      port: "Port série", tcpChoix: "— adresse TCP —", vitesse: "Vitesse (bauds)", adresse: "Ou adresse TCP", adresseHint: "Laissez vide pour un récepteur branché au boîtier.",
+      ident: "Identifiant du récepteur", identHint: "Identifiant du récepteur : nom de la chaîne dans station.toml ; il ne se change pas ici.",
+      sid: "Identifiant de station RTCM", sidHint: "De 0 à 4095, unique sur le réseau.", debit: "Débit des mesures", debitOpt: "réglé dans le récepteur",
+      antenne: "Antenne", igs: "code IGS", type: "Type d'antenne IGS et radôme", typeHint: "Tel qu'écrit dans le fichier ANTEX de l'IGS.", serieAnt: "Numéro de série",
+      hauteur: "Hauteur de l'ARP (m)", hauteurHint: function (av) { return "Mesurée du repère au bas de l'antenne." + (av !== null ? " Avant : " + av + "." : ""); },
+      pcoN: "Centre de phase L1 : nord (mm)", pcoE: "est (mm)", pcoU: "haut (mm)",
+      sorties: "Sorties", nSorties: function (n, k) { return n + (n > 1 ? " sorties, " : " sortie, ") + k + (k > 1 ? " actives" : " active"); },
+      sortie: "Sortie", active: "activé", coupee: "coupé", modifier: function (x) { return "Modifier la sortie " + x; }, ajouter: "Ajouter une sortie",
+      aucuneSortie: "Aucune sortie de diffusion : ajoutez un caster ou une sortie locale.",
+      ntrip: function (v, tls, m) { return "NTRIP " + (v === 1 ? "1.0" : "2.0") + (tls ? " chiffré" : "") + " · point de montage " + m; },
+      local: function (m) { return "caster local · point de montage " + m; }, tcpServeur: "TCP, réseau local", serieSortie: function (b) { return "port série, " + b + " bauds"; },
+      rovers: function (n) { return n + (n > 1 ? " rovers" : " rover"); }, etat: { connected: "reliée", listening: "en écoute", writing: "écrit", connecting: "connexion…", retrying: "nouvel essai", error: "erreur", disabled: "coupée", idle: "en attente" },
+      enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
+      decoupage: "Découpage", horaire: "toutes les heures", quotidien: "tous les jours", pas: "Pas", tout: "toutes les mesures",
+      jours: "Jours gardés", joursHint: "De 1 à 3650 jours.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
+      controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
+      ecart: "Écart qui déclenche une alerte (mm)", ecartHint: "Écart d'alerte fixé par la station : 30 mm d'un coup (alerte critique) ; 15 mm en plan ou 25 mm en hauteur sur 10 min (avertissement).",
+      enregistrer: "Enregistrer les changements", aucun: "Aucun changement", annuler: "Annuler les changements", envoyer: "Enregistrer",
+      dernier: function (j) { return j ? "Dernier changement enregistré : " + j + "." : "Aucun changement enregistré depuis la page."; },
+      corriger: function (l) { return "Corrigez « " + l + " » avant d'enregistrer."; }, pret: "Les changements partent ensemble, la station redémarre une fois.",
+      nombre: function (l) { return l + " : nombre attendu."; },
+      // partie ajoutée
+      plus: "Autres réglages du récepteur", msg: "Message",
+      editTitre: function (x) { return "Sortie : " + x; }, addTitre: "Ajouter une sortie", kind: "Sortie",
+      kCaster: "caster NTRIP (Centipède, hub, autre)", kLocal: "caster NTRIP local (rovers du site)", kTcp: "serveur TCP (RTCM brut)", kSerie: "port série (radio, câble)",
+      hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
+      version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non", retires: "Types RTCM retirés", seuls: "Seulement ces types (vide : tous)",
+      annoncee: "Antenne présentée à ce caster", declaree: "antenne déclarée", nulle: "ADVNULLANTENNA (Centipède)",
+      ecoute: "Adresse d'écoute", maxC: "Clients au plus", device: "Port série", baud: "Vitesse (bauds)",
+      enregistrerSortie: "Enregistrer la sortie", ajouterSortie: "Ajouter la sortie", retirer: "Retirer la sortie", deplacer: "Déplacer vers", deplacerB: "Déplacer",
+      couperRx: "Suspendre le récepteur", reprendreRx: "Reprendre le récepteur", retirerRx: "Retirer le récepteur",
+      rxTitre: "Le récepteur", rxNote: function (s) { return s ? "Suspendu : il n'est plus lu et aucune sortie n'est alimentée ; tout reste dans station.toml." : "Suspendre arrête la lecture et les sorties de ce récepteur sans rien effacer. Retirer l'efface de station.toml (les fichiers de mots de passe restent)."; },
+      confirmer: function (x) { return "Confirmer : " + x + " ?"; },
+      posTitre: "Position de l'antenne", posNote: function (pos) { return pos; }, lat: "Latitude (°)", lon: "Longitude (°)", h: "Hauteur ellipsoïdale (m)", cadre: "Repère (ITRF2020, ETRF2000, RGF93…)", origine: "Origine (rapport IGN, calcul PPP…)",
+      posEnr: "Enregistrer la position", posAucune: "Aucune position déclarée : celle que donne le récepteur est relayée telle quelle.",
+      posDeclaree: function (llh, f) { return "Position déclarée : " + llh + (f ? " (" + f + ")" : "") + "."; }, posCache: "Position déclarée ; connectez-vous pour voir les coordonnées.",
+      groupe: "Groupe d'antenne", groupeHint: "Même nom = même antenne (séparateur) : les récepteurs sont comparés et peuvent se compléter.", antEnr: "Enregistrer le groupe",
+      chTitre: "Secours et complément", secours: "Secours : prend le relais si ce récepteur se tait", complete: "Complète les constellations manquantes",
+      chNote: "Cochez les autres récepteurs. Le complément demande la même antenne (même groupe d'antenne).", chEnr: "Enregistrer",
+      rienAChanger: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.", aucunAutre: "Aucun autre récepteur.", listeIgs: function (n) { return n ? "Liste des antennes de l'IGS : " + n + " antennes." : "Liste des antennes de l'IGS non téléchargée (Réglages › Station) : saisie libre."; }
+    },
+    en: {
+      titre: "Settings", h1: function (n) { return "Receiver " + n + " settings"; },
+      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Settings read from the station's station.toml" + (hub ? ", linked to hub " + hub : "") + "; saving here restarts the station (2 s)."; },
+      pasDeRx: function (n) { return "The station has no receiver " + n + "."; },
+      nChg: function (n) { return n > 1 ? n + " unsaved changes" : "1 unsaved change"; },
+      ajour: "Everything is saved",
+      connexion: "Receiver connection", usb: "connected over USB", serie: "connected to the serial port", tcp: "linked over TCP", autre: function (k) { return k + " input"; },
+      port: "Serial port", tcpChoix: "— TCP address —", vitesse: "Speed (baud)", adresse: "Or TCP address", adresseHint: "Leave empty for a receiver plugged into the unit.",
+      ident: "Receiver ID", identHint: "Receiver ID: chain name in station.toml; it cannot be changed here.",
+      sid: "RTCM station ID", sidHint: "0 to 4095, unique on the network.", debit: "Measurement rate", debitOpt: "set in the receiver",
+      antenne: "Antenna", igs: "IGS code", type: "IGS antenna type and radome", typeHint: "As written in the IGS ANTEX file.", serieAnt: "Serial number",
+      hauteur: "ARP height (m)", hauteurHint: function (av) { return "Measured from the marker to the antenna base." + (av !== null ? " Before: " + av + "." : ""); },
+      pcoN: "L1 phase centre: north (mm)", pcoE: "east (mm)", pcoU: "up (mm)",
+      sorties: "Outputs", nSorties: function (n, k) { return n + (n > 1 ? " outputs, " : " output, ") + k + " active"; },
+      sortie: "Output", active: "on", coupee: "off", modifier: function (x) { return "Edit output " + x; }, ajouter: "Add an output",
+      aucuneSortie: "No broadcast output: add a caster or a local output.",
+      ntrip: function (v, tls, m) { return "NTRIP " + (v === 1 ? "1.0" : "2.0") + (tls ? " encrypted" : "") + " · mountpoint " + m; },
+      local: function (m) { return "local caster · mountpoint " + m; }, tcpServeur: "TCP, local network", serieSortie: function (b) { return "serial port, " + b + " baud"; },
+      rovers: function (n) { return n + (n === 1 ? " rover" : " rovers"); }, etat: { connected: "linked", listening: "listening", writing: "writing", connecting: "connecting…", retrying: "retrying", error: "error", disabled: "off", idle: "pending" },
+      enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
+      decoupage: "Split", horaire: "hourly", quotidien: "daily", pas: "Interval", tout: "every epoch",
+      jours: "Days kept", joursHint: "1 to 3650 days.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
+      controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
+      ecart: "Offset that triggers an alert (mm)", ecartHint: "Alert offset set by the station: 30 mm at once (critical alert); 15 mm horizontally or 25 mm vertically over 10 min (warning).",
+      enregistrer: "Save changes", aucun: "No changes", annuler: "Discard changes", envoyer: "Save",
+      dernier: function (j) { return j ? "Last saved change: " + j + "." : "No change saved from the page."; },
+      corriger: function (l) { return "Fix “" + l + "” before saving."; }, pret: "The changes are sent together; the station restarts once.",
+      nombre: function (l) { return l + ": a number is expected."; },
+      plus: "Other receiver settings", msg: "Message",
+      editTitre: function (x) { return "Output: " + x; }, addTitre: "Add an output", kind: "Output",
+      kCaster: "NTRIP caster (Centipède, hub, other)", kLocal: "local NTRIP caster (on-site rovers)", kTcp: "TCP server (raw RTCM)", kSerie: "serial port (radio, cable)",
+      hote: "Caster address", portC: "Port", mp: "Mountpoint", user: "User", mdp: "Source password", mdpGarde: "unchanged if empty",
+      version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no", retires: "RTCM types removed", seuls: "Only these types (empty: all)",
+      annoncee: "Antenna announced to this caster", declaree: "declared antenna", nulle: "ADVNULLANTENNA (Centipède)",
+      ecoute: "Listen address", maxC: "Clients at most", device: "Serial port", baud: "Speed (baud)",
+      enregistrerSortie: "Save the output", ajouterSortie: "Add the output", retirer: "Remove the output", deplacer: "Move to", deplacerB: "Move",
+      couperRx: "Suspend the receiver", reprendreRx: "Resume the receiver", retirerRx: "Remove the receiver",
+      rxTitre: "The receiver", rxNote: function (s) { return s ? "Suspended: it is no longer read and no output is fed; everything stays in station.toml." : "Suspend stops reading this receiver and its outputs without erasing anything. Remove erases it from station.toml (password files stay)."; },
+      confirmer: function (x) { return "Confirm: " + x + "?"; },
+      posTitre: "Antenna position", posNote: function (pos) { return pos; }, lat: "Latitude (°)", lon: "Longitude (°)", h: "Ellipsoidal height (m)", cadre: "Frame (ITRF2020, ETRF2000, RGF93…)", origine: "Origin (IGN report, PPP solution…)",
+      posEnr: "Save the position", posAucune: "No declared position: the receiver's own position is relayed as is.",
+      posDeclaree: function (llh, f) { return "Declared position: " + llh + (f ? " (" + f + ")" : "") + "."; }, posCache: "Position declared; sign in to see the coordinates.",
+      groupe: "Antenna group", groupeHint: "Same name = same antenna (splitter): receivers are compared and can complete each other.", antEnr: "Save the group",
+      chTitre: "Backup and completion", secours: "Backup: takes over if this receiver goes silent", complete: "Completes the missing constellations",
+      chNote: "Tick the other receivers. Completion needs the same antenna (same antenna group).", chEnr: "Save",
+      rienAChanger: "Nothing to save: no change, the station is not restarted.", aucunAutre: "No other receiver.", listeIgs: function (n) { return n ? "IGS antenna list: " + n + " antennas." : "IGS antenna list not downloaded (Settings › Station): free entry."; }
+    }
+  };
+
+  // ---- lecture
+  function rxDe(d) {
+    var l = VR.recepteurs(d.page.set);
+    return l[rang] || null;
+  }
+  function entree(q) { return (q.inputs || []).filter(function (i) { return i.role !== "chain"; })[0] || (q.inputs || [])[0] || null; }
+  function statutSortie(d, q, i) {
+    var s = (d.status && d.status.pipelines || []).filter(function (x) { return x.id === q.id; })[0];
+    return s && s.outputs ? s.outputs[i] : null;
+  }
+  function diffusion(o) { return o.kind === "ntrip" || o.kind === "ntrip_caster" || o.kind === "tcp_server" || o.kind === "serial"; }
+  function enregistrement(q) { return (q.outputs || []).filter(function (o) { return o.kind === "rinex" || o.kind === "file"; })[0] || null; }
+  function nomSortie(o) {
+    return o.kind === "ntrip" ? o.host + ":" + o.port : o.kind === "serial" ? o.device : o.listen || o.label;
+  }
+  function detailSortie(t, o) {
+    return o.kind === "ntrip" ? t.ntrip(o.version, o.tls, o.mountpoint) : o.kind === "ntrip_caster" ? t.local(o.mountpoint)
+      : o.kind === "tcp_server" ? t.tcpServeur : o.kind === "serial" ? t.serieSortie(o.baud) : o.label;
+  }
+
+  // ---- champs du dessin (clés du brouillon : "<chaîne>:<champ>")
+  function champsConnexion(t, d, q, k) {
+    var e = entree(q) || {}, serial = e.kind === "serial", tcp = e.kind === "tcp", modif = !serial && !tcp;
+    var ports = (d.page.set.ports || []).map(function (p) { return p.path; });
+    var dev = VR.val(k + "device", serial ? e.device : "");
+    if (dev && ports.indexOf(dev) < 0) { ports.unshift(dev); }
+    // le choix « adresse TCP » n'est montré que pour une entrée TCP (sans port) ; pour passer en TCP,
+    // il suffit de remplir « Ou adresse TCP » (changements).
+    var opts = ports.map(function (p) { return [p, p]; }).concat(dev ? [] : [["", t.tcpChoix]]);
+    var baud = VR.val(k + "baud", serial ? String(e.baud || 115200) : "");
+    var sid = q.station && q.station.station_id !== null && q.station.station_id !== undefined ? String(q.station.station_id) : "";
+    var sidv = VR.val(k + "station_id", sid), sidn = VR.lireNombre(sidv);
+    var sidBad = !VR.vide(sidv) && !(sidn !== null && sidn >= 0 && sidn <= 4095 && Math.floor(sidn) === sidn);
+    return [
+      VR.fd({ label: t.port, ctl: "select", value: dev, options: opts, k: k + "device", mod: VR.modifie(k + "device", serial ? e.device : ""), ro: modif }),
+      VR.fd({ label: t.vitesse, ctl: "select", value: baud, options: (serial ? [] : [["", "—"]]).concat(BAUDS.map(function (b) { return [String(b), String(b)]; })), k: k + "baud", mod: VR.modifie(k + "baud", serial ? String(e.baud || 115200) : ""), ro: !serial }),
+      VR.fd({ label: t.adresse, value: VR.val(k + "address", tcp ? e.address : ""), k: k + "address", hint: t.adresseHint, mod: VR.modifie(k + "address", tcp ? e.address : ""), ro: modif }),
+      VR.fd({ label: t.ident, value: q.id, ro: true }),
+      VR.fd({ label: t.sid, value: sidv, k: k + "station_id", hint: sidBad ? t.sidHint : t.sidHint, bad: sidBad, mod: VR.modifie(k + "station_id", sid) }),
+      VR.fd({ label: t.debit, ctl: "select", value: "", options: [["", t.debitOpt]], ro: true })
+    ].join("");
+  }
+  function champsAntenne(t, lg, q, k, err) {
+    var st = q.station || {}, pco = st.pco_l1_neu_mm || [null, null, null];
+    var h0 = st.antenna_height_m === null || st.antenna_height_m === undefined ? "" : VR.num(st.antenna_height_m, lg);
+    var f = function (key, label, reel, hint, cls) {
+      var v = VR.val(k + key, reel), bad = err[k + key];
+      return VR.fd({ label: label, value: v, k: k + key, hint: bad || hint, bad: !!bad, mod: VR.modifie(k + key, reel), attrs: cls || "" });
+    };
+    return '<div class="fg fg3">' + [
+      f("antenna", t.type, st.antenna || "", t.typeHint, ' list="antennes-igs" autocomplete="off"'),
+      f("antenna_serial", t.serieAnt, st.antenna_serial || ""),
+      f("antenna_height_m", t.hauteur, h0, t.hauteurHint(VR.modifie(k + "antenna_height_m", h0) && h0 !== "" ? h0 : null)),
+      f("pco_n", t.pcoN, pco[0] === null || pco[0] === undefined ? "" : VR.num(pco[0], lg)),
+      f("pco_e", t.pcoE, pco[1] === null || pco[1] === undefined ? "" : VR.num(pco[1], lg)),
+      f("pco_u", t.pcoU, pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg))
+    ].join("") + "</div>";
+  }
+  function ligneSortie(t, d, q, o, premier) {
+    var k = q.id + ":out" + o.index, on = String(VR.val(k, o.enabled !== false)) === "true";
+    var s = statutSortie(d, q, o.index), droite;
+    if (!on) { droite = t.etat.disabled; } else if (s && (o.kind === "ntrip_caster" || o.kind === "tcp_server")) { droite = t.rovers(s.clients || 0); } else { droite = s ? (t.etat[s.state] || s.state) : "—"; }
+    return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:' + (premier ? "0" : "1px solid var(--line)") + ';flex-wrap:wrap">\n' +
+      VR.sw(on, t.sortie + " : " + (on ? t.active : t.coupee), ' data-sortie="' + o.index + '"') +
+      '<div style="flex:1 1 220px;min-width:0"><div style="font:500 14.5px ' + VR.MONO + ';color:var(--ink);overflow-wrap:anywhere">' + esc(nomSortie(o)) + "</div>\n" +
+      '<div style="font-size:13px;color:var(--mut)">' + esc(detailSortie(t, o)) + "</div></div>\n" +
+      '<span style="font-size:13px;color:var(--ink2)">' + esc(droite) + '</span><button type="button" class="ib" data-edit="' + o.index + '" aria-label="' + esc(t.modifier(nomSortie(o))) + '">' +
+      VR.ico("sliders", 18) + "</button></div>";
+  }
+  function champsEnreg(t, lg, q, k, rec, err) {
+    var r = rec || {}, rinex = !rec || rec.kind === "rinex";
+    var fmt0 = rinex ? (r.version || "4.02") : "rtcm";
+    var per0 = r.period || "hourly", int0 = String(r.interval_s === undefined || r.interval_s === null ? 1 : r.interval_s);
+    var j0 = String(r.keep_days || 30), jv = VR.val(k + "keep_days", j0);
+    var perOpts = [["hourly", t.horaire], ["daily", t.quotidien]];
+    return '<div class="fg fg2">' + [
+      VR.fd({ label: t.format, ctl: "select", value: VR.val(k + "format", fmt0), options: [["3.04", "RINEX 3.04"], ["3.05", "RINEX 3.05"], ["4.02", "RINEX 4.02"], ["rtcm", t.rtcmBrut]], k: k + "format", mod: VR.modifie(k + "format", fmt0) }),
+      VR.fd({ label: t.decoupage, ctl: "select", value: VR.val(k + "period", per0), options: perOpts, k: k + "period", mod: VR.modifie(k + "period", per0) }),
+      VR.fd({ label: t.pas, ctl: "select", value: VR.val(k + "interval_s", int0), options: [["1", "1 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"], ["0", t.tout]], k: k + "interval_s", mod: VR.modifie(k + "interval_s", int0) }),
+      VR.fd({ label: t.jours, value: jv, k: k + "keep_days", hint: err[k + "keep_days"] || t.joursHint, bad: !!err[k + "keep_days"], mod: VR.modifie(k + "keep_days", j0) })
+    ].join("") + "</div>";
+  }
+
+  // ---- changements du brouillon pour ce récepteur ; erreurs de saisie par clé
+  function verifier(t, lg, q) {
+    var k = q.id + ":", err = {}, lab = {};
+    var nombre = function (key, label, min, max, entier) {
+      if (!Object.prototype.hasOwnProperty.call(VR.brouillon, k + key)) { return; }
+      var v = VR.brouillon[k + key];
+      if (VR.vide(v)) { return; }
+      var n = VR.lireNombre(v);
+      if (n === null || (min !== null && n < min) || (max !== null && n > max) || (entier && Math.floor(n) !== n)) { err[k + key] = key === "keep_days" ? t.joursBad(v) : t.nombre(label); lab[k + key] = label; }
+    };
+    nombre("station_id", t.sid, 0, 4095, true);
+    nombre("antenna_height_m", t.hauteur, 0, 100, false);
+    nombre("pco_n", t.pcoN, -1000, 1000, false);
+    nombre("pco_e", t.pcoE, -1000, 1000, false);
+    nombre("pco_u", t.pcoU, -1000, 1000, false);
+    nombre("keep_days", t.jours, 1, 3650, true);
+    if (Object.prototype.hasOwnProperty.call(VR.brouillon, k + "keep_days") && VR.vide(VR.brouillon[k + "keep_days"])) { err[k + "keep_days"] = t.joursBad("—"); lab[k + "keep_days"] = t.jours; }
+    return { err: err, lab: lab };
+  }
+  function changements(lg, d, q) {
+    var k = q.id + ":", b = VR.brouillon, c = [], e = entree(q) || {}, ei = (q.inputs || []).indexOf(e);
+    var has = function (x) { return Object.prototype.hasOwnProperty.call(b, k + x); };
+    var mod = function (x, reel) { return VR.modifie(k + x, reel); };
+    // connexion
+    var serial = e.kind === "serial", tcp = e.kind === "tcp";
+    if (serial || tcp) {
+      var dev = has("device") ? b[k + "device"] : (serial ? e.device : ""), adr = has("address") ? String(b[k + "address"]).trim() : (tcp ? e.address : "");
+      if (mod("device", serial ? e.device : "") && dev) { c.push({ op: "input_set", pipeline: q.id, index: ei, device: dev }); }
+      else if ((mod("address", tcp ? e.address : "") || (mod("device", serial ? e.device : "") && !dev)) && adr) { c.push({ op: "input_set", pipeline: q.id, index: ei, address: adr }); }
+      if (serial && mod("baud", String(e.baud || 115200)) && b[k + "baud"]) { c.push({ op: "input_baud", pipeline: q.id, index: ei, baud: Number(b[k + "baud"]) }); }
+    }
+    var st = q.station || {};
+    var sid = st.station_id === null || st.station_id === undefined ? "" : String(st.station_id);
+    if (mod("station_id", sid) && !VR.vide(b[k + "station_id"])) { c.push({ op: "station_id_set", pipeline: q.id, station_id: Number(VR.lireNombre(b[k + "station_id"])) }); }
+    // antenne (antenna_set remplace les champs donnés ; les autres sont repris tels quels)
+    var pco = st.pco_l1_neu_mm || [null, null, null];
+    var reel = { antenna: st.antenna || "", antenna_serial: st.antenna_serial || "", antenna_height_m: st.antenna_height_m === null || st.antenna_height_m === undefined ? "" : VR.num(st.antenna_height_m, lg),
+      pco_n: pco[0] === null || pco[0] === undefined ? "" : VR.num(pco[0], lg), pco_e: pco[1] === null || pco[1] === undefined ? "" : VR.num(pco[1], lg), pco_u: pco[2] === null || pco[2] === undefined ? "" : VR.num(pco[2], lg) };
+    if (Object.keys(reel).some(function (x) { return mod(x, reel[x]); })) {
+      var v = function (x) { return has(x) ? b[k + x] : reel[x]; };
+      var ch = { op: "antenna_set", pipeline: q.id, antenna: VR.txt(v("antenna")), antenna_serial: VR.txt(v("antenna_serial")),
+        antenna_height_m: VR.lireNombre(v("antenna_height_m")), antenna_group: st.antenna_group || null };
+      var n = [VR.lireNombre(v("pco_n")), VR.lireNombre(v("pco_e")), VR.lireNombre(v("pco_u"))];
+      ch.pco_l1_neu_mm = n.every(function (x) { return x !== null; }) ? n : null;
+      c.push(ch);
+    }
+    // sorties
+    (q.outputs || []).forEach(function (o) {
+      var key = "out" + o.index;
+      if (has(key) && String(b[k + key]) !== String(o.enabled !== false)) { c.push({ op: "output_enable", pipeline: q.id, index: o.index, enabled: String(b[k + key]) === "true" }); }
+    });
+    // enregistrement (recording_set remplace la sortie : dossier, marqueur, envoi et compression repris)
+    var rec = enregistrement(q), r = rec || {};
+    var fmt0 = !rec || rec.kind === "rinex" ? (r.version || "4.02") : "rtcm";
+    var per0 = r.period || "hourly", int0 = String(r.interval_s === undefined || r.interval_s === null ? 1 : r.interval_s), j0 = String(r.keep_days || 30);
+    if (mod("format", fmt0) || mod("period", per0) || mod("interval_s", int0) || mod("keep_days", j0)) {
+      var fmt = has("format") ? b[k + "format"] : fmt0;
+      var rc = { op: "recording_set", pipeline: q.id, kind: fmt === "rtcm" ? "rtcm" : "rinex", version: fmt === "rtcm" ? "4.02" : fmt,
+        period: has("period") ? b[k + "period"] : per0, interval_s: Number(has("interval_s") ? b[k + "interval_s"] : int0),
+        keep_days: Number(VR.lireNombre(has("keep_days") ? b[k + "keep_days"] : j0)), gzip: r.gzip !== false, hatanaka: !!r.hatanaka,
+        marker: r.marker || null, dir: r.dir || null, push: fmt === "rtcm" ? null : (r.push || null) };
+      if (rec) { rc.index = rec.index; }
+      c.push(rc);
+    }
+    // contrôle de la position
+    if (mod("monitor", q.monitor || "")) { c.push({ op: "monitor_set", pipeline: q.id, reference: VR.txt(b[k + "monitor"]) }); }
+    return c;
+  }
+  function nbModifies(q) {
+    var k = q.id + ":";
+    return VR.compter(k);
+  }
+
+  // ---- partie ajoutée
+  function formSortie(t, d, q, o) {
+    var kind = o ? o.kind : (VR.brouillon["_add:kind"] || "ntrip");
+    var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value === null || value === undefined ? "" : value, attrs: ' data-f="' + key + '"' + (extra || "") }); };
+    var s = function (key, label, value, opts) { return VR.fd({ label: label, ctl: "select", value: value, options: opts, attrs: ' data-f="' + key + '"' }); };
+    var champs = "";
+    if (!o) { champs += VR.fd({ label: t.kind, ctl: "select", value: kind, k: "_add:kind", options: [["ntrip", t.kCaster], ["ntrip_caster", t.kLocal], ["tcp_server", t.kTcp], ["serial", t.kSerie]] }); }
+    var x = o || {};
+    if (kind === "ntrip") {
+      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
+        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' }) +
+        s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
+        s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) + f("drop_types", t.retires, (x.drop_types || []).join(", ")) + f("keep_types", t.seuls, (x.keep_types || []).join(", ")) +
+        s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
+    } else if (kind === "ntrip_caster" || kind === "tcp_server") {
+      champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
+        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) : "") + f("max_clients", t.maxC, x.max_clients || 8);
+    } else if (kind === "serial") {
+      champs += f("device", t.device, x.device) + s("baud", t.baud, String(x.baud || 38400), BAUDS.map(function (b) { return [String(b), String(b)]; }));
+    }
+    var autres = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; });
+    var boutons = VR.btn(o ? t.enregistrerSortie : t.ajouterSortie, "check", "pri", ' data-ra="sortie" data-kind="' + kind + '"' + (o ? ' data-index="' + o.index + '"' : ""));
+    if (o) {
+      boutons += VR.btn(t.retirer, "x", "sec", ' data-ra="retirer" data-index="' + o.index + '" data-kind="' + o.kind + '"');
+      if (autres.length) {
+        champs += VR.fd({ label: t.deplacer, ctl: "select", value: autres[0].id, options: autres.map(function (r) { return [r.id, r.id]; }), attrs: ' data-f="to"' });
+        boutons += VR.btn(t.deplacerB, "arrow", "sec", ' data-ra="deplacer" data-index="' + o.index + '"');
+      }
+    }
+    return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : t.addTitre, icone: "cast", champs: champs, boutons: boutons, attrs: ' data-form="sortie"' });
+  }
+  function formPosition(t, lg, d, q) {
+    var st = q.station || {}, pos = (d.page.pos && d.page.pos.pipelines || []).filter(function (x) { return x.id === q.id; })[0], llh = pos && pos.llh;
+    var note = !st.has_position ? t.posAucune : llh ? t.posDeclaree(VR.num(llh[0], lg, 7) + "°, " + VR.num(llh[1], lg, 7) + "°, " + VR.num(llh[2], lg, 3) + " m", st.frame) : t.posCache;
+    var f = function (key, label, value) { return VR.fd({ label: label, value: value, attrs: ' data-f="' + key + '"' }); };
+    return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, champs:
+      f("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + f("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + f("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
+      f("frame", t.cadre, st.frame || "") + f("origin", t.origine, st.origin || ""), boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
+      VR.formulaire({ titre: t.groupe, icone: "antenna", note: t.groupeHint, champs: f("antenna_group", t.groupe, st.antenna_group || ""),
+        boutons: VR.btn(t.antEnr, "check", "sec", ' data-ra="groupe"'), attrs: ' data-form="groupe"' });
+  }
+  function formChaines(t, d, q) {
+    var autres = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; });
+    var coche = function (key, liste) {
+      return autres.map(function (r) {
+        var on = (liste || []).indexOf(r.id) >= 0;
+        return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px;color:var(--ink)"><input type="checkbox" data-f="' + key + ":" + esc(r.id) + '"' + (on ? " checked" : "") + "> " +
+          esc(VR.libelle(d, r.id)) + ((r.station || {}).antenna_group ? " · " + esc(r.station.antenna_group) : "") + "</label>";
+      }).join("") || VR.p(t.aucunAutre, "margin:0;font-size:14px;color:var(--mut)");
+    };
+    return VR.formulaire({ titre: t.chTitre, icone: "sliders", note: t.chNote,
+      html: '<div class="fg fg2"><div><div style="font-weight:600;font-size:14.5px;margin-bottom:6px">' + esc(t.secours) + "</div>" + coche("secours", q.secours) +
+        '</div><div><div style="font-weight:600;font-size:14.5px;margin-bottom:6px">' + esc(t.complete) + "</div>" + coche("complete", q.complete) + "</div></div>",
+      boutons: autres.length ? VR.btn(t.chEnr, "check", "sec", ' data-ra="chaines"') : "", attrs: ' data-form="chaines"' });
+  }
+  function formRecepteur(t, q) {
+    var susp = q.enabled === false;
+    return VR.formulaire({ titre: t.rxTitre, icone: "chip", note: t.rxNote(susp),
+      boutons: VR.btn(susp ? t.reprendreRx : t.couperRx, "power", "sec", ' data-ra="suspendre"') + VR.btn(t.retirerRx, "x", "danger", ' data-ra="retirerRx"'), attrs: ' data-form="rx"' });
+  }
+
+  function contenu(lg, d, o) {
+    var t = T[lg], q = rxDe(d);
+    if (!q) {
+      return VR.ph(t.h1(rang + 1), t.pasDeRx(rang + 1), "") + "\n<!-- vigie:ajouts -->\n" + VR.zoneMessage();
+    }
+    var k = q.id + ":", e = entree(q) || {}, v = verifier(t, lg, q), err = v.err;
+    var n = VR.compter(k);
+    var hub = q.hub_link && q.hub_link.url;
+    var droite = n ? VR.chipc("warn", t.nChg(n)) : VR.chipc("ok", t.ajour);
+    var meta = e.kind === "serial" ? (/ttyACM|ttyUSB|by-id/.test(e.device || "") ? t.usb : t.serie) : e.kind === "tcp" ? t.tcp : t.autre(e.kind || "?");
+    var diff = (q.outputs || []).filter(diffusion), actives = diff.filter(function (x) { return String(VR.val(k + "out" + x.index, x.enabled !== false)) === "true"; }).length;
+    var rec = enregistrement(q);
+    var refs = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; }).map(function (r) { return [r.id, VR.libelle(d, r.id)]; });
+    (d.page.set.pipelines || []).forEach(function (r) { if (r.derived && r.id !== q.id) { refs.push([r.id, r.id]); } });
+    if (q.monitor && !refs.some(function (r) { return r[0] === q.monitor; })) { refs.push([q.monitor, q.monitor]); }
+    var mon = VR.val(k + "monitor", q.monitor || "");
+    var nb = Object.keys(err);
+    var journal = (d.page.set.journal || [])[0];
+    var saveBar = n
+      ? '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '">' + VR.ico("warn", 20, "var(--warn)", 2) + '\n<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.nChg(n)) +
+        '</div><div style="font-size:13px;color:var(--ink2)">' + esc(nb.length ? t.corriger(v.lab[nb[0]]) : t.pret) + "</div></div>\n" +
+        VR.btn(t.annuler, "", "sec", ' data-ra="annuler"') + (nb.length ? VR.btn(t.envoyer, "check", "off") : VR.btn(t.envoyer, "check", "pri", ' data-ra="enregistrer"')) + "</div>"
+      : '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '" style="border-color:var(--line);box-shadow:none">' + VR.ico("check", 20, "var(--ok)", 2) +
+        '<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.aucun) + '</div><div style="font-size:13px;color:var(--ink2)">' +
+        esc(t.dernier(journal ? journal.what + " (" + new Date(journal.at_utc).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB") + ")" : "")) + "</div></div></div>";
+    var antennes = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null;
+    var html = VR.ph(t.h1(rang + 1), t.sous(VR.libelle(d, q.id), (q.station || {}).receiver, hub), droite) + '<div class="g">' +
+      VR.card("c12", VR.panelHead("chip", t.connexion, meta) + '<div class="fg fg2">' + champsConnexion(t, d, q, k) + "</div>") +
+      VR.card("c12", VR.panelHead("antenna", t.antenne, t.igs) + champsAntenne(t, lg, q, k, err)) +
+      VR.card("c7", VR.panelHead("cast", t.sorties, t.nSorties(diff.length, actives)) +
+        (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0); }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
+        '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div>") +
+      VR.card("c5", VR.panelHead("db", t.enreg, rec ? (rec.kind === "rinex" ? t.rinexF : t.rtcmF) : t.aucunEnreg) + champsEnreg(t, lg, q, k, rec, err)) +
+      VR.card("c12", VR.panelHead("pin", t.controle) + '<div class="fg fg2">' +
+        VR.fd({ label: t.controleDepuis, ctl: "select", value: mon, options: [["", t.pasControle]].concat(refs), k: k + "monitor", mod: VR.modifie(k + "monitor", q.monitor || "") }) +
+        VR.fd({ label: t.ecart, value: "30", ro: true }) + "</div>") +
+      "</div>" + saveBar;
+    // partie ajoutée : formulaires de l'ancien écran les deux explications quittent le dessin
+    // (indice en plus qui la déformait) pour la partie ajoutée.
+    var plus = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + VR.zoneMessage() +
+      VR.p(t.identHint + " " + t.ecartHint, "margin:8px 0 0;font-size:13px;color:var(--mut)") +
+      VR.p(t.listeIgs(antennes ? Object.keys(antennes).length : 0), "margin:8px 0 0;font-size:13px;color:var(--mut)") +
+      (antennes ? '<datalist id="antennes-igs">' + Object.keys(antennes).slice(0, 5000).map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("") + "</datalist>" : ""));
+    if (ouvert === "add") { plus += formSortie(t, d, q, null); }
+    var oi = ouvert && /^out(\d+)$/.exec(ouvert);
+    if (oi) {
+      var oo = (q.outputs || []).filter(function (x) { return x.index === Number(oi[1]); })[0];
+      if (oo) { plus += formSortie(t, d, q, oo); }
+    }
+    plus += formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
+    return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + plus;
+  }
+
+  function brancher(main, d, o) {
+    var lg = o.langue(), t = T[lg], q = rxDe(d);
+    if (!q) { return; }
+    var k = q.id + ":";
+    // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les
+    // trois champs (comme l'ancien écran) ; les valeurs restent modifiables avant « Enregistrer ».
+    var liste = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null, champAnt = main.querySelector('[data-k="' + k + 'antenna"]');
+    if (liste && champAnt) {
+      champAnt.addEventListener("change", function () {
+        var pco = liste[champAnt.value.trim()];
+        if (Array.isArray(pco) && pco.length === 3) {
+          VR.brouillon[k + "pco_n"] = VR.num(pco[0], lg); VR.brouillon[k + "pco_e"] = VR.num(pco[1], lg); VR.brouillon[k + "pco_u"] = VR.num(pco[2], lg);
+        }
+      });
+    }
+    VR.brancherChamps(main, o);
+    main.querySelectorAll("[data-sortie]").forEach(function (el) {
+      VR.brancherSwitch(el, function () {
+        var i = el.getAttribute("data-sortie"), x = (q.outputs || []).filter(function (y) { return String(y.index) === i; })[0];
+        var cur = String(VR.val(k + "out" + i, x.enabled !== false)) === "true";
+        if (String(!cur) === String(x.enabled !== false)) { delete VR.brouillon[k + "out" + i]; } else { VR.brouillon[k + "out" + i] = String(!cur); }
+        o.rendre();
+      });
+    });
+    var ouvrir = function (x) {
+      ouvert = ouvert === x ? null : x; o.rendre();
+      var f = document.querySelector("[data-lang]:not([hidden]) [data-form]"); if (f && ouvert) { f.scrollIntoView({ block: "start" }); }
+    };
+    main.querySelectorAll("[data-edit]").forEach(function (b) { b.addEventListener("click", function () { ouvrir("out" + b.getAttribute("data-edit")); }); });
+    var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
+    on("ajouter", function () { ouvrir("add"); });
+    on("annuler", function () { VR.oublier(k); o.rendre(); });
+    on("enregistrer", function () {
+      var c = changements(lg, d, q);
+      if (!c.length) { VR.oublier(k); o.rendre(); return; }
+      VR.appliquer(o, lg, c, function () { VR.oublier(k); }).catch(function () { /* message affiché */ });
+    });
+    on("sortie", function (b) {
+      var f = VR.lire(b.closest("section")), kind = b.getAttribute("data-kind"), idx = b.getAttribute("data-index");
+      var ch;
+      if (kind === "ntrip") {
+        ch = { op: "caster_set", pipeline: q.id, host: (f.host || "").trim(), port: Number(f.port) || 2101, mountpoint: (f.mountpoint || "").trim(), version: Number(f.version) || 2,
+          user: VR.txt(f.user), password: VR.txt(f.password), name: VR.txt(f.name), tls: f.tls === "1", drop_types: VR.types(f.drop_types), keep_types: VR.types(f.keep_types),
+          antenna: f.antenna === "null" ? "null" : null };
+      } else if (kind === "serial") {
+        ch = { op: "local_set", pipeline: q.id, kind: "serial", device: VR.txt(f.device), baud: Number(f.baud) || 38400 };
+      } else {
+        ch = { op: "local_set", pipeline: q.id, kind: kind, listen: VR.txt(f.listen), max_clients: Number(f.max_clients) || 8 };
+        if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
+      }
+      if (idx !== null) { ch.index = Number(idx); }
+      VR.appliquer(o, lg, [ch], function () { ouvert = null; delete VR.brouillon["_add:kind"]; }).catch(function () { /* message affiché */ });
+    });
+    var confirmer = function (b, texte, fn) {
+      if (b.getAttribute("data-confirme") !== "1") { b.setAttribute("data-confirme", "1"); b.lastChild.nodeValue = t.confirmer(texte); return; }
+      fn();
+    };
+    on("retirer", function (b) {
+      var i = Number(b.getAttribute("data-index")), kd = b.getAttribute("data-kind");
+      confirmer(b, t.retirer, function () {
+        VR.appliquer(o, lg, [kd === "ntrip" ? { op: "caster_remove", pipeline: q.id, index: i } : { op: "caster_remove", pipeline: q.id, index: i }], function () { ouvert = null; }).catch(function () { /* affiché */ });
+      });
+    });
+    on("deplacer", function (b) {
+      var f = VR.lire(b.closest("section"));
+      VR.appliquer(o, lg, [{ op: "output_move", pipeline: q.id, index: Number(b.getAttribute("data-index")), to: f.to }], function () { ouvert = null; }).catch(function () { /* affiché */ });
+    });
+    on("position", function (b) {
+      var f = VR.lire(b.closest("section"));
+      VR.appliquer(o, lg, [{ op: "position_set", pipeline: q.id, lat: VR.lireNombre(f.lat), lon: VR.lireNombre(f.lon), h: VR.lireNombre(f.h), frame: VR.txt(f.frame), origin: VR.txt(f.origin) }]).catch(function () { /* affiché */ });
+    });
+    on("groupe", function (b) {
+      var f = VR.lire(b.closest("section")), st = q.station || {};
+      VR.appliquer(o, lg, [{ op: "antenna_set", pipeline: q.id, antenna: st.antenna || null, antenna_serial: st.antenna_serial || null, antenna_height_m: st.antenna_height_m === undefined ? null : st.antenna_height_m,
+        antenna_group: VR.txt(f.antenna_group), pco_l1_neu_mm: st.pco_l1_neu_mm || null }]).catch(function () { /* affiché */ });
+    });
+    on("chaines", function (b) {
+      var f = VR.lire(b.closest("section")), sec = [], com = [];
+      Object.keys(f).forEach(function (x) { var m = /^(secours|complete):(.*)$/.exec(x); if (m && f[x]) { (m[1] === "secours" ? sec : com).push(m[2]); } });
+      // Seulement ce qui change (l'ordre des secours déjà réglés est gardé) ; rien du tout : rien
+      // n'est envoyé et la station ne redémarre pas.
+      var pareil = function (a, x) { return a.length === x.length && a.every(function (y) { return x.indexOf(y) >= 0; }); };
+      var c = [];
+      if (!pareil(sec, q.secours || [])) { c.push({ op: "secours_set", pipeline: q.id, from: (q.secours || []).filter(function (y) { return sec.indexOf(y) >= 0; }).concat(sec.filter(function (y) { return (q.secours || []).indexOf(y) < 0; })) }); }
+      if (!pareil(com, q.complete || [])) { c.push({ op: "complete_set", pipeline: q.id, from: (q.complete || []).filter(function (y) { return com.indexOf(y) >= 0; }).concat(com.filter(function (y) { return (q.complete || []).indexOf(y) < 0; })) }); }
+      if (!c.length) { VR.annoncer(o, t.rienAChanger, "ok"); return; }
+      VR.appliquer(o, lg, c).catch(function () { /* affiché */ });
+    });
+    on("suspendre", function () { VR.appliquer(o, lg, [{ op: "pipeline_enable", id: q.id, enabled: q.enabled === false }]).catch(function () { /* affiché */ }); });
+    on("retirerRx", function (b) { confirmer(b, t.retirerRx, function () { VR.appliquer(o, lg, [{ op: "receiver_remove", id: q.id }]).catch(function () { /* affiché */ }); }); });
+  }
+
+  Vigie.page({
+    onglet: "reglages.html", sous: page, titre: { fr: "Réglages", en: "Settings" }, intervalle: 0,
+    charger: function (api) {
+      var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
+      // La liste de l'IGS n'est demandée que si la Station l'a (/api/antennes : fichier) : pas de 404.
+      var liste = lire("/api/antennes").then(function (v) { return v && v.fichier ? lire("/api/antennes/liste") : null; });
+      return Promise.all([api("/api/settings"), lire("/api/position"), liste])
+        .then(function (r) { return { set: r[0], pos: r[1], ant: r[2] }; });
+    },
+    contenu: contenu, brancher: brancher
+  });
+})();

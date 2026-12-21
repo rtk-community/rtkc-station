@@ -1,0 +1,1 @@
+{"state":"accepted","code":"ABCD-1234","decided_by":"admin","hub":{"ca_pem":"ca","update_signing_key":"ed25519:KioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKio=","token":"st1.1.s","mountpoint":"EXA","caster_port":2101,"bases":[{"pipeline":"b","mountpoint":"X","token":"st1.2.s","source_user":"u","source_password":"p"}]}}

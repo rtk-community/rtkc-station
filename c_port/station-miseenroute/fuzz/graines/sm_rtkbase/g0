@@ -1,0 +1,13 @@
+[main]
+com_port=ttyACM0
+com_port_settings=115200:8:n:1
+receiver=Septentrio Mosaic
+receiver_format=sbf
+receiver_firmware=4.15.1
+position=47.1 2.5 120
+[ntrip_A]
+svr_addr_a=c
+svr_port_a=2101
+mnt_name_a=M
+svr_pwd_a=p
+rtcm_msg_a=1004,1230(10)

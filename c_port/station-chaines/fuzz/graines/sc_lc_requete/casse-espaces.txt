@@ -1,0 +1,4 @@
+GET /MP HTTP/1.0
+authorization:   Basic dTpw  
+NTRIP-VERSION : ntrip/2.0
+Authorization: Basic eDp5

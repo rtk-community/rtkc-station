@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Page « Accueil » de l'interface Vigie de la Station C (/vigie/accueil.html), dans Chromium, contre la
+// vraie Station C lancée par c_port/station-reseau/tools/essai_vigie_station.py sur 127.0.0.1, avec
+// des faux récepteurs (flux RTCM simulé) ; toute autre adresse est refusée. Politique de sécurité en
+// mode bloquant (en-têtes de la Station) : aucune violation ni erreur de script permise.
+// Vérifie, chaque bloc comparé aux réponses de l'API de la même Station : en-tête (nom, code),
+// chiffres du bandeau, cartes des récepteurs (et la place « Ajouter un récepteur »), choix du
+// récepteur détaillé, ciel et signal, messages RTCM, logiciel,
+// dernières 24 heures, anglais, Station injoignable (requêtes coupées, puis retour), téléphone (360 px).
+// Usage : node scripts/test-station-vigie-accueil.cjs --station http://127.0.0.1:PORT
+'use strict';
+const { chromium } = require('playwright');
+const assert = require('assert');
+
+function args() {
+  const a = {};
+  const v = process.argv.slice(2);
+  for (let i = 0; i + 1 < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
+  if (!a.station || new URL(a.station).hostname !== '127.0.0.1') {
+    console.error('usage : node scripts/test-station-vigie-accueil.cjs --station http://127.0.0.1:PORT');
+    process.exit(2);
+  }
+  return a;
+}
+let n = 0;
+function eq(obtenu, attendu, quoi) { n++; assert.strictEqual(obtenu, attendu, quoi + ' : « ' + obtenu + ' »'); console.log('ok    ' + quoi); }
+function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi); }
+
+(async () => {
+  const a = args();
+  const base = a.station;
+  const lire = async (c) => (await fetch(base + c)).json();
+  const navig = await chromium.launch();
+  const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+  await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
+  const pr = await ctx.newPage();
+  const fautes = [];
+  let coupe = false; // requêtes coupées exprès (Station injoignable) : leurs échecs de chargement sont attendus
+  pr.on('console', (m) => {
+    if (coupe && /^Failed to load resource: net::ERR_FAILED$/.test(m.text())) return;
+    if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(m.text());
+  });
+  pr.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));
+  try {
+    // Anciennes adresses (recette du 17/12/2026) : la racine, une ancienne ancre « /#… », le lien
+    // d'appairage du hub et l'assistant d'une Station déjà installée mènent aux pages Vigie.
+    for (const [depart, arrivee] of [['/', '/vigie/accueil.html'], ['/#reglages/station', '/vigie/accueil.html'],
+      ['/#agents/bilan', '/vigie/accueil.html'], ['/pairing', '/vigie/reglages-appairage.html'],
+      ['/vigie/mise-en-route.html', '/vigie/accueil.html']]) {
+      await pr.goto(base + depart);
+      await pr.locator('[data-lang="fr"] main h1').first().waitFor();
+      eq(new URL(pr.url()).pathname, arrivee, 'ancienne adresse ' + depart + ' : page Vigie ' + arrivee);
+      ok((await pr.title()).startsWith((await lire('/api/status')).name), depart + ' : titre de la page Vigie (nom de la Station)');
+    }
+    await pr.goto(base + '/vigie/accueil.html');
+    const fr = pr.locator('[data-lang="fr"]');
+    await fr.locator('main h1').waitFor();
+    const st = await lire('/api/status'), vg = await lire('/api/vigie'), up = await lire('/api/update'), ag0 = await lire('/api/agents');
+    const chs = st.pipelines;
+    ok(!('mode' in vg) && vg.max_receivers === 4, 'une seule Station, tout pro d\'origine : /api/vigie sans « mode », 4 récepteurs au plus');
+
+    // En-tête (coquille) : nom et code.
+    eq((await fr.locator('header .nm').innerText()).trim(), st.name, 'en-tête : nom de la Station (réglage [station] name)');
+    eq((await fr.locator('header .code').textContent()).trim(), vg.code || '—', 'en-tête : code court (/api/vigie)');
+
+    // Bandeau : tout diffuse (entrée qui reçoit, sortie « caster local » qui écoute).
+    // (Les agents de la machine d'essai peuvent signaler l'horloge ou la charge : « À surveiller ».)
+    const h1 = (await fr.locator('main section.p').first().locator('h1').innerText()).trim();
+    ok(ag0.diagnoses.length ? h1.startsWith('La station diffuse, ') : h1 === 'La station diffuse.', 'bandeau : la station diffuse (« ' + h1 + ' »)');
+    const kpis = fr.locator('main section.p').first().locator('.kpi');
+    eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs qui diffusent');
+    const sousKpi = await fr.locator('main section.p').first().locator('.c5 > div').nth(0).innerText();
+    ok(sousKpi.includes('sur ' + chs.length) && sousKpi.includes('4 au maximum'), 'bandeau : « sur N », 4 au maximum');
+    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((z, o) => z + o.clients, 0), 0);
+    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : rovers servis (clients des sorties)');
+    eq(await fr.locator('main [role=img][aria-label*="quart d\'heure"] > div').count(), 96, 'bandeau : 96 quarts d\'heure');
+
+    // Cartes des récepteurs.
+    const cartes = fr.locator('main .rx > a.rxc');
+    eq(await cartes.count(), chs.length + 1, 'récepteurs : une carte par chaîne et la place « Ajouter un récepteur »');
+    for (let k = 0; k < chs.length; k++) {
+      const t = await cartes.nth(k).innerText();
+      const id = vg.pipelines[k];
+      ok(t.includes(id.label || id.id) && t.includes(id.mountpoint || id.id), `récepteur ${k + 1} : nom et point de montage (${id.label || id.id})`);
+      ok(t.includes('Diffuse') || t.includes('À surveiller'), `récepteur ${k + 1} : diffuse`);
+      const vus = chs[k].sky.length, util = chs[k].sky.filter((s) => Object.keys(s.cnr || {}).length).length;
+      ok(t.includes(util + '/' + vus), `récepteur ${k + 1} : satellites ${util}/${vus} (ciel de /api/status)`);
+    }
+    {
+      ok((await cartes.last().innerText()).includes(chs.length + ' sur 4 branchés'), '« N sur 4 branchés »');
+      await cartes.nth(1).click();
+      await pr.waitForFunction(() => /Récepteur 2/.test(document.querySelector('[data-lang="fr"] main section[aria-labelledby=rxh]').innerText));
+      eq(await cartes.nth(1).getAttribute('aria-current'), 'true', 'choix du récepteur 2 : carte marquée');
+      ok((await fr.locator('main section[aria-labelledby=rxh]').innerText()).includes('Récepteur 2 · ' + (vg.pipelines[1].label || vg.pipelines[1].id)), 'choix du récepteur 2 : titre « Détail »');
+    }
+    const choisi = 1, p = chs[choisi];
+
+    // Ciel et signal du récepteur choisi.
+    const ciel = await fr.locator('main section.p.c5').first().innerText();
+    const util = p.sky.filter((s) => Object.keys(s.cnr || {}).length).length;
+    ok(ciel.includes(util + ' utilisés · ' + p.sky.length + ' vus'), 'carte du ciel : satellites utilisés et vus');
+    if (p.sky.every((s) => s.az === null)) ok(ciel.includes('inconnue'), 'carte du ciel : position des satellites inconnue, dite');
+    const barres = await fr.locator('main section.p.c4').first().locator('[title*="dB-Hz"]').count();
+    eq(barres, p.sky.length, 'force du signal : une barre par satellite');
+
+    // Messages RTCM : types reçus par la chaîne.
+    const types = Object.keys(p.types).sort((x, y) => x - y);
+    const liaisons = fr.locator('main section.p.c4').nth(1);
+    const chips = await liaisons.locator('span[style*="padding:3px 8px"]').allInnerTexts();
+    eq(chips.join(','), types.join(','), 'liaisons : messages RTCM de la chaîne');
+    const tl = await liaisons.innerText();
+    ok(tl.includes('Aucun hub') && tl.includes('Reçoit') && tl.includes('caster local'), 'liaisons : antenne qui reçoit, sans hub, caster local');
+
+    // Logiciel.
+    const log = await fr.locator('main section.p.c5').nth(1).innerText();
+    ok(log.includes(up.version) && log.includes('Aucun hub réglé'), 'logiciel : version installée (/api/update), sans hub');
+    ok(log.includes(vg.host.serial || 'non disponible'), 'logiciel : numéro de série, ou « non disponible »');
+
+    // Dernières 24 heures.
+    const h24 = await lire('/api/vigie/24h');
+    const c8 = await fr.locator('main section.p.c8').innerText();
+    if (!h24.points.some((x) => x.chain === p.id)) ok(c8.includes('Pas encore de relevé'), 'dernières 24 heures : pas encore de relevé, dit');
+    else ok(/Bandes colorées/.test(c8), 'dernières 24 heures : courbes');
+
+    // Alertes : celles des agents.
+    const ag = await lire('/api/agents');
+    const al = await fr.locator('main section.p.c7').innerText();
+    ok(al.includes(ag.diagnoses.length + ' en cours'), 'alertes : nombre de diagnostics des agents');
+
+    // « Tester la liaison » : la carte d'alerte d'une famille réseau lance les vraies vérifications du réseau de
+    // la Station (GET /api/diagnostics). Seule la liste des agents est remplacée, pour faire paraître la carte.
+    const pt = await ctx.newPage();
+    pt.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));
+    await pt.route('**/api/agents', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ agents: ag.agents || [],
+      diagnoses: [{ level: 'warning', title: 'Essai : liaison', class: 'diag.internet', cause: 'essai', actions: [], chains: [] }] }) }));
+    await pt.goto(base + '/vigie/accueil.html');
+    const ft = pt.locator('[data-lang="fr"]');
+    await ft.locator('main [data-tester]').waitFor();
+    eq((await ft.locator('main [data-tester]').innerText()).trim(), 'Tester la liaison', 'alerte réseau : bouton « Tester la liaison »');
+    await ft.locator('main [data-tester]').click();
+    await ft.locator('main [data-tester] + span[role=status]').waitFor({ timeout: 30000 });
+    const dg = await lire('/api/diagnostics');
+    const bons = dg.network.checks.filter((c) => c.level === 'ok').length;
+    const res = await ft.locator('main [data-tester] + span[role=status]').innerText();
+    ok(res.includes('sur ' + dg.network.checks.length + '.') && res.includes('Réseau : ' + bons + ' '), `tester la liaison : résultat de /api/diagnostics (« ${res} »)`);
+    await pt.waitForTimeout(6000);
+    ok(await ft.locator('main [data-tester] + span[role=status]').count() === 1, 'tester la liaison : le résultat reste après la relecture de la page');
+    await pt.close();
+
+    // Anglais (menu « Affichage »).
+    await fr.locator('[data-act=menu]').first().click();
+    await fr.locator('[data-act=en]').first().click();
+    const en = pr.locator('[data-lang="en"]');
+    await en.locator('main h1').waitFor();
+    ok((await en.locator('main h1').innerText()).trim().startsWith('The station is broadcasting'), 'anglais : bandeau');
+    if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
+    await en.locator('[data-act=fr]').first().click();
+    if (await fr.locator('[data-act=fr]').first().isVisible()) await fr.locator('[data-act=menu]').first().click();
+    await fr.locator('main h1').waitFor();
+
+    // Station injoignable : les requêtes de la page sont coupées, puis rétablies.
+    coupe = true;
+    await pr.route('**/api/**', (r) => r.abort());
+    await fr.locator('main [role=alert] h1').waitFor({ timeout: 20000 });
+    eq((await fr.locator('main [role=alert] h1').innerText()).trim(), 'Cette page ne reçoit plus rien de la station.', 'injoignable : bandeau de la maquette');
+    ok(await fr.locator('main .stale .stalebar').count() === 1, 'injoignable : dernières valeurs gardées, en gris');
+    await pr.unroute('**/api/**');
+    await fr.locator('main [data-reessayer]').click().catch(() => {});
+    await pr.waitForFunction(() => !document.querySelector('[data-lang="fr"] main .stale'), null, { timeout: 20000 });
+    ok(true, 'injoignable : retour à la normale');
+    await pr.waitForTimeout(500);
+    coupe = false;
+
+    // Téléphone : pas de défilement horizontal.
+    await pr.setViewportSize({ width: 360, height: 800 });
+    await pr.waitForTimeout(300);
+    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), 'téléphone (360 px) : pas de défilement horizontal');
+
+    eq(fautes.length, 0, 'aucune erreur de script ni violation de la politique de sécurité' + (fautes.length ? ' : ' + fautes.join(' | ') : ''));
+    console.log(`${n} vérifications : tout est bon`);
+  } finally {
+    await navig.close();
+  }
+})().catch((e) => { console.error('ÉCHEC ' + e.message); process.exit(1); });

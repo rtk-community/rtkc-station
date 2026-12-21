@@ -1,0 +1,242 @@
+{
+  "schema": "rtkc.reseau.etat/1",
+  "moteur": {
+    "nom": "gnss-vrs",
+    "version": "0.1.0+exemple",
+    "demarre_le": "2026-11-20T08:00:00Z"
+  },
+  "ecrit_le": "2026-11-20T08:12:30Z",
+  "epoque": "2026-11-20T08:12:30Z",
+  "cadence_s": 1,
+  "reglages": {
+    "mode": "vrs+tuiles",
+    "tuile_km": 10,
+    "pente_max_cm": 2,
+    "refus_avant_renvoi_s": 3,
+    "tuiles": {
+      "forme": "hexagone",
+      "taille_km": 10,
+      "taille_deg": null,
+      "orientation_deg": 0
+    }
+  },
+  "bases": [
+    {
+      "nom": "AGDE",
+      "lat": 43.31,
+      "lon": 3.47,
+      "dans_le_reseau": true,
+      "etat": "mise_de_cote",
+      "raison": "nouvelle position stable, proposée à l'administrateur",
+      "raison_code": "position_proposee",
+      "depuis": "2026-11-20T08:05:00Z",
+      "liaisons": 3,
+      "liaisons_fixees": 3,
+      "position_proposee": {
+        "lat": 43.31000012,
+        "lon": 3.47000019,
+        "h": 52.081,
+        "ecart_cm": 20.0,
+        "repere": "declare",
+        "point": "arp",
+        "ecart_plan_cm": 2.0,
+        "ecart_h_cm": -19.9
+      }
+    },
+    {
+      "nom": "SET1",
+      "lat": 43.4,
+      "lon": 3.7,
+      "dans_le_reseau": true,
+      "etat": "en_service",
+      "raison": null,
+      "raison_code": null,
+      "depuis": "2026-11-20T06:00:00Z",
+      "liaisons": 3,
+      "liaisons_fixees": 3,
+      "position_proposee": null
+    },
+    {
+      "nom": "MTP2",
+      "lat": 43.61,
+      "lon": 3.88,
+      "dans_le_reseau": true,
+      "etat": "en_service",
+      "raison": null,
+      "raison_code": null,
+      "depuis": "2026-11-20T06:00:00Z",
+      "liaisons": 3,
+      "liaisons_fixees": 2,
+      "position_proposee": null
+    },
+    {
+      "nom": "PARD",
+      "lat": 43.48,
+      "lon": 2.95,
+      "dans_le_reseau": false,
+      "etat": "hors_reseau",
+      "raison": "liaison de surveillance seulement",
+      "raison_code": "liaison_surveillance",
+      "depuis": "2026-11-20T06:00:00Z",
+      "liaisons": 1,
+      "liaisons_fixees": 1,
+      "position_proposee": null
+    }
+  ],
+  "liaisons": [
+    {
+      "a": "AGDE",
+      "b": "SET1",
+      "km": 22.2,
+      "fixee": true,
+      "satellites_fixes": 14,
+      "depuis": "2026-11-20T06:03:00Z"
+    },
+    {
+      "a": "SET1",
+      "b": "MTP2",
+      "km": 29.6,
+      "fixee": true,
+      "satellites_fixes": 12,
+      "depuis": "2026-11-20T06:04:00Z"
+    },
+    {
+      "a": "AGDE",
+      "b": "MTP2",
+      "km": 47.9,
+      "fixee": false,
+      "satellites_fixes": 0,
+      "depuis": "2026-11-20T08:05:00Z"
+    }
+  ],
+  "triangles": [
+    {
+      "bases": [
+        "AGDE",
+        "SET1",
+        "MTP2"
+      ],
+      "ferme": false,
+      "ecart_max_cycles": null
+    }
+  ],
+  "temoins": [
+    {
+      "nom": "SETX",
+      "lat": 43.397512,
+      "lon": 3.692087,
+      "zone_retiree": false,
+      "ecart_cm": 1.2,
+      "depuis": "2026-11-20T06:30:00Z"
+    }
+  ],
+  "tuiles": [
+    {
+      "id": 1234,
+      "lat": 43.4,
+      "lon": 3.6,
+      "servie": false,
+      "regle": "BASE",
+      "bases": [
+        "AGDE",
+        "SET1",
+        "MTP2"
+      ],
+      "pente_cm": 0.8,
+      "abonnes": 0,
+      "sommets": [
+        [
+          43.49001,
+          3.6
+        ],
+        [
+          43.445,
+          3.7069
+        ],
+        [
+          43.355,
+          3.7069
+        ],
+        [
+          43.30999,
+          3.6
+        ],
+        [
+          43.355,
+          3.4931
+        ],
+        [
+          43.445,
+          3.4931
+        ]
+      ]
+    },
+    {
+      "id": 1235,
+      "lat": 43.535,
+      "lon": 3.7069,
+      "servie": true,
+      "regle": "OK",
+      "bases": [
+        "SET1",
+        "MTP2"
+      ],
+      "pente_cm": 1.1,
+      "abonnes": 2,
+      "sommets": [
+        [
+          43.62502,
+          3.7069
+        ],
+        [
+          43.58002,
+          3.81381
+        ],
+        [
+          43.49001,
+          3.81381
+        ],
+        [
+          43.445,
+          3.7069
+        ],
+        [
+          43.49001,
+          3.6
+        ],
+        [
+          43.58002,
+          3.6
+        ]
+      ]
+    }
+  ],
+  "rovers": [
+    {
+      "session": "r-7f3a",
+      "mode": "vbs",
+      "tuile": 1235,
+      "regle": "OK",
+      "servi_par": "tuile",
+      "depuis": "2026-11-20T08:10:00Z",
+      "fixe_annonce": null
+    },
+    {
+      "session": "r-91c2",
+      "mode": "vbs",
+      "tuile": 1234,
+      "regle": "BASE",
+      "servi_par": "base_proche",
+      "depuis": "2026-11-20T08:05:03Z",
+      "fixe_annonce": null
+    }
+  ],
+  "rovers_tronques": 0,
+  "charge": {
+    "rovers": 2,
+    "flux_tuiles": 1,
+    "flux_personnels": 0,
+    "cpu_ms_par_s": 0.9,
+    "memoire_mio": 130
+  }
+}

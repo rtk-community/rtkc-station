@@ -1,0 +1,1695 @@
+{
+ "page": "reglages-station.html",
+ "maquette": "reglages-station.html",
+ "api": {
+  "/api/status": {
+   "name": "Ferme des Quatre-Vents",
+   "now_ms": 1796549354000,
+   "uptime_s": 25860,
+   "version": "2.8.1",
+   "health": "ok",
+   "logged_in": true,
+   "pipelines": [
+    {
+     "id": "toit",
+     "active_input": 0,
+     "inputs": [
+      {
+       "label": "série /dev/ttyACM0",
+       "state": "receiving",
+       "last_error": null
+      }
+     ],
+     "outputs": [
+      {
+       "kind": "file",
+       "label": "fichiers",
+       "state": "writing",
+       "bytes_sent": 1,
+       "clients": 0
+      },
+      {
+       "kind": "ntrip",
+       "label": "127.0.0.1:2101/QVNT",
+       "state": "connected",
+       "clients": 7,
+       "sessions": 7,
+       "bytes_sent": 51234567,
+       "connected_since_ms": 1796523494000,
+       "last_error": null
+      }
+     ],
+     "obs": {
+      "latency_ms": 8,
+      "satellites": {}
+     },
+     "sky": [
+      {
+       "sat": "G05",
+       "sys": "G",
+       "az": 40.0,
+       "el": 62.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "G07",
+       "sys": "G",
+       "az": 310.0,
+       "el": 35.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "G09",
+       "sys": "G",
+       "az": 205.0,
+       "el": 22.0,
+       "cnr": {
+        "1C": 38.0
+       }
+      },
+      {
+       "sat": "G13",
+       "sys": "G",
+       "az": 120.0,
+       "el": 48.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "G14",
+       "sys": "G",
+       "az": 75.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G17",
+       "sys": "G",
+       "az": 255.0,
+       "el": 70.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "G19",
+       "sys": "G",
+       "az": 160.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 42.0
+       }
+      },
+      {
+       "sat": "G20",
+       "sys": "G",
+       "az": 340.0,
+       "el": 55.0,
+       "cnr": {
+        "1C": 47.0
+       }
+      },
+      {
+       "sat": "G30",
+       "sys": "G",
+       "az": 20.0,
+       "el": 12.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G27",
+       "sys": "G",
+       "az": 222.0,
+       "el": 7.0,
+       "cnr": {}
+      },
+      {
+       "sat": "E02",
+       "sys": "E",
+       "az": 95.0,
+       "el": 66.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "E07",
+       "sys": "E",
+       "az": 280.0,
+       "el": 25.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "E08",
+       "sys": "E",
+       "az": 185.0,
+       "el": 44.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "E11",
+       "sys": "E",
+       "az": 330.0,
+       "el": 18.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "E12",
+       "sys": "E",
+       "az": 55.0,
+       "el": 33.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "E24",
+       "sys": "E",
+       "az": 230.0,
+       "el": 52.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "E25",
+       "sys": "E",
+       "az": 140.0,
+       "el": 14.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "E36",
+       "sys": "E",
+       "az": 10.0,
+       "el": 75.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "R03",
+       "sys": "R",
+       "az": 300.0,
+       "el": 60.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R04",
+       "sys": "R",
+       "az": 245.0,
+       "el": 28.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "R10",
+       "sys": "R",
+       "az": 65.0,
+       "el": 50.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "R11",
+       "sys": "R",
+       "az": 115.0,
+       "el": 20.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "R20",
+       "sys": "R",
+       "az": 170.0,
+       "el": 58.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R21",
+       "sys": "R",
+       "az": 350.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "R12",
+       "sys": "R",
+       "az": 238.0,
+       "el": 9.0,
+       "cnr": {
+        "1C": 29.0
+       }
+      },
+      {
+       "sat": "C19",
+       "sys": "C",
+       "az": 215.0,
+       "el": 40.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "C20",
+       "sys": "C",
+       "az": 85.0,
+       "el": 24.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "C23",
+       "sys": "C",
+       "az": 30.0,
+       "el": 45.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "C28",
+       "sys": "C",
+       "az": 265.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 35.0
+       }
+      },
+      {
+       "sat": "C29",
+       "sys": "C",
+       "az": 150.0,
+       "el": 68.0,
+       "cnr": {
+        "1C": 47.0
+       }
+      },
+      {
+       "sat": "C30",
+       "sys": "C",
+       "az": 320.0,
+       "el": 42.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "C36",
+       "sys": "C",
+       "az": 190.0,
+       "el": 12.0,
+       "cnr": {
+        "1C": 35.0
+       }
+      },
+      {
+       "sat": "C37",
+       "sys": "C",
+       "az": 100.0,
+       "el": 38.0,
+       "cnr": {
+        "1C": 42.0
+       }
+      },
+      {
+       "sat": "C46",
+       "sys": "C",
+       "az": 5.0,
+       "el": 28.0,
+       "cnr": {
+        "1C": 40.0
+       }
+      },
+      {
+       "sat": "C33",
+       "sys": "C",
+       "az": 212.0,
+       "el": 6.0,
+       "cnr": {}
+      }
+     ],
+     "types": {
+      "1006": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1033": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1077": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1087": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1097": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1127": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1230": {
+       "count": 1,
+       "last_ms": 1796549354000
+      }
+     }
+    },
+    {
+     "id": "mat",
+     "active_input": 0,
+     "inputs": [
+      {
+       "label": "série /dev/ttyACM1",
+       "state": "receiving",
+       "last_error": null
+      }
+     ],
+     "outputs": [
+      {
+       "kind": "file",
+       "label": "fichiers",
+       "state": "writing",
+       "bytes_sent": 1,
+       "clients": 0
+      },
+      {
+       "kind": "ntrip",
+       "label": "127.0.0.1:2101/QVNS",
+       "state": "connected",
+       "clients": 3,
+       "sessions": 3,
+       "bytes_sent": 51234567,
+       "connected_since_ms": 1796523494000,
+       "last_error": null
+      }
+     ],
+     "obs": {
+      "latency_ms": 8,
+      "satellites": {}
+     },
+     "sky": [
+      {
+       "sat": "G05",
+       "sys": "G",
+       "az": 40.0,
+       "el": 62.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "G07",
+       "sys": "G",
+       "az": 310.0,
+       "el": 35.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "G09",
+       "sys": "G",
+       "az": 205.0,
+       "el": 22.0,
+       "cnr": {
+        "1C": 38.0
+       }
+      },
+      {
+       "sat": "G13",
+       "sys": "G",
+       "az": 120.0,
+       "el": 48.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "G14",
+       "sys": "G",
+       "az": 75.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G17",
+       "sys": "G",
+       "az": 255.0,
+       "el": 70.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "G19",
+       "sys": "G",
+       "az": 160.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 42.0
+       }
+      },
+      {
+       "sat": "G20",
+       "sys": "G",
+       "az": 340.0,
+       "el": 55.0,
+       "cnr": {
+        "1C": 47.0
+       }
+      },
+      {
+       "sat": "G30",
+       "sys": "G",
+       "az": 20.0,
+       "el": 12.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G27",
+       "sys": "G",
+       "az": 222.0,
+       "el": 7.0,
+       "cnr": {}
+      },
+      {
+       "sat": "E02",
+       "sys": "E",
+       "az": 95.0,
+       "el": 66.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "E07",
+       "sys": "E",
+       "az": 280.0,
+       "el": 25.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "E08",
+       "sys": "E",
+       "az": 185.0,
+       "el": 44.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "E11",
+       "sys": "E",
+       "az": 330.0,
+       "el": 18.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "E12",
+       "sys": "E",
+       "az": 55.0,
+       "el": 33.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "E24",
+       "sys": "E",
+       "az": 230.0,
+       "el": 52.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "E25",
+       "sys": "E",
+       "az": 140.0,
+       "el": 14.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "E36",
+       "sys": "E",
+       "az": 10.0,
+       "el": 75.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "R03",
+       "sys": "R",
+       "az": 300.0,
+       "el": 60.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R04",
+       "sys": "R",
+       "az": 245.0,
+       "el": 28.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "R10",
+       "sys": "R",
+       "az": 65.0,
+       "el": 50.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "R11",
+       "sys": "R",
+       "az": 115.0,
+       "el": 20.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "R20",
+       "sys": "R",
+       "az": 170.0,
+       "el": 58.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R21",
+       "sys": "R",
+       "az": 350.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "R12",
+       "sys": "R",
+       "az": 238.0,
+       "el": 9.0,
+       "cnr": {
+        "1C": 29.0
+       }
+      },
+      {
+       "sat": "C19",
+       "sys": "C",
+       "az": 215.0,
+       "el": 40.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "C20",
+       "sys": "C",
+       "az": 85.0,
+       "el": 24.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "C23",
+       "sys": "C",
+       "az": 30.0,
+       "el": 45.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "C28",
+       "sys": "C",
+       "az": 265.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 35.0
+       }
+      },
+      {
+       "sat": "C29",
+       "sys": "C",
+       "az": 150.0,
+       "el": 68.0,
+       "cnr": {
+        "1C": 47.0
+       }
+      },
+      {
+       "sat": "C30",
+       "sys": "C",
+       "az": 320.0,
+       "el": 42.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "C36",
+       "sys": "C",
+       "az": 190.0,
+       "el": 12.0,
+       "cnr": {
+        "1C": 35.0
+       }
+      },
+      {
+       "sat": "C37",
+       "sys": "C",
+       "az": 100.0,
+       "el": 38.0,
+       "cnr": {
+        "1C": 42.0
+       }
+      },
+      {
+       "sat": "C46",
+       "sys": "C",
+       "az": 5.0,
+       "el": 28.0,
+       "cnr": {
+        "1C": 40.0
+       }
+      }
+     ],
+     "types": {
+      "1006": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1033": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1077": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1087": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1097": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1127": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1230": {
+       "count": 1,
+       "last_ms": 1796549354000
+      }
+     }
+    },
+    {
+     "id": "banc",
+     "active_input": 0,
+     "inputs": [
+      {
+       "label": "série /dev/ttyACM2",
+       "state": "receiving",
+       "last_error": null
+      }
+     ],
+     "outputs": [
+      {
+       "kind": "file",
+       "label": "fichiers",
+       "state": "writing",
+       "bytes_sent": 1,
+       "clients": 0
+      },
+      {
+       "kind": "ntrip",
+       "label": "127.0.0.1:2101/QVNE",
+       "state": "connected",
+       "clients": 1,
+       "sessions": 1,
+       "bytes_sent": 51234567,
+       "connected_since_ms": 1796523494000,
+       "last_error": null
+      }
+     ],
+     "obs": {
+      "latency_ms": 8,
+      "satellites": {}
+     },
+     "sky": [
+      {
+       "sat": "G05",
+       "sys": "G",
+       "az": 40.0,
+       "el": 62.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "G07",
+       "sys": "G",
+       "az": 310.0,
+       "el": 35.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "G09",
+       "sys": "G",
+       "az": 205.0,
+       "el": 22.0,
+       "cnr": {
+        "1C": 38.0
+       }
+      },
+      {
+       "sat": "G13",
+       "sys": "G",
+       "az": 120.0,
+       "el": 48.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "G14",
+       "sys": "G",
+       "az": 75.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G17",
+       "sys": "G",
+       "az": 255.0,
+       "el": 70.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "G19",
+       "sys": "G",
+       "az": 160.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 42.0
+       }
+      },
+      {
+       "sat": "G20",
+       "sys": "G",
+       "az": 340.0,
+       "el": 55.0,
+       "cnr": {
+        "1C": 47.0
+       }
+      },
+      {
+       "sat": "G30",
+       "sys": "G",
+       "az": 20.0,
+       "el": 12.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "G27",
+       "sys": "G",
+       "az": 222.0,
+       "el": 7.0,
+       "cnr": {}
+      },
+      {
+       "sat": "E02",
+       "sys": "E",
+       "az": 95.0,
+       "el": 66.0,
+       "cnr": {
+        "1C": 48.0
+       }
+      },
+      {
+       "sat": "E07",
+       "sys": "E",
+       "az": 280.0,
+       "el": 25.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "E08",
+       "sys": "E",
+       "az": 185.0,
+       "el": 44.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "E11",
+       "sys": "E",
+       "az": 330.0,
+       "el": 18.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "E12",
+       "sys": "E",
+       "az": 55.0,
+       "el": 33.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "E24",
+       "sys": "E",
+       "az": 230.0,
+       "el": 52.0,
+       "cnr": {
+        "1C": 46.0
+       }
+      },
+      {
+       "sat": "E25",
+       "sys": "E",
+       "az": 140.0,
+       "el": 14.0,
+       "cnr": {
+        "1C": 36.0
+       }
+      },
+      {
+       "sat": "E36",
+       "sys": "E",
+       "az": 10.0,
+       "el": 75.0,
+       "cnr": {
+        "1C": 49.0
+       }
+      },
+      {
+       "sat": "R03",
+       "sys": "R",
+       "az": 300.0,
+       "el": 60.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R04",
+       "sys": "R",
+       "az": 245.0,
+       "el": 28.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "R10",
+       "sys": "R",
+       "az": 65.0,
+       "el": 50.0,
+       "cnr": {
+        "1C": 44.0
+       }
+      },
+      {
+       "sat": "R11",
+       "sys": "R",
+       "az": 115.0,
+       "el": 20.0,
+       "cnr": {
+        "1C": 37.0
+       }
+      },
+      {
+       "sat": "R20",
+       "sys": "R",
+       "az": 170.0,
+       "el": 58.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "R21",
+       "sys": "R",
+       "az": 350.0,
+       "el": 30.0,
+       "cnr": {
+        "1C": 41.0
+       }
+      },
+      {
+       "sat": "R12",
+       "sys": "R",
+       "az": 238.0,
+       "el": 9.0,
+       "cnr": {
+        "1C": 29.0
+       }
+      },
+      {
+       "sat": "C19",
+       "sys": "C",
+       "az": 215.0,
+       "el": 40.0,
+       "cnr": {
+        "1C": 43.0
+       }
+      },
+      {
+       "sat": "C20",
+       "sys": "C",
+       "az": 85.0,
+       "el": 24.0,
+       "cnr": {
+        "1C": 39.0
+       }
+      },
+      {
+       "sat": "C23",
+       "sys": "C",
+       "az": 30.0,
+       "el": 45.0,
+       "cnr": {
+        "1C": 45.0
+       }
+      },
+      {
+       "sat": "C28",
+       "sys": "C",
+       "az": 265.0,
+       "el": 15.0,
+       "cnr": {
+        "1C": 35.0
+       }
+      }
+     ],
+     "types": {
+      "1006": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1033": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1077": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1087": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1097": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1127": {
+       "count": 1,
+       "last_ms": 1796549354000
+      },
+      "1230": {
+       "count": 1,
+       "last_ms": 1796549354000
+      }
+     }
+    }
+   ],
+   "hub": {
+    "state": "ok",
+    "url": "https://127.0.0.1:8443",
+    "metadata_revision": 214,
+    "last_error": null,
+    "next_try_ms": null,
+    "update": {
+     "update_id": 9,
+     "rollout_id": 3,
+     "not_before_utc": "2026-12-06T00:00:00Z",
+     "not_after_utc": "2026-12-20T00:00:00Z",
+     "release": {
+      "version": "2.9.0",
+      "notes": "reprise plus rapide après une coupure Internet, suivi de BeiDou B2b, correctif de sécurité sur l'accès à cette page."
+     }
+    }
+   },
+   "hubs": [
+    {
+     "state": "ok",
+     "url": "https://127.0.0.1:8443",
+     "metadata_revision": 214,
+     "last_error": null,
+     "next_try_ms": null,
+     "update": {
+      "update_id": 9,
+      "rollout_id": 3,
+      "not_before_utc": "2026-12-06T00:00:00Z",
+      "not_after_utc": "2026-12-20T00:00:00Z",
+      "release": {
+       "version": "2.9.0",
+       "notes": "reprise plus rapide après une coupure Internet, suivi de BeiDou B2b, correctif de sécurité sur l'accès à cette page."
+      }
+     }
+    }
+   ]
+  },
+  "/api/vigie": {
+   "code": "QVNT",
+   "max_receivers": 4,
+   "receivers": 3,
+   "installed_ms": 1794477600000,
+   "pipelines": [
+    {
+     "id": "toit",
+     "label": "Toit nord",
+     "mountpoint": "QVNT",
+     "receiver": {
+      "model": "Septentrio mosaic-X5",
+      "firmware": "4.14.4",
+      "serial": null,
+      "antenna": null
+     }
+    },
+    {
+     "id": "mat",
+     "label": "Mât sud",
+     "mountpoint": "QVNS",
+     "receiver": {
+      "model": "Unicore UM980",
+      "firmware": "1.1.4",
+      "serial": null,
+      "antenna": null
+     }
+    },
+    {
+     "id": "banc",
+     "label": "Banc d'essai",
+     "mountpoint": "QVNE",
+     "receiver": {
+      "model": "Quectel LC29H",
+      "firmware": "1.32",
+      "serial": null,
+      "antenna": null
+     }
+    }
+   ],
+   "host": {
+    "serial": "RTK-0427-QV"
+   }
+  },
+  "/api/agents": {
+   "diagnoses": [
+    {
+     "level": "warning",
+     "title": "Signal affaibli au sud-ouest",
+     "class": "diag.sky",
+     "since_utc": "2026-12-06T07:52:00Z",
+     "chains": [
+      "toit"
+     ],
+     "cause": "8 satellites sont passés sous 35 dB-Hz dans la même direction",
+     "actions": [
+      "Cause fréquente : un obstacle nouveau devant l'antenne (branche, engin, bâche) ou de l'eau sur l'antenne"
+     ]
+    },
+    {
+     "level": "warning",
+     "title": "Liaison au hub instable",
+     "class": "diag.internet",
+     "since_utc": "2026-12-06T08:31:00Z",
+     "chains": [],
+     "cause": "3 coupures brèves en 1 h",
+     "actions": [
+      "L'envoi vers le caster n'est pas touché, mais le hub ne voit plus la station en continu"
+     ]
+    }
+   ],
+   "agents": []
+  },
+  "/api/settings": {
+   "auto_receivers": false,
+   "copies": [
+    {
+     "modified_utc": "2026-12-06T09:12:40Z",
+     "name": "station.toml.avant-reglage-20261206T091240Z",
+     "size": 1946
+    }
+   ],
+   "detected": [],
+   "devices": {
+    "by_id_dir": "/dev/serial/by-id",
+    "devices": [],
+    "missing": []
+   },
+   "edition": "station",
+   "journal": [
+    {
+     "at_utc": "2026-12-06T09:12:40Z",
+     "backup": "station.toml.avant-reglage-20261206T091240Z",
+     "what": "chaîne toit : antenne SEPCHOKE_B3E6 SPKE, hauteur 1.62 m"
+    },
+    {
+     "at_utc": "2026-05-02T08:00:00Z",
+     "backup": "station.toml.avant-reglage-20260502T080000Z",
+     "what": "liaison appairée de la chaîne toit ; caster du hub : toit → QVNT"
+    }
+   ],
+   "login": {
+    "read_protected": false
+   },
+   "max_outputs": null,
+   "mode": "pro",
+   "notify": {
+    "channels": {
+     "email_from": "station@exemple.fr",
+     "email_password": false,
+     "email_smtp": "smtp://smtp.exemple.fr:587",
+     "email_to": "station@exemple.fr",
+     "email_user": null,
+     "min_level": "warning",
+     "ntfy": "http://127.0.0.1:8090/qvnt",
+     "ntfy_token": false,
+     "quiet_s": 1800,
+     "resolved": true,
+     "telegram_chat_id": null,
+     "telegram_token": false,
+     "webhook": null,
+     "webhook_token": false
+    },
+    "enabled": true,
+    "failed": 0,
+    "journal_error": null,
+    "last_error": null,
+    "last_sent": null,
+    "pending": 0,
+    "sent": 0
+   },
+   "pairing_hint": {
+    "known": [
+     "https://127.0.0.1:8443"
+    ],
+    "last": "https://127.0.0.1:8443"
+   },
+   "ports": [
+    {
+     "label": "Septentrio mosaic-X5",
+     "path": "/dev/ttyACM0",
+     "used": true
+    },
+    {
+     "label": "Unicore UM980",
+     "path": "/dev/ttyUSB0",
+     "used": true
+    },
+    {
+     "label": "Quectel LC29H",
+     "path": "/dev/ttyAMA0",
+     "used": true
+    }
+   ],
+   "ssr_state": null,
+   "station": {
+    "name": "Ferme des Quatre-Vents",
+    "tagline": "RTKC Station"
+   },
+   "pipelines": [
+    {
+     "complete": [],
+     "derived": false,
+     "enabled": true,
+     "failover_after_s": 10,
+     "hub": false,
+     "hub_link": {
+      "has_ca": true,
+      "receiver_updates": false,
+      "telemetry": true,
+      "update": true,
+      "update_key_pinned": false,
+      "url": "https://127.0.0.1:8443"
+     },
+     "id": "toit",
+     "inputs": [
+      {
+       "baud": 921600,
+       "device": "/dev/ttyACM0",
+       "kind": "serial",
+       "label": "série /dev/ttyACM0",
+       "role": "receiver"
+      }
+     ],
+     "monitor": null,
+     "outputs": [
+      {
+       "dir": "archives",
+       "enabled": true,
+       "gzip": true,
+       "hatanaka": true,
+       "index": 0,
+       "interval_s": 1.0,
+       "keep_days": 400,
+       "kind": "rinex",
+       "label": "rinex 4.02 horaire archives",
+       "marker": null,
+       "period": "hourly",
+       "push": null,
+       "version": "4.02"
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.1",
+       "index": 1,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.1:2101/QVNT",
+       "mountpoint": "QVNT",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.2",
+       "index": 2,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.2:2101/QVNT",
+       "mountpoint": "QVNT",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "enabled": false,
+       "index": 3,
+       "kind": "tcp_server",
+       "label": "serveur tcp 192.0.2.30:5018",
+       "listen": "192.0.2.30:5018",
+       "max_clients": 8
+      }
+     ],
+     "secours": [],
+     "station": {
+      "antenna": "SEPCHOKE_B3E6 SPKE",
+      "antenna_group": null,
+      "antenna_height_m": 1.62,
+      "antenna_serial": "5427",
+      "frame": "ITRF2020",
+      "has_position": true,
+      "origin": "rapport IGN",
+      "pco_l1_neu_mm": [
+       0.6,
+       -0.3,
+       88.4
+      ],
+      "receiver": null,
+      "station_id": 2417
+     }
+    },
+    {
+     "complete": [],
+     "derived": false,
+     "enabled": true,
+     "failover_after_s": 10,
+     "hub": false,
+     "hub_link": null,
+     "id": "mat",
+     "inputs": [
+      {
+       "baud": 460800,
+       "device": "/dev/ttyUSB0",
+       "kind": "serial",
+       "label": "série /dev/ttyUSB0",
+       "role": "receiver"
+      }
+     ],
+     "monitor": null,
+     "outputs": [
+      {
+       "dir": "archives",
+       "enabled": true,
+       "gzip": true,
+       "hatanaka": true,
+       "index": 0,
+       "interval_s": 1.0,
+       "keep_days": 400,
+       "kind": "rinex",
+       "label": "rinex 4.02 horaire archives",
+       "marker": null,
+       "period": "hourly",
+       "push": null,
+       "version": "4.02"
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.1",
+       "index": 1,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.1:2101/QVNS",
+       "mountpoint": "QVNS",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.2",
+       "index": 2,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.2:2101/QVNS",
+       "mountpoint": "QVNS",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "enabled": false,
+       "index": 3,
+       "kind": "tcp_server",
+       "label": "serveur tcp 192.0.2.30:5018",
+       "listen": "192.0.2.30:5018",
+       "max_clients": 8
+      }
+     ],
+     "secours": [],
+     "station": {
+      "antenna": "TRM159900.00 NONE",
+      "antenna_group": null,
+      "antenna_height_m": 1.05,
+      "antenna_serial": "1440",
+      "frame": "ITRF2020",
+      "has_position": true,
+      "origin": "rapport IGN",
+      "pco_l1_neu_mm": [
+       1.2,
+       0.4,
+       66.1
+      ],
+      "receiver": null,
+      "station_id": 2418
+     }
+    },
+    {
+     "complete": [],
+     "derived": false,
+     "enabled": true,
+     "failover_after_s": 10,
+     "hub": false,
+     "hub_link": null,
+     "id": "banc",
+     "inputs": [
+      {
+       "baud": 115200,
+       "device": "/dev/ttyAMA0",
+       "kind": "serial",
+       "label": "série /dev/ttyAMA0",
+       "role": "receiver"
+      }
+     ],
+     "monitor": null,
+     "outputs": [
+      {
+       "dir": "archives",
+       "enabled": true,
+       "gzip": true,
+       "hatanaka": true,
+       "index": 0,
+       "interval_s": 1.0,
+       "keep_days": 400,
+       "kind": "rinex",
+       "label": "rinex 4.02 horaire archives",
+       "marker": null,
+       "period": "hourly",
+       "push": null,
+       "version": "4.02"
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.1",
+       "index": 1,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.1:2101/QVNE",
+       "mountpoint": "QVNE",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "antenna": "declared",
+       "drop_types": [],
+       "enabled": true,
+       "has_password": true,
+       "host": "127.0.0.2",
+       "index": 2,
+       "keep_types": [],
+       "kind": "ntrip",
+       "label": "ntrip v2 tls 127.0.0.2:2101/QVNE",
+       "mountpoint": "QVNE",
+       "name": null,
+       "port": 2101,
+       "tls": true,
+       "user": "qvnt",
+       "version": 2
+      },
+      {
+       "enabled": false,
+       "index": 3,
+       "kind": "tcp_server",
+       "label": "serveur tcp 192.0.2.30:5018",
+       "listen": "192.0.2.30:5018",
+       "max_clients": 8
+      }
+     ],
+     "secours": [],
+     "station": {
+      "antenna": "HXCCGX601A HXCS",
+      "antenna_group": null,
+      "antenna_height_m": 0.42,
+      "antenna_serial": "88",
+      "frame": "ITRF2020",
+      "has_position": true,
+      "origin": "rapport IGN",
+      "pco_l1_neu_mm": [
+       0.2,
+       0.1,
+       52.0
+      ],
+      "receiver": null,
+      "station_id": 2419
+     }
+    }
+   ]
+  },
+  "/api/vigie/settings": {
+   "code": "QVNT",
+   "commune": "Saint-Mars-du-Désert",
+   "duree_jours": 182,
+   "historiques": false,
+   "journal_acces": false,
+   "labels": {
+    "toit": "Toit nord",
+    "mat": "Mât sud",
+    "banc": "Banc d'essai"
+   },
+   "pays": "France"
+  },
+  "/api/login": {
+   "configured": true,
+   "forgot_email": false,
+   "logged_in": true,
+   "read_protected": false,
+   "sessions": [],
+   "setup_allowed": false
+  },
+  "/api/vigie/reglages": {
+   "pairing": {
+    "flow": null,
+    "hubs": [
+     {
+      "ca_sha256": "3F:9A:0C:44:81:7B:D2:19:5E:A6:30:C8:11:9F:72:E4:05:B3:6D:28:9A:C1:47:FE:E0:12:5B:83:D9:6A:C2:1E",
+      "events": true,
+      "metadata": true,
+      "pipeline": "toit",
+      "receiver_updates": false,
+      "reports": true,
+      "telemetry": true,
+      "token": true,
+      "update": true,
+      "url": "https://127.0.0.1:8443"
+     }
+    ],
+    "previews": [
+     {
+      "lat": 47.37,
+      "lon": -1.43,
+      "mountpoints": [
+       "QVNT"
+      ],
+      "pipeline": "toit",
+      "receivers": [
+       "Septentrio mosaic-X5"
+      ]
+     },
+     {
+      "lat": 47.37,
+      "lon": -1.43,
+      "mountpoints": [
+       "QVNS"
+      ],
+      "pipeline": "mat",
+      "receivers": [
+       "Unicore UM980"
+      ]
+     },
+     {
+      "lat": 47.37,
+      "lon": -1.43,
+      "mountpoints": [
+       "QVNE"
+      ],
+      "pipeline": "banc",
+      "receivers": [
+       "Quectel LC29H"
+      ]
+     }
+    ]
+   },
+   "technique": {
+    "log_level": "info",
+    "log_source": "défaut",
+    "ntp_servers": [
+     "pool.ntp.org"
+    ],
+    "ntp_source": "/etc/chrony/chrony.conf",
+    "timezone": "Europe/Paris",
+    "timezone_source": "/etc/localtime"
+   }
+  },
+  "/api/antennes": {
+   "adresse": "https://files.igs.org/pub/station/general/igs20.atx",
+   "adresse_defaut": "https://files.igs.org/pub/station/general/igs20.atx",
+   "en_cours": false,
+   "erreur": null,
+   "essai_le": null,
+   "fichier": null,
+   "source": "IGS (International GNSS Service)",
+   "telechargement": false
+  }
+ },
+ "noms_propres": {
+  "North roof": "Toit nord",
+  "South mast": "Mât sud",
+  "Test bench": "Banc d'essai",
+  "Receiver 1 · North roof": "Receiver 1 · Toit nord",
+  "Receiver 2 · South mast": "Receiver 2 · Mât sud",
+  "Receiver 3 · Test bench": "Receiver 3 · Banc d'essai"
+ },
+ "ecarts": [
+  {
+   "selecteur": "main div.g > section.p:nth-child(4) input",
+   "critere": "C1",
+   "raison": "mots de passe : champs type=password (saisie masquée), la maquette les dessine en champs simples",
+   "decision": "D6 (texte, données et formulaires réels) ; septième amendement du protocole (16/12/2026)"
+  },
+  {
+   "selecteur": "main section.p.c6:nth-child(2) > div:first-child > span:nth-child(3)",
+   "critere": "C2",
+   "raison": "maquette incohérente : en anglais, la carte « Hub » garde le mot français « relié » ; la page écrit « linked » (marge gauche automatique, autre longueur)",
+   "decision": "D7 (maquette incohérente) ; septième amendement du protocole (16/12/2026)"
+  }
+ ]
+}

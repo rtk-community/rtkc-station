@@ -1,0 +1,1 @@
+{"input": {"kind": "tcp", "address": "127.0.0.1:5015"}, "model": "mosaic", "port": "usb", "confirm": true, "login": {"user": "base", "password": "p", "save": true}}

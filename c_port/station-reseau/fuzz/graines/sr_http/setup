@@ -1,0 +1,7 @@
+POST
+/api/login/setup
+Content-Type: application/json
+Origin: http://127.0.0.1:1
+Host: 127.0.0.1:1
+
+{"password":"motdepasse"}

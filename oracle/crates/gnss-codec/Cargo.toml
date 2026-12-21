@@ -1,0 +1,12 @@
+[package]
+name = "gnss-codec"
+description = "Décodage/encodage RTCM3 (tramage, 1005/1006, 1033, MSM, SSR RTCM et IGS SSR 4076), outils géodésiques et NMEA"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+rtcm-rs = { version = "0.11", features = ["serde"] }

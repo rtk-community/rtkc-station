@@ -1,0 +1,10 @@
+# Pas d'issue libre : un des deux modèles, ou le signalement privé pour une faille.
+# No blank issue: one of the two templates, or private reporting for a vulnerability.
+blank_issues_enabled: false
+contact_links:
+  - name: Faille de sécurité / Security vulnerability
+    url: https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
+    about: >-
+      Jamais d'issue publique pour une faille : onglet « Security », « Report a vulnerability »
+      (voir SECURITY.md). / Never open a public issue for a vulnerability: use the Security tab,
+      "Report a vulnerability" (see SECURITY.md).

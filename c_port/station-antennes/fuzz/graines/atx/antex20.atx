@@ -1,0 +1,16 @@
+     2.0            M                                       ANTEX VERSION / SYST
+# igs20_2447.atx                                            COMMENT
+                                                            END OF HEADER
+                                                            START OF ANTENNA
+TWIVSP6037L     NONE                                        TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.35     -0.70     48.82                              NORTH / EAST / UP
+   NOAZI    0.00   -0.10
+   G01                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIR-M         G05                                     TYPE / SERIAL NO
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+LEIAR25.R4      LEIT09440024                                TYPE / SERIAL NO
+                                                            END OF ANTENNA

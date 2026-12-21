@@ -1,0 +1,24 @@
+[package]
+name = "ntrip"
+description = "Client, source et lecture de sourcetable NTRIP v1/v2 asynchrones (tokio)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+bytes = { workspace = true }
+base64 = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+# NTRIP chiffré (TLS, souvent sur le port 443 : IGS RTS, BKG…) ; même fournisseur cryptographique
+# que le hub (ring).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1"
+rustls-pemfile = "2"
+
+[dev-dependencies]
+rcgen = { version = "0.14.10", features = ["pem", "x509-parser"] }
+tokio = { workspace = true, features = ["full"] }
+

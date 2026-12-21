@@ -1,0 +1,3 @@
+{"at_utc":"2026-12-13T10:02:00Z","file":"A.crx.gz","to":"ferme:x","ok":true,"error":null}
+{"at_utc":"2026-12-13T10:05:00Z","file":"B","to":"f:","ok":false,"error":"quota"}
+X

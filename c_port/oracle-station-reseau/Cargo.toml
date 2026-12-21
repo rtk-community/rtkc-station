@@ -1,0 +1,36 @@
+# Oracle de parité du port C de station-core (lot A, tranche 2 : réseau, API, interface) : projet Cargo séparé (son
+# propre espace de travail vide), hors du Cargo.toml racine. Il écrit sur la sortie standard le
+# corpus que le programme d'essai C (station/tests) relit. Versions épinglées par le Cargo.lock
+# racine (recopié).
+[package]
+name = "station-reseau-oracle"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+station-core = { path = "../../oracle/crates/station-core" }
+gnss-codec = { path = "../../oracle/crates/gnss-codec" }
+gnss-engine = { path = "../../oracle/crates/gnss-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+toml_edit = "0.25"
+chrono = "0.4"
+axum = "0.8"
+libc = "0.2"
+uuid = { version = "1", features = ["v4"] }
+anyhow = "1"
+flate2 = "1"
+tokio = { version = "1", features = ["full"] }
+ring = "0.17"
+base64 = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport"] }
+nom = "8"
+url = "2"
+
+[profile.release]
+debug = false

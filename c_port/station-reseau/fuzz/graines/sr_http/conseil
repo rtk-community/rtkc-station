@@ -1,0 +1,5 @@
+POST
+/api/advice/apply
+content-type: application/json
+
+{"finding":"x","patch":{"op":"drop_types","types":[1077]}}

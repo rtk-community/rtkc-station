@@ -1,0 +1,354 @@
+{
+ "_lisez_moi": "Écarts voulus de la Station C, déclarés pour les bancs figés (tools/banc_gel.py, c_port/docs/station-sortie-du-rust.md, étape 4). Ce fichier est À PART des références figées du Rust (station/gel-bancs) : il ne décrit que ce que les bancs jugent autrement que « même valeur que le Rust », n'entre pas dans les SHA-256 du LISEZ-MOI.md et se lit à chaque passage figé (geler et gel). Chaque entrée dit le banc, le genre de mise de côté, son nom (celui que le banc donne), sa raison et sa source. Le banc écrit chaque entrée qu'il applique, jamais en silence ; une mise de côté sans entrée, ou une entrée que le rejeu du C ne sert jamais, est un défaut. Une entrée se retire dès que le C n'a plus l'écart ; on n'y met jamais un défaut du C. Genres : « propre au C » (partie du banc jouée sur le C seul : pas jouée au gel, jugée en direct au rejeu, les deux places du C doivent être d'accord), « fait du Rust » (point qui ne dit quelque chose que du Rust, comme « route absente du Rust » : jugé sur la référence seule), « jugé en direct » (point que le banc côte à côte comparait déjà au corps du C), « masque » (motif tiré à chaque passage, remplacé aux deux temps et aux deux places), « clé propre à la machine » et « rapport propre à la machine » (valeurs de la machine du banc).",
+ "declarations": [
+  {
+   "bancs": ["api"],
+   "genre": "propre au C",
+   "nom": "vigie_c",
+   "raison": "routes propres à la Station C, que le Rust n'a pas (404) : historiques du pilier, du hub et des flux, réglages Vigie, envois des enregistrements, sauvegardes, page Vigie, relancer la liaison, faire de la place, journal des accès ; vérifiées sur le C seul (statut, clés, refus sans connexion ou réglage invalide)",
+   "source": "CHANGELOG.md (Station C, propre au C) ; commits 29db6fa9e, 67119f0d5, 8ff20d128, ad2a4543a, dc49f0cfe"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "propre au C",
+   "nom": "tout_pro_c",
+   "raison": "plus de mode simple/pro dans la Station C (décision du 16/12/2026) : /api/settings dit « pro », sans carte du mode ni ajout automatique, l'ancien réglage mode_set est refusé ; comportement que le Rust n'a pas, vérifié sur le C seul",
+   "source": "docs/migration-c/ecarts-station-tout-pro.md ; commit 61e72b2ba"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "fait du Rust",
+   "nom": "routes Vigie absentes du Rust",
+   "raison": "le banc vérifie que le Rust ne connaît pas ces routes (404) avant de les vérifier sur le C ; au rejeu la place Rust tient le C, le point est donc jugé sur la réponse du Rust gardée dans la référence (dans vigie_c, il est sans objet au gel)",
+   "source": "station-reseau/banc/api.py, vigie_c"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "fait du Rust",
+   "nom": "outputs/reconnect absente du Rust",
+   "raison": "POST /api/outputs/reconnect est propre au C ; 404 du Rust jugé sur la référence",
+   "source": "commit dc49f0cfe"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "fait du Rust",
+   "nom": "backup/now absente du Rust",
+   "raison": "POST /api/backup/now est propre au C ; 404 du Rust jugé sur la référence",
+   "source": "commit ad2a4543a"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "fait du Rust",
+   "nom": "records/purge absente du Rust",
+   "raison": "POST /api/records/purge est propre au C ; 404 du Rust jugé sur la référence",
+   "source": "commit 8ff20d128"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "fait du Rust",
+   "nom": "vigie/access absente du Rust",
+   "raison": "GET /api/vigie/access est propre au C ; 404 du Rust jugé sur la référence",
+   "source": "commit 67119f0d5"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "jugé en direct",
+   "nom": "corps de /ui/bibliotheques.json",
+   "raison": "le Rust liste ses crates (Cargo.lock), la Station C les bibliothèques C qu'elle lie ; statut et en-têtes restent jugés contre le Rust, le corps du C est vérifié pour lui-même (nom, version, licence) et relu contre l'exécutable par make test-station-c",
+   "source": "c_port/docs/station-sortie-du-rust.md, étape 1 ; commit affcb4acc"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "fait du Rust",
+   "nom": "champs propres au C absents du Rust",
+   "raison": "les champs de chronométrage des chaînes propres au C (forme, durées, étapes, issue) ne doivent pas apparaître chez le Rust ; jugé sur la référence, les champs du C restent comparés à l'attendu",
+   "source": "station-chaines/banc/chaines.py, CHAMPS_C"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "fait du Rust",
+   "nom": "oracle Rust ajoute la chaîne et relance (76)",
+   "raison": "le Rust ajoute tout seul la chaîne d'un récepteur branché et relance ; la Station C ne l'ajoute jamais toute seule (écart voulu T7 du 16/12/2026) ; jugé sur la référence, le C reste comparé à « pas de relance, station.toml inchangé »",
+   "source": "docs/migration-c/ecarts-station-tout-pro.md, T7"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "masque",
+   "nom": "\"invitation_hash\":\"[0-9a-f]{64}\"",
+   "raison": "empreinte de l'invitation d'appairage, qui contient l'AC tirée au hasard par le banc à chaque passage",
+   "source": "station-cli/banc/cli.py, pki"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "masque",
+   "nom": "\"signature\": \"ed25519:[A-Za-z0-9+/]+=*\"",
+   "raison": "preuve du faux hub dans job.json, signée par le banc sur les dates du passage",
+   "source": "station-majour/banc/rxjob.py, main"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "clé propre à la machine",
+   "nom": "capacity",
+   "raison": "nombre de cœurs, mémoire, charge de la machine du banc et ce qui en est déduit : côte à côte les deux Stations les lisaient au même instant, figés ils changent d'une machine à l'autre ; leur calcul est couvert par le corpus du socle (st_capacity_*)",
+   "source": "tools/banc_gel.py, CLES_MACHINE"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "clé propre à la machine",
+   "nom": "hostname",
+   "raison": "nom de la machine du banc, lu par les deux Stations dans /proc (surveillance) ; il change d'une machine à l'autre",
+   "source": "crates/station-core/src/monitor.rs ; c_port/station-reseau/src/st_monitor_run.c"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "clé propre à la machine",
+   "nom": "kernel",
+   "raison": "version du noyau de la machine du banc, lue dans /proc (surveillance)",
+   "source": "crates/station-core/src/monitor.rs ; c_port/station-reseau/src/st_monitor_run.c"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "clé propre à la machine",
+   "nom": "cpus",
+   "raison": "nombre de cœurs de la machine du banc, lu dans /proc/stat (surveillance)",
+   "source": "crates/station-core/src/monitor.rs ; c_port/station-reseau/src/st_monitor_run.c"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "valeur propre à la machine",
+   "nom": "nom de la machine",
+   "raison": "nom de la machine du banc rendu tel quel par la Station (sysName de la table SNMP) ; remplacé seulement quand la valeur entière est ce nom",
+   "source": "tools/banc_gel.py, _nom_machine"
+  },
+  {
+   "bancs": ["miseenroute"],
+   "genre": "clé propre à la machine",
+   "nom": "lists_unix",
+   "raison": "date des listes de paquets d'apt lue sur la machine du banc (/var/lib/apt, comme sur une vraie Station) : côte à côte les deux Stations lisaient la même, figée elle change d'une machine et d'un jour à l'autre (vu au second gel, décalé de 25 h)",
+   "source": "crates/station-core/src/osupdate.rs, lists_unix ; c_port/station-miseenroute/src/st_osupdate.c"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "longueur propre à la machine",
+   "nom": "content-length de la télémétrie",
+   "raison": "la longueur du corps de la télémétrie dépend des mesures de la machine du banc (nombre de chiffres de la charge, de la mémoire, du temps de marche), retirées du corps comparé ; la longueur annoncée est vérifiée sur le corps reçu puis masquée (vu au second gel)",
+   "source": "station-reseau/banc/hub.py, masque_requete"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "rapport propre à la machine",
+   "nom": "station_core::monitor",
+   "raison": "rapports « charge de … sur 5 min » envoyés au hub selon la charge de la machine du banc pendant le passage ; retirés aux deux places, leur calcul est couvert par le corpus du socle",
+   "source": "station-reseau/banc/hub.py, sans_machine"
+  },
+  {
+   "bancs": [
+    "diag"
+   ],
+   "genre": "valeur propre à la machine",
+   "nom": "diagnostic de la machine",
+   "raison": "parties du diagnostic lues sur la machine du banc : disques et montages, interfaces, passerelle et serveurs DNS, accès à Internet, système, noyau, mémoire, charge, alimentation, température, USB, identifiant du démarrage (/api/system, /api/diagnostics, report.txt, diag-demarrages.json) ; côte à côte les deux Stations lisaient la même machine, figées elles changent d'une machine à l'autre et la référence décrirait la machine du gel ; remplacées par « <machine> » aux deux temps ; leur calcul est couvert par l'oracle du diagnostic (sd_diag_*, arbres /sys factices), pas encore figé",
+   "source": "station-diag/banc/diag.py, sans_machine et rapport_sans_machine"
+  },
+  {
+   "bancs": [
+    "diag"
+   ],
+   "genre": "valeur propre à la machine",
+   "nom": "journaux du noyau et du service",
+   "raison": "journaux du noyau (journalctl -k, dmesg) et du service (journalctl -u) de la machine du banc : leur présence et leurs droits changent d'une machine à l'autre ; corps remplacés par « <machine> » aux deux temps pour ces sources (statut et en-têtes comparés) ; le journal de la station reste comparé en entier",
+   "source": "station-diag/banc/diag.py, sans_machine"
+  },
+  {
+   "bancs": [
+    "diag"
+   ],
+   "genre": "non joué sous un lanceur",
+   "nom": "agents_avant_le_premier_pas",
+   "raison": "sous valgrind, le démarrage de la Station dure plus que le premier pas des agents (1 s) : « /api/agents … avant le premier pas » n'est pas joué au rejeu sous un lanceur (déjà le cas du banc Rust contre C) ; il l'est au gel et au rejeu sans lanceur",
+   "source": "station-diag/banc/diag.py, scenario_agents"
+  },
+  {
+   "bancs": ["majour", "majour-rxjob"],
+   "genre": "écart voulu",
+   "nom": "agent HTTP",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : les requêtes au hub portent l'agent « RTKCStation/0.1.0 » en C, « RtkcStation/0.1.0 » dans le Rust ; au rejeu, l'outil agent_http du banc est appliqué au relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien agent exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; le reste des requêtes est comparé à la référence octet pour octet",
+   "source": "station-majour/banc/majour.py et rxjob.py, agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["majour", "majour-rxjob"],
+   "genre": "auto-essai",
+   "nom": "agent_http",
+   "raison": "contre-épreuves de l'outil agent_http sur des requêtes fabriquées par le banc, sans Station (vrai couple ramené ; C avec l'ancien agent, sans agent, qui change autre chose : en écart) ; ne dépendent pas du Rust, jugées en direct",
+   "source": "station-majour/banc/majour.py et rxjob.py, essai_agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "auto-essai",
+   "nom": "masquer_hexa",
+   "raison": "contre-épreuve du masquage des ports sur une valeur fabriquée par le banc, sans Station : un port tiré au hasard n'est jamais remplacé au milieu d'une empreinte SHA-256 en hexadécimal (faux écart vu sous valgrind, port 28380 dans « …8c28380b8… ») ; ne dépend pas du Rust, jugée en direct",
+   "source": "station-majour/banc/rxjob.py, essai_port_entier"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "écart voulu",
+   "nom": "agent HTTP",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : les requêtes au hub (télémétrie, état, méta, événements…) portent l'agent « RTKCStation/0.1.0 » en C, « RtkcStation/0.1.0 » dans le Rust ; au rejeu, l'outil agent_http du banc est appliqué à chaque requête du relevé du Rust de la référence et à celle du C, avec les mêmes contrôles qu'en Rust contre C (Rust : une ligne de l'ancien agent ; C : une du nouveau, aucune de l'ancien), jugés en direct ; le reste de la requête est comparé à la référence octet pour octet",
+   "source": "station-reseau/banc/hub.py, agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "auto-essai",
+   "nom": "agent_http",
+   "raison": "contre-épreuves de l'outil agent_http sur des requêtes fabriquées par le banc, sans Station (vrai couple ramené ; C avec l'ancien agent, sans agent, qui change un autre en-tête, avec deux agents : en écart) ; ne dépendent pas du Rust, jugées en direct",
+   "source": "station-reseau/banc/hub.py, essai_agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "écart voulu",
+   "nom": "description SNMP",
+   "raison": "programme unique (règle du nom servi, 17/12/2026) : sysDescr dit « RTKC Station <version> (<édition>) » en C, « Station de RTK Community … » dans le Rust ; au rejeu, l'outil snmp_nom du banc est appliqué à la réponse du Rust de la référence et à celle du C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien nom ; C : nouveau ; même suite), jugés en direct ; le reste de la réponse SNMP est comparé à la référence",
+   "source": "station-reseau/banc/api.py, snmp_nom ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "écart voulu",
+   "nom": "nom servi",
+   "raison": "programme unique (règle du nom servi, 17/12/2026) : edition_name de /api/status vaut « RTKC Station » en C, « Station de RTK Community » dans le Rust ; au rejeu, l'outil nom_servi du banc est appliqué au corps du Rust de la référence et à celui du C (Rust : ancien nom exact ; C : nouveau exact), contrôle jugé en direct ; le reste du corps est comparé à la référence",
+   "source": "station-reseau/banc/api.py, nom_servi ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "écart voulu",
+   "nom": "page Vigie à la racine",
+   "raison": "programme unique (17/12/2026) : / et /pairing (GET, HEAD) mènent aux pages Vigie (302 vers /vigie/accueil.html, 308 vers /vigie/reglages-appairage.html), le Rust sert son ancienne page ; au rejeu, l'outil racine_vigie du banc vérifie la réponse du Rust gardée dans la référence (ancienne page) et celle du C aux deux places (page Vigie, exactement), contrôles jugés en direct ; vérifié, le statut, les en-têtes et le corps sont jugés sur le relevé du Rust, comme en Rust contre C où le C est ramené au Rust",
+   "source": "station-reseau/banc/api.py, racine_vigie et racine_vigie_rejeu ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "auto-essai",
+   "nom": "snmp_nom",
+   "raison": "contre-épreuves de l'outil snmp_nom sur des réponses fabriquées par le banc, sans Station ; ne dépendent pas du Rust, jugées en direct",
+   "source": "station-reseau/banc/api.py, essai_snmp_nom"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "auto-essai",
+   "nom": "racine_vigie",
+   "raison": "contre-épreuves de l'outil racine_vigie sur des réponses fabriquées par le banc, sans Station ; ne dépendent pas du Rust, jugées en direct",
+   "source": "station-reseau/banc/api.py, essai_racine_vigie"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "auto-essai",
+   "nom": "nom_servi",
+   "raison": "contre-épreuves de l'outil nom_servi sur des corps fabriqués par le banc, sans Station (vrai couple ramené ; ancien nom, autre chose : en écart ; corps sans edition_name intact) ; jugées en direct",
+   "source": "station-reseau/banc/api.py, essai_nom_servi"
+  },
+  {
+   "bancs": ["appairage"],
+   "genre": "écart voulu",
+   "nom": "noms du produit",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : la Station C dit « RTKC » là où le Rust dit « RTK Community »/« RTK Community » dans les textes de NOMS (agent HTTP des requêtes au hub, nom du hub dans les refus d'appairage et de liaison, nom par défaut d'un hub trouvé et sortie écrite dans station.toml, commentaire d'une correction appliquée) ; au rejeu, l'outil noms du banc est appliqué, point par point, au relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien texte exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; tout le reste est comparé à la référence",
+   "source": "station-appairage/banc/apply.py, noms et comparer_noms ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["appairage"],
+   "genre": "auto-essai",
+   "nom": "noms",
+   "raison": "contre-épreuves de l'outil noms sur des réponses, requêtes et fichiers fabriqués par le banc, sans Station (vrai couple ramené ; ancien nom, autre chose, longueur fausse, phrase non listée : en écart) ; jugées en direct",
+   "source": "station-appairage/banc/apply.py, essai_noms ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "écart voulu",
+   "nom": "noms du produit",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : la Station C dit « RTKC » là où le Rust dit « RTK Community » dans les octets de NOMS (agent NTRIP User-Agent et Source-Agent, en-tête Server et table des sources du caster local, organisme de l'en-tête RINEX) ; au rejeu, l'outil noms du banc est appliqué à chaque point du relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien texte exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; tout le reste (longueur de la table des sources comprise) est comparé à la référence",
+   "source": "station-chaines/banc/chaines.py, noms ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "auto-essai",
+   "nom": "noms",
+   "raison": "contre-épreuves de l'outil noms sur une table des sources et une requête fabriquées par le banc, sans Station (vrai couple ramené ; ancien nom, autre chose, longueur fausse, sans agent : en écart) ; jugées en direct",
+   "source": "station-chaines/banc/chaines.py, essai_noms ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["alertes"],
+   "genre": "écart voulu",
+   "nom": "nom du produit, agent HTTP et lien Vigie",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer ; lien Vigie du 16/12/2026) : agent HTTP « RTKCStation/0.1.0 » des requêtes sortantes (ntfy, webhook), nom « RTKC Station » dans le titre des alertes, l'objet (RFC 2047) et le corps (quoted-printable) du courriel, lien du courriel « mot de passe oublié » vers /vigie/connexion.html ; au rejeu, l'outil recu_ecarts du banc (agent_http, nom_produit, lien_vigie) est appliqué à chaque requête ou courriel du relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancienne forme exacte ; C : nouvelle exacte, jamais l'ancienne ; autant de fois ; lignes de 78 et 76 caractères au plus), jugés en direct ; le reste de la conversation et des en-têtes est comparé à la référence octet pour octet, le courriel décodé",
+   "source": "station-reseau/banc/alertes.py, recu_ecarts ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["alertes"],
+   "genre": "auto-essai",
+   "nom": "agent_http",
+   "raison": "contre-épreuves de l'outil agent_http sur des requêtes fabriquées par le banc, sans Station ; jugées en direct",
+   "source": "station-reseau/banc/alertes.py, essai_agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["alertes"],
+   "genre": "auto-essai",
+   "nom": "nom_produit",
+   "raison": "contre-épreuves de l'outil nom_produit sur une requête et un courriel fabriqués par le banc, sans Station (vrai couple ramené ; ancien nom, autre chose, signature absente, autre en-tête : en écart) ; jugées en direct",
+   "source": "station-reseau/banc/alertes.py, essai_nom_produit ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "écart voulu",
+   "nom": "nom servi",
+   "raison": "programme unique (règle du nom servi, 17/12/2026) : la Station C dit « RTKC Station » là où le Rust dit « Station de RTK Community » dans les phrases de PHRASES (sortie de --check, journal et edition_name de l'assistant, commentaires écrits en tête de station.toml et de la reprise de RTKBase, message sur str2str) ; au rejeu, l'outil nom_servi du banc est appliqué, point par point, au relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancienne phrase exacte ; C : nouvelle exacte, jamais l'ancienne ; autant de fois), jugés en direct ; le reste (--version et -V compris) est comparé à la référence",
+   "source": "station-cli/banc/cli.py, nom_servi et servi ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "écart voulu",
+   "nom": "page Vigie de l'assistant",
+   "raison": "programme unique (17/12/2026) : « / » de l'assistant de mise en route mène à la page Vigie (302 vers /vigie/mise-en-route.html, no-store), le Rust sert son ancienne page (200, HTML) ; au rejeu, l'outil page_assistant du banc vérifie la réponse du Rust gardée dans la référence et celle du C, contrôle jugé en direct ; vérifiée, la réponse est jugée sur le relevé du Rust, comme en Rust contre C où le C est ramené au Rust",
+   "source": "station-cli/banc/cli.py, page_assistant ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "auto-essai",
+   "nom": "nom_servi",
+   "raison": "contre-épreuves de l'outil nom_servi sur des sorties fabriquées par le banc, sans Station ; jugées en direct",
+   "source": "station-cli/banc/cli.py, essai_nom_servi"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "auto-essai",
+   "nom": "page_assistant",
+   "raison": "contre-épreuves de l'outil page_assistant sur des réponses fabriquées par le banc, sans Station ; jugées en direct",
+   "source": "station-cli/banc/cli.py, essai_page_assistant"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "écart voulu",
+   "nom": "nom servi",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : edition_name de /api/system, titre du rapport de diagnostic et sa ligne « Logiciel : » disent « RTKC Station » en C, « Station de RTK Community » dans le Rust ; au rejeu, l'outil nom_servi du banc est appliqué au corps du Rust de la référence et à celui du C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien nom exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; le reste est comparé à la référence",
+   "source": "station-diag/banc/diag.py, nom_servi ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "écart voulu",
+   "nom": "nom du fichier servi",
+   "raison": "programme unique (décision du 17/12/2026 : tout renommer) : les fichiers téléchargés (journaux, rapport) s'appellent « rtkc-… » en C, « rtkc-… » dans le Rust (content-disposition) ; au rejeu, l'outil fichier_servi du banc est appliqué aux en-têtes du Rust de la référence et à ceux du C (même en-tête, seul le nom change, exactement), contrôle jugé en direct ; les autres en-têtes sont comparés à la référence",
+   "source": "station-diag/banc/diag.py, fichier_servi ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "auto-essai",
+   "nom": "nom_servi",
+   "raison": "contre-épreuves de l'outil nom_servi sur des rapports et corps fabriqués par le banc, sans Station ; jugées en direct",
+   "source": "station-diag/banc/diag.py, essai_nom_servi"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "auto-essai",
+   "nom": "fichier_servi",
+   "raison": "contre-épreuves de l'outil fichier_servi sur des en-têtes fabriqués par le banc, sans Station ; jugées en direct",
+   "source": "station-diag/banc/diag.py, essai_fichier_servi"
+  }
+ ]
+}

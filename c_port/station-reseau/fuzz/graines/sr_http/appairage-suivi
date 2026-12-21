@@ -1,0 +1,5 @@
+POST
+/api/pairing/poll
+content-type: application/json
+
+{"code":"x"}

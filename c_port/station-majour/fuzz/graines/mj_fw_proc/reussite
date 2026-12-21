@@ -1,0 +1,10 @@
+$R: lif, Identification
+Product: mosaic-X5
+Firmware version: 4.14.10.1
+USB1>þ$R: login
+USB1>þ$R: exeResetReceiver, Upgrade, none
+Ready for SUF download...
+þ$R: lif, Identification
+Product: mosaic-X5
+Firmware version: 4.15.0
+USB1>

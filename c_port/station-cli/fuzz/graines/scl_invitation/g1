@@ -1,0 +1,1 @@
+{"id": "inv-1", "station_id": "st-1", "pipeline": "base", "mountpoint": "MP1", "url": "https://127.0.0.1:8443", "ca_pem": "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n", "secret": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="}

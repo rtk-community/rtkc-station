@@ -1,0 +1,4 @@
+GET
+/ui/common%2Ejs
+Host: station.local
+
