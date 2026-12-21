@@ -208,7 +208,12 @@
       b.addEventListener("click", function () { var x = l[Number(b.getAttribute("data-restaurer"))]; if (x) { restaurer(o, x); } });
     });
     if (!dejaOuverte && location.hash === "#creer") { dejaOuverte = true; creer(o, d); }
+    derniers = { o: o, d: d };
   }
+  // Adresse « #creer » prise sans recharger la page (lien de la même page) : la fenêtre s'ouvre aussitôt ; la
+  // page n'est plus rebranchée à chaque relecture (rendu partiel), elle ne l'attend donc pas.
+  var derniers = null;
+  window.addEventListener("hashchange", function () { if (derniers && location.hash === "#creer") { dejaOuverte = true; creer(derniers.o, derniers.d); } });
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme-sauvegardes.html", titre: { fr: "Système", en: "System" }, intervalle: 15000, injoignable: false,
     charger: charger, contenu: contenu, brancher: brancher });

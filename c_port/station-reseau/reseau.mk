@@ -147,6 +147,15 @@ essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES) --maquettes $(MAQUETTES)
 
+# Banc du rendu partiel de la Vigie (c_port/docs/station-vigie-rendu-partiel.md) : la vraie Station C et deux
+# faux récepteurs sur 127.0.0.1, les pages relues à intervalle ouvertes 3 minutes dans Chromium. Mesure,
+# pas un essai : n'échoue pas sur un seuil. SORTIE=fichier.json (et .md à côté).
+.PHONY: banc-vigie-rendu-partiel
+banc-vigie-rendu-partiel: station-reseau $(BUILD)/faux_recepteur
+	@test -n "$(SORTIE)" || { echo "SORTIE=fichier.json"; exit 2; }
+	python3 -I station-reseau/tools/banc_rendu_partiel.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur --sortie $(SORTIE) $(if $(DUREE),--duree $(DUREE)) $(if $(PAGES_BANC),--pages $(PAGES_BANC))
+
 # Fonctions de l'ancienne page (Rust) liées au hub, remises dans la Vigie (correction suggérée, conseils
 # du flux, échanges avec le hub, SSR régional) et défauts des réglages : la vraie Station C, un faux hub
 # et un faux récepteur sur 127.0.0.1 (scripts/test-station-vigie-hub.cjs). HUB_VALGRIND=1 : sous valgrind.
