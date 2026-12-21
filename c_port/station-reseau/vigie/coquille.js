@@ -4,7 +4,8 @@
 // les données de la Station : nom (réglage [station] name), code court (/api/vigie : réglage propre
 // au C, sinon premier point de montage), heure de l'appareil, alertes en cours (diagnostics des
 // agents, /api/agents), compte (mot de passe de la Station). Chaque page donne ses données et son
-// contenu (Vigie.page) ; la coquille les relit à intervalle régulier.
+// contenu (Vigie.page) ; la coquille les relit à intervalle régulier, seulement quand l'onglet est
+// affiché, et ne redessine que ce qui a changé (rendu partiel, c_port/docs/station-vigie-rendu-partiel.md).
 //
 // Règle (décision D6 du 16/12/2026) : le dessin donne le design, les données sont celles de la
 // Station. Aucune valeur fictive des dessins n'est écrite ici.
@@ -193,27 +194,163 @@ var Vigie = (function () {
     critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 
-  function rendre() {
+  // Compteurs lus par les essais (Vigie.rendus) : rendus faits, relectures sans rendu (balisage
+  // identique), nœuds remplacés par le dernier rendu et en tout, graphiques gardés pour plus tard.
+  var rendus = { faits: 0, sautes: 0, remplaces: 0, total: 0, differes: 0 };
+  // Rendu partiel (plainte du propriétaire du 21/12/2026 : la page État se redessinait en entier à
+  // chaque relecture) : le balisage neuf est accordé à la page affichée, nœud par nœud ; ce qui n'a pas
+  // changé n'est pas touché (défilement, focus, saisie, volets ouverts, survol gardés). Une relecture
+  // périodique au même balisage ne touche rien, pas même les branchements. Les graphiques (svg autres
+  // que les icônes) ne sont redessinés par les relectures périodiques qu'au plus une fois par minute ;
+  // un rendu demandé (clic, choix du récepteur, langue) les redessine tout de suite. Seul le premier
+  // rendu, et celui d'un bloc de langue qui devient visible, écrit tout.
+  function rendre(periodique) {
     var d = etat.def, lg = langue(), vis = blocVisible();
     if (!d || !vis) { return; }
-    var actif = document.activeElement && document.activeElement.id;
+    var actif = document.activeElement && document.activeElement.id, pareil = false, n0 = rendus.total;
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
-      if (app.parentNode !== vis) { app.innerHTML = ""; return; }
+      if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
       var contenu = "";
       if (etat.donnees) {
         contenu = d.contenu(lg, etat.donnees, outils);
         // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
         if (etat.muet && !d.injoignable) { contenu = perime(lg, contenu); }
       }
-      app.innerHTML = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
+      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
+      if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
+      accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
+      accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;
+      if (app.firstChild && app.querySelector(":scope > main")) {
+        remplacer(app, html);
+        if (!accord.periodique) { remettreChoix(app); }
+      } else { app.innerHTML = html; accord.grapheFait = true; }
+      if (accord.grapheFait) { grapheLe = Date.now(); }
+      // Graphique gardé pour plus tard : la relecture suivante refera la comparaison.
+      app.vigieHtml = accord.differe ? null : html;
+      if (accord.differe) { rendus.differes++; }
     });
+    if (pareil) { rendus.sautes++; return; }
+    rendus.faits++;
+    rendus.remplaces = rendus.total - n0;
     document.title = ((etat.donnees && etat.donnees.status && etat.donnees.status.name) || "RTKC Station") + " — " + (d.titre[lg] || d.titre.fr);
-    brancher(vis, lg);
-    if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
+    // Branchements sur une page gardée d'un rendu à l'autre : ceux du rendu précédent sont retirés
+    // avant les nouveaux, comme si la page était neuve (sinon un bouton gardé aurait deux écouteurs).
+    brancherTout(vis, function () {
+      brancher(vis, lg);
+      if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
+    });
     var el = actif && vis.querySelector("#" + CSS.escape(actif));
-    if (el) { el.focus(); }
+    if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); }
     document.dispatchEvent(new CustomEvent("vigie:rendu"));
+  }
+
+  var ECOUTES = [];
+  function brancherTout(vis, faire) {
+    ECOUTES.forEach(function (e) { e[0].removeEventListener(e[1], e[2], e[3]); });
+    ECOUTES = [];
+    var proto = EventTarget.prototype, orig = proto.addEventListener;
+    // Seuls les éléments de la page affichée hors fenêtres de dialogue sont suivis : une fenêtre ouverte
+    // par un bouton garde ses écouteurs (elle se ferme elle-même).
+    proto.addEventListener = function (type, f, o) {
+      if (this && this.nodeType === 1 && vis.contains(this) && !this.closest("dialog, [role=dialog], [role=alertdialog]")) { ECOUTES.push([this, type, f, o]); }
+      return orig.call(this, type, f, o);
+    };
+    try { faire(); } finally { proto.addEventListener = orig; }
+  }
+
+  // ---- Remplacement partiel : l'arbre affiché est accordé au nouveau balisage, nœud par nœud ; un nœud
+  // égal est gardé tel quel, un nœud d'un autre genre est remplacé ; quand le nombre d'enfants change,
+  // les enfants du même genre au début et à la fin sont accordés un à un et seul le milieu est remplacé.
+  var GRAPHE_MS = 60000, grapheLe = 0, accord = { periodique: false, differe: false, graphes: true, grapheFait: false };
+  function remplacer(vieux, html) {
+    var t = document.createElement("template"), reste = [], foc = document.activeElement;
+    t.innerHTML = html;
+    // Ce qui est posé après <main> par la page (fenêtre ouverte, panneau du compte) est gardé.
+    while (vieux.childNodes.length > t.content.childNodes.length && vieux.lastChild && vieux.lastChild.nodeType === 1 && vieux.lastChild.nodeName !== "MAIN") {
+      reste.unshift(vieux.removeChild(vieux.lastChild));
+    }
+    accorder(vieux, t.content);
+    reste.forEach(function (x) { vieux.appendChild(x); });
+    if (foc && foc !== document.activeElement && vieux.contains(foc)) { foc.focus({ preventScroll: true }); }
+  }
+  function taille(n) { return n.nodeType === 1 ? 1 + n.getElementsByTagName("*").length : 0; }
+  // Graphique : un dessin svg qui n'est pas une icône (les icônes des dessins ont une vue 0 0 24 24).
+  function graphique(n) { return n.nodeName === "svg" && n.getAttribute("viewBox") !== "0 0 24 24"; }
+  function contientGraphique(n) {
+    if (n.nodeType !== 1) { return false; }
+    if (graphique(n)) { return true; }
+    var l = n.getElementsByTagName("svg");
+    for (var i = 0; i < l.length; i++) { if (graphique(l[i])) { return true; } }
+    return false;
+  }
+  function mettre(a, y, x) {
+    if (contientGraphique(y) || (x && contientGraphique(x))) { accord.grapheFait = true; }
+    if (x) { rendus.total += taille(x); a.replaceChild(y, x); } else { a.appendChild(y); }
+  }
+  function accorder(a, b) {
+    var an = Array.prototype.slice.call(a.childNodes), bn = Array.prototype.slice.call(b.childNodes), i;
+    if (an.length === bn.length) {
+      for (i = 0; i < an.length; i++) { accorderNoeud(a, an[i], bn[i]); }
+      return;
+    }
+    var genre = function (x, y) { return x.nodeType === y.nodeType && x.nodeName === y.nodeName && (x.nodeType !== 1 || x.id === y.id); };
+    var d0 = 0, f0 = 0;
+    while (d0 < an.length && d0 < bn.length && genre(an[d0], bn[d0])) { d0++; }
+    while (f0 < an.length - d0 && f0 < bn.length - d0 && genre(an[an.length - 1 - f0], bn[bn.length - 1 - f0])) { f0++; }
+    var apres = f0 ? an[an.length - f0] : null;
+    for (i = d0; i < an.length - f0; i++) {
+      if (contientGraphique(an[i])) { accord.grapheFait = true; }
+      rendus.total += taille(an[i]); a.removeChild(an[i]);
+    }
+    for (i = d0; i < bn.length - f0; i++) { if (contientGraphique(bn[i])) { accord.grapheFait = true; } a.insertBefore(bn[i], apres); }
+    for (i = 0; i < d0; i++) { accorderNoeud(a, an[i], bn[i]); }
+    for (i = 1; i <= f0; i++) { accorderNoeud(a, an[an.length - i], bn[bn.length - i]); }
+  }
+  function accorderNoeud(a, x, y) {
+    if (x.isEqualNode(y)) { return; }
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { mettre(a, y, x); return; }
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) { x.nodeValue = y.nodeValue; } return; }
+    // Graphique changé : redessiné sur place (seuls ses éléments changés le sont), mais par une relecture
+    // périodique au plus une fois par minute ; sinon gardé tel quel jusqu'à la prochaine fois.
+    if (graphique(x) && graphique(y)) {
+      if (!accord.graphes) { accord.differe = true; return; }
+      accord.grapheFait = true;
+    }
+    accorderAttributs(x, y);
+    // Relecture périodique : la saisie, les cases et les listes restent ce que la personne en a fait
+    // (le balisage ne change que leur valeur d'origine). Rendu demandé : elles reprennent le balisage,
+    // sauf le champ où l'on écrit.
+    if (!accord.periodique && x.nodeName === "INPUT" && x.type !== "checkbox" && x.type !== "radio" && x !== document.activeElement &&
+      x.value !== (y.getAttribute("value") || "")) { x.value = y.getAttribute("value") || ""; }
+    accorder(x, y);
+    if (!accord.periodique && x.nodeName === "TEXTAREA" && x !== document.activeElement && x.value !== x.defaultValue) { x.value = x.defaultValue; }
+  }
+  // Rendu demandé (clic, refus, enregistrement) : les cases, boutons radio et listes gardés reprennent le
+  // choix écrit par la page (un choix refusé revient) ; le texte tapé, lui, reste.
+  function remettreChoix(app) {
+    app.querySelectorAll("main input[type=checkbox], main input[type=radio]").forEach(function (x) {
+      var c = x.hasAttribute("checked");
+      if (x.checked !== c) { x.checked = c; }
+    });
+    app.querySelectorAll("main select").forEach(function (x) {
+      var k = 0, j;
+      for (j = 0; j < x.options.length; j++) { if (x.options[j].hasAttribute("selected")) { k = j; } }
+      if (x.selectedIndex !== k) { x.selectedIndex = k; }
+    });
+  }
+  // Attributs : ceux du balisage ; un volet garde son état ouvert ou fermé (choix de la personne).
+  function accorderAttributs(x, y) {
+    var j;
+    for (j = x.attributes.length - 1; j >= 0; j--) {
+      var nom = x.attributes[j].name;
+      if (!y.hasAttribute(nom) && !(nom === "open" && x.nodeName === "DETAILS")) { x.removeAttribute(nom); }
+    }
+    for (j = 0; j < y.attributes.length; j++) {
+      var at = y.attributes[j];
+      if (at.name === "open" && x.nodeName === "DETAILS") { continue; }
+      if (x.getAttribute(at.name) !== at.value) { if (at.namespaceURI) { x.setAttributeNS(at.namespaceURI, at.name, at.value); } else { x.setAttribute(at.name, at.value); } }
+    }
   }
 
   // Bouton des alertes, compte.
@@ -274,21 +411,26 @@ var Vigie = (function () {
     var a = document.activeElement;
     return !!(a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
   }
-  function charger() {
+  // Relecture périodique (minuterie) ou demandée (premier chargement, bouton, page) ; onglet caché :
+  // aucune relecture périodique, elle repart quand l'onglet revient.
+  function relire() { return charger(true); }
+  function charger(periodique) {
     clearTimeout(etat.minuterie);
     var d = etat.def;
+    if (periodique === true && document.hidden && etat.donnees) { etat.enAttente = true; return Promise.resolve(); }
+    etat.enAttente = false;
     return Promise.all([lire("/api/status"), lire("/api/vigie"), lire("/api/agents"), d.charger(api, outils)])
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
         etat.recu = new Date(); etat.muet = false;
-        if (occupe()) { etat.minuterie = setTimeout(charger, Math.min(d.intervalle || 5000, 5000)); return; }
-        rendre();
-        if (d.intervalle) { etat.minuterie = setTimeout(charger, d.intervalle); }
+        if (occupe()) { etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
+        rendre(periodique === true);
+        if (d.intervalle) { etat.minuterie = setTimeout(relire, d.intervalle); }
       }, function (e) {
         if (!(e instanceof Muet)) { throw e; }
         etat.muet = !!etat.donnees;
-        rendre();
-        etat.minuterie = setTimeout(charger, RELANCE_MS);
+        rendre(periodique === true);
+        etat.minuterie = setTimeout(relire, RELANCE_MS);
       });
   }
 
@@ -299,6 +441,9 @@ var Vigie = (function () {
     var obs = new MutationObserver(function () { var v = blocVisible(); if (v !== dernier) { dernier = v; rendre(); } });
     document.querySelectorAll("[data-lang]").forEach(function (b) { obs.observe(b, { attributes: true, attributeFilter: ["hidden"] }); });
     dernier = blocVisible();
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && etat.enAttente) { etat.enAttente = false; relire(); }
+    });
     setInterval(function () {
       var c = document.querySelector("[data-lang]:not([hidden]) .clock");
       if (c && c.lastChild && c.lastChild.nodeType === 3) { c.lastChild.nodeValue = horloge(new Date(), langue()); }
@@ -309,5 +454,5 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, nombre: nombre, Muet: Muet, occupe: occupe, faite: function (n) { return !!FAITES[n]; } };
+  return { page: page, api: api, esc: esc, nombre: nombre, Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

@@ -24,7 +24,7 @@ s'affiche « inconnu » ou « non disponible », avec la raison).
 | `vigie.css` | feuille de la maquette, **identique octet pour octet** (ne pas la modifier ici) |
 | `gabarits.js` | en-tête, onglets, sous-onglets, panneau « Affichage », zone injoignable, en français et en anglais. **Produit** par `tools/vigie_gabarits.py DOSSIER_DES_MAQUETTES` : ne pas l'éditer à la main |
 | `affichage.js` | langue, thème, daltonien, animations (gardés dans le navigateur) |
-| `coquille.js` | `Vigie.page({...})` : lit `/api/status`, `/api/vigie`, `/api/agents` et les données de la page, dessine (pastilles d'alerte de la cloche et de l'onglet « Diagnostics »), relit à intervalle, gère l'état injoignable et la connexion (`connexion.html?retour=<page>`) ; table `ANCIENNES` (page pas encore faite → ancienne interface ; chaque page en attente est inscrite dans `tools/vigie_liens_anciens.py`, à retirer quand la page est faite) |
+| `coquille.js` | `Vigie.page({...})` : lit `/api/status`, `/api/vigie`, `/api/agents` et les données de la page, dessine (pastilles d'alerte de la cloche et de l'onglet « Diagnostics »), relit à intervalle (onglet affiché seulement) et ne redessine que ce qui a changé (rendu partiel, `c_port/docs/station-vigie-rendu-partiel.md` ; les écouteurs posés par `brancher` sont retirés avant chaque nouveau rendu), gère l'état injoignable et la connexion (`connexion.html?retour=<page>`) ; table `ANCIENNES` (page pas encore faite → ancienne interface ; chaque page en attente est inscrite dans `tools/vigie_liens_anciens.py`, à retirer quand la page est faite) |
 | `accueil.html`, `accueil.js` | la page Accueil, modèle pour les suivantes |
 | `audit/<page>.md` | audit de chaque page (RÉEL, ÉTEINT HONNÊTE, INCONNU HONNÊTE, CREUX, NON ESSAYABLE ICI) |
 

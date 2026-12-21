@@ -15,7 +15,8 @@ faux_recepteur.c, flux RTCM simulé) et une sortie « caster local » par récep
 3. La page Accueil dans Chromium (scripts/test-station-vigie-accueil.cjs), politique de sécurité en
    mode bloquant, deux récepteurs (une seule Station, toutes les fonctions pour tous, décision du
    16/12/2026) ; la coquille commune (scripts/test-station-vigie-coquille.cjs : pastilles d'alerte, connexion),
-   aussi sur une Station à lecture protégée.
+   aussi sur une Station à lecture protégée ; le rendu partiel (scripts/test-station-vigie-rendu-partiel.cjs :
+   relectures sans redessin complet, défilement et focus gardés, onglet caché sans relecture).
 4. Avec --maquettes DOSSIER (docs/maquettes/station-accueil/vigie/ de la branche
    travail/maquettes-complements) : chaque jeu de tests/vigie/ et de tests/vigie/fenetres/ comparé à sa maquette par
    scripts/vigie-comparer.cjs (protocole, septième amendement), la page servie par cette Station.
@@ -285,7 +286,8 @@ def navigateur(st, neuve, muette=None):
     # mot de passe de la Station (/api/login/setup) : sur une Station partagée, le second recevait 409 (échec,
     # ou partie de l'essai sautée).
     groupes = [('diagnostics', 'pages Diagnostics', False), ('enregistrements', 'pages Enregistrements', True),
-               ('flux', 'pages Flux', False), ('etat', 'pages « État »', False)]
+               ('flux', 'pages Flux', False), ('etat', 'pages « État »', False),
+               ('rendu-partiel', 'rendu partiel (relectures sans redessin complet, onglet caché)', False)]
     for nom, quoi, dossier in groupes:
         s2 = neuve()
         try:
