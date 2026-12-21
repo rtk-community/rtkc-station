@@ -84,7 +84,22 @@ Résultats de ce lot : § 6. Dernière CI de `main` (même révision) : réussie
 
 ## 6. Résultats des contrôles dans ce conteneur
 
-<!-- complété après exécution -->
+Machine partagée avec d'autres travaux pendant ces contrôles (charge 7 à 12) : les durées ne sont
+pas comparables à celles de la CI ; les résultats, eux, ne dépendent pas de la charge.
+
+| Contrôle | Commande | Résultat |
+| --- | --- | --- |
+| Construction | `make -C c_port -j4 all` | **réussie**, sans avertissement, 30 s |
+| Parité et bancs | `make -C c_port test` | **réussi** (code 0, 62 min) : 9 modules « IDENTIQUE » contre la Station Rust de référence — socle 746 437 cas, réseau 184 300, RINEX 1 076, chaînes 22 000, diagnostic 30 737, mise en route 30 400, appairage 48 000, ligne de commande 49 000, mises à jour 82 556 ; 0 écart. Bancs de bout en bout sur 127.0.0.1 : API 923, alertes 216, hub 262, chaînes 115, point 6 505, mise en route 345, routes d'écriture 357, exécutable 1 871, firmware 280 + 176, baux 48, mises à jour 89, mise à jour manuelle 139, récepteur 226, maintenance 55 comparaisons, 0 écart ; antennes 99 + 144 vérifications, 0 échec. Le premier lancement a été interrompu exprès pour libérer la machine pendant les mesures, puis relancé en entier |
+| Module OSNMA (hors `make test`, voir constat N9) | `make -f Makefile -f station-osnma/osnma.mk BUILD=build-station17/osnma station-osnma`, puis ses deux essais et `station-osnma/banc/osnma.py` | **réussi** : 81 et 1 872 vérifications, banc 100 vérifications, 0 écart |
+| Installation et mises à jour (`deploy/station`) | les 11 essais de la tâche `deploy` de la CI, contre la Station C | **11 / 11 réussis** ; moitié « Station Rust de référence » non relancée (CI de `main` au vert) |
+| Parcours minimal | `make -C c_port essai-parcours-minimal` (S1 et lent) | **réussi** ; chiffres dans `mesures-initiales.md` |
+| Parcours minimal sous valgrind | `PARCOURS_ARGS=--valgrind` | 0 erreur, aucune fuite ; 2 trames retardées au-delà de la fin de l'essai (constat N7) |
+| Formatage de la référence Rust | `cargo fmt --all --check` (dans `oracle/`) | **réussi** |
+| Normes (gcc-14 et clang-18, `-std=c23 -Werror`, corpus) | `make -C c_port normes` | NORMES_RESULTAT |
+| ASan + UBSan, valgrind, fuzz, clippy et essais Rust, licences, secrets | — | **non relancés ici** (durée, machine partagée) ; tous au vert sur la CI de `main` à la même révision : <https://github.com/rtk-community/rtkc-station/actions/runs/50821758419> |
+| Contrôles de publication | `python3 -I tools/controle_publication.py` (avec `--essai`) | **réussis** sur la branche (noms, salle blanche, 61 pages sans lien mort, notes internes) |
+| Pages Vigie dans un navigateur | contrôle ponctuel (Chrome `/usr/bin/google-chrome` piloté par Playwright) des pages Accueil, État › Liaisons et Flux | constats A7 et A8 vus à l'écran ; essais Vigie du dépôt (`make essai-vigie-station`…) **non relancés** (durée) |
 
 ## 7. Nettoyage
 

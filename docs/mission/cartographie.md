@@ -22,7 +22,7 @@ Niveaux de preuve utilisés dans tout le dossier :
 | `rtkc-station-master` : **copie octet pour octet** de `rtkc-station` (compatibilité) | règle `$(SRBINM)` de `c_port/station-reseau/reseau.mk` | prouvé par essai (`cmp` identique) |
 | Socle GNSS partagé (codec RTCM, moteur : UBX, SBF, MSM7, RINEX, simulateur) — copie du dépôt du hub, contrôlée par empreintes | `c_port/src`, `c_port/engine/src`, `c_port/include/{gnss_codec,gnss_engine,…}`, fichier `EXPORT` | lu dans le code ; contrôle `socle` de la CI |
 | Station Rust de référence (oracle des preuves de parité, **jamais livrée**) | `oracle/`, `c_port/oracle-station*/` | lu dans le code |
-| Interface web « Vigie » (HTML/JS/CSS intégrés au programme, rien lu sur disque) | `c_port/station-reseau/vigie/`, `c_port/vigie/` | prouvé par essai (pages servies) ; affichage dans un navigateur non essayé ici (pas de Chromium dans le conteneur) |
+| Interface web « Vigie » (HTML/JS/CSS intégrés au programme, rien lu sur disque) | `c_port/station-reseau/vigie/`, `c_port/vigie/` | prouvé par essai (pages servies ; Accueil, État › Liaisons et Flux ouvertes dans Chrome) ; essais Vigie du dépôt (`essai-vigie-*`) non relancés |
 | Installation systemd, lanceur A/B, service d'appairage | `deploy/station/install.sh`, `station-launcher.sh`, `rtkc-station.service`, `rtkc-station-enrollment.service` | lu dans le code ; essais `deploy/station/test-*.py` du dépôt |
 | Paquet statique `aarch64`, `armv7`, `x86_64` | `c_port/station-paquet/construire.sh` | annoncé seulement (non construit ici ; **aucune publication** : 0 Release, 0 étiquette sur le dépôt) |
 | Image de conteneur | `deploy/station/conteneur/` | annoncé seulement : le lanceur cite `deploy/docker/station.Dockerfile`, **absent** du dépôt |
