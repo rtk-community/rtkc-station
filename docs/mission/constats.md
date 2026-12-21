@@ -5,6 +5,11 @@ Révision : `main` à `6d357eec0853bfa2176f1065b59f427323d912d6`, identique à l
 l'audit. Tous les essais cités sont faits dans un conteneur Linux x86_64, avec des faux
 récepteurs et des faux casters sur 127.0.0.1 : **aucun matériel réel**.
 
+> **Mise à jour.** Depuis cet examen, `main` a reçu deux changements : le rafraîchissement partiel
+> de la page Accueil (PR #5) et la mise à jour du README (PR #6). Les constats A1 (README) et A9
+> (rafraîchissement) sont donc à revoir sur la révision actuelle ; les autres ne touchent pas ces
+> fichiers.
+
 Classement : **PROUVÉ** (le défaut existe dans la version actuelle) · **CORRIGÉ** (corrigé dans
 `main` depuis l'audit) · **FAUX** (le constat ne correspond pas à la version actuelle) · **À
 CONFIRMER** (preuve incomplète ou dépendance indisponible).

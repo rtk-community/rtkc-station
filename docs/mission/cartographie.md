@@ -7,6 +7,11 @@ l'audit initial : **aucun changement n'est intervenu sur `main` depuis l'audit**
 branche de travail est ouverte en plus des mises à jour automatiques de dépendances :
 `rendu-partiel` (PR #5, rafraîchissement partiel de la page Accueil, non fusionnée).
 
+> **Mise à jour.** Depuis cet examen, `main` a reçu deux changements : le rafraîchissement partiel
+> de la page Accueil (PR #5) et la mise à jour du README (PR #6). Les constats A1 (README) et A9
+> (rafraîchissement) sont donc à revoir sur la révision actuelle ; les autres ne touchent pas ces
+> fichiers.
+
 Niveaux de preuve utilisés dans tout le dossier :
 
 - **prouvé par essai** : observé en lançant le programme ou un essai du dépôt, dans ce conteneur,
