@@ -1705,32 +1705,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "rtkc-pairing"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "ring",
-]
-
-[[package]]
-name = "rtkc-station"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gnss-codec",
- "horodate",
- "qrcode",
- "serde_json",
- "station-core",
- "tempfile",
- "tokio",
- "tokio-serial",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1872,7 +1846,7 @@ dependencies = [
 name = "ntrip"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "rcgen",
  "rustls",
@@ -2416,6 +2390,32 @@ dependencies = [
  "rand 0.8.8",
  "serde",
  "tinyvec",
+]
+
+[[package]]
+name = "rtkc-pairing"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "ring",
+]
+
+[[package]]
+name = "rtkc-station"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gnss-codec",
+ "horodate",
+ "qrcode",
+ "serde_json",
+ "station-core",
+ "tempfile",
+ "tokio",
+ "tokio-serial",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3023,7 +3023,7 @@ dependencies = [
  "age",
  "anyhow",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
  "flate2",
  "gnss-codec",
@@ -3031,12 +3031,12 @@ dependencies = [
  "horodate",
  "lettre",
  "libc",
- "rtkc-pairing",
  "ntrip",
  "qrcode",
  "rand 0.8.8",
  "reqwest",
  "ring",
+ "rtkc-pairing",
  "rustls",
  "semver",
  "serde",
