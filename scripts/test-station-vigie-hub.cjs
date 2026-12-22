@@ -233,7 +233,9 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       await pr.goto(base + '/vigie/reglages-r2.html');
       await main.locator('[data-form="chaines"]').waitFor({ timeout: 30000 });
       const etat = async () => (await main.locator('.ph').innerText());
-      ok((await etat()).includes('Tout est enregistré'), 'récepteur 2 : tout est enregistré');
+      // En haut de page, seule une modification en attente est signalée (aucune mention permanente).
+      const rienEnAttente = async () => { const x = await etat(); return x.trim().length > 0 && !/non enregistré/.test(x); };
+      ok(await rienEnAttente(), 'récepteur 2 : aucun changement en attente');
       const f = main.locator('[data-form="chaines"]');
       const um = ((await (await rq.get(base + '/api/settings')).json()).pipelines || []).find((q) => q.id === 'um982') || {};
       eq(await f.locator('input[data-f="secours:mosaic-x5"]').isChecked(), (um.secours || []).includes('mosaic-x5'), 'formulaire chaînes : case « secours » telle que réglée (/api/settings)');
@@ -248,10 +250,10 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       ok((await etat()).includes('1 changement non enregistré'), 'vitesse changée : 1 changement non enregistré');
       await main.locator('select[data-k="um982:baud"]').selectOption('115200');
       await pr.waitForTimeout(300);
-      ok((await etat()).includes('Tout est enregistré'), 'vitesse remise à sa valeur : aucun changement');
+      ok(await rienEnAttente(), 'vitesse remise à sa valeur : aucun changement');
       await main.locator('select[data-k="um982:baud"]').selectOption('115200');
       await pr.waitForTimeout(300);
-      ok((await etat()).includes('Tout est enregistré'), 'même vitesse rechoisie : aucun changement');
+      ok(await rienEnAttente(), 'même vitesse rechoisie : aucun changement');
       await capture('reglages-meme-valeur');
     }
 
