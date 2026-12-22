@@ -343,7 +343,11 @@ static void line_of(ge_ds *d, int64_t t, const sj *o)
 
 void st_vigie_settings_default(st_vigie_settings *s)
 {
-    *s = (st_vigie_settings){.historiques = true, .duree_jours = ST_HISTO_KEEP_DAYS, .maj_creneau = -1, .maj_accord_minute = -1};
+    *s = (st_vigie_settings){.historiques = true,
+                             .duree_jours = ST_HISTO_KEEP_DAYS,
+                             .maj_creneau = -1,
+                             .maj_accord_minute = -1,
+                             .age_max_s = ST_VIGIE_AGE_MAX_DEFAUT};
     memcpy(s->maj_auto, "jamais", sizeof "jamais");
 }
 
@@ -439,6 +443,18 @@ static bool patch_place(char *dst, const char *key, const sj *v, ge_ds *err)
     return true;
 }
 
+/* `age_max_s` : âge maximal des données d'une sortie réseau, en secondes entières. */
+static bool patch_age_max(st_vigie_settings *n, const sj *v, ge_ds *err)
+{
+    uint64_t d;
+    if (!sj_as_u64(v, &d) || d < ST_VIGIE_AGE_MAX_MIN || d > ST_VIGIE_AGE_MAX_MAX) {
+        st_ds_printf(err, "réglage age_max_s : entre %d et %d secondes", ST_VIGIE_AGE_MAX_MIN, ST_VIGIE_AGE_MAX_MAX);
+        return false;
+    }
+    n->age_max_s = (uint32_t)d;
+    return true;
+}
+
 static bool patch_duree(st_vigie_settings *n, const sj *v, ge_ds *err)
 {
     uint64_t d;
@@ -525,6 +541,10 @@ bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err)
             if (!patch_duree(&n, m->v, err)) return false;
             continue;
         }
+        if (!strcmp(m->k, "age_max_s")) {
+            if (!patch_age_max(&n, m->v, err)) return false;
+            continue;
+        }
         size_t k = 0;
         while (k < sizeof BOOL_KEYS / sizeof BOOL_KEYS[0] && strcmp(BOOL_KEYS[k].key, m->k) != 0) k++;
         if (k == sizeof BOOL_KEYS / sizeof BOOL_KEYS[0]) {
@@ -585,7 +605,7 @@ sj *st_vigie_settings_json(const st_vigie_settings *s)
         !sj_set(o, "maj_canal", s->maj_canal[0] ? sj_str(s->maj_canal) : sj_null()) ||
         !sj_set(o, "maj_auto", sj_str(s->maj_auto)) ||
         !sj_set(o, "maj_creneau", s->maj_creneau >= 0 ? sj_str(cr) : sj_null()) ||
-        !sj_set(o, "journaux_jours", sj_u64(s->journaux_jours))) {
+        !sj_set(o, "journaux_jours", sj_u64(s->journaux_jours)) || !sj_set(o, "age_max_s", sj_u64(s->age_max_s))) {
         sj_free(o);
         return nullptr;
     }
@@ -1366,6 +1386,8 @@ bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
         st_histo_purge_all_keep(v->dir, now_ms, (int64_t)keep_days_of(&n) * 86400000LL,
                                 (int64_t)access_days_of(&n) * 86400000LL);
     }
+    if (sj_get(patch, "age_max_s"))
+        st_ds_printf(&why, "%sâge maximal des données = %u s", why.len ? ", " : "", (unsigned)n.age_max_s);
     for (size_t k = 0; k < sizeof BOOL_KEYS / sizeof BOOL_KEYS[0]; k++) {
         if (!sj_get(patch, BOOL_KEYS[k].key)) continue;
         st_ds_printf(&why, "%s%s = %s", why.len ? ", " : "", BOOL_KEYS[k].key,

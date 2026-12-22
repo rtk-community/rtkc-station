@@ -60,6 +60,22 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Destination trop lente (caster, client TCP, client du caster local) : les données de plus de 10 s
+  (réglable de 2 à 600 s) sont écartées, la session est coupée puis reprise si le retard persiste,
+  et la page dit « En retard » avec l'âge des données en attente ; les autres sorties ne sont pas
+  touchées.
+- Le programme construit par `make` annonce le numéro de `c_port/station/VERSION` (1.0.0), et non
+  plus celui de la Station Rust de référence (0.1.0), gardé pour les seules preuves de parité.
+- Les essais de la lecture OSNMA (unitaires, banc, normes, ASan, valgrind, fuzz) sont lancés par
+  `make test` et par la CI, comme ceux des autres modules.
+- Page d'accueil, visiteur sans session : la position déclarée n'est plus dite « inconnue » mais
+  « masquée (connectez-vous) » (« hidden (sign in) » en anglais).
+- Script d'installation : l'outil du pare-feu, lancé en root, est pris à une révision figée et son
+  empreinte SHA-256 est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de toucher
+  au système.
+- Script d'installation : une installation neuve ne demande plus « Station ou Master », puisqu'il
+  n'y a qu'une Station. `--edition` devient inutile, mais reste accepté pour les scripts existants.
+- `INSTALL.md` : adresse de téléchargement à jour (page des publications de ce dépôt).
 - Sauvegarde et restauration depuis la page, sans ligne de commande.
 - Un réglage, dans la page, pour changer la clé publique qui vérifie les mises à jour.
 - Vérification d'une signature de l'éditeur par le script d'installation (il ne vérifie

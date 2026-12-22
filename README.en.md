@@ -44,12 +44,11 @@ machine:
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh                                   # read it before running it
-sudo bash install.sh --from-source --edition station
+sudo bash install.sh --from-source
 ```
 
 This needs systemd, `git` and a C23 compiler (gcc 14 or clang 18: Debian 13, Ubuntu 24.04 or
-later). `--edition station` answers in advance an old installer question; both answers install
-the same program. Then open `http://<machine address>:8080`; the wizard access code is in
+later). Then open `http://<machine address>:8080`; the wizard access code is in
 `journalctl -u rtkc-station`. All options: `bash install.sh --help`. Details (in French):
 [`INSTALL.md`](INSTALL.md), [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 

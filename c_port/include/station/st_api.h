@@ -36,6 +36,9 @@ typedef struct st_mon_state st_mon_state;
 const st_mon_state *st_api_monitor(const st_api *a);
 /* Point 6 (pilier, agents, diagnostic, sauvegarde) tenu par l'API (st_sd.h, emprunté). */
 struct st_sd *st_api_sd(st_api *a);
+/* Âge maximal des données des sorties réseau en vigueur (réglage `age_max_s` de vigie.json, propre
+ * au C), en millisecondes. */
+uint64_t st_api_max_age_ms(const st_api *a);
 /* `/api/flux/history` et `/api/flux/report` : `fluxhist::history(minutes, points)` et
  * `fluxhist::report(hours)` fournis par l'exécutable (sans eux : 501 not_ported). Objets possédés. */
 typedef struct sj sj;

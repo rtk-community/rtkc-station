@@ -75,15 +75,18 @@ jobs:
           python3 -I tools/controle_publication.py --essai
           python3 -I tools/controle_publication.py
 
+  # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
+  # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min
+  # et approchait la limite de 2 h.
   preuves:
-    name: ${{ matrix.cible }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: ${{ matrix.part.nom }}
+    needs: modules
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        cible: [normes, test, asan, valgrind]
+        part: ${{ fromJSON(needs.modules.outputs.preuves) }}
     steps:
       - uses: actions/checkout@v7
       - name: Outils
@@ -110,43 +113,49 @@ jobs:
           set -eu
           cargo fetch --locked --manifest-path oracle/Cargo.toml
           for o in c_port/oracle-station*/; do cargo fetch --locked --manifest-path "$o/Cargo.toml"; done
-      - name: make ${{ matrix.cible }}
-        run: make -C c_port ST16CARGO="$RUNNER_TEMP/st16" FUZZ_SECONDS=30 ${{ matrix.cible }}
+      # La page OSNMA s'essaie dans le Chrome déjà présent sur la machine, piloté par playwright-core
+      # (version figée, installée avant les essais, qui restent hors ligne).
+      - name: Pilote du navigateur (playwright-core, version figée)
+        run: |
+          set -eu
+          npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "CSP_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
+      - name: make (${{ matrix.part.nom }})
+        run: make -C c_port ST16CARGO="$RUNNER_TEMP/st16" FUZZ_SECONDS=30 ${{ matrix.part.cibles }}
 
   # Fuzz (libFuzzer, clang, ASan + UBSan) : FUZZ_SECONDS par cible, comme `make fuzz`, mais une
-  # tâche par module (chaque prérequis de fuzz-station, lu dans le Makefile : un module ajouté est
-  # fuzzé sans toucher ce fichier). En une seule tâche, compilation (2 min par cible) et fuzz
+  # tâche par module (chaque prérequis de fuzz-station, lu dans le Makefile par
+  # tools/modules_station.py : un module ajouté est fuzzé sans toucher ce fichier). En une seule tâche, compilation (2 min par cible) et fuzz
   # dépassaient 2 h (14/12/2026) ; un module prend au plus 30 min environ.
-  fuzz-modules:
-    name: fuzz (liste des modules)
+  modules:
+    name: liste des modules
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      modules: ${{ steps.liste.outputs.modules }}
+      fuzz: ${{ steps.liste.outputs.fuzz }}
+      preuves: ${{ steps.liste.outputs.preuves }}
     steps:
       - uses: actions/checkout@v7
-      - name: Prérequis de fuzz-station
+      - name: Modules de chaque contrôle
         id: liste
         run: |
           set -eu
-          # -p -q : base de règles de make, sans rien lancer (code de retour non nul attendu).
-          { make -s -C c_port -p -q fuzz-station 2>/dev/null || true; } \
-            | sed -n 's/^fuzz-station:\(.*\)$/\1/p' | tr ' ' '\n' | grep -E '^fuzz-station-[a-z]+$' \
-            | sort -u > "$RUNNER_TEMP/modules.txt"
+          python3 -I tools/modules_station.py --essai
+          python3 -I tools/modules_station.py > "$RUNNER_TEMP/modules.txt"
           cat "$RUNNER_TEMP/modules.txt"
-          test "$(wc -l < "$RUNNER_TEMP/modules.txt")" -ge 2
-          echo "modules=$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))' < "$RUNNER_TEMP/modules.txt")" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/modules.txt" >> "$GITHUB_OUTPUT"
 
   fuzz:
     name: fuzz (${{ matrix.module }})
-    needs: fuzz-modules
+    needs: modules
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        module: ${{ fromJSON(needs.fuzz-modules.outputs.modules) }}
+        module: ${{ fromJSON(needs.modules.outputs.fuzz) }}
     steps:
       - uses: actions/checkout@v7
       - name: Outils
@@ -223,10 +232,12 @@ jobs:
           python3 deploy/station/test-review-install.py
           python3 deploy/station/test-install-umask.py
           python3 deploy/station/test-install-lien.py
+          python3 deploy/station/test-install-sans-edition.py
           python3 deploy/station/test-reprise-ancienne.py
           python3 deploy/station/test-heure-unite.py
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
+          python3 deploy/station/test-pare-feu-empreinte.py
 
   # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
   # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et

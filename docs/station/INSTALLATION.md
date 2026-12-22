@@ -32,8 +32,12 @@ l'UART1) ne peut pas débiter les données brutes : la case « Passer le port du
 115 200 bauds » envoie le changement de débit en dernier, puis rouvre le port à ce débit pour la
 vérification (le retour arrière laisse ce débit).
 
-Le script télécharge **un seul fichier** : le binaire statique de la version publiée pour
-l'architecture de la machine, et vérifie son empreinte SHA-256 (`SHA256SUMS` de la publication).
+Le script télécharge le binaire statique de la version publiée pour l'architecture de la machine,
+et vérifie son empreinte SHA-256 (`SHA256SUMS` de la publication). Sauf avec `--sans-pare-feu`, il
+télécharge aussi l'outil du pare-feu de la machine, à une révision figée du dépôt du hub (jamais sa
+branche `main`), et vérifie son empreinte SHA-256, écrite dans le script, avant de le lancer ; une
+empreinte fausse ou un téléchargement impossible arrêtent l'installation avant qu'elle ne touche au
+système.
 Il crée le compte système `rtkc` (groupe `dialout`, rien d'autre), les dossiers
 `/etc/rtkc-station` (configuration, mots de passe en `secrets/`, mode 0600) et
 `/var/lib/rtkc-station`, et le service `rtkc-station` durci (système de fichiers en
@@ -41,7 +45,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 
 | Option | Effet |
 | --- | --- |
-| `--edition master` | ancienne option, gardée pour les scripts existants : la Station unique a toutes ses fonctions d'origine (jusqu'à 4 récepteurs, entrées de secours, serveur TCP, fichiers RTCM), un seul récepteur au départ |
+| `--edition station\|master` | ancienne option, inutile, acceptée pour les scripts existants : la Station unique a toutes ses fonctions d'origine (jusqu'à 4 récepteurs, entrées de secours, serveur TCP, fichiers RTCM), un seul récepteur au départ |
 | `--version X.Y.Z` | une version précise (défaut : la dernière) |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
@@ -122,7 +126,7 @@ sans donner de privilège à la station.
 
 ## 4. Mettre à jour, désinstaller
 
-- Mise à jour : relancer `sudo bash install.sh` (même édition) ; la configuration est gardée.
+- Mise à jour : relancer `sudo bash install.sh` avec les mêmes options ; la configuration est gardée.
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 

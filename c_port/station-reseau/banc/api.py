@@ -18,6 +18,8 @@ import subprocess
 import sys
 import time
 import gzip
+import difflib
+import datetime
 
 # Racine de la Station Rust de référence : ST_RUST_RACINE (posé par le Makefile, ST16RUST), sinon
 # celle du hub, trois dossiers au-dessus de ce banc.
@@ -36,6 +38,8 @@ _spec.loader.exec_module(ui_unique)
 PREFIXE = sys.argv[3:]
 LENT = 10.0 if PREFIXE else 1.0  # valgrind : le C répond une vingtaine de fois plus lentement
 RACINE = f'/tmp/essai-0/sr-banc-{os.getpid():07d}'
+# Début du banc : les dates écrites par les stations pendant le banc tombent après lui.
+DEBUT_BANC = time.time()
 ENTETES = ['content-type', 'cache-control', 'x-content-type-options', 'allow', 'location', 'content-disposition',
            'set-cookie', 'content-length']
 COMPTE = {'comparaisons': 0, 'ecarts': 0}
@@ -400,11 +404,40 @@ def charger_gel():
     return sys.modules['banc_gel']
 
 
+def _lignes(v):
+    """Valeur d'un fichier comparé (fichiers()) en lignes lisibles pour un diff : octets décodés,
+    sinon une ligne par élément (journal) ou la représentation."""
+    if isinstance(v, (bytes, bytearray)):
+        return bytes(v).decode('utf-8', 'backslashreplace').splitlines()
+    if isinstance(v, tuple):
+        return [l for x in v for l in _lignes(x)]
+    if isinstance(v, list):
+        return [repr(x) for x in v]
+    return [repr(v)]
+
+
+def detail_fichiers(a, b):
+    """Écart entre deux relevés de fichiers (dictionnaire nom -> valeur) : fichiers présents d'un
+    seul côté, puis diff unifié complet de chaque fichier différent (affichage seulement : la
+    comparaison reste exacte)."""
+    for k in sorted(set(a) | set(b)):
+        if k not in b:
+            print(f'  fichier {k} : présent chez le Rust seulement')
+        elif k not in a:
+            print(f'  fichier {k} : présent chez le C seulement')
+        elif a[k] != b[k]:
+            print(f'  fichier {k} : diff unifié (--- Rust, +++ C)')
+            for l in difflib.unified_diff(_lignes(a[k]), _lignes(b[k]), f'Rust/{k}', f'C/{k}', lineterm=''):
+                print(f'    {l}')
+
+
 def comparer(nom, a, b):
     COMPTE['comparaisons'] += 1
     if a != b:
         COMPTE['ecarts'] += 1
         print(f'ÉCART {nom}\n  Rust : {str(a)[:600]}\n  C    : {str(b)[:600]}')
+        if isinstance(a, dict) and isinstance(b, dict) and nom.startswith('fichiers'):
+            detail_fichiers(a, b)
         if isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0] == 'octets':
             k = next((i for i in range(min(len(a[1]), len(b[1]))) if a[1][i] != b[1][i]), None)
             print(f'  longueurs {len(a[1])} / {len(b[1])}, premier octet différent : {k}')
@@ -678,6 +711,46 @@ def mode_automatique(nom, br, bc, dossier):
     return json.dumps(c, ensure_ascii=False, separators=(',', ':')).encode()
 
 
+DATE_RFC3339 = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.([0-9]{3}|[0-9]{6}|[0-9]{9}))?\+00:00')
+
+
+def date_ecrite(x):
+    """Date écrite par une station pendant le banc (to_rfc3339 de chrono, st_rfc3339 du C) : sa
+    valeur dépend de l'instant, sa forme est vérifiée en entier. UTC « +00:00 », 0, 3, 6 ou 9
+    décimales, la forme la plus courte qui garde la valeur (jamais de groupe final « 000 »), et un
+    instant pris entre le début du banc et maintenant. Le nombre de décimales dépend de l'instant :
+    sur une machine virtuelle Hyper-V (exécuteurs GitHub), l'horloge avance par pas de 100 ns, et une
+    date sur dix tombe sur une microseconde ronde (6 décimales au lieu de 9) ; comparer la longueur
+    des dates des deux stations donnait un faux écart (CI de la PR #8, 22/12/2026)."""
+    if not isinstance(x, str):
+        return ('date', 'pas une chaîne', x)
+    m = DATE_RFC3339.fullmatch(x)
+    if not m:
+        return ('date', 'forme', x)
+    dec = m.group(1) or ''
+    if dec and dec[-3:] == '000':
+        return ('date', 'décimales non réduites', x)
+    try:
+        t = datetime.datetime.fromisoformat(x[:19] + '+00:00').timestamp() + (int(dec) / 10 ** len(dec) if dec else 0.0)
+    except ValueError:
+        return ('date', 'illisible', x)
+    if not DEBUT_BANC - 1.0 <= t <= time.time() + 1.0:
+        return ('date', 'hors du banc', x)
+    return ('date', 'bonne')
+
+
+def essai_date_ecrite():
+    """date_ecrite accepte les quatre formes de to_rfc3339 prises pendant le banc et refuse le reste
+    (décimales non réduites, 4 décimales, « Z », autre fuseau, date d'avant le banc ou à venir)."""
+    t = datetime.datetime.fromtimestamp(int(DEBUT_BANC), datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+    cas = [t + '.123456789+00:00', t + '.123456+00:00', t + '.123+00:00', t + '+00:00', t + '.123456000+00:00',
+           t + '.000+00:00', t + '.1234+00:00', t + 'Z', t + '.123456789+01:00', '2026-11-01T00:00:00+00:00',
+           '2099-01-01T00:00:00+00:00', 35]
+    comparer('date_ecrite : formes acceptées et refusées',
+             ['bonne'] * 4 + ['décimales non réduites'] * 2 + ['forme'] * 3 + ['hors du banc'] * 2 + ['pas une chaîne'],
+             [date_ecrite(x)[1] for x in cas])
+
+
 def fichiers(d):
     out = {}
     for base, _, noms in os.walk(d):
@@ -696,12 +769,13 @@ def fichiers(d):
             elif rel == 'secrets/sessions.json':
                 v = json.loads(b)
                 v['fingerprint'] = len(v['fingerprint'])
-                v['sessions'] = [{k: (len(x) if k in ('id', 'token_sha256', 'created_utc', 'last_seen_utc') else x)
+                v['sessions'] = [{k: (len(x) if k in ('id', 'token_sha256') else
+                                      date_ecrite(x) if k in ('created_utc', 'last_seen_utc') else x)
                                   for k, x in s.items()} for s in v['sessions']]
                 out[rel] = (mode, v, b.endswith(b'\n'))
             elif rel == 'ssr-etat.json':
                 v = json.loads(b)
-                v['at_utc'] = len(v['at_utc'])
+                v['at_utc'] = date_ecrite(v['at_utc'])
                 out[rel] = (mode, v)
             elif rel.startswith('station.toml'):
                 # configuration et ses copies : ports propres à chaque exécutable remplacés
@@ -886,7 +960,9 @@ def vigie_c(p, o):
                                                   'commune', 'pays',
                                                   'duree_jours',
                                                   # groupe « systeme » (suites) : mises à jour, journaux
-                                                  'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours'}),
+                                                  'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours',
+                                                  # âge maximal des données des sorties réseau
+                                                  'age_max_s'}),
                          ('/api/vigie/reglages', {'pairing', 'technique'}),
                          ('/api/records/push?limit=5', {'outputs', 'tail_bytes'}),
                          ('/api/backup', {'configured', 'running', 'every_h', 'keep', 'local', 'remote', 'journal',
@@ -1364,6 +1440,7 @@ def main():
     essai_nom_servi()
     essai_port_libre()
     essai_forme_json()
+    essai_date_ecrite()
     os.makedirs(RACINE)
     try:
         for protegee in (False, True):

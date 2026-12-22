@@ -98,7 +98,7 @@
       moy: function (v) { return "moy. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "sous le seuil : " + n; },
       nonUtilise: function (n) { return "non utilisé : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
       position: "Position", figee: "Référence figée", nonDeclaree: "Position non déclarée",
-      lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue",
+      lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue", masquee: "masquée (connectez-vous)",
       ecartDirect: "Écart en direct", posAria: "Écart entre la position mesurée en direct et la position de référence, sur 24 heures",
       etatPilier: { ok: "contrôle de position : stable", drift: "contrôle de position : écart à vérifier", moved: "contrôle de position : antenne déplacée" },
       sansControle: "aucun contrôle de position réglé", calculAutonome: "calcul autonome, précision métrique",
@@ -124,7 +124,7 @@
       caster: "Caster", sorties: "Sorties", sansDiffusion: "Aucune sortie de diffusion réglée pour ce récepteur.",
       sortieFaits: function (mp, n) { return (mp ? "Point de montage " + mp + ". " : "") + roversTxt(n) + " en ce moment."; },
       sortieErr: function (e) { return e ? e + "." : "Rien ne part."; },
-      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" },
+      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
       rtcmEnvoyes: "Messages RTCM envoyés", rtcmPrets: "Messages RTCM prêts à partir", aucunMessage: "aucun message reçu",
       alertes: "Alertes", enCours: function (n) { return n + " en cours"; },
       aucuneAlerte: "Aucune alerte en cours", rienAttention: "Rien ne demande votre attention.",
@@ -210,7 +210,7 @@
       moy: function (v) { return "avg. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "below threshold: " + n; },
       nonUtilise: function (n) { return "not used: " + n; }, aucunSignal: "No signal received from this receiver yet.",
       position: "Position", figee: "Fixed reference", nonDeclaree: "Position not declared",
-      lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown",
+      lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown", masquee: "hidden (sign in)",
       ecartDirect: "Live offset", posAria: "Offset between the live position and the reference position, over 24 hours",
       etatPilier: { ok: "position check: steady", drift: "position check: offset to check", moved: "position check: antenna moved" },
       sansControle: "no position check set", calculAutonome: "standalone fix, metre accuracy",
@@ -236,7 +236,7 @@
       caster: "Caster", sorties: "Outputs", sansDiffusion: "No broadcast output set for this receiver.",
       sortieFaits: function (mp, n) { return (mp ? "Mountpoint " + mp + ". " : "") + roversTxtEn(n) + " right now."; },
       sortieErr: function (e) { return e ? e + "." : "Nothing goes out."; },
-      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" },
+      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
       rtcmEnvoyes: "RTCM messages sent", rtcmPrets: "RTCM messages ready to send", aucunMessage: "no message received",
       alertes: "Alerts", enCours: function (n) { return n + " active"; },
       aucuneAlerte: "No active alerts", rienAttention: "Nothing needs your attention.",
@@ -699,6 +699,8 @@
     var pil = ((pg.pilier && pg.pilier.chains) || []).filter(function (x) { return x.id === id; })[0] || null;
     var llh = Array.isArray(pos.llh) ? pos.llh : [null, null, null];
     var lat = nb(llh[0]), lon = nb(llh[1]), h = nb(llh[2]);
+    // Position déclarée mais coordonnées réservées aux sessions ouvertes (`llh` nul) : « masquée », pas « inconnue ».
+    var cache = !!pos.declared && !Array.isArray(pos.llh);
     var med = pil && Array.isArray(pil.median_enu_m) ? pil.median_enu_m : null;
     var sig = pil && pil.last && Array.isArray(pil.last.sigma_enu_m) ? pil.last.sigma_enu_m : null;
     var ecart = med ? Math.round(Math.hypot(med[0], med[1]) * 1000) : null;
@@ -713,8 +715,8 @@
       '<div style="display:flex;flex-direction:column;gap:16px">\n' +
       "<div>" + (pos.declared ? chipc("ok", t.figee) : chipc("mut", t.nonDeclaree)) + "</div>\n" +
       '<div style="display:flex;flex-direction:column;gap:10px">\n' +
-      ligne(t.lat, degres(lat, "N", "S", lg)) + "\n" + ligne(t.lon, degres(lon, "E", t.O, lg)) + "\n" +
-      ligne(t.haut, h === null ? t.inconnue : nombre(h, lg, 3) + " m") + "\n</div>\n" +
+      ligne(t.lat, cache ? t.masquee : degres(lat, "N", "S", lg)) + "\n" + ligne(t.lon, cache ? t.masquee : degres(lon, "E", t.O, lg)) + "\n" +
+      ligne(t.haut, cache ? t.masquee : h === null ? t.inconnue : nombre(h, lg, 3) + " m") + "\n</div>\n" +
       '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">' + cible(lg, histo, med, colE) + "\n" +
       '<div style="flex:1 1 110px;display:flex;flex-direction:column;gap:2px"><span style="font-size:12.500px;color:var(--mut)">' + esc(t.ecartDirect) + "</span>" +
       '<span style="font-family:' + MONO + ";font-size:26px;font-weight:500;color:" + (ecart === null ? "var(--mut)" : colE) + ';line-height:1.1">' + (ecart === null ? "—" : ecart + " mm") + "</span>" +
@@ -845,7 +847,9 @@
     else {
       var s = dif.filter(function (x) { return ACTIVES[x.state]; })[0] || dif[0], act = !!ACTIVES[s.state];
       var titre = s.kind === "ntrip" || s.kind === "ntrip_caster" ? t.caster : t.sorties;
-      n3 = node("cast", titre, s.label || "", chipc(act ? "ok" : "err", t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
+      // destination trop lente (`freshness` de /api/status, propre au C) : « en retard », pas « diffuse »
+      var tard = act && s.freshness && s.freshness.late;
+      n3 = node("cast", titre, s.label || "", chipc(tard ? "warn" : act ? "ok" : "err", tard ? t.enRetard : t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
         act ? t.sortieFaits(s.mountpoint || mp || "", clients(p)) : t.sortieErr(s.last_error), act ? "var(--ok)" : "var(--err)", true);
     }
     var types = Object.keys((p && p.types) || {}).sort(function (x, y) { return Number(x) - Number(y); });

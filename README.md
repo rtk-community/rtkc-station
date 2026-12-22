@@ -89,14 +89,12 @@ basé sur Debian 12, n'a pas gcc 14).
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh                                   # le lire avant de le lancer
-sudo bash install.sh --from-source --edition station
+sudo bash install.sh --from-source
 ```
 
 - `--from-source` télécharge les sources de ce dépôt, propose d'installer les outils de
   construction par apt s'ils manquent, et construit la Station (quelques minutes sur un Raspberry
   Pi).
-- `--edition station` répond d'avance à une ancienne question de l'installeur (« Station » ou
-  « Master ») : les deux réponses installent **le même programme**, avec les mêmes fonctions.
 - Le script crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
   `/var/lib/rtkc-station`, un service systemd durci et un pare-feu de la machine
   (`--sans-pare-feu` pour s'en passer). Toutes les options : `bash install.sh --help`.
@@ -104,8 +102,7 @@ sudo bash install.sh --from-source --edition station
 Ouvrez ensuite `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
 position et le caster. Son code d'accès est dans le journal : `journalctl -u rtkc-station`.
 
-Pour **remplacer RTKBase** : `sudo bash install.sh --from-source --edition station
---replace-rtkbase` ; pour y revenir : `sudo bash install.sh --rollback`. Si le récepteur
+Pour **remplacer RTKBase** : `sudo bash install.sh --from-source --replace-rtkbase` ; pour y revenir : `sudo bash install.sh --rollback`. Si le récepteur
 n'envoie pas encore du RTCM 3 (par exemple le format brut d'Unicore), la reprise s'arrête et
 RTKBase reste en service.
 

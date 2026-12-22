@@ -5,18 +5,15 @@
 #   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 #   less install.sh                       # le lire avant de le lancer
 #   sudo bash install.sh                  # installation neuve : assistant sur http://<machine>:8080
-#                                         # (sans --edition : question 1 Station / 2 Master)
 #   sudo bash install.sh --replace-rtkbase   # reprend la configuration de RTKBase, puis la remplace
 #   sudo bash install.sh --rollback          # revient à RTKBase (services remis comme avant)
 #   sudo bash install.sh --uninstall [--purge]
 #
 # Options :
-#   --edition station|master   édition ; sans cette option, l'installateur la demande (1 Station,
-#                              recommandée : UN récepteur, mode simple, qui passe toute seule en
-#                              mode pro au deuxième récepteur ; 2 Master = mode pro d'emblée,
-#                              jusqu'à 4 récepteurs, récepteur de secours, serveur TCP, fichiers
-#                              RTCM, console) ; avec --yes : Station ; une réinstallation garde
-#                              l'édition en place. Différences : manuel § 14, « Station ou Master »
+#   --edition station|master   ancienne option, acceptée pour les scripts existants et sans utilité
+#                              pour une installation neuve : il n'y a qu'une Station, avec toutes
+#                              ses fonctions. « master » garde seulement l'ancien nom du programme ;
+#                              une réinstallation garde le nom déjà en place
 #   --version X.Y.Z            version publiée à installer (défaut : la dernière)
 #   --binary <fichier>         binaire déjà téléchargé ou construit (hors ligne)
 #   --from-source              construit la Station C depuis les sources (compilateur C23 : gcc 14
@@ -228,7 +225,7 @@ ancienne_station_controler() {
   fi
   if [ -z "$EDITION" ] && [ -f "$A_UNIT" ]; then
     if grep -q -- "$RTKC_ANCIEN_PREFIXE-station-master" "$A_UNIT"; then EDITION=master; else EDITION=station; fi
-    say "édition de l'ancienne Station gardée : $EDITION"
+    say "nom du programme de l'ancienne Station gardé ($EDITION)"
   fi
   if [ "$LISTEN_DONNE" = 0 ] && [ -f "$A_UNIT.d/listen.conf" ]; then
     a="$(sed -n 's/^Environment=STATION_LISTEN=//p' "$A_UNIT.d/listen.conf" | head -n 1)"
@@ -448,46 +445,15 @@ antennes_adresse_valide() {
 [ -z "$ANT_ADRESSE" ] || antennes_adresse_valide "$ANT_ADRESSE" \
   || die "--antennes-adresse : adresse refusée (http:// ou https://, 512 caractères au plus, sans espace)"
 
-# Édition : celle de --edition ; sinon celle déjà installée (réinstallation, mise à jour) ; sinon
-# la question, Station par défaut (Entrée, --yes, ou pas de clavier).
+# Une seule Station : aucune question. Le nom du programme est celui de --edition (anciens
+# scripts), sinon celui déjà installé (réinstallation, mise à jour), sinon rtkc-station.
 choose_edition() {
   [ -n "$EDITION" ] && return 0
   if [ -f "$UNIT" ] && grep -q 'rtkc-station-master' "$UNIT"; then
-    EDITION=master; say "édition déjà installée gardée : Master (--edition station pour changer)"; return 0
-  elif [ -f "$UNIT" ]; then
-    EDITION=station; say "édition déjà installée gardée : Station (--edition master pour changer)"; return 0
+    EDITION=master; say "ancienne Station Master : nom du programme gardé (rtkc-station-master)"
+  else
+    EDITION=station
   fi
-  if [ "$YES" = 1 ]; then EDITION=station; return 0; fi
-  cat <<'MENU'
-
-Quelle édition installer ?
-  1) Station de RTK Community (recommandée) — un seul récepteur au départ, mode simple, jusqu'à 3 casters
-     (Centipède, Hub de RTK Community…), page simple. Elle passe toute seule en mode pro dès qu'un
-     deuxième récepteur est branché. Même précision que Master.
-  2) Station de RTK Community Master — mode pro d'emblée (jusqu'à 4 récepteurs) : récepteur de secours,
-     serveur TCP local, enregistrement en fichiers, console technique ; demande un Pi 4/5 avec SSD.
-  Dans le doute : 1. On passe de l'une à l'autre plus tard sans rien perdre
-  (sudo bash install.sh --edition master).
-
-MENU
-  local r="" n=0
-  # Clavier ouvert une fois (fd 3) ; sans clavier (service, CI) : Station.
-  if ! { exec 3<"$TTY"; } 2>/dev/null; then
-    EDITION=station; say "pas de clavier : édition Station (--edition master pour l'autre)"; return 0
-  fi
-  while :; do
-    printf 'Votre choix [1] : '
-    if ! read -r r <&3; then r=1; echo; fi
-    case "${r:-1}" in
-      1|station|Station) EDITION=station; break ;;
-      2|master|Master) EDITION=master; break ;;
-    esac
-    n=$((n + 1))
-    if [ "$n" -ge 5 ]; then EDITION=station; echo "  édition Station"; break; fi
-    echo "  1 ou 2"
-  done
-  exec 3<&-
-  say "édition choisie : $([ "$EDITION" = master ] && echo "Station de RTK Community Master" || echo "Station de RTK Community")"
 }
 
 [ "$(id -u)" -eq 0 ] || die "à lancer avec sudo"
@@ -589,7 +555,7 @@ case "$(uname -m)" in
 esac
 # shellcheck source=/dev/null
 . /etc/os-release 2>/dev/null || true
-say "Système : ${PRETTY_NAME:-Linux}, $(uname -m) ; édition $EDITION"
+say "Système : ${PRETTY_NAME:-Linux}, $(uname -m)"
 if command -v timedatectl >/dev/null; then
   [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] \
     || warn "heure non synchronisée (NTP) : la latence des flux et les éphémérides en dépendent"
@@ -646,6 +612,34 @@ else
 fi
 "$TMP/$BIN" --version >/dev/null || die "le binaire ne démarre pas sur cette machine"
 say "$("$TMP/$BIN" --version)"
+
+# --- outil du pare-feu : début (deploy/station/test-pare-feu-empreinte.py) ---
+# Outil du pare-feu de la machine (deploy/pare-feu du dépôt du hub), lancé en root à l'étape 5 bis :
+# pris à une révision figée, jamais à la branche main, et son empreinte SHA-256, écrite ici, est
+# vérifiée avant toute exécution. Téléchargé et vérifié dès maintenant : une empreinte fausse ou un
+# téléchargement impossible arrête l'installation avant qu'elle ne touche au système (rien n'est
+# exécuté). Copie à côté de ce script (arbre du dépôt du hub) : prise telle quelle, elle vient de la
+# même source que ce script. Relever la révision : nouvelle révision et nouvelle empreinte ensemble.
+FW_REV=acef5ee9d8d6a52323c67777b4a75afa8d135691
+FW_SHA256=d533e3525c38c1e343447819a7b3c085ba7082d03af176d30fc1d392b07c7630
+FW_URL="https://github.com/rtk-community/rtkc-hub/raw/$FW_REV/deploy/pare-feu/rtkc-pare-feu"
+pare_feu_empreinte_ok() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$FW_SHA256" ]; }
+FW_TOOL=""
+if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
+  FW_TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo .)/../pare-feu/rtkc-pare-feu"
+  if [ ! -f "$FW_TOOL" ]; then
+    FW_TOOL="$TMP/rtkc-pare-feu"
+    command -v curl >/dev/null || die "curl requis pour l'outil du pare-feu (ou --sans-pare-feu)"
+    say "Téléchargement de l'outil du pare-feu (révision ${FW_REV:0:12})"
+    fetch "$FW_URL" "$FW_TOOL" \
+      || die "outil du pare-feu introuvable ($FW_URL) : rien n'est installé ; réessayez, ou --sans-pare-feu"
+    if ! pare_feu_empreinte_ok "$FW_TOOL"; then
+      rm -f -- "$FW_TOOL"
+      die "outil du pare-feu refusé : empreinte SHA-256 différente de celle attendue ($FW_SHA256) ; rien n'est exécuté ni installé"
+    fi
+  fi
+fi
+# --- outil du pare-feu : fin ---
 ancienne_station_reprendre
 
 # --- 3. Compte, dossiers, binaire ---------------------------------------------------------------
@@ -1032,12 +1026,8 @@ ancienne_station_terminer
 # --- 5 bis. Pare-feu de la machine (nftables, deploy/pare-feu) ----------------------------------
 # Généré depuis station.toml (interface, sorties locales, SNMP) et régénéré quand il change.
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
-  FW_TOOL="$HERE/../pare-feu/rtkc-pare-feu"
-  if [ ! -f "$FW_TOOL" ]; then
-    FW_TOOL="$(mktemp)"
-    fetch "https://github.com/rtk-community/rtkc-hub/raw/main/deploy/pare-feu/rtkc-pare-feu" "$FW_TOOL" || FW_TOOL=""
-  fi
-  if [ -n "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
+  # Outil pris et vérifié à l'étape 2 (révision figée, empreinte SHA-256).
+  if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
     say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
     if [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer < /dev/tty \

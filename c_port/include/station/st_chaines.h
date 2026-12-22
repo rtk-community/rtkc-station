@@ -24,10 +24,27 @@
 
 typedef struct st_chaines st_chaines;
 
+/* Âge maximal des données d'une sortie réseau (source NTRIP, serveur TCP, caster local ; propre au
+ * C, constat N1) : une trame qui a attendu plus longtemps dans la Station est écartée, et une
+ * connexion qui reste en retard pendant cette durée est coupée puis reprise. 10 s par défaut : au-delà,
+ * des corrections RTK ne servent plus guère à un rover (beaucoup abandonnent la solution fixe entre
+ * 10 et 30 s d'âge), et un à-coup du réseau de quelques secondes passe sans rien écarter. Réglable de
+ * 2 s à 10 min (réglage `age_max_s` de vigie.json). */
+#define ST_CHAINES_MAX_AGE_MS 10000u
+#define ST_CHAINES_MAX_AGE_MIN_MS 2000u
+#define ST_CHAINES_MAX_AGE_MAX_MS 600000u
+
 typedef struct {
     bool sigqual;     /* lancer `sigqual::run` par chaîne (comme `run` de lib.rs) */
     const char *rclone; /* sorties RINEX : nullptr = STATION_RCLONE, sinon « rclone » */
+    /* âge maximal (ms), relu à chaque contrôle (un changement de réglage vaut tout de suite) ;
+     * nullptr, ou valeur hors bornes : ST_CHAINES_MAX_AGE_MS */
+    uint64_t (*max_age_ms)(void *arg);
+    void *max_age_arg;
 } st_chaines_opts;
+
+/* Vrai si `ms` est un âge maximal accepté (ST_CHAINES_MAX_AGE_MIN_MS à ST_CHAINES_MAX_AGE_MAX_MS). */
+bool st_chaines_max_age_ok(uint64_t ms);
 
 /* `start(edition, cfg, base)` pour les chaînes : configuration et état partagé empruntés. */
 [[nodiscard]] st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, const char *dir,

@@ -31,34 +31,53 @@ ST_RUST_GARDE = @test -f $(ST16RUST)/crates/station-core/Cargo.toml || { \
   echo "Dernier résultat contre l'oracle : c_port/docs/station-parite-instantane.md ; contrôles C seuls : make test-station-c"; \
   exit 1; }
 STBUILD   ?= $(ST16BUILD)/station
-# Numéro de la Station : station/VERSION (MAJEUR.MINEUR.CORRECTIF), relevé par
-# tools/paquet/nouvelle-version.sh et contrôlé par tools/paquet/versions.py controle ; en-tête
+# Numéro de la Station : une seule source, station/VERSION (MAJEUR.MINEUR.CORRECTIF) ; en-tête
 # include/station/st_version.h (ST_VERSION, donné ici à toutes les compilations, fuzz compris).
-# Les preuves de parité comparent la Station C à la Station Rust de référence, qui garde le numéro
-# de son Cargo.toml (annonces du hub, User-Agent, --version, rapports) : les programmes des preuves
-# portent ce numéro-là, et le paquet (station-paquet/construire.sh) donne
-# ST_VERSION=$(ST_VERSION_PAQUET). Les deux sont égaux tant que VERSION n'a pas été relevé.
+# `make`, `make all` et le paquet (station-paquet/construire.sh) construisent un programme qui annonce
+# ce numéro (--version, User-Agent, annonces au hub, rapports) ; `make controle-version-station`
+# (lancé par `make test`) le vérifie.
+# Écart voulu, pour les seules preuves de parité : elles comparent la Station C au bit près à la
+# Station Rust de référence, qui garde le numéro de son Cargo.toml. Quand un but de preuve est demandé
+# (test*, normes*, asan*, valgrind*, fuzz*, banc-*, gel-*, corpus-*), et seulement alors, les
+# programmes des preuves portent le numéro de l'oracle. ST_VERSION=X.Y.Z sur la ligne de commande
+# l'emporte toujours. Le numéro choisi est exporté aux sous-make et noté dans $(BUILD)/st_version.txt :
+# un changement de numéro recompile ce qui l'utilise.
 ST_VERSION_PAQUET := $(strip $(file < station/VERSION))
 ifeq ($(ST_VERSION_PAQUET),)
 $(error numéro de la Station illisible : fichier station/VERSION absent ou vide)
 endif
 ST_VERSION_ORACLE := $(strip $(shell sed -n 's/^version = "\(.*\)"/\1/p' $(ST16RUST)/Cargo.toml 2>/dev/null | head -n 1))
+ST_BUTS_PREUVE := test% normes% asan% valgrind% fuzz% banc-% gel-% corpus-%
+ifneq ($(filter $(ST_BUTS_PREUVE),$(MAKECMDGOALS)),)
 ST_VERSION ?= $(or $(ST_VERSION_ORACLE),$(ST_VERSION_PAQUET))
+else
+ST_VERSION ?= $(ST_VERSION_PAQUET)
+endif
+export ST_VERSION
 ifneq ($(shell printf '%s' '$(ST_VERSION)' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'),$(ST_VERSION))
 $(error ST_VERSION invalide : « $(ST_VERSION) » (MAJEUR.MINEUR.CORRECTIF attendu))
 endif
 CFLAGS     += -DST_VERSION='"$(ST_VERSION)"'
 FUZZ_FLAGS += -DST_VERSION='"$(ST_VERSION)"'
-.PHONY: version-station
+ST_VERSION_TEMOIN := $(BUILD)/st_version.txt
+$(shell mkdir -p $(BUILD) && { [ "$$(cat $(ST_VERSION_TEMOIN) 2>/dev/null)" = '$(ST_VERSION)' ] || printf '%s' '$(ST_VERSION)' > $(ST_VERSION_TEMOIN); })
+.PHONY: version-station controle-version-station
 version-station:
 	@echo "$(ST_VERSION_PAQUET)"
+# Le programme construit par défaut annonce le numéro de station/VERSION (--version).
+controle-version-station:
+	$(MAKE) -s ST_VERSION=$(ST_VERSION_PAQUET) BUILD=$(ST16BUILD)/version $(ST16BUILD)/version/rtkc-station
+	@v="$$($(ST16BUILD)/version/rtkc-station --version)"; \
+	  case "$$v" in *" $(ST_VERSION_PAQUET)") echo "version : « $$v », comme station/VERSION" ;; \
+	  *) echo "ÉCHEC version : « $$v » au lieu de $(ST_VERSION_PAQUET) (station/VERSION)"; exit 1 ;; esac
+test: controle-version-station
 STSRCS    := $(wildcard station/src/*.c)
 STOBJS    := $(patsubst station/src/%.c,$(BUILD)/stobj/%.o,$(STSRCS))
 STTSRCS   := $(wildcard station/tests/*.c)
 STTOBJS   := $(patsubst station/tests/%.c,$(BUILD)/sttobj/%.o,$(STTSRCS)) $(BUILD)/tobj/harness.o
 STLIB     := $(BUILD)/libstation.a
 STTEST    := $(BUILD)/test_station
-STHDRS    := $(EHDRS) $(wildcard include/station/*.h station/src/*.h station/tests/*.h) station/VERSION
+STHDRS    := $(EHDRS) $(wildcard include/station/*.h station/src/*.h station/tests/*.h) station/VERSION $(ST_VERSION_TEMOIN)
 STLIBS    := -lcrypto -lz
 STORACLE_DIR ?= $(ST16CARGO)
 STORACLE  := $(STORACLE_DIR)/release/station-oracle
