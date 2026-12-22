@@ -68,10 +68,16 @@ var Vigie = (function () {
     return String(s === null || s === undefined ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
       .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
+  // Réutiliser uniquement les formats, jamais les mesures ou les textes de la station.
+  var formats = Object.create(null);
   function nombre(n, lg, dec) {
     if (typeof n !== "number" || !isFinite(n)) { return "—"; }
-    var o = dec === undefined ? {} : { minimumFractionDigits: dec, maximumFractionDigits: dec };
-    return n.toLocaleString(lg === "en" ? "en-GB" : "fr-FR", o);
+    var loc = lg === "en" ? "en-GB" : "fr-FR", cle = loc + ":" + dec;
+    if (!formats[cle]) {
+      var o = dec === undefined ? {} : { minimumFractionDigits: dec, maximumFractionDigits: dec };
+      formats[cle] = new Intl.NumberFormat(loc, o);
+    }
+    return formats[cle].format(n);
   }
   function remplir(g, v) {
     return g.replace(/\{\{([A-Z_]+)\}\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(v, k) ? v[k] : m; });
@@ -557,9 +563,9 @@ var Vigie = (function () {
     var d = etat.def;
     if (periodique === true && document.hidden && etat.donnees) { etat.enAttente = true; return Promise.resolve(); }
     etat.enAttente = false;
-    // Partager la lecture d'identité avec la page pour ce tour uniquement.
+    // Partager les lectures d’identité et d’état avec la page pour ce tour uniquement.
     var statut = lire("/api/status"), identite = lire("/api/vigie");
-    return Promise.all([statut, identite, lire("/api/agents"), d.charger(api, outils, identite)])
+    return Promise.all([statut, identite, lire("/api/agents"), d.charger(api, outils, identite, statut)])
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
         etat.recu = new Date(); etat.muet = false;

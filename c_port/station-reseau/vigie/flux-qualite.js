@@ -26,7 +26,9 @@
       egal: "Aucune direction nettement plus faible : moins de 2 dB-Hz d'écart entre les quarts du ciel sur 24 heures.",
       absent: function (qs) { return "Aucun signal reçu " + (qs.length > 1 ? "des quarts " : "du quart ") + qs.join(", ") + " sur 24 heures : obstacle, masque ou satellites pas encore passés."; },
       cons: "Signal par constellation", consMeta: "dB-Hz, 24 heures", consAria: "Signal moyen par constellation sur 24 heures",
-      consVide: "Les courbes apparaîtront après les 5 premières minutes de mesures.",
+      consVide: "Aucune moyenne reçue sur les dernières 24 heures.",
+      entetes: ["Constellation", "Dernière", "Min. – max.", "Fenêtres"],
+      detail: function (m) { return "C/N₀ moyen sur " + m + " min, en dB-Hz. Heure locale de fin de fenêtre. Un blanc indique une mesure absente."; },
       ind: "Indicateurs de qualité", indMeta: function (m) { return "dernière fenêtre de " + m + " min"; }, indicateur: "Indicateur",
       sauts: "Sauts de cycle par heure", mp1: "Multitrajets L1 (MP1)", mp2: "Multitrajets L2 (MP2)", compl: "Mesures complètes", masque: "Masque de hauteur",
       indVide: function (m) { return "Les indicateurs apparaîtront à la fin de la première fenêtre de " + m + " min de mesures."; },
@@ -50,7 +52,9 @@
       egal: "No clearly weaker direction: less than 2 dB-Hz between the quarters of the sky over 24 hours.",
       absent: function (qs) { return "No signal received from the " + qs.join(", ") + " quarter" + (qs.length > 1 ? "s" : "") + " over 24 hours: obstruction, mask or satellites not passed yet."; },
       cons: "Signal by constellation", consMeta: "dB-Hz, 24 hours", consAria: "Average signal by constellation over 24 hours",
-      consVide: "The curves will appear after the first 5 minutes of measurements.",
+      consVide: "No averages received in the last 24 hours.",
+      entetes: ["Constellation", "Latest", "Min – max", "Windows"],
+      detail: function (m) { return "Mean C/N₀ over " + m + " min, in dB-Hz. Local time at the end of each window. Gaps indicate missing readings."; },
       ind: "Quality indicators", indMeta: function (m) { return "last " + m + "-min window"; }, indicateur: "Indicator",
       sauts: "Cycle slips per hour", mp1: "L1 multipath (MP1)", mp2: "L2 multipath (MP2)", compl: "Complete observations", masque: "Elevation mask",
       indVide: function (m) { return "The indicators will appear at the end of the first " + m + "-min window of measurements."; },
@@ -69,18 +73,26 @@
   function lire(api, c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
   // Seules la carte et les courbes dépendent du récepteur choisi (#rN).
   // Le rapport et les compteurs couvrent toutes les chaînes.
-  var dernier = null;
-  function charger(api, outils, identite) {
-    var mesures = identite.then(function (vg) {
-      var ids = (vg && Array.isArray(vg.pipelines) ? vg.pipelines : []).map(function (p) { return p.id; });
-      var m = /^#r(\d+)$/.exec(location.hash || ""), k = m ? Number(m[1]) - 1 : 0;
-      var id = ids[k] || ids[0] || dernier;
-      var q = id ? "?chain=" + encodeURIComponent(id) + "&hours=24" : "?hours=24";
+  function selection(st) {
+    var rs = F.recepteurs({ status: st }, /^#r[1-4]$/.test(location.hash)), k = F.choisi(rs);
+    return rs.find(function (r) { return r.k === k; }) || null;
+  }
+  function charger(api, outils, identite, statut) {
+    function tracer(id) {
+      var q = "?chain=" + encodeURIComponent(id) + "&hours=24";
       return Promise.all([id, lire(api, "/api/flux/skymap" + q), lire(api, "/api/flux/constellations" + q)]);
+    }
+    // Commencer dès que l'une des deux lectures identifie la chaîne. Le sélecteur
+    // suit l'ordre de /api/status, y compris si un récepteur débranché est masqué.
+    var etat = statut.then(selection), noms = identite.then(selection);
+    var debut = Promise.race([etat, noms]).then(function (r) { return r && r.id ? tracer(r.id) : null; });
+    var mesures = Promise.all([debut, etat, noms]).then(function (r) {
+      var choisi = r[1] || r[2];
+      if (!choisi || !choisi.id) { return [null, null, null]; }
+      return r[0] && r[0][0] === choisi.id ? r[0] : tracer(choisi.id);
     });
     return Promise.all([mesures, lire(api, "/api/flux/report?hours=24"), lire(api, "/api/flux/compteurs")]).then(function (r) {
-      dernier = r[0][0];
-      return { chaine: dernier, sky: r[0][1], cons: r[0][2], rep: r[1], cpt: r[2] };
+      return { chaine: r[0][0], sky: r[0][1], cons: r[0][2], rep: r[1], cpt: r[2] };
     });
   }
 
@@ -90,8 +102,12 @@
   function carte(lg, t, cells) {
     var s = {}, n = {};
     cells.forEach(function (c) {
-      var az = nb(c[0]), el = nb(c[1]), m = nb(c[2]), w = nb(c[3]);
-      if (az === null || el === null || m === null || !w || el < 0 || el >= 90) { return; }
+      // L'API C fournit des objets. Les anciens tableaux restent lisibles.
+      if (!c) { return; }
+      var ancien = Array.isArray(c);
+      var az = nb(ancien ? c[0] : c.az), el = nb(ancien ? c[1] : c.el);
+      var m = nb(ancien ? c[2] : c.cn0), w = nb(ancien ? c[3] : c.n);
+      if (az === null || el === null || m === null || w === null || w <= 0 || el < 0 || el >= 90) { return; }
       var key = Math.floor(el / 30) + ":" + Math.floor(((az % 360) + 360) % 360 / 30);
       s[key] = (s[key] || 0) + m * w; n[key] = (n[key] || 0) + w;
     });
@@ -155,23 +171,50 @@
     return head(c.svg + echelle + '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(noteCarte(lg, t, c)) + "</p>");
   }
   function constellations(lg, d) {
-    var t = T[lg], cs = d.page.cons, now = Date.now();
+    var t = T[lg], cs = d.page.cons, now = nb(d.status && d.status.now_ms) || Date.now();
     var head = function (b) { return F.card("flux", t.cons, t.consMeta, b, "c7"); };
     var sans = function (genre, b) { return F.bloc(lg, genre, "flux", t.cons, b, "c7"); };
     if (cs && cs.enabled === false) { return sans("off", F.videHisto(lg)); }
     if (!cs) { return sans("inconnu", F.vide(lg, "inconnu", { raison: F.T[lg].nonLu, href: "flux-qualite.html" + (location.hash || "") })); }
-    var pts = (Array.isArray(cs.points) ? cs.points : []).slice().sort(function (a, b) { return a.t - b.t; }), sys = {};
-    pts.forEach(function (p) { Object.keys(p.cn0 || {}).forEach(function (k) { sys[k] = 1; }); });
-    var liste = F.ORDRE_SYS.filter(function (k) { return sys[k]; });
-    if (!liste.length) { return sans("vide", F.vide(lg, "vide", { quand: t.consVide })); }
-    var series = liste.map(function (k) {
-      return { nom: F.NOM_SYS[k], col: F.SYS_COL[k], tiret: F.SYS_TIRET[k], pts: pts.map(function (p) { return [p.t, nb(p.cn0 && p.cn0[k])]; }) };
+    // cs_close horodate la FIN de chaque fenêtre de cinq minutes. Un point peut
+    // manquer pour une constellation ou pour toutes. Ne jamais combler ces vides.
+    var debut = now - 86400000, pas = nb(cs.step_s) > 0 ? cs.step_s * 1000 : 300000;
+    var fenetres = new Map(), series = [], vals = [];
+    (Array.isArray(cs.points) ? cs.points : []).forEach(function (p) {
+      if (!p || !p.cn0 || nb(p.t) === null || p.t <= debut || p.t > now || (p.chain && p.chain !== d.page.chaine)) { return; }
+      fenetres.set(p.t, p.cn0);
     });
-    var vals = [];
-    series.forEach(function (s) { s.pts.forEach(function (p) { if (p[1] !== null) { vals.push(p[1]); } }); });
+    var dates = Array.from(fenetres.keys()).sort(function (a, b) { return a - b; });
+    F.ORDRE_SYS.forEach(function (k) {
+      var pts = [], min = Infinity, max = -Infinity;
+      dates.forEach(function (date) {
+        var v = nb(fenetres.get(date)[k]);
+        if (v === null) { return; }
+        pts.push([date, v]);
+        min = Math.min(min, v); max = Math.max(max, v);
+      });
+      if (!pts.length) { return; }
+      vals.push(min, max);
+      series.push({ nom: F.NOM_SYS[k], col: F.SYS_COL[k], tiret: F.SYS_TIRET[k], pts: pts, min: min, max: max });
+    });
+    if (!series.length) { return sans("vide", F.vide(lg, "vide", { quand: t.consVide })); }
     var b = F.bornes(vals, 6);
-    return head(F.courbes({ H: 200, lo: b.lo, hi: b.hi, debut: now - 86400000, fin: now, trou: 900000, aria: t.consAria, variante: "ligne", series: series,
-      ylab: [String(b.hi), String(b.mid), String(b.lo)], xlab: F.axe24(lg, now) }));
+    function resume(legende) {
+      function signal(v) { return esc(Vigie.nombre(v, lg, 1)); }
+      function deux(n) { return String(n).padStart(2, "0"); }
+      var lignes = series.map(function (s, i) {
+        var fin = s.pts[s.pts.length - 1], date = new Date(fin[0]);
+        var jour = deux(date.getDate()) + "/" + deux(date.getMonth() + 1);
+        return '<tr><th scope="row">' + legende[i] + '</th><td><strong>' + signal(fin[1]) +
+          '</strong><time datetime="' + date.toISOString() + '">' + jour + " " + F.hm(fin[0]) + "</time></td><td>" +
+          signal(s.min) + " – " + signal(s.max) + "</td><td>" + s.pts.length + "</td></tr>";
+      });
+      return '<table class="mesures-cn0" aria-label="' + esc(t.consAria + " (dB-Hz)") + '"><thead><tr>' +
+        t.entetes.map(function (h) { return '<th scope="col">' + esc(h) + "</th>"; }).join("") +
+        "</tr></thead><tbody>" + lignes.join("") + '</tbody></table><p class="note-cn0">' + esc(t.detail(pas / 60000)) + "</p>";
+    }
+    return head(F.courbes({ H: 200, lo: b.lo, hi: b.hi, debut: debut, fin: now, trou: pas, aria: t.consAria, variante: "ligne", series: series,
+      ylab: [String(b.hi), String(b.mid), String(b.lo)], xlab: [24, 18, 12, 6, 0].map(function (h) { return F.hm(now - h * 3600000); }), resume: resume }));
   }
   function pire(mp, bande) {
     var v = null;

@@ -60,6 +60,10 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- La carte du signal de la page Qualité affiche de nouveau les mesures de la Station. Les courbes
+  par constellation laissent un blanc quand une mesure manque, et un tableau donne la dernière
+  valeur, le minimum et le maximum. Les animations d'ouverture sont plus courtes.
+- Les boutons répétés disent, pour les lecteurs d'écran, le récepteur et la date concernés.
 - Le choix « Afficher les récepteurs débranchés » est de nouveau gardé par le navigateur. Il se
   perdait à chaque relecture depuis le changement de nom du logiciel.
 - Les six rubriques de la Station sont accessibles dès l’ouverture. La page Qualité du signal

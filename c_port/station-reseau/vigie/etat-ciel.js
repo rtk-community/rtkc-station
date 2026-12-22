@@ -169,10 +169,10 @@
         '<td class="m">' + esc(deg(d.az)) + '</td><td class="m">' + esc(deg(d.el)) + '</td><td class="m">' + (d.cn === null ? "—" : Math.round(d.cn) + " dB-Hz") + "</td><td>" + st + "</td></tr>";
     });
   }
-  function tableau(lg, ss) {
-    var t = T[lg], rows = lignesSats(lg, ss);
-    return E.card("chip", t.tous, t.vusTries(ss.length), E.tbl(t.cols, rows.slice(0, PREMIERS), 600) +
-      '<p style="margin:12px 0 0;font-size:13px;color:var(--mut)">' + esc(rows.length > PREMIERS ? t.premiers(PREMIERS, rows.length) : t.tousListes(ss.length)) + "</p>", "c12");
+  function tableau(lg, rows) {
+    var t = T[lg];
+    return E.card("chip", t.tous, t.vusTries(rows.length), E.tbl(t.cols, rows.slice(0, PREMIERS), 600) +
+      '<p style="margin:12px 0 0;font-size:13px;color:var(--mut)">' + esc(rows.length > PREMIERS ? t.premiers(PREMIERS, rows.length) : t.tousListes(rows.length)) + "</p>", "c12");
   }
 
   // ---- partie ajoutée
@@ -182,7 +182,7 @@
     while (n >= 1000 && k < u.length - 1) { n /= 1000; k++; }
     return Vigie.nombre(n, lg, k ? 1 : 0) + " " + u[k];
   }
-  function ajouts(lg, p, ss, zone, sky, st) {
+  function ajouts(lg, p, ss, zone, sky, st, rows) {
     var t = T[lg], o = [];
     var sansPos = ss.filter(function (d) { return d.az === null || d.el === null || d.el < 0; }).length;
     var notes = [t.cielNote];
@@ -228,7 +228,7 @@
         esc(E.nb(v.last_ms) === null ? "—" : t.ilYa(Math.max(0, Math.round((now - v.last_ms) / 1000)))) + "</td></tr>";
     }), 320) : '<p style="margin:0;font-size:13px;color:var(--ink2)">' + esc(t.aucunRtcm) + "</p>";
     o.push(E.card("cast", t.rtcm, "", rtcm, "c6"));
-    var reste = lignesSats(lg, ss).slice(PREMIERS);
+    var reste = rows.slice(PREMIERS);
     if (reste.length) { o.push(E.card("chip", t.autres, t.autresMeta(reste.length), E.tbl(t.cols, reste, 600), "c12")); }
     return '<div class="g">' + o.join("") + "</div>";
   }
@@ -242,10 +242,11 @@
     var t = T[lg], st = d.status || {}, chs = E.chaines(d, o), info = E.infos(d, o);
     if (choix >= chs.length) { choix = 0; }
     var p = chs[choix] || {}, ss = E.sats(p), zone = zoneFaible(ss);
+    var rows = lignesSats(lg, ss);
     var noms = chs.map(function (c, k) { return E.nomRx(c, info, k); });
     var html = E.pageHead(t.titre, t.intro, chs.length ? E.rxpick(lg, noms, choix) : "") + "\n" +
-      '<div class="g">' + carteCiel(lg, ss, zone) + barres(lg, ss) + tableau(lg, ss) + "</div>\n<!-- vigie:ajouts -->\n" +
-      ajouts(lg, p, ss, zone, (d.page || {}).sky, st);
+      '<div class="g">' + carteCiel(lg, ss, zone) + barres(lg, ss) + tableau(lg, rows) + "</div>\n<!-- vigie:ajouts -->\n" +
+      ajouts(lg, p, ss, zone, (d.page || {}).sky, st, rows);
     return E.finir(html);
   }
 

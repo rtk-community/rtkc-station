@@ -213,27 +213,35 @@ var VigieFlux = (function () {
     [0, 0.5, 1].forEach(function (f) { svg.push('<path d="M0 ' + f1(10 + f * (H - 20)) + "H" + W + '" vector-effect="non-scaling-stroke" style="stroke:var(--line)"/>'); });
     o.series.forEach(function (s) {
       var d = [], prec = null;
-      s.pts.forEach(function (p) {
+      s.pts.forEach(function (p, i) {
         if (p[1] === null || p[0] < o.debut || p[0] > o.fin) { prec = null; return; }
         var v = Math.max(lo, Math.min(hi, p[1]));
-        d.push((prec === null || p[0] - prec > o.trou ? "M" : "L") + f1(X(p[0])) + " " + f1(Y(v)));
+        var debut = prec === null || p[0] - prec > o.trou;
+        var xy = f1(X(p[0])) + " " + f1(Y(v));
+        d.push((debut ? "M" : "L") + xy);
+        // Une fenêtre seule ne forme pas un segment. Un point rond marque son heure exacte.
+        if (o.resume && debut && (!s.pts[i + 1] || s.pts[i + 1][0] - p[0] > o.trou)) {
+          svg.push('<path data-isole d="M' + xy + 'h0" stroke-linecap="round" stroke-width="5" vector-effect="non-scaling-stroke" style="stroke:' + s.col + '"/>');
+        }
         prec = p[0];
       });
-      if (d.length === 1) { d.push("L" + f1(X(prec) + 1) + d[0].slice(d[0].indexOf(" "))); }
+      if (!o.resume && d.length === 1) { d.push("L" + f1(X(prec) + 1) + d[0].slice(d[0].indexOf(" "))); }
       svg.push('<path d="' + d.join(" ") + '" fill="none" stroke-width="2.2" stroke-dasharray="' + s.tiret + '" vector-effect="non-scaling-stroke" style="stroke:' + s.col + '"/>');
     });
     svg.push("</svg>");
     var leg = o.series.map(function (s) {
       return '<span style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--ink2)"><svg aria-hidden="true" width="28" height="8"><path d="M0 4H28" stroke-width="2.5" stroke-dasharray="' +
         s.tiret + '" style="stroke:' + s.col + '"/></svg>' + esc(s.nom) + "</span>";
-    }).join("");
+    });
     var ligne = o.variante === "ligne";
-    return '<div style="display:flex;gap:6px 20px;flex-wrap:wrap;margin-bottom:12px">' + leg + "</div>" + (ligne ? "" : "\n") +
+    var legende = o.resume ? "" : '<div style="display:flex;gap:6px 20px;flex-wrap:wrap;margin-bottom:12px">' + leg.join("") + "</div>";
+    return legende + (ligne ? "" : "\n") +
       '<div style="display:flex;gap:8px"><div style="display:flex;flex-direction:column;justify-content:space-between;font-family:' + MONO + ";font-size:11px;color:var(--mut);padding:4px 0" +
       (ligne ? ";min-width:22px;text-align:right" : "") + '">' + o.ylab.map(function (y) { return "<span>" + esc(y) + "</span>"; }).join("") +
       '</div><div style="flex:1;min-width:0">' + svg.join("") + "</div></div>" + (ligne ? "" : "\n") +
       '<div style="display:flex;justify-content:space-between;font-family:' + MONO + ";font-size:11px;color:var(--mut);padding:6px 0 0 " + (ligne ? 30 : 26) + 'px">' +
-      o.xlab.map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") + "</div>";
+      o.xlab.map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("") + "</div>" +
+      (o.resume ? o.resume(leg) : "");
   }
   // Bornes de l'axe vertical : entiers autour des valeurs, au moins `min` d'écart, milieu entier.
   function bornes(vals, min) {

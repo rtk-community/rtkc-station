@@ -190,8 +190,11 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       const sw = main.locator('[role=switch][data-ra="chaines"]');
       await sw.waitFor();
       eq(await sw.getAttribute('aria-checked'), 'false', 'interrupteur « Secours et complément » : coupé');
-      const y0 = await pr.evaluate(() => window.scrollY);
+      // Position relevée à l'instant du clic : pour viser le bouton, Playwright peut faire défiler la
+      // page lui-même avant de cliquer. Seul un saut fait par la page compte ici.
+      await pr.evaluate(() => addEventListener('click', () => { window.yClic = window.scrollY; }, { capture: true, once: true }));
       await sw.click();
+      const y0 = await pr.evaluate(() => window.yClic);
       await pr.waitForTimeout(300);
       eq(await main.locator('[role=switch][data-ra="chaines"]').getAttribute('aria-checked'), 'false', 'clic : l\'interrupteur reste coupé avant « Activer »');
       ok(await main.locator('[data-form="chaines-choix"]').isVisible(), 'clic : le choix des récepteurs s\'ouvre sur place');
