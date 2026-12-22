@@ -374,17 +374,45 @@
     return o.length ? '<div class="g">' + o.join("") + "</div>" : "";
   }
 
+  function suiviRtcm(lg, d) {
+    var fr = lg === "fr", bilan = d.page && d.page.rtcm;
+    var titre = fr ? "Messages RTCM par sortie" : "RTCM messages by output";
+    if (!bilan || !bilan.known) {
+      return E.card("cast", titre, "", esc(fr ? "Suivi RTCM indisponible" : "RTCM tracking unavailable"), "c12");
+    }
+    var debut = bilan.since_ms ? (fr ? "Depuis le " : "Since ") + E.date(bilan.since_ms, lg) + " · " + E.heureSeconde(bilan.since_ms) : "";
+    var etats = fr ? { excluded: "Exclu par la sortie", pending: "En attente", sent: "Transmis", not_produced: "Non produit", unavailable: "Indisponible" }
+      : { excluded: "Excluded by output", pending: "Pending", sent: "Sent", not_produced: "Not produced", unavailable: "Unavailable" };
+    var causes = fr ? { keep: "absent de la sélection", drop: "exclusion explicite", pipeline: "filtre de la chaîne", osnma: "contrôle OSNMA" }
+      : { keep: "outside selection", drop: "explicit exclusion", pipeline: "pipeline filter", osnma: "OSNMA check" };
+    var cartes = Vigie.sortiesRtcm(d).map(function (s) {
+      var lignes = s.types.map(function (x) {
+        var preuve = x.sent > 0 && x.last_ms > 0;
+        var etat = x.state === "sent" && !preuve ? "unavailable" : x.state;
+        var texte = (etats[etat] || etats.unavailable) + (causes[x.reason] ? " · " + causes[x.reason] : "");
+        var dernier = preuve ? x.sent + " · " + E.date(x.last_ms, lg) + " " + E.heureSeconde(x.last_ms) : "—";
+        return '<div data-type="' + esc(x.type) + '"><dt>' + esc(x.type) + '</dt><dd>' + esc(texte) +
+          '</dd><dd class="m">' + esc(dernier) + "</dd></div>";
+      });
+      var lien = s.lien ? '<a class="lien-rtcm" href="' + s.lien + '">' + (fr ? "Messages RTCM" : "RTCM messages") + " · " + esc(s.titre) + "</a>" : "";
+      return E.card("cast", s.titre, debut, '<p class="note-rtcm">' +
+        esc(fr ? "Trames écrites par la Station et dernière écriture complète vers le caster." : "Frames written by the Station and last complete write to the caster.") +
+        '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>" + lien, "c6", " data-rtcm");
+    });
+    return cartes.join("");
+  }
+
   function charger(api) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     return Promise.all([lire("/api/monitor"), lire("/api/hub/history"), lire("/api/vigie/rovers"), lire("/api/vigie/hub/relance"),
-      echOuvert ? lire("/api/hub/exchanges?n=400") : null])
-      .then(function (r) { return { monitor: r[0], hubH: r[1], rovers: r[2], relance: r[3], echanges: r[4] }; });
+      echOuvert ? lire("/api/hub/exchanges?n=400") : null, lire("/api/vigie/rtcm")])
+      .then(function (r) { return { monitor: r[0], hubH: r[1], rovers: r[2], relance: r[3], echanges: r[4], rtcm: r[5] }; });
   }
 
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, chs = E.chaines(d, o), info = E.infos(d, o);
     var html = E.pageHead(t.titre, t.intro, E.btn(t.relancer, "retry", "ghost", null, " data-relancer")) + "\n" +
-      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, st, o) + rovers(lg, chs, pg, o) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
+      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, st, o) + rovers(lg, chs, pg, o) + suiviRtcm(lg, d) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
       ajouts(lg, chs, info, st, pg);
     return E.finir(html);
   }

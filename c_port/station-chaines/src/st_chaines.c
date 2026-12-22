@@ -52,6 +52,7 @@
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
 #include "station/st_rover_gga.h"
+#include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
 
 /* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
@@ -320,6 +321,7 @@ typedef struct out_rt {
     uint8_t *first;
     size_t first_n;
     uint64_t first_t;
+    st_rtcm_tx rtcm; /* écritures de cette seule source NTRIP */
     bool writing;
     size_t cur;
     fresh fr;
@@ -375,6 +377,7 @@ struct pipe_rt {
     st_pipeline_status *ps;
     st_router *router;
     bcast btx;
+    st_rtcm_types produced;
     st_osnma_gate og; /* blocage OSNMA en option (propre au C) : état de la chaîne */
     bcast *raw;
     struct event *tick, *deadline;
@@ -1091,7 +1094,13 @@ static int osnma_copie(pipe_rt *pr, uint8_t *p, size_t n, uint8_t **own, uint8_t
     return 1; /* PASS, ou mémoire épuisée : la trame passe telle quelle (on ne coupe pas pour une panne) */
 }
 
-static void route_emit(void *arg, const uint8_t *f, size_t n) { bcast_send(&((pipe_rt *)arg)->btx, f, n); }
+static void route_emit(void *arg, const uint8_t *f, size_t n)
+{
+    pipe_rt *pr = arg;
+    /* La réécriture peut avoir changé le type sur le fil (1005 en 1006 avec hauteur). */
+    st_rtcm_mark(&pr->produced, gc_frame_msg_type(f, n));
+    bcast_send(&pr->btx, f, n);
+}
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
@@ -1342,6 +1351,7 @@ static void src_end_session(out_rt *o, const char *end)
     fresh_reset(&o->fr);
     st_ntrip_conn_free(o->conn);
     o->conn = nullptr;
+    if (o->writing) st_rtcm_missed(&o->rtcm, o->rtcm.current, ST_RTCM_FAILED);
     o->writing = false;
     o->st->has_connected_since_ms = false;
     out_set_err(o, end);
@@ -1408,9 +1418,11 @@ static void src_idle(evutil_socket_t fd, short what, void *arg)
 static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
 {
     event_del(o->idle);
+    o->rtcm.current = gc_frame_msg_type(p, n);
     struct evbuffer *ob = bufferevent_get_output(st_ntrip_conn_bev(o->conn));
     size_t before = evbuffer_get_length(ob);
     if (!st_ntrip_conn_send(o->conn, p, n)) {
+        st_rtcm_missed(&o->rtcm, o->rtcm.current, ST_RTCM_FAILED);
         src_end_session(o, "coupure : Cannot allocate memory (os error 12)");
         return;
     }
@@ -1427,7 +1439,10 @@ static bool src_fresh(out_rt *o)
     uint64_t now = mono_ms(), max = max_age_of(o->pr->c), n;
     bool started, was = o->writing;
     bool cut = fresh_check(&o->fr, o->sub, st_ntrip_conn_bev(o->conn), &o->writing, now, max, &n, &started);
-    if (was && !o->writing) event_del(o->wtimer);
+    if (was && !o->writing) {
+        st_rtcm_missed(&o->rtcm, o->rtcm.current, ST_RTCM_FAILED);
+        event_del(o->wtimer);
+    }
     if (n || cut) {
         ge_ds who = {0};
         st_ds_printf(&who, "source %s:%u/%s", o->o->host, (unsigned)o->o->port, o->o->mountpoint);
@@ -1471,8 +1486,10 @@ static void src_event(void *arg)
 static void src_drained(void *arg)
 {
     out_rt *o = arg;
-    if (!o->writing) return;
-    o->writing = false;
+    if (!o->conn || !o->writing) return;
+    /* L'écrivain ne confie qu'une trame à la fois au tampon, en-tête NTRIP compris. */
+    size_t left = evbuffer_get_length(bufferevent_get_output(st_ntrip_conn_bev(o->conn)));
+    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms())) return;
     fresh_handed(&o->fr);
     event_del(o->wtimer);
     out_count(o, o->cur);
@@ -1501,6 +1518,7 @@ static void src_pump(out_rt *o)
         uint8_t *own, *q;
         size_t qn;
         if (!osnma_copie(o->pr, sh, sn, &own, &q, &qn)) {
+            st_rtcm_missed(&o->rtcm, gc_frame_msg_type(sh, sn), ST_RTCM_OSNMA);
             free(sh);
             continue;
         }
@@ -1535,6 +1553,7 @@ static void src_sub_cb(bsub *s, void *arg)
         uint8_t *own, *q;
         size_t qn;
         if (!osnma_copie(o->pr, sh, sn, &own, &q, &qn)) {
+            st_rtcm_missed(&o->rtcm, gc_frame_msg_type(sh, sn), ST_RTCM_OSNMA);
             free(sh);
             continue;
         }
@@ -1552,6 +1571,7 @@ static void src_sub_cb(bsub *s, void *arg)
     o->st->state = "connecting";
     o->open = st_ntrip_connect(o->pr->c->base, &o->ep, o->o->mountpoint, o->mode, src_connected, o);
     if (!o->open) {
+        st_rtcm_missed(&o->rtcm, gc_frame_msg_type(o->first, o->first_n), ST_RTCM_FAILED);
         free(o->first);
         o->first = nullptr;
         out_set_err(o, "Cannot allocate memory (os error 12)");
@@ -1568,6 +1588,7 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
     o->first = nullptr;
     if (!c) {
         out_set_err(o, e->text.s ? e->text.s : "");
+        st_rtcm_missed(&o->rtcm, gc_frame_msg_type(first, fn), ST_RTCM_FAILED);
         free(first);
         src_backoff(o, st_backoff_classify(e->kind, e->detail.s ? e->detail.s : ""));
         return;
@@ -1589,6 +1610,7 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
     uint64_t now = mono_ms(), max = max_age_of(o->pr->c);
     if (now - o->first_t > max) {
         /* connexion lente à s'établir : la première trame est périmée, jamais envoyée */
+        st_rtcm_missed(&o->rtcm, gc_frame_msg_type(first, fn), ST_RTCM_FAILED);
         free(first);
         if (ckd_add(&o->stale_frames, o->stale_frames, 1)) o->stale_frames = UINT64_MAX;
         timer_in(o->idle, IDLE_DISCONNECT_MS);
@@ -2464,6 +2486,39 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
     return true;
 }
 
+/* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
+ * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
+static sj *rtcm_cb(void *arg)
+{
+    const st_chaines *c = arg;
+    sj *r = sj_obj();
+    if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
+        !sj_set(r, "outputs", sj_arr()))
+        goto fail;
+    sj *outs = sj_get_mut(r, "outputs");
+    for (size_t i = 0; i < c->n; i++) {
+        const pipe_rt *pr = &c->pipes[i];
+        for (size_t j = 0; j < pr->p->n_outputs; j++) {
+            if (pr->p->outputs[j].kind != ST_OUT_NTRIP) continue;
+            const out_rt *o = pr->outs ? &pr->outs[j] : nullptr;
+            st_rtcm_types pending = {0};
+            const bsub *s = o ? o->sub : nullptr;
+            for (size_t k = 0; s && k < s->len; k++) {
+                const bframe *f = s->q[(s->head + k) % s->ch->cap];
+                st_rtcm_mark(&pending, gc_frame_msg_type(f->p, f->n));
+            }
+            if (o && o->first) st_rtcm_mark(&pending, gc_frame_msg_type(o->first, o->first_n));
+            if (o && o->writing) st_rtcm_mark(&pending, o->rtcm.current);
+            const st_rtcm_tx *tx = o ? &o->rtcm : &(const st_rtcm_tx){0};
+            if (!sj_push(outs, st_rtcm_output(tx, pr->p, j, &pr->produced, &pending))) goto fail;
+        }
+    }
+    return r;
+fail:
+    sj_free(r);
+    return nullptr;
+}
+
 bool st_chaines_max_age_ok(uint64_t ms) { return ms >= ST_CHAINES_MAX_AGE_MIN_MS && ms <= ST_CHAINES_MAX_AGE_MAX_MS; }
 
 st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, const char *dir, st_shared *shared,
@@ -2489,6 +2544,7 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
     }
     st_shared_set_sync(shared, sync_cb, c);
     st_shared_set_extra(shared, extra_cb, c);
+    st_shared_set_rtcm(shared, rtcm_cb, c);
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
@@ -2557,6 +2613,7 @@ void st_chaines_stop(st_chaines *c)
 {
     if (!c || c->stopping) return;
     c->stopping = true;
+    if (c->sh) st_shared_set_rtcm(c->sh, nullptr, nullptr);
     watch_free_all(c);
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
@@ -2622,6 +2679,7 @@ void st_chaines_free(st_chaines *c)
             if (o->idle) event_free(o->idle);
             if (o->fr.ev) event_free(o->fr.ev);
             if (o->has_shaper) st_shaper_free(&o->shaper);
+            free(o->rtcm.stats);
             free(o->first);
             st_secret_free(&o->pw);
             ge_ds_free(&o->ca);

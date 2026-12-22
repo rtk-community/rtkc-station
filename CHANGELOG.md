@@ -60,6 +60,9 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Les messages RTCM se choisissent par famille pour chaque sortie NTRIP. Liaisons indique
+  le filtre, les trames en attente et les écritures complètes de la Station par type et par sortie.
+
 - Interface de la Station — accès direct à l’ajout d’un récepteur, retour à la position après
   connexion, état des modifications et de l’appairage, aide au dépôt RINEX et bouton Affichage
   accessible sur téléphone. Les interrupteurs actifs passent au vert ou au bleu selon la palette.

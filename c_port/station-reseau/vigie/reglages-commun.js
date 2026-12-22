@@ -210,7 +210,7 @@ var VR = (function () {
     return '<p role="status" style="margin:0;font-size:14px;line-height:1.55;color:' + col + '">' + esc(message.texte) + "</p>";
   }
   // Le rappel renvoie false si une saisie plus récente ne doit pas recevoir le message de succès.
-  function appliquer(o, lg, changes, apres) {
+  function appliquer(o, lg, changes, apres, libelleSortie) {
     annoncer(o, TXT[lg].envoi, "");
     var api = o.api, pr = changes.length === 1 && !/^(input_set|station_id_set)$/.test(changes[0].op)
       ? api("/api/settings/apply", { methode: "POST", corps: { change: changes[0] } })
@@ -220,8 +220,9 @@ var VR = (function () {
         annoncer(o, TXT[lg].nonConfirme, "err");
         throw new Error(TXT[lg].nonConfirme);
       }
+      var quoi = libelleSortie || r.what || "";
       if (apres && apres(r) === false) { annoncer(o, "", ""); }
-      else { annoncer(o, r.restart_in_s ? TXT[lg].fait(r.what || "") : TXT[lg].faitSans(r.what || ""), "ok"); }
+      else { annoncer(o, r.restart_in_s ? TXT[lg].fait(quoi) : TXT[lg].faitSans(quoi), "ok"); }
       if (r.restart_in_s) { setTimeout(function () { o.rafraichir(); }, 2500); } else { o.rafraichir(); }
       return r;
     }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
@@ -287,13 +288,12 @@ var VR = (function () {
   }
   function vide(s) { return s === undefined || s === null || String(s).trim() === ""; }
   function txt(s) { return vide(s) ? null : String(s).trim(); }
-  function types(s) { return vide(s) ? [] : String(s).split(/[\s,;]+/).filter(Boolean).map(Number).filter(function (n) { return n >= 0 && n < 65536 && Math.floor(n) === n; }); }
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
     sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
     appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
-    lire: lire, vide: vide, txt: txt, types: types, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
+    lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };
 })();

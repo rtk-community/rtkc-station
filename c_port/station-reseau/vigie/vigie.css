@@ -97,6 +97,13 @@ button:hover{filter:brightness(1.12)}
 .interrupteur[aria-checked="true"]>span{left:19px;background:var(--onacc)}
 .interrupteur:focus-visible,.dispb:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 #ajout-recepteur{scroll-margin-block-start:16px}
+.sorties-rtcm{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+.lien-rtcm{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--p2);color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.types-rtcm>div{display:grid;grid-template-columns:5ch 1fr;gap:3px 12px;padding:9px 0;border-top:1px solid var(--line)}
+.types-rtcm dt{font-weight:600;grid-row:span 2}
+.types-rtcm dd{margin:0}
+.types-rtcm .m,.note-rtcm{font-size:13px;color:var(--ink2)}
+[data-rtcm]{overflow-wrap:anywhere}
 .still .tg .k,.still .tg .k::after{transition:none}
 .top>.wrap{position:relative}
 .dispb{display:flex;align-items:center;gap:8px;height:44px;min-width:44px;padding:0 12px;border-radius:12px;background:var(--p2);border:1px solid var(--line);color:var(--ink);font:500 14px 'IBM Plex Sans',sans-serif;cursor:pointer;justify-content:center}

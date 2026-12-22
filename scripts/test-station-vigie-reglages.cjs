@@ -296,6 +296,86 @@ async function brouillons(pr, b, k) {
 }
 
 // ---- Page par page
+// Quatre montages sur la même destination. Aucun envoi de réglage hors du navigateur.
+async function messagesRtcm(nav, st) {
+  const pr = await ouvrir(nav, st, { largeur: 390 });
+  const set = await st.lire('/api/settings');
+  const sorties = [
+    { keep_types: [], drop_types: [4090, 1005] },
+    { keep_types: [1006], drop_types: [] },
+    { keep_types: [1097, 1077, 4089, 1077], drop_types: [1020] },
+    { keep_types: [1005, 1077], drop_types: [1005] }
+  ].map((filtre, index) => ({ ...filtre, kind: 'ntrip', host: 'caster.invalid', port: 2101,
+    mountpoint: 'ESSAI' + (index + 1), index, version: 2 }));
+  set.pipelines[0].outputs = sorties;
+  const envois = [];
+  await pr.route('**/api/settings', r => r.fulfill({ json: set }));
+  await pr.route('**/api/settings/apply', r => {
+    envois.push(r.request().postDataJSON().change);
+    return r.fulfill({ json: { applied: true } });
+  });
+  const b = await aller(pr, st, 'reglages.html#messages-2');
+  const form = b.locator('[data-form="sortie"]');
+  const caseDe = n => form.locator('[data-f="rtcm-' + n + '"]');
+  const sauver = form.locator('[data-ra="sortie"]');
+  const modifier = i => b.getByRole('button', { name: 'Modifier la sortie ESSAI' + (i + 1) + ' · R1', exact: true });
+  const enregistrer = async i => {
+    await sauver.click();
+    await form.waitFor({ state: 'detached' });
+    const ch = envois.at(-1);
+    eq([ch.pipeline, ch.index], [set.pipelines[0].id, i], 'RTCM : seul le montage choisi est modifié');
+    return [ch.keep_types, ch.drop_types];
+  };
+  eq(await form.count(), 1, 'RTCM : lien direct vers la sortie demandée');
+  ok((await form.innerText()).includes('ESSAI3 · R1') && await modifier(2).isVisible(), 'RTCM : même nom dans la liste et le formulaire');
+  ok(await form.locator('[data-messages]').evaluate(el => el.contains(document.activeElement) &&
+    el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight), 'RTCM : zone des cases visible et focalisée');
+  eq(await form.locator('[data-f="keep_types"],[data-f="drop_types"]').count(), 0, 'RTCM : aucune liste à saisir');
+  ok(await caseDe(4089).isChecked() && !(await caseDe(1005).isChecked()), 'RTCM : type inconnu gardé et 1005 exclue');
+  ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'RTCM : pas de débordement à 390 px');
+  await form.locator('[data-f="name"]').fill('Essai');
+  eq(await enregistrer(2), [sorties[2].keep_types, sorties[2].drop_types], 'RTCM : ordre et doublons inchangés si on renomme');
+  ok((await b.locator('[role=status]').first().innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
+  await modifier(2).click();
+  await caseDe(1005).check();
+  ok(!(await caseDe(1006).isChecked()) && await caseDe(4089).isChecked(), 'RTCM : aucune autre case ne change');
+  const [garder, retirer] = await enregistrer(2);
+  ok(garder.includes(1005) && garder.includes(4089) && retirer.includes(1020), 'RTCM : ajout isolé de 1005');
+  await modifier(0).click();
+  ok(await caseDe('autres').isChecked() && !(await caseDe(4090).isChecked()), 'RTCM : liste vide ouverte sauf exclusions');
+  eq(await enregistrer(0), [[], [4090, 1005]], 'RTCM : conserver la liste vide et ses exclusions');
+  await modifier(3).click();
+  ok(!(await caseDe(1005).isChecked()), 'RTCM : exclusion prioritaire dans un ancien fichier');
+  eq(await enregistrer(3), [[1005, 1077], [1005]], 'RTCM : conserver les deux listes historiques');
+  await pr.goto(st.url + '/vigie/reglages.html#messages-1');
+  await caseDe(1006).waitFor();
+  ok(await caseDe(1006).isChecked() && !(await caseDe(1005).isChecked()), 'RTCM : 1006 seule après navigation par ancre');
+  const nb = envois.length;
+  await caseDe(1006).uncheck();
+  await sauver.click();
+  await form.getByRole('alert').waitFor();
+  eq(envois.length, nb, 'RTCM : vider la sélection ne permet pas tout en silence');
+  ok(!(await caseDe('autres').isChecked()), 'RTCM : aucune bascule automatique');
+  await caseDe(1006).check();
+  eq(await enregistrer(1), [[1006], []], 'RTCM : 1006 seule conservée');
+  await modifier(1).click();
+  await caseDe(1006).uncheck();
+  await sauver.click();
+  await form.locator('[data-ra="tous"]').click();
+  await form.waitFor({ state: 'detached' });
+  eq([envois.at(-1).keep_types, envois.at(-1).drop_types], [[], []], 'RTCM : liste ouverte sur confirmation explicite');
+  await modifier(2).click();
+  ok((await form.locator('[data-position-rtcm]').innerText()).includes('1005 exclue'), 'RTCM : le filtre explique la 1005 absente');
+  await caseDe(1005).check();
+  await form.locator('[data-numero]').fill('4072');
+  await form.locator('[data-ra="type"]').click();
+  ok(!(await caseDe(4072).isChecked()) && await caseDe(1005).isChecked(), 'RTCM : afficher un type conserve la sélection');
+  await caseDe(4072).check();
+  ok((await enregistrer(2))[0].includes(4072), 'RTCM : garder un autre type');
+  await sansFaute(pr, 'Messages RTCM');
+  await pr.ctx.close();
+}
+
 async function pageRecepteur(nav, st, page) {
   const set = await st.lire('/api/settings');
   const rang = page === 'reglages.html' ? 1 : Number(page.match(/r(\d)/)[1]);
@@ -674,6 +754,7 @@ async function master(nav, a) {
         else if (a.page === 'reglages-avance.html') await pageAvance(nav, st, a);
         else if (a.page === 'reglages-appairage.html') await pageAppairage(nav, st);
         else if (a.page === 'reglages-etats-vides.html') await pageEtats(nav, st);
+        if (a.page === 'reglages.html') await messagesRtcm(nav, st);
       } finally { st.arreter(); st.nettoyer(); }
     }
     if (a.page === 'reglages-avance.html') { await ancienneSimple(nav, a); await master(nav, a); }

@@ -2866,6 +2866,7 @@ static void etat_hub_relance(ctx_t *c, st_resp *out);
 static void etat_hub_moyenne(ctx_t *c, st_resp *out);
 static void etat_hub_moyenne_post(ctx_t *c, st_resp *out);
 static void etat_rovers(ctx_t *c, st_resp *out);
+static void etat_rtcm(ctx_t *c, st_resp *out);
 static void etat_references(ctx_t *c, st_resp *out);
 static void etat_references_releve(st_api *a, int64_t now);
 /* Groupe « systeme » (st_api_vigie.inc). */
@@ -2898,6 +2899,7 @@ static const route_t ROUTES[] = {
     {"/api/vigie/hub/relance", etat_hub_relance, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/hub/moyenne", etat_hub_moyenne, etat_hub_moyenne_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/rovers", etat_rovers, nullptr, nullptr, "GET,HEAD"},
+    {"/api/vigie/rtcm", etat_rtcm, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/references", etat_references, nullptr, nullptr, "GET,HEAD"},
     /* groupe « systeme » */
     {"/api/vigie/sauvegarde", vigie_sauvegarde_get, vigie_sauvegarde_post, nullptr, "GET,HEAD,POST"},

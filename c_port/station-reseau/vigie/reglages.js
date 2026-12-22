@@ -17,6 +17,12 @@
   var ouvert = null; // formulaire ouvert dans la partie ajoutée : "out:<index>", "add", "pos", "chaines", "rx"
   var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
   var envoi = false;
+  var cible = /^#messages-(\d+)$/.exec(location.hash);
+  var redessiner;
+  window.addEventListener("hashchange", function () {
+    cible = /^#messages-(\d+)$/.exec(location.hash);
+    if (cible && redessiner) { redessiner(); }
+  });
 
   var T = {
     fr: {
@@ -52,7 +58,15 @@
       editTitre: function (x) { return "Sortie : " + x; }, addTitre: "Ajouter une sortie", kind: "Sortie",
       kCaster: "caster NTRIP (Centipède, hub, autre)", kLocal: "caster NTRIP local (rovers du site)", kTcp: "serveur TCP (RTCM brut)", kSerie: "port série (radio, câble)",
       hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
-      version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non", retires: "Types RTCM retirés", seuls: "Seulement ces types (vide : tous)",
+      version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non",
+      messages: "Messages RTCM", principe: "Cochez les messages que cette sortie peut transmettre si la Station les produit.",
+      materiel: "Position et matériel", base: "Position de la base", hauteur: "Position et hauteur d’antenne", equipement: "Antenne et récepteur",
+      eph: "Éphémérides", autres: "Autres types", futurs: "Transmettre aussi les types non listés, y compris les nouveaux",
+      numero: "Autre numéro (1 à 4095)", afficherType: "Afficher la case", invalide: "Indiquez un seul numéro entier de 1 à 4095.",
+      aucunType: "Aucun type sélectionné. Une liste vide autorise tous les messages sauf exclusions. Cochez au moins un type ou confirmez ce choix.",
+      tous: "Enregistrer tous les types sauf les exclusions existantes",
+      conflit: "Certains types figurent aussi dans les exclusions. Ils restent bloqués tant que leur case est décochée.",
+      manque: "1005 exclue de la sélection", sansPosition: "La 1006 est aussi exclue. Si le rover attend la position de la base, vérifiez ces deux cases.",
       annoncee: "Antenne présentée à ce caster", declaree: "antenne déclarée", nulle: "ADVNULLANTENNA (Centipède)",
       ecoute: "Adresse d'écoute", maxC: "Clients au plus", device: "Port série", baud: "Vitesse (bauds)",
       enregistrerSortie: "Enregistrer la sortie", ajouterSortie: "Ajouter la sortie", retirer: "Retirer la sortie", deplacer: "Déplacer vers", deplacerB: "Déplacer",
@@ -99,7 +113,15 @@
       editTitre: function (x) { return "Output: " + x; }, addTitre: "Add an output", kind: "Output",
       kCaster: "NTRIP caster (Centipède, hub, other)", kLocal: "local NTRIP caster (on-site rovers)", kTcp: "TCP server (raw RTCM)", kSerie: "serial port (radio, cable)",
       hote: "Caster address", portC: "Port", mp: "Mountpoint", user: "User", mdp: "Source password", mdpGarde: "unchanged if empty",
-      version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no", retires: "RTCM types removed", seuls: "Only these types (empty: all)",
+      version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no",
+      messages: "RTCM messages", principe: "Select the messages this output can forward if the Station produces them.",
+      materiel: "Position and equipment", base: "Base position", hauteur: "Position and antenna height", equipement: "Antenna and receiver",
+      eph: "Ephemerides", autres: "Other types", futurs: "Also forward unlisted types, including new ones",
+      numero: "Other number (1 to 4095)", afficherType: "Show checkbox", invalide: "Enter one whole number between 1 and 4095.",
+      aucunType: "No type selected. An empty list allows all messages except exclusions. Select at least one type or confirm this choice.",
+      tous: "Save all types except existing exclusions",
+      conflit: "Some selected types also appear in the exclusions. They remain blocked while unchecked.",
+      manque: "1005 excluded by selection", sansPosition: "1006 is also excluded. If the rover needs the base position, review these two checkboxes.",
       annoncee: "Antenna announced to this caster", declaree: "declared antenna", nulle: "ADVNULLANTENNA (Centipède)",
       ecoute: "Listen address", maxC: "Clients at most", device: "Serial port", baud: "Speed (baud)",
       enregistrerSortie: "Save the output", ajouterSortie: "Add the output", retirer: "Remove the output", deplacer: "Move to", deplacerB: "Move",
@@ -129,10 +151,10 @@
   function diffusion(o) { return o.kind === "ntrip" || o.kind === "ntrip_caster" || o.kind === "tcp_server" || o.kind === "serial"; }
   function enregistrement(q) { return (q.outputs || []).filter(function (o) { return o.kind === "rinex" || o.kind === "file"; })[0] || null; }
   function nomSortie(o) {
-    return o.kind === "ntrip" ? o.host + ":" + o.port : o.kind === "serial" ? o.device : o.listen || o.label;
+    return o.kind === "ntrip" ? o.mountpoint + " · R" + (rang + 1) : o.kind === "serial" ? o.device : o.listen || o.label;
   }
   function detailSortie(t, o) {
-    return o.kind === "ntrip" ? t.ntrip(o.version, o.tls, o.mountpoint) : o.kind === "ntrip_caster" ? t.local(o.mountpoint)
+    return o.kind === "ntrip" ? t.ntrip(o.version, o.tls, o.mountpoint) + " · " + o.host + ":" + o.port : o.kind === "ntrip_caster" ? t.local(o.mountpoint)
       : o.kind === "tcp_server" ? t.tcpServeur : o.kind === "serial" ? t.serieSortie(o.baud) : o.label;
   }
 
@@ -179,9 +201,9 @@
     var s = statutSortie(d, q, o.index), droite;
     if (!on) { droite = t.etat.disabled; } else if (s && (o.kind === "ntrip_caster" || o.kind === "tcp_server")) { droite = t.rovers(s.clients || 0); } else { droite = s ? (t.etat[s.state] || s.state) : "—"; }
     return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:' + (premier ? "0" : "1px solid var(--line)") + ';flex-wrap:wrap">\n' +
-      VR.sw(on, t.sortie + " : " + (on ? t.active : t.coupee), ' data-sortie="' + o.index + '"') +
+      VR.sw(on, (o.kind === "ntrip" ? nomSortie(o) : t.sortie) + " : " + (on ? t.active : t.coupee), ' data-sortie="' + o.index + '"') +
       '<div style="flex:1 1 220px;min-width:0"><div style="font:500 14.5px ' + VR.MONO + ';color:var(--ink);overflow-wrap:anywhere">' + esc(nomSortie(o)) + "</div>\n" +
-      '<div style="font-size:13px;color:var(--mut)">' + esc(detailSortie(t, o)) + "</div></div>\n" +
+      '<div style="font-size:13px;color:var(--mut);overflow-wrap:anywhere">' + esc(detailSortie(t, o)) + "</div></div>\n" +
       '<span style="font-size:13px;color:var(--ink2)">' + esc(droite) + '</span><button type="button" class="ib" data-edit="' + o.index + '" aria-label="' + esc(t.modifier(nomSortie(o))) + '">' +
       VR.ico("sliders", 18) + "</button></div>";
   }
@@ -272,6 +294,56 @@
   }
 
   // ---- partie ajoutée
+  var ajoutes = [];
+  function autorise(x, n) {
+    return (!x.keep_types || !x.keep_types.length || x.keep_types.includes(n)) && !(x.drop_types || []).includes(n);
+  }
+  function messages(t, x) {
+    var vus = new Set(), garder = x.keep_types || [], retirer = x.drop_types || [];
+    function caseType(n, texte, coche) {
+      return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">' +
+        '<input type="checkbox" style="width:19px;height:19px;flex:none" data-f="rtcm-' + n + '"' + (coche ? " checked" : "") + '>' +
+        '<span>' + esc(texte) + '</span></label>';
+    }
+    function groupe(titre, types, suite) {
+      return '<fieldset style="min-width:0;margin:0;padding:8px 14px;border:1px solid var(--line);border-radius:12px">' +
+        '<legend style="font-weight:600">' + esc(titre) + '</legend>' + types.map(function (ligne) {
+          vus.add(ligne[0]);
+          return caseType(ligne[0], ligne.join(" · "), autorise(x, ligne[0]));
+        }).join("") + (suite || "") + "</fieldset>";
+    }
+    var html = groupe(t.materiel, [[1005, t.base], [1006, t.hauteur], [1033, t.equipement], [1230, "GLONASS"]]);
+    var systemes = ["GPS", "GLONASS", "Galileo", "SBAS", "QZSS", "BeiDou", "NavIC"];
+    [7, 4].forEach(function (m) {
+      html += groupe("Observations MSM" + m, systemes.map(function (s, i) { return [1070 + i * 10 + m, s]; }));
+    });
+    html += groupe(t.eph, [[1019, "GPS"], [1020, "GLONASS"], [1042, "BeiDou"], [1044, "QZSS"], [1045, "Galileo F/NAV"], [1046, "Galileo I/NAV"]]);
+    // Garder visibles et modifiables les types absents de la liste des familles.
+    var autres = Array.from(new Set(garder.concat(retirer, ajoutes))).filter(function (n) { return !vus.has(n); });
+    html += groupe(t.autres, autres.map(function (n) { return [n]; }), caseType("autres", t.futurs, !garder.length) +
+      '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:8px 0"><label class="fd">' +
+      esc(t.numero) + '<input data-numero inputmode="numeric" size="8"></label>' + VR.btn(t.afficherType, "plus", "sec", ' data-ra="type"') + '</div>');
+    var conflit = garder.some(function (n) { return retirer.includes(n); });
+    return '<div data-messages tabindex="-1" style="margin-top:20px;scroll-margin:16px"><h3>' + esc(t.messages) +
+      (x.mountpoint ? " · " + esc(nomSortie(x)) : "") + "</h3><p>" + esc(t.principe) + "</p>" +
+      (conflit ? VR.p(t.conflit, "color:var(--warnt)") : "") +
+      '<p data-position-rtcm aria-live="polite" style="color:var(--warnt)"></p><div class="fg fg2">' + html + '</div>' +
+      '<div data-vide hidden><p role="alert">' + esc(t.aucunType) + "</p>" +
+      VR.btn(t.tous, "", "sec", ' data-ra="tous"') + "</div></div>";
+  }
+  function filtres(x, f) {
+    var garder = x.keep_types || [], retirer = x.drop_types || [], ouvertAuxAutres = f["rtcm-autres"];
+    var types = Object.keys(f).filter(function (k) { return /^rtcm-\d+$/.test(k); }).map(function (k) { return Number(k.slice(5)); });
+    function coche(n) { return f["rtcm-" + n]; }
+    // Sortie non retouchée : préserver aussi l’ordre, les doublons et les chevauchements historiques.
+    if (ouvertAuxAutres === !garder.length && types.every(function (n) { return coche(n) === autorise(x, n); })) {
+      return { keep_types: garder, drop_types: retirer };
+    }
+    var keep = ouvertAuxAutres ? [] : types.filter(coche);
+    if (!ouvertAuxAutres && !keep.length) { return null; }
+    var drop = ouvertAuxAutres ? types : retirer;
+    return { keep_types: keep, drop_types: drop.filter(function (n) { return !coche(n); }) };
+  }
   function formSortie(t, d, q, o) {
     var kind = o ? o.kind : (VR.brouillon["_add:kind"] || "ntrip");
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value === null || value === undefined ? "" : value, attrs: ' data-f="' + key + '"' + (extra || "") }); };
@@ -283,7 +355,7 @@
       champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' }) +
         s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
-        s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) + f("drop_types", t.retires, (x.drop_types || []).join(", ")) + f("keep_types", t.seuls, (x.keep_types || []).join(", ")) +
+        s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) +
         s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
     } else if (kind === "ntrip_caster" || kind === "tcp_server") {
       champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
@@ -292,7 +364,8 @@
       champs += f("device", t.device, x.device) + s("baud", t.baud, String(x.baud || 38400), BAUDS.map(function (b) { return [String(b), String(b)]; }));
     }
     var autres = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; });
-    var boutons = VR.btn(o ? t.enregistrerSortie : t.ajouterSortie, "check", "pri", ' data-ra="sortie" data-kind="' + kind + '"' + (o ? ' data-index="' + o.index + '"' : ""));
+    var libelle = o && kind === "ntrip" ? " · " + nomSortie(o) : "";
+    var boutons = VR.btn(o ? t.enregistrerSortie + libelle : t.ajouterSortie, "check", "pri", ' data-ra="sortie" data-kind="' + kind + '"' + (o ? ' data-index="' + o.index + '"' : ""));
     if (o) {
       boutons += VR.btn(t.retirer, "x", "sec", ' data-ra="retirer" data-index="' + o.index + '" data-kind="' + o.kind + '"');
       if (autres.length) {
@@ -300,7 +373,8 @@
         boutons += VR.btn(t.deplacerB, "arrow", "sec", ' data-ra="deplacer" data-index="' + o.index + '"');
       }
     }
-    return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : t.addTitre, icone: "cast", champs: champs, boutons: boutons, attrs: ' data-form="sortie"' });
+    return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : t.addTitre, icone: "cast", champs: champs, boutons: boutons,
+      html: kind === "ntrip" ? messages(t, x) : "", attrs: ' data-form="sortie"' });
   }
   function formPosition(t, lg, d, q) {
     var st = q.station || {}, pos = (d.page.pos && d.page.pos.pipelines || []).filter(function (x) { return x.id === q.id; })[0], llh = pos && pos.llh;
@@ -375,6 +449,10 @@
       VR.p(t.identHint + " " + t.ecartHint, "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       VR.p(t.listeIgs(antennes ? Object.keys(antennes).length : 0), "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       (antennes ? '<datalist id="antennes-igs">' + Object.keys(antennes).slice(0, 5000).map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("") + "</datalist>" : ""));
+    if (cible && diff.some(function (x) { return x.kind === "ntrip" && x.index === Number(cible[1]); })) {
+      if (ouvert !== "out" + cible[1]) { saisieSortie = null; ajoutes = []; }
+      ouvert = "out" + cible[1];
+    }
     if (ouvert === "add") { plus += formSortie(t, d, q, null); }
     var oi = ouvert && /^out(\d+)$/.exec(ouvert);
     if (oi) {
@@ -409,6 +487,14 @@
     // Garder les champs de l'éditeur pendant un rendu ou un refus. Le mot de passe reste
     // une propriété du champ, jamais un attribut dans le balisage.
     var sortie = main.querySelector('[data-form="sortie"]');
+    redessiner = o.rendre;
+    var zone = sortie && sortie.querySelector("[data-messages]");
+    function indiquerPosition() {
+      if (!zone) { return; }
+      var a = zone.querySelector('[data-f="rtcm-1005"]').checked;
+      var b = zone.querySelector('[data-f="rtcm-1006"]').checked;
+      zone.querySelector("[data-position-rtcm]").textContent = a ? "" : t.manque + (b ? "" : ". " + t.sansPosition);
+    }
     if (sortie) {
       sortie.querySelectorAll("[data-f]").forEach(function (el) {
         var cle = el.getAttribute("data-f");
@@ -418,18 +504,28 @@
         }
       });
       sortie.addEventListener("input", function (ev) {
-        if (ev.target.hasAttribute("data-k")) { saisieSortie = null; }
+        if (ev.target.hasAttribute("data-k")) { saisieSortie = null; ajoutes = []; }
         else if (ev.target.hasAttribute("data-f")) { saisieSortie = VR.lire(sortie); }
+        if (zone) {
+          zone.querySelector("[data-vide]").hidden = true;
+          indiquerPosition();
+        }
         marquer();
       });
+      indiquerPosition();
+      if (zone && cible) {
+        zone.focus({ preventScroll: true });
+        zone.scrollIntoView({ block: "start" });
+      }
     }
-    function sauver(changements, apres) {
+    cible = null;
+    function sauver(changements, apres, libelleSortie) {
       if (envoi) { return; }
       envoi = true;
       VR.appliquer(o, lg, changements, function () {
         envoi = false;
         return apres();
-      }).catch(function () { envoi = false; o.rendre(); });
+      }, libelleSortie).catch(function () { envoi = false; o.rendre(); });
     }
     main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"]').forEach(function (el) {
       el.disabled = envoi;
@@ -444,6 +540,7 @@
     });
     var ouvrir = function (x) {
       saisieSortie = null;
+      ajoutes = [];
       ouvert = ouvert === x ? null : x; o.rendre();
       var f = document.querySelector("[data-lang]:not([hidden]) [data-form]"); if (f && ouvert) { f.scrollIntoView({ block: "start" }); }
     };
@@ -462,12 +559,41 @@
         return VR.compter(k) === 0;
       });
     });
-    on("sortie", function (b) {
+    on("type", function () {
+      var numero = zone.querySelector("[data-numero]"), val = numero.value.trim();
+      if (!/^\d{1,4}$/.test(val) || Number(val) < 1 || Number(val) > 4095) {
+        numero.setCustomValidity(t.invalide);
+        numero.reportValidity();
+        return;
+      }
+      numero.setCustomValidity("");
+      numero.value = "";
+      var selecteur = '[data-messages] [data-f="rtcm-' + Number(val) + '"]';
+      if (!main.querySelector(selecteur)) {
+        ajoutes.push(Number(val));
+        o.rendre();
+      }
+      main.querySelector(selecteur).focus();
+    });
+    on("sortie", function (b) { enregistrerSortie(b, false); });
+    on("tous", function () { enregistrerSortie(sortie.querySelector('[data-ra="sortie"]'), true); });
+    function enregistrerSortie(b, confirmerTous) {
       var f = VR.lire(b.closest("section")), kind = b.getAttribute("data-kind"), idx = b.getAttribute("data-index");
       var ch;
       if (kind === "ntrip") {
+        var origine = idx === null ? {} : q.outputs.find(function (x) { return x.index === Number(idx); });
+        var filtre = filtres(origine, f);
+        if (!filtre) {
+          if (!confirmerTous) {
+            var choix = zone.querySelector("[data-vide]");
+            choix.hidden = false;
+            choix.querySelector("button").focus();
+            return;
+          }
+          filtre = { keep_types: [], drop_types: origine.drop_types || [] };
+        }
         ch = { op: "caster_set", pipeline: q.id, host: (f.host || "").trim(), port: Number(f.port) || 2101, mountpoint: (f.mountpoint || "").trim(), version: Number(f.version) || 2,
-          user: VR.txt(f.user), password: VR.txt(f.password), name: VR.txt(f.name), tls: f.tls === "1", drop_types: VR.types(f.drop_types), keep_types: VR.types(f.keep_types),
+          user: VR.txt(f.user), password: VR.txt(f.password), name: VR.txt(f.name), tls: f.tls === "1", drop_types: filtre.drop_types, keep_types: filtre.keep_types,
           antenna: f.antenna === "null" ? "null" : null };
       } else if (kind === "serial") {
         ch = { op: "local_set", pipeline: q.id, kind: "serial", device: VR.txt(f.device), baud: Number(f.baud) || 38400 };
@@ -476,14 +602,15 @@
         if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
       }
       if (idx !== null) { ch.index = Number(idx); }
-      var soumise = saisieSortie, cible = ouvert;
+      var soumise = saisieSortie, edition = ouvert;
       sauver([ch], function () {
-        if (soumise !== saisieSortie || cible !== ouvert) { return false; }
+        if (soumise !== saisieSortie || edition !== ouvert) { return false; }
         saisieSortie = null;
+        ajoutes = [];
         ouvert = null;
         delete VR.brouillon["_add:kind"];
-      });
-    });
+      }, kind === "ntrip" ? ch.mountpoint + " · R" + (rang + 1) : "");
+    }
     var confirmer = function (b, texte, fn) {
       if (b.getAttribute("data-confirme") !== "1") { b.setAttribute("data-confirme", "1"); b.lastChild.nodeValue = t.confirmer(texte); return; }
       fn();

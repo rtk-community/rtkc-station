@@ -260,6 +260,41 @@ function rover(port, mp) {
       await ph.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
       ok(true, 'relance : « Fermer » ferme la fenêtre');
       await ph.close();
+      // L'état global de la sortie ne prouve aucune écriture de message.
+      {
+        const pf = await ctx.newPage();
+        pf.on('pageerror', e => fautes.push('RTCM : ' + e.message));
+        const flux = { chain: chs[0].id, index: 2, mountpoint: 'ESSAI3', types: [
+          { type: 1005, produced: true, allowed: false, state: 'excluded', reason: 'keep', sent: 0 },
+          { type: 1006, produced: false, allowed: true, state: 'not_produced', sent: 0 },
+          { type: 1033, produced: true, allowed: true, state: 'pending', sent: 0 },
+          { type: 1077, produced: true, allowed: true, state: 'sent', sent: 194, last_ms: Date.now() },
+          { type: 1097, produced: true, allowed: true, state: 'unavailable', sent: 0 }
+        ] };
+        let etat = { known: true, since_ms: Date.now() - 15000, outputs: [flux] };
+        await pf.route('**/api/vigie/rtcm', r => r.fulfill({ json: etat }));
+        await pf.goto(base + '/vigie/etat-liaisons.html');
+        const racine = pf.locator('[data-lang="fr"] main');
+        await racine.locator('h1').waitFor();
+        const zone = racine.locator('[data-rtcm]');
+        eq(await zone.count(), 1, 'RTCM : une fiche par sortie NTRIP');
+        ok((await zone.innerText()).includes('ESSAI3 · R1'), 'RTCM : montage et récepteur');
+        const ligne = n => zone.locator('[data-type="' + n + '"]').innerText();
+        ok(/Exclu par la sortie.*sélection/i.test(await ligne(1005)), '1005 exclue par la sélection de cette sortie');
+        ok((await ligne(1006)).includes('Non produit'), '1006 non produite');
+        ok((await ligne(1033)).includes('En attente'), '1033 encore en attente');
+        ok(/Transmis\s+194/.test(await ligne(1077)), '1077 transmise avec compteur');
+        ok(!(await ligne(1097)).includes('Transmis'), '1097 sans preuve, aucune transmission annoncée');
+        eq(await zone.locator('a').getAttribute('href'), 'reglages.html#messages-2', 'RTCM : modifier la bonne sortie');
+        await pf.goto(base + '/vigie/accueil.html');
+        await racine.locator('h1').waitFor();
+        eq(await racine.getByRole('link', { name: /Messages RTCM.*ESSAI3 · R1/ }).getAttribute('href'), 'reglages.html#messages-2', 'accueil : messages en un clic');
+        etat = { known: false, outputs: [] };
+        await pf.goto(base + '/vigie/etat-liaisons.html');
+        await racine.locator('h1').waitFor();
+        ok((await racine.innerText()).includes('Suivi RTCM indisponible'), 'aucune déduction si le suivi est indisponible');
+        await pf.close();
+      }
       // Destination trop lente (correctif du retard, propre au C) : /api/status porte `freshness` sur la
       // sortie (seul /api/status de cette page est complété, sur le modèle de ce que rend la Station
       // quand une destination prend du retard) ; la ligne dit « En retard » et non « Diffuse », le détail

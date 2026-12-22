@@ -170,6 +170,18 @@ var Vigie = (function () {
       return '<a href="' + esc(l[0]) + '" class="' + (on ? "on" : "") + '"' + (on ? ' aria-current="page"' : "") + ">" + esc(l[1]) + "</a>";
     }).join("") + "</nav>\n</div>\n";
   }
+  // L'index de sortie inclut les enregistrements et les sorties locales. Seul
+  // l'identifiant de chaîne relie ce résultat à l'ordre des récepteurs dans Réglages.
+  function sortiesRtcm(d) {
+    var mesures = d.page && d.page.rtcm, rx = chaines(d);
+    if (!mesures || !mesures.known || !Array.isArray(mesures.outputs)) { return []; }
+    return mesures.outputs.map(function (s) {
+      var r = rx.findIndex(function (p) { return p.id === s.chain; }) + 1;
+      var lien = r && Number.isInteger(s.index) && s.index >= 0 ?
+        (r === 1 ? "reglages" : "reglages-r" + r) + ".html#messages-" + s.index : "";
+      return { titre: (s.mountpoint || "NTRIP") + " · " + (r ? "R" + r : s.chain), lien: lien, types: s.types || [] };
+    });
+  }
   function entete(lg) {
     var t = G[lg], d = etat.donnees || {}, al = alertes(d);
     var nom = d.status && typeof d.status.name === "string" && d.status.name ? d.status.name : "—";
@@ -456,5 +468,5 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, nombre: nombre, Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
+  return { page: page, api: api, esc: esc, nombre: nombre, sortiesRtcm: sortiesRtcm, Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

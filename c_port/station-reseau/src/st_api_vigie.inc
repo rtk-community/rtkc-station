@@ -1120,6 +1120,19 @@ static void etat_rovers(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
+/* GET /api/vigie/rtcm : état des écritures par type et par sortie, sans adresse,
+ * identifiants de connexion, coordonnées ni contenu des trames. */
+static void etat_rtcm(ctx_t *c, st_resp *out)
+{
+    sj *v = st_shared_rtcm(c->a->shared);
+    if (!v) {
+        err(out, 500, "internal", "relevé RTCM indisponible", true);
+        return;
+    }
+    json_resp(out, 200, v);
+    hdr(out, "cache-control", "no-store");
+}
+
 /* Relevé de l'historique de la référence : une fois, 5 min après le démarrage (la position déclarée
  * ne change qu'au redémarrage ; rien n'est écrit pendant un démarrage bref). */
 static void etat_references_releve(st_api *a, int64_t now)
