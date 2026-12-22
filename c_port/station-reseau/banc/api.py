@@ -886,7 +886,9 @@ def vigie_c(p, o):
                                                   'commune', 'pays',
                                                   'duree_jours',
                                                   # groupe « systeme » (suites) : mises à jour, journaux
-                                                  'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours'}),
+                                                  'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours',
+                                                  # âge maximal des données des sorties réseau
+                                                  'age_max_s'}),
                          ('/api/vigie/reglages', {'pairing', 'technique'}),
                          ('/api/records/push?limit=5', {'outputs', 'tail_bytes'}),
                          ('/api/backup', {'configured', 'running', 'every_h', 'keep', 'local', 'remote', 'journal',

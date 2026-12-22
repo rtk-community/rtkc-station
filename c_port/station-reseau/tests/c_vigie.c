@@ -1925,8 +1925,52 @@ static void c_rx_experimentaux(void)
     free(d);
 }
 
+/* Âge maximal des données d'une sortie réseau (correctif du retard des destinations lentes, propre
+ * au C) : actif d'origine à 10 s, borné à 2..600 s, enregistré dans vigie.json. */
+static void c_age_max(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    ge_ds e = {0};
+    st_vigie_settings s;
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && s.age_max_s == ST_VIGIE_AGE_MAX_DEFAUT && s.age_max_s == 10,
+            "âge max : 10 s par défaut");
+    sj *j = st_vigie_settings_json(&s);
+    uint64_t u = 0;
+    C_CHECK(j && sj_as_u64(sj_get(j, "age_max_s"), &u) && u == 10, "âge max : rendu dans les réglages");
+    sj_free(j);
+    static const char *const refus[] = {"{\"age_max_s\":1}", "{\"age_max_s\":601}", "{\"age_max_s\":2.5}",
+                                        "{\"age_max_s\":\"10\"}", "{\"age_max_s\":-3}", "{\"age_max_s\":null}"};
+    for (size_t k = 0; k < sizeof refus / sizeof refus[0]; k++) {
+        sj *pt = sj_parse(refus[k], strlen(refus[k]));
+        st_vigie_settings t = s;
+        e.len = 0;
+        C_CHECK(pt && !st_vigie_settings_patch(&t, pt, &e) && e.len && t.age_max_s == 10, "âge max : valeur refusée");
+        sj_free(pt);
+    }
+    st_vigie *v = st_vigie_new(d);
+    C_CHECK(v != nullptr, "âge max : collecteur");
+    if (v) {
+        sj *pt = sj_parse("{\"age_max_s\":2}", strlen("{\"age_max_s\":2}"));
+        C_CHECK(pt && st_vigie_apply(v, pt, 1796000000000LL, &e) && st_vigie_get_settings(v)->age_max_s == 2,
+                "âge max : borne basse acceptée");
+        sj_free(pt);
+        pt = sj_parse("{\"age_max_s\":600}", strlen("{\"age_max_s\":600}"));
+        C_CHECK(pt && st_vigie_apply(v, pt, 1796000000000LL, &e) && st_vigie_get_settings(v)->age_max_s == 600,
+                "âge max : borne haute acceptée");
+        sj_free(pt);
+        st_vigie_free(v);
+        st_vigie_settings r;
+        C_CHECK(st_vigie_settings_load(d, &r, &e) && r.age_max_s == 600, "âge max : réglage relu");
+    }
+    ge_ds_free(&e);
+    rm_rf(d);
+    free(d);
+}
+
 void run_c_vigie(void)
 {
+    c_age_max();
     c_rx_experimentaux();
     c_reglages_lieu_duree();
     c_reglages_changements();

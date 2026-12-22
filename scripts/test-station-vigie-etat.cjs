@@ -214,6 +214,51 @@ function rover(port, mp) {
       await ph.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
       ok(true, 'relance : « Fermer » ferme la fenêtre');
       await ph.close();
+      // Destination trop lente (correctif du retard, propre au C) : /api/status porte `freshness` sur la
+      // sortie (seul /api/status de cette page est complété, sur le modèle de ce que rend la Station
+      // quand une destination prend du retard) ; la ligne dit « En retard » et non « Diffuse », le détail
+      // donne l'âge des données en attente, les trames écartées et les coupures ; en anglais « Late ».
+      {
+        const pl = await ctx.newPage();
+        pl.on('pageerror', (e) => fautes.push('liaisons (retard) : erreur de script : ' + e.message));
+        const fresh = { late: true, pending_age_ms: 7400, max_age_ms: 10000, stale_frames: 3, late_cuts: 1 };
+        const marquer = async (r) => {
+          const v = await (await fetch(base + '/api/status')).json();
+          const o = v.pipelines[0].outputs.find((x) => x.kind === 'ntrip_caster');
+          o.freshness = fresh;
+          r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+        };
+        await pl.route('**/api/status', marquer);
+        await pl.goto(base + '/vigie/etat-liaisons.html');
+        const lf = pl.locator('[data-lang="fr"]');
+        await lf.locator('main h1').waitFor();
+        await pl.waitForFunction(() => /En retard/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
+        const ligne = (await lf.locator('main section.p.c7 tbody tr').allInnerTexts()).find((t) => t.includes('En retard')) || '';
+        ok(ligne.includes('7,4 s') && !ligne.includes('Diffuse'), 'liaisons (retard) : « En retard », âge des données en attente (' + ligne.replace(/\s+/g, ' ') + ')');
+        const tout = await lf.locator('main').innerText();
+        ok(tout.includes('Données en attente depuis 7,4 s (au plus 10 s)') && tout.includes('trames écartées car trop vieilles : 3') &&
+          tout.includes('coupures pour retard : 1'), 'liaisons (retard) : détail de la sortie');
+        // Sans retard (`late` faux) : rien ne change, « Diffuse ».
+        fresh.late = false;
+        await pl.reload();
+        await lf.locator('main h1').waitFor();
+        await pl.waitForFunction(() => /Diffuse/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
+        ok(!(await lf.locator('main section.p.c7').innerText()).includes('En retard'), 'liaisons (retard) : plus en retard, plus dit');
+        // Anglais (choix gardé par le navigateur : remis en français ensuite, comme anglaisTelephone).
+        fresh.late = true;
+        await pl.reload();
+        await lf.locator('main h1').waitFor();
+        await lf.locator('[data-act=menu]').first().click();
+        await lf.locator('[data-act=en]').first().click();
+        const le = pl.locator('[data-lang="en"]');
+        await pl.waitForFunction(() => /\bLate\b/.test((document.querySelector('[data-lang="en"] main section.p.c7') || {}).innerText || ''), null, { timeout: 20000 });
+        ok((await le.locator('main').innerText()).includes('Data waiting for 7.4 s (at most 10 s)'), 'liaisons (retard) : anglais, « Late » et détail');
+        if (!(await le.locator('[data-act=fr]').first().isVisible())) await le.locator('[data-act=menu]').first().click();
+        await le.locator('[data-act=fr]').first().click();
+        if (await lf.locator('[data-act=fr]').first().isVisible()) await lf.locator('[data-act=menu]').first().click();
+        await lf.locator('main h1').waitFor();
+        await pl.close();
+      }
       await anglaisTelephone(pr, 'liaisons', 'Links');
       await pr.close();
       so.destroy();

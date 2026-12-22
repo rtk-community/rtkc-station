@@ -29,7 +29,12 @@ docs/mission/mesures-initiales.md.
 Scénario « lent » : une des destinations NTRIP est un caster qui lit lentement (fenêtre TCP
 réduite, quelques dizaines d'octets par seconde), un client du serveur TCP local lit lentement
 lui aussi, et une destination vise un port fermé. On mesure l'âge des trames reçues par les
-lecteurs lents et la fraîcheur des autres sorties (isolement).
+lecteurs lents et la fraîcheur des autres sorties (isolement). Critères (constat N1) : l'âge des
+données que la Station garde pour une sortie (`freshness.pending_age_ms` de /api/status, relevé
+chaque seconde) ne dépasse jamais l'âge maximal réglé (+ MARGE_MS d'ordonnancement) ; l'état « en
+retard » (`freshness.late`) est vu sur les deux sorties lentes et jamais sur les sorties normales ;
+les sorties normales gardent un retard p99 ≤ 20 ms, sans perte ; l'âge des trames lues par les
+lecteurs lents reste borné (voir LECTEUR_MAX_S). --age-max N règle l'âge maximal (vigie.json).
 
 Code de sortie : 0 si toutes les vérifications passent, 1 sinon, 2 sur erreur d'usage.
 Outil d'essai seulement : il n'ouvre aucune connexion hors de 127.0.0.1 et n'envoie rien à un
@@ -43,6 +48,7 @@ import shutil
 import signal
 import socket
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -149,6 +155,27 @@ class Releve:
 
 R = Releve()
 ARRET = threading.Event()
+
+# Date d'arrivée dans le noyau du lecteur (SO_TIMESTAMPNS, horloge murale ramenée à l'horloge
+# monotone) : sépare ce que la Station a gardé (et le réseau) du temps passé ensuite dans le tampon
+# de réception du lecteur lent lui-même.
+SO_TIMESTAMPNS = getattr(socket, 'SO_TIMESTAMPNS', 35)
+ECART_MUR_MONO = time.time_ns() - time.monotonic_ns()
+
+
+def datation_noyau(s):
+    s.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
+
+
+def recv_date(s, n):
+    """recv avec la date d'arrivée dans le noyau (ns, horloge monotone) ; None si absente."""
+    x, anc, _, _ = s.recvmsg(n, socket.CMSG_SPACE(16))
+    t = None
+    for niv, typ, d in anc:
+        if niv == socket.SOL_SOCKET and typ == SO_TIMESTAMPNS and len(d) >= 16:
+            sec, ns = struct.unpack('qq', d[:16])
+            t = sec * 1_000_000_000 + ns - ECART_MUR_MONO
+    return x, t
 
 
 def ecouteur(port, rcvbuf=None):
@@ -294,12 +321,17 @@ class Caster(threading.Thread):
         point = f'caster:{m}'
         tr = Tramage()
         x = reste
+        t_noyau = None
         c.settimeout(1)
+        if self.lent:
+            datation_noyau(c)
         while not ARRET.is_set():
             if x:
                 t_ns = mono_ns()
                 for t in tr.pousser(x):
                     R.noter(point, t, t_ns)
+                    if t_noyau is not None:
+                        R.noter(point + '@noyau', t, t_noyau)
                     self.relayer(m, t)
                 if tr.crc_faux:
                     R.crc_faux(point, tr.crc_faux)
@@ -310,7 +342,10 @@ class Caster(threading.Thread):
             else:
                 n = 65536
             try:
-                x = c.recv(n)
+                if self.lent:
+                    x, t_noyau = recv_date(c, n)
+                else:
+                    x = c.recv(n)
             except socket.timeout:
                 x = b''
                 continue
@@ -344,6 +379,7 @@ class Client(threading.Thread):
                 s = socket.socket()
                 if self.lent:
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+                    datation_noyau(s)
                 s.settimeout(2)
                 s.connect((HOTE, self.port))
                 if self.req:
@@ -357,8 +393,12 @@ class Client(threading.Thread):
                 tr = Tramage()
                 s.settimeout(1)
                 while not ARRET.is_set():
+                    t_noyau = None
                     try:
-                        x = s.recv(max(1, self.lent // 4) if self.lent else 65536)
+                        if self.lent:
+                            x, t_noyau = recv_date(s, max(1, self.lent // 4))
+                        else:
+                            x = s.recv(65536)
                     except socket.timeout:
                         continue
                     if not x:
@@ -366,6 +406,8 @@ class Client(threading.Thread):
                     t_ns = mono_ns()
                     for t in tr.pousser(x):
                         R.noter(self.point, t, t_ns)
+                        if t_noyau is not None:
+                            R.noter(self.point + '@noyau', t, t_noyau)
                     if tr.crc_faux:
                         R.crc_faux(self.point, tr.crc_faux)
                         tr.crc_faux = 0
@@ -433,7 +475,7 @@ def api(port, chemin, corps=None, cookie=None, timeout=5):
 
 class Sondes(threading.Thread):
     """Chaque seconde : CPU (utime+stime), mémoire (VmRSS, VmHWM), descripteurs, fils du processus
-    de la Station ; durée de GET /api/status."""
+    de la Station ; durée de GET /api/status et fraîcheur de chaque sortie (`freshness`)."""
 
     def __init__(self, pid, port):
         super().__init__(daemon=True)
@@ -441,6 +483,7 @@ class Sondes(threading.Thread):
         self.echantillons = []
         self.appels_ms = []
         self.appels_echecs = 0
+        self.fraicheur = {}  # libellé de sortie -> [(t_s, état, freshness ou None)]
 
     def lire(self):
         with open(f'/proc/{self.pid}/stat') as f:
@@ -470,14 +513,27 @@ class Sondes(threading.Thread):
                                           'fils': m.get('Threads'), 'fd': fds})
             avant = (ticks, t)
             try:
-                _, ms, _ = api(self.port, '/api/status')
+                v, ms, _ = api(self.port, '/api/status')
                 self.appels_ms.append(ms)
+                t_s = round((mono_ns() - DEBUT) / 1e9, 1)
+                for p in (v or {}).get('pipelines', []):
+                    for x in p.get('outputs', []):
+                        self.fraicheur.setdefault(x.get('label'), []).append((t_s, x.get('state'), x.get('freshness')))
             except (OSError, ValueError):
                 self.appels_echecs += 1
             ARRET.wait(max(0.0, 1.0 - (mono_ns() - t) / 1e9))
 
 
 DEBUT = mono_ns()
+# Marge d'ordonnancement sur l'âge des données gardées par la Station : une trame est écartée 1 ms
+# après l'âge maximal, au réveil de la boucle d'événements (machine chargée comprise).
+MARGE_MS = 500
+# Lecteur lent : l'âge d'une trame à son arrivée dans le noyau du lecteur (datée par SO_TIMESTAMPNS)
+# ne dépend que de la Station et du réseau : il doit rester ≤ âge maximal + MARGE_MS. Le temps passé
+# ensuite dans le tampon de réception du lecteur (fenêtre réduite, lu à 64 o/s) ne dépend que de lui :
+# l'âge à la lecture doit seulement rester borné, par âge maximal + taille réelle de ce tampon
+# (SO_RCVBUF relu) / débit de lecture.
+LECTEUR_OCTETS_S = 64
 
 
 def centiles(v):
@@ -540,6 +596,7 @@ def principal():
     a.add_argument('--ecrire-capture', help='écrire la capture du flux du faux récepteur')
     a.add_argument('--resultat')
     a.add_argument('--valgrind', action='store_true', help='Station sous valgrind (fuites, erreurs)')
+    a.add_argument('--age-max', type=int, help='âge maximal des données des sorties réseau (s, vigie.json)')
     o = a.parse_args()
     if not o.capture and not o.faux_recepteur:
         a.error('--faux-recepteur ou --capture')
@@ -571,6 +628,9 @@ def principal():
         if o.scenario == 'lent':
             Caster(ports['caster_lent'], 'caster lent', lent_octets_s=64).start()
         cfg = config_station(d, ports, o.scenario)
+        if o.age_max:
+            with open(os.path.join(d, 'vigie.json'), 'w') as f:
+                json.dump({'age_max_s': o.age_max}, f)
         env = dict(os.environ, STATION_CONFIG=cfg)
         cmd = [o.station]
         if o.valgrind:
@@ -663,6 +723,12 @@ def principal():
                     m = str(int(t_s // 60))
                     r['age_ms_par_minute'][m] = max(r['age_ms_par_minute'].get(m, 0), round(age, 1))
                 r['age_derniere_ms'] = round(ages[-1][1], 1) if ages else None
+                # même calcul à l'arrivée dans le noyau du lecteur (avant son propre tampon)
+                ages_n = age_des_recues(points.get(p + '@noyau', []), env_t, t_lance, fin_ns)
+                r['age_noyau_ms_par_minute'] = {}
+                for t_s, age in ages_n:
+                    m = str(int(t_s // 60))
+                    r['age_noyau_ms_par_minute'][m] = max(r['age_noyau_ms_par_minute'].get(m, 0), round(age, 1))
             resultat['points'][p] = r
             if p in attendus:
                 if not envoyees:
@@ -680,6 +746,8 @@ def principal():
             'fils': sondes.echantillons[-1]['fils'] if sondes.echantillons else None,
             'appel_api_status_ms': centiles(sondes.appels_ms), 'appels_echoues': sondes.appels_echecs,
             'echantillons': sondes.echantillons}
+        if o.scenario == 'lent':
+            verifier_fraicheur(resultat, sondes, ports, o, echec)
         dur = (fin_f - debut_f) / 1e9
         oct_c = sum(len(x[3]) for x in points.get('caster:ESSAI1', []) if x[3] and debut_f <= x[2] <= fin_f)
         resultat['debit_msm_caster_essai1_octets_s'] = round(oct_c / dur, 1) if dur > 0 else None
@@ -690,6 +758,61 @@ def principal():
     finally:
         ARRET.set()
     return finir(resultat, echecs, o, d, procs)
+
+
+def verifier_fraicheur(resultat, sondes, ports, o, echec):
+    """Scénario lent : âge des données gardées par la Station, état « en retard », isolement des
+    sorties normales, âge chez les lecteurs lents (critères de l'en-tête)."""
+    age_max_ms = (o.age_max or 10) * 1000
+    lents = {f'ntrip v2 {HOTE}:{ports["caster_lent"]}/LENT': 'LENT', f'serveur tcp {HOTE}:{ports["tcp"]}': 'tcp_local'}
+    normales = {f'ntrip v2 {HOTE}:{ports["caster"]}/ESSAI1': 'ESSAI1'}
+    f = {}
+    for lab, ech in sondes.fraicheur.items():
+        fr = [x[2] for x in ech if x[2]]
+        f[lab] = {'releves': len(ech), 'en_retard': sum(1 for x in fr if x.get('late')),
+                  'age_attente_max_ms': max((x.get('pending_age_ms') or 0 for x in fr), default=0),
+                  'trames_ecartees': max((x.get('stale_frames') or 0 for x in fr), default=0),
+                  'coupures': max((x.get('late_cuts') or 0 for x in fr), default=0),
+                  'age_max_ms': fr[-1].get('max_age_ms') if fr else None}
+    resultat['fraicheur'] = {'age_max_ms': age_max_ms, 'marge_ms': MARGE_MS, 'sorties': f}
+    for lab, nom in lents.items():
+        x = f.get(lab)
+        if not x:
+            echec(f'{nom} : sortie absente de /api/status')
+            continue
+        if not x['en_retard']:
+            echec(f'{nom} : état « en retard » jamais vu')
+        if x['age_attente_max_ms'] > age_max_ms + MARGE_MS:
+            echec(f'{nom} : données gardées {x["age_attente_max_ms"]} ms > âge maximal {age_max_ms} ms')
+        if x['age_max_ms'] not in (None, age_max_ms):
+            echec(f'{nom} : âge maximal annoncé {x["age_max_ms"]} ms, réglé {age_max_ms} ms')
+    for lab, nom in normales.items():
+        x = f.get(lab)
+        if x and (x['en_retard'] or x['trames_ecartees'] or x['coupures']):
+            echec(f'{nom} : sortie normale vue en retard ({x})')
+    for p in ('caster:ESSAI1', 'rover:ESSAI1', 'tcp_local'):
+        r = (resultat['points'].get(p) or {}).get('retard_ms') or {}
+        if r.get('p99') is None or r['p99'] > 20:
+            echec(f'{p} : retard p99 {r.get("p99")} ms > 20 ms pendant que des sorties sont lentes')
+    t = socket.socket()
+    t.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    tampon = t.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    t.close()
+    borne = age_max_ms + tampon * 1000 // LECTEUR_OCTETS_S
+    resultat['fraicheur']['lecteur_lent'] = {'tampon_octets': tampon, 'borne_lecture_ms': borne,
+                                             'borne_noyau_ms': age_max_ms + MARGE_MS}
+    for p in ('caster:LENT', 'tcp_local_lent'):
+        r = resultat['points'].get(p) or {}
+        pire = max((r.get('age_ms_par_minute') or {}).values(), default=None)
+        pire_n = max((r.get('age_noyau_ms_par_minute') or {}).values(), default=None)
+        r['age_max_ms'], r['age_noyau_max_ms'] = pire, pire_n
+        if pire is None or pire_n is None:
+            echec(f'{p} : aucune trame lue (ou non datée par le noyau)')
+            continue
+        if pire_n > age_max_ms + MARGE_MS:
+            echec(f'{p} : âge à l\'arrivée chez le lecteur {pire_n} ms > {age_max_ms + MARGE_MS} ms')
+        if pire > borne:
+            echec(f'{p} : âge des trames lues {pire} ms > {borne} ms (tampon du lecteur compris)')
 
 
 def finir(resultat, echecs, o, d, procs):

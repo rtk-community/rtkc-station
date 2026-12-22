@@ -69,6 +69,10 @@ typedef bool (*st_histo_keep_fn)(const sj *line, void *arg);
 #define ST_VIGIE_MAX_RECEIVERS 4
 /* Longueur maximale d'une version annoncée par le hub (contrat 17), gardée avec l'accord. */
 #define ST_VIGIE_MAJ_VERSION_MAX 63
+/* Âge maximal des données d'une sortie réseau (constat N1 ; même bornes que ST_CHAINES_MAX_AGE_*). */
+#define ST_VIGIE_AGE_MAX_DEFAUT 10
+#define ST_VIGIE_AGE_MAX_MIN 2
+#define ST_VIGIE_AGE_MAX_MAX 600
 /* Durée de conservation des journaux : 0 (sans limite) ou de 7 à 3650 jours. */
 #define ST_VIGIE_JOURNAUX_MIN 7
 #define ST_VIGIE_JOURNAUX_MAX 3650
@@ -107,6 +111,11 @@ typedef struct {
      * chaque chaîne, présente seulement si le réglage est activé). Lecture seule : aucune commande
      * n'est envoyée au récepteur. */
     bool recepteurs_experimentaux;
+    /* Âge maximal, en secondes, des données d'une sortie réseau (source NTRIP, serveur TCP, caster
+     * local ; propre au C, correction du constat N1, active par défaut à 10 s) : au-delà, les
+     * trames sont écartées et une connexion qui reste en retard est coupée puis reprise.
+     * ST_VIGIE_AGE_MAX_MIN à ST_VIGIE_AGE_MAX_MAX ; pris en compte tout de suite. */
+    uint32_t age_max_s;
 } st_vigie_settings;
 
 /* Libellé de la chaîne (emprunté), nullptr si aucun. */

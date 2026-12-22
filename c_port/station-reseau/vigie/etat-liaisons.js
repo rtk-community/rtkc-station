@@ -38,6 +38,12 @@
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
         refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"] },
+      // sortie reliée mais destination trop lente (`freshness` de /api/status, propre au C)
+      enRetard: "En retard",
+      retard: function (f) {
+        return " Données en attente depuis " + Vigie.nombre((f.pending_age_ms || 0) / 1000, "fr", 1) + " s (au plus " + Math.round((f.max_age_ms || 0) / 1000) +
+          " s) ; trames écartées car trop vieilles : " + (f.stale_frames || 0) + " ; coupures pour retard : " + (f.late_cuts || 0) + ".";
+      },
       roversT: "Rovers connectés", affiches: function (n) { return n + " affiché" + (n > 1 ? "s" : ""); },
       roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis"],
       sol: { fixed: ["ok", "fixe RTK"], float: ["warn", "flottant"], dgnss: ["warn", "DGNSS"], single: ["warn", "autonome"], none: ["mut", "sans position"], other: ["mut", "autre"] },
@@ -111,6 +117,12 @@
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
         refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"] },
+      // output linked but destination too slow (`freshness` of /api/status, C only)
+      enRetard: "Late",
+      retard: function (f) {
+        return " Data waiting for " + Vigie.nombre((f.pending_age_ms || 0) / 1000, "en", 1) + " s (at most " + Math.round((f.max_age_ms || 0) / 1000) +
+          " s); frames dropped as too old: " + (f.stale_frames || 0) + "; disconnections for lateness: " + (f.late_cuts || 0) + ".";
+      },
       roversT: "Connected rovers", affiches: function (n) { return n + " shown"; },
       roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for"],
       sol: { fixed: ["ok", "RTK fixed"], float: ["warn", "float"], dgnss: ["warn", "DGNSS"], single: ["warn", "standalone"], none: ["mut", "no position"], other: ["mut", "other"] },
@@ -217,13 +229,15 @@
     chs.forEach(function (p, k) {
       var e = E.entreeActive(p), age = e && E.nb(e.last_frame_ms) !== null ? Math.max(0, now - e.last_frame_ms) / 1000 : null;
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
-        var etat = t.etats[x.state] || ["warn", String(x.state || "")];
+        var fr = x.freshness && x.freshness.late && E.ACTIVES[x.state] ? x.freshness : null;
+        var etat = fr ? ["warn", t.enRetard] : t.etats[x.state] || ["warn", String(x.state || "")];
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var diffuse = E.DIFFUSION[x.kind] && E.ACTIVES[x.state];
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
         rows.push("<tr><td>" + esc((k + 1) + " · " + E.nomRx(p, info, k)) + '</td><td class="m">' + esc(caster) + '</td><td class="m">' + esc(pointMontage(x) || "—") +
-          '</td><td class="m">' + esc(diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—") + '</td><td class="m">' + esc(cl) + "</td><td>" + E.chipc(etat[0], etat[1]) + "</td></tr>");
+          '</td><td class="m">' + esc(fr ? Vigie.nombre((E.nb(fr.pending_age_ms) || 0) / 1000, lg, 1) + " s" : diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—") +
+          '</td><td class="m">' + esc(cl) + "</td><td>" + E.chipc(etat[0], etat[1]) + "</td></tr>");
       });
     });
     if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
@@ -339,8 +353,9 @@
     var lignes = [];
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
-        var etat = t.etats[x.state] || ["warn", String(x.state || "")];
-        var txt = (x.name ? x.name + " : " : "") + String(x.label || "") + " — " + etat[1] + (x.last_error ? ". " + x.last_error : "") +
+        var fr = x.freshness && typeof x.freshness === "object" ? x.freshness : null;
+        var etat = fr && fr.late && E.ACTIVES[x.state] ? ["warn", t.enRetard] : t.etats[x.state] || ["warn", String(x.state || "")];
+        var txt = (x.name ? x.name + " : " : "") + String(x.label || "") + " — " + etat[1] + (x.last_error ? ". " + x.last_error : "") + (fr ? "." + t.retard(fr) : "") +
           (E.nb(x.next_retry_ms) !== null && x.state !== "connected" ? t.nouvelEssai(Math.max(0, Math.round((x.next_retry_ms - now) / 1000))) : "");
         lignes.push(E.kvl((k + 1) + " · " + (t.kinds[x.kind] || x.kind), txt));
       });

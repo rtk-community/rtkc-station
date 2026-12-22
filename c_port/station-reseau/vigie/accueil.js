@@ -124,7 +124,7 @@
       caster: "Caster", sorties: "Sorties", sansDiffusion: "Aucune sortie de diffusion réglée pour ce récepteur.",
       sortieFaits: function (mp, n) { return (mp ? "Point de montage " + mp + ". " : "") + roversTxt(n) + " en ce moment."; },
       sortieErr: function (e) { return e ? e + "." : "Rien ne part."; },
-      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" },
+      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
       rtcmEnvoyes: "Messages RTCM envoyés", rtcmPrets: "Messages RTCM prêts à partir", aucunMessage: "aucun message reçu",
       alertes: "Alertes", enCours: function (n) { return n + " en cours"; },
       aucuneAlerte: "Aucune alerte en cours", rienAttention: "Rien ne demande votre attention.",
@@ -236,7 +236,7 @@
       caster: "Caster", sorties: "Outputs", sansDiffusion: "No broadcast output set for this receiver.",
       sortieFaits: function (mp, n) { return (mp ? "Mountpoint " + mp + ". " : "") + roversTxtEn(n) + " right now."; },
       sortieErr: function (e) { return e ? e + "." : "Nothing goes out."; },
-      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" },
+      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
       rtcmEnvoyes: "RTCM messages sent", rtcmPrets: "RTCM messages ready to send", aucunMessage: "no message received",
       alertes: "Alerts", enCours: function (n) { return n + " active"; },
       aucuneAlerte: "No active alerts", rienAttention: "Nothing needs your attention.",
@@ -845,7 +845,9 @@
     else {
       var s = dif.filter(function (x) { return ACTIVES[x.state]; })[0] || dif[0], act = !!ACTIVES[s.state];
       var titre = s.kind === "ntrip" || s.kind === "ntrip_caster" ? t.caster : t.sorties;
-      n3 = node("cast", titre, s.label || "", chipc(act ? "ok" : "err", t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
+      // destination trop lente (`freshness` de /api/status, propre au C) : « en retard », pas « diffuse »
+      var tard = act && s.freshness && s.freshness.late;
+      n3 = node("cast", titre, s.label || "", chipc(tard ? "warn" : act ? "ok" : "err", tard ? t.enRetard : t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
         act ? t.sortieFaits(s.mountpoint || mp || "", clients(p)) : t.sortieErr(s.last_error), act ? "var(--ok)" : "var(--err)", true);
     }
     var types = Object.keys((p && p.types) || {}).sort(function (x, y) { return Number(x) - Number(y); });

@@ -12,6 +12,8 @@
 #include <math.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,9 +93,12 @@ static void info(const char *m) { fprintf(stderr, "INFO %s\n", m); }
 
 /* ---- broadcast ---------------------------------------------------------------------------- */
 
+/* `t` : instant d'entrée dans la file de diffusion (horloge monotone, ms ; propre au C) : sert à
+ * borner l'âge des données qu'une destination lente attend encore (voir « fraîcheur » plus bas). */
 typedef struct {
     uint32_t refs;
     size_t n;
+    uint64_t t;
     uint8_t p[];
 } bframe;
 
@@ -189,6 +194,7 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n)
     if (!f) return;
     f->refs = (uint32_t)k;
     f->n = n;
+    f->t = mono_ms();
     memcpy(f->p, p, n);
     for (bsub *s = ch->head; s; s = s->next) {
         if (s->len == ch->cap) {
@@ -201,6 +207,28 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n)
         s->len++;
         event_active(s->ev, EV_TIMEOUT, 0);
     }
+}
+
+/* Date de la plus vieille trame en attente dans la file d'un abonné ; faux si la file est vide. */
+static bool bsub_oldest(const bsub *s, uint64_t *t)
+{
+    if (!s || !s->len) return false;
+    *t = s->q[s->head]->t;
+    return true;
+}
+
+/* Écarte de la tête de file les trames entrées avant `limit` ; rend leur nombre. Les pertes par
+ * file pleine (`lagged`) restent à signaler par bsub_pop. */
+static uint64_t bsub_drop_before(bsub *s, uint64_t limit)
+{
+    uint64_t n = 0;
+    while (s && s->len && s->q[s->head]->t < limit) {
+        bf_unref(s->q[s->head]);
+        s->head = (s->head + 1) % s->ch->cap;
+        s->len--;
+        n++;
+    }
+    return n;
 }
 
 static void bcast_close(bcast *ch)
@@ -247,6 +275,28 @@ typedef struct in_rt {
     bsub *follow;
 } in_rt;
 
+/* Fraîcheur d'une connexion sortante (source NTRIP, client du serveur TCP ou du caster local ;
+ * propre au C, constat N1) : chaque trame est datée à son entrée dans la file ; une trame qui y a
+ * attendu plus que l'âge maximal est écartée, comme la trame en cours d'écriture tant que rien n'en
+ * est parti ; la connexion est coupée (RST, pour que le pair ne délivre pas ce qu'il garde) puis
+ * reprise si des trames sont écartées sans interruption pendant l'âge maximal, ou si une trame en
+ * partie envoyée dépasse cet âge (l'écarter casserait le flux). Le noyau ne garde que peu de données
+ * non envoyées (NOTSENT_LOWAT). */
+#define FRESH_RING 256
+typedef struct {
+    uint64_t end, t; /* fin (octets confiés au noyau depuis la connexion) et date d'une trame */
+} fresh_mark;
+typedef struct {
+    uint64_t cur_t;      /* date de la trame en cours d'écriture (0 : aucune) */
+    size_t cur_len;      /* octets ajoutés au tampon de sortie pour elle (en-tête de bloc compris) */
+    size_t cur_n;        /* octets comptés quand elle sera confiée au noyau */
+    uint64_t late_since; /* première trame écartée de l'épisode de retard en cours (0 : à l'heure) */
+    uint64_t handed;     /* octets confiés au noyau depuis la connexion */
+    fresh_mark ring[FRESH_RING]; /* trames confiées au noyau, pas encore acquittées */
+    size_t rh, rn;
+    struct event *ev;    /* prochaine échéance : trame qui atteint l'âge maximal, ou coupure */
+} fresh;
+
 typedef struct client client;
 typedef struct out_rt {
     pipe_rt *pr;
@@ -269,8 +319,13 @@ typedef struct out_rt {
     uint64_t since;
     uint8_t *first;
     size_t first_n;
+    uint64_t first_t;
     bool writing;
     size_t cur;
+    fresh fr;
+    /* fraîcheur (propre au C) : trames écartées car trop vieilles, coupures pour retard (sources
+     * NTRIP et, cumulés sur leurs clients, serveurs TCP et casters locaux) */
+    uint64_t stale_frames, late_cuts;
     /* serveurs */
     struct evconnlistener *lis;
     client *clients;
@@ -302,6 +357,7 @@ struct client {
     int phase; /* 0 en-tête, 1 réponse, 2 flux */
     bool lc, v2, permit, place, writing;
     size_t cur;
+    fresh fr;
     uint8_t ip[16];
     ge_ds head;
     char peer[64];
@@ -1097,6 +1153,181 @@ static void out_count(out_rt *o, size_t n)
     o->st->frames_sent++;
 }
 
+/* ---- fraîcheur des sorties réseau (propre au C, constat N1) ------------------------------- */
+
+/* Ce que le noyau garde au plus sans l'avoir envoyé, par connexion sortante (TCP_NOTSENT_LOWAT ;
+ * avec TLS, borne du tampon chiffré en attente) : 1 Kio, soit moins de 2 s du flux d'une base
+ * (≈ 0,5 à 5 ko/s). Le reste attend dans la file de la Station, où il est daté et contrôlé. */
+#define NOTSENT_LOWAT 1024
+
+/* Âge maximal en vigueur (réglage relu à chaque contrôle). */
+static uint64_t max_age_of(const st_chaines *c)
+{
+    uint64_t v = c->opts.max_age_ms ? c->opts.max_age_ms(c->opts.max_age_arg) : 0;
+    return st_chaines_max_age_ok(v) ? v : ST_CHAINES_MAX_AGE_MS;
+}
+
+/* TCP_NODELAY en plus (déjà posé sur les connexions sortantes) : sans lui, l'algorithme de Nagle
+ * retiendrait une trame en attendant l'accusé de la précédente, et ce qui est retenu compte dans la
+ * limite ci-dessus. */
+static void out_limit_send(struct bufferevent *bev)
+{
+    int fd = (int)bufferevent_getfd(bev);
+    int lowat = NOTSENT_LOWAT, one = 1;
+    if (fd >= 0) {
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        (void)setsockopt(fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &lowat, sizeof lowat);
+    }
+    struct bufferevent *u = bufferevent_get_underlying(bev);
+    if (u) bufferevent_setwatermark(u, EV_WRITE, 0, NOTSENT_LOWAT);
+}
+
+/* Coupure par RST (SO_LINGER nul) : le pair jette ce qu'il n'a pas encore lu, au lieu de délivrer
+ * des données périmées après la reprise. */
+static void out_abort(struct bufferevent *bev)
+{
+    int fd = (int)bufferevent_getfd(bev);
+    struct linger l = {.l_onoff = 1, .l_linger = 0};
+    if (fd >= 0) (void)setsockopt(fd, SOL_SOCKET, SO_LINGER, &l, sizeof l);
+}
+
+/* Octets acquittés par la destination parmi ceux confiés au noyau (TIOCOUTQ : octets non acquittés,
+ * envoyés ou non). Avec TLS, les octets du noyau sont chiffrés, un peu plus nombreux que ceux comptés
+ * ici : l'âge calculé est alors un peu surestimé, jamais sous-estimé. */
+static uint64_t fresh_acked_bytes(const fresh *f, struct bufferevent *bev)
+{
+    int fd = bev ? (int)bufferevent_getfd(bev) : -1, q = 0;
+    if (fd < 0 || ioctl(fd, TIOCOUTQ, &q) != 0 || q < 0) q = 0;
+    return f->handed > (uint64_t)q ? f->handed - (uint64_t)q : 0;
+}
+
+/* Date de la plus vieille trame confiée au noyau et pas encore acquittée ; 0 si aucune. */
+static uint64_t fresh_unacked(const fresh *f, struct bufferevent *bev)
+{
+    if (!f->rn) return 0;
+    uint64_t acked = fresh_acked_bytes(f, bev);
+    for (size_t k = 0; k < f->rn; k++) {
+        const fresh_mark *m = &f->ring[(f->rh + k) % FRESH_RING];
+        if (m->end > acked) return m->t;
+    }
+    return 0;
+}
+
+/* Oublie les trames acquittées. */
+static void fresh_acked(fresh *f, struct bufferevent *bev)
+{
+    if (!f->rn) return;
+    uint64_t acked = fresh_acked_bytes(f, bev);
+    while (f->rn && f->ring[f->rh].end <= acked) {
+        f->rh = (f->rh + 1) % FRESH_RING;
+        f->rn--;
+    }
+}
+
+/* Âge de la plus vieille donnée pas encore reçue par la destination : file, trame en cours
+ * d'écriture, octets confiés au noyau et non acquittés. */
+static uint64_t fresh_pending(const fresh *f, const bsub *s, struct bufferevent *bev, bool writing, uint64_t now)
+{
+    uint64_t t = fresh_unacked(f, bev), h;
+    if (!t) t = UINT64_MAX;
+    if (writing && f->cur_t && f->cur_t < t) t = f->cur_t;
+    if (bsub_oldest(s, &h) && h < t) t = h;
+    return t == UINT64_MAX || t > now ? 0 : now - t;
+}
+
+/* Trame confiée au tampon de sortie : `len` octets ajoutés (0 : déjà pris par TLS), `n` octets à
+ * compter ; une trame donnée à moins de la moitié de l'âge maximal met fin à l'épisode de retard. */
+static void fresh_write(fresh *f, uint64_t t, size_t len, size_t n, uint64_t now, uint64_t max)
+{
+    f->cur_t = t;
+    f->cur_len = len;
+    f->cur_n = len ? len : n;
+    if (now - t <= max / 2) f->late_since = 0;
+}
+
+/* Trame en cours entièrement confiée au noyau : marquée (fin, date) jusqu'à son acquittement. Si
+ * les marques sont pleines, la dernière s'étend (sa date, plus vieille, est gardée). */
+static void fresh_handed(fresh *f)
+{
+    if (!f->cur_t) return;
+    f->handed += f->cur_n;
+    if (f->rn == FRESH_RING)
+        f->ring[(f->rh + f->rn - 1) % FRESH_RING].end = f->handed;
+    else
+        f->ring[(f->rh + f->rn++) % FRESH_RING] = (fresh_mark){.end = f->handed, .t = f->cur_t};
+    f->cur_t = 0;
+    f->cur_len = 0;
+    f->cur_n = 0;
+}
+
+/* Contrôle : écarte les trames de plus de `max` ms (file ; trame en cours si rien n'en est parti :
+ * le tampon de sortie en a encore tous les octets). *dropped : trames écartées ; *started : début
+ * d'un épisode de retard. Vrai si la connexion est à couper : retard qui dure depuis `max` ms, ou
+ * donnée de plus de `max` ms déjà en partie confiée au système (impossible à retirer). */
+static bool fresh_check(fresh *f, bsub *s, struct bufferevent *bev, bool *writing, uint64_t now, uint64_t max,
+                        uint64_t *dropped, bool *started)
+{
+    uint64_t n = 0;
+    struct evbuffer *out = bufferevent_get_output(bev);
+    if (*writing && f->cur_t && f->cur_len && now - f->cur_t > max && out &&
+        evbuffer_get_length(out) == f->cur_len && evbuffer_drain(out, f->cur_len) == 0) {
+        f->cur_t = 0;
+        f->cur_len = 0;
+        f->cur_n = 0;
+        *writing = false;
+        n++;
+    }
+    if (now > max) n += bsub_drop_before(s, now - max);
+    fresh_acked(f, bev);
+    *dropped = n;
+    *started = n && !f->late_since;
+    if (*started) f->late_since = now;
+    uint64_t h, u = fresh_unacked(f, bev);
+    /* tout est arrivé (rien en cours, file vide, tout acquitté) : la destination a rattrapé le flux */
+    if (!n && !*writing && !u && !bsub_oldest(s, &h)) f->late_since = 0;
+    if ((*writing && f->cur_t && now - f->cur_t > max) || (u && now - u > max)) {
+        if (!f->late_since) f->late_since = now;
+        return true;
+    }
+    return f->late_since && now - f->late_since >= max;
+}
+
+/* Prochaine échéance : la plus vieille donnée atteint `max` (trame à écarter, ou coupure si elle
+ * est déjà en partie partie), ou la coupure si le retard dure. Toutes dans le futur après
+ * fresh_check. */
+static void fresh_arm(fresh *f, const bsub *s, struct bufferevent *bev, bool writing, uint64_t now, uint64_t max)
+{
+    uint64_t due = UINT64_MAX, h, u = fresh_unacked(f, bev);
+    if (writing && f->cur_t && f->cur_t + max + 1 > now) due = f->cur_t + max + 1;
+    if (u && u + max + 1 > now && u + max + 1 < due) due = u + max + 1;
+    if (bsub_oldest(s, &h) && h + max + 1 < due) due = h + max + 1;
+    if (f->late_since && f->late_since + max < due) due = f->late_since + max;
+    if (due == UINT64_MAX) {
+        event_del(f->ev);
+        return;
+    }
+    timer_in(f->ev, due > now ? due - now : 1);
+}
+
+static void fresh_reset(fresh *f)
+{
+    struct event *ev = f->ev;
+    *f = (fresh){.ev = ev};
+    if (ev) event_del(ev);
+}
+
+/* Trames écartées pour retard : comptées ; le début d'un épisode est noté au journal. */
+static void out_stale(out_rt *o, uint64_t n, bool started, const char *who)
+{
+    if (ckd_add(&o->stale_frames, o->stale_frames, n)) o->stale_frames = UINT64_MAX;
+    if (!started) return;
+    ge_ds w = {0};
+    st_ds_printf(&w, "%s : destination en retard, données de plus de %llu s écartées", who,
+                 (unsigned long long)(max_age_of(o->pr->c) / 1000));
+    warn("station_core::output", &w);
+    ge_ds_free(&w);
+}
+
 /* ---- source NTRIP ------------------------------------------------------------------------- */
 
 static void src_wait(out_rt *o);
@@ -1108,6 +1339,7 @@ static void src_end_session(out_rt *o, const char *end)
 {
     event_del(o->wtimer);
     event_del(o->idle);
+    fresh_reset(&o->fr);
     st_ntrip_conn_free(o->conn);
     o->conn = nullptr;
     o->writing = false;
@@ -1160,7 +1392,10 @@ static void src_wtimeout(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    src_end_session(arg, "écriture bloquée depuis 15 s");
+    out_rt *o = arg;
+    /* RST (propre au C, constat N1) : le caster ne délivre pas ce qu'il garde encore */
+    if (o->conn) out_abort(st_ntrip_conn_bev(o->conn));
+    src_end_session(o, "écriture bloquée depuis 15 s");
 }
 
 static void src_idle(evutil_socket_t fd, short what, void *arg)
@@ -1170,16 +1405,51 @@ static void src_idle(evutil_socket_t fd, short what, void *arg)
     src_end_session(arg, "plus de données à envoyer depuis 30 s");
 }
 
-static void src_write(out_rt *o, const uint8_t *p, size_t n)
+static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
 {
     event_del(o->idle);
+    struct evbuffer *ob = bufferevent_get_output(st_ntrip_conn_bev(o->conn));
+    size_t before = evbuffer_get_length(ob);
     if (!st_ntrip_conn_send(o->conn, p, n)) {
         src_end_session(o, "coupure : Cannot allocate memory (os error 12)");
         return;
     }
+    size_t after = evbuffer_get_length(ob);
+    fresh_write(&o->fr, t, after > before ? after - before : 0, n, mono_ms(), max_age_of(o->pr->c));
     o->writing = true;
     o->cur = n;
     timer_in(o->wtimer, WRITE_TIMEOUT_MS);
+}
+
+/* Contrôle de fraîcheur d'une source NTRIP reliée ; vrai si la session a été coupée. */
+static bool src_fresh(out_rt *o)
+{
+    uint64_t now = mono_ms(), max = max_age_of(o->pr->c), n;
+    bool started, was = o->writing;
+    bool cut = fresh_check(&o->fr, o->sub, st_ntrip_conn_bev(o->conn), &o->writing, now, max, &n, &started);
+    if (was && !o->writing) event_del(o->wtimer);
+    if (n || cut) {
+        ge_ds who = {0};
+        st_ds_printf(&who, "source %s:%u/%s", o->o->host, (unsigned)o->o->port, o->o->mountpoint);
+        if (n) out_stale(o, n, started, who.s ? who.s : "");
+        ge_ds_free(&who);
+    }
+    if (!cut) return false;
+    if (ckd_add(&o->late_cuts, o->late_cuts, 1)) o->late_cuts = UINT64_MAX;
+    out_abort(st_ntrip_conn_bev(o->conn));
+    ge_ds m = {0};
+    st_ds_printf(&m, "destination trop lente : données en retard de plus de %llu s, session coupée puis reprise",
+                 (unsigned long long)(max / 1000));
+    src_end_session(o, m.s ? m.s : "destination trop lente");
+    ge_ds_free(&m);
+    return true;
+}
+
+static void src_fresh_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    src_pump(arg);
 }
 
 static void src_event(void *arg)
@@ -1203,6 +1473,7 @@ static void src_drained(void *arg)
     out_rt *o = arg;
     if (!o->writing) return;
     o->writing = false;
+    fresh_handed(&o->fr);
     event_del(o->wtimer);
     out_count(o, o->cur);
     timer_in(o->idle, IDLE_DISCONNECT_MS);
@@ -1211,10 +1482,11 @@ static void src_drained(void *arg)
 
 static void src_pump(out_rt *o)
 {
-    if (!o->conn || o->writing || !o->sub) return;
+    if (!o->conn || !o->sub) return;
+    if (src_fresh(o)) return;
     uint64_t lagged;
     bframe *f;
-    while ((f = bsub_pop(o->sub, &lagged)) != nullptr || lagged) {
+    while (!o->writing && ((f = bsub_pop(o->sub, &lagged)) != nullptr || lagged)) {
         timer_in(o->idle, IDLE_DISCONNECT_MS);
         if (lagged) {
             o->st->lagged_frames += lagged;
@@ -1222,6 +1494,7 @@ static void src_pump(out_rt *o)
         }
         uint8_t *sh = nullptr;
         size_t sn = 0;
+        uint64_t ft = f->t;
         int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
@@ -1231,11 +1504,12 @@ static void src_pump(out_rt *o)
             free(sh);
             continue;
         }
-        src_write(o, q, qn);
+        src_write(o, q, qn, ft);
         free(own);
         free(sh);
-        return;
+        if (!o->conn) return; /* session terminée (mémoire) */
     }
+    fresh_arm(&o->fr, o->sub, st_ntrip_conn_bev(o->conn), o->writing, mono_ms(), max_age_of(o->pr->c));
 }
 
 static void src_sub_cb(bsub *s, void *arg)
@@ -1254,6 +1528,7 @@ static void src_sub_cb(bsub *s, void *arg)
         if (!f) continue;
         uint8_t *sh = nullptr;
         size_t sn = 0;
+        uint64_t ft = f->t;
         int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
@@ -1270,6 +1545,7 @@ static void src_sub_cb(bsub *s, void *arg)
         }
         o->first = sh;
         o->first_n = sn;
+        o->first_t = ft;
         break;
     }
     if (!o->first) return;
@@ -1309,7 +1585,17 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
     info(m.s ? m.s : "");
     ge_ds_free(&m);
     st_ntrip_conn_watch(c, src_event, src_drained, o);
-    src_write(o, first, fn);
+    out_limit_send(st_ntrip_conn_bev(c));
+    uint64_t now = mono_ms(), max = max_age_of(o->pr->c);
+    if (now - o->first_t > max) {
+        /* connexion lente à s'établir : la première trame est périmée, jamais envoyée */
+        free(first);
+        if (ckd_add(&o->stale_frames, o->stale_frames, 1)) o->stale_frames = UINT64_MAX;
+        timer_in(o->idle, IDLE_DISCONNECT_MS);
+        src_pump(o);
+        return;
+    }
+    src_write(o, first, fn, o->first_t);
     free(first);
 }
 
@@ -1396,6 +1682,7 @@ static void client_free(client *k)
     bsub_free(k->sub);
     if (k->bev) bufferevent_free(k->bev);
     if (k->t) event_free(k->t);
+    if (k->fr.ev) event_free(k->fr.ev);
     ge_ds_free(&k->head);
     free(k);
 }
@@ -1404,7 +1691,10 @@ static void cl_timeout(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    client_free(arg);
+    client *k = arg;
+    /* écriture bloquée en plein flux : RST (propre au C, constat N1), le client ne lit rien de périmé */
+    if (k->phase == 2 && k->bev) out_abort(k->bev);
+    client_free(k);
 }
 
 static void cl_write_done(struct bufferevent *bev, void *arg)
@@ -1437,6 +1727,7 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
         client_free(k);
         return;
     }
+    fresh_handed(&k->fr);
     out_count(k->o, k->cur);
     cl_pump(k);
 }
@@ -1464,13 +1755,50 @@ static void cl_read_ignore(struct bufferevent *bev, void *arg)
     (void)evbuffer_drain(in, evbuffer_get_length(in));
 }
 
+/* Contrôle de fraîcheur d'un client en flux ; vrai si le client a été coupé (libéré). */
+static bool cl_fresh(client *k)
+{
+    out_rt *o = k->o;
+    uint64_t now = mono_ms(), max = max_age_of(o->pr->c), n;
+    bool started, was = k->writing;
+    bool cut = fresh_check(&k->fr, k->sub, k->bev, &k->writing, now, max, &n, &started);
+    if (was && !k->writing) event_del(k->t);
+    if (n || cut) {
+        ge_ds who = {0};
+        st_ds_printf(&who, "%s %s : client %s", k->lc ? "caster local" : "serveur tcp", o->o->listen, k->peer);
+        if (n) out_stale(o, n, started, who.s ? who.s : "");
+        if (cut) {
+            if (ckd_add(&o->late_cuts, o->late_cuts, 1)) o->late_cuts = UINT64_MAX;
+            ge_ds w = {0};
+            st_ds_printf(&w, "%s : client trop lent, données en retard de plus de %llu s, client coupé", who.s ? who.s : "",
+                         (unsigned long long)(max / 1000));
+            warn(k->lc ? "station_core::localcaster" : "station_core::output", &w);
+            ge_ds_free(&w);
+        }
+        ge_ds_free(&who);
+    }
+    if (!cut) return false;
+    out_abort(k->bev);
+    client_free(k);
+    return true;
+}
+
+static void cl_fresh_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    cl_pump(arg);
+}
+
 static void cl_pump(client *k)
 {
-    if (k->writing || !k->sub) return;
+    if (!k->sub) return;
+    if (cl_fresh(k)) return;
     out_rt *o = k->o;
     uint64_t lagged;
     bframe *f;
-    while ((f = bsub_pop(k->sub, &lagged)) != nullptr || lagged) {
+    struct evbuffer *ob = bufferevent_get_output(k->bev);
+    while (!k->writing && ((f = bsub_pop(k->sub, &lagged)) != nullptr || lagged)) {
         if (lagged) {
             o->st->lagged_frames += lagged;
             continue;
@@ -1481,6 +1809,7 @@ static void cl_pump(client *k)
             bf_unref(f);
             continue;
         }
+        size_t before = evbuffer_get_length(ob);
         if (k->lc && k->v2) {
             char h[24];
             int hl = snprintf(h, sizeof h, "%zX\r\n", qn);
@@ -1491,12 +1820,14 @@ static void cl_pump(client *k)
             (void)bufferevent_write(k->bev, q, qn);
         }
         k->cur = qn;
+        size_t after = evbuffer_get_length(ob);
+        fresh_write(&k->fr, f->t, after > before ? after - before : 0, qn, mono_ms(), max_age_of(o->pr->c));
         free(own);
         bf_unref(f);
         k->writing = true;
         timer_in(k->t, k->lc ? 10000 : WRITE_TIMEOUT_MS);
-        return;
     }
+    fresh_arm(&k->fr, k->sub, k->bev, k->writing, mono_ms(), max_age_of(o->pr->c));
 }
 
 static void cl_sub_cb(bsub *s, void *arg)
@@ -1625,11 +1956,15 @@ static void on_accept(struct evconnlistener *l, evutil_socket_t fd, struct socka
     k->bev = b;
     k->lc = lc;
     k->t = evtimer_new(o->pr->c->base, cl_timeout, k);
-    if (!k->t) {
+    k->fr.ev = evtimer_new(o->pr->c->base, cl_fresh_cb, k);
+    if (!k->t || !k->fr.ev) {
+        if (k->t) event_free(k->t);
+        if (k->fr.ev) event_free(k->fr.ev);
         bufferevent_free(b);
         free(k);
         return;
     }
+    out_limit_send(b);
     k->next = o->clients;
     if (o->clients) o->clients->prev = k;
     o->clients = k;
@@ -2080,8 +2415,42 @@ static void sync_cb(void *arg)
     }
 }
 
-/* Champs propres au C d'une sortie RINEX dans `/api/status` (durées des clôtures, dernière
- * erreur ; écart voulu, voir st_rinex_run.h). */
+/* Fraîcheur d'une sortie réseau dans `/api/status` (propre au C, écart voulu, constat N1) : objet
+ * `freshness` présent seulement quand il y a quelque chose à dire (retard en cours, trames écartées
+ * ou coupures pour retard depuis le démarrage) ; absent, la sortie est à l'heure. */
+static bool freshness_json(const st_chaines *c, const out_rt *o, sj *json)
+{
+    const st_output *out = o->o;
+    if (out->kind != ST_OUT_NTRIP && out->kind != ST_OUT_TCP_SERVER && out->kind != ST_OUT_NTRIP_CASTER) return true;
+    uint64_t now = mono_ms(), max = max_age_of(c), pending = 0;
+    bool late = false;
+    if (out->kind == ST_OUT_NTRIP) {
+        if (o->conn) {
+            pending = fresh_pending(&o->fr, o->sub, st_ntrip_conn_bev(o->conn), o->writing, now);
+            late = o->fr.late_since != 0;
+        }
+    } else {
+        for (const client *k = o->clients; k; k = k->next) {
+            if (k->phase != 2 || !k->sub) continue;
+            uint64_t p = fresh_pending(&k->fr, k->sub, k->bev, k->writing, now);
+            if (p > pending) pending = p;
+            late = late || k->fr.late_since != 0;
+        }
+    }
+    late = late || pending > max / 2;
+    if (!late && !o->stale_frames && !o->late_cuts) return true;
+    sj *f = sj_obj();
+    if (!f || !sj_set(f, "late", sj_bool(late)) || !sj_set(f, "pending_age_ms", sj_u64(pending)) ||
+        !sj_set(f, "max_age_ms", sj_u64(max)) || !sj_set(f, "stale_frames", sj_u64(o->stale_frames)) ||
+        !sj_set(f, "late_cuts", sj_u64(o->late_cuts))) {
+        sj_free(f);
+        return false;
+    }
+    return sj_set(json, "freshness", f);
+}
+
+/* Champs propres au C d'une sortie dans `/api/status` : sorties RINEX (durées des clôtures, dernière
+ * erreur ; écart voulu, voir st_rinex_run.h) ; sorties réseau (fraîcheur, voir freshness_json). */
 static bool extra_cb(void *arg, const st_output_status *os, sj *json)
 {
     st_chaines *c = arg;
@@ -2089,11 +2458,13 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             const out_rt *o = &pr->outs[j];
-            if (o->st == os) return !o->rinex || st_rinex_status_c_fields(&o->rst, json);
+            if (o->st == os) return o->rinex ? st_rinex_status_c_fields(&o->rst, json) : freshness_json(c, o, json);
         }
     }
     return true;
 }
+
+bool st_chaines_max_age_ok(uint64_t ms) { return ms >= ST_CHAINES_MAX_AGE_MIN_MS && ms <= ST_CHAINES_MAX_AGE_MAX_MS; }
 
 st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, const char *dir, st_shared *shared,
                              const st_chaines_opts *opts)
@@ -2142,7 +2513,8 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
             o->timer = evtimer_new(base, src_timer, o);
             o->wtimer = evtimer_new(base, src_wtimeout, o);
             o->idle = evtimer_new(base, src_idle, o);
-            if (!o->timer || !o->wtimer || !o->idle) goto fail;
+            o->fr.ev = evtimer_new(base, src_fresh_cb, o);
+            if (!o->timer || !o->wtimer || !o->idle || !o->fr.ev) goto fail;
         }
         if (p->has_complete) {
             pr->comp = calloc(p->n_complete_from + 1, sizeof *pr->comp);
@@ -2204,6 +2576,7 @@ void st_chaines_stop(st_chaines *c)
             if (o->timer) event_del(o->timer);
             if (o->wtimer) event_del(o->wtimer);
             if (o->idle) event_del(o->idle);
+            if (o->fr.ev) event_del(o->fr.ev);
         }
         if (pr->tick) event_del(pr->tick);
         if (pr->deadline) event_del(pr->deadline);
@@ -2247,6 +2620,7 @@ void st_chaines_free(st_chaines *c)
             if (o->timer) event_free(o->timer);
             if (o->wtimer) event_free(o->wtimer);
             if (o->idle) event_free(o->idle);
+            if (o->fr.ev) event_free(o->fr.ev);
             if (o->has_shaper) st_shaper_free(&o->shaper);
             free(o->first);
             st_secret_free(&o->pw);

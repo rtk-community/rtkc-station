@@ -345,6 +345,11 @@ def masquer(v, cle=None):
 # sorties RINEX du C portent `closure` et `last_failure`, absents du Rust. Ils sont vérifiés
 # (forme, durées ≥ 0, étapes ≤ total, issue), gardés dans CHAMPS_C pour être comparés à l'attendu
 # du scénario, puis retirés : le reste de la sortie est comparé au Rust tel quel.
+# Autre écart C voulu (fraîcheur des sorties réseau, destination trop lente) : les sorties ntrip,
+# tcp_server et ntrip_caster du C portent `freshness` seulement quand une destination est en retard,
+# a vu des trames écartées pour âge ou a été coupée pour retard ; aucune destination de ce banc n'est
+# lente, le champ ne doit donc jamais paraître ici (il ferait échouer la comparaison au Rust). Il est
+# prouvé par `make essai-parcours-minimal PARCOURS_SCENARIO=lent` (station-paquet/banc/parcours_minimal.py).
 CHAMPS_C = []
 ETAPES = ('reprise', 'snapshot', 'ecriture', 'publication', 'envoi', 'nettoyage')
 ETAPES_ERREUR = ETAPES + ('occupee', 'tampon')

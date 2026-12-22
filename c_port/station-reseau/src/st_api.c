@@ -3499,6 +3499,12 @@ const st_mon_state *st_api_monitor(const st_api *a) { return a->mon; }
 
 struct st_sd *st_api_sd(st_api *a) { return a->sd; }
 
+uint64_t st_api_max_age_ms(const st_api *a)
+{
+    uint64_t s = a && a->vigie ? st_vigie_get_settings(a->vigie)->age_max_s : ST_VIGIE_AGE_MAX_DEFAUT;
+    return s * 1000u;
+}
+
 void st_api_free(st_api *a)
 {
     if (!a) return;

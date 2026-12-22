@@ -147,6 +147,34 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     ok(await ft.locator('main [data-tester] + span[role=status]').count() === 1, 'tester la liaison : le résultat reste après la relecture de la page');
     await pt.close();
 
+    // Sortie en retard (`freshness.late` de /api/status, propre au C : destination trop lente) : le chemin
+    // des corrections dit « En retard » / « Late », pas « Diffuse » (réponse remplacée sur le modèle de ce
+    // que rend la Station).
+    {
+      const pl = await ctx.newPage();
+      pl.on('pageerror', (e) => fautes.push('sortie en retard : erreur de script : ' + e.message));
+      await pl.route('**/api/status', async (r) => {
+        const v = await (await fetch(base + '/api/status')).json();
+        for (const q of v.pipelines) for (const o of q.outputs) if (o.kind === 'ntrip_caster') o.freshness = { late: true, pending_age_ms: 6000, max_age_ms: 10000, stale_frames: 0, late_cuts: 0 };
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+      });
+      await pl.goto(base + '/vigie/accueil.html');
+      const fl = pl.locator('[data-lang="fr"]');
+      await pl.waitForFunction(() => /En retard/.test((document.querySelector('[data-lang="fr"] main') || {}).innerText || ''), null, { timeout: 20000 });
+      ok(true, 'sortie en retard : « En retard » dans le chemin des corrections');
+      await fl.locator('[data-act=menu]').first().click();
+      await fl.locator('[data-act=en]').first().click();
+      const el = pl.locator('[data-lang="en"]');
+      await pl.waitForFunction(() => /\bLate\b/.test((document.querySelector('[data-lang="en"] main') || {}).innerText || ''), null, { timeout: 20000 });
+      ok(true, 'sortie en retard : anglais « Late »');
+      // Choix de langue gardé par le navigateur : remis en français.
+      if (!(await el.locator('[data-act=fr]').first().isVisible())) await el.locator('[data-act=menu]').first().click();
+      await el.locator('[data-act=fr]').first().click();
+      if (await fl.locator('[data-act=fr]').first().isVisible()) await fl.locator('[data-act=menu]').first().click();
+      await fl.locator('main h1').waitFor();
+      await pl.close();
+    }
+
     // Anglais (menu « Affichage »).
     await fr.locator('[data-act=menu]').first().click();
     await fr.locator('[data-act=en]').first().click();
