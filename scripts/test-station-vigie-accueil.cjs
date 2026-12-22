@@ -9,8 +9,10 @@
 // dernières 24 heures, anglais, Station injoignable (requêtes coupées, puis retour), téléphone (360 px).
 // Usage : node scripts/test-station-vigie-accueil.cjs --station http://127.0.0.1:PORT
 'use strict';
-const { chromium } = require('playwright');
 const assert = require('assert');
+// Playwright complet, ou « playwright-core » seul avec le Chrome de la machine (CSP_CHROME : CI).
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
 
 function args() {
   const a = {};
@@ -30,7 +32,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
   const a = args();
   const base = a.station;
   const lire = async (c) => (await fetch(base + c)).json();
-  const navig = await chromium.launch();
+  const navig = await chromium.launch({ ...(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {}) });
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
@@ -173,6 +175,41 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       if (await fl.locator('[data-act=fr]').first().isVisible()) await fl.locator('[data-act=menu]').first().click();
       await fl.locator('main h1').waitFor();
       await pl.close();
+    }
+
+    // Raccourci d'ajout, réglages simulés. L'ouverture ne doit déclencher aucune écriture.
+    {
+      const pa = await ctx.newPage(), ecritures = [];
+      pa.on('pageerror', (e) => fautes.push('ajout : ' + e.message));
+      await pa.setViewportSize({ width: 390, height: 844 });
+      let total = 1;
+      await pa.route('**/api/**', (r) => {
+        const chemin = new URL(r.request().url()).pathname;
+        if (r.request().method() !== 'GET') { ecritures.push(chemin); return r.abort(); }
+        const pipelines = Array.from({ length: total }, (_, k) => ({ id: 'essai' + k }));
+        if (chemin === '/api/status') return r.fulfill({ json: { ...st, pipelines: pipelines.map((x) => ({ ...chs[0], ...x })) } });
+        if (chemin === '/api/vigie') return r.fulfill({ json: { ...vg, pipelines } });
+        if (chemin === '/api/settings') return r.fulfill({ json: { station: {}, pipelines } });
+        if (['/api/login', '/api/vigie/settings', '/api/vigie/reglages', '/api/antennes'].includes(chemin)) return r.fulfill({ json: {} });
+        return r.fallback();
+      });
+      await pa.goto(base + '/vigie/accueil.html');
+      const ajouter = pa.getByRole('link', { name: /Ajouter un récepteur/ });
+      await ajouter.click();
+      await pa.locator('main h1').first().waitFor();
+      eq(new URL(pa.url()).pathname, '/vigie/reglages-station.html', 'ajout en un clic depuis l’accueil vers Station');
+      const zone = pa.locator('main [data-form="rx"]');
+      ok(await zone.evaluate((z) => z.contains(document.activeElement) && z.getBoundingClientRect().top >= 0 &&
+        z.querySelector('select').getBoundingClientRect().bottom < innerHeight), 'ajout à 390 px : focus et premier champ dans la vue');
+      total = 4;
+      await pa.reload();
+      await pa.getByText(/limite.*atteinte/i).first().waitFor();
+      eq(await pa.locator('[data-ra="rxAjout"]').count(), 0, 'à la limite, la zone explique pourquoi l’ajout est impossible');
+      await pa.goto(base + '/vigie/accueil.html');
+      await pa.locator('main h1').first().waitFor();
+      eq(await ajouter.count(), 0, 'à quatre récepteurs, aucun raccourci d’ajout');
+      eq(ecritures.length, 0, 'ajout : aucune écriture au simple accès');
+      await pa.close();
     }
 
     // Position déclarée, coordonnées réservées aux sessions ouvertes : /api/position rend alors, pour un

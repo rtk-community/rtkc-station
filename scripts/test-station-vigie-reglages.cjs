@@ -246,7 +246,136 @@ async function affichage(nav, st, page) {
 async function saisir(b, sel, v) { const f = b.locator(sel).first(); await f.fill(String(v)); await f.dispatchEvent('change'); }
 async function choisir(b, sel, v) { const f = b.locator(sel).first(); await f.selectOption(String(v)); }
 
+// Suspend le prochain envoi dans le navigateur pour saisir pendant l'attente. La requête
+// interceptée n'atteint pas la Station. Les autres écritures du banc restent réelles.
+async function retenir(pr, chemin, clic) {
+  let repondre;
+  const attente = new Promise((resolve) => { repondre = resolve; });
+  await pr.route(chemin, async (r) => { await r.fulfill(await attente); }, { times: 1 });
+  await clic.click();
+  return repondre;
+}
+
+async function brouillons(pr, b, k) {
+  const titre = b.locator('main div.ph'), message = b.locator('main [role=status]').first();
+  const point = b.locator('[data-form="sortie"] [data-f="mountpoint"]');
+  await b.locator('[data-edit]').first().click();
+  await point.fill('ESSAI3');
+  ok((await titre.innerText()).includes('Sortie non enregistrée'), 'Sortie : brouillon signalé dès la saisie');
+  const sauver = b.locator('[data-ra="sortie"]');
+  const refus = await retenir(pr, '**/api/settings/apply', sauver);
+  ok((await message.innerText()).includes('Envoi'), 'Sortie : envoi en attente du serveur');
+  refus({ status: 422, json: { error: 'refus du banc' } });
+  await message.filter({ hasText: 'refus du banc' }).waitFor();
+  eq(await point.inputValue(), 'ESSAI3', 'Sortie : saisie conservée en cas de refus');
+  ok(!(await titre.innerText()).includes('Tout est enregistré'), 'Sortie : refus sans annonce de succès');
+  pr.fautes = pr.fautes.filter((f) => !/status of 422/.test(f));
+  const ambigu = await retenir(pr, '**/api/settings/apply', sauver);
+  ambigu({ json: { applied: false } });
+  await message.filter({ hasText: 'non confirmé' }).waitFor();
+  eq(await point.inputValue(), 'ESSAI3', 'Sortie : réponse sans confirmation, saisie conservée');
+  const ancien = await retenir(pr, '**/api/settings/apply', sauver);
+  await point.fill('ESSAI4');
+  ancien({ json: { applied: true, what: 'ancien montage' } });
+  await message.filter({ hasText: 'Envoi' }).waitFor({ state: 'hidden' });
+  eq(await point.inputValue(), 'ESSAI4', 'Sortie : la réponse précédente ne ferme pas la nouvelle saisie');
+  ok((await titre.innerText()).includes('Sortie non enregistrée'), 'Sortie : nouveau brouillon toujours signalé');
+  const dernier = await retenir(pr, '**/api/settings/apply', sauver);
+  dernier({ json: { applied: true, what: 'nouveau montage' } });
+  await message.filter({ hasText: 'Enregistré' }).waitFor();
+  eq(await point.count(), 0, 'Sortie : fermeture après confirmation de la bonne saisie');
+
+  const sid = b.locator(`[data-k="${k}station_id"]`);
+  await saisir(b, `[data-k="${k}station_id"]`, '2420');
+  const groupe = await retenir(pr, '**/api/vigie/settings/apply', b.locator('[data-ra="enregistrer"]'));
+  await sid.fill('2421');
+  groupe({ json: { applied: true, what: 'ancien identifiant' } });
+  await message.filter({ hasText: 'Envoi' }).waitFor({ state: 'hidden' });
+  eq(await sid.inputValue(), '2421', 'Réglages groupés : saisie pendant la requête conservée');
+  ok((await titre.innerText()).includes('1 changement non enregistré'), 'Réglages groupés : nouvelle saisie non validée');
+}
+
 // ---- Page par page
+// Quatre montages sur la même destination. Aucun envoi de réglage hors du navigateur.
+async function messagesRtcm(nav, st) {
+  const pr = await ouvrir(nav, st, { largeur: 390 });
+  const set = await st.lire('/api/settings');
+  const sorties = [
+    { keep_types: [], drop_types: [4090, 1005] },
+    { keep_types: [1006], drop_types: [] },
+    { keep_types: [1097, 1077, 4089, 1077], drop_types: [1020] },
+    { keep_types: [1005, 1077], drop_types: [1005] }
+  ].map((filtre, index) => ({ ...filtre, kind: 'ntrip', host: 'caster.invalid', port: 2101,
+    mountpoint: 'ESSAI' + (index + 1), index, version: 2 }));
+  set.pipelines[0].outputs = sorties;
+  const envois = [];
+  await pr.route('**/api/settings', r => r.fulfill({ json: set }));
+  await pr.route('**/api/settings/apply', r => {
+    envois.push(r.request().postDataJSON().change);
+    return r.fulfill({ json: { applied: true } });
+  });
+  const b = await aller(pr, st, 'reglages.html#messages-2');
+  const form = b.locator('[data-form="sortie"]');
+  const caseDe = n => form.locator('[data-f="rtcm-' + n + '"]');
+  const sauver = form.locator('[data-ra="sortie"]');
+  const modifier = i => b.getByRole('button', { name: 'Modifier la sortie ESSAI' + (i + 1) + ' · R1', exact: true });
+  const enregistrer = async i => {
+    await sauver.click();
+    await form.waitFor({ state: 'detached' });
+    const ch = envois.at(-1);
+    eq([ch.pipeline, ch.index], [set.pipelines[0].id, i], 'RTCM : seul le montage choisi est modifié');
+    return [ch.keep_types, ch.drop_types];
+  };
+  eq(await form.count(), 1, 'RTCM : lien direct vers la sortie demandée');
+  ok((await form.innerText()).includes('ESSAI3 · R1') && await modifier(2).isVisible(), 'RTCM : même nom dans la liste et le formulaire');
+  ok(await form.locator('[data-messages]').evaluate(el => el.contains(document.activeElement) &&
+    el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight), 'RTCM : zone des cases visible et focalisée');
+  eq(await form.locator('[data-f="keep_types"],[data-f="drop_types"]').count(), 0, 'RTCM : aucune liste à saisir');
+  ok(await caseDe(4089).isChecked() && !(await caseDe(1005).isChecked()), 'RTCM : type inconnu gardé et 1005 exclue');
+  ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'RTCM : pas de débordement à 390 px');
+  await form.locator('[data-f="name"]').fill('Essai');
+  eq(await enregistrer(2), [sorties[2].keep_types, sorties[2].drop_types], 'RTCM : ordre et doublons inchangés si on renomme');
+  ok((await b.locator('[role=status]').first().innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
+  await modifier(2).click();
+  await caseDe(1005).check();
+  ok(!(await caseDe(1006).isChecked()) && await caseDe(4089).isChecked(), 'RTCM : aucune autre case ne change');
+  const [garder, retirer] = await enregistrer(2);
+  ok(garder.includes(1005) && garder.includes(4089) && retirer.includes(1020), 'RTCM : ajout isolé de 1005');
+  await modifier(0).click();
+  ok(await caseDe('autres').isChecked() && !(await caseDe(4090).isChecked()), 'RTCM : liste vide ouverte sauf exclusions');
+  eq(await enregistrer(0), [[], [4090, 1005]], 'RTCM : conserver la liste vide et ses exclusions');
+  await modifier(3).click();
+  ok(!(await caseDe(1005).isChecked()), 'RTCM : exclusion prioritaire dans un ancien fichier');
+  eq(await enregistrer(3), [[1005, 1077], [1005]], 'RTCM : conserver les deux listes historiques');
+  await pr.goto(st.url + '/vigie/reglages.html#messages-1');
+  await caseDe(1006).waitFor();
+  ok(await caseDe(1006).isChecked() && !(await caseDe(1005).isChecked()), 'RTCM : 1006 seule après navigation par ancre');
+  const nb = envois.length;
+  await caseDe(1006).uncheck();
+  await sauver.click();
+  await form.getByRole('alert').waitFor();
+  eq(envois.length, nb, 'RTCM : vider la sélection ne permet pas tout en silence');
+  ok(!(await caseDe('autres').isChecked()), 'RTCM : aucune bascule automatique');
+  await caseDe(1006).check();
+  eq(await enregistrer(1), [[1006], []], 'RTCM : 1006 seule conservée');
+  await modifier(1).click();
+  await caseDe(1006).uncheck();
+  await sauver.click();
+  await form.locator('[data-ra="tous"]').click();
+  await form.waitFor({ state: 'detached' });
+  eq([envois.at(-1).keep_types, envois.at(-1).drop_types], [[], []], 'RTCM : liste ouverte sur confirmation explicite');
+  await modifier(2).click();
+  ok((await form.locator('[data-position-rtcm]').innerText()).includes('1005 exclue'), 'RTCM : le filtre explique la 1005 absente');
+  await caseDe(1005).check();
+  await form.locator('[data-numero]').fill('4072');
+  await form.locator('[data-ra="type"]').click();
+  ok(!(await caseDe(4072).isChecked()) && await caseDe(1005).isChecked(), 'RTCM : afficher un type conserve la sélection');
+  await caseDe(4072).check();
+  ok((await enregistrer(2))[0].includes(4072), 'RTCM : garder un autre type');
+  await sansFaute(pr, 'Messages RTCM');
+  await pr.ctx.close();
+}
+
 async function pageRecepteur(nav, st, page) {
   const set = await st.lire('/api/settings');
   const rang = page === 'reglages.html' ? 1 : Number(page.match(/r(\d)/)[1]);
@@ -295,11 +424,22 @@ async function pageRecepteur(nav, st, page) {
   // Sortie coupée puis rallumée (output_enable) : interrupteur de la ligne.
   const sw = b.locator('[data-sortie]').first();
   const avant = await sw.getAttribute('aria-checked');
+  const aspect = () => sw.evaluate(el => {
+    const actif = el.getAttribute('aria-checked') === 'true';
+    const style = getComputedStyle(el);
+    const couleur = style.getPropertyValue(actif ? '--ok' : '--line').trim();
+    const rgb = couleur.slice(1).match(/../g).map(x => parseInt(x, 16)).join(', ');
+    return style.backgroundColor === 'rgb(' + rgb + ')' &&
+      (el.firstElementChild.getBoundingClientRect().left - el.getBoundingClientRect().left > 10) === actif;
+  });
+  ok(await aspect(), page + ' : couleur et position du curseur conformes à l’état initial');
   await sw.click();
+  ok(await aspect(), page + ' : couleur et position du curseur suivent le changement');
   ok((await b.locator('main').innerText()).includes('1 changement'), `${page} : interrupteur de sortie (role=switch) → 1 changement`);
   await sw.press('Space');
   ok(!(await b.locator('main').innerText()).includes('1 changement'), `${page} : interrupteur au clavier (Espace) → plus de changement`);
   eq(await b.locator('[data-sortie]').first().getAttribute('aria-checked'), avant, `${page} : interrupteur revenu à son état`);
+  if (rang === 1) await brouillons(pr, b, k);
   await sansFaute(pr, page);
   await pr.ctx.close();
 }
@@ -441,8 +581,17 @@ async function pageAppairage(nav, st) {
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-appairage.html');
   ok((await b.locator('main').innerText()).includes('pas encore relié'), 'Appairage : état « pas encore relié » (aucune liaison dans station.toml)');
+  ok((await b.locator('main').innerText()).includes('Aucune demande envoyée'), 'Appairage : aucune demande au départ');
+  ok(!(await b.locator('main ol').innerText()).includes('Demande envoyée'), 'Appairage : la première étape est encore à venir');
+  eq(await b.locator('main [role=img][aria-label*="position approchée"]').count(), 0, 'Appairage : aucun faux interrupteur de position');
   await saisir(b, '[data-k="ap:host"]', '127.0.0.1');
   await saisir(b, '[data-k="ap:port"]', String(hub.port));
+  const refus = await retenir(pr, '**/api/pairing/start', b.locator('[data-ra="relier"]'));
+  ok((await b.locator('main').innerText()).includes('Envoi de la demande'), 'Appairage : réponse en attente');
+  refus({ status: 422, json: { error: 'refus du banc' } });
+  await b.getByText('refus du banc', { exact: false }).first().waitFor();
+  ok((await b.locator('main').innerText()).includes('Aucune demande envoyée'), 'Appairage : la tentative refusée ne compte pas comme un envoi');
+  pr.fautes = pr.fautes.filter((f) => !/status of 422/.test(f));
   await b.locator('[data-ra="relier"]').click();
   await b.locator('[aria-label^="Code à comparer"]').first().waitFor({ timeout: 15000 }).catch(async (e) => {
     console.error('page : ' + (await b.locator('main [role=status]').first().innerText()) + ' ; réponses ' + JSON.stringify(pr.reponses) + ' ; hub ' + JSON.stringify(hub.recu).slice(0, 600));
@@ -452,6 +601,11 @@ async function pageAppairage(nav, st) {
   eq(affiche, hub.code, 'Appairage : le code affiché est celui que calcule le hub (comparaison des deux écrans)');
   ok((await b.locator('main').innerText()).includes('En attente de l\'administrateur'), 'Appairage : demande en attente');
   ok(hub.demande && typeof hub.demande === 'object', 'Appairage : demande reçue par le hub');
+  ok((await b.locator('main ol').innerText()).includes('Demande envoyée'), 'Appairage : envoi confirmé après réception par le faux hub');
+  await pr.route('**/api/pairing/poll', (x) => x.fulfill({ json: { state: 'expired', code: hub.code } }), { times: 1 });
+  b = await aller(pr, st, 'reglages-appairage.html');
+  ok((await b.locator('main div.ph').innerText()).includes('Demande expirée'), 'Appairage : expiration signalée');
+  b = await aller(pr, st, 'reglages-appairage.html');
   // Refus avec motif → page « refusée » avec le motif du hub.
   // Motif long → la pastille dit « Refusée » seule (elle ne passe pas
   // à la ligne et débordait à 360 px), le motif entier est dans la carte.
@@ -600,6 +754,7 @@ async function master(nav, a) {
         else if (a.page === 'reglages-avance.html') await pageAvance(nav, st, a);
         else if (a.page === 'reglages-appairage.html') await pageAppairage(nav, st);
         else if (a.page === 'reglages-etats-vides.html') await pageEtats(nav, st);
+        if (a.page === 'reglages.html') await messagesRtcm(nav, st);
       } finally { st.arreter(); st.nettoyer(); }
     }
     if (a.page === 'reglages-avance.html') { await ancienneSimple(nav, a); await master(nav, a); }

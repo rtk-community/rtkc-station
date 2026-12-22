@@ -23,9 +23,17 @@
   "use strict";
   var E = VigieEtat, esc = E.esc;
   var choix = 0;
-  var m = /^#r(\d)$/.exec(location.hash);
+  var m = /^#(?:moyenne-)?r([1-4])$/.exec(location.hash);
   if (m) { choix = Number(m[1]) - 1; }
-  var fen = location.hash === "#moyenne" ? "moyenne" : location.hash === "#moyenne-resultat" ? "resultat" : null;
+  var fen = /^#moyenne(?:-r[1-4])?$/.test(location.hash) ? "moyenne" : location.hash === "#moyenne-resultat" ? "resultat" : null;
+  var actualiser;
+  window.addEventListener("hashchange", function () {
+    var cible = /^#(moyenne-)?r([1-4])$/.exec(location.hash);
+    if (!cible || !actualiser) { return; }
+    choix = Number(cible[2]) - 1;
+    fen = cible[1] ? "moyenne" : null;
+    actualiser();
+  });
   // Correction suggérée par le hub : fenêtre de confirmation (« correction »), envoi (« corr-attente »),
   // résultat (« corr-resultat ») ; corr = {chaine, delta, ok, texte}.
   var corr = null;
@@ -353,7 +361,7 @@
       var ant = (pos.antenna || t.antenneNon) + (E.nb(pos.antenna_height_m) !== null ? t.hauteur(Vigie.nombre(pos.antenna_height_m, lg, 4)) : "");
       h += E.kv(t.repereK, pos.frame || t.repereNon) + E.kv(t.origine, pos.origin || t.origineNon) + E.kv(t.antenne, ant);
       h += para(t.point + " : " + (pos.convention || "—"));
-      if (!precise) { h += '<div style="margin-top:8px">' + E.lienBtn(t.seConnecter, "/", "user", null) + "</div>"; }
+      if (!precise) { h += '<div style="margin-top:8px">' + E.lienBtn(t.seConnecter, outils.connexion(), "user", null) + "</div>"; }
     }
     o.push(E.card("pin", t.declaree, "", h, "c6"));
     var hub = pos.hub, hh = "";
@@ -518,6 +526,7 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    actualiser = o.rendre;
     var b = main.querySelector("[data-moyenne]");
     if (b) {
       b.addEventListener("click", function () {

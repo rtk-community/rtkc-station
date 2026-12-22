@@ -282,6 +282,10 @@ def api(st, n):
 def navigateur(st, neuve, muette=None):
     r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-accueil.cjs'), '--station', st.url], cwd=RACINE)
     ok(r.returncode == 0, 'page Accueil dans Chromium')
+    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'chargement'):
+        script = RACINE / 'scripts' / f'test-station-vigie-{nom}.cjs'
+        r = subprocess.run(['node', str(script), '--station', st.url], cwd=RACINE)
+        ok(r.returncode == 0, f'{nom} dans Chromium (données simulées)')
     # Finitions : chaque groupe a sa propre Station d'essai neuve (`neuve()`). Plusieurs essais choisissent le
     # mot de passe de la Station (/api/login/setup) : sur une Station partagée, le second recevait 409 (échec,
     # ou partie de l'essai sautée).

@@ -447,9 +447,9 @@
   function charger(api) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     return Promise.all([lire("/api/vigie/24h"), lire("/api/position"), lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor")])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm")])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8] };
       });
   }
 
@@ -469,6 +469,11 @@
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
+    var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
+      return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
+        " · " + esc(s.titre) + "</a>";
+    });
+    if (liens.length) { html += '<div class="sorties-rtcm">' + liens.join("") + "</div>"; }
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
@@ -588,7 +593,7 @@
     });
     var max = nb(vg.max_receivers) || chs.length;
     if (chs.length < max) {
-      cartes.push('<a href="reglages.html" data-aller="reglages.html" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
+      cartes.push('<a href="reglages-station.html#ajout-recepteur" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
         '<span style="width:32px;height:32px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center">' + ico("plus", 18) + '</span><span style="font-size:14px;font-weight:600;color:var(--ink)">' +
         esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(chs.length, max)) + "</span></a>");
     }

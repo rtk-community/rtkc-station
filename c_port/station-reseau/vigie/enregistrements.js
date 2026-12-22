@@ -81,7 +81,8 @@
       videDepot: "Les envois vers le dépôt apparaîtront ici au premier envoi.",
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
-      activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; }, activerAvance: "Activer dans Réglages › Avancé",
+      activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
+      aideDepot: "Les fichiers restent sur la Station. Pour les envoyer, configurez la destination rclone avec le champ push de la sortie RINEX dans station.toml.",
       inconnuFichiers: "Le disque des enregistrements ne répond pas. La valeur n'est pas zéro : elle n'est pas connue.",
       inconnuDepot: "Le dépôt ne dit pas ce qu'il a reçu. La valeur n'est pas zéro : elle n'est pas connue.",
       // fonctions de l'ancien écran
@@ -160,7 +161,8 @@
       videDepot: "The uploads to the repository will appear here at the first upload.",
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
-      activerRx: function (k) { return "Turn on in Settings › Receiver " + k; }, activerAvance: "Turn on in Settings › Advanced",
+      activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
+      aideDepot: "Files stay on the Station. To send them, set the rclone destination in the push field of the RINEX output in station.toml.",
       inconnuFichiers: "The recordings disk does not answer. The value is not zero: it is not known.",
       inconnuDepot: "The repository does not say what it received. The value is not zero: it is not known.",
       jours: "Recorded days", sortieRinex: "RINEX", sortieRtcm: "Raw RTCM",
@@ -287,6 +289,12 @@
 
   // ---- données
   var etat = { cherche: "", periode: 0, open: {}, sel: {}, qc: {}, msg: null, busy: false, journee: null, relance: null, place: null };
+  var viserJours = location.hash === "#enr-jours", outils, observerJours;
+  window.addEventListener("hashchange", function () {
+    viserJours = location.hash === "#enr-jours";
+    etat.open = {};
+    if (outils) { outils.rendre(); }
+  });
 
   function charger(api) {
     var lireErr = function (c) {
@@ -474,7 +482,7 @@
   function depot(lg, x) {
     var t = T[lg];
     if (x.pushErr && !x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
-    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.coupeTexte], va("reglages-avance.html", "sliders", t.activerAvance)); }
+    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.aideDepot]); }
     if (x.pushs.every(function (p) { return p.journal === "unreadable"; })) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (x.pushs.every(function (p) { return p.journal === "absent" || !(p.report && p.report.recent && p.report.recent.length); })) { return etatVide(lg, "c4", "down", t.depot, "vide", [null, t.videDepot]); }
     var dest = {}, dernier = null;
@@ -528,7 +536,7 @@
     }).join("");
     return '<div data-qc-res style="border-left:3px solid ' + (q.conform ? "var(--ok)" : "var(--err)") + ';padding:4px 10px;white-space:normal"><b>' + esc(verdict) + '</b><br><span style="color:var(--mut)">' + esc(t.faits(q)) + "</span>" +
       (list ? '<ul style="margin:4px 0;padding-left:18px">' + list + "</ul>" : "") +
-      "<details><summary>" + esc(t.parSat((q.sats || []).length)) + '</summary><div class="tbl"><table><thead><tr><th>' + esc(t.cSat) + "</th><th>" + esc(t.cEpoques) + "</th><th>" + esc(t.cPresence) +
+      "<details open><summary>" + esc(t.parSat((q.sats || []).length)) + '</summary><div class="tbl"><table><thead><tr><th>' + esc(t.cSat) + "</th><th>" + esc(t.cEpoques) + "</th><th>" + esc(t.cPresence) +
       "</th><th>" + esc(t.cSauts) + "</th><th>" + esc(t.cObs) + "</th></tr></thead><tbody>" + sats + "</tbody></table></div></details></div>";
   }
   var PETIT = "display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:10px;font:600 13px 'IBM Plex Sans',sans-serif;cursor:pointer;";
@@ -537,6 +545,7 @@
   }
   function ajouts(lg, x) {
     var t = T[lg], html = "";
+    var direct = location.hash === "#enr-jours", nbFichiers = 0;
     var notes = (etat.dernier && x.recErr ? statut({ err: true, text: t.listeEchec(x.recErr) }) : "") + (x.partial ? statut({ err: true, text: t.partielle }) : "") + (etat.msg ? statut(etat.msg) : "");
     var rec = x.rec || (etat.dernier && etat.dernier.rec);
     var outs = rec ? (rec.recordings || []).filter(function (s) { return x.dans.some(function (r) { return r.id === s.pipeline; }); }) : [];
@@ -550,9 +559,15 @@
       var choisis = jours.filter(function (j) { return etat.sel[cle + "|" + j.day]; });
       var tout = jours.length > 0 && choisis.length === jours.length;
       var rows = jours.map(function (j) {
-        var id = cle + "|" + j.day, ouvert = !!etat.open[id], jt = jourTexte(j.day);
+        var id = cle + "|" + j.day, jt = jourTexte(j.day);
+        // La liste peut compter des milliers de fichiers. En accès direct, préparer les
+        // journées suivantes à l'approche de l'écran sans rouvrir celles repliées à la main.
+        var auto = direct && etat.open[id] === undefined;
+        var differer = auto && nbFichiers >= LIGNES_MAX && typeof IntersectionObserver !== "undefined";
+        var ouvert = auto ? !differer : !!etat.open[id];
+        nbFichiers += (j.files || []).length;
         var r = '<tr><td><input type="checkbox" data-sel="' + esc(id) + '" aria-label="' + esc(t.selJour(jt)) + '"' + (etat.sel[id] ? " checked" : "") + (bloque ? " disabled" : "") + "></td>" +
-          '<td class="m">' + petit((ouvert ? "▾ " : "▸ ") + jt, ' data-ouvrir="' + esc(id) + '" aria-expanded="' + ouvert + '" aria-label="' + esc(ouvert ? t.fermer(jt) : t.ouvrir(jt)) + '"') +
+          '<td class="m">' + petit((ouvert ? "▾ " : "▸ ") + jt, (differer ? " data-differer" : "") + ' data-ouvrir="' + esc(id) + '" aria-expanded="' + ouvert + '" aria-label="' + esc(ouvert ? t.fermer(jt) : t.ouvrir(jt)) + '"') +
           (gaps[j.day] ? '<br><span style="color:var(--warnt);font-size:12.5px">' + esc(t.manquantes(gaps[j.day].reduce(function (s, g) { return s + (g[1] - g[0]) / 3600e3; }, 0),
             gaps[j.day].map(function (g) { return hmUtc(new Date(g[0])) + "–" + hmUtc(new Date(g[1])); }).join(", "))) + "</span>" : "") + "</td>" +
           '<td class="m">' + esc(t.nFichiers((j.files || []).length)) + '</td><td class="m">' + esc(taille(j.size, lg)) + "</td><td>" + petit(t.supprJour, ' data-suppr="' + esc(cle + "|" + j.day) + '"' + (bloque ? " disabled" : ""), true) + "</td></tr>";
@@ -575,13 +590,14 @@
       var tot = choisis.reduce(function (s, j) { return s + (nb(j.size) || 0); }, 0);
       var barre = jours.length ? '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13.5px"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-tout="' + esc(cle) + '"' +
         (tout ? " checked" : "") + (bloque ? " disabled" : "") + "><span>" + esc(t.toutSel) + "</span></label>" +
-        (choisis.length ? petit(t.supprSel(choisis.length, taille(tot, lg)), ' data-supprsel="' + esc(cle) + '"' + (bloque ? " disabled" : ""), true) : "") + "</div>" : "";
+        (direct || choisis.length ? petit(t.supprSel(choisis.length, taille(tot, lg)), ' data-supprsel="' + esc(cle) + '"' + (bloque || !choisis.length ? " disabled" : ""), true) : "") + "</div>" : "";
       return '<div style="padding:14px 0;border-top:1px solid var(--line)"><h3 style="margin:0 0 8px;font-size:15px;font-weight:600">' + esc((o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm) + " · " + nomRx(lg, parId[o.pipeline])) +
         ' <span style="font-family:' + MONO + ';font-size:12px;font-weight:400;color:var(--mut)">' + esc(t.sortieMeta(o.dir, taille(o.size, lg), o.keep_days)) + "</span></h3>" + barre +
         '<div class="tbl"><table><thead><tr><th>' + esc(t.cSel) + "</th><th>" + esc(t.cJour) + "</th><th>" + esc(t.cFichiers) + "</th><th>" + esc(t.cTaille2) + "</th><th>" + esc(t.cActions) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></div>";
     }).join("");
-    if (outs.length || notes) {
-      html += '<div class="g"><section class="p c12" id="enr-jours">' + panelHead("disk", t.jours, "") + (notes ? '<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">' + notes + "</div>" : "") + sorties + "</section>";
+    if (outs.length || notes || direct) {
+      if (!outs.length && !notes) { notes = esc(x.recErr ? t.inconnuFichiers : t.aucunEnr); }
+      html += '<div class="g"><section class="p c12" id="enr-jours" tabindex="-1" style="scroll-margin-top:16px">' + panelHead("disk", t.jours, "") + (notes ? '<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">' + notes + "</div>" : "") + sorties + "</section>";
     } else {
       html += '<div class="g">';
     }
@@ -613,6 +629,25 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    outils = o;
+    if (viserJours) {
+      viserJours = false;
+      var section = main.querySelector("#enr-jours");
+      section.focus({ preventScroll: true });
+      section.scrollIntoView({ block: "start" });
+    }
+    if (observerJours) { observerJours.disconnect(); observerJours = null; }
+    if (main.querySelector("[data-differer]")) {
+      observerJours = new IntersectionObserver(function (lignes, source) {
+        if (source !== observerJours) { return; }
+        var afficher = false;
+        lignes.forEach(function (ligne) {
+          if (ligne.isIntersecting) { etat.open[ligne.target.getAttribute("data-ouvrir")] = true; afficher = true; }
+        });
+        if (afficher) { o.rendre(); }
+      }, { rootMargin: "400px" });
+      main.querySelectorAll("[data-differer]").forEach(function (b) { observerJours.observe(b); });
+    }
     var lg = langue(), t = T[lg], x = analyser(lg, d, o);
     main.querySelectorAll("[data-recharger]").forEach(function (el) { el.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
     var ch = main.querySelector("#enr-cherche");
@@ -700,7 +735,7 @@
     }
     // Fonctions de l'ancien écran.
     main.querySelectorAll("[data-ouvrir]").forEach(function (b) {
-      b.addEventListener("click", function () { var k = b.getAttribute("data-ouvrir"); etat.open[k] = !etat.open[k]; o.rendre(); });
+      b.addEventListener("click", function () { etat.open[b.getAttribute("data-ouvrir")] = b.getAttribute("aria-expanded") !== "true"; o.rendre(); });
     });
     main.querySelectorAll("[data-sel]").forEach(function (c) {
       c.addEventListener("change", function () { var k = c.getAttribute("data-sel"); if (c.checked) { etat.sel[k] = true; } else { delete etat.sel[k]; } o.rendre(); });

@@ -60,6 +60,26 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Le choix « Afficher les récepteurs débranchés » est de nouveau gardé par le navigateur. Il se
+  perdait à chaque relecture depuis le changement de nom du logiciel.
+- Les six rubriques de la Station sont accessibles dès l’ouverture. La page Qualité du signal
+  partage la lecture des récepteurs avec l’en-tête et charge le rapport et les compteurs en parallèle.
+- Après identification, l’assistant de mise en route permet de passer directement au
+  récepteur, à la position, au caster ou au récapitulatif. Les étapes guidées restent
+  disponibles et la validation exige les mêmes renseignements dans les deux parcours.
+- Sur téléphone, les onglets et les récepteurs passent à la ligne. Le chemin des corrections
+  se lit de haut en bas et les tableaux de Liaisons deviennent des fiches avec leurs intitulés.
+- Le bouton Fonctions réunit les rubriques et les raccourcis par récepteur dans un index
+  consultable au clavier. Les outils d’entretien restent accessibles sans ouvrir de session
+  de maintenance. Les liens vers les journées donnent accès aux contrôles RINEX.
+
+- Les messages RTCM se choisissent par famille pour chaque sortie NTRIP. Liaisons indique
+  le filtre, les trames en attente et les écritures complètes de la Station par type et par sortie.
+
+- Interface de la Station — accès direct à l’ajout d’un récepteur, retour à la position après
+  connexion, état des modifications et de l’appairage, aide au dépôt RINEX et bouton Affichage
+  accessible sur téléphone. Les interrupteurs actifs passent au vert ou au bleu selon la palette.
+
 - Destination trop lente (caster, client TCP, client du caster local) : les données de plus de 10 s
   (réglable de 2 à 600 s) sont écartées, la session est coupée puis reprise si le retard persiste,
   et la page dit « En retard » avec l'âge des données en attente ; les autres sorties ne sont pas

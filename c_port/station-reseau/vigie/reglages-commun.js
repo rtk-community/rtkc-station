@@ -84,9 +84,7 @@ var VR = (function () {
   // Interrupteur : role=switch (amendement 4 du protocole, écart C1 listé), clavier et souris.
   function sw(on, label, attrs, off) {
     return '<span role="switch" tabindex="' + (off ? "-1" : "0") + '" aria-checked="' + (on ? "true" : "false") + '"' + (off ? ' aria-disabled="true"' : "") +
-      ' aria-label="' + esc(label) + '"' + (attrs || "") + ' style="position:relative;display:inline-block;width:38px;height:22px;border-radius:11px;flex:none;background:' +
-      (on ? "var(--ink)" : "var(--line)") + '"><span style="position:absolute;top:3px;left:' + (on ? 19 : 3) + "px;width:16px;height:16px;border-radius:50%;background:" +
-      (on ? "var(--bg)" : "var(--mut)") + '"></span></span>';
+      ' aria-label="' + esc(label) + '"' + (attrs || "") + ' class="interrupteur"><span></span></span>';
   }
   // Champ (field du générateur) : o = {label, ctl ('input'|'select'), value, options [[v, l]],
   // hint, mod, bad, k (clé du brouillon), attrs, ro (lecture seule), type}.
@@ -155,14 +153,17 @@ var VR = (function () {
   }
   // Relie les champs data-k : la saisie reste dans le brouillon ; la page est redessinée au
   // changement (barre « Enregistrer », champs modifiés).
-  function brancherChamps(main, o) {
+  function brancherChamps(main, o, saisir) {
     main.querySelectorAll("[data-k]").forEach(function (el) {
       if (el.tagName !== "INPUT" && el.tagName !== "SELECT") { return; }
-      el.addEventListener("change", function () {
+      function noter() {
         var k = el.getAttribute("data-k");
         if (Object.prototype.hasOwnProperty.call(reels, k) && String(el.value) === reels[k]) { delete brouillon[k]; } else { brouillon[k] = el.value; }
-        o.rendre();
-      });
+      }
+      if (saisir && el.tagName === "INPUT") {
+        el.addEventListener("input", function () { noter(); saisir(); });
+      }
+      el.addEventListener("change", function () { noter(); o.rendre(); });
     });
   }
   // Interrupteurs : clic, Entrée ou Espace.
@@ -176,6 +177,7 @@ var VR = (function () {
   var TXT = {
     fr: {
       envoi: "Envoi à la station…",
+      nonConfirme: "Enregistrement non confirmé par la station.",
       fait: function (w) { return "Enregistré : " + w + ". La station redémarre (2 s) et la page se recharge."; },
       faitSans: function (w) { return "Enregistré : " + w + "."; },
       refus: function (e) { return "Refusé par la station : " + e; },
@@ -185,6 +187,7 @@ var VR = (function () {
     },
     en: {
       envoi: "Sending to the station…",
+      nonConfirme: "Save not confirmed by the station.",
       fait: function (w) { return "Saved: " + w + ". The station restarts (2 s) and the page reloads."; },
       faitSans: function (w) { return "Saved: " + w + "."; },
       refus: function (e) { return "Refused by the station: " + e; },
@@ -206,16 +209,21 @@ var VR = (function () {
     var col = message.kind === "err" ? "var(--errt)" : message.kind === "ok" ? "var(--okt)" : "var(--ink2)";
     return '<p role="status" style="margin:0;font-size:14px;line-height:1.55;color:' + col + '">' + esc(message.texte) + "</p>";
   }
-  // Un ou plusieurs changements ; `sansRelance` : la route ne redémarre pas la station (mot de passe).
-  function appliquer(o, lg, changes, apres) {
+  // Le rappel renvoie false si une saisie plus récente ne doit pas recevoir le message de succès.
+  function appliquer(o, lg, changes, apres, libelleSortie) {
     annoncer(o, TXT[lg].envoi, "");
     var api = o.api, pr = changes.length === 1 && !/^(input_set|station_id_set)$/.test(changes[0].op)
       ? api("/api/settings/apply", { methode: "POST", corps: { change: changes[0] } })
       : api("/api/vigie/settings/apply", { methode: "POST", corps: { changes: changes } });
     return pr.then(function (r) {
-      if (apres) { apres(r); }
-      annoncer(o, r && r.restart_in_s ? TXT[lg].fait(r.what || "") : TXT[lg].faitSans((r && r.what) || ""), "ok");
-      if (r && r.restart_in_s) { setTimeout(function () { o.rafraichir(); }, 2500); } else { o.rafraichir(); }
+      if (!r || r.applied !== true) {
+        annoncer(o, TXT[lg].nonConfirme, "err");
+        throw new Error(TXT[lg].nonConfirme);
+      }
+      var quoi = libelleSortie || r.what || "";
+      if (apres && apres(r) === false) { annoncer(o, "", ""); }
+      else { annoncer(o, r.restart_in_s ? TXT[lg].fait(quoi) : TXT[lg].faitSans(quoi), "ok"); }
+      if (r.restart_in_s) { setTimeout(function () { o.rafraichir(); }, 2500); } else { o.rafraichir(); }
       return r;
     }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
   }
@@ -280,13 +288,12 @@ var VR = (function () {
   }
   function vide(s) { return s === undefined || s === null || String(s).trim() === ""; }
   function txt(s) { return vide(s) ? null : String(s).trim(); }
-  function types(s) { return vide(s) ? [] : String(s).split(/[\s,;]+/).filter(Boolean).map(Number).filter(function (n) { return n >= 0 && n < 65536 && Math.floor(n) === n; }); }
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
     sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
     appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
-    lire: lire, vide: vide, txt: txt, types: types, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
+    lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };
 })();

@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Page Liaisons. Une chaîne produit des trames, chaque sortie NTRIP a son propre écrivain. */
+#ifndef ST_RTCM_SORTIE_H
+#define ST_RTCM_SORTIE_H
+
+#include "station/st_config.h"
+#include "station/st_json.h"
+
+/* Identifiant RTCM sur 12 bits. Un ensemble occupe 512 octets. */
+typedef struct {
+    uint64_t bits[64];
+} st_rtcm_types;
+
+void st_rtcm_mark(st_rtcm_types *set, uint16_t type);
+
+typedef enum { ST_RTCM_WRITTEN, ST_RTCM_FAILED, ST_RTCM_OSNMA } st_rtcm_result;
+typedef struct {
+    uint16_t type;
+    st_rtcm_result result;
+    uint64_t sent;
+    int64_t last_ms;
+} st_rtcm_stat;
+
+typedef struct {
+    st_rtcm_stat *stats; /* triées, une entrée par type rencontré sur cette sortie */
+    size_t n, cap;
+    uint16_t current; /* trame en cours seulement quand l'écrivain est actif */
+    bool incomplete;
+} st_rtcm_tx;
+
+void st_rtcm_missed(st_rtcm_tx *tx, uint16_t type, st_rtcm_result reason);
+/* Vrai une seule fois à la fin de l'écriture complète, même en plusieurs appels. */
+bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t now);
+[[nodiscard]] sj *st_rtcm_output(const st_rtcm_tx *tx, const st_pipeline *p, size_t index,
+                                 const st_rtcm_types *produced, const st_rtcm_types *pending);
+
+#endif

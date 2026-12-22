@@ -55,4 +55,9 @@ void st_shared_set_sync(st_shared *s, void (*fn)(void *), void *arg);
 typedef bool (*st_shared_extra_fn)(void *arg, const st_output_status *o, sj *json);
 void st_shared_set_extra(st_shared *s, st_shared_extra_fn fn, void *arg);
 
+/* Diagnostic des écritures RTCM par destination NTRIP. Lu uniquement sur la page Liaisons,
+ * hors du relevé partagé avec le hub. Le résultat appartient à l'appelant. */
+void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg);
+[[nodiscard]] sj *st_shared_rtcm(const st_shared *s);
+
 #endif

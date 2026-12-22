@@ -21,6 +21,8 @@
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
+void c_rtcm_sortie(void);
+
 static void sink(void *arg, const uint8_t *f, size_t n)
 {
     (void)arg;
@@ -150,6 +152,23 @@ static void c_reconnect(void)
     struct timeval tv = {0, 50000};
     if (tick && event_add(tick, &tv) == 0) event_base_dispatch(t.base);
     CHECK("relance : source en attente après un refus", t.waited);
+    if (t.sh) {
+        sj *v = st_shared_rtcm(t.sh);
+        const sj *outs = sj_get(v, "outputs");
+        const sj *types = sj_get(sj_at(outs, 0), "types");
+        bool known = false;
+        CHECK("RTCM : sortie active et chaîne suspendue", sj_as_bool(sj_get(v, "known"), &known) && known &&
+                                                     sj_len(outs) == 2 && sj_len(types) == 4);
+        const sj *last = sj_at(types, 3);
+        uint64_t type, sent;
+        bool produced, pending;
+        CHECK("RTCM : une connexion refusée ne crédite aucune trame et ne laisse pas de fausse attente",
+              sj_as_u64(sj_get(last, "type"), &type) && type == 1074 &&
+              sj_as_bool(sj_get(last, "produced"), &produced) && produced &&
+              sj_as_bool(sj_get(last, "pending"), &pending) && !pending &&
+              sj_as_u64(sj_get(last, "sent"), &sent) && !sent && sj_is_null(sj_get(last, "last_ms")));
+        sj_free(v);
+    }
     CHECK("relance : une source relancée, attente remise à zéro",
           t.relaunched == 1 && t.retry_after >= 0 && t.retry_after <= t.retry_before);
     if (tick) event_free(tick);
@@ -157,6 +176,13 @@ static void c_reconnect(void)
         st_chaines_stop(t.ch);
         for (int k = 0; k < 100 && !st_chaines_finished(t.ch); k++) event_base_loop(t.base, EVLOOP_NONBLOCK);
         st_chaines_free(t.ch);
+    }
+    if (t.sh) {
+        sj *v = st_shared_rtcm(t.sh);
+        bool known;
+        CHECK("RTCM : le moteur arrêté ne donne plus de relevé",
+              sj_as_bool(sj_get(v, "known"), &known) && !known && sj_len(sj_get(v, "outputs")) == 0);
+        sj_free(v);
     }
     st_shared_free(t.sh);
     if (t.base) event_base_free(t.base);
@@ -187,6 +213,7 @@ static void c_octets_nuls(void)
 
 void run_c_specific(void)
 {
+    c_rtcm_sortie();
     c_octets_nuls();
     c_reconnect();
     c_announced();

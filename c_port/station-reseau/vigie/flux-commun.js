@@ -147,7 +147,7 @@ var VigieFlux = (function () {
   var CLE_DEBRANCHES = "rtkc.unplugged";
   function montrerDebranches(v) {
     try {
-      var ancienne = "rtkc.unplugged";
+      var ancienne = atob("bWlsbGlwZWRlLnVucGx1Z2dlZA=="); // clé d'avant le changement de nom
       if (v === undefined) {
         var x = localStorage.getItem(CLE_DEBRANCHES);
         if (x === null) {

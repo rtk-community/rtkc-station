@@ -39,6 +39,8 @@ struct st_shared {
     void *sync_arg;
     st_shared_extra_fn extra; /* champs propres au C des sorties (durées des clôtures RINEX) */
     void *extra_arg;
+    sj *(*rtcm)(void *);
+    void *rtcm_arg;
 };
 
 static sj *take(sj **x)
@@ -155,6 +157,21 @@ void st_shared_set_extra(st_shared *s, st_shared_extra_fn fn, void *arg)
 {
     s->extra = fn;
     s->extra_arg = arg;
+}
+
+void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg)
+{
+    s->rtcm = fn;
+    s->rtcm_arg = arg;
+}
+
+sj *st_shared_rtcm(const st_shared *s)
+{
+    if (s->rtcm) return s->rtcm(s->rtcm_arg);
+    sj *v = sj_obj();
+    if (v && sj_set(v, "known", sj_bool(false)) && sj_set(v, "outputs", sj_arr())) return v;
+    sj_free(v);
+    return nullptr;
 }
 
 /* Champs propres au C ajoutés à chaque sortie de la chaîne `p` (objet JSON `v`). */

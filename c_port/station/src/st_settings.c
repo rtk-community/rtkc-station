@@ -679,6 +679,31 @@ static bool contains_any(const char *s, const char *set)
     return false;
 }
 
+static bool same_types(const st_te *list, const st_fval *types)
+{
+    if (!list) return !types->n;
+    if (list->kind != ST_TE_ARR || list->n != types->n) return false;
+    for (size_t i = 0; i < list->n; i++)
+        if (list->el[i]->kind != ST_TE_INT || list->el[i]->i != types->v16[i]) return false;
+    return true;
+}
+
+/* La lecture des anciens fichiers donne priorité aux exclusions. Un réglage sans
+ * rapport avec le filtre peut laisser ce dernier tel quel, même en cas de recoupement.
+ * Lire le document courant : un changement groupé a pu déplacer une sortie. */
+static bool unchanged_filter(const st_te_doc *doc, const char *pipeline, const st_fval *idx,
+                             const st_fval *drop, const st_fval *keep)
+{
+    if (!idx->has || !st_prov_unique()) return false;
+    st_te *pipes = aot_of(doc->root, "pipeline");
+    st_te *p = pipes ? st_te_pipeline(pipes, pipeline) : nullptr;
+    st_te *outs = p ? aot_of(p, "output") : nullptr;
+    if (!outs || idx->u >= outs->n) return false;
+    const st_te *out = outs->el[idx->u];
+    return st_te_str_eq(st_te_get(out, "kind"), "ntrip") &&
+           same_types(st_te_get(out, "drop_types"), drop) && same_types(st_te_get(out, "keep_types"), keep);
+}
+
 static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
     int ret = -1;
@@ -732,7 +757,8 @@ static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
             goto out;
         }
     }
-    for (size_t i = 0; i < dt->n; i++)
+    bool unchanged = unchanged_filter(doc, pipeline, idx, dt, kt);
+    for (size_t i = 0; !unchanged && i < dt->n; i++)
         for (size_t j = 0; j < kt->n; j++)
             if (dt->v16[i] == kt->v16[j]) {
                 ge_ds_cat(err, "un type ne peut pas être à la fois retiré et gardé");
@@ -783,7 +809,9 @@ static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
         } else {
             st_te_remove(o, "tls");
         }
-        if (!set_types(o, "drop_types", dt->v16, dt->n) || !set_types(o, "keep_types", kt->v16, kt->n)) OOM();
+        if (!unchanged &&
+            (!set_types(o, "drop_types", dt->v16, dt->n) || !set_types(o, "keep_types", kt->v16, kt->n)))
+            OOM();
         if (antenna && !strcmp(antenna, "null")) {
             if (!ins_str(o, "antenna", "null")) OOM();
         } else if (antenna) {

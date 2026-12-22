@@ -55,7 +55,7 @@ const jourUtc = (ms) => { const d = new Date(ms); return d.getUTCFullYear() + de
 const quantieme = (ms) => { const d = new Date(ms); return String(Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400e3) + 1).padStart(3, '0'); };
 // Mot de passe factice de la Station d'essai jetable (exception étroite dans .gitleaks.toml).
 const MDP = 'essai-vigie-enregistrements-' + process.pid;
-const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
+const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
 
 (async () => {
   const a = args();
@@ -154,9 +154,12 @@ const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data
     eq(await section('Fichiers').locator('tr[data-ligne]').count(), Math.min(200, tous.filter((x) => x.d >= depuis).length), 'période « 7 derniers jours »');
     await fr.locator('#enr-periode').selectOption('0');
 
-    // Dépôt : aucun envoi réglé sur la Station d'essai → « Désactivé », lien vers les réglages.
+    // Le dépôt se configure sur la sortie RINEX, sans formulaire dans Avancé.
     const dep = section('Dépôt');
     ok((await dep.innerText()).includes('Désactivé : envoi vers le dépôt'), 'dépôt : « Désactivé » (aucun envoi réglé)');
+
+    eq(await dep.locator('a[href="reglages-avance.html"]').count(), 0, 'dépôt : aucun renvoi vers un formulaire absent');
+    ok((await dep.innerText()).includes('station.toml') && (await dep.innerText()).includes('rclone'), 'dépôt : réglage et outil indiqués');
 
     // Choix du récepteur : la page du récepteur.
     const dernier = chs.length;
@@ -225,6 +228,38 @@ const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data
     await attendre(() => /Nouvel essai lancé\./.test(document.querySelector('[data-lang="fr"] main').innerText), '« Réessayer »');
     ok(true, '« Réessayer » : POST /api/records/push/retry, un nouvel essai lancé');
 
+    // Entrées de l'index depuis une autre page, puis depuis cette même page.
+    // Les liens ouvrent le détail sans lancer de contrôle ni de suppression.
+    const direct = await ctx.newPage();
+    direct.on('pageerror', e => fautes.push('journées : ' + e.message));
+    const actions = [];
+    await direct.route('**/api/**', r => {
+      const req = r.request(), route = new URL(req.url()).pathname;
+      if (req.method() !== 'GET' || route === '/api/records/check') {
+        actions.push(route);
+        return r.abort();
+      }
+      return r.continue();
+    });
+    const details = direct.locator('main #enr-jours');
+    await direct.goto(base + '/vigie/enregistrements-r1.html#enr-jours');
+    await details.waitFor();
+    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci R1 : contrôle disponible pour chaque fichier de la journée');
+    ok(await details.evaluate(s => document.activeElement === s && s.getBoundingClientRect().top < innerHeight),
+      'raccourci R1 : focus dans la zone des journées');
+    const groupe = details.locator('[data-supprsel="' + id1 + '|' + sortie.index + '"]');
+    ok(await groupe.isVisible() && await groupe.isDisabled(), 'raccourci : suppression groupée visible mais inactive sans sélection');
+    await details.locator('[data-sel="' + id1 + '|' + sortie.index + '|' + jh + '"]').check();
+    ok(await groupe.isEnabled(), 'raccourci : la sélection autorise la demande de suppression');
+    await direct.goto(base + '/vigie/enregistrements.html');
+    await details.waitFor();
+    eq(await details.locator('[data-qc]').count(), 0, 'vue ordinaire : journées repliées');
+    await direct.goto(base + '/vigie/enregistrements.html#enr-jours');
+    await details.locator('[data-qc]').first().waitFor();
+    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci sur place : journées ouvertes sans changement de page');
+    eq(actions.length, 0, 'accès direct : aucun traitement ou changement automatique');
+    await direct.close();
+
     // ---- fonctions de l'ancien écran
     const jours = fr.locator('#enr-jours');
     const blocR = jours.locator('div', { has: pr.locator('h3', { hasText: 'RINEX' }) }).last();
@@ -242,6 +277,10 @@ const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data
     const qTxt = await jours.locator('[data-qc-res]').innerText();
     ok(qTxt.startsWith(qc.conform ? 'Conforme au format RINEX ' + qc.version : 'Non conforme au format RINEX ' + qc.version + ' : ' + qc.errors + ' erreur'), 'contrôle RINEX : verdict et version de /api/records/check (« ' + qTxt.split('\n')[0] + ' »)');
     const lien = jours.locator('a[download]').first();
+    const sat = jours.locator('[data-qc-res] tbody tr');
+    eq(await sat.count(), qc.sats.length, 'bilan RINEX : tous les satellites de la réponse');
+    ok(await sat.first().isVisible() && (await sat.first().innerText()).includes(qc.sats[0].sat),
+      'bilan RINEX : premier satellite visible sans geste supplémentaire');
     ok((await lien.getAttribute('href')).startsWith('/api/records/file?'), 'jour ouvert : lien « Télécharger » vers /api/records/file');
 
     // Suppression d'un fichier : annuler, puis confirmer.

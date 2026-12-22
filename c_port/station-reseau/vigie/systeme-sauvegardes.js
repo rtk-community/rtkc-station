@@ -69,7 +69,7 @@
     }
   };
 
-  var dejaOuverte = false; // #creer : la fenêtre ne s'ouvre qu'une fois
+  var dejaOuverte = false; // Les relectures périodiques ne doivent pas rouvrir une fenêtre.
 
   function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
   function charger(api) {
@@ -168,6 +168,34 @@
     });
   }
 
+  function differences(o, box, nom) {
+    var t = T[o.langue()];
+    box.textContent = t.rLecture;
+    box.dataset.copie = nom;
+    o.api("/api/settings/copy-diff?name=" + encodeURIComponent(nom)).then(function (r) {
+      if (box.dataset.copie !== nom) { return; }
+      var l = r && Array.isArray(r.lines) ? r.lines : [];
+      box.innerHTML = l.length ? l.slice(0, 200).map(function (y) {
+        return '<span style="color:var(--' + (y.k === "+" ? "okt" : "errt") + ')">' + esc(y.k) + " " + esc(y.l) + "</span>";
+      }).join("\n") : esc(t.rDiffVide);
+    }, function (e) { if (box.dataset.copie === nom) { box.textContent = S.message(e); } });
+  }
+
+  function comparer(o, copies) {
+    var lg = o.langue(), fr = lg === "fr", t = T[lg];
+    var options = copies.map(function (x) { return "<option>" + esc(x.copie) + "</option>"; }).join("");
+    var titre = fr ? "Comparer les réglages" : "Compare settings";
+    var corps = '<label class="fd">' + esc(t.copie) + '<select data-copie>' + options + '</select></label>' +
+      '<p>' + (fr ? "− réglages actuels, + copie choisie" : "− current settings, + selected copy") + '</p><pre data-diff></pre>';
+    S.ouvrir(o, S.fenetreHtml(titre, corps, S.btn(t.telecharger, "down", "ghost", null, " data-telecharger") + S.fermerBtn(lg, true)), function (dlg) {
+      var liste = dlg.querySelector("[data-copie]");
+      function lire() { differences(o, dlg.querySelector("[data-diff]"), liste.value); }
+      liste.addEventListener("change", lire);
+      dlg.querySelector("[data-telecharger]").addEventListener("click", function () { telecharger(liste.value); });
+      lire();
+    });
+  }
+
   function restaurer(o, x) {
     var lg = o.langue(), t = T[lg], d = x.t !== null ? S.dateHeure(x.t, lg) : "—";
     if (x.chiffree) {
@@ -181,13 +209,7 @@
     }
     S.ouvrir(o, S.fenetreHtml(t.rTitre, "<p>" + esc(t.rTexte(d)) + '</p><div data-diff style="font-family:' + S.MONO + ';font-size:12.5px;color:var(--ink2);max-height:240px;overflow:auto;white-space:pre-wrap;border:1px solid var(--line);border-radius:10px;padding:10px">' + esc(t.rLecture) + "</div>",
       S.annulerBtn(lg) + S.btn(t.rRemettre, "retry", "solid", "var(--ink)", " data-ok")), function (dlg) {
-      var box = dlg.querySelector("[data-diff]");
-      o.api("/api/settings/copy-diff?name=" + encodeURIComponent(x.copie)).then(function (r) {
-        var l = r && Array.isArray(r.lines) ? r.lines : [];
-        box.innerHTML = l.length ? l.slice(0, 200).map(function (y) {
-          return '<span style="color:var(--' + (y.k === "+" ? "okt" : "errt") + ')">' + esc(y.k) + " " + esc(y.l) + "</span>";
-        }).join("\n") : esc(t.rDiffVide);
-      }, function (e) { box.textContent = S.message(e); });
+      differences(o, dlg.querySelector("[data-diff]"), x.copie);
       dlg.querySelector("[data-ok]").addEventListener("click", function (ev) {
         ev.currentTarget.disabled = true;
         o.api("/api/settings/apply", { methode: "POST", corps: { change: { op: "config_restore", name: x.copie } } }).then(function (r) {
@@ -207,13 +229,28 @@
     main.querySelectorAll("[data-restaurer]").forEach(function (b) {
       b.addEventListener("click", function () { var x = l[Number(b.getAttribute("data-restaurer"))]; if (x) { restaurer(o, x); } });
     });
-    if (!dejaOuverte && location.hash === "#creer") { dejaOuverte = true; creer(o, d); }
     derniers = { o: o, d: d };
+    if (!dejaOuverte) { atteindre(); }
   }
   // Adresse « #creer » prise sans recharger la page (lien de la même page) : la fenêtre s'ouvre aussitôt ; la
   // page n'est plus rebranchée à chaque relecture (rendu partiel), elle ne l'attend donc pas.
   var derniers = null;
-  window.addEventListener("hashchange", function () { if (derniers && location.hash === "#creer") { dejaOuverte = true; creer(derniers.o, derniers.d); } });
+  function atteindre() {
+    if (!derniers || !/^#(creer|comparer|chiffree)$/.test(location.hash)) { return; }
+    dejaOuverte = true;
+    var o = derniers.o, d = derniers.d, lg = o.langue(), t = T[lg];
+    if (location.hash === "#creer") { creer(o, d); return; }
+    var l = lignes(lg, d.page || {});
+    if (location.hash === "#chiffree") {
+      // Montrer les consignes hors Station, même sans archive disponible.
+      restaurer(o, l.find(function (x) { return x.chiffree; }) || { chiffree: "ARCHIVE", t: null });
+      return;
+    }
+    var copies = l.filter(function (x) { return x.copie; });
+    if (copies.length) { comparer(o, copies); }
+    else { S.ouvrir(o, S.resultatHtml("warn", t.titre, lg === "fr" ? "Aucune copie accessible." : "No copy available.", S.fermerBtn(lg, true))); }
+  }
+  window.addEventListener("hashchange", atteindre);
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme-sauvegardes.html", titre: { fr: "Système", en: "System" }, intervalle: 15000, injoignable: false,
     charger: charger, contenu: contenu, brancher: brancher });

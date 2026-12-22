@@ -30,8 +30,12 @@
       codeT: "Code de mise en route",
       codeSaisie: "Pour que personne d'autre sur le réseau ne puisse configurer votre base, saisissez le code de dix caractères affiché dans le journal de la station (« docker compose logs station », ou la console).",
       code: "Code", commencer: "Commencer", codeRefuse: "Code refusé",
-      etapesT: "Étapes", etapes: ["Récepteur", "Position", "Caster", "Fin"], sr: ["fait :", "en cours :", "à venir :"], etapesAria: "Étapes de la mise en route",
-      pied: "Cet assistant n'existe que tant que la station n'est pas configurée.",
+      etapes: ["Récepteur", "Position", "Caster", "Récapitulatif"], etapesAria: "Étapes de la mise en route",
+      pied: "Choisissez une rubrique ou suivez les étapes avec « Suivant ».",
+      enMesure: "Une mesure est en cours. Attendez la fin ou utilisez « Suivant » avant de changer de rubrique.",
+      avantMesure: "Pour mesurer la position, faites d'abord reconnaître le récepteur à l'étape 1.",
+      incomplet: "À compléter", bilan: "Récapitulatif", choixPos: "Choisissez une option pour la position de la base.",
+      portMauvais: "Le port du caster doit être compris entre 1 et 65535.", cleMauvaise: "Clé publique de publication invalide.",
       e1: "1 · Brancher le récepteur",
       e1X: "Branchez le récepteur (USB, série) puis choisissez-le. La station écoute seulement : aucune commande n'est envoyée au récepteur sans votre accord.",
       source: "Récepteur", aucunPort: "Aucun port série trouvé : branchez le récepteur puis actualisez, ou utilisez un récepteur en réseau.",
@@ -69,7 +73,7 @@
       repere: "Repère", reperes: [["", "non précisé"], ["RGF93", "RGF93"], ["ETRS89", "ETRS89"], ["WGS84", "WGS84"], ["ITRF2020", "ITRF2020"]],
       origine: "Origine (facultatif)", origineX: "par exemple : calcul IGN, avec sa date",
       mainNote: "Si la position est celle d'un repère au sol, ajoutez la hauteur d'antenne pour obtenir l'ARP ; si elle a été calculée avec une antenne inconnue (NONE) et une hauteur nulle, c'est un centre de phase moyen : déclarez-la telle quelle.",
-      lancez: "Lancez la mesure et attendez au moins quelques échantillons (ou choisissez une autre option).", troisNombres: "Latitude, longitude et hauteur sont nécessaires.",
+      lancez: "Lancez la mesure et attendez au moins quelques échantillons (ou choisissez une autre option).", troisNombres: "Vérifiez la latitude (−90 à 90°), la longitude (−180 à 180°) et la hauteur (−500 à 9000 m).",
       pasFinie: "La mesure n'est pas terminée", pasFinieX: "Garder la moyenne actuelle ?", garder: "Garder", continuer: "Continuer la mesure",
       e3: "3 · Se relier au caster", e3X: "Le caster diffuse vos corrections aux rovers : RTKC Hub ou tout autre caster NTRIP. Ces informations vous sont données par son opérateur.",
       hote: "Adresse du caster", port: "Port", montage: "Point de montage", ntrip: "NTRIP", versions: [["2", "version 2"], ["1", "version 1"], ["2tls", "version 2 sur TLS"]],
@@ -93,8 +97,12 @@
       codeT: "Setup code",
       codeSaisie: "So that nobody else on the network can configure your base, enter the ten-character code shown in the station log (\"docker compose logs station\", or the console).",
       code: "Code", commencer: "Start", codeRefuse: "Code refused",
-      etapesT: "Steps", etapes: ["Receiver", "Position", "Caster", "End"], sr: ["done:", "current:", "to come:"], etapesAria: "Setup steps",
-      pied: "This assistant only exists while the station is not configured.",
+      etapes: ["Receiver", "Position", "Caster", "Summary"], etapesAria: "Setup steps",
+      pied: "Choose a section or follow the steps with Next.",
+      enMesure: "A measurement is in progress. Wait for it to finish or use Next before switching sections.",
+      avantMesure: "To measure the position, first detect the receiver in step 1.",
+      incomplet: "Incomplete", bilan: "Summary", choixPos: "Choose an option for the base position.",
+      portMauvais: "The caster port must be between 1 and 65535.", cleMauvaise: "Invalid publishing public key.",
       e1: "1 · Connect the receiver",
       e1X: "Connect the receiver (USB, serial) then choose it. The station only listens: no command is sent to the receiver without your agreement.",
       source: "Receiver", aucunPort: "No serial port found: connect the receiver then refresh, or use a network receiver.",
@@ -132,7 +140,7 @@
       repere: "Frame", reperes: [["", "not given"], ["RGF93", "RGF93"], ["ETRS89", "ETRS89"], ["WGS84", "WGS84"], ["ITRF2020", "ITRF2020"]],
       origine: "Origin (optional)", origineX: "for example: IGN computation, with its date",
       mainNote: "If the position is that of a ground mark, add the antenna height to get the ARP; if it was computed with an unknown antenna (NONE) and a zero height, it is a mean phase centre: declare it as it is.",
-      lancez: "Start the measurement and wait for at least a few samples (or choose another option).", troisNombres: "Latitude, longitude and height are needed.",
+      lancez: "Start the measurement and wait for at least a few samples (or choose another option).", troisNombres: "Check latitude (−90 to 90°), longitude (−180 to 180°) and height (−500 to 9000 m).",
       pasFinie: "The measurement is not finished", pasFinieX: "Keep the current average?", garder: "Keep", continuer: "Continue the measurement",
       e3: "3 · Link to the caster", e3X: "The caster broadcasts your corrections to rovers: RTKC Hub or any other NTRIP caster. Its operator gives you this information.",
       hote: "Caster address", port: "Port", montage: "Mountpoint", ntrip: "NTRIP", versions: [["2", "version 2"], ["1", "version 1"], ["2tls", "version 2 over TLS"]],
@@ -152,8 +160,8 @@
   var S = {
     etape: 0, code: "", edition: "", ajout: false, ports: null, src: null, portLabel: "", tcp: "", baud: "", detect: null, entree: null,
     m: [null, null, null, null, null], cfgVisible: false, cfgOuvert: false,
-    pos: null, duree: "1800", survey: null, minuterie: 0, lat: "", lon: "", h: "", repere: "", origine: "", rapport: "", compris: null,
-    hote: "", portC: "2101", montage: "", ver: "2", util: "", mdp: "", nom: "", sid: "", cle: "", position: null, occupe: false, fini: false
+    pos: null, duree: "1800", survey: null, minuterie: 0, lat: "", lon: "", h: "", repere: "", origine: "", rapport: "", compris: null, repereLu: "", origineLue: "",
+    hote: "", portC: "2101", montage: "", ver: "2", util: "", mdp: "", nom: "", sid: "", cle: "", occupe: false, fini: false
   };
   function appel(chemin, corps, methode) {
     return SM.brut(chemin, { methode: methode || (corps === undefined ? "GET" : "POST"), corps: corps, entetes: { "x-setup-code": S.code } });
@@ -185,25 +193,37 @@
     var h = SM.texte(SM.esc(t.e1X)), ch = "";
     (S.ports || []).forEach(function (p, k) {
       ch += SM.bascule({ id: "port-" + k, titre: p.label, petit: p.device || p.path, radio: true, icone: "boitier",
-        actif: S.src && S.src.type === "port" && S.src.path === p.path, attrs: { "data-port": String(k) } });
+        actif: S.src && S.src.type === "port" && S.src.path === p.path, desactive: bloque(), attrs: { "data-port": String(k) } });
     });
-    ch += SM.bascule({ id: "src-tcp", titre: t.tcp, petit: t.tcpX, radio: true, icone: "liaisons", actif: !!(S.src && S.src.type === "tcp") });
+    ch += SM.bascule({ id: "src-tcp", titre: t.tcp, petit: t.tcpX, radio: true, icone: "liaisons", actif: !!(S.src && S.src.type === "tcp"), desactive: bloque() });
     h += '<div style="margin-top:16px">' + SM.choix(t.source, ch, "src") + "</div>";
     if (S.ports && !S.ports.length) { h += SM.note(SM.esc(t.aucunPort)); }
     var opts = [["", t.auto]].concat(["115200", "230400", "460800", "921600", "57600", "38400", "9600"].map(function (b) { return [b, b]; }));
-    h += SM.champs((S.src && S.src.type === "tcp" ? SM.champ({ id: "tcpaddr", label: t.adresse, valeur: S.tcp, hint: SM.esc(t.adresseX), attrs: { inputmode: "url", autocomplete: "off" } }) : "") +
-      SM.champ({ id: "baud", label: t.baud, options: opts, valeur: S.baud }), 2, { style: "margin-top:16px" });
+    h += SM.champs((S.src && S.src.type === "tcp" ? SM.champ({ id: "tcpaddr", label: t.adresse, valeur: S.tcp, hint: SM.esc(t.adresseX), desactive: bloque(), attrs: { inputmode: "url", autocomplete: "off" } }) : "") +
+      SM.champ({ id: "baud", label: t.baud, options: opts, valeur: S.baud, desactive: bloque() }), 2, { style: "margin-top:16px" });
     h += '<div style="margin-top:16px">' + msg(1) + "</div>";
-    var b = SM.bouton(t.actualiser, { id: "rescan", icone: "relancer" }) + SM.bouton(t.ecouter, { id: "detect", icone: "antenne", desactive: S.occupe }) +
+    var b = SM.bouton(t.actualiser, { id: "rescan", icone: "relancer", desactive: bloque() }) + SM.bouton(t.ecouter, { id: "detect", icone: "antenne", desactive: bloque() }) +
       (S.cfgVisible ? SM.bouton(S.cfgOuvert ? t.configFermer : t.configOuvrir, { id: "cfg-ouvrir", icone: "reglages", attrs: { "aria-expanded": S.cfgOuvert ? "true" : "false", "aria-controls": "p1c" } }) : "") +
-      SM.bouton(t.suivant, { id: "next1", genre: "principal", desactive: !(S.detect && S.detect.found) });
+      SM.bouton(t.suivant, { id: "next1", genre: "principal", desactive: bloque() || !reconnu() });
     h += '<div style="margin-top:16px">' + SM.boutons(b) + "</div>";
-    var p = SM.panneau({ col: "c8", icone: "antenne", titre: t.e1, corps: h, id: "p1" }) + panneauEtapes(t);
-    if (S.cfgVisible && S.cfgOuvert) { p += SM.panneau({ col: "c8", icone: "reglages", titre: t.config, corps: rx.html(SM.langue()), id: "p1c" }); }
+    var p = SM.panneau({ col: "c12", icone: "antenne", titre: t.e1, corps: h, id: "p1" });
+    if (S.cfgVisible && S.cfgOuvert) { p += SM.panneau({ col: "c12", icone: "reglages", titre: t.config, corps: rx.html(SM.langue()), id: "p1c" }); }
     return SM.grille(p);
   }
+  function reconnu() { return !!(S.entree && S.detect && S.detect.found); }
+  function enMesure() { return !!(S.survey && S.survey.running); }
+  function bloque() { return S.occupe || S.fini || rx.etat.occupe || enMesure(); }
   function panneauEtapes(t) {
-    return SM.panneau({ col: "c4", icone: "oeil", titre: t.etapesT, corps: SM.etapes(t.etapesAria, t.etapes, S.etape - 1, t.sr) + SM.note(SM.esc(t.pied)), id: "pe" });
+    var boutons = t.etapes.map(function (nom, i) {
+      var courant = i + 1 === S.etape;
+      return SM.bouton((i + 1) + " · " + nom, { genre: courant ? "principal" : "secondaire", desactive: bloque(),
+        attrs: { "data-etape": String(i + 1), "aria-current": courant ? "step" : null } });
+    });
+    function paire(i) {
+      return '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">' + boutons[i] + boutons[i + 1] + "</div>";
+    }
+    return '<nav id="pe" aria-label="' + SM.esc(t.etapesAria) + '">' + SM.champs(paire(0) + paire(2), 2) +
+      SM.note(SM.esc(enMesure() ? t.enMesure : t.pied)) + "</nav>";
   }
   function surveyHtml(t, lg) {
     var s = S.survey, h = "";
@@ -234,26 +254,26 @@
       p.arp_llh && p.point === "marker" ? [t.arp, llh(p.arp_llh)] : null
     ]);
     h += (p.warnings || []).map(function (w) { return SM.message("warn", "", SM.esc(w)); }).join("");
-    h += SM.champs(SM.champ({ id: "pf-frame", label: t.repere, valeur: p.frame || "", attrs: { maxlength: "32" } }) +
-      SM.champ({ id: "pf-origin", label: t.origine, valeur: p.origin || "", attrs: { maxlength: "160" } }), 2);
+    h += SM.champs(SM.champ({ id: "pf-frame", label: t.repere, valeur: S.repereLu, attrs: { maxlength: "32" } }) +
+      SM.champ({ id: "pf-origin", label: t.origine, valeur: S.origineLue, attrs: { maxlength: "160" } }), 2);
     h += SM.boutons(SM.bouton(t.utiliser, { id: "pf-use", genre: "principal" }) + SM.bouton(t.annuler, { id: "pf-cancel" }));
     return '<h3 style="margin:0;font-size:15.500px;font-weight:600">' + SM.esc(t.compris) + "</h3>" + h;
   }
   function etapePosition(t, lg) {
     var d = S.detect || {}, h = SM.texte(SM.esc(t.e2X));
-    var ch = SM.bascule({ id: "pos-survey", titre: t.mesurer, petit: t.mesurerX, radio: true, icone: "antenne", actif: S.pos === "survey", desactive: !d.position }) +
-      SM.bascule({ id: "pos-manual", titre: t.connue, petit: t.connueX, radio: true, icone: "position", actif: S.pos === "manual" }) +
-      SM.bascule({ id: "pos-later", titre: t.plusTard, petit: t.plusTardX, radio: true, icone: "horloge", actif: S.pos === "later" });
+    var ch = SM.bascule({ id: "pos-survey", titre: t.mesurer, petit: !reconnu() ? t.avantMesure : d.position ? t.mesurerX : t.sansPos, radio: true, icone: "antenne", actif: S.pos === "survey", desactive: S.occupe || !reconnu() || !d.position }) +
+      SM.bascule({ id: "pos-manual", titre: t.connue, petit: t.connueX, radio: true, icone: "position", actif: S.pos === "manual", desactive: S.occupe }) +
+      SM.bascule({ id: "pos-later", titre: t.plusTard, petit: t.plusTardX, radio: true, icone: "horloge", actif: S.pos === "later", desactive: S.occupe });
     h += '<div style="margin-top:16px">' + SM.choix(t.posQ, ch, "pos") + "</div>";
     var p = "";
     if (S.pos === "survey") {
-      h += SM.champs(SM.champ({ id: "dur", label: t.duree, options: t.durees, valeur: S.duree }), 2, { style: "margin-top:16px" }) +
-        '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.demarrer, { id: "survey", icone: "horloge", desactive: !!(S.survey && S.survey.running) })) + "</div>" +
+      h += SM.champs(SM.champ({ id: "dur", label: t.duree, options: t.durees, valeur: S.duree, desactive: bloque() }), 2, { style: "margin-top:16px" }) +
+        '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.demarrer, { id: "survey", icone: "horloge", desactive: bloque() || !reconnu() || !d.position })) + "</div>" +
         '<div style="margin-top:16px" id="sres">' + surveyHtml(t, lg) + "</div>";
     }
     h += '<div style="margin-top:16px">' + msg(2) + "</div>";
-    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back2" }) + SM.bouton(t.suivant, { id: "next2", genre: "principal" })) + "</div>";
-    p += SM.panneau({ col: "c8", icone: "position", titre: t.e2, corps: h, id: "p2" }) + panneauEtapes(t);
+    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back2", desactive: bloque() }) + SM.bouton(t.suivant, { id: "next2", genre: "principal", desactive: S.occupe })) + "</div>";
+    p += SM.panneau({ col: "c12", icone: "position", titre: t.e2, corps: h, id: "p2" });
     if (S.pos === "manual") {
       var r = SM.texte(SM.esc(t.rapportX)) + '<div style="margin-top:16px">' +
         SM.champ({ id: "pf-text", label: t.rapport, zone: true, valeur: S.rapport, lignes: 8 }) + "</div>" +
@@ -282,42 +302,54 @@
       SM.champ({ id: "sid", label: t.sid, valeur: S.sid, hint: SM.esc(t.sidX), attrs: { inputmode: "numeric" } }) +
       SM.champ({ id: "releaseKey", label: t.cle, valeur: S.cle, hint: SM.esc(t.cleX), attrs: { maxlength: "52", autocomplete: "off", spellcheck: "false" } }), 2, { style: "margin-top:16px" });
     h += '<div style="margin-top:16px">' + msg(3) + "</div>";
-    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back3" }) + SM.bouton(t.essayer, { id: "test", icone: "liaisons", desactive: S.occupe }) +
-      SM.bouton(t.suivant, { id: "next3", genre: "principal" })) + "</div>";
-    return SM.grille(SM.panneau({ col: "c8", icone: "liaisons", titre: t.e3, corps: h, id: "p3" }) + panneauEtapes(t));
+    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back3", desactive: bloque() }) + SM.bouton(t.essayer, { id: "test", icone: "liaisons", desactive: S.occupe }) +
+      SM.bouton(t.suivant, { id: "next3", genre: "principal", desactive: bloque() })) + "</div>";
+    return SM.grille(SM.panneau({ col: "c12", icone: "liaisons", titre: t.e3, corps: h, id: "p3" }));
   }
   function casterCorps() {
     var v = S.ver;
-    return { host: S.hote.trim(), port: Number(S.portC) || 2101, mountpoint: S.montage.trim(), user: S.util.trim() || null, password: S.mdp,
+    return { host: S.hote.trim(), port: Number(S.portC), mountpoint: S.montage.trim(), user: S.util.trim() || null, password: S.mdp,
       version: v === "1" ? 1 : 2, tls: v === "2tls" };
   }
   function etapeFin(t) {
-    var inp = S.entree || {}, p = S.position, c = casterCorps();
-    var h = SM.texte(SM.esc(t.e4X)) + SM.kv([
-      [t.rRecepteur, inp.kind === "tcp" ? t.reseau(inp.address) : t.serie(inp.device, inp.baud)],
-      [t.rPosition, p ? fx(p.lat, 7) + "°, " + fx(p.lon, 7) + "°, " + fx(p.h, 2) + " m" : t.celleRx],
-      [t.rCaster, c.host + ":" + c.port + " / " + c.mountpoint + " (NTRIP " + c.version + (c.tls ? t.surTls : "") + ")"],
-      [t.rNom, S.nom.trim() || "—"], [t.rCle, S.cle.trim() || "—"], [t.rSid, S.sid.trim() || t.celuiRx]]);
+    var inp = S.entree, p = positionChoisie(), c = casterCorps(), erreur = erreurCaster(t, c);
+    var pret = reconnu() && p !== undefined && !erreur;
+    var h = (pret ? SM.texte(SM.esc(t.e4X)) : "") + '<div style="font:500 14.5px \'IBM Plex Mono\',ui-monospace,monospace;color:var(--ink);overflow-wrap:anywhere">' + SM.kv([
+      [t.rRecepteur, !reconnu() ? t.incomplet : inp.kind === "tcp" ? t.reseau(inp.address) : t.serie(inp.device, inp.baud)],
+      [t.rPosition, p === undefined ? t.incomplet + " · " + erreurPosition(t) : p ? fx(p.lat, 7) + "°, " + fx(p.lon, 7) + "°, " + fx(p.h, 2) + " m" : t.celleRx],
+      [t.rCaster, erreur ? t.incomplet + " · " + erreur : c.host + ":" + c.port + " / " + c.mountpoint + " (NTRIP " + c.version + (c.tls ? t.surTls : "") + ")"],
+      [t.rNom, S.nom.trim() || "—"], [t.rCle, S.cle.trim() || "—"], [t.rSid, S.sid.trim() || t.celuiRx]]) + "</div>";
     h += '<div style="margin-top:16px">' + msg(4) + "</div>";
-    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back4", desactive: S.fini }) + SM.bouton(t.enregistrer, { id: "save", genre: "principal", desactive: S.occupe || S.fini })) + "</div>";
-    return SM.grille(SM.panneau({ col: "c8", icone: "ok", titre: t.e4, corps: h, id: "p4" }) + panneauEtapes(t));
+    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.retour, { id: "back4", desactive: bloque() }) + SM.bouton(t.enregistrer, { id: "save", genre: "principal", desactive: bloque() || !pret })) + "</div>";
+    return SM.grille(SM.panneau({ col: "c12", icone: pret ? "ok" : "oeil", titre: pret ? t.e4 : t.bilan, corps: h, id: "p4" }));
   }
   function contenu(lg) {
     var t = T[lg];
     var lead = S.edition ? t.leadEd(S.edition) : t.lead;
     var h = SM.entetePage(S.ajout ? t.h1Ajout : t.h1, SM.esc(lead), "");
-    return h + [etapeCode, etapeRecepteur, etapePosition, etapeCaster, etapeFin][S.etape](t, lg);
+    return h + (S.etape ? panneauEtapes(t) : "") + [etapeCode, etapeRecepteur, etapePosition, etapeCaster, etapeFin][S.etape](t, lg);
   }
 
   // ---- Actions
-  function aller(n) { S.etape = n; coq.rendre(); window.scrollTo(0, 0); var h = document.querySelector("[data-lang]:not([hidden]) main h1"); if (h) { h.setAttribute("tabindex", "-1"); h.focus(); } }
+  function aller(n) {
+    poser(4, null); S.etape = n; coq.rendre(); window.scrollTo(0, 0);
+    var h = document.querySelector("[data-lang]:not([hidden]) main h1");
+    if (h) { h.setAttribute("tabindex", "-1"); h.focus(); }
+  }
   function poser(k, m) { S.m[k] = m; }
   function lister() {
-    return appel("/api/setup/ports").then(function (r) { S.ports = r.ports || []; S.ajout = !!r.add; coq.rendre(); },
-      function (e) { poser(1, ["err", e.message]); coq.rendre(); });
+    return appel("/api/setup/ports").then(function (r) { S.ports = r.ports || []; S.ajout = !!r.add; },
+      function (e) { poser(1, ["err", e.message]); }).then(function () { if (S.etape === 1) { coq.rendre(); } });
+  }
+  function oublierDetection() {
+    S.detect = null; S.entree = null; S.cfgVisible = false; S.cfgOuvert = false; S.cfgEntree = null;
+    S.survey = null;
+    if (S.pos === "survey") { S.pos = null; poser(2, null); }
+    poser(1, null); rx.reset();
   }
   function choisirSource(src, label) {
-    S.src = src; S.portLabel = label || ""; S.detect = null; S.cfgVisible = false; S.cfgOuvert = false; poser(1, null); rx.reset(); coq.rendre();
+    if (S.src && S.src.type === src.type && S.src.path === src.path) { return; }
+    S.src = src; S.portLabel = label || ""; oublierDetection(); coq.rendre();
   }
   function entreeCourante() {
     if (S.src && S.src.type === "tcp") { return { kind: "tcp", address: S.tcp.trim() }; }
@@ -340,7 +372,7 @@
   function ecouter() {
     var t = T[SM.langue()], inp = entreeCourante();
     if (!inp || (inp.kind === "tcp" && !inp.address)) { poser(1, ["warn", t.choisir]); coq.rendre(); return; }
-    S.occupe = true; poser(1, ["info", t.ecoute(inp.kind === "serial" && !inp.baud)]); coq.rendre();
+    oublierDetection(); S.occupe = true; poser(1, ["info", t.ecoute(inp.kind === "serial" && !inp.baud)]); coq.rendre();
     appel("/api/setup/detect", inp).then(function (r) {
       S.detect = r;
       if (r.found) {
@@ -357,34 +389,49 @@
     }, function (e) { poser(1, ["err", e.message]); }).then(function () { S.occupe = false; coq.rendre(); });
   }
   function sonder() {
+    var minuterie = S.minuterie;
     appel("/api/setup/survey").then(function (s) {
+      if (!enMesure() || S.minuterie !== minuterie) { return; }
       var t = T[SM.langue()];
       S.survey = s;
       if (!s.running) { clearInterval(S.minuterie); if (s.mean) { poser(2, ["ok", t.mesureFinie]); } coq.rendre(); return; }
       var z = document.querySelector("[data-lang]:not([hidden]) #sres");
       // Zone absente (autre choix de position, autre étape) : rien à redessiner.
       if (z) { z.innerHTML = surveyHtml(t, SM.langue()); }
-    }, function () { clearInterval(S.minuterie); });
+    }, function (e) {
+      if (!enMesure() || S.minuterie !== minuterie) { return; }
+      clearInterval(S.minuterie); S.survey = null; poser(2, ["err", e.message]); coq.rendre();
+    });
   }
   function choixPosition() {
     var t = T[SM.langue()];
     poser(2, S.pos === "later" ? ["info", "", SM.esc(t.plusTardNote)] : S.pos === "survey" && !(S.detect && S.detect.position) ? ["warn", "", SM.esc(t.sansPos)] : null);
     coq.rendre();
   }
+  // null signifie « plus tard » explicitement choisi, undefined une étape à compléter.
   function positionChoisie() {
-    if (S.pos === "survey") { return S.survey && S.survey.mean ? S.survey.mean : undefined; }
+    if (S.pos === "later") { return null; }
+    var p;
+    if (S.pos === "survey" && reconnu() && S.detect.position && S.survey) { p = S.survey.mean; }
     if (S.pos === "manual") {
-      var n = [S.lat, S.lon, S.h].map(function (v) { return parseFloat(String(v).replace(",", ".")); });
-      return n.every(Number.isFinite) ? { lat: n[0], lon: n[1], h: n[2] } : undefined;
+      var n = [S.lat, S.lon, S.h].map(function (v) {
+        var s = v.trim().replace(",", ".");
+        return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s) ? Number(s) : NaN;
+      });
+      p = { lat: n[0], lon: n[1], h: n[2] };
     }
-    return null;
+    if (p && [p.lat, p.lon, p.h].every(Number.isFinite) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180 && p.h >= -500 && p.h <= 9000) { return p; }
+    return undefined;
+  }
+  function erreurPosition(t) {
+    return !S.pos ? t.choixPos : S.pos === "survey" ? t.lancez : t.troisNombres;
   }
   function suivant2() {
     var t = T[SM.langue()], p = positionChoisie();
-    if (p === undefined) { poser(2, ["warn", "", SM.esc(S.pos === "survey" ? t.lancez : t.troisNombres)]); coq.rendre(); return; }
+    if (p === undefined) { poser(2, ["warn", "", SM.esc(erreurPosition(t))]); coq.rendre(); return; }
     var go = function () {
       if (S.survey && S.survey.running) { appel("/api/setup/survey", undefined, "DELETE").catch(function () { return null; }); clearInterval(S.minuterie); S.survey.running = false; }
-      S.position = p; aller(3);
+      aller(3);
     };
     if (S.survey && S.survey.running && S.pos === "survey") {
       var app = document.querySelector("[data-lang]:not([hidden]) > .app");
@@ -396,41 +443,46 @@
   function lireRapport() {
     var t = T[SM.langue()];
     if (!S.rapport.trim()) { return; }
-    appel("/api/position/parse", { text: S.rapport }).then(function (r) { S.compris = r; poser(5, null); },
+    appel("/api/position/parse", { text: S.rapport }).then(function (r) {
+      S.compris = r; S.repereLu = r.frame || ""; S.origineLue = r.origin || ""; poser(5, null);
+    },
       function (e) { S.compris = null; poser(5, ["err", t.illisible, SM.esc(e.message)]); }).then(function () { coq.rendre(); });
   }
   function utiliserRapport() {
     var t = T[SM.langue()], p = S.compris, l = p.arp_llh || p.llh;
-    var f = document.querySelector("[data-lang]:not([hidden]) #pf-frame"), o = document.querySelector("[data-lang]:not([hidden]) #pf-origin");
     if (!l) { poser(5, ["warn", "", SM.esc(t.ecefSeul)]); coq.rendre(); return; }
     S.lat = String(l[0]); S.lon = String(l[1]); S.h = String(l[2]);
-    S.repere = f ? f.value.trim() : (p.frame || ""); S.origine = o ? o.value.trim() : (p.origin || "");
+    S.repere = S.repereLu.trim(); S.origine = S.origineLue.trim();
     S.compris = null; poser(5, ["ok", t.reprise]); coq.rendre();
   }
-  function verifierCaster(t, k) {
-    var c = casterCorps();
-    if (!c.host || !c.mountpoint || !c.password) { poser(k, ["warn", "", SM.esc(t.necessaires)]); return null; }
-    return c;
+  function erreurCaster(t, c, essai) {
+    if (!c.host || !c.mountpoint || !c.password) { return t.necessaires; }
+    if (!/^\d+$/.test(S.portC.trim()) || c.port < 1 || c.port > 65535) { return t.portMauvais; }
+    if (essai) { return null; }
+    var sid = S.sid.trim(), cle = S.cle.trim();
+    if (sid && (!/^\d+$/.test(sid) || Number(sid) > 4095)) { return t.sidMauvais; }
+    // Même format que st_public_key_valid : base64 canonique de 32 octets.
+    if (cle && !/^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(cle)) { return t.cleMauvaise; }
+    return null;
   }
   function essayer() {
-    var t = T[SM.langue()], c = verifierCaster(t, 3);
-    if (!c) { coq.rendre(); return; }
+    var t = T[SM.langue()], c = casterCorps(), erreur = erreurCaster(t, c, true);
+    if (erreur) { poser(3, ["warn", "", SM.esc(erreur)]); coq.rendre(); return; }
     S.occupe = true; poser(3, ["info", t.essai]); coq.rendre();
     appel("/api/setup/test-caster", c).then(function (r) { poser(3, [r.ok ? "ok" : "err", r.ok ? t.essaiOk : t.essaiErr, SM.esc(r.message || "")]); },
       function (e) { poser(3, ["err", t.essaiErr, SM.esc(e.message)]); }).then(function () { S.occupe = false; coq.rendre(); });
   }
   function suivant3() {
-    var t = T[SM.langue()], c = verifierCaster(t, 3);
-    if (!c) { coq.rendre(); return; }
-    var sid = S.sid.trim();
-    if (sid && !(/^\d+$/.test(sid) && Number(sid) >= 0 && Number(sid) <= 4095)) { poser(3, ["warn", "", SM.esc(t.sidMauvais)]); coq.rendre(); return; }
+    var t = T[SM.langue()], erreur = erreurCaster(t, casterCorps());
+    if (erreur) { poser(3, ["warn", "", SM.esc(erreur)]); coq.rendre(); return; }
     poser(3, null); aller(4);
   }
   function enregistrer() {
-    var t = T[SM.langue()], sid = S.sid.trim(), manuel = S.pos === "manual" && S.position;
-    var corps = { name: S.nom.trim(), update_signing_key: S.cle.trim() || null, input: S.entree, position: S.position,
+    var t = T[SM.langue()], sid = S.sid.trim(), manuel = S.pos === "manual", p = positionChoisie(), c = casterCorps();
+    if (bloque() || !reconnu() || p === undefined || erreurCaster(t, c)) { return; }
+    var corps = { name: S.nom.trim(), update_signing_key: S.cle.trim() || null, input: S.entree, position: p,
       frame: manuel && S.repere ? S.repere : null, origin: manuel && S.origine ? S.origine : null,
-      station_id: sid ? Number(sid) : null, caster: casterCorps() };
+      station_id: sid ? Number(sid) : null, caster: c };
     S.occupe = true; coq.rendre();
     appel("/api/setup/save", corps).then(function () {
       S.fini = true; poser(4, ["ok", t.enregistre, SM.esc(t.enregistreX)]); coq.rendre();
@@ -461,27 +513,42 @@
       });
       return;
     }
+    main.querySelectorAll("#pe [data-etape]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var n = Number(b.getAttribute("data-etape"));
+        if (!bloque() && n !== S.etape) { aller(n); }
+      });
+    });
     main.querySelectorAll("[data-port]").forEach(function (b) {
       b.addEventListener("click", function () { var p = S.ports[Number(b.getAttribute("data-port"))]; choisirSource({ type: "port", path: p.path }, p.label + " " + (p.device || "")); });
     });
     lie("src-tcp", "click", function () { choisirSource({ type: "tcp" }, ""); var a = document.querySelector("[data-lang]:not([hidden]) #tcpaddr"); if (a) { a.focus(); } });
-    champ("tcpaddr", "tcp"); lie("baud", "change", function (ev) { S.baud = ev.target.value; S.detect = null; S.cfgVisible = false; coq.rendre(); });
+    champ("tcpaddr", "tcp");
+    lie("tcpaddr", "input", function () {
+      if (S.detect || S.cfgVisible) { oublierDetection(); coq.rendre(); }
+    });
+    lie("baud", "change", function (ev) { S.baud = ev.target.value; oublierDetection(); coq.rendre(); });
     lie("rescan", "click", lister);
     lie("detect", "click", ecouter);
     lie("cfg-ouvrir", "click", function () { S.cfgOuvert = !S.cfgOuvert; coq.rendre(); });
-    lie("next1", "click", function () { S.pos = S.detect && S.detect.position ? "survey" : "manual"; aller(2); choixPosition(); });
+    lie("next1", "click", function () {
+      if (!S.pos) { S.pos = S.detect.position ? "survey" : "manual"; }
+      aller(2);
+    });
     if (S.cfgOuvert) { rx.brancher(main); }
     lie("pos-survey", "click", function () { S.pos = "survey"; choixPosition(); });
     lie("pos-manual", "click", function () { S.pos = "manual"; choixPosition(); });
     lie("pos-later", "click", function () { S.pos = "later"; choixPosition(); });
     champ("dur", "duree");
     lie("survey", "click", function () {
+      S.occupe = true; poser(2, null); coq.rendre();
       appel("/api/setup/survey", { input: S.entree, seconds: Number(S.duree) }).then(function () {
-        S.survey = { running: true, seconds: Number(S.duree), elapsed_s: 0 }; coq.rendre();
+        S.occupe = false; S.survey = { running: true, seconds: Number(S.duree), elapsed_s: 0 }; coq.rendre();
         clearInterval(S.minuterie); S.minuterie = setInterval(sonder, 2000); sonder();
-      }, function (e) { poser(2, ["err", e.message]); coq.rendre(); });
+      }, function (e) { S.occupe = false; poser(2, ["err", e.message]); coq.rendre(); });
     });
     champ("pf-text", "rapport"); lie("pf-read", "click", lireRapport);
+    champ("pf-frame", "repereLu"); champ("pf-origin", "origineLue");
     lie("pf-use", "click", utiliserRapport); lie("pf-cancel", "click", function () { S.compris = null; coq.rendre(); });
     ["lat", "lon", "h", "origine"].forEach(function (k) { champ(k, k); }); champ("repere", "repere");
     lie("back2", "click", function () { aller(1); }); lie("next2", "click", suivant2);

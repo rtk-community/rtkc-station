@@ -582,6 +582,44 @@ def age_des_recues(recues, env_t, debut_ns, fin_ns):
     return out
 
 
+def verifier_types(port, echec):
+    """Les compteurs de la Station ne sont pas un accusé de réception du caster.
+    Sur cette boucle locale, encadrer le relevé par deux lectures indépendantes du caster."""
+    with R.v:
+        avant = {k: dict(v) for k, v in R.types.items()}
+    vue, _, _ = api(port, '/api/vigie/rtcm')
+    if not vue.get('known') or not vue.get('since_ms') or len(vue['outputs']) != 3:
+        echec('relevé RTCM des trois sorties indisponible')
+        return
+    for i, sortie in enumerate(vue['outputs']):
+        nom = f'ESSAI{i + 1}'
+        point = 'caster:' + nom
+        if (sortie['chain'], sortie['index'], sortie['mountpoint']) != ('base', i, nom):
+            echec(f'{nom} : mauvaise destination du relevé RTCM')
+        par_type = {x['type']: x for x in sortie['types']}
+        if not par_type[1005]['produced'] or not par_type[1077]['sent']:
+            echec(f'{nom} : production de 1005 ou écriture de 1077 manquante')
+        if nom == 'ESSAI3':
+            for t in (1005, 1006, 1033):
+                x = par_type[t]
+                if x['state'] != 'excluded' or x['reason'] != 'keep' or x['sent'] or x['last_ms'] is not None:
+                    echec(f'{nom} : {t} non exclue par la sélection de la sortie')
+        elif not par_type[1005]['sent'] or not par_type[1005]['last_ms']:
+            echec(f'{nom} : dernière transmission de 1005 absente')
+        # Le noyau et le lecteur peuvent encore avoir des octets en attente.
+        fin = time.monotonic() + 2
+        while True:
+            with R.v:
+                apres = dict(R.types.get(point, {}))
+            if all(x['sent'] <= apres.get(t, 0) for t, x in par_type.items()) or time.monotonic() >= fin:
+                break
+            time.sleep(0.01)
+        for t in set(avant.get(point, {})) | set(par_type):
+            if t not in par_type or not avant.get(point, {}).get(t, 0) <= par_type[t]['sent'] <= apres.get(t, 0):
+                echec(f'{nom} : compteur {t} incompatible avec les réceptions du caster')
+    return vue
+
+
 def principal():
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     a.add_argument('--station', required=True)
@@ -670,6 +708,8 @@ def principal():
                 break
             time.sleep(0.2)
         resultat['premiere_observation_caster_ms'] = round(premiere, 1) if premiere else None
+        if o.scenario == 's1' and not o.capture:
+            resultat['rtcm'] = verifier_types(ports['api'], echec)
         statut, _, _ = api(ports['api'], '/api/status')
         resultat['statut'] = {'version': statut.get('version'), 'edition': statut.get('edition'),
                               'sante': statut.get('health'), 'raison': statut.get('health_reason'),
@@ -738,6 +778,8 @@ def principal():
         for p in ('caster:ESSAI1', 'caster:ESSAI2'):
             if o.scenario == 's1' and not (types.get(p) or {}).get(1005):
                 echec(f'{p} : aucune 1005 (position déclarée) reçue')
+        if o.scenario == 's1' and any(t in types.get('caster:ESSAI3', {}) for t in (1005, 1006, 1033)):
+            echec('ESSAI3 : message exclu reçu par le caster')
         resultat['ressources'] = {
             'cpu_pct': centiles([e['cpu_pct'] for e in sondes.echantillons if e['t_s'] * 1e9 >= o.chauffe * 1e9]),
             'rss_kib_debut_fin_max': [sondes.echantillons[0]['rss_kib'], sondes.echantillons[-1]['rss_kib'],

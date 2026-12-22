@@ -24,6 +24,12 @@
   var suivi = null; // minuterie de l'interrogation (3 s)
   var trouves = null; // résultat de la recherche du hub
   var versDebut = false; // « Relier à un autre hub » : formulaire de départ
+  var viserRemplacement = location.hash === "#remplacement", redessiner;
+  window.addEventListener("hashchange", function () {
+    viserRemplacement = location.hash === "#remplacement";
+    if (viserRemplacement && redessiner) { redessiner(); }
+  });
+  var envoi = false; // le hub n'a pas encore confirmé la demande
   var T = {
     fr: {
       h1: "Appairage avec le hub", sous: "Relier un récepteur au hub, comme on appaire un appareil : la station envoie une demande, l'administrateur du hub vérifie le code et accepte. Aucun fichier à modifier.",
@@ -45,7 +51,8 @@
       p2: "S'il est différent, l'administrateur ne doit pas accepter : un autre appareil s'est peut-être glissé entre les deux. La station n'enregistre la liaison que si la réponse du hub correspond à sa demande.",
       relier: "Relier un récepteur au hub", recepteurL: "Récepteur", nomBase: "Nom de base proposé", nomBaseHint: "Calculé par la station d'après le récepteur ; le hub peut en choisir un autre.",
       adresse: "Adresse du hub", adresseHint: "Donnée par l'administrateur du réseau (adresse IP ou nom).", port: "Port",
-      envoiPos: "Envoyer la position approchée", envoiPosTxt: "Arrondie à 1 km. Aide l'administrateur à reconnaître la base. Toujours envoyée quand la position est déclarée.",
+      envoiPosTxt: "Si la position est déclarée, la demande inclut la position arrondie à 1 km pour aider à reconnaître la base.",
+      aucune: "Aucune demande envoyée", envoi: "Envoi de la demande…", envoyer: "Envoyer la demande",
       relierB: "Relier au hub", comment: "Comment ça se passe",
       commentTxt: "Comptez quelques minutes, selon la disponibilité de l'administrateur. Sans réponse, la demande expire au bout de 10 min ; on peut la relancer.",
       refusee: function (r) { return "Demande refusée · " + r; }, refuseeA: function (h) { return "refusée à " + h; }, expiree: function (r) { return "Demande expirée · " + r; },
@@ -89,7 +96,8 @@
       p2: "If it differs, the administrator must not accept: another device may have slipped in between. The station only saves the link if the hub's answer matches its request.",
       relier: "Link a receiver to the hub", recepteurL: "Receiver", nomBase: "Proposed base name", nomBaseHint: "Computed by the station from the receiver; the hub may choose another.",
       adresse: "Hub address", adresseHint: "Given by the network administrator (IP address or name).", port: "Port",
-      envoiPos: "Send the approximate position", envoiPosTxt: "Rounded to 1 km. Helps the administrator recognise the base. Always sent when the position is declared.",
+      envoiPosTxt: "If a position is declared, the request includes the position rounded to 1 km to help identify the base.",
+      aucune: "No request sent", envoi: "Sending request…", envoyer: "Send the request",
       relierB: "Link to the hub", comment: "How it works",
       commentTxt: "Allow a few minutes, depending on the administrator. Without an answer, the request expires after 10 min; it can be sent again.",
       refusee: function (r) { return "Request refused · " + r; }, refuseeA: function (h) { return "refused at " + h; }, expiree: function (r) { return "Request expired · " + r; },
@@ -164,12 +172,11 @@
       if (e.s === "fait") { col = "var(--ok)"; rond = "border:1.5px solid var(--ok);background:" + VR.a("var(--ok)", 12) + ";color:var(--okt)"; }
       else if (e.s === "attente") { col = "var(--warn)"; rond = "border:1.5px solid var(--warn);background:" + VR.a("var(--warn)", 12) + ";color:var(--warnt)"; }
       else if (e.s === "refus") { col = "var(--err)"; rond = "border:1.5px solid var(--err);background:" + VR.a("var(--err)", 12) + ";color:var(--errt)"; }
-      else if (e.s === "debut") { col = "var(--mut)"; rond = "border:1.5px solid var(--mut);background:" + VR.a("var(--mut)", 12) + ";color:var(--mut)"; }
       else { rond = "border:1.5px solid var(--mut);background:transparent;color:var(--mut)"; }
-      var ic = e.s === "fait" ? VR.ico("check", 15, col, 2.2) : e.s === "attente" || e.s === "debut" ? VR.ico("clock", 15, col, 2.2) : e.s === "refus" ? VR.ico("stop", 15, col, 2.2)
+      var ic = e.s === "fait" ? VR.ico("check", 15, col, 2.2) : e.s === "attente" ? VR.ico("clock", 15, col, 2.2) : e.s === "refus" ? VR.ico("stop", 15, col, 2.2)
         : "<span style=\"font:600 12px 'IBM Plex Mono',ui-monospace,monospace\">" + (i + 1) + "</span>";
-      var sr = e.s === "fait" ? t.fait : e.s === "refus" ? t.refuseE : e.s === "attente" || e.s === "debut" ? t.enCoursE : t.aVenir;
-      var fort = e.s === "attente" || e.s === "refus" || e.s === "debut";
+      var sr = e.s === "fait" ? t.fait : e.s === "refus" ? t.refuseE : e.s === "attente" ? t.enCoursE : t.aVenir;
+      var fort = e.s === "attente" || e.s === "refus";
       return '<li style="display:flex;gap:12px;align-items:center;padding:8px 0"><span class="sr" style="position:absolute;left:-9999px">' + esc(sr) + '</span><span style="width:28px;height:28px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;' +
         rond + '">' + ic + '</span><span style="flex:1;font-size:14px;color:' + (e.s === "fait" || fort ? "var(--ink)" : "var(--ink2)") + ";font-weight:" + (fort ? 600 : 400) + '">' + esc(e.t) +
         '</span><span style="font-family:' + VR.MONO + ';font-size:12px;color:var(--mut)">' + esc(e.h || "") + "</span></li>";
@@ -189,7 +196,7 @@
     var lignes = s.rx.map(function (q, i) {
       var enDemande = s.flow && s.flow.pipelines.indexOf(q.id) >= 0;
       var chip, quand = "—", act;
-      if (enDemande && (s.vue === "refused" || s.vue === "expired")) { chip = VR.chipc("err", t.refuseeT); quand = s.mem && s.mem.refus ? jour(s.mem.refus, lg) : "—"; act = [t.relancer, "relancer"]; }
+      if (enDemande && (s.vue === "refused" || s.vue === "expired")) { chip = VR.chipc("err", s.vue === "expired" ? t.cExpire : t.refuseeT); quand = s.mem && s.mem.refus ? jour(s.mem.refus, lg) : "—"; act = [t.relancer, "relancer"]; }
       else if (enDemande) { chip = VR.chipc("warn", t.attente); quand = jour(Date.now() - (s.flow.ttl_ms - s.flow.remaining_ms), lg); act = [t.annuler, "annuler"]; }
       else if (q.hub_link) { var dj = depuis(d, q.id); chip = VR.chipc("ok", t.reliee); quand = dj ? jour(dj, lg) : t.inconnu; act = [t.refaire, "refaire:" + q.id]; }
       else { chip = VR.chipc("mut", t.pasReliee); act = [t.relierB, "choisir:" + q.id]; }
@@ -202,6 +209,16 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], s = etat(d), q = s.cible;
+    // L'index ouvre seulement le formulaire. Une demande en cours garde la priorité.
+    if (viserRemplacement && !s.flow && !envoi) {
+      var relie = q && q.hub_link ? q : s.rx.find(function (rx) { return rx.hub_link; });
+      if (relie) {
+        versDebut = true;
+        VR.brouillon["ap:rx"] = VR.val("ap:rx", relie.id);
+        VR.brouillon["ap:host"] = VR.val("ap:host", "");
+        s = etat(d); q = s.cible;
+      }
+    }
     var nomRx = q ? t.rx(s.n, VR.libelle(d, q.id)) : t.rx(1, "");
     var chip, html = "";
     var flow = s.flow, poll = d.page.poll || {};
@@ -253,15 +270,16 @@
     } else {
       chip = VR.chipc("mut", t.cDebut(s.n));
       var hint = d.page.set.pairing_hint || {}, last = hubHote(hint.last || (hint.known || [])[0] || ""), hp = last.split(":");
-      html = VR.card("c7", VR.panelHead("hub", t.relier) + '<div class="fg fg2">' +
+      var etatEnvoi = envoi ? t.envoi : d.page.rgErreur ? t.inconnu : d.status && d.status.logged_in ? t.aucune : t.connexion;
+      html = VR.card("c7", VR.panelHead("hub", t.relier) +
+        '<p role="status" style="margin:0 0 16px;font-weight:600">' + esc(etatEnvoi) + '</p><div class="fg fg2">' +
         VR.fd({ label: t.recepteurL, ctl: "select", value: q ? q.id : "", k: "ap:rx", options: s.rx.map(function (x, i) { return [x.id, (i + 1) + " · " + VR.libelle(d, x.id)]; }) }) +
         VR.fd({ label: t.nomBase, value: q ? (preview(s, q.id).mountpoints || [])[0] || "" : "", ro: true, hint: t.nomBaseHint }) +
         VR.fd({ label: t.adresse, value: VR.val("ap:host", hp[0] || ""), k: "ap:host", hint: t.adresseHint }) +
         VR.fd({ label: t.port, value: VR.val("ap:port", hp[1] || "8443"), k: "ap:port", attrs: ' inputmode="numeric"' }) + "</div>" +
-        '<div style="display:flex;align-items:center;gap:14px;padding:16px 0 4px;margin-top:8px;border-top:1px solid var(--line)"><div style="flex:1"><div style="font-weight:600;font-size:14.5px">' + esc(t.envoiPos) +
-        '</div><div style="font-size:13.5px;color:var(--ink2)">' + esc(t.envoiPosTxt) + "</div></div>" + '<span role="img" aria-label="' + esc(t.envoiPos + " : " + (lg === "fr" ? "activé" : "on")) + '" style="position:relative;display:inline-block;width:38px;height:22px;border-radius:11px;flex:none;background:var(--ink)"><span style="position:absolute;top:3px;left:19px;width:16px;height:16px;border-radius:50%;background:var(--bg)"></span></span>' + "</div>" +
-        '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' + VR.btn(t.relierB, "arrow", "pri", ' data-ra="relier"') + "</div>") +
-        VR.card("c5", VR.panelHead("eye", t.comment) + etapes(t, lg, [{ s: "debut", t: t.e1 }, { s: "", t: t.e2 }, { s: "", t: t.e3 }, { s: "", t: t.e4 }]) +
+        VR.swRow(t.position, t.envoiPosTxt, "") +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' + VR.btn(t.relierB, "arrow", envoi ? "off" : "pri", ' data-ra="relier"') + "</div>") +
+        VR.card("c5", VR.panelHead("eye", t.comment) + etapes(t, lg, [{ s: envoi ? "attente" : "", t: t.envoyer }, { s: "", t: t.e2 }, { s: "", t: t.e3 }, { s: "", t: t.e4 }]) +
           VR.p(t.commentTxt, "margin:12px 0 0;font-size:13px;color:var(--mut);line-height:1.5"));
     }
     var page = VR.ph(t.h1, t.sous, chip) + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
@@ -302,6 +320,12 @@
 
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], s = etat(d);
+    redessiner = o.rendre;
+    if (viserRemplacement) {
+      viserRemplacement = false;
+      var hote = main.querySelector('[data-k="ap:host"]');
+      if (hote) { hote.focus({ preventScroll: true }); hote.scrollIntoView({ block: "center" }); }
+    }
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     VR.brancherChamps(main, o);
     if (s.vue === "pending") { interroger(o, lg); }
@@ -329,10 +353,13 @@
     if (poll && poll.state === "confirmation_pending" && dit !== "confirmation") { dit = "confirmation"; VR.annoncer(o, t.confirmation, ""); }
     if (!poll || poll.state !== "confirmation_pending") { dit = null; }
     var demarrer = function (url, ids, remplacer) {
-      memo({ etat: "pending", url: url, pipelines: ids });
+      if (envoi) { return; }
+      envoi = true;
       VR.ecrire(o, lg, "/api/pairing/start", { url: url, pipeline: ids[0], pipelines: ids, replace: !!remplacer }).then(function (r) {
-        var m = souvenir() || {}; m.code = r.code; memo(m); versDebut = false; VR.annoncer(o, "", ""); o.rafraichir();
-      }, function () { /* affiché */ });
+        memo({ etat: "pending", url: url, pipelines: ids, code: r.code });
+        versDebut = false;
+        return o.rafraichir().then(function () { envoi = false; VR.annoncer(o, "", ""); });
+      }, function () { envoi = false; o.rendre(); });
     };
     on("relier", function (b) {
       var sec = b.closest("section"), host = (VR.val("ap:host", "") || (sec.querySelector('[data-k="ap:host"]') || {}).value || "").trim();
