@@ -16,11 +16,13 @@ button:hover{filter:brightness(1.12)}
 .top{background:var(--p);border-bottom:1px solid var(--line)}
 .bar{display:flex;align-items:center;gap:12px;padding:12px 16px 8px}
 .nm{font-size:17px}.code{display:none}
-.tabs{display:flex;gap:2px;overflow-x:auto;padding:0 8px;scrollbar-width:none}
-.tabs a{flex:none;display:flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;font-size:14px;font-weight:500;color:var(--mut);border-bottom:2px solid transparent}
-.tabs a.on{color:var(--ink);border-bottom-color:var(--ink)}
+.bar[role=status]{min-height:64px;color:var(--mut)}
+.tabs-attente button:disabled{background:var(--p2);color:var(--mut);cursor:wait}
+.tabs,.tabs-attente{display:flex;gap:2px;overflow-x:auto;padding:0 8px;scrollbar-width:none}
+:is(.tabs,.tabs-attente) a{flex:none;display:flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;font-size:14px;font-weight:500;color:var(--mut);border-bottom:2px solid transparent}
+:is(.tabs,.tabs-attente) a.on{color:var(--ink);border-bottom-color:var(--ink)}
 .fonctions,.index-barre button{min-height:44px;background:var(--ink);color:var(--bg);border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:600;cursor:pointer}
-.tabs .fonctions{align-self:center;flex:none;margin-right:8px}
+:is(.tabs,.tabs-attente) .fonctions{align-self:center;flex:none;margin-right:8px}
 .app.index-fonctions{min-height:0;width:min(1080px,96vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain}
 .index-fonctions::backdrop{background:rgba(0,0,0,.55)}
 .index-barre{position:sticky;top:0;padding:14px;display:flex;gap:8px;background:var(--p);border-bottom:1px solid var(--line)}
@@ -40,7 +42,7 @@ button:hover{filter:brightness(1.12)}
 .p{background:var(--p);border:1px solid var(--line);border-radius:16px;padding:18px;min-width:0}
 .h1{font-size:31px}.kpi{font-size:26px}.clock{display:none}
 @container (min-width:900px){
-.bar{padding:14px 36px 6px;gap:18px}.nm{font-size:20px}.code{display:inline}.tabs{padding:0 28px}.subs{padding:18px 36px 0}
+.bar{padding:14px 36px 6px;gap:18px}.nm{font-size:20px}.code{display:inline}.tabs,.tabs-attente{padding:0 28px}.subs{padding:18px 36px 0}
 .main{padding:20px 36px 44px;gap:20px}
 .g{grid-template-columns:repeat(12,minmax(0,1fr));gap:20px}
 .c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
@@ -201,10 +203,10 @@ button:hover{filter:brightness(1.12)}
 .tableau-liaisons .lib-col{display:none}
 
 @container (width < 900px){
-  .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}
-  .tabs .fonctions{grid-column:1/-1;justify-content:center;margin:0}
-  .tabs a{flex-direction:column;justify-content:center;gap:3px;padding:4px 1px;text-align:center;font-size:13px;overflow-wrap:anywhere}
-  .tabs a>span{max-width:100%;white-space:normal}
+  .tabs,.tabs-attente{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}
+  :is(.tabs,.tabs-attente) .fonctions{grid-column:1/-1;justify-content:center;margin:0}
+  :is(.tabs,.tabs-attente) a{flex-direction:column;justify-content:center;gap:3px;padding:4px 1px;text-align:center;font-size:13px;overflow-wrap:anywhere}
+  :is(.tabs,.tabs-attente) a>span{max-width:100%;white-space:normal}
   .subs a{min-height:44px;white-space:normal}
   .rx{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin:0;padding:0;overflow:visible}
   .rxc[data-rx]>div:first-child>span:nth-child(2)>span{white-space:normal!important;overflow-wrap:anywhere}

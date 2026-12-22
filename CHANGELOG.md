@@ -60,6 +60,8 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Les six rubriques de la Station sont accessibles dès l’ouverture. La page Qualité du signal
+  partage la lecture des récepteurs avec l’en-tête et charge le rapport et les compteurs en parallèle.
 - Après identification, l’assistant de mise en route permet de passer directement au
   récepteur, à la position, au caster ou au récapitulatif. Les étapes guidées restent
   disponibles et la validation exige les mêmes renseignements dans les deux parcours.
