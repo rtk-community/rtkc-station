@@ -60,6 +60,9 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Après identification, l’assistant de mise en route permet de passer directement au
+  récepteur, à la position, au caster ou au récapitulatif. Les étapes guidées restent
+  disponibles et la validation exige les mêmes renseignements dans les deux parcours.
 - Sur téléphone, les onglets et les récepteurs passent à la ligne. Le chemin des corrections
   se lit de haut en bas et les tableaux de Liaisons deviennent des fiches avec leurs intitulés.
 - Le bouton Fonctions réunit les rubriques et les raccourcis par récepteur dans un index
