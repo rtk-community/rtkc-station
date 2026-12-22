@@ -452,7 +452,10 @@ def scenario_blocage_service():
 
 def scenario_blocage_delai():
     """Satellite jamais authentifié : écarté seulement après le délai, repris quand il l'est."""
-    s = Station('bloc_delai', {'actif': True, 'alerte': True, 'bloquer': True, 'delai_s': 30})
+    # Sous valgrind (LENT = 8), la première lecture dure 4 × LENT = 32 s, plus que le délai de 30 s : E07
+    # était écarté pendant la lecture « sous le délai ». Le délai suit donc LENT comme les autres attentes
+    # (240 s sous valgrind, toujours 30 s sans) ; la borne « pas avant le délai » reste vérifiée sans valgrind.
+    s = Station('bloc_delai', {'actif': True, 'alerte': True, 'bloquer': True, 'delai_s': 30 if LENT == 1.0 else int(30 * LENT)})
     try:
         s.rx.choisir('bloc_nonauth.bin')
         attendre(s.port, lambda v: chaine(v) and chaine(v)['state'] == 'en_service', 20)
