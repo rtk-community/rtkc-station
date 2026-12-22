@@ -73,6 +73,8 @@ Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils se
 - Script d'installation : l'outil du pare-feu, lancé en root, est pris à une révision figée et son
   empreinte SHA-256 est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de toucher
   au système.
+- Script d'installation : une installation neuve ne demande plus « Station ou Master », puisqu'il
+  n'y a qu'une Station. `--edition` devient inutile, mais reste accepté pour les scripts existants.
 - `INSTALL.md` : adresse de téléchargement à jour (page des publications de ce dépôt).
 - Sauvegarde et restauration depuis la page, sans ligne de commande.
 - Un réglage, dans la page, pour changer la clé publique qui vérifie les mises à jour.

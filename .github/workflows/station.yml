@@ -223,6 +223,7 @@ jobs:
           python3 deploy/station/test-review-install.py
           python3 deploy/station/test-install-umask.py
           python3 deploy/station/test-install-lien.py
+          python3 deploy/station/test-install-sans-edition.py
           python3 deploy/station/test-reprise-ancienne.py
           python3 deploy/station/test-heure-unite.py
           python3 deploy/station/test-rollback-catalogue.py
