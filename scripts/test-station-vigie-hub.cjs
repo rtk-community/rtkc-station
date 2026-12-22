@@ -184,7 +184,8 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       eq(await fm.locator('[data-f="a"]').inputValue(), 'um982', '« Activer » : A = um982');
       eq(await fm.locator('[data-f="b"]').inputValue(), 'mosaic-x5', '« Activer » : B = mosaic-x5');
       eq(ecrits.filter((x) => /settings\/apply/.test(x.p)).length, 0, '« Activer » : rien n\'est envoyé avant « Mettre en place »');
-      // Interrupteur coupé : il bascule et ouvre le choix des récepteurs.
+      // Interrupteur coupé : le clic ouvre le choix des récepteurs ; il reste « coupé » tant que
+      // « Activer » n'a rien envoyé (rien n'est annoncé en marche avant l'accord de la Station).
       await pr.goto(base + '/vigie/reglages-avance.html');
       const sw = main.locator('[role=switch][data-ra="chaines"]');
       await sw.waitFor();
@@ -192,14 +193,15 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       const y0 = await pr.evaluate(() => window.scrollY);
       await sw.click();
       await pr.waitForTimeout(300);
-      eq(await main.locator('[role=switch][data-ra="chaines"]').getAttribute('aria-checked'), 'true', 'clic : l\'interrupteur bascule');
+      eq(await main.locator('[role=switch][data-ra="chaines"]').getAttribute('aria-checked'), 'false', 'clic : l\'interrupteur reste coupé avant « Activer »');
       ok(await main.locator('[data-form="chaines-choix"]').isVisible(), 'clic : le choix des récepteurs s\'ouvre sur place');
       ok(Math.abs((await pr.evaluate(() => window.scrollY)) - y0) < 200, 'clic : la page ne saute pas ailleurs');
       eq(await main.locator('[data-form="chaines-choix"] [data-f="a"]').inputValue(), '', 'aucun récepteur choisi d\'office');
       await capture('avance-interrupteur');
       await main.locator('[data-ra="chaines-annuler"]').click();
       await pr.waitForTimeout(300);
-      eq(await main.locator('[role=switch][data-ra="chaines"]').getAttribute('aria-checked'), 'false', '« Annuler » : l\'interrupteur revient');
+      eq(await main.locator('[role=switch][data-ra="chaines"]').getAttribute('aria-checked'), 'false', '« Annuler » : l\'interrupteur reste coupé');
+      eq(await main.locator('[data-form="chaines-choix"]').count(), 0, '« Annuler » : le choix se referme');
       await main.locator('[role=switch][data-ra="chaines"]').click();
       await main.locator('[data-form="chaines-choix"] [data-ra="chaines-activer"]').click();
       ok((await main.innerText()).includes('Choisissez deux récepteurs différents.'), '« Activer » sans choix : refusé avec la raison');
