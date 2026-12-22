@@ -227,6 +227,7 @@ jobs:
           python3 deploy/station/test-heure-unite.py
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
+          python3 deploy/station/test-pare-feu-empreinte.py
 
   # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
   # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et

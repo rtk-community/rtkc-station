@@ -32,8 +32,12 @@ l'UART1) ne peut pas débiter les données brutes : la case « Passer le port du
 115 200 bauds » envoie le changement de débit en dernier, puis rouvre le port à ce débit pour la
 vérification (le retour arrière laisse ce débit).
 
-Le script télécharge **un seul fichier** : le binaire statique de la version publiée pour
-l'architecture de la machine, et vérifie son empreinte SHA-256 (`SHA256SUMS` de la publication).
+Le script télécharge le binaire statique de la version publiée pour l'architecture de la machine,
+et vérifie son empreinte SHA-256 (`SHA256SUMS` de la publication). Sauf avec `--sans-pare-feu`, il
+télécharge aussi l'outil du pare-feu de la machine, à une révision figée du dépôt du hub (jamais sa
+branche `main`), et vérifie son empreinte SHA-256, écrite dans le script, avant de le lancer ; une
+empreinte fausse ou un téléchargement impossible arrêtent l'installation avant qu'elle ne touche au
+système.
 Il crée le compte système `rtkc` (groupe `dialout`, rien d'autre), les dossiers
 `/etc/rtkc-station` (configuration, mots de passe en `secrets/`, mode 0600) et
 `/var/lib/rtkc-station`, et le service `rtkc-station` durci (système de fichiers en

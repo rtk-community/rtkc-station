@@ -646,6 +646,34 @@ else
 fi
 "$TMP/$BIN" --version >/dev/null || die "le binaire ne démarre pas sur cette machine"
 say "$("$TMP/$BIN" --version)"
+
+# --- outil du pare-feu : début (deploy/station/test-pare-feu-empreinte.py) ---
+# Outil du pare-feu de la machine (deploy/pare-feu du dépôt du hub), lancé en root à l'étape 5 bis :
+# pris à une révision figée, jamais à la branche main, et son empreinte SHA-256, écrite ici, est
+# vérifiée avant toute exécution. Téléchargé et vérifié dès maintenant : une empreinte fausse ou un
+# téléchargement impossible arrête l'installation avant qu'elle ne touche au système (rien n'est
+# exécuté). Copie à côté de ce script (arbre du dépôt du hub) : prise telle quelle, elle vient de la
+# même source que ce script. Relever la révision : nouvelle révision et nouvelle empreinte ensemble.
+FW_REV=acef5ee9d8d6a52323c67777b4a75afa8d135691
+FW_SHA256=d533e3525c38c1e343447819a7b3c085ba7082d03af176d30fc1d392b07c7630
+FW_URL="https://github.com/rtk-community/rtkc-hub/raw/$FW_REV/deploy/pare-feu/rtkc-pare-feu"
+pare_feu_empreinte_ok() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$FW_SHA256" ]; }
+FW_TOOL=""
+if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
+  FW_TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo .)/../pare-feu/rtkc-pare-feu"
+  if [ ! -f "$FW_TOOL" ]; then
+    FW_TOOL="$TMP/rtkc-pare-feu"
+    command -v curl >/dev/null || die "curl requis pour l'outil du pare-feu (ou --sans-pare-feu)"
+    say "Téléchargement de l'outil du pare-feu (révision ${FW_REV:0:12})"
+    fetch "$FW_URL" "$FW_TOOL" \
+      || die "outil du pare-feu introuvable ($FW_URL) : rien n'est installé ; réessayez, ou --sans-pare-feu"
+    if ! pare_feu_empreinte_ok "$FW_TOOL"; then
+      rm -f -- "$FW_TOOL"
+      die "outil du pare-feu refusé : empreinte SHA-256 différente de celle attendue ($FW_SHA256) ; rien n'est exécuté ni installé"
+    fi
+  fi
+fi
+# --- outil du pare-feu : fin ---
 ancienne_station_reprendre
 
 # --- 3. Compte, dossiers, binaire ---------------------------------------------------------------
@@ -1032,12 +1060,8 @@ ancienne_station_terminer
 # --- 5 bis. Pare-feu de la machine (nftables, deploy/pare-feu) ----------------------------------
 # Généré depuis station.toml (interface, sorties locales, SNMP) et régénéré quand il change.
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
-  FW_TOOL="$HERE/../pare-feu/rtkc-pare-feu"
-  if [ ! -f "$FW_TOOL" ]; then
-    FW_TOOL="$(mktemp)"
-    fetch "https://github.com/rtk-community/rtkc-hub/raw/main/deploy/pare-feu/rtkc-pare-feu" "$FW_TOOL" || FW_TOOL=""
-  fi
-  if [ -n "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
+  # Outil pris et vérifié à l'étape 2 (révision figée, empreinte SHA-256).
+  if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
     say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
     if [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer < /dev/tty \
