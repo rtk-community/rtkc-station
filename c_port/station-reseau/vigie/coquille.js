@@ -140,9 +140,9 @@ var Vigie = (function () {
   }
 
   // ---- balisage
-  function onglets(lg, actif) {
+  function onglets(lg, actif, attente) {
     var t = G[lg];
-    return '<nav class="tabs" aria-label="' + t.onglets_aria + '">' + boutonFonctions(lg) + t.onglets.map(function (o) {
+    return '<nav class="' + (attente ? "tabs-attente" : "tabs") + '" aria-label="' + t.onglets_aria + '">' + boutonFonctions(lg, attente) + t.onglets.map(function (o) {
       var on = o[0] === actif;
       return '<a href="' + o[0] + '" class="' + (on ? "on" : "") + '"' + (on ? ' aria-current="page"' : "") + ">" +
         G.icones[o[0]] + "<span>" + o[1] + "</span>" + (o[0] === "diagnostics.html" ? pastilleOnglet(lg, actif) : "") + "</a>";
@@ -182,8 +182,9 @@ var Vigie = (function () {
       return { titre: (s.mountpoint || "NTRIP") + " · " + (r ? "R" + r : s.chain), lien: lien, types: s.types || [] };
     });
   }
-  function boutonFonctions(lg) {
-    return '<button class="fonctions" type="button" aria-haspopup="dialog">' + (lg === "fr" ? "Fonctions" : "Functions") + '</button>';
+  function boutonFonctions(lg, attente) {
+    return '<button class="fonctions" type="button" aria-haspopup="dialog"' + (attente ? " disabled inert" : "") + ">" +
+      (lg === "fr" ? "Fonctions" : "Functions") + '</button>';
   }
 
   // Réutiliser les noms des onglets et la liste réelle des récepteurs. L'index
@@ -327,21 +328,19 @@ var Vigie = (function () {
   function rendre(periodique) {
     var d = etat.def, lg = langue(), vis = blocVisible();
     if (!d || !vis) { return; }
+    if (!etat.donnees) { patienter(); return; }
     var actif = document.activeElement && document.activeElement.id, pareil = false, n0 = rendus.total;
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
       if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
-      var contenu = "";
-      if (etat.donnees) {
-        contenu = d.contenu(lg, etat.donnees, outils);
-        // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
-        if (etat.muet && !d.injoignable) { contenu = perime(lg, contenu); }
-      }
+      var contenu = d.contenu(lg, etat.donnees, outils);
+      // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
+      if (etat.muet && !d.injoignable) { contenu = perime(lg, contenu); }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
       accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;
-      if (app.firstChild && app.querySelector(":scope > main")) {
+      if (app.firstChild && app.querySelector(":scope > header")) {
         remplacer(app, html);
         if (!accord.periodique) { remettreChoix(app); }
       } else { app.innerHTML = html; accord.grapheFait = true; }
@@ -533,6 +532,23 @@ var Vigie = (function () {
     var a = document.activeElement;
     return !!(a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
   }
+  // Les six liens fixes fonctionnent avant la première réponse. Aucun compte, nom,
+  // récepteur ou état supposé. L'index attend la liste des récepteurs et des sorties.
+  // Le premier rendu complète ce même en-tête pour garder les liens et le focus.
+  function patienter() {
+    var vis = blocVisible(), lg = langue(), app = vis && vis.querySelector(":scope > .app");
+    if (!app) { return; }
+    var msg = app.querySelector(".bar[role=status]");
+    if (!msg) {
+      document.querySelectorAll("[data-lang][hidden] > .app").forEach(function (autre) { autre.replaceChildren(); });
+      app.innerHTML = '<header class="top"><div class="wrap"><div class="bar" role="status"></div>\n' +
+        onglets(lg, etat.def.onglet, true) + "</div></header>";
+      msg = app.querySelector(".bar[role=status]");
+    }
+    msg.textContent = etat.muet ? (lg === "fr" ? "Station injoignable. Nouvel essai…" : "Station unreachable. Retrying…") :
+      (lg === "fr" ? "RTKC Station · Chargement…" : "RTKC Station · Loading…");
+  }
+
   // Relecture périodique (minuterie) ou demandée (premier chargement, bouton, page) ; onglet caché :
   // aucune relecture périodique, elle repart quand l'onglet revient.
   function relire() { return charger(true); }
@@ -541,7 +557,9 @@ var Vigie = (function () {
     var d = etat.def;
     if (periodique === true && document.hidden && etat.donnees) { etat.enAttente = true; return Promise.resolve(); }
     etat.enAttente = false;
-    return Promise.all([lire("/api/status"), lire("/api/vigie"), lire("/api/agents"), d.charger(api, outils)])
+    // Partager la lecture d'identité avec la page pour ce tour uniquement.
+    var statut = lire("/api/status"), identite = lire("/api/vigie");
+    return Promise.all([statut, identite, lire("/api/agents"), d.charger(api, outils, identite)])
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
         etat.recu = new Date(); etat.muet = false;
@@ -550,7 +568,7 @@ var Vigie = (function () {
         if (d.intervalle) { etat.minuterie = setTimeout(relire, d.intervalle); }
       }, function (e) {
         if (!(e instanceof Muet)) { throw e; }
-        etat.muet = !!etat.donnees;
+        etat.muet = true;
         rendre(periodique === true);
         etat.minuterie = setTimeout(relire, RELANCE_MS);
       });
@@ -559,6 +577,7 @@ var Vigie = (function () {
   function page(def) {
     etat.def = def;
     charger();
+    patienter();
     var dernier = null;
     var obs = new MutationObserver(function () { var v = blocVisible(); if (v !== dernier) { dernier = v; rendre(); } });
     document.querySelectorAll("[data-lang]").forEach(function (b) { obs.observe(b, { attributes: true, attributeFilter: ["hidden"] }); });

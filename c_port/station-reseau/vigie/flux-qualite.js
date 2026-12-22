@@ -67,17 +67,20 @@
   };
 
   function lire(api, c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
-  // Le récepteur affiché n'est connu qu'avec /api/status : la carte et les courbes sont lues pour
-  // celui de l'adresse (#rN), ou le premier ; la page se relit quand on en change.
+  // Seules la carte et les courbes dépendent du récepteur choisi (#rN).
+  // Le rapport et les compteurs couvrent toutes les chaînes.
   var dernier = null;
-  function charger(api) {
-    return lire(api, "/api/vigie").then(function (vg) {
+  function charger(api, outils, identite) {
+    var mesures = identite.then(function (vg) {
       var ids = (vg && Array.isArray(vg.pipelines) ? vg.pipelines : []).map(function (p) { return p.id; });
       var m = /^#r(\d+)$/.exec(location.hash || ""), k = m ? Number(m[1]) - 1 : 0;
       var id = ids[k] || ids[0] || dernier;
       var q = id ? "?chain=" + encodeURIComponent(id) + "&hours=24" : "?hours=24";
-      return Promise.all([lire(api, "/api/flux/skymap" + q), lire(api, "/api/flux/constellations" + q), lire(api, "/api/flux/report?hours=24"), lire(api, "/api/flux/compteurs")])
-        .then(function (r) { dernier = id; return { chaine: id, sky: r[0], cons: r[1], rep: r[2], cpt: r[3] }; });
+      return Promise.all([id, lire(api, "/api/flux/skymap" + q), lire(api, "/api/flux/constellations" + q)]);
+    });
+    return Promise.all([mesures, lire(api, "/api/flux/report?hours=24"), lire(api, "/api/flux/compteurs")]).then(function (r) {
+      dernier = r[0][0];
+      return { chaine: dernier, sky: r[0][1], cons: r[0][2], rep: r[1], cpt: r[2] };
     });
   }
 
