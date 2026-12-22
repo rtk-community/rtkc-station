@@ -5,6 +5,8 @@
 @font-face{font-family:"IBM Plex Mono";src:url("polices/IBMPlexMono-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:"IBM Plex Mono";src:url("polices/IBMPlexMono-Medium.ttf") format("truetype");font-weight:500;font-display:swap}
 @font-face{font-family:"IBM Plex Mono";src:url("polices/IBMPlexMono-SemiBold.ttf") format("truetype");font-weight:600;font-display:swap}
+.dlg pre[data-diff]{white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.dlg select[data-copie]{max-width:100%}
 
 body{margin:0}
 a{color:var(--ink2);text-decoration:none}a:hover{color:var(--ink)}
@@ -17,6 +19,18 @@ button:hover{filter:brightness(1.12)}
 .tabs{display:flex;gap:2px;overflow-x:auto;padding:0 8px;scrollbar-width:none}
 .tabs a{flex:none;display:flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;font-size:14px;font-weight:500;color:var(--mut);border-bottom:2px solid transparent}
 .tabs a.on{color:var(--ink);border-bottom-color:var(--ink)}
+.fonctions,.index-barre button{min-height:44px;background:var(--ink);color:var(--bg);border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:600;cursor:pointer}
+.tabs .fonctions{align-self:center;flex:none;margin-right:8px}
+.app.index-fonctions{min-height:0;width:min(1080px,96vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain}
+.index-fonctions::backdrop{background:rgba(0,0,0,.55)}
+.index-barre{position:sticky;top:0;padding:14px;display:flex;gap:8px;background:var(--p);border-bottom:1px solid var(--line)}
+.index-barre input{min-width:0;flex:1;background:var(--p2);color:var(--ink);font:inherit;border:1px solid var(--mut);border-radius:10px;padding:0 12px}
+.index-groupes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,268px),1fr));gap:14px;padding:14px;align-items:start}
+.index-groupes section{border:1px solid var(--line);background:var(--p);border-radius:12px;padding:0 14px;overflow-wrap:anywhere}
+.index-groupes h3{margin:14px 0}
+.index-groupes a:not([hidden]){display:flex;align-items:center;min-height:44px;color:var(--ink2);border-top:1px solid var(--line)}
+.index-groupes a:hover,.index-groupes a:focus-visible{color:var(--ink);text-decoration:underline}
+.index-fonctions p{padding:0 16px}
 .subs{display:flex;gap:6px;overflow-x:auto;padding:12px 16px 0;scrollbar-width:none}
 .subs a{flex:none;display:flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13.500px;font-weight:500;color:var(--ink2);border:1px solid var(--line)}
 .subs a.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}

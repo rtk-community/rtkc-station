@@ -60,6 +60,10 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Le bouton Fonctions réunit les rubriques et les raccourcis par récepteur dans un index
+  consultable au clavier. Les outils d’entretien restent accessibles sans ouvrir de session
+  de maintenance. Les liens vers les journées donnent accès aux contrôles RINEX.
+
 - Les messages RTCM se choisissent par famille pour chaque sortie NTRIP. Liaisons indique
   le filtre, les trames en attente et les écritures complètes de la Station par type et par sortie.
 

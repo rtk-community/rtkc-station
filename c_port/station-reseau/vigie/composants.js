@@ -350,7 +350,7 @@ var SM = (function () {
     if (enCours) { return enCours; }
     o = o || {};
     enCours = new Promise(function (resolve) {
-      var x = TXT[langue()], etat = { genre: genre, login: null, oubli: false, msg: "", msgGenre: "err", occupe: false };
+      var x = TXT[langue()], etat = { genre: genre, login: null, oubli: genre === "login" && !!o.oubli, msg: "", msgGenre: "err", occupe: false };
       var hote = document.createElement("div");
       function placer() { (document.querySelector("[data-lang]:not([hidden]) > .app") || document.body).appendChild(hote); }
       placer();

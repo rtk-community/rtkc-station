@@ -24,6 +24,11 @@
   var suivi = null; // minuterie de l'interrogation (3 s)
   var trouves = null; // résultat de la recherche du hub
   var versDebut = false; // « Relier à un autre hub » : formulaire de départ
+  var viserRemplacement = location.hash === "#remplacement", redessiner;
+  window.addEventListener("hashchange", function () {
+    viserRemplacement = location.hash === "#remplacement";
+    if (viserRemplacement && redessiner) { redessiner(); }
+  });
   var envoi = false; // le hub n'a pas encore confirmé la demande
   var T = {
     fr: {
@@ -204,6 +209,16 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], s = etat(d), q = s.cible;
+    // L'index ouvre seulement le formulaire. Une demande en cours garde la priorité.
+    if (viserRemplacement && !s.flow && !envoi) {
+      var relie = q && q.hub_link ? q : s.rx.find(function (rx) { return rx.hub_link; });
+      if (relie) {
+        versDebut = true;
+        VR.brouillon["ap:rx"] = VR.val("ap:rx", relie.id);
+        VR.brouillon["ap:host"] = VR.val("ap:host", "");
+        s = etat(d); q = s.cible;
+      }
+    }
     var nomRx = q ? t.rx(s.n, VR.libelle(d, q.id)) : t.rx(1, "");
     var chip, html = "";
     var flow = s.flow, poll = d.page.poll || {};
@@ -305,6 +320,12 @@
 
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], s = etat(d);
+    redessiner = o.rendre;
+    if (viserRemplacement) {
+      viserRemplacement = false;
+      var hote = main.querySelector('[data-k="ap:host"]');
+      if (hote) { hote.focus({ preventScroll: true }); hote.scrollIntoView({ block: "center" }); }
+    }
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     VR.brancherChamps(main, o);
     if (s.vue === "pending") { interroger(o, lg); }

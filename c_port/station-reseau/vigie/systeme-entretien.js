@@ -23,6 +23,10 @@
   var T = {
     fr: {
       titre: "Entretien des récepteurs",
+      apercu: "Aperçu des outils",
+      condition: "La lecture continue. Pour utiliser ces outils, ouvrez la maintenance du récepteur choisi. Seule cette ouverture suspend sa lecture.",
+      configX: "Vérifiez le modèle et la configuration proposée avant toute commande.",
+      absent: "Récepteur indisponible. Choisissez un récepteur.",
       intro: "Configurer le récepteur, mettre à jour son micrologiciel ou mesurer sa position, sans arrêter la station : la lecture du récepteur choisi est suspendue le temps de la maintenance (ses casters n'ont plus de données), les autres récepteurs continuent.",
       ouvrirT: "Ouvrir la maintenance", recepteur: "Récepteur", ouvrir: "Ouvrir la maintenance", suspension: "Suspension de la lecture…",
       sansRx: "pas de récepteur raccordé", aucun: "Aucun récepteur dans les réglages de la station.",
@@ -58,6 +62,10 @@
     },
     en: {
       titre: "Receiver maintenance",
+      apercu: "Tool preview",
+      condition: "Reading continues. To use these tools, open maintenance for the selected receiver. Only opening maintenance pauses reading.",
+      configX: "Check the model and proposed configuration before sending any command.",
+      absent: "Receiver unavailable. Choose a receiver.",
       intro: "Configure the receiver, update its firmware or measure its position, without stopping the station: reading of the chosen receiver is paused during maintenance (its casters get no data), the other receivers continue.",
       ouvrirT: "Open maintenance", recepteur: "Receiver", ouvrir: "Open maintenance", suspension: "Pausing the reading…",
       sansRx: "no receiver connected", aucun: "No receiver in the station settings.",
@@ -124,24 +132,50 @@
     return l || t.sansRx;
   }
 
+  // Les raccourcis ne font que sélectionner une destination. L'ouverture de la
+  // maintenance reste réservée au bouton prévu à cet effet.
+  function destination() {
+    var m = /^#(?:(micro|position|config|ecouter)-)?r([1-4])$/.exec(location.hash);
+    return m ? { outil: m[1], rang: Number(m[2]) - 1 } : null;
+  }
+  var cible = destination();
+  window.addEventListener("hashchange", function () {
+    cible = destination();
+    if (cible) { rendre(); }
+  });
+  function apercu(t) {
+    // Aucun bouton ni gestionnaire des outils actifs dans cette vue.
+    return SM.panneau({ col: "c12", titre: t.apercu, icone: "reglages", corps: SM.texte(SM.esc(t.condition)) }) +
+      [["ecouter", t.e1, t.ecouter], ["config", t.e2, t.configX],
+        ["micro", t.e3, t.e3X + " " + t.version + " · " + t.versionX], ["position", t.e4, t.e4X]].map(function (a) {
+        return SM.panneau({ col: "c6", id: "apercu-" + a[0], titre: a[1], icone: "reglages", corps: SM.texte(SM.esc(a[2])) });
+      }).join("");
+  }
+
   // ---- Contenu
   function fermee(t, d, o) {
     var ch = recepteurs(d, o), h = "";
     if (!ch.length) { return SM.grille(SM.panneau({ col: "c7", icone: "antenne", titre: t.ouvrirT, corps: SM.message("info", "", SM.esc(t.aucun)) })); }
     // Récepteur demandé par l'adresse (« Ouvrir la page du récepteur » de Système › Récepteurs).
-    if (!M.choix && !M.adresseLue) {
+    if (cible) {
+      M.adresseLue = true;
+      var rxCible = ch.filter(function (p) { return !p.derived; })[cible.rang];
+      M.choix = rxCible ? rxCible.id : "";
+    } else if (!M.choix && !M.adresseLue) {
       M.adresseLue = true;
       var q = new URLSearchParams(location.search).get("recepteur");
       if (q && ch.some(function (p) { return p.id === q; })) { M.choix = q; }
     }
-    if (!M.choix || !ch.some(function (p) { return p.id === M.choix; })) { M.choix = ch[0].id; }
-    h += SM.champs(SM.champ({ id: "mpipe", label: t.recepteur, options: ch.map(function (p) { return [p.id, p.id + " — " + libelle(p, t)]; }), valeur: M.choix }), 0);
+    if (M.choix !== "" && !ch.some(function (p) { return p.id === M.choix; })) { M.choix = ch[0].id; }
+    var options = ch.map(function (p) { return [p.id, p.id + " — " + libelle(p, t)]; });
+    if (!M.choix) { options.unshift(["", t.absent]); }
+    h += SM.champs(SM.champ({ id: "mpipe", label: t.recepteur, options: options, valeur: M.choix }), 0);
     var mt = d.page.maint;
     var autre = mt && mt.open && !M.token ? ["warn", "", t.ailleurs(mt.pipeline, Math.ceil((mt.remaining_s || 0) / 60))] : null;
-    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.ouvrir, { id: "mopen", genre: "principal", icone: "reglages", desactive: M.occupe || !!autre })) + "</div>";
+    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.ouvrir, { id: "mopen", genre: "principal", icone: "reglages", desactive: !M.choix || M.occupe || !!autre })) + "</div>";
     if (autre && !M.m.mnote) { M.m.mnote = autre; }
     h += '<div style="margin-top:16px">' + msg("mnote") + "</div>";
-    return SM.grille(SM.panneau({ col: "c7", icone: "antenne", titre: t.ouvrirT, corps: h, id: "p-ouvrir" }));
+    return SM.grille(SM.panneau({ col: "c7", icone: "antenne", titre: t.ouvrirT, corps: h, id: "p-ouvrir" }) + apercu(t));
   }
   function surveyHtml(t) {
     var s = M.survey;
@@ -248,7 +282,16 @@
     var $ = function (i) { return main.querySelector("#" + i); };
     var lie = function (i, ev, f) { var e = $(i); if (e) { e.addEventListener(ev, f); } };
     var t = T[SM.langue()];
-    lie("mpipe", "change", function (ev) { M.choix = ev.target.value; });
+    if (cible) {
+      var section = cible.outil && M.choix && !M.token ? $("apercu-" + cible.outil) : $("mpipe");
+      cible = null;
+      if (section) {
+        if (section.tagName === "SECTION") { section.tabIndex = -1; }
+        section.focus({ preventScroll: true });
+        section.scrollIntoView({ block: "center" });
+      }
+    }
+    lie("mpipe", "change", function (ev) { M.choix = ev.target.value; rendre(); });
     lie("mopen", "click", ouvrir);
     lie("mclose", "click", function () {
       appel("/api/maintenance/close", { token: M.token }).then(function () { fini(); M.m = { mnote: ["ok", "", T[SM.langue()].terminee] }; setTimeout(relire, 1500); rendre(); },

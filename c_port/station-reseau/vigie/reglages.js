@@ -17,10 +17,11 @@
   var ouvert = null; // formulaire ouvert dans la partie ajoutée : "out:<index>", "add", "pos", "chaines", "rx"
   var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
   var envoi = false;
-  var cible = /^#messages-(\d+)$/.exec(location.hash);
+  function destination() { return /^#(?:(messages|sortie)-(\d+)|ajouter)$/.exec(location.hash); }
+  var cible = destination();
   var redessiner;
   window.addEventListener("hashchange", function () {
-    cible = /^#messages-(\d+)$/.exec(location.hash);
+    cible = destination();
     if (cible && redessiner) { redessiner(); }
   });
 
@@ -449,9 +450,10 @@
       VR.p(t.identHint + " " + t.ecartHint, "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       VR.p(t.listeIgs(antennes ? Object.keys(antennes).length : 0), "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       (antennes ? '<datalist id="antennes-igs">' + Object.keys(antennes).slice(0, 5000).map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("") + "</datalist>" : ""));
-    if (cible && diff.some(function (x) { return x.kind === "ntrip" && x.index === Number(cible[1]); })) {
-      if (ouvert !== "out" + cible[1]) { saisieSortie = null; ajoutes = []; }
-      ouvert = "out" + cible[1];
+    if (cible && (!cible[1] || diff.some(function (x) { return (cible[1] === "sortie" || x.kind === "ntrip") && x.index === Number(cible[2]); }))) {
+      var nouveau = cible[1] ? "out" + Number(cible[2]) : "add";
+      if (ouvert !== nouveau) { saisieSortie = null; ajoutes = []; }
+      ouvert = nouveau;
     }
     if (ouvert === "add") { plus += formSortie(t, d, q, null); }
     var oi = ouvert && /^out(\d+)$/.exec(ouvert);
@@ -513,9 +515,11 @@
         marquer();
       });
       indiquerPosition();
-      if (zone && cible) {
-        zone.focus({ preventScroll: true });
-        zone.scrollIntoView({ block: "start" });
+      if (cible) {
+        var destinationSortie = zone && cible[1] === "messages" ? zone : sortie;
+        destinationSortie.setAttribute("tabindex", "-1");
+        destinationSortie.focus({ preventScroll: true });
+        destinationSortie.scrollIntoView({ block: "start" });
       }
     }
     cible = null;

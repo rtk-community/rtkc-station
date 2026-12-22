@@ -23,7 +23,18 @@
   var minuterie = 0;
   var conseil = null; // conseil choisi : {chaine, code, patch, mp, ok, texte}
   var faits = {}; // conseils appliqués dans cette page : "chaîne:code" → vrai
-  var echOuvert = false, echLignes = {}; // volet des échanges ouvert ; lignes dépliées (heure + chemin)
+  var echOuvert = location.hash === "#echanges", echLignes = {};
+  var viserEchanges = echOuvert;
+  window.addEventListener("hashchange", function () {
+    var volet = document.querySelector("main [data-echanges]");
+    if (volet && location.hash === "#echanges") {
+      echLignes = {};
+      if (volet.open) { redessinerEchanges(); }
+      else { volet.open = true; }
+      volet.scrollIntoView();
+    }
+  });
+  var redessinerEchanges;
 
   var T = {
     fr: {
@@ -330,7 +341,8 @@
       if (!liste) { corps = '<p style="margin:8px 0 0;font-size:13.5px;color:var(--mut)">' + esc(t.echIllisible) + "</p>"; }
       else {
         var rows = liste.slice().reverse().map(function (x) {
-          var cle = String(x.at_utc) + " " + String(x.path), q = new Date(x.at_utc), ouvert = !!echLignes[cle];
+          var cle = String(x.at_utc) + " " + String(x.path), q = new Date(x.at_utc);
+          var ouvert = echLignes[cle] === undefined ? location.hash === "#echanges" : echLignes[cle];
           var st = x.status !== null && x.status !== undefined ? x.status + (x.code ? " " + x.code : "") : "— " + (x.code || t.reseau);
           var col = { ok: "var(--okt)", warn: "var(--warnt)", err: "var(--errt)" }[niveau(x)];
           var hh = isFinite(q.getTime()) ? E.heureSeconde(q.getTime()) + "." + String(q.getMilliseconds()).padStart(3, "0") : "—";
@@ -544,6 +556,8 @@
     });
     var ech = main.querySelector("[data-echanges]");
     if (ech) {
+      redessinerEchanges = o.rendre;
+      if (viserEchanges) { ech.scrollIntoView(); viserEchanges = false; }
       ech.addEventListener("toggle", function () {
         if (echOuvert === ech.open) { return; }
         echOuvert = ech.open;
@@ -551,7 +565,7 @@
       });
     }
     main.querySelectorAll("[data-echange]").forEach(function (tr) {
-      var basculer = function () { var k = tr.getAttribute("data-echange"); if (echLignes[k]) { delete echLignes[k]; } else { echLignes[k] = true; } o.rendre(); };
+      var basculer = function () { echLignes[tr.getAttribute("data-echange")] = tr.getAttribute("aria-expanded") !== "true"; o.rendre(); };
       tr.addEventListener("click", basculer);
       tr.addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); basculer(); } });
     });

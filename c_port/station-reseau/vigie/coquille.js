@@ -142,7 +142,7 @@ var Vigie = (function () {
   // ---- balisage
   function onglets(lg, actif) {
     var t = G[lg];
-    return '<nav class="tabs" aria-label="' + t.onglets_aria + '">' + t.onglets.map(function (o) {
+    return '<nav class="tabs" aria-label="' + t.onglets_aria + '">' + boutonFonctions(lg) + t.onglets.map(function (o) {
       var on = o[0] === actif;
       return '<a href="' + o[0] + '" class="' + (on ? "on" : "") + '"' + (on ? ' aria-current="page"' : "") + ">" +
         G.icones[o[0]] + "<span>" + o[1] + "</span>" + (o[0] === "diagnostics.html" ? pastilleOnglet(lg, actif) : "") + "</a>";
@@ -181,6 +181,112 @@ var Vigie = (function () {
         (r === 1 ? "reglages" : "reglages-r" + r) + ".html#messages-" + s.index : "";
       return { titre: (s.mountpoint || "NTRIP") + " · " + (r ? "R" + r : s.chain), lien: lien, types: s.types || [] };
     });
+  }
+  function boutonFonctions(lg) {
+    return '<button class="fonctions" type="button" aria-haspopup="dialog">' + (lg === "fr" ? "Fonctions" : "Functions") + '</button>';
+  }
+
+  // Réutiliser les noms des onglets et la liste réelle des récepteurs. L'index
+  // n'active aucun outil et n'a pas besoin de lire les réglages protégés.
+  function fonctions(bouton, lg, d) {
+    var fr = lg === "fr", rx = chaines(d), groupes = [], g = G[lg];
+    function groupe(titre, entrees) {
+      var liens = entrees.filter(function (l) { return FAITES[l[0].split("#")[0]]; }).map(function (l) {
+        return '<a href="' + esc(l[0]) + '">' + esc(l[1]) + '</a>';
+      });
+      if (liens.length) { groupes.push('<section><h3>' + esc(titre) + '</h3>' + liens.join("") + '</section>'); }
+    }
+    g.onglets.forEach(function (onglet) {
+      var page = onglet[0], items = g.sous[page].liens.filter(function (l) {
+        return !/^(?:reglages|enregistrements)-r\d\.html$/.test(l[0]) && l[0] !== "reglages.html";
+      });
+      if (page === "reglages.html") {
+        if (!rx.length) { items.unshift(["reglages.html", onglet[1]]); }
+        if (rx.length < 4) { items.unshift(["reglages-station.html#ajout-recepteur", fr ? "Ajouter un récepteur" : "Add a receiver"]); }
+        items.push(["reglages-avance.html#ssr", fr ? "SSR régional" : "Regional SSR"],
+          ["reglages-avance.html#secours", fr ? "Secours et complément" : "Fallback and complement"],
+          ["reglages-appairage.html#remplacement", fr ? "Relier à un autre hub" : "Pair with another hub"]);
+      } else if (page === "diagnostics.html") {
+        items.unshift(["diagnostics-acces.html", fr ? "Journal des accès" : "Access log"], ["osnma.html", "Galileo OSNMA"]);
+      } else if (page === "enregistrements.html") {
+        items.unshift(["enregistrements.html#enr-jours", fr ? "Journées et contrôle RINEX" : "Daily files and RINEX check"]);
+      } else if (page === "systeme.html") {
+        items.push(["systeme-entretien.html", fr ? "Entretien des récepteurs" : "Receiver maintenance"],
+          ["systeme-sauvegardes.html#creer", fr ? "Préparer une sauvegarde" : "Prepare a backup"],
+          ["systeme-sauvegardes.html#comparer", fr ? "Comparer et télécharger une copie" : "Compare and download a copy"],
+          ["systeme-sauvegardes.html#chiffree", fr ? "Restaurer hors Station" : "Restore off station"],
+          ["systeme-disques.html#ssd", fr ? "Destinations de transfert SSD" : "SSD transfer targets"],
+          ["systeme-disques.html#place", fr ? "Faire de la place" : "Free up space"]);
+      } else if (page === "accueil.html") {
+        items.push(["etat-liaisons.html#echanges", fr ? "Échanges avec le hub" : "Hub exchanges"]);
+      }
+      groupe(onglet[1], items);
+    });
+    rx.forEach(function (c, i) {
+      var r = "r" + (i + 1), reg = i ? "reglages-" + r + ".html" : "reglages.html";
+      var fichiers = "enregistrements-" + r + ".html";
+      var items = [[reg, fr ? "Réglages" : "Settings"], [reg + "#ajouter", fr ? "Ajouter une sortie" : "Add output"],
+        ["etat-position.html#" + r, "Position"],
+        ["etat-position.html#moyenne-" + r, fr ? "Nouvelle moyenne" : "New average"],
+        ["flux-detail.html#" + r, fr ? "Détail du flux" : "Stream details"],
+        ["flux-qualite.html#" + r, fr ? "Qualité du signal" : "Signal quality"],
+        [fichiers, fr ? "Enregistrements" : "Recordings"],
+        [fichiers + "#enr-jours", fr ? "Journées et contrôle RINEX" : "Daily files and RINEX check"],
+        ["systeme-entretien.html#" + r, fr ? "Entretien" : "Maintenance"],
+        ["systeme-entretien.html#micro-" + r, fr ? "Micrologiciel" : "Firmware"],
+        ["systeme-entretien.html#position-" + r, fr ? "Mesure de position" : "Position survey"],
+        ["systeme-entretien.html#ecouter-" + r, fr ? "Écoute" : "Listen"],
+        ["systeme-entretien.html#config-" + r, fr ? "Aperçu de configuration" : "Configuration preview"]];
+      var p = ((d.status && d.status.pipelines) || []).find(function (x) { return x.id === c.id; });
+      (p && p.outputs || []).forEach(function (s, index) {
+        if (!["ntrip", "ntrip_caster", "tcp_server", "serial"].includes(s.kind)) { return; }
+        var nom = s.mountpoint || (s.kind === "ntrip" && String(s.label || "").split("/").pop()) || s.name || (index + 1);
+        items.push([reg + "#sortie-" + index, (fr ? "Sortie " : "Output ") + nom + " · R" + (i + 1)]);
+        if (s.kind === "ntrip") {
+          items.push([reg + "#messages-" + index, (fr ? "Messages RTCM · " : "RTCM messages · ") + nom + " · R" + (i + 1)]);
+        }
+      });
+      groupe(TXT[lg].recepteur(i + 1, c.label), items);
+    });
+    groupe(TXT[lg].compte, [["connexion.html", TXT[lg].entrer], ["connexion.html#oubli", fr ? "Mot de passe oublié" : "Forgot password"]]);
+    groupe(fr ? "États sans donnée" : "Empty states", g.onglets.map(function (o) {
+      return [(o[0] === "accueil.html" ? "etat" : o[0].split(".")[0]) + "-etats-vides.html", o[1]];
+    }));
+    var dlg = document.createElement("dialog");
+    dlg.className = "index-fonctions " + bouton.closest(".app").className;
+    dlg.setAttribute("aria-label", bouton.textContent);
+    var recherche = fr ? "Rechercher une fonction" : "Find a function";
+    dlg.innerHTML = '<div class="index-barre"><input type="search" autofocus placeholder="' + recherche + '" aria-label="' + recherche +
+      '"><button type="button">' + TXT[lg].fermer + '</button></div><div class="index-groupes">' + groupes.join("") +
+      '</div><p role="status" hidden>' + (fr ? "Aucune fonction trouvée" : "No match") + '</p>';
+    var saisir = dlg.querySelector("input");
+    function cle(s) { return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    saisir.addEventListener("input", function () {
+      var mots = cle(saisir.value).trim().split(/\s+/);
+      dlg.querySelectorAll("section").forEach(function (section) {
+        var titre = section.querySelector("h3").textContent;
+        section.querySelectorAll("a").forEach(function (a) {
+          var texte = cle(titre + " " + a.textContent);
+          a.hidden = !mots.every(function (m) { return texte.includes(m); });
+        });
+        section.hidden = !section.querySelector("a:not([hidden])");
+      });
+      dlg.querySelector("p").hidden = !!dlg.querySelector("section:not([hidden])");
+    });
+    dlg.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") { ev.preventDefault(); dlg.close(); bouton.focus(); }
+    });
+    dlg.addEventListener("click", function (ev) {
+      var a = ev.target.closest("a");
+      if (a && a.pathname === location.pathname && a.hash && a.hash === location.hash) {
+        ev.preventDefault();
+        window.dispatchEvent(new Event("hashchange"));
+      }
+      if (ev.target.closest("button,a")) { dlg.close(); }
+    });
+    dlg.addEventListener("close", function () { dlg.remove(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
   }
   function entete(lg) {
     var t = G[lg], d = etat.donnees || {}, al = alertes(d);
@@ -369,6 +475,8 @@ var Vigie = (function () {
 
   // Bouton des alertes, compte.
   function brancher(vis, lg) {
+    var index = vis.querySelector(".fonctions");
+    if (index) { index.addEventListener("click", function () { fonctions(index, lg, etat.donnees || {}); }); }
     var boutons = vis.querySelectorAll(".bar > div:last-child > button");
     if (boutons[1]) { boutons[1].addEventListener("click", function () { location.assign("diagnostics.html"); }); }
     // alertes inconnues, la cloche et l'onglet disent pourquoi.
@@ -468,5 +576,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, nombre: nombre, sortiesRtcm: sortiesRtcm, Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
+  return { page: page, api: api, esc: esc, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+    Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

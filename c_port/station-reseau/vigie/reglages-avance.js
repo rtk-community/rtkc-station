@@ -20,7 +20,7 @@
   var zeroArme = false; // remise à zéro : premier clic fait, en attente de confirmation
   var esc = VR.esc;
   var aImporter = null; // {nom, corps}
-  var chainesOuvert = false; // interrupteur « Secours et complément » coupé, basculé : choix des récepteurs ouvert
+  var chainesOuvert = false; // Le choix des récepteurs ne vaut pas activation du secours.
   var chainesChoix = { a: "", b: "", relais: true, complete: false }; // choix gardé si la Station refuse
   var modelePre = null; // {model, a, b} : « Modèle du site » prérempli par le panneau SSR (rien n'est envoyé)
   var ssrChk = null; // vérification du flux par le hub : {id, at, ok, findings} (relue toutes les 5 min)
@@ -271,8 +271,7 @@
     return VR.card("c12", h, ' data-ssr-panneau="' + e.key + '"');
   }
 
-  // Interrupteur basculé sur « activé » : on choisit ici les deux récepteurs (rien n'est attribué
-  // d'office) ; « Activer » envoie secours_set et complete_set, « Annuler » remet l'interrupteur.
+  // Seul « Activer » envoie secours_set et complete_set après choix des deux récepteurs.
   function choixChaines(t, d, e) {
     var opts = [["", t.choisir]].concat(e.rx.map(function (q) { return [q.id, VR.libelle(d, q.id)]; }));
     var coche = function (k, txt, on) { return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px"><input type="checkbox" data-f="' + k + '"' + (on ? " checked" : "") + "> " + esc(txt) + "</label>"; };
@@ -284,12 +283,13 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], e = etat(d), tech = (d.page.rg && d.page.rg.technique) || {};
+    if (cible === "#secours") { chainesOuvert = !e.liens.length && e.rx.length >= 2; }
     var html = VR.ph(t.h1, t.sous, "") + '<div class="g">' +
       VR.card("c7", VR.panelHead("sliders", t.fonctions) +
         VR.swRow(t.croise, t.croiseTxt(e.groupe, e.membres.length), VR.sw(!!e.groupe, t.croise + " : " + (e.groupe ? t.actif : t.coupe), ' data-ra="croise"', e.rx.length < 2)) +
         VR.swRow(t.secoursE, t.secoursTxt(e.vSec), VR.sw(!!e.vSec, t.secoursE + " : " + (e.vSec ? t.actif : t.coupe), ' data-ra="secours"', false)) +
         VR.swRow(t.chaines, t.chainesTxt(e.liens.map(function (l) { return l[0] === "c" ? t.complete(VR.libelle(d, l[1]), VR.libelle(d, l[2])) : t.relaye(VR.libelle(d, l[1]), VR.libelle(d, l[2])); })),
-          VR.sw(e.liens.length > 0 || chainesOuvert, t.chaines + " : " + (e.liens.length || chainesOuvert ? t.actif : t.coupe), ' data-ra="chaines"', !e.liens.length && e.rx.length < 2)) +
+          VR.sw(e.liens.length > 0, t.chaines + " : " + (e.liens.length ? t.actif : t.coupe), ' data-ra="chaines"', !e.liens.length && e.rx.length < 2)) +
         (chainesOuvert && !e.liens.length ? choixChaines(t, d, e) : "")) +
       VR.card("c5", VR.panelHead("chip", t.technique) + '<div class="fg">' +
         VR.fd({ label: t.journal, ctl: "select", ro: true, value: tech.log_level || "", options: [[tech.log_level || "", tech.log_level ? (tech.log_source === "RUST_LOG" ? tech.log_level : t.defaut(tech.log_level)) : t.inconnu]] }) +
@@ -342,7 +342,23 @@
     }, function (e) { VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
   }
 
+  // Une seule ouverture par arrivée. Une liaison déjà active reste intacte.
+  var cible = location.hash, redessiner;
+  window.addEventListener("hashchange", function () {
+    cible = location.hash;
+    if (redessiner && (cible === "#ssr" || cible === "#secours")) { redessiner(); }
+  });
   function brancher(main, d, o) {
+    redessiner = o.rendre;
+    var viser;
+    if (cible === "#ssr") {
+      var detail = main.querySelector("[data-ssr-panneau] details");
+      if (detail) { detail.open = true; viser = detail.querySelector("summary"); }
+    } else if (cible === "#secours") {
+      viser = main.querySelector('[data-form="chaines-choix"] select') || main.querySelector('[data-ra="chaines"]');
+    }
+    cible = "";
+    if (viser) { viser.focus({ preventScroll: true }); viser.scrollIntoView({ block: "center" }); }
     var lg = o.langue(), t = T[lg], e = etat(d);
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     var sw = function (act, fn) { main.querySelectorAll('[role="switch"][data-ra="' + act + '"]').forEach(function (s) { VR.brancherSwitch(s, fn); }); };
@@ -366,7 +382,7 @@
           return [{ op: "secours_set", pipeline: q.id, from: (q.secours || []).filter(function (x) { return e.voisines.indexOf(x) >= 0; }) }, { op: "complete_set", pipeline: q.id, from: [] }];
         }).reduce(function (x, y) { return x.concat(y); }, []));
       } else {
-        // Coupé : l'interrupteur bascule et ouvre le choix des récepteurs juste dessous.
+        // Montrer ou masquer le formulaire sans annoncer une activation prématurée.
         chainesOuvert = !chainesOuvert; o.rendre();
         var c = document.querySelector('[data-lang]:not([hidden]) [data-form="chaines-choix"] select'); if (c) { c.focus(); }
       }

@@ -228,6 +228,38 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await attendre(() => /Nouvel essai lancé\./.test(document.querySelector('[data-lang="fr"] main').innerText), '« Réessayer »');
     ok(true, '« Réessayer » : POST /api/records/push/retry, un nouvel essai lancé');
 
+    // Entrées de l'index depuis une autre page, puis depuis cette même page.
+    // Les liens ouvrent le détail sans lancer de contrôle ni de suppression.
+    const direct = await ctx.newPage();
+    direct.on('pageerror', e => fautes.push('journées : ' + e.message));
+    const actions = [];
+    await direct.route('**/api/**', r => {
+      const req = r.request(), route = new URL(req.url()).pathname;
+      if (req.method() !== 'GET' || route === '/api/records/check') {
+        actions.push(route);
+        return r.abort();
+      }
+      return r.continue();
+    });
+    const details = direct.locator('main #enr-jours');
+    await direct.goto(base + '/vigie/enregistrements-r1.html#enr-jours');
+    await details.waitFor();
+    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci R1 : contrôle disponible pour chaque fichier de la journée');
+    ok(await details.evaluate(s => document.activeElement === s && s.getBoundingClientRect().top < innerHeight),
+      'raccourci R1 : focus dans la zone des journées');
+    const groupe = details.locator('[data-supprsel="' + id1 + '|' + sortie.index + '"]');
+    ok(await groupe.isVisible() && await groupe.isDisabled(), 'raccourci : suppression groupée visible mais inactive sans sélection');
+    await details.locator('[data-sel="' + id1 + '|' + sortie.index + '|' + jh + '"]').check();
+    ok(await groupe.isEnabled(), 'raccourci : la sélection autorise la demande de suppression');
+    await direct.goto(base + '/vigie/enregistrements.html');
+    await details.waitFor();
+    eq(await details.locator('[data-qc]').count(), 0, 'vue ordinaire : journées repliées');
+    await direct.goto(base + '/vigie/enregistrements.html#enr-jours');
+    await details.locator('[data-qc]').first().waitFor();
+    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci sur place : journées ouvertes sans changement de page');
+    eq(actions.length, 0, 'accès direct : aucun traitement ou changement automatique');
+    await direct.close();
+
     // ---- fonctions de l'ancien écran
     const jours = fr.locator('#enr-jours');
     const blocR = jours.locator('div', { has: pr.locator('h3', { hasText: 'RINEX' }) }).last();
@@ -245,6 +277,10 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     const qTxt = await jours.locator('[data-qc-res]').innerText();
     ok(qTxt.startsWith(qc.conform ? 'Conforme au format RINEX ' + qc.version : 'Non conforme au format RINEX ' + qc.version + ' : ' + qc.errors + ' erreur'), 'contrôle RINEX : verdict et version de /api/records/check (« ' + qTxt.split('\n')[0] + ' »)');
     const lien = jours.locator('a[download]').first();
+    const sat = jours.locator('[data-qc-res] tbody tr');
+    eq(await sat.count(), qc.sats.length, 'bilan RINEX : tous les satellites de la réponse');
+    ok(await sat.first().isVisible() && (await sat.first().innerText()).includes(qc.sats[0].sat),
+      'bilan RINEX : premier satellite visible sans geste supplémentaire');
     ok((await lien.getAttribute('href')).startsWith('/api/records/file?'), 'jour ouvert : lien « Télécharger » vers /api/records/file');
 
     // Suppression d'un fichier : annuler, puis confirmer.

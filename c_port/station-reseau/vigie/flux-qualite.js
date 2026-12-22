@@ -226,7 +226,8 @@
   }
 
   function contenu(lg, d) {
-    var t = T[lg], rs = F.recepteurs(d), on = F.choisi(rs);
+    // Le choix explicite prime sur le masquage des récepteurs absents, sans changer la préférence.
+    var t = T[lg], rs = F.recepteurs(d, /^#r[1-4]$/.test(location.hash)), on = F.choisi(rs);
     var r = rs.filter(function (x) { return x.k === on; })[0] || rs[0] || null;
     if (r && d.page.chaine && d.page.chaine !== r.id) { d.page.sky = null; d.page.cons = null; }
     var pick = rs.length > 1 ? F.rxpick(lg, rs, on) : "";
@@ -236,10 +237,15 @@
   }
   function brancher(main, d, o) {
     outils = o;
+    if (viserQualite && /^#r[1-4]$/.test(location.hash)) {
+      viserQualite = false;
+      var lien = main.querySelector('a[aria-current="true"]');
+      if (lien) { lien.focus({ preventScroll: true }); lien.scrollIntoView({ block: "nearest" }); }
+    }
     main.querySelectorAll("[data-reessayer]").forEach(function (a) { a.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
   }
-  var outils = null;
-  window.addEventListener("hashchange", function () { if (outils) { outils.rafraichir(); } });
+  var outils = null, viserQualite = true;
+  window.addEventListener("hashchange", function () { viserQualite = true; if (outils) { outils.rafraichir(); } });
 
   Vigie.page({ onglet: "flux.html", sous: "flux-qualite.html", titre: { fr: "Flux", en: "Streams" }, intervalle: 30000,
     charger: charger, contenu: contenu, brancher: brancher });

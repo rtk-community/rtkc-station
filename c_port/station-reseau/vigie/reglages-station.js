@@ -206,6 +206,12 @@
     return false;
   }
   var ajoutDemande = location.hash === "#ajout-recepteur";
+  window.addEventListener("hashchange", function () {
+    if (location.hash === "#ajout-recepteur") {
+      var cible = document.getElementById("ajout-recepteur");
+      if (cible) { cible.focus(); cible.scrollIntoView({ block: "start" }); }
+    }
+  });
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;
     // L'ancre n'existe qu'après lecture des réglages. Ne pas reprendre le focus aux rendus suivants.

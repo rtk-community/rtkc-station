@@ -384,13 +384,26 @@
     var en = main.querySelector("[data-enregistrer]");
     if (en) { en.addEventListener("click", function () { enregistrer(o, d, main); }); }
     ssdBrancher(main, o);
-    if (!dejaOuverte && location.hash === "#place") { dejaOuverte = true; place(o, d); }
-    derniers = { o: o, d: d };
+    derniers = { o: o, d: d, main: main };
+    if (!dejaOuverte) { atteindre(); }
   }
   // Adresse « #place » prise sans recharger la page (lien de la même page) : la fenêtre s'ouvre aussitôt ; la
   // page n'est plus rebranchée à chaque relecture (rendu partiel), elle ne l'attend donc pas.
   var derniers = null;
-  window.addEventListener("hashchange", function () { if (derniers && location.hash === "#place") { dejaOuverte = true; place(derniers.o, derniers.d); } });
+  function atteindre() {
+    if (!derniers) { return; }
+    if (location.hash === "#place") { dejaOuverte = true; place(derniers.o, derniers.d); }
+    if (location.hash === "#ssd") {
+      var lire = derniers.main.querySelector("[data-ssd-lire]");
+      if (lire) {
+        dejaOuverte = true;
+        lire.focus();
+        // Lire les destinations uniquement. Préparation et confirmation restent explicites.
+        if (!derniers.main.querySelector("#ssdCible")) { lire.click(); }
+      }
+    }
+  }
+  window.addEventListener("hashchange", atteindre);
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme-disques.html", titre: { fr: "Système", en: "System" }, intervalle: 15000, injoignable: false,
     charger: charger, contenu: contenu, brancher: brancher });

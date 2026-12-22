@@ -190,7 +190,8 @@
   }
 
   function contenu(lg, d) {
-    var t = T[lg], rs = F.recepteurs(d);
+    // Un lien explicite vers un récepteur débranché ne doit pas montrer R1 à sa place.
+    var t = T[lg], rs = F.recepteurs(d, /^#r[1-4]$/.test(location.hash));
     F.noterDebit(rs, d);
     // Sans récepteur : « inconnu » ; récepteurs sans aucune mesure ni relevé encore : « vide ». Pas d'état
     // « désactivé » : ces chiffres (relevés en mémoire, /api/flux/history) ne dépendent d'aucun réglage.
@@ -203,15 +204,24 @@
     var aj = detail(lg, d, rs);
     return F.pageHead(t.titre, t.intro) + '<div class="g">' + cartes + "</div>" + (aj ? "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + aj + "</div>" : "");
   }
-  var outils = null;
+  var outils = null, viserDetail = true;
   function brancher(main, d, o) {
     outils = o;
+    if (viserDetail && /^#r[1-4]$/.test(location.hash)) {
+      var detail = main.querySelector('[data-ajout="detail"]');
+      if (detail) {
+        viserDetail = false;
+        detail.tabIndex = -1;
+        detail.focus({ preventScroll: true });
+        detail.scrollIntoView({ block: "start" });
+      }
+    }
     main.querySelectorAll("[data-periode]").forEach(function (b) {
       b.addEventListener("click", function () { periode = Number(b.getAttribute("data-periode")); o.rafraichir(); });
     });
     main.querySelectorAll("[data-reessayer]").forEach(function (a) { a.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
   }
-  window.addEventListener("hashchange", function () { if (outils) { outils.rendre(); } });
+  window.addEventListener("hashchange", function () { viserDetail = true; if (outils) { outils.rendre(); } });
 
   Vigie.page({ onglet: "flux.html", sous: "flux-detail.html", titre: { fr: "Flux", en: "Streams" }, intervalle: 5000,
     charger: charger, contenu: contenu, brancher: brancher });
