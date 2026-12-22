@@ -84,6 +84,7 @@ const ALERTE = (level, title) => ({ level, title, class: 'diag.internet', cause:
     if (a.protegee === 'oui') {
       await protegee();
     } else {
+      for (const largeur of [390, 1440]) await affichage(largeur);
       for (const lg of ['fr', 'en']) {
         for (const largeur of [1440, 360]) await pastillesEtCompte(lg, largeur);
       }
@@ -103,6 +104,34 @@ const ALERTE = (level, title) => ({ level, title, class: 'diag.internet', cause:
       const raison = mots && mots.children[1] ? mots.children[1].textContent.trim() : '';
       return { meta: m ? m.textContent.trim() : null, texte: b ? b.textContent : '', raison };
     });
+  }
+
+  async function affichage(largeur) {
+    const { ctx, pr, bloc } = await page('fr', largeur);
+    await ouvrir(pr, bloc, 'accueil.html');
+    const bouton = bloc.getByRole('button', { name: 'Affichage', exact: true });
+    eq(await bouton.count(), 1, largeur + ' px : bouton Affichage nommé');
+    await bouton.press('Enter');
+    const menu = bloc.getByRole('dialog', { name: 'Affichage' });
+    await menu.waitFor();
+    const animations = menu.locator('[data-act=still]');
+    await animations.click();
+    for (const theme of ['dark', 'light']) {
+      await menu.locator('[data-act=' + theme + ']').click();
+      for (const cb of [false, true]) {
+        if (cb) await menu.locator('[data-act=cb]').click();
+        const couleur = await animations.locator('.k').evaluate(e => getComputedStyle(e).backgroundColor);
+        const rgb = theme === 'light' ? (cb ? '0, 114, 178' : '21, 128, 61') : (cb ? '86, 180, 233' : '74, 222, 128');
+        eq(couleur, 'rgb(' + rgb + ')', largeur + ' px : interrupteur actif ' + theme + (cb ? ' bleu' : ' vert'));
+        eq(await animations.getAttribute('aria-pressed'), 'true', 'changer de palette conserve le réglage');
+      }
+      await menu.locator('[data-act=cb]').click();
+      const repos = await menu.locator('[data-act=cb] .k').evaluate(e => getComputedStyle(e).backgroundColor);
+      ok(repos !== await animations.locator('.k').evaluate(e => getComputedStyle(e).backgroundColor), 'arrêt distinct de marche');
+    }
+    await pr.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+    await ctx.close();
   }
 
   async function pastillesEtCompte(lg, largeur) {

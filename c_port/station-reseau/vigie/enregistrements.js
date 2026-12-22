@@ -81,7 +81,8 @@
       videDepot: "Les envois vers le dépôt apparaîtront ici au premier envoi.",
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
-      activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; }, activerAvance: "Activer dans Réglages › Avancé",
+      activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
+      aideDepot: "Les fichiers restent sur la Station. Pour les envoyer, configurez la destination rclone avec le champ push de la sortie RINEX dans station.toml.",
       inconnuFichiers: "Le disque des enregistrements ne répond pas. La valeur n'est pas zéro : elle n'est pas connue.",
       inconnuDepot: "Le dépôt ne dit pas ce qu'il a reçu. La valeur n'est pas zéro : elle n'est pas connue.",
       // fonctions de l'ancien écran
@@ -160,7 +161,8 @@
       videDepot: "The uploads to the repository will appear here at the first upload.",
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
-      activerRx: function (k) { return "Turn on in Settings › Receiver " + k; }, activerAvance: "Turn on in Settings › Advanced",
+      activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
+      aideDepot: "Files stay on the Station. To send them, set the rclone destination in the push field of the RINEX output in station.toml.",
       inconnuFichiers: "The recordings disk does not answer. The value is not zero: it is not known.",
       inconnuDepot: "The repository does not say what it received. The value is not zero: it is not known.",
       jours: "Recorded days", sortieRinex: "RINEX", sortieRtcm: "Raw RTCM",
@@ -474,7 +476,7 @@
   function depot(lg, x) {
     var t = T[lg];
     if (x.pushErr && !x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
-    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.coupeTexte], va("reglages-avance.html", "sliders", t.activerAvance)); }
+    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.aideDepot]); }
     if (x.pushs.every(function (p) { return p.journal === "unreadable"; })) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (x.pushs.every(function (p) { return p.journal === "absent" || !(p.report && p.report.recent && p.report.recent.length); })) { return etatVide(lg, "c4", "down", t.depot, "vide", [null, t.videDepot]); }
     var dest = {}, dernier = null;

@@ -353,7 +353,7 @@
       var ant = (pos.antenna || t.antenneNon) + (E.nb(pos.antenna_height_m) !== null ? t.hauteur(Vigie.nombre(pos.antenna_height_m, lg, 4)) : "");
       h += E.kv(t.repereK, pos.frame || t.repereNon) + E.kv(t.origine, pos.origin || t.origineNon) + E.kv(t.antenne, ant);
       h += para(t.point + " : " + (pos.convention || "—"));
-      if (!precise) { h += '<div style="margin-top:8px">' + E.lienBtn(t.seConnecter, "/", "user", null) + "</div>"; }
+      if (!precise) { h += '<div style="margin-top:8px">' + E.lienBtn(t.seConnecter, outils.connexion(), "user", null) + "</div>"; }
     }
     o.push(E.card("pin", t.declaree, "", h, "c6"));
     var hub = pos.hub, hh = "";

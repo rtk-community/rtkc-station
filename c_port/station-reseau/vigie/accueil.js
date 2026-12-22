@@ -588,7 +588,7 @@
     });
     var max = nb(vg.max_receivers) || chs.length;
     if (chs.length < max) {
-      cartes.push('<a href="reglages.html" data-aller="reglages.html" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
+      cartes.push('<a href="reglages-station.html#ajout-recepteur" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
         '<span style="width:32px;height:32px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center">' + ico("plus", 18) + '</span><span style="font-size:14px;font-weight:600;color:var(--ink)">' +
         esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(chs.length, max)) + "</span></a>");
     }

@@ -36,7 +36,9 @@ var Vigie = (function () {
   function pageCourante() { var m = /\/vigie\/([a-z0-9-]+\.html)$/.exec(location.pathname); return m ? m[1] : null; }
   function connexion() {
     var p = pageCourante();
-    return "/vigie/connexion.html" + (p && p !== "connexion.html" ? "?retour=" + encodeURIComponent(p) : "");
+    // Conserver les ancres de navigation (#r3, #ajout-recepteur), jamais les paramètres ou jetons.
+    var ancre = /^#[a-z][a-z0-9-]{0,47}$/.test(location.hash) ? location.hash : "";
+    return "/vigie/connexion.html" + (p && p !== "connexion.html" ? "?retour=" + encodeURIComponent(p + ancre) : "");
   }
 
   var TXT = {
@@ -190,7 +192,7 @@ var Vigie = (function () {
     return null;
   }
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
-    heureSeconde: heureSeconde, adresse: adresse, chaines: chaines, alertes: alertes,
+    heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
     critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 

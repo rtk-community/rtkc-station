@@ -90,7 +90,13 @@ button:hover{filter:brightness(1.12)}
 .tg .k{position:relative;width:34px;height:20px;border-radius:10px;background:var(--line);flex:none;transition:background .2s}
 .tg .k::after{content:"";position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:var(--mut);transition:transform .2s,background .2s}
 .tg[aria-pressed="true"]{color:var(--ink);border-color:var(--ink2)}
-.tg[aria-pressed="true"] .k{background:var(--ink)}.tg[aria-pressed="true"] .k::after{transform:translateX(14px);background:var(--bg)}
+.tg[aria-pressed="true"] .k{background:var(--ok)}.tg[aria-pressed="true"] .k::after{transform:translateX(14px);background:var(--onacc)}
+.interrupteur{position:relative;display:inline-block;width:38px;height:22px;border-radius:11px;flex:none;background:var(--line)}
+.interrupteur>span{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--mut)}
+.interrupteur[aria-checked="true"]{background:var(--ok)}
+.interrupteur[aria-checked="true"]>span{left:19px;background:var(--onacc)}
+.interrupteur:focus-visible,.dispb:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+#ajout-recepteur{scroll-margin-block-start:16px}
 .still .tg .k,.still .tg .k::after{transition:none}
 .top>.wrap{position:relative}
 .dispb{display:flex;align-items:center;gap:8px;height:44px;min-width:44px;padding:0 12px;border-radius:12px;background:var(--p2);border:1px solid var(--line);color:var(--ink);font:500 14px 'IBM Plex Sans',sans-serif;cursor:pointer;justify-content:center}
@@ -104,7 +110,9 @@ button:hover{filter:brightness(1.12)}
 .menu .tg{width:100%;padding:10px 14px 10px 12px;min-height:56px}
 .tg small{display:block;font-size:12px;color:var(--mut);font-weight:400;margin-top:2px}
 .rx{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,82%);gap:12px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
-.rxc:hover{border-color:var(--mut)}.dispb .lg{display:none}
+.rxc:hover{border-color:var(--mut)}
+/* À largeur réduite le libellé reste le nom accessible du bouton. */
+@container (width < 900px){.dispb .lg{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}}
 @container (min-width:900px){.menu{left:auto;right:36px;width:360px;top:72px}.rx{grid-auto-flow:row;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;padding:0;overflow:visible}.dispb .lg{display:inline}}
 
 .ph{display:flex;align-items:flex-end;justify-content:space-between;gap:14px 24px;flex-wrap:wrap}

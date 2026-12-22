@@ -11,7 +11,8 @@
 // Routes : GET /api/login, POST /api/login, /api/login/setup, /api/login/forgot, /api/login/reset,
 // /api/logout ; nom de la Station : GET /api/status (protégé si la lecture l'est : « — »). Session,
 // limites d'essais et hachage : ceux de la Station, rien n'est gardé ici.
-// ?retour=<page Vigie> : la page où revenir une fois connecté (seulement une page de /vigie/).
+// ?retour=<page Vigie> : uniquement une page embarquée, avec éventuellement son ancre de navigation.
+/* global SM, VIGIE_PAGES */
 (function () {
   "use strict";
   var T = {
@@ -44,7 +45,8 @@
   var jeton = (/^#reinitialiser=([0-9a-f]{20,80})$/.exec(location.hash) || [])[1] || null;
   var retour = (function () {
     var r = new URLSearchParams(location.search).get("retour");
-    return r && /^[a-z0-9-]+\.html$/.test(r) ? r : null;
+    var m = r && /^([a-z0-9-]+\.html)(?:#[a-z][a-z0-9-]{0,47})?$/.exec(r);
+    return m && m[1] !== "connexion.html" && VIGIE_PAGES.indexOf(m[1]) !== -1 ? r : null;
   })();
 
   function contenu(lg) {

@@ -41,6 +41,7 @@
       rxAjout: "Ajouter un récepteur", port: "Port série", tcp: "— adresse TCP ci-contre —", vitesse: "Vitesse (bauds)", adresse: "Ou adresse TCP",
       ident: "Identifiant du récepteur (libre)", sid: "Identifiant de station RTCM (0 à 4095)", antenne: "Antenne (code IGS)",
       rxNote: "Le récepteur est lu tel quel (rien ne lui est envoyé) ; ses casters s'ajoutent ensuite sur sa page.",
+      rxLimite: function (n) { return "La limite de " + n + " récepteurs est atteinte."; },
       rxAjouter: "Ajouter le récepteur", auto: "Un récepteur branché en USB n'est jamais ajouté tout seul : ajoutez-le ici.",
       app: "Appareils branchés", appMeta: function (n, m) { return n + " appareil(s)" + (m ? " · " + m + " absent(s)" : ""); },
       appAucun: "Aucun appareil série USB branché.", appUtilise: function (w) { return "récepteur " + w; }, appLibre: "libre", appAbsent: "débranché : il reprend seul dès qu'il est rebranché",
@@ -77,6 +78,7 @@
       rxAjout: "Add a receiver", port: "Serial port", tcp: "— TCP address alongside —", vitesse: "Speed (baud)", adresse: "Or TCP address",
       ident: "Receiver ID (free)", sid: "RTCM station ID (0 to 4095)", antenne: "Antenna (IGS code)",
       rxNote: "The receiver is read as is (nothing is sent to it); its casters are added on its own page.",
+      rxLimite: function (n) { return "The limit of " + n + " receivers has been reached."; },
       rxAjouter: "Add the receiver", auto: "A receiver plugged in over USB is never added by itself: add it here.",
       app: "Plugged-in devices", appMeta: function (n, m) { return n + " device(s)" + (m ? " · " + m + " missing" : ""); },
       appAucun: "No USB serial device plugged in.", appUtilise: function (w) { return "receiver " + w; }, appLibre: "free", appAbsent: "unplugged: it resumes by itself once plugged back",
@@ -146,7 +148,9 @@
     h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(rx.length, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
     var libres = (set.ports || []).filter(function (p) { return !p.used; });
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
-    h += VR.formulaire({ titre: t.rxAjout, icone: "plus", note: t.rxNote, attrs: ' data-form="rx"', champs:
+    var ajout = ' id="ajout-recepteur" tabindex="-1" aria-label="' + esc(t.rxAjout) + '"';
+    h += rx.length >= max ? VR.card("c12", VR.panelHead("chip", t.rxAjout) + VR.p(t.rxLimite(max), "margin:0"), ajout)
+      : VR.formulaire({ titre: t.rxAjout, icone: "plus", note: t.rxNote, attrs: ajout + ' data-form="rx"', champs:
       VR.fd({ label: t.port, ctl: "select", value: libres.length ? libres[0].path : "", options: libres.map(function (p) { return [p.path, p.label + (p.device ? " → " + p.device : "")]; }).concat([["", t.tcp]]), attrs: ' data-f="device"' }) +
       VR.fd({ label: t.vitesse, ctl: "select", value: "115200", options: BAUDS.map(function (b) { return [String(b), String(b)]; }), attrs: ' data-f="baud"' }) +
       f("address", t.adresse, "", ' placeholder="recepteur.local:5015"') + f("id", t.ident, "", ' maxlength="32"') + f("station_id", t.sid, "", ' inputmode="numeric"') + f("antenna", t.antenne, ""),
@@ -201,8 +205,16 @@
     envois[k] = v;
     return false;
   }
+  var ajoutDemande = location.hash === "#ajout-recepteur";
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;
+    // L'ancre n'existe qu'après lecture des réglages. Ne pas reprendre le focus aux rendus suivants.
+    if (ajoutDemande) {
+      ajoutDemande = false;
+      var ajout = main.querySelector("#ajout-recepteur");
+      ajout.focus({ preventScroll: true });
+      ajout.scrollIntoView({ block: "start" });
+    }
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     // identité : nom et sous-titre (station.toml), code, commune, pays (vigie.json)
     main.querySelectorAll("[data-s]").forEach(function (el) {

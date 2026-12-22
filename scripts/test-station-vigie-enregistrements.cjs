@@ -55,7 +55,7 @@ const jourUtc = (ms) => { const d = new Date(ms); return d.getUTCFullYear() + de
 const quantieme = (ms) => { const d = new Date(ms); return String(Math.floor((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86400e3) + 1).padStart(3, '0'); };
 // Mot de passe factice de la Station d'essai jetable (exception étroite dans .gitleaks.toml).
 const MDP = 'essai-vigie-enregistrements-' + process.pid;
-const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
+const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
 
 (async () => {
   const a = args();
@@ -154,9 +154,12 @@ const RINEX = path.join(__dirname, '..', 'crates', 'gnss-engine', 'tests', 'data
     eq(await section('Fichiers').locator('tr[data-ligne]').count(), Math.min(200, tous.filter((x) => x.d >= depuis).length), 'période « 7 derniers jours »');
     await fr.locator('#enr-periode').selectOption('0');
 
-    // Dépôt : aucun envoi réglé sur la Station d'essai → « Désactivé », lien vers les réglages.
+    // Le dépôt se configure sur la sortie RINEX, sans formulaire dans Avancé.
     const dep = section('Dépôt');
     ok((await dep.innerText()).includes('Désactivé : envoi vers le dépôt'), 'dépôt : « Désactivé » (aucun envoi réglé)');
+
+    eq(await dep.locator('a[href="reglages-avance.html"]').count(), 0, 'dépôt : aucun renvoi vers un formulaire absent');
+    ok((await dep.innerText()).includes('station.toml') && (await dep.innerText()).includes('rclone'), 'dépôt : réglage et outil indiqués');
 
     // Choix du récepteur : la page du récepteur.
     const dernier = chs.length;

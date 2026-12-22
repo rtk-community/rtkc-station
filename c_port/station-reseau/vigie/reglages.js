@@ -15,6 +15,8 @@
   var rang = (function () { var m = /reglages-r(\d)\.html$/.exec(location.pathname); return m ? Number(m[1]) - 1 : 0; })();
   var page = rang ? "reglages-r" + (rang + 1) + ".html" : "reglages.html";
   var ouvert = null; // formulaire ouvert dans la partie ajoutée : "out:<index>", "add", "pos", "chaines", "rx"
+  var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
+  var envoi = false;
 
   var T = {
     fr: {
@@ -22,7 +24,7 @@
       sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Réglages lus dans station.toml de la station" + (hub ? ", relié au hub " + hub : "") + " ; ce que vous enregistrez ici relance la station (2 s)."; },
       pasDeRx: function (n) { return "La station n'a pas de récepteur " + n + "."; },
       nChg: function (n) { return n > 1 ? n + " changements non enregistrés" : "1 changement non enregistré"; },
-      ajour: "Tout est enregistré",
+      modifSortie: "Sortie non enregistrée",
       connexion: "Connexion au récepteur", usb: "branché en USB", serie: "branché sur le port série", tcp: "relié en TCP", autre: function (k) { return "entrée " + k; },
       port: "Port série", tcpChoix: "— adresse TCP —", vitesse: "Vitesse (bauds)", adresse: "Ou adresse TCP", adresseHint: "Laissez vide pour un récepteur branché au boîtier.",
       ident: "Identifiant du récepteur", identHint: "Identifiant du récepteur : nom de la chaîne dans station.toml ; il ne se change pas ici.",
@@ -41,7 +43,7 @@
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
       ecart: "Écart qui déclenche une alerte (mm)", ecartHint: "Écart d'alerte fixé par la station : 30 mm d'un coup (alerte critique) ; 15 mm en plan ou 25 mm en hauteur sur 10 min (avertissement).",
-      enregistrer: "Enregistrer les changements", aucun: "Aucun changement", annuler: "Annuler les changements", envoyer: "Enregistrer",
+      enregistrer: "Enregistrer les changements", aucun: "Aucun changement groupé", annuler: "Annuler les changements", envoyer: "Enregistrer",
       dernier: function (j) { return j ? "Dernier changement enregistré : " + j + "." : "Aucun changement enregistré depuis la page."; },
       corriger: function (l) { return "Corrigez « " + l + " » avant d'enregistrer."; }, pret: "Les changements partent ensemble, la station redémarre une fois.",
       nombre: function (l) { return l + " : nombre attendu."; },
@@ -70,7 +72,7 @@
       sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Settings read from the station's station.toml" + (hub ? ", linked to hub " + hub : "") + "; saving here restarts the station (2 s)."; },
       pasDeRx: function (n) { return "The station has no receiver " + n + "."; },
       nChg: function (n) { return n > 1 ? n + " unsaved changes" : "1 unsaved change"; },
-      ajour: "Everything is saved",
+      modifSortie: "Unsaved output",
       connexion: "Receiver connection", usb: "connected over USB", serie: "connected to the serial port", tcp: "linked over TCP", autre: function (k) { return k + " input"; },
       port: "Serial port", tcpChoix: "— TCP address —", vitesse: "Speed (baud)", adresse: "Or TCP address", adresseHint: "Leave empty for a receiver plugged into the unit.",
       ident: "Receiver ID", identHint: "Receiver ID: chain name in station.toml; it cannot be changed here.",
@@ -89,7 +91,7 @@
       jours: "Days kept", joursHint: "1 to 3650 days.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
       ecart: "Offset that triggers an alert (mm)", ecartHint: "Alert offset set by the station: 30 mm at once (critical alert); 15 mm horizontally or 25 mm vertically over 10 min (warning).",
-      enregistrer: "Save changes", aucun: "No changes", annuler: "Discard changes", envoyer: "Save",
+      enregistrer: "Save changes", aucun: "No grouped changes", annuler: "Discard changes", envoyer: "Save",
       dernier: function (j) { return j ? "Last saved change: " + j + "." : "No change saved from the page."; },
       corriger: function (l) { return "Fix “" + l + "” before saving."; }, pret: "The changes are sent together; the station restarts once.",
       nombre: function (l) { return l + ": a number is expected."; },
@@ -265,9 +267,8 @@
     if (mod("monitor", q.monitor || "")) { c.push({ op: "monitor_set", pipeline: q.id, reference: VR.txt(b[k + "monitor"]) }); }
     return c;
   }
-  function nbModifies(q) {
-    var k = q.id + ":";
-    return VR.compter(k);
+  function pastilles(t, n) {
+    return (n ? VR.chipc("warn", t.nChg(n)) : "") + (saisieSortie ? VR.chipc("warn", t.modifSortie) : "");
   }
 
   // ---- partie ajoutée
@@ -339,7 +340,7 @@
     var k = q.id + ":", e = entree(q) || {}, v = verifier(t, lg, q), err = v.err;
     var n = VR.compter(k);
     var hub = q.hub_link && q.hub_link.url;
-    var droite = n ? VR.chipc("warn", t.nChg(n)) : VR.chipc("ok", t.ajour);
+    var droite = '<span data-modifs style="display:flex;flex-wrap:wrap;gap:8px">' + pastilles(t, n) + "</span>";
     var meta = e.kind === "serial" ? (/ttyACM|ttyUSB|by-id/.test(e.device || "") ? t.usb : t.serie) : e.kind === "tcp" ? t.tcp : t.autre(e.kind || "?");
     var diff = (q.outputs || []).filter(diffusion), actives = diff.filter(function (x) { return String(VR.val(k + "out" + x.index, x.enabled !== false)) === "true"; }).length;
     var rec = enregistrement(q);
@@ -399,7 +400,40 @@
         }
       });
     }
-    VR.brancherChamps(main, o);
+    // Marquer la saisie sans redessiner le champ en cours de frappe.
+    function marquer() {
+      main.querySelector("[data-modifs]").innerHTML = VR.inks(pastilles(t, VR.compter(k)));
+    }
+    VR.brancherChamps(main, o, marquer);
+    // La barre groupée et l'éditeur de sortie ne sauvegardent pas les mêmes réglages.
+    // Garder les champs de l'éditeur pendant un rendu ou un refus. Le mot de passe reste
+    // une propriété du champ, jamais un attribut dans le balisage.
+    var sortie = main.querySelector('[data-form="sortie"]');
+    if (sortie) {
+      sortie.querySelectorAll("[data-f]").forEach(function (el) {
+        var cle = el.getAttribute("data-f");
+        if (saisieSortie && Object.prototype.hasOwnProperty.call(saisieSortie, cle)) {
+          if (el.type === "checkbox") { el.checked = saisieSortie[cle]; }
+          else { el.value = saisieSortie[cle]; }
+        }
+      });
+      sortie.addEventListener("input", function (ev) {
+        if (ev.target.hasAttribute("data-k")) { saisieSortie = null; }
+        else if (ev.target.hasAttribute("data-f")) { saisieSortie = VR.lire(sortie); }
+        marquer();
+      });
+    }
+    function sauver(changements, apres) {
+      if (envoi) { return; }
+      envoi = true;
+      VR.appliquer(o, lg, changements, function () {
+        envoi = false;
+        return apres();
+      }).catch(function () { envoi = false; o.rendre(); });
+    }
+    main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"]').forEach(function (el) {
+      el.disabled = envoi;
+    });
     main.querySelectorAll("[data-sortie]").forEach(function (el) {
       VR.brancherSwitch(el, function () {
         var i = el.getAttribute("data-sortie"), x = (q.outputs || []).filter(function (y) { return String(y.index) === i; })[0];
@@ -409,6 +443,7 @@
       });
     });
     var ouvrir = function (x) {
+      saisieSortie = null;
       ouvert = ouvert === x ? null : x; o.rendre();
       var f = document.querySelector("[data-lang]:not([hidden]) [data-form]"); if (f && ouvert) { f.scrollIntoView({ block: "start" }); }
     };
@@ -419,7 +454,13 @@
     on("enregistrer", function () {
       var c = changements(lg, d, q);
       if (!c.length) { VR.oublier(k); o.rendre(); return; }
-      VR.appliquer(o, lg, c, function () { VR.oublier(k); }).catch(function () { /* message affiché */ });
+      var soumis = Object.assign({}, VR.brouillon);
+      sauver(c, function () {
+        Object.keys(soumis).forEach(function (cle) {
+          if (cle.indexOf(k) === 0 && soumis[cle] === VR.brouillon[cle]) { delete VR.brouillon[cle]; }
+        });
+        return VR.compter(k) === 0;
+      });
     });
     on("sortie", function (b) {
       var f = VR.lire(b.closest("section")), kind = b.getAttribute("data-kind"), idx = b.getAttribute("data-index");
@@ -435,7 +476,13 @@
         if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
       }
       if (idx !== null) { ch.index = Number(idx); }
-      VR.appliquer(o, lg, [ch], function () { ouvert = null; delete VR.brouillon["_add:kind"]; }).catch(function () { /* message affiché */ });
+      var soumise = saisieSortie, cible = ouvert;
+      sauver([ch], function () {
+        if (soumise !== saisieSortie || cible !== ouvert) { return false; }
+        saisieSortie = null;
+        ouvert = null;
+        delete VR.brouillon["_add:kind"];
+      });
     });
     var confirmer = function (b, texte, fn) {
       if (b.getAttribute("data-confirme") !== "1") { b.setAttribute("data-confirme", "1"); b.lastChild.nodeValue = t.confirmer(texte); return; }
@@ -444,12 +491,12 @@
     on("retirer", function (b) {
       var i = Number(b.getAttribute("data-index")), kd = b.getAttribute("data-kind");
       confirmer(b, t.retirer, function () {
-        VR.appliquer(o, lg, [kd === "ntrip" ? { op: "caster_remove", pipeline: q.id, index: i } : { op: "caster_remove", pipeline: q.id, index: i }], function () { ouvert = null; }).catch(function () { /* affiché */ });
+        VR.appliquer(o, lg, [kd === "ntrip" ? { op: "caster_remove", pipeline: q.id, index: i } : { op: "caster_remove", pipeline: q.id, index: i }], function () { saisieSortie = null; ouvert = null; }).catch(function () { /* affiché */ });
       });
     });
     on("deplacer", function (b) {
       var f = VR.lire(b.closest("section"));
-      VR.appliquer(o, lg, [{ op: "output_move", pipeline: q.id, index: Number(b.getAttribute("data-index")), to: f.to }], function () { ouvert = null; }).catch(function () { /* affiché */ });
+      VR.appliquer(o, lg, [{ op: "output_move", pipeline: q.id, index: Number(b.getAttribute("data-index")), to: f.to }], function () { saisieSortie = null; ouvert = null; }).catch(function () { /* affiché */ });
     });
     on("position", function (b) {
       var f = VR.lire(b.closest("section"));

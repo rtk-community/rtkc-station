@@ -150,6 +150,52 @@ function rover(port, mp) {
       await pr.close();
     }
 
+    // Retour de connexion. Trois références fictives et une session simulée, sans modifier la Station.
+    {
+      const pr = await ctx.newPage(), pipelines = [1, 2, 3].map((n) => ({ id: 'essai' + n }));
+      pr.on('pageerror', (e) => fautes.push('retour Position : ' + e.message));
+      let connecte = false, refuser = true;
+      await pr.route('**/api/status', (r) => r.fulfill({ json: { ...st, pipelines, logged_in: connecte } }));
+      await pr.route('**/api/position', (r) => r.fulfill({ json: { precise: connecte, pipelines:
+        pipelines.map((p, k) => ({ ...p, declared: true, llh: connecte ? [40 + k, 1, 100] : null })) } }));
+      await pr.route('**/api/login', (r) => {
+        if (r.request().method() === 'POST') {
+          if (refuser) return r.fulfill({ status: 401, json: { error: 'Refus simulé' } });
+          connecte = true;
+        }
+        return r.fulfill({ json: { configured: true, logged_in: connecte } });
+      });
+      for (const n of [3, 1]) {
+        connecte = false;
+        await pr.goto(base + '/vigie/etat-position.html');
+        if (n === 3) await pr.locator('main a[data-rx="2"]').click();
+        const lien = pr.getByRole('link', { name: 'Se connecter pour voir les coordonnées' });
+        await lien.click();
+        await pr.locator('main h1').first().waitFor();
+        eq(new URL(pr.url()).pathname, '/vigie/connexion.html', 'position : le lien mène à la connexion');
+        if (n === 3) {
+          await pr.locator('#sm-mdp1').fill('essai-refus');
+          await pr.locator('#sm-go').click();
+          await pr.locator('#sm-msg').getByText('Refus simulé').waitFor();
+          await pr.locator('#sm-plus-tard').click();
+          await pr.locator('#cx-entrer').waitFor();
+          eq(new URL(pr.url()).pathname, '/vigie/connexion.html', 'position : refus puis annulation, aucune redirection privilégiée');
+          await pr.goBack();
+          await lien.waitFor();
+          ok(!(await pr.locator('main').innerText()).includes('42,000 000 00°'), 'position : coordonnées masquées après le refus');
+          await lien.click();
+        }
+        refuser = false;
+        await pr.locator('#sm-mdp1').fill('essai-retour');
+        await pr.locator('#sm-go').click();
+        await pr.waitForURL(/\/vigie\/etat-position\.html/);
+        await pr.locator('main a[data-rx][aria-current=true]').waitFor();
+        eq(await pr.locator('main a[data-rx][aria-current=true]').getAttribute('data-rx'), String(n - 1), 'position : retour sur R' + n);
+        ok((await pr.locator('main').innerText()).includes((39 + n) + ',000 000 00°'), 'position : latitude de R' + n + ' après connexion');
+      }
+      await pr.close();
+    }
+
     // ---- Liaisons
     {
       const sortie = chs[0].outputs.find((o) => o.kind === 'ntrip_caster');
