@@ -68,6 +68,8 @@ Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils se
   plus celui de la Station Rust de référence (0.1.0), gardé pour les seules preuves de parité.
 - Les essais de la lecture OSNMA (unitaires, banc, normes, ASan, valgrind, fuzz) sont lancés par
   `make test` et par la CI, comme ceux des autres modules.
+- Page d'accueil, visiteur sans session : la position déclarée n'est plus dite « inconnue » mais
+  « masquée (connectez-vous) » (« hidden (sign in) » en anglais).
 - Sauvegarde et restauration depuis la page, sans ligne de commande.
 - Un réglage, dans la page, pour changer la clé publique qui vérifie les mises à jour.
 - Vérification d'une signature de l'éditeur par le script d'installation (il ne vérifie

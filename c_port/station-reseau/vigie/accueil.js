@@ -98,7 +98,7 @@
       moy: function (v) { return "moy. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "sous le seuil : " + n; },
       nonUtilise: function (n) { return "non utilisé : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
       position: "Position", figee: "Référence figée", nonDeclaree: "Position non déclarée",
-      lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue",
+      lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue", masquee: "masquée (connectez-vous)",
       ecartDirect: "Écart en direct", posAria: "Écart entre la position mesurée en direct et la position de référence, sur 24 heures",
       etatPilier: { ok: "contrôle de position : stable", drift: "contrôle de position : écart à vérifier", moved: "contrôle de position : antenne déplacée" },
       sansControle: "aucun contrôle de position réglé", calculAutonome: "calcul autonome, précision métrique",
@@ -210,7 +210,7 @@
       moy: function (v) { return "avg. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "below threshold: " + n; },
       nonUtilise: function (n) { return "not used: " + n; }, aucunSignal: "No signal received from this receiver yet.",
       position: "Position", figee: "Fixed reference", nonDeclaree: "Position not declared",
-      lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown",
+      lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown", masquee: "hidden (sign in)",
       ecartDirect: "Live offset", posAria: "Offset between the live position and the reference position, over 24 hours",
       etatPilier: { ok: "position check: steady", drift: "position check: offset to check", moved: "position check: antenna moved" },
       sansControle: "no position check set", calculAutonome: "standalone fix, metre accuracy",
@@ -699,6 +699,8 @@
     var pil = ((pg.pilier && pg.pilier.chains) || []).filter(function (x) { return x.id === id; })[0] || null;
     var llh = Array.isArray(pos.llh) ? pos.llh : [null, null, null];
     var lat = nb(llh[0]), lon = nb(llh[1]), h = nb(llh[2]);
+    // Position déclarée mais coordonnées réservées aux sessions ouvertes (`llh` nul) : « masquée », pas « inconnue ».
+    var cache = !!pos.declared && !Array.isArray(pos.llh);
     var med = pil && Array.isArray(pil.median_enu_m) ? pil.median_enu_m : null;
     var sig = pil && pil.last && Array.isArray(pil.last.sigma_enu_m) ? pil.last.sigma_enu_m : null;
     var ecart = med ? Math.round(Math.hypot(med[0], med[1]) * 1000) : null;
@@ -713,8 +715,8 @@
       '<div style="display:flex;flex-direction:column;gap:16px">\n' +
       "<div>" + (pos.declared ? chipc("ok", t.figee) : chipc("mut", t.nonDeclaree)) + "</div>\n" +
       '<div style="display:flex;flex-direction:column;gap:10px">\n' +
-      ligne(t.lat, degres(lat, "N", "S", lg)) + "\n" + ligne(t.lon, degres(lon, "E", t.O, lg)) + "\n" +
-      ligne(t.haut, h === null ? t.inconnue : nombre(h, lg, 3) + " m") + "\n</div>\n" +
+      ligne(t.lat, cache ? t.masquee : degres(lat, "N", "S", lg)) + "\n" + ligne(t.lon, cache ? t.masquee : degres(lon, "E", t.O, lg)) + "\n" +
+      ligne(t.haut, cache ? t.masquee : h === null ? t.inconnue : nombre(h, lg, 3) + " m") + "\n</div>\n" +
       '<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">' + cible(lg, histo, med, colE) + "\n" +
       '<div style="flex:1 1 110px;display:flex;flex-direction:column;gap:2px"><span style="font-size:12.500px;color:var(--mut)">' + esc(t.ecartDirect) + "</span>" +
       '<span style="font-family:' + MONO + ";font-size:26px;font-weight:500;color:" + (ecart === null ? "var(--mut)" : colE) + ';line-height:1.1">' + (ecart === null ? "—" : ecart + " mm") + "</span>" +

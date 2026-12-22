@@ -175,6 +175,36 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
       await pl.close();
     }
 
+    // Position déclarée, coordonnées réservées aux sessions ouvertes : /api/position rend alors, pour un
+    // visiteur sans session, `declared` vrai et `llh`/`ecef` nuls (réponse remplacée sur ce modèle). La page
+    // dit « masquée (connectez-vous) », pas « inconnue » ; en anglais « hidden (sign in) ».
+    {
+      const pm = await ctx.newPage();
+      pm.on('pageerror', (e) => fautes.push('position masquée : erreur de script : ' + e.message));
+      await pm.route('**/api/position', async (r) => {
+        const v = await (await fetch(base + '/api/position')).json();
+        for (const x of v.pipelines || []) { x.declared = true; x.llh = null; x.ecef = null; }
+        r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+      });
+      await pm.goto(base + '/vigie/accueil.html');
+      const fm = pm.locator('[data-lang="fr"]');
+      await pm.waitForFunction(() => /Latitude/.test((document.querySelector('[data-lang="fr"] main section.p.c3') || {}).innerText || ''), null, { timeout: 20000 });
+      const tp = await fm.locator('main section.p.c3').innerText();
+      ok((tp.match(/masquée \(connectez-vous\)/g) || []).length === 3 && !/inconnue/.test(tp), 'position masquée : « masquée (connectez-vous) » pour la latitude, la longitude et la hauteur');
+      await fm.locator('[data-act=menu]').first().click();
+      await fm.locator('[data-act=en]').first().click();
+      const em = pm.locator('[data-lang="en"]');
+      await pm.waitForFunction(() => /Latitude/.test((document.querySelector('[data-lang="en"] main section.p.c3') || {}).innerText || ''), null, { timeout: 20000 });
+      const te = await em.locator('main section.p.c3').innerText();
+      ok((te.match(/hidden \(sign in\)/g) || []).length === 3 && !/unknown/.test(te), 'position masquée : anglais « hidden (sign in) »');
+      // Choix de langue gardé par le navigateur : remis en français.
+      if (!(await em.locator('[data-act=fr]').first().isVisible())) await em.locator('[data-act=menu]').first().click();
+      await em.locator('[data-act=fr]').first().click();
+      if (await fm.locator('[data-act=fr]').first().isVisible()) await fm.locator('[data-act=menu]').first().click();
+      await fm.locator('main h1').waitFor();
+      await pm.close();
+    }
+
     // Anglais (menu « Affichage »).
     await fr.locator('[data-act=menu]').first().click();
     await fr.locator('[data-act=en]').first().click();
