@@ -60,6 +60,8 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Le choix « Afficher les récepteurs débranchés » est de nouveau gardé par le navigateur. Il se
+  perdait à chaque relecture depuis le changement de nom du logiciel.
 - Après identification, l’assistant de mise en route permet de passer directement au
   récepteur, à la position, au caster ou au récapitulatif. Les étapes guidées restent
   disponibles et la validation exige les mêmes renseignements dans les deux parcours.

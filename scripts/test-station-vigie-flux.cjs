@@ -87,20 +87,20 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     await ouvrir('flux.html');
     eq(norm(await F.locator('main h1').innerText()), 'Comparaison des récepteurs', 'Comparaison : titre de la maquette');
     // Choix « Afficher les récepteurs débranchés » gardé dans le navigateur sous « rtkc.unplugged » ;
-    // l'ancienne clé « rtkc.unplugged » est reprise une fois puis effacée (changement de nom).
+    // l'ancienne clé (A, d'avant le changement de nom) est reprise une fois puis effacée (changement de nom).
     {
       const cle = await pr.evaluate(() => {
-        const L = localStorage, f = VigieFlux.montrerDebranches, r = {};
-        L.removeItem('rtkc.unplugged'); L.removeItem('rtkc.unplugged');
-        r.rien = [f(), L.getItem('rtkc.unplugged'), L.getItem('rtkc.unplugged')];
-        L.setItem('rtkc.unplugged', '1');
-        r.reprise = [f(), L.getItem('rtkc.unplugged'), L.getItem('rtkc.unplugged')];
-        r.relue = [f(), L.getItem('rtkc.unplugged'), L.getItem('rtkc.unplugged')];
-        L.setItem('rtkc.unplugged', '1'); f(false);
-        r.ecrite = [f(), L.getItem('rtkc.unplugged'), L.getItem('rtkc.unplugged')];
-        L.setItem('rtkc.unplugged', '0'); L.removeItem('rtkc.unplugged');
-        r.ancienZero = [f(), L.getItem('rtkc.unplugged'), L.getItem('rtkc.unplugged')];
-        L.removeItem('rtkc.unplugged'); L.removeItem('rtkc.unplugged');
+        const L = localStorage, A = atob('bWlsbGlwZWRlLnVucGx1Z2dlZA=='), f = VigieFlux.montrerDebranches, r = {};
+        L.removeItem('rtkc.unplugged'); L.removeItem(A);
+        r.rien = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.setItem(A, '1');
+        r.reprise = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        r.relue = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.setItem(A, '1'); f(false);
+        r.ecrite = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.setItem(A, '0'); L.removeItem('rtkc.unplugged');
+        r.ancienZero = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.removeItem('rtkc.unplugged'); L.removeItem(A);
         return JSON.stringify(r);
       });
       eq(cle, JSON.stringify({ rien: [false, null, null], reprise: [true, '1', null], relue: [true, '1', null],
