@@ -110,6 +110,14 @@ jobs:
           set -eu
           cargo fetch --locked --manifest-path oracle/Cargo.toml
           for o in c_port/oracle-station*/; do cargo fetch --locked --manifest-path "$o/Cargo.toml"; done
+      # La page OSNMA s'essaie dans le Chrome déjà présent sur la machine, piloté par playwright-core
+      # (version figée, installée avant les essais, qui restent hors ligne).
+      - name: Pilote du navigateur (playwright-core, version figée)
+        run: |
+          set -eu
+          npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "CSP_CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - name: make ${{ matrix.cible }}
         run: make -C c_port ST16CARGO="$RUNNER_TEMP/st16" FUZZ_SECONDS=30 ${{ matrix.cible }}
 
