@@ -172,6 +172,20 @@ essai-saut-horloge: station-reseau $(BUILD)/faux_recepteur
 	python3 -I station-reseau/tools/essai_saut_horloge.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
 
+# Parcours minimal récepteur → Station → caster → client (lot ST1, docs/mission/reproduire.md) : la
+# vraie Station C, un faux récepteur, un relais qui date les trames, un faux caster NTRIP, un rover
+# et un client TCP, dans un espace réseau sans sortie (unshare -rn). PARCOURS_SCENARIO=s1|lent,
+# PARCOURS_DUREE (s), PARCOURS_RESULTAT (fichier JSON), PARCOURS_ARGS (autres options).
+PARCOURS_SCENARIO ?= s1
+PARCOURS_DUREE    ?= 60
+PARCOURS_RESULTAT ?= $(BUILD)/parcours-$(PARCOURS_SCENARIO).json
+.PHONY: essai-parcours-minimal
+essai-parcours-minimal: station-reseau $(BUILD)/faux_recepteur
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-paquet/banc/parcours_minimal.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur --scenario $(PARCOURS_SCENARIO) --duree $(PARCOURS_DUREE) \
+	  --resultat $(PARCOURS_RESULTAT) $(PARCOURS_ARGS)
+
 # Demande de nouvelle moyenne au hub (contrat 23), de bout en bout sur 127.0.0.1 : la vraie Station C
 # et le vrai hub C (sous assainisseurs, base PostgreSQL jetable), pages dans Chromium
 # (scripts/test-station-vigie-moyenne.cjs). MOY_VALGRIND=1 : les Stations sous valgrind.
