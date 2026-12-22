@@ -31,8 +31,8 @@ button:hover{filter:brightness(1.12)}
 .index-groupes a:not([hidden]){display:flex;align-items:center;min-height:44px;color:var(--ink2);border-top:1px solid var(--line)}
 .index-groupes a:hover,.index-groupes a:focus-visible{color:var(--ink);text-decoration:underline}
 .index-fonctions p{padding:0 16px}
-.subs{display:flex;gap:6px;overflow-x:auto;padding:12px 16px 0;scrollbar-width:none}
-.subs a{flex:none;display:flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13.500px;font-weight:500;color:var(--ink2);border:1px solid var(--line)}
+.subs{display:flex;gap:6px;flex-wrap:wrap;padding:12px 16px 0}
+.subs a{flex:none;max-width:100%;overflow-wrap:anywhere;display:flex;align-items:center;min-height:36px;padding:0 14px;border-radius:999px;font-size:13.500px;font-weight:500;color:var(--ink2);border:1px solid var(--line)}
 .subs a.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .wrap{max-width:1440px;margin:0 auto}
 .main{min-width:0;padding:16px 16px 32px;display:flex;flex-direction:column;gap:16px}
@@ -192,3 +192,36 @@ button:hover{filter:brightness(1.12)}
 
 [data-menu]{display:contents}
 [data-menu][hidden],[data-lang][hidden]{display:none}
+
+/* Liaisons : conserver l'ordre de lecture du trajet dans les deux orientations. */
+.chemin-liaisons{display:flex;align-items:flex-start;padding-bottom:6px}
+.etape-liaison{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;flex:1 1 0;min-width:96px;overflow-wrap:anywhere}
+.etape-liaison>div{max-width:100%;min-width:0}
+.trait-liaison{flex:0 1 60px;height:2px;margin-top:28px;background:var(--line)}
+.tableau-liaisons .lib-col{display:none}
+
+@container (width < 900px){
+  .tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow:visible}
+  .tabs .fonctions{grid-column:1/-1;justify-content:center;margin:0}
+  .tabs a{flex-direction:column;justify-content:center;gap:3px;padding:4px 1px;text-align:center;font-size:13px;overflow-wrap:anywhere}
+  .tabs a>span{max-width:100%;white-space:normal}
+  .subs a{min-height:44px;white-space:normal}
+  .rx{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin:0;padding:0;overflow:visible}
+  .rxc[data-rx]>div:first-child>span:nth-child(2)>span{white-space:normal!important;overflow-wrap:anywhere}
+
+  .chemin-liaisons{display:block}
+  .etape-liaison{display:grid;grid-template-columns:56px minmax(0,1fr);gap:2px 14px;text-align:left}
+  .etape-liaison>div:first-child{grid-row:span 2}
+  .trait-liaison{width:2px;height:14px;margin:0 0 0 27px}
+
+  /* Chaque ligne devient une fiche. L'en-tête reste lisible par les aides techniques. */
+  .tableau-liaisons .tbl table{display:block;position:relative;min-width:0!important}
+  .tableau-liaisons thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .tableau-liaisons tbody,.tableau-liaisons tbody tr{display:block}
+  .tableau-liaisons tbody tr{padding:8px 0}
+  .tableau-liaisons tbody tr+tr{border-top:1px solid var(--line)}
+  .tableau-liaisons .tbl td{display:grid;grid-template-columns:36% minmax(0,1fr);gap:8px;align-items:baseline;padding:5px 4px;white-space:normal;overflow-wrap:anywhere;border:0}
+  .tableau-liaisons .tbl td[colspan]{display:block}
+  .tableau-liaisons .lib-col{display:block;color:var(--mut);font:500 12.5px/1.4 'IBM Plex Sans',system-ui,sans-serif}
+  .tableau-liaisons td>span>span{max-width:100%;white-space:normal!important}
+}

@@ -60,6 +60,8 @@ C'est la première version publique de la Station de RTK Community, le logiciel 
 
 Rien n'est daté. Ces travaux arriveront dans une version suivante, quand ils seront prouvés.
 
+- Sur téléphone, les onglets et les récepteurs passent à la ligne. Le chemin des corrections
+  se lit de haut en bas et les tableaux de Liaisons deviennent des fiches avec leurs intitulés.
 - Le bouton Fonctions réunit les rubriques et les raccourcis par récepteur dans un index
   consultable au clavier. Les outils d’entretien restent accessibles sans ouvrir de session
   de maintenance. Les liens vers les journées donnent accès aux contrôles RINEX.

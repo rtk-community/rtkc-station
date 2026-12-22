@@ -207,7 +207,7 @@
 
   function noeud(icon, titre, sous, kind) {
     var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--mut)" }[kind];
-    return '<div style="display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;flex:1 1 0;min-width:96px"><div style="width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:var(--p2);border:1px solid ' +
+    return '<div class="etape-liaison"><div style="width:56px;height:56px;border-radius:16px;display:flex;align-items:center;justify-content:center;background:var(--p2);border:1px solid ' +
       E.a(col, 40) + ";color:" + col + '">' + E.ico(icon, 26) + "</div>" + '<div style="font-weight:600;font-size:14.5px">' + esc(titre) + '</div><div style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(sous) + "</div></div>";
   }
 
@@ -230,9 +230,18 @@
     ];
     var n = et.filter(function (x) { return x[3] === "warn" || x[3] === "err"; }).length;
     var c = et.map(function (x, j) {
-      return noeud(x[0], x[1], x[2], x[3]) + (j < et.length - 1 ? '<div aria-hidden="true" style="flex:0 1 60px;height:2px;margin-top:28px;background:var(--line)"></div>' : "");
+      return noeud(x[0], x[1], x[2], x[3]) + (j < et.length - 1 ? '<div class="trait-liaison" aria-hidden="true"></div>' : "");
     }).join("");
-    return E.card("hub", t.chemin, n ? t.aVoir(n) : t.toutVa, '<div style="display:flex;align-items:flex-start;overflow-x:auto;padding-bottom:6px">' + c + "</div>", "c12");
+    return E.card("hub", t.chemin, n ? t.aVoir(n) : t.toutVa, '<div class="chemin-liaisons">' + c + "</div>", "c12");
+  }
+
+  // Sur téléphone chaque valeur reprend le titre de sa colonne. Les lecteurs
+  // d'écran disposent déjà des en-têtes du tableau, quelle que soit sa largeur.
+  function ligne(titres, valeurs, mono, attr) {
+    return "<tr" + (attr || "") + ">" + valeurs.map(function (html, i) {
+      return "<td" + (mono.indexOf(i) >= 0 ? ' class="m"' : "") + '><span class="lib-col" aria-hidden="true">' +
+        esc(titres[i]) + "</span><span>" + html + "</span></td>";
+    }).join("") + "</tr>";
   }
 
   function sorties(lg, chs, info, st, o) {
@@ -246,13 +255,15 @@
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var diffuse = E.DIFFUSION[x.kind] && E.ACTIVES[x.state];
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
-        rows.push("<tr><td>" + esc((k + 1) + " · " + E.nomRx(p, info, k)) + '</td><td class="m">' + esc(caster) + '</td><td class="m">' + esc(pointMontage(x) || "—") +
-          '</td><td class="m">' + esc(fr ? Vigie.nombre((E.nb(fr.pending_age_ms) || 0) / 1000, lg, 1) + " s" : diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—") +
-          '</td><td class="m">' + esc(cl) + "</td><td>" + E.chipc(etat[0], etat[1]) + "</td></tr>");
+        rows.push(ligne(t.cols, [
+          esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
+          esc(fr ? Vigie.nombre((E.nb(fr.pending_age_ms) || 0) / 1000, lg, 1) + " s" : diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—"),
+          esc(cl), E.chipc(etat[0], etat[1])
+        ], [1, 2, 3, 4]));
       });
     });
     if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
-    return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680), "c7");
+    return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680), "c7 tableau-liaisons");
   }
 
   function rovers(lg, chs, pg, o) {
@@ -270,11 +281,14 @@
     var now = Date.now();
     var rows = liste.map(function (x) {
       var s = x.solution && t.sol[x.solution] ? t.sol[x.solution] : null;
-      return '<tr><td class="m">' + esc("Rover " + String(x.id || "").toUpperCase()) + '</td><td class="m">' + esc(x.mountpoint || "—") + '</td><td class="m">' +
-        esc(E.nb(x.dist_km) !== null ? Vigie.nombre(x.dist_km, lg, 1) + " km" : t.distInconnue) + "</td><td>" + (s ? E.chipc(s[0], s[1]) : E.chipc("mut", t.solInconnue)) +
-        '</td><td class="m">' + esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—") + "</td></tr>";
+      return ligne(t.roversCols, [
+        esc("Rover " + String(x.id || "").toUpperCase()), esc(x.mountpoint || "—"),
+        esc(E.nb(x.dist_km) !== null ? Vigie.nombre(x.dist_km, lg, 1) + " km" : t.distInconnue),
+        s ? E.chipc(s[0], s[1]) : E.chipc("mut", t.solInconnue),
+        esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—")
+      ], [0, 1, 2, 4]);
     });
-    return E.card("user", t.roversT, t.affiches(liste.length), E.tbl(t.roversCols, rows, 520) + note(), "c5");
+    return E.card("user", t.roversT, t.affiches(liste.length), E.tbl(t.roversCols, rows, 520) + note(), "c5 tableau-liaisons");
   }
 
   function reponse(lg, st, pg, o) {
@@ -346,8 +360,11 @@
           var st = x.status !== null && x.status !== undefined ? x.status + (x.code ? " " + x.code : "") : "— " + (x.code || t.reseau);
           var col = { ok: "var(--okt)", warn: "var(--warnt)", err: "var(--errt)" }[niveau(x)];
           var hh = isFinite(q.getTime()) ? E.heureSeconde(q.getTime()) + "." + String(q.getMilliseconds()).padStart(3, "0") : "—";
-          return '<tr data-echange="' + esc(cle) + '" tabindex="0" aria-expanded="' + (ouvert ? "true" : "false") + '" style="cursor:pointer"><td class="m">' + esc(hh) + '</td><td class="m">' + esc(String(x.method || "") + " " + String(x.path || "")) +
-            '</td><td class="m" style="font-weight:600;color:' + col + '">' + esc(st) + '</td><td class="m">' + esc(String(E.nb(x.ms) !== null ? x.ms : "—") + " ms") + '</td><td class="m">' + esc(String(x.sent) + " / " + String(x.received)) + "</td></tr>" +
+          return ligne(t.echCols, [
+            esc(hh), esc(String(x.method || "") + " " + String(x.path || "")),
+            '<span style="font-weight:600;color:' + col + '">' + esc(st) + "</span>",
+            esc(String(E.nb(x.ms) !== null ? x.ms : "—") + " ms"), esc(String(x.sent) + " / " + String(x.received))
+          ], [0, 1, 2, 3, 4], ' data-echange="' + esc(cle) + '" tabindex="0" aria-expanded="' + (ouvert ? "true" : "false") + '" style="cursor:pointer"') +
             (ouvert ? '<tr><td colspan="5"><pre style="margin:4px 0 8px;padding:8px;max-height:320px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word;background:var(--p2);border-radius:8px">' +
               esc(typeof x.body === "string" ? x.body : JSON.stringify(x.body === undefined ? null : x.body, null, 1)) + "</pre></td></tr>" : "");
         });
@@ -357,7 +374,7 @@
           (rows.length ? E.tbl(t.echCols, rows, 640) : '<p style="margin:0;font-size:13.5px;color:var(--mut)">' + esc(t.echAucun) + "</p>");
       }
     }
-    return E.card("list", t.echanges, "", '<details data-echanges' + (echOuvert ? " open" : "") + '><summary style="cursor:pointer;min-height:32px;font-size:14px">' + esc(t.echangesResume) + "</summary>" + corps + "</details>", "c12");
+    return E.card("list", t.echanges, "", '<details data-echanges' + (echOuvert ? " open" : "") + '><summary style="cursor:pointer;min-height:32px;font-size:14px">' + esc(t.echangesResume) + "</summary>" + corps + "</details>", "c12 tableau-liaisons");
   }
 
   function ajouts(lg, chs, info, st, pg) {
