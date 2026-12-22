@@ -282,7 +282,7 @@ def api(st, n):
 def navigateur(st, neuve, muette=None):
     r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-accueil.cjs'), '--station', st.url], cwd=RACINE)
     ok(r.returncode == 0, 'page Accueil dans Chromium')
-    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'chargement'):
+    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'chargement', 'graphiques', 'courbes', 'debranches'):
         script = RACINE / 'scripts' / f'test-station-vigie-{nom}.cjs'
         r = subprocess.run(['node', str(script), '--station', st.url], cwd=RACINE)
         ok(r.returncode == 0, f'{nom} dans Chromium (données simulées)')

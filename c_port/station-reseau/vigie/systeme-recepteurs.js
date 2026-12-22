@@ -92,7 +92,7 @@
         S.ico("down", 18, "var(--G)", 2) + '<span style="flex:1 1 160px;font-size:13.5px">' + esc(t.dispo(v)) + " " + esc(t.parHub) + "</span>" +
         S.btn(t.mettreAJour, "down", "ghost", null, ' disabled title="' + esc(t.parHub) + '"') + "</div>";
     }
-    body += '<div style="margin-top:14px">' + S.btn(t.ouvrir, "arrow", "ghost", null, ' data-webui="' + esc(cible(cp)) + '"') + "</div>";
+    body += '<div style="margin-top:14px">' + S.btn(t.ouvrir, "arrow", "ghost", null, ' data-webui="' + esc(cible(cp)) + '" aria-label="' + esc(t.ouvrir + " · R" + (k + 1) + " · " + (ch.label || id)) + '"') + "</div>";
     return S.card("antenna", t.titre(k + 1, ch.label || id), { html: chip }, body, "c4");
   }
 

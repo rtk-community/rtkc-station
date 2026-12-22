@@ -555,6 +555,7 @@
     x.rxs.forEach(function (r) { parId[r.id] = r; });
     var sorties = outs.map(function (o) {
       var cle = o.pipeline + "|" + o.index, gaps = o.kind === "rinex" ? heuresManquantes(o) : {};
+      var rx = parId[o.pipeline], cible = "R" + rx.k + " · " + (o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm);
       var jours = o.days || [];
       var choisis = jours.filter(function (j) { return etat.sel[cle + "|" + j.day]; });
       var tout = jours.length > 0 && choisis.length === jours.length;
@@ -567,10 +568,10 @@
         var ouvert = auto ? !differer : !!etat.open[id];
         nbFichiers += (j.files || []).length;
         var r = '<tr><td><input type="checkbox" data-sel="' + esc(id) + '" aria-label="' + esc(t.selJour(jt)) + '"' + (etat.sel[id] ? " checked" : "") + (bloque ? " disabled" : "") + "></td>" +
-          '<td class="m">' + petit((ouvert ? "▾ " : "▸ ") + jt, (differer ? " data-differer" : "") + ' data-ouvrir="' + esc(id) + '" aria-expanded="' + ouvert + '" aria-label="' + esc(ouvert ? t.fermer(jt) : t.ouvrir(jt)) + '"') +
+          '<td class="m">' + petit((ouvert ? "▾ " : "▸ ") + jt, (differer ? " data-differer" : "") + ' data-ouvrir="' + esc(id) + '" aria-expanded="' + ouvert + '" aria-label="' + esc((ouvert ? t.fermer(jt) : t.ouvrir(jt)) + " · " + cible) + '"') +
           (gaps[j.day] ? '<br><span style="color:var(--warnt);font-size:12.5px">' + esc(t.manquantes(gaps[j.day].reduce(function (s, g) { return s + (g[1] - g[0]) / 3600e3; }, 0),
             gaps[j.day].map(function (g) { return hmUtc(new Date(g[0])) + "–" + hmUtc(new Date(g[1])); }).join(", "))) + "</span>" : "") + "</td>" +
-          '<td class="m">' + esc(t.nFichiers((j.files || []).length)) + '</td><td class="m">' + esc(taille(j.size, lg)) + "</td><td>" + petit(t.supprJour, ' data-suppr="' + esc(cle + "|" + j.day) + '"' + (bloque ? " disabled" : ""), true) + "</td></tr>";
+          '<td class="m">' + esc(t.nFichiers((j.files || []).length)) + '</td><td class="m">' + esc(taille(j.size, lg)) + "</td><td>" + petit(t.supprJour, ' data-suppr="' + esc(cle + "|" + j.day) + '" aria-label="' + esc(t.supprJour + " " + jt + " · " + cible) + '"' + (bloque ? " disabled" : ""), true) + "</td></tr>";
         if (ouvert) {
           r += (j.files || []).map(function (f) {
             var fid = cle + "|" + j.day + "/" + f.name, p = periodeDe(f.name, j.day), mod = Date.parse(f.modified_utc);
