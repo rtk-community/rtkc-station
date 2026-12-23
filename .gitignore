@@ -6,3 +6,7 @@
 crash-*
 leak-*
 timeout-*
+
+# Fichiers compilés de Python : jamais dans le dépôt.
+__pycache__/
+*.pyc
