@@ -14,7 +14,8 @@
 #                              pour une installation neuve : il n'y a qu'une Station, avec toutes
 #                              ses fonctions. « master » garde seulement l'ancien nom du programme ;
 #                              une réinstallation garde le nom déjà en place
-#   --version X.Y.Z            version publiée à installer (défaut : la dernière) ; sa signature
+#   --version X.Y.Z            version publiée à installer, étiquette « vX.Y.Z » du dépôt (défaut : la
+#                              dernière version définitive ; une candidate : --version X.Y.Z-rcN) ; sa signature
 #                              est vérifiée avant toute installation (voir plus bas)
 #   --verifier <archive>       ne fait que vérifier un paquet publié déjà téléchargé, sans rien
 #                              installer et sans sudo : signature de SHA256SUMS (SHA256SUMS.sig),
@@ -709,12 +710,14 @@ else
   command -v curl >/dev/null || die "curl requis (ou --binary / --from-source)"
   command -v openssl >/dev/null || die "openssl requis pour vérifier la signature du paquet (sudo apt install openssl ; ou --binary / --from-source)"
   if [ -z "$VERSION" ]; then
-    # Dernière version publiée : la redirection de « latest » porte le nom de l'étiquette.
-    tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO_URL/latest" | sed -n 's#.*/tag/station-v##p')"
+    # Dernière version publiée : la redirection de « latest » porte le nom de l'étiquette, « vX.Y.Z »
+    # (docs/publication.md). GitHub n'y range jamais une version candidate : une candidate se
+    # demande par son numéro (--version X.Y.Z-rcN).
+    tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO_URL/latest" | sed -n 's#.*/tag/v##p')"
     VERSION="${tag:-}"
     [ -n "$VERSION" ] || die "dernière version introuvable sur $REPO_URL : --version, --binary ou --from-source"
   fi
-  base="$REPO_URL/download/station-v$VERSION"
+  base="$REPO_URL/download/v$VERSION"
   # Paquet de la Station C (rtkc-station-c-…) ; les versions publiées avant la sortie du Rust
   # n'ont que le paquet Rust (rtkc-station-…), pris s'il n'y a pas de paquet C.
   nom=""

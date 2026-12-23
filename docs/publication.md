@@ -160,8 +160,9 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc1
    - les notes `docs/notes-de-version/<version>.md` (par exemple `1.0.0-rc1.md`) ;
    - une ligne dans `CHANGELOG.md` qui cite la version (sans elle, le flux refuse l'étiquette) ;
    - le paragraphe « État du projet » du `README.md` : dire qu'une version candidate existe,
-     qu'elle s'installe depuis le paquet téléchargé (`--binary`), et que l'installation en ligne
-     ne la trouve pas encore ;
+     qu'elle s'installe depuis le paquet téléchargé (`--binary`) ou en ligne en donnant son
+     numéro (`--version X.Y.Z-rcN`), et que l'installation en ligne sans numéro ne propose que
+     les versions définitives ;
    - `c_port/station/VERSION`, seulement si le numéro change.
 2. **Vérifier que les essais sont verts** sur le commit de `main` qu'on va étiqueter (flux
    « Station » dans l'onglet « Actions »). Le flux de publication ne rejoue pas ces essais.
@@ -269,8 +270,10 @@ ci-dessus, faite avant de décompresser, parce que `mettre-a-jour.sh` vient du p
 Pour un paquet que vous avez construit vous-même (`construire.sh`), qui n'a pas de signature :
 `bash mettre-a-jour.sh --paquet-non-publie`.
 
-Le script d'installation en ligne (sans `--binary`) ne trouve pas encore ces versions : voir le
-paragraphe 7.
+**Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
+`sudo bash install.sh` prend la dernière version définitive publiée,
+`sudo bash install.sh --version 1.0.0-rc1` une version précise, candidate comprise. Il vérifie la
+signature avant d'installer. Limites : paragraphe 7.
 
 ## 6. Retour arrière
 
@@ -317,11 +320,14 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 - **`mettre-a-jour.sh` vient du paquet qu'il vérifie.** Son contrôle rattrape une erreur de
   fichier, pas un paquet fabriqué par quelqu'un d'autre : la vraie vérification est celle du
   paragraphe 5, avant de décompresser.
-- **Le script d'installation en ligne ne trouve pas ces versions.** `deploy/station/install.sh`
-  cherche une étiquette de la forme `station-vX.Y.Z`, et ne lit que la dernière version
-  définitive ; le flux crée des étiquettes `vX.Y.Z`. Tant que l'un des deux n'est pas aligné sur
-  l'autre, une version s'installe depuis le paquet téléchargé (paragraphe 5) ou par
-  `--from-source`.
+- **Installation en ligne : jamais essayée contre GitHub.** `deploy/station/install.sh` et le
+  flux utilisent la même forme d'étiquette, `vX.Y.Z` (l'ancienne forme `station-vX.Y.Z` n'existe
+  plus : aucune version n'a été publiée sous ce nom). C'est vérifié par un essai sur PC, avec un
+  faux serveur ; le téléchargement réel ne pourra être essayé qu'après la première version
+  publiée. Trois limites : sans `--version`, le script suit la « dernière version » de GitHub,
+  qui n'est jamais une version candidate ni un brouillon ; une candidate se demande par
+  `--version X.Y.Z-rcN` ; et tant que la clé de publication n'est pas écrite dans le script, il
+  refuse toute installation en ligne (paragraphe 2).
 - **Mise à jour signée d'une candidate : essayée sur PC seulement.** Le programme d'une version
   candidate annonce `X.Y.Z-rcN`, et l'ordre des versions (paragraphe 3) est joué par les essais
   du programme, avec une clé créée pour l'essai. Le passage réel d'une candidate à la suivante ou

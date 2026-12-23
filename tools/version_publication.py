@@ -11,7 +11,9 @@ Règles :
 
 - le numéro de la Station reste c_port/station/VERSION (MAJEUR.MINEUR.CORRECTIF, sans suffixe) ;
 - une étiquette de publication s'écrit « vX.Y.Z » (version définitive) ou « vX.Y.Z-rcN » (version
-  candidate, N de 1 à 9) ; X.Y.Z doit être le numéro de VERSION ;
+  candidate, N de 1 à 9) ; X.Y.Z doit être le numéro de VERSION. C'est la seule forme d'étiquette :
+  deploy/station/install.sh télécharge les paquets sous ce nom (essai :
+  deploy/station/test-signature-paquet.py) ;
 - la version du paquet est l'étiquette sans son « v » : « 1.0.0-rc1 » nomme le paquet et la version
   GitHub, et le programme d'une version candidate annonce lui aussi « 1.0.0-rc1 »
   (c_port/station-paquet/construire.sh). La mise à jour signée classe les versions selon SemVer :

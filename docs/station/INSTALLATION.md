@@ -52,7 +52,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | Option | Effet |
 | --- | --- |
 | `--edition station\|master` | ancienne option, inutile, acceptée pour les scripts existants : la Station unique a toutes ses fonctions d'origine (jusqu'à 4 récepteurs, entrées de secours, serveur TCP, fichiers RTCM), un seul récepteur au départ |
-| `--version X.Y.Z` | une version précise (défaut : la dernière) |
+| `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rcN`) ; défaut : la dernière version définitive |
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
@@ -149,9 +149,11 @@ GitHub **en brouillon** avec les archives `rtkc-station-c-<version>-<cible>.tar.
 `SHA256SUMS` et `SHA256SUMS.sig`. Une personne la publie ensuite à la main. Sans clé de
 publication dans le dépôt, le flux ne crée aucune version.
 
-Le script d'installation en ligne cherche encore une étiquette `station-vX.Y.Z` : il ne trouve
-pas les versions faites par ce flux. En attendant : installation depuis le paquet téléchargé
-(`--binary`), ou `--from-source`.
+Le script d'installation en ligne télécharge sous ce même nom d'étiquette. Sans `--version`, il
+prend la dernière version définitive publiée ; une version candidate se demande par
+`--version X.Y.Z-rcN`. Ce téléchargement n'a pas encore été essayé contre une vraie version
+publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`) ou par
+`--from-source`.
 
 ## 6. Notes de migration d'une installation particulière
 

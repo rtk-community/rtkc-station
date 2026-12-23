@@ -35,7 +35,7 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 
 | Option | Effet |
 | --- | --- |
-| `--version X.Y.Z` | une version précise (défaut : la dernière) |
+| `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rcN`) ; défaut : la dernière version définitive |
 | `--verifier <archive>` | vérifie seulement un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé |
 | `--binary <fichier>` | hors ligne : programme copié sur la machine (ni signature ni empreinte vérifiées) |
 | `--listen <ip:port>` | adresse de l'interface (défaut `0.0.0.0:8080`) |
@@ -103,7 +103,7 @@ it runs; otherwise the installation stops before changing anything on the system
 
 | Option | Effect |
 | --- | --- |
-| `--version X.Y.Z` | a specific version (default: the latest) |
+| `--version X.Y.Z` | a specific version, release candidates included (`X.Y.Z-rcN`); default: the latest final release |
 | `--verifier <archive>` | only checks an already downloaded published package (signature, then checksum); nothing is installed |
 | `--binary <file>` | offline: program copied onto the machine (neither signature nor checksum is checked) |
 | `--listen <ip:port>` | interface address (default `0.0.0.0:8080`) |

@@ -226,21 +226,25 @@ class Signature(unittest.TestCase):
         self.assertIn("OpenSSL 3 ou plus récent requis", p.stderr)
 
     # ---- install.sh : téléchargement d'une version publiée ---------------------------------------
-    def telecharger(self, serveur, cle="a", sans_cle=False):
+    def telecharger(self, serveur, cle="a", sans_cle=False, derniere=None):
+        """`derniere` : aucune version demandée ; faux curl dont la redirection de « latest » mène là."""
         texte = INSTALL.read_text(encoding="utf-8")
         bloc = extrait(texte, BLOC)
         self.assertEqual(len(LIGNE_CLE.findall(bloc)), 1)
         bloc = LIGNE_CLE.sub('CLE_PUBLICATION="' + ("" if sans_cle else self.cles[cle][1]) + '"', bloc)
         r = self.neuf("telechargement")
         (r / "tmp").mkdir(parents=True)
-        script = ('set -euo pipefail\nR="$1"\nS="$2"\nTMP="$R/tmp"\nVERSION=9.9.9\nTARGET=x86_64-unknown-linux-musl\n'
+        version = "VERSION=9.9.9\n" if derniere is None else (
+            'VERSION=""\ncurl() { echo "CURL $*" >&2; printf %s "$DERNIERE"; }\n')
+        script = ('set -euo pipefail\nR="$1"\nS="$2"\nTMP="$R/tmp"\n' + version + 'TARGET=x86_64-unknown-linux-musl\n'
                   'BIN=rtkc-station\nREPO_URL=https://exemple.invalid/releases\n'
                   'say() { echo "SAY $*"; }\ndie() { echo "DIE $*" >&2; exit 1; }\n'
                   'fetch() { echo "FETCH $1"; [ -f "$S/${1##*/}" ] && cp "$S/${1##*/}" "$2"; }\n'
                   'PAQUET_VERIFIE=""\n'
                   + bloc + extrait(texte, PUBLIE) + 'echo "INSTALLABLE=$("$TMP/$BIN" --version)"\n'
                   'echo "LANCEUR=$(tail -n 1 "$PAQUET_VERIFIE/station-launcher.sh")"\n')
-        p = subprocess.run(["bash", "-c", script, "essai", str(r), str(serveur)], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(["bash", "-c", script, "essai", str(r), str(serveur)], capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "DERNIERE": derniere or ""})
         return p, r
 
     def test_telechargement(self):
@@ -251,7 +255,7 @@ class Signature(unittest.TestCase):
                     self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                     self.assertIn("INSTALLABLE=rtkc-station 9.9.9", p.stdout)
                     self.assertIn("LANCEUR=# lanceur du paquet", p.stdout)
-                    self.assertIn("FETCH https://exemple.invalid/releases/download/station-v9.9.9/SHA256SUMS.sig", p.stdout)
+                    self.assertIn("FETCH https://exemple.invalid/releases/download/v9.9.9/SHA256SUMS.sig", p.stdout)
                 else:
                     self.assertNotEqual(p.returncode, 0, p.stdout)
                     if cas == "signature absente":
@@ -263,6 +267,36 @@ class Signature(unittest.TestCase):
                     self.assertFalse((r / "tmp" / NOM).exists(), "paquet refusé : jamais décompressé")
                     self.assertFalse((r / "tmp" / "rtkc-station").exists(), "paquet refusé : aucun programme posé")
                 print(f"  install.sh (téléchargement), {cas} : " + ("accepté" if attendu is None else "refusé, rien de décompressé"))
+
+    def test_etiquette_de_publication(self):
+        """Une seule forme d'étiquette, « vX.Y.Z », celle du flux de publication : install.sh télécharge
+        sous ce nom, et lit la dernière version dans la redirection de « latest »."""
+        base = "https://exemple.invalid/releases"
+        p, _ = self.telecharger(self.ref)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for f in (NOM + ".tar.gz", "SHA256SUMS", "SHA256SUMS.sig"):
+            self.assertIn(f"FETCH {base}/download/v9.9.9/{f}", p.stdout)
+        self.assertNotIn("station-v", p.stdout + p.stderr)
+        p, _ = self.telecharger(self.ref, derniere=base + "/tag/v9.9.9")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"CURL -fsSLI -o /dev/null -w %{{url_effective}} {base}/latest", p.stderr)
+        self.assertIn(f"FETCH {base}/download/v9.9.9/SHA256SUMS.sig", p.stdout)
+        self.assertIn("INSTALLABLE=rtkc-station 9.9.9", p.stdout)
+        # Aucune version publiée (la redirection reste sur la page), ou étiquette d'une autre forme :
+        # arrêt avant tout téléchargement.
+        for ailleurs in (base, base + "/tag/station-v9.9.9", base + "/tag/9.9.9", ""):
+            with self.subTest(derniere=ailleurs):
+                p, r = self.telecharger(self.ref, derniere=ailleurs)
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn("dernière version introuvable", p.stderr)
+                self.assertNotIn("FETCH", p.stdout)
+                self.assertEqual(list((r / "tmp").iterdir()), [])
+        # Le flux de publication et son contrôle d'étiquette disent la même forme.
+        flux = (DEPOT / ".github" / "workflows" / "publication.yml").read_text(encoding="utf-8")
+        self.assertIn("tags: ['v*']", flux)
+        regles = (DEPOT / "tools" / "version_publication.py").read_text(encoding="utf-8")
+        self.assertIn('ETIQUETTE = re.compile(r"v(', regles)
+        print("  install.sh : étiquette « vX.Y.Z » (téléchargement, dernière version), autres formes refusées")
 
     def test_telechargement_sans_cle_dans_le_script(self):
         p, r = self.telecharger(self.ref, sans_cle=True)

@@ -9,7 +9,7 @@
 # request » : ce flux ne tourne que sur du code déjà entré dans le dépôt.
 #   - étiquette vX.Y.Z ou vX.Y.Z-rcN (N de 1 à 9) : paquets, SHA256SUMS signé, version en
 #     brouillon (« prerelease » pour une version candidate, dont le programme annonce
-#     « X.Y.Z-rcN ») ;
+#     « X.Y.Z-rcN ») ; c'est sous ce nom d'étiquette que deploy/station/install.sh télécharge ;
 #   - lancement à la main sur une branche : essai à blanc, les paquets sont construits et
 #     contrôlés, rien n'est créé ;
 #   - lancement à la main sur une étiquette : comme l'étiquette poussée (reprise après un échec).
