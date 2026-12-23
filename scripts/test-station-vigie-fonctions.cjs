@@ -50,6 +50,12 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       'systeme-entretien.html#r3', 'systeme-entretien.html#micro-r3', 'systeme-entretien.html#position-r3',
       'enregistrements-r2.html#enr-jours', 'reglages-r3.html#messages-1', 'connexion.html#oubli'])
       assert(liens.includes(nom), 'accès direct ' + nom);
+    const premiere = menu.locator('section').first().locator('a');
+    const debut = await premiere.first().boundingBox(), suite = await premiere.nth(1).boundingBox();
+    assert(debut.height >= 44 && suite.height >= 44 && debut.y === suite.y && debut.x < suite.x,
+      'deux destinations sur une ligne à 390 px, cibles tactiles conservées');
+    for (const nom of ['systeme-maj.html#retour-version', 'enregistrements.html#depot', 'accueil.html#r3'])
+      assert(liens.includes(nom), 'accès direct ' + nom);
     const champ = menu.getByRole('searchbox');
     const haut = (await champ.boundingBox()).y;
     await champ.fill('galileo');
@@ -74,6 +80,10 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       assert.equal(await lien.count(), 1, href);
       await lien.click();
     };
+    await atteindre('accueil.html#r3');
+    await p.locator('a.rxc[data-rx="2"][aria-current="true"]:visible').waitFor();
+    await atteindre('accueil.html#r2');
+    await p.locator('a.rxc[data-rx="1"][aria-current="true"]:visible').waitFor();
     await atteindre('systeme.html');
     await p.waitForURL('**/systeme.html');
     const ciel = async n => {
@@ -145,6 +155,25 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     await ciel(3);
     await atteindre('etat-ciel.html#r2');
     await ciel(2);
+    // Le numéro de chaîne reste dans le lien, celui du matériel dans le titre.
+    const detail = p.locator('main:visible [data-detail-rx]:focus');
+    const verifierDetail = async texte => {
+      await detail.waitFor();
+      assert((await detail.innerText()).includes(texte), texte);
+      assert(await detail.evaluate(e => {
+        const r = e.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight;
+      }), 'détail entièrement visible sur téléphone');
+    };
+    await atteindre('accueil.html#r3');
+    await verifierDetail('Récepteur 2 · Station 3');
+    assert.equal(await p.locator('main:visible a.rxc[data-rx="2"] span').first().innerText(), '2');
+    await atteindre('accueil.html#r2');
+    await verifierDetail('Flux dérivé · Station 2');
+    await atteindre('accueil.html#r2');
+    await verifierDetail('Flux dérivé · Station 2');
+    await p.goBack();
+    await verifierDetail('Récepteur 2 · Station 3');
     await atteindre('reglages-r2.html#messages-1');
     await p.locator('[data-messages]').waitFor();
     assert((await p.locator('[data-messages]').innerText()).includes('ESSAI3 · R2'));

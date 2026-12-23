@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Vigie. Le menu Fonctions est plus compact sur téléphone et donne accès au bon récepteur, au dépôt RINEX et aux explications du retour de version.
 - Système. Le nombre de récepteurs en réception est distingué des appareils configurés. La page Mise à jour précise la version en service et les conditions du retour automatique.
 - Enregistrements. La destination RINEX peut être ajoutée, vérifiée et retirée sans modifier l’activation de la sortie.
 - Vigie. Le débit en direct et sur 24 heures écarte les pointes dues au remplacement d’une sortie ou à la remise à zéro de ses compteurs.
