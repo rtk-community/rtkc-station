@@ -132,15 +132,18 @@ sans donner de privilège à la station.
 
 ## 5. Publication des binaires (mainteneurs)
 
-`git tag station-vX.Y.Z && git push origin station-vX.Y.Z` : le flux de publication
-(`release-station.yml`, aujourd'hui dans le dépôt du hub ; à reprendre dans le dépôt de la
-Station par une PR à part) construit la Station C (`c_port/station-paquet/construire.sh`) en
-programmes statiques (musl) pour `aarch64`, `armv7` (Raspberry Pi 32 bits ; essais C rejoués
-sous qemu-arm à la construction) et `x86_64`, contrôle qu'ils sont bien
-statiques et publie les archives `rtkc-station-c-<version>-<cible>.tar.gz` avec
-`SHA256SUMS` (la Station Rust n'est plus publiée ; une version publiée avant n'a que l'ancien
-paquet `rtkc-station-<version>-<cible>.tar.gz`, que le script prend alors). Le script d'installation ne prend que ces archives, après vérification de
-l'empreinte. Tant qu'aucune version n'est publiée : `--from-source` ou `--binary`.
+La marche à suivre est dans [`docs/publication.md`](../publication.md). En bref : une étiquette
+`vX.Y.Z` (ou `vX.Y.Z-rcN` pour une version candidate) lance le flux
+`.github/workflows/publication.yml`, qui construit la Station C
+(`c_port/station-paquet/construire.sh`) en programmes statiques (musl) pour `aarch64`, `armv7`
+(Raspberry Pi 32 bits) et `x86_64`, contrôle qu'ils sont statiques et qu'ils démarrent, puis
+prépare une version GitHub **en brouillon** avec les archives
+`rtkc-station-c-<version>-<cible>.tar.gz` et `SHA256SUMS`. Une personne la publie ensuite à la
+main.
+
+Le script d'installation en ligne cherche encore une étiquette `station-vX.Y.Z` : il ne trouve
+pas les versions faites par ce flux. En attendant : installation depuis le paquet téléchargé
+(`--binary`), ou `--from-source`.
 
 ## 6. Notes de migration d'une installation particulière
 
