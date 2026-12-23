@@ -87,7 +87,7 @@ def requete(url, methode='GET', corps=None):
 class Station:
     """La Station C et ses deux faux récepteurs, dans un dossier jetable."""
 
-    def __init__(self, binaire, faux, chaines, protegee=False, muette=False):
+    def __init__(self, binaire, faux, chaines, protegee=False, muette=False, *, diagnostics=False):
         self.dir = Path(tempfile.mkdtemp(prefix='essai-vigie-station-'))
         self.port = port_libre()
         self.url = f'http://127.0.0.1:{self.port}'
@@ -109,14 +109,21 @@ class Station:
         self.journal = open(self.dir / 'station.log', 'wb')
         self.muette = muette
         try:
-            self.demarrer(binaire, protegee)
+            self.demarrer(binaire, protegee, diagnostics=diagnostics)
         except BaseException:
             self.arreter()
             raise
 
-    def demarrer(self, binaire, protegee=False):
+    def demarrer(self, binaire, protegee=False, *, diagnostics=False):
+        env = None
+        if diagnostics:
+            # L'horloge simulée produit une vraie alerte du module monitor, même sur un hôte sain.
+            # Ne pas changer l'environnement de Chromium, des autres Stations ou des simulateurs.
+            machine = Path(binaire).with_name('machine_banc.so').resolve(strict=True)
+            env = os.environ.copy()
+            env['LD_PRELOAD'] = os.pathsep.join(filter(None, (str(machine), env.get('LD_PRELOAD'))))
         self.proc = subprocess.Popen([binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir,
-                                     stdout=self.journal, stderr=subprocess.STDOUT)
+                                     stdout=self.journal, stderr=subprocess.STDOUT, env=env)
         for _ in range(150):
             try:
                 if requete(self.url + '/api/status')[0] in ((401,) if protegee else (200,)):
@@ -293,7 +300,7 @@ def navigateur(st, neuve, muette=None):
                ('flux', 'pages Flux', False), ('etat', 'pages « État »', False),
                ('rendu-partiel', 'rendu partiel (relectures sans redessin complet, onglet caché)', False)]
     for nom, quoi, dossier in groupes:
-        s2 = neuve()
+        s2 = neuve(diagnostics=nom == 'diagnostics')
         try:
             c = ['node', str(RACINE / 'scripts' / f'test-station-vigie-{nom}.cjs'), '--station', s2.url]
             if dossier:
@@ -351,7 +358,7 @@ def main():
         try:
             fichiers_servis(st, o.pages)
             api(st, 2)
-            navigateur(st, lambda: Station(o.station, o.faux_recepteur, ['toit', 'mat']),
+            navigateur(st, lambda diagnostics=False: Station(o.station, o.faux_recepteur, ['toit', 'mat'], diagnostics=diagnostics),
                        lambda: Station(o.station, o.faux_recepteur, ['toit', 'mat'], muette=True))
             coquille(st)
         finally:

@@ -138,8 +138,15 @@ SRUI_SRC += $(SRVIGIE_C)
 # station-reseau/tests/vigie/ comparé à sa maquette (scripts/vigie-comparer.cjs, septième amendement).
 $(BUILD)/faux_recepteur: station-paquet/banc/faux_recepteur.c $(BUILD)/libgnss_engine.a $(BUILD)/libgnss_codec.a
 	$(CC) $(CFLAGS) $< $(BUILD)/libgnss_engine.a $(BUILD)/libgnss_codec.a -lm -o $@
+
+# La Station jetable de Diagnostics reçoit une alerte horloge reproductible.
+# Seul ce processus charge la machine fictive existante des bancs.
+$(BUILD)/machine_banc.so: station/machine_banc.c
+	@mkdir -p $(@D)
+	$(CC) $(WARN) -O2 -shared -fPIC $< -o $@
+
 .PHONY: essai-vigie-station essai-vigie-station-maquettes
-essai-vigie-station: station-reseau $(BUILD)/faux_recepteur
+essai-vigie-station: station-reseau $(BUILD)/faux_recepteur $(BUILD)/machine_banc.so
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES)
 essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
