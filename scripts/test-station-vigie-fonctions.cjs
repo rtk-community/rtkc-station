@@ -13,7 +13,8 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   try {
     const p = await navigateur.newPage({ viewport: { width: 390, height: 844 }, locale: 'fr-FR' });
     p.setDefaultTimeout(7500);
-    const pipelines = [1, 2, 3, 4].map(n => ({ id: 'rx' + n, label: 'Station ' + n, inputs: [], outputs: [
+    const pipelines = [1, 2, 3, 4].map(n => ({ id: 'rx' + n, label: 'Station ' + n, inputs: [],
+      sky: [{ sat: 'G0' + n, sys: 'G', az: 90, el: 40, cnr: { L1: 41 } }], outputs: [
       { kind: 'file', index: 0 }, { kind: 'ntrip', label: 'ntrip v2 caster.example/ESSAI' + n, index: 1, mountpoint: 'ESSAI' + n }
     ] }));
     const donnees = {
@@ -49,7 +50,10 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       'systeme-entretien.html#r3', 'systeme-entretien.html#micro-r3', 'systeme-entretien.html#position-r3',
       'enregistrements-r2.html#enr-jours', 'reglages-r3.html#messages-1', 'connexion.html#oubli'])
       assert(liens.includes(nom), 'accès direct ' + nom);
-    await menu.getByRole('searchbox').fill('galileo');
+    const champ = menu.getByRole('searchbox');
+    const haut = (await champ.boundingBox()).y;
+    await champ.fill('galileo');
+    assert(Math.abs((await champ.boundingBox()).y - haut) < 2, 'champ de recherche stable sur téléphone');
     assert(await menu.locator('a[href="osnma.html"]').isVisible());
     assert(!await menu.locator('a[href="accueil.html"]').isVisible());
     await p.keyboard.press('Escape');
@@ -70,6 +74,36 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       assert.equal(await lien.count(), 1, href);
       await lien.click();
     };
+    await atteindre('systeme.html');
+    await p.waitForURL('**/systeme.html');
+    const ciel = async n => {
+      await p.locator('main:visible [data-rx="' + (n - 1) + '"][aria-current="true"]').waitFor();
+      const texte = await p.locator('main:visible').innerText();
+      assert(texte.includes('G0' + n) && !texte.includes('G01'), 'satellites du récepteur ' + n);
+    };
+    await atteindre('etat-ciel.html#r3');
+    await ciel(3);
+    await atteindre('etat-ciel.html#r2');
+    await ciel(2);
+    await p.goBack();
+    await ciel(3);
+    await ouvrir();
+    const recherche = menu.getByRole('searchbox');
+    for (const [mot, href] of [['ciel r3', 'etat-ciel.html#r3'], ['R2 satellites', 'etat-ciel.html#r2'],
+      ['1005 ESSAI3', 'reglages-r3.html#messages-1'], ['MSM r1', 'reglages.html#messages-1'],
+      ['r2 micrologiciel', 'systeme-entretien.html#micro-r2']]) {
+      await recherche.fill(mot);
+      assert.deepEqual(await menu.locator('a:visible').evaluateAll(as => as.map(a => a.getAttribute('href'))), [href], mot);
+    }
+    await recherche.fill('aucune-correspondance');
+    assert(await menu.getByRole('status').isVisible());
+    await recherche.fill('NTRIP');
+    assert(await menu.locator('a[href="reglages-r3.html#sortie-1"]').isVisible());
+    await recherche.press('Enter');
+    assert(await menu.isVisible(), 'plusieurs résultats, aucun choix automatique');
+    await recherche.fill('r4 ciel');
+    await recherche.press('Enter');
+    await ciel(4);
     await atteindre('systeme-sauvegardes.html#creer');
     await p.locator('#sauvePourquoi').waitFor();
     await p.keyboard.press('Escape');
@@ -88,6 +122,58 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     await ouvrir();
     await menu.locator('a[href="connexion.html#oubli"]').click();
     await p.locator('#sm-oubli-z').waitFor();
+    // Une chaîne dérivée est consultable mais n'occupe aucun rang dans les réglages matériels.
+    donnees['/api/login'].logged_in = true;
+    donnees['/api/status'].logged_in = true;
+    pipelines[0].label = 'Récepteur 1';
+    const mixte = [pipelines[0], { ...pipelines[1], derived: true }, pipelines[2]];
+    donnees['/api/status'].pipelines = mixte.map(c => ({ ...c }));
+    donnees['/api/vigie'].pipelines = mixte.map(({ id, label, derived }) => ({ id, label, derived }));
+    donnees['/api/settings'].pipelines = mixte.map(c => ({ ...c, derived: !!c.derived }));
+    donnees['/api/maintenance'] = { open: false };
+    await p.goto(base + '/vigie/etat-liaisons.html');
+    const rtcm = p.locator('main:visible .lien-rtcm');
+    await rtcm.first().waitFor();
+    assert.equal(await rtcm.filter({ hasText: 'ESSAI2' }).count(), 0, 'aucune édition de la dérivée');
+    assert.equal(await rtcm.filter({ hasText: 'ESSAI3 · R2' }).getAttribute('href'), 'reglages-r2.html#messages-1');
+    await ouvrir();
+    assert.equal(await menu.getByRole('heading', { name: 'Récepteur 1', exact: true }).count(), 1);
+    assert.equal(await menu.locator('a[href^="reglages-r3."]').count(), 0);
+    assert.equal(await menu.locator('a[href="systeme-entretien.html#r3"]').count(), 0);
+    await recherche.fill('r2 ciel');
+    await menu.locator('a[href="etat-ciel.html#r3"]').click();
+    await ciel(3);
+    await atteindre('etat-ciel.html#r2');
+    await ciel(2);
+    await atteindre('reglages-r2.html#messages-1');
+    await p.locator('[data-messages]').waitFor();
+    assert((await p.locator('[data-messages]').innerText()).includes('ESSAI3 · R2'));
+    assert.equal(await p.locator('nav:visible a[href="reglages-r3.html"]').count(), 0);
+    await atteindre('systeme-entretien.html#micro-r2');
+    await p.locator('#apercu-micro').waitFor();
+    assert.equal(await p.locator('#mpipe').inputValue(), 'rx3');
+    await atteindre('enregistrements-r3.html');
+    await p.getByRole('link', { name: /Activer dans Réglages .* 2/ }).waitFor();
+    assert.equal(await p.locator('main:visible h1').innerText(), 'Enregistrements du récepteur 2');
+    const activer = p.getByRole('link', { name: /Activer dans Réglages .* 2/ });
+    assert.equal(await activer.getAttribute('href'), 'reglages-r2.html#enregistrement');
+    await activer.click();
+    await p.locator('#enregistrement:focus').waitFor();
+    await atteindre('reglages.html#enregistrement');
+    await p.locator('#enregistrement:focus').waitFor();
+    assert.equal(await p.locator('main:visible [data-k="rx1:format"]').count(), 1);
+    await atteindre('enregistrements-r2.html');
+    await p.waitForURL('**/enregistrements-r2.html');
+    await p.locator('main:visible h1').waitFor();
+    assert.equal(await p.getByRole('link', { name: /Activer dans Réglages/ }).count(), 0);
+    assert.match(await p.locator('main:visible h1').innerText(), /flux dérivé/);
+    await ouvrir();
+    assert.equal(await menu.locator('a[href="connexion.html#oubli"]').count(), 0);
+    await recherche.fill('mot de passe station');
+    await menu.locator('a[href="reglages-station.html#mot-de-passe"]').click();
+    const actuel = p.locator('main:visible [data-f="current"]');
+    await actuel.waitFor();
+    assert(await actuel.evaluate(el => document.activeElement === el));
     assert.deepEqual(erreurs, []);
     console.log('Fonctions : ' + pages.length + ' destinations, recherche, clavier, sorties et aide en deux gestes');
   } finally { await navigateur.close(); }

@@ -307,10 +307,15 @@
   // Chaînes de la page : rang (1 à 4), identifiant, libellé, point de montage.
   function recepteurs(d, o) {
     var ids = o.chaines(d), st = d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : [];
-    var l = ids.length ? ids : st.map(function (p) { return { id: p.id }; });
-    return l.map(function (x, k) { return { k: k + 1, id: x.id, label: x.label || "", mp: x.mountpoint || "" }; });
+    var l = ids.length ? ids : st, physique = 0;
+    return l.map(function (x, k) {
+      return { k: k + 1, reglage: x.derived ? 0 : ++physique, id: x.id, label: x.label || "", mp: x.mountpoint || "" };
+    });
   }
-  function nomRx(lg, r) { return r ? (r.label || T[lg].cRecepteur + " " + r.k) : "—"; }
+  function derive(lg) { return lg === "fr" ? "Flux dérivé" : "Derived stream"; }
+  function nomRx(lg, r) {
+    return r ? (r.label || (r.reglage ? T[lg].cRecepteur + " " + r.reglage : r.id)) : "—";
+  }
   function reglageSortie(cfg, pipeline, index) {
     var ps = cfg && Array.isArray(cfg.pipeline) ? cfg.pipeline : [];
     for (var i = 0; i < ps.length; i++) {
@@ -387,7 +392,9 @@
       txt = t.fichiersDe(n, so) + " " + suite;
     }
     var auj = x.files.filter(function (f) { return f.day === x.aujourdhui; });
-    var ph = '<div class="ph"><div><h1>' + esc(RX ? t.titreRx(RX) : t.titre) + "</h1><p>" + esc(txt) + '</p></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+    var titre = RX ? t.titreRx(r ? r.reglage : RX) : t.titre;
+    if (RX && r && !r.reglage) { titre = lg === "fr" ? "Enregistrements du flux dérivé" : "Derived stream recordings"; }
+    var ph = '<div class="ph"><div><h1>' + esc(titre) + "</h1><p>" + esc(txt) + '</p></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
       btn(t.journee, "down", ' data-journee' + (auj.length && !etat.journee ? "" : " disabled")) + "</div></div>";
     return ph;
   }
@@ -449,8 +456,12 @@
     var t = T[lg];
     if (!x.rec) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.outs.length) {
-      var k = RX || 1;
-      return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.coupeFichiers, t.coupeTexte], va(k > 1 ? "reglages-r" + k + ".html" : "reglages.html", "sliders", t.activerRx(k)));
+      var cible = x.dans.find(function (r) { return r.reglage; });
+      var k = cible && cible.reglage;
+      var lien = (k > 1 ? "reglages-r" + k : "reglages") + ".html";
+      // La vue globale ouvre toujours les réglages. Pour une chaîne précise, viser son enregistrement.
+      return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.coupeFichiers, t.coupeTexte],
+        k ? va(lien + (RX ? "#enregistrement" : ""), "sliders", t.activerRx(k)) : "");
     }
     if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.files.length) { return etatVide(lg, "c8", "disk", t.fichiers, "vide", [null, t.videFichiers]); }
@@ -459,7 +470,7 @@
     var etq = { envoye: ["ok", t.envoye], attente: ["mut", t.enAttente], echec: ["err", t.echoue], aucun: ["mut", t.pasEnvoi], pasEnvoye: ["mut", t.pasEnvoye], inconnu: ["mut", t.inconnu] };
     var per = periodesDe(x);
     var opts = ['<option' + (RX ? "" : " selected") + ' value="0">' + esc(t.tous) + "</option>"].concat(x.rxs.map(function (r) {
-      return "<option" + (r.k === RX ? " selected" : "") + ' value="' + r.k + '">' + esc(r.k + " · " + nomRx(lg, r)) + "</option>";
+      return "<option" + (r.k === RX ? " selected" : "") + ' value="' + r.k + '">' + esc((r.reglage || derive(lg)) + " · " + nomRx(lg, r)) + "</option>";
     })).join("");
     var filt = '<div class="fg fg3" style="margin-bottom:14px">' +
       field("enr-cherche", t.chercher, '<input id="enr-cherche" value="' + esc(etat.cherche) + '" placeholder="' + esc(t.chercherPh) + '">') +
@@ -555,7 +566,7 @@
     x.rxs.forEach(function (r) { parId[r.id] = r; });
     var sorties = outs.map(function (o) {
       var cle = o.pipeline + "|" + o.index, gaps = o.kind === "rinex" ? heuresManquantes(o) : {};
-      var rx = parId[o.pipeline], cible = "R" + rx.k + " · " + o.pipeline + " · " + t.numeroSortie + (Number(o.index) + 1) +
+      var rx = parId[o.pipeline], cible = (rx.reglage ? "R" + rx.reglage : derive(lg)) + " · " + o.pipeline + " · " + t.numeroSortie + (Number(o.index) + 1) +
         " · " + (o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm);
       var jours = o.days || [];
       var choisis = jours.filter(function (j) { return etat.sel[cle + "|" + j.day]; });

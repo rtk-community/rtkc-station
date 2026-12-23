@@ -23,7 +23,7 @@ button:hover{filter:brightness(1.12)}
 :is(.tabs,.tabs-attente) a.on{color:var(--ink);border-bottom-color:var(--ink)}
 .fonctions,.index-barre button{min-height:44px;background:var(--ink);color:var(--bg);border:0;border-radius:12px;padding:0 16px;font:inherit;font-weight:600;cursor:pointer}
 :is(.tabs,.tabs-attente) .fonctions{align-self:center;flex:none;margin-right:8px}
-.app.index-fonctions{min-height:0;width:min(1080px,96vw);max-height:90dvh;margin:auto;padding:0;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain}
+.app.index-fonctions{min-height:0;width:min(1080px,96vw);max-height:90dvh;margin:5dvh auto auto;padding:0;border:1px solid var(--line);border-radius:16px;overscroll-behavior:contain;scroll-padding-top:74px}
 .index-fonctions::backdrop{background:rgba(0,0,0,.55)}
 .index-barre{position:sticky;top:0;padding:14px;display:flex;gap:8px;background:var(--p);border-bottom:1px solid var(--line)}
 .index-barre input{min-width:0;flex:1;background:var(--p2);color:var(--ink);font:inherit;border:1px solid var(--mut);border-radius:10px;padding:0 12px}

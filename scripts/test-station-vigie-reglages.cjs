@@ -296,6 +296,49 @@ async function brouillons(pr, b, k) {
 }
 
 // ---- Page par page
+// Sans sortie d'enregistrement, les propositions inchangées doivent pouvoir
+// être préparées, annulées puis validées. Toutes les écritures restent dans Chromium.
+async function premierEnregistrement(nav, st) {
+  for (const [page, langue, largeur, rang] of [['reglages.html', 'fr', 390, 0], ['reglages-r2.html', 'en', 1440, 1]]) {
+    const pr = await ouvrir(nav, st, { largeur, langue });
+    const set = await st.lire('/api/settings'), envois = [];
+    const q = set.pipelines.filter(x => !x.derived)[rang];
+    q.outputs = q.outputs.filter(x => x.kind !== 'file' && x.kind !== 'rinex').map((x, index) => ({ ...x, index }));
+    await pr.route('**/api/**', r => {
+      const req = r.request(), chemin = new URL(req.url()).pathname;
+      if (req.method() !== 'GET') {
+        envois.push([req.method(), chemin, req.postDataJSON()]);
+        if (chemin !== '/api/settings/apply') return r.fulfill({ status: 400, json: {} });
+        const { change } = req.postDataJSON();
+        q.outputs.push({ ...change, index: q.outputs.length });
+        return r.fulfill({ json: { applied: true, what: 'RINEX' } });
+      }
+      return chemin === '/api/settings' ? r.fulfill({ json: set }) : r.fallback();
+    });
+    const b = await aller(pr, st, page, langue);
+    const preparer = b.getByRole('button', { name: langue === 'fr' ? 'Préparer l’enregistrement' : 'Prepare recording' });
+    const sauver = b.locator('[data-ra="enregistrer"]');
+    eq(await preparer.count(), 1, page + ' : préparation explicite du premier enregistrement');
+    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), page + ' : aucun débordement');
+    eq(await sauver.count(), 0, page + ' : les valeurs proposées ne sont pas un changement');
+    await preparer.click();
+    ok(await sauver.isEnabled(), page + ' : validation disponible sans toucher aux champs');
+    await b.locator('[data-ra="annuler"]').click();
+    eq(await sauver.count(), 0, page + ' : annulation du brouillon');
+    await preparer.press('Enter');
+    eq(envois, [], page + ' : préparation et annulation sans aucune écriture');
+    await sauver.click();
+    await b.getByText(langue === 'fr' ? 'fichiers RINEX' : 'RINEX files', { exact: true }).waitFor();
+    eq(envois, [['POST', '/api/settings/apply', { change: {
+      op: 'recording_set', pipeline: q.id, kind: 'rinex', version: '4.02', period: 'hourly',
+      interval_s: 1, keep_days: 30, gzip: true, hatanaka: false, marker: null, dir: null, push: null
+    } }]], page + ' : un seul ajout avec les valeurs proposées et le bon récepteur');
+    eq(await preparer.count(), 0, page + ' : aucun ajout proposé pour un enregistrement existant');
+    await sansFaute(pr, page + ' premier enregistrement');
+    await pr.ctx.close();
+  }
+}
+
 // Quatre montages sur la même destination. Aucun envoi de réglage hors du navigateur.
 async function messagesRtcm(nav, st) {
   const pr = await ouvrir(nav, st, { largeur: 390 });
@@ -493,6 +536,56 @@ async function pageStation(nav, st) {
   await pr.ctx.close();
 }
 
+// Réponses retenues dans Chromium. Aucune écriture de ces réglages sur la Station.
+async function brouillonDonnees(pr, st, initial) {
+  const valeurs = { ...initial, duree_jours: 90, journal_acces: false };
+  const envois = [];
+  let repondre, lectures = 0;
+  const attente = new Promise((resolve) => { repondre = resolve; });
+  await pr.route('**/api/vigie/settings', async r => {
+    if (r.request().method() === 'POST') {
+      const corps = r.request().postDataJSON();
+      envois.push(corps);
+      if (envois.length === 1) await attente;
+      Object.assign(valeurs, corps);
+    } else { lectures++; }
+    return r.fulfill({ json: valeurs });
+  });
+  const b = await aller(pr, st, 'reglages-donnees.html');
+  const duree = b.locator('[data-k="d:duree_jours"]'), journal = b.locator('[data-sw="journal_acces"]');
+  const sauver = b.locator('[data-ra="enregistrer"]'), message = b.locator('main [role=status]').first();
+  await saisir(b, '[data-k="d:duree_jours"]', '45');
+  await journal.click();
+  await sauver.click();
+  await message.filter({ hasText: 'Envoi' }).waitFor();
+  // Revenir au choix initial et taper une autre durée sans quitter le champ.
+  await journal.click();
+  await duree.fill('37');
+  const bloque = await sauver.isDisabled();
+  repondre();
+  await message.filter({ hasText: 'Envoi' }).waitFor({ state: 'hidden' });
+  eq(envois, [{ duree_jours: 45, journal_acces: true }], 'Données : seule la première saisie est partie');
+  eq(await duree.inputValue(), '37', 'Données : la réponse précédente conserve la durée en cours de saisie');
+  eq(await journal.getAttribute('aria-checked'), 'false', 'Données : retour au choix initial conservé');
+  ok(bloque, 'Données : second envoi bloqué pendant le premier');
+  ok(await duree.evaluate(champ => champ === document.activeElement), 'Données : la durée conserve le focus');
+  ok((await message.innerText()).includes('restent à enregistrer'), 'Données : aucune annonce de succès pour la nouvelle saisie');
+  const compteur = b.locator('main .save > span');
+  eq(await compteur.innerText(), '2 changements à enregistrer.', 'Données : les deux saisies restent à enregistrer après relecture');
+  await sauver.click();
+  await message.filter({ hasText: 'Enregistré.' }).waitFor();
+  eq(envois[1], { duree_jours: 37, journal_acces: false }, 'Données : la seconde validation transmet les deux changements');
+  eq(await compteur.innerText(), 'Aucun changement.', 'Données : compteur à zéro après confirmation des deux changements');
+  eq(lectures, 1, 'Données : le POST rend les réglages relus sans nouvelle requête de lecture');
+  await saisir(b, '[data-k="d:duree_jours"]', '30');
+  const incomplet = await retenir(pr, '**/api/vigie/settings', sauver);
+  incomplet({ json: {} });
+  await message.filter({ hasText: 'non confirmé' }).waitFor();
+  eq(await duree.inputValue(), '30', 'Données : durée conservée après réponse 200 sans confirmation');
+  eq(await compteur.innerText(), '1 changement à enregistrer.', 'Données : une réponse vide ne valide pas le brouillon');
+  ok(await sauver.isEnabled(), 'Données : nouvel envoi possible après une réponse incomplète');
+}
+
 async function pageDonnees(nav, st) {
   const pr = await ouvrir(nav, st);
   const b = await aller(pr, st, 'reglages-donnees.html');
@@ -509,6 +602,7 @@ async function pageDonnees(nav, st) {
   const r = await st.http('POST', '/api/vigie/settings', { duree_jours: 400 });
   eq(r.s, 422, 'Données : la Station refuse aussi 400 jours (422)');
   await st.http('POST', '/api/vigie/settings', { duree_jours: v0.duree_jours, journal_acces: v0.journal_acces });
+  await brouillonDonnees(pr, st, v0);
   await sansFaute(pr, 'reglages-donnees.html');
   await pr.ctx.close();
 }
@@ -754,7 +848,10 @@ async function master(nav, a) {
         else if (a.page === 'reglages-avance.html') await pageAvance(nav, st, a);
         else if (a.page === 'reglages-appairage.html') await pageAppairage(nav, st);
         else if (a.page === 'reglages-etats-vides.html') await pageEtats(nav, st);
-        if (a.page === 'reglages.html') await messagesRtcm(nav, st);
+        if (a.page === 'reglages.html') {
+          await messagesRtcm(nav, st);
+          await premierEnregistrement(nav, st);
+        }
       } finally { st.arreter(); st.nettoyer(); }
     }
     if (a.page === 'reglages-avance.html') { await ancienneSimple(nav, a); await master(nav, a); }

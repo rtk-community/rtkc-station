@@ -128,7 +128,7 @@
         VR.fd({ label: t.silence, value: c.quiet_s === undefined || c.quiet_s === null ? 300 : c.quiet_s, attrs: ' data-n="quiet_s" inputmode="numeric"' }) + "</div>" +
         '<div style="margin-top:14px">' + VR.btn(t.essai, "bell", "sec", ' data-ra="essai"') + "</div>") +
       VR.card("c6", VR.panelHead("user", t.acces) + '<div class="fg">' +
-        VR.fd({ label: t.actuel, type: "password", value: "", attrs: ' data-f="current" autocomplete="current-password"' + (conf ? "" : ' placeholder="' + esc(t.sansMdp) + '"') }) +
+        VR.fd({ id: "mot-de-passe", label: t.actuel, type: "password", value: "", attrs: ' data-f="current" autocomplete="current-password"' + (conf ? "" : ' placeholder="' + esc(t.sansMdp) + '"') }) +
         VR.fd({ label: t.nouveau, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" minlength="8"' }) +
         VR.fd({ label: t.encore, type: "password", value: "", attrs: ' data-f="password2" autocomplete="new-password" minlength="8"' }) + "</div>" +
         '<div style="margin-top:14px">' + VR.btn(conf ? t.changer : t.choisir, "check", "sec", ' data-ra="mdp"') + "</div>") +
@@ -207,22 +207,23 @@
     envois[k] = v;
     return false;
   }
-  var ajoutDemande = location.hash === "#ajout-recepteur";
+  // Les champs n'existent qu'après lecture des réglages. Ne pas reprendre le focus aux rendus suivants.
+  var cibleDemandee = location.hash;
+  function rejoindre(racine) {
+    if (cibleDemandee !== "#ajout-recepteur" && cibleDemandee !== "#mot-de-passe") { return; }
+    var cible = racine.querySelector(cibleDemandee);
+    if (!cible) { return; }
+    cibleDemandee = "";
+    cible.focus({ preventScroll: true });
+    cible.scrollIntoView({ block: "start" });
+  }
   window.addEventListener("hashchange", function () {
-    if (location.hash === "#ajout-recepteur") {
-      var cible = document.getElementById("ajout-recepteur");
-      if (cible) { cible.focus(); cible.scrollIntoView({ block: "start" }); }
-    }
+    cibleDemandee = location.hash;
+    rejoindre(document);
   });
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;
-    // L'ancre n'existe qu'après lecture des réglages. Ne pas reprendre le focus aux rendus suivants.
-    if (ajoutDemande) {
-      ajoutDemande = false;
-      var ajout = main.querySelector("#ajout-recepteur");
-      ajout.focus({ preventScroll: true });
-      ajout.scrollIntoView({ block: "start" });
-    }
+    rejoindre(main);
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     // identité : nom et sous-titre (station.toml), code, commune, pays (vigie.json)
     main.querySelectorAll("[data-s]").forEach(function (el) {

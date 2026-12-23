@@ -279,7 +279,9 @@ sj *st_shared_snapshot(st_shared *s, int64_t now)
         st_pipeline_json(&d, &s->pipes[i]);
         sj *v = d.oom ? nullptr : sj_parse(d.s ? d.s : "", d.len);
         ge_ds_free(&d);
-        if (v && !output_extras(s, &s->pipes[i], v)) {
+        const st_pipeline *p = &s->cfg->pipelines[i];
+        bool derived = p->n_inputs && p->inputs[0].kind == ST_IN_CHAIN;
+        if (v && ((derived && !sj_set(v, "derived", sj_bool(true))) || !output_extras(s, &s->pipes[i], v))) {
             sj_free(v);
             v = nullptr;
         }
