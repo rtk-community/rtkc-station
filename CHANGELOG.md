@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Système. Le nombre de récepteurs en réception est distingué des appareils configurés. La page Mise à jour précise la version en service et les conditions du retour automatique.
 - Enregistrements. La destination RINEX peut être ajoutée, vérifiée et retirée sans modifier l’activation de la sortie.
 - Vigie. Le débit en direct et sur 24 heures écarte les pointes dues au remplacement d’une sortie ou à la remise à zéro de ses compteurs.
 - Vigie. Recherche par récepteur et type RTCM, accès direct au ciel et à l’enregistrement, distinction des flux dérivés. Les valeurs proposées pour un premier enregistrement se préparent sans écriture. Une réponse tardive conserve les nouvelles saisies dans Données. Le graphique de débit distingue une mesure à zéro d’une absence de mesure.
