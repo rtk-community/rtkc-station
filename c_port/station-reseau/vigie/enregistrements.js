@@ -70,6 +70,7 @@
       aucunePeriode: "Aucun fichier sur cette période.",
       depot: "Dépôt de sauvegarde", destination: "Destination", methode: "Méthode", rclone: "rclone, un fichier à la fois",
       dernierOk: "Dernier envoi réussi", jamais: "aucun",
+      historiqueDepot: "L’historique regroupe toutes les destinations. Après un changement de dépôt, un ancien succès ne confirme pas la réception par le nouveau dépôt.",
       unEchec: "Un envoi a échoué", echecs: function (n) { return n + " envois ont échoué"; },
       echecTexte: function (lab, h, e) { return "Fichier du " + lab + ", " + h + ". Le dépôt a répondu « " + e + " ». Le fichier reste sur le boîtier."; },
       sansMotif: "sans motif", reessayer: "Réessayer",
@@ -82,7 +83,21 @@
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
       activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
-      aideDepot: "Les fichiers restent sur la Station. Pour les envoyer, configurez la destination rclone avec le champ push de la sortie RINEX dans station.toml.",
+      aideDepot: "Les fichiers restent sur la Station. Le dépôt rclone correspond au champ push de chaque sortie RINEX dans station.toml.",
+      configurer: "Configurer le dépôt", transfert: "Transfert des fichiers RINEX",
+      aideTransfert: "Installez et configurez rclone sur la Station au préalable. Ce formulaire ne vérifie ni la présence de rclone ni l’accès au dépôt. Indiquez le nom du dépôt puis le dossier, par exemple archives:rinex. Ne saisissez aucun mot de passe, lien ou jeton.",
+      choisirRinex: "Choisissez d’abord le format RINEX dans les réglages du récepteur. Modifier un enregistrement RTCM existant remplacera cette sortie.",
+      reglerRinex: "Régler l’enregistrement", sansRinex: "Aucune sortie RINEX disponible.", configIllisible: "Réglages indisponibles. Rechargez la page.",
+      validerDepot: "Enregistrer le dépôt", retirerDepot: "Désactiver l’envoi", arretDepot: "L’enregistrement local est conservé.",
+      accesDepot: "Connectez-vous pour modifier le dépôt.", memeDepot: "Cette destination est déjà enregistrée.",
+      horsFormatDepot: "Une destination est déjà enregistrée. Ce champ ne peut pas afficher son format. Enregistrer une nouvelle destination remplacera l’ancienne.",
+      invalideDepot: "Utilisez nom:dossier, avec un nom rclone simple et des dossiers séparés par des barres obliques.",
+      confirmeDepot: "La Station redémarrera. Si la sortie est active, elle tentera d’envoyer les fichiers RINEX à cette destination, y compris les enregistrements déjà en attente.",
+      confirmeArret: "La Station redémarrera et cessera d’envoyer les fichiers de cette sortie.", inactive: "Sortie désactivée",
+      attenteDepot: "Vérification et enregistrement…", modifieDepot: "La sortie a changé. Rechargez la page avant de continuer.",
+      okDepot: "Réglage enregistré. La Station redémarre. Le transfert reste à vérifier dans le journal.",
+      relectureDepot: "Destination enregistrée, pas encore relue sur la Station. Vérifiez le réglage après le redémarrage.",
+      nonConfirmeDepot: "Enregistrement non confirmé. Vérifiez le réglage avant de recommencer.",
       inconnuFichiers: "Le disque des enregistrements ne répond pas. La valeur n'est pas zéro : elle n'est pas connue.",
       inconnuDepot: "Le dépôt ne dit pas ce qu'il a reçu. La valeur n'est pas zéro : elle n'est pas connue.",
       // fonctions de l'ancien écran
@@ -151,6 +166,7 @@
       aucunePeriode: "No file in this period.",
       depot: "Backup repository", destination: "Destination", methode: "Method", rclone: "rclone, one file at a time",
       dernierOk: "Last successful upload", jamais: "none",
+      historiqueDepot: "The upload history covers all destinations. After a change, an earlier success does not confirm delivery to the new destination.",
       unEchec: "An upload failed", echecs: function (n) { return n + " uploads failed"; },
       echecTexte: function (lab, h, e) { return lab + " file, " + h + ". The storage replied “" + e + "”. The file stays on the unit."; },
       sansMotif: "no reason given", reessayer: "Try again",
@@ -162,7 +178,21 @@
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
       activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
-      aideDepot: "Files stay on the Station. To send them, set the rclone destination in the push field of the RINEX output in station.toml.",
+      aideDepot: "Files stay on the Station. The rclone destination is the push field of each RINEX output in station.toml.",
+      configurer: "Configure destination", transfert: "RINEX file transfer",
+      aideTransfert: "Install and configure rclone on the Station first. This form does not check whether rclone is installed or whether the remote is accessible. Enter the remote name and folder, for example archives:rinex. Never enter a password, link or token.",
+      choisirRinex: "First select RINEX in the receiver settings. Changing an existing RTCM recording will replace that output.",
+      reglerRinex: "Recording settings", sansRinex: "No RINEX output available.", configIllisible: "Settings unavailable. Reload the page.",
+      validerDepot: "Save destination", retirerDepot: "Disable upload", arretDepot: "Local recording will continue.",
+      accesDepot: "Sign in to edit the destination.", memeDepot: "This destination is already saved.",
+      horsFormatDepot: "A destination is already saved. This field cannot display its format. Saving a new destination will replace the previous one.",
+      invalideDepot: "Use name:folder with a simple rclone remote name and folders separated by slashes.",
+      confirmeDepot: "The Station will restart. If the output is active, the Station will try to upload RINEX files to this destination, including any recordings already pending.",
+      confirmeArret: "The Station will restart and stop uploading files from this output.", inactive: "Disabled output",
+      attenteDepot: "Checking and saving…", modifieDepot: "The output has changed. Reload the page before continuing.",
+      okDepot: "Settings saved. The Station is restarting. Check uploads in the log.",
+      relectureDepot: "Upload setting saved, but not yet read back from the Station. Check it after the restart.",
+      nonConfirmeDepot: "Save not confirmed. Check the settings before trying again.",
       inconnuFichiers: "The recordings disk does not answer. The value is not zero: it is not known.",
       inconnuDepot: "The repository does not say what it received. The value is not zero: it is not known.",
       jours: "Recorded days", sortieRinex: "RINEX", sortieRtcm: "Raw RTCM", numeroSortie: "output #",
@@ -289,9 +319,10 @@
 
   // ---- données
   var etat = { cherche: "", periode: 0, open: {}, sel: {}, qc: {}, msg: null, busy: false, journee: null, relance: null, place: null };
-  var viserJours = location.hash === "#enr-jours", outils, observerJours;
+  var viserJours = location.hash === "#enr-jours", viserDepot = location.hash === "#depot", outils, observerJours;
   window.addEventListener("hashchange", function () {
     viserJours = location.hash === "#enr-jours";
+    viserDepot = location.hash === "#depot";
     etat.open = {};
     if (outils) { outils.rendre(); }
   });
@@ -370,7 +401,7 @@
   function contenu(lg, d, o) {
     var x = analyser(lg, d, o);
     var html = entete(lg, x) + '<div class="g">' + stockage(lg, x) + tuiles(lg, x) + tableau(lg, x) + depot(lg, x) + "</div>";
-    html += "\n<!-- vigie:ajouts -->\n" + ajouts(lg, x);
+    html += "\n<!-- vigie:ajouts -->\n" + reglagesDepot(lg, x) + ajouts(lg, x);
     return inks(html);
   }
 
@@ -492,10 +523,11 @@
 
   function depot(lg, x) {
     var t = T[lg];
+    var regler = va("#depot", "sliders", t.configurer);
     if (x.pushErr && !x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
-    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.aideDepot]); }
+    if (!x.pushs.length) { return etatVide(lg, "c4", "down", t.depot, "coupe", [t.coupeDepot, t.aideDepot], regler); }
     if (x.pushs.every(function (p) { return p.journal === "unreadable"; })) { return etatVide(lg, "c4", "down", t.depot, "inconnu", [null, t.inconnuDepot], va(SOUS, "retry", t.reessayer, " data-recharger")); }
-    if (x.pushs.every(function (p) { return p.journal === "absent" || !(p.report && p.report.recent && p.report.recent.length); })) { return etatVide(lg, "c4", "down", t.depot, "vide", [null, t.videDepot]); }
+    if (x.pushs.every(function (p) { return p.journal === "absent" || !(p.report && p.report.recent && p.report.recent.length); })) { return etatVide(lg, "c4", "down", t.depot, "vide", [null, t.videDepot], regler); }
     var dest = {}, dernier = null;
     x.pushs.forEach(function (p) {
       dest[p.push] = 1;
@@ -503,6 +535,7 @@
       if (isFinite(v) && (dernier === null || v > dernier)) { dernier = v; }
     });
     var body = kv(t.destination, Object.keys(dest).join(", ")) + kv(t.methode, t.rclone) + kv(t.dernierOk, dernier !== null ? quand(dernier, lg) : t.jamais);
+    body += '<span style="font-size:13px;color:var(--ink2)">' + esc(t.historiqueDepot) + "</span>";
     var ech = x.files.filter(function (f) { return f.etat === "echec"; });
     if (ech.length) {
       var f = ech[0], er = f.envoi && f.envoi.error ? String(f.envoi.error) : t.sansMotif;
@@ -511,11 +544,126 @@
         '<span style="font-size:13.5px;line-height:1.5;color:var(--ink2)">' + esc(t.echecTexte(nomRx(lg, f.rx), f.debut !== null ? hm(new Date(f.debut)) : f.name, er)) + "</span>" +
         btn(t.reessayer, "retry", " data-reessayer" + (etat.relance && etat.relance.encours ? " disabled" : "")) + (etat.relance && !etat.relance.encours ? statut(etat.relance) : "") + "</div></div>";
     }
-    return '<section class="p c4">' + panelHead("cast", t.depot, "") + '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div></section>";
+    return '<section class="p c4">' + panelHead("cast", t.depot, "") + '<div style="display:flex;flex-direction:column;gap:12px">' + body + regler + "</div></section>";
   }
   function statut(m) {
     return m.err ? '<span role="alert" style="font-size:13px;color:var(--errt)">' + esc(m.text) + "</span>"
       : '<span role="status" style="font-size:13px;color:var(--ink2)">' + esc(m.text) + "</span>";
+  }
+
+  // Le dépôt est un nom déjà déclaré dans rclone, jamais une commande ni une URL.
+  // Restreindre la saisie aux chemins usuels. Les autres réglages existants restent intacts.
+  var depots = Object.create(null), ecritureDepot = false;
+  function destinationValide(v) {
+    return /^(?!-)[a-zA-Z0-9._ -]+:(?!-)[\p{L}\p{M}\p{N}._ /-]*$/u.test(v) &&
+      !v.includes("://") && !v.split(":")[1].split("/").includes("..");
+  }
+  function ciblesDepot(lg, x) {
+    var liste = [];
+    x.dans.forEach(function (rx) {
+      var p = x.cfg.pipeline.find(function (q) { return q.id === rx.id; });
+      if (!p || !Array.isArray(p.output)) { return; }
+      p.output.forEach(function (r, i) {
+        if (r.kind !== "rinex") { return; }
+        var titre = (rx.reglage ? "R" + rx.reglage : derive(lg)) + " · " + rx.id + " · " + T[lg].numeroSortie + (i + 1);
+        liste.push({ pipeline: rx.id, index: i, cle: rx.id + "|" + i, titre: titre, r: r });
+      });
+    });
+    return liste;
+  }
+  function reglagesDepot(lg, x) {
+    var t = T[lg], lisible = x.cfg && Array.isArray(x.cfg.pipeline);
+    var liste = lisible ? ciblesDepot(lg, x) : [];
+    var html = '<div class="g"><section class="p c12" id="depot" tabindex="-1" style="scroll-margin-top:16px;overflow-wrap:anywhere">' +
+      panelHead("sliders", t.transfert, "rclone");
+    if (!lisible) { html += statut({ err: true, text: t.configIllisible }); }
+    else if (!liste.length) {
+      var liens = x.dans.filter(function (rx) { return rx.reglage && rx.reglage <= 4; }).map(function (rx) {
+        var page = rx.reglage === 1 ? "reglages.html" : "reglages-r" + rx.reglage + ".html";
+        return va(page + "#enregistrement", "sliders", t.reglerRinex + " · R" + rx.reglage + " · " + rx.id);
+      });
+      html += esc(liens.length ? t.choisirRinex : t.sansRinex) + '<div style="display:flex;flex-wrap:wrap;gap:12px">' + liens.join("") + "</div>";
+    } else {
+      html += '<p id="aide-depot" style="margin:0 0 12px;color:var(--ink2)">' + esc(t.aideTransfert) + "</p>";
+      liste.forEach(function (c, n) {
+        var r = c.r, ed = depots[c.cle] || {}, id = "depot-" + n;
+        // Pendant le redémarrage /api/config peut encore donner l'ancienne destination.
+        // Distinguer le réglage accepté (null pour un retrait) d'une saisie non enregistrée.
+        if (ed.attendu !== undefined && (r.push || null) === ed.attendu) {
+          delete ed.attendu;
+          ed.msg = null;
+        }
+        var enAttente = ed.attendu !== undefined, push = enAttente ? ed.attendu : r.push;
+        var horsFormat = push && !destinationValide(push);
+        var valeur = ed.valeur === undefined ? (horsFormat ? "" : push || "") : ed.valeur;
+        var aide = "aide-depot" + (horsFormat ? " " + id + "-format" : "");
+        var bloque = ecritureDepot || enAttente ? " disabled" : "";
+        var msg = enAttente && !ecritureDepot ? { err: true, text: t.relectureDepot } : ed.msg;
+        html += '<div data-depot="' + n + '" style="padding:14px 0;border-top:1px solid var(--line)">' +
+          field(id, c.titre + " · " + t.destination + (r.enabled === false ? " · " + t.inactive : ""),
+            '<input id="' + id + '" autocomplete="off" spellcheck="false" aria-describedby="' + aide + '" value="' + esc(valeur) + '"' + bloque + ">") +
+          (horsFormat ? '<p id="' + id + '-format" style="color:var(--ink2)">' + esc(t.horsFormatDepot) + "</p>" : "") +
+          '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">' +
+          btn(t.validerDepot, "check", " data-valider-depot" + bloque) +
+          (push ? btn(t.retirerDepot, "off", " data-retirer-depot" + bloque) : "") +
+          '<div data-message-depot>' + (msg ? statut(msg) : "") + "</div></div></div>";
+      });
+    }
+    return html + "</section></div>";
+  }
+  function brancherDepot(main, lg, x, o) {
+    if (!x.cfg || !Array.isArray(x.cfg.pipeline)) { return; }
+    var liste = ciblesDepot(lg, x), t = T[lg];
+    main.querySelectorAll("[data-depot]").forEach(function (bloc) {
+      var c = liste[Number(bloc.getAttribute("data-depot"))], r = c.r;
+      var champ = bloc.querySelector("input"), ed = depots[c.cle] || (depots[c.cle] = {});
+      champ.addEventListener("input", function () {
+        if (ed.valeur === undefined) { ed.reference = JSON.stringify(r); }
+        ed.valeur = champ.value;
+        ed.msg = null;
+        bloc.querySelector("[data-message-depot]").textContent = "";
+      });
+      function annoncer(text, err) { ed.msg = { text: text, err: err }; o.rendre(); }
+      function demander(retirer) {
+        if (ecritureDepot || ed.attendu !== undefined) { return; }
+        var adresse = retirer ? null : champ.value.trim();
+        if (!retirer && !destinationValide(adresse)) { annoncer(t.invalideDepot, true); champ.focus(); return; }
+        if (adresse === r.push) { annoncer(t.memeDepot); return; }
+        var titre = retirer ? t.retirerDepot : t.validerDepot;
+        var detail = c.titre + " · " + (retirer ? t.arretDepot : adresse) + ". " + (retirer ? t.confirmeArret : t.confirmeDepot);
+        Vigie.confirmer(main, titre, detail, titre, function () {
+          ecritureDepot = true;
+          annoncer(t.attenteDepot);
+          // recording_set remplace toute la sortie. Refuser une référence périmée
+          // et conserver ses paramètres, y compris le cas d'une sortie désactivée.
+          o.api("/api/config").then(function (cfg) {
+            var actuel = reglageSortie(cfg, c.pipeline, c.index);
+            if (JSON.stringify(actuel) !== (ed.reference || JSON.stringify(r))) {
+              ecritureDepot = false; annoncer(t.modifieDepot, true); return;
+            }
+            if (!r.dir || !r.version || !r.period || !Number.isFinite(r.interval_s) || !Number.isInteger(r.keep_days) ||
+                typeof r.gzip !== "boolean" || r.dir.trim() !== r.dir || (r.marker && r.marker.trim() !== r.marker)) {
+              ecritureDepot = false; annoncer(t.configIllisible, true); return;
+            }
+            var ch = { op: "recording_set", pipeline: c.pipeline, index: c.index, kind: "rinex", dir: r.dir,
+              version: r.version, period: r.period, interval_s: r.interval_s, keep_days: r.keep_days,
+              gzip: r.gzip, hatanaka: !!r.hatanaka, marker: r.marker || null, push: adresse };
+            var suspendue = r.enabled === false;
+            var corps = suspendue ? { changes: [ch, { op: "output_enable", pipeline: c.pipeline, index: c.index, enabled: false }] } : { change: ch };
+            return o.api(suspendue ? "/api/vigie/settings/apply" : "/api/settings/apply", { methode: "POST", corps: corps }).then(function (rep) {
+              if (!rep || rep.applied !== true) { ecritureDepot = false; annoncer(t.nonConfirmeDepot, true); return; }
+              delete ed.valeur; delete ed.reference;
+              ed.attendu = adresse;
+              annoncer(t.okDepot);
+              setTimeout(function () { ecritureDepot = false; o.rafraichir(); }, rep.restart_in_s ? 2500 : 0);
+            });
+          }).catch(function (e) { ecritureDepot = false; annoncer(e && e.statut === 401 ? t.accesDepot : t.nonConfirmeDepot, true); });
+        });
+      }
+      bloc.querySelector("[data-valider-depot]").addEventListener("click", function () { demander(false); });
+      var couper = bloc.querySelector("[data-retirer-depot]");
+      if (couper) { couper.addEventListener("click", function () { demander(true); }); }
+    });
   }
 
   // ---- fonctions de l'ancien écran (sans dessin) : jours par sortie, contrôle, suppression, place
@@ -643,6 +791,12 @@
   function brancher(main, d, o) {
     if (!main) { return; }
     outils = o;
+    if (viserDepot) {
+      viserDepot = false;
+      var destination = main.querySelector("#depot");
+      destination.focus({ preventScroll: true });
+      destination.scrollIntoView({ block: "start" });
+    }
     if (viserJours) {
       viserJours = false;
       var section = main.querySelector("#enr-jours");
@@ -662,6 +816,7 @@
       main.querySelectorAll("[data-differer]").forEach(function (b) { observerJours.observe(b); });
     }
     var lg = langue(), t = T[lg], x = analyser(lg, d, o);
+    brancherDepot(main, lg, x, o);
     main.querySelectorAll("[data-recharger]").forEach(function (el) { el.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
     var ch = main.querySelector("#enr-cherche");
     if (ch) {
