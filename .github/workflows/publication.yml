@@ -1,0 +1,304 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Fabrication des paquets de la Station et préparation d'une version GitHub EN BROUILLON.
+# Marche à suivre complète : docs/publication.md.
+#
+# Rien n'est rendu public par ce flux : la version est créée en brouillon (« draft »), invisible
+# du public ; une personne la relit puis la publie à la main dans GitHub.
+#
+# Déclencheurs : une étiquette « v* » poussée, ou un lancement à la main. Jamais une « pull
+# request » : ce flux ne tourne que sur du code déjà entré dans le dépôt.
+#   - étiquette vX.Y.Z ou vX.Y.Z-rcN : paquets, SHA256SUMS, version en brouillon (« prerelease »
+#     pour une version candidate) ;
+#   - lancement à la main sur une branche : essai à blanc, les paquets sont construits et
+#     contrôlés, rien n'est créé ;
+#   - lancement à la main sur une étiquette : comme l'étiquette poussée (reprise après un échec).
+#
+# Droits : lecture seule partout, sauf la tâche « brouillon », seule à pouvoir écrire (contents:
+# write) et seule rattachée à l'environnement protégé « publication ». Cette tâche n'exécute
+# aucun code de construction : elle ne lance que tools/version_publication.py, déjà joué par la
+# tâche « version », puis sha256sum et gh.
+#
+# Actions : les deux seules utilisées sont celles de station.yml (actions/checkout v7,
+# actions/cache v6), fixées ici par l'empreinte de leur commit. Pour relever une empreinte :
+#   git ls-remote https://github.com/actions/checkout refs/tags/v7
+#
+# Passage des paquets entre les tâches : chaque paquet est déposé dans le cache d'Actions sous une
+# clé qui contient son empreinte SHA-256, et cette empreinte est transmise par les sorties de la
+# tâche. La tâche « brouillon » recalcule l'empreinte de ce qu'elle reprend : un cache faux ou
+# absent arrête tout. Le cache d'une étiquette n'est lisible que par cette étiquette.
+#
+# Signature : aucune. Le dépôt n'a aujourd'hui ni clé publique de publication ni outil pour
+# vérifier une signature à l'installation ; SHA256SUMS prouve que le fichier n'est pas abîmé, pas
+# qui l'a fait. Le flux le dit dans les notes, et s'arrête si une clé de publication apparaît dans
+# le dépôt sans que la signature ait été écrite ici (étape « Signature »).
+name: Publication
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publication-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # L'étiquette correspond à c_port/station/VERSION, ses notes existent, son commit est dans main.
+  version:
+    name: version et étiquette
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      etiquette: ${{ steps.version.outputs.etiquette }}
+      version: ${{ steps.version.outputs.version }}
+      candidate: ${{ steps.version.outputs.candidate }}
+      publier: ${{ steps.version.outputs.publier }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version de la publication
+        id: version
+        env:
+          REFERENCE: ${{ github.ref }}
+        run: |
+          set -eu
+          python3 -I tools/version_publication.py --essai
+          python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
+      - name: Le commit de l'étiquette est dans main
+        if: steps.version.outputs.publier == 'true'
+        run: |
+          set -eu
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::le commit $GITHUB_SHA de l'étiquette n'est pas dans main : rien n'est construit"
+            exit 1
+          fi
+
+  # Un paquet par architecture, par le script du dépôt (compilation croisée, programme statique).
+  paquets:
+    name: paquet ${{ matrix.arch }}
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            cible: aarch64-unknown-linux-musl
+            elf: 'ELF 64-bit LSB .*ARM aarch64'
+            qemu: qemu-aarch64-static
+          - arch: armv7
+            cible: armv7-unknown-linux-musleabihf
+            elf: 'ELF 32-bit LSB .*ARM, EABI5'
+            qemu: qemu-arm-static
+          - arch: x86_64
+            cible: x86_64-unknown-linux-musl
+            elf: 'ELF 64-bit LSB .*x86-64'
+            qemu: ''
+    outputs:
+      sha_aarch64: ${{ steps.empreinte.outputs.sha_aarch64 }}
+      sha_armv7: ${{ steps.empreinte.outputs.sha_armv7 }}
+      sha_x86_64: ${{ steps.empreinte.outputs.sha_x86_64 }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      CIBLE: ${{ matrix.cible }}
+      ELF: ${{ matrix.elf }}
+      QEMU: ${{ matrix.qemu }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18 lld llvm-18 make file binutils qemu-user-static
+          docker --version
+          clang-18 --version | head -n 1
+      - name: Construction (c_port/station-paquet/construire.sh)
+        run: |
+          set -eu
+          c_port/station-paquet/construire.sh "$ARCH" "$RUNNER_TEMP/sortie" "$VERSION"
+          mkdir -p "paquets/$ARCH"
+          cp "$RUNNER_TEMP/sortie/rtkc-station-c-$VERSION-$CIBLE.tar.gz" "paquets/$ARCH/"
+      # Le paquet est relu tel qu'il sera publié : contenu, programme statique de la bonne
+      # architecture, qui démarre et annonce le numéro de c_port/station/VERSION (sous qemu pour ARM).
+      - name: Contrôle du paquet
+        run: |
+          set -eu
+          nom="rtkc-station-c-$VERSION-$CIBLE"
+          numero="$(tr -d '[:space:]' < c_port/station/VERSION)"
+          mkdir "$RUNNER_TEMP/relu"
+          tar -xzf "paquets/$ARCH/$nom.tar.gz" -C "$RUNNER_TEMP/relu"
+          cd "$RUNNER_TEMP/relu"
+          ls -1 "$nom" | LC_ALL=C sort > contenu.txt
+          printf '%s\n' CONSTRUCTION LICENSE install.sh mettre-a-jour.sh rtkc-station \
+            rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
+            | LC_ALL=C sort | diff - contenu.txt
+          type="$(file -b "$nom/rtkc-station")"
+          echo "$type"
+          printf '%s\n' "$type" | grep -Eq "$ELF"
+          printf '%s\n' "$type" | grep -q 'statically linked'
+          cmp "$nom/rtkc-station" "$nom/rtkc-station-master"
+          grep -Fx "version : $numero (paquet $VERSION)" "$nom/CONSTRUCTION"
+          grep -Fx "commit : $GITHUB_SHA" "$nom/CONSTRUCTION"
+          if [ -n "$QEMU" ]; then
+            annonce="$("$QEMU" "$nom/rtkc-station" --version)"
+          else
+            annonce="$("$nom/rtkc-station" --version)"
+          fi
+          echo "$annonce"
+          case "$annonce" in *" $numero") ;; *) echo "::error::le programme n'annonce pas $numero"; exit 1 ;; esac
+      - name: Empreinte du paquet
+        id: empreinte
+        run: |
+          set -eu
+          sha="$(sha256sum "paquets/$ARCH/rtkc-station-c-$VERSION-$CIBLE.tar.gz" | cut -d' ' -f1)"
+          echo "$sha  rtkc-station-c-$VERSION-$CIBLE.tar.gz"
+          echo "sha_$ARCH=$sha" >> "$GITHUB_OUTPUT"
+      - name: Dépôt du paquet pour la tâche suivante
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: paquets/${{ matrix.arch }}
+          key: publication-${{ github.run_id }}-${{ matrix.arch }}-${{ steps.empreinte.outputs[format('sha_{0}', matrix.arch)] }}
+
+  # Seule tâche qui écrit : SHA256SUMS, notes, version GitHub en brouillon. Elle ne tourne que pour
+  # une étiquette acceptée par la tâche « version », et attend l'accord prévu par les règles de
+  # l'environnement « publication » quand elles sont posées (docs/publication.md § 2).
+  brouillon:
+    name: version GitHub en brouillon
+    needs: [version, paquets]
+    if: needs.version.outputs.publier == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publication
+    permissions:
+      contents: write
+    env:
+      ETIQUETTE: ${{ needs.version.outputs.etiquette }}
+      VERSION: ${{ needs.version.outputs.version }}
+      CANDIDATE: ${{ needs.version.outputs.candidate }}
+      SHA_AARCH64: ${{ needs.paquets.outputs.sha_aarch64 }}
+      SHA_ARMV7: ${{ needs.paquets.outputs.sha_armv7 }}
+      SHA_X86_64: ${{ needs.paquets.outputs.sha_x86_64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: La référence est toujours l'étiquette contrôlée
+        env:
+          REFERENCE: ${{ github.ref }}
+        run: |
+          set -eu
+          python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          grep -Fx "etiquette=$ETIQUETTE" "$RUNNER_TEMP/version.txt"
+          grep -Fx "version=$VERSION" "$RUNNER_TEMP/version.txt"
+          grep -Fx "candidate=$CANDIDATE" "$RUNNER_TEMP/version.txt"
+          grep -Fx "publier=true" "$RUNNER_TEMP/version.txt"
+      - name: Paquet aarch64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: paquets/aarch64
+          key: publication-${{ github.run_id }}-aarch64-${{ needs.paquets.outputs.sha_aarch64 }}
+          fail-on-cache-miss: true
+      - name: Paquet armv7
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: paquets/armv7
+          key: publication-${{ github.run_id }}-armv7-${{ needs.paquets.outputs.sha_armv7 }}
+          fail-on-cache-miss: true
+      - name: Paquet x86_64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: paquets/x86_64
+          key: publication-${{ github.run_id }}-x86_64-${{ needs.paquets.outputs.sha_x86_64 }}
+          fail-on-cache-miss: true
+      # Les empreintes attendues viennent des tâches de construction, pas du cache.
+      - name: SHA256SUMS
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/version"
+          cp "paquets/aarch64/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
+             "paquets/armv7/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
+             "paquets/x86_64/rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz" "$RUNNER_TEMP/version/"
+          cd "$RUNNER_TEMP/version"
+          for sha in "$SHA_AARCH64" "$SHA_ARMV7" "$SHA_X86_64"; do
+            printf '%s\n' "$sha" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::empreinte attendue absente"; exit 1; }
+          done
+          {
+            echo "$SHA_AARCH64  rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz"
+            echo "$SHA_ARMV7  rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz"
+            echo "$SHA_X86_64  rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          } > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          test "$(ls -1 | wc -l)" = 4
+          cat SHA256SUMS
+      # Signer demande une clé publique versionnée et un contrôle à l'installation : ni l'un ni
+      # l'autre n'existe dans le dépôt. Le jour où la clé publique y entre (emplacement prévu :
+      # deploy/station/cle-publication.pub), ce flux refuse de produire des paquets non signés tant
+      # que la signature n'est pas écrite ici, avec la clé privée lue d'un secret de l'environnement
+      # « publication ».
+      - name: Signature
+        run: |
+          set -eu
+          if [ -e deploy/station/cle-publication.pub ]; then
+            echo "::error::clé de publication présente dans le dépôt, mais ce flux ne sait pas encore signer : compléter l'étape « Signature »"
+            exit 1
+          fi
+          echo "Aucun mécanisme de signature dans le dépôt : les paquets ne sont pas signés (dit dans les notes)."
+      - name: Notes de la version
+        env:
+          DEPOT: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -eu
+          # Les liens des notes sont relatifs au dépôt : sur la page de la version, ils doivent
+          # pointer vers les fichiers de l'étiquette (docs/notes-de-version/ est à deux niveaux).
+          sed -e "s#](\.\./\.\./#]($DEPOT/blob/$ETIQUETTE/#g" -e "s#](\.\./#]($DEPOT/blob/$ETIQUETTE/docs/#g" \
+            "docs/notes-de-version/$VERSION.md" > "$RUNNER_TEMP/corps.md"
+          if grep -nE '\]\((\.|[^)#:]*\))' "$RUNNER_TEMP/corps.md"; then
+            echo "::error::lien relatif non converti dans les notes (lignes ci-dessus)"
+            exit 1
+          fi
+          {
+            cat "$RUNNER_TEMP/corps.md"
+            echo
+            echo "## Fabrication de ces fichiers"
+            echo
+            echo "- Étiquette \`$ETIQUETTE\`, commit \`$GITHUB_SHA\`."
+            echo "- Paquets construits par [cette exécution]($DEPOT/actions/runs/$GITHUB_RUN_ID) du flux de publication, avec \`c_port/station-paquet/construire.sh\`."
+            echo "- **Paquets non signés.** \`SHA256SUMS\` permet de vérifier qu'un fichier téléchargé n'est pas abîmé ; il ne prouve pas qui l'a fabriqué. Vérification : \`docs/publication.md\`, § 5."
+            echo
+            echo "Empreintes SHA-256 :"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/version/SHA256SUMS"
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Version GitHub en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          options=(--draft --verify-tag --title "Station $VERSION" --notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$CANDIDATE" = true ]; then options+=(--prerelease); fi
+          if gh release view "$ETIQUETTE" >/dev/null 2>&1; then
+            echo "::error::une version GitHub existe déjà pour $ETIQUETTE : la supprimer à la main si c'est un brouillon raté (docs/publication.md § 6)"
+            exit 1
+          fi
+          gh release create "$ETIQUETTE" "${options[@]}" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            "$RUNNER_TEMP/version/SHA256SUMS"
+          echo "Brouillon créé pour $ETIQUETTE : à relire, puis à publier à la main dans GitHub." >> "$GITHUB_STEP_SUMMARY"
