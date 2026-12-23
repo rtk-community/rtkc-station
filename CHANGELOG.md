@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Publication. Une étiquette `vX.Y.Z` ou `vX.Y.Z-rcN` fabrique les paquets `aarch64`, `armv7` et `x86_64` avec leur `SHA256SUMS` et prépare une version GitHub en brouillon, publiée ensuite à la main ([marche à suivre](docs/publication.md)). Première version candidate prévue : 1.0.0-rc1 ([notes](docs/notes-de-version/1.0.0-rc1.md)). Les paquets ne sont pas signés, et ce flux n'a pas encore tourné dans GitHub.
 - Vigie. Recherche par récepteur et type RTCM, accès direct au ciel et à l’enregistrement, distinction des flux dérivés. Les valeurs proposées pour un premier enregistrement se préparent sans écriture. Une réponse tardive conserve les nouvelles saisies dans Données. Le graphique de débit distingue une mesure à zéro d’une absence de mesure.
 - Vigie. Les confirmations précisent les fichiers, les récepteurs et les liens concernés. Une base voisine ne peut plus être son propre secours. Le choix du canal de mise à jour reste stable au second clic et la comparaison des flux préserve les préférences anciennes de format inconnu.
 
