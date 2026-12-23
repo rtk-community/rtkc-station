@@ -86,7 +86,7 @@
       inconnuFichiers: "Le disque des enregistrements ne répond pas. La valeur n'est pas zéro : elle n'est pas connue.",
       inconnuDepot: "Le dépôt ne dit pas ce qu'il a reçu. La valeur n'est pas zéro : elle n'est pas connue.",
       // fonctions de l'ancien écran
-      jours: "Jours enregistrés", sortieRinex: "RINEX", sortieRtcm: "RTCM brut",
+      jours: "Jours enregistrés", sortieRinex: "RINEX", sortieRtcm: "RTCM brut", numeroSortie: "sortie n° ",
       sortieMeta: function (dir, t, j) { return dir + " · " + t + " · gardé " + j + " j"; },
       dossierIndispo: "Dossier indisponible", rienEncoreJour: "rien encore",
       partielle: "Liste partielle : les tailles et nombres ne concernent que les fichiers affichés. La suppression d'un jour entier est désactivée.",
@@ -165,7 +165,7 @@
       aideDepot: "Files stay on the Station. To send them, set the rclone destination in the push field of the RINEX output in station.toml.",
       inconnuFichiers: "The recordings disk does not answer. The value is not zero: it is not known.",
       inconnuDepot: "The repository does not say what it received. The value is not zero: it is not known.",
-      jours: "Recorded days", sortieRinex: "RINEX", sortieRtcm: "Raw RTCM",
+      jours: "Recorded days", sortieRinex: "RINEX", sortieRtcm: "Raw RTCM", numeroSortie: "output #",
       sortieMeta: function (dir, t, j) { return dir + " · " + t + " · kept " + j + " d"; },
       dossierIndispo: "Directory unavailable", rienEncoreJour: "nothing yet",
       partielle: "Partial list: sizes and counts cover displayed files only. Whole-day deletion is disabled.",
@@ -555,7 +555,8 @@
     x.rxs.forEach(function (r) { parId[r.id] = r; });
     var sorties = outs.map(function (o) {
       var cle = o.pipeline + "|" + o.index, gaps = o.kind === "rinex" ? heuresManquantes(o) : {};
-      var rx = parId[o.pipeline], cible = "R" + rx.k + " · " + (o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm);
+      var rx = parId[o.pipeline], cible = "R" + rx.k + " · " + o.pipeline + " · " + t.numeroSortie + (Number(o.index) + 1) +
+        " · " + (o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm);
       var jours = o.days || [];
       var choisis = jours.filter(function (j) { return etat.sel[cle + "|" + j.day]; });
       var tout = jours.length > 0 && choisis.length === jours.length;
@@ -592,7 +593,7 @@
       var barre = jours.length ? '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13.5px"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-tout="' + esc(cle) + '"' +
         (tout ? " checked" : "") + (bloque ? " disabled" : "") + "><span>" + esc(t.toutSel) + "</span></label>" +
         (direct || choisis.length ? petit(t.supprSel(choisis.length, taille(tot, lg)), ' data-supprsel="' + esc(cle) + '"' + (bloque || !choisis.length ? " disabled" : ""), true) : "") + "</div>" : "";
-      return '<div style="padding:14px 0;border-top:1px solid var(--line)"><h3 style="margin:0 0 8px;font-size:15px;font-weight:600">' + esc((o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm) + " · " + nomRx(lg, parId[o.pipeline])) +
+      return '<div data-cible-enr="' + esc(cible) + '" style="padding:14px 0;border-top:1px solid var(--line)"><h3 style="margin:0 0 8px;font-size:15px;font-weight:600">' + esc((o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm) + " · " + nomRx(lg, parId[o.pipeline])) +
         ' <span style="font-family:' + MONO + ';font-size:12px;font-weight:400;color:var(--mut)">' + esc(t.sortieMeta(o.dir, taille(o.size, lg), o.keep_days)) + "</span></h3>" + barre +
         '<div class="tbl"><table><thead><tr><th>' + esc(t.cSel) + "</th><th>" + esc(t.cJour) + "</th><th>" + esc(t.cFichiers) + "</th><th>" + esc(t.cTaille2) + "</th><th>" + esc(t.cActions) + "</th></tr></thead><tbody>" + rows + "</tbody></table></div></div>";
     }).join("");
@@ -756,7 +757,7 @@
       b.addEventListener("click", function () {
         var id = b.getAttribute("data-suppr"), path = id.split("|").slice(2).join("|");
         var jour = path.indexOf("/") < 0;
-        confirmer(main, jour ? t.confSupprJ(jourTexte(path)) : t.confSupprF(path), t.definitif, t.confirmer).then(function (oui) {
+        confirmer(main, jour ? t.confSupprJ(jourTexte(path)) : t.confSupprF(path), b.closest("[data-cible-enr]").getAttribute("data-cible-enr") + ". " + t.definitif, t.confirmer).then(function (oui) {
           if (!oui) { return; }
           supprimer(id).then(function (r) {
             etat.msg = { text: T[langue()].supprime(path, taille(r && r.bytes, langue())) };
@@ -768,7 +769,7 @@
       b.addEventListener("click", function () {
         var cle = b.getAttribute("data-supprsel"), ids = Object.keys(etat.sel).filter(function (k) { return k.indexOf(cle + "|") === 0; });
         if (!ids.length) { return; }
-        confirmer(main, t.confSupprSel(ids.length), t.definitif, t.confirmer).then(function (oui) {
+        confirmer(main, t.confSupprSel(ids.length), b.closest("[data-cible-enr]").getAttribute("data-cible-enr") + ". " + t.definitif, t.confirmer).then(function (oui) {
           if (!oui) { return; }
           etat.busy = true;
           o.rendre();

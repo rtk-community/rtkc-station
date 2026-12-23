@@ -252,6 +252,8 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
       attendus.add(422).add(400).add(403);
       await main.locator('[data-envoyer]').click();
+      ok((await fr.locator('dialog[open]').innerText()).includes('bidon.tar.gz'), 'le fichier est identifié avant envoi');
+      await fr.locator('dialog[open] [data-oui]').click();
       await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
       eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + (await fr.locator('.app > .voile .res p').innerText()).trim() + ' »)');
       await fr.locator('.app > .voile [data-fermer]').first().click();

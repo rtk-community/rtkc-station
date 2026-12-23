@@ -529,6 +529,26 @@ var Vigie = (function () {
     (div.querySelector("a,[data-sortir]") || div.querySelector(".x")).focus();
   }
 
+  // Le dialogue natif garde le focus. Échap, Annuler ou une vue remplacée
+  // ne doivent jamais valider l'action, ni recharger le formulaire.
+  function confirmer(main, titre, texte, oui, suite) {
+    var dlg = document.createElement("dialog");
+    dlg.className = "voile";
+    dlg.setAttribute("aria-labelledby", "confirmation-titre");
+    dlg.setAttribute("aria-describedby", "confirmation-detail");
+    dlg.innerHTML = '<form method="dialog" class="dlg"><h2 id="confirmation-titre">' + esc(titre) +
+      '</h2><p id="confirmation-detail">' + esc(texte) + '</p><div class="pied">' +
+      '<button data-non autofocus value="non">' + (langue() === "fr" ? "Annuler" : "Cancel") +
+      '</button><button data-oui value="oui">' + esc(oui) + "</button></div></form>";
+    main.closest(".app").appendChild(dlg);
+    dlg.addEventListener("close", function () {
+      var valide = dlg.returnValue === "oui" && dlg.isConnected && main.isConnected && !main.closest("[hidden]");
+      dlg.remove();
+      if (valide) { suite(); }
+    }, { once: true });
+    dlg.showModal();
+  }
+
   // ---- données et relectures
   function occupe() {
     var m = blocVisible();
@@ -601,6 +621,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

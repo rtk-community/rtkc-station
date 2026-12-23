@@ -1,6 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Journal des modifications
 
+## À venir
+
+- Vigie. Les confirmations précisent les fichiers, les récepteurs et les liens concernés. Une base voisine ne peut plus être son propre secours. Le choix du canal de mise à jour reste stable au second clic et la comparaison des flux préserve les préférences anciennes de format inconnu.
+
 ## 1.0 — première publication
 
 C'est la première version publique de la Station de RTK Community, le logiciel des bases GNSS RTK.

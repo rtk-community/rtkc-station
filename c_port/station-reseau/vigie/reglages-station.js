@@ -45,13 +45,14 @@
       rxAjouter: "Ajouter le récepteur", auto: "Un récepteur branché en USB n'est jamais ajouté tout seul : ajoutez-le ici.",
       app: "Appareils branchés", appMeta: function (n, m) { return n + " appareil(s)" + (m ? " · " + m + " absent(s)" : ""); },
       appAucun: "Aucun appareil série USB branché.", appUtilise: function (w) { return "récepteur " + w; }, appLibre: "libre", appAbsent: "débranché : il reprend seul dès qu'il est rebranché",
-      igs: "Liste des antennes de l'IGS", igsTel: "Télécharger la liste (igs20.atx)", igsNote: function (v) { return v.fichier ? "Liste " + (v.fichier.edition || "") + " téléchargée le " + new Date(v.fichier.telecharge_le).toLocaleString("fr-FR") + " depuis " + v.adresse + "." : "Liste non téléchargée : aucun contact extérieur tant que le téléchargement est éteint. Source : " + (v.source || "IGS") + "."; },
+      igs: "Liste des antennes de l'IGS", igsTel: "Autoriser le téléchargement de la liste (igs20.atx)", igsNote: function (v) { return v.fichier ? "Liste " + (v.fichier.edition || "") + " téléchargée le " + new Date(v.fichier.telecharge_le).toLocaleString("fr-FR") + " depuis " + v.adresse + "." : "Liste non téléchargée : aucun contact extérieur tant que le téléchargement est éteint. Source : " + (v.source || "IGS") + "."; },
       igsAdresse: "Adresse du fichier", igsMaj: "Télécharger maintenant", igsEnr: "Enregistrer", igsErr: function (e) { return "Dernier essai : " + e; },
       canaux: "Autres canaux d'alerte", ntfyTok: "Jeton ntfy (facultatif)", webhook: "Webhook (POST JSON)", webhookTok: "Jeton du webhook (facultatif)",
       tgId: "Telegram : identifiant de la conversation", tgTok: "Jeton du robot Telegram", smtp: "Serveur SMTP", smtpUser: "Compte SMTP", smtpMdp: "Mot de passe SMTP",
       exp: "Expéditeur (facultatif)", resolu: "Prévenir aussi quand c'est résolu", garde: "inchangé si vide", canauxEnr: "Enregistrer les alertes", canauxRetirer: "Retirer toutes les alertes",
       canauxNote: "Au moins un canal. Les jetons et le mot de passe SMTP vont dans secrets/ (0600), jamais dans station.toml.",
-      lecture: "Lecture des pages réservée aux personnes connectées", lectureTxt: "Sinon, tout le réseau local peut lire les pages ; les changements demandent toujours la connexion.",
+      lectureQ: "Ouvrir la lecture au réseau local ?", lectureOui: "Autoriser la lecture",
+      lecture: "Lecture des pages réservée aux personnes connectées", lectureTxt: "Sans protection, tout le réseau local peut lire les pages. Les modifications exigent toujours une connexion.",
       copies: "Copies de station.toml", copiesMeta: function (n) { return n + " copie(s)"; }, comparer: "Comparer", revenir: "Revenir à cette copie", aucuneCopie: "Aucune copie : chaque changement en garde une.",
       diff: function (n) { return "Différences avec « " + n + " » (− dans la copie, + aujourd'hui) :"; }, confirmer: function (x) { return "Confirmer : " + x + " ?"; }
     },
@@ -82,13 +83,14 @@
       rxAjouter: "Add the receiver", auto: "A receiver plugged in over USB is never added by itself: add it here.",
       app: "Plugged-in devices", appMeta: function (n, m) { return n + " device(s)" + (m ? " · " + m + " missing" : ""); },
       appAucun: "No USB serial device plugged in.", appUtilise: function (w) { return "receiver " + w; }, appLibre: "free", appAbsent: "unplugged: it resumes by itself once plugged back",
-      igs: "IGS antenna list", igsTel: "Download the list (igs20.atx)", igsNote: function (v) { return v.fichier ? "List " + (v.fichier.edition || "") + " downloaded on " + new Date(v.fichier.telecharge_le).toLocaleString("en-GB") + " from " + v.adresse + "." : "List not downloaded: no outside contact while the download is off. Source: " + (v.source || "IGS") + "."; },
+      igs: "IGS antenna list", igsTel: "Allow downloading the list (igs20.atx)", igsNote: function (v) { return v.fichier ? "List " + (v.fichier.edition || "") + " downloaded on " + new Date(v.fichier.telecharge_le).toLocaleString("en-GB") + " from " + v.adresse + "." : "List not downloaded: no outside contact while the download is off. Source: " + (v.source || "IGS") + "."; },
       igsAdresse: "File address", igsMaj: "Download now", igsEnr: "Save", igsErr: function (e) { return "Last attempt: " + e; },
       canaux: "Other alert channels", ntfyTok: "ntfy token (optional)", webhook: "Webhook (POST JSON)", webhookTok: "Webhook token (optional)",
       tgId: "Telegram: chat ID", tgTok: "Telegram bot token", smtp: "SMTP server", smtpUser: "SMTP account", smtpMdp: "SMTP password",
       exp: "Sender (optional)", resolu: "Also notify when resolved", garde: "unchanged if empty", canauxEnr: "Save alerts", canauxRetirer: "Remove all alerts",
       canauxNote: "At least one channel. Tokens and the SMTP password go to secrets/ (0600), never into station.toml.",
-      lecture: "Pages readable by signed-in people only", lectureTxt: "Otherwise the whole local network can read the pages; changes always require signing in.",
+      lectureQ: "Allow the local network to read these pages?", lectureOui: "Allow access",
+      lecture: "Pages readable by signed-in people only", lectureTxt: "Without protection, anyone on the local network can read the pages. Changes still require signing in.",
       copies: "Copies of station.toml", copiesMeta: function (n) { return n + " cop(ies)"; }, comparer: "Compare", revenir: "Go back to this copy", aucuneCopie: "No copy: each change keeps one.",
       diff: function (n) { return "Differences with “" + n + "” (− in the copy, + today):"; }, confirmer: function (x) { return "Confirm: " + x + "?"; }
     }
@@ -302,7 +304,14 @@
       VR.appliquer(o, lg, [{ op: "notify_remove" }]).catch(function () { /* affiché */ });
     });
     main.querySelectorAll('[data-ra="lecture"]').forEach(function (s) {
-      VR.brancherSwitch(s, function () { VR.appliquer(o, lg, [{ op: "ui_read_protect", enabled: !(set.login && set.login.read_protected) }]).catch(function () { /* affiché */ }); });
+      VR.brancherSwitch(s, function () {
+        var proteger = !(set.login && set.login.read_protected);
+        var modifier = function () {
+          VR.appliquer(o, lg, [{ op: "ui_read_protect", enabled: proteger }]).catch(function () { /* affiché */ });
+        };
+        if (proteger) { modifier(); }
+        else { Vigie.confirmer(main, t.lectureQ, t.lectureTxt, t.lectureOui, modifier); }
+      });
     });
     on("comparer", function (b) {
       var n = b.getAttribute("data-nom");

@@ -28,6 +28,8 @@
       configX: "Vérifiez le modèle et la configuration proposée avant toute commande.",
       absent: "Récepteur indisponible. Choisissez un récepteur.",
       intro: "Configurer le récepteur, mettre à jour son micrologiciel ou mesurer sa position, sans arrêter la station : la lecture du récepteur choisi est suspendue le temps de la maintenance (ses casters n'ont plus de données), les autres récepteurs continuent.",
+      ouvrirQ: function (id) { return "Ouvrir la maintenance de " + id + " ?"; },
+      ouvrirX: "La Station suspendra temporairement la lecture de ce récepteur. Les corrections qui en dépendent peuvent être interrompues.",
       ouvrirT: "Ouvrir la maintenance", recepteur: "Récepteur", ouvrir: "Ouvrir la maintenance", suspension: "Suspension de la lecture…",
       sansRx: "pas de récepteur raccordé", aucun: "Aucun récepteur dans les réglages de la station.",
       ailleurs: function (p, m) { return "Le récepteur " + p + " est en maintenance depuis une autre page ; elle se termine d'elle-même dans " + m + " min."; },
@@ -67,6 +69,8 @@
       configX: "Check the model and proposed configuration before sending any command.",
       absent: "Receiver unavailable. Choose a receiver.",
       intro: "Configure the receiver, update its firmware or measure its position, without stopping the station: reading of the chosen receiver is paused during maintenance (its casters get no data), the other receivers continue.",
+      ouvrirQ: function (id) { return "Open maintenance for " + id + "?"; },
+      ouvrirX: "The Station will temporarily stop reading this receiver. Corrections that depend on it may be interrupted.",
       ouvrirT: "Open maintenance", recepteur: "Receiver", ouvrir: "Open maintenance", suspension: "Pausing the reading…",
       sansRx: "no receiver connected", aucun: "No receiver in the station settings.",
       ailleurs: function (p, m) { return "Receiver " + p + " is in maintenance from another page; it ends by itself in " + m + " min."; },
@@ -172,7 +176,7 @@
     h += SM.champs(SM.champ({ id: "mpipe", label: t.recepteur, options: options, valeur: M.choix }), 0);
     var mt = d.page.maint;
     var autre = mt && mt.open && !M.token ? ["warn", "", t.ailleurs(mt.pipeline, Math.ceil((mt.remaining_s || 0) / 60))] : null;
-    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.ouvrir, { id: "mopen", genre: "principal", icone: "reglages", desactive: !M.choix || M.occupe || !!autre })) + "</div>";
+    h += '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.ouvrir, { id: "mopen", attrs: { "aria-haspopup": "dialog" }, genre: "principal", icone: "reglages", desactive: !M.choix || M.occupe || !!autre })) + "</div>";
     if (autre && !M.m.mnote) { M.m.mnote = autre; }
     h += '<div style="margin-top:16px">' + msg("mnote") + "</div>";
     return SM.grille(SM.panneau({ col: "c7", icone: "antenne", titre: t.ouvrirT, corps: h, id: "p-ouvrir" }) + apercu(t));
@@ -292,7 +296,12 @@
       }
     }
     lie("mpipe", "change", function (ev) { M.choix = ev.target.value; rendre(); });
-    lie("mopen", "click", ouvrir);
+    lie("mopen", "click", function () {
+      var choix = M.choix;
+      Vigie.confirmer(main, t.ouvrirQ(choix), t.ouvrirX, t.ouvrir, function () {
+        if (M.choix === choix && !M.occupe && !M.token) { ouvrir(); }
+      });
+    });
     lie("mclose", "click", function () {
       appel("/api/maintenance/close", { token: M.token }).then(function () { fini(); M.m = { mnote: ["ok", "", T[SM.langue()].terminee] }; setTimeout(relire, 1500); rendre(); },
         function (e) { M.m.mnote = ["err", "", e.message]; rendre(); });
