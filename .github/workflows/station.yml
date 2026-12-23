@@ -74,6 +74,16 @@ jobs:
           set -eu
           python3 -I tools/controle_publication.py --essai
           python3 -I tools/controle_publication.py
+          # Règles des étiquettes de publication (flux publication.yml, docs/publication.md).
+          python3 -I tools/version_publication.py --essai
+          # Signature des paquets publiés : essai de l'outil, avec des clés jetables créées sur
+          # place et effacées à la fin (aucune clé privée dans le dépôt).
+          openssl version
+          python3 -I tools/signature_publication.py --essai
+          # La clé des scripts d'installation est celle du dépôt (aucune tant qu'elle n'existe pas).
+          python3 -I tools/signature_publication.py depot
+          # Règles de l'environnement qui garde la clé privée : essai du contrôle (réponses simulées).
+          python3 -I tools/environnement_publication.py --essai
 
   # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
   # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min
@@ -238,6 +248,9 @@ jobs:
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
           python3 deploy/station/test-pare-feu-empreinte.py
+          # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
+          # (clés jetables créées par l'essai).
+          python3 -I deploy/station/test-signature-paquet.py
 
   # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
   # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et

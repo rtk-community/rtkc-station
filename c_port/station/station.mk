@@ -42,6 +42,13 @@ STBUILD   ?= $(ST16BUILD)/station
 # programmes des preuves portent le numéro de l'oracle. ST_VERSION=X.Y.Z sur la ligne de commande
 # l'emporte toujours. Le numéro choisi est exporté aux sous-make et noté dans $(BUILD)/st_version.txt :
 # un changement de numéro recompile ce qui l'utilise.
+# Version candidate : station/VERSION garde le numéro X.Y.Z ; le paquet d'une candidate
+# (station-paquet/construire.sh) donne ST_VERSION=X.Y.Z-rc.N, et le programme annonce alors
+# « X.Y.Z-rc.N » partout. N est un entier à partir de 1, sans zéro devant. La mise à jour signée
+# compare les versions selon SemVer (st_update.c, comme la Station Rust) : X.Y.Z-rc.1 < … <
+# X.Y.Z-rc.9 < X.Y.Z-rc.10 < X.Y.Z. La forme collée « rcN » est refusée : SemVer la compare comme
+# un texte (« rc10 » avant « rc2 »). `make controle-version-station` construit aussi une
+# candidate et vérifie ce qu'elle annonce.
 ST_VERSION_PAQUET := $(strip $(file < station/VERSION))
 ifeq ($(ST_VERSION_PAQUET),)
 $(error numéro de la Station illisible : fichier station/VERSION absent ou vide)
@@ -54,8 +61,11 @@ else
 ST_VERSION ?= $(ST_VERSION_PAQUET)
 endif
 export ST_VERSION
-ifneq ($(shell printf '%s' '$(ST_VERSION)' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'),$(ST_VERSION))
-$(error ST_VERSION invalide : « $(ST_VERSION) » (MAJEUR.MINEUR.CORRECTIF attendu))
+ifneq ($(shell printf '%s' '$(ST_VERSION_PAQUET)' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+'),$(ST_VERSION_PAQUET))
+$(error station/VERSION invalide : « $(ST_VERSION_PAQUET) » (MAJEUR.MINEUR.CORRECTIF attendu, sans suffixe))
+endif
+ifneq ($(shell printf '%s' '$(ST_VERSION)' | grep -Ex '[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?'),$(ST_VERSION))
+$(error ST_VERSION invalide : « $(ST_VERSION) » (MAJEUR.MINEUR.CORRECTIF, ou MAJEUR.MINEUR.CORRECTIF-rc.N avec N entier à partir de 1, attendu))
 endif
 CFLAGS     += -DST_VERSION='"$(ST_VERSION)"'
 FUZZ_FLAGS += -DST_VERSION='"$(ST_VERSION)"'
@@ -64,12 +74,27 @@ $(shell mkdir -p $(BUILD) && { [ "$$(cat $(ST_VERSION_TEMOIN) 2>/dev/null)" = '$
 .PHONY: version-station controle-version-station
 version-station:
 	@echo "$(ST_VERSION_PAQUET)"
-# Le programme construit par défaut annonce le numéro de station/VERSION (--version).
+# Le programme construit par défaut annonce le numéro de station/VERSION (--version) ; celui d'une
+# version candidate annonce « X.Y.Z-rc.N » ; un suffixe qui fausserait l'ordre des mises à jour
+# (forme collée « rcN », rc.0, zéro devant, autre mot) est refusé avant toute compilation.
+ST_VERSION_CANDIDATE := $(ST_VERSION_PAQUET)-rc.1
 controle-version-station:
 	$(MAKE) -s ST_VERSION=$(ST_VERSION_PAQUET) BUILD=$(ST16BUILD)/version $(ST16BUILD)/version/rtkc-station
 	@v="$$($(ST16BUILD)/version/rtkc-station --version)"; \
 	  case "$$v" in *" $(ST_VERSION_PAQUET)") echo "version : « $$v », comme station/VERSION" ;; \
 	  *) echo "ÉCHEC version : « $$v » au lieu de $(ST_VERSION_PAQUET) (station/VERSION)"; exit 1 ;; esac
+	$(MAKE) -s ST_VERSION=$(ST_VERSION_CANDIDATE) BUILD=$(ST16BUILD)/version-candidate $(ST16BUILD)/version-candidate/rtkc-station
+	@v="$$($(ST16BUILD)/version-candidate/rtkc-station --version)"; \
+	  case "$$v" in *" $(ST_VERSION_CANDIDATE)") echo "version candidate : « $$v »" ;; \
+	  *) echo "ÉCHEC version candidate : « $$v » au lieu de $(ST_VERSION_CANDIDATE)"; exit 1 ;; esac
+	@for v in $(ST_VERSION_PAQUET)-rc.9 $(ST_VERSION_PAQUET)-rc.10 $(ST_VERSION_PAQUET)-rc.123; do \
+	  $(MAKE) -s ST_VERSION=$$v BUILD=$(ST16BUILD)/version-refus version-station >/dev/null 2>&1 || { \
+	    echo "ÉCHEC version : ST_VERSION=$$v refusé"; exit 1; }; \
+	done; echo "version : rc.9, rc.10 et rc.123 acceptés"
+	@for v in $(ST_VERSION_PAQUET)-rc1 $(ST_VERSION_PAQUET)-rc10 $(ST_VERSION_PAQUET)-rc.0 $(ST_VERSION_PAQUET)-rc.01 $(ST_VERSION_PAQUET)-rc. $(ST_VERSION_PAQUET)-rc $(ST_VERSION_PAQUET)-beta.1 $(ST_VERSION_PAQUET)-rc.1.1 v$(ST_VERSION_PAQUET); do \
+	  if $(MAKE) -s ST_VERSION=$$v BUILD=$(ST16BUILD)/version-refus version-station >/dev/null 2>&1; then \
+	    echo "ÉCHEC version : ST_VERSION=$$v accepté"; exit 1; fi; \
+	done; echo "version : rc1 et rc10 (forme collée), rc.0, rc.01, « rc. », rc, beta.1, rc.1.1 et « v » devant refusés"
 test: controle-version-station
 STSRCS    := $(wildcard station/src/*.c)
 STOBJS    := $(patsubst station/src/%.c,$(BUILD)/stobj/%.o,$(STSRCS))

@@ -1,0 +1,461 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Fabrication des paquets de la Station et préparation d'une version GitHub EN BROUILLON.
+# Marche à suivre complète : docs/publication.md.
+#
+# Rien n'est rendu public par ce flux : la version est créée en brouillon (« draft »), invisible
+# du public ; une personne la relit puis la publie à la main dans GitHub.
+#
+# Déclencheurs : une étiquette « v* » poussée, ou un lancement à la main. Jamais une « pull
+# request » : ce flux ne tourne que sur du code déjà entré dans le dépôt.
+#   - étiquette vX.Y.Z ou vX.Y.Z-rc.N (N à partir de 1) : paquets, SHA256SUMS signé, version en
+#     brouillon (« prerelease » pour une version candidate, dont le programme annonce
+#     « X.Y.Z-rc.N ») ; c'est sous ce nom d'étiquette que deploy/station/install.sh télécharge ;
+#   - lancement à la main sur une branche : essai à blanc, les paquets sont construits et
+#     contrôlés, rien n'est créé ;
+#   - lancement à la main sur une étiquette : comme l'étiquette poussée (reprise après un échec).
+#
+# Droits : lecture seule partout, sauf la tâche « brouillon », seule à pouvoir écrire (contents:
+# write) et seule rattachée à l'environnement « publication », donc seule à recevoir la clé privée
+# de publication. Cette tâche n'exécute aucun code de construction : elle ne lance que
+# tools/version_publication.py, tools/environnement_publication.py et
+# tools/signature_publication.py, déjà joués par la tâche « version », deploy/station/install.sh
+# --verifier (lecture seule), puis sha256sum et gh.
+#
+# Environnement « publication » : c'est lui, et non ce fichier, qui garde la clé privée. Un secret
+# d'environnement est remis à toute tâche de tout flux, sur toute branche, qui nomme cet
+# environnement : sans relecteur obligatoire et sans restriction aux étiquettes « v* », toute
+# personne qui peut pousser une branche obtiendrait la clé. Ces règles sont donc obligatoires et
+# se posent AVANT de déposer le secret (docs/publication.md § 2). Le flux les relit dans GitHub
+# (tâche « version », puis tâche « brouillon » juste avant de signer) et s'arrête si elles
+# manquent : il ne se sert jamais de la clé d'un environnement ouvert. Ce contrôle montre un
+# oubli ; il n'empêche pas un autre flux de demander l'environnement, d'où les règles.
+#
+# Actions : actions/checkout v7 (celle de station.yml), actions/upload-artifact v7 et
+# actions/download-artifact v8, fixées ici par l'empreinte de leur commit. Pour relever une
+# empreinte :
+#   git ls-remote https://github.com/actions/checkout refs/tags/v7.0.1
+#
+# Passage des paquets entre les tâches : chaque paquet est déposé comme « artifact » de
+# l'exécution (un jour de garde, pour une étiquette seulement : un essai à blanc ne dépose rien),
+# et son empreinte SHA-256 est transmise par les sorties de la tâche. La tâche « brouillon » les
+# reprend dans un dossier temporaire hors de l'espace de travail, AVANT d'extraire le dépôt, et
+# recalcule leur empreinte : un fichier faux, absent ou en trop arrête tout. Le cache d'Actions
+# n'est pas utilisé ici : sa reprise décompresse une archive faite par la tâche de construction,
+# chemins absolus compris, dans la tâche qui signe.
+#
+# Signature : SHA256SUMS est signé (Ed25519) par la clé privée de publication, lue du secret
+# CLE_PUBLICATION_STATION de l'environnement « publication » ; la signature SHA256SUMS.sig est
+# jointe à la version. La clé publique est dans le dépôt (deploy/station/cle-publication.pub) et
+# dans chaque script d'installation, qui vérifie la signature avant d'installer. Aucune version
+# n'est créée sans cela : le flux s'arrête si la clé publique n'est pas dans le dépôt, si un script
+# d'installation porte une autre clé, si le secret est vide, si la clé privée n'est pas celle de
+# la clé publique, ou si la signature produite ne se vérifie pas avec la clé du dépôt. Un essai à
+# blanc (lancement à la main sur une branche) reste possible sans clé : il ne crée rien.
+# La clé privée n'est jamais écrite dans un journal ni passée en argument : elle va du secret à un
+# fichier 0600 hors de l'espace de travail, effacé à la sortie de l'étape. Pendant qu'elle est sur
+# le disque, seuls /usr/bin/python3 et /usr/bin/openssl tournent, avec PATH=/usr/bin:/bin.
+name: Publication
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publication-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # L'étiquette correspond à c_port/station/VERSION, ses notes existent, son commit est dans main.
+  version:
+    name: version et étiquette
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      etiquette: ${{ steps.version.outputs.etiquette }}
+      version: ${{ steps.version.outputs.version }}
+      programme: ${{ steps.version.outputs.programme }}
+      candidate: ${{ steps.version.outputs.candidate }}
+      publier: ${{ steps.version.outputs.publier }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version de la publication
+        id: version
+        env:
+          REFERENCE: ${{ github.ref }}
+        run: |
+          set -eu
+          python3 -I tools/version_publication.py --essai
+          python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt"
+          cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
+      # Aucune version sans signature vérifiable : la clé publique doit être dans le dépôt et dans
+      # chaque script d'installation, la même partout. Un essai à blanc passe sans clé (il ne crée
+      # rien), mais pas avec une clé incohérente.
+      - name: Clé de publication et vérification à l'installation
+        env:
+          PUBLIER: ${{ steps.version.outputs.publier }}
+        run: |
+          set -eu
+          openssl version
+          python3 -I tools/signature_publication.py --essai
+          if [ "$PUBLIER" = true ]; then
+            if ! python3 -I tools/signature_publication.py depot --exiger; then
+              echo "::error::clé de publication absente ou incohérente : aucune version n'est créée (docs/publication.md § 2)"
+              exit 1
+            fi
+          else
+            python3 -I tools/signature_publication.py depot
+            if [ ! -e deploy/station/cle-publication.pub ]; then
+              echo "::warning::essai à blanc sans clé de publication : une étiquette serait refusée tant que deploy/station/cle-publication.pub n'est pas dans le dépôt"
+            fi
+          fi
+          # Les scripts d'installation refusent bien un paquet non signé ou mal signé (clés jetables).
+          python3 -I deploy/station/test-signature-paquet.py
+      # La clé privée est gardée par les règles de l'environnement « publication », pas par ce
+      # fichier : relecteur obligatoire, étiquettes « v* » seulement, administrateurs compris. Si
+      # elles manquent, rien n'est construit et la clé n'est jamais demandée. Cette tâche n'est pas
+      # rattachée à l'environnement : elle ne reçoit pas le secret.
+      - name: Règles de l'environnement « publication »
+        env:
+          PUBLIER: ${{ steps.version.outputs.publier }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          python3 -I tools/environnement_publication.py --essai
+          if [ "$PUBLIER" = true ]; then
+            if ! gh api "repos/$GH_REPO/environments/publication" > "$RUNNER_TEMP/environnement.json" \
+               || ! gh api "repos/$GH_REPO/environments/publication/deployment-branch-policies" > "$RUNNER_TEMP/politiques.json"; then
+              echo "::error::règles de l'environnement « publication » illisibles (environnement absent, ou droit « actions: read » insuffisant) : aucune version n'est créée (docs/publication.md § 2)"
+              exit 1
+            fi
+            if ! python3 -I tools/environnement_publication.py "$RUNNER_TEMP/environnement.json" "$RUNNER_TEMP/politiques.json"; then
+              echo "::error::environnement « publication » non protégé : aucune version n'est créée, la clé privée n'est pas demandée (docs/publication.md § 2, étapes 1 et 2)"
+              exit 1
+            fi
+          fi
+      - name: Le commit de l'étiquette est dans main
+        if: steps.version.outputs.publier == 'true'
+        run: |
+          set -eu
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::le commit $GITHUB_SHA de l'étiquette n'est pas dans main : rien n'est construit"
+            exit 1
+          fi
+
+  # Un paquet par architecture, par le script du dépôt (compilation croisée, programme statique).
+  paquets:
+    name: paquet ${{ matrix.arch }}
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            cible: aarch64-unknown-linux-musl
+            elf: 'ELF 64-bit LSB .*ARM aarch64'
+            qemu: qemu-aarch64-static
+          - arch: armv7
+            cible: armv7-unknown-linux-musleabihf
+            elf: 'ELF 32-bit LSB .*ARM, EABI5'
+            qemu: qemu-arm-static
+          - arch: x86_64
+            cible: x86_64-unknown-linux-musl
+            elf: 'ELF 64-bit LSB .*x86-64'
+            qemu: ''
+    outputs:
+      sha_aarch64: ${{ steps.empreinte.outputs.sha_aarch64 }}
+      sha_armv7: ${{ steps.empreinte.outputs.sha_armv7 }}
+      sha_x86_64: ${{ steps.empreinte.outputs.sha_x86_64 }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      CIBLE: ${{ matrix.cible }}
+      ELF: ${{ matrix.elf }}
+      QEMU: ${{ matrix.qemu }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PROGRAMME: ${{ needs.version.outputs.programme }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18 lld llvm-18 make file binutils qemu-user-static
+          docker --version
+          clang-18 --version | head -n 1
+      - name: Construction (c_port/station-paquet/construire.sh)
+        run: |
+          set -eu
+          c_port/station-paquet/construire.sh "$ARCH" "$RUNNER_TEMP/sortie" "$VERSION"
+          mkdir -p "paquets/$ARCH"
+          cp "$RUNNER_TEMP/sortie/rtkc-station-c-$VERSION-$CIBLE.tar.gz" "paquets/$ARCH/"
+      # Le paquet est relu tel qu'il sera publié : contenu, programme statique de la bonne
+      # architecture, qui démarre et annonce la version attendue (sous qemu pour ARM) : celle du
+      # paquet pour une version publiée (« X.Y.Z » ou « X.Y.Z-rc.N »), le numéro de
+      # c_port/station/VERSION pour un essai à blanc (sortie « programme » de la tâche « version »).
+      - name: Contrôle du paquet
+        run: |
+          set -eu
+          nom="rtkc-station-c-$VERSION-$CIBLE"
+          test -n "$PROGRAMME"
+          case "$VERSION" in "$PROGRAMME"|"$PROGRAMME-essai") ;; *) echo "::error::paquet $VERSION, programme $PROGRAMME : incohérent"; exit 1 ;; esac
+          mkdir "$RUNNER_TEMP/relu"
+          tar -xzf "paquets/$ARCH/$nom.tar.gz" -C "$RUNNER_TEMP/relu"
+          cd "$RUNNER_TEMP/relu"
+          ls -1 "$nom" | LC_ALL=C sort > contenu.txt
+          printf '%s\n' CONSTRUCTION LICENSE install.sh mettre-a-jour.sh rtkc-station \
+            rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
+            | LC_ALL=C sort | diff - contenu.txt
+          type="$(file -b "$nom/rtkc-station")"
+          echo "$type"
+          printf '%s\n' "$type" | grep -Eq "$ELF"
+          printf '%s\n' "$type" | grep -q 'statically linked'
+          cmp "$nom/rtkc-station" "$nom/rtkc-station-master"
+          # Les scripts du paquet sont ceux du dépôt, donc avec la clé de publication contrôlée
+          # par la tâche « version » : c'est avec elle qu'ils vérifieront la version suivante.
+          cmp "$nom/install.sh" "$GITHUB_WORKSPACE/deploy/station/install.sh"
+          cmp "$nom/mettre-a-jour.sh" "$GITHUB_WORKSPACE/c_port/station-paquet/mettre-a-jour.sh"
+          grep -Fx "version : $PROGRAMME (paquet $VERSION)" "$nom/CONSTRUCTION"
+          grep -Fx "commit : $GITHUB_SHA" "$nom/CONSTRUCTION"
+          if [ -n "$QEMU" ]; then
+            annonce="$("$QEMU" "$nom/rtkc-station" --version)"
+          else
+            annonce="$("$nom/rtkc-station" --version)"
+          fi
+          echo "$annonce"
+          case "$annonce" in *" $PROGRAMME") ;; *) echo "::error::le programme n'annonce pas $PROGRAMME"; exit 1 ;; esac
+      - name: Empreinte du paquet
+        id: empreinte
+        run: |
+          set -eu
+          sha="$(sha256sum "paquets/$ARCH/rtkc-station-c-$VERSION-$CIBLE.tar.gz" | cut -d' ' -f1)"
+          echo "$sha  rtkc-station-c-$VERSION-$CIBLE.tar.gz"
+          echo "sha_$ARCH=$sha" >> "$GITHUB_OUTPUT"
+      # Pour une étiquette seulement : un essai à blanc ne laisse aucun fichier à télécharger.
+      - name: Dépôt du paquet pour la tâche suivante
+        if: needs.version.outputs.publier == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paquet-${{ matrix.arch }}
+          path: paquets/${{ matrix.arch }}/rtkc-station-c-${{ needs.version.outputs.version }}-${{ matrix.cible }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  # Seule tâche qui écrit : SHA256SUMS, sa signature, notes, version GitHub en brouillon. Elle ne
+  # tourne que pour une étiquette acceptée par la tâche « version », et attend l'accord du
+  # relecteur exigé par les règles de l'environnement « publication » (docs/publication.md § 2) ;
+  # elle relit ces règles avant de signer et s'arrête si elles ne sont plus posées.
+  brouillon:
+    name: version GitHub en brouillon
+    needs: [version, paquets]
+    if: needs.version.outputs.publier == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publication
+    permissions:
+      contents: write
+      actions: read
+    env:
+      ETIQUETTE: ${{ needs.version.outputs.etiquette }}
+      VERSION: ${{ needs.version.outputs.version }}
+      PROGRAMME: ${{ needs.version.outputs.programme }}
+      CANDIDATE: ${{ needs.version.outputs.candidate }}
+      SHA_AARCH64: ${{ needs.paquets.outputs.sha_aarch64 }}
+      SHA_ARMV7: ${{ needs.paquets.outputs.sha_armv7 }}
+      SHA_X86_64: ${{ needs.paquets.outputs.sha_x86_64 }}
+    steps:
+      # Les paquets sont repris AVANT d'extraire le dépôt, dans un dossier temporaire hors de
+      # l'espace de travail : rien de ce que les tâches de construction ont déposé ne se retrouve
+      # parmi les fichiers du dépôt que cette tâche exécute.
+      - name: Paquet aarch64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquet-aarch64
+          path: ${{ runner.temp }}/recu/aarch64
+      - name: Paquet armv7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquet-armv7
+          path: ${{ runner.temp }}/recu/armv7
+      - name: Paquet x86_64
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: paquet-x86_64
+          path: ${{ runner.temp }}/recu/x86_64
+      # Les empreintes attendues viennent des sorties des tâches de construction, pas des fichiers
+      # repris. Trois fichiers ordinaires attendus, aux noms attendus, et rien d'autre.
+      - name: SHA256SUMS
+        run: |
+          set -eu
+          recu="$RUNNER_TEMP/recu"
+          case "$recu/" in "$GITHUB_WORKSPACE"/*) echo "::error::dossier des paquets dans l'espace de travail"; exit 1 ;; esac
+          if [ "$(find "$recu" -mindepth 1 | wc -l)" != 6 ] || [ "$(find "$recu" -mindepth 2 -maxdepth 2 -type f | wc -l)" != 3 ]; then
+            echo "::error::paquets repris : trois dossiers d'un fichier ordinaire attendus"
+            find "$recu" -mindepth 1 | head -n 20
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/version"
+          cp -- "$recu/aarch64/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
+             "$recu/armv7/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
+             "$recu/x86_64/rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz" "$RUNNER_TEMP/version/"
+          cd "$RUNNER_TEMP/version"
+          for sha in "$SHA_AARCH64" "$SHA_ARMV7" "$SHA_X86_64"; do
+            printf '%s\n' "$sha" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::empreinte attendue absente"; exit 1; }
+          done
+          {
+            echo "$SHA_AARCH64  rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz"
+            echo "$SHA_ARMV7  rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz"
+            echo "$SHA_X86_64  rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          } > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          test "$(ls -1 | wc -l)" = 4
+          cat SHA256SUMS
+      # Dépôt extrait après la reprise des paquets : l'espace de travail est celui du commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: La référence est toujours l'étiquette contrôlée
+        env:
+          REFERENCE: ${{ github.ref }}
+        run: |
+          set -eu
+          python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          grep -Fx "etiquette=$ETIQUETTE" "$RUNNER_TEMP/version.txt"
+          grep -Fx "version=$VERSION" "$RUNNER_TEMP/version.txt"
+          grep -Fx "programme=$PROGRAMME" "$RUNNER_TEMP/version.txt"
+          test "$PROGRAMME" = "$VERSION"
+          grep -Fx "candidate=$CANDIDATE" "$RUNNER_TEMP/version.txt"
+          grep -Fx "publier=true" "$RUNNER_TEMP/version.txt"
+      # Règles de l'environnement relues juste avant de signer, sans le secret : si elles ont été
+      # retirées depuis la tâche « version », la clé n'est pas utilisée.
+      - name: L'environnement « publication » est toujours protégé
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh api "repos/$GH_REPO/environments/publication" > "$RUNNER_TEMP/environnement.json"
+          gh api "repos/$GH_REPO/environments/publication/deployment-branch-policies" > "$RUNNER_TEMP/politiques.json"
+          if ! python3 -I tools/environnement_publication.py "$RUNNER_TEMP/environnement.json" "$RUNNER_TEMP/politiques.json"; then
+            echo "::error::environnement « publication » non protégé : rien n'est signé, rien n'est créé (docs/publication.md § 2)"
+            exit 1
+          fi
+      # Signature de SHA256SUMS. La clé privée vient du secret de l'environnement « publication » :
+      # écrite par printf (commande interne du shell, rien dans la liste des processus) dans un
+      # fichier 0600 d'un dossier 0700 hors de l'espace de travail, donnée à openssl par son chemin,
+      # effacée à la sortie de l'étape quoi qu'il arrive. Pas de « set -x » ici. Pendant cette étape,
+      # seuls les programmes du système tournent : chemin de recherche réduit, python3 appelé par
+      # son chemin complet (l'outil appelle « openssl », trouvé dans /usr/bin).
+      - name: Signature de SHA256SUMS
+        env:
+          CLE_PRIVEE: ${{ secrets.CLE_PUBLICATION_STATION }}
+        run: |
+          set -eu
+          export PATH=/usr/bin:/bin
+          unset BASH_ENV ENV LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONSTARTUP PYTHONHOME OPENSSL_CONF OPENSSL_MODULES
+          test -x /usr/bin/python3 && test -x /usr/bin/openssl
+          if ! /usr/bin/python3 -I tools/signature_publication.py depot --exiger; then
+            echo "::error::clé de publication absente ou incohérente dans le dépôt : rien n'est signé, rien n'est créé"
+            exit 1
+          fi
+          if [ -z "$CLE_PRIVEE" ]; then
+            echo "::error::secret CLE_PUBLICATION_STATION vide ou absent de l'environnement « publication » : rien n'est signé, rien n'est créé (docs/publication.md § 2)"
+            exit 1
+          fi
+          umask 077
+          dossier="$(mktemp -d "$RUNNER_TEMP/cle.XXXXXXXXXX")"
+          trap 'rm -rf -- "$dossier"' EXIT
+          case "$dossier/" in "$GITHUB_WORKSPACE"/*) echo "::error::dossier de la clé dans l'espace de travail"; exit 1 ;; esac
+          printf '%s\n' "$CLE_PRIVEE" > "$dossier/cle.pem"
+          unset CLE_PRIVEE
+          # Refus si la clé privée n'est pas celle de la clé publique du dépôt.
+          if ! /usr/bin/python3 -I tools/signature_publication.py signer --cle-privee "$dossier/cle.pem" \
+                 --cle-publique deploy/station/cle-publication.pub \
+                 --fichier "$RUNNER_TEMP/version/SHA256SUMS" --sortie "$RUNNER_TEMP/version/SHA256SUMS.sig"; then
+            echo "::error::signature impossible (clé privée illisible, ou qui n'est pas celle de deploy/station/cle-publication.pub) : rien n'est créé"
+            exit 1
+          fi
+          rm -rf -- "$dossier"
+      # La signature est relue sans la clé privée, comme le fera une installation : par l'outil
+      # avec la clé publique du dépôt, puis par install.sh avec la clé qu'il porte, pour chacun
+      # des trois paquets. Un seul refus : aucune version n'est créée.
+      - name: Vérification de la signature (clé publique du dépôt, puis install.sh)
+        run: |
+          set -eu
+          python3 -I tools/signature_publication.py verifier --cle-publique deploy/station/cle-publication.pub \
+            --fichier "$RUNNER_TEMP/version/SHA256SUMS" --signature "$RUNNER_TEMP/version/SHA256SUMS.sig"
+          for paquet in "$RUNNER_TEMP/version"/rtkc-station-c-*.tar.gz; do
+            bash deploy/station/install.sh --verifier "$paquet"
+          done
+          test "$(ls -1 "$RUNNER_TEMP/version" | wc -l)" = 5
+      - name: Notes de la version
+        env:
+          DEPOT: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -eu
+          # Les liens des notes sont relatifs au dépôt : sur la page de la version, ils doivent
+          # pointer vers les fichiers de l'étiquette (docs/notes-de-version/ est à deux niveaux).
+          sed -e "s#](\.\./\.\./#]($DEPOT/blob/$ETIQUETTE/#g" -e "s#](\.\./#]($DEPOT/blob/$ETIQUETTE/docs/#g" \
+            "docs/notes-de-version/$VERSION.md" > "$RUNNER_TEMP/corps.md"
+          if grep -nE '\]\((\.|[^)#:]*\))' "$RUNNER_TEMP/corps.md"; then
+            echo "::error::lien relatif non converti dans les notes (lignes ci-dessus)"
+            exit 1
+          fi
+          cle_publique="$(cat deploy/station/cle-publication.pub)"
+          {
+            cat "$RUNNER_TEMP/corps.md"
+            echo
+            echo "## Fabrication de ces fichiers"
+            echo
+            echo "- Étiquette \`$ETIQUETTE\`, commit \`$GITHUB_SHA\`."
+            echo "- Paquets construits par [cette exécution]($DEPOT/actions/runs/$GITHUB_RUN_ID) du flux de publication, avec \`c_port/station-paquet/construire.sh\`."
+            echo "- **Paquets signés.** \`SHA256SUMS\` porte l'empreinte de chaque paquet ; \`SHA256SUMS.sig\` est sa signature Ed25519 par la clé de publication \`$cle_publique\` . Le script d'installation la vérifie avant d'installer. La clé citée ici n'est qu'un rappel : cette page se modifie avec les mêmes droits que ses fichiers. La référence est le fichier \`deploy/station/cle-publication.pub\` du dépôt, et la clé écrite dans \`install.sh\`. Vérification à la main : [docs/publication.md]($DEPOT/blob/$ETIQUETTE/docs/publication.md), § 5."
+            echo
+            echo "Empreintes SHA-256 :"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/version/SHA256SUMS"
+            echo '```'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Version GitHub en brouillon
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          options=(--draft --verify-tag --title "Station $VERSION" --notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$CANDIDATE" = true ]; then options+=(--prerelease); fi
+          if gh release view "$ETIQUETTE" >/dev/null 2>&1; then
+            echo "::error::une version GitHub existe déjà pour $ETIQUETTE : la supprimer à la main si c'est un brouillon raté (docs/publication.md § 6)"
+            exit 1
+          fi
+          # Les paquets viennent du commit figé au lancement. Une étiquette déplacée depuis
+          # (attente de l'accord, tâche relancée plus tard) désignerait un autre code : on s'arrête.
+          pointe="$(gh api "repos/$GH_REPO/commits/tags/$ETIQUETTE" --jq .sha)"
+          if [ "$pointe" != "$GITHUB_SHA" ]; then
+            echo "::error::l'étiquette $ETIQUETTE pointe sur $pointe, les paquets viennent de $GITHUB_SHA : rien n'est créé"
+            exit 1
+          fi
+          gh release create "$ETIQUETTE" "${options[@]}" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
+            "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            "$RUNNER_TEMP/version/SHA256SUMS" \
+            "$RUNNER_TEMP/version/SHA256SUMS.sig"
+          echo "Brouillon créé pour $ETIQUETTE : à relire, puis à publier à la main dans GitHub." >> "$GITHUB_STEP_SUMMARY"

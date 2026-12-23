@@ -8,6 +8,9 @@
 #      flux de nouveau.
 # Entrées (montées en lecture seule) : /banc (ce dossier), /entrees/rust/rtkc-station-master,
 # /entrees/paquets/{SHA256SUMS,*.tar.gz}, /entrees/depot (deploy/station du commit essayé).
+# Paquets construits sur place, jamais publiés : mettre-a-jour.sh est lancé avec --paquet-non-publie
+# (empreinte contrôlée, pas de signature ; la signature est essayée par banc/unique.sh, cas 7, et
+# par deploy/station/test-signature-paquet.py).
 set -euo pipefail
 B=/banc
 E=/srv/essai
@@ -65,7 +68,7 @@ mkdir -p /root/refus && cd /root/refus
 cp /entrees/paquets/SHA256SUMS /entrees/paquets/*aarch64*.tar.gz .
 tar xzf ./*aarch64*.tar.gz
 PID0=$(systemctl show rtkc-station -p MainPID --value)
-if (cd rtkc-station-c-*-aarch64-unknown-linux-musl && bash mettre-a-jour.sh --sans-pare-feu) > /var/log/refus.log 2>&1; then
+if (cd rtkc-station-c-*-aarch64-unknown-linux-musl && bash mettre-a-jour.sh --sans-pare-feu --paquet-non-publie) > /var/log/refus.log 2>&1; then
   cat /var/log/refus.log; ko "mettre-a-jour.sh aurait dû refuser"
 fi
 tail -n 3 /var/log/refus.log
@@ -82,7 +85,7 @@ tar xzf ./*x86_64*.tar.gz
 cd rtkc-station-c-*-x86_64-unknown-linux-musl
 C_SHA=$(sha256sum rtkc-station-master | cut -d' ' -f1)
 T0=$(date +%s.%N)
-bash mettre-a-jour.sh --sans-pare-feu 2>&1 | tee /var/log/maj.log
+bash mettre-a-jour.sh --sans-pare-feu --paquet-non-publie 2>&1 | tee /var/log/maj.log
 T1=$(date +%s.%N)
 grep -q "Mise à jour faite" /var/log/maj.log || ko "mise à jour non faite"
 [ ! -e /usr/local/sbin/rtkc-pare-feu ] || ko "pare-feu posé malgré --sans-pare-feu"
