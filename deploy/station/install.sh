@@ -14,8 +14,15 @@
 #                              pour une installation neuve : il n'y a qu'une Station, avec toutes
 #                              ses fonctions. « master » garde seulement l'ancien nom du programme ;
 #                              une réinstallation garde le nom déjà en place
-#   --version X.Y.Z            version publiée à installer (défaut : la dernière)
-#   --binary <fichier>         binaire déjà téléchargé ou construit (hors ligne)
+#   --version X.Y.Z            version publiée à installer (défaut : la dernière) ; sa signature
+#                              est vérifiée avant toute installation (voir plus bas)
+#   --verifier <archive>       ne fait que vérifier un paquet publié déjà téléchargé, sans rien
+#                              installer et sans sudo : signature de SHA256SUMS (SHA256SUMS.sig),
+#                              puis empreinte de l'archive ; les trois fichiers dans le même dossier
+#   --binary <fichier>         programme déjà sur la machine (hors ligne) : construit sur place, ou
+#                              sorti d'un paquet que VOUS avez vérifié avant (--verifier). Seule
+#                              dérogation : avec --binary, ce script ne vérifie ni signature ni
+#                              empreinte
 #   --from-source              construit la Station C depuis les sources (compilateur C23 : gcc 14
 #                              ou clang 18, make, libevent, OpenSSL, zlib ; proposés par apt s'ils
 #                              manquent ; quelques minutes sur un Raspberry Pi)
@@ -46,7 +53,9 @@
 #
 # Ce que fait le script, sans rien télécharger d'autre que la station elle-même :
 #   1. vérifications : root, systemd, architecture, heure synchronisée ;
-#   2. binaire statique (musl) de la version publiée, empreinte SHA-256 vérifiée ;
+#   2. binaire statique (musl) de la version publiée : signature Ed25519 de SHA256SUMS vérifiée
+#      avec la clé de publication écrite dans ce script (CLE_PUBLICATION), puis empreinte SHA-256
+#      du paquet ; signature absente ou fausse : arrêt, rien n'est installé (openssl 3 requis) ;
 #   3. compte système « rtkc » (groupes dialout et systemd-journal, ce dernier en lecture des journaux), /etc/rtkc-station, /var/lib/rtkc-station ;
 #   4. service systemd durci (rtkc-station.service, nom court rtkc-station.service) et
 #      commande rtkc-station (lien vers le programme installé) ;
@@ -81,12 +90,108 @@ say()  { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!!  %s\033[0m\n' "$*" >&2; }
 die()  { printf '\033[1;31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
 
-EDITION=""; VERSION=""; BINARY=""; FROM_SOURCE=0; DEVICE=""; DEVICES=(); RTCM_READY=""; LISTEN="0.0.0.0:8080"
+# --- signature de publication : début ---
+# Clé publique de publication (Ed25519) : la ligne de deploy/station/cle-publication.pub du dépôt.
+# Elle est écrite ICI, dans le script, et n'est jamais téléchargée avec le paquet : un paquet, son
+# SHA256SUMS et sa signature viennent du même endroit, la clé non. Vide tant que la clé de
+# publication n'existe pas : aucun paquet publié n'est alors accepté. Ce bloc est le même dans les
+# trois scripts qui vérifient un paquet publié (deploy/station/install.sh, deploy/station/
+# mettre-a-jour.sh, c_port/station-paquet/mettre-a-jour.sh) : « tools/signature_publication.py
+# depot » le contrôle, deploy/station/test-signature-paquet.py l'essaie.
+CLE_PUBLICATION=""
+
+# signature_publiee <SHA256SUMS> <SHA256SUMS.sig> : 0 seulement si la signature (une ligne
+# « ed25519:<base64 des 64 octets> », Ed25519 pur sur les octets du fichier) est celle de ce
+# fichier par CLE_PUBLICATION. Sinon 1, la raison sur la sortie d'erreur.
+signature_publiee() {
+  local sums="$1" sig="$2" texte="" taille outil d rc=1
+  if [ -z "$CLE_PUBLICATION" ]; then
+    echo "ce script ne porte pas de clé de publication : aucun paquet publié ne peut être vérifié" >&2
+    return 1
+  fi
+  if ! [[ "$CLE_PUBLICATION" =~ ^ed25519:[A-Za-z0-9+/]{43}=$ ]]; then
+    echo "clé de publication du script mal formée" >&2
+    return 1
+  fi
+  if ! command -v openssl >/dev/null; then
+    echo "commande openssl absente : elle sert à vérifier la signature du paquet (sudo apt install openssl)" >&2
+    return 1
+  fi
+  case "$(openssl version 2>/dev/null)" in
+    "OpenSSL "[3-9].*|"OpenSSL "[1-9][0-9].*) ;;
+    *) echo "OpenSSL 3 ou plus récent requis pour vérifier la signature (ici : $(openssl version 2>/dev/null || echo inconnu))" >&2
+       return 1 ;;
+  esac
+  for outil in base64 mktemp wc; do
+    command -v "$outil" >/dev/null || { echo "commande $outil absente" >&2; return 1; }
+  done
+  if [ ! -f "$sums" ] || [ ! -s "$sums" ]; then
+    echo "SHA256SUMS absent ou vide" >&2
+    return 1
+  fi
+  if [ ! -f "$sig" ]; then
+    echo "signature absente (SHA256SUMS.sig) : paquet non signé" >&2
+    return 1
+  fi
+  # Exactement une ligne de 96 caractères, avec ou sans fin de ligne.
+  taille="$(wc -c < "$sig")"
+  IFS= read -r texte < "$sig" || true
+  if { [ "$taille" != 96 ] && [ "$taille" != 97 ]; } || ! [[ "$texte" =~ ^ed25519:[A-Za-z0-9+/]{86}==$ ]]; then
+    echo "signature mal formée (SHA256SUMS.sig : une ligne « ed25519: » suivie de 64 octets en base64)" >&2
+    return 1
+  fi
+  d="$(mktemp -d)" || return 1
+  # Clé remise au format DER qu'attend openssl : en-tête fixe de 12 octets, puis les 32 octets.
+  if printf '\060\052\060\005\006\003\053\145\160\003\041\000' > "$d/cle.der" \
+     && printf '%s' "${CLE_PUBLICATION#ed25519:}" | base64 -d >> "$d/cle.der" 2>/dev/null \
+     && [ "$(wc -c < "$d/cle.der")" = 44 ] \
+     && printf '%s' "${texte#ed25519:}" | base64 -d > "$d/signature.bin" 2>/dev/null \
+     && [ "$(wc -c < "$d/signature.bin")" = 64 ] \
+     && [ "$(base64 -w 0 < "$d/signature.bin")" = "${texte#ed25519:}" ]; then
+    if openssl pkeyutl -verify -pubin -inkey "$d/cle.der" -keyform DER -rawin -in "$sums" \
+         -sigfile "$d/signature.bin" >/dev/null 2>&1; then
+      rc=0
+    else
+      echo "signature fausse : SHA256SUMS n'a pas été signé par la clé de publication, ou il a été modifié" >&2
+    fi
+  else
+    echo "clé de publication ou signature illisible" >&2
+  fi
+  rm -rf -- "$d"
+  return "$rc"
+}
+
+# paquet_publie <dossier> <archive> : vérifie la signature de <dossier>/SHA256SUMS, PUIS
+# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom).
+# Rien n'est lu dans SHA256SUMS avant que sa signature soit vérifiée.
+paquet_publie() {
+  local dossier="$1" paquet="$2" attendue obtenue
+  signature_publiee "$dossier/SHA256SUMS" "$dossier/SHA256SUMS.sig" || return 1
+  if [ ! -f "$dossier/$paquet" ]; then
+    echo "archive absente : $dossier/$paquet" >&2
+    return 1
+  fi
+  attendue="$(awk -v p="$paquet" '$2 == p || $2 == "*" p { print $1; n++ } END { if (n != 1) exit 1 }' "$dossier/SHA256SUMS")" || attendue=""
+  if ! [[ "$attendue" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "$paquet : absent de SHA256SUMS, ou inscrit plusieurs fois" >&2
+    return 1
+  fi
+  obtenue="$(sha256sum < "$dossier/$paquet" | cut -d' ' -f1)"
+  if [ "$obtenue" != "$attendue" ]; then
+    echo "empreinte SHA-256 fausse : $paquet n'est pas le fichier de cette version" >&2
+    return 1
+  fi
+  echo "signature de publication vérifiée (clé $CLE_PUBLICATION), empreinte de $paquet vérifiée"
+}
+# --- signature de publication : fin ---
+
+ARCHIVE=""; EDITION=""; VERSION=""; BINARY=""; FROM_SOURCE=0; DEVICE=""; DEVICES=(); RTCM_READY=""; LISTEN="0.0.0.0:8080"
 YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --edition) EDITION="${2:?}"; shift ;;
     --version) VERSION="${2:?}"; shift ;;
+    --verifier) ACTION=verifier; ARCHIVE="${2:?}"; shift ;;
     --binary) BINARY="${2:?}"; shift ;;
     --from-source) FROM_SOURCE=1 ;;
     --device)
@@ -117,6 +222,14 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# --verifier : contrôle d'un paquet publié déjà téléchargé. Rien n'est installé ni modifié.
+if [ "$ACTION" = verifier ]; then
+  [ -f "$ARCHIVE" ] || die "$ARCHIVE introuvable"
+  paquet_publie "$(cd "$(dirname -- "$ARCHIVE")" && pwd)" "$(basename -- "$ARCHIVE")" \
+    || die "paquet refusé : ne pas l'installer"
+  exit 0
+fi
 # Réponses lues au clavier, même quand le script arrive par « curl … | sudo bash ».
 TTY="${STATION_INSTALL_TTY:-/dev/tty}"
 
@@ -563,6 +676,7 @@ fi
 
 # --- 2. Binaire -------------------------------------------------------------------------------
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+PAQUET_VERIFIE=""   # dossier du paquet publié décompressé, une fois sa signature vérifiée
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"; }
 if [ -n "$BINARY" ]; then
   [ -x "$BINARY" ] || die "$BINARY introuvable ou non exécutable"
@@ -588,7 +702,12 @@ elif [ "$FROM_SOURCE" = 1 ]; then
   # rtkc-station-master : même programme (une seule Station).
   cp "$TMP/build/rtkc-station" "$TMP/$BIN"
 else
+  # --- paquet publié : début (deploy/station/test-signature-paquet.py) ---
+  # Sans clé de publication dans ce script, aucune version publiée ne peut être vérifiée : arrêt
+  # avant tout téléchargement.
+  [ -n "$CLE_PUBLICATION" ] || die "ce script ne porte pas encore de clé de publication : aucune version publiée ne peut être vérifiée, donc installée en ligne. Construire depuis les sources (--from-source) ou donner un programme construit sur place (--binary)"
   command -v curl >/dev/null || die "curl requis (ou --binary / --from-source)"
+  command -v openssl >/dev/null || die "openssl requis pour vérifier la signature du paquet (sudo apt install openssl ; ou --binary / --from-source)"
   if [ -z "$VERSION" ]; then
     # Dernière version publiée : la redirection de « latest » porte le nom de l'étiquette.
     tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO_URL/latest" | sed -n 's#.*/tag/station-v##p')"
@@ -606,9 +725,14 @@ else
   [ -n "$nom" ] || die "téléchargement impossible : ni $base/rtkc-station-c-$VERSION-$TARGET.tar.gz, ni l'ancien paquet"
   pkg="$nom.tar.gz"
   fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS" || die "SHA256SUMS introuvable"
-  (cd "$TMP" && grep " $pkg\$" SHA256SUMS | sha256sum -c --quiet -) || die "empreinte SHA-256 fausse : fichier refusé"
+  fetch "$base/SHA256SUMS.sig" "$TMP/SHA256SUMS.sig" || die "SHA256SUMS.sig introuvable : version non signée, refusée (rien n'est installé)"
+  # Signature de SHA256SUMS d'abord, empreinte du paquet ensuite ; rien n'est décompressé avant.
+  paquet_publie "$TMP" "$pkg" || die "paquet refusé : rien n'est installé"
   tar -xzf "$TMP/$pkg" -C "$TMP"
   cp "$TMP/$nom/$BIN" "$TMP/$BIN"
+  # Le lanceur vient du même paquet vérifié que le programme (étape 5), pas d'un autre endroit.
+  PAQUET_VERIFIE="$TMP/$nom"
+  # --- paquet publié : fin ---
 fi
 "$TMP/$BIN" --version >/dev/null || die "le binaire ne démarre pas sur cette machine"
 say "$("$TMP/$BIN" --version)"
@@ -783,7 +907,10 @@ LAUNCHER=/usr/local/libexec/rtkc/station-launcher.sh
 # pour lancer le lanceur. Avec `mkdir -p`, ils naissaient en 0700 et le service ne démarrait plus
 # (« Permission denied », vu par le banc de la voie A). Un dossier déjà fermé est rouvert.
 install -d -m 0755 "$(dirname "$(dirname "$LAUNCHER")")" "$(dirname "$LAUNCHER")"
-if [ -f "$HERE/station-launcher.sh" ]; then
+if [ -n "${PAQUET_VERIFIE:-}" ] && [ -f "$PAQUET_VERIFIE/station-launcher.sh" ]; then
+  # Version publiée : lanceur du paquet dont la signature vient d'être vérifiée.
+  install -m 0755 "$PAQUET_VERIFIE/station-launcher.sh" "$LAUNCHER"
+elif [ -f "$HERE/station-launcher.sh" ]; then
   install -m 0755 "$HERE/station-launcher.sh" "$LAUNCHER"
 elif [ ! -x "$LAUNCHER" ]; then
   curl -fsSL "https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/station-launcher.sh" -o "$LAUNCHER" \

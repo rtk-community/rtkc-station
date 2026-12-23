@@ -6,7 +6,11 @@
 #   cd rtkc-station-<version>-<cible> && bash mettre-a-jour.sh
 #
 # Ce que fait le script (rien d'autre) :
-#   1. vérifie l'empreinte de l'archive si SHA256SUMS et l'archive sont à côté du dossier ;
+#   1. vérifie la signature de publication, puis l'empreinte de l'archive : SHA256SUMS,
+#      SHA256SUMS.sig et l'archive .tar.gz doivent être restés à côté du dossier décompressé ;
+#      signature absente ou fausse : arrêt, rien n'est changé (openssl 3 requis). Ce contrôle
+#      rattrape une erreur de fichier ; il ne remplace pas la vérification AVANT de décompresser
+#      (docs/publication.md, « Vérifier un paquet téléchargé ») : ce script vient du paquet ;
 #   2. reconnaît l'édition en service (Station ou Master) d'après le service systemd ;
 #   3. contrôle la configuration en service avec la NOUVELLE version, avant de toucher à quoi que
 #      ce soit : en cas de refus, rien n'est changé ;
@@ -23,11 +27,15 @@
 # avec install.sh de ce paquet lui donnerait le lanceur de ce paquet, avec lequel il peut ne pas
 # démarrer (code 78 en boucle ; constat du 11/11 avant la mise à jour du poste d’essai).
 #
-# Option (aucune par défaut) :
+# Options (aucune par défaut) :
 #   --sans-pare-feu   transmis à install.sh : le pare-feu de la machine n'est ni téléchargé, ni
 #                     posé, ni régénéré pendant la mise à jour (sans l'option, install.sh le pose
 #                     comme à une installation : outil téléchargé, règles appliquées, question
 #                     « Tout fonctionne ? » au terminal, retour en 2 min sans réponse).
+#   --paquet-non-publie
+#                     seule dérogation à la signature : paquet construit sur place, jamais publié.
+#                     La signature n'est pas vérifiée ; l'empreinte l'est si SHA256SUMS et
+#                     l'archive sont à côté du dossier.
 #
 # Une nouvelle installation, ou la reprise de RTKBase, passe par install.sh (voir son en-tête).
 set -euo pipefail
@@ -35,11 +43,108 @@ set -euo pipefail
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nÉCHEC : %s\n' "$*" >&2; exit 1; }
 
+# --- signature de publication : début ---
+# Clé publique de publication (Ed25519) : la ligne de deploy/station/cle-publication.pub du dépôt.
+# Elle est écrite ICI, dans le script, et n'est jamais téléchargée avec le paquet : un paquet, son
+# SHA256SUMS et sa signature viennent du même endroit, la clé non. Vide tant que la clé de
+# publication n'existe pas : aucun paquet publié n'est alors accepté. Ce bloc est le même dans les
+# trois scripts qui vérifient un paquet publié (deploy/station/install.sh, deploy/station/
+# mettre-a-jour.sh, c_port/station-paquet/mettre-a-jour.sh) : « tools/signature_publication.py
+# depot » le contrôle, deploy/station/test-signature-paquet.py l'essaie.
+CLE_PUBLICATION=""
+
+# signature_publiee <SHA256SUMS> <SHA256SUMS.sig> : 0 seulement si la signature (une ligne
+# « ed25519:<base64 des 64 octets> », Ed25519 pur sur les octets du fichier) est celle de ce
+# fichier par CLE_PUBLICATION. Sinon 1, la raison sur la sortie d'erreur.
+signature_publiee() {
+  local sums="$1" sig="$2" texte="" taille outil d rc=1
+  if [ -z "$CLE_PUBLICATION" ]; then
+    echo "ce script ne porte pas de clé de publication : aucun paquet publié ne peut être vérifié" >&2
+    return 1
+  fi
+  if ! [[ "$CLE_PUBLICATION" =~ ^ed25519:[A-Za-z0-9+/]{43}=$ ]]; then
+    echo "clé de publication du script mal formée" >&2
+    return 1
+  fi
+  if ! command -v openssl >/dev/null; then
+    echo "commande openssl absente : elle sert à vérifier la signature du paquet (sudo apt install openssl)" >&2
+    return 1
+  fi
+  case "$(openssl version 2>/dev/null)" in
+    "OpenSSL "[3-9].*|"OpenSSL "[1-9][0-9].*) ;;
+    *) echo "OpenSSL 3 ou plus récent requis pour vérifier la signature (ici : $(openssl version 2>/dev/null || echo inconnu))" >&2
+       return 1 ;;
+  esac
+  for outil in base64 mktemp wc; do
+    command -v "$outil" >/dev/null || { echo "commande $outil absente" >&2; return 1; }
+  done
+  if [ ! -f "$sums" ] || [ ! -s "$sums" ]; then
+    echo "SHA256SUMS absent ou vide" >&2
+    return 1
+  fi
+  if [ ! -f "$sig" ]; then
+    echo "signature absente (SHA256SUMS.sig) : paquet non signé" >&2
+    return 1
+  fi
+  # Exactement une ligne de 96 caractères, avec ou sans fin de ligne.
+  taille="$(wc -c < "$sig")"
+  IFS= read -r texte < "$sig" || true
+  if { [ "$taille" != 96 ] && [ "$taille" != 97 ]; } || ! [[ "$texte" =~ ^ed25519:[A-Za-z0-9+/]{86}==$ ]]; then
+    echo "signature mal formée (SHA256SUMS.sig : une ligne « ed25519: » suivie de 64 octets en base64)" >&2
+    return 1
+  fi
+  d="$(mktemp -d)" || return 1
+  # Clé remise au format DER qu'attend openssl : en-tête fixe de 12 octets, puis les 32 octets.
+  if printf '\060\052\060\005\006\003\053\145\160\003\041\000' > "$d/cle.der" \
+     && printf '%s' "${CLE_PUBLICATION#ed25519:}" | base64 -d >> "$d/cle.der" 2>/dev/null \
+     && [ "$(wc -c < "$d/cle.der")" = 44 ] \
+     && printf '%s' "${texte#ed25519:}" | base64 -d > "$d/signature.bin" 2>/dev/null \
+     && [ "$(wc -c < "$d/signature.bin")" = 64 ] \
+     && [ "$(base64 -w 0 < "$d/signature.bin")" = "${texte#ed25519:}" ]; then
+    if openssl pkeyutl -verify -pubin -inkey "$d/cle.der" -keyform DER -rawin -in "$sums" \
+         -sigfile "$d/signature.bin" >/dev/null 2>&1; then
+      rc=0
+    else
+      echo "signature fausse : SHA256SUMS n'a pas été signé par la clé de publication, ou il a été modifié" >&2
+    fi
+  else
+    echo "clé de publication ou signature illisible" >&2
+  fi
+  rm -rf -- "$d"
+  return "$rc"
+}
+
+# paquet_publie <dossier> <archive> : vérifie la signature de <dossier>/SHA256SUMS, PUIS
+# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom).
+# Rien n'est lu dans SHA256SUMS avant que sa signature soit vérifiée.
+paquet_publie() {
+  local dossier="$1" paquet="$2" attendue obtenue
+  signature_publiee "$dossier/SHA256SUMS" "$dossier/SHA256SUMS.sig" || return 1
+  if [ ! -f "$dossier/$paquet" ]; then
+    echo "archive absente : $dossier/$paquet" >&2
+    return 1
+  fi
+  attendue="$(awk -v p="$paquet" '$2 == p || $2 == "*" p { print $1; n++ } END { if (n != 1) exit 1 }' "$dossier/SHA256SUMS")" || attendue=""
+  if ! [[ "$attendue" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "$paquet : absent de SHA256SUMS, ou inscrit plusieurs fois" >&2
+    return 1
+  fi
+  obtenue="$(sha256sum < "$dossier/$paquet" | cut -d' ' -f1)"
+  if [ "$obtenue" != "$attendue" ]; then
+    echo "empreinte SHA-256 fausse : $paquet n'est pas le fichier de cette version" >&2
+    return 1
+  fi
+  echo "signature de publication vérifiée (clé $CLE_PUBLICATION), empreinte de $paquet vérifiée"
+}
+# --- signature de publication : fin ---
+
 INSTALL_OPTS=()
+NON_PUBLIE=0
 for a in "$@"; do
   case "$a" in
     --sans-pare-feu) INSTALL_OPTS+=(--sans-pare-feu) ;;
-    *) die "option inconnue : $a (seule option : --sans-pare-feu)" ;;
+    --paquet-non-publie) NON_PUBLIE=1 ;;
+    *) die "option inconnue : $a (options : --sans-pare-feu, --paquet-non-publie)" ;;
   esac
 done
 
@@ -62,12 +167,21 @@ fi
 systemctl cat rtkc-station >/dev/null 2>&1 \
   || die "aucune Station de RTK Community installée ici : nouvelle installation avec sudo bash install.sh"
 
-say "1. Empreinte de l'archive"
-if [ -f "$HERE/../SHA256SUMS" ] && [ -f "$HERE.tar.gz" ]; then
-  (cd "$HERE/.." && sha256sum -c --ignore-missing SHA256SUMS) \
-    || die "empreinte fausse : archive abîmée, ne pas installer"
+say "1. Signature et empreinte de l'archive"
+if [ "$NON_PUBLIE" = 1 ]; then
+  # Dérogation demandée : paquet construit sur place, jamais publié. Comportement d'avant la
+  # signature : empreinte contrôlée si SHA256SUMS et l'archive sont là, aucune signature.
+  echo "(--paquet-non-publie : la signature de publication n'est PAS vérifiée ; à réserver à un paquet construit sur place)"
+  if [ -f "$HERE/../SHA256SUMS" ] && [ -f "$HERE.tar.gz" ]; then
+    (cd "$HERE/.." && sha256sum -c --ignore-missing SHA256SUMS) \
+      || die "empreinte fausse : archive abîmée, ne pas installer"
+  else
+    echo "(SHA256SUMS ou archive absents à côté du dossier : empreinte non vérifiée)"
+  fi
 else
-  echo "(SHA256SUMS ou archive absents à côté du dossier : vérifiez l'empreinte avant de décompresser)"
+  # Paquet publié : SHA256SUMS, SHA256SUMS.sig et l'archive à côté du dossier décompressé.
+  paquet_publie "$(dirname -- "$HERE")" "$(basename -- "$HERE").tar.gz" \
+    || die "paquet refusé, rien n'est changé. Un paquet publié se vérifie avec SHA256SUMS, SHA256SUMS.sig et son archive .tar.gz, gardés à côté de ce dossier. Pour un paquet construit sur place (jamais publié) : --paquet-non-publie"
 fi
 
 say "2. Édition en service"

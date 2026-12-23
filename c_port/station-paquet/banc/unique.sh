@@ -233,9 +233,13 @@ prov() { cat "$R/var/lib/rtkc-station/mode-transition/legacy-edition" 2>/dev/nul
 sante() { curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; }
 attendre_sante() { for _ in $(seq 1 60); do sante && return 0; sleep 0.5; done; return 1; }
 
-mise_a_jour() { (cd "$K" && bash mettre-a-jour.sh --vers-programme-unique) > "$C/maj.log" 2>&1; }
+# Le paquet de l'essai est construit sur place, jamais publié : --paquet-non-publie (la signature
+# de publication est essayée à part, cas 7 ci-dessous et deploy/station/test-signature-paquet.py).
+mise_a_jour() { (cd "$K" && bash mettre-a-jour.sh --vers-programme-unique --paquet-non-publie) > "$C/maj.log" 2>&1; }
 # Sans l'option : le script doit refuser (code 2) et ne rien changer.
-mise_a_jour_sans_option() { (cd "$K" && bash mettre-a-jour.sh) > "$C/maj.log" 2>&1; }
+mise_a_jour_sans_option() { (cd "$K" && bash mettre-a-jour.sh --paquet-non-publie) > "$C/maj.log" 2>&1; }
+# Comme un paquet publié : sans dérogation, signature de publication exigée.
+mise_a_jour_publiee() { (cd "$K" && bash mettre-a-jour.sh --vers-programme-unique) > "$C/maj.log" 2>&1; }
 retour() { local s; s=$(ls -d "$HOME"/station-avant-maj-* 2>/dev/null | head -n1); [ -n "$s" ] || return 9
            bash "$s/retour-arriere.sh" > "$C/retour.log" 2>&1; }
 sauvegarde() { ls -d "$HOME"/station-avant-maj-* 2>/dev/null | head -n1; }
@@ -363,6 +367,63 @@ ok 'grep -q "paquet en service : programme unique" "$C/maj.log"' "paquet unique 
 ok 'attendre_sante' "le programme unique répond après la deuxième mise à jour"
 ok 'retour' "retour arrière de la deuxième mise à jour"
 ok '[ -f "$R/usr/local/libexec/rtkc/programme-unique" ]' "marque gardée (retour vers le programme unique)"
+MAJ_RACINE="$R" systemctl stop rtkc-station
+
+# ---- 7. Paquet publié : signature de publication exigée ---------------------------------------
+# Clés jetables, créées ici et effacées avant la fin du cas ; la clé publique jetable est mise
+# dans la copie de mettre-a-jour.sh du paquet, comme le sera la vraie clé de publication.
+CAS=paquet-publie
+installer station absente config_simple
+D0="$(donnees)"; S0="$(systeme)"
+MAJ_RACINE="$R" systemctl start rtkc-station; attendre_sante >/dev/null
+P0="$(prov)"
+SIGNER="$DEPOT/tools/signature_publication.py"
+ok '[ "$(grep -c "^CLE_PUBLICATION=\"[^\"]*\"$" "$K/mettre-a-jour.sh")" = 1 ]' "une seule ligne de clé dans le script"
+sed -i "s#^CLE_PUBLICATION=.*#CLE_PUBLICATION=\"\"#" "$K/mettre-a-jour.sh"
+ok 'mise_a_jour_publiee; [ $? = 1 ]' "script sans clé de publication : paquet publié refusé"
+ok 'grep -q "ne porte pas de clé de publication" "$C/maj.log" && grep -q -- "--paquet-non-publie" "$C/maj.log"' "raison donnée, dérogation nommée"
+( umask 077; openssl genpkey -algorithm ed25519 -out "$C/cle-a.pem"; openssl genpkey -algorithm ed25519 -out "$C/cle-b.pem" ) 2>/dev/null
+PUB_A="$(python3 -I "$SIGNER" cle-publique --cle-privee "$C/cle-a.pem")"
+sed -i "s#^CLE_PUBLICATION=.*#CLE_PUBLICATION=\"$PUB_A\"#" "$K/mettre-a-jour.sh"
+tar -C "$C" -czf "$C/rtkc-station-c-essai.tar.gz" rtkc-station-c-essai
+(cd "$C" && sha256sum rtkc-station-c-essai.tar.gz > SHA256SUMS)
+ok '! mise_a_jour_publiee' "signature absente : refus"
+ok 'grep -q "signature absente" "$C/maj.log"' "raison donnée (signature absente)"
+python3 -I "$SIGNER" signer --cle-privee "$C/cle-b.pem" --fichier "$C/SHA256SUMS" --sortie "$C/SHA256SUMS.sig" >/dev/null
+ok '! mise_a_jour_publiee' "signature d'une autre clé : refus"
+ok 'grep -q "signature fausse" "$C/maj.log"' "raison donnée (signature fausse)"
+python3 -I "$SIGNER" signer --cle-privee "$C/cle-a.pem" --fichier "$C/SHA256SUMS" --sortie "$C/SHA256SUMS.sig" >/dev/null
+rm -f "$C/cle-a.pem" "$C/cle-b.pem"
+printf 'x' >> "$C/rtkc-station-c-essai.tar.gz"
+ok '! mise_a_jour_publiee' "archive modifiée après la signature : refus"
+ok 'grep -q "empreinte SHA-256 fausse" "$C/maj.log"' "raison donnée (empreinte fausse)"
+ok '[ "$(systeme)" = "$S0" ] && [ "$(donnees)" = "$D0" ] && [ "$(prov)" = "$P0" ]' "après les quatre refus, rien n'a été changé"
+ok '[ -z "$(sauvegarde)" ]' "aucune sauvegarde commencée"
+ok 'attendre_sante' "l'ancienne Station répond toujours"
+# Ce que ferait quelqu'un qui tient le lieu de téléchargement sans la clé privée : autre paquet,
+# SHA256SUMS refait pour lui, signature d'origine laissée.
+S_SIGNE="$(cat "$C/SHA256SUMS")"
+printf 'fichier ajouté après la signature\n' > "$K/AJOUT"
+tar -C "$C" -czf "$C/rtkc-station-c-essai.tar.gz" rtkc-station-c-essai
+(cd "$C" && sha256sum rtkc-station-c-essai.tar.gz > SHA256SUMS)
+ok '[ "$(cat "$C/SHA256SUMS")" != "$S_SIGNE" ]' "le paquet remplacé a une autre empreinte"
+ok '! mise_a_jour_publiee' "paquet remplacé et SHA256SUMS refait sans la clé privée : refus"
+ok 'grep -q "signature fausse" "$C/maj.log"' "raison donnée (signature fausse)"
+ok '[ "$(systeme)" = "$S0" ] && [ "$(donnees)" = "$D0" ] && [ -z "$(sauvegarde)" ]' "rien n'a été changé"
+rm -f "$K/AJOUT"
+( umask 077; openssl genpkey -algorithm ed25519 -out "$C/cle-c.pem" ) 2>/dev/null
+PUB_C="$(python3 -I "$SIGNER" cle-publique --cle-privee "$C/cle-c.pem")"
+sed -i "s#^CLE_PUBLICATION=.*#CLE_PUBLICATION=\"$PUB_C\"#" "$K/mettre-a-jour.sh"
+tar -C "$C" -czf "$C/rtkc-station-c-essai.tar.gz" rtkc-station-c-essai
+(cd "$C" && sha256sum rtkc-station-c-essai.tar.gz > SHA256SUMS)
+python3 -I "$SIGNER" signer --cle-privee "$C/cle-c.pem" --fichier "$C/SHA256SUMS" --sortie "$C/SHA256SUMS.sig" >/dev/null
+rm -f "$C/cle-c.pem"
+ok 'mise_a_jour_publiee' "bonne signature : mise à jour faite (journal : $C/maj.log)"
+ok 'grep -q "signature de publication vérifiée (clé $PUB_C), empreinte de rtkc-station-c-essai.tar.gz vérifiée" "$C/maj.log"' "signature et empreinte vérifiées, dit dans le journal"
+ok 'attendre_sante' "le programme unique répond"
+ok 'cmp -s "$CBIN" "$R/usr/local/bin/rtkc-station"' "programme unique installé"
+ok '[ "$(donnees)" = "$D0" ]' "configuration, secrets et données intacts après la mise à jour"
+ok '[ -z "$(ls "$C"/*.pem 2>/dev/null)" ]' "clés jetables effacées"
 MAJ_RACINE="$R" systemctl stop rtkc-station
 
 echo "banc programme unique (mettre-a-jour.sh, retour-arriere.sh) : $CONTROLES contrôles, $ECHECS échecs"
