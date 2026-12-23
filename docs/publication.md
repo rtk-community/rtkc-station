@@ -437,9 +437,10 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 
 ## 7. Limites connues
 
-- **Aucune version n'a encore été publiée.** La clé de publication est en service depuis le
-  23 décembre 2026 (paragraphe 8), mais le flux n'a pas encore tourné dans GitHub : la signature
-  et sa vérification n'ont été essayées qu'avec des clés jetables.
+- **La première version candidate, 1.0.0-rc.1, est la première à passer par ce flux.** La clé
+  de publication est en service depuis le 23 décembre 2026 (paragraphe 8). Avant cette version,
+  le flux n'avait tourné dans GitHub qu'en essai à blanc (paquets construits et contrôlés, rien
+  de créé), et la signature et sa vérification n'avaient été essayées qu'avec des clés jetables.
 - **Il faut OpenSSL 3 sur la machine** pour vérifier une signature : c'est la version de
   Raspberry Pi OS 12 « Bookworm », de Debian 12 et d'Ubuntu 24.04. La vérification a été essayée
   avec OpenSSL 3.0.13 (Ubuntu 24.04) seulement, pas sur un Raspberry Pi. Sur un système plus
