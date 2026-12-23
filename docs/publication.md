@@ -81,8 +81,8 @@ ne peut être créée.
 4. **Déposer la clé privée dans GitHub**, comme secret de l'environnement `publication` (et pas
    comme secret du dépôt : seule la tâche « brouillon », après l'accord des relecteurs, doit la
    recevoir). Nom exact du secret : `CLE_PUBLICATION_STATION`. Valeur : tout le contenu du
-   fichier `cle-publication-station.pem`, lignes `-----BEGIN PRIVATE KEY-----` et
-   `-----END PRIVATE KEY-----` comprises.
+   fichier `cle-publication-station.pem`, première ligne (« BEGIN ») et dernière ligne
+   (« END ») comprises.
    - Dans GitHub : Settings › Environments › `publication` › « Add environment secret » ; ouvrir
      le fichier dans un éditeur de texte et coller son contenu.
    - Ou, avec l'outil `gh`, sans que la clé passe par l'écran ni par l'historique du terminal :
