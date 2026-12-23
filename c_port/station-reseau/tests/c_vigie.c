@@ -2080,8 +2080,90 @@ static void c_age_max(void)
     free(d);
 }
 
+/* Cinq minutes par point. La configuration et le ciel sont fictifs. */
+static bool signal_state(st_vigie *v, const st_config *cfg, const char *state, double ref, double cn0)
+{
+    sj *o = st_vigie_identity(v, cfg, nullptr, 0, nullptr);
+    const sj *pipes = o ? sj_get(o, "pipelines") : nullptr;
+    const sj *w = pipes ? sj_get(sj_at(pipes, 0), "signal_watch") : nullptr;
+    const char *s = nullptr;
+    size_t n = 0;
+    double m, r;
+    bool ok = w && sj_as_str(sj_get(w, "state"), &s, &n) && n == strlen(state) && !memcmp(s, state, n) &&
+              !sj_get(sj_at(pipes, 1), "signal_watch") &&
+              (!ref || (sj_as_f64(sj_get(w, "reference"), &r) && r == ref)) &&
+              (!cn0 || (sj_as_f64(sj_get(w, "cn0"), &m) && m == cn0));
+    sj_free(o);
+    return ok;
+}
+
+static void c_signal_watch(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    st_vigie *v = st_vigie_new(d);
+    C_CHECK(v != nullptr, "conseiller : initialisation");
+    if (!v) { rm_rf(d); free(d); return; }
+    st_input src[] = {{.kind = ST_IN_FILE, .path = "base.rtcm"}, {.kind = ST_IN_FILE, .path = "bis.rtcm"}};
+    st_input lien = {.kind = ST_IN_CHAIN, .id = "base"};
+    st_pipeline pp[] = {{.id = "base", .inputs = src, .n_inputs = 2},
+                        {.id = "derivee", .inputs = &lien, .n_inputs = 1}};
+    st_config cfg = {.pipelines = pp, .n_pipelines = 2};
+    st_cnr m[] = {{"1C", 45}, {"2W", 60}};
+    st_sat_view sky[] = {{.sat = "G01"}, {.sat = "G02"}, {.sat = "G03"}, {.sat = "G04"}};
+    for (size_t j = 0; j < 4; ++j) {
+        sky[j].sys = "G";
+        sky[j].cnr = m;
+        sky[j].n_cnr = 2;
+    }
+    st_input_status in[2] = {{.state = "receiving", .has_last_frame_ms = true},
+                             {.state = "receiving", .has_last_frame_ms = true}};
+    st_pipeline_status p = {.id = "base", .inputs = in, .n_inputs = 2, .has_active_input = true,
+                            .n_sky = 4, .sky = sky};
+    const int64_t t0 = 1796000100000LL;
+    C_CHECK(signal_state(v, &cfg, "unknown", 0, 0), "conseiller : aucune mesure, aucun diagnostic de panne");
+    const char *const states[] = {"learning", "stable", "watch", "watch", "minor", "minor", "minor", "major",
+                                  "stable", "unknown", "unknown", "learning"};
+    for (int k = 0; k <= 23 * 30; ++k) {
+        int i = k / 30;
+        int64_t t = t0 + k * ST_VIGIE_STEP_MS;
+        m[0].cnr = i == 3 ? 54 : i >= 13 && i < 16 ? 40 : i >= 16 && i < 19 ? 35 : 45;
+        p.active_input = i >= 21 ? 1 : 0;
+        sky[0].has_el = i == 20;
+        sky[0].el = 8;
+        in[p.active_input].bytes++;
+        in[p.active_input].last_frame_ms = i == 21 ? t - 120000 : t;
+        st_vigie_sample(v, t, nullptr, &p, 1, nullptr);
+        if (k % 30 == 0 && i >= 12) {
+            double cn0 = i <= 13 || i == 20 || i == 23 ? 45 : i <= 16 ? 40 : i <= 19 ? 35 : 0;
+            C_CHECK(signal_state(v, &cfg, states[i - 12], i >= 13 && i <= 20 ? 45 : 0, cn0),
+                    "conseiller : médiane L1, persistance, rétablissement, élévation et changement de source");
+        }
+    }
+    src[1].kind = ST_IN_NTRIP;
+    sj *id = st_vigie_identity(v, &cfg, nullptr, 0, nullptr);
+    const sj *remote = id ? sj_at(sj_get(id, "pipelines"), 0) : nullptr;
+    bool neighbour = false;
+    C_CHECK(remote && sj_as_bool(sj_get(remote, "neighbour"), &neighbour) && neighbour &&
+                !sj_get(remote, "signal_watch"), "conseiller : pas de diagnostic local de la base voisine");
+    sj_free(id);
+    src[1].kind = ST_IN_FILE;
+    st_vigie_clock_step(v, 4140000);
+    C_CHECK(signal_state(v, &cfg, "unknown", 0, 0), "conseiller : référence invalidée au saut d'horloge");
+    sj *patch = sj_obj();
+    ge_ds e = {0};
+    C_CHECK(patch && sj_set(patch, "historiques", sj_bool(false)) && st_vigie_apply(v, patch, t0 + 8640000, &e) &&
+                signal_state(v, &cfg, "off", 0, 0), "conseiller : aucun apprentissage sans historiques");
+    ge_ds_free(&e);
+    sj_free(patch);
+    st_vigie_free(v);
+    rm_rf(d);
+    free(d);
+}
+
 void run_c_vigie(void)
 {
+    c_signal_watch();
     c_age_max();
     c_rx_experimentaux();
     c_reglages_lieu_duree();

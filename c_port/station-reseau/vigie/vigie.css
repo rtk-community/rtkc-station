@@ -255,3 +255,15 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
   .tableau-liaisons .lib-col{display:block;color:var(--mut);font:500 12.5px/1.4 'IBM Plex Sans',system-ui,sans-serif}
   .tableau-liaisons td>span>span{max-width:100%;white-space:normal!important}
 }
+
+/* Conseiller : la gravité est aussi écrite en toutes lettres. */
+#conseiller,[data-conseiller]{display:block;margin:20px 0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--p);color:var(--ink);overflow-wrap:anywhere;scroll-margin-top:90px}
+#conseiller h2{margin:0;font-size:19px;font-weight:600}
+#conseiller>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(345px,100%),1fr));gap:12px}
+#conseiller p{margin:8px 0 12px;color:var(--ink2);line-height:1.55}
+[data-conseil]{padding:14px;min-width:0;background:var(--p2);border-radius:10px}
+[data-conseil] h3{margin:0;font-size:15px;line-height:1.5}
+[data-conseil] h3 span,[data-conseiller] strong{display:inline-block;font-size:13px;border:1px solid currentColor;border-radius:6px;padding:2px 6px;margin-right:5px}
+[data-conseil] a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+[data-niveau="critical"],[data-niveau="major"]{border-left:5px solid var(--err)}
+[data-niveau="minor"]{border-left:5px solid var(--warn)}

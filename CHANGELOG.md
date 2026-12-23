@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Vigie. Le diagnostic assisté suit le signal de chaque récepteur et propose des vérifications pour l’antenne, la réception, les sorties et le réseau.
 - Diagnostics. Chaque caster conserve son état et son débit quand une sortie précédente est désactivée.
 - Surveillance. La mesure d’un saut d’horloge ne comprend plus le temps du contrôle du pilier.
 - Documentation. Les 305 parcours restants précisent les gestes, les confirmations et les fonctions conditionnelles.
