@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Surveillance. La mesure d’un saut d’horloge ne comprend plus le temps du contrôle du pilier.
 - Documentation. Les 305 parcours restants précisent les gestes, les confirmations et les fonctions conditionnelles.
 - Vigie. Le menu Fonctions est plus compact sur téléphone et donne accès au bon récepteur, au dépôt RINEX et aux explications du retour de version.
 - Système. Le nombre de récepteurs en réception est distingué des appareils configurés. La page Mise à jour précise la version en service et les conditions du retour automatique.

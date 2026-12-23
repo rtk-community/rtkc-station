@@ -3394,6 +3394,31 @@ fail:
     return nullptr;
 }
 
+typedef struct {
+    int64_t wall_ms;
+    uint64_t mono_ns;
+} clock_pair;
+
+/* La surveillance et Vigie comparent l'écart entre les deux horloges. Encadrer la
+ * lecture murale pour éviter de compter un délai de traitement comme un saut.
+ * Au-delà de la résolution du relevé (1 ms), réessayer et garder la paire la plus serrée. */
+static clock_pair sample_clocks(void)
+{
+    clock_pair best = {0};
+    uint64_t width = UINT64_MAX;
+    for (unsigned i = 0; i < 3; i++) {
+        uint64_t before = st_mono_ns();
+        int64_t wall = st_now_ms();
+        uint64_t elapsed = st_mono_ns() - before;
+        if (elapsed < width) {
+            best = (clock_pair){wall, before + elapsed / 2};
+            width = elapsed;
+        }
+        if (width <= 1000000u) break;
+    }
+    return best;
+}
+
 static void mon_tick(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
@@ -3401,12 +3426,12 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     st_api *a = arg;
     size_t np;
     const st_pipeline_status *ps = st_shared_pipelines(a->shared, &np);
-    int64_t now = st_now_ms();
+    clock_pair clocks = sample_clocks();
     /* Contrôle de position de l'antenne (pilier::conditions) parmi les conditions. */
     st_mon_cond *pc = nullptr;
     size_t npc = 0;
-    if (!st_sd_pilier_conditions(a->sd, now, &pc, &npc)) npc = 0;
-    st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, now, st_mono_ns(), pc, npc);
+    if (!st_sd_pilier_conditions(a->sd, clocks.wall_ms, &pc, &npc)) npc = 0;
+    st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;
         const st_mon_pipe *mp;
@@ -3430,9 +3455,10 @@ static void vigie_tick(evutil_socket_t fd, short what, void *arg)
     st_api *a = arg;
     size_t np;
     const st_pipeline_status *ps = st_shared_pipelines(a->shared, &np);
-    int64_t now = st_now_ms();
+    clock_pair clocks = sample_clocks();
+    int64_t now = clocks.wall_ms;
     /* Heure remise à l'heure depuis le relevé précédent : la coupure se mesure sans le saut. */
-    int64_t saut = st_horloge_saut(&a->vigie_horloge, now, st_mono_ms(), ST_HORLOGE_SEUIL_MS);
+    int64_t saut = st_horloge_saut(&a->vigie_horloge, now, (int64_t)(clocks.mono_ns / 1000000u), ST_HORLOGE_SEUIL_MS);
     if (saut) st_vigie_clock_step(a->vigie, saut);
     sj *pil = st_sd_pilier_status(a->sd, now);
     st_hub_rtt rtt;
