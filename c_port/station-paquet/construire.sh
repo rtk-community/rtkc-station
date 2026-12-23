@@ -13,8 +13,12 @@
 #
 # Le programme porte le numéro de c_port/station/VERSION (ST_VERSION de station/station.mk). La
 # version du paquet est ce numéro par défaut ; une version donnée de la forme X.Y.Z (paquet publié)
-# ou X.Y.Z-rcN (version candidate : le paquet dit « rcN », le programme annonce X.Y.Z) doit porter
-# ce numéro, toute autre forme (« dev », « 0.0.0-essai ») ne nomme qu'un paquet d'essai.
+# ou X.Y.Z-rcN (version candidate, N de 1 à 9) doit porter ce numéro. Le programme d'une version
+# candidate annonce « X.Y.Z-rcN », comme son paquet (--version, /health, annonces au hub,
+# rapports) : la mise à jour signée la classe avant X.Y.Z et avant la candidate suivante (SemVer,
+# c_port/station-majour/src/st_update.c). Au-delà de rc9 l'ordre serait faux (« rc10 » se classe
+# avant « rc2 ») : refusé. Toute autre forme (« dev », « 1.0.0-essai ») ne nomme qu'un paquet
+# d'essai, dont le programme annonce le numéro de VERSION.
 # Publication : docs/publication.md (flux .github/workflows/publication.yml).
 #
 # Produit <sortie>/rtkc-station-c-<version>-<cible>.tar.gz (cible : aarch64-unknown-linux-musl,
@@ -49,11 +53,19 @@ esac
 case "$VERSION" in ''|*[!0-9A-Za-z._+-]*) echo "version invalide : $VERSION" >&2; exit 2 ;; esac
 case "$NUMERO" in ''|*[!0-9.]*) echo "c_port/station/VERSION invalide : $NUMERO" >&2; exit 2 ;; esac
 # Paquet publié (X.Y.Z) ou version candidate (X.Y.Z-rcN) : même numéro que c_port/station/VERSION,
-# sinon le programme dirait une autre version que son paquet.
-if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?' && [ "${VERSION%-rc*}" != "$NUMERO" ]; then
-  echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
-  echo "(c_port/station/VERSION, par une modification relue : docs/publication.md)" >&2
-  exit 2
+# sinon le programme dirait une autre version que son paquet. ANNONCE : ce que dit le programme.
+ANNONCE="$NUMERO"
+if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
+  if [ "${VERSION%-rc*}" != "$NUMERO" ]; then
+    echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
+    echo "(c_port/station/VERSION, par une modification relue : docs/publication.md)" >&2
+    exit 2
+  fi
+  if ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9])?'; then
+    echo "version candidate $VERSION refusée : rc1 à rc9 seulement (au-delà, la mise à jour signée classerait mal les candidates)" >&2
+    exit 2
+  fi
+  ANNONCE="$VERSION"
 fi
 IMAGE="${ALPINE_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
 MIROIR="${ALPINE_MIROIR:-https://dl-cdn.alpinelinux.org/alpine/v3.22/main}"
@@ -85,7 +97,7 @@ fi
 B="$TRAVAIL/build"
 CC="clang-18 --target=$TRIPLE --sysroot=$RACINE"
 # Outils de construction (vigie/embarquer) : compilés pour la machine qui construit.
-make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" ST_VERSION="$NUMERO" \
+make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" ST_VERSION="$ANNONCE" \
   "$B/rtkc-station"
 
 # 3. Paquet : programmes C + fichiers d'installation de deploy/station (inchangés).
@@ -103,7 +115,7 @@ cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.servic
 COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
 {
   echo "Station de RTK Community, port C23 (c_port/station*), programme unique"
-  echo "version : $NUMERO (paquet $VERSION)"
+  echo "version : $ANNONCE (paquet $VERSION)"
   echo "commit : $COMMIT"
   echo "construit le : $(date -u '+%Y-%m-%d %H:%M UTC')"
   echo "cible : $TARGET (statique, musl)"

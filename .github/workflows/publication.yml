@@ -7,8 +7,9 @@
 #
 # Déclencheurs : une étiquette « v* » poussée, ou un lancement à la main. Jamais une « pull
 # request » : ce flux ne tourne que sur du code déjà entré dans le dépôt.
-#   - étiquette vX.Y.Z ou vX.Y.Z-rcN : paquets, SHA256SUMS signé, version en brouillon
-#     (« prerelease » pour une version candidate) ;
+#   - étiquette vX.Y.Z ou vX.Y.Z-rcN (N de 1 à 9) : paquets, SHA256SUMS signé, version en
+#     brouillon (« prerelease » pour une version candidate, dont le programme annonce
+#     « X.Y.Z-rcN ») ;
 #   - lancement à la main sur une branche : essai à blanc, les paquets sont construits et
 #     contrôlés, rien n'est créé ;
 #   - lancement à la main sur une étiquette : comme l'étiquette poussée (reprise après un échec).
@@ -61,6 +62,7 @@ jobs:
     outputs:
       etiquette: ${{ steps.version.outputs.etiquette }}
       version: ${{ steps.version.outputs.version }}
+      programme: ${{ steps.version.outputs.programme }}
       candidate: ${{ steps.version.outputs.candidate }}
       publier: ${{ steps.version.outputs.publier }}
     steps:
@@ -143,6 +145,7 @@ jobs:
       ELF: ${{ matrix.elf }}
       QEMU: ${{ matrix.qemu }}
       VERSION: ${{ needs.version.outputs.version }}
+      PROGRAMME: ${{ needs.version.outputs.programme }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -161,12 +164,15 @@ jobs:
           mkdir -p "paquets/$ARCH"
           cp "$RUNNER_TEMP/sortie/rtkc-station-c-$VERSION-$CIBLE.tar.gz" "paquets/$ARCH/"
       # Le paquet est relu tel qu'il sera publié : contenu, programme statique de la bonne
-      # architecture, qui démarre et annonce le numéro de c_port/station/VERSION (sous qemu pour ARM).
+      # architecture, qui démarre et annonce la version attendue (sous qemu pour ARM) : celle du
+      # paquet pour une version publiée (« X.Y.Z » ou « X.Y.Z-rcN »), le numéro de
+      # c_port/station/VERSION pour un essai à blanc (sortie « programme » de la tâche « version »).
       - name: Contrôle du paquet
         run: |
           set -eu
           nom="rtkc-station-c-$VERSION-$CIBLE"
-          numero="$(tr -d '[:space:]' < c_port/station/VERSION)"
+          test -n "$PROGRAMME"
+          case "$VERSION" in "$PROGRAMME"|"$PROGRAMME-essai") ;; *) echo "::error::paquet $VERSION, programme $PROGRAMME : incohérent"; exit 1 ;; esac
           mkdir "$RUNNER_TEMP/relu"
           tar -xzf "paquets/$ARCH/$nom.tar.gz" -C "$RUNNER_TEMP/relu"
           cd "$RUNNER_TEMP/relu"
@@ -183,7 +189,7 @@ jobs:
           # par la tâche « version » : c'est avec elle qu'ils vérifieront la version suivante.
           cmp "$nom/install.sh" "$GITHUB_WORKSPACE/deploy/station/install.sh"
           cmp "$nom/mettre-a-jour.sh" "$GITHUB_WORKSPACE/c_port/station-paquet/mettre-a-jour.sh"
-          grep -Fx "version : $numero (paquet $VERSION)" "$nom/CONSTRUCTION"
+          grep -Fx "version : $PROGRAMME (paquet $VERSION)" "$nom/CONSTRUCTION"
           grep -Fx "commit : $GITHUB_SHA" "$nom/CONSTRUCTION"
           if [ -n "$QEMU" ]; then
             annonce="$("$QEMU" "$nom/rtkc-station" --version)"
@@ -191,7 +197,7 @@ jobs:
             annonce="$("$nom/rtkc-station" --version)"
           fi
           echo "$annonce"
-          case "$annonce" in *" $numero") ;; *) echo "::error::le programme n'annonce pas $numero"; exit 1 ;; esac
+          case "$annonce" in *" $PROGRAMME") ;; *) echo "::error::le programme n'annonce pas $PROGRAMME"; exit 1 ;; esac
       - name: Empreinte du paquet
         id: empreinte
         run: |
@@ -220,6 +226,7 @@ jobs:
     env:
       ETIQUETTE: ${{ needs.version.outputs.etiquette }}
       VERSION: ${{ needs.version.outputs.version }}
+      PROGRAMME: ${{ needs.version.outputs.programme }}
       CANDIDATE: ${{ needs.version.outputs.candidate }}
       SHA_AARCH64: ${{ needs.paquets.outputs.sha_aarch64 }}
       SHA_ARMV7: ${{ needs.paquets.outputs.sha_armv7 }}
@@ -236,6 +243,8 @@ jobs:
           python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
           grep -Fx "etiquette=$ETIQUETTE" "$RUNNER_TEMP/version.txt"
           grep -Fx "version=$VERSION" "$RUNNER_TEMP/version.txt"
+          grep -Fx "programme=$PROGRAMME" "$RUNNER_TEMP/version.txt"
+          test "$PROGRAMME" = "$VERSION"
           grep -Fx "candidate=$CANDIDATE" "$RUNNER_TEMP/version.txt"
           grep -Fx "publier=true" "$RUNNER_TEMP/version.txt"
       - name: Paquet aarch64

@@ -9,25 +9,27 @@
 
 Règles :
 
-- le numéro du programme reste c_port/station/VERSION (MAJEUR.MINEUR.CORRECTIF, seule forme que
-  lisent station/station.mk et le programme) ;
+- le numéro de la Station reste c_port/station/VERSION (MAJEUR.MINEUR.CORRECTIF, sans suffixe) ;
 - une étiquette de publication s'écrit « vX.Y.Z » (version définitive) ou « vX.Y.Z-rcN » (version
-  candidate, N à partir de 1, sans zéro devant) ; X.Y.Z doit être le numéro de VERSION ;
+  candidate, N de 1 à 9) ; X.Y.Z doit être le numéro de VERSION ;
 - la version du paquet est l'étiquette sans son « v » : « 1.0.0-rc1 » nomme le paquet et la version
-  GitHub, le programme d'une version candidate annonce « 1.0.0 » ;
+  GitHub, et le programme d'une version candidate annonce lui aussi « 1.0.0-rc1 »
+  (c_port/station-paquet/construire.sh). La mise à jour signée classe les versions selon SemVer :
+  1.0.0-rc1 < 1.0.0-rc2 < … < 1.0.0-rc9 < 1.0.0. Pas de rc10 : SemVer compare « rc10 » comme un
+  texte et le classerait avant « rc2 » ; après rc9, relever le numéro de VERSION ;
 - les notes docs/notes-de-version/<version>.md doivent exister, et CHANGELOG.md doit citer la version ;
 - toute autre référence (branche, lancement à la main hors étiquette) donne un essai à blanc :
-  paquets « X.Y.Z-essai », rien n'est créé sur GitHub.
+  paquets « X.Y.Z-essai », dont le programme annonce « X.Y.Z » ; rien n'est créé sur GitHub.
 
-Écrit quatre lignes « clé=valeur » (etiquette, version, candidate, publier), au format des sorties
-d'une tâche GitHub. Code 1 et un message sur la sortie d'erreur si une règle n'est pas tenue.
+Écrit cinq lignes « clé=valeur » (etiquette, version, programme, candidate, publier), au format des
+sorties d'une tâche GitHub ; « programme » est ce que le programme du paquet doit annoncer. Code 1 et un message sur la sortie d'erreur si une règle n'est pas tenue.
 """
 import re
 import sys
 import tempfile
 from pathlib import Path
 
-ETIQUETTE = re.compile(r"v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(-rc[1-9]\d*)?")
+ETIQUETTE = re.compile(r"v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(-rc[1-9])?")
 NUMERO = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 PREFIXE = "refs/tags/"
 
@@ -47,14 +49,14 @@ def numero(racine):
 
 
 def decider(racine, ref):
-    """Rend (etiquette, version, candidate, publier) ou lève Refus."""
+    """Rend (etiquette, version, programme, candidate, publier) ou lève Refus."""
     n = numero(racine)
     if not ref.startswith(PREFIXE):
-        return "", f"{n}-essai", False, False
+        return "", f"{n}-essai", n, False, False
     etiquette = ref[len(PREFIXE):]
     m = ETIQUETTE.fullmatch(etiquette)
     if not m:
-        raise Refus(f"étiquette « {etiquette} » refusée : « vX.Y.Z » ou « vX.Y.Z-rcN » attendu")
+        raise Refus(f"étiquette « {etiquette} » refusée : « vX.Y.Z » ou « vX.Y.Z-rcN » (N de 1 à 9) attendu")
     if m.group(1) != n:
         raise Refus(f"étiquette « {etiquette} » : c_port/station/VERSION vaut {n}, pas {m.group(1)} "
                     "(relever VERSION par une modification relue, voir docs/publication.md)")
@@ -68,7 +70,7 @@ def decider(racine, ref):
         raise Refus(f"CHANGELOG.md illisible : {e}") from e
     if not re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", journal):
         raise Refus(f"CHANGELOG.md ne cite pas la version {version}")
-    return etiquette, version, m.group(2) is not None, True
+    return etiquette, version, version, m.group(2) is not None, True
 
 
 def essai():
@@ -86,16 +88,19 @@ def essai():
         return r
 
     bons = {
-        "refs/tags/v1.0.0-rc1": ("v1.0.0-rc1", "1.0.0-rc1", True, True),
-        "refs/tags/v1.0.0": ("v1.0.0", "1.0.0", False, True),
-        "refs/heads/main": ("", "1.0.0-essai", False, False),
-        "refs/heads/v1.0.0-rc1": ("", "1.0.0-essai", False, False),
-        "refs/pull/3/merge": ("", "1.0.0-essai", False, False),
+        "refs/tags/v1.0.0-rc1": ("v1.0.0-rc1", "1.0.0-rc1", "1.0.0-rc1", True, True),
+        "refs/tags/v1.0.0-rc9": ("v1.0.0-rc9", "1.0.0-rc9", "1.0.0-rc9", True, True),
+        "refs/tags/v1.0.0": ("v1.0.0", "1.0.0", "1.0.0", False, True),
+        "refs/heads/main": ("", "1.0.0-essai", "1.0.0", False, False),
+        "refs/heads/v1.0.0-rc1": ("", "1.0.0-essai", "1.0.0", False, False),
+        "refs/heads/station-v1.0.0": ("", "1.0.0-essai", "1.0.0", False, False),
+        "refs/pull/3/merge": ("", "1.0.0-essai", "1.0.0", False, False),
     }
     for ref, attendu in bons.items():
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                vu = decider(depot(tmp), ref)
+                vu = decider(depot(tmp, notes=("1.0.0-rc1", "1.0.0-rc9", "1.0.0"),
+                                   journal="## 1.0.0-rc1\n\n## 1.0.0-rc9\n\n## 1.0.0\n"), ref)
             except Refus as e:
                 vu = f"refus : {e}"
             if vu != attendu:
@@ -104,9 +109,13 @@ def essai():
     refus = {
         "autre numéro": ("refs/tags/v1.0.1-rc1", {}),
         "ancienne forme": ("refs/tags/station-v1.0.0", {}),
+        "ancienne forme candidate": ("refs/tags/station-v1.0.0-rc1", {}),
+        "V majuscule": ("refs/tags/V1.0.0", {}),
         "sans v": ("refs/tags/1.0.0", {}),
         "rc0": ("refs/tags/v1.0.0-rc0", {}),
         "rc01": ("refs/tags/v1.0.0-rc01", {}),
+        "rc10": ("refs/tags/v1.0.0-rc10", {"notes": ("1.0.0-rc10", "1.0.0"), "journal": "## 1.0.0-rc10\n\n## 1.0.0\n"}),
+        "rc.1": ("refs/tags/v1.0.0-rc.1", {}),
         "rc sans numéro": ("refs/tags/v1.0.0-rc", {}),
         "autre suffixe": ("refs/tags/v1.0.0-beta1", {}),
         "suite": ("refs/tags/v1.0.0-rc1 ; echo", {}),
@@ -138,12 +147,13 @@ def main():
         print("usage : version_publication.py <référence Git> | --essai", file=sys.stderr)
         return 2
     try:
-        etiquette, version, candidate, publier = decider(Path(__file__).resolve().parents[1], args[0])
+        etiquette, version, programme, candidate, publier = decider(Path(__file__).resolve().parents[1], args[0])
     except Refus as e:
         print(f"REFUS : {e}", file=sys.stderr)
         return 1
     print(f"etiquette={etiquette}")
     print(f"version={version}")
+    print(f"programme={programme}")
     print(f"candidate={'true' if candidate else 'false'}")
     print(f"publier={'true' if publier else 'false'}")
     return 0

@@ -120,21 +120,34 @@ paquet remplacerait la clé avec. Elle vient donc du dépôt, avec le script d'i
 
 ## 3. Numéros de version
 
-- Le numéro du programme est dans un seul fichier : `c_port/station/VERSION`, de la forme
-  `MAJEUR.MINEUR.CORRECTIF` (par exemple `1.0.0`). C'est ce que répond `rtkc-station --version`.
+- Le numéro de la Station est dans un seul fichier : `c_port/station/VERSION`, de la forme
+  `MAJEUR.MINEUR.CORRECTIF` (par exemple `1.0.0`), sans suffixe. C'est ce que répond
+  `rtkc-station --version` pour une version définitive.
 - Une **version définitive** porte l'étiquette `vX.Y.Z` (par exemple `v1.0.0`).
 - Une **version candidate** porte l'étiquette `vX.Y.Z-rcN` (par exemple `v1.0.0-rc1`, puis
-  `v1.0.0-rc2`). `X.Y.Z` doit être le numéro du fichier `VERSION`.
-- Pour une version candidate, **le fichier `VERSION` ne change pas**. Le nom du paquet et la
-  version GitHub disent `1.0.0-rc1` ; le programme, lui, annonce `1.0.0`. Le fichier
-  `CONSTRUCTION` du paquet lève le doute : il contient la ligne
-  `version : 1.0.0 (paquet 1.0.0-rc1)` et le commit.
+  `v1.0.0-rc2`), avec N de 1 à 9. `X.Y.Z` doit être le numéro du fichier `VERSION`.
+- Pour une version candidate, **le fichier `VERSION` ne change pas**, mais **le programme annonce
+  la version candidate** : le paquet `1.0.0-rc1` contient un programme qui répond `1.0.0-rc1` à
+  `--version`, dans la page, dans ses rapports et dans ses annonces au hub. Le fichier
+  `CONSTRUCTION` du paquet le redit : `version : 1.0.0-rc1 (paquet 1.0.0-rc1)`, avec le commit.
+- **Ordre des versions pour les mises à jour signées** (par un hub ou par l'envoi d'une archive
+  signée) : `1.0.0-rc1`, puis `1.0.0-rc2`, … `1.0.0-rc9`, puis `1.0.0`. Une Station ne recule
+  jamais et ne réinstalle pas la version qu'elle a déjà. Cet ordre est celui de la norme SemVer,
+  que le programme applique.
+- **Pas de `rc10`.** SemVer compare `rc10` comme un texte et le classerait avant `rc2` : le flux
+  et `construire.sh` refusent donc tout ce qui dépasse `rc9`. S'il fallait une dixième candidate,
+  relever le numéro (`1.0.1-rc1`).
+- Un programme construit sur place (`make`, `--from-source`) annonce le numéro de `VERSION`, sans
+  suffixe, même si aucune version définitive de ce numéro n'existe encore : une mise à jour signée
+  vers une candidate ou vers la version définitive du même numéro lui sera refusée.
 - Pour passer à un autre numéro (par exemple `1.0.1`), on change `c_port/station/VERSION` par une
   modification relue comme les autres. `make test` vérifie que le programme annonce bien ce
   numéro.
 
-Ces règles sont contrôlées par `tools/version_publication.py` (lancé par le flux) et par
-`construire.sh`, qui refuse une version `X.Y.Z` ou `X.Y.Z-rcN` d'un autre numéro que `VERSION`.
+Ces règles sont contrôlées par `tools/version_publication.py` (lancé par le flux), par
+`construire.sh`, qui refuse une version `X.Y.Z` ou `X.Y.Z-rcN` d'un autre numéro que `VERSION`,
+et par `make test`, qui construit aussi un programme candidat, vérifie ce qu'il annonce, et joue
+l'ordre des mises à jour signées avec une clé créée pour l'essai.
 Pour essayer une étiquette avant de la poser :
 
 ```sh
@@ -309,14 +322,13 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   définitive ; le flux crée des étiquettes `vX.Y.Z`. Tant que l'un des deux n'est pas aligné sur
   l'autre, une version s'installe depuis le paquet téléchargé (paragraphe 5) ou par
   `--from-source`.
-- **Le programme d'une version candidate annonce le numéro définitif** (`1.0.0` pour
-  `1.0.0-rc1`). Seuls le nom du paquet et le fichier `CONSTRUCTION` distinguent deux candidates.
-  Conséquence : une Station installée depuis une version candidate ne peut pas être mise à jour
-  par un hub, ni par l'envoi d'une archive signée, vers une autre candidate ou vers la version
-  définitive du même numéro. Le programme annonce déjà ce numéro, et la mise à jour signée
-  refuse une version « déjà installée ou antérieure ». Le passage se fait depuis le paquet
-  téléchargé, avec `bash mettre-a-jour.sh` (paragraphe 5). Faire porter `X.Y.Z-rcN` au programme
-  d'une candidate lèverait cette limite : c'est à décider à part.
+- **Mise à jour signée d'une candidate : essayée sur PC seulement.** Le programme d'une version
+  candidate annonce `X.Y.Z-rcN`, et l'ordre des versions (paragraphe 3) est joué par les essais
+  du programme, avec une clé créée pour l'essai. Le passage réel d'une candidate à la suivante ou
+  à la version définitive, par un vrai hub ou par l'envoi d'une archive signée dans la page, n'a
+  été fait sur aucune Station. Le passage depuis le paquet téléchargé, avec
+  `bash mettre-a-jour.sh` (paragraphe 5), reste possible dans tous les cas.
+- **Neuf candidates au plus par numéro** (`rc1` à `rc9`, paragraphe 3).
 - **Paquets non reproductibles au bit près.** Le fichier `CONSTRUCTION` contient la date ;
   l'archive garde les dates des fichiers ; l'image Alpine est figée par son empreinte, mais pas
   les versions des paquets Alpine pris dedans (elles sont notées après coup dans `CONSTRUCTION`) ;
