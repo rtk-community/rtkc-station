@@ -506,11 +506,13 @@
     var etats = chs.map(function (p) { return etatChaine(p, al); });
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
-    var etat = !chs.length || !nDiff ? "panne" : (al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
+    var conseil = ConseillerStation.resume(d, lg, o.muet());
+    var etat = !chs.length || !nDiff ? "panne" : (conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
     var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    html = conseil + html;
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
@@ -520,7 +522,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d)) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -917,7 +919,7 @@
   // Action de la carte d'alerte selon la famille du diagnostic (station-diag : diag.*) : ciel (page Vigie
   // État › Ciel et signal, etat-ciel.html), test du réseau (GET /api/diagnostics,
   // vérifications du réseau lancées à la demande, résultat écrit à côté du bouton), détail.
-  var CIEL = { "diag.sky": 1, "diag.antenna": 1, "diag.interference": 1, "diag.constellation": 1, "diag.receiver_rf": 1 };
+  var CIEL = { "diag.sky": 1, "diag.antenna": 1, "diag.antenna_group": 1, "diag.interference": 1, "diag.constellation": 1, "diag.receiver_rf": 1 };
   var LIAISON = { "diag.internet": 1, "diag.casters": 1, "diag.push": 1, "diag.latency": 1 };
   var dernierTest = null;
   function bouton(t, cls) {
@@ -928,7 +930,7 @@
 
   // Liste des alertes illisible (connues faux) : jamais « 0 en cours » ni « Aucune alerte » ; « inconnu »
   // et la raison (D6, D7).
-  function alertesPanneau(lg, al, jr, panne, connues) {
+  function alertesPanneau(lg, al, jr, panne, connues, conseil) {
     var t = T[lg], body;
     var entrees = jr && Array.isArray(jr.entries) ? jr.entries.slice() : [];
     entrees.sort(function (x, y) { return String(y.at_utc).localeCompare(String(x.at_utc)); });
@@ -936,6 +938,8 @@
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
         '<span style="color:var(--mut);display:flex">' + ico("warn", 26, "var(--mut)", 1.8) + '</span><div><div style="font-size:15.500px;font-weight:600">' + esc(t.alertesInconnuesTitre) + "</div>" +
         '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.alertesInconnuesPourquoi) + "</div></div></div>";
+    } else if (!al.length && conseil) {
+      body = '<a href="diagnostics.html#conseiller">' + (lg === "fr" ? "Consulter le diagnostic assisté" : "View assisted diagnostics") + "</a>";
     } else if (!al.length) {
       var bonne = entrees.filter(function (x) { return x.level === "good"; })[0];
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
@@ -956,7 +960,7 @@
       return [quand(Date.parse(x.at_utc), lg), String(x.title || ""), k];
     });
     if (!rows.length) { rows = [["—", t.journalVide, "mut"]]; }
-    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? t.enCours(al.length) : t.alertesInconnues) + "\n" +
+    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? (conseil && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length)) : t.alertesInconnues) + "\n" +
       '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div>\n" +
       '<div style="margin-top:18px"><div style="font-size:12.500px;color:var(--mut);margin-bottom:6px">' + esc(t.journal) + "</div>" + journal(rows) + "</div></section>";
   }

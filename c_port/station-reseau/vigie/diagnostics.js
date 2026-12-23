@@ -44,7 +44,7 @@
       inconnu: "non disponible",
       // partie ajoutée
       constats: "Constats des agents", constatsMeta: function (n) { return n ? n + " en cours" : "aucun en cours"; },
-      rien: "Rien à signaler : aucun problème détecté.",
+      rien: "Aucun constat supplémentaire des agents.", indisponible: "État des agents indisponible.",
       etatsAg: { ok: "rien à signaler", info: "information", watch: "attention", alert: "alerte" },
       constatsAg: function (n, e) { return n ? n + " problème" + (n > 1 ? "s" : "") + " relevé" + (n > 1 ? "s" : "") + " — " + e : e; },
       portee: { commun: "commun à plusieurs bases", local: "propre à cette station" },
@@ -84,7 +84,7 @@
       agentsArret: "Stopped: no finding from the agents.",
       inconnu: "not available",
       constats: "Agent findings", constatsMeta: function (n) { return n ? n + " active" : "none active"; },
-      rien: "Nothing to report: no problem detected.",
+      rien: "No additional findings from the agents.", indisponible: "Agent status unavailable.",
       etatsAg: { ok: "nothing to report", info: "information", watch: "attention", alert: "alert" },
       constatsAg: function (n, e) { return n ? n + " problem" + (n > 1 ? "s" : "") + " found — " + e : e; },
       portee: { commun: "common to several bases", local: "specific to this station" },
@@ -215,7 +215,7 @@
         carteVerifs(lg, "chip", x.machine, iM, "diagnostics-machine.html", o) +
         carteVerifs(lg, "cast", x.hub, iH, "diagnostics.html", o) + "</div>";
     }
-    return V.fin(html) + "\n<!-- vigie:ajouts -->\n" + V.fin(ajouts(lg, d, o));
+    return V.fin(html) + "\n<!-- vigie:ajouts -->\n" + ConseillerStation.bilan(d, lg, o.muet()) + V.fin(ajouts(lg, d, o));
   }
 
   // ---- partie ajoutée : fonctions sans dessin (agents et diagnostics de la Station)
@@ -245,18 +245,30 @@
       var ms = V.msDe(e.at_utc);
       return V.check(e.event === "resolved" ? "ok" : "mut", (ms !== null ? V.quand(ms, lg) + " · " : "") + (x.ev[e.event] || e.event || ""), String(e.title || ""), null, t.quoi);
     }).join("");
-    var n = Array.isArray(ag.diagnoses) ? ag.diagnoses.length : 0;
+    var connus = !o.muet() && Array.isArray(ag.diagnoses);
+    var n = connus ? ag.diagnoses.length : 0;
+    var constats = connus && diags ? diags : V.check("mut", connus ? x.rien : x.indisponible, "", null, t.quoi);
     var liens = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">' + V.lienBtn(x.rapport, "/api/diagnostics/report.txt", "down") +
       V.lienBtn(x.etatsVides, o.adresse("diagnostics-etats-vides.html"), "list") + "</div>";
     return '<div class="g">' +
-      V.card("search", x.constats, x.constatsMeta(n), (diags || V.check("ok", x.rien, "", null, t.quoi)) + lignesAg + flotte +
+      V.card("search", x.constats, connus ? x.constatsMeta(n) : "—", constats + (connus ? lignesAg + flotte : "") +
         '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(x.conseil(ag.step_s || 30)) + "</p>" + liens, "c6") +
       V.card("list", x.journal, "", evs || '<p style="margin:0;font-size:13px;color:var(--ink2)">' + esc(x.journalVide) + "</p>", "c6") + "</div>";
   }
 
+  var premiere = true;
+  function montrerConseiller() {
+    var zone = document.getElementById("conseiller");
+    if (location.hash !== "#conseiller" || !zone) { return; }
+    zone.scrollIntoView({ block: "start" });
+    zone.focus({ preventScroll: true });
+  }
+  window.addEventListener("hashchange", function () { requestAnimationFrame(montrerConseiller); });
+
   function brancher(main, d, o) {
     if (!main) { return; }
     V.brancherRelance(main, o);
+    if (premiere) { premiere = false; montrerConseiller(); }
     // Le rapport se télécharge (fichier texte) : lien de téléchargement.
     main.querySelectorAll('a[href="/api/diagnostics/report.txt"]').forEach(function (l) { l.setAttribute("download", ""); });
   }

@@ -242,6 +242,8 @@ var Vigie = (function () {
           ["reglages-avance.html#secours", fr ? "Secours et complément" : "Fallback and complement"],
           ["reglages-appairage.html#remplacement", fr ? "Relier à un autre hub" : "Pair with another hub"]);
       } else if (page === "diagnostics.html") {
+        items.push(["diagnostics.html#conseiller", fr ? "Diagnostic assisté" : "Assisted diagnostics",
+          "ia ai cable coaxial antenne antenna signal brouillage interference réseau network"]);
         items.unshift(["diagnostics-acces.html", fr ? "Journal des accès" : "Access log"], ["osnma.html", "Galileo OSNMA"]);
       } else if (page === "enregistrements.html") {
         items.push(["enregistrements.html#depot", fr ? "Dépôt RINEX" : "RINEX upload", "rclone transfert upload"]);

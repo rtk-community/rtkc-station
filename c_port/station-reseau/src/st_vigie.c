@@ -3,6 +3,7 @@
 /* Données de la maquette Vigie, propres à la Station C. Voir st_vigie.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_vigie.h"
+#include "station/st_signal_watch.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -743,6 +744,7 @@ typedef struct {
     size_t prev_n_outputs;
     int64_t prev_t;
     double rate_sum, sats_sum, cn0_sum;
+    st_signal_watch signal;
 } j24_acc;
 
 struct st_vigie {
@@ -1205,6 +1207,7 @@ static void j24_sample(st_vigie *v, int64_t now, int64_t bucket, const st_pipeli
             if (!a->chain) continue;
             v->n_j24++;
         }
+        st_signal_tick(&a->signal, p, now);
         uint64_t in = 0, delta = 0;
         for (size_t i = 0; i < p->n_inputs; i++) in += p->inputs[i].bytes;
         a->ticks++;
@@ -1607,6 +1610,7 @@ static int64_t decale(int64_t t, int64_t saut) { return (int64_t)((uint64_t)t + 
 void st_vigie_clock_step(st_vigie *v, int64_t saut_ms)
 {
     if (!v) return;
+    for (size_t j = 0; j < v->n_j24; ++j) v->j24[j].signal = (st_signal_watch){0};
     for (size_t j = 0; j < v->n_dp; j++) {
         /* Les instants relevés avant le saut étaient à l'heure fausse : ramenés à l'heure corrigée,
          * dans le jour en cours (la disponibilité se compte sur la durée vraie des relevés). */
@@ -2230,6 +2234,19 @@ sj *st_vigie_identity(const st_vigie *v, const st_config *cfg, const st_pipeline
              sj_set(o, "mountpoint", mp ? sj_str(mp) : sj_null()) && sj_set(o, "receiver", announced_json(an));
         /* Comme dans les réglages, seule l'entrée principale détermine si la chaîne est dérivée. */
         if (ok && p->n_inputs && p->inputs[0].kind == ST_IN_CHAIN) ok = sj_set(o, "derived", sj_bool(true));
+        /* Même définition que dans Réglages avancés. Une base voisine sans sortie
+         * locale fournit des données, pas de télémétrie du câblage de la Station. */
+        bool neighbour = false;
+        for (size_t j = 0; !p->n_outputs && j < p->n_inputs; ++j)
+            if (p->inputs[j].kind == ST_IN_NTRIP) neighbour = true;
+        if (ok && neighbour) ok = sj_set(o, "neighbour", sj_bool(true));
+        if (ok && !neighbour && p->id && p->n_inputs && p->inputs[0].kind != ST_IN_CHAIN) {
+            const st_signal_watch *w = nullptr;
+            for (size_t j = 0; j < v->n_j24; ++j)
+                if (!strcmp(v->j24[j].chain, p->id)) w = &v->j24[j].signal;
+            if (w && w->started && w->input < p->n_inputs && p->inputs[w->input].kind == ST_IN_CHAIN) w = nullptr;
+            ok = sj_set(o, "signal_watch", st_signal_report(w, v->s.historiques));
+        }
         /* Récepteurs expérimentaux (propre au C) : clé absente tant que le réglage est coupé. */
         if (ok && v->s.recepteurs_experimentaux) ok = sj_set(o, "experimental", experimental_json(p, an));
         if (ok)
