@@ -21,7 +21,9 @@
   var T = {
     fr: {
       h1: "Récepteurs branchés", intro: "Le matériel vu par le boîtier. Pour régler un récepteur, passez par Réglages.",
-      surMax: function (n, m) { return n + " sur " + m + " au maximum"; },
+      surMax: function (n, m) { return "Chaînes configurées · " + n + (m === null ? "" : " sur " + m + " au maximum"); },
+      reception: function (n) { return n === null ? "Réception inconnue" : "En réception · " + n; },
+      nombreInconnu: "Nombre de chaînes inconnu",
       titre: function (k, l) { return k + " · " + l; }, branche: "Branché", muet: "Ne reçoit rien", sansEntree: "Sans entrée",
       modele: "Modèle", port: "Port", micro: "Micrologiciel", antenne: "Antenne",
       nonAnnonce: "non annoncé (message 1033)", nonDeclaree: "non déclarée", aucune: "aucune entrée réglée",
@@ -43,7 +45,9 @@
     },
     en: {
       h1: "Connected receivers", intro: "The hardware seen by the box. To set up a receiver, go to Settings.",
-      surMax: function (n, m) { return n + " of " + m + " at most"; },
+      surMax: function (n, m) { return "Configured streams · " + n + (m === null ? "" : " of " + m + " at most"); },
+      reception: function (n) { return n === null ? "Reception unknown" : "Receiving · " + n; },
+      nombreInconnu: "Unknown stream count",
       titre: function (k, l) { return k + " · " + l; }, branche: "Connected", muet: "Receives nothing", sansEntree: "No input",
       modele: "Model", port: "Port", micro: "Firmware", antenne: "Antenna",
       nonAnnonce: "not reported (message 1033)", nonDeclaree: "not declared", aucune: "no input set",
@@ -76,11 +80,14 @@
     return e ? String(e.address).replace(/:\d+$/, "") + ":80" : MOSAIC_USB;
   }
 
+  function entree(d, id) {
+    var st = (d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : []).filter(function (x) { return x.id === id; })[0] || {};
+    return Array.isArray(st.inputs) ? st.inputs[nb(st.active_input) || 0] || st.inputs[0] : null;
+  }
   function carte(lg, k, ch, d) {
     var t = T[lg], p = d.page, id = ch.id;
-    var st = (d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : []).filter(function (x) { return x.id === id; })[0] || {};
     var cp = (p.cfg && Array.isArray(p.cfg.pipelines) ? p.cfg.pipelines : []).filter(function (x) { return x.id === id; })[0] || {};
-    var e = Array.isArray(st.inputs) ? st.inputs[nb(st.active_input) || 0] || st.inputs[0] : null;
+    var e = entree(d, id);
     var chip = !e ? S.chipc("mut", t.sansEntree) : e.state === "receiving" ? S.chipc("ok", t.branche) : S.chipc("err", t.muet);
     var rx = ch.receiver || {}, sta = cp.station || {};
     var ant = rx.antenna || sta.antenna || t.nonDeclaree;
@@ -110,13 +117,18 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], chs = o.chaines(d);
-    var max = d.vigie && nb(d.vigie.max_receivers) !== null ? d.vigie.max_receivers : 4;
+    // Une chaîne déclarée peut être dérivée, muette ou privée de relevé.
+    var liste = d.vigie && Array.isArray(d.vigie.pipelines);
+    var entrees = chs.map(function (ch) { return entree(d, ch.id); });
+    var actifs = liste && entrees.every(function (e) { return e && e.state; }) ?
+      entrees.filter(function (e) { return e.state === "receiving"; }).length : null;
+    var bilan = liste ? t.surMax(chs.length, nb(d.vigie.max_receivers)) : t.nombreInconnu;
     var cartes = chs.length ? chs.map(function (c, k) { return carte(lg, k, c, d); }).join("")
       : S.carteVide({ lg: lg, icone: "antenna", titre: t.h1, etat: "vide", texte: t.vide, cls: "c12" });
     var web = d.page.web || {};
     var relais = web.open ? '<p role="status" style="margin:0 0 12px;font-size:14px;color:var(--ink2)">' + esc(t.relaisOuvert(web.target || "?", Math.ceil((nb(web.remaining_s) || 0) / 60))) + "</p>" +
       S.btn(t.fermerRelais, null, "ghost", null, " data-fermer-relais") : "";
-    var html = S.pageHead(t.h1, t.intro, '<span style="font-size:13px;color:var(--mut)">' + esc(t.surMax(chs.length, max)) + "</span>") +
+    var html = S.pageHead(t.h1, t.intro, '<span style="font-size:13px;color:var(--mut)">' + esc(bilan) + "<br>" + esc(t.reception(actifs)) + "</span>") +
       '<div class="g">' + cartes + "</div>" +
       "\n<!-- vigie:ajouts -->\n" +
       '<div class="g" style="margin-top:16px">' + S.card("sliders", t.gerer, t.gererMeta,
