@@ -76,6 +76,10 @@ jobs:
           python3 -I tools/controle_publication.py
           # Règles des étiquettes de publication (flux publication.yml, docs/publication.md).
           python3 -I tools/version_publication.py --essai
+          # Signature des paquets publiés : essai de l'outil, avec des clés jetables créées sur
+          # place et effacées à la fin (aucune clé privée dans le dépôt).
+          openssl version
+          python3 -I tools/signature_publication.py --essai
 
   # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
   # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min
