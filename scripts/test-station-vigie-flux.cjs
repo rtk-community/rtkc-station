@@ -100,11 +100,18 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
         r.ecrite = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
         L.setItem(A, '0'); L.removeItem('rtkc.unplugged');
         r.ancienZero = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.setItem(A, '1');
+        r.priorite = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        f(true);
+        r.active = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
+        L.removeItem('rtkc.unplugged'); L.setItem(A, 'inconnu');
+        r.inconnue = [f(), L.getItem('rtkc.unplugged'), L.getItem(A)];
         L.removeItem('rtkc.unplugged'); L.removeItem(A);
         return JSON.stringify(r);
       });
       eq(cle, JSON.stringify({ rien: [false, null, null], reprise: [true, '1', null], relue: [true, '1', null],
-        ecrite: [false, '0', null], ancienZero: [false, '0', null] }),
+        ecrite: [false, '0', null], ancienZero: [false, '0', null],
+        priorite: [false, '0', null], active: [true, '1', null], inconnue: [false, null, 'inconnu'] }),
       'récepteurs débranchés : clé « rtkc.unplugged », ancienne clé reprise une fois puis effacée');
     }
     const cpt = await lire('/api/flux/compteurs'), rep = await lire('/api/flux/report?hours=24'), j24 = await lire('/api/vigie/24h');

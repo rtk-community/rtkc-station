@@ -60,6 +60,8 @@
       // interrupteur « Secours et complément » coupé : choix des récepteurs, sur place
       chA: "Récepteur secouru et complété", chB: "par le récepteur", choisir: "— choisir —",
       chRelais: "il prend le relais si le premier se tait", chCompl: "il complète les constellations manquantes (les deux sur la même antenne : même groupe d'antenne)",
+      couperQ: "Désactiver tous les liens entre récepteurs ?", couperOui: "Désactiver les liens",
+      couperTexte: "Les secours et les compléments ci-dessous seront retirés. Les bases voisines resteront disponibles.",
       chActiver: "Activer", chAnnuler: "Annuler", chManque: "Choisissez deux récepteurs différents.",
       chGroupe: function (a, b) { return "Le complément demande la même antenne : donnez d'abord à " + a + " et " + b + " le même groupe d'antenne (page de chaque récepteur, ou « Contrôle croisé » ci-dessus). Rien n'a été envoyé."; }, chRien: "Cochez au moins le relais ou le complément.",
       // SSR régional (ancienne page Rust : ssrPanel ; GET /api/settings/ssr-check, POST /api/settings/ssr-state)
@@ -127,6 +129,8 @@
       journalT: "Settings log", journalVide: "No change logged.",
       chA: "Receiver backed up and completed", chB: "by receiver", choisir: "— choose —",
       chRelais: "it takes over if the first one goes silent", chCompl: "it completes the missing constellations (both on the same antenna: same antenna group)",
+      couperQ: "Turn off all links between receivers?", couperOui: "Turn off links",
+      couperTexte: "The following backup and completion links will be removed. Neighbouring bases will remain available.",
       chActiver: "Turn on", chAnnuler: "Cancel", chManque: "Choose two different receivers.",
       chGroupe: function (a, b) { return "Completion needs the same antenna: first give " + a + " and " + b + " the same antenna group (each receiver page, or “Cross-check” above). Nothing was sent."; }, chRien: "Tick at least the takeover or the completion.",
       ssr: "Regional SSR", ssrDetail: "See the details",
@@ -166,8 +170,14 @@
   function voisines(set) {
     return (set.pipelines || []).filter(function (q) { return (q.inputs || []).some(function (i) { return i.kind === "ntrip"; }) && !(q.outputs || []).length; });
   }
+  // Une base voisine n'est pas une chaîne dérivée. Elle sert de source,
+  // jamais de récepteur à secourir ni de candidat aux montages locaux.
+  function locaux(set) {
+    var vois = voisines(set);
+    return VR.recepteurs(set).filter(function (q) { return vois.indexOf(q) < 0; });
+  }
   function etat(d) {
-    var set = d.page.set, rx = VR.recepteurs(set), ids = rx.map(function (q) { return q.id; });
+    var set = d.page.set, rx = locaux(set), ids = rx.map(function (q) { return q.id; });
     var groupes = {};
     rx.forEach(function (q) { var g = (q.station || {}).antenna_group; if (g) { (groupes[g] = groupes[g] || []).push(q.id); } });
     var g = Object.keys(groupes).filter(function (k) { return groupes[k].length > 1; })[0] || null;
@@ -193,7 +203,7 @@
     var b = by(["x5", "um982", "autre", "f9p"], null);
     return { a: by(["um982", "um980", "autre", "f9p"], b), b: b };
   }
-  function presents(set) { return VR.recepteurs(set).filter(function (q) { return q.enabled !== false; }); }
+  function presents(set) { return locaux(set).filter(function (q) { return q.enabled !== false; }); }
   function relie(q) { return !!(q && (q.hub || q.hub_link)); }
   // Page de réglages d'un récepteur (reglages.html, reglages-r2.html…) : son antenne s'y règle.
   function pageRx(set, id) {
@@ -287,7 +297,7 @@
     var html = VR.ph(t.h1, t.sous, "") + '<div class="g">' +
       VR.card("c7", VR.panelHead("sliders", t.fonctions) +
         VR.swRow(t.croise, t.croiseTxt(e.groupe, e.membres.length), VR.sw(!!e.groupe, t.croise + " : " + (e.groupe ? t.actif : t.coupe), ' data-ra="croise"', e.rx.length < 2)) +
-        VR.swRow(t.secoursE, t.secoursTxt(e.vSec), VR.sw(!!e.vSec, t.secoursE + " : " + (e.vSec ? t.actif : t.coupe), ' data-ra="secours"', false)) +
+        VR.swRow(t.secoursE, t.secoursTxt(e.vSec), VR.sw(!!e.vSec, t.secoursE + " : " + (e.vSec ? t.actif : t.coupe), ' data-ra="secours"', !e.rx.length)) +
         VR.swRow(t.chaines, t.chainesTxt(e.liens.map(function (l) { return l[0] === "c" ? t.complete(VR.libelle(d, l[1]), VR.libelle(d, l[2])) : t.relaye(VR.libelle(d, l[1]), VR.libelle(d, l[2])); })),
           VR.sw(e.liens.length > 0, t.chaines + " : " + (e.liens.length ? t.actif : t.coupe), ' data-ra="chaines"', !e.liens.length && e.rx.length < 2)) +
         (chainesOuvert && !e.liens.length ? choixChaines(t, d, e) : "")) +
@@ -321,7 +331,7 @@
     }
     h += VR.formulaire({ titre: t.exp, icone: "cast", note: t.expNote, attrs: ' data-form="exp"', champs:
       VR.fd({ label: t.expSrc, ctl: "select", value: e.rx.length ? e.rx[0].id : "", options: e.rx.map(function (q) { return [q.id, VR.libelle(d, q.id)]; }), attrs: ' data-f="source"' }) +
-      f("id", t.expId, "", ' maxlength="32"'), boutons: VR.btn(t.expEnr, "plus", "sec", ' data-ra="exp"') });
+      f("id", t.expId, "", ' maxlength="32"'), boutons: VR.btn(t.expEnr, "plus", "sec", ' data-ra="exp"' + (e.rx.length ? "" : " disabled")) });
     var j = set.journal || [];
     h += VR.card("c12", VR.panelHead("clock", t.journalT, String(j.length)) + (j.length ? j.slice(0, 30).map(function (x, i) {
       return '<div style="display:flex;gap:12px;align-items:baseline;padding:10px 0;border-top:' + (i ? "1px solid var(--line)" : "0") + '"><span style="font-family:' + VR.MONO + ';font-size:12px;color:var(--mut);flex:0 0 150px">' +
@@ -378,9 +388,14 @@
     });
     sw("chaines", function () {
       if (e.liens.length) {
-        mettre(e.rx.filter(function (q) { return (q.secours || []).length || (q.complete || []).length; }).map(function (q) {
-          return [{ op: "secours_set", pipeline: q.id, from: (q.secours || []).filter(function (x) { return e.voisines.indexOf(x) >= 0; }) }, { op: "complete_set", pipeline: q.id, from: [] }];
-        }).reduce(function (x, y) { return x.concat(y); }, []));
+        var liens = e.liens.map(function (l) {
+          return l[0] === "c" ? t.complete(l[1], l[2]) : t.relaye(l[1], l[2]);
+        });
+        Vigie.confirmer(main, t.couperQ, t.couperTexte + " " + liens.join(" · "), t.couperOui, function () {
+          mettre(e.rx.filter(function (q) { return (q.secours || []).length || (q.complete || []).length; }).map(function (q) {
+            return [{ op: "secours_set", pipeline: q.id, from: (q.secours || []).filter(function (x) { return e.voisines.indexOf(x) >= 0; }) }, { op: "complete_set", pipeline: q.id, from: [] }];
+          }).reduce(function (x, y) { return x.concat(y); }, []));
+        });
       } else {
         // Montrer ou masquer le formulaire sans annoncer une activation prématurée.
         chainesOuvert = !chainesOuvert; o.rendre();

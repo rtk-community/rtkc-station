@@ -83,13 +83,16 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     eq((await res().innerText()).trim(), 'Accord retiré', 'retirer l\'accord : fait');
     await fermer();
     eq((await lire('/api/vigie/maj')).prefs.maj_accord, null, 'retirer l\'accord : plus d\'accord (/api/vigie/maj)');
-    // Canal : Essai puis aucun choix (clic sur le bouton enfoncé).
+    // Canal : Essai reste actif au second clic, puis retour explicite au défaut.
     await main.locator('[data-canal="essai"]').click();
     await pr.waitForFunction(() => document.querySelector('[data-lang="fr"] [data-canal="essai"]').getAttribute('aria-pressed') === 'true');
     eq((await lire('/api/vigie/settings')).maj_canal, 'essai', 'canal Essai enregistré');
     await main.locator('[data-canal="essai"]').click();
+    eq((await lire('/api/vigie/settings')).maj_canal, 'essai', 'second clic sur Essai sans changement');
+    await main.locator('[data-canal="defaut"]').click();
     await pr.waitForFunction(() => document.querySelector('[data-lang="fr"] [data-canal="essai"]').getAttribute('aria-pressed') === 'false');
-    eq((await lire('/api/vigie/settings')).maj_canal, null, 'canal : aucun choix (clic sur le bouton enfoncé)');
+    eq(await main.locator('[data-canal="defaut"]').getAttribute('aria-pressed'), 'true', 'choix par défaut visible');
+    eq((await lire('/api/vigie/settings')).maj_canal, null, 'canal : aucun choix (clic sur Par défaut)');
 
     // Anglais (menu « Affichage »).
     await fr.locator('[data-act=menu]').first().click();

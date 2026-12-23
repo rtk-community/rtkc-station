@@ -615,6 +615,8 @@ function controleDansPage({ classes, styles }) {
       await api('/api/logout', { methode: 'POST', corps: {} });
       await $('#mpipe').selectOption('ubx');
       await $('#mopen').click();
+      ok((await texte('dialog[open]')).includes('ubx'), 'la confirmation précise le récepteur ubx');
+      await $('dialog[open] [data-oui]').click();
       await $('#sm-dlg').waitFor();
       ok(/Se connecter/.test(await texte('#sm-dlg')), 'ouverture sans session : la fenêtre de connexion vient');
       await $('#sm-mdp1').fill(mdp);
@@ -651,6 +653,8 @@ function controleDansPage({ classes, styles }) {
       // Micrologiciel sur la doublure Septentrio (fichier fictif attendu par la doublure).
       await $('#mpipe').selectOption('sept');
       await $('#mopen').click();
+      ok((await texte('dialog[open]')).includes('sept'), 'la confirmation précise le récepteur sept');
+      await $('dialog[open] [data-oui]').click();
       await $('#fwfile').waitFor({ timeout: 60000 });
       ok(!(await actif('#fwgo')), '« Mettre à jour » inactif sans fichier ni confirmation');
       await $('#fwfile').setInputFiles({ name: 'essai.suf', mimeType: 'application/octet-stream', buffer: fs.readFileSync(path.join(a.dossier, 'essai.suf')) });
@@ -672,6 +676,8 @@ function controleDansPage({ classes, styles }) {
     // Mesure de la position (faux GGA) et enregistrement.
     await $('#mpipe').selectOption('pos');
     await $('#mopen').click();
+    ok((await texte('dialog[open]')).includes('pos'), 'la confirmation précise le récepteur pos');
+    await $('dialog[open] [data-oui]').click();
     await $('#sgo').waitFor({ timeout: 60000 });
     await $('#mdetect').click();
     await attendre(async () => /reconnu|NMEA|nmea/i.test(await texte('#ndet')), 'écoute GGA', 90000);

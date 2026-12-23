@@ -145,21 +145,24 @@ var VigieFlux = (function () {
     return ins.some(function (i) { return i.state === "absent"; }) && ins.every(function (i) { return i.state === "absent" || i.state === "disabled"; });
   }
   var CLE_DEBRANCHES = "rtkc.unplugged";
+  // Clé d'avant le changement de nom, conservée telle quelle à la publication.
+  var ANCIENNE_CLE = atob("bWlsbGlwZWRlLnVucGx1Z2dlZA==");
   function montrerDebranches(v) {
+    var choix;
     try {
-      var ancienne = atob("bWlsbGlwZWRlLnVucGx1Z2dlZA=="); // clé d'avant le changement de nom
-      if (v === undefined) {
-        var x = localStorage.getItem(CLE_DEBRANCHES);
-        if (x === null) {
-          x = localStorage.getItem(ancienne);
-          if (x !== null) { localStorage.setItem(CLE_DEBRANCHES, x); localStorage.removeItem(ancienne); }
-        }
-        return x === "1";
+      choix = v === undefined ? localStorage.getItem(CLE_DEBRANCHES) : (v ? "1" : "0");
+      var ancienne = ANCIENNE_CLE !== CLE_DEBRANCHES ? localStorage.getItem(ANCIENNE_CLE) : null;
+      var connue = ancienne === "0" || ancienne === "1";
+      if (choix === null && connue) {
+        choix = ancienne;
+        localStorage.setItem(CLE_DEBRANCHES, choix);
+      } else if (v !== undefined) {
+        localStorage.setItem(CLE_DEBRANCHES, choix);
       }
-      localStorage.setItem(CLE_DEBRANCHES, v ? "1" : "0");
-      localStorage.removeItem(ancienne);
-    } catch (e) { return false; }
-    return v;
+      // La clé actuelle prime. Préserver toute valeur inconnue ou non recopiée.
+      if (connue && (choix === "0" || choix === "1")) { localStorage.removeItem(ANCIENNE_CLE); }
+    } catch (e) { /* Stockage local indisponible ou plein. */ }
+    return choix === "1";
   }
   // Récepteurs montrés : les chaînes de la Station (/api/status), avec leur identité (/api/vigie) ;
   // le rang (k) est celui de la chaîne dans la Station.

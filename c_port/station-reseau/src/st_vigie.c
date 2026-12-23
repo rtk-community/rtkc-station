@@ -733,6 +733,7 @@ typedef struct {
     size_t ticks, alive, n_rate, n_sky;
     bool has_prev;
     uint64_t prev_in, prev_out;
+    size_t prev_n_outputs;
     int64_t prev_t;
     double rate_sum, sats_sum, cn0_sum;
 } j24_acc;
@@ -1145,15 +1146,17 @@ static void j24_sample(st_vigie *v, int64_t now, int64_t bucket, const st_pipeli
         for (size_t i = 0; i < p->n_outputs; i++) out += p->outputs[i].bytes_sent;
         a->ticks++;
         if (a->has_prev && in > a->prev_in) a->alive++;
-        /* Débit : seulement entre deux relevés proches (pas après un arrêt de l'échantillonnage), et
-         * jamais sur un compteur qui recule (sortie recréée). */
-        if (a->has_prev && out >= a->prev_out && now > a->prev_t && now - a->prev_t <= 3 * ST_VIGIE_STEP_MS) {
+        /* Sans sortie, aucun débit mesuré. Après ajout ou retrait, les cumuls ne sont plus
+         * comparables. Deux relevés proches à compteur stable mesurent bien zéro. */
+        if (a->has_prev && p->n_outputs && p->n_outputs == a->prev_n_outputs && out >= a->prev_out &&
+            now > a->prev_t && now - a->prev_t <= 3 * ST_VIGIE_STEP_MS) {
             a->rate_sum += (double)(out - a->prev_out) * 1000.0 / (double)(now - a->prev_t);
             a->n_rate++;
         }
         a->has_prev = true;
         a->prev_in = in;
         a->prev_out = out;
+        a->prev_n_outputs = p->n_outputs;
         a->prev_t = now;
         size_t ns = 0;
         double sum = 0.0;
@@ -2166,6 +2169,8 @@ sj *st_vigie_identity(const st_vigie *v, const st_config *cfg, const st_pipeline
             if (ps[j].id && p->id && !strcmp(ps[j].id, p->id)) an = &ps[j].announced;
         ok = o && sj_set(o, "id", sj_str(p->id ? p->id : "")) && sj_set(o, "label", lb ? sj_str(lb) : sj_null()) &&
              sj_set(o, "mountpoint", mp ? sj_str(mp) : sj_null()) && sj_set(o, "receiver", announced_json(an));
+        /* Comme dans les réglages, seule l'entrée principale détermine si la chaîne est dérivée. */
+        if (ok && p->n_inputs && p->inputs[0].kind == ST_IN_CHAIN) ok = sj_set(o, "derived", sj_bool(true));
         /* Récepteurs expérimentaux (propre au C) : clé absente tant que le réglage est coupé. */
         if (ok && v->s.recepteurs_experimentaux) ok = sj_set(o, "experimental", experimental_json(p, an));
         if (ok)

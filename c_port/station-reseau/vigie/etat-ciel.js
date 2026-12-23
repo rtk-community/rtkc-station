@@ -10,9 +10,15 @@
 (function () {
   "use strict";
   var E = VigieEtat, esc = E.esc, MONO = E.MONO, SEUIL = E.SEUIL_CN0;
-  var choix = 0;
-  var m = /^#r(\d)$/.exec(location.hash);
-  if (m) { choix = Number(m[1]) - 1; }
+  function selection() {
+    var m = /^#r([1-4])$/.exec(location.hash);
+    return m ? Number(m[1]) - 1 : 0;
+  }
+  var choix = selection(), rendre;
+  window.addEventListener("hashchange", function () {
+    choix = selection();
+    if (rendre) { rendre(); }
+  });
 
   var T = {
     fr: {
@@ -252,6 +258,7 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    rendre = o.rendre;
     main.querySelectorAll("[data-rx]").forEach(function (el) {
       el.addEventListener("click", function (ev) {
         ev.preventDefault();

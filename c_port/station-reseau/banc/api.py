@@ -142,6 +142,10 @@ def port_udp_libre():
             return p
 
 
+# Date des fichiers préparés, prise une fois (seconde entière, du jour : rien n'est « ancien »).
+DATE_PREPARATION = int(time.time())
+
+
 def preparer(nom, port, port2, lecture_protegee, snmp=0):
     d = os.path.join(RACINE, nom)
     os.makedirs(os.path.join(d, 'secrets'), mode=0o700)
@@ -186,6 +190,12 @@ def preparer(nom, port, port2, lecture_protegee, snmp=0):
             f.write(json.dumps({"k": k, "é": [k, None, 1.5]}) + '\n')
     with open(os.path.join(d, 'advice.jsonl'), 'w') as f:
         f.write('{"finding":"glonass_bias_missing","pipeline":"base"}\n\n[1,2]\n')
+    # Même date de modification pour les fichiers préparés des deux places : la place du Rust et celle
+    # du C sont préparées l'une après l'autre, et un passage de seconde entre les deux donnait des
+    # `modified_utc` différents (copies des réglages, enregistrements) sans que rien ne diffère.
+    for racine, _, noms in os.walk(d):
+        for n in noms:
+            os.utime(os.path.join(racine, n), (DATE_PREPARATION, DATE_PREPARATION))
     return d
 
 

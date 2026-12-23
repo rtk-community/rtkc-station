@@ -17,6 +17,7 @@
 
 #include "gc_test/harness.h"
 #include "station/st_settings.h"
+#include "station/st_shared.h"
 #include "station/st_vigie.h"
 #include "station/st_rx_exp.h"
 #include "station/st_etats.h"
@@ -468,6 +469,28 @@ static void c_vigie_24h(void)
     r = st_vigie_24h(v, "base", t0 + 300000 + 25LL * 3600000);
     C_CHECK(r && sj_len(sj_get(r, "points")) == 0, "vigie 24h : rien au-delà de 24 heures");
     sj_free(r);
+    /* Une base voisine reçoit sans sortie. Puis une sortie au compteur fixe, puis une deuxième
+     * qui progresse de 1 000 octets par relevé. Le premier cumul de chaque sortie n'est pas un débit. */
+    st_input_status entree = {.state = "receiving"};
+    st_output_status sorties[2] = {{.bytes_sent = 9000}, {.bytes_sent = 30000}};
+    st_pipeline_status voisine = {.id = "voisine", .inputs = &entree, .n_inputs = 1, .outputs = sorties};
+    const int64_t debut = t0 + 2 * ST_VIGIE_BUCKET_MS;
+    for (int k = 0; k <= 90; k++) {
+        entree.bytes += 100;
+        if (k == 30 || k == 60) voisine.n_outputs++;
+        if (k >= 60) sorties[1].bytes_sent += 1000;
+        st_vigie_sample(v, debut + k * ST_VIGIE_STEP_MS, nullptr, &voisine, 1, nullptr);
+    }
+    r = st_vigie_24h(v, "voisine", debut + 3 * ST_VIGIE_BUCKET_MS);
+    pts = r ? sj_get(r, "points") : nullptr;
+    const sj *sans = sj_get(sj_at(pts, 0), "out_bps");
+    C_CHECK(sj_len(pts) == 3 && sans && sans->kind == SJ_NULL && sj_as_f64(sj_get(sj_at(pts, 0), "up_pct"), &up) && up == 96.7,
+            "vigie 24h : sans sortie, débit absent et réception mesurée");
+    C_CHECK(sj_as_f64(sj_get(sj_at(pts, 1), "out_bps"), &bps) && bps == 0.0,
+            "vigie 24h : compteur de sortie stable, zéro mesuré");
+    C_CHECK(sj_as_f64(sj_get(sj_at(pts, 2), "out_bps"), &bps) && bps == 100.0,
+            "vigie 24h : ajout d'une sortie, 100 o/s sans pic artificiel");
+    sj_free(r);
     st_vigie_free(v);
     rm_rf(d);
     free(d);
@@ -537,6 +560,38 @@ static bool patch_txt(st_vigie_settings *s, const char *t, ge_ds *e)
     return ok;
 }
 
+static bool derived_matches(const sj *root, size_t n)
+{
+    const sj *ps = sj_get(root, "pipelines");
+    bool derived = false;
+    return sj_len(ps) == n && !sj_get(sj_at(ps, 0), "derived") && !sj_get(sj_at(ps, 1), "derived") &&
+           (n == 2 || (sj_as_bool(sj_get(sj_at(ps, 2), "derived"), &derived) && derived));
+}
+
+/* La deuxième chaîne a une entrée propre et reprend la première en secours. Seule la
+ * troisième, qui reprend la première dès son entrée principale, est dérivée. */
+static void c_vigie_derivee(const st_vigie *v, const char *d)
+{
+    st_input source = {.kind = ST_IN_FILE, .path = "source.rtcm"};
+    st_input avec_secours[] = {{.kind = ST_IN_FILE, .path = "base.rtcm"}, {.kind = ST_IN_CHAIN, .id = "source"}};
+    st_pipeline pp[] = {
+        {.id = "source", .enabled = true, .inputs = &source, .n_inputs = 1},
+        {.id = "base", .enabled = true, .inputs = avec_secours, .n_inputs = 2},
+        {.id = "derivee", .enabled = true, .inputs = &avec_secours[1], .n_inputs = 1},
+    };
+    for (size_t n = 2; n <= 3; n++) {
+        st_config cfg = {.pipelines = pp, .n_pipelines = n};
+        sj *id = st_vigie_identity(v, &cfg, nullptr, 0, nullptr);
+        C_CHECK(derived_matches(id, n), "/api/vigie : derived présent et vrai sur la seule chaîne dérivée");
+        sj_free(id);
+        st_shared *shared = st_shared_new(&cfg, d, ST_EDITION_STATION, 1796000000000LL);
+        sj *status = shared ? st_shared_snapshot(shared, 1796000010000LL) : nullptr;
+        C_CHECK(derived_matches(status, n), "/api/status : derived présent et vrai sur la seule chaîne dérivée");
+        sj_free(status);
+        st_shared_free(shared);
+    }
+}
+
 /* Code court, libellés des récepteurs et `GET /api/vigie` (identité). */
 static void c_vigie_identite(void)
 {
@@ -596,6 +651,7 @@ static void c_vigie_identite(void)
     st_vigie *v = st_vigie_new(d);
     C_CHECK(v != nullptr, "identité : collecteur");
     if (v) {
+        c_vigie_derivee(v, d);
         st_output o1[2] = {{.kind = ST_OUT_FILE}, {.kind = ST_OUT_NTRIP, .mountpoint = "MONT1"}};
         st_pipeline pp[2] = {{.id = "base", .outputs = o1, .n_outputs = 2}, {.id = "b2"}};
         st_config cfg = {.pipelines = pp, .n_pipelines = 1};

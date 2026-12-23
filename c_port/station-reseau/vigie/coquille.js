@@ -44,7 +44,7 @@ var Vigie = (function () {
   var TXT = {
     fr: {
       alertes: function (n) { return "Alertes : " + n + " en cours"; },
-      recepteur: function (k, l) { return "Récepteur " + k + (l ? " · " + l : ""); },
+      recepteur: function (k, l) { return nomRecepteur("Récepteur " + k, l); },
       perime: function (h) { return "Dernières valeurs reçues à " + h + ", peut-être dépassées"; },
       stale: function (h) { return "Dernières valeurs reçues à " + h + ". Elles sont peut-être dépassées."; },
       connecte: "Connecté avec le mot de passe de la Station", pasConnecte: "Pas connecté",
@@ -54,7 +54,7 @@ var Vigie = (function () {
     },
     en: {
       alertes: function (n) { return "Alerts: " + n + " active"; },
-      recepteur: function (k, l) { return "Receiver " + k + (l ? " · " + l : ""); },
+      recepteur: function (k, l) { return nomRecepteur("Receiver " + k, l); },
       perime: function (h) { return "Last values received at " + h + ", possibly out of date"; },
       stale: function (h) { return "Last values received at " + h + ". They may be out of date."; },
       connecte: "Signed in with the Station password", pasConnecte: "Not signed in",
@@ -125,7 +125,15 @@ var Vigie = (function () {
   function lire(chemin) { return api(chemin).catch(function (e) { if (e instanceof Muet) { throw e; } return null; }); }
 
   // ---- données communes
+  function nomRecepteur(nom, libelle) {
+    return libelle && String(libelle).trim().toLowerCase() !== nom.toLowerCase() ? nom + " · " + libelle : nom;
+  }
   function chaines(d) { return d && d.vigie && Array.isArray(d.vigie.pipelines) ? d.vigie.pipelines : []; }
+  // Les vues de mesure incluent les chaînes dérivées. Réglages et Entretien
+  // numérotent uniquement les entrées physiques, dans le même ordre que /api/settings.
+  function physiques(d) {
+    return chaines(d).filter(function (p) { return !p.derived; });
+  }
   // Alertes en cours : diagnostics des agents (rapprochés par le coordinateur) de niveau « warning »
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
@@ -160,11 +168,15 @@ var Vigie = (function () {
     var s = G[lg].sous[onglet], d = etat.donnees, ch = chaines(d);
     if (!s) { return []; }
     if (onglet === "reglages.html") {
-      return ch.map(function (c, k) { return [k ? "reglages-r" + (k + 1) + ".html" : "reglages.html", TXT[lg].recepteur(k + 1, c.label)]; })
+      return physiques(d).map(function (c, k) { return [k ? "reglages-r" + (k + 1) + ".html" : "reglages.html", TXT[lg].recepteur(k + 1, c.label)]; })
         .concat(s.liens.filter(function (l) { return !/^reglages(-r\d)?\.html$/.test(l[0]); }));
     }
     if (onglet === "enregistrements.html") {
-      return [s.liens[0]].concat(ch.map(function (c, k) { return ["enregistrements-r" + (k + 1) + ".html", TXT[lg].recepteur(k + 1, "")]; }));
+      var rang = 0;
+      return [s.liens[0]].concat(ch.map(function (c, k) {
+        var nom = c.derived ? (lg === "fr" ? "Flux dérivé" : "Derived stream") + " · " + (c.label || c.id) : TXT[lg].recepteur(++rang, "");
+        return ["enregistrements-r" + (k + 1) + ".html", nom];
+      }));
     }
     return s.liens;
   }
@@ -179,7 +191,7 @@ var Vigie = (function () {
   // L'index de sortie inclut les enregistrements et les sorties locales. Seul
   // l'identifiant de chaîne relie ce résultat à l'ordre des récepteurs dans Réglages.
   function sortiesRtcm(d) {
-    var mesures = d.page && d.page.rtcm, rx = chaines(d);
+    var mesures = d.page && d.page.rtcm, rx = physiques(d);
     if (!mesures || !mesures.known || !Array.isArray(mesures.outputs)) { return []; }
     return mesures.outputs.map(function (s) {
       var r = rx.findIndex(function (p) { return p.id === s.chain; }) + 1;
@@ -196,10 +208,22 @@ var Vigie = (function () {
   // Réutiliser les noms des onglets et la liste réelle des récepteurs. L'index
   // n'active aucun outil et n'a pas besoin de lire les réglages protégés.
   function fonctions(bouton, lg, d) {
-    var fr = lg === "fr", rx = chaines(d), groupes = [], g = G[lg];
-    function groupe(titre, entrees) {
+    var fr = lg === "fr", rx = chaines(d), materiel = physiques(d), groupes = [], g = G[lg];
+    var synonymes = {
+      "etat-liaisons.html": "RTK rovers NTRIP caster",
+      "etat-ciel.html": "satellites antenne C/N0 CN0",
+      "connexion.html": "connexion login",
+      "systeme-disques.html": "espace disque stockage storage",
+      "systeme-maj.html": "logiciel software",
+      "systeme-arret.html": "redémarrer reboot restart",
+      "diagnostics-reseau.html": "ethernet",
+      "etat-journal.html": "historique history",
+      "reglages-station.html#ajout-recepteur": "port série serial"
+    };
+    function groupe(titre, entrees, repere) {
       var liens = entrees.filter(function (l) { return FAITES[l[0].split("#")[0]]; }).map(function (l) {
-        return '<a href="' + esc(l[0]) + '">' + esc(l[1]) + '</a>';
+        var termes = [titre, repere, l[1], l[2], synonymes[l[0]]].join(" ");
+        return '<a href="' + esc(l[0]) + '" data-index="' + esc(cle(termes)) + '">' + esc(l[1]) + '</a>';
       });
       if (liens.length) { groupes.push('<section><h3>' + esc(titre) + '</h3>' + liens.join("") + '</section>'); }
     }
@@ -208,7 +232,7 @@ var Vigie = (function () {
         return !/^(?:reglages|enregistrements)-r\d\.html$/.test(l[0]) && l[0] !== "reglages.html";
       });
       if (page === "reglages.html") {
-        if (!rx.length) { items.unshift(["reglages.html", onglet[1]]); }
+        if (!materiel.length) { items.unshift(["reglages.html", onglet[1]]); }
         if (rx.length < 4) { items.unshift(["reglages-station.html#ajout-recepteur", fr ? "Ajouter un récepteur" : "Add a receiver"]); }
         items.push(["reglages-avance.html#ssr", fr ? "SSR régional" : "Regional SSR"],
           ["reglages-avance.html#secours", fr ? "Secours et complément" : "Fallback and complement"],
@@ -230,32 +254,46 @@ var Vigie = (function () {
       groupe(onglet[1], items);
     });
     rx.forEach(function (c, i) {
-      var r = "r" + (i + 1), reg = i ? "reglages-" + r + ".html" : "reglages.html";
-      var fichiers = "enregistrements-" + r + ".html";
-      var items = [[reg, fr ? "Réglages" : "Settings"], [reg + "#ajouter", fr ? "Ajouter une sortie" : "Add output"],
+      var r = "r" + (i + 1), fichiers = "enregistrements-" + r + ".html";
+      var items = [
+        ["etat-ciel.html#" + r, fr ? "Ciel et signal" : "Sky and signal", synonymes["etat-ciel.html"]],
         ["etat-position.html#" + r, "Position"],
         ["etat-position.html#moyenne-" + r, fr ? "Nouvelle moyenne" : "New average"],
         ["flux-detail.html#" + r, fr ? "Détail du flux" : "Stream details"],
         ["flux-qualite.html#" + r, fr ? "Qualité du signal" : "Signal quality"],
         [fichiers, fr ? "Enregistrements" : "Recordings"],
-        [fichiers + "#enr-jours", fr ? "Journées et contrôle RINEX" : "Daily files and RINEX check"],
-        ["systeme-entretien.html#" + r, fr ? "Entretien" : "Maintenance"],
-        ["systeme-entretien.html#micro-" + r, fr ? "Micrologiciel" : "Firmware"],
-        ["systeme-entretien.html#position-" + r, fr ? "Mesure de position" : "Position survey"],
-        ["systeme-entretien.html#ecouter-" + r, fr ? "Écoute" : "Listen"],
-        ["systeme-entretien.html#config-" + r, fr ? "Aperçu de configuration" : "Configuration preview"]];
+        [fichiers + "#enr-jours", fr ? "Journées et contrôle RINEX" : "Daily files and RINEX check"]];
+      var rang = materiel.indexOf(c) + 1;
+      if (!rang) {
+        groupe((fr ? "Flux dérivé · " : "Derived stream · ") + (c.label || c.id), items);
+        return;
+      }
+      var cible = "r" + rang, reg = rang === 1 ? "reglages.html" : "reglages-" + cible + ".html";
+      items.unshift([reg, fr ? "Réglages" : "Settings"], [reg + "#ajouter", fr ? "Ajouter une sortie" : "Add output", "port série serial TCP NTRIP caster"],
+        [reg + "#enregistrement", fr ? "Régler l’enregistrement" : "Recording settings", "RINEX RTCM"]);
+      items.push(
+        ["systeme-entretien.html#" + cible, fr ? "Entretien" : "Maintenance"],
+        ["systeme-entretien.html#micro-" + cible, fr ? "Aperçu du micrologiciel" : "Firmware preview", "micrologiciel firmware logiciel"],
+        ["systeme-entretien.html#position-" + cible, fr ? "Aperçu de la mesure de position" : "Position survey preview"],
+        ["systeme-entretien.html#ecouter-" + cible, fr ? "Aperçu de l’écoute" : "Listening preview"],
+        ["systeme-entretien.html#config-" + cible, fr ? "Aperçu de configuration" : "Configuration preview"]);
       var p = ((d.status && d.status.pipelines) || []).find(function (x) { return x.id === c.id; });
       (p && p.outputs || []).forEach(function (s, index) {
         if (!["ntrip", "ntrip_caster", "tcp_server", "serial"].includes(s.kind)) { return; }
         var nom = s.mountpoint || (s.kind === "ntrip" && String(s.label || "").split("/").pop()) || s.name || (index + 1);
-        items.push([reg + "#sortie-" + index, (fr ? "Sortie " : "Output ") + nom + " · R" + (i + 1)]);
+        items.push([reg + "#sortie-" + index, (fr ? "Sortie " : "Output ") + nom + " · R" + rang,
+          s.kind === "serial" ? "port série serial" : s.kind === "tcp_server" ? "TCP" : "caster NTRIP"]);
         if (s.kind === "ntrip") {
-          items.push([reg + "#messages-" + index, (fr ? "Messages RTCM · " : "RTCM messages · ") + nom + " · R" + (i + 1)]);
+          items.push([reg + "#messages-" + index, (fr ? "Messages RTCM · " : "RTCM messages · ") + nom + " · R" + rang,
+            "caster NTRIP 1005 1006 1033 MSM"]);
         }
       });
-      groupe(TXT[lg].recepteur(i + 1, c.label), items);
+      groupe(TXT[lg].recepteur(rang, c.label), items, cible);
     });
-    groupe(TXT[lg].compte, [["connexion.html", TXT[lg].entrer], ["connexion.html#oubli", fr ? "Mot de passe oublié" : "Forgot password"]]);
+    var connecte = d.status && d.status.logged_in;
+    groupe(TXT[lg].compte, [["connexion.html", connecte ? TXT[lg].compte : TXT[lg].entrer], connecte ?
+      ["reglages-station.html#mot-de-passe", fr ? "Changer le mot de passe" : "Change password", "station"] :
+      ["connexion.html#oubli", fr ? "Mot de passe oublié" : "Forgot password"]]);
     groupe(fr ? "États sans donnée" : "Empty states", g.onglets.map(function (o) {
       return [(o[0] === "accueil.html" ? "etat" : o[0].split(".")[0]) + "-etats-vides.html", o[1]];
     }));
@@ -263,25 +301,31 @@ var Vigie = (function () {
     dlg.className = "index-fonctions " + bouton.closest(".app").className;
     dlg.setAttribute("aria-label", bouton.textContent);
     var recherche = fr ? "Rechercher une fonction" : "Find a function";
-    dlg.innerHTML = '<div class="index-barre"><input type="search" autofocus placeholder="' + recherche + '" aria-label="' + recherche +
+    var exemple = fr ? "Rechercher (R1, ciel, 1005…)" : "Search (R1, sky, 1005…)";
+    dlg.innerHTML = '<div class="index-barre"><input type="search" autofocus placeholder="' + exemple + '" aria-label="' + recherche +
       '"><button type="button">' + TXT[lg].fermer + '</button></div><div class="index-groupes">' + groupes.join("") +
       '</div><p role="status" hidden>' + (fr ? "Aucune fonction trouvée" : "No match") + '</p>';
     var saisir = dlg.querySelector("input");
-    function cle(s) { return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+    // Une recherche par début de mot évite que « ciel » trouve « micrologiciel ».
+    function cle(s) { return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim(); }
     saisir.addEventListener("input", function () {
       var mots = cle(saisir.value).trim().split(/\s+/);
       dlg.querySelectorAll("section").forEach(function (section) {
-        var titre = section.querySelector("h3").textContent;
         section.querySelectorAll("a").forEach(function (a) {
-          var texte = cle(titre + " " + a.textContent);
-          a.hidden = !mots.every(function (m) { return texte.includes(m); });
+          var texte = " " + a.dataset.index;
+          a.hidden = !mots.every(function (m) { return texte.includes(" " + m); });
         });
         section.hidden = !section.querySelector("a:not([hidden])");
       });
       dlg.querySelector("p").hidden = !!dlg.querySelector("section:not([hidden])");
+      dlg.scrollTop = 0;
     });
     dlg.addEventListener("keydown", function (ev) {
       if (ev.key === "Escape") { ev.preventDefault(); dlg.close(); bouton.focus(); }
+      if (ev.key === "Enter" && ev.target === saisir && !ev.isComposing && !ev.repeat) {
+        var resultats = dlg.querySelectorAll("a:not([hidden])");
+        if (resultats.length === 1) { ev.preventDefault(); resultats[0].click(); }
+      }
     });
     dlg.addEventListener("click", function (ev) {
       var a = ev.target.closest("a");
@@ -529,6 +573,26 @@ var Vigie = (function () {
     (div.querySelector("a,[data-sortir]") || div.querySelector(".x")).focus();
   }
 
+  // Le dialogue natif garde le focus. Échap, Annuler ou une vue remplacée
+  // ne doivent jamais valider l'action, ni recharger le formulaire.
+  function confirmer(main, titre, texte, oui, suite) {
+    var dlg = document.createElement("dialog");
+    dlg.className = "voile";
+    dlg.setAttribute("aria-labelledby", "confirmation-titre");
+    dlg.setAttribute("aria-describedby", "confirmation-detail");
+    dlg.innerHTML = '<form method="dialog" class="dlg"><h2 id="confirmation-titre">' + esc(titre) +
+      '</h2><p id="confirmation-detail">' + esc(texte) + '</p><div class="pied">' +
+      '<button data-non autofocus value="non">' + (langue() === "fr" ? "Annuler" : "Cancel") +
+      '</button><button data-oui value="oui">' + esc(oui) + "</button></div></form>";
+    main.closest(".app").appendChild(dlg);
+    dlg.addEventListener("close", function () {
+      var valide = dlg.returnValue === "oui" && dlg.isConnected && main.isConnected && !main.closest("[hidden]");
+      dlg.remove();
+      if (valide) { suite(); }
+    }, { once: true });
+    dlg.showModal();
+  }
+
   // ---- données et relectures
   function occupe() {
     var m = blocVisible();
@@ -601,6 +665,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();
