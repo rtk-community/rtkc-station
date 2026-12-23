@@ -183,6 +183,13 @@
    "source": "station-majour/banc/majour.py et rxjob.py, essai_agent_http ; lot Station Vigie (#406)"
   },
   {
+   "bancs": ["chaines"],
+   "genre": "auto-essai",
+   "nom": "meme_heure",
+   "raison": "contre-épreuves de l'outil dans_la_meme_heure sur une horloge fabriquée par le banc, sans Station : les fichiers écrits portent l'heure UTC dans leur nom, donc un scénario joué à cheval sur un changement d'heure est rejoué en entier pour les deux Stations (faux écart vu en CI le 23/12/2026 : « 12.rtcm3 » contre « 13.rtcm3 », même contenu) ; un seul passage dans la même heure ou sans fichiers datés, abandon après trois rejeux ; ne dépendent pas du Rust, jugées en direct",
+   "source": "station-chaines/banc/chaines.py, essai_meme_heure"
+  },
+  {
    "bancs": ["majour-rxjob"],
    "genre": "auto-essai",
    "nom": "masquer_hexa",

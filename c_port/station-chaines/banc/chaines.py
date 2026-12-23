@@ -560,6 +560,46 @@ def essai_noms():
                   essai({**c, 'req': [b'GET /M HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n']})))
 
 
+def dans_la_meme_heure(nom, les_deux, menage, fichiers_dates, horloge=time.time):
+    """Joue les deux Stations (les_deux) et rend leur résultat. Les fichiers écrits portent l'heure
+    UTC dans leur nom : si l'heure a changé entre le début de la première et la fin de la seconde, les
+    deux sont rejouées en entier après ménage (une heure dure bien plus qu'un scénario). La
+    comparaison qui suit reste la même : rien n'est toléré."""
+    for _ in range(3):
+        heure = int(horloge()) // 3600
+        res = les_deux()
+        if not fichiers_dates or int(horloge()) // 3600 == heure:
+            return res
+        print(f'{nom} : heure UTC changée pendant le scénario, rejoué en entier')
+        menage()
+    raise SystemExit(f'{nom} : heure UTC changée trois fois de suite pendant le scénario')
+
+
+def essai_meme_heure():
+    """Preuve du rejeu : à cheval sur l'heure, les deux passages sont refaits et tombent dans la même
+    heure ; sans fichiers datés, ou dans la même heure, un seul passage ; jamais de boucle sans fin."""
+    def cas(depart, duree, fichiers_dates):
+        t, vus, menages = [depart], [], []
+
+        def les_deux():
+            deux = []
+            for _ in range(2):
+                deux.append(int(t[0]) // 3600)
+                t[0] += duree
+            vus.append(tuple(deux))
+            return deux
+        try:
+            res = dans_la_meme_heure('essai', les_deux, lambda: menages.append(1), fichiers_dates, lambda: t[0])
+        except SystemExit:
+            res = 'abandon'
+        return res, vus, len(menages)
+    comparer('essai même heure : à cheval, rejoué une fois', ([1, 1], [(0, 1), (1, 1)], 1), cas(3599.0, 2.0, True))
+    comparer('essai même heure : même heure, un passage', ([0, 0], [(0, 0)], 0), cas(100.0, 2.0, True))
+    comparer('essai même heure : sans fichiers datés, un passage', ([0, 1], [(0, 1)], 0), cas(3599.0, 2.0, False))
+    comparer('essai même heure : toujours à cheval, abandon', ('abandon', 3, 3),
+             (lambda r: (r[0], len(r[1]), r[2]))(cas(3599.0, 3600.0, True)))
+
+
 class Scenario:
     """Une configuration et ses pairs, joués avec un exécutable."""
 
@@ -630,12 +670,19 @@ class Scenario:
 
     def comparer(self):
         self.ports = {k: port_libre() for k in ('api', 'r1', 'r2', 'c1', 'c2', 's1', 's2', 's3', 'tcp', 'lc', 'occupe')}
-        del CHAMPS_C[:]
-        a = self.jouer(RUST, [], 'rust')
+        def les_deux():
+            del CHAMPS_C[:]
+            a = self.jouer(RUST, [], 'rust')
+            champs_rust = CHAMPS_C[:]
+            del CHAMPS_C[:]
+            return a, champs_rust, self.jouer(CBIN, PREFIXE, 'c')
+
+        def menage():
+            for tag in ('rust', 'c'):
+                shutil.rmtree(os.path.join(RACINE, f'{self.nom}-{tag}'))
+        a, champs_rust, b = dans_la_meme_heure(self.nom, les_deux, menage, bool(self.fichiers_dir))
         with JUGE.fait_du_rust('champs propres au C absents du Rust'):
-            comparer(f'{self.nom} : champs propres au C (absents du Rust)', CHAMPS_C[:], [])
-        del CHAMPS_C[:]
-        b = self.jouer(CBIN, PREFIXE, 'c')
+            comparer(f'{self.nom} : champs propres au C (absents du Rust)', champs_rust, [])
         champs = [(pipe, k, c) for (_, pipe, k, c, d) in CHAMPS_C]
         comparer(f'{self.nom} : champs propres au C, forme', [d for (_, _, _, _, d) in CHAMPS_C if d], [])
         attendu = self.champs_c(b) if hasattr(self, 'champs_c') else []
@@ -1225,6 +1272,8 @@ baud = 115200
 def main():
     essai_port_libre()
     essai_noms()
+    with JUGE.auto_essai('meme_heure'):
+        essai_meme_heure()
     shutil.rmtree(RACINE, ignore_errors=True)
     os.makedirs(RACINE)
     if not EPOQUES:

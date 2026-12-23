@@ -313,12 +313,14 @@ def masque_requete(st, b):
     tete, _, corps = st.masquer(b).partition(b'\r\n\r\n')
     if corps.startswith(b'{'):
         v = json.loads(corps)
-        mesures = 'host' in v and JUGE.actif
+        # La longueur du corps dépend des mesures de la machine (chiffres de la charge, de la mémoire,
+        # du temps de marche), relevées à deux moments par les deux Stations : en direct comme au
+        # banc figé, elle est vérifiée sur le corps réellement reçu, puis masquée (faux écart vu sous
+        # valgrind le 23/12/2026 : 649 contre 648 octets, mêmes champs).
+        mesures = 'host' in v
         if 'host' in v:  # télémétrie : mesures de la machine (forme vérifiée)
             v['host'] = sorted(v['host'])
-            if mesures:
-                # banc figé : la longueur du corps dépend des mesures de la machine du banc
-                # (chiffres de la charge, de la mémoire, du temps de marche) ; vérifiée puis masquée
+            if JUGE.actif:
                 JUGE.declarer('longueur propre à la machine', 'content-length de la télémétrie')
         if 'platform' in v:
             v['platform'] = len(v['platform'])
