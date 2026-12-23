@@ -296,6 +296,13 @@ jobs:
             echo "::error::une version GitHub existe déjà pour $ETIQUETTE : la supprimer à la main si c'est un brouillon raté (docs/publication.md § 6)"
             exit 1
           fi
+          # Les paquets viennent du commit figé au lancement. Une étiquette déplacée depuis
+          # (attente de l'accord, tâche relancée plus tard) désignerait un autre code : on s'arrête.
+          pointe="$(gh api "repos/$GH_REPO/commits/tags/$ETIQUETTE" --jq .sha)"
+          if [ "$pointe" != "$GITHUB_SHA" ]; then
+            echo "::error::l'étiquette $ETIQUETTE pointe sur $pointe, les paquets viennent de $GITHUB_SHA : rien n'est créé"
+            exit 1
+          fi
           gh release create "$ETIQUETTE" "${options[@]}" \
             "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
             "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
