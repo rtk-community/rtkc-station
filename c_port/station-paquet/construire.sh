@@ -13,12 +13,13 @@
 #
 # Le programme porte le numéro de c_port/station/VERSION (ST_VERSION de station/station.mk). La
 # version du paquet est ce numéro par défaut ; une version donnée de la forme X.Y.Z (paquet publié)
-# ou X.Y.Z-rcN (version candidate, N de 1 à 9) doit porter ce numéro. Le programme d'une version
-# candidate annonce « X.Y.Z-rcN », comme son paquet (--version, /health, annonces au hub,
-# rapports) : la mise à jour signée la classe avant X.Y.Z et avant la candidate suivante (SemVer,
-# c_port/station-majour/src/st_update.c). Au-delà de rc9 l'ordre serait faux (« rc10 » se classe
-# avant « rc2 ») : refusé. Toute autre forme (« dev », « 1.0.0-essai ») ne nomme qu'un paquet
-# d'essai, dont le programme annonce le numéro de VERSION.
+# ou X.Y.Z-rc.N (version candidate, N entier à partir de 1) doit porter ce numéro. Le programme
+# d'une version candidate annonce « X.Y.Z-rc.N », comme son paquet (--version, /api/status,
+# annonces au hub, rapports) : la mise à jour signée la classe avant X.Y.Z et avant la candidate
+# suivante, rc.9 avant rc.10 (SemVer, c_port/station-majour/src/st_update.c). La forme collée
+# « X.Y.Z-rcN » est refusée : SemVer la compare comme un texte (« rc10 » avant « rc2 »). Toute
+# autre forme (« dev », « 1.0.0-essai ») ne nomme qu'un paquet d'essai, dont le programme annonce
+# le numéro de VERSION.
 # Publication : docs/publication.md (flux .github/workflows/publication.yml).
 #
 # Produit <sortie>/rtkc-station-c-<version>-<cible>.tar.gz (cible : aarch64-unknown-linux-musl,
@@ -37,7 +38,8 @@
 #
 # Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings.
 # Variables : ALPINE_IMAGE, ALPINE_MIROIR, RACINE (racine Alpine déjà posée, réutilisée),
-# CONSTRUCTION_DIR (dossier de compilation).
+# CONSTRUCTION_DIR (dossier de compilation), CONSTRUIRE_CONTROLE_SEUL=1 (contrôle de la version
+# seulement, rien n'est construit).
 set -euo pipefail
 
 ICI="$(cd "$(dirname "$0")" && pwd)"
@@ -52,21 +54,29 @@ case "$ARCH" in
 esac
 case "$VERSION" in ''|*[!0-9A-Za-z._+-]*) echo "version invalide : $VERSION" >&2; exit 2 ;; esac
 case "$NUMERO" in ''|*[!0-9.]*) echo "c_port/station/VERSION invalide : $NUMERO" >&2; exit 2 ;; esac
-# Paquet publié (X.Y.Z) ou version candidate (X.Y.Z-rcN) : même numéro que c_port/station/VERSION,
+# Paquet publié (X.Y.Z) ou version candidate (X.Y.Z-rc.N) : même numéro que c_port/station/VERSION,
 # sinon le programme dirait une autre version que son paquet. ANNONCE : ce que dit le programme.
 ANNONCE="$NUMERO"
-if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'; then
-  if [ "${VERSION%-rc*}" != "$NUMERO" ]; then
-    echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
-    echo "(c_port/station/VERSION, par une modification relue : docs/publication.md)" >&2
-    exit 2
-  fi
-  if ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[1-9])?'; then
-    echo "version candidate $VERSION refusée : rc1 à rc9 seulement (au-delà, la mise à jour signée classerait mal les candidates)" >&2
-    exit 2
-  fi
-  ANNONCE="$VERSION"
-fi
+case "$VERSION" in
+  "$NUMERO") ANNONCE="$VERSION" ;;
+  *)
+    if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc\.?[0-9]*(\.[0-9]+)*)?'; then
+      # Forme d'une version publiée ou candidate : elle doit être exacte.
+      if [ "${VERSION%%-rc*}" != "$NUMERO" ]; then
+        echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
+        echo "(c_port/station/VERSION, par une modification relue : docs/publication.md)" >&2
+        exit 2
+      fi
+      if ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*'; then
+        echo "version candidate $VERSION refusée : « X.Y.Z-rc.N » attendu, N entier à partir de 1, sans zéro devant (la forme collée « rcN » classerait mal les candidates à la mise à jour signée)" >&2
+        exit 2
+      fi
+      ANNONCE="$VERSION"
+    fi ;;
+esac
+# Contrôle seul (essai de tools/version_publication.py) : dit ce que le programme annoncerait,
+# sans rien construire.
+if [ "${CONSTRUIRE_CONTROLE_SEUL:-0}" = 1 ]; then echo "annonce=$ANNONCE"; exit 0; fi
 IMAGE="${ALPINE_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
 MIROIR="${ALPINE_MIROIR:-https://dl-cdn.alpinelinux.org/alpine/v3.22/main}"
 mkdir -p "$OUT"
