@@ -58,7 +58,7 @@ die() { printf '\nÉCHEC : %s\n' "$*" >&2; exit 1; }
 # trois scripts qui vérifient un paquet publié (deploy/station/install.sh, deploy/station/
 # mettre-a-jour.sh, c_port/station-paquet/mettre-a-jour.sh) : « tools/signature_publication.py
 # depot » le contrôle, deploy/station/test-signature-paquet.py l'essaie.
-CLE_PUBLICATION=""
+CLE_PUBLICATION="ed25519:TLGx94ZQeCJB8BQjmCJmFZVITLA/xBTSfpEp6g6Sc8U="
 # Version minimale acceptée (plancher) : un paquet publié d'une version antérieure est refusé, même
 # bien signé. Une signature dit qu'un paquet vient du projet, pas qu'il est encore bon : sans
 # plancher, celui qui tient la page des versions sans la clé privée pourrait proposer une ancienne

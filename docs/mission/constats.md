@@ -14,7 +14,7 @@ récepteurs et des faux casters sur 127.0.0.1 : **aucun matériel réel**.
 > `SHA256SUMS` avant d'installer un paquet publié, et le flux de publication signe
 > ([`docs/publication.md`](../publication.md)). `install.sh` cherche désormais l'étiquette
 > `v<version>`, celle que crée le flux, et non plus `station-v<version>`. Il n'y a toujours aucune
-> version publiée : la clé de publication reste à créer.
+> version publiée ; la clé de publication est en service depuis le 23 décembre 2026.
 
 Classement : **PROUVÉ** (le défaut existe dans la version actuelle) · **CORRIGÉ** (corrigé dans
 `main` depuis l'audit) · **FAUX** (le constat ne correspond pas à la version actuelle) · **À

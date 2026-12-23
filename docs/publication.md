@@ -437,9 +437,9 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 
 ## 7. Limites connues
 
-- **La clé de publication n'existe pas encore.** Tant que les étapes 3 à 5 du paragraphe 2 ne
-  sont pas faites, le flux refuse toute étiquette et les scripts refusent tout paquet publié.
-  La signature et sa vérification n'ont été essayées qu'avec des clés jetables.
+- **Aucune version n'a encore été publiée.** La clé de publication est en service depuis le
+  23 décembre 2026 (paragraphe 8), mais le flux n'a pas encore tourné dans GitHub : la signature
+  et sa vérification n'ont été essayées qu'avec des clés jetables.
 - **Il faut OpenSSL 3 sur la machine** pour vérifier une signature : c'est la version de
   Raspberry Pi OS 12 « Bookworm », de Debian 12 et d'Ubuntu 24.04. La vérification a été essayée
   avec OpenSSL 3.0.13 (Ubuntu 24.04) seulement, pas sur un Raspberry Pi. Sur un système plus
@@ -499,8 +499,8 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 
 ## 8. Clé de publication : perte, vol, remplacement
 
-Clé publique en service : aucune pour l'instant (paragraphe 2, étapes 3 à 5). Quand elle
-existera, elle sera écrite ici, avec sa date, et chaque remplacement y ajoutera une ligne.
+Clé publique en service : `ed25519:TLGx94ZQeCJB8BQjmCJmFZVITLA/xBTSfpEp6g6Sc8U=`, depuis le 23 décembre 2026. Chaque
+remplacement ajoutera une ligne ici, avec sa date.
 
 Version minimale acceptée par les scripts : aucune pour l'instant (`VERSION_MINIMALE=""`).
 
