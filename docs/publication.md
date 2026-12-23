@@ -9,10 +9,16 @@ télécharge un paquet.
 une version **en brouillon**, que le public ne voit pas. Une personne la relit et la publie à la
 main.
 
-**État au moment où cette page est écrite :** le flux n'a encore jamais tourné dans GitHub. Sa
-syntaxe et ses scripts ont été contrôlés, mais la construction réelle des paquets (docker, image
-Alpine, compilation croisée) n'a pas été rejouée. Le premier lancement doit donc être un **essai à
-blanc** (paragraphe 4, étape 3).
+**Aucune version sans signature.** Les paquets sont signés, et l'installation vérifie la
+signature avant d'installer. Tant que la clé de publication n'est pas créée et déposée
+(paragraphe 2), le flux refuse de créer une version, et les scripts d'installation refusent tout
+paquet publié.
+
+**État au moment où cette page est écrite :** la clé de publication n'existe pas encore, et le
+flux n'a encore jamais tourné dans GitHub. Sa syntaxe et ses scripts ont été contrôlés, la
+signature et sa vérification ont été essayées avec des clés jetables, mais la construction réelle
+des paquets (docker, image Alpine, compilation croisée) n'a pas été rejouée. Le premier lancement
+doit donc être un **essai à blanc** (paragraphe 4, étape 3).
 
 ## 1. Ce que fait le flux, et qui fait quoi
 
@@ -23,19 +29,22 @@ la main dans l'onglet « Actions ». Il ne démarre jamais pour une « pull requ
 | Qui | Fait quoi |
 | --- | --- |
 | Le mainteneur | prépare les notes et le journal, vérifie que les essais sont verts, pose l'étiquette, relit le brouillon, clique sur « Publier » |
-| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent, si `CHANGELOG.md` ne cite pas la version ou si le commit n'est pas dans `main` |
+| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent, si `CHANGELOG.md` ne cite pas la version, si le commit n'est pas dans `main`, si la clé publique de publication n'est pas dans le dépôt ou si un script d'installation porte une autre clé |
 | Le flux, tâche « paquet » (trois fois) | construit le paquet `aarch64`, `armv7` et `x86_64` avec `c_port/station-paquet/construire.sh`, puis le relit : contenu, programme statique de la bonne architecture, qui démarre et annonce le bon numéro |
-| Le flux, tâche « brouillon » | calcule `SHA256SUMS`, écrit les notes, crée la version GitHub **en brouillon** avec les trois paquets |
+| Le flux, tâche « brouillon » | calcule `SHA256SUMS`, le signe avec la clé privée (`SHA256SUMS.sig`), vérifie cette signature avec la clé publique du dépôt et avec `install.sh --verifier`, écrit les notes, crée la version GitHub **en brouillon** avec les trois paquets, `SHA256SUMS` et `SHA256SUMS.sig` |
 | Un relecteur (si l'environnement est protégé, paragraphe 2) | donne son accord avant que la tâche « brouillon » démarre |
-| L'utilisateur | vérifie l'empreinte du paquet qu'il a téléchargé (paragraphe 5) |
+| Le script d'installation | vérifie la signature de `SHA256SUMS`, puis l'empreinte du paquet, avant d'installer ; refuse un paquet non signé ou mal signé |
+| L'utilisateur | peut refaire lui-même cette vérification sur le paquet qu'il a téléchargé (paragraphe 5) |
 
-Les tâches « version » et « paquet » n'ont que le droit de lire le dépôt. Seule la tâche
-« brouillon » peut écrire, et elle n'exécute aucun code de construction.
+Les tâches « version » et « paquet » n'ont que le droit de lire le dépôt, et ne voient jamais la
+clé privée. Seule la tâche « brouillon » peut écrire et reçoit la clé privée ; elle n'exécute
+aucun code de construction.
 
 ## 2. Réglages à faire une fois dans GitHub
 
-Ces réglages ne sont pas dans le dépôt : ils se font dans les paramètres du dépôt, par une
-personne qui en a les droits. Le flux fonctionne sans eux, mais ils ajoutent une barrière.
+Ces réglages se font une fois, par le responsable du dépôt. Les deux premiers sont dans les
+paramètres de GitHub. Les trois suivants créent la clé de publication : sans eux, aucune version
+ne peut être créée.
 
 1. **Environnement `publication`** (Settings › Environments). GitHub le crée vide au premier
    lancement s'il n'existe pas. À régler :
@@ -44,7 +53,70 @@ personne qui en a les droits. Le flux fonctionne sans eux, mais ils ajoutent une
    - ne pas autoriser les administrateurs à passer outre.
 2. **Protection des étiquettes `v*`** (Settings › Rules › Rulesets, cible « tags ») : création
    réservée aux mainteneurs, suppression et déplacement interdits.
-3. Aucun secret n'est nécessaire aujourd'hui : les paquets ne sont pas signés (paragraphe 7).
+3. **Créer la clé de publication.** À faire par le responsable, seul, sur son propre
+   ordinateur, dans un terminal. **Jamais dans une conversation avec un assistant, jamais dans
+   un message, jamais dans un journal ni une capture d'écran** : une clé privée qui a été
+   affichée ou copiée ailleurs est à considérer comme perdue.
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm ed25519 -out cle-publication-station.pem
+   ```
+
+   Le fichier `cle-publication-station.pem` est la **clé privée**. Elle ne doit être lisible que
+   par vous (`ls -l` doit montrer `-rw-------`). Faites-en deux copies hors ligne (par exemple
+   deux clés USB rangées à deux endroits). Ne la mettez ni dans le dépôt, ni dans un espace de
+   stockage en ligne, ni dans un courriel.
+
+   La **clé publique**, elle, peut être montrée à tout le monde. Pour l'afficher :
+
+   ```sh
+   printf 'ed25519:%s\n' "$(openssl pkey -in cle-publication-station.pem -pubout -outform DER | tail -c 32 | base64)"
+   ```
+
+   La réponse est une ligne de la forme `ed25519:` suivie de 44 caractères. Depuis une copie du
+   dépôt, `python3 -I tools/signature_publication.py cle-publique --cle-privee cle-publication-station.pem`
+   donne la même ligne.
+
+4. **Déposer la clé privée dans GitHub**, comme secret de l'environnement `publication` (et pas
+   comme secret du dépôt : seule la tâche « brouillon », après l'accord des relecteurs, doit la
+   recevoir). Nom exact du secret : `CLE_PUBLICATION_STATION`. Valeur : tout le contenu du
+   fichier `cle-publication-station.pem`, lignes `-----BEGIN PRIVATE KEY-----` et
+   `-----END PRIVATE KEY-----` comprises.
+   - Dans GitHub : Settings › Environments › `publication` › « Add environment secret » ; ouvrir
+     le fichier dans un éditeur de texte et coller son contenu.
+   - Ou, avec l'outil `gh`, sans que la clé passe par l'écran ni par l'historique du terminal :
+
+     ```sh
+     gh secret set CLE_PUBLICATION_STATION --env publication --repo rtk-community/rtkc-station < cle-publication-station.pem
+     ```
+
+   GitHub ne montre plus jamais la valeur d'un secret : gardez vos copies hors ligne. Une fois
+   le secret déposé et les copies faites, effacez le fichier de l'ordinateur
+   (`shred -u cle-publication-station.pem`).
+
+5. **Déposer la clé publique dans le dépôt**, par une modification relue comme les autres
+   (« pull request »). Elle va à quatre endroits, qui doivent porter la même ligne : le fichier
+   `deploy/station/cle-publication.pub`, et la ligne `CLE_PUBLICATION="…"` de chacun des trois
+   scripts qui vérifient un paquet. Depuis la racine d'une copie du dépôt :
+
+   ```sh
+   cle='ed25519:…'        # la ligne affichée à l'étape 3
+   printf '%s\n' "$cle" > deploy/station/cle-publication.pub
+   sed -i "s#^CLE_PUBLICATION=\".*\"\$#CLE_PUBLICATION=\"$cle\"#" \
+     deploy/station/install.sh deploy/station/mettre-a-jour.sh c_port/station-paquet/mettre-a-jour.sh
+   python3 -I tools/signature_publication.py depot
+   python3 -I deploy/station/test-signature-paquet.py
+   ```
+
+   L'avant-dernière commande doit répondre « clé de publication : ed25519:…, la même dans 3
+   scripts ». Le relecteur compare la clé de la modification avec celle que le responsable lui
+   donne par un autre canal (de vive voix, par exemple) : c'est cette relecture qui garantit
+   que la clé du dépôt est bien la sienne.
+
+Pourquoi la clé est écrite dans les scripts : un paquet, son `SHA256SUMS` et sa signature sont
+téléchargés au même endroit. Si la clé publique venait aussi de là, celui qui remplacerait le
+paquet remplacerait la clé avec. Elle vient donc du dépôt, avec le script d'installation.
 
 ## 3. Numéros de version
 
@@ -92,10 +164,12 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc1
    ```
 
 5. **Suivre le flux** dans l'onglet « Actions ». Si l'environnement `publication` demande un
-   accord, le donner quand les trois paquets sont construits.
+   accord, le donner quand les trois paquets sont construits : c'est cet accord qui donne la
+   clé privée à la tâche « brouillon ».
 6. **Relire le brouillon** dans « Releases » : trois fichiers `.tar.gz`, un fichier `SHA256SUMS`,
-   les notes, la case « pre-release » cochée pour une version candidate. Télécharger au moins un
-   paquet et le vérifier comme au paragraphe 5. L'essayer sur une machine si possible. Si un
+   un fichier `SHA256SUMS.sig`, les notes (elles citent la clé publique), la case « pre-release »
+   cochée pour une version candidate. Télécharger au moins un paquet et le vérifier comme au
+   paragraphe 5. L'essayer sur une machine si possible. Si un
    paquet a été essayé sur une machine, corriger dans le brouillon la phrase des notes qui dit
    que les paquets n'ont été installés nulle part : dire sur quelle machine et ce qui a été vu.
 7. **Publier** : bouton « Publish release ». C'est le seul geste qui rend la version publique.
@@ -106,8 +180,12 @@ supprimer d'abord (paragraphe 6).
 
 ## 5. Vérifier un paquet téléchargé
 
-Téléchargez le paquet de votre machine et le fichier `SHA256SUMS` depuis la page de la version,
-dans le même dossier.
+Chaque version porte trois sortes de fichiers : les paquets, `SHA256SUMS` (l'empreinte de chaque
+paquet) et `SHA256SUMS.sig` (la signature de `SHA256SUMS` par la clé de publication). Vérifier un
+paquet, c'est vérifier la signature de `SHA256SUMS`, puis l'empreinte du paquet.
+
+Téléchargez depuis la page de la version, dans le même dossier : le paquet de votre machine,
+`SHA256SUMS` et `SHA256SUMS.sig`.
 
 | Machine | Paquet |
 | --- | --- |
@@ -115,21 +193,41 @@ dans le même dossier.
 | Raspberry Pi et autres ARM 32 bits | `rtkc-station-c-<version>-armv7-unknown-linux-musleabihf.tar.gz` |
 | PC 64 bits | `rtkc-station-c-<version>-x86_64-unknown-linux-musl.tar.gz` |
 
-Puis, dans ce dossier :
+**Avec le script d'installation.** Prenez `install.sh` dans le dépôt (pas dans le paquet que vous
+voulez vérifier), puis, dans le dossier des trois fichiers :
 
 ```sh
-sha256sum -c --ignore-missing SHA256SUMS
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+bash install.sh --verifier rtkc-station-c-<version>-<cible>.tar.gz
 ```
 
-La commande doit répondre `OK` pour votre paquet. Sinon, n'installez pas : le fichier est abîmé ou
-n'est pas celui de la version.
+Rien n'est installé, et `sudo` n'est pas nécessaire. La réponse attendue est une ligne
+« signature de publication vérifiée (clé ed25519:…), empreinte de … vérifiée ». Toute autre
+réponse (« signature absente », « signature fausse », « empreinte SHA-256 fausse »…) veut dire :
+n'installez pas ce fichier.
 
-Comparez aussi l'empreinte avec celle qui est écrite dans les notes de la version, sur la page
-GitHub.
+**À la main, avec `openssl` seulement** (OpenSSL 3). La clé publique est la ligne du fichier
+[`deploy/station/cle-publication.pub`](../deploy/station) du dépôt ; elle est aussi citée dans
+les notes de chaque version.
 
-**Ce que cette vérification prouve, et ce qu'elle ne prouve pas.** Elle prouve que le fichier est
-arrivé entier et qu'il est celui de la page. Elle ne prouve pas qui l'a fabriqué : `SHA256SUMS`
-vient du même endroit que le paquet, et les paquets ne sont pas signés.
+```sh
+cle='ed25519:…'        # la ligne de deploy/station/cle-publication.pub
+{ printf '\060\052\060\005\006\003\053\145\160\003\041\000'; printf '%s' "${cle#ed25519:}" | base64 -d; } > cle-publication.der
+sed 's/^ed25519://' SHA256SUMS.sig | base64 -d > SHA256SUMS.sig.bin
+openssl pkeyutl -verify -pubin -inkey cle-publication.der -keyform DER -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig.bin \
+  && sha256sum -c --ignore-missing SHA256SUMS
+```
+
+La première réponse doit être `Signature Verified Successfully`, la seconde `OK` pour votre
+paquet. (La deuxième ligne remet la clé au format qu'attend `openssl` : un en-tête fixe de 12
+octets, puis les 32 octets de la clé.)
+
+**Ce que cette vérification prouve, et ce qu'elle ne prouve pas.** Elle prouve que le paquet est
+celui que le flux de publication du dépôt a signé : quelqu'un qui remplacerait les fichiers de la
+page de téléchargement, sans la clé privée, serait refusé. Elle ne prouve rien si le dépôt
+lui-même, ou la clé privée, est tombé entre d'autres mains : la clé publique et le script
+viennent du dépôt. Comparez la clé affichée avec celle des notes de la version précédente : elle
+ne change que par une annonce (paragraphe 8).
 
 Pour installer depuis le paquet vérifié :
 
@@ -141,12 +239,22 @@ less install.sh                       # le lire avant de le lancer
 sudo bash install.sh --binary ./rtkc-station
 ```
 
+Avec `--binary`, le script ne vérifie plus rien : il installe le programme que vous lui donnez.
+C'est la seule dérogation, faite pour un programme construit sur place ou sorti d'un paquet que
+vous venez de vérifier.
+
 Sauf avec `--sans-pare-feu`, `install.sh` télécharge aussi l'outil du pare-feu depuis le dépôt
 `rtkc-hub` (révision et empreinte SHA-256 fixées dans le script) : il faut `curl` et un accès à
 Internet. Sans Internet, ajoutez `--sans-pare-feu` et réglez le pare-feu vous-même.
 
 Sur une Station déjà en service, utilisez `bash mettre-a-jour.sh` à la place de la dernière ligne :
-il contrôle la configuration avant tout changement et prépare le retour arrière.
+il contrôle la configuration avant tout changement et prépare le retour arrière. Laissez
+`SHA256SUMS`, `SHA256SUMS.sig` et l'archive `.tar.gz` à côté du dossier décompressé : le script
+refait la vérification de la signature et de l'empreinte, et s'arrête sans rien changer si elle
+échoue. Ce contrôle rattrape une erreur de fichier ; il ne remplace pas la vérification
+ci-dessus, faite avant de décompresser, parce que `mettre-a-jour.sh` vient du paquet lui-même.
+Pour un paquet que vous avez construit vous-même (`construire.sh`), qui n'a pas de signature :
+`bash mettre-a-jour.sh --paquet-non-publie`.
 
 Le script d'installation en ligne (sans `--binary`) ne trouve pas encore ces versions : voir le
 paragraphe 7.
@@ -181,13 +289,21 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 
 ## 7. Limites connues
 
-- **Pas de signature.** Le dépôt n'a ni clé publique de publication ni contrôle d'une signature à
-  l'installation. Le flux ne signe donc pas, et le dit dans les notes de chaque version. Il faut
-  d'abord décider : quelle clé (distincte de celle d'un hub), où la garder, et quel format le
-  script d'installation saura vérifier. La clé privée irait dans un secret de l'environnement
-  `publication`, jamais dans le dépôt. Le jour où une clé publique est versionnée à
-  l'emplacement `deploy/station/cle-publication.pub`, le flux s'arrête tant que la signature n'y a
-  pas été écrite : il ne produira pas de paquets non signés en silence.
+- **La clé de publication n'existe pas encore.** Tant que les étapes 3 à 5 du paragraphe 2 ne
+  sont pas faites, le flux refuse toute étiquette et les scripts refusent tout paquet publié.
+  La signature et sa vérification n'ont été essayées qu'avec des clés jetables.
+- **Il faut OpenSSL 3 sur la machine** pour vérifier une signature : c'est la version de
+  Raspberry Pi OS 12 « Bookworm », de Debian 12 et d'Ubuntu 24.04. La vérification a été essayée
+  avec OpenSSL 3.0.13 (Ubuntu 24.04) seulement, pas sur un Raspberry Pi. Sur un système plus
+  ancien (OpenSSL 1.1), le script s'arrête et le dit : vérifiez alors le paquet sur un autre
+  ordinateur, puis installez avec `--binary`.
+- **La signature ne couvre que les paquets publiés.** `--from-source` construit le code de la
+  branche `main` pris par `git`, et `--binary` installe ce qu'on lui donne : ni l'un ni l'autre
+  ne vérifie de signature. Avec `--binary` ou `--from-source`, si aucun lanceur n'est à côté du
+  script ni déjà installé, `install.sh` le télécharge depuis la branche `main`, sans contrôle.
+- **`mettre-a-jour.sh` vient du paquet qu'il vérifie.** Son contrôle rattrape une erreur de
+  fichier, pas un paquet fabriqué par quelqu'un d'autre : la vraie vérification est celle du
+  paragraphe 5, avant de décompresser.
 - **Le script d'installation en ligne ne trouve pas ces versions.** `deploy/station/install.sh`
   cherche une étiquette de la forme `station-vX.Y.Z`, et ne lit que la dernière version
   définitive ; le flux crée des étiquettes `vX.Y.Z`. Tant que l'un des deux n'est pas aligné sur
@@ -212,3 +328,40 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
 - **Pas d'attestation de provenance GitHub** pour l'instant.
 - **Un essai à blanc ne laisse pas de fichier à télécharger** : il dit seulement si la
   construction et les contrôles passent.
+
+## 8. Clé de publication : perte, vol, remplacement
+
+Clé publique en service : aucune pour l'instant (paragraphe 2, étapes 3 à 5). Quand elle
+existera, elle sera écrite ici, avec sa date, et chaque remplacement y ajoutera une ligne.
+
+**Changer de clé** se fait toujours de la même façon : nouvelle clé (paragraphe 2, étape 3),
+nouveau secret à la place de l'ancien (étape 4), nouvelle clé publique dans le dépôt et dans les
+trois scripts par une modification relue (étape 5), une ligne dans cette page et dans
+`CHANGELOG.md`, puis une nouvelle version signée avec la nouvelle clé. Les scripts ne portent
+qu'une clé : dès que la modification est dans `main`, l'ancienne n'est plus acceptée par
+`install.sh`.
+
+**La clé privée est perdue** (plus aucune copie, mais personne d'autre ne l'a) :
+
+1. plus aucune version ne peut être signée avec elle ; changer de clé comme ci-dessus ;
+2. les versions déjà publiées restent bonnes, mais les nouveaux scripts ne les acceptent plus :
+   l'écrire en tête de leurs notes, avec l'ancienne clé publique pour qui veut les vérifier à
+   la main (paragraphe 5) ;
+3. publier une nouvelle version, signée avec la nouvelle clé.
+
+**La clé privée a pu être vue ou copiée par quelqu'un d'autre** (ordinateur perdu, clé affichée
+dans une conversation ou un journal, compte GitHub compromis, doute sérieux) :
+
+1. tout de suite : supprimer le secret `CLE_PUBLICATION_STATION` de l'environnement
+   `publication` ;
+2. repasser en brouillon les versions signées depuis la date du doute
+   (`gh release edit vX.Y.Z --draft`), et contrôler que les fichiers des versions plus anciennes
+   n'ont pas changé (leurs empreintes sont dans leurs notes) ;
+3. changer de clé comme ci-dessus, sans attendre ;
+4. l'annoncer : en tête des notes des versions concernées, dans `CHANGELOG.md`, et par le canal
+   de [`SECURITY.md`](../SECURITY.md). Dire à partir de quelle date une signature de l'ancienne
+   clé ne vaut plus rien, et demander de reprendre `install.sh` dans le dépôt ;
+5. publier une nouvelle version signée avec la nouvelle clé.
+
+Une copie ancienne d'`install.sh` gardée sur une machine continue d'accepter l'ancienne clé :
+c'est pour cela qu'il faut l'annoncer, et toujours reprendre le script dans le dépôt.
