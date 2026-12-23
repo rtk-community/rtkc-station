@@ -63,12 +63,24 @@ def verifier(nom, obtenu, attendu):
         print(f'ÉCART {nom} : obtenu {obtenu!r}, attendu {attendu!r}')
 
 
-def port_libre():
-    s = socket.socket()
-    s.bind(('127.0.0.1', 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+def ports_libres(n):
+    """n ports libres, tous différents. Les n prises restent ouvertes ensemble jusqu'à la fin du
+    choix : le système ne peut donc pas rendre deux fois le même numéro. Pris l'un après l'autre,
+    chacun relâché avant le suivant, deux services du banc pouvaient recevoir le même port ; le
+    client web parlait alors au faux récepteur, qui envoie du binaire."""
+    prises = []
+    try:
+        for _ in range(n):
+            s = socket.socket()
+            s.bind(('127.0.0.1', 0))
+            prises.append(s)
+        ports = [s.getsockname()[1] for s in prises]
+    finally:
+        for s in prises:
+            s.close()
+    if len(set(ports)) != n:
+        raise SystemExit(f'ports du banc non distincts : {ports}')
+    return ports
 
 
 class FauxRecepteur:
@@ -155,8 +167,8 @@ class Station:
     def __init__(self, nom, reglages=None, brut=None):
         self.dossier = os.path.join(RACINE, nom)
         os.makedirs(self.dossier)
-        self.port, self.sortie = port_libre(), port_libre()
-        self.rx = FauxRecepteur(port_libre())
+        self.port, self.sortie, port_rx = ports_libres(3)
+        self.rx = FauxRecepteur(port_rx)
         with open(os.path.join(self.dossier, 'station.toml'), 'w') as f:
             f.write(CONFIG.format(port=self.port, recepteur=self.rx.port, sortie=self.sortie))
         if reglages is not None:
