@@ -12,8 +12,10 @@
 #   c_port/station-paquet/construire.sh <aarch64|armv7|x86_64> <dossier de sortie> [version]
 #
 # Le programme porte le numéro de c_port/station/VERSION (ST_VERSION de station/station.mk). La
-# version du paquet est ce numéro par défaut ; une version donnée de la forme X.Y.Z doit lui être
-# égale (paquet publié), toute autre forme (« dev », « 0.0.0-essai ») ne nomme qu'un paquet d'essai.
+# version du paquet est ce numéro par défaut ; une version donnée de la forme X.Y.Z (paquet publié)
+# ou X.Y.Z-rcN (version candidate : le paquet dit « rcN », le programme annonce X.Y.Z) doit porter
+# ce numéro, toute autre forme (« dev », « 0.0.0-essai ») ne nomme qu'un paquet d'essai.
+# Publication : docs/publication.md (flux .github/workflows/publication.yml).
 #
 # Produit <sortie>/rtkc-station-c-<version>-<cible>.tar.gz (cible : aarch64-unknown-linux-musl,
 # armv7-unknown-linux-musleabihf ou x86_64-unknown-linux-musl, les noms que lit
@@ -46,11 +48,11 @@ case "$ARCH" in
 esac
 case "$VERSION" in ''|*[!0-9A-Za-z._+-]*) echo "version invalide : $VERSION" >&2; exit 2 ;; esac
 case "$NUMERO" in ''|*[!0-9.]*) echo "c_port/station/VERSION invalide : $NUMERO" >&2; exit 2 ;; esac
-# Paquet publié (X.Y.Z) : même numéro que c_port/station/VERSION (relevé par
-# tools/paquet/nouvelle-version.sh), sinon le programme dirait une autre version que son paquet.
-if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' && [ "$VERSION" != "$NUMERO" ]; then
+# Paquet publié (X.Y.Z) ou version candidate (X.Y.Z-rcN) : même numéro que c_port/station/VERSION,
+# sinon le programme dirait une autre version que son paquet.
+if printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?' && [ "${VERSION%-rc*}" != "$NUMERO" ]; then
   echo "version $VERSION différente de c_port/station/VERSION ($NUMERO) : relever d'abord le numéro" >&2
-  echo "(tools/paquet/nouvelle-version.sh station $VERSION)" >&2
+  echo "(c_port/station/VERSION, par une modification relue : docs/publication.md)" >&2
   exit 2
 fi
 IMAGE="${ALPINE_IMAGE:-alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f}"
