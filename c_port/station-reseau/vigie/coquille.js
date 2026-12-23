@@ -213,6 +213,9 @@ var Vigie = (function () {
       "etat-liaisons.html": "RTK rovers NTRIP caster",
       "etat-ciel.html": "satellites antenne C/N0 CN0",
       "connexion.html": "connexion login",
+      "reglages-station.html": "identité USB notifications courriel webhook Telegram ntfy catalogue IGS",
+      "reglages-avance.html": "import export modèle base voisine horloge réinitialisation",
+      "systeme-recepteurs.html": "micrologiciel relais expérimental",
       "systeme-disques.html": "espace disque stockage storage",
       "systeme-maj.html": "logiciel software",
       "systeme-arret.html": "redémarrer reboot restart",
@@ -223,7 +226,8 @@ var Vigie = (function () {
     function groupe(titre, entrees, repere) {
       var liens = entrees.filter(function (l) { return FAITES[l[0].split("#")[0]]; }).map(function (l) {
         var termes = [titre, repere, l[1], l[2], synonymes[l[0]]].join(" ");
-        return '<a href="' + esc(l[0]) + '" data-index="' + esc(cle(termes)) + '">' + esc(l[1]) + '</a>';
+        var large = l[1].length > 32 ? ' class="index-long"' : "";
+        return '<a href="' + esc(l[0]) + '"' + large + ' data-index="' + esc(cle(termes)) + '">' + esc(l[1]) + '</a>';
       });
       if (liens.length) { groupes.push('<section><h3>' + esc(titre) + '</h3>' + liens.join("") + '</section>'); }
     }
@@ -240,9 +244,11 @@ var Vigie = (function () {
       } else if (page === "diagnostics.html") {
         items.unshift(["diagnostics-acces.html", fr ? "Journal des accès" : "Access log"], ["osnma.html", "Galileo OSNMA"]);
       } else if (page === "enregistrements.html") {
+        items.push(["enregistrements.html#depot", fr ? "Dépôt RINEX" : "RINEX upload", "rclone transfert upload"]);
         items.unshift(["enregistrements.html#enr-jours", fr ? "Journées et contrôle RINEX" : "Daily files and RINEX check"]);
       } else if (page === "systeme.html") {
-        items.push(["systeme-entretien.html", fr ? "Entretien des récepteurs" : "Receiver maintenance"],
+        items.push(["systeme-maj.html#retour-version", fr ? "Comprendre le retour de version" : "How version rollback works", "retour arrière rollback"],
+          ["systeme-entretien.html", fr ? "Entretien des récepteurs" : "Receiver maintenance"],
           ["systeme-sauvegardes.html#creer", fr ? "Préparer une sauvegarde" : "Prepare a backup"],
           ["systeme-sauvegardes.html#comparer", fr ? "Comparer et télécharger une copie" : "Compare and download a copy"],
           ["systeme-sauvegardes.html#chiffree", fr ? "Restaurer hors Station" : "Restore off station"],
@@ -256,6 +262,7 @@ var Vigie = (function () {
     rx.forEach(function (c, i) {
       var r = "r" + (i + 1), fichiers = "enregistrements-" + r + ".html";
       var items = [
+        ["accueil.html#" + r, fr ? "Vue d’ensemble" : "Overview", "accueil home"],
         ["etat-ciel.html#" + r, fr ? "Ciel et signal" : "Sky and signal", synonymes["etat-ciel.html"]],
         ["etat-position.html#" + r, "Position"],
         ["etat-position.html#moyenne-" + r, fr ? "Nouvelle moyenne" : "New average"],
@@ -269,7 +276,7 @@ var Vigie = (function () {
         return;
       }
       var cible = "r" + rang, reg = rang === 1 ? "reglages.html" : "reglages-" + cible + ".html";
-      items.unshift([reg, fr ? "Réglages" : "Settings"], [reg + "#ajouter", fr ? "Ajouter une sortie" : "Add output", "port série serial TCP NTRIP caster"],
+      items.unshift([reg, fr ? "Réglages" : "Settings", "antenne radôme hauteur centre de phase débit secours"], [reg + "#ajouter", fr ? "Ajouter une sortie" : "Add output", "port série serial TCP NTRIP caster"],
         [reg + "#enregistrement", fr ? "Régler l’enregistrement" : "Recording settings", "RINEX RTCM"]);
       items.push(
         ["systeme-entretien.html#" + cible, fr ? "Entretien" : "Maintenance"],

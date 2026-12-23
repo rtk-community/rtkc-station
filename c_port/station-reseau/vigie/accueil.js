@@ -26,7 +26,28 @@
   var NOM_SYS = { G: "GPS", E: "Galileo", R: "GLONASS", C: "BeiDou", J: "QZSS", I: "NavIC", S: "SBAS" };
   var ORDRE_SYS = ["G", "E", "R", "C", "J", "I", "S"];
 
-  var choix = 0; // récepteur détaillé (rang dans la liste des chaînes)
+  var choix = 0, nbChaines = 0, rendre; // récepteur détaillé (rang dans la liste des chaînes)
+  function selection() {
+    var m = /^#r([1-9][0-9]?)$/.exec(location.hash);
+    var k = m ? Number(m[1]) - 1 : location.hash ? choix : 0;
+    return k < nbChaines ? k : 0;
+  }
+  function montrerDetail() {
+    if (location.hash !== "#r" + (choix + 1) || !nbChaines) { return; }
+    // Une sélection répétée peut arriver pendant que le dialogue se ferme.
+    function atteindre() {
+      var detail = document.querySelector("main [data-detail-rx]");
+      if (!detail || location.hash !== "#r" + (choix + 1)) { return; }
+      detail.scrollIntoView({ block: "center", behavior: "instant" });
+      detail.focus({ preventScroll: true });
+    }
+    if (document.querySelector("dialog[open]")) { requestAnimationFrame(atteindre); }
+    else { atteindre(); }
+  }
+  window.addEventListener("hashchange", function () {
+    if (rendre && selection() !== choix) { rendre(); }
+    montrerDetail();
+  });
   var INTERVALLE = 5000, debit = null;
 
   var ICON = {
@@ -479,7 +500,8 @@
     var ids = o.chaines(d);
     var chs = (Array.isArray(st.pipelines) ? st.pipelines : []).slice(0, 64);
     if (!o.muet()) { majDebit(chs, st, o.recu()); }
-    if (choix >= chs.length) { choix = 0; }
+    nbChaines = chs.length;
+    choix = selection();
     var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
     var etats = chs.map(function (p) { return etatChaine(p, al); });
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
@@ -597,34 +619,37 @@
 
   function recepteurs(lg, chs, etats, info, vg, pts) {
     var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
+    var derive = lg === "fr" ? "Flux dérivé" : "Derived stream";
+    var nombre = 0, rangs = chs.map(function (p) { return info(p).derived || p.derived ? 0 : ++nombre; });
     var cartes = chs.map(function (p, k) {
       var on = k === choix, i = info(p), rx = i.receiver || {}, ss = sats(p), u = ss.filter(function (s) { return s.used; });
       var cn = u.length ? Math.round(u.reduce(function (s, x) { return s + x.cn; }, 0) / u.length) : null;
       var bps = bpsChaine(p.id, pts), e = etats[k];
-      return '<a href="#" data-rx="' + k + '" class="rxc"' + (on ? ' aria-current="true"' : "") + ' style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid ' +
+      return '<a href="#r' + (k + 1) + '" data-rx="' + k + '" class="rxc"' + (on ? ' aria-current="true"' : "") + ' style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid ' +
         (on ? "var(--ink2)" : "var(--line)") + ";background:" + (on ? "var(--p2)" : "var(--p)") + ';color:var(--ink);min-width:0">\n' +
         '<div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;font:600 13px ' + MONO +
-        ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (k + 1) + "</span>\n" +
+        ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (rangs[k] || "↳") + "</span>\n" +
         '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(i.label || p.id) +
-        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rx.model || t.modeleInconnu) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
+        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rangs[k] ? rx.model || t.modeleInconnu : derive) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
         '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
         '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
     });
-    var max = nb(vg.max_receivers) || chs.length;
-    if (chs.length < max) {
+    var max = nb(vg.max_receivers) || nombre;
+    if (nombre < max) {
       cartes.push('<a href="reglages-station.html#ajout-recepteur" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
         '<span style="width:32px;height:32px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center">' + ico("plus", 18) + '</span><span style="font-size:14px;font-weight:600;color:var(--ink)">' +
-        esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(chs.length, max)) + "</span></a>");
+        esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(nombre, max)) + "</span></a>");
     }
     var p = chs[choix], i = p ? info(p) : {}, rx = i.receiver || {};
-    var titre = p ? t.recepteur(choix + 1, i.label || p.id) : t.recepteur(1, "");
+    var titre = t.recepteur(rangs[choix] || 1, p ? i.label || p.id : "");
     var sous = p ? t.pointMontage(rx.model || t.modeleInconnu, i.mountpoint || t.sansPoint) : "";
+    if (p && !rangs[choix]) { titre = derive + " · " + (i.label || p.id); sous = i.mountpoint || ""; }
     return '<section aria-labelledby="rxh" style="display:flex;flex-direction:column;gap:12px">\n' +
       '<div style="display:flex;align-items:baseline;gap:10px"><h2 id="rxh" style="margin:0;font-family:' + DISP + ';font-size:18px;font-weight:600">' + esc(t.recepteurs) + '</h2><span style="font-size:13px;color:var(--mut)">' + esc(t.choisir) + "</span></div>\n" +
       '<div class="rx">' + cartes.join("") + "</div>\n" +
-      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:18px;border-top:1px solid var(--line)"><span style="font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)">' + esc(t.detail) + "</span>\n" +
+      '<div data-detail-rx tabindex="-1" role="heading" aria-level="2" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:18px;border-top:1px solid var(--line)"><span style="font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)">' + esc(t.detail) + "</span>\n" +
       '<span style="font-family:' + DISP + ';font-size:24px;font-weight:600;letter-spacing:-.01em">' + esc(titre) + '</span><span style="font-size:13px;color:var(--ink2)">' + esc(sous) + "</span></div></section>";
   }
 
@@ -986,8 +1011,16 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    if (!rendre) { montrerDetail(); }
+    rendre = o.rendre;
     main.querySelectorAll("[data-rx]").forEach(function (el) {
-      el.addEventListener("click", function (ev) { ev.preventDefault(); choix = Number(el.getAttribute("data-rx")) || 0; o.rendre(); });
+      el.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        var lien = el.getAttribute("href");
+        if (location.hash !== lien) { history.replaceState(history.state, "", lien); }
+        if (selection() !== choix) { o.rendre(); }
+        montrerDetail();
+      });
     });
     main.querySelectorAll("[data-aller]").forEach(function (el) {
       el.addEventListener("click", function (ev) { ev.preventDefault(); location.assign(o.adresse(el.getAttribute("data-aller"))); });
