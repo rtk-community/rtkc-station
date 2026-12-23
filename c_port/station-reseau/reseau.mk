@@ -179,6 +179,14 @@ essai-saut-horloge: station-reseau $(BUILD)/faux_recepteur
 	python3 -I station-reseau/tools/essai_saut_horloge.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
 
+# Même contrôle strict, avec un retard unique pendant le contrôle du pilier après le saut.
+.PHONY: essai-saut-horloge-retard
+essai-saut-horloge-retard: $(BUILD)/rtkc-station-horloge $(BUILD)/faux_recepteur
+	@set -e; temoin=$$(mktemp); trap 'rm -f -- "$$temoin"' EXIT; \
+	  ST_ESSAI_RETARD="$$temoin" python3 -I station-reseau/tools/essai_saut_horloge.py \
+	    --station $(BUILD)/rtkc-station-horloge --faux-recepteur $(BUILD)/faux_recepteur; \
+	  test -s "$$temoin" || { echo "retard du contrôle du pilier non provoqué"; exit 1; }
+
 # Parcours minimal récepteur → Station → caster → client (lot ST1, docs/mission/reproduire.md) : la
 # vraie Station C, un faux récepteur, un relais qui date les trames, un faux caster NTRIP, un rover
 # et un client TCP, dans un espace réseau sans sortie (unshare -rn). PARCOURS_SCENARIO=s1|lent,
@@ -209,8 +217,11 @@ essai-vigie-moyenne-hub: station-reseau
 # (station-rinex), comme `run` de lib.rs.
 SRBIN_LIBS := $(BUILD)/libstation_chaines.a $(BUILD)/libstation_rinex.a
 
-$(SRBIN): station-reseau/bin/rtkc_station.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRHDRS)
-	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRBIN_LIBS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+$(SRBIN) $(BUILD)/rtkc-station-horloge: station-reseau/bin/rtkc_station.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRHDRS)
+	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SR_RETARD) $(SRBIN_LIBS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+
+$(BUILD)/rtkc-station-horloge: private SR_RETARD := station-reseau/tools/retard_horloge.c -Wl,--wrap=st_sd_pilier_conditions
+$(BUILD)/rtkc-station-horloge: station-reseau/tools/retard_horloge.c
 
 # Un seul programme (une seule Station) : `rtkc-station-master` n'est qu'une copie, octet pour
 # octet, de `rtkc-station`, gardée pour la compatibilité (ancien service, mise à jour par une

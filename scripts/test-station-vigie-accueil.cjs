@@ -28,6 +28,82 @@ let n = 0;
 function eq(obtenu, attendu, quoi) { n++; assert.strictEqual(obtenu, attendu, quoi + ' : « ' + obtenu + ' »'); console.log('ok    ' + quoi); }
 function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi); }
 
+// Horloge et réponses isolées. Les changements de vue réutilisent le relevé courant.
+async function verifierDebits(navig, base, fautes) {
+  const p = await navig.newPage({ locale: 'fr-FR', serviceWorkers: 'block' });
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', e => fautes.push('débit : ' + e.message));
+  p.on('console', m => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(m.text()); });
+  const debut = Date.UTC(2026, 0, 1, 12);
+  await p.clock.install({ time: new Date(debut - 1000) });
+  await p.clock.pauseAt(new Date(debut));
+  const a = { kind: 'ntrip', label: 'flux-A', name: 'A', state: 'connected', bytes_sent: 10000 };
+  const b = { kind: 'file', label: 'archives', state: 'writing', bytes_sent: 5000 };
+  const c = { ...a, label: 'flux-C', name: 'C' };
+  const pipelines = [[a, b], [c]].map((outputs, i) => ({ id: 'essai' + i, inputs: [{ state: 'receiving' }], outputs }));
+  const points = pipelines.map((x, i) => ({ t: debut, chain: x.id, out_bps: 1000 * (i + 1) }));
+  const statut = { name: 'Essai', now_ms: debut, uptime_s: 120, pipelines };
+  const api = { '/api/status': statut, '/api/vigie': { pipelines }, '/api/agents': { diagnoses: [] },
+    '/api/vigie/24h': { points } };
+  let lectures = 0;
+  await p.route('**/*', r => {
+    const req = r.request(), url = new URL(req.url());
+    if (url.origin !== base || req.method() !== 'GET') { fautes.push(req.method() + ' ' + url.pathname); return r.abort(); }
+    if (url.pathname.startsWith('/vigie/')) return r.continue();
+    if (url.pathname === '/api/status') lectures++;
+    return r.fulfill({ json: api[url.pathname] || {} });
+  });
+  await p.goto(base + '/vigie/accueil.html');
+  const total = p.locator('main .kpi').nth(2);
+  const cartes = p.locator('main [data-rx] span:has-text("kb/s") > b');
+  async function verifier(valeurs, raison) {
+    const lus = [await total.innerText(), ...await cartes.allInnerTexts()];
+    eq(lus.join(' / '), valeurs, 'débit total et par chaîne : ' + raison);
+  }
+  async function lire(attente = 5000) {
+    const avant = await p.evaluate(() => Vigie.rendus.faits);
+    statut.now_ms += 5000;
+    statut.uptime_s += 5;
+    c.bytes_sent += 2500;
+    await p.clock.fastForward(attente);
+    await p.waitForFunction(n => Vigie.rendus.faits > n, avant);
+  }
+  await verifier('24,0 / 8,0 / 16,0', 'dernier historique au chargement');
+  a.bytes_sent += 5000;
+  await lire();
+  await verifier('12,0 / 8,0 / 4,0', 'deux relevés distincts');
+  await p.clock.fastForward(3000);
+  await p.locator('[data-rx="1"]').click();
+  eq(lectures, 2, 'changement de récepteur sans nouvelle lecture');
+  await verifier('12,0 / 8,0 / 4,0', 'changement de vue sans faux zéro');
+  a.bytes_sent += 5000;
+  await lire(2000);
+  await verifier('12,0 / 8,0 / 4,0', 'aucun pic après le changement de vue');
+  for (const [cle, valeur] of [['label', 'flux-B'], ['name', 'B'], ['kind', 'rinex']]) {
+    (cle === 'kind' ? b : a)[cle] = valeur;
+    a.bytes_sent += 90000;
+    await lire();
+    await verifier('— / — / 4,0', 'sortie remplacée (' + cle + '), sans réutiliser l’historique');
+  }
+  a.bytes_sent = 0;
+  b.bytes_sent += 500000;
+  await lire();
+  await verifier('— / — / 4,0', 'recul masqué par un autre compteur');
+  a.sessions = 2;
+  a.bytes_sent += 5000;
+  await lire();
+  await verifier('12,0 / 8,0 / 4,0', 'reprise sur la nouvelle référence malgré une reconnexion');
+  await lire();
+  await verifier('4,0 / 0 / 4,0', 'compteurs stables, zéro mesuré');
+  pipelines[0].outputs.pop();
+  await lire();
+  await verifier('— / — / 4,0', 'retrait d’une sortie');
+  statut.uptime_s = 0;
+  await lire();
+  await verifier('— / — / —', 'redémarrage de la Station');
+  await p.close();
+}
+
 (async () => {
   const a = args();
   const base = a.station;
@@ -271,6 +347,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     await pr.waitForTimeout(300);
     ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), 'téléphone (360 px) : pas de défilement horizontal');
 
+    await verifierDebits(navig, base, fautes);
     eq(fautes.length, 0, 'aucune erreur de script ni violation de la politique de sécurité' + (fautes.length ? ' : ' + fautes.join(' | ') : ''));
     console.log(`${n} vérifications : tout est bon`);
   } finally {

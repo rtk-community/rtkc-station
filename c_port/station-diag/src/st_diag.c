@@ -733,26 +733,21 @@ static bool start_job(st_dg_task *t, bool probe)
 }
 
 /* `output_views(shared, cfg)`. */
-static bool output_views(st_dg_task *t, const sj *mon, st_dg_outview **out, size_t *n)
+bool sd_output_views(const st_config *cfg, const st_pipeline_status *pp, size_t np, const sj *mon,
+                     st_dg_outview **out, size_t *n)
 {
-    size_t np = 0;
-    const st_pipeline_status *pp = st_shared_pipelines(t->shared, &np);
     st_dg_outview *v = nullptr;
     size_t k = 0;
     const sj *mp = mon && mon->kind == SJ_OBJ ? sj_get(mon, "pipelines") : nullptr;
     for (size_t i = 0; i < np; i++) {
         const st_pipeline *pc = nullptr;
-        for (size_t q = 0; q < t->cfg->n_pipelines && !pc; q++)
-            if (!strcmp(t->cfg->pipelines[q].id, pp[i].id)) pc = &t->cfg->pipelines[q];
+        for (size_t q = 0; q < cfg->n_pipelines && !pc; q++)
+            if (!strcmp(cfg->pipelines[q].id, pp[i].id)) pc = &cfg->pipelines[q];
         if (!pc) continue;
-        /* sorties en marche : (hôte, port) des NTRIP, vides pour les autres */
-        size_t ne = 0;
-        const st_output *en[256];
-        for (size_t q = 0; q < pc->n_outputs && ne < 256; q++)
-            if (st_output_enabled(&pc->outputs[q])) en[ne++] = &pc->outputs[q];
-        for (size_t j = 0; j < pp[i].n_outputs && j < ne; j++) {
-            const st_output *oc = en[j];
-            if (oc->kind != ST_OUT_NTRIP || !oc->host || !oc->host[0]) continue;
+        /* st_shared_new et le moniteur gardent le rang des sorties désactivées. */
+        for (size_t j = 0; j < pp[i].n_outputs && j < pc->n_outputs; j++) {
+            const st_output *oc = &pc->outputs[j];
+            if (oc->kind != ST_OUT_NTRIP || !st_output_enabled(oc) || !oc->host || !oc->host[0]) continue;
             const st_output_status *o = &pp[i].outputs[j];
             st_dg_outview x = {.chain = st_strdup(pp[i].id),
                                .name = st_strdup(o->name ? o->name : o->label),
@@ -886,11 +881,11 @@ static bool finish(st_dg_task *t, job *j, int64_t now)
     const sj *alerts = jget(mon, "alerts");
     st_dg_outview *ov = nullptr;
     size_t nov = 0;
-    T(output_views(t, mon, &ov, &nov));
-    bool kernel_ok = j->ksource[0] != 0;
-    /* Récepteurs */
     size_t np = 0;
     const st_pipeline_status *pp = st_shared_pipelines(t->shared, &np);
+    T(sd_output_views(t->cfg, pp, np, mon, &ov, &nov));
+    bool kernel_ok = j->ksource[0] != 0;
+    /* Récepteurs */
     sj *recv = sj_arr();
     T(recv);
     for (size_t i = 0; ok && i < np; i++) {

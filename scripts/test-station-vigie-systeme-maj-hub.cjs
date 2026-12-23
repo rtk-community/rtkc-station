@@ -53,6 +53,9 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     eq(m.offer && m.offer.version, '9.9.9', 'offre du hub (/api/vigie/maj)');
     const carte = main.locator('section.p.c7').first();
     eq((await carte.locator('h2').innerText()).trim(), 'Version 9.9.9 disponible', 'offre : titre avec la version du hub');
+    const enService = (await lire('/api/update')).version;
+    ok(!!enService && (await carte.innerText()).includes('version en service ' + enService),
+      'offre : la version en service reste lisible à côté de la version proposée');
     eq(await carte.locator('li').count(), 2, 'offre : notes du hub, une ligne par phrase');
     ok((await carte.innerText()).includes('En attente') && (await carte.innerText()).includes('attend votre accord'), 'offre : état « En attente », raison de la Station');
     ok(!(await carte.locator('[data-maj="installer"]').isDisabled()), 'offre : « Installer la 9.9.9 » actif');

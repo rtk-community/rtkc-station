@@ -13,6 +13,7 @@
 #include "station/st_diag.h"
 #include "station/st_pilier.h"
 #include "station/st_system.h"
+#include "../src/sd_diag_int.h"
 #include "../src/sd_util.h"
 
 static void c_pilier(void)
@@ -241,10 +242,40 @@ static void c_saut_horloge(void)
     }
 }
 
+/* Deux sorties, dont la première désactivée. État et débit gardent leur rang dans les deux tableaux. */
+static void c_caster_apres_sortie_desactivee(void)
+{
+    st_output sorties[] = {
+        {.kind = ST_OUT_NTRIP, .enabled = false, .host = "inactif.invalid", .port = 2101},
+        {.kind = ST_OUT_NTRIP, .enabled = true, .host = "actif.invalid", .port = 2102},
+    };
+    st_pipeline chaine = {.id = "toit", .enabled = true, .outputs = sorties, .n_outputs = 2};
+    st_config cfg = {.pipelines = &chaine, .n_pipelines = 1};
+    st_output_status etats[] = {
+        {.name = "arrêt", .state = "disabled"},
+        {.name = "actif", .state = "connected", .sessions = 3},
+    };
+    st_pipeline_status p = {.id = chaine.id, .outputs = etats, .n_outputs = 2};
+    const char json[] = "{\"pipelines\":[{\"outputs\":[{\"bps\":0},{\"bps\":2500}]}]}";
+    sj *mon = sj_parse(json, sizeof json - 1);
+    st_dg_outview *v = nullptr;
+    size_t n = 0;
+    bool ok = mon && sd_output_views(&cfg, &p, 1, mon, &v, &n);
+    C_CHECK(ok && n == 1 && !strcmp(v[0].host, "actif.invalid") && v[0].port == 2102,
+            "diagnostic : seul le caster activé est retenu");
+    C_CHECK(ok && n == 1 && !strcmp(v[0].name, "actif") && !strcmp(v[0].state, "connected") && v[0].sessions == 3,
+            "diagnostic : le caster garde son nom, son état et ses sessions après une sortie désactivée");
+    C_CHECK(ok && n == 1 && v[0].has_bps && v[0].bps == 2500,
+            "diagnostic : le débit du caster reste celui de la seconde sortie");
+    st_dg_outviews_free(v, n);
+    sj_free(mon);
+}
+
 void c_bk_aller_retour(void);
 
 void run_c_specific(void)
 {
+    c_caster_apres_sortie_desactivee();
     c_saut_horloge();
     c_bk_aller_retour();
     c_backup_now();

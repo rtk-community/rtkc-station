@@ -152,6 +152,23 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq(await cartes.count(), st.pipelines.length, 'récepteurs : une carte par chaîne');
       ok((await main.locator('.ph').innerText()).includes(st.pipelines.length + ' sur 4 au maximum'),
         'récepteurs : « N sur 4 au maximum »');
+      // Une entrée muette et une entrée sans relevé ne sont pas équivalentes.
+      const entrees = st.pipelines.map((p, i) => ({ id: p.id, active_input: 0,
+        inputs: [{ state: i ? 'disconnected' : 'receiving', label: 'Essai' }] }));
+      const etatRx = (r) => r.fulfill({ json: { ...st, pipelines: entrees } });
+      await pr.route('**/api/status', etatRx);
+      try {
+        await ouvrir();
+        const bilan = main.locator('.ph');
+        ok((await bilan.innerText()).includes('Chaînes configurées · ' + st.pipelines.length + ' sur 4 au maximum') &&
+          (await bilan.innerText()).includes('En réception · 1'), 'récepteurs : nombre déclaré et réception distingués');
+        entrees.pop();
+        await ouvrir();
+        ok((await bilan.innerText()).includes('Réception inconnue'), 'récepteurs : relevé incomplet signalé');
+      } finally {
+        await pr.unroute('**/api/status', etatRx);
+        await ouvrir();
+      }
       const c1 = await cartes.nth(0).innerText();
       ok(c1.includes(st.pipelines[0].id) && c1.includes(st.pipelines[0].inputs[0].address || ''), 'carte 1 : nom et port de l\'entrée');
       // Relais vers la page web du récepteur (faux récepteur local) : ouvert puis fermé.
@@ -216,6 +233,52 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
     }
 
     if (P === 'systeme-maj') {
+      // F372 : information en lecture seule. Empêcher toute écriture pendant ce parcours.
+      const fiche = main.locator('#retour-version');
+      const resume = fiche.locator('[data-retour-etat]');
+      const ecritures = [];
+      let etatMaj = null;
+      const lecture = async (route) => {
+        const req = route.request(), url = new URL(req.url());
+        if (url.origin !== new URL(base).origin || req.method() !== 'GET') {
+          ecritures.push(req.method() + ' ' + url.pathname);
+          return route.abort();
+        }
+        if (etatMaj && url.pathname === '/api/update') return route.fulfill({ json: etatMaj });
+        return route.continue();
+      };
+      await pr.route('**/*', lecture);
+      try {
+        const upd = await lire('/api/update');
+        await ouvrir('#retour-version');
+        await pr.waitForFunction(() => document.activeElement.id === 'retour-version');
+        ok(await fiche.evaluate((e) => {
+          const r = e.querySelector('h2').getBoundingClientRect();
+          return r.top >= 0 && r.bottom <= innerHeight;
+        }), 'retour depuis la page ouverte : titre visible, focus sur la fiche');
+        const texte = await fiche.innerText();
+        ok(texte.includes('ne permet pas de rétablir manuellement') && texte.includes('quatrième démarrage') &&
+          texte.includes('plus de 15 minutes') && texte.includes('retour-arriere.sh'), 'retour : limites du lanceur et sauvegarde du paquet distinguées');
+        eq(await fiche.locator('a,button,input,select,form,[role="button"]').count(), 0, 'retour : aucune commande');
+        if (upd.previous === null) ok((await resume.innerText()).includes('Aucun programme précédent signalé'), 'retour : absence signalée par /api/update');
+        // Réponses de lecture remplacées, sans installation ni lancement d’un programme.
+        etatMaj = { current: 'B', previous: 'A', pending: { version: '2.1' }, rollback: null };
+        await pr.reload();
+        await pr.waitForFunction(() => document.activeElement.id === 'retour-version');
+        ok((await resume.innerText()).includes('attend sa confirmation') && (await resume.innerText()).includes('sans vérifier'),
+          'retour : accès direct après chargement, la présence du lien ne garantit pas un démarrage');
+        etatMaj = { current: 'A', previous: 'A', pending: null, rollback: { version: 'B' } };
+        await pr.reload();
+        ok((await resume.innerText()).includes('signalé un retour arrière') && (await resume.innerText()).includes('même programme'),
+          'retour : bascule déjà signalée, les deux liens peuvent désigner le même programme');
+        etatMaj = null;
+        await enPanne(['/api/update'], async () => {
+          eq(await resume.innerText(), 'État du programme indisponible.', 'retour : une erreur de lecture reste distincte d’une version absente');
+        });
+        eq(ecritures.length, 0, 'retour : uniquement des lectures locales');
+      } finally {
+        await pr.unroute('**/*', lecture);
+      }
       const h = await lire('/api/vigie/maj');
       if (!h.entries.length) ok((await main.locator('section.p.c12').innerText()).includes('Rien encore enregistré'), 'historique : vide, dit (/api/vigie/maj)');
       eq(await etiquette('Historique'), h.entries.length ? null : 'Vide', 'historique : étiquette ' + (h.entries.length ? 'absente (données présentes)' : '« Vide »'));

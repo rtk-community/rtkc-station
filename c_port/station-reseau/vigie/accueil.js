@@ -26,8 +26,29 @@
   var NOM_SYS = { G: "GPS", E: "Galileo", R: "GLONASS", C: "BeiDou", J: "QZSS", I: "NavIC", S: "SBAS" };
   var ORDRE_SYS = ["G", "E", "R", "C", "J", "I", "S"];
 
-  var choix = 0; // récepteur détaillé (rang dans la liste des chaînes)
-  var debit = { t: 0, octets: null, par: {}, bps: null, parBps: {} }; // débit envoyé, d'un relevé à l'autre
+  var choix = 0, nbChaines = 0, rendre; // récepteur détaillé (rang dans la liste des chaînes)
+  function selection() {
+    var m = /^#r([1-9][0-9]?)$/.exec(location.hash);
+    var k = m ? Number(m[1]) - 1 : location.hash ? choix : 0;
+    return k < nbChaines ? k : 0;
+  }
+  function montrerDetail() {
+    if (location.hash !== "#r" + (choix + 1) || !nbChaines) { return; }
+    // Une sélection répétée peut arriver pendant que le dialogue se ferme.
+    function atteindre() {
+      var detail = document.querySelector("main [data-detail-rx]");
+      if (!detail || location.hash !== "#r" + (choix + 1)) { return; }
+      detail.scrollIntoView({ block: "center", behavior: "instant" });
+      detail.focus({ preventScroll: true });
+    }
+    if (document.querySelector("dialog[open]")) { requestAnimationFrame(atteindre); }
+    else { atteindre(); }
+  }
+  window.addEventListener("hashchange", function () {
+    if (rendre && selection() !== choix) { rendre(); }
+    montrerDetail();
+  });
+  var INTERVALLE = 5000, debit = null;
 
   var ICON = {
     flux: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
@@ -396,7 +417,6 @@
     return vise || actives < d.length ? "warn" : "ok";
   }
   function clients(p) { return diffusions(p).reduce(function (s, o) { return s + (nb(o.clients) || 0); }, 0); }
-  function envoyes(p) { return (p && Array.isArray(p.outputs) ? p.outputs : []).reduce(function (s, o) { return s + (nb(o.bytes_sent) || 0); }, 0); }
 
   function duree(s, lg) {
     s = Math.max(0, Math.floor(s));
@@ -424,21 +444,43 @@
     return s[0] + (lg === "en" ? "." : ",") + dec + "° " + (v >= 0 ? pos : neg);
   }
 
-  // Débit envoyé : écart des octets envoyés entre deux relevés (au moins 2 s d'écart).
-  function majDebit(chs) {
-    var now = Date.now(), tot = 0, par = {};
-    chs.forEach(function (p) { par[p.id] = envoyes(p); tot += par[p.id]; });
-    if (debit.octets !== null && now - debit.t >= 2000 && tot >= debit.octets) {
-      var s = (now - debit.t) / 1000;
-      debit.bps = (tot - debit.octets) / s;
-      debit.parBps = {};
-      chs.forEach(function (p) { if (debit.par[p.id] !== undefined && par[p.id] >= debit.par[p.id]) { debit.parBps[p.id] = (par[p.id] - debit.par[p.id]) / s; } });
+  // Même identité que l'historique 24 h. Le total peut masquer le recul d'un compteur.
+  function octetsDepuis(avant, sorties) {
+    if (!avant || !sorties || !sorties.length || avant.length !== sorties.length) { return null; }
+    var somme = 0;
+    for (var i = 0; i < sorties.length; i++) {
+      var a = avant[i], b = sorties[i];
+      if (!a || !b || a.kind !== b.kind || a.label !== b.label || a.name !== b.name ||
+          !Number.isSafeInteger(a.bytes_sent) || !Number.isSafeInteger(b.bytes_sent) ||
+          a.bytes_sent < 0 || b.bytes_sent < a.bytes_sent) { return null; }
+      somme += b.bytes_sent - a.bytes_sent;
     }
-    if (debit.octets === null || now - debit.t >= 2000) { debit.t = now; debit.octets = tot; debit.par = par; }
+    return Number.isSafeInteger(somme) ? somme : null;
   }
-  // Dernier point des 24 h, en attendant deux relevés.
+  function majDebit(chs, st, recu) {
+    // Changer de vue ou de langue redessine le même relevé.
+    if (debit && debit.recu === recu) { return; }
+    var t = nb(st.now_ms) === null ? recu.getTime() : st.now_ms, uptime = nb(st.uptime_s);
+    var ms = debit && t - debit.t;
+    // uptime_s est tronqué à la seconde. Après redémarrage ou interruption, repartir du relevé courant.
+    var comparable = debit && ms >= 2000 && ms <= 3 * INTERVALLE &&
+      (uptime === null || debit.uptime === null || Math.abs(ms - 1000 * (uptime - debit.uptime)) < 1000);
+    var par = Object.create(null), parBps = Object.create(null), total = null;
+    var complet = comparable && chs.length === debit.nombre;
+    chs.forEach(function (p) {
+      var avant = comparable && debit.par[p.id], sorties = Array.isArray(p.outputs) ? p.outputs : null;
+      par[p.id] = sorties;
+      var delta = octetsDepuis(avant, sorties);
+      parBps[p.id] = delta === null ? null : delta * 1000 / ms;
+      if (delta !== null) { total = (total || 0) + delta; }
+      else if (!(avant && sorties && !avant.length && !sorties.length)) { complet = false; }
+    });
+    debit = { recu: recu, t: t, uptime: uptime, nombre: chs.length, par: par, parBps: parBps,
+      premier: !debit, bps: complet && Number.isSafeInteger(total) ? total * 1000 / ms : null };
+  }
+  // Dernier point des 24 h uniquement au chargement, jamais pour combler une mesure invalide.
   function bpsChaine(id, pts) {
-    if (debit.parBps[id] !== undefined) { return debit.parBps[id]; }
+    if (debit && !debit.premier) { return nb(debit.parBps[id]); }
     for (var k = pts.length - 1; k >= 0; k--) { if (pts[k].chain === id && nb(pts[k].out_bps) !== null) { return pts[k].out_bps; } }
     return null;
   }
@@ -457,17 +499,20 @@
     var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d);
     var ids = o.chaines(d);
     var chs = (Array.isArray(st.pipelines) ? st.pipelines : []).slice(0, 64);
-    if (!o.muet()) { majDebit(chs); }
-    if (choix >= chs.length) { choix = 0; }
+    if (!o.muet()) { majDebit(chs, st, o.recu()); }
+    nbChaines = chs.length;
+    choix = selection();
     var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
     var etats = chs.map(function (p) { return etatChaine(p, al); });
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
-    var etat = !chs.length || !nDiff ? "panne" : (al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
+    var conseil = ConseillerStation.resume(d, lg, o.muet());
+    var etat = !chs.length || !nDiff ? "panne" : (conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
     var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    html = conseil + html;
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
@@ -477,7 +522,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d)) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -505,7 +550,7 @@
     var panne = etat === "panne";
     var dispo = dispo24(pts);
     var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
-    var bps = debit.bps !== null ? debit.bps : sommeDernier(chs, pts);
+    var bps = debit.premier ? sommeDernier(chs, pts) : debit.bps;
     var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
       kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
@@ -576,34 +621,37 @@
 
   function recepteurs(lg, chs, etats, info, vg, pts) {
     var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
+    var derive = lg === "fr" ? "Flux dérivé" : "Derived stream";
+    var nombre = 0, rangs = chs.map(function (p) { return info(p).derived || p.derived ? 0 : ++nombre; });
     var cartes = chs.map(function (p, k) {
       var on = k === choix, i = info(p), rx = i.receiver || {}, ss = sats(p), u = ss.filter(function (s) { return s.used; });
       var cn = u.length ? Math.round(u.reduce(function (s, x) { return s + x.cn; }, 0) / u.length) : null;
       var bps = bpsChaine(p.id, pts), e = etats[k];
-      return '<a href="#" data-rx="' + k + '" class="rxc"' + (on ? ' aria-current="true"' : "") + ' style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid ' +
+      return '<a href="#r' + (k + 1) + '" data-rx="' + k + '" class="rxc"' + (on ? ' aria-current="true"' : "") + ' style="display:flex;flex-direction:column;gap:12px;padding:16px;border-radius:14px;border:1px solid ' +
         (on ? "var(--ink2)" : "var(--line)") + ";background:" + (on ? "var(--p2)" : "var(--p)") + ';color:var(--ink);min-width:0">\n' +
         '<div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;font:600 13px ' + MONO +
-        ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (k + 1) + "</span>\n" +
+        ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (rangs[k] || "↳") + "</span>\n" +
         '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(i.label || p.id) +
-        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rx.model || t.modeleInconnu) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
+        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rangs[k] ? rx.model || t.modeleInconnu : derive) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
         '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
         '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
     });
-    var max = nb(vg.max_receivers) || chs.length;
-    if (chs.length < max) {
+    var max = nb(vg.max_receivers) || nombre;
+    if (nombre < max) {
       cartes.push('<a href="reglages-station.html#ajout-recepteur" class="rxc" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:16px;border-radius:14px;border:1px dashed var(--line);color:var(--ink2);min-height:104px;text-align:center">\n' +
         '<span style="width:32px;height:32px;border-radius:50%;border:1px solid var(--line);display:flex;align-items:center;justify-content:center">' + ico("plus", 18) + '</span><span style="font-size:14px;font-weight:600;color:var(--ink)">' +
-        esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(chs.length, max)) + "</span></a>");
+        esc(t.ajouter) + '</span><span style="font-size:12px;color:var(--mut)">' + esc(t.branches(nombre, max)) + "</span></a>");
     }
     var p = chs[choix], i = p ? info(p) : {}, rx = i.receiver || {};
-    var titre = p ? t.recepteur(choix + 1, i.label || p.id) : t.recepteur(1, "");
+    var titre = t.recepteur(rangs[choix] || 1, p ? i.label || p.id : "");
     var sous = p ? t.pointMontage(rx.model || t.modeleInconnu, i.mountpoint || t.sansPoint) : "";
+    if (p && !rangs[choix]) { titre = derive + " · " + (i.label || p.id); sous = i.mountpoint || ""; }
     return '<section aria-labelledby="rxh" style="display:flex;flex-direction:column;gap:12px">\n' +
       '<div style="display:flex;align-items:baseline;gap:10px"><h2 id="rxh" style="margin:0;font-family:' + DISP + ';font-size:18px;font-weight:600">' + esc(t.recepteurs) + '</h2><span style="font-size:13px;color:var(--mut)">' + esc(t.choisir) + "</span></div>\n" +
       '<div class="rx">' + cartes.join("") + "</div>\n" +
-      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:18px;border-top:1px solid var(--line)"><span style="font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)">' + esc(t.detail) + "</span>\n" +
+      '<div data-detail-rx tabindex="-1" role="heading" aria-level="2" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:18px;border-top:1px solid var(--line)"><span style="font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)">' + esc(t.detail) + "</span>\n" +
       '<span style="font-family:' + DISP + ';font-size:24px;font-weight:600;letter-spacing:-.01em">' + esc(titre) + '</span><span style="font-size:13px;color:var(--ink2)">' + esc(sous) + "</span></div></section>";
   }
 
@@ -871,7 +919,7 @@
   // Action de la carte d'alerte selon la famille du diagnostic (station-diag : diag.*) : ciel (page Vigie
   // État › Ciel et signal, etat-ciel.html), test du réseau (GET /api/diagnostics,
   // vérifications du réseau lancées à la demande, résultat écrit à côté du bouton), détail.
-  var CIEL = { "diag.sky": 1, "diag.antenna": 1, "diag.interference": 1, "diag.constellation": 1, "diag.receiver_rf": 1 };
+  var CIEL = { "diag.sky": 1, "diag.antenna": 1, "diag.antenna_group": 1, "diag.interference": 1, "diag.constellation": 1, "diag.receiver_rf": 1 };
   var LIAISON = { "diag.internet": 1, "diag.casters": 1, "diag.push": 1, "diag.latency": 1 };
   var dernierTest = null;
   function bouton(t, cls) {
@@ -882,7 +930,7 @@
 
   // Liste des alertes illisible (connues faux) : jamais « 0 en cours » ni « Aucune alerte » ; « inconnu »
   // et la raison (D6, D7).
-  function alertesPanneau(lg, al, jr, panne, connues) {
+  function alertesPanneau(lg, al, jr, panne, connues, conseil) {
     var t = T[lg], body;
     var entrees = jr && Array.isArray(jr.entries) ? jr.entries.slice() : [];
     entrees.sort(function (x, y) { return String(y.at_utc).localeCompare(String(x.at_utc)); });
@@ -890,6 +938,8 @@
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
         '<span style="color:var(--mut);display:flex">' + ico("warn", 26, "var(--mut)", 1.8) + '</span><div><div style="font-size:15.500px;font-weight:600">' + esc(t.alertesInconnuesTitre) + "</div>" +
         '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.alertesInconnuesPourquoi) + "</div></div></div>";
+    } else if (!al.length && conseil) {
+      body = '<a href="diagnostics.html#conseiller">' + (lg === "fr" ? "Consulter le diagnostic assisté" : "View assisted diagnostics") + "</a>";
     } else if (!al.length) {
       var bonne = entrees.filter(function (x) { return x.level === "good"; })[0];
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
@@ -910,7 +960,7 @@
       return [quand(Date.parse(x.at_utc), lg), String(x.title || ""), k];
     });
     if (!rows.length) { rows = [["—", t.journalVide, "mut"]]; }
-    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? t.enCours(al.length) : t.alertesInconnues) + "\n" +
+    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? (conseil && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length)) : t.alertesInconnues) + "\n" +
       '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div>\n" +
       '<div style="margin-top:18px"><div style="font-size:12.500px;color:var(--mut);margin-bottom:6px">' + esc(t.journal) + "</div>" + journal(rows) + "</div></section>";
   }
@@ -965,8 +1015,16 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    if (!rendre) { montrerDetail(); }
+    rendre = o.rendre;
     main.querySelectorAll("[data-rx]").forEach(function (el) {
-      el.addEventListener("click", function (ev) { ev.preventDefault(); choix = Number(el.getAttribute("data-rx")) || 0; o.rendre(); });
+      el.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        var lien = el.getAttribute("href");
+        if (location.hash !== lien) { history.replaceState(history.state, "", lien); }
+        if (selection() !== choix) { o.rendre(); }
+        montrerDetail();
+      });
     });
     main.querySelectorAll("[data-aller]").forEach(function (el) {
       el.addEventListener("click", function (ev) { ev.preventDefault(); location.assign(o.adresse(el.getAttribute("data-aller"))); });
@@ -1015,6 +1073,6 @@
     });
   }
 
-  Vigie.page({ onglet: "accueil.html", sous: "accueil.html", titre: { fr: "État", en: "Status" }, intervalle: 5000, injoignable: true,
+  Vigie.page({ onglet: "accueil.html", sous: "accueil.html", titre: { fr: "État", en: "Status" }, intervalle: INTERVALLE, injoignable: true,
     charger: charger, contenu: contenu, brancher: brancher });
 })();
