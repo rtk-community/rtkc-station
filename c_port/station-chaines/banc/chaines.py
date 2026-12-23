@@ -429,6 +429,13 @@ def etat(port, chemins=None):
             c, defauts = champs_c(o)
             if c is not None or defauts:
                 CHAMPS_C.append((port, p.get('id'), k, c, defauts))
+        # Écart C voulu : une chaîne dont l'entrée principale est une autre chaîne porte
+        # `derived: true` (Vigie y distingue un flux dérivé d'un récepteur) ; le Rust ne le donne que
+        # dans les réglages. Le champ est gardé dans CHAMPS_C, comparé à l'attendu du scénario, puis
+        # retiré ; toute autre valeur que true est un défaut de forme.
+        if 'derived' in p:
+            der = p.pop('derived')
+            CHAMPS_C.append((port, p.get('id'), 'derived', der, [] if der is True else [f'derived {der!r}']))
         p['sky'] = bool(p.get('sky'))
         p.pop('autonomous_position', None)
         p.pop('sky_position', None)
@@ -1046,7 +1053,10 @@ listen = "127.0.0.1:{tcp}"
         ctx['go'] = go
         ctx['fin'] = fin
 
-    return Scenario('fichier-serie', toml, [], [('tcp', None, 5)], attente=3.0, fichiers_dir='archives', prepa=prepa)
+    sc = Scenario('fichier-serie', toml, [], [('tcp', None, 5)], attente=3.0, fichiers_dir='archives', prepa=prepa)
+    # Seule « suit » lit une autre chaîne : elle seule est dite dérivée par le C.
+    sc.champs_c = lambda res: [('suit', 'derived', True)]
+    return sc
 
 
 def s_flux():
