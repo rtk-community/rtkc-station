@@ -27,11 +27,16 @@ changé de port ou si le conteneur est arrêté.
 
 ## Construire et vérifier l’image
 
-Depuis la racine du dépôt Station, avec Docker et Compose v2, lancer
-`python3 deploy/station/conteneur/test-image.py`. L’essai vérifie le contexte de Compose,
-construit l’unique programme C23 et démarre l’image avec deux dossiers temporaires, sans
-périphérique ni port publié. Seul l’outil de construction a besoin du réseau pour télécharger
+Lancer manuellement `python3 deploy/station/conteneur/test-image.py` depuis la racine du
+dépôt Station, avec Docker et Compose v2. Aucun flux d’intégration continue ne lance cet essai.
+Il lit la configuration de Compose sans démarrer le service. Il construit une image sans nom
+ni étiquette et la démarre par son identifiant, avec deux dossiers temporaires, sans réseau
+externe, périphérique ni port publié. La construction demande un accès au réseau pour télécharger
 la base Debian et ses paquets. Le lanceur et l’assistant s’exécutent sous l’UID 10002.
+
+La base Debian est épinglée par empreinte. Les versions des paquets installés par `apt`
+ne sont pas figées. La construction utilise encore `oracle/crates/charte/` et
+`oracle/crates/station-core/src/ui/` pour la charte et l’ancienne interface.
 
 Pour préparer l’archive destinée à un hôte ARM64, employer un constructeur compatible ARM64
 et lancer les deux commandes suivantes à la racine du dépôt.
@@ -48,14 +53,29 @@ premier démarrage, avec les droits `0700`.
 ## Essai local sur un Raspberry Pi 5
 
 1. Docker sur le Pi (`curl -fsSL https://get.docker.com | sh`, ou le paquet de la distribution).
-2. Construire l’image comme indiqué ci-dessus. Si elle a été construite sur une autre machine,
-   charger l’archive avec `gunzip -c rtkc-station-arm64.tar.gz | docker load`.
+2. `start-station.sh` attend par défaut l’image `rtkc-station:latest`. Sur le Pi, la construire
+   depuis la racine du dépôt avec la commande suivante.
+
+   ```sh
+   docker build -f deploy/docker/station.Dockerfile -t rtkc-station:latest .
+   ```
+
+   Si elle a été construite ailleurs, charger l’archive avec
+   `gunzip -c rtkc-station-arm64.tar.gz | docker load`.
 3. Brancher un **récepteur libre** : un port série ne se lit que par un seul programme ; deux
    lecteurs se partagent les octets et chacun reçoit un flux haché. Sans récepteur libre, prendre
    une entrée `tcp` dans `station.toml`, vers la sortie `tcp_server` d'une autre Station de RTK Community,
    sans `STATION_RECEIVERS`.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
-   et `STATION_RECEIVERS` d'après `--list`.
+   et `STATION_RECEIVERS` d'après `--list`. Avant de lancer le script, préparer les deux dossiers
+   avec la valeur de `STATION_DATA` choisie dans `station.env`. Sinon, le script les crée
+   avec le compte qui le lance.
+
+   ```sh
+   STATION_DATA=/srv/rtkc
+   sudo install -d -o 10002 -m 0700 "$STATION_DATA/config" "$STATION_DATA/data"
+   ```
+
 5. `sh start-station.sh` ; ouvrir `http://<pi>:8080` : sans `station.toml`, l'assistant de mise en
    route démarre (code dans `docker logs rtkc-station`).
 6. Sortie NTRIP vers un **mountpoint d'essai** du hub (créé par l'exploitant), jamais vers un
@@ -73,6 +93,16 @@ premier démarrage, avec les droits `0700`.
    refusés) ; données Docker déportées dessus (réglage « Data directory » de Docker dans RutOS).
 2. Copier sur le support : l'archive de l'image, `start-station.sh`, `station.env` ; puis
    `gunzip -c rtkc-station-arm64.tar.gz | docker load`.
+   Avant le premier lancement, préparer les deux dossiers en tant que root. Reprendre le chemin
+   choisi dans `station.env`. Sinon, `start-station.sh` les crée sous le compte qui le lance.
+
+   ```sh
+   STATION_DATA=/mnt/mmcblk0p3/rtkc
+   mkdir -p "$STATION_DATA/config" "$STATION_DATA/data"
+   chown 10002 "$STATION_DATA/config" "$STATION_DATA/data"
+   chmod 0700 "$STATION_DATA/config" "$STATION_DATA/data"
+   ```
+
 3. `sh start-station.sh` une fois, puis :
    - au démarrage : System → Maintenance → Custom scripts : `sh /mnt/<support>/start-station.sh` ;
    - reprise après un redémarrage USB : `* * * * * sh /mnt/<support>/start-station.sh --check`

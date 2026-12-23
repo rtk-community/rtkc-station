@@ -3,7 +3,7 @@
 #      (http://<machine>:8080, code affiché par « docker compose logs station ») ; préparer les
 #      dossiers avec sudo install -d -m 0700 -o 10002 config data ;
 #      sinon : copier station.example.toml en config/station.toml et l'adapter ;
-#   2. mettre le mot de passe de la source dans config/secrets/source (chmod 600) ;
+#   2. mettre le mot de passe de la source dans config/secrets/source (propriétaire UID 10002, mode 0600) ;
 #   3. docker compose up -d --build
 # Seul le port série du récepteur est partagé avec le conteneur ; rien d'autre de l'hôte.
 # Désigner le récepteur par son nom stable (STATION_RECEIVER_DEVICE=/dev/serial/by-id/usb-…),
