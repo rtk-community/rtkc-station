@@ -496,6 +496,62 @@ static void c_vigie_24h(void)
     free(d);
 }
 
+/* Deux sorties tout au long de l'essai. Le total augmente même quand un compteur repart. */
+static void c_vigie_24h_remplacement(void)
+{
+    char *d = tmpdir();
+    C_CHECK(d != nullptr, "vigie 24h : dossier de l'essai de remplacement");
+    if (!d) return;
+    st_vigie *v = st_vigie_new(d);
+    C_CHECK(v != nullptr, "vigie 24h : collecteur pour l'essai de remplacement");
+    if (v) {
+        const int64_t t0 = 1796000100000LL;
+        char label[] = "flux-A";
+        st_output_status out[] = {{.kind = "ntrip", .label = label, .name = "sortie-A"},
+                                  {.kind = "file", .label = "archives"}};
+        st_pipeline_status p = {.id = "base", .outputs = out, .n_outputs = 2};
+        for (int k = 0; k <= 150; k++) {
+            out[0].bytes_sent += 1000; /* 100 o/s entre les changements */
+            if (k == 15) {
+                label[5] = 'B'; /* même adresse mémoire, autre destination */
+                out[0].bytes_sent += 87000;
+            }
+            if (k == 45) {
+                out[0].name = "sortie-B";
+                out[0].bytes_sent += 90000;
+            }
+            if (k == 75) {
+                out[0].bytes_sent -= 3000;
+                out[1].bytes_sent += 93000;
+            }
+            if (k >= 90 && k < 120) {
+                out[0].state = k % 2 ? "connecting" : "connected";
+                out[0].sessions++;
+            }
+            if (k >= 120) out[1].kind = k % 2 ? "file" : "rinex";
+            st_vigie_sample(v, t0 + k * ST_VIGIE_STEP_MS, nullptr, &p, 1, nullptr);
+        }
+        sj *r = st_vigie_24h(v, "base", t0 + 5 * ST_VIGIE_BUCKET_MS);
+        const sj *pts = sj_get(r, "points");
+        double bps = 0;
+        C_CHECK(sj_as_f64(sj_get(sj_at(pts, 0), "out_bps"), &bps) && bps == 100.0,
+                "vigie 24h : destination remplacée à nombre de sorties constant, aucun pic");
+        C_CHECK(sj_as_f64(sj_get(sj_at(pts, 1), "out_bps"), &bps) && bps == 100.0,
+                "vigie 24h : nouveau nom de sortie, aucun pic");
+        C_CHECK(sj_as_f64(sj_get(sj_at(pts, 2), "out_bps"), &bps) && bps == 100.0,
+                "vigie 24h : recul d'un compteur masqué par la progression d'un autre");
+        C_CHECK(sj_as_f64(sj_get(sj_at(pts, 3), "out_bps"), &bps) && bps == 100.0,
+                "vigie 24h : les changements de session ne changent pas la sortie");
+        const sj *sans = sj_get(sj_at(pts, 4), "out_bps");
+        C_CHECK(sj_len(pts) == 5 && sans && sans->kind == SJ_NULL,
+                "vigie 24h : type différent à chaque relevé, aucun débit comparable");
+        sj_free(r);
+        st_vigie_free(v);
+    }
+    rm_rf(d);
+    free(d);
+}
+
 static void c_vigie_ciel(void)
 {
     char *d = tmpdir();
@@ -2033,6 +2089,7 @@ void run_c_vigie(void)
     c_vigie_ciel();
     c_vigie_constellations();
     c_vigie_24h();
+    c_vigie_24h_remplacement();
     c_vigie_dispo();
     c_vigie_dispo_bornes();
     c_vigie_hub();

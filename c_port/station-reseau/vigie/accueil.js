@@ -27,7 +27,7 @@
   var ORDRE_SYS = ["G", "E", "R", "C", "J", "I", "S"];
 
   var choix = 0; // récepteur détaillé (rang dans la liste des chaînes)
-  var debit = { t: 0, octets: null, par: {}, bps: null, parBps: {} }; // débit envoyé, d'un relevé à l'autre
+  var INTERVALLE = 5000, debit = null;
 
   var ICON = {
     flux: '<path d="M3 12h4l2.5-7 5 14 2.5-7h4"/>',
@@ -396,7 +396,6 @@
     return vise || actives < d.length ? "warn" : "ok";
   }
   function clients(p) { return diffusions(p).reduce(function (s, o) { return s + (nb(o.clients) || 0); }, 0); }
-  function envoyes(p) { return (p && Array.isArray(p.outputs) ? p.outputs : []).reduce(function (s, o) { return s + (nb(o.bytes_sent) || 0); }, 0); }
 
   function duree(s, lg) {
     s = Math.max(0, Math.floor(s));
@@ -424,21 +423,43 @@
     return s[0] + (lg === "en" ? "." : ",") + dec + "° " + (v >= 0 ? pos : neg);
   }
 
-  // Débit envoyé : écart des octets envoyés entre deux relevés (au moins 2 s d'écart).
-  function majDebit(chs) {
-    var now = Date.now(), tot = 0, par = {};
-    chs.forEach(function (p) { par[p.id] = envoyes(p); tot += par[p.id]; });
-    if (debit.octets !== null && now - debit.t >= 2000 && tot >= debit.octets) {
-      var s = (now - debit.t) / 1000;
-      debit.bps = (tot - debit.octets) / s;
-      debit.parBps = {};
-      chs.forEach(function (p) { if (debit.par[p.id] !== undefined && par[p.id] >= debit.par[p.id]) { debit.parBps[p.id] = (par[p.id] - debit.par[p.id]) / s; } });
+  // Même identité que l'historique 24 h. Le total peut masquer le recul d'un compteur.
+  function octetsDepuis(avant, sorties) {
+    if (!avant || !sorties || !sorties.length || avant.length !== sorties.length) { return null; }
+    var somme = 0;
+    for (var i = 0; i < sorties.length; i++) {
+      var a = avant[i], b = sorties[i];
+      if (!a || !b || a.kind !== b.kind || a.label !== b.label || a.name !== b.name ||
+          !Number.isSafeInteger(a.bytes_sent) || !Number.isSafeInteger(b.bytes_sent) ||
+          a.bytes_sent < 0 || b.bytes_sent < a.bytes_sent) { return null; }
+      somme += b.bytes_sent - a.bytes_sent;
     }
-    if (debit.octets === null || now - debit.t >= 2000) { debit.t = now; debit.octets = tot; debit.par = par; }
+    return Number.isSafeInteger(somme) ? somme : null;
   }
-  // Dernier point des 24 h, en attendant deux relevés.
+  function majDebit(chs, st, recu) {
+    // Changer de vue ou de langue redessine le même relevé.
+    if (debit && debit.recu === recu) { return; }
+    var t = nb(st.now_ms) === null ? recu.getTime() : st.now_ms, uptime = nb(st.uptime_s);
+    var ms = debit && t - debit.t;
+    // uptime_s est tronqué à la seconde. Après redémarrage ou interruption, repartir du relevé courant.
+    var comparable = debit && ms >= 2000 && ms <= 3 * INTERVALLE &&
+      (uptime === null || debit.uptime === null || Math.abs(ms - 1000 * (uptime - debit.uptime)) < 1000);
+    var par = Object.create(null), parBps = Object.create(null), total = null;
+    var complet = comparable && chs.length === debit.nombre;
+    chs.forEach(function (p) {
+      var avant = comparable && debit.par[p.id], sorties = Array.isArray(p.outputs) ? p.outputs : null;
+      par[p.id] = sorties;
+      var delta = octetsDepuis(avant, sorties);
+      parBps[p.id] = delta === null ? null : delta * 1000 / ms;
+      if (delta !== null) { total = (total || 0) + delta; }
+      else if (!(avant && sorties && !avant.length && !sorties.length)) { complet = false; }
+    });
+    debit = { recu: recu, t: t, uptime: uptime, nombre: chs.length, par: par, parBps: parBps,
+      premier: !debit, bps: complet && Number.isSafeInteger(total) ? total * 1000 / ms : null };
+  }
+  // Dernier point des 24 h uniquement au chargement, jamais pour combler une mesure invalide.
   function bpsChaine(id, pts) {
-    if (debit.parBps[id] !== undefined) { return debit.parBps[id]; }
+    if (debit && !debit.premier) { return nb(debit.parBps[id]); }
     for (var k = pts.length - 1; k >= 0; k--) { if (pts[k].chain === id && nb(pts[k].out_bps) !== null) { return pts[k].out_bps; } }
     return null;
   }
@@ -457,7 +478,7 @@
     var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d);
     var ids = o.chaines(d);
     var chs = (Array.isArray(st.pipelines) ? st.pipelines : []).slice(0, 64);
-    if (!o.muet()) { majDebit(chs); }
+    if (!o.muet()) { majDebit(chs, st, o.recu()); }
     if (choix >= chs.length) { choix = 0; }
     var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
     var etats = chs.map(function (p) { return etatChaine(p, al); });
@@ -505,7 +526,7 @@
     var panne = etat === "panne";
     var dispo = dispo24(pts);
     var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
-    var bps = debit.bps !== null ? debit.bps : sommeDernier(chs, pts);
+    var bps = debit.premier ? sommeDernier(chs, pts) : debit.bps;
     var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
       kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
@@ -1015,6 +1036,6 @@
     });
   }
 
-  Vigie.page({ onglet: "accueil.html", sous: "accueil.html", titre: { fr: "État", en: "Status" }, intervalle: 5000, injoignable: true,
+  Vigie.page({ onglet: "accueil.html", sous: "accueil.html", titre: { fr: "État", en: "Status" }, intervalle: INTERVALLE, injoignable: true,
     charger: charger, contenu: contenu, brancher: brancher });
 })();
