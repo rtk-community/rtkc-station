@@ -15,8 +15,11 @@
 #                              ses fonctions. « master » garde seulement l'ancien nom du programme ;
 #                              une réinstallation garde le nom déjà en place
 #   --version X.Y.Z            version publiée à installer, étiquette « vX.Y.Z » du dépôt (défaut : la
-#                              dernière version définitive ; une candidate : --version X.Y.Z-rcN) ; sa signature
-#                              est vérifiée avant toute installation (voir plus bas)
+#                              dernière version définitive ; une candidate : --version X.Y.Z-rc.N) ; sa signature
+#                              est vérifiée avant toute installation (voir plus bas). Sans cette
+#                              option, une Station déjà installée ne recule jamais : une « dernière
+#                              version » antérieure à celle en place est refusée. Dans tous les cas,
+#                              une version antérieure à VERSION_MINIMALE (écrite dans ce script) l'est aussi
 #   --verifier <archive>       ne fait que vérifier un paquet publié déjà téléchargé, sans rien
 #                              installer et sans sudo : signature de SHA256SUMS (SHA256SUMS.sig),
 #                              puis empreinte de l'archive ; les trois fichiers dans le même dossier
@@ -100,6 +103,54 @@ die()  { printf '\033[1;31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
 # mettre-a-jour.sh, c_port/station-paquet/mettre-a-jour.sh) : « tools/signature_publication.py
 # depot » le contrôle, deploy/station/test-signature-paquet.py l'essaie.
 CLE_PUBLICATION=""
+# Version minimale acceptée (plancher) : un paquet publié d'une version antérieure est refusé, même
+# bien signé. Une signature dit qu'un paquet vient du projet, pas qu'il est encore bon : sans
+# plancher, celui qui tient la page des versions sans la clé privée pourrait proposer une ancienne
+# version signée dont un défaut est connu. Vide : pas de plancher. À relever, dans les trois
+# scripts à la fois, à chaque version qui corrige un défaut de sécurité (docs/publication.md § 8).
+VERSION_MINIMALE=""
+
+# version_rang <version> : écrit « X Y Z F N » pour « X.Y.Z » (F=1, N=0) ou « X.Y.Z-rc.N » (F=0),
+# les seules formes d'une version publiée (docs/publication.md § 3). Sinon code 1.
+version_rang() {
+  [[ "$1" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.([1-9][0-9]{0,8}))?$ ]] || return 1
+  if [ -n "${BASH_REMATCH[4]}" ]; then
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} 0 ${BASH_REMATCH[5]}"
+  else
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} 1 0"
+  fi
+}
+
+# version_anterieure <a> <b> : 0 si a vient avant b (1.0.0-rc.9 < 1.0.0-rc.10 < 1.0.0 < 1.0.1),
+# 1 si a est égale ou postérieure, 2 si l'une des deux n'a pas la forme d'une version publiée.
+version_anterieure() {
+  local ra rb i
+  local -a a b
+  ra="$(version_rang "$1")" || return 2
+  rb="$(version_rang "$2")" || return 2
+  read -r -a a <<< "$ra"
+  read -r -a b <<< "$rb"
+  for i in 0 1 2 3 4; do
+    if [ "${a[i]}" -lt "${b[i]}" ]; then return 0; fi
+    if [ "${a[i]}" -gt "${b[i]}" ]; then return 1; fi
+  done
+  return 1
+}
+
+# version_du_paquet <archive> : la version dans le nom « rtkc-station[-c]-<version>-<cible>.tar.gz »
+# (vide si le nom n'a pas cette forme). Le nom est celui que SHA256SUMS, signé, porte.
+version_du_paquet() {
+  local v="${1%.tar.gz}"
+  v="${v#rtkc-station-}"
+  v="${v#c-}"
+  case "$v" in
+    *-aarch64-unknown-linux-musl) v="${v%-aarch64-unknown-linux-musl}" ;;
+    *-armv7-unknown-linux-musleabihf) v="${v%-armv7-unknown-linux-musleabihf}" ;;
+    *-x86_64-unknown-linux-musl) v="${v%-x86_64-unknown-linux-musl}" ;;
+    *) v="" ;;
+  esac
+  printf '%s' "$v"
+}
 
 # signature_publiee <SHA256SUMS> <SHA256SUMS.sig> : 0 seulement si la signature (une ligne
 # « ed25519:<base64 des 64 octets> », Ed25519 pur sur les octets du fichier) est celle de ce
@@ -163,10 +214,11 @@ signature_publiee() {
 }
 
 # paquet_publie <dossier> <archive> : vérifie la signature de <dossier>/SHA256SUMS, PUIS
-# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom).
+# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom),
+# PUIS que la version du paquet n'est pas antérieure à VERSION_MINIMALE.
 # Rien n'est lu dans SHA256SUMS avant que sa signature soit vérifiée.
 paquet_publie() {
-  local dossier="$1" paquet="$2" attendue obtenue
+  local dossier="$1" paquet="$2" attendue obtenue version rc
   signature_publiee "$dossier/SHA256SUMS" "$dossier/SHA256SUMS.sig" || return 1
   if [ ! -f "$dossier/$paquet" ]; then
     echo "archive absente : $dossier/$paquet" >&2
@@ -181,6 +233,23 @@ paquet_publie() {
   if [ "$obtenue" != "$attendue" ]; then
     echo "empreinte SHA-256 fausse : $paquet n'est pas le fichier de cette version" >&2
     return 1
+  fi
+  if [ -n "$VERSION_MINIMALE" ]; then
+    if ! version_rang "$VERSION_MINIMALE" >/dev/null; then
+      echo "version minimale du script mal formée" >&2
+      return 1
+    fi
+    version="$(version_du_paquet "$paquet")"
+    rc=0
+    version_anterieure "$version" "$VERSION_MINIMALE" || rc=$?
+    if [ "$rc" = 0 ]; then
+      echo "version $version antérieure à la version minimale acceptée par ce script ($VERSION_MINIMALE) : paquet authentique mais périmé, refusé" >&2
+      return 1
+    fi
+    if [ "$rc" != 1 ]; then
+      echo "$paquet : version illisible dans le nom du paquet, alors que ce script n'accepte rien avant $VERSION_MINIMALE" >&2
+      return 1
+    fi
   fi
   echo "signature de publication vérifiée (clé $CLE_PUBLICATION), empreinte de $paquet vérifiée"
 }
@@ -678,6 +747,7 @@ fi
 # --- 2. Binaire -------------------------------------------------------------------------------
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PAQUET_VERIFIE=""   # dossier du paquet publié décompressé, une fois sa signature vérifiée
+BIN_INSTALLE="/usr/local/bin/$BIN"   # programme déjà en place, s'il y en a un
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"; }
 if [ -n "$BINARY" ]; then
   [ -x "$BINARY" ] || die "$BINARY introuvable ou non exécutable"
@@ -709,13 +779,28 @@ else
   [ -n "$CLE_PUBLICATION" ] || die "ce script ne porte pas encore de clé de publication : aucune version publiée ne peut être vérifiée, donc installée en ligne. Construire depuis les sources (--from-source) ou donner un programme construit sur place (--binary)"
   command -v curl >/dev/null || die "curl requis (ou --binary / --from-source)"
   command -v openssl >/dev/null || die "openssl requis pour vérifier la signature du paquet (sudo apt install openssl ; ou --binary / --from-source)"
+  VERSION_CHOISIE=1
   if [ -z "$VERSION" ]; then
+    VERSION_CHOISIE=0
     # Dernière version publiée : la redirection de « latest » porte le nom de l'étiquette, « vX.Y.Z »
     # (docs/publication.md). GitHub n'y range jamais une version candidate : une candidate se
-    # demande par son numéro (--version X.Y.Z-rcN).
+    # demande par son numéro (--version X.Y.Z-rc.N).
     tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$REPO_URL/latest" | sed -n 's#.*/tag/v##p')"
     VERSION="${tag:-}"
     [ -n "$VERSION" ] || die "dernière version introuvable sur $REPO_URL : --version, --binary ou --from-source"
+  fi
+  # « latest » n'est pas signé : celui qui tient la page des versions peut y mettre une ancienne
+  # version, correctement signée en son temps. Sans --version, une Station déjà installée ne
+  # recule donc jamais ; avec --version, c'est une demande explicite.
+  if [ "$VERSION_CHOISIE" = 0 ] && [ -x "$BIN_INSTALLE" ]; then
+    installee="$("$BIN_INSTALLE" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || installee=""
+    rc=0
+    version_anterieure "$VERSION" "$installee" || rc=$?
+    case "$rc" in
+      0) die "la dernière version publiée ($VERSION) est antérieure à la version installée ($installee) : rien n'est téléchargé ni installé. Si c'est voulu, la demander par son numéro : --version $VERSION" ;;
+      1) ;;
+      *) warn "version installée (« ${installee:-inconnue} ») ou publiée (« $VERSION ») non comparable : retour à une version antérieure non contrôlé" ;;
+    esac
   fi
   base="$REPO_URL/download/v$VERSION"
   # Paquet de la Station C (rtkc-station-c-…) ; les versions publiées avant la sortie du Rust

@@ -8,8 +8,11 @@
 # Ce que fait le script (rien d'autre) :
 #   1. vérifie la signature de publication, puis l'empreinte de l'archive : SHA256SUMS,
 #      SHA256SUMS.sig et l'archive .tar.gz doivent être restés à côté du dossier décompressé ;
-#      signature absente ou fausse : arrêt, rien n'est changé (openssl 3 requis). Ce contrôle
-#      rattrape une erreur de fichier ; il ne remplace pas la vérification AVANT de décompresser
+#      signature absente ou fausse : arrêt, rien n'est changé (openssl 3 requis). L'archive
+#      vérifiée est ensuite décompressée dans un dossier privé : tout ce qui est contrôlé, gardé
+#      et installé aux étapes suivantes vient de là, jamais du dossier où ce script se trouve,
+#      et un fichier de ce dossier qui diffère de l'archive arrête tout. Ce contrôle rattrape
+#      une erreur de fichier ; il ne remplace pas la vérification AVANT de décompresser
 #      (docs/publication.md, « Vérifier un paquet téléchargé ») : ce script vient du paquet ;
 #   2. reconnaît l'édition en service (Station ou Master) d'après le service systemd ;
 #   3. contrôle la configuration en service avec la NOUVELLE version, avant de toucher à quoi que
@@ -36,6 +39,10 @@
 #                     seule dérogation à la signature : paquet construit sur place, jamais publié.
 #                     La signature n'est pas vérifiée ; l'empreinte l'est si SHA256SUMS et
 #                     l'archive sont à côté du dossier.
+#   --version-anterieure
+#                     accepte un paquet publié d'une version antérieure à celle en service (refusé
+#                     sinon : une ancienne version signée reste signée). Ne lève pas la version
+#                     minimale écrite dans ce script (VERSION_MINIMALE).
 #
 # Une nouvelle installation, ou la reprise de RTKBase, passe par install.sh (voir son en-tête).
 set -euo pipefail
@@ -52,6 +59,54 @@ die() { printf '\nÉCHEC : %s\n' "$*" >&2; exit 1; }
 # mettre-a-jour.sh, c_port/station-paquet/mettre-a-jour.sh) : « tools/signature_publication.py
 # depot » le contrôle, deploy/station/test-signature-paquet.py l'essaie.
 CLE_PUBLICATION=""
+# Version minimale acceptée (plancher) : un paquet publié d'une version antérieure est refusé, même
+# bien signé. Une signature dit qu'un paquet vient du projet, pas qu'il est encore bon : sans
+# plancher, celui qui tient la page des versions sans la clé privée pourrait proposer une ancienne
+# version signée dont un défaut est connu. Vide : pas de plancher. À relever, dans les trois
+# scripts à la fois, à chaque version qui corrige un défaut de sécurité (docs/publication.md § 8).
+VERSION_MINIMALE=""
+
+# version_rang <version> : écrit « X Y Z F N » pour « X.Y.Z » (F=1, N=0) ou « X.Y.Z-rc.N » (F=0),
+# les seules formes d'une version publiée (docs/publication.md § 3). Sinon code 1.
+version_rang() {
+  [[ "$1" =~ ^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-rc\.([1-9][0-9]{0,8}))?$ ]] || return 1
+  if [ -n "${BASH_REMATCH[4]}" ]; then
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} 0 ${BASH_REMATCH[5]}"
+  else
+    echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[3]} 1 0"
+  fi
+}
+
+# version_anterieure <a> <b> : 0 si a vient avant b (1.0.0-rc.9 < 1.0.0-rc.10 < 1.0.0 < 1.0.1),
+# 1 si a est égale ou postérieure, 2 si l'une des deux n'a pas la forme d'une version publiée.
+version_anterieure() {
+  local ra rb i
+  local -a a b
+  ra="$(version_rang "$1")" || return 2
+  rb="$(version_rang "$2")" || return 2
+  read -r -a a <<< "$ra"
+  read -r -a b <<< "$rb"
+  for i in 0 1 2 3 4; do
+    if [ "${a[i]}" -lt "${b[i]}" ]; then return 0; fi
+    if [ "${a[i]}" -gt "${b[i]}" ]; then return 1; fi
+  done
+  return 1
+}
+
+# version_du_paquet <archive> : la version dans le nom « rtkc-station[-c]-<version>-<cible>.tar.gz »
+# (vide si le nom n'a pas cette forme). Le nom est celui que SHA256SUMS, signé, porte.
+version_du_paquet() {
+  local v="${1%.tar.gz}"
+  v="${v#rtkc-station-}"
+  v="${v#c-}"
+  case "$v" in
+    *-aarch64-unknown-linux-musl) v="${v%-aarch64-unknown-linux-musl}" ;;
+    *-armv7-unknown-linux-musleabihf) v="${v%-armv7-unknown-linux-musleabihf}" ;;
+    *-x86_64-unknown-linux-musl) v="${v%-x86_64-unknown-linux-musl}" ;;
+    *) v="" ;;
+  esac
+  printf '%s' "$v"
+}
 
 # signature_publiee <SHA256SUMS> <SHA256SUMS.sig> : 0 seulement si la signature (une ligne
 # « ed25519:<base64 des 64 octets> », Ed25519 pur sur les octets du fichier) est celle de ce
@@ -115,10 +170,11 @@ signature_publiee() {
 }
 
 # paquet_publie <dossier> <archive> : vérifie la signature de <dossier>/SHA256SUMS, PUIS
-# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom).
+# l'empreinte de <dossier>/<archive> écrite dans SHA256SUMS (une ligne et une seule pour ce nom),
+# PUIS que la version du paquet n'est pas antérieure à VERSION_MINIMALE.
 # Rien n'est lu dans SHA256SUMS avant que sa signature soit vérifiée.
 paquet_publie() {
-  local dossier="$1" paquet="$2" attendue obtenue
+  local dossier="$1" paquet="$2" attendue obtenue version rc
   signature_publiee "$dossier/SHA256SUMS" "$dossier/SHA256SUMS.sig" || return 1
   if [ ! -f "$dossier/$paquet" ]; then
     echo "archive absente : $dossier/$paquet" >&2
@@ -134,23 +190,49 @@ paquet_publie() {
     echo "empreinte SHA-256 fausse : $paquet n'est pas le fichier de cette version" >&2
     return 1
   fi
+  if [ -n "$VERSION_MINIMALE" ]; then
+    if ! version_rang "$VERSION_MINIMALE" >/dev/null; then
+      echo "version minimale du script mal formée" >&2
+      return 1
+    fi
+    version="$(version_du_paquet "$paquet")"
+    rc=0
+    version_anterieure "$version" "$VERSION_MINIMALE" || rc=$?
+    if [ "$rc" = 0 ]; then
+      echo "version $version antérieure à la version minimale acceptée par ce script ($VERSION_MINIMALE) : paquet authentique mais périmé, refusé" >&2
+      return 1
+    fi
+    if [ "$rc" != 1 ]; then
+      echo "$paquet : version illisible dans le nom du paquet, alors que ce script n'accepte rien avant $VERSION_MINIMALE" >&2
+      return 1
+    fi
+  fi
   echo "signature de publication vérifiée (clé $CLE_PUBLICATION), empreinte de $paquet vérifiée"
 }
 # --- signature de publication : fin ---
 
 INSTALL_OPTS=()
 NON_PUBLIE=0
+VERSION_ANTERIEURE=0
 for a in "$@"; do
   case "$a" in
     --sans-pare-feu) INSTALL_OPTS+=(--sans-pare-feu) ;;
     --paquet-non-publie) NON_PUBLIE=1 ;;
-    *) die "option inconnue : $a (options : --sans-pare-feu, --paquet-non-publie)" ;;
+    --version-anterieure) VERSION_ANTERIEURE=1 ;;
+    *) die "option inconnue : $a (options : --sans-pare-feu, --paquet-non-publie, --version-anterieure)" ;;
   esac
 done
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STAMP="$(date +%Y%m%d-%H%M)"
 SAVE="" # Créé exclusivement après contrôle ; jamais une destination prévisible pour root.
+# SRC : dossier d'où viennent le programme et les fichiers installés. Paquet publié : l'archive
+# vérifiée, décompressée dans PRIVE (étape 1). Paquet construit sur place : le dossier du script.
+SRC="$HERE"
+PRIVE=""
+CHK=""
+cleanup_chk() { [ -z "$CHK" ] || sudo rm -rf -- "$CHK"; [ -z "$PRIVE" ] || rm -rf -- "$PRIVE"; }
+trap cleanup_chk EXIT
 LAUNCHER=/usr/local/libexec/rtkc/station-launcher.sh
 UNIT=/etc/systemd/system/rtkc-station.service
 
@@ -180,8 +262,32 @@ if [ "$NON_PUBLIE" = 1 ]; then
   fi
 else
   # Paquet publié : SHA256SUMS, SHA256SUMS.sig et l'archive à côté du dossier décompressé.
-  paquet_publie "$(dirname -- "$HERE")" "$(basename -- "$HERE").tar.gz" \
-    || die "paquet refusé, rien n'est changé. Un paquet publié se vérifie avec SHA256SUMS, SHA256SUMS.sig et son archive .tar.gz, gardés à côté de ce dossier. Pour un paquet construit sur place (jamais publié) : --paquet-non-publie"
+  # Les trois fichiers sont d'abord copiés dans un dossier privé (0700, nom imprévisible) : ce
+  # qui est vérifié est exactement ce qui est décompressé ensuite, sans qu'un autre compte
+  # puisse le changer entre les deux.
+  REFUS_PAQUET="paquet refusé, rien n'est changé. Un paquet publié se vérifie avec SHA256SUMS, SHA256SUMS.sig et son archive .tar.gz, gardés à côté de ce dossier. Pour un paquet construit sur place (jamais publié) : --paquet-non-publie"
+  NOM_PAQUET="$(basename -- "$HERE")"
+  PRIVE="$(mktemp -d)" || die "dossier privé impossible"
+  chmod 0700 "$PRIVE"
+  for f in SHA256SUMS SHA256SUMS.sig "$NOM_PAQUET.tar.gz"; do
+    if [ -f "$HERE/../$f" ]; then
+      cp -- "$HERE/../$f" "$PRIVE/$f" || die "copie de $f impossible"
+    fi
+  done
+  paquet_publie "$PRIVE" "$NOM_PAQUET.tar.gz" || die "$REFUS_PAQUET"
+  # Tout ce qui suit vient de l'archive vérifiée, pas du dossier où ce script se trouve : ce
+  # dossier a pu venir d'ailleurs, rester d'une autre archive du même nom ou être modifié depuis.
+  mkdir -- "$PRIVE/paquet" && tar -xzf "$PRIVE/$NOM_PAQUET.tar.gz" -C "$PRIVE/paquet" --no-same-owner \
+    || die "archive vérifiée illisible : rien n'est changé"
+  SRC="$PRIVE/paquet/$NOM_PAQUET"
+  [ -d "$SRC" ] && [ ! -L "$SRC" ] || die "l'archive vérifiée ne contient pas le dossier $NOM_PAQUET : rien n'est changé"
+  # Un fichier de ce dossier qui n'est pas celui de l'archive : arrêt, avec son nom.
+  while IFS= read -r -d '' f; do
+    if [ -L "$HERE/$f" ] || ! cmp -s -- "$SRC/$f" "$HERE/$f"; then
+      die "${f#./} : le fichier de ce dossier n'est pas celui de l'archive vérifiée ($NOM_PAQUET.tar.gz). Rien n'est changé. Effacer ce dossier, décompresser de nouveau l'archive, puis relancer"
+    fi
+  done < <(cd "$SRC" && find . -type f -print0)
+  echo "dossier décompressé : identique à l'archive vérifiée ; la suite prend ses fichiers dans l'archive"
 fi
 
 say "2. Édition en service"
@@ -191,18 +297,38 @@ case "$EXEC" in
   *rtkc-station*) BIN=rtkc-station ;;
   *) die "édition introuvable dans le service (ExecStart : ${EXEC:-vide})" ;;
 esac
-NEW="$HERE/$BIN"
+NEW="$SRC/$BIN"
+# Programme en service. MAJ_RACINE, réservé à deploy/station/test-signature-paquet.py, préfixe ce
+# seul chemin : la suite s'arrête avant tout changement dans cet essai.
+EN_SERVICE="${MAJ_RACINE:-}/usr/local/bin/$BIN"
 [ -x "$NEW" ] || die "$BIN absent du paquet"
-echo "en service : $(/usr/local/bin/$BIN --version 2>/dev/null || echo "$BIN, version inconnue")"
+echo "en service : $("$EN_SERVICE" --version 2>/dev/null || echo "$BIN, version inconnue")"
 echo "nouvelle   : $("$NEW" --version)"
+# Paquet publié : pas de retour à une version antérieure sans le demander. Une ancienne version
+# reste correctement signée ; la signature ne dit pas qu'elle est encore bonne.
+V_SERVICE="$("$EN_SERVICE" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || V_SERVICE=""
+V_NEUVE="$("$NEW" --version | head -n 1 | awk '{ print $NF }')"
+if [ "$NON_PUBLIE" != 1 ]; then
+  rc=0
+  version_anterieure "$V_NEUVE" "$V_SERVICE" || rc=$?
+  case "$rc" in
+    0) if [ "$VERSION_ANTERIEURE" = 1 ]; then
+         echo "(--version-anterieure : retour demandé de $V_SERVICE à $V_NEUVE)"
+       else
+         die "ce paquet ($V_NEUVE) est antérieur à la version en service ($V_SERVICE) : rien n'est changé. Si ce retour est voulu : --version-anterieure"
+       fi ;;
+    1) ;;
+    *) echo "(version en service « ${V_SERVICE:-inconnue} » ou nouvelle « $V_NEUVE » non comparable : retour à une version antérieure non contrôlé)" ;;
+  esac
+fi
 # Le numéro de version ne distingue pas la Station Rust de la Station C (même « 0.1.0 ») :
 # l'empreinte et, pour un paquet de la Station C, la fiche CONSTRUCTION le font.
-if [ -f "/usr/local/bin/$BIN" ]; then
-  echo "empreinte en service : $(sha256sum "/usr/local/bin/$BIN" | cut -d' ' -f1)"
+if [ -f "$EN_SERVICE" ]; then
+  echo "empreinte en service : $(sha256sum "$EN_SERVICE" | cut -d' ' -f1)"
 fi
 echo "empreinte nouvelle   : $(sha256sum "$NEW" | cut -d' ' -f1)"
-if [ -f "$HERE/CONSTRUCTION" ]; then
-  echo "paquet : $(head -n1 "$HERE/CONSTRUCTION"), $(sed -n 's/^commit : /commit /p' "$HERE/CONSTRUCTION" | head -n1)"
+if [ -f "$SRC/CONSTRUCTION" ]; then
+  echo "paquet : $(head -n1 "$SRC/CONSTRUCTION"), $(sed -n 's/^commit : /commit /p' "$SRC/CONSTRUCTION" | head -n1)"
 fi
 # Configuration du service (STATION_CONFIG de l'unité), sinon l'emplacement habituel. Le dossier
 # est fermé au compte courant (secrets) : tout passe par sudo.
@@ -215,9 +341,6 @@ say "3. Configuration en service contrôlée par la nouvelle version"
 # Le contrôle tourne sous le compte du service, qui n'entre pas forcément dans le dossier où le
 # paquet a été décompressé (dossier personnel en 0700 sous Debian 13) : copie du programme dans
 # un dossier neuf de root, au nom imprévisible, effacé à la sortie (constat du 8/11 sur le poste d’essai).
-CHK=""
-cleanup_chk() { [ -z "$CHK" ] || sudo rm -rf -- "$CHK"; }
-trap cleanup_chk EXIT
 CHK=$(sudo mktemp -d /var/tmp/rtkc-maj.XXXXXXXX) || die "dossier de contrôle impossible"
 sudo chmod 0755 "$CHK"
 sudo install -m 0755 -- "$NEW" "$CHK/$BIN" || die "copie du programme pour le contrôle impossible"
@@ -237,7 +360,7 @@ sudo runuser -u rtkc -- cat -- "$CONF" > "$SAVE/station.toml" \
   || die "lecture de la configuration impossible ; sauvegarde incomplète dans $SAVE"
 # Le paquet aussi (pour réinstaller cette version) : décompressé dans /tmp, il disparaîtrait au
 # redémarrage suivant.
-mkdir -- "$SAVE/kit" && cp -a -- "$HERE/." "$SAVE/kit/" \
+mkdir -- "$SAVE/kit" && cp -a -- "$SRC/." "$SAVE/kit/" \
   || die "copie du paquet impossible ; sauvegarde incomplète dans $SAVE"
 # Lanceur et service en place : ils vont avec le programme gardé, pas avec celui de ce paquet.
 for f in "$LAUNCHER" "$UNIT"; do
@@ -329,7 +452,7 @@ RETOUR
 sync -- "$SAVE/station.toml" "$SAVE/retour-arriere.sh" "$SAVE" || die "sauvegarde non synchronisée"
 
 say "5. Installation (édition et configuration gardées)"
-(cd "$HERE" && sudo bash install.sh --binary "./$BIN" ${INSTALL_OPTS[@]+"${INSTALL_OPTS[@]}"}) ||
+(cd "$SRC" && sudo bash install.sh --binary "./$BIN" ${INSTALL_OPTS[@]+"${INSTALL_OPTS[@]}"}) ||
 	die "installation en échec ; retour arrière : sudo bash $SAVE/retour-arriere.sh"
 
 say "6. Contrôle après redémarrage"

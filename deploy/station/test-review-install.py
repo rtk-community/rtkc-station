@@ -13,6 +13,10 @@ class InstallReview(unittest.TestCase):
         source = (HERE / "mettre-a-jour.sh").read_text()
         block = source.split('say "3.')[1].split('say "5.')[0]
         block = 'say "3.' + block
+        # Nettoyage de sortie du script (dossier de contrôle, dossier privé de l'archive vérifiée) :
+        # posé en tête du vrai script, repris tel quel.
+        debut = source.index('PRIVE=""\nCHK=""\ncleanup_chk()')
+        nettoyage = source[debut:source.index("trap cleanup_chk EXIT\n", debut) + len("trap cleanup_chk EXIT\n")]
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             config = root / "config"
@@ -34,7 +38,9 @@ sudo() {
 NEW="$1/candidate"; CONF="$1/config"; HOME="$1"; STAMP=fixture; BIN=absent-fixture
 LAUNCHER="$1/en-place/station-launcher.sh"; UNIT="$1/en-place/rtkc-station.service"
 HERE="$1/paquet"; mkdir -p "$HERE"; echo kit > "$HERE/install.sh"
-""" + block
+# Source des fichiers installés : le dossier du paquet, ou l'archive vérifiée (ici le dossier).
+SRC="$HERE"
+""" + nettoyage + block
             (root / "en-place").mkdir()
             (root / "en-place/station-launcher.sh").write_text("lanceur en service\n")
             (root / "en-place/rtkc-station.service").write_text("service en service\n")

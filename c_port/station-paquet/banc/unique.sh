@@ -418,7 +418,19 @@ tar -C "$C" -czf "$C/rtkc-station-c-essai.tar.gz" rtkc-station-c-essai
 (cd "$C" && sha256sum rtkc-station-c-essai.tar.gz > SHA256SUMS)
 python3 -I "$SIGNER" signer --cle-privee "$C/cle-c.pem" --fichier "$C/SHA256SUMS" --sortie "$C/SHA256SUMS.sig" >/dev/null
 rm -f "$C/cle-c.pem"
+# Archive, SHA256SUMS et signature authentiques, mais le programme du dossier décompressé n'est
+# plus celui de l'archive (dossier venu d'ailleurs, ou modifié depuis) : refus à l'étape 1, le
+# programme du dossier n'est ni lancé ni installé.
+cp -p "$K/rtkc-station" "$C/programme-du-paquet"
+printf '\n# modifié après la décompression\n' >> "$K/rtkc-station"
+ok '! mise_a_jour_publiee' "programme du dossier modifié, archive et signature intactes : refus"
+ok 'grep -q "signature de publication vérifiée" "$C/maj.log" && grep -q "rtkc-station : le fichier de ce dossier n.est pas celui de l.archive vérifiée" "$C/maj.log"' "raison donnée (dossier différent de l'archive vérifiée)"
+ok '! grep -q "== 2\." "$C/maj.log"' "arrêt à l'étape 1"
+ok '[ "$(systeme)" = "$S0" ] && [ "$(donnees)" = "$D0" ] && [ -z "$(sauvegarde)" ]' "rien n'a été changé"
+install -m 0755 "$C/programme-du-paquet" "$K/rtkc-station"
 ok 'mise_a_jour_publiee' "bonne signature : mise à jour faite (journal : $C/maj.log)"
+ok 'grep -q "la suite prend ses fichiers dans l.archive" "$C/maj.log"' "fichiers pris dans l'archive vérifiée, dit dans le journal"
+ok 'cmp -s "$CBIN" "$(sauvegarde)/kit/rtkc-station" && [ -f "$(sauvegarde)/kit/install.sh" ]' "copie du paquet gardée : celle de l'archive vérifiée"
 ok 'grep -q "signature de publication vérifiée (clé $PUB_C), empreinte de rtkc-station-c-essai.tar.gz vérifiée" "$C/maj.log"' "signature et empreinte vérifiées, dit dans le journal"
 ok 'attendre_sante' "le programme unique répond"
 ok 'cmp -s "$CBIN" "$R/usr/local/bin/rtkc-station"' "programme unique installé"

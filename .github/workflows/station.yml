@@ -82,6 +82,8 @@ jobs:
           python3 -I tools/signature_publication.py --essai
           # La clé des scripts d'installation est celle du dépôt (aucune tant qu'elle n'existe pas).
           python3 -I tools/signature_publication.py depot
+          # Règles de l'environnement qui garde la clé privée : essai du contrôle (réponses simulées).
+          python3 -I tools/environnement_publication.py --essai
 
   # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
   # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min

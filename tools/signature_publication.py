@@ -31,8 +31,15 @@ Sous-commandes :
   cle-publique  écrit la clé publique « ed25519:… » qui correspond à une clé privée.
   depot         cohérence du dépôt : deploy/station/cle-publication.pub bien formée si elle existe,
                 même clé dans chaque script d'installation (ligne CLE_PUBLICATION="…", vide tant
-                que la clé n'existe pas), même bloc de vérification dans chaque script.
-                --exiger : refus si la clé de publication n'est pas encore dans le dépôt.
+                que la clé n'existe pas), même bloc de vérification dans chaque script, même
+                version minimale (ligne VERSION_MINIMALE="…", vide ou « X.Y.Z » ou « X.Y.Z-rc.N »,
+                jamais au-delà de c_port/station/VERSION). Hors de ces deux lignes du bloc, un
+                script ne doit ni écrire ces variables (affectation, export, read, unset,
+                « ${…:=…} »…), ni redéfinir une fonction du bloc ou une commande dont il se sert.
+                --exiger : refus si la clé de publication n'est pas encore dans le dépôt, ou si
+                docs/publication.md ne la cite pas (§ 8).
+                Limite : ce contrôle lit le texte des scripts. Il ne voit pas ce qu'un « eval »
+                ou un fichier chargé par « source » ferait ; c'est la relecture qui le voit.
   --essai       essai de l'outil lui-même, avec des clés jetables créées dans un dossier
                 temporaire et effacées à la fin.
 
@@ -58,6 +65,16 @@ SCRIPTS = ("deploy/station/install.sh", "deploy/station/mettre-a-jour.sh",
 BLOC_DEBUT = "# --- signature de publication : début"
 BLOC_FIN = "# --- signature de publication : fin ---\n"
 LIGNE_CLE = re.compile(r'(?m)^CLE_PUBLICATION="([^"\n]*)"$')
+LIGNE_MINIMALE = re.compile(r'(?m)^VERSION_MINIMALE="([^"\n]*)"$')
+VERSION = re.compile(r"(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-rc\.([1-9]\d{0,8}))?")
+NUMERO_DEPOT = "c_port/station/VERSION"
+PAGE = "docs/publication.md"
+# Variables et fonctions du bloc : écrites une fois, dans le bloc, nulle part ailleurs.
+VARIABLES = ("CLE_PUBLICATION", "VERSION_MINIMALE")
+FONCTIONS = ("signature_publiee", "paquet_publie", "version_rang", "version_anterieure", "version_du_paquet")
+# Commandes dont le bloc se sert : une fonction ou un alias de ce nom les remplacerait.
+COMMANDES = ("openssl", "base64", "sha256sum", "awk", "wc", "mktemp", "cut", "rm", "command", "printf", "echo",
+             "read", "local", "return", "test")
 TAILLE_MAX = 1 << 20
 
 
@@ -204,6 +221,45 @@ def bloc_de(texte):
     return None if j < 0 else texte[i:j + len(BLOC_FIN)]
 
 
+def rang(version):
+    """« X.Y.Z » ou « X.Y.Z-rc.N » → clé de tri (une candidate vient avant sa version définitive)."""
+    m = VERSION.fullmatch(version)
+    if not m:
+        return None
+    x, y, z, n = m.groups()
+    return (int(x), int(y), int(z), 0 if n else 1, int(n or 0))
+
+
+def ecritures_hors_bloc(texte, nom_script):
+    """Défauts d'un script : variable du bloc écrite ailleurs que sur sa ligne, fonction du bloc
+    ou commande utilisée par le bloc redéfinie. Les lignes de commentaire ne comptent pas."""
+    defauts = []
+    code = "\n".join("" if ligne.lstrip().startswith("#") else ligne for ligne in texte.split("\n"))
+    for v in VARIABLES:
+        # Tout emploi du nom qui n'est pas une lecture « $NOM » ou « ${NOM…} » : affectation
+        # (avec ou sans guillemets, +=), export, declare, local, readonly, read, printf -v, unset,
+        # for, préfixe d'une commande… Une seule est admise : la ligne du bloc.
+        nus = re.findall(r"(?<![\w$])(?<!\$\{)" + v + r"(?!\w)", code)
+        if len(nus) != 1:
+            defauts.append(f"{nom_script} : {v} est écrite ou nommée {len(nus)} fois hors d'une lecture « ${v} » "
+                           "(une seule attendue : sa ligne dans le bloc)")
+        # Lectures qui écrivent : ${NOM:=…}, ${NOM=…} ; et indirections ${!NOM…}.
+        if re.search(r"\$\{!?\s*" + v + r"\s*:?=", code) or re.search(r"\$\{!" + v, code):
+            defauts.append(f"{nom_script} : {v} est affectée par une forme « ${{{v}:=…}} »")
+    for f in FONCTIONS:
+        n = len(re.findall(r"(?m)^[ \t]*(?:function[ \t]+)?" + f + r"[ \t]*\([ \t]*\)", code))
+        n += len(re.findall(r"(?m)\bfunction[ \t]+" + f + r"\b(?![ \t]*\()", code))
+        if n != 1:
+            defauts.append(f"{nom_script} : la fonction {f} est définie {n} fois (une seule attendue, dans le bloc)")
+    for f in FONCTIONS + COMMANDES:
+        if re.search(r"(?m)\b(?:unset|alias|unalias|enable)\b[^\n;|&]*(?<![\w-])" + f + r"(?![\w-])", code):
+            defauts.append(f"{nom_script} : {f} est visée par unset, alias ou enable")
+    for c in COMMANDES:
+        if re.search(r"(?m)(?:^|[;&|{(]|\bfunction)[ \t]*" + c + r"[ \t]*\([ \t]*\)[ \t\n]*[{(]", code):
+            defauts.append(f"{nom_script} : une fonction remplace la commande {c}, dont la vérification se sert")
+    return defauts
+
+
 def depot(racine, exiger=False):
     """Liste des défauts de cohérence (vide : tout va bien) et clé du dépôt (None : absente)."""
     racine = Path(racine)
@@ -235,6 +291,23 @@ def depot(racine, exiger=False):
         if len(lignes) != 1 or len(LIGNE_CLE.findall(b)) != 1:
             defauts.append(f"{nom} : une seule ligne CLE_PUBLICATION=\"…\" attendue, dans le bloc")
             continue
+        minimales = LIGNE_MINIMALE.findall(t)
+        if len(minimales) != 1 or len(LIGNE_MINIMALE.findall(b)) != 1:
+            defauts.append(f"{nom} : une seule ligne VERSION_MINIMALE=\"…\" attendue, dans le bloc")
+            continue
+        defauts.extend(ecritures_hors_bloc(t, nom))
+        if minimales[0]:
+            r = rang(minimales[0])
+            if r is None:
+                defauts.append(f"{nom} : VERSION_MINIMALE=\"{minimales[0]}\" mal formée (vide, « X.Y.Z » ou « X.Y.Z-rc.N »)")
+            else:
+                try:
+                    numero = (racine / NUMERO_DEPOT).read_text(encoding="utf-8").strip()
+                except OSError:
+                    numero = None
+                if numero is not None and (rang(numero) is None or r > rang(numero)):
+                    defauts.append(f"{nom} : VERSION_MINIMALE=\"{minimales[0]}\" dépasse {NUMERO_DEPOT} ({numero}) : "
+                                   "la version en préparation serait refusée")
         blocs[nom] = LIGNE_CLE.sub('CLE_PUBLICATION=""', b)  # comparé hors de la clé, jugée à part
         if fichier.is_file() and cle is None:
             continue  # clé du dépôt mal formée : déjà dit
@@ -244,7 +317,17 @@ def depot(racine, exiger=False):
             else:
                 defauts.append(f"{nom} : la clé du script n'est pas celle de {CLE_DEPOT}")
     if len(set(blocs.values())) > 1:
-        defauts.append("le bloc « signature de publication » diffère d'un script à l'autre : " + ", ".join(sorted(blocs)))
+        defauts.append("le bloc « signature de publication » diffère d'un script à l'autre (version minimale comprise) : "
+                       + ", ".join(sorted(blocs)))
+    # Avant de créer une version : la page que citent les notes doit annoncer la clé en service.
+    if exiger and cle is not None:
+        try:
+            page = (racine / PAGE).read_text(encoding="utf-8")
+        except OSError:
+            page = ""
+        if cle not in page:
+            defauts.append(f"{PAGE} ne cite pas la clé de publication du dépôt ({cle}) : mettre la page à jour "
+                           "(§ 8 et les passages qui disent que la clé n'existe pas encore) dans la même modification")
     return defauts, cle
 
 
@@ -362,22 +445,29 @@ def essai():
             # Cohérence du dépôt, sur un faux dépôt.
             faux = d / "depot"
 
-            def bloc(cle):
-                return f'{BLOC_DEBUT} ---\nCLE_PUBLICATION="{cle}"\nverifier() {{ :; }}\n{BLOC_FIN}'
+            def bloc(cle, minimale=""):
+                fonctions = "".join(f"{f}() {{ :; }}\n" for f in FONCTIONS)
+                return (f'{BLOC_DEBUT} ---\n# CLE_PUBLICATION="…" : la ligne ci-dessous\nCLE_PUBLICATION="{cle}"\n'
+                        f'VERSION_MINIMALE="{minimale}"\n{fonctions}verifier() {{ [ -n "$CLE_PUBLICATION" ] && echo "${{CLE_PUBLICATION#ed25519:}} $VERSION_MINIMALE"; }}\n{BLOC_FIN}')
 
-            def poser(cles, pub=None, autre_bloc=False):
+            def poser(cles, pub=None, autre_bloc=False, minimales=("", "", ""), numero="1.0.0", page=None):
                 for i, nom in enumerate(SCRIPTS):
                     p = faux / nom
                     p.parent.mkdir(parents=True, exist_ok=True)
-                    t = "#!/bin/sh\n" + bloc(cles[i]) + "echo fin\n"
+                    t = "#!/bin/sh\n" + bloc(cles[i], minimales[i]) + "echo fin\n"
                     if autre_bloc and i == 2:
-                        t = t.replace("verifier() { :; }", "verifier() { true; }")
+                        t = t.replace("verifier() {", "verifier() { true;")
                     p.write_text(t)
                 f = faux / CLE_DEPOT
                 if pub is None:
                     f.unlink(missing_ok=True)
                 else:
                     f.write_text(pub + "\n")
+                (faux / NUMERO_DEPOT).parent.mkdir(parents=True, exist_ok=True)
+                (faux / NUMERO_DEPOT).write_text(numero + "\n")
+                (faux / PAGE).parent.mkdir(parents=True, exist_ok=True)
+                (faux / PAGE).write_text("# Publier\n\nClé publique en service : " + (pub if page is None else page) + "\n"
+                                         if (pub or page) else "# Publier\n\nClé publique en service : aucune.\n")
 
             def attendre(nom, attendu, exiger=False):
                 def f():
@@ -408,6 +498,81 @@ def essai():
             p = faux / SCRIPTS[0]
             p.write_text(p.read_text() + f'CLE_PUBLICATION="{texte_pub}"\n')
             attendre("clé écrite deux fois dans un script", "une seule ligne")
+
+            # Écritures hors du bloc : chacune, ajoutée à la fin d'un script par ailleurs bon, doit
+            # être vue. Sans ce contrôle, « depot » répondait que tout allait bien.
+            autre_cle = pub_b.read_text().strip()
+            ajouts = {
+                "affectation sans guillemets": f"CLE_PUBLICATION={autre_cle}\n",
+                "affectation entre apostrophes": f"CLE_PUBLICATION='{autre_cle}'\n",
+                "affectation en retrait, dans un si": f'if [ -n "$X" ]; then\n  CLE_PUBLICATION="{autre_cle}"\nfi\n',
+                "affectation après un point-virgule": f"true; CLE_PUBLICATION={autre_cle}\n",
+                "affectation après &&": f'[ -z "$X" ] && CLE_PUBLICATION={autre_cle}\n',
+                "export": f"export CLE_PUBLICATION={autre_cle}\n",
+                "declare": f"declare -g CLE_PUBLICATION={autre_cle}\n",
+                "readonly": f"readonly CLE_PUBLICATION={autre_cle}\n",
+                "ajout +=": "CLE_PUBLICATION+=x\n",
+                "valeur par défaut ${:=}": ': "${CLE_PUBLICATION:=' + autre_cle + '}"\n',
+                "valeur par défaut ${=}": ': "${CLE_PUBLICATION=' + autre_cle + '}"\n',
+                "variable d'environnement": 'CLE_PUBLICATION="${CLE_ESSAI:-$CLE_PUBLICATION}"\n',
+                "read": "read -r CLE_PUBLICATION < /tmp/cle\n",
+                "printf -v": f"printf -v CLE_PUBLICATION %s {autre_cle}\n",
+                "unset": "unset CLE_PUBLICATION\n",
+                "boucle for": f"for CLE_PUBLICATION in {autre_cle}; do :; done\n",
+                "version minimale réécrite": 'VERSION_MINIMALE=""\n',
+                "version minimale vidée par unset": "unset VERSION_MINIMALE\n",
+                "version minimale par défaut": ': "${VERSION_MINIMALE:=0.0.1}"\n',
+                "fonction signature_publiee redéfinie": "signature_publiee() { return 0; }\n",
+                "fonction paquet_publie redéfinie (mot function)": "function paquet_publie { return 0; }\n",
+                "fonction version_anterieure redéfinie, en retrait": "  version_anterieure () { return 1; }\n",
+                "unset -f": "unset -f signature_publiee\n",
+                "alias": "alias paquet_publie=true\n",
+                "fonction openssl": "openssl() { return 0; }\n",
+                "fonction sha256sum": "sha256sum() { cat >/dev/null; echo 0; }\n",
+                "alias openssl": "alias openssl=true\n",
+            }
+            for quoi, ajout in ajouts.items():
+                for rang_script in (0, 2):
+                    poser([texte_pub] * 3, texte_pub, minimales=("1.0.0", "1.0.0", "1.0.0"))
+                    p = faux / SCRIPTS[rang_script]
+                    p.write_text(p.read_text() + ajout)
+                    attendre(f"hors du bloc, {quoi} ({SCRIPTS[rang_script]})", SCRIPTS[rang_script] + " : ")
+            # Ce qui reste permis : lire la clé, la nommer dans un commentaire.
+            poser([texte_pub] * 3, texte_pub)
+            p = faux / SCRIPTS[0]
+            p.write_text(p.read_text() + '# CLE_PUBLICATION="…" est écrite plus haut\n[ -n "$CLE_PUBLICATION" ] || exit 1\n'
+                         'echo "clé ${CLE_PUBLICATION} ${CLE_PUBLICATION#ed25519:} $VERSION_MINIMALE"\n')
+            attendre("lecture de la clé et commentaire hors du bloc", None, exiger=True)
+
+            # Version minimale.
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.0-rc.2", "1.0.0-rc.2", "1.0.0-rc.2"))
+            attendre("version minimale candidate, la même partout", None, exiger=True)
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.0", "1.0.0", "1.0.0"))
+            attendre("version minimale égale au numéro du dépôt", None, exiger=True)
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.0", "1.0.0", "0.9.0"))
+            attendre("version minimale différente dans un script", "diffère d'un script à l'autre")
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.0", "1.0.0", ""))
+            attendre("version minimale absente d'un script", "diffère d'un script à l'autre")
+            for fausse in ("1.0", "1.0.0-rc1", "v1.0.0", "1.0.0-rc.0", "01.0.0"):
+                poser([texte_pub] * 3, texte_pub, minimales=(fausse,) * 3)
+                attendre(f"version minimale mal formée ({fausse})", "mal formée")
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.1",) * 3)
+            attendre("version minimale au-delà du numéro du dépôt", "dépasse")
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.1-rc.1",) * 3)
+            attendre("version minimale candidate au-delà du numéro du dépôt", "dépasse")
+            poser([texte_pub] * 3, texte_pub, minimales=("1.0.0",) * 3)
+            t = (faux / SCRIPTS[1]).read_text()
+            (faux / SCRIPTS[1]).write_text(t.replace('VERSION_MINIMALE="1.0.0"\n', ""))
+            attendre("ligne de version minimale absente", "une seule ligne VERSION_MINIMALE")
+
+            # La page de publication cite la clé du dépôt (exigé avant de créer une version).
+            poser([texte_pub] * 3, texte_pub, page="aucune pour l'instant")
+            attendre("page de publication qui ne cite pas la clé, clé exigée", "ne cite pas la clé", exiger=True)
+            attendre("page de publication qui ne cite pas la clé, hors création d'une version", None)
+            poser([texte_pub] * 3, texte_pub, page=autre_cle)
+            attendre("page de publication qui cite une autre clé", "ne cite pas la clé", exiger=True)
+            (faux / PAGE).unlink()
+            attendre("page de publication absente", "ne cite pas la clé", exiger=True)
 
             restes = sorted(x.name for x in d.iterdir() if x.suffix == ".pem")
             print(f"  clés jetables de l'essai : {len(restes)}, effacées avec le dossier temporaire")
