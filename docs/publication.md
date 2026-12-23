@@ -402,6 +402,41 @@ fichier ; il ne remplace pas la vérification ci-dessus, faite avant de décompr
 Pour un paquet que vous avez construit vous-même (`construire.sh`), qui n'a pas de signature :
 `bash mettre-a-jour.sh --paquet-non-publie`.
 
+**Station installée à côté d'une ancienne installation.** Avant de changer de nom, la Station
+rangeait ses fichiers ailleurs : `/etc/millipede-station`, `/var/lib/millipede-station` et le
+service `/etc/systemd/system/millipede-station.service`. Si la Station actuelle a été installée à
+côté (`install.sh --sans-reprise`), sans reprendre l'ancienne, ces fichiers sont toujours là.
+`install.sh`, que `mettre-a-jour.sh` appelle, les voit et veut alors « reprendre » l'ancienne
+Station ; comme la Station actuelle existe déjà, il refuse. Dans ce cas, ajoutez `--sans-reprise`
+aux options habituelles :
+
+```sh
+bash mettre-a-jour.sh --sans-reprise
+```
+
+- **Ce que fait l'option.** Elle est transmise à `install.sh` : l'ancienne installation est
+  laissée telle quelle, ni reprise, ni arrêtée, ni renommée, ni effacée. Le reste de la mise à
+  jour est le même (contrôle de la configuration, copie de sauvegarde, retour arrière).
+- **Sans l'option**, `mettre-a-jour.sh` s'arrête avant sa première étape, dès qu'il trouve l'un
+  de ces trois anciens fichiers ou dossiers : rien n'a changé, aucune copie n'est créée, et le
+  message nomme l'option. Il ne l'ajoute jamais de lui-même : c'est à vous de l'écrire.
+- **Condition.** L'ancienne Station doit être arrêtée et désactivée :
+  `systemctl is-active millipede-station` doit répondre `inactive`, et
+  `systemctl is-enabled millipede-station` doit répondre `disabled`. Sinon `install.sh` refuse (deux
+  programmes liraient les mêmes récepteurs). Il refuse aussi si un service de la Station actuelle
+  est un lien vers l'ancienne. Ces deux refus arrivent à l'étape 6, après la copie de
+  sauvegarde : le programme, le lanceur et le service n'ont pas changé, et le retour arrière
+  que le message propose n'est pas utile.
+- **Ne renommez pas et n'effacez pas les anciens dossiers** pour faire passer la mise à jour :
+  ils servent au retour vers l'ancienne Station, et d'autres services de la machine peuvent
+  encore les lire.
+- Si l'ancienne Station est celle qui est en service (elle n'a jamais été reprise ni remplacée),
+  ce n'est pas ce cas : `install.sh` la reprend, sans `--sans-reprise`.
+
+Essayé sur PC, avec un faux `install.sh` et un faux systemd
+(`deploy/station/test-reprise-ancienne.py`, `c_port/station-paquet/banc/unique.sh`) ; pas sur un
+Raspberry Pi, ni avec le vrai `install.sh` lancé en entier.
+
 **Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
 `sudo bash install.sh` prend la dernière version définitive publiée,
 `sudo bash install.sh --version 1.0.0-rc.1` une version précise, candidate comprise. Il vérifie la
@@ -450,6 +485,12 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   branche `main` pris par `git`, et `--binary` installe ce qu'on lui donne : ni l'un ni l'autre
   ne vérifie de signature. Avec `--binary` ou `--from-source`, si aucun lanceur n'est à côté du
   script ni déjà installé, `install.sh` le télécharge depuis la branche `main`, sans contrôle.
+- **Paquets 1.0.0-rc.1 : `mettre-a-jour.sh` ne connaît pas `--sans-reprise`.** Sur une Station
+  installée à côté d'une ancienne installation (paragraphe 5), le `mettre-a-jour.sh` de ces
+  paquets échoue à l'étape 6 (« installation en échec »), après avoir créé sa copie de sauvegarde.
+  Le programme, le lanceur, le service et la configuration n'ont pas changé. Ne lancez pas le
+  retour arrière que le message propose : il n'y a rien à défaire, et il redémarrerait le service
+  pour rien. L'option arrive avec la version suivante.
 - **`mettre-a-jour.sh` vient du paquet qu'il vérifie.** Son contrôle rattrape une erreur de
   fichier, pas un paquet fabriqué par quelqu'un d'autre : la vraie vérification est celle du
   paragraphe 5, avant de décompresser.
