@@ -543,6 +543,10 @@ class PaquetACote(unittest.TestCase):
         self.assertIn("ÉCHEC : une ancienne installation est encore présente à côté de cette Station", p.stderr)
         self.assertIn("--sans-reprise", p.stderr, "l'option est nommée")
         self.assertIn("rien n'a changé", p.stderr)
+        # La condition se contrôle sans la documentation, qui n'est pas dans le paquet.
+        self.assertIn(f"systemctl is-active {ANCIEN}-station", p.stderr)
+        self.assertIn(f"systemctl is-enabled {ANCIEN}-station", p.stderr)
+        self.assertIn("sans retirer les autres options", p.stderr)
         self.assertNotIn("== ", p.stdout, "aucune étape commencée (arrêt avant l'étape 1)")
         self.assertNotIn("retour arrière", p.stdout + p.stderr, "aucun retour arrière proposé")
         self.assertEqual(self.sauvegardes(), [], "aucune sauvegarde créée")
@@ -574,7 +578,8 @@ class PaquetACote(unittest.TestCase):
 
     def test_option_jamais_ajoutee_d_office(self):
         """Sans ancienne installation : rien ne change à la commande passée à install.sh ; avec
-        l'option donnée pour rien, elle est transmise telle quelle (install.sh n'en fait rien)."""
+        l'option donnée pour rien, elle est transmise telle quelle. Ce qu'install.sh en fait est son
+        affaire : il ne retire alors pas une unité annexe restée à l'ancien nom (poser_unite)."""
         self.assertFalse(self.install_reprendrait())
         p = self.lancer("--sans-pare-feu")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -630,6 +635,58 @@ class PaquetACote(unittest.TestCase):
                 else:
                     self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                     self.assertEqual(self.options_recues(), self.OPTIONS)
+
+    def test_meme_fonction_qu_install(self):
+        """La fonction de détection du script est celle d'install.sh, ligne pour ligne."""
+        ici = morceau(self.maj.read_text(encoding="utf-8"), "ancienne_station_presente() {", "\n}\n")
+        la = morceau((ICI / "install.sh").read_text(encoding="utf-8"), "ancienne_station_presente() {", "\n}\n")
+        self.assertTrue(la, "fonction introuvable dans install.sh")
+        self.assertEqual(ici, la)
+
+    def test_controle_seul_avec_restes(self):
+        """Ancien paquet en service (pas de marque), script lancé sans --vers-programme-unique :
+        le contrôle seul. Avec des restes et sans l'option, même arrêt avant l'étape 1 (code 1) :
+        l'aperçu annoncerait une mise à jour qu'install.sh refuserait. Avec l'option, le contrôle
+        seul se fait comme avant (code 2), rien n'est créé, install.sh n'est pas appelé."""
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        self.ancienne()
+        avant = self.etat()
+        self.assert_arret_avant_tout(self.lancer("--sans-pare-feu"), avant)
+        p = self.lancer("--sans-pare-feu", "--sans-reprise")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("Ce que ferait la mise à jour (rien n'a été changé)", p.stdout)
+        self.assertIn("sans l'option --vers-programme-unique", p.stderr)
+        self.assertEqual(self.sauvegardes(), [])
+        self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+        # Le dossier de contrôle (var/tmp) est créé puis retiré : noms, droits et contenus, sans les dates.
+        self.assertEqual([(e[0], e[1], e[3]) for e in self.etat()], [(e[0], e[1], e[3]) for e in avant],
+                         "rien de créé ni de changé à la fin du contrôle seul")
+        # Sans restes, le contrôle seul ne change pas : code 2, avec ou sans l'option.
+        self.setUp()
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        self.assertEqual(self.lancer("--sans-pare-feu").returncode, 2)
+
+    def test_refus_apres_provenance_master(self):
+        """Ancienne Station Master à son premier passage, avec l'option, install.sh refuse (ancienne
+        Station encore active) : l'étape 5 a déjà écrit la provenance « master ». Ici le retour
+        arrière proposé sert à quelque chose : il la retire (docs/publication.md le dit)."""
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        maitre = self.r / "usr/local/bin/rtkc-station-master"
+        (self.r / "usr/local/bin/rtkc-station").rename(maitre)
+        f = self.d / "faux/systemctl"
+        f.write_text(f.read_text().replace("$MAJ_RACINE/usr/local/bin/rtkc-station\"", "$MAJ_RACINE/usr/local/bin/rtkc-station-master\""))
+        self.ancienne()
+        self.ecrire(self.k / "install.sh", "printf '%s\\n' \"$*\" > \"$MAJ_RACINE/install-args\"\n"
+                    "echo \"ÉCHEC : --sans-reprise : l'ancienne Station est encore active ou activée ; rien n'a changé\" >&2\nexit 1\n")
+        prov = self.r / "var/lib/rtkc-station/mode-transition/legacy-edition"
+        self.assertFalse(prov.exists())
+        p = self.lancer("--sans-pare-feu", "--sans-reprise", "--vers-programme-unique")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), self.OPTIONS + " --sans-reprise")
+        self.assertIn("installation en échec ; retour arrière : sudo bash", p.stderr)
+        self.assertEqual(prov.read_text(), "master\n", "provenance écrite avant le refus")
+        self.assertEqual(len(self.sauvegardes()), 1)
+        self.assertTrue(maitre.is_file() and not maitre.is_symlink(), "programme en service inchangé")
 
     def test_refus_d_install_garde(self):
         """Avec l'option, les refus restent ceux d'install.sh (ancienne Station active ou activée,

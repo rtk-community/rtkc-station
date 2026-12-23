@@ -479,6 +479,7 @@ set +e; maj_a_cote --sans-pare-feu; rc=$?; set -e
 ok '[ "$rc" = 1 ]' "sans --sans-reprise : mise à jour arrêtée (code 1, obtenu $rc ; journal : $C/maj.log)"
 ok 'grep -q "ÉCHEC : une ancienne installation est encore présente à côté de cette Station" "$C/maj.log"' "raison donnée"
 ok 'grep -q -- "--sans-reprise" "$C/maj.log" && grep -q "rien n.a changé" "$C/maj.log"' "option nommée, « rien n'a changé » dit"
+ok 'grep -q "systemctl is-active $ANCIEN-station" "$C/maj.log" && grep -q "systemctl is-enabled $ANCIEN-station" "$C/maj.log"' "les deux commandes qui contrôlent la condition sont données"
 ok '! grep -q "^== " "$C/maj.log"' "arrêt avant l'étape 1 (aucune étape commencée)"
 ok '! grep -q "retour arrière" "$C/maj.log"' "aucun retour arrière proposé"
 ok '[ -z "$(sauvegarde)" ]' "aucune sauvegarde créée"
