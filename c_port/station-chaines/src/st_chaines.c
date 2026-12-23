@@ -378,6 +378,10 @@ struct pipe_rt {
     st_router *router;
     bcast btx;
     st_rtcm_types produced;
+    /* Pour le verdict « position de la base » seulement (lecture) : types reçus du récepteur avant
+     * le filtre, heure de la dernière trame sortie de la chaîne et de sa dernière 1005 ou 1006. */
+    st_rtcm_types received;
+    int64_t made_ms, pos_ms;
     st_osnma_gate og; /* blocage OSNMA en option (propre au C) : état de la chaîne */
     bcast *raw;
     struct event *tick, *deadline;
@@ -1098,12 +1102,16 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
     /* La réécriture peut avoir changé le type sur le fil (1005 en 1006 avec hauteur). */
-    st_rtcm_mark(&pr->produced, gc_frame_msg_type(f, n));
+    uint16_t t = gc_frame_msg_type(f, n);
+    st_rtcm_mark(&pr->produced, t);
+    pr->made_ms = st_now_ms();
+    if (t == 1005 || t == 1006) pr->pos_ms = pr->made_ms;
     bcast_send(&pr->btx, f, n);
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
+    st_rtcm_mark(&pr->received, gc_frame_msg_type(f, n));
     if (pr->raw) bcast_send(pr->raw, f, n);
 }
 
@@ -2483,6 +2491,12 @@ static void out_pending(const out_rt *o, st_rtcm_types *pending)
     if (o && o->writing) st_rtcm_mark(pending, o->rtcm.current);
 }
 
+static st_rtcm_pos_ctx pos_ctx(const pipe_rt *pr, const st_rtcm_types *pending)
+{
+    return (st_rtcm_pos_ctx){.produced = &pr->produced, .pending = pending, .received = &pr->received,
+                             .made_ms = pr->made_ms, .pos_ms = pr->pos_ms};
+}
+
 /* Position de la base dans `/api/status` (propre au C, écart voulu, constat A7) : objet
  * `base_position` sur une sortie NTRIP, présent seulement quand un réglage (sélection de messages
  * de la sortie, filtre de la chaîne) empêche d'envoyer la position ; absent dans tous les autres
@@ -2493,7 +2507,8 @@ static bool position_json(const pipe_rt *pr, size_t j, sj *json)
     const out_rt *o = &pr->outs[j];
     st_rtcm_types pending = {0};
     out_pending(o, &pending);
-    st_rtcm_pos v = st_rtcm_position(&o->rtcm, pr->p, j, &pr->produced, &pending, st_now_ms());
+    st_rtcm_pos_ctx ctx = pos_ctx(pr, &pending);
+    st_rtcm_pos v = st_rtcm_position(&o->rtcm, pr->p, j, &ctx, st_now_ms());
     return !st_rtcm_pos_setting(&v) || sj_set(json, "base_position", st_rtcm_pos_json(&v));
 }
 
@@ -2534,7 +2549,8 @@ static sj *rtcm_cb(void *arg)
             out_pending(o, &pending);
             const st_rtcm_tx *tx = o ? &o->rtcm : &(const st_rtcm_tx){0};
             sj *out = st_rtcm_output(tx, pr->p, j, &pr->produced, &pending);
-            st_rtcm_pos pos = st_rtcm_position(tx, pr->p, j, &pr->produced, &pending, st_now_ms());
+            st_rtcm_pos_ctx ctx = pos_ctx(pr, &pending);
+            st_rtcm_pos pos = st_rtcm_position(tx, pr->p, j, &ctx, st_now_ms());
             if (out && !sj_set(out, "base_position", st_rtcm_pos_json(&pos))) {
                 sj_free(out);
                 out = nullptr;

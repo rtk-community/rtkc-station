@@ -292,7 +292,7 @@ function rover(port, mp) {
         eq(await pos.getAttribute('data-position-base'), 'output_filter', 'position de la base : raison portée par la fiche');
         const dit = (await pos.innerText()).replace(/\s+/g, ' ');
         ok(/Position de la base : non envoyée/.test(dit) && dit.includes('Le choix des messages de cette sortie ne contient pas la position de la base') &&
-          dit.includes('un rover ne peut pas fixer') && dit.includes('Cochez « Position de la base »'), 'position de la base : absente, raison et geste dits (' + dit + ')');
+          dit.includes('un rover ne peut pas fixer') && dit.includes('Cochez « Position de la base » (message 1005)'), 'position de la base : absente, raison et geste dits (' + dit + ')');
         eq(await pos.locator('a').getAttribute('href'), 'reglages.html#messages-2', 'position de la base : réglage des messages en un clic');
         const cas = async (v, attendu, quoi, lien) => {
           flux.base_position = v;
@@ -306,7 +306,14 @@ function rover(port, mp) {
         await cas({ sent: true, reason: null, type: 1006, count: 12, last_ms: Date.now() }, /Position de la base : envoyée.*Message 1006, dernière écriture \d\d:\d\d:\d\d/, 'position de la base : envoyée, type et heure', null);
         await cas({ sent: false, reason: 'not_declared', type: 1005, count: 0, last_ms: null }, /non envoyée.*n’est pas réglée dans la Station, et le récepteur ne l’envoie pas.*Réglez la position de la base/, 'position de la base : non réglée', 'reglages.html');
         await cas({ sent: false, reason: 'chain_filter', type: 1005, count: 0, last_ms: null }, /non envoyée.*Le filtre du récepteur retire la position/, 'position de la base : filtre du récepteur', null);
-        await cas({ sent: false, reason: 'not_connected', type: 1005, count: 0, last_ms: null }, /non envoyée.*Rien n’est écrit vers ce caster/, 'position de la base : caster non joint', null);
+        await cas({ sent: false, reason: 'not_connected', type: 1005, count: 0, last_ms: null }, /non envoyée.*Le récepteur envoie ses messages, mais rien n’est écrit vers ce caster/, 'position de la base : caster non joint', null);
+        // Avec une hauteur d'antenne, la Station produit la 1006 : le geste nomme sa case, pas celle de la 1005.
+        await cas({ sent: false, reason: 'output_filter', type: 1006, count: 0, last_ms: null }, /non envoyée.*Cochez « Position et hauteur d’antenne » \(message 1006\) pour cette sortie/, 'position de la base : 1006 retirée, bonne case nommée', 'reglages.html#messages-2');
+        ok(!(await racine.locator('[data-rtcm] [data-position-base]').innerText()).includes('« Position de la base »'), 'position de la base : 1006 retirée, case de la 1005 non citée');
+        await cas({ sent: false, reason: 'output_filter', type: null, count: 0, last_ms: null }, /Cochez « Position de la base » \(message 1005\) ou « Position et hauteur d’antenne » \(message 1006\)/, 'position de la base : type inconnu, les deux cases nommées', 'reglages.html#messages-2');
+        await cas({ sent: false, reason: 'receiver_silent', type: 1005, count: 3, last_ms: null }, /non envoyée.*Le récepteur n’envoie plus rien à la Station.*Vérifiez l’alimentation, le câble/, 'position de la base : récepteur muet, pas le caster', null);
+        ok(!/mot de passe|adresse/.test(await racine.locator('[data-rtcm] [data-position-base]').innerText()), 'position de la base : récepteur muet, aucun renvoi vers les réglages du caster');
+        await cas({ sent: false, reason: 'stale', type: 1005, count: 3, last_ms: Date.now() - 300000 }, /non envoyée.*n’a pas été écrite depuis plus de deux minutes/, 'position de la base : plus écrite depuis deux minutes', 'reglages.html');
         await cas({ sent: false, reason: 'pending', type: 1005, count: 0, last_ms: null }, /Position de la base : en attente/, 'position de la base : en attente, sans alarme', null);
         await cas({ sent: false, reason: 'raison_future', type: 1005, count: 0, last_ms: null }, /non envoyée.*La Station ne donne pas la raison/, 'position de la base : raison inconnue dite telle quelle', null);
         delete flux.base_position;
@@ -328,7 +335,7 @@ function rover(port, mp) {
           await enL.locator('main [data-position-base]').waitFor();
           const anglais = (await enL.locator('main [data-position-base]').innerText()).replace(/\s+/g, ' ');
           ok(/Base position: not sent/.test(anglais) && anglais.includes('does not include the base position') &&
-            anglais.includes('Tick “Base position”'), 'position de la base : dite en anglais (' + anglais + ')');
+            anglais.includes('Tick “Base position” (message 1005)'), 'position de la base : dite en anglais (' + anglais + ')');
           if (!(await enL.locator('[data-act=fr]').first().isVisible())) await enL.locator('[data-act=menu]').first().click();
           await enL.locator('[data-act=fr]').first().click();
           if (await frL.locator('[data-act=fr]').first().isVisible()) await frL.locator('[data-act=menu]').first().click();

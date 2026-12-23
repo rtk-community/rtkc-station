@@ -45,8 +45,16 @@ typedef struct {
     uint64_t count;     /* écritures complètes du type en cause */
     int64_t last_ms;    /* dernière écriture complète, 0 si aucune */
 } st_rtcm_pos;
-st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
-                             const st_rtcm_types *pending, int64_t now);
+/* Ce que la chaîne sait au moment du verdict (lecture seule). */
+typedef struct {
+    const st_rtcm_types *produced; /* types sortis de la chaîne (après filtre et réécritures) */
+    const st_rtcm_types *pending;  /* types qui attendent leur écriture sur cette sortie */
+    const st_rtcm_types *received; /* types reçus du récepteur, avant le filtre de la chaîne */
+    int64_t made_ms;               /* dernière trame sortie de la chaîne, 0 si aucune */
+    int64_t pos_ms;                /* dernière 1005 ou 1006 sortie de la chaîne, 0 si aucune */
+} st_rtcm_pos_ctx;
+st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_pos_ctx *c,
+                             int64_t now);
 /* Vrai quand la cause est un réglage (filtre de la sortie ou de la chaîne) : seul cas porté par
  * `/api/status`. */
 bool st_rtcm_pos_setting(const st_rtcm_pos *v);

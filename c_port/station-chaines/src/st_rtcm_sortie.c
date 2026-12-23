@@ -108,18 +108,22 @@ static const st_rtcm_stat *find(const st_rtcm_tx *tx, uint16_t type)
 /* Codes de `reason`, du plus certain au moins certain :
  *   chain_off, output_off   la chaîne ou la sortie est éteinte ;
  *   output_filter           la sélection de messages de cette sortie retire la position ;
- *   chain_filter            le filtre de la chaîne la retire avant toutes les sorties ;
- *   pending                 la trame attend son écriture ;
+ *   chain_filter            le filtre de la chaîne la retire avant toutes les sorties (réglage qui
+ *                           retire le type attendu, ou type reçu du récepteur puis retiré) ;
+ *   pending                 la trame attend son écriture, ou vient d'être produite ;
  *   osnma                   le contrôle OSNMA a retenu la trame ;
  *   no_data                 la chaîne n'a encore produit aucun message ;
+ *   receiver_silent         la chaîne ne produit plus rien depuis ST_RTCM_POS_LIVE_MS ;
  *   not_declared            position non réglée, et le récepteur ne la fournit pas ;
  *   no_observations         position réglée, mais aucune observation à accompagner ;
- *   not_connected           rien n'est écrit vers ce caster en ce moment ;
- *   stale                   plus aucune écriture de la position depuis ST_RTCM_POS_FRESH_MS. */
-st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
-                             const st_rtcm_types *pending, int64_t now)
+ *   not_connected           la chaîne produit, mais rien n'est écrit vers ce caster ;
+ *   stale                   pas d'écriture de la position depuis ST_RTCM_POS_FRESH_MS alors que
+ *                           les autres messages partent. */
+st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_pos_ctx *c,
+                             int64_t now)
 {
     const st_output *o = &p->outputs[index];
+    const st_rtcm_types *produced = c->produced, *pending = c->pending;
     st_rtcm_pos v = {0};
     double ecef[3];
     bool declared = p->has_station && st_station_position_ecef(&p->station, ecef);
@@ -152,9 +156,16 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
         return v;
     }
     if (!any_made) {
-        bool c5 = st_filter_passes(p->drop_types, p->n_drop, p->keep_types, p->n_keep, 1005);
-        bool c6 = st_filter_passes(p->drop_types, p->n_drop, p->keep_types, p->n_keep, 1006);
-        if ((!c5 && !c6) || (declared && !(own == 1006 ? c6 : c5))) {
+        bool cf[2];
+        for (int i = 0; i < 2; i++) cf[i] = st_filter_passes(p->drop_types, p->n_drop, p->keep_types, p->n_keep, POS[i]);
+        if ((!cf[0] && !cf[1]) || (declared && !cf[own == 1006])) {
+            v.reason = "chain_filter";
+            return v;
+        }
+        /* Le récepteur envoie bien un des deux types, et le filtre de la chaîne le retire. */
+        for (int i = 0; i < 2; i++) {
+            if (cf[i] || !c->received || !has(c->received, POS[i])) continue;
+            v.type = POS[i];
             v.reason = "chain_filter";
             return v;
         }
@@ -180,18 +191,23 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
     }
     if (v.sent) return v;
     bool writing = live && now - live <= ST_RTCM_POS_LIVE_MS;
+    bool silent = !c->made_ms || now - c->made_ms > ST_RTCM_POS_LIVE_MS;
+    /* Ancienneté de la position : sa dernière écriture ici, à défaut sa dernière sortie de la chaîne. */
+    int64_t ref = v.last_ms ? v.last_ms : c->pos_ms;
     if (waits)
         v.reason = "pending";
     else if (held)
         v.reason = "osnma";
     else if (!any_type)
         v.reason = "no_data";
+    else if (silent)
+        v.reason = "receiver_silent";
     else if (!any_made)
         v.reason = declared ? "no_observations" : "not_declared";
     else if (!writing)
         v.reason = "not_connected";
     else
-        v.reason = v.last_ms ? "stale" : "pending";
+        v.reason = ref && now - ref > ST_RTCM_POS_FRESH_MS ? "stale" : "pending";
     return v;
 }
 
