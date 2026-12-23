@@ -9,7 +9,7 @@
 
 ### Installation
 
-Pour toute machine Linux avec systemd (Raspberry Pi 64 ou 32 bits, PC, Debian, Ubuntu, Raspberry Pi
+Pour toute machine Linux avec systemd (Raspberry Pi 64 ou 32 bits, sauf Pi 1, Zero et Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
@@ -35,7 +35,7 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 
 | Option | Effet |
 | --- | --- |
-| `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rcN`) ; défaut : la dernière version définitive |
+| `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rc.N`) ; défaut : la dernière version définitive |
 | `--verifier <archive>` | vérifie seulement un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé |
 | `--binary <fichier>` | hors ligne : programme copié sur la machine (ni signature ni empreinte vérifiées) |
 | `--listen <ip:port>` | adresse de l'interface (défaut `0.0.0.0:8080`) |
@@ -78,7 +78,7 @@ avec [`c_port/station-paquet/construire.sh`](c_port/station-paquet/construire.sh
 
 ### Installation
 
-For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, PC, Debian, Ubuntu, Raspberry Pi
+For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero and Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
@@ -103,7 +103,7 @@ it runs; otherwise the installation stops before changing anything on the system
 
 | Option | Effect |
 | --- | --- |
-| `--version X.Y.Z` | a specific version, release candidates included (`X.Y.Z-rcN`); default: the latest final release |
+| `--version X.Y.Z` | a specific version, release candidates included (`X.Y.Z-rc.N`); default: the latest final release |
 | `--verifier <archive>` | only checks an already downloaded published package (signature, then checksum); nothing is installed |
 | `--binary <file>` | offline: program copied onto the machine (neither signature nor checksum is checked) |
 | `--listen <ip:port>` | interface address (default `0.0.0.0:8080`) |
