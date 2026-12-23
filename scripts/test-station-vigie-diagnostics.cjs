@@ -11,6 +11,7 @@
 //   fait : l'heure du bilan change), Journal des accès (mot de passe demandé, réglage coupé, puis activé :
 //   connexion et mot de passe refusé notés), États sans donnée (15 cartes, état réel de chaque bloc),
 //   anglais, Station injoignable, téléphone (360 px, pas de défilement horizontal).
+// Le lanceur de l’essai fournit machine_banc.so à la Station de Diagnostics (horloge non synchronisée).
 // Usage : node scripts/test-station-vigie-diagnostics.cjs --station http://127.0.0.1:PORT
 // Le mot de passe choisi ici ne sert qu'à cette Station d'essai (dossier temporaire, effacé ensuite).
 'use strict';
@@ -116,23 +117,65 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     // ---- Journaux
     await ouvrir('diagnostics-journaux.html');
     const L = await lire('/api/diagnostics/logs?source=station&level=info&q=&n=300');
-    const lignes = fr.locator('main > div.g').first().locator('section.p.c12 > div:nth-child(3) > div');
+    const zone = fr.locator('main [data-lignes]');
+    const lignes = zone.locator(':scope > div');
+    const niveau = fr.locator('#dgniveau'), recherche = fr.locator('#dgq'), module = fr.locator('#dgmodule');
+    // La Station du banc produit une alerte connue. Une panne de la surveillance ne doit
+    // pas être masquée par un autre avertissement provenant de la machine hôte.
+    const horloge = e => e.target === 'station_core::monitor' && e.level === 'warn' && /horloge.*NTP/i.test(e.message);
+    ok(L.available && L.lines.some(horloge), 'journaux : alerte horloge du banc dans le journal de la Station');
     ok(await lignes.count() >= Math.min(L.lines.length, 300) - 5, 'journaux : lignes du journal de la Station (' + L.lines.length + ' lues)');
-    await fr.locator('#dgniveau').selectOption('warn');
-    await pr.waitForTimeout(1500);
+
+    // Suspendre les relectures périodiques pendant la comparaison exacte. Attendre la
+    // réponse correspondant à la saisie et son affichage. Le filtrage par module est local.
+    const suivi = fr.locator('#dgsuivre');
+    ok(await suivi.isChecked(), 'journaux : suivi actif au démarrage');
+    await suivi.uncheck();
+    async function filtrer(action, level, q) {
+      const [rep] = await Promise.all([pr.waitForResponse(r => {
+        const u = new URL(r.url()), p = u.searchParams;
+        return u.pathname === '/api/diagnostics/logs' && p.get('source') === 'station' &&
+          p.get('level') === level && p.get('q') === q;
+      }), action()]);
+      assert(rep.ok(), 'lecture des journaux filtrés');
+      const journal = await rep.json();
+      assert(journal.available && Array.isArray(journal.lines), 'journal accessible');
+      if (journal.lines.length) {
+        const messages = journal.lines.map(e => e.message).reverse();
+        await pr.waitForFunction(attendus => {
+          const elements = document.querySelectorAll('[data-lang="fr"] main [data-lignes] > div');
+          return elements.length === attendus.length &&
+            [...elements].every((el, i) => el.lastElementChild.textContent === attendus[i]);
+        }, messages);
+      } else {
+        await zone.getByText('Aucune ligne pour ces filtres.', { exact: true }).waitFor();
+        eq(await lignes.count(), 0, 'journaux : aucun résultat antérieur conservé');
+      }
+      return journal.lines;
+    }
+
+    // Le démarrage de l'interface produit une ligne INFO sans aucune alerte. On obtient
+    // ainsi les deux états sur la vraie API, sans injecter de réponse dans Chromium.
+    const info = await filtrer(() => recherche.fill('interface sur'), 'info', 'interface sur');
+    ok(info.length > 0 && info.every(e => e.level === 'info' && /interface sur/i.test(e.message)),
+      'journaux : messages d’information sans alerte');
+    const vide = await filtrer(() => niveau.selectOption('warn'), 'warn', 'interface sur');
+    eq(vide.length, 0, 'journaux : aucun avertissement dans cette sélection');
+    const alertes = await filtrer(() => recherche.fill(''), 'warn', '');
+    ok(alertes.some(horloge), 'journaux : alerte de nouveau visible après effacement de la recherche');
     const niv = await lignes.evaluateAll((ls) => ls.map((l) => (l.children[1] ? l.children[1].textContent.trim() : '')));
-    ok(niv.every((x) => x === 'WARN' || x === 'ERROR'), 'journaux : filtre « WARN et ERROR » (' + niv.length + ' lignes)');
-    await fr.locator('#dgniveau').selectOption('info');
-    await fr.locator('#dgq').fill('surveillance');
-    await pr.waitForTimeout(2000);
+    ok(niv.length > 0 && niv.every((x) => x === 'WARN' || x === 'ERROR'), 'journaux : filtre « WARN et ERROR » (' + niv.length + ' lignes)');
+    await filtrer(() => niveau.selectOption('info'), 'info', '');
+    await filtrer(() => recherche.fill('surveillance'), 'info', 'surveillance');
     const tq = await lignes.allInnerTexts();
     ok(tq.length > 0 && tq.every((x) => /surveillance/i.test(x)), 'journaux : recherche « surveillance » (' + tq.length + ' lignes)');
-    await fr.locator('#dgq').fill('');
-    await fr.locator('#dgmodule').selectOption('monitor');
-    await pr.waitForTimeout(1500);
+    await filtrer(() => recherche.fill(''), 'info', '');
+    await module.selectOption('monitor');
     const mods = await lignes.evaluateAll((ls) => ls.map((l) => (l.children[2] ? l.children[2].textContent.trim() : '')));
     ok(mods.length > 0 && mods.every((x) => x === 'monitor'), 'journaux : filtre par module (monitor)');
-    await fr.locator('#dgmodule').selectOption('');
+    await module.selectOption('');
+    await suivi.check();
+    ok(await suivi.isChecked(), 'journaux : suivi rétabli après les filtres');
     const [tele] = await Promise.all([pr.waitForEvent('download'), fr.locator('main [data-telecharger]').click()]);
     ok(/\.(txt|log)$/.test(tele.suggestedFilename()), 'journaux : téléchargement du journal (' + tele.suggestedFilename() + ')');
     eq(await fr.locator('main .ph a').first().getAttribute('href'), 'diagnostics-acces.html', 'journaux : lien vers le journal des accès');
