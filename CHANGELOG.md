@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Diagnostics. Chaque caster conserve son état et son débit quand une sortie précédente est désactivée.
 - Surveillance. La mesure d’un saut d’horloge ne comprend plus le temps du contrôle du pilier.
 - Documentation. Les 305 parcours restants précisent les gestes, les confirmations et les fonctions conditionnelles.
 - Vigie. Le menu Fonctions est plus compact sur téléphone et donne accès au bon récepteur, au dépôt RINEX et aux explications du retour de version.
