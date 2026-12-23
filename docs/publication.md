@@ -23,7 +23,7 @@ la main dans l'onglet « Actions ». Il ne démarre jamais pour une « pull requ
 | Qui | Fait quoi |
 | --- | --- |
 | Le mainteneur | prépare les notes et le journal, vérifie que les essais sont verts, pose l'étiquette, relit le brouillon, clique sur « Publier » |
-| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent ou si le commit n'est pas dans `main` |
+| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent, si `CHANGELOG.md` ne cite pas la version ou si le commit n'est pas dans `main` |
 | Le flux, tâche « paquet » (trois fois) | construit le paquet `aarch64`, `armv7` et `x86_64` avec `c_port/station-paquet/construire.sh`, puis le relit : contenu, programme statique de la bonne architecture, qui démarre et annonce le bon numéro |
 | Le flux, tâche « brouillon » | calcule `SHA256SUMS`, écrit les notes, crée la version GitHub **en brouillon** avec les trois paquets |
 | Un relecteur (si l'environnement est protégé, paragraphe 2) | donne son accord avant que la tâche « brouillon » démarre |
@@ -73,7 +73,10 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc1
 
 1. **Préparer, par une modification relue et entrée dans `main` :**
    - les notes `docs/notes-de-version/<version>.md` (par exemple `1.0.0-rc1.md`) ;
-   - une ligne dans `CHANGELOG.md` qui cite la version ;
+   - une ligne dans `CHANGELOG.md` qui cite la version (sans elle, le flux refuse l'étiquette) ;
+   - le paragraphe « État du projet » du `README.md` : dire qu'une version candidate existe,
+     qu'elle s'installe depuis le paquet téléchargé (`--binary`), et que l'installation en ligne
+     ne la trouve pas encore ;
    - `c_port/station/VERSION`, seulement si le numéro change.
 2. **Vérifier que les essais sont verts** sur le commit de `main` qu'on va étiqueter (flux
    « Station » dans l'onglet « Actions »). Le flux de publication ne rejoue pas ces essais.
@@ -92,7 +95,9 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc1
    accord, le donner quand les trois paquets sont construits.
 6. **Relire le brouillon** dans « Releases » : trois fichiers `.tar.gz`, un fichier `SHA256SUMS`,
    les notes, la case « pre-release » cochée pour une version candidate. Télécharger au moins un
-   paquet et le vérifier comme au paragraphe 5. L'essayer sur une machine si possible.
+   paquet et le vérifier comme au paragraphe 5. L'essayer sur une machine si possible. Si un
+   paquet a été essayé sur une machine, corriger dans le brouillon la phrase des notes qui dit
+   que les paquets n'ont été installés nulle part : dire sur quelle machine et ce qui a été vu.
 7. **Publier** : bouton « Publish release ». C'est le seul geste qui rend la version publique.
 
 En cas d'échec d'une tâche : la relancer (« Re-run jobs »), ou lancer le flux à la main sur
@@ -136,6 +141,10 @@ less install.sh                       # le lire avant de le lancer
 sudo bash install.sh --binary ./rtkc-station
 ```
 
+Sauf avec `--sans-pare-feu`, `install.sh` télécharge aussi l'outil du pare-feu depuis le dépôt
+`rtkc-hub` (révision et empreinte SHA-256 fixées dans le script) : il faut `curl` et un accès à
+Internet. Sans Internet, ajoutez `--sans-pare-feu` et réglez le pare-feu vous-même.
+
 Sur une Station déjà en service, utilisez `bash mettre-a-jour.sh` à la place de la dernière ligne :
 il contrôle la configuration avant tout changement et prépare le retour arrière.
 
@@ -147,6 +156,8 @@ paragraphe 7.
 **Un brouillon raté** (mauvais fichiers, mauvaises notes) : le supprimer dans « Releases ».
 Personne ne l'a vu. Corriger, puis relancer le flux à la main sur la même étiquette. Si la
 correction demande un autre commit, ne pas déplacer l'étiquette : poser la suivante (`-rc2`).
+Une étiquette déplacée arrête le flux : avant de créer le brouillon, il compare le commit de
+l'étiquette à celui des paquets, et ne crée rien s'ils diffèrent.
 
 **Une version publiée qui se révèle fautive :**
 
@@ -184,6 +195,12 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   `--from-source`.
 - **Le programme d'une version candidate annonce le numéro définitif** (`1.0.0` pour
   `1.0.0-rc1`). Seuls le nom du paquet et le fichier `CONSTRUCTION` distinguent deux candidates.
+  Conséquence : une Station installée depuis une version candidate ne peut pas être mise à jour
+  par un hub, ni par l'envoi d'une archive signée, vers une autre candidate ou vers la version
+  définitive du même numéro. Le programme annonce déjà ce numéro, et la mise à jour signée
+  refuse une version « déjà installée ou antérieure ». Le passage se fait depuis le paquet
+  téléchargé, avec `bash mettre-a-jour.sh` (paragraphe 5). Faire porter `X.Y.Z-rcN` au programme
+  d'une candidate lèverait cette limite : c'est à décider à part.
 - **Paquets non reproductibles au bit près.** Le fichier `CONSTRUCTION` contient la date ;
   l'archive garde les dates des fichiers ; l'image Alpine est figée par son empreinte, mais pas
   les versions des paquets Alpine pris dedans (elles sont notées après coup dans `CONSTRUCTION`) ;
