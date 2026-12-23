@@ -75,10 +75,16 @@ comparée, au bit près, à une version de référence en Rust figée ([`oracle/
 qui sert seulement aux essais et n'est jamais livrée. Les essais tournent sur une seule machine,
 avec de faux récepteurs, de faux casters et un faux hub sur 127.0.0.1.
 
-**Il n'y a pas encore de version publiée** (« Release ») de ce dépôt : l'installation par défaut
-du script, qui télécharge le programme de la dernière publication, ne trouve donc rien. En
-attendant, on **construit la Station sur la machine** depuis les sources (option
-`--from-source`).
+**Première version candidate : 1.0.0-rc.1**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.1.md)).
+Ses paquets sont signés ; la façon de les vérifier est dans [docs/publication.md](docs/publication.md).
+Elle s'installe de deux façons :
+
+- en ligne, en donnant son numéro : `sudo bash install.sh --version 1.0.0-rc.1` ;
+- hors ligne, depuis le paquet téléchargé et vérifié : option `--binary`.
+
+**Il n'y a pas encore de version définitive.** L'installation en ligne sans numéro ne propose
+que les versions définitives : elle ne trouve donc rien pour l'instant. On peut aussi
+**construire la Station sur la machine** depuis les sources (option `--from-source`).
 
 ## Installation
 
