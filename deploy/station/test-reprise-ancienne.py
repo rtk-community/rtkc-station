@@ -425,5 +425,290 @@ class Presence(unittest.TestCase):
         self.assertEqual(self.presente(t, lien), "non")
 
 
+class PaquetACote(unittest.TestCase):
+    """mettre-a-jour.sh du paquet (c_port/station-paquet) sur une Station installée à côté d'une
+    ancienne installation : anciens dossiers ou ancien service encore présents, ancienne Station
+    arrêtée et désactivée.
+
+    Défaut : le script appelait install.sh sans --sans-reprise. install.sh voulait reprendre
+    l'ancienne Station et refusait, à l'étape 6, après la sauvegarde, et le message proposait un
+    retour arrière sans objet. Désormais : sans l'option, arrêt avant l'étape 1, rien n'est créé ;
+    avec, install.sh la reçoit. L'option n'est jamais ajoutée d'office.
+
+    Le vrai script est lancé en entier (--paquet-non-publie : la signature s'essaie dans
+    test-signature-paquet.py), sur une fausse racine (MAJ_RACINE), avec de faux systemctl, sudo,
+    runuser, curl et sleep, un faux programme, et un faux install.sh qui note ses options et
+    refuse comme le vrai : il porte la fonction ancienne_station_presente du vrai install.sh."""
+
+    OPTIONS = "--binary ./rtkc-station --edition station --sans-pare-feu"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.maj = ICI.parents[1] / "c_port/station-paquet/mettre-a-jour.sh"
+        if not cls.maj.exists():
+            raise unittest.SkipTest("paquet de la Station C absent de cette copie")
+        cls.install = copie()
+        cls.presente = racine("\n".join(
+            [l for l in cls.install.splitlines() if re.match(r"(ETC|RTKC_ANCIEN_PREFIXE|A_ETC|A_VAR|SYSTEMD_DIR|A_UNIT)=", l)]
+            + [morceau(cls.install, "ancienne_station_presente() {", "\n}\n") + "\n}"]))
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d = pathlib.Path(d.name)
+        self.r = self.d / "racine"
+        self.k = self.d / "rtkc-station-c-essai"
+        self.k.mkdir()
+        programme = ("#!/bin/sh\ncase \" $* \" in *\" --version \"*) echo 'Station de RTK Community %s' ;; esac\n")
+        self.ecrire(self.k / "rtkc-station", programme % "9.9.9", 0o755)
+        self.ecrire(self.k / "station-launcher.sh", "#!/bin/sh\n# lanceur du paquet\n", 0o755)
+        shutil.copy(self.maj, self.k / "mettre-a-jour.sh")
+        self.ecrire(self.k / "install.sh",
+                    "set -euo pipefail\nR=\"$MAJ_RACINE\"\nprintf '%s\\n' \"$*\" > \"$R/install-args\"\n"
+                    + self.presente + "\n"
+                    + "case \" $* \" in *\" --sans-reprise \"*) ;; *)\n"
+                    + "  if ancienne_station_presente; then\n"
+                    + "    echo 'ÉCHEC : reprise impossible : les deux dossiers existent ; rien n a changé' >&2; exit 1\n"
+                    + "  fi ;;\nesac\n"
+                    + "install -m 0755 \"$2\" \"$R/usr/local/bin/rtkc-station\"\n")
+        # Station déjà passée au programme unique (marque), en service.
+        self.ecrire(self.r / "usr/local/bin/rtkc-station", programme % "9.9.8", 0o755)
+        self.ecrire(self.r / "usr/local/libexec/rtkc/station-launcher.sh", "#!/bin/sh\n", 0o755)
+        self.ecrire(self.r / "usr/local/libexec/rtkc/programme-unique", "essai\n")
+        self.ecrire(self.r / "etc/systemd/system/rtkc-station.service", "[Service]\n")
+        self.ecrire(self.r / "etc/rtkc-station/station.toml", "[station]\nname = \"essai\"\n", 0o600)
+        (self.r / "var/lib/rtkc-station").mkdir(parents=True)
+        (self.r / "var/tmp").mkdir(parents=True)
+        (self.d / "home").mkdir()
+        (self.d / "tmp").mkdir()
+        faux = self.d / "faux"
+        self.ecrire(faux / "systemctl", "#!/bin/sh\necho \"$*\" >> \"$MAJ_RACINE/../systemctl.log\"\n"
+                    "case \"$*\" in\n"
+                    "  *ExecStart*) echo \"$MAJ_RACINE/usr/local/libexec/rtkc/station-launcher.sh $MAJ_RACINE/usr/local/bin/rtkc-station\" ;;\n"
+                    "  *Environment*) echo \"STATION_CONFIG=$MAJ_RACINE/etc/rtkc-station/station.toml STATION_BASE_DIR=$MAJ_RACINE/var/lib/rtkc-station STATION_LISTEN=127.0.0.1:18099\" ;;\n"
+                    "esac\nexit 0\n", 0o755)
+        self.ecrire(faux / "sudo", "#!/bin/sh\nexec \"$@\"\n", 0o755)
+        self.ecrire(faux / "runuser", "#!/bin/sh\n[ \"$1\" = -u ] && shift 2\n[ \"$1\" = -- ] && shift\nexec \"$@\"\n", 0o755)
+        self.ecrire(faux / "curl", "#!/bin/sh\nexit 0\n", 0o755)
+        self.ecrire(faux / "sleep", "#!/bin/sh\nexit 0\n", 0o755)
+        self.env = {"PATH": f"{faux}:{os.environ['PATH']}", "HOME": str(self.d / "home"), "LC_ALL": "C.UTF-8",
+                    "MAJ_RACINE": str(self.r), "TMPDIR": str(self.d / "tmp")}
+
+    @staticmethod
+    def ecrire(chemin, texte, mode=0o644):
+        chemin.parent.mkdir(parents=True, exist_ok=True)
+        chemin.write_text(texte, encoding="utf-8")
+        chemin.chmod(mode)
+
+    def ancienne(self, unite=True, etc=True, var=True):
+        """Ancienne installation laissée à côté : service arrêté et désactivé (fichier seul)."""
+        a = ANCIEN
+        if unite:
+            self.ecrire(self.r / f"etc/systemd/system/{a}-station.service", "[Service]\n")
+        if etc:
+            self.ecrire(self.r / f"etc/{a}-station/station.toml", "[api]\nlisten = \"0.0.0.0:8081\"\n", 0o600)
+        if var:
+            self.ecrire(self.r / f"var/lib/{a}-station/bin/previous.json", "{}\n")
+
+    def etat(self):
+        """Tout ce qui existe sous la fausse racine et le dossier personnel : type, droits, date, contenu."""
+        vu = []
+        for base in (self.r, self.d / "home", self.d / "tmp"):
+            for p in sorted(base.rglob("*")):
+                s = p.lstat()
+                contenu = os.readlink(p) if p.is_symlink() else (p.read_bytes() if p.is_file() else b"")
+                vu.append((str(p.relative_to(self.d)), s.st_mode, s.st_mtime_ns, contenu))
+        return vu
+
+    def lancer(self, *options):
+        return subprocess.run(["bash", "mettre-a-jour.sh", "--paquet-non-publie", *options], cwd=self.k,
+                              capture_output=True, text=True, timeout=60, env=self.env)
+
+    def options_recues(self):
+        f = self.r / "install-args"
+        return f.read_text().strip() if f.exists() else None
+
+    def sauvegardes(self):
+        return sorted(p.name for p in (self.d / "home").glob("station-avant-maj-*"))
+
+    def install_reprendrait(self):
+        """Réponse du vrai ancienne_station_presente d'install.sh sur la fausse racine."""
+        p = subprocess.run(["bash", "-c", "R=\"$1\"\n" + self.presente + "\nif ancienne_station_presente; then echo oui; else echo non; fi\n",
+                            "essai", str(self.r)], capture_output=True, text=True, timeout=20)
+        self.assertIn(p.stdout.strip(), ("oui", "non"), p.stderr)
+        return p.stdout.strip() == "oui"
+
+    def assert_arret_avant_tout(self, p, avant):
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("ÉCHEC : une ancienne installation est encore présente à côté de cette Station", p.stderr)
+        self.assertIn("--sans-reprise", p.stderr, "l'option est nommée")
+        self.assertIn("rien n'a changé", p.stderr)
+        # La condition se contrôle sans la documentation, qui n'est pas dans le paquet.
+        self.assertIn(f"systemctl is-active {ANCIEN}-station", p.stderr)
+        self.assertIn(f"systemctl is-enabled {ANCIEN}-station", p.stderr)
+        self.assertIn("sans retirer les autres options", p.stderr)
+        self.assertNotIn("== ", p.stdout, "aucune étape commencée (arrêt avant l'étape 1)")
+        self.assertNotIn("retour arrière", p.stdout + p.stderr, "aucun retour arrière proposé")
+        self.assertEqual(self.sauvegardes(), [], "aucune sauvegarde créée")
+        self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+        self.assertEqual(self.etat(), avant, "rien de créé, rien de changé")
+        appels = (self.d / "systemctl.log").read_text().splitlines()
+        self.assertEqual(appels, ["cat rtkc-station"], "une seule lecture de systemd, aucune action")
+
+    def test_sans_l_option_arret_avant_l_etape_1(self):
+        self.ancienne()
+        self.assertTrue(self.install_reprendrait())
+        avant = self.etat()
+        p = self.lancer("--sans-pare-feu")
+        self.assert_arret_avant_tout(p, avant)
+        for reste in (f"etc/systemd/system/{ANCIEN}-station.service", f"etc/{ANCIEN}-station", f"var/lib/{ANCIEN}-station"):
+            self.assertIn(str(self.r / reste), p.stderr, "ce qui a été trouvé est nommé")
+
+    def test_avec_l_option_install_la_recoit(self):
+        self.ancienne()
+        anciens = [e for e in self.etat() if ANCIEN in e[0]]
+        # Donnée avant --sans-pare-feu : install.sh la reçoit quand même en dernier.
+        p = self.lancer("--sans-reprise", "--sans-pare-feu")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), self.OPTIONS + " --sans-reprise")
+        self.assertIn("Mise à jour faite : Station de RTK Community 9.9.9", p.stdout)
+        self.assertEqual(len(self.sauvegardes()), 1, "sauvegarde créée, comme pour toute mise à jour")
+        self.assertEqual([e for e in self.etat() if ANCIEN in e[0] and "station-avant-maj" not in e[0]], anciens,
+                         "ancienne installation intacte")
+
+    def test_option_jamais_ajoutee_d_office(self):
+        """Sans ancienne installation : rien ne change à la commande passée à install.sh ; avec
+        l'option donnée pour rien, elle est transmise telle quelle. Ce qu'install.sh en fait est son
+        affaire : il ne retire alors pas une unité annexe restée à l'ancien nom (poser_unite)."""
+        self.assertFalse(self.install_reprendrait())
+        p = self.lancer("--sans-pare-feu")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), self.OPTIONS)
+        p = self.lancer()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), "--binary ./rtkc-station --edition station")
+        p = self.lancer("--sans-reprise")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), "--binary ./rtkc-station --edition station --sans-reprise")
+
+    def test_meme_detection_qu_install(self):
+        """Chaque forme de reste : le script s'arrête avant l'étape 1 exactement quand le vrai
+        install.sh voudrait reprendre (ancienne_station_presente), liens compris ; sinon il va
+        au bout sans l'option."""
+        a = ANCIEN
+        s, etc, var = f"etc/systemd/system/{a}-station.service", f"etc/{a}-station", f"var/lib/{a}-station"
+
+        def dossier(rel):
+            return lambda: (self.r / rel).mkdir(parents=True)
+
+        def fichier(rel):
+            return lambda: self.ecrire(self.r / rel, "[Service]\n")
+
+        def lien(rel, cible):
+            def poser():
+                (self.d / "ailleurs").mkdir(exist_ok=True)
+                self.ecrire(self.d / "ailleurs/fichier", "x\n")
+                (self.r / rel).symlink_to({"dossier": self.d / "ailleurs", "fichier": self.d / "ailleurs/fichier",
+                                           "rien": self.d / "absent", "service": "rtkc-station.service"}[cible])
+            return poser
+
+        cas = [("service seul (fichier)", fichier(s), True),
+               ("dossier de configuration seul", dossier(etc), True),
+               ("dossier de données seul", dossier(var), True),
+               ("configuration : lien vers un dossier", lien(etc, "dossier"), True),
+               ("données : lien vers un dossier", lien(var, "dossier"), True),
+               ("service : lien vers le nouveau service", lien(s, "service"), False),
+               ("service : lien vers un fichier", lien(s, "fichier"), False),
+               ("configuration : lien vers un fichier", lien(etc, "fichier"), False),
+               ("configuration : lien mort", lien(etc, "rien"), False),
+               ("configuration : fichier ordinaire", fichier(etc), False),
+               ("service : dossier", dossier(s), False)]
+        for nom, poser, attendu in cas:
+            with self.subTest(cas=nom):
+                self.setUp()
+                poser()
+                self.assertEqual(self.install_reprendrait(), attendu, "le vrai install.sh")
+                avant = self.etat()
+                p = self.lancer("--sans-pare-feu")
+                if attendu:
+                    self.assert_arret_avant_tout(p, avant)
+                else:
+                    self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                    self.assertEqual(self.options_recues(), self.OPTIONS)
+
+    def test_meme_fonction_qu_install(self):
+        """La fonction de détection du script est celle d'install.sh, ligne pour ligne."""
+        ici = morceau(self.maj.read_text(encoding="utf-8"), "ancienne_station_presente() {", "\n}\n")
+        la = morceau((ICI / "install.sh").read_text(encoding="utf-8"), "ancienne_station_presente() {", "\n}\n")
+        self.assertTrue(la, "fonction introuvable dans install.sh")
+        self.assertEqual(ici, la)
+
+    def test_controle_seul_avec_restes(self):
+        """Ancien paquet en service (pas de marque), script lancé sans --vers-programme-unique :
+        le contrôle seul. Avec des restes et sans l'option, même arrêt avant l'étape 1 (code 1) :
+        l'aperçu annoncerait une mise à jour qu'install.sh refuserait. Avec l'option, le contrôle
+        seul se fait comme avant (code 2), rien n'est créé, install.sh n'est pas appelé."""
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        self.ancienne()
+        avant = self.etat()
+        self.assert_arret_avant_tout(self.lancer("--sans-pare-feu"), avant)
+        p = self.lancer("--sans-pare-feu", "--sans-reprise")
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("Ce que ferait la mise à jour (rien n'a été changé)", p.stdout)
+        self.assertIn("sans l'option --vers-programme-unique", p.stderr)
+        self.assertEqual(self.sauvegardes(), [])
+        self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+        # Le dossier de contrôle (var/tmp) est créé puis retiré : noms, droits et contenus, sans les dates.
+        self.assertEqual([(e[0], e[1], e[3]) for e in self.etat()], [(e[0], e[1], e[3]) for e in avant],
+                         "rien de créé ni de changé à la fin du contrôle seul")
+        # Sans restes, le contrôle seul ne change pas : code 2, avec ou sans l'option.
+        self.setUp()
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        self.assertEqual(self.lancer("--sans-pare-feu").returncode, 2)
+
+    def test_refus_apres_provenance_master(self):
+        """Ancienne Station Master à son premier passage, avec l'option, install.sh refuse (ancienne
+        Station encore active) : l'étape 5 a déjà écrit la provenance « master ». Ici le retour
+        arrière proposé sert à quelque chose : il la retire (docs/publication.md le dit)."""
+        (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+        maitre = self.r / "usr/local/bin/rtkc-station-master"
+        (self.r / "usr/local/bin/rtkc-station").rename(maitre)
+        f = self.d / "faux/systemctl"
+        f.write_text(f.read_text().replace("$MAJ_RACINE/usr/local/bin/rtkc-station\"", "$MAJ_RACINE/usr/local/bin/rtkc-station-master\""))
+        self.ancienne()
+        self.ecrire(self.k / "install.sh", "printf '%s\\n' \"$*\" > \"$MAJ_RACINE/install-args\"\n"
+                    "echo \"ÉCHEC : --sans-reprise : l'ancienne Station est encore active ou activée ; rien n'a changé\" >&2\nexit 1\n")
+        prov = self.r / "var/lib/rtkc-station/mode-transition/legacy-edition"
+        self.assertFalse(prov.exists())
+        p = self.lancer("--sans-pare-feu", "--sans-reprise", "--vers-programme-unique")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), self.OPTIONS + " --sans-reprise")
+        self.assertIn("installation en échec ; retour arrière : sudo bash", p.stderr)
+        self.assertEqual(prov.read_text(), "master\n", "provenance écrite avant le refus")
+        self.assertEqual(len(self.sauvegardes()), 1)
+        self.assertTrue(maitre.is_file() and not maitre.is_symlink(), "programme en service inchangé")
+
+    def test_refus_d_install_garde(self):
+        """Avec l'option, les refus restent ceux d'install.sh (ancienne Station active ou activée,
+        service en lien vers l'ancienne : test_sans_reprise_refus_* ci-dessus) : le script ne
+        décide pas à sa place et lui passe la main."""
+        self.ancienne()
+        self.ecrire(self.k / "install.sh", "printf '%s\\n' \"$*\" > \"$MAJ_RACINE/install-args\"\n"
+                    "echo \"ÉCHEC : --sans-reprise : l'ancienne Station est encore active ou activée ; rien n'a changé\" >&2\nexit 1\n")
+        p = self.lancer("--sans-pare-feu", "--sans-reprise")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertEqual(self.options_recues(), self.OPTIONS + " --sans-reprise")
+        self.assertIn("encore active ou activée", p.stderr)
+
+    def test_aide_et_option_inconnue(self):
+        p = self.lancer("--sans-reprises")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("option inconnue : --sans-reprises", p.stderr)
+        self.assertIn("--sans-pare-feu, --sans-reprise, --paquet-non-publie", p.stderr)
+        self.assertIsNone(self.options_recues())
+        entete = self.maj.read_text(encoding="utf-8").split("\nset -euo pipefail\n")[0]
+        self.assertRegex(entete, r"(?m)^#   --sans-reprise ")
+
+
 if __name__ == "__main__":
     unittest.main()
