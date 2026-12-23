@@ -32,8 +32,14 @@ l'UART1) ne peut pas débiter les données brutes : la case « Passer le port du
 115 200 bauds » envoie le changement de débit en dernier, puis rouvre le port à ce débit pour la
 vérification (le retour arrière laisse ce débit).
 
-Le script télécharge le binaire statique de la version publiée pour l'architecture de la machine,
-et vérifie son empreinte SHA-256 (`SHA256SUMS` de la publication). Sauf avec `--sans-pare-feu`, il
+Le script télécharge le binaire statique de la version publiée pour l'architecture de la machine.
+Avant de l'installer, il vérifie la signature du fichier `SHA256SUMS` de la publication
+(`SHA256SUMS.sig`, Ed25519) avec la clé de publication écrite dans le script, puis l'empreinte
+SHA-256 du paquet. Signature absente ou fausse : il s'arrête, rien n'est installé. Il faut
+`openssl` 3 sur la machine (Raspberry Pi OS 12 « Bookworm », Debian 12, Ubuntu 24.04) ; s'il
+manque, le script le dit. `bash install.sh --verifier <archive>` fait cette vérification seule,
+sans rien installer, sur un paquet déjà téléchargé
+([marche à suivre](../publication.md#5-vérifier-un-paquet-téléchargé)). Sauf avec `--sans-pare-feu`, il
 télécharge aussi l'outil du pare-feu de la machine, à une révision figée du dépôt du hub (jamais sa
 branche `main`), et vérifie son empreinte SHA-256, écrite dans le script, avant de le lancer ; une
 empreinte fausse ou un téléchargement impossible arrêtent l'installation avant qu'elle ne touche au
@@ -47,7 +53,8 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | --- | --- |
 | `--edition station\|master` | ancienne option, inutile, acceptée pour les scripts existants : la Station unique a toutes ses fonctions d'origine (jusqu'à 4 récepteurs, entrées de secours, serveur TCP, fichiers RTCM), un seul récepteur au départ |
 | `--version X.Y.Z` | une version précise (défaut : la dernière) |
-| `--binary <fichier>` | hors ligne : binaire copié sur la machine |
+| `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
+| `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
 | `--listen 0.0.0.0:8080` | adresse de l'interface |
 | `--yes` | sans question (déploiement en série) |
@@ -137,9 +144,10 @@ La marche à suivre est dans [`docs/publication.md`](../publication.md). En bref
 `.github/workflows/publication.yml`, qui construit la Station C
 (`c_port/station-paquet/construire.sh`) en programmes statiques (musl) pour `aarch64`, `armv7`
 (Raspberry Pi 32 bits) et `x86_64`, contrôle qu'ils sont statiques et qu'ils démarrent, puis
-prépare une version GitHub **en brouillon** avec les archives
-`rtkc-station-c-<version>-<cible>.tar.gz` et `SHA256SUMS`. Une personne la publie ensuite à la
-main.
+signe `SHA256SUMS` avec la clé de publication, vérifie cette signature, et prépare une version
+GitHub **en brouillon** avec les archives `rtkc-station-c-<version>-<cible>.tar.gz`,
+`SHA256SUMS` et `SHA256SUMS.sig`. Une personne la publie ensuite à la main. Sans clé de
+publication dans le dépôt, le flux ne crée aucune version.
 
 Le script d'installation en ligne cherche encore une étiquette `station-vX.Y.Z` : il ne trouve
 pas les versions faites par ce flux. En attendant : installation depuis le paquet téléchargé

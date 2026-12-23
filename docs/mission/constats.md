@@ -9,6 +9,11 @@ récepteurs et des faux casters sur 127.0.0.1 : **aucun matériel réel**.
 > de la page Accueil (PR #5) et la mise à jour du README (PR #6). Les constats A1 (README) et A9
 > (rafraîchissement) sont donc à revoir sur la révision actuelle ; les autres ne touchent pas ces
 > fichiers.
+>
+> Constat A2 : depuis cet examen, les scripts d'installation vérifient la signature de
+> `SHA256SUMS` avant d'installer un paquet publié, et le flux de publication signe
+> ([`docs/publication.md`](../publication.md)). Il n'y a toujours aucune version publiée : la clé
+> de publication reste à créer.
 
 Classement : **PROUVÉ** (le défaut existe dans la version actuelle) · **CORRIGÉ** (corrigé dans
 `main` depuis l'audit) · **FAUX** (le constat ne correspond pas à la version actuelle) · **À

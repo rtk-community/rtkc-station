@@ -36,7 +36,8 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 | Option | Effet |
 | --- | --- |
 | `--version X.Y.Z` | une version précise (défaut : la dernière) |
-| `--binary <fichier>` | hors ligne : programme copié sur la machine |
+| `--verifier <archive>` | vérifie seulement un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé |
+| `--binary <fichier>` | hors ligne : programme copié sur la machine (ni signature ni empreinte vérifiées) |
 | `--listen <ip:port>` | adresse de l'interface (défaut `0.0.0.0:8080`) |
 | `--sans-pare-feu` | ne pose pas le pare-feu |
 | `--yes` | sans question |
@@ -103,7 +104,8 @@ it runs; otherwise the installation stops before changing anything on the system
 | Option | Effect |
 | --- | --- |
 | `--version X.Y.Z` | a specific version (default: the latest) |
-| `--binary <file>` | offline: program copied onto the machine |
+| `--verifier <archive>` | only checks an already downloaded published package (signature, then checksum); nothing is installed |
+| `--binary <file>` | offline: program copied onto the machine (neither signature nor checksum is checked) |
 | `--listen <ip:port>` | interface address (default `0.0.0.0:8080`) |
 | `--sans-pare-feu` | does not set up the firewall |
 | `--yes` | no questions |
