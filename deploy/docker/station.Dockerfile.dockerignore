@@ -1,0 +1,23 @@
+# N’envoyer au constructeur que les entrées de la compilation C23 et le lanceur.
+**
+!c_port/Makefile
+!c_port/include/**
+!c_port/src/**
+!c_port/engine/src/**
+!c_port/station/VERSION
+!c_port/station*/*.mk
+!c_port/station*/src/**
+!c_port/station-reseau/bin/rtkc_station.c
+!c_port/station-reseau/*.py
+!c_port/station-reseau/bibliotheques-c.tsv
+!c_port/station-reseau/vigie/**
+!c_port/vigie/**
+!oracle/crates/charte/**
+!oracle/crates/station-core/src/ui/**
+!deploy/station/station-launcher.sh
+**/__pycache__/**
+**/*.pyc
+**/.env
+**/secrets/**
+**/station.toml
+**/*.key

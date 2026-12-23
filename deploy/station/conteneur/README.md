@@ -6,7 +6,7 @@ compose ni d'udev nécessaires : le script tourne sous le `sh` de BusyBox.
 
 | Fichier | Rôle |
 | --- | --- |
-| `build-image.sh` | construit l'image (arm64 par défaut) et l'enregistre en `.tar.gz` |
+| `test-image.py` | construit la Station et contrôle l’assistant sans récepteur |
 | `start-station.sh` | crée le conteneur ; choisit chaque récepteur par numéro de série ou port USB physique |
 | `station.env.example` | réglages du script (dossier persistant, récepteurs, port) |
 | `test-start-station.sh` | essais du choix des récepteurs sur un faux sysfs |
@@ -25,15 +25,35 @@ change pas, et refuse une désignation qui correspond à plusieurs ports :
 `start-station.sh --check`, lancé chaque minute par cron, recrée le conteneur si un récepteur a
 changé de port ou si le conteneur est arrêté.
 
+## Construire et vérifier l’image
+
+Depuis la racine du dépôt Station, avec Docker et Compose v2, lancer
+`python3 deploy/station/conteneur/test-image.py`. L’essai vérifie le contexte de Compose,
+construit l’unique programme C23 et démarre l’image avec deux dossiers temporaires, sans
+périphérique ni port publié. Seul l’outil de construction a besoin du réseau pour télécharger
+la base Debian et ses paquets. Le lanceur et l’assistant s’exécutent sous l’UID 10002.
+
+Pour préparer l’archive destinée à un hôte ARM64, employer un constructeur compatible ARM64
+et lancer les deux commandes suivantes à la racine du dépôt.
+
+```sh
+docker buildx build --platform linux/arm64 --load -f deploy/docker/station.Dockerfile -t rtkc-station:latest .
+docker save rtkc-station:latest | gzip > rtkc-station-arm64.tar.gz
+```
+
+Sur l’hôte de destination, les dossiers `config` et `data` du répertoire `STATION_DATA`
+doivent être accessibles en écriture à l’UID 10002. Préparer ces deux dossiers avant le
+premier démarrage, avec les droits `0700`.
+
 ## Essai local sur un Raspberry Pi 5
 
 1. Docker sur le Pi (`curl -fsSL https://get.docker.com | sh`, ou le paquet de la distribution).
-2. Dans le dépôt : `sh deploy/station/conteneur/build-image.sh` (10 à 20 min la première fois),
-   puis `gunzip -c rtkc-station-arm64.tar.gz | docker load` sur l'hôte d'essai s'il est autre.
+2. Construire l’image comme indiqué ci-dessus. Si elle a été construite sur une autre machine,
+   charger l’archive avec `gunzip -c rtkc-station-arm64.tar.gz | docker load`.
 3. Brancher un **récepteur libre** : un port série ne se lit que par un seul programme ; deux
    lecteurs se partagent les octets et chacun reçoit un flux haché. Sans récepteur libre, prendre
-   une entrée `tcp` dans `station.toml`, vers la sortie `tcp_server` d'une autre Station de RTK Community
-   (édition Master), sans `STATION_RECEIVERS`.
+   une entrée `tcp` dans `station.toml`, vers la sortie `tcp_server` d'une autre Station de RTK Community,
+   sans `STATION_RECEIVERS`.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
    et `STATION_RECEIVERS` d'après `--list`.
 5. `sh start-station.sh` ; ouvrir `http://<pi>:8080` : sans `station.toml`, l'assistant de mise en

@@ -1,10 +1,10 @@
 # Station de RTK Community — exemple de déploiement sur la machine de la base (Raspberry Pi ou autre).
 #   1. sans config/station.toml, la station démarre sur son assistant de mise en route
-#      (http://<machine>:8080, code affiché par « docker compose logs station ») ; préparer le
-#      dossier : mkdir -p config && sudo chown 10002 config ;
+#      (http://<machine>:8080, code affiché par « docker compose logs station ») ; préparer les
+#      dossiers avec sudo install -d -m 0700 -o 10002 config data ;
 #      sinon : copier station.example.toml en config/station.toml et l'adapter ;
 #   2. mettre le mot de passe de la source dans config/secrets/source (chmod 600) ;
-#   3. docker compose up -d   (édition Master : RTKC_STATION_TARGET=master)
+#   3. docker compose up -d --build
 # Seul le port série du récepteur est partagé avec le conteneur ; rien d'autre de l'hôte.
 # Désigner le récepteur par son nom stable (STATION_RECEIVER_DEVICE=/dev/serial/by-id/usb-…),
 # jamais par /dev/ttyUSB0 ou /dev/ttyACM0 : ces noms se redistribuent après un redémarrage USB et
@@ -14,7 +14,6 @@ services:
     build:
       context: ../..
       dockerfile: deploy/docker/station.Dockerfile
-      target: ${RTKC_STATION_TARGET:-station}
     restart: unless-stopped
     ports:
       - "8080:8080"
