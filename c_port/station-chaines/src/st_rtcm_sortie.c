@@ -98,6 +98,119 @@ static sj *type_json(const st_pipeline *p, const st_output *o, uint16_t t, bool 
     return nullptr;
 }
 
+static const st_rtcm_stat *find(const st_rtcm_tx *tx, uint16_t type)
+{
+    for (size_t i = 0; i < tx->n; i++)
+        if (tx->stats[i].type == type) return &tx->stats[i];
+    return nullptr;
+}
+
+/* Codes de `reason`, du plus certain au moins certain :
+ *   chain_off, output_off   la chaîne ou la sortie est éteinte ;
+ *   output_filter           la sélection de messages de cette sortie retire la position ;
+ *   chain_filter            le filtre de la chaîne la retire avant toutes les sorties ;
+ *   pending                 la trame attend son écriture ;
+ *   osnma                   le contrôle OSNMA a retenu la trame ;
+ *   no_data                 la chaîne n'a encore produit aucun message ;
+ *   not_declared            position non réglée, et le récepteur ne la fournit pas ;
+ *   no_observations         position réglée, mais aucune observation à accompagner ;
+ *   not_connected           rien n'est écrit vers ce caster en ce moment ;
+ *   stale                   plus aucune écriture de la position depuis ST_RTCM_POS_FRESH_MS. */
+st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
+                             const st_rtcm_types *pending, int64_t now)
+{
+    const st_output *o = &p->outputs[index];
+    st_rtcm_pos v = {0};
+    double ecef[3];
+    bool declared = p->has_station && st_station_position_ecef(&p->station, ecef);
+    uint16_t own = p->has_station && p->station.has_antenna_height ? 1006 : 1005; /* type injecté */
+    static const uint16_t POS[2] = {1005, 1006};
+    bool made[2], want[2], pass[2], any_made = false;
+    for (int i = 0; i < 2; i++) {
+        made[i] = has(produced, POS[i]);
+        any_made = any_made || made[i];
+    }
+    /* Types attendus sur le fil : ceux que la chaîne produit ; à défaut, celui que la Station
+     * ajouterait (position réglée) ou les deux (position attendue du récepteur). */
+    bool any_pass = false;
+    for (int i = 0; i < 2; i++) {
+        want[i] = any_made ? made[i] : !declared || POS[i] == own;
+        pass[i] = want[i] && st_filter_passes(o->drop_types, o->n_drop, o->keep_types, o->n_keep, POS[i]);
+        any_pass = any_pass || pass[i];
+        if (want[i] && !v.type) v.type = POS[i];
+    }
+    if (!p->enabled) {
+        v.reason = "chain_off";
+        return v;
+    }
+    if (!st_output_enabled(o)) {
+        v.reason = "output_off";
+        return v;
+    }
+    if (!any_pass) {
+        v.reason = "output_filter";
+        return v;
+    }
+    if (!any_made) {
+        bool c5 = st_filter_passes(p->drop_types, p->n_drop, p->keep_types, p->n_keep, 1005);
+        bool c6 = st_filter_passes(p->drop_types, p->n_drop, p->keep_types, p->n_keep, 1006);
+        if ((!c5 && !c6) || (declared && !(own == 1006 ? c6 : c5))) {
+            v.reason = "chain_filter";
+            return v;
+        }
+    }
+    int64_t live = 0;
+    bool any_type = false;
+    for (size_t i = 0; i < tx->n; i++)
+        if (tx->stats[i].sent && tx->stats[i].last_ms > live) live = tx->stats[i].last_ms;
+    for (size_t i = 0; i < 64; i++) any_type = any_type || produced->bits[i];
+    bool waits = false, held = false;
+    v.type = pass[0] ? 1005 : 1006;
+    for (int i = 0; i < 2; i++) {
+        if (!pass[i]) continue;
+        const st_rtcm_stat *s = find(tx, POS[i]);
+        if (s && s->sent && s->last_ms >= v.last_ms) {
+            v.type = POS[i];
+            v.count = s->sent;
+            v.last_ms = s->last_ms;
+            if (s->result == ST_RTCM_WRITTEN && now - s->last_ms <= ST_RTCM_POS_FRESH_MS) v.sent = true;
+        }
+        waits = waits || has(pending, POS[i]);
+        held = held || (s && s->result == ST_RTCM_OSNMA);
+    }
+    if (v.sent) return v;
+    bool writing = live && now - live <= ST_RTCM_POS_LIVE_MS;
+    if (waits)
+        v.reason = "pending";
+    else if (held)
+        v.reason = "osnma";
+    else if (!any_type)
+        v.reason = "no_data";
+    else if (!any_made)
+        v.reason = declared ? "no_observations" : "not_declared";
+    else if (!writing)
+        v.reason = "not_connected";
+    else
+        v.reason = v.last_ms ? "stale" : "pending";
+    return v;
+}
+
+bool st_rtcm_pos_setting(const st_rtcm_pos *v)
+{
+    return v->reason && (!strcmp(v->reason, "output_filter") || !strcmp(v->reason, "chain_filter"));
+}
+
+sj *st_rtcm_pos_json(const st_rtcm_pos *v)
+{
+    sj *r = sj_obj();
+    if (r && sj_set(r, "sent", sj_bool(v->sent)) && sj_set(r, "reason", v->reason ? sj_str(v->reason) : sj_null()) &&
+        sj_set(r, "type", v->type ? sj_u64(v->type) : sj_null()) && sj_set(r, "count", sj_u64(v->count)) &&
+        sj_set(r, "last_ms", v->last_ms ? sj_i64(v->last_ms) : sj_null()))
+        return r;
+    sj_free(r);
+    return nullptr;
+}
+
 sj *st_rtcm_output(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
                    const st_rtcm_types *pending)
 {

@@ -197,7 +197,8 @@ var Vigie = (function () {
       var r = rx.findIndex(function (p) { return p.id === s.chain; }) + 1;
       var lien = r && Number.isInteger(s.index) && s.index >= 0 ?
         (r === 1 ? "reglages" : "reglages-r" + r) + ".html#messages-" + s.index : "";
-      return { titre: (s.mountpoint || "NTRIP") + " · " + (r ? "R" + r : s.chain), lien: lien, types: s.types || [] };
+      return { titre: (s.mountpoint || "NTRIP") + " · " + (r ? "R" + r : s.chain), lien: lien, types: s.types || [],
+        reglages: r ? (r === 1 ? "reglages" : "reglages-r" + r) + ".html" : "", position: s.base_position || null };
     });
   }
   function boutonFonctions(lg, attente) {

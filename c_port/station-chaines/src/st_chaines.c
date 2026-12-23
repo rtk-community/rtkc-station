@@ -2471,8 +2471,35 @@ static bool freshness_json(const st_chaines *c, const out_rt *o, sj *json)
     return sj_set(json, "freshness", f);
 }
 
+/* Types des trames qui attendent encore leur écriture sur une sortie NTRIP. */
+static void out_pending(const out_rt *o, st_rtcm_types *pending)
+{
+    const bsub *s = o ? o->sub : nullptr;
+    for (size_t k = 0; s && k < s->len; k++) {
+        const bframe *f = s->q[(s->head + k) % s->ch->cap];
+        st_rtcm_mark(pending, gc_frame_msg_type(f->p, f->n));
+    }
+    if (o && o->first) st_rtcm_mark(pending, gc_frame_msg_type(o->first, o->first_n));
+    if (o && o->writing) st_rtcm_mark(pending, o->rtcm.current);
+}
+
+/* Position de la base dans `/api/status` (propre au C, écart voulu, constat A7) : objet
+ * `base_position` sur une sortie NTRIP, présent seulement quand un réglage (sélection de messages
+ * de la sortie, filtre de la chaîne) empêche d'envoyer la position ; absent dans tous les autres
+ * cas. Le verdict complet de chaque sortie est dans `/api/vigie/rtcm`. */
+static bool position_json(const pipe_rt *pr, size_t j, sj *json)
+{
+    if (pr->p->outputs[j].kind != ST_OUT_NTRIP) return true;
+    const out_rt *o = &pr->outs[j];
+    st_rtcm_types pending = {0};
+    out_pending(o, &pending);
+    st_rtcm_pos v = st_rtcm_position(&o->rtcm, pr->p, j, &pr->produced, &pending, st_now_ms());
+    return !st_rtcm_pos_setting(&v) || sj_set(json, "base_position", st_rtcm_pos_json(&v));
+}
+
 /* Champs propres au C d'une sortie dans `/api/status` : sorties RINEX (durées des clôtures, dernière
- * erreur ; écart voulu, voir st_rinex_run.h) ; sorties réseau (fraîcheur, voir freshness_json). */
+ * erreur ; écart voulu, voir st_rinex_run.h) ; sorties réseau (fraîcheur, voir freshness_json ;
+ * position de la base retirée par un réglage, voir position_json). */
 static bool extra_cb(void *arg, const st_output_status *os, sj *json)
 {
     st_chaines *c = arg;
@@ -2480,7 +2507,9 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             const out_rt *o = &pr->outs[j];
-            if (o->st == os) return o->rinex ? st_rinex_status_c_fields(&o->rst, json) : freshness_json(c, o, json);
+            if (o->st != os) continue;
+            if (o->rinex) return st_rinex_status_c_fields(&o->rst, json);
+            return freshness_json(c, o, json) && position_json(pr, j, json);
         }
     }
     return true;
@@ -2502,15 +2531,15 @@ static sj *rtcm_cb(void *arg)
             if (pr->p->outputs[j].kind != ST_OUT_NTRIP) continue;
             const out_rt *o = pr->outs ? &pr->outs[j] : nullptr;
             st_rtcm_types pending = {0};
-            const bsub *s = o ? o->sub : nullptr;
-            for (size_t k = 0; s && k < s->len; k++) {
-                const bframe *f = s->q[(s->head + k) % s->ch->cap];
-                st_rtcm_mark(&pending, gc_frame_msg_type(f->p, f->n));
-            }
-            if (o && o->first) st_rtcm_mark(&pending, gc_frame_msg_type(o->first, o->first_n));
-            if (o && o->writing) st_rtcm_mark(&pending, o->rtcm.current);
+            out_pending(o, &pending);
             const st_rtcm_tx *tx = o ? &o->rtcm : &(const st_rtcm_tx){0};
-            if (!sj_push(outs, st_rtcm_output(tx, pr->p, j, &pr->produced, &pending))) goto fail;
+            sj *out = st_rtcm_output(tx, pr->p, j, &pr->produced, &pending);
+            st_rtcm_pos pos = st_rtcm_position(tx, pr->p, j, &pr->produced, &pending, st_now_ms());
+            if (out && !sj_set(out, "base_position", st_rtcm_pos_json(&pos))) {
+                sj_free(out);
+                out = nullptr;
+            }
+            if (!sj_push(outs, out)) goto fail;
         }
     }
     return r;

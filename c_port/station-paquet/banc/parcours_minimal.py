@@ -606,6 +606,14 @@ def verifier_types(port, echec):
                     echec(f'{nom} : {t} non exclue par la sélection de la sortie')
         elif not par_type[1005]['sent'] or not par_type[1005]['last_ms']:
             echec(f'{nom} : dernière transmission de 1005 absente')
+        # Position de la base : le relevé dit si elle part sur cette sortie, et sinon pourquoi.
+        pos = sortie.get('base_position') or {}
+        if nom == 'ESSAI3':
+            if pos.get('sent') is not False or pos.get('reason') != 'output_filter' or pos.get('type') != 1005:
+                echec(f'{nom} : position de la base non signalée absente, ou sans sa raison ({pos})')
+        elif pos.get('sent') is not True or pos.get('reason') is not None or pos.get('type') != 1005 \
+                or not pos.get('last_ms'):
+            echec(f'{nom} : position de la base non signalée envoyée ({pos})')
         # Le noyau et le lecteur peuvent encore avoir des octets en attente.
         fin = time.monotonic() + 2
         while True:
@@ -617,6 +625,13 @@ def verifier_types(port, echec):
         for t in set(avant.get(point, {})) | set(par_type):
             if t not in par_type or not avant.get(point, {}).get(t, 0) <= par_type[t]['sent'] <= apres.get(t, 0):
                 echec(f'{nom} : compteur {t} incompatible avec les réceptions du caster')
+    # /api/status ne porte `base_position` que sur la sortie dont un réglage retire la position.
+    etat, _, _ = api(port, '/api/status')
+    vus = {x.get('label'): x.get('base_position') for p in etat['pipelines'] for x in p['outputs']}
+    marquees = sorted(k for k, v in vus.items() if v is not None)
+    if len(marquees) != 1 or 'ESSAI3' not in marquees[0] or vus[marquees[0]].get('reason') != 'output_filter' \
+            or vus[marquees[0]].get('sent') is not False:
+        echec(f'/api/status : position de la base absente attendue sur ESSAI3 seulement ({marquees})')
     return vue
 
 

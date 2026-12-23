@@ -34,4 +34,22 @@ bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t no
 [[nodiscard]] sj *st_rtcm_output(const st_rtcm_tx *tx, const st_pipeline *p, size_t index,
                                  const st_rtcm_types *produced, const st_rtcm_types *pending);
 
+/* Position de la base (1005 ou 1006) sur une sortie NTRIP : envoyée ou non, et pourquoi.
+ * Lecture seule des réglages et du relevé des écritures ; ne change aucun flux. */
+#define ST_RTCM_POS_FRESH_MS 120000 /* au-delà, la dernière écriture ne prouve plus rien */
+#define ST_RTCM_POS_LIVE_MS 30000   /* la sortie écrit encore si un type est plus récent */
+typedef struct {
+    bool sent;
+    const char *reason; /* nullptr si envoyée ; sinon l'un des codes de st_rtcm_sortie.c */
+    uint16_t type;      /* type en cause (1005 ou 1006), 0 si aucun des deux n'est attendu */
+    uint64_t count;     /* écritures complètes du type en cause */
+    int64_t last_ms;    /* dernière écriture complète, 0 si aucune */
+} st_rtcm_pos;
+st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
+                             const st_rtcm_types *pending, int64_t now);
+/* Vrai quand la cause est un réglage (filtre de la sortie ou de la chaîne) : seul cas porté par
+ * `/api/status`. */
+bool st_rtcm_pos_setting(const st_rtcm_pos *v);
+[[nodiscard]] sj *st_rtcm_pos_json(const st_rtcm_pos *v);
+
 #endif

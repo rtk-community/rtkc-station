@@ -165,8 +165,113 @@ static void rewrite(void)
     free(f.frame);
 }
 
+/* Position de la base (constat A7) : un cas par raison, sur des réglages et des relevés en mémoire. */
+static bool pos_is(const st_rtcm_pos *v, bool sent, const char *reason, uint16_t type)
+{
+    bool same = v->reason && reason ? !strcmp(v->reason, reason) : !v->reason && !reason;
+    if (v->sent != sent || !same || v->type != type)
+        fprintf(stderr, "position : sent=%d reason=%s type=%u\n", v->sent, v->reason ? v->reason : "-", v->type);
+    return v->sent == sent && same && v->type == type;
+}
+
+static void position(void)
+{
+    uint16_t msm[] = {1077, 1087}, only5 = 1005, only6 = 1006;
+    st_output o = {.kind = ST_OUT_NTRIP, .enabled = true, .mountpoint = "ESSAI3"};
+    st_pipeline p = {.id = "base", .enabled = true, .outputs = &o, .n_outputs = 1};
+    st_rtcm_types none = {0}, obs = {0}, with5 = {0}, with6 = {0}, wait5 = {0};
+    st_rtcm_mark(&obs, 1077);
+    with5 = obs;
+    st_rtcm_mark(&with5, 1005);
+    with6 = obs;
+    st_rtcm_mark(&with6, 1006);
+    st_rtcm_mark(&wait5, 1005);
+    st_rtcm_stat live[] = {{.type = 1005, .result = ST_RTCM_WRITTEN, .sent = 3, .last_ms = 99000},
+                           {.type = 1077, .result = ST_RTCM_WRITTEN, .sent = 90, .last_ms = 100000}};
+    st_rtcm_tx idle = {0}, tx = {.stats = live, .n = 2, .cap = 2}, obs_only = {.stats = live + 1, .n = 1, .cap = 1};
+    int64_t now = 100500;
+
+    st_rtcm_pos v = st_rtcm_position(&tx, &p, 0, &with5, &none, now);
+    CHECK("position : envoyée, type et dernière écriture", pos_is(&v, true, nullptr, 1005) && v.count == 3 &&
+                                                          v.last_ms == 99000 && !st_rtcm_pos_setting(&v));
+    sj *j = st_rtcm_pos_json(&v);
+    bool sent = false;
+    uint64_t type = 0;
+    CHECK("position : relevé JSON", sj_as_bool(sj_get(j, "sent"), &sent) && sent && sj_is_null(sj_get(j, "reason")) &&
+                                    sj_as_u64(sj_get(j, "type"), &type) && type == 1005);
+    sj_free(j);
+
+    /* Sélection de la sortie sans 1005 ni 1006 : le cas du constat (ESSAI3). */
+    o.keep_types = msm;
+    o.n_keep = 2;
+    v = st_rtcm_position(&obs_only, &p, 0, &with5, &none, now);
+    CHECK("position : retirée par la sélection de la sortie", pos_is(&v, false, "output_filter", 1005) &&
+                                                             st_rtcm_pos_setting(&v));
+    j = st_rtcm_pos_json(&v);
+    CHECK("position : raison dans le relevé JSON", field(j, "reason", "output_filter"));
+    sj_free(j);
+    /* La chaîne produit la 1006 (hauteur d'antenne), la sortie ne garde que la 1005. */
+    o.keep_types = &only5;
+    o.n_keep = 1;
+    v = st_rtcm_position(&idle, &p, 0, &with6, &none, now);
+    CHECK("position : la sortie garde l'autre type", pos_is(&v, false, "output_filter", 1006));
+    o.keep_types = &only6;
+    v = st_rtcm_position(&idle, &p, 0, &none, &none, now);
+    CHECK("position : un des deux types suffit", !st_rtcm_pos_setting(&v));
+    o.keep_types = nullptr;
+    o.n_keep = 0;
+    o.drop_types = &only5;
+    o.n_drop = 1;
+    p.has_station = true;
+    p.station = (st_station_rewrite){.has_ecef = true, .ecef = {4200000.0, 170000.0, 4780000.0}};
+    v = st_rtcm_position(&idle, &p, 0, &none, &none, now);
+    CHECK("position : position réglée, son type exclu par la sortie", pos_is(&v, false, "output_filter", 1005));
+    o.drop_types = nullptr;
+    o.n_drop = 0;
+
+    /* Filtre de la chaîne : rien n'arrive aux sorties. */
+    p.drop_types = &only5;
+    p.n_drop = 1;
+    v = st_rtcm_position(&obs_only, &p, 0, &obs, &none, now);
+    CHECK("position : retirée par le filtre de la chaîne", pos_is(&v, false, "chain_filter", 1005) &&
+                                                         st_rtcm_pos_setting(&v));
+    p.drop_types = nullptr;
+    p.n_drop = 0;
+
+    v = st_rtcm_position(&obs_only, &p, 0, &obs, &none, now);
+    CHECK("position : réglée mais pas encore ajoutée", pos_is(&v, false, "no_observations", 1005));
+    p.has_station = false;
+    v = st_rtcm_position(&obs_only, &p, 0, &obs, &none, now);
+    CHECK("position : non réglée, absente du récepteur", pos_is(&v, false, "not_declared", 1005) &&
+                                                       !st_rtcm_pos_setting(&v));
+    v = st_rtcm_position(&idle, &p, 0, &none, &none, now);
+    CHECK("position : le récepteur ne donne rien", pos_is(&v, false, "no_data", 1005));
+    v = st_rtcm_position(&idle, &p, 0, &with5, &none, now);
+    CHECK("position : rien n'est écrit vers le caster", pos_is(&v, false, "not_connected", 1005));
+    v = st_rtcm_position(&obs_only, &p, 0, &with5, &wait5, now);
+    CHECK("position : trame en attente", pos_is(&v, false, "pending", 1005));
+    v = st_rtcm_position(&tx, &p, 0, &with5, &none, 99000 + ST_RTCM_POS_FRESH_MS + 1);
+    CHECK("position : écritures arrêtées partout", pos_is(&v, false, "not_connected", 1005) && v.count == 3);
+    live[1].last_ms = 99000 + ST_RTCM_POS_FRESH_MS;
+    v = st_rtcm_position(&tx, &p, 0, &with5, &none, 99000 + ST_RTCM_POS_FRESH_MS + 1);
+    CHECK("position : plus écrite alors que le reste part", pos_is(&v, false, "stale", 1005) && v.last_ms == 99000);
+    live[0].result = ST_RTCM_OSNMA;
+    v = st_rtcm_position(&tx, &p, 0, &with5, &none, 99000 + ST_RTCM_POS_FRESH_MS + 1);
+    CHECK("position : retenue par le contrôle OSNMA", pos_is(&v, false, "osnma", 1005));
+    live[0].result = ST_RTCM_WRITTEN;
+
+    o.enabled = false;
+    v = st_rtcm_position(&tx, &p, 0, &with5, &none, now);
+    CHECK("position : sortie éteinte", pos_is(&v, false, "output_off", 1005));
+    o.enabled = true;
+    p.enabled = false;
+    v = st_rtcm_position(&tx, &p, 0, &with5, &none, now);
+    CHECK("position : chaîne éteinte", pos_is(&v, false, "chain_off", 1005));
+}
+
 void c_rtcm_sortie(void)
 {
+    position();
     legacy("", "111111");
     legacy("keep_types = []", "111111");
     legacy("keep_types = []\ndrop_types = [1005, 1033]", "011101");
