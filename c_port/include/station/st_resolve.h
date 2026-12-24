@@ -7,7 +7,8 @@
  * getaddrinfo, finit alors seul et libère ce qu'il tient.
  * Écart voulu avec la Station Rust de référence, qui essaie les adresses d'un nom sous un seul
  * délai : ici le délai est partagé entre elles (st_addrs_delai), pour qu'une première adresse
- * muette n'empêche pas d'essayer les suivantes. Une adresse seule garde le délai de la référence. */
+ * muette n'empêche pas d'essayer les suivantes. Une adresse seule garde le délai de la référence.
+ * Autre écart voulu : l'erreur d'un caster dit toujours que c'est le serveur de noms qui ne répond pas. */
 #ifndef ST_RESOLVE_H
 #define ST_RESOLVE_H
 
@@ -46,7 +47,11 @@ void st_resolve_cancel(st_resolve *r);
 [[nodiscard]] int st_resolve_wait(const char *host, uint16_t port, int64_t delai_ms, int cancel_fd, st_addrs *a,
                                   char **err);
 
-/* Part d'une adresse dans un délai de connexion de total_s secondes : 2 s au moins. */
-struct timeval st_addrs_delai(const st_addrs *a, unsigned total_s);
+/* Part de l'adresse i dans un délai de connexion partagé entre les n adresses d'un nom : 2 s au
+ * moins. reste_ms (négatif : aucun) est ce qui reste du délai total de l'appelant : une adresse suivie
+ * d'autres n'en prend que sa part, même sous 2 s ; la dernière n'est bornée que par ce total. */
+int64_t st_addrs_part_ms(size_t n, size_t i, int64_t connexion_ms, int64_t reste_ms);
+/* La même, pour un minuteur de la boucle. */
+struct timeval st_addrs_delai(const st_addrs *a, size_t i, unsigned connexion_s, int64_t reste_ms);
 
 #endif

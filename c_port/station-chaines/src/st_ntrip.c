@@ -131,7 +131,7 @@ static void tcp_defer(evutil_socket_t fd, short what, void *arg)
         return;
     }
     bufferevent_setcb(t->bev, nullptr, nullptr, tcp_event, t);
-    struct timeval tv = st_addrs_delai(&t->ad, CONNECT_TIMEOUT_S);
+    struct timeval tv = st_addrs_delai(&t->ad, t->i, CONNECT_TIMEOUT_S, -1);
     event_add(t->delai, &tv);
     if (bufferevent_socket_connect(t->bev, (struct sockaddr *)&t->ad.a[t->i], (int)t->ad.l[t->i]) != 0) {
         int e = EVUTIL_SOCKET_ERROR();
@@ -147,8 +147,11 @@ static void tcp_resolu(void *arg, const st_addrs *a, const char *err)
         t->ad = *a;
         if (!a->n) ge_ds_cat(&t->err, "could not resolve to any addresses");
     } else {
-        t->muet = !err;
+        /* Même début que les échecs du système : la cause (nom, pas caster) reste toujours dite. */
         if (err) ge_ds_cat(&t->err, err);
+        else
+            st_ds_printf(&t->err, "failed to lookup address information: pas de réponse du serveur de noms en %d s",
+                         CONNECT_TIMEOUT_S);
     }
     tcp_next(t);
 }

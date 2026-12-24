@@ -22,8 +22,8 @@
 #include "../../engine/src/ge_text.h"
 
 /* ---- Connexion TCP ------------------------------------------------------------------------- */
-/* bev nullptr : échec, err = texte de `std::io::Error` (ou de la résolution), nullptr si le délai
- * est dépassé (serveur de noms ou dernière adresse sans réponse). */
+/* bev nullptr : échec, err = texte de `std::io::Error` (ou de la résolution, serveur de noms muet
+ * compris), nullptr si la dernière adresse n'a pas répondu à temps. */
 typedef void (*st_tcp_cb)(void *arg, struct bufferevent *bev, const char *err);
 typedef struct st_tcp_try st_tcp_try;
 /* `TcpStream::connect(addr)` (addr « hôte:port »), délais compris. */

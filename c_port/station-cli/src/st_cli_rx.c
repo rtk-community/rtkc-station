@@ -379,7 +379,7 @@ static int serial_open(const char *dev, uint32_t baud, int *out, st_err *e)
 /* ---- Liaisons de l'assistant (setup.rs : `open`, `open_rw`) -------------------------------- */
 int st_rx_serial_open(const char *dev, uint32_t baud, int *fd, st_err *e) { return serial_open(dev, baud, fd, e); }
 
-/* Une adresse : 0 relié, 1 refus (*err), 2 délai dépassé ou arrêt demandé. */
+/* Une adresse : 0 relié, 1 refus (*err), 2 délai dépassé, 3 arrêt demandé. */
 static int connect_one(const struct sockaddr *sa, socklen_t sl, int64_t end, int cancel_fd, int *fd, int *err)
 {
     int s = socket(sa->sa_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
@@ -409,7 +409,7 @@ static int connect_one(const struct sockaddr *sa, socklen_t sl, int64_t end, int
             }
             if (cancel_fd >= 0 && p[1].revents) {
                 close(s);
-                return 2;
+                return 3;
             }
             if (r > 0 && p[0].revents) break;
         }
@@ -444,15 +444,19 @@ int st_rx_tcp_open(const char *target, int64_t timeout_ms, int cancel_fd, int *f
         free(why);
         if (r < 0) return r;
     }
+    /* Délai partagé : une adresse muette laisse à la suivante le temps de répondre. */
     int last = 0, k = 1;
-    for (size_t i = 0; i < ad.n && k == 1; i++)
-        k = connect_one((struct sockaddr *)&ad.a[i], ad.l[i], end, cancel_fd, fd, &last);
+    for (size_t i = 0; i < ad.n && (k == 1 || k == 2); i++) {
+        int64_t t = st_rx_now_ms(), reste = end > t ? end - t : 0;
+        int64_t fin = t + st_addrs_part_ms(ad.n, i, timeout_ms, reste);
+        k = connect_one((struct sockaddr *)&ad.a[i], ad.l[i], fin < end ? fin : end, cancel_fd, fd, &last);
+    }
     if (k == 1 && !last) {
         st_err_set(e, "could not resolve to any address");
         return -1;
     }
     if (k == 0) return 0;
-    if (k == 2) return -2;
+    if (k >= 2) return -2;
     st_err_io(e, last);
     return -1;
 }

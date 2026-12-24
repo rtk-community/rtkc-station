@@ -1,11 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Contrôles propres au C du point 5 de la tranche 2 (mises à jour). */
+#define _POSIX_C_SOURCE 200809L
 #include "mj_th.h"
+
+#include <netdb.h>
+#include <stdatomic.h>
+#include <time.h>
 
 #include <openssl/evp.h>
 
 #include "station/st_keyrot.h"
+#include "station/st_rxjob.h"
 #include "station/st_update.h"
 #include "station/st_settings.h"
 #include "station/st_uiauth.h"
@@ -162,8 +168,46 @@ static void c_permit(void)
     st_write_permit_release();
 }
 
+/* `getaddrinfo` est remplacé pour ce programme : « muet » ne répond qu'au bout de MUET_S, tout autre
+ * nom est inconnu ; aucune question ne sort. */
+#define MUET_S 14
+static atomic_bool fini;
+
+int getaddrinfo(const char *restrict nom, const char *restrict service, const struct addrinfo *restrict h,
+                struct addrinfo **restrict res)
+{
+    (void)service;
+    *res = nullptr;
+    if (strcmp(nom, "muet") != 0 || (h->ai_flags & AI_NUMERICHOST)) return EAI_NONAME;
+    (void)nanosleep(&(struct timespec){MUET_S, 0}, nullptr);
+    atomic_store(&fini, true);
+    return EAI_AGAIN;
+}
+
+/* Tâche d'un récepteur désigné par son nom, faite avant la boucle : attente du nom bornée. */
+static void c_nom_muet(void)
+{
+    ge_ds e = {0};
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    int fd = st_rxj_open_link("tcp:muet:5015", 115200, &e);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    C_CHECK(fd < 0 && b.tv_sec - a.tv_sec <= MUET_S - 2 && e.s && strstr(e.s, "pas de réponse du serveur de noms"),
+            "tâche du récepteur : 10 s au plus pour son nom");
+    ge_ds_free(&e);
+    e = (ge_ds){0};
+    C_CHECK(st_rxj_open_link("tcp:inconnu:5015", 115200, &e) < 0 && e.s &&
+                strstr(e.s, "failed to lookup address information: Name or service not known"),
+            "tâche du récepteur : nom inconnu");
+    ge_ds_free(&e);
+    /* Le fil de la recherche finit seul. */
+    for (int i = 0; i < 100 && !atomic_load(&fini); i++) (void)nanosleep(&(struct timespec){0, 100000000}, nullptr);
+    (void)nanosleep(&(struct timespec){0, 200000000}, nullptr);
+}
+
 void run_c_specific(void)
 {
+    c_nom_muet();
     c_semver();
     c_candidates();
     c_annonce_candidate();

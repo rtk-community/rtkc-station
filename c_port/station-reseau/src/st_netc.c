@@ -233,6 +233,7 @@ typedef struct {
     st_http_result r;
     SSL_CTX *ctx_own;   /* racines données (nullptr : magasin du système) */
     unsigned timeout_s;
+    int64_t fin_ms;     /* échéance du délai total (horloge monotone) */
     size_t limit;       /* 0 : début du corps des réponses refusées ; sinon corps entier borné */
     /* corps */
     int framing; /* 0 fin de connexion, 1 longueur, 2 morceaux, 3 aucun */
@@ -420,6 +421,13 @@ static void h_event(struct bufferevent *bev, short what, void *arg)
     }
 }
 
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void h_try_connect(hcall *c)
 {
     if (c->ai >= c->ad.n) {
@@ -440,8 +448,9 @@ static void h_try_connect(hcall *c)
     }
     bufferevent_setcb(c->bev, nullptr, nullptr, h_event, c);
     c->st = H_CONNECT;
-    /* Délai partagé entre les adresses, comme hyper (`connect_timeout`). */
-    struct timeval tv = st_addrs_delai(&c->ad, CONNECT_TIMEOUT_S);
+    /* Délai partagé entre les adresses, comme hyper (`connect_timeout`), dans ce qui reste du total. */
+    int64_t reste = c->fin_ms - mono_ms();
+    struct timeval tv = st_addrs_delai(&c->ad, c->ai, CONNECT_TIMEOUT_S, reste > 0 ? reste : 0);
     if (c->conn_t) event_add(c->conn_t, &tv);
     if (bufferevent_socket_connect(c->bev, (struct sockaddr *)&c->ad.a[c->ai], (int)c->ad.l[c->ai]) != 0) {
         c->last_err = EVUTIL_SOCKET_ERROR();
@@ -867,6 +876,7 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
     }
     struct timeval tv = {(time_t)c->timeout_s, 0};
     event_add(c->total, &tv);
+    c->fin_ms = mono_ms() + (int64_t)c->timeout_s * 1000;
     c->res = st_resolve_start(base, c->host, c->port, CONNECT_TIMEOUT_S, h_resolu, c);
     if (!c->res) {
         h_free(c);

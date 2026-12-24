@@ -2,10 +2,12 @@
 """Essai de la résolution des noms, Station C seule (st_resolve.h) :
 
   1. serveur de noms muet : caster, entrée NTRIP ou TCP, hub, alertes et courriel désignés par leur
-     nom. Le client local reçoit toujours ses trames, la page répond, chaque nom n'occupe qu'un fil,
-     l'échec est dit, et la Station s'arrête aussitôt pendant une recherche ;
-  2. nom à deux adresses, la première muette, la seconde bonne : caster, récepteur,
-     hub et alerte sont joints.
+     nom, et adresse d'écoute donnée par un nom. La Station démarre aussitôt, le client local reçoit
+     toujours ses trames, la page répond, chaque nom n'occupe qu'un fil, l'échec est dit avec sa cause
+     (le serveur de noms), et la Station s'arrête aussitôt pendant une recherche ;
+  2. arrêt juste après le démarrage, pendant que le diagnostic essaie trois casters aux noms muets ;
+  3. nom à deux adresses, la première muette, la seconde bonne : caster, récepteur,
+     hub et alerte sont joints ; la sortie locale écoute sur « localhost ».
 
   unshare -rnm python3 -I banc/noms.py <rtkc-station C>
 
@@ -27,7 +29,7 @@ import threading
 import time
 
 CBIN = sys.argv[1]
-MUETS = ['caster1', 'caster2', 'entree', 'recepteur', 'hub', 'ntfy', 'courriel']
+MUETS = ['caster1', 'caster2', 'entree', 'recepteur', 'hub', 'ntfy', 'courriel', 'ecoute']
 DUREE = 34.0        # au moins deux tours d'essais : 10 s d'attente, recul, 10 s d'attente
 TROU_MAX = 3.0      # le défaut donnait des trous de 10 à 20 s
 LONGUEUR = 60
@@ -178,7 +180,7 @@ kind = "tcp"
 address = "{recepteur}"
 [[pipeline.output]]
 kind = "tcp_server"
-listen = "127.0.0.1:{local}"
+listen = "{hote}:{local}"
 '''
 NTRIP = '''[[pipeline.output]]
 kind = "ntrip"
@@ -215,6 +217,7 @@ def demande(port, methode, chemin, corps=None, cookie=None):
 
 class Station:
     def __init__(self, racine, nom, port, config):
+        debut = time.monotonic()
         self.dir, self.port = os.path.join(racine, nom), port
         os.makedirs(os.path.join(self.dir, 'secrets'), mode=0o700)
         with open(os.path.join(self.dir, 'station.toml'), 'w') as f:
@@ -241,6 +244,7 @@ class Station:
             sys.exit('noms.py : la Station ne répond pas')
         self.cookie = None
         t = time.monotonic()
+        controle(f'{nom} : démarrage sans attendre les noms', t - debut < TROU_MAX, f'{t - debut:.1f} s')
         try:
             self.cookie = demande(port, 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}')[1].split(';')[0]
         except OSError:
@@ -286,14 +290,15 @@ def pages(st, fin, durees):
 
 
 def echec_dit(e):
-    """Délai de la Station (10 s), ou refus du système (20 s) quand l'essai suivant attendait le même nom."""
-    return e in ('délai dépassé (connexion)', 'délai de connexion dépassé') or \
-        bool(e) and e.endswith('failed to lookup address information: Temporary failure in name resolution')
+    """Délai de la Station (10 s), ou refus du système (20 s) quand l'essai suivant attendait le même nom :
+    la cause (le nom, pas le caster) est dite dans les deux cas."""
+    return bool(e) and e.endswith(('failed to lookup address information: pas de réponse du serveur de noms en 10 s',
+                                   'failed to lookup address information: Temporary failure in name resolution'))
 
 
 def dns_muet(racine, dns):
     port, local, rec = port_libre(), port_libre(), Serveur(recepteur)
-    c = BASE.format(port=port, local=local, recepteur=f'127.0.0.1:{rec.port}')
+    c = BASE.format(port=port, hote='127.0.0.1', local=local, recepteur=f'127.0.0.1:{rec.port}')
     for n in ('caster1', 'caster2'):
         c += NTRIP.format(h=n + '.muet.test', p=2101, m=n.upper())
     c += '''[[pipeline]]
@@ -301,6 +306,9 @@ id = "autre"
 [[pipeline.input]]
 kind = "tcp"
 address = "recepteur.muet.test:5015"
+[[pipeline.output]]
+kind = "tcp_server"
+listen = "ecoute.muet.test:5016"
 [[pipeline]]
 id = "voisine"
 [[pipeline.input]]
@@ -362,6 +370,9 @@ email_from = "a@exemple.fr"
     entrees = [i.get('last_error') for k in ('autre', 'voisine') for i in etat[k]['inputs']]
     controle('DNS muet : échec dit pour les deux casters', all(map(echec_dit, casters)), casters)
     controle('DNS muet : échec dit pour les deux entrées', all(map(echec_dit, entrees)), entrees)
+    ecoute = etat['autre']['outputs'][0]
+    controle('DNS muet : échec dit pour l\'adresse d\'écoute',
+             ecoute['state'] == 'error' and 'serveur de noms' in (ecoute.get('last_error') or ''), ecoute)
     controle('DNS muet : échec dit pour le hub', (tout['hub']['last_error'] or '').startswith('network : '),
              tout['hub']['last_error'])
     with open(st.log.name, errors='replace') as f:
@@ -377,6 +388,20 @@ email_from = "a@exemple.fr"
     return st
 
 
+def arret_tot(racine):
+    """Au démarrage puis toutes les 60 s, le diagnostic essaie chaque caster dans un fil que l'arrêt attend."""
+    port, rec = port_libre(), Serveur(recepteur)
+    c = BASE.format(port=port, hote='127.0.0.1', local=port_libre(), recepteur=f'127.0.0.1:{rec.port}')
+    for n in ('tot1', 'tot2', 'tot3'):
+        c += NTRIP.format(h=n + '.muet.test', p=2101, m=n.upper())
+    st = Station(racine, 'tôt', port, c)
+    time.sleep(1)
+    code, duree = st.arret()
+    controle('arrêt juste après le démarrage : aussitôt, code 0', code == 0 and duree < TROU_MAX,
+             f'code {code}, {duree:.1f} s')
+    return st
+
+
 def deux_adresses(racine):
     port, local = port_libre(), port_libre()
     # Même résolveur que la Station : la première adresse qu'il donne sera la muette.
@@ -384,7 +409,7 @@ def deux_adresses(racine):
     rec, cas, hub, ntfy = (Serveur(f, bonne) for f in (recepteur, caster, tls, web))
     for s in (rec, cas, hub, ntfy):
         s.muet_sur(muette)
-    c = BASE.format(port=port, local=local, recepteur=f'double.essai.test:{rec.port}')
+    c = BASE.format(port=port, hote='localhost', local=local, recepteur=f'double.essai.test:{rec.port}')
     c += NTRIP.format(h='double.essai.test', p=cas.port, m='BASE')
     c += HUB.format(h=f'double.essai.test:{hub.port}')
     c += f'[notify]\nntfy = "http://double.essai.test:{ntfy.port}/sujet"\n'
@@ -397,6 +422,12 @@ def deux_adresses(racine):
     controle('deux adresses : caster joint, trames reçues', cas.recu.count(TETE) > 5, cas.recu.count(TETE))
     controle('deux adresses : hub joint', hub.recu.startswith(b'\x16\x03'), (hub.connexions, len(hub.recu)))
     controle('deux adresses : alerte reçue', ntfy.recu.startswith(b'POST /sujet '), len(ntfy.recu))
+    try:
+        with socket.create_connection(('127.0.0.1', local), timeout=5) as s:
+            recu = s.recv(4096)
+    except OSError as e:
+        recu = str(e).encode()
+    controle('deux adresses : sortie locale sur « localhost »', TETE in recu, len(recu))
     code, _ = st.arret()
     controle('deux adresses : arrêt, code 0', code == 0, code)
     return st
@@ -410,7 +441,7 @@ def main():
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
                         '-subj', '/CN=AC du banc', '-days', '2', '-keyout', os.path.join(racine, 'ac.cle'), '-out',
                         os.path.join(racine, 'ac.pem')], check=True, capture_output=True)
-        for essai in (lambda: dns_muet(racine, dns), lambda: deux_adresses(racine)):
+        for essai in (lambda: dns_muet(racine, dns), lambda: arret_tot(racine), lambda: deux_adresses(racine)):
             avant = COMPTE['echecs']
             st = essai()
             if COMPTE['echecs'] > avant:

@@ -266,9 +266,19 @@ int st_resolve_wait(const char *host, uint16_t port, int64_t delai_ms, int cance
     return rc;
 }
 
-struct timeval st_addrs_delai(const st_addrs *a, unsigned total_s)
+int64_t st_addrs_part_ms(size_t n, size_t i, int64_t connexion_ms, int64_t reste_ms)
 {
-    unsigned ms = total_s * 1000u / (a->n ? (unsigned)a->n : 1u);
-    if (ms < 2000u) ms = 2000u;
-    return (struct timeval){(time_t)(ms / 1000u), (suseconds_t)(ms % 1000u) * 1000};
+    int64_t ms = connexion_ms / (n ? (int64_t)n : 1);
+    if (ms < 2000) ms = 2000;
+    if (reste_ms >= 0 && i + 1 < n) {
+        int64_t part = reste_ms / (int64_t)(n - i);
+        if (ms > part) ms = part;
+    }
+    return ms;
+}
+
+struct timeval st_addrs_delai(const st_addrs *a, size_t i, unsigned connexion_s, int64_t reste_ms)
+{
+    int64_t ms = st_addrs_part_ms(a->n, i, (int64_t)connexion_s * 1000, reste_ms);
+    return (struct timeval){(time_t)(ms / 1000), (suseconds_t)(ms % 1000) * 1000};
 }

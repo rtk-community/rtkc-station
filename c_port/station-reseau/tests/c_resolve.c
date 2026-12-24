@@ -2,7 +2,8 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Résolution des noms hors de la boucle (st_resolve.h). `getaddrinfo` est remplacé ici, pour tout le
  * programme d'essai : les noms « muet* » attendent, comme un serveur de noms qui ne répond pas,
- * jusqu'à ce que l'essai les libère. Aucune question ne sort de la machine. */
+ * jusqu'à ce que l'essai les libère ; « apres-N » a N adresses muettes (127.0.0.2) puis une bonne
+ * (127.0.0.1). Aucune question ne sort de la machine. */
 #define _POSIX_C_SOURCE 200809L
 #include <arpa/inet.h>
 #include <errno.h>
@@ -17,6 +18,11 @@
 #include "gc_test/harness.h"
 #include "station/st_netc.h"
 #include "station/st_resolve.h"
+#include "muet.h"
+
+#include <event2/buffer.h>
+#include <event2/bufferevent.h>
+#include <event2/listener.h>
 
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
@@ -28,6 +34,7 @@ int getaddrinfo(const char *restrict nom, const char *restrict service, const st
 {
     (void)service;
     struct sockaddr_in a = {.sin_family = AF_INET};
+    size_t muettes = 0;
     if (strncmp(nom, "muet", 4) == 0 && !(h->ai_flags & AI_NUMERICHOST)) {
         pthread_mutex_lock(&mu);
         entres++;
@@ -35,17 +42,24 @@ int getaddrinfo(const char *restrict nom, const char *restrict service, const st
         sortis++;
         pthread_mutex_unlock(&mu);
         a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    } else if (strncmp(nom, "apres-", 6) == 0 && !(h->ai_flags & AI_NUMERICHOST)) {
+        muettes = strtoul(nom + 6, nullptr, 10);
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     } else if (inet_pton(AF_INET, nom, &a.sin_addr) != 1) {
         return EAI_NONAME;
     }
     struct {
         struct addrinfo ai;
         struct sockaddr_in sa;
-    } *r = calloc(1, sizeof *r);
+    } *r = calloc(muettes + 1, sizeof *r);
     if (!r) return EAI_MEMORY;
-    r->sa = a;
-    r->ai = (struct addrinfo){.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_addrlen = sizeof r->sa,
-                              .ai_addr = (struct sockaddr *)&r->sa};
+    for (size_t i = 0; i <= muettes; i++) {
+        r[i].sa = a;
+        if (i < muettes) r[i].sa.sin_addr.s_addr = htonl(0x7f000002);
+        r[i].ai = (struct addrinfo){.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_addrlen = sizeof r->sa,
+                                    .ai_addr = (struct sockaddr *)&r[i].sa,
+                                    .ai_next = i < muettes ? &r[i + 1].ai : nullptr};
+    }
     *res = &r->ai;
     return 0;
 }
@@ -225,13 +239,77 @@ static void c_http(struct event_base *b)
 static void c_delais(void)
 {
     static const struct {
-        size_t n;
+        size_t n, i;
+        int64_t reste;
         long ms;
-    } v[] = {{0, 10000}, {1, 10000}, {2, 5000}, {3, 3333}, {5, 2000}, {16, 2000}};
+    } v[] = {{0, 0, -1, 10000}, {1, 0, -1, 10000}, {2, 0, -1, 5000}, {3, 0, -1, 3333}, {5, 0, -1, 2000},
+             {16, 3, -1, 2000},
+             /* délai total de l'appelant : partagé, sauf pour la dernière adresse */
+             {2, 0, 3000, 1500}, {2, 1, 1500, 5000}, {9, 0, 10000, 1111}, {13, 6, 7000, 1000}, {2, 0, 60000, 5000},
+             {2, 0, 0, 0}, {1, 0, 3000, 10000}};
     for (size_t i = 0; i < sizeof v / sizeof *v; i++) {
-        struct timeval t = st_addrs_delai(&(st_addrs){.n = v[i].n}, 10);
+        struct timeval t = st_addrs_delai(&(st_addrs){.n = v[i].n}, v[i].i, 10, v[i].reste);
         C_CHECK((long)t.tv_sec * 1000 + (long)t.tv_usec / 1000 == v[i].ms, "délai partagé entre les adresses");
     }
+}
+
+static struct bufferevent *servi;
+
+static void servir(struct bufferevent *b, void *arg)
+{
+    (void)arg;
+    if (evbuffer_search(bufferevent_get_input(b), "\r\n\r\n", 4, nullptr).pos < 0) return;
+    static const char R[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    (void)bufferevent_write(b, R, sizeof R - 1);
+}
+
+static void accepter(struct evconnlistener *l, evutil_socket_t fd, struct sockaddr *a, int n, void *arg)
+{
+    (void)a;
+    (void)n;
+    (void)arg;
+    servi = bufferevent_socket_new(evconnlistener_get_base(l), fd, BEV_OPT_CLOSE_ON_FREE);
+    if (!servi) return;
+    bufferevent_setcb(servi, servir, nullptr, nullptr, nullptr);
+    (void)bufferevent_enable(servi, EV_READ | EV_WRITE);
+}
+
+static void adresses_fin(void *ctx, st_http_result *r)
+{
+    recu *x = ctx;
+    x->n++;
+    x->ok = r->kind == ST_HTTP_OK && r->status == 200;
+    snprintf(x->err, sizeof x->err, "%s", r->chain.s ? r->chain.s : "");
+}
+
+/* Premières adresses muettes et délai total court (appairage : 3 s, puis 1 s) : la bonne est jointe. */
+static void c_adresses(struct event_base *b)
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    struct evconnlistener *l = evconnlistener_new_bind(b, accepter, nullptr, LEV_OPT_CLOSE_ON_FREE, 8,
+                                                       (struct sockaddr *)&a, sizeof a);
+    socklen_t n = sizeof a;
+    st_muet m;
+    st_muet_ouvrir(&m, l && getsockname(evconnlistener_get_fd(l), (struct sockaddr *)&a, &n) == 0 ? a.sin_port : 0);
+    C_CHECK(l && m.ok, "adresse muette : simulée");
+    static const struct {
+        unsigned muettes, total;
+    } v[] = {{1, 3}, {1, 1}, {8, 4}};
+    for (size_t i = 0; l && m.ok && i < sizeof v / sizeof *v; i++) {
+        char url[64], quoi[96];
+        snprintf(url, sizeof url, "http://apres-%u:%u/", v[i].muettes, (unsigned)ntohs(a.sin_port));
+        snprintf(quoi, sizeof quoi, "HTTP : %u adresse(s) muette(s) en %u s, la suivante est jointe", v[i].muettes,
+                 v[i].total);
+        recu r = {0};
+        st_http_req q = {.method = "GET", .url = url, .timeout_s = v[i].total};
+        bool ok = st_http_request(b, &q, adresses_fin, &r);
+        while (ok && !r.n) (void)event_base_loop(b, EVLOOP_ONCE);
+        C_CHECK(ok && r.ok, quoi);
+        if (servi) bufferevent_free(servi);
+        servi = nullptr;
+    }
+    if (l) evconnlistener_free(l);
+    st_muet_fermer(&m);
 }
 
 void run_c_resolve(void);
@@ -246,5 +324,6 @@ void run_c_resolve(void)
     c_borne(b);
     c_attente();
     c_http(b);
+    c_adresses(b);
     event_base_free(b);
 }

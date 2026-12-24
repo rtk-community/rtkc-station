@@ -15,9 +15,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -579,6 +581,7 @@ struct st_dg_task {
     st_sd *sd;
     int64_t started_ms;
     int pipefd[2];
+    int arret; /* eventfd lisible dès l'arrêt : le fil n'attend plus le réseau */
     pthread_t th;
     bool busy, joined, inited;
     job *j;
@@ -617,6 +620,12 @@ static char *slurp(const char *p, size_t *n)
     return s;
 }
 
+static bool arret_demande(const st_dg_task *t)
+{
+    struct pollfd p = {.fd = t->arret, .events = POLLIN};
+    return poll(&p, 1, 0) > 0;
+}
+
 static void *worker(void *arg)
 {
     st_dg_task *t = arg;
@@ -653,19 +662,20 @@ static void *worker(void *arg)
     if (j->ok) j->ok = kernel_lines(KERNEL_EVERY_MS, &j->kl, &j->nkl, &j->ksource, &j->kerror);
     if (j->ok && j->probe) {
         j->probes = j->ntargets ? calloc(j->ntargets, sizeof *j->probes) : nullptr;
-        for (size_t k = 0; j->ok && k < j->ntargets; k++) {
-            j->ok = st_dg_probe_run(j->targets[k].name, j->targets[k].host, j->targets[k].port, &j->probes[k]);
+        for (size_t k = 0; j->ok && k < j->ntargets && !arret_demande(t); k++) {
+            const st_dg_target *c = &j->targets[k];
+            j->ok = st_dg_probe_run(c->name, c->host, c->port, t->arret, &j->probes[k]);
             j->nprobes = k + 1;
         }
         bool any = false;
         for (size_t k = 0; k < j->nprobes; k++) any |= j->probes[k].has_tcp;
         j->has_internet = true;
         j->internet = any;
-        if (j->ok && !any) {
+        if (j->ok && !any && !arret_demande(t)) {
             /* aucun caster joignable : Internet ou les casters ? deux serveurs publics (TCP seul) */
             st_dg_probe a, b;
-            bool oa = st_dg_probe_run("Cloudflare", "1.1.1.1", 443, &a);
-            bool ob = st_dg_probe_run("Quad9", "9.9.9.9", 443, &b);
+            bool oa = st_dg_probe_run("Cloudflare", "1.1.1.1", 443, t->arret, &a);
+            bool ob = st_dg_probe_run("Quad9", "9.9.9.9", 443, t->arret, &b);
             j->internet = (oa && a.has_tcp) || (ob && b.has_tcp);
             free(a.name), free(a.host), free(a.dns_error), free(a.tcp_error);
             free(b.name), free(b.host), free(b.dns_error), free(b.tcp_error);
@@ -1351,13 +1361,15 @@ st_dg_task *st_diag_start(struct event_base *base, const st_config *cfg, const c
     t->mon = mon;
     t->started_ms = started_ms;
     t->pipefd[0] = t->pipefd[1] = -1;
+    t->arret = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     t->dir = st_strdup(dir);
     t->state_dir = st_strdup(state_dir);
     ge_ds bp = {0};
     sd_join(&bp, state_dir, ST_DG_BOOTS_FILE);
     t->boots_path = bp.s ? st_ds_take(&bp) : nullptr;
     S.machine = S.machine ? S.machine : st_dg_track_new();
-    if (!t->dir || !t->state_dir || !t->boots_path || !S.machine || pipe2(t->pipefd, O_CLOEXEC | O_NONBLOCK) != 0) {
+    if (!t->dir || !t->state_dir || !t->boots_path || !S.machine || t->arret < 0 ||
+        pipe2(t->pipefd, O_CLOEXEC | O_NONBLOCK) != 0) {
         st_diag_stop(t);
         return nullptr;
     }
@@ -1395,6 +1407,7 @@ void st_diag_stop(st_dg_task *t)
     DG_DEMANDE.running = false;
     DG_DEMANDE.asked = false;
     if (t->busy) {
+        (void)eventfd_write(t->arret, 1);
         pthread_join(t->th, nullptr);
         job_free(t->j);
         t->j = nullptr;
@@ -1404,6 +1417,7 @@ void st_diag_stop(st_dg_task *t)
     if (t->done_ev) event_free(t->done_ev);
     if (t->pipefd[0] >= 0) close(t->pipefd[0]);
     if (t->pipefd[1] >= 0) close(t->pipefd[1]);
+    if (t->arret >= 0) close(t->arret);
     free(t->dir);
     free(t->state_dir);
     free(t->boots_path);
