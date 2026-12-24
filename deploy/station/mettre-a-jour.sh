@@ -35,6 +35,16 @@
 #                     posé, ni régénéré pendant la mise à jour (sans l'option, install.sh le pose
 #                     comme à une installation : outil téléchargé, règles appliquées, question
 #                     « Tout fonctionne ? » au terminal, retour en 2 min sans réponse).
+#   --sans-reprise    transmis à install.sh. Pour une Station installée à côté d'une ancienne
+#                     installation (dossiers ou service à l'ancien nom encore présents, ancienne
+#                     Station arrêtée et désactivée) : l'ancienne installation est laissée telle
+#                     quelle. Sans l'option, install.sh voudrait la reprendre : ce script s'arrête
+#                     alors avant l'étape 1, rien n'est changé (code 1). Jamais ajoutée d'office :
+#                     c'est un choix écrit. Elle ne change rien au pare-feu : --sans-pare-feu
+#                     reste à donner comme d'habitude.
+#                     install.sh refuse, sans rien changer, si l'ancienne Station est encore
+#                     active ou activée, ou si un service de cette Station est un lien vers
+#                     l'ancienne.
 #   --paquet-non-publie
 #                     seule dérogation à la signature : paquet construit sur place, jamais publié.
 #                     La signature n'est pas vérifiée ; l'empreinte l'est si SHA256SUMS et
@@ -214,14 +224,18 @@ paquet_publie() {
 INSTALL_OPTS=()
 NON_PUBLIE=0
 VERSION_ANTERIEURE=0
+SANS_REPRISE=0
 for a in "$@"; do
   case "$a" in
     --sans-pare-feu) INSTALL_OPTS+=(--sans-pare-feu) ;;
+    --sans-reprise) SANS_REPRISE=1 ;;
     --paquet-non-publie) NON_PUBLIE=1 ;;
     --version-anterieure) VERSION_ANTERIEURE=1 ;;
-    *) die "option inconnue : $a (options : --sans-pare-feu, --paquet-non-publie, --version-anterieure)" ;;
+    *) die "option inconnue : $a (options : --sans-pare-feu, --sans-reprise, --paquet-non-publie, --version-anterieure)" ;;
   esac
 done
+# Toujours après --sans-pare-feu dans la commande passée à install.sh, quel que soit l'ordre donné ici.
+if [ "$SANS_REPRISE" = 1 ]; then INSTALL_OPTS+=(--sans-reprise); fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STAMP="$(date +%Y%m%d-%H%M)"
@@ -236,18 +250,50 @@ trap cleanup_chk EXIT
 LAUNCHER=/usr/local/libexec/rtkc/station-launcher.sh
 UNIT=/etc/systemd/system/rtkc-station.service
 
+# R (MAJ_RACINE), réservé aux essais, déplace sous une fausse racine les chemins de détection
+# d'une ancienne installation ci-dessous, et eux seuls ; vide en service.
+R="${MAJ_RACINE:-}"
 command -v systemctl >/dev/null || die "systemd requis"
-# Copie publiée (rtkc-station) sur une Station d'avant le renommage (unités, compte et dossiers à
-# l'ancien préfixe, nom protégé de la marque, tools/marque/proteges.tsv) : la mise à jour ne la
-# reprend pas ; install.sh le fait (configuration, données et compte gardés, ancienne Station
-# remise en cas d'échec). Rien n'a changé à ce point.
+# Anciens noms : préfixe protégé de la marque (tools/marque/proteges.tsv).
 RTKC_ANCIEN_PREFIXE=millipede
-A_UNIT="/etc/systemd/system/$RTKC_ANCIEN_PREFIXE-station.service"
-if [ "$A_UNIT" != "$UNIT" ] && [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; then
+ETC="$R/etc/rtkc-station"
+A_ETC="$R/etc/$RTKC_ANCIEN_PREFIXE-station"
+A_VAR="$R/var/lib/$RTKC_ANCIEN_PREFIXE-station"
+A_UNIT="$R/etc/systemd/system/$RTKC_ANCIEN_PREFIXE-station.service"
+N_UNIT="$R/etc/systemd/system/rtkc-station.service"
+# Copie publiée (rtkc-station) sur une Station d'avant le renommage (unités, compte et dossiers à
+# l'ancien préfixe), qui n'a pas encore de service à son nom (absent, ou simple lien vers
+# l'ancien) : la mise à jour ne la reprend pas ; install.sh le fait (configuration, données et
+# compte gardés, ancienne Station remise en cas d'échec). Rien n'a changé à ce point.
+if [ "$A_UNIT" != "$N_UNIT" ] && [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ] \
+   && { [ ! -f "$N_UNIT" ] || [ -L "$N_UNIT" ]; }; then
   die "Station d'avant le renommage ($(basename "$A_UNIT")) : elle se reprend avec install.sh, depuis ce dossier : sudo bash install.sh --binary ./rtkc-station"
 fi
 systemctl cat rtkc-station >/dev/null 2>&1 \
   || die "aucune Station de RTK Community installée ici : nouvelle installation avec sudo bash install.sh"
+
+# Station installée à côté d'une ancienne installation (dossiers ou service à l'ancien nom encore
+# présents). Sans --sans-reprise, install.sh voudrait reprendre l'ancienne Station et refuserait,
+# à l'étape 5, après la sauvegarde. Arrêt ici, avant tout contrôle et toute écriture. Même test
+# que ancienne_station_presente d'install.sh, mêmes trois lignes : service à l'ancien nom en fichier
+# ordinaire (pas un lien), ou l'un des deux dossiers (un lien vers un dossier compte). Rien n'est
+# décidé d'office : l'option se donne par écrit, et install.sh garde ses propres refus.
+# Seule différence : install.sh regarde en root, ce script sous le compte qui le lance. Un ancien
+# dossier en lien vers un dossier que ce compte ne peut pas atteindre n'est pas vu ici : le refus
+# vient alors d'install.sh, à l'étape 5, comme avant.
+ancienne_station_presente() {
+  [ "$A_ETC" != "$ETC" ] || return 1
+  if [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; then return 0; fi
+  [ -d "$A_ETC" ] || [ -d "$A_VAR" ]
+}
+if [ "$SANS_REPRISE" != 1 ] && ancienne_station_presente; then
+  A_RESTES=""
+  if [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; then A_RESTES="$A_UNIT"; fi
+  for f in "$A_ETC" "$A_VAR"; do
+    if [ -d "$f" ]; then A_RESTES="${A_RESTES:+$A_RESTES, }$f"; fi
+  done
+  die "une ancienne installation est encore présente à côté de cette Station ($A_RESTES) : rien n'a changé. Si l'ancienne Station est arrêtée et désactivée (« systemctl is-active $RTKC_ANCIEN_PREFIXE-station » répond inactive, « systemctl is-enabled $RTKC_ANCIEN_PREFIXE-station » répond disabled) et doit rester telle quelle, relancer la même commande avec --sans-reprise en plus, sans retirer les autres options. Explications dans la documentation du projet : docs/publication.md, « Station installée à côté d'une ancienne installation »"
+fi
 
 say "1. Signature et empreinte de l'archive"
 if [ "$NON_PUBLIE" = 1 ]; then
@@ -298,8 +344,9 @@ case "$EXEC" in
   *) die "édition introuvable dans le service (ExecStart : ${EXEC:-vide})" ;;
 esac
 NEW="$SRC/$BIN"
-# Programme en service. MAJ_RACINE, réservé à deploy/station/test-signature-paquet.py, préfixe ce
-# seul chemin : la suite s'arrête avant tout changement dans cet essai.
+# Programme en service. MAJ_RACINE, réservé aux essais (deploy/station/test-signature-paquet.py,
+# test-reprise-ancienne.py), ne préfixe que ce chemin et ceux de la détection d'une ancienne
+# installation : dans le premier essai, la suite s'arrête avant tout changement.
 EN_SERVICE="${MAJ_RACINE:-}/usr/local/bin/$BIN"
 [ -x "$NEW" ] || die "$BIN absent du paquet"
 echo "en service : $("$EN_SERVICE" --version 2>/dev/null || echo "$BIN, version inconnue")"

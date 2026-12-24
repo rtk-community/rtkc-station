@@ -440,13 +440,18 @@ class PaquetACote(unittest.TestCase):
     runuser, curl et sleep, un faux programme, et un faux install.sh qui note ses options et
     refuse comme le vrai : il porte la fonction ancienne_station_presente du vrai install.sh."""
 
-    OPTIONS = "--binary ./rtkc-station --edition station --sans-pare-feu"
+    SCRIPT = "c_port/station-paquet/mettre-a-jour.sh"
+    # Commande passée à install.sh sans aucune option donnée au script.
+    BASE = "--binary ./rtkc-station --edition station"
+    # Fin de la dernière ligne d'une mise à jour réussie.
+    FAITE = "Station de RTK Community 9.9.9"
 
     @classmethod
     def setUpClass(cls):
-        cls.maj = ICI.parents[1] / "c_port/station-paquet/mettre-a-jour.sh"
+        cls.OPTIONS = cls.BASE + " --sans-pare-feu"
+        cls.maj = ICI.parents[1] / cls.SCRIPT
         if not cls.maj.exists():
-            raise unittest.SkipTest("paquet de la Station C absent de cette copie")
+            raise unittest.SkipTest(f"{cls.SCRIPT} absent de cette copie")
         cls.install = copie()
         cls.presente = racine("\n".join(
             [l for l in cls.install.splitlines() if re.match(r"(ETC|RTKC_ANCIEN_PREFIXE|A_ETC|A_VAR|SYSTEMD_DIR|A_UNIT)=", l)]
@@ -571,7 +576,7 @@ class PaquetACote(unittest.TestCase):
         p = self.lancer("--sans-reprise", "--sans-pare-feu")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.options_recues(), self.OPTIONS + " --sans-reprise")
-        self.assertIn("Mise à jour faite : Station de RTK Community 9.9.9", p.stdout)
+        self.assertIn("Mise à jour faite : " + self.FAITE, p.stdout)
         self.assertEqual(len(self.sauvegardes()), 1, "sauvegarde créée, comme pour toute mise à jour")
         self.assertEqual([e for e in self.etat() if ANCIEN in e[0] and "station-avant-maj" not in e[0]], anciens,
                          "ancienne installation intacte")
@@ -586,10 +591,10 @@ class PaquetACote(unittest.TestCase):
         self.assertEqual(self.options_recues(), self.OPTIONS)
         p = self.lancer()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(self.options_recues(), "--binary ./rtkc-station --edition station")
+        self.assertEqual(self.options_recues(), self.BASE)
         p = self.lancer("--sans-reprise")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(self.options_recues(), "--binary ./rtkc-station --edition station --sans-reprise")
+        self.assertEqual(self.options_recues(), self.BASE + " --sans-reprise")
 
     def test_meme_detection_qu_install(self):
         """Chaque forme de reste : le script s'arrête avant l'étape 1 exactement quand le vrai
@@ -708,6 +713,70 @@ class PaquetACote(unittest.TestCase):
         self.assertIsNone(self.options_recues())
         entete = self.maj.read_text(encoding="utf-8").split("\nset -euo pipefail\n")[0]
         self.assertRegex(entete, r"(?m)^#   --sans-reprise ")
+
+
+class PaquetRustACote(PaquetACote):
+    """Les mêmes essais pour l'autre script de mise à jour, deploy/station/mettre-a-jour.sh : il
+    appelle install.sh de la même façon (étape 5), sans --edition.
+
+    Défaut : il ne connaissait pas --sans-reprise. Avec l'ancien service encore présent, il
+    s'arrêtait en renvoyant vers install.sh, qui refuse (la Station actuelle existe déjà) : aucune
+    mise à jour possible. Avec les anciens dossiers seuls, install.sh refusait à l'étape 5, après
+    la sauvegarde, avec un retour arrière sans objet. Désormais : même arrêt avant l'étape 1 et
+    même option que le script du paquet.
+
+    Ce script ne déplace sous la fausse racine (MAJ_RACINE) que la détection et le programme en
+    service : son dossier de contrôle est créé puis retiré dans le vrai /var/tmp, et la dernière
+    ligne lit le vrai /usr/local/bin (absent ici : pas de version affichée)."""
+
+    SCRIPT = "deploy/station/mettre-a-jour.sh"
+    BASE = "--binary ./rtkc-station"
+    FAITE = ""
+    # Propres au passage au programme unique, que ce script ne fait pas.
+    test_controle_seul_avec_restes = None
+    test_refus_apres_provenance_master = None
+
+    def test_arret_avant_l_etape_4(self):
+        """L'arrêt vient avant la sauvegarde et avant l'appel à install.sh, même quand seuls les
+        anciens dossiers restent (avant : échec à l'étape 5, sauvegarde déjà créée)."""
+        self.ancienne(unite=False)
+        avant = self.etat()
+        p = self.lancer()
+        self.assert_arret_avant_tout(p, avant)
+        self.assertNotIn("installation en échec", p.stderr)
+
+    def test_message_de_cote_pas_celui_de_la_reprise(self):
+        """Ancien service et service actuel tous deux en fichier ordinaire : c'est une Station
+        installée à côté. Le message nomme --sans-reprise et ne renvoie plus vers install.sh seul,
+        qui refuserait."""
+        self.ancienne(etc=False, var=False)
+        avant = self.etat()
+        p = self.lancer("--sans-pare-feu")
+        self.assert_arret_avant_tout(p, avant)
+        self.assertNotIn("elle se reprend avec install.sh", p.stderr)
+
+    def test_ancienne_seule_toujours_vers_install(self):
+        """Ancienne Station jamais reprise (service actuel absent, ou simple lien vers l'ancien) :
+        le renvoi vers install.sh reste, avec ou sans --sans-reprise. Rien n'est créé."""
+        for nom in ("lien vers l'ancien", "absent"):
+            for options in ((), ("--sans-reprise",)):
+                with self.subTest(service_actuel=nom, options=options):
+                    self.setUp()
+                    self.ancienne()
+                    actuel = self.r / "etc/systemd/system/rtkc-station.service"
+                    actuel.unlink()
+                    if nom != "absent":
+                        actuel.symlink_to(f"{ANCIEN}-station.service")
+                    avant = self.etat()
+                    p = self.lancer(*options)
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn(f"ÉCHEC : Station d'avant le renommage ({ANCIEN}-station.service)", p.stderr)
+                    self.assertIn("sudo bash install.sh --binary ./rtkc-station", p.stderr)
+                    self.assertNotIn("== ", p.stdout)
+                    self.assertEqual(self.sauvegardes(), [])
+                    self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+                    self.assertEqual(self.etat(), avant, "rien de créé, rien de changé")
+                    self.assertFalse((self.d / "systemctl.log").exists(), "systemd jamais interrogé")
 
 
 if __name__ == "__main__":

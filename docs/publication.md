@@ -451,6 +451,14 @@ lancé à chaque modification par les contrôles automatiques du dépôt, et le 
 `c_port/station-paquet/banc/unique.sh`, lancé à la main seulement. Pas essayé sur un Raspberry Pi,
 ni avec le vrai `install.sh` lancé en entier.
 
+L'autre script de mise à jour du dépôt, `deploy/station/mettre-a-jour.sh`, fait de même : même
+option, même arrêt avant sa première étape, même message. Il n'est dans aucun paquet publié (les
+paquets publiés portent celui de `c_port/station-paquet`) ; il sert à un paquet assemblé à la main
+avec les fichiers de `deploy/station`. Une différence : quand l'ancienne Station n'a jamais été
+reprise (le service `rtkc-station.service` est absent de `/etc/systemd/system`, ou n'est qu'un lien
+vers l'ancien), il renvoie comme avant vers `install.sh`, avec ou sans l'option. Essayé sur PC par
+le même essai, de la même façon ; pas sur un Raspberry Pi.
+
 **Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
 `sudo bash install.sh` prend la dernière version définitive publiée,
 `sudo bash install.sh --version 1.0.0-rc.1` une version précise, candidate comprise. Il vérifie la
