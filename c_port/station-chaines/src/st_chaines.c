@@ -49,6 +49,7 @@
 #include "station/st_osnma_bloc.h"
 #include "station/st_ntrip.h"
 #include "station/st_pipeline.h"
+#include "station/st_resolve.h"
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
@@ -332,6 +333,7 @@ typedef struct out_rt {
     uint64_t stale_frames, late_cuts;
     /* serveurs */
     struct evconnlistener *lis;
+    st_resolve *res; /* adresse d'écoute donnée par un nom : recherche en cours */
     client *clients;
     size_t n_clients, pending;
     st_lc_settings lc;
@@ -650,9 +652,8 @@ static void in_tcp_done(void *arg, struct bufferevent *bev, const char *err)
 {
     in_rt *r = arg;
     r->tcp = nullptr;
-    event_del(r->timer);
     if (!bev) {
-        in_session_end(r, err);
+        in_session_end(r, err ? err : "délai de connexion dépassé");
         return;
     }
     in_stream(r, bev);
@@ -814,8 +815,6 @@ static void in_connect(in_rt *r)
     }
     case ST_IN_TCP:
         r->tcp = st_tcp_connect(c->base, in->address, in_tcp_done, r);
-        r->next = 4;
-        timer_in(r->timer, 10000);
         if (!r->tcp) in_session_end(r, "Cannot allocate memory (os error 12)");
         return;
     case ST_IN_NTRIP: {
@@ -864,11 +863,6 @@ static void in_timer_cb(evutil_socket_t fd, short what, void *arg)
     case 1: in_connect(r); break;
     case 2: in_file_step(r); break;
     case 3: in_file_pass(r); break;
-    case 4:
-        st_tcp_cancel(r->tcp);
-        r->tcp = nullptr;
-        in_session_end(r, "délai de connexion dépassé");
-        break;
     case 5: {
         /* recul écoulé : `wait = (wait * 2).min(30 s)` puis boucle */
         r->wait_ms = r->wait_ms * 2 < 30000 ? r->wait_ms * 2 : 30000;
@@ -2049,49 +2043,96 @@ static void lis_resume(evutil_socket_t fd, short what, void *arg)
     if (o->lis) evconnlistener_enable(o->lis);
 }
 
-/* `TcpListener::bind(listen)` : adresse littérale ou résolue, SO_REUSEADDR. */
-static int bind_listen(const char *addr, ge_ds *err)
+/* `TcpListener::bind(listen)` : première adresse libre, SO_REUSEADDR ; fd ou -1 et le texte. */
+static int bind_listen(const st_addrs *a, ge_ds *err)
 {
-    const char *colon = strrchr(addr, ':');
-    if (!colon) {
-        ge_ds_cat(err, "invalid socket address");
-        return -1;
-    }
-    char *host = st_strndup(addr, (size_t)(colon - addr));
-    if (!host) return -1;
-    size_t hl = strlen(host);
-    if (hl > 2 && host[0] == '[' && host[hl - 1] == ']') {
-        memmove(host, host + 1, hl - 2);
-        host[hl - 2] = 0;
-    }
-    struct addrinfo hints = {0}, *res = nullptr;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_PASSIVE;
-    int r = getaddrinfo(host, colon + 1, &hints, &res);
-    free(host);
-    if (r != 0) {
-        st_ds_printf(err, "failed to lookup address information: %s", gai_strerror(r));
-        return -1;
-    }
-    int fd = -1, last = 0;
-    for (struct addrinfo *p = res; p && fd < 0; p = p->ai_next) {
-        fd = socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    int last = 0;
+    for (size_t i = 0; i < a->n; i++) {
+        int fd = socket(a->a[i].ss_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
         if (fd < 0) {
             last = errno;
             continue;
         }
         int one = 1;
         (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-        if (bind(fd, p->ai_addr, p->ai_addrlen) != 0 || listen(fd, 1024) != 0) {
-            last = errno;
-            close(fd);
-            fd = -1;
-        }
+        if (bind(fd, (const struct sockaddr *)&a->a[i], a->l[i]) == 0 && listen(fd, 1024) == 0) return fd;
+        last = errno;
+        close(fd);
     }
-    freeaddrinfo(res);
-    if (fd < 0) st_io_text(err, last ? last : EADDRNOTAVAIL);
-    return fd;
+    st_io_text(err, last ? last : EADDRNOTAVAIL);
+    return -1;
+}
+
+static void server_err(out_rt *o, const char *e)
+{
+    o->st->state = "error";
+    ge_ds m = {0};
+    st_ds_printf(&m, "écoute sur %s : %s", o->o->listen, e);
+    out_set_err(o, m.s);
+    ge_ds_free(&m);
+}
+
+static void server_listen(out_rt *o, const st_addrs *a)
+{
+    ge_ds err = {0};
+    int fd = bind_listen(a, &err);
+    if (fd < 0) {
+        server_err(o, err.s ? err.s : "");
+        ge_ds_free(&err);
+        return;
+    }
+    o->lis = evconnlistener_new(o->pr->c->base, on_accept, o, LEV_OPT_CLOSE_ON_FREE, -1, fd);
+    if (!o->lis) {
+        close(fd);
+        o->st->state = "error";
+        return;
+    }
+    evconnlistener_set_error_cb(o->lis, on_accept_error);
+    o->st->state = "listening";
+}
+
+static void server_resolu(void *arg, const st_addrs *a, const char *err)
+{
+    out_rt *o = arg;
+    o->res = nullptr;
+    if (a) server_listen(o, a);
+    else server_err(o, err ? err : "pas de réponse du serveur de noms");
+}
+
+/* « hôte:port » : une adresse en chiffres écoute aussitôt ; un nom est cherché hors de la boucle. */
+static void server_bind(out_rt *o)
+{
+    const char *addr = o->o->listen, *colon = strrchr(addr, ':');
+    if (!colon) {
+        server_err(o, "invalid socket address");
+        return;
+    }
+    char *host = st_strndup(addr, (size_t)(colon - addr));
+    if (!host) {
+        server_err(o, "");
+        return;
+    }
+    size_t hl = strlen(host);
+    if (hl > 2 && host[0] == '[' && host[hl - 1] == ']') {
+        memmove(host, host + 1, hl - 2);
+        host[hl - 2] = 0;
+    }
+    struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM, .ai_flags = AI_NUMERICHOST};
+    struct addrinfo *res = nullptr;
+    char *end = nullptr;
+    unsigned long port = colon[1] >= '0' && colon[1] <= '9' ? strtoul(colon + 1, &end, 10) : 0;
+    if (getaddrinfo(host, colon + 1, &hints, &res) == 0) {
+        st_addrs a = {.n = 1, .l = {res->ai_addrlen}};
+        memcpy(&a.a[0], res->ai_addr, res->ai_addrlen);
+        freeaddrinfo(res);
+        server_listen(o, &a);
+    } else if (!end || *end || port > 65535) {
+        server_err(o, "invalid port value");
+    } else {
+        o->res = st_resolve_start(o->pr->c->base, host, (uint16_t)port, 10, server_resolu, o);
+        if (!o->res) server_err(o, "mémoire épuisée");
+    }
+    free(host);
 }
 
 static void server_start(out_rt *o)
@@ -2123,26 +2164,7 @@ static void server_start(out_rt *o)
             o->lc.lon = round(l.lon * 10.0) / 10.0;
         }
     }
-    ge_ds err = {0};
-    int fd = bind_listen(out->listen, &err);
-    if (fd < 0) {
-        o->st->state = "error";
-        ge_ds m = {0};
-        st_ds_printf(&m, "écoute sur %s : %s", out->listen, err.s ? err.s : "");
-        out_set_err(o, m.s);
-        ge_ds_free(&m);
-        ge_ds_free(&err);
-        return;
-    }
-    ge_ds_free(&err);
-    o->lis = evconnlistener_new(c->base, on_accept, o, LEV_OPT_CLOSE_ON_FREE, -1, fd);
-    if (!o->lis) {
-        close(fd);
-        o->st->state = "error";
-        return;
-    }
-    evconnlistener_set_error_cb(o->lis, on_accept_error);
-    o->st->state = "listening";
+    server_bind(o);
 }
 
 /* ---- sortie série ------------------------------------------------------------------------- */
@@ -2754,6 +2776,8 @@ void st_chaines_stop(st_chaines *c)
             while (o->clients) client_free(o->clients);
             if (o->lis) evconnlistener_free(o->lis);
             o->lis = nullptr;
+            st_resolve_cancel(o->res);
+            o->res = nullptr;
             if (o->bev) bufferevent_free(o->bev);
             o->bev = nullptr;
             if (o->timer) event_del(o->timer);

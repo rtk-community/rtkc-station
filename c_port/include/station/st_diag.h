@@ -149,8 +149,9 @@ typedef struct {
 } st_dg_probe;
 void st_dg_probes_free(st_dg_probe *v, size_t n);
 [[nodiscard]] bool st_dg_probe_clone(st_dg_probe *dst, const st_dg_probe *s);
-/* `probe(name, host, port)` (bloquant, 5 s par étape au plus). */
-[[nodiscard]] bool st_dg_probe_run(const char *name, const char *host, uint16_t port, st_dg_probe *p);
+/* `probe(name, host, port)` (bloquant, 5 s par étape au plus). cancel_fd (négatif : aucun) lisible :
+ * rend la main aussitôt, le résultat ne vaut alors rien. */
+[[nodiscard]] bool st_dg_probe_run(const char *name, const char *host, uint16_t port, int cancel_fd, st_dg_probe *p);
 [[nodiscard]] sj *st_dg_probe_json(const st_dg_probe *p);
 /* `clock()` : faux pour (None, None). */
 bool st_dg_clock(bool *synced, int64_t *maxerror);

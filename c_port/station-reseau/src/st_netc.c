@@ -9,7 +9,6 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdio.h>
@@ -29,6 +28,7 @@
 #include <openssl/x509v3.h>
 
 #include "gnss_codec/gc_rs.h"
+#include "station/st_resolve.h"
 #include "station/st_uiauth.h"
 #include "station/st_url.h"
 #include "../../station/src/st_util.h"
@@ -210,36 +210,6 @@ void st_netc_abort_all(void)
     }
 }
 
-/* ---- résolution et connexion ------------------------------------------------------------- */
-
-typedef struct {
-    struct sockaddr_storage a[16];
-    socklen_t l[16];
-    size_t n;
-} addrs;
-
-/* Adresses de `host:port` : littérale, sinon getaddrinfo (résolveur du système). */
-static int resolve(const char *host, uint16_t port, addrs *out, ge_ds *err)
-{
-    out->n = 0;
-    struct addrinfo hints = {0}, *res = nullptr;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    char ps[8];
-    snprintf(ps, sizeof ps, "%u", (unsigned)port);
-    int r = getaddrinfo(host, ps, &hints, &res);
-    if (r != 0) {
-        st_ds_printf(err, "failed to lookup address information: %s", gai_strerror(r));
-        return -1;
-    }
-    for (struct addrinfo *p = res; p && out->n < 16; p = p->ai_next) {
-        memcpy(&out->a[out->n], p->ai_addr, p->ai_addrlen);
-        out->l[out->n++] = (socklen_t)p->ai_addrlen;
-    }
-    freeaddrinfo(res);
-    return 0;
-}
-
 /* ---- HTTP ------------------------------------------------------------------------------- */
 
 typedef enum { H_CONNECT, H_TLS, H_SENT, H_BODY, H_DONE } h_state;
@@ -253,7 +223,8 @@ typedef struct {
     char *host; /* hôte pour la connexion (sans crochets) */
     uint16_t port;
     bool tls;
-    addrs ad;
+    st_resolve *res;
+    st_addrs ad;
     size_t ai;
     ge_ds req;
     h_state st;
@@ -262,6 +233,7 @@ typedef struct {
     st_http_result r;
     SSL_CTX *ctx_own;   /* racines données (nullptr : magasin du système) */
     unsigned timeout_s;
+    int64_t fin_ms;     /* échéance du délai total (horloge monotone) */
     size_t limit;       /* 0 : début du corps des réponses refusées ; sinon corps entier borné */
     /* corps */
     int framing; /* 0 fin de connexion, 1 longueur, 2 morceaux, 3 aucun */
@@ -273,6 +245,7 @@ typedef struct {
 static void h_free(hcall *c)
 {
     live_del(&c->lv);
+    st_resolve_cancel(c->res);
     if (c->bev) bufferevent_free(c->bev);
     if (c->total) event_free(c->total);
     if (c->conn_t) event_free(c->conn_t);
@@ -300,6 +273,8 @@ static void h_finish(hcall *c)
 {
     if (c->st == H_DONE) return;
     c->st = H_DONE;
+    st_resolve_cancel(c->res);
+    c->res = nullptr;
     if (c->bev) {
         bufferevent_free(c->bev);
         c->bev = nullptr;
@@ -347,7 +322,11 @@ static void h_conn_timeout(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     hcall *c = arg;
-    h_fail(c, "client error (Connect): tcp connect error: deadline has elapsed");
+    bufferevent_free(c->bev);
+    c->bev = nullptr;
+    c->last_err = -1;
+    c->ai++;
+    h_try_connect(c);
 }
 
 static void h_send(hcall *c)
@@ -442,12 +421,22 @@ static void h_event(struct bufferevent *bev, short what, void *arg)
     }
 }
 
+static int64_t mono_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static void h_try_connect(hcall *c)
 {
     if (c->ai >= c->ad.n) {
         ge_ds t = {0};
         ge_ds_cat(&t, "client error (Connect): tcp connect error: ");
-        io_text(&t, c->last_err ? c->last_err : ECONNREFUSED);
+        if (c->last_err == -1)
+            ge_ds_cat(&t, "deadline has elapsed");
+        else
+            io_text(&t, c->last_err ? c->last_err : ECONNREFUSED);
         h_fail(c, t.s ? t.s : "");
         ge_ds_free(&t);
         return;
@@ -459,7 +448,9 @@ static void h_try_connect(hcall *c)
     }
     bufferevent_setcb(c->bev, nullptr, nullptr, h_event, c);
     c->st = H_CONNECT;
-    struct timeval tv = {CONNECT_TIMEOUT_S, 0};
+    /* Délai partagé entre les adresses, comme hyper (`connect_timeout`), dans ce qui reste du total. */
+    int64_t reste = c->fin_ms - mono_ms();
+    struct timeval tv = st_addrs_delai(&c->ad, c->ai, CONNECT_TIMEOUT_S, reste > 0 ? reste : 0);
     if (c->conn_t) event_add(c->conn_t, &tv);
     if (bufferevent_socket_connect(c->bev, (struct sockaddr *)&c->ad.a[c->ai], (int)c->ad.l[c->ai]) != 0) {
         c->last_err = EVUTIL_SOCKET_ERROR();
@@ -468,6 +459,24 @@ static void h_try_connect(hcall *c)
         c->ai++;
         h_try_connect(c);
     }
+}
+
+static void h_resolu(void *arg, const st_addrs *a, const char *err)
+{
+    hcall *c = arg;
+    c->res = nullptr;
+    if (a) {
+        c->ad = *a;
+        h_try_connect(c);
+        return;
+    }
+    ge_ds t = {0};
+    ge_ds_cat(&t, "client error (Connect): ");
+    /* `connect_timeout` de reqwest couvre aussi la résolution. */
+    if (err) st_ds_printf(&t, "dns error: %s", err);
+    else ge_ds_cat(&t, "operation timed out");
+    h_fail(c, t.s ? t.s : "");
+    ge_ds_free(&t);
 }
 
 /* ---- lecture de la réponse (httparse + hyper) ------------------------------------------- */
@@ -867,20 +876,12 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
     }
     struct timeval tv = {(time_t)c->timeout_s, 0};
     event_add(c->total, &tv);
-    ge_ds e = {0};
-    if (resolve(c->host, c->port, &c->ad, &e) != 0) {
-        c->r.kind = ST_HTTP_REQUEST;
-        ge_ds_cat(&c->r.chain, "client error (Connect): dns error: ");
-        ge_ds_catn(&c->r.chain, e.s, e.len);
-        ge_ds_free(&e);
-        c->st = H_DONE;
-        event_del(c->total);
-        event_active(c->defer, 0, 0);
-        return true;
+    c->fin_ms = mono_ms() + (int64_t)c->timeout_s * 1000;
+    c->res = st_resolve_start(base, c->host, c->port, CONNECT_TIMEOUT_S, h_resolu, c);
+    if (!c->res) {
+        h_free(c);
+        return false;
     }
-    c->ai = 0;
-    c->last_err = 0;
-    h_try_connect(c);
     return true;
 }
 
@@ -950,7 +951,8 @@ typedef struct {
     st_mail_msg msg; /* recopié */
     st_smtp_cb cb;
     void *ctx;
-    addrs ad;
+    st_resolve *res;
+    st_addrs ad;
     size_t ai;
     int last_err;
     s_state st;
@@ -969,6 +971,7 @@ typedef struct {
 static void s_free(scall *s)
 {
     live_del(&s->lv);
+    st_resolve_cancel(s->res);
     if (s->bev) bufferevent_free(s->bev);
     if (s->conn_t) event_free(s->conn_t);
     if (s->defer) event_free(s->defer);
@@ -990,6 +993,8 @@ static void s_finish(scall *s)
 {
     if (s->done) return;
     s->done = true;
+    st_resolve_cancel(s->res);
+    s->res = nullptr;
     if (s->bev) {
         bufferevent_free(s->bev);
         s->bev = nullptr;
@@ -1214,6 +1219,21 @@ static void s_try_connect(scall *s)
         s->ai++;
         s_try_connect(s);
     }
+}
+
+static void s_resolu(void *arg, const st_addrs *a, const char *err)
+{
+    scall *s = arg;
+    s->res = nullptr;
+    if (a) {
+        s->ad = *a;
+        s_try_connect(s);
+        return;
+    }
+    ge_ds t = {0};
+    st_ds_printf(&t, "Connection error: %s", err ? err : "connection timed out");
+    s_drop(s, t.s ? t.s : "");
+    ge_ds_free(&t);
 }
 
 static void s_auth_cmd(scall *s, int mech, const char *challenge, size_t cn)
@@ -1550,17 +1570,11 @@ bool st_smtp_send(struct event_base *base, st_smtp_mode mode, const char *host, 
         s_free(s);
         return false;
     }
-    ge_ds e = {0};
-    if (resolve(host, port, &s->ad, &e) != 0) {
-        s->failed = true;
-        ge_ds_cat(&s->err, "Connection error: ");
-        ge_ds_catn(&s->err, e.s, e.len);
-        ge_ds_free(&e);
-        event_active(s->defer, 0, 0);
-        return true;
+    s->res = st_resolve_start(base, host, port, SMTP_TIMEOUT_S, s_resolu, s);
+    if (!s->res) {
+        s_free(s);
+        return false;
     }
-    s->ai = 0;
-    s_try_connect(s);
     return true;
 }
 

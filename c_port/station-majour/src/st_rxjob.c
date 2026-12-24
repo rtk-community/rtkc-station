@@ -13,7 +13,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -31,6 +30,7 @@
 
 #include "station/st_files.h"
 #include "station/st_firmware_unicore.h"
+#include "station/st_resolve.h"
 #include "station/st_rinex_run.h"
 #include "station/st_system.h"
 #include "station/st_update.h"
@@ -1650,26 +1650,27 @@ static int tcp_connect(const char *addr, ge_ds *err)
             free(host);
             return -1;
         }
-        struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res = nullptr;
+        /* Avant la boucle : le serveur de noms a 10 s, le démarrage de la Station n'attend pas plus. */
+        st_addrs ad;
+        char *why = nullptr;
         if (hl > 2 && host[0] == '[' && host[hl - 1] == ']') {
             memmove(host, host + 1, hl - 2);
             host[hl - 2] = 0;
         }
-        int r = getaddrinfo(host, nullptr, &hints, &res);
+        int r = st_resolve_wait(host, (uint16_t)port, 10000, -1, &ad, &why);
         if (r != 0) {
-            if (r == EAI_SYSTEM) io_text(err, errno);
-            else st_ds_printf(err, "failed to lookup address information: %s", gai_strerror(r));
+            if (r == -2)
+                ge_ds_cat(err, "failed to lookup address information: pas de réponse du serveur de noms en 10 s");
+            else
+                ge_ds_cat(err, why ? why : "mémoire épuisée");
+            free(why);
             free(host);
             return -1;
         }
-        for (struct addrinfo *p = res; p && na < 16; p = p->ai_next) {
-            if (p->ai_family == AF_INET) ((struct sockaddr_in *)p->ai_addr)->sin_port = htons((uint16_t)port);
-            else if (p->ai_family == AF_INET6) ((struct sockaddr_in6 *)p->ai_addr)->sin6_port = htons((uint16_t)port);
-            else continue;
-            memcpy(&a[na], p->ai_addr, p->ai_addrlen);
-            al[na++] = (socklen_t)p->ai_addrlen;
+        for (; na < ad.n; na++) {
+            a[na] = ad.a[na];
+            al[na] = ad.l[na];
         }
-        freeaddrinfo(res);
     }
     free(host);
     int last = 0;
