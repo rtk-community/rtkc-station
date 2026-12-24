@@ -640,6 +640,8 @@ static void setup_route(setup_app *a, const st_req *r, st_resp *out)
 static void setup_on_request(struct evhttp_request *req, void *arg)
 {
     setup_app *a = arg;
+    struct evhttp_connection *con = evhttp_request_get_connection(req);
+    st_cnx_requete(req);
     if (!headers_ok(evhttp_request_get_input_headers(req))) {
         evhttp_add_header(evhttp_request_get_output_headers(req), "Connection", "close");
         evhttp_send_reply(req, 400, "Bad Request", nullptr);
@@ -652,7 +654,6 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
         evhttp_send_error(req, 500, nullptr);
         return;
     }
-    struct evhttp_connection *con = evhttp_request_get_connection(req);
     struct evbuffer *in = evhttp_request_get_input_buffer(req);
     size_t bn = evbuffer_get_length(in);
     const char *body = bn ? (const char *)evbuffer_pullup(in, -1) : "";
@@ -662,7 +663,7 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
                 .body = body,
                 .body_n = bn,
                 .peer_ip = "0.0.0.0",
-                .header = ev_header,
+                .header = st_cnx_entete,
                 .hctx = evhttp_request_get_input_headers(req)};
     st_resp out;
     setup_route(a, &r, &out);
@@ -678,7 +679,7 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
         }
         l->req = req;
         l->con = con;
-        if (con) evhttp_connection_set_closecb(con, later_gone, l);
+        if (con) st_cnx_fermeture(con, later_gone, l);
         fn(l, larg);
         return;
     }
@@ -720,6 +721,7 @@ int st_cli_setup(const char *config, const char *listen, bool master, bool add, 
     }
     int rc = -1;
     st_keepalive *beat = nullptr;
+    st_cnxs *cnx = nullptr;
     if (!http) {
         st_err_set(e, "mémoire épuisée");
         goto out;
@@ -727,13 +729,19 @@ int st_cli_setup(const char *config, const char *listen, bool master, bool add, 
     evhttp_set_default_content_type(http, nullptr);
     evhttp_set_allowed_methods(http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD | EVHTTP_REQ_PUT |
                                          EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
-    evhttp_set_max_body_size(http, 2 * 1024 * 1024);
+    cnx = st_cnxs_new(a.base, http, ST_CNX_SILENCE_MS, nullptr, nullptr); /* petite limite de corps partout */
+    if (!cnx) {
+        st_err_set(e, "mémoire épuisée");
+        goto out;
+    }
     evhttp_set_gencb(http, setup_on_request, &a);
-    if (!evhttp_bind_socket_with_handle(http, host, (uint16_t)port)) {
+    struct evhttp_bound_socket *s = evhttp_bind_socket_with_handle(http, host, (uint16_t)port);
+    if (!s) {
         st_err_io(e, errno);
         st_err_context(e, "écoute de l'assistant sur %s", listen);
         goto out;
     }
+    st_cnxs_ecoute(cnx, s);
     /* `WatchdogKeepalive::start()` : WATCHDOG=1 toutes les 20 s tant que l'assistant tourne (rien
      * sans NOTIFY_SOCKET), premier battement tout de suite. */
     beat = st_keepalive_start(a.base, getenv("NOTIFY_SOCKET"), 20000);
@@ -753,6 +761,7 @@ out:
         if (sig[k]) event_free(sig[k]);
     if (a.bye) event_free(a.bye);
     if (http) evhttp_free(http);
+    st_cnxs_free(cnx);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a.rx);
     st_netc_abort_all();

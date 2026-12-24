@@ -311,7 +311,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       // Fichier de mise à jour bidon : refusé par la Station avant toute écriture (page rechargée : le
       // relevé périodique ne la redessine pas entre le choix des fichiers et l'envoi).
       await ouvrir();
-      await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.from('pas une archive') });
+      await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
       await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
       attendus.add(422).add(400).add(403);
       await main.locator('[data-envoyer]').click();
@@ -320,6 +320,21 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
       eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + (await fr.locator('.app > .voile .res p').innerText()).trim() + ' »)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
+      // Même envoi, session terminée entre-temps : refusé dès les en-têtes (413), et la page dit quoi faire.
+      const biscuits = await ctx.cookies();
+      if (biscuits.length) {
+        await ouvrir();
+        await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
+        await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
+        attendus.add(413);
+        await main.locator('[data-envoyer]').click();
+        await ctx.clearCookies();
+        await fr.locator('dialog[open] [data-oui]').click();
+        await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
+        ok((await fr.locator('.app > .voile .res p').innerText()).includes('session terminée'), 'envoi, session terminée : refusé, la raison est dite');
+        await ctx.addCookies(biscuits);
+        await fr.locator('.app > .voile [data-fermer]').first().click();
+      } else ok(false, 'envoi, session terminée : aucune session dans cet essai');
       const os = await lire('/api/system/os');
       if (!os.available) ok(await main.locator('[data-os]').first().isDisabled(), 'système d\'exploitation : service absent, boutons éteints');
     }

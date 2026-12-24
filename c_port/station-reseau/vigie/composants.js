@@ -268,7 +268,7 @@ var SM = (function () {
   // ---- Appels à la Station (corps et erreurs JSON de la Station : {error, code, retryable})
   function Refus(statut, corps) {
     this.statut = statut; this.code = corps && corps.code; this.corps = corps;
-    this.message = (corps && corps.error) || ("HTTP " + statut);
+    this.message = (corps && corps.error) || (statut === 413 ? TXT[langue()].tropGros : "HTTP " + statut);
   }
   function brut(chemin, o) {
     o = o || {};
@@ -304,6 +304,7 @@ var SM = (function () {
   var TXT = {
     fr: {
       injoignable: "station injoignable",
+      tropGros: "envoi refusé : fichier trop volumineux, ou session terminée (rechargez la page et connectez-vous de nouveau)",
       setupT: "Choisir le mot de passe de la station",
       setupX: "Première visite : choisissez le mot de passe qui protégera les changements (8 caractères au moins). Il sera demandé une fois par appareil, jusqu'à « Se déconnecter ».",
       loginT: "Se connecter à la station",
@@ -323,6 +324,7 @@ var SM = (function () {
     },
     en: {
       injoignable: "station unreachable",
+      tropGros: "upload refused: file too large, or session ended (reload the page and sign in again)",
       setupT: "Choose the station password",
       setupX: "First visit: choose the password that will protect changes (at least 8 characters). It is asked once per device, until \"Sign out\".",
       loginT: "Sign in to the station",

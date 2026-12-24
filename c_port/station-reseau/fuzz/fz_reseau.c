@@ -221,6 +221,14 @@ static st_api *api_fz(void)
     return a;
 }
 
+#include "station/st_cnx.h"
+static size_t fz_limite(void *arg, const st_req *r)
+{
+    (void)arg;
+    const char *c = r->header(r->hctx, "cookie");
+    return strlen(r->method) + strlen(r->path) + (r->query ? strlen(r->query) : 0) + (c ? strlen(c) : 0);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     st_api *a = api_fz();
@@ -269,6 +277,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     st_resp out;
     st_api_handle(a, &r, &out);
     st_resp_free(&out);
+    /* mêmes octets, en en-têtes bruts : choix de la limite de corps (st_cnx.h) */
+    if (size) {
+        memcpy(buf, data, size);
+        bool refus;
+        (void)st_cnx_corps_de(buf, size, "127.0.0.1", fz_limite, nullptr, &refus);
+    }
     free(buf);
     return 0;
 }

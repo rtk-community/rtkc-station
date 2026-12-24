@@ -65,6 +65,7 @@
       manqueFichier: "Choisissez le fichier de la publication.", manqueManifeste: "Manifeste signé requis (6 000 octets au plus).",
       envoi: function (n, t) { return "Envoi et vérification de " + n + " (" + t + ")…"; },
       installee: "Version installée", installeeTexte: function (v) { return "Version " + v + " installée. La Station redémarre. La confirmation automatique peut intervenir au plus tôt après une minute."; },
+      tropGros: "Envoi refusé : fichier trop volumineux, ou session terminée (connectez-vous de nouveau).",
       refus: "Installation refusée",
       os: "Système d'exploitation", osMeta: function (n) { return n + " paquet" + (n > 1 ? "s" : "") + " en attente"; }, osAJour: "à jour",
       osListe: function (d) { return "Liste des paquets du " + d + "."; }, osAbsent: "Service système absent : relancez install.sh pour l'installer ; sinon, sur la machine : sudo apt update && sudo apt full-upgrade.",
@@ -124,6 +125,7 @@
       manqueFichier: "Choose the release file.", manqueManifeste: "Signed manifest required (6,000 bytes at most).",
       envoi: function (n, t) { return "Uploading and checking " + n + " (" + t + ")…"; },
       installee: "Version installed", installeeTexte: function (v) { return "Version " + v + " installed. The Station is restarting. Automatic confirmation takes at least one minute."; },
+      tropGros: "Upload refused: file too large, or session ended (sign in again).",
       refus: "Installation refused",
       os: "Operating system", osMeta: function (n) { return n + " package" + (n > 1 ? "s" : "") + " waiting"; }, osAJour: "up to date",
       osListe: function (d) { return "Package list of " + d + "."; }, osAbsent: "System service missing: run install.sh again to install it; otherwise, on the machine: sudo apt update && sudo apt full-upgrade.",
@@ -334,7 +336,7 @@
               headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] });
           }).then(function (r) {
             return r.json().catch(function () { return {}; }).then(function (j) {
-              if (!r.ok) { throw new Error(j.error || "HTTP " + r.status); }
+              if (!r.ok) { throw new Error(j.error || (r.status === 413 ? t.tropGros : "HTTP " + r.status)); }
               S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
             });
           }).catch(function (e) {
