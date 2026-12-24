@@ -89,7 +89,9 @@ TCP) :
    (`lagged_frames`). Chaque sortie écrit **une trame à la fois** et attend que la précédente soit
    passée au système ; écriture bloquée 15 s → coupure ; rien à envoyer pendant 30 s → coupure.
    Sortie série : une trame qui a attendu plus que l'âge maximal (`age_max_s`, 10 s d'origine) est
-   écartée et comptée ; le port reste ouvert et une trame commencée est toujours finie.
+   écartée et comptée ; le port reste ouvert et une trame commencée est toujours finie. Ce que le
+   port a déjà pris s'ajoute à cet âge. Port en erreur : les trames en attente sont comptées
+   (`lagged_frames`).
 6. **Sortie NTRIP** : filtre propre à la destination (`drop_types`, `keep_types`), antenne nulle
    possible, reconnexion avec attente croissante et gigue aléatoire (`st_backoff.c`), état
    `connecting / connected / retry / auth_refused / not_found / conflict`.

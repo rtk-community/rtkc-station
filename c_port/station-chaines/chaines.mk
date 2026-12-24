@@ -9,7 +9,7 @@
 #                                 l'essai de la position de la base
 #   make essai-position-base      vraie Station C seule, en 2 min 20 : pourquoi la 1005 ou la 1006
 #                                 part ou non sur chaque sortie (faux récepteurs, faux casters)
-#   make essai-serie-age          vraie Station C seule, en 45 s : une sortie série bloquée ou trop
+#   make essai-serie-age          vraie Station C seule, en 1 min 30 : une sortie série bloquée ou trop
 #                                 lente ne livre jamais de vieilles corrections (pseudo-terminaux)
 #   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
 #                                 faux casters, rovers, pty)

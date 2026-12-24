@@ -14,7 +14,15 @@ numérotées et datées, une Station les écrit sur trois ports série. L'âge m
 
 Critères : aucune trame coupée (le flux relu n'est fait que de trames entières au CRC juste) ; âge
 de chaque trame borné, hors de ce que le système tenait déjà quand le port s'est bloqué ; toute trame
-perdue est comptée ; `/api/status` dit « en retard » pendant le blocage et plus après.
+perdue est comptée ; `/api/status` dit « en retard » pendant le blocage et plus après ; un épisode
+de retard fait une seule ligne au journal.
+
+Deux autres Stations tournent ensuite ensemble, avec un flux plus rare :
+
+- EPOQUE (âge maximal 2 s) : une époque par seconde sur un port lu deux fois trop lentement ;
+- RARE (2 s) : une trame toutes les 4 s, port arrêté ; puis la source se tait et le port reprend ;
+- FILE (600 s) : port arrêté, plus de trames que la file n'en garde, bien avant l'âge maximal ;
+- DEBRANCHE (600 s) : port arrêté, puis retiré alors que des trames attendent.
 
 Code de sortie : 0 si tout est conforme, 1 sinon. Rien n'est envoyé à un récepteur."""
 import argparse
@@ -41,6 +49,9 @@ CORPS = 400
 DEBIT_LENT = 20000  # octets lus par seconde sur LENT
 BLOCAGE = 17.0      # secondes : bien plus que l'âge maximal
 NOMS = ('ARRETE', 'PLEIN', 'LENT')
+DEBIT_EPOQUE = 4000  # octets lus par seconde sur EPOQUE, pour environ 8 ko/s de flux
+FILE_CAP = 2048     # trames gardées par la file d'une sortie (BTX_CAP)
+CALME = 10          # secondes sans perte avant la fin d'un épisode de retard (SER_CALM_MS)
 TABLE = []
 for _i in range(256):
     _c = _i << 16
@@ -56,42 +67,51 @@ def crc24(b):
     return c.to_bytes(3, 'big')
 
 
-def trame(numero):
+def trame(numero, corps=CORPS):
     """MSM7 GPS factice : type 1077, station 7, heure de la semaine, puis le numéro à la fin."""
     tow = int((time.time() + 18 - 315964800) * 1000) % 604800000
     tete = (1077 << 52 | 7 << 40 | tow << 10).to_bytes(8, 'big')
-    corps = tete + bytes(CORPS - 12) + numero.to_bytes(4, 'big')
+    corps = tete + bytes(corps - 12) + numero.to_bytes(4, 'big')
     b = b'\xd3' + len(corps).to_bytes(2, 'big') + corps
     return b + crc24(b)
 
 
 class Source:
-    """Faux récepteur TCP ; retient l'instant d'envoi de chaque trame."""
+    """Faux récepteur TCP ; retient l'instant d'envoi de chaque trame. `lot` trames par `cadence`
+    secondes, ou seulement à la demande (`envoyer`) si la cadence est nulle."""
 
-    def __init__(self):
+    def __init__(self, cadence=CADENCE, lot=1, corps=CORPS):
+        self.cadence, self.lot, self.corps, self.relie = cadence, lot, corps, threading.Event()
         self.ecoute = socket.create_server((HOTE, 0))
         self.port = self.ecoute.getsockname()[1]
         self.envoi, self.fin = [], threading.Event()
         threading.Thread(target=self.emettre, daemon=True).start()
 
     def emettre(self):
-        c = self.ecoute.accept()[0]
-        while not self.fin.is_set():
-            f = trame(len(self.envoi))
+        self.lien = self.ecoute.accept()[0]
+        self.relie.set()
+        while self.cadence and not self.fin.is_set():
+            if not self.envoyer(self.lot):
+                return
+            self.fin.wait(self.cadence)
+        time.sleep(60)
+
+    def envoyer(self, n):
+        for _ in range(n):
+            f = trame(len(self.envoi), self.corps)
             self.envoi.append(time.monotonic())
             try:
-                c.sendall(f)
+                self.lien.sendall(f)
             except OSError:
-                return
-            time.sleep(CADENCE)
-        time.sleep(60)
+                return False
+        return True
 
 
 class Port:
     """Pseudo-terminal : la Station écrit côté esclave, l'essai lit côté maître."""
 
-    def __init__(self, nom, source):
-        self.nom, self.source = nom, source
+    def __init__(self, nom, source, debit=0):
+        self.nom, self.source, self.debit = nom, source, debit  # débit : octets lus par seconde (0 : tout)
         self.maitre, self.esclave = pty.openpty()
         tty.setraw(self.esclave)
         os.set_blocking(self.maitre, False)
@@ -110,11 +130,11 @@ class Port:
             if not self.lire.is_set():
                 continue
             quota = 65536
-            if self.nom == 'LENT':
-                quota = int((time.monotonic() - t0) * DEBIT_LENT) - lus
+            if self.debit:
+                quota = int((time.monotonic() - t0) * self.debit) - lus
             n = self.prendre(quota) if quota > 0 else 0
             lus += n
-            if not n or self.nom == 'LENT':
+            if not n or self.debit:
                 time.sleep(0.005)
 
     def prendre(self, quota):
@@ -158,10 +178,58 @@ def port_libre():
         return s.getsockname()[1]
 
 
-def sorties(api):
+def etat(api):
+    """Sorties de chaque chaîne."""
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f'http://{HOTE}:{api}/api/status', timeout=20) as r:
-        o = json.load(r)['pipelines'][0]['outputs']
-    return dict(zip(NOMS, o))
+        return [p['outputs'] for p in json.load(r)['pipelines']]
+
+
+def sorties(api):
+    return dict(zip(NOMS, etat(api)[0]))
+
+
+def retard(sortie):
+    return (sortie.get('freshness') or {}).get('late', False)
+
+
+def attendre(condition, delai):
+    """Attend que la condition soit vraie ; rend la durée, ou None après `delai` secondes."""
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < delai:
+        if condition():
+            return time.monotonic() - t0
+        time.sleep(0.1)
+    return None
+
+
+class Station:
+    """Vraie Station : une chaîne par source, une sortie série par port."""
+
+    def __init__(self, binaire, dossier, age, chaines, env=None):
+        os.mkdir(dossier)
+        self.api, self.journal = port_libre(), os.path.join(dossier, 'journal')
+        toml = f'version = 1\n[station]\nname = "essai"\n[api]\nlisten = "{HOTE}:{self.api}"\n'
+        for k, (source, ports) in enumerate(chaines):
+            toml += (f'[[pipeline]]\nid = "c{k}"\n[[pipeline.input]]\nkind = "tcp"\n'
+                     f'address = "{HOTE}:{source.port}"\n')
+            for x in ports:
+                toml += f'[[pipeline.output]]\nkind = "serial"\ndevice = "{x.chemin}"\nbaud = 921600\n'
+        config = os.path.join(dossier, 'station.toml')
+        with open(config, 'w', encoding='utf-8') as f:
+            f.write(toml)
+        with open(os.path.join(dossier, 'vigie.json'), 'w', encoding='utf-8') as f:
+            json.dump({'age_max_s': int(age)}, f)
+        with open(self.journal, 'wb') as j:
+            self.p = subprocess.Popen([binaire, '--config', config], cwd=dossier, env=env, stdout=j, stderr=j)
+
+    def finir(self):
+        """Arrête la Station ; rend son code de sortie et son journal."""
+        if self.p.poll() is None:
+            self.p.send_signal(signal.SIGCONT)
+            self.p.terminate()
+        code = self.p.wait(60)
+        with open(self.journal, encoding='utf-8', errors='replace') as f:
+            return code, f.read()
 
 
 class Essai:
@@ -172,40 +240,86 @@ class Essai:
         print(('ok    ' if ok else 'ÉCART ') + texte, flush=True)
         self.ecarts += not ok
 
-    def jouer(self, station, courte, dossier):
+    def clore(self, station, ports, episodes):
+        code, texte = station.finir()
+        for x in ports:
+            x.arret.set()
+            x.fil.join(5)
+        self.dire(code == 0, f'arrêt propre de la Station (code {code})')
+        for x in episodes:
+            n = texte.count(f'sortie série {x.chemin} : destination en retard')
+            self.dire(n == 1, f'{x.nom} : un épisode de retard, {n} ligne(s) au journal')
+        if self.ecarts:
+            print(texte[-4000:])
+
+    def jouer(self, binaire, courte, dossier):
         source = Source()
-        ports = {n: Port(n, source) for n in NOMS}
-        api = port_libre()
-        toml = (f'version = 1\n[station]\nname = "essai"\n[api]\nlisten = "{HOTE}:{api}"\n[[pipeline]]\nid = "base"\n'
-                f'[[pipeline.input]]\nkind = "tcp"\naddress = "{HOTE}:{source.port}"\n')
-        for n in NOMS:
-            toml += f'[[pipeline.output]]\nkind = "serial"\ndevice = "{ports[n].chemin}"\nbaud = 921600\n'
-        with open(os.path.join(dossier, 'station.toml'), 'w', encoding='utf-8') as f:
-            f.write(toml)
-        with open(os.path.join(dossier, 'vigie.json'), 'w', encoding='utf-8') as f:
-            json.dump({'age_max_s': int(AGE_MAX)}, f)
-        journal = os.path.join(dossier, 'journal')
+        ports = {n: Port(n, source, DEBIT_LENT if n == 'LENT' else 0) for n in NOMS}
         env = dict(os.environ, LD_PRELOAD=courte, ECRITURE_COURTE=ports['PLEIN'].chemin)
         env['ASAN_OPTIONS'] = ':'.join(x for x in (env.get('ASAN_OPTIONS'), 'verify_asan_link_order=0') if x)
-        with open(journal, 'wb') as j:
-            p = subprocess.Popen([station, '--config', os.path.join(dossier, 'station.toml')], cwd=dossier, env=env, stdout=j, stderr=j)
+        s = Station(binaire, os.path.join(dossier, 'a'), AGE_MAX, [(source, ports.values())], env)
         try:
-            self.derouler(p, api, source, ports)
+            self.derouler(s.p, s.api, source, ports)
         finally:
-            if p.poll() is None:
-                p.send_signal(signal.SIGCONT)
-                p.terminate()
-            code = p.wait(60)
-            for x in ports.values():
-                x.arret.set()
-                x.fil.join(5)
-            with open(journal, encoding='utf-8', errors='replace') as f:
-                texte = f.read()
-            if self.ecarts or code:
-                print(texte[-4000:])
-        self.dire(code == 0, f'arrêt propre de la Station (code {code})')
-        n = texte.count(f'sortie série {ports["ARRETE"].chemin} : destination en retard')
-        self.dire(n == 1, f'ARRETE : début du retard noté une fois au journal ({n})')
+            self.clore(s, ports.values(), (ports['ARRETE'], ports['LENT']))
+
+    def jouer_rares(self, binaire, dossier):
+        src = {'EPOQUE': Source(1.0, 20), 'RARE': Source(4.0), 'FILE': Source(0, corps=40), 'DEBRANCHE': Source(0)}
+        q = {n: Port(n, x, DEBIT_EPOQUE if n == 'EPOQUE' else 0) for n, x in src.items()}
+        s = Station(binaire, os.path.join(dossier, 'b'), 2, [(src[n], [q[n]]) for n in ('EPOQUE', 'RARE')])
+        t = Station(binaire, os.path.join(dossier, 'c'), 600, [(src[n], [q[n]]) for n in ('FILE', 'DEBRANCHE')])
+        try:
+            if attendre(lambda: all(x.relie.is_set() for x in src.values()), 60) is None:
+                raise SystemExit('les Stations ne se relient pas aux sources')
+            self.derouler_rares(s, t, src, q)
+        finally:
+            self.clore(s, (q['EPOQUE'], q['RARE']), (q['EPOQUE'], q['RARE']))
+            self.clore(t, (q['FILE'], q['DEBRANCHE']), (q['FILE'],))
+
+    def derouler_rares(self, s, t, src, q):
+        # FILE et DEBRANCHE : une trame passe, puis le port est arrêté.
+        for n in ('FILE', 'DEBRANCHE'):
+            src[n].envoyer(1)
+        if attendre(lambda: all(q[n].recues for n in ('RARE', 'FILE', 'DEBRANCHE')), 30) is None:
+            raise SystemExit('les Stations n\'écrivent pas sur les ports')
+        for n in ('RARE', 'FILE', 'DEBRANCHE'):
+            termios.tcflow(q[n].esclave, termios.TCOOFF)
+        src['FILE'].envoyer(FILE_CAP + 500)
+        src['DEBRANCHE'].envoyer(20)
+        d = attendre(lambda: retard(etat(t.api)[0][0]), 20)
+        o = etat(t.api)[0][0]
+        self.dire(d is not None and o['lagged_frames'] > 0,
+                  f'FILE pleine, port arrêté : en retard, {o["lagged_frames"]} trames perdues déjà comptées')
+
+        # DEBRANCHE : le port disparaît ; 20 trames attendaient.
+        os.close(q['DEBRANCHE'].esclave)
+        q['DEBRANCHE'].arret.set()
+        q['DEBRANCHE'].fil.join(5)
+        os.close(q['DEBRANCHE'].maitre)
+        attendre(lambda: etat(t.api)[1][0]['state'] == 'retry', 20)
+        o = etat(t.api)[1][0]
+        self.dire(o['state'] == 'retry' and o['lagged_frames'] == 20,
+                  f'DEBRANCHE : état {o["state"]}, {o["lagged_frames"]} trames perdues comptées sur 20')
+
+        # RARE : en retard dès la première trame écartée, sans interruption tant que le port est arrêté.
+        d = attendre(lambda: retard(etat(s.api)[1][0]), 20)
+        vus, fin = [], time.monotonic() + 3 * CALME
+        while time.monotonic() < fin:
+            vus.append(retard(etat(s.api)[1][0]))
+            time.sleep(0.2)
+        self.dire(d is not None and all(vus), f'RARE, port arrêté : en retard à chaque lecture ({sum(vus)}/{len(vus)})')
+        src['RARE'].fin.set()
+        time.sleep(3)
+        termios.tcflow(q['RARE'].esclave, termios.TCOON)
+        d = attendre(lambda: not retard(etat(s.api)[1][0]), CALME + 5)
+        self.dire(d is not None, f'RARE : source muette, port repris : retard fini (après {d or 0:.1f} s)')
+
+        termios.tcflow(q['FILE'].esclave, termios.TCOON)
+        attendre(lambda: q['FILE'].recues[-1][0] == len(src['FILE'].envoi) - 1, 20)
+        nums, o = [r[0] for r in q['FILE'].recues], etat(t.api)[0][0]
+        perdues = len(src['FILE'].envoi) - len(nums)
+        self.dire(perdues > 0 and perdues == o['lagged_frames'] and q['FILE'].coupures == 0,
+                  f'FILE reprise : {perdues} trames perdues, {o["lagged_frames"]} comptées, {q["FILE"].coupures} coupure(s)')
 
     def derouler(self, p, api, source, ports):
         a, b, c = (ports[n] for n in NOMS)
@@ -237,6 +351,7 @@ class Essai:
         termios.tcflow(a.esclave, termios.TCOON)
         b.lire.set()
         time.sleep(AGE_MAX + 2)
+        attendre(lambda: not any(retard(sorties(api)[n]) for n in ('ARRETE', 'PLEIN')), CALME)
         o = sorties(api)
         borne = AGE_MAX + MARGE
         # PLEIN : la première trame, déjà en partie écrite, est finie plutôt que coupée.
@@ -296,6 +411,7 @@ def main():
     dossier = tempfile.mkdtemp(prefix='serie-age-')
     try:
         e.jouer(os.path.abspath(o.station), os.path.abspath(o.ecriture_courte), dossier)
+        e.jouer_rares(os.path.abspath(o.station), dossier)
     finally:
         shutil.rmtree(dossier, ignore_errors=True)
     print(f'sortie série, âge des corrections : {e.ecarts} écart(s)')

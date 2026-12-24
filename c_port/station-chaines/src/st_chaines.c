@@ -13,6 +13,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -294,7 +295,8 @@ typedef struct {
     fresh_mark ring[FRESH_RING]; /* trames confiées au noyau, pas encore acquittées */
     size_t rh, rn;
     struct event *ev;    /* prochaine échéance : trame qui atteint l'âge maximal, ou coupure */
-} fresh; /* sortie série : `cur_t`, `late_since` et `ev` seulement (voir ser_fresh) */
+    uint64_t loss_t;     /* sortie série : dernière perte de l'épisode en cours */
+} fresh; /* sortie série : `cur_t`, `late_since`, `loss_t` et `ev` seulement (voir ser_fresh) */
 
 typedef struct client client;
 typedef struct out_rt {
@@ -2148,11 +2150,20 @@ static void server_start(out_rt *o)
 /* Fraîcheur (propre au C, écart voulu) : l'âge de chaque trame est contrôlé à la sortie de la file.
  * Une trame de plus que l'âge maximal est écartée et comptée, celle en cours d'écriture aussi tant
  * que rien n'en est parti ; commencée, elle est finie, même en retard : la couper ferait perdre au
- * rover la trame suivante. Le port n'est jamais refermé pour retard. */
+ * rover la trame suivante. Le port n'est jamais refermé pour retard.
+ * Ce que le port a déjà pris ne se retire pas et s'ajoute à cet âge. libevent ne lui donne une trame
+ * que quand il se dit prêt ; un pilote série de Linux le fait sous 256 octets en attente : il tient
+ * alors au plus 256 octets et une trame, soit moins de 1,5 s à 9600 bauds. Un pseudo-terminal ne sait
+ * pas ce qu'il tient (TIOCOUTQ y vaut 0) et en prend bien plus.
+ * Pertes : toutes dans `stale_frames` (âge) ou `lagged_frames` (file pleine, port en erreur). */
+#define SER_CALM_MS 10000 /* sans perte pendant ce temps, l'épisode de retard peut finir */
 static void ser_open(out_rt *o);
 
 static void ser_retry(out_rt *o)
 {
+    /* propre au C : les trames qui attendaient sont perdues avec le port, donc comptées */
+    if (o->sub) o->st->lagged_frames += o->sub->lagged + o->sub->len;
+    if (o->writing) o->st->lagged_frames++;
     if (o->bev) bufferevent_free(o->bev);
     o->bev = nullptr;
     bsub_free(o->sub);
@@ -2174,36 +2185,59 @@ static bool ser_retire(out_rt *o)
     return ok;
 }
 
-/* Écarte et compte les trames de plus de `max` ms. */
+/* Le port accepte-t-il des octets ? (Faux : arrêté, ou il en tient trop.) */
+static bool ser_ready(const out_rt *o)
+{
+    struct pollfd p = {.fd = (int)bufferevent_getfd(o->bev), .events = POLLOUT};
+    return poll(&p, 1, 0) > 0 && (p.revents & POLLOUT);
+}
+
+/* Écarte et compte les trames de plus de `max` ms ; compte celles qu'une file pleine a perdues. Un
+ * épisode de retard, noté une fois au journal, finit quand le port accepte des octets, que rien
+ * n'attend depuis plus de la moitié de l'âge maximal et que rien n'a été perdu depuis SER_CALM_MS. */
 static void ser_fresh(out_rt *o, uint64_t now, uint64_t max)
 {
     fresh *f = &o->fr;
-    uint64_t n = 0;
+    uint64_t n = 0, full = o->sub->lagged;
+    o->sub->lagged = 0;
+    o->st->lagged_frames += full;
     if (o->writing && now - f->cur_t > max && ser_retire(o)) n++;
     if (now > max) n += bsub_drop_before(o->sub, now - max);
-    if (n) {
+    if (n || full) {
         bool started = !f->late_since;
         if (started) f->late_since = now;
+        f->loss_t = now;
         ge_ds who = {0};
         st_ds_printf(&who, "sortie série %s", o->o->device);
-        out_stale(o, n, started, who.s ? who.s : "sortie série");
+        if (n) {
+            out_stale(o, n, started, who.s ? who.s : "sortie série");
+        } else if (started) {
+            st_ds_printf(&who, " : destination en retard, file d'attente pleine, trames perdues");
+            warn("station_core::output", &who);
+        }
         ge_ds_free(&who);
-    } else if (!o->writing && !o->sub->len) {
-        f->late_since = 0; /* rien en attente : le port a rattrapé le flux */
+    } else if (f->late_since && now - f->loss_t >= SER_CALM_MS && ser_ready(o) &&
+               fresh_pending(f, o->sub, o->bev, o->writing, now) <= max / 2) {
+        f->late_since = 0;
     }
 }
 
-/* Prochain contrôle : quand la plus vieille trame encore à écarter atteint l'âge maximal. */
+/* Prochain contrôle : quand la plus vieille trame encore à écarter atteint l'âge maximal ; chaque
+ * seconde pendant un épisode de retard, pour en voir la fin même si plus aucune trame n'arrive. */
 static void ser_arm(out_rt *o, uint64_t now, uint64_t max)
 {
-    uint64_t t;
+    uint64_t t, due = o->fr.late_since ? now + 1000 : UINT64_MAX;
     if (o->writing && o->fr.cur_t + max >= now) {
         t = o->fr.cur_t;
     } else if (!bsub_oldest(o->sub, &t)) {
-        event_del(o->fr.ev);
-        return;
+        t = UINT64_MAX;
     }
-    timer_in(o->fr.ev, t + max + 1 - now); /* dans le futur : ser_fresh a écarté les plus vieilles */
+    /* dans le futur : ser_fresh a écarté les plus vieilles */
+    if (t != UINT64_MAX && t + max + 1 < due) due = t + max + 1;
+    if (due == UINT64_MAX)
+        event_del(o->fr.ev);
+    else
+        timer_in(o->fr.ev, due - now);
 }
 
 static void ser_pump(out_rt *o)
@@ -2212,11 +2246,8 @@ static void ser_pump(out_rt *o)
     uint64_t now = mono_ms(), max = max_age_of(o->pr->c), lagged;
     ser_fresh(o, now, max);
     bframe *f;
-    while (!o->writing && ((f = bsub_pop(o->sub, &lagged)) != nullptr || lagged)) {
-        if (lagged) {
-            o->st->lagged_frames += lagged;
-            continue;
-        }
+    /* `lagged` est nul ici : ser_fresh vient de compter ces pertes */
+    while (!o->writing && (f = bsub_pop(o->sub, &lagged)) != nullptr) {
         uint8_t *own, *q;
         size_t qn;
         if (!osnma_copie(o->pr, f->p, f->n, &own, &q, &qn)) {
@@ -2226,7 +2257,7 @@ static void ser_pump(out_rt *o)
         if (bufferevent_write(o->bev, q, qn) == 0) {
             o->cur = qn;
             o->writing = true;
-            fresh_write(&o->fr, f->t, qn, qn, now, max);
+            o->fr.cur_t = f->t;
         } else {
             o->st->lagged_frames++; /* mémoire épuisée : trame perdue */
         }
