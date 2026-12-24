@@ -181,7 +181,7 @@ var ConseillerStation = (function () {
           ajouter("caster", "major", t("Conflit de diffusion", "Publishing conflict"),
             repere + t("Le caster signale un conflit.", "The caster reported a conflict."),
             t("Vérifiez si une autre source utilise ce point de montage.", "Check whether another source uses this mountpoint."), liaisons);
-        } else if ((caster || locale) && (s.state === "connected" || s.state === "listening") && s.freshness && s.freshness.late === true) {
+        } else if ((caster || locale || s.kind === "serial") && ["connected", "listening", "writing"].indexOf(s.state) >= 0 && s.freshness && s.freshness.late === true) {
           ajouter("late", "minor", t("Sortie en retard", "Output lagging"),
             repere + t("Des corrections attendent encore leur envoi.", "Corrections are waiting to be sent."),
             t("Comparez le débit sortant et la capacité de la liaison.", "Compare outgoing traffic with link capacity."), liaisons);

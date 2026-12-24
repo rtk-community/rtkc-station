@@ -9,6 +9,8 @@
 #                                 l'essai de la position de la base
 #   make essai-position-base      vraie Station C seule, en 2 min 20 : pourquoi la 1005 ou la 1006
 #                                 part ou non sur chaque sortie (faux récepteurs, faux casters)
+#   make essai-serie-age          vraie Station C seule, en 45 s : une sortie série bloquée ou trop
+#                                 lente ne livre jamais de vieilles corrections (pseudo-terminaux)
 #   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
 #                                 faux casters, rovers, pty)
 #   make normes-station-chaines   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
@@ -34,7 +36,7 @@ SCRUST_DIR ?= $(SRRUST_DIR)
 SCBANC     = python3 -I station-chaines/banc/chaines.py $(SCRUST_DIR)/release/rtkc-station
 
 .PHONY: station-chaines oracle-station-chaines corpus-station-chaines test-station-chaines banc-station-chaines jeux-station-chaines \
-        essai-position-base normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
+        essai-position-base essai-serie-age normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
 
 $(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
@@ -78,6 +80,7 @@ test-station-chaines: corpus-station-chaines
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
+	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 
 # Verdict « position de la base » (propre au C, constat A7) : six vraies Stations, dans un espace
 # réseau sans sortie. Jouée par la CI avec test-station-chaines.
@@ -85,6 +88,17 @@ essai-position-base: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/position_base.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
+
+# Âge des corrections sur la sortie série (propre au C). Jouée par la CI avec test-station-chaines,
+# et sous ASan avec asan-station-chaines.
+$(BUILD)/ecriture_courte.so: station-chaines/banc/ecriture_courte.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -fPIC -shared $< -o $@ -ldl
+
+essai-serie-age: station-chaines $(BUILD)/ecriture_courte.so
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/serie_age.py --station $(BUILD)/rtkc-station \
+	  --ecriture-courte $(BUILD)/ecriture_courte.so
 
 normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
 	@set -e; for cc in $(NORMES_CC); do \
@@ -102,6 +116,8 @@ asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-ch
 	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(SCBANC) $(CURDIR)/$(SCBUILD)/asan/rtkc-station; \
+	  $(MAKE) -s BUILD=$(SCBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # valgrind : au plus SCVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le

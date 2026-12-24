@@ -88,6 +88,8 @@ TCP) :
    file de 2 048 trames ; si elle est pleine, la plus vieille trame est écartée et comptée
    (`lagged_frames`). Chaque sortie écrit **une trame à la fois** et attend que la précédente soit
    passée au système ; écriture bloquée 15 s → coupure ; rien à envoyer pendant 30 s → coupure.
+   Sortie série : une trame qui a attendu plus que l'âge maximal (`age_max_s`, 10 s d'origine) est
+   écartée et comptée ; le port reste ouvert et une trame commencée est toujours finie.
 6. **Sortie NTRIP** : filtre propre à la destination (`drop_types`, `keep_types`), antenne nulle
    possible, reconnexion avec attente croissante et gigue aléatoire (`st_backoff.c`), état
    `connecting / connected / retry / auth_refused / not_found / conflict`.

@@ -29,7 +29,8 @@ typedef struct st_chaines st_chaines;
  * connexion qui reste en retard pendant cette durée est coupée puis reprise. 10 s par défaut : au-delà,
  * des corrections RTK ne servent plus guère à un rover (beaucoup abandonnent la solution fixe entre
  * 10 et 30 s d'âge), et un à-coup du réseau de quelques secondes passe sans rien écarter. Réglable de
- * 2 s à 10 min (réglage `age_max_s` de vigie.json). */
+ * 2 s à 10 min (réglage `age_max_s` de vigie.json). La même limite vaut pour une sortie série, dont
+ * les trames trop vieilles sont écartées sans jamais refermer le port ni couper une trame. */
 #define ST_CHAINES_MAX_AGE_MS 10000u
 #define ST_CHAINES_MAX_AGE_MIN_MS 2000u
 #define ST_CHAINES_MAX_AGE_MAX_MS 600000u
