@@ -55,7 +55,7 @@ static void later_finish(st_later *l, st_resp *r)
     st_api *a = l->a;
     if (!l->gone && l->req) {
         struct evhttp_connection *con = evhttp_request_get_connection(l->req);
-        if (con) evhttp_connection_set_closecb(con, nullptr, nullptr);
+        if (con) st_cnx_fermeture(con, nullptr, nullptr);
         send_resp(a, l->req, r);
     }
     st_resp_free(r);
@@ -76,7 +76,7 @@ static void later_attach(st_later *l, struct evhttp_request *req)
     l->req = req;
     l->attached = true;
     struct evhttp_connection *con = evhttp_request_get_connection(req);
-    if (con) evhttp_connection_set_closecb(con, later_conn_closed, l);
+    if (con) st_cnx_fermeture(con, later_conn_closed, l);
 }
 
 /* ---- Sortie 76 dans 2 s (`tokio::spawn(sleep(2 s) ; lifecycle::exit(76, cause))`) ---------- */

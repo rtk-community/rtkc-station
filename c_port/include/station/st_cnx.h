@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Connexions de la page web et de l'assistant (serveur evhttp) : tout ce qui se décide avant qu'une
+ * requête soit lue en entier.
+ *
+ * - Corps : petite limite pour toutes les routes. Une connexion reçoit une limite plus grande pour une
+ *   seule requête, quand ses en-têtes sont là et que l'appelant l'admet (route d'envoi de fichier et
+ *   session ouverte). Un en-tête illisible ici garde la petite limite.
+ * - En-têtes : ST_CNX_ENTETES_MAX au plus.
+ * - Nombre : ST_CNX_MAX connexions en tout, ST_CNX_MAX_ADRESSE par adresse (par réseau /64 en IPv6). La
+ *   machine elle-même (un relais local y passe pour tous ses visiteurs) n'a que la limite totale.
+ * - Échec d'accept (plus de descripteur) : écoute suspendue ST_CNX_PAUSE_MS, au lieu de tourner à vide.
+ * - Silence : une connexion qui n'envoie rien quand on attend d'elle une requête, ou ne lit plus sa
+ *   réponse, est fermée après ST_CNX_SILENCE_MS. Une réponse encore en préparation n'est pas concernée.
+ * - Fermeture : un rappel par connexion, à la place de celui d'evhttp, dont ce module se sert.
+ *
+ * Écart voulu avec la Station Rust : elle garde 2 Mio pour les routes ordinaires, n'a de limite ni de
+ * connexions ni de silence, et répond 401 (non 413) à un gros envoi sans session, une fois le corps reçu. */
+#ifndef RTKC_ST_CNX_H
+#define RTKC_ST_CNX_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "station/st_api.h"
+
+struct event_base;
+struct evhttp;
+struct evhttp_bound_socket;
+struct evhttp_connection;
+struct evhttp_request;
+
+#define ST_CNX_CORPS_MAX ((size_t)257 << 10) /* 256 Kio de réglages importés, et un peu de marge */
+#define ST_CNX_ENTETES_MAX ((size_t)32 << 10)
+#define ST_CNX_MAX 128u
+#define ST_CNX_MAX_ADRESSE 32u
+#define ST_CNX_PAUSE_MS 500
+#define ST_CNX_SILENCE_MS 75000u
+
+typedef struct st_cnxs st_cnxs;
+
+/* Limite de corps d'une requête dont seuls les en-têtes sont lus (r->body vide, r->peer_ip rempli).
+ * Appelée seulement pour un corps annoncé au-delà de ST_CNX_CORPS_MAX, ou de longueur non annoncée. */
+typedef size_t (*st_cnx_limite_fn)(void *arg, const st_req *r);
+
+/* À appeler avant l'écoute ; limite : nullptr, petite limite partout ; silence_ms : ST_CNX_SILENCE_MS
+ * (autre valeur : essais). nullptr si mémoire épuisée. */
+[[nodiscard]] st_cnxs *st_cnxs_new(struct event_base *base, struct evhttp *http, uint32_t silence_ms,
+                                   st_cnx_limite_fn limite, void *arg);
+void st_cnxs_ecoute(st_cnxs *g, struct evhttp_bound_socket *s);
+/* Après evhttp_free. */
+void st_cnxs_free(st_cnxs *g);
+
+/* Requête lue en entier, à appeler au début de son traitement : la suivante repart de la petite limite.
+ * Prend evhttp_request_set_on_complete_cb. */
+void st_cnx_requete(struct evhttp_request *req);
+/* Rappel à la fermeture de la connexion (un seul ; fn nullptr : retiré). */
+void st_cnx_fermeture(struct evhttp_connection *con, void (*fn)(struct evhttp_connection *con, void *arg), void *arg);
+/* Même rappel, une fois : réponse envoyée en entier, ou connexion fermée avant. */
+void st_cnx_fin(struct evhttp_connection *con, void (*fn)(struct evhttp_connection *con, void *arg), void *arg);
+
+/* Limite de corps pour des en-têtes bruts (n octets, ligne vide comprise, modifiés sur place) ; à part
+ * pour les essais. Jamais sous ST_CNX_CORPS_MAX. */
+size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg);
+
+/* Adresse du pair en texte (« 0.0.0.0 » si inconnue). */
+#define ST_CNX_IP_MAX 46
+void st_cnx_ip(struct evhttp_connection *con, char ip[ST_CNX_IP_MAX]);
+const char *st_cnx_entete(const void *evkeyvalq, const char *name);
+
+#endif

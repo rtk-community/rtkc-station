@@ -1,0 +1,454 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Connexions de la page web : voir include/station/st_cnx.h. Propre au C.
+ *
+ * libevent 2.1 n'appelle le programme qu'une fois le corps lu. Les en-têtes sont donc recopiés au
+ * passage, dans un rappel du tampon d'entrée appelé avant qu'evhttp les lise. Cette copie ne sert qu'à
+ * choisir la limite de corps : la requête reste lue, puis contrôlée, comme avant. */
+#define _DEFAULT_SOURCE /* strsep */
+#include "station/st_cnx.h"
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include <event2/buffer.h>
+#include <event2/bufferevent.h>
+#include <event2/event.h>
+#include <event2/http.h>
+#include <event2/keyvalq_struct.h>
+#include <event2/listener.h>
+#include <openssl/crypto.h>
+
+#include "station/st_system.h"
+#include "station/st_uiauth.h"
+#include "../../station/src/st_util.h"
+
+typedef struct cnx cnx;
+struct cnx {
+    st_cnxs *g;
+    cnx *next;
+    struct bufferevent *bev; /* référence tenue jusqu'au rattachement */
+    struct evhttp_connection *con;
+    char *tete; /* en-têtes en cours de lecture */
+    size_t n;
+    bool lue;      /* en-têtes complets : on attend la fin de la requête */
+    bool servie;   /* requête remise au programme, réponse pas encore partie en entier */
+    uint64_t vu;   /* dernier octet reçu ou envoyé (horloge monotone, ns) */
+    bool a_la_fin; /* fn vaut aussi à la fin de la réponse */
+    void (*fn)(struct evhttp_connection *con, void *arg);
+    void *arg;
+};
+
+struct st_cnxs {
+    st_cnxs *next;
+    cnx *l;
+    struct event *nouvelles, *reprise, *ronde;
+    uint64_t silence_ns;
+    struct evconnlistener *lev;
+    st_cnx_limite_fn limite;
+    void *arg;
+    uint64_t refus_ns, accept_ns; /* dernière ligne de journal de chaque sorte */
+};
+
+/* Un seul serveur par programme en pratique ; la liste sert à retrouver une connexion. */
+static st_cnxs *TOUS;
+
+static bool une_par_minute(uint64_t *t)
+{
+    uint64_t now = st_mono_ns();
+    if (*t && now - *t < 60u * 1000000000ull) return false;
+    *t = now;
+    return true;
+}
+
+static cnx *trouve(const struct evhttp_connection *con)
+{
+    for (st_cnxs *g = TOUS; g; g = g->next)
+        for (cnx *c = g->l; c; c = c->next)
+            if (con && c->con == con) return c;
+    return nullptr;
+}
+
+static void tete_vide(cnx *c)
+{
+    if (c->tete) OPENSSL_cleanse(c->tete, c->n); /* cookie de session */
+    free(c->tete);
+    c->tete = nullptr;
+    c->n = 0;
+}
+
+static void cnx_libere(cnx *c)
+{
+    for (cnx **p = &c->g->l; *p; p = &(*p)->next)
+        if (*p == c) {
+            *p = c->next;
+            break;
+        }
+    if (c->bev) bufferevent_decref(c->bev);
+    tete_vide(c);
+    free(c);
+}
+
+static void fermee(struct evhttp_connection *con, void *arg)
+{
+    cnx *c = arg;
+    void (*fn)(struct evhttp_connection *, void *) = c->fn;
+    void *a = c->arg;
+    cnx_libere(c);
+    if (fn) fn(con, a);
+}
+
+void st_cnx_fermeture(struct evhttp_connection *con, void (*fn)(struct evhttp_connection *con, void *arg), void *arg)
+{
+    cnx *c = trouve(con);
+    if (!c) return;
+    c->fn = fn;
+    c->arg = arg;
+    c->a_la_fin = false;
+}
+
+void st_cnx_fin(struct evhttp_connection *con, void (*fn)(struct evhttp_connection *con, void *arg), void *arg)
+{
+    cnx *c = trouve(con);
+    if (!c) return;
+    st_cnx_fermeture(con, fn, arg);
+    c->a_la_fin = true;
+}
+
+/* Réponse envoyée en entier. */
+static void complete(struct evhttp_request *req, void *arg)
+{
+    (void)arg;
+    struct evhttp_connection *con = evhttp_request_get_connection(req);
+    cnx *c = trouve(con);
+    if (!c) return;
+    c->servie = false;
+    c->vu = st_mono_ns();
+    if (!c->a_la_fin) return;
+    void (*fn)(struct evhttp_connection *, void *) = c->fn;
+    void *a = c->arg;
+    st_cnx_fermeture(con, nullptr, nullptr);
+    if (fn) fn(con, a);
+}
+
+/* Ferme les connexions silencieuses. */
+static void ronde(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_cnxs *g = arg;
+    uint64_t now = st_mono_ns();
+    for (cnx *c = g->l; c;) {
+        struct bufferevent *b = c->con ? evhttp_connection_get_bufferevent(c->con) : nullptr;
+        bool attend = b && (!c->servie || evbuffer_get_length(bufferevent_get_output(b)));
+        if (!attend || now - c->vu < g->silence_ns) {
+            c = c->next;
+            continue;
+        }
+        evhttp_connection_free(c->con);
+        c = g->l; /* un rappel de fermeture peut en changer d'autres */
+    }
+}
+
+/* ---- Nombre de connexions ----------------------------------------------------------------- */
+static bool adresse(struct evhttp_connection *con, uint8_t a[16])
+{
+    const struct sockaddr *sa = evhttp_connection_get_addr(con);
+    memset(a, 0, 16);
+    if (sa && sa->sa_family == AF_INET) {
+        a[10] = a[11] = 0xff;
+        memcpy(a + 12, &((const struct sockaddr_in *)(const void *)sa)->sin_addr, 4);
+        return true;
+    }
+    if (sa && sa->sa_family == AF_INET6) {
+        memcpy(a, &((const struct sockaddr_in6 *)(const void *)sa)->sin6_addr, 16);
+        return true;
+    }
+    return false;
+}
+
+static bool est_v4(const uint8_t a[16])
+{
+    static const uint8_t P[12] = {[10] = 0xff, [11] = 0xff};
+    return memcmp(a, P, sizeof P) == 0;
+}
+
+static bool est_machine(const uint8_t a[16])
+{
+    static const uint8_t UN[16] = {[15] = 1};
+    return memcmp(a, UN, sizeof UN) == 0 || (est_v4(a) && a[12] == 127);
+}
+
+static bool trop(cnx *c)
+{
+    uint8_t a[16], b[16];
+    bool connue = adresse(c->con, a) && !est_machine(a);
+    size_t total = 0, meme = 0;
+    for (cnx *x = c->g->l; x; x = x->next) {
+        if (!x->con) continue;
+        total++;
+        if (connue && adresse(x->con, b) && est_v4(a) == est_v4(b) && memcmp(a, b, est_v4(a) ? 16 : 8) == 0) meme++;
+    }
+    return total > ST_CNX_MAX || meme > ST_CNX_MAX_ADRESSE;
+}
+
+/* evhttp crée sa connexion juste après avoir demandé le tampon : elle est l'argument de ses propres
+ * rappels, seul accès public avant la première requête. Faux : connexion close et c libéré. */
+static bool rattache(cnx *c)
+{
+    void *con = nullptr;
+    bufferevent_getcb(c->bev, nullptr, nullptr, nullptr, &con);
+    if (!con) { /* evhttp l'a déjà fermée */
+        cnx_libere(c);
+        return false;
+    }
+    c->con = con;
+    struct bufferevent *b = c->bev;
+    c->bev = nullptr;
+    evhttp_connection_set_closecb(c->con, fermee, c);
+    bufferevent_decref(b);
+    if (!trop(c)) return true;
+    if (une_par_minute(&c->g->refus_ns)) {
+        char ip[ST_CNX_IP_MAX];
+        st_cnx_ip(c->con, ip);
+        st_log("warn", "station_core::api", "page web : trop de connexions ouvertes, celle de %s est refusée", ip);
+    }
+    evhttp_connection_free(c->con);
+    return false;
+}
+
+static void nouvelles(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_cnxs *g = arg;
+    for (cnx *c = g->l, *s; c; c = s) {
+        s = c->next;
+        if (!c->con) (void)rattache(c);
+    }
+}
+
+/* ---- En-têtes ------------------------------------------------------------------------------ */
+/* Longueur des en-têtes, ligne vide comprise ; 0 : incomplets. */
+static size_t fin_tete(const char *t, size_t n, size_t depuis)
+{
+    for (size_t i = depuis > 3 ? depuis - 3 : 0; i + 1 < n; i++) {
+        if (t[i] != '\n') continue;
+        if (t[i + 1] == '\n') return i + 2;
+        if (i + 2 < n && t[i + 1] == '\r' && t[i + 2] == '\n') return i + 3;
+    }
+    return 0;
+}
+
+/* Lit t (n octets, modifié sur place). Faux : quoi que ce soit d'inhabituel. */
+static bool tete_lit(char *t, size_t n, st_req *r, struct evkeyvalq *h)
+{
+    if (memchr(t, 0, n)) return false;
+    t[n - 1] = 0; /* à la place du dernier retour à la ligne */
+    char *reste = t, *l = strsep(&reste, "\n");
+    size_t ln = strlen(l);
+    if (ln && l[ln - 1] == '\r') l[ln - 1] = 0;
+    char *uri = strchr(l, ' ');
+    if (!uri) return false;
+    *uri++ = 0;
+    char *v = strrchr(uri, ' ');
+    if (!v || strncmp(v, " HTTP/1.", 8) != 0) return false;
+    *v = 0;
+    char *q = strchr(uri, '?');
+    if (q) *q++ = 0;
+    r->method = l;
+    r->path = uri;
+    r->query = q;
+    while ((l = strsep(&reste, "\n"))) {
+        ln = strlen(l);
+        while (ln && (l[ln - 1] == '\r' || l[ln - 1] == ' ' || l[ln - 1] == '\t')) l[--ln] = 0;
+        if (!ln) continue;
+        char *d = strchr(l, ':');
+        if (!d || l[0] == ' ' || l[0] == '\t') return false;
+        *d++ = 0;
+        d += strspn(d, " \t");
+        if (evhttp_add_header(h, l, d) != 0) return false;
+    }
+    return true;
+}
+
+size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg)
+{
+    struct evkeyvalq h;
+    h.tqh_first = nullptr;
+    h.tqh_last = &h.tqh_first;
+    st_req r = {.body = "", .peer_ip = ip, .header = st_cnx_entete, .hctx = &h};
+    size_t m = ST_CNX_CORPS_MAX;
+    if (n && tete_lit(tete, n, &r, &h)) {
+        const char *cl = evhttp_find_header(&h, "Content-Length");
+        char *fin = nullptr;
+        unsigned long long annonce = cl ? strtoull(cl, &fin, 10) : 0;
+        if (evhttp_find_header(&h, "Transfer-Encoding") || (cl && fin != cl && !*fin && annonce > m))
+            m = limite(arg, &r);
+    }
+    evhttp_clear_headers(&h);
+    return m > ST_CNX_CORPS_MAX ? m : ST_CNX_CORPS_MAX;
+}
+
+/* Le délai part aussi du début d'une réponse : sa préparation a pu durer plus que lui. */
+static void depart(struct evbuffer *b, const struct evbuffer_cb_info *info, void *arg)
+{
+    (void)b;
+    cnx *c = arg;
+    if (info->n_deleted || (info->n_added && !info->orig_size)) c->vu = st_mono_ns();
+}
+
+static void arrivee(struct evbuffer *b, const struct evbuffer_cb_info *info, void *arg)
+{
+    cnx *c = arg;
+    if (!info->n_added || (!c->con && !rattache(c))) return;
+    c->vu = st_mono_ns();
+    if (c->lue || !c->g->limite) return;
+    size_t n = evbuffer_get_length(b), k = info->n_added < n ? info->n_added : n;
+    if (k > ST_CNX_ENTETES_MAX) k = ST_CNX_ENTETES_MAX;
+    struct evbuffer_ptr p;
+    char *t = c->n + k <= 2 * ST_CNX_ENTETES_MAX ? realloc(c->tete, c->n + k) : nullptr;
+    if (!t || evbuffer_ptr_set(b, &p, n - (info->n_added < n ? info->n_added : n), EVBUFFER_PTR_SET) != 0) {
+        if (t) c->tete = t;
+        c->lue = true; /* trop long (evhttp le refusera) ou mémoire épuisée : petite limite */
+        tete_vide(c);
+        return;
+    }
+    c->tete = t;
+    size_t depuis = c->n;
+    ev_ssize_t lu = evbuffer_copyout_from(b, &p, c->tete + c->n, k);
+    c->n += lu > 0 ? (size_t)lu : 0;
+    size_t f = fin_tete(c->tete, c->n, depuis);
+    if (!f) return;
+    c->lue = true;
+    char ip[ST_CNX_IP_MAX];
+    st_cnx_ip(c->con, ip);
+    evhttp_connection_set_max_body_size(c->con, (ev_ssize_t)st_cnx_corps_de(c->tete, f, ip, c->g->limite, c->g->arg));
+    tete_vide(c);
+}
+
+void st_cnx_requete(struct evhttp_request *req)
+{
+    struct evhttp_connection *con = evhttp_request_get_connection(req);
+    cnx *c = trouve(con);
+    if (!c) return;
+    c->servie = true;
+    evhttp_request_set_on_complete_cb(req, complete, nullptr);
+    c->lue = false;
+    tete_vide(c);
+    evhttp_connection_set_max_body_size(con, (ev_ssize_t)ST_CNX_CORPS_MAX);
+}
+
+/* ---- Serveur ------------------------------------------------------------------------------- */
+static struct bufferevent *tampon(struct event_base *base, void *arg)
+{
+    st_cnxs *g = arg;
+    /* mêmes options que le tampon qu'evhttp se crée : il ferme lui-même la socket */
+    struct bufferevent *b = bufferevent_socket_new(base, -1, 0);
+    cnx *c = b ? calloc(1, sizeof *c) : nullptr;
+    if (!c) return b;
+    c->g = g;
+    c->bev = b;
+    c->vu = st_mono_ns();
+    if (!evbuffer_add_cb(bufferevent_get_input(b), arrivee, c)) {
+        free(c);
+        return b;
+    }
+    if (!evbuffer_add_cb(bufferevent_get_output(b), depart, c)) {
+        (void)evbuffer_remove_cb(bufferevent_get_input(b), arrivee, c);
+        free(c);
+        return b;
+    }
+    bufferevent_incref(b);
+    c->next = g->l;
+    g->l = c;
+    event_active(g->nouvelles, EV_TIMEOUT, 0);
+    return b;
+}
+
+static void reprise(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_cnxs *g = arg;
+    if (g->lev) (void)evconnlistener_enable(g->lev);
+}
+
+static void accept_refuse(struct evconnlistener *lev, void *arg)
+{
+    (void)arg; /* celui d'evhttp */
+    int e = EVUTIL_SOCKET_ERROR();
+    for (st_cnxs *g = TOUS; g; g = g->next) {
+        if (g->lev != lev) continue;
+        if (une_par_minute(&g->accept_ns))
+            st_log("warn", "station_core::api", "page web : connexion non acceptée (%s), nouvel essai dans %d ms",
+                   evutil_socket_error_to_string(e), ST_CNX_PAUSE_MS);
+        struct timeval tv = {ST_CNX_PAUSE_MS / 1000, ST_CNX_PAUSE_MS % 1000 * 1000};
+        if (event_add(g->reprise, &tv) == 0) (void)evconnlistener_disable(lev);
+    }
+}
+
+st_cnxs *st_cnxs_new(struct event_base *base, struct evhttp *http, uint32_t silence_ms,
+                     st_cnx_limite_fn limite, void *arg)
+{
+    st_cnxs *g = calloc(1, sizeof *g);
+    if (!g) return nullptr;
+    g->limite = limite;
+    g->arg = arg;
+    g->nouvelles = event_new(base, -1, 0, nouvelles, g);
+    g->reprise = event_new(base, -1, 0, reprise, g);
+    g->ronde = event_new(base, -1, EV_PERSIST, ronde, g);
+    g->silence_ns = silence_ms * 1000000ull;
+    uint32_t pas = silence_ms / 8;
+    struct timeval tv = {pas / 1000, pas % 1000 * 1000};
+    g->next = TOUS;
+    TOUS = g;
+    if (!g->nouvelles || !g->reprise || !g->ronde || event_add(g->ronde, &tv) != 0) {
+        st_cnxs_free(g);
+        return nullptr;
+    }
+    evhttp_set_max_body_size(http, (ev_ssize_t)ST_CNX_CORPS_MAX);
+    evhttp_set_max_headers_size(http, (ev_ssize_t)ST_CNX_ENTETES_MAX);
+    /* corps refusé : le reste est lu et jeté, sinon le client voit une coupure et non la réponse 413 */
+    (void)evhttp_set_flags(http, EVHTTP_SERVER_LINGERING_CLOSE);
+    evhttp_set_bevcb(http, tampon, g);
+    return g;
+}
+
+void st_cnxs_ecoute(st_cnxs *g, struct evhttp_bound_socket *s)
+{
+    g->lev = evhttp_bound_socket_get_listener(s);
+    if (g->lev) evconnlistener_set_error_cb(g->lev, accept_refuse);
+}
+
+void st_cnxs_free(st_cnxs *g)
+{
+    if (!g) return;
+    for (st_cnxs **p = &TOUS; *p; p = &(*p)->next)
+        if (*p == g) {
+            *p = g->next;
+            break;
+        }
+    while (g->l) cnx_libere(g->l);
+    if (g->nouvelles) event_free(g->nouvelles);
+    if (g->reprise) event_free(g->reprise);
+    if (g->ronde) event_free(g->ronde);
+    free(g);
+}
+
+void st_cnx_ip(struct evhttp_connection *con, char ip[ST_CNX_IP_MAX])
+{
+    snprintf(ip, ST_CNX_IP_MAX, "0.0.0.0");
+    const struct sockaddr *sa = con ? evhttp_connection_get_addr(con) : nullptr;
+    if (sa && sa->sa_family == AF_INET)
+        inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)sa)->sin_addr, ip, ST_CNX_IP_MAX);
+    else if (sa && sa->sa_family == AF_INET6)
+        inet_ntop(AF_INET6, &((const struct sockaddr_in6 *)(const void *)sa)->sin6_addr, ip, ST_CNX_IP_MAX);
+}
+
+const char *st_cnx_entete(const void *q, const char *name) { return evhttp_find_header((const struct evkeyvalq *)q, name); }

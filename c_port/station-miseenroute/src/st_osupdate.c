@@ -421,13 +421,51 @@ static bool stamp(const char *p, int64_t *t)
     return true;
 }
 
-typedef struct {
+/* Lecture en attente d'une simulation. */
+typedef struct attente attente;
+struct attente {
     st_os_pending_cb cb;
     void *arg;
+    bool has_fresh_after;
+    int64_t fresh_after;
+    bool jointe; /* arrivée pendant une simulation déjà lancée */
+    attente *next;
+};
+
+typedef struct {
+    struct event_base *base;
+    attente *l;
     int64_t checked_unix;
     bool has_lists;
     int64_t lists_unix;
 } pend_t;
+
+/* Simulation en cours, une au plus (propre au C ; le Rust en lance une par lecture) : les lectures
+ * qui arrivent pendant ce temps attendent son résultat. */
+static pend_t *EN_COURS;
+
+static bool perime(int64_t checked_unix, bool has_fresh_after, int64_t fresh_after)
+{
+    return has_fresh_after && fresh_after >= checked_unix;
+}
+
+/* Rend o (pris, ou nullptr : échec) à chaque lecture en attente. Une lecture jointe qui veut un résultat
+ * d'après une mise à jour finie depuis le lancement en demande un autre. */
+static void rend(pend_t *q, sj *o)
+{
+    EN_COURS = nullptr;
+    while (q->l) {
+        attente *w = q->l;
+        q->l = w->next;
+        if (o && w->jointe && perime(q->checked_unix, w->has_fresh_after, w->fresh_after))
+            st_os_pending(q->base, w->has_fresh_after, w->fresh_after, w->cb, w->arg);
+        else
+            w->cb(w->arg, o ? sj_clone(o) : nullptr);
+        free(w);
+    }
+    sj_free(o);
+    free(q);
+}
 
 static void pending_done(void *arg, sm_proc_result *r)
 {
@@ -496,26 +534,34 @@ static void pending_done(void *arg, sm_proc_result *r)
         clock_gettime(CLOCK_MONOTONIC, &CACHE.at);
         CACHE.checked_unix = q->checked_unix;
     }
-    q->cb(q->arg, o);
-    free(q);
+    rend(q, o);
 }
 
 void st_os_pending(struct event_base *base, bool has_fresh_after, int64_t fresh_after, st_os_pending_cb cb, void *arg)
 {
     if (CACHE.has) {
-        bool stale_by_run = has_fresh_after && fresh_after >= CACHE.checked_unix;
-        if (elapsed_ms(&CACHE.at) < PENDING_TTL_MS && !stale_by_run) {
+        if (elapsed_ms(&CACHE.at) < PENDING_TTL_MS && !perime(CACHE.checked_unix, has_fresh_after, fresh_after)) {
             cb(arg, sj_clone(CACHE.json));
             return;
         }
     }
-    pend_t *q = calloc(1, sizeof *q);
-    if (!q) {
+    attente *w = calloc(1, sizeof *w);
+    pend_t *q = EN_COURS || !w ? nullptr : calloc(1, sizeof *q);
+    if (!w || (!q && !EN_COURS)) {
+        free(w);
         cb(arg, nullptr);
         return;
     }
-    q->cb = cb;
-    q->arg = arg;
+    *w = (attente){.cb = cb, .arg = arg, .has_fresh_after = has_fresh_after, .fresh_after = fresh_after};
+    if (!q) {
+        attente **p = &EN_COURS->l;
+        while (*p) p = &(*p)->next;
+        w->jointe = true;
+        *p = w;
+        return;
+    }
+    q->base = base;
+    q->l = w;
     q->checked_unix = (int64_t)time(nullptr);
     const char *paths[] = {"/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists/partial",
                            "/var/lib/apt/lists"};
@@ -528,8 +574,6 @@ void st_os_pending(struct event_base *base, bool has_fresh_after, int64_t fresh_
     }
     static const char *const ARGV[] = {"apt-get", "-s", "-o", "Debug::NoLocking=1", "upgrade", "--with-new-pkgs",
                                        nullptr};
-    if (!sm_proc_run(base, ARGV, true, 120, pending_done, q)) {
-        cb(arg, nullptr);
-        free(q);
-    }
+    EN_COURS = q; /* avant : apt-get absent rend sa réponse pendant l'appel */
+    if (!sm_proc_run(base, ARGV, true, 120, pending_done, q)) rend(q, nullptr);
 }
