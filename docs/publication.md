@@ -454,10 +454,15 @@ ni avec le vrai `install.sh` lancé en entier.
 L'autre script de mise à jour du dépôt, `deploy/station/mettre-a-jour.sh`, fait de même : même
 option, même arrêt avant sa première étape, même message. Il n'est dans aucun paquet publié (les
 paquets publiés portent celui de `c_port/station-paquet`) ; il sert à un paquet assemblé à la main
-avec les fichiers de `deploy/station`. Une différence : quand l'ancienne Station n'a jamais été
+avec les fichiers de `deploy/station`. Deux différences. Quand l'ancienne Station n'a jamais été
 reprise (le service `rtkc-station.service` est absent de `/etc/systemd/system`, ou n'est qu'un lien
-vers l'ancien), il renvoie comme avant vers `install.sh`, avec ou sans l'option. Essayé sur PC par
-le même essai, de la même façon ; pas sur un Raspberry Pi.
+vers l'ancien), il renvoie comme avant vers `install.sh`, avec ou sans l'option. Et, avec
+l'option, il pose lui-même les deux questions d'`install.sh` avant sa première étape : si
+l'ancienne Station est encore active ou activée, ou si un service de cette Station est un lien
+vers l'ancienne, il s'arrête là, sans copie de sauvegarde ni retour arrière proposé. Le script
+des paquets ne le fait pas encore : dans ce cas, son refus vient d'`install.sh`, après la copie
+de sauvegarde, et rien n'est changé sur la machine. Essayé sur PC par le même essai, de la même
+façon ; pas sur un Raspberry Pi.
 
 **Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
 `sudo bash install.sh` prend la dernière version définitive publiée,

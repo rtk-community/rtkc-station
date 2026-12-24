@@ -42,9 +42,10 @@
 #                     alors avant l'étape 1, rien n'est changé (code 1). Jamais ajoutée d'office :
 #                     c'est un choix écrit. Elle ne change rien au pare-feu : --sans-pare-feu
 #                     reste à donner comme d'habitude.
-#                     install.sh refuse, sans rien changer, si l'ancienne Station est encore
-#                     active ou activée, ou si un service de cette Station est un lien vers
-#                     l'ancienne.
+#                     Avec l'option, si l'ancienne Station est encore active ou activée, ou
+#                     si un service de cette Station est un lien vers l'ancienne, ce script
+#                     s'arrête aussi avant l'étape 1, rien n'est changé (code 1). install.sh
+#                     refait ce contrôle en root et garde ses refus.
 #   --paquet-non-publie
 #                     seule dérogation à la signature : paquet construit sur place, jamais publié.
 #                     La signature n'est pas vérifiée ; l'empreinte l'est si SHA256SUMS et
@@ -247,12 +248,15 @@ PRIVE=""
 CHK=""
 cleanup_chk() { [ -z "$CHK" ] || sudo rm -rf -- "$CHK"; [ -z "$PRIVE" ] || rm -rf -- "$PRIVE"; }
 trap cleanup_chk EXIT
-LAUNCHER=/usr/local/libexec/rtkc/station-launcher.sh
-UNIT=/etc/systemd/system/rtkc-station.service
 
-# R (MAJ_RACINE), réservé aux essais, déplace sous une fausse racine les chemins de détection
-# d'une ancienne installation ci-dessous, et eux seuls ; vide en service.
+# R (MAJ_RACINE), réservé aux essais, déplace sous une fausse racine les chemins du système que
+# ce script lit ou écrit lui-même : la détection d'une ancienne installation ci-dessous, le
+# programme en service, le lanceur, le service et le dossier de contrôle. Vide en service : les
+# chemins sont alors ceux d'avant. Le texte de retour-arriere.sh, écrit à l'étape 4, n'en dépend
+# pas, sauf par les chemins du lanceur et du service qu'il reçoit ; les essais ne le lancent pas.
 R="${MAJ_RACINE:-}"
+LAUNCHER="$R/usr/local/libexec/rtkc/station-launcher.sh"
+UNIT="$R/etc/systemd/system/rtkc-station.service"
 command -v systemctl >/dev/null || die "systemd requis"
 # Anciens noms : préfixe protégé de la marque (tools/marque/proteges.tsv).
 RTKC_ANCIEN_PREFIXE=millipede
@@ -293,6 +297,21 @@ if [ "$SANS_REPRISE" != 1 ] && ancienne_station_presente; then
     if [ -d "$f" ]; then A_RESTES="${A_RESTES:+$A_RESTES, }$f"; fi
   done
   die "une ancienne installation est encore présente à côté de cette Station ($A_RESTES) : rien n'a changé. Si l'ancienne Station est arrêtée et désactivée (« systemctl is-active $RTKC_ANCIEN_PREFIXE-station » répond inactive, « systemctl is-enabled $RTKC_ANCIEN_PREFIXE-station » répond disabled) et doit rester telle quelle, relancer la même commande avec --sans-reprise en plus, sans retirer les autres options. Explications dans la documentation du projet : docs/publication.md, « Station installée à côté d'une ancienne installation »"
+fi
+# Avec --sans-reprise : les deux refus d'install.sh dans ce cas (ancienne_station_controler),
+# posés ici aussi, avant l'étape 1. Sans cela le refus arrivait à l'étape 5, après la copie de
+# sauvegarde, avec un retour arrière proposé alors que rien n'avait changé. Lecture seule de
+# systemd ; install.sh refait le contrôle en root et reste seul juge.
+if [ "$SANS_REPRISE" = 1 ] && ancienne_station_presente; then
+  if systemctl is-active --quiet "$(basename -- "$A_UNIT")" 2>/dev/null \
+     || systemctl is-enabled --quiet "$(basename -- "$A_UNIT")" 2>/dev/null; then
+    die "--sans-reprise : l'ancienne Station ($(basename -- "$A_UNIT")) est encore active ou activée : rien n'a changé. L'option demande une ancienne Station arrêtée et désactivée (« systemctl is-active $RTKC_ANCIEN_PREFIXE-station » répond inactive, « systemctl is-enabled $RTKC_ANCIEN_PREFIXE-station » répond disabled)"
+  fi
+  for f in "$R/etc/systemd/system"/rtkc-station*; do
+    if [ -L "$f" ] && case "$(readlink -- "$f")" in *"$RTKC_ANCIEN_PREFIXE-station"*) true ;; *) false ;; esac; then
+      die "--sans-reprise : $f est un alias de l'ancienne Station : rien n'a changé (à régler à la main)"
+    fi
+  done
 fi
 
 say "1. Signature et empreinte de l'archive"
@@ -344,10 +363,9 @@ case "$EXEC" in
   *) die "édition introuvable dans le service (ExecStart : ${EXEC:-vide})" ;;
 esac
 NEW="$SRC/$BIN"
-# Programme en service. MAJ_RACINE, réservé aux essais (deploy/station/test-signature-paquet.py,
-# test-reprise-ancienne.py), ne préfixe que ce chemin et ceux de la détection d'une ancienne
-# installation : dans le premier essai, la suite s'arrête avant tout changement.
-EN_SERVICE="${MAJ_RACINE:-}/usr/local/bin/$BIN"
+# Programme en service (sous MAJ_RACINE dans les essais : deploy/station/test-signature-paquet.py,
+# test-reprise-ancienne.py).
+EN_SERVICE="$R/usr/local/bin/$BIN"
 [ -x "$NEW" ] || die "$BIN absent du paquet"
 echo "en service : $("$EN_SERVICE" --version 2>/dev/null || echo "$BIN, version inconnue")"
 echo "nouvelle   : $("$NEW" --version)"
@@ -380,7 +398,7 @@ fi
 # Configuration du service (STATION_CONFIG de l'unité), sinon l'emplacement habituel. Le dossier
 # est fermé au compte courant (secrets) : tout passe par sudo.
 CONF="$(systemctl show rtkc-station -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^STATION_CONFIG=//p' | head -n1 || true)"
-CONF="${CONF:-/etc/rtkc-station/station.toml}"
+CONF="${CONF:-$R/etc/rtkc-station/station.toml}"
 sudo test -f "$CONF" || die "$CONF introuvable"
 echo "configuration : $CONF"
 
@@ -388,7 +406,7 @@ say "3. Configuration en service contrôlée par la nouvelle version"
 # Le contrôle tourne sous le compte du service, qui n'entre pas forcément dans le dossier où le
 # paquet a été décompressé (dossier personnel en 0700 sous Debian 13) : copie du programme dans
 # un dossier neuf de root, au nom imprévisible, effacé à la sortie (constat du 8/11 sur le poste d’essai).
-CHK=$(sudo mktemp -d /var/tmp/rtkc-maj.XXXXXXXX) || die "dossier de contrôle impossible"
+CHK=$(sudo mktemp -d "$R/var/tmp/rtkc-maj.XXXXXXXX") || die "dossier de contrôle impossible"
 sudo chmod 0755 "$CHK"
 sudo install -m 0755 -- "$NEW" "$CHK/$BIN" || die "copie du programme pour le contrôle impossible"
 sudo runuser -u rtkc -- "$CHK/$BIN" --version >/dev/null 2>&1 \
@@ -399,8 +417,8 @@ sudo runuser -u rtkc -- "$CHK/$BIN" --config "$CONF" --check \
 umask 077
 SAVE=$(mktemp -d "$HOME/station-avant-maj-$STAMP-XXXXXXXX") || die "sauvegarde privée impossible"
 say "4. Copie du programme en service et de la configuration : $SAVE"
-if [ -f "/usr/local/bin/$BIN" ]; then
-  cp -- "/usr/local/bin/$BIN" "$SAVE/$BIN"
+if [ -f "$EN_SERVICE" ]; then
+  cp -- "$EN_SERVICE" "$SAVE/$BIN"
 fi
 # Lecture limitée aux droits du service ; écriture sans privilèges dans un dossier neuf.
 sudo runuser -u rtkc -- cat -- "$CONF" > "$SAVE/station.toml" \
@@ -518,7 +536,7 @@ systemctl --no-pager --lines=8 status rtkc-station || true
 ROLLBACK="sudo bash $SAVE/retour-arriere.sh"
 [ "$ok" = 1 ] || die "le service ne répond pas sur le port $PORT ; retour arrière : $ROLLBACK"
 
-say "Mise à jour faite : $(/usr/local/bin/$BIN --version)"
+say "Mise à jour faite : $("$EN_SERVICE" --version)"
 cat <<EOF
 
 Page : http://$(hostname -I 2>/dev/null | awk '{print $1}'):$PORT  (Ctrl+Maj+R pour recharger)

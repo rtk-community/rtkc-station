@@ -491,6 +491,9 @@ class PaquetACote(unittest.TestCase):
                     "case \"$*\" in\n"
                     "  *ExecStart*) echo \"$MAJ_RACINE/usr/local/libexec/rtkc/station-launcher.sh $MAJ_RACINE/usr/local/bin/rtkc-station\" ;;\n"
                     "  *Environment*) echo \"STATION_CONFIG=$MAJ_RACINE/etc/rtkc-station/station.toml STATION_BASE_DIR=$MAJ_RACINE/var/lib/rtkc-station STATION_LISTEN=127.0.0.1:18099\" ;;\n"
+                    # Ancienne Station : arrêtée et désactivée, sauf si l'essai pose le fichier témoin.
+                    f"  is-active*{ANCIEN}-station*) [ -e \"$MAJ_RACINE/../ancienne-active\" ] || exit 3 ;;\n"
+                    f"  is-enabled*{ANCIEN}-station*) [ -e \"$MAJ_RACINE/../ancienne-activee\" ] || exit 1 ;;\n"
                     "esac\nexit 0\n", 0o755)
         self.ecrire(faux / "sudo", "#!/bin/sh\nexec \"$@\"\n", 0o755)
         self.ecrire(faux / "runuser", "#!/bin/sh\n[ \"$1\" = -u ] && shift 2\n[ \"$1\" = -- ] && shift\nexec \"$@\"\n", 0o755)
@@ -725,16 +728,95 @@ class PaquetRustACote(PaquetACote):
     la sauvegarde, avec un retour arrière sans objet. Désormais : même arrêt avant l'étape 1 et
     même option que le script du paquet.
 
-    Ce script ne déplace sous la fausse racine (MAJ_RACINE) que la détection et le programme en
-    service : son dossier de contrôle est créé puis retiré dans le vrai /var/tmp, et la dernière
-    ligne lit le vrai /usr/local/bin (absent ici : pas de version affichée)."""
+    Comme l'autre, ce script place sous la fausse racine (MAJ_RACINE) tous les chemins du système
+    qu'il lit ou écrit lui-même : rien n'est lu ni créé dans les vrais /var/tmp, /usr/local et
+    /etc de la machine qui lance l'essai (test_rien_hors_de_la_fausse_racine).
+
+    Deux essais hérités ne valent pas pour ce script et sont retirés de cette classe : ils portent
+    sur le passage au programme unique (--vers-programme-unique), option qu'il n'a pas. Ils
+    tournent toujours, dans PaquetACote, pour le script qui la porte."""
 
     SCRIPT = "deploy/station/mettre-a-jour.sh"
     BASE = "--binary ./rtkc-station"
-    FAITE = ""
-    # Propres au passage au programme unique, que ce script ne fait pas.
     test_controle_seul_avec_restes = None
     test_refus_apres_provenance_master = None
+
+    def test_rien_hors_de_la_fausse_racine(self):
+        """Mise à jour menée jusqu'au bout : le dossier de contrôle est créé puis retiré sous la
+        fausse racine, et le programme, le lanceur et le service gardés dans la sauvegarde sont
+        ceux de la fausse racine, pas ceux de la machine."""
+        texte = self.maj.read_text(encoding="utf-8").split("\n  cat <<'RETOUR'\n")
+        self.assertEqual(len(texte), 2, "début de retour-arriere.sh introuvable")
+        avant, reste = texte[0], texte[1].split("\nRETOUR\n", 1)[1]
+        for ligne in (avant + reste).splitlines():
+            if ligne.lstrip().startswith("#"):
+                continue
+            self.assertNotRegex(ligne, r"(?<![\w}.$!])/(usr|var|etc)/", "chemin du système sans la fausse racine")
+        self.ancienne()
+        self.ecrire(self.r / "etc/systemd/system/rtkc-station.service", "[Service]\n# service de la fausse racine\n")
+        controles = self.d / "controles"
+        f = self.d / "faux/runuser"
+        f.write_text(f.read_text().replace("exec \"$@\"", f"dirname \"$1\" >> \"{controles}\"\nexec \"$@\""))
+        p = self.lancer("--sans-reprise")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        # runuser lance le programme copié dans le dossier de contrôle, puis cat (sans dossier).
+        lieux = set(controles.read_text().splitlines()) - {"."}
+        self.assertEqual(len(lieux), 1, lieux)
+        lieu = pathlib.Path(lieux.pop())
+        self.assertEqual(lieu.parent, self.r / "var/tmp", "dossier de contrôle sous la fausse racine")
+        self.assertFalse(lieu.exists(), "dossier de contrôle retiré à la sortie")
+        self.assertEqual(list((self.r / "var/tmp").iterdir()), [])
+        (save,) = (self.d / "home").glob("station-avant-maj-*")
+        self.assertIn("9.9.8", (save / "rtkc-station").read_text(), "programme gardé : celui de la fausse racine")
+        self.assertEqual((save / "station-launcher.sh").read_text(), "#!/bin/sh\n")
+        self.assertIn("service de la fausse racine", (save / "rtkc-station.service").read_text())
+
+    def test_avec_l_option_refus_avant_l_etape_1(self):
+        """Avec --sans-reprise, les deux refus d'install.sh (ancienne Station encore active ou
+        activée, service de cette Station en lien vers l'ancienne) arrêtent le script avant
+        l'étape 1 : aucune sauvegarde, aucun retour arrière proposé, install.sh jamais appelé.
+        Avant : refus à l'étape 5, après la copie de sauvegarde, avec un retour arrière sans objet."""
+        def active():
+            (self.d / "ancienne-active").write_text("")
+
+        def activee():
+            (self.d / "ancienne-activee").write_text("")
+
+        def alias():
+            (self.r / "etc/systemd/system/rtkc-station-secours.service").symlink_to(f"{ANCIEN}-station.service")
+
+        for nom, poser, attendu in (("active", active, "encore active ou activée"),
+                                    ("activée", activee, "encore active ou activée"),
+                                    ("alias", alias, "est un alias de l'ancienne Station")):
+            for restes in ({}, {"unite": False}):
+                with self.subTest(cas=nom, restes=restes):
+                    self.setUp()
+                    self.ancienne(**restes)
+                    poser()
+                    avant = self.etat()
+                    p = self.lancer("--sans-pare-feu", "--sans-reprise")
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("ÉCHEC : --sans-reprise : ", p.stderr)
+                    self.assertIn(attendu, p.stderr)
+                    self.assertIn("rien n'a changé", p.stderr)
+                    self.assertNotIn("== ", p.stdout, "aucune étape commencée")
+                    self.assertNotIn("retour arrière", p.stdout + p.stderr, "aucun retour arrière proposé")
+                    self.assertNotIn("installation en échec", p.stderr)
+                    self.assertEqual(self.sauvegardes(), [], "aucune sauvegarde créée")
+                    self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+                    self.assertEqual(self.etat(), avant, "rien de créé, rien de changé")
+                    for appel in (self.d / "systemctl.log").read_text().splitlines():
+                        self.assertRegex(appel, r"^(cat|is-active --quiet|is-enabled --quiet) ", "lecture seule de systemd")
+
+    def test_avec_l_option_ancienne_arretee_systemd_interroge(self):
+        """Ancienne Station arrêtée et désactivée : les deux questions sont posées à systemd avant
+        l'étape 1, puis la mise à jour se fait."""
+        self.ancienne()
+        p = self.lancer("--sans-reprise")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        appels = (self.d / "systemctl.log").read_text().splitlines()
+        self.assertEqual(appels[:3], ["cat rtkc-station", f"is-active --quiet {ANCIEN}-station.service",
+                                      f"is-enabled --quiet {ANCIEN}-station.service"])
 
     def test_arret_avant_l_etape_4(self):
         """L'arrêt vient avant la sauvegarde et avant l'appel à install.sh, même quand seuls les
@@ -757,7 +839,11 @@ class PaquetRustACote(PaquetACote):
 
     def test_ancienne_seule_toujours_vers_install(self):
         """Ancienne Station jamais reprise (service actuel absent, ou simple lien vers l'ancien) :
-        le renvoi vers install.sh reste, avec ou sans --sans-reprise. Rien n'est créé."""
+        le renvoi vers install.sh reste, avec ou sans --sans-reprise. Rien n'est créé.
+
+        Ce comportement n'a pas changé : l'essai le garde pour la suite, il ne prouve pas un défaut
+        d'avant. Il échoue pourtant avec le script d'avant la correction, pour une seule raison :
+        ce script cherchait l'ancien service dans le vrai /etc, pas sous la fausse racine."""
         for nom in ("lien vers l'ancien", "absent"):
             for options in ((), ("--sans-reprise",)):
                 with self.subTest(service_actuel=nom, options=options):
