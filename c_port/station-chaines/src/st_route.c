@@ -562,10 +562,15 @@ static st_processor *current_proc(st_router *r)
 }
 
 /* Le complément vient d'un récepteur de la même antenne que la chaîne (st_config_valid.c). Quand la
- * chaîne diffuse le secours d'une autre antenne, ses mesures ne vont pas avec : complément à l'arrêt. */
+ * chaîne diffuse le secours d'une autre antenne, ses mesures ne vont pas avec : complément à l'arrêt.
+ * Un secours lu directement (seconde entrée qui n'est pas une chaîne) ne déclare pas son antenne : il
+ * est tenu pour une autre. */
 static bool completes(st_router *r)
 {
-    return r->has_complete && (r->herite || current_proc(r) == r->proc);
+    size_t i;
+    if (!r->has_complete) return false;
+    if (r->herite || !input_of(r, &i)) return true;
+    return r->is_chain[i] ? proc_of(r, i) == r->proc : r->rank[i] == 0;
 }
 
 const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed)

@@ -140,7 +140,8 @@ void st_sink_free(st_sink *s);
 typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
 /* Écart voulu avec la Station Rust : jamais les mesures de deux antennes sous un même identifiant.
  *   1. Le complément est à l'arrêt tant que l'entrée active est le secours d'une chaîne qui n'a pas le
- *      même groupe d'antenne (le Rust continue d'ajouter les constellations qui manquent).
+ *      même groupe d'antenne, ou un secours lu directement (son antenne n'est pas déclarée). Le Rust
+ *      continue d'ajouter les constellations qui manquent.
  *   2. Quand aucune entrée n'était active, la première trame d'une entrée prise sur une autre chaîne
  *      part déjà avec la position et l'identifiant de cette entrée (le Rust l'envoie avec ceux de la
  *      chaîne).

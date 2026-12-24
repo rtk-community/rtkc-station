@@ -3,7 +3,7 @@
 /* Contrôles propres au C : pendant un secours, jamais les mesures de deux antennes sous un même
  * identifiant de station (écart voulu avec la Station Rust, voir st_route.h). La chaîne A lit le
  * récepteur du toit, B un second récepteur de la même antenne (il complète BeiDou), V une base
- * voisine à 5 km (GPS seul), en secours de A. */
+ * voisine à 5 km (GPS seul), en secours de A : chaîne à part, ou seconde entrée directe de A. */
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
 #include <stdio.h>
@@ -73,8 +73,11 @@ typedef struct {
     vu_t v;
 } banc_t;
 
-/* `groupe_v` : groupe d'antenne déclaré par la chaîne de secours (vide : aucun). */
-static bool ouvrir(banc_t *b, const char *groupe_v)
+static const char SECOURS_CHAINE[] = "kind = \"chain\"\nid = \"V\"\n";
+static const char SECOURS_DIRECT[] = "kind = \"ntrip\"\nhost = \"127.0.0.1\"\nport = 9\nmountpoint = \"V\"\n";
+
+/* `secours` : seconde entrée de A ; `groupe_v` : groupe d'antenne déclaré par la chaîne V (vide : aucun). */
+static bool ouvrir(banc_t *b, const char *secours, const char *groupe_v)
 {
     char toml[2048];
     int n = snprintf(toml, sizeof toml,
@@ -82,13 +85,13 @@ static bool ouvrir(banc_t *b, const char *groupe_v)
                      "[pipeline.station]\nstation_id = %d\necef = [%.1f, 170000.0, 4780000.0]\n"
                      "antenna_group = \"toit\"\ninject_every_s = 2\n[pipeline.complete]\nfrom = [\"B\"]\n"
                      "[[pipeline.input]]\nkind = \"tcp\"\naddress = \"127.0.0.1:9\"\n"
-                     "[[pipeline.input]]\nkind = \"chain\"\nid = \"V\"\n"
+                     "[[pipeline.input]]\n%s"
                      "[[pipeline]]\nid = \"B\"\n[pipeline.station]\nstation_id = 200\nantenna_group = \"toit\"\n"
                      "[[pipeline.input]]\nkind = \"tcp\"\naddress = \"127.0.0.1:10\"\n"
                      "[[pipeline]]\nid = \"V\"\n[pipeline.station]\nstation_id = 300\n"
                      "ecef = [%.1f, 170000.0, 4775500.0]\n%s%s%s"
                      "[[pipeline.input]]\nkind = \"tcp\"\naddress = \"127.0.0.1:11\"\n",
-                     ID_A, X_TOIT, groupe_v[0] ? X_TOIT : X_VOISINE, groupe_v[0] ? "antenna_group = \"" : "",
+                     ID_A, X_TOIT, secours, groupe_v[0] ? X_TOIT : X_VOISINE, groupe_v[0] ? "antenna_group = \"" : "",
                      groupe_v, groupe_v[0] ? "\"\n" : "");
     *b = (banc_t){.ps = {.id = "A"}};
     if (n < 0 || (size_t)n >= sizeof toml || !st_config_parse(toml, (size_t)n, &b->cfg)) return false;
@@ -131,7 +134,7 @@ static bool secondes(banc_t *b, int de, int a_, bool a, bool v)
 static void c_autre_antenne(void)
 {
     static banc_t b;
-    bool ouvert = ouvrir(&b, "");
+    bool ouvert = ouvrir(&b, SECOURS_CHAINE, "");
     CHECK("secours : routeur", ouvert);
     if (!ouvert) return;
     CHECK("A en marche : trames", secondes(&b, 0, 10, true, true));
@@ -154,11 +157,37 @@ static void c_autre_antenne(void)
     fermer(&b);
 }
 
+/* Un secours lu directement n'a pas d'antenne déclarée : complément à l'arrêt, reprise au retour de A.
+ * La position reste celle de la chaîne A, sous l'identifiant du secours. */
+static void c_secours_direct(void)
+{
+    static banc_t b;
+    bool ouvert = ouvrir(&b, SECOURS_DIRECT, "");
+    CHECK("secours direct : routeur", ouvert);
+    if (!ouvert) return;
+    CHECK("secours direct, A en marche : trames", secondes(&b, 0, 10, true, true));
+    CHECK("secours direct, A en marche : A complété par B",
+          b.v.gps_a >= 9 && b.v.bds_a >= 8 && !b.v.gps_v && !b.v.bds_v && !b.v.faux);
+    CHECK("secours direct : bascule", secondes(&b, 10, 17, false, true));
+    uint64_t ajoutees = b.ps.complete.added;
+    CHECK("secours direct en marche : trames", secondes(&b, 17, 30, false, true));
+    CHECK("secours direct en marche : V diffusée",
+          b.ps.has_active_input && b.ps.active_input == 1 && b.v.gps_v == 13 && !b.v.gps_a);
+    CHECK("secours direct en marche : aucune mesure de B avec celles de V", !b.v.bds_v && !b.v.bds_a);
+    CHECK("secours direct en marche : complément à l'arrêt dans l'état",
+          b.ps.complete.added == ajoutees && !b.ps.complete.n_missing);
+    CHECK("secours direct, A rebranché : reprise", secondes(&b, 30, 40, true, true));
+    CHECK("secours direct, A rebranché : trames", secondes(&b, 40, 50, true, true));
+    CHECK("secours direct, A rebranché : A complété par B de nouveau",
+          b.ps.active_input == 0 && b.v.gps_a >= 9 && b.v.bds_a >= 8 && !b.v.gps_v && !b.v.bds_v && !b.v.faux);
+    fermer(&b);
+}
+
 /* Un secours par la même antenne garde le complément. */
 static void c_meme_antenne(void)
 {
     static banc_t b;
-    bool ouvert = ouvrir(&b, "toit");
+    bool ouvert = ouvrir(&b, SECOURS_CHAINE, "toit");
     CHECK("même antenne : routeur", ouvert);
     if (!ouvert) return;
     CHECK("même antenne : bascule", secondes(&b, 0, 5, true, true) && secondes(&b, 5, 15, false, true));
@@ -172,7 +201,7 @@ static void c_meme_antenne(void)
 static void c_depart_sur_secours(void)
 {
     static banc_t b;
-    bool ouvert = ouvrir(&b, "");
+    bool ouvert = ouvrir(&b, SECOURS_CHAINE, "");
     CHECK("départ sur le secours : routeur", ouvert);
     if (!ouvert) return;
     CHECK("départ sur le secours : trames", secondes(&b, 0, 1, false, true));
@@ -189,6 +218,7 @@ void c_secours(void)
 {
     st_mode_herite_set(false);
     c_autre_antenne();
+    c_secours_direct();
     c_meme_antenne();
     c_depart_sur_secours();
     st_mode_herite_set(true);

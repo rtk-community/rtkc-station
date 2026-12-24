@@ -40,6 +40,15 @@ typedef struct {
     bool ecart;
 } evt_t;
 
+/* L'entrée `i` est lue directement et n'est pas la première entrée de récepteur : secours direct. */
+static bool secours_direct(const st_pipeline *p, size_t i)
+{
+    if (i >= p->n_inputs || p->inputs[i].kind == ST_IN_CHAIN) return false;
+    for (size_t k = 0; k < i; k++)
+        if (st_input_role_of(&p->inputs[k]) == ST_ROLE_RECEIVER) return true;
+    return false;
+}
+
 /* Rejoue le cas. `*v` : ses événements (mémoire du cas), `*n_evt` leur nombre. */
 static bool jouer_route(tr_t *in, sb_t *out, evt_t **v, size_t *n_evt)
 {
@@ -74,8 +83,9 @@ static bool jouer_route(tr_t *in, sb_t *out, evt_t **v, size_t *n_evt)
         bool autre, active = ps.has_active_input;
         size_t avant = ps.active_input;
         (void)st_router_station(r, &autre);
-        /* 1. Le secours d'une autre antenne est actif, dans une chaîne qui a un complément. */
-        bool ecart = active && autre && st_router_has_complete(r);
+        /* 1. Le secours d'une autre antenne, ou un secours direct, est actif dans une chaîne qui a un
+         *    complément. */
+        bool ecart = active && (autre || secours_direct(p, avant)) && st_router_has_complete(r);
         size_t e0 = sk.emitted.n, r0 = sk.raw.n;
         gc_frame f;
         if (op[0] == 'i') {
