@@ -94,7 +94,7 @@ var VigieSys = (function () {
     } else {
       ctl = '<input id="' + o.id + '" value="' + esc(value) + '"' + (o.cls === "bad" ? ' aria-invalid="true"' : "") + (o.hint ? ' aria-describedby="' + o.id + 'h"' : "") + (o.attr || "") + ">";
     }
-    return '<div class="fd ' + (o.cls || "") + '"><label for="' + o.id + '">' + esc(label) + "</label>" + ctl +
+    return '<div class="fd ' + (o.cls || "") + '"' + (o.bloc ? ' id="' + o.bloc + '"' : "") + '><label for="' + o.id + '">' + esc(label) + "</label>" + ctl +
       (o.hint ? '<span class="hint" id="' + o.id + 'h">' + esc(o.hint) + "</span>" : "") + "</div>";
   }
   function inks(html) { return html.replace(/(^|[^\w-])color:var\(--(ok|warn|err|G|E)\)/g, "$1color:var(--$2t)"); }

@@ -1522,6 +1522,9 @@ static int recording_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_d
                        (unsigned long long)idx->u);
             goto out;
         }
+        /* Un enregistrement suspendu le reste (écart voulu avec le Rust, qui le remettait en marche). */
+        st_te *en = st_te_get(outs->el[idx->u], "enabled");
+        if (en && en->kind == ST_TE_BOOL && !en->b && !st_te_insert(o, "enabled", st_te_bool(false))) OOM();
         st_te_free(outs->el[idx->u]);
         outs->el[idx->u] = o;
         o = nullptr;

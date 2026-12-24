@@ -168,6 +168,11 @@ essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
 .PHONY: essai-vigie-secours
 essai-vigie-secours: $(SRVIGIE_PAGES)
 	node ../scripts/test-station-vigie-secours.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+# Durées de conservation (pages « Disques et données » et « Récepteur N ») dans Chromium, réponses de la
+# Station simulées (scripts/test-station-vigie-conservation.cjs). Lancé par test-station-reseau.
+.PHONY: essai-vigie-conservation
+essai-vigie-conservation: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-conservation.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
 
 # Banc du rendu partiel de la Vigie (c_port/docs/station-vigie-rendu-partiel.md) : la vraie Station C et deux
 # faux récepteurs sur 127.0.0.1, les pages relues à intervalle ouvertes 3 minutes dans Chromium. Mesure,
@@ -280,6 +285,7 @@ test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
 	$(MAKE) -s essai-vigie-secours
+	$(MAKE) -s essai-vigie-conservation
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau
