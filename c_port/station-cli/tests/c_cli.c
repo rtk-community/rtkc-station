@@ -2,8 +2,12 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Gestionnaires et contrôles propres au C de l'exécutable (station-cli). */
 #define _POSIX_C_SOURCE 200809L
+#include <netdb.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "gc_test/harness.h"
 #include "station/st_config.h"
@@ -86,8 +90,50 @@ static void c_args(void)
     st_err_free(&e);
 }
 
+/* Récepteur désigné par un nom, serveur de noms muet : délai et arrêt demandé respectés pendant la
+ * résolution (la boucle de l'assistant attend la fin de ce fil). `getaddrinfo` est remplacé pour ce
+ * programme : « muet » ne rend la main qu'au bout de MUET_MS ; aucune question ne sort. */
+#define MUET_MS 3000
+static atomic_int cherches, finis;
+
+int getaddrinfo(const char *restrict nom, const char *restrict service, const struct addrinfo *restrict h,
+                struct addrinfo **restrict res)
+{
+    (void)service;
+    *res = nullptr;
+    if (strcmp(nom, "muet") != 0 || (h->ai_flags & AI_NUMERICHOST)) return EAI_NONAME;
+    atomic_fetch_add(&cherches, 1);
+    (void)nanosleep(&(struct timespec){MUET_MS / 1000, 0}, nullptr);
+    atomic_fetch_add(&finis, 1);
+    return EAI_AGAIN;
+}
+
+static void c_recepteur_nomme(void)
+{
+    st_err e = {0};
+    int fd = -1, p[2];
+    int64_t t0 = st_rx_now_ms();
+    C_CHECK(st_rx_tcp_open("muet:5015", 200, -1, &fd, &e) == -2 && st_rx_now_ms() - t0 < MUET_MS / 2,
+            "récepteur nommé : délai respecté pendant la résolution");
+    if (pipe(p) == 0) {
+        t0 = st_rx_now_ms();
+        C_CHECK(write(p[1], "x", 1) == 1 && st_rx_tcp_open("muet:5015", 60000, p[0], &fd, &e) == -2 &&
+                    st_rx_now_ms() - t0 < MUET_MS / 2,
+                "récepteur nommé : arrêt demandé pendant la résolution");
+        close(p[0]);
+        close(p[1]);
+    }
+    C_CHECK(st_rx_tcp_open("inconnu:5015", 60000, -1, &fd, &e) == -1 && e.msg.len > 0, "récepteur nommé : nom inconnu");
+    st_err_free(&e);
+    /* Le fil de la recherche finit seul. */
+    for (int i = 0; i < 100 && atomic_load(&finis) < atomic_load(&cherches); i++)
+        (void)nanosleep(&(struct timespec){0, 100000000}, nullptr);
+    (void)nanosleep(&(struct timespec){0, 200000000}, nullptr);
+}
+
 void run_c_specific(void)
 {
+    c_recepteur_nomme();
     c_paths();
     c_err();
     c_args();

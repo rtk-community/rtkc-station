@@ -36,6 +36,7 @@
 
 #include "station/st_etats.h"
 #include "station/st_firmware_unicore.h"
+#include "station/st_resolve.h"
 #include "station/st_ubxcfg.h"
 #include "../../station/src/st_util.h"
 #include "../../station-majour/src/mj_rxlink.h"
@@ -179,26 +180,37 @@ static bool parse_sockaddr(const char *s, struct sockaddr_storage *ss, socklen_t
     return true;
 }
 
-/* Adresses de `to_socket_addrs(&str)` (tokio) : 0, ou -1 et e (texte de std::io::Error). */
-static int resolve(const char *s, struct addrinfo **res, struct sockaddr_storage *one, socklen_t *onel, st_err *e)
+/* « hôte:port » : 1 adresse en chiffres (one), 0 nom à résoudre (*host, à libérer, et *port), ou -1 et e. */
+static int split_target(const char *s, struct sockaddr_storage *one, socklen_t *onel, char **host, uint16_t *port,
+                        st_err *e)
 {
-    *res = nullptr;
     if (parse_sockaddr(s, one, onel)) return 1;
     const char *c = strrchr(s, ':');
     if (!c) {
         st_err_set(e, "invalid socket address");
         return -1;
     }
-    uint16_t port;
-    if (!parse_u16(c + 1, strlen(c + 1), &port)) {
+    if (!parse_u16(c + 1, strlen(c + 1), port)) {
         st_err_set(e, "invalid port value");
         return -1;
     }
-    char *host = st_strndup(s, (size_t)(c - s));
-    if (!host) {
+    *host = st_strndup(s, (size_t)(c - s));
+    if (!*host) {
         st_err_set(e, "mémoire épuisée");
         return -1;
     }
+    return 0;
+}
+
+/* Adresses de `to_socket_addrs(&str)` (tokio) : 0, ou -1 et e (texte de std::io::Error). Attend le
+ * serveur de noms : commandes seulement, jamais la boucle ni un fil que la boucle attend. */
+static int resolve(const char *s, struct addrinfo **res, struct sockaddr_storage *one, socklen_t *onel, st_err *e)
+{
+    *res = nullptr;
+    char *host = nullptr;
+    uint16_t port = 0;
+    int k = split_target(s, one, onel, &host, &port, e);
+    if (k != 0) return k;
     char ps[8];
     snprintf(ps, sizeof ps, "%u", port);
     struct addrinfo hints = {.ai_socktype = SOCK_STREAM};
@@ -419,22 +431,25 @@ static int connect_one(const struct sockaddr *sa, socklen_t sl, int64_t end, int
 int st_rx_tcp_open(const char *target, int64_t timeout_ms, int cancel_fd, int *fd, st_err *e)
 {
     int64_t end = st_rx_now_ms() + timeout_ms;
-    struct addrinfo *res = nullptr;
-    struct sockaddr_storage one;
-    socklen_t onel = 0;
-    int r = resolve(target, &res, &one, &onel, e);
+    st_addrs ad = {.n = 1};
+    char *host = nullptr, *why = nullptr;
+    uint16_t port = 0;
+    int r = split_target(target, &ad.a[0], &ad.l[0], &host, &port, e);
     if (r < 0) return -1;
+    if (r == 0) {
+        /* Le délai et l'arrêt valent aussi pour la résolution : la boucle attend parfois la fin de ce fil. */
+        r = st_resolve_wait(host, port, timeout_ms, cancel_fd, &ad, &why);
+        free(host);
+        if (r == -1) st_err_set(e, "%s", why ? why : "mémoire épuisée");
+        free(why);
+        if (r < 0) return r;
+    }
     int last = 0, k = 1;
-    if (r == 1) {
-        k = connect_one((struct sockaddr *)&one, onel, end, cancel_fd, fd, &last);
-    } else {
-        for (struct addrinfo *a = res; a && k == 1; a = a->ai_next)
-            k = connect_one(a->ai_addr, a->ai_addrlen, end, cancel_fd, fd, &last);
-        freeaddrinfo(res);
-        if (k == 1 && !last) {
-            st_err_set(e, "could not resolve to any address");
-            return -1;
-        }
+    for (size_t i = 0; i < ad.n && k == 1; i++)
+        k = connect_one((struct sockaddr *)&ad.a[i], ad.l[i], end, cancel_fd, fd, &last);
+    if (k == 1 && !last) {
+        st_err_set(e, "could not resolve to any address");
+        return -1;
     }
     if (k == 0) return 0;
     if (k == 2) return -2;
