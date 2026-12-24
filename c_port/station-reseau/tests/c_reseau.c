@@ -256,10 +256,12 @@ static void c_police(void)
 }
 
 void run_c_vigie(void);
+void run_c_alertes(void);
 
 void run_c_specific(void)
 {
     c_monitor();
+    run_c_alertes();
     run_c_vigie();
     c_smtp_une_ligne();
     c_smtp_lent();

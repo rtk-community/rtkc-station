@@ -43,6 +43,8 @@ SRRUST    := $(SRRUST_DIR)/release/rtkc-station
 SRBANC    := ST_RUST_RACINE=$(abspath $(ST16RUST)) python3 -I station-reseau/banc/api.py $(SRRUST)
 # Banc des alertes envoyées (notify.rs) : faux serveurs ntfy, webhook, HTTPS et SMTP.
 SRBANC_AL := python3 -I station-reseau/banc/alertes.py $(SRRUST)
+# Alertes jamais perdues ni répétées (Station C seule) : silence, canal en panne, redémarrage.
+SRBANC_ALF := python3 -I station-reseau/banc/alertes_fiables.py
 # Banc de la liaison au hub (hub.rs) : faux hub HTTP et HTTPS (AC du banc).
 SRBANC_HUB := python3 -I station-reseau/banc/hub.py $(SRRUST)
 
@@ -256,6 +258,7 @@ banc-station-reseau: station-rust-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBANC) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 	$(SRBANC_AL) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
+	$(SRBANC_ALF) $(CURDIR)/$(SRBUILD)/rtkc-station
 	$(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 
 test-station-reseau: corpus-station-reseau
@@ -270,6 +273,7 @@ normes-station-reseau: corpus-station-reseau station-rust-reseau
 	  $(SRBUILD)/normes-$$cc/test_station_reseau -q $(SRCORPUS); \
 	  $(SRBANC) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
+	  $(SRBANC_ALF) --court $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	done
 
@@ -283,6 +287,7 @@ asan-station-reseau: corpus-station-reseau station-rust-reseau
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(SRBANC) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
+	  $(SRBANC_ALF) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 

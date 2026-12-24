@@ -165,7 +165,7 @@ sj *st_notify_status(const st_notify_config *c)
     return o;
 }
 
-static int rank(const char *l)
+int st_notify_rang(const char *l)
 {
     if (strcmp(l, "critical") == 0) return 3;
     if (strcmp(l, "warning") == 0) return 2;
@@ -185,7 +185,7 @@ void st_notify_quiet_free(st_notify_quiet *q)
 bool st_notify_admit(const st_notify_config *c, st_notify_quiet *q, const st_note *n, uint64_t now)
 {
     if (strcmp(n->event, "test") == 0) return true;
-    if (rank(n->level) < rank(c->min_level ? c->min_level : "warning")) return false;
+    if (st_notify_rang(n->level) < st_notify_rang(c->min_level ? c->min_level : "warning")) return false;
     bool resolved = strcmp(n->event, "resolved") == 0;
     if (resolved && !c->resolved) return false;
     ge_ds k = {0};

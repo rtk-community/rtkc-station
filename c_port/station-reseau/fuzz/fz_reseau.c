@@ -35,6 +35,7 @@
 #include <event2/event.h>
 
 #include "station/st_api.h"
+#include "station/st_alertes.h"
 #include "station/st_monitor.h"
 #include "station/st_shared.h"
 #include "station/st_snmp.h"
@@ -315,6 +316,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)st_notify_admit(&c, &q, &note, size);
     (void)st_notify_admit(&c, &q, &note, size * 2);
     st_notify_quiet_free(&q);
+    /* file des alertes : état gardé quelconque pour des destinataires fixes (ceux de la graine) */
+    st_notify_config fixe = {.webhook = (char *)"http://127.0.0.1:9/a", .min_level = (char *)"warning",
+                             .quiet_s = 1, .resolved = size & 2};
+    st_alertes *al = st_al_new(&fixe);
+    st_al_envoi env;
+    uint64_t reveil;
+    if (al) {
+        (void)st_al_lire(al, (const char *)data, size, 1);
+        (void)st_al_note(al, &note, size & 1, 2, nullptr);
+        for (uint64_t k = 0; k < 4; k++)
+            if (st_al_choisir(al, 1000000u << k, &env, &reveil)) st_al_resultat(al, &env, k & 1, 1000000u << k);
+        ge_ds etat = {0};
+        (void)st_al_ecrire(al, &etat);
+        ge_ds_free(&etat);
+        st_al_free(al);
+    }
     ge_ds a = {0}, b = {0};
     st_notify_texts(buf, &note, &a, &b);
     ge_ds_free(&a);

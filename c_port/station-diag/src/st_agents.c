@@ -2523,7 +2523,7 @@ static void tick(evutil_socket_t fd, short what, void *arg)
             st_log("info", "station_core::agents", "[agents] %s %s : %s", ev, key, title);
             if (st_ag_notified(cl)) {
                 char *k2 = fmt("agents:%s", key);
-                st_notify_publish(!strcmp(ev, "resolved") ? "resolved" : ev, k2 ? k2 : "", level, msg ? msg : "");
+                st_notify_suivre(!strcmp(ev, "resolved") ? "resolved" : ev, k2 ? k2 : "", level, msg ? msg : "");
                 free(k2);
             }
             free(msg);

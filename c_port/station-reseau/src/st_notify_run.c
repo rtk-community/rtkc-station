@@ -2,10 +2,11 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Port de station-core/src/notify.rs, envois (lot A, tranche 2) : file `Q`, `publish`,
  * `alert_event`, `run` (niveau, silence, canaux, journal, état), `send`, `send_mail`,
- * `send_reset_mail`, sur la boucle libevent. Voir st_notify.h. */
+ * `send_reset_mail`, sur la boucle libevent. Voir st_notify.h ; ce qui part et quand : st_alertes.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
 #include "station/st_notify.h"
+#include "station/st_alertes.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -25,7 +26,9 @@
 #include "station/st_netc.h"
 #include "../../station/src/st_util.h"
 
-#define QUEUE_MAX 100u
+#define QUEUE_MAX 100u /* envois d'essai en attente */
+#define ETAT "secrets/alertes.etat"
+#define ETAT_MAX (4u * 1024u * 1024u)
 #define JOURNAL_MAX (8u * 1024u * 1024u)
 #define CORE_VERSION ST_VERSION
 
@@ -47,15 +50,16 @@ static st_note view(const note *n) { return (st_note){n->event, n->key, n->level
 
 static struct {
     bool enabled;
+    /* envois d'essai : un seul essai, sur tous les canaux, sans silence ni reprise */
     note items[QUEUE_MAX];
     size_t head, n;
-    st_notify_quiet quiet;
+    st_alertes *al;
     uint64_t sent, failed;
     sj *last_sent;
     char *last_error, *journal_error;
     /* tâche d'envoi */
     struct event_base *base;
-    struct event *wake, *pause;
+    struct event *wake, *pause, *reveil;
     const st_notify_config *cfg;
     char *dir, *station;
     bool busy, dead, stopping;
@@ -63,10 +67,12 @@ static struct {
     char **errs;
     size_t nerrs;
     int channel;
+    unsigned canaux, rates; /* canaux de l'envoi en cours, ceux en échec */
+    st_al_envoi envoi;      /* envoi en cours (event nullptr : essai) */
     ge_ds title, body;
 } Q;
 
-static void now_utc(ge_ds *d)
+void st_notify_now_utc(ge_ds *d)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -84,21 +90,92 @@ static uint64_t mono_ms(void)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+static void chemin(ge_ds *p, const char *dir, const char *nom)
+{
+    ge_ds_cat(p, dir);
+    if (p->len && p->s[p->len - 1] != '/') ge_ds_ch(p, '/');
+    ge_ds_cat(p, nom);
+}
+
 static void kick(void)
 {
     if (Q.wake && !Q.busy && !Q.dead) event_active(Q.wake, 0, 0);
 }
 
+/* Ce qui attend et ce qui a été dit, gardé pour le prochain départ. */
+static void garder(void)
+{
+    if (!Q.al || !st_al_a_garder(Q.al)) return;
+    ge_ds p = {0}, t = {0};
+    chemin(&p, Q.dir, ETAT);
+    int r = !st_al_ecrire(Q.al, &t) || p.oom ? -ENOMEM : st_cf_replace_secret(p.s, t.s, t.len);
+    if (r) fprintf(stderr, "[alertes] état non enregistré : %s\n", strerror(-r));
+    ge_ds_free(&p);
+    ge_ds_free(&t);
+}
+
+static void reprendre(void)
+{
+    ge_ds p = {0}, t = {0};
+    chemin(&p, Q.dir, ETAT);
+    int r = p.oom ? -ENOMEM : st_cf_read_secret(p.s, ETAT_MAX, &t);
+    if (r == 0 && !st_al_lire(Q.al, t.s ? t.s : "", t.len, mono_ms()))
+        fprintf(stderr, "[alertes] état illisible, laissé de côté : %s\n", p.s);
+    else if (r && r != -ENOENT)
+        fprintf(stderr, "[alertes] état non relu : %s\n", strerror(-r));
+    ge_ds_free(&p);
+    ge_ds_free(&t);
+}
+
+void st_notify_oublier(const char *dir)
+{
+    ge_ds p = {0};
+    chemin(&p, dir, ETAT);
+    if (!p.oom) (void)st_cf_remove_secret(p.s);
+    ge_ds_free(&p);
+}
+
+static void deposer(const char *event, const char *key, const char *level, const char *message, bool suivie)
+{
+    if (!Q.enabled) return;
+    ge_ds at = {0};
+    st_notify_now_utc(&at);
+    st_note n = {event, key, level, message, at.s ? at.s : ""};
+    bool perdue = false;
+    bool ok = st_al_note(Q.al, &n, suivie, mono_ms(), &perdue);
+    ge_ds_free(&at);
+    if (!ok)
+        fprintf(stderr, "[alertes] file pleine ou mémoire épuisée, note écartée : %s %s\n", event, key);
+    else if (perdue)
+        fprintf(stderr, "[alertes] file pleine : une note plus ancienne, pas encore envoyée, est retirée\n");
+    if (Q.busy) garder(); /* sinon écrit dès que la boucle passe */
+    kick();
+}
+
+void st_notify_suivre(const char *event, const char *key, const char *level, const char *message)
+{
+    deposer(event, key, level, message, true);
+}
+
+void st_notify_inconnue(const char *chaine)
+{
+    if (Q.enabled) st_al_inconnue(Q.al, chaine, mono_ms());
+}
+
 void st_notify_publish(const char *event, const char *key, const char *level, const char *message)
 {
     if (!Q.enabled) return;
+    if (strcmp(event, "test") != 0) {
+        deposer(event, key, level, message, false);
+        return;
+    }
     if (Q.n >= QUEUE_MAX) {
         note_free(&Q.items[Q.head]);
         Q.head = (Q.head + 1) % QUEUE_MAX;
         Q.n--;
     }
     ge_ds at = {0};
-    now_utc(&at);
+    st_notify_now_utc(&at);
     note n = {st_strdup(event), st_strdup(key), st_strdup(level), st_strdup(message), st_ds_take(&at)};
     if (!n.event || !n.key || !n.level || !n.message || !n.at_utc) {
         note_free(&n);
@@ -117,7 +194,7 @@ void st_notify_alert_event(const sj *e)
         !sj_as_str(sj_get(e, "level"), &level, &c) || !sj_as_str(sj_get(e, "message"), &msg, &d))
         return;
     char *s1 = st_strndup(ev, a), *s2 = st_strndup(key, b), *s3 = st_strndup(level, c), *s4 = st_strndup(msg, d);
-    if (s1 && s2 && s3 && s4) st_notify_publish(s1, s2, s3, s4);
+    if (s1 && s2 && s3 && s4) st_notify_suivre(s1, s2, s3, s4);
     free(s1);
     free(s2);
     free(s3);
@@ -128,7 +205,8 @@ static sj *ostr(const char *s) { return s ? sj_str(s) : sj_null(); }
 
 bool st_notify_queue_status(sj *o)
 {
-    return sj_set(o, "enabled", sj_bool(Q.enabled)) && sj_set(o, "pending", sj_u64(Q.n)) &&
+    size_t attente = Q.n + (Q.al ? st_al_attente(Q.al) : 0);
+    return sj_set(o, "enabled", sj_bool(Q.enabled)) && sj_set(o, "pending", sj_u64(attente)) &&
            sj_set(o, "sent", sj_u64(Q.sent)) && sj_set(o, "failed", sj_u64(Q.failed)) &&
            sj_set(o, "last_sent", Q.last_sent ? sj_clone(Q.last_sent) : sj_null()) &&
            sj_set(o, "last_error", ostr(Q.last_error)) && sj_set(o, "journal_error", ostr(Q.journal_error));
@@ -253,6 +331,7 @@ static void channel_next(void);
 
 static void add_err(const char *e)
 {
+    Q.rates |= 1u << (Q.channel - 1); /* canal en cours, compté par channel_next */
     char **g = realloc(Q.errs, (Q.nerrs + 1) * sizeof *g);
     char *d = st_strdup(e);
     if (!g || !d) {
@@ -325,6 +404,7 @@ static void channel_next(void)
     const st_notify_config *c = Q.cfg;
     for (;;) {
         int k = Q.channel++;
+        if (k < (int)ST_AL_CANAUX && !(Q.canaux & 1u << k)) continue;
         if (k == 0 && c->ntfy) {
             char *tok;
             ge_ds e = {0};
@@ -442,7 +522,7 @@ static void journal(ge_ds *err)
 {
     st_note v = view(&Q.cur);
     ge_ds at = {0}, line = {0};
-    now_utc(&at);
+    st_notify_now_utc(&at);
     v.at_utc = at.s ? at.s : "";
     bool ok = st_notify_journal_line(&v, (const char *const *)Q.errs, Q.nerrs, &line, err);
     ge_ds_free(&at);
@@ -484,8 +564,27 @@ static void journal(ge_ds *err)
 
 static void pause_done(evutil_socket_t fd, short what, void *arg);
 
+static void envoi_fini(void);
+
+static void erreurs(ge_ds *d)
+{
+    for (size_t i = 0; i < Q.nerrs; i++) {
+        if (i) ge_ds_cat(d, " ; ");
+        ge_ds_cat(d, Q.errs[i]);
+    }
+}
+
 static void journal_and_record(void)
 {
+    /* Un nouvel essai encore raté ne remplit ni le journal ni les compteurs : seule la dernière erreur suit. */
+    if (Q.envoi.event && !Q.envoi.premier && Q.rates == Q.canaux) {
+        ge_ds e = {0};
+        erreurs(&e);
+        set_str(&Q.last_error, e.s ? e.s : "");
+        ge_ds_free(&e);
+        envoi_fini();
+        return;
+    }
     ge_ds je = {0};
     journal(&je);
     set_str(&Q.journal_error, je.len ? je.s : nullptr);
@@ -493,15 +592,14 @@ static void journal_and_record(void)
     /* record */
     if (!Q.nerrs) {
         Q.sent++;
-        set_str(&Q.last_error, nullptr);
+        /* un autre canal, laissé de côté le temps de son attente, peut être toujours en échec */
+        if (!Q.envoi.event) st_al_retabli(Q.al, Q.canaux);
+        if (!st_al_autre_en_echec(Q.al, Q.canaux)) set_str(&Q.last_error, nullptr);
         fprintf(stderr, "[alertes] envoyé : %s %s\n", Q.cur.event, Q.cur.key);
     } else {
         Q.failed++;
         ge_ds e = {0};
-        for (size_t i = 0; i < Q.nerrs; i++) {
-            if (i) ge_ds_cat(&e, " ; ");
-            ge_ds_cat(&e, Q.errs[i]);
-        }
+        erreurs(&e);
         fprintf(stderr, "[alertes] échec %s %s : %s\n", Q.cur.event, Q.cur.key, e.s ? e.s : "");
         ge_ds w = {0};
         st_ds_printf(&w, "[alertes] échec %s %s : %s", Q.cur.event, Q.cur.key, e.s ? e.s : "");
@@ -519,6 +617,13 @@ static void journal_and_record(void)
     } else {
         sj_free(o);
     }
+    envoi_fini();
+}
+
+static void envoi_fini(void)
+{
+    if (Q.envoi.event) st_al_resultat(Q.al, &Q.envoi, Q.rates, mono_ms());
+    garder();
     for (size_t i = 0; i < Q.nerrs; i++) free(Q.errs[i]);
     free(Q.errs);
     Q.errs = nullptr;
@@ -531,31 +636,50 @@ static void journal_and_record(void)
     event_add(Q.pause, &tv);
 }
 
-/* Boucle : la note suivante admise, ou l'attente. */
+/* Boucle : l'envoi d'essai suivant, sinon l'alerte suivante, sinon l'attente. */
 static void process(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     (void)arg;
     if (Q.busy || Q.dead) return;
-    while (Q.n) {
-        note n = Q.items[Q.head];
+    bool tard = false;
+    if (Q.n) {
+        Q.cur = Q.items[Q.head];
         Q.items[Q.head] = (note){0};
         Q.head = (Q.head + 1) % QUEUE_MAX;
         Q.n--;
-        st_note v = view(&n);
-        if (st_notify_admit(Q.cfg, &Q.quiet, &v, mono_ms())) {
-            Q.busy = true;
-            Q.cur = n;
-            Q.channel = 0;
-            ge_ds_catn(&Q.title, "", 0);
-            ge_ds_catn(&Q.body, "", 0);
-            st_notify_texts(Q.station, &v, &Q.title, &Q.body);
-            channel_next();
+        Q.canaux = st_al_canaux(Q.al);
+    } else {
+        uint64_t now = mono_ms(), reveil;
+        bool partir = st_al_choisir(Q.al, now, &Q.envoi, &reveil);
+        garder();
+        if (!partir) {
+            uint64_t ms = reveil > now ? reveil - now : 0;
+            struct timeval tv = {(time_t)(ms / 1000u), (suseconds_t)(ms % 1000u * 1000u)};
+            if (ms) event_add(Q.reveil, &tv);
             return;
         }
-        note_free(&n);
+        const st_al_envoi *e = &Q.envoi;
+        Q.cur = (note){st_strdup(e->event), st_strdup(e->key), st_strdup(e->level), st_strdup(e->message),
+                       st_strdup(e->at_utc)};
+        Q.canaux = e->canaux;
+        tard = e->tard;
     }
+    Q.busy = true;
+    Q.channel = 0;
+    Q.rates = 0;
+    if (!Q.cur.event || !Q.cur.key || !Q.cur.level || !Q.cur.message || !Q.cur.at_utc) {
+        Q.rates = Q.canaux; /* mémoire épuisée : refait plus tard */
+        envoi_fini();
+        return;
+    }
+    st_note v = view(&Q.cur);
+    ge_ds_catn(&Q.title, "", 0);
+    ge_ds_catn(&Q.body, "", 0);
+    st_notify_texts(Q.station, &v, &Q.title, &Q.body);
+    if (tard) st_ds_printf(&Q.body, " (constaté à %s)", Q.cur.at_utc);
+    channel_next();
 }
 
 static void pause_done(evutil_socket_t fd, short what, void *arg)
@@ -576,10 +700,13 @@ bool st_notify_run_start(struct event_base *base, const st_notify_config *cfg, c
     Q.station = st_strdup(station ? station : "");
     Q.wake = event_new(base, -1, 0, process, nullptr);
     Q.pause = evtimer_new(base, pause_done, nullptr);
-    if (!Q.dir || !Q.station || !Q.wake || !Q.pause) {
+    Q.reveil = evtimer_new(base, process, nullptr);
+    Q.al = st_al_new(cfg);
+    if (!Q.dir || !Q.station || !Q.wake || !Q.pause || !Q.reveil || !Q.al) {
         st_notify_run_stop();
         return false;
     }
+    reprendre();
     st_notify_publish("start", "start", "info", "station démarrée (version " CORE_VERSION ")");
     return true;
 }
@@ -593,9 +720,13 @@ void st_notify_run_stop(void)
         Q.head = (Q.head + 1) % QUEUE_MAX;
         Q.n--;
     }
+    /* un envoi coupé en route est refait au prochain départ */
+    if (Q.envoi.event) st_al_resultat(Q.al, &Q.envoi, Q.canaux, mono_ms());
+    garder();
+    st_al_free(Q.al);
     if (Q.wake) event_free(Q.wake);
+    if (Q.reveil) event_free(Q.reveil);
     if (Q.pause) event_free(Q.pause);
-    st_notify_quiet_free(&Q.quiet);
     sj_free(Q.last_sent);
     free(Q.last_error);
     free(Q.journal_error);
@@ -632,7 +763,7 @@ void st_notify_send_reset_mail(struct event_base *base, const st_notify_config *
     reset_ctx *r = calloc(1, sizeof *r);
     if (!r) return;
     ge_ds at = {0};
-    now_utc(&at);
+    st_notify_now_utc(&at);
     r->n = (note){st_strdup("reset"), st_strdup("securite"), st_strdup("warning"), st_strdup(body), st_ds_take(&at)};
     if (!r->n.event || !r->n.key || !r->n.level || !r->n.message || !r->n.at_utc) {
         note_free(&r->n);

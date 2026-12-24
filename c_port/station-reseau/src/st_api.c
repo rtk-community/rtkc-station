@@ -370,7 +370,9 @@ static void login_state(ctx_t *c, st_resp *out)
     }
 }
 
-static void garde_note(st_api *a, const char *title, const char *reason, const char *cause, const char *todo)
+/* `key` : clé de l'alerte envoyée, une par sujet (le silence de l'une ne retient pas l'autre). */
+static void garde_note(st_api *a, const char *key, const char *title, const char *reason, const char *cause,
+                       const char *todo)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -381,7 +383,7 @@ static void garde_note(st_api *a, const char *title, const char *reason, const c
     ge_ds_free(&at);
     ge_ds m = {0};
     st_ds_printf(&m, "%s : %s. Cause probable : %s. Que faire : %s", title, reason, cause, todo);
-    st_notify_publish("raised", "securite", "warning", m.s ? m.s : "");
+    st_notify_publish("raised", key, "warning", m.s ? m.s : "");
     ge_ds_free(&m);
 }
 
@@ -394,7 +396,7 @@ static void login_failed(st_api *a, const char *ip)
         ge_ds r = {0};
         st_ds_printf(&r, "adresse %s : connexion suspendue %llu s, puis attente doublée à chaque échec", ip,
                      (unsigned long long)secs);
-        garde_note(a, "Rafale d'échecs de connexion", r.s,
+        garde_note(a, "securite", "Rafale d'échecs de connexion", r.s,
                    "quelqu'un essaie des mots de passe sur la page de la station, ou un mot de passe oublié",
                    "si ce n'est pas vous, cherchez l'appareil à cette adresse sur votre réseau ; si c'est vous, "
                    "attendez, ou réinitialisez sur la machine : sudo rtkc-station --reset-password");
@@ -568,7 +570,8 @@ static void login_reset(ctx_t *c, st_resp *out)
             size_t n = st_sessions_rekey(&a->sessions, fp);
             ge_ds r = {0};
             st_ds_printf(&r, "depuis %s ; %zu appareil(s) déconnecté(s)", c->r->peer_ip, n);
-            garde_note(a, "Mot de passe réinitialisé par courriel", r.s, "mot de passe oublié",
+            garde_note(a, "securite:mot-de-passe", "Mot de passe réinitialisé par courriel", r.s,
+                       "mot de passe oublié",
                        "si personne ne l'a demandé, la boîte aux lettres des alertes est peut-être compromise : "
                        "réinitialisez sur la machine (sudo rtkc-station --reset-password)");
             ge_ds_free(&r);
