@@ -18,6 +18,8 @@
  * - secrets/ et receiver/ pris même si `dir` ou une sortie est rangée dans le dossier de la
  *   configuration ou de l'état ; fichiers nommés par la configuration pris où qu'ils soient ;
  *   un fichier illisible est écarté au lieu d'arrêter la sauvegarde ;
+ * - sous secrets/ et receiver/, tout ce qui n'est pas pris est dans `skipped` : élément qui ne se lit
+ *   pas, dossier caché, quatrième niveau de sous-dossier, « .part », autre qu'un fichier ordinaire ;
  * - `ok` avec un texte dans `error` : sauvegarde faite, mais archive incomplète ou purge impossible ;
  * - dépôt en panne : la boucle renvoie la même archive au lieu d'en refaire une à chaque essai ;
  * - aucun reste : « .part » effacé en cas d'échec, restes d'un arrêt effacés à la sauvegarde
@@ -72,7 +74,8 @@ typedef struct {
 [[nodiscard]] bool st_backup_collect(const char *config_dir, const char *state_dir, const char *const *exclude,
                                      size_t nex, st_bk_collected *c, ge_ds *err);
 /* Propre au C : ajoute les fichiers nommés par la configuration (chemins relatifs à son dossier) et
- * pas encore pris ; hors des deux dossiers, sous « ailleurs/ ». Trop gros ou illisible : écarté. */
+ * pas encore pris ; hors des deux dossiers, sous « ailleurs/ » et le chemin écrit dans la configuration (celui
+ * d'un lien, pas de sa cible). Trop gros ou illisible : écarté. */
 [[nodiscard]] bool st_backup_collect_named(const char *config_dir, const char *state_dir, const char *const *named,
                                            size_t n, st_bk_collected *c, ge_ds *err);
 /* Propre au C : ces fichiers dans une configuration (mots de passe, jetons, autorités de

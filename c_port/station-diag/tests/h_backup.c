@@ -279,6 +279,37 @@ static uint64_t oct(const uint8_t *p, size_t n)
     return v;
 }
 
+/* Écart voulu (st_backup.h) : le C signale les dossiers cachés et les sous-dossiers trop profonds de
+ * secrets/ et receiver/, que le Rust écarte sans rien dire. Ces lignes doivent être exactement celles
+ * de l'arbre posé ; elles sont ensuite retirées, pour comparer tout le reste à l'oracle. */
+static bool ecart_attendu(const char *conf, st_bk_collected *c)
+{
+    static const char *const OU[] = {"secrets/.cache", "receiver/a/b/c"};
+    static const char *const POURQUOI[] = {"dossier caché", "sous-dossier trop profond"};
+    bool ok = true;
+    for (size_t k = 0; k < 2; k++) {
+        char p[700];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", conf, OU[k]);
+        bool la = lstat(p, &st) == 0;
+        /* receiver/ posé comme lien : tout entier écarté, sans y entrer */
+        snprintf(p, sizeof p, "%s/receiver", conf);
+        if (k == 1 && lstat(p, &st) == 0 && S_ISLNK(st.st_mode)) la = false;
+        size_t vus = 0, j = 0;
+        for (size_t i = 0; i < c->ns; i++) {
+            if (!strcmp(c->skipped[i].rel, OU[k]) && !strcmp(c->skipped[i].why, POURQUOI[k])) {
+                vus++;
+                free(c->skipped[i].rel);
+            } else {
+                c->skipped[j++] = c->skipped[i];
+            }
+        }
+        c->ns = j;
+        ok = ok && vus == (la ? 1 : 0);
+    }
+    return ok;
+}
+
 static bool h_archive(tr_t *in, sb_t *out)
 {
     base_of("bk");
@@ -304,6 +335,7 @@ static bool h_archive(tr_t *in, sb_t *out)
         rm_rf(BASE);
         return true;
     }
+    C_CHECK(ecart_attendu(cd, &c), "sauvegarde : dossiers cachés ou trop profonds signalés, eux seuls");
     sb_tok(out, "ok");
     sb_u(out, c.nf);
     for (size_t k = 0; k < c.nf; k++) sb_xs(out, c.files[k].rel);

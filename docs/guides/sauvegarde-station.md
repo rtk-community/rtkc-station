@@ -14,7 +14,7 @@ Dans une archive **chiffrée** (programme `age`), la Station met :
 | Point de montage (`mountpoint`), casters, récepteurs, tous les réglages | `station.toml` |
 | Copies de `station.toml` d'**avant chaque correction** (on peut revenir en arrière) | à côté de `station.toml` |
 | Mots de passe, jetons, certificats | dossier `secrets/` |
-| Autres fichiers nommés dans `station.toml` (mot de passe, jeton ou certificat rangé hors de `secrets/`) | sous leur nom dans l'archive ; `ailleurs/` et leur chemin complet s'ils sont hors du dossier de la configuration |
+| Autres fichiers nommés dans `station.toml` (mot de passe, jeton ou certificat rangé hors de `secrets/`) | sous leur nom dans l'archive ; `ailleurs/` et le chemin écrit dans `station.toml` s'ils sont hors du dossier de la configuration |
 | Journaux (`corrections.jsonl`, `firmware.jsonl`, `backups.jsonl`…), curseurs du hub, sauvegardes de configuration des récepteurs | dossier d'état |
 
 **Pas sauvegardés** : les programmes, les firmwares des récepteurs, les enregistrements RINEX et
@@ -23,7 +23,10 @@ RTCM (trop gros ; pour eux, voir le réglage `push` d'une sortie `rinex` (`[[pip
 Si un fichier attendu n'a pas pu être lu (droits d'un autre compte, fichier trop gros), l'archive est
 faite avec tout le reste, et le résultat dit « archive incomplète », le nom du fichier et la raison :
 dans l'historique de la page **Sauvegardes**, dans `backups.jsonl` et dans le journal. À corriger :
-ce fichier manquerait à la restauration.
+ce fichier manquerait à la restauration. Dans `secrets/` et `receiver/`, sont aussi laissés de côté et
+signalés de la même façon : les dossiers cachés (nom qui commence par un point), les fichiers `.part`,
+les liens, et ce qui est rangé à plus de deux sous-dossiers de profondeur (`secrets/a/b/c/`). Un fichier
+nommé dans `station.toml` est pris même dans ces cas.
 
 ## 2. Pourquoi c'est sans risque d'envoyer ça dans un cloud
 
@@ -78,6 +81,12 @@ archives d'une autre. L'identifiant est tiré à la première sauvegarde et gard
   autres se retirent à la main.
 - Changement de nom de la Station : les archives à l'ancien nom ne sont plus effacées, à retirer à
   la main.
+- Station réinstallée, ou dossier d'état perdu : la Station prend un nouvel identifiant. Les archives
+  d'avant restent, dans `dir` comme dans le cloud ; gardez-les tant que la nouvelle installation n'est
+  pas contrôlée, puis retirez-les à la main.
+- Dossier d'état plein ou en lecture seule : l'historique dit que l'identifiant n'a pas pu être
+  enregistré. Si la Station redémarre avant que ce soit réparé, les archives faites pendant la panne
+  sont aussi à retirer à la main. Fichier `sauvegarde-id` abîmé : il est remplacé, et l'historique le dit.
 - Carte SD recopiée pour une deuxième Station : effacez `sauvegarde-id` sur la copie, Station
   arrêtée, sinon les deux ont le même identifiant.
 
@@ -127,8 +136,14 @@ confidentialité si la base n'est pas qu'à vous.
 Sur la Station :
 
 ```bash
-rtkc-station --backup-now
+sudo -u rtkc env STATION_BASE_DIR=/var/lib/rtkc-station \
+  rtkc-station --config /etc/rtkc-station/station.toml --backup-now
 ```
+
+C'est le compte et le dossier d'état du service : la copie contient tout, et elle compte dans les `keep`
+archives gardées. Sans `STATION_BASE_DIR`, la commande prend le dossier de `station.toml` comme dossier
+d'état : elle oublie les journaux, et range ses archives sous un autre identifiant, que le service
+n'efface pas.
 
 L'état (dernière sauvegarde, destinations, erreur éventuelle) s'affiche en bas de l'onglet **État**
 de la Station ; le détail est dans `backups.jsonl`. Vérifiez que l'archive apparaît dans le dossier

@@ -9,12 +9,14 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/capability.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -71,6 +73,18 @@ static void vide(void)
     texte(ch("etat/receiver/config.json"), "{}");
     texte(ch("etat/%s", "sauvegarde-id"), ID "\n");
     texte(ch("rclone/ctl"), "");
+}
+
+/* Droits des fichiers appliqués aussi à root (comme au compte du service), ou rendus. */
+static void droits_ordinaires(bool oui)
+{
+    if (geteuid() != 0) return;
+    struct __user_cap_header_struct h = {.version = _LINUX_CAPABILITY_VERSION_3};
+    struct __user_cap_data_struct d[2] = {0};
+    const uint32_t b = 1u << CAP_DAC_OVERRIDE | 1u << CAP_DAC_READ_SEARCH;
+    bool ok = syscall(SYS_capget, &h, d) == 0;
+    d[0].effective = oui ? d[0].effective & ~b : d[0].effective | (d[0].permitted & b);
+    C_CHECK(ok && syscall(SYS_capset, &h, d) == 0, "purge : droits de root retirés ou rendus");
 }
 
 /* Fichiers d'un dossier dont le nom contient `motif` ; le dernier dans `nom` (nullable). */
@@ -152,6 +166,9 @@ static const char *const ETRANGERS[] = {
     "rtkc-station-base-20200109T000000Z" EXT,                /* même nom, ancien, pas au journal */
     "rtkc-station-base-" ID "-20200101T000000Z-copie" EXT,   /* date pas seule */
     "rtkc-station-base-" ID "-2020" EXT,
+    "rtkc-station-base-" ID "-2020010aT000000Z" EXT,         /* bonne longueur, pas une date */
+    "rtkc-station-base-" ID "-20200101T00000xZ" EXT,
+    "rtkc-station-base-" ID "-20200101-000000Z" EXT,
     "rtkc-station-base-" ID "-20200101T000000Z" EXT ".vieux",
 };
 #define NE (sizeof ETRANGERS / sizeof ETRANGERS[0])
@@ -253,7 +270,89 @@ static void c_identifiant(void)
     /* illisible : un neuf, la sauvegarde se fait */
     texte(ch("etat/%s", "sauvegarde-id"), "../../x\n");
     jouer(&cfg, "Ma base", nullptr, 0);
-    C_CHECK(R.ok && !strstr(R.file, "/") && !R.error[0], "identifiant : fichier abîmé remplacé");
+    C_CHECK(R.ok && !strstr(R.file, "/") &&
+                strstr(R.error, "identifiant des sauvegardes illisible, remplacé") == R.error,
+            "identifiant : fichier abîmé remplacé, et c'est dit");
+    jouer(&cfg, "Ma base", nullptr, 0);
+    C_CHECK(R.ok && !R.error[0], "identifiant : remplacement dit une seule fois");
+    /* dossier d'état en lecture seule : un seul identifiant, gardé une fois la panne finie */
+    vide();
+    unlink(ch("etat/%s", "sauvegarde-id"));
+    char noms[3][256];
+    for (int k = 0; k < 3; k++) {
+        if (k) usleep(1050000); /* nom daté à la seconde */
+        (void)chmod(ch("etat"), k < 2 ? 0555 : 0755);
+        droits_ordinaires(true);
+        jouer(&cfg, "Ma base", nullptr, 0);
+        droits_ordinaires(false);
+        (void)chmod(ch("etat"), 0755);
+        snprintf(noms[k], sizeof noms[k], "%s", R.file);
+        C_CHECK(R.ok && !!strstr(R.error, "identifiant des sauvegardes non enregistré") == (k < 2),
+                "identifiant : non enregistré, dit pendant la panne seulement");
+    }
+    size_t pre = strlen("rtkc-station-ma-base-") + 16;
+    C_CHECK(!strncmp(noms[0], noms[1], pre) && !strncmp(noms[0], noms[2], pre) && la(ch("etat/%s", "sauvegarde-id")),
+            "identifiant : le même pendant la panne et après");
+    C_CHECK(combien(usb, EXT, nullptr, 0) == 1 && la(ch("usb/%s", noms[2])),
+            "identifiant : les archives faites pendant la panne sont purgées");
+}
+
+/* Sous secrets/ et receiver/, rien n'est laissé de côté sans le dire. */
+static void c_muets(void)
+{
+    vide();
+    char usb[512];
+    snprintf(usb, sizeof usb, "%s", ch("usb"));
+    st_backup_config b = regle(usb, nullptr, 9);
+    /* dossier lisible mais non traversable : les noms se lisent, pas les fichiers */
+    (void)chmod(ch("etat/receiver"), 0600);
+    droits_ordinaires(true);
+    jouer(&b, "Base", nullptr, 0);
+    droits_ordinaires(false);
+    (void)chmod(ch("etat/receiver"), 0755);
+    C_CHECK(R.ok && R.skipped == 1 && strstr(R.error, "archive incomplète, 1 élément") &&
+                strstr(R.error, "etat/receiver/config.json (") && contient(usb, "secrets/jeton"),
+            "dossier non traversable : ses fichiers sont dits manquants");
+    /* sous-dossier illisible */
+    (void)mkdir(ch("conf/secrets/a"), 0755);
+    texte(ch("conf/secrets/a/f"), "F");
+    (void)chmod(ch("conf/secrets/a"), 0);
+    droits_ordinaires(true);
+    jouer(&b, "Base", nullptr, 0);
+    droits_ordinaires(false);
+    (void)chmod(ch("conf/secrets/a"), 0755);
+    C_CHECK(R.ok && R.skipped == 1 && strstr(R.error, "secrets/a/ (") && contient(usb, "secrets/jeton"),
+            "sous-dossier illisible : dit, le reste est archivé");
+    /* dossier d'état inaccessible */
+    vide();
+    (void)mkdir(ch("clos"), 0755);
+    (void)mkdir(ch("clos/etat"), 0755);
+    (void)chmod(ch("clos"), 0);
+    st_bk_collected c;
+    ge_ds e = {0};
+    droits_ordinaires(true);
+    bool ok = st_backup_collect(ch("conf"), ch("clos/etat"), nullptr, 0, &c, &e);
+    droits_ordinaires(false);
+    (void)chmod(ch("clos"), 0755);
+    C_CHECK(ok && c.ns == 1 && !strcmp(c.skipped[0].rel, "etat"), "dossier d'état inaccessible : dit");
+    if (ok) st_bk_collected_free(&c);
+    ge_ds_free(&e);
+    /* écartés par nature */
+    static const char *const REP[] = {"secrets/a", "secrets/a/b", "secrets/a/b/c", "secrets/.cache", ".git"};
+    for (size_t k = 0; k < 5; k++) (void)mkdir(ch("conf/%s", REP[k]), 0755);
+    static const char *const FIC[] = {"secrets/a/b/f", "secrets/a/b/c/f", "secrets/.cache/f", ".git/f", "secrets/k.part",
+                                      "secrets/nomme.part", "secrets/x" EXT ".part", "x.part"};
+    for (size_t k = 0; k < 8; k++) texte(ch("conf/%s", FIC[k]), "x");
+    C_CHECK(mkfifo(ch("conf/secrets/tube"), 0600) == 0, "écarts : tube posé");
+    const char *nomme = "secrets/nomme.part";
+    jouer(&b, "Base", &nomme, 1);
+    C_CHECK(R.ok && R.skipped == 4 && strstr(R.error, "archive incomplète, 4 élément") &&
+                strstr(R.error, "secrets/.cache (dossier caché)") &&
+                strstr(R.error, "secrets/a/b/c (sous-dossier trop profond)") &&
+                strstr(R.error, "secrets/k.part (fichier inachevé)") &&
+                strstr(R.error, "secrets/tube (pas un fichier ordinaire)"),
+            "écarts : dossier caché, trop profond, .part et tube dits");
+    C_CHECK(contient(usb, "secrets/a/b/f") && contient(usb, nomme), "écarts : le reste est pris, et le .part nommé");
 }
 
 /* Archives rangées dans le dossier de la configuration ou de l'état : rien ne manque. */
@@ -328,6 +427,22 @@ static void c_nommes(void)
     C_CHECK(R.ok && contient(usb, "caster.pwd") && contient(usb, "ma-base.conf") && contient(usb, "secrets/lien") &&
                 contient(usb, "secrets/jeton"),
             "fichiers nommés : dans l'archive");
+    /* lien nommé par son chemin complet ou par « .. », hors du dossier : au chemin écrit, pas à celui
+     * de sa cible */
+    C_CHECK(symlink("cible", ch("dehors/lien")) == 0, "fichiers nommés : lien hors du dossier posé");
+    const char *w[] = {ch("dehors/lien"), "../dehors/ac.crt", ch("conf/secrets/lien")};
+    st_bk_collected c;
+    ge_ds e = {0};
+    ok = st_backup_collect(ch("conf"), ch("etat"), nullptr, 0, &c, &e) &&
+         st_backup_collect_named(ch("conf"), ch("etat"), w, 3, &c, &e);
+    size_t vus = 0;
+    for (size_t k = 0; ok && k < c.nf; k++)
+        vus += !strncmp(c.files[k].rel, "ailleurs", 8) &&
+               (!strcmp(c.files[k].rel + 8, w[0]) || !strcmp(c.files[k].rel + 8, ch("dehors/ac.crt")));
+    for (size_t k = 0; ok && k < c.nf; k++) vus += !strcmp(c.files[k].rel, "secrets/lien");
+    C_CHECK(ok && vus == 3 && c.ns == 0, "fichiers nommés : un lien garde le chemin écrit dans la configuration");
+    if (ok) st_bk_collected_free(&c);
+    ge_ds_free(&e);
     char rel[600];
     snprintf(rel, sizeof rel, "ailleurs%s", ch("dehors/ac.crt"));
     C_CHECK(contient(usb, rel), "fichiers nommés : fichier d'un autre dossier, sous ailleurs/");
@@ -360,19 +475,16 @@ static void c_illisible(void)
     st_bk_collected_free(&c);
     ge_ds_free(&e);
     ge_ds_free(&a);
-    /* droits refusés (sans effet pour root) */
+    /* droits refusés */
     vide();
     texte(ch("conf/station.toml.vieux"), "x");
     (void)chmod(ch("conf/station.toml.vieux"), 0);
-    int fd = open(ch("conf/station.toml.vieux"), O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        close(fd);
-        return;
-    }
     char usb[512];
     snprintf(usb, sizeof usb, "%s", ch("usb"));
     st_backup_config b = regle(usb, nullptr, 3);
+    droits_ordinaires(true);
     jouer(&b, "Base", nullptr, 0);
+    droits_ordinaires(false);
     C_CHECK(R.ok && R.skipped == 1 && strstr(R.error, "station.toml.vieux (") && contient(usb, "secrets/jeton"),
             "fichier d'un autre compte : écarté, sauvegarde faite et avis");
 }
@@ -420,6 +532,11 @@ static void c_restes(void)
     st_bk_run *r = st_backup_run_once(eb, &rem, "Base", ch("conf"), ch("etat"), nullptr, 0, fini, nullptr);
     (void)event_base_loop(eb, EVLOOP_ONCE);
     C_CHECK(combien(ch("etat/sauvegardes-envoi"), EXT, nullptr, 0) == 1, "restes : envoi en cours");
+    /* une autre sauvegarde (demandée à la main) pendant cet envoi ne lui retire pas son archive */
+    jouer(&b, "Base", nullptr, 0);
+    C_CHECK(R.ok && combien(ch("etat/sauvegardes-envoi"), EXT, nullptr, 0) == 1,
+            "restes : archive en cours d'envoi gardée par une autre sauvegarde");
+    R.b = eb;
     st_backup_run_cancel(r);
     event_base_free(eb);
     C_CHECK(combien(ch("etat/sauvegardes-envoi"), "", nullptr, 0) == 0, "restes : envoi abandonné, archive effacée");
@@ -477,6 +594,17 @@ static void echeance(attente *w)
     C_CHECK(!st_backup_loop_busy(w->l), "dépôt en panne : sauvegarde terminée");
 }
 
+/* Archive la plus récente de `ID` dans un dossier. */
+static void dernier(const char *dir, char *nom, size_t cap)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    nom[0] = 0;
+    while (d && (e = readdir(d)))
+        if (strstr(e->d_name, "-" ID "-") && strcmp(e->d_name, nom) > 0) snprintf(nom, cap, "%s", e->d_name);
+    if (d) closedir(d);
+}
+
 static void c_panne(void)
 {
     vide();
@@ -527,6 +655,15 @@ static void c_panne(void)
     C_CHECK(!la(ch("usb/%s", nom)) && !la(ch("usb/rtkc-station-base-" ID "-20200103T000000Z" EXT)),
             "sauvegarde demandée à la main : une archive neuve");
     ge_ds_free(&why);
+    /* panne plus longue que `every_h` : une archive neuve, pas toujours la même */
+    char avant[256] = "", apres[256] = "";
+    echeance(&w);
+    dernier(usb, avant, sizeof avant);
+    cfg.every_h = 0;
+    usleep(1050000);
+    echeance(&w);
+    dernier(usb, apres, sizeof apres);
+    C_CHECK(avant[0] && strcmp(avant, apres) < 0, "dépôt en panne plus de every_h : une archive neuve est faite");
     st_backup_loop_stop(w.l);
     if (w.moi) event_free(w.moi);
     event_base_free(w.b);
@@ -558,6 +695,7 @@ void c_bk_purge(void)
         c_dossier();
         c_nommes();
         c_illisible();
+        c_muets();
         c_restes();
         c_panne();
     }

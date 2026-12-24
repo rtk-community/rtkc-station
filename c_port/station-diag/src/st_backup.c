@@ -196,7 +196,9 @@ void st_bk_collected_free(st_bk_collected *c)
     *c = (st_bk_collected){0};
 }
 
-static const char LIEN[] = "lien symbolique", GROS[] = "plus de 4 Mio";
+static const char LIEN[] = "lien symbolique", GROS[] = "plus de 4 Mio", PART[] = "fichier inachevé",
+                  CACHE[] = "dossier caché", PROFOND[] = "sous-dossier trop profond",
+                  PAS_FICHIER[] = "pas un fichier ordinaire";
 
 static bool add_skip(st_bk_collected *c, const char *rel, const char *why)
 {
@@ -208,6 +210,12 @@ static bool add_skip(st_bk_collected *c, const char *rel, const char *why)
     if (!nv[c->ns].rel) return false;
     c->ns++;
     return true;
+}
+
+/* Élément qui ne se lit pas (droits, support abîmé) : écarté et signalé. Disparu entre-temps : rien. */
+static bool add_unread(st_bk_collected *c, const char *rel, int e)
+{
+    return e == ENOENT || add_skip(c, rel, strerror(e));
 }
 
 /* Fichier à archiver (chemin et nom dans l'archive repris). */
@@ -241,7 +249,7 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
     if (!d) {
         int e = errno;
         /* sous-dossier illisible : écarté et signalé, le reste est sauvegardé */
-        if (depth > 0) return e == ENOENT || add_skip(c, rel, strerror(e));
+        if (depth > 0) return add_unread(c, rel, e);
         st_ds_printf(err, "lecture de %s: ", dir);
         io_err(err, e);
         return false;
@@ -249,7 +257,8 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
     char **names = nullptr;
     size_t nn = 0;
     struct dirent *e;
-    while ((e = readdir(d))) {
+    /* errno remis à zéro : une lecture coupée en route ne passe pas pour la fin du dossier */
+    while (errno = 0, (e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         char **nv = realloc(names, (nn + 1) * sizeof *nv);
         if (!nv) break;
@@ -257,9 +266,10 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         names[nn] = st_strdup(e->d_name);
         if (names[nn]) nn++;
     }
+    int cut = errno;
     closedir(d);
     if (nn > 1) qsort(names, nn, sizeof *names, cmp_name);
-    bool ok = true;
+    bool ok = !cut || add_unread(c, *rel ? rel : ".", cut);
     for (size_t k = 0; ok && k < nn; k++) {
         ge_ds nm = {0}, path = {0}, r = {0};
         sd_lossy(&nm, names[k], strlen(names[k]));
@@ -267,16 +277,23 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         ge_ds_cat(&r, rel);
         ge_ds_catn(&r, nm.s, nm.len);
         struct stat st;
+        /* pris au premier niveau, ou n'importe quoi sous secrets/ et receiver/ */
+        bool dir_ok = depth > 0 || !strcmp(nm.s, "secrets") || !strcmp(nm.s, "receiver");
         if (lstat(path.s, &st) != 0) {
+            int no = errno;
+            if (dir_ok || keep_file(nm.s)) ok = add_unread(c, r.s, no);
         } else if (S_ISLNK(st.st_mode)) {
             ok = add_skip(c, r.s, LIEN);
         } else if (S_ISDIR(st.st_mode)) {
-            bool skip = nm.s[0] == '.' || (depth == 0 && strcmp(nm.s, "secrets") && strcmp(nm.s, "receiver")) ||
-                        depth >= 3;
-            if (!skip) {
+            bool skip = !dir_ok || nm.s[0] == '.' || depth >= 3;
+            if (skip) {
+                if (dir_ok) ok = add_skip(c, r.s, nm.s[0] == '.' ? CACHE : PROFOND);
+            } else {
                 char rp[PATH_MAX];
                 if (!realpath(path.s, rp)) {
+                    int no = errno;
                     skip = true;
+                    ok = add_unread(c, r.s, no);
                 } else {
                     for (size_t x = 0; x < nex && !skip; x++) skip = path_under(rp, ex[x]);
                     /* secrets/ ou receiver/ en entier : jamais oublié sans le dire */
@@ -287,8 +304,13 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
                 ge_ds_ch(&r, '/');
                 ok = walk(path.s, r.s, depth + 1, ex, nex, c, err);
             }
-        } else if (!S_ISREG(st.st_mode) || ends_with(nm.s, ST_BACKUP_EXT) || ends_with(nm.s, ".part") ||
-                   (depth == 0 && !keep_file(nm.s))) {
+        } else if (depth == 0 && (!S_ISREG(st.st_mode) || !keep_file(nm.s))) {
+        } else if (ends_with(nm.s, ST_BACKUP_EXT) || ends_with(nm.s, ST_BACKUP_EXT ".part")) {
+            /* les sauvegardes elles-mêmes */
+        } else if (!S_ISREG(st.st_mode)) {
+            ok = add_skip(c, r.s, PAS_FICHIER);
+        } else if (ends_with(nm.s, ".part")) {
+            if (depth > 0) ok = add_skip(c, r.s, PART);
         } else if ((uint64_t)st.st_size > ST_BACKUP_MAX_FILE) {
             ok = add_skip(c, r.s, GROS);
         } else {
@@ -343,7 +365,12 @@ bool st_backup_collect(const char *config_dir, const char *state_dir, const char
         ok = false;
     }
     if (ok) ok = walk(cd, "", 0, ex, ne, c, err);
-    if (ok && realpath(sdir, sd) && strcmp(sd, cd) != 0 && !path_under(sd, cd)) ok = walk(sd, "etat/", 0, ex, ne, c, err);
+    if (ok) {
+        if (!realpath(sdir, sd))
+            ok = add_unread(c, "etat", errno);
+        else if (strcmp(sd, cd) != 0 && !path_under(sd, cd))
+            ok = walk(sd, "etat/", 0, ex, ne, c, err);
+    }
     for (size_t k = 0; k < ne; k++) free(ex[k]);
     free(ex);
     if (!ok) {
@@ -377,26 +404,57 @@ static bool rel_norm(ge_ds *d, const char *p)
     return d->len > from;
 }
 
+/* Chemin réel de `path`, sans suivre un lien qui en serait le dernier élément. */
+static bool real_parent(ge_ds *out, const char *path)
+{
+    const char *b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+    char rp[PATH_MAX];
+    if (!*b || !strcmp(b, ".") || !strcmp(b, "..")) {
+        if (!realpath(path, rp)) return false;
+        ge_ds_cat(out, rp);
+        return true;
+    }
+    char *dir = b == path ? st_strdup(".") : st_strndup(path, (size_t)(b - path));
+    bool ok = dir && realpath(dir, rp);
+    free(dir);
+    if (ok) sd_join(out, rp, b);
+    return ok;
+}
+
 /* Nom dans l'archive d'un fichier nommé par la configuration : son chemin dans le dossier de la
- * configuration, « etat/… » dans celui de l'état, sinon « ailleurs/ » et son chemin complet. */
+ * configuration, « etat/… » dans celui de l'état, sinon « ailleurs/ » et son chemin complet. Un lien
+ * garde le chemin écrit dans la configuration : c'est là que la Station le cherchera. */
 static bool named_rel(ge_ds *r, const char *cdir, const char *sdir, const char *named)
 {
     if (named[0] != '/' && rel_norm(r, named)) return true;
-    ge_ds p = {0};
+    ge_ds p = {0}, rp = {0};
     sd_join(&p, cdir, named);
-    char rp[PATH_MAX], cd[PATH_MAX], sd[PATH_MAX];
-    bool ok = p.s && realpath(p.s, rp);
+    char cd[PATH_MAX], sd[PATH_MAX];
+    bool ok = p.s && real_parent(&rp, p.s) && rp.s;
     ge_ds_free(&p);
-    if (!ok) return false;
     ds_vide(r);
-    if (realpath(cdir, cd) && path_under(rp, cd)) return rel_norm(r, rp + strlen(cd));
-    if (realpath(sdir, sd) && path_under(rp, sd)) {
+    if (!ok) {
+    } else if (realpath(cdir, cd) && path_under(rp.s, cd)) {
+        ok = rel_norm(r, rp.s + strlen(cd));
+    } else if (realpath(sdir, sd) && path_under(rp.s, sd)) {
         ge_ds_cat(r, "etat/");
-        return rel_norm(r, rp + strlen(sd));
+        ok = rel_norm(r, rp.s + strlen(sd));
+    } else {
+        ge_ds_cat(r, "ailleurs/");
+        ok = named[0] == '/' && rel_norm(r, named);
+        if (!ok) {
+            ds_vide(r);
+            ge_ds_cat(r, "ailleurs/");
+            ok = rel_norm(r, rp.s);
+        }
     }
-    ge_ds_cat(r, "ailleurs/");
-    return rel_norm(r, rp);
+    ge_ds_free(&rp);
+    return ok;
 }
+
+/* Écarté par sa seule nature, pas parce qu'il ne se lit pas : nommé par la configuration, il est pris. */
+static bool skip_by_kind(const char *why) { return !strcmp(why, LIEN) || !strcmp(why, PART); }
 
 bool st_backup_collect_named(const char *config_dir, const char *state_dir, const char *const *named, size_t n,
                              st_bk_collected *c, ge_ds *err)
@@ -419,13 +477,13 @@ bool st_backup_collect_named(const char *config_dir, const char *state_dir, cons
         }
         bool seen = false;
         for (size_t j = 0; j < c->nf && !seen; j++) seen = !strcmp(c->files[j].rel, r.s);
-        for (size_t j = 0; j < c->ns && !seen; j++) seen = !strcmp(c->skipped[j].rel, r.s) &&
-            strcmp(c->skipped[j].why, LIEN);
+        for (size_t j = 0; j < c->ns && !seen; j++)
+            seen = !strcmp(c->skipped[j].rel, r.s) && !skip_by_kind(c->skipped[j].why);
         if (seen) {
         } else if (e) {
             ok = add_skip(c, r.s, strerror(e));
         } else if (!S_ISREG(st.st_mode)) {
-            ok = add_skip(c, r.s, "pas un fichier ordinaire");
+            ok = add_skip(c, r.s, PAS_FICHIER);
         } else if ((uint64_t)st.st_size > ST_BACKUP_MAX_FILE) {
             ok = add_skip(c, r.s, GROS);
         } else {
@@ -1667,8 +1725,11 @@ static void clean_leftovers(const st_bk_run *r, const char *dir, const char *out
 
 /* Identifiant de cette Station dans le nom de ses archives : tiré une fois, gardé dans le dossier
  * d'état (sans extension : il n'entre pas dans l'archive, une autre Station remise à partir d'elle
- * aura le sien). Faux si le tirage échoue ; *kept faux si le fichier n'a pas pu être écrit
- * (identifiant valable pour cette sauvegarde seulement : rien d'ancien n'est alors effacé). */
+ * aura le sien). Faux si le tirage échoue ; *kept faux si le fichier n'a pas pu être écrit : le même
+ * identifiant sert alors jusqu'à l'arrêt du programme, et il est enregistré dès que c'est possible.
+ * *replaced : un fichier illisible ou abîmé a été remplacé. */
+static char ID_PENDING[ST_BACKUP_ID_LEN + 1];
+
 static bool id_read(const char *path, char out[ST_BACKUP_ID_LEN + 1])
 {
     size_t n;
@@ -1683,17 +1744,25 @@ static bool id_read(const char *path, char out[ST_BACKUP_ID_LEN + 1])
     return ok;
 }
 
-static bool backup_id(const char *state_dir, char out[ST_BACKUP_ID_LEN + 1], bool *kept)
+static bool backup_id(const char *state_dir, char out[ST_BACKUP_ID_LEN + 1], bool *kept, bool *replaced)
 {
     ge_ds p = {0}, tmp = {0};
     sd_join(&p, state_dir, ST_BACKUP_ID_FILE);
     st_ds_printf(&tmp, "%s.%ld.tmp", p.s ? p.s : "", (long)getpid());
     *kept = p.s && id_read(p.s, out);
     bool ok = *kept;
+    *replaced = false;
     if (!ok) {
-        unsigned char rnd[ST_BACKUP_ID_LEN / 2];
-        ok = RAND_bytes(rnd, sizeof rnd) == 1;
-        for (size_t k = 0; ok && k < sizeof rnd; k++) snprintf(out + 2 * k, 3, "%02x", rnd[k]);
+        struct stat st;
+        bool there = p.s && lstat(p.s, &st) == 0;
+        if (ID_PENDING[0]) {
+            memcpy(out, ID_PENDING, sizeof ID_PENDING);
+            ok = true;
+        } else {
+            unsigned char rnd[ST_BACKUP_ID_LEN / 2];
+            ok = RAND_bytes(rnd, sizeof rnd) == 1;
+            for (size_t k = 0; ok && k < sizeof rnd; k++) snprintf(out + 2 * k, 3, "%02x", rnd[k]);
+        }
         unlink(tmp.s);
         int fd = ok ? open(tmp.s, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644) : -1;
         if (fd >= 0) {
@@ -1705,7 +1774,10 @@ static bool backup_id(const char *state_dir, char out[ST_BACKUP_ID_LEN + 1], boo
             *kept = w && rename(tmp.s, p.s) == 0 && id_read(p.s, out);
             if (!*kept) unlink(tmp.s);
         }
+        *replaced = *kept && there;
+        if (ok && !*kept) memcpy(ID_PENDING, out, sizeof ID_PENDING);
     }
+    if (*kept) ID_PENDING[0] = 0;
     ge_ds_free(&p);
     ge_ds_free(&tmp);
     return ok;
@@ -1928,12 +2000,15 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
     ge_ds slug = {0}, name = {0}, tmp = {0}, dir = {0}, file = {0}, part = {0};
     st_backup_slug(&slug, r->station);
     r->slug = st_ds_take(&slug);
-    bool kept = false;
-    if (!r->slug || !backup_id(r->state_dir, r->id, &kept)) {
+    bool kept = false, replaced = false;
+    if (!r->slug || !backup_id(r->state_dir, r->id, &kept, &replaced)) {
         free(pks);
         finish(r, "identifiant des sauvegardes : tirage impossible (OpenSSL)");
         return;
     }
+    if (replaced)
+        avis_add(r, "identifiant des sauvegardes illisible, remplacé : les archives qui portent l'ancien ne "
+                    "seront plus effacées, à retirer à la main");
     if (r->resend.file) {
         /* même archive que l'essai précédent : aucune copie locale de plus, aucune place prise */
         free(pks);
