@@ -15,15 +15,15 @@ signature avant d'installer. Tant que la clé de publication n'est pas créée e
 paquet publié.
 
 **État de la clé de publication :** il est écrit à un seul endroit, la première ligne du
-paragraphe 8. Tant qu'elle dit « aucune », aucune version ne peut être créée ni installée en
-ligne.
+paragraphe 8. La clé y est en service depuis le 23 décembre 2026. Si cette ligne disait
+« aucune », aucune version ne pourrait être créée ni installée en ligne.
 
-**État du flux au moment où cette page est écrite :** il n'a encore jamais tourné dans GitHub. Sa
-syntaxe et ses scripts ont été contrôlés, la signature et sa vérification ont été essayées avec
-des clés jetables, mais la construction réelle des paquets (docker, image Alpine, compilation
-croisée), le passage des paquets d'une tâche à l'autre et la lecture des règles de
-l'environnement dans GitHub n'ont pas été rejoués. Le premier lancement doit donc être un **essai
-à blanc** (paragraphe 4, étape 3).
+**État du flux au moment où cette page est écrite :** il a tourné deux fois dans GitHub, le
+23 décembre 2026 : un essai à blanc sur `main`, puis l'étiquette `v1.0.0-rc.1`. Cette seconde
+fois, il a construit les trois paquets, les a passés d'une tâche à l'autre, a lu les règles de
+l'environnement, a signé `SHA256SUMS` avec la clé de publication et a préparé le brouillon. La
+version candidate 1.0.0-rc.1 a ensuite été publiée à la main (« pre-release »). Avant chaque
+étiquette, on fait toujours un **essai à blanc** (paragraphe 4, étape 3).
 
 ## 1. Ce que fait le flux, et qui fait quoi
 
@@ -516,15 +516,16 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   avec `--version`, seul le relèvement de `VERSION_MINIMALE` (paragraphe 8) écarte une version
   retirée. Et une copie ancienne d'`install.sh` garde son ancienne version minimale : reprenez
   toujours le script dans le dépôt.
-- **Contrôle des règles de l'environnement : jamais joué dans GitHub.**
-  `tools/environnement_publication.py` a été essayé sur des réponses écrites pour l'essai, d'après
-  la forme documentée de l'API de GitHub. Si le jeton du flux n'a pas le droit de lire ces
-  règles, ou si la forme réelle diffère, le flux s'arrête avant de construire, sans rien signer :
-  cela se verra à la première étiquette, pas à l'essai à blanc (qui ne fait pas ce contrôle).
-- **Passage des paquets entre les tâches : jamais joué dans GitHub.** Les versions des actions
-  `upload-artifact` et `download-artifact` sont fixées par leur empreinte, relevée dans leurs
-  dépôts ; leur fonctionnement réel dans ce flux se verra à la première étiquette (un essai à
-  blanc ne dépose rien).
+- **Contrôle des règles de l'environnement : joué une seule fois dans GitHub**, pour l'étiquette
+  `v1.0.0-rc.1`, où il a passé (avant de construire, puis avant de signer). Avant cela,
+  `tools/environnement_publication.py` n'avait été essayé que sur des réponses écrites pour
+  l'essai, d'après la forme documentée de l'API de GitHub. Si le jeton du flux n'a pas le droit de
+  lire ces règles, ou si la forme des réponses change, le flux s'arrête avant de construire, sans
+  rien signer : cela se voit à l'étiquette, pas à l'essai à blanc (qui ne fait pas ce contrôle).
+- **Passage des paquets entre les tâches : joué une seule fois dans GitHub**, pour l'étiquette
+  `v1.0.0-rc.1`. Les versions des actions `upload-artifact` et `download-artifact` sont fixées
+  par leur empreinte, relevée dans leurs dépôts. Un essai à blanc ne dépose rien : ce passage ne
+  se voit qu'à l'étiquette.
 - **Raspberry Pi 1, Zero et Zero W (`armv6l`) : aucun paquet.** Voir le tableau du paragraphe 5.
 - **Installation en ligne : jamais essayée contre GitHub.** `deploy/station/install.sh` et le
   flux utilisent la même forme d'étiquette, `vX.Y.Z` (l'ancienne forme `station-vX.Y.Z` n'existe
@@ -532,11 +533,12 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   téléchargement est simulé : les fonctions de téléchargement du script sont remplacées par la
   lecture d'un dossier local, pour une version définitive et pour une candidate `X.Y.Z-rc.N`.
   Aucune requête HTTP n'est faite, aucune redirection réelle n'est suivie, et l'architecture de
-  la machine n'est pas détectée par l'essai ; le téléchargement réel ne pourra être essayé
-  qu'après la première version publiée. Trois limites : sans `--version`, le script suit la « dernière version » de GitHub,
-  qui n'est jamais une version candidate ni un brouillon ; une candidate se demande par
-  `--version X.Y.Z-rc.N` ; et tant que la clé de publication n'est pas écrite dans le script, il
-  refuse toute installation en ligne (paragraphe 2).
+  la machine n'est pas détectée par l'essai ; le téléchargement réel peut être essayé depuis que
+  la version 1.0.0-rc.1 est publiée ; aucun essai de ce genre n'est consigné dans ce dépôt. Trois limites : sans `--version`, le script suit la « dernière version » de GitHub,
+  qui n'est jamais une version candidate ni un brouillon (il n'y a pas encore de version
+  définitive : il ne trouve donc rien) ; une candidate se demande par
+  `--version X.Y.Z-rc.N` ; et un script qui ne porterait pas la clé de publication refuserait
+  toute installation en ligne (paragraphe 2).
 - **Mise à jour signée d'une candidate : essayée sur PC seulement.** Le programme d'une version
   candidate annonce `X.Y.Z-rc.N`, et l'ordre des versions (paragraphe 3) est joué par les essais
   du programme, avec une clé créée pour l'essai. Le passage réel d'une candidate à la suivante ou

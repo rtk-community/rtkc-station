@@ -20,9 +20,12 @@ sudo bash install.sh
 ```
 
 `<ADRESSE-DE-TÉLÉCHARGEMENT>` : la page des publications (« Releases ») de ce dépôt,
-<https://github.com/rtk-community/rtkc-station/releases>. Tant qu'aucune version n'y est publiée,
+<https://github.com/rtk-community/rtkc-station/releases>. La version candidate 1.0.0-rc.1 y est
+publiée, mais `install.sh` n'est pas parmi ses fichiers à télécharger :
 prenez `deploy/station/install.sh` dans le dépôt. Le script télécharge le programme depuis cette même
-page des publications (autre source possible : variable `RTKC_RELEASES_URL`).
+page des publications (autre source possible : variable `RTKC_RELEASES_URL`). Il n'y a pas encore de
+version définitive : sans numéro, le script ne trouve rien ; donnez celui de la version candidate
+(`sudo bash install.sh --version 1.0.0-rc.1`).
 
 Ensuite, ouvrir `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
 position et le caster. Le code d'accès de l'assistant est dans `journalctl -u rtkc-station`.
@@ -88,9 +91,12 @@ sudo bash install.sh
 ```
 
 `<DOWNLOAD-ADDRESS>`: the releases page of this repository,
-<https://github.com/rtk-community/rtkc-station/releases>. As long as no version is published there,
+<https://github.com/rtk-community/rtkc-station/releases>. The release candidate 1.0.0-rc.1 is
+published there, but `install.sh` is not among its downloadable files:
 take `deploy/station/install.sh` from the repository. The script downloads the program from that same
-releases page (another source can be set with the `RTKC_RELEASES_URL` variable).
+releases page (another source can be set with the `RTKC_RELEASES_URL` variable). There is no final
+release yet: without a version number the script finds nothing; give the release candidate's number
+(`sudo bash install.sh --version 1.0.0-rc.1`).
 
 Then open `http://<machine address>:8080`: the wizard asks for the receiver, the position and the
 caster. The wizard access code is in `journalctl -u rtkc-station`.
