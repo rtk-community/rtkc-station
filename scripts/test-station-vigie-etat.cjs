@@ -303,18 +303,25 @@ function rover(port, mp) {
           ok(attendu.test(txt), quoi + ' (' + txt + ')');
           if (lien !== undefined) eq(await p.locator('a').count() ? await p.locator('a').getAttribute('href') : null, lien, quoi + ' : lien');
         };
-        await cas({ sent: true, reason: null, type: 1006, count: 12, last_ms: Date.now() }, /Position de la base : envoyée.*Message 1006, dernière écriture \d\d:\d\d:\d\d/, 'position de la base : envoyée, type et heure', null);
+        await cas({ sent: true, reason: null, type: 1006, count: 12, last_ms: Date.now(), age_ms: 252000 }, /Position de la base : envoyée.*Message 1006, dernière écriture \d\d:\d\d:\d\d \(il y a 4 min\)\./, 'position de la base : envoyée, type, heure et âge', null);
+        await cas({ sent: true, reason: null, type: 1005, count: 12, last_ms: Date.now() }, /envoyée.*dernière écriture \d\d:\d\d:\d\d\./, 'position de la base : âge inconnu, non inventé', null);
         await cas({ sent: false, reason: 'not_declared', type: 1005, count: 0, last_ms: null }, /non envoyée.*n’est pas réglée dans la Station, et le récepteur ne l’envoie pas.*Réglez la position de la base/, 'position de la base : non réglée', 'reglages.html');
-        await cas({ sent: false, reason: 'chain_filter', type: 1005, count: 0, last_ms: null }, /non envoyée.*Le filtre du récepteur retire la position/, 'position de la base : filtre du récepteur', null);
+        await cas({ sent: false, reason: 'chain_filter', type: 1005, count: 0, last_ms: null }, /non envoyée.*Le filtre du récepteur retire la position.*\[pipeline\.filter\].*enlevez 1005 et 1006 de drop_types.*liste keep_types, ajoutez-les-y/, 'position de la base : filtre du récepteur', null);
         await cas({ sent: false, reason: 'not_connected', type: 1005, count: 0, last_ms: null }, /non envoyée.*Le récepteur envoie ses messages, mais rien n’est écrit vers ce caster/, 'position de la base : caster non joint', null);
         // Avec une hauteur d'antenne, la Station produit la 1006 : le geste nomme sa case, pas celle de la 1005.
         await cas({ sent: false, reason: 'output_filter', type: 1006, count: 0, last_ms: null }, /non envoyée.*Cochez « Position et hauteur d’antenne » \(message 1006\) pour cette sortie/, 'position de la base : 1006 retirée, bonne case nommée', 'reglages.html#messages-2');
         ok(!(await racine.locator('[data-rtcm] [data-position-base]').innerText()).includes('« Position de la base »'), 'position de la base : 1006 retirée, case de la 1005 non citée');
         await cas({ sent: false, reason: 'output_filter', type: null, count: 0, last_ms: null }, /Cochez « Position de la base » \(message 1005\) ou « Position et hauteur d’antenne » \(message 1006\)/, 'position de la base : type inconnu, les deux cases nommées', 'reglages.html#messages-2');
-        await cas({ sent: false, reason: 'receiver_silent', type: 1005, count: 3, last_ms: null }, /non envoyée.*Le récepteur n’envoie plus rien à la Station.*Vérifiez l’alimentation, le câble/, 'position de la base : récepteur muet, pas le caster', null);
+        await cas({ sent: false, reason: 'receiver_silent', type: 1005, count: 3, last_ms: Date.now(), age_ms: 45000 }, /non envoyée.*Le récepteur n’envoie plus rien à la Station.*Dernière écriture : \d\d:\d\d:\d\d \(il y a 45 s\).*Vérifiez l’alimentation, le câble/, 'position de la base : récepteur muet, pas le caster', null);
         ok(!/mot de passe|adresse/.test(await racine.locator('[data-rtcm] [data-position-base]').innerText()), 'position de la base : récepteur muet, aucun renvoi vers les réglages du caster');
-        await cas({ sent: false, reason: 'stale', type: 1005, count: 3, last_ms: Date.now() - 300000 }, /non envoyée.*n’a pas été écrite depuis plus de deux minutes/, 'position de la base : plus écrite depuis deux minutes', 'reglages.html');
-        await cas({ sent: false, reason: 'pending', type: 1005, count: 0, last_ms: null }, /Position de la base : en attente/, 'position de la base : en attente, sans alarme', null);
+        await cas({ sent: false, reason: 'stale', type: 1005, count: 3, last_ms: Date.now() - 300000, age_ms: 300000 }, /non envoyée.*n’a pas été écrite depuis plus de deux minutes.*\(il y a 5 min\).*toujours la 1005 ou la 1006/, 'position de la base : plus écrite depuis deux minutes', 'reglages.html');
+        await cas({ sent: false, reason: 'pending', type: 1005, count: 0, last_ms: null }, /Position de la base : en attente.*pas encore écrite vers ce caster.*Rien à faire/, 'position de la base : en attente, sans alarme', null);
+        ok(!/ne peut pas fixer|Dernière écriture/.test(await racine.locator('[data-rtcm] [data-position-base]').innerText()), 'position de la base : en attente, ni alarme ni date inventée');
+        await cas({ sent: false, reason: 'waiting', type: 1005, count: 0, last_ms: null, age_ms: null }, /Position de la base : en attente.*attend la première position.*Rien à faire/, 'position de la base : démarrage, sans alarme', null);
+        ok(!(await racine.locator('[data-rtcm] [data-position-base]').innerText()).includes('ne peut pas fixer'), 'position de la base : démarrage, aucune alarme');
+        await cas({ sent: false, reason: 'source_chain', type: 1005, count: 0, last_ms: null, age_ms: null }, /non envoyée.*d’un autre récepteur de la Station, qui ne donne pas la position.*sur cet autre récepteur/, 'position de la base : prise sur un autre récepteur', null);
+        await cas({ sent: false, reason: 'no_observations', type: 1005, count: 0, last_ms: null, age_ms: null }, /non envoyée.*mais pas ses observations au format MSM.*messages MSM/, 'position de la base : observations absentes', null);
+        await cas({ sent: false, reason: 'no_data', type: 1005, count: 0, last_ms: null, age_ms: null }, /non envoyée.*n’a encore rien envoyé.*Vérifiez le câble/, 'position de la base : rien reçu', null);
         await cas({ sent: false, reason: 'raison_future', type: 1005, count: 0, last_ms: null }, /non envoyée.*La Station ne donne pas la raison/, 'position de la base : raison inconnue dite telle quelle', null);
         delete flux.base_position;
         await pf.goto(base + '/vigie/etat-liaisons.html');
@@ -336,6 +343,22 @@ function rover(port, mp) {
           const anglais = (await enL.locator('main [data-position-base]').innerText()).replace(/\s+/g, ' ');
           ok(/Base position: not sent/.test(anglais) && anglais.includes('does not include the base position') &&
             anglais.includes('Tick “Base position” (message 1005)'), 'position de la base : dite en anglais (' + anglais + ')');
+          // Chaque raison de la Station a son texte dans les deux langues (la page est relue, langue gardée).
+          const enCas = async (v, attendu, quoi) => {
+            flux.base_position = v;
+            await pf.reload();
+            await enL.locator('main [data-position-base="' + (v.sent ? 'sent' : v.reason) + '"]').waitFor();
+            const txt = (await enL.locator('main [data-position-base]').innerText()).replace(/\s+/g, ' ');
+            ok(attendu.test(txt), quoi + ' (' + txt + ')');
+          };
+          const v0 = { sent: false, type: 1005, count: 0, last_ms: null, age_ms: null };
+          await enCas({ ...v0, reason: 'chain_filter' }, /not sent.*drop_types.*keep_types list, add them/, 'anglais : filtre du récepteur');
+          await enCas({ ...v0, reason: 'waiting' }, /Base position: pending.*waiting for the first position.*Nothing to do/, 'anglais : démarrage');
+          await enCas({ ...v0, reason: 'pending' }, /Base position: pending.*not written to this caster yet/, 'anglais : en attente');
+          await enCas({ ...v0, reason: 'source_chain' }, /not sent.*another receiver of the Station, which does not give the position/, 'anglais : autre récepteur');
+          await enCas({ ...v0, reason: 'no_observations' }, /not sent.*not its observations in MSM format/, 'anglais : observations absentes');
+          await enCas({ ...v0, reason: 'stale', count: 3, last_ms: Date.now(), age_ms: 300000 }, /not sent.*over two minutes.*Last written: \d\d:\d\d:\d\d \(5 min ago\).*1005 or 1006/, 'anglais : plus écrite, âge dit');
+          await enCas({ sent: true, reason: null, type: 1005, count: 3, last_ms: Date.now(), age_ms: 30000 }, /Base position: sent.*last written \d\d:\d\d:\d\d \(30 s ago\)/, 'anglais : envoyée, âge dit');
           if (!(await enL.locator('[data-act=fr]').first().isVisible())) await enL.locator('[data-act=menu]').first().click();
           await enL.locator('[data-act=fr]').first().click();
           if (await frL.locator('[data-act=fr]').first().isVisible()) await frL.locator('[data-act=menu]').first().click();

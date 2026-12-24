@@ -409,6 +409,8 @@
     fr: {
       titre: "Position de la base", sep: " : ", oui: "envoyée", non: "non envoyée", attente: "en attente",
       envoi: function (n, quand) { return "Message " + n + ", dernière écriture " + quand + "."; },
+      avant: function (quand) { return "Dernière écriture : " + quand + "."; },
+      ilYa: function (d) { return " (il y a " + d + ")"; },
       sans: "Sans ce message, un rover ne peut pas fixer.",
       // Noms des cases du choix des messages (reglages.js) : la 1005 et la 1006 n'ont pas la même.
       cases: { 1005: "Position de la base", 1006: "Position et hauteur d’antenne" },
@@ -418,21 +420,24 @@
         chain_off: ["Ce récepteur est suspendu : rien ne part.", "Reprenez le récepteur dans ses réglages.", "reglages", "Ouvrir les réglages"],
         output_off: ["Cette sortie est éteinte.", "Allumez-la dans les réglages du récepteur.", "reglages", "Ouvrir les réglages"],
         output_filter: ["Le choix des messages de cette sortie ne contient pas la position de la base.", "", "messages", "Choisir les messages"],
-        chain_filter: ["Le filtre du récepteur retire la position de la base avant toutes les sorties.", "Retirez 1005 et 1006 du filtre de ce récepteur ([pipeline.filter] dans station.toml).", "", ""],
-        pending: ["Le message attend son écriture vers le caster.", "Rien à faire : il part avec les prochaines trames.", "", ""],
-        osnma: ["Le contrôle OSNMA a retenu le message.", "Voyez la page OSNMA.", "osnma", "Ouvrir OSNMA"],
+        chain_filter: ["Le filtre du récepteur retire la position de la base avant toutes les sorties.", "Dans station.toml, partie [pipeline.filter] de ce récepteur : enlevez 1005 et 1006 de drop_types et, s’il y a une liste keep_types, ajoutez-les-y.", "", ""],
+        pending: ["La position n’est pas encore écrite vers ce caster.", "Rien à faire : elle part avec la prochaine position du récepteur ou de la Station.", "", ""],
+        waiting: ["Le récepteur vient de commencer à envoyer ses observations : la Station attend la première position.", "Rien à faire : elle arrive d’habitude en moins d’une minute.", "", ""],
         no_data: ["Le récepteur n’a encore rien envoyé à la Station.", "Vérifiez le câble et la sortie RTCM du récepteur.", "", ""],
         not_declared: ["La position de la base n’est pas réglée dans la Station, et le récepteur ne l’envoie pas.", "Réglez la position de la base, ou activez le message 1005 dans le récepteur.", "reglages", "Régler la position"],
-        no_observations: ["La position est réglée, mais la Station ne l’ajoute que lorsqu’elle reçoit des observations du récepteur.", "Vérifiez que le récepteur envoie ses observations (messages MSM).", "", ""],
+        source_chain: ["Ce récepteur prend ses messages d’un autre récepteur de la Station, qui ne donne pas la position.", "Réglez la position de la base sur cet autre récepteur, ou activez son message 1005.", "", ""],
+        no_observations: ["Le récepteur envoie des messages, mais pas ses observations au format MSM : la Station ne peut pas envoyer la position.", "Vérifiez que le récepteur envoie ses observations (messages MSM).", "", ""],
         receiver_silent: ["Le récepteur n’envoie plus rien à la Station.", "Vérifiez l’alimentation, le câble et la sortie RTCM du récepteur.", "", ""],
         not_connected: ["Le récepteur envoie ses messages, mais rien n’est écrit vers ce caster en ce moment.", "Regardez l’état de cette sortie plus haut (adresse, mot de passe, réseau).", "", ""],
-        stale: ["La position n’a pas été écrite depuis plus de deux minutes, alors que les autres messages partent.", "Vérifiez que le récepteur envoie toujours la 1005, ou réglez la position dans la Station.", "reglages", "Régler la position"]
+        stale: ["La position n’a pas été écrite depuis plus de deux minutes, bien plus que son rythme habituel, alors que le récepteur envoie ses observations.", "Vérifiez que le récepteur envoie toujours la 1005 ou la 1006, ou réglez la position dans la Station.", "reglages", "Régler la position"]
       },
       inconnue: ["La Station ne donne pas la raison.", "", "", ""]
     },
     en: {
       titre: "Base position", sep: ": ", oui: "sent", non: "not sent", attente: "pending",
       envoi: function (n, quand) { return "Message " + n + ", last written " + quand + "."; },
+      avant: function (quand) { return "Last written: " + quand + "."; },
+      ilYa: function (d) { return " (" + d + " ago)"; },
       sans: "Without this message, a rover cannot get a fix.",
       cases: { 1005: "Base position", 1006: "Position and antenna height" },
       cocher: function (c, n) { return "Tick “" + c + "” (message " + n + ") for this output."; },
@@ -441,15 +446,16 @@
         chain_off: ["This receiver is paused: nothing is sent.", "Resume the receiver in its settings.", "reglages", "Open settings"],
         output_off: ["This output is switched off.", "Switch it on in the receiver settings.", "reglages", "Open settings"],
         output_filter: ["The message selection of this output does not include the base position.", "", "messages", "Choose messages"],
-        chain_filter: ["The receiver filter removes the base position before every output.", "Remove 1005 and 1006 from this receiver’s filter ([pipeline.filter] in station.toml).", "", ""],
-        pending: ["The message is waiting to be written to the caster.", "Nothing to do: it leaves with the next frames.", "", ""],
-        osnma: ["The OSNMA check held the message back.", "See the OSNMA page.", "osnma", "Open OSNMA"],
+        chain_filter: ["The receiver filter removes the base position before every output.", "In station.toml, [pipeline.filter] section of this receiver: remove 1005 and 1006 from drop_types and, if there is a keep_types list, add them to it.", "", ""],
+        pending: ["The position is not written to this caster yet.", "Nothing to do: it leaves with the next position from the receiver or the Station.", "", ""],
+        waiting: ["The receiver has just started sending its observations: the Station is waiting for the first position.", "Nothing to do: it usually arrives within a minute.", "", ""],
         no_data: ["The receiver has not sent anything to the Station yet.", "Check the cable and the receiver’s RTCM output.", "", ""],
         not_declared: ["The base position is not set in the Station, and the receiver does not send it.", "Set the base position, or enable message 1005 in the receiver.", "reglages", "Set the position"],
-        no_observations: ["The position is set, but the Station only adds it while it receives observations from the receiver.", "Check that the receiver sends its observations (MSM messages).", "", ""],
+        source_chain: ["This receiver takes its messages from another receiver of the Station, which does not give the position.", "Set the base position on that other receiver, or enable its message 1005.", "", ""],
+        no_observations: ["The receiver sends messages, but not its observations in MSM format: the Station cannot send the position.", "Check that the receiver sends its observations (MSM messages).", "", ""],
         receiver_silent: ["The receiver no longer sends anything to the Station.", "Check the receiver’s power, cable and RTCM output.", "", ""],
         not_connected: ["The receiver sends its messages, but nothing is being written to this caster right now.", "Look at the state of this output above (address, password, network).", "", ""],
-        stale: ["The position has not been written for over two minutes, while other messages still go out.", "Check that the receiver still sends 1005, or set the position in the Station.", "reglages", "Set the position"]
+        stale: ["The position has not been written for over two minutes, well beyond its usual rate, while the receiver sends its observations.", "Check that the receiver still sends 1005 or 1006, or set the position in the Station.", "reglages", "Set the position"]
       },
       inconnue: ["The Station gives no reason.", "", "", ""]
     }
@@ -457,19 +463,20 @@
   function positionBase(lg, s) {
     var t = POSITION[lg], v = s.position;
     if (!v || typeof v !== "object") { return ""; }
-    var type = E.nb(v.type);
+    var type = E.nb(v.type), age = E.nb(v.age_ms);
+    // L'âge vient de la Station (horloge monotone) : l'heure de l'appareil qui lit la page ne compte pas.
+    var quand = E.nb(v.last_ms) ? E.heureSeconde(v.last_ms) + (age !== null ? t.ilYa(E.duree(age / 1000)) : "") : "";
     if (v.sent === true) {
-      var quand = E.nb(v.last_ms) ? E.heureSeconde(v.last_ms) : "—";
       return '<p class="position-base" data-position-base="sent">' + E.chipc("ok", t.titre + t.sep + t.oui) +
-        "<span>" + esc(type ? t.envoi(type, quand) : "") + "</span></p>";
+        "<span>" + esc(type ? t.envoi(type, quand || "—") : "") + "</span></p>";
     }
-    var r = t.raisons[v.reason] || t.inconnue, attente = v.reason === "pending";
+    var r = t.raisons[v.reason] || t.inconnue, attente = v.reason === "pending" || v.reason === "waiting";
     // Le geste nomme la case du type en cause : avec une hauteur d'antenne, c'est la 1006 qui manque.
     var geste = v.reason !== "output_filter" ? r[1] : t.cases[type] ? t.cocher(t.cases[type], type) : t.cocherUne(t.cases[1005], t.cases[1006]);
-    var cible = r[2] === "messages" ? s.lien : r[2] === "reglages" ? s.reglages : r[2] === "osnma" ? "osnma.html" : "";
+    var cible = r[2] === "messages" ? s.lien : r[2] === "reglages" ? s.reglages : "";
     return '<p class="position-base" data-position-base="' + esc(String(v.reason || "unknown")) + '">' +
       E.chipc(attente ? "warn" : "err", t.titre + t.sep + (attente ? t.attente : t.non)) +
-      "<span>" + esc(r[0]) + (attente ? "" : " " + esc(t.sans)) + "</span>" + (geste ? "<span><strong>" + esc(geste) + "</strong></span>" : "") +
+      "<span>" + esc(r[0]) + (attente ? "" : " " + esc(t.sans)) + (quand ? " " + esc(t.avant(quand)) : "") + "</span>" + (geste ? "<span><strong>" + esc(geste) + "</strong></span>" : "") +
       (cible ? '<a class="lien-rtcm" href="' + cible + '">' + esc(r[3]) + "</a>" : "") + "</p>";
   }
 
