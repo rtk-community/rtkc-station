@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "gc_test/harness.h"
+#include "station/st_records.h"
 #include "station/st_settings.h"
 #include "station/st_shared.h"
 #include "station/st_vigie.h"
@@ -1076,6 +1077,18 @@ static void c_vigie_effacements_separes(void)
 
 /* Faire de la place avec une sortie RINEX envoyée vers un dépôt : un jour dont un fichier attend
  * son envoi (ou a échoué) est gardé et signalé ; un jour tout envoyé est supprimé. */
+/* « Supprimer » : jour en cours et fichier RTCM de l'heure en cours refusés, le reste permis. */
+static void c_records_en_cours(void)
+{
+    const int64_t s = 1797163200; /* 2026-12-13 12:00:00 UTC */
+    C_CHECK(st_records_in_progress("20261213", s) && st_records_in_progress("20261213", s + 43199) &&
+                !st_records_in_progress("20261213", s + 43200) && !st_records_in_progress("20261212", s),
+            "suppression : le jour UTC en cours est protégé, pas la veille");
+    C_CHECK(st_records_in_progress("20261213/12.rtcm3", s) && !st_records_in_progress("20261213/11.rtcm3", s) &&
+                !st_records_in_progress("20261212/12.rtcm3", s) && !st_records_in_progress("20261213/A_MO.rnx", s),
+            "suppression : le fichier RTCM de l'heure en cours est protégé, pas les fichiers finis");
+}
+
 static void c_vigie_purge_envois(void)
 {
     char *d = tmpdir();
@@ -2202,6 +2215,7 @@ void run_c_vigie(void)
     c_vigie_envois();
     c_vigie_sauvegardes();
     c_vigie_purge();
+    c_records_en_cours();
     c_vigie_purge_envois();
     c_vigie_acces();
     c_vigie_acces_connexions();

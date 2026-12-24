@@ -111,7 +111,8 @@
       cSel: "Choix", cJour: "Jour", cFichiers: "Fichiers", cTaille2: "Taille", cActions: "Actions",
       nFichiers: function (n) { return n + " fichier" + (n > 1 ? "s" : ""); },
       ouvrir: function (j) { return "Voir les fichiers du " + j; }, fermer: function (j) { return "Masquer les fichiers du " + j; },
-      supprJour: "Supprimer le jour", controler: "Contrôler", masquer: "Masquer le contrôle", supprimer: "Supprimer",
+      supprJour: "Supprimer le jour", jourEnCours: "Jour en cours d'enregistrement (UTC) : suppression impossible avant demain.",
+      controler: "Contrôler", masquer: "Masquer le contrôle", supprimer: "Supprimer",
       telechargerF: "Télécharger",
       manquantes: function (n, l) { return n + " h manquante" + (n > 1 ? "s" : "") + " : " + l + " UTC"; },
       ecrit: function (h) { return "écrit à " + h; }, plage24: "24 h (UTC)",
@@ -205,7 +206,8 @@
       cSel: "Select", cJour: "Day", cFichiers: "Files", cTaille2: "Size", cActions: "Actions",
       nFichiers: function (n) { return n + " file" + (n === 1 ? "" : "s"); },
       ouvrir: function (j) { return "Show the files of " + j; }, fermer: function (j) { return "Hide the files of " + j; },
-      supprJour: "Delete the day", controler: "Check", masquer: "Hide the check", supprimer: "Delete",
+      supprJour: "Delete the day", jourEnCours: "Day being recorded (UTC): it cannot be deleted before tomorrow.",
+      controler: "Check", masquer: "Hide the check", supprimer: "Delete",
       telechargerF: "Download",
       manquantes: function (n, l) { return n + " h missing: " + l + " UTC"; },
       ecrit: function (h) { return "written at " + h; }, plage24: "24 h (UTC)",
@@ -718,20 +720,24 @@
         " · " + (o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm);
       var jours = o.days || [];
       var choisis = jours.filter(function (j) { return etat.sel[cle + "|" + j.day]; });
-      var tout = jours.length > 0 && choisis.length === jours.length;
+      // Le jour en cours ne se supprime pas (la Station le refuse) : ni choix ni bouton.
+      var supprimables = jours.filter(function (j) { return j.day !== x.aujourdhui; });
+      var tout = supprimables.length > 0 && choisis.length === supprimables.length;
       var rows = jours.map(function (j) {
-        var id = cle + "|" + j.day, jt = jourTexte(j.day);
+        var id = cle + "|" + j.day, jt = jourTexte(j.day), enCours = j.day === x.aujourdhui;
+        var interdit = bloque || enCours ? " disabled" : "";
         // La liste peut compter des milliers de fichiers. En accès direct, préparer les
         // journées suivantes à l'approche de l'écran sans rouvrir celles repliées à la main.
         var auto = direct && etat.open[id] === undefined;
         var differer = auto && nbFichiers >= LIGNES_MAX && typeof IntersectionObserver !== "undefined";
         var ouvert = auto ? !differer : !!etat.open[id];
         nbFichiers += (j.files || []).length;
-        var r = '<tr><td><input type="checkbox" data-sel="' + esc(id) + '" aria-label="' + esc(t.selJour(jt)) + '"' + (etat.sel[id] ? " checked" : "") + (bloque ? " disabled" : "") + "></td>" +
+        var r = '<tr><td><input type="checkbox" data-sel="' + esc(id) + '" aria-label="' + esc(t.selJour(jt)) + '"' + (etat.sel[id] ? " checked" : "") + interdit + "></td>" +
           '<td class="m">' + petit((ouvert ? "▾ " : "▸ ") + jt, (differer ? " data-differer" : "") + ' data-ouvrir="' + esc(id) + '" aria-expanded="' + ouvert + '" aria-label="' + esc((ouvert ? t.fermer(jt) : t.ouvrir(jt)) + " · " + cible) + '"') +
           (gaps[j.day] ? '<br><span style="color:var(--warnt);font-size:12.5px">' + esc(t.manquantes(gaps[j.day].reduce(function (s, g) { return s + (g[1] - g[0]) / 3600e3; }, 0),
             gaps[j.day].map(function (g) { return hmUtc(new Date(g[0])) + "–" + hmUtc(new Date(g[1])); }).join(", "))) + "</span>" : "") + "</td>" +
-          '<td class="m">' + esc(t.nFichiers((j.files || []).length)) + '</td><td class="m">' + esc(taille(j.size, lg)) + "</td><td>" + petit(t.supprJour, ' data-suppr="' + esc(cle + "|" + j.day) + '" aria-label="' + esc(t.supprJour + " " + jt + " · " + cible) + '"' + (bloque ? " disabled" : ""), true) + "</td></tr>";
+          '<td class="m">' + esc(t.nFichiers((j.files || []).length)) + '</td><td class="m">' + esc(taille(j.size, lg)) + "</td><td>" + petit(t.supprJour, ' data-suppr="' + esc(cle + "|" + j.day) + '" aria-label="' + esc(t.supprJour + " " + jt + " · " + cible) + '"' + interdit, true) +
+          (enCours ? '<br><span data-jour-en-cours style="color:var(--mut);font-size:12.5px">' + esc(t.jourEnCours) + "</span>" : "") + "</td></tr>";
         if (ouvert) {
           r += (j.files || []).map(function (f) {
             var fid = cle + "|" + j.day + "/" + f.name, p = periodeDe(f.name, j.day), mod = Date.parse(f.modified_utc);
@@ -750,7 +756,7 @@
       if (!rows) { rows = '<tr><td colspan="5" style="color:var(--mut)">' + esc(o.unavailable ? t.dossierIndispo : t.rienEncoreJour) + "</td></tr>"; }
       var tot = choisis.reduce(function (s, j) { return s + (nb(j.size) || 0); }, 0);
       var barre = jours.length ? '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13.5px"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" data-tout="' + esc(cle) + '"' +
-        (tout ? " checked" : "") + (bloque ? " disabled" : "") + "><span>" + esc(t.toutSel) + "</span></label>" +
+        (tout ? " checked" : "") + (bloque || !supprimables.length ? " disabled" : "") + "><span>" + esc(t.toutSel) + "</span></label>" +
         (direct || choisis.length ? petit(t.supprSel(choisis.length, taille(tot, lg)), ' data-supprsel="' + esc(cle) + '"' + (bloque || !choisis.length ? " disabled" : ""), true) : "") + "</div>" : "";
       return '<div data-cible-enr="' + esc(cible) + '" style="padding:14px 0;border-top:1px solid var(--line)"><h3 style="margin:0 0 8px;font-size:15px;font-weight:600">' + esc((o.kind === "rinex" ? t.sortieRinex : t.sortieRtcm) + " · " + nomRx(lg, parId[o.pipeline])) +
         ' <span style="font-family:' + MONO + ';font-size:12px;font-weight:400;color:var(--mut)">' + esc(t.sortieMeta(o.dir, taille(o.size, lg), o.keep_days)) + "</span></h3>" + barre +
@@ -911,7 +917,7 @@
     main.querySelectorAll("[data-tout]").forEach(function (c) {
       c.addEventListener("change", function () {
         var cle = c.getAttribute("data-tout"), s = x.toutes.filter(function (r) { return r.pipeline + "|" + r.index === cle; })[0];
-        (s ? s.days || [] : []).forEach(function (j) { if (c.checked) { etat.sel[cle + "|" + j.day] = true; } else { delete etat.sel[cle + "|" + j.day]; } });
+        (s ? s.days || [] : []).forEach(function (j) { if (c.checked && j.day !== x.aujourdhui) { etat.sel[cle + "|" + j.day] = true; } else { delete etat.sel[cle + "|" + j.day]; } });
         o.rendre();
       });
     });

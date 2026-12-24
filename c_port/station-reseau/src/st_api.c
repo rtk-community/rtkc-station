@@ -1444,6 +1444,9 @@ static void records_delete(ctx_t *c, st_resp *out)
     } else if (st_records_resolve(c->a->cfg, c->a->dir, p, (size_t)index, r, &rec, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 404, "not_found", e.s ? e.s : "", false);
+    } else if (st_records_in_progress(r, st_now_ms() / 1000)) {
+        err(out, 409, "recording_in_progress",
+            "enregistrement en cours : le jour (UTC) et le fichier en cours d'écriture ne se suppriment pas", false);
     } else if (st_records_delete(rec.parent, rec.name, &freed, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 409, "delete_failed", e.s ? e.s : "", false);

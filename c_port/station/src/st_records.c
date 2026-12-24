@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <zlib.h>
@@ -672,6 +673,17 @@ static int remove_tree(int parent, const char *name)
     closedir(d);
     if (!r && unlinkat(parent, name, AT_REMOVEDIR) != 0 && errno != ENOENT) r = -errno;
     return r;
+}
+
+bool st_records_in_progress(const char *rel, int64_t now_s)
+{
+    time_t t = (time_t)now_s;
+    struct tm g;
+    char day[32], file[32];
+    if (!gmtime_r(&t, &g) || !strftime(day, sizeof day, "%Y%m%d", &g) ||
+        !strftime(file, sizeof file, "%Y%m%d/%H.rtcm3", &g))
+        return false;
+    return !strcmp(rel, day) || !strcmp(rel, file);
 }
 
 st_rec_status st_records_delete(int dirfd, const char *name, uint64_t *freed, ge_ds *err)
