@@ -422,14 +422,14 @@
         output_filter: ["Le choix des messages de cette sortie ne contient pas la position de la base.", "", "messages", "Choisir les messages"],
         chain_filter: ["Le filtre du récepteur retire la position de la base avant toutes les sorties.", "Dans station.toml, partie [pipeline.filter] de ce récepteur : enlevez 1005 et 1006 de drop_types et, s’il y a une liste keep_types, ajoutez-les-y.", "", ""],
         pending: ["La position n’est pas encore écrite vers ce caster.", "Rien à faire : elle part avec la prochaine position du récepteur ou de la Station.", "", ""],
-        waiting: ["Le récepteur vient de commencer à envoyer ses observations : la Station attend la première position.", "Rien à faire : elle arrive d’habitude en moins d’une minute.", "", ""],
-        no_data: ["Le récepteur n’a encore rien envoyé à la Station.", "Vérifiez le câble et la sortie RTCM du récepteur.", "", ""],
+        waiting: ["Le récepteur vient de commencer à envoyer ses messages : la Station attend la première position.", "Rien à faire : elle arrive d’habitude en moins d’une minute.", "", ""],
+        no_data: ["La Station n’a encore reçu aucun message RTCM du récepteur.", "Vérifiez le câble, et que le récepteur envoie bien du RTCM.", "", ""],
         not_declared: ["La position de la base n’est pas réglée dans la Station, et le récepteur ne l’envoie pas.", "Réglez la position de la base, ou activez le message 1005 dans le récepteur.", "reglages", "Régler la position"],
-        source_chain: ["Ce récepteur prend ses messages d’un autre récepteur de la Station, qui ne donne pas la position.", "Réglez la position de la base sur cet autre récepteur, ou activez son message 1005.", "", ""],
+        source_chain: ["Ce récepteur prend ses messages d’un autre récepteur de la Station, qui ne donne pas la position en ce moment.", "Vérifiez que cet autre récepteur n’est pas suspendu et qu’il envoie ses observations, puis réglez-y la position de la base ou activez son message 1005.", "", ""],
         no_observations: ["Le récepteur envoie des messages, mais pas ses observations au format MSM : la Station ne peut pas envoyer la position.", "Vérifiez que le récepteur envoie ses observations (messages MSM).", "", ""],
-        receiver_silent: ["Le récepteur n’envoie plus rien à la Station.", "Vérifiez l’alimentation, le câble et la sortie RTCM du récepteur.", "", ""],
+        receiver_silent: ["La Station ne reçoit plus aucun message RTCM du récepteur.", "Vérifiez l’alimentation, le câble et la sortie RTCM du récepteur.", "", ""],
         not_connected: ["Le récepteur envoie ses messages, mais rien n’est écrit vers ce caster en ce moment.", "Regardez l’état de cette sortie plus haut (adresse, mot de passe, réseau).", "", ""],
-        stale: ["La position n’a pas été écrite depuis plus de deux minutes, bien plus que son rythme habituel, alors que le récepteur envoie ses observations.", "Vérifiez que le récepteur envoie toujours la 1005 ou la 1006, ou réglez la position dans la Station.", "reglages", "Régler la position"]
+        stale: ["La position n’a pas été écrite depuis plus de deux minutes, bien plus longtemps que prévu, alors que le récepteur envoie ses observations.", "Vérifiez que le récepteur envoie toujours la 1005 ou la 1006, ou réglez la position dans la Station. Si elle y est déjà réglée, redémarrez la Station : un recul de l’heure de la machine peut arrêter l’envoi.", "reglages", "Régler la position"]
       },
       inconnue: ["La Station ne donne pas la raison.", "", "", ""]
     },
@@ -448,14 +448,14 @@
         output_filter: ["The message selection of this output does not include the base position.", "", "messages", "Choose messages"],
         chain_filter: ["The receiver filter removes the base position before every output.", "In station.toml, [pipeline.filter] section of this receiver: remove 1005 and 1006 from drop_types and, if there is a keep_types list, add them to it.", "", ""],
         pending: ["The position is not written to this caster yet.", "Nothing to do: it leaves with the next position from the receiver or the Station.", "", ""],
-        waiting: ["The receiver has just started sending its observations: the Station is waiting for the first position.", "Nothing to do: it usually arrives within a minute.", "", ""],
-        no_data: ["The receiver has not sent anything to the Station yet.", "Check the cable and the receiver’s RTCM output.", "", ""],
+        waiting: ["The receiver has just started sending its messages: the Station is waiting for the first position.", "Nothing to do: it usually arrives within a minute.", "", ""],
+        no_data: ["The Station has not received any RTCM message from the receiver yet.", "Check the cable, and that the receiver does send RTCM.", "", ""],
         not_declared: ["The base position is not set in the Station, and the receiver does not send it.", "Set the base position, or enable message 1005 in the receiver.", "reglages", "Set the position"],
-        source_chain: ["This receiver takes its messages from another receiver of the Station, which does not give the position.", "Set the base position on that other receiver, or enable its message 1005.", "", ""],
+        source_chain: ["This receiver takes its messages from another receiver of the Station, which is not giving the position right now.", "Check that this other receiver is not paused and sends its observations, then set the base position on it or enable its message 1005.", "", ""],
         no_observations: ["The receiver sends messages, but not its observations in MSM format: the Station cannot send the position.", "Check that the receiver sends its observations (MSM messages).", "", ""],
-        receiver_silent: ["The receiver no longer sends anything to the Station.", "Check the receiver’s power, cable and RTCM output.", "", ""],
+        receiver_silent: ["The Station no longer receives any RTCM message from the receiver.", "Check the receiver’s power, cable and RTCM output.", "", ""],
         not_connected: ["The receiver sends its messages, but nothing is being written to this caster right now.", "Look at the state of this output above (address, password, network).", "", ""],
-        stale: ["The position has not been written for over two minutes, well beyond its usual rate, while the receiver sends its observations.", "Check that the receiver still sends 1005 or 1006, or set the position in the Station.", "reglages", "Set the position"]
+        stale: ["The position has not been written for over two minutes, much longer than expected, while the receiver sends its observations.", "Check that the receiver still sends 1005 or 1006, or set the position in the Station. If it is already set there, restart the Station: the machine’s clock moving backwards can stop it from being sent.", "reglages", "Set the position"]
       },
       inconnue: ["The Station gives no reason.", "", "", ""]
     }
