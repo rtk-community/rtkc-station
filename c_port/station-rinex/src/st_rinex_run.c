@@ -963,6 +963,7 @@ bool st_rinex_status_c_fields(const st_rinex_status *s, sj *output)
 typedef struct {
     uint8_t *p;
     size_t n;
+    int64_t at_ms, mono_ms; /* réception : horloge de la tâche, horloge monotone (propre au C) */
 } qframe;
 
 typedef enum { PH_INIT, PH_LOOP, PH_FINAL, PH_DONE } phase_t;
@@ -997,6 +998,10 @@ struct st_rinex_task {
     uint64_t eph_near[3]; /* satellites (GPS, BeiDou, Galileo) qui confirment l'heure */
     int64_t wait_since; /* horloge monotone, ms ; 0 : pas d'attente */
     st_attente attente;
+    /* Antenne des trames relues, quand elle diffère de la déclarée (cfg.station pointe alors ici). */
+    st_station_rewrite wait_st;
+    const st_station_rewrite *declared; /* configuration ; nullptr : aucune */
+    bool wait_noted;                    /* antenne déclarée inscrite dans l'attente par cette tâche */
     job *busy;
     bool spool_failed;
     uint64_t revision;
@@ -1008,6 +1013,7 @@ struct st_rinex_task {
     /* Purge décidée au changement de jour, différée tant qu'une clôture, une reprise ou une
      * réécriture tourne (écart voulu avec le Rust : course purge/publication, README). */
     bool purge_due;
+    bool again; /* propre au C : passe de reprise à lancer dès la publication en cours finie */
     int64_t purge_s;
     int64_t cursor;
     struct event *tick, *pump;
@@ -1503,7 +1509,11 @@ static void job_end(job *j)
         return;
     }
     if (t->phase == PH_FINAL && !t->busy) final_step(t);
-    if (t->phase == PH_LOOP && t->sure && st_attente_left(&t->attente)) event_active(t->pump, EV_TIMEOUT, 0);
+    if (t->phase == PH_LOOP && t->sure && t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
+    if (t->phase == PH_LOOP && !t->closing && !t->busy && t->again) {
+        t->again = false;
+        event_active(t->tick, 0, 0);
+    }
 }
 
 static void job_report(job *j, st_rinex_result *r)
@@ -1605,7 +1615,7 @@ static bool drop_empty(const st_rinex_settings *c, int64_t start)
 static void closed_done(void *p)
 {
     job *j = p;
-    if (j->rc && j->cut && j->pub.empty && drop_empty(&j->cfg, j->start)) {
+    if (j->rc && (j->cut || j->cfg.part > 1) && j->pub.empty && drop_empty(&j->cfg, j->start)) {
         j->rc = 0;
         st_rinex_result r;
         result_ok(&r, 0);
@@ -1701,8 +1711,18 @@ static void spool_write(st_rinex_task *t, int fd, const uint8_t *b, size_t n)
     }
 }
 
-/* Le numéro de station du flux change : la partie ouverte est close et publiée, la suite de la
- * période va dans une nouvelle partie (st_rinex.h). */
+/* Trames d'amorçage d'avant la coupure : jamais dans le tampon d'après. */
+static void forget_frames(st_rinex_task *t)
+{
+    st_epoch_frames none;
+    (void)st_epoch_frames_rotate(&t->cur, &none);
+    st_epoch_frames_free(&none);
+    st_epoch_frames_free(&t->prev);
+    t->prev_valid = true;
+}
+
+/* Le numéro de station du flux, ou l'antenne, change : la partie ouverte est close et publiée, la suite
+ * de la période va dans une nouvelle partie (st_rinex.h). */
 static void cut_part(st_rinex_task *t)
 {
     int64_t at_ms = now_ms(t);
@@ -1777,12 +1797,7 @@ static void watch_id(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
         ge_ds_free(&l);
         return;
     }
-    /* Trames d'amorçage de l'ancien numéro : jamais dans un tampon du nouveau. */
-    st_epoch_frames none;
-    (void)st_epoch_frames_rotate(&t->cur, &none);
-    st_epoch_frames_free(&none);
-    st_epoch_frames_free(&t->prev);
-    t->prev_valid = true;
+    forget_frames(t);
     st_ds_printf(&l, "[rinex] %s : numéro de station du flux changé (%u, puis %u)", task_label(t), (unsigned)was,
                  (unsigned)id);
     if (!l.oom) log_line("info", l.s);
@@ -1790,10 +1805,11 @@ static void watch_id(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
     if (t->has_current && t->spool >= 0) cut_part(t);
 }
 
-/* Corps de la boucle pour une trame reçue à l'instant `at_ms`. */
-static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
+/* Corps de la boucle pour une trame datée `at` ; `seen` : sa réception, pour l'écart entre deux
+ * changements de numéro (une trame peut avoir attendu dans la file la fin de la reprise). */
+static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, int64_t seen)
 {
-    watch_id(t, b, n, at);
+    watch_id(t, b, n, seen);
     ge_epoch now = ge_epoch_from_unix_utc((double)at / 1000.0, nullptr);
     ge_epoch_obs *eps = nullptr;
     size_t ne = 0;
@@ -1878,7 +1894,12 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
         ge_ds_free(&err);
     }
     if (closed_fd < 0) return;
-    if (t->busy) {
+    if (t->busy && t->busy->cut) {
+        /* Coupure juste avant la fin de la période (propre au C) : sa première partie se publie encore.
+         * Rien n'est perdu ni refusé, celle-ci est publiée dès que l'autre l'est. */
+        close(closed_fd);
+        t->again = true;
+    } else if (t->busy) {
         close(closed_fd);
         const char *m = "publication occupee : tampon ferme conserve pour reprise périodique";
         closure_refused(t, &tm, ST_RXP_OCCUPEE, "rotation", closed, at_ms, -1, m, strlen(m));
@@ -1937,7 +1958,8 @@ static void check_eph(st_rinex_task *t, const uint8_t *p, size_t n, ge_epoch now
             !gc_br_skip(&r, kinds[k].toe_at - 18u - kinds[k].week_bits) || !gc_br_u(&r, kinds[k].toe_bits, &toe))
             return;
         double sow = (double)toe * kinds[k].toe_s;
-        /* Début de semaine : le message peut encore porter la semaine d'avant. */
+        /* Début de semaine : le message peut encore porter la semaine d'avant. Un démarrage à ce moment attend
+         * donc jusqu'à 6 h environ (dit dans docs/station/INSTALLATION.md). */
         if (sow < EPH_NEAR_S) return;
         int64_t span = (int64_t)1 << kinds[k].week_bits;
         int64_t d = ((int64_t)week + kinds[k].week0 - now_week) % span;
@@ -1987,9 +2009,36 @@ static void check_clock(st_rinex_task *t, const uint8_t *b, size_t n)
     ge_ds_free(&l);
 }
 
-static void hold(st_rinex_task *t, const uint8_t *b, size_t n)
+/* Place faite à une trame ou à une antenne, au besoin aux dépens des démarrages précédents. */
+static int keep_waiting(st_rinex_task *t, const uint8_t *b, size_t n, int64_t mono, bool antenna)
 {
-    int64_t mono = st_mono_ms();
+    int r = st_attente_put(&t->attente, b, n, mono, antenna);
+    while (r == -EFBIG && st_attente_drop_oldest(&t->attente, t->cfg.dir)) {
+        ge_ds l = {0};
+        st_ds_printf(&l,
+                     "[rinex] %s : attente pleine, l'enregistrement sans heure le plus ancien d'un démarrage "
+                     "précédent, impossible à dater, est effacé",
+                     task_label(t));
+        if (!l.oom) log_line("warn", l.s);
+        ge_ds_free(&l);
+        r = st_attente_put(&t->attente, b, n, mono, antenna);
+    }
+    return r;
+}
+
+/* Antenne déclarée, inscrite avant la première trame que cette tâche met en attente. */
+static int note_waiting(st_rinex_task *t, int64_t mono)
+{
+    if (t->wait_noted) return 0;
+    ge_ds d = {0};
+    int r = st_rinex_antenna_text(t->declared, &d) ? keep_waiting(t, (const uint8_t *)d.s, d.len, mono, true) : -ENOMEM;
+    ge_ds_free(&d);
+    t->wait_noted = r == 0;
+    return r;
+}
+
+static void hold(st_rinex_task *t, const uint8_t *b, size_t n, int64_t mono)
+{
     if (!t->wait_since) {
         t->wait_since = mono ? mono : 1;
         ge_ds l = {0};
@@ -1999,7 +2048,8 @@ static void hold(st_rinex_task *t, const uint8_t *b, size_t n)
         ge_ds_free(&l);
     }
     int r = t->attente.fd < 0 ? st_attente_open(&t->attente, t->cfg.dir) : 0;
-    if (!r) r = st_attente_put(&t->attente, b, n, mono);
+    if (!r) r = note_waiting(t, mono);
+    if (!r) r = keep_waiting(t, b, n, mono, false);
     fctx f = ctx_of("stream", ST_RXP_TAMPON, false, 0);
     if (r && !t->wait_failed) {
         if (r == -EFBIG)
@@ -2008,20 +2058,51 @@ static void hold(st_rinex_task *t, const uint8_t *b, size_t n)
             report_io(t, f, r);
     } else if (!r && !t->sure && !t->wait_told && mono - t->wait_since >= ST_RINEX_HEURE_ALERTE_MS) {
         t->wait_told = true;
-        report_msg(t, f, "heure pas sûre (aucun serveur de temps) : trames gardées en attente, rien n'est publié");
+        report_msg(t, f,
+                   "heure pas sûre (ni serveur de temps, ni éphémérides du récepteur) : trames gardées en attente, "
+                   "rien n'est publié");
     }
     t->wait_told |= r != 0;
     t->wait_failed = r != 0;
 }
 
 /* Trame reçue : traitée si l'heure est sûre et que rien n'attend avant elle. */
-static void take(st_rinex_task *t, const uint8_t *b, size_t n)
+static void take(st_rinex_task *t, const qframe *f)
 {
-    if (!t->sure) check_clock(t, b, n);
-    if (t->sure && !st_attente_left(&t->attente))
-        process(t, b, n, now_ms(t));
+    if (!t->sure) check_clock(t, f->p, f->n);
+    if (t->sure && t->attente.fd < 0)
+        process(t, f->p, f->n, now_ms(t), f->at_ms);
     else
-        hold(t, b, n);
+        hold(t, f->p, f->n, f->mono_ms);
+}
+
+/* Les trames suivantes sont de l'antenne `m` (prise ; nullptr : la déclarée). Jamais pendant une
+ * publication : son fil lit l'antenne d'avant. */
+static void use_antenna(st_rinex_task *t, st_station_rewrite *m)
+{
+    if (m && st_rinex_same_antenna(m, t->declared)) {
+        st_rinex_antenna_free(m);
+        m = nullptr;
+    }
+    const st_station_rewrite *now = m ? m : t->declared;
+    bool open = t->has_current && t->spool >= 0;
+    bool cut = st_rinex_antenna_changed(t->cfg.station, now);
+    st_rinex_antenna_free(&t->wait_st);
+    if (m) t->wait_st = *m;
+    t->cfg.station = m ? &t->wait_st : t->declared;
+    if (cut) forget_frames(t);
+    if (!open) return;
+    if (cut) {
+        ge_ds l = {0};
+        st_ds_printf(&l, "[rinex] %s : antenne changée pendant l'attente de l'heure", task_label(t));
+        if (!l.oom) log_line("info", l.s);
+        ge_ds_free(&l);
+        cut_part(t);
+    } else {
+        st_rinex_settings c = t->cfg;
+        c.part = t->part;
+        st_rinex_antenna_note(&c, t->current);
+    }
 }
 
 /* Trames en attente, l'heure devenue sûre : datées par leur âge, au plus 256 à la fois, jamais
@@ -2032,12 +2113,23 @@ static void drain(st_rinex_task *t)
     int64_t mono = st_mono_ms(), wall = now_ms(t), ms;
     uint8_t b[ST_ATTENTE_TRAME_MAX];
     size_t n;
-    for (int k = 0; k < 256 && !t->busy && st_attente_next(&t->attente, b, &n, &ms); k++)
-        process(t, b, n, wall - (mono - ms));
+    bool antenna;
+    for (int k = 0; k < 256 && !t->busy && st_attente_next(&t->attente, b, &n, &ms, &antenna); k++) {
+        st_station_rewrite m;
+        if (!antenna)
+            process(t, b, n, wall - (mono - ms), wall - (mono - ms));
+        else if (st_rinex_antenna_parse((const char *)b, n, &m))
+            use_antenna(t, &m);
+    }
     st_attente_mark(&t->attente);
     if (st_attente_left(&t->attente)) return;
+    if (t->cfg.station != t->declared) { /* relu en entier : retour à l'antenne déclarée */
+        if (t->busy) return;             /* rappelé par job_end */
+        use_antenna(t, nullptr);
+    }
     st_attente_close(&t->attente, t->cfg.dir);
     t->wait_since = 0;
+    t->wait_noted = false;
     ge_ds l = {0};
     st_ds_printf(&l, "[rinex] %s : heure sûre, trames en attente datées et enregistrées", task_label(t));
     if (!l.oom) log_line("info", l.s);
@@ -2105,7 +2197,7 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
         qframe f = t->q[t->qh];
         t->qh = (t->qh + 1) % t->qcap;
         t->qn--;
-        take(t, f.p, f.n);
+        take(t, &f);
         free(f.p);
         k++;
     }
@@ -2115,7 +2207,7 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
     }
     if (!t->abandon) {
         drain(t);
-        if (t->sure && st_attente_left(&t->attente)) {
+        if (t->sure && t->attente.fd >= 0) {
             if (!t->busy) event_active(t->pump, EV_TIMEOUT, 0); /* sinon rappelé par job_end */
             return;
         }
@@ -2171,7 +2263,7 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
         char **f[] = {&t->st.frame,    &t->st.origin,   &t->st.antenna,         &t->st.antenna_serial,
                       &t->st.receiver, &t->st.firmware, &t->st.receiver_serial, &t->st.antenna_group};
         for (size_t k = 0; k < sizeof f / sizeof *f; k++) *f[k] = dup_field(*f[k], &ok);
-        t->cfg.station = &t->st;
+        t->cfg.station = t->declared = &t->st;
     }
     ge_feeder_new(&t->feeder);
     st_epoch_frames_new(&t->cur, 1024 * 1024, 4096);
@@ -2206,7 +2298,7 @@ int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
     uint8_t *c = malloc(n ? n : 1);
     if (!c) return -2;
     if (n) memcpy(c, p, n);
-    t->q[(t->qh + t->qn) % t->qcap] = (qframe){c, n};
+    t->q[(t->qh + t->qn) % t->qcap] = (qframe){c, n, now_ms(t), st_mono_ms()};
     t->qn++;
     if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0);
     return 0;
@@ -2240,7 +2332,7 @@ void st_rinex_task_close(st_rinex_task *t)
 
 bool st_rinex_task_idle(const st_rinex_task *t)
 {
-    return t->phase == PH_DONE || (!t->pending && !t->qn && !(t->sure && st_attente_left(&t->attente)));
+    return t->phase == PH_DONE || (!t->pending && !t->qn && !(t->sure && t->attente.fd >= 0));
 }
 
 bool st_rinex_task_finished(const st_rinex_task *t) { return t->phase == PH_DONE; }
@@ -2273,7 +2365,8 @@ void st_rinex_task_free(st_rinex_task *t)
     free((char *)t->cfg.dir);
     free((char *)t->cfg.push);
     free((char *)t->cfg.marker);
-    if (t->cfg.station) {
+    st_rinex_antenna_free(&t->wait_st);
+    if (t->declared) {
         char *f[] = {t->st.frame,    t->st.origin,   t->st.antenna,         t->st.antenna_serial,
                      t->st.receiver, t->st.firmware, t->st.receiver_serial, t->st.antenna_group};
         for (size_t k = 0; k < sizeof f / sizeof *f; k++) free(f[k]);

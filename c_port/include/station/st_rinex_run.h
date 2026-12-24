@@ -135,7 +135,7 @@ typedef int64_t (*st_rinex_clock)(void *arg); /* ms Unix */
  * les éphémérides du flux, qui portent le numéro de semaine, la confirment ; elle le reste ensuite.
  * D'ici là rien n'est daté ni publié : les trames attendent sur disque (station-rinex/src/st_attente.h),
  * puis sont datées avec l'heure devenue sûre. Au-delà de ST_RINEX_HEURE_ALERTE_MS, la sortie passe en
- * erreur et le dit. */
+ * erreur et le dit. Une horloge juste que rien ne confirme n'est pas sûre. */
 #define ST_RINEX_HEURE_ALERTE_MS 300000
 
 typedef struct {

@@ -45,7 +45,8 @@ typedef struct {
  *   - quand le numéro de station du flux change ;
  *   - quand l'antenne déclarée (type, numéro de série, hauteur) change.
  * L'antenne d'un tampon est gardée à côté (« .spool-….meta », JSON, seulement si une antenne est
- * déclarée) : la partie close est publiée avec elle. */
+ * déclarée) : la partie close est publiée avec elle. Une antenne déclarée pour la première fois ne coupe
+ * rien : elle complète la partie ouverte, qui la garde à partir de là. */
 #define ST_RINEX_PARTS_MAX 999u
 
 /* `marker_from(id)`. */
@@ -71,7 +72,7 @@ typedef struct {
     uint64_t bytes;
     bool navigation;
     bool retained; /* tampon gardé pour un envoi (Linux, `push`) */
-    bool empty;    /* propre au C : époques lues, aucune à garder (pas, période) ; rien n'est publié */
+    bool empty;    /* propre au C : tampon vide, ou aucune époque à garder (pas, période) ; rien n'est publié */
 } st_rinex_published;
 
 /* `write_period_spool(cfg, spool, start, live)`. */
@@ -172,6 +173,17 @@ int64_t st_rinex_timing_stop(st_rinex_timing *t);
  * toujours si from > 1, première partie libre à partir de `from`. *part : partie choisie. */
 [[nodiscard]] int st_rinex_open_part(const st_rinex_settings *c, int64_t start, const uint16_t *id, unsigned from,
                                      const ge_sv *frames, size_t n, int *fd, unsigned *part, ge_ds *err);
+/* Même antenne : type, numéro de série, hauteur (au dixième de millimètre du RINEX) ; nullptr : aucune. */
+bool st_rinex_same_antenna(const st_station_rewrite *a, const st_station_rewrite *b);
+/* Changement qui coupe la période : une antenne était déclarée, et ce n'est plus la même. */
+bool st_rinex_antenna_changed(const st_station_rewrite *was, const st_station_rewrite *now);
+/* Antenne, récepteur et position en JSON (contenu du « .meta »), et leur relecture dans *m, à rendre par
+ * st_rinex_antenna_free. Faux : mémoire, ou texte illisible (*m vide). */
+[[nodiscard]] bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d);
+[[nodiscard]] bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m);
+void st_rinex_antenna_free(st_station_rewrite *m);
+/* Écrit l'antenne déclarée de `c` à côté du tampon de la partie c->part. */
+void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start);
 /* Efface le tampon `name` du dossier `dirfd` et son fichier d'antenne : 0 ou -errno. */
 [[nodiscard]] int st_rinex_spool_unlink(int dirfd, const char *name);
 /* `finish_spool(writer, healthy)` : 0, ou -3 (« tampon ayant subi une erreur d'ecriture

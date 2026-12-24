@@ -139,14 +139,26 @@ sans donner de privilège à la station.
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
 jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
 commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
-série, hauteur), ou quand la Station reprend une heure déjà publiée. Les noms avec `-2` ne suivent pas la
+série, hauteur), ou quand la Station reprend une heure déjà publiée. Déclarer une antenne pour la première
+fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
 convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
 
 Rien n'est publié tant que l'heure de la machine n'est pas sûre (système synchronisé, ou éphémérides du
-récepteur en accord avec l'horloge) : les mesures attendent sur le disque, jusqu'à 512 Mio, puis sont rangées à
-leur vraie date. Après une coupure de courant sans heure sûre, celles qui restaient ne peuvent plus être
-datées : elles sont gardées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. Sur un Raspberry Pi sans pile
-d'horloge ni Internet, laisser donc le récepteur envoyer ses éphémérides (1019, 1042, 1045 ou 1046).
+récepteur en accord avec l'horloge) : les mesures attendent sur le disque, puis sont rangées à leur vraie date.
+Après un redémarrage de la machine sans heure sûre, celles qui restaient ne peuvent plus être datées : une fois
+l'heure sûre, elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. L'attente prend au plus
+512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
+le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
+
+**Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
+pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
+n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'un des deux :
+
+- un serveur de temps, même sur le réseau local, qui synchronise le système ;
+- les éphémérides du récepteur (messages 1019, 1042, 1045 ou 1046), avec une horloge juste à quelques heures près.
+  Quatre satellites suffisent, en quelques minutes d'ordinaire. Au changement de semaine GPS (nuit de samedi à
+  dimanche, vers 0 h UTC), les éphémérides ne disent pas la semaine avec certitude : un démarrage à ce moment peut
+  attendre jusqu'à 6 heures environ, avec la sortie en erreur, puis tout est publié à la bonne date.
 
 ## 4. Mettre à jour, désinstaller
 
