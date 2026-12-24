@@ -566,6 +566,11 @@ static void position(void)
     pair[1].result = ST_RTCM_FAILED;
     v = verdict(&both, &p, 0, &with56, &none, base + 1000);
     CHECK("position : un seul des deux types en retard, pas d'alerte", pos_is(&v, false, "pending", 1006));
+    pair[0].mono_ms = base; /* l'inverse */
+    pair[0].result = ST_RTCM_FAILED;
+    pair[1].mono_ms = base - 1000000;
+    v = verdict(&both, &p, 0, &with56, &none, base + 1000);
+    CHECK("position : la 1006 seule en retard, pas d'alerte", pos_is(&v, false, "pending", 1005));
 
     /* Le récepteur s'est tu après avoir fonctionné : ce n'est pas le caster qu'il faut regarder. */
     ctx = CTX_DEFAULT;
