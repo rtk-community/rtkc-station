@@ -1016,7 +1016,10 @@ static void rotate_on_meta(st_hub_link *l, const sj *chain)
     } else if (has) {
         const char *env = getenv("STATION_BASE_DIR");
         const char *state = env ? env : l->dir;
-        if (absent(state, "bin/pending.json") && absent(state, "bin/rollback.json") && absent(state, "receiver/job.json")) {
+        /* Propre au C : la porte des écritures aussi. Fermée (changement en attente, écriture du
+         * firmware d'un récepteur en cours), la rotation est reprise à la lecture suivante de `meta`. */
+        if (absent(state, "bin/pending.json") && absent(state, "bin/rollback.json") &&
+            absent(state, "receiver/job.json") && st_write_permit_acquire()) {
             ge_ds backup = {0}, what = {0}, e2 = {0};
             clock_gettime(CLOCK_REALTIME, &ts);
             st_utc now2 = {(int64_t)ts.tv_sec, (uint32_t)ts.tv_nsec};
@@ -1026,6 +1029,7 @@ static void rotate_on_meta(st_hub_link *l, const sj *chain)
                 fprintf(stderr, "rotation de clé vérifiée et enregistrée ; redémarrage requis\n");
                 if (l->exit_fn) l->exit_fn(l->exit_arg, 76, "demande du hub");
             } else {
+                st_write_permit_release();
                 fprintf(stderr, "rotation de clé refusée : %s\n", e2.s ? e2.s : "");
             }
             ge_ds_free(&backup);

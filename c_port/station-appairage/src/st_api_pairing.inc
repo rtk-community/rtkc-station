@@ -407,9 +407,7 @@ static void ppoll_polled(void *arg, int rc, char *state, sj *meta, st_pair_bindi
     free(state);
     sj_free(f->decision);
     f->decision = meta;
-    if (!st_write_permit_acquire()) {
-        err(&out, 409, "write_busy", "écriture en cours", true);
-    } else {
+    if (write_permit(&out, "write_busy", "écriture en cours")) {
         st_hub_paired hp;
         int r = st_pair_paired_change(a->cfg, edition_mode_of(a), f->pipelines, f->np, f->replace, f->expected, b, &hp);
         if (r != 1) {

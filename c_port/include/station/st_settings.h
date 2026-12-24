@@ -129,6 +129,15 @@ void st_settings_journal_at(const char *base, const char *what, const char *back
  * (la porte se rouvre). Une écriture réussie ne relâche pas. */
 bool st_write_permit_acquire(void);
 void st_write_permit_release(void);
+bool st_write_permit_taken(void);
+/* Propre au C (écart voulu : le Rust relance la Station même pendant l'écriture) : une seule garde
+ * « écriture du firmware d'un récepteur en cours », lue par tous les chemins de relance. Elle et la
+ * porte ci-dessus s'excluent : `begin` est faux si un changement ou une relance est en attente, et
+ * la porte ne s'ouvre pas pendant l'écriture. Une sortie du programme demandée pendant l'écriture
+ * attend sa fin (st_sd_exit, st_sd_stop). Boucle principale seulement. */
+[[nodiscard]] bool st_firmware_begin(void);
+void st_firmware_end(void);
+bool st_firmware_writing(void);
 
 /* ---- Propre au C : page Vigie « Réglages » (groupe reglages) ---------------------------------- */
 #define ST_SETTINGS_MANY_MAX 16u

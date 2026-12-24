@@ -62,6 +62,9 @@ void st_sd_exit(struct event_base *base, const char *state_dir, int code, const 
 /* `std::process::exit(code)` depuis la boucle : rien n'est noté, la boucle est arrêtée et le
  * programme rend `code`. */
 void st_sd_exit_now(struct event_base *base, int code);
+/* Arrêt demandé par un signal : fin de la boucle. Propre au C : comme les deux sorties ci-dessus,
+ * il attend la fin de l'écriture du firmware d'un récepteur (st_firmware_writing, st_settings.h). */
+void st_sd_stop(struct event_base *base);
 /* Redémarrage demandé (`POST /api/system/restart`) : `exit` dans 2 s. */
 [[nodiscard]] bool st_sd_restart_in(st_sd *s, int64_t ms);
 /* Battement de la surveillance (monitor.rs, après chaque relevé) : WATCHDOG=1 puis STATUS=…. */

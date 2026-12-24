@@ -134,6 +134,11 @@ Le script installe aussi le service système `rtkc-station-power` : il exécute 
 redémarrage ou d'extinction de la machine faites depuis la page (section Système, code d'action),
 sans donner de privilège à la station.
 
+Arrêt et relance du service (`systemctl stop`, `systemctl restart`, relance depuis la page) : un envoi
+RINEX par rclone en cours est coupé, puis repris au démarrage suivant. Pendant l'écriture du firmware
+d'un récepteur depuis la page, l'arrêt attend la fin de l'écriture (quelques minutes) et la page refuse
+tout réglage qui redémarre la station. Ne pas couper l'alimentation pendant ce temps.
+
 ## 4. Mettre à jour, désinstaller
 
 - Mise à jour : relancer `sudo bash install.sh` avec les mêmes options ; la configuration est gardée.

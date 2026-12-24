@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "station/st_rxjob.h"
+#include "station/st_settings.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -2383,6 +2384,7 @@ static void flash_work(void *arg)
 static void flash_done(void *arg)
 {
     flash_t *f = arg;
+    st_firmware_end();
     f->done(f->ctx, f->ok, f->v, f->ok ? nullptr : (f->err.s ? f->err.s : ""));
     flash_free(f);
 }
@@ -2391,8 +2393,13 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                         const char *target, uint32_t baud, const char *expect_version, const char *config_dir,
                         st_rxj_flash_done done, void *ctx)
 {
+    if (!st_firmware_begin()) {
+        free(bytes);
+        return false;
+    }
     flash_t *f = calloc(1, sizeof *f);
     if (!f) {
+        st_firmware_end();
         free(bytes);
         return false;
     }
@@ -2401,6 +2408,7 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                    .bytes = bytes, .n = n, .baud = baud, .done = done, .ctx = ctx};
     if (!f->brand || !f->name || !f->target || !f->dir || (expect_version && !f->version) ||
         st_bg_run(base, flash_work, flash_done, f) != 0) {
+        st_firmware_end();
         flash_free(f);
         return false;
     }

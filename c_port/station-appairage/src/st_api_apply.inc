@@ -241,11 +241,9 @@ static void settings_apply(ctx_t *c, st_resp *out)
         }
         goto out;
     }
-    if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement vient d'être enregistré : la station redémarre, rechargez la page",
-            true);
+    if (!write_permit(out, "restart_pending",
+                      "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
         goto out;
-    }
     ge_ds backup = {0}, what = {0}, e = {0};
     int r = st_settings_rewrite(a->config_path, edition_mode_of(a), &ch, &backup, &what, &e);
     if (r) {
@@ -418,8 +416,8 @@ static void advice_apply(ctx_t *c, st_resp *out)
         data_refused(out, "patch: invalid value");
     } else if (!need_login(c, out)) {
         ge_ds e = {0};
-        if (!st_write_permit_acquire()) {
-            err(out, 409, "restart_pending", "un changement est déjà en cours : rechargez la page", true);
+        if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+            /* réponse déjà donnée */
         } else if (!st_patch_check(&patch, &e)) {
             st_write_permit_release();
             err(out, 400, "patch_refused", e.s ? e.s : "", false);
@@ -750,8 +748,8 @@ static void correction_apply(ctx_t *c, st_resp *out)
         const st_pipeline *pipe = nullptr;
         const st_hub_config *h = nullptr;
         double e0[3];
-        if (!st_write_permit_acquire()) {
-            err(out, 409, "restart_pending", "un changement est déjà en cours : rechargez la page", true);
+        if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+            /* réponse déjà donnée */
         } else if (!(pipe = pipe_of(a->cfg, pid))) {
             st_write_permit_release();
             ge_ds m = {0};

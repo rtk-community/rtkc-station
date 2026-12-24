@@ -58,21 +58,18 @@ static void on_signal(evutil_socket_t s, short w, void *arg)
 {
     (void)s;
     (void)w;
-    event_base_loopbreak(arg);
+    st_sd_stop(arg);
 }
 
 /* `lifecycle::exit(EXIT_RESTART, cause)` demandé par la détection à chaud : fin de la boucle, code 76. */
 typedef struct {
     struct event_base *base;
     const char *state_dir;
-    int code;
 } restart_t;
 static void on_restart(void *arg)
 {
     restart_t *r = arg;
-    st_lifecycle_note_exit(r->state_dir, st_now_ms(), "récepteur branché ajouté à la configuration");
-    r->code = ST_EXIT_RESTART;
-    event_base_loopbreak(r->base);
+    st_sd_exit(r->base, r->state_dir, ST_EXIT_RESTART, "récepteur branché ajouté à la configuration");
 }
 
 static bool input_pause(void *arg, const char *p, size_t i) { return st_chaines_input_pause(arg, p, i); }
@@ -298,13 +295,16 @@ static int serve(const char *path)
             event_base_dispatch(base);
             st_snmp_agent_free(snmp);
             /* `lifecycle::exit(code, …)` demandé (détection à chaud ou relance depuis la page) : son code. */
-            rc = restart.code ? restart.code : st_sd_exit_code();
+            rc = st_sd_exit_code();
         } else {
             fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
         }
     }
     if (si) event_free(si);
     if (st) event_free(st);
+    /* La page se ferme d'abord : l'arrêt des chaînes fait encore tourner la boucle, et une demande
+     * lirait la détection, l'historique ou les chaînes déjà libérés. */
+    st_api_close(api);
     for (size_t i = 0; links && i < cfg.n_hub; i++)
         if (links[i]) st_hub_link_halt(links[i]);
     st_notify_run_stop();

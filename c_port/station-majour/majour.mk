@@ -54,7 +54,7 @@ MJBANCFW   := $(BUILD)/banc_firmware
 $(MJBANCFW): station-majour/banc/banc_firmware.c $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(MJHDRS)
 	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
 
-station-majour: $(MJTEST) $(SRBIN) $(MJBANCFW)
+station-majour: $(MJTEST) $(SRBIN) $(MJBANCFW) $(BUILD)/faux_recepteur
 
 oracle-station-majour:
 	$(ST_RUST_GARDE)
@@ -72,6 +72,9 @@ MJBANC3 = $(SMSANS) python3 -I station-majour/banc/firmware.py $(MJORACLE)
 # page de maintenance (maintfw.py) ; exécutables Rust et C, faux hub et faux récepteurs.
 MJBANC4 = $(SMSANS) python3 -I station-majour/banc/rxjob.py $(MJRUST)
 MJBANC5 = $(SMSANS) python3 -I station-majour/banc/maintfw.py $(MJRUST)
+# Relances pendant l'écriture d'un firmware ou un envoi rclone (propre au C, sans Rust) : arguments
+# rtkc-station, faux_recepteur, préfixe.
+MJBANC6 = $(SMSANS) python3 -I station-majour/banc/relance.py
 
 banc-station-majour: station-rust-majour oracle-station-majour
 	$(MAKE) -s BUILD=$(MJBUILD) station-majour
@@ -80,6 +83,7 @@ banc-station-majour: station-rust-majour oracle-station-majour
 	$(MJBANC3) $(CURDIR)/$(MJBUILD)/banc_firmware $(MJBANC_PREFIXE)
 	$(MJBANC4) $(CURDIR)/$(MJBUILD)/rtkc-station $(MJBANC_PREFIXE)
 	$(MJBANC5) $(CURDIR)/$(MJBUILD)/rtkc-station $(MJBANC_PREFIXE)
+	$(MJBANC6) $(CURDIR)/$(MJBUILD)/rtkc-station $(CURDIR)/$(MJBUILD)/faux_recepteur $(MJBANC_PREFIXE)
 
 test-station-majour: oracle-station-majour | $(MJTMP)
 	$(MAKE) -s BUILD=$(MJBUILD) station-majour
@@ -96,6 +100,7 @@ normes-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/normes-$$cc/banc_firmware; \
 	  $(MJBANC4) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station; \
 	  $(MJBANC5) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station; \
+	  $(MJBANC6) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station $(CURDIR)/$(MJBUILD)/normes-$$cc/faux_recepteur; \
 	done
 
 asan-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
@@ -116,6 +121,9 @@ asan-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC5) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
+	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  $(MJBANC6) $(CURDIR)/$(MJBUILD)/asan/rtkc-station $(CURDIR)/$(MJBUILD)/asan/faux_recepteur; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # valgrind : au plus MJVG_N cas de chaque fonction, puis le banc avec l'exécutable C sous valgrind
@@ -133,6 +141,10 @@ valgrind-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
 	    --log-file=$$d/vg-%p.log; done; \
+	  $(MJBANC6) $(CURDIR)/$(MJBUILD)/vg/rtkc-station $(CURDIR)/$(MJBUILD)/vg/faux_recepteur valgrind -q \
+	    --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
+	    --log-file=$$d/vg-%p.log; \
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/vg/banc_firmware valgrind -q --leak-check=full \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
 	  if grep -l . $$d/vg-*.log >/dev/null 2>&1; then cat $$d/vg-*.log; exit 1; fi
