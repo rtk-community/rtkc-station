@@ -159,8 +159,9 @@ convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à 
 
 Rien n'est publié tant que l'heure de la machine n'est pas sûre (système synchronisé, ou éphémérides du
 récepteur en accord avec l'horloge) : les mesures attendent sur le disque, puis sont rangées à leur vraie date.
-Après un redémarrage de la machine sans heure sûre, celles qui restaient ne peuvent plus être datées : une fois
-l'heure sûre, elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. L'attente prend au plus
+Après un redémarrage de la machine, celles qui restaient ne peuvent plus être datées : une fois l'heure sûre,
+elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. C'est aussi le cas quand un disque plein a
+empêché de les ranger : libérer de la place avant de redémarrer la machine. L'attente prend au plus
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
 

@@ -809,6 +809,33 @@ static void c_purge_publication(void)
     }
 }
 
+#define PA_JOUR "20261202"
+#define PA_BASE "BASE00FRA_R_20263361500_01H"
+#define PA_OBS PA_JOUR "/" PA_BASE "_01S_MO.rnx"
+
+static char *pa_read(const cl_env *e, const char *rel)
+{
+    char p[1200];
+    size_t n = 0;
+    snprintf(p, sizeof p, "%s/%s", e->dir, rel);
+    return srx_slurp(p, &n);
+}
+
+/* Toutes les époques ont-elles le même nombre de satellites (aucune n'est coupée) ? */
+static bool pa_whole(const cl_env *e, const char *rel)
+{
+    char *s = pa_read(e, rel);
+    int was = 0;
+    bool ok = s != nullptr;
+    for (const char *p = s; ok && (p = strstr(p, "\n> ")) != nullptr; p++) {
+        int flag = 0, sats = 0;
+        ok = sscanf(p, "\n> %*d %*d %*d %*d %*d %*f %d %d", &flag, &sats) == 2 && sats > 0 && (!was || sats == was);
+        was = sats;
+    }
+    free(s);
+    return ok && was;
+}
+
 /* ==== Disque plein, envois en panne ========================================================= */
 static bool there(const char *fmt, const char *dir, const char *name)
 {
@@ -877,6 +904,7 @@ static void c_ouverture_impossible(void)
     C_CHECK(e.st.last_closure.ok && first && !strncmp(first, "\n> 2026 12 02 15 00 24.0", 24) &&
                 strstr(t, "\n> 2026 12 02 15 01 23.0"),
             "heure publiée à partir de la réouverture, dernière époque entière reçue comprise");
+    C_CHECK(pa_whole(&e, PA_OBS), "heure rouverte : aucune époque coupée");
     free(t);
     ge_ds_free(&n);
     ge_ds_free(&a);
@@ -1290,9 +1318,6 @@ static void c_ouverture_coupee(void)
 }
 
 /* ==== Parties d'une période et heure sûre (propre au C, voir st_rinex.h et st_rinex_run.h) ==== */
-#define PA_JOUR "20261202"
-#define PA_BASE "BASE00FRA_R_20263361500_01H"
-
 static st_horloge_etat pa_etat;
 static st_horloge_etat pa_sonde(void *arg)
 {
@@ -1337,14 +1362,6 @@ static bool pa_start(cl_env *e, const char *nom, const char *push, st_horloge_et
     return e->t != nullptr;
 }
 
-static char *pa_read(const cl_env *e, const char *rel)
-{
-    char p[1200];
-    size_t n = 0;
-    snprintf(p, sizeof p, "%s/%s", e->dir, rel);
-    return srx_slurp(p, &n);
-}
-
 /* Époques d'un fichier RINEX 3 du dossier : -1 s'il n'existe pas. */
 static int pa_epochs(const cl_env *e, const char *rel)
 {
@@ -1385,7 +1402,6 @@ static int pa_count(const char *dir, const char *motif)
 
 static int pa_left(const cl_env *e, const char *motif) { return pa_count(e->dir, motif); }
 
-#define PA_OBS PA_JOUR "/" PA_BASE "_01S_MO.rnx"
 #define PA_OBS2 PA_JOUR "/" PA_BASE "-2_01S_MO.rnx"
 #define PA_SUIV PA_JOUR "/BASE00FRA_R_20263361600_01H_01S_MO.rnx"
 #define PA_OBS3 PA_JOUR "/" PA_BASE "-3_01S_MO.rnx"
@@ -1944,21 +1960,6 @@ static void pa_limit(rlim_t max)
     }
 }
 
-/* Toutes les époques ont-elles le même nombre de satellites (aucune n'est coupée) ? */
-static bool pa_whole(const cl_env *e, const char *rel)
-{
-    char *s = pa_read(e, rel);
-    int was = 0;
-    bool ok = s != nullptr;
-    for (const char *p = s; ok && (p = strstr(p, "\n> ")) != nullptr; p++) {
-        int flag = 0, sats = 0;
-        ok = sscanf(p, "\n> %*d %*d %*d %*d %*d %*f %d %d", &flag, &sats) == 2 && sats > 0 && (!was || sats == was);
-        was = sats;
-    }
-    free(s);
-    return ok && was;
-}
-
 #define PA_TAMPON PA_JOUR "/.spool-1796223600.rtcm"
 
 /* Disque plein pendant l'attente de l'heure, puis à l'ouverture du premier tampon : les trames restent
@@ -1979,6 +1980,11 @@ static void c_attente_disque_plein(void)
     pa_etat = ST_HORLOGE_SYNCHRO;
     cl_feed(&e, CL_H1 + 20, CL_H1 + 21);
     C_CHECK(!strcmp(e.st.state, "error") && pa_left(&e, ".attente-") == 1, "relecture, disque plein : trames gardées");
+    pa_limit(100);
+    pa_eph_n(&e, GC_GPS, 1); /* perdue */
+    pa_limit(0);
+    pa_eph_n(&e, GC_GPS, 1);
+    C_CHECK(!strcmp(e.st.state, "error"), "relecture arrêtée : l'erreur reste, même si l'attente s'écrit de nouveau");
     /* Fin de la tâche (réglage changé) puis arrêt du programme : rien d'oublié. */
     pa_end(&e, false);
     C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, "_MO.rnx") == 0, "relecture, arrêt : attente laissée");
@@ -2053,6 +2059,11 @@ static void c_reouverture_partie(void)
     cl_env e;
     C_CHECK(pa_start(&e, "cr-partie", nullptr, ST_HORLOGE_SYNCHRO), "partie rouverte : tâche démarrée");
     if (!e.t) return;
+    pa_end(&e, true);
+    char un[] = "ANT_UN          NONE";
+    st_station_rewrite ant = {.antenna = un};
+    e.c.station = &ant;
+    pa_task(&e);
     cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
     char jour[1200], cote[1200];
     snprintf(jour, sizeof jour, "%s/" PA_JOUR, e.dir);
@@ -2063,7 +2074,7 @@ static void c_reouverture_partie(void)
     C_CHECK(!strcmp(e.st.state, "error"), "partie rouverte : partie 2 refusée");
     C_CHECK(unlink(jour) == 0 && rename(cote, jour) == 0, "partie rouverte : jour revenu");
     cl_id = 0;
-    pa_limit(100);
+    pa_limit(200); /* assez pour l'antenne, pas pour les trames d'amorçage */
     cl_task_ms += 70000;
     cl_feed(&e, CL_H1 + 80, CL_H1 + 82);
     pa_limit(0);
@@ -2077,6 +2088,7 @@ static void c_reouverture_partie(void)
     (void)st_rinex_task_retry_now(e.t);
     cl_spin(&e, 20);
     C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 6, "partie rouverte : deux parties publiées");
+    C_CHECK(pa_whole(&e, PA_OBS) && pa_whole(&e, PA_OBS2), "partie rouverte : aucune époque coupée");
     cl_stop(&e);
 }
 
@@ -2271,6 +2283,12 @@ static void c_parties_en_panne(void)
     }
     C_CHECK(e.st.failed_recoveries == 6 && pa_ino(&e, PA_OBS) == i1 && pa_ino(&e, PA_OBS2) == i2,
             "parties, panne : aucune des deux réécrite");
+    char f2[1200];
+    snprintf(f2, sizeof f2, "%s/" PA_OBS2, e.dir);
+    C_CHECK(unlink(f2) == 0 && st_rinex_task_retry_now(e.t), "parties, panne : fichier de la partie 2 perdu");
+    cl_spin(&e, 20);
+    i2 = pa_ino(&e, PA_OBS2);
+    C_CHECK(i2 && pa_ino(&e, PA_OBS) == i1, "parties, panne : la partie 2 seule est refaite");
     C_CHECK(srx_write(p, "", 0) && st_rinex_task_retry_now(e.t), "parties, panne : dépôt revenu");
     cl_spin(&e, 20);
     C_CHECK(pa_left(&e, ".spool-") == 0 && pa_ino(&e, PA_OBS) == i1 && pa_ino(&e, PA_OBS2) == i2,
@@ -2326,6 +2344,153 @@ static void c_partie_jamais_envoyee(void)
     srx_rm_rf(dir);
 }
 
+/* ---- Relecture et arrêt : une époque n'est ni perdue, ni coupée, ni dans deux fichiers -------- */
+/* Époques des fichiers du jour ; -1 : l'une d'elles est incomplète. */
+static int pa_total(const cl_env *e)
+{
+    static const char *const f[] = {PA_OBS, PA_OBS2, PA_OBS3, PA_SUIV,
+                                    PA_JOUR "/BASE00FRA_R_20263361600_01H-2_01S_MO.rnx"};
+    int sum = 0, files = 0;
+    for (size_t k = 0; k < sizeof f / sizeof *f; k++) {
+        int n = pa_epochs(e, f[k]);
+        if (n < 0) continue;
+        if (!pa_whole(e, f[k])) return -1;
+        sum += n;
+        files++;
+    }
+    return files == pa_left(e, "_MO.rnx") ? sum : -1;
+}
+
+/* Tampon de l'heure suivante impossible à ouvrir pendant la relecture, puis arrêt et relance. */
+static void c_relecture_heure_suivante(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-suivante", nullptr, ST_HORLOGE_NON_SYNCHRO), "heure suivante : tâche démarrée");
+    if (!e.t) return;
+    cl_task_ms = (CL_H1 + 3620) * 1000;
+    cl_feed(&e, CL_H1 + 3590, CL_H1 + 3609);
+    pa_wall(&e, PA_JOUR "/.spool-1796227200.rtcm", true);
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 3610, CL_H1 + 3610);
+    C_CHECK(e.st.last_failure.phase == ST_RXP_TAMPON && pa_epochs(&e, PA_OBS) == 10 && pa_left(&e, ".attente-") == 1,
+            "heure suivante : relecture arrêtée");
+    pa_end(&e, true);
+    pa_wall(&e, PA_JOUR "/.spool-1796227200.rtcm", false);
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 3611, CL_H1 + 3612);
+    pa_end(&e, false);
+    C_CHECK(pa_left(&e, "-2") == 0, "heure suivante : rien n'est relu deux fois");
+    C_CHECK(pa_epochs(&e, PA_SUIV) == 13 && pa_total(&e) == 23, "heure suivante : aucune époque perdue ni coupée");
+    cl_stop(&e);
+}
+
+/* Disque plein à divers endroits de la relecture, arrêt, relance à l'heure d'après : la reprise publie ce
+ * que le tampon avait, la suite va dans une autre partie. */
+static void c_relecture_partagee(void)
+{
+    for (int k = 0; k < 26; k++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "cr-partagee", nullptr, ST_HORLOGE_NON_SYNCHRO), "époque partagée : tâche démarrée");
+        if (!e.t) return;
+        char un[] = "ANT_UN          NONE", deux[] = "ANT_DEUX        NONE";
+        st_station_rewrite a1 = {.antenna = un}, a2 = {.antenna = deux};
+        if (k % 2) { /* antenne changée pendant l'attente : les limites tombent aussi autour de la coupure */
+            pa_end(&e, true);
+            e.c.station = &a1;
+            pa_task(&e);
+        }
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 13);
+        if (k % 2) {
+            pa_end(&e, true);
+            e.c.station = &a2;
+            pa_task(&e);
+        }
+        cl_feed(&e, CL_H1 + 14, CL_H1 + 16);
+        pa_limit((rlim_t)(330 + 170 * k));
+        pa_etat = ST_HORLOGE_SYNCHRO;
+        st_rinex_task_retry_now(e.t);
+        pa_eph_n(&e, GC_GPS, 1); /* perdue : l'attente est pleine aussi */
+        cl_task_ms += 70000;
+        pa_eph_n(&e, GC_GPS, 1); /* nouvel essai, disque toujours plein */
+        pa_end(&e, true);
+        pa_limit(0);
+        st_rinex_status_free(&e.st);
+        e.st = (st_rinex_status){.state = "waiting_data"};
+        cl_task_ms = (CL_H1 + 3700) * 1000;
+        pa_task(&e);
+        pa_eph_n(&e, GC_GPS, 1); /* la relecture part à la première trame reçue */
+        pa_end(&e, false);
+        int n = pa_total(&e);
+        if (n != 7) fprintf(stderr, "époque partagée, limite %d : %d époques\n", 330 + 170 * k, n);
+        C_CHECK(n == 7, "époque partagée : chaque époque entière, dans un seul fichier");
+        C_CHECK(!e.st.last_error && pa_left(&e, ".spool-") == 0, "époque partagée : aucune erreur, aucun tampon laissé");
+        cl_stop(&e);
+    }
+}
+
+/* Arrête la boucle après `cr_tours` passages de la tâche. */
+static int cr_tours;
+static struct event *cr_ev;
+static void cr_compte(evutil_socket_t fd, short what, void *b)
+{
+    (void)fd;
+    (void)what;
+    if (--cr_tours)
+        event_active(cr_ev, EV_TIMEOUT, 0);
+    else
+        event_base_loopbreak(b);
+}
+
+/* Arrêt du programme entre deux tours de relecture, disque sain ; relance à l'heure d'après. */
+static void c_relecture_arretee(void)
+{
+    for (int tours = 1; tours <= 3; tours++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "cr-arret", nullptr, ST_HORLOGE_NON_SYNCHRO), "relecture arrêtée : tâche démarrée");
+        if (!e.t) return;
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 409);
+        pa_etat = ST_HORLOGE_SYNCHRO;
+        pa_push(&e, 0, CL_H1 + 410, CL_H1 + 410);
+        cr_tours = tours;
+        cr_ev = event_new(e.b, -1, 0, cr_compte, e.b);
+        event_active(cr_ev, EV_TIMEOUT, 0);
+        event_base_dispatch(e.b);
+        event_free(cr_ev);
+        C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, ".spool-") == 1, "relecture arrêtée : en cours");
+        pa_end(&e, true);
+        cl_task_ms = (CL_H1 + 3700) * 1000;
+        pa_task(&e);
+        pa_eph_n(&e, GC_GPS, 1); /* la relecture part à la première trame reçue */
+        pa_end(&e, false);
+        int n = pa_total(&e);
+        if (n != 401) fprintf(stderr, "relecture arrêtée, %d tours : %d époques\n", tours, n);
+        C_CHECK(n == 401 && !e.st.last_error, "relecture arrêtée : chaque époque entière, dans un seul fichier");
+        cl_stop(&e);
+    }
+}
+
+/* Relecture arrêtée, plus aucune trame reçue : elle repart au tour de la tâche. */
+static void c_relecture_au_tour(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-tour", nullptr, ST_HORLOGE_NON_SYNCHRO), "relecture au tour : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 14);
+    pa_wall(&e, PA_TAMPON, true);
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 15, CL_H1 + 16);
+    pa_wall(&e, PA_TAMPON, false);
+    cl_task_ms += 70000;
+    cl_spin(&e, 20);
+    C_CHECK(pa_left(&e, ".attente-") == 1, "relecture au tour : arrêtée");
+    C_CHECK(st_rinex_task_retry_now(e.t), "relecture au tour : tour lancé"); /* le même qu'à l'échéance */
+    cl_spin(&e, 20);
+    C_CHECK(pa_left(&e, ".attente-") == 0 && !e.st.last_error, "relecture au tour : repartie sans trame reçue");
+    pa_end(&e, false);
+    C_CHECK(pa_total(&e) == 7, "relecture au tour : tout est publié");
+    cl_stop(&e);
+}
+
 /* Partie 2 laissée par un arrêt avec des éphémérides seules : effacée sans erreur. Avec une trame de
  * mesures illisible, ou des octets qui ne sont pas une trame : gardée, et dit. */
 static void c_partie_navigation(void)
@@ -2360,9 +2525,123 @@ static void c_partie_navigation(void)
     }
 }
 
+/* ---- Purge pendant une publication, une reprise ou un inventaire (sans dépôt réglé) ------------ */
+/* Tient le fil de calcul tant que `cr_tenu` est vrai. */
+static _Atomic bool cr_tenu, cr_arrive;
+static int64_t cr_mono_tenu(void *arg)
+{
+    if (!pthread_equal(pthread_self(), cr_boucle)) {
+        atomic_store(&cr_arrive, true);
+        while (atomic_load(&cr_tenu)) (void)nanosleep(&(struct timespec){.tv_nsec = 1000000}, nullptr);
+    }
+    return st_rinex_mono_default(arg);
+}
+
+#define CR_VIEUX "20261028" /* 35 jours avant PA_JOUR : même heure dans la semaine */
+
+/* Tampon d'un jour trop vieux, posé après le démarrage de la tâche (qui, sinon, le reprendrait déjà). */
+static bool cr_vieux(cl_env *e, const char *nom)
+{
+    cl_keep = 30;
+    bool ok = pa_start(e, nom, nullptr, ST_HORLOGE_SYNCHRO);
+    cl_keep = 3650;
+    if (!ok) return false;
+    cl_feed(e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(e, true);
+    char a[1200], b[1200];
+    snprintf(a, sizeof a, "%s/" PA_TAMPON, e->dir);
+    snprintf(b, sizeof b, "%s/tampon", e->racine);
+    ok = rename(a, b) == 0;
+    pa_task(e);
+    snprintf(a, sizeof a, "%s/" CR_VIEUX, e->dir);
+    srx_mkdir_p(a);
+    snprintf(a, sizeof a, "%s/" CR_VIEUX "/.spool-%lld.rtcm", e->dir, CL_H1 - 35 * 86400LL);
+    return ok && rename(b, a) == 0;
+}
+
+static void c_purge_pendant_reprise(void)
+{
+    cl_env e;
+    cr_boucle = pthread_self();
+    atomic_store(&cr_arrive, false);
+    atomic_store(&cr_tenu, true);
+    cl_mono = cr_mono_tenu;
+    C_CHECK(cr_vieux(&e, "cr-reprise"), "purge, reprise : vieux tampon posé");
+    C_CHECK(st_rinex_task_retry_now(e.t), "purge, reprise : lancée");
+    for (int k = 0; k < 5000 && !atomic_load(&cr_arrive); k++) cl_turn(e.b);
+    pa_push(&e, 0, CL_H1 + 20, CL_H1 + 22); /* premier fichier : purge demandée */
+    for (int k = 0; k < 20; k++) cl_turn(e.b);
+    C_CHECK(atomic_load(&cr_arrive) && pa_left(&e, ".spool-1796223600") == 1, "purge, reprise : purge demandée");
+    C_CHECK(there("%s/%s", e.dir, CR_VIEUX), "jour trop vieux en cours de reprise : pas effacé pendant");
+    atomic_store(&cr_tenu, false);
+    cl_spin(&e, 20);
+    C_CHECK(e.st.recoveries == 1 && !e.st.failed_recoveries && !e.st.last_error, "purge, reprise : finie sans erreur");
+    C_CHECK(!there("%s/%s", e.dir, CR_VIEUX), "jour trop vieux : effacé après sa reprise");
+    cl_mono = nullptr;
+    cl_stop(&e);
+}
+
+static void c_purge_pendant_inventaire(void)
+{
+    cl_env e;
+    C_CHECK(cr_vieux(&e, "cr-inventaire"), "purge, inventaire : vieux tampon posé");
+    C_CHECK(st_rinex_task_retry_now(e.t), "purge, inventaire : reprise lancée");
+    pa_push(&e, 0, CL_H1 + 20, CL_H1 + 22);
+    /* Un seul passage : la reprise lance l'inventaire, puis les trames demandent la purge. */
+    event_base_loop(e.b, EVLOOP_ONCE | EVLOOP_NONBLOCK);
+    C_CHECK(pa_left(&e, ".spool-1796223600") == 1, "purge, inventaire : purge demandée");
+    C_CHECK(there("%s/%s", e.dir, CR_VIEUX), "purge, inventaire : rien d'effacé pendant");
+    cl_spin(&e, 20);
+    C_CHECK(!there("%s/%s", e.dir, CR_VIEUX) && !e.st.last_error, "purge, inventaire : faite après");
+    cl_stop(&e);
+}
+
+/* Jour fermé trop vieux (keep_days = 0), en cours de publication quand une seconde purge est demandée. */
+static void c_purge_pendant_cloture(void)
+{
+    const int64_t minuit = 1796256000LL; /* 2026-12-03T00:00:00Z */
+    cl_env e;
+    cl_h1 = minuit;
+    cl_keep = 0;
+    bool ok = pa_start(&e, "cr-cloture", nullptr, ST_HORLOGE_SYNCHRO);
+    cl_h1 = CL_H1;
+    cl_keep = 3650;
+    C_CHECK(ok, "purge, clôture : tâche démarrée");
+    if (!e.t) return;
+    pa_end(&e, true);
+    cr_boucle = pthread_self();
+    atomic_store(&cr_arrive, false);
+    atomic_store(&cr_tenu, true);
+    cl_mono = cr_mono_tenu;
+    cl_task_ms = (minuit + 5) * 1000;
+    pa_task(&e);
+    pa_wall(&e, "20261203/.spool-1796256000.rtcm", true);
+    pa_push(&e, 0, minuit - 4, minuit + 2);
+    for (int k = 0; k < 5000 && !atomic_load(&cr_arrive); k++) cl_turn(e.b);
+    pa_wall(&e, "20261203/.spool-1796256000.rtcm", false);
+    cl_task_ms += 70000;
+    pa_push(&e, 0, minuit + 70, minuit + 72); /* tampon rouvert, après une purge */
+    for (int k = 0; k < 20; k++) cl_turn(e.b);
+    C_CHECK(pa_left(&e, ".spool-1796256000") == 1, "purge, clôture : seconde purge demandée");
+    C_CHECK(there("%s/%s", e.dir, PA_JOUR), "jour fermé en cours de publication : pas effacé pendant");
+    atomic_store(&cr_tenu, false);
+    cl_spin(&e, 20);
+    C_CHECK(e.st.closures == 1 && !e.st.failed_closures, "purge, clôture : publiée sans erreur");
+    C_CHECK(!there("%s/%s", e.dir, PA_JOUR), "jour fermé : effacé après sa publication");
+    cl_mono = nullptr;
+    cl_stop(&e);
+}
+
 static void c_parties(void)
 {
+    c_relecture_heure_suivante();
+    c_relecture_partagee();
+    c_relecture_arretee();
+    c_relecture_au_tour();
     c_partie_navigation();
+    c_purge_pendant_reprise();
+    c_purge_pendant_inventaire();
+    c_purge_pendant_cloture();
     c_attente_disque_plein();
     c_attente_ecriture_coupee();
     c_reouverture_partie();

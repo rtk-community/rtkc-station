@@ -1033,14 +1033,19 @@ struct st_rinex_task {
     bool wait_noted;                    /* antenne déclarée inscrite dans l'attente par cette tâche */
     /* Relecture de l'attente : aucune trame lue n'est perdue si le disque est plein. */
     bool draining;
-    size_t owed; /* trames lues, les dernières de `cur`, que le tampon n'a pas pu prendre */
-    uint64_t drain_prev, drain_cur, drain_last; /* places dans l'attente : `prev`, `cur`, dernière trame lue */
+    size_t owed; /* trames lues, les dernières de l'époque (epoch_frame), que le tampon n'a pas prises */
+    uint64_t drain_prev, drain_at; /* places dans l'attente : première trame de l'époque d'avant, de l'époque */
+    bool drain_next;               /* l'époque est finie : la trame suivante en ouvre une autre */
     job *busy;
     bool spool_failed;
     uint64_t revision;
     bool has_last;
     ge_epoch last;
     st_epoch_frames cur, prev;
+    /* Propre au C. Une époque est rendue à l'arrivée de sa dernière trame, qui se trouve donc en tête de
+     * `cur` : nombre de trames, en tête de chaque liste, qui sont d'une époque déjà finie. */
+    st_epoch_frames older; /* avant `prev` */
+    size_t cur_skip, prev_skip, older_skip;
     bool prev_valid;
     char last_purge[16];
     /* Purge décidée au changement de jour, refaite après la clôture, la reprise ou la réécriture en
@@ -2009,12 +2014,23 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
     }
 }
 
-static int open_spool(st_rinex_task *t, int64_t key, unsigned from, int *fd, ge_ds *err)
+/* `again` : nouvel essai dans la même période. L'époque d'avant, reçue pendant que le tampon manquait, y va
+ * entière ; `prev` seul n'en a que la dernière trame. */
+static int open_spool(st_rinex_task *t, int64_t key, unsigned from, bool again, int *fd, ge_ds *err)
 {
     t->check_ms = now_ms(t);
     t->from = from;
-    int r = st_rinex_open_part(&t->cfg, key, t->has_id ? &t->id : nullptr, from, t->prev.frames, t->prev.n, fd,
-                               &t->part, err);
+    const ge_sv *seed = t->prev.frames;
+    size_t n = t->prev.n, k = again && t->older.n > t->older_skip ? t->older.n - t->older_skip : 0;
+    ge_sv *all = k ? malloc((k + n) * sizeof *all) : nullptr;
+    if (all) {
+        memcpy(all, t->older.frames + t->older_skip, k * sizeof *all);
+        if (n) memcpy(all + k, t->prev.frames, n * sizeof *all);
+        seed = all;
+        n += k;
+    }
+    int r = st_rinex_open_part(&t->cfg, key, t->has_id ? &t->id : nullptr, from, seed, n, fd, &t->part, err);
+    free(all);
     if (!r && t->part > 1) {
         ge_ds l = {0}, p = {0};
         rfc3339_secs(&p, key * 1000);
@@ -2040,17 +2056,48 @@ static int write_all(int fd, const uint8_t *b, size_t n)
     return 0;
 }
 
-static void spool_write(st_rinex_task *t, int fd, const uint8_t *b, size_t n)
+/* La dernière trame reçue finit-elle une époque ? */
+static bool epoch_closed(const st_rinex_task *t) { return t->cur.n == 1 && t->cur_skip == 1; }
+
+/* Trames de l'époque de la dernière trame reçue, elle comprise ; epoch_frame(0) est la dernière. */
+static size_t epoch_count(const st_rinex_task *t)
+{
+    if (epoch_closed(t)) return 1 + (t->prev.n > t->prev_skip ? t->prev.n - t->prev_skip : 0);
+    return t->cur.n > t->cur_skip ? t->cur.n - t->cur_skip : 0;
+}
+
+static const ge_sv *epoch_frame(const st_rinex_task *t, size_t k)
+{
+    return k < t->cur.n ? &t->cur.frames[t->cur.n - 1 - k] : &t->prev.frames[t->prev.n - 1 - (k - t->cur.n)];
+}
+
+/* Relecture de l'attente : le tampon, long de `size` octets, a l'époque en cours sauf ses `missing`
+ * dernières trames. Il revient à la fin de l'époque d'avant, pour qu'aucune ne soit partagée entre deux
+ * fichiers après un arrêt ; l'époque entière reste due. */
+static bool epoch_back(st_rinex_task *t, uint64_t size, size_t missing)
+{
+    size_t n = epoch_count(t);
+    uint64_t cut = 0;
+    for (size_t k = missing; k < n; k++) cut += epoch_frame(t, k)->n;
+    if (cut > size) {
+        cut = 0;
+        n = missing;
+    }
+    size -= cut;
+    if (ftruncate(t->spool, (off_t)size) != 0) return false;
+    t->owed = n > missing ? n : missing;
+    return true;
+}
+
+static void spool_write(st_rinex_task *t, const uint8_t *b, size_t n)
 {
     struct stat st;
-    bool sized = t->draining && fstat(fd, &st) == 0;
-    int e = write_all(fd, b, n);
+    bool sized = t->draining && fstat(t->spool, &st) == 0;
+    int e = write_all(t->spool, b, n);
     if (!e) return;
     fctx f = ctx_of("stream", ST_RXP_TAMPON, t->has_current, t->current);
-    if (sized && ftruncate(fd, st.st_size) == 0) {
-        /* Trame relue de l'attente : tampon remis à une fin de trame, elle y sera écrite plus tard. */
-        t->owed = 1;
-        t->wait_told = true;
+    if (sized && epoch_back(t, (uint64_t)st.st_size, 1)) {
+        t->wait_told = true; /* trame relue de l'attente : elle sera écrite plus tard */
         report_io(t, f, e);
         return;
     }
@@ -2064,7 +2111,7 @@ static void reopen_spool(st_rinex_task *t)
 {
     ge_ds err = {0};
     int fd;
-    int r = open_spool(t, t->current, t->from, &fd, &err);
+    int r = open_spool(t, t->current, t->from, true, &fd, &err);
     st_rinex_result res;
     if (r)
         result_err(&res, r, err.s ? err.s : "", err.len);
@@ -2116,6 +2163,8 @@ static void forget_frames(st_rinex_task *t)
     (void)st_epoch_frames_rotate(&t->cur, &none);
     st_epoch_frames_free(&none);
     st_epoch_frames_free(&t->prev);
+    st_epoch_frames_free(&t->older);
+    t->cur_skip = t->prev_skip = t->older_skip = 0;
     t->prev_valid = true;
 }
 
@@ -2146,7 +2195,7 @@ static void cut_part(st_rinex_task *t)
     }
     t->spool_failed = false;
     err = (ge_ds){0};
-    r = open_spool(t, t->current, next, &fd, &err);
+    r = open_spool(t, t->current, next, false, &fd, &err);
     if (r)
         report_err(t, ctx_of("stream", ST_RXP_TAMPON, true, t->current), r, &err);
     else
@@ -2215,7 +2264,11 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
     if (ne) {
         st_epoch_frames closed;
         bool valid = st_epoch_frames_rotate(&t->cur, &closed);
-        st_epoch_frames_free(&t->prev);
+        st_epoch_frames_free(&t->older);
+        t->older = t->prev;
+        t->older_skip = t->prev_skip;
+        t->prev_skip = valid ? t->cur_skip : 0;
+        t->cur_skip = t->feeder.assembler.n_open == 0;
         t->prev_valid = valid;
         if (valid)
             t->prev = closed;
@@ -2242,7 +2295,7 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
             purge_if_due(t);
             ge_ds err = {0};
             int fd;
-            int r = open_spool(t, key, 1, &fd, &err);
+            int r = open_spool(t, key, 1, false, &fd, &err);
             if (r)
                 report_err(t, ctx_of("stream", ST_RXP_TAMPON, true, key), r, &err);
             else
@@ -2257,7 +2310,7 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
     for (size_t k = 0; k < ne; k++) ge_epoch_obs_free(&eps[k]);
     free(eps);
     if (ne && !has_new) minute_check(t);
-    if (t->spool >= 0) spool_write(t, t->spool, b, n);
+    if (t->spool >= 0) spool_write(t, b, n);
     if (!has_new) return;
     /* Changement de période : l'ancienne publiée une dernière fois, la nouvelle ouverte. */
     int64_t closed = t->current;
@@ -2302,12 +2355,12 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
     {
         ge_ds err = {0};
         int fd;
-        int r = open_spool(t, new_key, 1, &fd, &err);
+        int r = open_spool(t, new_key, 1, false, &fd, &err);
         if (r) {
             report_err(t, ctx_of("stream", ST_RXP_TAMPON, true, new_key), r, &err);
         } else {
             t->spool = fd;
-            spool_write(t, fd, b, n);
+            spool_write(t, b, n);
         }
         ge_ds_free(&err);
     }
@@ -2524,19 +2577,28 @@ static void use_antenna(st_rinex_task *t, st_station_rewrite *m)
     }
 }
 
-/* Trames lues de l'attente que le tampon n'a pas encore prises. */
+/* Trames lues de l'attente que le tampon n'a pas encore prises : toutes, ou aucune. */
 static void write_owed(st_rinex_task *t)
 {
-    size_t left = t->owed <= t->cur.n ? t->owed : 0;
+    size_t left = t->cur.valid && t->owed <= t->cur.n + t->prev.n ? t->owed : 0;
+    struct stat st;
     t->owed = 0;
-    for (; left; left--) {
-        const ge_sv *f = &t->cur.frames[t->cur.n - left];
-        spool_write(t, t->spool, (const uint8_t *)f->p, f->n);
-        if (t->owed) {
-            t->owed = left;
-            return;
-        }
+    if (!left) return;
+    int e = fstat(t->spool, &st) ? errno : 0;
+    bool sized = !e;
+    for (size_t k = left; !e && k--;) {
+        const ge_sv *f = epoch_frame(t, k);
+        e = write_all(t->spool, (const uint8_t *)f->p, f->n);
     }
+    if (!e) return;
+    if (!sized) {
+        t->owed = left; /* rien d'écrit */
+    } else if (!epoch_back(t, (uint64_t)st.st_size, left)) {
+        t->spool_failed = true;
+        t->revision++;
+    }
+    t->wait_told = true;
+    report_io(t, ctx_of("stream", ST_RXP_TAMPON, true, t->current), e);
 }
 
 /* Une fois par minute au plus, pendant la relecture : place faite si le disque est plein, même quand
@@ -2563,17 +2625,47 @@ static void drain_check(st_rinex_task *t)
     report(t, &ok);
 }
 
-/* Position de lecture inscrite : rien n'est relu deux fois après un arrêt, et rien de ce que le tampon
- * n'a pas pris n'est oublié. */
+/* Position de lecture inscrite. Relecture arrêtée, ou tampon pas encore ouvert : c'est la première trame
+ * de l'époque que le tampon n'a pas ; elle sera relue entière après un arrêt, et celle d'avant jamais. */
 static void drain_mark(st_rinex_task *t)
 {
     uint64_t rd = t->attente.rd;
-    if (drain_stuck(t) && t->drain_prev) {
-        /* Reprise à la première trame que le tampon n'a pas ; au pire, le début d'une époque est relu. */
-        t->attente.rd = t->spool < 0 ? t->drain_prev : t->owed > 1 ? t->drain_cur : t->drain_last;
-    }
+    if (t->drain_at && drain_stuck(t))
+        t->attente.rd = t->spool < 0 && t->prev.n && !epoch_closed(t) ? t->drain_prev : t->drain_at;
+    else if (t->drain_at && !t->has_current && t->cur.n > t->cur_skip)
+        t->attente.rd = t->drain_at;
     st_attente_mark(&t->attente);
     t->attente.rd = rd;
+}
+
+/* Trame lue à la place `at` : début de son époque. */
+static void drain_note(st_rinex_task *t, uint64_t at)
+{
+    if (t->drain_next || (t->cur.n == 1 && (!t->cur_skip || !t->prev.n))) {
+        t->drain_prev = t->drain_at;
+        t->drain_at = at;
+    }
+    t->drain_next = epoch_closed(t);
+}
+
+/* Antenne lue : les trames d'avant ne seront pas relues. */
+static void drain_border(st_rinex_task *t)
+{
+    t->drain_prev = t->drain_at = t->attente.rd;
+    t->cur_skip = t->cur.n;
+}
+
+/* Arrêt du programme au milieu de la relecture : l'époque commencée quitte le tampon, elle sera relue
+ * entière. Sinon, la reprise publierait son début, et la suite irait dans une autre partie. */
+static void drain_stop(st_rinex_task *t)
+{
+    struct stat st;
+    if (!t->sure || t->attente.fd < 0 || !t->drain_at || t->spool < 0 || t->owed || t->spool_failed ||
+        t->cur.n <= t->cur_skip || fstat(t->spool, &st) != 0)
+        return;
+    t->attente.rd = t->drain_at;
+    st_attente_mark(&t->attente);
+    (void)epoch_back(t, (uint64_t)st.st_size, 0);
 }
 
 /* Un tour de relecture (voir drain). */
@@ -2590,14 +2682,10 @@ static void drain_frames(st_rinex_task *t)
         st_station_rewrite m;
         if (!antenna) {
             process(t, b, n, wall - (mono - ms), wall - (mono - ms));
-            if (t->cur.n <= 1) { /* première trame d'une époque */
-                t->drain_prev = t->prev.n ? t->drain_cur : at;
-                t->drain_cur = at;
-            }
-            t->drain_last = at;
+            drain_note(t, at);
         } else {
             if (st_rinex_antenna_parse((const char *)b, n, &m)) use_antenna(t, &m);
-            t->drain_prev = t->drain_cur = t->drain_last = t->attente.rd;
+            drain_border(t);
         }
     }
     drain_mark(t);
@@ -2605,7 +2693,7 @@ static void drain_frames(st_rinex_task *t)
     if (t->cfg.station != t->declared) { /* relu en entier : retour à l'antenne déclarée */
         if (t->busy) return;             /* rappelé par job_end */
         use_antenna(t, nullptr);
-        t->drain_prev = t->drain_cur = t->drain_last = t->attente.rd;
+        drain_border(t);
         if (drain_stuck(t)) return;
     }
     st_attente_close(&t->attente, t->cfg.dir);
@@ -2645,6 +2733,7 @@ static void final_step(st_rinex_task *t)
 {
     if (t->busy) return; /* rappelé par job_end */
     if (t->abandon) {
+        drain_stop(t);
         if (t->spool >= 0) close(t->spool);
         t->spool = -1;
         finish_task(t);
@@ -2763,6 +2852,7 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
     ge_feeder_new(&t->feeder);
     st_epoch_frames_new(&t->cur, 1024 * 1024, 4096);
     st_epoch_frames_new(&t->prev, 0, 0);
+    st_epoch_frames_new(&t->older, 0, 0);
     t->tick = event_new(t->base, -1, EV_PERSIST, tick_cb, t);
     t->pump = event_new(t->base, -1, 0, pump_cb, t);
     if (!ok || !t->tick || !t->pump) {
@@ -2860,6 +2950,7 @@ void st_rinex_task_free(st_rinex_task *t)
     ge_feeder_free(&t->feeder);
     st_epoch_frames_free(&t->cur);
     st_epoch_frames_free(&t->prev);
+    st_epoch_frames_free(&t->older);
     free((char *)t->cfg.dir);
     free((char *)t->cfg.push);
     free((char *)t->cfg.marker);
