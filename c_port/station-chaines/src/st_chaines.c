@@ -318,6 +318,7 @@ typedef struct out_rt {
     st_ntrip_open *open;
     st_ntrip_conn *conn;
     uint64_t since;
+    bool idled; /* session fermée faute de trames à envoyer, pas encore rouverte ni refusée */
     uint8_t *first;
     size_t first_n;
     uint64_t first_t;
@@ -378,10 +379,7 @@ struct pipe_rt {
     st_router *router;
     bcast btx;
     st_rtcm_types produced;
-    /* Pour le verdict « position de la base » seulement (lecture) : types reçus du récepteur avant
-     * le filtre, heure de la dernière trame sortie de la chaîne et de sa dernière 1005 ou 1006. */
-    st_rtcm_types received;
-    int64_t made_ms, pos_ms;
+    st_rtcm_chain seen; /* pour le verdict « position de la base » seulement (lecture) */
     st_osnma_gate og; /* blocage OSNMA en option (propre au C) : état de la chaîne */
     bcast *raw;
     struct event *tick, *deadline;
@@ -1035,7 +1033,11 @@ static void note_switch(pipe_rt *pr, uint64_t before)
 static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f, size_t n)
 {
     uint64_t sw = pr->ps->switches;
+    uint16_t t = gc_frame_msg_type(f, n);
+    bool rx = st_input_role_of(&pr->p->inputs[idx]) == ST_ROLE_RECEIVER;
+    if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
     if (!st_router_input(pr->router, idx, conn, f, n, st_now_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
     note_switch(pr, sw);
     pipe_deadline(pr);
 }
@@ -1104,14 +1106,12 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
     /* La réécriture peut avoir changé le type sur le fil (1005 en 1006 avec hauteur). */
     uint16_t t = gc_frame_msg_type(f, n);
     st_rtcm_mark(&pr->produced, t);
-    pr->made_ms = st_now_ms();
-    if (t == 1005 || t == 1006) pr->pos_ms = pr->made_ms;
+    st_rtcm_made(&pr->seen, t, (int64_t)mono_ms());
     bcast_send(&pr->btx, f, n);
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
-    st_rtcm_mark(&pr->received, gc_frame_msg_type(f, n));
     if (pr->raw) bcast_send(pr->raw, f, n);
 }
 
@@ -1420,7 +1420,9 @@ static void src_idle(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    src_end_session(arg, "plus de données à envoyer depuis 30 s");
+    out_rt *o = arg;
+    src_end_session(o, "plus de données à envoyer depuis 30 s");
+    o->idled = true;
 }
 
 static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
@@ -1497,7 +1499,7 @@ static void src_drained(void *arg)
     if (!o->conn || !o->writing) return;
     /* L'écrivain ne confie qu'une trame à la fois au tampon, en-tête NTRIP compris. */
     size_t left = evbuffer_get_length(bufferevent_get_output(st_ntrip_conn_bev(o->conn)));
-    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms())) return;
+    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)mono_ms())) return;
     fresh_handed(&o->fr);
     event_del(o->wtimer);
     out_count(o, o->cur);
@@ -1582,6 +1584,7 @@ static void src_sub_cb(bsub *s, void *arg)
         st_rtcm_missed(&o->rtcm, gc_frame_msg_type(o->first, o->first_n), ST_RTCM_FAILED);
         free(o->first);
         o->first = nullptr;
+        o->idled = false;
         out_set_err(o, "Cannot allocate memory (os error 12)");
         src_backoff(o, ST_CAUSE_DISCONNECT);
     }
@@ -1591,6 +1594,7 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
 {
     out_rt *o = arg;
     o->open = nullptr;
+    o->idled = false;
     uint8_t *first = o->first;
     size_t fn = o->first_n;
     o->first = nullptr;
@@ -2491,10 +2495,17 @@ static void out_pending(const out_rt *o, st_rtcm_types *pending)
     if (o && o->writing) st_rtcm_mark(pending, o->rtcm.current);
 }
 
-static st_rtcm_pos_ctx pos_ctx(const pipe_rt *pr, const st_rtcm_types *pending)
+/* Verdict « position de la base » d'une sortie NTRIP. */
+static st_rtcm_pos out_position(const pipe_rt *pr, size_t j, const st_rtcm_tx *tx, const st_rtcm_types *pending)
 {
-    return (st_rtcm_pos_ctx){.produced = &pr->produced, .pending = pending, .received = &pr->received,
-                             .made_ms = pr->made_ms, .pos_ms = pr->pos_ms};
+    const out_rt *o = pr->outs ? &pr->outs[j] : nullptr;
+    st_rtcm_pos_ctx c = {.produced = &pr->produced, .pending = pending, .seen = &pr->seen,
+                         .station = pr->p->has_station ? &pr->p->station : nullptr};
+    if (pr->router) c.station = st_router_station(pr->router, &c.borrowed);
+    /* Une session fermée faute de trames à envoyer se rouvre à la prochaine : ce n'est pas une panne. */
+    c.linked = o && (o->conn || o->idled);
+    c.linked_ms = o ? (int64_t)o->since : 0;
+    return st_rtcm_position(tx, pr->p, j, &c, (int64_t)mono_ms());
 }
 
 /* Position de la base dans `/api/status` (propre au C, écart voulu, constat A7) : objet
@@ -2507,8 +2518,7 @@ static bool position_json(const pipe_rt *pr, size_t j, sj *json)
     const out_rt *o = &pr->outs[j];
     st_rtcm_types pending = {0};
     out_pending(o, &pending);
-    st_rtcm_pos_ctx ctx = pos_ctx(pr, &pending);
-    st_rtcm_pos v = st_rtcm_position(&o->rtcm, pr->p, j, &ctx, st_now_ms());
+    st_rtcm_pos v = out_position(pr, j, &o->rtcm, &pending);
     return !st_rtcm_pos_setting(&v) || sj_set(json, "base_position", st_rtcm_pos_json(&v));
 }
 
@@ -2549,9 +2559,14 @@ static sj *rtcm_cb(void *arg)
             out_pending(o, &pending);
             const st_rtcm_tx *tx = o ? &o->rtcm : &(const st_rtcm_tx){0};
             sj *out = st_rtcm_output(tx, pr->p, j, &pr->produced, &pending);
-            st_rtcm_pos_ctx ctx = pos_ctx(pr, &pending);
-            st_rtcm_pos pos = st_rtcm_position(tx, pr->p, j, &ctx, st_now_ms());
-            if (out && !sj_set(out, "base_position", st_rtcm_pos_json(&pos))) {
+            st_rtcm_pos pos = out_position(pr, j, tx, &pending);
+            sj *b = st_rtcm_pos_json(&pos);
+            /* Âge en horloge monotone : juste même après une remise à l'heure. */
+            if (b && !sj_set(b, "age_ms", pos.count ? sj_i64(pos.age_ms) : sj_null())) {
+                sj_free(b);
+                b = nullptr;
+            }
+            if (!sj_set(out, "base_position", b)) { /* `b` pris, ou libéré si `out` manque */
                 sj_free(out);
                 out = nullptr;
             }

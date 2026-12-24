@@ -50,7 +50,7 @@ void st_rtcm_missed(st_rtcm_tx *tx, uint16_t type, st_rtcm_result reason)
     if (s) s->result = reason;
 }
 
-bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t now)
+bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t now, int64_t mono)
 {
     if (!*writing || remaining) return false;
     *writing = false;
@@ -58,6 +58,7 @@ bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t no
     if (s) {
         if (s->sent < UINT64_MAX) s->sent++;
         s->last_ms = now;
+        s->mono_ms = mono;
         s->result = ST_RTCM_WRITTEN;
     }
     return true;
@@ -105,29 +106,67 @@ static const st_rtcm_stat *find(const st_rtcm_tx *tx, uint16_t type)
     return nullptr;
 }
 
-/* Codes de `reason`, du plus certain au moins certain :
+void st_rtcm_heard(st_rtcm_chain *c, bool observation, int64_t now)
+{
+    c->heard_ms = now;
+    if (!observation) return;
+    if (!c->obs_ms || now - c->obs_ms > ST_RTCM_POS_LIVE_MS) c->since_ms = now;
+    c->obs_ms = now;
+}
+
+void st_rtcm_made(st_rtcm_chain *c, uint16_t type, int64_t now)
+{
+    if (type != 1005 && type != 1006) return;
+    st_rtcm_rhythm *r = &c->pos[type == 1006];
+    /* Un intervalle qui enjambe une interruption du récepteur n'est pas un rythme. */
+    if (r->last_ms && r->last_ms >= c->since_ms) {
+        r->prev_ms = r->gap_ms;
+        r->gap_ms = now - r->last_ms;
+    }
+    r->last_ms = now;
+}
+
+/* Temps sans position au-delà duquel elle est dite manquante : le rythme réglé (position ajoutée par
+ * la Station) ou observé (position du récepteur), nettement dépassé. */
+static int64_t limit_of(const st_rtcm_rhythm *r, const st_station_rewrite *declared)
+{
+    int64_t gap = r->gap_ms > r->prev_ms ? r->gap_ms : r->prev_ms, v = ST_RTCM_POS_FRESH_MS;
+    if (declared) {
+        uint64_t every = declared->inject_every_s;
+        int64_t set = every < INT64_MAX / 1000 ? (int64_t)every * 1000 : INT64_MAX;
+        if (set > gap) gap = set;
+    } else if (!gap) {
+        return ST_RTCM_POS_ONCE_MS;
+    }
+    gap = gap < INT64_MAX / ST_RTCM_POS_MISSED ? gap * ST_RTCM_POS_MISSED : INT64_MAX;
+    return gap > v ? gap : v;
+}
+
+/* Codes de `reason`, dans l'ordre où ils sont examinés :
  *   chain_off, output_off   la chaîne ou la sortie est éteinte ;
  *   output_filter           la sélection de messages de cette sortie retire la position ;
  *   chain_filter            le filtre de la chaîne la retire avant toutes les sorties (réglage qui
  *                           retire le type attendu, ou type reçu du récepteur puis retiré) ;
- *   pending                 la trame attend son écriture, ou vient d'être produite ;
- *   osnma                   le contrôle OSNMA a retenu la trame ;
- *   no_data                 la chaîne n'a encore produit aucun message ;
- *   receiver_silent         la chaîne ne produit plus rien depuis ST_RTCM_POS_LIVE_MS ;
+ *   no_data                 aucune trame reçue du récepteur ;
+ *   receiver_silent         plus aucune trame reçue depuis ST_RTCM_POS_LIVE_MS ;
+ *   no_observations         des trames arrivent, mais pas les observations dont la Station a besoin ;
+ *   waiting                 premières observations il y a moins de ST_RTCM_POS_START_MS, position
+ *                           pas encore passée ;
+ *   source_chain            l'entrée est une autre chaîne, qui ne donne pas ou plus la position ;
  *   not_declared            position non réglée, et le récepteur ne la fournit pas ;
- *   no_observations         position réglée, mais aucune observation à accompagner ;
- *   not_connected           la chaîne produit, mais rien n'est écrit vers ce caster ;
- *   stale                   pas d'écriture de la position depuis ST_RTCM_POS_FRESH_MS alors que
- *                           les autres messages partent. */
+ *   not_connected           la sortie n'est pas reliée à son caster ;
+ *   pending                 la sortie est reliée, la position n'y est pas encore écrite ;
+ *   stale                   plus d'écriture de la position depuis nettement plus que son rythme. */
 st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_pos_ctx *c,
                              int64_t now)
 {
     const st_output *o = &p->outputs[index];
     const st_rtcm_types *produced = c->produced, *pending = c->pending;
+    const st_rtcm_chain *seen = c->seen;
     st_rtcm_pos v = {0};
     double ecef[3];
-    bool declared = p->has_station && st_station_position_ecef(&p->station, ecef);
-    uint16_t own = p->has_station && p->station.has_antenna_height ? 1006 : 1005; /* type injecté */
+    const st_station_rewrite *declared = c->station && st_station_position_ecef(c->station, ecef) ? c->station : nullptr;
+    uint16_t own = declared && declared->has_antenna_height ? 1006 : 1005; /* type injecté */
     static const uint16_t POS[2] = {1005, 1006};
     bool made[2], want[2], pass[2], any_made = false;
     for (int i = 0; i < 2; i++) {
@@ -164,50 +203,57 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
         }
         /* Le récepteur envoie bien un des deux types, et le filtre de la chaîne le retire. */
         for (int i = 0; i < 2; i++) {
-            if (cf[i] || !c->received || !has(c->received, POS[i])) continue;
+            if (cf[i] || !has(&seen->received, POS[i])) continue;
             v.type = POS[i];
             v.reason = "chain_filter";
             return v;
         }
     }
-    int64_t live = 0;
-    bool any_type = false;
-    for (size_t i = 0; i < tx->n; i++)
-        if (tx->stats[i].sent && tx->stats[i].last_ms > live) live = tx->stats[i].last_ms;
-    for (size_t i = 0; i < 64; i++) any_type = any_type || produced->bits[i];
-    bool waits = false, held = false;
+    /* Attente comptée depuis la dernière écriture, et au plus tôt depuis que la position peut partir :
+     * reprise des observations, ouverture de la session. */
+    int64_t start = seen->since_ms > c->linked_ms ? seen->since_ms : c->linked_ms, mono = 0;
+    bool waits = false, fresh = false, missing = true;
     v.type = pass[0] ? 1005 : 1006;
     for (int i = 0; i < 2; i++) {
         if (!pass[i]) continue;
         const st_rtcm_stat *s = find(tx, POS[i]);
-        if (s && s->sent && s->last_ms >= v.last_ms) {
+        int64_t limit = limit_of(&seen->pos[i], declared), written = s && s->sent ? s->mono_ms : 0;
+        if (written && written >= mono) {
             v.type = POS[i];
             v.count = s->sent;
             v.last_ms = s->last_ms;
-            if (s->result == ST_RTCM_WRITTEN && now - s->last_ms <= ST_RTCM_POS_FRESH_MS) v.sent = true;
+            mono = written;
         }
         waits = waits || has(pending, POS[i]);
-        held = held || (s && s->result == ST_RTCM_OSNMA);
+        fresh = fresh || (written && s->result == ST_RTCM_WRITTEN && now - written <= limit);
+        missing = missing && now - (written > start ? written : start) > limit;
     }
-    if (v.sent) return v;
-    bool writing = live && now - live <= ST_RTCM_POS_LIVE_MS;
-    bool silent = !c->made_ms || now - c->made_ms > ST_RTCM_POS_LIVE_MS;
-    /* Ancienneté de la position : sa dernière écriture ici, à défaut sa dernière sortie de la chaîne. */
-    int64_t ref = v.last_ms ? v.last_ms : c->pos_ms;
-    if (waits)
-        v.reason = "pending";
-    else if (held)
-        v.reason = "osnma";
-    else if (!any_type)
+    if (v.count) v.age_ms = now - mono;
+    /* Une trame venue juste après la dernière observation ne prouve pas que le récepteur parle encore. */
+    bool blind = !seen->obs_ms || now - seen->obs_ms > ST_RTCM_POS_LIVE_MS;
+    bool silent = now - seen->heard_ms > ST_RTCM_POS_LIVE_MS ||
+                  (blind && seen->obs_ms && seen->heard_ms - seen->obs_ms <= ST_RTCM_POS_LIVE_MS / 2);
+    bool starting = now - seen->since_ms <= ST_RTCM_POS_START_MS;
+    if (!seen->heard_ms)
         v.reason = "no_data";
     else if (silent)
         v.reason = "receiver_silent";
+    else if (blind)
+        v.reason = "no_observations";
+    else if (!any_made && starting)
+        v.reason = "waiting";
+    else if (!any_made && declared)
+        v.reason = "no_observations"; /* la Station n'ajoute la position qu'à côté d'observations MSM */
     else if (!any_made)
-        v.reason = declared ? "no_observations" : "not_declared";
-    else if (!writing)
+        v.reason = c->borrowed ? "source_chain" : "not_declared";
+    else if (!c->linked)
         v.reason = "not_connected";
+    else if (fresh)
+        v.sent = true;
+    else if (waits || !missing)
+        v.reason = "pending";
     else
-        v.reason = ref && now - ref > ST_RTCM_POS_FRESH_MS ? "stale" : "pending";
+        v.reason = c->borrowed && !declared ? "source_chain" : "stale";
     return v;
 }
 

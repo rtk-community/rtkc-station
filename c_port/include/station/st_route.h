@@ -156,5 +156,9 @@ bool st_router_deadline(const st_router *r, int64_t *d);
 /* Tic d'une seconde. */
 [[nodiscard]] bool st_router_tick(st_router *r, int64_t now);
 bool st_router_has_complete(const st_router *r);
+/* Lecture seule (propre au C) : déclaration de station appliquée au flux de l'entrée active, ou de la
+ * première entrée tant qu'aucune n'est active ; nullptr si aucune. `*borrowed` : c'est celle d'une
+ * autre chaîne, dont l'entrée est prise. */
+const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed);
 
 #endif

@@ -352,8 +352,9 @@ def masquer(v, cle=None):
 # prouvé par `make essai-parcours-minimal PARCOURS_SCENARIO=lent` (station-paquet/banc/parcours_minimal.py).
 # Autre écart C voulu (position de la base, constat A7) : une sortie ntrip du C porte `base_position`
 # seulement quand un réglage (sélection de messages de la sortie, filtre de la chaîne) retire les
-# messages 1005 et 1006 (ou celui des deux que la chaîne attend) ; aucune sortie de ce banc n'est réglée ainsi, le champ ne doit donc jamais
-# paraître ici. Il est prouvé par `make essai-parcours-minimal` (sortie ESSAI3).
+# messages 1005 et 1006 (ou celui des deux que la chaîne attend) ; aucune sortie de ce banc n'est
+# réglée ainsi, le champ ne doit donc jamais paraître ici. Il est prouvé par
+# `make essai-parcours-minimal` (sortie ESSAI3).
 CHAMPS_C = []
 ETAPES = ('reprise', 'snapshot', 'ecriture', 'publication', 'envoi', 'nettoyage')
 ETAPES_ERREUR = ETAPES + ('occupee', 'tampon')

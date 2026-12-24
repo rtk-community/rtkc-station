@@ -555,6 +555,19 @@ static st_processor *current_proc(st_router *r)
     return r->proc;
 }
 
+const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed)
+{
+    size_t in = 0;
+    (void)input_of(r, &in);
+    *borrowed = false;
+    for (size_t k = 0; k < r->n_alt; k++)
+        if (r->alt[k].input == in) {
+            *borrowed = true;
+            return &r->alt[k].st;
+        }
+    return r->p->has_station ? &r->p->station : nullptr;
+}
+
 /* Recopie des compteurs du Processor dans l'état de la chaîne. */
 static void sync(st_router *r)
 {
