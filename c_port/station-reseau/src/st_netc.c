@@ -353,6 +353,7 @@ static void h_conn_timeout(evutil_socket_t fd, short what, void *arg)
 static void h_send(hcall *c)
 {
     c->st = H_SENT;
+    c->r.partie = true;
     bufferevent_setcb(c->bev, h_read, nullptr, h_event, c);
     (void)bufferevent_write(c->bev, c->req.s, c->req.len);
     (void)bufferevent_enable(c->bev, EV_READ | EV_WRITE);
@@ -964,6 +965,7 @@ typedef struct {
     size_t rcpt;
     ge_ds err;   /* erreur à rendre après QUIT */
     bool failed, panic, done;
+    bool parti; /* message écrit, réponse attendue */
 } scall;
 
 static void s_free(scall *s)
@@ -1005,7 +1007,7 @@ static void s_defer_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     scall *s = arg;
     s->done = true;
-    s->cb(s->ctx, s->failed ? (s->err.s ? s->err.s : "") : nullptr, s->panic);
+    s->cb(s->ctx, s->failed ? (s->err.s ? s->err.s : "") : nullptr, s->panic, s->parti);
     s_free(s);
 }
 
@@ -1405,6 +1407,7 @@ static void s_step(scall *s, const st_smtp_resp *r)
         ge_ds d = {0};
         st_smtp_data(&d, s->msg.data.s, s->msg.data.len);
         s->st = S_MSG;
+        s->parti = true;
         s_write(s, d.s, d.len);
         ge_ds_free(&d);
         return;
@@ -1491,6 +1494,7 @@ static void s_read(struct bufferevent *bev, void *arg)
             return;
         }
         ge_ds_free(&e);
+        if (s->st == S_MSG) s->parti = false; /* accepté ou refusé : plus de doute */
         unsigned sev = r.code / 100;
         if (sev == 2 || sev == 3) {
             struct bufferevent *b0 = s->bev;
@@ -1513,7 +1517,7 @@ static void s_read(struct bufferevent *bev, void *arg)
 static void s_abort_live(live *l)
 {
     scall *s = (scall *)l;
-    s->cb(s->ctx, "abandon", false);
+    s->cb(s->ctx, "abandon", false, s->parti);
     s_free(s);
 }
 

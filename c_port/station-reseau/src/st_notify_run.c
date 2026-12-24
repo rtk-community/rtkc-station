@@ -29,6 +29,7 @@
 #define QUEUE_MAX 100u /* envois d'essai en attente */
 #define ETAT "secrets/alertes.etat"
 #define ETAT_MAX (4u * 1024u * 1024u)
+#define ETAT_FRAIS_MS (24u * 3600u * 1000u) /* état récrit une fois par jour, pour sa date */
 #define JOURNAL_MAX (8u * 1024u * 1024u)
 #define CORE_VERSION ST_VERSION
 
@@ -60,6 +61,7 @@ static struct {
     /* tâche d'envoi */
     struct event_base *base;
     struct event *wake, *pause, *reveil;
+    uint64_t ecrit; /* dernier enregistrement de l'état ; 0 : aucun */
     const st_notify_config *cfg;
     char *dir, *station;
     bool busy, dead, stopping;
@@ -68,6 +70,7 @@ static struct {
     size_t nerrs;
     int channel;
     unsigned canaux, rates; /* canaux de l'envoi en cours, ceux en échec */
+    unsigned joints;        /* en échec, mais le serveur a pu prendre le message */
     st_al_envoi envoi;      /* envoi en cours (event nullptr : essai) */
     ge_ds title, body;
 } Q;
@@ -105,11 +108,15 @@ static void kick(void)
 /* Ce qui attend et ce qui a été dit, gardé pour le prochain départ. */
 static void garder(void)
 {
-    if (!Q.al || !st_al_a_garder(Q.al)) return;
+    uint64_t now = mono_ms();
+    if (!Q.al || !st_al_a_garder(Q.al, !Q.ecrit || now - Q.ecrit >= ETAT_FRAIS_MS)) return;
     ge_ds p = {0}, t = {0};
     chemin(&p, Q.dir, ETAT);
-    int r = !st_al_ecrire(Q.al, &t) || p.oom ? -ENOMEM : st_cf_replace_secret(p.s, t.s, t.len);
-    if (r) fprintf(stderr, "[alertes] état non enregistré : %s\n", strerror(-r));
+    int r = !st_al_ecrire(Q.al, (int64_t)time(nullptr), &t) || p.oom ? -ENOMEM : st_cf_replace_secret(p.s, t.s, t.len);
+    if (r)
+        fprintf(stderr, "[alertes] état non enregistré : %s\n", strerror(-r));
+    else
+        Q.ecrit = now;
     ge_ds_free(&p);
     ge_ds_free(&t);
 }
@@ -119,10 +126,13 @@ static void reprendre(void)
     ge_ds p = {0}, t = {0};
     chemin(&p, Q.dir, ETAT);
     int r = p.oom ? -ENOMEM : st_cf_read_secret(p.s, ETAT_MAX, &t);
-    if (r == 0 && !st_al_lire(Q.al, t.s ? t.s : "", t.len, mono_ms()))
-        fprintf(stderr, "[alertes] état illisible, laissé de côté : %s\n", p.s);
-    else if (r && r != -ENOENT)
+    if (r == 0) {
+        st_al_lecture l = st_al_lire(Q.al, t.s ? t.s : "", t.len, mono_ms(), (int64_t)time(nullptr));
+        if (l == ST_AL_ILLISIBLE) fprintf(stderr, "[alertes] état illisible, laissé de côté : %s\n", p.s);
+        if (l == ST_AL_PERIME) fprintf(stderr, "[alertes] état trop ancien, laissé de côté : %s\n", p.s);
+    } else if (r != -ENOENT) {
         fprintf(stderr, "[alertes] état non relu : %s\n", strerror(-r));
+    }
     ge_ds_free(&p);
     ge_ds_free(&t);
 }
@@ -250,14 +260,14 @@ static void free_tok(char *t)
 
 /* ---- courriel ------------------------------------------------------------------------- */
 
-typedef void (*mail_cb)(void *ctx, const char *err, bool panic);
+typedef void (*mail_cb)(void *ctx, const char *err, bool panic, bool parti);
 
 typedef struct {
     mail_cb cb;
     void *ctx;
 } mail_op;
 
-static void mail_sent(void *ctx, const char *err, bool panic)
+static void mail_sent(void *ctx, const char *err, bool panic, bool parti)
 {
     mail_op m = *(mail_op *)ctx;
     free(ctx);
@@ -265,10 +275,10 @@ static void mail_sent(void *ctx, const char *err, bool panic)
         ge_ds t = {0};
         ge_ds_cat(&t, "courriel : ");
         ge_ds_cat(&t, err);
-        m.cb(m.ctx, t.s ? t.s : "", panic);
+        m.cb(m.ctx, t.s ? t.s : "", panic, parti);
         ge_ds_free(&t);
     } else {
-        m.cb(m.ctx, nullptr, panic);
+        m.cb(m.ctx, nullptr, panic, parti);
     }
 }
 
@@ -313,7 +323,7 @@ static void send_mail(struct event_base *base, const st_notify_config *cfg, cons
     free(host);
     free_tok(pass);
     if (!ok) {
-        cb(ctx, "courriel : mémoire épuisée", false);
+        cb(ctx, "courriel : mémoire épuisée", false, false);
     }
     ge_ds_free(&err);
     return;
@@ -321,7 +331,7 @@ now:
     free(host);
     free_tok(pass);
     st_mail_msg_free(&msg);
-    cb(ctx, err.s ? err.s : "", false);
+    cb(ctx, err.s ? err.s : "", false, false);
     ge_ds_free(&err);
 }
 
@@ -343,9 +353,18 @@ static void add_err(const char *e)
     Q.errs[Q.nerrs++] = d;
 }
 
+/* Le serveur a pu prendre le message : requête écrite sans réponse, ou réponse qui ne dit pas le
+ * contraire (429, 502 et 503 disent qu'il ne l'a pas traité). */
+static bool pris_peut_etre(const st_http_result *r)
+{
+    if (r->kind == ST_HTTP_STATUS) return r->status != 429 && r->status != 502 && r->status != 503;
+    return r->kind == ST_HTTP_REQUEST && r->partie;
+}
+
 static void http_done(void *ctx, st_http_result *r)
 {
     const char *what = ctx;
+    if (pris_peut_etre(r)) Q.joints |= 1u << (Q.channel - 1);
     if (Q.stopping) return;
     bool tg = strcmp(what, "telegram") == 0;
     if (r->kind == ST_HTTP_STATUS) {
@@ -381,9 +400,10 @@ static void post(const char *what, const char *url, const st_kv *h, size_t nh, c
     }
 }
 
-static void mail_done(void *ctx, const char *err, bool panic)
+static void mail_done(void *ctx, const char *err, bool panic, bool parti)
 {
     (void)ctx;
+    if (err && parti) Q.joints |= 1u << (Q.channel - 1);
     if (Q.stopping) return;
     if (panic) {
         /* lettre a paniqué : la tâche d'envoi s'arrête pour de bon (rien n'est journalisé) ; plus
@@ -622,7 +642,7 @@ static void journal_and_record(void)
 
 static void envoi_fini(void)
 {
-    if (Q.envoi.event) st_al_resultat(Q.al, &Q.envoi, Q.rates, mono_ms());
+    if (Q.envoi.event) st_al_resultat(Q.al, &Q.envoi, Q.rates, Q.joints, mono_ms());
     garder();
     for (size_t i = 0; i < Q.nerrs; i++) free(Q.errs[i]);
     free(Q.errs);
@@ -655,9 +675,9 @@ static void process(evutil_socket_t fd, short what, void *arg)
         bool partir = st_al_choisir(Q.al, now, &Q.envoi, &reveil);
         garder();
         if (!partir) {
-            uint64_t ms = reveil > now ? reveil - now : 0;
+            uint64_t ms = reveil > now && reveil - now < ETAT_FRAIS_MS ? reveil - now : ETAT_FRAIS_MS;
             struct timeval tv = {(time_t)(ms / 1000u), (suseconds_t)(ms % 1000u * 1000u)};
-            if (ms) event_add(Q.reveil, &tv);
+            event_add(Q.reveil, &tv);
             return;
         }
         const st_al_envoi *e = &Q.envoi;
@@ -668,7 +688,7 @@ static void process(evutil_socket_t fd, short what, void *arg)
     }
     Q.busy = true;
     Q.channel = 0;
-    Q.rates = 0;
+    Q.rates = Q.joints = 0;
     if (!Q.cur.event || !Q.cur.key || !Q.cur.level || !Q.cur.message || !Q.cur.at_utc) {
         Q.rates = Q.canaux; /* mémoire épuisée : refait plus tard */
         envoi_fini();
@@ -720,8 +740,11 @@ void st_notify_run_stop(void)
         Q.head = (Q.head + 1) % QUEUE_MAX;
         Q.n--;
     }
-    /* un envoi coupé en route est refait au prochain départ */
-    if (Q.envoi.event) st_al_resultat(Q.al, &Q.envoi, Q.canaux, mono_ms());
+    /* un envoi coupé en route est refait au prochain départ, sur le canal en cours et les suivants */
+    if (Q.envoi.event) {
+        unsigned servis = Q.channel > 0 ? (1u << (Q.channel - 1)) - 1 : 0;
+        st_al_resultat(Q.al, &Q.envoi, Q.rates | (Q.canaux & ~servis), Q.joints, mono_ms());
+    }
     garder();
     st_al_free(Q.al);
     if (Q.wake) event_free(Q.wake);
@@ -746,8 +769,9 @@ typedef struct {
     note n;
 } reset_ctx;
 
-static void reset_done(void *ctx, const char *err, bool panic)
+static void reset_done(void *ctx, const char *err, bool panic, bool parti)
 {
+    (void)parti;
     reset_ctx *r = ctx;
     if (err && !panic) fprintf(stderr, "mot de passe oublié : courriel non envoyé (%s)\n", err);
     note_free(&r->n);

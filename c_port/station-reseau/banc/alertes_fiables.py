@@ -8,6 +8,8 @@ include/station/st_alertes.h).
                le canal qui marchait ;
   redemarrage  panne non remise avant l'arrêt : reçue après ; panne toujours là : pas redite ; panne
                disparue pendant l'arrêt : dite résolue (3 min, pas avec --court) ;
+  arret        arrêt pendant un envoi (webhook muet) : le canal déjà servi ne reçoit pas la panne deux fois ;
+  refus        webhook qui prend le message et répond 500 : pas une copie toutes les dix secondes ;
   motdepasse   réinitialisation du mot de passe juste après une rafale d'échecs : les deux alertes.
 
 Usage : python3 -I banc/alertes_fiables.py [--court] <rtkc-station C>. Code 0 si tout est conforme."""
@@ -41,16 +43,30 @@ def controle(nom, ok, detail=''):
               flush=True)
 
 
-def ecoute(port=0):
-    s = socket.socket()
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(('127.0.0.1', port))
+PORTS = set()
+
+
+def reserver():
+    """Une prise liée à un port jamais donné dans ce banc (les scénarios tournent ensemble)."""
+    while True:
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        p = s.getsockname()[1]
+        with VERROU:
+            if p not in PORTS:
+                PORTS.add(p)
+                return s
+        s.close()
+
+
+def ecoute():
+    s = reserver()
     s.listen(16)
     return s
 
 
 def port_libre():
-    s = ecoute()
+    s = reserver()
     p = s.getsockname()[1]
     s.close()
     return p
@@ -93,15 +109,17 @@ class Recepteur:
 
 
 class Canal:
-    """Faux webhook ou ntfy : liste des messages reçus (événement, clé, message) ou (corps)."""
+    """Faux webhook ou ntfy : liste des messages reçus (événement, clé, message) ou (corps). `statut` :
+    réponse donnée après avoir pris le message, None pour ne jamais répondre."""
 
-    def __init__(self, ouvert=True):
-        self.port, self.recu, self.l = port_libre(), [], None
+    def __init__(self, ouvert=True, statut='200 OK'):
+        self.l, self.recu, self.statut = reserver(), [], statut  # liée sans écouter : connexion refusée
+        self.port = self.l.getsockname()[1]
         if ouvert:
             self.ouvrir()
 
     def ouvrir(self):
-        self.l = ecoute(self.port)
+        self.l.listen(16)
         threading.Thread(target=self.boucle, daemon=True).start()
 
     def boucle(self):
@@ -125,7 +143,11 @@ class Canal:
                         self.recu.append((j['event'], j['key'], j['message']))
                     except ValueError:
                         self.recu.append(('ntfy', '', corps.decode()))
-                    c.sendall(b'HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n')
+                    if self.statut is None:
+                        c.settimeout(60)
+                        c.recv(1)  # jusqu'à ce que la Station raccroche
+                        continue
+                    c.sendall(f'HTTP/1.1 {self.statut}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n'.encode())
                 except OSError:
                     pass
 
@@ -168,6 +190,9 @@ class Smtp:
                     pass
 
 
+STATIONS = []
+
+
 class Station:
     def __init__(self, nom, rx, notify):
         self.dir = os.path.join(RACINE, nom)
@@ -193,6 +218,7 @@ address = "127.0.0.1:{rx.port}"
         with open(os.path.join(self.dir, 'journal'), 'a') as log:
             self.p = subprocess.Popen([CBIN, '--config', os.path.join(self.dir, 'station.toml')], cwd=self.dir, env=env,
                                       stdout=log, stderr=log)
+        STATIONS.append(self.p)
         fin = time.time() + 60
         while time.time() < fin and self.p.poll() is None:
             try:
@@ -294,6 +320,34 @@ def redemarrage():
     s.arreter()
 
 
+def arret():
+    rx, w, n = Recepteur(), Canal(statut=None), Canal()
+    s = Station('arret', rx, f'webhook = "http://127.0.0.1:{w.port}/x"\nntfy = "http://127.0.0.1:{n.port}/s"\n'
+                'min_level = "critical"')
+    time.sleep(33)
+    rx.parle = False
+    muet = lambda c: [r for r in c.recu if 'récepteur muet' in r[2]]
+    controle('arrêt : panne prise par le webhook, sans réponse', attendre(lambda: len(muet(w)) == 1, 60), str(w.recu))
+    for _ in range(2):
+        s.arreter()
+        s.demarrer()
+        time.sleep(8)
+    controle('arrêt : une seule fois sur chaque canal après deux redémarrages', (len(muet(w)), len(muet(n))) == (1, 1),
+             f'{w.recu} {n.recu}')
+    s.arreter()
+
+
+def refus():
+    rx, w = Recepteur(), Canal(statut='500 Internal Server Error')
+    s = Station('refus', rx, f'webhook = "http://127.0.0.1:{w.port}/x"\nmin_level = "critical"')
+    time.sleep(33)
+    rx.parle = False
+    controle('refus : panne prise par le webhook', attendre(lambda: w.de(ENTREE) == ['raised'], 60), str(w.recu))
+    time.sleep(100)
+    controle('refus : une seule copie de plus en 100 s', w.de(ENTREE) == ['raised', 'raised'], str(w.recu))
+    s.arreter()
+
+
 def motdepasse():
     rx, w, m = Recepteur(), Canal(), Smtp()
     s = Station('motdepasse', rx, f'webhook = "http://127.0.0.1:{w.port}/x"\nemail_to = "a@b.fr"\n'
@@ -320,12 +374,19 @@ def lancer(f):
 
 
 try:
-    fils = [threading.Thread(target=lancer, args=(f,)) for f in (silence, reseau, redemarrage, motdepasse)]
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    fils = [threading.Thread(target=lancer, args=(f,), daemon=True)
+            for f in (silence, reseau, redemarrage, arret, refus, motdepasse)]
     for f in fils:
         f.start()
     for f in fils:
         f.join()
 finally:
+    # une Station dont le scénario s'est arrêté en route ne reste pas derrière le banc
+    for p in STATIONS:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
     shutil.rmtree(RACINE, ignore_errors=True)
 print(f"alertes fiables : {COMPTE['controles']} contrôles, {COMPTE['echecs']} échecs")
 sys.exit(1 if COMPTE['echecs'] else 0)

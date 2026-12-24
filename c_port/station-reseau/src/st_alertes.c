@@ -34,6 +34,8 @@ typedef struct {
     bool finie;   /* panne terminée avant l'envoi, « résolu » non voulu : dit dans son message */
     unsigned autres; /* notes sans fin remplacées par p avant d'avoir pu partir */
     unsigned essais;
+    unsigned doutes; /* essais de p que le serveur a pu prendre malgré l'échec */
+    uint64_t retour; /* pas de nouvel essai de p avant cet instant */
     annonce_t annonce; /* dernier état reçu par le destinataire */
     unsigned rang;     /* son niveau */
     uint64_t t_panne[4], t_fin; /* derniers envois, par niveau ; 0 : aucun */
@@ -157,16 +159,29 @@ static uint64_t fin_silence(const st_alertes *a, const etat *c, const note *n)
     return t && a->cfg->quiet_s ? t + a->cfg->quiet_s * 1000u : 0;
 }
 
+/* Silence passé, ou sans objet : cette note a déjà pu être reçue, ses essais ont leur propre attente. */
+static bool peut_partir(const st_alertes *a, const etat *c, uint64_t now)
+{
+    return c->doutes || fin_silence(a, c, c->p) <= now;
+}
+
+static void vider(etat *c)
+{
+    lacher(&c->p);
+    c->finie = false;
+    c->autres = c->essais = c->doutes = 0;
+    c->retour = 0;
+}
+
 static void poser(etat *c, note *n)
 {
     if (c->p == n) return;
     bool isolees = c->p && !c->p->suivie && !n->suivie;
-    c->autres = isolees ? c->autres + 1 : 0;
-    lacher(&c->p);
+    unsigned autres = isolees ? c->autres + 1 : 0;
+    vider(c);
     n->ref++;
     c->p = n;
-    c->finie = false;
-    c->essais = 0;
+    c->autres = autres;
 }
 
 /* Une note arrive sur un canal. */
@@ -179,7 +194,7 @@ static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
         return;
     }
     bool panne_attend = c->p && c->p->suivie && !c->p->fin;
-    bool partait = panne_attend && fin_silence(a, c, c->p) <= now;
+    bool partait = panne_attend && peut_partir(a, c, now);
     if (n->fin) {
         bool annoncer = c->annonce == PANNE || (c->p && c->p->fin) ||
                         (c->annonce == RIEN && !panne_attend && n->rang >= rang_min(a));
@@ -191,7 +206,7 @@ static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
                 c->finie = true;
             return;
         }
-        if (panne_attend) lacher(&c->p);
+        if (panne_attend) vider(c);
         if (!annoncer) return;
         if (a->cfg->resolved)
             poser(c, n);
@@ -203,7 +218,7 @@ static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
     if (n->rang >= rang_min(a) || suit)
         poser(c, n);
     else if (panne_attend && n->suivie)
-        lacher(&c->p);
+        vider(c);
 }
 
 /* ---- table ---------------------------------------------------------------------------------- */
@@ -271,12 +286,18 @@ static bool remplacer(char **p, const char *v)
     return true;
 }
 
-/* Même sujet : le texte jusqu'à « : » (le nom d'une sortie change quand les sorties changent de rang). */
-static bool meme_sujet(const char *x, const char *y)
+/* Même sujet : la clé, sauf pour une sortie, désignée par son rang ; son nom est le texte jusqu'à « : ». */
+static bool meme_sujet(const char *key, const char *x, const char *y)
 {
+    if (strncmp(key, "output:", 7) != 0) return true;
     const char *i = strstr(x, " : "), *j = strstr(y, " : ");
     if (!i || !j) return true;
     return i - x == j - y && memcmp(x, y, (size_t)(i - x)) == 0;
+}
+
+static bool panne_connue(const etat *c)
+{
+    return c->annonce == PANNE || (c->p && c->p->suivie && !c->p->fin);
 }
 
 /* Panne d'avant le redémarrage, constatée à nouveau : déjà dite à ce niveau, elle n'est pas redite. */
@@ -284,7 +305,7 @@ static bool deja_dite(etat *c, const note *n)
 {
     if (c->p && !c->p->fin) return c->p->rang == n->rang;
     if (c->annonce != PANNE || c->rang != n->rang) return false;
-    if (!c->vol) lacher(&c->p); /* fin pas encore partie : elle ne vaut plus */
+    if (!c->vol) vider(c); /* fin pas encore partie : elle ne vaut plus */
     return true;
 }
 
@@ -302,18 +323,23 @@ bool st_al_note(st_alertes *a, const st_note *s, bool suivie, uint64_t now, bool
     bool ok = e != nullptr;
     if (e) {
         e->usage = n->seq;
-        bool redite = e->reprise && e->ouverte && strcmp(s->event, "raised") == 0 && meme_sujet(e->message, s->message);
+        bool redite = e->reprise && e->ouverte && strcmp(s->event, "raised") == 0 &&
+                      meme_sujet(s->key, e->message, s->message);
         e->reprise = 0;
         if (suivie) {
             e->ouverte = !n->fin;
             if (!n->fin) ok = remplacer(&e->level, s->level) && remplacer(&e->message, s->message);
             if (!ok) e->ouverte = false;
         }
+        /* même panne qu'avant le redémarrage, à un autre niveau : un changement pour qui la connaît */
+        st_note autre = {"changed", s->key, s->level, s->message, s->at_utc};
+        note *ch = redite ? note_new(a, &autre, true, now) : nullptr;
         for (size_t k = 0; k < ST_AL_CANAUX; k++) {
             if (!(a->actifs & 1u << k)) continue;
             if (redite && deja_dite(&e->c[k], n)) continue;
-            arrivee(a, &e->c[k], n, now);
+            arrivee(a, &e->c[k], ch && panne_connue(&e->c[k]) ? ch : n, now);
         }
+        lacher(&ch);
         a->sale = true;
     }
     lacher(&n);
@@ -331,7 +357,7 @@ void st_al_inconnue(st_alertes *a, const char *chaine, uint64_t now)
     }
 }
 
-/* Pannes d'avant le redémarrage que plus rien ne constate : résolues. */
+/* Pannes d'avant le redémarrage que plus rien ne constate : résolues, pour qui les a apprises. */
 static uint64_t reprises(st_alertes *a, uint64_t now)
 {
     uint64_t suivant = 0;
@@ -351,7 +377,7 @@ static uint64_t reprises(st_alertes *a, uint64_t now)
         ge_ds_free(&at);
         if (!n) continue;
         for (size_t k = 0; k < ST_AL_CANAUX; k++)
-            if (a->actifs & 1u << k) arrivee(a, &e->c[k], n, now);
+            if (a->actifs & 1u << k && (e->c[k].annonce == PANNE || e->c[k].p)) arrivee(a, &e->c[k], n, now);
         lacher(&n);
         e->reprise = 0;
         e->ouverte = false;
@@ -364,7 +390,8 @@ static uint64_t reprises(st_alertes *a, uint64_t now)
 
 static uint64_t echeance(const st_alertes *a, const entree *e, size_t k)
 {
-    return max64(a->retour[k], fin_silence(a, &e->c[k], e->c[k].p));
+    const etat *c = &e->c[k];
+    return max64(max64(a->retour[k], c->retour), c->doutes ? 0 : fin_silence(a, c, c->p));
 }
 
 bool st_al_choisir(st_alertes *a, uint64_t now, st_al_envoi *out, uint64_t *reveil)
@@ -419,8 +446,19 @@ bool st_al_choisir(st_alertes *a, uint64_t now, st_al_envoi *out, uint64_t *reve
     return true;
 }
 
-void st_al_resultat(st_alertes *a, st_al_envoi *env, unsigned rates, uint64_t now)
+/* Note partie, reçue ou peut-être reçue : elle ouvre son silence. */
+static void compter(etat *c, uint64_t now)
 {
+    if (c->p->fin)
+        c->t_fin = now;
+    else
+        c->t_panne[c->p->rang & 3u] = now;
+}
+
+void st_al_resultat(st_alertes *a, st_al_envoi *env, unsigned rates, unsigned joints, uint64_t now)
+{
+    /* serveur joint : chaque essai peut être une copie de plus */
+    static const uint64_t DOUTE_MS[] = {60000, 600000, 3600000, 21600000, 86400000};
     entree *e = env->entree;
     for (size_t k = 0; e && k < ST_AL_CANAUX; k++) {
         if (!(env->canaux & 1u << k)) continue;
@@ -431,22 +469,20 @@ void st_al_resultat(st_alertes *a, st_al_envoi *env, unsigned rates, uint64_t no
             unsigned p = a->echecs[k]++;
             uint64_t d = p > 6 ? ST_AL_ATTENTE_MAX_MS : (uint64_t)ST_AL_ATTENTE_MIN_MS << p;
             a->retour[k] = now + min64(d, ST_AL_ATTENTE_MAX_MS);
+            if (joints & 1u << k) {
+                c->retour = now + DOUTE_MS[min64(c->doutes++, sizeof DOUTE_MS / sizeof *DOUTE_MS - 1)];
+                compter(c, now);
+            }
         } else {
             a->echecs[k] = 0;
             a->retour[k] = 0;
             const note *n = c->p;
-            if (n->fin)
-                c->t_fin = now;
-            else
-                c->t_panne[n->rang & 3u] = now;
+            compter(c, now);
             if (n->suivie) {
                 c->annonce = n->fin || c->finie ? FIN : PANNE;
                 c->rang = n->rang;
             }
-            lacher(&c->p);
-            c->finie = false;
-            c->autres = 0;
-            c->essais = 0;
+            vider(c);
         }
         note *s = c->suite;
         c->suite = nullptr;
@@ -465,6 +501,7 @@ void st_al_retabli(st_alertes *a, unsigned canaux)
         if (canaux & 1u << k) {
             a->echecs[k] = 0;
             a->retour[k] = 0;
+            for (size_t i = 0; i < a->n; i++) a->v[i]->c[k].retour = 0;
         }
 }
 
@@ -484,36 +521,40 @@ size_t st_al_attente(const st_alertes *a)
 
 /* ---- état gardé ------------------------------------------------------------------------------ */
 
-bool st_al_a_garder(st_alertes *a)
+bool st_al_a_garder(st_alertes *a, bool dater)
 {
-    bool s = a->sale;
+    bool s = a->sale || (dater && a->n);
     a->sale = false;
     return s;
 }
 
+static sj *note_json(const note *n)
+{
+    sj *j = sj_obj();
+    if (j && sj_set(j, "event", sj_str(n->event)) && sj_set(j, "level", sj_str(n->level)) &&
+        sj_set(j, "message", sj_str(n->message)) && sj_set(j, "at_utc", sj_str(n->at_utc)) &&
+        sj_set(j, "seq", sj_u64(n->seq)) && sj_set(j, "suivie", sj_bool(n->suivie)))
+        return j;
+    sj_free(j);
+    return nullptr;
+}
+
 static sj *etat_json(const etat *c, const char *dest)
 {
-    const note *n = c->suite && !c->p ? c->suite : c->p;
     sj *o = sj_obj();
     bool ok = o && sj_set(o, "dest", sj_str(dest)) && sj_set(o, "annonce", sj_u64(c->annonce)) &&
               sj_set(o, "rang", sj_u64(c->rang));
-    if (ok && n) {
-        sj *j = sj_obj();
-        ok = j && sj_set(j, "event", sj_str(n->event)) && sj_set(j, "level", sj_str(n->level)) &&
-             sj_set(j, "message", sj_str(n->message)) && sj_set(j, "at_utc", sj_str(n->at_utc)) &&
-             sj_set(j, "seq", sj_u64(n->seq)) && sj_set(j, "suivie", sj_bool(n->suivie)) &&
-             sj_set(j, "finie", sj_bool(c->finie)) && sj_set(j, "autres", sj_u64(c->autres));
-        if (!ok)
-            sj_free(j);
-        else
-            ok = sj_set(o, "note", j);
-    }
+    if (ok && c->p)
+        ok = sj_set(o, "note", note_json(c->p)) && sj_set(o, "finie", sj_bool(c->finie)) &&
+             sj_set(o, "autres", sj_u64(c->autres)) && sj_set(o, "doutes", sj_u64(c->doutes));
+    /* arrivée pendant l'envoi de p : elle dit l'état réel si la Station s'arrête là */
+    if (ok && c->suite) ok = sj_set(o, "suite", note_json(c->suite));
     if (ok) return o;
     sj_free(o);
     return nullptr;
 }
 
-bool st_al_ecrire(const st_alertes *a, ge_ds *out)
+bool st_al_ecrire(const st_alertes *a, int64_t utc, ge_ds *out)
 {
     sj *root = sj_obj(), *l = sj_arr();
     bool ok = root && l;
@@ -539,7 +580,8 @@ bool st_al_ecrire(const st_alertes *a, ge_ds *out)
         ok = sj_push(l, o);
     }
     if (ok) {
-        ok = sj_set(root, "version", sj_u64(VERSION_ETAT)) && sj_set(root, "alertes", l);
+        ok = sj_set(root, "version", sj_u64(VERSION_ETAT)) &&
+             sj_set(root, "ecrit", sj_u64(utc > 0 ? (uint64_t)utc : 0)) && sj_set(root, "alertes", l);
         l = nullptr;
     }
     if (ok) sj_write(out, root);
@@ -568,33 +610,66 @@ static unsigned borne(const sj *o, const char *k, unsigned max)
     return sj_as_u64(sj_get(o, k), &u) && u <= max ? (unsigned)u : 0;
 }
 
-static void lire_etat(st_alertes *a, etat *c, const sj *o, const char *dest, uint64_t now)
+static note *note_lue(st_alertes *a, const sj *j, uint64_t now)
 {
-    /* un autre destinataire n'a rien reçu ; ce qui attendait lui est envoyé */
-    char *d = texte(o, "dest");
-    if (d && strcmp(d, dest) == 0) {
-        c->annonce = (annonce_t)borne(o, "annonce", FIN);
-        c->rang = borne(o, "rang", 3);
-    }
-    free(d);
-    const sj *j = sj_get(o, "note");
-    if (!j) return;
+    if (!j) return nullptr;
     char *ev = texte(j, "event"), *lv = texte(j, "level"), *ms = texte(j, "message"), *at = texte(j, "at_utc");
+    note *n = nullptr;
     if (ev && lv && ms && at) {
         st_note s = {ev, "", lv, ms, at};
-        c->p = note_new(a, &s, vrai(j, "suivie"), now);
+        n = note_new(a, &s, vrai(j, "suivie"), now);
         uint64_t seq = 0;
-        if (c->p) {
-            c->p->ancienne = true;
-            if (sj_as_u64(sj_get(j, "seq"), &seq) && seq < UINT32_MAX) c->p->seq = seq;
-            c->finie = vrai(j, "finie");
-            c->autres = borne(j, "autres", 1000000);
+        if (n) {
+            n->ancienne = true;
+            if (sj_as_u64(sj_get(j, "seq"), &seq) && seq < UINT32_MAX) n->seq = seq;
         }
     }
     free(ev);
     free(lv);
     free(ms);
     free(at);
+    return n;
+}
+
+static void lire_etat(st_alertes *a, etat *c, const sj *o, const char *dest, uint64_t now)
+{
+    /* un autre destinataire n'a rien reçu ; la panne qui attendait lui est envoyée, pas une fin seule */
+    char *d = texte(o, "dest");
+    bool meme = d && strcmp(d, dest) == 0;
+    free(d);
+    if (meme) {
+        c->annonce = (annonce_t)borne(o, "annonce", FIN);
+        c->rang = borne(o, "rang", 3);
+    }
+    c->p = note_lue(a, sj_get(o, "note"), now);
+    if (c->p) {
+        c->finie = vrai(o, "finie");
+        c->autres = borne(o, "autres", 1000000);
+        c->doutes = meme ? borne(o, "doutes", 1000000) : 0;
+        /* des redémarrages répétés n'en font pas autant de copies */
+        if (c->doutes) c->retour = now + ST_AL_ATTENTE_MAX_MS;
+    }
+    note *s = note_lue(a, sj_get(o, "suite"), now);
+    if (s) arrivee(a, c, s, now);
+    lacher(&s);
+    if (!meme && c->p && (c->p->fin || c->finie)) vider(c);
+}
+
+/* Temps laissé à une alerte d'avant le redémarrage pour être constatée à nouveau. Les diagnostics des
+ * agents (clé « agents:classe@chaînes », st_agents.c) demandent des mesures sur 20 min, 2 h ou 6 h. */
+static uint64_t delai_reprise(const char *key)
+{
+    static const struct {
+        const char *classe;
+        uint64_t minutes;
+    } T[] = {{"diag.disk", 420},          {"diag.memory", 420},       {"diag.unplugged", 420},
+             {"diag.antenna", 180},       {"diag.sky", 180},          {"diag.interference", 180},
+             {"diag.constellation", 180}, {"diag.receiver_rf", 180},  {"diag.latency", 180},
+             {"diag.receiver_flapping", 180}, {"", 30}};
+    if (strncmp(key, "agents:", 7) != 0) return ST_AL_REPRISE_MS;
+    size_t i = 0;
+    while (strncmp(key + 7, T[i].classe, strlen(T[i].classe)) != 0) i++;
+    return T[i].minutes * 60000u;
 }
 
 /* Les canaux d'une même note la partagent à nouveau : un seul envoi, une seule ligne de journal. */
@@ -612,13 +687,18 @@ static void partager(entree *e)
         }
 }
 
-bool st_al_lire(st_alertes *a, const char *s, size_t n, uint64_t now)
+st_al_lecture st_al_lire(st_alertes *a, const char *s, size_t n, uint64_t now, int64_t utc)
 {
     sj *root = sj_parse(s, n);
-    uint64_t v = 0;
-    if (!root || !sj_as_u64(sj_get(root, "version"), &v) || v != VERSION_ETAT) {
+    uint64_t v = 0, ecrit = 0;
+    if (!root || !sj_as_u64(sj_get(root, "version"), &v) || v != VERSION_ETAT ||
+        !sj_as_u64(sj_get(root, "ecrit"), &ecrit)) {
         sj_free(root);
-        return false;
+        return ST_AL_ILLISIBLE;
+    }
+    if (utc > ST_AL_AGE_MAX_S && ecrit < (uint64_t)(utc - ST_AL_AGE_MAX_S)) {
+        sj_free(root);
+        return ST_AL_PERIME;
     }
     const sj *l = sj_get(root, "alertes");
     uint64_t haut = 0;
@@ -632,7 +712,7 @@ bool st_al_lire(st_alertes *a, const char *s, size_t n, uint64_t now)
         e->level = texte(o, "level");
         e->message = texte(o, "message");
         e->ouverte = e->level && e->message;
-        if (e->ouverte) e->reprise = now + ST_AL_REPRISE_MS;
+        if (e->ouverte) e->reprise = now + delai_reprise(e->key);
         for (size_t k = 0; k < ST_AL_CANAUX; k++) {
             const sj *c = a->actifs & 1u << k ? sj_get(cs, NOMS[k]) : nullptr;
             if (c) lire_etat(a, &e->c[k], c, a->dest[k], now);
@@ -642,5 +722,5 @@ bool st_al_lire(st_alertes *a, const char *s, size_t n, uint64_t now)
     }
     a->seq = max64(a->seq, haut);
     sj_free(root);
-    return true;
+    return ST_AL_LU;
 }

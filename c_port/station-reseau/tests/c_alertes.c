@@ -12,6 +12,12 @@
 #define HOOK 2u /* bit du canal webhook */
 #define NTFY 1u
 
+/* Canaux en échec dont le serveur a pu prendre le message. */
+static unsigned joints;
+
+/* Heure (UTC) de l'état gardé. */
+#define UTC INT64_C(1798099200)
+
 /* Envois faits depuis le dernier contrôle : « événement niveau canaux message ; ». */
 static ge_ds fait;
 
@@ -37,7 +43,7 @@ static unsigned derouler(st_alertes *a, uint64_t t, uint64_t fin, unsigned rates
                 ge_ds_cat(&fait, b);
             }
             n++;
-            st_al_resultat(a, &e, rates, t);
+            st_al_resultat(a, &e, rates, joints & rates, t);
             t += S;
         } else if (r) {
             t = r > t ? r : t + 1;
@@ -190,7 +196,7 @@ static void echecs(void)
         st_al_envoi e;
         if (st_al_choisir(a, t, &e, &r)) {
             passe = strcmp(e.key, "input:b") == 0;
-            st_al_resultat(a, &e, passe ? 0 : HOOK, t);
+            st_al_resultat(a, &e, passe ? 0 : HOOK, 0, t);
         } else {
             t = r;
         }
@@ -205,7 +211,7 @@ static void echecs(void)
     C_CHECK(!st_al_autre_en_echec(a, 0) && st_al_choisir(a, 2001 * S, &e, &r), "essai réussi : l'alerte part");
     /* Fin arrivée pendant l'envoi : dite ensuite, une fois. */
     note(a, 2002 * S, "resolved", "poison", "warning", "refusée");
-    st_al_resultat(a, &e, 0, 2003 * S);
+    st_al_resultat(a, &e, 0, 0, 2003 * S);
     derouler(a, 2004 * S, 3000 * S, 0);
     attendu("fin pendant l'envoi : dite après", "resolved warning 2 refusée;");
     st_al_free(a);
@@ -236,20 +242,154 @@ static void bornes(void)
     st_note n = {"info", "peu", "info", "m", "x"};
     C_CHECK(!st_al_note(a, &n, false, 400 * S, nullptr), "file pleine : une note moins grave est écartée");
     C_CHECK(st_al_choisir(a, 400 * S, &e, &r) && strcmp(e.key, "grave") == 0, "file pleine : la plus grave est gardée");
-    st_al_resultat(a, &e, 0, 400 * S);
+    st_al_resultat(a, &e, 0, 0, 400 * S);
+    st_al_free(a);
+}
+
+/* Un serveur joint a pu prendre le message : peu de copies, mais la note n'est jamais abandonnée. */
+static void doutes(void)
+{
+    st_notify_config c = reglages("warning", 300, true);
+    st_alertes *a = st_al_new(&c);
+    if (!a) return;
+    joints = HOOK;
+    note(a, 1 * S, "raised", "input:b", "critical", "muet");
+    unsigned n5 = derouler(a, 1 * S, 300 * S, HOOK), jour = n5 + derouler(a, 300 * S, 86400 * S, HOOK);
+    if (n5 != 2 || jour != 5) printf("  copies : %u en 5 min, %u en un jour\n", n5, jour);
+    C_CHECK(n5 == 2 && jour == 5, "serveur joint : 2 copies en 5 min, 5 en un jour");
+    C_CHECK(derouler(a, 86400 * S, 5 * 86400 * S, HOOK) == 4, "serveur joint : ensuite une par jour");
+    /* une autre alerte n'attend pas celle-là */
+    uint64_t t = 5 * 86400 * S;
+    note(a, t, "raised", "disk", "warning", "90 %");
+    derouler(a, t, t + 301 * S, 0);
+    attendu("serveur joint : les autres alertes passent", "raised warning 2 90 %;");
+    note(a, t + 310 * S, "resolved", "input:b", "critical", "muet");
+    derouler(a, t + 310 * S, t + 320 * S, 0);
+    attendu("serveur joint : la fin part tout de suite", "resolved critical 2 muet;");
+    st_al_free(a);
+
+    /* Panne qui clignote vers un serveur joint : le silence vaut aussi pour ce qui a pu être reçu. */
+    c = reglages("warning", 3600, true);
+    a = st_al_new(&c);
+    if (!a) return;
+    unsigned n = 0;
+    for (unsigned k = 0; k < 180; k++) {
+        note(a, (1 + 20 * k) * S, k % 2 ? "resolved" : "raised", "input:b", "critical", "x");
+        n += derouler(a, (1 + 20 * k) * S, (19 + 20 * k) * S, HOOK);
+    }
+    if (n > 4) printf("  essais en une heure : %u\n", n);
+    C_CHECK(n <= 4, "serveur joint : clignotement borné par le silence");
+    joints = 0;
     st_al_free(a);
 }
 
 /* Écrit l'état, le relit dans une file neuve. */
-static st_alertes *redemarrer(st_alertes *a, const st_notify_config *c, uint64_t now)
+static st_alertes *redemarrer_apres(st_alertes *a, const st_notify_config *c, uint64_t now, int64_t arret,
+                                    st_al_lecture veut)
 {
     ge_ds t = {0};
-    bool ok = st_al_ecrire(a, &t);
+    bool ok = st_al_ecrire(a, UTC, &t);
     st_al_free(a);
     a = st_al_new(c);
-    C_CHECK(ok && a && st_al_lire(a, t.s, t.len, now), "redémarrage : état relu");
+    C_CHECK(ok && a && st_al_lire(a, t.s, t.len, now, UTC + arret) == veut, "redémarrage : état relu");
     ge_ds_free(&t);
     return a;
+}
+
+static st_alertes *redemarrer(st_alertes *a, const st_notify_config *c, uint64_t now)
+{
+    return redemarrer_apres(a, c, now, 60, ST_AL_LU);
+}
+
+/* Ce que la Station a dit avant l'arrêt et ce qu'elle constate après. */
+static void reprise(void)
+{
+    /* Arrêt net pendant un envoi, la fin déjà constatée : le dernier message est la fin. */
+    st_notify_config c = reglages("warning", 300, true);
+    st_alertes *a = st_al_new(&c);
+    st_al_envoi e;
+    uint64_t r;
+    if (!a) return;
+    note(a, 1 * S, "raised", "input:b", "critical", "muet");
+    C_CHECK(st_al_choisir(a, 1 * S, &e, &r), "arrêt net : envoi en cours");
+    note(a, 2 * S, "resolved", "input:b", "critical", "muet");
+    a = redemarrer(a, &c, 5 * S);
+    st_al_envoi_free(&e);
+    derouler(a, 5 * S, 400 * S, 0);
+    attendu("arrêt net : fin constatée pendant l'envoi, dite", "resolved critical 2 muet (tard);");
+
+    /* Serveur joint, trois redémarrages rapprochés : pas une copie à chacun. */
+    joints = HOOK;
+    note(a, 500 * S, "raised", "disk", "critical", "disque plein à 97 % : enregistrements");
+    C_CHECK(derouler(a, 500 * S, 501 * S, HOOK) == 1, "serveur joint : premier essai");
+    unsigned n = 0;
+    for (unsigned k = 0; k < 3; k++) {
+        a = redemarrer(a, &c, 5 * S);
+        n += derouler(a, 5 * S, 60 * S, HOOK);
+    }
+    C_CHECK(n == 0, "serveur joint : aucune copie aux redémarrages");
+    joints = 0;
+    note(a, 61 * S, "raised", "disk", "critical", "disque plein à 97 % : enregistrements");
+    derouler(a, 61 * S, 400 * S, 0);
+    attendu("serveur joint : refaite ensuite", "raised critical 2 disque plein à 97 % : enregistrements (tard);");
+
+    /* Même alerte, autre valeur dans le texte : pas redite. */
+    a = redemarrer(a, &c, 5 * S);
+    note(a, 40 * S, "raised", "disk", "critical", "disque plein à 98 % : enregistrements");
+    derouler(a, 40 * S, 900 * S, 0);
+    attendu("redémarrage : autre pourcentage, pas redite", "");
+    st_al_free(a);
+
+    /* « Pannes seulement » : redescendue à attention pendant l'arrêt. */
+    c = reglages("critical", 300, true);
+    a = st_al_new(&c);
+    if (!a) return;
+    note(a, 1 * S, "raised", "disk", "critical", "97 %");
+    derouler(a, 1 * S, 2 * S, 0);
+    ge_ds_free(&fait);
+    a = redemarrer(a, &c, 5 * S);
+    note(a, 40 * S, "raised", "disk", "warning", "92 %");
+    derouler(a, 40 * S, 900 * S, 0);
+    attendu("redémarrage : baisse dite", "changed warning 2 92 %;");
+    note(a, 1000 * S, "resolved", "disk", "warning", "92 %");
+    derouler(a, 1000 * S, 1001 * S, 0);
+    attendu("redémarrage : fin dite après la baisse", "resolved warning 2 92 %;");
+    st_al_free(a);
+
+    /* Nouveau destinataire : aucune fin d'une panne qu'il n'a pas apprise. */
+    c = reglages("warning", 300, true);
+    a = st_al_new(&c);
+    if (!a) return;
+    note(a, 1 * S, "raised", "disk", "warning", "90 %");
+    note(a, 1 * S, "raised", "mem", "warning", "92 %");
+    derouler(a, 1 * S, 5 * S, 0);
+    note(a, 6 * S, "resolved", "mem", "warning", "92 %");
+    ge_ds_free(&fait);
+    c.webhook = (char *)"http://127.0.0.1:2/z";
+    a = redemarrer(a, &c, 5 * S);
+    derouler(a, 5 * S, 900 * S, 0);
+    attendu("nouveau destinataire : pas de « résolu » inconnu", "");
+
+    /* Diagnostic des agents, long à revenir : pas dit résolu entre-temps. */
+    note(a, 1000 * S, "raised", "agents:diag.casters@b", "warning", "agents : casters");
+    note(a, 1000 * S, "raised", "agents:diag.disk", "warning", "agents : disque");
+    derouler(a, 1000 * S, 1010 * S, 0);
+    ge_ds_free(&fait);
+    a = redemarrer(a, &c, 5 * S);
+    derouler(a, 5 * S, 1000 * S, 0);
+    note(a, 1000 * S, "raised", "agents:diag.casters@b", "warning", "agents : casters");
+    derouler(a, 1000 * S, 6 * 3600 * S, 0);
+    attendu("agents : diagnostic revenu après 15 min, ni résolu ni redit", "");
+    derouler(a, 6 * 3600 * S, 8 * 3600 * S, 0);
+    attendu("agents : jamais revenu, résolu",
+            "resolved warning 2 agents : disque (plus constaté depuis le redémarrage de la station);");
+
+    /* Vieille copie de l'état : laissée de côté. */
+    note(a, 9 * 3600 * S, "raised", "input:b", "critical", "muet");
+    a = redemarrer_apres(a, &c, 5 * S, 4 * 86400, ST_AL_PERIME);
+    derouler(a, 5 * S, 900 * S, 0);
+    attendu("état trop ancien : rien d'envoyé", "");
+    st_al_free(a);
 }
 
 static void redemarrage(void)
@@ -293,16 +433,19 @@ static void redemarrage(void)
     derouler(a, 40 * S, 41 * S, 0);
     attendu("redémarrage : autre sortie au même rang, dite", "raised warning 3 caster deux : coupé;");
 
-    static const char *const MAUVAIS[] = {"", "{", "[]", "{\"version\":2,\"alertes\":[]}", "{\"alertes\":[]}"};
+    static const char *const MAUVAIS[] = {"", "{", "[]", "{\"version\":2,\"alertes\":[]}",
+                                         "{\"version\":1,\"alertes\":[]}", "{\"alertes\":[]}"};
     for (size_t k = 0; k < sizeof MAUVAIS / sizeof *MAUVAIS; k++)
-        C_CHECK(!st_al_lire(a, MAUVAIS[k], strlen(MAUVAIS[k]), 1), "état illisible : refusé");
+        C_CHECK(st_al_lire(a, MAUVAIS[k], strlen(MAUVAIS[k]), 1, UTC) == ST_AL_ILLISIBLE, "état illisible : refusé");
     st_al_free(a);
     a = st_al_new(&c);
     static const char TORDU[] =
-        "{\"version\":1,\"alertes\":[1,{},{\"key\":\"a\",\"canaux\":3},{\"key\":\"b\",\"canaux\":{\"webhook\":"
+        "{\"version\":1,\"ecrit\":1798099200,\"alertes\":[1,{},{\"key\":\"a\",\"canaux\":3},"
+        "{\"key\":\"b\",\"canaux\":{\"webhook\":"
         "{\"annonce\":99,\"rang\":-1,\"note\":{\"event\":\"raised\"}}}},{\"key\":\"b\"},"
         "{\"key\":\"d\",\"level\":\"x\"}]}";
-    C_CHECK(a && st_al_lire(a, TORDU, sizeof TORDU - 1, 1) && st_al_attente(a) == 0, "état tordu : rien d'envoyé");
+    C_CHECK(a && st_al_lire(a, TORDU, sizeof TORDU - 1, 1, UTC) == ST_AL_LU && st_al_attente(a) == 0,
+            "état tordu : rien d'envoyé");
     if (a) derouler(a, 1, 999 * S, 0);
     attendu("état tordu : rien à dire", "");
     st_al_free(a);
@@ -314,6 +457,8 @@ void run_c_alertes(void)
     silence();
     niveaux();
     echecs();
+    doutes();
     bornes();
     redemarrage();
+    reprise();
 }
