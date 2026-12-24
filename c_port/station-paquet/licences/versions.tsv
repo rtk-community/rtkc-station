@@ -1,0 +1,14 @@
+# Licences des bibliothèques liées en statique dans le programme rtkc-station, et du code réécrit
+# d'après un autre projet qu'il contient (celle de la Station est le fichier LICENSE). Un texte par
+# ligne, copié octet pour octet depuis les sources de la version liée. « - » : pas un paquet Alpine.
+# Contrôlé par tools/licences_paquet.py ; relevé d'une version : docs/publication.md § 4.
+#
+# fichier	bibliothèque	paquet Alpine	version	licence (SPDX)	SHA-256 du texte	origine du texte
+musl.txt	musl	musl-dev	1.2.5	MIT	f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af	COPYRIGHT de musl-1.2.5.tar.gz (https://musl.libc.org)
+musl-memcpy-arm.txt	musl	musl-dev	1.2.5	BSD-2-Clause	c9a21f998114c9b8a514956ef21f10f6f2cdfb42381866bae866dcf06d91f667	lignes 1 à 27 de src/string/arm/memcpy.S de musl-1.2.5.tar.gz (paquet armv7)
+libevent.txt	libevent	libevent-static	2.1.13	BSD-3-Clause	ff02effc9b331edcdac387d198691bfa3e575e7d244ad10cb826aa51ef085670	LICENSE de libevent-2.1.13-stable.tar.gz (https://github.com/libevent/libevent)
+openssl.txt	OpenSSL	openssl-libs-static	3.5.10	Apache-2.0	7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a	LICENSE.txt de openssl-3.5.10.tar.gz (https://github.com/openssl/openssl)
+zlib.txt	zlib	zlib-static	1.4	Zlib	e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2	LICENSE, étiquette v1.4 (https://github.com/madler/zlib)
+libgcc-GPL-3.0.txt	libgcc	gcc	14.2.0	GPL-3.0-or-later WITH GCC-exception-3.1	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903	COPYING3, étiquette releases/gcc-14.2.0 (https://github.com/gcc-mirror/gcc)
+libgcc-exception-3.1.txt	libgcc	gcc	14.2.0	GPL-3.0-or-later WITH GCC-exception-3.1	9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74	COPYING.RUNTIME, étiquette releases/gcc-14.2.0 (https://github.com/gcc-mirror/gcc)
+decipede.txt	Decipede	-	-	BSD-3-Clause	31d2141c2d1b027e245c46ddc88c6e664a08e29d9c58b226670d539b5b84921c	LICENSE, commit f2c67470474e8c55c319124a2a1ee397704991e8 (https://github.com/philippebourcier/decipede) ; code réécrit d'après ce projet, à un commit non noté
