@@ -2751,6 +2751,20 @@ static void pairing_redirect(ctx_t *c, st_resp *out)
     hdr(out, "location", st_prov_unique() ? "/vigie/reglages-appairage.html" : "/#reglages/station");
 }
 
+/* Porte des écritures de la configuration, qui finissent toutes par une relance. Vrai si elle est
+ * prise ; sinon la réponse 409 : écriture du firmware d'un récepteur en cours (propre au C, le Rust
+ * relance quand même), ou `code` et `msg` quand un autre changement tient la porte. */
+static bool write_permit(st_resp *out, const char *code, const char *msg)
+{
+    if (st_write_permit_acquire()) return true;
+    if (st_firmware_writing())
+        err(out, 409, "maintenance_busy",
+            "écriture du firmware d'un récepteur en cours : attendez sa fin, rien n'est changé", true);
+    else
+        err(out, 409, code, msg, true);
+    return false;
+}
+
 static void not_found(st_resp *out)
 {
     sj *o = sj_obj();
@@ -2906,10 +2920,7 @@ static void update_upload(ctx_t *c, st_resp *out)
         err(out, 409, "maintenance_busy", "une opération sur le récepteur est en cours", true);
         return;
     }
-    if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement est déjà en cours : rechargez la page", true);
-        return;
-    }
+    if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) return;
     sj *release = nullptr;
     const char *h = hv(c->r, "x-update-manifest");
     if (h && strlen(h) <= 8192) {
@@ -3691,13 +3702,23 @@ uint64_t st_api_max_age_ms(const st_api *a)
     return s * 1000u;
 }
 
+void st_api_close(st_api *a)
+{
+    if (!a) return;
+    st_webrelay_close();
+    if (a->http) evhttp_free(a->http);
+    a->http = nullptr;
+    /* Avant tout autre tour de boucle : la reprise d'un accueil refusé (st_cnx.c) toucherait l'écoute qui vient
+     * d'être libérée. */
+    st_cnxs_free(a->cnx);
+    a->cnx = nullptr;
+}
+
 void st_api_free(st_api *a)
 {
     if (!a) return;
     flow_free(a->flow);
-    st_webrelay_close();
-    if (a->http) evhttp_free(a->http);
-    st_cnxs_free(a->cnx);
+    st_api_close(a);
     while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
         st_qc *j = a->qc;
         a->qc = j->next;

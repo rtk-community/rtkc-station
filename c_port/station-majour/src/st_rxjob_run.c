@@ -409,6 +409,22 @@ static bool s_from(st_rxj_s *d, const char *p)
     return s_copy(d, &t);
 }
 
+/* Propre au C : écriture du firmware d'un récepteur en cours depuis la page (elle peut viser un autre
+ * récepteur). L'ordre du hub attend et est relu ensuite : il demande un redémarrage. */
+static bool wait_firmware(st_rxj_run *r, int64_t id)
+{
+    if (!st_firmware_writing()) return false;
+    sj *o = obj("waiting");
+    put(o, "receiver_update_id", sj_i64(id));
+    put(o, "reason", sj_str("écriture du firmware d'un récepteur en cours"));
+    put(o, "target", sj_str(r->target));
+    status(r, o);
+    r->has_busy = false;
+    r->ph = P_TICK;
+    arm(r, 10000);
+    return true;
+}
+
 static void after_download(st_rxj_run *r, const char *err)
 {
     int64_t id = r->id;
@@ -428,6 +444,7 @@ static void after_download(st_rxj_run *r, const char *err)
         report_refused(r, id, reason);
         return;
     }
+    if (wait_firmware(r, id)) return; /* commencée pendant le téléchargement */
     /* Job */
     st_rxj_job j = {0};
     ge_ds file = {0};
@@ -619,6 +636,10 @@ static void tick(st_rxj_run *r)
         status(r, o);
         sj_free(body);
         arm(r, 10000);
+        return;
+    }
+    if (wait_firmware(r, id)) {
+        sj_free(body);
         return;
     }
     if (exists(r->dir.fd, "job.json") || exists(r->dir.fd, "job.running.json")) {

@@ -83,6 +83,11 @@ réécrit dans `data/`) relance de même le conteneur, comme le code 77 (mise à
 récepteur sur ordre du hub, contrat 18 : le fichier attend dans `data/receiver/`, exécuté au
 démarrage avant l'ouverture du port).
 
+`docker stop` attend la fin de l'écriture du firmware d'un récepteur, 30 min au plus
+(`--stop-timeout`). `start-station.sh`, lui, remplace le conteneur sans attendre, et `--check` aussi
+quand un récepteur change de port : ne pas le lancer, et suspendre la ligne de la crontab, pendant une
+mise à jour du firmware d'un récepteur.
+
 ## Sauvegarde chiffrée (`[backup]`)
 
 La station sauvegarde `station.toml`, `secrets/` et ses journaux dans `data/` (ou `dir`, un

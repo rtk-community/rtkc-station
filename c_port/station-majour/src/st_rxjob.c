@@ -9,6 +9,7 @@
 #define _GNU_SOURCE
 #endif
 #include "station/st_rxjob.h"
+#include "station/st_settings.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -16,6 +17,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -2080,7 +2082,8 @@ static const char *state_of(const outcome *o) { return o->ok ? "installed" : o->
 /* ==== run_pending ========================================================================== */
 
 /* `WatchdogKeepalive` : WATCHDOG=1 toutes les 20 s (premier battement tout de suite) le temps de
- * l'opération ; rien sans NOTIFY_SOCKET. */
+ * l'opération ; rien sans NOTIFY_SOCKET. Propre au C : si un arrêt attend la fin de l'opération
+ * (signal retenu par st_rxj_run_pending), le délai d'arrêt de systemd est prolongé. */
 typedef struct {
     pthread_t th;
     pthread_mutex_t mu;
@@ -2094,6 +2097,9 @@ static void *ka_main(void *arg)
     pthread_mutex_lock(&k->mu);
     while (!k->stop) {
         st_sd_notify("WATCHDOG=1");
+        sigset_t s;
+        if (sigpending(&s) == 0 && (sigismember(&s, SIGTERM) == 1 || sigismember(&s, SIGINT) == 1))
+            st_sd_notify("EXTEND_TIMEOUT_USEC=60000000");
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_sec += 20;
@@ -2384,6 +2390,7 @@ static void flash_work(void *arg)
 static void flash_done(void *arg)
 {
     flash_t *f = arg;
+    st_firmware_end();
     f->done(f->ctx, f->ok, f->v, f->ok ? nullptr : (f->err.s ? f->err.s : ""));
     flash_free(f);
 }
@@ -2392,8 +2399,13 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                         const char *target, uint32_t baud, const char *expect_version, const char *config_dir,
                         st_rxj_flash_done done, void *ctx)
 {
+    if (!st_firmware_begin()) {
+        free(bytes);
+        return false;
+    }
     flash_t *f = calloc(1, sizeof *f);
     if (!f) {
+        st_firmware_end();
         free(bytes);
         return false;
     }
@@ -2402,6 +2414,7 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                    .bytes = bytes, .n = n, .baud = baud, .done = done, .ctx = ctx};
     if (!f->brand || !f->name || !f->target || !f->dir || (expect_version && !f->version) ||
         st_bg_run(base, flash_work, flash_done, f) != 0) {
+        st_firmware_end();
         flash_free(f);
         return false;
     }

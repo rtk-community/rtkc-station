@@ -277,6 +277,7 @@ struct st_hub_link {
     int64_t next_telemetry;
     uint32_t attempts;
     bool have_meta;
+    int64_t rotate_retry_ms; /* rotation de clé remise pendant l'écriture d'un firmware ; 0 : aucune */
     int job;        /* indice dans CADENCES de la requête en cours, -1 : meta, -2 : aucune */
     int64_t job_now;
     /* événements */
@@ -1016,7 +1017,12 @@ static void rotate_on_meta(st_hub_link *l, const sj *chain)
     } else if (has) {
         const char *env = getenv("STATION_BASE_DIR");
         const char *state = env ? env : l->dir;
-        if (absent(state, "bin/pending.json") && absent(state, "bin/rollback.json") && absent(state, "receiver/job.json")) {
+        /* Propre au C : la porte des écritures aussi. Fermée (changement en attente, écriture du
+         * firmware d'un récepteur en cours), la rotation est reprise à la lecture suivante de `meta`,
+         * faite toutes les 10 s pendant l'écriture. */
+        if (st_firmware_writing()) l->rotate_retry_ms = now_ms() + 10000;
+        if (absent(state, "bin/pending.json") && absent(state, "bin/rollback.json") &&
+            absent(state, "receiver/job.json") && st_write_permit_acquire()) {
             ge_ds backup = {0}, what = {0}, e2 = {0};
             clock_gettime(CLOCK_REALTIME, &ts);
             st_utc now2 = {(int64_t)ts.tv_sec, (uint32_t)ts.tv_nsec};
@@ -1026,6 +1032,7 @@ static void rotate_on_meta(st_hub_link *l, const sj *chain)
                 fprintf(stderr, "rotation de clé vérifiée et enregistrée ; redémarrage requis\n");
                 if (l->exit_fn) l->exit_fn(l->exit_arg, 76, "demande du hub");
             } else {
+                st_write_permit_release();
                 fprintf(stderr, "rotation de clé refusée : %s\n", e2.s ? e2.s : "");
             }
             ge_ds_free(&backup);
@@ -1334,6 +1341,10 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     if (l->resync) {
         l->resync = false;
         memset(l->due_set, 0, sizeof l->due_set);
+        l->have_meta = false;
+    }
+    if (l->rotate_retry_ms && now >= l->rotate_retry_ms) {
+        l->rotate_retry_ms = 0;
         l->have_meta = false;
     }
     if (l->has_next_try && now < l->next_try_ms) {

@@ -180,7 +180,8 @@ bool st_rinex_task_finished(const st_rinex_task *t);
 void st_rinex_task_free(st_rinex_task *t);
 /* Arrêt du programme (SIGTERM), comme le processus Rust tué : la période en cours n'est ni
  * écrite ni publiée, son tampon reste pour la reprise au démarrage suivant ; une publication déjà
- * lancée est attendue. Puis libération. */
+ * lancée est attendue, un envoi rclone non : il est coupé, aucun autre ne part, et les tampons gardés
+ * sont renvoyés par la reprise du démarrage suivant. Puis libération. */
 void st_rinex_task_abandon(st_rinex_task *t);
 /* Propre au C (page Vigie Enregistrements, « Réessayer ») : la passe de reprise des périodes restées
  * en tampon (envoi en échec) est lancée tout de suite. Faux si la tâche n'est pas dans sa boucle

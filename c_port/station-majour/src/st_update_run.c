@@ -331,6 +331,18 @@ static void fail_report(st_upd_run *r, const char *prefix, const char *e)
     ge_ds_free(&t);
 }
 
+/* Propre au C : écriture du firmware d'un récepteur en cours depuis la page. Le plan attend et est
+ * relu ensuite (le Rust relancerait la Station au milieu de l'écriture). */
+static bool wait_firmware(st_upd_run *r, int64_t id, const char *version)
+{
+    if (!st_firmware_writing()) return false;
+    status(r, obj_full("waiting", id, version, "écriture du firmware d'un récepteur en cours"));
+    r->has_busy = false;
+    r->ph = P_PLAN;
+    arm(r, 30000);
+    return true;
+}
+
 static void after_download(st_upd_run *r, const char *err)
 {
     if (err) {
@@ -347,6 +359,7 @@ static void after_download(st_upd_run *r, const char *err)
         ge_ds_free(&e);
         return;
     }
+    if (wait_firmware(r, r->id, r->version)) return;
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     sj *pending = sj_obj();
@@ -563,6 +576,7 @@ static void plan_tick(st_upd_run *r)
         arm(r, 30000);
         return;
     }
+    if (wait_firmware(r, id, version)) return;
     r->has_busy = true;
     r->busy = id;
     status(r, obj_full("downloading", id, version, nullptr));

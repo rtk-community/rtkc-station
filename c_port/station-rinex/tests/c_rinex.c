@@ -2672,6 +2672,125 @@ static void c_parties(void)
     cl_id = 0;
 }
 
+/* Trames `from` .. `to` données sans attendre le calme (un envoi lent est en cours). */
+static void cl_feed_libre(cl_env *e, int64_t from, int64_t to)
+{
+    cl_frames v = {0};
+    cl_epochs(&e->w, from, to, &v);
+    for (size_t k = 0; k < v.count; k++) C_CHECK(st_rinex_task_frame(e->t, v.f[k], v.n[k]) == 0, "trame reçue");
+    cl_frames_free(&v);
+    for (int k = 0; k < 100; k++) cl_turn(e->b);
+}
+
+static size_t lignes_de(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    size_t n = 0;
+    for (int c; f && (c = fgetc(f)) != EOF;) n += c == '\n';
+    if (f) fclose(f);
+    return n;
+}
+
+static bool tampon_la(const cl_env *e, int64_t periode)
+{
+    ge_ds sp = {0};
+    st_rinex_spool_path(&e->c, periode, &sp);
+    struct stat sb;
+    bool r = sp.s && stat(sp.s, &sb) == 0 && sb.st_size > 0;
+    ge_ds_free(&sp);
+    return r;
+}
+
+static st_rinex_task *arret_relance(cl_env *e)
+{
+    const char *faux = getenv("ST_FAUX_RCLONE");
+    st_rinex_task_opts o = {.base = e->b, .cfg = &e->c, .status = &e->st, .clock = cl_task_clock,
+                            .rclone = faux ? faux : "faux-rclone", .label = "base/rinex"};
+    st_rinex_task *t = st_rinex_task_start(&o);
+    C_CHECK(t, "arrêt : tâche relancée");
+    return t;
+}
+
+/* Arrêt demandé avant la clôture d'une heure : elle est encore écrite, son envoi ne part pas. */
+static void c_arret_cloture(void)
+{
+    cl_env e;
+    C_CHECK(cl_start(&e, "arret-cloture", "depot:rinex", false, nullptr), "arrêt, clôture : tâche démarrée");
+    if (!e.t) return;
+    char log[700];
+    snprintf(log, sizeof log, "%s/rclone.log", e.depot);
+    cl_feed(&e, CL_H1 - 4, CL_H1 - 1);
+    cl_frames v = {0};
+    cl_epochs(&e.w, CL_H1, CL_H1 + 2, &v);
+    for (size_t k = 0; k < v.count; k++) C_CHECK(st_rinex_task_frame(e.t, v.f[k], v.n[k]) == 0, "trame reçue");
+    cl_frames_free(&v);
+    st_rinex_task_abandon(e.t); /* les trames en file sont lues pendant l'arrêt */
+    e.t = nullptr;
+    C_CHECK(e.st.last_closure.failed_phase == ST_RXP_ENVOI, "arrêt, clôture : heure écrite, envoi remis");
+    C_CHECK(lignes_de(log) == 0, "arrêt, clôture : aucun envoi lancé");
+    C_CHECK(tampon_la(&e, CL_H1 - 3600), "arrêt, clôture : tampon gardé");
+    cl_stop(&e);
+}
+
+/* Arrêt pendant un envoi lent, une autre heure en retard : rclone est coupé, aucun autre ne part, les
+ * tampons restent ; au démarrage suivant les deux heures sont envoyées. */
+static void c_arret_envoi(void)
+{
+    cl_env e;
+    C_CHECK(cl_start(&e, "arret-envoi", "depot:rinex", false, "sleep 15\n"), "arrêt : tâche démarrée");
+    if (!e.t) return;
+    char log[700];
+    snprintf(log, sizeof log, "%s/rclone.log", e.depot);
+    cl_feed(&e, CL_H1 - 4, CL_H1 - 1);
+    cl_feed_libre(&e, CL_H1, CL_H1 + 2);
+    for (int k = 0; k < 5000 && !lignes_de(log); k++) cl_turn(e.b);
+    C_CHECK(lignes_de(log) == 1, "arrêt : envoi en cours");
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed_libre(&e, CL_H1 + 3600, CL_H1 + 3602);
+    C_CHECK(e.st.last_closure.failed_phase == ST_RXP_OCCUPEE, "arrêt : une autre heure attend");
+    int64_t t0 = st_rinex_mono_default(nullptr);
+    st_rinex_task_abandon(e.t);
+    e.t = nullptr;
+    int64_t ms = (st_rinex_mono_default(nullptr) - t0) / 1000000;
+    if (ms >= 5000) fprintf(stderr, "arrêt pendant un envoi : %lld ms\n", (long long)ms);
+    C_CHECK(ms < 5000, "arrêt : l'envoi rclone n'est pas attendu");
+    C_CHECK(lignes_de(log) == 1, "arrêt : aucun autre envoi lancé");
+    C_CHECK(tampon_la(&e, CL_H1 - 3600) && tampon_la(&e, CL_H1), "arrêt : tampons gardés");
+    /* Démarrage suivant, arrêt pendant l'envoi d'une reprise : l'autre heure n'est pas entamée. */
+    st_rinex_status_free(&e.st);
+    e.st = (st_rinex_status){.state = "waiting_data"};
+    e.t = arret_relance(&e);
+    if (!e.t) return;
+    for (int k = 0; k < 5000 && lignes_de(log) < 2; k++) cl_turn(e.b);
+    t0 = st_rinex_mono_default(nullptr);
+    st_rinex_task_abandon(e.t);
+    e.t = nullptr;
+    ms = (st_rinex_mono_default(nullptr) - t0) / 1000000;
+    C_CHECK(ms < 5000, "arrêt pendant une reprise : l'envoi rclone n'est pas attendu");
+    C_CHECK(lignes_de(log) == 2, "arrêt pendant une reprise : aucun autre envoi lancé");
+    C_CHECK(e.st.failed_recoveries == 1, "arrêt pendant une reprise : l'autre heure n'est pas entamée");
+    C_CHECK(tampon_la(&e, CL_H1 - 3600) && tampon_la(&e, CL_H1), "arrêt pendant une reprise : tampons gardés");
+    /* Démarrage suivant, dépôt normal : reprise et envoi des deux heures. */
+    st_rinex_status_free(&e.st);
+    e.st = (st_rinex_status){.state = "waiting_data"};
+    char p[1300];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "", 0), "arrêt : dépôt normal");
+    e.t = arret_relance(&e);
+    cl_spin(&e, 20);
+    C_CHECK(e.t && e.st.recoveries == 2 && e.st.failed_recoveries == 0, "arrêt : deux heures reprises");
+    C_CHECK(!tampon_la(&e, CL_H1 - 3600) && !tampon_la(&e, CL_H1), "arrêt : tampons rendus après l'envoi");
+    for (int k = 0; k < 2; k++) {
+        ge_ds n = {0};
+        st_rinex_obs_file_name(&e.c, CL_H1 - 3600 + 3600 * k, &n);
+        snprintf(p, sizeof p, "%s/depot/rinex/20261202/%s", e.depot, n.s ? n.s : "");
+        struct stat sb;
+        C_CHECK(stat(p, &sb) == 0 && sb.st_size > 0, "arrêt : fichier au dépôt après la reprise");
+        ge_ds_free(&n);
+    }
+    cl_stop(&e);
+}
+
 static void c_cloture(void)
 {
     st_rinex_set_logger(cl_logger);
@@ -2700,6 +2819,8 @@ static void c_cloture(void)
     c_jour_jamais_envoye();
     c_ouverture_coupee();
     c_parties();
+    c_arret_envoi();
+    c_arret_cloture();
     st_rinex_set_logger(nullptr);
     ge_ds_free(&cl_log);
 }

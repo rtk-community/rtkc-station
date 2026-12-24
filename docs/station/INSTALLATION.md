@@ -148,6 +148,18 @@ Le script installe aussi le service système `rtkc-station-power` : il exécute 
 redémarrage ou d'extinction de la machine faites depuis la page (section Système, code d'action),
 sans donner de privilège à la station.
 
+Arrêt et relance du service (`systemctl stop`, `systemctl restart`, relance depuis la page) : un envoi
+RINEX par rclone en cours est coupé, puis repris au démarrage suivant. Pendant l'écriture du firmware
+d'un récepteur (depuis la page, ou sur ordre du hub au démarrage), l'arrêt attend la fin de l'écriture
+(quelques minutes, davantage par un port série lent) et la page refuse tout réglage qui redémarre la
+station. Ne pas couper l'alimentation pendant ce temps.
+
+En conteneur, Docker tue le programme 10 s après la demande d'arrêt si rien d'autre n'est réglé, même
+pendant l'écriture. `deploy/station/docker-compose.yml` (`stop_grace_period`) et
+`deploy/station/conteneur/start-station.sh` (`--stop-timeout`) laissent 30 min ; un conteneur déjà créé
+garde son ancien délai jusqu'à ce qu'il soit recréé. Avec un autre fichier ou un `docker run` écrit à la
+main, donner ce délai soi-même.
+
 ### Fichiers enregistrés
 
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même

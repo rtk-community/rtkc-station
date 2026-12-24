@@ -16,6 +16,7 @@
 #include "station/st_system.h"
 #include "station/st_firmware_unicore.h"
 #include "station/st_rxjob.h"
+#include "station/st_settings.h"
 #include "station/st_update.h"
 #include "sm_util.h"
 #include "../../station/src/st_util.h"
@@ -464,6 +465,18 @@ sj *st_maint_flash(st_maint *m, const char *config_dir, const char *file_name, c
     }
     if (flash_running(m)) {
         ge_ds_cat(err, "une mise à jour est déjà en cours");
+        return nullptr;
+    }
+    /* Propre au C : aucune écriture ne commence quand la Station s'arrête, ou quand un changement
+     * attend son redémarrage (à la main après un appairage dont la confirmation est perdue). */
+    if (st_firmware_closed()) {
+        ge_ds_cat(err, "la Station s'arrête ou redémarre : réessayez ensuite, rien n'a été envoyé au récepteur");
+        return nullptr;
+    }
+    if (st_write_permit_taken()) {
+        ge_ds_cat(err, "un changement enregistré attend le redémarrage de la Station : réessayez après ce "
+                       "redémarrage, à demander dans la page Système s'il ne vient pas de lui-même ; rien n'a "
+                       "été envoyé au récepteur");
         return nullptr;
     }
     ge_ds t = {0};

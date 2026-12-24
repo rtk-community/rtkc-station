@@ -986,6 +986,7 @@ typedef struct {
 typedef enum { PH_INIT, PH_LOOP, PH_FINAL, PH_DONE } phase_t;
 
 typedef struct job job;
+typedef struct deliver_t deliver_t;
 
 /* Période (ou partie de période) publiée dont l'envoi a échoué (propre au C) : tant que son tampon et ses
  * fichiers n'ont pas changé, la reprise renvoie les fichiers sans les recalculer ni les réécrire. En
@@ -1078,6 +1079,9 @@ struct st_rinex_task {
     bool closing;
     bool abandon; /* arrêt du programme : rien n est publié, le tampon reste pour la reprise */
     size_t pending; /* opérations asynchrones en cours (reprises, publications, envois) */
+    /* Envoi rclone en cours (un seul à la fois) et la livraison qui l'attend. */
+    st_push *push;
+    deliver_t *sending;
     char *label;    /* journal des clôtures */
     st_rinex_mono mono;
     void *mono_arg;
@@ -1244,7 +1248,7 @@ static bool nav_clone(ge_nav_store *d, const ge_nav_store *s)
 /* ---- deliver_closed ------------------------------------------------------------------------ */
 typedef void (*result_cb)(void *arg, st_rinex_result *r);
 
-typedef struct {
+struct deliver_t {
     st_rinex_task *t;
     int64_t start;
     unsigned part;
@@ -1253,7 +1257,7 @@ typedef struct {
     st_rinex_timing *tm; /* durées de la clôture (propre au C) ; nullptr : aucune */
     result_cb cb;
     void *arg;
-} deliver_t;
+};
 
 static void deliver_finish(deliver_t *d, st_rinex_result *r)
 {
@@ -1368,11 +1372,23 @@ static void unsent_forget(st_rinex_task *t, int64_t start, unsigned part)
     if (u) *u = t->unsent[--t->n_unsent];
 }
 
+/* Envoi arrêté ou pas commencé parce que la Station s'arrête : le tampon reste, la période est
+ * renvoyée par la reprise du démarrage suivant. */
+static void deliver_stopped(deliver_t *d)
+{
+    static const char m[] = "envoi : interrompu par l'arrêt de la Station, repris au prochain démarrage";
+    st_rinex_result r;
+    result_err(&r, -1, m, sizeof m - 1);
+    deliver_finish(d, &r);
+}
+
 static void deliver_pushed(void *arg, int rc, char **errs, size_t n)
 {
     deliver_t *d = arg;
     st_rinex_task *t = d->t;
     t->pending--;
+    t->push = nullptr;
+    t->sending = nullptr;
     if (rc == -2 || n) {
         t->pass_failed = true;
         unsent_note(d);
@@ -1411,6 +1427,11 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
         deliver_retained(d);
         return;
     }
+    if (t->abandon) {
+        st_rinex_timing_enter(tm, ST_RXP_ENVOI);
+        deliver_stopped(d);
+        return;
+    }
     ge_ds day = {0}, files[2] = {{0}, {0}};
     size_t nf = 0;
     st_rinex_settings c = t->cfg;
@@ -1419,8 +1440,10 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
     const char *fv[2] = {files[0].s ? files[0].s : "", files[1].s ? files[1].s : ""};
     st_rinex_timing_enter(tm, ST_RXP_ENVOI);
     t->pending++;
-    (void)st_push_files(t->base, rclone_bin(t), t->cfg.push, day.s ? day.s : "", fv, nf, t->cfg.dir,
-                        t->rclone_timeout_ms, deliver_pushed, d);
+    t->sending = d;
+    st_push *p = st_push_files(t->base, rclone_bin(t), t->cfg.push, day.s ? day.s : "", fv, nf, t->cfg.dir,
+                               t->rclone_timeout_ms, deliver_pushed, d);
+    if (p) t->push = p; /* sinon le rappel est déjà fait */
     ge_ds_free(&day);
     ge_ds_free(&files[0]);
     ge_ds_free(&files[1]);
@@ -1598,9 +1621,9 @@ static bool spool_gone(const st_rinex_candidate *c)
 static void recover_next(recover_t *r)
 {
     while (r->i < r->n && spool_gone(&r->c[r->i])) r->i++;
-    r->t->recovering = r->i < r->n;
+    r->t->recovering = r->i < r->n && !r->t->abandon; /* arrêt : les périodes restantes attendent le démarrage */
     if (r->t->recovering) r->t->recovered = r->c[r->i].start;
-    if (r->i >= r->n) {
+    if (!r->t->recovering) {
         recover_end(r);
         return;
     }
@@ -1885,6 +1908,10 @@ static void tick_recovered(void *arg, bool ok)
 {
     job *j = arg;
     j->recovered = ok;
+    if (j->t->abandon) { /* arrêt : pas de réécriture, le tampon suffit à la reprise */
+        job_end(j);
+        return;
+    }
     ge_ds sp = {0};
     st_rinex_spool_path(&j->cfg, j->start, &sp);
     j->spool = sp.oom ? nullptr : st_ds_take(&sp);
@@ -2974,6 +3001,15 @@ void st_rinex_task_abandon(st_rinex_task *t)
 {
     if (!t) return;
     t->abandon = true;
+    /* L'envoi en cours est coupé (rclone tué) : l'arrêt et la relance ne l'attendent pas. */
+    if (t->push) {
+        deliver_t *d = t->sending;
+        st_push_cancel(t->push);
+        t->push = nullptr;
+        t->sending = nullptr;
+        t->pending--;
+        deliver_stopped(d);
+    }
     st_rinex_task_free(t);
 }
 

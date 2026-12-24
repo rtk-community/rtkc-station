@@ -30,6 +30,9 @@ typedef struct st_shared st_shared;
                                  st_edition edition, st_shared *shared);
 /* Écoute sur `listen` (« hôte:port », IPv4 ou [IPv6]) : 0, ou -1 et err. */
 [[nodiscard]] int st_api_listen(st_api *a, const char *listen, ge_ds *err);
+/* Arrêt du programme (propre au C) : la page n'écoute plus et ses connexions sont fermées ; l'API
+ * reste utilisable par les tâches qui finissent, jusqu'à st_api_free. */
+void st_api_close(st_api *a);
 void st_api_free(st_api *a);
 /* État de la surveillance tenu par l'API (pour l'agent SNMP). */
 typedef struct st_mon_state st_mon_state;
