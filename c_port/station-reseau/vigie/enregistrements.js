@@ -305,13 +305,14 @@
   function quand(ms, lg) { return new Date(ms).toDateString() === new Date().toDateString() ? hm(new Date(ms)) : dateCourte(ms, lg); }
   // Période d'un fichier d'après son nom long IGS (…_R_AAAAJJJHHMM_01H_…) ou un fichier RTCM horaire
   // « HH.rtcm3 » dans son dossier du jour (UTC) ; null sinon.
+  // « -2 », « -3 »… : parties suivantes de la même période (numéro de station ou antenne changés, reprise).
   function periodeDe(nom, day) {
-    var x = /_[A-Z]_(\d{4})(\d{3})(\d{2})(\d{2})_(\d{2})([MHD])_/.exec(nom);
+    var x = /_[A-Z]_(\d{4})(\d{3})(\d{2})(\d{2})_(\d{2})([MHD])(?:-\d+)?_/.exec(nom);
     if (x) {
       var s = Date.UTC(+x[1], 0, +x[2], +x[3], +x[4]);
       return { start: s, end: s + (+x[5]) * { M: 60e3, H: 3600e3, D: 86400e3 }[x[6]], horaire: x[5] === "01" && x[6] === "H" };
     }
-    var r = /^(\d{2})\.rtcm3$/.exec(nom);
+    var r = /^(\d{2})(?:-\d+)?\.rtcm3$/.exec(nom);
     if (r && /^\d{8}$/.test(day)) {
       var s2 = Date.UTC(+day.slice(0, 4), +day.slice(4, 6) - 1, +day.slice(6), +r[1]);
       return { start: s2, end: s2 + 3600e3, horaire: true };

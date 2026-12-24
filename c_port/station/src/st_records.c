@@ -683,7 +683,12 @@ bool st_records_in_progress(const char *rel, int64_t now_s)
     if (!gmtime_r(&t, &g) || !strftime(day, sizeof day, "%Y%m%d", &g) ||
         !strftime(file, sizeof file, "%Y%m%d/%H.rtcm3", &g))
         return false;
-    return !strcmp(rel, day) || !strcmp(rel, file);
+    if (!strcmp(rel, day) || !strcmp(rel, file)) return true;
+    /* Suite de l'heure à côté d'un fichier déjà là : « HH-2.rtcm3 », « HH-3.rtcm3 »… */
+    size_t h = strlen(file) - strlen(".rtcm3");
+    if (strncmp(rel, file, h) || rel[h] != '-') return false;
+    size_t k = strspn(rel + h + 1, "0123456789");
+    return k && !strcmp(rel + h + 1 + k, ".rtcm3");
 }
 
 st_rec_status st_records_delete(int dirfd, const char *name, uint64_t *freed, ge_ds *err)

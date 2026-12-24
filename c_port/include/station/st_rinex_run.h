@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "station/st_horloge.h"
 #include "station/st_rinex.h"
 
 struct event_base;
@@ -130,6 +131,15 @@ void st_output_purge_limited(const char *dir, uint32_t keep_days, int64_t now_s,
 /* ---- Tâche de sortie (`run`) --------------------------------------------------------------- */
 typedef int64_t (*st_rinex_clock)(void *arg); /* ms Unix */
 
+/* Heure sûre (écart voulu avec le Rust, qui date tout avec l'horloge du moment). Le RTCM ne donne que
+ * l'heure dans la semaine : une horloge en retard de plusieurs jours range les mesures une semaine trop
+ * tôt. L'heure est sûre dès que le noyau la dit synchronisée (ou que son état est illisible), ou que
+ * les éphémérides du flux, qui portent le numéro de semaine, la confirment ; elle le reste ensuite.
+ * D'ici là rien n'est daté ni publié : les trames attendent sur disque (station-rinex/src/st_attente.h),
+ * puis sont datées avec l'heure devenue sûre. Au-delà de ST_RINEX_HEURE_ALERTE_MS, la sortie passe en
+ * erreur et le dit. Une horloge juste que rien ne confirme n'est pas sûre. */
+#define ST_RINEX_HEURE_ALERTE_MS 300000
+
 typedef struct {
     struct event_base *base;
     const st_rinex_settings *cfg; /* recopiée */
@@ -137,6 +147,8 @@ typedef struct {
     st_rinex_status *status;      /* appartient à l'appelant, mis à jour par la tâche */
     st_rinex_clock clock;         /* nullptr : horloge du système */
     void *clock_arg;
+    st_horloge_sonde heure; /* état de l'heure (st_horloge.h) ; nullptr : toujours sûre, comme le Rust */
+    void *heure_arg;
     uint32_t flush_ms;   /* 0 : 60 s (horaire) ou 1 h (quotidien), comme `flush_s` */
     uint32_t rclone_timeout_ms; /* 0 : 30 min */
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */

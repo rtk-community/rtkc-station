@@ -1087,6 +1087,10 @@ static void c_records_en_cours(void)
     C_CHECK(st_records_in_progress("20261213/12.rtcm3", s) && !st_records_in_progress("20261213/11.rtcm3", s) &&
                 !st_records_in_progress("20261212/12.rtcm3", s) && !st_records_in_progress("20261213/A_MO.rnx", s),
             "suppression : le fichier RTCM de l'heure en cours est protégé, pas les fichiers finis");
+    C_CHECK(st_records_in_progress("20261213/12-2.rtcm3", s) && st_records_in_progress("20261213/12-13.rtcm3", s) &&
+                !st_records_in_progress("20261213/11-2.rtcm3", s) && !st_records_in_progress("20261213/12-.rtcm3", s) &&
+                !st_records_in_progress("20261213/12-2.rtcm3x", s),
+            "suppression : la suite de l'heure en cours (HH-2) est protégée aussi");
 }
 
 static void c_vigie_purge_envois(void)

@@ -57,6 +57,22 @@ const quantieme = (ms) => { const d = new Date(ms); return String(Math.floor((Da
 const MDP = 'essai-vigie-enregistrements-' + process.pid;
 const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
 
+// Période lue dans le nom : les parties suivantes (« -2 ») ont celle de la première.
+{
+  const page = path.join(__dirname, '..', 'c_port', 'station-reseau', 'vigie', 'enregistrements.js');
+  const src = fs.readFileSync(page, 'utf8');
+  const f = /function periodeDe\(nom, day\) \{[\s\S]*?\n  \}\n/.exec(src);
+  ok(f, 'fonction periodeDe trouvée');
+  const periodeDe = new Function(f[0] + 'return periodeDe;')();
+  for (const [un, deuxieme] of [
+    ['BASE00FRA_R_20263361500_01H_01S_MO.rnx.gz', 'BASE00FRA_R_20263361500_01H-2_01S_MO.rnx.gz'],
+    ['BASE00FRA_R_20263360000_01D_MN.rnx', 'BASE00FRA_R_20263360000_01D-12_MN.rnx'], ['15.rtcm3', '15-2.rtcm3']]) {
+    const p = periodeDe(un, '20261202');
+    ok(p && p.end > p.start, 'période de ' + un);
+    eq(JSON.stringify(periodeDe(deuxieme, '20261202')), JSON.stringify(p), 'même période pour ' + deuxieme);
+  }
+}
+
 (async () => {
   const a = args();
   const base = a.station;

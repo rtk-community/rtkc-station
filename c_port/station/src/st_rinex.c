@@ -132,14 +132,23 @@ void st_marker_from(ge_ds *d, const char *id, size_t n)
     ge_ds_cat(d, "00FRA");
 }
 
-void st_rinex_file_names(const char *marker, int64_t start, st_rinex_period period, double interval_s, ge_ds *obs,
-                         ge_ds *nav)
+/* « -<n> » à partir de la deuxième partie (propre au C), sinon rien. */
+static void put_part(ge_ds *d, unsigned part)
+{
+    if (part > 1) st_ds_printf(d, "-%u", part);
+}
+
+static void part_names(const char *marker, int64_t start, st_rinex_period period, double interval_s, unsigned part,
+                       ge_ds *obs, ge_ds *nav)
 {
     civil c = ts_or_default(start);
     ge_ds stamp = {0};
     put_year(&stamp, c.y);
     st_ds_printf(&stamp, "%03u%02u%02u", c.yday, c.h, c.mi);
-    const char *per = period == ST_RINEX_HOURLY ? "01H" : "01D";
+    ge_ds per = {0};
+    ge_ds_cat(&per, period == ST_RINEX_HOURLY ? "01H" : "01D");
+    put_part(&per, part);
+    const char *pt = per.s ? per.s : "";
     ge_ds step = {0};
     if (interval_s >= 1.0) {
         /* `interval_s.round() as u32` : saturant. */
@@ -149,16 +158,23 @@ void st_rinex_file_names(const char *marker, int64_t start, st_rinex_period peri
     } else {
         ge_ds_cat(&step, "00U");
     }
-    if (obs) st_ds_printf(obs, "%s_R_%s_%s_%s_MO.rnx", marker, stamp.s ? stamp.s : "", per, step.s ? step.s : "");
-    if (nav) st_ds_printf(nav, "%s_R_%s_%s_MN.rnx", marker, stamp.s ? stamp.s : "", per);
+    if (obs) st_ds_printf(obs, "%s_R_%s_%s_%s_MO.rnx", marker, stamp.s ? stamp.s : "", pt, step.s ? step.s : "");
+    if (nav) st_ds_printf(nav, "%s_R_%s_%s_MN.rnx", marker, stamp.s ? stamp.s : "", pt);
     ge_ds_free(&stamp);
+    ge_ds_free(&per);
     ge_ds_free(&step);
+}
+
+void st_rinex_file_names(const char *marker, int64_t start, st_rinex_period period, double interval_s, ge_ds *obs,
+                         ge_ds *nav)
+{
+    part_names(marker, start, period, interval_s, 1, obs, nav);
 }
 
 void st_rinex_obs_file_name(const st_rinex_settings *c, int64_t start, ge_ds *out)
 {
     ge_ds o = {0};
-    st_rinex_file_names(c->marker, start, c->period, c->interval_s, &o, nullptr);
+    part_names(c->marker, start, c->period, c->interval_s, c->part, &o, nullptr);
     if (c->hatanaka) {
         /* `replace("_MO.rnx", "_MO.crx")` : toutes les occurrences. */
         const char *p = o.s ? o.s : "";
@@ -203,11 +219,18 @@ static void day_dir(const st_rinex_settings *c, int64_t start, ge_ds *out)
     ge_ds_free(&day);
 }
 
+static void spool_name(ge_ds *d, int64_t start, unsigned part)
+{
+    st_ds_printf(d, ".spool-%lld", (long long)start);
+    put_part(d, part);
+    ge_ds_cat(d, ".rtcm");
+}
+
 void st_rinex_spool_path(const st_rinex_settings *c, int64_t start, ge_ds *out)
 {
     ge_ds d = {0}, n = {0};
     day_dir(c, start, &d);
-    st_ds_printf(&n, ".spool-%lld.rtcm", (long long)start);
+    spool_name(&n, start, c->part);
     join(out, d.s ? d.s : "", n.s ? n.s : "");
     if (d.oom || n.oom) out->oom = true;
     ge_ds_free(&d);
@@ -257,7 +280,7 @@ static void expected_files(const st_rinex_settings *c, int64_t start, ge_ds *day
 {
     st_rinex_day_of(start, day);
     ge_ds o = {0}, n = {0};
-    st_rinex_file_names(c->marker, start, c->period, c->interval_s, nullptr, &n);
+    part_names(c->marker, start, c->period, c->interval_s, c->part, nullptr, &n);
     st_rinex_obs_file_name(c, start, &o);
     ge_ds *src[2] = {&o, &n};
     for (int k = 0; k < 2; k++) {
@@ -324,6 +347,26 @@ bool st_rinex_recovery_start(const char *name, const char *day, int64_t now, st_
     ge_ds_free(&d);
     if (ok) *out = start;
     return ok;
+}
+
+/* Tampon d'une partie : « .spool-<début>.rtcm » (Rust) ou « .spool-<début>-<n>.rtcm », n de 2 à
+ * ST_RINEX_PARTS_MAX sans zéro devant. */
+static bool recovery_part(const char *name, const char *day, int64_t now, st_rinex_period period, int64_t *start,
+                          unsigned *part)
+{
+    *part = 1;
+    if (st_rinex_recovery_start(name, day, now, period, start)) return true;
+    if (strncmp(name, ".spool-", 7)) return false;
+    const char *dash = strchr(name + 7, '-');
+    char base[48];
+    unsigned k = 0;
+    size_t i = 1;
+    if (!dash || (size_t)(dash - name) + 6 > sizeof base) return false;
+    for (; i < 5 && dash[i] >= '0' && dash[i] <= '9'; i++) k = 10 * k + (unsigned)(dash[i] - '0');
+    if (dash[1] == '0' || k < 2 || k > ST_RINEX_PARTS_MAX || strcmp(dash + i, ".rtcm")) return false;
+    snprintf(base, sizeof base, "%.*s.rtcm", (int)(dash - name), name);
+    *part = k;
+    return st_rinex_recovery_start(base, day, now, period, start);
 }
 
 /* ---- Types d'observation, en-tête ------------------------------------------------------- */
@@ -593,6 +636,7 @@ static void crx_date(char out[32])
 typedef struct {
     int fd;
     uint64_t len;
+    bool *seen; /* facultatif : au moins une époque lue, gardée ou non */
 } snapshot;
 
 typedef int (*epoch_fn)(void *ctx, const ge_epoch_obs *e);
@@ -677,6 +721,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
             ret = -2;
             goto out;
         }
+        if (ne && sp->seen) *sp->seen = true;
         for (size_t i = 0; i < ne; i++) {
             if (!ret && st_rinex_period_start(eps[i].t, c->period) == start &&
                 st_rinex_keep(c, &eps[i], has_last ? &last : nullptr)) {
@@ -695,6 +740,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
     }
     ge_epoch_obs e;
     while (ge_feeder_flush(&feeder, &e)) {
+        if (sp->seen) *sp->seen = true;
         if (!ret && st_rinex_period_start(e.t, c->period) == start &&
             st_rinex_keep(c, &e, has_last ? &last : nullptr)) {
             has_last = true;
@@ -914,7 +960,10 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
     unsigned char digest[32];
     ge_ds dir = {0}, obs = {0}, navn = {0}, fp = {0}, np = {0};
     ge_string navtext = {0};
-    int r = replay(c, sp, start, pass1_fn, &p, &nav, digest, err);
+    bool seen = false;
+    snapshot first = {sp->fd, sp->len, &seen};
+    int r = replay(c, &first, start, pass1_fn, &p, &nav, digest, err);
+    out->empty = !r && !p.has_first && (seen || !sp->len);
     if (r || !p.has_first) goto out;
     if (ge_nav_store_merge(&nav, live) != GC_OK) {
         r = -2;
@@ -931,7 +980,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
             goto out;
         }
     day_dir(c, start, &dir);
-    st_rinex_file_names(c->marker, start, c->period, c->interval_s, nullptr, &navn);
+    part_names(c->marker, start, c->period, c->interval_s, c->part, nullptr, &navn);
     st_rinex_obs_file_name(c, start, &obs);
     if (c->gzip) ge_ds_cat(&obs, ".gz");
     ds_join_name(&fp, dir.s ? dir.s : "", obs.s ? obs.s : "");
@@ -979,7 +1028,7 @@ static int snap_from_fd(int fd, snapshot *sp, ge_ds *err)
 {
     struct stat st;
     if (fstat(fd, &st) != 0) return ioerr(err, errno);
-    *sp = (snapshot){fd, (uint64_t)st.st_size};
+    *sp = (snapshot){fd, (uint64_t)st.st_size, nullptr};
     return 0;
 }
 
@@ -1018,7 +1067,7 @@ int st_rinex_write_period(const st_rinex_settings *c, const ge_nav_store *nav, i
         goto out;
     }
     day_dir(c, start, &dir);
-    st_rinex_file_names(c->marker, start, c->period, c->interval_s, nullptr, &navn);
+    part_names(c->marker, start, c->period, c->interval_s, c->part, nullptr, &navn);
     st_rinex_obs_file_name(c, start, &obs);
     if (ge_write_rinex_obs(&h, epochs, n, &text) != GC_OK) {
         r = -2;
@@ -1146,13 +1195,14 @@ size_t st_rinex_day_unsent(const st_rinex_settings *c, int parent, const char *d
     for (struct dirent *e; (e = readdir(d)) != nullptr;) {
         int64_t start;
         struct stat st;
+        st_rinex_settings cp = *c;
         /* Pas horaire : il prend aussi les tampons journaliers, quel que soit le réglage actuel. */
-        if (!st_rinex_recovery_start(e->d_name, day, INT64_MAX, ST_RINEX_HOURLY, &start) ||
+        if (!recovery_part(e->d_name, day, INT64_MAX, ST_RINEX_HOURLY, &start, &cp.part) ||
             fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || !st.st_size)
             continue;
         size_t before = n;
         ge_ds sub = {0}, files[2] = {{0}, {0}};
-        expected_files(c, start, &sub, files);
+        expected_files(&cp, start, &sub, files);
         for (int k = 0; k < 2; k++) {
             const char *sl = files[k].s && !files[k].oom ? strrchr(files[k].s, '/') : nullptr;
             if (!sl || fstatat(fd, sl + 1, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
@@ -1306,23 +1356,24 @@ int st_rinex_inventory(const st_rinex_settings *c, int64_t now, size_t entries, 
             }
             if (!isr) continue;
             int64_t start;
-            if (!st_rinex_recovery_start(fe->d_name, day, now, c->period, &start)) continue;
+            unsigned part;
+            if (!recovery_part(fe->d_name, day, now, c->period, &start, &part)) continue;
             if (start <= after) continue;
             char *name = st_strdup(fe->d_name);
             if (!name) {
                 ret = -2;
                 break;
             }
-            /* Insertion triée ; même début : remplacement (BTreeMap::insert). */
+            /* Insertion triée (début, puis partie) ; même clé : remplacement (BTreeMap::insert). */
             size_t pos = 0;
-            while (pos < nv && v[pos].start < start) pos++;
+            while (pos < nv && (v[pos].start < start || (v[pos].start == start && v[pos].part < part))) pos++;
             (*refs)++;
-            if (pos < nv && v[pos].start == start) {
+            if (pos < nv && v[pos].start == start && v[pos].part == part) {
                 cand_release(&v[pos]);
-                v[pos] = (st_rinex_candidate){dfd, refs, name, start};
+                v[pos] = (st_rinex_candidate){dfd, refs, name, start, part};
             } else {
                 memmove(&v[pos + 1], &v[pos], (nv - pos) * sizeof *v);
-                v[pos] = (st_rinex_candidate){dfd, refs, name, start};
+                v[pos] = (st_rinex_candidate){dfd, refs, name, start, part};
                 nv++;
             }
             if (nv > candidates) {
@@ -1412,11 +1463,154 @@ int64_t st_rinex_timing_stop(st_rinex_timing *t)
     return t->total_ns;
 }
 
+/* ---- Antenne d'un tampon (propre au C) ---------------------------------------------------- */
+/* « .spool-….rtcm » -> « .spool-….meta ». */
+static void meta_name(ge_ds *d, const char *spool)
+{
+    size_t n = strlen(spool);
+    ge_ds_catn(d, spool, n >= 5 ? n - 5 : n);
+    ge_ds_cat(d, ".meta");
+}
+
+static bool has_antenna(const st_station_rewrite *s)
+{
+    return s && (s->antenna || s->antenna_serial || s->has_antenna_height);
+}
+
+static bool txt_eq(const char *a, const char *b) { return !strcmp(a ? a : "", b ? b : ""); }
+
+bool st_rinex_same_antenna(const st_station_rewrite *a, const st_station_rewrite *b)
+{
+    static const st_station_rewrite none = {0};
+    if (!a) a = &none;
+    if (!b) b = &none;
+    double ha = a->has_antenna_height ? a->antenna_height_m : 0.0;
+    double hb = b->has_antenna_height ? b->antenna_height_m : 0.0;
+    return txt_eq(a->antenna, b->antenna) && txt_eq(a->antenna_serial, b->antenna_serial) && fabs(ha - hb) < 5e-5;
+}
+
+bool st_rinex_antenna_changed(const st_station_rewrite *was, const st_station_rewrite *now)
+{
+    return has_antenna(was) && !st_rinex_same_antenna(was, now);
+}
+
+void st_rinex_antenna_free(st_station_rewrite *m)
+{
+    free(m->antenna);
+    free(m->antenna_serial);
+    free(m->receiver);
+    *m = (st_station_rewrite){0};
+}
+
+static int meta_writer(int fd, void *ctx)
+{
+    const ge_ds *d = ctx;
+    ge_ds e = {0};
+    int r = fd_write_all(fd, d->s, d->len, &e);
+    ge_ds_free(&e);
+    return r ? -EIO : 0;
+}
+
+bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d)
+{
+    static const st_station_rewrite none = {0};
+    if (!s) s = &none;
+    sj *o = sj_obj(), *xyz = nullptr;
+    double x[3];
+    bool ok = o && (!s->antenna || sj_set(o, "antenna", sj_str(s->antenna))) &&
+              (!s->antenna_serial || sj_set(o, "antenna_serial", sj_str(s->antenna_serial))) &&
+              (!s->receiver || sj_set(o, "receiver", sj_str(s->receiver))) &&
+              (!s->has_antenna_height || sj_set(o, "antenna_height_m", sj_f64(s->antenna_height_m)));
+    if (ok && st_station_position_ecef(s, x)) {
+        xyz = sj_arr();
+        ok = xyz && sj_push(xyz, sj_f64(x[0])) && sj_push(xyz, sj_f64(x[1])) && sj_push(xyz, sj_f64(x[2]));
+        if (ok) {
+            ok = sj_set(o, "ecef", xyz); /* pris, même en cas d'échec */
+            xyz = nullptr;
+        }
+    }
+    if (ok) sj_write(d, o);
+    sj_free(xyz);
+    sj_free(o);
+    return ok && !d->oom;
+}
+
+/* Écrit l'antenne déclarée à côté du tampon `spool`, neuf ou commencé sans antenne. Un échec ne coûte
+ * que cette mémoire : le tampon, lui, dira son erreur d'écriture. */
+static void meta_write(const st_rinex_settings *c, const char *spool)
+{
+    if (!has_antenna(c->station)) return;
+    ge_ds p = {0}, d = {0};
+    meta_name(&p, spool);
+    uint64_t size;
+    if (st_rinex_antenna_text(c->station, &d) && !p.oom) (void)st_ad_publish(p.s, meta_writer, &d, &size);
+    ge_ds_free(&p);
+    ge_ds_free(&d);
+}
+
+static bool meta_text(const sj *o, const char *k, char **out)
+{
+    const char *p;
+    size_t n;
+    if (!sj_as_str(sj_get(o, k), &p, &n)) return true;
+    *out = st_strndup(p, n);
+    return *out != nullptr;
+}
+
+bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m)
+{
+    *m = (st_station_rewrite){0};
+    sj *o = sj_parse(b, n);
+    if (!o) return false;
+    bool ok = meta_text(o, "antenna", &m->antenna) && meta_text(o, "antenna_serial", &m->antenna_serial) &&
+              meta_text(o, "receiver", &m->receiver);
+    m->has_antenna_height = sj_as_f64(sj_get(o, "antenna_height_m"), &m->antenna_height_m);
+    const sj *x = sj_get(o, "ecef");
+    m->has_ecef = sj_len(x) == 3;
+    for (size_t k = 0; k < 3 && m->has_ecef; k++) m->has_ecef = sj_as_f64(sj_at(x, k), &m->ecef[k]);
+    sj_free(o);
+    if (!ok) st_rinex_antenna_free(m);
+    return ok;
+}
+
+/* Antenne gardée avec le tampon `spool` de `dirfd`. Faux : aucune (ancien tampon, rien de déclaré). */
+static bool meta_read(int dirfd, const char *spool, st_station_rewrite *m)
+{
+    *m = (st_station_rewrite){0};
+    ge_ds p = {0};
+    meta_name(&p, spool);
+    int fd = p.oom ? -1 : st_ad_read_child(dirfd, p.s);
+    ge_ds_free(&p);
+    if (fd < 0) return false;
+    char b[8192];
+    ssize_t n = pread(fd, b, sizeof b, 0);
+    close(fd);
+    return n > 0 && st_rinex_antenna_parse(b, (size_t)n, m);
+}
+
+void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start)
+{
+    ge_ds p = {0};
+    st_rinex_spool_path(c, start, &p);
+    if (!p.oom) meta_write(c, p.s);
+    ge_ds_free(&p);
+}
+
+int st_rinex_spool_unlink(int dirfd, const char *name)
+{
+    if (unlinkat(dirfd, name, 0) != 0) return -errno;
+    ge_ds p = {0};
+    meta_name(&p, name);
+    if (!p.oom) (void)unlinkat(dirfd, p.s, 0); /* absent le plus souvent */
+    ge_ds_free(&p);
+    return fsync(dirfd) != 0 ? -errno : 0;
+}
+
 /* `publish_closed` (navigation vide de la reprise). `held` (facultatif) : tampon retenu pour
  * l'envoi (descripteurs dupliqués comme `try_clone`). */
-static int publish_closed(const st_rinex_settings *c, const snapshot *sp, int dirfd, const char *name, int64_t start,
-                          const ge_nav_store *nav, st_rinex_published *out, st_rinex_held *held, st_rinex_timing *tm,
-                          ge_ds *err)
+static int publish_snapshot(const st_rinex_settings *c, const snapshot *sp, int dirfd, const char *name,
+                            int64_t start, const ge_nav_store *nav, st_rinex_published *out, st_rinex_held *held,
+                            st_rinex_timing *tm, ge_ds *err)
 {
     struct stat orig;
     if (fstat(sp->fd, &orig) != 0) return ioerr(err, errno);
@@ -1454,10 +1648,24 @@ static int publish_closed(const st_rinex_settings *c, const snapshot *sp, int di
         out->retained = true;
     } else {
         st_rinex_timing_enter(tm, ST_RXP_NETTOYAGE);
-        if (unlinkat(dirfd, name, 0) != 0) return ioerr(err, errno);
-        if (fsync(dirfd) != 0) return ioerr(err, errno);
+        int e = st_rinex_spool_unlink(dirfd, name);
+        if (e) return ioerr(err, e);
     }
     return 0;
+}
+
+/* Tampon publié avec l'antenne sous laquelle il a été enregistré, si elle a changé depuis. */
+static int publish_closed(const st_rinex_settings *c, const snapshot *sp, int dirfd, const char *name, int64_t start,
+                          const ge_nav_store *nav, st_rinex_published *out, st_rinex_held *held, st_rinex_timing *tm,
+                          ge_ds *err)
+{
+    st_rinex_settings old = *c;
+    st_station_rewrite m;
+    bool has = meta_read(dirfd, name, &m);
+    if (has && !st_rinex_same_antenna(&m, c->station)) old.station = &m;
+    int r = publish_snapshot(&old, sp, dirfd, name, start, nav, out, held, tm, err);
+    if (has) st_rinex_antenna_free(&m);
+    return r;
 }
 
 int st_rinex_recover_one_held(const st_rinex_settings *c, const st_rinex_candidate *cand, st_rinex_published *out,
@@ -1476,7 +1684,9 @@ int st_rinex_recover_one_held_timed(const st_rinex_settings *c, const st_rinex_c
     int r = snap_from_fd(fd, &sp, err);
     ge_nav_store nav;
     ge_nav_store_new(&nav);
-    if (!r) r = publish_closed(c, &sp, cand->directory, cand->name, cand->start, &nav, out, held, tm, err);
+    st_rinex_settings cp = *c;
+    cp.part = cand->part;
+    if (!r) r = publish_closed(&cp, &sp, cand->directory, cand->name, cand->start, &nav, out, held, tm, err);
     ge_nav_store_free(&nav);
     close(fd);
     return r;
@@ -1514,11 +1724,12 @@ int st_rinex_write_closed_timed(const st_rinex_settings *c, int fd, int64_t star
         close(fd);
         return ioerr(err, dirfd);
     }
-    char name[48];
-    snprintf(name, sizeof name, ".spool-%lld.rtcm", (long long)start);
+    ge_ds name = {0};
+    spool_name(&name, start, c->part);
     snapshot sp;
-    int r = snap_from_fd(fd, &sp, err);
-    if (!r) r = publish_closed(c, &sp, dirfd, name, start, nav, out, held, tm, err);
+    int r = name.oom ? -2 : snap_from_fd(fd, &sp, err);
+    if (!r) r = publish_closed(c, &sp, dirfd, name.s, start, nav, out, held, tm, err);
+    ge_ds_free(&name);
     close(dirfd);
     close(fd);
     return r;
@@ -1551,6 +1762,111 @@ int st_rinex_open_spool(const st_rinex_settings *c, int64_t start, const ge_sv *
     }
     *fd = f;
     return 0;
+}
+
+/* Premier numéro de station MSM du tampon (cherché dans son premier Mio). */
+static bool spool_id(int fd, uint16_t *id)
+{
+    gc_framer fr;
+    gc_framer_init(&fr);
+    unsigned char b[16 * 1024];
+    bool found = false;
+    for (off_t off = 0; !found && off < 1024 * 1024;) {
+        ssize_t n = pread(fd, b, sizeof b, off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || gc_framer_push(&fr, b, (size_t)n) != GC_OK) break;
+        off += n;
+        gc_frame f;
+        while (!found && gc_framer_next_frame(&fr, &f) == GC_OK) {
+            size_t po, pl;
+            gc_msm_header h;
+            gc_frame_payload(f.raw, f.len, &po, &pl);
+            found = gc_decode_msm_header(f.raw + po, pl, &h) == GC_OK;
+            if (found) *id = h.station_id;
+        }
+    }
+    gc_framer_free(&fr);
+    return found;
+}
+
+/* Le tampon laissé `path` se continue-t-il avec ce numéro de station et l'antenne déclarée ? */
+static bool spool_fits(const st_rinex_settings *c, const char *path, const uint16_t *id)
+{
+    int fd = st_ad_read(path);
+    if (fd < 0) return true; /* l'ouverture dira l'erreur */
+    uint16_t was;
+    bool ok = !id || !spool_id(fd, &was) || was == *id;
+    close(fd);
+    const char *sl = strrchr(path, '/');
+    ge_ds dir = {0};
+    ge_ds_catn(&dir, path, sl ? (size_t)(sl - path) : 0);
+    int d = sl && !dir.oom ? st_ad_open(dir.s) : -1;
+    ge_ds_free(&dir);
+    if (d < 0) return ok;
+    st_station_rewrite m;
+    if (meta_read(d, sl + 1, &m)) {
+        ok = ok && !st_rinex_antenna_changed(&m, c->station);
+        st_rinex_antenna_free(&m);
+    }
+    close(d);
+    return ok;
+}
+
+/* Ouverture d'une nouvelle partie en échec (disque plein) : ni tampon vide ni fichier d'antenne laissés,
+ * sinon chaque nouvel essai prendrait la partie suivante. */
+static void part_undo(const char *spool)
+{
+    ge_ds p = {0};
+    (void)unlink(spool);
+    meta_name(&p, spool);
+    if (!p.oom) (void)unlink(p.s);
+    ge_ds_free(&p);
+}
+
+static bool there(const char *path)
+{
+    struct stat st;
+    return path && lstat(path, &st) == 0;
+}
+
+int st_rinex_open_part(const st_rinex_settings *c, int64_t start, const uint16_t *id, unsigned from,
+                       const ge_sv *frames, size_t n, int *fd, unsigned *part, ge_ds *err)
+{
+    st_rinex_settings cp = *c;
+    ge_ds path = {0};
+    bool left = false; /* la partie précédente a encore son tampon */
+    for (unsigned k = from ? from : 1; k <= ST_RINEX_PARTS_MAX; k++) {
+        cp.part = k;
+        ge_ds sp = {0}, day = {0}, files[2] = {{0}, {0}};
+        size_t nf;
+        st_rinex_spool_path(&cp, start, &sp);
+        st_rinex_published_files(&cp, start, true, &day, files, &nf);
+        bool oom = sp.oom || day.oom || files[0].oom || files[1].oom;
+        bool spool = there(sp.s), used = spool || there(files[0].s) || there(files[1].s);
+        ge_ds_free(&day);
+        ge_ds_free(&files[0]);
+        ge_ds_free(&files[1]);
+        bool resume = !used && from <= 1 && left && spool_fits(c, path.s, id);
+        if (oom || resume || !used) {
+            int r = -2;
+            if (!oom) {
+                cp.part = resume ? k - 1 : k;
+                /* Reprise : la dernière déclaration (même antenne, ou la première pour ce tampon). */
+                meta_write(&cp, resume ? path.s : sp.s);
+                r = st_rinex_open_spool(&cp, start, frames, n, fd, err);
+                if (r && !resume) part_undo(sp.s);
+                *part = cp.part;
+            }
+            ge_ds_free(&sp);
+            ge_ds_free(&path);
+            return r;
+        }
+        left = spool;
+        ge_ds_free(&path);
+        path = sp;
+    }
+    ge_ds_free(&path);
+    return fail(err, "trop de parties pour cette période RINEX");
 }
 
 int st_rinex_finish_spool(int fd, bool healthy, ge_ds *err)
