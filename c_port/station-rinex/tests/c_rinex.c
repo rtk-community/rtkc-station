@@ -2791,6 +2791,69 @@ static void c_arret_envoi(void)
     cl_stop(&e);
 }
 
+/* Arrêt pendant le renvoi de la partie 1 d'une heure, alors que la partie 2 attend son tour et que des trames
+ * de l'heure suivante, gardées avant l'heure sûre, sont relues : la coupure tombe `tours` passages après.
+ * Rien n'est perdu, doublé ni coupé au démarrage suivant, et chaque partie arrive au dépôt sous son nom. */
+static void c_arret_parties(int tours)
+{
+    cl_env e;
+    bool ok = pa_deux_parties(&e, "arret-parties", "depot:base");
+    C_CHECK(ok, "arrêt, parties : deux parties jamais envoyées");
+    if (!ok) return;
+    char p[1300], log[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    snprintf(log, sizeof log, "%s/rclone.log", e.depot);
+    C_CHECK(srx_write(p, "fail base\n", 10), "arrêt, parties : dépôt en panne");
+    cl_task_ms = (CL_H1 + 4200) * 1000;
+    pa_etat = ST_HORLOGE_NON_SYNCHRO;
+    pa_task(&e);
+    C_CHECK(e.t != nullptr, "arrêt, parties : tâche relancée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 3610, CL_H1 + 4199);
+    size_t avant = lignes_de(log);
+    C_CHECK(pa_left(&e, ".attente-") == 1 && avant >= 2, "arrêt, parties : deux échecs, heure attendue");
+    C_CHECK(srx_write(p, "sleep 15\n", 9), "arrêt, parties : dépôt lent");
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    if (tours) { /* relecture entamée, puis coupée par le renvoi au milieu d'une époque */
+        pa_push(&e, 0, CL_H1 + 4200, CL_H1 + 4200);
+        cr_tours = tours;
+        cr_ev = event_new(e.b, -1, 0, cr_compte, e.b);
+        event_active(cr_ev, EV_TIMEOUT, 0);
+        event_base_dispatch(e.b);
+        event_free(cr_ev);
+        C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, ".spool-") == 5, "arrêt, parties : relecture en cours");
+    }
+    C_CHECK(st_rinex_task_retry_now(e.t), "arrêt, parties : renvoi demandé");
+    for (int k = 0; k < 5000 && lignes_de(log) == avant; k++) cl_turn(e.b);
+    C_CHECK(lignes_de(log) == avant + 1, "arrêt, parties : renvoi en cours");
+    if (!tours) cl_feed_libre(&e, CL_H1 + 4200, CL_H1 + 4200);
+    int64_t t0 = st_rinex_mono_default(nullptr);
+    pa_end(&e, true);
+    C_CHECK((st_rinex_mono_default(nullptr) - t0) / 1000000 < 5000, "arrêt, parties : l'envoi n'est pas attendu");
+    C_CHECK(lignes_de(log) == avant + 1, "arrêt, parties : la partie 2 n'est pas entamée");
+    C_CHECK(pa_left(&e, ".spool-1796223600") == 4, "arrêt, parties : les deux tampons et leurs antennes gardés");
+    C_CHECK(srx_write(p, "", 0), "arrêt, parties : dépôt normal");
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 4201, CL_H1 + 4203);
+    pa_end(&e, false);
+    int n = pa_total(&e);
+    if (n != 7 + 5 + 594) fprintf(stderr, "arrêt, parties, %d passage(s) : %d époque(s)\n", tours, n);
+    C_CHECK(n == 7 + 5 + 594, "arrêt, parties : chaque époque une fois, entière");
+    C_CHECK(!pa_left(&e, ".spool-") && !pa_left(&e, ".attente-"), "arrêt, parties : ni tampon ni attente");
+    static const char *const NOM[] = {PA_OBS, PA_OBS2};
+    for (size_t k = 0; k < 2; k++) {
+        char *ici = pa_read(&e, NOM[k]);
+        size_t dn = 0;
+        snprintf(p, sizeof p, "%s/depot/base/%s", e.depot, NOM[k]);
+        char *la = srx_slurp(p, &dn);
+        C_CHECK(ici && la && strlen(ici) == dn && !memcmp(ici, la, dn), "arrêt, parties : chaque partie au dépôt");
+        C_CHECK(ici && strstr(ici, k ? "ANT_DEUX" : "ANT_UN "), "arrêt, parties : chacune son antenne");
+        free(ici);
+        free(la);
+    }
+    cl_stop(&e);
+}
+
 static void c_cloture(void)
 {
     st_rinex_set_logger(cl_logger);
@@ -2821,6 +2884,7 @@ static void c_cloture(void)
     c_parties();
     c_arret_envoi();
     c_arret_cloture();
+    for (int k = 0; k < 4; k++) c_arret_parties(k);
     st_rinex_set_logger(nullptr);
     ge_ds_free(&cl_log);
 }

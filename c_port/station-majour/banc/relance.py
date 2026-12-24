@@ -3,6 +3,7 @@ d'un firmware et attend les envois rclone ; écarts voulus, station/include/stat
 station-rinex/include/station/st_rinex_run.h). L'exécutable C seul, sur 127.0.0.1, avec un récepteur
 simulé qui lit le fichier lentement (banc firmware.py) :
   - réglages, import, remise à zéro, conseil et correction refusés pendant l'écriture, rien n'est changé ;
+  - durée de garde refusée elle aussi, donc rien d'effacé ; « Faire de la place » reste possible ;
   - relance demandée avant ou pendant l'écriture, arrêt (SIGTERM), mise à jour de la Station ou d'un
     autre récepteur ordonnée par le hub : le récepteur a reçu tout le fichier et
     l'opération est finie avant la sortie du programme ;
@@ -20,6 +21,7 @@ import base64
 import http.client
 import json
 import os
+import resource
 import shutil
 import signal
 import socket
@@ -40,6 +42,8 @@ SORTIE_S = 60 if PREFIXE else 15
 HEURES = 4  # heures en retard au départ
 # Répétitions du tampon : l'écriture RINEX doit durer plusieurs secondes après l'arrêt (page_fermee).
 GROS = 1000 if PREFIXE else 4000
+# Mémoire rendue par la Station remplie d'octets : la relire se voit, même dans une bibliothèque.
+os.environ['MALLOC_PERTURB_'] = '165'
 VERROU = threading.Lock()
 COMPTE = {'controles': 0, 'echecs': 0}
 
@@ -72,6 +76,12 @@ telemetry = false
 events = false
 reports = false
 {options}
+'''
+ENREGISTREMENT = '''
+[[pipeline.output]]
+kind = "rinex"
+dir = "rinex"
+keep_days = 3650
 '''
 AVEC_ENVOI = '''[station]
 name = "Banc relance"
@@ -204,8 +214,14 @@ class Banc:
 
 def refus():
     """Pendant l'écriture : aucun changement n'est pris ; la relance de la page est refusée."""
-    b = Banc('refus')
+    b = Banc('refus', SIMPLE + ENREGISTREMENT)
     toml = os.path.join(b.s.dir, 'station.toml')
+    vieux, recent = (os.path.join(b.s.dir, 'rinex', time.strftime('%Y%m%d', time.gmtime(time.time() - j * 86400)),
+                                  'essai_MO.rnx') for j in (60, 5))
+    for f in (vieux, recent):
+        os.makedirs(os.path.dirname(f))
+        with open(f, 'w') as h:
+            h.write('essai\n')
     b.s.ouvrir()
     avant = open(toml).read()
     export = json.loads(b.s.requete('GET', '/api/vigie/settings/export')[2])
@@ -216,6 +232,8 @@ def refus():
     for chemin, corps in [
         ('/api/settings/apply', {'change': nom}),
         ('/api/vigie/settings/apply', {'changes': [nom]}),
+        ('/api/settings/apply', {'change': {'op': 'recording_set', 'pipeline': 'base', 'index': 0, 'keep_days': 1,
+                                            'dir': 'rinex'}}),
         ('/api/vigie/settings/import', export),
         ('/api/vigie/reset', {'confirm': True}),
         ('/api/advice/apply', {'finding': 'x', 'patch': {'op': 'drop_types', 'types': [1077]}}),
@@ -224,6 +242,11 @@ def refus():
     ]:
         st, r = b.json(chemin, corps)
         verifier(f'refus : {chemin}', st == 409 and r.get('code') == 'maintenance_busy', (st, r))
+    # La durée de garde n'a pas changé : rien n'est effacé. « Faire de la place », lui, ne touche pas au récepteur.
+    verifier('refus : enregistrements gardés', os.path.exists(vieux) and os.path.exists(recent))
+    st, r = b.json('/api/records/purge', {'older_than_days': 30, 'confirm': True})
+    verifier('purge pendant l\'écriture : acceptée', st == 200, (st, r))
+    verifier('purge pendant l\'écriture : vieux jour seul', not os.path.exists(vieux) and os.path.exists(recent))
     verifier('refus : toujours en cours', len(b.rx.rec) < len(SUF))
     verifier('refus : station.toml inchangé', open(toml).read() == avant)
     v = b.s.attendre(120)
@@ -473,6 +496,22 @@ def page_fermee():
     verifier('page : l\'arrêt attend l\'écriture RINEX (essai concluant)', duree > 1.5, f'{duree:.1f} s')
 
 
+def accueil_refuse(s):
+    """Plus de descripteur libre le temps d'une connexion : la page n'accueille plus pendant une demi-seconde.
+    L'arrêt demandé dans ce délai ferme l'écoute, que la reprise de l'accueil ne doit plus toucher."""
+    pid, avant = s.proc.pid, resource.prlimit(s.proc.pid, resource.RLIMIT_NOFILE)
+    journal = os.path.join(s.dir, 'station.log')
+    dit = lambda: 'connexion non acceptée' in open(journal, errors='replace').read()
+    resource.prlimit(pid, resource.RLIMIT_NOFILE, (3, avant[1]))
+    c = socket.create_connection(('127.0.0.1', s.port), timeout=10)
+    fin = time.time() + 5
+    while time.time() < fin and not dit():
+        time.sleep(0.02)
+    resource.prlimit(pid, resource.RLIMIT_NOFILE, avant)
+    verifier('page : accueil refusé juste avant l\'arrêt', dit())
+    return c
+
+
 def arret_page(d, fois):
     """Une vie de la Station avec ce tampon ; durée de son arrêt."""
     os.makedirs(d)
@@ -486,6 +525,7 @@ def arret_page(d, fois):
     for p in pages:
         st = s.requete('GET', p)[0]
         verifier(f'page : {p} répond avant l\'arrêt', st == 200, st)
+    muette = None if PREFIXE else accueil_refuse(s)
     s.proc.send_signal(signal.SIGTERM)
     t0 = time.time()
     time.sleep(0.5)
@@ -499,6 +539,8 @@ def arret_page(d, fois):
     duree = time.time() - t0
     verifier('page : aucune demande servie pendant l\'arrêt', not servies, (len(servies), servies[:4]))
     verifier('page : code de sortie', s.proc.poll() == 0, s.proc.returncode)
+    if muette:
+        muette.close()
     s.arreter()
     rx.stop()
     shutil.rmtree(d, ignore_errors=True)
