@@ -25,7 +25,9 @@ La Station compare seulement les récepteurs qui déclarent **le même groupe d'
 
 Autre chemin : **Réglages › Avancé › Contrôle croisé des récepteurs**. L'interrupteur ouvre la liste
 des récepteurs ; cochez **seulement** ceux qui partagent l'antenne, puis « Activer ». Aucun n'est coché
-d'office. Si un récepteur coché doit changer de groupe, la page le nomme et attend votre accord.
+d'office. Une base voisine, même enregistrée ici, n'est pas proposée ; un récepteur lu par NTRIP et
+seulement enregistré l'est une fois son « Groupe d'antenne » rempli. Si un récepteur coché doit changer de
+groupe, la page le nomme et attend votre accord.
 
 **Ne mettez jamais dans le même groupe des récepteurs branchés sur des antennes différentes.** La
 Station s'y fie : un récepteur du même groupe peut en compléter ou en secourir un autre avec la

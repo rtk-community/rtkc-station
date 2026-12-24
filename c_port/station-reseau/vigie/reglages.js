@@ -84,6 +84,7 @@
       rienAChanger: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.", aucunAutre: "Aucun autre récepteur.",
       suspQ: "Suspendre ce récepteur ?", suspOui: "Suspendre",
       suspSecours: function (n) { return n + " n'aura plus ce secours"; }, suspComplete: function (n) { return n + " n'aura plus ce complément de constellations"; },
+      suspMontage: function (n) { return "le montage " + n + " s'arrête"; }, suspControle: function (n) { return "la position de " + n + " n'est plus contrôlée"; },
       suspTexte: function (l) { return "Tant qu'il est suspendu : " + l + "."; }, listeIgs: function (n) { return n ? "Liste des antennes de l'IGS : " + n + " antennes." : "Liste des antennes de l'IGS non téléchargée (Réglages › Station) : saisie libre."; }
     },
     en: {
@@ -143,6 +144,7 @@
       rienAChanger: "Nothing to save: no change, the station is not restarted.", aucunAutre: "No other receiver.",
       suspQ: "Suspend this receiver?", suspOui: "Suspend",
       suspSecours: function (n) { return n + " will have no backup from it"; }, suspComplete: function (n) { return n + " will no longer be completed by it"; },
+      suspMontage: function (n) { return "setup " + n + " stops"; }, suspControle: function (n) { return "the position of " + n + " is no longer checked"; },
       suspTexte: function (l) { return "While it is suspended: " + l + "."; }, listeIgs: function (n) { return n ? "IGS antenna list: " + n + " antennas." : "IGS antenna list not downloaded (Settings › Station): free entry."; }
     }
   };
@@ -409,13 +411,16 @@
         '</div><div><div style="font-weight:600;font-size:14.5px;margin-bottom:6px">' + esc(t.complete) + "</div>" + coche("complete", q.complete) + "</div></div>",
       boutons: autres.length ? VR.btn(t.chEnr, "check", "sec", ' data-ra="chaines"') : "", attrs: ' data-form="chaines"' });
   }
-  // Récepteurs en service que celui-ci secourt ou complète : le suspendre les en prive.
+  // Chaînes en service qui comptent sur ce récepteur : montages qui le lisent (chaînes dérivées), secours,
+  // complément, contrôle de position. Le suspendre les en prive.
   function dependants(t, d, id) {
     var l = [];
-    VR.recepteurs(d.page.set).forEach(function (r) {
+    (d.page.set.pipelines || []).forEach(function (r) {
       if (r.id === id || r.enabled === false) { return; }
-      if ((r.secours || []).indexOf(id) >= 0) { l.push(t.suspSecours(VR.libelle(d, r.id))); }
+      if (r.derived && (r.secours || [])[0] === id) { l.push(t.suspMontage(VR.libelle(d, r.id))); }
+      else if ((r.secours || []).indexOf(id) >= 0) { l.push(t.suspSecours(VR.libelle(d, r.id))); }
       if ((r.complete || []).indexOf(id) >= 0) { l.push(t.suspComplete(VR.libelle(d, r.id))); }
+      if (r.monitor === id) { l.push(t.suspControle(VR.libelle(d, r.id))); }
     });
     return l;
   }
@@ -678,10 +683,10 @@
       // n'est envoyé et la station ne redémarre pas.
       var pareil = function (a, x) { return a.length === x.length && a.every(function (y) { return x.indexOf(y) >= 0; }); };
       var c = [];
-      // Un récepteur de la station passe avant une base voisine (VR.ordreSecours), même si une ancienne
+      // Un récepteur de la station passe avant un flux NTRIP (VR.ordreSecours), même si une ancienne
       // configuration les a dans l'autre sens.
       var avant = q.secours || [];
-      var suite = VR.ordreSecours(d.page.set, avant.filter(function (y) { return sec.indexOf(y) >= 0; }).concat(sec.filter(function (y) { return avant.indexOf(y) < 0; })));
+      var suite = VR.ordreSecours(d.page.set, q.id, avant.filter(function (y) { return sec.indexOf(y) >= 0; }).concat(sec.filter(function (y) { return avant.indexOf(y) < 0; })));
       if (suite.join("\n") !== avant.join("\n")) { c.push({ op: "secours_set", pipeline: q.id, from: suite }); }
       if (!pareil(com, q.complete || [])) { c.push({ op: "complete_set", pipeline: q.id, from: (q.complete || []).filter(function (y) { return com.indexOf(y) >= 0; }).concat(com.filter(function (y) { return (q.complete || []).indexOf(y) < 0; })) }); }
       if (!c.length) { VR.annoncer(o, t.rienAChanger, "ok"); return; }

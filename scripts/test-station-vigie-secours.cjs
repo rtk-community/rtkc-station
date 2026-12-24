@@ -27,6 +27,8 @@ const ok = (cond, quoi) => eq(!!cond, true, quoi);
 const rx = (id, plus) => ({ id, enabled: true, inputs: [{ kind: 'serial', device: '/dev/essai-' + id, baud: 115200, label: 'série' }],
   station: {}, outputs: [{ kind: 'file', index: 0, dir: id, keep_days: 7, enabled: true }], secours: [], complete: [], ...plus });
 const voisine = { id: 'voisine', enabled: true, inputs: [{ kind: 'ntrip', label: 'essai' }], station: {}, outputs: [] };
+// La même, enregistrée ici : un enregistrement n'en fait pas un récepteur de la station.
+const gardee = { ...voisine, outputs: [{ kind: 'rinex', index: 0, dir: 'voisine', keep_days: 7, enabled: true }] };
 const groupe = (g) => ({ station: { antenna_group: g } });
 
 // Ouvre une page avec ces chaînes, joue `geste`, rend les changements envoyés.
@@ -87,6 +89,48 @@ async function ordre(nav) {
   }), [], 'Récepteur 1 : aucun changement, rien d\'envoyé');
 }
 
+// Une base voisine reste une base voisine quand on l'enregistre ; un flux NTRIP rediffusé passe après
+// les récepteurs branchés, sauf s'il est déclaré sur la même antenne.
+async function flux(nav) {
+  const sec = async (toit, autre) => {
+    const e = await jouer(nav, 'reglages.html', 'fr', [rx('toit', toit), rx('mat'), rx('banc'), autre], async ({ main, reponse }) => {
+      const f = main.locator('[data-form="chaines"]');
+      await f.locator('[data-f="secours:mat"]').check();
+      await Promise.all([reponse(), f.locator('[data-ra="chaines"]').click()]);
+    });
+    return e.map((c) => c.from);
+  };
+  const caster = { kind: 'ntrip', index: 0, host: 'caster.exemple', port: 2101, mountpoint: 'V', enabled: true };
+  eq(await sec({ secours: ['voisine'] }, gardee), [['mat', 'voisine']], 'base voisine enregistrée : après le récepteur de la station');
+  eq(await sec({ secours: ['voisine'] }, { ...voisine, outputs: [caster] }), [['mat', 'voisine']], 'flux NTRIP rediffusé : après le récepteur branché');
+  eq(await sec({ secours: ['voisine'], ...groupe('toit') }, { ...voisine, ...groupe('toit') }), [['voisine', 'mat']],
+    'flux NTRIP de la même antenne : garde sa place');
+  let e = await jouer(nav, 'reglages-avance.html', 'fr', [rx('toit', { secours: ['voisine'] }), rx('mat'), gardee], async ({ main, reponse }) => {
+    await main.locator('[data-ra="chaines"]').click();
+    const f = main.locator('[data-form="chaines-choix"]');
+    eq(await f.locator('[data-f="b"] option').evaluateAll((l) => l.map((x) => x.value)), ['', 'toit', 'mat'], 'Avancé : base voisine enregistrée, pas dans les récepteurs');
+    await f.locator('[data-f="a"]').selectOption('toit');
+    await f.locator('[data-f="b"]').selectOption('mat');
+    await Promise.all([reponse(), f.locator('[data-ra="chaines-activer"]').click()]);
+  });
+  eq(e, [{ op: 'secours_set', pipeline: 'toit', from: ['mat', 'voisine'] }], 'Avancé : base voisine enregistrée après le récepteur');
+  const noms = async (liste) => {
+    let l = null;
+    await jouer(nav, 'reglages-avance.html', 'fr', liste, async ({ main }) => {
+      await main.locator('[data-ra="croise"]').click();
+      l = await main.locator('[data-form="croise-choix"] label').evaluateAll((x) => x.map((y) => y.textContent.trim()));
+    });
+    return l;
+  };
+  eq(await noms([rx('toit'), rx('mat'), gardee]), ['Le toit', 'Le mat'], 'contrôle croisé : base voisine enregistrée, pas proposée');
+  eq(await noms([rx('toit'), rx('mat', { outputs: [caster], inputs: voisine.inputs })]), ['Le toit', 'Le mat · lu par NTRIP'],
+    'contrôle croisé : récepteur lu par NTRIP et diffusé, proposé et signalé');
+  // Récepteur branché qui prend ses éphémérides sur un caster et n'est qu'enregistré : pas une base voisine.
+  const eph = rx('mat');
+  eph.inputs = [...eph.inputs, { kind: 'ntrip', role: 'ephemeris', label: 'EPH' }];
+  eq(await noms([rx('toit'), eph]), ['Le toit', 'Le mat'], 'contrôle croisé : éphémérides du réseau, toujours un récepteur');
+}
+
 async function croise(nav) {
   const trois = [rx('toit', groupe('toit')), rx('mat', groupe('mat')), rx('banc', { enabled: false }), voisine];
   let e = await jouer(nav, 'reglages-avance.html', 'fr', trois, async ({ main, dlg, envois, reponse }) => {
@@ -140,6 +184,18 @@ async function suspendre(nav) {
     await Promise.all([reponse(), dlg.locator('[data-oui]').click()]);
   });
   eq(e, [{ op: 'pipeline_enable', id: 'mat', enabled: false }], 'suspendre : envoyé après confirmation');
+  // Montage qui lit ce récepteur, montage qu'il complète, position qu'il contrôle ; pas un montage suspendu.
+  const montage = (id, plus) => ({ id, derived: true, enabled: true, inputs: [{ kind: 'chain', chain: plus.secours[0] }], station: {}, outputs: [], complete: [], ...plus });
+  e = await jouer(nav, 'reglages.html', 'fr', [rx('mat'), rx('toit', { monitor: 'mat' }), montage('m1', { secours: ['mat'] }),
+    montage('m2', { secours: ['toit', 'mat'], complete: ['mat'] }), montage('m3', { secours: ['mat'], enabled: false })], async ({ main, dlg }) => {
+    await main.locator('[data-ra="suspendre"]').click();
+    await dlg.waitFor({ timeout: 3000 });
+    const t = await dlg.innerText();
+    ok(t.includes('la position de Le toit n\'est plus contrôlée ; le montage Le m1 s\'arrête ; Le m2 n\'aura plus ce secours ; Le m2 n\'aura plus ce complément de constellations.'),
+      'suspendre : montages et contrôle de position nommés (' + t.replace(/\s+/g, ' ') + ')');
+    await dlg.locator('[data-non]').click();
+  });
+  eq(e, [], 'suspendre un récepteur lu par un montage : annulé, rien d\'envoyé');
   for (const [quoi, liste, enabled] of [['sans lien', [rx('mat'), rx('toit')], false],
     ['reprise', [rx('mat', { enabled: false }), rx('toit', { secours: ['mat'] })], true]]) {
     e = await jouer(nav, 'reglages.html', 'en', liste, async ({ main, reponse }) => {
@@ -153,6 +209,7 @@ async function suspendre(nav) {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
     await ordre(nav);
+    await flux(nav);
     await croise(nav);
     await suspendre(nav);
   } finally { await nav.close(); }

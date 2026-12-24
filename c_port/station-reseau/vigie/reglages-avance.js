@@ -61,7 +61,7 @@
       // interrupteur « Contrôle croisé » coupé : choix des récepteurs de la même antenne, sur place
       crQui: "Cochez les récepteurs branchés sur la même antenne (séparateur), et seulement ceux-là.",
       crAide: "Une erreur ici fausse la comparaison et peut mélanger les mesures de deux antennes.",
-      crGroupe: function (g) { return "groupe « " + g + " »"; }, crSuspendu: "suspendu", crManque: "Cochez au moins deux récepteurs.",
+      crGroupe: function (g) { return "groupe « " + g + " »"; }, crSuspendu: "suspendu", crNtrip: "lu par NTRIP", crManque: "Cochez au moins deux récepteurs.",
       crQ: "Remplacer les groupes d'antenne ?", crOui: "Mettre sur la même antenne",
       crTexte: function (g, l) { return "Ces récepteurs seront déclarés sur la même antenne (groupe « " + g + " ») et perdront leur groupe actuel : " + l + "."; },
       // interrupteur « Secours et complément » coupé : choix des récepteurs, sur place
@@ -136,7 +136,7 @@
       journalT: "Settings log", journalVide: "No change logged.",
       crQui: "Tick the receivers connected to the same antenna (splitter), and only those.",
       crAide: "A mistake here distorts the comparison and can mix the measurements of two antennas.",
-      crGroupe: function (g) { return "group “" + g + "”"; }, crSuspendu: "suspended", crManque: "Tick at least two receivers.",
+      crGroupe: function (g) { return "group “" + g + "”"; }, crSuspendu: "suspended", crNtrip: "read over NTRIP", crManque: "Tick at least two receivers.",
       crQ: "Replace the antenna groups?", crOui: "Put on the same antenna",
       crTexte: function (g, l) { return "These receivers will be declared on the same antenna (group “" + g + "”) and will lose their current group: " + l + "."; },
       chA: "Receiver backed up and completed", chB: "by receiver", choisir: "— choose —",
@@ -297,6 +297,7 @@
       e.rx.map(function (q) {
         var g = (q.station || {}).antenna_group, x = [VR.libelle(d, q.id)];
         if (g) { x.push(t.crGroupe(g)); }
+        if (VR.parNtrip(q)) { x.push(t.crNtrip); }
         if (q.enabled === false) { x.push(t.crSuspendu); }
         return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px"><input type="checkbox" data-rx="' + esc(q.id) + '"' +
           (croiseChoix.indexOf(q.id) >= 0 ? " checked" : "") + "> " + esc(x.join(" · ")) + "</label>";
@@ -464,7 +465,7 @@
       var ga = (q.station || {}).antenna_group, gb = (qb.station || {}).antenna_group;
       // Même règle que la Station (st_config_valid.c), dite ici avec sa raison : la Station ne la donne pas.
       if (f.complete && !(ga && ga === gb)) { VR.annoncer(o, t.chGroupe(VR.libelle(d, A), VR.libelle(d, B)), "err"); return; }
-      if (f.relais) { c.push({ op: "secours_set", pipeline: A, from: VR.ordreSecours(d.page.set, (q.secours || []).filter(function (x) { return x !== B; }).concat([B])) }); }
+      if (f.relais) { c.push({ op: "secours_set", pipeline: A, from: VR.ordreSecours(d.page.set, A, (q.secours || []).filter(function (x) { return x !== B; }).concat([B])) }); }
       if (f.complete) { c.push({ op: "complete_set", pipeline: A, from: (q.complete || []).filter(function (x) { return x !== B; }).concat([B]) }); }
       VR.appliquer(o, lg, c, function () { chainesOuvert = false; chainesChoix = { a: "", b: "", relais: true, complete: false }; }).catch(function () { /* affiché */ });
     });
