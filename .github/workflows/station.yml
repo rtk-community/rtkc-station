@@ -251,6 +251,9 @@ jobs:
           # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
           # (clés jetables créées par l'essai).
           python3 -I deploy/station/test-signature-paquet.py
+          # Mot de passe oublié : la commande lancée par sudo, dossier des secrets au compte du
+          # service (vrais numéros de compte, dossier jetable, faux systemctl).
+          sudo python3 -I c_port/station-cli/banc/mot_de_passe_sudo.py "$C/rtkc-station" "$R/rtkc-station"
 
   # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
   # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et

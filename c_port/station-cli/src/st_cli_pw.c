@@ -2,14 +2,21 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* --reset-password : `reset_password_cli` de crates/station/src/lib.rs, `uiauth::read_masked`
  * et `uiauth::reset_local` (station-core/src/uiauth.rs) ; lot A, tranche 2, point 7. Le
- * mot de passe saisi ou tiré n'est gardé qu'en mémoire effacée (OPENSSL_cleanse). */
+ * mot de passe saisi ou tiré n'est gardé qu'en mémoire effacée (OPENSSL_cleanse).
+ *
+ * Écart voulu : avec sudo, le Rust reste root et refuse le dossier des secrets, qui appartient au
+ * compte du service. Le C écrit alors sous l'identité de ce compte (as_owner). Vérifié, avec le refus
+ * du Rust, par station-cli/banc/mot_de_passe_sudo.py ; sans sudo, rien ne change (banc/cli.py). */
+#define _DEFAULT_SOURCE /* setgroups */
 #define _POSIX_C_SOURCE 200809L
 #include "cli_int.h"
 
 #include <errno.h>
+#include <grp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
@@ -85,8 +92,58 @@ static void err_secret(st_err *e, int r, const char *file)
     if (file) st_err_context(e, "%s : écriture refusée", file);
 }
 
-/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. */
-static int reset_local(const st_config *c, const char *base, const char *chosen, size_t cn, ge_ds *shown, st_err *e)
+/* Identité de root à reprendre après as_owner. */
+typedef struct {
+    bool changed;
+    gid_t gid;
+    gid_t *groups;
+    int n;
+} root_id;
+
+static void back_to_root(root_id *k)
+{
+    /* Un échec laisse moins de droits, jamais plus : la suite de la commande le supporte. */
+    if (k->changed && seteuid(0) == 0 && setegid(k->gid) == 0) (void)!setgroups((size_t)k->n, k->groups);
+    free(k->groups);
+    *k = (root_id){0};
+}
+
+/* En root seulement : prend l'identité (compte et groupe) du propriétaire du dossier des secrets de la
+ * Station, ou du dossier de la configuration si celui-là reste à créer. Aucun lien suivi (st_ad_open).
+ * Un seul compte pour toute la commande : un `password_file` rangé chez un autre compte reste refusé par
+ * st_files.c. Lancée par un autre compte que root, rien ne change. 0, ou -errno (ne rien écrire). */
+static int as_owner(const char *base, root_id *k)
+{
+    *k = (root_id){0};
+    if (geteuid() != 0) return 0;
+    ge_ds sess = {0}, dir = {0};
+    st_rs_join(&sess, base, ST_SESS_FILE);
+    int fd = -EINVAL;
+    if (sess.s && st_rs_parent(sess.s, &dir) && dir.s) fd = st_ad_open(dir.s);
+    if (fd == -ENOENT) fd = st_ad_open(base[0] ? base : ".");
+    ge_ds_free(&sess);
+    ge_ds_free(&dir);
+    if (fd < 0) return fd;
+    struct stat st;
+    int r = fstat(fd, &st) != 0 ? -errno : 0;
+    close(fd);
+    if (r || st.st_uid == 0) return r;
+    k->gid = getegid();
+    k->n = getgroups(0, nullptr);
+    if (k->n < 0) return -errno;
+    k->groups = calloc((size_t)k->n + 1, sizeof *k->groups);
+    if (!k->groups) return -ENOMEM;
+    k->n = getgroups(k->n, k->groups);
+    if (k->n < 0) return -errno;
+    k->changed = true;
+    if (setgroups(0, nullptr) != 0 || setegid(st.st_gid) != 0 || seteuid(st.st_uid) != 0) return -errno;
+    return 0;
+}
+
+/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. access : résultat de
+ * as_owner ; non nul, rien n'est écrit. */
+static int reset_local(const st_config *c, const char *base, int access, const char *chosen, size_t cn,
+                       ge_ds *shown, st_err *e)
 {
     ge_ds gen = {0};
     if (!chosen) {
@@ -111,7 +168,8 @@ static int reset_local(const st_config *c, const char *base, const char *chosen,
     const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
     st_rs_join(&file, base, f);
     ge_ds_ch(&line, '\n');
-    int r = st_cf_replace_secret(file.s, line.s, line.len);
+    int r = access;
+    if (!r) r = st_cf_replace_secret(file.s, line.s, line.len);
     wipe(&line);
     if (r < 0) {
         err_secret(e, r, file.s);
@@ -184,7 +242,11 @@ int st_cli_reset_password(const char *config, st_err *e)
             goto out;
         }
     }
-    if (reset_local(&c, base.s, r == 1 ? p.s : nullptr, p.len, &shown, e)) goto out;
+    root_id root;
+    int access = as_owner(base.s, &root);
+    int done = reset_local(&c, base.s, access, r == 1 ? p.s : nullptr, p.len, &shown, e);
+    back_to_root(&root);
+    if (done) goto out;
     if (shown.s) {
         printf("nouveau mot de passe de la station : %s\n", shown.s);
         printf("(affiché une seule fois : notez-le, puis changez-le dans Réglages › Station)\n");

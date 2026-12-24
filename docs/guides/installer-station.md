@@ -158,7 +158,9 @@ Source : `docs/manuel/fr/manuel.md` § 2 (Pare-feu), `deploy/pare-feu/rtkc-pare-
 - Mise à jour : relancez `sudo bash install.sh` ; la configuration est gardée.
 - Désinstaller : `sudo bash install.sh --uninstall` (configuration gardée), ou
   `--uninstall --purge` (tout effacé, après confirmation).
-- Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`.
+- Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`. La commande demande le
+  nouveau mot de passe (réponse vide : elle en tire un et l'affiche une fois), l'enregistre sous le
+  compte du service et relance la Station ; tous les appareils sont déconnectés.
 
 Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
 
