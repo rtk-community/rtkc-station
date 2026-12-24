@@ -56,7 +56,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
-| `--listen 0.0.0.0:8080` | adresse IP et port de l'interface ; avec `--replace-rtkbase`, écrits dans la configuration reprise (`[api] listen`) |
+| `--listen 0.0.0.0:8080` | adresse IP et port (1 à 65535) de l'interface ; avec `--replace-rtkbase`, écrits dans la configuration reprise (`[api] listen`) |
 | `--yes` | sans question (déploiement en série) |
 
 Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation vers trois casters ;
@@ -78,16 +78,22 @@ sudo bash install.sh --replace-rtkbase
    liste est gardée dans `/var/lib/rtkc-station-rtkbase/services.before`, écrite avant le premier
    arrêt.
 4. La station démarre. Si elle ne reçoit pas le récepteur dans les 60 s, ou si le script s'arrête
-   avant, **retour automatique à RTKBase**. Après une coupure de courant pendant la reprise, lancer
-   `sudo bash install.sh --rollback`.
+   avant (Ctrl-C et session coupée compris), **retour automatique à RTKBase**. Après une coupure
+   de courant pendant la reprise, lancer `sudo bash install.sh --rollback`.
 
 Retour à RTKBase à tout moment : `sudo bash install.sh --rollback`.
 
 `--replace-rtkbase` ne sert **qu'une fois**. Relancé quand RTKBase est déjà remplacé, il est refusé
 et rien ne change : pour mettre à jour la station, voir § 4. Il est aussi refusé si aucun service
-RTKBase n'est en service, ou si aucun caster de RTKBase n'est activé alors que la station en a.
+RTKBase n'est en service, ou si aucun caster de RTKBase n'est activé alors que la station en a (un
+serveur RTCM ou un enregistrement seul n'est pas un caster).
 Après un retour à RTKBase, une nouvelle reprise est possible : elle repart des réglages de RTKBase,
 et l'ancienne configuration de la station reste à côté (`station.toml.<numéro>.bak`).
+
+Si un service de RTKBase ne se relance pas au retour, le script le nomme. Le réparer (`sudo systemctl
+unmask <service>` s'il est masqué), ou, s'il n'existe plus, retirer sa ligne de
+`/var/lib/rtkc-station-rtkbase/services.before` ; puis relancer `sudo bash install.sh --rollback`.
+Tant que ce retour est incomplet, une nouvelle reprise est refusée.
 
 ### Le format du récepteur
 

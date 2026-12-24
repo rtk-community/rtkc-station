@@ -62,12 +62,19 @@ case "$c" in is-*) ;; *) echo "$c ${l[*]}" >> @R@/appels ;; esac
 for u in "${l[@]}"; do case "$c" in
   is-enabled) [ -e "$S/$u.enabled" ] || exit 1 ;;
   is-active) [ -e "$S/$u.active" ] || exit 3 ;;
-  enable) [ "$(cat @R@/panne 2>/dev/null)" != "$u" ] || exit 1
+  enable) # Ctrl-C (tout le groupe) pendant le retour à RTKBase.
+          [ ! -e @R@/ctrl_c ] || [ "$u" != str2str_tcp ] || kill -INT 0
+          [ "$(cat @R@/panne 2>/dev/null)" != "$u" ] || exit 1
           : > "$S/$u.enabled"; [ $now = 0 ] || : > "$S/$u.active" ;;
   start|restart) : > "$S/$u.active"
            # Session SSH fermée pendant que la Station démarre.
-           [ ! -e @R@/session_fermee ] || kill -HUP $PPID ;;
-  disable) rm -f "${S:?}/${u:?}.enabled"; [ $now = 0 ] || rm -f "${S:?}/${u:?}.active"
+           [ ! -e @R@/session_fermee ] || kill -HUP $PPID
+           [ ! -e @R@/ctrl_c ] || kill -INT 0 ;;
+  disable) # Sortie du script plus lue : « | tee » arrêté, session sans terminal coupée.
+           if [ -e @R@/lecteur ]; then
+             l=$(cat @R@/lecteur); kill "$l" 2>/dev/null; while [ -e "/proc/$l/fd/0" ]; do :; done
+           fi
+           rm -f "${S:?}/${u:?}.enabled"; [ $now = 0 ] || rm -f "${S:?}/${u:?}.active"
            # Coupure de courant : le script meurt sans rien pouvoir faire.
            [ "$(cat @R@/coupure 2>/dev/null)" != "$u" ] || kill -KILL $PPID ;;
 esac; done
@@ -139,14 +146,22 @@ class RepriseRtkbase(unittest.TestCase):
         noms = {f.name.rsplit(".", 1)[0] for f in (self.r / "sd").iterdir() if f.name.endswith(".active")}
         return sorted(n for n in noms if not n.startswith("rtkc-")), "rtkc-station" in noms
 
-    def lancer(self, *options):
+    def lancer(self, *options, **sortie):
         env = {"PATH": f"{self.r}/outils:{os.environ['PATH']}", "TMPDIR": str(self.r / "tmp"),
                "STATION_INSTALL_TTY": "/dev/null", "LC_ALL": "C.UTF-8"}
+        # Groupe à part (kill -INT 0) et signaux par défaut, même si l'essai est lancé en arrière-plan.
         return subprocess.run(["bash", str(self.r / "paquet/install.sh"), "--binary", str(PROGRAMME), "--yes",
-                               "--sans-pare-feu", *options], env=env, capture_output=True, text=True, timeout=120)
+                               "--sans-pare-feu", *options], env=env, text=True, timeout=120,
+                              start_new_session=True, preexec_fn=self.signaux_par_defaut,
+                              **(sortie or {"capture_output": True}))
 
-    def reprendre(self, *options):
-        return self.lancer("--replace-rtkbase", *options)
+    @staticmethod
+    def signaux_par_defaut():
+        for s in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            signal.signal(s, signal.SIG_DFL)
+
+    def reprendre(self, *options, **sortie):
+        return self.lancer("--replace-rtkbase", *options, **sortie)
 
     def reussi(self, p):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -232,6 +247,60 @@ class RepriseRtkbase(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertEqual(self.en_service(), (sorted(SERVICES), False), p.stdout + p.stderr)
 
+    def test_sortie_fermee_revient_a_rtkbase(self):
+        """Sortie du script fermée en route : le retour se fait quand même, en entier."""
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL) as lecteur:
+            (self.r / "lecteur").write_text(str(lecteur.pid))
+            p = self.reprendre(stdout=lecteur.stdin, stderr=lecteur.stdin)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.en_service(), (sorted(SERVICES), False))
+
+    def test_ctrl_c_repete_pendant_le_retour(self):
+        """Ctrl-C au démarrage de la Station, puis encore pendant le retour : il va à son terme."""
+        (self.r / "ctrl_c").write_text("")
+        p = self.reprendre()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.en_service(), (sorted(SERVICES), False), p.stdout + p.stderr)
+
+    def test_ctrl_c_pendant_le_retour_recepteur_muet(self):
+        self.recoit(False)
+        (self.r / "outils/journalctl").write_text(f"#!/bin/sh\n: > {self.r}/ctrl_c\n")
+        p = self.reprendre()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertTrue((self.r / "ctrl_c").exists())
+        self.assertEqual(self.en_service(), (sorted(SERVICES), False), p.stdout + p.stderr)
+
+    def test_retour_incomplet(self):
+        """Un service ne se relance plus : il est nommé, avec la marche à suivre, qui débloque."""
+        self.reussi(self.reprendre())
+        (self.r / "panne").write_text("str2str_ntrip_B")
+        p = self.lancer("--rollback")
+        for dit in ("non relancés : str2str_ntrip_B", "unmask", str(self.releve)):
+            self.assertIn(dit, p.stderr)
+        self.refuse(dit=f"retirer sa ligne de {self.releve}")
+        self.releve.write_text(self.releve.read_text().replace("str2str_ntrip_B\n", ""))
+        self.reussi(self.lancer("--rollback"))
+        (self.r / "panne").unlink()
+        self.reussi(self.reprendre())
+        self.assertEqual(self.casters(), ["ESSAIA"])
+
+    def test_serveur_rtcm_sans_caster(self):
+        """Serveur RTCM seul : refus si la Station a des casters, reprise permise sinon."""
+        rtcm = ["str2str_tcp", "str2str_rtcm_svr", "rtkbase_web"]
+        self.reussi(self.reprendre())
+        self.reussi(self.lancer("--rollback"))
+        for services in (rtcm, [*rtcm, "str2str_file"]):
+            with self.subTest(services):
+                self.rtkbase(services)
+                self.refuse(dit="aucun caster de RTKBase activé")
+        self.assertEqual(self.casters(), ["ESSAIA", "ESSAIB"])
+        self.rtkbase(rtcm)
+        self.toml.unlink()
+        for _ in range(2):   # la seconde trouve une Station avec son seul serveur RTCM
+            self.reussi(self.reprendre())
+            self.assertEqual(self.casters(), [])
+            self.reussi(self.lancer("--rollback"))
+
     def test_recepteur_muet_revient_a_rtkbase(self):
         self.recoit(False)
         p = self.reprendre()
@@ -269,7 +338,8 @@ class RepriseRtkbase(unittest.TestCase):
                 self.assertIn(f"{url}/api/status", (self.r / "curl").read_text().split())
                 self.assertEqual(self.casters(), ["ESSAIA", "ESSAIB"])
                 self.reussi(self.lancer("--rollback"))
-        for faux in ("8081", "localhost:80", '0.0.0.0:80"'):
+        for faux in ("8081", "localhost:80", '0.0.0.0:80"', "300.1.1.1:8080", "0.0.0.0:99999", "0.0.0.0:0",
+                     "[1::2::3]:8080"):
             with self.subTest(faux):
                 self.refuse("--listen", faux, dit="--listen")
 
