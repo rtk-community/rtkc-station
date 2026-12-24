@@ -34,8 +34,16 @@ typedef struct {
 static void on_emit(void *arg, const uint8_t *f, size_t n) { (void)st_frames_push(&((sink_t *)arg)->emitted, f, n); }
 static void on_raw(void *arg, const uint8_t *f, size_t n) { (void)st_frames_push(&((sink_t *)arg)->raw, f, n); }
 
-static bool h_route(tr_t *in, sb_t *out)
+/* Un événement rejoué : fin de sa sortie, et situation où l'écart voulu sur les secours joue. */
+typedef struct {
+    size_t fin;
+    bool ecart;
+} evt_t;
+
+/* Rejoue le cas. `*v` : ses événements (mémoire du cas), `*n_evt` leur nombre. */
+static bool jouer_route(tr_t *in, sb_t *out, evt_t **v, size_t *n_evt)
 {
+    *n_evt = 0;
     size_t tn;
     uint8_t *toml = tr_x(in, &tn);
     if (!toml) return false;
@@ -53,18 +61,25 @@ static bool h_route(tr_t *in, sb_t *out)
     st_router *r = st_router_new(&cfg, p, &ps, on_emit, on_raw, &sk);
     bool ok = r != nullptr;
     uint64_t n = ok ? tr_u(in) : 0;
+    *v = case_alloc((size_t)(n + 1) * sizeof **v);
+    bool suites = false;
     for (uint64_t k = 0; ok && k < n; k++) {
         const char *op;
-        size_t ol;
+        size_t ol, source = SIZE_MAX;
         if (!tr_tok(in, &op, &ol) || ol != 1) {
             ok = false;
             break;
         }
         int64_t now = tr_i(in);
+        bool autre, active = ps.has_active_input;
+        size_t avant = ps.active_input;
+        (void)st_router_station(r, &autre);
+        /* 1. Le secours d'une autre antenne est actif, dans une chaîne qui a un complément. */
+        bool ecart = active && autre && st_router_has_complete(r);
         size_t e0 = sk.emitted.n, r0 = sk.raw.n;
         gc_frame f;
         if (op[0] == 'i') {
-            size_t idx = (size_t)tr_u(in);
+            size_t idx = source = (size_t)tr_u(in);
             uint64_t conn = tr_u(in);
             size_t rn;
             uint8_t *raw = tr_x(in, &rn);
@@ -85,6 +100,18 @@ static bool h_route(tr_t *in, sb_t *out)
             sb_i(out, d);
         else
             sb_none(out);
+        /* 2. La trame émise vient de rendre son entrée active (sauf la principale au départ : même
+         *    position et même identifiant dans les deux comportements). */
+        (void)st_router_station(r, &autre);
+        if (ps.has_active_input && ps.active_input == source && sk.emitted.n > e0)
+            ecart |= active ? avant != source : autre || source > 0;
+        /*    Le Rust a noté cette trame dans l'état de l'ancienne entrée : les positions répétées (tic) et
+         *    les éphémérides d'une entrée « ephemeris » en dépendent ensuite. */
+        else if (suites && (op[0] == 't' || (source < p->n_inputs &&
+                                             st_input_role_of(&p->inputs[source]) != ST_ROLE_RECEIVER)))
+            ecart = true;
+        suites |= ecart;
+        (*v)[(*n_evt)++] = (evt_t){out->n, ecart};
     }
     if (ok) {
         ge_ds d = {0};
@@ -97,6 +124,36 @@ static bool h_route(tr_t *in, sb_t *out)
     st_frames_free(&sk.raw);
     st_config_free(&cfg);
     return ok;
+}
+
+static bool pareils(const sb_t *a, size_t da, size_t fa, const sb_t *b, size_t db, size_t fb)
+{
+    return fa - da == fb - db && (fa == da || memcmp(a->s + da, b->s + db, fa - da) == 0);
+}
+
+/* Le comportement hérité est comparé à l'oracle Rust sur tous les cas. Le comportement de production
+ * est comparé au premier, octet pour octet : seuls peuvent différer les événements où joue l'écart
+ * voulu sur les secours (st_route.h) et, s'il a joué, les compteurs de la fin. */
+static bool h_route(tr_t *in, sb_t *out)
+{
+    tr_t copie = *in;
+    sb_t prod = {0};
+    evt_t *v, *vp;
+    size_t n, np, d = out->n, dp = 0;
+    if (!jouer_route(in, out, &v, &n)) return false;
+    st_mode_herite_set(false);
+    bool ok = jouer_route(&copie, &prod, &vp, &np) && n == np;
+    st_mode_herite_set(true);
+    bool ecart = false;
+    for (size_t k = 0; ok && k < n; k++) {
+        ok = v[k].ecart == vp[k].ecart && (v[k].ecart || pareils(out, d, v[k].fin, &prod, dp, vp[k].fin));
+        ecart |= v[k].ecart;
+        d = v[k].fin;
+        dp = vp[k].fin;
+    }
+    if (!ok || (!ecart && !pareils(out, d, out->n, &prod, dp, prod.n))) sb_tok(out, "production-differente");
+    free(prod.s);
+    return true;
 }
 
 static bool h_complete(tr_t *in, sb_t *out)

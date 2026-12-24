@@ -269,6 +269,13 @@
   {
    "bancs": ["chaines"],
    "genre": "écart voulu",
+   "nom": "première trame d'une autre chaîne",
+   "raison": "quand aucune entrée n'était active, la première trame prise sur une autre chaîne part déjà avec l'identifiant et la position de cette entrée (le Rust l'envoie avec ceux de la chaîne, puis change) : jamais les mesures de deux antennes sous un même identifiant ; le relevé du Rust est récrit pour cette seule trame (identifiant, CRC) et pour le compte des trames récrites, tout le reste est comparé tel quel",
+   "source": "include/station/st_route.h, st_router ; station-chaines/banc/chaines.py, premiere_trame"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "écart voulu",
    "nom": "noms du produit",
    "raison": "programme unique (décision du 17/12/2026 : tout renommer) : la Station C dit « RTKC » là où le Rust dit « RTK Community » dans les octets de NOMS (agent NTRIP User-Agent et Source-Agent, en-tête Server et table des sources du caster local, organisme de l'en-tête RINEX) ; au rejeu, l'outil noms du banc est appliqué à chaque point du relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien texte exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; tout le reste (longueur de la table des sources comprise) est comparé à la référence",
    "source": "station-chaines/banc/chaines.py, noms ; lot Station Vigie (#406)"

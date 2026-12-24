@@ -22,6 +22,7 @@
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
 void c_rtcm_sortie(void);
+void c_secours(void);
 
 static void sink(void *arg, const uint8_t *f, size_t n)
 {
@@ -214,6 +215,7 @@ static void c_octets_nuls(void)
 void run_c_specific(void)
 {
     c_rtcm_sortie();
+    c_secours();
     c_octets_nuls();
     c_reconnect();
     c_announced();
