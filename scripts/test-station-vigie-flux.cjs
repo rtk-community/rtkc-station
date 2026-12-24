@@ -122,7 +122,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       const p = st.pipelines.find((x) => x.id === chs[k].id);
       eq(norm(await chif.locator('thead th').nth(k + 1).innerText()), nomRx(k), `Chiffres : en-tête du récepteur ${k + 1} (nom de /api/vigie)`);
       const util = p.sky.filter((s) => Object.keys(s.cnr || {}).length).length;
-      eq(await cel(0, k), util + ' / ' + p.sky.length, `Chiffres : satellites utilisés du récepteur ${k + 1} (ciel de /api/status)`);
+      eq(await cel(0, k), util + ' / ' + p.sky.length, `Chiffres : satellites avec signal reçu du récepteur ${k + 1} (ciel de /api/status)`);
       const c = cpt.chains.find((x) => x.id === p.id);
       ok((await cel(5, k)).startsWith(fr(c.lost_24h)), `Chiffres : trames perdues 24 h du récepteur ${k + 1} = ${c.lost_24h} (/api/flux/compteurs, route ajoutée en C)`);
       const rov = p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((s, o) => s + o.clients, 0);

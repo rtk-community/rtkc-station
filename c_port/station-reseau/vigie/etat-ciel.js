@@ -24,24 +24,29 @@
     fr: {
       titre: "Ciel et signal", intro: "Ce que voit l'antenne en ce moment : chaque satellite, sa direction, sa hauteur et la force de son signal.",
       ciel: "Carte du ciel", cielAria: "Carte du ciel : position des satellites au-dessus de l'antenne",
-      utilisesVus: function (u, v) { return u + " utilisés · " + v + " vus"; },
-      signal: "Force du signal", seuil: "seuil " + SEUIL + " dB-Hz", utilises: function (n) { return n + " utilisés"; },
+      utilisesVus: function (u, v) { return u + " avec signal reçu · " + v + " vus"; },
+      signal: "Force du signal", seuil: "seuil " + SEUIL + " dB-Hz", utilises: function (n) { return n + " avec signal reçu"; },
       moy: function (v) { return "moy. " + v + " dB-Hz"; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
       tous: "Tous les satellites", vusTries: function (n) { return n + " vus, triés par signal"; },
       cols: ["Satellite", "Constellation", "Azimut", "Hauteur", "Signal", "État"],
-      utilise: "Utilisé", faible: "Faible", pasUtilise: "Pas utilisé", inconnu: "inconnu",
+      utilise: "Signal reçu", faible: "Signal faible", pasUtilise: "Sans signal reçu", inconnu: "inconnu",
       premiers: function (k, n) { return k + " premiers sur " + n + " ; les autres sont plus bas, dans « Autres satellites »."; },
       autres: "Autres satellites", autresMeta: function (n) { return n + " de plus, triés par signal"; },
       tousListes: function (n) { return n ? "Les " + n + " satellites vus, du plus fort au plus faible." : "Aucun satellite vu pour le moment."; },
       O: "O", notes: "Notes sur la carte du ciel",
       cielSansPos: function (n) { return "Position de " + n + " satellite" + (n > 1 ? "s" : "") + " inconnue : il faut les éphémérides et la position de la base. Ils sont dans la liste, pas sur la carte."; },
-      cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu mais pas utilisé. Bord orange : signal sous " + SEUIL + " dB-Hz.",
-      zone: function (a, b, e) { return "Zone hachurée : signal affaibli entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
+      cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu, sans signal reçu. Bord orange : signal sous " + SEUIL + " dB-Hz.",
+      zone: function (a, b, e) { return "Zone hachurée : signal plus faible que dans les autres directions à la même hauteur, entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
       directions: "Directions où le signal est faible", d24: "24 heures, cases de 10°",
-      dirAucune: "Aucune direction sous le seuil sur les dernières 24 heures.",
+      dirIntro: "Signal plus faible que dans les autres directions à la même hauteur :",
+      dirAucune: "Cette comparaison ne signale aucune direction.",
+      dirPeu: "Pas assez de mesures pour comparer les directions entre elles.",
+      dirComparees: function (n, m) { return n + " directions comparées sur " + m + (n < m ? " ; pas assez de mesures pour les autres." : "."); },
+      dirAutres: function (n) { return n > 1 ? "Et " + n + " autres directions." : "Et une autre direction."; },
+      dirLimite: "Les directions où aucun signal n'a été reçu ne sont pas comptées. Un signal faible dans plus des trois quarts des directions ne se voit pas ici : regardez la force du signal de chaque satellite.",
       dirVide: "Pas encore de relevé : il faut des satellites dont la position est connue.",
       dirOff: "Historiques désactivés dans les réglages : rien n'est gardé.",
-      dirLigne: function (az, el, cn, n) { return "Azimut " + az + "° à " + (az + 10) + "°, hauteur " + el + "° à " + (el + 10) + "° : " + cn + " dB-Hz en moyenne (" + n + " mesures)."; },
+      dirLigne: function (az, el, cn, ref, n) { return "Azimut " + az + "° à " + (az + 10) + "°, hauteur " + el + "° à " + (el + 10) + "° : " + cn + " dB-Hz en moyenne, contre " + ref + " dans les directions les mieux reçues à cette hauteur (" + n + " mesures)."; },
       partage: "Ce que votre base a partagé", partageMeta: "depuis le démarrage",
       suivis: "Satellites suivis", corrections: "Corrections envoyées", sessions: "Sessions avec le caster",
       trames: "Trames reçues du récepteur", format: "Format du récepteur", sbf: "SBF brut, converti en RTCM 3", ubx: "UBX brut, converti en RTCM 3",
@@ -55,24 +60,29 @@
     en: {
       titre: "Sky and signal", intro: "What the antenna sees right now: each satellite, its direction, its elevation and its signal strength.",
       ciel: "Sky plot", cielAria: "Sky plot: position of the satellites above the antenna",
-      utilisesVus: function (u, v) { return u + " used · " + v + " seen"; },
-      signal: "Signal strength", seuil: "threshold " + SEUIL + " dB-Hz", utilises: function (n) { return n + " used"; },
+      utilisesVus: function (u, v) { return u + " with signal received · " + v + " seen"; },
+      signal: "Signal strength", seuil: "threshold " + SEUIL + " dB-Hz", utilises: function (n) { return n + " with signal received"; },
       moy: function (v) { return "avg. " + v + " dB-Hz"; }, aucunSignal: "No signal received from this receiver yet.",
       tous: "All satellites", vusTries: function (n) { return n + " seen, sorted by signal"; },
       cols: ["Satellite", "Constellation", "Azimuth", "Elevation", "Signal", "Status"],
-      utilise: "Used", faible: "Weak", pasUtilise: "Not used", inconnu: "unknown",
+      utilise: "Signal received", faible: "Weak signal", pasUtilise: "No signal received", inconnu: "unknown",
       premiers: function (k, n) { return "First " + k + " of " + n + "; the others are further down, in “Other satellites”."; },
       autres: "Other satellites", autresMeta: function (n) { return n + " more, sorted by signal"; },
       tousListes: function (n) { return n ? "The " + n + " satellites seen, strongest first." : "No satellite seen yet."; },
       O: "W", notes: "Notes on the sky plot",
       cielSansPos: function (n) { return "Position of " + n + " satellite" + (n > 1 ? "s" : "") + " unknown: ephemerides and the base position are needed. They are in the list, not on the plot."; },
-      cielNote: "Centre: zenith. Circles: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: seen but not used. Orange edge: signal below " + SEUIL + " dB-Hz.",
-      zone: function (a, b, e) { return "Hatched area: weak signal between " + a + "° and " + b + "°, below " + e + "° elevation."; },
+      cielNote: "Centre: zenith. Circles: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: satellite seen, no signal received. Orange edge: signal below " + SEUIL + " dB-Hz.",
+      zone: function (a, b, e) { return "Hatched area: signal weaker than in the other directions at the same elevation, between " + a + "° and " + b + "°, below " + e + "° elevation."; },
       directions: "Directions with a weak signal", d24: "24 hours, 10° cells",
-      dirAucune: "No direction below the threshold over the last 24 hours.",
+      dirIntro: "Signal weaker than in the other directions at the same elevation:",
+      dirAucune: "This comparison reports no direction.",
+      dirPeu: "Not enough readings to compare the directions with each other.",
+      dirComparees: function (n, m) { return n + " of " + m + " directions compared" + (n < m ? "; not enough readings for the others." : "."); },
+      dirAutres: function (n) { return n > 1 ? "And " + n + " other directions." : "And one other direction."; },
+      dirLimite: "Directions where no signal was received are not counted. A signal that is weak in more than three quarters of the directions does not show here: check the signal strength of each satellite.",
       dirVide: "No readings yet: satellites with a known position are needed.",
       dirOff: "History turned off in the settings: nothing is kept.",
-      dirLigne: function (az, el, cn, n) { return "Azimuth " + az + "° to " + (az + 10) + "°, elevation " + el + "° to " + (el + 10) + "°: " + cn + " dB-Hz on average (" + n + " readings)."; },
+      dirLigne: function (az, el, cn, ref, n) { return "Azimuth " + az + "° to " + (az + 10) + "°, elevation " + el + "° to " + (el + 10) + "°: " + cn + " dB-Hz on average, against " + ref + " in the best received directions at this elevation (" + n + " readings)."; },
       partage: "What your base shared", partageMeta: "since start-up",
       suivis: "Satellites tracked", corrections: "Corrections sent", sessions: "Sessions with the caster",
       trames: "Frames received from the receiver", format: "Receiver format", sbf: "raw SBF, converted to RTCM 3", ubx: "raw UBX, converted to RTCM 3",
@@ -85,8 +95,44 @@
     }
   };
 
+  // Un signal bas sur l'horizon est normalement plus faible : un satellite n'est « plus faible » que face
+  // aux autres satellites à la même hauteur (10° près, 4 au moins), sous leur médiane d'au moins 8 dB-Hz.
+  var ECART_CN0 = 8;
+  function mediane(v) {
+    v = v.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(v.length / 2);
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+  function plusFaible(d, ss) {
+    var autres = ss.filter(function (x) { return x !== d && x.used && x.az !== null && x.el !== null && x.el >= 0 && Math.abs(x.el - d.el) <= 10; });
+    return autres.length >= 4 && mediane(autres.map(function (x) { return x.cn; })) - d.cn >= ECART_CN0;
+  }
+  // Directions des dernières 24 heures : chaque case de 10° est comparée aux autres cases de la même tranche de
+  // hauteur, à la valeur que seul le cinquième le plus fort dépasse : la médiane deviendrait celle du côté
+  // faible dès qu'un bâtiment ou une colline couvre la moitié de l'horizon. Il faut 30 mesures par case (5 minutes de satellite) et 8 autres cases (un
+  // quart de l'horizon) ; sinon la case n'est pas comparée. 8 dB-Hz : au-dessus des écarts normaux entre
+  // satellites (un satellite géostationnaire, qui reste dans sa case, est plus faible d'environ 5 dB-Hz).
+  var MESURES_MIN = 30, CASES_MIN = 8, RANG_REF = 0.8;
+  function reference(v) {
+    v = v.slice().sort(function (x, y) { return x - y; });
+    var k = (v.length - 1) * RANG_REF, i = Math.floor(k);
+    return i + 1 < v.length ? v[i] + (k - i) * (v[i + 1] - v[i]) : v[i];
+  }
+  function comparerDirections(cells) {
+    var c = cells.filter(function (x) { return x && E.nb(x.cn0) !== null && E.nb(x.az) !== null && E.nb(x.el) !== null && E.nb(x.n) !== null; });
+    var sures = c.filter(function (x) { return x.n >= MESURES_MIN; }), faibles = [], comparees = 0;
+    sures.forEach(function (x) {
+      var autres = sures.filter(function (y) { return y !== x && y.el === x.el; });
+      if (autres.length < CASES_MIN) { return; }
+      var m = reference(autres.map(function (y) { return y.cn0; }));
+      comparees++;
+      if (m - x.cn0 >= ECART_CN0) { faibles.push({ az: x.az, el: x.el, cn0: x.cn0, n: x.n, ref: m }); }
+    });
+    faibles.sort(function (x, y) { return (y.ref - y.cn0) - (x.ref - x.cn0) || x.el - y.el || x.az - y.az; });
+    return { faibles: faibles, comparees: comparees, total: c.length };
+  }
   function zoneFaible(ss) {
-    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL && d.az !== null && d.el !== null && d.el >= 0; });
+    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL && d.az !== null && d.el !== null && d.el >= 0 && plusFaible(d, ss); });
     if (f.length < 3) { return null; }
     var az = f.map(function (d) { return ((d.az % 360) + 360) % 360; }).sort(function (x, y) { return x - y; });
     var trou = 0, k0 = 0;
@@ -201,8 +247,13 @@
     if (sky && sky.enabled === false) { corps = t.dirOff; }
     else if (!ch || !Array.isArray(ch.cells) || !ch.cells.length) { corps = t.dirVide; }
     else {
-      var f = ch.cells.filter(function (c) { return E.nb(c.cn0) !== null && c.cn0 < SEUIL; }).sort(function (x, y) { return x.cn0 - y.cn0; }).slice(0, 8);
-      corps = f.length ? f.map(function (c) { return t.dirLigne(c.az, c.el, Math.round(c.cn0), c.n); }) : t.dirAucune;
+      var r = comparerDirections(ch.cells), f = r.faibles;
+      if (!r.comparees) { corps = t.dirPeu; }
+      else {
+        corps = f.length ? [t.dirIntro].concat(f.slice(0, 8).map(function (c) { return t.dirLigne(c.az, c.el, Math.round(c.cn0), Math.round(c.ref), c.n); })) : [t.dirAucune];
+        if (f.length > 8) { corps.push(t.dirAutres(f.length - 8)); }
+        corps.push(t.dirComparees(r.comparees, r.total), t.dirLimite);
+      }
     }
     o.push(E.card("flux", t.directions, t.d24, (Array.isArray(corps) ? corps : [corps]).map(function (n) {
       return '<p style="margin:0 0 8px;font-size:13px;line-height:1.5;color:var(--ink2)">' + esc(n) + "</p>";

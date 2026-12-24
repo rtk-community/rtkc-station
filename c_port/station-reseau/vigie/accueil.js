@@ -110,14 +110,14 @@
       detail: "Détail", recepteur: function (k, l) { return "Récepteur " + k + (l ? " · " + l : ""); },
       pointMontage: function (m, mp) { return m + ", point de montage " + mp; }, sansPoint: "sans point de montage",
       ciel: "Carte du ciel", cielAria: "Carte du ciel : position des satellites au-dessus de l'antenne",
-      utilisesVus: function (u, v) { return u + " utilisés · " + v + " vus"; },
-      cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu mais pas utilisé.",
+      utilisesVus: function (u, v) { return u + " avec signal reçu · " + v + " vus"; },
+      cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu, sans signal reçu.",
       cielSansPos: function (n) { return "Position de " + n + " satellite" + (n > 1 ? "s" : "") + " inconnue : il faut les éphémérides et la position de la base."; },
       faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " sous " + SEUIL_CN0 + " dB-Hz."; },
-      zone: function (a, b, e) { return "Zone hachurée : signal affaibli entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
-      signal: "Force du signal", seuil: "seuil " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " utilisés"; },
+      zone: function (a, b, e) { return "Zone hachurée : signal plus faible que dans les autres directions à la même hauteur, entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
+      signal: "Force du signal", seuil: "seuil " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " avec signal reçu"; },
       moy: function (v) { return "moy. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "sous le seuil : " + n; },
-      nonUtilise: function (n) { return "non utilisé : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
+      nonUtilise: function (n) { return "sans signal reçu : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
       position: "Position", figee: "Référence figée", nonDeclaree: "Position non déclarée",
       lat: "Latitude", lon: "Longitude", haut: "Hauteur sur l'ellipsoïde", inconnue: "inconnue", masquee: "masquée (connectez-vous)",
       ecartDirect: "Écart en direct", posAria: "Écart entre la position mesurée en direct et la position de référence, sur 24 heures",
@@ -126,7 +126,7 @@
       precH: "Précision horizontale", precV: "Précision verticale", moyenne: "Moyenne", hAnt: "Hauteur d'antenne",
       fenetre: function (m) { return "médiane sur " + m + " min"; }, nonDispo: "non disponible", nonDeclaree2: "non déclarée",
       h24: "Dernières 24 heures", unPoint: "un point toutes les 5 min",
-      satUtil: "Satellites utilisés", sigMoy: "Signal moyen",
+      satUtil: "Satellites avec signal reçu", sigMoy: "Signal moyen",
       miniMaxi: function (a, b) { return "mini " + a + " · maxi " + b; }, pasDeRelevé: "aucun relevé",
       bandes: function (n) { return n ? "Bandes colorées : périodes signalées (" + n + " coupure" + (n > 1 ? "s" : "") + " de la réception)." : "Bandes colorées : périodes signalées (aucune sur 24 heures)."; },
       h24Vide: "Pas encore de relevé : un point s'ajoute toutes les 5 minutes, après 5 minutes de marche.",
@@ -222,14 +222,14 @@
       detail: "Details", recepteur: function (k, l) { return "Receiver " + k + (l ? " · " + l : ""); },
       pointMontage: function (m, mp) { return m + ", mountpoint " + mp; }, sansPoint: "no mountpoint",
       ciel: "Sky plot", cielAria: "Sky plot: satellite positions above the antenna",
-      utilisesVus: function (u, v) { return u + " used · " + v + " seen"; },
-      cielNote: "Centre: zenith. Rings: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: satellite seen but not used.",
+      utilisesVus: function (u, v) { return u + " with signal received · " + v + " seen"; },
+      cielNote: "Centre: zenith. Rings: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: satellite seen, no signal received.",
       cielSansPos: function (n) { return "Position of " + n + " satellite" + (n > 1 ? "s" : "") + " unknown: ephemerides and the base position are needed."; },
       faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " below " + SEUIL_CN0 + " dB-Hz."; },
-      zone: function (a, b, e) { return "Hatched area: weak signal between " + a + "° and " + b + "°, below " + e + "° elevation."; },
-      signal: "Signal strength", seuil: "threshold " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " used"; },
+      zone: function (a, b, e) { return "Hatched area: signal weaker than in the other directions at the same elevation, between " + a + "° and " + b + "°, below " + e + "° elevation."; },
+      signal: "Signal strength", seuil: "threshold " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " with signal received"; },
       moy: function (v) { return "avg. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "below threshold: " + n; },
-      nonUtilise: function (n) { return "not used: " + n; }, aucunSignal: "No signal received from this receiver yet.",
+      nonUtilise: function (n) { return "no signal received: " + n; }, aucunSignal: "No signal received from this receiver yet.",
       position: "Position", figee: "Fixed reference", nonDeclaree: "Position not declared",
       lat: "Latitude", lon: "Longitude", haut: "Ellipsoidal height", inconnue: "unknown", masquee: "hidden (sign in)",
       ecartDirect: "Live offset", posAria: "Offset between the live position and the reference position, over 24 hours",
@@ -238,7 +238,7 @@
       precH: "Horizontal accuracy", precV: "Vertical accuracy", moyenne: "Averaging", hAnt: "Antenna height",
       fenetre: function (m) { return "median over " + m + " min"; }, nonDispo: "not available", nonDeclaree2: "not declared",
       h24: "Last 24 hours", unPoint: "one point every 5 min",
-      satUtil: "Satellites used", sigMoy: "Mean signal",
+      satUtil: "Satellites with signal received", sigMoy: "Mean signal",
       miniMaxi: function (a, b) { return "min " + a + " · max " + b; }, pasDeRelevé: "no readings",
       bandes: function (n) { return n ? "Coloured bands: flagged periods (" + n + " reception outage" + (n > 1 ? "s" : "") + ")." : "Coloured bands: flagged periods (none over 24 hours)."; },
       h24Vide: "No readings yet: a point is added every 5 minutes, after 5 minutes of running.",
@@ -700,10 +700,22 @@
       '<div style="display:flex;gap:8px 18px;flex-wrap:wrap;justify-content:center">' + legende + "</div>" + note + "</div></section>";
   }
 
-  // Secteur où au moins 3 satellites utilisés sont sous le seuil : plus petit arc qui les contient
+  // Un signal bas sur l'horizon est normalement plus faible : un satellite n'est « plus faible » que face
+  // aux autres satellites à la même hauteur (10° près, 4 au moins), sous leur médiane d'au moins 8 dB-Hz.
+  var ECART_CN0 = 8;
+  function mediane(v) {
+    v = v.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(v.length / 2);
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+  function plusFaible(d, ss) {
+    var autres = ss.filter(function (x) { return x !== d && x.used && x.az !== null && x.el !== null && x.el >= 0 && Math.abs(x.el - d.el) <= 10; });
+    return autres.length >= 4 && mediane(autres.map(function (x) { return x.cn; })) - d.cn >= ECART_CN0;
+  }
+  // Secteur où au moins 3 satellites sont sous le seuil et plus faibles que les autres à leur hauteur : plus petit arc qui les contient
   // (borné à 10° près), sous la plus haute de leurs hauteurs (arrondie à la dizaine au-dessus).
   function zoneFaible(ss) {
-    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0 && d.az !== null && d.el !== null && d.el >= 0; });
+    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0 && d.az !== null && d.el !== null && d.el >= 0 && plusFaible(d, ss); });
     if (f.length < 3) { return null; }
     var az = f.map(function (d) { return ((d.az % 360) + 360) % 360; }).sort(function (x, y) { return x - y; });
     var trou = 0, k0 = 0;
@@ -759,7 +771,9 @@
     var ecart = med ? Math.round(Math.hypot(med[0], med[1]) * 1000) : null;
     var etatP = pil ? String(pil.state || "") : "";
     var colE = etatP === "moved" ? "var(--err)" : etatP === "drift" ? "var(--warn)" : "var(--ok)";
-    var histo = ((pg.pilierH && pg.pilierH.points) || []).filter(function (x) { return x.chain === id && Array.isArray(x.enu_m); });
+    var histo = ((pg.pilierH && pg.pilierH.points) || [])
+      // Le calcul autonome (« spp », précision du mètre) n'a pas sa place sur une cible en millimètres.
+      .filter(function (x) { return x.chain === id && x.src === "pilier" && Array.isArray(x.enu_m); });
     var mm = function (v) { return v === null ? t.nonDispo : "± " + Math.round(v * 1000) + " mm"; };
     var ligne = function (lab, val) {
       return '<div><div style="font-size:12.500px;color:var(--mut)">' + esc(lab) + '</div><div style="font-family:' + MONO + ';font-size:19px;font-weight:500">' + esc(val) + "</div></div>";

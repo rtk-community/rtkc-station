@@ -160,7 +160,9 @@ void st_vigie_sample(st_vigie *v, int64_t now_ms, const sj *pilier, const st_pip
 void st_vigie_clock_step(st_vigie *v, int64_t saut_ms);
 
 /* `GET /api/pilier/history?chain=&hours=` : séries de l'écart de position, `hours` borné à
- * [1, 182 × 24]. `chain` nullptr : toutes les chaînes. */
+ * [1, 182 × 24]. `chain` nullptr : toutes les chaînes. Deux précisions selon `src` de chaque point :
+ * « pilier » = contrôle de position (millimètre) ; « spp » = calcul autonome (mètre), qui ne montre
+ * jamais un mouvement de l'antenne. */
 [[nodiscard]] sj *st_vigie_pilier_history(const st_vigie *v, const char *chain, uint64_t hours, int64_t now_ms);
 
 /* `GET /api/hub/history?hours=` : temps de réponse moyen et maximal du hub par 5 min, échanges sans

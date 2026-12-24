@@ -242,7 +242,8 @@ var VigieEtat = (function () {
     Object.keys(cnr || {}).forEach(function (k) { var v = nb(cnr[k]); if (v !== null && (b === null || v > b)) { b = v; } });
     return b;
   }
-  // Satellites d'une chaîne (`sky` de /api/status) : utilisé = signal mesuré.
+  // Satellites d'une chaîne (`sky` de /api/status) : `used` = signal mesuré, rien de plus (la page écrit
+  // « signal reçu » : la Station ne sait pas si le satellite sert à un calcul).
   function sats(p) {
     return (p && Array.isArray(p.sky) ? p.sky : []).map(function (s) {
       var cn = meilleur(s.cnr), sat = String(s.sat || "");
