@@ -248,6 +248,7 @@ jobs:
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
           python3 deploy/station/test-pare-feu-empreinte.py
+          sh deploy/station/conteneur/test-start-station.sh
           # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
           # (clés jetables créées par l'essai).
           python3 -I deploy/station/test-signature-paquet.py

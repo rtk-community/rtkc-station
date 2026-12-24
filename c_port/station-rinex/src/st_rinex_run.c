@@ -1284,6 +1284,7 @@ static void deliver_closed(st_rinex_task *t, int64_t start, const st_rinex_publi
         return;
     }
     if (t->abandon) {
+        st_rinex_timing_enter(tm, ST_RXP_ENVOI);
         deliver_stopped(d);
         return;
     }

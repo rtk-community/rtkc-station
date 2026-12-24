@@ -179,6 +179,9 @@ static void fin_firmware(evutil_socket_t fd, short what, void *arg)
     (void)what;
     *(bool *)arg = true;
     st_firmware_end();
+    bool again = st_firmware_begin();
+    C_CHECK(!again, "sortie en attente : aucune autre écriture ne commence");
+    if (again) st_firmware_end();
 }
 
 /* Toute sortie du programme attend la fin de l'écriture ; un arrêt l'emporte sur une relance. */
@@ -200,6 +203,7 @@ static void c_sortie_firmware(void)
         const int code[] = {76, 77, 0, 0};
         C_CHECK(fini, "sortie du programme après la fin de l'écriture seulement");
         C_CHECK(st_sd_exit_code() == code[k], "code de la sortie remise");
+        C_CHECK(!st_firmware_writing() && !st_firmware_closed(), "garde rendue à la sortie");
         event_base_free(b);
     }
     st_log_clear();

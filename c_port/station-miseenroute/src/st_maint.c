@@ -467,10 +467,16 @@ sj *st_maint_flash(st_maint *m, const char *config_dir, const char *file_name, c
         ge_ds_cat(err, "une mise à jour est déjà en cours");
         return nullptr;
     }
-    /* Propre au C : aucune écriture ne commence quand la Station va redémarrer. */
+    /* Propre au C : aucune écriture ne commence quand la Station s'arrête, ou quand un changement
+     * attend son redémarrage (à la main après un appairage dont la confirmation est perdue). */
+    if (st_firmware_closed()) {
+        ge_ds_cat(err, "la Station s'arrête ou redémarre : réessayez ensuite, rien n'a été envoyé au récepteur");
+        return nullptr;
+    }
     if (st_write_permit_taken()) {
-        ge_ds_cat(err, "un changement de réglage ou une mise à jour de la Station est en cours, elle va "
-                       "redémarrer : réessayez ensuite, rien n'a été envoyé au récepteur");
+        ge_ds_cat(err, "un changement enregistré attend le redémarrage de la Station : réessayez après ce "
+                       "redémarrage, à demander dans la page Système s'il ne vient pas de lui-même ; rien n'a "
+                       "été envoyé au récepteur");
         return nullptr;
     }
     ge_ds t = {0};

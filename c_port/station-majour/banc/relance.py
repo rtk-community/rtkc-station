@@ -6,11 +6,17 @@ simulé qui lit le fichier lentement (banc firmware.py) :
   - relance demandée avant ou pendant l'écriture, arrêt (SIGTERM), mise à jour de la Station ou d'un
     autre récepteur ordonnée par le hub : le récepteur a reçu tout le fichier et
     l'opération est finie avant la sortie du programme ;
+  - arrêt demandé : aucune autre écriture n'est acceptée avant la sortie ;
+  - rotation de la clé du hub reçue pendant l'écriture : écrite après sa fin, puis relance ;
+  - arrêt pendant le firmware ordonné par le hub, écrit au démarrage : il finit, puis sortie ;
   - réglage enregistré juste avant : l'écriture est refusée, rien ne part vers le récepteur ;
-  - arrêt et relance pendant un envoi rclone lent : sortie rapide, envoi repris au démarrage suivant.
+  - arrêt et relance pendant un envoi rclone lent, plusieurs heures en retard : sortie rapide, aucun
+    autre envoi, tout est repris au démarrage suivant ;
+  - page fermée dès le début de l'arrêt, même quand il attend une écriture RINEX.
 
 À lancer dans un espace de noms réseau sans sortie (station-miseenroute/banc/sans-reseau).
 Usage : python3 -I banc/relance.py <rtkc-station C> <faux_recepteur> [préfixe C…]"""
+import base64
 import http.client
 import json
 import os
@@ -31,6 +37,9 @@ RACINE = f'/tmp/essai-0/smj-rl-{os.getpid():07d}'
 # préfixe : valgrind ralentit tout, et l'envoi est retenu plus longtemps d'autant).
 ENVOI_S = 120 if PREFIXE else 40
 SORTIE_S = 60 if PREFIXE else 15
+HEURES = 4  # heures en retard au départ
+# Répétitions du tampon : l'écriture RINEX doit durer plusieurs secondes après l'arrêt (page_fermee).
+GROS = 1000 if PREFIXE else 4000
 VERROU = threading.Lock()
 COMPTE = {'controles': 0, 'echecs': 0}
 
@@ -266,30 +275,38 @@ def arret():
     verifier('arret : écriture acceptée', st == 202, (st, r))
     verifier('arret : écriture en cours', b.en_cours())
     b.s.proc.send_signal(signal.SIGTERM)
-    vus = b''
+    vus, encore = b'', []
     fin = time.time() + 180
     while b.s.proc.poll() is None and time.time() < fin:
+        if SUF in bytes(b.rx.rec):  # l'opération se termine : une autre écriture repousserait l'arrêt
+            encore.append(b.ecrire()[0])
+            continue
         try:
             vus += s.recv(4096) + b'\n'
         except socket.timeout:
             pass
     verifier('arret : code de sortie', b.s.proc.poll() == 0, b.s.proc.returncode)
     verifier('arret : délai de systemd prolongé', b'EXTEND_TIMEOUT_USEC=' in vus, vus)
+    verifier('arret : aucune autre écriture acceptée', encore and 202 not in encore, encore)
     b.fichier_entier()
     b.fin()
     s.close()
+
+
+def avec_hub(nom, hub, options):
+    """station.toml avec une liaison vers ce faux hub."""
+    jeton = os.path.join(RACINE, f'jeton-{nom}')
+    with open(jeton, 'w') as f:
+        f.write('st1.banc.secret\n')
+    os.chmod(jeton, 0o600)
+    return AVEC_HUB.replace('{h}', str(hub.port)).replace('{hub}', jeton).replace('{options}', options)
 
 
 def ordre_du_hub(nom, scripts, options, cle_etat, code):
     """Écriture depuis la page (plus longue que la période de lecture du hub), et un ordre du hub qui
     demande de relancer la Station : il attend la fin, puis la relance se fait."""
     hub = M['FauxHub'](scripts)
-    jeton = os.path.join(RACINE, f'jeton-{nom}')
-    with open(jeton, 'w') as f:
-        f.write('st1.banc.secret\n')
-    os.chmod(jeton, 0o600)
-    cfg = AVEC_HUB.replace('{h}', str(hub.port)).replace('{hub}', jeton).replace('{options}', options)
-    b = Banc(nom, cfg, fichiers=M['CHOIX_TOUTES'], pause=0.16)
+    b = Banc(nom, avec_hub(nom, hub, options), fichiers=M['CHOIX_TOUTES'], pause=0.16)
     b.s.ouvrir()
     st, r = b.ecrire()
     verifier(f'{nom} : écriture acceptée', st == 202, (st, r))
@@ -330,9 +347,84 @@ def firmware_du_hub():
                  f'update_signing_key = "{RXJ["PUB"]}"', 'receiver_update', 77)
 
 
-def tampon(dossier):
-    """Tampon RTCM lisible d'une heure passée : 4 s du récepteur simulé, rangées une semaine plus tôt
-    (le RTCM ne porte que le temps de la semaine)."""
+def firmware_au_demarrage():
+    """Firmware ordonné par le hub, écrit au démarrage avant l'ouverture des entrées : un arrêt demandé
+    pendant l'écriture attend sa fin ; le résultat est gardé pour le hub."""
+    nom = 'demarrage'
+    hub = M['FauxHub']({RXJ['RX']: [M['rep'](200, RXJ['ordre'](SUF))],
+                        RXJ['RX'] + '/7/file': [M['rep'](200, SUF, brut=True)],
+                        f'POST {RXJ["RX"]}/7/report': [M['rep'](202, {'accepted': True})]})
+    b = Banc(nom, avec_hub(nom, hub, 'update = false\nreceiver_updates = true\n'
+                           'receiver_target = "tcp:127.0.0.1:{rx}"\n'
+                           f'update_signing_key = "{RXJ["PUB"]}"'), pause=0.12)
+    verifier(f'{nom} : tâche déposée, relance', b.sortie(240) == 77, b.s.proc.returncode)
+    verifier(f'{nom} : rien envoyé avant la relance', not b.rx.rec)
+    p = os.path.join(RACINE, 'notify-dem')
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(p)
+    s.settimeout(0.5)
+    b.s.proc = subprocess.Popen(PREFIXE + [CBIN, '--config', os.path.join(b.s.dir, 'station.toml')],
+                                env=dict(os.environ, STATION_BASE_DIR=b.s.dir, NOTIFY_SOCKET=p), cwd=b.s.dir,
+                                stdout=b.s.log, stderr=b.s.log)
+    verifier(f'{nom} : écriture en cours', b.en_cours())
+    b.s.proc.send_signal(signal.SIGTERM)
+    vus = b''
+    fin = time.time() + 180
+    while b.s.proc.poll() is None and time.time() < fin:
+        try:
+            vus += s.recv(4096) + b'\n'
+        except socket.timeout:
+            pass
+    verifier(f'{nom} : code de sortie', b.s.proc.poll() == 0, b.s.proc.returncode)
+    verifier(f'{nom} : délai de systemd prolongé', b'EXTEND_TIMEOUT_USEC=' in vus, vus)
+    b.fichier_entier()
+    res = os.path.join(b.s.dir, 'receiver', 'result-7.json')
+    etat = json.load(open(res)).get('state') if os.path.exists(res) else None
+    verifier(f'{nom} : résultat gardé pour le hub', etat == 'installed', etat)
+    hub.fin.set()
+    b.fin()
+    s.close()
+
+
+def rotation():
+    """Rotation signée de la clé du hub, lue pendant l'écriture : station.toml ne change qu'après."""
+    nom = 'rotation'
+    pub = [M['PUB'], 'ed25519:' + base64.b64encode(M['AUTRE'].public_key().public_bytes_raw()).decode()]
+    d = {'kind': 'rtkc-update-key-rotation', 'hub_instance_id': 'hub-banc', 'seq': 1, 'old_key': pub[0],
+         'new_key': pub[1], 'rotated_at_utc': '2026-11-08T00:00:00Z'}
+    sig = ['ed25519:' + base64.b64encode(c.sign(M['canonique'](d))).decode() for c in (M['CLE'], M['AUTRE'])]
+    chaine = [{'statement': d, 'signature_old': sig[0], 'signature_new': sig[1]}]
+    # `meta` refusée tant que l'écriture n'a pas commencé : la Station la relit.
+    hub = M['FauxHub']({'/api/v1/meta': [M['rep'](500, {'code': 'essai', 'error': 'plus tard'})]})
+    b = Banc(nom, avec_hub(nom, hub, f'update = false\nupdate_signing_key = "{pub[0]}"'), pause=0.16)
+    toml = os.path.join(b.s.dir, 'station.toml')
+    b.s.ouvrir()
+    st, r = b.ecrire()
+    verifier(f'{nom} : écriture acceptée', st == 202, (st, r))
+    verifier(f'{nom} : écriture en cours', b.en_cours())
+    avant = open(toml).read()
+    hub.scripts['/api/v1/meta'] = [M['rep'](200, dict(M['META'], update_key_rotations=chaine))]
+    vu = len(hub.recu)
+    lues, change = 0, False
+    fin = time.time() + 240
+    while b.s.proc.poll() is None and time.time() < fin:
+        texte = open(toml).read()
+        if len(b.rx.rec) < len(SUF):
+            change |= texte != avant
+            lues = sum(k == '/api/v1/meta' for k, _ in hub.recu[vu:])
+        time.sleep(0.1)
+    verifier(f'{nom} : rotation reçue pendant l\'écriture', lues >= 1, lues)
+    verifier(f'{nom} : station.toml inchangé pendant l\'écriture', not change)
+    verifier(f'{nom} : code de sortie', b.s.proc.poll() == 76, b.s.proc.returncode)
+    verifier(f'{nom} : nouvelle clé enregistrée ensuite', f'update_signing_key = "{pub[1]}"' in open(toml).read())
+    b.fichier_entier()
+    hub.fin.set()
+    b.fin()
+
+
+def tampons(dossier, n=1, fois=1):
+    """Tampons RTCM lisibles de `n` heures passées : 4 s du récepteur simulé, rangées 1 à `n` semaines
+    plus tôt (le RTCM ne porte que le temps de la semaine) et répétées `fois` fois."""
     port = M['port_libre']()
     p = subprocess.Popen([SIMU, 'rtcm', '7', str(port)], stderr=subprocess.DEVNULL)
     try:
@@ -347,7 +439,7 @@ def tampon(dossier):
                 time.sleep(0.1)
         while time.time() % 3600 > 3590 or time.time() % 3600 < 2:
             time.sleep(0.5)  # pas à cheval sur deux heures
-        heure = int(time.time()) // 3600 * 3600 - 7 * 86400
+        heure = int(time.time()) // 3600 * 3600
         data = b''
         fin = time.time() + 5
         while time.time() < fin:
@@ -356,21 +448,73 @@ def tampon(dossier):
     finally:
         p.terminate()
         p.wait()
-    chemin = os.path.join(dossier, 'rinex', time.strftime('%Y%m%d', time.gmtime(heure)), f'.spool-{heure}.rtcm')
-    os.makedirs(os.path.dirname(chemin))
-    with open(chemin, 'wb') as f:
-        f.write(data)
-    return chemin
+    chemins = []
+    for k in range(1, n + 1):
+        h = heure - k * 7 * 86400
+        chemin = os.path.join(dossier, 'rinex', time.strftime('%Y%m%d', time.gmtime(h)), f'.spool-{h}.rtcm')
+        os.makedirs(os.path.dirname(chemin))
+        with open(chemin, 'wb') as f:
+            for _ in range(fois):
+                f.write(data)
+        chemins.append(chemin)
+    return chemins
+
+
+def page_fermee():
+    """Arrêt pendant l'écriture d'un gros fichier RINEX, que la sortie attend encore : la page se ferme
+    dès le début de l'arrêt. Une réponse donnée ensuite lirait des données déjà libérées. L'essai ne
+    dit quelque chose que si l'arrêt dure : sinon il est refait avec un fichier quatre fois plus gros."""
+    duree, fois = 0, GROS
+    for k in range(4):
+        duree = arret_page(os.path.join(RACINE, f'page{k}'), fois)
+        if duree > 1.5:
+            break
+        fois *= 4
+    verifier('page : l\'arrêt attend l\'écriture RINEX (essai concluant)', duree > 1.5, f'{duree:.1f} s')
+
+
+def arret_page(d, fois):
+    """Une vie de la Station avec ce tampon ; durée de son arrêt."""
+    os.makedirs(d)
+    tampons(d, 1, fois)
+    rx = Faux(lambda: SeptLent({}, b''))
+    with VERROU:
+        MF['CONFIG'] = AVEC_ENVOI.replace('"rinex"\npush = "depot:rinex"', f'"{d}/rinex"')
+        s = MF['Station'](os.path.join(os.path.basename(d), 'vie'), CBIN, PREFIXE, rx)
+    s.requete('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}', {'Content-Type': 'application/json'})
+    pages = ('/api/settings', '/api/devices', '/api/status')
+    for p in pages:
+        st = s.requete('GET', p)[0]
+        verifier(f'page : {p} répond avant l\'arrêt', st == 200, st)
+    s.proc.send_signal(signal.SIGTERM)
+    t0 = time.time()
+    time.sleep(0.5)
+    servies = []
+    while s.proc.poll() is None and time.time() < t0 + 600:
+        for p in pages:
+            st = s.requete('GET', p)[0]
+            if st != -1:
+                servies.append((p, st, round(time.time() - t0, 1)))
+        time.sleep(0.05)
+    duree = time.time() - t0
+    verifier('page : aucune demande servie pendant l\'arrêt', not servies, (len(servies), servies[:4]))
+    verifier('page : code de sortie', s.proc.poll() == 0, s.proc.returncode)
+    s.arreter()
+    rx.stop()
+    shutil.rmtree(d, ignore_errors=True)
+    return duree
 
 
 def envoi():
-    """Arrêt puis relance pendant un envoi rclone lent : sortie rapide, reprise au démarrage."""
+    """Arrêt puis relance pendant un envoi rclone lent, plusieurs heures en retard : sortie rapide, aucun
+    autre envoi, reprise de toutes les heures au démarrage."""
     d = os.path.join(RACINE, 'envoi')
     depot = os.path.join(d, 'depot-simule')
     os.makedirs(os.path.join(d, 'bin'))
     os.makedirs(depot)
     os.symlink(os.path.abspath(FAUX_RCLONE), os.path.join(d, 'bin', 'rclone'))
-    sp = tampon(d)
+    sp = tampons(d, HEURES)
+    gardes = lambda: sum(os.path.exists(x) for x in sp)
     env = ['env', f'PATH={d}/bin:/usr/bin:/bin', f'FAUX_RCLONE_DIR={depot}']
     log = os.path.join(depot, 'rclone.log')
     lignes = lambda: open(log).read().count('\n') if os.path.exists(log) else 0
@@ -391,11 +535,11 @@ def envoi():
             time.sleep(0.1)
         verifier(f'envoi, {nom} : envoi lancé', lignes() > base, open(os.path.join(s.dir, 'station.log')).read())
         if nom == 'reprise':
-            while time.time() < fin and os.path.exists(sp):
+            while time.time() < fin and gardes():
                 time.sleep(0.1)
-            verifier('envoi : tampon rendu après la reprise', not os.path.exists(sp))
+            verifier('envoi : tampons rendus après la reprise', not gardes(), gardes())
             recus = [n for _, _, l in os.walk(os.path.join(depot, 'depot')) for n in l]
-            verifier('envoi : fichier au dépôt après la reprise', len(recus) >= 1, recus)
+            verifier('envoi : fichiers au dépôt après la reprise', len(recus) >= HEURES, recus)
             s.arreter()
             rx.stop()
             continue
@@ -415,8 +559,8 @@ def envoi():
         duree = time.time() - t0
         verifier(f'envoi, {nom} : sortie sans attendre rclone', duree < SORTIE_S, f'{duree:.1f} s')
         verifier(f'envoi, {nom} : code de sortie', s.proc.poll() == code, s.proc.returncode)
-        verifier(f'envoi, {nom} : aucun autre envoi lancé', lignes() == base)
-        verifier(f'envoi, {nom} : tampon gardé', os.path.exists(sp))
+        verifier(f'envoi, {nom} : aucun autre envoi lancé', lignes() == base, lignes() - base)
+        verifier(f'envoi, {nom} : tampons gardés', gardes() == HEURES, gardes())
         if s.proc.poll() is None:
             s.proc.kill()
         s.arreter()
@@ -435,11 +579,12 @@ def main():
 
     fils = [threading.Thread(target=un, args=(f,))
             for f in (refus, relance_puis_ecriture, reglage_puis_ecriture, arret, mise_a_jour_du_hub,
-                      firmware_du_hub)]
+                      firmware_du_hub, firmware_au_demarrage, rotation)]
     for f in fils:
         f.start()
     for f in fils:
         f.join()
+    un(page_fermee)
     un(envoi)  # à part : il change le dossier du banc maintfw.py
     for f in fautes:
         verifier('scénario ' + f, False)

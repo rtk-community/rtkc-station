@@ -18,6 +18,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -2080,7 +2081,8 @@ static const char *state_of(const outcome *o) { return o->ok ? "installed" : o->
 /* ==== run_pending ========================================================================== */
 
 /* `WatchdogKeepalive` : WATCHDOG=1 toutes les 20 s (premier battement tout de suite) le temps de
- * l'opération ; rien sans NOTIFY_SOCKET. */
+ * l'opération ; rien sans NOTIFY_SOCKET. Propre au C : si un arrêt attend la fin de l'opération
+ * (signal retenu par st_rxj_run_pending), le délai d'arrêt de systemd est prolongé. */
 typedef struct {
     pthread_t th;
     pthread_mutex_t mu;
@@ -2094,6 +2096,9 @@ static void *ka_main(void *arg)
     pthread_mutex_lock(&k->mu);
     while (!k->stop) {
         st_sd_notify("WATCHDOG=1");
+        sigset_t s;
+        if (sigpending(&s) == 0 && (sigismember(&s, SIGTERM) == 1 || sigismember(&s, SIGINT) == 1))
+            st_sd_notify("EXTEND_TIMEOUT_USEC=60000000");
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_sec += 20;

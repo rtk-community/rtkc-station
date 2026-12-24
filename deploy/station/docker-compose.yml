@@ -16,6 +16,8 @@ services:
       dockerfile: deploy/docker/station.Dockerfile
       target: ${RTKC_STATION_TARGET:-station}
     restart: unless-stopped
+    # L'arrêt attend la fin de l'écriture du firmware d'un récepteur ; Docker tue après 10 s sinon.
+    stop_grace_period: 30m
     ports:
       - "8080:8080"
     volumes:

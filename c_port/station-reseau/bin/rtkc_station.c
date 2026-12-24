@@ -61,6 +61,29 @@ static void on_signal(evutil_socket_t s, short w, void *arg)
     st_sd_stop(arg);
 }
 
+/* Écart voulu avec le Rust, qui meurt au milieu de l'écriture : SIGTERM et SIGINT sont retenus pendant
+ * la mise à jour du récepteur faite au démarrage. Rend vrai si un arrêt a été demandé entre-temps. */
+static bool pending_receiver_job(const char *upd, const char *dir, const st_config *cfg)
+{
+    sigset_t stop, old;
+    sigemptyset(&stop);
+    sigaddset(&stop, SIGTERM);
+    sigaddset(&stop, SIGINT);
+    bool held = pthread_sigmask(SIG_BLOCK, &stop, &old) == 0;
+    st_rxj_result rr;
+    if (st_rxj_run_pending(upd, dir, cfg, &rr)) {
+        st_log("warn", "station_core", "récepteur (ordre n° %lld) : %s — %s", (long long)rr.receiver_update_id,
+               rr.state.p ? rr.state.p : "", rr.reason.p ? rr.reason.p : "");
+        st_rxj_result_free(&rr);
+    }
+    if (!held) return false;
+    const struct timespec none = {0};
+    bool asked = false;
+    while (sigtimedwait(&stop, nullptr, &none) > 0) asked = true;
+    (void)pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    return asked;
+}
+
 /* `lifecycle::exit(EXIT_RESTART, cause)` demandé par la détection à chaud : fin de la boucle, code 76. */
 typedef struct {
     struct event_base *base;
@@ -148,13 +171,12 @@ static int serve(const char *path)
     }
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
-    {
-        st_rxj_result rr;
-        if (st_rxj_run_pending(upd, dir, &cfg, &rr)) {
-            st_log("warn", "station_core", "récepteur (ordre n° %lld) : %s — %s", (long long)rr.receiver_update_id,
-                   rr.state.p ? rr.state.p : "", rr.reason.p ? rr.reason.p : "");
-            st_rxj_result_free(&rr);
-        }
+    if (pending_receiver_job(upd, dir, &cfg)) {
+        st_log("warn", "station_core", "arrêt demandé avant l'ouverture des entrées : la Station s'arrête");
+        st_config_free(&cfg);
+        ge_ds_free(&e);
+        free(dir);
+        return 0;
     }
     int rc = 1;
     restart_t restart = {.state_dir = upd};

@@ -88,6 +88,7 @@ static void wait_clear(void)
     WAIT.state_dir = WAIT.cause = nullptr;
     WAIT.base = nullptr;
     WAIT.armed = WAIT.stop = false;
+    st_firmware_close(false);
 }
 
 static void wait_cb(evutil_socket_t fd, short what, void *arg);
@@ -129,6 +130,8 @@ static bool wait_firmware(struct event_base *base, const char *state_dir, int co
     WAIT.cause = cause ? st_strdup(cause) : nullptr;
     WAIT.armed = armed || wait_arm(base);
     if (!WAIT.armed) wait_clear();
+    /* Aucune autre écriture ne commence avant la sortie : elle la repousserait encore. */
+    st_firmware_close(WAIT.armed);
     return WAIT.armed;
 }
 

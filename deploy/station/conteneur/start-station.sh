@@ -127,7 +127,8 @@ create() {
         ext2/ext3 | ext4 | ext*) ;;
         *) say "attention : $STATION_DATA est en « $fs » ; ext4 conseillé (droits et liens)" ;;
     esac
-    set -- --name "$STATION_NAME" --restart unless-stopped \
+    # --stop-timeout : l'arrêt attend la fin de l'écriture du firmware d'un récepteur (10 s sinon).
+    set -- --name "$STATION_NAME" --restart unless-stopped --stop-timeout 1800 \
         --read-only --cap-drop ALL --security-opt no-new-privileges:true \
         -p "$STATION_PORT:8080" \
         -v "$STATION_DATA/config:/etc/rtkc-station" \

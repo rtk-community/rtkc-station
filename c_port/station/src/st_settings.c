@@ -3428,7 +3428,7 @@ sj *st_settings_view(const st_config *cfg, st_mode edition_mode, bool master, co
 /* `settings::WritePermit` : une seule écriture de la configuration à la fois ; une écriture
  * réussie garde la porte fermée jusqu'à la fin du programme (redémarrage en attente). */
 static bool restart_pending;
-static bool firmware_writing;
+static bool firmware_writing, firmware_closed;
 
 bool st_write_permit_acquire(void)
 {
@@ -3442,13 +3442,15 @@ bool st_write_permit_taken(void) { return restart_pending; }
 
 bool st_firmware_begin(void)
 {
-    if (restart_pending || firmware_writing) return false;
+    if (restart_pending || firmware_writing || firmware_closed) return false;
     firmware_writing = true;
     return true;
 }
 
 void st_firmware_end(void) { firmware_writing = false; }
 bool st_firmware_writing(void) { return firmware_writing; }
+void st_firmware_close(bool closed) { firmware_closed = closed; }
+bool st_firmware_closed(void) { return firmware_closed; }
 
 /* ---- Propre au C : page Vigie « Réglages » (groupe reglages) ------------------------------------
  * Plusieurs changements en une seule écriture (barre « Enregistrer » de la page : un seul
