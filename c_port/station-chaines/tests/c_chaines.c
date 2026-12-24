@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -191,6 +193,95 @@ static void c_reconnect(void)
     rmdir(dir);
 }
 
+/* Sortie RTCM brute : le vieux jour est purgé AVANT d'ouvrir le fichier du jour, donc même quand
+ * l'ouverture échoue (disque plein ; ici, un fichier à la place du dossier du jour). */
+typedef struct {
+    struct event_base *base;
+    st_shared *sh;
+    int step;
+} fp_t;
+
+static void fp_tick(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    fp_t *t = arg;
+    const st_output_status *os = st_shared_output_mut(t->sh, 0, 0);
+    if (++t->step > 200 || (os && os->state && !strcmp(os->state, "error"))) event_base_loopbreak(t->base);
+}
+
+static void put_text(const char *path, const char *s, size_t n)
+{
+    FILE *f = fopen(path, "wb");
+    if (f) fwrite(s, 1, n, f);
+    if (f) fclose(f);
+}
+
+static void c_purge_avant_ouverture(void)
+{
+    char dir[] = "/tmp/c-chaines-purge-XXXXXX";
+    if (!mkdtemp(dir)) return;
+    static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    uint8_t m[64];
+    size_t mn = 0;
+    CHECK("purge RTCM : trame", gc_encode_frame(MSM, sizeof MSM, m, sizeof m, &mn) == GC_OK);
+    char flux[256], vieux[256], fichier[256], jour[2][256], arch[256], toml[1024];
+    snprintf(flux, sizeof flux, "%s/flux.rtcm3", dir);
+    put_text(flux, (const char *)m, mn);
+    snprintf(arch, sizeof arch, "%s/archives", dir);
+    snprintf(vieux, sizeof vieux, "%s/archives/20200101", dir);
+    snprintf(fichier, sizeof fichier, "%s/archives/20200101/00.rtcm3", dir);
+    (void)mkdir(arch, 0755);
+    (void)mkdir(vieux, 0755);
+    put_text(fichier, "x", 1);
+    for (int k = 0; k < 2; k++) { /* aujourd'hui, et demain si minuit passe pendant l'essai */
+        time_t s = time(nullptr) + k * 86400;
+        struct tm g;
+        char d[16];
+        gmtime_r(&s, &g);
+        strftime(d, sizeof d, "%Y%m%d", &g);
+        snprintf(jour[k], sizeof jour[k], "%s/archives/%s", dir, d);
+        put_text(jour[k], "x", 1);
+    }
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s\"\n"
+             "realtime = true\nrepeat = true\n[[pipeline.output]]\nkind = \"file\"\ndir = \"archives\"\n"
+             "keep_days = 1\n", flux);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("purge RTCM : configuration", ok);
+    if (!ok) return;
+    fp_t t = {.base = event_base_new()};
+    t.sh = t.base ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    st_chaines *ch = t.sh ? st_chaines_start(t.base, &cfg, dir, t.sh, &co) : nullptr;
+    CHECK("purge RTCM : chaîne lancée", ch != nullptr);
+    struct event *tick = ch ? event_new(t.base, -1, EV_PERSIST, fp_tick, &t) : nullptr;
+    struct timeval tv = {0, 50000};
+    if (tick && event_add(tick, &tv) == 0) event_base_dispatch(t.base);
+    const st_output_status *os = t.sh ? st_shared_output_mut(t.sh, 0, 0) : nullptr;
+    CHECK("purge RTCM : fichier du jour impossible à ouvrir", os && os->state && !strcmp(os->state, "error"));
+    struct stat sb;
+    CHECK("purge RTCM : vieux jour purgé avant l'ouverture", stat(vieux, &sb) != 0);
+    if (tick) event_free(tick);
+    if (ch) {
+        st_chaines_stop(ch);
+        for (int k = 0; k < 100 && !st_chaines_finished(ch); k++) event_base_loop(t.base, EVLOOP_NONBLOCK);
+        st_chaines_free(ch);
+    }
+    st_shared_free(t.sh);
+    if (t.base) event_base_free(t.base);
+    st_config_free(&cfg);
+    unlink(fichier);
+    rmdir(vieux);
+    unlink(jour[0]);
+    unlink(jour[1]);
+    rmdir(arch);
+    unlink(flux);
+    rmdir(dir);
+}
+
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
  * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
  * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
@@ -216,6 +307,7 @@ void run_c_specific(void)
     c_rtcm_sortie();
     c_octets_nuls();
     c_reconnect();
+    c_purge_avant_ouverture();
     c_announced();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};

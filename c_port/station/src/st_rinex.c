@@ -1077,9 +1077,11 @@ out:
 }
 
 /* ---- Journal des envois ----------------------------------------------------------------- */
+enum { PUSH_JOURNAL_MAX = 8 * 1024 * 1024 };
+
 int st_rinex_push_journal(const char *dir, const sj *line, ge_ds *err)
 {
-    enum { MAX_BYTES = 8 * 1024 * 1024, MAX_LINE = 16 * 1024 };
+    enum { MAX_LINE = 16 * 1024 };
     ge_ds b = {0};
     sj_write(&b, line);
     ge_ds_ch(&b, '\n');
@@ -1106,7 +1108,7 @@ int st_rinex_push_journal(const char *dir, const sj *line, ge_ds *err)
     } else {
         uint64_t sum;
         if (ckd_add(&sum, (uint64_t)st.st_size, (uint64_t)b.len)) sum = UINT64_MAX;
-        if (sum > MAX_BYTES)
+        if (sum > PUSH_JOURNAL_MAX)
             r = iomsg(err, "journal plein (8 Mio), archivage requis");
         else
             r = fd_write_all(fd, b.s, b.len, err);
@@ -1115,6 +1117,55 @@ int st_rinex_push_journal(const char *dir, const sj *line, ge_ds *err)
 out:
     ge_ds_free(&b);
     return r;
+}
+
+int st_rinex_push_journal_rotate(const char *dir, const sj *line, ge_ds *err)
+{
+    ge_ds b = {0};
+    sj_write(&b, line);
+    int d = b.oom ? -ENOMEM : st_ad_open(dir);
+    struct stat st;
+    /* Journal plein pour cette ligne (« \n » compris) ; un renommage impossible se voit à l'ajout. */
+    if (d >= 0 && fstatat(d, "push.jsonl", &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+        (uint64_t)st.st_size + b.len + 1 > PUSH_JOURNAL_MAX)
+        (void)renameat(d, "push.jsonl", d, ST_RINEX_PUSH_JOURNAL_OLD);
+    if (d >= 0) close(d);
+    ge_ds_free(&b);
+    return st_rinex_push_journal(dir, line, err);
+}
+
+size_t st_rinex_day_unsent(const st_rinex_settings *c, int parent, const char *day, ge_ds *names)
+{
+    int fd = st_ad_child(parent, day);
+    DIR *d = fd >= 0 ? fdopendir(fd) : nullptr;
+    if (!d) {
+        if (fd >= 0) close(fd);
+        return 0;
+    }
+    size_t n = 0;
+    for (struct dirent *e; (e = readdir(d)) != nullptr;) {
+        int64_t start;
+        struct stat st;
+        /* Pas horaire : il prend aussi les tampons journaliers, quel que soit le réglage actuel. */
+        if (!st_rinex_recovery_start(e->d_name, day, INT64_MAX, ST_RINEX_HOURLY, &start) ||
+            fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || !st.st_size)
+            continue;
+        size_t before = n;
+        ge_ds sub = {0}, files[2] = {{0}, {0}};
+        expected_files(c, start, &sub, files);
+        for (int k = 0; k < 2; k++) {
+            const char *sl = files[k].s && !files[k].oom ? strrchr(files[k].s, '/') : nullptr;
+            if (!sl || fstatat(fd, sl + 1, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
+            st_ds_printf(names, "%s%s", n ? ", " : "", sl + 1);
+            n++;
+        }
+        if (n == before) st_ds_printf(names, "%s%s", n++ ? ", " : "", e->d_name);
+        ge_ds_free(&sub);
+        ge_ds_free(&files[0]);
+        ge_ds_free(&files[1]);
+    }
+    closedir(d);
+    return n;
 }
 
 /* ---- Reprise ---------------------------------------------------------------------------- */
@@ -1486,9 +1537,14 @@ int st_rinex_open_spool(const st_rinex_settings *c, int64_t start, const ge_sv *
     int f = st_ad_append_read(p.s);
     ge_ds_free(&p);
     if (f < 0) return ioerr(err, f);
+    struct stat st;
+    bool sized = fstat(f, &st) == 0;
     for (size_t i = 0; i < n; i++) {
         int r = fd_write_all(f, frames[i].p, frames[i].n, err);
         if (r) {
+            /* Disque plein : un morceau d'époque resterait dans l'heure publiée (propre au C). Une
+             * remise à la taille d'avant impossible ne change pas l'erreur rendue. */
+            if (sized && ftruncate(f, st.st_size) != 0) sized = false;
             close(f);
             return r;
         }

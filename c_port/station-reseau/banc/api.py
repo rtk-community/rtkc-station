@@ -1185,6 +1185,22 @@ def vigie_c(p, o):
                         entetes(p.pc, True, p.jc))
     comparer('vigie/sauvegarde copie téléchargée (C)', (sc, h.get('content-type'), h.get('content-disposition'), b'# copie' in bc),
              (200, ['text/plain; charset=utf-8'], ['attachment; filename="station.toml.avant-reglage-20261101-100000"'], True))
+    # jour UTC en cours : jamais supprimé par « Supprimer » (écart voulu : le Rust l'efface, même pendant
+    # l'enregistrement) ; dossier d'essai retiré ensuite, pour la comparaison finale des fichiers
+    while True:
+        jour = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d')
+        d = os.path.join(p.ports_c[0], 'rinex', jour)
+        neuf = not os.path.isdir(d)
+        os.makedirs(d, exist_ok=True)
+        corps = json.dumps({'pipeline': 'base', 'index': 2, 'path': jour}).encode()
+        sc, _, bc = requete(p.pc, 'POST', '/api/records/delete', corps, entetes(p.pc, True, p.jc))
+        reste = os.path.isdir(d)
+        if neuf and reste:
+            os.rmdir(d)
+        if jour == datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d'):  # sinon minuit est passé
+            break
+    comparer('records/delete du jour en cours refusé (C)', (sc, json.loads(bc).get('code'), reste),
+             (409, 'recording_in_progress', True))
     corps = b'{"older_than_days":30,"preview":true}'
     sc, _, _ = requete(p.pc, 'POST', '/api/records/purge', corps, entetes(p.pc, False, None))
     comparer('records/purge aperçu sans connexion (C)', sc, 401)

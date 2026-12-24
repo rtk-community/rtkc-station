@@ -53,7 +53,9 @@ int st_rclone_outcome(bool success, const char *op, const void *out, size_t nout
 void st_rclone_cancel(st_rclone *r);
 
 /* ---- push_files ---------------------------------------------------------------------------- */
-/* Rappel : `errs` (n messages) rendus par `push_files` ; -2 si mémoire épuisée. */
+/* Rappel : `errs` (n messages) rendus par `push_files` ; -2 si mémoire épuisée. Écart voulu avec le
+ * Rust : le journal plein tourne (st_rinex_push_journal_rotate), et un journal en échec après un envoi
+ * réussi est seulement noté au journal du programme : l'envoi reste réussi. */
 typedef void (*st_push_cb)(void *arg, int rc, char **errs, size_t n);
 typedef struct st_push st_push;
 /* `push_files(bin, remote, day, files, journal_dir)` (délai rclone `timeout_ms`, 0 : 30 min). Si
@@ -142,6 +144,10 @@ typedef struct {
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
+    /* Place insuffisante sur le disque de `dir` ? (nullptr : rempli à 97 % ou plus, comme l'alerte
+     * « disque plein »). Propre au C, voir « Purge » de st_rinex_run.c. */
+    bool (*low_space)(void *arg, const char *dir);
+    void *low_space_arg;
 } st_rinex_task_opts;
 
 typedef struct st_rinex_task st_rinex_task;
