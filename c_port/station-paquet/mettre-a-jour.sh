@@ -42,6 +42,18 @@
 #                            et s'arrête (code 2) : rien n'est changé. Une Station déjà passée au
 #                            programme unique (marque MARQUE ci-dessous) se met à jour sans elle.
 #   --sans-pare-feu          transmis à install.sh (voir deploy/station/mettre-a-jour.sh).
+#   --sans-reprise           transmis à install.sh. Pour une Station installée à côté d'une
+#                            ancienne installation (dossiers ou service à l'ancien nom encore
+#                            présents, ancienne Station arrêtée et désactivée) : l'ancienne
+#                            installation est laissée telle quelle. Sans l'option, install.sh
+#                            voudrait la reprendre : ce script s'arrête alors avant l'étape 1, rien
+#                            n'est changé (code 1, même pour le contrôle seul d'un ancien paquet
+#                            lancé sans --vers-programme-unique). Jamais ajoutée d'office : c'est
+#                            un choix écrit. Elle ne change rien au pare-feu : --sans-pare-feu
+#                            reste à donner comme d'habitude.
+#                            install.sh refuse, sans rien changer, si l'ancienne Station est encore
+#                            active ou activée, ou si un service de cette Station est un lien vers
+#                            l'ancienne.
 #   --paquet-non-publie      seule dérogation à la signature : paquet construit sur place
 #                            (construire.sh), jamais publié. La signature n'est pas vérifiée ;
 #                            l'empreinte l'est si SHA256SUMS et l'archive sont à côté du dossier.
@@ -221,15 +233,19 @@ INSTALL_OPTS=()
 NON_PUBLIE=0
 VERSION_ANTERIEURE=0
 VERS_UNIQUE=0
+SANS_REPRISE=0
 for a in "$@"; do
   case "$a" in
     --sans-pare-feu) INSTALL_OPTS+=(--sans-pare-feu) ;;
+    --sans-reprise) SANS_REPRISE=1 ;;
     --vers-programme-unique) VERS_UNIQUE=1 ;;
     --paquet-non-publie) NON_PUBLIE=1 ;;
     --version-anterieure) VERSION_ANTERIEURE=1 ;;
-    *) die "option inconnue : $a (options : --vers-programme-unique, --sans-pare-feu, --paquet-non-publie, --version-anterieure)" ;;
+    *) die "option inconnue : $a (options : --vers-programme-unique, --sans-pare-feu, --sans-reprise, --paquet-non-publie, --version-anterieure)" ;;
   esac
 done
+# Toujours après --sans-pare-feu dans la commande passée à install.sh, quel que soit l'ordre donné ici.
+if [ "$SANS_REPRISE" = 1 ]; then INSTALL_OPTS+=(--sans-reprise); fi
 
 R="${MAJ_RACINE:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -253,6 +269,34 @@ MARQUE="$R/usr/local/libexec/rtkc/programme-unique"
 command -v systemctl >/dev/null || die "systemd requis"
 systemctl cat rtkc-station >/dev/null 2>&1 \
   || die "aucune Station de RTK Community installée ici : nouvelle installation avec sudo bash install.sh"
+
+# Station installée à côté d'une ancienne installation (dossiers ou service à l'ancien nom encore
+# présents). Sans --sans-reprise, install.sh voudrait reprendre l'ancienne Station et refuserait,
+# à l'étape 6, après la sauvegarde. Arrêt ici, avant tout contrôle et toute écriture. Même test
+# que ancienne_station_presente d'install.sh, mêmes trois lignes : service à l'ancien nom en fichier
+# ordinaire (pas un lien), ou l'un des deux dossiers (un lien vers un dossier compte). Rien n'est
+# décidé d'office : l'option se donne par écrit, et install.sh garde ses propres refus.
+# Seule différence : install.sh regarde en root, ce script sous le compte qui le lance. Un ancien
+# dossier en lien vers un dossier que ce compte ne peut pas atteindre n'est pas vu ici : le refus
+# vient alors d'install.sh, à l'étape 6, comme avant.
+RTKC_ANCIEN_PREFIXE=millipede
+ETC="$R/etc/rtkc-station"
+A_ETC="$R/etc/$RTKC_ANCIEN_PREFIXE-station"
+A_VAR="$R/var/lib/$RTKC_ANCIEN_PREFIXE-station"
+A_UNIT="$R/etc/systemd/system/$RTKC_ANCIEN_PREFIXE-station.service"
+ancienne_station_presente() {
+  [ "$A_ETC" != "$ETC" ] || return 1
+  if [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; then return 0; fi
+  [ -d "$A_ETC" ] || [ -d "$A_VAR" ]
+}
+if [ "$SANS_REPRISE" != 1 ] && ancienne_station_presente; then
+  A_RESTES=""
+  if [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; then A_RESTES="$A_UNIT"; fi
+  for f in "$A_ETC" "$A_VAR"; do
+    if [ -d "$f" ]; then A_RESTES="${A_RESTES:+$A_RESTES, }$f"; fi
+  done
+  die "une ancienne installation est encore présente à côté de cette Station ($A_RESTES) : rien n'a changé. Si l'ancienne Station est arrêtée et désactivée (« systemctl is-active $RTKC_ANCIEN_PREFIXE-station » répond inactive, « systemctl is-enabled $RTKC_ANCIEN_PREFIXE-station » répond disabled) et doit rester telle quelle, relancer la même commande avec --sans-reprise en plus, sans retirer les autres options. Explications dans la documentation du projet : docs/publication.md, « Station installée à côté d'une ancienne installation »"
+fi
 
 say "1. Signature et empreinte de l'archive"
 if [ "$NON_PUBLIE" = 1 ]; then

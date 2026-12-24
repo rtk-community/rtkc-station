@@ -116,12 +116,24 @@ export PATH="$FAUX:$PATH"
 
 # Faux install.sh du paquet : ce que fait « install.sh --binary <prog> --edition <éd> » sur une
 # Station déjà installée (programme, lanceur, ExecStart, redémarrage) ; il note ses arguments.
+# Comme le vrai (ancienne_station_presente, ancienne_station_controler) : une ancienne installation
+# à côté (ANCIEN, lu dans le vrai install.sh) et pas de --sans-reprise, il refuse sans rien changer.
+ANCIEN="$(sed -n 's/^RTKC_ANCIEN_PREFIXE=//p' "$DEPOT/deploy/station/install.sh")"
+[ -n "$ANCIEN" ] || { echo "ancien préfixe introuvable dans deploy/station/install.sh"; exit 1; }
+export ANCIEN
 FAUX_INSTALL='#!/usr/bin/env bash
 set -euo pipefail
 R="${MAJ_RACINE:?}"; HERE="$(cd "$(dirname "$0")" && pwd)"
 printf "%s\n" "$*" > "$R/install-args"
-BINARY=""; EDITION=""
-while [ $# -gt 0 ]; do case "$1" in --binary) BINARY="$2"; shift ;; --edition) EDITION="$2"; shift ;; esac; shift; done
+BINARY=""; EDITION=""; SANS_REPRISE=0
+while [ $# -gt 0 ]; do case "$1" in --binary) BINARY="$2"; shift ;; --edition) EDITION="$2"; shift ;; --sans-reprise) SANS_REPRISE=1 ;; esac; shift; done
+A_UNIT="$R/etc/systemd/system/$ANCIEN-station.service"
+if { [ -f "$A_UNIT" ] && [ ! -L "$A_UNIT" ]; } || [ -d "$R/etc/$ANCIEN-station" ] || [ -d "$R/var/lib/$ANCIEN-station" ]; then
+  if [ "$SANS_REPRISE" != 1 ]; then
+    echo "reprise impossible : $R/etc/$ANCIEN-station et $R/etc/rtkc-station existent tous les deux ; rien n a changé (à régler à la main)" >&2
+    exit 1
+  fi
+fi
 case "$EDITION" in station) BIN=rtkc-station ;; master) BIN=rtkc-station-master ;; *) exit 2 ;; esac
 "$BINARY" --version >/dev/null
 install -m 0755 "$BINARY" "$R/usr/local/bin/$BIN"
@@ -283,6 +295,7 @@ ok '! grep -q "^ExecStart=.*rtkc-station-master" "$R/etc/systemd/system/rtkc-sta
 ok 'cmp -s "$CBIN" "$R/usr/local/bin/rtkc-station"' "programme unique installé"
 ok '[ "$(readlink "$R/usr/local/bin/rtkc-station-master")" = rtkc-station ]' "rtkc-station-master : lien vers le programme unique"
 ok 'grep -q -- "--binary ./rtkc-station --edition station" "$R/install-args"' "install.sh appelé pour le programme unique"
+ok '! grep -q -- "--sans-reprise" "$R/install-args"' "--sans-reprise jamais ajoutée d'office"
 ok '[ "$(donnees)" = "$D0" ]' "configuration, secrets et données intacts après la mise à jour"
 ok 'STATION_BASE_DIR="$R/var/lib/rtkc-station" "$R/usr/local/bin/rtkc-station" --config "$R/etc/rtkc-station/station.toml" --check >/dev/null' \
    "configuration pro acceptée par le programme unique (provenance)"
@@ -436,6 +449,64 @@ ok 'attendre_sante' "le programme unique répond"
 ok 'cmp -s "$CBIN" "$R/usr/local/bin/rtkc-station"' "programme unique installé"
 ok '[ "$(donnees)" = "$D0" ]' "configuration, secrets et données intacts après la mise à jour"
 ok '[ -z "$(ls "$C"/*.pem 2>/dev/null)" ]' "clés jetables effacées"
+MAJ_RACINE="$R" systemctl stop rtkc-station
+
+# ---- 8. Station installée à côté d'une ancienne installation (--sans-reprise) -----------------
+# Anciens dossiers et ancien service encore là, ancienne Station arrêtée et désactivée. install.sh
+# voudrait la reprendre et refuserait. Sans --sans-reprise : arrêt avant l'étape 1, rien n'est
+# créé. Avec : l'option arrive à install.sh, l'ancienne installation n'est pas touchée.
+CAS=a-cote-ancienne
+installer station absente config_simple
+MAJ_RACINE="$R" systemctl start rtkc-station; attendre_sante >/dev/null
+ok 'mise_a_jour' "passage au programme unique, avant de poser l'ancienne installation à côté"
+ok 'attendre_sante' "le programme unique répond"
+rm -rf "$C/home"/station-avant-maj-* "$R/install-args"
+# Le faux install.sh écrit le service sous le masque 077 de mettre-a-jour.sh ; le vrai le pose en
+# 0644, et le retour arrière aussi : droits du vrai, pour comparer l'avant et l'après.
+chmod 0644 "$R/etc/systemd/system/rtkc-station.service"
+A_ETC="$R/etc/$ANCIEN-station"; A_VAR="$R/var/lib/$ANCIEN-station"; A_UNIT="$R/etc/systemd/system/$ANCIEN-station.service"
+mkdir -p "$A_ETC" "$A_VAR/bin"
+printf '[api]\nlisten = "0.0.0.0:8081"\n' > "$A_ETC/station.toml"
+printf '{}\n' > "$A_VAR/bin/previous.json"
+printf '[Service]\nExecStart=/usr/local/bin/%s-station\n' "$ANCIEN" > "$A_UNIT"
+anciens() { (cd "$R" && find "etc/$ANCIEN-station" "var/lib/$ANCIEN-station" "etc/systemd/system/$ANCIEN-station.service" -print0 | sort -z |
+             while IFS= read -r -d '' f; do
+               if [ -L "$f" ]; then echo "l $f $(readlink "$f")"; elif [ -f "$f" ]; then echo "f $f $(stat -c '%a %Y' "$f") $(sha256sum < "$f" | cut -c1-16)"; else echo "d $f $(stat -c '%a %Y' "$f")"; fi
+             done); }
+maj_a_cote() { (cd "$K" && bash mettre-a-jour.sh --paquet-non-publie "$@") > "$C/maj.log" 2>&1; }
+D0="$(donnees)"; S0="$(systeme)"; P0="$(prov)"; A0="$(anciens)"
+set +e; maj_a_cote --sans-pare-feu; rc=$?; set -e
+ok '[ "$rc" = 1 ]' "sans --sans-reprise : mise à jour arrêtée (code 1, obtenu $rc ; journal : $C/maj.log)"
+ok 'grep -q "ÉCHEC : une ancienne installation est encore présente à côté de cette Station" "$C/maj.log"' "raison donnée"
+ok 'grep -q -- "--sans-reprise" "$C/maj.log" && grep -q "rien n.a changé" "$C/maj.log"' "option nommée, « rien n'a changé » dit"
+ok 'grep -q "systemctl is-active $ANCIEN-station" "$C/maj.log" && grep -q "systemctl is-enabled $ANCIEN-station" "$C/maj.log"' "les deux commandes qui contrôlent la condition sont données"
+ok '! grep -q "^== " "$C/maj.log"' "arrêt avant l'étape 1 (aucune étape commencée)"
+ok '! grep -q "retour arrière" "$C/maj.log"' "aucun retour arrière proposé"
+ok '[ -z "$(sauvegarde)" ]' "aucune sauvegarde créée"
+ok '[ ! -e "$R/install-args" ]' "install.sh jamais appelé"
+ok '[ -z "$(ls "$R/var/tmp")" ]' "aucun dossier de contrôle créé"
+ok '[ "$(systeme)" = "$S0" ] && [ "$(donnees)" = "$D0" ] && [ "$(prov)" = "$P0" ]' "rien n'a été changé (programmes, service, configuration, données, provenance)"
+ok '[ "$(anciens)" = "$A0" ]' "ancienne installation intacte"
+ok 'attendre_sante' "la Station répond toujours"
+# Même détection qu'install.sh : un lien vers un dossier compte comme le dossier.
+mv "$A_ETC" "$C/ancien-etc"; mv "$A_VAR" "$C/ancien-var"; mv "$A_UNIT" "$C/ancien-unit"
+ln -s "$C/ancien-etc" "$A_ETC"
+set +e; maj_a_cote --sans-pare-feu; rc=$?; set -e
+ok '[ "$rc" = 1 ] && grep -q -- "--sans-reprise" "$C/maj.log" && ! grep -q "^== " "$C/maj.log"' "ancien dossier en lien vers un dossier : même arrêt avant l'étape 1"
+ok '[ -z "$(sauvegarde)" ] && [ ! -e "$R/install-args" ]' "aucune sauvegarde, install.sh jamais appelé"
+rm "$A_ETC"; mv "$C/ancien-etc" "$A_ETC"; mv "$C/ancien-var" "$A_VAR"; mv "$C/ancien-unit" "$A_UNIT"
+ok '[ "$(anciens)" = "$A0" ]' "ancienne installation remise comme avant pour la suite de l'essai"
+# Avec l'option, donnée avant --sans-pare-feu : install.sh la reçoit, en dernier.
+ok 'maj_a_cote --sans-reprise --sans-pare-feu' "avec --sans-reprise : mise à jour faite (journal : $C/maj.log)"
+ok '[ "$(cat "$R/install-args")" = "--binary ./rtkc-station --edition station --sans-pare-feu --sans-reprise" ]' "install.sh reçoit --sans-reprise (reçu : $(cat "$R/install-args" 2>/dev/null))"
+ok 'attendre_sante' "le programme unique répond"
+ok '[ -n "$(sauvegarde)" ]' "sauvegarde créée"
+ok '[ "$(donnees)" = "$D0" ]' "configuration, secrets et données intacts après la mise à jour"
+ok '[ "$(anciens)" = "$A0" ]' "ancienne installation intacte après la mise à jour"
+ok 'retour' "retour arrière (journal : $C/retour.log)"
+ok 'attendre_sante' "la Station répond après le retour"
+ok '[ "$(systeme)" = "$S0" ] && [ "$(donnees)" = "$D0" ]' "programme, lanceur, service et données d'avant"
+ok '[ "$(anciens)" = "$A0" ]' "ancienne installation intacte après le retour"
 MAJ_RACINE="$R" systemctl stop rtkc-station
 
 echo "banc programme unique (mettre-a-jour.sh, retour-arriere.sh) : $CONTROLES contrôles, $ECHECS échecs"
