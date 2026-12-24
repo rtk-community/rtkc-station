@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from vigie_jeux_accueil import HEURE, MAINTENANT, jeu  # noqa: E402
+from vigie_jeux_accueil import HEURE, MAINTENANT, jeu, texte_signal  # noqa: E402
 
 ICI = Path(__file__).resolve().parent.parent / 'tests' / 'vigie'
 
@@ -141,6 +141,8 @@ ECARTS = {}
 for p in ('etat-ciel', 'etat-position', 'etat-liaisons', 'etat-journal', 'etat-etats-vides'):
     ECARTS[p] = [PASTILLE]
 ECARTS['etat-liaisons'].append(META_ROVERS)
+ECARTS['etat-ciel'] += [texte_signal('main section.p.c5 > div:first-child > span:nth-child(3)'),
+                        texte_signal('main section.p.c7 > div:nth-child(2) > div > div:nth-child(1) > span:nth-child(4)')]
 # Finitions : le premier bouton de chaque fenêtre de relance prend le focus à l'ouverture (accessibilité :
 # le clavier part de la fenêtre), avec le contour de focus du navigateur. La maquette, image fixe, ne montre
 # aucun focus, et sa feuille (celle de la Station, C5) n'a pas de règle de focus : le contour se voit dans le
