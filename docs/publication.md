@@ -195,7 +195,6 @@ publication : sans eux, aucune version ne peut être créée.
    (paragraphe 8) :
    - cette page, paragraphe 8 : la nouvelle clé `ed25519:…` et sa date de mise en service, sur
      la première ligne, et une ligne pour l'ancienne ;
-   - cette page, paragraphe 5 : la clé citée dans les commandes de vérification à la main ;
    - `CHANGELOG.md`, rubrique « À venir » : une ligne qui dit le changement de clé et sa date.
 
    Puis contrôlez :
