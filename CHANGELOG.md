@@ -40,6 +40,7 @@
 - Vigie. Les confirmations précisent les fichiers, les récepteurs et les liens concernés. Une base voisine ne peut plus être son propre secours. Le choix du canal de mise à jour reste stable au second clic et la comparaison des flux préserve les préférences anciennes de format inconnu.
 - Position. La courbe de l'écart en millimètres ne montre plus que les mesures du contrôle de position. Le calcul autonome, précis à un mètre environ, est donné en mètres, sans courbe : il ne passe plus pour un mouvement de l'antenne.
 - Ciel et signal, Accueil. Une direction n'est plus signalée parce qu'elle est basse sur l'horizon : son signal est comparé à celui des autres directions à la même hauteur, et la page dit quand il n'y a pas assez de mesures. Essayé avec un ciel simulé, pas sur une vraie antenne.
+- Accueil, Ciel et signal, Flux. Un satellite dont la Station mesure le signal est dit « signal reçu », et non plus « utilisé » : elle ne sait pas s'il sert à un calcul.
 
 ## 1.0 — première publication
 

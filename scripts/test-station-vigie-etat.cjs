@@ -115,7 +115,7 @@ function rover(port, mp) {
         eq(lignes, p.sky.length, quoi + ' : une ligne par satellite (14 dans le tableau, les autres plus bas)');
         eq(await fr.locator('main section.p.c7 [title*="dB-Hz"]').count(), p.sky.length, quoi + ' : une barre par satellite');
         const util = p.sky.filter((s) => Object.keys(s.cnr || {}).length).length;
-        ok((await fr.locator('main section.p.c5').first().innerText()).includes(util + ' utilisés · ' + p.sky.length + ' vus'), quoi + ' : satellites utilisés et vus');
+        ok((await fr.locator('main section.p.c5').first().innerText()).includes(util + ' avec signal reçu · ' + p.sky.length + ' vus'), quoi + ' : satellites avec signal reçu et vus');
         if (p.sky.some((s) => s.az === null)) ok((await fr.locator('main').innerText()).includes('inconnue'), quoi + ' : position des satellites inconnue, dite');
       };
       await verifier(chs[0], 'ciel, récepteur 1');

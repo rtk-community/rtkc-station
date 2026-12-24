@@ -6,6 +6,7 @@
 //     (précision du mètre) est dit en mètres, sans courbe ;
 //   - ciel : une direction n'est signalée que face aux autres directions à la même hauteur ; un ciel simulé
 //     normal, plus faible sur l'horizon, ne signale rien, même avec des satellites géostationnaires ;
+//   - mots : un satellite dont le signal est mesuré est dit « signal reçu », jamais « utilisé » ;
 // en français et en anglais, thèmes clair et sombre, à 390 px de large, textes échappés.
 // Lancé par « make test-station-reseau ».
 // Usage : node scripts/test-station-vigie-affichage.cjs --vigie c_port/station-reseau/vigie --pages PAGES.JS [--captures DOSSIER]
@@ -194,11 +195,30 @@ async function ciel(nav) {
     ok((await texte(main)).includes('Zone hachurée : signal plus faible que dans les autres directions à la même hauteur'), quoi + ' : secteur plus faible, zone dite'));
 }
 
+// ---- Mots : deux satellites avec signal, un sans.
+async function mots(nav) {
+  const trois = [sat('G01', 10, 40, 45), sat('E02', 100, 50, 30), sat('R03', 200, 60, null)];
+  const jour = { '/api/vigie/24h': { points: [{ t: MAINTENANT, chain: 'r', up_pct: 100, out_bps: 100, sats: 2, cn0: 40 }], hours: 24, step_s: 300, enabled: true } };
+  for (const page of ['accueil.html', 'etat-ciel.html', 'flux.html']) for (const v of VUES) {
+    const en = v.langue === 'en';
+    await voir(nav, page, reponses(jour, trois), v, async (main, pr, quoi) => {
+      const vu = await texte(main), tout = vu + ' ' + (await main.locator('[title], [aria-label]').evaluateAll((l) => l.map((x) => (x.title || '') + ' ' + (x.getAttribute('aria-label') || '')).join(' ')));
+      ok(!/utilisé|\bused\b/i.test(tout), quoi + ' : jamais « utilisé »');
+      ok(vu.includes(en ? 'Satellites with signal received' : 'Satellites avec signal reçu') || vu.includes(en ? '2 with signal received · 3 seen' : '2 avec signal reçu · 3 vus'), quoi + ' : signal reçu, dit');
+      if (page === 'etat-ciel.html') {
+        eq(await main.locator('section.c12 tbody td:last-child').allInnerTexts().then((l) => l.map((x) => x.trim())),
+          en ? ['Signal received', 'Weak signal', 'No signal received'] : ['Signal reçu', 'Signal faible', 'Sans signal reçu'], quoi + ' : état écrit en toutes lettres');
+      }
+    });
+  }
+}
+
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
     await position(nav);
     await ciel(nav);
+    await mots(nav);
   } finally { await nav.close(); }
   console.log(n + ' vérifications, ' + echecs + ' échec(s)');
   process.exit(echecs ? 1 : 0);
