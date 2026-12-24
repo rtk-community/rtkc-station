@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Parité : notify.rs (partie sans réseau). */
+/* Parité : notify.rs (partie sans réseau). st_ntf_admit compare toujours la règle du silence du Rust ;
+ * la Station C ne s'en sert plus pour envoyer (écart voulu, st_alertes.h, essayé par c_alertes.c). */
 #include <stdlib.h>
 #include <string.h>
 

@@ -4,7 +4,8 @@
  * (`parse_smtp`), URL des canaux (`check_url`), `channels`,
  * `email_sender`, admission d'un envoi (niveau minimal, résolutions, silence par clé), titre et
  * corps, ligne du journal `notifications.jsonl`, état pour la page (`status`). Les envois (ntfy,
- * webhook, Telegram, SMTP) restent à porter (voir README). */
+ * webhook, Telegram, SMTP) sont dans st_notify_run.c ; ce qui part, quand et vers quel canal est
+ * décidé par st_alertes.c (écart voulu avec le Rust, dit dans st_alertes.h). */
 #ifndef ST_NOTIFY_H
 #define ST_NOTIFY_H
 
@@ -36,8 +37,13 @@ typedef struct {
     size_t n, cap;
 } st_notify_quiet;
 void st_notify_quiet_free(st_notify_quiet *q);
-/* `admit(cfg, q, n, now)`. */
+/* `admit(cfg, q, n, now)` : décision du Rust, gardée pour sa comparaison au corpus de l'oracle. Les
+ * envois suivent st_alertes.h, qui ne perd pas les notes refusées ici. */
 bool st_notify_admit(const st_notify_config *c, st_notify_quiet *q, const st_note *n, uint64_t now_ms);
+/* `rank(level)` : 0 inconnu, 1 info, 2 warning, 3 critical. */
+int st_notify_rang(const char *level);
+/* Heure UTC, `2026-12-24T08:00:00Z` (ajoutée au tampon). */
+void st_notify_now_utc(ge_ds *d);
 /* `texts(station, n)` : titre et corps (ajoutés aux tampons). */
 void st_notify_texts(const char *station, const st_note *n, ge_ds *title, ge_ds *body);
 /* `status(cfg)` : état pour la page (canaux, puis l'état de la file : st_notify_queue_status). */
@@ -45,15 +51,22 @@ void st_notify_texts(const char *station, const st_note *n, ge_ds *title, ge_ds 
 
 /* ---- envois (st_notify_run.c) : `notify::run`, `publish`, `send_reset_mail` ---------------- */
 struct event_base;
-/* `notify::run(cfg, base, station)` sur la boucle libevent : active la file, dépose l'envoi
- * de démarrage, puis envoie une note à la fois (niveau, silence, canaux, journal), une par
- * seconde au plus. cfg est emprunté (gardé par l'appelant). Faux si mémoire épuisée. */
+/* `notify::run(cfg, base, station)` sur la boucle libevent : active la file, reprend ce qui attendait à
+ * l'arrêt précédent (<dir>/secrets/alertes.etat), dépose l'envoi de démarrage, puis envoie une note à
+ * la fois (st_alertes.h, canaux, journal), une par seconde au plus. cfg est emprunté (gardé par
+ * l'appelant). Faux si mémoire épuisée. */
 [[nodiscard]] bool st_notify_run_start(struct event_base *base, const st_notify_config *cfg, const char *dir,
                                        const char *station);
-/* Arrêt (fin du programme) : file vidée, envois en cours abandonnés. */
+/* Arrêt (fin du programme) : envois en cours abandonnés, ce qui attend est gardé pour le prochain départ. */
 void st_notify_run_stop(void);
-/* `publish(event, key, level, message)` : sans `[notify]` actif, rien n'est gardé. */
+/* Alertes non réglées : l'état gardé est retiré, rien d'ancien ne partira quand elles le seront. */
+void st_notify_oublier(const char *dir);
+/* `publish(event, key, level, message)` : note sans fin. Sans `[notify]` actif, rien n'est gardé. */
 void st_notify_publish(const char *event, const char *key, const char *level, const char *message);
+/* Alerte qui a une fin (raised, changed, resolved) : le destinataire apprend son dernier état. */
+void st_notify_suivre(const char *event, const char *key, const char *level, const char *message);
+/* Chaîne qui ne peut pas être jugée (récepteur débranché) : ses alertes d'avant le redémarrage restent. */
+void st_notify_inconnue(const char *chaine);
 /* `alert_event(e)` : un événement d'alerte de la surveillance. */
 void st_notify_alert_event(const sj *e);
 /* Champs de la file pour `status` : enabled, pending, sent, failed, last_sent, last_error,

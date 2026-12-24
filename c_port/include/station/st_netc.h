@@ -47,6 +47,7 @@ typedef struct {
     uint64_t retry_after;   /* en-tête Retry-After (secondes) */
     char *content_range;    /* en-tête Content-Range, ou nullptr */
     char *location;         /* en-tête Location (redirection), ou nullptr */
+    bool partie;            /* requête écrite sur la liaison : le serveur a pu la prendre, même sans réponse */
     int cert;               /* refus du certificat : 0 aucun, 1 autorité inconnue, 2 nom, 3 expiré,
                              * 4 pas encore valable, 5 autre */
     uint8_t *peer_der;      /* HTTPS : certificat du serveur (DER), ou nullptr */
@@ -95,8 +96,9 @@ typedef enum { ST_SMTP_TLS_WRAPPER = 0, ST_SMTP_TLS_REQUIRED = 1, ST_SMTP_TLS_NO
 
 /* Fin d'un envoi SMTP : err nullptr si accepté ; sinon le texte (`Display` de l'erreur de
  * lettre). `panic` : lettre aurait paniqué (la tâche d'envoi s'arrête) ; plus aucun cas depuis
- * lettre 0.11.24, qui passe une ligne d'extension faite d'espaces. */
-typedef void (*st_smtp_cb)(void *ctx, const char *err, bool panic);
+ * lettre 0.11.24, qui passe une ligne d'extension faite d'espaces. `parti` : le message est parti en
+ * entier et le serveur n'y a pas répondu (il a pu le prendre). */
+typedef void (*st_smtp_cb)(void *ctx, const char *err, bool panic, bool parti);
 
 /* `transport.send(msg)` : user nullptr sans authentification. Faux si mémoire épuisée. */
 [[nodiscard]] bool st_smtp_send(struct event_base *base, st_smtp_mode mode, const char *host, uint16_t port,

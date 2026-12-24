@@ -54,6 +54,7 @@ station-c-un: $(STC_CIBLES)
 	$(ST_GEN_UI) --json > $(BUILD)/bibliotheques-attendues.json
 	$(ST_GEN_UI) --verifier $(BUILD)/rtkc-station
 	cmp -s $(BUILD)/rtkc-station $(BUILD)/rtkc-station-master
+	$(if $(STC_PREFIXE),@echo "alertes_fiables.py : non lancé avec $(firstword $(STC_PREFIXE))",$(SRBANC_ALF) --court $(CURDIR)/$(BUILD)/rtkc-station)
 	python3 -I station-reseau/banc/seul.py $(CURDIR)/$(BUILD)/rtkc-station \
 	  $(CURDIR)/$(BUILD)/bibliotheques-attendues.json $(STC_PREFIXE)
 	$(SRBANC_LIM) $(CURDIR)/$(BUILD)/rtkc-station $(STC_PREFIXE) \

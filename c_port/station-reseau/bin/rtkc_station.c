@@ -237,6 +237,8 @@ static int serve(const char *path)
                     cfg.notify.min_level ? cfg.notify.min_level : "warning");
             if (!st_notify_run_start(base, &cfg.notify, dir, cfg.name ? cfg.name : ""))
                 fprintf(stderr, "alertes envoyées : mémoire épuisée ; aucune alerte ne partira\n");
+        } else {
+            st_notify_oublier(dir);
         }
         /* Une liaison par [[hub]] ; les rapports d'erreur partent par la première qui les accepte. */
         links = cfg.n_hub ? calloc(cfg.n_hub, sizeof *links) : nullptr;

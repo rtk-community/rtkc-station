@@ -668,6 +668,8 @@ void st_mon_tick(st_mon_state *s, const st_pipeline_status *ps, size_t np, int64
     free_prev_pipes(s);
     s->prev_pipes = pc;
     s->n_prev_pipes = np;
+    for (size_t i = 0; i < s->n_pipes; i++)
+        if (s->pipes[i].unplugged) st_notify_inconnue(s->pipes[i].id);
     st_mon_cond *cv;
     size_t nc;
     bool early = first || now - started_ms < 30000;
