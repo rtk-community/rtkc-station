@@ -6,7 +6,9 @@
  * des clôtures et dernière erreur (propres au C : une clôture réussie, puis une erreur injectée
  * à chaque étape, compteurs, forme JSON, rien à montrer avant la première clôture). */
 #define _POSIX_C_SOURCE 200809L
+#include <signal.h>
 #include <stdatomic.h>
+#include <sys/resource.h>
 #include <time.h>
 
 #include <event2/event.h>
@@ -17,6 +19,7 @@
 
 #include "srx_th.h"
 #include "station/st_etats.h"
+#include "station/st_files.h"
 #include "station/st_loops.h"
 #include "station/st_rinex_run.h"
 
@@ -1030,6 +1033,256 @@ static void c_purge_jamais_envoye(void)
     cl_stop(&e);
 }
 
+/* Dépôt qui ne répond pas : la doublure attend tant que `<dépôt>/attente` existe. */
+static bool gate_start(cl_env *e, const char *nom)
+{
+    char rac[512], porte[600];
+    srx_base(rac, sizeof rac, nom);
+    snprintf(porte, sizeof porte, "%s/porte", rac);
+    const char *f = getenv("ST_FAUX_RCLONE");
+    char *faux = f ? st_strdup(f) : nullptr;
+    if (!faux) return false;
+    setenv("ST_FAUX_SUITE", faux, 1);
+    setenv("ST_FAUX_RCLONE", porte, 1);
+    cl_low = low_sim;
+    low_on = false;
+    bool ok = cl_start(e, nom, "depot:base", false, "fail base\n");
+    cl_low = nullptr;
+    setenv("ST_FAUX_RCLONE", faux, 1);
+    free(faux);
+    static const char SH[] = "#!/bin/sh\n"
+                             "while [ -e \"$FAUX_RCLONE_DIR/attente\" ]; do sleep 0.05; done\n"
+                             "exec \"$ST_FAUX_SUITE\" \"$@\"\n";
+    return ok && srx_write(porte, SH, sizeof SH - 1) && chmod(porte, 0755) == 0;
+}
+
+static void gate(cl_env *e, bool closed)
+{
+    char p[700];
+    snprintf(p, sizeof p, "%s/attente", e->depot);
+    if (closed)
+        C_CHECK(srx_write(p, "", 0), "dépôt muet");
+    else
+        C_CHECK(unlink(p) == 0, "dépôt qui répond de nouveau");
+}
+
+/* Époques données sans attendre le calme (un envoi est tenu), puis tours de boucle jusqu'à `gone`. */
+static void feed_until_gone(cl_env *e, int64_t from, int64_t to, const char *gone)
+{
+    cl_frames v = {0};
+    cl_epochs(&e->w, from, to, &v);
+    for (size_t k = 0; k < v.count; k++) C_CHECK(st_rinex_task_frame(e->t, v.f[k], v.n[k]) == 0, "trame reçue");
+    cl_frames_free(&v);
+    for (int k = 0; k < 500 && there("%s/%s", e->dir, gone); k++) cl_turn(e->b);
+}
+
+static void old_day(cl_env *e, const char *day, int64_t start)
+{
+    char sp[64];
+    snprintf(sp, sizeof sp, ".spool-%lld.rtcm", (long long)start);
+    put(e->dir, day, sp);
+}
+
+/* Envoi tenu par un dépôt qui ne répond pas : la place est faite quand même, au changement de jour
+ * (avant d'ouvrir le nouveau fichier) puis au contrôle d'une minute, sans toucher au jour envoyé. */
+static void c_purge_pendant_envoi(void)
+{
+    const int64_t minuit = 1796256000LL; /* 2026-12-03T00:00:00Z */
+    const int64_t j1 = minuit - 32 * 86400LL, j2 = j1 + 86400;
+    cl_h1 = minuit - 3600;
+    cl_keep = 0;
+    cl_env e;
+    bool ok = gate_start(&e, "cl-tenu");
+    cl_h1 = CL_H1;
+    cl_keep = 3650;
+    C_CHECK(ok, "envoi tenu : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, minuit - 3604, minuit - 3598);
+    C_CHECK(e.st.failed_closures == 1, "envoi tenu : 22 h publiée, envoi en échec");
+    char p[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "", 0), "consigne");
+    old_day(&e, "20261101", j1);
+    old_day(&e, "20261102", j2);
+    gate(&e, true);
+    uint64_t before = e.st.recoveries;
+    C_CHECK(st_rinex_task_retry_now(e.t), "envoi tenu : reprise lancée");
+    /* Les deux vieux tampons, illisibles, sont refusés ; l'envoi de 22 h reste en attente. */
+    for (int k = 0; k < 5000 && e.st.recoveries < before + 2; k++) cl_turn(e.b);
+    uint64_t failed = e.st.failed_recoveries;
+    low_on = true;
+    low_until = "20261101";
+    cl_task_ms = (minuit + 1) * 1000;
+    feed_until_gone(&e, minuit - 2, minuit + 2, "20261101");
+    C_CHECK(!st_rinex_task_idle(e.t), "envoi tenu : toujours en cours au changement de jour");
+    C_CHECK(!there("%s/%s", e.dir, "20261101") && there("%s/%s", e.dir, "20261102"),
+            "envoi en cours au changement de jour : place faite sans attendre");
+    low_until = "20261102";
+    cl_task_ms = (minuit + 80) * 1000;
+    feed_until_gone(&e, minuit + 75, minuit + 78, "20261102");
+    C_CHECK(!st_rinex_task_idle(e.t), "envoi tenu : toujours en cours une minute après");
+    C_CHECK(!there("%s/%s", e.dir, "20261102"), "envoi en cours, place insuffisante : jour effacé au contrôle suivant");
+    low_until = nullptr;
+    cl_task_ms = (minuit + 150) * 1000;
+    feed_until_gone(&e, minuit + 145, minuit + 148, "20261202");
+    C_CHECK(there("%s/%s", e.dir, "20261202"), "jour en cours d'envoi : jamais effacé pendant l'envoi");
+    low_on = false;
+    gate(&e, false);
+    cl_spin(&e, 20);
+    C_CHECK(e.st.last_recovery.ok && e.st.failed_recoveries == failed, "envoi tenu puis repris : réussi");
+    cl_stop(&e);
+}
+
+/* Jour effacé pendant l'envoi d'une période plus ancienne de la même passe : sauté sans erreur. */
+static void c_reprise_jour_efface(void)
+{
+    const int64_t minuit = 1796256000LL;
+    cl_h1 = minuit - 3600;
+    cl_env e;
+    bool ok = gate_start(&e, "cl-saut");
+    cl_h1 = CL_H1;
+    C_CHECK(ok, "jour effacé : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, minuit - 3604, minuit - 3598);
+    char p[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "", 0), "consigne");
+    /* Second passage de la tâche, à partir du tampon de 22 h : la période en cours est celle de 23 h. */
+    st_rinex_task_abandon(e.t);
+    st_rinex_status_free(&e.st);
+    e.st = (st_rinex_status){.state = "waiting_data"};
+    old_day(&e, "20261203", minuit + 3600);
+    gate(&e, true);
+    cl_task_ms = (minuit + 86400) * 1000;
+    snprintf(p, sizeof p, "%s/porte", e.racine);
+    st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = p,
+                            .label = "base/rinex"};
+    e.t = st_rinex_task_start(&o);
+    C_CHECK(e.t, "jour effacé : tâche relancée");
+    if (!e.t) return;
+    snprintf(p, sizeof p, "%s/20261203", e.dir);
+    /* Envoi de 22 h commencé (fichier publié), le jour suivant de la passe est effacé. */
+    for (int k = 0; k < 100; k++) cl_turn(e.b);
+    C_CHECK(!st_rinex_task_idle(e.t) && !e.st.recoveries, "jour effacé : envoi tenu");
+    srx_rm_rf(p);
+    gate(&e, false);
+    cl_spin(&e, 20);
+    C_CHECK(e.st.recoveries >= 1 && !e.st.failed_recoveries && !e.st.last_error,
+            "jour effacé pendant la passe : sauté sans erreur");
+    cl_stop(&e);
+}
+
+/* Jour impossible à effacer, disque plein : dit une seule fois au journal. */
+static void c_effacement_impossible(void)
+{
+    const int64_t j1 = CL_H1 - 31 * 86400LL;
+    cl_keep = 1;
+    cl_low = low_sim;
+    low_on = true;
+    low_until = nullptr;
+    cl_env e;
+    bool ok = cl_start(&e, "cl-imp", "depot:base", false, nullptr);
+    cl_keep = 3650;
+    cl_low = nullptr;
+    C_CHECK(ok, "effacement impossible : tâche démarrée");
+    if (!e.t) return;
+    ge_ds_free(&cl_log);
+    char p[700];
+    for (int k = 0; k < 2; k++) {
+        const char *day = k ? "20261102" : "20261101";
+        old_day(&e, day, j1 + k * 86400);
+        ge_ds publie = {0};
+        st_rinex_obs_file_name(&e.c, j1 + k * 86400, &publie);
+        put(e.dir, day, publie.s ? publie.s : "x");
+        ge_ds_free(&publie);
+        snprintf(p, sizeof p, "%s/%s/dossier", e.dir, day);
+        srx_mkdir_p(p);
+    }
+    for (int k = 0; k < 5; k++) {
+        cl_task_ms = (CL_H1 + 5 + 70 * k) * 1000;
+        cl_feed(&e, CL_H1 + 70 * k, CL_H1 + 70 * k + 3);
+    }
+    C_CHECK(there("%s/%s", e.dir, "20261101") && there("%s/%s", e.dir, "20261102"), "effacement impossible : gardés");
+    size_t n1 = count(cl_log.s, "jour 20261101 à effacer, effacement en échec");
+    size_t n2 = count(cl_log.s, "jour 20261102 à effacer, effacement en échec");
+    if (n1 != 1 || n2 != 1) fprintf(stderr, "effacements en échec au journal : %zu et %zu\n", n1, n2);
+    C_CHECK(n1 == 1 && n2 == 1, "effacement impossible : une seule ligne par jour, pas une par minute");
+    low_on = false;
+    cl_stop(&e);
+}
+
+/* Tampon restant = jamais envoyé, même sous un ancien nom de station ou un autre découpage. */
+static void c_jour_jamais_envoye(void)
+{
+    char dir[512], sp[64];
+    srx_base(dir, sizeof dir, "cl-nom");
+    srx_rm_rf(dir);
+    st_rinex_settings c = {.dir = dir, .version = 3.04, .period = ST_RINEX_HOURLY, .interval_s = 1,
+                           .marker = "ANCI00FRA", .push = "depot:base"};
+    ge_ds ancien = {0}, noms = {0};
+    st_rinex_obs_file_name(&c, CL_H1, &ancien);
+    snprintf(sp, sizeof sp, ".spool-%lld.rtcm", (long long)CL_H1);
+    put(dir, "20261202", ancien.s ? ancien.s : "x");
+    put(dir, "20261202", sp);
+    int fd = st_ad_open(dir);
+    C_CHECK(fd >= 0 && st_rinex_day_unsent(&c, fd, "20261202", &noms) == 1 && ancien.s && !strcmp(noms.s, ancien.s),
+            "jamais envoyé : fichier publié nommé");
+    ge_ds_free(&noms);
+    c.marker = "NEUF00FRA";
+    C_CHECK(st_rinex_day_unsent(&c, fd, "20261202", &noms) == 1 && noms.s && !strcmp(noms.s, sp),
+            "ancien nom de station : compté comme jamais envoyé, tampon nommé");
+    ge_ds_free(&noms);
+    c.period = ST_RINEX_DAILY;
+    C_CHECK(st_rinex_day_unsent(&c, fd, "20261202", &noms) == 1, "horaire devenu journalier : jamais envoyé");
+    ge_ds_free(&noms);
+    char p[700];
+    snprintf(p, sizeof p, "%s/20261202/%s", dir, sp);
+    C_CHECK(srx_write(p, "", 0) && st_rinex_day_unsent(&c, fd, "20261202", &noms) == 0, "tampon vide : rien à envoyer");
+    ge_ds_free(&noms);
+    C_CHECK(unlink(p) == 0 && st_rinex_day_unsent(&c, fd, "20261202", &noms) == 0, "tampon parti : jour envoyé");
+    ge_ds_free(&noms);
+    ge_ds_free(&ancien);
+    if (fd >= 0) close(fd);
+    srx_rm_rf(dir);
+}
+
+/* Ouverture arrêtée au milieu d'une époque (taille de fichier limitée, comme un disque plein) : le
+ * tampon revient à sa taille d'avant ; l'ouverture suivante ajoute l'époque entière. */
+static void c_ouverture_coupee(void)
+{
+    char dir[512];
+    srx_base(dir, sizeof dir, "cl-coupe");
+    srx_rm_rf(dir);
+    srx_mkdir_p(dir);
+    st_rinex_settings c = {.dir = dir, .version = 3.04, .period = ST_RINEX_HOURLY, .interval_s = 1, .marker = "B"};
+    static uint8_t a[300], b[300];
+    memset(a, 'a', sizeof a);
+    memset(b, 'b', sizeof b);
+    ge_sv f[2] = {{(const char *)a, sizeof a}, {(const char *)b, sizeof b}};
+    ge_ds err = {0}, sp = {0};
+    int fd = -1;
+    C_CHECK(st_rinex_open_spool(&c, CL_H1, f, 1, &fd, &err) == 0, "ouverture coupée : tampon de départ");
+    if (fd >= 0) close(fd);
+    struct rlimit l, court;
+    getrlimit(RLIMIT_FSIZE, &l);
+    void (*old)(int) = signal(SIGXFSZ, SIG_IGN);
+    court = (struct rlimit){.rlim_cur = 700, .rlim_max = l.rlim_max};
+    C_CHECK(setrlimit(RLIMIT_FSIZE, &court) == 0, "ouverture coupée : taille limitée");
+    int r = st_rinex_open_spool(&c, CL_H1, f, 2, &fd, &err);
+    setrlimit(RLIMIT_FSIZE, &l);
+    signal(SIGXFSZ, old);
+    C_CHECK(r == -3 && err.len, "ouverture coupée : refusée");
+    st_rinex_spool_path(&c, CL_H1, &sp);
+    struct stat st = {0};
+    C_CHECK(sp.s && stat(sp.s, &st) == 0 && st.st_size == 300, "ouverture coupée : tampon remis à sa taille d'avant");
+    C_CHECK(st_rinex_open_spool(&c, CL_H1, f, 2, &fd, &err) == 0 && fstat(fd, &st) == 0 && st.st_size == 900,
+            "ouverture suivante : époque entière");
+    if (!r || st.st_size == 900) close(fd);
+    ge_ds_free(&err);
+    ge_ds_free(&sp);
+    srx_rm_rf(dir);
+}
+
 static void c_cloture(void)
 {
     st_rinex_set_logger(cl_logger);
@@ -1052,6 +1305,11 @@ static void c_cloture(void)
     c_journal_envois_plein();
     c_reprise_espacee();
     c_purge_jamais_envoye();
+    c_purge_pendant_envoi();
+    c_reprise_jour_efface();
+    c_effacement_impossible();
+    c_jour_jamais_envoye();
+    c_ouverture_coupee();
     st_rinex_set_logger(nullptr);
     ge_ds_free(&cl_log);
 }

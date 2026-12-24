@@ -84,8 +84,10 @@ password_file = "secrets/source"
 # version = "4.02"            # ou 3.05, 3.04
 # period = "hourly"           # ou daily
 # interval_s = 1
-# keep_days = 30
+# keep_days = 30              # jours gardés ; avec push, voir ci-dessous
 # push = "rgp:depot/MABA"     # envoi de chaque fichier fermé (dépôt rclone, identifiants dans rclone.conf)
+#   Avec push, un jour jamais envoyé est gardé après keep_days, tant que le disque est rempli à moins
+#   de 97 % ; ensuite les plus anciens sont effacés et nommés au journal.
 
 # Alertes envoyées (Réglages > Alertes envoyées) : jetons dans secrets/, jamais ici.
 # [notify]

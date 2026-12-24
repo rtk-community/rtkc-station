@@ -1146,7 +1146,11 @@ size_t st_rinex_day_unsent(const st_rinex_settings *c, int parent, const char *d
     for (struct dirent *e; (e = readdir(d)) != nullptr;) {
         int64_t start;
         struct stat st;
-        if (!st_rinex_recovery_start(e->d_name, day, INT64_MAX, c->period, &start)) continue;
+        /* Pas horaire : il prend aussi les tampons journaliers, quel que soit le réglage actuel. */
+        if (!st_rinex_recovery_start(e->d_name, day, INT64_MAX, ST_RINEX_HOURLY, &start) ||
+            fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || !st.st_size)
+            continue;
+        size_t before = n;
         ge_ds sub = {0}, files[2] = {{0}, {0}};
         expected_files(c, start, &sub, files);
         for (int k = 0; k < 2; k++) {
@@ -1155,6 +1159,7 @@ size_t st_rinex_day_unsent(const st_rinex_settings *c, int parent, const char *d
             st_ds_printf(names, "%s%s", n ? ", " : "", sl + 1);
             n++;
         }
+        if (n == before) st_ds_printf(names, "%s%s", n++ ? ", " : "", e->d_name);
         ge_ds_free(&sub);
         ge_ds_free(&files[0]);
         ge_ds_free(&files[1]);
@@ -1532,9 +1537,14 @@ int st_rinex_open_spool(const st_rinex_settings *c, int64_t start, const ge_sv *
     int f = st_ad_append_read(p.s);
     ge_ds_free(&p);
     if (f < 0) return ioerr(err, f);
+    struct stat st;
+    bool sized = fstat(f, &st) == 0;
     for (size_t i = 0; i < n; i++) {
         int r = fd_write_all(f, frames[i].p, frames[i].n, err);
         if (r) {
+            /* Disque plein : un morceau d'époque resterait dans l'heure publiée (propre au C). Une
+             * remise à la taille d'avant impossible ne change pas l'erreur rendue. */
+            if (sized && ftruncate(f, st.st_size) != 0) sized = false;
             close(f);
             return r;
         }

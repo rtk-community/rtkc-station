@@ -1016,14 +1016,18 @@ struct st_rinex_task {
     st_epoch_frames cur, prev;
     bool prev_valid;
     char last_purge[16];
-    /* Purge décidée au changement de jour, différée tant qu'une clôture, une reprise ou une
-     * réécriture tourne (écart voulu avec le Rust : course purge/publication, README). */
+    /* Purge décidée au changement de jour, refaite après la clôture, la reprise ou la réécriture en
+     * cours, dont les jours sont laissés de côté (écart voulu avec le Rust : course purge/publication). */
     bool purge_due;
     int64_t purge_s;
     /* Propre au C : jours trop vieux gardés car jamais envoyés, heure du dernier contrôle (tampon à
      * rouvrir, place), périodes à renvoyer telles quelles, reprises espacées quand le dépôt est en panne. */
     size_t kept_days;
+    char stuck[9]; /* jour le plus récent dont l'effacement impossible est déjà au journal */
     int64_t check_ms;
+    bool listing;    /* inventaire des tampons en cours (fil de fond) : aucune purge */
+    bool recovering; /* reprise en cours de la période `recovered` (calcul ou envoi) */
+    int64_t recovered;
     unsent_t *unsent;
     size_t n_unsent, next_unsent;
     bool pass_sent, pass_failed; /* envois de la passe de reprise en cours */
@@ -1405,6 +1409,7 @@ typedef struct {
 } recover_t;
 
 static void recover_next(recover_t *r);
+static void purge_if_due(st_rinex_task *t);
 
 static uint32_t tick_ms(const st_rinex_task *t)
 {
@@ -1496,8 +1501,18 @@ static void recover_one_done(void *p)
     deliver_closed(r->t, r->c[r->i].start, &r->pub, &r->held, &r->tm, recover_delivered, r);
 }
 
+/* Tampon effacé depuis l'inventaire (purge ou « Supprimer le jour » pendant un envoi) : rien à reprendre. */
+static bool spool_gone(const st_rinex_candidate *c)
+{
+    struct stat st;
+    return fstatat(c->directory, c->name, &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
+}
+
 static void recover_next(recover_t *r)
 {
+    while (r->i < r->n && spool_gone(&r->c[r->i])) r->i++;
+    r->t->recovering = r->i < r->n;
+    if (r->t->recovering) r->t->recovered = r->c[r->i].start;
     if (r->i >= r->n) {
         recover_end(r);
         return;
@@ -1531,6 +1546,8 @@ static void inventory_done(void *p)
     st_rinex_task *t = r->t;
     int64_t now = mono_now(t);
     r->inv_ns = now > r->inv_t0 ? now - r->inv_t0 : 0;
+    t->listing = false;
+    purge_if_due(t); /* demandée pendant l'inventaire */
     fctx f = ctx_of("recovery", ST_RXP_REPRISE, false, 0);
     if (r->irc) {
         report_err(t, f, r->irc, &r->ierr);
@@ -1560,7 +1577,9 @@ static void recover(st_rinex_task *t, int64_t now_period, bool_cb cb, void *arg)
     r->inv_t0 = mono_now(t);
     t->pass_sent = t->pass_failed = false;
     t->pending++;
+    t->listing = true;
     if (st_bg_run(t->base, inventory_work, inventory_done, r)) {
+        t->listing = false;
         t->pending--;
         free(r);
         cb(arg, false);
@@ -1596,7 +1615,9 @@ static void final_step(st_rinex_task *t);
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
  * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand le disque
  * est rempli à 97 % (seuil de l'alerte « disque plein »), les plus anciens sont effacés un par un, et le
- * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés. */
+ * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés.
+ * Un dépôt qui ne répond pas peut tenir un envoi une demi-heure : la purge n'attend pas la fin de la
+ * passe, elle laisse seulement de côté les jours sur lesquels la tâche de fond travaille. */
 static bool low_space_default(void *arg, const char *dir)
 {
     (void)arg;
@@ -1614,8 +1635,9 @@ static bool low_space(const st_rinex_task *t)
 typedef struct {
     const st_rinex_task *t;
     char current[16], closed[16]; /* jours en cours d'écriture ou de publication : jamais purgés */
+    char job[16], recovered[16];  /* jours de la tâche de fond : pas purgés maintenant */
     char (*days)[9];
-    size_t n;
+    size_t n, later; /* jours jamais envoyés : effaçables ; en cours de reprise ou d'envoi */
 } keep_t;
 
 static void day_name(int64_t start, char out[16])
@@ -1631,10 +1653,15 @@ static bool keep_day(void *arg, int parent, const char *day)
 {
     keep_t *k = arg;
     if (!strcmp(day, k->current) || !strcmp(day, k->closed)) return true;
-    if (!k->t->cfg.push) return false;
+    bool busy = !strcmp(day, k->job) || !strcmp(day, k->recovered);
+    if (!k->t->cfg.push) return busy;
     ge_ds names = {0};
     size_t n = st_rinex_day_unsent(&k->t->cfg, parent, day, &names);
     ge_ds_free(&names);
+    if (busy) {
+        k->later += n != 0;
+        return true;
+    }
     if (!n) return false;
     char(*v)[9] = realloc(k->days, (k->n + 1) * sizeof *v);
     if (v) {
@@ -1646,8 +1673,9 @@ static bool keep_day(void *arg, int parent, const char *day)
 
 static int cmp_day(const void *a, const void *b) { return strcmp(a, b); }
 
-/* Place insuffisante : jour jamais envoyé effacé, fichiers nommés au journal. */
-static bool erase_unsent(const st_rinex_task *t, const char *day)
+/* Place insuffisante : jour jamais envoyé effacé, fichiers nommés au journal. Un jour impossible à
+ * effacer n'y est dit qu'une fois (les jours passent du plus ancien au plus récent). */
+static bool erase_unsent(st_rinex_task *t, const char *day)
 {
     int fd = st_ad_open(t->cfg.dir);
     if (fd < 0) return false;
@@ -1655,9 +1683,11 @@ static bool erase_unsent(const st_rinex_task *t, const char *day)
     size_t n = st_rinex_day_unsent(&t->cfg, fd, day, &names);
     int r = st_ad_remove_flat_day(fd, day, 4096);
     close(fd);
+    bool said = r && strcmp(day, t->stuck) <= 0;
+    if (r && !said) memcpy(t->stuck, day, sizeof t->stuck);
     st_ds_printf(&l, "[rinex] %s : place insuffisante, jour %s %s ; %zu fichier(s) jamais envoyé(s) au dépôt : %s",
                  task_label(t), day, r ? "à effacer, effacement en échec" : "effacé", n, names.s ? names.s : "");
-    if (l.s && !l.oom) log_line("warn", l.s);
+    if (!said && l.s && !l.oom) log_line("warn", l.s);
     ge_ds_free(&names);
     ge_ds_free(&l);
     return r == 0;
@@ -1668,11 +1698,13 @@ static void purge_now(st_rinex_task *t, const int64_t *closed)
     keep_t k = {.t = t};
     if (t->has_current) day_name(t->current, k.current);
     if (closed) day_name(*closed, k.closed);
+    if (t->busy) day_name(t->busy->start, k.job);
+    if (t->recovering) day_name(t->recovered, k.recovered);
     purge_days(t->cfg.dir, t->cfg.keep_days, t->purge_s, 16384, 32, 4096, keep_day, &k);
     if (k.n) qsort(k.days, k.n, sizeof *k.days, cmp_day);
     size_t gone = 0;
     for (size_t i = 0; i < k.n && low_space(t); i++) gone += erase_unsent(t, k.days[i]);
-    size_t kept = k.n - gone;
+    size_t kept = k.n - gone + k.later;
     if (kept && kept != t->kept_days) {
         ge_ds l = {0};
         st_ds_printf(&l, "[rinex] %s : %zu jour(s) de plus de %u jours gardé(s), des fichiers n'ont jamais été "
@@ -1684,13 +1716,13 @@ static void purge_now(st_rinex_task *t, const int64_t *closed)
     free(k.days);
 }
 
-/* Purge en attente, lancée seulement quand aucune tâche de fond n'écrit dans les dossiers des jours
- * (clôture, reprise, réécriture) : le jour fermé est purgé après sa publication et son envoi, jamais
+/* Purge en attente. Pendant une tâche de fond (clôture, reprise, réécriture), ses jours sont laissés de
+ * côté et la purge reste due : le jour fermé est purgé après sa publication et son envoi, jamais
  * pendant. Même limite que si la purge avait tourné au changement de jour (heure relevée alors). */
-static void purge_if_free(st_rinex_task *t)
+static void purge_if_due(st_rinex_task *t)
 {
-    if (!t->purge_due || t->busy) return;
-    t->purge_due = false;
+    if (!t->purge_due || t->listing) return;
+    t->purge_due = t->busy != nullptr;
     purge_now(t, nullptr);
 }
 
@@ -1706,7 +1738,7 @@ static void job_end(job *j)
     if (t->busy == j) t->busy = nullptr;
     t->pending--;
     free(j);
-    purge_if_free(t);
+    purge_if_due(t);
     if (final) {
         t->phase = PH_DONE;
         if (t->done) t->done(t->done_arg);
@@ -1898,7 +1930,7 @@ static void minute_check(st_rinex_task *t)
         t->purge_due = true;
         t->purge_s = now_s(t);
     }
-    purge_if_free(t);
+    purge_if_due(t);
     if (!reopen) return;
     ge_ds err = {0};
     int fd;
@@ -1957,7 +1989,7 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n)
             /* Place faite avant le premier fichier (propre au C) : disque plein au démarrage. */
             t->purge_due = true;
             t->purge_s = now_s(t);
-            purge_if_free(t);
+            purge_if_due(t);
             ge_ds err = {0};
             int fd;
             int r = open_spool(t, key, &fd, &err);
@@ -2011,7 +2043,7 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n)
         memcpy(t->last_purge, day.s, day.len + 1);
         t->purge_due = true;
         t->purge_s = s;
-        if (!t->busy) purge_now(t, &closed);
+        if (!t->listing) purge_now(t, &closed);
     }
     ge_ds_free(&day);
     {
