@@ -38,9 +38,12 @@
       racTexte: "Les fichiers plus vieux que la nouvelle durée seront supprimés du boîtier, sans retour possible :",
       racPerdu: function (j, t) { return j ? j + " jour" + (j > 1 ? "s" : "") + " de fichiers à supprimer (" + t + ")" : "aucun jour aussi vieux aujourd'hui"; },
       racInconnu: "la quantité à supprimer ne se lit pas",
+      racSuspendu: "enregistrement suspendu : rien ne sera supprimé avant sa reprise",
       racJournaux: function (n) { return "Journaux de la Station : lignes de plus de " + n + " jours ôtées tout de suite"; },
       ailleurs: "Les réglages ont changé entre-temps. Rien n'a été envoyé : relisez les durées, puis recommencez.",
       enCours: function (k, n) { return "Sortie " + k + " sur " + n + " : la Station redémarre…"; }, refusEnr: "Durée non enregistrée",
+      patience: "Un instant…", partiel: "Une partie seulement a été enregistrée",
+      dejaFait: function (l) { return "Déjà enregistré : " + l.join(" ; ") + "."; },
       retourAbsent: "La Station n'est pas revenue après son redémarrage dans le temps prévu.",
       pTitre: "Faire de la place ?", pLecture: "Calcul de ce qui serait supprimé…",
       pTexte: function (j, n, t) { return "Les fichiers plus vieux que " + j + " jours (durée de conservation la plus courte), et déjà envoyés au dépôt pour les sorties qui envoient, seront supprimés du boîtier : " + n + " fichier" + (n > 1 ? "s" : "") + ", " + t + "."; },
@@ -81,9 +84,12 @@
       racTexte: "Files older than the new period will be deleted from the box and cannot be recovered:",
       racPerdu: function (j, t) { return j ? j + " day" + (j > 1 ? "s" : "") + " of files to delete (" + t + ")" : "no day that old today"; },
       racInconnu: "the amount to delete cannot be read",
+      racSuspendu: "suspended recording: nothing is deleted until it resumes",
       racJournaux: function (n) { return "Station logs: lines older than " + n + " days removed right away"; },
       ailleurs: "The settings changed in the meantime. Nothing was sent: check the periods, then try again.",
       enCours: function (k, n) { return "Output " + k + " of " + n + ": the Station restarts…"; }, refusEnr: "Period not saved",
+      patience: "One moment…", partiel: "Only part was saved",
+      dejaFait: function (l) { return "Already saved: " + l.join("; ") + "."; },
       retourAbsent: "The Station did not come back after its restart in the expected time.",
       pTitre: "Free up space?", pLecture: "Working out what would be deleted…",
       pTexte: function (j, n, t) { return "Files older than " + j + " days (shortest retention period), and already uploaded for the outputs that upload, will be deleted from the box: " + n + " file" + (n > 1 ? "s" : "") + ", " + t + "."; },
@@ -125,7 +131,7 @@
     var out = [];
     (p.cfg && Array.isArray(p.cfg.pipelines) ? p.cfg.pipelines : []).forEach(function (c) {
       (Array.isArray(c.outputs) ? c.outputs : []).forEach(function (o) {
-        if (o.kind === "rinex" || o.kind === "file") { out.push({ pipeline: c.id, o: o }); }
+        if (o.kind === "rinex" || o.kind === "file") { out.push({ pipeline: c.id, o: o, suspendu: c.enabled === false || o.enabled === false }); }
       });
     });
     return out;
@@ -186,11 +192,13 @@
     var plusieurs = (p.cfg && Array.isArray(p.cfg.pipelines) ? p.cfg.pipelines : []).length > 1;
     var s = sorties(p).filter(function (x) { return (x.o.kind === "rinex") === rinex; });
     if (!s.length) { return S.field(nom, t.aucune, { id: base, attr: " disabled" }); }
-    return s.map(function (x, k) {
+    return s.map(function (x) {
       var freres = s.filter(function (y) { return y.pipeline === x.pipeline; }).length > 1;
       var titre = (plusieurs ? nomRecepteur(d, x.pipeline) + " · " : "") + nom + (freres ? " · " + x.o.dir : "") +
-        (x.o.enabled === false ? " · " + t.suspendu : "");
-      return S.field(titre, String(x.o.keep_days), { id: base + (k ? k + 1 : ""), attr: ' inputmode="numeric" data-rinex="' + (rinex ? 1 : 0) +
+        (x.suspendu ? " · " + t.suspendu : "");
+      // Identifiants tirés du récepteur et de la sortie : une saisie en cours reste au sien quand la liste change.
+      var id = base + "-" + esc(x.pipeline) + "-" + x.o.index;
+      return S.field(titre, String(x.o.keep_days), { id: id, bloc: id + "-bloc", attr: ' inputmode="numeric" data-rinex="' + (rinex ? 1 : 0) +
         '" data-pipeline="' + esc(x.pipeline) + '" data-index="' + x.o.index + '" data-dir="' + esc(x.o.dir) + '"' });
     }).join("");
   }
@@ -332,9 +340,12 @@
     vieux.forEach(function (j) { somme += nb(j.size) || 0; });
     return t.racPerdu(vieux.length, S.taille(somme, lg));
   }
+  var envoi = false; // un seul enregistrement à la fois, de la relecture au retour de la Station
   function enregistrer(o, d, main) {
+    if (envoi) { return; }
     var lg = o.langue(), t = T[lg], p = d.page || {};
-    var refus = function (texte) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, texte, S.fermerBtn(lg, true))); };
+    var refus = function (texte) { envoi = false; S.ouvrir(o, S.resultatHtml("err", t.refusEnr, texte, S.fermerBtn(lg, true))); };
+    var attente = function (texte) { envoi = true; S.ouvrir(o, S.resultatHtml("warn", t.conservation, texte, ""), null, true); };
     var changes = [], mal = false;
     // Seuls les champs que la personne a changés (valeur différente de celle affichée par la Station).
     main.querySelectorAll("[data-rinex]").forEach(function (f) {
@@ -342,7 +353,7 @@
       if (f.value === f.defaultValue) { return; }
       if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) { mal = true; f.setAttribute("aria-invalid", "true"); return; }
       var x = { pipeline: f.getAttribute("data-pipeline"), index: Number(f.getAttribute("data-index")), dir: f.getAttribute("data-dir"),
-        rinex: f.getAttribute("data-rinex") === "1", avant: Number(f.defaultValue), jours: v, nom: main.querySelector('label[for="' + f.id + '"]').textContent.trim() };
+        rinex: f.getAttribute("data-rinex") === "1", avant: Number(f.defaultValue), jours: v, nom: f.labels[0].textContent.trim() };
       if (x.avant !== v) { changes.push(x); }
     });
     if (mal) { refus(t.joursMal); return; }
@@ -357,25 +368,28 @@
     if (!changes.length && jv === null) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, t.rienChange, S.fermerBtn(lg, true))); return; }
     if (!changes.length) { demander([], null); return; }
     // recording_set remplace toute la sortie : les réglages sont relus avant l'envoi, et rien ne part si l'enregistrement
-    // n'est plus celui de la page.
-    Promise.all([o.api("/api/settings"), lire(o.api, "/api/records")]).then(function (r) {
-      var s = sorties({ cfg: r[0] });
+    // n'est plus celui de la page. Les fichiers, longs à parcourir, ne sont lus que pour une durée raccourcie.
+    attente(t.patience);
+    o.api("/api/settings").then(function (cfg) {
+      var s = sorties({ cfg: cfg });
       var pareils = changes.every(function (c) {
         var x = s.filter(function (y) { return y.pipeline === c.pipeline && y.o.index === c.index; })[0];
         c.sortie = x;
         return x && (x.o.kind === "rinex") === c.rinex && x.o.dir === c.dir && nb(x.o.keep_days) === c.avant;
       });
       if (!pareils) { refus(t.ailleurs); return; }
-      demander(changes, r[1]);
+      if (!changes.some(function (c) { return c.jours < c.avant; })) { demander(changes, null); return; }
+      return lire(o.api, "/api/records").then(function (rec) { demander(changes, rec); });
     }).catch(function (e) { refus(S.message(e)); });
 
     // Une durée raccourcie fait supprimer des fichiers (ou des lignes de journal) : dit et confirmé avant tout envoi.
     function demander(liste, rec) {
       var l = liste.filter(function (c) { return c.jours < c.avant; }).map(function (c) {
-        return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg);
+        return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg) + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
       });
       if (jv && (!jav || jv < jav)) { l.push(t.racJournaux(jv)); }
       if (!l.length) { envoyer(liste); return; }
+      envoi = false;
       var corps = "<p>" + esc(t.racTexte) + "</p><ul>" + l.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
       S.ouvrir(o, S.fenetreHtml(t.racTitre, corps, S.annulerBtn(lg) + S.btn(t.racOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
         var ok = dl.querySelector("[data-ok]");
@@ -383,9 +397,17 @@
       });
     }
     function envoyer(liste) {
-      var k = 0;
+      var k = 0, faits = [];
+      // Un refus après des envois réussis dit aussi ce qui est déjà enregistré.
+      function echec(texte) {
+        if (!faits.length) { refus(texte); return; }
+        envoi = false;
+        var tout = faits.length === liste.length + (jv === null ? 0 : 1);
+        S.ouvrir(o, S.resultatHtml("err", tout ? t.conservation : t.partiel, texte + " " + t.dejaFait(faits), S.fermerBtn(lg, true)));
+      }
       function suivant() {
         if (k >= liste.length) {
+          envoi = false;
           var dit = (jv === null ? [] : [t.journauxFait(jv)]).concat(liste.length ? [t.enregistreTexte(liste.map(function (c) { return t.passe(c.nom, c.avant, c.jours); }))] : []);
           S.ouvrir(o, S.resultatHtml("ok", t.enregistre, dit.join(" "), S.fermerBtn(lg, true)));
           return;
@@ -393,13 +415,18 @@
         var c = liste[k], out = c.sortie.o;
         var ch = { op: "recording_set", pipeline: c.pipeline, index: c.index, kind: c.rinex ? "rinex" : "rtcm", keep_days: c.jours };
         ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (n) { if (out[n] !== undefined && out[n] !== null) { ch[n] = out[n]; } });
-        S.ouvrir(o, S.resultatHtml("warn", t.conservation, t.enCours(k + 1, liste.length), ""), null, true);
+        attente(t.enCours(k + 1, liste.length));
         o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
-          return attendreRetour().then(function () { k++; suivant(); }, function () { refus(t.retourAbsent); });
-        }, function (e) { refus(S.message(e)); });
+          faits.push(t.passe(c.nom, c.avant, c.jours));
+          return attendreRetour().then(function () { k++; suivant(); }, function () { echec(t.retourAbsent); });
+        }, function (e) { echec(S.message(e)); });
       }
       if (jv === null) { suivant(); return; }
-      o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(suivant, function (e) { refus(S.message(e)); });
+      attente(t.patience);
+      o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(function () {
+        faits.push(t.journauxFait(jv).replace(/\.$/, ""));
+        suivant();
+      }, function (e) { refus(S.message(e)); });
     }
   }
 
@@ -450,6 +477,11 @@
     if (pl) { pl.addEventListener("click", function () { place(o, d); }); }
     var en = main.querySelector("[data-enregistrer]");
     if (en) { en.addEventListener("click", function () { enregistrer(o, d, main); }); }
+    // Champ passé à un autre récepteur par une relecture : une valeur tapée pour l'ancien ne le suit pas.
+    main.querySelectorAll("[data-rinex]").forEach(function (f) {
+      if (f.vigieDe && f.vigieDe !== f.id) { f.value = f.defaultValue; }
+      f.vigieDe = f.id;
+    });
     ssdBrancher(main, o);
     derniers = { o: o, d: d, main: main };
     if (!dejaOuverte) { atteindre(); }

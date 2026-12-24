@@ -386,7 +386,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq(await etiquette('Disques'), sys.storage.disks.length ? null : 'Vide', 'disques : étiquette d\'état selon l\'inventaire (contre-épreuve si des disques sont là)');
       const cfg = await lire('/api/settings');
       const out = cfg.pipelines[0].outputs.find((x) => x.kind === 'file');
-      eq(await main.locator('#garderRtcm').inputValue(), String(out.keep_days), 'conservation RTCM : celle de la sortie');
+      eq(await main.locator('[data-rinex="0"]').first().inputValue(), String(out.keep_days), 'conservation RTCM : celle de la sortie');
       ok(await main.locator('#garderRinex').isDisabled(), 'RINEX (aucune sortie) : éteint');
       // Journaux de la Station (propre au C) : durée enregistrée sans redémarrage, relue, notée.
       ok(!(await main.locator('#garderJournaux').isDisabled()), 'journaux de la Station : champ actif');
@@ -404,7 +404,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       ok((await dlg().innerText()).includes('lignes de plus de 30 jours'), 'journaux raccourcis : annoncé avant l\'envoi');
       ok((await lire('/api/vigie/settings')).journaux_jours !== 30, 'journaux raccourcis : rien enregistré avant la confirmation');
       await dlg().locator('[data-ok]').click();
-      await fr.locator('.app > .voile .res h2').waitFor();
+      await fr.locator('.app > .voile .res h2').filter({ hasText: 'Durées enregistrées' }).waitFor();
       ok((await fr.locator('.app > .voile .res').innerText()).includes('gardés 30 jours'), 'journaux : 30 jours enregistrés (fenêtre)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
       eq((await lire('/api/vigie/settings')).journaux_jours, 30, 'journaux : 30 jours relus (/api/vigie/settings)');
@@ -444,7 +444,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
         // Un champ par récepteur : seul le premier change, l'autre garde sa durée.
         const autre = cfg.pipelines[1], i2 = autre.outputs.find((x) => x.kind === 'file');
         eq(await main.locator('[data-rinex="0"]').count(), cfg.pipelines.length, 'conservation : un champ par récepteur');
-        await main.locator('#garderRtcm').fill(String(out.keep_days - 1));
+        await main.locator('[data-rinex="0"]').first().fill(String(out.keep_days - 1));
         await main.locator('[data-enregistrer]').click();
         await dlg().locator('[data-ok]').waitFor({ timeout: 20000 });
         ok((await dlg().innerText()).includes(out.keep_days + ' → ' + (out.keep_days - 1) + ' jours'), 'conservation raccourcie : annoncée avant l\'envoi');

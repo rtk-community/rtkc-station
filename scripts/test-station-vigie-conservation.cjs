@@ -31,7 +31,7 @@ const rtcm = (index, dir, keep_days, plus) => ({ kind: 'file', index, dir, keep_
 // Station simulée : trois récepteurs aux durées différentes, le troisième avec un enregistrement suspendu.
 function station() {
   const entree = (k) => [{ kind: 'serial', device: '/dev/ttyACM' + k, baud: 115200, label: 'série' }];
-  const s = { envois: [], coupures: 0, journaux: 30, pipelines: [
+  const s = { envois: [], lus: [], retard: 0, refuser: null, coupures: 0, journaux: 30, pipelines: [
     { id: 'toit', inputs: entree(0), station: {}, outputs: [rinex(0, 'r-toit', 7), rtcm(1, 'f-toit', 14)] },
     { id: 'mat', inputs: entree(1), station: {}, outputs: [rinex(0, 'r-mat', 90)] },
     { id: 'banc', inputs: entree(2), station: {}, outputs: [rinex(0, 'r-banc', 60, { enabled: false })] }] };
@@ -49,9 +49,11 @@ function station() {
     }
     return {};
   };
+  // null : refusé par la Station (récepteur choisi par « refuser »).
   s.ecrire = (chemin, corps) => {
     s.envois.push([chemin, corps]);
     const c = corps.change;
+    if (c && c.pipeline === s.refuser) return null;
     if (chemin === '/api/vigie/settings') { s.journaux = corps.journaux_jours; return {}; }
     s.pipelines.find((q) => q.id === c.pipeline).outputs.find((o) => o.index === c.index).keep_days = c.keep_days;
     s.coupures = 1; // la Station redémarre : une lecture d'état refusée, puis elle revient
@@ -66,12 +68,17 @@ async function ouvrir(nav, s, page, langue) {
   const pr = await ctx.newPage();
   pr.setDefaultTimeout(15000);
   pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
-  await ctx.route('**/*', (r) => {
+  await ctx.route('**/*', async (r) => {
     const q = r.request(), u = new URL(q.url());
     if (u.origin !== BASE) return r.abort();
     if (u.pathname.startsWith('/api/')) {
-      if (q.method() !== 'GET') return r.fulfill({ json: s.ecrire(u.pathname, q.postDataJSON()) });
+      if (q.method() !== 'GET') {
+        const rep = s.ecrire(u.pathname, q.postDataJSON());
+        return rep ? r.fulfill({ json: rep }) : r.fulfill({ status: 422, json: { error: 'essai', message: 'refus simulé' } });
+      }
       if (u.pathname === '/api/status' && s.coupures > 0) { s.coupures--; return r.fulfill({ status: 503, json: {} }); }
+      s.lus.push(u.pathname);
+      if (s.retard && /^\/api\/(settings|records)$/.test(u.pathname)) await new Promise((f) => setTimeout(f, s.retard));
       return r.fulfill({ json: s.lire(u.pathname) });
     }
     const nom = path.basename(u.pathname), f = nom === 'pages.js' ? PAGES : path.join(VIGIE, nom);
@@ -167,6 +174,93 @@ async function disques(nav) {
   await ctx.close();
 }
 
+// Lectures lentes (carte mémoire) : dès le clic, la page attend et un second clic n'envoie rien de plus.
+async function lenteur(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  const clic = () => main.locator('[data-enregistrer]').evaluate((b) => b.click()), q = bloc.locator(FEN);
+  await champ(main, 'mat', 0).fill('120');
+  s.retard = 1500; s.lus = [];
+  await clic();
+  ok(await q.count() === 1 && !(await q.locator('button').count()), 'lecture lente : la fenêtre d\'attente s\'ouvre dès le clic');
+  await clic();
+  await resultat(bloc);
+  eq(s.envois.map((x) => x[1].change.keep_days), [120], 'lecture lente, deux clics : un seul envoi');
+  await ctx.close();
+}
+
+// Les fichiers ne sont parcourus que pour une durée raccourcie.
+async function lectures(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  s.pendant = [];
+  await champ(main, 'mat', 0).fill('120');
+  s.lus = [];
+  const avant = s.ecrire;
+  s.ecrire = (c, x) => { s.pendant.push(...s.lus); return avant(c, x); };
+  await main.locator('[data-enregistrer]').click();
+  await resultat(bloc);
+  eq(s.pendant.filter((c) => /settings$|records$/.test(c)), ['/api/settings'], 'durée allongée : réglages relus, fichiers non parcourus');
+  await ctx.close();
+}
+
+// Enregistrement ou récepteur suspendu : la purge attend la reprise, la fenêtre le dit.
+async function suspendu(nav) {
+  const s = station();
+  s.pipelines[1].enabled = false;
+  const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  for (const [id, quoi] of [['banc', 'enregistrement'], ['mat', 'récepteur']]) {
+    await champ(main, id, 0).fill('20');
+    await main.locator('[data-enregistrer]').click();
+    const q = bloc.locator(FEN);
+    await q.locator('[data-ok]').waitFor();
+    ok((await q.innerText()).includes('rien ne sera supprimé avant sa reprise'), quoi + ' suspendu : suppression annoncée à la reprise');
+    await q.locator('[data-fermer]').click();
+    await q.waitFor({ state: 'detached' });
+  }
+  await ctx.close();
+  const p = await ouvrir(nav, s, 'reglages-r3.html', 'fr'), jours = p.main.locator('[data-k="banc:keep_days"]');
+  await jours.fill('20'); await jours.press('Tab');
+  await p.main.locator('[data-ra="enregistrer"]').first().click();
+  const dlg = p.bloc.locator('dialog.voile[open]');
+  await dlg.waitFor();
+  ok((await dlg.innerText()).includes('à sa reprise'), 'récepteur 3, enregistrement suspendu : suppression annoncée à la reprise');
+  await p.ctx.close();
+}
+
+// Liste changée pendant la saisie (relecture de 15 s) : une valeur tapée ne passe pas à un autre récepteur.
+async function listeChangee(nav) {
+  const relue = async (pr) => { await pr.waitForResponse((r) => r.url().endsWith('/api/records'), { timeout: 30000 }); await pr.waitForTimeout(500); };
+  let s = station(), p = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  await champ(p.main, 'mat', 0).fill('120');
+  await champ(p.main, 'banc', 0).fill('200');
+  await p.main.locator('h1').click();
+  s.pipelines.splice(1, 1);
+  await relue(p.bloc.page());
+  eq(await valeurs(p.main), [['1 · Toit nord · Fichiers RINEX (jours)', '7'], ['2 · Banc · Fichiers RINEX (jours) · suspendu', '200'],
+    ['1 · Toit nord · RTCM brut (jours)', '14']], 'récepteur retiré : chaque saisie reste à son récepteur');
+  await p.ctx.close();
+  s = station(); p = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  await champ(p.main, 'mat', 0).fill('120');
+  await p.main.locator('h1').click();
+  s.pipelines.splice(1, 1, { ...s.pipelines[1], id: 'neuf' });
+  await relue(p.bloc.page());
+  eq(await champ(p.main, 'neuf', 0).inputValue(), '90', 'récepteur remplacé : le nouveau garde sa durée');
+  await p.ctx.close();
+}
+
+// Un envoi refusé après d'autres réussis : la fenêtre dit ce qui est déjà enregistré.
+async function partiel(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  s.refuser = 'mat';
+  await champ(main, 'toit', 0).fill('70');
+  await champ(main, 'mat', 0).fill('120');
+  await main.locator('#garderJournaux').fill('60');
+  await main.locator('[data-enregistrer]').click();
+  const dit = await resultat(bloc);
+  ok(dit.includes('Une partie seulement') && dit.includes('gardés 60 jours') && dit.includes('Toit nord · Fichiers RINEX (jours) : 7 → 70 jours') &&
+    !dit.includes('Mât sud'), 'refus en cours de route : ce qui est déjà enregistré est dit');
+  await ctx.close();
+}
+
 async function unSeul(nav) {
   const s = station();
   s.pipelines = [s.pipelines[0]];
@@ -182,6 +276,40 @@ async function unSeul(nav) {
     ok((await q.innerText()).includes('2 days of files to delete'), 'anglais : quantité à supprimer annoncée');
   }
   await ctx.close();
+}
+
+// Page « Récepteur 2 » restée ouverte pendant que la durée change ailleurs (90 puis 365 jours).
+async function recepteurPerime(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'reglages-r2.html', 'fr');
+  const bouton = main.locator('[data-ra="enregistrer"]').first();
+  const envoye = () => bloc.page().waitForFunction(() => !document.querySelector('[data-ra="enregistrer"]'));
+  const sortie = s.pipelines[1].outputs[0];
+  await main.locator('[data-k="mat:format"]').selectOption('4.02');
+  sortie.keep_days = 365;
+  await bouton.click();
+  await envoye();
+  eq(s.envois.map((x) => [x[1].change.version, x[1].change.keep_days]), [['4.02', 365]], 'récepteur 2, format seul changé : la durée changée ailleurs reste');
+  await ctx.close();
+
+  const p = await ouvrir(nav, s, 'reglages-r2.html', 'fr'), jours = p.main.locator('[data-k="mat:keep_days"]');
+  const b2 = p.main.locator('[data-ra="enregistrer"]').first(), d2 = p.bloc.locator('dialog.voile[open]');
+  s.envois = [];
+  sortie.keep_days = 500;
+  await jours.fill('400'); await jours.press('Tab');
+  s.retard = 800;
+  await b2.click();
+  ok(await b2.isDisabled(), 'récepteur 2, relecture en cours : bouton éteint');
+  await d2.waitFor();
+  ok(/500 jours.*plus de 400 jours/.test(await d2.innerText()), 'récepteur 2 : raccourcissement mesuré sur la durée actuelle');
+  eq(s.envois, [], 'récepteur 2 : rien avant la confirmation');
+  await d2.locator('[data-non]').click();
+  // Un autre enregistrement a pris la place : rien ne part et la page le dit.
+  s.retard = 0;
+  sortie.dir = 'r-autre';
+  await b2.click();
+  await p.main.getByText('a été remplacé entre-temps').waitFor();
+  eq(s.envois, [], 'récepteur 2, enregistrement remplacé ailleurs : rien ne part');
+  await p.ctx.close();
 }
 
 async function recepteur(nav) {
@@ -210,7 +338,10 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, unSeul, recepteur]) { await f(nav); }
+    for (const f of [disques, lenteur, lectures, suspendu, listeChangee, partiel, unSeul, recepteur, recepteurPerime]) {
+      // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
+      try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
+    }
   } finally { await nav.close(); }
   console.log(`${n} vérifications, ${echecs} échec(s)`);
   process.exit(echecs ? 1 : 0);
