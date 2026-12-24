@@ -8,6 +8,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/resource.h>
@@ -240,6 +241,7 @@ static uint32_t cl_keep = 3650;
 /* Place du disque simulée et tour de la tâche (0 : 60 s), changés par les essais du disque plein. */
 static bool (*cl_low)(void *, const char *);
 static uint32_t cl_flush;
+static int64_t (*cl_mono)(void *); /* horloge monotone des tâches de pa_task */
 
 typedef struct {
     uint8_t **f;
@@ -1303,7 +1305,8 @@ static void pa_task(cl_env *e)
 {
     const char *faux = getenv("ST_FAUX_RCLONE");
     st_rinex_task_opts o = {.base = e->b, .cfg = &e->c, .status = &e->st, .clock = cl_task_clock,
-                            .rclone = faux ? faux : "faux-rclone", .label = "base/rinex", .heure = pa_sonde};
+                            .rclone = faux ? faux : "faux-rclone", .label = "base/rinex", .heure = pa_sonde,
+                            .mono = cl_mono, .low_space = cl_low};
     e->t = st_rinex_task_start(&o);
     cl_spin(e, 0);
 }
@@ -1913,8 +1916,428 @@ static void c_antenne_attente(void)
     }
 }
 
+/* ==== Croisements : disque plein, envois en panne, heure sûre et parties ======================= */
+/* Obstacle à la place d'un tampon ou d'un jour : l'ouverture échoue, comme sur un disque plein. */
+static void pa_wall(const cl_env *e, const char *rel, bool up)
+{
+    char p[1200];
+    snprintf(p, sizeof p, "%s/%s", e->dir, rel);
+    if (up)
+        srx_mkdir_p(p);
+    else
+        C_CHECK(rmdir(p) == 0, "obstacle levé");
+}
+
+/* Taille des fichiers limitée (0 : comme avant), comme un disque plein au milieu d'une écriture. */
+static void pa_limit(rlim_t max)
+{
+    static struct rlimit was;
+    static void (*old)(int);
+    if (max) {
+        getrlimit(RLIMIT_FSIZE, &was);
+        old = signal(SIGXFSZ, SIG_IGN);
+        C_CHECK(setrlimit(RLIMIT_FSIZE, &(struct rlimit){.rlim_cur = max, .rlim_max = was.rlim_max}) == 0,
+                "taille des fichiers limitée");
+    } else {
+        setrlimit(RLIMIT_FSIZE, &was);
+        signal(SIGXFSZ, old);
+    }
+}
+
+/* Toutes les époques ont-elles le même nombre de satellites (aucune n'est coupée) ? */
+static bool pa_whole(const cl_env *e, const char *rel)
+{
+    char *s = pa_read(e, rel);
+    int was = 0;
+    bool ok = s != nullptr;
+    for (const char *p = s; ok && (p = strstr(p, "\n> ")) != nullptr; p++) {
+        int flag = 0, sats = 0;
+        ok = sscanf(p, "\n> %*d %*d %*d %*d %*d %*f %d %d", &flag, &sats) == 2 && sats > 0 && (!was || sats == was);
+        was = sats;
+    }
+    free(s);
+    return ok && was;
+}
+
+#define PA_TAMPON PA_JOUR "/.spool-1796223600.rtcm"
+
+/* Disque plein pendant l'attente de l'heure, puis à l'ouverture du premier tampon : les trames restent
+ * en attente, même après un arrêt, et tout est publié quand la place revient. */
+static void c_attente_disque_plein(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-plein", nullptr, ST_HORLOGE_NON_SYNCHRO), "attente, disque plein : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 14);
+    pa_limit(100);
+    cl_feed(&e, CL_H1 + 15, CL_H1 + 16);
+    C_CHECK(!strcmp(e.st.state, "error"), "attente, disque plein : dit");
+    pa_limit(0);
+    cl_feed(&e, CL_H1 + 17, CL_H1 + 19);
+    C_CHECK(!strcmp(e.st.state, "writing") && !e.st.last_error, "attente : l'erreur part quand la place revient");
+    pa_wall(&e, PA_TAMPON, true);
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 21);
+    C_CHECK(!strcmp(e.st.state, "error") && pa_left(&e, ".attente-") == 1, "relecture, disque plein : trames gardées");
+    /* Fin de la tâche (réglage changé) puis arrêt du programme : rien d'oublié. */
+    pa_end(&e, false);
+    C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, "_MO.rnx") == 0, "relecture, arrêt : attente laissée");
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 22, CL_H1 + 23);
+    pa_end(&e, true);
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 24, CL_H1 + 25);
+    pa_wall(&e, PA_TAMPON, false);
+    cl_feed(&e, CL_H1 + 26, CL_H1 + 26);
+    C_CHECK(pa_left(&e, ".spool-") == 0, "relecture : pas de nouvel essai avant une minute");
+    cl_task_ms += 70000;
+    cl_feed(&e, CL_H1 + 27, CL_H1 + 29);
+    C_CHECK(!strcmp(e.st.state, "writing") && !e.st.last_error && pa_left(&e, ".attente-") == 0,
+            "relecture : reprise quand la place revient");
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 18 && pa_left(&e, "_MO.rnx") == 1 && pa_whole(&e, PA_OBS),
+            "attente, disque plein : tout est publié");
+    cl_stop(&e);
+}
+
+/* Disque plein au milieu de la relecture : le tampon reste coupé à une fin de trame, la suite attend. */
+static void c_attente_ecriture_coupee(void)
+{
+    for (int arret = 0; arret < 2; arret++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "cr-coupee", nullptr, ST_HORLOGE_NON_SYNCHRO), "relecture coupée : tâche démarrée");
+        if (!e.t) return;
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 29);
+        char p[1200];
+        DIR *d = opendir(e.dir);
+        struct stat sb = {0};
+        for (const struct dirent *f; d && (f = readdir(d));)
+            if (!strncmp(f->d_name, ".attente-", 9)) {
+                snprintf(p, sizeof p, "%s/%s", e.dir, f->d_name);
+                (void)stat(p, &sb);
+            }
+        if (d) closedir(d);
+        C_CHECK(sb.st_size > 4000, "relecture coupée : trames en attente");
+        pa_wall(&e, PA_TAMPON, true);
+        pa_etat = ST_HORLOGE_SYNCHRO;
+        cl_feed(&e, CL_H1 + 30, CL_H1 + 31);
+        pa_wall(&e, PA_TAMPON, false);
+        cl_task_ms += 70000;
+        pa_limit((rlim_t)sb.st_size / 2 + 7);
+        pa_eph_n(&e, GC_GPS, 1); /* une trame sans mesure, pour le nouvel essai ; elle est perdue */
+        C_CHECK(!strcmp(e.st.state, "error") && pa_left(&e, ".attente-") == 1 && pa_left(&e, ".spool-") == 1,
+                "relecture coupée : le reste attend");
+        if (arret) {
+            pa_end(&e, true);
+            pa_limit(0);
+            st_rinex_status_free(&e.st);
+            e.st = (st_rinex_status){.state = "waiting_data"};
+            pa_task(&e);
+        } else {
+            pa_limit(0);
+        }
+        cl_task_ms += 70000;
+        cl_feed(&e, CL_H1 + 32, CL_H1 + 34);
+        C_CHECK(!strcmp(e.st.state, "writing") && !e.st.last_error && pa_left(&e, ".attente-") == 0,
+                "relecture coupée : reprise");
+        pa_end(&e, false);
+        C_CHECK(pa_epochs(&e, PA_OBS) == 25 && pa_whole(&e, PA_OBS), "relecture coupée : aucune époque perdue ni coupée");
+        cl_stop(&e);
+    }
+}
+
+/* Partie 2 impossible à ouvrir : rouverte à la minute comme partie 2, même si le numéro de station est
+ * revenu à celui de la partie 1, qui attend sa publication ; un essai raté ne consomme pas de partie. */
+static void c_reouverture_partie(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-partie", nullptr, ST_HORLOGE_SYNCHRO), "partie rouverte : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    char jour[1200], cote[1200];
+    snprintf(jour, sizeof jour, "%s/" PA_JOUR, e.dir);
+    snprintf(cote, sizeof cote, "%s/cote", e.dir);
+    C_CHECK(rename(jour, cote) == 0 && srx_write(jour, "x", 1), "partie rouverte : jour inaccessible");
+    cl_id = 5;
+    cl_feed(&e, CL_H1 + 17, CL_H1 + 18);
+    C_CHECK(!strcmp(e.st.state, "error"), "partie rouverte : partie 2 refusée");
+    C_CHECK(unlink(jour) == 0 && rename(cote, jour) == 0, "partie rouverte : jour revenu");
+    cl_id = 0;
+    pa_limit(100);
+    cl_task_ms += 70000;
+    cl_feed(&e, CL_H1 + 80, CL_H1 + 82);
+    pa_limit(0);
+    C_CHECK(pa_left(&e, "-2.") == 0 && pa_left(&e, "-3.") == 0, "partie rouverte : essai raté, rien de laissé");
+    cl_task_ms += 70000;
+    cl_feed(&e, CL_H1 + 150, CL_H1 + 154);
+    C_CHECK(!strcmp(e.st.state, "writing") && pa_left(&e, "-2.rtcm") == 1 && pa_left(&e, "-3.") == 0,
+            "partie rouverte : c'est la partie 2");
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+    (void)st_rinex_task_retry_now(e.t);
+    cl_spin(&e, 20);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 6, "partie rouverte : deux parties publiées");
+    cl_stop(&e);
+}
+
+/* Trames en attente et disque plein : sans heure sûre, aucun jour n'est purgé (l'âge n'est pas connu) ;
+ * l'heure venue, la place est faite, et ni l'attente ni l'heure relue ne sont touchées. */
+static void c_attente_purge(void)
+{
+    cl_keep = 30;
+    cl_low = low_sim;
+    low_on = true;
+    low_until = nullptr;
+    cl_env e;
+    bool ok = pa_start(&e, "cr-purge", "depot:base", ST_HORLOGE_NON_SYNCHRO);
+    cl_keep = 3650;
+    C_CHECK(ok, "attente, purge : tâche démarrée");
+    if (!e.t) return;
+    put(e.dir, "20261001", "vieux.rnx");
+    put(e.dir, "20261130", "recent.rnx");
+    old_day(&e, "20261101", CL_H1 - 31 * 86400LL);
+    cl_task_ms = (CL_H1 + 60 + 365 * 86400LL) * 1000; /* horloge fausse, un an trop loin */
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 14);
+    cl_task_ms += 70000;
+    cl_feed(&e, CL_H1 + 15, CL_H1 + 19);
+    C_CHECK(there("%s/%s", e.dir, "20261001") && there("%s/%s", e.dir, "20261130") &&
+                there("%s/%s", e.dir, "20261101"),
+            "attente, purge : rien d'effacé sans heure sûre");
+    cl_task_ms = (CL_H1 + 60) * 1000;
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    C_CHECK(!there("%s/%s", e.dir, "20261001") && !there("%s/%s", e.dir, "20261101") &&
+                there("%s/%s", e.dir, "20261130"),
+            "attente, purge : place faite à la bonne date, l'heure venue");
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 15 && pa_left(&e, ".attente-") == 0, "attente, purge : aucune trame perdue");
+    low_on = false;
+    cl_low = nullptr;
+    cl_stop(&e);
+}
+
+/* Envoi tenu par un dépôt muet, trames en attente derrière lui : la place est faite quand même. */
+static void c_attente_purge_envoi(void)
+{
+    cl_keep = 30;
+    cl_env e;
+    bool ok = gate_start(&e, "cr-tenu");
+    cl_keep = 3650;
+    C_CHECK(ok, "attente, envoi tenu : tâche démarrée");
+    if (!e.t) return;
+    pa_end(&e, true);
+    char p[700], porte[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "", 0), "consigne");
+    snprintf(porte, sizeof porte, "%s/porte", e.racine);
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_task_ms = (CL_H1 - 60) * 1000;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 - 80, CL_H1 - 70);
+    pa_end(&e, true); /* tampon de 14 h laissé */
+    pa_etat = ST_HORLOGE_NON_SYNCHRO;
+    cl_task_ms = (CL_H1 - 60) * 1000; /* 14 h encore en cours : pas de reprise au démarrage */
+    st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = porte,
+                            .label = "base/rinex", .heure = pa_sonde, .low_space = low_sim};
+    e.t = st_rinex_task_start(&o);
+    cl_spin(&e, 0);
+    cl_task_ms = (CL_H1 + 60) * 1000;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 14);
+    old_day(&e, "20261101", CL_H1 - 31 * 86400LL);
+    gate(&e, true);
+    C_CHECK(st_rinex_task_retry_now(e.t), "attente, envoi tenu : reprise lancée");
+    snprintf(p, sizeof p, "%s/20261202/BASE00FRA_R_20263361400_01H_01S_MO.rnx", e.dir);
+    for (int k = 0; k < 5000 && !there("%s%s", p, ""); k++) cl_turn(e.b);
+    low_on = true;
+    low_until = "20261101";
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_task_ms += 70000;
+    feed_until_gone(&e, CL_H1 + 15, CL_H1 + 19, "20261101");
+    C_CHECK(!st_rinex_task_idle(e.t) && pa_left(&e, ".attente-") == 1, "attente, envoi tenu : relecture suspendue");
+    C_CHECK(!there("%s/%s", e.dir, "20261101"), "attente, envoi tenu : place faite quand même");
+    C_CHECK(there("%s%s", p, ""), "attente, envoi tenu : heure en cours d'envoi gardée");
+    low_on = false;
+    gate(&e, false);
+    cl_spin(&e, 20);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 10 && pa_left(&e, ".attente-") == 0 && pa_left(&e, ".spool-") == 0,
+            "attente, envoi tenu : aucune trame perdue");
+    cl_stop(&e);
+}
+
+/* Deux parties laissées en tampon hier par un arrêt, tâche prête à les reprendre demain. */
+static bool pa_deux_parties(cl_env *e, const char *nom, const char *push)
+{
+    if (!pa_start(e, nom, push, ST_HORLOGE_SYNCHRO)) return false;
+    pa_end(e, true);
+    e->c.push = nullptr;
+    char s1[] = "ANT_UN          NONE", s2[] = "ANT_DEUX        NONE";
+    st_station_rewrite a1 = {.antenna = s1}, a2 = {.antenna = s2};
+    e->c.station = &a1;
+    pa_task(e);
+    cl_feed(e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(e, true);
+    e->c.station = &a2;
+    pa_task(e);
+    cl_feed(e, CL_H1 + 20, CL_H1 + 24);
+    pa_end(e, true);
+    e->c.station = nullptr;
+    e->c.push = push;
+    cl_task_ms = (CL_H1 + 86400) * 1000;
+    return pa_left(e, ".spool-") == 4; /* deux tampons, deux antennes */
+}
+
+/* « Supprimer le jour » pendant l'envoi de sa partie 1 : ni erreur, ni jour qui revient, partie 2 sautée. */
+static void c_reprise_suppression(void)
+{
+    cl_env e;
+    C_CHECK(gate_start(&e, "cr-suppr"), "jour supprimé : dépôt prêt");
+    if (!e.t) return;
+    cl_stop(&e);
+    C_CHECK(pa_deux_parties(&e, "cr-suppr", "depot:base"), "jour supprimé : deux tampons laissés");
+    char p[700];
+    static const char SH[] = "#!/bin/sh\n"
+                             "while [ -e \"$FAUX_RCLONE_DIR/attente\" ]; do sleep 0.05; done\n"
+                             "exec \"$ST_FAUX_SUITE\" \"$@\"\n";
+    snprintf(p, sizeof p, "%s/porte", e.racine);
+    C_CHECK(srx_write(p, SH, sizeof SH - 1) && chmod(p, 0755) == 0, "jour supprimé : doublure écrite");
+    gate(&e, true);
+    ge_ds_free(&cl_log);
+    st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = p,
+                            .label = "base/rinex", .heure = pa_sonde};
+    e.t = st_rinex_task_start(&o);
+    for (int k = 0; k < 5000 && pa_left(&e, "_MO.rnx") == 0; k++) cl_turn(e.b);
+    for (int k = 0; k < 50; k++) cl_turn(e.b); /* envoi commencé */
+    C_CHECK(!st_rinex_task_idle(e.t) && pa_left(&e, "_MO.rnx") == 1, "jour supprimé : envoi de la partie 1 tenu");
+    snprintf(p, sizeof p, "%s/" PA_JOUR, e.dir);
+    srx_rm_rf(p);
+    gate(&e, false);
+    cl_spin(&e, 20);
+    C_CHECK(!e.st.last_error && !e.st.failed_recoveries && !e.st.last_failure.message, "jour supprimé : aucune erreur");
+    C_CHECK(!there("%s/%s", e.dir, PA_JOUR), "jour supprimé : il ne revient pas");
+    C_CHECK(has_text(&cl_log, "supprimé pendant sa reprise"), "jour supprimé : dit au journal");
+    cl_stop(&e);
+}
+
+/* Efface le jour au troisième relevé d'horloge du fil de calcul : juste avant l'écriture du RINEX. */
+static char cr_jour[1200];
+static pthread_t cr_boucle;
+static _Atomic int cr_releves;
+static int64_t cr_mono(void *arg)
+{
+    if (!pthread_equal(pthread_self(), cr_boucle) && atomic_fetch_add(&cr_releves, 1) == 2) srx_rm_rf(cr_jour);
+    return st_rinex_mono_default(arg);
+}
+
+static void c_reprise_suppression_calcul(void)
+{
+    cl_env e;
+    C_CHECK(pa_deux_parties(&e, "cr-calcul", nullptr), "jour supprimé, calcul : deux tampons laissés");
+    snprintf(cr_jour, sizeof cr_jour, "%s/" PA_JOUR, e.dir);
+    cr_boucle = pthread_self();
+    atomic_store(&cr_releves, 0);
+    cl_mono = cr_mono;
+    pa_task(&e);
+    cl_spin(&e, 20);
+    cl_mono = nullptr;
+    C_CHECK(atomic_load(&cr_releves) > 2, "jour supprimé, calcul : effacé en plein calcul");
+    C_CHECK(!e.st.last_error && !e.st.failed_recoveries, "jour supprimé, calcul : aucune erreur");
+    C_CHECK(!there("%s/%s", e.dir, PA_JOUR), "jour supprimé, calcul : il ne revient pas");
+    cl_stop(&e);
+}
+
+static ino_t pa_ino(const cl_env *e, const char *rel)
+{
+    char p[1200];
+    struct stat sb = {0};
+    snprintf(p, sizeof p, "%s/%s", e->dir, rel);
+    return stat(p, &sb) == 0 ? sb.st_ino : 0;
+}
+
+/* Dépôt en panne, deux parties de la même heure : chacune est renvoyée telle quelle. */
+static void c_parties_en_panne(void)
+{
+    cl_env e;
+    C_CHECK(pa_deux_parties(&e, "cr-panne", "depot:base"), "parties, panne : deux tampons laissés");
+    char p[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "fail base\n", 10), "parties, panne : dépôt en panne");
+    pa_task(&e);
+    ino_t i1 = pa_ino(&e, PA_OBS), i2 = pa_ino(&e, PA_OBS2);
+    C_CHECK(i1 && i2 && e.st.failed_recoveries == 2, "parties, panne : publiées, envois en échec");
+    for (int k = 0; k < 2; k++) {
+        C_CHECK(st_rinex_task_retry_now(e.t), "parties, panne : réessai");
+        cl_spin(&e, 20);
+    }
+    C_CHECK(e.st.failed_recoveries == 6 && pa_ino(&e, PA_OBS) == i1 && pa_ino(&e, PA_OBS2) == i2,
+            "parties, panne : aucune des deux réécrite");
+    C_CHECK(srx_write(p, "", 0) && st_rinex_task_retry_now(e.t), "parties, panne : dépôt revenu");
+    cl_spin(&e, 20);
+    C_CHECK(pa_left(&e, ".spool-") == 0 && pa_ino(&e, PA_OBS) == i1 && pa_ino(&e, PA_OBS2) == i2,
+            "parties, panne : les deux envoyées");
+    C_CHECK(there("%s/depot/base/%s", e.depot, PA_OBS) && there("%s/depot/base/%s", e.depot, PA_OBS2),
+            "parties, panne : les deux au dépôt");
+    cl_stop(&e);
+}
+
+/* Numéro changé juste avant l'heure, dépôt lent et en panne : la partie qui attendait son tour est publiée
+ * dès la fin de l'envoi, même quand les reprises sont espacées. */
+static void c_partie_sans_attente(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-attend", "depot:base", ST_HORLOGE_SYNCHRO), "partie sans attente : tâche démarrée");
+    if (!e.t) return;
+    char p[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "sleep 0.3\nfail base\n", 20), "partie sans attente : dépôt lent, en panne");
+    static const char *const obs2[] = {PA_OBS2, PA_JOUR "/BASE00FRA_R_20263361600_01H-2_01S_MO.rnx",
+                                       PA_JOUR "/BASE00FRA_R_20263361700_01H-2_01S_MO.rnx"};
+    for (int h = 0; h < 3; h++) {
+        int64_t fin = CL_H1 + 3600 * (h + 1);
+        cl_task_ms = (fin - 5) * 1000;
+        pa_push(&e, h % 2 ? 5 : 0, fin - 10, fin - 4);
+        pa_push(&e, h % 2 ? 0 : 5, fin - 3, fin + 3);
+        cl_spin(&e, 20);
+        cl_spin(&e, 20);
+        C_CHECK(pa_epochs(&e, obs2[h]) == 3, "partie sans attente : publiée malgré le dépôt en panne");
+    }
+    cl_stop(&e);
+}
+
+/* Seule la partie 2 d'un jour trop vieux n'a pas été envoyée : le jour est gardé, son fichier nommé. */
+static void c_partie_jamais_envoyee(void)
+{
+    char dir[512];
+    srx_base(dir, sizeof dir, "cr-jamais");
+    srx_rm_rf(dir);
+    st_rinex_settings c = {.dir = dir, .version = 3.04, .period = ST_RINEX_HOURLY, .interval_s = 1,
+                           .marker = "BASE00FRA", .push = "depot:base"};
+    put(dir, PA_JOUR, PA_BASE "_01S_MO.rnx");
+    put(dir, PA_JOUR, PA_BASE "-2_01S_MO.rnx");
+    put(dir, PA_JOUR, ".spool-1796223600-2.rtcm");
+    put(dir, PA_JOUR, ".spool-1796223600-2.meta");
+    ge_ds noms = {0};
+    int fd = st_ad_open(dir);
+    C_CHECK(fd >= 0 && st_rinex_day_unsent(&c, fd, PA_JOUR, &noms) == 1 && noms.s &&
+                !strcmp(noms.s, PA_BASE "-2_01S_MO.rnx"),
+            "partie jamais envoyée : comptée, son fichier nommé");
+    if (fd >= 0) close(fd);
+    ge_ds_free(&noms);
+    srx_rm_rf(dir);
+}
+
 static void c_parties(void)
 {
+    c_attente_disque_plein();
+    c_attente_ecriture_coupee();
+    c_reouverture_partie();
+    c_attente_purge();
+    c_attente_purge_envoi();
+    c_reprise_suppression();
+    c_reprise_suppression_calcul();
+    c_parties_en_panne();
+    c_partie_sans_attente();
+    c_partie_jamais_envoyee();
     c_attente_limite();
     c_attente_age();
     c_heure_quatre();
