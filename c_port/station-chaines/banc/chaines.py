@@ -605,6 +605,34 @@ def essai_meme_heure():
              (lambda r: (r[0], len(r[1]), r[2]))(cas(3599.0, 3600.0, True)))
 
 
+# Écart C voulu (st_route.h, st_router, 2) : quand aucune entrée n'était active, la première trame prise
+# sur une autre chaîne part déjà avec l'identifiant de cette entrée ; le Rust l'envoie avec celui de la
+# chaîne, puis change. Ici « suit » lit « serie » (identifiant 3 reçu, 0 diffusé). Le relevé du Rust est
+# récrit pour cette seule trame, et pour le compte des trames récrites ; tout le reste est comparé tel quel.
+PREMIERE_TRAME = {('fichier-serie', 'rover0'), ('fichier-serie', 'etat')}
+
+
+def crc24q(b):
+    c = 0
+    for o in b:
+        c ^= o << 16
+        for _ in range(8):
+            c = (c << 1) ^ (0x1864CFB if c & 0x800000 else 0)
+    return c.to_bytes(3, 'big')
+
+
+def premiere_trame(k, r):
+    """Relevé du Rust `r` (point `k`) avec la première trame telle que le C doit l'envoyer. Un relevé qui
+    n'a pas la forme connue est rendu tel quel : il fait alors un écart."""
+    if k == 'etat':
+        return [dict(p, rewritten=p['rewritten'] + 1) if p['id'] == 'suit' else p for p in r]
+    n = 6 + ((r[1] & 3) << 8 | r[2]) if r and len(r) > 6 else 0
+    if not n or r[:1] != b'\xd3' or (r[4] & 15, r[5]) != (0, 3) or r[n - 3:n] != crc24q(r[:n - 3]):
+        return r
+    t = r[:5] + b'\0' + r[6:n - 3]
+    return t + crc24q(t) + r[n:]
+
+
 class Scenario:
     """Une configuration et ses pairs, joués avec un exécutable."""
 
@@ -695,6 +723,10 @@ class Scenario:
         for k in sorted(set(a) | set(b)):
             # écart voulu des noms (NOMS ; au rejeu figé : jugé contre le relevé du Rust de la référence)
             p = f'{self.nom} : {k}'
+            if (self.nom, k) in PREMIERE_TRAME:
+                JUGE.ecart('première trame d\'une autre chaîne', lambda r, c, cmp, k=k, p=p:
+                           (premiere_trame(k, noms(p, r, c, cmp)), c), p, a.get(k), b.get(k), comparer)
+                continue
             JUGE.ecart('noms du produit', lambda r, c, cmp, p=p: (noms(p, r, c, cmp), c), p, a.get(k), b.get(k), comparer)
 
 

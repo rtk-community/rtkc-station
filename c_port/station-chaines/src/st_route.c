@@ -520,6 +520,7 @@ struct st_router {
     alt_proc *alt;
     size_t n_alt;
     bool has_complete;
+    bool herite; /* comportement de l'oracle Rust (essais de parité seulement) */
     st_completer comp;
     uint32_t seen_other[16];
     size_t n_seen_other;
@@ -546,13 +547,30 @@ static bool input_of(const st_router *r, size_t *out)
     return false;
 }
 
+/* Traitement (position, identifiant) des trames de l'entrée `i`. */
+static st_processor *proc_of(st_router *r, size_t i)
+{
+    for (size_t k = 0; k < r->n_alt; k++)
+        if (r->alt[k].input == i) return r->alt[k].proc;
+    return r->proc;
+}
+
 static st_processor *current_proc(st_router *r)
 {
     size_t i;
-    if (input_of(r, &i))
-        for (size_t k = 0; k < r->n_alt; k++)
-            if (r->alt[k].input == i) return r->alt[k].proc;
-    return r->proc;
+    return input_of(r, &i) ? proc_of(r, i) : r->proc;
+}
+
+/* Le complément vient d'un récepteur de la même antenne que la chaîne (st_config_valid.c). Quand la
+ * chaîne diffuse le secours d'une autre antenne, ses mesures ne vont pas avec : complément à l'arrêt.
+ * Un secours lu directement (seconde entrée qui n'est pas une chaîne) ne déclare pas son antenne : il
+ * est tenu pour une autre. */
+static bool completes(st_router *r)
+{
+    size_t i;
+    if (!r->has_complete) return false;
+    if (r->herite || !input_of(r, &i)) return true;
+    return r->is_chain[i] ? proc_of(r, i) == r->proc : r->rank[i] == 0;
 }
 
 const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed)
@@ -689,6 +707,7 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
     r->emit = emit;
     r->raw = raw;
     r->arg = arg;
+    r->herite = st_mode_herite();
     st_proc_status_init(&r->pst);
     r->pst.obs.hardware_declared = p->has_station && st_station_declares_hardware(&p->station);
     double e[3];
@@ -811,6 +830,12 @@ bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_
     bool switched = false;
     st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, now, &switched);
     if (k == ST_ROUTE_EMIT) {
+        if (!r->herite) {
+            /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
+             * elle vient de rendre cette entrée active. */
+            pr = proc_of(r, idx);
+            if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
+        }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
             r->ps->has_autonomous = false;
             r->ps->announced = (st_rcv_announced){0};
@@ -857,7 +882,7 @@ bool st_router_other(st_router *r, const uint8_t *raw, size_t n, int64_t now)
             if (!seen && r->n_seen_other < 16) r->seen_other[r->n_seen_other++] = (uint32_t)c;
         }
     }
-    if (!r->has_complete) return true;
+    if (!completes(r)) return true;
     st_frames fs = {0};
     bool ok = st_completer_other(&r->comp, raw, n, now, &fs);
     st_processor *pr = current_proc(r);
@@ -897,7 +922,8 @@ bool st_router_tick(st_router *r, int64_t now)
     for (size_t i = 0; i < no; i++) ok = emit_one(r, &outs[i], now) && ok;
     if (r->has_complete) {
         r->ps->complete.added = r->comp.added;
-        r->ps->complete.n_missing = st_completer_missing(&r->comp, now, r->seen_other, r->n_seen_other, r->missing);
+        r->ps->complete.n_missing =
+            completes(r) ? st_completer_missing(&r->comp, now, r->seen_other, r->n_seen_other, r->missing) : 0;
     }
     const st_sat_view *v = nullptr;
     size_t nv = 0;

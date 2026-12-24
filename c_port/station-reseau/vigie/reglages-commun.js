@@ -131,6 +131,28 @@ var VR = (function () {
     var l = d.vigie && d.vigie.pipelines ? d.vigie.pipelines.filter(function (x) { return x.id === id; })[0] : null;
     return l && l.label ? l.label : id;
   }
+  // Base voisine : flux NTRIP que la station lit sans le diffuser (neighbor_add) ; l'enregistrer n'en fait
+  // pas un récepteur de la station. Un groupe d'antenne ou un secours réglé à la main, si.
+  function voisines(set) {
+    return (set.pipelines || []).filter(function (q) {
+      return parNtrip(q) && !(q.station || {}).antenna_group && !(q.secours || []).length &&
+        (q.outputs || []).every(function (s) { return s.kind === "file" || s.kind === "rinex"; });
+    });
+  }
+  // Entrée principale lue sur un caster (une entrée « ephemeris » n'est qu'un complément).
+  function parNtrip(q) {
+    var i = (q.inputs || []).filter(function (x) { return x.role !== "ephemeris"; })[0];
+    return !!i && i.kind === "ntrip";
+  }
+  // Secours `ids` du récepteur `id` : la Station prend le premier vivant de la liste. Les récepteurs
+  // branchés ici ou déclarés sur la même antenne d'abord, dans leur ordre ; les flux NTRIP ensuite,
+  // qu'ils aient des sorties ou non.
+  function ordreSecours(set, id, ids) {
+    var ch = function (x) { return (set.pipelines || []).filter(function (q) { return q.id === x; })[0] || {}; };
+    var groupe = (ch(id).station || {}).antenna_group;
+    var loin = function (x) { var q = ch(x); return parNtrip(q) && !(groupe && (q.station || {}).antenna_group === groupe); };
+    return ids.filter(function (x) { return !loin(x); }).concat(ids.filter(loin));
+  }
   // Chaînes propres (récepteurs) des réglages, dans l'ordre de station.toml.
   function recepteurs(set) {
     return (set && set.pipelines || []).filter(function (q) { return !q.derived; });
@@ -291,7 +313,7 @@ var VR = (function () {
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
-    sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
+    voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
     appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide

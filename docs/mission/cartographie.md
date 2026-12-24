@@ -80,7 +80,11 @@ TCP) :
    **seulement si le récepteur n'envoie pas lui-même d'observations RTCM** depuis 5 s
    (éphémérides : 120 s). Aucun décodeur du format binaire propriétaire Unicore.
 3. **Choix de l'entrée et complément** (`st_route.c`) : entrée principale, secours après
-   `failover_after_s` sans observations, identifiant de station + 1 pendant le secours.
+   `failover_after_s` sans observations, identifiant de station + 1 pendant le secours. Le complément de
+   constellations vient d'un récepteur de la même antenne ; il s'arrête tant que la chaîne diffuse le
+   secours d'une autre antenne (groupe d'antenne différent ou absent) ou une seconde entrée directe
+   (`[[pipeline.input]]` sans antenne déclarée), et reprend au retour. Un secours direct garde la position
+   déclarée de la chaîne : une base distante se met en secours par sa propre chaîne (`kind = "chain"`).
 4. **Traitement** (`station-reseau/src/st_pipeline.c`) : filtre de la chaîne ; réécriture de la
    1005/1006 avec la position déclarée, de la 1033 avec le matériel déclaré, de l'identifiant de
    station ; injection d'une 1005/1033/1230 si le récepteur n'en envoie pas.

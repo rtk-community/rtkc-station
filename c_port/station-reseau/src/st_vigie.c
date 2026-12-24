@@ -2235,7 +2235,8 @@ sj *st_vigie_identity(const st_vigie *v, const st_config *cfg, const st_pipeline
              sj_set(o, "mountpoint", mp ? sj_str(mp) : sj_null()) && sj_set(o, "receiver", announced_json(an));
         /* Comme dans les réglages, seule l'entrée principale détermine si la chaîne est dérivée. */
         if (ok && p->n_inputs && p->inputs[0].kind == ST_IN_CHAIN) ok = sj_set(o, "derived", sj_bool(true));
-        /* Même définition que dans Réglages avancés. Une base voisine sans sortie
+        /* Plus étroit que VR.voisines (reglages-commun.js), qui garde aussi les bases
+         * voisines enregistrées ici. Une base voisine sans sortie
          * locale fournit des données, pas de télémétrie du câblage de la Station. */
         bool neighbour = false;
         for (size_t j = 0; !p->n_outputs && j < p->n_inputs; ++j)
