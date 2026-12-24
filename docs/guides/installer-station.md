@@ -123,6 +123,9 @@ sudo bash install.sh --replace-rtkbase
 
 Retour à RTKBase à tout moment : `sudo bash install.sh --rollback`.
 
+Cette commande ne sert qu'une fois : relancée quand RTKBase est déjà remplacé, elle est refusée et
+rien ne change. Pour mettre à jour la Station, voir § 7.
+
 Source : `docs/station/INSTALLATION.md` § 2.
 
 ## 5. Relier la Station au hub
@@ -150,7 +153,8 @@ Source : `docs/manuel/fr/manuel.md` § 2 (Pare-feu), `deploy/pare-feu/rtkc-pare-
 
 ## 7. Mettre à jour, désinstaller
 
-- Mise à jour : relancez `sudo bash install.sh` ; la configuration est gardée.
+- Mise à jour : relancez `sudo bash install.sh`, sans `--replace-rtkbase` ; la configuration est
+  gardée.
 - Désinstaller : `sudo bash install.sh --uninstall` (configuration gardée), ou
   `--uninstall --purge` (tout effacé, après confirmation).
 - Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`.

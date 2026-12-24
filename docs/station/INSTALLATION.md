@@ -56,7 +56,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
-| `--listen 0.0.0.0:8080` | adresse de l'interface |
+| `--listen 0.0.0.0:8080` | adresse IP et port de l'interface ; avec `--replace-rtkbase`, écrits dans la configuration reprise (`[api] listen`) |
 | `--yes` | sans question (déploiement en série) |
 
 Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation vers trois casters ;
@@ -75,11 +75,19 @@ sudo bash install.sh --replace-rtkbase
    la Station (toutes fonctions d'origine) ; ce qui ne peut pas être repris est signalé.
 2. La configuration est **vérifiée avant** d'arrêter quoi que ce soit.
 3. Après confirmation, les services RTKBase sont arrêtés et désactivés, **pas désinstallés** ; la
-   liste est gardée dans `/var/lib/rtkc-station/rtkbase-services.before`.
-4. La station démarre. Si elle ne reçoit pas le récepteur dans les 60 s, **retour automatique à
-   RTKBase**.
+   liste est gardée dans `/var/lib/rtkc-station-rtkbase/services.before`, écrite avant le premier
+   arrêt.
+4. La station démarre. Si elle ne reçoit pas le récepteur dans les 60 s, ou si le script s'arrête
+   avant, **retour automatique à RTKBase**. Après une coupure de courant pendant la reprise, lancer
+   `sudo bash install.sh --rollback`.
 
 Retour à RTKBase à tout moment : `sudo bash install.sh --rollback`.
+
+`--replace-rtkbase` ne sert **qu'une fois**. Relancé quand RTKBase est déjà remplacé, il est refusé
+et rien ne change : pour mettre à jour la station, voir § 4. Il est aussi refusé si aucun service
+RTKBase n'est en service, ou si aucun caster de RTKBase n'est activé alors que la station en a.
+Après un retour à RTKBase, une nouvelle reprise est possible : elle repart des réglages de RTKBase,
+et l'ancienne configuration de la station reste à côté (`station.toml.<numéro>.bak`).
 
 ### Le format du récepteur
 
@@ -133,7 +141,9 @@ sans donner de privilège à la station.
 
 ## 4. Mettre à jour, désinstaller
 
-- Mise à jour : relancer `sudo bash install.sh` avec les mêmes options ; la configuration est gardée.
+- Mise à jour : relancer `sudo bash install.sh`, **sans `--replace-rtkbase`** même si la station a
+  remplacé RTKBase ; la configuration et le retour à RTKBase sont gardés. Redonner les options
+  propres à la machine (`--sans-pare-feu`, `--from-source`…).
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 
