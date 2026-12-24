@@ -108,10 +108,32 @@ static const st_rtcm_stat *find(const st_rtcm_tx *tx, uint16_t type)
 
 void st_rtcm_heard(st_rtcm_chain *c, bool observation, int64_t now)
 {
+    if (!c->heard_ms || now - c->heard_ms > ST_RTCM_POS_LIVE_MS) c->first_ms = now;
     c->heard_ms = now;
     if (!observation) return;
     if (!c->obs_ms || now - c->obs_ms > ST_RTCM_POS_LIVE_MS) c->since_ms = now;
     c->obs_ms = now;
+}
+
+/* Temps sans position au-delà duquel un intervalle habituel est nettement dépassé. */
+static int64_t limit_for(int64_t gap)
+{
+    gap = gap < INT64_MAX / ST_RTCM_POS_MISSED ? gap * ST_RTCM_POS_MISSED : INT64_MAX;
+    return gap > ST_RTCM_POS_FRESH_MS ? gap : ST_RTCM_POS_FRESH_MS;
+}
+
+/* L'intervalle habituel suit les plus longs. Une répétition rapprochée (rafale) ne le raccourcit que
+ * si aucun intervalle comparable n'est revenu depuis deux fois sa durée. Un intervalle déjà dit trop
+ * long est d'abord une panne : il ne devient le rythme que si le suivant est aussi long. */
+static void rhythm_note(st_rtcm_rhythm *r, int64_t gap, int64_t now)
+{
+    if (r->gap_ms && gap > limit_for(r->gap_ms) && !(r->late_ms && now - r->late_ms <= gap + gap / 2)) {
+        r->late_ms = now;
+        return;
+    }
+    if (gap < r->gap_ms / 2 && now - r->gap_at_ms <= 2 * r->gap_ms) return;
+    r->gap_ms = gap;
+    r->gap_at_ms = now;
 }
 
 void st_rtcm_made(st_rtcm_chain *c, uint16_t type, int64_t now)
@@ -119,10 +141,7 @@ void st_rtcm_made(st_rtcm_chain *c, uint16_t type, int64_t now)
     if (type != 1005 && type != 1006) return;
     st_rtcm_rhythm *r = &c->pos[type == 1006];
     /* Un intervalle qui enjambe une interruption du récepteur n'est pas un rythme. */
-    if (r->last_ms && r->last_ms >= c->since_ms) {
-        r->prev_ms = r->gap_ms;
-        r->gap_ms = now - r->last_ms;
-    }
+    if (r->last_ms && r->last_ms >= c->since_ms) rhythm_note(r, now - r->last_ms, now);
     r->last_ms = now;
 }
 
@@ -130,7 +149,7 @@ void st_rtcm_made(st_rtcm_chain *c, uint16_t type, int64_t now)
  * la Station) ou observé (position du récepteur), nettement dépassé. */
 static int64_t limit_of(const st_rtcm_rhythm *r, const st_station_rewrite *declared)
 {
-    int64_t gap = r->gap_ms > r->prev_ms ? r->gap_ms : r->prev_ms, v = ST_RTCM_POS_FRESH_MS;
+    int64_t gap = r->gap_ms;
     if (declared) {
         uint64_t every = declared->inject_every_s;
         int64_t set = every < INT64_MAX / 1000 ? (int64_t)every * 1000 : INT64_MAX;
@@ -138,8 +157,7 @@ static int64_t limit_of(const st_rtcm_rhythm *r, const st_station_rewrite *decla
     } else if (!gap) {
         return ST_RTCM_POS_ONCE_MS;
     }
-    gap = gap < INT64_MAX / ST_RTCM_POS_MISSED ? gap * ST_RTCM_POS_MISSED : INT64_MAX;
-    return gap > v ? gap : v;
+    return limit_for(gap);
 }
 
 /* Codes de `reason`, dans l'ordre où ils sont examinés :
@@ -150,9 +168,12 @@ static int64_t limit_of(const st_rtcm_rhythm *r, const st_station_rewrite *decla
  *   no_data                 aucune trame reçue du récepteur ;
  *   receiver_silent         plus aucune trame reçue depuis ST_RTCM_POS_LIVE_MS ;
  *   no_observations         des trames arrivent, mais pas les observations dont la Station a besoin ;
- *   waiting                 premières observations il y a moins de ST_RTCM_POS_START_MS, position
+ *   waiting                 premières trames il y a moins de ST_RTCM_POS_LIVE_MS, sans observations,
+ *                           ou premières observations il y a moins de ST_RTCM_POS_START_MS, position
  *                           pas encore passée ;
- *   source_chain            l'entrée est une autre chaîne, qui ne donne pas ou plus la position ;
+ *   source_chain            l'entrée est une autre chaîne, qui ne donne pas ou plus ses trames, ses
+ *                           observations ou la position (remplace alors no_data, receiver_silent et
+ *                           no_observations : c'est l'autre récepteur qu'il faut regarder) ;
  *   not_declared            position non réglée, et le récepteur ne la fournit pas ;
  *   not_connected           la sortie n'est pas reliée à son caster ;
  *   pending                 la sortie est reliée, la position n'y est pas encore écrite ;
@@ -212,7 +233,7 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
     /* Attente comptée depuis la dernière écriture, et au plus tôt depuis que la position peut partir :
      * reprise des observations, ouverture de la session. */
     int64_t start = seen->since_ms > c->linked_ms ? seen->since_ms : c->linked_ms, mono = 0;
-    bool waits = false, fresh = false, missing = true;
+    bool waits = false, fresh = false, missing = true, flows = false;
     v.type = pass[0] ? 1005 : 1006;
     for (int i = 0; i < 2; i++) {
         if (!pass[i]) continue;
@@ -225,6 +246,7 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
             mono = written;
         }
         waits = waits || has(pending, POS[i]);
+        flows = flows || (seen->pos[i].last_ms && now - seen->pos[i].last_ms <= ST_RTCM_POS_LIVE_MS);
         fresh = fresh || (written && s->result == ST_RTCM_WRITTEN && now - written <= limit);
         missing = missing && now - (written > start ? written : start) > limit;
     }
@@ -235,17 +257,19 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
                   (blind && seen->obs_ms && seen->heard_ms - seen->obs_ms <= ST_RTCM_POS_LIVE_MS / 2);
     bool starting = now - seen->since_ms <= ST_RTCM_POS_START_MS;
     if (!seen->heard_ms)
-        v.reason = "no_data";
+        v.reason = c->borrowed ? "source_chain" : "no_data";
     else if (silent)
-        v.reason = "receiver_silent";
-    else if (blind)
-        v.reason = "no_observations";
+        v.reason = c->borrowed ? "source_chain" : "receiver_silent";
+    else if (blind && now - seen->first_ms <= ST_RTCM_POS_LIVE_MS)
+        v.reason = "waiting";
+    else if (blind && !flows) /* délai de bascule long : la position peut encore passer sans observations */
+        v.reason = c->borrowed ? "source_chain" : "no_observations";
     else if (!any_made && starting)
         v.reason = "waiting";
-    else if (!any_made && declared)
-        v.reason = "no_observations"; /* la Station n'ajoute la position qu'à côté d'observations MSM */
-    else if (!any_made)
-        v.reason = c->borrowed ? "source_chain" : "not_declared";
+    else if (!any_made && c->borrowed)
+        v.reason = "source_chain";
+    else if (!any_made) /* la Station n'ajoute la position qu'à côté d'observations MSM */
+        v.reason = declared ? "no_observations" : "not_declared";
     else if (!c->linked)
         v.reason = "not_connected";
     else if (fresh)

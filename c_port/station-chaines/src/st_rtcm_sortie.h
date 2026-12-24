@@ -44,14 +44,18 @@ bool st_rtcm_drained(st_rtcm_tx *tx, bool *writing, size_t remaining, int64_t no
 #define ST_RTCM_POS_ONCE_MS 900000  /* même délai tant qu'une seule position est venue : rythme inconnu */
 #define ST_RTCM_POS_MISSED 3        /* même délai, en nombre d'envois manqués, quand le rythme est connu */
 
-/* Rythme d'un des deux types à la sortie de la chaîne : les deux derniers intervalles. */
+/* Rythme d'un des deux types à la sortie de la chaîne. */
 typedef struct {
-    int64_t last_ms, gap_ms, prev_ms;
+    int64_t last_ms;   /* dernière sortie */
+    int64_t gap_ms;    /* intervalle habituel, 0 tant qu'il est inconnu */
+    int64_t gap_at_ms; /* heure où cet intervalle a été vu pour la dernière fois */
+    int64_t late_ms;   /* fin du dernier intervalle trop long pour être retenu aussitôt */
 } st_rtcm_rhythm;
 /* Ce que la chaîne a vu passer ; heures monotones, 0 : jamais. */
 typedef struct {
     st_rtcm_types received; /* types reçus de l'entrée active, avant le filtre de la chaîne */
     int64_t heard_ms;       /* dernière trame reçue d'une entrée « récepteur » */
+    int64_t first_ms;       /* début de la suite de trames, sans trou de plus de ST_RTCM_POS_LIVE_MS */
     int64_t obs_ms;         /* dernière observation reçue d'une telle entrée */
     int64_t since_ms;       /* début de la suite d'observations, sans trou de plus de ST_RTCM_POS_LIVE_MS */
     st_rtcm_rhythm pos[2];  /* 1005 et 1006 sorties de la chaîne */

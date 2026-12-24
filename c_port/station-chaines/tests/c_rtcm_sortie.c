@@ -178,19 +178,24 @@ static bool pos_is(const st_rtcm_pos *v, bool sent, const char *reason, uint16_t
  * vivant, observations depuis 90 s, position au rythme de 10 s, sortie reliée depuis 90 s. */
 typedef struct {
     const st_rtcm_types *received;
-    int64_t heard, obs, since, linked_for, gap[2], prev[2];
+    int64_t heard, first, obs, since, linked_for, gap[2];
+    int64_t made; /* dernière position sortie de la chaîne */
     bool mute, blind, unlinked, borrowed; /* mute : rien reçu ; blind : aucune observation reçue */
 } ctx_t;
-static const ctx_t CTX_DEFAULT = {.heard = 500, .obs = 500, .since = 90000, .linked_for = 90000, .gap = {10000, 10000}};
+static const ctx_t CTX_DEFAULT = {.heard = 500, .first = 90000, .obs = 500, .made = 500, .since = 90000, .linked_for = 90000, .gap = {10000, 10000}};
 static ctx_t ctx;
 static st_rtcm_pos verdict(const st_rtcm_tx *tx, const st_pipeline *p, size_t index, const st_rtcm_types *produced,
                            const st_rtcm_types *pending, int64_t now)
 {
     st_rtcm_chain seen = {.heard_ms = ctx.mute ? 0 : now - ctx.heard,
+                          .first_ms = ctx.mute ? 0 : now - ctx.first,
                           .obs_ms = ctx.mute || ctx.blind ? 0 : now - ctx.obs,
                           .since_ms = ctx.mute || ctx.blind ? 0 : now - ctx.since};
     if (ctx.received) seen.received = *ctx.received;
-    for (int i = 0; i < 2; i++) seen.pos[i] = (st_rtcm_rhythm){.last_ms = now, .gap_ms = ctx.gap[i], .prev_ms = ctx.prev[i]};
+    for (int i = 0; i < 2; i++) {
+        bool made = produced->bits[(1005 + i) / 64] >> ((1005 + i) % 64) & 1;
+        seen.pos[i] = (st_rtcm_rhythm){.last_ms = made ? now - ctx.made : 0, .gap_ms = ctx.gap[i]};
+    }
     st_rtcm_pos_ctx c = {.produced = produced, .pending = pending, .seen = &seen,
                          .station = p->has_station ? &p->station : nullptr, .borrowed = ctx.borrowed,
                          .linked = !ctx.unlinked, .linked_ms = now - ctx.linked_for};
@@ -213,13 +218,89 @@ static void rhythm(void)
     CHECK("rythme : intervalle par type", c.pos[0].gap_ms == 300000 && !c.pos[1].gap_ms && c.pos[1].last_ms == 301000 &&
                                           c.since_ms == 1000);
     st_rtcm_made(&c, 1005, 302000);
-    CHECK("rythme : répétition proche, intervalle précédent gardé", c.pos[0].gap_ms == 1000 && c.pos[0].prev_ms == 300000);
+    CHECK("rythme : répétition proche, intervalle long gardé", c.pos[0].gap_ms == 300000 && c.pos[0].last_ms == 302000);
     st_rtcm_heard(&c, true, 301000 + ST_RTCM_POS_LIVE_MS);
     CHECK("rythme : observations espacées, même suite", c.since_ms == 1000);
     st_rtcm_heard(&c, true, 4000000);
     st_rtcm_made(&c, 1005, 4000000);
-    CHECK("rythme : coupure du récepteur non comptée", c.since_ms == 4000000 && c.pos[0].gap_ms == 1000 &&
+    CHECK("rythme : coupure du récepteur non comptée", c.since_ms == 4000000 && c.pos[0].gap_ms == 300000 &&
                                                       c.pos[0].last_ms == 4000000);
+    CHECK("rythme : début de la suite de trames", c.first_ms == 4000000);
+    st_rtcm_heard(&c, false, 4000000 + ST_RTCM_POS_LIVE_MS);
+    CHECK("rythme : trames espacées, même suite", c.first_ms == 4000000);
+}
+
+/* Observations chaque seconde et 1005 écrite aussitôt, aux secondes voulues. Rend, pour chaque
+ * seconde, si la position est dite envoyée ('+') ou plus écrite ('-') ; '?' : autre verdict. */
+static char *replay_rhythm(const char *name, bool (*at)(int), int seconds)
+{
+    st_output o = {.kind = ST_OUT_NTRIP, .enabled = true, .mountpoint = "ESSAI3"};
+    st_pipeline p = {.id = "base", .enabled = true, .outputs = &o, .n_outputs = 1};
+    st_rtcm_chain seen = {0};
+    st_rtcm_types produced = {0}, none = {0};
+    st_rtcm_tx tx = {.current = 1005};
+    char *out = calloc((size_t)seconds + 1, 1);
+    if (!out) {
+        c_fail("rythme : mémoire", name);
+        return nullptr;
+    }
+    bool written = true;
+    for (int s = 0; s < seconds; s++) {
+        int64_t now = 1000000 + (int64_t)s * 1000;
+        st_rtcm_heard(&seen, true, now);
+        if (at(s)) {
+            bool writing = true;
+            st_rtcm_mark(&produced, 1005);
+            st_rtcm_made(&seen, 1005, now);
+            written = st_rtcm_drained(&tx, &writing, 0, now, now) && written;
+        }
+        st_rtcm_pos_ctx c = {.produced = &produced, .pending = &none, .seen = &seen, .linked = true, .linked_ms = 1000000};
+        st_rtcm_pos v = st_rtcm_position(&tx, &p, 0, &c, now);
+        out[s] = v.sent ? '+' : v.reason && !strcmp(v.reason, "stale") ? '-' : '?';
+    }
+    free(tx.stats);
+    CHECK(name, written);
+    return out;
+}
+
+static bool only(const char *s, int from, int to, char want)
+{
+    for (int i = from; i < to; i++)
+        if (s[i] != want) {
+            fprintf(stderr, "rythme : seconde %d, '%c' au lieu de '%c'\n", i, s[i], want);
+            return false;
+        }
+    return true;
+}
+
+static bool at_burst(int s) { return s % 150 < 3; }
+static bool at_outage(int s) { return (s <= 600 && s % 10 == 0) || s == 4200; }
+static bool at_outages(int s) { return (s <= 600 || (s >= 4200 && s <= 20000) || s == 23600) && s % 10 == 0; }
+static bool at_slower(int s) { return s < 5 || s % 600 == 0; }
+static bool at_faster(int s) { return s <= 1200 ? s % 600 == 0 : s <= 4000; }
+
+static void rhythm_replay(void)
+{
+    /* Rafales de trois toutes les 150 s : le rythme est appris au deuxième long intervalle. */
+    char *s = replay_rhythm("rythme : rafales", at_burst, 1500);
+    if (s) CHECK("rythme : rafales, plus d'alerte une fois le rythme appris", only(s, 0, 100, '+') && only(s, 300, 1500, '+'));
+    free(s);
+    /* Une heure de panne n'est pas un rythme : une position isolée ne rend le vert que deux minutes. */
+    s = replay_rhythm("rythme : panne", at_outage, 5000);
+    if (s) CHECK("rythme : panne déjà signalée, non prise pour un rythme",
+                 only(s, 0, 721, '+') && only(s, 721, 4200, '-') && only(s, 4200, 4321, '+') && only(s, 4321, 5000, '-'));
+    free(s);
+    s = replay_rhythm("rythme : deux pannes", at_outages, 24000);
+    if (s) CHECK("rythme : deux pannes éloignées, toujours pas un rythme", only(s, 23600, 23721, '+') && only(s, 23721, 24000, '-'));
+    free(s);
+    /* Rythme qui ralentit pour de bon : appris au deuxième intervalle long, plus d'alerte ensuite. */
+    s = replay_rhythm("rythme : ralenti", at_slower, 6000);
+    if (s) CHECK("rythme : ralenti pour de bon, appris", only(s, 1200, 6000, '+'));
+    free(s);
+    /* Rythme qui accélère : l'ancien intervalle est oublié, l'arrêt est vu après deux minutes. */
+    s = replay_rhythm("rythme : accéléré", at_faster, 4500);
+    if (s) CHECK("rythme : accéléré, arrêt vu après deux minutes", only(s, 0, 4121, '+') && only(s, 4121, 4500, '-'));
+    free(s);
 }
 
 static void position(void)
@@ -331,6 +412,10 @@ static void position(void)
     p.has_station = true;
     v = verdict(&obs_only, &p, 0, &obs, &none, now);
     CHECK("position : réglée, observations inutilisables", pos_is(&v, false, "no_observations", 1005));
+    ctx.borrowed = true;
+    v = verdict(&obs_only, &p, 0, &obs, &none, now);
+    CHECK("position : réglée sur l'autre chaîne, observations inutilisables", pos_is(&v, false, "source_chain", 1005));
+    ctx.borrowed = false;
     p.has_station = false;
 
     /* Récepteur : rien, des trames sans observations, puis le silence. */
@@ -342,7 +427,30 @@ static void position(void)
     ctx.blind = true;
     v = verdict(&idle, &p, 0, &none, &none, now);
     CHECK("position : trames reçues sans observations", pos_is(&v, false, "no_observations", 1005));
-    ctx.blind = false;
+    ctx.first = ST_RTCM_POS_LIVE_MS;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : premières trames, observations attendues", pos_is(&v, false, "waiting", 1005));
+    ctx.first = ST_RTCM_POS_LIVE_MS + 1;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : observations attendues trop longtemps", pos_is(&v, false, "no_observations", 1005));
+    /* Les mêmes cas derrière une autre chaîne : ni câble ni récepteur à vérifier ici. */
+    ctx.borrowed = true;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : l'autre chaîne ne donne pas d'observations", pos_is(&v, false, "source_chain", 1005));
+    ctx.mute = true;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : l'autre chaîne ne donne rien", pos_is(&v, false, "source_chain", 1005));
+    ctx.mute = ctx.blind = false;
+    ctx.heard = ctx.obs = ST_RTCM_POS_LIVE_MS + 1;
+    v = verdict(&tx, &p, 0, &with5, &none, now);
+    CHECK("position : l'autre chaîne ne donne plus rien", pos_is(&v, false, "source_chain", 1005));
+    ctx.borrowed = false;
+    ctx.heard = 500;
+    /* Délai de bascule long : la position passe encore sans observations, et le caster la reçoit. */
+    ctx.obs = 5 * ST_RTCM_POS_LIVE_MS;
+    v = verdict(&tx, &p, 0, &with5, &none, now);
+    CHECK("position : observations arrêtées, position toujours envoyée", pos_is(&v, true, nullptr, 1005));
+    ctx.made = ST_RTCM_POS_LIVE_MS + 1;
     ctx.obs = ST_RTCM_POS_LIVE_MS + 1;
     v = verdict(&tx, &p, 0, &with5, &none, now);
     CHECK("position : observations arrêtées, autres trames reçues", pos_is(&v, false, "no_observations", 1005));
@@ -397,11 +505,6 @@ static void position(void)
     CHECK("position : toutes les 10 minutes, rythme suivi", pos_is(&v, true, nullptr, 1005));
     v = verdict(&tx, &p, 0, &with5, &none, base + 600000 * ST_RTCM_POS_MISSED + 1);
     CHECK("position : toutes les 10 minutes, rythme dépassé", pos_is(&v, false, "stale", 1005));
-    ctx.gap[0] = 1000;
-    ctx.prev[0] = 600000;
-    v = verdict(&tx, &p, 0, &with5, &none, base + 600000 * ST_RTCM_POS_MISSED);
-    CHECK("position : le plus long des deux derniers intervalles compte", pos_is(&v, true, nullptr, 1005));
-    ctx.prev[0] = 0;
     /* Position ajoutée par la Station : le rythme est réglé, connu avant le premier intervalle. */
     p.has_station = true;
     p.station.inject_every_s = 300;
@@ -413,12 +516,56 @@ static void position(void)
     p.station.inject_every_s = 10;
     v = verdict(&tx, &p, 0, &with5, &none, base + ST_RTCM_POS_FRESH_MS + 1);
     CHECK("position : ajoutée toutes les 10 s, délai minimal", pos_is(&v, false, "stale", 1005));
+    ctx.borrowed = true;
+    v = verdict(&tx, &p, 0, &with5, &none, base + ST_RTCM_POS_FRESH_MS + 1);
+    CHECK("position : réglée sur l'autre chaîne, plus écrite ici", pos_is(&v, false, "stale", 1005));
+    ctx.borrowed = false;
+    ctx.gap[0] = 600000;
+    v = verdict(&tx, &p, 0, &with5, &none, base + 600000 * ST_RTCM_POS_MISSED);
+    CHECK("position : réglée, rythme observé plus lent suivi", pos_is(&v, true, nullptr, 1005));
+    ctx.gap[0] = 0;
     p.station.inject_every_s = UINT64_MAX;
     v = verdict(&tx, &p, 0, &with5, &none, base + 5000000);
     CHECK("position : délai réglé immense, sans débordement", pos_is(&v, true, nullptr, 1005));
     p.station.inject_every_s = 0;
     p.has_station = false;
     ctx.gap[0] = 10000;
+
+    /* 1006 : hauteur d'antenne réglée, rythme propre à chaque type, deux types à la fois. */
+    p.has_station = p.station.has_antenna_height = true;
+    p.station.antenna_height_m = 1.5;
+    o.keep_types = &only5;
+    o.n_keep = 1;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : hauteur réglée, la sortie ne garde que la 1005", pos_is(&v, false, "output_filter", 1006));
+    o.keep_types = &only6;
+    ctx.since = ST_RTCM_POS_START_MS;
+    v = verdict(&idle, &p, 0, &none, &none, now);
+    CHECK("position : hauteur réglée, la 1006 est attendue", pos_is(&v, false, "waiting", 1006));
+    ctx.since = 5000000;
+    o.keep_types = nullptr;
+    o.n_keep = 0;
+    p.has_station = p.station.has_antenna_height = false;
+    st_rtcm_stat pair[] = {{.type = 1005, .result = ST_RTCM_WRITTEN, .sent = 3, .last_ms = 98000, .mono_ms = base - 1000},
+                           {.type = 1006, .result = ST_RTCM_WRITTEN, .sent = 5, .last_ms = 99000, .mono_ms = base}};
+    st_rtcm_tx one6 = {.stats = pair + 1, .n = 1, .cap = 1}, both = {.stats = pair, .n = 2, .cap = 2};
+    st_rtcm_types with56 = with5;
+    st_rtcm_mark(&with56, 1006);
+    ctx.gap[1] = 600000;
+    v = verdict(&one6, &p, 0, &with6, &none, base + 600000);
+    CHECK("position : 1006, son propre rythme", pos_is(&v, true, nullptr, 1006) && v.count == 5);
+    ctx.gap[0] = 600000;
+    ctx.gap[1] = 10000;
+    v = verdict(&one6, &p, 0, &with6, &none, base + 600000);
+    CHECK("position : 1006, pas le rythme de la 1005", pos_is(&v, false, "stale", 1006));
+    v = verdict(&both, &p, 0, &with56, &none, base + 1000);
+    CHECK("position : deux types, le plus récent affiché", pos_is(&v, true, nullptr, 1006) && v.count == 5 &&
+                                                         v.last_ms == 99000 && v.age_ms == 1000);
+    ctx.gap[0] = 10000;
+    pair[0].mono_ms = base - 1000000; /* 1005 arrêtée depuis longtemps, 1006 ratée à l'instant */
+    pair[1].result = ST_RTCM_FAILED;
+    v = verdict(&both, &p, 0, &with56, &none, base + 1000);
+    CHECK("position : un seul des deux types en retard, pas d'alerte", pos_is(&v, false, "pending", 1006));
 
     /* Le récepteur s'est tu après avoir fonctionné : ce n'est pas le caster qu'il faut regarder. */
     ctx = CTX_DEFAULT;
@@ -481,6 +628,7 @@ static void position(void)
 void c_rtcm_sortie(void)
 {
     rhythm();
+    rhythm_replay();
     position();
     legacy("", "111111");
     legacy("keep_types = []", "111111");
