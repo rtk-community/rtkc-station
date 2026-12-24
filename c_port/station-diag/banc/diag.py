@@ -743,6 +743,56 @@ def masque_sauvegarde(v):
     return v
 
 
+# Identifiant des sauvegardes de la Station C, posé d'avance dans le dossier d'état des deux côtés (le
+# Rust ne le lit pas ; ni l'un ni l'autre ne le sauvegarde).
+ID_SAUVEGARDE = '0123456789abcdef'
+
+
+def purge_sauvegarde(nom, cle, keep):
+    """Écart voulu (include/station/st_backup.h) : le nom de l'archive du C porte l'identifiant de la
+    Station ; il n'efface pas les archives sans identifiant que son journal ne nomme pas (celles que le
+    banc pose : 1 dans usb, 3 au dépôt), là où le Rust en garde `keep` en tout ; une purge du dépôt
+    impossible est dite dans `error`. Outil de JUGE.ecart : les deux relevés sont vérifiés en entier
+    là où ils diffèrent, puis ramenés à la même forme."""
+    sans = 'rtkc-station-banc-diag-<date>.tar.gz.age'
+    avec = f'rtkc-station-banc-diag-{ID_SAUVEGARDE}-<date>.tar.gz.age'
+
+    def ramener(v):
+        """Nom avec l'identifiant ramené au nom du Rust, dans toute la valeur."""
+        if isinstance(v, dict):
+            return {k: ramener(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [ramener(x) for x in v]
+        return v.replace(avec, sans) if isinstance(v, str) else v
+
+    def outil(r, c, cmp):
+        titre = f'sauvegarde {nom} : {cle} (écart voulu)'
+        if cle in ('état après', 'journal'):
+            fc = c if cle == 'état après' else c[-1]
+            cmp(f'{titre}, nom de l’archive', avec, fc.get('file'))
+            if nom == 'lsf':
+                fc = dict(fc)
+                cmp(f'{titre}, purge impossible', 'purge du dépôt impossible : rclone lsf : lsf impossible',
+                    fc.pop('error', None))
+                c = fc if cle == 'état après' else c[:-1] + [fc]
+            return r, ramener(c)
+        envoyee = nom != 'echec-depot'
+        if cle == 'rclone':
+            suite = (['lsf --files-only depot:chemin\n'] if envoyee else [])
+            copie = 'copyto usb/{0} depot:chemin/{0}\n'
+            efface = [f'deletefile depot:chemin/{sans}\n'] * (4 - keep if nom == 'ok' else 0)
+            attendu = [copie.format(sans)] + suite + efface, [copie.format(avec)] + suite
+        elif cle == 'usb':
+            attendu = [sans] * min(2, keep), sorted([sans, avec])
+        else:
+            reste = {'ok': keep, 'echec-depot': 3, 'lsf': 4}[nom]
+            attendu = [sans] * reste, sorted([sans] * 3 + [avec] * envoyee)
+        cmp(f'{titre}, Rust', attendu[0], r)
+        cmp(f'{titre}, C', attendu[1], c)
+        return r, attendu[0] if c == attendu[1] else c
+    return outil
+
+
 # Fichiers écrits au démarrage par des modules (heure de démarrage) ou par des modules non portés
 # en C (verrou du travail récepteur) : contenu masqué, ou écartés.
 VOLATILS_ETAT = {'etat-programme.json', 'diag-demarrages.json'}
@@ -869,6 +919,8 @@ keep = {keep}
                 f.write('')
             with open(os.path.join(dd, 'diag-demarrages.json'), 'w') as f:
                 f.write('[]')
+            with open(os.path.join(dd, 'sauvegarde-id'), 'w') as f:
+                f.write(ID_SAUVEGARDE + '\n')
             env = {'STATION_BACKUP_DELAY_S': '1', 'STATION_RCLONE': FAUX_RCLONE, 'FAUX_RCLONE_DIR': d}
             x = lancer(binaire, dd, port, pre, env)
             v = {}
@@ -899,7 +951,60 @@ keep = {keep}
                               for x in sortie.splitlines() if x.split(' ', 1)[1] not in NON_PORTES]
             vues[cote] = v
         for k in vues['rust']:
-            comparer(f'sauvegarde {nom} : {k}', vues['rust'][k], vues['c'].get(k))
+            point = f'sauvegarde {nom} : {k}'
+            if k in ('état après', 'journal', 'usb', 'depot', 'rclone'):
+                JUGE.ecart('purge des sauvegardes', purge_sauvegarde(nom, k, keep), point, vues['rust'][k],
+                           vues['c'].get(k), comparer)
+            else:
+                comparer(point, vues['rust'][k], vues['c'].get(k))
+    JUGE.propre_au_c(sauvegarde_nommes_c, cle, pub)
+
+
+def sauvegarde_nommes_c(cle, pub):
+    """Archive entière (écart voulu, include/station/st_backup.h) : fichier nommé par la configuration
+    hors de secrets/, et `dir` qui est le dossier de la configuration (le Rust les omet sans le dire).
+    Par la boucle, puis par --backup-now ; un fichier nommé qui n'en est pas un est signalé."""
+    port, mort = port_libre(), port_libre()
+    dd = preparer('sauvegarde-nommes-c', port, mort, f"""
+[snmp]
+listen = "127.0.0.1:{port}"
+community_file = "communaute.txt"
+
+[backup]
+dir = "."
+recipients = ["{pub}"]
+""")
+    for chemin, texte in (('communaute.txt', 'essai-communaute'), ('secrets/jeton', 'JETON-SECRET')):
+        with open(os.path.join(dd, chemin), 'w') as f:
+            f.write(texte)
+
+    def relever():
+        noms = sorted(n for n in os.listdir(dd) if n.endswith('.tar.gz.age'))
+        sortie = outil_sauvegarde('lister', os.path.join(dd, noms[-1]), cle)[1] if noms else ''
+        pris = {x.split(' ', 1)[1] for x in sortie.splitlines()}
+        return len(noms), sorted(pris & {'communaute.txt', 'secrets/jeton', 'station.toml'})
+    entiere = ['communaute.txt', 'secrets/jeton', 'station.toml']
+    x = lancer(CBIN, dd, port, PREFIXE, {'STATION_BACKUP_DELAY_S': '1'})
+    try:
+        for _ in range(100):
+            if relever()[0]:
+                break
+            time.sleep(0.2)
+    finally:
+        arreter(x)
+    comparer('sauvegarde (C) : fichiers nommés, par la boucle', (1, entiere), relever())
+    time.sleep(1.1)  # noms datés à la seconde
+    cmd = PREFIXE + [CBIN, '--backup-now', '-c', os.path.join(dd, 'station.toml')]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=dd)
+    comparer('sauvegarde (C) : fichiers nommés, --backup-now', (0, None, 2, entiere),
+             (r.returncode, json.loads(r.stdout or '{}').get('error', 'illisible')) + relever())
+    os.remove(os.path.join(dd, 'communaute.txt'))
+    os.mkdir(os.path.join(dd, 'communaute.txt'))
+    time.sleep(1.1)
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=dd)
+    comparer('sauvegarde (C) : archive incomplète signalée',
+             (0, 'archive incomplète, 1 élément(s) écarté(s) : communaute.txt (pas un fichier ordinaire)'),
+             (r.returncode, json.loads(r.stdout or '{}').get('error')))
 
 
 # ---- agents.rs -------------------------------------------------------------------------------

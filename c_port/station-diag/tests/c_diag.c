@@ -272,12 +272,14 @@ static void c_caster_apres_sortie_desactivee(void)
 }
 
 void c_bk_aller_retour(void);
+void c_bk_purge(void);
 
 void run_c_specific(void)
 {
     c_caster_apres_sortie_desactivee();
     c_saut_horloge();
     c_bk_aller_retour();
+    c_bk_purge();
     c_backup_now();
     c_pilier();
     c_system();

@@ -95,7 +95,7 @@
     });
     var bk = p.bak && p.bak.report && Array.isArray(p.bak.report.backups) ? p.bak.report.backups : [];
     bk.forEach(function (b) {
-      out.push({ t: S.utc(b.at_utc), why: b.ok ? t.automatique : t.echouee + (b.error ? " : " + b.error : ""), size: b.size,
+      out.push({ t: S.utc(b.at_utc), why: (b.ok ? t.automatique : t.echouee) + (b.error ? " : " + b.error : ""), size: b.size,
         ou: b.local && b.remote ? t.boitierDepot : b.remote ? t.depot : t.boitier, chiffree: b.file || "?" });
     });
     return out.sort(function (x, y) { return (y.t || 0) - (x.t || 0); });

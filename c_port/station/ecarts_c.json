@@ -332,6 +332,20 @@
   {
    "bancs": ["diag"],
    "genre": "écart voulu",
+   "nom": "purge des sauvegardes",
+   "raison": "la purge du Rust prend toute archive dont le nom commence pareil, y compris celles d'une autre Station rangées dans le même dossier ou le même dépôt ; en C, le nom de l'archive porte un identifiant propre à la Station, une archive sans identifiant n'est effacée que si le journal de cette Station la nomme, et une purge du dépôt impossible est dite dans le résultat ; l'outil purge_sauvegarde du banc vérifie en entier les relevés qui diffèrent (Rust : `keep` archives restantes ; C : celles du banc intactes et la neuve avec l'identifiant), jugés en direct ; le contenu de l'archive, sa restauration et le reste de l'état sont comparés à la référence",
+   "source": "station-diag/banc/diag.py, purge_sauvegarde ; include/station/st_backup.h"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "propre au C",
+   "nom": "sauvegarde_nommes_c",
+   "raison": "archive de sauvegarde entière : fichiers nommés par la configuration hors de secrets/, et dossier des copies qui est celui de la configuration ; le Rust les omet sans le dire ; vérifié sur le C seul, par la boucle et par --backup-now, archive relue",
+   "source": "station-diag/banc/diag.py, sauvegarde_nommes_c ; include/station/st_backup.h"
+  },
+  {
+   "bancs": ["diag"],
+   "genre": "écart voulu",
    "nom": "nom servi",
    "raison": "programme unique (décision du 17/12/2026 : tout renommer) : edition_name de /api/system, titre du rapport de diagnostic et sa ligne « Logiciel : » disent « RTKC Station » en C, « Station de RTK Community » dans le Rust ; au rejeu, l'outil nom_servi du banc est appliqué au corps du Rust de la référence et à celui du C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancien nom exact ; C : nouveau exact, jamais l'ancien ; autant de fois), jugés en direct ; le reste est comparé à la référence",
    "source": "station-diag/banc/diag.py, nom_servi ; lot Station Vigie (#406)"
