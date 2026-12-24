@@ -253,6 +253,20 @@
    "source": "station-reseau/banc/api.py, essai_nom_servi"
   },
   {
+   "bancs": ["api"],
+   "genre": "écart voulu",
+   "nom": "contrôle RINEX",
+   "raison": "GET /api/records/check : le C ajoute au contrôle du Rust les valeurs d'observation incomplètes, la dernière ligne coupée et la période du nom non couverte ; au rejeu, l'outil controle_rinex du banc vérifie mot pour mot l'avertissement attendu du C sur l'extrait du banc, le retire, et longueur_controle vérifie content-length contre le corps du C ; tout le reste du rapport est comparé à la référence",
+   "source": "station-reseau/banc/api.py, controle_rinex ; include/station/st_rinex_controle.h"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "auto-essai",
+   "nom": "controle_rinex",
+   "raison": "contre-épreuves des outils controle_rinex et longueur_controle sur des corps fabriqués par le banc, sans Station (vrai couple ramené ; constat absent, autre texte, autre champ, longueur fausse : en écart) ; jugées en direct",
+   "source": "station-reseau/banc/api.py, essai_controle_rinex"
+  },
+  {
    "bancs": ["appairage"],
    "genre": "écart voulu",
    "nom": "noms du produit",

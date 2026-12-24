@@ -45,6 +45,7 @@
 #include "station/st_chaines.h"
 #include "station/st_position.h"
 #include "station/st_records.h"
+#include "station/st_rinex_controle.h"
 #include "station/st_position_report.h"
 #include "station/st_serde.h"
 #include "station/st_horloge.h"
@@ -1429,7 +1430,7 @@ static void *qc_fil(void *arg)
     if (st_records_check_text(j->rec.parent, j->rec.name, &text, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 422, "unreadable", e.s ? e.s : "", false);
-    } else if (ge_check_obs(text.s ? text.s : "", text.len, &rep) != GC_OK) {
+    } else if (st_rinex_controle(j->rec.name, text.s ? text.s : "", text.len, &rep) != GC_OK) {
         err(out, 500, "internal", "contrôle interrompu", false);
     } else {
         out->status = 200;

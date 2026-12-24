@@ -2704,6 +2704,8 @@ static void c_cloture(void)
     ge_ds_free(&cl_log);
 }
 
+void c_contenu(void); /* c_contenu.c */
+
 void run_c_specific(void)
 {
     c_loops();
@@ -2712,4 +2714,5 @@ void run_c_specific(void)
     c_push();
     c_tick();
     c_cloture();
+    c_contenu();
 }
