@@ -63,7 +63,7 @@ def etat(relance=None):
         p['inputs'][0]['last_frame_ms'] = MAINTENANT - 400 - 100 * k
         p['obs'] = {"latency_ms": 8, "satellites": {}, "station_id": 0}
     # Ciel des dernières 24 heures (cases de 10°) : la zone faible du sud-ouest de la maquette.
-    cells = [{"az": az, "el": el, "cn0": 31.0 if 190 <= az <= 260 and el < 40 else 44.0, "n": 12}
+    cells = [{"az": az, "el": el, "cn0": 31.0 if 190 <= az <= 260 and el < 40 else 44.0, "n": 120}
              for az in range(0, 360, 10) for el in range(0, 90, 10)]
     api['/api/flux/skymap?hours=24'] = {"hours": 24, "enabled": True, "chains": [{"id": p['id'], "cells": cells} for p in st['pipelines']]}
     # Position déclarée de la maquette (ETRF2000, moyenne validée par le hub), vue connecté.

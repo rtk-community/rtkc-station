@@ -114,7 +114,7 @@
       cielNote: "Centre : zénith. Cercles : 60° et 30° de hauteur. Pointillé : masque à 10°. Contour vide : satellite vu mais pas utilisé.",
       cielSansPos: function (n) { return "Position de " + n + " satellite" + (n > 1 ? "s" : "") + " inconnue : il faut les éphémérides et la position de la base."; },
       faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " sous " + SEUIL_CN0 + " dB-Hz."; },
-      zone: function (a, b, e) { return "Zone hachurée : signal affaibli entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
+      zone: function (a, b, e) { return "Zone hachurée : signal plus faible que dans les autres directions à la même hauteur, entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
       signal: "Force du signal", seuil: "seuil " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " utilisés"; },
       moy: function (v) { return "moy. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "sous le seuil : " + n; },
       nonUtilise: function (n) { return "non utilisé : " + n; }, aucunSignal: "Aucun signal reçu de ce récepteur pour le moment.",
@@ -226,7 +226,7 @@
       cielNote: "Centre: zenith. Rings: 60° and 30° elevation. Dotted: 10° mask. Hollow outline: satellite seen but not used.",
       cielSansPos: function (n) { return "Position of " + n + " satellite" + (n > 1 ? "s" : "") + " unknown: ephemerides and the base position are needed."; },
       faibles: function (n) { return n + " satellite" + (n > 1 ? "s" : "") + " below " + SEUIL_CN0 + " dB-Hz."; },
-      zone: function (a, b, e) { return "Hatched area: weak signal between " + a + "° and " + b + "°, below " + e + "° elevation."; },
+      zone: function (a, b, e) { return "Hatched area: signal weaker than in the other directions at the same elevation, between " + a + "° and " + b + "°, below " + e + "° elevation."; },
       signal: "Signal strength", seuil: "threshold " + SEUIL_CN0 + " dB-Hz", utilises: function (n) { return n + " used"; },
       moy: function (v) { return "avg. " + v + " dB-Hz"; }, sousSeuil: function (n) { return "below threshold: " + n; },
       nonUtilise: function (n) { return "not used: " + n; }, aucunSignal: "No signal received from this receiver yet.",
@@ -700,10 +700,22 @@
       '<div style="display:flex;gap:8px 18px;flex-wrap:wrap;justify-content:center">' + legende + "</div>" + note + "</div></section>";
   }
 
-  // Secteur où au moins 3 satellites utilisés sont sous le seuil : plus petit arc qui les contient
+  // Un signal bas sur l'horizon est normalement plus faible : un satellite n'est « plus faible » que face
+  // aux autres satellites à la même hauteur (10° près, 4 au moins), sous leur médiane d'au moins 8 dB-Hz.
+  var ECART_CN0 = 8;
+  function mediane(v) {
+    v = v.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(v.length / 2);
+    return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+  }
+  function plusFaible(d, ss) {
+    var autres = ss.filter(function (x) { return x !== d && x.used && x.az !== null && x.el !== null && x.el >= 0 && Math.abs(x.el - d.el) <= 10; });
+    return autres.length >= 4 && mediane(autres.map(function (x) { return x.cn; })) - d.cn >= ECART_CN0;
+  }
+  // Secteur où au moins 3 satellites sont sous le seuil et plus faibles que les autres à leur hauteur : plus petit arc qui les contient
   // (borné à 10° près), sous la plus haute de leurs hauteurs (arrondie à la dizaine au-dessus).
   function zoneFaible(ss) {
-    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0 && d.az !== null && d.el !== null && d.el >= 0; });
+    var f = ss.filter(function (d) { return d.used && d.cn < SEUIL_CN0 && d.az !== null && d.el !== null && d.el >= 0 && plusFaible(d, ss); });
     if (f.length < 3) { return null; }
     var az = f.map(function (d) { return ((d.az % 360) + 360) % 360; }).sort(function (x, y) { return x - y; });
     var trou = 0, k0 = 0;

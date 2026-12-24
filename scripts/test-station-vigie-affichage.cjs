@@ -4,6 +4,8 @@
 // aucun réseau. Vérifie :
 //   - position : seules les mesures du contrôle de position sont tracées en millimètres ; le calcul autonome
 //     (précision du mètre) est dit en mètres, sans courbe ;
+//   - ciel : une direction n'est signalée que face aux autres directions à la même hauteur ; un ciel simulé
+//     normal, plus faible sur l'horizon, ne signale rien, même avec des satellites géostationnaires ;
 // en français et en anglais, thèmes clair et sombre, à 390 px de large, textes échappés.
 // Lancé par « make test-station-reseau ».
 // Usage : node scripts/test-station-vigie-affichage.cjs --vigie c_port/station-reseau/vigie --pages PAGES.JS [--captures DOSSIER]
@@ -119,10 +121,84 @@ async function position(nav) {
   });
 }
 
+// ---- Ciel : 24 heures de satellites simulés (orbites circulaires, base à 47° N, un relevé par minute compté
+// pour six), signal qui baisse vers l'horizon, écarts entre satellites et bruit tirés d'une suite fixe.
+function hasard(graine) {
+  let a = graine >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+function cielSimule(graine, masque) {
+  const u = hasard(graine), g = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()), R = Math.PI / 180, sats = [];
+  const ajouter = (nb, plans, a, inc, T, ecart) => { for (let i = 0; i < nb; i++) sats.push({ a, inc: inc * R, T, O: (i % plans) * 360 / plans * R + graine, M: u() * 2 * Math.PI, ecart: ecart + 1.5 * g() }); };
+  ajouter(31, 6, 26560, 55, 43082, 0); ajouter(24, 3, 29600, 56, 50685, 1); ajouter(24, 3, 25510, 64.8, 40544, -1); ajouter(24, 3, 27900, 55, 46404, 0);
+  for (const l of [5, -8, 25, 60]) sats.push({ geo: l * R, ecart: -5 });
+  const s = new Array(324).fill(0), nb = new Array(324).fill(0), la = 47 * R;
+  for (let t = 0; t < 86400; t += 60) for (const x of sats) {
+    let X, Y, Z;
+    if (x.geo !== undefined) { X = 42164 * Math.cos(x.geo); Y = 42164 * Math.sin(x.geo); Z = 0; }
+    else {
+      const m = x.M + 2 * Math.PI * t / x.T, O = x.O - 2 * Math.PI * t / 86164, c = Math.cos(m), q = Math.sin(m);
+      X = x.a * (c * Math.cos(O) - q * Math.cos(x.inc) * Math.sin(O)); Y = x.a * (c * Math.sin(O) + q * Math.cos(x.inc) * Math.cos(O)); Z = x.a * q * Math.sin(x.inc);
+    }
+    X -= 6371 * Math.cos(la); Z -= 6371 * Math.sin(la);
+    const nord = -X * Math.sin(la) + Z * Math.cos(la), haut = X * Math.cos(la) + Z * Math.sin(la), el = Math.asin(haut / Math.hypot(X, Y, Z)) / R;
+    if (el < 0) continue;
+    const az = (Math.atan2(Y, nord) / R + 360) % 360;
+    const cn = 28 + 22 * (1 - Math.exp(-el / 18)) + x.ecart + g() - (masque && az >= 210 && az < 250 && el < 30 ? 12 : 0);
+    if (cn < 20) continue;
+    const k = Math.min(8, Math.floor(el / 10)) * 36 + Math.min(35, Math.floor(az / 10));
+    s[k] += cn; nb[k]++;
+  }
+  return nb.map((c, k) => ({ az: k % 36 * 10, el: Math.floor(k / 36) * 10, cn0: Math.round(s[k] / c * 10) / 10, n: c * 6 })).filter((c) => c.n);
+}
+const cases24 = (cells) => ({ '/api/flux/skymap': { hours: 24, enabled: true, chains: [{ id: 'r', cells }] } });
+const TITRE_DIR = { fr: 'Directions où le signal est faible', en: 'Directions with a weak signal' };
+const sat = (nom, az, el, cn) => ({ sat: nom, sys: nom[0], az, el, cnr: cn === null ? {} : { '1C': cn } });
+// Ciel de l'instant : 24 satellites, le signal suit la hauteur. `retire` baisse ceux du sud-ouest ; sinon, les
+// satellites bas sont tous à l'est, ce qui est normal.
+const instant = (retire) => Array.from({ length: 24 }, (_, i) => {
+  const az = i * 15, el = retire || az < 180 ? [5, 7, 9, 35][i % 4] : 50;
+  return sat('GE'[i % 2] + String(i + 1).padStart(2, '0'), az, el, (el < 10 ? 32 : 45) - (retire && az >= 195 && az <= 255 ? 11 : 0));
+});
+
+async function ciel(nav) {
+  const simules = [1, 2, 3].map((k) => cielSimule(k));
+  ok(simules.every((c) => c.some((x) => x.cn0 < 35)), 'ciel simulé normal : des cases sous 35 dB-Hz, près de l\'horizon');
+  for (const [k, cells] of simules.entries()) {
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cells), instant()), {}, async (main, pr, quoi) => {
+      const t = await texte(carte(main, TITRE_DIR.fr));
+      ok(/Aucune direction n'a un signal plus faible/.test(t) && !/Azimut/.test(t), quoi + ' : ciel normal ' + (k + 1) + ', rien de signalé');
+      ok(!/Zone hachurée/.test(await texte(main)), quoi + ' : ciel normal ' + (k + 1) + ', satellites bas, aucune zone');
+    });
+  }
+  for (const v of VUES) {
+    const en = v.langue === 'en', titre = TITRE_DIR[v.langue || 'fr'];
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cielSimule(1, true)), instant(true)), v, async (main, pr, quoi) => {
+      const t = await texte(carte(main, titre)), az = [...t.matchAll(/Azimuth? (\d+)°/g)].map((m) => Number(m[1]));
+      ok(az.length === 8 && az.every((a) => a >= 210 && a < 250), quoi + ' : seules les directions du masque sont signalées (' + az.join(' ') + ')');
+      ok(t.includes(en ? 'Signal weaker than in the other directions at the same elevation' : 'Signal plus faible que dans les autres directions à la même hauteur'), quoi + ' : comparaison dite');
+      ok(en ? /And \w+ other direction/.test(t) : /Et \w+ autre/.test(t), quoi + ' : suite de la liste annoncée');
+      ok(!/obstacle|obstruction/i.test(await texte(main)), quoi + ' : aucune cause inventée');
+      ok((await texte(main)).includes(en ? 'Hatched area: signal weaker than' : 'Zone hachurée : signal plus faible que'), quoi + ' : zone du ciel de l\'instant dite');
+    });
+    await voir(nav, 'etat-ciel.html', reponses(cases24(Array.from({ length: 8 }, (_, i) => ({ az: i * 10, el: 10, cn0: i ? 42 : 20, n: 500 })))), v, async (main, pr, quoi) =>
+      ok((await texte(carte(main, titre))).includes(en ? 'Not enough readings' : 'Pas assez de mesures'), quoi + ' : trop peu de directions, dit'));
+  }
+  await voir(nav, 'etat-ciel.html', reponses(cases24(Array.from({ length: 36 }, (_, i) => ({ az: i * 10, el: 10, cn0: i ? 42 : 20, n: i ? 500 : 29 })))), {}, async (main, pr, quoi) => {
+    const t = await texte(carte(main, TITRE_DIR.fr));
+    ok(!/Azimut/.test(t) && t.includes('35 directions comparées sur 36 ; pas assez de mesures pour les autres'), quoi + ' : direction trop peu mesurée, pas jugée');
+  });
+  await voir(nav, 'accueil.html', reponses({}, instant()), {}, async (main, pr, quoi) =>
+    ok(!/Zone hachurée/.test(await texte(main)), quoi + ' : ciel normal, satellites bas, aucune zone'));
+  await voir(nav, 'accueil.html', reponses({}, instant(true)), {}, async (main, pr, quoi) =>
+    ok((await texte(main)).includes('Zone hachurée : signal plus faible que dans les autres directions à la même hauteur'), quoi + ' : secteur plus faible, zone dite'));
+}
+
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
     await position(nav);
+    await ciel(nav);
   } finally { await nav.close(); }
   console.log(n + ' vérifications, ' + echecs + ' échec(s)');
   process.exit(echecs ? 1 : 0);
