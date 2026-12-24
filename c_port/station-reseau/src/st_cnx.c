@@ -4,7 +4,10 @@
  *
  * libevent 2.1 n'appelle le programme qu'une fois le corps lu. Les en-têtes sont donc recopiés au
  * passage, dans un rappel du tampon d'entrée appelé avant qu'evhttp les lise. Cette copie ne sert qu'à
- * choisir la limite de corps : la requête reste lue, puis contrôlée, comme avant. */
+ * choisir la limite de corps : la requête reste lue, puis contrôlée, comme avant.
+ *
+ * evhttp laisse dans ce même tampon, sans borne, ce qui arrive pendant une réponse, un corps jusqu'à son
+ * dernier octet et une taille de morceau jusqu'à sa fin de ligne : la borne est donc posée ici. */
 #define _DEFAULT_SOURCE /* strsep */
 #include "station/st_cnx.h"
 
@@ -15,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
 
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -36,8 +40,10 @@ struct cnx {
     struct evhttp_connection *con;
     char *tete; /* en-têtes en cours de lecture */
     size_t n;
+    size_t corps;  /* limite de corps de la requête en cours de lecture */
     bool lue;      /* en-têtes complets : on attend la fin de la requête */
     bool servie;   /* requête remise au programme, réponse pas encore partie en entier */
+    bool coupee;   /* a débordé : fermée au prochain tour, rien n'est plus gardé */
     uint64_t vu;   /* dernier octet reçu ou envoyé (horloge monotone, ns) */
     bool a_la_fin; /* fn vaut aussi à la fin de la réponse */
     void (*fn)(struct evhttp_connection *con, void *arg);
@@ -156,6 +162,7 @@ static void ronde(evutil_socket_t fd, short what, void *arg)
 }
 
 /* ---- Nombre de connexions ----------------------------------------------------------------- */
+/* Adresse sur 16 octets, IPv4 en ::ffff:a.b.c.d. */
 static bool adresse(struct evhttp_connection *con, uint8_t a[16])
 {
     const struct sockaddr *sa = evhttp_connection_get_addr(con);
@@ -184,17 +191,26 @@ static bool est_machine(const uint8_t a[16])
     return memcmp(a, UN, sizeof UN) == 0 || (est_v4(a) && a[12] == 127);
 }
 
+bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16])
+{
+    if (n >= ST_CNX_MAX) return true;
+    if (est_machine(a)) return false;
+    size_t meme = 0, reseau = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (memcmp(l[i], a, 16) == 0) meme++;
+        if (!est_v4(a) && memcmp(l[i], a, 8) == 0) reseau++;
+    }
+    return meme >= ST_CNX_MAX_ADRESSE || reseau >= ST_CNX_MAX_RESEAU;
+}
+
 static bool trop(cnx *c)
 {
-    uint8_t a[16], b[16];
-    bool connue = adresse(c->con, a) && !est_machine(a);
-    size_t total = 0, meme = 0;
-    for (cnx *x = c->g->l; x; x = x->next) {
-        if (!x->con) continue;
-        total++;
-        if (connue && adresse(x->con, b) && est_v4(a) == est_v4(b) && memcmp(a, b, est_v4(a) ? 16 : 8) == 0) meme++;
-    }
-    return total > ST_CNX_MAX || meme > ST_CNX_MAX_ADRESSE;
+    static const uint8_t MACHINE[16] = {[15] = 1};
+    uint8_t a[16], l[ST_CNX_MAX][16];
+    size_t n = 0;
+    for (cnx *x = c->g->l; x && n < ST_CNX_MAX; x = x->next)
+        if (x != c && x->con) (void)adresse(x->con, l[n++]);
+    return st_cnx_trop(l, n, adresse(c->con, a) ? a : MACHINE); /* inconnue : limite totale seule */
 }
 
 /* evhttp crée sa connexion juste après avoir demandé le tampon : elle est l'argument de ses propres
@@ -230,6 +246,14 @@ static void nouvelles(evutil_socket_t fd, short what, void *arg)
     for (cnx *c = g->l, *s; c; c = s) {
         s = c->next;
         if (!c->con) (void)rattache(c);
+    }
+    for (cnx *c = g->l; c;) {
+        if (!c->con || !c->coupee) {
+            c = c->next;
+            continue;
+        }
+        evhttp_connection_free(c->con);
+        c = g->l; /* un rappel de fermeture peut en changer d'autres */
     }
 }
 
@@ -277,8 +301,9 @@ static bool tete_lit(char *t, size_t n, st_req *r, struct evkeyvalq *h)
     return true;
 }
 
-size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg)
+size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg, bool *refus)
 {
+    *refus = false;
     struct evkeyvalq h;
     h.tqh_first = nullptr;
     h.tqh_last = &h.tqh_first;
@@ -290,9 +315,12 @@ size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn li
         unsigned long long annonce = cl ? strtoull(cl, &fin, 10) : 0;
         if (evhttp_find_header(&h, "Transfer-Encoding") || (cl && fin != cl && !*fin && annonce > m))
             m = limite(arg, &r);
+        if (m < ST_CNX_CORPS_MAX) m = ST_CNX_CORPS_MAX;
+        const char *e = evhttp_find_header(&h, "Expect");
+        *refus = cl && fin != cl && !*fin && annonce > m && e && !strcasecmp(e, "100-continue");
     }
     evhttp_clear_headers(&h);
-    return m > ST_CNX_CORPS_MAX ? m : ST_CNX_CORPS_MAX;
+    return m;
 }
 
 /* Le délai part aussi du début d'une réponse : sa préparation a pu durer plus que lui. */
@@ -303,10 +331,34 @@ static void depart(struct evbuffer *b, const struct evbuffer_cb_info *info, void
     if (info->n_deleted || (info->n_added && !info->orig_size)) c->vu = st_mono_ns();
 }
 
+/* Au-delà de la borne, jette tout ce qui est gardé ; la connexion est fermée au prochain tour, hors du
+ * rappel de son propre tampon. Vrai : plus rien à lire. */
+static bool deborde(cnx *c, struct evbuffer *b)
+{
+    if (!c->coupee) {
+        if (evbuffer_get_length(b) <= (c->servie ? 0 : c->corps) + ST_CNX_AVANCE) return false;
+        c->coupee = true;
+        event_active(c->g->nouvelles, EV_TIMEOUT, 0);
+    }
+    (void)evbuffer_drain(b, evbuffer_get_length(b));
+    return true;
+}
+
+/* Un client qui attend l'accord avant d'envoyer un corps refusé : evhttp ne lui répondrait rien avant le
+ * corps entier. La réponse part donc d'ici, sans passer par le tampon de sortie, dont evhttp prendrait la
+ * fin pour celle d'une réponse à lui ; ce tampon est vide. Un corps envoyé quand même est jeté. */
+static void refuse(cnx *c)
+{
+    static const char R[] = "HTTP/1.1 413 Request Entity Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    struct bufferevent *b = evhttp_connection_get_bufferevent(c->con);
+    if (c->servie || !b || evbuffer_get_length(bufferevent_get_output(b))) return;
+    (void)send(bufferevent_getfd(b), R, sizeof R - 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
 static void arrivee(struct evbuffer *b, const struct evbuffer_cb_info *info, void *arg)
 {
     cnx *c = arg;
-    if (!info->n_added || (!c->con && !rattache(c))) return;
+    if (!info->n_added || (!c->con && !rattache(c)) || deborde(c, b)) return;
     c->vu = st_mono_ns();
     if (c->lue || !c->g->limite) return;
     size_t n = evbuffer_get_length(b), k = info->n_added < n ? info->n_added : n;
@@ -328,8 +380,11 @@ static void arrivee(struct evbuffer *b, const struct evbuffer_cb_info *info, voi
     c->lue = true;
     char ip[ST_CNX_IP_MAX];
     st_cnx_ip(c->con, ip);
-    evhttp_connection_set_max_body_size(c->con, (ev_ssize_t)st_cnx_corps_de(c->tete, f, ip, c->g->limite, c->g->arg));
+    bool refus;
+    c->corps = st_cnx_corps_de(c->tete, f, ip, c->g->limite, c->g->arg, &refus);
+    evhttp_connection_set_max_body_size(c->con, (ev_ssize_t)c->corps);
     tete_vide(c);
+    if (refus) refuse(c);
 }
 
 void st_cnx_requete(struct evhttp_request *req)
@@ -340,6 +395,7 @@ void st_cnx_requete(struct evhttp_request *req)
     c->servie = true;
     evhttp_request_set_on_complete_cb(req, complete, nullptr);
     c->lue = false;
+    c->corps = ST_CNX_CORPS_MAX;
     tete_vide(c);
     evhttp_connection_set_max_body_size(con, (ev_ssize_t)ST_CNX_CORPS_MAX);
 }
@@ -354,6 +410,7 @@ static struct bufferevent *tampon(struct event_base *base, void *arg)
     if (!c) return b;
     c->g = g;
     c->bev = b;
+    c->corps = ST_CNX_CORPS_MAX;
     c->vu = st_mono_ns();
     if (!evbuffer_add_cb(bufferevent_get_input(b), arrivee, c)) {
         free(c);

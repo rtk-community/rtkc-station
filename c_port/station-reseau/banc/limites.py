@@ -12,7 +12,9 @@
      parti ou un arrêt pendant le calcul ne gênent rien ;
   6. simulation d'apt-get : une seule à la fois ;
   7. connexions muettes : limite par adresse et en tout, descripteurs épuisés sans tourner à vide ;
-  8. assistant de mise en route : même petite limite.
+  8. octets reçus pendant une réponse et taille de morceau sans fin : connexion close, mémoire bornée ;
+  9. « Expect: 100-continue » : refus immédiat d'un gros corps sans droit, accord dans les autres cas ;
+ 10. assistant de mise en route : même petite limite.
 
   unshare -rn python3 -I banc/limites.py <rtkc-station C> [préfixe…]
 
@@ -267,6 +269,113 @@ def corps_ordinaires(s, ck):
         c.close()
 
 
+def verse(c, bloc, mio):
+    """Envoie jusqu'à mio Mio sans rien lire ; vrai si la Station ferme avant la fin."""
+    c.settimeout(60 if LENT else 20)
+    try:
+        for _ in range((mio << 20) // len(bloc)):
+            c.sendall(bloc)
+    except TimeoutError:
+        return False
+    except OSError:
+        return True
+    return attend(lambda: not vivante(c), 5)
+
+
+def vivante(c):
+    """Vrai si la Station accepte encore des octets sur cette connexion."""
+    try:
+        c.sendall(b'a')
+        return True
+    except OSError:
+        return False
+
+
+def tampon_borne(s):
+    hote, bloc = b'Host: 127.0.0.1\r\n', b'1' * 65536
+    fichiers = f'/api/records/file?pipeline=base&index=0&path={JOUR}/{VIDE}'
+    controle_rinex = f'/api/records/check?pipeline=base&index=0&path={JOUR}/{LONG}'
+    morceaux = b' HTTP/1.1\r\n' + hote + b'Transfer-Encoding: chunked\r\n\r\n'
+    # Dernière valeur : Mo admis (le contrôle RINEX lit tout son fichier).
+    for nom, tete, attendre, admis in (
+            ('pendant un téléchargement non lu', f'GET {fichiers} HTTP/1.1\r\n'.encode() + hote + b'\r\n', True, 8),
+            ('pendant un contrôle RINEX', f'GET {controle_rinex} HTTP/1.1\r\n'.encode() + hote + b'\r\n', False, 40),
+            ('taille de morceau sans fin, POST', b'POST /api/login' + morceaux, False, 8),
+            ('taille de morceau sans fin, GET', b'GET /health' + morceaux, False, 8)):
+        haut, avant, tics = s.memoire('VmHWM'), s.memoire('VmRSS'), s.tics()
+        c = s.connexion()
+        c.sendall(tete)
+        if attendre:
+            c.recv(200)
+        close = verse(c, bloc, 48)
+        pic = max(s.memoire('VmHWM') - haut, s.memoire('VmRSS') - avant)
+        calcul = (s.tics() - tics) / os.sysconf('SC_CLK_TCK')
+        c.close()
+        controle(f'{nom} : connexion close', close)
+        controle(f'{nom} : mémoire', LENT or pic < admis, f'{pic:.0f} Mo de plus')
+        controle(f'{nom} : calcul', LENT or calcul < 2, f'{calcul:.2f} s')
+    # Deux demandes d'un coup : la deuxième attend dans le tampon, elle est servie.
+    c = s.connexion()
+    c.settimeout(60)
+    c.sendall((b'GET /health HTTP/1.1\r\n' + hote + b'\r\n') + b'POST /api/login HTTP/1.1\r\n' + hote +
+              b'Connection: close\r\nContent-Type: application/json\r\nContent-Length: 100000\r\n\r\n' +
+              b' ' * 100000)
+    recu = b''
+    try:
+        while b := c.recv(65536):
+            recu += b
+    except OSError:
+        pass
+    c.close()
+    n = len(re.findall(rb'HTTP/1\.1 \d{3} ', recu))
+    controle('deux demandes envoyées ensemble : deux réponses', n == 2, n)
+
+
+def attend_accord(s, ck):
+    """Client strict : il n'envoie le corps qu'après « 100 Continue »."""
+    maj = '/api/update/upload?sha256=' + '0' * 64
+
+    def demande(chemin, n, plus='', con=None):
+        c = con or s.connexion()
+        c.settimeout(60 if LENT else 5)
+        c.sendall(f'POST {chemin} HTTP/1.1\r\nHost: 127.0.0.1\r\nExpect: 100-continue\r\n{plus}'
+                  f'Content-Length: {n}\r\n\r\n'.encode())
+        try:
+            r = c.recv(4096)
+        except OSError:
+            r = b''
+        return c, r
+
+    def suite(c, n):
+        c.sendall(bytes(n))
+        try:
+            return c.recv(4096)[9:12]
+        except OSError:
+            return b''
+    c, r = demande(maj, 20 << 20)
+    controle('gros corps sans droit, client qui attend : 413 aussitôt', r.startswith(b'HTTP/1.1 413 '), r[:30])
+    c.close()
+    c, r = demande('/api/login', 20 << 20, f'Cookie: {ck["Cookie"]}\r\n')
+    controle('gros corps, autre route, client qui attend : 413 aussitôt', r.startswith(b'HTTP/1.1 413 '), r[:30])
+    c.close()
+    c, r = demande(maj, 2 << 20, f'Cookie: {ck["Cookie"]}\r\n')
+    st = suite(c, 2 << 20) if r.startswith(b'HTTP/1.1 100 ') else b''
+    controle('mise à jour, client qui attend : accord puis reçue', st == b'422', (r[:20], st))
+    c.close()
+    c, r = demande(maj, 1000)
+    st = suite(c, 1000) if r.startswith(b'HTTP/1.1 100 ') else b''
+    controle('petit corps, client qui attend : accord puis réponse', st == b'401', (r[:20], st))
+    c.close()
+    c = s.connexion()
+    c.settimeout(60)
+    c.sendall(b'GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+    c.recv(65536)
+    time.sleep(0.2)
+    c, r = demande(maj, 20 << 20, '', c)
+    controle('même chose après une lecture : 413 aussitôt', b'HTTP/1.1 413 ' in r, r[:30])
+    c.close()
+
+
 def envois(s, ck):
     maj, fichier = '/api/update/upload?sha256=' + '0' * 64, bytes(20 << 20)
     binaire = {'Content-Type': 'application/octet-stream'}
@@ -504,7 +613,9 @@ def main():
             ck = {'Cookie': h.get('set-cookie', '').split(';')[0]}
             controle('mot de passe créé', st == 200 and 'rtkc_session=' in ck['Cookie'], st)
             corps_ordinaires(s, ck)
+            tampon_borne(s)
             envois(s, ck)
+            attend_accord(s, ck)
             telechargements(s)
             controles_rinex(s)
             systeme(s)

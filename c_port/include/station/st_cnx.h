@@ -7,8 +7,12 @@
  *   seule requête, quand ses en-têtes sont là et que l'appelant l'admet (route d'envoi de fichier et
  *   session ouverte). Un en-tête illisible ici garde la petite limite.
  * - En-têtes : ST_CNX_ENTETES_MAX au plus.
- * - Nombre : ST_CNX_MAX connexions en tout, ST_CNX_MAX_ADRESSE par adresse (par réseau /64 en IPv6). La
- *   machine elle-même (un relais local y passe pour tous ses visiteurs) n'a que la limite totale.
+ * - Tampon d'entrée : ce qui arrive en avance (pendant une réponse, ou au-delà du corps admis) est gardé
+ *   jusqu'à ST_CNX_AVANCE ; au-delà, la connexion est fermée.
+ * - « Expect: 100-continue » : un corps annoncé au-delà de la limite reçoit 413 tout de suite.
+ * - Nombre : ST_CNX_MAX connexions en tout, ST_CNX_MAX_ADRESSE par adresse, et en IPv6 ST_CNX_MAX_RESEAU
+ *   par réseau /64 (un appareil peut y prendre autant d'adresses qu'il veut). La machine elle-même (un
+ *   relais local y passe pour tous ses visiteurs) n'a que la limite totale.
  * - Échec d'accept (plus de descripteur) : écoute suspendue ST_CNX_PAUSE_MS, au lieu de tourner à vide.
  * - Silence : une connexion qui n'envoie rien quand on attend d'elle une requête, ou ne lit plus sa
  *   réponse, est fermée après ST_CNX_SILENCE_MS. Une réponse encore en préparation n'est pas concernée.
@@ -34,6 +38,8 @@ struct evhttp_request;
 #define ST_CNX_ENTETES_MAX ((size_t)32 << 10)
 #define ST_CNX_MAX 128u
 #define ST_CNX_MAX_ADRESSE 32u
+#define ST_CNX_MAX_RESEAU 96u /* le reste sert aux autres réseaux, à IPv4 et à la machine */
+#define ST_CNX_AVANCE ((size_t)128 << 10)
 #define ST_CNX_PAUSE_MS 500
 #define ST_CNX_SILENCE_MS 75000u
 
@@ -60,8 +66,12 @@ void st_cnx_fermeture(struct evhttp_connection *con, void (*fn)(struct evhttp_co
 void st_cnx_fin(struct evhttp_connection *con, void (*fn)(struct evhttp_connection *con, void *arg), void *arg);
 
 /* Limite de corps pour des en-têtes bruts (n octets, ligne vide comprise, modifiés sur place) ; à part
- * pour les essais. Jamais sous ST_CNX_CORPS_MAX. */
-size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg);
+ * pour les essais. Jamais sous ST_CNX_CORPS_MAX. *refus : le corps annoncé la dépasse et le client attend
+ * un accord pour l'envoyer. */
+size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg, bool *refus);
+/* Une connexion de plus venant de a est-elle de trop, avec les n de l déjà ouvertes (adresses IPv6, IPv4 en
+ * ::ffff:a.b.c.d) ? À part pour les essais. */
+bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16]);
 
 /* Adresse du pair en texte (« 0.0.0.0 » si inconnue). */
 #define ST_CNX_IP_MAX 46

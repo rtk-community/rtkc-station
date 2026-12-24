@@ -280,7 +280,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     /* mêmes octets, en en-têtes bruts : choix de la limite de corps (st_cnx.h) */
     if (size) {
         memcpy(buf, data, size);
-        (void)st_cnx_corps_de(buf, size, "127.0.0.1", fz_limite, nullptr);
+        bool refus;
+        (void)st_cnx_corps_de(buf, size, "127.0.0.1", fz_limite, nullptr, &refus);
     }
     free(buf);
     return 0;

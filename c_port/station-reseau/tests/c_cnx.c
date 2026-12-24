@@ -30,13 +30,13 @@ static size_t admet(void *arg, const st_req *r)
     return ok ? GRAND : 0;
 }
 
-static size_t limite(const char *tete, size_t n, int *appels)
+static size_t limite(const char *tete, size_t n, int *appels, bool *refus)
 {
     char *t = malloc(n + 1);
     if (!t) return 0;
     memcpy(t, tete, n + 1);
     *appels = 0;
-    size_t m = st_cnx_corps_de(t, n, "192.0.2.7", admet, appels);
+    size_t m = st_cnx_corps_de(t, n, "192.0.2.7", admet, appels, refus);
     free(t);
     return m;
 }
@@ -155,9 +155,38 @@ static void c_silence(void)
     if (s.base) event_base_free(s.base);
 }
 
+static void c_nombre(void)
+{
+    static uint8_t l[ST_CNX_MAX][16];
+    uint8_t a[16] = {0x20, 1, 0xd, 0xb8, [15] = 9}, voisin[16] = {0x20, 1, 0xd, 0xb8, [15] = 8};
+    uint8_t autre[16] = {0x20, 1, 0xd, 0xb8, [7] = 1, [15] = 9}, un[16] = {[15] = 1};
+    uint8_t v4[16] = {[10] = 0xff, [11] = 0xff, [12] = 192, [13] = 0, [14] = 2, [15] = 7};
+    for (size_t i = 0; i < ST_CNX_MAX_ADRESSE; i++) memcpy(l[i], a, 16);
+    C_CHECK(!st_cnx_trop(l, ST_CNX_MAX_ADRESSE - 1, a), "nombre : la dernière place d'une adresse");
+    C_CHECK(st_cnx_trop(l, ST_CNX_MAX_ADRESSE, a), "nombre : adresse IPv6 pleine");
+    C_CHECK(!st_cnx_trop(l, ST_CNX_MAX_ADRESSE, voisin), "nombre : un voisin du même réseau IPv6 est servi");
+    for (size_t i = 0; i < ST_CNX_MAX; i++) { /* un appareil qui change d'adresse */
+        memcpy(l[i], a, 16);
+        l[i][14] = (uint8_t)(i + 1);
+    }
+    C_CHECK(!st_cnx_trop(l, ST_CNX_MAX_RESEAU - 1, a), "nombre : la dernière place d'un réseau IPv6");
+    C_CHECK(st_cnx_trop(l, ST_CNX_MAX_RESEAU, a), "nombre : réseau IPv6 plein");
+    C_CHECK(!st_cnx_trop(l, ST_CNX_MAX_RESEAU, autre) && !st_cnx_trop(l, ST_CNX_MAX_RESEAU, v4) &&
+                !st_cnx_trop(l, ST_CNX_MAX_RESEAU, un), "nombre : autre réseau, IPv4 et machine servis");
+    C_CHECK(st_cnx_trop(l, ST_CNX_MAX, un), "nombre : limite totale");
+    for (size_t i = 0; i < ST_CNX_MAX; i++) {
+        memcpy(l[i], v4, 16);
+        l[i][15] = (uint8_t)(i / ST_CNX_MAX_ADRESSE);
+    }
+    C_CHECK(!st_cnx_trop(l, ST_CNX_MAX_RESEAU + 1, v4), "nombre : IPv4, par adresse seulement");
+    v4[15] = 0;
+    C_CHECK(st_cnx_trop(l, ST_CNX_MAX_RESEAU + 1, v4), "nombre : adresse IPv4 pleine");
+}
+
 void run_c_cnx(void)
 {
     c_silence();
+    c_nombre();
 #define L "POST /envoi?a=1?b HTTP/1.1\r\n"
     static const struct {
         const char *nom, *tete;
@@ -181,11 +210,28 @@ void run_c_cnx(void)
     };
 #undef L
     int n = -1;
+    bool refus;
     for (size_t i = 0; i < sizeof CAS / sizeof CAS[0]; i++) {
-        size_t m = limite(CAS[i].tete, strlen(CAS[i].tete), &n);
-        C_CHECK(m == CAS[i].m && n == CAS[i].appels, CAS[i].nom);
+        size_t m = limite(CAS[i].tete, strlen(CAS[i].tete), &n, &refus);
+        C_CHECK(m == CAS[i].m && n == CAS[i].appels && !refus, CAS[i].nom);
     }
     static const char NUL[] = "POST /envoi?a=1?b HTTP/1.1\r\nCookie: s=bon\0\r\nContent-Length: 20000000\r\n\r\n";
-    C_CHECK(limite(NUL, sizeof NUL - 1, &n) == ST_CNX_CORPS_MAX && n == 0, "octet nul dans les en-têtes");
-    C_CHECK(limite("", 0, &n) == ST_CNX_CORPS_MAX && n == 0, "en-têtes absents");
+    C_CHECK(limite(NUL, sizeof NUL - 1, &n, &refus) == ST_CNX_CORPS_MAX && n == 0, "octet nul dans les en-têtes");
+    C_CHECK(limite("", 0, &n, &refus) == ST_CNX_CORPS_MAX && n == 0, "en-têtes absents");
+#define A "POST /envoi?a=1?b HTTP/1.1\r\nExpect: 100-Continue\r\n"
+    static const struct {
+        const char *nom, *tete;
+        bool refus;
+    } ACCORD[] = {
+        {"accord attendu : gros corps sans droit", A "Content-Length: 20000000\r\n\r\n", true},
+        {"accord attendu : gros corps admis", A "Cookie: s=bon\r\nContent-Length: 20000000\r\n\r\n", false},
+        {"accord attendu : trop gros même admis", A "Cookie: s=bon\r\nContent-Length: 200000000\r\n\r\n", true},
+        {"accord attendu : petit corps", A "Content-Length: 1000\r\n\r\n", false},
+        {"accord attendu : par morceaux", A "Transfer-Encoding: chunked\r\n\r\n", false},
+    };
+#undef A
+    for (size_t i = 0; i < sizeof ACCORD / sizeof ACCORD[0]; i++) {
+        (void)limite(ACCORD[i].tete, strlen(ACCORD[i].tete), &n, &refus);
+        C_CHECK(refus == ACCORD[i].refus, ACCORD[i].nom);
+    }
 }
