@@ -9,7 +9,7 @@ Ouvrir **Fonctions › Diagnostic assisté**. Si un problème est repéré à l�
 | --- | --- | --- |
 | Critique | Court-circuit, circuit ouvert ou disparition d’un courant auparavant détecté | Vérifier le montage de l’antenne et du répartiteur. Faire contrôler le câble et les connecteurs selon les consignes du fabricant. |
 | Majeur | Perte de réception, surcharge du récepteur, refus du caster, sortie série indisponible, erreur d’enregistrement ou forte baisse durable de signal | Identifier l’entrée ou la sortie touchée. Comparer les récepteurs puis suivre le conseil de la carte. |
-| Mineur | Corrections en attente, reconnexion ou baisse durable modérée | Comparer le débit sortant, les autres liaisons et le ciel. Vérifier si le phénomène se répète. |
+| Mineur | Corrections en attente (caster, sortie locale ou port série trop lent), reconnexion ou baisse durable modérée | Comparer le débit sortant, les autres liaisons et le ciel. Vérifier si le phénomène se répète. |
 | Inconnu | Rapport matériel absent ou ancien, lecture interrompue | Attendre une nouvelle lecture. Vérifier les mesures que le récepteur fournit. |
 | Information | Apprentissage en cours ou état électrique normal | Vérifier le contexte avant d’interpréter l’indication. |
 

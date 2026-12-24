@@ -117,6 +117,13 @@ async function verifier(nav, lg, largeur) {
   assert.doesNotMatch(await section.innerText(), /texte-brut-interdit/);
   assert.match(await cartes('caster').innerText(), /ESSAI3 · R1/);
   assert.doesNotMatch(await cartes('caster').innerText(), /adresse-brute-interdite/);
+  // Sortie série : même conseil quand le port ne suit pas, aucun quand le retard est fini.
+  const serie = late => ({ kind: 'serial', state: 'writing', bytes_sent: 1000, freshness: { late, stale_frames: 12 } });
+  scenario([{ outputs: [serie(true)] }, { outputs: [serie(false)] }]);
+  await p.reload();
+  await verifierSection();
+  await carte('late', 'minor', fr ? /débit/ : /traffic/);
+
   scenario([{ inputs: [{ state: 'absent' }, { state: 'disabled' }], active: null },
     { inputs: [{ state: 'disabled' }], active: null }, { inputs: [entree('ok')] }]);
   await p.reload();

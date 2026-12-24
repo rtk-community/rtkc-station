@@ -77,6 +77,9 @@ sans trame écartée, avec le même nombre de trames « envoyées » qu'une dest
 rover derrière ce caster recevrait des corrections périmées présentées comme fraîches. Les
 autres sorties ne sont pas touchées (l'isolement, lui, est correct).
 
+*Ajout du 24/12/2026 : la sortie série, non essayée alors, avait le même défaut quand le port est
+bloqué ou trop lent. Elle a maintenant la même limite d'âge (`make -C c_port essai-serie-age`).*
+
 **Où** (révision `6d357ee`) :
 
 - `c_port/station-chaines/src/st_chaines.c` lignes 1173–1183 (`src_write` : seul garde-fou, une
