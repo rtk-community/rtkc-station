@@ -38,7 +38,11 @@ tried on hardware**.
 
 **Experimental.** The Station is written in **C23** and checked bit for bit against a frozen
 Rust reference version ([`oracle/`](oracle/README.md)) that is used for tests only and never
-shipped. **There is no published release yet**, so the installer must build the Station on the
+shipped. **A first release candidate, 1.0.0-rc.1, is published for testing**; its packages are
+signed, and it is installed by giving its number (`sudo bash install.sh --version 1.0.0-rc.1`)
+or from the downloaded and verified package (see the French README and
+[`docs/publication.md`](docs/publication.md)). **There is no final release yet**: without a
+version number the installer finds nothing. The installer can also build the Station on the
 machine:
 
 ```sh

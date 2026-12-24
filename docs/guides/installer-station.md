@@ -62,8 +62,11 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
 
    ```bash
    less install.sh
-   sudo bash install.sh
+   sudo bash install.sh --version 1.0.0-rc.1
    ```
+
+   Le numéro est à donner tant qu'il n'y a pas de version définitive : sans lui, le script ne
+   trouve rien (voir « Adresse de téléchargement », plus bas).
 
    Le script ne télécharge qu'un seul fichier : le programme publié pour votre machine, dont il
    vérifie l'empreinte. Il crée un compte système `rtkc` sans privilège, les dossiers
@@ -102,11 +105,13 @@ Source : `docs/manuel/fr/manuel.md` § 14 (Installer pas à pas, Première mise 
 Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.
 
 **Adresse de téléchargement.** Les versions sont prises sur la page des publications fixée dans le
-script (`RTKC_RELEASES_URL`). Tant qu'aucune version n'est publiée, il faut `--from-source`
+script (`RTKC_RELEASES_URL`) : <https://github.com/rtk-community/rtkc-station/releases>. La
+version candidate 1.0.0-rc.1 y est publiée depuis le 23 décembre 2026. Il n'y a pas encore de
+version définitive : sans numéro, le script ne trouve rien ; il faut donner celui de la version
+candidate (`--version 1.0.0-rc.1`). Deux autres voies restent possibles : `--from-source`
 (construction de la Station C sur place : gcc 14 ou clang 18, donc Raspberry Pi OS fondé sur
-Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Le dépôt ne précise pas, pour la nouvelle
-adresse du dépôt, quelle page de publications utiliser. Source : `deploy/station/install.sh`,
-`docs/station/INSTALLATION.md` § 5.
+Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
+`deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
 
 ## 4. Remplacer RTKBase sur le même Pi
 
@@ -181,6 +186,6 @@ Source : `deploy/station/install.sh`, `docs/exploitation/station-unique.md`,
 
 - Le programme unique (mode simple et mode pro) n'a pas été essayé sur un vrai Raspberry Pi,
   avec de vrais récepteurs et un vrai hub.
-- L'adresse de la page des publications pour le dépôt actuel.
+- L'installation en ligne de la version candidate 1.0.0-rc.1 sur un vrai Raspberry Pi.
 
 Source : `docs/exploitation/station-unique.md` § 6.

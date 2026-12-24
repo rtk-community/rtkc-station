@@ -9,8 +9,11 @@ Zero et Zero W, en `armv6l`), PC, serveur, Debian, Ubuntu, Raspberry Pi OS, Armb
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh
+sudo bash install.sh --version 1.0.0-rc.1
 ```
+
+Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
+commande donne donc le numéro de la version candidate publiée.
 
 Puis ouvrir `http://<adresse de la machine>:8080` : l'assistant de mise en route demande le
 récepteur, la position et le caster. Le code d'accès de l'assistant est dans
