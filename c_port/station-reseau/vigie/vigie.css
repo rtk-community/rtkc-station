@@ -130,6 +130,7 @@ button:hover{filter:brightness(1.12)}
 .types-rtcm dd{margin:0}
 .types-rtcm .m,.note-rtcm{font-size:13px;color:var(--ink2)}
 [data-rtcm]{overflow-wrap:anywhere}
+.position-base{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--p2);font-size:14px;line-height:1.45}
 .still .tg .k,.still .tg .k::after{transition:none}
 .top>.wrap{position:relative}
 .dispb{display:flex;align-items:center;gap:8px;height:44px;min-width:44px;padding:0 12px;border-radius:12px;background:var(--p2);border:1px solid var(--line);color:var(--ink);font:500 14px 'IBM Plex Sans',sans-serif;cursor:pointer;justify-content:center}

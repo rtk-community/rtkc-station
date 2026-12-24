@@ -5,7 +5,10 @@
 # dossier de compilation propre (SCBUILD, build-station16/chaines par défaut), oracle Rust séparé
 # (oracle-station-chaines, cible Cargo dans $(SCBUILD)/cargo).
 #   make station-chaines          bibliothèque, test_station_chaines, exécutables
-#   make test-station-chaines     oracle -> corpus -> comparaison, puis le banc des chaînes
+#   make test-station-chaines     oracle -> corpus -> comparaison, puis le banc des chaînes et
+#                                 l'essai de la position de la base
+#   make essai-position-base      vraie Station C seule, en 2 min 20 : pourquoi la 1005 ou la 1006
+#                                 part ou non sur chaque sortie (faux récepteurs, faux casters)
 #   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
 #                                 faux casters, rovers, pty)
 #   make normes-station-chaines   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
@@ -31,7 +34,7 @@ SCRUST_DIR ?= $(SRRUST_DIR)
 SCBANC     = python3 -I station-chaines/banc/chaines.py $(SCRUST_DIR)/release/rtkc-station
 
 .PHONY: station-chaines oracle-station-chaines corpus-station-chaines test-station-chaines banc-station-chaines jeux-station-chaines \
-        normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
+        essai-position-base normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
 
 $(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
@@ -74,6 +77,14 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
+
+# Verdict « position de la base » (propre au C, constat A7) : six vraies Stations, dans un espace
+# réseau sans sortie. Jouée par la CI avec test-station-chaines.
+essai-position-base: station-chaines $(BUILD)/faux_recepteur
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/position_base.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur
 
 normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
 	@set -e; for cc in $(NORMES_CC); do \

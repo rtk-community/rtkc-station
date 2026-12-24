@@ -403,6 +403,83 @@
     return o.length ? '<div class="g">' + o.join("") + "</div>" : "";
   }
 
+  // Position de la base (1005 ou 1006) sur une sortie : envoyée ou non, pourquoi, et quoi faire.
+  // Le verdict vient de la Station (`base_position` de /api/vigie/rtcm) ; sans lui, rien n'est déduit.
+  var POSITION = {
+    fr: {
+      titre: "Position de la base", sep: " : ", oui: "envoyée", non: "non envoyée", attente: "en attente",
+      envoi: function (n, quand) { return "Message " + n + ", dernière écriture " + quand + "."; },
+      avant: function (quand) { return "Dernière écriture : " + quand + "."; },
+      ilYa: function (d) { return " (il y a " + d + ")"; },
+      sans: "Sans ce message, un rover ne peut pas fixer.",
+      // Noms des cases du choix des messages (reglages.js) : la 1005 et la 1006 n'ont pas la même.
+      cases: { 1005: "Position de la base", 1006: "Position et hauteur d’antenne" },
+      cocher: function (c, n) { return "Cochez « " + c + " » (message " + n + ") pour cette sortie."; },
+      cocherUne: function (a, b) { return "Cochez « " + a + " » (message 1005) ou « " + b + " » (message 1006) pour cette sortie."; },
+      raisons: {
+        chain_off: ["Ce récepteur est suspendu : rien ne part.", "Reprenez le récepteur dans ses réglages.", "reglages", "Ouvrir les réglages"],
+        output_off: ["Cette sortie est éteinte.", "Allumez-la dans les réglages du récepteur.", "reglages", "Ouvrir les réglages"],
+        output_filter: ["Le choix des messages de cette sortie ne contient pas la position de la base.", "", "messages", "Choisir les messages"],
+        chain_filter: ["Le filtre du récepteur retire la position de la base avant toutes les sorties.", "Dans station.toml, partie [pipeline.filter] de ce récepteur : enlevez 1005 et 1006 de drop_types et, s’il y a une liste keep_types, ajoutez-les-y.", "", ""],
+        pending: ["La position n’est pas encore écrite vers ce caster.", "Rien à faire : elle part avec la prochaine position du récepteur ou de la Station.", "", ""],
+        waiting: ["Le récepteur vient de commencer à envoyer ses messages : la Station attend la première position.", "Rien à faire : elle arrive d’habitude en moins d’une minute.", "", ""],
+        no_data: ["La Station n’a encore reçu aucun message RTCM du récepteur.", "Vérifiez le câble, et que le récepteur envoie bien du RTCM.", "", ""],
+        not_declared: ["La position de la base n’est pas réglée dans la Station, et le récepteur ne l’envoie pas.", "Réglez la position de la base, ou activez le message 1005 dans le récepteur.", "reglages", "Régler la position"],
+        source_chain: ["Ce récepteur prend ses messages d’un autre récepteur de la Station, qui ne donne pas la position en ce moment.", "Vérifiez que cet autre récepteur n’est pas suspendu et qu’il envoie ses observations, puis réglez-y la position de la base ou activez son message 1005.", "", ""],
+        no_observations: ["Le récepteur envoie des messages, mais pas ses observations au format MSM : la Station ne peut pas envoyer la position.", "Vérifiez que le récepteur envoie ses observations (messages MSM).", "", ""],
+        receiver_silent: ["La Station ne reçoit plus aucun message RTCM du récepteur.", "Vérifiez l’alimentation, le câble et la sortie RTCM du récepteur.", "", ""],
+        not_connected: ["Le récepteur envoie ses messages, mais rien n’est écrit vers ce caster en ce moment.", "Regardez l’état de cette sortie plus haut (adresse, mot de passe, réseau).", "", ""],
+        stale: ["La position n’a pas été écrite depuis plus de deux minutes, bien plus longtemps que prévu, alors que le récepteur envoie ses observations.", "Vérifiez que le récepteur envoie toujours la 1005 ou la 1006, ou réglez la position dans la Station. Si elle y est déjà réglée, redémarrez la Station : un recul de l’heure de la machine peut arrêter l’envoi.", "reglages", "Régler la position"]
+      },
+      inconnue: ["La Station ne donne pas la raison.", "", "", ""]
+    },
+    en: {
+      titre: "Base position", sep: ": ", oui: "sent", non: "not sent", attente: "pending",
+      envoi: function (n, quand) { return "Message " + n + ", last written " + quand + "."; },
+      avant: function (quand) { return "Last written: " + quand + "."; },
+      ilYa: function (d) { return " (" + d + " ago)"; },
+      sans: "Without this message, a rover cannot get a fix.",
+      cases: { 1005: "Base position", 1006: "Position and antenna height" },
+      cocher: function (c, n) { return "Tick “" + c + "” (message " + n + ") for this output."; },
+      cocherUne: function (a, b) { return "Tick “" + a + "” (message 1005) or “" + b + "” (message 1006) for this output."; },
+      raisons: {
+        chain_off: ["This receiver is paused: nothing is sent.", "Resume the receiver in its settings.", "reglages", "Open settings"],
+        output_off: ["This output is switched off.", "Switch it on in the receiver settings.", "reglages", "Open settings"],
+        output_filter: ["The message selection of this output does not include the base position.", "", "messages", "Choose messages"],
+        chain_filter: ["The receiver filter removes the base position before every output.", "In station.toml, [pipeline.filter] section of this receiver: remove 1005 and 1006 from drop_types and, if there is a keep_types list, add them to it.", "", ""],
+        pending: ["The position is not written to this caster yet.", "Nothing to do: it leaves with the next position from the receiver or the Station.", "", ""],
+        waiting: ["The receiver has just started sending its messages: the Station is waiting for the first position.", "Nothing to do: it usually arrives within a minute.", "", ""],
+        no_data: ["The Station has not received any RTCM message from the receiver yet.", "Check the cable, and that the receiver does send RTCM.", "", ""],
+        not_declared: ["The base position is not set in the Station, and the receiver does not send it.", "Set the base position, or enable message 1005 in the receiver.", "reglages", "Set the position"],
+        source_chain: ["This receiver takes its messages from another receiver of the Station, which is not giving the position right now.", "Check that this other receiver is not paused and sends its observations, then set the base position on it or enable its message 1005.", "", ""],
+        no_observations: ["The receiver sends messages, but not its observations in MSM format: the Station cannot send the position.", "Check that the receiver sends its observations (MSM messages).", "", ""],
+        receiver_silent: ["The Station no longer receives any RTCM message from the receiver.", "Check the receiver’s power, cable and RTCM output.", "", ""],
+        not_connected: ["The receiver sends its messages, but nothing is being written to this caster right now.", "Look at the state of this output above (address, password, network).", "", ""],
+        stale: ["The position has not been written for over two minutes, much longer than expected, while the receiver sends its observations.", "Check that the receiver still sends 1005 or 1006, or set the position in the Station. If it is already set there, restart the Station: the machine’s clock moving backwards can stop it from being sent.", "reglages", "Set the position"]
+      },
+      inconnue: ["The Station gives no reason.", "", "", ""]
+    }
+  };
+  function positionBase(lg, s) {
+    var t = POSITION[lg], v = s.position;
+    if (!v || typeof v !== "object") { return ""; }
+    var type = E.nb(v.type), age = E.nb(v.age_ms);
+    // L'âge vient de la Station (horloge monotone) : l'heure de l'appareil qui lit la page ne compte pas.
+    var quand = E.nb(v.last_ms) ? E.heureSeconde(v.last_ms) + (age !== null ? t.ilYa(E.duree(age / 1000)) : "") : "";
+    if (v.sent === true) {
+      return '<p class="position-base" data-position-base="sent">' + E.chipc("ok", t.titre + t.sep + t.oui) +
+        "<span>" + esc(type ? t.envoi(type, quand || "—") : "") + "</span></p>";
+    }
+    var r = t.raisons[v.reason] || t.inconnue, attente = v.reason === "pending" || v.reason === "waiting";
+    // Le geste nomme la case du type en cause : avec une hauteur d'antenne, c'est la 1006 qui manque.
+    var geste = v.reason !== "output_filter" ? r[1] : t.cases[type] ? t.cocher(t.cases[type], type) : t.cocherUne(t.cases[1005], t.cases[1006]);
+    var cible = r[2] === "messages" ? s.lien : r[2] === "reglages" ? s.reglages : "";
+    return '<p class="position-base" data-position-base="' + esc(String(v.reason || "unknown")) + '">' +
+      E.chipc(attente ? "warn" : "err", t.titre + t.sep + (attente ? t.attente : t.non)) +
+      "<span>" + esc(r[0]) + (attente ? "" : " " + esc(t.sans)) + (quand ? " " + esc(t.avant(quand)) : "") + "</span>" + (geste ? "<span><strong>" + esc(geste) + "</strong></span>" : "") +
+      (cible ? '<a class="lien-rtcm" href="' + cible + '">' + esc(r[3]) + "</a>" : "") + "</p>";
+  }
+
   function suiviRtcm(lg, d) {
     var fr = lg === "fr", bilan = d.page && d.page.rtcm;
     var titre = fr ? "Messages RTCM par sortie" : "RTCM messages by output";
@@ -424,7 +501,7 @@
           '</dd><dd class="m">' + esc(dernier) + "</dd></div>";
       });
       var lien = s.lien ? '<a class="lien-rtcm" href="' + s.lien + '">' + (fr ? "Messages RTCM" : "RTCM messages") + " · " + esc(s.titre) + "</a>" : "";
-      return E.card("cast", s.titre, debut, '<p class="note-rtcm">' +
+      return E.card("cast", s.titre, debut, positionBase(lg, s) + '<p class="note-rtcm">' +
         esc(fr ? "Trames écrites par la Station et dernière écriture complète vers le caster." : "Frames written by the Station and last complete write to the caster.") +
         '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>" + lien, "c6", " data-rtcm");
     });
