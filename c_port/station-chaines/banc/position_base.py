@@ -4,9 +4,10 @@
 
     python3 -I position_base.py --station <rtkc-station> --faux-recepteur <faux_recepteur> [--duree 140]
 
-Tout tourne sur 127.0.0.1 : cinq Stations, dix-neuf chaînes, des faux récepteurs (observations simulées
+Tout tourne sur 127.0.0.1 : six Stations, vingt-six chaînes, des faux récepteurs (observations simulées
 de `faux_recepteur rtcm`, 1005 et 1019 écrites ici) et des faux casters NTRIP 1. Tous les cas courent en
-même temps. `/api/vigie/rtcm` est lu chaque seconde, et chaque verdict lu (`base_position`) est comparé à
+même temps. Le temps compte à partir du moment où chaque Station répond et a joint ses récepteurs : rien
+n'est émis avant, une machine lente au lancement ne change donc pas le résultat. `/api/vigie/rtcm` est lu chaque seconde, et chaque verdict lu (`base_position`) est comparé à
 ce qui est permis à cet instant (table CAS) : un verdict faux, même passager, fait échouer l'essai.
 
 La durée tient aux délais de la Station : 30 s (récepteur muet), 60 s (démarrage) et 120 s (position qui ne
@@ -27,29 +28,30 @@ import urllib.request
 
 HOTE = '127.0.0.1'
 ENVOYEE = 'envoyée'
-# Premières secondes : la Station se lance, lit ses récepteurs et joint ses casters.
+# Premières secondes : la Station lit ses récepteurs et joint ses casters.
 DEBUT = {'no_data', 'waiting', 'not_connected', 'pending', ENVOYEE}
+DEBUT_ALIM = DEBUT - {'no_data'} | {'source_chain'}  # derrière une autre chaîne, jamais « vérifiez le câble »
 FIN = 10 ** 6
-# Verdicts permis, par sortie : (de, à) en secondes depuis le lancement ; les intervalles se suivent.
+# Verdicts permis, par sortie : (de, à) en secondes depuis le départ ; les intervalles se suivent.
 CAS = {
     # caster qui accepte sans répondre, caster qui ne décroche pas, port fermé : jamais « en attente »
     'MUET': [(0, 6, {'no_data', 'waiting', 'not_connected'}), (6, FIN, {'not_connected'})],
     'PLEIN': [(0, 6, {'no_data', 'waiting', 'not_connected'}), (6, FIN, {'not_connected'})],
     'FERME': [(0, 6, {'no_data', 'waiting', 'not_connected'}), (6, FIN, {'not_connected'})],
     # des trames, mais pas d'observations : 1005 et 1019, puis position réglée et 1019 seule
-    'SANSOBS': [(0, 6, {'no_data', 'no_observations'}), (6, FIN, {'no_observations'})],
-    'DECL1019': [(0, 6, {'no_data', 'no_observations'}), (6, FIN, {'no_observations'})],
+    'SANSOBS': [(0, 6, {'no_data', 'waiting'}), (6, 28, {'waiting'}), (28, 40, {'waiting', 'no_observations'}), (40, FIN, {'no_observations'})],
+    'DECL1019': [(0, 6, {'no_data', 'waiting'}), (6, 28, {'waiting'}), (28, 40, {'waiting', 'no_observations'}), (40, FIN, {'no_observations'})],
     # filtre de la chaîne : keep_types sans position ; drop_types derrière une autre chaîne, dont la
     # position est réglée ; drop_types sur la 1005 qu'envoie le récepteur (sue dès qu'elle est reçue)
     'GARDE': [(0, FIN, {'chain_filter'})],
     'FILTRE': [(0, FIN, {'chain_filter'})],
     'FILTRE5': [(0, 10, DEBUT | {'chain_filter'}), (10, FIN, {'chain_filter'})],
-    'FILTRE5B': [(0, 10, DEBUT | {'chain_filter'}), (10, FIN, {'chain_filter'})],
+    'FILTRE5B': [(0, 10, DEBUT_ALIM | {'chain_filter'}), (10, FIN, {'chain_filter'})],
     # position ajoutée toutes les 300 s : ici, sur une sortie qui ne garde qu'elle, par l'autre chaîne, et
     # sur une chaîne qui ne sort qu'elle (la session se ferme d'elle-même faute de trames à envoyer)
     'LENT': [(0, 10, DEBUT), (10, FIN, {ENVOYEE})],
     'LENT5': [(0, 10, DEBUT), (10, FIN, {ENVOYEE})],
-    'ALIMPOS': [(0, 10, DEBUT), (10, FIN, {ENVOYEE})],
+    'ALIMPOS': [(0, 10, DEBUT_ALIM), (10, FIN, {ENVOYEE})],
     'REPOS': [(0, 10, DEBUT), (10, FIN, {ENVOYEE})],
     # 1005 du récepteur toutes les 20 s, puis une seule en deux minutes, puis arrêtée à 8 s
     'R20': [(0, 28, DEBUT), (28, FIN, {ENVOYEE})],
@@ -61,10 +63,21 @@ CAS = {
     'RETOUR': [(0, 18, DEBUT), (18, 34, {ENVOYEE}), (34, 41, {ENVOYEE, 'not_connected'}), (41, 59, {'not_connected'}),
                (59, 120, {ENVOYEE, 'not_connected', 'pending'}), (120, FIN, {ENVOYEE})],
     # jamais de 1005, position non réglée : chaîne alimentée par une autre, puis cette autre
-    'ALIM': [(0, 6, {'no_data', 'waiting'}), (6, 56, {'waiting'}), (56, 70, {'waiting', 'source_chain'}), (70, FIN, {'source_chain'})],
+    'ALIM': [(0, 6, {'source_chain', 'waiting'}), (6, 56, {'waiting'}), (56, 70, {'waiting', 'source_chain'}), (70, FIN, {'source_chain'})],
     'SANSPOS': [(0, 6, {'no_data', 'waiting'}), (6, 56, {'waiting'}), (56, 70, {'waiting', 'not_declared'}), (70, FIN, {'not_declared'})],
+    # chaîne alimentée par une autre, qui est suspendue, ou dont le récepteur n'envoie pas d'observations
+    'ALIMSUSP': [(0, FIN, {'source_chain'})],
+    'ALIMOBS': [(0, FIN, {'source_chain'})],
+    # observations arrêtées à 30 s, la 1005 continue : la Station abandonne ce récepteur après 10 s, ou
+    # garde son flux 300 s (failover_after_s) et la position part toujours
+    'PERDOBS': [(0, 10, DEBUT), (10, 56, {ENVOYEE}), (56, 76, {ENVOYEE, 'no_observations'}), (76, FIN, {'no_observations'})],
+    'PERDOBS3': [(0, 10, DEBUT), (10, FIN, {ENVOYEE})],
+    # récepteur coupé à 30 s, à côté d'une entrée de complément (éphémérides) qui parle toujours
+    'COMPLEM': [(0, 10, DEBUT), (10, 56, {ENVOYEE}), (56, 68, {ENVOYEE, 'receiver_silent'}), (68, FIN, {'receiver_silent'})],
+    # session fermée faute de trames (position seule, toutes les 40 s), puis caster coupé à 37 s
+    'REPOSCPE': [(0, 10, DEBUT), (10, 39, {ENVOYEE}), (39, 52, {ENVOYEE, 'pending', 'not_connected'}), (52, FIN, {'not_connected'})],
 }
-SANS_1005 = {'SANSOBS', 'DECL1019', 'GARDE', 'FILTRE', 'FILTRE5', 'FILTRE5B', 'ALIM', 'SANSPOS'}  # le caster n'en reçoit aucune
+SANS_1005 = {'SANSOBS', 'DECL1019', 'GARDE', 'FILTRE', 'FILTRE5', 'FILTRE5B', 'ALIM', 'SANSPOS', 'ALIMSUSP', 'ALIMOBS'}  # le caster n'en reçoit aucune
 REGLAGE = {'GARDE', 'FILTRE', 'FILTRE5', 'FILTRE5B'}  # seules sorties marquées dans /api/status
 
 
@@ -111,11 +124,31 @@ def trames(tampon):
 class Banc:
     def __init__(self, station, faux, dossier):
         self.station, self.faux, self.dossier = station, faux, dossier
-        self.t0 = time.monotonic()
+        self.t0, self.depart, self.joints = 0.0, threading.Event(), []
         self.procs, self.garde, self.abonnes, self.recues = [], [], [], {}
 
     def t(self):
-        return time.monotonic() - self.t0
+        """Secondes depuis le départ, 0 avant."""
+        return time.monotonic() - self.t0 if self.depart.is_set() else 0.0
+
+    def partir(self, ports):
+        """Départ une fois que chaque Station répond et a joint chacun de ses récepteurs."""
+        fin = time.monotonic() + 120
+        for port in ports:
+            while True:
+                try:
+                    self.lire(port, '/api/vigie/rtcm')
+                    break
+                except OSError:
+                    if time.monotonic() > fin:
+                        raise SystemExit('une Station ne répond pas') from None
+                    time.sleep(0.1)
+        while not all(self.joints):
+            if time.monotonic() > fin:
+                raise SystemExit('un faux récepteur n\'a pas été joint par sa Station')
+            time.sleep(0.1)
+        self.t0 = time.monotonic()
+        self.depart.set()
 
     def port(self):
         with socket.socket() as s:
@@ -149,10 +182,13 @@ class Banc:
                             x(f)
         self.tache(lire)
 
-    def recepteur(self, msm=True, pos=lambda k: True, extra=(), stop=FIN):
-        """Port d'un faux récepteur : observations, 1005 aux secondes voulues, silence après `stop`."""
+    def recepteur(self, msm=True, pos=lambda k: True, extra=(), stop=FIN, stop_obs=FIN, lu=True):
+        """Port d'un faux récepteur : observations (jusqu'à `stop_obs`), 1005 aux secondes voulues, silence
+        après `stop`. `lu` : la Station doit le joindre (faux derrière une chaîne suspendue)."""
         ecoute = socket.create_server((HOTE, 0))
         clients = []
+        if lu:
+            self.joints.append(clients)
 
         def accepter():
             while True:
@@ -165,7 +201,12 @@ class Banc:
                 except OSError:
                     clients.remove(c)
 
+        def observer(b):
+            if self.depart.is_set() and self.t() < stop_obs:
+                envoyer(b)
+
         def cadence():
+            self.depart.wait()
             k = 0
             while True:
                 time.sleep(1)
@@ -177,7 +218,7 @@ class Banc:
         self.tache(accepter)
         self.tache(cadence)
         if msm:
-            self.abonnes.append(envoyer)
+            self.abonnes.append(observer)
         return ecoute.getsockname()[1]
 
     def caster(self, nom, mode='bon', stop=FIN, retour=FIN):
@@ -231,6 +272,7 @@ class Banc:
                     return
 
         def coupure():
+            self.depart.wait()
             time.sleep(max(0, stop - self.t()))
             s.shutdown(socket.SHUT_RDWR)
             s.close()
@@ -253,7 +295,8 @@ class Banc:
         port = self.port()
         t = f'[station]\nname = "essai"\n[api]\nlisten = "{HOTE}:{port}"\n'
         for cid, entree, reste, sorties in chaines:
-            t += f'[[pipeline]]\nid = "{cid}"\n[[pipeline.input]]\n{entree}\n{reste}\n'
+            cles, reste = (reste, '') if reste and not reste.startswith('[') else ('', reste)  # clés de la chaîne, ou tables
+            t += f'[[pipeline]]\nid = "{cid}"\n{cles}[[pipeline.input]]\n{entree}\n{reste}\n'
             for mp, p, opt in sorties:
                 t += (f'[[pipeline.output]]\nkind = "ntrip"\nhost = "{HOTE}"\nport = {p}\nmountpoint = "{mp}"\nversion = 1\n'
                       f'password_file = "secrets/s"\n{opt}\n')
@@ -287,6 +330,7 @@ def stations(b):
         b.lancer('un', [
             ('casters', tcp(), '', [bon('MUET', mode='muet'), bon('PLEIN', mode='plein'), bon('FERME', mode='ferme')]),
             ('sansobs', tcp(msm=False, extra=(T1019,)), '', [bon('SANSOBS')]),
+            ('alimobs', 'kind = "chain"\nid = "sansobs"', '', [bon('ALIMOBS')]),
             ('garde', tcp(), '[pipeline.filter]\nkeep_types = [1077]\n', [bon('GARDE')]),
             ('lent', tcp(pos=jamais), reglee(300), [bon('LENT'), bon('LENT5', 'keep_types = [1005]')])]),
         b.lancer('deux', [
@@ -297,7 +341,7 @@ def stations(b):
             ('sanspos', tcp(pos=jamais), '', [bon('SANSPOS')])]),
         b.lancer('trois', [
             ('r20', tcp(pos=lambda k: k % 20 == 0), '', [bon('R20')]),
-            ('rare', tcp(pos=lambda k: k in (2, 132)), '', [bon('RARE')]),
+            ('rare', tcp(pos=lambda k: k in (5, 135)), '', [bon('RARE')]),
             ('arret', tcp(pos=lambda k: k < 9), '', [bon('ARRET5')]),
             ('declobs', tcp(msm=False, pos=jamais, extra=(T1019,)), reglee(10), [bon('DECL1019')])]),
         b.lancer('quatre', [
@@ -309,6 +353,14 @@ def stations(b):
             ('source', tcp(), '[pipeline.filter]\ndrop_types = [1005]\n', [bon('FILTRE5')]),
             ('derriere', 'kind = "chain"\nid = "source"', '[pipeline.filter]\ndrop_types = [1005]\n', [bon('FILTRE5B')]),
             ('repos', tcp(pos=jamais), reglee(300) + '[pipeline.filter]\nkeep_types = [1005]\n', [bon('REPOS')])]),
+        b.lancer('six', [
+            ('suspendu', tcp(lu=False), 'enabled = false\n', []),
+            ('alimsusp', 'kind = "chain"\nid = "suspendu"', '', [bon('ALIMSUSP')]),
+            ('perdobs', tcp(stop_obs=30), '', [bon('PERDOBS')]),
+            ('perdobs3', tcp(stop_obs=30), 'failover_after_s = 300\n', [bon('PERDOBS3')]),
+            ('complem', tcp(stop=30) + '\n[[pipeline.input]]\n' + tcp(msm=False, pos=jamais, extra=(T1019,)) + '\nrole = "ephemeris"',
+             '', [bon('COMPLEM')]),
+            ('reposcpe', tcp(pos=jamais), reglee(40) + '[pipeline.filter]\nkeep_types = [1005]\n', [bon('REPOSCPE', stop=37)])]),
     ]
 
 
@@ -323,7 +375,7 @@ def coherent(p, t):
 def suivre(b, ports, duree):
     """Verdicts lus chaque seconde : suite des changements, lectures par sortie, écarts."""
     suites, lectures, ages, ecarts = {}, {}, {}, []
-    b.t0 = time.monotonic()  # les casters et les récepteurs comptent depuis ici aussi
+    b.partir(ports)  # les casters et les récepteurs comptent depuis ici aussi
     while (t := b.t()) < duree:
         for port in ports:
             try:

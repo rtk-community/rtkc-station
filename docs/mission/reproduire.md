@@ -69,7 +69,7 @@ factice créé au lancement).
 Position de la base (1005 ou 1006), pourquoi elle part ou non sur chaque sortie :
 
 ```sh
-make -C c_port essai-position-base      # 2 min 20, cinq Stations, faux récepteurs et faux casters
+make -C c_port essai-position-base      # 2 min 20, six Stations, faux récepteurs et faux casters
 ```
 
 La durée tient aux délais de la Station (30 s, 60 s et 2 minutes). La CI joue cet essai avec

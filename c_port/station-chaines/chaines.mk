@@ -79,7 +79,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s banc-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 
-# Verdict « position de la base » (propre au C, constat A7) : quatre vraies Stations, dans un espace
+# Verdict « position de la base » (propre au C, constat A7) : six vraies Stations, dans un espace
 # réseau sans sortie. Jouée par la CI avec test-station-chaines.
 essai-position-base: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
