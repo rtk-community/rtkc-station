@@ -382,11 +382,11 @@ bool st_etats_record_since(const char *base, const char *subject, const char *le
     return ok;
 }
 
-void st_etats_record_event_at(const char *base, const char *subject, const char *level, const char *title,
+bool st_etats_record_event_at(const char *base, const char *subject, const char *level, const char *title,
                               const char *reason, const char *cause, const char *todo, int64_t id_ms,
                               const char *at_utc)
 {
-    (void)append_line(base, subject, level, title, reason, cause, todo, nullptr, nullptr, id_ms, at_utc);
+    return append_line(base, subject, level, title, reason, cause, todo, nullptr, nullptr, id_ms, at_utc);
 }
 
 static bool contains(const char *h, const char *n) { return strstr(h, n) != nullptr; }

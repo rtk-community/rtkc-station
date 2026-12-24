@@ -29,7 +29,7 @@ bool st_etats_record_at(const char *base, const char *subject, const char *level
                         int64_t id_ms, const char *at_utc);
 bool st_etats_record(const char *base, const char *subject, const char *level, const char *title, const char *reason,
                      const char *cause, const char *todo, const char *link);
-void st_etats_record_event_at(const char *base, const char *subject, const char *level, const char *title,
+bool st_etats_record_event_at(const char *base, const char *subject, const char *level, const char *title,
                               const char *reason, const char *cause, const char *todo, int64_t id_ms,
                               const char *at_utc);
 /* `record_since` : comme `record`, avec le vrai début de l'état (`since_utc`) s'il est connu. */

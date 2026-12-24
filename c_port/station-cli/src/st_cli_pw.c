@@ -5,8 +5,11 @@
  * mot de passe saisi ou tiré n'est gardé qu'en mémoire effacée (OPENSSL_cleanse).
  *
  * Écart voulu : avec sudo, le Rust reste root et refuse le dossier des secrets, qui appartient au
- * compte du service. Le C écrit alors sous l'identité de ce compte (as_owner). Vérifié, avec le refus
- * du Rust, par station-cli/banc/mot_de_passe_sudo.py ; sans sudo, rien ne change (banc/cli.py). */
+ * compte du service. Le C écrit alors sous l'identité de ce compte (as_owner) ; il refuse des secrets
+ * qui ne sont pas au compte de la configuration, là où le Rust, à root, réussit. Écart voulu aussi :
+ * sessions.json impossible à effacer, ou événement non inscrit, donne un avertissement ; le Rust échoue
+ * après avoir changé le mot de passe, sans l'afficher, ou se tait. Tout est vérifié, avec le résultat du
+ * Rust, par station-cli/banc/mot_de_passe_sudo.py ; les autres cas ne changent pas (banc/cli.py). */
 #define _DEFAULT_SOURCE /* setgroups */
 #define _POSIX_C_SOURCE 200809L
 #include "cli_int.h"
@@ -108,8 +111,20 @@ static void back_to_root(root_id *k)
     *k = (root_id){0};
 }
 
+/* Propriétaire d'un dossier, aucun lien suivi (st_ad_open) : 0, ou -errno. */
+static int dir_owner(const char *path, struct stat *st)
+{
+    int fd = st_ad_open(path);
+    if (fd < 0) return fd;
+    int r = fstat(fd, st) != 0 ? -errno : 0;
+    close(fd);
+    return r;
+}
+
 /* En root seulement : prend l'identité (compte et groupe) du propriétaire du dossier des secrets de la
- * Station, ou du dossier de la configuration si celui-là reste à créer. Aucun lien suivi (st_ad_open).
+ * Station, ou du dossier de la configuration si celui-là reste à créer. Si les deux existent, à deux
+ * comptes différents, et que la configuration n'est pas à root : -EPERM, car le compte de la
+ * configuration ne pourrait pas lire le mot de passe écrit.
  * Un seul compte pour toute la commande : un `password_file` rangé chez un autre compte reste refusé par
  * st_files.c. Lancée par un autre compte que root, rien ne change. 0, ou -errno (ne rien écrire). */
 static int as_owner(const char *base, root_id *k)
@@ -118,15 +133,16 @@ static int as_owner(const char *base, root_id *k)
     if (geteuid() != 0) return 0;
     ge_ds sess = {0}, dir = {0};
     st_rs_join(&sess, base, ST_SESS_FILE);
-    int fd = -EINVAL;
-    if (sess.s && st_rs_parent(sess.s, &dir) && dir.s) fd = st_ad_open(dir.s);
-    if (fd == -ENOENT) fd = st_ad_open(base[0] ? base : ".");
+    struct stat st, conf;
+    int r = dir_owner(base[0] ? base : ".", &conf);
+    if (!r) r = sess.s && st_rs_parent(sess.s, &dir) && dir.s ? dir_owner(dir.s, &st) : -EINVAL;
     ge_ds_free(&sess);
     ge_ds_free(&dir);
-    if (fd < 0) return fd;
-    struct stat st;
-    int r = fstat(fd, &st) != 0 ? -errno : 0;
-    close(fd);
+    if (r == -ENOENT) {
+        st = conf;
+        r = 0;
+    }
+    if (!r && conf.st_uid != 0 && conf.st_uid != st.st_uid) r = -EPERM;
     if (r || st.st_uid == 0) return r;
     k->gid = getegid();
     k->n = getgroups(0, nullptr);
@@ -181,27 +197,23 @@ static int reset_local(const st_config *c, const char *base, int access, const c
     ge_ds sess = {0};
     st_rs_join(&sess, base, ST_SESS_FILE);
     r = st_cf_remove_secret(sess.s);
+    /* Sans gravité : le service ne reprend que les sessions du mot de passe en place (st_sessions_load). */
+    if (r < 0)
+        fprintf(stderr, "attention : %s non effacé (%s) ; la relance déconnecte quand même les appareils\n", sess.s,
+                r == -EINVAL ? "ce n'est pas un fichier ordinaire" : strerror(-r));
     ge_ds_free(&sess);
-    if (r < 0) {
-        if (r == -EINVAL)
-            st_err_set(e, "dossier de secret remplacé");
-        else
-            st_err_io(e, -r);
-        wipe(&gen);
-        return -1;
-    }
     st_log("warn", "station_core::uiauth",
            "connexion : mot de passe réinitialisé sur la machine, tous les appareils déconnectés");
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     ge_ds at = {0};
     st_rfc3339(&at, ts.tv_sec, (uint32_t)ts.tv_nsec);
-    st_etats_record_event_at(base, "securite", "warn", "Mot de passe réinitialisé sur la machine",
-                             "commande rtkc-station --reset-password ; tous les appareils sont déconnectés",
-                             "mot de passe oublié",
-                             "si personne ne l'a fait, quelqu'un a la main sur la machine elle-même (SSH, console) : "
-                             "changez ses accès",
-                             (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, at.s ? at.s : "");
+    if (!st_etats_record_event_at(
+            base, "securite", "warn", "Mot de passe réinitialisé sur la machine",
+            "commande rtkc-station --reset-password ; tous les appareils sont déconnectés", "mot de passe oublié",
+            "si personne ne l'a fait, quelqu'un a la main sur la machine elle-même (SSH, console) : changez ses accès",
+            (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, at.s ? at.s : ""))
+        fprintf(stderr, "attention : événement non inscrit, %s ne peut pas être écrit\n", ST_ETATS_FILE);
     ge_ds_free(&at);
     *shown = gen;
     return 0;
