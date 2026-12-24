@@ -301,7 +301,8 @@ def rover(port, requete, duree):
 
 def lancer(binaire, dossier, port, prefixe):
     log = open(os.path.join(dossier, 'station.log'), 'w')
-    env = dict(os.environ, RUST_LOG='warn')
+    # Heure dite sûre : sinon la Station C garde ses trames en attente (st_rinex_run.h), selon la machine d'essai.
+    env = dict(os.environ, RUST_LOG='warn', ST_HORLOGE_ETAT='synchro')
     if LENT != 1.0:
         env['LD_PRELOAD'] = ':'.join(x for x in (env.get('LD_PRELOAD'), FAKETIME_LIB) if x)
         env['FAKETIME'] = f'+0 x{1 / LENT:.6f}'
@@ -445,6 +446,9 @@ def etat(port, chemins=None):
 
 DATE = re.compile(rb'\d{8} \d{6} (UTC|LCL)')
 
+# Écart voulu : antenne d'un tampon RINEX, gardée à côté de lui par le C seul (c_port/include/station/st_rinex.h).
+ANTENNE_C = re.compile(r'\.spool-\d+(-\d+)?\.meta$')
+
 
 def fichiers(d):
     out = {}
@@ -453,7 +457,8 @@ def fichiers(d):
             p = os.path.join(racine, n)
             rel = os.path.relpath(p, d)
             if rel in ('station.log', 'station.toml') or rel.startswith('secrets') or rel.endswith('.jsonl') \
-                    or rel.startswith('journal') or rel.endswith('.json') or '/mode-transition' in '/' + rel:
+                    or rel.startswith('journal') or rel.endswith('.json') or '/mode-transition' in '/' + rel \
+                    or (ANTENNE_C.match(n) and n[:-4] + 'rtcm' in noms):
                 continue
             b = open(p, 'rb').read()
             if n.endswith('.gz'):

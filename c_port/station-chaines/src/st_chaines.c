@@ -341,6 +341,7 @@ typedef struct out_rt {
     /* fichiers */
     char *dir;
     char cur_name[64], last_purge[40];
+    char hour[64], hour_file[72]; /* heure ouverte en dernier, et son fichier */
     int ffd;
     /* RINEX */
     st_rinex_task *rt;
@@ -2272,6 +2273,29 @@ static void ser_open(out_rt *o)
 
 /* ---- fichiers horaires -------------------------------------------------------------------- */
 
+/* Fichier de l'heure `name` (« AAAAMMJJ/HH.rtcm3 »). Heure pas encore sûre et fichier déjà là : « HH-2 »
+ * (puis -3…), pour ne pas mêler deux moments (écart voulu : le Rust ajoute au fichier trouvé). Le choix
+ * tient toute l'heure. */
+static void pick_hour_file(out_rt *o, const char *name)
+{
+    if (!strcmp(o->hour, name)) return;
+    snprintf(o->hour, sizeof o->hour, "%s", name);
+    snprintf(o->hour_file, sizeof o->hour_file, "%s", name);
+    if (st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO) return;
+    for (int k = 2; k < 1000; k++) {
+        struct stat st;
+        ge_ds p = {0};
+        st_ds_printf(&p, "%s/%s", o->dir, o->hour_file);
+        bool taken = p.s && !p.oom && lstat(p.s, &st) == 0;
+        ge_ds_free(&p);
+        if (!taken) break;
+        snprintf(o->hour_file, sizeof o->hour_file, "%.*s-%d.rtcm3", (int)(strlen(name) - 6), name, k);
+    }
+    if (strcmp(o->hour_file, name))
+        fprintf(stderr, "WARN %s : heure pas encore sûre, %s existe déjà : suite dans %s\n", o->st->label, name,
+                o->hour_file);
+}
+
 static void files_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
@@ -2292,7 +2316,8 @@ static void files_cb(bsub *s, void *arg)
             if (o->ffd >= 0) close(o->ffd);
             o->ffd = -1;
             ge_ds path = {0};
-            st_ds_printf(&path, "%s/%s", o->dir, name);
+            pick_hour_file(o, name);
+            st_ds_printf(&path, "%s/%s", o->dir, o->hour_file);
             int fd = st_ad_append(path.s ? path.s : "");
             if (fd < 0) {
                 ge_ds m = {0};
@@ -2360,6 +2385,12 @@ static void rinex_cb(bsub *s, void *arg)
     }
 }
 
+static st_horloge_etat kernel_clock(void *arg)
+{
+    (void)arg;
+    return st_horloge_etat_noyau();
+}
+
 static void rinex_start(out_rt *o)
 {
     st_chaines *c = o->pr->c;
@@ -2385,7 +2416,8 @@ static void rinex_start(out_rt *o)
                                 .station = p->has_station ? &p->station : nullptr};
     o->rst.state = o->st->state;
     st_rinex_task_opts opts = {
-        .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label};
+        .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label,
+        .heure = kernel_clock};
     o->rt = st_rinex_task_start(&opts);
     if (!o->rt) {
         o->st->state = "error";

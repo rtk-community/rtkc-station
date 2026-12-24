@@ -134,6 +134,20 @@ Le script installe aussi le service système `rtkc-station-power` : il exécute 
 redémarrage ou d'extinction de la machine faites depuis la page (section Système, code d'action),
 sans donner de privilège à la station.
 
+### Fichiers enregistrés
+
+Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
+jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
+commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
+série, hauteur), ou quand la Station reprend une heure déjà publiée. Les noms avec `-2` ne suivent pas la
+convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
+
+Rien n'est publié tant que l'heure de la machine n'est pas sûre (système synchronisé, ou éphémérides du
+récepteur en accord avec l'horloge) : les mesures attendent sur le disque, jusqu'à 512 Mio, puis sont rangées à
+leur vraie date. Après une coupure de courant sans heure sûre, celles qui restaient ne peuvent plus être
+datées : elles sont gardées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. Sur un Raspberry Pi sans pile
+d'horloge ni Internet, laisser donc le récepteur envoyer ses éphémérides (1019, 1042, 1045 ou 1046).
+
 ## 4. Mettre à jour, désinstaller
 
 - Mise à jour : relancer `sudo bash install.sh` avec les mêmes options ; la configuration est gardée.

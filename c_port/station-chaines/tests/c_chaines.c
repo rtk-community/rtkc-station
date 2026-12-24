@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -191,6 +193,98 @@ static void c_reconnect(void)
     rmdir(dir);
 }
 
+/* Heure pas encore sûre (écarts voulus avec le Rust) : le RTCM brut de l'heure ne s'ajoute pas à un
+ * fichier déjà là, il va dans « HH-2.rtcm3 » ; la sortie RINEX garde ses trames en attente. Heure sûre :
+ * suite du même fichier, rien en attente. */
+static void hs_tick(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    event_base_loopbreak(arg);
+}
+
+static void hs_run(const char *toml, const char *dir, const char *etat)
+{
+    setenv("ST_HORLOGE_ETAT", etat, 1);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("heure sûre : configuration", ok);
+    if (!ok) return;
+    struct event_base *b = event_base_new();
+    st_shared *sh = b ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    st_chaines *ch = sh ? st_chaines_start(b, &cfg, dir, sh, &co) : nullptr;
+    CHECK("heure sûre : chaînes lancées", ch != nullptr);
+    struct timeval tv = {2, 0};
+    if (ch && event_base_once(b, -1, EV_TIMEOUT, hs_tick, b, &tv) == 0) event_base_dispatch(b);
+    if (ch) {
+        st_chaines_stop(ch);
+        for (int k = 0; k < 2000 && !st_chaines_finished(ch); k++) {
+            event_base_loop(b, EVLOOP_NONBLOCK);
+            nanosleep(&(struct timespec){0, 1000000}, nullptr);
+        }
+        st_chaines_free(ch);
+    }
+    st_shared_free(sh);
+    if (b) event_base_free(b);
+    st_config_free(&cfg);
+    unsetenv("ST_HORLOGE_ETAT");
+}
+
+static long hs_size(const char *dir, const char *rel)
+{
+    char p[400];
+    struct stat st;
+    snprintf(p, sizeof p, "%s/%s", dir, rel);
+    return stat(p, &st) == 0 ? (long)st.st_size : -1;
+}
+
+static int hs_sh(const char *dir, const char *cmd)
+{
+    char s[600];
+    snprintf(s, sizeof s, "cd '%s' && %s", dir, cmd);
+    return system(s);
+}
+
+static void c_heure_sure(void)
+{
+    char dir[] = "/tmp/c-chaines-heure-XXXXXX";
+    /* Pas à cheval sur deux heures : l'essai dure quelques secondes. */
+    while (time(nullptr) % 3600 > 3570) sleep(1);
+    if (!mkdtemp(dir)) return;
+    static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    uint8_t m[64];
+    size_t mn = 0;
+    char path[256], rel[64], rel2[64], cmd[200], toml[1024];
+    snprintf(path, sizeof path, "%s/flux.rtcm3", dir);
+    FILE *f = fopen(path, "wb");
+    if (f && gc_encode_frame(MSM, sizeof MSM, m, sizeof m, &mn) == GC_OK)
+        for (int k = 0; k < 50; k++) fwrite(m, 1, mn, f);
+    if (f) fclose(f);
+    time_t now = time(nullptr);
+    struct tm tm;
+    gmtime_r(&now, &tm);
+    strftime(rel, sizeof rel, "brut/%Y%m%d/%H.rtcm3", &tm);
+    strftime(rel2, sizeof rel2, "brut/%Y%m%d/%H-2.rtcm3", &tm);
+    snprintf(cmd, sizeof cmd, "mkdir -p brut/%.8s && printf ancien > %s", rel + 5, rel);
+    CHECK("heure sûre : fichier de l'heure déjà là", hs_sh(dir, cmd) == 0 && hs_size(dir, rel) == 6);
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s\"\n"
+             "realtime = true\nrepeat = true\n[[pipeline.output]]\nkind = \"file\"\ndir = \"%s/brut\"\n"
+             "[[pipeline.output]]\nkind = \"rinex\"\ndir = \"%s/rinex\"\n",
+             path, dir, dir);
+    hs_run(toml, dir, "non");
+    long second = hs_size(dir, rel2);
+    CHECK("heure pas sûre : RTCM brut dans HH-2, fichier déjà là intact", hs_size(dir, rel) == 6 && second > 0);
+    CHECK("heure pas sûre : trames RINEX en attente", hs_sh(dir, "ls rinex/.attente-*.rtcm > /dev/null 2>&1") == 0);
+    hs_run(toml, dir, "synchro");
+    CHECK("heure sûre : suite du fichier de l'heure", hs_size(dir, rel) > 6 && hs_size(dir, rel2) == second);
+    CHECK("heure sûre : plus rien en attente", hs_sh(dir, "ls rinex/.attente-*.rtcm > /dev/null 2>&1") != 0);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
+    CHECK("heure sûre : dossier effacé", hs_sh("/tmp", cmd) == 0);
+}
+
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
  * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
  * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
@@ -216,6 +310,7 @@ void run_c_specific(void)
     c_rtcm_sortie();
     c_octets_nuls();
     c_reconnect();
+    c_heure_sure();
     c_announced();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};

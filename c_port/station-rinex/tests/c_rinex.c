@@ -6,6 +6,7 @@
  * des clôtures et dernière erreur (propres au C : une clôture réussie, puis une erreur injectée
  * à chaque étape, compteurs, forme JSON, rien à montrer avant la première clôture). */
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <stdatomic.h>
 #include <time.h>
 
@@ -260,6 +261,7 @@ static void cl_frames_free(cl_frames *v)
 }
 
 /* Trames RTCM (MSM7 du monde simulé) des époques `from` .. `to` (s Unix, pas de 1 s). */
+static uint16_t cl_id; /* numéro de station des trames */
 static void cl_epochs(ge_sim_world *w, int64_t from, int64_t to, cl_frames *out)
 {
     for (int64_t s = from; s <= to; s++) {
@@ -267,7 +269,7 @@ static void cl_epochs(ge_sim_world *w, int64_t from, int64_t to, cl_frames *out)
         ge_epoch_obs ep = {0};
         if (ge_sim_next_epoch(w, te, &ep, nullptr) != GC_OK) continue;
         ge_payloads pl = {0};
-        if (ge_encode_msm7(&ep, 0, &pl) == GC_OK)
+        if (ge_encode_msm7(&ep, cl_id, &pl) == GC_OK)
             for (size_t k = 0; k < pl.n; k++) {
                 uint8_t f[1100];
                 size_t fn = 0;
@@ -797,6 +799,378 @@ static void c_purge_publication(void)
     }
 }
 
+/* ==== Parties d'une période et heure sûre (propre au C, voir st_rinex.h et st_rinex_run.h) ==== */
+#define PA_JOUR "20261202"
+#define PA_BASE "BASE00FRA_R_20263361500_01H"
+
+static st_horloge_etat pa_etat;
+static st_horloge_etat pa_sonde(void *arg)
+{
+    (void)arg;
+    return pa_etat;
+}
+
+/* Tâche relancée sur le même dossier, avec la sonde de l'heure. */
+static void pa_task(cl_env *e)
+{
+    const char *faux = getenv("ST_FAUX_RCLONE");
+    st_rinex_task_opts o = {.base = e->b, .cfg = &e->c, .status = &e->st, .clock = cl_task_clock,
+                            .rclone = faux ? faux : "faux-rclone", .label = "base/rinex", .heure = pa_sonde};
+    e->t = st_rinex_task_start(&o);
+    cl_spin(e, 0);
+}
+
+/* Fin de la tâche : `coupure`, comme un arrêt du programme (tampon laissé) ; sinon fin du flux. */
+static void pa_end(cl_env *e, bool coupure)
+{
+    if (coupure) {
+        st_rinex_task_abandon(e->t); /* la rend aussi */
+    } else {
+        st_rinex_task_close(e->t);
+        while (!st_rinex_task_finished(e->t)) cl_turn(e->b);
+        st_rinex_task_free(e->t);
+    }
+    e->t = nullptr;
+}
+
+/* Dossier vide, heure à CL_H1 + 60, tâche lancée. */
+static bool pa_start(cl_env *e, const char *nom, const char *push, st_horloge_etat etat)
+{
+    ge_ds_free(&cl_log);
+    cl_id = 0;
+    if (!cl_start(e, nom, push, false, nullptr)) return false;
+    pa_end(e, true);
+    pa_etat = etat;
+    cl_task_ms = (CL_H1 + 60) * 1000;
+    pa_task(e);
+    return e->t != nullptr;
+}
+
+static char *pa_read(const cl_env *e, const char *rel)
+{
+    char p[1200];
+    size_t n = 0;
+    snprintf(p, sizeof p, "%s/%s", e->dir, rel);
+    return srx_slurp(p, &n);
+}
+
+/* Époques d'un fichier RINEX 3 du dossier : -1 s'il n'existe pas. */
+static int pa_epochs(const cl_env *e, const char *rel)
+{
+    char *s = pa_read(e, rel);
+    if (!s) return -1;
+    int n = 0;
+    for (const char *p = s; (p = strstr(p, "\n> ")) != nullptr; p++) n++;
+    free(s);
+    return n;
+}
+
+static bool pa_has(const cl_env *e, const char *rel, const char *text)
+{
+    char *s = pa_read(e, rel);
+    bool ok = s && strstr(s, text);
+    free(s);
+    return ok;
+}
+
+/* Fichiers dont le nom contient ce motif, dans le dossier et ses jours (tampons, attente…). */
+static int pa_count(const char *dir, const char *motif)
+{
+    int n = 0;
+    DIR *d = opendir(dir);
+    for (const struct dirent *f; d && (f = readdir(d));) {
+        char p[1200];
+        struct stat sb;
+        if (!strcmp(f->d_name, ".") || !strcmp(f->d_name, "..")) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, f->d_name);
+        if (stat(p, &sb) == 0 && S_ISDIR(sb.st_mode))
+            n += pa_count(p, motif);
+        else
+            n += strstr(f->d_name, motif) != nullptr;
+    }
+    if (d) closedir(d);
+    return n;
+}
+
+static int pa_left(const cl_env *e, const char *motif) { return pa_count(e->dir, motif); }
+
+#define PA_OBS PA_JOUR "/" PA_BASE "_01S_MO.rnx"
+#define PA_OBS2 PA_JOUR "/" PA_BASE "-2_01S_MO.rnx"
+#define PA_OBS3 PA_JOUR "/" PA_BASE "-3_01S_MO.rnx"
+
+/* Horloge en retard de 7 jours, jamais dite sûre : le bon fichier d'il y a une semaine reste
+ * intact ; l'heure venue, les trames gardées sont publiées à leur vraie date. */
+static void c_heure_retard(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-retard", nullptr, ST_HORLOGE_NON_SYNCHRO), "retard : tâche démarrée");
+    if (!e.t) return;
+    char vieux[] = "20261125/BASE00FRA_R_20263291500_01H_01S_MO.rnx", p[1200];
+    snprintf(p, sizeof p, "%s/20261125", e.dir);
+    srx_mkdir_p(p);
+    snprintf(p, sizeof p, "%s/%s", e.dir, vieux);
+    C_CHECK(srx_write(p, "bon fichier\n", 12), "retard : fichier d'il y a une semaine");
+    cl_task_ms = (CL_H1 + 60 - 7 * 86400) * 1000;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 19);
+    C_CHECK(pa_has(&e, vieux, "bon fichier"), "retard : fichier de la semaine d'avant intact");
+    C_CHECK(pa_left(&e, "_MO.rnx") == 1 && pa_left(&e, ".spool-") == 0, "retard : rien de daté, rien de publié");
+    C_CHECK(has_text(&cl_log, "heure pas encore sûre"), "retard : dit au journal");
+    /* Arrêt et relance du programme (même démarrage de la machine) : l'attente continue. */
+    pa_end(&e, true);
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    C_CHECK(pa_left(&e, ".attente-") == 1, "retard : trames en attente");
+    cl_task_ms = (CL_H1 + 60) * 1000;
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 25, CL_H1 + 29);
+    C_CHECK(pa_left(&e, ".attente-") == 0, "retard : attente vidée");
+    pa_end(&e, false);
+    C_CHECK(pa_has(&e, vieux, "bon fichier"), "retard : fichier de la semaine d'avant toujours intact");
+    C_CHECK(pa_epochs(&e, PA_OBS) == 20, "retard : les 20 époques à leur vraie date");
+    C_CHECK(pa_left(&e, "_MO.rnx") == 2, "retard : un seul nouveau fichier");
+    cl_stop(&e);
+}
+
+/* Éphémérides de 6 satellites d'une constellation, t0e à CL_H1. */
+static void pa_eph(cl_env *e, gc_constellation sys)
+{
+    size_t done = 0;
+    for (uint8_t prn = 1; prn < 64 && done < 6; prn++) {
+        ge_kepler_eph k = {.sat = {sys, prn}, .sqrt_a = 5153.7, .e = 0.01, .i0 = 0.95};
+        ge_epoch at = ge_epoch_from_unix_utc((double)CL_H1, ge_leap_global());
+        k.toe = k.toc = at;
+        uint8_t b[128], f[160];
+        size_t n = 0, fn = 0;
+        if (ge_eph_to_rtcm(&k, b, sizeof b, &n) != GC_OK || gc_encode_frame(b, n, f, sizeof f, &fn) != GC_OK) continue;
+        C_CHECK(st_rinex_task_frame(e->t, f, fn) == 0, "éphéméride reçue");
+        done++;
+    }
+    C_CHECK(done == 6, "éphémérides codées");
+    cl_spin(e, 20);
+}
+
+/* Station sans serveur de temps : les éphémérides du flux confirment une horloge juste, jamais une
+ * horloge en retard, même d'une semaine exactement. */
+static void c_heure_ephemerides(void)
+{
+    static const gc_constellation sys[] = {GC_GPS, GC_GALILEO, GC_BEIDOU};
+    static const int late_d[] = {7, 14, 5, -7};
+    for (size_t s = 0; s < 3; s++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "pa-eph", nullptr, ST_HORLOGE_NON_SYNCHRO), "éphémérides : tâche démarrée");
+        if (!e.t) return;
+        for (size_t k = 0; k < sizeof late_d / sizeof *late_d; k++) {
+            cl_task_ms = (CL_H1 + 60 - late_d[k] * 86400) * 1000;
+            pa_eph(&e, sys[s]);
+            cl_feed(&e, CL_H1 + 10 + (int64_t)k, CL_H1 + 10 + (int64_t)k);
+            C_CHECK(pa_left(&e, ".spool-") == 0, "éphémérides : horloge fausse jamais confirmée");
+        }
+        cl_task_ms = (CL_H1 + 60) * 1000;
+        pa_eph(&e, sys[s]);
+        cl_feed(&e, CL_H1 + 14, CL_H1 + 19);
+        pa_end(&e, false);
+        C_CHECK(pa_epochs(&e, PA_OBS) == 10, "éphémérides : horloge juste confirmée, tout est publié");
+        cl_stop(&e);
+    }
+}
+
+/* Trames d'un démarrage précédent, sans heure : rangées à part, jamais publiées en RINEX. */
+static void c_heure_inconnue(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-inconnue", nullptr, ST_HORLOGE_SYNCHRO), "inconnue : tâche démarrée");
+    if (!e.t) return;
+    char p[1200];
+    snprintf(p, sizeof p, "%s/.attente-0123abcd.rtcm", e.dir);
+    C_CHECK(srx_write(p, "ancien", 6), "inconnue : reste écrit");
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 12);
+    C_CHECK(pa_has(&e, PA_JOUR "/heure-inconnue-0123abcd.rtcm3", "ancien") && pa_left(&e, ".attente-") == 0,
+            "inconnue : rangé dans le jour");
+    C_CHECK(has_text(&cl_log, "impossibles à dater"), "inconnue : dit au journal");
+    cl_stop(&e);
+}
+
+/* Heure déjà publiée, tampon effacé : la suite va à côté, le premier fichier reste. */
+static void c_jamais_remplace(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-garde", nullptr, ST_HORLOGE_SYNCHRO), "jamais remplacé : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7, "jamais remplacé : premier fichier publié");
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 30, CL_H1 + 33);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7, "jamais remplacé : premier fichier intact");
+    C_CHECK(pa_epochs(&e, PA_OBS2) == 4, "jamais remplacé : la suite à côté");
+    C_CHECK(has_text(&cl_log, "partie 2 : fichiers « -2 »"), "jamais remplacé : dit au journal");
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 40, CL_H1 + 41);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 4 && pa_epochs(&e, PA_OBS3) == 2,
+            "jamais remplacé : troisième partie");
+    C_CHECK(pa_left(&e, ".spool-") == 0, "jamais remplacé : aucun tampon laissé");
+    cl_stop(&e);
+}
+
+/* Le numéro de station change dans le flux : deux parties publiées et envoyées, puis la période
+ * suivante reprend son nom ordinaire. */
+static void c_numero_flux(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-numero", "depot:base", ST_HORLOGE_SYNCHRO), "numéro : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    cl_id = 5;
+    cl_feed(&e, CL_H1 + 17, CL_H1 + 21);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7, "numéro : première partie publiée sans attendre");
+    cl_task_ms = (CL_H1 + 3600 + 5) * 1000;
+    cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+    C_CHECK(e.st.closures == 2 && e.st.failed_closures == 0 && !e.st.last_error, "numéro : deux clôtures réussies");
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 5, "numéro : les deux parties publiées");
+    C_CHECK(pa_epochs(&e, PA_JOUR "/BASE00FRA_R_20263361600_01H_01S_MO.rnx") == 3, "numéro : période suivante");
+    C_CHECK(pa_left(&e, ".spool-") == 0, "numéro : aucun tampon laissé");
+    char p[1200];
+    size_t n = 0;
+    snprintf(p, sizeof p, "%s/rclone.log", e.depot);
+    char *log = srx_slurp(p, &n);
+    C_CHECK(log && strstr(log, PA_BASE "_01S_MO.rnx") && strstr(log, PA_BASE "-2_01S_MO.rnx"),
+            "numéro : les deux parties envoyées");
+    free(log);
+    C_CHECK(has_text(&cl_log, "numéro de station du flux changé (0, puis 5)"), "numéro : dit au journal");
+    cl_stop(&e);
+}
+
+/* Numéro changé pendant un arrêt du programme, puis aller et retour pendant un envoi lent. */
+static void c_numero_reprise(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-reprise", nullptr, ST_HORLOGE_SYNCHRO), "numéro, relance : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(&e, true);
+    cl_id = 5;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    pa_end(&e, true);
+    /* Même numéro : la deuxième partie continue. */
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 25, CL_H1 + 27);
+    cl_task_ms = (CL_H1 + 3600 + 5) * 1000;
+    cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+    C_CHECK(st_rinex_task_retry_now(e.t), "numéro, relance : reprise demandée");
+    cl_spin(&e, 20);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 8, "numéro, relance : deux parties publiées");
+    C_CHECK(e.st.recoveries == 1 && e.st.failed_recoveries == 0, "numéro, relance : une reprise réussie");
+    cl_stop(&e);
+
+    C_CHECK(pa_start(&e, "pa-lent", "depot:base", ST_HORLOGE_SYNCHRO), "numéro, envoi lent : tâche démarrée");
+    if (!e.t) return;
+    char p[700];
+    snprintf(p, sizeof p, "%s/ctl", e.depot);
+    C_CHECK(srx_write(p, "sleep 1\n", 8), "numéro, envoi lent : doublure lente");
+    cl_frames v = {0};
+    for (int k = 0; k < 3; k++) {
+        cl_id = k == 1 ? 5 : 0;
+        cl_task_ms += 5000;
+        cl_epochs(&e.w, CL_H1 + 10 + 5 * k, CL_H1 + 13 + 5 * k, &v);
+        for (size_t i = 0; i < v.count; i++) C_CHECK(st_rinex_task_frame(e.t, v.f[i], v.n[i]) == 0, "trame reçue");
+        cl_frames_free(&v);
+        for (int i = 0; i < 20; i++) cl_turn(e.b);
+    }
+    cl_spin(&e, 20);
+    cl_task_ms = (CL_H1 + 3600 + 5) * 1000;
+    cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+    (void)st_rinex_task_retry_now(e.t);
+    cl_spin(&e, 20);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 4 && pa_epochs(&e, PA_OBS2) == 4 && pa_epochs(&e, PA_OBS3) == 4,
+            "numéro, envoi lent : trois parties publiées");
+    cl_stop(&e);
+}
+
+/* Deux bases mêlées trame par trame : pas une partie par trame, le tampon reste. */
+static void c_numero_mele(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-mele", nullptr, ST_HORLOGE_SYNCHRO), "numéros mêlés : tâche démarrée");
+    if (!e.t) return;
+    for (int k = 0; k < 10; k++) {
+        cl_id = k % 2 ? 5 : 0;
+        cl_feed(&e, CL_H1 + 10 + k, CL_H1 + 10 + k);
+    }
+    pa_end(&e, false);
+    C_CHECK(has_text(&cl_log, "mêlés dans le flux") && pa_left(&e, "_MO.rnx") <= 2 && pa_left(&e, ".rtcm") == 1,
+            "numéros mêlés : dit au journal, tampon gardé");
+    cl_stop(&e);
+}
+
+/* Antenne changée pendant l'heure : chaque partie garde la sienne. Position seule corrigée : un
+ * seul fichier, avec la dernière position. */
+static void c_antenne(void)
+{
+    char a1[] = "ANT_UN          NONE", a2[] = "ANT_DEUX        NONE", rec[] = "RECEPTEUR";
+    st_station_rewrite s1 = {.antenna = a1, .receiver = rec, .has_antenna_height = true, .antenna_height_m = 0.5,
+                             .has_ecef = true, .ecef = {4201000, 168000, 4780000}};
+    st_station_rewrite s2 = s1, s3 = s1;
+    s2.antenna = a2;
+    s3.antenna_height_m = 1.25;
+    for (int k = 0; k < 2; k++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "pa-antenne", nullptr, ST_HORLOGE_SYNCHRO), "antenne : tâche démarrée");
+        if (!e.t) return;
+        pa_end(&e, true);
+        e.c.station = &s1;
+        pa_task(&e);
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+        pa_end(&e, true);
+        e.c.station = k ? &s3 : &s2;
+        pa_task(&e);
+        cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+        cl_task_ms = (CL_H1 + 3600 + 5) * 1000;
+        cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+        (void)st_rinex_task_retry_now(e.t);
+        cl_spin(&e, 20);
+        C_CHECK(pa_epochs(&e, PA_OBS) == 7 && pa_epochs(&e, PA_OBS2) == 5, "antenne : deux parties publiées");
+        C_CHECK(pa_has(&e, PA_OBS, "ANT_UN ") && pa_has(&e, PA_OBS, "        0.5000 "),
+                "antenne : la première garde l'ancienne");
+        C_CHECK(pa_has(&e, PA_OBS2, k ? "        1.2500 " : "ANT_DEUX "), "antenne : la seconde a la nouvelle");
+        C_CHECK(pa_left(&e, ".spool-") == pa_left(&e, ".spool-1796227200"), "antenne : tampons publiés effacés");
+        cl_stop(&e);
+    }
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-position", nullptr, ST_HORLOGE_SYNCHRO), "position : tâche démarrée");
+    if (!e.t) return;
+    pa_end(&e, true);
+    e.c.station = &s1;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(&e, true);
+    s3 = s1;
+    s3.ecef[0] = 4202000;
+    e.c.station = &s3;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 12 && pa_epochs(&e, PA_OBS2) == -1 && pa_has(&e, PA_OBS, "4202000.0000"),
+            "position : un seul fichier, dernière position");
+    cl_stop(&e);
+}
+
+static void c_parties(void)
+{
+    c_heure_retard();
+    c_heure_ephemerides();
+    c_heure_inconnue();
+    c_jamais_remplace();
+    c_numero_flux();
+    c_numero_reprise();
+    c_numero_mele();
+    c_antenne();
+    cl_id = 0;
+}
+
 static void c_cloture(void)
 {
     st_rinex_set_logger(cl_logger);
@@ -815,6 +1189,7 @@ static void c_cloture(void)
     c_cloture_occupee();
     c_cloture_reprise();
     c_purge_publication();
+    c_parties();
     st_rinex_set_logger(nullptr);
     ge_ds_free(&cl_log);
 }
