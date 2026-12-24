@@ -9,6 +9,9 @@
  *
  * Tout est rappelé dans la boucle libevent du demandeur ; seules les fonctions bloquantes de la
  * tranche 1 (inventaire, relecture du tampon, écriture RINEX) tournent dans un fil.
+ * Écart voulu avec le Rust : fichier journalier d'un flux GLONASS seul, dont les mesures ne portent pas la date.
+ * La trame qui finit la veille n'entre pas dans le nouveau jour, et une partie qui n'a que des époques du
+ * lendemain est effacée ici : la relecture les daterait du mauvais jour.
  * L'horloge est injectable (`st_rinex_clock`), le binaire rclone aussi (`STATION_RCLONE`). */
 #ifndef ST_RINEX_RUN_H
 #define ST_RINEX_RUN_H
