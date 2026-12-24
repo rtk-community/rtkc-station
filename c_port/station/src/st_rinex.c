@@ -692,11 +692,13 @@ static void repere_suivre(reperes *r, const gc_msm_header *h)
 typedef struct {
     size_t n; /* 3 : trois ou plus */
     gc_msm_header h; /* la première */
-    uint32_t tod[2];
+    uint32_t tod[2], der; /* les deux premières, la dernière lue */
+    bool entier;          /* tout le tampon est lu */
 } glonass_seul;
 
 static void glonass_suivre(glonass_seul *g, const gc_msm_header *h)
 {
+    g->der = h->epoch.tod_ms;
     if (g->n == 3 || (g->n && h->epoch.tod_ms == g->tod[g->n - 1])) return;
     if (!g->n) g->h = *h;
     if (g->n < 2) g->tod[g->n] = h->epoch.tod_ms;
@@ -704,10 +706,10 @@ static void glonass_suivre(glonass_seul *g, const gc_msm_header *h)
 }
 
 /* Repère d'un tampon GLONASS seul : la première époque. Le tampon d'un nouveau jour peut commencer par le
- * dernier message de la veille (amorçage) : l'heure recule ensuite. Avec deux époques seulement, ce peut
- * aussi être la dernière du jour suivie du lendemain : le jour de la semaine du message (Moscou, 7 =
- * inconnu) le dit. */
-static void glonass_premier(reperes *r, const glonass_seul *g)
+ * dernier message de la veille (amorçage ; la Station ne l'y met plus, st_rinex_run.c) : l'heure recule
+ * ensuite. Ce peut aussi être la dernière du jour suivie du lendemain, qui n'y tient que jusqu'à la première
+ * époque gardée (`pas`, s). Le jour de la semaine du message (Moscou, 7 = inconnu) le dit, sinon la durée. */
+static void glonass_premier(reperes *r, const glonass_seul *g, double pas)
 {
     if (!g->n) return;
     ge_epoch t[2];
@@ -716,12 +718,15 @@ static void glonass_premier(reperes *r, const glonass_seul *g)
     r->vu = true;
     if (ge_epoch_diff(t[1], t[0]) >= 0.0) return;
     int64_t jour = sat_i64(floor((ge_epoch_to_unix_utc(t[0], nullptr) + 10800.0) / 86400.0));
-    if (g->n == 3 || g->h.epoch.day == rem_euclid(jour + 3, 7)) r->t = ge_epoch_add_secs(t[0], -86400.0);
+    bool veille = g->h.epoch.day == rem_euclid(jour + 3, 7);
+    if (!veille && g->h.epoch.day != rem_euclid(jour + 4, 7) && g->n == 3)
+        veille = !g->entier || g->der < g->tod[1] || g->der - g->tod[1] > 1000.0 * fmax(pas, 1.0);
+    if (veille) r->t = ge_epoch_add_secs(t[0], -86400.0);
 }
 
 /* Premier repère : le premier MSM daté par la semaine, cherché en tête du tampon (GLONASS peut
  * arriver avant lui), sinon la première époque GLONASS. */
-static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, reperes *r, ge_ds *err)
+static int repere_premier(const snapshot *sp, double pas, unsigned char *buf, size_t cap, reperes *r, ge_ds *err)
 {
     size_t want = sp->len < cap ? (size_t)sp->len : cap;
     ssize_t n;
@@ -731,7 +736,7 @@ static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, re
     gc_framer f;
     gc_framer_init(&f);
     int ret = gc_framer_push(&f, buf, (size_t)n) == GC_OK ? 0 : -2;
-    glonass_seul glo = {0};
+    glonass_seul glo = {.entier = sp->len <= cap};
     gc_frame fr;
     while (!ret && !r->vu && gc_framer_next_frame(&f, &fr) == GC_OK) {
         size_t po, pl;
@@ -744,7 +749,7 @@ static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, re
             repere_suivre(r, &h);
     }
     gc_framer_free(&f);
-    if (!ret && !r->vu) glonass_premier(r, &glo);
+    if (!ret && !r->vu) glonass_premier(r, &glo, pas);
     return ret;
 }
 
@@ -904,7 +909,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
         ret = -2;
         goto out;
     }
-    if (rep.jour && (ret = repere_premier(sp, buf, 64 * 1024, &rep, err))) goto out;
+    if (rep.jour && (ret = repere_premier(sp, c->interval_s, buf, 64 * 1024, &rep, err))) goto out;
     uint64_t off = 0;
     for (;;) {
         size_t want = 64 * 1024;

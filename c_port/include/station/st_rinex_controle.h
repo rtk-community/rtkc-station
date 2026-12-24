@@ -7,7 +7,8 @@
  *  - dernière ligne sans fin de ligne, fichier coupé : erreur ;
  *  - période du nom (…_AAAAJJJHHMM_01H_… ou _01D_, en UTC ou en GPS) incomplète au début ou à la fin, ou
  *    époques en dehors : avertissement. Au pas du fichier (INTERVAL, sinon pas observé) ; une seule
- *    époque et aucun INTERVAL : dit sans nombre d'époques.
+ *    époque et aucun INTERVAL : dit sans nombre d'époques. Partie 2 ou suivante d'une période coupée
+ *    (…_01H-2_…) : seules les époques en dehors sont dites, le reste est dans les autres parties.
  * Rien n'est ajouté à un fichier sans aucune époque lue (déjà en erreur). */
 #ifndef ST_RINEX_CONTROLE_H
 #define ST_RINEX_CONTROLE_H

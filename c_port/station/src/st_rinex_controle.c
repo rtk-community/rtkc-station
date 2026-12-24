@@ -155,13 +155,15 @@ static bool valeurs(const char *t, size_t n, ge_obs_report *r, bornes *b)
     return false;
 }
 
-/* Période annoncée par le nom long : « …_R_AAAAJJJHHMM_01H_… » (ou 01D). */
-static bool periode_du_nom(const char *name, ge_epoch *debut, double *duree)
+/* Période annoncée par le nom long : « …_R_AAAAJJJHHMM_01H_… » (ou 01D) ; `suite` : partie 2 ou suivante
+ * d'une période coupée (« _01H-2_ », st_rinex.h). */
+static bool periode_du_nom(const char *name, ge_epoch *debut, double *duree, bool *suite)
 {
     for (const char *p = name; (p = strstr(p, "_R_")); p++) {
         ligne c = {p + 3, strnlen(p + 3, 16)};
         unsigned an, jour, h, mi;
-        if (c.n < 16 || c.p[11] != '_' || c.p[15] != '_') continue;
+        if (c.n < 16 || c.p[11] != '_' || (c.p[15] != '_' && c.p[15] != '-')) continue;
+        *suite = c.p[15] == '-';
         if (!colonnes(c, 0, 4, &an) || !colonnes(c, 4, 7, &jour) || !colonnes(c, 7, 9, &h) || !colonnes(c, 9, 11, &mi))
             continue;
         if (!jour || jour > 366 || h > 23 || mi > 59) continue;
@@ -198,7 +200,8 @@ static bool periode(const char *name, const char *text, size_t n, const bornes *
 {
     ge_epoch debut;
     double duree;
-    if (!b->vu || !periode_du_nom(name, &debut, &duree)) return true;
+    bool suite;
+    if (!b->vu || !periode_du_nom(name, &debut, &duree, &suite)) return true;
     double tete = ge_epoch_diff(b->un, debut), queue = duree - ge_epoch_diff(b->der, debut);
     /* Fichier nommé en temps GPS : sa période commence avant la même heure UTC, des secondes
      * intercalaires. */
@@ -210,6 +213,8 @@ static bool periode(const char *name, const char *text, size_t n, const bornes *
     ge_ds d = {0};
     if (tete < 0.0 || queue <= 0.0) {
         ge_ds_cat(&d, "époques en dehors de la période annoncée par le nom du fichier");
+    } else if (suite) {
+        return true; /* le reste de la période est dans les autres parties */
     } else {
         /* Époques possibles avant la première et après la dernière, au pas du fichier. */
         double pas = pas_du_fichier(text, n, r);

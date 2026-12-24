@@ -6,7 +6,9 @@
  * Rien n'est repris du code éprouvé pour les valeurs attendues : messages MSM écrits bit à bit ici,
  * dates attendues par gmtime_r (temps GPS = UTC + 18 s), phase recalculée depuis la distance. */
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <math.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #include <event2/event.h>
@@ -40,6 +42,7 @@ typedef struct {
     bool msm4, demi, encore;
     bool sans_jour; /* jour de la semaine GLONASS inconnu (7) */
     unsigned ms;    /* millisecondes ajoutées à la seconde */
+    unsigned num;   /* numéro de station ; 0 : 7 */
 } mesure;
 
 static bool ecrit_trame(FILE *f, const uint8_t *p, size_t n)
@@ -55,7 +58,7 @@ static size_t msm(const mesure *m, int64_t u, uint8_t out[128])
     bits w = {0};
     unsigned type = m->sys == 'G' ? 1070 : m->sys == 'R' ? 1080 : 1090;
     met(&w, type + (m->msm4 ? 4 : 7), 12);
-    met(&w, 7, 12); /* station */
+    met(&w, m->num ? m->num : 7, 12);
     if (m->sys == 'R') {
         int64_t moscou = u + 10800;
         met(&w, m->sans_jour ? 7 : (uint64_t)((moscou / 86400 + 4) % 7), 3);
@@ -256,6 +259,180 @@ static void minuit_tache(int pas, bool seul)
     st_rinex_status_free(&st);
     event_base_free(b);
     srx_rm_rf(racine);
+}
+
+/* ---- Minuit avec une période coupée, une attente de l'heure ou un arrêt ------------------------- */
+typedef struct {
+    bool seul, sans_jour; /* GLONASS seul ; jour de la semaine inconnu */
+    int pas, debut, fin;  /* secondes, depuis minuit pour les deux dernières */
+    int change;           /* numéro de station changé à cette seconde (HORS : jamais) */
+    int sure;             /* heure sûre à partir de cette seconde (HORS : dès le début) */
+    int tours;            /* passages de la boucle avant l'arrêt du programme, puis relance (0 : pas d'arrêt) */
+} croisement;
+#define HORS 100000
+
+static st_horloge_etat mc_etat;
+static st_horloge_etat mc_sonde(void *arg)
+{
+    (void)arg;
+    return mc_etat;
+}
+
+/* Époques de `u` lues dans les fichiers d'un dossier et de ses jours ; `tout` : toutes les époques, `part` :
+ * fichiers des parties 2 et suivantes, `reste` : tampons et attentes. */
+typedef struct {
+    int tout, part, reste;
+    int vues[600];
+} mc_bilan;
+
+static void mc_lire(const char *dir, const croisement *x, mc_bilan *q)
+{
+    DIR *d = opendir(dir);
+    for (const struct dirent *f; d && (f = readdir(d));) {
+        char p[1200], a[64], b[96];
+        if (!strcmp(f->d_name, ".") || !strcmp(f->d_name, "..")) continue;
+        snprintf(p, sizeof p, "%s/%s", dir, f->d_name);
+        struct stat sb;
+        if (stat(p, &sb) == 0 && S_ISDIR(sb.st_mode)) mc_lire(p, x, q);
+        q->reste += f->d_name[0] == '.';
+        if (!strstr(f->d_name, "_MO.rnx")) continue;
+        q->part += strstr(f->d_name, "_01D-") != nullptr;
+        size_t n;
+        char *t = srx_slurp(p, &n);
+        for (const char *e = t; e && (e = strstr(e, "\n> ")); e++) q->tout++;
+        for (int u = x->debut; t && u <= x->fin; u++) {
+            /* Le nom du jour doit être celui de l'époque. */
+            if (!strstr(f->d_name, u < 0 ? "_20263040000_" : "_20263050000_")) continue;
+            debut_epoque(a, JOUR + u);
+            snprintf(b, sizeof b, "\n%s  0%3d\n", a, x->seul ? 1 : 3);
+            q->vues[u - x->debut] += strstr(t, b) != nullptr;
+        }
+        free(t);
+    }
+    if (d) closedir(d);
+}
+
+static int mc_tours;
+static struct event *mc_ev;
+static void mc_compte(evutil_socket_t fd, short what, void *b)
+{
+    (void)fd;
+    (void)what;
+    if (--mc_tours)
+        event_active(mc_ev, EV_TIMEOUT, 0);
+    else
+        event_base_loopbreak(b);
+}
+
+static void mc_calme(struct event_base *b, st_rinex_task *t)
+{
+    event_base_loop(b, EVLOOP_NONBLOCK);
+    while (!st_rinex_task_idle(t)) {
+        struct timeval tv = {0, 1000};
+        event_base_loopexit(b, &tv);
+        event_base_dispatch(b);
+    }
+}
+
+/* Vraie tâche journalière : chaque époque entière, une seule fois, dans le fichier de son jour, sans erreur ni
+ * tampon laissé. Rend le nombre de fichiers des parties 2 et suivantes. */
+static int minuit_croise(const croisement *x, const char *quoi)
+{
+    char racine[512];
+    srx_base(racine, sizeof racine, "croise");
+    srx_rm_rf(racine);
+    srx_mkdir_p(racine);
+    struct event_base *b = event_base_new();
+    st_rinex_settings c = {.dir = racine, .version = 3.04, .period = ST_RINEX_DAILY, .interval_s = x->pas,
+                           .keep_days = 3650, .marker = "TEST00FRA"};
+    st_rinex_status st = {.state = "waiting_data"};
+    heure_ms = (JOUR + x->debut) * 1000;
+    mc_etat = x->sure == HORS ? ST_HORLOGE_SYNCHRO : ST_HORLOGE_NON_SYNCHRO;
+    st_rinex_task_opts o = {.base = b, .cfg = &c, .status = &st, .clock = horloge, .label = "essai", .heure = mc_sonde};
+    st_rinex_task *t = st_rinex_task_start(&o);
+    C_CHECK(t != nullptr, quoi);
+    if (t) mc_calme(b, t);
+    static const char SYS[] = {'G', 'E', 'R'};
+    for (int u = x->debut; t && u <= x->fin; u++) {
+        heure_ms = (JOUR + u) * 1000;
+        if (x->sure != HORS && u >= x->sure) mc_etat = ST_HORLOGE_SYNCHRO;
+        for (size_t k = x->seul ? 2 : 0; k < 3; k++) {
+            mesure y = {.sys = SYS[k], .prn = 3, .encore = k < 2, .sans_jour = x->sans_jour,
+                        .num = u >= x->change ? 8 : 7};
+            uint8_t m[128], f[256];
+            size_t n = msm(&y, JOUR + u, m), fn = 0;
+            C_CHECK(gc_encode_frame(m, n, f, sizeof f, &fn) == GC_OK && st_rinex_task_frame(t, f, fn) == 0, quoi);
+        }
+        if (x->tours && u == x->sure) {
+            mc_tours = x->tours;
+            mc_ev = event_new(b, -1, 0, mc_compte, b);
+            event_active(mc_ev, EV_TIMEOUT, 0);
+            event_base_dispatch(b);
+            event_free(mc_ev);
+            st_rinex_task_abandon(t);
+            t = st_rinex_task_start(&o);
+            C_CHECK(t != nullptr, quoi);
+        }
+        if (t) mc_calme(b, t);
+    }
+    if (t) {
+        st_rinex_task_close(t);
+        while (!st_rinex_task_finished(t)) event_base_loop(b, EVLOOP_ONCE);
+        st_rinex_task_free(t);
+    }
+    mc_bilan q = {0};
+    mc_lire(racine, x, &q);
+    int veut = 0, fausses = 0;
+    for (int u = x->debut; u <= x->fin; u++) {
+        int v = (JOUR + u + GPS_UTC) % x->pas == 0;
+        veut += v;
+        if (q.vues[u - x->debut] == v) continue;
+        if (!fausses++) fprintf(stderr, "%s : époque %+d s lue %d fois au lieu de %d\n", quoi, u,
+                                q.vues[u - x->debut], v);
+    }
+    bool bon = !fausses && q.tout == veut && !q.reste && !st.last_error;
+    if (!bon)
+        fprintf(stderr, "%s : seul %d, sans jour %d, pas %d, de %d à %d, numéro à %d, sûre à %d, %d tour(s) : "
+                        "%d époque(s) au lieu de %d, %d tampon(s) laissé(s), erreur « %s »\n",
+                quoi, x->seul, x->sans_jour, x->pas, x->debut, x->fin, x->change, x->sure, x->tours, q.tout, veut,
+                q.reste, st.last_error ? st.last_error : "");
+    C_CHECK(bon, quoi);
+    st_rinex_status_free(&st);
+    event_base_free(b);
+    srx_rm_rf(racine);
+    return q.part;
+}
+
+static void minuit_croisements(void)
+{
+    /* Numéro de station changé près de minuit : partie 2 de la veille, ou du jour. */
+    static const int CH[] = {-31, -10, -2, -1, 0, 1, 2};
+    for (int m = 0; m < 6; m++)
+        for (size_t k = 0; k < sizeof CH / sizeof *CH; k++) {
+            croisement x = {.seul = m % 3, .sans_jour = m % 3 == 2, .pas = m < 3 ? 1 : 5, .debut = -45, .fin = 45,
+                            .change = CH[k], .sure = HORS};
+            int n = minuit_croise(&x, "minuit : numéro de station changé");
+            if (m < 3) C_CHECK(n == (CH[k] != 0), "minuit : une partie 2, sauf au changement à minuit même");
+        }
+    /* Heure sûre après minuit, puis arrêt du programme entre deux trames de la même époque : la relecture lit
+     * 256 trames à la fois, le début varie pour que la coupure tombe de part et d'autre de minuit. */
+    for (int seul = 0; seul < 3; seul++) {
+        croisement x = {.seul = seul, .sans_jour = seul == 2, .pas = 1, .debut = -45, .fin = 45, .change = HORS,
+                        .sure = 30};
+        C_CHECK(minuit_croise(&x, "minuit : attente de l'heure") == 0, "minuit : attente, une seule partie");
+        x.change = -7;
+        C_CHECK(minuit_croise(&x, "minuit : attente et numéro changé") == 1, "minuit : attente, deux parties");
+        x.change = HORS;
+        x.tours = 1;
+        x.fin = 100;
+        x.sure = 90;
+        for (int d = 82; d <= 88; d++) {
+            x.debut = seul ? 85 - d - 254 : -d;
+            (void)minuit_croise(&x, "minuit : arrêt pendant la relecture");
+        }
+        x.debut = seul ? -300 : -100;
+        C_CHECK(minuit_croise(&x, "minuit : arrêt avant minuit") == 1, "minuit : suite de la veille en partie 2");
+    }
 }
 
 /* Tampons journaliers fabriqués : GLONASS en tête de chaque époque, dernière seconde de la veille,
@@ -618,6 +795,9 @@ static void controle(void)
              "contrôle : époques d'une autre heure");
     constats("TEST00FRA_R_20263050000_01D_30S_MO.rnx.gz", t, n, 0, 1,
              "240 époque(s) absente(s) au début, 2520 à la fin", "contrôle : une heure dans un nom d'un jour");
+    constats("TEST00FRA_R_20263050000_01D-2_30S_MO.rnx", t, n, 0, 0, nullptr, "contrôle : partie 2, reste ailleurs");
+    constats("TEST00FRA_R_20263050300_01H-2_30S_MO.rnx.gz", t, n, 0, 1, "en dehors de la période",
+             "contrôle : partie 2, époques d'une autre heure");
     constats("quelconque_MO.rnx", t, n, 0, 0, nullptr, "contrôle : nom sans période");
     /* Heure comptée en temps GPS : toutes les époques 30 s plus tôt, la première 18 s avant 2 h UTC. */
     for (char *e = strstr(t, "\n> "); e; e = strstr(e + 1, "\n> ")) {
@@ -645,6 +825,7 @@ void c_contenu(void)
     minuit_tache(1, false);
     minuit_tache(1, true);
     minuit_tampon();
+    minuit_croisements();
     minuit_navigation();
     dates_1020();
     verrouillage();

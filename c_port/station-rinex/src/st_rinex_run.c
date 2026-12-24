@@ -1020,6 +1020,9 @@ struct st_rinex_task {
     bool has_id, mixed; /* mixed : deux numéros mêlés dans le flux, plus de coupure avant la période suivante */
     uint16_t id;
     int64_t cut_ms; /* dernier changement de numéro, heure de la trame */
+    /* Propre au C : GLONASS seul ne porte pas la date. Vu depuis l'ouverture de la partie : une mesure datée par
+     * la semaine ; une époque de la période ; une époque de la suivante. */
+    bool dated, own, next;
     /* Propre au C (heure sûre, st_rinex_run.h). */
     st_horloge_sonde heure;
     void *heure_arg;
@@ -2014,18 +2017,27 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
     }
 }
 
+/* Première trame d'amorçage à garder. GLONASS seul, sortie journalière : la trame qui finit l'époque de la
+ * veille n'entre pas dans le nouveau jour, rien n'y dirait sa date (écart voulu avec le Rust). */
+static size_t seed_first(const st_rinex_task *t)
+{
+    return t->cfg.period == ST_RINEX_DAILY && !t->dated ? t->prev_skip : 0;
+}
+
 /* `again` : nouvel essai dans la même période. L'époque d'avant, reçue pendant que le tampon manquait, y va
  * entière ; `prev` seul n'en a que la dernière trame. */
 static int open_spool(st_rinex_task *t, int64_t key, unsigned from, bool again, int *fd, ge_ds *err)
 {
     t->check_ms = now_ms(t);
     t->from = from;
-    const ge_sv *seed = t->prev.frames;
-    size_t n = t->prev.n, k = again && t->older.n > t->older_skip ? t->older.n - t->older_skip : 0;
+    size_t skip = again ? 0 : seed_first(t);
+    if (skip > t->prev.n) skip = t->prev.n;
+    const ge_sv *seed = skip ? t->prev.frames + skip : t->prev.frames;
+    size_t n = t->prev.n - skip, k = again && t->older.n > t->older_skip ? t->older.n - t->older_skip : 0;
     ge_sv *all = k ? malloc((k + n) * sizeof *all) : nullptr;
     if (all) {
         memcpy(all, t->older.frames + t->older_skip, k * sizeof *all);
-        if (n) memcpy(all + k, t->prev.frames, n * sizeof *all);
+        if (n) memcpy(all + k, seed, n * sizeof *all);
         seed = all;
         n += k;
     }
@@ -2168,6 +2180,17 @@ static void forget_frames(st_rinex_task *t)
     t->prev_valid = true;
 }
 
+/* Partie ouverte juste après la fin du jour `day`, avant qu'une époque du lendemain soit gardée : toutes ses
+ * époques sont du lendemain. GLONASS seul ne le dit pas à la relecture, qui les daterait du matin de ce jour :
+ * tampon effacé ici, comme la relecture efface celui des autres flux. */
+static bool drop_foreign(const st_rinex_task *t, int64_t day)
+{
+    if (t->part < 2 || t->own || !t->next || t->dated || t->cfg.period != ST_RINEX_DAILY) return false;
+    st_rinex_settings c = t->cfg;
+    c.part = t->part;
+    return drop_empty(&c, day);
+}
+
 /* Le numéro de station du flux, ou l'antenne, change : la partie ouverte est close et publiée, la suite
  * de la période va dans une nouvelle partie (st_rinex.h). */
 static void cut_part(st_rinex_task *t)
@@ -2201,6 +2224,7 @@ static void cut_part(st_rinex_task *t)
     else
         t->spool = fd;
     ge_ds_free(&err);
+    t->own = t->dated = t->next = false;
 }
 
 /* Trame RTCM entière, au CRC juste. */
@@ -2210,8 +2234,8 @@ static bool frame_ok(const uint8_t *b, size_t n)
            gc_crc24q(b, n - 3) == ((uint32_t)b[n - 3] << 16 | (uint32_t)b[n - 2] << 8 | b[n - 1]);
 }
 
-/* Numéro de station d'une trame MSM. */
-static bool msm_id(const uint8_t *b, size_t n, uint16_t *id)
+/* Numéro de station d'une trame MSM ; `glo` : GLONASS. */
+static bool msm_id(const uint8_t *b, size_t n, uint16_t *id, bool *glo)
 {
     size_t po, pl;
     gc_msm_header h;
@@ -2219,13 +2243,19 @@ static bool msm_id(const uint8_t *b, size_t n, uint16_t *id)
     gc_frame_payload(b, n, &po, &pl);
     if (gc_decode_msm_header(b + po, pl, &h) != GC_OK) return false;
     *id = h.station_id;
+    *glo = h.constellation == GC_GLONASS;
     return true;
 }
 
 static void watch_id(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
 {
     uint16_t id;
-    if (t->mixed || !msm_id(b, n, &id) || (t->has_id && t->id == id)) return;
+    bool glo;
+    if (!msm_id(b, n, &id, &glo)) return;
+    if (t->mixed || (t->has_id && t->id == id)) {
+        t->dated |= !glo;
+        return;
+    }
     bool changed = t->has_id;
     uint16_t was = t->id;
     t->has_id = true;
@@ -2250,6 +2280,7 @@ static void watch_id(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
     if (!l.oom) log_line("info", l.s);
     ge_ds_free(&l);
     if (t->has_current && t->spool >= 0) cut_part(t);
+    t->dated |= !glo;
 }
 
 /* Corps de la boucle pour une trame datée `at` ; `seen` : sa réception, pour l'écart entre deux
@@ -2281,13 +2312,16 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
     int64_t new_key = 0;
     for (size_t k = 0; k < ne; k++) {
         const ge_epoch_obs *e = &eps[k];
+        int64_t of = st_rinex_period_start(e->t, t->cfg.period);
+        t->own |= t->has_current && of == t->current;
+        t->next |= t->has_current && of > t->current;
         if (!st_rinex_keep(&t->cfg, e, t->has_last ? &t->last : nullptr)) continue;
         t->last = e->t;
         t->has_last = true;
         int64_t key = st_rinex_period_start(e->t, t->cfg.period);
         if (!t->prev_valid && !(t->has_current && t->current == key)) continue;
         if (!t->has_current) {
-            t->has_current = true;
+            t->has_current = t->own = true;
             t->current = key;
             /* Place faite avant le premier fichier (propre au C) : disque plein au démarrage. */
             t->purge_due = true;
@@ -2336,6 +2370,10 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
         }
         ge_ds_free(&err);
     }
+    if (closed_fd >= 0 && drop_foreign(t, closed)) {
+        close(closed_fd);
+        closed_fd = -1;
+    }
     t->spool_failed = false;
     t->owed = 0; /* la trame qui ouvre la période va dans le nouveau tampon */
     /* Changement de jour : la place est faite AVANT d'ouvrir le nouveau fichier et quelle que soit
@@ -2363,6 +2401,8 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
             spool_write(t, b, n);
         }
         ge_ds_free(&err);
+        t->own = true;
+        t->dated = t->next = false;
     }
     if (closed_fd < 0) return;
     if (t->busy && t->busy->cut) {
@@ -2734,10 +2774,15 @@ static void final_step(st_rinex_task *t)
     if (t->busy) return; /* rappelé par job_end */
     if (t->abandon) {
         drain_stop(t);
+        if (t->spool >= 0) (void)drop_foreign(t, t->current);
         if (t->spool >= 0) close(t->spool);
         t->spool = -1;
         finish_task(t);
         return;
+    }
+    if (t->has_current && t->spool >= 0 && drop_foreign(t, t->current)) {
+        close(t->spool);
+        t->spool = -1;
     }
     if (t->has_current && t->spool >= 0) {
         int fd = t->spool;
