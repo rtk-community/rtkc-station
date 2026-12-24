@@ -6,7 +6,8 @@
  *  - valeur d'observation hors du format F14.3 (14 colonnes, 3 décimales) : erreur ;
  *  - dernière ligne sans fin de ligne, fichier coupé : erreur ;
  *  - période du nom (…_AAAAJJJHHMM_01H_… ou _01D_, en UTC ou en GPS) incomplète au début ou à la fin, ou
- *    époques en dehors : avertissement.
+ *    époques en dehors : avertissement. Au pas du fichier (INTERVAL, sinon pas observé) ; une seule
+ *    époque et aucun INTERVAL : dit sans nombre d'époques.
  * Rien n'est ajouté à un fichier sans aucune époque lue (déjà en erreur). */
 #ifndef ST_RINEX_CONTROLE_H
 #define ST_RINEX_CONTROLE_H

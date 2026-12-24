@@ -79,8 +79,29 @@ static bool champ_entier(const char *p, size_t n)
     return n == 14 && p[10] == '.' && est_chiffre(p[11]) && est_chiffre(p[12]) && est_chiffre(p[13]);
 }
 
-/* Lignes de satellites : largeur de chaque valeur. */
-static bool valeurs(const char *t, size_t n, ge_obs_report *r)
+/* Première et dernière époques du fichier. Lues ici : ge_check_obs n'en rend qu'une décimale. */
+typedef struct {
+    bool vu;
+    ge_epoch un, der;
+} bornes;
+
+/* « > AAAA MM JJ hh mm ss.sssssss… », en temps GPS. */
+static bool date_epoque(ligne l, ge_epoch *t)
+{
+    unsigned v[6];
+    static const size_t A[6] = {2, 7, 10, 13, 16, 19};
+    for (int k = 0; k < 6; k++)
+        if (!colonnes(l, A[k], A[k] + (k ? 2 : 4), &v[k])) return false;
+    if (v[1] < 1 || v[1] > 12 || v[2] < 1 || v[2] > 31) return false;
+    double s = (double)v[5], poids = 0.1;
+    if (l.n > 21 && l.p[21] == '.')
+        for (size_t i = 22; i < 29 && i < l.n && est_chiffre(l.p[i]); i++, poids /= 10.0) s += poids * (l.p[i] - '0');
+    *t = ge_epoch_from_gps_civil((int64_t)v[0], v[1], v[2], v[3], v[4], s);
+    return true;
+}
+
+/* Lignes de satellites : largeur de chaque valeur. Rend aussi les bornes du fichier. */
+static bool valeurs(const char *t, size_t n, ge_obs_report *r, bornes *b)
 {
     size_t off = 0, num = 0, no = 0;
     unsigned reste = 0;
@@ -96,6 +117,12 @@ static bool valeurs(const char *t, size_t n, ge_obs_report *r)
             unsigned drapeau;
             sats = colonnes(l, 31, 32, &drapeau) && drapeau <= 1 && colonnes(l, 32, 35, &reste);
             no = 0;
+            ge_epoch e;
+            if (sats && date_epoque(l, &e)) {
+                if (!b->vu) b->un = e;
+                b->der = e;
+                b->vu = true;
+            }
             continue;
         }
         if (!sats || no >= reste || l.n < 3) continue;
@@ -150,26 +177,29 @@ static bool periode_du_nom(const char *name, ge_epoch *debut, double *duree)
     return false;
 }
 
-/* « AAAA-MM-JJ hh:mm:ss… » de ge_check_obs, en temps GPS. */
-static bool date_du_rapport(const ge_string *s, ge_epoch *t)
+/* Pas du fichier, 0 si rien ne le dit : ge_check_obs ne rend l'INTERVAL de l'en-tête qu'à partir de deux
+ * époques. */
+static double pas_du_fichier(const char *t, size_t n, const ge_obs_report *r)
 {
-    ligne l = {s->s, s->len};
-    unsigned v[6];
-    static const size_t A[6] = {0, 5, 8, 11, 14, 17};
-    if (l.n < 19) return false;
-    for (int k = 0; k < 6; k++)
-        if (!colonnes(l, A[k], A[k] + (k ? 2 : 4), &v[k])) return false;
-    *t = ge_epoch_from_gps_civil((int64_t)v[0], v[1], v[2], v[3], v[4], (double)v[5]);
-    return true;
+    if (r->has_interval && r->interval_s > 0.0) return r->interval_s;
+    size_t off = 0;
+    ligne l;
+    while (ligne_suivante(t, n, &off, &l) && !(l.n >= 73 && !memcmp(l.p + 60, "END OF HEADER", 13))) {
+        if (l.n < 68 || memcmp(l.p + 60, "INTERVAL", 8)) continue;
+        char v[11] = "";
+        memcpy(v, l.p, 10);
+        double x = strtod(v, nullptr);
+        if (isfinite(x) && x > 0.0) return x;
+    }
+    return 0.0;
 }
 
-static bool periode(const char *name, ge_obs_report *r)
+static bool periode(const char *name, const char *text, size_t n, const bornes *b, ge_obs_report *r)
 {
-    ge_epoch debut, un, der;
+    ge_epoch debut;
     double duree;
-    if (!periode_du_nom(name, &debut, &duree) || !date_du_rapport(&r->first, &un) || !date_du_rapport(&r->last, &der))
-        return true;
-    double tete = ge_epoch_diff(un, debut), queue = duree - ge_epoch_diff(der, debut);
+    if (!b->vu || !periode_du_nom(name, &debut, &duree)) return true;
+    double tete = ge_epoch_diff(b->un, debut), queue = duree - ge_epoch_diff(b->der, debut);
     /* Fichier nommé en temps GPS : sa période commence avant la même heure UTC, des secondes
      * intercalaires. */
     double ecart = (double)ge_leap_seconds(debut.sec);
@@ -182,12 +212,19 @@ static bool periode(const char *name, ge_obs_report *r)
         ge_ds_cat(&d, "époques en dehors de la période annoncée par le nom du fichier");
     } else {
         /* Époques possibles avant la première et après la dernière, au pas du fichier. */
-        double pas = r->has_interval && r->interval_s > 0.0 ? r->interval_s : 1.0;
-        double avant = floor(tete / pas), apres = ceil(queue / pas) - 1.0;
-        if (avant + apres < 1.0) return true;
-        st_ds_printf(&d,
-                     "période annoncée par le nom incomplète : %.0f époque(s) absente(s) au début, %.0f à la fin",
-                     avant, apres);
+        double pas = pas_du_fichier(text, n, r);
+        ge_ds_cat(&d, "période annoncée par le nom incomplète : ");
+        if (pas > 0.0) {
+            /* Dates à 1e-7 s près : un quotient presque entier l'est. */
+            double avant = floor(tete / pas + 1e-4), apres = ceil(queue / pas - 1e-4) - 1.0;
+            if (avant + apres < 1.0) {
+                ge_ds_free(&d);
+                return true;
+            }
+            st_ds_printf(&d, "%.0f époque(s) absente(s) au début, %.0f à la fin", avant, apres);
+        } else {
+            ge_ds_cat(&d, "une seule époque, intervalle inconnu");
+        }
     }
     if (constat(r, GE_LEVEL_WARNING, 0, &d)) return true;
     ge_ds_free(&d);
@@ -198,7 +235,8 @@ int st_rinex_controle(const char *name, const char *text, size_t n, ge_obs_repor
 {
     int rc = ge_check_obs(text, n, out);
     if (rc != GC_OK || !out->epochs || !n) return rc;
-    if (valeurs(text, n, out) && periode(name ? name : "", out)) return GC_OK;
+    bornes b = {0};
+    if (valeurs(text, n, out, &b) && periode(name ? name : "", text, n, &b, out)) return GC_OK;
     ge_obs_report_free(out);
     return GC_ERR_NOMEM;
 }

@@ -606,20 +606,25 @@ static void take_nav(ge_feeder *f, ge_nav_store *out)
 /* Repère des dates de la relecture (écart voulu avec le Rust, qui garde le milieu de la période).
  * Un message GLONASS (MSM, 1020) ne porte que l'heure du jour. Dans un tampon journalier, le milieu
  * du jour ne dit pas de quel minuit il s'agit : l'époque de 0 h UTC du lendemain, dernière du
- * tampon, était datée du matin même. Le repère suit donc la dernière époque lue : l'heure GLONASS
- * tombe entre 1 h avant elle et 23 h après. Tampon horaire : le milieu suffit toujours. */
+ * tampon, était datée du matin même. Le repère suit donc la dernière époque lue. Tampon horaire : le
+ * milieu suffit toujours.
+ *  - MSM : l'heure tombe entre 1 h avant cette époque et 23 h après, les époques ne reculent pas ;
+ *  - 1020 : une éphéméride peut être vieille de plusieurs heures. Elle est du jour du tampon, sauf si
+ *    la dernière époque est à moins de 6 h d'un minuit : le jour voisin est alors admis jusqu'à 6 h
+ *    de l'autre côté de ce minuit, d'autant moins que l'époque s'en éloigne. */
 typedef struct {
     bool jour;       /* tampon journalier */
     bool vu;         /* `t` : dernière époque MSM lue */
     ge_epoch milieu, t;
 } reperes;
 
-/* MSM ou éphéméride GLONASS, datés à un jour près. */
-static bool glonass_date(uint16_t type) { return type == 1020 || (type >= 1081 && type <= 1087); }
-
 static ge_epoch repere(const reperes *r, uint16_t type)
 {
-    return r->jour && r->vu && glonass_date(type) ? ge_epoch_add_secs(r->t, 11.0 * 3600.0) : r->milieu;
+    if (!r->jour || !r->vu) return r->milieu;
+    if (type >= 1081 && type <= 1087) return ge_epoch_add_secs(r->t, 11.0 * 3600.0);
+    if (type != 1020) return r->milieu;
+    double e = ge_epoch_diff(r->t, r->milieu), six = 6.0 * 3600.0;
+    return ge_epoch_add_secs(r->milieu, fabs(e) > six ? e - copysign(six, e) : 0.0);
 }
 
 /* Époque du MSM `h` prise pour repère, si elle est de la période (1 h près). */
@@ -632,8 +637,39 @@ static void repere_suivre(reperes *r, const gc_msm_header *h)
     r->vu = true;
 }
 
+/* Premières époques GLONASS d'un tampon où rien d'autre n'est daté, dans l'ordre reçu. */
+typedef struct {
+    size_t n; /* 3 : trois ou plus */
+    gc_msm_header h; /* la première */
+    uint32_t tod[2];
+} glonass_seul;
+
+static void glonass_suivre(glonass_seul *g, const gc_msm_header *h)
+{
+    if (g->n == 3 || (g->n && h->epoch.tod_ms == g->tod[g->n - 1])) return;
+    if (!g->n) g->h = *h;
+    if (g->n < 2) g->tod[g->n] = h->epoch.tod_ms;
+    g->n++;
+}
+
+/* Repère d'un tampon GLONASS seul : la première époque. Le tampon d'un nouveau jour peut commencer par le
+ * dernier message de la veille (amorçage) : l'heure recule ensuite. Avec deux époques seulement, ce peut
+ * aussi être la dernière du jour suivie du lendemain : le jour de la semaine du message (Moscou, 7 =
+ * inconnu) le dit. */
+static void glonass_premier(reperes *r, const glonass_seul *g)
+{
+    if (!g->n) return;
+    ge_epoch t[2];
+    for (int k = 0; k < 2; k++) t[k] = ge_msm_epoch(GC_GLONASS, g->tod[g->n > 1 ? k : 0], r->milieu);
+    r->t = t[0];
+    r->vu = true;
+    if (ge_epoch_diff(t[1], t[0]) >= 0.0) return;
+    int64_t jour = sat_i64(floor((ge_epoch_to_unix_utc(t[0], nullptr) + 10800.0) / 86400.0));
+    if (g->n == 3 || g->h.epoch.day == rem_euclid(jour + 3, 7)) r->t = ge_epoch_add_secs(t[0], -86400.0);
+}
+
 /* Premier repère : le premier MSM daté par la semaine, cherché en tête du tampon (GLONASS peut
- * arriver avant lui). Aucun : le milieu, jusqu'à la première époque. */
+ * arriver avant lui), sinon la première époque GLONASS. */
 static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, reperes *r, ge_ds *err)
 {
     size_t want = sp->len < cap ? (size_t)sp->len : cap;
@@ -644,14 +680,20 @@ static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, re
     gc_framer f;
     gc_framer_init(&f);
     int ret = gc_framer_push(&f, buf, (size_t)n) == GC_OK ? 0 : -2;
+    glonass_seul glo = {0};
     gc_frame fr;
     while (!ret && !r->vu && gc_framer_next_frame(&f, &fr) == GC_OK) {
         size_t po, pl;
         gc_frame_payload(fr.raw, fr.len, &po, &pl);
         gc_msm_header h;
-        if (gc_decode_msm_header(fr.raw + po, pl, &h) == GC_OK && h.constellation != GC_GLONASS) repere_suivre(r, &h);
+        if (gc_decode_msm_header(fr.raw + po, pl, &h) != GC_OK) continue;
+        if (h.constellation == GC_GLONASS)
+            glonass_suivre(&glo, &h);
+        else
+            repere_suivre(r, &h);
     }
     gc_framer_free(&f);
+    if (!ret && !r->vu) glonass_premier(r, &glo);
     return ret;
 }
 
@@ -708,7 +750,9 @@ static verrou *verrou_de(verrous *p, gc_sat sat, gc_signal sig, bool *neuf)
 }
 
 /* Perte : la durée baisse, ou le signal n'a pas pu rester verrouillé depuis la fois d'avant.
- * Durée inchangée : indicateur plafonné ou absent du récepteur, rien à en dire. */
+ * Durée inchangée : indicateur plafonné ou absent du récepteur, rien à en dire. Après une absence plus
+ * longue que la durée annoncée, rien ne prouve que le signal a tenu (le plafond du récepteur n'est pas
+ * dans le flux) : la perte possible est marquée, c'est le sens du LLI. */
 static bool verrous_suivre(verrous *p, ge_epoch_obs *e, bool ecrite)
 {
     for (size_t i = 0; i < e->n_sats; i++) {
@@ -894,6 +938,7 @@ typedef struct {
     size_t n_glo, cap_glo;
     bool has_first;
     ge_epoch first;
+    uint64_t sans_canal; /* satellites GLONASS vus sans canal, bit = numéro */
 } pass1;
 
 static int pass1_fn(void *ctx, const ge_epoch_obs *e)
@@ -906,7 +951,11 @@ static int pass1_fn(void *ctx, const ge_epoch_obs *e)
     if (!add_types(p->h, e)) return -2;
     for (size_t i = 0; i < e->n_sats; i++) {
         const ge_sat_obs *so = &e->sats[i];
-        if (so->sat.sys != GC_GLONASS || !so->has_glo_channel) continue;
+        if (so->sat.sys != GC_GLONASS) continue;
+        if (!so->has_glo_channel) {
+            if (so->sat.prn < 64) p->sans_canal |= UINT64_C(1) << so->sat.prn;
+            continue;
+        }
         bool have = false;
         for (size_t k = 0; k < p->n_glo && !have; k++)
             have = p->glo[k].sat.sys == so->sat.sys && p->glo[k].sat.prn == so->sat.prn;
@@ -921,6 +970,17 @@ static int pass1_fn(void *ctx, const ge_epoch_obs *e)
         p->glo[p->n_glo++] = (ge_glo_channel){so->sat, so->glo_channel};
     }
     return 0;
+}
+
+/* Première passe à refaire : un canal appris dans le tampon manquait à des observations déjà lues, dont
+ * la phase n'est pas dans les types (cas du 1020 reçu après elles, à la reprise d'un tampon). */
+static bool canal_tardif(const pass1 *p, const ge_nav_store *nav)
+{
+    int8_t k;
+    for (uint8_t n = 0; n < 64; n++)
+        if ((p->sans_canal >> n & 1) && ge_nav_store_glo_channel(nav, gc_sat_new(GC_GLONASS, n), &k) == GC_OK)
+            return true;
+    return false;
 }
 
 /* Seconde passe : lignes d'époque vers la sortie. */
@@ -1089,6 +1149,17 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
     if (ge_nav_store_merge(&nav, live) != GC_OK) {
         r = -2;
         goto out;
+    }
+    if (canal_tardif(&p, &nav)) {
+        unsigned char d1[32];
+        memcpy(d1, digest, 32);
+        ge_rinex_obs_header_free(&h);
+        h = (ge_rinex_obs_header){0};
+        free(p.glo);
+        p = (pass1){.h = &h};
+        r = replay(c, sp, start, &nav, false, pass1_fn, &p, nullptr, digest, err);
+        if (!r && (!p.has_first || memcmp(d1, digest, 32))) r = fail(err, "tampon modifie entre les deux passes");
+        if (r) goto out;
     }
     sort_types(&h);
     if (!header_for(c, &nav, &h)) {
