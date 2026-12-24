@@ -39,14 +39,14 @@
       zone: function (a, b, e) { return "Zone hachurée : signal plus faible que dans les autres directions à la même hauteur, entre " + a + "° et " + b + "°, sous " + e + "° de hauteur."; },
       directions: "Directions où le signal est faible", d24: "24 heures, cases de 10°",
       dirIntro: "Signal plus faible que dans les autres directions à la même hauteur :",
-      dirAucune: "Aucune direction n'a un signal plus faible que les autres à la même hauteur.",
+      dirAucune: "Cette comparaison ne signale aucune direction.",
       dirPeu: "Pas assez de mesures pour comparer les directions entre elles.",
       dirComparees: function (n, m) { return n + " directions comparées sur " + m + (n < m ? " ; pas assez de mesures pour les autres." : "."); },
       dirAutres: function (n) { return n > 1 ? "Et " + n + " autres directions." : "Et une autre direction."; },
-      dirLimite: "Un signal faible dans toutes les directions ne se voit pas ici : regardez la force du signal de chaque satellite.",
+      dirLimite: "Les directions où aucun signal n'a été reçu ne sont pas comptées. Un signal faible dans plus des trois quarts des directions ne se voit pas ici : regardez la force du signal de chaque satellite.",
       dirVide: "Pas encore de relevé : il faut des satellites dont la position est connue.",
       dirOff: "Historiques désactivés dans les réglages : rien n'est gardé.",
-      dirLigne: function (az, el, cn, ref, n) { return "Azimut " + az + "° à " + (az + 10) + "°, hauteur " + el + "° à " + (el + 10) + "° : " + cn + " dB-Hz en moyenne, contre " + ref + " dans les autres directions (" + n + " mesures)."; },
+      dirLigne: function (az, el, cn, ref, n) { return "Azimut " + az + "° à " + (az + 10) + "°, hauteur " + el + "° à " + (el + 10) + "° : " + cn + " dB-Hz en moyenne, contre " + ref + " dans les directions les mieux reçues à cette hauteur (" + n + " mesures)."; },
       partage: "Ce que votre base a partagé", partageMeta: "depuis le démarrage",
       suivis: "Satellites suivis", corrections: "Corrections envoyées", sessions: "Sessions avec le caster",
       trames: "Trames reçues du récepteur", format: "Format du récepteur", sbf: "SBF brut, converti en RTCM 3", ubx: "UBX brut, converti en RTCM 3",
@@ -75,14 +75,14 @@
       zone: function (a, b, e) { return "Hatched area: signal weaker than in the other directions at the same elevation, between " + a + "° and " + b + "°, below " + e + "° elevation."; },
       directions: "Directions with a weak signal", d24: "24 hours, 10° cells",
       dirIntro: "Signal weaker than in the other directions at the same elevation:",
-      dirAucune: "No direction has a weaker signal than the others at the same elevation.",
+      dirAucune: "This comparison reports no direction.",
       dirPeu: "Not enough readings to compare the directions with each other.",
       dirComparees: function (n, m) { return n + " of " + m + " directions compared" + (n < m ? "; not enough readings for the others." : "."); },
       dirAutres: function (n) { return n > 1 ? "And " + n + " other directions." : "And one other direction."; },
-      dirLimite: "A signal that is weak in every direction does not show here: check the signal strength of each satellite.",
+      dirLimite: "Directions where no signal was received are not counted. A signal that is weak in more than three quarters of the directions does not show here: check the signal strength of each satellite.",
       dirVide: "No readings yet: satellites with a known position are needed.",
       dirOff: "History turned off in the settings: nothing is kept.",
-      dirLigne: function (az, el, cn, ref, n) { return "Azimuth " + az + "° to " + (az + 10) + "°, elevation " + el + "° to " + (el + 10) + "°: " + cn + " dB-Hz on average, against " + ref + " in the other directions (" + n + " readings)."; },
+      dirLigne: function (az, el, cn, ref, n) { return "Azimuth " + az + "° to " + (az + 10) + "°, elevation " + el + "° to " + (el + 10) + "°: " + cn + " dB-Hz on average, against " + ref + " in the best received directions at this elevation (" + n + " readings)."; },
       partage: "What your base shared", partageMeta: "since start-up",
       suivis: "Satellites tracked", corrections: "Corrections sent", sessions: "Sessions with the caster",
       trames: "Frames received from the receiver", format: "Receiver format", sbf: "raw SBF, converted to RTCM 3", ubx: "raw UBX, converted to RTCM 3",
@@ -107,18 +107,24 @@
     var autres = ss.filter(function (x) { return x !== d && x.used && x.az !== null && x.el !== null && x.el >= 0 && Math.abs(x.el - d.el) <= 10; });
     return autres.length >= 4 && mediane(autres.map(function (x) { return x.cn; })) - d.cn >= ECART_CN0;
   }
-  // Directions des dernières 24 heures : chaque case de 10° est comparée à la médiane des autres cases de la
-  // même tranche de hauteur. Il faut 30 mesures par case (5 minutes de satellite) et 8 autres cases (un
+  // Directions des dernières 24 heures : chaque case de 10° est comparée aux autres cases de la même tranche de
+  // hauteur, à la valeur que seul le cinquième le plus fort dépasse : la médiane deviendrait celle du côté
+  // faible dès qu'un bâtiment ou une colline couvre la moitié de l'horizon. Il faut 30 mesures par case (5 minutes de satellite) et 8 autres cases (un
   // quart de l'horizon) ; sinon la case n'est pas comparée. 8 dB-Hz : au-dessus des écarts normaux entre
   // satellites (un satellite géostationnaire, qui reste dans sa case, est plus faible d'environ 5 dB-Hz).
-  var MESURES_MIN = 30, CASES_MIN = 8;
+  var MESURES_MIN = 30, CASES_MIN = 8, RANG_REF = 0.8;
+  function reference(v) {
+    v = v.slice().sort(function (x, y) { return x - y; });
+    var k = (v.length - 1) * RANG_REF, i = Math.floor(k);
+    return i + 1 < v.length ? v[i] + (k - i) * (v[i + 1] - v[i]) : v[i];
+  }
   function comparerDirections(cells) {
     var c = cells.filter(function (x) { return x && E.nb(x.cn0) !== null && E.nb(x.az) !== null && E.nb(x.el) !== null && E.nb(x.n) !== null; });
     var sures = c.filter(function (x) { return x.n >= MESURES_MIN; }), faibles = [], comparees = 0;
     sures.forEach(function (x) {
       var autres = sures.filter(function (y) { return y !== x && y.el === x.el; });
       if (autres.length < CASES_MIN) { return; }
-      var m = mediane(autres.map(function (y) { return y.cn0; }));
+      var m = reference(autres.map(function (y) { return y.cn0; }));
       comparees++;
       if (m - x.cn0 >= ECART_CN0) { faibles.push({ az: x.az, el: x.el, cn0: x.cn0, n: x.n, ref: m }); }
     });

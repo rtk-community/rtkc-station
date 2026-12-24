@@ -158,6 +158,7 @@ function hasard(graine) {
   let a = graine >>> 0;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
+// `masque` : azimut de début, largeur et hauteur du secteur affaibli de 12 dB (ou muet).
 function cielSimule(graine, masque) {
   const u = hasard(graine), g = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()), R = Math.PI / 180, sats = [];
   const ajouter = (nb, plans, a, inc, T, ecart) => { for (let i = 0; i < nb; i++) sats.push({ a, inc: inc * R, T, O: (i % plans) * 360 / plans * R + graine, M: u() * 2 * Math.PI, ecart: ecart + 1.5 * g() }); };
@@ -175,7 +176,7 @@ function cielSimule(graine, masque) {
     const nord = -X * Math.sin(la) + Z * Math.cos(la), haut = X * Math.cos(la) + Z * Math.sin(la), el = Math.asin(haut / Math.hypot(X, Y, Z)) / R;
     if (el < 0) continue;
     const az = (Math.atan2(Y, nord) / R + 360) % 360;
-    const cn = 28 + 22 * (1 - Math.exp(-el / 18)) + x.ecart + g() - (masque && az >= 210 && az < 250 && el < 30 ? 12 : 0);
+    const cn = 28 + 22 * (1 - Math.exp(-el / 18)) + x.ecart + g() - (masque && (az - masque.az + 360) % 360 < masque.large && el < masque.haut ? masque.muet ? 99 : 12 : 0);
     if (cn < 20) continue;
     const k = Math.min(8, Math.floor(el / 10)) * 36 + Math.min(35, Math.floor(az / 10));
     s[k] += cn; nb[k]++;
@@ -198,13 +199,35 @@ async function ciel(nav) {
   for (const [k, cells] of simules.entries()) {
     await voir(nav, 'etat-ciel.html', reponses(cases24(cells), instant()), {}, async (main, pr, quoi) => {
       const t = await texte(carte(main, TITRE_DIR.fr));
-      ok(/Aucune direction n'a un signal plus faible/.test(t) && !/Azimut/.test(t), quoi + ' : ciel normal ' + (k + 1) + ', rien de signalé');
+      ok(/Cette comparaison ne signale aucune direction/.test(t) && !/Azimut/.test(t), quoi + ' : ciel normal ' + (k + 1) + ', rien de signalé');
       ok(!/Zone hachurée/.test(await texte(main)), quoi + ' : ciel normal ' + (k + 1) + ', satellites bas, aucune zone');
+    });
+  }
+  // Vingt autres ciels normaux.
+  for (let k = 4; k <= 23; k++) {
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cielSimule(k))), {}, async (main, pr, quoi) =>
+      ok(/Cette comparaison ne signale aucune direction/.test(await texte(carte(main, TITRE_DIR.fr))), quoi + ' : ciel normal ' + k + ', rien de signalé'));
+  }
+  // Signal faible sur plus de la moitié de l'horizon : toutes les directions affaiblies sont signalées, elles seules.
+  for (const v of VUES) for (const large of [180, 220, 270]) {
+    const m = { az: 100, large, haut: 40 }, cells = cielSimule(1, m);
+    const faibles = cells.filter((c) => c.n >= 30 && (c.az - m.az + 360) % 360 < large && c.el < m.haut).length;
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cells)), v, async (main, pr, quoi) => {
+      const t = await texte(carte(main, TITRE_DIR[v.langue || 'fr'])), l = [...t.matchAll(/Azimuth? (\d+)°/g)], reste = /(?:Et|And) (\d+)/.exec(t);
+      eq([l.length + Number(reste && reste[1]), l.every((a) => (a[1] - m.az + 360) % 360 < large)], [faibles, true], quoi + ' : horizon faible sur ' + large + '°, directions signalées');
+    });
+  }
+  // Secteur muet : aucune case, donc rien à comparer ; la page dit que ces directions ne sont pas comptées.
+  for (const v of VUES) {
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cielSimule(1, { az: 180, large: 60, haut: 40, muet: true }))), v, async (main, pr, quoi) => {
+      const t = await texte(carte(main, TITRE_DIR[v.langue || 'fr']));
+      ok(v.langue === 'en' ? /no signal was received are not counted/.test(t) && /more than three quarters/.test(t) : /aucun signal n'a été reçu ne sont pas comptées/.test(t) && /plus des trois quarts/.test(t),
+        quoi + ' : secteur muet, limite de la comparaison dite');
     });
   }
   for (const v of VUES) {
     const en = v.langue === 'en', titre = TITRE_DIR[v.langue || 'fr'];
-    await voir(nav, 'etat-ciel.html', reponses(cases24(cielSimule(1, true)), instant(true)), v, async (main, pr, quoi) => {
+    await voir(nav, 'etat-ciel.html', reponses(cases24(cielSimule(1, { az: 210, large: 40, haut: 30 })), instant(true)), v, async (main, pr, quoi) => {
       const t = await texte(carte(main, titre)), az = [...t.matchAll(/Azimuth? (\d+)°/g)].map((m) => Number(m[1]));
       ok(az.length === 8 && az.every((a) => a >= 210 && a < 250), quoi + ' : seules les directions du masque sont signalées (' + az.join(' ') + ')');
       ok(t.includes(en ? 'Signal weaker than in the other directions at the same elevation' : 'Signal plus faible que dans les autres directions à la même hauteur'), quoi + ' : comparaison dite');
