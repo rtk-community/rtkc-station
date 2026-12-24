@@ -44,6 +44,7 @@
 #include "station/st_chaines.h"
 #include "station/st_position.h"
 #include "station/st_records.h"
+#include "station/st_rinex_controle.h"
 #include "station/st_position_report.h"
 #include "station/st_serde.h"
 #include "station/st_horloge.h"
@@ -1405,7 +1406,7 @@ static void records_check(ctx_t *c, st_resp *out)
             err(out, 422, "unreadable", e.s ? e.s : "", false);
         } else {
             ge_obs_report rep = {0};
-            if (ge_check_obs(text.s ? text.s : "", text.len, &rep) != GC_OK) {
+            if (st_rinex_controle(rec.name, text.s ? text.s : "", text.len, &rep) != GC_OK) {
                 err(out, 500, "internal", "contrôle interrompu", false);
             } else {
                 out->status = 200;

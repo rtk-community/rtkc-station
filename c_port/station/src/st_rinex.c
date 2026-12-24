@@ -603,9 +603,188 @@ static void take_nav(ge_feeder *f, ge_nav_store *out)
     ge_nav_store_default(&f->nav);
 }
 
-/* `replay` : rend la navigation lue et l'empreinte SHA-256 du tampon. */
-static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start, epoch_fn fn, void *ctx,
-                  ge_nav_store *nav_out, unsigned char digest[32], ge_ds *err)
+/* Repère des dates de la relecture (écart voulu avec le Rust, qui garde le milieu de la période).
+ * Un message GLONASS (MSM, 1020) ne porte que l'heure du jour. Dans un tampon journalier, le milieu
+ * du jour ne dit pas de quel minuit il s'agit : l'époque de 0 h UTC du lendemain, dernière du
+ * tampon, était datée du matin même. Le repère suit donc la dernière époque lue : l'heure GLONASS
+ * tombe entre 1 h avant elle et 23 h après. Tampon horaire : le milieu suffit toujours. */
+typedef struct {
+    bool jour;       /* tampon journalier */
+    bool vu;         /* `t` : dernière époque MSM lue */
+    ge_epoch milieu, t;
+} reperes;
+
+/* MSM ou éphéméride GLONASS, datés à un jour près. */
+static bool glonass_date(uint16_t type) { return type == 1020 || (type >= 1081 && type <= 1087); }
+
+static ge_epoch repere(const reperes *r, uint16_t type)
+{
+    return r->jour && r->vu && glonass_date(type) ? ge_epoch_add_secs(r->t, 11.0 * 3600.0) : r->milieu;
+}
+
+/* Époque du MSM `h` prise pour repère, si elle est de la période (1 h près). */
+static void repere_suivre(reperes *r, const gc_msm_header *h)
+{
+    uint32_t raw = h->epoch.kind == GC_EPOCH_GLONASS ? h->epoch.tod_ms : h->epoch.tow;
+    ge_epoch t = ge_msm_epoch(h->constellation, raw, repere(r, h->msg_type));
+    if (fabs(ge_epoch_diff(t, r->milieu)) > 13.0 * 3600.0) return;
+    r->t = t;
+    r->vu = true;
+}
+
+/* Premier repère : le premier MSM daté par la semaine, cherché en tête du tampon (GLONASS peut
+ * arriver avant lui). Aucun : le milieu, jusqu'à la première époque. */
+static int repere_premier(const snapshot *sp, unsigned char *buf, size_t cap, reperes *r, ge_ds *err)
+{
+    size_t want = sp->len < cap ? (size_t)sp->len : cap;
+    ssize_t n;
+    do n = pread(sp->fd, buf, want, 0);
+    while (n < 0 && errno == EINTR);
+    if (n < 0) return ioerr(err, errno);
+    gc_framer f;
+    gc_framer_init(&f);
+    int ret = gc_framer_push(&f, buf, (size_t)n) == GC_OK ? 0 : -2;
+    gc_frame fr;
+    while (!ret && !r->vu && gc_framer_next_frame(&f, &fr) == GC_OK) {
+        size_t po, pl;
+        gc_frame_payload(fr.raw, fr.len, &po, &pl);
+        gc_msm_header h;
+        if (gc_decode_msm_header(fr.raw + po, pl, &h) == GC_OK && h.constellation != GC_GLONASS) repere_suivre(r, &h);
+    }
+    gc_framer_free(&f);
+    return ret;
+}
+
+/* Pertes de verrouillage (écart voulu avec le Rust, qui ne les marque jamais) : durée de
+ * verrouillage du signal comparée d'une époque reçue à l'autre, même hors de l'intervalle du
+ * fichier. */
+typedef struct {
+    gc_sat sat;
+    gc_signal sig;
+    uint64_t lock_ms;
+    ge_epoch t;
+    bool perdu; /* depuis la dernière phase écrite */
+    bool ecrit; /* phase déjà écrite dans ce fichier */
+} verrou;
+
+typedef struct {
+    verrou *v;
+    size_t n, cap, suivant;
+} verrous;
+
+/* Plus petite durée que l'indicateur `ms` exclut (DF402 sur 4 bits, DF407 sur 10 bits) : le
+ * message donne une durée minimale. Une puissance de deux peut venir des deux : la plus longue. */
+static double verrou_borne(uint64_t ms)
+{
+    if (ms == 0) return 32.0;
+    if ((ms & (ms - 1)) == 0 && ms >= 32) return ms >= 524288 ? INFINITY : 2.0 * (double)ms;
+    uint64_t pas = 1;
+    for (uint64_t k = ms; k >= 64; k >>= 1) pas <<= 1;
+    return (double)(ms + pas);
+}
+
+/* Entrée du signal ; les époques gardent le même ordre, la recherche reprend après la dernière. */
+static verrou *verrou_de(verrous *p, gc_sat sat, gc_signal sig, bool *neuf)
+{
+    *neuf = false;
+    for (size_t k = 0; k < p->n; k++) {
+        size_t i = (p->suivant + k) % p->n;
+        verrou *v = &p->v[i];
+        if (v->sat.sys == sat.sys && v->sat.prn == sat.prn && gc_signal_eq(v->sig, sig)) {
+            p->suivant = i + 1;
+            return v;
+        }
+    }
+    if (p->n == p->cap) {
+        size_t nc = p->cap ? 2 * p->cap : 128;
+        verrou *v = realloc(p->v, nc * sizeof *v);
+        if (!v) return nullptr;
+        p->v = v;
+        p->cap = nc;
+    }
+    *neuf = true;
+    p->v[p->n] = (verrou){.sat = sat, .sig = sig};
+    return &p->v[p->n++];
+}
+
+/* Perte : la durée baisse, ou le signal n'a pas pu rester verrouillé depuis la fois d'avant.
+ * Durée inchangée : indicateur plafonné ou absent du récepteur, rien à en dire. */
+static bool verrous_suivre(verrous *p, ge_epoch_obs *e, bool ecrite)
+{
+    for (size_t i = 0; i < e->n_sats; i++) {
+        ge_sat_obs *so = &e->sats[i];
+        for (size_t k = 0; k < so->n_signals; k++) {
+            ge_obs_signal *x = &so->signals[k];
+            if (!x->has_lock) continue;
+            bool neuf;
+            verrou *v = verrou_de(p, so->sat, x->sig, &neuf);
+            if (!v) return false;
+            double dt = neuf ? 0.0 : ge_epoch_diff(e->t, v->t) * 1e3;
+            if (dt > 0.0 && x->lock_ms != v->lock_ms)
+                v->perdu = v->perdu || x->lock_ms < v->lock_ms || verrou_borne(x->lock_ms) <= dt;
+            v->lock_ms = x->lock_ms;
+            v->t = e->t;
+            if (!ecrite || !x->has_phase) continue;
+            x->slip = x->slip || (v->perdu && v->ecrit);
+            v->perdu = false;
+            v->ecrit = true;
+        }
+    }
+    return true;
+}
+
+/* Canaux GLONASS de `nav` donnés au décodeur avant la relecture (écart voulu avec le Rust, qui les
+ * attend du tampon) : sans canal, un MSM4 ou MSM6 GLONASS perd sa phase jusqu'au premier 1020. */
+static bool canaux_connus(ge_feeder *f, const ge_nav_store *nav)
+{
+    size_t total = 0;
+    (void)ge_nav_store_sats(nav, nullptr, 0, &total);
+    if (!total) return true;
+    gc_sat *sats = malloc(total * sizeof *sats);
+    ge_glo_channel *ch = malloc(total * sizeof *ch);
+    if (!sats || !ch) {
+        free(sats);
+        free(ch);
+        return false;
+    }
+    size_t got = ge_nav_store_sats(nav, sats, total, &total), n = 0;
+    for (size_t i = 0; i < got; i++) {
+        int8_t k;
+        if (ge_nav_store_glo_channel(nav, sats[i], &k) == GC_OK) ch[n++] = (ge_glo_channel){sats[i], k};
+    }
+    free(sats);
+    f->channels = ch;
+    f->n_channels = n;
+    f->cap_channels = total;
+    return true;
+}
+
+/* Époque rendue par le décodeur : passée à `fn` si elle est de la période et de l'intervalle. */
+typedef struct {
+    const st_rinex_settings *c;
+    int64_t start;
+    bool has_last;
+    ge_epoch last;
+    verrous *ver; /* nullptr : pertes de verrouillage non suivies */
+    epoch_fn fn;
+    void *ctx;
+} relecture;
+
+static int relue(relecture *l, ge_epoch_obs *e)
+{
+    bool prise = st_rinex_period_start(e->t, l->c->period) == l->start &&
+                 st_rinex_keep(l->c, e, l->has_last ? &l->last : nullptr);
+    if (l->ver && !verrous_suivre(l->ver, e, prise)) return -2;
+    if (!prise) return 0;
+    l->has_last = true;
+    l->last = e->t;
+    return l->fn(l->ctx, e);
+}
+
+/* `replay` : rend la navigation lue et l'empreinte SHA-256 du tampon. `canaux` : canaux GLONASS
+ * déjà connus ; `sauts` : pertes de verrouillage marquées dans les époques passées à `fn`. */
+static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start, const ge_nav_store *canaux,
+                  bool sauts, epoch_fn fn, void *ctx, ge_nav_store *nav_out, unsigned char digest[32], ge_ds *err)
 {
     EVP_MD_CTX *md = EVP_MD_CTX_new();
     if (!md || EVP_DigestInit_ex(md, EVP_sha256(), nullptr) != 1) {
@@ -619,15 +798,17 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
     bool have_id = false;
     uint16_t station_id = 0;
     int64_t half = c->period == ST_RINEX_HOURLY ? 1800 : 43200;
-    ge_epoch now = ge_epoch_from_unix_utc((double)(start + half), nullptr);
-    bool has_last = false;
-    ge_epoch last = {0};
+    reperes rep = {.jour = c->period == ST_RINEX_DAILY,
+                   .milieu = ge_epoch_from_unix_utc((double)(start + half), nullptr)};
+    verrous ver = {0};
+    relecture l = {.c = c, .start = start, .ver = sauts ? &ver : nullptr, .fn = fn, .ctx = ctx};
     unsigned char *buf = malloc(64 * 1024);
     int ret = 0;
-    if (!buf) {
+    if (!buf || !canaux_connus(&feeder, canaux)) {
         ret = -2;
         goto out;
     }
+    if (rep.jour && (ret = repere_premier(sp, buf, 64 * 1024, &rep, err))) goto out;
     uint64_t off = 0;
     for (;;) {
         size_t want = 64 * 1024;
@@ -652,9 +833,11 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
             goto out;
         }
         gc_frame fr;
+        /* Trame par trame : chacune a son repère de date. */
         while (gc_framer_next_frame(&ident, &fr) == GC_OK) {
             size_t po, pl;
             gc_frame_payload(fr.raw, fr.len, &po, &pl);
+            ge_epoch now = repere(&rep, gc_msg_type(fr.raw + po, pl));
             gc_msm_header h;
             if (gc_decode_msm_header(fr.raw + po, pl, &h) == GC_OK) {
                 if (have_id) {
@@ -666,28 +849,18 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
                     have_id = true;
                     station_id = h.station_id;
                 }
+                repere_suivre(&rep, &h);
             }
-        }
-        ge_epoch_obs *eps = nullptr;
-        size_t ne = 0;
-        int rc = ge_feeder_push(&feeder, buf, (size_t)n, now, &eps, &ne);
-        if (rc != GC_OK) {
-            for (size_t i = 0; i < ne; i++) ge_epoch_obs_free(&eps[i]);
+            ge_epoch_obs *eps = nullptr;
+            size_t ne = 0;
+            if (ge_feeder_push(&feeder, fr.raw, fr.len, now, &eps, &ne) != GC_OK) ret = -2;
+            for (size_t i = 0; i < ne; i++) {
+                if (!ret) ret = relue(&l, &eps[i]);
+                ge_epoch_obs_free(&eps[i]);
+            }
             free(eps);
-            ret = -2;
-            goto out;
+            if (ret) goto out;
         }
-        for (size_t i = 0; i < ne; i++) {
-            if (!ret && st_rinex_period_start(eps[i].t, c->period) == start &&
-                st_rinex_keep(c, &eps[i], has_last ? &last : nullptr)) {
-                has_last = true;
-                last = eps[i].t;
-                ret = fn(ctx, &eps[i]);
-            }
-            ge_epoch_obs_free(&eps[i]);
-        }
-        free(eps);
-        if (ret) goto out;
     }
     if (off != sp->len) {
         ret = fail(err, "tampon tronque pendant lecture");
@@ -695,12 +868,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
     }
     ge_epoch_obs e;
     while (ge_feeder_flush(&feeder, &e)) {
-        if (!ret && st_rinex_period_start(e.t, c->period) == start &&
-            st_rinex_keep(c, &e, has_last ? &last : nullptr)) {
-            has_last = true;
-            last = e.t;
-            ret = fn(ctx, &e);
-        }
+        if (!ret) ret = relue(&l, &e);
         ge_epoch_obs_free(&e);
     }
     if (ret) goto out;
@@ -712,6 +880,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
     if (nav_out) take_nav(&feeder, nav_out);
 out:
     free(buf);
+    free(ver.v);
     gc_framer_free(&ident);
     ge_feeder_free(&feeder);
     EVP_MD_CTX_free(md);
@@ -774,6 +943,7 @@ typedef struct {
     const snapshot *sp;
     int64_t start;
     const ge_rinex_obs_header *h;
+    const ge_nav_store *nav;
     const ge_epoch *first;
     const unsigned char *digest;
     ge_ds *err;
@@ -791,7 +961,7 @@ static int emit_spool(emit_ctx *x, sink *out)
     if (r) return r;
     pass2 p = {x->h, out, {0}};
     unsigned char d2[32];
-    r = replay(x->c, x->sp, x->start, pass2_fn, &p, nullptr, d2, x->err);
+    r = replay(x->c, x->sp, x->start, x->nav, true, pass2_fn, &p, nullptr, d2, x->err);
     ge_string_free(&p.line);
     if (r) return r;
     if (memcmp(d2, x->digest, 32)) return fail(x->err, "tampon modifie entre les deux passes");
@@ -914,7 +1084,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
     unsigned char digest[32];
     ge_ds dir = {0}, obs = {0}, navn = {0}, fp = {0}, np = {0};
     ge_string navtext = {0};
-    int r = replay(c, sp, start, pass1_fn, &p, &nav, digest, err);
+    int r = replay(c, sp, start, live, false, pass1_fn, &p, &nav, digest, err);
     if (r || !p.has_first) goto out;
     if (ge_nav_store_merge(&nav, live) != GC_OK) {
         r = -2;
@@ -939,7 +1109,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
         r = -2;
         goto out;
     }
-    emit_ctx x = {c, sp, start, &h, &p.first, digest, err, 0, tm};
+    emit_ctx x = {c, sp, start, &h, &nav, &p.first, digest, err, 0, tm};
     uint64_t total = 0;
     st_rinex_timing_enter(tm, ST_RXP_PUBLICATION);
     r = st_ad_publish(fp.s, publish_writer, &x, &total);

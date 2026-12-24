@@ -536,6 +536,10 @@ class Paire:
             # nom servi (edition_name) : vérifié et ramené sur le corps lu (forme_json), longueur non
             # comparée (/api/status, plus bas)
             outils['corps'] = ('nom servi', lambda r, c, cmp: nom_servi(nom, r, c, cmp))
+        if sr == sc == 200 and methode == 'GET' and ui == '/api/records/check':
+            fichier, brut = chemin.rsplit('/', 1)[-1], bc
+            outils['corps'] = ('contrôle RINEX', lambda r, c, cmp: controle_rinex(nom, fichier, r, c, cmp))
+            outils['en-têtes'] = ('contrôle RINEX', lambda r, c, cmp: longueur_controle(nom, brut, r, c, cmp))
         if sr == sc == 200 and methode == 'GET' and ui == '/api/settings':
             rust = JUGE.valeur(f'{nom} : réglages du Rust', br)
             bc2 = mode_automatique(nom, rust, bc, self.ports_c[0] if self.ports_c else None)
@@ -695,6 +699,66 @@ def essai_nom_servi():
         comparer('essai nom_servi : vrai couple ; ancien nom, autre chose ; sans edition_name', (False, True, True, False),
                  (essai(('json', {**r[1], 'edition_name': NOM_C})), essai(r), essai(('json', {**r[1], 'edition_name': NOM_C, 'x': 2})),
                   nom_servi('essai', ('json', {'a': 1}), ('json', {'a': 2}), lambda *_: None) != (('json', {'a': 1}), ('json', {'a': 2}))))
+
+
+# Avertissement que le C ajoute au contrôle de l'extrait RINEX du banc (quatre époques de 0 h) : attendu
+# mot pour mot, selon l'heure du nom donné au fichier.
+CONTROLE_RINEX_C = {
+    'TLSG00FRA_R_20262990000_01H_30S_MO.rnx':
+        'période annoncée par le nom incomplète : 0 époque(s) absente(s) au début, 116 à la fin',
+    'TLSG00FRA_R_20262990100_01H_30S_MO.rnx.gz':
+        'époques en dehors de la période annoncée par le nom du fichier',
+}
+
+
+def controle_rinex(nom, fichier, fr, fc, cmp=None):
+    """Écart voulu du contrôle RINEX (/api/records/check) : le C y ajoute ce que le Rust ne voit pas
+    (période du nom incomplète, fichier coupé ; station/st_rinex_controle.h). Pour un fichier du banc, le
+    dernier constat du C doit être exactement l'avertissement de CONTROLE_RINEX_C ; il est retiré, avec
+    son unité dans `warnings`, et le reste du rapport est comparé tel quel. fr, fc : corps lus
+    (forme_json) ; rend (fr, fc')."""
+    cmp = cmp or comparer
+    if not (isinstance(fr, tuple) and isinstance(fc, tuple) and fr[:1] == fc[:1] == ('json',) and
+            isinstance(fr[1], dict) and isinstance(fc[1], dict) and fc[1].get('findings') and fichier in CONTROLE_RINEX_C):
+        return fr, fc
+    attendu = {'level': 'warning', 'line': 0, 'message': CONTROLE_RINEX_C[fichier]}
+    cmp(f'{nom} : constat propre au C', (False, attendu), (attendu in fr[1].get('findings', []), fc[1]['findings'][-1]))
+    return fr, ('json', {**fc[1], 'findings': fc[1]['findings'][:-1], 'warnings': fc[1]['warnings'] - 1})
+
+
+def longueur_controle(nom, bc, er, ec, cmp=None):
+    """En-têtes du même point : content-length du C vérifié contre son corps, puis ramené au Rust."""
+    cmp = cmp or comparer
+    if 'content-length' not in er:
+        return er, ec
+    cmp(f'{nom} : content-length du C', [str(len(bc))], ec.get('content-length'))
+    return er, {**ec, 'content-length': er['content-length']}
+
+
+def essai_controle_rinex():
+    """L'outil de l'écart du contrôle RINEX : vrai couple ramené à l'égalité ; contre-épreuves en écart
+    (constat absent, autre texte, autre champ changé, longueur fausse)."""
+    f = 'TLSG00FRA_R_20262990000_01H_30S_MO.rnx'
+    bon = {'level': 'warning', 'line': 0, 'message': CONTROLE_RINEX_C[f]}
+    x = {'level': 'warning', 'line': 0, 'message': 'x'}
+    r = {'gaps': 0, 'warnings': 1, 'findings': [x]}
+
+    def essai(c):
+        vus = []
+        a, b = controle_rinex('essai', f, ('json', r), ('json', c), lambda _n, p, q: vus.append(p != q))
+        return any(vus) or a != b
+
+    def longueur(n):
+        vus = []
+        a, b = longueur_controle('essai', b'abc', {'content-length': ['2']}, {'content-length': [n]},
+                                 lambda _n, p, q: vus.append(p != q))
+        return any(vus) or a != b
+    with JUGE.auto_essai('controle_rinex'):
+        comparer('essai controle_rinex : vrai couple ; constat absent, autre texte, autre champ ; longueur juste, fausse',
+                 (False, True, True, True, False, True),
+                 (essai({'gaps': 0, 'warnings': 2, 'findings': [x, bon]}), essai(r),
+                  essai({'gaps': 0, 'warnings': 2, 'findings': [x, x]}),
+                  essai({'gaps': 1, 'warnings': 2, 'findings': [x, bon]}), longueur('3'), longueur('2')))
 
 
 def mode_automatique(nom, br, bc, dossier):
@@ -1448,6 +1512,7 @@ def main():
     essai_snmp_nom()
     essai_racine_vigie()
     essai_nom_servi()
+    essai_controle_rinex()
     essai_port_libre()
     essai_forme_json()
     essai_date_ecrite()

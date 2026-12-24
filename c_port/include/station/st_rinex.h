@@ -7,6 +7,10 @@
  * écrivains `ge_*` de gnss-engine, `write_period` en mémoire, fichiers d'une période, journal
  * des envois, reprise des tampons laissés (`recovery_start`, `recovery_inventory_after`,
  * `publish_closed`, `recover_one`) et fenêtre d'amorçage (`EpochFrames`).
+ * Écarts voulus avec le Rust, dans la relecture (contrôles : station-rinex/tests/c_contenu.c ; aucun
+ * cas des corpus ni des bancs ne les montre) : dates GLONASS d'un tampon journalier suivies d'une
+ * époque à l'autre, pertes de verrouillage marquées (LLI), canaux GLONASS déjà connus de la tâche
+ * donnés au décodeur.
  * Tranche 2 (st_rinex_run.h) : envoi rclone (`push_files`), rapports d'état, boucle `run`.
  *
  * Codes : 0 ; -1 erreur (texte dans err, `{:#}` d'anyhow) ; -2 mémoire épuisée ; -3 erreur
