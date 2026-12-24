@@ -173,6 +173,11 @@ essai-vigie-secours: $(SRVIGIE_PAGES)
 .PHONY: essai-vigie-conservation
 essai-vigie-conservation: $(SRVIGIE_PAGES)
 	node ../scripts/test-station-vigie-conservation.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+# Affichage honnête des mesures (pages « Position », « Ciel et signal », « Accueil », « Flux ») dans Chromium,
+# réponses de la Station simulées (scripts/test-station-vigie-affichage.cjs). Lancé par test-station-reseau.
+.PHONY: essai-vigie-affichage
+essai-vigie-affichage: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-affichage.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
 
 # Banc du rendu partiel de la Vigie (c_port/docs/station-vigie-rendu-partiel.md) : la vraie Station C et deux
 # faux récepteurs sur 127.0.0.1, les pages relues à intervalle ouvertes 3 minutes dans Chromium. Mesure,
@@ -286,6 +291,7 @@ test-station-reseau: corpus-station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
 	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s essai-vigie-conservation
+	$(MAKE) -s essai-vigie-affichage
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau

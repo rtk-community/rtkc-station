@@ -3,7 +3,8 @@
 // etat-position.html (generateur/subpages.py, etat_position). Données réelles (D6) :
 //   /api/position (position déclarée de chaque chaîne : coordonnées précises pour un utilisateur
 //   connecté seulement, repère, origine, antenne, ce qu'en dit le hub, contrôle autonome) ;
-//   /api/pilier et /api/pilier/history (écart mesuré à la référence, 24 heures) ;
+//   /api/pilier/history (24 heures) : `src` « pilier » = écart mesuré par le contrôle de position (mm),
+//   seul tracé ; `src` « spp » = calcul autonome (précision du mètre), dit en mètres et jamais tracé ;
 //   /api/vigie/references (historique de la référence, codé en C23 : st_vigie_refs).
 // Lambert-93 : calculé ici depuis la position déclarée (projection conique conforme de l'IGN, GRS80),
 // seulement si le repère déclaré est RGF93 ou ETRS89. Altitude NGF-IGN69 : non disponible (il faut la
@@ -54,6 +55,12 @@
       l93Non: function (f) { return "non disponible (repère " + (f || "non précisé") + ", pas RGF93)"; },
       ecef: "Cartésiennes (ECEF)",
       ecart: "Écart à la référence", mm24: "mm, 24 heures", N: "Nord", Ee: "Est", U: "Haut",
+      autoSeul: "calcul autonome, précision du mètre",
+      autoSeul1: "Le contrôle de position n'a donné aucune mesure sur les dernières 24 heures : pas de courbe en millimètres.",
+      autoSeul2: "La Station n'a que son calcul autonome, précis à un mètre environ. Un écart de cet ordre est normal : il ne montre pas un mouvement de l'antenne.",
+      autoDernier: "Dernier calcul autonome",
+      autoNonTrace: "Le calcul autonome, précis à un mètre environ, remplace par moments le contrôle de position ; il n'est pas tracé ici.",
+      derniereMesure: function (q) { return "Dernière mesure du contrôle de position : " + q + "."; },
       aria: "Écart nord, est et haut sur 24 heures", horiz: "Horizontal", vert: "Vertical", alerte: "Alerte à",
       histo: "Historique de la référence", cols: ["Date", "Méthode", "Précision", "Statut"],
       enAttente: "relevé à 5 min de marche", methodeInconnue: "non précisée", enService: "En service", remplacee: "Remplacée",
@@ -123,6 +130,12 @@
       l93Non: function (f) { return "not available (frame " + (f || "not given") + ", not RGF93)"; },
       ecef: "Cartesian (ECEF)",
       ecart: "Offset from the reference", mm24: "mm, 24 hours", N: "North", Ee: "East", U: "Up",
+      autoSeul: "standalone fix, metre-level precision",
+      autoSeul1: "The position check gave no measurement over the last 24 hours: no curve in millimetres.",
+      autoSeul2: "The Station only has its standalone fix, good to about one metre. An offset of that size is normal: it does not show a movement of the antenna.",
+      autoDernier: "Last standalone fix",
+      autoNonTrace: "The standalone fix, good to about one metre, replaces the position check at times; it is not plotted here.",
+      derniereMesure: function (q) { return "Last measurement of the position check: " + q + "."; },
       aria: "North, east and up offset over 24 hours", horiz: "Horizontal", vert: "Vertical", alerte: "Alert at",
       histo: "Reference history", cols: ["Date", "Method", "Precision", "Status"],
       enAttente: "recorded after 5 min of running", methodeInconnue: "not given", enService: "In service", remplacee: "Replaced",
@@ -228,17 +241,27 @@
     return '<section class="p ' + cls + '">' + c.tete + c.corps + "</section>";
   }
 
+  // Aucune mesure du contrôle de position : la valeur du calcul autonome en mètres, sans courbe.
+  function ecartAutonome(lg, x) {
+    var t = T[lg], m = function (v) { return sg(v, 1, lg) + " m"; };
+    return E.card("clock", t.ecart, t.autoSeul, para(t.autoSeul1) + para(t.autoSeul2) + E.kv(t.autoDernier, E.date(x.t, lg) + " " + E.heureMinute(x.t)) +
+      E.kv(t.Ee, m(x.enu_m[0])) + E.kv(t.N, m(x.enu_m[1])) + E.kv(t.U, m(x.enu_m[2])), "c7");
+  }
+
   function ecart(lg, id, pg, now, o) {
     var t = T[lg], hist = pg.pilierH;
     if (!hist) { return bloc(lg, "ecart", "inconnu", "c7", o); }
     if (hist.enabled === false) { return bloc(lg, "ecart", "coupe", "c7", o); }
-    var pts = (Array.isArray(hist.points) ? hist.points : []).filter(function (x) { return x.chain === id && Array.isArray(x.enu_m) && E.nb(x.t) !== null; })
-      .sort(function (x, y) { return x.t - y.t; });
-    if (!pts.length) { return bloc(lg, "ecart", "vide", "c7", o); }
     var debut = now - 86400000, max = 0;
+    var tous = (Array.isArray(hist.points) ? hist.points : []).filter(function (x) {
+      return x.chain === id && Array.isArray(x.enu_m) && x.enu_m.length === 3 && x.enu_m.every(function (v) { return E.nb(v) !== null; }) && E.nb(x.t) !== null && x.t >= debut;
+    }).sort(function (x, y) { return x.t - y.t; });
+    // Deux précisions dans le même historique : seul le contrôle de position se trace en millimètres.
+    var pts = tous.filter(function (x) { return x.src === "pilier"; }), auto = tous.filter(function (x) { return x.src === "spp"; });
+    if (!pts.length) { return auto.length ? ecartAutonome(lg, auto[auto.length - 1]) : bloc(lg, "ecart", "vide", "c7", o); }
     var serie = function (k) {
       var prec = null;
-      return pts.filter(function (x) { return x.t >= debut; }).map(function (x) {
+      return pts.map(function (x) {
         var v = x.enu_m[k] * 1000, saut = prec !== null && x.t - prec > 15 * 60000;
         prec = x.t;
         max = Math.max(max, Math.abs(v));
@@ -247,7 +270,9 @@
     };
     var sN = serie(1), sE = serie(0), sU = serie(2);
     var lim = Math.max(15, Math.ceil(max / 5) * 5);
-    var der = pts[pts.length - 1].enu_m;
+    var fin = pts[pts.length - 1], der = fin.enu_m, notes = [];
+    if (now - fin.t > 15 * 60000) { notes.push(t.derniereMesure(E.date(fin.t, lg) + " " + E.heureMinute(fin.t))); }
+    if (auto.length) { notes.push(t.autoNonTrace); }
     var hz = Math.round(Math.hypot(der[0], der[1]) * 1000), vt = Math.round(der[2] * 1000);
     var tuile = function (l, v) {
       return '<div style="padding:12px 14px;border-radius:12px;background:var(--p2)"><div style="font-size:12.5px;color:var(--mut)">' + esc(l) +
@@ -256,7 +281,8 @@
     return E.card("clock", t.ecart, t.mm24, E.lineChart([{ nom: t.N, points: sN, col: "var(--G)", dash: "" }, { nom: t.Ee, points: sE, col: "var(--E)", dash: "7 4" },
       { nom: t.U, points: sU, col: "var(--B)", dash: "2 4" }], -lim, lim, 220, E.axe24(lg, now), ["+" + lim, "0", "-" + lim], t.aria) +
       '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px">' +
-      tuile(t.horiz, hz + " mm") + tuile(t.vert, (vt > 0 ? "+" : "") + vt + " mm") + tuile(t.alerte, SEUIL_H + " / " + SEUIL_V + " mm") + "</div>", "c7");
+      tuile(t.horiz, hz + " mm") + tuile(t.vert, (vt > 0 ? "+" : "") + vt + " mm") + tuile(t.alerte, SEUIL_H + " / " + SEUIL_V + " mm") + "</div>" +
+      (notes.length ? '<div style="margin-top:14px">' + para(notes.join(" ")) + "</div>" : ""), "c7");
   }
 
   function historique(lg, id, pg, o) {

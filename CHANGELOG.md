@@ -38,6 +38,7 @@
 - Vigie. Le débit en direct et sur 24 heures écarte les pointes dues au remplacement d’une sortie ou à la remise à zéro de ses compteurs.
 - Vigie. Recherche par récepteur et type RTCM, accès direct au ciel et à l’enregistrement, distinction des flux dérivés. Les valeurs proposées pour un premier enregistrement se préparent sans écriture. Une réponse tardive conserve les nouvelles saisies dans Données. Le graphique de débit distingue une mesure à zéro d’une absence de mesure.
 - Vigie. Les confirmations précisent les fichiers, les récepteurs et les liens concernés. Une base voisine ne peut plus être son propre secours. Le choix du canal de mise à jour reste stable au second clic et la comparaison des flux préserve les préférences anciennes de format inconnu.
+- Position. La courbe de l'écart en millimètres ne montre plus que les mesures du contrôle de position. Le calcul autonome, précis à un mètre environ, est donné en mètres, sans courbe : il ne passe plus pour un mouvement de l'antenne.
 
 ## 1.0 — première publication
 

@@ -759,7 +759,9 @@
     var ecart = med ? Math.round(Math.hypot(med[0], med[1]) * 1000) : null;
     var etatP = pil ? String(pil.state || "") : "";
     var colE = etatP === "moved" ? "var(--err)" : etatP === "drift" ? "var(--warn)" : "var(--ok)";
-    var histo = ((pg.pilierH && pg.pilierH.points) || []).filter(function (x) { return x.chain === id && Array.isArray(x.enu_m); });
+    var histo = ((pg.pilierH && pg.pilierH.points) || [])
+      // Le calcul autonome (« spp », précision du mètre) n'a pas sa place sur une cible en millimètres.
+      .filter(function (x) { return x.chain === id && x.src === "pilier" && Array.isArray(x.enu_m); });
     var mm = function (v) { return v === null ? t.nonDispo : "± " + Math.round(v * 1000) + " mm"; };
     var ligne = function (lab, val) {
       return '<div><div style="font-size:12.500px;color:var(--mut)">' + esc(lab) + '</div><div style="font-family:' + MONO + ';font-size:19px;font-weight:500">' + esc(val) + "</div></div>";
