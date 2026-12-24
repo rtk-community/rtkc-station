@@ -40,6 +40,8 @@ LAUNCHER="$1/en-place/station-launcher.sh"; UNIT="$1/en-place/rtkc-station.servi
 HERE="$1/paquet"; mkdir -p "$HERE"; echo kit > "$HERE/install.sh"
 # Source des fichiers installés : le dossier du paquet, ou l'archive vérifiée (ici le dossier).
 SRC="$HERE"
+# Fausse racine du script (MAJ_RACINE) : dossier de contrôle et programme en service y restent.
+R="$1"; mkdir -p "$R/var/tmp"; EN_SERVICE="$R/usr/local/bin/$BIN"
 """ + nettoyage + block
             (root / "en-place").mkdir()
             (root / "en-place/station-launcher.sh").write_text("lanceur en service\n")
@@ -55,6 +57,7 @@ SRC="$HERE"
             # Paquet gardé ; dossier de contrôle effacé.
             self.assertEqual(len(list(root.glob("station-avant-maj-*/kit/install.sh"))), 1)
             self.assertFalse(list(Path("/var/tmp").glob("rtkc-maj.*")))
+            self.assertFalse(list((root / "var/tmp").iterdir()))
             # Lanceur et service EN PLACE gardés avec le programme (pas ceux du paquet), et
             # script de retour arrière écrit à côté, privé.
             save = saved[0].parent

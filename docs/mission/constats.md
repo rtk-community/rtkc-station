@@ -13,8 +13,11 @@ récepteurs et des faux casters sur 127.0.0.1 : **aucun matériel réel**.
 > Constat A2 : depuis cet examen, les scripts d'installation vérifient la signature de
 > `SHA256SUMS` avant d'installer un paquet publié, et le flux de publication signe
 > ([`docs/publication.md`](../publication.md)). `install.sh` cherche désormais l'étiquette
-> `v<version>`, celle que crée le flux, et non plus `station-v<version>`. Il n'y a toujours aucune
-> version publiée ; la clé de publication est en service depuis le 23 décembre 2026.
+> `v<version>`, celle que crée le flux, et non plus `station-v<version>`. La clé de publication est
+> en service depuis le 23 décembre 2026, et la version candidate 1.0.0-rc.1, signée, est publiée
+> depuis ce jour : la ligne A2 du tableau décrit l'état à la révision de l'examen, plus l'état
+> actuel. Il reste vrai qu'il n'y a pas de version définitive : sans `--version`, `install.sh`
+> ne trouve rien.
 
 Classement : **PROUVÉ** (le défaut existe dans la version actuelle) · **CORRIGÉ** (corrigé dans
 `main` depuis l'audit) · **FAUX** (le constat ne correspond pas à la version actuelle) · **À
