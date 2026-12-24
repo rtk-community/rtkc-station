@@ -81,7 +81,10 @@
       groupe: "Groupe d'antenne", groupeHint: "Même nom = même antenne (séparateur) : les récepteurs sont comparés et peuvent se compléter.", antEnr: "Enregistrer le groupe",
       chTitre: "Secours et complément", secours: "Secours : prend le relais si ce récepteur se tait", complete: "Complète les constellations manquantes",
       chNote: "Cochez les autres récepteurs. Le complément demande la même antenne (même groupe d'antenne).", chEnr: "Enregistrer",
-      rienAChanger: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.", aucunAutre: "Aucun autre récepteur.", listeIgs: function (n) { return n ? "Liste des antennes de l'IGS : " + n + " antennes." : "Liste des antennes de l'IGS non téléchargée (Réglages › Station) : saisie libre."; }
+      rienAChanger: "Rien à enregistrer : aucun changement, la station n'est pas redémarrée.", aucunAutre: "Aucun autre récepteur.",
+      suspQ: "Suspendre ce récepteur ?", suspOui: "Suspendre",
+      suspSecours: function (n) { return n + " n'aura plus ce secours"; }, suspComplete: function (n) { return n + " n'aura plus ce complément de constellations"; },
+      suspTexte: function (l) { return "Tant qu'il est suspendu : " + l + "."; }, listeIgs: function (n) { return n ? "Liste des antennes de l'IGS : " + n + " antennes." : "Liste des antennes de l'IGS non téléchargée (Réglages › Station) : saisie libre."; }
     },
     en: {
       titre: "Settings", h1: function (n) { return "Receiver " + n + " settings"; },
@@ -137,7 +140,10 @@
       groupe: "Antenna group", groupeHint: "Same name = same antenna (splitter): receivers are compared and can complete each other.", antEnr: "Save the group",
       chTitre: "Backup and completion", secours: "Backup: takes over if this receiver goes silent", complete: "Completes the missing constellations",
       chNote: "Tick the other receivers. Completion needs the same antenna (same antenna group).", chEnr: "Save",
-      rienAChanger: "Nothing to save: no change, the station is not restarted.", aucunAutre: "No other receiver.", listeIgs: function (n) { return n ? "IGS antenna list: " + n + " antennas." : "IGS antenna list not downloaded (Settings › Station): free entry."; }
+      rienAChanger: "Nothing to save: no change, the station is not restarted.", aucunAutre: "No other receiver.",
+      suspQ: "Suspend this receiver?", suspOui: "Suspend",
+      suspSecours: function (n) { return n + " will have no backup from it"; }, suspComplete: function (n) { return n + " will no longer be completed by it"; },
+      suspTexte: function (l) { return "While it is suspended: " + l + "."; }, listeIgs: function (n) { return n ? "IGS antenna list: " + n + " antennas." : "IGS antenna list not downloaded (Settings › Station): free entry."; }
     }
   };
 
@@ -403,6 +409,16 @@
         '</div><div><div style="font-weight:600;font-size:14.5px;margin-bottom:6px">' + esc(t.complete) + "</div>" + coche("complete", q.complete) + "</div></div>",
       boutons: autres.length ? VR.btn(t.chEnr, "check", "sec", ' data-ra="chaines"') : "", attrs: ' data-form="chaines"' });
   }
+  // Récepteurs en service que celui-ci secourt ou complète : le suspendre les en prive.
+  function dependants(t, d, id) {
+    var l = [];
+    VR.recepteurs(d.page.set).forEach(function (r) {
+      if (r.id === id || r.enabled === false) { return; }
+      if ((r.secours || []).indexOf(id) >= 0) { l.push(t.suspSecours(VR.libelle(d, r.id))); }
+      if ((r.complete || []).indexOf(id) >= 0) { l.push(t.suspComplete(VR.libelle(d, r.id))); }
+    });
+    return l;
+  }
   function formRecepteur(t, q) {
     var susp = q.enabled === false;
     return VR.formulaire({ titre: t.rxTitre, icone: "chip", note: t.rxNote(susp),
@@ -662,12 +678,21 @@
       // n'est envoyé et la station ne redémarre pas.
       var pareil = function (a, x) { return a.length === x.length && a.every(function (y) { return x.indexOf(y) >= 0; }); };
       var c = [];
-      if (!pareil(sec, q.secours || [])) { c.push({ op: "secours_set", pipeline: q.id, from: (q.secours || []).filter(function (y) { return sec.indexOf(y) >= 0; }).concat(sec.filter(function (y) { return (q.secours || []).indexOf(y) < 0; })) }); }
+      // Un récepteur de la station passe avant une base voisine (VR.ordreSecours), même si une ancienne
+      // configuration les a dans l'autre sens.
+      var avant = q.secours || [];
+      var suite = VR.ordreSecours(d.page.set, avant.filter(function (y) { return sec.indexOf(y) >= 0; }).concat(sec.filter(function (y) { return avant.indexOf(y) < 0; })));
+      if (suite.join("\n") !== avant.join("\n")) { c.push({ op: "secours_set", pipeline: q.id, from: suite }); }
       if (!pareil(com, q.complete || [])) { c.push({ op: "complete_set", pipeline: q.id, from: (q.complete || []).filter(function (y) { return com.indexOf(y) >= 0; }).concat(com.filter(function (y) { return (q.complete || []).indexOf(y) < 0; })) }); }
       if (!c.length) { VR.annoncer(o, t.rienAChanger, "ok"); return; }
       VR.appliquer(o, lg, c).catch(function () { /* affiché */ });
     });
-    on("suspendre", function () { VR.appliquer(o, lg, [{ op: "pipeline_enable", id: q.id, enabled: q.enabled === false }]).catch(function () { /* affiché */ }); });
+    on("suspendre", function () {
+      var envoyer = function () { VR.appliquer(o, lg, [{ op: "pipeline_enable", id: q.id, enabled: q.enabled === false }]).catch(function () { /* affiché */ }); };
+      var liens = q.enabled === false ? [] : dependants(t, d, q.id);
+      if (!liens.length) { envoyer(); return; }
+      Vigie.confirmer(main, t.suspQ, t.suspTexte(liens.join(" ; ")), t.suspOui, envoyer);
+    });
     on("retirerRx", function (b) { confirmer(b, t.retirerRx, function () { VR.appliquer(o, lg, [{ op: "receiver_remove", id: q.id }]).catch(function () { /* affiché */ }); }); });
   }
 

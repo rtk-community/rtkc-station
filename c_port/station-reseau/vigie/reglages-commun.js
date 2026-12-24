@@ -132,6 +132,19 @@ var VR = (function () {
     return l && l.label ? l.label : id;
   }
   // Chaînes propres (récepteurs) des réglages, dans l'ordre de station.toml.
+  // Base voisine : flux NTRIP lu sans sortie (neighbor_add). Ce n'est pas un récepteur de la station.
+  function voisines(set) {
+    return (set.pipelines || []).filter(function (q) {
+      return (q.inputs || []).some(function (i) { return i.kind === "ntrip"; }) && !(q.outputs || []).length;
+    });
+  }
+  // La Station prend le premier secours vivant de la liste : les récepteurs d'abord, dans leur ordre,
+  // les bases voisines ensuite.
+  function ordreSecours(set, ids) {
+    var v = voisines(set).map(function (q) { return q.id; });
+    var loin = function (id) { return v.indexOf(id) >= 0; };
+    return ids.filter(function (id) { return !loin(id); }).concat(ids.filter(loin));
+  }
   function recepteurs(set) {
     return (set && set.pipelines || []).filter(function (q) { return !q.derived; });
   }
@@ -291,7 +304,7 @@ var VR = (function () {
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
-    sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
+    voisines: voisines, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
     appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide

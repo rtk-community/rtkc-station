@@ -154,6 +154,12 @@ essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES) --maquettes $(MAQUETTES)
 
+# Secours et complément entre récepteurs (pages « Avancé » et « Récepteur N ») dans Chromium, réponses de
+# la Station simulées (scripts/test-station-vigie-secours.cjs). Lancé par test-station-reseau.
+.PHONY: essai-vigie-secours
+essai-vigie-secours: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-secours.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+
 # Banc du rendu partiel de la Vigie (c_port/docs/station-vigie-rendu-partiel.md) : la vraie Station C et deux
 # faux récepteurs sur 127.0.0.1, les pages relues à intervalle ouvertes 3 minutes dans Chromium. Mesure,
 # pas un essai : n'échoue pas sur un seuil. SORTIE=fichier.json (et .md à côté).
@@ -261,6 +267,7 @@ banc-station-reseau: station-rust-reseau
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
+	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau
