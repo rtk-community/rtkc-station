@@ -17,6 +17,9 @@
 #include "station/st_age.h"
 #include "station/st_backup.h"
 
+/* Identifiant posé d'avance dans le dossier d'état des essais. */
+#define BK_ID "0123456789abcdef"
+
 static bool h_slug(tr_t *in, sb_t *out)
 {
     const char *s = th_str(in);
@@ -27,16 +30,38 @@ static bool h_slug(tr_t *in, sb_t *out)
     return true;
 }
 
+/* Écart voulu (st_backup.h) : le Rust prend tout nom qui commence par « rtkc-station-<nom>- » ; le C
+ * exige la date juste après (ou l'identifiant, puis la date). On rend la règle du Rust, comparée à
+ * l'oracle, et on vérifie que le C en garde exactement les noms datés, dans le même ordre. */
 static bool h_ours(tr_t *in, sb_t *out)
 {
     const char *slug = th_str(in);
     uint64_t n = tr_u(in);
     const char **v = case_alloc((n + 1) * sizeof *v);
     for (uint64_t k = 0; k < n; k++) v[k] = th_str(in);
-    size_t *idx, ni;
-    if (!st_backup_ours(v, (size_t)n, slug, &idx, &ni)) return false;
-    sb_u(out, ni);
-    for (size_t k = 0; k < ni; k++) sb_xs(out, v[idx[k]]);
+    size_t *idx, ni, nr = 0, nd = 0;
+    if (!st_backup_ours(v, (size_t)n, slug, BK_ID, v, (size_t)n, &idx, &ni)) return false;
+    char pre[128];
+    size_t pn = (size_t)snprintf(pre, sizeof pre, "%s%s-", ST_BACKUP_PREFIX, slug);
+    const char **rust = case_alloc((n + 1) * sizeof *rust);
+    for (uint64_t k = 0; k < n; k++) {
+        size_t l = strlen(v[k]), x = strlen(ST_BACKUP_EXT);
+        if (strncmp(v[k], pre, pn) || l < x || strcmp(v[k] + l - x, ST_BACKUP_EXT)) continue;
+        size_t j = nr++;
+        for (; j > 0 && strcmp(rust[j - 1], v[k]) > 0; j--) rust[j] = rust[j - 1];
+        rust[j] = v[k];
+    }
+    sb_u(out, nr);
+    bool same = true;
+    for (size_t k = 0; k < nr; k++) {
+        sb_xs(out, rust[k]);
+        int fin = 0;
+        if (sscanf(rust[k] + pn, "%*8[0-9]T%*6[0-9]Z.tar.gz.age%n",
+                &fin) < 0 || fin != 27 || rust[k][pn + 27]) continue;
+        same = same && nd < ni && !strcmp(v[idx[nd]], rust[k]);
+        nd++;
+    }
+    C_CHECK(same && nd == ni, "sauvegarde : archives reconnues = celles du Rust, date exacte en plus");
     free(idx);
     return true;
 }
@@ -426,6 +451,18 @@ static void masque_nom(ge_ds *d, const char *s, size_t n)
     }
 }
 
+/* Écart voulu : retire l'identifiant du nom des archives (« -<id>- » → « - »). */
+static void sans_id(ge_ds *d, const char *s, size_t n)
+{
+    const size_t l = strlen(BK_ID) + 1;
+    for (size_t i = 0; i < n;) {
+        if (i + l <= n && i > 0 && s[i - 1] == '-' && !memcmp(s + i, BK_ID "-", l))
+            i += l;
+        else
+            ge_ds_ch(d, s[i++]);
+    }
+}
+
 typedef struct {
     bool done;
     st_bk_status st;
@@ -444,16 +481,32 @@ static void run_done(void *arg, const st_bk_status *st)
     event_base_loopbreak(c->b);
 }
 
+/* Lignes d'un fichier qui commencent par `debut`. */
+static size_t compte(const char *path, const char *debut)
+{
+    FILE *f = fopen(path, "rb");
+    char l[2048];
+    size_t n = 0;
+    while (f && fgets(l, sizeof l, f)) n += !strncmp(l, debut, strlen(debut));
+    if (f) fclose(f);
+    return n;
+}
+
 /* Ligne d'état/journal masquée comme l'oracle : at_utc, taille non nulle, dossier, date du nom. */
 static void ligne(sb_t *out, const char *json, size_t n)
 {
-    sj *v = sj_parse(json, n);
+    ge_ds id = {0};
+    sans_id(&id, json, n);
+    sj *v = sj_parse(id.s ? id.s : "", id.len);
+    ge_ds_free(&id);
     if (!v) {
         sb_x(out, json, n);
         return;
     }
     (void)sj_set(v, "at_utc", sj_str("<date>"));
-    uint64_t sz;
+    uint64_t sz, nf;
+    /* le journal posé d'avance par l'essai (h_run) est dans l'archive : un fichier de plus */
+    if (sj_as_u64(sj_get(v, "files"), &nf) && nf > 0) (void)sj_set(v, "files", sj_u64(nf - 1));
     if (sj_as_u64(sj_get(v, "size"), &sz) && sz > 0) (void)sj_set(v, "size", sj_str("<taille>"));
     ge_ds d = {0}, m = {0}, f = {0};
     sj_write(&d, v);
@@ -474,8 +527,10 @@ static void noms(sb_t *out, const char *dir)
     struct dirent *e;
     while (d && (e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        ge_ds m = {0};
-        masque_nom(&m, e->d_name, strlen(e->d_name));
+        ge_ds m = {0}, id = {0};
+        sans_id(&id, e->d_name, strlen(e->d_name));
+        masque_nom(&m, id.s ? id.s : "", id.len);
+        ge_ds_free(&id);
         char **nv = realloc(v, (n + 1) * sizeof *nv);
         if (!nv) break;
         v = nv;
@@ -494,6 +549,22 @@ static void noms(sb_t *out, const char *dir)
         free(v[i]);
     }
     free(v);
+}
+
+/* Écart voulu : purge du dépôt en échec, dite dans `error` avec `ok` (le Rust n'en dit rien). Le
+ * texte est vérifié, exactement quand la purge a échoué, puis retiré de la ligne. */
+static void avis_purge(ge_ds *l, const char *attendu)
+{
+    ge_ds t = {0};
+    if (attendu) st_ds_printf(&t, ",\"error\":\"%s\"", attendu);
+    char *p = strstr(l->s, ",\"error\":\"purge");
+    C_CHECK(attendu ? p && !strncmp(p, t.s, t.len) && strstr(l->s, "\"ok\":true") : !p,
+            "sauvegarde : purge du dépôt en échec signalée, elle seule");
+    if (attendu && p) {
+        memmove(p, p + t.len, strlen(p + t.len) + 1);
+        l->len -= t.len;
+    }
+    ge_ds_free(&t);
 }
 
 static bool h_run(tr_t *in, sb_t *out)
@@ -538,6 +609,17 @@ static bool h_run(tr_t *in, sb_t *out)
             put(p, "x", 1);
         }
     }
+    /* Écart voulu : le C n'efface une ancienne archive (sans identifiant) que si son journal la nomme.
+     * Le journal de l'essai les nomme donc toutes ; ces lignes ne sont pas rendues. */
+    snprintf(p, sizeof p, "%s/%s", conf, ST_BACKUP_ID_FILE);
+    put(p, BK_ID "\n", strlen(BK_ID) + 1);
+    ge_ds avant = {0};
+    ge_ds_catn(&avant, "", 0);
+    for (uint64_t k = 0; k < no; k++) st_ds_printf(&avant, "{\"file\":\"%s\"}\n", olds[k]);
+    snprintf(p, sizeof p, "%s/backups.jsonl", conf);
+    put(p, avant.s, avant.len);
+    size_t saute = avant.len;
+    ge_ds_free(&avant);
     /* Audit ST-14 : « .part » des 10 prochaines secondes posés comme liens vers « victime ». */
     if (piege) {
         snprintf(p, sizeof p, "%s/victime", BASE);
@@ -551,7 +633,8 @@ static bool h_run(tr_t *in, sb_t *out)
             char d[32];
             gmtime_r(&t, &tm);
             strftime(d, sizeof d, "%Y%m%dT%H%M%SZ", &tm);
-            snprintf(p, sizeof p, "%s/%s%s-%s%s.part", dir, ST_BACKUP_PREFIX, sl.s ? sl.s : "", d, ST_BACKUP_EXT);
+            snprintf(p, sizeof p, "%s/%s%s-%s-%s%s.part", dir, ST_BACKUP_PREFIX, sl.s ? sl.s : "", BK_ID, d,
+                     ST_BACKUP_EXT);
             if (symlink("../victime", p) != 0) {
                 ge_ds_free(&sl);
                 return false;
@@ -585,8 +668,21 @@ static bool h_run(tr_t *in, sb_t *out)
     unsetenv("STATION_RCLONE");
     unsetenv("FAUX_RCLONE_DIR");
     if (!c.done) return false;
+    C_CHECK(!c.st.file || strstr(c.st.file, "-" BK_ID "-"), "sauvegarde : identifiant dans le nom de l'archive");
+    snprintf(p, sizeof p, "%s/rclone.log", rc);
+    size_t nd = compte(p, "deletefile ");
+    char attendu[256];
+    snprintf(attendu, sizeof attendu,
+            "purge du dépôt impossible (%zu ancienne(s) archive(s) gardée(s)) : rclone deletefile : "
+             "suppression impossible", nd);
+    const char *purge = !c.st.remote ? nullptr
+                        : memmem(ctl, cn, "faillsf", 7)
+                                ? "purge du dépôt impossible : rclone lsf : lsf impossible"
+                        : memmem(ctl, cn, "faildelete", 10) && nd ? attendu
+                                                                  : nullptr;
     ge_ds l = {0};
     st_bk_status_line(&l, &c.st);
+    avis_purge(&l, purge);
     ligne(out, l.s, l.len);
     ge_ds_free(&l);
     st_bk_status_free(&c.st);
@@ -599,11 +695,15 @@ static bool h_run(tr_t *in, sb_t *out)
     while (f && (m = fread(buf, 1, sizeof buf, f)) > 0) ge_ds_catn(&j, buf, m);
     if (f) fclose(f);
     size_t nl = 0;
-    for (size_t k = 0; k < j.len; k++) nl += j.s[k] == '\n';
+    for (size_t k = saute; k < j.len; k++) nl += j.s[k] == '\n';
     sb_u(out, nl);
-    for (size_t a = 0, k = 0; k < j.len; k++)
+    for (size_t a = saute, k = saute; k < j.len; k++)
         if (j.s[k] == '\n') {
-            ligne(out, j.s + a, k - a);
+            ge_ds un = {0};
+            ge_ds_catn(&un, j.s + a, k - a);
+            avis_purge(&un, purge);
+            ligne(out, un.s, un.len);
+            ge_ds_free(&un);
             a = k + 1;
         }
     ge_ds_free(&j);
@@ -614,11 +714,13 @@ static bool h_run(tr_t *in, sb_t *out)
     noms(out, p);
     snprintf(p, sizeof p, "%s/rclone.log", rc);
     f = fopen(p, "rb");
-    ge_ds lg = {0}, lm = {0}, lf = {0};
+    ge_ds lg = {0}, lm = {0}, lf = {0}, li = {0};
     ge_ds_catn(&lg, "", 0);
     while (f && (m = fread(buf, 1, sizeof buf, f)) > 0) ge_ds_catn(&lg, buf, m);
     if (f) fclose(f);
-    masque(&lm, lg.s, lg.len);
+    sans_id(&li, lg.s, lg.len);
+    masque(&lm, li.s ? li.s : "", li.len);
+    ge_ds_free(&li);
     masque_nom(&lf, lm.s ? lm.s : "", lm.len);
     sb_x(out, lf.s ? lf.s : "", lf.len);
     ge_ds_free(&lg);

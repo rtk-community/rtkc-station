@@ -14,10 +14,16 @@ Dans une archive **chiffrée** (programme `age`), la Station met :
 | Point de montage (`mountpoint`), casters, récepteurs, tous les réglages | `station.toml` |
 | Copies de `station.toml` d'**avant chaque correction** (on peut revenir en arrière) | à côté de `station.toml` |
 | Mots de passe, jetons, certificats | dossier `secrets/` |
+| Autres fichiers nommés dans `station.toml` (mot de passe, jeton ou certificat rangé hors de `secrets/`) | sous leur nom dans l'archive ; `ailleurs/` et leur chemin complet s'ils sont hors du dossier de la configuration |
 | Journaux (`corrections.jsonl`, `firmware.jsonl`, `backups.jsonl`…), curseurs du hub, sauvegardes de configuration des récepteurs | dossier d'état |
 
 **Pas sauvegardés** : les programmes, les firmwares des récepteurs, les enregistrements RINEX et
 RTCM (trop gros ; pour eux, voir le réglage `push` d'une sortie `rinex` (`[[pipeline.output]]`) dans `station.example.toml`).
+
+Si un fichier attendu n'a pas pu être lu (droits d'un autre compte, fichier trop gros), l'archive est
+faite avec tout le reste, et le résultat dit « archive incomplète », le nom du fichier et la raison :
+dans l'historique de la page **Sauvegardes**, dans `backups.jsonl` et dans le journal. À corriger :
+ce fichier manquerait à la restauration.
 
 ## 2. Pourquoi c'est sans risque d'envoyer ça dans un cloud
 
@@ -59,6 +65,22 @@ Pour avoir la copie **sur votre PC** : soit vous recopiez de temps en temps le d
 USB, soit vous montez un dossier partagé du PC sur la Station et vous mettez son chemin dans `dir`.
 Les archives restent chiffrées dans tous les cas.
 
+**Combien de copies restent.** La Station garde les `keep` dernières et efface les plus anciennes
+des siennes, dans `dir` comme dans le cloud. Chaque archive porte le nom de la Station, un
+identifiant propre à cette installation et la date :
+`rtkc-station-ma-base-0123456789abcdef-20261224T093000Z.tar.gz.age`. Plusieurs Stations peuvent donc
+partager le même dossier ou le même dépôt, même si leurs noms se ressemblent : aucune n'efface les
+archives d'une autre. L'identifiant est tiré à la première sauvegarde et gardé dans le fichier
+`sauvegarde-id` du dossier d'état.
+
+- Archives d'avant cette version (sans identifiant) : elles restent valables et se restaurent de la
+  même façon. La Station n'efface que celles que son propre journal (`backups.jsonl`) nomme ; les
+  autres se retirent à la main.
+- Changement de nom de la Station : les archives à l'ancien nom ne sont plus effacées, à retirer à
+  la main.
+- Carte SD recopiée pour une deuxième Station : effacez `sauvegarde-id` sur la copie, Station
+  arrêtée, sinon les deux ont le même identifiant.
+
 ## 5. Étape 3 : copie dans le cloud (Google Drive ou OneDrive)
 
 La Station envoie vers le cloud avec **rclone**. Les identifiants du cloud restent dans la
@@ -89,6 +111,11 @@ keep = 14
 
 Les deux destinations (`dir` et `remote`) peuvent être utilisées en même temps : la meilleure
 protection est une copie locale **et** une copie cloud.
+
+Si le cloud ne répond pas, la Station renvoie la même archive à chaque nouvel essai (toutes les
+heures), jusqu'à la sauvegarde suivante : une longue panne n'use pas les copies locales des jours
+précédents. Si l'envoi réussit mais que les anciennes archives du cloud ne peuvent pas être effacées
+(compte sans droit de suppression, par exemple), l'historique le dit.
 
 Cette étape est une **action réelle** (la Station contacte un service extérieur) : à ne faire
 qu'avec l'accord du propriétaire de la base. Rappel pour la vie privée : la position d'une base
@@ -125,7 +152,8 @@ Sans le programme de la Station : `age -d -i cle-station.txt archive.age | tar x
 1. Installer une Station neuve (guide [installer-station.md](installer-station.md)).
 2. Récupérer la dernière archive (clé USB, Google Drive ou OneDrive).
 3. La restaurer dans un dossier neuf (étape 5 ci-dessus).
-4. Station arrêtée, recopier `station.toml` et `secrets/` ; relancer.
+4. Station arrêtée, recopier `station.toml` et `secrets/`, et les fichiers de `ailleurs/` à leur
+   chemin d'origine ; relancer.
 5. Contrôler dans la Station : coordonnées de la base, hauteur et type d'antenne, point de montage.
 
 ## 9. Ce qui n'a pas été essayé

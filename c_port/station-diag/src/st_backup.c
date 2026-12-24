@@ -14,12 +14,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <zlib.h>
 
 #include "station/st_age.h"
@@ -66,34 +68,73 @@ void st_backup_slug(ge_ds *d, const char *name)
     ge_ds_free(&s);
 }
 
-static const char *const *SORT_NAMES;
-static int cmp_idx(const void *a, const void *b)
-{
-    return strcmp(SORT_NAMES[*(const size_t *)a], SORT_NAMES[*(const size_t *)b]);
-}
-
 static bool ends_with(const char *s, const char *suf)
 {
     size_t n = strlen(s), m = strlen(suf);
     return n >= m && !memcmp(s + n - m, suf, m);
 }
 
-bool st_backup_ours(const char *const *names, size_t n, const char *slug, size_t **idx, size_t *ni)
+/* Date d'un nom d'archive, « AAAAMMJJTHHMMSSZ » (SD_COMPACT). */
+#define DATE_LEN 16u
+static bool date_ok(const char *s)
+{
+    for (size_t k = 0; k < DATE_LEN; k++) {
+        bool ok = k == 8 ? s[k] == 'T' : k == 15 ? s[k] == 'Z' : s[k] >= '0' && s[k] <= '9';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* « rtkc-station-<nom>-[<id>-]<date>.tar.gz.age », rien d'autre : la date, ou nullptr. Un slug est en
+ * minuscules : « -<date> » n'en est jamais un morceau. */
+static const char *arch_date(const char *name, const char *slug, const char *id)
 {
     ge_ds p = {0};
     st_ds_printf(&p, "%s%s-", ST_BACKUP_PREFIX, slug);
-    size_t *v = malloc((n + 1) * sizeof *v), k = 0;
-    if (!v || !p.s) {
+    if (id) st_ds_printf(&p, "%s-", id);
+    const char *d = nullptr;
+    if (p.s && !strncmp(name, p.s, p.len) && strlen(name + p.len) == DATE_LEN + strlen(ST_BACKUP_EXT) &&
+        date_ok(name + p.len) && !strcmp(name + p.len + DATE_LEN, ST_BACKUP_EXT))
+        d = name + p.len;
+    ge_ds_free(&p);
+    return d;
+}
+
+typedef struct {
+    size_t i;
+    const char *name, *date;
+} arch_ref;
+static int cmp_arch(const void *a, const void *b)
+{
+    const arch_ref *x = a, *y = b;
+    int c = memcmp(x->date, y->date, DATE_LEN);
+    return c ? c : strcmp(x->name, y->name);
+}
+
+bool st_backup_ours(const char *const *names, size_t n, const char *slug, const char *id, const char *const *known,
+                    size_t nk, size_t **idx, size_t *ni)
+{
+    arch_ref *v = malloc((n + 1) * sizeof *v);
+    size_t *out = malloc((n + 1) * sizeof *out), k = 0;
+    if (!v || !out) {
         free(v);
-        ge_ds_free(&p);
+        free(out);
         return false;
     }
-    for (size_t i = 0; i < n; i++)
-        if (!strncmp(names[i], p.s, p.len) && ends_with(names[i], ST_BACKUP_EXT)) v[k++] = i;
-    SORT_NAMES = names;
-    qsort(v, k, sizeof *v, cmp_idx);
-    ge_ds_free(&p);
-    *idx = v;
+    for (size_t i = 0; i < n; i++) {
+        const char *d = id ? arch_date(names[i], slug, id) : nullptr;
+        if (!d && (d = arch_date(names[i], slug, nullptr))) {
+            /* ancien nom, sans identifiant : une autre Station de même nom écrit le même */
+            bool mine = false;
+            for (size_t j = 0; j < nk && !mine; j++) mine = !strcmp(known[j], names[i]);
+            if (!mine) d = nullptr;
+        }
+        if (d) v[k++] = (arch_ref){i, names[i], d};
+    }
+    if (k > 1) qsort(v, k, sizeof *v, cmp_arch);
+    for (size_t i = 0; i < k; i++) out[i] = v[i].i;
+    free(v);
+    *idx = out;
     *ni = k;
     return true;
 }
@@ -155,6 +196,8 @@ void st_bk_collected_free(st_bk_collected *c)
     *c = (st_bk_collected){0};
 }
 
+static const char LIEN[] = "lien symbolique", GROS[] = "plus de 4 Mio";
+
 static bool add_skip(st_bk_collected *c, const char *rel, const char *why)
 {
     st_bk_skip *nv = realloc(c->skipped, (c->ns + 1) * sizeof *nv);
@@ -167,6 +210,28 @@ static bool add_skip(st_bk_collected *c, const char *rel, const char *why)
     return true;
 }
 
+/* Fichier à archiver (chemin et nom dans l'archive repris). */
+static bool add_file(st_bk_collected *c, ge_ds *path, ge_ds *rel, uint64_t size, ge_ds *err)
+{
+    c->total += size;
+    if (c->total > ST_BACKUP_MAX_TOTAL) {
+        ge_ds_cat(err, "plus de 64 Mio à sauvegarder : dossier de sortie de fichiers dans le dossier de la "
+                       "configuration ?");
+        return false;
+    }
+    st_bk_file *nv = realloc(c->files, (c->nf + 1) * sizeof *nv);
+    if (!nv) return false;
+    c->files = nv;
+    char *p = st_ds_take(path), *r = st_ds_take(rel);
+    if (!p || !r) {
+        free(p);
+        free(r);
+        return false;
+    }
+    nv[c->nf++] = (st_bk_file){p, r};
+    return true;
+}
+
 static int cmp_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 static bool walk(const char *dir, const char *rel, int depth, char *const *ex, size_t nex, st_bk_collected *c,
@@ -175,6 +240,8 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
     DIR *d = opendir(dir);
     if (!d) {
         int e = errno;
+        /* sous-dossier illisible : écarté et signalé, le reste est sauvegardé */
+        if (depth > 0) return e == ENOENT || add_skip(c, rel, strerror(e));
         st_ds_printf(err, "lecture de %s: ", dir);
         io_err(err, e);
         return false;
@@ -202,7 +269,7 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         struct stat st;
         if (lstat(path.s, &st) != 0) {
         } else if (S_ISLNK(st.st_mode)) {
-            ok = add_skip(c, r.s, "lien symbolique");
+            ok = add_skip(c, r.s, LIEN);
         } else if (S_ISDIR(st.st_mode)) {
             bool skip = nm.s[0] == '.' || (depth == 0 && strcmp(nm.s, "secrets") && strcmp(nm.s, "receiver")) ||
                         depth >= 3;
@@ -212,6 +279,8 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
                     skip = true;
                 } else {
                     for (size_t x = 0; x < nex && !skip; x++) skip = path_under(rp, ex[x]);
+                    /* secrets/ ou receiver/ en entier : jamais oublié sans le dire */
+                    if (skip && depth == 0) ok = add_skip(c, r.s, "dossier d'une sortie de fichiers");
                 }
             }
             if (!skip) {
@@ -221,27 +290,9 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         } else if (!S_ISREG(st.st_mode) || ends_with(nm.s, ST_BACKUP_EXT) || ends_with(nm.s, ".part") ||
                    (depth == 0 && !keep_file(nm.s))) {
         } else if ((uint64_t)st.st_size > ST_BACKUP_MAX_FILE) {
-            ok = add_skip(c, r.s, "plus de 4 Mio");
+            ok = add_skip(c, r.s, GROS);
         } else {
-            c->total += (uint64_t)st.st_size;
-            if (c->total > ST_BACKUP_MAX_TOTAL) {
-                ge_ds_cat(err, "plus de 64 Mio à sauvegarder : dossier de sortie de fichiers dans le dossier de la "
-                               "configuration ?");
-                ok = false;
-            } else {
-                st_bk_file *nv = realloc(c->files, (c->nf + 1) * sizeof *nv);
-                if (nv) {
-                    c->files = nv;
-                    nv[c->nf].path = st_ds_take(&path);
-                    nv[c->nf].rel = st_ds_take(&r);
-                    if (nv[c->nf].path && nv[c->nf].rel)
-                        c->nf++;
-                    else
-                        ok = false;
-                } else {
-                    ok = false;
-                }
-            }
+            ok = add_file(c, &path, &r, (uint64_t)st.st_size, err);
         }
         ge_ds_free(&nm);
         ge_ds_free(&path);
@@ -257,6 +308,17 @@ static int cmp_file(const void *a, const void *b)
     return strcmp(((const st_bk_file *)a)->rel, ((const st_bk_file *)b)->rel);
 }
 
+/* tri stable par chemin dans l'archive */
+static void sort_files(st_bk_collected *c)
+{
+    for (size_t k = 1; k < c->nf; k++)
+        for (size_t j = k; j > 0 && cmp_file(&c->files[j - 1], &c->files[j]) > 0; j--) {
+            st_bk_file t = c->files[j];
+            c->files[j] = c->files[j - 1];
+            c->files[j - 1] = t;
+        }
+}
+
 bool st_backup_collect(const char *config_dir, const char *state_dir, const char *const *exclude, size_t nex,
                        st_bk_collected *c, ge_ds *err)
 {
@@ -265,12 +327,15 @@ bool st_backup_collect(const char *config_dir, const char *state_dir, const char
     char **ex = calloc(nex + 1, sizeof *ex);
     size_t ne = 0;
     if (!ex) return false;
+    char cd[PATH_MAX], sd[PATH_MAX];
+    bool ok = true, has_cd = realpath(cdir, cd) != nullptr, has_sd = realpath(sdir, sd) != nullptr;
     for (size_t k = 0; k < nex; k++) {
         char rp[PATH_MAX];
-        if (realpath(exclude[k], rp)) ex[ne++] = st_strdup(rp);
+        /* Une sortie rangée dans le dossier même de la configuration (ou de l'état), ou au-dessus,
+         * n'en retire pas secrets/ ni receiver/ : ses fichiers n'y sont de toute façon pas pris. */
+        if (!realpath(exclude[k], rp) || (has_cd && path_under(cd, rp)) || (has_sd && path_under(sd, rp))) continue;
+        if ((ex[ne] = st_strdup(rp))) ne++;
     }
-    char cd[PATH_MAX], sd[PATH_MAX];
-    bool ok = true;
     if (!realpath(cdir, cd)) {
         int e = errno;
         st_ds_printf(err, "dossier %s: ", cdir);
@@ -285,13 +350,140 @@ bool st_backup_collect(const char *config_dir, const char *state_dir, const char
         st_bk_collected_free(c);
         return false;
     }
-    /* tri stable par chemin dans l'archive */
-    for (size_t k = 1; k < c->nf; k++)
-        for (size_t j = k; j > 0 && cmp_file(&c->files[j - 1], &c->files[j]) > 0; j--) {
-            st_bk_file t = c->files[j];
-            c->files[j] = c->files[j - 1];
-            c->files[j - 1] = t;
+    sort_files(c);
+    return true;
+}
+
+static void ds_vide(ge_ds *d)
+{
+    d->len = 0;
+    if (d->s) d->s[0] = 0;
+}
+
+/* « a/./b//c » → « a/b/c » ; faux si le chemin remonte (« .. ») ou est vide. */
+static bool rel_norm(ge_ds *d, const char *p)
+{
+    size_t from = d->len;
+    while (*p) {
+        size_t n = strcspn(p, "/");
+        if (n == 2 && p[0] == '.' && p[1] == '.') return false;
+        if (n && !(n == 1 && p[0] == '.')) {
+            if (d->len > from) ge_ds_ch(d, '/');
+            ge_ds_catn(d, p, n);
         }
+        p += n;
+        if (*p) p++;
+    }
+    return d->len > from;
+}
+
+/* Nom dans l'archive d'un fichier nommé par la configuration : son chemin dans le dossier de la
+ * configuration, « etat/… » dans celui de l'état, sinon « ailleurs/ » et son chemin complet. */
+static bool named_rel(ge_ds *r, const char *cdir, const char *sdir, const char *named)
+{
+    if (named[0] != '/' && rel_norm(r, named)) return true;
+    ge_ds p = {0};
+    sd_join(&p, cdir, named);
+    char rp[PATH_MAX], cd[PATH_MAX], sd[PATH_MAX];
+    bool ok = p.s && realpath(p.s, rp);
+    ge_ds_free(&p);
+    if (!ok) return false;
+    ds_vide(r);
+    if (realpath(cdir, cd) && path_under(rp, cd)) return rel_norm(r, rp + strlen(cd));
+    if (realpath(sdir, sd) && path_under(rp, sd)) {
+        ge_ds_cat(r, "etat/");
+        return rel_norm(r, rp + strlen(sd));
+    }
+    ge_ds_cat(r, "ailleurs/");
+    return rel_norm(r, rp);
+}
+
+bool st_backup_collect_named(const char *config_dir, const char *state_dir, const char *const *named, size_t n,
+                             st_bk_collected *c, ge_ds *err)
+{
+    const char *cdir = config_dir[0] ? config_dir : ".", *sdir = state_dir[0] ? state_dir : ".";
+    bool ok = true;
+    for (size_t k = 0; ok && k < n; k++) {
+        ge_ds p = {0}, r = {0};
+        sd_join(&p, cdir, named[k]);
+        struct stat st;
+        int e = p.s && stat(p.s, &st) == 0 ? 0 : errno;
+        /* absent : rien à sauvegarder (la Station le dit déjà là où elle s'en sert) */
+        if (e == ENOENT || e == ENOTDIR || !named[k][0]) {
+            ge_ds_free(&p);
+            continue;
+        }
+        if (!named_rel(&r, cdir, sdir, named[k])) {
+            ds_vide(&r);
+            ge_ds_cat(&r, named[k]);
+        }
+        bool seen = false;
+        for (size_t j = 0; j < c->nf && !seen; j++) seen = !strcmp(c->files[j].rel, r.s);
+        for (size_t j = 0; j < c->ns && !seen; j++) seen = !strcmp(c->skipped[j].rel, r.s) &&
+            strcmp(c->skipped[j].why, LIEN);
+        if (seen) {
+        } else if (e) {
+            ok = add_skip(c, r.s, strerror(e));
+        } else if (!S_ISREG(st.st_mode)) {
+            ok = add_skip(c, r.s, "pas un fichier ordinaire");
+        } else if ((uint64_t)st.st_size > ST_BACKUP_MAX_FILE) {
+            ok = add_skip(c, r.s, GROS);
+        } else {
+            /* un lien nommé par la configuration est suivi : c'est ce que la Station lit */
+            for (size_t j = 0; j < c->ns; j++)
+                if (!strcmp(c->skipped[j].rel, r.s)) {
+                    free(c->skipped[j].rel);
+                    c->ns--;
+                    memmove(&c->skipped[j], &c->skipped[j + 1], (c->ns - j) * sizeof *c->skipped);
+                    break;
+                }
+            ok = add_file(c, &p, &r, (uint64_t)st.st_size, err);
+        }
+        ge_ds_free(&p);
+        ge_ds_free(&r);
+    }
+    sort_files(c);
+    return ok;
+}
+
+bool st_backup_config_files(const st_config *cfg, const char *config_path, const char ***out, size_t *n)
+{
+    size_t cap = 9 + 2 * cfg->n_hub;
+    for (size_t k = 0; k < cfg->n_pipelines; k++) cap += 2 * (cfg->pipelines[k].n_inputs + cfg->pipelines[k].n_outputs);
+    const char **v = calloc(cap, sizeof *v);
+    size_t m = 0;
+    if (!v) return false;
+#define ADD(x) \
+    do { \
+        if (x) v[m++] = (x); \
+    } while (0)
+    /* station.toml sous un autre nom (`--config`) */
+    const char *base = strrchr(config_path, '/');
+    ADD(base ? base + 1 : config_path);
+    ADD(cfg->api_password_file);
+    for (size_t k = 0; k < cfg->n_pipelines; k++) {
+        const st_pipeline *p = &cfg->pipelines[k];
+        for (size_t j = 0; j < p->n_inputs; j++) {
+            ADD(p->inputs[j].secret.password_file);
+            ADD(p->inputs[j].ca_file);
+        }
+        for (size_t j = 0; j < p->n_outputs; j++) {
+            ADD(p->outputs[j].secret.password_file);
+            ADD(p->outputs[j].ca_file);
+        }
+    }
+    for (size_t k = 0; k < cfg->n_hub; k++) {
+        ADD(cfg->hub[k].token_file);
+        ADD(cfg->hub[k].ca_file);
+    }
+    ADD(cfg->notify.ntfy_token_file);
+    ADD(cfg->notify.webhook_token_file);
+    ADD(cfg->notify.telegram_token_file);
+    ADD(cfg->notify.email_password_file);
+    ADD(cfg->snmp.community_file);
+#undef ADD
+    *out = v;
+    *n = m;
     return true;
 }
 
@@ -462,7 +654,7 @@ static uint8_t *slurp(const char *path, size_t *n, int *e)
     return (uint8_t *)d.s;
 }
 
-bool st_backup_tar(const st_bk_collected *c, const char *station, int64_t created_s, int64_t now_s, size_t *n,
+bool st_backup_tar(st_bk_collected *c, const char *station, int64_t created_s, int64_t now_s, size_t *n,
                    ge_ds *tar, ge_ds *err)
 {
     typedef struct {
@@ -483,11 +675,9 @@ bool st_backup_tar(const st_bk_collected *c, const char *station, int64_t create
         int e;
         uint8_t *b = slurp(c->files[k].path, &len, &e);
         if (!b) {
-            if (e == ENOENT) continue;
-            st_ds_printf(err, "lecture de %s: ", c->files[k].path);
-            io_err(err, e);
-            ok = false;
-            break;
+            /* illisible (droits, secteur abîmé) : écarté et signalé, les autres sont sauvegardés */
+            ok = e == ENOENT || add_skip(c, c->files[k].rel, strerror(e));
+            continue;
         }
         struct stat st;
         if (stat(c->files[k].path, &st) != 0) {
@@ -572,7 +762,7 @@ static bool gzip_buf(const uint8_t *in, size_t n, ge_ds *out)
     return r == Z_STREAM_END;
 }
 
-bool st_backup_write_archive(const st_bk_collected *c, const uint8_t (*pks)[32], size_t npk, const char *station,
+bool st_backup_write_archive(st_bk_collected *c, const uint8_t (*pks)[32], size_t npk, const char *station,
                              int64_t now_s, size_t *n, ge_ds *out, ge_ds *err)
 {
     ge_ds tar = {0}, gz = {0};
@@ -1177,6 +1367,21 @@ static void status_clear(void)
 /* ---- run_once ---------------------------------------------------------------------------- */
 typedef enum { RS_COPY, RS_LSF, RS_DELETE } rstep;
 
+/* Archive locale dont l'envoi a échoué : renvoyée telle quelle au prochain essai de la boucle. */
+typedef struct {
+    char *file;
+    uint64_t size, files, skipped;
+    char *manque;
+    int64_t mono_s; /* date de l'archive, horloge monotone */
+} reprise;
+
+static void reprise_free(reprise *p)
+{
+    free(p->file);
+    free(p->manque);
+    *p = (reprise){0};
+}
+
 struct st_bk_run {
     struct event_base *base;
     const st_backup_config *cfg;
@@ -1194,6 +1399,18 @@ struct st_bk_run {
     struct event *later;
     ge_ds remote_err;
     bool has_remote_err;
+    char id[ST_BACKUP_ID_LEN + 1];
+    char **named; /* fichiers nommés par la configuration */
+    size_t n_named;
+    ge_ds avis;   /* à signaler sans que la sauvegarde soit en échec : archive incomplète, purge */
+    char *manque; /* part de `avis` propre à l'archive (fichiers écartés) */
+    size_t n_undeleted;
+    ge_ds undeleted;    /* première erreur de suppression au dépôt */
+    bool ephemeral;     /* archive de sauvegardes-envoi : effacée à la fin, même abandonnée */
+    int lock_fd;        /* verrou de cette archive pendant l'envoi */
+    reprise resend;     /* archive à renvoyer (file non nul) */
+    reprise *failed_to; /* où la boucle garde une archive non envoyée (nullable) */
+    int64_t mono_s;
 };
 
 static int64_t now_ms(void)
@@ -1201,6 +1418,21 @@ static int64_t now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int64_t mono_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec;
+}
+
+/* Note à l'exploitant, séparée des précédentes. */
+static void avis_add(st_bk_run *r, const char *text)
+{
+    if (!text || !*text) return;
+    if (r->avis.len) ge_ds_cat(&r->avis, " ; ");
+    ge_ds_cat(&r->avis, text);
 }
 
 static const char *rclone_bin(void)
@@ -1213,6 +1445,14 @@ static void run_free(st_bk_run *r)
 {
     if (r->rc) st_rclone_cancel(r->rc);
     if (r->later) event_free(r->later);
+    if (r->ephemeral && r->file) unlink(r->file);
+    if (r->lock_fd >= 0) close(r->lock_fd);
+    for (size_t k = 0; k < r->n_named; k++) free(r->named[k]);
+    free(r->named);
+    free(r->manque);
+    ge_ds_free(&r->avis);
+    ge_ds_free(&r->undeleted);
+    reprise_free(&r->resend);
     free(r->station);
     free(r->config_dir);
     free(r->state_dir);
@@ -1229,13 +1469,17 @@ static void run_free(st_bk_run *r)
     free(r);
 }
 
-/* Fin : erreur éventuelle, journal, rappel. */
+/* Fin : erreur éventuelle, journal, rappel. Une réussite avec un avis (archive incomplète, purge
+ * impossible) garde `ok` et le dit dans `error`. */
 static void finish(st_bk_run *r, const char *error)
 {
-    if (error) {
-        r->st.ok = false;
+    if (error) r->st.ok = false;
+    if (error || r->avis.len) {
+        ge_ds m = {0};
+        if (error) ge_ds_cat(&m, error);
+        if (r->avis.len) st_ds_printf(&m, "%s%s", error ? " ; " : "", r->avis.s);
         free(r->st.error);
-        r->st.error = st_strdup(error);
+        r->st.error = st_ds_take(&m);
     }
     ge_ds line = {0}, p = {0};
     st_bk_status_line(&line, &r->st);
@@ -1261,8 +1505,24 @@ static void finish(st_bk_run *r, const char *error)
 
 static void remote_done(st_bk_run *r)
 {
-    if (!r->cfg->dir) unlink(r->file);
+    if (r->n_undeleted) {
+        ge_ds m = {0};
+        st_ds_printf(&m, "purge du dépôt impossible (%zu ancienne(s) archive(s) gardée(s)) : %s", r->n_undeleted,
+                     r->undeleted.s ? r->undeleted.s : "");
+        avis_add(r, m.s ? m.s : "");
+        ge_ds_free(&m);
+    }
     if (r->has_remote_err) {
+        if (r->failed_to && r->cfg->dir) {
+            reprise_free(r->failed_to);
+            *r->failed_to = (reprise){.file = r->file,
+                                      .size = r->st.size,
+                                      .files = r->st.files,
+                                      .skipped = r->st.skipped,
+                                      .manque = r->manque,
+                                      .mono_s = r->mono_s};
+            r->file = r->manque = nullptr;
+        }
         char *e = st_ds_take(&r->remote_err);
         finish(r, e ? e : "");
         free(e);
@@ -1286,6 +1546,193 @@ static bool rclone_go(st_bk_run *r, const char *const *args, size_t na)
     }
     ge_ds_free(&e);
     return true;
+}
+
+/* Noms d'archives notés par cette Station dans son journal (backups.jsonl) : seul moyen sûr de
+ * reconnaître comme siennes les archives d'avant l'identifiant. Journal absent ou illisible : aucun. */
+static void journal_files(const char *state_dir, char ***names, size_t *n)
+{
+    ge_ds p = {0};
+    sd_join(&p, state_dir, ST_BACKUP_JOURNAL);
+    size_t len;
+    char *b = p.s ? sd_read_utf8(p.s, (size_t)16 << 20, &len) : nullptr;
+    ge_ds_free(&p);
+    for (size_t i = 0; b && i < len;) {
+        const char *e = memchr(b + i, '\n', len - i);
+        size_t l = e ? (size_t)(e - (b + i)) : len - i;
+        sj *v = l ? sj_parse(b + i, l) : nullptr;
+        const char *f;
+        size_t fn;
+        if (v && sj_as_str(sj_get(v, "file"), &f, &fn) && !memchr(f, 0, fn)) {
+            char **nv = realloc(*names, (*n + 1) * sizeof *nv);
+            if (nv) {
+                *names = nv;
+                if ((nv[*n] = st_strndup(f, fn))) (*n)++;
+            }
+        }
+        sj_free(v);
+        i += l + 1;
+    }
+    free(b);
+}
+
+/* Archives de cette Station à effacer parmi `names`, de la plus ancienne à la plus récente, pour en
+ * garder `keep` ; jamais celle qui vient d'être faite. Tableau alloué d'indices, *nd nul en échec. */
+static size_t *to_drop(const st_bk_run *r, char *const *names, size_t n, size_t *nd)
+{
+    char **known = nullptr;
+    size_t nk = 0, *idx = nullptr, ni = 0;
+    *nd = 0;
+    for (size_t k = 0; k < n; k++)
+        if (arch_date(names[k], r->slug, nullptr)) {
+            journal_files(r->state_dir, &known, &nk);
+            break;
+        }
+    if (st_backup_ours((const char *const *)names, n, r->slug, r->id, (const char *const *)known, nk, &idx, &ni) &&
+        ni > r->cfg->keep) {
+        size_t drop = ni - (size_t)r->cfg->keep;
+        for (size_t k = 0; k < ni && *nd < drop; k++)
+            if (strcmp(names[idx[k]], r->name)) idx[(*nd)++] = idx[k];
+    }
+    for (size_t k = 0; k < nk; k++) free(known[k]);
+    free(known);
+    return idx;
+}
+
+/* Noms d'un dossier ; faux et errno s'il ne se lit pas. */
+static bool dir_names(const char *dir, char ***names, size_t *n)
+{
+    DIR *d = opendir(dir);
+    if (!d) return false;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        char **nv = realloc(*names, (*n + 1) * sizeof *nv);
+        if (!nv) break;
+        *names = nv;
+        if ((nv[*n] = st_strdup(de->d_name))) (*n)++;
+    }
+    closedir(d);
+    return true;
+}
+
+static void names_free(char **names, size_t n)
+{
+    for (size_t k = 0; k < n; k++) free(names[k]);
+    free(names);
+}
+
+/* Efface un reste, sauf si une sauvegarde en cours (un autre processus) le tient encore. */
+static void drop_leftover(const char *dir, const char *name)
+{
+    ge_ds p = {0};
+    struct stat st;
+    sd_join(&p, dir, name);
+    int fd = p.s && lstat(p.s, &st) == 0 && S_ISREG(st.st_mode)
+                 ? open(p.s, O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+                 : -1;
+    if (fd >= 0) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) unlink(p.s);
+        close(fd);
+    }
+    ge_ds_free(&p);
+}
+
+/* Restes d'une sauvegarde coupée (arrêt brutal) : « .part » de cette Station dans le dossier des
+ * copies, et toute archive de sauvegardes-envoi, dossier propre à la Station où rien ne reste. */
+static void clean_leftovers(const st_bk_run *r, const char *dir, const char *outbox)
+{
+    char **names = nullptr;
+    size_t n = 0;
+    if (r->cfg->dir && dir_names(dir, &names, &n))
+        for (size_t k = 0; k < n; k++) {
+            if (!ends_with(names[k], ".part")) continue;
+            char *base = st_strndup(names[k], strlen(names[k]) - 5);
+            if (base && arch_date(base, r->slug, r->id)) drop_leftover(dir, names[k]);
+            free(base);
+        }
+    names_free(names, n);
+    names = nullptr;
+    n = 0;
+    char a[PATH_MAX], b[PATH_MAX];
+    /* copies gardées dans sauvegardes-envoi même : ce ne sont pas des restes */
+    if (r->cfg->dir && realpath(dir, a) && realpath(outbox, b) && !strcmp(a, b)) return;
+    if (dir_names(outbox, &names, &n))
+        for (size_t k = 0; k < n; k++)
+            if (!strncmp(names[k], ST_BACKUP_PREFIX, strlen(ST_BACKUP_PREFIX)) &&
+                (ends_with(names[k], ST_BACKUP_EXT) || ends_with(names[k], ST_BACKUP_EXT ".part")))
+                drop_leftover(outbox, names[k]);
+    names_free(names, n);
+}
+
+/* Identifiant de cette Station dans le nom de ses archives : tiré une fois, gardé dans le dossier
+ * d'état (sans extension : il n'entre pas dans l'archive, une autre Station remise à partir d'elle
+ * aura le sien). Faux si le tirage échoue ; *kept faux si le fichier n'a pas pu être écrit
+ * (identifiant valable pour cette sauvegarde seulement : rien d'ancien n'est alors effacé). */
+static bool id_read(const char *path, char out[ST_BACKUP_ID_LEN + 1])
+{
+    size_t n;
+    char *b = sd_read_utf8(path, 64, &n);
+    bool ok = b && n == ST_BACKUP_ID_LEN + 1 && b[ST_BACKUP_ID_LEN] == '\n' &&
+              strspn(b, "0123456789abcdef") == ST_BACKUP_ID_LEN;
+    if (ok) {
+        memcpy(out, b, ST_BACKUP_ID_LEN);
+        out[ST_BACKUP_ID_LEN] = 0;
+    }
+    free(b);
+    return ok;
+}
+
+static bool backup_id(const char *state_dir, char out[ST_BACKUP_ID_LEN + 1], bool *kept)
+{
+    ge_ds p = {0}, tmp = {0};
+    sd_join(&p, state_dir, ST_BACKUP_ID_FILE);
+    st_ds_printf(&tmp, "%s.%ld.tmp", p.s ? p.s : "", (long)getpid());
+    *kept = p.s && id_read(p.s, out);
+    bool ok = *kept;
+    if (!ok) {
+        unsigned char rnd[ST_BACKUP_ID_LEN / 2];
+        ok = RAND_bytes(rnd, sizeof rnd) == 1;
+        for (size_t k = 0; ok && k < sizeof rnd; k++) snprintf(out + 2 * k, 3, "%02x", rnd[k]);
+        unlink(tmp.s);
+        int fd = ok ? open(tmp.s, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644) : -1;
+        if (fd >= 0) {
+            char line[ST_BACKUP_ID_LEN + 2];
+            snprintf(line, sizeof line, "%s\n", out);
+            bool w = write(fd, line, ST_BACKUP_ID_LEN + 1) == ST_BACKUP_ID_LEN + 1 && fsync(fd) == 0;
+            close(fd);
+            /* relu : un autre processus a pu en poser un au même moment */
+            *kept = w && rename(tmp.s, p.s) == 0 && id_read(p.s, out);
+            if (!*kept) unlink(tmp.s);
+        }
+    }
+    ge_ds_free(&p);
+    ge_ds_free(&tmp);
+    return ok;
+}
+
+/* Écart à ne pas signaler : gros fichiers de receiver/ (firmwares, que le guide dit non sauvegardés) et
+ * liens du premier niveau dont le nom n'est de toute façon pas pris. */
+static bool skip_expected(const st_bk_skip *s)
+{
+    const char *rel = strncmp(s->rel, "etat/", 5) ? s->rel : s->rel + 5;
+    if (!strcmp(s->why, GROS)) return !strncmp(rel, "receiver/", 9);
+    return !strcmp(s->why, LIEN) && !strchr(rel, '/') && !keep_file(rel) && strcmp(rel, "secrets") &&
+           strcmp(rel, "receiver");
+}
+
+/* Fichiers écartés de l'archive, pour l'exploitant : cinq au plus sont nommés. */
+static char *missing_text(const st_bk_collected *c)
+{
+    ge_ds d = {0}, l = {0};
+    size_t n = 0;
+    for (size_t k = 0; k < c->ns; k++) {
+        if (skip_expected(&c->skipped[k])) continue;
+        if (++n <= 5) st_ds_printf(&l, "%s%s (%s)", n > 1 ? ", " : "", c->skipped[k].rel, c->skipped[k].why);
+    }
+    if (n) st_ds_printf(&d, "archive incomplète, %zu élément(s) écarté(s) : %s%s", n, l.s ? l.s : "", n > 5 ? "…" : "");
+    ge_ds_free(&l);
+    return n ? st_ds_take(&d) : nullptr;
 }
 
 static void next_delete(st_bk_run *r)
@@ -1337,21 +1784,24 @@ static void rclone_cb(void *arg, int rc, const char *text, size_t n)
                 names[nn] = st_strndup(t.p, t.n);
                 if (names[nn]) nn++;
             }
-            size_t *idx = nullptr, ni = 0;
-            if (st_backup_ours((const char *const *)names, nn, r->slug, &idx, &ni) && ni > r->cfg->keep) {
-                size_t drop = ni - (size_t)r->cfg->keep;
-                r->olds = calloc(drop + 1, sizeof *r->olds);
-                for (size_t k = 0; r->olds && k < drop; k++) r->olds[r->nolds++] = st_strdup(names[idx[k]]);
-            }
+            size_t drop, *idx = to_drop(r, names, nn, &drop);
+            r->olds = calloc(drop + 1, sizeof *r->olds);
+            for (size_t k = 0; r->olds && k < drop; k++)
+                if ((r->olds[r->nolds] = st_strdup(names[idx[k]]))) r->nolds++;
             free(idx);
-            for (size_t k = 0; k < nn; k++) free(names[k]);
-            free(names);
+            names_free(names, nn);
             next_delete(r);
         } else {
+            ge_ds m = {0};
+            ge_ds_cat(&m, "purge du dépôt impossible : ");
+            ge_ds_catn(&m, text ? text : "", n);
+            avis_add(r, m.s);
+            ge_ds_free(&m);
             remote_done(r);
         }
         return;
     case RS_DELETE:
+        if (rc != 0 && r->n_undeleted++ == 0) ge_ds_catn(&r->undeleted, text ? text : "", n);
         next_delete(r);
         return;
     }
@@ -1365,6 +1815,7 @@ st_bk_run *st_backup_run_once(struct event_base *base, const st_backup_config *c
 {
     st_bk_run *r = calloc(1, sizeof *r);
     if (!r) return nullptr;
+    r->lock_fd = -1;
     r->base = base;
     r->cfg = cfg;
     r->done = done;
@@ -1372,7 +1823,7 @@ st_bk_run *st_backup_run_once(struct event_base *base, const st_backup_config *c
     r->station = st_strdup(station);
     r->config_dir = st_strdup(config_dir);
     r->state_dir = st_strdup(state_dir);
-    r->exclude = calloc(nex + 3, sizeof *r->exclude);
+    r->exclude = calloc(nex + 1, sizeof *r->exclude);
     if (!r->station || !r->config_dir || !r->state_dir || !r->exclude) {
         run_free(r);
         return nullptr;
@@ -1392,9 +1843,70 @@ st_bk_run *st_backup_run_once(struct event_base *base, const st_backup_config *c
     return r;
 }
 
+/* Copie d'une liste de noms ; faux si la mémoire manque (rien n'est changé). */
+static bool names_dup(char ***out, size_t *nout, const char *const *names, size_t n)
+{
+    char **v = calloc(n + 1, sizeof *v);
+    size_t k = 0;
+    while (v && k < n && (v[k] = st_strdup(names[k]))) k++;
+    if (!v || k < n) {
+        if (v) names_free(v, k);
+        return false;
+    }
+    names_free(*out, *nout);
+    *out = v;
+    *nout = n;
+    return true;
+}
+
+bool st_backup_run_files(st_bk_run *r, const char *const *named, size_t n)
+{
+    return names_dup(&r->named, &r->n_named, named, n);
+}
+
 void st_backup_run_cancel(st_bk_run *r)
 {
     if (r) run_free(r);
+}
+
+static void send_remote(st_bk_run *r)
+{
+    size_t bl = strlen(r->cfg->remote);
+    while (bl && r->cfg->remote[bl - 1] == '/') bl--;
+    r->rbase = st_strndup(r->cfg->remote, bl);
+    ge_ds t = {0};
+    st_ds_printf(&t, "%s/%s", r->rbase, r->name);
+    const char *a[] = {"copyto", r->file, t.s};
+    r->step = RS_COPY;
+    (void)rclone_go(r, a, 3);
+    ge_ds_free(&t);
+}
+
+/* Purge du dossier des copies ; ce qui n'a pas pu être effacé est signalé, l'envoi continue. */
+static void purge_local(st_bk_run *r, const char *dir)
+{
+    char **names = nullptr;
+    size_t n = 0, failed = 0;
+    ge_ds m = {0}, e = {0};
+    if (!dir_names(dir, &names, &n)) {
+        st_ds_printf(&m, "purge de %s impossible : ", dir);
+        io_err(&m, errno);
+    } else {
+        size_t drop, *idx = to_drop(r, names, n, &drop);
+        for (size_t k = 0; k < drop; k++) {
+            ge_ds op = {0};
+            sd_join(&op, dir, names[idx[k]]);
+            if (unlink(op.s) != 0 && errno != ENOENT && failed++ == 0) io_err(&e, errno);
+            ge_ds_free(&op);
+        }
+        free(idx);
+        if (failed)
+            st_ds_printf(&m, "purge de %s impossible (%zu ancienne(s) archive(s) gardée(s)) : %s", dir, failed, e.s);
+    }
+    if (m.len) avis_add(r, m.s);
+    names_free(names, n);
+    ge_ds_free(&m);
+    ge_ds_free(&e);
 }
 
 static void later_cb(evutil_socket_t fd, short what, void *arg)
@@ -1416,7 +1928,34 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
     ge_ds slug = {0}, name = {0}, tmp = {0}, dir = {0}, file = {0}, part = {0};
     st_backup_slug(&slug, r->station);
     r->slug = st_ds_take(&slug);
-    st_ds_printf(&name, "%s%s-", ST_BACKUP_PREFIX, r->slug ? r->slug : "");
+    bool kept = false;
+    if (!r->slug || !backup_id(r->state_dir, r->id, &kept)) {
+        free(pks);
+        finish(r, "identifiant des sauvegardes : tirage impossible (OpenSSL)");
+        return;
+    }
+    if (r->resend.file) {
+        /* même archive que l'essai précédent : aucune copie locale de plus, aucune place prise */
+        free(pks);
+        const char *b = strrchr(r->resend.file, '/');
+        r->name = st_strdup(b ? b + 1 : r->resend.file);
+        r->file = r->resend.file;
+        r->manque = r->resend.manque;
+        r->mono_s = r->resend.mono_s;
+        r->st.file = st_strdup(r->name ? r->name : "");
+        r->st.size = r->resend.size;
+        r->st.files = r->resend.files;
+        r->st.skipped = r->resend.skipped;
+        r->st.local = true;
+        r->resend = (reprise){0};
+        if (r->manque) avis_add(r, r->manque);
+        send_remote(r);
+        return;
+    }
+    if (!kept)
+        avis_add(r, "purge des anciennes archives impossible : identifiant des sauvegardes non enregistré "
+                    "dans le dossier d'état");
+    st_ds_printf(&name, "%s%s-%s-", ST_BACKUP_PREFIX, r->slug, r->id);
     (void)sd_date(&name, now_ms(), SD_COMPACT);
     ge_ds_cat(&name, ST_BACKUP_EXT);
     r->name = st_ds_take(&name);
@@ -1431,15 +1970,18 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
         error = st_ds_take(&m);
     }
     if (!error) {
-        r->exclude[r->nex++] = st_strdup(dir.s);
-        r->exclude[r->nex++] = st_strdup(tmp.s);
+        /* Le dossier des copies n'est pas exclu : les archives et les « .part » ne sont jamais pris, et
+         * l'exclure quand c'est celui de la configuration ou de l'état en retirait secrets/. */
+        clean_leftovers(r, dir.s, tmp.s);
         sd_join(&file, dir.s, r->name);
         st_ds_printf(&part, "%s.part", file.s);
         st_bk_collected c = {0};
         ge_ds m = {0}, out = {0};
         size_t nfiles = 0;
         bool ok = st_backup_collect(r->config_dir, r->state_dir, (const char *const *)r->exclude, r->nex, &c, &m);
-        bool have_c = ok;
+        bool have_c = ok, made = false;
+        if (ok) ok = st_backup_collect_named(r->config_dir, r->state_dir, (const char *const *)r->named,
+                                                r->n_named, &c, &m);
         int fd = -1;
         /* Audit ST-14 : le nom du « .part » est prévisible (daté à la seconde). Un « .part » déjà là
          * (par exemple un lien posé dans le dossier vers un fichier d'un autre compte) est retiré,
@@ -1450,7 +1992,10 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
         }
         if (ok) {
             fd = open(part.s, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-            if (fd < 0) {
+            made = fd >= 0;
+            if (made) {
+                (void)flock(fd, LOCK_EX | LOCK_NB);
+            } else {
                 io_err(&m, errno);
                 ok = false;
             }
@@ -1476,7 +2021,9 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
             io_err(&m, errno);
             ok = false;
         }
-        if (fd >= 0) close(fd);
+        /* archive en attente d'envoi : verrou gardé jusqu'à la fin (voir drop_leftover) */
+        if (!cfg->dir && ok) r->lock_fd = fd;
+        else if (fd >= 0) close(fd);
         /* `rename` ne suit aucun lien : ni le « .part », créé ci-dessus, ni un lien posé sous le nom
          * final, qui est remplacé et non suivi. */
         if (ok && rename(part.s, file.s) != 0) {
@@ -1488,6 +2035,12 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
             r->st.files = nfiles;
             r->st.skipped = c.ns;
             r->st.size = (uint64_t)st.st_size;
+            r->mono_s = mono_s();
+            r->ephemeral = !cfg->dir;
+            r->manque = missing_text(&c);
+            if (r->manque) avis_add(r, r->manque);
+        } else if (made) {
+            unlink(part.s);
         }
         if (have_c) st_bk_collected_free(&c);
         if (out.s) OPENSSL_cleanse(out.s, out.len);
@@ -1497,41 +2050,7 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
     }
     free(pks);
     if (!error) r->st.local = cfg->dir != nullptr;
-    if (!error && cfg->dir) {
-        /* rotation locale */
-        DIR *d = opendir(dir.s);
-        if (!d) {
-            ge_ds m = {0};
-            io_err(&m, errno);
-            error = st_ds_take(&m);
-        } else {
-            char **names = nullptr;
-            size_t nn = 0;
-            struct dirent *de;
-            while ((de = readdir(d))) {
-                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-                char **nv = realloc(names, (nn + 1) * sizeof *nv);
-                if (!nv) break;
-                names = nv;
-                ge_ds l = {0};
-                sd_lossy(&l, de->d_name, strlen(de->d_name));
-                names[nn] = st_ds_take(&l);
-                if (names[nn]) nn++;
-            }
-            closedir(d);
-            size_t *idx = nullptr, ni = 0;
-            if (st_backup_ours((const char *const *)names, nn, r->slug, &idx, &ni) && ni > cfg->keep)
-                for (size_t k = 0; k < ni - (size_t)cfg->keep; k++) {
-                    ge_ds op = {0};
-                    sd_join(&op, dir.s, names[idx[k]]);
-                    unlink(op.s);
-                    ge_ds_free(&op);
-                }
-            free(idx);
-            for (size_t k = 0; k < nn; k++) free(names[k]);
-            free(names);
-        }
-    }
+    if (!error && cfg->dir) purge_local(r, dir.s);
     r->file = st_ds_take(&file);
     ge_ds_free(&slug);
     ge_ds_free(&name);
@@ -1544,15 +2063,7 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
         return;
     }
     if (cfg->remote) {
-        size_t bl = strlen(cfg->remote);
-        while (bl && cfg->remote[bl - 1] == '/') bl--;
-        r->rbase = st_strndup(cfg->remote, bl);
-        ge_ds t = {0};
-        st_ds_printf(&t, "%s/%s", r->rbase, r->name);
-        const char *a[] = {"copyto", r->file, t.s};
-        r->step = RS_COPY;
-        (void)rclone_go(r, a, 3);
-        ge_ds_free(&t);
+        send_remote(r);
         return;
     }
     r->st.ok = true;
@@ -1568,6 +2079,9 @@ struct st_bk_loop {
     size_t nex;
     struct event *timer;
     st_bk_run *run;
+    char **named;
+    size_t n_named;
+    reprise failed; /* archive faite mais pas envoyée */
 };
 
 static void loop_tick(evutil_socket_t fd, short what, void *arg);
@@ -1611,9 +2125,10 @@ static void run_done(void *arg, const st_bk_status *st)
     uint64_t every = (uint64_t)l->cfg->every_h * 3600;
     uint64_t wait;
     if (st->ok) {
-        st_log("info", "station_core::backup", "sauvegarde %s : %llu fichiers, %llu octets%s%s", st->file ? st->file : "",
+        st_log(st->error ? "warn" : "info", "station_core::backup",
+               "sauvegarde %s : %llu fichiers, %llu octets%s%s%s%s", st->file ? st->file : "",
                (unsigned long long)st->files, (unsigned long long)st->size, st->local ? ", copie locale" : "",
-               st->remote ? ", dépôt distant" : "");
+               st->remote ? ", dépôt distant" : "", st->error ? " ; " : "", st->error ? st->error : "");
         wait = every;
     } else {
         st_log("warn", "station_core::backup", "sauvegarde en échec : %s", st->error ? st->error : "?");
@@ -1633,11 +2148,33 @@ static void run_done(void *arg, const st_bk_status *st)
 static void loop_tick(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
-    (void)what;
     st_bk_loop *l = arg;
+    /* Dépôt en panne : jusqu'à la sauvegarde suivante (every_h), la même archive est renvoyée. En
+     * refaire une à chaque essai chasserait les copies des jours précédents. */
+    reprise again = l->failed;
+    l->failed = (reprise){0};
+    struct stat sb;
+    if (again.file && (!(what & EV_TIMEOUT) || mono_s() - again.mono_s >= (int64_t)l->cfg->every_h * 3600 ||
+                       lstat(again.file, &sb) != 0 || !S_ISREG(sb.st_mode)))
+        reprise_free(&again);
     l->run = st_backup_run_once(l->base, l->cfg, l->station, l->config_dir, l->state_dir,
                                 (const char *const *)l->exclude, l->nex, run_done, l);
-    if (!l->run) arm(l, 3600);
+    if (l->run && !st_backup_run_files(l->run, (const char *const *)l->named, l->n_named)) {
+        st_backup_run_cancel(l->run);
+        l->run = nullptr;
+    }
+    if (!l->run) {
+        reprise_free(&again);
+        arm(l, 3600);
+        return;
+    }
+    l->run->resend = again;
+    l->run->failed_to = &l->failed;
+}
+
+bool st_backup_loop_files(st_bk_loop *l, const char *const *named, size_t n)
+{
+    return names_dup(&l->named, &l->n_named, named, n);
 }
 
 st_bk_loop *st_backup_loop_start(struct event_base *base, const st_backup_config *cfg, const char *station,
@@ -1708,6 +2245,8 @@ void st_backup_loop_stop(st_bk_loop *l)
     free(l->state_dir);
     for (size_t k = 0; k < l->nex; k++) free(l->exclude[k]);
     free(l->exclude);
+    names_free(l->named, l->n_named);
+    reprise_free(&l->failed);
     free(l);
     status_clear();
 }

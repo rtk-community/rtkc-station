@@ -857,6 +857,13 @@ static int cmd_backup_now(const char *config, bool master, st_err *e)
     bk_wait w = {.base = eb};
     st_bk_run *r = eb ? st_backup_run_once(eb, &c.backup, c.name ? c.name : "", base.s, state.s, exp, nd, bk_done, &w)
                       : nullptr;
+    const char **nf = nullptr;
+    size_t n_nf = 0;
+    if (r && (!st_backup_config_files(&c, config, &nf, &n_nf) || !st_backup_run_files(r, nf, n_nf))) {
+        st_backup_run_cancel(r);
+        r = nullptr;
+    }
+    free(nf);
     if (r && !w.done) event_base_dispatch(eb);
     int rc = 0;
     if (!w.done) {

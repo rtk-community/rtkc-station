@@ -298,6 +298,12 @@ st_sd *st_sd_new(struct event_base *base, const st_config *cfg, const char *dir,
                                          (const char *const *)ex, nex);
         for (size_t k = 0; k < nex; k++) free(ex[k]);
         free(ex);
+        const char **nf = nullptr;
+        size_t n_nf = 0;
+        if (s->backup && (!st_backup_config_files(cfg, config_path, &nf, &n_nf) ||
+                          !st_backup_loop_files(s->backup, nf, n_nf)))
+            st_log("warn", "station_core", "sauvegarde : fichiers nommés par la configuration non suivis (mémoire)");
+        free(nf);
     }
     return s;
 }
