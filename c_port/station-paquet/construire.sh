@@ -35,7 +35,7 @@
 # apk dans un conteneur Alpine épinglé par son empreinte : aucun programme de l'architecture
 # visée n'est exécuté pendant la construction. Les versions des paquets Alpine utilisés sont
 # écrites dans CONSTRUCTION, avec le commit. Les licences des bibliothèques
-# liées sont dans licences/ : la construction s'arrête si une version posée par apk n'est pas
+# liées et du code réécrit d'après un autre projet sont dans licences/ : la construction s'arrête si une version posée par apk n'est pas
 # celle du texte gardé dans le dépôt, ou si un texte manque (tools/licences_paquet.py).
 #
 # Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings.

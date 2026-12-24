@@ -68,7 +68,8 @@ class Licences(unittest.TestCase):
         self.racine = self.t / "racine"
         (self.racine / "usr/lib").mkdir(parents=True)
         (self.racine / "usr/lib/libevent_core.a").touch()
-        self.paquets = "".join(sorted({f"{x[2]}-{x[3]}-r4\n" for x in self.lignes})) + "libgcc-14.2.0-r6\n"
+        poses = {f"{x[2]}-{x[3]}-r4\n" for x in self.lignes if x[2] != "-"}
+        self.paquets = "".join(sorted(poses)) + "libgcc-14.2.0-r6\n"
         (self.racine / ".paquets").write_text(self.paquets, encoding="utf-8")
         self.env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(self.t), "LC_ALL": "C.UTF-8",
                     "RACINE": str(self.racine), "FAUX_PROGRAMME": str(self.programme),
@@ -111,7 +112,7 @@ class Licences(unittest.TestCase):
         self.assertEqual(p.stdout, f"{self.archive()}\n")
         with tarfile.open(self.archive()) as a:
             noms = {n.split("/", 1)[1] for n in a.getnames() if "/licences/" in n}
-        self.assertEqual({x[1] for x in self.lignes}, {"musl", "libevent", "OpenSSL", "zlib", "libgcc"})
+        self.assertEqual({x[1] for x in self.lignes}, {"musl", "libevent", "OpenSSL", "zlib", "libgcc", "Decipede"})
         self.assertEqual(noms, {f"licences/{x[0]}" for x in self.lignes} | {"licences/versions.tsv"})
         p = self.controle()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -149,8 +150,17 @@ class Licences(unittest.TestCase):
         def nouvelle():
             self.ecrire_programme(APROPOS.replace('[["', '[["Jansson","2.14","MIT"],["', 1))
 
-        for quoi, message in ((absent, "openssl.txt absent"), (version, "en version 3.9.9"),
-                              (introuvable, "introuvable"), (nouvelle, "Jansson : bibliothèque liée sans texte")):
+        def sans_paquet():
+            # « Decipede » n'est pas une bibliothèque : son texte n'en couvre aucune.
+            self.ecrire_programme(APROPOS.replace('[["', '[["Decipede","1","BSD-3-Clause"],["', 1))
+
+        # Un texte ou une version en défaut arrête avant de compiler (make jamais lancé) ; une
+        # bibliothèque sans texte ne se voit que dans le programme construit.
+        for quoi, message, compile_ in ((absent, "openssl.txt absent", False),
+                                        (version, "en version 3.9.9", False),
+                                        (introuvable, "introuvable", False),
+                                        (nouvelle, "Jansson : bibliothèque liée sans texte", True),
+                                        (sans_paquet, "Decipede : bibliothèque liée sans texte", True)):
             with self.subTest(quoi.__name__):
                 self.doCleanups()
                 self.setUp()
@@ -159,10 +169,30 @@ class Licences(unittest.TestCase):
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(message, p.stderr)
                 self.assertFalse(self.archive().exists(), "aucune archive produite")
+                construit = self.t / "sortie/.construction-x86_64/build/rtkc-station"
+                self.assertEqual(construit.exists(), compile_, "programme compilé ou non")
 
     def test_textes_du_depot(self):
         p = self.lancer(sys.executable, "-I", str(DEPOT / "tools/licences_paquet.py"), "depot")
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_code_repris(self):
+        """Mentions que COPYRIGHT de musl ne donne pas, et celle du code réécrit d'après Decipede."""
+        def mots(t):
+            return " ".join(re.sub(r"(?m)^\s*(/\*|\*/|\*)?", " ", t).replace("*/", " ").split())
+
+        for f, droits in (("musl-memcpy-arm.txt", "Copyright (C) 2008 The Android Open Source Project"),
+                          ("decipede.txt", "Copyright (c) 2026, the decipede authors")):
+            with self.subTest(f):
+                self.assertIn(f, {x[0] for x in self.lignes})
+                t = mots((self.textes / f).read_text(encoding="utf-8"))
+                self.assertIn(droits, t)
+                self.assertIn("Redistributions in binary form must reproduce the above copyright notice", t)
+        c = (DEPOT / "c_port/station-majour/src/st_firmware_unicore.c").read_text(encoding="utf-8")
+        with self.subTest("st_firmware_unicore.c"):
+            self.assertIn("the decipede authors", c)
+            licence = (self.textes / "decipede.txt").read_text(encoding="utf-8")
+            self.assertIn(mots(licence.split("\nThird-party components")[0]), mots(c))
 
 
 if __name__ == "__main__":

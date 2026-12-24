@@ -20,6 +20,7 @@ from pathlib import Path
 
 TEXTES = Path(__file__).resolve().parent.parent / "c_port" / "station-paquet" / "licences"
 TABLE = "versions.tsv"
+SANS_PAQUET = "-"  # colonne « paquet Alpine » d'un code réécrit d'après un autre projet
 LIEES = "bibliothèques liées (page « À propos ») : "
 AIDE = "relever la version et son texte : docs/publication.md § 4"
 
@@ -62,7 +63,7 @@ def versions(liste, lignes):
     """La liste (sortie de `apk info -v`) porte chaque bibliothèque, à la version de son texte."""
     defauts, vus = [], set()
     for _, nom, paquet, version, _, _ in lignes:
-        if (paquet, version) in vus:
+        if paquet == SANS_PAQUET or (paquet, version) in vus:
             continue
         vus.add((paquet, version))
         motif = re.compile(rf"\s*{re.escape(paquet)}-([0-9][^-\s]*)-r[0-9]+\s*")
@@ -82,7 +83,7 @@ def liees(construction, lignes):
         noms = []
     if not noms:
         return ["CONSTRUCTION : liste des bibliothèques liées introuvable"]
-    connus = {nom for _, nom, _, _, _, _ in lignes}
+    connus = {nom for _, nom, paquet, _, _, _ in lignes if paquet != SANS_PAQUET}
     return [f"{n} : bibliothèque liée sans texte de licence ({AIDE})" for n in noms if n not in connus]
 
 
@@ -114,7 +115,8 @@ def main(args):
     for d in defauts:
         print(f"licences : {d}", file=sys.stderr)
     if not defauts:
-        print(f"licences : {', '.join(dict.fromkeys(f'{x[1]} {x[3]}' for x in lignes))} : conformes")
+        noms = dict.fromkeys(x[1] if x[2] == SANS_PAQUET else f"{x[1]} {x[3]}" for x in lignes)
+        print(f"licences : {', '.join(noms)} : conformes")
     return 1 if defauts else 0
 
 

@@ -18,7 +18,7 @@ posés par `apk` dans une image `alpine:3.22` épinglée par son empreinte
 
 | Composant | Origine | Version | Licence | Texte dans le paquet |
 |---|---|---|---|---|
-| musl (bibliothèque C) | https://musl.libc.org, paquet Alpine `musl-dev` | 1.2.5 | MIT | `licences/musl.txt` |
+| musl (bibliothèque C) | https://musl.libc.org, paquet Alpine `musl-dev` | 1.2.5 | MIT ; BSD-2-Clause pour la copie de mémoire sur ARM 32 bits (paquet armv7) | `licences/musl.txt`, `licences/musl-memcpy-arm.txt` (le premier cite cette seconde licence sans en donner le texte) |
 | libevent | https://libevent.org, paquets Alpine `libevent-dev`, `libevent-static` | 2.1.13 | BSD-3-Clause | `licences/libevent.txt` |
 | OpenSSL | https://openssl.org, paquets Alpine `openssl-dev`, `openssl-libs-static` | 3.5.10 | Apache-2.0 | `licences/openssl.txt` (OpenSSL 3.5.10 n'a pas de fichier `NOTICE`) |
 | zlib | https://zlib.net, paquets Alpine `zlib-dev`, `zlib-static` | 1.4 | Zlib | `licences/zlib.txt` |
@@ -45,9 +45,10 @@ Pour construire et essayer sur un PC (Ubuntu 24.04), les mêmes bibliothèques v
 | `oracle/crates/station-core/src/firmware_unicore.rs` et son port C `c_port/station-majour/src/st_firmware_unicore.c` : protocole du chargeur série des récepteurs Unicore UM980/UM982 (séquence d'entrée, XMODEM-1K et sa somme de contrôle), **réécrit** d'après Decipede (ce que dit la documentation du fichier Rust) | Decipede, https://github.com/philippebourcier/decipede (`src/um980_fw.c`) | commit **inconnu** (non noté à l'écriture) | BSD-3-Clause (« Copyright (c) 2026, the decipede authors ») | protocole décrit par Unicore, ou relevé sur un UM980 de banc |
 | `oracle/espace-rover/releve/data/raf20.bin` (avec sa notice `LISEZMOI.md`) : grille RAF20 de l'IGN, **lue seulement par un essai** de la référence Rust (`raf20_ecart_crete`, `oracle/crates/gnss-engine`) ; pas dans les programmes | IGN, https://geodesie.ign.fr/index.php?page=grilles, par PROJ-data (`fr_ign/fr_ign_RAF20.tif`, SHA-256 `dc0cc2a3…25605`) | version 2021, téléchargée le 05/11/2026 | Licence Ouverte Etalab 2.0 (source citée dans `LISEZMOI.md`) | rien : donnée de référence |
 
-Avis sur Decipede : la BSD-3 demande de garder sa mention de droits et son texte. Ils sont
-reproduits en entier en tête de `firmware_unicore.rs`. Le fichier C, port du fichier Rust, n'a pas
-encore cette mention d'origine : à ajouter de la même façon.
+Avis sur Decipede : la BSD-3 demande de garder sa mention de droits et son texte, dans les sources
+comme avec le programme. Ils sont reproduits en entier en tête de `firmware_unicore.rs` et de
+`st_firmware_unicore.c`, et le paquet porte le fichier de licence du projet
+(`licences/decipede.txt`, contrôlé comme ceux du § 1). Les paquets 1.0.0-rc.1 ne l'ont pas.
 
 Avis sur le socle GNSS en C (`c_port/src`, `c_port/engine/src`) : certains fichiers
 reproduisent, pour la parité au bit près avec la référence Rust, le comportement de la crate
