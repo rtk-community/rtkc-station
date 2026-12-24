@@ -14,18 +14,17 @@ OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO <ADRESSE-DE-TÉLÉCHARGEMENT>/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh
+sudo bash install.sh --version 1.0.0-rc.1
 ```
 
-`<ADRESSE-DE-TÉLÉCHARGEMENT>` : la page des publications (« Releases ») de ce dépôt,
-<https://github.com/rtk-community/rtkc-station/releases>. La version candidate 1.0.0-rc.1 y est
-publiée, mais `install.sh` n'est pas parmi ses fichiers à télécharger :
-prenez `deploy/station/install.sh` dans le dépôt. Le script télécharge le programme depuis cette même
-page des publications (autre source possible : variable `RTKC_RELEASES_URL`). Il n'y a pas encore de
-version définitive : sans numéro, le script ne trouve rien ; donnez celui de la version candidate
-(`sudo bash install.sh --version 1.0.0-rc.1`).
+La première ligne prend `install.sh` dans le dépôt, à l'étiquette de la version candidate
+1.0.0-rc.1 : le script n'est pas parmi les fichiers à télécharger d'une version. Il télécharge
+ensuite le programme depuis la page des publications (« Releases ») de ce dépôt,
+<https://github.com/rtk-community/rtkc-station/releases> (autre source possible : variable
+`RTKC_RELEASES_URL`). Il n'y a pas encore de version définitive : sans `--version`, le script ne
+trouve rien ; c'est pourquoi la commande donne le numéro de la version candidate.
 
 Ensuite, ouvrir `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
 position et le caster. Le code d'accès de l'assistant est dans `journalctl -u rtkc-station`.
@@ -85,18 +84,17 @@ For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO <DOWNLOAD-ADDRESS>/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # read it before running it
-sudo bash install.sh
+sudo bash install.sh --version 1.0.0-rc.1
 ```
 
-`<DOWNLOAD-ADDRESS>`: the releases page of this repository,
-<https://github.com/rtk-community/rtkc-station/releases>. The release candidate 1.0.0-rc.1 is
-published there, but `install.sh` is not among its downloadable files:
-take `deploy/station/install.sh` from the repository. The script downloads the program from that same
-releases page (another source can be set with the `RTKC_RELEASES_URL` variable). There is no final
-release yet: without a version number the script finds nothing; give the release candidate's number
-(`sudo bash install.sh --version 1.0.0-rc.1`).
+The first line takes `install.sh` from the repository, at the tag of the release candidate
+1.0.0-rc.1: the script is not among the downloadable files of a release. It then downloads the
+program from the releases page of this repository,
+<https://github.com/rtk-community/rtkc-station/releases> (another source can be set with the
+`RTKC_RELEASES_URL` variable). There is no final release yet: without `--version` the script finds
+nothing, which is why the command gives the release candidate's number.
 
 Then open `http://<machine address>:8080`: the wizard asks for the receiver, the position and the
 caster. The wizard access code is in `journalctl -u rtkc-station`.

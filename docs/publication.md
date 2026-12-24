@@ -10,9 +10,9 @@ une version **en brouillon**, que le public ne voit pas. Une personne la relit e
 main.
 
 **Aucune version sans signature.** Les paquets sont signés, et l'installation vérifie la
-signature avant d'installer. Tant que la clé de publication n'est pas créée et déposée
-(paragraphe 2), le flux refuse de créer une version, et les scripts d'installation refusent tout
-paquet publié.
+signature avant d'installer. Sans clé de publication créée et déposée (paragraphe 2), le flux
+refuse de créer une version, et les scripts d'installation refusent tout paquet publié. La clé
+est déposée depuis le 23 décembre 2026.
 
 **État de la clé de publication :** il est écrit à un seul endroit, la première ligne du
 paragraphe 8. La clé y est en service depuis le 23 décembre 2026. Si cette ligne disait
@@ -188,16 +188,15 @@ publication : sans eux, aucune version ne peut être créée.
    donne par un autre canal (de vive voix, par exemple) : c'est cette relecture qui garantit
    que la clé du dépôt est bien la sienne.
 
-   **Dans la même modification**, mettez à jour les textes qui disent que la clé n'existe pas
-   encore. Sans cela, la page que citent les notes d'une version dirait le contraire de ce que
-   le lecteur vient de télécharger :
-   - cette page, paragraphe 8, première ligne : remplacer « aucune pour l'instant… » par la clé
-     `ed25519:…` et sa date de mise en service ;
-   - cette page, paragraphe 7 : retirer le premier point (« La clé de publication n'existe pas
-     encore ») ou le réécrire au passé ;
-   - `CHANGELOG.md`, rubrique « À venir », ligne « Signature des paquets » : retirer « elle n'y
-     est pas encore » ;
-   - `docs/mission/constats.md`, note A2 : retirer « la clé de publication reste à créer ».
+   **Dans la même modification**, mettez à jour les textes qui citent la clé. Sans cela, la
+   page que citent les notes d'une version dirait le contraire de ce que le lecteur vient de
+   télécharger. Pour la première clé, c'est fait depuis le 23 décembre 2026 : les phrases qui
+   disaient que la clé n'existait pas encore ont été retirées. Pour un remplacement
+   (paragraphe 8) :
+   - cette page, paragraphe 8 : la nouvelle clé `ed25519:…` et sa date de mise en service, sur
+     la première ligne, et une ligne pour l'ancienne ;
+   - cette page, paragraphe 5 : la clé citée dans les commandes de vérification à la main ;
+   - `CHANGELOG.md`, rubrique « À venir » : une ligne qui dit le changement de clé et sa date.
 
    Puis contrôlez :
 
