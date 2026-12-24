@@ -48,6 +48,8 @@
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
       decoupage: "Découpage", horaire: "toutes les heures", quotidien: "tous les jours", pas: "Pas", tout: "toutes les mesures",
+      racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer", racTexte: function (a, b) {
+        return "Cet enregistrement garde aujourd’hui " + a + " jours. Ses fichiers de plus de " + b + " jours seront supprimés du boîtier, sans retour possible."; },
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
       ecart: "Écart qui déclenche une alerte (mm)", ecartHint: "Écart d'alerte fixé par la station : 30 mm d'un coup (alerte critique) ; 15 mm en plan ou 25 mm en hauteur sur 10 min (avertissement).",
@@ -105,6 +107,8 @@
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
       decoupage: "Split", horaire: "hourly", quotidien: "daily", pas: "Interval", tout: "every epoch",
+      racTitre: "Shorten the period?", racOui: "Shorten and delete", racTexte: function (a, b) {
+        return "This recording is kept " + a + " days today. Its files older than " + b + " days will be deleted from the box and cannot be recovered."; },
       jours: "Days kept", joursHint: "1 to 3650 days.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
       ecart: "Offset that triggers an alert (mm)", ecartHint: "Alert offset set by the station: 30 mm at once (critical alert); 15 mm horizontally or 25 mm vertically over 10 min (warning).",
@@ -572,13 +576,20 @@
     on("enregistrer", function () {
       var c = changements(lg, d, q);
       if (!c.length) { VR.oublier(k); o.rendre(); return; }
-      var soumis = Object.assign({}, VR.brouillon);
-      sauver(c, function () {
-        Object.keys(soumis).forEach(function (cle) {
-          if (cle.indexOf(k) === 0 && soumis[cle] === VR.brouillon[cle]) { delete VR.brouillon[cle]; }
+      // Une durée raccourcie fait supprimer des fichiers : dit et confirmé avant tout envoi.
+      var rec = enregistrement(q), rc = c.filter(function (x) { return x.op === "recording_set" && x.index !== undefined; })[0];
+      if (rec && rc && rc.keep_days < rec.keep_days) {
+        Vigie.confirmer(main, t.racTitre, t.racTexte(rec.keep_days, rc.keep_days), t.racOui, partir);
+      } else { partir(); }
+      function partir() {
+        var soumis = Object.assign({}, VR.brouillon);
+        sauver(c, function () {
+          Object.keys(soumis).forEach(function (cle) {
+            if (cle.indexOf(k) === 0 && soumis[cle] === VR.brouillon[cle]) { delete VR.brouillon[cle]; }
+          });
+          return VR.compter(k) === 0;
         });
-        return VR.compter(k) === 0;
-      });
+      }
     });
     on("type", function () {
       var numero = zone.querySelector("[data-numero]"), val = numero.value.trim();

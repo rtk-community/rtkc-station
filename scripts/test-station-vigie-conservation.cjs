@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Durée de conservation des enregistrements (pages « Disques et données » et « Récepteur N »), dans Chromium.
+// Les pages sont lues dans leur dossier et toutes les réponses de la Station sont simulées : aucune Station,
+// aucun réseau, aucun fichier supprimé. Vérifie : une durée par récepteur ; seuls les champs changés partent ;
+// une durée raccourcie se confirme d'abord ; rien ne part si les réglages ont changé entre-temps.
+// Lancé par « make test-station-reseau ».
+// Usage : node scripts/test-station-vigie-conservation.cjs --vigie c_port/station-reseau/vigie --pages PAGES.JS
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require('playwright-core')); }
+
+const arg = (n) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : null; };
+const VIGIE = arg('vigie'), PAGES = arg('pages'), BASE = 'http://127.0.0.1:9';
+if (!VIGIE || !PAGES) { console.error('usage : --vigie DOSSIER --pages PAGES.JS'); process.exit(2); }
+
+let n = 0, echecs = 0;
+function eq(obtenu, attendu, quoi) {
+  const a = JSON.stringify(obtenu), b = JSON.stringify(attendu);
+  n++;
+  if (a === b) { console.log('ok    ' + quoi); } else { echecs++; console.log('ÉCHEC ' + quoi + ' : ' + a + ' au lieu de ' + b); }
+}
+const ok = (cond, quoi) => eq(!!cond, true, quoi);
+
+const jour = (il_y_a) => new Date(Date.now() - il_y_a * 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+const rinex = (index, dir, keep_days, plus) => ({ kind: 'rinex', index, dir, keep_days, enabled: true, version: '3.04', period: 'hourly',
+  interval_s: 30, gzip: false, hatanaka: true, marker: 'ESSAI', push: 'depot:' + dir, label: 'rinex ' + dir, ...plus });
+const rtcm = (index, dir, keep_days, plus) => ({ kind: 'file', index, dir, keep_days, enabled: true, label: 'fichiers ' + dir, ...plus });
+
+// Station simulée : trois récepteurs aux durées différentes, le troisième avec un enregistrement suspendu.
+function station() {
+  const entree = (k) => [{ kind: 'serial', device: '/dev/ttyACM' + k, baud: 115200, label: 'série' }];
+  const s = { envois: [], coupures: 0, journaux: 30, pipelines: [
+    { id: 'toit', inputs: entree(0), station: {}, outputs: [rinex(0, 'r-toit', 7), rtcm(1, 'f-toit', 14)] },
+    { id: 'mat', inputs: entree(1), station: {}, outputs: [rinex(0, 'r-mat', 90)] },
+    { id: 'banc', inputs: entree(2), station: {}, outputs: [rinex(0, 'r-banc', 60, { enabled: false })] }] };
+  s.lire = (chemin) => {
+    const noms = { toit: 'Toit nord', mat: 'Mât sud', banc: 'Banc' };
+    if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id] })), max_receivers: 4 };
+    if (chemin === '/api/status') return { name: 'Essai', pipelines: s.pipelines.map((q) => ({ id: q.id, outputs: [] })) };
+    if (chemin === '/api/login') return { configured: true, logged_in: true };
+    if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: [], ports: [] };
+    if (chemin === '/api/vigie/settings') return { journaux_jours: s.journaux };
+    if (chemin === '/api/records') {
+      const d = [1, 30, 80].map((j) => ({ day: jour(j), size: 2000000, files: [] }));
+      return { partial: false, recordings: s.pipelines.flatMap((q) => q.outputs.map((o) => ({ pipeline: q.id, index: o.index,
+        kind: o.kind === 'rinex' ? 'rinex' : 'rtcm', keep_days: o.keep_days, dir: o.dir, size: 6000000, days: d, unavailable: false }))) };
+    }
+    return {};
+  };
+  s.ecrire = (chemin, corps) => {
+    s.envois.push([chemin, corps]);
+    const c = corps.change;
+    if (chemin === '/api/vigie/settings') { s.journaux = corps.journaux_jours; return {}; }
+    s.pipelines.find((q) => q.id === c.pipeline).outputs.find((o) => o.index === c.index).keep_days = c.keep_days;
+    s.coupures = 1; // la Station redémarre : une lecture d'état refusée, puis elle revient
+    return { applied: true, what: 'essai', restart_in_s: 1 };
+  };
+  return s;
+}
+
+async function ouvrir(nav, s, page, langue) {
+  const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: langue });
+  await ctx.addInitScript((l) => localStorage.setItem('rtkc.lang', l), langue);
+  const pr = await ctx.newPage();
+  pr.setDefaultTimeout(15000);
+  pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
+  await ctx.route('**/*', (r) => {
+    const q = r.request(), u = new URL(q.url());
+    if (u.origin !== BASE) return r.abort();
+    if (u.pathname.startsWith('/api/')) {
+      if (q.method() !== 'GET') return r.fulfill({ json: s.ecrire(u.pathname, q.postDataJSON()) });
+      if (u.pathname === '/api/status' && s.coupures > 0) { s.coupures--; return r.fulfill({ status: 503, json: {} }); }
+      return r.fulfill({ json: s.lire(u.pathname) });
+    }
+    const nom = path.basename(u.pathname), f = nom === 'pages.js' ? PAGES : path.join(VIGIE, nom);
+    return fs.existsSync(f) ? r.fulfill({ path: f }) : r.fulfill({ status: 404, body: '' });
+  });
+  await pr.goto(BASE + '/vigie/' + page);
+  const bloc = pr.locator('[data-lang="' + langue + '"]');
+  await bloc.locator('main').waitFor();
+  return { ctx, bloc, main: bloc.locator('main') };
+}
+
+const FEN = '.voile';
+const valeurs = (main) => main.locator('[data-rinex]').evaluateAll((l) => l.map((x) => [
+  document.querySelector('label[for="' + x.id + '"]').textContent.trim(), x.value]));
+const champ = (main, pipeline, index) => main.locator('[data-pipeline="' + pipeline + '"][data-index="' + index + '"]');
+// Fenêtre de résultat, une fois tout envoyé (jamais la fenêtre d'attente, qui n'a pas de bouton).
+async function resultat(bloc) {
+  const f = bloc.locator(FEN).filter({ has: bloc.page().locator('.res') }).filter({ has: bloc.page().locator('[data-fermer]') });
+  await f.waitFor();
+  const texte = await f.innerText();
+  await f.locator('[data-fermer]').click();
+  return texte;
+}
+
+async function disques(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  const enregistrer = () => main.locator('[data-enregistrer]').click(), q = bloc.locator(FEN);
+  eq(await valeurs(main), [['1 · Toit nord · Fichiers RINEX (jours)', '7'], ['2 · Mât sud · Fichiers RINEX (jours)', '90'],
+    ['3 · Banc · Fichiers RINEX (jours) · suspendu', '60'], ['1 · Toit nord · RTCM brut (jours)', '14']], 'disques : une durée par récepteur');
+
+  // Journaux seuls changés : aucun enregistrement n'est touché.
+  await main.locator('#garderJournaux').fill('60');
+  await enregistrer();
+  await resultat(bloc);
+  eq(s.envois, [['/api/vigie/settings', { journaux_jours: 60 }]], 'journaux seuls changés : seuls les journaux partent');
+  eq(s.pipelines.map((x) => x.outputs[0].keep_days), [7, 90, 60], 'journaux seuls changés : la durée de chaque récepteur reste');
+  if (echecs) { await ctx.close(); return; } // page d'avant la correction : la suite n'a pas de champ par récepteur
+
+  // Durée raccourcie : dite avec le récepteur et la quantité, annulable, puis envoyée pour lui seul.
+  s.envois = [];
+  await champ(main, 'mat', 0).fill('20');
+  await enregistrer();
+  await q.locator('[data-ok]').waitFor();
+  const dit = await q.innerText();
+  ok(dit.includes('2 · Mât sud') && dit.includes('90 → 20 jours') && dit.includes('2 jours de fichiers à supprimer (4 Mo)'), 'durée raccourcie : récepteur, durées et quantité annoncés');
+  ok(!dit.includes('Toit nord') && !dit.includes('Banc'), 'durée raccourcie : les autres récepteurs ne sont pas cités');
+  eq(s.envois, [], 'durée raccourcie : rien ne part avant la confirmation');
+  await q.locator('[data-fermer]').click();
+  await q.waitFor({ state: 'detached' });
+  eq(s.envois, [], 'durée raccourcie puis annulée : rien ne part');
+  await champ(main, 'mat', 0).fill('20');
+  await enregistrer();
+  await q.locator('[data-ok]').click();
+  ok((await resultat(bloc)).includes('2 · Mât sud · Fichiers RINEX (jours) : 90 → 20 jours'), 'résultat : le récepteur réglé est nommé');
+  eq(s.envois, [['/api/settings/apply', { change: { op: 'recording_set', pipeline: 'mat', index: 0, kind: 'rinex', keep_days: 20, version: '3.04',
+    period: 'hourly', interval_s: 30, gzip: false, hatanaka: true, marker: 'ESSAI', dir: 'r-mat', push: 'depot:r-mat' } }]],
+  'durée confirmée : un seul envoi, avec les autres réglages de la sortie');
+
+  // Durée allongée : rien à supprimer, donc pas de question.
+  s.envois = [];
+  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="mat"]').value === '20');
+  await champ(main, 'toit', 1).fill('40');
+  await enregistrer();
+  await resultat(bloc);
+  eq(s.envois.map((x) => [x[1].change.pipeline, x[1].change.index, x[1].change.keep_days]), [['toit', 1, 40]], 'durée allongée : envoyée sans question');
+
+  // Journaux raccourcis : les vieilles lignes partent tout de suite, donc confirmés aussi.
+  s.envois = [];
+  await main.locator('#garderJournaux').fill('10');
+  await enregistrer();
+  await q.locator('[data-ok]').waitFor();
+  ok((await q.innerText()).includes('lignes de plus de 10 jours'), 'journaux raccourcis : annoncés');
+  eq(s.envois, [], 'journaux raccourcis : rien avant la confirmation');
+  await q.locator('[data-ok]').click();
+  await resultat(bloc);
+  eq(s.envois, [['/api/vigie/settings', { journaux_jours: 10 }]], 'journaux raccourcis : envoyés après la confirmation');
+
+  // Réglages changés ailleurs entre l'affichage et l'envoi : rien ne part.
+  s.envois = [];
+  await champ(main, 'banc', 0).fill('100');
+  s.pipelines[2].outputs[0].keep_days = 365;
+  await enregistrer();
+  ok((await resultat(bloc)).includes('Rien n\'a été envoyé'), 'réglages changés ailleurs : dit');
+  eq(s.envois, [], 'réglages changés ailleurs : rien ne part');
+
+  // Valeur refusée par la page, puis aucun changement.
+  await champ(main, 'toit', 0).fill('0');
+  await enregistrer();
+  ok((await resultat(bloc)).includes('Entre 1 et 3650 jours'), 'durée 0 : refusée');
+  await enregistrer();
+  ok((await resultat(bloc)).includes('Aucun changement'), 'rien de changé : dit');
+  eq(s.envois, [], 'durée refusée ou inchangée : rien ne part');
+  await ctx.close();
+}
+
+async function unSeul(nav) {
+  const s = station();
+  s.pipelines = [s.pipelines[0]];
+  s.pipelines[0].outputs.push(rinex(2, 'r-toit-2', 20));
+  const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'en');
+  eq(await valeurs(main), [['RINEX files (days) · r-toit', '7'], ['RINEX files (days) · r-toit-2', '20'], ['Raw RTCM (days)', '14']],
+    'un récepteur, deux enregistrements RINEX : le dossier les distingue');
+  if (await champ(main, 'toit', 2).count()) {
+    await champ(main, 'toit', 2).fill('5');
+    await main.locator('[data-enregistrer]').click();
+    const q = bloc.locator(FEN);
+    await q.locator('[data-ok]').waitFor();
+    ok((await q.innerText()).includes('2 days of files to delete'), 'anglais : quantité à supprimer annoncée');
+  }
+  await ctx.close();
+}
+
+async function recepteur(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'reglages-r2.html', 'fr');
+  const jours = main.locator('[data-k="mat:keep_days"]'), dlg = bloc.locator('dialog.voile[open]');
+  const saisir = async (v) => { await jours.fill(v); await jours.press('Tab'); await main.locator('[data-ra="enregistrer"]').first().click(); };
+  await saisir('15');
+  await dlg.waitFor({ timeout: 4000 }).catch(() => {});
+  eq(s.envois, [], 'récepteur 2, durée raccourcie : rien ne part avant la confirmation');
+  if (!(await dlg.count())) { await ctx.close(); return; }
+  ok(/90 jours.*plus de 15 jours seront supprimés/.test(await dlg.innerText()), 'récepteur 2 : suppression annoncée');
+  await dlg.locator('[data-non]').click();
+  eq(s.envois, [], 'récepteur 2, annulé : rien ne part');
+  eq(await jours.inputValue(), '15', 'récepteur 2, annulé : la saisie reste');
+  await main.locator('[data-ra="enregistrer"]').first().click();
+  await dlg.locator('[data-oui]').click();
+  await bloc.page().waitForFunction(() => !document.querySelector('[data-ra="enregistrer"]'));
+  eq(s.envois.map((x) => [x[1].change.op, x[1].change.pipeline, x[1].change.keep_days]), [['recording_set', 'mat', 15]], 'récepteur 2, confirmé : un seul envoi');
+  s.envois = [];
+  await saisir('120');
+  await bloc.page().waitForFunction(() => !document.querySelector('[data-ra="enregistrer"]'));
+  eq(s.envois.map((x) => x[1].change.keep_days), [120], 'récepteur 2, durée allongée : envoyée sans question');
+  await ctx.close();
+}
+
+(async () => {
+  const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
+  try {
+    for (const f of [disques, unSeul, recepteur]) { await f(nav); }
+  } finally { await nav.close(); }
+  console.log(`${n} vérifications, ${echecs} échec(s)`);
+  process.exit(echecs ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

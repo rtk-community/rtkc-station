@@ -399,6 +399,11 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq((await rq.post(base + '/api/vigie/settings', { data: { journaux_jours: 3 } })).status(), 422, 'journaux : 3 jours refusé par la Station (422)');
       await main.locator('#garderJournaux').fill('30');
       await main.locator('[data-enregistrer]').click();
+      // Sans limite puis 30 jours : des lignes seront ôtées, la page le dit et attend la confirmation.
+      await dlg().locator('[data-ok]').waitFor({ timeout: 20000 });
+      ok((await dlg().innerText()).includes('lignes de plus de 30 jours'), 'journaux raccourcis : annoncé avant l\'envoi');
+      ok((await lire('/api/vigie/settings')).journaux_jours !== 30, 'journaux raccourcis : rien enregistré avant la confirmation');
+      await dlg().locator('[data-ok]').click();
       await fr.locator('.app > .voile .res h2').waitFor();
       ok((await fr.locator('.app > .voile .res').innerText()).includes('gardés 30 jours'), 'journaux : 30 jours enregistrés (fenêtre)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
@@ -436,15 +441,22 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await dlg().locator('[data-fermer]').first().click();
       {
         // Durée de conservation : la Station applique, redémarre, revient ; les autres champs restent.
+        // Un champ par récepteur : seul le premier change, l'autre garde sa durée.
+        const autre = cfg.pipelines[1], i2 = autre.outputs.find((x) => x.kind === 'file');
+        eq(await main.locator('[data-rinex="0"]').count(), cfg.pipelines.length, 'conservation : un champ par récepteur');
         await main.locator('#garderRtcm').fill(String(out.keep_days - 1));
-        relance = true;
         await main.locator('[data-enregistrer]').click();
+        await dlg().locator('[data-ok]').waitFor({ timeout: 20000 });
+        ok((await dlg().innerText()).includes(out.keep_days + ' → ' + (out.keep_days - 1) + ' jours'), 'conservation raccourcie : annoncée avant l\'envoi');
+        relance = true;
+        await dlg().locator('[data-ok]').click();
         await fr.locator('.app > .voile .res h2').filter({ hasText: 'Durées enregistrées' }).waitFor({ timeout: 120000 });
         ok(true, 'conservation : enregistrée, Station revenue');
         relance = false;
         await connexion();
         const apres = (await lire('/api/settings')).pipelines;
-        ok(apres.every((p) => p.outputs.find((x) => x.kind === 'file').keep_days === out.keep_days - 1), 'conservation : ' + (out.keep_days - 1) + ' jours sur chaque sortie (/api/settings)');
+        eq(apres[0].outputs.find((x) => x.kind === 'file').keep_days, out.keep_days - 1, 'conservation : ' + (out.keep_days - 1) + ' jours pour le récepteur changé (/api/settings)');
+        eq(apres[1].outputs.find((x) => x.kind === 'file').keep_days, i2.keep_days, 'conservation : durée de l\'autre récepteur gardée');
         ok(apres.every((p) => /^archives-/.test(p.outputs.find((x) => x.kind === 'file').dir)), 'conservation : dossier de chaque sortie gardé');
       }
       {

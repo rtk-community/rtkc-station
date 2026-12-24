@@ -2,8 +2,10 @@
 // Interface Vigie de la Station C : onglet « Système », sous-onglet « Disques et données ». Design : dessin
 // systeme-disques.html (generateur/subpages.py sys_disques) et ses fenêtres systeme-place-confirmer, -faite, -echec
 // (complements.py place). Sources : /api/system (disques, volumes, place des données), /api/diagnostics (disques USB),
-// /api/records (taille des enregistrements par sortie), /api/settings (durées de conservation). Actions : « Enregistrer »
-// les durées (POST /api/settings/apply recording_set, une sortie à la fois : la Station redémarre après chacune), « Faire
+// /api/records (taille des enregistrements par sortie), /api/settings (durées de conservation). « Durée de
+// conservation » : un champ par enregistrement, avec le nom de son récepteur ; seuls les champs changés sont envoyés,
+// et une durée raccourcie se confirme d'abord (elle fait supprimer des fichiers). Actions : « Enregistrer » les
+// durées (POST /api/settings/apply recording_set, une sortie à la fois : la Station redémarre après chacune), « Faire
 // de la place » (POST /api/records/purge, aperçu propre au C puis suppression confirmée). « Journaux (jours) » : durée de
 // conservation des journaux de la Station (états, réglages, conseils, corrections, micrologiciel), propre au C (POST
 // /api/vigie/settings journaux_jours, purge tout de suite puis chaque jour ; vide : sans limite de durée) ; les journaux
@@ -30,7 +32,14 @@
       sansLimite: "sans limite", journauxNote: "Journaux de la Station : états, réglages, conseils, corrections, micrologiciel (vide : sans limite de durée). Les journaux du système (journald) se règlent sur la machine.",
       journauxMal: "Journaux : vide (sans limite) ou de 7 à 3650 jours.", journauxFait: function (n) { return n ? "Journaux de la Station gardés " + n + " jours ; les lignes plus vieilles sont ôtées." : "Journaux de la Station gardés sans limite de durée."; }, aucune: "aucune sortie", enregistrer: "Enregistrer", fairePlace: "Faire de la place maintenant",
       joursMal: "Entre 1 et 3650 jours.", rienChange: "Aucun changement.", enregistre: "Durées enregistrées",
-      enregistreTexte: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " réglée" + (n > 1 ? "s" : "") + ". La Station a redémarré après chaque changement."; },
+      enregistreTexte: function (l) { return l.join(" ; ") + ". La Station a redémarré après chaque changement."; },
+      suspendu: "suspendu", passe: function (nom, a, b) { return nom + " : " + a + " → " + b + " jours"; },
+      racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer",
+      racTexte: "Les fichiers plus vieux que la nouvelle durée seront supprimés du boîtier, sans retour possible :",
+      racPerdu: function (j, t) { return j ? j + " jour" + (j > 1 ? "s" : "") + " de fichiers à supprimer (" + t + ")" : "aucun jour aussi vieux aujourd'hui"; },
+      racInconnu: "la quantité à supprimer ne se lit pas",
+      racJournaux: function (n) { return "Journaux de la Station : lignes de plus de " + n + " jours ôtées tout de suite"; },
+      ailleurs: "Les réglages ont changé entre-temps. Rien n'a été envoyé : relisez les durées, puis recommencez.",
       enCours: function (k, n) { return "Sortie " + k + " sur " + n + " : la Station redémarre…"; }, refusEnr: "Durée non enregistrée",
       retourAbsent: "La Station n'est pas revenue après son redémarrage dans le temps prévu.",
       pTitre: "Faire de la place ?", pLecture: "Calcul de ce qui serait supprimé…",
@@ -66,7 +75,14 @@
       sansLimite: "no limit", journauxNote: "Station logs: states, settings, advice, corrections, firmware (empty: no time limit). System logs (journald) are set on the machine.",
       journauxMal: "Logs: empty (no limit) or 7 to 3650 days.", journauxFait: function (n) { return n ? "Station logs kept " + n + " days; older lines are removed." : "Station logs kept with no time limit."; }, aucune: "no output", enregistrer: "Save", fairePlace: "Free up space now",
       joursMal: "Between 1 and 3650 days.", rienChange: "No change.", enregistre: "Periods saved",
-      enregistreTexte: function (n) { return n + " output" + (n > 1 ? "s" : "") + " set. The Station restarted after each change."; },
+      enregistreTexte: function (l) { return l.join("; ") + ". The Station restarted after each change."; },
+      suspendu: "suspended", passe: function (nom, a, b) { return nom + ": " + a + " → " + b + " days"; },
+      racTitre: "Shorten the period?", racOui: "Shorten and delete",
+      racTexte: "Files older than the new period will be deleted from the box and cannot be recovered:",
+      racPerdu: function (j, t) { return j ? j + " day" + (j > 1 ? "s" : "") + " of files to delete (" + t + ")" : "no day that old today"; },
+      racInconnu: "the amount to delete cannot be read",
+      racJournaux: function (n) { return "Station logs: lines older than " + n + " days removed right away"; },
+      ailleurs: "The settings changed in the meantime. Nothing was sent: check the periods, then try again.",
       enCours: function (k, n) { return "Output " + k + " of " + n + ": the Station restarts…"; }, refusEnr: "Period not saved",
       retourAbsent: "The Station did not come back after its restart in the expected time.",
       pTitre: "Free up space?", pLecture: "Working out what would be deleted…",
@@ -163,21 +179,30 @@
       '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst, "c5");
   }
 
-  // Durée commune affichée : celle de la première sortie du genre (chaque sortie a la sienne).
-  function duree(p, rinex) {
-    var s = sorties(p).filter(function (x) { return (x.o.kind === "rinex") === rinex; })[0];
-    return s ? nb(s.o.keep_days) : null;
+  // Un champ par enregistrement du genre, avec sa propre durée. Le nom du récepteur est écrit dès qu'il y en a
+  // plusieurs, le dossier dès qu'un récepteur a deux enregistrements du même genre.
+  function champsDuree(lg, d, rinex) {
+    var t = T[lg], p = d.page || {}, base = rinex ? "garderRinex" : "garderRtcm", nom = rinex ? t.fRinex : t.fRtcm;
+    var plusieurs = (p.cfg && Array.isArray(p.cfg.pipelines) ? p.cfg.pipelines : []).length > 1;
+    var s = sorties(p).filter(function (x) { return (x.o.kind === "rinex") === rinex; });
+    if (!s.length) { return S.field(nom, t.aucune, { id: base, attr: " disabled" }); }
+    return s.map(function (x, k) {
+      var freres = s.filter(function (y) { return y.pipeline === x.pipeline; }).length > 1;
+      var titre = (plusieurs ? nomRecepteur(d, x.pipeline) + " · " : "") + nom + (freres ? " · " + x.o.dir : "") +
+        (x.o.enabled === false ? " · " + t.suspendu : "");
+      return S.field(titre, String(x.o.keep_days), { id: base + (k ? k + 1 : ""), attr: ' inputmode="numeric" data-rinex="' + (rinex ? 1 : 0) +
+        '" data-pipeline="' + esc(x.pipeline) + '" data-index="' + x.o.index + '" data-dir="' + esc(x.o.dir) + '"' });
+    }).join("");
   }
   function plusCourte(p) {
     var m = null;
     sorties(p).forEach(function (x) { var k = nb(x.o.keep_days); if (k !== null && (m === null || k < m)) { m = k; } });
     return m === null ? 30 : m;
   }
-  function conservation(lg, p) {
-    var t = T[lg], r = duree(p, true), c = duree(p, false), jj = p.vg ? nb(p.vg.journaux_jours) : null;
+  function conservation(lg, d) {
+    var t = T[lg], p = d.page || {}, jj = p.vg ? nb(p.vg.journaux_jours) : null;
     return S.card("clock", t.conservation, "", '<div class="fg fg3">' +
-      S.field(t.fRinex, r !== null ? String(r) : t.aucune, { id: "garderRinex", attr: r !== null ? ' inputmode="numeric" data-rinex="1"' : " disabled" }) +
-      S.field(t.fRtcm, c !== null ? String(c) : t.aucune, { id: "garderRtcm", attr: c !== null ? ' inputmode="numeric" data-rinex="0"' : " disabled" }) +
+      champsDuree(lg, d, true) + champsDuree(lg, d, false) +
       S.field(t.fJournaux, jj ? String(jj) : "", { id: "garderJournaux", attr: p.vg ? ' inputmode="numeric" placeholder="' + esc(t.sansLimite) + '" title="' + esc(t.journauxNote) + '"' : ' disabled title="' + esc(t.journauxNote) + '"' }) + "</div>" +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">' + S.btn(t.enregistrer, "check", "ghost", null, " data-enregistrer") + S.btn(t.fairePlace, "stop", "ghost", null, " data-place") + "</div>", "c12");
   }
@@ -205,7 +230,7 @@
 
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + disques(lg, p) + usage(lg, p) + conservation(lg, p) + "</div>" +
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + disques(lg, p) + usage(lg, p) + conservation(lg, d) + "</div>" +
       "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + volumes(lg, p) + ssd(lg, p) + "</div>";
     return S.inks(S.svgvars(html));
   }
@@ -296,44 +321,86 @@
       }
     });
   }
+  // Jours d'une sortie que la purge supprimera : plus vieux que `jours`, en UTC, comme la Station.
+  function perdus(rec, x, jours, lg) {
+    var t = T[lg], limite = new Date(Date.now() - jours * 86400000).toISOString().slice(0, 10).replace(/-/g, "");
+    var r = (rec && Array.isArray(rec.recordings) ? rec.recordings : []).filter(function (y) {
+      return y.pipeline === x.pipeline && y.index === x.o.index;
+    })[0];
+    if (!r || r.unavailable || rec.partial || !Array.isArray(r.days)) { return t.racInconnu; }
+    var vieux = r.days.filter(function (j) { return j.day < limite; }), somme = 0;
+    vieux.forEach(function (j) { somme += nb(j.size) || 0; });
+    return t.racPerdu(vieux.length, S.taille(somme, lg));
+  }
   function enregistrer(o, d, main) {
     var lg = o.langue(), t = T[lg], p = d.page || {};
-    var voulu = {};
-    var mal = false;
+    var refus = function (texte) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, texte, S.fermerBtn(lg, true))); };
+    var changes = [], mal = false;
+    // Seuls les champs que la personne a changés (valeur différente de celle affichée par la Station).
     main.querySelectorAll("[data-rinex]").forEach(function (f) {
       var v = Number(f.value.trim());
-      if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) { mal = true; f.setAttribute("aria-invalid", "true"); } else { voulu[f.getAttribute("data-rinex")] = v; }
+      if (f.value === f.defaultValue) { return; }
+      if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) { mal = true; f.setAttribute("aria-invalid", "true"); return; }
+      var x = { pipeline: f.getAttribute("data-pipeline"), index: Number(f.getAttribute("data-index")), dir: f.getAttribute("data-dir"),
+        rinex: f.getAttribute("data-rinex") === "1", avant: Number(f.defaultValue), jours: v, nom: main.querySelector('label[for="' + f.id + '"]').textContent.trim() };
+      if (x.avant !== v) { changes.push(x); }
     });
-    if (mal) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.joursMal, S.fermerBtn(lg, true))); return; }
+    if (mal) { refus(t.joursMal); return; }
     // Journaux de la Station (propre au C) : vide ou 0 = sans limite, sinon 7 à 3650 jours.
-    var fj = main.querySelector("#garderJournaux"), jv = null;
-    if (fj && !fj.disabled && p.vg) {
+    var fj = main.querySelector("#garderJournaux"), jv = null, jav = 0;
+    if (fj && !fj.disabled && p.vg && fj.value !== fj.defaultValue) {
       var js = fj.value.trim(), jn = js === "" ? 0 : Number(js);
-      if (!(Number.isInteger(jn) && (jn === 0 || (jn >= 7 && jn <= 3650)))) { fj.setAttribute("aria-invalid", "true"); S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.journauxMal, S.fermerBtn(lg, true))); return; }
-      if (jn !== nb(p.vg.journaux_jours)) { jv = jn; }
+      if (!(Number.isInteger(jn) && (jn === 0 || (jn >= 7 && jn <= 3650)))) { fj.setAttribute("aria-invalid", "true"); refus(t.journauxMal); return; }
+      jav = Number(fj.defaultValue) || 0;
+      if (jn !== jav) { jv = jn; }
     }
-    var aFaire = sorties(p).filter(function (x) {
-      var k = x.o.kind === "rinex" ? "1" : "0";
-      return voulu[k] !== undefined && nb(x.o.keep_days) !== voulu[k];
-    });
-    if (!aFaire.length && jv === null) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, t.rienChange, S.fermerBtn(lg, true))); return; }
-    var k = 0;
-    function suivant() {
-      if (k >= aFaire.length) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, aFaire.length ? t.enregistreTexte(aFaire.length) : t.journauxFait(jv), S.fermerBtn(lg, true))); return; }
-      var x = aFaire[k], out = x.o, rinex = out.kind === "rinex";
-      var ch = { op: "recording_set", pipeline: x.pipeline, index: out.index, kind: rinex ? "rinex" : "rtcm", keep_days: voulu[rinex ? "1" : "0"] };
-      ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (c) { if (out[c] !== undefined && out[c] !== null) { ch[c] = out[c]; } });
-      S.ouvrir(o, S.resultatHtml("warn", t.conservation, t.enCours(k + 1, aFaire.length), ""), null, true);
-      o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
-        return attendreRetour().then(function () { k++; suivant(); }, function () { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.retourAbsent, S.fermerBtn(lg, true))); });
-      }, function (e) {
-        S.ouvrir(o, S.resultatHtml("err", t.refusEnr, S.message(e), S.fermerBtn(lg, true)));
+    if (!changes.length && jv === null) { S.ouvrir(o, S.resultatHtml("ok", t.enregistre, t.rienChange, S.fermerBtn(lg, true))); return; }
+    if (!changes.length) { demander([], null); return; }
+    // recording_set remplace toute la sortie : les réglages sont relus avant l'envoi, et rien ne part si l'enregistrement
+    // n'est plus celui de la page.
+    Promise.all([o.api("/api/settings"), lire(o.api, "/api/records")]).then(function (r) {
+      var s = sorties({ cfg: r[0] });
+      var pareils = changes.every(function (c) {
+        var x = s.filter(function (y) { return y.pipeline === c.pipeline && y.o.index === c.index; })[0];
+        c.sortie = x;
+        return x && (x.o.kind === "rinex") === c.rinex && x.o.dir === c.dir && nb(x.o.keep_days) === c.avant;
+      });
+      if (!pareils) { refus(t.ailleurs); return; }
+      demander(changes, r[1]);
+    }).catch(function (e) { refus(S.message(e)); });
+
+    // Une durée raccourcie fait supprimer des fichiers (ou des lignes de journal) : dit et confirmé avant tout envoi.
+    function demander(liste, rec) {
+      var l = liste.filter(function (c) { return c.jours < c.avant; }).map(function (c) {
+        return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg);
+      });
+      if (jv && (!jav || jv < jav)) { l.push(t.racJournaux(jv)); }
+      if (!l.length) { envoyer(liste); return; }
+      var corps = "<p>" + esc(t.racTexte) + "</p><ul>" + l.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
+      S.ouvrir(o, S.fenetreHtml(t.racTitre, corps, S.annulerBtn(lg) + S.btn(t.racOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
+        var ok = dl.querySelector("[data-ok]");
+        ok.addEventListener("click", function () { ok.disabled = true; envoyer(liste); });
       });
     }
-    if (jv === null) { suivant(); return; }
-    o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(suivant, function (e) {
-      S.ouvrir(o, S.resultatHtml("err", t.refusEnr, S.message(e), S.fermerBtn(lg, true)));
-    });
+    function envoyer(liste) {
+      var k = 0;
+      function suivant() {
+        if (k >= liste.length) {
+          var dit = (jv === null ? [] : [t.journauxFait(jv)]).concat(liste.length ? [t.enregistreTexte(liste.map(function (c) { return t.passe(c.nom, c.avant, c.jours); }))] : []);
+          S.ouvrir(o, S.resultatHtml("ok", t.enregistre, dit.join(" "), S.fermerBtn(lg, true)));
+          return;
+        }
+        var c = liste[k], out = c.sortie.o;
+        var ch = { op: "recording_set", pipeline: c.pipeline, index: c.index, kind: c.rinex ? "rinex" : "rtcm", keep_days: c.jours };
+        ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (n) { if (out[n] !== undefined && out[n] !== null) { ch[n] = out[n]; } });
+        S.ouvrir(o, S.resultatHtml("warn", t.conservation, t.enCours(k + 1, liste.length), ""), null, true);
+        o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
+          return attendreRetour().then(function () { k++; suivant(); }, function () { refus(t.retourAbsent); });
+        }, function (e) { refus(S.message(e)); });
+      }
+      if (jv === null) { suivant(); return; }
+      o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(suivant, function (e) { refus(S.message(e)); });
+    }
   }
 
   // ---- Déplacement vers un SSD (ancien écran, system.js) : POST /api/system/storage status,
