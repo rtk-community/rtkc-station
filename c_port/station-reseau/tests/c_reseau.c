@@ -256,6 +256,7 @@ static void c_police(void)
 }
 
 void run_c_vigie(void);
+void run_c_resolve(void);
 
 void run_c_specific(void)
 {
@@ -264,4 +265,5 @@ void run_c_specific(void)
     c_smtp_une_ligne();
     c_smtp_lent();
     c_police();
+    run_c_resolve();
 }

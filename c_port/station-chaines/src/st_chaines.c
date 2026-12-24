@@ -647,9 +647,8 @@ static void in_tcp_done(void *arg, struct bufferevent *bev, const char *err)
 {
     in_rt *r = arg;
     r->tcp = nullptr;
-    event_del(r->timer);
     if (!bev) {
-        in_session_end(r, err);
+        in_session_end(r, err ? err : "délai de connexion dépassé");
         return;
     }
     in_stream(r, bev);
@@ -811,8 +810,6 @@ static void in_connect(in_rt *r)
     }
     case ST_IN_TCP:
         r->tcp = st_tcp_connect(c->base, in->address, in_tcp_done, r);
-        r->next = 4;
-        timer_in(r->timer, 10000);
         if (!r->tcp) in_session_end(r, "Cannot allocate memory (os error 12)");
         return;
     case ST_IN_NTRIP: {
@@ -861,11 +858,6 @@ static void in_timer_cb(evutil_socket_t fd, short what, void *arg)
     case 1: in_connect(r); break;
     case 2: in_file_step(r); break;
     case 3: in_file_pass(r); break;
-    case 4:
-        st_tcp_cancel(r->tcp);
-        r->tcp = nullptr;
-        in_session_end(r, "délai de connexion dépassé");
-        break;
     case 5: {
         /* recul écoulé : `wait = (wait * 2).min(30 s)` puis boucle */
         r->wait_ms = r->wait_ms * 2 < 30000 ? r->wait_ms * 2 : 30000;

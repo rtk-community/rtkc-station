@@ -6,6 +6,7 @@
 #   make station-reseau          bibliothèque, test_station_reseau, rtkc-station(-master)
 #   make test-station-reseau     oracle -> corpus -> comparaison, puis le banc de l'API
 #   make banc-station-reseau     banc de l'API : Rust et C sur 127.0.0.1
+#                                (dont noms.py : résolution des noms, Station C seule)
 #   make normes-station-reseau   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
 #   make asan-station-reseau     ASan + UBSan (fuites comprises) : corpus et banc
 #   make valgrind-station-reseau valgrind : corpus échantillonné et banc
@@ -45,6 +46,9 @@ SRBANC    := ST_RUST_RACINE=$(abspath $(ST16RUST)) python3 -I station-reseau/ban
 SRBANC_AL := python3 -I station-reseau/banc/alertes.py $(SRRUST)
 # Banc de la liaison au hub (hub.rs) : faux hub HTTP et HTTPS (AC du banc).
 SRBANC_HUB := python3 -I station-reseau/banc/hub.py $(SRRUST)
+# Résolution des noms (Station C seule) : serveur de noms muet, nom à deux adresses dont la première
+# est muette ; espace réseau et de montage privé.
+SRBANC_NOMS := unshare -rnm python3 -I station-reseau/banc/noms.py
 
 .PHONY: station-reseau oracle-station-reseau corpus-station-reseau test-station-reseau \
         normes-station-reseau asan-station-reseau valgrind-station-reseau fuzz-station-reseau \
@@ -257,6 +261,7 @@ banc-station-reseau: station-rust-reseau
 	$(SRBANC) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 	$(SRBANC_AL) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 	$(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
+	$(SRBANC_NOMS) $(CURDIR)/$(SRBUILD)/rtkc-station
 
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
@@ -271,6 +276,7 @@ normes-station-reseau: corpus-station-reseau station-rust-reseau
 	  $(SRBANC) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
+	  $(SRBANC_NOMS) $(CURDIR)/$(SRBUILD)/normes-$$cc/rtkc-station; \
 	done
 
 # Journaux des sanitiseurs et de valgrind : un dossier neuf par passage.
@@ -284,8 +290,11 @@ asan-station-reseau: corpus-station-reseau station-rust-reseau
 	  $(SRBANC) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
+	  $(SRBANC_NOMS) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
+# (noms.py n'y passe pas : une recherche encore en cours à la sortie serait comptée comme fuite ; les
+# essais de c_resolve.c y passent.)
 # valgrind : au plus SRVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le
 # banc de l'API avec l'exécutable C sous valgrind.
 SRVG_N ?= 300

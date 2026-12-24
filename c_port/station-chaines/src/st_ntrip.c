@@ -7,7 +7,6 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <stdlib.h>
@@ -22,6 +21,7 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include "station/st_resolve.h"
 #include "station/st_rinex_run.h"
 #include "../../station/src/st_util.h"
 
@@ -42,10 +42,11 @@ void st_io_text(ge_ds *d, int e) { st_ds_printf(d, "%s (os error %d)", strerror(
 struct st_tcp_try {
     struct event_base *base;
     struct bufferevent *bev;
-    struct event *defer;
-    struct sockaddr_storage a[16];
-    socklen_t l[16];
-    size_t n, i;
+    struct event *defer, *delai; /* delai : une adresse qui ne répond pas laisse la place à la suivante */
+    st_resolve *res;
+    st_addrs ad;
+    size_t i;
+    bool muet; /* dernier échec : délai dépassé */
     ge_ds err;
     st_tcp_cb cb;
     void *arg;
@@ -53,8 +54,10 @@ struct st_tcp_try {
 
 static void tcp_free(st_tcp_try *t)
 {
+    st_resolve_cancel(t->res);
     if (t->bev) bufferevent_free(t->bev);
     if (t->defer) event_free(t->defer);
+    if (t->delai) event_free(t->delai);
     ge_ds_free(&t->err);
     free(t);
 }
@@ -63,13 +66,34 @@ static void tcp_fail(st_tcp_try *t)
 {
     st_tcp_cb cb = t->cb;
     void *arg = t->arg;
+    bool muet = t->muet;
     char *e = st_ds_take(&t->err);
     tcp_free(t);
-    cb(arg, nullptr, e ? e : "");
+    cb(arg, nullptr, muet ? nullptr : e ? e : "");
     free(e);
 }
 
-static void tcp_next(st_tcp_try *t);
+static void tcp_next(st_tcp_try *t) { event_active(t->defer, EV_TIMEOUT, 0); }
+
+/* Adresse courante abandonnée : e (errno), ou 0 si elle n'a pas répondu à temps. */
+static void tcp_suivante(st_tcp_try *t, int e)
+{
+    event_del(t->delai);
+    ds_clear(&t->err);
+    t->muet = e == 0;
+    if (e) st_io_text(&t->err, e);
+    bufferevent_free(t->bev);
+    t->bev = nullptr;
+    t->i++;
+    tcp_next(t);
+}
+
+static void tcp_delai(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    tcp_suivante(arg, 0);
+}
 
 static void tcp_event(struct bufferevent *bev, short what, void *arg)
 {
@@ -86,12 +110,7 @@ static void tcp_event(struct bufferevent *bev, short what, void *arg)
         return;
     }
     int e = EVUTIL_SOCKET_ERROR();
-    ds_clear(&t->err);
-    st_io_text(&t->err, e ? e : ECONNREFUSED);
-    bufferevent_free(t->bev);
-    t->bev = nullptr;
-    t->i++;
-    tcp_next(t);
+    tcp_suivante(t, e ? e : ECONNREFUSED);
 }
 
 static void tcp_defer(evutil_socket_t fd, short what, void *arg)
@@ -99,32 +118,43 @@ static void tcp_defer(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     st_tcp_try *t = arg;
-    if (t->i >= t->n) {
+    if (t->i >= t->ad.n) {
         tcp_fail(t);
         return;
     }
     t->bev = bufferevent_socket_new(t->base, -1, BEV_OPT_CLOSE_ON_FREE);
     if (!t->bev) {
+        t->muet = false;
         ds_clear(&t->err);
         st_io_text(&t->err, ENOMEM);
         tcp_fail(t);
         return;
     }
     bufferevent_setcb(t->bev, nullptr, nullptr, tcp_event, t);
-    if (bufferevent_socket_connect(t->bev, (struct sockaddr *)&t->a[t->i], (int)t->l[t->i]) != 0) {
+    struct timeval tv = st_addrs_delai(&t->ad, CONNECT_TIMEOUT_S);
+    event_add(t->delai, &tv);
+    if (bufferevent_socket_connect(t->bev, (struct sockaddr *)&t->ad.a[t->i], (int)t->ad.l[t->i]) != 0) {
         int e = EVUTIL_SOCKET_ERROR();
-        ds_clear(&t->err);
-        st_io_text(&t->err, e ? e : ECONNREFUSED);
-        bufferevent_free(t->bev);
-        t->bev = nullptr;
-        t->i++;
-        tcp_next(t);
+        tcp_suivante(t, e ? e : ECONNREFUSED);
     }
 }
 
-static void tcp_next(st_tcp_try *t) { event_active(t->defer, EV_TIMEOUT, 0); }
+static void tcp_resolu(void *arg, const st_addrs *a, const char *err)
+{
+    st_tcp_try *t = arg;
+    t->res = nullptr;
+    if (a) {
+        t->ad = *a;
+        if (!a->n) ge_ds_cat(&t->err, "could not resolve to any addresses");
+    } else {
+        t->muet = !err;
+        if (err) ge_ds_cat(&t->err, err);
+    }
+    tcp_next(t);
+}
 
-/* `ToSocketAddrs` d'une chaîne : adresse littérale, sinon « hôte:port » résolu. */
+/* `ToSocketAddrs` d'une chaîne : adresse littérale, sinon « hôte:port » résolu hors de la boucle.
+ * 0 : adresses ou recherche en cours ; -1 : texte dans t->err. */
 static int resolve(const char *addr, st_tcp_try *t)
 {
     const char *colon = strrchr(addr, ':');
@@ -148,41 +178,27 @@ static int resolve(const char *addr, st_tcp_try *t)
     struct sockaddr_in v4 = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
     struct sockaddr_in6 v6 = {.sin6_family = AF_INET6, .sin6_port = htons((uint16_t)port)};
     if (inet_pton(AF_INET, host, &v4.sin_addr) == 1) {
-        memcpy(&t->a[0], &v4, sizeof v4);
-        t->l[0] = sizeof v4;
-        t->n = 1;
+        memcpy(&t->ad.a[0], &v4, sizeof v4);
+        t->ad.l[0] = sizeof v4;
+        t->ad.n = 1;
         free(host);
         return 0;
     }
     if (hl > 2 && host[0] == '[' && host[hl - 1] == ']') {
         host[hl - 1] = 0;
         if (inet_pton(AF_INET6, host + 1, &v6.sin6_addr) == 1) {
-            memcpy(&t->a[0], &v6, sizeof v6);
-            t->l[0] = sizeof v6;
-            t->n = 1;
+            memcpy(&t->ad.a[0], &v6, sizeof v6);
+            t->ad.l[0] = sizeof v6;
+            t->ad.n = 1;
             free(host);
             return 0;
         }
         host[hl - 1] = ']';
     }
-    struct addrinfo hints = {0}, *res = nullptr;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    char pbuf[8];
-    snprintf(pbuf, sizeof pbuf, "%lu", port);
-    int r = getaddrinfo(host, pbuf, &hints, &res);
+    t->res = st_resolve_start(t->base, host, (uint16_t)port, CONNECT_TIMEOUT_S, tcp_resolu, t);
     free(host);
-    if (r != 0) {
-        st_ds_printf(&t->err, "failed to lookup address information: %s", gai_strerror(r));
-        return -1;
-    }
-    for (struct addrinfo *p = res; p && t->n < 16; p = p->ai_next) {
-        memcpy(&t->a[t->n], p->ai_addr, p->ai_addrlen);
-        t->l[t->n++] = (socklen_t)p->ai_addrlen;
-    }
-    freeaddrinfo(res);
-    if (!t->n) ge_ds_cat(&t->err, "could not resolve to any addresses");
-    return 0;
+    if (!t->res) st_io_text(&t->err, ENOMEM);
+    return t->res ? 0 : -1;
 }
 
 st_tcp_try *st_tcp_connect(struct event_base *base, const char *addr, st_tcp_cb cb, void *arg)
@@ -193,12 +209,13 @@ st_tcp_try *st_tcp_connect(struct event_base *base, const char *addr, st_tcp_cb 
     t->cb = cb;
     t->arg = arg;
     t->defer = event_new(base, -1, 0, tcp_defer, t);
-    if (!t->defer) {
-        free(t);
+    t->delai = evtimer_new(base, tcp_delai, t);
+    if (!t->defer || !t->delai) {
+        tcp_free(t);
         return nullptr;
     }
-    if (resolve(addr, t) != 0) t->n = 0;
-    tcp_next(t);
+    if (resolve(addr, t) != 0) t->ad.n = 0;
+    if (!t->res) tcp_next(t);
     return t;
 }
 
@@ -361,11 +378,7 @@ static void open_timeout(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     st_ntrip_open *o = arg;
-    if (o->st == O_TCP) {
-        st_tcp_cancel(o->tcp);
-        o->tcp = nullptr;
-        err_set(&o->err, ST_NTRIP_OTHER, "délai dépassé (connexion)");
-    } else if (o->st == O_TLS) {
+    if (o->st == O_TLS) {
         err_set(&o->err, ST_NTRIP_OTHER, "délai dépassé (négociation TLS)");
     } else {
         err_set(&o->err, ST_NTRIP_OTHER, "délai dépassé (en-têtes)");
@@ -655,6 +668,11 @@ static void o_tcp(void *arg, struct bufferevent *bev, const char *err)
 {
     st_ntrip_open *o = arg;
     o->tcp = nullptr;
+    if (!bev && !err) {
+        err_set(&o->err, ST_NTRIP_OTHER, "délai dépassé (connexion)");
+        open_fail(o);
+        return;
+    }
     if (!bev) {
         ge_ds t = {0};
         st_ds_printf(&t, "connexion impossible à %s:%u : %s", o->host, (unsigned)o->port, err);
@@ -663,7 +681,6 @@ static void o_tcp(void *arg, struct bufferevent *bev, const char *err)
         open_fail(o);
         return;
     }
-    event_del(o->timer);
     if (o->tls && !o->ctx) {
         bufferevent_free(bev);
         open_fail(o);
@@ -816,7 +833,6 @@ st_ntrip_open *st_ntrip_connect(struct event_base *base, const st_ntrip_ep *ep, 
     char addr[600];
     snprintf(addr, sizeof addr, "%s:%u", ep->host, (unsigned)ep->port);
     o->st = O_TCP;
-    arm(o, CONNECT_TIMEOUT_S);
     o->tcp = st_tcp_connect(base, addr, o_tcp, o);
     if (!o->tcp) {
         open_free(o);
