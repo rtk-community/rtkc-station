@@ -67,6 +67,14 @@ typedef struct {
                                         const ge_epoch_obs *epochs, size_t n, uint64_t *bytes, ge_ds *err);
 /* `append_push_journal(dir, line)` : erreur système seulement (-3, texte de std::io::Error). */
 [[nodiscard]] int st_rinex_push_journal(const char *dir, const sj *line, ge_ds *err);
+/* Propre au C (écart voulu : le Rust refuse la ligne quand le journal est plein) : même ligne, mais
+ * un journal arrivé à 8 Mio devient d'abord `push.jsonl.1` (l'ancien `.1` est remplacé). */
+#define ST_RINEX_PUSH_JOURNAL_OLD "push.jsonl.1"
+[[nodiscard]] int st_rinex_push_journal_rotate(const char *dir, const sj *line, ge_ds *err);
+/* Propre au C : fichiers publiés du jour `day` (dossier ouvert `parent`) jamais arrivés au dépôt. Le
+ * tampon d'une période n'est effacé qu'après son envoi réussi : une période publiée dont le tampon est
+ * encore là n'est pas envoyée. Rend leur nombre, leurs noms dans `names` (« a, b »). */
+size_t st_rinex_day_unsent(const st_rinex_settings *c, int parent, const char *day, ge_ds *names);
 
 typedef struct {
     int directory; /* descripteur du dossier du jour (partagé : compte de références) */

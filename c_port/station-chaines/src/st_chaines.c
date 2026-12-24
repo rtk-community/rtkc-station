@@ -2291,6 +2291,12 @@ static void files_cb(bsub *s, void *arg)
         if (o->ffd < 0 || strcmp(o->cur_name, name) != 0) {
             if (o->ffd >= 0) close(o->ffd);
             o->ffd = -1;
+            /* Place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge après, et
+             * jamais si l'ouverture échoue, disque plein par exemple). */
+            if (strcmp(o->last_purge, day) != 0) {
+                snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
+                st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
+            }
             ge_ds path = {0};
             st_ds_printf(&path, "%s/%s", o->dir, name);
             int fd = st_ad_append(path.s ? path.s : "");
@@ -2311,10 +2317,6 @@ static void files_cb(bsub *s, void *arg)
             snprintf(o->cur_name, sizeof o->cur_name, "%s", name);
             o->st->state = "writing";
             out_set_err(o, nullptr);
-            if (strcmp(o->last_purge, day) != 0) {
-                snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
-                st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
-            }
         }
         size_t off = 0;
         int werr = 0;

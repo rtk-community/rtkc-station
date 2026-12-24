@@ -196,7 +196,8 @@ void st_vigie_clock_step(st_vigie *v, int64_t saut_ms);
                                     const char *serial);
 
 /* Envois RINEX : lecture de `push.jsonl` (une ligne par fichier envoyé, écrite par
- * st_rinex_push_journal) de chaque sortie rinex. Seule la fin du fichier est lue (au plus
+ * st_rinex_push_journal_rotate) de chaque sortie rinex, complétée par la fin du journal précédent
+ * (`push.jsonl.1`) quand il est court. Seule la fin de chaque fichier est lue (au plus
  * ST_VIGIE_PUSH_TAIL octets) ; `recent` donne au plus `limit` envois, les plus récents d'abord. */
 #define ST_VIGIE_PUSH_TAIL (512 * 1024)
 #define ST_VIGIE_PUSH_LIMIT 500

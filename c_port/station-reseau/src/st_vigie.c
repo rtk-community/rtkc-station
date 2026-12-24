@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Données de la maquette Vigie, propres à la Station C. Voir st_vigie.h. */
 #define _POSIX_C_SOURCE 200809L
+#include "station/st_rinex.h"
 #include "station/st_vigie.h"
 #include "station/st_signal_watch.h"
 
@@ -2428,6 +2429,30 @@ static char *read_tail(const char *dir, const char *name, size_t *n, bool *cut, 
     return b;
 }
 
+/* Fin du journal des envois ; un journal court (il vient de tourner) est précédé de la fin du
+ * précédent, pour que la page ne perde pas les derniers envois à ce moment-là. */
+static char *push_tail(const char *dir, size_t *n, bool *cut, bool *absent)
+{
+    char *b = read_tail(dir, "push.jsonl", n, cut, absent);
+    if ((!b && !*absent) || *cut) return b;
+    size_t on;
+    bool ocut, oabs;
+    char *old = read_tail(dir, ST_RINEX_PUSH_JOURNAL_OLD, &on, &ocut, &oabs);
+    if (!old) return b;
+    char *all = realloc(old, on + *n + 1);
+    if (!all) {
+        free(old);
+        return b;
+    }
+    if (b) memcpy(all + on, b, *n);
+    *n += on;
+    all[*n] = 0;
+    *cut = ocut;
+    *absent = false;
+    free(b);
+    return all;
+}
+
 sj *st_vigie_push_report(const st_config *cfg, const char *base, size_t limit)
 {
     sj *outs = sj_arr();
@@ -2441,7 +2466,7 @@ sj *st_vigie_push_report(const st_config *cfg, const char *base, size_t limit)
             out_dir(&d, base, o->dir);
             size_t n = 0;
             bool cut = false, absent = false;
-            char *b = d.s && !d.oom ? read_tail(d.s, "push.jsonl", &n, &cut, &absent) : nullptr;
+            char *b = d.s && !d.oom ? push_tail(d.s, &n, &cut, &absent) : nullptr;
             ge_ds_free(&d);
             sj *r = b ? st_vigie_push_parse(b, n, cut, limit) : nullptr;
             free(b);
@@ -2574,14 +2599,13 @@ typedef struct {
 
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* Journal entier (8 Mio au plus, sa taille maximale) ; faux s'il est illisible (lien, trop gros,
- * droits). Absent : aucun envoi réussi. */
-static bool sent_load(int outfd, sent_set *s)
+/* Un journal entier (8 Mio au plus, sa taille maximale), ajouté à `s` ; faux s'il est illisible (lien,
+ * trop gros, droits). Absent : aucun envoi réussi. */
+static bool sent_add(int outfd, const char *name, sent_set *s)
 {
-    *s = (sent_set){0};
     size_t n;
     bool absent;
-    char *b = read_at(outfd, "push.jsonl", 8u << 20, &n, &absent);
+    char *b = read_at(outfd, name, 8u << 20, &n, &absent);
     if (!b) return absent;
     bool ok = true;
     for (size_t i = 0; ok && i < n;) {
@@ -2604,6 +2628,14 @@ static bool sent_load(int outfd, sent_set *s)
         i = e + 1;
     }
     free(b);
+    return ok;
+}
+
+/* Journal en cours et journal précédent. */
+static bool sent_load(int outfd, sent_set *s)
+{
+    *s = (sent_set){0};
+    bool ok = sent_add(outfd, "push.jsonl", s) && sent_add(outfd, ST_RINEX_PUSH_JOURNAL_OLD, s);
     if (s->n) qsort(s->v, s->n, sizeof *s->v, cmp_str);
     return ok;
 }

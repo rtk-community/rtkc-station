@@ -231,6 +231,9 @@ static void c_loops(void)
 /* Frontière et keep_days de la tâche démarrée par cl_start (changés par l'essai de la purge). */
 static int64_t cl_h1 = CL_H1;
 static uint32_t cl_keep = 3650;
+/* Place du disque simulée et tour de la tâche (0 : 60 s), changés par les essais du disque plein. */
+static bool (*cl_low)(void *, const char *);
+static uint32_t cl_flush;
 
 typedef struct {
     uint8_t **f;
@@ -363,7 +366,7 @@ static bool cl_start(cl_env *e, const char *nom, const char *push, bool step, co
     const char *faux = getenv("ST_FAUX_RCLONE");
     st_rinex_task_opts o = {.base = e->b, .cfg = &e->c, .status = &e->st, .clock = cl_task_clock,
                             .rclone = faux ? faux : "faux-rclone", .label = "base/rinex",
-                            .mono = step ? cl_step_clock : nullptr};
+                            .mono = step ? cl_step_clock : nullptr, .flush_ms = cl_flush, .low_space = cl_low};
     e->t = st_rinex_task_start(&o);
     cl_spin(e, 0);
     return e->t != nullptr;
@@ -797,6 +800,236 @@ static void c_purge_publication(void)
     }
 }
 
+/* ==== Disque plein, envois en panne ========================================================= */
+static bool there(const char *fmt, const char *dir, const char *name)
+{
+    char p[1200];
+    struct stat sb;
+    snprintf(p, sizeof p, fmt, dir, name);
+    return lstat(p, &sb) == 0;
+}
+
+static void put(const char *dir, const char *day, const char *name)
+{
+    char p[1200];
+    snprintf(p, sizeof p, "%s/%s", dir, day);
+    srx_mkdir_p(p);
+    snprintf(p, sizeof p, "%s/%s/%s", dir, day, name);
+    C_CHECK(srx_write(p, "contenu", 7), "fichier d'essai écrit");
+}
+
+static size_t count(const char *s, const char *what)
+{
+    size_t n = 0;
+    for (; s && (s = strstr(s, what)) != nullptr; s += strlen(what)) n++;
+    return n;
+}
+
+/* Tampon impossible à ouvrir (un dossier à sa place, comme un disque plein) au début de deux heures de
+ * suite : le vieux jour est purgé quand même. L'obstacle levé, l'enregistrement reprend dans l'heure
+ * en cours, au contrôle d'une minute, sans attendre l'heure suivante. */
+static void c_ouverture_impossible(void)
+{
+    cl_keep = 30;
+    cl_env e;
+    bool ok = cl_start(&e, "cl-ouv", nullptr, false, nullptr);
+    cl_keep = 3650;
+    C_CHECK(ok, "ouverture : tâche démarrée");
+    if (!e.t) return;
+    ge_ds a = {0}, b = {0};
+    st_rinex_spool_path(&e.c, CL_H1 - 3600, &a);
+    st_rinex_spool_path(&e.c, CL_H1, &b);
+    if (a.s) srx_mkdir_p(a.s);
+    if (b.s) srx_mkdir_p(b.s);
+    cl_feed(&e, CL_H1 - 4, CL_H1 - 1);
+    C_CHECK(!strcmp(e.st.state, "error") && e.st.last_failure.phase == ST_RXP_TAMPON, "ouverture : tampon refusé");
+    put(e.dir, "20261001", "vieux.rnx");
+    cl_feed(&e, CL_H1, CL_H1 + 2);
+    C_CHECK(!strcmp(e.st.state, "error"), "ouverture : heure suivante refusée aussi");
+    C_CHECK(!there("%s/%s", e.dir, "20261001"), "ouverture en échec : le vieux jour est purgé quand même");
+    C_CHECK(b.s && rmdir(b.s) == 0, "ouverture : obstacle levé");
+    cl_feed(&e, CL_H1 + 3, CL_H1 + 6);
+    C_CHECK(b.s && !there("%s%s", b.s, ""), "ouverture : pas de nouvel essai avant une minute");
+    cl_task_ms = (CL_H1 + 70) * 1000;
+    cl_feed(&e, CL_H1 + 65, CL_H1 + 75);
+    struct stat sb = {0};
+    C_CHECK(b.s && lstat(b.s, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_size > 0, "tampon rouvert dans la même heure");
+    C_CHECK(!strcmp(e.st.state, "writing") && !e.st.last_error, "tampon rouvert : état remis à l'écriture");
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed(&e, CL_H1 + 3598, CL_H1 + 3602);
+    ge_ds n = {0};
+    st_rinex_obs_file_name(&e.c, CL_H1, &n);
+    char p[1200];
+    snprintf(p, sizeof p, "%s/20261202/%s", e.dir, n.s ? n.s : "");
+    size_t len = 0;
+    char *t = srx_slurp(p, &len);
+    /* 15:00:06 UTC (dernière époque reçue avant le nouvel essai) : 15:00:24 en temps GPS (18 s). */
+    const char *first = t ? strstr(t, "\n> 2026 12 02 ") : nullptr;
+    C_CHECK(e.st.last_closure.ok && first && !strncmp(first, "\n> 2026 12 02 15 00 24.0", 24) &&
+                strstr(t, "\n> 2026 12 02 15 01 23.0"),
+            "heure publiée à partir de la réouverture, dernière époque entière reçue comprise");
+    free(t);
+    ge_ds_free(&n);
+    ge_ds_free(&a);
+    ge_ds_free(&b);
+    cl_stop(&e);
+}
+
+/* Journal des envois plein : il tourne, l'envoi réussi reste réussi et le tampon part ; journal
+ * impossible à écrire : pareil, la raison est au journal du programme. */
+static void c_journal_envois_plein(void)
+{
+    static const char L[] = "{\"at_utc\":\"2026-12-01T00:00:00Z\",\"file\":\"x\","
+                            "\"to\":\"y\",\"ok\":true,\"error\":null}\n";
+    for (int cas = 0; cas < 2; cas++) {
+        cl_env e;
+        C_CHECK(cl_start(&e, "cl-jpl", "depot:base", true, nullptr), "journal plein : tâche démarrée");
+        if (!e.t) return;
+        ge_ds_free(&cl_log);
+        char p[700];
+        snprintf(p, sizeof p, "%s/push.jsonl", e.dir);
+        size_t w = 0;
+        if (cas) {
+            srx_mkdir_p(p);
+        } else {
+            FILE *f = fopen(p, "wb");
+            for (; f && w + sizeof L - 1 <= 8u * 1024 * 1024; w += sizeof L - 1) fwrite(L, 1, sizeof L - 1, f);
+            if (f) fclose(f);
+        }
+        cl_feed(&e, CL_H1 - 4, CL_H1 - 1);
+        cl_feed(&e, CL_H1, CL_H1 + 2);
+        ge_ds sp = {0};
+        st_rinex_spool_path(&e.c, CL_H1 - 3600, &sp);
+        C_CHECK(e.st.closures == 1 && e.st.failed_closures == 0 && !e.st.last_error,
+                cas ? "journal impossible : envoi réussi, clôture réussie"
+                    : "journal plein : envoi réussi, clôture réussie");
+        C_CHECK(sp.s && !there("%s%s", sp.s, ""), "journal plein ou impossible : tampon effacé après l'envoi");
+        struct stat sb = {0};
+        if (cas) {
+            C_CHECK(has_text(&cl_log, "warn|") && has_text(&cl_log, "journal d'envoi indisponible"),
+                    "journal impossible : dit au journal du programme");
+        } else {
+            size_t n = 0;
+            char *j = srx_slurp(p, &n);
+            C_CHECK(j && n < 4096 && count(j, "\"ok\":true") >= 1 && !strstr(j, "\"ok\":false"),
+                    "journal plein : nouveau journal, envoi noté");
+            free(j);
+            snprintf(p, sizeof p, "%s/push.jsonl.1", e.dir);
+            C_CHECK(stat(p, &sb) == 0 && (size_t)sb.st_size == w, "journal plein : l'ancien gardé en push.jsonl.1");
+        }
+        ge_ds_free(&sp);
+        cl_stop(&e);
+    }
+}
+
+/* Dépôt en panne : la reprise renvoie le fichier déjà publié sans le réécrire (même inode), en espaçant
+ * ses essais ; fichier effacé à la main : il est refait. */
+static void c_reprise_espacee(void)
+{
+    cl_flush = 20;
+    cl_env e;
+    bool ok = cl_start(&e, "cl-esp", "depot:base", false, "fail base\n");
+    cl_flush = 0;
+    C_CHECK(ok, "reprise espacée : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 - 4, CL_H1 + 2);
+    ge_ds n = {0};
+    st_rinex_obs_file_name(&e.c, CL_H1 - 3600, &n);
+    char p[1200];
+    snprintf(p, sizeof p, "%s/20261202/%s", e.dir, n.s ? n.s : "");
+    ge_ds_free(&n);
+    struct stat a = {0}, b = {0};
+    C_CHECK(stat(p, &a) == 0 && e.st.failed_closures == 1, "reprise espacée : fichier publié, envoi en échec");
+    cl_spin(&e, 1500); /* environ 75 tours : sans espacement, une reprise tous les deux tours */
+    C_CHECK(e.st.recoveries >= 2 && e.st.failed_recoveries == e.st.recoveries, "reprise espacée : essais refaits");
+    if (e.st.recoveries > 8) fprintf(stderr, "reprises : %llu\n", (unsigned long long)e.st.recoveries);
+    C_CHECK(e.st.recoveries <= 8, "dépôt en panne : essais de plus en plus espacés");
+    C_CHECK(stat(p, &b) == 0 && a.st_ino == b.st_ino && a.st_mtim.tv_sec == b.st_mtim.tv_sec &&
+                a.st_mtim.tv_nsec == b.st_mtim.tv_nsec,
+            "dépôt en panne : fichier déjà publié jamais réécrit");
+    uint64_t before = e.st.recoveries;
+    C_CHECK(unlink(p) == 0 && st_rinex_task_retry_now(e.t), "reprise espacée : fichier effacé, « Réessayer »");
+    for (int k = 0; k < 5000 && e.st.recoveries == before; k++) cl_turn(e.b);
+    C_CHECK(stat(p, &b) == 0, "fichier effacé : refait depuis le tampon");
+    char q[700];
+    snprintf(q, sizeof q, "%s/ctl", e.depot);
+    C_CHECK(srx_write(q, "", 0) && st_rinex_task_retry_now(e.t), "reprise espacée : dépôt revenu");
+    for (int k = 0; k < 5000 && e.st.failed_recoveries == e.st.recoveries; k++) cl_turn(e.b);
+    size_t la = 0, lb = 0;
+    char *ta = srx_slurp(p, &la);
+    snprintf(q, sizeof q, "%s/depot/base/20261202%s", e.depot, strrchr(p, '/'));
+    char *tb = srx_slurp(q, &lb);
+    C_CHECK(e.st.last_recovery.ok && ta && tb && la && la == lb && !memcmp(ta, tb, la),
+            "dépôt revenu : le fichier publié est arrivé tel quel");
+    free(ta);
+    free(tb);
+    cl_stop(&e);
+}
+
+/* Place simulée : insuffisante tant que le dossier `low_until` existe (nullptr : toujours). */
+static bool low_on;
+static const char *low_until;
+static bool low_sim(void *arg, const char *dir)
+{
+    (void)arg;
+    return low_on && (!low_until || there("%s/%s", dir, low_until));
+}
+
+/* Jours jamais envoyés, plus vieux que keep_days : gardés et signalés tant que la place le permet ; puis
+ * effacés du plus ancien au plus récent, juste ce qu'il faut, fichiers nommés au journal. */
+static void c_purge_jamais_envoye(void)
+{
+    const int64_t J1 = CL_H1 - 31 * 86400LL, J2 = J1 + 86400; /* 1er et 2 novembre 2026, 15 h */
+    cl_keep = 1;
+    cl_low = low_sim;
+    low_on = false;
+    low_until = nullptr;
+    cl_env e;
+    bool ok = cl_start(&e, "cl-jam", "depot:base", true, "fail base\n");
+    cl_keep = 3650;
+    cl_low = nullptr;
+    C_CHECK(ok, "jamais envoyé : tâche démarrée");
+    if (!e.t) return;
+    ge_ds_free(&cl_log);
+    ge_ds n1 = {0}, n2 = {0}, n3 = {0};
+    st_rinex_obs_file_name(&e.c, J1, &n1);
+    st_rinex_obs_file_name(&e.c, J2, &n2);
+    st_rinex_obs_file_name(&e.c, J2 + 86400, &n3);
+    char sp[64];
+    put(e.dir, "20261101", n1.s);
+    snprintf(sp, sizeof sp, ".spool-%lld.rtcm", (long long)J1);
+    put(e.dir, "20261101", sp);
+    put(e.dir, "20261102", n2.s);
+    snprintf(sp, sizeof sp, ".spool-%lld.rtcm", (long long)J2);
+    put(e.dir, "20261102", sp);
+    put(e.dir, "20261103", n3.s); /* envoyé : son tampon a été effacé */
+    cl_feed(&e, CL_H1 - 4, CL_H1 + 2);
+    C_CHECK(!there("%s/%s", e.dir, "20261103"), "jour envoyé, trop vieux : purgé");
+    C_CHECK(there("%s/%s", e.dir, "20261101") && there("%s/%s", e.dir, "20261102"),
+            "jours jamais envoyés : gardés malgré leur âge");
+    C_CHECK(count(cl_log.s, "2 jour(s) de plus de 1 jours gardé(s)") == 1, "jours jamais envoyés : dits une fois");
+    low_on = true;
+    low_until = "20261101";
+    cl_task_ms = (CL_H1 + 80) * 1000;
+    cl_feed(&e, CL_H1 + 75, CL_H1 + 78);
+    C_CHECK(!there("%s/%s", e.dir, "20261101") && there("%s/%s", e.dir, "20261102"),
+            "place insuffisante : le plus ancien effacé, pas plus que nécessaire");
+    C_CHECK(has_text(&cl_log, "warn|[rinex] base/rinex : place insuffisante, jour 20261101 effacé ; 1 fichier(s) "
+                              "jamais envoyé(s) au dépôt : ") && n1.s && has_text(&cl_log, n1.s) &&
+                n2.s && !has_text(&cl_log, n2.s),
+            "place insuffisante : jour et fichiers perdus nommés au journal");
+    low_until = nullptr;
+    cl_task_ms = (CL_H1 + 150) * 1000;
+    cl_feed(&e, CL_H1 + 145, CL_H1 + 148);
+    C_CHECK(!there("%s/%s", e.dir, "20261102") && there("%s/%s", e.dir, "20261202"),
+            "place toujours insuffisante : le suivant effacé, le jour en cours jamais");
+    low_on = false;
+    ge_ds_free(&n1);
+    ge_ds_free(&n2);
+    ge_ds_free(&n3);
+    cl_stop(&e);
+}
+
 static void c_cloture(void)
 {
     st_rinex_set_logger(cl_logger);
@@ -815,6 +1048,10 @@ static void c_cloture(void)
     c_cloture_occupee();
     c_cloture_reprise();
     c_purge_publication();
+    c_ouverture_impossible();
+    c_journal_envois_plein();
+    c_reprise_espacee();
+    c_purge_jamais_envoye();
     st_rinex_set_logger(nullptr);
     ge_ds_free(&cl_log);
 }
