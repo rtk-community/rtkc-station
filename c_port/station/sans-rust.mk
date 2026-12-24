@@ -11,6 +11,7 @@
 #   make test-station-c      toute la Station, chaque programme d'essai en --c-seul (contrôles
 #                            propres au C, sans corpus), bibliotheques.json relu contre
 #                            l'exécutable (readelf), essai de bout en bout banc/seul.py sur 127.0.0.1,
+#                            résolution des noms banc/noms.py (sauf sous valgrind et qemu),
 #                            puis les bancs figés (station/gel.mk : Station C jugée contre les
 #                            relevés de la Station Rust)
 #   make normes-station-c    la même chose avec gcc-14 puis clang 18, -std=c23 -Werror
@@ -54,6 +55,7 @@ station-c-un: $(STC_CIBLES)
 	cmp -s $(BUILD)/rtkc-station $(BUILD)/rtkc-station-master
 	python3 -I station-reseau/banc/seul.py $(CURDIR)/$(BUILD)/rtkc-station \
 	  $(CURDIR)/$(BUILD)/bibliotheques-attendues.json $(STC_PREFIXE)
+	$(if $(STC_PREFIXE),@echo "noms.py : non lancé avec $(firstword $(STC_PREFIXE))",$(SRBANC_NOMS) $(CURDIR)/$(BUILD)/rtkc-station)
 	$(MAKE) -s gel-bancs-station-un
 	$(MAKE) -s gel-oracles-station-un
 	$(MAKE) -s gel-banc-firmware-station-un
