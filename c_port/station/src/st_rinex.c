@@ -637,6 +637,7 @@ typedef struct {
     int fd;
     uint64_t len;
     bool *seen; /* facultatif : au moins une époque lue, gardée ou non */
+    bool *no_obs; /* facultatif : que des trames entières, aucune de mesures (éphémérides seules) */
 } snapshot;
 
 typedef int (*epoch_fn)(void *ctx, const ge_epoch_obs *e);
@@ -645,6 +646,12 @@ static void take_nav(ge_feeder *f, ge_nav_store *out)
 {
     *out = f->nav;
     ge_nav_store_default(&f->nav);
+}
+
+/* Message de mesures, lisible ou non par le décodeur ? */
+static bool is_obs(uint16_t mt)
+{
+    return (mt >= 1001 && mt <= 1004) || (mt >= 1009 && mt <= 1012) || (mt >= 1071 && mt <= 1137);
 }
 
 /* `replay` : rend la navigation lue et l'empreinte SHA-256 du tampon. */
@@ -660,7 +667,8 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
     ge_feeder_replay(&feeder);
     gc_framer ident;
     gc_framer_init(&ident);
-    bool have_id = false;
+    bool have_id = false, obs = false;
+    uint64_t framed = 0;
     uint16_t station_id = 0;
     int64_t half = c->period == ST_RINEX_HOURLY ? 1800 : 43200;
     ge_epoch now = ge_epoch_from_unix_utc((double)(start + half), nullptr);
@@ -700,6 +708,8 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
             size_t po, pl;
             gc_frame_payload(fr.raw, fr.len, &po, &pl);
             gc_msm_header h;
+            framed += fr.len;
+            obs = obs || is_obs(gc_msg_type(fr.raw + po, pl));
             if (gc_decode_msm_header(fr.raw + po, pl, &h) == GC_OK) {
                 if (have_id) {
                     if (h.station_id != station_id) {
@@ -756,6 +766,7 @@ static int replay(const st_rinex_settings *c, const snapshot *sp, int64_t start,
         goto out;
     }
     if (nav_out) take_nav(&feeder, nav_out);
+    if (sp->no_obs) *sp->no_obs = !obs && framed == sp->len;
 out:
     free(buf);
     gc_framer_free(&ident);
@@ -960,10 +971,10 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
     unsigned char digest[32];
     ge_ds dir = {0}, obs = {0}, navn = {0}, fp = {0}, np = {0};
     ge_string navtext = {0};
-    bool seen = false;
-    snapshot first = {sp->fd, sp->len, &seen};
+    bool seen = false, no_obs = false;
+    snapshot first = {sp->fd, sp->len, &seen, &no_obs};
     int r = replay(c, &first, start, pass1_fn, &p, &nav, digest, err);
-    out->empty = !r && !p.has_first && (seen || !sp->len);
+    out->empty = !r && !p.has_first && (seen || !sp->len || (c->part > 1 && no_obs));
     if (r || !p.has_first) goto out;
     if (ge_nav_store_merge(&nav, live) != GC_OK) {
         r = -2;
@@ -1028,7 +1039,7 @@ static int snap_from_fd(int fd, snapshot *sp, ge_ds *err)
 {
     struct stat st;
     if (fstat(fd, &st) != 0) return ioerr(err, errno);
-    *sp = (snapshot){fd, (uint64_t)st.st_size, nullptr};
+    *sp = (snapshot){fd, (uint64_t)st.st_size, nullptr, nullptr};
     return 0;
 }
 

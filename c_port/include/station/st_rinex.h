@@ -72,7 +72,8 @@ typedef struct {
     uint64_t bytes;
     bool navigation;
     bool retained; /* tampon gardé pour un envoi (Linux, `push`) */
-    bool empty;    /* propre au C : tampon vide, ou aucune époque à garder (pas, période) ; rien n'est publié */
+    bool empty;    /* propre au C : tampon vide, aucune époque à garder (pas, période), ou partie 2 et suivantes
+                    * sans aucune trame de mesures ; rien n'est publié */
 } st_rinex_published;
 
 /* `write_period_spool(cfg, spool, start, live)`. */

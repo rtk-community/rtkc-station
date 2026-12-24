@@ -2326,8 +2326,43 @@ static void c_partie_jamais_envoyee(void)
     srx_rm_rf(dir);
 }
 
+/* Partie 2 laissée par un arrêt avec des éphémérides seules : effacée sans erreur. Avec une trame de
+ * mesures illisible, ou des octets qui ne sont pas une trame : gardée, et dit. */
+static void c_partie_navigation(void)
+{
+    uint8_t b[128], buf[400], msm[64] = {1077 >> 4, (1077 & 15) << 4};
+    size_t n = 0, nav = 0, mes = 0;
+    ge_epoch at = ge_epoch_from_unix_utc((double)CL_H1, ge_leap_global());
+    ge_kepler_eph k = {.sat = {GC_GPS, 3}, .sqrt_a = 5153.7, .e = 0.01, .i0 = 0.95, .toe = at, .toc = at};
+    C_CHECK(ge_eph_to_rtcm(&k, b, sizeof b, &n) == GC_OK && gc_encode_frame(b, n, buf, sizeof buf, &nav) == GC_OK &&
+                gc_encode_frame(msm, 8, buf + nav, sizeof buf - nav, &mes) == GC_OK,
+            "partie, éphémérides : trames codées");
+    const size_t len[] = {nav, nav + mes, nav - 5};
+    for (int c = 0; c < 3; c++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "cr-nav", nullptr, ST_HORLOGE_SYNCHRO), "partie, éphémérides : tâche démarrée");
+        if (!e.t) return;
+        pa_end(&e, true);
+        char p[1200];
+        snprintf(p, sizeof p, "%s/" PA_JOUR, e.dir);
+        srx_mkdir_p(p);
+        snprintf(p, sizeof p, "%s/" PA_JOUR "/.spool-1796223600-2.rtcm", e.dir);
+        C_CHECK(srx_write(p, buf, len[c]), "partie, éphémérides : tampon écrit");
+        cl_task_ms = (CL_H1 + 3700) * 1000;
+        pa_task(&e);
+        cl_spin(&e, 20);
+        if (!c)
+            C_CHECK(pa_left(&e, ".spool-") == 0 && !e.st.last_error && !e.st.failed_recoveries,
+                    "partie d'éphémérides seules : effacée sans erreur");
+        else
+            C_CHECK(pa_left(&e, ".spool-") == 1 && e.st.last_error, "partie aux mesures illisibles : gardée");
+        cl_stop(&e);
+    }
+}
+
 static void c_parties(void)
 {
+    c_partie_navigation();
     c_attente_disque_plein();
     c_attente_ecriture_coupee();
     c_reouverture_partie();
