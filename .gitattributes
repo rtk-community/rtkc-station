@@ -25,6 +25,9 @@ Makefile        text eol=lf
 *.header        text eol=lf
 .env.example    text eol=lf
 
+# Textes de licence du paquet : copies octet pour octet (empreintes dans versions.tsv)
+c_port/station-paquet/licences/*  text eol=lf
+
 # Statistiques de langages de GitHub (Linguist) : la Station livrée est en C23. La Station Rust de
 # référence (oracle/) et les oracles d'essai (c_port/oracle-*) ne servent qu'aux preuves de parité,
 # jamais livrés : ils ne comptent pas dans les langages affichés par GitHub (demande du propriétaire

@@ -84,6 +84,10 @@ jobs:
           python3 -I tools/signature_publication.py depot
           # Règles de l'environnement qui garde la clé privée : essai du contrôle (réponses simulées).
           python3 -I tools/environnement_publication.py --essai
+          # Licences des bibliothèques liées : textes du dépôt, puis construire.sh et le contrôle du
+          # paquet de publication.yml joués avec de faux outils (un texte retiré fait échouer).
+          python3 -I tools/licences_paquet.py depot
+          python3 -I c_port/station-paquet/banc/essai-licences.py
 
   # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
   # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min

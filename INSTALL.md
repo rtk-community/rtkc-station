@@ -47,8 +47,9 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 Mise à jour d'une Station seule : relancer `sudo bash install.sh` ; la configuration est gardée.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
-**Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3, jansson et
-zlib, liées en statique : rien à installer sur la machine.
+**Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,
+liées en statique : rien à installer sur la machine. Leurs licences sont dans le dossier `licences/` du
+paquet (à partir de la version qui suit 1.0.0-rc.1).
 
 ### Construire et essayer depuis les sources
 
@@ -115,8 +116,9 @@ it runs; otherwise the installation stops before changing anything on the system
 Updating a standalone Station: run `sudo bash install.sh` again; the configuration is kept.
 Details: [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 
-**Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3, jansson and
-zlib, statically linked: nothing to install on the machine.
+**Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3 and zlib,
+statically linked: nothing to install on the machine. Their licenses are in the `licences/` folder of
+the package (from the version after 1.0.0-rc.1).
 
 ### Building and testing from source
 

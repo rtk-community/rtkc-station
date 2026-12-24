@@ -34,7 +34,9 @@
 # Alpine 3.22 de l'architecture visée (musl, libevent, OpenSSL, zlib en .a), posée par
 # apk dans un conteneur Alpine épinglé par son empreinte : aucun programme de l'architecture
 # visée n'est exécuté pendant la construction. Les versions des paquets Alpine utilisés sont
-# écrites dans CONSTRUCTION, avec le commit.
+# écrites dans CONSTRUCTION, avec le commit. Les licences des bibliothèques
+# liées sont dans licences/ : la construction s'arrête si une version posée par apk n'est pas
+# celle du texte gardé dans le dépôt, ou si un texte manque (tools/licences_paquet.py).
 #
 # Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings.
 # Variables : ALPINE_IMAGE, ALPINE_MIROIR, RACINE (racine Alpine déjà posée, réutilisée),
@@ -102,6 +104,8 @@ if [ ! -f "$RACINE/usr/lib/libevent_core.a" ]; then
     apk --arch $ARCH --root /racine --keys-dir /usr/share/apk/keys/$ARCH info -v 2>/dev/null | sort > /racine/.paquets
     chown -R $(id -u):$(id -g) /racine"
 fi
+# Avant de compiler : les licences du dépôt sont celles des versions posées.
+python3 -I "$DEPOT/tools/licences_paquet.py" racine "$RACINE/.paquets" >&2
 
 # 2. Compilation (cibles de c_port/Makefile, dossier propre).
 B="$TRAVAIL/build"
@@ -122,6 +126,8 @@ cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Mas
 cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
    "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" \
    "$DEPOT/deploy/station/station.example.toml" "$DEPOT/LICENSE" "$OUT/$D/"
+mkdir "$OUT/$D/licences"
+cp "$ICI/licences"/* "$OUT/$D/licences/"
 COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
 {
   echo "Station de RTK Community, port C23 (c_port/station*), programme unique"
@@ -139,6 +145,7 @@ COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
   echo "empreintes :"
   (cd "$OUT/$D" && sha256sum rtkc-station rtkc-station-master | sed 's/^/  /')
 } > "$OUT/$D/CONSTRUCTION"
+python3 -I "$DEPOT/tools/licences_paquet.py" paquet "$OUT/$D" >&2
 tar -C "$OUT" --owner=0 --group=0 --numeric-owner -czf "$OUT/$D.tar.gz" "$D"
 rm -rf "${OUT:?}/$D"
 echo "$OUT/$D.tar.gz"

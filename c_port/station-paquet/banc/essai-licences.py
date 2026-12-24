@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Licences des bibliothèques liées dans le paquet de la Station : le contrôle est essayé.
+
+    python3 -I c_port/station-paquet/banc/essai-licences.py
+
+Le vrai construire.sh fabrique un paquet, et l'étape « Contrôle du paquet » de publication.yml,
+extraite du flux, le relit. Seuls les outils lourds sont faux (docker, clang, make, file, strip) :
+rien n'est téléchargé ni compilé, le programme est un petit script. Dossier jetable.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+DEPOT = Path(__file__).resolve().parents[3]
+CIBLE = "x86_64-unknown-linux-musl"
+APROPOS = '[["OpenSSL","3","Apache-2.0"],["libevent","2","BSD-3-Clause"],["musl","1","MIT"],["zlib","1","Zlib"]]'
+FAUX = {
+    "docker": "exit 9",
+    "clang-18": 'echo "faux clang 18"',
+    "ld.lld": "exit 9",
+    # strip : une copie ; make : écrit le faux programme à l'endroit demandé (dernier argument).
+    "llvm-strip-18": 'cp -- "$3" "$2"',
+    "make": 'for d; do :; done; mkdir -p "$(dirname "$d")"; cp -- "$FAUX_PROGRAMME" "$d"',
+    "file": 'echo "ELF 64-bit LSB executable, x86-64, statically linked"',
+}
+
+
+def etape(nom):
+    """Script d'une étape de publication.yml, tel que GitHub le joue."""
+    flux = (DEPOT / ".github/workflows/publication.yml").read_text(encoding="utf-8")
+    m = re.search(rf"(?m)^      - name: {re.escape(nom)}\n        run: \|\n((?:          .*\n|\n)+)", flux)
+    if m is None:
+        raise AssertionError(f"étape « {nom} » introuvable dans publication.yml")
+    return re.sub(r"(?m)^          ", "", m.group(1))
+
+
+class Licences(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp(prefix="essai-licences-"))
+        self.addCleanup(shutil.rmtree, self.t)
+        self.numero = (DEPOT / "c_port/station/VERSION").read_text(encoding="utf-8").strip()
+        self.nom = f"rtkc-station-c-{self.numero}-{CIBLE}"
+        # Copie des seuls fichiers lus : l'essai peut y retirer un texte sans toucher au dépôt.
+        self.depot = self.t / "depot"
+        for f in ("c_port/station-paquet", "deploy/station", "tools"):
+            shutil.copytree(DEPOT / f, self.depot / f)
+        (self.depot / "c_port/station").mkdir()
+        shutil.copy(DEPOT / "c_port/station/VERSION", self.depot / "c_port/station/VERSION")
+        shutil.copy(DEPOT / "LICENSE", self.depot / "LICENSE")
+        self.textes = self.depot / "c_port/station-paquet/licences"
+        table = self.textes / "versions.tsv"
+        lignes = table.read_text(encoding="utf-8").splitlines() if table.exists() else []
+        self.lignes = [x.split("\t") for x in lignes if x and not x.startswith("#")]
+        bin_ = self.t / "bin"
+        bin_.mkdir()
+        for nom, corps in FAUX.items():
+            (bin_ / nom).write_text(f"#!/bin/bash\n{corps}\n", encoding="utf-8")
+            (bin_ / nom).chmod(0o755)
+        self.programme = self.t / "programme"
+        self.ecrire_programme(APROPOS)
+        self.racine = self.t / "racine"
+        (self.racine / "usr/lib").mkdir(parents=True)
+        (self.racine / "usr/lib/libevent_core.a").touch()
+        self.paquets = "".join(sorted({f"{x[2]}-{x[3]}-r4\n" for x in self.lignes})) + "libgcc-14.2.0-r6\n"
+        (self.racine / ".paquets").write_text(self.paquets, encoding="utf-8")
+        self.env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(self.t), "LC_ALL": "C.UTF-8",
+                    "RACINE": str(self.racine), "FAUX_PROGRAMME": str(self.programme),
+                    "RUNNER_TEMP": str(self.t), "GITHUB_WORKSPACE": str(self.depot), "ARCH": "x86_64",
+                    "CIBLE": CIBLE, "ELF": "ELF 64-bit LSB .*x86-64", "QEMU": "",
+                    "VERSION": self.numero, "PROGRAMME": self.numero, "GITHUB_SHA": "inconnu"}
+
+    def ecrire_programme(self, apropos):
+        self.programme.write_text(f'#!/bin/sh\necho "Station {self.numero}"\nexit 0\n{apropos}\n', encoding="utf-8")
+        self.programme.chmod(0o755)
+
+    def lancer(self, *args, **k):
+        return subprocess.run(args, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True,
+                              check=False, timeout=120, **k)
+
+    def construire(self):
+        return self.lancer("bash", str(self.depot / "c_port/station-paquet/construire.sh"), "x86_64",
+                           str(self.t / "sortie"))
+
+    def archive(self):
+        return self.t / "sortie" / f"{self.nom}.tar.gz"
+
+    def controle(self, changer=None):
+        """L'étape du flux, sur l'archive construite, changée ou non avant d'être relue."""
+        d = self.t / "flux"
+        for x in (d, self.t / "relu"):
+            shutil.rmtree(x, ignore_errors=True)
+        (d / "paquets/x86_64").mkdir(parents=True)
+        with tarfile.open(self.archive()) as a:
+            a.extractall(d, filter="data")
+        if changer:
+            changer(d / self.nom)
+        with tarfile.open(d / "paquets/x86_64" / self.archive().name, "w:gz") as a:
+            a.add(d / self.nom, arcname=self.nom)
+        return self.lancer("bash", "-c", etape("Contrôle du paquet"), cwd=d)
+
+    def test_paquet_complet(self):
+        p = self.construire()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, f"{self.archive()}\n")
+        with tarfile.open(self.archive()) as a:
+            noms = {n.split("/", 1)[1] for n in a.getnames() if "/licences/" in n}
+        self.assertEqual({x[1] for x in self.lignes}, {"musl", "libevent", "OpenSSL", "zlib", "libgcc"})
+        self.assertEqual(noms, {f"licences/{x[0]}" for x in self.lignes} | {"licences/versions.tsv"})
+        p = self.controle()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_flux_refuse_un_paquet_incomplet(self):
+        self.assertEqual(self.construire().returncode, 0)
+        cas = [("sans le dossier", lambda d: shutil.rmtree(d / "licences"), "licences")]
+        for x in self.lignes:
+            cas.append((f"sans {x[0]}", lambda d, f=x[0]: (d / "licences" / f).unlink(), f"{x[0]} absent"))
+        cas += [
+            ("texte tronqué", lambda d: (d / "licences/musl.txt").write_text("MIT\n"), "musl.txt : texte différent"),
+            ("table retirée", lambda d: (d / "licences/versions.tsv").unlink(), "versions.tsv absent"),
+            ("table changée", lambda d: (d / "licences/versions.tsv").write_text("x\n"), "différent de celui du dépôt"),
+            ("fichier en trop", lambda d: (d / "licences/autre.txt").touch(), "autre.txt : absent de versions.tsv"),
+            ("autre version liée", lambda d: (d / "CONSTRUCTION").write_text(re.sub(
+                r"zlib-static-\S+-r", "zlib-static-0.9-r", (d / "CONSTRUCTION").read_text())), "en version 0.9"),
+        ]
+        for quoi, changer, message in cas:
+            with self.subTest(quoi):
+                p = self.controle(changer)
+                self.assertNotEqual(p.returncode, 0, p.stdout)
+                self.assertIn(message, p.stdout + p.stderr)
+
+    def test_construction_refusee(self):
+        def absent():
+            (self.textes / "openssl.txt").unlink()
+
+        def version():
+            t = re.sub(r"(?m)^(openssl-libs-static)-\S+-r", r"\1-3.9.9-r", self.paquets)
+            (self.racine / ".paquets").write_text(t, encoding="utf-8")
+
+        def introuvable():
+            (self.racine / ".paquets").write_text("", encoding="utf-8")
+
+        def nouvelle():
+            self.ecrire_programme(APROPOS.replace('[["', '[["Jansson","2.14","MIT"],["', 1))
+
+        for quoi, message in ((absent, "openssl.txt absent"), (version, "en version 3.9.9"),
+                              (introuvable, "introuvable"), (nouvelle, "Jansson : bibliothèque liée sans texte")):
+            with self.subTest(quoi.__name__):
+                self.doCleanups()
+                self.setUp()
+                quoi()
+                p = self.construire()
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(message, p.stderr)
+                self.assertFalse(self.archive().exists(), "aucune archive produite")
+
+    def test_textes_du_depot(self):
+        p = self.lancer(sys.executable, "-I", str(DEPOT / "tools/licences_paquet.py"), "depot")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+
+if __name__ == "__main__":
+    os.umask(0o022)
+    unittest.main(verbosity=2)
