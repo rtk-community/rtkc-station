@@ -242,6 +242,8 @@ jobs:
             python3 deploy/station/test-import-source.py "$p/rtkc-station" "$p/rtkc-station-master"
             python3 deploy/station/test-native-launcher.py "$p/rtkc-station" "$p/rtkc-station-master"
           done
+          # Remplacement de RTKBase : seconde reprise refusée, retour toujours possible, --listen.
+          python3 deploy/station/test-reprise-rtkbase.py "$C/rtkc-station"
           python3 deploy/station/test_unites_station.py
           python3 deploy/station/test-review-install.py
           python3 deploy/station/test-install-umask.py

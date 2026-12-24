@@ -34,7 +34,8 @@
 #                              RTKBase) ; <identité>=<chemin> pour un autre récepteur du fork
 #                              multi-récepteurs (répétable)
 #   --rtcm-ready <identités>   récepteurs passés en sortie RTCM 3 par profil (main,usb_…, ou all)
-#   --listen <ip:port>         interface de la station (défaut 0.0.0.0:8080)
+#   --listen <ip:port>         interface de la station (défaut 0.0.0.0:8080) ; avec
+#                              --replace-rtkbase, écrite dans la configuration reprise
 #   --yes                      sans question (pour un déploiement en série)
 #   --sans-pare-feu            ne pose pas le pare-feu de la machine (posé par défaut : tout ce
 #                              qui entre est refusé sauf SSH, l'interface et les sorties locales
@@ -65,7 +66,9 @@
 #      commande rtkc-station (lien vers le programme installé) ;
 #   5. avec --replace-rtkbase : configuration reprise de settings.conf, contrôlée AVANT d'arrêter
 #      RTKBase ; services RTKBase arrêtés et désactivés (pas désinstallés) ; si la station ne
-#      reçoit pas le récepteur dans les 60 s, retour automatique à RTKBase.
+#      reçoit pas le récepteur dans les 60 s, ou si le script s'arrête avant, retour automatique à
+#      RTKBase. Une fois RTKBase remplacé, une seconde reprise est refusée sans rien changer : la
+#      mise à jour de la Station se fait sans --replace-rtkbase.
 set -euo pipefail
 
 # Renommage rtkc (docs/renommage-rtkc.md) : RTKC_RELEASES_URL et RTKC_SOURCE_URL d'abord, anciens
@@ -83,6 +86,7 @@ VAR=/var/lib/rtkc-station
 UNIT=/etc/systemd/system/rtkc-station.service
 STATE_DIR=/var/lib/rtkc-station-rtkbase
 STATE="$STATE_DIR/services.before"
+RENDU="$STATE_DIR/rendu"   # posé quand le retour à RTKBase a relancé tout le relevé
 OS_STATUS=/var/lib/rtkc-station-os
 COMPTE=rtkc
 LIBEXEC=/usr/local/libexec/rtkc
@@ -334,6 +338,7 @@ A_COMPTE="$RTKC_ANCIEN_PREFIXE"
 SYSTEMD_DIR=/etc/systemd/system
 A_UNIT="$SYSTEMD_DIR/$RTKC_ANCIEN_PREFIXE-station.service"
 REPRISE=0       # 1 : reprise commencée, nouvelle Station pas encore confirmée
+REPRISE_RTKBASE=0   # 1 : RTKBase arrêté, Station pas encore confirmée (étapes 4 à 6)
 SAUV=""
 R_DEPLACES=()   # « ancien:nouveau » de chaque dossier renommé
 R_ACTIVES=()    # unités actives avant la reprise
@@ -502,7 +507,15 @@ ancienne_station_ecrire() {
 
 ancienne_station_sortie() {
   local rc=$?
+  # Le retour va à son terme même si l'on refait Ctrl-C, si la session se ferme ou si la sortie du
+  # script n'est plus lue (« | tee » arrêté) : interrompu, il laisserait la base sans service.
+  trap '' INT TERM HUP PIPE
   set +e
+  if [ "${REPRISE_RTKBASE:-0}" = 1 ]; then
+    REPRISE_RTKBASE=0
+    warn "remplacement de RTKBase non terminé : retour automatique à RTKBase"
+    ( rollback )
+  fi
   if [ "$REPRISE" = 1 ]; then ancienne_station_remettre; fi
   [ -z "${TMP:-}" ] || rm -rf -- "$TMP"
   exit "$rc"
@@ -556,27 +569,36 @@ ancienne_station_remettre() {
   fi
 }
 
-# Port de l'interface : [api] listen de station.toml, sinon l'adresse donnée au service.
-ancienne_station_port() {
+# Adresse où joindre la Station depuis cette machine : celle qu'elle écoute, ou l'adresse locale si
+# elle écoute partout.
+adresse_locale() {
+  case "$1" in
+    "[::]:"*)      printf '%s\n' "[::1]:${1##*:}" ;;
+    0.0.0.0:*|:*)  printf '%s\n' "127.0.0.1:${1##*:}" ;;
+    *:*)           printf '%s\n' "$1" ;;
+    *)             printf '%s\n' "127.0.0.1:${1:-8080}" ;;
+  esac
+}
+
+# Adresse de l'interface : [api] listen de station.toml, sinon l'adresse donnée au service.
+ancienne_station_adresse() {
   local l=""
   if [ -f "$ETC/station.toml" ]; then
     l="$(runuser -u "$COMPTE" -- awk '/^\[/ { a = ($0 == "[api]") }
       a && /^[[:space:]]*listen[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*"/, ""); sub(/".*$/, ""); print; exit }' \
       "$ETC/station.toml" 2>/dev/null || true)"
   fi
-  l="${l:-$LISTEN}"
-  l="${l##*:}"
-  printf '%s\n' "${l:-8080}"
+  adresse_locale "${l:-$LISTEN}"
 }
 
 # Nouvelle Station démarrée : elle doit répondre (150 s au plus, attente de l'heure comprise),
 # sinon l'ancienne est remise. Puis les anciens fichiers (unités, programmes, scripts) passent
 # dans la sauvegarde.
 ancienne_station_terminer() {
-  local ok=0 port f
+  local ok=0 adresse f
   [ "$REPRISE" = 1 ] || return 0
-  port="$(ancienne_station_port)"
-  say "Contrôle : la Station reprise doit répondre sur le port $port"
+  adresse="$(ancienne_station_adresse)"
+  say "Contrôle : la Station reprise doit répondre sur $adresse"
   for _ in $(seq 1 75); do
     sleep 2
     systemctl is-active --quiet "$(basename -- "$UNIT")" || continue
@@ -586,14 +608,13 @@ ancienne_station_terminer() {
       if systemctl is-active --quiet "$(basename -- "$UNIT")"; then ok=1; fi
       break
     fi
-    if curl -fsS -m 3 "http://127.0.0.1:$port/health" >/dev/null 2>&1; then ok=1; break; fi
+    if curl -gfsS -m 3 "http://$adresse/health" >/dev/null 2>&1; then ok=1; break; fi
   done
   if [ "$ok" != 1 ]; then
     journalctl -u "$(basename -- "$UNIT")" -n 20 --no-pager || true
-    die "la Station reprise ne répond pas sur le port $port"
+    die "la Station reprise ne répond pas sur $adresse"
   fi
-  REPRISE=0
-  trap '[ -z "${TMP:-}" ] || rm -rf -- "$TMP"' EXIT
+  REPRISE=0   # ancienne_station_sortie ne fait plus que le ménage (et le retour à RTKBase)
   for f in "$SYSTEMD_DIR/$RTKC_ANCIEN_PREFIXE-station"*; do
     if [ -e "$f" ] || [ -L "$f" ]; then rm -rf -- "$f"; fi
   done
@@ -639,7 +660,86 @@ choose_edition() {
   fi
 }
 
+# Services RTKBase qui donnent une sortie, activés : liste attendue par --import-rtkbase --enabled.
+rtkbase_sorties() {
+  local s l=""
+  for s in A B C D E F; do
+    if systemctl is-enabled --quiet "str2str_ntrip_$s" 2>/dev/null; then l="$l,ntrip_${s,,}"; fi
+  done
+  if systemctl is-enabled --quiet str2str_rtcm_svr 2>/dev/null; then l="$l,rtcm_svr"; fi
+  if systemctl is-enabled --quiet str2str_file 2>/dev/null; then l="$l,file"; fi
+  if systemctl is-enabled --quiet str2str_local_ntrip_caster 2>/dev/null; then l="$l,local_caster"; fi
+  printf '%s\n' "${l#,}"
+}
+
+rtkbase_en_service() {
+  systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1" 2>/dev/null
+}
+
+# --listen avec --replace-rtkbase : adresse IP que la Station peut écouter et port de 1 à 65535.
+# Une adresse impossible arrêterait RTKBase pour rien.
+listen_valide() {
+  local LC_ALL=C hote="${1%:*}" n o='(0|[1-9][0-9]{0,2})'
+  [[ "$1" =~ ^($o(\.$o){3}|\[[0-9A-Fa-f:.]+\]):[1-9][0-9]{0,4}$ ]] || return 1
+  [ "${1##*:}" -le 65535 ] || return 1
+  case "$hote" in
+    \[*) python3 -I -c 'import ipaddress, sys; ipaddress.IPv6Address(sys.argv[1])' "${hote:1:-1}" 2>/dev/null ;;
+    *) for n in ${hote//./ }; do [ "$n" -le 255 ] || return 1; done ;;
+  esac
+}
+
+# La Station a-t-elle au moins un caster (sortie ntrip ou ntrip_caster) ? $1 : fichier, $2 : compte.
+station_a_un_caster() {
+  runuser -u "$2" -- awk '/^[[:space:]]*\[/ { s = ($0 ~ /^[[:space:]]*\[\[[[:space:]]*pipeline\.output[[:space:]]*\]\]/) }
+    s && /^[[:space:]]*kind[[:space:]]*=[[:space:]]*["\047]ntrip(_caster)?["\047]/ { ok = 1 }
+    END { exit !ok }' "$1" 2>/dev/null
+}
+
+# Avant tout changement : --replace-rtkbase part d'un RTKBase en service. Une fois RTKBase remplacé,
+# ses services sont désactivés : une seconde reprise écrirait une configuration sans caster et un
+# relevé vide, donc sans retour possible. Un refus ici ne change rien.
+reprise_rtkbase_controler() {
+  local releve="$STATE" etc="$ETC" compte="$COMPTE" u en_service="" arretes=""
+  listen_valide "$LISTEN" \
+    || die "--listen : adresse IP et port attendus (0.0.0.0:8080), reçu « $LISTEN » ; rien n'a changé"
+  command -v systemctl >/dev/null || return 0   # refusé plus bas : systemd requis
+  if [ "${SANS_REPRISE:-0}" = 0 ] && ancienne_station_presente; then
+    releve="$A_STATE_DIR/services.before"; etc="$A_ETC"; compte="$A_COMPTE"
+  fi
+  for u in $RTKBASE_UNITS; do
+    if rtkbase_en_service "$u"; then
+      en_service="$en_service $u"
+    elif [ -f "$releve" ] && grep -qxF -- "$u" "$releve"; then
+      arretes="$arretes $u"
+    fi
+  done
+  if [ -n "$arretes" ] && [ ! -e "$(dirname -- "$releve")/rendu" ]; then
+    die "RTKBase est déjà remplacé par la Station (services arrêtés :$arretes) ; rien n'a changé.
+    Mettre à jour la Station : sudo bash $0, sans --replace-rtkbase (la configuration est gardée)
+    Revenir à RTKBase        : sudo bash $0 --rollback ; une nouvelle reprise est ensuite possible
+    Si --rollback ne relance pas un de ces services : le réparer (sudo systemctl unmask <service>
+    s'il est masqué), ou, s'il n'existe plus, retirer sa ligne de $releve"
+  fi
+  [ -n "$en_service" ] || die "aucun service RTKBase actif ni activé : rien à reprendre ; rien n'a changé.
+    Mettre à jour la Station : sudo bash $0, sans --replace-rtkbase (la configuration est gardée)
+    Reprendre RTKBase        : relancer d'abord ses services (sudo systemctl enable --now <service>)"
+  case ",$(rtkbase_sorties)," in
+    ,,|,file,)
+      if runuser -u "$compte" -- grep -qsE '^[[:space:]]*\[\[[[:space:]]*pipeline\.output' "$etc/station.toml"; then
+        die "aucun caster de RTKBase activé ; la reprise effacerait ceux de la Station : rien n'a changé.
+    Garder la configuration de la Station : sudo bash $0, sans --replace-rtkbase"
+      fi ;;
+    *,ntrip_*|*,local_caster,*) ;;
+    *)   # serveur RTCM seul, ou avec les fichiers : pas de caster non plus
+      if station_a_un_caster "$etc/station.toml" "$compte"; then
+        die "aucun caster de RTKBase activé ; la reprise effacerait ceux de la Station : rien n'a changé.
+    Garder la configuration de la Station : sudo bash $0, sans --replace-rtkbase"
+      fi ;;
+  esac
+}
+
 [ "$(id -u)" -eq 0 ] || die "à lancer avec sudo"
+if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
 case "$ACTION" in
   install|replace) ancienne_station_controler ;;
   *)
@@ -690,14 +790,28 @@ fi
 
 # --- Retour à RTKBase -------------------------------------------------------------------------
 rollback() {
+  local manquants=""
   say "Retour à RTKBase"
   systemctl disable --now rtkc-station 2>/dev/null || true
   if [ -s "$STATE" ]; then
     while read -r u; do
       [ -n "$u" ] || continue
       case " $RTKBASE_UNITS " in *" $u "*) ;; *) die "service inconnu dans le relevé" ;; esac
-      if systemctl enable --now "$u" 2>/dev/null; then echo "  $u relancé"; else warn "$u : relance impossible"; fi
+      if systemctl enable --now "$u" 2>/dev/null; then
+        echo "  $u relancé"
+      else
+        manquants="$manquants $u"; warn "$u : relance impossible"
+      fi
     done < "$STATE"
+    # Tout est relancé : l'exploitant reprend la main sur ces services, et une nouvelle reprise est
+    # permise même s'il en arrête un ensuite. Le relevé, lui, reste.
+    if [ -z "$manquants" ]; then
+      : > "$RENDU"
+    else
+      warn "retour incomplet, services non relancés :$manquants
+    Les réparer (sudo systemctl unmask <service> s'il est masqué), puis : sudo bash $0 --rollback
+    S'il n'existe plus : retirer sa ligne de $STATE, puis : sudo bash $0 --rollback"
+    fi
   else
     warn "aucun relevé des services RTKBase ($STATE) : les relancer à la main"
   fi
@@ -941,18 +1055,12 @@ stable_device() {
 if [ "$ACTION" = replace ]; then
   SETTINGS="$(find_settings)" || die "settings.conf de RTKBase introuvable"
   say "Reprise de RTKBase : $SETTINGS"
-  enabled=""
-  for s in A B C D E F; do
-    systemctl is-enabled --quiet "str2str_ntrip_$s" 2>/dev/null && enabled="$enabled,ntrip_$(echo "$s" | tr 'A-F' 'a-f')"
-  done
-  systemctl is-enabled --quiet str2str_rtcm_svr 2>/dev/null && enabled="$enabled,rtcm_svr"
-  systemctl is-enabled --quiet str2str_file 2>/dev/null && enabled="$enabled,file"
-  systemctl is-enabled --quiet str2str_local_ntrip_caster 2>/dev/null && enabled="$enabled,local_caster"
+  enabled="$(rtkbase_sorties)"
   if [ -z "$DEVICE" ]; then
     com="$(sed -n "s/^com_port=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}\$/\1/p" "$SETTINGS" | head -1)"
     [ -n "$com" ] && DEVICE="$(stable_device "$com")"
   fi
-  args=(--config "$ETC/station.toml" --import-rtkbase "$SETTINGS" --enabled "${enabled#,}")
+  args=(--config "$ETC/station.toml" --import-rtkbase "$SETTINGS" --enabled "$enabled")
   [ -n "$DEVICE" ] && args+=(--device "$DEVICE")
   for d in ${DEVICES[@]+"${DEVICES[@]}"}; do args+=(--device "$d"); done
   [ -n "$RTCM_READY" ] && args+=(--rtcm-ready "$RTCM_READY")
@@ -964,17 +1072,31 @@ if [ "$ACTION" = replace ]; then
   rc=0; runuser -u rtkc -- "/usr/local/bin/$BIN" "${args[@]}" || rc=$?
   [ "$rc" = 3 ] && die "le récepteur n'envoie pas encore du RTCM 3 : RTKBase reste en service (voir le message ci-dessus)"
   [ "$rc" = 0 ] || die "reprise impossible : RTKBase reste en service"
+  # La configuration reprise n'a pas de table [api] : sans elle, la Station écoute sur 0.0.0.0:8080
+  # (STATION_LISTEN ne sert qu'à l'assistant). --listen y est donc écrit.
+  if [ "$LISTEN" != 0.0.0.0:8080 ]; then
+    runuser -u rtkc -- sh -eu -c 'printf "\n[api]\nlisten = \"%s\"\n" "$2" >> "$1"' sh "$ETC/station.toml" "$LISTEN" \
+      || die "adresse de l'interface non écrite : RTKBase reste en service"
+  fi
   runuser -u rtkc -- env STATION_CONFIG="$ETC/station.toml" "/usr/local/bin/$BIN" --check \
     || die "configuration reprise invalide : RTKBase reste en service"
   echo
   confirm "Arrêter RTKBase (services désactivés, rien n'est désinstallé) et démarrer Station de RTK Community ?" \
     || { warn "RTKBase reste en service ; configuration de la station prête dans $ETC"; exit 0; }
-  : > "$STATE"
-  for u in $RTKBASE_UNITS; do
-    if systemctl is-enabled --quiet "$u" 2>/dev/null || systemctl is-active --quiet "$u" 2>/dev/null; then
-      echo "$u" >> "$STATE"
-      systemctl disable --now "$u" 2>/dev/null || true
-    fi
+  # Relevé complet et sur le disque AVANT le premier arrêt : une coupure en route laisse le retour
+  # possible. Jamais vide (reprise_rtkbase_controler l'a vu, revérifié ici).
+  releve="$(for u in $RTKBASE_UNITS; do if rtkbase_en_service "$u"; then echo "$u"; fi; done)"
+  [ -n "$releve" ] || die "aucun service RTKBase en service : relevé précédent gardé, rien n'est arrêté"
+  printf '%s\n' "$releve" > "$STATE.nouveau"
+  sync -- "$STATE.nouveau"
+  mv -f -- "$STATE.nouveau" "$STATE"
+  rm -f -- "$RENDU"
+  sync -- "$STATE_DIR"
+  # Toute sortie du script avant la fin du contrôle (étape 6) revient à RTKBase.
+  REPRISE_RTKBASE=1
+  trap 'ancienne_station_sortie' EXIT
+  for u in $releve; do
+    systemctl disable --now "$u" 2>/dev/null || true
   done
   say "Services RTKBase arrêtés : $(tr '\n' ' ' < "$STATE")"
 fi
@@ -1258,23 +1380,29 @@ fi
 
 # --- 6. Contrôle après démarrage -----------------------------------------------------------------
 port="${LISTEN##*:}"
+hote=""
 if [ "$ACTION" = replace ]; then
+  # Adresse que la Station reprise écoute (écrite dans sa configuration à l'étape 4).
+  hote="$(adresse_locale "$LISTEN")"; hote="${hote%:*}"
   say "Contrôle : la station doit recevoir le récepteur dans les 60 s"
   ok=0
   for _ in $(seq 1 30); do
     sleep 2
-    if curl -fsS "http://127.0.0.1:$port/api/status" 2>/dev/null | grep -q '"state":"receiving"'; then ok=1; break; fi
+    if curl -gfsS "http://$hote:$port/api/status" 2>/dev/null | grep -q '"state":"receiving"'; then ok=1; break; fi
   done
   if [ "$ok" = 1 ]; then
+    REPRISE_RTKBASE=0
     say "Station de RTK Community reçoit le récepteur ; RTKBase reste installé (retour : sudo bash $0 --rollback)"
   else
-    warn "aucune donnée du récepteur en 60 s : retour automatique à RTKBase"
+    # Le retour se fait à la sortie (ancienne_station_sortie), à l'abri d'une interruption.
+    warn "aucune donnée du récepteur en 60 s"
     journalctl -u rtkc-station -n 20 --no-pager || true
-    rollback
     exit 1
   fi
 fi
 ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+# Une seule adresse écoutée (--replace-rtkbase --listen) : c'est elle qui est annoncée.
+if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
 if [ ! -f "$ETC/station.toml" ]; then
   # Code de l'assistant, repris du journal (tiré à chaque démarrage de l'assistant).

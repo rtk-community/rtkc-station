@@ -266,8 +266,8 @@ ok "configuration : 3 chaînes, EXA/EXA2/EXA4, 5016, secrets 0600 (dont l'utilis
 for u in str2str_tcp str2str_ntrip_A rtkbase_receiver_streams rtkbase_web; do
   [ ! -f "$FAKE_STATE/$u.active" ] || fail "$u encore actif"
 done
-grep -q str2str_ntrip_A /var/lib/rtkc-station/rtkbase-services.before || fail "relevé des services RTKBase"
-ok "services RTKBase arrêtés et relevés ($(wc -l < /var/lib/rtkc-station/rtkbase-services.before))"
+grep -q str2str_ntrip_A /var/lib/rtkc-station-rtkbase/services.before || fail "relevé des services RTKBase"
+ok "services RTKBase arrêtés et relevés ($(wc -l < /var/lib/rtkc-station-rtkbase/services.before))"
 
 echo "== 40 s de service"
 sleep 40

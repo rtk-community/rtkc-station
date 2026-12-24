@@ -46,7 +46,8 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 | `--rollback` | revenir au logiciel de base remplacé |
 | `--uninstall`, `--uninstall --purge` | désinstaller (configuration gardée, ou tout effacé) |
 
-Mise à jour d'une Station seule : relancer `sudo bash install.sh` ; la configuration est gardée.
+Mise à jour d'une Station seule : relancer `sudo bash install.sh` (sans
+`--replace-rtkbase`) ; la configuration est gardée.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
 **Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,
