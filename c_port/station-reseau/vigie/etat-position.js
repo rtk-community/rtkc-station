@@ -42,6 +42,7 @@
   var envoi = null, minuterie = null; // demande en cours : {asked_ms, fin} ; refus de la Station : {erreur}
   var MOTIFS = ["antenna_moved", "antenna_replaced", "receiver_replaced", "other"];
   var SEUIL_H = 15, SEUIL_V = 25; // mm : écart qui déclenche l'alerte du contrôle de position (ge_motion.h)
+  var AUTO_H = 5, AUTO_V = 10; // m : écart anormal du calcul autonome, seuils de l'avis de la Station (st_state.c, st_auto_view_warning)
 
   var T = {
     fr: {
@@ -57,7 +58,9 @@
       ecart: "Écart à la référence", mm24: "mm, 24 heures", N: "Nord", Ee: "Est", U: "Haut",
       autoSeul: "calcul autonome, précision du mètre",
       autoSeul1: "Le contrôle de position n'a donné aucune mesure sur les dernières 24 heures : pas de courbe en millimètres.",
-      autoSeul2: "La Station n'a que son calcul autonome, précis à un mètre environ. Un écart de cet ordre est normal : il ne montre pas un mouvement de l'antenne.",
+      autoSeul2: "La Station n'a que son calcul autonome, précis à un mètre environ.",
+      autoNormal: "Un écart de cet ordre est normal : il ne montre pas un mouvement de l'antenne.",
+      autoGrand: "L'écart du calcul autonome dépasse sa précision normale (plus de " + AUTO_H + " m à l'horizontale ou " + AUTO_V + " m en hauteur). S'il dure, vérifiez la position déclarée, son repère et le récepteur branché.",
       autoDernier: "Dernier calcul autonome",
       autoNonTrace: "Le calcul autonome, précis à un mètre environ, remplace par moments le contrôle de position ; il n'est pas tracé ici.",
       derniereMesure: function (q) { return "Dernière mesure du contrôle de position : " + q + "."; },
@@ -132,7 +135,9 @@
       ecart: "Offset from the reference", mm24: "mm, 24 hours", N: "North", Ee: "East", U: "Up",
       autoSeul: "standalone fix, metre-level precision",
       autoSeul1: "The position check gave no measurement over the last 24 hours: no curve in millimetres.",
-      autoSeul2: "The Station only has its standalone fix, good to about one metre. An offset of that size is normal: it does not show a movement of the antenna.",
+      autoSeul2: "The Station only has its standalone fix, good to about one metre.",
+      autoNormal: "An offset of that size is normal: it does not show a movement of the antenna.",
+      autoGrand: "The standalone fix offset is beyond its normal precision (more than " + AUTO_H + " m horizontally or " + AUTO_V + " m in height). If it lasts, check the declared position, its frame and the connected receiver.",
       autoDernier: "Last standalone fix",
       autoNonTrace: "The standalone fix, good to about one metre, replaces the position check at times; it is not plotted here.",
       derniereMesure: function (q) { return "Last measurement of the position check: " + q + "."; },
@@ -242,9 +247,10 @@
   }
 
   // Aucune mesure du contrôle de position : la valeur du calcul autonome en mètres, sans courbe.
+  function autoGrand(x) { return Math.hypot(x.enu_m[0], x.enu_m[1]) > AUTO_H || Math.abs(x.enu_m[2]) > AUTO_V; }
   function ecartAutonome(lg, x) {
     var t = T[lg], m = function (v) { return sg(v, 1, lg) + " m"; };
-    return E.card("clock", t.ecart, t.autoSeul, para(t.autoSeul1) + para(t.autoSeul2) + E.kv(t.autoDernier, E.date(x.t, lg) + " " + E.heureMinute(x.t)) +
+    return E.card("clock", t.ecart, t.autoSeul, para(t.autoSeul1) + para(t.autoSeul2) + (autoGrand(x) ? para(t.autoGrand, "var(--warnt)") : para(t.autoNormal)) + E.kv(t.autoDernier, E.date(x.t, lg) + " " + E.heureMinute(x.t)) +
       E.kv(t.Ee, m(x.enu_m[0])) + E.kv(t.N, m(x.enu_m[1])) + E.kv(t.U, m(x.enu_m[2])), "c7");
   }
 
@@ -273,6 +279,7 @@
     var fin = pts[pts.length - 1], der = fin.enu_m, notes = [];
     if (now - fin.t > 15 * 60000) { notes.push(t.derniereMesure(E.date(fin.t, lg) + " " + E.heureMinute(fin.t))); }
     if (auto.length) { notes.push(t.autoNonTrace); }
+    var da = auto[auto.length - 1], grand = da && da.t > fin.t && autoGrand(da);
     var hz = Math.round(Math.hypot(der[0], der[1]) * 1000), vt = Math.round(der[2] * 1000);
     var tuile = function (l, v) {
       return '<div style="padding:12px 14px;border-radius:12px;background:var(--p2)"><div style="font-size:12.5px;color:var(--mut)">' + esc(l) +
@@ -282,7 +289,7 @@
       { nom: t.U, points: sU, col: "var(--B)", dash: "2 4" }], -lim, lim, 220, E.axe24(lg, now), ["+" + lim, "0", "-" + lim], t.aria) +
       '<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px">' +
       tuile(t.horiz, hz + " mm") + tuile(t.vert, (vt > 0 ? "+" : "") + vt + " mm") + tuile(t.alerte, SEUIL_H + " / " + SEUIL_V + " mm") + "</div>" +
-      (notes.length ? '<div style="margin-top:14px">' + para(notes.join(" ")) + "</div>" : ""), "c7");
+      (notes.length ? '<div style="margin-top:14px">' + para(notes.join(" ")) + (grand ? para(t.autoGrand, "var(--warnt)") : "") + "</div>" : ""), "c7");
   }
 
   function historique(lg, id, pg, o) {

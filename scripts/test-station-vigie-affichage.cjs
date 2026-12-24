@@ -103,6 +103,36 @@ async function position(nav) {
         quoi + ' : dernière mesure datée, calcul autonome signalé');
     });
   }
+  // Grand écart autonome (seuils de la Station : 5 m à l'horizontale, 10 m en hauteur) : jamais dit normal.
+  const NORMAL = /est normal|is normal/, GRAND = /dépasse sa précision normale.*vérifiez la position déclarée|beyond its normal precision.*check the declared position/;
+  for (const v of VUES) {
+    await voir(nav, 'etat-position.html', reponses(historique([...autonome(600, 5), point(0, 'spp', [48.2, -31.7, 112.4])])), v, async (main, pr, quoi) => {
+      const c = carte(main, TITRE_ECART[v.langue || 'fr']), t = await texte(c);
+      ok(GRAND.test(t) && !NORMAL.test(t), quoi + ' : grand écart autonome, vérification demandée, pas dit normal');
+      ok(/\+112[.,]4 m/.test(t) && !/\d mm\b/.test(t) && await c.locator('svg.draw').count() === 0, quoi + ' : grand écart autonome en mètres, sans courbe');
+    });
+  }
+  for (const [enu, grand] of [[[2.9, 3.9, 9.9], false], [[4, 4, 0], true], [[0, 0, -10.1], true]]) {
+    await voir(nav, 'etat-position.html', reponses(historique([point(0, 'spp', enu)])), {}, async (main, pr, quoi) => {
+      const t = await texte(carte(main, TITRE_ECART.fr));
+      eq([GRAND.test(t), NORMAL.test(t)], [grand, !grand], quoi + ' : seuils du calcul autonome, ' + enu.join(' / ') + ' m');
+    });
+  }
+  for (const [points, grand] of [[[...controle(600, 300), point(0, 'spp', [48, 0, 0])], true], [[point(400, 'spp', [48, 0, 0]), ...controle(300, 0)], false]]) {
+    await voir(nav, 'etat-position.html', reponses(historique(points)), {}, async (main, pr, quoi) =>
+      eq(GRAND.test(await texte(carte(main, TITRE_ECART.fr))), grand, quoi + ' : grand écart autonome ' + (grand ? 'après' : 'avant') + ' le contrôle de position'));
+  }
+  // Contrôle de position de plus de 24 heures : hors de la courbe, seul le calcul autonome récent est dit.
+  await voir(nav, 'etat-position.html', reponses(historique([...controle(2000, 1500), ...autonome(300, 0)])), {}, async (main, pr, quoi) => {
+    const c = carte(main, TITRE_ECART.fr);
+    eq(await c.locator('svg.draw').count(), 0, quoi + ' : contrôle de position de plus de 24 heures, aucune courbe');
+    ok(/précision du mètre/.test(await texte(c)), quoi + ' : contrôle de position de plus de 24 heures, calcul autonome dit');
+  });
+  // Page « états sans donnée » : la courbe de l'écart est vide avec le seul calcul autonome.
+  for (const [points, etat] of [[autonome(600, 0), 'vide'], [controle(600, 0), 'a des données']]) {
+    await voir(nav, 'etat-etats-vides.html', reponses(historique(points)), {}, async (main, pr, quoi) =>
+      ok((await texte(main.locator('.cath').filter({ has: pr.getByRole('heading', { name: TITRE_ECART.fr, exact: true }) }))).endsWith('en ce moment : ' + etat), quoi + ' : courbe de l\'écart, « ' + etat + ' »'));
+  }
   await voir(nav, 'etat-position.html', reponses(historique(controle(600, 0))), {}, async (main, pr, quoi) => {
     const c = carte(main, TITRE_ECART.fr), t = await texte(c);
     eq(await c.locator('svg.draw').count(), 1, quoi + ' : contrôle de position seul, courbe tracée');
