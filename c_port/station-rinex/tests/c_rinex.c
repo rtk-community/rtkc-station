@@ -2632,6 +2632,31 @@ static void c_purge_pendant_cloture(void)
     cl_stop(&e);
 }
 
+/* Jour supprimé pendant le calcul d'une partie 2 : ses fichiers à elle, que le calcul a recréés, sont retirés. */
+static void c_reprise_suppression_partie(void)
+{
+    cl_env e;
+    char p[1300];
+    C_CHECK(pa_deux_parties(&e, "cr-partie", nullptr), "jour supprimé, partie 2 : deux tampons laissés");
+    snprintf(cr_jour, sizeof cr_jour, "%s/" PA_JOUR, e.dir);
+    snprintf(p, sizeof p, "%s/.spool-1796223600.rtcm", cr_jour);
+    C_CHECK(unlink(p) == 0, "jour supprimé, partie 2 : seule la partie 2 reste");
+    snprintf(p, sizeof p, "%s/.spool-1796223600.meta", cr_jour);
+    C_CHECK(unlink(p) == 0, "jour supprimé, partie 2 : sans l'antenne de la partie 1");
+    ge_ds_free(&cl_log);
+    cr_boucle = pthread_self();
+    atomic_store(&cr_releves, 0);
+    cl_mono = cr_mono;
+    pa_task(&e);
+    cl_spin(&e, 20);
+    cl_mono = nullptr;
+    C_CHECK(atomic_load(&cr_releves) > 2, "jour supprimé, partie 2 : effacé en plein calcul");
+    C_CHECK(!e.st.last_error && !e.st.failed_recoveries, "jour supprimé, partie 2 : aucune erreur");
+    C_CHECK(has_text(&cl_log, "supprimé pendant sa reprise") && !there("%s/%s", e.dir, PA_JOUR),
+            "jour supprimé, partie 2 : il ne revient pas");
+    cl_stop(&e);
+}
+
 /* Base voisine en secours : chaque partie porte l'antenne et la position de la base qui l'a mesurée. */
 #define SEC_A "4201000.0000   168000.0000  4780000.0000"
 #define SEC_V "4205000.0000   170000.0000  4775500.0000"
@@ -2799,6 +2824,7 @@ static void c_secours_rinex(void)
 static void c_parties(void)
 {
     c_secours_rinex();
+    c_reprise_suppression_partie();
     c_relecture_heure_suivante();
     c_relecture_partagee();
     c_relecture_arretee();
