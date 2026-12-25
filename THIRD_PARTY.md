@@ -34,6 +34,16 @@ inscrit dans son fichier `CONSTRUCTION` (sortie de `apk info -v`).
 Pour construire et essayer sur un PC (Ubuntu 24.04), les mêmes bibliothèques viennent des paquets
 `-dev` du système, liées dynamiquement : rien n'est embarqué.
 
+### Image de conteneur
+
+La recette [station.Dockerfile](deploy/docker/station.Dockerfile) utilise l’image officielle
+`debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`
+pour la construction et l’exécution. Le programme C23 y est lié **dynamiquement** à la glibc
+(`libc`, `libm`), à libevent 2.1 (`core`, `extra`, `openssl`), à OpenSSL 3 (`libssl`, `libcrypto`)
+et à zlib. Le chargement inclut aussi `libzstd` par dépendance indirecte. Les versions des
+paquets Debian installés par `apt` ne sont pas figées. Les notices de licence des paquets
+se trouvent sous `/usr/share/doc/<paquet>/copyright` dans l’image.
+
 ## 2. Code et données repris ou réécrits d'après d'autres projets
 
 | Fichier(s) | Origine (projet, adresse) | Version ou commit | Licence | À remplacer par |
