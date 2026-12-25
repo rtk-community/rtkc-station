@@ -2653,8 +2653,44 @@ static bool sent_has(const sent_set *s, const char *name)
     return s->n && bsearch(&name, s->v, s->n, sizeof *s->v, cmp_str) != nullptr;
 }
 
+/* Mesures rangées sans heure sûre (st_attente.h) : jamais publiées ni envoyées, elles n'attendent aucun envoi. */
+static bool undated(const char *name) { return !strncmp(name, "heure-inconnue-", 15); }
+
+static bool pend_has(const sj *pend, const char *p, size_t n)
+{
+    const char *f;
+    size_t fn;
+    for (size_t k = 0; k < sj_len(pend); k++)
+        if (sj_as_str(sj_at(pend, k), &f, &fn) && fn == n && !memcmp(f, p, n)) return true;
+    return false;
+}
+
+/* Tampons du jour, jamais publiés ou retenus pour l'envoi : même règle que la purge automatique. */
+static bool spool_unsent(int outfd, const char *day, const st_pipeline *p, const st_output *o, sj *pend)
+{
+    ge_ds m = {0}, names = {0};
+    if (o->marker)
+        ge_ds_cat(&m, o->marker);
+    else
+        st_marker_from(&m, p->id ? p->id : "", p->id ? strlen(p->id) : 0);
+    st_rinex_settings c = {.dir = "", .period = o->period, .interval_s = o->interval_s, .gzip = o->gzip,
+                           .hatanaka = o->hatanaka, .marker = m.s ? m.s : ""};
+    size_t n = m.oom ? 0 : st_rinex_day_unsent(&c, outfd, day, &names);
+    bool ok = !m.oom && !names.oom;
+    for (const char *s = names.s; ok && n && s && *s;) {
+        const char *e = strstr(s, ", ");
+        size_t l = e ? (size_t)(e - s) : strlen(s);
+        if (sj_len(pend) < 50 && !pend_has(pend, s, l)) ok = sj_push(pend, sj_strn(s, l));
+        s += l + (e ? 2 : 0);
+    }
+    ge_ds_free(&m);
+    ge_ds_free(&names);
+    return ok;
+}
+
 /* Fichiers d'un jour pas encore envoyés (attente ou échec) : noms dans `pend` (tableau JSON) ;
- * faux si le dossier ne se lit pas. Fichiers cachés et `.tmp` (restes d'écriture) ignorés. */
+ * faux si le dossier ne se lit pas. Fichiers cachés (sauf les tampons, voir spool_unsent) et `.tmp`
+ * (restes d'écriture) ignorés. */
 static bool day_unsent(int outfd, const char *day, const sent_set *s, sj *pend)
 {
     int dfd = openat(outfd, day, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -2668,7 +2704,8 @@ static bool day_unsent(int outfd, const char *day, const sent_set *s, sj *pend)
         struct stat st;
         size_t l = strlen(e->d_name);
         if (e->d_name[0] == '.' || (l > 4 && !strcmp(e->d_name + l - 4, ".tmp")) ||
-            fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || sent_has(s, e->d_name))
+            undated(e->d_name) || fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISREG(st.st_mode) || sent_has(s, e->d_name))
             continue;
         if (sj_len(pend) < 50) ok = sj_push(pend, sj_str(e->d_name));
     }
@@ -2740,7 +2777,7 @@ static sj *records_purge(const st_config *cfg, const char *base, uint64_t older_
                 } else if (pushes) {
                     pend = sj_arr();
                     ok = pend != nullptr;
-                    if (ok && !day_unsent(fd, days[k], &sent, pend))
+                    if (ok && (!day_unsent(fd, days[k], &sent, pend) || !spool_unsent(fd, days[k], p, o, pend)))
                         why = "day_unreadable";
                     else if (ok && sj_len(pend))
                         why = "push_pending";

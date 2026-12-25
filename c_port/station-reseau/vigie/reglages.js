@@ -48,9 +48,10 @@
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
       decoupage: "Découpage", horaire: "toutes les heures", quotidien: "tous les jours", pas: "Pas", tout: "toutes les mesures",
-      racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer", racTexte: function (a, b, susp) {
+      racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer", racTexte: function (a, b, susp, depot) {
         return "Cet enregistrement garde aujourd’hui " + a + " jours. Ses fichiers de plus de " + b + " jours seront supprimés du boîtier" +
-          (susp ? " à sa reprise (il est suspendu)" : "") + ", sans retour possible."; },
+          (susp ? " à sa reprise (il est suspendu)" : "") + ", sans retour possible." +
+          (depot ? " Les jours pas encore envoyés au dépôt sont gardés tant que la place le permet." : ""); },
       ailleurs: "Cet enregistrement a été remplacé entre-temps. Rien n’a été envoyé : relisez ses réglages, puis recommencez.",
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps, tant qu’il y a de la place.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
@@ -122,9 +123,10 @@
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
       decoupage: "Split", horaire: "hourly", quotidien: "daily", pas: "Interval", tout: "every epoch",
-      racTitre: "Shorten the period?", racOui: "Shorten and delete", racTexte: function (a, b, susp) {
+      racTitre: "Shorten the period?", racOui: "Shorten and delete", racTexte: function (a, b, susp, depot) {
         return "This recording is kept " + a + " days today. Its files older than " + b + " days will be deleted from the box" +
-          (susp ? " when it resumes (it is suspended)" : "") + " and cannot be recovered."; },
+          (susp ? " when it resumes (it is suspended)" : "") + " and cannot be recovered." +
+          (depot ? " Days not yet uploaded are kept while there is room." : ""); },
       ailleurs: "This recording was replaced in the meantime. Nothing was sent: check its settings, then try again.",
       jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer while there is room.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
@@ -676,7 +678,7 @@
         // Une durée raccourcie fait supprimer des fichiers : dit et confirmé avant tout envoi.
         if (rc && actuel && rc.keep_days < actuel.keep_days) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp), t.racOui, partir);
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, partir);
         } else { partir(); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
       function partir() {

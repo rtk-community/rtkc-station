@@ -2632,8 +2632,199 @@ static void c_purge_pendant_cloture(void)
     cl_stop(&e);
 }
 
+/* Jour supprimé pendant le calcul d'une partie 2 : ses fichiers à elle, que le calcul a recréés, sont retirés. */
+static void c_reprise_suppression_partie(void)
+{
+    cl_env e;
+    char p[1300];
+    C_CHECK(pa_deux_parties(&e, "cr-partie", nullptr), "jour supprimé, partie 2 : deux tampons laissés");
+    snprintf(cr_jour, sizeof cr_jour, "%s/" PA_JOUR, e.dir);
+    snprintf(p, sizeof p, "%s/.spool-1796223600.rtcm", cr_jour);
+    C_CHECK(unlink(p) == 0, "jour supprimé, partie 2 : seule la partie 2 reste");
+    snprintf(p, sizeof p, "%s/.spool-1796223600.meta", cr_jour);
+    C_CHECK(unlink(p) == 0, "jour supprimé, partie 2 : sans l'antenne de la partie 1");
+    ge_ds_free(&cl_log);
+    cr_boucle = pthread_self();
+    atomic_store(&cr_releves, 0);
+    cl_mono = cr_mono;
+    pa_task(&e);
+    cl_spin(&e, 20);
+    cl_mono = nullptr;
+    C_CHECK(atomic_load(&cr_releves) > 2, "jour supprimé, partie 2 : effacé en plein calcul");
+    C_CHECK(!e.st.last_error && !e.st.failed_recoveries, "jour supprimé, partie 2 : aucune erreur");
+    C_CHECK(has_text(&cl_log, "supprimé pendant sa reprise") && !there("%s/%s", e.dir, PA_JOUR),
+            "jour supprimé, partie 2 : il ne revient pas");
+    cl_stop(&e);
+}
+
+/* Base voisine en secours : chaque partie porte l'antenne et la position de la base qui l'a mesurée. */
+#define SEC_A "4201000.0000   168000.0000  4780000.0000"
+#define SEC_V "4205000.0000   170000.0000  4775500.0000"
+static bool sec_est(const cl_env *e, const char *rel, int n, const char *ant, const char *pos)
+{
+    char *s = pa_read(e, rel);
+    bool ok = s && pa_epochs(e, rel) == n && strstr(s, pos) && (ant ? strstr(s, ant) != nullptr : !strstr(s, "ANT_"));
+    if (!ok) fprintf(stderr, "%s : %d époque(s) sur %d ; %.*s\n", rel, pa_epochs(e, rel), n, s ? 1200 : 0, s ? s : "");
+    free(s);
+    return ok;
+}
+
+static void cl_feed_libre(cl_env *e, int64_t from, int64_t to);
+static void sec_bascule(cl_env *e, const st_station_rewrite *v, uint16_t id)
+{
+    C_CHECK(st_rinex_task_station(e->t, v) == 0, "secours : changement de base");
+    cl_id = id;
+}
+
+static void c_secours_rinex(void)
+{
+    char a1[] = "ANT_UN          NONE", a2[] = "ANT_DEUX        NONE";
+    /* sans : la chaîne et la base voisine ne déclarent que leur position. */
+    for (int k = 0; k < 6; k++) {
+        const bool sans = k & 1, meme = k == 2, coupure = k == 3, attente = k >= 4;
+        st_station_rewrite sa = {.has_ecef = true, .ecef = {4201000, 168000, 4780000}},
+                           sv = {.has_ecef = true, .ecef = {4205000, 170000, 4775500}};
+        if (!sans) {
+            sa.antenna = a1;
+            sv.antenna = a2;
+        }
+        const char *an = sans ? nullptr : "ANT_UN ", *vn = sans ? nullptr : "ANT_DEUX ";
+        cl_env e;
+        C_CHECK(pa_start(&e, "pa-secours", nullptr, ST_HORLOGE_SYNCHRO), "secours : tâche démarrée");
+        if (!e.t) return;
+        pa_end(&e, true);
+        e.c.station = &sa;
+        if (attente) pa_etat = ST_HORLOGE_NON_SYNCHRO;
+        pa_task(&e);
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+        /* meme : la base voisine a le même numéro de station que la chaîne. */
+        sec_bascule(&e, &sv, meme ? 0 : 1);
+        cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+        if (coupure) {
+            /* Relance pendant le secours : la partie 2 continue, avec la même base. */
+            pa_end(&e, true);
+            pa_task(&e);
+            sec_bascule(&e, &sv, 1);
+            cl_feed(&e, CL_H1 + 25, CL_H1 + 27);
+        }
+        sec_bascule(&e, nullptr, 0);
+        cl_feed(&e, CL_H1 + 30, CL_H1 + 33);
+        if (attente) {
+            C_CHECK(pa_left(&e, ".spool-") == 0, "secours, attente : rien de daté");
+            pa_etat = ST_HORLOGE_SYNCHRO;
+            cl_feed(&e, CL_H1 + 34, CL_H1 + 35);
+        }
+        cl_task_ms = (CL_H1 + 3605) * 1000;
+        cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+        (void)st_rinex_task_retry_now(e.t);
+        cl_spin(&e, 20);
+        C_CHECK(sec_est(&e, PA_OBS, 7, an, SEC_A), "secours : la partie d'avant porte la station de la chaîne");
+        C_CHECK(sec_est(&e, PA_OBS2, coupure ? 8 : 5, vn, SEC_V), "secours : la partie 2 porte la base voisine");
+        C_CHECK(sec_est(&e, PA_OBS3, attente ? 6 : 4, an, SEC_A), "secours : au retour, la station de la chaîne");
+        C_CHECK(pa_left(&e, PA_BASE "-4_") == 0 && !e.st.last_error, "secours : trois parties, aucune erreur");
+        cl_stop(&e);
+    }
+    /* Envoi lent : les parties suivantes attendent la reprise, faite plus tard, pendant un secours. Celle de la
+     * chaîne, qui ne déclare que sa position, garde quand même la sienne. */
+    st_station_rewrite pa = {.has_ecef = true, .ecef = {4201000, 168000, 4780000}},
+                       pv = {.has_ecef = true, .ecef = {4205000, 170000, 4775500}};
+    cl_env l;
+    C_CHECK(pa_start(&l, "pa-secours-lent", "depot:base", ST_HORLOGE_SYNCHRO), "secours, envoi lent : tâche démarrée");
+    if (!l.t) return;
+    char ctl[700];
+    snprintf(ctl, sizeof ctl, "%s/ctl", l.depot);
+    pa_end(&l, true);
+    l.c.station = &pa;
+    pa_task(&l);
+    C_CHECK(srx_write(ctl, "sleep 1\n", 8), "secours, envoi lent : doublure lente");
+    for (int k = 0; k < 4; k++) {
+        sec_bascule(&l, k & 1 ? &pv : nullptr, k & 1);
+        cl_task_ms += 5000;
+        cl_feed_libre(&l, CL_H1 + 10 + 5 * k, CL_H1 + 12 + 5 * k);
+        for (int i = 0; i < 20; i++) cl_turn(l.b);
+    }
+    C_CHECK(pa_left(&l, "_MO.rnx") == 1 && pa_left(&l, ".rtcm") >= 3, "secours, envoi lent : trois parties en attente");
+    cl_spin(&l, 20);
+    C_CHECK(srx_write(ctl, "", 0), "secours, envoi lent : dépôt rétabli");
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed(&l, CL_H1 + 3600, CL_H1 + 3602);
+    (void)st_rinex_task_retry_now(l.t);
+    cl_spin(&l, 20);
+    C_CHECK(sec_est(&l, PA_OBS, 3, nullptr, SEC_A) && sec_est(&l, PA_OBS2, 3, nullptr, SEC_V) &&
+                sec_est(&l, PA_OBS3, 3, nullptr, SEC_A),
+            "secours, envoi lent : chaque partie garde sa position");
+    cl_stop(&l);
+    /* Même modèle d'antenne et même numéro : relancée au retour de la chaîne, la partie du secours ne continue
+     * pas avec ses mesures, et la reprise la publie avec la position de la base voisine. */
+    pa.antenna = pv.antenna = a1;
+    C_CHECK(pa_start(&l, "pa-secours-relance", nullptr, ST_HORLOGE_SYNCHRO), "secours, relance : tâche démarrée");
+    if (!l.t) return;
+    pa_end(&l, true);
+    l.c.station = &pa;
+    pa_task(&l);
+    cl_feed(&l, CL_H1 + 10, CL_H1 + 16);
+    sec_bascule(&l, &pv, 0);
+    cl_feed(&l, CL_H1 + 20, CL_H1 + 24);
+    pa_end(&l, true);
+    pa_task(&l);
+    cl_feed(&l, CL_H1 + 30, CL_H1 + 33);
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed(&l, CL_H1 + 3600, CL_H1 + 3602);
+    (void)st_rinex_task_retry_now(l.t);
+    cl_spin(&l, 20);
+    C_CHECK(sec_est(&l, PA_OBS, 7, "ANT_UN ", SEC_A) && sec_est(&l, PA_OBS2, 5, "ANT_UN ", SEC_V) &&
+                sec_est(&l, PA_OBS3, 4, "ANT_UN ", SEC_A),
+            "secours, relance : trois parties, chacune avec sa position");
+    cl_stop(&l);
+    /* Relancée directement sur le secours : le tampon de la chaîne, sans antenne déclarée, n'est pas continué. */
+    pa.antenna = nullptr;
+    C_CHECK(pa_start(&l, "pa-secours-direct", nullptr, ST_HORLOGE_SYNCHRO), "relance en secours : tâche démarrée");
+    if (!l.t) return;
+    pa_end(&l, true);
+    l.c.station = &pa;
+    pa_task(&l);
+    cl_feed(&l, CL_H1 + 10, CL_H1 + 16);
+    pa_end(&l, true);
+    pa_task(&l);
+    sec_bascule(&l, &pv, 0);
+    cl_feed(&l, CL_H1 + 20, CL_H1 + 24);
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    cl_feed(&l, CL_H1 + 3600, CL_H1 + 3602);
+    (void)st_rinex_task_retry_now(l.t);
+    cl_spin(&l, 20);
+    C_CHECK(sec_est(&l, PA_OBS, 7, nullptr, SEC_A) && sec_est(&l, PA_OBS2, 5, "ANT_UN ", SEC_V),
+            "relance en secours : deux parties, chacune avec sa position");
+    cl_stop(&l);
+    /* Base voisine sans rien de déclaré : antenne et position vides, jamais celles de la chaîne ; l'heure
+     * suivante, toujours en secours, aussi. Arrêt, puis reprise de la partie 2 au retour de la chaîne. */
+    st_station_rewrite sa = {.antenna = a1, .has_ecef = true, .ecef = {4201000, 168000, 4780000}}, rien = {0};
+    cl_env e;
+    C_CHECK(pa_start(&e, "pa-secours-vide", nullptr, ST_HORLOGE_SYNCHRO), "secours non déclaré : tâche démarrée");
+    if (!e.t) return;
+    pa_end(&e, true);
+    e.c.station = &sa;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    sec_bascule(&e, &rien, 1);
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    pa_end(&e, true);
+    cl_task_ms = (CL_H1 + 3605) * 1000;
+    pa_task(&e);
+    sec_bascule(&e, &rien, 1);
+    cl_feed(&e, CL_H1 + 3600, CL_H1 + 3602);
+    pa_end(&e, false);
+    C_CHECK(sec_est(&e, PA_OBS, 7, "ANT_UN ", SEC_A), "secours non déclaré : la partie 1 garde sa station");
+    C_CHECK(pa_epochs(&e, PA_OBS2) == 5 && !pa_has(&e, PA_OBS2, "ANT_") && !pa_has(&e, PA_OBS2, SEC_A),
+            "secours non déclaré : partie reprise au démarrage, sans antenne ni position");
+    C_CHECK(pa_epochs(&e, PA_SUIV) == 3 && !pa_has(&e, PA_SUIV, "ANT_") && !pa_has(&e, PA_SUIV, SEC_A),
+            "secours non déclaré : heure suivante, sans antenne ni position");
+    cl_stop(&e);
+}
+
 static void c_parties(void)
 {
+    c_secours_rinex();
+    c_reprise_suppression_partie();
     c_relecture_heure_suivante();
     c_relecture_partagee();
     c_relecture_arretee();

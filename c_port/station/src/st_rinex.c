@@ -1751,6 +1751,18 @@ bool st_rinex_antenna_changed(const st_station_rewrite *was, const st_station_re
     return has_antenna(was) && !st_rinex_same_antenna(was, now);
 }
 
+bool st_rinex_same_station(const st_station_rewrite *a, const st_station_rewrite *b)
+{
+    static const st_station_rewrite none = {0};
+    if (!a) a = &none;
+    if (!b) b = &none;
+    double x[3] = {0}, y[3] = {0};
+    if (!st_rinex_same_antenna(a, b) || !txt_eq(a->receiver, b->receiver) ||
+        st_station_position_ecef(a, x) != st_station_position_ecef(b, y))
+        return false;
+    return fabs(x[0] - y[0]) < 5e-5 && fabs(x[1] - y[1]) < 5e-5 && fabs(x[2] - y[2]) < 5e-5;
+}
+
 void st_rinex_antenna_free(st_station_rewrite *m)
 {
     free(m->antenna);
@@ -1768,7 +1780,7 @@ static int meta_writer(int fd, void *ctx)
     return r ? -EIO : 0;
 }
 
-bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d)
+bool st_rinex_antenna_text(const st_station_rewrite *s, bool voisine, ge_ds *d)
 {
     static const st_station_rewrite none = {0};
     if (!s) s = &none;
@@ -1777,7 +1789,8 @@ bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d)
     bool ok = o && (!s->antenna || sj_set(o, "antenna", sj_str(s->antenna))) &&
               (!s->antenna_serial || sj_set(o, "antenna_serial", sj_str(s->antenna_serial))) &&
               (!s->receiver || sj_set(o, "receiver", sj_str(s->receiver))) &&
-              (!s->has_antenna_height || sj_set(o, "antenna_height_m", sj_f64(s->antenna_height_m)));
+              (!s->has_antenna_height || sj_set(o, "antenna_height_m", sj_f64(s->antenna_height_m))) &&
+              (!voisine || sj_set(o, "voisine", sj_bool(true)));
     if (ok && st_station_position_ecef(s, x)) {
         xyz = sj_arr();
         ok = xyz && sj_push(xyz, sj_f64(x[0])) && sj_push(xyz, sj_f64(x[1])) && sj_push(xyz, sj_f64(x[2]));
@@ -1796,11 +1809,11 @@ bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d)
  * que cette mémoire : le tampon, lui, dira son erreur d'écriture. */
 static void meta_write(const st_rinex_settings *c, const char *spool)
 {
-    if (!has_antenna(c->station)) return;
+    if (!has_antenna(c->station) && !c->voisine) return;
     ge_ds p = {0}, d = {0};
     meta_name(&p, spool);
     uint64_t size;
-    if (st_rinex_antenna_text(c->station, &d) && !p.oom) (void)st_ad_publish(p.s, meta_writer, &d, &size);
+    if (st_rinex_antenna_text(c->station, c->voisine, &d) && !p.oom) (void)st_ad_publish(p.s, meta_writer, &d, &size);
     ge_ds_free(&p);
     ge_ds_free(&d);
 }
@@ -1814,14 +1827,16 @@ static bool meta_text(const sj *o, const char *k, char **out)
     return *out != nullptr;
 }
 
-bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m)
+bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m, bool *voisine)
 {
     *m = (st_station_rewrite){0};
+    *voisine = false;
     sj *o = sj_parse(b, n);
     if (!o) return false;
     bool ok = meta_text(o, "antenna", &m->antenna) && meta_text(o, "antenna_serial", &m->antenna_serial) &&
               meta_text(o, "receiver", &m->receiver);
     m->has_antenna_height = sj_as_f64(sj_get(o, "antenna_height_m"), &m->antenna_height_m);
+    if (!sj_as_bool(sj_get(o, "voisine"), voisine)) *voisine = false;
     const sj *x = sj_get(o, "ecef");
     m->has_ecef = sj_len(x) == 3;
     for (size_t k = 0; k < 3 && m->has_ecef; k++) m->has_ecef = sj_as_f64(sj_at(x, k), &m->ecef[k]);
@@ -1831,9 +1846,10 @@ bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m)
 }
 
 /* Antenne gardée avec le tampon `spool` de `dirfd`. Faux : aucune (ancien tampon, rien de déclaré). */
-static bool meta_read(int dirfd, const char *spool, st_station_rewrite *m)
+static bool meta_read(int dirfd, const char *spool, st_station_rewrite *m, bool *voisine)
 {
     *m = (st_station_rewrite){0};
+    *voisine = false;
     ge_ds p = {0};
     meta_name(&p, spool);
     int fd = p.oom ? -1 : st_ad_read_child(dirfd, p.s);
@@ -1842,7 +1858,7 @@ static bool meta_read(int dirfd, const char *spool, st_station_rewrite *m)
     char b[8192];
     ssize_t n = pread(fd, b, sizeof b, 0);
     close(fd);
-    return n > 0 && st_rinex_antenna_parse(b, (size_t)n, m);
+    return n > 0 && st_rinex_antenna_parse(b, (size_t)n, m, voisine);
 }
 
 void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start)
@@ -1911,15 +1927,16 @@ static int publish_snapshot(const st_rinex_settings *c, const snapshot *sp, int 
     return 0;
 }
 
-/* Tampon publié avec l'antenne sous laquelle il a été enregistré, si elle a changé depuis. */
+/* Tampon publié avec l'antenne sous laquelle il a été enregistré, si elle a changé depuis ; celui d'une base
+ * voisine, avec toute sa déclaration. */
 static int publish_closed(const st_rinex_settings *c, const snapshot *sp, int dirfd, const char *name, int64_t start,
                           const ge_nav_store *nav, st_rinex_published *out, st_rinex_held *held, st_rinex_timing *tm,
                           ge_ds *err)
 {
     st_rinex_settings old = *c;
     st_station_rewrite m;
-    bool has = meta_read(dirfd, name, &m);
-    if (has && !st_rinex_same_antenna(&m, c->station)) old.station = &m;
+    bool voisine, has = meta_read(dirfd, name, &m, &voisine);
+    if (has && (voisine || !st_rinex_same_antenna(&m, c->station))) old.station = &m;
     int r = publish_snapshot(&old, sp, dirfd, name, start, nav, out, held, tm, err);
     if (has) st_rinex_antenna_free(&m);
     return r;
@@ -2061,10 +2078,12 @@ static bool spool_fits(const st_rinex_settings *c, const char *path, const uint1
     ge_ds_free(&dir);
     if (d < 0) return ok;
     st_station_rewrite m;
-    if (meta_read(d, sl + 1, &m)) {
-        ok = ok && !st_rinex_antenna_changed(&m, c->station);
+    bool voisine;
+    if (meta_read(d, sl + 1, &m, &voisine)) {
+        ok = ok && (voisine ? st_rinex_same_station(&m, c->station) : !st_rinex_antenna_changed(&m, c->station));
         st_rinex_antenna_free(&m);
     }
+    ok = ok && voisine == c->voisine;
     close(d);
     return ok;
 }

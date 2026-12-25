@@ -170,5 +170,9 @@ bool st_router_has_complete(const st_router *r);
  * première entrée tant qu'aucune n'est active ; nullptr si aucune. `*borrowed` : c'est celle d'une
  * autre chaîne, dont l'entrée est prise. */
 const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed);
+/* Dans le rappel d'émission (propre au C) : déclaration de la base voisine dont vient la trame, nullptr si elle
+ * vient de l'antenne de la chaîne. La dernière trame d'un secours est encore de la base voisine, alors que
+ * l'entrée active est déjà la suivante. */
+const st_station_rewrite *st_router_voisine(const st_router *r);
 
 #endif

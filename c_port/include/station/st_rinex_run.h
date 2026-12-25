@@ -170,6 +170,10 @@ typedef struct st_rinex_task st_rinex_task;
 [[nodiscard]] st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o);
 /* Une trame du flux de la chaîne (copiée ; traitée dans l'ordre). 0 ou -2 (mémoire). */
 [[nodiscard]] int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n);
+/* Propre au C : les trames suivantes viennent de cette base voisine, prise en secours (nullptr : retour à la
+ * station de la chaîne). La période est coupée, et la partie du secours porte l'antenne, le récepteur et la
+ * position de cette base, vides s'ils ne sont pas déclarés. Déclaration recopiée. 0 ou -2 (mémoire). */
+[[nodiscard]] int st_rinex_task_station(st_rinex_task *t, const st_station_rewrite *voisine);
 /* `RecvError::Lagged(n)`. */
 void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis

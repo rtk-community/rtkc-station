@@ -435,6 +435,55 @@ static void minuit_croisements(void)
     }
 }
 
+/* GLONASS seul, une époque gardée toutes les 30 s, numéro changé à 3 s : la partie 2 de la veille n'a que des
+ * époques du lendemain. Fin du flux, ou arrêt du programme puis relance, entre deux messages de la première
+ * époque à garder : cette partie est effacée, jamais publiée à la date de la veille. */
+static void minuit_fin(bool arret)
+{
+    const char *quoi = arret ? "minuit : arrêt avant la première époque gardée" : "minuit : fin du flux avant la première époque gardée";
+    const croisement x = {.seul = true, .pas = 30, .debut = -50, .fin = 12, .change = 3, .sure = HORS};
+    char racine[512];
+    srx_base(racine, sizeof racine, "minuit-fin");
+    srx_rm_rf(racine);
+    srx_mkdir_p(racine);
+    struct event_base *b = event_base_new();
+    st_rinex_settings c = {.dir = racine, .version = 3.04, .period = ST_RINEX_DAILY, .interval_s = x.pas,
+                           .keep_days = 3650, .marker = "TEST00FRA"};
+    st_rinex_status st = {.state = "waiting_data"};
+    heure_ms = (JOUR + x.debut) * 1000;
+    st_rinex_task_opts o = {.base = b, .cfg = &c, .status = &st, .clock = horloge, .label = "essai"};
+    st_rinex_task *t = st_rinex_task_start(&o);
+    C_CHECK(t != nullptr, quoi);
+    if (t) mc_calme(b, t);
+    for (int u = x.debut; t && u <= x.fin; u++) {
+        heure_ms = (JOUR + u) * 1000;
+        mesure y = {.sys = 'R', .prn = 3, .encore = u == x.fin, .num = u >= x.change ? 8 : 7};
+        uint8_t m[128], f[256];
+        size_t n = msm(&y, JOUR + u, m), fn = 0;
+        C_CHECK(gc_encode_frame(m, n, f, sizeof f, &fn) == GC_OK && st_rinex_task_frame(t, f, fn) == 0, quoi);
+        mc_calme(b, t);
+    }
+    if (t && arret) {
+        st_rinex_task_abandon(t);
+        t = st_rinex_task_start(&o);
+        C_CHECK(t != nullptr, quoi);
+        if (t) mc_calme(b, t);
+    }
+    if (t) {
+        st_rinex_task_close(t);
+        while (!st_rinex_task_finished(t)) event_base_loop(b, EVLOOP_ONCE);
+        st_rinex_task_free(t);
+    }
+    mc_bilan q = {0};
+    mc_lire(racine, &x, &q);
+    if (q.tout != 2 || q.part || q.reste)
+        fprintf(stderr, "%s : %d époque(s) au lieu de 2, %d partie(s), %d tampon(s)\n", quoi, q.tout, q.part, q.reste);
+    C_CHECK(q.tout == 2 && !q.part && !q.reste && !st.last_error, quoi);
+    st_rinex_status_free(&st);
+    event_base_free(b);
+    srx_rm_rf(racine);
+}
+
 /* Tampons journaliers fabriqués : GLONASS en tête de chaque époque, dernière seconde de la veille,
  * trou de 14 h, première époque du lendemain ; puis GLONASS seul, avec et sans la veille ; puis reprise
  * à 18 h ; puis GLONASS seul et deux époques seulement, de part et d'autre d'un minuit. */
@@ -479,6 +528,16 @@ static void minuit_tampon(void)
         t = publie(ch, JOUR, ST_RINEX_DAILY, 1, nullptr, nullptr, nullptr, 0);
         C_CHECK(epoques_sont(t, u, 1, 1),
                 fin ? "minuit : deux époques, fin de jour" : "minuit : deux époques, début de jour");
+        free(t);
+        /* Jour de la semaine inconnu : seule la durée dit si la première époque est de la veille. */
+        const mesure s = {.sys = 'R', .prn = 3, .sans_jour = true};
+        f = tampon(ch, sizeof ch);
+        for (int k = -1; k < (fin ? 2 : 6); k++) epoque(f, minuit + k, &s, 1);
+        fclose(f);
+        for (int k = 0; k < 6; k++) u[k] = fin ? minuit - 1 : minuit + k;
+        t = publie(ch, JOUR, ST_RINEX_DAILY, 1, nullptr, nullptr, nullptr, 0);
+        C_CHECK(epoques_sont(t, u, fin ? 1 : 6, 1),
+                fin ? "minuit : jour inconnu, dernière époque du jour" : "minuit : jour inconnu, dernière époque de la veille");
         free(t);
     }
 }
@@ -826,6 +885,8 @@ void c_contenu(void)
     minuit_tache(1, true);
     minuit_tampon();
     minuit_croisements();
+    minuit_fin(false);
+    minuit_fin(true);
     minuit_navigation();
     dates_1020();
     verrouillage();
