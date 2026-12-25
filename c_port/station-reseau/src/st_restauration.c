@@ -1001,6 +1001,7 @@ typedef struct {
     char hexa[17];
     ge_ds texte; /* station.toml final */
     char login[64]; /* nom d'attente de secrets/septentrio-login, ou vide */
+    const char *hub_url;      /* liaison remise depuis le fichier */
     const char *envoi, *sept; /* sept : « garde », « saisir » ou nullptr */
     bool hub_boitier, hub_fichier, nr_hub, hub_retire, nr_cle, bon;
     bool manque_ntfy, manque_webhook;
@@ -1138,6 +1139,7 @@ static void preparer_hub(prep *p)
             poser_secret(p, t, "token_file", nullptr, v, n);
             if (h->ca_file) poser_secret(p, t, "ca_file", nullptr, ca.s, ca.len);
             p->hub_fichier = true;
+            p->hub_url = h->url;
         }
         ge_ds_free(&ca);
     }
@@ -1601,7 +1603,11 @@ static void repris(prep *p, sj *arr)
     if (f) (void)partie(bon, arr, "mdps_fichier", nullptr);
     if (b) (void)partie(bon, arr, "mdps_boitier", nullptr);
     if (p->hub_boitier) (void)partie(bon, arr, "hub_boitier", nullptr);
-    if (p->hub_fichier) (void)partie(bon, arr, "hub_fichier", nullptr);
+    if (p->hub_fichier && (o = partie(bon, arr, "hub_fichier", nullptr)) && p->hub_url) {
+        /* À qui la base sera reliée : un fichier venu d'ailleurs peut viser un autre hub. */
+        const char *h = strstr(p->hub_url, "://");
+        hote(bon, o, "host", h ? h + 3 : p->hub_url);
+    }
     if (p->cfg.has_backup && (o = partie(bon, arr, "auto", nullptr))) {
         const st_backup_config *n = &p->cfg.backup, *v = p->b.a_cfg && p->b.cfg.has_backup ? &p->b.cfg.backup : nullptr;
         texte(bon, o, "destination", n->remote ? n->remote : n->dir);
@@ -1842,6 +1848,15 @@ static bool ecrire_attente(const prep *p, const char *path)
     return bon;
 }
 
+/* station.toml porte-t-il déjà le nouveau texte ? */
+static bool deja_en_place(const prep *p)
+{
+    ge_ds t = {0};
+    bool oui = texte_en_place(p->l->config_path, &t) == 1 && t.len == p->texte.len && t.len && !memcmp(t.s, p->texte.s, t.len);
+    ge_ds_free(&t);
+    return oui;
+}
+
 static bool ecrire(prep *p, st_snapshot *sn, st_resto_bilan *b, st_resto_refus *e)
 {
     const char *base = p->b.base.s;
@@ -1866,6 +1881,9 @@ static bool ecrire(prep *p, st_snapshot *sn, st_resto_bilan *b, st_resto_refus *
         etape();
         r = p->l->neuf ? st_cf_publish(p->l->config_path, p->texte.s, p->texte.len, false)
                        : st_snapshot_commit(sn, p->texte.s, p->texte.len, "reglage", &b->copie);
+        /* Erreur du disque après la bascule (fsync du dossier) : les nouveaux réglages sont là, leurs secrets
+         * doivent rester. */
+        if (r && deja_en_place(p)) r = 0;
     }
     if (!r) {
         etape();

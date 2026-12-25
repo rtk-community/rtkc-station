@@ -97,6 +97,7 @@ var VigieResto = (function () {
     fait_arret: ["Les envois sont arrêtés. Quand l'ancienne base sera éteinte, allumez-les dans Réglages.", "The outputs are off. Once the old base is off, turn them on in Settings."],
     fait_hub: ["La liaison au hub est à refaire dans Réglages › Appairage.", "The hub link must be redone in Settings › Pairing."],
     refus_t: ["Fichier non restauré", "File not restored"],
+    doute_t: ["Pas de réponse", "No answer"],
     rien: ["Rien n'a changé.", "Nothing has changed."],
     autre: ["Choisir un autre fichier", "Choose another file"],
     maj: ["Mises à jour", "Updates"],
@@ -126,6 +127,8 @@ var VigieResto = (function () {
     login_setup_required: ["Choisissez d'abord le mot de passe de cette page.", "First choose the password of this page."],
     origin_refused: ["Demande refusée. Ouvrez la page par l'adresse de la Station, puis recommencez.", "Request refused. Open the page at the Station's address, then try again."],
     restart_pending: ["Un changement vient d'être enregistré. Attendez le redémarrage, puis recommencez.", "A change has just been saved. Wait for the restart, then try again."],
+    // Réponse perdue pendant l'application : la page ne sait pas si la Station a écrit.
+    sans_reponse: ["La réponse de la Station s'est perdue : les réglages sont peut-être déjà restaurés. Attendez une minute, puis rouvrez la page pour vérifier.", "The Station's answer was lost: the settings may already be restored. Wait a minute, then open the page again to check."],
     autre_erreur: ["La Station n'a pas pu répondre. Rien n'a changé.", "The Station could not answer. Nothing has changed."]
   };
 
@@ -177,7 +180,7 @@ var VigieResto = (function () {
       case "caster": return [a("caster", lg), x.host + " · " + x.mountpoint];
       case "enreg": return [a("enreg", lg), x.sorte + (x.version ? " " + x.version : "")];
       case "mdps_fichier": case "mdps_boitier": return [a("mdps", lg), a(x.code, lg)];
-      case "hub_fichier": case "hub_boitier": return [a("hub", lg), a(x.code, lg)];
+      case "hub_fichier": case "hub_boitier": return [a("hub", lg), a(x.code, lg) + (x.host ? " · " + x.host : "")];
       case "auto": return [a("auto", lg), a("auto_x", lg, { destination: x.destination }) + (x.cle_differente ? " · " + a("auto_cle", lg) : "")];
       default: return null;
     }
@@ -239,7 +242,7 @@ var VigieResto = (function () {
       var lg = o.langue(), b = S.fermerBtn(lg, !autre);
       if (autre || (e && e.code === "apercu_perime")) { b += S.btn(f("autre", lg), "", "ghost", null, " data-autre"); }
       if (e && e.code === "fichier_plus_recent" && !o.neuf) { b += S.lienBtn(f("maj", lg), "systeme-maj.html", "down", "var(--ink)"); }
-      S.ouvrir(outils, S.resultatHtml("err", f("refus_t", lg), refus(e, lg), b), function (dlg) {
+      S.ouvrir(outils, S.resultatHtml("err", f(e && e.code === "sans_reponse" ? "doute_t" : "refus_t", lg), refus(e, lg), b), function (dlg) {
         var x = dlg.querySelector("[data-autre]");
         if (x) { x.addEventListener("click", function () { S.fermer(outils); ouvrirChoix(); }); }
       });
@@ -323,7 +326,7 @@ var VigieResto = (function () {
       }, function (e) {
         occupe = false;
         if (V && e.corps && e.corps.champ && (e.code === "port_double" || e.code === "port_absent")) { V.erreurs[e.corps.champ] = e.code; placer(); return; }
-        refuser(e);
+        refuser(e.statut ? e : { code: "sans_reponse" });
       });
     }
     // Fenêtre finale : la page revient seule, sauf s'il reste quelque chose à lire.

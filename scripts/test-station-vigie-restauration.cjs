@@ -35,7 +35,7 @@ const F64 = FICHIER.buffer.toString('base64');
 const COMPLET = { kind: 'station', first_setup: false, file: { date_ms: Date.UTC(2026, 11, 20, 12), station_version: '1.0.0' }, apercu: 'e1', envoi: 'choix', ports: [], a_completer: [],
   repris: [{ code: 'base', nom: 'Base du Verger' }, { code: 'position', id: 'base', lat: '46.500000000', lon: '2.500000000' }, { code: 'hauteur', m: '210.0000' }, { code: 'h_antenne', m: '1.2500' },
     { code: 'repere', nom: 'RGF93 v2b' }, { code: 'antenne', nom: 'TRM57971.00 NONE' }, { code: 'recepteur', nom: 'u-blox ZED-F9P', vitesse: 115200 }, { code: 'caster', host: 'caster.exemple.net', mountpoint: 'VERGER1' },
-    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
+    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier', host: 'hub.exemple.net' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
   non_repris: [{ code: 'nr_page' }, { code: 'nr_cle' }] };
 const PORTS = [{ path: '/dev/serial/by-id/essai-a', label: 'u-blox · USB', sur: true }, { path: '/dev/ttyAMA0', label: 'ttyAMA0', sur: false }];
 const SANS = { ...COMPLET, apercu: 'e2', ports: PORTS,
@@ -71,6 +71,7 @@ async function simuler(nav, { langue = 'fr', ecran = { width: 1440, height: 900 
       if (u.pathname.startsWith('/api/')) {
         if (q.method() === 'GET') return r.fulfill({ json: lire[u.pathname] || {} });
         s.envois.push([u.pathname, q.postDataJSON()]);
+        if (s.coupe === u.pathname) return r.abort();
         const non = s.refus[u.pathname];
         if (non) return r.fulfill({ status: non.statut || 422, json: { error: 'texte du serveur', ...non } });
         if (u.pathname === R + '/apercu') return r.fulfill({ json: s.apercu });
@@ -102,7 +103,7 @@ async function boutons(nav) {
     await ouvrir(COMPLET);
     let t = await texte(main);
     for (const x of ['Vérifiez avant de restaurer', 'Fichier de la Station du 20 déc. 2026. Rien n\'a encore changé. Rien à compléter.', 'Base du Verger', '46,500000000° · 2,500000000°', '210,0000 m', '1,2500 m', 'RGF93 v2b', 'TRM57971.00 NONE',
-      'u-blox ZED-F9P · 115200', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
+      'u-blox ZED-F9P · 115200', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
       'deux bases sous le même nom faussent les rovers', 'environ 20 s sans diffusion']) ok(t.includes(x), '20 aperçu Station : « ' + x + ' »');
     eq(await main.locator('section.p h2').allInnerTexts(), ['Repris', 'Non repris'], '20 rien à compléter : la carte disparaît');
     ok(await main.locator('section.p').first().evaluate((e) => e.classList.contains('c12')), '20 rien à compléter : « Repris » prend toute la largeur');
@@ -263,6 +264,24 @@ async function refus(nav) {
         }
       }
       ok(!(await texte(main)).includes('texte du serveur'), '21 texte du serveur jamais montré (' + langue + ')');
+    });
+  }
+  // Réponse perdue : rien n'a changé à l'aperçu ; en restaurant, la page ne sait pas et le dit.
+  for (const [langue, sur, doute] of [['fr', 'La Station n\'a pas pu répondre. Rien n\'a changé.', 'les réglages sont peut-être déjà restaurés'],
+    ['en', 'The Station could not answer. Nothing has changed.', 'the settings may already be restored']]) {
+    await simuler(nav, { langue }, async ({ main, dlg, s, donner, ouvrir, texte }) => {
+      s.coupe = R + '/apercu';
+      await donner();
+      await dlg.waitFor();
+      eq(net(await dlg.locator('.res p').innerText()), sur, '21 aperçu sans réponse (' + langue + ')');
+      await dlg.locator('[data-fermer]').click();
+      s.coupe = null;
+      await ouvrir(COMPLET);
+      s.coupe = R + '/appliquer';
+      await main.locator('#restoEnvoi').click();
+      await dlg.waitFor();
+      const t = await texte(dlg);
+      ok(t.includes(doute) && !/Rien n'a changé|Nothing has changed|non restauré|not restored/.test(t), '21 restauration sans réponse (' + langue + ') : le doute est dit');
     });
   }
   await simuler(nav, { neuve: true }, async ({ dlg, s, donner }) => {

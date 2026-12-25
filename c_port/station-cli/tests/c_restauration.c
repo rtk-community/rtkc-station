@@ -4,6 +4,7 @@
  * refus, chemins, secrets repris du boîtier, champs vides, coupures après chaque écriture, ports, RTKBase,
  * taille. Le reste (sessions, redémarrage, envois, journal) est dans banc/restauration.py.
  * Données inventées seulement. */
+#define _DEFAULT_SOURCE /* syscall */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <errno.h>
@@ -13,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -182,7 +184,8 @@ static char *sens(const char *d)
             st_output *u = &c.pipelines[i].outputs[j];
             contenu(d, &u->secret.password_file, &u->secret.password_env);
             contenu(d, &u->ca_file, nullptr);
-            if (u->ca_file) *strstr(u->ca_file, "-----END CERTIFICATE") = 0; /* la clé privée ne suit pas */
+            char *fin = u->ca_file ? strstr(u->ca_file, "-----END CERTIFICATE") : nullptr;
+            if (fin) *fin = 0; /* la clé privée ne suit pas */
         }
     }
     for (size_t i = 0; i < c.n_hub; i++) contenu(d, &c.hub[i].token_file, nullptr), contenu(d, &c.hub[i].ca_file, nullptr);
@@ -321,6 +324,7 @@ static void aller_retour(void)
                 vaut(trouver(v, "repris", "hauteur", nullptr, nullptr), "m", "210.0000") &&
                 vaut(trouver(v, "repris", "h_antenne", nullptr, nullptr), "m", "1.2500") && vaut(xy, "x", "4397000.123456"),
             "aperçu : valeurs du fichier, sans arrondi");
+    C_CHECK(vaut(trouver(v, "repris", "hub_fichier", nullptr, nullptr), "host", "hub.exemple.net"), "aperçu : le hub du fichier est nommé");
     sj_free(v);
     C_CHECK(!strcmp(appliquer(b, true, PORTS_A, f, "{\"envoyer\":true}", true), ""), "application sur un dossier vide");
     char *sa = sens(a), *sb = sens(b);
@@ -805,6 +809,57 @@ static void coupures(void)
     effacer(a);
 }
 
+/* ---- 11 : erreur du disque à chaque fsync ----------------------------------------------------------------- */
+static int g_fsync, g_fsync_faux;
+/* Remplace celui de la bibliothèque C dans ce programme : la g_fsync_faux-ième demande échoue. */
+int fsync(int fd)
+{
+    if (g_fsync_faux && ++g_fsync == g_fsync_faux) {
+        errno = EIO;
+        return -1;
+    }
+    return (int)syscall(SYS_fsync, fd);
+}
+
+static int compter_r(const char *d);
+static void disque(void)
+{
+    char *a = dossier_complet();
+    char *f = exporter(a, true, nullptr);
+    for (int neuf = 0; f && neuf < 2; neuf++) {
+        char *d = avant_coupure(neuf), *vieil = etat(d);
+        C_CHECK(!strcmp(appliquer(d, neuf, PORTS_A, f, "{\"envoyer\":true}", true), ""), "restauration sans erreur");
+        char *nouvel = etat(d);
+        effacer(d);
+        int refus = 0, faits = 0;
+        for (int k = 1; k < 200; k++) {
+            d = avant_coupure(neuf);
+            g_fsync = 0;
+            g_fsync_faux = k;
+            bool fait = !*appliquer(d, neuf, PORTS_A, f, "{\"envoyer\":true}", false);
+            bool atteint = g_fsync >= k;
+            g_fsync_faux = 0;
+            char *att = lire(d, ST_RESTO_ATTENTE), t[400];
+            C_CHECK((att != nullptr) == fait && (fait || !compter_r(d)), "refus : ni attente, ni secret laissé");
+            snprintf(t, sizeof t, "%s/station.toml", d);
+            st_resto_reprise(t);
+            char *e = etat(d);
+            C_CHECK(!strcmp(e, fait ? nouvel : vieil), "erreur du disque : nouvel état complet si accepté, ancien si refusé");
+            refus += !fait;
+            faits += fait;
+            free(e);
+            free(att);
+            effacer(d);
+            if (!atteint) break;
+        }
+        C_CHECK(refus > 10 && faits == 2, "chaque fsync a échoué une fois, dont celui d'après la bascule");
+        free(vieil);
+        free(nouvel);
+    }
+    free(f);
+    effacer(a);
+}
+
 /* ---- 13 : anciens secrets ----------------------------------------------------------------------------------- */
 static int compter_r(const char *d)
 {
@@ -967,6 +1022,7 @@ void c_restauration(void)
     hub_du_boitier();
     reponses();
     coupures();
+    disque();
     menage();
     ports();
     rtkbase();
