@@ -1,0 +1,9 @@
+# RTKC Station, image système : prise Ethernet en DHCP. Le Wi-Fi n'est pas réglé.
+[Match]
+Name=en* eth*
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+# Nom rtkc-station.local annoncé sur le réseau local.
+MulticastDNS=yes

@@ -25,6 +25,9 @@ Makefile        text eol=lf
 *.header        text eol=lf
 .env.example    text eol=lf
 
+# Image système : tous ses fichiers sont lus sur la carte, donc en LF.
+deploy/station/image/**  text eol=lf
+
 # Textes de licence du paquet : copies octet pour octet (empreintes dans versions.tsv)
 c_port/station-paquet/licences/*  text eol=lf
 
