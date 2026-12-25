@@ -117,6 +117,9 @@ async function disques(nav) {
   eq(s.pipelines.map((x) => x.outputs[0].keep_days), [7, 90, 60], 'journaux seuls changés : la durée de chaque récepteur reste');
   if (echecs) { await ctx.close(); return; } // page d'avant la correction : la suite n'a pas de champ par récepteur
 
+  // Page relue après l'enregistrement : sans cela, une machine lente renverrait les journaux.
+  await bloc.page().waitForFunction(() => document.querySelector('#garderJournaux').defaultValue === '60');
+
   // Durée raccourcie : dite avec le récepteur et la quantité, annulable, puis envoyée pour lui seul.
   s.envois = [];
   await champ(main, 'mat', 0).fill('20');
@@ -124,6 +127,7 @@ async function disques(nav) {
   await q.locator('[data-ok]').waitFor();
   const dit = await q.innerText();
   ok(dit.includes('2 · Mât sud') && dit.includes('90 → 20 jours') && dit.includes('2 jours de fichiers à supprimer (4 Mo)'), 'durée raccourcie : récepteur, durées et quantité annoncés');
+  ok(dit.includes('jours pas encore envoyés au dépôt sont gardés'), 'durée raccourcie, dépôt réglé : jours pas encore envoyés gardés, dit');
   ok(!dit.includes('Toit nord') && !dit.includes('Banc'), 'durée raccourcie : les autres récepteurs ne sont pas cités');
   eq(s.envois, [], 'durée raccourcie : rien ne part avant la confirmation');
   await q.locator('[data-fermer]').click();
@@ -137,9 +141,17 @@ async function disques(nav) {
     period: 'hourly', interval_s: 30, gzip: false, hatanaka: true, marker: 'ESSAI', dir: 'r-mat', push: 'depot:r-mat' } }]],
   'durée confirmée : un seul envoi, avec les autres réglages de la sortie');
 
+  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="mat"]').defaultValue === '20');
+  // Sans dépôt (RTCM brut) : aucun jour n'attend un envoi.
+  await champ(main, 'toit', 1).fill('9');
+  await enregistrer();
+  await q.locator('[data-ok]').waitFor();
+  ok(!(await q.innerText()).includes('dépôt'), 'durée raccourcie sans dépôt : aucun envoi évoqué');
+  await q.locator('[data-fermer]').click();
+  await q.waitFor({ state: 'detached' });
+
   // Durée allongée : rien à supprimer, donc pas de question.
   s.envois = [];
-  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="mat"]').value === '20');
   await champ(main, 'toit', 1).fill('40');
   await enregistrer();
   await resultat(bloc);
@@ -273,7 +285,7 @@ async function unSeul(nav) {
     await main.locator('[data-enregistrer]').click();
     const q = bloc.locator(FEN);
     await q.locator('[data-ok]').waitFor();
-    ok((await q.innerText()).includes('2 days of files to delete'), 'anglais : quantité à supprimer annoncée');
+    ok(/2 days of files to delete.*days not yet uploaded are kept/s.test(await q.innerText()), 'anglais : quantité à supprimer annoncée');
   }
   await ctx.close();
 }
@@ -321,6 +333,7 @@ async function recepteur(nav) {
   eq(s.envois, [], 'récepteur 2, durée raccourcie : rien ne part avant la confirmation');
   if (!(await dlg.count())) { await ctx.close(); return; }
   ok(/90 jours.*plus de 15 jours seront supprimés/.test(await dlg.innerText()), 'récepteur 2 : suppression annoncée');
+  ok((await dlg.innerText()).includes('pas encore envoyés au dépôt sont gardés'), 'récepteur 2, dépôt réglé : jours pas encore envoyés gardés, dit');
   await dlg.locator('[data-non]').click();
   eq(s.envois, [], 'récepteur 2, annulé : rien ne part');
   eq(await jours.inputValue(), '15', 'récepteur 2, annulé : la saisie reste');

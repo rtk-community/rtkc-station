@@ -38,6 +38,7 @@
       racTexte: "Les fichiers plus vieux que la nouvelle durée seront supprimés du boîtier, sans retour possible :",
       racPerdu: function (j, t) { return j ? j + " jour" + (j > 1 ? "s" : "") + " de fichiers à supprimer (" + t + ")" : "aucun jour aussi vieux aujourd'hui"; },
       racInconnu: "la quantité à supprimer ne se lit pas",
+      racDepot: "les jours pas encore envoyés au dépôt sont gardés tant que la place le permet",
       racSuspendu: "enregistrement suspendu : rien ne sera supprimé avant sa reprise",
       racJournaux: function (n) { return "Journaux de la Station : lignes de plus de " + n + " jours ôtées tout de suite"; },
       ailleurs: "Les réglages ont changé entre-temps. Rien n'a été envoyé : relisez les durées, puis recommencez.",
@@ -84,6 +85,7 @@
       racTexte: "Files older than the new period will be deleted from the box and cannot be recovered:",
       racPerdu: function (j, t) { return j ? j + " day" + (j > 1 ? "s" : "") + " of files to delete (" + t + ")" : "no day that old today"; },
       racInconnu: "the amount to delete cannot be read",
+      racDepot: "days not yet uploaded are kept while there is room",
       racSuspendu: "suspended recording: nothing is deleted until it resumes",
       racJournaux: function (n) { return "Station logs: lines older than " + n + " days removed right away"; },
       ailleurs: "The settings changed in the meantime. Nothing was sent: check the periods, then try again.",
@@ -385,7 +387,8 @@
     // Une durée raccourcie fait supprimer des fichiers (ou des lignes de journal) : dit et confirmé avant tout envoi.
     function demander(liste, rec) {
       var l = liste.filter(function (c) { return c.jours < c.avant; }).map(function (c) {
-        return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg) + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
+        return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg) +
+          (c.rinex && c.sortie.o.push ? " ; " + t.racDepot : "") + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
       });
       if (jv && (!jav || jv < jav)) { l.push(t.racJournaux(jv)); }
       if (!l.length) { envoyer(liste); return; }
