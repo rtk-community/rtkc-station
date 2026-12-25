@@ -37,6 +37,10 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    « Modifier les réglages » : nom d'hôte `rtkc`, un nom d'utilisateur et un mot de passe, le
    Wi-Fi s'il n'y a pas de câble, et dans l'onglet *Services*, « Activer SSH ». Écrivez la carte.
 
+   **Armbian** convient aussi (essayé sur un Raspberry Pi 5) : écrivez une image Debian 13
+   « Trixie » avec Armbian Imager. Si `curl`, `openssl` ou `python3` manquent, installez-les avant
+   l'étape 4 : `sudo apt update && sudo apt install -y curl openssl python3`.
+
 2. **Branchez** : la carte dans le Pi, le récepteur en USB, le câble réseau, puis
    l'alimentation. Attendez deux minutes.
 

@@ -41,22 +41,31 @@ tried on hardware**.
 Rust reference version ([`oracle/`](oracle/README.md)) that is used for tests only and never
 shipped. **The current release candidate is 1.0.0-rc.2, for testing** (it replaces 1.0.0-rc.1;
 [release notes, with an English summary](docs/notes-de-version/1.0.0-rc.2.md)); its packages are
-signed, and it is installed by giving its number (`sudo bash install.sh --version 1.0.0-rc.2`)
-or from the downloaded and verified package (see the French README and
-[`docs/publication.md`](docs/publication.md)). **There is no final release yet**: without a
-version number the installer finds nothing. The installer can also build the Station on the
-machine:
+signed. **There is no final release yet.**
+
+## Installation
+
+On a Linux machine with systemd (Raspberry Pi, PC, server; Debian, Ubuntu, Raspberry Pi OS,
+Armbian…) with Internet access, `curl`, `openssl` 3 and `python3`:
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh                                   # read it before running it
-sudo bash install.sh --from-source
+sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-This needs systemd, `git` and a C23 compiler (gcc 14 or clang 18: Debian 13, Ubuntu 24.04 or
-later). Then open `http://<machine address>:8080`; the wizard access code is in
-`journalctl -u rtkc-station`. All options: `bash install.sh --help`. Details (in French):
-[`INSTALL.md`](INSTALL.md), [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
+The script downloads the package for your machine and **checks its signature**; there is nothing to
+compile. The version number is required until there is a final release. The script also sets up a
+firewall, then asks whether your access still works: open a second SSH session, then **answer
+`o`** (yes); pressing Enter, or no answer within 2 minutes, removes it. Use `--sans-pare-feu` to
+skip the firewall.
+
+Then open `http://<machine address>:8080`; the wizard access code is in
+`sudo journalctl -u rtkc-station`. To update, run the same command with the new number; settings
+are kept. The Station can also be built on the machine (`--from-source`; gcc 14 or clang 18:
+Debian 13, Ubuntu 24.04 or later). All options: `bash install.sh --help`. Details:
+[`INSTALL.md`](INSTALL.md) (French and English),
+[`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 
 A ready-to-flash Debian 13 image for Raspberry Pi and Orange Pi Zero 3 is being tested, not published yet:
 [`docs/images.md`](docs/images.md) (in French).
