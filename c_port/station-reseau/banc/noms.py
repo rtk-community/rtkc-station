@@ -65,11 +65,11 @@ def prive(dossier):
 class Dns(threading.Thread):
     """Répond pour double.essai.test (127.0.0.2 et 127.0.0.3) ; muet pour tout autre nom."""
 
-    def __init__(self):
+    def __init__(self, adresse, vus):
         super().__init__(daemon=True)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.s.bind(('0.0.0.0', 53))
-        self.vus = []
+        self.s.bind((adresse, 53))
+        self.vus = vus
         self.start()
 
     def run(self):
@@ -437,7 +437,8 @@ def main():
     racine = tempfile.mkdtemp(prefix='station-noms-')
     try:
         prive(racine)
-        dns = Dns()
+        dns = Dns('127.0.0.1', [])
+        Dns('127.0.0.2', dns.vus)
         subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
                         '-subj', '/CN=AC du banc', '-days', '2', '-keyout', os.path.join(racine, 'ac.cle'), '-out',
                         os.path.join(racine, 'ac.pem')], check=True, capture_output=True)
