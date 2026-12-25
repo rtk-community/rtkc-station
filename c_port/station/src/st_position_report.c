@@ -161,8 +161,15 @@ static const char *frame_of(ctx *c, ge_sv text)
     };
     ge_ds up = upper(c, text);
     const char *r = nullptr;
-    for (int k = 0; k < 14 && !r; k++)
-        if (contains(dsv(&up), K[k][0])) r = K[k][1];
+    for (int k = 0; k < 14; k++) {
+        if (!contains(dsv(&up), K[k][0])) continue;
+        if (r && strcmp(r, K[k][1])) {
+            /* Un rapport à deux repères ne permet pas de choisir par priorité. */
+            r = nullptr;
+            break;
+        }
+        r = K[k][1];
+    }
     ge_ds_free(&up);
     return r;
 }
@@ -176,32 +183,51 @@ static void set_ostr(st_ostr *o, ge_sv v)
 }
 static void set_ostr_c(st_ostr *o, const char *v) { set_ostr(o, ge_sv_cstr(v)); }
 
-static bool ends_with_ch(ge_sv s, char ch) { return s.n && s.p[s.n - 1] == ch; }
+static bool letter(char c) { return c >= 'A' && c <= 'Z'; }
 
-static bool angle(ctx *c, ge_sv s, double *out)
+static bool angle(ctx *c, ge_sv s, bool latitude, double *out)
 {
     ge_ds up = upper(c, s);
     ge_sv u = dsv(&up);
-    ge_sv ut = ge_sv_trim_end(u);
-    bool neg = contains(u, " S") || contains(u, " W") || contains(u, " O") || ends_with_ch(ut, 'S') ||
-               ends_with_ch(ut, 'W');
-    ge_ds_free(&up);
+    int direction = 0;
+    bool ok = true;
+    /* Une lettre de direction peut toucher le nombre, jamais une autre lettre.
+     * Les mots « sec » et « sigma » ne désignent pas le sud. */
+    for (size_t i = 0; i < u.n; i++) {
+        char ch = u.p[i];
+        if (!ch || !strchr("NSWEO", ch) || (i && letter(u.p[i-1])) ||
+            (i+1 < u.n && letter(u.p[i+1]))) continue;
+        if (latitude != (ch == 'N' || ch == 'S') || direction) ok = false;
+        direction = ch == 'S' || ch == 'W' || ch == 'O' ? -1 : 1;
+        up.s[i] = ' ';
+    }
     double *v;
-    size_t n = nums(c, s, &v);
-    double a;
-    if (n >= 3 && v[1] >= 0.0 && v[1] < 60.0 && v[2] >= 0.0 && v[2] < 60.0 && v[0] - trunc(v[0]) == 0.0) {
-        a = fabs(v[0]) + v[1] / 60.0 + v[2] / 3600.0;
-    } else if (n >= 1) {
-        a = fabs(v[0]);
-    } else {
+    size_t n = nums(c, u, &v);
+    bool minutes = contains(u, "°") || contains(u, "'") || contains(u, "′") || contains(u, "MIN");
+    ge_ds_free(&up);
+    if (!ok || n == 0 || !isfinite(v[0]) || (direction > 0 && signbit(v[0]))) {
         free(v);
         return false;
     }
-    double sign = (neg || v[0] < 0.0) ? -1.0 : 1.0;
+    double a = fabs(v[0]);
+    if (n >= 2 && a == trunc(a) && (n >= 3 || minutes)) {
+        if (!(v[1] >= 0.0 && v[1] < 60.0) ||
+            (n >= 3 && !(v[2] >= 0.0 && v[2] < 60.0))) {
+            free(v);
+            return false;
+        }
+        a += v[1] / 60.0;
+        if (n >= 3) a += v[2] / 3600.0;
+    } else if (n == 2 && a == trunc(a)) {
+        free(v);
+        return false;
+    }
+    *out = (direction < 0 || signbit(v[0])) ? -a : a;
     free(v);
-    *out = sign * a;
     return true;
 }
+
+
 
 static bool ecef_ok(const double p[3])
 {
@@ -582,9 +608,9 @@ static st_pr_status ign(ctx *c, ge_sv text, st_pr_parsed *p, const char **err)
                 ge_ds upd = upper(c, l);
                 ge_sv up = dsv(&upd);
                 if (contains(up, "LATITUDE")) {
-                    hla = after(c, l, "LATITUDE", &a) && angle(c, a, &la);
+                    hla = after(c, l, "LATITUDE", &a) && angle(c, a, true, &la);
                 } else if (contains(up, "LONGITUDE")) {
-                    hlo = after(c, l, "LONGITUDE", &a) && angle(c, a, &lo);
+                    hlo = after(c, l, "LONGITUDE", &a) && angle(c, a, false, &lo);
                 } else if (contains(up, "HELL") || contains(up, "HAUTEUR ELL")) {
                     hh = (after(c, l, "HELL", &a) || after(c, l, "ELLIPSOIDALE", &a)) && first_num(c, a, &h);
                 }
@@ -701,9 +727,9 @@ static st_pr_status opus(ctx *c, ge_sv text, st_pr_parsed *p, const char **err)
                 z = val;
             }
         } else if (starts(t, "LAT:")) {
-            hla = after(c, l, "LAT", &a) && angle(c, a, &la);
+            hla = after(c, l, "LAT", &a) && angle(c, a, true, &la);
         } else if (starts(t, "E LON:") || starts(t, "W LON:")) {
-            hlo = after(c, l, "LON", &a) && angle(c, a, &lo);
+            hlo = after(c, l, "LON", &a) && angle(c, a, false, &lo);
             if (hlo && t.p[0] == 'W') lo = -fabs(lo);
         } else if (starts(t, "EL HGT:")) {
             hh = after(c, l, "EL HGT", &a) && first_num(c, a, &h);
@@ -749,6 +775,14 @@ static st_pr_status rtklib(ctx *c, ge_sv text, st_pr_parsed *p, const char **err
             ge_sv h = ge_sv_of(l.p + 1, l.n - 1);
             ge_ds upd = upper(c, h);
             ge_sv up = dsv(&upd);
+            if (contains(up, "BASELINE(") || contains(up, "LATITUDE(D'") ||
+                contains(up, "LATITUDE(DMS") || contains(up, "LATITUDE(°")) {
+                ge_ds_free(&upd);
+                free(fixed);
+                free(all);
+                *err = "coordonnées non prises en charge : fournir des degrés décimaux ou X/Y/Z en mètres";
+                return ST_PR_ERR;
+            }
             if (contains(up, "X-ECEF")) xyz_mode = true;
             if (contains(up, "PROGRAM")) {
                 /* h.split(':').nth(1) */
@@ -863,11 +897,11 @@ static st_pr_status generic(ctx *c, ge_sv text, st_pr_parsed *p, const char **er
             ge_ds upd = upper(c, l);
             ge_sv up = dsv(&upd);
             if (!hla && contains(up, "LAT"))
-                hla = (after(c, l, "LATITUDE", &a) || after(c, l, "LAT", &a)) && angle(c, a, &la);
+                hla = (after(c, l, "LATITUDE", &a) || after(c, l, "LAT", &a)) && angle(c, a, true, &la);
             if (!hlo && contains(up, "LON"))
-                hlo = (after(c, l, "LONGITUDE", &a) || after(c, l, "LON", &a)) && angle(c, a, &lo);
-            if (!hh && (contains(up, "HAUTEUR") || contains(up, "HEIGHT") || contains(up, "HELL") ||
-                        contains(up, "ELL"))) {
+                hlo = (after(c, l, "LONGITUDE", &a) || after(c, l, "LON", &a)) && angle(c, a, false, &lo);
+            if (!hh && (contains(up, "ELLIPSO") || starts(ge_sv_trim_start(up), "HELL")) &&
+                !contains(up, "ANTENN") && !contains(up, "SIGMA")) {
                 size_t at = find(l, 0, ":");
                 if (at == SIZE_MAX) at = find(l, 0, "=");
                 hh = at != SIZE_MAX && first_num(c, ge_sv_of(l.p + at + 1, l.n - at - 1), &h);
