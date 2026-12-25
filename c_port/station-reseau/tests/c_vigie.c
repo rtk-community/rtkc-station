@@ -1151,6 +1151,35 @@ static void c_vigie_purge_envois(void)
     mkdir(strcat(strcpy(p, d), "/rx/20261211"), 0755);
     put_file(d, "rx/20261211/B_MO.crx.gz", 20);
     snprintf(p, sizeof p, "%s/rx/push.jsonl", d);
+    /* Jour tout envoyé : des mesures sans heure sûre n'attendent aucun envoi, il part. */
+    char j9[512];
+    snprintf(j9, sizeof j9, "%s/rx/20261209", d);
+    mkdir(j9, 0755);
+    put_file(d, "rx/20261209/A_MO.crx.gz", 10);
+    put_file(d, "rx/20261209/heure-inconnue-abc.rtcm3", 7);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    C_CHECK(r && fr == 17 && !exists(d, "rx/20261209") && sj_len(sj_get(r, "kept")) == 2,
+            "purge : mesures sans heure sûre, jamais envoyées, ne retiennent pas le jour");
+    sj_free(r);
+    /* Tampon jamais publié, à côté d'un fichier envoyé : jour gardé, tampon nommé ; vide, il ne compte pas. */
+    mkdir(j9, 0755);
+    put_file(d, "rx/20261209/A_MO.crx.gz", 10);
+    put_file(d, "rx/20261209/.spool-1796778000-2.rtcm", 1000);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    kept = nullptr;
+    for (size_t k = 0; r && k < sj_len(sj_get(r, "kept")); k++) {
+        const sj *x = sj_at(sj_get(r, "kept"), k);
+        if (sj_as_str(sj_get(x, "day"), &c, &n) && n == 8 && !memcmp(c, "20261209", 8)) kept = sj_get(x, "unsent");
+    }
+    C_CHECK(r && fr == 0 && sj_len(kept) == 1 && sj_as_str(sj_at(kept, 0), &c, &n) &&
+                n == strlen(".spool-1796778000-2.rtcm") && !memcmp(c, ".spool-1796778000-2.rtcm", n) &&
+                exists(d, "rx/20261209/.spool-1796778000-2.rtcm"),
+            "purge : tampon jamais publié, jour gardé et tampon nommé");
+    sj_free(r);
+    put_file(d, "rx/20261209/.spool-1796778000-2.rtcm", 0);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    C_CHECK(r && fr == 10 && !exists(d, "rx/20261209"), "purge : tampon vide, le jour part");
+    sj_free(r);
     /* Journal illisible (lien) : rien n'est supprimé. */
     char q[512];
     snprintf(q, sizeof q, "%s/autre.jsonl", d);
