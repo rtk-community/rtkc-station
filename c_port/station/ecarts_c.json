@@ -79,6 +79,15 @@
    "source": "station-cli/banc/cli.py, pki"
   },
   {
+   "bancs": [
+    "test-refus"
+   ],
+   "genre": "écart voulu",
+   "nom": "test-refus",
+   "raison": "Un refus 403 ou 412 du POST laisse une trace durable et permet une nouvelle demande explicite. Une réponse incertaine garde le verrou.",
+   "source": "station/controle/refus.c"
+  },
+  {
    "bancs": ["majour-rxjob"],
    "genre": "masque",
    "nom": "\"signature\": \"ed25519:[A-Za-z0-9+/]+=*\"",

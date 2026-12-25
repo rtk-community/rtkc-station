@@ -44,6 +44,8 @@ typedef void (*st_hub_cb)(void *arg, st_hub_reply *r);
 /* ---- declare ------------------------------------------------------------------------------- */
 /* rc 0 : `value` (réponse du POST, ou acquittement de la consultation ; à libérer) ; rc -1 :
  * `err` (`{:#}` d'anyhow) ; -2 mémoire ; -3 erreur système (`err`). */
+/* Refus définitif du POST, inscrit dans le journal. */
+#define ST_DECLARE_REFUSED (-4)
 typedef void (*st_declare_cb)(void *arg, int rc, sj *value, const char *err);
 typedef int64_t (*st_declare_clock)(void *arg); /* ms Unix ; nullptr : horloge du système */
 /* `declare(client, proposed, now)` : le journal reste verrouillé jusqu'au rappel. */

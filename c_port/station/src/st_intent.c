@@ -275,7 +275,7 @@ void st_irecord_json(ge_ds *d, const st_irecord *r)
     }
     ge_ds_cat(d, "],\"body\":");
     sj_write(d, a->body);
-    static const char *const PH[] = {"Pending", "Acknowledged", "Applied"};
+    static const char *const PH[] = {"Pending", "Acknowledged", "Applied", "Refused"};
     st_ds_printf(d, "},\"phase\":\"%s\",\"acknowledgement\":", PH[r->phase]);
     if (r->ack)
         sj_write(d, r->ack);
@@ -373,7 +373,7 @@ static bool intent_of(const sj *v, st_intent *a)
 
 static bool phase_of(const sj *v, st_phase *p)
 {
-    static const char *const PH[] = {"Pending", "Acknowledged", "Applied"};
+    static const char *const PH[] = {"Pending", "Acknowledged", "Applied", "Refused"};
     const char *s = nullptr;
     size_t n = 0;
     if (v && v->kind == SJ_OBJ && v->o.n == 1 && v->o.m[0].v->kind == SJ_NULL) {
@@ -382,7 +382,7 @@ static bool phase_of(const sj *v, st_phase *p)
     } else if (!sj_as_str(v, &s, &n)) {
         return false;
     }
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < (int)(sizeof PH / sizeof *PH); i++)
         if (strlen(PH[i]) == n && !memcmp(PH[i], s, n)) {
             *p = (st_phase)i;
             return true;
@@ -661,12 +661,13 @@ static int save(st_ijournal *j, st_irecord *rec, ge_ds *err)
 int st_ijournal_begin(st_ijournal *j, const st_intent *in, ge_ds *err)
 {
     if (!st_intent_validate(in, err)) return err->oom ? -2 : -1;
-    if (j->has_record && j->record.phase != ST_PH_APPLIED)
+    if (j->has_record && j->record.phase != ST_PH_APPLIED && j->record.phase != ST_PH_REFUSED)
         return ierr(err, "une déclaration reste incertaine : aucune nouvelle clé autorisée");
     if (j->has_record) {
         const st_intent *old = &j->record.intent;
         if (strcmp(old->hub, in->hub) || strcmp(old->instance, in->instance) || strcmp(old->mountpoint, in->mountpoint) ||
-            in->reference_generation <= old->reference_generation)
+            in->reference_generation < old->reference_generation ||
+            (j->record.phase == ST_PH_APPLIED && in->reference_generation == old->reference_generation))
             return ierr(err, "correction déjà appliquée : attendez une nouvelle référence du Hub, ou faites "
                              "réconcilier le contexte");
     }
@@ -695,6 +696,18 @@ int st_ijournal_acknowledge(st_ijournal *j, const sj *ack, ge_ds *err)
     sj_free(rec.ack);
     rec.ack = sj_clone(ack);
     int r = rec.ack ? save(j, &rec, err) : -2;
+    irec_free(&rec);
+    return r;
+}
+
+int st_ijournal_refused(st_ijournal *j, ge_ds *err)
+{
+    if (!j->has_record || j->record.phase != ST_PH_PENDING || j->record.ack)
+        return ierr(err, "aucune déclaration en attente");
+    st_irecord rec;
+    if (!irec_clone(&rec, &j->record)) return -2;
+    rec.phase = ST_PH_REFUSED;
+    int r = save(j, &rec, err);
     irec_free(&rec);
     return r;
 }
