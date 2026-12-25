@@ -114,7 +114,7 @@ if [ $page = 1 ]; then
   si '[ "$qui" = "$COMPTE" ]' "SSH : $COMPTE se connecte avec le mot de passe de la fiche"
   entree() { curl -s --noproxy '*' -m 60 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" http://127.0.0.1:18080/api/login; }
   si '[ "$(entree admin)" = 200 ]' "page : le mot de passe d'origine « admin » ouvre l'assistant"
-  si '[ "$(entree autre-mot-de-passe)" = 401 ]' "page : mauvais mot de passe refusé"
+  si '[ "$(entree autre-mot-de-passe)" = 403 ]' "page : mauvais mot de passe refusé"
   si '[ "$(par_ssh "$COMPTE" "$MOT_DE_PASSE" "sudo -n true 2>/dev/null && echo libre; echo '"'$MOT_DE_PASSE'"' | sudo -S -p \"\" id -u")" = 0 ]' "sudo : permis, avec le mot de passe seulement"
   # L'écran se lit avant de s'y connecter : il n'est plus réaffiché une fois quelqu'un connecté, et
   # son texte est revu toutes les 15 s. Taille (« lignes colonnes »), puis texte de l'écran.

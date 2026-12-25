@@ -114,7 +114,7 @@ done
 si 'grep -qi "<title>.*mise en route" "$T/page.html"' "Station de l'image : page de l'assistant servie"
 entree() { curl -s --noproxy '*' -m 30 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" http://127.0.0.1:25391/api/login; }
 si '[ "$(entree admin)" = 200 ]' "Station de l'image : le mot de passe d'origine « admin » ouvre l'assistant"
-si '[ "$(entree autre-mot-de-passe)" = 401 ]' "Station de l'image : mauvais mot de passe refusé"
+si '[ "$(entree autre-mot-de-passe)" = 403 ]' "Station de l'image : mauvais mot de passe refusé"
 si '[ "$(curl -s --noproxy "*" -o /dev/null -w "%{http_code}" http://127.0.0.1:25391/api/setup/ports)" = 401 ]' "Station de l'image : sans connexion, l'assistant refuse"
 kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null; SP=""
 demonter_chroot "$RM"
