@@ -105,8 +105,9 @@ sudo bash install.sh --from-source
   `/var/lib/rtkc-station`, un service systemd durci et un pare-feu de la machine
   (`--sans-pare-feu` pour s'en passer). Toutes les options : `bash install.sh --help`.
 
-Ouvrez ensuite `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
-position et le caster. Son code d'accès est dans le journal : `journalctl -u rtkc-station`.
+Ouvrez ensuite `http://<adresse de la machine>:8080` depuis le même réseau : le mot de passe d'une
+Station neuve est `admin`, puis l'assistant demande le récepteur, la position et le caster. Changez
+ce mot de passe (Système › Machine › Mots de passe) avant de rendre la page accessible par Internet.
 
 Pour **remplacer RTKBase** : `sudo bash install.sh --from-source --replace-rtkbase` ; pour y revenir : `sudo bash install.sh --rollback`. Si le récepteur
 n'envoie pas encore du RTCM 3 (par exemple le format brut d'Unicore), la reprise s'arrête et

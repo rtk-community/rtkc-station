@@ -37,7 +37,7 @@ changé de port ou si le conteneur est arrêté.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
    et `STATION_RECEIVERS` d'après `--list`.
 5. `sh start-station.sh` ; ouvrir `http://<pi>:8080` : sans `station.toml`, l'assistant de mise en
-   route démarre (code dans `docker logs rtkc-station`).
+   route démarre (mot de passe d'une Station neuve : `admin`, à changer ensuite dans Système › Machine).
 6. Sortie NTRIP vers un **mountpoint d'essai** du hub (créé par l'exploitant), jamais vers un
    mountpoint en service.
 7. Essais utiles :

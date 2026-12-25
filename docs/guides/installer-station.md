@@ -79,12 +79,10 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
    en 2 minutes, il est retiré tout seul.
 
 7. **Terminez dans le navigateur** : ouvrez `http://rtkc.local:8080` (ou l'adresse du Pi,
-   port 8080). Le **code de l'assistant** (dix caractères, forme `ABCDE-FGHJK`) se lit dans le
-   journal :
-
-   ```bash
-   journalctl -u rtkc-station
-   ```
+   port 8080) depuis un appareil du même réseau. Le mot de passe d'une Station neuve est
+   **`admin`**. Touchez ensuite « Commencer à neuf ». L'assistant s'ouvre par l'adresse IP ou par
+   un nom en `.local`, et non par un autre nom, comme `station.lan`. Si votre réseau donne des
+   adresses IPv6 publiques, prenez l'adresse IPv4.
 
 8. **Suivez les trois étapes de l'assistant** :
    1. brancher le récepteur (il est seulement écouté, aucune commande ne lui est envoyée) ;
@@ -93,8 +91,16 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
 
    La Station écrit sa configuration et redémarre en service.
 
-9. **Choisissez le mot de passe de la Station** à la première visite (8 caractères au moins,
-   seulement depuis le réseau local). Il est demandé pour tout changement.
+9. **Changez le mot de passe de la page** : Système › Machine, carte « Mots de passe »
+   (8 caractères au moins). Il est demandé pour tout changement. Tant que `admin` est en service,
+   la page le rappelle, la base fonctionne normalement, et la connexion n'est possible que depuis
+   le réseau local.
+
+   Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos
+   réglages depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+
+   Deux cas échappent à la Station, qui y accepte `admin` : un relais ou un tunnel qui n'annonce
+   rien dans ses en-têtes, et une box ou un Docker qui remplace l'adresse du visiteur par la sienne.
 
 **Récepteur neuf** (un u-blox F9P sorti de sa boîte, qui n'envoie que des positions NMEA) : après
 « Écouter le récepteur », le volet **Configurer mon récepteur** le règle sans logiciel du

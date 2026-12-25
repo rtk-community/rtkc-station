@@ -1,6 +1,6 @@
 # Station de RTK Community — exemple de déploiement sur la machine de la base (Raspberry Pi ou autre).
 #   1. sans config/station.toml, la station démarre sur son assistant de mise en route
-#      (http://<machine>:8080, code affiché par « docker compose logs station ») ; préparer le
+#      (http://<machine>:8080, mot de passe d'une Station neuve : admin) ; préparer le
 #      dossier : mkdir -p config && sudo chown 10002 config ;
 #      sinon : copier station.example.toml en config/station.toml et l'adapter ;
 #   2. mettre le mot de passe de la source dans config/secrets/source (chmod 600) ;

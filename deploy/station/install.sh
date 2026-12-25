@@ -1405,18 +1405,8 @@ ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
 if [ ! -f "$ETC/station.toml" ]; then
-  # Code de l'assistant, repris du journal (tiré à chaque démarrage de l'assistant).
-  code=""
-  for _ in $(seq 1 10); do
-    code="$(journalctl -u rtkc-station -n 50 --no-pager 2>/dev/null | grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' | tail -1 | cut -d' ' -f2)"
-    [ -n "$code" ] && break
-    sleep 1
-  done
-  echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone"
-  if [ -n "$code" ]; then
-    echo "  et saisissez le code de l'assistant : $code"
-  else
-    echo "  (code de l'assistant : journalctl -u rtkc-station | grep code)"
-  fi
+  echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone,"
+  echo "  sur le même réseau. Mot de passe d'une Station neuve : admin"
+  echo "  (à changer ensuite dans Système › Machine, carte « Mots de passe »)"
 fi
 echo "  journal : journalctl -u rtkc-station -f"
