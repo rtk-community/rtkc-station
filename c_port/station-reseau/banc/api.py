@@ -199,10 +199,24 @@ def preparer(nom, port, port2, lecture_protegee, snmp=0):
     return d
 
 
+def materiel_sans_ttys():
+    """Copie (liens) de /sys/class/tty sans les ttyS* de la machine d'essai : la Station C liste ceux qui
+    existent, ce que la Station Rust ne fait pas (règle essayée par station-cli/banc/restauration.py, R14)."""
+    d = f'{RACINE}/materiel'
+    if os.path.isdir(d):
+        return d
+    os.makedirs(f'{d}/class/tty')
+    for n in os.listdir('/sys/class/tty') if os.path.isdir('/sys/class/tty') else []:
+        if not n.startswith('ttyS'):
+            os.symlink(f'/sys/class/tty/{n}', f'{d}/class/tty/{n}')
+    return d
+
+
 def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['STATION_CONFIG'] = os.path.join(dossier, 'station.toml')
     env['RUST_LOG'] = 'warn'
+    env['STATION_SYS_DIR'] = materiel_sans_ttys()
     env.pop('STATION_ALLOWED_HOSTS', None)
     log = open(os.path.join(RACINE, os.path.basename(dossier) + '.log'), 'w')
     p = subprocess.Popen(prefixe + [binaire, '--config', env['STATION_CONFIG']], env=env, stdout=log, stderr=log,

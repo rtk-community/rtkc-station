@@ -697,6 +697,19 @@ def acces_juger(point, outil, a, b, nomme=True):
     JUGE.ecart('accès à l\'assistant', f, point, a, b, comparer)
 
 
+def materiel_sans_ttys():
+    """Copie (liens) de /sys/class/tty sans les ttyS* de la machine d'essai : la Station C liste ceux qui
+    existent, ce que la Station Rust ne fait pas (règle essayée par station-cli/banc/restauration.py, R14)."""
+    d = f'{RACINE}/materiel'
+    if os.path.isdir(d):
+        return d
+    os.makedirs(f'{d}/class/tty')
+    for n in os.listdir('/sys/class/tty') if os.path.isdir('/sys/class/tty') else []:
+        if not n.startswith('ttyS'):
+            os.symlink(f'/sys/class/tty/{n}', f'{d}/class/tty/{n}')
+    return d
+
+
 def assistant(nom, prep, add, actions, master=False):
     if SEULS and nom not in SEULS:
         return
@@ -711,7 +724,8 @@ def assistant(nom, prep, add, actions, master=False):
         port = s.getsockname()[1]
         s.close()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_'))}
-        e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d})
+        e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d,
+                  'STATION_SYS_DIR': materiel_sans_ttys()})
         args = ['--add-receiver'] if add else []
         p = subprocess.Popen(binaire(qui, master) + args, cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         err_lines, entrees = acces_du_journal(p, port, add)
