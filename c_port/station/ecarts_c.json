@@ -65,6 +65,15 @@
    "source": "station-chaines/banc/chaines.py, CHAMPS_C"
   },
   {
+   "bancs": [
+    "test-ports"
+   ],
+   "genre": "écart voulu",
+   "nom": "test-ports",
+   "raison": "Le même port ne peut être confié à plusieurs entrées ni à une sortie et une entrée sous deux noms.",
+   "source": "station/controle/ports.c"
+  },
+  {
    "bancs": ["chaines"],
    "genre": "fait du Rust",
    "nom": "oracle Rust ajoute la chaîne et relance (76)",

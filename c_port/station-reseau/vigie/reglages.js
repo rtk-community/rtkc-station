@@ -33,7 +33,7 @@
       nChg: function (n) { return n > 1 ? n + " changements non enregistrés" : "1 changement non enregistré"; },
       modifSortie: "Sortie non enregistrée",
       connexion: "Connexion au récepteur", usb: "branché en USB", serie: "branché sur le port série", tcp: "relié en TCP", autre: function (k) { return "entrée " + k; },
-      port: "Port série", tcpChoix: "— adresse TCP —", vitesse: "Vitesse (bauds)", adresse: "Ou adresse TCP", adresseHint: "Laissez vide pour un récepteur branché au boîtier.",
+      dejaPris: "utilisé par", port: "Port série", tcpChoix: "— adresse TCP —", vitesse: "Vitesse (bauds)", adresse: "Ou adresse TCP", adresseHint: "Laissez vide pour un récepteur branché au boîtier.",
       ident: "Identifiant du récepteur", identHint: "Identifiant du récepteur : nom de la chaîne dans station.toml ; il ne se change pas ici.",
       sid: "Identifiant de station RTCM", sidHint: "De 0 à 4095, unique sur le réseau.", debit: "Débit des mesures", debitOpt: "réglé dans le récepteur",
       antenne: "Antenne", igs: "code IGS", type: "Type d'antenne IGS et radôme", typeHint: "Tel qu'écrit dans le fichier ANTEX de l'IGS.", serieAnt: "Numéro de série",
@@ -108,7 +108,7 @@
       nChg: function (n) { return n > 1 ? n + " unsaved changes" : "1 unsaved change"; },
       modifSortie: "Unsaved output",
       connexion: "Receiver connection", usb: "connected over USB", serie: "connected to the serial port", tcp: "linked over TCP", autre: function (k) { return k + " input"; },
-      port: "Serial port", tcpChoix: "— TCP address —", vitesse: "Speed (baud)", adresse: "Or TCP address", adresseHint: "Leave empty for a receiver plugged into the unit.",
+      dejaPris: "used by", port: "Serial port", tcpChoix: "— TCP address —", vitesse: "Speed (baud)", adresse: "Or TCP address", adresseHint: "Leave empty for a receiver plugged into the unit.",
       ident: "Receiver ID", identHint: "Receiver ID: chain name in station.toml; it cannot be changed here.",
       sid: "RTCM station ID", sidHint: "0 to 4095, unique on the network.", debit: "Measurement rate", debitOpt: "set in the receiver",
       antenne: "Antenna", igs: "IGS code", type: "IGS antenna type and radome", typeHint: "As written in the IGS ANTEX file.", serieAnt: "Serial number",
@@ -205,7 +205,14 @@
     if (dev && ports.indexOf(dev) < 0) { ports.unshift(dev); }
     // le choix « adresse TCP » n'est montré que pour une entrée TCP (sans port) ; pour passer en TCP,
     // il suffit de remplir « Ou adresse TCP » (changements).
-    var opts = ports.map(function (p) { return [p, p]; }).concat(dev ? [] : [["", t.tcpChoix]]);
+    var opts = ports.map(function (p) {
+      var pris = (d.page.set.pipelines || []).find(function (autre) {
+        return (autre.inputs || []).some(function (i) {
+          return i.kind === "serial" && i.device === p && (autre.id !== q.id || i !== e);
+        });
+      });
+      return [p, pris ? p + " · " + t.dejaPris + " " + pris.id : p];
+    }).concat(dev ? [] : [["", t.tcpChoix]]);
     var baud = VR.val(k + "baud", serial ? String(e.baud || 115200) : "");
     var sid = q.station && q.station.station_id !== null && q.station.station_id !== undefined ? String(q.station.station_id) : "";
     var sidv = VR.val(k + "station_id", sid), sidn = VR.lireNombre(sidv);
