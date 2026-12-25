@@ -313,8 +313,8 @@ asan-station-reseau: corpus-station-reseau station-rust-reseau
 		LDFLAGS="-fsanitize=address,undefined" station-reseau
 	$(STRUN) $(SRBUILD)/asan/test_station_reseau -q $(SRCORPUS)
 	@set -e; d=$(CURDIR)/$(SRBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1; \
 	  $(SRBANC) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_AL) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \
 	  $(SRBANC_ALF) $(CURDIR)/$(SRBUILD)/asan/rtkc-station; \

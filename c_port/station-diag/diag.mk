@@ -87,7 +87,7 @@ banc-station-diag: station-rust-diag oracle-station-diag
 # égal à l'oracle (station-diag/tests/essai_mesure_fixe.py).
 essai-mesure-fixe-diag: oracle-station-diag
 	$(MAKE) -s BUILD=$(SDBUILD) station-diag
-	python3 -I station-diag/tests/essai_mesure_fixe.py $(SDORACLE) $(SDBUILD)/test_station_diag \
+	$(SDENV) python3 -I station-diag/tests/essai_mesure_fixe.py $(SDORACLE) $(SDBUILD)/test_station_diag \
 		$(SDBUILD)/essai-mesure-fixe $(SDMESURE)
 
 test-station-diag: corpus-station-diag
