@@ -252,7 +252,8 @@ jobs:
           python3 deploy/station/test-install-code.py
           python3 deploy/station/test-install-version.py
           python3 deploy/station/test-reprise-ancienne.py
-          python3 deploy/station/test-heure-unite.py
+          python3 scripts/test-station-ci-heure.py
+          ST_BINAIRE="$C/rtkc-station" python3 deploy/station/test-heure-unite.py
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
           python3 deploy/station/test-pare-feu-empreinte.py
