@@ -30,8 +30,9 @@ const LLH = [47.123456789, -1.5, 100.25];
 const canaux = { ntfy: null, email_to: 'a@essai.invalid', email_smtp: 'smtp://127.0.0.1:9', min_level: 'warning', quiet_s: 300, resolved: true, webhook: 'http://127.0.0.1:9/w' };
 
 // Ouvre une page, joue `geste`, rend les envois [chemin, corps]. `refus` : réponses en erreur, dans l'ordre
-// (une fonction : la Station applique le changement puis la réponse se perd).
-async function jouer(nav, page, langue, { positions = {}, notify = { channels: canaux }, refus = [], ecran = { width: 1280, height: 900 } } = {}, geste) {
+// (une fonction : la Station applique le changement puis la réponse se perd). `porte.attend` : promesse qui
+// retient la réponse aux envois, pour agir à coup sûr pendant l'envoi.
+async function jouer(nav, page, langue, { positions = {}, notify = { channels: canaux }, refus = [], porte = {}, ecran = { width: 1280, height: 900 } } = {}, geste) {
   const ctx = await nav.newContext({ viewport: ecran, locale: langue });
   const envois = [];
   try {
@@ -53,6 +54,7 @@ async function jouer(nav, page, langue, { positions = {}, notify = { channels: c
         if (q.method() === 'GET') return r.fulfill({ json: lire[u.pathname] || {} });
         envois.push([u.pathname, q.postDataJSON()]);
         const non = refus.shift();
+        await porte.attend;
         if (typeof non === 'function') { non(lire); return r.abort(); }
         return non ? r.fulfill({ status: 422, json: { error: non, code: 'settings_refused' } }) : r.fulfill({ status: 202, json: { applied: true, what: 'essai', restart_in_s: /vigie.settings$/.test(u.pathname) ? undefined : 2 } });
       }
@@ -294,12 +296,19 @@ async function station(nav) {
     }
   }
   // Clavier : le focus reste sur le bouton, refusé ou accepté.
-  await jouer(nav, 'reglages-station.html', 'fr', { refus: ['non'] }, async ({ pr, main, envois, dit, calme }) => {
+  // La seconde frappe arrive pendant l'envoi, la réponse étant retenue : elle ne renvoie rien.
+  const porte = {};
+  await jouer(nav, 'reglages-station.html', 'fr', { refus: ['non'], porte }, async ({ pr, main, envois, dit, calme }) => {
     await main.locator('[data-k="s:name"]').fill('Ferme');
-    for (const re of [/Refusé/, /Enregistré/]) {
+    for (const [i, re] of [/Refusé/, /Enregistré/].entries()) {
+      let ouvrir;
+      porte.attend = new Promise((f) => { ouvrir = f; });
       await main.locator('[data-ra="identite"]').focus();
       await pr.keyboard.press('Enter');
       await pr.keyboard.press('Enter');
+      await calme();
+      eq(envois.length, i + 1, 'Identité au clavier : une seconde frappe pendant l\'envoi ne renvoie rien, ' + re);
+      ouvrir();
       await dit(re);
       await calme();
       eq(await focus(pr), 'identite', 'Identité au clavier : focus gardé, ' + re);
