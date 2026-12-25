@@ -92,10 +92,16 @@ jobs:
         id: version
         env:
           REFERENCE: ${{ github.ref }}
+          DEPOT: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -eu
           python3 -I tools/version_publication.py --essai
           python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          python3 -I tools/test_notes_publication.py
+          if grep -qx 'publier=true' "$RUNNER_TEMP/version.txt"; then
+            ETIQUETTE="$(sed -n 's/^etiquette=//p' "$RUNNER_TEMP/version.txt")"
+            python3 -I tools/notes_publication.py "$DEPOT" "$ETIQUETTE" > "$RUNNER_TEMP/corps.md"
+          fi
           cat "$RUNNER_TEMP/version.txt"
           cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
       # Textes de licence des bibliothèques liées, complets et intacts dans le dépôt.
@@ -419,8 +425,7 @@ jobs:
           set -eu
           # Les liens des notes sont relatifs au dépôt : sur la page de la version, ils doivent
           # pointer vers les fichiers de l'étiquette (docs/notes-de-version/ est à deux niveaux).
-          sed -e "s#](\.\./\.\./#]($DEPOT/blob/$ETIQUETTE/#g" -e "s#](\.\./#]($DEPOT/blob/$ETIQUETTE/docs/#g" \
-            "docs/notes-de-version/$VERSION.md" > "$RUNNER_TEMP/corps.md"
+          python3 -I tools/notes_publication.py "$DEPOT" "$ETIQUETTE" > "$RUNNER_TEMP/corps.md"
           if grep -nE '\]\((\.|[^)#:]*\))' "$RUNNER_TEMP/corps.md"; then
             echo "::error::lien relatif non converti dans les notes (lignes ci-dessus)"
             exit 1
