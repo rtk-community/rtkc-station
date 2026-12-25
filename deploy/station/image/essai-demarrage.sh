@@ -6,13 +6,16 @@
 #
 # virt    : image de l'Orange Pi sur la machine « virt » de QEMU, avec le noyau et l'initrd que
 #           l'image contient (même noyau Debian ; U-Boot et le device tree de la carte sont sautés).
+#           Son écran est une carte graphique virtuelle : l'Orange Pi Zero 3, elle, n'affiche rien en
+#           HDMI avec ce noyau.
 # raspi3b : image Raspberry Pi sur un Raspberry Pi 3B émulé, avec son noyau et son device tree (le
 #           firmware du Raspberry Pi est sauté ; réseau par une carte USB émulée).
 #
 # Attendu : page de la Station servie sur le port 8080, connexion avec les identifiants de la fiche
 # par SSH et au clavier sur l'écran (clavier français), code de l'assistant lisible des deux façons,
-# root et mauvais mot de passe refusés, nom rtkc-station.local annoncé, aucun service en échec, carte agrandie, clés SSH et identifiant propres à la carte. Les journaux
-# (console série, journal du système) restent dans le dossier donné, même en cas d'échec.
+# root et mauvais mot de passe refusés, nom rtkc-station.local annoncé, aucun service en échec, carte
+# agrandie, clés SSH et identifiant propres à la carte. Les journaux (console série, journal du
+# système) restent dans le dossier donné, même en cas d'échec.
 # Ce n'est PAS un essai de la vraie carte : ni U-Boot, ni son Ethernet, ni son USB ne sont essayés.
 #
 # L'image donnée n'est pas modifiée : une copie de 8 Gio (creuse) est démarrée, puis relue éteinte.
@@ -58,7 +61,7 @@ case "$MACHINE" in
     console="console=ttyAMA0,115200"
     args=(-M virt -cpu cortex-a72 -smp 4 -m 2048
           -drive "if=none,id=d,format=raw,file=$T/carte.img" -device virtio-blk-pci,drive=d
-          -netdev "$NET" -device virtio-net-pci,netdev=n
+          -netdev "$NET" -device virtio-net-pci,netdev=n,romfile=
           -device virtio-gpu-pci -device virtio-keyboard-pci) ;;
   raspi3b)
     cp "$M/boot/firmware/kernel8.img" "$T/noyau"

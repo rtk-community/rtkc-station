@@ -40,7 +40,8 @@
 #   --sans-pare-feu            ne pose pas le pare-feu de la machine (posé par défaut : tout ce
 #                              qui entre est refusé sauf SSH, l'interface et les sorties locales
 #                              depuis le réseau local ; retour automatique en 2 min sans
-#                              confirmation ; « sudo rtkc-pare-feu etat » dit ce qui est ouvert)
+#                              confirmation, sauf s'il est déjà en service : il reste, sans
+#                              question ; « sudo rtkc-pare-feu etat » dit ce qui est ouvert)
 #   --force                    reprise même si le récepteur de RTKBase n'envoie pas encore du RTCM 3
 #   --sans-reprise             copie renommée seulement : une Station d'avant le renommage trouvée
 #                              ici n'est PAS reprise (ni arrêtée, ni renommée, ni touchée) ;
@@ -1382,11 +1383,19 @@ ancienne_station_terminer
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
   # Outil pris et vérifié à l'étape 2 (révision figée, empreinte SHA-256).
   if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
-    say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
-    if [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
+    if systemctl is-enabled --quiet rtkc-pare-feu.service 2>/dev/null; then
+      # Déjà gardé (mise à jour, image système) : outil et règles renouvelés, SSH toujours compris,
+      # sans question. Une question laissée sans réponse retirerait le pare-feu en service.
+      say "Pare-feu de la machine : déjà en service, gardé"
+      { python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer >/dev/null \
+        && python3 "$FW_TOOL" --station "$ETC/station.toml" appliquer --automatique; } \
+        || warn "pare-feu non renouvelé : les règles d'avant restent ; plus tard : sudo rtkc-pare-feu appliquer"
+    elif [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
+      say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer < /dev/tty \
         || warn "pare-feu non posé ; plus tard : sudo rtkc-pare-feu appliquer"
     else
+      say "Pare-feu de la machine : outil posé, sans être appliqué"
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer \
         || { [ "${IMAGE:-0}" = 0 ] || die "--image : outil du pare-feu non installé"; warn "outil du pare-feu non installé"; }
     fi

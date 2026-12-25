@@ -13,7 +13,10 @@ l'amorçage, ni le réseau, ni l'USB des vraies cartes.
 | `raspberry-pi` | Raspberry Pi 3B, 3B+, 4, 5 |
 | `orange-pi-zero3` | Orange Pi Zero 3 |
 
-**Réseau par câble seulement.** Le Wi-Fi n'est pas configuré ; il est éteint sur Raspberry Pi.
+**Réseau par câble seulement, en IPv4.** Le Wi-Fi n'est pas configuré ; il est éteint sur Raspberry Pi.
+
+**L'Orange Pi Zero 3 n'affiche rien sur un écran HDMI**, même quand elle marche : son noyau Debian ne
+gère pas cette sortie. Sur cette carte, tout se fait par le réseau.
 
 ## Mise en route
 
@@ -23,11 +26,12 @@ l'amorçage, ni le réseau, ni l'USB des vraies cartes.
 2. Mettre la carte, brancher le **câble réseau**, le récepteur, puis l'alimentation. Le premier
    démarrage prend quelques minutes.
 3. Depuis un ordinateur du même réseau, ouvrir **<http://rtkc-station.local:8080>**. Si le nom ne
-   répond pas, prendre l'adresse affichée sur l'écran ou par la box.
+   répond pas, prendre l'adresse donnée par la box, ou par l'écran d'un Raspberry Pi.
 4. L'assistant demande un **code**, écrit seulement dans le journal de la Station. Le lire au choix :
-   - sur un **écran** branché en HDMI : il s'affiche au-dessus de la demande de connexion ;
-   - par **SSH** (`ssh basegnss@rtkc-station.local`) : `journalctl -u rtkc-station | grep code`
-     (prendre le dernier).
+   - toutes les cartes, par **SSH** depuis un ordinateur du même réseau :
+     `ssh basegnss@rtkc-station.local`, puis `journalctl -u rtkc-station | grep code` (prendre le
+     dernier) ;
+   - Raspberry Pi, sur un **écran** branché en HDMI : il s'affiche au-dessus de la demande de connexion.
 5. À la fin de l'assistant, **créer tout de suite le mot de passe** de la page de la Station.
 
 **Faire cette première visite sans attendre, sur un réseau de confiance.**
@@ -38,16 +42,17 @@ l'amorçage, ni le réseau, ni l'USB des vraies cartes.
 | --- | --- |
 | `basegnss` | `basegnss!` |
 
-Il sert à l'écran (clavier français) et par SSH, depuis le réseau local seulement. `sudo` demande ce
-même mot de passe ; le compte root est fermé.
+Il sert par SSH, depuis le réseau local seulement, et sur l'écran d'un Raspberry Pi (clavier
+français). `sudo` demande ce même mot de passe ; le compte root est fermé.
 
 **Ce mot de passe est public : le changer avec la commande `passwd`, même si l'on ne se sert pas de
 SSH.**
 
 Facultatif, avant de démarrer la carte : ouvrir sa partition `RTKC-BOOT`, copier
 `rtkc-station.txt.exemple` sous le nom `rtkc-station.txt` et y mettre une **clé SSH publique** pour
-ce compte, ou un autre nom de machine. Le fichier est lu une fois, puis effacé. Un mot de passe y est
-refusé.
+ce compte, ou un autre nom de machine. Le nom ne contient que des minuscules, des
+chiffres et des tirets. Le fichier est lu une fois, puis effacé. Un mot de passe y est refusé. Une
+seule erreur fait refuser tout le fichier ; la raison : `journalctl -u rtkc-premier-demarrage`.
 
 ## Ce qui est réglé d'avance
 
@@ -58,6 +63,8 @@ refusé.
   démarrer la carte ne changent jamais seuls : de temps en temps, faire `sudo apt update` puis
   `sudo apt full-upgrade`, ou la mise à jour depuis la page de la Station, et redémarrer. Sur
   Orange Pi, U-Boot ne se met pas à jour.
+- **La Station elle-même ne se met pas à jour avec Debian** : voir « Mise à jour d'une Station seule »
+  dans [`INSTALL.md`](../INSTALL.md).
 - Versions exactes : `/etc/rtkc-image`. Licences : `/usr/share/doc/rtkc-station-image/` et
   [`THIRD_PARTY.md`](../THIRD_PARTY.md), § 5.
 
@@ -90,7 +97,9 @@ Pour **chaque** modèle, avant toute publication :
 - [ ] la carte démarre depuis la microSD, à froid, dix fois de suite ;
 - [ ] Ethernet : adresse reçue, débit normal, câble débranché puis rebranché ;
 - [ ] `rtkc-station.local` répond depuis Windows, macOS, Linux et un téléphone ;
-- [ ] l'écran HDMI montre l'adresse et le code ; connexion `basegnss` au clavier USB et par SSH ;
+- [ ] connexion `basegnss` par SSH et code lu ; sur Raspberry Pi, l'écran HDMI montre l'adresse et le
+      code, et la connexion marche au clavier USB ;
+- [ ] mise à jour de la Station avec `install.sh` : aucune question sur le pare-feu, qui reste chargé ;
 - [ ] un vrai récepteur est vu sur **chaque** prise USB, puis débranché et rebranché ;
 - [ ] assistant complet, mot de passe, une heure de corrections vers un caster d'essai ;
 - [ ] `rtkc-station.txt` avec clé : SSH marche, fichier effacé ;

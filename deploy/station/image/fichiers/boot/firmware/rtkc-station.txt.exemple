@@ -8,5 +8,6 @@
 # « ssh-ed25519 AAAA… ») :
 cle_ssh=
 #
-# Nom de la machine sur le réseau (vide : rtkc-station, visible en rtkc-station.local) :
+# Nom de la machine sur le réseau : minuscules, chiffres et tiret seulement (vide : rtkc-station,
+# visible en rtkc-station.local) :
 nom_machine=

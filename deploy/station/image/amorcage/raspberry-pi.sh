@@ -53,6 +53,9 @@ PREF
   rpi_reglages "$r"
   dans "$r" apt-get -q update
   dans "$r" apt-get -q -y -o Dpkg::Options::=--force-confold install --no-install-recommends raspi-firmware linux-image-rpi-v8 linux-image-rpi-2712
+  # Les noyaux peuvent être configurés avant raspi-firmware, qui copie les initrd dans /boot/firmware :
+  # celui du Raspberry Pi 5 manquerait. Refaits tous les deux ici, comme le fait pi-gen.
+  dans "$r" update-initramfs -c -k all
   rpi_reglages "$r"   # le paquet du firmware a pu écrire les siens
   for f in kernel8.img kernel_2712.img initramfs8 initramfs_2712 bootcode.bin start.elf fixup.dat start4.elf fixup4.dat \
            bcm2710-rpi-3-b.dtb bcm2710-rpi-3-b-plus.dtb bcm2711-rpi-4-b.dtb bcm2712-rpi-5-b.dtb \

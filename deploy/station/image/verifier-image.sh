@@ -83,6 +83,7 @@ for u in rtkc-station.service rtkc-station-power.path rtkc-station-os.path \
   si "allume $u" "service allumé : $u"
 done
 si 'grep -qx "MulticastDNS=yes" "$R/etc/systemd/resolved.conf.d/50-rtkc.conf" && grep -qx "MulticastDNS=yes" "$R/etc/systemd/network/20-filaire.network"' "nom rtkc-station.local annoncé"
+si 'grep -qx "DHCP=ipv4" "$R/etc/systemd/network/20-filaire.network" && grep -qx "IPv6AcceptRA=no" "$R/etc/systemd/network/20-filaire.network"' "aucune adresse IPv6 publique"
 si 'grep -qx "Storage=persistent" "$R/etc/systemd/journald.conf.d/50-rtkc.conf" && grep -q "^SystemMaxUse=" "$R/etc/systemd/journald.conf.d/50-rtkc.conf"' "journal gardé sur la carte, taille bornée"
 
 # Pare-feu
@@ -121,7 +122,7 @@ if [ -n "$IMAGE" ]; then
   case "$CARTE" in
     raspberry-pi)
       si 'grep -q "root=PARTUUID=$uuid-02 " "$B/cmdline.txt"' "démarrage : cmdline.txt vise la partition du système"
-      si '[ -s "$B/start4.elf" ] && [ -s "$B/kernel8.img" ] && [ -s "$B/kernel_2712.img" ]' "démarrage : firmware et noyaux présents"
+      si '[ -s "$B/start4.elf" ] && [ -s "$B/kernel8.img" ] && [ -s "$B/kernel_2712.img" ] && [ -s "$B/initramfs8" ] && [ -s "$B/initramfs_2712" ]' "démarrage : firmware, noyaux et initrd présents"
       si 'grep -qx "dtoverlay=disable-wifi" "$B/config.txt"' "Wi-Fi éteint" ;;
     orange-pi-zero3)
       ext="$R/boot/extlinux/extlinux.conf"

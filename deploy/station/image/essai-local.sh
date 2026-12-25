@@ -169,6 +169,7 @@ contre "identifiant de machine vide" 'echo 0123456789abcdef0123456789abcdef > "$
 contre "service allumé : rtkc-station.service" 'rm -f "$X"/etc/systemd/system/*.wants/rtkc-station.service'
 contre "service allumé : rtkc-pare-feu.service" 'rm -f "$X"/etc/systemd/system/*.wants/rtkc-pare-feu.service'
 contre "nom rtkc-station.local annoncé" 'rm -f "$X/etc/systemd/resolved.conf.d/50-rtkc.conf"'
+contre "aucune adresse IPv6 publique" 'sed -i "s/^IPv6AcceptRA=no/IPv6AcceptRA=yes/" "$X/etc/systemd/network/20-filaire.network"'
 contre "journal gardé sur la carte" 'sed -i "s/^Storage=persistent/Storage=volatile/" "$X/etc/systemd/journald.conf.d/50-rtkc.conf"'
 contre "pare-feu : tout ce qui entre est refusé" 'sed -i "s/policy drop/policy accept/" "$X/etc/rtkc/pare-feu.nft"'
 contre "Station sans configuration" 'printf "version = 1\n" > "$X/etc/rtkc-station/station.toml"'
