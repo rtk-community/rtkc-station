@@ -31,13 +31,15 @@ SCLORACLE  := $(SCLCARGO)/release/station-cli-oracle
 SCLCORPUS  := $(SCLBUILD)/corpus-station-cli.txt
 SCLRUST    := $(SCLCARGO)/release/rtkc-station
 SCLSANS    := unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau
-# Trois bancs : commandes, assistant, appairage, profils (cli.py) ; firmware, doublures Septentrio et
+# Bancs : commandes, assistant, appairage, profils (cli.py) ; firmware, doublures Septentrio et
 # Unicore, --launcher-guard (firmware.py) ; baux de stockage RTKC_STORAGE_* (baux.py ; anciens noms
-# RTKC_*) ; noms d'appel rtkc-station et anciens noms (noms_rtkc.sh, C seulement). À part, car il lui
-# faut plusieurs comptes : --reset-password avec sudo (mot_de_passe_sudo.py, tâche deploy de la CI).
+# RTKC_*) ; mot de passe d'origine et accès à l'assistant (mots_de_passe.py, C seulement) ; noms d'appel
+# rtkc-station et anciens noms (noms_rtkc.sh, C seulement). À part, car il lui faut plusieurs comptes :
+# --reset-password avec sudo (mot_de_passe_sudo.py, tâche deploy de la CI).
 SCLBANC     = sh -c '$(SCLSANS) python3 -I station-cli/banc/cli.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/firmware.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/baux.py $(SCLRUST) "$$@" && \
+              $(SCLSANS) python3 -I station-cli/banc/mots_de_passe.py "$$1/rtkc-station" && \
               $(SCLSANS) sh station-cli/banc/noms_rtkc.sh "$$@"' banc
 
 $(SRLIB): $(SCLOBJS)

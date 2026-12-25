@@ -48,6 +48,12 @@ bool st_login_configured(const st_login *l);
 bool st_login_read_protected(const st_login *l);
 /* Ligne en service (nullptr si aucun mot de passe). */
 const char *st_login_line(const st_login *l);
+/* Le mot de passe en service est-il celui d'origine (« admin ») ? Connu de tous : reconnu depuis le
+ * réseau local seulement (st_api.c). Relu au chargement et à chaque changement, rien sur le disque. */
+bool st_login_origine(const st_login *l);
+/* Station neuve seulement (assistant, st_api_setup.inc) : écrit l'empreinte du mot de passe d'origine,
+ * sans jamais remplacer un fichier. Seul endroit du programme qui l'écrit. Faux et err sinon. */
+[[nodiscard]] bool st_login_poser_origine(st_login *l, ge_ds *err);
 /* `create` / `change` : vrai et la ligne, ou faux et err (`{:#}`). */
 [[nodiscard]] bool st_login_create(st_login *l, const char *pw, size_t pn, ge_ds *line, ge_ds *err);
 [[nodiscard]] bool st_login_change(st_login *l, const char *pw, size_t pn, ge_ds *line, ge_ds *err);

@@ -5,7 +5,9 @@ standard, sortie d'erreur, lignes du journal (niveau, cible, message ; le Rust l
 sortie standard avec l'heure, le C sur la sortie d'erreur), fichiers écrits et leurs droits,
 réponses HTTP de l'assistant (statut, en-têtes utiles, corps), requêtes reçues par les faux
 serveurs (hub d'appairage HTTPS : ligne, en-têtes, corps, signature vérifiée ; caster NTRIP).
-Masqués (forme vérifiée) : dates, code de mise en route, clés age et clés d'appairage tirées au
+L'assistant du Rust s'ouvre avec un code écrit dans le journal, celui du C par la connexion habituelle
+(« admin » sur une Station neuve) : écart voulu, voir acces_*.
+Masqués (forme vérifiée) : dates, code de mise en route, empreintes de mot de passe et de sessions, clés age et clés d'appairage tirées au
 hasard, numéros de processus et chiffres des noms de copies, ports.
 
 À lancer dans un espace de noms réseau sans sortie (station-miseenroute/banc/sans-reseau).
@@ -14,6 +16,7 @@ Usage : python3 -I cli.py <rtkc-station Rust> <dossier de l'exécutable C>
 import base64
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -81,7 +84,9 @@ def masquer(t):
     t = re.sub(r'127\.0\.0\.1:\d+', '127.0.0.1:<port>', t)
     t = re.sub(r'scl-banc-\d+/[RC]/', 'scl-banc/<qui>/', t)
     t = re.sub(r'\.toml\.\d+\.bak', '.toml.<pid>.bak', t)
-    t = re.sub(r'machine>:\d+ ', 'machine>:<port> ', t)
+    t = re.sub(r'machine>:\d+(?=\s)', 'machine>:<port>', t)
+    t = re.sub(r'pbkdf2-sha256\$\d+\$[A-Za-z0-9+/]{22,}={0,2}\$[A-Za-z0-9+/]{43}=', '<empreinte>', t)
+    t = re.sub(r'\(appareil [0-9a-f]{12}\)', '(appareil <id>)', t)
     t = re.sub(r'(Failed to deserialize the JSON body into the target type):.*', r'\1', t)
     t = re.sub(r'"pkcs8":"[^"]*"', '"pkcs8":"…"', t)
     t = re.sub(r'pairing-[0-9a-f]{32}', 'pairing-<id>', t)
@@ -128,6 +133,8 @@ def arbre(d):
                     b = f.read()
                 if rel.endswith('.age'):
                     b = b'<archive age %d>' % (len(b) > 0)
+                if rel.endswith('secrets/sessions.json') and isinstance(json.loads(b).get('sessions'), list):
+                    b = b'<sessions>'  # propre au C, tiré au hasard à chaque connexion
                 try:
                     c = masquer(b.decode())
                     # Sauvegarde de la configuration d'un récepteur : elle nomme le pseudo-terminal du
@@ -541,6 +548,155 @@ def essai_page_assistant():
                   essai([(302, [('location', '/vigie/mise-en-route.html')], ''), VIGIE_ASSISTANT, autre])))
 
 
+# ---- Accès à l'assistant (écart voulu) : le Rust tire un code, l'écrit dans le journal et le demande dans
+# X-Setup-Code ; le C a la même connexion qu'une Station en service. Les outils acces_* vérifient la forme
+# du Rust, puis en font exactement ce que le C doit répondre ; tout le reste est comparé tel quel.
+RESERVE = re.compile(r'/api/setup/|/api/position/parse$')
+SANS_SESSION = (401, [('content-type', 'application/json')])
+CODE_ERREURS, CODE_JOURNAL = ' et saisissez le code <code>', ' — code <code>'
+SESSION_OUVERTE = 'connexion : session ouverte pour 127.0.0.1 (appareil <id>)\n'
+MDP_CREE = 'connexion : mot de passe de la station créé\n'
+MDP_BANC = 'motdepasse-du-banc'
+
+
+def ouvrir_page(port, choisir):
+    """En-tête Cookie d'une session du C : « admin » (Station neuve), ou premier mot de passe choisi."""
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=60)
+    c.request('POST', '/api/login/setup' if choisir else '/api/login',
+              body=json.dumps({'password': MDP_BANC if choisir else 'admin'}).encode(), headers={'Content-Type': 'application/json'})
+    x = c.getresponse()
+    x.read()
+    c.close()
+    return {'Cookie': (x.getheader('set-cookie') or '').split(';')[0]} if x.status == 200 else {}
+
+
+def acces_du_journal(p, port, choisir):
+    """Lit la sortie d'erreur jusqu'à l'annonce de l'assistant : (lignes, en-têtes d'accès) ; le code
+    pour le Rust, la session pour le C (reconnu à son annonce sans code)."""
+    lignes = []
+    while True:
+        l = p.stderr.readline().decode(errors='replace')
+        lignes.append(l)
+        if not l:
+            return lignes, {}
+        m = re.search(r'saisissez le code ([A-Z2-9]{5}-[A-Z2-9]{5})', l)
+        if m:
+            return lignes, {'X-Setup-Code': m.group(1)}
+        if 'Assistant de mise en route' in l:
+            return lignes, ouvrir_page(port, choisir)
+
+
+def acces_action(entrees, code):
+    """En-têtes d'une action : « bon », « minuscules » (code du Rust tapé autrement), un faux code, rien."""
+    if code == 'minuscules' and 'X-Setup-Code' in entrees:
+        return {'X-Setup-Code': entrees['X-Setup-Code'].lower().replace('-', ' ')}
+    if code in ('bon', 'minuscules'):
+        return entrees
+    return {'X-Setup-Code': code} if code else {}
+
+
+def acces_change(a):
+    """Ce que le C répond autrement que le Rust à cette action : « 401 » (route réservée sans session),
+    « 404 » (route du code, session ouverte), sinon None."""
+    if not RESERVE.match(a['p']):
+        return None
+    if a.get('code') not in ('bon', 'minuscules'):
+        return 401
+    return 404 if a['p'] == '/api/setup/login' else None
+
+
+def acces_reponse(nom, a, r, c, cmp):
+    """Ce que le C doit répondre à une action que acces_change désigne : 401 login_required avant tout le
+    reste, ou 404 sans corps. Le Rust, lui, répondait à la route du code."""
+    if acces_change(a) == 404:
+        cmp(f'{nom} [la route du code existe dans le Rust, pas dans le C]', (200, 404), (r[0], c[0]))
+        return (404, [], ''), c
+    try:
+        j = json.loads(c[2])
+    except ValueError:
+        j = {}
+    cmp(f'{nom} [sans session : login_required]', 'login_required', j.get('code') if isinstance(j, dict) else None)
+    return SANS_SESSION + (c[2],), c
+
+
+def acces_reponses(nom, actions, rr, rc):
+    """Rust contre C : les réponses du Rust, celles que acces_change désigne ramenées à ce que le C doit dire."""
+    return [acces_reponse(nom, a, r, c, comparer)[0] if acces_change(a) else r
+            for a, r, c in itertools.zip_longest(actions[:len(rr)], rr, rc[:len(rr)], fillvalue=(0, [], ''))]
+
+
+def acces_erreurs(nom, propre, r, c, cmp):
+    """Sortie d'erreur : la phrase du code en moins ; en plus, la ligne propre au C de l'accès pris par le
+    banc (session ouverte avec « admin », ou premier mot de passe choisi)."""
+    cmp(f'{nom} [code annoncé par le Rust, jamais par le C ; accès noté une fois]', (1, 0, 0, 1),
+        (r.count(CODE_ERREURS), c.count('code'), c.count('saisissez'), c.count(propre)))
+    return r.replace(CODE_ERREURS, ''), c.replace(propre, '')
+
+
+def acces_journal(nom, r, c, cmp):
+    """Journal : la phrase du code en moins, à la fin de la ligne qui annonce l'assistant."""
+    cmp(f'{nom} [code dans le journal du Rust, jamais dans celui du C]', (1, 0),
+        (sum(l[2].endswith(CODE_JOURNAL) for l in r), sum('code' in l[2] for l in c)))
+    return [(*l[:2], l[2].removesuffix(CODE_JOURNAL)) for l in r], c
+
+
+def acces_fichiers(nom, r, c, cmp):
+    """Fichiers : ui-password et sessions.json du C, en 0600 dans un dossier en 0700, en plus de ceux du Rust."""
+    propres = {'etc/secrets/ui-password': '<empreinte>\n', 'etc/secrets/sessions.json': None}
+    vus = {x[0]: x for x in c if x[0] in propres}
+    cmp(f'{nom} [ui-password et sessions.json : fichiers en 0600]', {k: ('f', '0o600') for k in propres}, {k: v[1:3] for k, v in vus.items()})
+    cmp(f'{nom} [ui-password : une empreinte seulement]', propres['etc/secrets/ui-password'], vus.get('etc/secrets/ui-password', (0,) * 4)[3])
+    cmp(f'{nom} [dossier secrets en 0700]', [('etc/secrets', 'd', '0o700')], [x for x in c if x[0] == 'etc/secrets'])
+    noms = {x[0] for x in r}
+    return r, [x for x in c if x[0] not in vus and not (x[0] in ('etc', 'etc/secrets') and x[0] not in noms)]
+
+
+def essai_acces():
+    """Les outils acces_* : vrais couples ramenés à l'égalité ; contre-épreuves en écart."""
+    def ecart(f, *args):
+        vus = []
+        r, c = f('essai', *args, lambda _n, a, b: vus.append(a != b))
+        return any(vus) or r != c
+    refus = SANS_SESSION + ('{"code":"login_required"}',)
+    sauve = {'p': '/api/setup/save'}
+    rust = (401, [], '{"error":"code"}')
+    err = f'  Assistant : ouvrez http://x:<port>{CODE_ERREURS}\n'
+    ligne = ('INFO', 's', 'assistant sur http://x:<port>')
+    neuf = '  Assistant : ouvrez http://x:<port>\n' + SESSION_OUVERTE
+    toml = ('etc/station.toml', 'f', '0o640', 'x')
+    plus = [('etc/secrets', 'd', '0o700'), ('etc/secrets/sessions.json', 'f', '0o600', '{}'),
+            ('etc/secrets/ui-password', 'f', '0o600', '<empreinte>\n')]
+    with JUGE.auto_essai('acces'):
+        code = {'p': '/api/setup/login', 'code': 'bon'}
+        comparer('essai acces_reponse : vrais couples ; C qui répond comme le Rust, C avec un en-tête de plus, route du code gardée',
+                 (False, False, False, True, True, True),
+                 (ecart(acces_reponse, sauve, rust, refus), ecart(acces_reponse, {'p': '/api/setup/login'}, rust, refus),
+                  ecart(acces_reponse, code, (200, [], '{}'), (404, [], '')), ecart(acces_reponse, sauve, rust, rust),
+                  ecart(acces_reponse, sauve, rust, (401, [*refus[1], ('x', 'y')], refus[2])),
+                  ecart(acces_reponse, code, (200, [], '{}'), (200, [], '{}'))))
+        comparer('essai acces_journal : vrai couple ; code encore dans le journal du C, ligne de moins', (False, True, True),
+                 (ecart(acces_journal, [(*ligne[:2], ligne[2] + CODE_JOURNAL)], [ligne]),
+                  ecart(acces_journal, [(*ligne[:2], ligne[2] + CODE_JOURNAL)], [(*ligne[:2], ligne[2] + CODE_JOURNAL)]),
+                  ecart(acces_journal, [(*ligne[:2], ligne[2] + CODE_JOURNAL)], [])))
+        comparer('essai acces_erreurs : vrai couple ; code encore écrit par le C, session de trop, autre texte',
+                 (False, True, True, True),
+                 (ecart(acces_erreurs, SESSION_OUVERTE, err, neuf), ecart(acces_erreurs, SESSION_OUVERTE, err, err + SESSION_OUVERTE),
+                  ecart(acces_erreurs, SESSION_OUVERTE, err, neuf + SESSION_OUVERTE), ecart(acces_erreurs, SESSION_OUVERTE, err, neuf + 'x')))
+        comparer('essai acces_fichiers : vrai couple ; lisible par tous, mot de passe en clair, fichier de trop',
+                 (False, True, True, True),
+                 (ecart(acces_fichiers, [toml], [toml] + plus),
+                  ecart(acces_fichiers, [toml], [toml] + plus[:2] + [('etc/secrets/ui-password', 'f', '0o644', '<empreinte>\n')]),
+                  ecart(acces_fichiers, [toml], [toml] + plus[:2] + [('etc/secrets/ui-password', 'f', '0o600', 'admin\n')]),
+                  ecart(acces_fichiers, [toml], [toml] + plus + [('etc/x', 'f', '0o600', '')])))
+
+
+def acces_juger(point, outil, a, b, nomme=True):
+    """Un point de l'écart. nomme : le nom servi d'abord (Rust contre C : déjà ramené, voir servi)."""
+    def f(r, c, cmp):
+        return outil(nom_servi(point, r, c, cmp) if nomme and JUGE.actif else r, c, cmp)
+    JUGE.ecart('accès à l\'assistant', f, point, a, b, comparer)
+
+
 def assistant(nom, prep, add, actions, master=False):
     if SEULS and nom not in SEULS:
         return
@@ -558,26 +714,11 @@ def assistant(nom, prep, add, actions, master=False):
         e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d})
         args = ['--add-receiver'] if add else []
         p = subprocess.Popen(binaire(qui, master) + args, cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        code, err_lines = None, []
-        t0 = time.time()
-        while code is None and time.time() - t0 < 30:
-            l = p.stderr.readline().decode(errors='replace')
-            if not l:
-                break
-            err_lines.append(l)
-            m = re.search(r'saisissez le code ([A-Z2-9]{5}-[A-Z2-9]{5})', l)
-            if m:
-                code = m.group(1)
+        err_lines, entrees = acces_du_journal(p, port, add)
         sorties = []
         for a in actions:
             a = dict(a)
-            h = dict(a.get('h', {}))
-            if a.get('code') == 'bon':
-                h['X-Setup-Code'] = code
-            elif a.get('code') == 'minuscules':
-                h['X-Setup-Code'] = code.lower().replace('-', ' ')
-            elif a.get('code'):
-                h['X-Setup-Code'] = a['code']
+            h = {**a.get('h', {}), **acces_action(entrees, a.get('code'))}
             corps = a.get('corps')
             if callable(corps):
                 corps = corps(d)
@@ -595,6 +736,7 @@ def assistant(nom, prep, add, actions, master=False):
     if master:
         res['R'] = nom_unique(res['R'])
     if not JUGE.actif:
+        res['R'] = res['R'][:3] + (acces_reponses(nom, actions, res['R'][3], res['C'][3]),) + res['R'][4:]
         res['C'] = res['C'][:3] + (page_assistant(nom, actions, res['R'][3], res['C'][3]),) + res['C'][4:]
     cmp_n = servi(nom, res)
     for i, what in enumerate(('sortie', 'erreurs', 'journal', 'réponses', 'code', 'fichiers')):
@@ -605,7 +747,16 @@ def assistant(nom, prep, add, actions, master=False):
                     JUGE.ecart('page Vigie de l\'assistant', lambda r, c, cmp, k=k: (r, page_assistant_un(nom, k, r, c, cmp)),
                                f'{nom} [réponse {k}]', a, b, comparer)
                     continue
+                if JUGE.actif and acces_change(actions[k]):
+                    acces_juger(f'{nom} [réponse {k}]', lambda r, c, cmp, k=k: acces_reponse(nom, actions[k], r, c, cmp), a, b, False)
+                    continue
                 cmp_n(f'{nom} [réponse {k}]', a, b)
+        elif what == 'erreurs':
+            acces_juger(f'{nom} [{what}]', lambda r, c, cmp: acces_erreurs(nom, MDP_CREE + SESSION_OUVERTE if add else SESSION_OUVERTE, r, c, cmp), res['R'][i], res['C'][i])
+        elif what == 'journal':
+            acces_juger(f'{nom} [{what}]', lambda r, c, cmp: acces_journal(nom, r, c, cmp), res['R'][i], res['C'][i])
+        elif what == 'fichiers':
+            acces_juger(f'{nom} [{what}]', lambda r, c, cmp: acces_fichiers(nom, r, c, cmp), res['R'][i], res['C'][i])
         else:
             cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 
@@ -638,7 +789,7 @@ def assistants():
         {'m': 'POST', 'p': '/api/setup/save', 'corps': demande(update_signing_key='ed25519:abc'), **bon},
         {'m': 'POST', 'p': '/api/setup/save', 'corps': demande(station_id=5000), **bon},
         {'m': 'POST', 'p': '/api/setup/test-caster', 'corps': b'x', **bon},
-        {'m': 'POST', 'p': '/api/position/parse', 'corps': {'text': 'rien'}},
+        {'m': 'POST', 'p': '/api/position/parse', 'corps': {'text': 'rien'}, **bon},
     ]
     assistant('aucune-config', None, False, base + [{'m': 'POST', 'p': '/api/setup/save', 'corps': demande(), **bon}])
     assistant('aucune-config-master', None, False,
@@ -1487,26 +1638,19 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
             except (ValueError, KeyError):
                 code = 'AAAAA-AAAAA'
             c.close()
+            entrees = {'X-Setup-Code': code}
             if conduite:
                 f = Faux(conduite, pty, port=rxp)
         else:
             e.update({'STATION_LISTEN': f'127.0.0.1:{lport}', 'STATION_CONFIG': f'{d}/etc/station.toml'})
             p = subprocess.Popen(binaire(qui), cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            debut, entrees = acces_du_journal(p, lport, False)
             code = None
-            t0 = time.time()
-            while code is None and time.time() - t0 < 30:
-                ligne = p.stderr.readline().decode(errors='replace')
-                debut.append(ligne)
-                if not ligne:
-                    break
-                m = re.search(r'saisissez le code ([A-Z2-9]{5}-[A-Z2-9]{5})', ligne)
-                if m:
-                    code = m.group(1)
             if conduite:
                 f = Faux(conduite, pty)
         sorties = []
 
-        def faire(a, code=code, f=f, d=d, lport=lport, hote=hote):
+        def faire(a, code=code, entrees=entrees, f=f, d=d, lport=lport, hote=hote):
             if a.get('fermer'):
                 c = http.client.HTTPConnection('127.0.0.1', lport, timeout=30)
                 c.request('POST', '/api/maintenance/close', body=json.dumps({'token': code}).encode(),
@@ -1516,11 +1660,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
                 x = ('fermeture', r.status, masquer_api(r.read().decode(errors='replace')))
                 c.close()
                 return x
-            h = dict(hote, **a.get('h', {}))
-            if a.get('code', 'bon') == 'bon':
-                h['X-Setup-Code'] = code or ''
-            elif a.get('code'):
-                h['X-Setup-Code'] = a['code']
+            h = {**hote, **a.get('h', {}), **acces_action(entrees, a.get('code', 'bon'))}
             m = a.get('m', 'POST')
             if m in ('POST', 'DELETE'):
                 h['Origin'] = f'http://127.0.0.1:{lport}'
@@ -1580,8 +1720,17 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         logs = [tuple(masquer_api(x) for x in l) for l in logs if l[1] == 'station_core::setup']
         fichiers = [x for x in arbre(d) if x[0].startswith(('etc/ubx-config', 'etc/secrets/septentrio'))]
         res[qui] = (sorties, logs, recu, fichiers, p.returncode)
+    # réponses que l'accès change (la maintenance d'une Station en service garde son jeton)
+    jouees = [{'code': 'bon', 'p': '', **x} for a in actions if 'pause' not in a for x in a.get('ensemble', [a])]
+    jouees = [] if service else jouees
+    if not JUGE.actif and not service:
+        res['R'] = (acces_reponses(nom, jouees, res['R'][0], res['C'][0]),) + res['R'][1:]
     cmp_n = servi(nom, res)
     for k, (a, b) in enumerate(zip(res['R'][0], res['C'][0])):
+        x = jouees[k] if k < len(jouees) else {'p': ''}
+        if JUGE.actif and acces_change(x):
+            acces_juger(f'{nom} [réponse {k}]', lambda r, c, cmp, x=x: acces_reponse(nom, x, r, c, cmp), a, b, False)
+            continue
         cmp_n(f'{nom} [réponse {k}]', a, b)
     cmp_n(f'{nom} [nombre de réponses]', len(res['R'][0]), len(res['C'][0]))
     if os.environ.get('SCL_VOIR'):
@@ -1589,7 +1738,9 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
             print(nom, str(x)[:600])
     # Station en service : l'arrêt par SIGTERM (code de sortie) n'est pas le sujet de ce banc.
     for i, what in enumerate(('journal', 'octets reçus par le récepteur', 'fichiers', 'code'), 1):
-        if not (service and what == 'code'):
+        if what == 'journal' and not service:
+            acces_juger(f'{nom} [{what}]', lambda r, c, cmp: acces_journal(nom, r, c, cmp), res['R'][i], res['C'][i])
+        elif not (service and what == 'code'):
             cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 
 
@@ -1888,6 +2039,15 @@ def doublures():
 SYSTEMCTL = '#!/bin/sh\necho "faux systemctl : $*" >> "$(dirname "$0")/../systemctl.txt"\necho "systemctl : $*"\nexit %d\n'
 
 
+def place_mdp(nom, r, c, cmp):
+    """Écart voulu : le mot de passe de la page se change dans Système › Machine (Rust : Réglages › Station)."""
+    vieux, neuf = 'puis changez-le dans Réglages › Station)', 'puis changez-le dans Système › Machine)'
+    if vieux not in r:
+        return r, c
+    cmp(f'{nom} [où changer le mot de passe]', (1, 0, 0, 1), (r.count(vieux), r.count(neuf), c.count(vieux), c.count(neuf)))
+    return r.replace(vieux, neuf), c
+
+
 def mot_de_passe(nom, prep, saisies=None, systemctl=0, config='s.toml'):
     """saisies : lignes tapées sur un pseudo-terminal après chaque invite (None : entrée standard
     vide, pas de terminal). Le faux systemctl est seul dans PATH (jamais le vrai)."""
@@ -1960,6 +2120,10 @@ def mot_de_passe(nom, prep, saisies=None, systemctl=0, config='s.toml'):
         res[qui] = (rc, masquer(o), masquer(er), logs, ecran, fichiers)
     cmp_n = servi(nom, res)
     for i, what in enumerate(('code', 'sortie', 'erreurs', 'journal', 'écran', 'fichiers')):
+        if what == 'sortie':
+            JUGE.ecart('place du mot de passe', lambda r, c, cmp: place_mdp(nom, r, c, cmp), f'{nom} [{what}]', res['R'][i],
+                       res['C'][i], comparer)
+            continue
         cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 
 
@@ -1987,6 +2151,7 @@ def mots_de_passe():
 def main():
     essai_nom_servi()
     essai_page_assistant()
+    essai_acces()
     if os.path.exists(RACINE):
         shutil.rmtree(RACINE)
     os.makedirs(RACINE)

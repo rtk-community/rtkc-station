@@ -309,6 +309,22 @@ static bool json_extract(const st_req *r, const char *name, const sf_field *f, s
     return false;
 }
 
+/* mark_local : pair local et aucun en-tête de relais. Leur valeur n'est jamais lue : ils peuvent faire
+ * perdre le droit, jamais le donner. */
+static bool peer_local(const char *ip);
+static bool demande_relayee(const st_req *r)
+{
+    return r->header && (r->header(r->hctx, "x-forwarded-for") || r->header(r->hctx, "forwarded") ||
+                         r->header(r->hctx, "x-real-ip"));
+}
+static bool demande_locale(const st_req *r) { return !demande_relayee(r) && peer_local(r->peer_ip); }
+
+/* Mot de passe d'origine, connu de tous : aucune connexion ni session hors du réseau local. */
+static bool origine_interdite(const st_api *a, const st_req *r)
+{
+    return st_login_origine(a->login) && !demande_locale(r);
+}
+
 static const sf_field LOGIN_REQUEST[] = {{"password", SF_STRING, true}};
 
 /* ---- Connexion --------------------------------------------------------------------------- */
@@ -322,7 +338,8 @@ static sj *login_json(ctx_t *c)
         sj_set(o, "setup_allowed", sj_bool(!conf && c->local)) &&
         sj_set(o, "logged_in", sj_bool(c->session != nullptr)) &&
         sj_set(o, "read_protected", sj_bool(st_login_read_protected(a->login))) &&
-        sj_set(o, "forgot_email", sj_bool(email_configured(a))) && sj_set(o, "sessions", list))
+        sj_set(o, "forgot_email", sj_bool(email_configured(a))) && sj_set(o, "sessions", list) &&
+        (!c->local || !st_login_origine(a->login) || sj_set(o, "origine", sj_bool(true))))
         return o;
     sj_free(o);
     return nullptr;
@@ -413,6 +430,12 @@ static void login_failed(st_api *a, const char *ip)
 
 static void login_open(ctx_t *c, st_resp *out)
 {
+    /* Avant tout contrôle : un inconnu ne doit pas bloquer la connexion locale par ses échecs. */
+    if (origine_interdite(c->a, c->r)) {
+        err(out, 403, "origine_locale",
+            "mot de passe d'origine encore en service : connexion depuis le réseau local de la station seulement", false);
+        return;
+    }
     sf_value b[1];
     if (!json_extract(c->r, "LoginRequest", LOGIN_REQUEST, 1, b, out)) return;
     const char *pw = b[0].s ? b[0].s : "";
@@ -3008,6 +3031,7 @@ static void reglages_export(ctx_t *c, st_resp *out);
 static void reglages_import(ctx_t *c, st_resp *out);
 static void reglages_reset(ctx_t *c, st_resp *out);
 static void reglages_vue(ctx_t *c, st_resp *out);
+static void mots_de_passe(ctx_t *c, st_resp *out);
 /* Vigie, groupe « état » (propre au C, st_api_vigie.inc). */
 static void etat_hub_relancer(ctx_t *c, st_resp *out);
 static void etat_hub_relance(ctx_t *c, st_resp *out);
@@ -3041,6 +3065,7 @@ static const route_t ROUTES[] = {
     {"/api/vigie/settings/export", reglages_export, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/settings/import", nullptr, reglages_import, nullptr, "POST"},
     {"/api/vigie/reset", nullptr, reglages_reset, nullptr, "POST"},
+    {"/api/vigie/mots-de-passe", mots_de_passe, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/reglages", reglages_vue, nullptr, nullptr, "GET,HEAD"},
     /* Vigie, groupe « état » */
     {"/api/vigie/hub/relancer", nullptr, etat_hub_relancer, nullptr, "POST"},
@@ -3203,6 +3228,7 @@ static void dispatch(ctx_t *c, st_resp *out)
 /* mark_session : cookie valable, sinon HTTP Basic. Id de session à libérer, ou nullptr. */
 static char *mark_session(st_api *a, const st_req *r)
 {
+    if (origine_interdite(a, r)) return nullptr;
     char *id = nullptr, *tok = session_cookie(r);
     if (tok) {
         const char *v = st_sessions_validate(&a->sessions, tok, strlen(tok));
@@ -3233,10 +3259,10 @@ static size_t corps_admis(void *arg, const st_req *r)
     return ok ? ST_MU_MAX_BYTES + 1024 : ST_CNX_CORPS_MAX;
 }
 
-void st_api_handle(st_api *a, const st_req *r, st_resp *out)
+/* garde::layer : Host attendu, puis Origin de toute écriture. Faux et le refus (403) dans out. Station en
+ * service et assistant. */
+static bool garde_admise(const st_api *a, const st_req *r, st_resp *out)
 {
-    *out = (st_resp){0};
-    /* garde::layer : Host attendu, puis Origin de toute écriture. */
     const char *host = hv(r, "host");
     if (host && !st_host_allowed(host, strlen(host), a->declared, a->n_declared)) {
         ge_ds n = {0};
@@ -3252,7 +3278,7 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
             json_resp(out, 403, o);
         else
             sj_free(o);
-        return;
+        return false;
     }
     const char *up = r->header ? r->header(r->hctx, "upgrade") : nullptr;
     if (st_is_write(r->method, up) && !st_origin_allowed(hv(r, "origin"), hv(r, "host"), hv(r, "sec-fetch-site"))) {
@@ -3262,13 +3288,17 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
             json_resp(out, 403, o);
         else
             sj_free(o);
-        return;
+        return false;
     }
+    return true;
+}
+
+void st_api_handle(st_api *a, const st_req *r, st_resp *out)
+{
+    *out = (st_resp){0};
+    if (!garde_admise(a, r, out)) return;
     ctx_t c = {.a = a, .r = r};
-    /* mark_local : pair local et aucun en-tête de relais. */
-    bool relayed = r->header && (r->header(r->hctx, "x-forwarded-for") || r->header(r->hctx, "forwarded") ||
-                                 r->header(r->hctx, "x-real-ip"));
-    c.local = !relayed && peer_local(r->peer_ip);
+    c.local = demande_locale(r);
     c.session = mark_session(a, r);
     /* require_login : lecture protégée par l'ancien réglage `[api] user`. */
     if (st_login_read_protected(a->login) && !c.session) {
@@ -3284,7 +3314,7 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
         }
     }
     /* Propre au C : journal des accès à la page (réglage journal_acces, désactivé par défaut). */
-    st_vigie_access_note(a->vigie, r->peer_ip, c.session != nullptr, relayed, st_now_ms());
+    st_vigie_access_note(a->vigie, r->peer_ip, c.session != nullptr, demande_relayee(r), st_now_ms());
     dispatch(&c, out);
     free(c.session);
 }
@@ -3498,6 +3528,14 @@ static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
     outp->fd_plus1 = out.fd_plus1;
 }
 
+/* Dossier de station.toml (possédé). */
+static char *dossier_config(const char *config_path)
+{
+    const char *slash = strrchr(config_path, '/');
+    if (!slash) return st_strdup(".");
+    return slash == config_path ? st_strdup("/") : st_strndup(config_path, (size_t)(slash - config_path));
+}
+
 st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *config_path, st_edition edition,
                    st_shared *shared)
 {
@@ -3508,12 +3546,7 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     a->shared = shared;
     a->edition = edition;
     a->config_path = st_strdup(config_path);
-    const char *slash = strrchr(config_path, '/');
-    a->dir = slash ? st_strndup(config_path, (size_t)(slash - config_path)) : st_strdup(".");
-    if (a->dir && !a->dir[0]) {
-        free(a->dir);
-        a->dir = st_strdup("/");
-    }
+    a->dir = dossier_config(config_path);
     if (!a->config_path || !a->dir) goto fail;
     a->login = st_login_from_config(cfg->api_password_file, cfg->api_user != nullptr, a->dir);
     if (!a->login) goto fail;

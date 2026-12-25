@@ -594,9 +594,13 @@ def assistant(d):
     os.makedirs(d)
     s.lance(ecoute=f'127.0.0.1:{s.port}')
     try:
-        st, _, b = s.requete('POST', '/api/position/parse', b'{"text":"rien d\'utile"}')
+        # Station neuve : la connexion habituelle, avec « admin »
+        st, h, _ = s.requete('POST', '/api/login', b'{"password":"admin"}')
+        ck = {'Cookie': h.get('set-cookie', '').split(';')[0]}
+        controle('assistant : session ouverte', st == 200 and 'rtkc_session=' in ck['Cookie'], st)
+        st, _, b = s.requete('POST', '/api/position/parse', b'{"text":"rien d\'utile"}', ck)
         controle('assistant : petite demande lue', st == 422, f'{st} {b[:80]}')
-        st = s.requete('POST', '/api/position/parse', b'{"text":"' + b'x' * (1 << 20) + b'"}')[0]
+        st = s.requete('POST', '/api/position/parse', b'{"text":"' + b'x' * (1 << 20) + b'"}', ck)[0]
         controle('assistant : corps de 1 Mio refusé', st == 413, st)
     finally:
         r = s.arrete()

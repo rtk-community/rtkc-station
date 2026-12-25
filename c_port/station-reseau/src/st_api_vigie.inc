@@ -660,6 +660,23 @@ static void reglages_reset(ctx_t *c, st_resp *out)
     ge_ds_free(&e);
 }
 
+/* `GET /api/vigie/mots-de-passe` (session) : le mot de passe de la page est-il celui d'origine ?
+ * `ssh` : null, la Station ne gère pas le compte de la machine. */
+static void mots_de_passe(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    sj *o = sj_obj(), *p = sj_obj();
+    bool ok = sj_set(p, "origine", sj_bool(st_login_origine(c->a->login)));
+    ok = sj_set(o, "page", p) && ok;
+    if (ok && sj_set(o, "ssh", sj_null())) {
+        json_resp(out, 200, o);
+        hdr(out, "cache-control", "no-store");
+    } else {
+        sj_free(o);
+        err(out, 500, "internal", "mémoire épuisée", true);
+    }
+}
+
 /* `GET /api/vigie/reglages` (groupe reglages) : ce que les pages Réglages ne trouvent pas ailleurs.
  *  - technique : niveau du journal (variable RUST_LOG, défaut « info »), fuseau horaire de la
  *    machine (TZ, /etc/localtime, /etc/timezone), serveurs de temps lus dans la configuration de

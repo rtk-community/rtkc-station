@@ -1472,10 +1472,16 @@ static int cli_main(int argc, char **argv, bool master, st_cli_master_fn master_
                 break;
             }
             rc = st_cli_setup(a.config, listen, master, true, &e) ? 1 : 0;
-        } else if (stat(a.config, &sb) != 0) {
-            rc = st_cli_setup(a.config, listen, master, false, &e) ? 1 : 0;
-        } else {
+        } else if (stat(a.config, &sb) == 0) {
             rc = serve(a.config);
+        } else if (errno != ENOENT || lstat(a.config, &sb) == 0) {
+            /* Carte abîmée, droit manquant, lien cassé : ce n'est pas la preuve d'une Station neuve. */
+            st_err_io(&e, errno);
+            st_err_context(&e, "%s : configuration illisible ; rien n'a été écrit, l'assistant ne démarre pas",
+                           a.config);
+            rc = 1;
+        } else {
+            rc = st_cli_setup(a.config, listen, master, false, &e) ? 1 : 0;
         }
         break;
     }
