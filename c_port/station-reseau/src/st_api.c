@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #include <limits.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@
 #include "station/st_chaines.h"
 #include "station/st_position.h"
 #include "station/st_records.h"
+#include "station/st_rinex_controle.h"
 #include "station/st_position_report.h"
 #include "station/st_serde.h"
 #include "station/st_horloge.h"
@@ -73,18 +75,22 @@
 #include "station/st_vigie_ui.h"
 #include "station/st_provenance.h"
 #include "station/st_antennes.h"
+#include "station/st_cnx.h"
 #include "../../station/src/st_util.h"
 #include "../../station-cli/src/cli_int.h"
 
 typedef struct st_pairing_flow st_pairing_flow;
+typedef struct st_qc st_qc;
 
 struct st_api {
     struct event_base *base;
     struct evhttp *http;
+    st_cnxs *cnx; /* connexions de la page : limites et fermeture (st_cnx.h) */
     const st_config *cfg;
     st_shared *shared;
     st_mon_state *mon;
     unsigned downloads; /* téléchargements en cours (4 au plus) */
+    st_qc *qc;          /* contrôles RINEX : le premier tourne, les autres attendent */
     struct event *mon_timer;
     char *config_path, *dir;
     st_edition edition;
@@ -370,7 +376,9 @@ static void login_state(ctx_t *c, st_resp *out)
     }
 }
 
-static void garde_note(st_api *a, const char *title, const char *reason, const char *cause, const char *todo)
+/* `key` : clé de l'alerte envoyée, une par sujet (le silence de l'une ne retient pas l'autre). */
+static void garde_note(st_api *a, const char *key, const char *title, const char *reason, const char *cause,
+                       const char *todo)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
@@ -381,7 +389,7 @@ static void garde_note(st_api *a, const char *title, const char *reason, const c
     ge_ds_free(&at);
     ge_ds m = {0};
     st_ds_printf(&m, "%s : %s. Cause probable : %s. Que faire : %s", title, reason, cause, todo);
-    st_notify_publish("raised", "securite", "warning", m.s ? m.s : "");
+    st_notify_publish("raised", key, "warning", m.s ? m.s : "");
     ge_ds_free(&m);
 }
 
@@ -394,7 +402,7 @@ static void login_failed(st_api *a, const char *ip)
         ge_ds r = {0};
         st_ds_printf(&r, "adresse %s : connexion suspendue %llu s, puis attente doublée à chaque échec", ip,
                      (unsigned long long)secs);
-        garde_note(a, "Rafale d'échecs de connexion", r.s,
+        garde_note(a, "securite", "Rafale d'échecs de connexion", r.s,
                    "quelqu'un essaie des mots de passe sur la page de la station, ou un mot de passe oublié",
                    "si ce n'est pas vous, cherchez l'appareil à cette adresse sur votre réseau ; si c'est vous, "
                    "attendez, ou réinitialisez sur la machine : sudo rtkc-station --reset-password");
@@ -568,7 +576,8 @@ static void login_reset(ctx_t *c, st_resp *out)
             size_t n = st_sessions_rekey(&a->sessions, fp);
             ge_ds r = {0};
             st_ds_printf(&r, "depuis %s ; %zu appareil(s) déconnecté(s)", c->r->peer_ip, n);
-            garde_note(a, "Mot de passe réinitialisé par courriel", r.s, "mot de passe oublié",
+            garde_note(a, "securite:mot-de-passe", "Mot de passe réinitialisé par courriel", r.s,
+                       "mot de passe oublié",
                        "si personne ne l'a demandé, la boîte aux lettres des alertes est peut-être compromise : "
                        "réinitialisez sur la machine (sudo rtkc-station --reset-password)");
             ge_ds_free(&r);
@@ -1384,6 +1393,140 @@ static void obs_report_json(ge_ds *d, const ge_obs_report *r)
     st_ds_printf(d, "],\"conform\":%s}", r->conform ? "true" : "false");
 }
 
+/* Contrôle d'un fichier RINEX : dans un fil à part, un seul à la fois, les autres en file. Il peut
+ * prendre plus d'une seconde et tenir des dizaines de Mo ; dans la boucle, il arrêterait les corrections. */
+#define QC_FILE_MAX 6u
+#define QC_PILE ((size_t)1 << 20)
+
+struct st_qc {
+    st_api *a;
+    st_later *l; /* nullptr : client parti */
+    st_record rec;
+    st_resp r;
+    pthread_t th;
+    bool lance;
+    int tube[2];
+    struct event *ev;
+    st_qc *next;
+};
+
+static void qc_free(void *arg)
+{
+    st_qc *j = arg;
+    if (j->ev) event_free(j->ev);
+    for (int k = 0; k < 2; k++)
+        if (j->tube[k] >= 0) close(j->tube[k]);
+    st_record_close(&j->rec);
+    st_resp_free(&j->r);
+    free(j);
+}
+
+static void *qc_fil(void *arg)
+{
+    st_qc *j = arg;
+    st_resp *out = &j->r;
+    ge_ds text = {0}, e = {0};
+    ge_obs_report rep = {0};
+    if (st_records_check_text(j->rec.parent, j->rec.name, &text, &e) != ST_REC_OK) {
+        rust_io_text(&e);
+        err(out, 422, "unreadable", e.s ? e.s : "", false);
+    } else if (st_rinex_controle(j->rec.name, text.s ? text.s : "", text.len, &rep) != GC_OK) {
+        err(out, 500, "internal", "contrôle interrompu", false);
+    } else {
+        out->status = 200;
+        hdr(out, "content-type", "application/json");
+        obs_report_json(&out->body, &rep);
+        hdr(out, "cache-control", "no-store");
+        ge_obs_report_free(&rep);
+    }
+    ge_ds_free(&text);
+    ge_ds_free(&e);
+    ssize_t w;
+    do w = write(j->tube[1], "x", 1);
+    while (w < 0 && errno == EINTR);
+    return nullptr;
+}
+
+static void qc_suivant(st_api *a);
+
+static void qc_retire(st_qc *j)
+{
+    for (st_qc **p = &j->a->qc; *p; p = &(*p)->next)
+        if (*p == j) {
+            *p = j->next;
+            return;
+        }
+}
+
+static void qc_fin(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_qc *j = arg;
+    st_api *a = j->a;
+    pthread_join(j->th, nullptr);
+    qc_retire(j);
+    if (j->l) st_later_reply(j->l, &j->r);
+    qc_free(j);
+    qc_suivant(a);
+}
+
+static bool qc_lance(st_qc *j)
+{
+    if (pipe(j->tube) != 0) return false;
+    for (int k = 0; k < 2; k++) (void)fcntl(j->tube[k], F_SETFD, FD_CLOEXEC);
+    j->ev = event_new(j->a->base, j->tube[0], EV_READ, qc_fin, j);
+    if (!j->ev || event_add(j->ev, nullptr) != 0) return false;
+    pthread_attr_t at;
+    if (pthread_attr_init(&at) != 0) return false;
+    j->lance = pthread_attr_setstacksize(&at, QC_PILE) == 0 && pthread_create(&j->th, &at, qc_fil, j) == 0;
+    pthread_attr_destroy(&at);
+    return j->lance;
+}
+
+/* Lance le premier de la file s'il ne l'est pas. */
+static void qc_suivant(st_api *a)
+{
+    while (a->qc && !a->qc->lance && !qc_lance(a->qc)) {
+        st_qc *j = a->qc;
+        a->qc = j->next;
+        err(&j->r, 500, "internal", "contrôle interrompu", true);
+        if (j->l) st_later_reply(j->l, &j->r);
+        qc_free(j);
+    }
+}
+
+static void qc_parti(void *arg)
+{
+    st_qc *j = arg;
+    st_later *l = j->l;
+    j->l = nullptr;
+    st_resp r = {0};
+    st_later_reply(l, &r);
+    if (j->lance) return; /* le fil finit, son résultat est jeté */
+    qc_retire(j);
+    qc_free(j);
+}
+
+static void qc_later(st_later *l, void *arg)
+{
+    st_qc *j = arg;
+    st_api *a = j->a;
+    size_t n = 0;
+    st_qc **p = &a->qc;
+    for (; *p; p = &(*p)->next) n++;
+    if (n >= QC_FILE_MAX) {
+        err(&j->r, 429, "check_busy", "des contrôles de fichiers sont déjà en attente : réessayez après leur fin", true);
+        st_later_reply(l, &j->r);
+        qc_free(j);
+        return;
+    }
+    j->l = l;
+    *p = j;
+    st_later_on_gone(l, qc_parti, j);
+    qc_suivant(a);
+}
+
 static void records_check(ctx_t *c, st_resp *out)
 {
     char *pipeline, *rel;
@@ -1391,6 +1534,7 @@ static void records_check(ctx_t *c, st_resp *out)
     rec_query(c->r, &pipeline, &index, &rel);
     st_record rec = {-1, nullptr};
     ge_ds e = {0};
+    st_qc *j = nullptr;
     if (!pipeline || !rel || !strchr(rel, '/')) {
         err(out, 400, "bad_path", "chemin AAAAMMJJ/fichier attendu", false);
     } else if (!strstr(rel, "_MO.")) {
@@ -1398,24 +1542,14 @@ static void records_check(ctx_t *c, st_resp *out)
     } else if (st_records_resolve(c->a->cfg, c->a->dir, pipeline, index, rel, &rec, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 404, "not_found", e.s ? e.s : "", false);
+    } else if (!(j = calloc(1, sizeof *j))) {
+        err(out, 500, "internal", "mémoire épuisée", true);
     } else {
-        ge_ds text = {0};
-        if (st_records_check_text(rec.parent, rec.name, &text, &e) != ST_REC_OK) {
-            rust_io_text(&e);
-            err(out, 422, "unreadable", e.s ? e.s : "", false);
-        } else {
-            ge_obs_report rep = {0};
-            if (ge_check_obs(text.s ? text.s : "", text.len, &rep) != GC_OK) {
-                err(out, 500, "internal", "contrôle interrompu", false);
-            } else {
-                out->status = 200;
-                hdr(out, "content-type", "application/json");
-                obs_report_json(&out->body, &rep);
-                hdr(out, "cache-control", "no-store");
-                ge_obs_report_free(&rep);
-            }
-        }
-        ge_ds_free(&text);
+        *j = (st_qc){.a = c->a, .rec = rec, .tube = {-1, -1}};
+        rec = (st_record){-1, nullptr};
+        out->later = qc_later;
+        out->later_arg = j;
+        out->later_free = qc_free;
     }
     st_record_close(&rec);
     ge_ds_free(&e);
@@ -1444,6 +1578,9 @@ static void records_delete(ctx_t *c, st_resp *out)
     } else if (st_records_resolve(c->a->cfg, c->a->dir, p, (size_t)index, r, &rec, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 404, "not_found", e.s ? e.s : "", false);
+    } else if (st_records_in_progress(r, st_now_ms() / 1000)) {
+        err(out, 409, "recording_in_progress",
+            "enregistrement en cours : le jour (UTC) et le fichier en cours d'écriture ne se suppriment pas", false);
     } else if (st_records_delete(rec.parent, rec.name, &freed, &e) != ST_REC_OK) {
         rust_io_text(&e);
         err(out, 409, "delete_failed", e.s ? e.s : "", false);
@@ -2614,6 +2751,20 @@ static void pairing_redirect(ctx_t *c, st_resp *out)
     hdr(out, "location", st_prov_unique() ? "/vigie/reglages-appairage.html" : "/#reglages/station");
 }
 
+/* Porte des écritures de la configuration, qui finissent toutes par une relance. Vrai si elle est
+ * prise ; sinon la réponse 409 : écriture du firmware d'un récepteur en cours (propre au C, le Rust
+ * relance quand même), ou `code` et `msg` quand un autre changement tient la porte. */
+static bool write_permit(st_resp *out, const char *code, const char *msg)
+{
+    if (st_write_permit_acquire()) return true;
+    if (st_firmware_writing())
+        err(out, 409, "maintenance_busy",
+            "écriture du firmware d'un récepteur en cours : attendez sa fin, rien n'est changé", true);
+    else
+        err(out, 409, code, msg, true);
+    return false;
+}
+
 static void not_found(st_resp *out)
 {
     sj *o = sj_obj();
@@ -2769,10 +2920,7 @@ static void update_upload(ctx_t *c, st_resp *out)
         err(out, 409, "maintenance_busy", "une opération sur le récepteur est en cours", true);
         return;
     }
-    if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement est déjà en cours : rechargez la page", true);
-        return;
-    }
+    if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) return;
     sj *release = nullptr;
     const char *h = hv(c->r, "x-update-manifest");
     if (h && strlen(h) <= 8192) {
@@ -3052,6 +3200,39 @@ static void dispatch(ctx_t *c, st_resp *out)
     not_found(out);
 }
 
+/* mark_session : cookie valable, sinon HTTP Basic. Id de session à libérer, ou nullptr. */
+static char *mark_session(st_api *a, const st_req *r)
+{
+    char *id = nullptr, *tok = session_cookie(r);
+    if (tok) {
+        const char *v = st_sessions_validate(&a->sessions, tok, strlen(tok));
+        if (v) id = st_strdup(v);
+        OPENSSL_cleanse(tok, strlen(tok));
+        free(tok);
+    }
+    if (id) return id;
+    const char *au = hv(r, "authorization");
+    return au && st_login_check_basic(a->login, au, strlen(au)) == ST_VERDICT_OK ? st_strdup("basic") : nullptr;
+}
+
+/* Limite de corps d'après les en-têtes (st_cnx.h) : les deux envois de fichier, et seulement une fois
+ * prouvé le droit que leur route demandera (session ; jeton de la maintenance ouverte). 1 Kio de plus
+ * que le fichier : la route refuse elle-même un fichier à peine trop gros. */
+static size_t corps_admis(void *arg, const st_req *r)
+{
+    st_api *a = arg;
+    if (strcmp(r->method, "POST") != 0) return ST_CNX_CORPS_MAX;
+    if (strcmp(r->path, "/api/maintenance/firmware") == 0) {
+        const char *token = hv(r, "x-setup-code");
+        return token && st_maint_token_ok(a->maint, token) ? FIRMWARE_MAX_BYTES + 1024u : ST_CNX_CORPS_MAX;
+    }
+    if (strcmp(r->path, "/api/update/upload") != 0) return ST_CNX_CORPS_MAX;
+    char *id = mark_session(a, r);
+    bool ok = id != nullptr;
+    free(id);
+    return ok ? ST_MU_MAX_BYTES + 1024 : ST_CNX_CORPS_MAX;
+}
+
 void st_api_handle(st_api *a, const st_req *r, st_resp *out)
 {
     *out = (st_resp){0};
@@ -3088,18 +3269,7 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
     bool relayed = r->header && (r->header(r->hctx, "x-forwarded-for") || r->header(r->hctx, "forwarded") ||
                                  r->header(r->hctx, "x-real-ip"));
     c.local = !relayed && peer_local(r->peer_ip);
-    /* mark_session : cookie valable, sinon HTTP Basic. */
-    char *tok = session_cookie(r);
-    if (tok) {
-        const char *id = st_sessions_validate(&a->sessions, tok, strlen(tok));
-        if (id) c.session = st_strdup(id);
-        OPENSSL_cleanse(tok, strlen(tok));
-        free(tok);
-    }
-    if (!c.session) {
-        const char *au = hv(r, "authorization");
-        if (au && st_login_check_basic(a->login, au, strlen(au)) == ST_VERDICT_OK) c.session = st_strdup("basic");
-    }
+    c.session = mark_session(a, r);
     /* require_login : lecture protégée par l'ancien réglage `[api] user`. */
     if (st_login_read_protected(a->login) && !c.session) {
         const char *p = r->path;
@@ -3120,11 +3290,6 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
 }
 
 /* ---- Serveur evhttp ---------------------------------------------------------------------- */
-static const char *ev_header(const void *ctx, const char *name)
-{
-    return evhttp_find_header((struct evkeyvalq *)ctx, name);
-}
-
 static const char *method_name(enum evhttp_cmd_type t)
 {
     switch (t) {
@@ -3151,9 +3316,10 @@ static bool headers_ok(struct evkeyvalq *h)
     return true;
 }
 
-static void download_done(struct evhttp_request *req, void *arg)
+/* Fin d'un téléchargement : fichier envoyé en entier, ou connexion fermée avant (client parti). */
+static void download_done(struct evhttp_connection *con, void *arg)
 {
-    (void)req;
+    (void)con;
     st_api *a = arg;
     if (a->downloads) a->downloads--;
 }
@@ -3189,7 +3355,7 @@ static void later_watch(evutil_socket_t fd, short what, void *arg)
     if (k > 0) return; /* requête suivante déjà envoyée : rien à conclure */
     struct evhttp_connection *con = l->con;
     if (con) {
-        evhttp_connection_set_closecb(con, nullptr, nullptr);
+        st_cnx_fermeture(con, nullptr, nullptr);
         l->req = nullptr;
         l->con = nullptr;
         evhttp_connection_free(con);
@@ -3218,7 +3384,7 @@ void st_later_reply(st_later *l, st_resp *out)
 {
     if (l->watch) event_free(l->watch);
     if (l->req) {
-        if (l->con) evhttp_connection_set_closecb(l->con, nullptr, nullptr);
+        if (l->con) st_cnx_fermeture(l->con, nullptr, nullptr);
         send_out(l->a, l->req, l->con, out);
     }
     st_resp_free(out);
@@ -3230,6 +3396,8 @@ st_api *st_later_api(const st_later *l) { return l->a; }
 static void on_request(struct evhttp_request *req, void *arg)
 {
     st_api *a = arg;
+    struct evhttp_connection *con = evhttp_request_get_connection(req);
+    st_cnx_requete(req);
     if (!headers_ok(evhttp_request_get_input_headers(req))) {
         struct evkeyvalq *oh = evhttp_request_get_output_headers(req);
         evhttp_add_header(oh, "Connection", "close");
@@ -3245,13 +3413,8 @@ static void on_request(struct evhttp_request *req, void *arg)
         evhttp_send_error(req, 500, nullptr);
         return;
     }
-    char ip[INET6_ADDRSTRLEN] = "0.0.0.0";
-    struct evhttp_connection *con = evhttp_request_get_connection(req);
-    const struct sockaddr *sa = con ? evhttp_connection_get_addr(con) : nullptr;
-    if (sa && sa->sa_family == AF_INET)
-        inet_ntop(AF_INET, &((const struct sockaddr_in *)(const void *)sa)->sin_addr, ip, sizeof ip);
-    else if (sa && sa->sa_family == AF_INET6)
-        inet_ntop(AF_INET6, &((const struct sockaddr_in6 *)(const void *)sa)->sin6_addr, ip, sizeof ip);
+    char ip[ST_CNX_IP_MAX];
+    st_cnx_ip(con, ip);
     struct evbuffer *in = evhttp_request_get_input_buffer(req);
     size_t bn = evbuffer_get_length(in);
     const char *body = bn ? (const char *)evbuffer_pullup(in, -1) : "";
@@ -3262,7 +3425,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         .body = body,
         .body_n = bn,
         .peer_ip = ip,
-        .header = ev_header,
+        .header = st_cnx_entete,
         .hctx = evhttp_request_get_input_headers(req),
     };
     st_resp out;
@@ -3282,7 +3445,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         l->a = a;
         l->req = req;
         l->con = con;
-        if (con) evhttp_connection_set_closecb(con, later_gone, l);
+        if (con) st_cnx_fermeture(con, later_gone, l);
         fn(l, arg);
         return;
     }
@@ -3322,8 +3485,9 @@ static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
     struct evbuffer *b = evbuffer_new();
     if (b && out.body.len) evbuffer_add(b, out.body.s, out.body.len);
     if (out.slot) {
+        struct evhttp_connection *con = evhttp_request_get_connection(req);
         a->downloads++;
-        evhttp_request_set_on_complete_cb(req, download_done, a);
+        st_cnx_fin(con, download_done, a);
     }
     if (b && out.fd_plus1 && evhttp_request_get_command(req) != EVHTTP_REQ_HEAD) {
         /* le tampon prend le descripteur (fermé après l'envoi) */
@@ -3513,13 +3677,18 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
     evhttp_set_default_content_type(a->http, nullptr);
     evhttp_set_allowed_methods(a->http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD | EVHTTP_REQ_PUT |
                                             EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
-    /* le plus gros corps admis : envoi de mise à jour (manualupd::MAX_BYTES + 1 Kio) */
-    evhttp_set_max_body_size(a->http, (ev_uint64_t)ST_MU_MAX_BYTES + 1024);
+    a->cnx = st_cnxs_new(a->base, a->http, ST_CNX_SILENCE_MS, corps_admis, a);
+    if (!a->cnx) {
+        ge_ds_cat(err, "mémoire épuisée");
+        return -1;
+    }
     evhttp_set_gencb(a->http, on_request, a);
-    if (!evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port)) {
+    struct evhttp_bound_socket *s = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port);
+    if (!s) {
         st_ds_printf(err, "écoute de l'API locale sur %s: %s", listen, strerror(errno));
         return -1;
     }
+    st_cnxs_ecoute(a->cnx, s);
     return 0;
 }
 
@@ -3533,12 +3702,29 @@ uint64_t st_api_max_age_ms(const st_api *a)
     return s * 1000u;
 }
 
+void st_api_close(st_api *a)
+{
+    if (!a) return;
+    st_webrelay_close();
+    if (a->http) evhttp_free(a->http);
+    a->http = nullptr;
+    /* Avant tout autre tour de boucle : la reprise d'un accueil refusé (st_cnx.c) toucherait l'écoute qui vient
+     * d'être libérée. */
+    st_cnxs_free(a->cnx);
+    a->cnx = nullptr;
+}
+
 void st_api_free(st_api *a)
 {
     if (!a) return;
     flow_free(a->flow);
-    st_webrelay_close();
-    if (a->http) evhttp_free(a->http);
+    st_api_close(a);
+    while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
+        st_qc *j = a->qc;
+        a->qc = j->next;
+        if (j->lance) pthread_join(j->th, nullptr);
+        qc_free(j);
+    }
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a->rx);
     if (a->mon_timer) event_free(a->mon_timer);

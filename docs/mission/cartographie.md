@@ -80,7 +80,11 @@ TCP) :
    **seulement si le récepteur n'envoie pas lui-même d'observations RTCM** depuis 5 s
    (éphémérides : 120 s). Aucun décodeur du format binaire propriétaire Unicore.
 3. **Choix de l'entrée et complément** (`st_route.c`) : entrée principale, secours après
-   `failover_after_s` sans observations, identifiant de station + 1 pendant le secours.
+   `failover_after_s` sans observations, identifiant de station + 1 pendant le secours. Le complément de
+   constellations vient d'un récepteur de la même antenne ; il s'arrête tant que la chaîne diffuse le
+   secours d'une autre antenne (groupe d'antenne différent ou absent) ou une seconde entrée directe
+   (`[[pipeline.input]]` sans antenne déclarée), et reprend au retour. Un secours direct garde la position
+   déclarée de la chaîne : une base distante se met en secours par sa propre chaîne (`kind = "chain"`).
 4. **Traitement** (`station-reseau/src/st_pipeline.c`) : filtre de la chaîne ; réécriture de la
    1005/1006 avec la position déclarée, de la 1033 avec le matériel déclaré, de l'identifiant de
    station ; injection d'une 1005/1033/1230 si le récepteur n'en envoie pas.
@@ -88,6 +92,10 @@ TCP) :
    file de 2 048 trames ; si elle est pleine, la plus vieille trame est écartée et comptée
    (`lagged_frames`). Chaque sortie écrit **une trame à la fois** et attend que la précédente soit
    passée au système ; écriture bloquée 15 s → coupure ; rien à envoyer pendant 30 s → coupure.
+   Sortie série : une trame qui a attendu plus que l'âge maximal (`age_max_s`, 10 s d'origine) est
+   écartée et comptée ; le port reste ouvert et une trame commencée est toujours finie. Ce que le
+   port a déjà pris s'ajoute à cet âge. Port en erreur : les trames en attente sont comptées
+   (`lagged_frames`).
 6. **Sortie NTRIP** : filtre propre à la destination (`drop_types`, `keep_types`), antenne nulle
    possible, reconnexion avec attente croissante et gigue aléatoire (`st_backoff.c`), état
    `connecting / connected / retry / auth_refused / not_found / conflict`.

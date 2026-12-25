@@ -34,8 +34,8 @@ la main dans l'onglet « Actions ». Il ne démarre jamais pour une « pull requ
 | Qui | Fait quoi |
 | --- | --- |
 | Le mainteneur | prépare les notes et le journal, vérifie que les essais sont verts, pose l'étiquette, relit le brouillon, clique sur « Publier » |
-| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent, si `CHANGELOG.md` ne cite pas la version, si le commit n'est pas dans `main`, si la clé publique de publication n'est pas dans le dépôt, si un script d'installation porte une autre clé, si cette page ne cite pas la clé, ou si l'environnement `publication` n'est pas protégé (paragraphe 2, étapes 1 et 2) |
-| Le flux, tâche « paquet » (trois fois) | construit le paquet `aarch64`, `armv7` et `x86_64` avec `c_port/station-paquet/construire.sh`, puis le relit : contenu, programme statique de la bonne architecture, qui démarre et annonce le bon numéro |
+| Le flux, tâche « version » | refuse l'étiquette si elle ne correspond pas à `c_port/station/VERSION`, si les notes manquent, si `CHANGELOG.md` ne cite pas la version, si le commit n'est pas dans `main`, si un texte de licence de `c_port/station-paquet/licences/` manque ou diffère, si la clé publique de publication n'est pas dans le dépôt, si un script d'installation porte une autre clé, si cette page ne cite pas la clé, ou si l'environnement `publication` n'est pas protégé (paragraphe 2, étapes 1 et 2) |
+| Le flux, tâche « paquet » (trois fois) | construit le paquet `aarch64`, `armv7` et `x86_64` avec `c_port/station-paquet/construire.sh`, puis le relit : contenu, licences des bibliothèques liées, programme statique de la bonne architecture, qui démarre et annonce le bon numéro |
 | Le flux, tâche « brouillon » | relit les règles de l'environnement, calcule `SHA256SUMS`, le signe avec la clé privée (`SHA256SUMS.sig`), vérifie cette signature avec la clé publique du dépôt et avec `install.sh --verifier`, écrit les notes, crée la version GitHub **en brouillon** avec les trois paquets, `SHA256SUMS` et `SHA256SUMS.sig` |
 | Le relecteur désigné dans l'environnement `publication` (paragraphe 2) | contrôle l'exécution (paragraphe 4, étape 5), puis donne son accord : sans lui, la tâche « brouillon » ne démarre pas et ne reçoit pas la clé privée |
 | Le script d'installation | vérifie la signature de `SHA256SUMS`, puis l'empreinte du paquet, avant d'installer ; refuse un paquet non signé ou mal signé |
@@ -265,7 +265,16 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.1
    « Station » dans l'onglet « Actions »). Le flux de publication ne rejoue pas ces essais.
 3. **Faire un essai à blanc** : onglet « Actions » › « Publication » › « Run workflow », sur la
    branche `main`. Les trois paquets sont construits et contrôlés, rien n'est créé. Si une tâche
-   échoue, corriger avant d'aller plus loin.
+   échoue, corriger avant d'aller plus loin. Le faire juste avant l'étiquette : Alpine peut avoir
+   changé la version d'une bibliothèque liée. La construction s'arrête alors sur une ligne
+   « licences : … texte de la version …, paquet Alpine … en version … ». Dans ce cas :
+   - prendre le fichier de licence de la nouvelle version dans les sources officielles (colonne
+     « origine » de `c_port/station-paquet/licences/versions.tsv`) et le comparer au texte gardé.
+     musl a deux lignes : `COPYRIGHT`, et l'en-tête de `src/string/arm/memcpy.S` ;
+   - s'il a changé, remplacer le texte ; dans tous les cas, mettre à jour la version, l'empreinte
+     et l'origine dans `versions.tsv`, et la version dans `THIRD_PARTY.md` § 1 ;
+   - lancer `python3 -I tools/licences_paquet.py depot`, puis faire entrer la modification dans
+     `main` et refaire l'essai à blanc.
 4. **Poser l'étiquette** sur ce commit et la pousser :
 
    ```sh
@@ -376,6 +385,7 @@ Pour installer depuis le paquet vérifié :
 tar xzf rtkc-station-c-<version>-<cible>.tar.gz
 cd rtkc-station-c-<version>-<cible>
 cat CONSTRUCTION                      # version, commit, empreintes des programmes
+ls licences                           # licences des autres projets (absent de 1.0.0-rc.1)
 less install.sh                       # le lire avant de le lancer
 sudo bash install.sh --binary ./rtkc-station
 ```
@@ -561,6 +571,10 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   les versions des paquets Alpine pris dedans (elles sont notées après coup dans `CONSTRUCTION`) ;
   le compilateur est le clang 18 de la machine de construction. Deux constructions du même commit
   donnent donc deux empreintes différentes.
+- **Licences des bibliothèques liées : absentes des paquets 1.0.0-rc.1.** Ils ne contiennent que
+  la licence de la Station. Les paquets suivants portent ces textes dans `licences/`, et le flux
+  refuse un paquet où il en manque un. Ce contrôle est essayé sur PC avec de faux outils de
+  construction ; il n'a pas encore tourné dans GitHub sur un paquet vraiment construit.
 - **Les essais ne sont pas rejoués par le flux.** Il contrôle que chaque programme est statique,
   de la bonne architecture, et qu'il démarre (sous émulation pour ARM). Les preuves complètes
   sont celles du flux « Station », à vérifier à la main à l'étape 2.

@@ -58,21 +58,41 @@ static void on_signal(evutil_socket_t s, short w, void *arg)
 {
     (void)s;
     (void)w;
-    event_base_loopbreak(arg);
+    st_sd_stop(arg);
+}
+
+/* Écart voulu avec le Rust, qui meurt au milieu de l'écriture : SIGTERM et SIGINT sont retenus pendant
+ * la mise à jour du récepteur faite au démarrage. Rend vrai si un arrêt a été demandé entre-temps. */
+static bool pending_receiver_job(const char *upd, const char *dir, const st_config *cfg)
+{
+    sigset_t stop, old;
+    sigemptyset(&stop);
+    sigaddset(&stop, SIGTERM);
+    sigaddset(&stop, SIGINT);
+    bool held = pthread_sigmask(SIG_BLOCK, &stop, &old) == 0;
+    st_rxj_result rr;
+    if (st_rxj_run_pending(upd, dir, cfg, &rr)) {
+        st_log("warn", "station_core", "récepteur (ordre n° %lld) : %s — %s", (long long)rr.receiver_update_id,
+               rr.state.p ? rr.state.p : "", rr.reason.p ? rr.reason.p : "");
+        st_rxj_result_free(&rr);
+    }
+    if (!held) return false;
+    const struct timespec none = {0};
+    bool asked = false;
+    while (sigtimedwait(&stop, nullptr, &none) > 0) asked = true;
+    (void)pthread_sigmask(SIG_SETMASK, &old, nullptr);
+    return asked;
 }
 
 /* `lifecycle::exit(EXIT_RESTART, cause)` demandé par la détection à chaud : fin de la boucle, code 76. */
 typedef struct {
     struct event_base *base;
     const char *state_dir;
-    int code;
 } restart_t;
 static void on_restart(void *arg)
 {
     restart_t *r = arg;
-    st_lifecycle_note_exit(r->state_dir, st_now_ms(), "récepteur branché ajouté à la configuration");
-    r->code = ST_EXIT_RESTART;
-    event_base_loopbreak(r->base);
+    st_sd_exit(r->base, r->state_dir, ST_EXIT_RESTART, "récepteur branché ajouté à la configuration");
 }
 
 static bool input_pause(void *arg, const char *p, size_t i) { return st_chaines_input_pause(arg, p, i); }
@@ -151,13 +171,12 @@ static int serve(const char *path)
     }
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
-    {
-        st_rxj_result rr;
-        if (st_rxj_run_pending(upd, dir, &cfg, &rr)) {
-            st_log("warn", "station_core", "récepteur (ordre n° %lld) : %s — %s", (long long)rr.receiver_update_id,
-                   rr.state.p ? rr.state.p : "", rr.reason.p ? rr.reason.p : "");
-            st_rxj_result_free(&rr);
-        }
+    if (pending_receiver_job(upd, dir, &cfg)) {
+        st_log("warn", "station_core", "arrêt demandé avant l'ouverture des entrées : la Station s'arrête");
+        st_config_free(&cfg);
+        ge_ds_free(&e);
+        free(dir);
+        return 0;
     }
     int rc = 1;
     restart_t restart = {.state_dir = upd};
@@ -237,6 +256,8 @@ static int serve(const char *path)
                     cfg.notify.min_level ? cfg.notify.min_level : "warning");
             if (!st_notify_run_start(base, &cfg.notify, dir, cfg.name ? cfg.name : ""))
                 fprintf(stderr, "alertes envoyées : mémoire épuisée ; aucune alerte ne partira\n");
+        } else {
+            st_notify_oublier(dir);
         }
         /* Une liaison par [[hub]] ; les rapports d'erreur partent par la première qui les accepte. */
         links = cfg.n_hub ? calloc(cfg.n_hub, sizeof *links) : nullptr;
@@ -298,13 +319,16 @@ static int serve(const char *path)
             event_base_dispatch(base);
             st_snmp_agent_free(snmp);
             /* `lifecycle::exit(code, …)` demandé (détection à chaud ou relance depuis la page) : son code. */
-            rc = restart.code ? restart.code : st_sd_exit_code();
+            rc = st_sd_exit_code();
         } else {
             fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
         }
     }
     if (si) event_free(si);
     if (st) event_free(st);
+    /* La page se ferme d'abord : l'arrêt des chaînes fait encore tourner la boucle, et une demande
+     * lirait la détection, l'historique ou les chaînes déjà libérés. */
+    st_api_close(api);
     for (size_t i = 0; links && i < cfg.n_hub; i++)
         if (links[i]) st_hub_link_halt(links[i]);
     st_notify_run_stop();

@@ -1,13 +1,23 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Contrôles propres au C du point 5 de la tranche 2 (mises à jour). */
+#define _POSIX_C_SOURCE 200809L
 #include "mj_th.h"
+
+#include <netdb.h>
+#include <stdatomic.h>
+#include <time.h>
 
 #include <openssl/evp.h>
 
+#include <event2/event.h>
+
 #include "station/st_keyrot.h"
+#include "station/st_rxjob.h"
+#include "station/st_sd.h"
 #include "station/st_update.h"
 #include "station/st_settings.h"
+#include "station/st_system.h"
 #include "station/st_uiauth.h"
 
 static int prec(const char *a, const char *b)
@@ -159,13 +169,95 @@ static void c_permit(void)
     C_CHECK(st_write_permit_acquire() && !st_write_permit_acquire(), "porte exclusive");
     st_write_permit_release();
     C_CHECK(st_write_permit_acquire(), "porte rouverte");
+    C_CHECK(!st_firmware_begin() && !st_firmware_writing(), "changement en attente : pas d'écriture de firmware");
     st_write_permit_release();
+    C_CHECK(st_firmware_begin() && st_firmware_writing() && !st_firmware_begin(),
+            "une écriture de firmware à la fois");
+    C_CHECK(!st_write_permit_acquire(), "écriture de firmware : porte fermée");
+    st_firmware_end();
+    C_CHECK(st_write_permit_acquire(), "écriture finie : porte rouverte");
+    st_write_permit_release();
+}
+
+static void fin_firmware(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    *(bool *)arg = true;
+    st_firmware_end();
+    bool again = st_firmware_begin();
+    C_CHECK(!again, "sortie en attente : aucune autre écriture ne commence");
+    if (again) st_firmware_end();
+}
+
+/* Toute sortie du programme attend la fin de l'écriture ; un arrêt l'emporte sur une relance. */
+static void c_sortie_firmware(void)
+{
+    for (int k = 0; k < 4; k++) {
+        struct event_base *b = event_base_new();
+        bool fini = false;
+        const struct timeval tv = {0, 300000};
+        C_CHECK(b && st_firmware_begin() && event_base_once(b, -1, EV_TIMEOUT, fin_firmware, &fini, &tv) == 0,
+                "écriture simulée");
+        if (!b) return;
+        if (k == 0) st_sd_exit(b, "/nonexistent", 76, "essai");
+        if (k == 1) st_sd_exit_now(b, 77);
+        if (k == 2) st_sd_exit(b, "/nonexistent", 75, "essai");
+        if (k >= 2) st_sd_stop(b);
+        if (k == 3) st_sd_exit(b, "/nonexistent", 76, "essai");
+        event_base_dispatch(b);
+        const int code[] = {76, 77, 0, 0};
+        C_CHECK(fini, "sortie du programme après la fin de l'écriture seulement");
+        C_CHECK(st_sd_exit_code() == code[k], "code de la sortie remise");
+        C_CHECK(!st_firmware_writing() && !st_firmware_closed(), "garde rendue à la sortie");
+        event_base_free(b);
+    }
+    st_log_clear();
+}
+
+/* `getaddrinfo` est remplacé pour ce programme : « muet » ne répond qu'au bout de MUET_S, tout autre
+ * nom est inconnu ; aucune question ne sort. */
+#define MUET_S 14
+static atomic_bool fini;
+
+int getaddrinfo(const char *restrict nom, const char *restrict service, const struct addrinfo *restrict h,
+                struct addrinfo **restrict res)
+{
+    (void)service;
+    *res = nullptr;
+    if (strcmp(nom, "muet") != 0 || (h->ai_flags & AI_NUMERICHOST)) return EAI_NONAME;
+    (void)nanosleep(&(struct timespec){MUET_S, 0}, nullptr);
+    atomic_store(&fini, true);
+    return EAI_AGAIN;
+}
+
+/* Tâche d'un récepteur désigné par son nom, faite avant la boucle : attente du nom bornée. */
+static void c_nom_muet(void)
+{
+    ge_ds e = {0};
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    int fd = st_rxj_open_link("tcp:muet:5015", 115200, &e);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    C_CHECK(fd < 0 && b.tv_sec - a.tv_sec <= MUET_S - 2 && e.s && strstr(e.s, "pas de réponse du serveur de noms"),
+            "tâche du récepteur : 10 s au plus pour son nom");
+    ge_ds_free(&e);
+    e = (ge_ds){0};
+    C_CHECK(st_rxj_open_link("tcp:inconnu:5015", 115200, &e) < 0 && e.s &&
+                strstr(e.s, "failed to lookup address information: Name or service not known"),
+            "tâche du récepteur : nom inconnu");
+    ge_ds_free(&e);
+    /* Le fil de la recherche finit seul. */
+    for (int i = 0; i < 100 && !atomic_load(&fini); i++) (void)nanosleep(&(struct timespec){0, 100000000}, nullptr);
+    (void)nanosleep(&(struct timespec){0, 200000000}, nullptr);
 }
 
 void run_c_specific(void)
 {
+    c_nom_muet();
     c_semver();
     c_candidates();
     c_annonce_candidate();
     c_permit();
+    c_sortie_firmware();
 }

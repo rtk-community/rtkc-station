@@ -46,16 +46,19 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 | `--rollback` | revenir au logiciel de base remplacé |
 | `--uninstall`, `--uninstall --purge` | désinstaller (configuration gardée, ou tout effacé) |
 
-Mise à jour d'une Station seule : relancer `sudo bash install.sh` ; la configuration est gardée.
+Mise à jour d'une Station seule : relancer `sudo bash install.sh` (sans
+`--replace-rtkbase`) ; la configuration est gardée.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
-**Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3, jansson et
-zlib, liées en statique : rien à installer sur la machine.
+**Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,
+liées en statique : rien à installer sur la machine. Leurs licences, et celle du code réécrit
+d'après un autre projet ([`THIRD_PARTY.md`](THIRD_PARTY.md)), sont dans le dossier `licences/` du
+paquet (à partir de la version qui suit 1.0.0-rc.1).
 
 ### Construire et essayer depuis les sources
 
 Prérequis (Ubuntu 24.04) : gcc-14, clang-18, valgrind, python3 (avec `python3-cryptography`),
-libevent 2.1, OpenSSL 3, jansson, zlib (paquets `-dev`), et Rust à la version fixée par
+libevent 2.1, OpenSSL 3, zlib (paquets `-dev`), et Rust à la version fixée par
 [`rust-toolchain.toml`](rust-toolchain.toml) (rustup l'installe seul).
 
 ```sh
@@ -119,13 +122,15 @@ it runs; otherwise the installation stops before changing anything on the system
 Updating a standalone Station: run `sudo bash install.sh` again; the configuration is kept.
 Details: [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 
-**Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3, jansson and
-zlib, statically linked: nothing to install on the machine.
+**Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3 and zlib,
+statically linked: nothing to install on the machine. Their licenses, and the one of the code
+rewritten from another project ([`THIRD_PARTY.md`](THIRD_PARTY.md), in French), are in the `licences/` folder of
+the package (from the version after 1.0.0-rc.1).
 
 ### Building and testing from source
 
 Requirements (Ubuntu 24.04): gcc-14, clang-18, valgrind, python3 (with `python3-cryptography`),
-libevent 2.1, OpenSSL 3, jansson, zlib (`-dev` packages), and Rust at the version set by
+libevent 2.1, OpenSSL 3, zlib (`-dev` packages), and Rust at the version set by
 [`rust-toolchain.toml`](rust-toolchain.toml) (rustup installs it by itself).
 
 ```sh

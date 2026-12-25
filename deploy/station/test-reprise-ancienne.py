@@ -66,7 +66,7 @@ install() {
   while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; *) a+=("$1"); shift ;; esac; done
   command install "${a[@]}"
 }
-curl() { [ -e "$R/repond" ]; }
+curl() { note "curl $*"; [ -e "$R/repond" ]; }
 sleep() { :; }
 journalctl() { :; }
 """
@@ -233,6 +233,19 @@ class Reprise(unittest.TestCase):
         self.assertTrue((sauv / f"bin/{a}-station-master").is_file())
         self.assertFalse((self.r / f"usr/local/bin/{a}-station-master").exists())
         self.assertFalse((self.r / f"usr/local/libexec/{a}").exists())
+
+    def test_controle_a_l_adresse_ecoutee(self):
+        """La Station reprise est interrogée là où elle écoute, pas toujours sur 127.0.0.1."""
+        for listen, hote in (("0.0.0.0:8081", "127.0.0.1:8081"), ("192.0.2.5:8081", "192.0.2.5:8081"),
+                             ("[::]:8081", "[::1]:8081")):
+            with self.subTest(listen):
+                self.setUp()
+                self.toml = self.toml.replace("0.0.0.0:8081", listen)
+                self.ecrire(f"etc/{ANCIEN}-station/station.toml", self.toml, 0o600)
+                p, journal = self.lancer()
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                urls = [j.split()[-1] for j in journal if j.startswith("curl ")]
+                self.assertEqual(urls, [f"http://{hote}/health"])
 
     def test_echec_remet_l_ancienne(self):
         """La nouvelle Station ne répond pas : l'ancienne est remise telle qu'elle était."""

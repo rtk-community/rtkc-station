@@ -24,6 +24,7 @@
 #include "station/st_toml.h"
 #include "station/st_ubxcfg.h"
 #include "station/st_records.h"
+#include "station/st_rinex_controle.h"
 #include "station/st_correction.h"
 #include "station/st_tedit.h"
 #include "station/st_advice.h"
@@ -384,7 +385,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
         ge_ds t = {0}, e = {0};
         if (st_records_read_check_text(dir, noms[k], 1u << 16, 1u << 20, &t, &e) == ST_REC_OK) ge_ds_free(&t);
         ge_ds_free(&e);
-        if (st_records_check_text(dir, noms[k], &t, &e) == ST_REC_OK) ge_ds_free(&t);
+        if (st_records_check_text(dir, noms[k], &t, &e) == ST_REC_OK) {
+            ge_obs_report r = {0};
+            if (st_rinex_controle("X_R_20263050200_01H_30S_MO.rnx", t.s, t.len, &r) == GC_OK) ge_obs_report_free(&r);
+            ge_ds_free(&t);
+        }
         ge_ds_free(&e);
     }
 }

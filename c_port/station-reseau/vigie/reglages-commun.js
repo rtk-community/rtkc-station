@@ -131,6 +131,28 @@ var VR = (function () {
     var l = d.vigie && d.vigie.pipelines ? d.vigie.pipelines.filter(function (x) { return x.id === id; })[0] : null;
     return l && l.label ? l.label : id;
   }
+  // Base voisine : flux NTRIP que la station lit sans le diffuser (neighbor_add) ; l'enregistrer n'en fait
+  // pas un récepteur de la station. Un groupe d'antenne ou un secours réglé à la main, si.
+  function voisines(set) {
+    return (set.pipelines || []).filter(function (q) {
+      return parNtrip(q) && !(q.station || {}).antenna_group && !(q.secours || []).length &&
+        (q.outputs || []).every(function (s) { return s.kind === "file" || s.kind === "rinex"; });
+    });
+  }
+  // Entrée principale lue sur un caster (une entrée « ephemeris » n'est qu'un complément).
+  function parNtrip(q) {
+    var i = (q.inputs || []).filter(function (x) { return x.role !== "ephemeris"; })[0];
+    return !!i && i.kind === "ntrip";
+  }
+  // Secours `ids` du récepteur `id` : la Station prend le premier vivant de la liste. Les récepteurs
+  // branchés ici ou déclarés sur la même antenne d'abord, dans leur ordre ; les flux NTRIP ensuite,
+  // qu'ils aient des sorties ou non.
+  function ordreSecours(set, id, ids) {
+    var ch = function (x) { return (set.pipelines || []).filter(function (q) { return q.id === x; })[0] || {}; };
+    var groupe = (ch(id).station || {}).antenna_group;
+    var loin = function (x) { var q = ch(x); return parNtrip(q) && !(groupe && (q.station || {}).antenna_group === groupe); };
+    return ids.filter(function (x) { return !loin(x); }).concat(ids.filter(loin));
+  }
   // Chaînes propres (récepteurs) des réglages, dans l'ordre de station.toml.
   function recepteurs(set) {
     return (set && set.pipelines || []).filter(function (q) { return !q.derived; });
@@ -151,14 +173,26 @@ var VR = (function () {
       return k.indexOf(prefixe) === 0 && !(Object.prototype.hasOwnProperty.call(reels, k) && String(brouillon[k]) === reels[k]);
     }).length;
   }
+  // Après un envoi accepté : retire du brouillon ce qui est parti (`soumis`), garde ce qui a été saisi
+  // depuis ; faux s'il reste une saisie plus récente.
+  function ranger(soumis, prefixe) {
+    Object.keys(soumis).forEach(function (k) { if (k.indexOf(prefixe) === 0 && soumis[k] === brouillon[k]) { delete brouillon[k]; } });
+    return !Object.keys(brouillon).some(function (k) { return k.indexOf(prefixe) === 0; });
+  }
   // Relie les champs data-k : la saisie reste dans le brouillon ; la page est redessinée au
-  // changement (barre « Enregistrer », champs modifiés).
+  // changement (barre « Enregistrer », champs modifiés). Un champ data-note est noté sans redessiner : ce
+  // qui est saisi dans les autres formulaires de la page reste.
   function brancherChamps(main, o, saisir) {
     main.querySelectorAll("[data-k]").forEach(function (el) {
       if (el.tagName !== "INPUT" && el.tagName !== "SELECT") { return; }
       function noter() {
         var k = el.getAttribute("data-k");
         if (Object.prototype.hasOwnProperty.call(reels, k) && String(el.value) === reels[k]) { delete brouillon[k]; } else { brouillon[k] = el.value; }
+      }
+      if (el.hasAttribute("data-note")) {
+        var suivre = function () { noter(); el.closest(".fd").classList.toggle("mod", Object.prototype.hasOwnProperty.call(brouillon, el.getAttribute("data-k"))); };
+        el.addEventListener("input", suivre); el.addEventListener("change", suivre);
+        return;
       }
       if (saisir && el.tagName === "INPUT") {
         el.addEventListener("input", function () { noter(); saisir(); });
@@ -196,18 +230,27 @@ var VR = (function () {
       injoignable: "The station does not answer: nothing was changed."
     }
   };
-  var message = { texte: "", kind: "" };
+  var message = { texte: "", kind: "", carte: "" };
   function erreurTexte(lg, e) {
     if (e && e.statut === 401) { return e.code === "login_setup_required" ? TXT[lg].motDePasse : TXT[lg].connexion; }
     if (e && e.statut) { return TXT[lg].refus(e.message || e.code || String(e.statut)); }
     return TXT[lg].injoignable;
   }
-  function annoncer(o, texte, kind) { message = { texte: texte, kind: kind || "" }; o.rendre(); }
-  // Zone de message (role=status), dans la partie ajoutée de chaque page.
-  function zoneMessage() {
-    if (!message.texte) { return '<p role="status" style="margin:0"></p>'; }
+  // Le message va dans la zone de la carte `o.carte` (outils rendus par `pour`), amenée à l'écran ; sinon
+  // dans la zone commune de la page.
+  function pour(o, carte) { return Object.assign({}, o, { carte: carte }); }
+  function annoncer(o, texte, kind) {
+    message = { texte: texte, kind: kind || "", carte: o.carte || "" };
+    o.rendre();
+    var z = texte && o.carte && document.querySelector('[data-lang]:not([hidden]) [data-message="' + o.carte + '"]');
+    if (z) { z.scrollIntoView({ block: "nearest" }); }
+  }
+  // Zone de message (role=status) : commune (partie ajoutée de chaque page) ou celle d'une carte.
+  function zoneMessage(carte) {
+    var at = '<p role="status"' + (carte ? ' data-message="' + carte + '"' : "") + ' style="margin:';
+    if (!message.texte || message.carte !== (carte || "")) { return at + '0"></p>'; }
     var col = message.kind === "err" ? "var(--errt)" : message.kind === "ok" ? "var(--okt)" : "var(--ink2)";
-    return '<p role="status" style="margin:0;font-size:14px;line-height:1.55;color:' + col + '">' + esc(message.texte) + "</p>";
+    return at + (carte ? "14px 0 0;scroll-margin:96px" : "0") + ";font-size:14px;line-height:1.55;color:" + col + '">' + esc(message.texte) + "</p>";
   }
   // Le rappel renvoie false si une saisie plus récente ne doit pas recevoir le message de succès.
   function appliquer(o, lg, changes, apres, libelleSortie) {
@@ -291,9 +334,9 @@ var VR = (function () {
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
-    sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
-    brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
-    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
+    voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
+    brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, ranger: ranger, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
+    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, pour: pour, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };
 })();

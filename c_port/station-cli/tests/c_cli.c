@@ -2,8 +2,12 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Gestionnaires et contrôles propres au C de l'exécutable (station-cli). */
 #define _POSIX_C_SOURCE 200809L
+#include <netdb.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "gc_test/harness.h"
 #include "station/st_config.h"
@@ -13,6 +17,7 @@
  * essais propres au C (c_*) remettent le comportement de production le temps de leur contrôle. */
 __attribute__((constructor)) static void st_essai_mode_herite(void) { st_mode_herite_set(true); }
 #include "../src/cli_int.h"
+#include "../../station-reseau/tests/muet.h"
 
 extern const handler_t CLI_HANDLERS[], RX_HANDLERS[], SETUP_HANDLERS[];
 const handler_t *const HANDLER_SETS[] = {CLI_HANDLERS, RX_HANDLERS, SETUP_HANDLERS, nullptr};
@@ -86,8 +91,98 @@ static void c_args(void)
     st_err_free(&e);
 }
 
+/* Récepteur désigné par un nom, serveur de noms muet : délai et arrêt demandé respectés pendant la
+ * résolution (la boucle de l'assistant attend la fin de ce fil). `getaddrinfo` est remplacé pour ce
+ * programme : « muet » ne rend la main qu'au bout de MUET_MS, « double » a une adresse muette
+ * (127.0.0.2) puis une bonne (127.0.0.1) ; aucune question ne sort. */
+#define MUET_MS 3000
+static atomic_int cherches, finis;
+
+int getaddrinfo(const char *restrict nom, const char *restrict service, const struct addrinfo *restrict h,
+                struct addrinfo **restrict res)
+{
+    (void)service;
+    *res = nullptr;
+    if (strcmp(nom, "double") == 0 && !(h->ai_flags & AI_NUMERICHOST)) {
+        struct double_ai {
+            struct addrinfo ai[2];
+            struct sockaddr_in sa[2];
+        } *r = calloc(1, sizeof *r);
+        if (!r) return EAI_MEMORY;
+        for (int i = 0; i < 2; i++) {
+            r->sa[i] = (struct sockaddr_in){.sin_family = AF_INET, .sin_addr.s_addr = htonl(i ? 0x7f000001 : 0x7f000002)};
+            r->ai[i] = (struct addrinfo){.ai_family = AF_INET, .ai_socktype = SOCK_STREAM, .ai_addrlen = sizeof r->sa[i],
+                                         .ai_addr = (struct sockaddr *)&r->sa[i], .ai_next = i ? nullptr : &r->ai[1]};
+        }
+        *res = &r->ai[0];
+        return 0;
+    }
+    if (strcmp(nom, "muet") != 0 || (h->ai_flags & AI_NUMERICHOST)) return EAI_NONAME;
+    atomic_fetch_add(&cherches, 1);
+    (void)nanosleep(&(struct timespec){MUET_MS / 1000, 0}, nullptr);
+    atomic_fetch_add(&finis, 1);
+    return EAI_AGAIN;
+}
+
+void freeaddrinfo(struct addrinfo *r) { free(r); }
+
+/* Première adresse muette : la seconde est essayée dans le même délai ; arrêt toujours respecté. */
+static void c_recepteur_double(void)
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t n = sizeof a;
+    int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0), fd = -1, p[2];
+    bool ok = s >= 0 && bind(s, (struct sockaddr *)&a, n) == 0 && listen(s, 4) == 0 &&
+              getsockname(s, (struct sockaddr *)&a, &n) == 0;
+    st_muet m;
+    st_muet_ouvrir(&m, ok ? a.sin_port : 0);
+    C_CHECK(ok && m.ok, "récepteur à deux adresses : simulé");
+    st_err e = {0};
+    char cible[32];
+    snprintf(cible, sizeof cible, "double:%u", (unsigned)ntohs(a.sin_port));
+    C_CHECK(st_rx_tcp_open(cible, 2000, -1, &fd, &e) == 0 && fd >= 0,
+            "récepteur à deux adresses : la première muette, la seconde jointe");
+    if (fd >= 0) close(fd);
+    if (pipe(p) == 0) {
+        int64_t t0 = st_rx_now_ms();
+        C_CHECK(write(p[1], "x", 1) == 1 && st_rx_tcp_open(cible, 60000, p[0], &fd, &e) == -2 &&
+                    st_rx_now_ms() - t0 < 2000,
+                "récepteur à deux adresses : arrêt demandé");
+        close(p[0]);
+        close(p[1]);
+    }
+    st_err_free(&e);
+    st_muet_fermer(&m);
+    if (s >= 0) close(s);
+}
+
+static void c_recepteur_nomme(void)
+{
+    st_err e = {0};
+    int fd = -1, p[2];
+    int64_t t0 = st_rx_now_ms();
+    C_CHECK(st_rx_tcp_open("muet:5015", 200, -1, &fd, &e) == -2 && st_rx_now_ms() - t0 < MUET_MS / 2,
+            "récepteur nommé : délai respecté pendant la résolution");
+    if (pipe(p) == 0) {
+        t0 = st_rx_now_ms();
+        C_CHECK(write(p[1], "x", 1) == 1 && st_rx_tcp_open("muet:5015", 60000, p[0], &fd, &e) == -2 &&
+                    st_rx_now_ms() - t0 < MUET_MS / 2,
+                "récepteur nommé : arrêt demandé pendant la résolution");
+        close(p[0]);
+        close(p[1]);
+    }
+    C_CHECK(st_rx_tcp_open("inconnu:5015", 60000, -1, &fd, &e) == -1 && e.msg.len > 0, "récepteur nommé : nom inconnu");
+    st_err_free(&e);
+    /* Le fil de la recherche finit seul. */
+    for (int i = 0; i < 100 && atomic_load(&finis) < atomic_load(&cherches); i++)
+        (void)nanosleep(&(struct timespec){0, 100000000}, nullptr);
+    (void)nanosleep(&(struct timespec){0, 200000000}, nullptr);
+}
+
 void run_c_specific(void)
 {
+    c_recepteur_double();
+    c_recepteur_nomme(); /* en dernier : attend la fin des fils de recherche des deux */
     c_paths();
     c_err();
     c_args();

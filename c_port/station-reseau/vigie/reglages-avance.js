@@ -20,6 +20,7 @@
   var zeroArme = false; // remise à zéro : premier clic fait, en attente de confirmation
   var esc = VR.esc;
   var aImporter = null; // {nom, corps}
+  var croiseOuvert = false, croiseChoix = []; // récepteurs cochés, gardés si la Station refuse
   var chainesOuvert = false; // Le choix des récepteurs ne vaut pas activation du secours.
   var chainesChoix = { a: "", b: "", relais: true, complete: false }; // choix gardé si la Station refuse
   var modelePre = null; // {model, a, b} : « Modèle du site » prérempli par le panneau SSR (rien n'est envoyé)
@@ -57,6 +58,12 @@
       exp: "Montage expérimental", expNote: "Le nouveau montage lit le même récepteur, pour un point de montage à part ; les casters du récepteur repris ne changent pas.",
       expSrc: "Récepteur repris", expId: "Identifiant du nouveau montage", expEnr: "Créer le montage",
       journalT: "Journal des réglages", journalVide: "Aucun changement noté.",
+      // interrupteur « Contrôle croisé » coupé : choix des récepteurs de la même antenne, sur place
+      crQui: "Cochez les récepteurs branchés sur la même antenne (séparateur), et seulement ceux-là.",
+      crAide: "Une erreur ici fausse la comparaison et peut mélanger les mesures de deux antennes.",
+      crGroupe: function (g) { return "groupe « " + g + " »"; }, crSuspendu: "suspendu", crNtrip: "lu par NTRIP", crManque: "Cochez au moins deux récepteurs.",
+      crQ: "Remplacer les groupes d'antenne ?", crOui: "Mettre sur la même antenne",
+      crTexte: function (g, l) { return "Ces récepteurs seront déclarés sur la même antenne (groupe « " + g + " ») et perdront leur groupe actuel : " + l + "."; },
       // interrupteur « Secours et complément » coupé : choix des récepteurs, sur place
       chA: "Récepteur secouru et complété", chB: "par le récepteur", choisir: "— choisir —",
       chRelais: "il prend le relais si le premier se tait", chCompl: "il complète les constellations manquantes (les deux sur la même antenne : même groupe d'antenne)",
@@ -127,6 +134,11 @@
       exp: "Experimental setup", expNote: "The new setup reads the same receiver, for a separate mountpoint; the casters of the reused receiver do not change.",
       expSrc: "Reused receiver", expId: "New setup ID", expEnr: "Create the setup",
       journalT: "Settings log", journalVide: "No change logged.",
+      crQui: "Tick the receivers connected to the same antenna (splitter), and only those.",
+      crAide: "A mistake here distorts the comparison and can mix the measurements of two antennas.",
+      crGroupe: function (g) { return "group “" + g + "”"; }, crSuspendu: "suspended", crNtrip: "read over NTRIP", crManque: "Tick at least two receivers.",
+      crQ: "Replace the antenna groups?", crOui: "Put on the same antenna",
+      crTexte: function (g, l) { return "These receivers will be declared on the same antenna (group “" + g + "”) and will lose their current group: " + l + "."; },
       chA: "Receiver backed up and completed", chB: "by receiver", choisir: "— choose —",
       chRelais: "it takes over if the first one goes silent", chCompl: "it completes the missing constellations (both on the same antenna: same antenna group)",
       couperQ: "Turn off all links between receivers?", couperOui: "Turn off links",
@@ -167,9 +179,7 @@
     }
   };
 
-  function voisines(set) {
-    return (set.pipelines || []).filter(function (q) { return (q.inputs || []).some(function (i) { return i.kind === "ntrip"; }) && !(q.outputs || []).length; });
-  }
+  var voisines = VR.voisines;
   // Une base voisine n'est pas une chaîne dérivée. Elle sert de source,
   // jamais de récepteur à secourir ni de candidat aux montages locaux.
   function locaux(set) {
@@ -281,6 +291,32 @@
     return VR.card("c12", h, ' data-ssr-panneau="' + e.key + '"');
   }
 
+  // Aucun récepteur coché d'office : la Station ne sait pas lesquels partagent une antenne.
+  function choixCroise(t, d, e) {
+    return '<div data-form="croise-choix" style="padding:4px 0 14px">' + VR.p(t.crQui + " " + t.crAide, "margin:0 0 6px;font-size:14px;color:var(--ink2);line-height:1.5") +
+      e.rx.map(function (q) {
+        var g = (q.station || {}).antenna_group, x = [VR.libelle(d, q.id)];
+        if (g) { x.push(t.crGroupe(g)); }
+        if (VR.parNtrip(q)) { x.push(t.crNtrip); }
+        if (q.enabled === false) { x.push(t.crSuspendu); }
+        return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px"><input type="checkbox" data-rx="' + esc(q.id) + '"' +
+          (croiseChoix.indexOf(q.id) >= 0 ? " checked" : "") + "> " + esc(x.join(" · ")) + "</label>";
+      }).join("") + VR.zoneMessage() +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">' + VR.btn(t.chAnnuler, "", "sec", ' data-ra="croise-annuler"') + VR.btn(t.chActiver, "check", "pri", ' data-ra="croise-activer"') + "</div></div>";
+  }
+  // Groupe des récepteurs choisis : le leur s'ils en ont un, sinon « antenne » ; jamais celui d'un autre.
+  function groupeLibre(set, choisis) {
+    var siens = [], pris = [], n = 1, nom = "antenne";
+    (set.pipelines || []).forEach(function (q) {
+      var g = (q.station || {}).antenna_group;
+      if (g) { (choisis.indexOf(q.id) >= 0 ? siens : pris).push(g); }
+    });
+    var garde = siens.filter(function (g) { return pris.indexOf(g) < 0; })[0];
+    if (garde) { return garde; }
+    while (pris.indexOf(nom) >= 0) { n += 1; nom = "antenne-" + n; }
+    return nom;
+  }
+
   // Seul « Activer » envoie secours_set et complete_set après choix des deux récepteurs.
   function choixChaines(t, d, e) {
     var opts = [["", t.choisir]].concat(e.rx.map(function (q) { return [q.id, VR.libelle(d, q.id)]; }));
@@ -293,10 +329,12 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], e = etat(d), tech = (d.page.rg && d.page.rg.technique) || {};
-    if (cible === "#secours") { chainesOuvert = !e.liens.length && e.rx.length >= 2; }
+    if (cible === "#secours") { chainesOuvert = !e.liens.length && e.rx.length >= 2; if (chainesOuvert) { croiseOuvert = false; } }
+    if (e.groupe || e.rx.length < 2) { croiseOuvert = false; }
     var html = VR.ph(t.h1, t.sous, "") + '<div class="g">' +
       VR.card("c7", VR.panelHead("sliders", t.fonctions) +
         VR.swRow(t.croise, t.croiseTxt(e.groupe, e.membres.length), VR.sw(!!e.groupe, t.croise + " : " + (e.groupe ? t.actif : t.coupe), ' data-ra="croise"', e.rx.length < 2)) +
+        (croiseOuvert ? choixCroise(t, d, e) : "") +
         VR.swRow(t.secoursE, t.secoursTxt(e.vSec), VR.sw(!!e.vSec, t.secoursE + " : " + (e.vSec ? t.actif : t.coupe), ' data-ra="secours"', !e.rx.length)) +
         VR.swRow(t.chaines, t.chainesTxt(e.liens.map(function (l) { return l[0] === "c" ? t.complete(VR.libelle(d, l[1]), VR.libelle(d, l[2])) : t.relaye(VR.libelle(d, l[1]), VR.libelle(d, l[2])); })),
           VR.sw(e.liens.length > 0, t.chaines + " : " + (e.liens.length ? t.actif : t.coupe), ' data-ra="chaines"', !e.liens.length && e.rx.length < 2)) +
@@ -316,7 +354,7 @@
 
   function ajouts(t, lg, d, e, tech, o) {
     var set = d.page.set, f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
-    var h = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + (chainesOuvert && !e.liens.length ? "" : VR.zoneMessage()) + VR.p(t.techNote(tech), "margin:8px 0 0;font-size:13px;color:var(--mut);line-height:1.5") +
+    var h = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + (croiseOuvert || (chainesOuvert && !e.liens.length) ? "" : VR.zoneMessage()) + VR.p(t.techNote(tech), "margin:8px 0 0;font-size:13px;color:var(--mut);line-height:1.5") +
       '<input type="file" accept="application/json,.json" data-fichier hidden>') + ssrPanneau(t, d, o);
     h += VR.formulaire({ titre: t.voisine, icone: "hub", note: t.vNote, attrs: ' data-form="voisine"', champs:
       f("id", t.vId, "", ' maxlength="32"') + f("host", t.vHote, "") + f("port", t.vPort, "2101", ' inputmode="numeric"') + f("mountpoint", t.vMp, "") + f("user", t.vUser, "") +
@@ -374,7 +412,22 @@
     var sw = function (act, fn) { main.querySelectorAll('[role="switch"][data-ra="' + act + '"]').forEach(function (s) { VR.brancherSwitch(s, fn); }); };
     var mettre = function (c) { VR.appliquer(o, lg, c).catch(function () { /* affiché */ }); };
     sw("croise", function () {
-      if (e.groupe) { mettre([{ op: "antenna_group_set", pipelines: e.membres, group: null }]); } else { mettre([{ op: "antenna_group_set", pipelines: e.rx.map(function (q) { return q.id; }), group: "antenne" }]); }
+      if (e.groupe) { mettre([{ op: "antenna_group_set", pipelines: e.membres, group: null }]); return; }
+      croiseOuvert = !croiseOuvert; chainesOuvert = false; o.rendre();
+      var c = document.querySelector('[data-lang]:not([hidden]) [data-form="croise-choix"] input'); if (c) { c.focus(); }
+    });
+    on("croise-annuler", function () { croiseOuvert = false; croiseChoix = []; o.rendre(); });
+    on("croise-activer", function (b) {
+      croiseChoix = Array.prototype.map.call(b.closest("[data-form]").querySelectorAll("input:checked"), function (x) { return x.getAttribute("data-rx"); });
+      var ids = croiseChoix;
+      if (ids.length < 2) { VR.annoncer(o, t.crManque, "err"); return; }
+      var g = groupeLibre(d.page.set, ids);
+      var perdus = e.rx.filter(function (q) { var x = (q.station || {}).antenna_group; return ids.indexOf(q.id) >= 0 && x && x !== g; });
+      var envoyer = function () {
+        VR.appliquer(o, lg, [{ op: "antenna_group_set", pipelines: ids, group: g }], function () { croiseOuvert = false; croiseChoix = []; }).catch(function () { /* affiché */ });
+      };
+      if (!perdus.length) { envoyer(); return; }
+      Vigie.confirmer(main, t.crQ, t.crTexte(g, perdus.map(function (q) { return VR.libelle(d, q.id) + " (" + t.crGroupe(q.station.antenna_group) + ")"; }).join(", ")), t.crOui, envoyer);
     });
     sw("secours", function () {
       if (e.vSec) {
@@ -398,7 +451,7 @@
         });
       } else {
         // Montrer ou masquer le formulaire sans annoncer une activation prématurée.
-        chainesOuvert = !chainesOuvert; o.rendre();
+        chainesOuvert = !chainesOuvert; croiseOuvert = false; o.rendre();
         var c = document.querySelector('[data-lang]:not([hidden]) [data-form="chaines-choix"] select'); if (c) { c.focus(); }
       }
     });
@@ -412,7 +465,7 @@
       var ga = (q.station || {}).antenna_group, gb = (qb.station || {}).antenna_group;
       // Même règle que la Station (st_config_valid.c), dite ici avec sa raison : la Station ne la donne pas.
       if (f.complete && !(ga && ga === gb)) { VR.annoncer(o, t.chGroupe(VR.libelle(d, A), VR.libelle(d, B)), "err"); return; }
-      if (f.relais) { c.push({ op: "secours_set", pipeline: A, from: (q.secours || []).filter(function (x) { return x !== B; }).concat([B]) }); }
+      if (f.relais) { c.push({ op: "secours_set", pipeline: A, from: VR.ordreSecours(d.page.set, A, (q.secours || []).filter(function (x) { return x !== B; }).concat([B])) }); }
       if (f.complete) { c.push({ op: "complete_set", pipeline: A, from: (q.complete || []).filter(function (x) { return x !== B; }).concat([B]) }); }
       VR.appliquer(o, lg, c, function () { chainesOuvert = false; chainesChoix = { a: "", b: "", relais: true, complete: false }; }).catch(function () { /* affiché */ });
     });

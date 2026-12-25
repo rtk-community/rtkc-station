@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -15,6 +16,7 @@
 #include "station/st_system.h"
 #include "../src/sd_diag_int.h"
 #include "../src/sd_util.h"
+#include "../../station-reseau/tests/muet.h"
 
 static void c_pilier(void)
 {
@@ -271,13 +273,43 @@ static void c_caster_apres_sortie_desactivee(void)
     sj_free(mon);
 }
 
+static double secondes(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+/* Essai d'un caster muet pendant l'arrêt de la Station : la main est rendue aussitôt, pas après 5 s
+ * (la même chose pendant la recherche du nom : station-reseau/banc/noms.py). */
+static void c_probe_arret(void)
+{
+    st_muet m;
+    st_muet_ouvrir(&m, 0);
+    C_CHECK(m.ok, "diagnostic : caster muet simulé");
+    int p[2];
+    if (pipe(p) == 0) {
+        st_dg_probe r;
+        double t0 = secondes();
+        bool ok = write(p[1], "x", 1) == 1 && st_dg_probe_run("c", "127.0.0.2", ntohs(m.a.sin_port), p[0], &r);
+        C_CHECK(ok && !r.has_tcp && secondes() - t0 < 2.0, "diagnostic : arrêt pendant l'essai d'un caster muet");
+        free(r.name), free(r.host), free(r.dns_error), free(r.tcp_error);
+        close(p[0]);
+        close(p[1]);
+    }
+    st_muet_fermer(&m);
+}
+
 void c_bk_aller_retour(void);
+void c_bk_purge(void);
 
 void run_c_specific(void)
 {
+    c_probe_arret();
     c_caster_apres_sortie_desactivee();
     c_saut_horloge();
     c_bk_aller_retour();
+    c_bk_purge();
     c_backup_now();
     c_pilier();
     c_system();

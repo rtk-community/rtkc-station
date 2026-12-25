@@ -69,7 +69,7 @@ typedef bool (*st_histo_keep_fn)(const sj *line, void *arg);
 #define ST_VIGIE_MAX_RECEIVERS 4
 /* Longueur maximale d'une version annoncée par le hub (contrat 17), gardée avec l'accord. */
 #define ST_VIGIE_MAJ_VERSION_MAX 63
-/* Âge maximal des données d'une sortie réseau (constat N1 ; même bornes que ST_CHAINES_MAX_AGE_*). */
+/* Âge maximal des données d'une sortie réseau ou série (constat N1 ; bornes de ST_CHAINES_MAX_AGE_*). */
 #define ST_VIGIE_AGE_MAX_DEFAUT 10
 #define ST_VIGIE_AGE_MAX_MIN 2
 #define ST_VIGIE_AGE_MAX_MAX 600
@@ -113,7 +113,8 @@ typedef struct {
     bool recepteurs_experimentaux;
     /* Âge maximal, en secondes, des données d'une sortie réseau (source NTRIP, serveur TCP, caster
      * local ; propre au C, correction du constat N1, active par défaut à 10 s) : au-delà, les
-     * trames sont écartées et une connexion qui reste en retard est coupée puis reprise.
+     * trames sont écartées et une connexion qui reste en retard est coupée puis reprise. Vaut aussi
+     * pour une sortie série (trames écartées, port jamais refermé).
      * ST_VIGIE_AGE_MAX_MIN à ST_VIGIE_AGE_MAX_MAX ; pris en compte tout de suite. */
     uint32_t age_max_s;
 } st_vigie_settings;
@@ -159,7 +160,9 @@ void st_vigie_sample(st_vigie *v, int64_t now_ms, const sj *pilier, const st_pip
 void st_vigie_clock_step(st_vigie *v, int64_t saut_ms);
 
 /* `GET /api/pilier/history?chain=&hours=` : séries de l'écart de position, `hours` borné à
- * [1, 182 × 24]. `chain` nullptr : toutes les chaînes. */
+ * [1, 182 × 24]. `chain` nullptr : toutes les chaînes. Deux précisions selon `src` de chaque point :
+ * « pilier » = contrôle de position (millimètre) ; « spp » = calcul autonome (mètre), qui ne montre
+ * jamais un mouvement de l'antenne. */
 [[nodiscard]] sj *st_vigie_pilier_history(const st_vigie *v, const char *chain, uint64_t hours, int64_t now_ms);
 
 /* `GET /api/hub/history?hours=` : temps de réponse moyen et maximal du hub par 5 min, échanges sans
@@ -196,7 +199,8 @@ void st_vigie_clock_step(st_vigie *v, int64_t saut_ms);
                                     const char *serial);
 
 /* Envois RINEX : lecture de `push.jsonl` (une ligne par fichier envoyé, écrite par
- * st_rinex_push_journal) de chaque sortie rinex. Seule la fin du fichier est lue (au plus
+ * st_rinex_push_journal_rotate) de chaque sortie rinex, complétée par la fin du journal précédent
+ * (`push.jsonl.1`) quand il est court. Seule la fin de chaque fichier est lue (au plus
  * ST_VIGIE_PUSH_TAIL octets) ; `recent` donne au plus `limit` envois, les plus récents d'abord. */
 #define ST_VIGIE_PUSH_TAIL (512 * 1024)
 #define ST_VIGIE_PUSH_LIMIT 500

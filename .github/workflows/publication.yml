@@ -98,6 +98,9 @@ jobs:
           python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
           cat "$RUNNER_TEMP/version.txt"
           cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
+      # Textes de licence des bibliothèques liées, complets et intacts dans le dépôt.
+      - name: Licences des bibliothèques liées
+        run: python3 -I tools/licences_paquet.py depot
       # Aucune version sans signature vérifiable : la clé publique doit être dans le dépôt et dans
       # chaque script d'installation, la même partout. Un essai à blanc passe sans clé (il ne crée
       # rien), mais pas avec une clé incohérente.
@@ -218,9 +221,11 @@ jobs:
           tar -xzf "paquets/$ARCH/$nom.tar.gz" -C "$RUNNER_TEMP/relu"
           cd "$RUNNER_TEMP/relu"
           ls -1 "$nom" | LC_ALL=C sort > contenu.txt
-          printf '%s\n' CONSTRUCTION LICENSE install.sh mettre-a-jour.sh rtkc-station \
+          printf '%s\n' CONSTRUCTION LICENSE install.sh licences mettre-a-jour.sh rtkc-station \
             rtkc-station-master rtkc-station.service station-launcher.sh station.example.toml \
             | LC_ALL=C sort | diff - contenu.txt
+          # Le texte de licence de chaque bibliothèque liée, de la version liée : rien ne manque.
+          python3 -I "$GITHUB_WORKSPACE/tools/licences_paquet.py" paquet "$nom"
           type="$(file -b "$nom/rtkc-station")"
           echo "$type"
           printf '%s\n' "$type" | grep -Eq "$ELF"

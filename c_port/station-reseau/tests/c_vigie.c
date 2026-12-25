@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "gc_test/harness.h"
+#include "station/st_records.h"
 #include "station/st_settings.h"
 #include "station/st_shared.h"
 #include "station/st_vigie.h"
@@ -759,6 +760,15 @@ static void c_vigie_identite(void)
 }
 
 /* Envois RINEX : lecture de push.jsonl. */
+static void put_text(const char *d, const char *rel, const char *s)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s/%s", d, rel);
+    FILE *f = fopen(p, "w");
+    if (f) fputs(s, f);
+    if (f) fclose(f);
+}
+
 static void c_vigie_envois(void)
 {
     static const char J[] = "coupée\",\"ok\":true}\n"
@@ -816,6 +826,16 @@ static void c_vigie_envois(void)
                 sj_as_u64(sj_get(sj_get(os->a.v[0], "report"), "sent"), &u) && u == 2 &&
                 sj_as_str(sj_get(os->a.v[0], "push"), &c, &n) && !strcmp(c, "ferme"),
             "envois : journal lu");
+    sj_free(r);
+    /* Journal qui vient de tourner : la fin du précédent (push.jsonl.1) est lue aussi, dans l'ordre. */
+    put_text(d, "rx/push.jsonl.1", "{\"at_utc\":\"2026-12-12T09:00:00Z\",\"file\":\"Z.crx.gz\",\"to\":\"ferme:x\","
+                                   "\"ok\":true,\"error\":null}\n");
+    r = st_vigie_push_report(&cfg, d, 10);
+    os = r ? sj_get(r, "outputs") : nullptr;
+    rc = os ? sj_get(sj_get(sj_at(os, 0), "report"), "recent") : nullptr;
+    C_CHECK(rc && sj_len(rc) == 4 && sj_as_str(sj_get(sj_at(rc, 3), "file"), &c, &n) && !strcmp(c, "Z.crx.gz") &&
+                sj_as_str(sj_get(sj_at(rc, 0), "file"), &c, &n) && !strcmp(c, "C.crx.gz"),
+            "envois : journal précédent lu avant le journal en cours");
     sj_free(r);
     /* Un lien à la place du journal est refusé. */
     char q[512];
@@ -1057,6 +1077,22 @@ static void c_vigie_effacements_separes(void)
 
 /* Faire de la place avec une sortie RINEX envoyée vers un dépôt : un jour dont un fichier attend
  * son envoi (ou a échoué) est gardé et signalé ; un jour tout envoyé est supprimé. */
+/* « Supprimer » : jour en cours et fichier RTCM de l'heure en cours refusés, le reste permis. */
+static void c_records_en_cours(void)
+{
+    const int64_t s = 1797163200; /* 2026-12-13 12:00:00 UTC */
+    C_CHECK(st_records_in_progress("20261213", s) && st_records_in_progress("20261213", s + 43199) &&
+                !st_records_in_progress("20261213", s + 43200) && !st_records_in_progress("20261212", s),
+            "suppression : le jour UTC en cours est protégé, pas la veille");
+    C_CHECK(st_records_in_progress("20261213/12.rtcm3", s) && !st_records_in_progress("20261213/11.rtcm3", s) &&
+                !st_records_in_progress("20261212/12.rtcm3", s) && !st_records_in_progress("20261213/A_MO.rnx", s),
+            "suppression : le fichier RTCM de l'heure en cours est protégé, pas les fichiers finis");
+    C_CHECK(st_records_in_progress("20261213/12-2.rtcm3", s) && st_records_in_progress("20261213/12-13.rtcm3", s) &&
+                !st_records_in_progress("20261213/11-2.rtcm3", s) && !st_records_in_progress("20261213/12-.rtcm3", s) &&
+                !st_records_in_progress("20261213/12-2.rtcm3x", s),
+            "suppression : la suite de l'heure en cours (HH-2) est protégée aussi");
+}
+
 static void c_vigie_purge_envois(void)
 {
     char *d = tmpdir();
@@ -1101,6 +1137,48 @@ static void c_vigie_purge_envois(void)
                 sj_as_str(sj_get(sj_at(kept, 0), "reason"), &c, &n) && !strcmp(c, "push_pending") &&
                 sj_len(sj_get(sj_at(kept, 0), "unsent")) == 1,
             "purge : envoi en échec ou en attente, jour gardé et signalé");
+    sj_free(r);
+    /* Envoi noté dans le journal précédent (il a tourné depuis) : le jour est bien envoyé. */
+    put_file(d, "rx/20261211/D_MO.crx.gz", 5);
+    snprintf(p, sizeof p, "%s/rx/20261211/B_MO.crx.gz", d);
+    C_CHECK(unlink(p) == 0, "purge : fichier B retiré");
+    put_text(d, "rx/push.jsonl.1", "{\"at_utc\":\"x\",\"file\":\"D_MO.crx.gz\",\"to\":\"ferme:d\","
+                                   "\"ok\":true,\"error\":null}\n");
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    C_CHECK(r && fr == 5 && !exists(d, "rx/20261211") && exists(d, "rx/20261212"),
+            "purge : envoi noté dans push.jsonl.1 reconnu");
+    sj_free(r);
+    mkdir(strcat(strcpy(p, d), "/rx/20261211"), 0755);
+    put_file(d, "rx/20261211/B_MO.crx.gz", 20);
+    snprintf(p, sizeof p, "%s/rx/push.jsonl", d);
+    /* Jour tout envoyé : des mesures sans heure sûre n'attendent aucun envoi, il part. */
+    char j9[512];
+    snprintf(j9, sizeof j9, "%s/rx/20261209", d);
+    mkdir(j9, 0755);
+    put_file(d, "rx/20261209/A_MO.crx.gz", 10);
+    put_file(d, "rx/20261209/heure-inconnue-abc.rtcm3", 7);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    C_CHECK(r && fr == 17 && !exists(d, "rx/20261209") && sj_len(sj_get(r, "kept")) == 2,
+            "purge : mesures sans heure sûre, jamais envoyées, ne retiennent pas le jour");
+    sj_free(r);
+    /* Tampon jamais publié, à côté d'un fichier envoyé : jour gardé, tampon nommé ; vide, il ne compte pas. */
+    mkdir(j9, 0755);
+    put_file(d, "rx/20261209/A_MO.crx.gz", 10);
+    put_file(d, "rx/20261209/.spool-1796778000-2.rtcm", 1000);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    kept = nullptr;
+    for (size_t k = 0; r && k < sj_len(sj_get(r, "kept")); k++) {
+        const sj *x = sj_at(sj_get(r, "kept"), k);
+        if (sj_as_str(sj_get(x, "day"), &c, &n) && n == 8 && !memcmp(c, "20261209", 8)) kept = sj_get(x, "unsent");
+    }
+    C_CHECK(r && fr == 0 && sj_len(kept) == 1 && sj_as_str(sj_at(kept, 0), &c, &n) &&
+                n == strlen(".spool-1796778000-2.rtcm") && !memcmp(c, ".spool-1796778000-2.rtcm", n) &&
+                exists(d, "rx/20261209/.spool-1796778000-2.rtcm"),
+            "purge : tampon jamais publié, jour gardé et tampon nommé");
+    sj_free(r);
+    put_file(d, "rx/20261209/.spool-1796778000-2.rtcm", 0);
+    r = st_vigie_records_purge(&cfg, d, 1, now, &fr, &e);
+    C_CHECK(r && fr == 10 && !exists(d, "rx/20261209"), "purge : tampon vide, le jour part");
     sj_free(r);
     /* Journal illisible (lien) : rien n'est supprimé. */
     char q[512];
@@ -1860,17 +1938,6 @@ static void c_vigie_maj_accord(void)
     ge_ds_free(&e);
 }
 
-static void put_text(const char *d, const char *name, const char *t)
-{
-    char p[512];
-    snprintf(p, sizeof p, "%s/%s", d, name);
-    FILE *f = fopen(p, "w");
-    if (f) {
-        fputs(t, f);
-        fclose(f);
-    }
-}
-
 static char *get_text(const char *d, const char *name)
 {
     char p[512];
@@ -2181,6 +2248,7 @@ void run_c_vigie(void)
     c_vigie_envois();
     c_vigie_sauvegardes();
     c_vigie_purge();
+    c_records_en_cours();
     c_vigie_purge_envois();
     c_vigie_acces();
     c_vigie_acces_connexions();

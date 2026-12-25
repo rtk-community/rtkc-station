@@ -1,0 +1,5 @@
+POST /api/update/upload?sha256=0 HTTP/1.1
+Host: 127.0.0.1
+Cookie: rtkc_session=AAAA
+Content-Length: 20000000
+

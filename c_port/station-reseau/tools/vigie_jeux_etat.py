@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from vigie_jeux_accueil import HEURE, MAINTENANT, jeu  # noqa: E402
+from vigie_jeux_accueil import HEURE, MAINTENANT, jeu, texte_signal  # noqa: E402
 
 ICI = Path(__file__).resolve().parent.parent / 'tests' / 'vigie'
 
@@ -63,7 +63,7 @@ def etat(relance=None):
         p['inputs'][0]['last_frame_ms'] = MAINTENANT - 400 - 100 * k
         p['obs'] = {"latency_ms": 8, "satellites": {}, "station_id": 0}
     # Ciel des dernières 24 heures (cases de 10°) : la zone faible du sud-ouest de la maquette.
-    cells = [{"az": az, "el": el, "cn0": 31.0 if 190 <= az <= 260 and el < 40 else 44.0, "n": 12}
+    cells = [{"az": az, "el": el, "cn0": 31.0 if 190 <= az <= 260 and el < 40 else 44.0, "n": 120}
              for az in range(0, 360, 10) for el in range(0, 90, 10)]
     api['/api/flux/skymap?hours=24'] = {"hours": 24, "enabled": True, "chains": [{"id": p['id'], "cells": cells} for p in st['pipelines']]}
     # Position déclarée de la maquette (ETRF2000, moyenne validée par le hub), vue connecté.
@@ -141,6 +141,8 @@ ECARTS = {}
 for p in ('etat-ciel', 'etat-position', 'etat-liaisons', 'etat-journal', 'etat-etats-vides'):
     ECARTS[p] = [PASTILLE]
 ECARTS['etat-liaisons'].append(META_ROVERS)
+ECARTS['etat-ciel'] += [texte_signal('main section.p.c5 > div:first-child > span:nth-child(3)'),
+                        texte_signal('main section.p.c7 > div:nth-child(2) > div > div:nth-child(1) > span:nth-child(4)')]
 # Finitions : le premier bouton de chaque fenêtre de relance prend le focus à l'ouverture (accessibilité :
 # le clavier part de la fenêtre), avec le contour de focus du navigateur. La maquette, image fixe, ne montre
 # aucun focus, et sa feuille (celle de la Station, C5) n'a pas de règle de focus : le contour se voit dans le

@@ -185,6 +185,7 @@ void run_c_provenance(void);
 void run_c_u128(void);
 void run_c_capacite32(void);
 void run_c_toml11(void);
+void run_c_enregistrement(void);
 
 void run_c_specific(void)
 {
@@ -193,6 +194,7 @@ void run_c_specific(void)
     run_c_u128();
     run_c_capacite32();
     run_c_toml11();
+    run_c_enregistrement();
     c_json();
     c_dur();
     c_secret_lisible();

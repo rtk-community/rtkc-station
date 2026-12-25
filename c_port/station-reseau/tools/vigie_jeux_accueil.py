@@ -135,8 +135,19 @@ def jeu(etat):
     return api
 
 
-# Écarts vrais (C4) : aucun pour l'Accueil (plus de mode simple depuis le 16/12/2026).
-ECARTS = {}
+# Écarts vrais (C4).
+def texte_signal(selecteur):
+    """Marge automatique placée à droite d'un texte « utilisés » de la maquette, devenu « avec signal reçu »."""
+    return {"selecteur": selecteur, "critere": "C2",
+            "raison": "la maquette écrit « utilisés » ; la Station sait seulement que le signal du satellite est mesuré et écrit "
+                      "« avec signal reçu » ; la marge automatique qui aligne le texte à droite suit la longueur du texte",
+            "decision": "texte exact (la Station ne sait pas si un satellite sert à un calcul)"}
+
+
+SIGNAL = [texte_signal("main section.p.c5 > div:first-child > span:nth-child(3)"),
+          texte_signal("main section.p.c4 > div:nth-child(2) > div > div:nth-child(1) > span:nth-child(4)"),
+          texte_signal("main section.p.c8 > div.g3 > div:nth-child(1) > div:nth-child(1) > span:nth-child(2)")]
+ECARTS = {nom: SIGNAL for nom in ("accueil", "accueil-alerte", "accueil-panne", "accueil-injoignable")}
 
 
 def ecrire(nom, maquette, api, muet=None):

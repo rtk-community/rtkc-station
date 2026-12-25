@@ -9,14 +9,15 @@
 #define _GNU_SOURCE
 #endif
 #include "station/st_rxjob.h"
+#include "station/st_settings.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <netdb.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
@@ -31,6 +32,7 @@
 
 #include "station/st_files.h"
 #include "station/st_firmware_unicore.h"
+#include "station/st_resolve.h"
 #include "station/st_rinex_run.h"
 #include "station/st_system.h"
 #include "station/st_update.h"
@@ -1650,26 +1652,27 @@ static int tcp_connect(const char *addr, ge_ds *err)
             free(host);
             return -1;
         }
-        struct addrinfo hints = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res = nullptr;
+        /* Avant la boucle : le serveur de noms a 10 s, le démarrage de la Station n'attend pas plus. */
+        st_addrs ad;
+        char *why = nullptr;
         if (hl > 2 && host[0] == '[' && host[hl - 1] == ']') {
             memmove(host, host + 1, hl - 2);
             host[hl - 2] = 0;
         }
-        int r = getaddrinfo(host, nullptr, &hints, &res);
+        int r = st_resolve_wait(host, (uint16_t)port, 10000, -1, &ad, &why);
         if (r != 0) {
-            if (r == EAI_SYSTEM) io_text(err, errno);
-            else st_ds_printf(err, "failed to lookup address information: %s", gai_strerror(r));
+            if (r == -2)
+                ge_ds_cat(err, "failed to lookup address information: pas de réponse du serveur de noms en 10 s");
+            else
+                ge_ds_cat(err, why ? why : "mémoire épuisée");
+            free(why);
             free(host);
             return -1;
         }
-        for (struct addrinfo *p = res; p && na < 16; p = p->ai_next) {
-            if (p->ai_family == AF_INET) ((struct sockaddr_in *)p->ai_addr)->sin_port = htons((uint16_t)port);
-            else if (p->ai_family == AF_INET6) ((struct sockaddr_in6 *)p->ai_addr)->sin6_port = htons((uint16_t)port);
-            else continue;
-            memcpy(&a[na], p->ai_addr, p->ai_addrlen);
-            al[na++] = (socklen_t)p->ai_addrlen;
+        for (; na < ad.n; na++) {
+            a[na] = ad.a[na];
+            al[na] = ad.l[na];
         }
-        freeaddrinfo(res);
     }
     free(host);
     int last = 0;
@@ -2079,7 +2082,8 @@ static const char *state_of(const outcome *o) { return o->ok ? "installed" : o->
 /* ==== run_pending ========================================================================== */
 
 /* `WatchdogKeepalive` : WATCHDOG=1 toutes les 20 s (premier battement tout de suite) le temps de
- * l'opération ; rien sans NOTIFY_SOCKET. */
+ * l'opération ; rien sans NOTIFY_SOCKET. Propre au C : si un arrêt attend la fin de l'opération
+ * (signal retenu par st_rxj_run_pending), le délai d'arrêt de systemd est prolongé. */
 typedef struct {
     pthread_t th;
     pthread_mutex_t mu;
@@ -2093,6 +2097,9 @@ static void *ka_main(void *arg)
     pthread_mutex_lock(&k->mu);
     while (!k->stop) {
         st_sd_notify("WATCHDOG=1");
+        sigset_t s;
+        if (sigpending(&s) == 0 && (sigismember(&s, SIGTERM) == 1 || sigismember(&s, SIGINT) == 1))
+            st_sd_notify("EXTEND_TIMEOUT_USEC=60000000");
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_sec += 20;
@@ -2383,6 +2390,7 @@ static void flash_work(void *arg)
 static void flash_done(void *arg)
 {
     flash_t *f = arg;
+    st_firmware_end();
     f->done(f->ctx, f->ok, f->v, f->ok ? nullptr : (f->err.s ? f->err.s : ""));
     flash_free(f);
 }
@@ -2391,8 +2399,13 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                         const char *target, uint32_t baud, const char *expect_version, const char *config_dir,
                         st_rxj_flash_done done, void *ctx)
 {
+    if (!st_firmware_begin()) {
+        free(bytes);
+        return false;
+    }
     flash_t *f = calloc(1, sizeof *f);
     if (!f) {
+        st_firmware_end();
         free(bytes);
         return false;
     }
@@ -2401,6 +2414,7 @@ bool st_rxj_flash_start(struct event_base *base, const char *brand, const char *
                    .bytes = bytes, .n = n, .baud = baud, .done = done, .ctx = ctx};
     if (!f->brand || !f->name || !f->target || !f->dir || (expect_version && !f->version) ||
         st_bg_run(base, flash_work, flash_done, f) != 0) {
+        st_firmware_end();
         flash_free(f);
         return false;
     }

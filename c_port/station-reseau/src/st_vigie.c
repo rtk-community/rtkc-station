@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Données de la maquette Vigie, propres à la Station C. Voir st_vigie.h. */
 #define _POSIX_C_SOURCE 200809L
+#include "station/st_rinex.h"
 #include "station/st_vigie.h"
 #include "station/st_signal_watch.h"
 
@@ -2234,7 +2235,8 @@ sj *st_vigie_identity(const st_vigie *v, const st_config *cfg, const st_pipeline
              sj_set(o, "mountpoint", mp ? sj_str(mp) : sj_null()) && sj_set(o, "receiver", announced_json(an));
         /* Comme dans les réglages, seule l'entrée principale détermine si la chaîne est dérivée. */
         if (ok && p->n_inputs && p->inputs[0].kind == ST_IN_CHAIN) ok = sj_set(o, "derived", sj_bool(true));
-        /* Même définition que dans Réglages avancés. Une base voisine sans sortie
+        /* Plus étroit que VR.voisines (reglages-commun.js), qui garde aussi les bases
+         * voisines enregistrées ici. Une base voisine sans sortie
          * locale fournit des données, pas de télémétrie du câblage de la Station. */
         bool neighbour = false;
         for (size_t j = 0; !p->n_outputs && j < p->n_inputs; ++j)
@@ -2428,6 +2430,30 @@ static char *read_tail(const char *dir, const char *name, size_t *n, bool *cut, 
     return b;
 }
 
+/* Fin du journal des envois ; un journal court (il vient de tourner) est précédé de la fin du
+ * précédent, pour que la page ne perde pas les derniers envois à ce moment-là. */
+static char *push_tail(const char *dir, size_t *n, bool *cut, bool *absent)
+{
+    char *b = read_tail(dir, "push.jsonl", n, cut, absent);
+    if ((!b && !*absent) || *cut) return b;
+    size_t on;
+    bool ocut, oabs;
+    char *old = read_tail(dir, ST_RINEX_PUSH_JOURNAL_OLD, &on, &ocut, &oabs);
+    if (!old) return b;
+    char *all = realloc(old, on + *n + 1);
+    if (!all) {
+        free(old);
+        return b;
+    }
+    if (b) memcpy(all + on, b, *n);
+    *n += on;
+    all[*n] = 0;
+    *cut = ocut;
+    *absent = false;
+    free(b);
+    return all;
+}
+
 sj *st_vigie_push_report(const st_config *cfg, const char *base, size_t limit)
 {
     sj *outs = sj_arr();
@@ -2441,7 +2467,7 @@ sj *st_vigie_push_report(const st_config *cfg, const char *base, size_t limit)
             out_dir(&d, base, o->dir);
             size_t n = 0;
             bool cut = false, absent = false;
-            char *b = d.s && !d.oom ? read_tail(d.s, "push.jsonl", &n, &cut, &absent) : nullptr;
+            char *b = d.s && !d.oom ? push_tail(d.s, &n, &cut, &absent) : nullptr;
             ge_ds_free(&d);
             sj *r = b ? st_vigie_push_parse(b, n, cut, limit) : nullptr;
             free(b);
@@ -2574,14 +2600,13 @@ typedef struct {
 
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-/* Journal entier (8 Mio au plus, sa taille maximale) ; faux s'il est illisible (lien, trop gros,
- * droits). Absent : aucun envoi réussi. */
-static bool sent_load(int outfd, sent_set *s)
+/* Un journal entier (8 Mio au plus, sa taille maximale), ajouté à `s` ; faux s'il est illisible (lien,
+ * trop gros, droits). Absent : aucun envoi réussi. */
+static bool sent_add(int outfd, const char *name, sent_set *s)
 {
-    *s = (sent_set){0};
     size_t n;
     bool absent;
-    char *b = read_at(outfd, "push.jsonl", 8u << 20, &n, &absent);
+    char *b = read_at(outfd, name, 8u << 20, &n, &absent);
     if (!b) return absent;
     bool ok = true;
     for (size_t i = 0; ok && i < n;) {
@@ -2604,6 +2629,14 @@ static bool sent_load(int outfd, sent_set *s)
         i = e + 1;
     }
     free(b);
+    return ok;
+}
+
+/* Journal en cours et journal précédent. */
+static bool sent_load(int outfd, sent_set *s)
+{
+    *s = (sent_set){0};
+    bool ok = sent_add(outfd, "push.jsonl", s) && sent_add(outfd, ST_RINEX_PUSH_JOURNAL_OLD, s);
     if (s->n) qsort(s->v, s->n, sizeof *s->v, cmp_str);
     return ok;
 }
@@ -2620,8 +2653,44 @@ static bool sent_has(const sent_set *s, const char *name)
     return s->n && bsearch(&name, s->v, s->n, sizeof *s->v, cmp_str) != nullptr;
 }
 
+/* Mesures rangées sans heure sûre (st_attente.h) : jamais publiées ni envoyées, elles n'attendent aucun envoi. */
+static bool undated(const char *name) { return !strncmp(name, "heure-inconnue-", 15); }
+
+static bool pend_has(const sj *pend, const char *p, size_t n)
+{
+    const char *f;
+    size_t fn;
+    for (size_t k = 0; k < sj_len(pend); k++)
+        if (sj_as_str(sj_at(pend, k), &f, &fn) && fn == n && !memcmp(f, p, n)) return true;
+    return false;
+}
+
+/* Tampons du jour, jamais publiés ou retenus pour l'envoi : même règle que la purge automatique. */
+static bool spool_unsent(int outfd, const char *day, const st_pipeline *p, const st_output *o, sj *pend)
+{
+    ge_ds m = {0}, names = {0};
+    if (o->marker)
+        ge_ds_cat(&m, o->marker);
+    else
+        st_marker_from(&m, p->id ? p->id : "", p->id ? strlen(p->id) : 0);
+    st_rinex_settings c = {.dir = "", .period = o->period, .interval_s = o->interval_s, .gzip = o->gzip,
+                           .hatanaka = o->hatanaka, .marker = m.s ? m.s : ""};
+    size_t n = m.oom ? 0 : st_rinex_day_unsent(&c, outfd, day, &names);
+    bool ok = !m.oom && !names.oom;
+    for (const char *s = names.s; ok && n && s && *s;) {
+        const char *e = strstr(s, ", ");
+        size_t l = e ? (size_t)(e - s) : strlen(s);
+        if (sj_len(pend) < 50 && !pend_has(pend, s, l)) ok = sj_push(pend, sj_strn(s, l));
+        s += l + (e ? 2 : 0);
+    }
+    ge_ds_free(&m);
+    ge_ds_free(&names);
+    return ok;
+}
+
 /* Fichiers d'un jour pas encore envoyés (attente ou échec) : noms dans `pend` (tableau JSON) ;
- * faux si le dossier ne se lit pas. Fichiers cachés et `.tmp` (restes d'écriture) ignorés. */
+ * faux si le dossier ne se lit pas. Fichiers cachés (sauf les tampons, voir spool_unsent) et `.tmp`
+ * (restes d'écriture) ignorés. */
 static bool day_unsent(int outfd, const char *day, const sent_set *s, sj *pend)
 {
     int dfd = openat(outfd, day, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -2635,7 +2704,8 @@ static bool day_unsent(int outfd, const char *day, const sent_set *s, sj *pend)
         struct stat st;
         size_t l = strlen(e->d_name);
         if (e->d_name[0] == '.' || (l > 4 && !strcmp(e->d_name + l - 4, ".tmp")) ||
-            fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || sent_has(s, e->d_name))
+            undated(e->d_name) || fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISREG(st.st_mode) || sent_has(s, e->d_name))
             continue;
         if (sj_len(pend) < 50) ok = sj_push(pend, sj_str(e->d_name));
     }
@@ -2707,7 +2777,7 @@ static sj *records_purge(const st_config *cfg, const char *base, uint64_t older_
                 } else if (pushes) {
                     pend = sj_arr();
                     ok = pend != nullptr;
-                    if (ok && !day_unsent(fd, days[k], &sent, pend))
+                    if (ok && (!day_unsent(fd, days[k], &sent, pend) || !spool_unsent(fd, days[k], p, o, pend)))
                         why = "day_unreadable";
                     else if (ok && sj_len(pend))
                         why = "push_pending";

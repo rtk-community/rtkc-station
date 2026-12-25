@@ -96,6 +96,7 @@ fake
 check "création : récepteur par numéro de série" "--device $root/dev/ttyUSB0:/dev/ttyGNSS --group-add"
 check "création : récepteur par port USB" "--device $root/dev/ttyUSB1:/dev/ttyGNSS2"
 check "création : lecture seule, sans capacités" "--read-only --cap-drop ALL"
+check "création : arrêt laissé à l'écriture d'un firmware" "--stop-timeout 1800"
 before=$(cat "$FAKE_DOCKER_STATE")
 fake --check
 if [ "$(cat "$FAKE_DOCKER_STATE")" = "$before" ]; then

@@ -5,16 +5,15 @@
  * domaine Réseau. */
 #define _GNU_SOURCE
 #include "sd_diag_int.h"
+#include "station/st_resolve.h"
 
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
-#include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
-#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -426,151 +425,56 @@ static int64_t wall_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* Résolution dans un fil à part, attendue 5 s au plus (le fil abandonné finit seul). */
-typedef struct {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    int refs;
-    bool done;
-    char *host;
-    int rc, err;
-    struct addrinfo *res;
-} gai_job;
-
-static void gai_unref(gai_job *j)
-{
-    pthread_mutex_lock(&j->mu);
-    bool last = --j->refs == 0;
-    pthread_mutex_unlock(&j->mu);
-    if (!last) return;
-    if (j->res) freeaddrinfo(j->res);
-    free(j->host);
-    pthread_mutex_destroy(&j->mu);
-    pthread_cond_destroy(&j->cv);
-    free(j);
-}
-
-static void *gai_run(void *arg)
-{
-    gai_job *j = arg;
-    struct addrinfo hints = {.ai_socktype = SOCK_STREAM};
-    struct addrinfo *res = nullptr;
-    int rc = getaddrinfo(j->host, nullptr, &hints, &res);
-    int err = errno;
-    pthread_mutex_lock(&j->mu);
-    j->rc = rc;
-    j->err = err;
-    j->res = res;
-    j->done = true;
-    pthread_cond_signal(&j->cv);
-    pthread_mutex_unlock(&j->mu);
-    gai_unref(j);
-    return nullptr;
-}
-
-/* Adresse IP écrite telle quelle (`IpAddr::from_str`) : pas de résolution. */
-static bool ip_literal(const char *h, struct sockaddr_storage *ss, socklen_t *len, uint16_t port)
-{
-    struct sockaddr_in a4 = {.sin_family = AF_INET, .sin_port = htons(port)};
-    struct sockaddr_in6 a6 = {.sin6_family = AF_INET6, .sin6_port = htons(port)};
-    if (inet_pton(AF_INET, h, &a4.sin_addr) == 1) {
-        memcpy(ss, &a4, sizeof a4);
-        *len = sizeof a4;
-        return true;
-    }
-    if (inet_pton(AF_INET6, h, &a6.sin6_addr) == 1) {
-        memcpy(ss, &a6, sizeof a6);
-        *len = sizeof a6;
-        return true;
-    }
-    return false;
-}
-
 static char *os_err(int e) { return sd_fmt("%s (os error %I)", strerror(e), (long long)e); }
 
-bool st_dg_probe_run(const char *name, const char *host, uint16_t port, st_dg_probe *p)
+bool st_dg_probe_run(const char *name, const char *host, uint16_t port, int cancel_fd, st_dg_probe *p)
 {
     *p = (st_dg_probe){.port = port, .at_ms = wall_ms()};
     p->name = st_strdup(name);
     p->host = st_strdup(host);
     if (!p->name || !p->host) return false;
     int64_t t0 = mono_ms();
-    struct sockaddr_storage ss;
-    socklen_t sl = 0;
-    if (!ip_literal(host, &ss, &sl, port)) {
-        gai_job *j = calloc(1, sizeof *j);
-        if (!j) return false;
-        pthread_mutex_init(&j->mu, nullptr);
-        pthread_cond_init(&j->cv, nullptr);
-        j->refs = 2;
-        j->host = st_strdup(host);
-        pthread_t th;
-        if (!j->host || pthread_create(&th, nullptr, gai_run, j) != 0) {
-            j->refs = 1;
-            gai_unref(j);
-            return false;
-        }
-        pthread_detach(th);
-        struct timespec dl;
-        clock_gettime(CLOCK_REALTIME, &dl);
-        dl.tv_sec += 5;
-        pthread_mutex_lock(&j->mu);
-        while (!j->done)
-            if (pthread_cond_timedwait(&j->cv, &j->mu, &dl) == ETIMEDOUT) break;
-        bool done = j->done;
-        int rc = j->rc, err = j->err;
-        if (done && rc == 0) {
-            if (j->res) {
-                memcpy(&ss, j->res->ai_addr, j->res->ai_addrlen);
-                sl = j->res->ai_addrlen;
-            }
-        }
-        pthread_mutex_unlock(&j->mu);
-        gai_unref(j);
-        if (!done) {
-            p->dns_error = st_strdup("pas de réponse du serveur de noms en 5 s");
-            return p->dns_error != nullptr;
-        }
-        if (rc != 0) {
-            char *why = rc == EAI_SYSTEM ? os_err(err) : sd_fmt("failed to lookup address information: %s", gai_strerror(rc));
-            p->dns_error = why ? sd_fmt("nom introuvable (%s)", why) : nullptr;
-            free(why);
-            return p->dns_error != nullptr;
-        }
-        if (sl == 0) {
-            p->has_dns = true;
-            p->dns_ms = (uint64_t)(mono_ms() - t0);
-            p->dns_error = st_strdup("aucune adresse");
-            return p->dns_error != nullptr;
-        }
-        if (ss.ss_family == AF_INET)
-            ((struct sockaddr_in *)(void *)&ss)->sin_port = htons(port);
-        else if (ss.ss_family == AF_INET6)
-            ((struct sockaddr_in6 *)(void *)&ss)->sin6_port = htons(port);
+    st_addrs ad;
+    char *why = nullptr;
+    int rc = st_resolve_wait(host, port, 5000, cancel_fd, &ad, &why);
+    if (rc == -2) {
+        p->dns_error = st_strdup("pas de réponse du serveur de noms en 5 s");
+        return p->dns_error != nullptr;
+    }
+    if (rc != 0) {
+        p->dns_error = why ? sd_fmt("nom introuvable (%s)", why) : nullptr;
+        free(why);
+        return p->dns_error != nullptr;
+    }
+    if (ad.n == 0) {
+        p->has_dns = true;
+        p->dns_ms = (uint64_t)(mono_ms() - t0);
+        p->dns_error = st_strdup("aucune adresse");
+        return p->dns_error != nullptr;
     }
     p->has_dns = true;
     p->dns_ms = (uint64_t)(mono_ms() - t0);
     int64_t t1 = mono_ms();
-    int fd = socket(ss.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    int fd = socket(ad.a[0].ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     int err = 0;
     bool timeout = false;
     if (fd < 0) {
         err = errno;
-    } else if (connect(fd, (struct sockaddr *)&ss, sl) != 0) {
+    } else if (connect(fd, (struct sockaddr *)&ad.a[0], ad.l[0]) != 0) {
         if (errno != EINPROGRESS) {
             err = errno;
         } else {
-            struct pollfd pf = {.fd = fd, .events = POLLOUT};
+            struct pollfd pf[2] = {{.fd = fd, .events = POLLOUT}, {.fd = cancel_fd, .events = POLLIN}};
             int left = 5000;
             for (;;) {
                 int64_t s0 = mono_ms();
-                int r = poll(&pf, 1, left);
-                if (r > 0) {
+                int r = poll(pf, cancel_fd >= 0 ? 2 : 1, left);
+                if (r > 0 && pf[0].revents) {
                     socklen_t el = sizeof err;
                     if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &el) != 0) err = errno;
                     break;
                 }
-                if (r == 0) {
+                if (r >= 0) { /* délai dépassé, ou arrêt demandé */
                     timeout = true;
                     break;
                 }

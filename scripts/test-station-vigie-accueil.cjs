@@ -176,7 +176,7 @@ async function verifierDebits(navig, base, fautes) {
     // Ciel et signal du récepteur choisi.
     const ciel = await fr.locator('main section.p.c5').first().innerText();
     const util = p.sky.filter((s) => Object.keys(s.cnr || {}).length).length;
-    ok(ciel.includes(util + ' utilisés · ' + p.sky.length + ' vus'), 'carte du ciel : satellites utilisés et vus');
+    ok(ciel.includes(util + ' avec signal reçu · ' + p.sky.length + ' vus'), 'carte du ciel : satellites avec signal reçu et vus');
     if (p.sky.every((s) => s.az === null)) ok(ciel.includes('inconnue'), 'carte du ciel : position des satellites inconnue, dite');
     const barres = await fr.locator('main section.p.c4').first().locator('[title*="dB-Hz"]').count();
     eq(barres, p.sky.length, 'force du signal : une barre par satellite');

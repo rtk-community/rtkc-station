@@ -23,10 +23,21 @@ La Station compare seulement les récepteurs qui déclarent **le même groupe d'
    antenne (par exemple `toit`). Même nom = même antenne.
 3. Enregistrez.
 
+Autre chemin : **Réglages › Avancé › Contrôle croisé des récepteurs**. L'interrupteur ouvre la liste
+des récepteurs ; cochez **seulement** ceux qui partagent l'antenne, puis « Activer ». Aucun n'est coché
+d'office. Une base voisine, même enregistrée ici, n'est pas proposée ; un récepteur lu par NTRIP et
+seulement enregistré l'est une fois son « Groupe d'antenne » rempli. Si un récepteur coché doit changer de
+groupe, la page le nomme et attend votre accord.
+
+**Ne mettez jamais dans le même groupe des récepteurs branchés sur des antennes différentes.** La
+Station s'y fie : un récepteur du même groupe peut en compléter ou en secourir un autre avec la
+position déclarée de celui-ci.
+
 Dans le fichier `station.toml`, c'est la ligne `antenna_group = "toit"` de la section
 `[pipeline.station]` de chaque récepteur.
 
 Source : `crates/station-core/src/ui/settings.js` (champ « Groupe d'antenne »),
+`c_port/station-reseau/vigie/reglages-avance.js`,
 `deploy/station/station.example.toml`, `docs/station/INSTALLATION.md` § 3.
 
 ## 2. Ce qu'il signale

@@ -494,10 +494,8 @@ static void reglages_many(ctx_t *c, st_resp *out)
     sj_free(b);
     if (!ok) {
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
-    } else if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement vient d'être enregistré : la station redémarre, rechargez la page",
-            true);
-    } else {
+    } else if (write_permit(out, "restart_pending",
+                            "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
         ge_ds backup = {0}, what = {0};
         int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
         if (r) {
@@ -574,9 +572,8 @@ static void reglages_import(ctx_t *c, st_resp *out)
         sj_free(b);
         return;
     }
-    if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement vient d'être enregistré : la station redémarre, rechargez la page",
-            true);
+    if (!write_permit(out, "restart_pending",
+                      "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
         sj_free(b);
         return;
     }
@@ -637,11 +634,9 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         err(out, 422, "reset_unconfirmed", "confirmation requise : {\"confirm\": true}", false);
         return;
     }
-    if (!st_write_permit_acquire()) {
-        err(out, 409, "restart_pending", "un changement vient d'être enregistré : la station redémarre, rechargez la page",
-            true);
+    if (!write_permit(out, "restart_pending",
+                      "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
         return;
-    }
     ge_ds backup = {0}, what = {0}, e = {0};
     int r = st_settings_rewrite_factory(c->a->config_path, edition_mode_of(c->a), c->a->cfg, &backup, &what, &e);
     if (r) {

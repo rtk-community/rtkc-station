@@ -46,6 +46,12 @@ exclue, vérifiée par l'aller-retour C de `station-diag/tests/c_bk_archive.c`),
 tiré au hasard par l'oracle Rust à chaque passage). Toutes les fonctions des mises à jour sont
 figées en entier.
 
+Écart voulu du C dans la purge des sauvegardes (`include/station/st_backup.h`) : l'essai
+`h_backup.c` rend pour `sd_bk_ours` la règle du Rust et contrôle à part celle du C (nom exact), et
+pour `sd_bk_run` il vérifie l'identifiant et l'avis de purge impossible, puis les retire (comme le
+journal que l'essai pose d'avance). Dans `sd_backup_archive`, il vérifie que les dossiers cachés ou trop
+profonds de `secrets/` et `receiver/` sont signalés, eux seuls, puis retire ces lignes. Les sommes figées ne changent pas.
+
 ## Rejouer sans le Rust
 
     make gel-oracles-station

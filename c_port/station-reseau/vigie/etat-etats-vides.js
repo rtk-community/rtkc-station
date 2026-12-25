@@ -83,7 +83,7 @@
       !ss.length ? "vide" : ss.some(function (s) { return s.used; }) ? "donnees" : "inconnu",
       !pos ? "inconnu" : pos.declared ? "donnees" : "vide",
       !ss.length ? "vide" : "donnees",
-      pts(pg.pilierH, function (x) { return x.chain === p.id; }),
+      pts(pg.pilierH, function (x) { return x.chain === p.id && x.src === "pilier"; }),
       refs === null ? "inconnu" : refs.length ? "donnees" : "vide",
       outs === null ? "inconnu" : outs.length ? "donnees" : "vide",
       !rv || rv.known === false ? "inconnu" : !rv.local_casters ? "coupe" : rv.rovers.length ? "donnees" : "vide",

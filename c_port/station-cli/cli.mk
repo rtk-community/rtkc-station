@@ -33,7 +33,8 @@ SCLRUST    := $(SCLCARGO)/release/rtkc-station
 SCLSANS    := unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau
 # Trois bancs : commandes, assistant, appairage, profils (cli.py) ; firmware, doublures Septentrio et
 # Unicore, --launcher-guard (firmware.py) ; baux de stockage RTKC_STORAGE_* (baux.py ; anciens noms
-# RTKC_*) ; noms d'appel rtkc-station et anciens noms (noms_rtkc.sh, C seulement).
+# RTKC_*) ; noms d'appel rtkc-station et anciens noms (noms_rtkc.sh, C seulement). À part, car il lui
+# faut plusieurs comptes : --reset-password avec sudo (mot_de_passe_sudo.py, tâche deploy de la CI).
 SCLBANC     = sh -c '$(SCLSANS) python3 -I station-cli/banc/cli.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/firmware.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/baux.py $(SCLRUST) "$$@" && \

@@ -167,6 +167,18 @@ typedef struct {
     bool dir;
 } entry;
 
+/* Écart voulu (st_rinex.h, « Parties d'une période ») : antenne d'un tampon, « .spool-….meta », que le
+ * C seul écrit à côté de « .spool-….rtcm ». Un .meta sans son tampon reste un écart. */
+static bool spool_antenna(const char *dir, const char *name)
+{
+    size_t n = strlen(name);
+    struct stat st;
+    char p[4096];
+    if (n < 12 || strncmp(name, ".spool-", 7) || strcmp(name + n - 5, ".meta")) return false;
+    snprintf(p, sizeof p, "%s/%.*s.rtcm", dir, (int)(n - 5), name);
+    return lstat(p, &st) == 0;
+}
+
 static void walk(const char *d, const char *rel, entry **v, size_t *n, size_t *cap)
 {
     DIR *dd = opendir(d);
@@ -174,6 +186,7 @@ static void walk(const char *d, const char *rel, entry **v, size_t *n, size_t *c
     struct dirent *e;
     while ((e = readdir(dd))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (spool_antenna(d, e->d_name)) continue;
         ge_ds r = {0}, p = {0};
         if (rel[0]) {
             ge_ds_cat(&r, rel);

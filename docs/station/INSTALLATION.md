@@ -59,7 +59,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
 | `--from-source` | construction sur place de la Station C (gcc 14 ou clang 18, make, libevent, OpenSSL, zlib, proposés par apt s'ils manquent ; gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04 ; quelques minutes sur un Pi) |
-| `--listen 0.0.0.0:8080` | adresse de l'interface |
+| `--listen 0.0.0.0:8080` | adresse IP et port (1 à 65535) de l'interface ; avec `--replace-rtkbase`, écrits dans la configuration reprise (`[api] listen`) |
 | `--yes` | sans question (déploiement en série) |
 
 Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation vers trois casters ;
@@ -78,11 +78,25 @@ sudo bash install.sh --replace-rtkbase
    la Station (toutes fonctions d'origine) ; ce qui ne peut pas être repris est signalé.
 2. La configuration est **vérifiée avant** d'arrêter quoi que ce soit.
 3. Après confirmation, les services RTKBase sont arrêtés et désactivés, **pas désinstallés** ; la
-   liste est gardée dans `/var/lib/rtkc-station/rtkbase-services.before`.
-4. La station démarre. Si elle ne reçoit pas le récepteur dans les 60 s, **retour automatique à
-   RTKBase**.
+   liste est gardée dans `/var/lib/rtkc-station-rtkbase/services.before`, écrite avant le premier
+   arrêt.
+4. La station démarre. Si elle ne reçoit pas le récepteur dans les 60 s, ou si le script s'arrête
+   avant (Ctrl-C et session coupée compris), **retour automatique à RTKBase**. Après une coupure
+   de courant pendant la reprise, lancer `sudo bash install.sh --rollback`.
 
 Retour à RTKBase à tout moment : `sudo bash install.sh --rollback`.
+
+`--replace-rtkbase` ne sert **qu'une fois**. Relancé quand RTKBase est déjà remplacé, il est refusé
+et rien ne change : pour mettre à jour la station, voir § 4. Il est aussi refusé si aucun service
+RTKBase n'est en service, ou si aucun caster de RTKBase n'est activé alors que la station en a (un
+serveur RTCM ou un enregistrement seul n'est pas un caster).
+Après un retour à RTKBase, une nouvelle reprise est possible : elle repart des réglages de RTKBase,
+et l'ancienne configuration de la station reste à côté (`station.toml.<numéro>.bak`).
+
+Si un service de RTKBase ne se relance pas au retour, le script le nomme. Le réparer (`sudo systemctl
+unmask <service>` s'il est masqué), ou, s'il n'existe plus, retirer sa ligne de
+`/var/lib/rtkc-station-rtkbase/services.before` ; puis relancer `sudo bash install.sh --rollback`.
+Tant que ce retour est incomplet, une nouvelle reprise est refusée.
 
 ### Le format du récepteur
 
@@ -134,9 +148,52 @@ Le script installe aussi le service système `rtkc-station-power` : il exécute 
 redémarrage ou d'extinction de la machine faites depuis la page (section Système, code d'action),
 sans donner de privilège à la station.
 
+Arrêt et relance du service (`systemctl stop`, `systemctl restart`, relance depuis la page) : un envoi
+RINEX par rclone en cours est coupé, puis repris au démarrage suivant. Pendant l'écriture du firmware
+d'un récepteur (depuis la page, ou sur ordre du hub au démarrage), l'arrêt attend la fin de l'écriture
+(quelques minutes, davantage par un port série lent) et la page refuse tout réglage qui redémarre la
+station. Ne pas couper l'alimentation pendant ce temps.
+
+En conteneur, Docker tue le programme 10 s après la demande d'arrêt si rien d'autre n'est réglé, même
+pendant l'écriture. `deploy/station/docker-compose.yml` (`stop_grace_period`) et
+`deploy/station/conteneur/start-station.sh` (`--stop-timeout`) laissent 30 min ; un conteneur déjà créé
+garde son ancien délai jusqu'à ce qu'il soit recréé. Avec un autre fichier ou un `docker run` écrit à la
+main, donner ce délai soi-même.
+
+### Fichiers enregistrés
+
+Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
+jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
+commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
+série, hauteur), quand une base voisine prend le relais ou le rend, ou quand la Station reprend une heure
+déjà publiée. Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
+base ; ce qu'elle ne déclare pas reste vide. Déclarer une antenne pour la première
+fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
+convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
+
+Rien n'est publié tant que l'heure de la machine n'est pas sûre (système synchronisé, ou éphémérides du
+récepteur en accord avec l'horloge) : les mesures attendent sur le disque, puis sont rangées à leur vraie date.
+Après un redémarrage de la machine, celles qui restaient ne peuvent plus être datées : une fois l'heure sûre,
+elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. C'est aussi le cas quand un disque plein a
+empêché de les ranger : libérer de la place avant de redémarrer la machine. L'attente prend au plus
+512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
+le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
+
+**Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
+pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
+n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'un des deux :
+
+- un serveur de temps, même sur le réseau local, qui synchronise le système ;
+- les éphémérides du récepteur (messages 1019, 1042, 1045 ou 1046), avec une horloge juste à quelques heures près.
+  Quatre satellites suffisent, en quelques minutes d'ordinaire. Au changement de semaine GPS (nuit de samedi à
+  dimanche, vers 0 h UTC), les éphémérides ne disent pas la semaine avec certitude : un démarrage à ce moment peut
+  attendre jusqu'à 6 heures environ, avec la sortie en erreur, puis tout est publié à la bonne date.
+
 ## 4. Mettre à jour, désinstaller
 
-- Mise à jour : relancer `sudo bash install.sh` avec les mêmes options ; la configuration est gardée.
+- Mise à jour : relancer `sudo bash install.sh`, **sans `--replace-rtkbase`** même si la station a
+  remplacé RTKBase ; la configuration et le retour à RTKBase sont gardés. Redonner les options
+  propres à la machine (`--sans-pare-feu`, `--from-source`…).
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 

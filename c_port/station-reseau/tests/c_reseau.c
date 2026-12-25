@@ -49,9 +49,10 @@ typedef struct {
     struct event_base *base;
     struct bufferevent *bev;
     ge_ds recu;
-    bool data, fini;
+    bool data, fini, parti;
     char *err;
-    int lent;                  /* audit ST-12 : 0 normal, 1 muet, 2 compte-gouttes */
+    int lent;                  /* audit ST-12 : 0 normal, 1 muet, 2 compte-gouttes ; 3 message pris sans
+                                * réponse, 4 message refusé */
     struct event *goutte;      /* compte-gouttes : « 250-encore » toutes les 200 ms, sans fin */
 } faux_smtp;
 
@@ -72,7 +73,7 @@ static void fs_lire(struct bufferevent *b, void *ctx)
     while ((l = evbuffer_readln(in, &n, EVBUFFER_EOL_CRLF_STRICT))) {
         ge_ds_catn(&f->recu, l, n);
         ge_ds_cat(&f->recu, "\n");
-        if (f->lent) {
+        if (f->lent == 1 || f->lent == 2) {
             /* Compte-gouttes : la réponse à EHLO commence et ne finit jamais. */
             if (f->lent == 2 && !f->goutte) {
                 f->goutte = event_new(f->base, -1, EV_PERSIST, fs_goutte, f);
@@ -82,7 +83,8 @@ static void fs_lire(struct bufferevent *b, void *ctx)
         } else if (f->data) {
             if (n == 1 && l[0] == '.') {
                 f->data = false;
-                (void)bufferevent_write(b, "250 ok\r\n", 8);
+                if (f->lent == 4) (void)bufferevent_write(b, "554 non\r\n", 9);
+                if (!f->lent) (void)bufferevent_write(b, "250 ok\r\n", 8);
             }
         } else if (strncmp(l, "EHLO", 4) == 0) {
             (void)bufferevent_write(b, "250-essai\r\n250 8BITMIME\r\n", 25);
@@ -124,17 +126,18 @@ static void fs_accepte(struct evconnlistener *ls, evutil_socket_t fd, struct soc
     if (f->lent != 1) (void)bufferevent_write(f->bev, "220 essai\r\n", 11);
 }
 
-static void fs_fin(void *ctx, const char *err, bool panic)
+static void fs_fin(void *ctx, const char *err, bool panic, bool parti)
 {
     (void)panic;
     faux_smtp *f = ctx;
     f->fini = true;
+    f->parti = parti;
     f->err = err ? strdup(err) : nullptr;
     (void)event_base_loopexit(f->base, nullptr);
 }
 
 /* Envoi de l'enveloppe (from, to) au faux serveur ; rend les lignes reçues et l'erreur. `lent` :
- * comportement du serveur (0 normal, 1 muet, 2 compte-gouttes). */
+ * comportement du serveur (faux_smtp). */
 static bool smtp_envoi_lent(const char *from, const char *to, int lent, faux_smtp *f)
 {
     *f = (faux_smtp){0};
@@ -204,6 +207,28 @@ static void c_smtp_lent(void)
     st_smtp_total_essai(0);
 }
 
+/* Le serveur a-t-il pu prendre le message ? Oui s'il l'a reçu sans répondre, non s'il l'a refusé ou n'a
+ * pas dépassé l'accueil : les alertes n'espacent leurs nouveaux essais que dans le premier cas. */
+static void c_smtp_parti(void)
+{
+    static const struct {
+        int lent;
+        bool parti;
+        const char *nom;
+    } T[] = {{3, true, "SMTP : message pris sans réponse, peut-être reçu"},
+             {4, false, "SMTP : message refusé, pas reçu"},
+             {1, false, "SMTP : serveur muet, pas reçu"}};
+    st_smtp_total_essai(1);
+    for (size_t k = 0; k < sizeof T / sizeof *T; k++) {
+        faux_smtp f;
+        bool ok = smtp_envoi_lent("a@b.fr", "c@d.fr", T[k].lent, &f);
+        C_CHECK(ok && f.err && f.parti == T[k].parti, T[k].nom);
+        free(f.err);
+        ge_ds_free(&f.recu);
+    }
+    st_smtp_total_essai(0);
+}
+
 static void c_smtp_une_ligne(void)
 {
     faux_smtp f;
@@ -256,12 +281,19 @@ static void c_police(void)
 }
 
 void run_c_vigie(void);
+void run_c_cnx(void);
+void run_c_resolve(void);
+void run_c_alertes(void);
 
 void run_c_specific(void)
 {
     c_monitor();
+    run_c_alertes();
     run_c_vigie();
     c_smtp_une_ligne();
     c_smtp_lent();
+    c_smtp_parti();
     c_police();
+    run_c_cnx();
+    run_c_resolve();
 }

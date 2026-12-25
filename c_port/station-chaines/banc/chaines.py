@@ -301,7 +301,8 @@ def rover(port, requete, duree):
 
 def lancer(binaire, dossier, port, prefixe):
     log = open(os.path.join(dossier, 'station.log'), 'w')
-    env = dict(os.environ, RUST_LOG='warn')
+    # Heure dite sûre : sinon la Station C garde ses trames en attente (st_rinex_run.h), selon la machine d'essai.
+    env = dict(os.environ, RUST_LOG='warn', ST_HORLOGE_ETAT='synchro')
     if LENT != 1.0:
         env['LD_PRELOAD'] = ':'.join(x for x in (env.get('LD_PRELOAD'), FAKETIME_LIB) if x)
         env['FAKETIME'] = f'+0 x{1 / LENT:.6f}'
@@ -345,11 +346,15 @@ def masquer(v, cle=None):
 # sorties RINEX du C portent `closure` et `last_failure`, absents du Rust. Ils sont vérifiés
 # (forme, durées ≥ 0, étapes ≤ total, issue), gardés dans CHAMPS_C pour être comparés à l'attendu
 # du scénario, puis retirés : le reste de la sortie est comparé au Rust tel quel.
-# Autre écart C voulu (fraîcheur des sorties réseau, destination trop lente) : les sorties ntrip,
-# tcp_server et ntrip_caster du C portent `freshness` seulement quand une destination est en retard,
-# a vu des trames écartées pour âge ou a été coupée pour retard ; aucune destination de ce banc n'est
-# lente, le champ ne doit donc jamais paraître ici (il ferait échouer la comparaison au Rust). Il est
-# prouvé par `make essai-parcours-minimal PARCOURS_SCENARIO=lent` (station-paquet/banc/parcours_minimal.py).
+# Autre écart C voulu (fraîcheur des sorties réseau et série, destination trop lente) : les sorties
+# ntrip, tcp_server, ntrip_caster et serial du C portent `freshness` seulement quand une destination
+# est en retard, a vu des trames écartées pour âge ou a été coupée pour retard ; aucune destination de
+# ce banc n'est lente, le champ ne doit donc jamais paraître ici (il ferait échouer la comparaison au
+# Rust). Il est prouvé par `make essai-parcours-minimal PARCOURS_SCENARIO=lent`
+# (station-paquet/banc/parcours_minimal.py) et, pour la sortie série, par `make essai-serie-age` (serie_age.py).
+# Même essai pour un dernier écart C voulu : une sortie série du C compte dans `lagged_frames` les
+# trames qui attendaient quand le port tombe en erreur (le Rust les perd sans les compter) ; aucun
+# port de ce banc n'est bloqué avant de tomber.
 # Autre écart C voulu (position de la base, constat A7) : une sortie ntrip du C porte `base_position`
 # seulement quand un réglage (sélection de messages de la sortie, filtre de la chaîne) retire les
 # messages 1005 et 1006 (ou celui des deux que la chaîne attend) ; aucune sortie de ce banc n'est
@@ -450,6 +455,9 @@ def etat(port, chemins=None):
 
 DATE = re.compile(rb'\d{8} \d{6} (UTC|LCL)')
 
+# Écart voulu : antenne d'un tampon RINEX, gardée à côté de lui par le C seul (c_port/include/station/st_rinex.h).
+ANTENNE_C = re.compile(r'\.spool-\d+(-\d+)?\.meta$')
+
 
 def fichiers(d):
     out = {}
@@ -458,7 +466,8 @@ def fichiers(d):
             p = os.path.join(racine, n)
             rel = os.path.relpath(p, d)
             if rel in ('station.log', 'station.toml') or rel.startswith('secrets') or rel.endswith('.jsonl') \
-                    or rel.startswith('journal') or rel.endswith('.json') or '/mode-transition' in '/' + rel:
+                    or rel.startswith('journal') or rel.endswith('.json') or '/mode-transition' in '/' + rel \
+                    or (ANTENNE_C.match(n) and n[:-4] + 'rtcm' in noms):
                 continue
             b = open(p, 'rb').read()
             if n.endswith('.gz'):
@@ -605,6 +614,34 @@ def essai_meme_heure():
              (lambda r: (r[0], len(r[1]), r[2]))(cas(3599.0, 3600.0, True)))
 
 
+# Écart C voulu (st_route.h, st_router, 2) : quand aucune entrée n'était active, la première trame prise
+# sur une autre chaîne part déjà avec l'identifiant de cette entrée ; le Rust l'envoie avec celui de la
+# chaîne, puis change. Ici « suit » lit « serie » (identifiant 3 reçu, 0 diffusé). Le relevé du Rust est
+# récrit pour cette seule trame, et pour le compte des trames récrites ; tout le reste est comparé tel quel.
+PREMIERE_TRAME = {('fichier-serie', 'rover0'), ('fichier-serie', 'etat')}
+
+
+def crc24q(b):
+    c = 0
+    for o in b:
+        c ^= o << 16
+        for _ in range(8):
+            c = (c << 1) ^ (0x1864CFB if c & 0x800000 else 0)
+    return c.to_bytes(3, 'big')
+
+
+def premiere_trame(k, r):
+    """Relevé du Rust `r` (point `k`) avec la première trame telle que le C doit l'envoyer. Un relevé qui
+    n'a pas la forme connue est rendu tel quel : il fait alors un écart."""
+    if k == 'etat':
+        return [dict(p, rewritten=p['rewritten'] + 1) if p['id'] == 'suit' else p for p in r]
+    n = 6 + ((r[1] & 3) << 8 | r[2]) if r and len(r) > 6 else 0
+    if not n or r[:1] != b'\xd3' or (r[4] & 15, r[5]) != (0, 3) or r[n - 3:n] != crc24q(r[:n - 3]):
+        return r
+    t = r[:5] + b'\0' + r[6:n - 3]
+    return t + crc24q(t) + r[n:]
+
+
 class Scenario:
     """Une configuration et ses pairs, joués avec un exécutable."""
 
@@ -695,6 +732,10 @@ class Scenario:
         for k in sorted(set(a) | set(b)):
             # écart voulu des noms (NOMS ; au rejeu figé : jugé contre le relevé du Rust de la référence)
             p = f'{self.nom} : {k}'
+            if (self.nom, k) in PREMIERE_TRAME:
+                JUGE.ecart('première trame d\'une autre chaîne', lambda r, c, cmp, k=k, p=p:
+                           (premiere_trame(k, noms(p, r, c, cmp)), c), p, a.get(k), b.get(k), comparer)
+                continue
             JUGE.ecart('noms du produit', lambda r, c, cmp, p=p: (noms(p, r, c, cmp), c), p, a.get(k), b.get(k), comparer)
 
 

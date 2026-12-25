@@ -9,6 +9,9 @@
  *
  * Tout est rappelé dans la boucle libevent du demandeur ; seules les fonctions bloquantes de la
  * tranche 1 (inventaire, relecture du tampon, écriture RINEX) tournent dans un fil.
+ * Écart voulu avec le Rust : fichier journalier d'un flux GLONASS seul, dont les mesures ne portent pas la date.
+ * La trame qui finit la veille n'entre pas dans le nouveau jour, et une partie qui n'a que des époques du
+ * lendemain est effacée ici : la relecture les daterait du mauvais jour.
  * L'horloge est injectable (`st_rinex_clock`), le binaire rclone aussi (`STATION_RCLONE`). */
 #ifndef ST_RINEX_RUN_H
 #define ST_RINEX_RUN_H
@@ -16,6 +19,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "station/st_horloge.h"
 #include "station/st_rinex.h"
 
 struct event_base;
@@ -53,7 +57,9 @@ int st_rclone_outcome(bool success, const char *op, const void *out, size_t nout
 void st_rclone_cancel(st_rclone *r);
 
 /* ---- push_files ---------------------------------------------------------------------------- */
-/* Rappel : `errs` (n messages) rendus par `push_files` ; -2 si mémoire épuisée. */
+/* Rappel : `errs` (n messages) rendus par `push_files` ; -2 si mémoire épuisée. Écart voulu avec le
+ * Rust : le journal plein tourne (st_rinex_push_journal_rotate), et un journal en échec après un envoi
+ * réussi est seulement noté au journal du programme : l'envoi reste réussi. */
 typedef void (*st_push_cb)(void *arg, int rc, char **errs, size_t n);
 typedef struct st_push st_push;
 /* `push_files(bin, remote, day, files, journal_dir)` (délai rclone `timeout_ms`, 0 : 30 min). Si
@@ -128,6 +134,15 @@ void st_output_purge_limited(const char *dir, uint32_t keep_days, int64_t now_s,
 /* ---- Tâche de sortie (`run`) --------------------------------------------------------------- */
 typedef int64_t (*st_rinex_clock)(void *arg); /* ms Unix */
 
+/* Heure sûre (écart voulu avec le Rust, qui date tout avec l'horloge du moment). Le RTCM ne donne que
+ * l'heure dans la semaine : une horloge en retard de plusieurs jours range les mesures une semaine trop
+ * tôt. L'heure est sûre dès que le noyau la dit synchronisée (ou que son état est illisible), ou que
+ * les éphémérides du flux, qui portent le numéro de semaine, la confirment ; elle le reste ensuite.
+ * D'ici là rien n'est daté ni publié : les trames attendent sur disque (station-rinex/src/st_attente.h),
+ * puis sont datées avec l'heure devenue sûre. Au-delà de ST_RINEX_HEURE_ALERTE_MS, la sortie passe en
+ * erreur et le dit. Une horloge juste que rien ne confirme n'est pas sûre. */
+#define ST_RINEX_HEURE_ALERTE_MS 300000
+
 typedef struct {
     struct event_base *base;
     const st_rinex_settings *cfg; /* recopiée */
@@ -135,6 +150,8 @@ typedef struct {
     st_rinex_status *status;      /* appartient à l'appelant, mis à jour par la tâche */
     st_rinex_clock clock;         /* nullptr : horloge du système */
     void *clock_arg;
+    st_horloge_sonde heure; /* état de l'heure (st_horloge.h) ; nullptr : toujours sûre, comme le Rust */
+    void *heure_arg;
     uint32_t flush_ms;   /* 0 : 60 s (horaire) ou 1 h (quotidien), comme `flush_s` */
     uint32_t rclone_timeout_ms; /* 0 : 30 min */
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */
@@ -142,6 +159,10 @@ typedef struct {
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
+    /* Place insuffisante sur le disque de `dir` ? (nullptr : rempli à 97 % ou plus, comme l'alerte
+     * « disque plein »). Propre au C, voir « Purge » de st_rinex_run.c. */
+    bool (*low_space)(void *arg, const char *dir);
+    void *low_space_arg;
 } st_rinex_task_opts;
 
 typedef struct st_rinex_task st_rinex_task;
@@ -149,6 +170,10 @@ typedef struct st_rinex_task st_rinex_task;
 [[nodiscard]] st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o);
 /* Une trame du flux de la chaîne (copiée ; traitée dans l'ordre). 0 ou -2 (mémoire). */
 [[nodiscard]] int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n);
+/* Propre au C : les trames suivantes viennent de cette base voisine, prise en secours (nullptr : retour à la
+ * station de la chaîne). La période est coupée, et la partie du secours porte l'antenne, le récepteur et la
+ * position de cette base, vides s'ils ne sont pas déclarés. Déclaration recopiée. 0 ou -2 (mémoire). */
+[[nodiscard]] int st_rinex_task_station(st_rinex_task *t, const st_station_rewrite *voisine);
 /* `RecvError::Lagged(n)`. */
 void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis
@@ -162,7 +187,8 @@ bool st_rinex_task_finished(const st_rinex_task *t);
 void st_rinex_task_free(st_rinex_task *t);
 /* Arrêt du programme (SIGTERM), comme le processus Rust tué : la période en cours n'est ni
  * écrite ni publiée, son tampon reste pour la reprise au démarrage suivant ; une publication déjà
- * lancée est attendue. Puis libération. */
+ * lancée est attendue, un envoi rclone non : il est coupé, aucun autre ne part, et les tampons gardés
+ * sont renvoyés par la reprise du démarrage suivant. Puis libération. */
 void st_rinex_task_abandon(st_rinex_task *t);
 /* Propre au C (page Vigie Enregistrements, « Réessayer ») : la passe de reprise des périodes restées
  * en tampon (envoi en échec) est lancée tout de suite. Faux si la tâche n'est pas dans sa boucle

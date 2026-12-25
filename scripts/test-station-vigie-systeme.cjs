@@ -311,7 +311,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       // Fichier de mise à jour bidon : refusé par la Station avant toute écriture (page rechargée : le
       // relevé périodique ne la redessine pas entre le choix des fichiers et l'envoi).
       await ouvrir();
-      await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.from('pas une archive') });
+      await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
       await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
       attendus.add(422).add(400).add(403);
       await main.locator('[data-envoyer]').click();
@@ -320,6 +320,21 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
       eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + (await fr.locator('.app > .voile .res p').innerText()).trim() + ' »)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
+      // Même envoi, session terminée entre-temps : refusé dès les en-têtes (413), et la page dit quoi faire.
+      const biscuits = await ctx.cookies();
+      if (biscuits.length) {
+        await ouvrir();
+        await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
+        await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
+        attendus.add(413);
+        await main.locator('[data-envoyer]').click();
+        await ctx.clearCookies();
+        await fr.locator('dialog[open] [data-oui]').click();
+        await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
+        ok((await fr.locator('.app > .voile .res p').innerText()).includes('session terminée'), 'envoi, session terminée : refusé, la raison est dite');
+        await ctx.addCookies(biscuits);
+        await fr.locator('.app > .voile [data-fermer]').first().click();
+      } else ok(false, 'envoi, session terminée : aucune session dans cet essai');
       const os = await lire('/api/system/os');
       if (!os.available) ok(await main.locator('[data-os]').first().isDisabled(), 'système d\'exploitation : service absent, boutons éteints');
     }
@@ -386,7 +401,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq(await etiquette('Disques'), sys.storage.disks.length ? null : 'Vide', 'disques : étiquette d\'état selon l\'inventaire (contre-épreuve si des disques sont là)');
       const cfg = await lire('/api/settings');
       const out = cfg.pipelines[0].outputs.find((x) => x.kind === 'file');
-      eq(await main.locator('#garderRtcm').inputValue(), String(out.keep_days), 'conservation RTCM : celle de la sortie');
+      eq(await main.locator('[data-rinex="0"]').first().inputValue(), String(out.keep_days), 'conservation RTCM : celle de la sortie');
       ok(await main.locator('#garderRinex').isDisabled(), 'RINEX (aucune sortie) : éteint');
       // Journaux de la Station (propre au C) : durée enregistrée sans redémarrage, relue, notée.
       ok(!(await main.locator('#garderJournaux').isDisabled()), 'journaux de la Station : champ actif');
@@ -399,7 +414,12 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq((await rq.post(base + '/api/vigie/settings', { data: { journaux_jours: 3 } })).status(), 422, 'journaux : 3 jours refusé par la Station (422)');
       await main.locator('#garderJournaux').fill('30');
       await main.locator('[data-enregistrer]').click();
-      await fr.locator('.app > .voile .res h2').waitFor();
+      // Sans limite puis 30 jours : des lignes seront ôtées, la page le dit et attend la confirmation.
+      await dlg().locator('[data-ok]').waitFor({ timeout: 20000 });
+      ok((await dlg().innerText()).includes('lignes de plus de 30 jours'), 'journaux raccourcis : annoncé avant l\'envoi');
+      ok((await lire('/api/vigie/settings')).journaux_jours !== 30, 'journaux raccourcis : rien enregistré avant la confirmation');
+      await dlg().locator('[data-ok]').click();
+      await fr.locator('.app > .voile .res h2').filter({ hasText: 'Durées enregistrées' }).waitFor();
       ok((await fr.locator('.app > .voile .res').innerText()).includes('gardés 30 jours'), 'journaux : 30 jours enregistrés (fenêtre)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
       eq((await lire('/api/vigie/settings')).journaux_jours, 30, 'journaux : 30 jours relus (/api/vigie/settings)');
@@ -436,15 +456,22 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await dlg().locator('[data-fermer]').first().click();
       {
         // Durée de conservation : la Station applique, redémarre, revient ; les autres champs restent.
-        await main.locator('#garderRtcm').fill(String(out.keep_days - 1));
-        relance = true;
+        // Un champ par récepteur : seul le premier change, l'autre garde sa durée.
+        const autre = cfg.pipelines[1], i2 = autre.outputs.find((x) => x.kind === 'file');
+        eq(await main.locator('[data-rinex="0"]').count(), cfg.pipelines.length, 'conservation : un champ par récepteur');
+        await main.locator('[data-rinex="0"]').first().fill(String(out.keep_days - 1));
         await main.locator('[data-enregistrer]').click();
+        await dlg().locator('[data-ok]').waitFor({ timeout: 20000 });
+        ok((await dlg().innerText()).includes(out.keep_days + ' → ' + (out.keep_days - 1) + ' jours'), 'conservation raccourcie : annoncée avant l\'envoi');
+        relance = true;
+        await dlg().locator('[data-ok]').click();
         await fr.locator('.app > .voile .res h2').filter({ hasText: 'Durées enregistrées' }).waitFor({ timeout: 120000 });
         ok(true, 'conservation : enregistrée, Station revenue');
         relance = false;
         await connexion();
         const apres = (await lire('/api/settings')).pipelines;
-        ok(apres.every((p) => p.outputs.find((x) => x.kind === 'file').keep_days === out.keep_days - 1), 'conservation : ' + (out.keep_days - 1) + ' jours sur chaque sortie (/api/settings)');
+        eq(apres[0].outputs.find((x) => x.kind === 'file').keep_days, out.keep_days - 1, 'conservation : ' + (out.keep_days - 1) + ' jours pour le récepteur changé (/api/settings)');
+        eq(apres[1].outputs.find((x) => x.kind === 'file').keep_days, i2.keep_days, 'conservation : durée de l\'autre récepteur gardée');
         ok(apres.every((p) => /^archives-/.test(p.outputs.find((x) => x.kind === 'file').dir)), 'conservation : dossier de chaque sortie gardé');
       }
       {

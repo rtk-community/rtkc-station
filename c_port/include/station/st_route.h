@@ -138,6 +138,16 @@ void st_sink_free(st_sink *s);
 
 /* ---- route ------------------------------------------------------------------------------- */
 typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
+/* Écart voulu avec la Station Rust : jamais les mesures de deux antennes sous un même identifiant.
+ *   1. Le complément est à l'arrêt tant que l'entrée active est le secours d'une chaîne qui n'a pas le
+ *      même groupe d'antenne, ou un secours lu directement (son antenne n'est pas déclarée). Le Rust
+ *      continue d'ajouter les constellations qui manquent.
+ *   2. Quand aucune entrée n'était active, la première trame d'une entrée prise sur une autre chaîne
+ *      part déjà avec la position et l'identifiant de cette entrée (le Rust l'envoie avec ceux de la
+ *      chaîne).
+ * `st_mode_herite_set(true)` (essais de parité seulement) rend le comportement du Rust ; l'essai de
+ * parité rejoue chaque cas dans les deux comportements et n'admet de différence que dans ces deux
+ * situations (h_chaines.c). */
 typedef struct st_router st_router;
 /* Chaîne `p` de la configuration `cfg` (empruntées). `ps` : état de la chaîne (st_shared), mis à
  * jour par le routeur ; `emit` : trame traitée vers les sorties (`btx`) ; `raw` : trame brute du
@@ -160,5 +170,9 @@ bool st_router_has_complete(const st_router *r);
  * première entrée tant qu'aucune n'est active ; nullptr si aucune. `*borrowed` : c'est celle d'une
  * autre chaîne, dont l'entrée est prise. */
 const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed);
+/* Dans le rappel d'émission (propre au C) : déclaration de la base voisine dont vient la trame, nullptr si elle
+ * vient de l'antenne de la chaîne. La dernière trame d'un secours est encore de la base voisine, alors que
+ * l'entrée active est déjà la suivante. */
+const st_station_rewrite *st_router_voisine(const st_router *r);
 
 #endif

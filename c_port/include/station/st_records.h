@@ -50,6 +50,10 @@ void st_record_close(st_record *r);
 /* `resolve(cfg, base, pipeline, index, rel)`. */
 [[nodiscard]] st_rec_status st_records_resolve(const st_config *cfg, const char *base, const char *pipeline,
                                                size_t index, const char *rel, st_record *out, ge_ds *err);
+/* Propre au C (écart voulu : le Rust supprime) : `rel` est-il en cours d'écriture à `now_s` (s Unix) ?
+ * Vrai pour le jour UTC en cours (AAAAMMJJ) et pour son fichier RTCM de l'heure (AAAAMMJJ/HH.rtcm3,
+ * ou HH-2.rtcm3… quand il continue à côté d'un fichier déjà là). */
+bool st_records_in_progress(const char *rel, int64_t now_s);
 /* `delete(path)` : octets libérés dans *freed. */
 [[nodiscard]] st_rec_status st_records_delete(int dirfd, const char *name, uint64_t *freed, ge_ds *err);
 

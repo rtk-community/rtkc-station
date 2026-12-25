@@ -57,6 +57,22 @@ const quantieme = (ms) => { const d = new Date(ms); return String(Math.floor((Da
 const MDP = 'essai-vigie-enregistrements-' + process.pid;
 const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tests', 'data', 'tlsg-galileo-extrait.rnx');
 
+// Période lue dans le nom : les parties suivantes (« -2 ») ont celle de la première.
+{
+  const page = path.join(__dirname, '..', 'c_port', 'station-reseau', 'vigie', 'enregistrements.js');
+  const src = fs.readFileSync(page, 'utf8');
+  const f = /function periodeDe\(nom, day\) \{[\s\S]*?\n  \}\n/.exec(src);
+  ok(f, 'fonction periodeDe trouvée');
+  const periodeDe = new Function(f[0] + 'return periodeDe;')();
+  for (const [un, deuxieme] of [
+    ['BASE00FRA_R_20263361500_01H_01S_MO.rnx.gz', 'BASE00FRA_R_20263361500_01H-2_01S_MO.rnx.gz'],
+    ['BASE00FRA_R_20263360000_01D_MN.rnx', 'BASE00FRA_R_20263360000_01D-12_MN.rnx'], ['15.rtcm3', '15-2.rtcm3']]) {
+    const p = periodeDe(un, '20261202');
+    ok(p && p.end > p.start, 'période de ' + un);
+    eq(JSON.stringify(periodeDe(deuxieme, '20261202')), JSON.stringify(p), 'même période pour ' + deuxieme);
+  }
+}
+
 (async () => {
   const a = args();
   const base = a.station;
@@ -241,10 +257,12 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
       }
       return r.continue();
     });
+    // Fichiers de la veille préparés par l'essai : la Station peut écrire en plus celui de l'heure en cours.
+    const qcVeille = '[data-qc*="|' + jh + '/"]';
     const details = direct.locator('main #enr-jours');
     await direct.goto(base + '/vigie/enregistrements-r1.html#enr-jours');
     await details.waitFor();
-    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci R1 : contrôle disponible pour chaque fichier de la journée');
+    eq(await details.locator(qcVeille + ':visible').count(), 3, 'raccourci R1 : contrôle disponible pour chaque fichier de la journée');
     ok(await details.evaluate(s => document.activeElement === s && s.getBoundingClientRect().top < innerHeight),
       'raccourci R1 : focus dans la zone des journées');
     const groupe = details.locator('[data-supprsel="' + id1 + '|' + sortie.index + '"]');
@@ -255,8 +273,8 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await details.waitFor();
     eq(await details.locator('[data-qc]').count(), 0, 'vue ordinaire : journées repliées');
     await direct.goto(base + '/vigie/enregistrements.html#enr-jours');
-    await details.locator('[data-qc]').first().waitFor();
-    eq(await details.locator('[data-qc]:visible').count(), 3, 'raccourci sur place : journées ouvertes sans changement de page');
+    await details.locator(qcVeille).first().waitFor();
+    eq(await details.locator(qcVeille + ':visible').count(), 3, 'raccourci sur place : journées ouvertes sans changement de page');
     eq(actions.length, 0, 'accès direct : aucun traitement ou changement automatique');
     await direct.close();
 
@@ -268,11 +286,11 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     ok(/1 h manquante/.test(jTxt) && jTxt.includes('12:00–13:00'), 'jours : heure manquante signalée (12:00–13:00 UTC)');
     await ouvrirJ.click();
     await attendre(() => document.querySelectorAll('[data-lang="fr"] [data-qc]').length >= 3, 'fichiers du jour ouverts');
-    eq(await jours.locator('[data-qc]').count(), 3, 'jour ouvert : trois fichiers RINEX, chacun avec « Contrôler »');
-    const idQ = (await jours.locator('[data-qc]').first().getAttribute('data-qc'));
+    eq(await jours.locator(qcVeille).count(), 3, 'jour ouvert : trois fichiers RINEX, chacun avec « Contrôler »');
+    const idQ = (await jours.locator(qcVeille).first().getAttribute('data-qc'));
     const pq = idQ.split('|');
     const qc = await lire('/api/records/check?' + new URLSearchParams({ pipeline: pq[0], index: pq[1], path: pq.slice(2).join('|') }));
-    await jours.locator('[data-qc]').first().click();
+    await jours.locator(qcVeille).first().click();
     await jours.locator('[data-qc-res]').waitFor({ timeout: 30000 });
     const qTxt = await jours.locator('[data-qc-res]').innerText();
     ok(qTxt.startsWith(qc.conform ? 'Conforme au format RINEX ' + qc.version : 'Non conforme au format RINEX ' + qc.version + ' : ' + qc.errors + ' erreur'), 'contrôle RINEX : verdict et version de /api/records/check (« ' + qTxt.split('\n')[0] + ' »)');
@@ -294,6 +312,18 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await fr.locator('.dlg [data-oui]').click();
     await attendre(() => /supprimé \(/.test(document.querySelector('[data-lang="fr"] #enr-jours').innerText), 'suppression');
     ok(!fs.existsSync(path.join(dj, cible)), 'suppression d\'un fichier (POST /api/records/delete) : fichier effacé du disque');
+
+    // Jour en cours (UTC) : ni choix ni bouton, et la Station refuse aussi la demande directe.
+    const jc = jourUtc(Date.now());
+    const enCours = rec.recordings.find((s) => s.pipeline === id1 && s.kind === 'rtcm' && s.days.some((j) => j.day === jc));
+    ok(enCours, 'jour en cours : présent dans la sortie RTCM');
+    const cleC = id1 + '|' + enCours.index;
+    ok(await jours.locator('[data-suppr="' + cleC + '|' + jc + '"]').isDisabled() && await jours.locator('[data-sel="' + cleC + '|' + jc + '"]').isDisabled(),
+      'jour en cours : suppression et choix désactivés');
+    ok((await jours.innerText()).includes('suppression impossible avant demain'), 'jour en cours : raison écrite');
+    const rs = await ctx.request.post(base + '/api/records/delete', { headers: { Origin: base }, data: { pipeline: id1, index: enCours.index, path: jc } });
+    const refus = [rs.status(), (await rs.json()).code];
+    eq(refus.join(' '), '409 recording_in_progress', 'jour en cours : suppression refusée par la Station');
 
     // Sélection de jours : le jour d'hier de la sortie RINEX.
     const cle = idQ.split('|').slice(0, 2).join('|');
