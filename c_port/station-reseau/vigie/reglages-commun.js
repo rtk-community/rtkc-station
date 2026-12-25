@@ -122,7 +122,7 @@ var VR = (function () {
     return lg === "fr" ? s.replace(".", ",") : s;
   }
   function lireNombre(s) {
-    var t = String(s === null || s === undefined ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
+    var t = String(s === null || s === undefined ? "" : s).trim().replace(",", ".");
     if (t === "" || !/^[-+]?\d*\.?\d+(e[-+]?\d+)?$/i.test(t)) { return null; }
     var n = Number(t);
     return isFinite(n) ? n : null;
