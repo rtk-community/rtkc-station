@@ -107,13 +107,14 @@ jobs:
       - name: Clé de publication et vérification à l'installation
         env:
           PUBLIER: ${{ steps.version.outputs.publier }}
+          CIBLE: ${{ steps.version.outputs.version }}
         run: |
           set -eu
           openssl version
           python3 -I tools/signature_publication.py --essai
           python3 -I tools/test_manifestes.py
           if [ "$PUBLIER" = true ]; then
-            if ! python3 -I tools/signature_publication.py depot --exiger; then
+            if ! python3 -I tools/signature_publication.py depot --exiger --version "$CIBLE"; then
               echo "::error::clé de publication absente ou incohérente : aucune version n'est créée (docs/publication.md § 2)"
               exit 1
             fi
@@ -375,7 +376,7 @@ jobs:
           export PATH=/usr/bin:/bin
           unset BASH_ENV ENV LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONSTARTUP PYTHONHOME OPENSSL_CONF OPENSSL_MODULES
           test -x /usr/bin/python3 && test -x /usr/bin/openssl
-          if ! /usr/bin/python3 -I tools/signature_publication.py depot --exiger; then
+          if ! /usr/bin/python3 -I tools/signature_publication.py depot --exiger --version "$VERSION"; then
             echo "::error::clé de publication absente ou incohérente dans le dépôt : rien n'est signé, rien n'est créé"
             exit 1
           fi
