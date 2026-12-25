@@ -30,6 +30,7 @@ struct st_shared {
     size_t n_owned;
     st_input_status **inputs;
     st_output_status **outputs;
+    char important[96];
     sj *corrections, *advice;
     st_hub_link **links; /* liaisons au hub en marche (empruntées), ou nullptr */
     size_t n_links;
@@ -254,6 +255,14 @@ bool st_shared_hub_agents(const st_shared *s, bool *linked, const sj **fleet, co
     st_hub_link_agents_view(s->links[0], linked, fleet, verdict, verdict_n);
     return true;
 }
+
+void st_shared_important(st_shared *s,const char *version){
+    size_t n=version?strlen(version):0;
+    if(n>=sizeof s->important)n=0;
+    if(n)memcpy(s->important,version,n);
+    s->important[n]=0;
+}
+const char *st_shared_update_alert(const st_shared *s){return s&&*s->important?s->important:nullptr;}
 
 sj *st_shared_notices(const st_shared *s,const sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise){
     sj *out=sj_arr();

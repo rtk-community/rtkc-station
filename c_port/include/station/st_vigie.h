@@ -101,6 +101,7 @@ typedef struct {
      * défaut, REGLES.md § 7) : par défaut aucune offre du hub ne s'installe sans l'accord de
      * l'administrateur ; l'installation automatique est un choix (« correctifs » ou « toutes »).
      * Journaux bornés en taille seulement. */
+    bool update_check_daily;
     char maj_canal[8];  /* "" (aucun choix : ce que le hub propose), "stable" ou "essai" */
     char maj_auto[12];  /* "jamais" (défaut : l'offre attend l'accord), "correctifs" ou "toutes" */
     int maj_creneau;    /* minute locale du créneau de nuit (60, 180, 300) ; -1 : fenêtre du hub */

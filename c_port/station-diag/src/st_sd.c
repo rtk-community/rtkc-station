@@ -583,6 +583,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
             sj_free(snap);
         }
     }
+    o->hub.important=st_shared_update_alert(s->shared);
     return k->ok;
 }
 

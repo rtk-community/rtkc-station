@@ -1035,6 +1035,11 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
             st_strdup(hub),nullptr,nullptr,0,nullptr,0);
         free(d.key);d.key=fmt("%s@%s:%s",cl,chain,hub);dpush(&dv,d);
     }
+    if(o->hub.important){
+        st_ag_diag d=mk("maj.importante",nullptr,0,"critical",1.0,fmt("Version %s : mise à jour importante",o->hub.important),
+            st_strdup("Consulter Système, Mises à jour"),nullptr,nullptr,0,nullptr,0);
+        free(d.key);d.key=fmt("maj.importante@%s",o->hub.important);dpush(&dv,d);
+    }
     /* 7. Contexte du réseau */
     const st_ag_fleet *fc = o->hub.fleet;
     for (size_t k = 0; fc && dv.ok && k < dv.n; k++) {

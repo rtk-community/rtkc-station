@@ -635,3 +635,17 @@ dans une conversation ou un journal, compte GitHub compromis, doute sérieux) :
 
 Une copie ancienne d'`install.sh` gardée sur une machine continue d'accepter l'ancienne clé :
 c'est pour cela qu'il faut l'annoncer, et toujours reprendre le script dans le dépôt.
+
+## Manifeste de mise à jour en ligne
+
+À côté de la note Markdown, préparer le fichier `docs/notes-de-version/X.Y.Z.json` avec le même numéro, suffixe de candidate compris.
+
+```json
+{"severity":"normal","fr":["Résumé de la version."],"en":["Release summary."]}
+```
+
+Choisir explicitement `normal`, `security` pour une correction de sécurité ou `serious` pour un défaut grave. Le flux s’arrête si la gravité manque. Prévoir une à trois lignes par langue.
+
+Dans la tâche protégée, chaque archive donne un fichier `rtkc-station-<arch>.manifest.json` de 6 000 octets au plus. Le champ `signature` porte sur le champ `manifest` en UTF-8 compact à clés triées. La signature couvre l’édition, l’architecture, la version, les notes, la gravité, la taille et l’empreinte SHA-256 du programme, ainsi que celles de son archive. Les trois manifestes rejoignent les cinq fichiers existants.
+
+Le premier passage à une version disposant du bouton utilise la procédure habituelle. Le bouton remplace uniquement le programme. Une version modifiant le lanceur ou le service doit le préciser dans ses notes et demander le passage par `mettre-a-jour.sh`. Le réglage d’installation automatique reste réservé au hub.

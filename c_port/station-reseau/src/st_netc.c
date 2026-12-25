@@ -235,6 +235,9 @@ typedef struct {
     unsigned timeout_s;
     int64_t fin_ms;     /* échéance du délai total (horloge monotone) */
     size_t limit;       /* 0 : début du corps des réponses refusées ; sinon corps entier borné */
+    size_t streamed;
+    bool (*sink)(void *,const uint8_t *,size_t);
+    void *sink_arg;
     /* corps */
     int framing; /* 0 fin de connexion, 1 longueur, 2 morceaux, 3 aucun */
     uint64_t remain;
@@ -642,6 +645,11 @@ header:
 
 static void keep(hcall *c, const uint8_t *p, size_t n)
 {
+    if(c->sink&&c->r.status==200){
+        if(c->r.too_large||n>c->limit-c->streamed||!c->sink(c->sink_arg,p,n))c->r.too_large=true;
+        else c->streamed+=n;
+        return;
+    }
     if (c->limit) {
         if (n > c->limit - (c->r.body.len < c->limit ? c->r.body.len : c->limit)) {
             c->r.too_large = true;
@@ -776,6 +784,7 @@ static void h_read(struct bufferevent *bev, void *arg)
             h_finish(c);
             return;
         }
+        if(c->sink&&c->r.status!=200){h_finish(c);return;}
         if (c->limit && c->r.has_content_length && c->r.content_length > c->limit) {
             c->r.too_large = true;
             h_finish(c);
@@ -819,6 +828,7 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
     c->ctx_own = rq->tls_ctx;
     c->timeout_s = rq->timeout_s ? rq->timeout_s : TOTAL_TIMEOUT_S;
     c->limit = rq->limit;
+    c->sink=rq->sink;c->sink_arg=rq->sink_arg;
     c->defer = event_new(base, -1, 0, h_defer_cb, c);
     c->total = evtimer_new(base, h_total_cb, c);
     c->conn_t = evtimer_new(base, h_conn_timeout, c);

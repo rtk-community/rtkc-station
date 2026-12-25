@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.
+
 - Accueil. La Station signale les quarantaines, les écarts de position et les messages du hub. Elle vérifie les mesures et empêche de répéter une correction déjà envoyée.
 
 - Image système. Une recette construit une image Debian 13 à copier sur une carte microSD, avec la Station déjà installée, pour Raspberry Pi 3B à 5 et Orange Pi Zero 3 : réseau par câble, compte Linux d'origine `basegnss` (mot de passe `basegnss!`, public, à changer avec `passwd`), SSH depuis le réseau local seulement, code de l'assistant lu par SSH, ou sur l'écran d'un Raspberry Pi, correctifs de Debian automatiques sans redémarrage ([guide](docs/images.md)). Rien n'est publié. Démarrage essayé dans un émulateur seulement, sur aucune vraie carte

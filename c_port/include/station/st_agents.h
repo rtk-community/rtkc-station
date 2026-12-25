@@ -81,6 +81,7 @@ typedef struct {
     bool configured, has_linked, linked;
     const st_ag_fleet *fleet;     /* nullable */
     const sj *notices, *unknown;
+    const char *important;
     const char *position_verdict; /* nullable */
 } st_ag_hub;
 

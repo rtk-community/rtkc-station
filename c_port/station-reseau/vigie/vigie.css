@@ -303,3 +303,7 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
 .app.light:not(.cb) .avis:is(.critique,.regarder) .ai{color:var(--ink)}
 .app:not(.cb) .avis:is(.critique,.regarder) .ap{color:var(--ink)}
 .avis,.suite{overflow-wrap:anywhere}.avis a.ab{text-decoration:none}.suite .ab{white-space:normal}.avis .af>div{min-width:0}
+
+.pile-maj{display:flex;flex-direction:column;gap:14px;min-width:0;font-size:14px;line-height:1.6;overflow-wrap:anywhere}
+.pile-maj p,.pile-maj ul{margin:0}.pile-maj ul{padding-left:20px}.pile-maj .avis{padding:12px 14px}
+.point-maj{position:absolute;top:3px;right:3px;width:11px;height:11px;background:#F5C518;border:1px solid var(--ink);border-radius:50%}

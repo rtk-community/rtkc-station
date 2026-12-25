@@ -46,6 +46,9 @@ Sous-commandes :
 Aucune bibliothèque hors de la distribution standard de Python ; openssl 3 en ligne de commande.
 """
 import argparse
+import hashlib
+import json
+import tarfile
 import base64
 import os
 import re
@@ -582,11 +585,64 @@ def essai():
     return 1 if fautes else 0
 
 
+def manifestes(a):
+    """Le texte et les empreintes signés sont les seules données proposées à la Station."""
+    try:
+        meta = json.loads(Path(a.notes).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refus("gravité et résumés de la version absents ou illisibles") from e
+    if not isinstance(meta, dict) or meta.get("severity") not in ("normal", "security", "serious"):
+        raise Refus("gravité absente ou invalide (normal, security ou serious)")
+    for lang in ("fr", "en"):
+        lines = meta.get(lang)
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 3 or not all(
+                isinstance(s, str) and s.strip() and s.isprintable() for s in lines):
+            raise Refus(f"résumé {lang} attendu sur une à trois lignes")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?", a.version):
+        raise Refus("version invalide")
+    dest = Path(a.dossier)
+    for cpu in ("aarch64", "armv7", "x86_64"):
+        arch = cpu + "-musl"
+        base = f"rtkc-station-c-{a.version}-{cpu}-unknown-linux-musl"+("eabihf" if cpu == "armv7" else "")
+        archive = dest / (base + ".tar.gz")
+        if not 0 < archive.stat().st_size <= 128*1024**2:
+            raise Refus("taille du paquet invalide")
+        with tarfile.open(archive, "r|gz") as t:
+            programme = None
+            for member in t:
+                if member.name != base+"/rtkc-station":
+                    continue
+                if programme is not None or not member.isfile() or not 0 < member.size <= 128*1024**2:
+                    raise Refus("programme dupliqué ou invalide")
+                programme = t.extractfile(member).read()
+            if not programme:
+                raise Refus("programme absent")
+        m = dict(edition="station", arch=arch, version=a.version, severity=meta["severity"],
+                 notes={k: meta[k] for k in ("fr", "en")}, size=len(programme),
+                 sha256=hashlib.sha256(programme).hexdigest(), archive_size=archive.stat().st_size,
+                 archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+
+        def compact(value):
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+        with tempfile.TemporaryDirectory() as temp:
+            data, sig = Path(temp)/"data", Path(temp)/"signature"
+            data.write_bytes(compact(m))
+            signer(a.cle_privee, data, sig, a.cle_publique)
+            body = compact({"manifest": m, "signature": sig.read_text().strip()})
+        if len(body) > 6000:
+            raise Refus("manifeste supérieur à 6 000 octets")
+        (dest / f"rtkc-station-{arch}.manifest.json").write_bytes(body)
+
+
 def main():
     if sys.argv[1:] == ["--essai"]:
         return essai()
     ap = argparse.ArgumentParser(description="Signature des paquets publiés de la Station (voir l'en-tête du fichier).")
     sp = ap.add_subparsers(dest="commande", required=True)
+    ma = sp.add_parser("manifestes")
+    for option in ("cle-privee", "cle-publique", "notes", "dossier", "version"):
+        ma.add_argument("--"+option, required=True)
     s = sp.add_parser("signer")
     s.add_argument("--cle-privee", required=True)
     s.add_argument("--fichier", required=True)
@@ -603,7 +659,9 @@ def main():
     dp.add_argument("racine", nargs="?", default=str(Path(__file__).resolve().parent.parent))
     a = ap.parse_args()
     try:
-        if a.commande == "signer":
+        if a.commande == "manifestes":
+            manifestes(a)
+        elif a.commande == "signer":
             publique = signer(a.cle_privee, a.fichier, a.sortie, a.cle_publique)
             print(f"signé : {a.sortie} (clé publique {publique})")
         elif a.commande == "verifier":

@@ -51,6 +51,9 @@ def numero(racine):
     return n
 
 
+import json
+
+
 def decider(racine, ref):
     """Rend (etiquette, version, programme, candidate, publier) ou lève Refus."""
     n = numero(racine)
@@ -73,6 +76,12 @@ def decider(racine, ref):
         raise Refus(f"CHANGELOG.md illisible : {e}") from e
     if not re.search(r"(?<![\w.-])" + re.escape(version) + r"(?![\w.-])", journal):
         raise Refus(f"CHANGELOG.md ne cite pas la version {version}")
+    try:
+        meta = json.loads(notes.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refus(f"gravité et résumés absents ou illisibles dans {notes.with_suffix('.json').name}") from e
+    if not isinstance(meta, dict) or meta.get("severity") not in ("normal", "security", "serious"):
+        raise Refus("gravité absente ou invalide (normal, security ou serious)")
     return etiquette, version, version, m.group(2) is not None, True
 
 
@@ -86,6 +95,7 @@ def essai():
         (r / "c_port/station/VERSION").write_text(numero_ + "\n", encoding="utf-8")
         (r / "docs/notes-de-version").mkdir(parents=True)
         for v in notes:
+            (r / "docs/notes-de-version" / f"{v}.json").write_text(json.dumps({"severity": "normal", "fr": ["Note"], "en": ["Note"]}))
             (r / "docs/notes-de-version" / f"{v}.md").write_text("# Notes\n", encoding="utf-8")
         (r / "CHANGELOG.md").write_text(journal, encoding="utf-8")
         return r

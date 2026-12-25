@@ -66,6 +66,8 @@ typedef struct {
     unsigned timeout_s;   /* délai total (0 : 20 s) */
     void *tls_ctx;        /* racines données (st_netc_ca_new), nullptr : magasin du système */
     size_t limit;         /* 0 : début du corps des réponses refusées ; sinon corps entier, borné */
+    bool (*sink)(void *,const uint8_t *,size_t); /* corps 200 vers le fichier de données */
+    void *sink_arg;
     bool no_user_agent;   /* aucun en-tête user-agent (client reqwest sans `user_agent`) */
 } st_http_req;
 

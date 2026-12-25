@@ -49,7 +49,29 @@ suite:{
  place_t:["Tout est en place","Everything is in place"],place_x:["Ne changez rien. L'avertissement part seul si l'écart disparaît. S'il reste demain, parlez-en à l'opérateur du hub.","Change nothing. The warning goes away by itself if the offset does. If it is still there tomorrow, talk to the hub operator."],place_b:["Voir l'écart mesuré","See the measured offset"],
  rien:["Rien n'a été modifié dans la Station.","Nothing was changed in the Station."],fermer:["Fermer","Close"],
 },
-};
+maj:{b_normale:["Version {v} disponible.","Version {v} available."],b_securite:["Version {v} : corrige une faille de sécurité.","Version {v}: fixes a security flaw."],b_grave:["Version {v} : corrige un défaut grave.","Version {v}: fixes a serious defect."],
+ b_voir:["Voir la mise à jour","See the update"],
+ intro:["Les nouvelles versions viennent de GitHub ou du hub. Rien ne s'installe sans votre accord.","New versions come from GitHub or from the hub. Nothing is installed without your approval."],
+ t:["Version {v} disponible","Version {v} available"],meta:["publiée le {d}","published on {d}"],service:["En service : {v}.","Running: {v}."],
+ effet:["La diffusion s'arrête un moment au redémarrage. La version {v} est gardée : la Station y revient seule si la nouvelle ne marche pas.","Broadcasting stops for a moment during the restart. Version {v} is kept: the Station goes back to it by itself if the new one does not work."],
+ bouton:["Mettre à jour","Update"],chercher:["Chercher maintenant","Check now"],cherche_le:["Dernière recherche : {q}.","Last check: {q}."],
+ jour:["Chercher une fois par jour","Check once a day"],jour_x:["Interroge GitHub. Prévient seulement, n'installe rien.","Asks GitHub. Only notifies, installs nothing."],
+ conf_t:["Mettre à jour vers la {v} ?","Update to {v}?"],annuler:["Annuler","Cancel"],
+ cours_t:["Mise à jour vers la {v}","Updating to {v}"],cours_m:["étape {i} sur 5","step {i} of 5"],
+ s1:["Téléchargement depuis GitHub","Download from GitHub"],s2:["Contrôle de la signature","Signature check"],s3:["Essai du nouveau programme","Trial of the new program"],s4:["Installation et redémarrage","Installation and restart"],s5:["Contrôle après redémarrage","Check after restart"],
+ fait:["fait","done"],encours:["en cours","in progress"],avenir:["à venir","to come"],echec:["échec","failed"],
+ n1:["Quelques minutes selon votre connexion. La base diffuse normalement.","A few minutes depending on your connection. The base broadcasts normally."],
+ n4:["La page se reconnecte seule.","The page reconnects by itself."],
+ n5:["La base diffuse. De 1 à 5 min pour confirmer ; sinon, retour seul à la {v}.","The base is broadcasting. 1 to 5 min to confirm; otherwise it goes back to {v} by itself."],
+ couper:["Ne coupez pas le courant.","Do not cut the power."],
+ e_t:["La mise à jour n'a pas été faite","The update was not done"],e_sig:["La signature du fichier est mauvaise : il a été refusé. La {v} continue de tourner, rien n'a changé.","The file signature is wrong: it was refused. {v} keeps running, nothing changed."],
+ e_net:["GitHub ne répond pas. La {v} continue de tourner. Réessayez plus tard, ou installez depuis un fichier, plus bas.","GitHub does not answer. {v} keeps running. Try again later, or install from a file, below."],
+ e_retour:["La nouvelle version ne marchait pas : la Station est revenue seule à la {v}.","The new version did not work: the Station went back to {v} by itself."],
+ reessayer:["Réessayer","Try again"],ok:["Version {v} installée et confirmée.","Version {v} installed and confirmed."],
+ aucune_t:["Vous avez la dernière version","You have the latest version"],
+ jamais_t:["Pas encore cherché","Not checked yet"],
+ cont:["Station en conteneur : la mise à jour se fait en changeant d'image.","Station in a container: update by changing the image."],
+}};
  var esc=function(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")};
  var I={warn:'<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',stop:'<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2z"/><path d="M12 7.5v5.5M12 16v.3"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5.500M12 7.500v.3"/>',down:'<path d="M12 3v12M7 10.500l5 5 5-5M4 20.500h16"/>',check:'<circle cx="12" cy="12" r="9"/><path d="m8 12.500 2.800 2.800L16.200 9.500"/>',inc:'<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.300-1 .8-1 1.700M12 16.500v.3"/>',retry:'<path d="M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6"/>',arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>'};
  var ico=function(n,s,c){return '<svg aria-hidden="true" width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" style="stroke:'+(c||"currentColor")+';flex:none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+I[n]+"</svg>"};
@@ -79,7 +101,11 @@ suite:{
   var a=x.enu||[],h=cm(Math.hypot(a[0],a[1]),lg),u=cm(a[2],lg);
   var dim=a.length?t("dimension",{h:h,v:u}):"—";
   var o={niv:niv,autres:others,boutons:link,lignes:[],pied:x.hub?t("du_hub",{hub:x.hub.replace(/^https?:\/\//,"")}):""};
-  if(k==="advice"){
+  if(k==="update"){
+    var m=tx("maj",lg);
+    o.titre=m(x.severity==="security"?"b_securite":x.severity==="serious"?"b_grave":"b_normale",{v:x.version});
+    o.lignes=[(x.notes[lg]||[]).join(" ")];o.boutons=lien(m("b_voir"),"systeme-maj.html");
+  }else if(k==="advice"){
     o.titre=en?"Stream advice":"Conseil sur le flux";o.lignes.push(x.message);
     o.boutons=lien(en?"See links":"Voir les liaisons","etat-liaisons.html");
   }else if(k==="message"){
@@ -157,5 +183,5 @@ suite:{
   var x=notices(d).find(function(z){return z.chain===id&&z.measured_at})||{};
   var et=function(k,o){return "<li>"+esc(s(k,o))+"</li>"};
   return '<div class="voile"><div class="dlg suite" role="dialog" aria-modal="true" aria-label="'+esc(s("titre"))+'"><h2>'+esc(s("titre"))+"</h2><p>"+esc(s("intro"))+"</p><h3>"+esc(s("mesures"))+'</h3><table><thead><tr>'+col.map(function(x){return "<th>"+esc(x)+"</th>"}).join("")+"</tr></thead><tbody>"+r.map(function(x){return "<tr>"+x.map(function(y,i){return "<td>"+esc(y)+"</td>"}).join("")+"</tr>"}).join("")+'</tbody></table><p class="pt">'+esc(s("accord",{n:x.neighbours||"—",age:age(x.measured_at,lg)}))+"</p><h3>"+esc(s("a_voir"))+"</h3><ul>"+et("e1")+et("e2",{ant:p.antenna||"—",h:Number.isFinite(p.antenna_height_m)?Vigie.nombre(p.antenna_height_m,lg,2)+" m":"—"})+et("e3")+'</ul><div class="deux"><div><h3>'+esc(s("bouge_t"))+"</h3><p>"+esc(s("bouge_x"))+"</p>"+b(s("bouge_b"),1,"data-ask")+"</div><div><h3>"+esc(s("place_t"))+"</h3><p>"+esc(s("place_x"))+"</p>"+b(s("place_b"),0,"data-fermer")+'</div></div><div class="pied"><span class="pt" style="flex:1 1 200px">'+esc(s("rien"))+"</span>"+b(s("fermer"),0,"data-fermer")+"</div></div></div>"}
- return {bandeau:bandeau,autres:autres,brancher:brancher,suite:suite,tx:tx};
+ return {ico:ico,b:b,bandeau:bandeau,autres:autres,brancher:brancher,suite:suite,tx:tx};
 })();
