@@ -88,10 +88,21 @@ def adresses():
     s.close()
 
 
+PORTS = [20000 + (os.getpid() * 97) % 10000]
+
+
 def port_libre():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
+    """Port d'écoute d'une station, hors de la plage éphémère du noyau : une connexion fermée de ce
+    banc (10.9.9.2, 10.9.9.3…) peut y garder un port quelque temps, ce qu'un essai sur 127.0.0.1 ne
+    voit pas, et la station, qui écoute sur toutes les adresses, est alors refusée (25/12/2026)."""
+    while True:
+        PORTS[0] += 1
+        with socket.socket() as s:
+            try:
+                s.bind(('0.0.0.0', PORTS[0]))
+                return PORTS[0]
+            except OSError:
+                continue
 
 
 def attend(vrai, delai=30.0):
