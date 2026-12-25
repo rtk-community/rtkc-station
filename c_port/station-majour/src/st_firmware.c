@@ -827,10 +827,12 @@ int st_fw_upgrade(st_rxlink *l, const st_suf *suf, const st_fw_options *o, st_fw
 done_b:
     st_fw_ident_free(&before);
 done:
+    uint64_t confirmed = r->bytes_sent;
     if (m.oom || !r->file || !s_dup(&r->message, m.s ? m.s : "", m.len)) {
         ge_ds_free(&m);
         ge_ds_cat(err, "memory allocation failed");
         st_fw_report_free(r);
+        r->bytes_sent = confirmed;
         return ST_LK_ERR;
     }
     ge_ds_free(&m);
@@ -839,7 +841,9 @@ fail_b:
     st_fw_ident_free(&before);
 fail:
     ge_ds_free(&m);
+    confirmed = r->bytes_sent;
     st_fw_report_free(r);
+    r->bytes_sent = confirmed;
     return rc;
 }
 
