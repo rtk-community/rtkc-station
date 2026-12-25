@@ -40,7 +40,9 @@
 #                            Rust) au paquet unique de la Station C. Sans elle, le script fait
 #                            seulement les contrôles 1 à 3 (lecture seule), affiche ce qu'il ferait
 #                            et s'arrête (code 2) : rien n'est changé. Une Station déjà passée au
-#                            programme unique (marque MARQUE ci-dessous) se met à jour sans elle.
+#                            programme unique (marque MARQUE ci-dessous) se met à jour sans elle,
+#                            comme une Station installée par le install.sh d'un paquet publié
+#                            (sans marque : reconnue au numéro du programme, 1.0.0-rc.1 ou après).
 #   --sans-pare-feu          transmis à install.sh (voir deploy/station/mettre-a-jour.sh).
 #   --sans-reprise           transmis à install.sh. Pour une Station installée à côté d'une
 #                            ancienne installation (dossiers ou service à l'ancien nom encore
@@ -415,10 +417,24 @@ if sudo runuser -u rtkc -- test -e "$PROV" || sudo runuser -u rtkc -- test -L "$
 fi
 echo "provenance en place : $PROV_AVANT"
 
+# install.sh ne pose pas la marque : une Station installée neuve depuis un paquet publié tourne déjà
+# avec le programme unique, sans marque. Elle se reconnaît au programme en service : service qui
+# lance rtkc-station, « RTKC Station », numéro à partir de la première version publiée. L'ancien
+# paquet en Rust annonce 0.1.0.
+PREMIERE_UNIQUE=1.0.0-rc.1
+deja_unique() {
+  local rc=0
+  [ "$MASTER" = 0 ] || return 1
+  [ "$("$BINDIR/$OLD_BIN" --version 2>/dev/null | head -n 1)" = "RTKC Station $V_SERVICE" ] || return 1
+  version_anterieure "$V_SERVICE" "$PREMIERE_UNIQUE" || rc=$?
+  [ "$rc" = 1 ]
+}
 MARQUE_AVANT=0
 if [ -f "$MARQUE" ] && [ ! -L "$MARQUE" ]; then
   MARQUE_AVANT=1
   echo "paquet en service : programme unique ($(head -n1 -- "$MARQUE"))"
+elif deja_unique; then
+  echo "paquet en service : programme unique (RTKC Station $V_SERVICE)"
 elif [ "$VERS_UNIQUE" != 1 ]; then
   say "Ce que ferait la mise à jour (rien n'a été changé)"
   echo "  - copie du programme en service, du lanceur, du service, de station.toml et de ce paquet,"

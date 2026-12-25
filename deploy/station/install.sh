@@ -1405,10 +1405,16 @@ ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
 if [ ! -f "$ETC/station.toml" ]; then
-  # Code de l'assistant, repris du journal (tiré à chaque démarrage de l'assistant).
+  # --- code de l'assistant : début (deploy/station/test-install-code.py) ---
+  # Code de l'assistant, repris du journal (tiré à chaque démarrage de l'assistant) : seulement
+  # celui du démarrage en cours, l'étape 5 en fait deux. Tant que l'assistant ne l'a pas écrit,
+  # grep ne trouve rien : ce n'est pas une erreur (set -e et pipefail arrêtaient le script ici,
+  # code 1, sans l'adresse à ouvrir ni le code).
   code=""
+  lancement="$(systemctl show rtkc-station -p InvocationID --value 2>/dev/null || true)"
   for _ in $(seq 1 10); do
-    code="$(journalctl -u rtkc-station -n 50 --no-pager 2>/dev/null | grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' | tail -1 | cut -d' ' -f2)"
+    code="$(journalctl -u rtkc-station ${lancement:+"_SYSTEMD_INVOCATION_ID=$lancement"} -n 50 --no-pager 2>/dev/null \
+      | grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' | tail -1 | cut -d' ' -f2 || true)"
     [ -n "$code" ] && break
     sleep 1
   done
@@ -1418,5 +1424,6 @@ if [ ! -f "$ETC/station.toml" ]; then
   else
     echo "  (code de l'assistant : journalctl -u rtkc-station | grep code)"
   fi
+  # --- code de l'assistant : fin ---
 fi
 echo "  journal : journalctl -u rtkc-station -f"

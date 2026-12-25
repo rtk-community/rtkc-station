@@ -687,6 +687,31 @@ class PaquetACote(unittest.TestCase):
         (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
         self.assertEqual(self.lancer("--sans-pare-feu").returncode, 2)
 
+    def test_station_neuve_sans_marque(self):
+        """Station installée neuve par le install.sh d'un paquet publié : il ne pose pas la marque,
+        mais le programme en service est déjà le programme unique. La mise à jour se fait sans
+        --vers-programme-unique. Défaut : refus, code 2, avec la commande des notes de version."""
+        def en_service(texte):
+            self.setUp()
+            (self.r / "usr/local/libexec/rtkc/programme-unique").unlink()
+            self.ecrire(self.r / "usr/local/bin/rtkc-station", f"#!/bin/sh\necho '{texte}'\n", 0o755)
+            return self.lancer("--sans-pare-feu")
+
+        for version in ("1.0.0-rc.1", "1.0.0-rc.2", "1.0.0", "1.2.3"):
+            with self.subTest(version=version):
+                p = en_service("RTKC Station " + version)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn(f"paquet en service : programme unique (RTKC Station {version})", p.stdout)
+                self.assertEqual(self.options_recues(), self.OPTIONS)
+                self.assertTrue((self.r / "usr/local/libexec/rtkc/programme-unique").is_file(), "marque posée")
+        # Ancien paquet en Rust (0.1.0), autre programme, numéro illisible : l'option reste exigée.
+        for texte in ("RTKC Station 0.1.0", "RTKC Station Master 1.0.0", "RTKC Station dev", "RTKC Station", ""):
+            with self.subTest(texte=texte):
+                p = en_service(texte)
+                self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+                self.assertIn("sans l'option --vers-programme-unique", p.stderr)
+                self.assertIsNone(self.options_recues(), "install.sh jamais appelé")
+
     def test_refus_apres_provenance_master(self):
         """Ancienne Station Master à son premier passage, avec l'option, install.sh refuse (ancienne
         Station encore active) : l'étape 5 a déjà écrit la provenance « master ». Ici le retour
@@ -745,13 +770,14 @@ class PaquetRustACote(PaquetACote):
     qu'il lit ou écrit lui-même : rien n'est lu ni créé dans les vrais /var/tmp, /usr/local et
     /etc de la machine qui lance l'essai (test_rien_hors_de_la_fausse_racine).
 
-    Deux essais hérités ne valent pas pour ce script et sont retirés de cette classe : ils portent
+    Trois essais hérités ne valent pas pour ce script et sont retirés de cette classe : ils portent
     sur le passage au programme unique (--vers-programme-unique), option qu'il n'a pas. Ils
     tournent toujours, dans PaquetACote, pour le script qui la porte."""
 
     SCRIPT = "deploy/station/mettre-a-jour.sh"
     BASE = "--binary ./rtkc-station"
     test_controle_seul_avec_restes = None
+    test_station_neuve_sans_marque = None
     test_refus_apres_provenance_master = None
 
     def test_rien_hors_de_la_fausse_racine(self):
