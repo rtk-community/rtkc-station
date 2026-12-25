@@ -99,7 +99,7 @@ def port_libre():
         PORTS[0] += 1
         with socket.socket() as s:
             try:
-                s.bind(('0.0.0.0', PORTS[0]))
+                s.bind(('127.0.0.1', PORTS[0]))
                 return PORTS[0]
             except OSError:
                 continue
