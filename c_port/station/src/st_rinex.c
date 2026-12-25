@@ -154,7 +154,11 @@ static void part_names(const char *marker, int64_t start, st_rinex_period period
         /* `interval_s.round() as u32` : saturant. */
         double r = round(interval_s);
         uint32_t u = r >= 4294967295.0 ? UINT32_MAX : (uint32_t)r;
-        st_ds_printf(&step, "%02uS", u);
+        /* Deux chiffres et une unité. Ne pas arrondir un pas atypique à la minute. */
+        if (u < 100) st_ds_printf(&step, "%02uS", u);
+        else if (r == interval_s && u % 60 == 0 && u / 60 < 100) st_ds_printf(&step, "%02uM", u / 60);
+        else if (r == interval_s && u % 3600 == 0 && u / 3600 < 100) st_ds_printf(&step, "%02uH", u / 3600);
+        else ge_ds_cat(&step, "00U");
     } else {
         ge_ds_cat(&step, "00U");
     }
