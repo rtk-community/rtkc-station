@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -691,7 +692,7 @@ static void reponses(void)
 static int g_etapes, g_coupe;
 static void compter(void)
 {
-    if (++g_etapes == g_coupe) _exit(42);
+    if (++g_etapes == g_coupe) (void)kill(getpid(), SIGKILL);
 }
 
 /* État complet d'un dossier : réglages, secrets, page, OSNMA, Septentrio. */
@@ -715,6 +716,12 @@ static bool couper(int k, const char *d, bool neuf, const char *f)
 {
     fflush(stdout);
     fflush(stderr);
+    /* Coupure : arrêt net, sans rien ranger. L'enfant qui va au bout l'écrit d'abord dans le tube. */
+    int tube[2];
+    if (pipe(tube)) {
+        C_CHECK(false, "tube");
+        return false;
+    }
     pid_t p = fork();
     if (p == 0) {
         g_etapes = 0;
@@ -727,11 +734,16 @@ static bool couper(int k, const char *d, bool neuf, const char *f)
             snprintf(t, sizeof t, "%s/station.toml", d);
             st_resto_reprise(t);
         }
-        _exit(0);
+        (void)!write(tube[1], "f", 1);
+        (void)kill(getpid(), SIGKILL);
     }
+    close(tube[1]);
+    char fini = 0;
+    ssize_t lu = read(tube[0], &fini, 1);
+    close(tube[0]);
     int s = 0;
-    C_CHECK(p > 0 && waitpid(p, &s, 0) == p && WIFEXITED(s), "coupure simulée");
-    return WIFEXITED(s) && WEXITSTATUS(s) == 42;
+    C_CHECK(p > 0 && waitpid(p, &s, 0) == p && WIFSIGNALED(s) && WTERMSIG(s) == SIGKILL && lu >= 0, "coupure simulée");
+    return lu == 0;
 }
 
 static char *avant_coupure(bool neuf)

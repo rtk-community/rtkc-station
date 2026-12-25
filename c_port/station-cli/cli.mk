@@ -114,7 +114,9 @@ valgrind-station-cli: corpus-station-cli station-rust-cli
 	@command -v valgrind >/dev/null || { echo "valgrind absent"; exit 1; }
 	$(MAKE) -s BUILD=$(SCLBUILD)/vg OPT="-O1 -g" station-cli
 	awk -F '\t' 'n[$$1]++ < $(SCLVG_N)' $(SCLCORPUS) > $(SCLBUILD)/corpus-station-cli-vg.txt
+	@# Enfants arrêtés net par l'essai des coupures : muets. Le même code passe entier dans le parent.
 	valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+		--child-silent-after-fork=yes \
 		$(SCLBUILD)/vg/test_station_cli -q $(SCLBUILD)/corpus-station-cli-vg.txt
 	@set -e; d=$(CURDIR)/$(SCLBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
 	  SCL_VALGRIND="valgrind -q --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
