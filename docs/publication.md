@@ -22,8 +22,9 @@ paragraphe 8. La clé y est en service depuis le 23 décembre 2026. Si cette lig
 23 décembre 2026 : un essai à blanc sur `main`, puis l'étiquette `v1.0.0-rc.1`. Cette seconde
 fois, il a construit les trois paquets, les a passés d'une tâche à l'autre, a lu les règles de
 l'environnement, a signé `SHA256SUMS` avec la clé de publication et a préparé le brouillon. La
-version candidate 1.0.0-rc.1 a ensuite été publiée à la main (« pre-release »). Avant chaque
-étiquette, on fait toujours un **essai à blanc** (paragraphe 4, étape 3).
+version candidate 1.0.0-rc.1 a ensuite été publiée à la main (« pre-release »). La version
+candidate suivante est la 1.0.0-rc.2. Avant chaque étiquette, on fait toujours un **essai à
+blanc** (paragraphe 4, étape 3).
 
 ## 1. Ce que fait le flux, et qui fait quoi
 
@@ -248,13 +249,13 @@ l'ordre des mises à jour signées avec une clé créée pour l'essai.
 Pour essayer une étiquette avant de la poser :
 
 ```sh
-python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.1
+python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.2
 ```
 
 ## 4. Publier, pas à pas
 
 1. **Préparer, par une modification relue et entrée dans `main` :**
-   - les notes `docs/notes-de-version/<version>.md` (par exemple `1.0.0-rc.1.md`) ;
+   - les notes `docs/notes-de-version/<version>.md` (par exemple `1.0.0-rc.2.md`) ;
    - une ligne dans `CHANGELOG.md` qui cite la version (sans elle, le flux refuse l'étiquette) ;
    - le paragraphe « État du projet » du `README.md` : dire qu'une version candidate existe,
      qu'elle s'installe depuis le paquet téléchargé (`--binary`) ou en ligne en donnant son
@@ -279,8 +280,8 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.1
 
    ```sh
    git switch main && git pull
-   git tag v1.0.0-rc.1
-   git push origin v1.0.0-rc.1
+   git tag v1.0.0-rc.2
+   git push origin v1.0.0-rc.2
    ```
 
 5. **Suivre le flux** dans l'onglet « Actions ». Quand les trois paquets sont construits, GitHub
@@ -290,7 +291,7 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.1
    autre étiquette. Avant de donner l'accord, le relecteur contrôle, sur la page de l'exécution :
    - que c'est bien le flux « Publication » (fichier `.github/workflows/publication.yml`), et
      pas un autre flux qui demanderait le même environnement ;
-   - que la référence est l'étiquette attendue (`v1.0.0-rc.1`, par exemple), posée par une
+   - que la référence est l'étiquette attendue (`v1.0.0-rc.2`, par exemple), posée par une
      personne connue ;
    - que la tâche « version et étiquette » est verte, étapes « Le commit de l'étiquette est
      dans main » et « Règles de l'environnement » comprises ;
@@ -474,7 +475,7 @@ façon ; pas sur un Raspberry Pi.
 
 **Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
 `sudo bash install.sh` prend la dernière version définitive publiée,
-`sudo bash install.sh --version 1.0.0-rc.1` une version précise, candidate comprise. Il vérifie la
+`sudo bash install.sh --version 1.0.0-rc.2` une version précise, candidate comprise. Il vérifie la
 signature avant d'installer. Limites : paragraphe 7.
 
 ## 6. Retour arrière
@@ -527,7 +528,8 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   retour arrière que le message propose : il n'y a rien à défaire, et il redémarrerait le service
   pour rien. Une exception : une ancienne Station Master qui passait pour la première fois au
   programme unique ; l'étape 5 a écrit sa provenance « master », et le retour arrière la retire.
-  L'option arrive avec la version suivante.
+  L'option existe à partir de la 1.0.0-rc.2 : c'est le `mettre-a-jour.sh` du paquet 1.0.0-rc.2
+  qu'il faut lancer, avec `--sans-reprise`.
 - **`mettre-a-jour.sh` vient du paquet qu'il vérifie.** Son contrôle rattrape une erreur de
   fichier, pas un paquet fabriqué par quelqu'un d'autre : la vraie vérification est celle du
   paragraphe 5, avant de décompresser.
@@ -572,7 +574,7 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   le compilateur est le clang 18 de la machine de construction. Deux constructions du même commit
   donnent donc deux empreintes différentes.
 - **Licences des bibliothèques liées : absentes des paquets 1.0.0-rc.1.** Ils ne contiennent que
-  la licence de la Station. Les paquets suivants portent ces textes dans `licences/`, et le flux
+  la licence de la Station. À partir de la 1.0.0-rc.2, les paquets portent ces textes dans `licences/`, et le flux
   refuse un paquet où il en manque un. Ce contrôle est essayé sur PC avec de faux outils de
   construction ; il n'a pas encore tourné dans GitHub sur un paquet vraiment construit.
 - **Les essais ne sont pas rejoués par le flux.** Il contrôle que chaque programme est statique,

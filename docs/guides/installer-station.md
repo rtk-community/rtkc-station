@@ -19,23 +19,17 @@ u-blox, SBF d'un Septentrio) : la Station les convertit elle-même.
 Source : `docs/station/INSTALLATION.md` § 1, `docs/materiel/micro-ordinateurs.md` § 0,
 `docs/manuel/fr/manuel.md` § 14 (Première mise en route).
 
-## 2. Un seul programme, deux modes
+## 2. Une seule Station
 
-Le but du projet est **une seule Station** pour tout le monde :
+Il n'y a qu'**un programme**, `rtkc-station`, sans édition ni mode à choisir. Toutes ses fonctions
+sont disponibles d'origine : jusqu'à 4 récepteurs, enregistrement horaire, entrée de secours,
+contrôle croisé, tous les casters.
 
-- **mode simple** par défaut : un récepteur, les réglages essentiels ;
-- **mode pro** : jusqu'à 4 récepteurs, enregistrement horaire, entrée de secours, contrôle
-  croisé. Il s'allume dans les réglages, ou **tout seul** dès qu'un deuxième récepteur est
-  déclaré. Écrire `mode = "simple"` dans `station.toml` garde la Station en mode simple.
+Une installation neuve commence avec **un récepteur**. Vous ajoutez les autres quand vous les
+branchez, et vous choisissez vous-même le rôle de chacun. Pour une installation plus ancienne, voir
+le guide [Une seule Station](fonction-station-simple-pro.md).
 
-**Où en est-on ?** Ce programme unique existe dans la nouvelle Station (écrite en C). Le script
-d'installation `deploy/station/install.sh`, lui, installe encore le programme d'avant et **pose
-encore la question de l'édition** : « 1 » Station (recommandée, touche Entrée) ou « 2 » Master.
-Choisissez **1**. Le passage au programme unique se fait ensuite par son paquet (voir le guide
-[Station : mode simple et mode pro](fonction-station-simple-pro.md)).
-
-Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
-`deploy/station/install.sh` (en-tête), `CHANGELOG.md` (« Station C, une seule Station »).
+Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.md`.
 
 ## 3. Pas à pas (machine neuve)
 
@@ -62,7 +56,7 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
 
    ```bash
    less install.sh
-   sudo bash install.sh --version 1.0.0-rc.1
+   sudo bash install.sh --version 1.0.0-rc.2
    ```
 
    Le numéro est à donner tant qu'il n'y a pas de version définitive : sans lui, le script ne
@@ -72,8 +66,8 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
    vérifie l'empreinte. Il crée un compte système `rtkc` sans privilège, les dossiers
    `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
-5. **Répondez aux questions** : l'édition (choisissez **1**), puis la liste des antennes de
-   l'IGS (réponse par défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
+5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
+   défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).
 
 6. **Confirmez le pare-feu** : ouvrez une deuxième session SSH, puis répondez « o ». Sans réponse
    en 2 minutes, il est retiré tout seul.
@@ -106,9 +100,9 @@ Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.
 
 **Adresse de téléchargement.** Les versions sont prises sur la page des publications fixée dans le
 script (`RTKC_RELEASES_URL`) : <https://github.com/rtk-community/rtkc-station/releases>. La
-version candidate 1.0.0-rc.1 y est publiée depuis le 23 décembre 2026. Il n'y a pas encore de
-version définitive : sans numéro, le script ne trouve rien ; il faut donner celui de la version
-candidate (`--version 1.0.0-rc.1`). Deux autres voies restent possibles : `--from-source`
+version candidate à prendre est la 1.0.0-rc.2. Il n'y a pas encore de version définitive : sans
+numéro, le script ne trouve rien ; il faut donner celui de la version candidate
+(`--version 1.0.0-rc.2`). Deux autres voies restent possibles : `--from-source`
 (construction de la Station C sur place : gcc 14 ou clang 18, donc Raspberry Pi OS fondé sur
 Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
 `deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
@@ -158,8 +152,8 @@ Source : `docs/manuel/fr/manuel.md` § 2 (Pare-feu), `deploy/pare-feu/rtkc-pare-
 
 ## 7. Mettre à jour, désinstaller
 
-- Mise à jour : relancez `sudo bash install.sh`, sans `--replace-rtkbase` ; la configuration est
-  gardée.
+- Mise à jour : relancez `sudo bash install.sh --version <numéro>`, sans `--replace-rtkbase` ; la
+  configuration est gardée. Le numéro n'est plus nécessaire quand une version définitive existe.
 - Désinstaller : `sudo bash install.sh --uninstall` (configuration gardée), ou
   `--uninstall --purge` (tout effacé, après confirmation).
 - Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`. La commande demande le
@@ -172,8 +166,8 @@ Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
 
 - **Liste des antennes de l'IGS** : aucun téléchargement sans votre « oui » (installation ou
   Réglages › Station).
-- **Mode pro** : la Station démarre en mode simple ; le mode pro ne s'allume qu'au deuxième
-  récepteur ou par le réglage.
+- **Récepteurs supplémentaires** : un récepteur branché en plus est proposé dans Réglages, jamais
+  ajouté tout seul.
 - **Liaison au hub** : rien n'est envoyé à un hub avant l'appairage.
 - **Mise à jour du firmware du récepteur par le hub** : rien ne se passe tant que
   `receiver_updates = true` et la clé de publication du hub ne sont pas écrits dans la section
@@ -190,8 +184,8 @@ Source : `deploy/station/install.sh`, `docs/exploitation/station-unique.md`,
 
 ## 9. Ce que le dépôt ne précise pas, ou n'a pas essayé
 
-- Le programme unique (mode simple et mode pro) n'a pas été essayé sur un vrai Raspberry Pi,
-  avec de vrais récepteurs et un vrai hub.
-- L'installation en ligne de la version candidate 1.0.0-rc.1 sur un vrai Raspberry Pi.
+- L'installation de cette version sur un vrai Raspberry Pi, avec de vrais récepteurs et un vrai
+  hub, n'a pas été essayée.
+- L'installation en ligne depuis GitHub sur un vrai Raspberry Pi non plus.
 
 Source : `docs/exploitation/station-unique.md` § 6.

@@ -9,6 +9,8 @@
 
 ### Installation
 
+Il n'y a qu'une Station : un seul programme, toutes les fonctions d'origine, un récepteur au départ.
+
 Pour toute machine Linux avec systemd (Raspberry Pi 64 ou 32 bits, sauf Pi 1, Zero et Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
@@ -16,11 +18,10 @@ OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh --version 1.0.0-rc.1
+sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-La première ligne prend `install.sh` dans le dépôt, à l'étiquette de la version candidate
-1.0.0-rc.1 : le script n'est pas parmi les fichiers à télécharger d'une version. Il télécharge
+La première ligne prend `install.sh` dans le dépôt, branche `main` : le script n'est pas parmi les fichiers à télécharger d'une version. Il télécharge
 ensuite le programme depuis la page des publications (« Releases ») de ce dépôt,
 <https://github.com/rtk-community/rtkc-station/releases> (autre source possible : variable
 `RTKC_RELEASES_URL`). Il n'y a pas encore de version définitive : sans `--version`, le script ne
@@ -46,14 +47,16 @@ est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de touc
 | `--rollback` | revenir au logiciel de base remplacé |
 | `--uninstall`, `--uninstall --purge` | désinstaller (configuration gardée, ou tout effacé) |
 
-Mise à jour d'une Station seule : relancer `sudo bash install.sh` (sans
-`--replace-rtkbase`) ; la configuration est gardée.
+Mise à jour d'une Station seule : relancer la même commande avec le nouveau numéro
+(`sudo bash install.sh --version 1.0.0-rc.2`), sans `--replace-rtkbase` ; la configuration est
+gardée. Redonner les options propres à la machine (`--sans-pare-feu`). Station installée à côté
+d'une ancienne installation : ajouter aussi `--sans-reprise`.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
 **Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,
 liées en statique : rien à installer sur la machine. Leurs licences, et celle du code réécrit
 d'après un autre projet ([`THIRD_PARTY.md`](THIRD_PARTY.md)), sont dans le dossier `licences/` du
-paquet (à partir de la version qui suit 1.0.0-rc.1).
+paquet (à partir de la 1.0.0-rc.2).
 
 ### Construire et essayer depuis les sources
 
@@ -83,17 +86,18 @@ avec [`c_port/station-paquet/construire.sh`](c_port/station-paquet/construire.sh
 
 ### Installation
 
+There is one Station: a single program, every feature from the start, one receiver to begin with.
+
 For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero and Zero W, PC, Debian, Ubuntu, Raspberry Pi
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # read it before running it
-sudo bash install.sh --version 1.0.0-rc.1
+sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-The first line takes `install.sh` from the repository, at the tag of the release candidate
-1.0.0-rc.1: the script is not among the downloadable files of a release. It then downloads the
+The first line takes `install.sh` from the repository, `main` branch: the script is not among the downloadable files of a release. It then downloads the
 program from the releases page of this repository,
 <https://github.com/rtk-community/rtkc-station/releases> (another source can be set with the
 `RTKC_RELEASES_URL` variable). There is no final release yet: without `--version` the script finds
@@ -119,13 +123,16 @@ it runs; otherwise the installation stops before changing anything on the system
 | `--rollback` | go back to the base station software that was replaced |
 | `--uninstall`, `--uninstall --purge` | uninstall (configuration kept, or everything erased) |
 
-Updating a standalone Station: run `sudo bash install.sh` again; the configuration is kept.
+Updating a standalone Station: run the same command again with the new number
+(`sudo bash install.sh --version 1.0.0-rc.2`), without `--replace-rtkbase`; the configuration is
+kept. Give the options specific to the machine again (`--sans-pare-feu`). If the Station was
+installed next to an older installation, also add `--sans-reprise`.
 Details: [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 
 **Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3 and zlib,
 statically linked: nothing to install on the machine. Their licenses, and the one of the code
 rewritten from another project ([`THIRD_PARTY.md`](THIRD_PARTY.md), in French), are in the `licences/` folder of
-the package (from the version after 1.0.0-rc.1).
+the package (from 1.0.0-rc.2 on).
 
 ### Building and testing from source
 
