@@ -3,7 +3,8 @@
 // systeme.html (generateur/pages.py systeme). Sources : /api/monitor (processeur, température,
 // mémoire, le boîtier), /api/monitor/history (courbes, en mémoire depuis le démarrage du programme,
 // 24 h au plus), /api/diagnostics (interfaces réseau, route, alimentation, modèle), /api/system
-// (système d'exploitation), /api/vigie (numéro de série).
+// (système d'exploitation), /api/vigie (numéro de série). Carte « Mots de passe » : /api/login et
+// /api/vigie/mots-de-passe (visiteur connecté) ; changement : /api/settings/apply (ui_password_set).
 /* global Vigie, VigieSys */
 (function () {
   "use strict";
@@ -28,7 +29,17 @@
       modeleInconnu: "non annoncé par le système", serieAbsente: "non disponible : le système ne donne pas de numéro de série",
       synchro: "synchronisée (NTP)", nonSynchro: "non synchronisée (NTP)", nonDispo: "non disponible",
       alimNonMesuree: function (d) { return "non mesurée" + (d ? " : " + d : ""); },
-      alimSousTension: function (n) { return n + " sous-tension" + (n > 1 ? "s" : "") + " depuis le démarrage"; }
+      alimSousTension: function (n) { return n + " sous-tension" + (n > 1 ? "s" : "") + " depuis le démarrage"; },
+      mdp: {
+        titre: "Mots de passe", page: "Page web", pageX: "Pour ouvrir cette page et changer les réglages.",
+        origine: "Mot de passe d'origine", change: "Changé", inconnu: "État inconnu", bouton: "Changer", boutonPage: "Changer le mot de passe de la page web",
+        fPage: "Mot de passe de la page web", fPageX: "Les autres appareils connectés devront se reconnecter.",
+        actuel: "Mot de passe actuel de la page web", nouveau: "Nouveau mot de passe (8 caractères au moins)", encore: "Le même, encore une fois",
+        enCours: "Changement en cours…", fait: "Mot de passe de la page web changé.", court: "8 caractères au moins.",
+        differents: "Les deux mots de passe ne sont pas les mêmes.",
+        choisir: "Choisir", choisirPage: "Choisir le mot de passe de la station", aucun: "Aucun mot de passe",
+        codes: { current_password_refused: "Mot de passe de la page faux.", login_locked: "Trop d'essais. Attendez un peu, puis réessayez." }
+      }
     },
     en: {
       h1: "Machine", intro: "The small computer that runs the Station. Curves over the last 24 hours.",
@@ -47,14 +58,25 @@
       modeleInconnu: "not reported by the system", serieAbsente: "not available: the system gives no serial number",
       synchro: "synchronised (NTP)", nonSynchro: "not synchronised (NTP)", nonDispo: "not available",
       alimNonMesuree: function (d) { return "not measured" + (d ? ": " + d : ""); },
-      alimSousTension: function (n) { return n + " under-voltage event" + (n > 1 ? "s" : "") + " since start-up"; }
+      alimSousTension: function (n) { return n + " under-voltage event" + (n > 1 ? "s" : "") + " since start-up"; },
+      mdp: {
+        titre: "Passwords", page: "Web page", pageX: "To open this page and change the settings.",
+        origine: "Original password", change: "Changed", inconnu: "State unknown", bouton: "Change", boutonPage: "Change the web page password",
+        fPage: "Web page password", fPageX: "Other signed-in devices will have to sign in again.",
+        actuel: "Current web page password", nouveau: "New password (at least 8 characters)", encore: "The same, once more",
+        enCours: "Changing…", fait: "Web page password changed.", court: "At least 8 characters.",
+        differents: "The two passwords are not the same.",
+        choisir: "Choose", choisirPage: "Choose the station password", aucun: "No password",
+        codes: { current_password_refused: "Wrong page password.", login_locked: "Too many attempts. Wait a little, then try again." }
+      }
     }
   };
 
   function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
-  function charger(api) {
-    return Promise.all([lire(api, "/api/monitor"), lire(api, "/api/monitor/history?minutes=1440&points=96"), lire(api, "/api/diagnostics"), lire(api, "/api/system")])
-      .then(function (r) { return { mon: r[0], hist: r[1], diag: r[2], sys: r[3] }; });
+  function charger(api, outils, identite, statut) {
+    return Promise.all([lire(api, "/api/monitor"), lire(api, "/api/monitor/history?minutes=1440&points=96"), lire(api, "/api/diagnostics"), lire(api, "/api/system"),
+      lire(api, "/api/login"), Vigie.lireMotsDePasse(statut)])
+      .then(function (r) { return { mon: r[0], hist: r[1], diag: r[2], sys: r[3], login: r[4], mdp: r[5] }; });
   }
 
   function f1(x) { return (Math.round(x * 10) / 10).toFixed(1); }
@@ -159,12 +181,80 @@
     return S.card("box", t.boitier, "", body, "c5");
   }
 
+  // Carte « Mots de passe » : une ligne par mot de passe. Sans session, l'état n'est pas dit et le
+  // bouton mène à la connexion (ou au choix du mot de passe), puis revient ici.
+  var fait = false;
+  function motsDePasse(lg, p) {
+    var t = T[lg].mdp, l = p.login, m = p.mdp && p.mdp.page, vide = !!(l && !l.configured), etat = "";
+    if (vide) { etat = S.chipc("warn", t.aucun); }
+    else if (m) { etat = m.origine === true ? S.chipc("warn", t.origine) : m.origine === false ? S.chipc("ok", t.change) : S.chipc("unk", t.inconnu); }
+    else if (l && l.logged_in) { etat = S.chipc("unk", t.inconnu); }
+    var rappel = Vigie.rappelMotsDePasse(lg, p.mdp, false);
+    var corps = (rappel ? rappel + '<div style="height:16px"></div>' : "") +
+      '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 0;border-top:1px solid var(--line)"><span style="flex:1 1 230px;min-width:0">' +
+      '<span style="display:block;font-size:14px;font-weight:600">' + esc(t.page) + '</span><span style="display:block;margin-top:3px;font-size:13px;line-height:1.45;color:var(--mut)">' + esc(t.pageX) + "</span></span>" +
+      etat + S.btn(vide ? t.choisir : t.bouton, null, "ghost", null, ' id="mdp-page" aria-label="' + esc(vide ? t.choisirPage : t.boutonPage) + '"') + "</div>" +
+      '<div role="status" id="mdp-fait" style="font-size:13px;color:var(--ink2)">' + (fait ? esc(t.fait) : "") + "</div>";
+    return S.card("lock", t.titre, "", corps, "c12").replace("<section ", '<section id="mots-de-passe" ');
+  }
+  function changerPage(o) {
+    var lg = o.langue(), t = T[lg].mdp;
+    var champ = function (id, label, auto) { return S.field(label, "", { id: id, attr: ' type="password" autocomplete="' + auto + '"' }); };
+    var html = S.fenetreHtml(t.fPage, "<p>" + esc(t.fPageX) + '</p><div class="fg" style="margin-top:16px">' + champ("mdp-actuel", t.actuel, "current-password") +
+      champ("mdp-nouveau", t.nouveau, "new-password") + champ("mdp-encore", t.encore, "new-password") + '</div><div role="alert" id="mdp-msg" style="margin-top:12px;font-size:14px;color:var(--err)"></div>',
+      S.annulerBtn(lg) + S.btn(t.bouton, "check", "solid", "var(--ink)", " data-ok"));
+    S.ouvrir(o, html, function (dlg) {
+      var ok = dlg.querySelector("[data-ok]"), msg = dlg.querySelector("#mdp-msg"), envoi = false;
+      var val = function (id) { return dlg.querySelector("#" + id).value; };
+      var dire = function (texte, id) {
+        msg.textContent = texte;
+        ["mdp-actuel", "mdp-nouveau", "mdp-encore"].forEach(function (k) { dlg.querySelector("#" + k).toggleAttribute("aria-invalid", k === id); });
+        if (id) { dlg.querySelector("#" + id).focus(); }
+      };
+      var partir = function () {
+        if (envoi) { return; }
+        var p = val("mdp-nouveau");
+        if (Array.from(p).length < 8) { dire(t.court, "mdp-nouveau"); return; }
+        if (p !== val("mdp-encore")) { dire(t.differents, "mdp-encore"); return; }
+        envoi = true; dire(t.enCours);
+        o.api("/api/settings/apply", { methode: "POST", corps: { change: { op: "ui_password_set", password: p, current: val("mdp-actuel") } } }).then(function () {
+          fait = true; S.fermer(o);
+        }, function (e) {
+          envoi = false;
+          if (e && e.code === "login_required") { location.assign(o.connexion()); return; }
+          dire((e && t.codes[e.code]) || S.message(e), e && e.code === "current_password_refused" ? "mdp-actuel" : null);
+        });
+      };
+      ok.addEventListener("click", partir);
+      dlg.addEventListener("keydown", function (ev) { if (ev.key === "Enter" && ev.target.tagName === "INPUT") { ev.preventDefault(); partir(); } });
+    });
+  }
+  // La carte n'existe qu'après la première lecture : l'ancre est rejointe à ce moment-là, une fois.
+  var aRejoindre = location.hash === "#mots-de-passe";
+  function rejoindre(racine) {
+    var c = aRejoindre && racine.querySelector("#mots-de-passe");
+    if (!c) { return; }
+    aRejoindre = false;
+    c.querySelector("#mdp-page").focus({ preventScroll: true });
+    c.scrollIntoView({ block: "start" });
+  }
+  window.addEventListener("hashchange", function () { aRejoindre = location.hash === "#mots-de-passe"; rejoindre(document); });
+  function brancher(main, d, o) {
+    var b = main && main.querySelector("#mdp-page");
+    if (!b) { return; }
+    b.addEventListener("click", function () {
+      var l = (d.page && d.page.login) || {};
+      if (l.logged_in) { fait = false; changerPage(o); } else { location.assign("/vigie/connexion.html?retour=" + encodeURIComponent("systeme.html#mots-de-passe")); }
+    });
+    rejoindre(main);
+  }
+
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + reseau(lg, p.diag) + boitier(lg, d) + "</div>";
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + motsDePasse(lg, p) + reseau(lg, p.diag) + boitier(lg, d) + "</div>";
     return S.inks(S.svgvars(html));
   }
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme.html", titre: { fr: "Système", en: "System" }, intervalle: 10000, injoignable: false,
-    charger: charger, contenu: contenu });
+    charger: charger, contenu: contenu, brancher: brancher });
 })();

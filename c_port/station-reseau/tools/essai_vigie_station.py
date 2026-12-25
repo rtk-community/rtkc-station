@@ -391,6 +391,7 @@ def main():
            'fonctions du hub de l\'ancienne page (correction, conseils, échanges, SSR) et défauts des réglages, avec un hub local, dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mise-en-route'], cwd=RACINE).returncode == 0, 'mise-en-route.html (sans maquette) dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'connexion'], cwd=RACINE).returncode == 0, 'connexion.html (sans maquette) dans Chromium')
+        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mots-de-passe'], cwd=RACINE).returncode == 0, 'mot de passe d\'origine : rappel et carte « Mots de passe » dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'systeme-entretien'], cwd=RACINE).returncode == 0, 'systeme-entretien.html (sans maquette) dans Chromium')
     if ECHECS:
         print(f'{len(ECHECS)} échec(s)')

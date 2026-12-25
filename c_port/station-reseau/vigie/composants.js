@@ -49,7 +49,10 @@ var SM = (function () {
     ok: '<circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.2 9.5"/>',
     warn: '<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',
     err: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.800V8.2z"/><path d="m9 9 6 6M15 9l-6 6"/>',
-    fermer: '<path d="M6 6l12 12M18 6 6 18"/>'
+    fermer: '<path d="M6 6l12 12M18 6 6 18"/>',
+    // premier écran de l'assistant
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    fleche: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>'
   };
   // Icône d'en-tête de panneau (dessins : <span style="color:var(--mut);display:flex"><svg … 18 …>).
   function icone(nom, taille, trait, couleur) {
@@ -291,7 +294,7 @@ var SM = (function () {
   function api(chemin, o) {
     return brut(chemin, o).catch(function (e) {
       if (e.statut === 401 && (e.code === "login_required" || e.code === "login_setup_required") && document.body) {
-        return connexion(e.code === "login_setup_required" ? "setup" : "login").then(function (ok) {
+        return connexion(e.code === "login_setup_required" ? "setup" : "login", o && o.fenetre).then(function (ok) {
           if (!ok) { throw e; }
           return brut(chemin, o);
         });
@@ -311,6 +314,11 @@ var SM = (function () {
       loginX: "Mot de passe de la station : il n'est demandé qu'une fois sur cet appareil, jusqu'à « Se déconnecter » (en haut à droite).",
       resetT: "Nouveau mot de passe de la station",
       resetX: "Lien à usage unique, valable 30 minutes. Tous les appareils connectés seront déconnectés.",
+      neuve: "Station neuve : le mot de passe est « admin ». Vous pourrez le changer dans Système.",
+      codes: {
+        origine_locale: "Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.",
+        login_locked: "Trop d'essais. Attendez un peu, puis réessayez."
+      },
       mdp: "Mot de passe", mdpStation: "Mot de passe de la station", mdp2: "Mot de passe, encore",
       mdpNouveau: "Nouveau mot de passe (8 caractères au moins)", huit: "8 caractères au moins.",
       plusTard: "Plus tard", annuler: "Annuler", enregistrer: "Enregistrer et se connecter", entrer: "Se connecter",
@@ -331,6 +339,11 @@ var SM = (function () {
       loginX: "Station password: it is only asked once on this device, until \"Sign out\" (top right).",
       resetT: "New station password",
       resetX: "Single-use link, valid for 30 minutes. All signed-in devices will be signed out.",
+      neuve: "New station: the password is “admin”. You can change it in System.",
+      codes: {
+        origine_locale: "You can sign in from the Station's local network only. Sign in from there, then change the page password.",
+        login_locked: "Too many attempts. Wait a little, then try again."
+      },
       mdp: "Password", mdpStation: "Station password", mdp2: "Password, again",
       mdpNouveau: "New password (at least 8 characters)", huit: "At least 8 characters.",
       plusTard: "Later", annuler: "Cancel", enregistrer: "Save and sign in", entrer: "Sign in",
@@ -347,6 +360,7 @@ var SM = (function () {
   // ---- Fenêtre du mot de passe : création à la première visite, connexion, nouveau mot de passe
   // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login, /api/login/setup,
   // /api/login/forgot, /api/login/reset (session, limites d'essais et hachage de la Station).
+  // `fixe` (assistant de mise en route) : rien à voir sans se connecter, ni « Annuler » ni aide.
   var enCours = null;
   function connexion(genre, o) {
     if (enCours) { return enCours; }
@@ -375,7 +389,7 @@ var SM = (function () {
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
         } else {
           h += champs(champ({ id: "sm-mdp1", label: x.mdpStation, type: "password", attrs: { autocomplete: "current-password", required: true } }), 0, { style: "margin-top:16px" });
-          h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>";
+          if (!o.fixe) { h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>"; }
           if (etat.oubli) {
             var l = etat.login;
             h += '<div id="sm-oubli-z" style="display:flex;flex-direction:column;gap:12px">' + "<p>" + esc(x.machine) + "</p>" +
@@ -389,8 +403,8 @@ var SM = (function () {
       function dessiner() {
         var g = etat.genre;
         var titre = g === "setup" ? x.setupT : g === "reset" ? x.resetT : x.loginT;
-        var t = g === "setup" ? x.setupX : g === "reset" ? x.resetX : x.loginX;
-        var b = (g === "reset" ? "" : bouton(g === "setup" ? x.plusTard : x.annuler, { id: "sm-plus-tard" })) +
+        var t = g === "setup" ? x.setupX : g === "reset" ? x.resetX : etat.login && etat.login.origine ? x.neuve : x.loginX;
+        var b = (g === "reset" || o.fixe ? "" : bouton(g === "setup" ? x.plusTard : x.annuler, { id: "sm-plus-tard" })) +
           bouton(g === "setup" ? x.enregistrer : g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
         var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
         var vals = {};
@@ -411,7 +425,7 @@ var SM = (function () {
           if (g === "reset") { history.replaceState(null, "", location.pathname + location.search); }
           fin(true);
         }, function (e) {
-          etat.occupe = false; etat.msg = e.message; etat.msgGenre = "err";
+          etat.occupe = false; etat.msg = x.codes[e.code] || e.message; etat.msgGenre = "err";
           if (e.code === "login_exists") { etat.genre = "login"; }
           if (e.code === "login_setup_required") { etat.genre = "setup"; }
           dessiner();
@@ -434,7 +448,7 @@ var SM = (function () {
         }
       }
       function clavier(ev) {
-        if (ev.key === "Escape" && etat.genre !== "reset") { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
+        if (ev.key === "Escape" && etat.genre !== "reset" && !o.fixe) { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
         var v = document.getElementById("sm-dlg");
         if (v) { piege(ev, v); }
       }

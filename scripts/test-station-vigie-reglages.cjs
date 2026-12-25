@@ -544,22 +544,28 @@ async function pageStation(nav, st) {
   const vs = await st.lire('/api/vigie/settings');
   eq([vs.commune, vs.pays], ['Saint-Essai', 'France'], 'Station : commune et pays enregistrés dans vigie.json (relus), sans redémarrage');
   // Mot de passe : l'actuel faux → refus dit dans la page ; le bon → changé, la session reste.
-  await b.locator('[data-f="current"]').fill('pas-le-bon');
-  await b.locator('[data-f="password"]').fill('essai-reglages-2');
-  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
-  await b.locator('[data-ra="mdp"]').click();
-  await pr.waitForTimeout(800);
-  ok(/Refusé|refusé/.test(await b.locator('main [role=status]:not([data-message])').first().innerText()), 'Station : mot de passe actuel faux → refus écrit dans la page');
+  // La carte est dans Système › Machine ; l'ancienne adresse y mène.
+  eq(await b.locator('main input[type=password][data-f="current"]').count(), 0, 'Station : plus de mot de passe de la page dans Réglages › Station');
+  await pr.goto('about:blank');
+  await pr.goto(st.url + '/vigie/reglages-station.html#mot-de-passe');
+  await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
+  const carte = pr.locator('[data-lang="fr"]');
+  const changer = async (actuel) => {
+    await carte.locator('#mdp-actuel').fill(actuel);
+    await carte.locator('#mdp-nouveau').fill('essai-reglages-2');
+    await carte.locator('#mdp-encore').fill('essai-reglages-2');
+    await carte.locator('.voile [data-ok]').click();
+  };
+  await carte.locator('#mdp-page').click();
+  await changer('pas-le-bon');
+  await carte.locator('#mdp-msg', { hasText: 'Mot de passe de la page faux.' }).waitFor();
+  ok(true, 'Station : mot de passe actuel faux → refus écrit dans la page');
   // Ce refus (403) est voulu : le navigateur le note dans la console ; seul lui est retiré.
   eq(pr.reponses.filter((r) => r.startsWith('403 ')), ['403 POST /api/settings/apply'], 'Station : un seul refus 403, celui du mot de passe faux');
   pr.fautes = pr.fautes.filter((f) => !/status of 403 \(Forbidden\)/.test(f));
   pr.reponses = pr.reponses.filter((r) => !r.startsWith('403 '));
-  b = await aller(pr, st, 'reglages-station.html');
-  await b.locator('[data-f="current"]').fill('essai-reglages-1');
-  await b.locator('[data-f="password"]').fill('essai-reglages-2');
-  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
-  await b.locator('[data-ra="mdp"]').click();
-  await pr.waitForTimeout(1200);
+  await changer('essai-reglages-1');
+  await carte.locator('#mdp-fait', { hasText: 'Mot de passe de la page web changé.' }).waitFor();
   const r = await fetch(st.url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: st.url }, body: JSON.stringify({ password: 'essai-reglages-2' }) });
   eq(r.status, 200, 'Station : nouveau mot de passe accepté par /api/login');
   st.cookie = r.headers.get('set-cookie').split(';')[0];

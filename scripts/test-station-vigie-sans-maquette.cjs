@@ -7,6 +7,8 @@
 //     jusqu'au fichier station.toml écrit ;
 //   --page connexion : la fenêtre du mot de passe (première visite, connexion, oubli, lien du courriel,
 //     déconnexion, retour à la page demandée, limite d'essais de la Station) ;
+//   --page mots-de-passe : Station encore au mot de passe d'origine (« admin ») : rappel de l'Accueil et de
+//     Système › Machine, rien de bloqué, changement depuis la carte « Mots de passe », rappel parti ;
 //   --page systeme-entretien : entretien et micrologiciel des récepteurs (maintenance, écoute,
 //     configuration, micrologiciel sur la doublure Septentrio, mesure et enregistrement de la position).
 // À chaque état : contrôle de style (chaque classe existe dans vigie.css ; chaque attribut style est
@@ -32,7 +34,7 @@ function args() {
   const a = {};
   const v = process.argv.slice(2);
   for (let i = 0; i + 1 < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
-  const pages = ['mise-en-route', 'connexion', 'systeme-entretien'];
+  const pages = ['mise-en-route', 'connexion', 'mots-de-passe', 'systeme-entretien'];
   if (!a.station || new URL(a.station).hostname !== '127.0.0.1' || !pages.includes(a.page)) {
     console.error('usage : node scripts/test-station-vigie-sans-maquette.cjs --page ' + pages.join('|') + ' --station http://127.0.0.1:PORT …');
     process.exit(2);
@@ -244,6 +246,7 @@ function controleDansPage({ classes, styles }) {
   try {
     if (a.page === 'mise-en-route') await miseEnRoute();
     else if (a.page === 'connexion') await connexion();
+    else if (a.page === 'mots-de-passe') await motsDePasse();
     else await entretien();
     eq(fautes, [], 'aucune violation de la politique de sécurité ni erreur de script');
   } catch (e) {
@@ -261,28 +264,37 @@ function controleDansPage({ classes, styles }) {
 
   // ======================================================================== Assistant de mise en route
   async function miseEnRoute() {
-    const code = a.code, H = { 'x-setup-code': code };
     // La racine ne sert plus l'ancienne page de l'assistant : elle mène à l'assistant Vigie.
     const rr = await pr.goto(base + '/');
     ok(new URL(pr.url()).pathname === '/vigie/mise-en-route.html' && rr.status() === 200 && (await pr.title()).startsWith('RTKC Station'),
       '/ mène à l\'assistant Vigie (plus l\'ancienne page)');
     const r0 = await pr.goto(base + '/vigie/');
     ok(new URL(pr.url()).pathname === '/vigie/mise-en-route.html' && r0.status() === 200, '/vigie/ mène à l\'assistant Vigie');
-    await $('#code').waitFor();
+    await $('#sm-dlg').waitFor();
     eq(await pr.title(), 'RTKC Station — Mise en route', 'titre de la page');
-    await controle('étape 0 (code)');
-    await matrice('code');
-    await foyerVisible('étape 0');
-    // Mauvais code : refusé par la Station (même limite d'essais que l'ancien assistant).
-    await $('#code').fill('AAAAA-BBBBB');
-    await $('#f0 button[type=submit]').click();
-    await attendre(async () => (await texte('#m0')).length > 0, 'refus du code');
-    ok(/refus/i.test(await texte('#m0')), 'mauvais code : refus affiché (« ' + (await texte('#m0')).replace(/\s+/g, ' ') + ' »)');
-    await $('#code').fill(code);
-    await $('#f0 button[type=submit]').click();
+    ok(/Station neuve.*admin/.test(await texte('#sm-dlg')), 'Station neuve : la fenêtre dit le mot de passe d\'origine');
+    eq(await $('#sm-plus-tard').count() + await $('#sm-oubli').count() + await $('#pe').count(), 0, 'rien d\'autre avant la connexion');
+    await controle('connexion');
+    await matrice('connexion');
+    await foyerVisible('connexion');
+    await pr.keyboard.press('Escape');
+    eq(await $('#sm-dlg').count(), 1, 'Échap ne ferme pas la connexion');
+    // Mauvais mot de passe : refusé par la Station.
+    await $('#sm-mdp1').fill('pas-le-bon');
+    await $('#sm-go').click();
+    await attendre(async () => (await texte('#sm-msg')).length > 0, 'refus du mot de passe');
+    ok(/refus/i.test(await texte('#sm-msg')), 'mauvais mot de passe : refus affiché (« ' + (await texte('#sm-msg')).replace(/\s+/g, ' ') + ' »)');
+    await $('#sm-mdp1').fill('admin');
+    await $('#sm-go').click();
+    await $('#neuf').waitFor({ timeout: 30000 });
+    eq(await $('.voile').count(), 0, 'connecté : fenêtre fermée');
+    await controle('départ');
+    await matrice('depart');
+    await foyerVisible('départ');
+    await $('#neuf').click();
     await $('#p1').waitFor({ timeout: 30000 });
-    ok(true, 'bon code : étape 1 (récepteur)');
-    const ports = (await api('/api/setup/ports', { entetes: H })).corps;
+    ok(true, '« Commencer à neuf » : étape 1 (récepteur)');
+    const ports = (await api('/api/setup/ports')).corps;
     eq(await $('[data-port]').count(), (ports.ports || []).length, 'ports série listés : ceux de la Station (/api/setup/ports)');
     if (!(ports.ports || []).length) ok((await texte('#p1')).includes('Aucun port série'), 'aucun port série : la page le dit');
     await $('#rescan').click();
@@ -320,7 +332,7 @@ function controleDansPage({ classes, styles }) {
     await $('#survey').click();
     await attendre(async () => /Échantillons/.test(await texte('#sres')), 'premiers échantillons', 60000);
     ok(true, 'mesure en cours : « ' + (await texte('#sres')).replace(/\s+/g, ' ').slice(0, 80) + ' »');
-    const sv = (await api('/api/setup/survey', { entetes: H })).corps;
+    const sv = (await api('/api/setup/survey')).corps;
     ok(sv.running && sv.from === 'gga' && Math.abs(sv.mean.lat - 46.5) < 1e-6, 'mesure : celle de la Station (/api/setup/survey)');
     await controle('étape 2 (mesure)');
     // « Plus tard », puis position connue : rapport collé, saisie à la main.
@@ -359,12 +371,12 @@ function controleDansPage({ classes, styles }) {
     await controle('étape 2 (confirmation, mesure pas finie)');
     await $('.voile .pied button').first().click();
     eq(await $('.voile').count(), 0, 'confirmation : « Continuer la mesure » ferme la fenêtre');
-    eq((await api('/api/setup/survey', { entetes: H })).corps.running, true, 'la mesure continue');
+    eq((await api('/api/setup/survey')).corps.running, true, 'la mesure continue');
     await $('#pos-manual').click();
     eq(await $('#lat').inputValue() !== '', true, 'les valeurs à la main sont gardées');
     await $('#next2').click();
     await $('#p3').waitFor();
-    await attendre(async () => (await api('/api/setup/survey', { entetes: H })).corps.running === false, 'mesure arrêtée en quittant l\'étape', 15000);
+    await attendre(async () => (await api('/api/setup/survey')).corps.running === false, 'mesure arrêtée en quittant l\'étape', 15000);
     ok(true, 'en quittant l\'étape, la mesure est arrêtée (/api/setup/survey)');
     // Caster.
     await $('#next3').click();
@@ -585,11 +597,92 @@ function controleDansPage({ classes, styles }) {
       await $('#sm-mdp1').fill('pas-le-bon-' + i);
       await $('#sm-go').click();
       await attendre(async () => (await actif('#sm-go')) && (await texte('#sm-msg')).length > 0, 'refus ' + i);
-      bloque = /trop d'essais/.test(await texte('#sm-msg'));
+      bloque = /trop d'essais/i.test(await texte('#sm-msg'));
     }
     ok(bloque, 'limite d\'essais de la Station : la fenêtre dit « ' + (await texte('#sm-msg')).replace(/\s+/g, ' ') + ' »');
     eq((await api('/api/login', { methode: 'POST', corps: { password: 'encore-un-autre' } })).statut, 429, 'limite d\'essais : la Station refuse (429)');
     await controle('fenêtre, essais bloqués');
+  }
+
+  // ======================================================================== Mot de passe d'origine
+  async function motsDePasse() {
+    const mdp = a.mdp, RAPPEL = 'main [data-rappel-mdp]', CARTE = '#mots-de-passe';
+    const ouvrir = async (p, sel) => { await pr.goto('about:blank'); await pr.goto(base + '/vigie/' + p); await $(sel).first().waitFor({ timeout: 30000 }); };
+    const accueilPret = async () => { await ouvrir('accueil.html', 'main h1, main h2'); await pr.waitForLoadState('networkidle'); };
+    // Visiteur sans session : ni rappel ni état (la Station ne le dit qu'à une personne connectée).
+    await accueilPret();
+    eq(await $(RAPPEL).count(), 0, 'sans session : aucun rappel à l\'accueil');
+    eq((await api('/api/vigie/mots-de-passe')).statut, 401, 'sans session : la Station ne dit pas l\'état');
+    await ouvrir('systeme.html', CARTE);
+    eq(await $(CARTE + ' .chip, ' + CARTE + ' [data-rappel-mdp]').count(), 0, 'sans session : la carte ne dit pas l\'état');
+    await $('#mdp-page').click();
+    await $('#sm-dlg').waitFor();
+    await attendre(async () => /Station neuve/.test(await texte('#sm-dlg')), 'phrase de la Station neuve', 10000);
+    ok(/Station neuve.*admin/.test(await texte('#sm-dlg')), 'la connexion dit le mot de passe d\'origine');
+    await $('#sm-mdp1').fill('admin');
+    await $('#sm-go').click();
+    await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
+    await $(CARTE + ' [data-rappel-mdp]').waitFor();
+    ok(true, 'connecté avec « admin » : retour à la carte « Mots de passe », rappel affiché');
+    eq(await pr.evaluate(() => document.activeElement && document.activeElement.id), 'mdp-page', 'le foyer est sur « Changer »');
+    ok((await texte(CARTE)).includes('Mot de passe d\'origine'), 'état de la page web : « Mot de passe d\'origine »');
+    ok(!/ssh/i.test(await texte(CARTE)), 'aucune ligne SSH : cette Station ne le propose pas');
+    eq(await $(CARTE + ' [data-rappel-mdp] a').count(), 0, 'Système : le rappel est sans lien (la carte est là)');
+    await capturer('systeme-rappel');
+    await langue('en');
+    ok(/Original password still in use/.test(await texte(CARTE)), 'anglais : rappel traduit');
+    await langue('fr');
+    // Accueil : rappel avec son lien ; ni fenêtre ni blocage.
+    await accueilPret();
+    await $(RAPPEL).waitFor();
+    eq(await $(RAPPEL).count(), 1, 'accueil : un rappel, un seul');
+    ok(/la base fonctionne normalement/.test(await texte(RAPPEL)), 'accueil : le rappel le dit, la base fonctionne');
+    eq(await $('.voile').count(), 0, 'accueil : aucune fenêtre ne force le changement');
+    await capturer('accueil-rappel');
+    await pr.setViewportSize({ width: 390, height: 844 });
+    eq(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'accueil à 390 px : le rappel tient');
+    ok((await $(RAPPEL + ' a').boundingBox()).height >= 44, 'accueil à 390 px : lien de 44 px');
+    await pr.setViewportSize({ width: 1440, height: 900 });
+    eq((await api('/api/vigie/settings', { methode: 'POST', corps: { commune: 'Saint-Essai' } })).statut, 200, 'rien de bloqué : un réglage s\'enregistre avec « admin »');
+    eq((await api('/api/maintenance/open', { methode: 'POST', corps: { pipeline: 'ubx' } })).statut, 200, 'rien de bloqué : la maintenance s\'ouvre avec « admin »');
+    await $(RAPPEL + ' a').click();
+    await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
+    await $('#mdp-page').waitFor();
+    // Changement : refus de la page, refus de la Station, puis le bon.
+    const essai = async (x, y, z) => {
+      await $('#mdp-actuel').fill(x); await $('#mdp-nouveau').fill(y); await $('#mdp-encore').fill(z);
+      await $('.voile [data-ok]').click();
+    };
+    await $('#mdp-page').click();
+    await $('#mdp-actuel').waitFor();
+    eq(await $('.voile input[type=password]').count(), 3, 'fenêtre : trois champs masqués');
+    await capturer('changer');
+    await essai('admin', 'court', 'court');
+    ok(/8 caractères au moins/.test(await texte('#mdp-msg')), 'trop court : dit par la page');
+    await essai('admin', mdp, mdp + 'x');
+    ok(/ne sont pas les mêmes/.test(await texte('#mdp-msg')), 'différents : dit par la page');
+    await essai('pas-le-bon', mdp, mdp);
+    await attendre(async () => /page faux/.test(await texte('#mdp-msg')), 'mot de passe actuel faux');
+    ok(true, 'mot de passe actuel faux : « ' + (await texte('#mdp-msg')) + ' »');
+    ok((await $(CARTE + ' [data-rappel-mdp]').count()) === 1, 'refusé : le rappel reste');
+    await essai('admin', mdp, mdp);
+    await attendre(async () => (await $('.voile').count()) === 0, 'fenêtre fermée');
+    await attendre(async () => (await $(RAPPEL).count()) === 0, 'rappel parti');
+    ok(/Mot de passe de la page web changé/.test(await texte('#mdp-fait')), 'changé : la carte le dit');
+    await attendre(async () => /Changé/.test(await texte(CARTE)), 'état « Changé »');
+    ok(true, 'Système : rappel parti, état « Changé »');
+    eq((await api('/api/login')).corps.logged_in, true, 'cet appareil reste connecté');
+    await capturer('systeme-change');
+    await accueilPret();
+    await attendre(async () => (await pr.evaluate(() => document.querySelectorAll('[data-lang]:not([hidden]) main section').length)) > 0, 'accueil dessiné');
+    eq(await $(RAPPEL).count(), 0, 'accueil : rappel parti');
+    // Ancienne adresse de la carte.
+    await pr.goto(base + '/vigie/reglages-station.html#mot-de-passe');
+    await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
+    ok(true, 'l\'ancien lien (Réglages › Station) mène à la carte');
+    await api('/api/logout', { methode: 'POST', corps: {} });
+    eq((await api('/api/login', { methode: 'POST', corps: { password: 'admin' } })).statut, 403, '« admin » n\'ouvre plus');
+    eq((await api('/api/login', { methode: 'POST', corps: { password: mdp } })).statut, 200, 'le nouveau mot de passe ouvre');
   }
 
   // ======================================================================== Entretien et micrologiciel

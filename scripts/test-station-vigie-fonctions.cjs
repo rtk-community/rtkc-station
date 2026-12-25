@@ -199,10 +199,10 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     await ouvrir();
     assert.equal(await menu.locator('a[href="connexion.html#oubli"]').count(), 0);
     await recherche.fill('mot de passe station');
-    await menu.locator('a[href="reglages-station.html#mot-de-passe"]').click();
-    const actuel = p.locator('main:visible [data-f="current"]');
-    await actuel.waitFor();
-    assert(await actuel.evaluate(el => document.activeElement === el));
+    await menu.locator('a[href="systeme.html#mots-de-passe"]').click();
+    const changer = p.locator('main:visible #mdp-page');
+    await changer.waitFor();
+    assert(await changer.evaluate(el => document.activeElement === el));
     assert.deepEqual(erreurs, []);
     console.log('Fonctions : ' + pages.length + ' destinations, recherche, clavier, sorties et aide en deux gestes');
   } finally { await navigateur.close(); }

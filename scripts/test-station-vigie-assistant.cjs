@@ -16,7 +16,8 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
   const erreurs = [];
   try {
     const ctx = await nav.newContext({ viewport: { width: 390, height: 844 }, locale: 'fr-FR', serviceWorkers: 'block' });
-    const code = String(process.pid).padStart(10, '0'), valeur = 'simulation-' + process.pid;
+    const mdp = 'admin', valeur = 'simulation-' + process.pid;
+    let ouverte = false; // session de la Station simulée
     await ctx.route('**/*', r => {
       const req = r.request(), url = new URL(req.url());
       if (url.origin === base) {
@@ -28,8 +29,15 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
           if (['script', 'stylesheet', 'font', 'image'].includes(req.resourceType())) return r.continue();
         }
         const demande = req.method() + ' ' + url.pathname;
-        if (req.headers()['x-setup-code'] === code) {
-          if (demande === 'POST /api/setup/login') return r.fulfill({ json: { edition_name: 'Essai' } });
+        if (demande === 'GET /api/login') {
+          return r.fulfill({ json: { configured: true, logged_in: ouverte, basic_user: false, forgot_email: false, setup_allowed: false, origine: true } });
+        }
+        if (demande === 'POST /api/login') {
+          ouverte = req.postDataJSON().password === mdp;
+          return ouverte ? r.fulfill({ json: { ok: true } })
+            : r.fulfill({ status: 403, json: { code: 'login_refused', error: 'mot de passe refusé' } });
+        }
+        if (ouverte) {
           if (demande === 'GET /api/setup/ports') return r.fulfill({ json: { ports: [{ label: 'Série simulée', path: 'port-fictif' }] } });
           if (demande === 'POST /api/setup/detect') {
             return r.fulfill({ json: { found: true, protocol: 'rtcm', position: true, has_observations: true } });
@@ -37,8 +45,6 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
           if (demande === 'POST /api/position/parse') {
             return r.fulfill({ json: { service_name: 'Essai', llh: [45, 2, 20], frame: 'ITRF2020' } });
           }
-        } else if (demande === 'POST /api/setup/login') {
-          return r.fulfill({ status: 403, json: { error: 'Code refusé' } });
         }
       }
       erreurs.push(req.method() + ' ' + url.pathname);
@@ -48,6 +54,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
     page.on('pageerror', e => erreurs.push(e.message));
     const main = page.locator('[data-lang="fr"] main');
     const $ = sel => main.locator(sel);
+    const fenetre = sel => page.locator('[data-lang="fr"]').locator(sel); // fenêtre de connexion, hors du contenu
     const etape = n => $('#pe [data-etape="' + n + '"]');
     const aller = async n => {
       await etape(n).click();
@@ -55,14 +62,23 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
       assert(await $('#p' + n).isVisible(), 'accès direct à la rubrique ' + n);
     };
     await page.goto(base + '/vigie/mise-en-route.html#fin');
-    await $('#f0').waitFor();
-    assert.equal(await $('#pe').count(), 0);
-    await $('#code').fill('refus');
-    await $('#f0 button').click();
-    await $('#m0:not(:empty)').waitFor();
-    assert.equal(await $('#pe').count(), 0, 'pas de raccourcis après un refus');
-    await $('#code').fill(code);
-    await $('#f0 button').click();
+    await fenetre('#sm-dlg').waitFor();
+    assert.equal(await $('#pe').count() + await $('#neuf').count(), 0, 'rien avant la connexion');
+    assert.match(await fenetre('#sm-dlg').innerText(), /Station neuve.*admin/);
+    assert.equal(await fenetre('#sm-plus-tard').count() + await fenetre('#sm-oubli').count(), 0, 'ni « Annuler » ni aide');
+    await page.keyboard.press('Escape');
+    assert(await fenetre('#sm-dlg').isVisible(), 'Échap ne ferme pas la connexion de l\'assistant');
+    await fenetre('#sm-mdp1').fill('refus');
+    await fenetre('#sm-go').click();
+    await fenetre('#sm-msg:not(:empty)').waitFor();
+    assert.equal(await $('#pe').count() + await $('#neuf').count(), 0, 'rien après un refus');
+    await fenetre('#sm-mdp1').fill(mdp);
+    await fenetre('#sm-go').click();
+    await $('#neuf').waitFor();
+    assert.equal(await $('#neuf').count(), 1);
+    const n0 = await $('#neuf').boundingBox();
+    assert(n0 && n0.x >= 0 && n0.x + n0.width <= 390 && n0.height >= 44, '« Commencer à neuf » à 390 px');
+    await $('#neuf').click();
     await $('#p1').waitFor();
     assert.equal(await $('#pe button').count(), 4, 'quatre rubriques après identification');
     assert.match(await etape(4).innerText(), /Récapitulatif/);
@@ -166,13 +182,15 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
     await aller(4);
     assert(await $('#save').isDisabled(), 'nouvelle détection requise si le récepteur change');
     assert.doesNotMatch(await $('#p4').innerText(), /simulateur\.invalid/);
-    // Depuis l'écran du code, sans raccourci. Compter les gestes de navigation
+    // Depuis la connexion, sans raccourci. Compter les gestes de navigation
     // et de choix, hors saisie des valeurs, jusqu'à la validation non déclenchée.
+    ouverte = false;
     await page.reload();
     let gestes = 0;
     const clic = async sel => { await $(sel).click(); gestes++; };
-    await $('#code').fill(code);
-    await clic('#f0 button');
+    await fenetre('#sm-mdp1').fill(mdp);
+    await fenetre('#sm-go').click(); gestes++;
+    await clic('#neuf');
     await clic('#src-tcp');
     await $('#tcpaddr').fill('simulateur.invalid:2101');
     await clic('#detect');
@@ -184,8 +202,8 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
     await $('#pw').fill(valeur);
     await clic('#next3');
     assert(await $('#save').isEnabled());
-    assert.equal(gestes, 7);
-    console.log('ok    sept gestes depuis le code, un après identification pour accéder au récapitulatif');
+    assert.equal(gestes, 8);
+    console.log('ok    huit gestes depuis la connexion, un après identification pour accéder au récapitulatif');
     assert.deepEqual(erreurs, [], 'aucune requête inattendue ni erreur de script');
     console.log('ok    récapitulatif actualisé et aucun démarrage');
   } finally { await nav.close(); }
