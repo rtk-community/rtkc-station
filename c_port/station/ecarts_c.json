@@ -37,6 +37,15 @@
    "source": "commit ad2a4543a"
   },
   {
+   "bancs": [
+    "test-diagnostic"
+   ],
+   "genre": "écart voulu",
+   "nom": "test-diagnostic",
+   "raison": "Une sortie seule et inaccessible conserve son propre diagnostic. La disponibilité d’Internet reste inconnue.",
+   "source": "station/controle/diagnostic.c"
+  },
+  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "records/purge absente du Rust",
