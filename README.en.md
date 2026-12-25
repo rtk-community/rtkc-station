@@ -14,7 +14,8 @@ its own or connected to the RTK Community Hub
 There is **one program**, `rtkc-station`, with every feature available from the start: up to
 **4 receivers** on the same antenna, hourly recording, backup input, cross-checking between
 receivers and every caster. A new installation **starts with one receiver**; you add the others
-when you plug them in and choose each one's role by hand. Installations made with the two former
+when you plug them in and choose each one's role by hand. There are no separate editions and no
+simple or pro mode any more. Installations made with the two former
 editions ("Station" and "Station Master") keep all their settings and features.
 
 It also offers local outputs (local NTRIP caster, TCP server, serial port), RINEX and RTCM
@@ -38,8 +39,9 @@ tried on hardware**.
 
 **Experimental.** The Station is written in **C23** and checked bit for bit against a frozen
 Rust reference version ([`oracle/`](oracle/README.md)) that is used for tests only and never
-shipped. **A first release candidate, 1.0.0-rc.1, is published for testing**; its packages are
-signed, and it is installed by giving its number (`sudo bash install.sh --version 1.0.0-rc.1`)
+shipped. **The current release candidate is 1.0.0-rc.2, for testing** (it replaces 1.0.0-rc.1;
+[release notes, with an English summary](docs/notes-de-version/1.0.0-rc.2.md)); its packages are
+signed, and it is installed by giving its number (`sudo bash install.sh --version 1.0.0-rc.2`)
 or from the downloaded and verified package (see the French README and
 [`docs/publication.md`](docs/publication.md)). **There is no final release yet**: without a
 version number the installer finds nothing. The installer can also build the Station on the

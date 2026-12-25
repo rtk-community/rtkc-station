@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: >-
-        Les fonctions nouvelles arrivent éteintes par défaut, et doivent pouvoir vivre en mode simple
-        ou en mode pro. / New features arrive disabled by default, and must fit simple or pro mode.
+        Les fonctions nouvelles arrivent éteintes par défaut. Il n'y a qu'une Station, sans édition ni
+        mode. / New features arrive disabled by default. There is one Station, with no editions or modes.
   - type: textarea
     id: besoin
     attributes:
@@ -18,11 +18,3 @@ body:
     id: proposition
     attributes:
       label: Proposition / Proposal
-  - type: dropdown
-    id: mode
-    attributes:
-      label: Mode
-      options:
-        - simple
-        - pro
-        - les deux / both

@@ -300,7 +300,7 @@ ok '[ "$(donnees)" = "$D0" ]' "configuration, secrets et données intacts après
 ok 'STATION_BASE_DIR="$R/var/lib/rtkc-station" "$R/usr/local/bin/rtkc-station" --config "$R/etc/rtkc-station/station.toml" --check >/dev/null' \
    "configuration pro acceptée par le programme unique (provenance)"
 ok '"$R/usr/local/bin/rtkc-station-master" --version | grep -q "^Station de RTK Community Master "' "--version sous l'ancien nom (compatibilité)"
-ok '"$R/usr/local/bin/rtkc-station" --version | grep -q "^Station de RTK Community [0-9]"' "--version : un seul nom"
+ok '"$R/usr/local/bin/rtkc-station" --version | grep -q "^RTKC Station [0-9]"' "--version : un seul nom"
 SV="$(sauvegarde)"
 ok 'cmp -s "$RUST_MASTER" "$SV/rtkc-station-master"' "ancien programme gardé"
 ok 'grep -q "^ExecStart=.*/usr/local/bin/rtkc-station-master$" "$SV/rtkc-station.service"' "ancien service gardé"
