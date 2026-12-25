@@ -43,7 +43,8 @@
       annuler: "Annuler la demande", ou: "Où en est la demande", ouEtait: "Où en était la demande", verifie: "vérifié toutes les 3 s",
       etapes: "Étapes de l'appairage", e1: "Demande envoyée", e2: "Code affiché des deux côtés", e3: "Accord de l'administrateur du hub", e4: "Réglages reçus, station relancée",
       fait: "fait :", enCoursE: "en cours :", aVenir: "à venir :", refuseE: "refusé :",
-      fermer: "Vous pouvez fermer cette page : la station garde la demande jusqu'à son expiration ; revenez ici pour la suivre.",
+      fermer: "Gardez cette page ouverte pour que la station reçoive la réponse du hub.",
+      remplacer: function (ids, url) { return "Remplacer la liaison de " + ids + " par celle de " + url + " ?"; },
       voit: "Ce que voit le hub", voitMeta: "envoyé avec la demande", station: "Station", base: "Base proposée", recepteur: "Récepteur", position: "Position approchée",
       logiciel: "Logiciel", adresseVue: "Adresse vue par le hub", inconnue: "inconnue (seul le hub la voit)", sansPos: "non envoyée (position non déclarée)",
       voitNote: "La position est arrondie à 0,01° (1 km environ). Aucun mot de passe n'est envoyé.",
@@ -88,7 +89,8 @@
       annuler: "Cancel the request", ou: "Request progress", ouEtait: "Where the request stood", verifie: "checked every 3 s",
       etapes: "Pairing steps", e1: "Request sent", e2: "Code shown on both sides", e3: "Hub administrator's approval", e4: "Settings received, station restarted",
       fait: "done:", enCoursE: "in progress:", aVenir: "to come:", refuseE: "refused:",
-      fermer: "You can close this page: the station keeps the request until it expires; come back here to follow it.",
+      fermer: "Keep this page open so the station can receive the hub’s reply.",
+      remplacer: function (ids, url) { return "Replace the link for " + ids + " with " + url + "?"; },
       voit: "What the hub sees", voitMeta: "sent with the request", station: "Station", base: "Proposed base", recepteur: "Receiver", position: "Approximate position",
       logiciel: "Software", adresseVue: "Address seen by the hub", inconnue: "unknown (only the hub sees it)", sansPos: "not sent (position not declared)",
       voitNote: "The position is rounded to 0.01° (about 1 km). No password is sent.",
@@ -352,6 +354,13 @@
     }
     if (poll && poll.state === "confirmation_pending" && dit !== "confirmation") { dit = "confirmation"; VR.annoncer(o, t.confirmation, ""); }
     if (!poll || poll.state !== "confirmation_pending") { dit = null; }
+    var remplacement = function (url, ids) {
+      var lies = ids.filter(function (id) {
+        return liaison(s, id) || s.rx.some(function (q) { return q.id === id && q.hub_link; });
+      });
+      if (!lies.length) { return false; }
+      return window.confirm(t.remplacer(lies.join(", "), url)) ? true : null;
+    };
     var demarrer = function (url, ids, remplacer) {
       if (envoi) { return; }
       envoi = true;
@@ -366,7 +375,10 @@
       var port = (VR.val("ap:port", "") || (sec.querySelector('[data-k="ap:port"]') || {}).value || "8443").trim();
       var ids = [s.cible.id];
       main.querySelectorAll("[data-avec]").forEach(function (c) { if (c.checked) { ids.push(c.getAttribute("data-avec")); } });
-      demarrer(host ? "https://" + host + (port ? ":" + port : "") : "", ids, false);
+      var url = host ? "https://" + host + (port ? ":" + port : "") : "";
+      if (envoi || !url) { return; }
+      var accord = remplacement(url, ids);
+      if (accord !== null) { demarrer(url, ids, accord); }
     });
     on("annuler", function () {
       VR.ecrire(o, lg, "/api/pairing/cancel", {}).then(function () { memo(null); o.rafraichir(); }, function () { o.rafraichir(); });
@@ -374,7 +386,10 @@
     on("relancer", function () {
       var m = souvenir() || {}, host = (VR.val("ap:url", "") || "").trim(), url = host ? "https://" + host : m.url || "";
       var ids = (s.flow && s.flow.pipelines) || [s.cible.id];
-      o.api("/api/pairing/cancel", { methode: "POST", corps: {} }).catch(function () { return null; }).then(function () { demarrer(url, ids, false); });
+      if (envoi || !url) { return; }
+      var accord = remplacement(url, ids);
+      if (accord === null) { return; }
+      o.api("/api/pairing/cancel", { methode: "POST", corps: {} }).catch(function () { return null; }).then(function () { demarrer(url, ids, accord); });
     });
     on("refaire", function () { var li = liaison(s, s.cible.id); demarrer(li ? "https://" + hubHote(li.url) : "", [s.cible.id], true); });
     on("autre", function () { memo(null); VR.brouillon["ap:rx"] = s.cible.id; VR.brouillon["ap:host"] = ""; versDebut = true; o.rendre(); });
