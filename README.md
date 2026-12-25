@@ -78,42 +78,54 @@ avec de faux récepteurs, de faux casters et un faux hub sur 127.0.0.1.
 **Version candidate actuelle : 1.0.0-rc.2**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.2.md)).
 Elle remplace la 1.0.0-rc.1 et corrige des défauts importants. Ses paquets sont signés ; la façon de
 les vérifier est dans [docs/publication.md](docs/publication.md).
-Elle s'installe de deux façons :
 
-- en ligne, en donnant son numéro : `sudo bash install.sh --version 1.0.0-rc.2` ;
-- hors ligne, depuis le paquet téléchargé et vérifié : option `--binary`.
+**Il n'y a pas encore de version définitive.** Pour passer de la 1.0.0-rc.1 à la 1.0.0-rc.2, suivez
+les notes de version.
 
-Pour passer de la 1.0.0-rc.1 à la 1.0.0-rc.2, suivez les notes de version.
-
-**Il n'y a pas encore de version définitive.** L'installation en ligne sans numéro ne propose
-que les versions définitives : elle ne trouve donc rien pour l'instant. On peut aussi
-**construire la Station sur la machine** depuis les sources (option `--from-source`).
+**Installation vue sur une vraie machine** : Raspberry Pi 5 sous Armbian (Debian 13), 1.0.0-rc.2 en
+ligne avec `--sans-pare-feu` ; le service tourne et la page répond. Aucun récepteur n'y était branché.
 
 ## Installation
 
-Sur une machine Linux avec systemd, `git` et un compilateur C23 : **Debian 13**, **Ubuntu
-24.04** ou plus récent (gcc 14 ou clang 18 ; une Debian plus ancienne, dont Raspberry Pi OS
-basé sur Debian 12, n'a pas gcc 14).
+Il faut une machine Linux avec systemd (Raspberry Pi, PC, serveur ; Debian, Ubuntu, Raspberry Pi OS,
+Armbian…) et un accès à Internet. Sur un système minimal, installez d'abord les outils du script :
+
+```sh
+sudo apt update && sudo apt install -y curl openssl python3
+```
+
+Puis installez la version candidate :
 
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh                                   # le lire avant de le lancer
-sudo bash install.sh --from-source
+sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-- `--from-source` télécharge les sources de ce dépôt, propose d'installer les outils de
-  construction par apt s'ils manquent, et construit la Station (quelques minutes sur un Raspberry
-  Pi).
-- Le script crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
-  `/var/lib/rtkc-station`, un service systemd durci et un pare-feu de la machine
-  (`--sans-pare-feu` pour s'en passer). Toutes les options : `bash install.sh --help`.
+- Le script télécharge le paquet de votre machine, **vérifie sa signature** et l'installe ; rien n'est
+  à compiler. Le numéro est obligatoire tant qu'il n'y a pas de version définitive.
+- Il demande si la Station peut télécharger la liste des antennes de l'IGS (réponse par défaut :
+  non).
+- Il pose un pare-feu, puis demande si votre accès marche toujours. Ouvrez une deuxième session
+  SSH, puis **répondez `o`** : avec « Entrée » ou sans réponse en 2 minutes, le pare-feu est
+  retiré. `--sans-pare-feu` pour s'en passer.
+- Il crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`,
+  et un service systemd durci. Toutes les options : `bash install.sh --help`.
 
 Ouvrez ensuite `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
-position et le caster. Son code d'accès est dans le journal : `journalctl -u rtkc-station`.
+position et le caster. Son code d'accès est dans le journal : `sudo journalctl -u rtkc-station`.
 
-Pour **remplacer RTKBase** : `sudo bash install.sh --from-source --replace-rtkbase` ; pour y revenir : `sudo bash install.sh --rollback`. Si le récepteur
-n'envoie pas encore du RTCM 3 (par exemple le format brut d'Unicore), la reprise s'arrête et
-RTKBase reste en service.
+**Mettre à jour** : relancez la même commande avec le nouveau numéro et vos options
+(`--sans-pare-feu` par exemple). Les réglages sont gardés.
+
+**Remplacer RTKBase** : `sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase` ; pour y
+revenir : `sudo bash install.sh --rollback`. Si le récepteur n'envoie pas encore du RTCM 3 (par
+exemple le format brut d'Unicore), la reprise s'arrête et RTKBase reste en service.
+
+**Autres façons d'installer** : hors ligne, depuis un paquet
+[téléchargé et vérifié](docs/publication.md) (`--binary <fichier>`) ; ou en construisant la Station
+sur la machine (`--from-source`), avec `git` et gcc 14 ou clang 18, donc Debian 13, Ubuntu 24.04 ou
+plus récent.
 
 Sans systemd, une image de conteneur est prévue : [`deploy/station/conteneur/`](deploy/station/conteneur/README.md).
 
