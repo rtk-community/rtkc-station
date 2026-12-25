@@ -522,6 +522,13 @@ async function pageStation(nav, st) {
   eq((await st.lire('/api/settings')).station.tagline, 'Titre d\'essai', 'Station : titre enregistré dans le même envoi (relu)');
   b = await aller(pr, st, 'reglages-station.html');
   pid = st.proc.pid;
+  await saisir(b, '[data-k="s:name"]', 'Ferme des Essais 2');
+  await b.locator('[data-ra="identite"]').click();
+  await st.relance(pid);
+  const apresNom = (await st.lire('/api/settings')).station;
+  eq([apresNom.name, apresNom.tagline], ['Ferme des Essais 2', 'Titre d\'essai'], 'Station : nom seul changé, titre laissé en place (relus)');
+  b = await aller(pr, st, 'reglages-station.html');
+  pid = st.proc.pid;
   await saisir(b, '[data-k="s:tagline"]', '');
   await b.locator('[data-ra="identite"]').click();
   await st.relance(pid);
@@ -542,7 +549,7 @@ async function pageStation(nav, st) {
   await b.locator('[data-f="password2"]').fill('essai-reglages-2');
   await b.locator('[data-ra="mdp"]').click();
   await pr.waitForTimeout(800);
-  ok(/Refusé|refusé/.test(await b.locator('main [role=status]').first().innerText()), 'Station : mot de passe actuel faux → refus écrit dans la page');
+  ok(/Refusé|refusé/.test(await b.locator('main [role=status]:not([data-message])').first().innerText()), 'Station : mot de passe actuel faux → refus écrit dans la page');
   // Ce refus (403) est voulu : le navigateur le note dans la console ; seul lui est retiré.
   eq(pr.reponses.filter((r) => r.startsWith('403 ')), ['403 POST /api/settings/apply'], 'Station : un seul refus 403, celui du mot de passe faux');
   pr.fautes = pr.fautes.filter((f) => !/status of 403 \(Forbidden\)/.test(f));
@@ -563,6 +570,16 @@ async function pageStation(nav, st) {
   await b.locator('[data-ra="alertes"]').click();
   await st.relance(pid);
   eq((await st.lire('/api/settings')).notify.channels.ntfy, 'http://127.0.0.1:9/essai', 'Station : sujet ntfy enregistré (relu)');
+  // Le courriel demande un destinataire (carte « Alertes ») et un serveur (« Autres canaux ») : un seul envoi.
+  b = await aller(pr, st, 'reglages-station.html');
+  pid = st.proc.pid;
+  await saisir(b, '[data-k="n:email_to"]', 'a@essai.invalid');
+  await b.locator('[data-form="canaux"] [data-f="email_smtp"]').fill('smtp://127.0.0.1:9');
+  await b.locator('[data-form="canaux"] [data-f="email_from"]').fill('de@essai.invalid');
+  await b.locator('[data-ra="canaux"]').click();
+  await st.relance(pid);
+  const cn = (await st.lire('/api/settings')).notify.channels;
+  eq([cn.ntfy, cn.email_to, cn.email_smtp, cn.email_from], ['http://127.0.0.1:9/essai', 'a@essai.invalid', 'smtp://127.0.0.1:9', 'de@essai.invalid'], 'Station : courriel réglé en un envoi depuis les deux cartes, ntfy gardé (relus)');
   pid = st.proc.pid;
   await st.http('POST', '/api/settings/apply', { change: { op: 'notify_remove' } });
   await st.relance(pid);

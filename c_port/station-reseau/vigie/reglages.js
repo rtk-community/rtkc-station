@@ -420,11 +420,12 @@
     // La saisie passe par le brouillon : un refus, une annulation ou un autre rendu ne l'effacent pas.
     var g = function (key, label, value) {
       var c = "pos:" + q.id + ":" + key;
-      return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-f="' + key + '"' });
+      return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-note data-f="' + key + '"' });
     };
     return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, champs:
       g("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + g("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + g("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
-      g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || ""), boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
+      g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || ""), html: VR.zoneMessage("position"),
+      boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
       VR.formulaire({ titre: t.groupe, icone: "antenna", note: t.groupeHint, champs: f("antenna_group", t.groupe, st.antenna_group || ""),
         boutons: VR.btn(t.antEnr, "check", "sec", ' data-ra="groupe"'), attrs: ' data-form="groupe"' });
   }
@@ -607,17 +608,20 @@
       }
     }
     cible = null;
-    function sauver(changements, apres, libelleSortie) {
+    function sauver(changements, apres, libelleSortie, outils) {
       if (envoi) { return; }
       envoi = true;
-      VR.appliquer(o, lg, changements, function () {
+      VR.appliquer(outils || o, lg, changements, function () {
         envoi = false;
         return apres();
       }, libelleSortie).catch(function () { envoi = false; o.rendre(); });
     }
-    main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"], [data-ra="preparerEnreg"], [data-ra="position"]').forEach(function (el) {
-      el.disabled = envoi;
-    });
+    // Pas « disabled » : le bouton garde le focus du clavier pendant l'envoi (un second clic est ignoré).
+    if (envoi) {
+      main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"], [data-ra="preparerEnreg"], [data-ra="position"]').forEach(function (el) {
+        el.setAttribute("aria-disabled", "true");
+      });
+    }
     main.querySelectorAll("[data-sortie]").forEach(function (el) {
       VR.brancherSwitch(el, function () {
         var i = el.getAttribute("data-sortie"), x = (q.outputs || []).filter(function (y) { return String(y.index) === i; })[0];
@@ -642,7 +646,7 @@
       VR.brouillon[k + "nouvelEnreg"] = true;
       o.rendre();
     });
-    on("annuler", function () { VR.oublier(k); o.rendre(); });
+    on("annuler", function () { if (envoi) { return; } VR.oublier(k); o.rendre(); });
     on("enregistrer", function () {
       if (envoi) { return; }
       var c = changements(lg, d, q), soumis = Object.assign({}, VR.brouillon);
@@ -754,31 +758,36 @@
     // change ; sinon l'ancienne, la nouvelle et l'écart sont montrés, et rien ne part sans un oui.
     on("position", function (b) {
       if (envoi) { return; }
+      var op = VR.pour(o, "position");
       var f = VR.lire(b.closest("section")), llh = [VR.lireNombre(f.lat), VR.lireNombre(f.lon), VR.lireNombre(f.h)];
-      if (llh.indexOf(null) >= 0 || Math.abs(llh[0]) > 90 || Math.abs(llh[1]) > 180 || llh[2] < -500 || llh[2] > 9000) { VR.annoncer(o, t.posInvalide, "err"); return; }
+      if (llh.indexOf(null) >= 0 || Math.abs(llh[0]) > 90 || Math.abs(llh[1]) > 180 || llh[2] < -500 || llh[2] > 9000) { VR.annoncer(op, t.posInvalide, "err"); return; }
       var neuve = { llh: llh, frame: f.frame.trim(), origin: f.origin.trim() }, soumis = Object.assign({}, VR.brouillon);
       envoi = true;
       o.api("/api/position").then(function (r) {
         envoi = false;
         var a = (r.pipelines || []).filter(function (x) { return x.id === q.id; })[0];
-        if (!a) { VR.annoncer(o, t.posDisparu, "err"); return; }
-        if (a.declared && !a.llh) { VR.annoncer(o, t.posCache, "err"); return; }
+        if (!a) { VR.annoncer(op, t.posDisparu, "err"); return; }
+        if (a.declared && !a.llh) { VR.annoncer(op, t.posCache, "err"); return; }
+        // Position en service : la page la montre sans attendre la relecture.
+        var enService = function (frame, origin) {
+          d.page.pos = r;
+          q.station = Object.assign({}, q.station, { has_position: true, frame: frame, origin: origin });
+          return VR.ranger(soumis, "pos:" + q.id + ":");
+        };
         var pareil = a.llh && [9, 9, 4].every(function (n, i) { return a.llh[i].toFixed(n) === llh[i].toFixed(n); });
         if (pareil && (a.frame || "") === neuve.frame && (a.origin || "") === neuve.origin) {
-          VR.oublier("pos:" + q.id + ":");
-          VR.annoncer(o, t.rienAChanger, "ok");
+          enService(a.frame, a.origin);
+          VR.annoncer(op, t.rienAChanger, "ok");
           return;
         }
         Vigie.confirmer(main, t.posQ, comparerPosition(t, lg, a, neuve), t.posOui, function () {
           // Repère et origine vidés : "" les efface (null les laisserait).
           sauver([{ op: "position_set", pipeline: q.id, lat: llh[0], lon: llh[1], h: llh[2], frame: neuve.frame, origin: neuve.origin }], function () {
-            // Valeurs acceptées : la page les montre sans attendre la relecture.
-            d.page.pos = r; a.declared = true; a.llh = llh;
-            q.station = Object.assign({}, q.station, { has_position: true, frame: neuve.frame, origin: neuve.origin });
-            return VR.ranger(soumis, "pos:" + q.id + ":");
-          });
+            a.declared = true; a.llh = llh;
+            return enService(neuve.frame, neuve.origin);
+          }, "", op);
         });
-      }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+      }).catch(function (e) { envoi = false; VR.annoncer(op, VR.erreurTexte(lg, e), "err"); });
     });
     on("groupe", function (b) {
       var f = VR.lire(b.closest("section")), st = q.station || {};
