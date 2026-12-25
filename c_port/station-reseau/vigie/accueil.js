@@ -609,7 +609,8 @@
     var seg = pire.map(function (v, i) {
       var c = v === null ? "var(--line)" : v >= 99.5 ? (faible[i] ? "var(--warn)" : "var(--ok)") : v > 0 ? "var(--warn)" : "var(--err)";
       if (v !== null && v < 99.5) { coupures++; derniere = debut + (i + 1) * q; }
-      if (faible[i] && (premierFaible === null || i < premierFaible) && v !== null && v >= 99.5) { premierFaible = i; }
+      if (!faible[i] || v === null || v < 99.5) { premierFaible = null; }
+      else if (premierFaible === null) { premierFaible = i; }
       var cls = { "var(--warn)": "hw", "var(--err)": "he" }[c] || "";
       if (i === 95) { cls += " now"; }
       var vive = c === "var(--warn)" || c === "var(--err)";
