@@ -74,6 +74,9 @@ sudo deploy/station/image/essai-demarrage.sh sortie/<image>.img virt journaux   
 sudo deploy/station/image/essai-local.sh <paquet de cette machine> <rtkc-pare-feu>  # sans Debian ni carte
 ```
 
+`construire.sh` arrête tout si un pilote, le device tree ou le noyau attendu manque : l'image d'une
+carte mal gérée par Debian n'existe pas.
+
 Le paquet doit être à côté de ses fichiers `SHA256SUMS` et `SHA256SUMS.sig` : la signature est
 vérifiée avec la clé du dépôt avant tout usage.
 

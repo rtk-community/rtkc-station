@@ -52,6 +52,7 @@ case "$MACHINE" in
     cp "$M/$(awk '$1 == "linux" { print $2; exit }' "$M/boot/extlinux/extlinux.conf")" "$T/noyau"
     cp "$M/$(awk '$1 == "initrd" { print $2; exit }' "$M/boot/extlinux/extlinux.conf")" "$T/initrd"
     ligne="$(awk '$1 == "append" { $1 = ""; print; exit }' "$M/boot/extlinux/extlinux.conf")"
+    console="console=ttyAMA0,115200"
     args=(-M virt -cpu cortex-a72 -smp 4 -m 2048
           -drive "if=none,id=d,format=raw,file=$T/carte.img" -device virtio-blk-pci,drive=d
           -netdev "$NET" -device virtio-net-pci,netdev=n) ;;
@@ -60,6 +61,8 @@ case "$MACHINE" in
     cp "$M/boot/firmware/initramfs8" "$T/initrd"
     cp "$M/boot/firmware/bcm2710-rpi-3-b.dtb" "$T/carte.dtb"
     ligne="$(sed 's/console=serial0,115200//' "$M/boot/firmware/cmdline.txt")"
+    # Port série « PL011 » : ttyAMA1 dans le device tree du 3B.
+    console="earlycon=pl011,mmio32,0x3f201000 console=ttyAMA1,115200"
     args=(-M raspi3b -smp 4 -m 1024 -dtb "$T/carte.dtb"
           -drive "if=sd,format=raw,file=$T/carte.img"
           -netdev "$NET" -device usb-net,netdev=n) ;;
@@ -69,7 +72,7 @@ umount "$M/boot/firmware"; umount "$M"
 
 echo "== démarrage de $(basename "$IMAGE") sur $MACHINE (émulation, plusieurs minutes)"
 qemu-system-aarch64 "${args[@]}" -display none -no-reboot \
-  -kernel "$T/noyau" -initrd "$T/initrd" -append "$ligne console=ttyAMA0,115200" \
+  -kernel "$T/noyau" -initrd "$T/initrd" -append "$ligne $console" \
   -object "filter-dump,id=f,netdev=n,file=$T/reseau.pcap" \
   -serial "file:$J/console.txt" -monitor "unix:$T/moniteur,server,nowait" 2> "$J/qemu.txt" &
 QEMU_PID=$!

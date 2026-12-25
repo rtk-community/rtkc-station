@@ -56,10 +56,12 @@ amorcage_installer() {
 U_BOOT_TIMEOUT="20"
 U_BOOT_ROOT="root=PARTUUID=$DISQUE_ID-02"
 U_BOOT_PARAMETERS="rootfstype=ext4 rootwait fsck.repair=yes console=$OPI_CONSOLE console=tty1"
+U_BOOT_FDT_DIR="/usr/lib/linux-image-"
 U_BOOT_FDT="$OPI_DTB"
 CFG
+  # --force-confold : garder nos réglages quand un paquet apporte les siens, sans question.
   dans "$r" apt-get -q update
-  dans "$r" apt-get -q -y install --no-install-recommends "$NOYAU_PAQUET" u-boot-menu
+  dans "$r" apt-get -q -y -o Dpkg::Options::=--force-confold install --no-install-recommends "$NOYAU_PAQUET" u-boot-menu
   dans "$r" u-boot-update
   grep -q "^[[:space:]]*fdt .*$OPI_DTB" "$r/boot/extlinux/extlinux.conf" \
     || mourir "$OPI_DTB absent du noyau ou d'extlinux.conf : cette carte n'est pas gérée"

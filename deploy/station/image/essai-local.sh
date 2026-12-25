@@ -74,7 +74,7 @@ couche image / home root opt srv mnt media tmp var/tmp var/lib/docker var/lib/co
 R="$M"
 mkdir -p "$R"/usr/local/{bin,sbin}
 # Unités et compte des paquets Debian que la machine d'essai n'a pas forcément.
-for u in ssh.service systemd-resolved.service systemd-networkd.service systemd-timesyncd.service; do
+for u in ssh.service ssh.socket systemd-resolved.service systemd-networkd.service systemd-timesyncd.service; do
   [ -e "$R/usr/lib/systemd/system/$u" ] || printf '[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n' > "$R/usr/lib/systemd/system/$u"
 done
 rm -f "$R"/etc/systemd/system/*.wants/ssh.s* "$R/etc/ssh/sshd_config.d/"*

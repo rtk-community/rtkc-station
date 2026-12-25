@@ -101,7 +101,7 @@ si '[ ! -e "$B/rtkc-station.txt" ] && [ -f "$B/rtkc-station.txt.exemple" ]' "rtk
 if [ -n "$IMAGE" ]; then
   for k in $(cd "$R/lib/modules" && echo *); do
     for m in ftdi_sio cdc_acm cp210x ch341 pl2303; do
-      si 'find "$R/lib/modules/$k" -name "$m.ko*" | grep -q . || grep -q "/$m.ko" "$R/lib/modules/$k/modules.builtin"' "récepteurs USB : pilote $m ($k)"
+      si 'grep -Eq "/${m/_/[-_]}[.]ko" "$R/lib/modules/$k/modules.dep" "$R/lib/modules/$k/modules.builtin"' "récepteurs USB : pilote $m ($k)"
     done
   done
   uuid="$(sfdisk --disk-id "$IMAGE")"; uuid="${uuid#0x}"
@@ -115,6 +115,8 @@ if [ -n "$IMAGE" ]; then
       si 'grep -q "root=PARTUUID=$uuid-02 " "$ext"' "démarrage : extlinux.conf vise la partition du système"
       fichiers="$(awk '$1 ~ /^(linux|initrd|fdt)$/ { print $2 }' "$ext" | sort -u)"
       si '[ -n "$fichiers" ] && (for f in $fichiers; do [ -s "$R$f" ] || exit 1; done)' "démarrage : noyau, initrd et device tree nommés par extlinux.conf présents"
+      noyau="$R$(awk '$1 == "linux" { print $2; exit }' "$ext")"
+      si '[ "$(tail -c +57 "$noyau" | head -c 4 | tr -d "\0")" = "ARMd" ]' "démarrage : noyau au format lu par U-Boot"
       if [ "$CARTE" = orange-pi-5 ]; then pos=32768; magie=RKNS; else pos=8196; magie=eGON.BT0; fi
       si '[ "$(tail -c +$((pos + 1)) "$IMAGE" | head -c "${#magie}" | tr -d "\0")" = "$magie" ]' "démarrage : U-Boot à sa place ($magie à $pos)" ;;
   esac

@@ -10,7 +10,7 @@ DEBIAN_SECTIONS="${DEBIAN_SECTIONS:-main non-free-firmware}"
 
 # Le strict nécessaire : pas de bureau, pas de Wi-Fi, pas de serveur de courriel.
 PAQUETS_COMMUNS=(
-  systemd-sysv systemd-resolved systemd-timesyncd udev dbus
+  apt systemd-sysv systemd-resolved systemd-timesyncd udev dbus
   openssh-server sudo nftables python3 curl ca-certificates openssl
   cloud-guest-utils fdisk e2fsprogs dosfstools initramfs-tools kmod zstd
   iproute2 iputils-ping less nano procps usbutils xz-utils
@@ -40,7 +40,11 @@ demonter_chroot() {
   done
 }
 
-dans() { local r="$1"; shift; env -u TMPDIR LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive chroot "$r" "$@"; }
+# Sans les réglages de la machine qui construit (dossiers temporaires, certificats).
+dans() {
+  local r="$1"; shift
+  env -u TMPDIR -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive chroot "$r" "$@"
+}
 
 # --- 1. Debian, avec les correctifs de sécurité du jour ----------------------------------------
 systeme_de_base() {
@@ -100,7 +104,7 @@ reglages() {
     systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
     rtkc-pare-feu.service rtkc-pare-feu-config.path rtkc-pare-feu-surveiller.timer
   # SSH éteint tant qu'aucun compte n'existe ; tty1 est à rtkc-ecran.
-  dans "$r" systemctl disable ssh.service getty@tty1.service
+  dans "$r" systemctl disable ssh.service ssh.socket getty@tty1.service
   dans "$r" usermod -p '*' root
 }
 
