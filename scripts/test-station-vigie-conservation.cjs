@@ -281,6 +281,8 @@ async function listeChangee(nav) {
 async function partiel(nav) {
   const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
   s.refuser = 'mat';
+  let ouvrirPorte;
+  s.porte = new Promise((f) => { ouvrirPorte = f; });
   await champ(main, 'toit', 0).fill('70');
   await champ(main, 'mat', 0).fill('120');
   await main.locator('#garderJournaux').fill('60');
@@ -288,6 +290,13 @@ async function partiel(nav) {
   const dit = await resultat(bloc);
   ok(dit.includes('Une partie seulement') && dit.includes('gardés 60 jours') && dit.includes('Toit nord · Fichiers RINEX (jours) : 7 → 70 jours') &&
     !dit.includes('Mât sud'), 'refus en cours de route : ce qui est déjà enregistré est dit');
+  // Relecture retenue : seule la durée refusée reste à envoyer, elle n'est pas prise pour une durée enregistrée.
+  s.envois = []; s.refuser = null;
+  await main.locator('[data-enregistrer]').click();
+  await resultat(bloc);
+  eq(s.envois.map((x) => [x[0], x[1].change && x[1].change.pipeline, x[1].change && x[1].change.keep_days]), [['/api/settings/apply', 'mat', 120]],
+    'refus en cours de route : le second enregistrement renvoie la durée refusée, elle seule');
+  ouvrirPorte();
   await ctx.close();
 }
 
