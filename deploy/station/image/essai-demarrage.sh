@@ -116,6 +116,17 @@ if [ $page = 1 ]; then
   code="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'journalctl -u rtkc-station | grep code' | grep -oE "$CODE" | tail -n 1)"
   si '[ -n "$code" ]' "SSH : $COMPTE lit le code de l'assistant dans le journal"
   si '[ "$(par_ssh "$COMPTE" "$MOT_DE_PASSE" "sudo -n true 2>/dev/null && echo libre; echo '"'$MOT_DE_PASSE'"' | sudo -S -p \"\" id -u")" = 0 ]' "sudo : permis, avec le mot de passe seulement"
+  # L'écran se lit avant de s'y connecter : il n'est plus réaffiché une fois quelqu'un connecté, et le
+  # code y arrive jusqu'à 15 s après le journal. Taille (« lignes colonnes »), puis texte de l'écran.
+  for _ in $(seq 1 9); do
+    par_ssh "$COMPTE" "$MOT_DE_PASSE" "echo '$MOT_DE_PASSE' | sudo -S -p '' sh -c 'stty -F /dev/tty1 size; cat /dev/vcs1'" \
+      | { read -r _ colonnes; fold -w "${colonnes:-80}"; } > "$J/ecran.txt"
+    if [ -n "$code" ] && grep -q "$code" "$J/ecran.txt"; then break; fi
+    sleep 10
+  done
+  si '[ -n "$code" ] && grep -q "$code" "$J/ecran.txt"' "écran de connexion : code de l'assistant affiché"
+  # Machine d'essai jetable : son code peut se montrer.
+  if ! grep -q "${code:-aucun}" "$J/ecran.txt"; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
   # Au clavier : « basegnss », Entrée, « basegnss! », Entrée. Sur un clavier français, « a » est à la
   # place du « q » américain, « ! » à celle du « / ».
   taper b q s e g n s s ret; sleep 15; taper b q s e g n s s slash ret
@@ -125,10 +136,6 @@ if [ $page = 1 ]; then
     if grep -qx "$COMPTE bash" <<< "$tty"; then break; fi
   done
   si 'grep -qx "$COMPTE bash" <<< "$tty"' "écran et clavier : $COMPTE se connecte avec le mot de passe de la fiche"
-  # Taille de l'écran (« lignes colonnes »), puis son texte, sans retours à la ligne.
-  par_ssh "$COMPTE" "$MOT_DE_PASSE" "echo '$MOT_DE_PASSE' | sudo -S -p '' sh -c 'stty -F /dev/tty1 size; cat /dev/vcs1'" \
-    | { read -r _ colonnes; fold -w "${colonnes:-80}"; } > "$J/ecran.txt"
-  si '[ -n "$code" ] && grep -q "$code" "$J/ecran.txt"' "écran de connexion : code de l'assistant affiché"
   if [ "$MACHINE" = virt ]; then moniteur "screendump $(readlink -f "$J")/ecran.ppm"; fi
   refuse() { ! par_ssh "$1" "$2" true && tail -n 1 "$J/ssh.txt" | grep -q "Permission denied"; }
   si 'refuse root "$MOT_DE_PASSE"' "SSH : root refusé"
