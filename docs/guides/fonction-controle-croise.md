@@ -5,8 +5,8 @@ devraient voir le même ciel. Le **contrôle croisé** les compare entre eux et 
 s'écarte : câble ou port du séparateur abîmé, récepteur lu deux fois par erreur, satellites
 perdus.
 
-Il fait partie des fonctions du **mode pro** de la Station (jusqu'à 4 récepteurs ; voir
-[mode simple et mode pro](fonction-station-simple-pro.md)).
+Il est disponible d'origine, comme toutes les fonctions de la Station (jusqu'à 4 récepteurs ; voir
+[Une seule Station](fonction-station-simple-pro.md)).
 
 **Il ne fait jamais rien de lui-même** : il signale, il ne coupe ni ne bascule aucun récepteur.
 
@@ -94,7 +94,6 @@ Source : `crates/station-core/src/crosscheck.rs`, `c_port/controle-recepteurs/RE
 
 - **Le contrôle croisé** : rien n'est comparé tant que deux récepteurs au moins ne déclarent pas
   le même groupe d'antenne.
-- **Le mode pro** (plus de deux récepteurs) : la Station démarre en mode simple.
 - **Toute action automatique** : il n'y en a pas ; le contrôle ne fait que signaler.
 
 Source : `crates/station-core/src/crosscheck.rs`, `docs/exploitation/station-unique.md`.
@@ -103,8 +102,8 @@ Source : `crates/station-core/src/crosscheck.rs`, `docs/exploitation/station-uni
 
 - L'outil `controle-recepteurs` n'est prouvé que sur des flux **fabriqués** : aucune mesure réelle
   n'est faite.
-- Le dépôt ne dit pas si le contrôle croisé dans la page est réservé au mode pro, ou s'il
-  marche aussi avec deux récepteurs en mode simple (un principal et un de secours).
+- Le contrôle croisé dans la page n'a pas été essayé avec de vrais récepteurs sur une vraie
+  antenne.
 
 Source : `CHANGELOG.md` (« Contrôle croisé de récepteurs sur une même antenne »),
 `c_port/controle-recepteurs/README.md`.

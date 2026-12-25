@@ -30,8 +30,8 @@ secours, le contrôle croisé entre récepteurs et tous les casters. Une install
 (principal, secours, contrôle croisé, enregistrement) se choisit à la main : rien n'est attribué
 automatiquement.
 
-Une installation plus ancienne, faite avec l'une des deux anciennes éditions (« Station » ou
-« Station Master »), garde tous ses réglages et toutes ses fonctions ; une ancienne clé `mode`
+Il n'y a plus d'éditions séparées, ni de mode simple ou pro. Une installation faite avec l'une des
+deux anciennes éditions (« Station » ou « Station Master ») garde tous ses réglages et toutes ses fonctions ; une ancienne clé `mode`
 de `station.toml` est acceptée et sans effet.
 
 ## Ce qu'elle fait
@@ -75,12 +75,15 @@ comparée, au bit près, à une version de référence en Rust figée ([`oracle/
 qui sert seulement aux essais et n'est jamais livrée. Les essais tournent sur une seule machine,
 avec de faux récepteurs, de faux casters et un faux hub sur 127.0.0.1.
 
-**Première version candidate : 1.0.0-rc.1**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.1.md)).
-Ses paquets sont signés ; la façon de les vérifier est dans [docs/publication.md](docs/publication.md).
+**Version candidate actuelle : 1.0.0-rc.2**, pour essais ([notes de version](docs/notes-de-version/1.0.0-rc.2.md)).
+Elle remplace la 1.0.0-rc.1 et corrige des défauts importants. Ses paquets sont signés ; la façon de
+les vérifier est dans [docs/publication.md](docs/publication.md).
 Elle s'installe de deux façons :
 
-- en ligne, en donnant son numéro : `sudo bash install.sh --version 1.0.0-rc.1` ;
+- en ligne, en donnant son numéro : `sudo bash install.sh --version 1.0.0-rc.2` ;
 - hors ligne, depuis le paquet téléchargé et vérifié : option `--binary`.
+
+Pour passer de la 1.0.0-rc.1 à la 1.0.0-rc.2, suivez les notes de version.
 
 **Il n'y a pas encore de version définitive.** L'installation en ligne sans numéro ne propose
 que les versions définitives : elle ne trouve donc rien pour l'instant. On peut aussi

@@ -17,8 +17,8 @@ développeur : comptes rendus courts, en français simple.
 Le fichier `EXPORT` donne le commit du hub d'origine et l'empreinte de chaque fichier ; la tâche
 `socle` de la CI refuse toute modification du socle ou du contrat.
 
-**Une seule Station** pour tout le monde : mode simple par défaut, mode pro activable (ou
-automatique dès un deuxième récepteur). On s'inspire de l'ergonomie de RTKBase, **jamais de son
+**Une seule Station** pour tout le monde : toutes les fonctions sont disponibles d'origine, sans
+édition ni mode, avec un récepteur au départ. On s'inspire de l'ergonomie de RTKBase, **jamais de son
 code**.
 
 ## 2. Règles Git (obligatoires)

@@ -33,7 +33,7 @@ changé de port ou si le conteneur est arrêté.
 3. Brancher un **récepteur libre** : un port série ne se lit que par un seul programme ; deux
    lecteurs se partagent les octets et chacun reçoit un flux haché. Sans récepteur libre, prendre
    une entrée `tcp` dans `station.toml`, vers la sortie `tcp_server` d'une autre Station de RTK Community
-   (édition Master), sans `STATION_RECEIVERS`.
+   (une autre machine), sans `STATION_RECEIVERS`.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
    et `STATION_RECEIVERS` d'après `--list`.
 5. `sh start-station.sh` ; ouvrir `http://<pi>:8080` : sans `station.toml`, l'assistant de mise en
