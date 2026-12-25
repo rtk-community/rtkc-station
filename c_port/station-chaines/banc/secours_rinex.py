@@ -91,7 +91,6 @@ def main():
             f.write(toml)
         os.chmod(chemin, 0o600)
         recepteur = lancer([os.path.abspath(o.faux_recepteur), 'rtcm', '11', str(pp)])
-        lancer([os.path.abspath(o.faux_recepteur), 'rtcm', '12', str(pv)])
         with open(os.path.join(dossier, 'journal'), 'wb') as j:
             station = lancer([os.path.abspath(o.station), '--config', chemin], cwd=dossier, stderr=j)
 
@@ -99,6 +98,8 @@ def main():
             t = glob.glob(os.path.join(dossier, 'rinex', '*', f'.spool-*{"-" + str(n) if n > 1 else ""}.rtcm'))
             return [x for x in t if (os.path.basename(x).count('-') == 2) is (n > 1) and os.path.getsize(x) > 4000]
         attendre('partie 1 commencée', lambda: tampon(1), 60)
+        # La base voisine arrive ensuite : au démarrage, la chaîne prend la première entrée qui donne des mesures.
+        lancer([os.path.abspath(o.faux_recepteur), 'rtcm', '12', str(pv)])
         recepteur.terminate()
         attendre('partie 1 publiée au passage en secours', lambda: partie(1), 60)
         attendre('partie 2 commencée', lambda: tampon(2), 60)
