@@ -512,7 +512,7 @@
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
-    html = conseil + html;
+    html = (o.muet() ? "" : AvisStation.bandeau(lg, d)) + conseil + html;
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
@@ -522,6 +522,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
+    if (!o.muet()) { html += AvisStation.autres(lg, d); }
     html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
@@ -540,6 +541,9 @@
       if (nDiff < n) { titres = t.subPartiel(nDiff, n) + (titres ? " " + titres : ""); }
       h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
     } else { h1 = t.h1err; sub = t.subErr(n, sans); }
+    var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
+    if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
+      (lg === "fr" ? "Le hub ne sert plus cette base." : "The hub no longer serves this base."); }
     var actions = "";
     if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
@@ -1028,6 +1032,7 @@
   function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
 
   function brancher(main, d, o) {
+    AvisStation.brancher(main, d, o);
     if (!main) { return; }
     if (!rendre) { montrerDetail(); }
     rendre = o.rendre;

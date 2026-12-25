@@ -6,6 +6,7 @@
 #include "station/st_backup.h"
 
 #include "station/st_hub_run.h"
+#include "station/st_hub_avis.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -252,6 +253,24 @@ bool st_shared_hub_agents(const st_shared *s, bool *linked, const sj **fleet, co
     if (!s->links || !s->n_links || !s->links[0]) return false;
     st_hub_link_agents_view(s->links[0], linked, fleet, verdict, verdict_n);
     return true;
+}
+
+sj *st_shared_notices(const st_shared *s,const sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise){
+    sj *out=sj_arr();
+    const sj *entries=sj_get(refs,"entries");
+    for(size_t i=0;i<sj_len(hubs);i++){
+        const sj *h=sj_at(hubs,i);
+        const char *id=st_avis_str(h,"pipeline");
+        int64_t changed=0;
+        for(size_t j=0;j<sj_len(entries);j++)if(!strcmp(st_avis_str(sj_at(entries,j),"chain"),id)){
+            changed=st_avis_num(sj_at(entries,j),"t");break;
+        }
+        for(size_t j=0;j<s->cfg->n_pipelines;j++){
+            const st_pipeline *p=&s->cfg->pipelines[j];
+            if(!strcmp(id,p->id))st_hub_avis(out,h,p,now,changed,s->corrections,st_avis_num(read,st_avis_str(h,"hub_instance_id")),precise);
+        }
+    }
+    return out;
 }
 
 sj *st_shared_snapshot(st_shared *s, int64_t now)

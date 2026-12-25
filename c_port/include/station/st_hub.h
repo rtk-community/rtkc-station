@@ -61,6 +61,8 @@ int st_hub_validate_event_page(const sj *v, int64_t after, int64_t *next, const 
 /* `resync_cursor(v)`. */
 bool st_hub_resync_cursor(const sj *v, st_hub_cursor *out);
 /* `load_cursor_checked(path)` (lecture sans suivre de lien, 1 024 octets au plus). */
+bool st_hub_load_events(const char *path,st_hub_cursor *out,sj **events);
+int st_hub_save_events(const char *path,const st_hub_cursor *c,const sj *events);
 bool st_hub_load_cursor(const char *path, st_hub_cursor *out);
 /* `save_cursor(path, c)` : 0, ou -1. */
 [[nodiscard]] int st_hub_save_cursor(const char *path, const st_hub_cursor *c);

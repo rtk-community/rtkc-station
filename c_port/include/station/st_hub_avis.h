@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+#ifndef ST_HUB_AVIS_H
+#define ST_HUB_AVIS_H
+#include "station/st_correction.h"
+const char *st_avis_str(const sj *o, const char *k);
+int64_t st_avis_num(const sj *o, const char *k);
+bool st_avis_blocked(const sj *pc, const sj *log, const char *id,
+                     const char *frame, const sj *generations, int64_t now);
+void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
+                 int64_t changed, const sj *log, int64_t read, bool precise);
+void st_avis_sort(sj *out);
+#endif

@@ -21,6 +21,8 @@
 #include "gnss_codec/gc_rs.h"
 #include "station/st_agents.h"
 #include "station/st_hub.h"
+#include "station/st_hub_avis.h"
+#include "station/st_notify.h"
 #include "station/st_monitor.h"
 #include "station/st_netc.h"
 #include "station/st_osnma.h"
@@ -1472,9 +1474,10 @@ static void ev_soon(st_hub_link *l)
 }
 
 /* `persist_cursor` : vrai si enregistré ; sinon état d'erreur et attente de 5 s. */
-static bool persist(st_hub_link *l, st_hub_cursor *next)
+static bool persist(st_hub_link *l, st_hub_cursor *next,sj *list)
 {
-    if (st_hub_save_cursor(l->cursor_path, next) != 0) {
+    if (!list||st_hub_save_events(l->cursor_path, next,list) != 0) {
+        sj_free(list);
         fprintf(stderr, "hub : curseur non enregistré, progression suspendue\n");
         l->events_state = "error";
         l->resync = true;
@@ -1482,6 +1485,7 @@ static bool persist(st_hub_link *l, st_hub_cursor *next)
         ev_sleep(l, 5000);
         return false;
     }
+    sj_free(l->events);l->events=list;
     st_hub_cursor_free(&l->cur);
     l->cur = *next;
     *next = (st_hub_cursor){0};
@@ -1511,10 +1515,9 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
             fprintf(stderr, "hub : nouvelle instance, événements relus depuis le début\n");
             st_hub_cursor cand = {inst, 0};
             sj_free(v);
-            if (!persist(l, &cand)) return;
+            if (!persist(l, &cand,sj_arr())) return;
             l->resync = true;
-            sj_free(l->events);
-            l->events = sj_arr();
+
             l->event_cursor = 0;
             ev_soon(l);
             return;
@@ -1523,10 +1526,22 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
         size_t ne = evs && evs->kind == SJ_ARR ? evs->a.n : 0;
         bool same_inst = (!l->cur.hub_instance_id && !inst) ||
                          (l->cur.hub_instance_id && inst && strcmp(l->cur.hub_instance_id, inst) == 0);
+        int64_t previous=l->cur.after;
         if (next != l->cur.after || !same_inst || ne) {
             st_hub_cursor cand = {inst, next};
             inst = nullptr;
-            if (!persist(l, &cand)) {
+            sj *list=sj_clone(l->events);
+            int64_t seen=previous;
+            for(size_t j=0;list&&j<ne;j++){
+                const sj *ev=sj_at(evs,j);int64_t seq=st_avis_num(ev,"seq");
+                if(seq<=seen||seq>next)continue;
+                seen=seq;
+                if(!sj_push(list,sj_clone(ev))){sj_free(list);list=nullptr;break;}
+                if(sj_len(list)>EVENTS_KEPT){
+                    sj_free(list->a.v[0]);memmove(list->a.v,list->a.v+1,EVENTS_KEPT*sizeof *list->a.v);list->a.n--;
+                }
+            }
+            if (!persist(l, &cand,list)) {
                 sj_free(v);
                 return;
             }
@@ -1543,14 +1558,13 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
                 for (size_t k = 0; k < 6; k++)
                     if (n == strlen(R[k]) && memcmp(p, R[k], n) == 0) l->resync = true;
             }
-            (void)sj_push(l->events, sj_clone(ev));
-        }
-        size_t tot = sj_len(l->events);
-        if (tot > EVENTS_KEPT) {
-            size_t drop = tot - EVENTS_KEPT;
-            for (size_t i = 0; i < drop; i++) sj_free(l->events->a.v[i]);
-            memmove(l->events->a.v, l->events->a.v + drop, EVENTS_KEPT * sizeof *l->events->a.v);
-            l->events->a.n = EVENTS_KEPT;
+            int64_t seq=st_avis_num(ev,"seq");
+            if(seq>previous&&seq<=next&&!strcmp(st_avis_str(ev,"type"),"operator_message")){
+                const char *level=st_avis_str(ev,"severity");
+                if(strcmp(level,"critical")&&strcmp(level,"warning"))level="info";
+                st_notify_publish("message","hub.operator",level,st_avis_str(ev,"message"));
+                previous=seq;
+            }
         }
         sj_free(v);
         ev_soon(l);
@@ -1570,7 +1584,7 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
         fprintf(stderr, "hub : événements %s (%s) : resynchronisation\n", e->code, e->message);
         st_call_error_free(e);
         free(e);
-        if (!persist(l, &rs)) return;
+        if (!persist(l, &rs,rs.after<l->cur.after?sj_arr():sj_clone(l->events))) return;
         l->resync = true;
         l->events_state = "resync";
         l->event_cursor = l->cur.after;
@@ -1844,7 +1858,7 @@ bool st_hub_link_start(st_hub_link *l, struct event_base *base, const char *base
         else
             ge_ds_cat(&cp, "hub-events.json");
         l->cursor_path = st_ds_take(&cp);
-        if (!st_hub_load_cursor(l->cursor_path, &l->cur)) l->cur = (st_hub_cursor){0};
+        if (!st_hub_load_events(l->cursor_path, &l->cur,&l->events)) l->cur = (st_hub_cursor){0};
         if (!l->cur.hub_instance_id) l->cur.after = 0;
         l->event_cursor = l->cur.after;
         l->ev_timer = evtimer_new(base, ev_timer_cb, l);

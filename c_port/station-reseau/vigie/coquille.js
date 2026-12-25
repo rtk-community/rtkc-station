@@ -138,7 +138,10 @@ var Vigie = (function () {
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
     var l = d && d.agents && Array.isArray(d.agents.diagnoses) ? d.agents.diagnoses : [];
-    return l.filter(function (x) { return !(x && x.level === "info"); });
+    var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
+      return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
+    }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [] }; });
+    return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }
   // liste des alertes lue ou non. Illisible (/api/agents en erreur) : aucune pastille, et un titre
