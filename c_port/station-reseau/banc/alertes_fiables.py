@@ -299,8 +299,11 @@ def redemarrage():
 
     def rate():
         with open(os.path.join(s.dir, 'journal')) as f:
-            return f'échec raised {ENTREE}' in f.read()
-    controle('redémarrage : panne pas encore remise', attendre(rate, 60))
+            j = f.read()
+        # Un envoi raté après la panne : le sien, ou celui d'une autre alerte de la machine (charge, horloge)
+        # qui passe avant elle dans la file.
+        return f'échec raised {ENTREE}' in j or '[alertes] échec ' in j.partition('récepteur muet depuis')[2]
+    controle('redémarrage : panne pas encore remise', attendre(rate, 60) and not w.recu, str(w.recu))
     s.arreter()
     w.ouvrir()
     rx.parle = True
