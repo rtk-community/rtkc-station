@@ -72,3 +72,21 @@ Docker et l'image `alpine:3.22` pour la racine de construction, Rust 1.100.1 (`r
 et dans la CI : gitleaks 8.30.1 (MIT) et cargo-deny 0.22.3 (MIT OR Apache-2.0). Ils servent à
 construire ou à vérifier ; rien d'eux n'est copié dans les programmes, hors la bibliothèque
 d'exécution de GCC (§ 1).
+
+## 5. Images système (deploy/station/image)
+
+Rien de ceci n'est dans le dépôt ni dans le paquet de la Station : ces composants sont pris à la
+construction d'une image ([`docs/images.md`](docs/images.md)) et **se trouvent dans l'image**, avec
+leurs licences dans `/usr/share/doc/`. Les versions exactes sont dans `/etc/rtkc-image`.
+
+| Composant | Version | Licence | Ce qu'elle permet |
+| --- | --- | --- | --- |
+| Debian 13 (noyau, système) | celle du jour | celle de chaque paquet, DFSG ; plus `non-free-firmware` | redistribution ; sources sur debian.org |
+| U-Boot (Orange Pi Zero 3) | v2026.10, commit `5508406582f6f7120dce0c4b3059819a41788db2` | GPL-2.0 | redistribution, en donnant accès aux sources de ce commit |
+| Trusted Firmware-A (Orange Pi Zero 3) | lts-v2.14.9, commit `16868ce4eafdbf7903fcd7eb15429d4e8b258de4` | BSD-3-Clause | redistribution, mention gardée |
+| Firmware de démarrage du Raspberry Pi (`raspi-firmware`) | celle du jour | `LICENCE.broadcom`, **sans sources** | redistribution sans modification, seulement pour un appareil Raspberry Pi, mention et avertissement gardés |
+| Noyau du Raspberry Pi (`linux-image-rpi-*`) | celui du jour | GPL-2.0 | redistribution, en donnant accès aux sources |
+
+La clé du dépôt de paquets de Raspberry Pi vient de `pi-gen` (commit
+`ac7da68984dee90bee0e581a3dd2af067ec824bd`), empreinte SHA-256 vérifiée. **Publier une image**,
+c'est redistribuer tout ceci : les sources GPL doivent rester accessibles aux mêmes versions.

@@ -430,9 +430,10 @@ bash mettre-a-jour.sh --sans-pare-feu --sans-reprise
   jour est le même (contrôle de la configuration, copie de sauvegarde, retour arrière).
 - **Le pare-feu est un choix à part.** `--sans-reprise` n'y change rien. Sans `--sans-pare-feu`,
   `install.sh` lance l'installation du pare-feu de la machine à la fin de la mise à jour, comme
-  pour toute Station. Si la machine a déjà un pare-feu que vous voulez garder tel quel (par
-  exemple celui posé du temps de l'ancienne installation), ou si vous avez installé ou mis à jour
-  avec `--sans-pare-feu`, gardez cette option.
+  pour toute Station ; s'il est déjà en service, ses règles sont renouvelées sans question. Si la
+  machine a déjà un pare-feu que vous voulez garder tel quel (par exemple celui posé du temps de
+  l'ancienne installation), ou si vous avez installé ou mis à jour avec `--sans-pare-feu`, gardez
+  cette option.
 - **Sans l'option**, `mettre-a-jour.sh` s'arrête avant sa première étape, dès qu'il trouve l'un
   de ces trois anciens fichiers ou dossiers : rien n'a changé, aucune copie n'est créée, et le
   message nomme l'option. Il ne l'ajoute jamais de lui-même : c'est à vous de l'écrire. L'arrêt

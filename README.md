@@ -123,6 +123,7 @@ Sans systemd, une image de conteneur est prévue : [`deploy/station/conteneur/`]
 | --- | --- |
 | [`INSTALL.md`](INSTALL.md) | options de l'installeur, construire et essayer depuis les sources |
 | [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) | installation détaillée, reprise de RTKBase, plusieurs récepteurs |
+| [`docs/images.md`](docs/images.md) | image Debian 13 à copier sur une carte microSD, pour Raspberry Pi et Orange Pi Zero 3 (à l'essai, rien de publié) |
 | [`docs/guides/`](docs/guides/) | guides : installation sur Raspberry Pi, sauvegarde, contrôle croisé, antennes IGS, OSNMA |
 | [`docs/contrat-api/README.md`](docs/contrat-api/README.md) | contrat d'API entre la Station et un hub |
 | [`CHANGELOG.md`](CHANGELOG.md) | notes de version |

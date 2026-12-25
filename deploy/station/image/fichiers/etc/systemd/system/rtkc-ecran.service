@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[Unit]
+Description=RTKC Station : adresse et code de l'assistant sur l'écran de connexion
+After=rtkc-premier-demarrage.service
+
+[Service]
+ExecStart=/usr/local/libexec/rtkc/image-ecran.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

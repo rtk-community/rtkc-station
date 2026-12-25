@@ -53,6 +53,9 @@ gardée. Redonner les options propres à la machine (`--sans-pare-feu`). Station
 d'une ancienne installation : ajouter aussi `--sans-reprise`.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
+**Carte microSD prête à l'emploi** (Raspberry Pi, Orange Pi Zero 3) : [`docs/images.md`](docs/images.md),
+à l'essai. L'option `--image` du script ne sert qu'à construire cette image.
+
 **Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,
 liées en statique : rien à installer sur la machine. Leurs licences, et celle du code réécrit
 d'après un autre projet ([`THIRD_PARTY.md`](THIRD_PARTY.md)), sont dans le dossier `licences/` du
