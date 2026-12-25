@@ -129,11 +129,19 @@ if [ $page = 1 ]; then
   if ! grep -q "${code:-aucun}" "$J/ecran.txt"; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
   # Au clavier : « basegnss », Entrée, « basegnss! », Entrée. Sur un clavier français, « a » est à la
   # place du « q » américain, « ! » à celle du « / ».
-  taper b q s e g n s s ret; sleep 15; taper b q s e g n s s slash ret
+  # Le clavier USB émulé peut perdre une touche : trois essais, chacun avec les bons identifiants, et
+  # l'écran est montré après un essai manqué.
   tty=""
-  for _ in $(seq 1 6); do
-    sleep 10; tty="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'ps -t tty1 -o user=,comm=' | tr -s ' ')"
-    if grep -qx "$COMPTE bash" <<< "$tty"; then break; fi
+  for essai in 1 2 3; do
+    taper b q s e g n s s ret; sleep 15; taper b q s e g n s s slash ret
+    for _ in $(seq 1 6); do
+      sleep 10; tty="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'ps -t tty1 -o user=,comm=' | tr -s ' ')"
+      if grep -qx "$COMPTE bash" <<< "$tty"; then break 2; fi
+    done
+    echo "   clavier, essai $essai manqué ; sur l'écran : $(tr '\n' ';' <<< "$tty")"
+    par_ssh "$COMPTE" "$MOT_DE_PASSE" "echo '$MOT_DE_PASSE' | sudo -S -p '' sh -c 'stty -F /dev/tty1 size; cat /dev/vcs1'" \
+      | { read -r _ colonnes; fold -w "${colonnes:-80}"; } | sed 's/[[:space:]]*$//; /^$/d; s/^/   | /'
+    taper ret; sleep 5; taper ret; sleep 10   # retour à une demande de connexion vide
   done
   si 'grep -qx "$COMPTE bash" <<< "$tty"' "écran et clavier : $COMPTE se connecte avec le mot de passe de la fiche"
   if [ "$MACHINE" = virt ]; then moniteur "screendump $(readlink -f "$J")/ecran.ppm"; fi
