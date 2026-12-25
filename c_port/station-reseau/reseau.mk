@@ -331,6 +331,8 @@ asan-station-reseau: corpus-station-reseau station-rust-reseau
 
 # (noms.py n'y passe pas : une recherche encore en cours à la sortie serait comptée comme fuite ; les
 # essais de c_resolve.c y passent.)
+# --fair-sched=yes (limites de la page) : valgrind ne joue qu'un fil à la fois ; sans cela, le fil du
+# calcul peut passer toujours avant celui de la page.
 # valgrind : au plus SRVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le
 # banc de l'API avec l'exécutable C sous valgrind.
 SRVG_N ?= 300
@@ -349,7 +351,7 @@ valgrind-station-reseau: corpus-station-reseau station-rust-reseau
 	  $(SRBANC_HUB) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
-	  $(SRBANC_LIM) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	  $(SRBANC_LIM) $(CURDIR)/$(SRBUILD)/vg/rtkc-station valgrind -q --fair-sched=yes --leak-check=full \
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --suppressions=$(CURDIR)/station-cli/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \

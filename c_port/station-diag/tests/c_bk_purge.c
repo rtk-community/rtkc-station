@@ -562,6 +562,8 @@ typedef struct {
     struct event *moi;
     int n;
     struct event *minuteur;
+    st_backup_config *cfg; /* réglage à remettre une fois la sauvegarde lancée, ou nullptr */
+    uint32_t every_h;
 } attente;
 
 static void tic(evutil_socket_t fd, short what, void *arg)
@@ -590,6 +592,8 @@ static void echeance(attente *w)
     if (!w->minuteur) return;
     event_active(w->minuteur, EV_TIMEOUT, 0);
     (void)event_base_loop(w->b, EVLOOP_ONCE);
+    /* laissé à 0 (refusé dans station.toml), la boucle repartirait aussitôt, sans jamais être vue libre */
+    if (w->cfg) w->cfg->every_h = w->every_h;
     if (st_backup_loop_busy(w->l)) (void)event_base_dispatch(w->b);
     C_CHECK(!st_backup_loop_busy(w->l), "dépôt en panne : sauvegarde terminée");
 }
@@ -659,6 +663,8 @@ static void c_panne(void)
     char avant[256] = "", apres[256] = "";
     echeance(&w);
     dernier(usb, avant, sizeof avant);
+    w.cfg = &cfg;
+    w.every_h = cfg.every_h;
     cfg.every_h = 0;
     usleep(1050000);
     echeance(&w);
