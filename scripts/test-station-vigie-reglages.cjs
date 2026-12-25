@@ -483,24 +483,57 @@ async function pageRecepteur(nav, st, page) {
   ok(!(await b.locator('main').innerText()).includes('1 changement'), `${page} : interrupteur au clavier (Espace) → plus de changement`);
   eq(await b.locator('[data-sortie]').first().getAttribute('aria-checked'), avant, `${page} : interrupteur revenu à son état`);
   if (rang === 1) await brouillons(pr, b, k);
+  await positionConfirmee(pr, st, page, q.id);
   await sansFaute(pr, page);
   await pr.ctx.close();
+}
+
+// Position : première saisie, puis correction avec l'écart montré ; relue à l'API après chaque relance.
+async function positionConfirmee(pr, st, page, id) {
+  const lue = async () => { const p = (await st.lire('/api/position')).pipelines.find((x) => x.id === id); return [p.llh, p.frame, p.origin]; };
+  const dlg = pr.locator('dialog.voile');
+  for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, 0,0000 m en hauteur/]]) {
+    const b = await aller(pr, st, page), pid = st.proc.pid, avant = await lue();
+    for (const [c, v] of [['lat', lat], ['lon', '-1,25'], ['h', '80,5'], ['frame', repere]]) await b.locator(`[data-form="position"] [data-f="${c}"]`).fill(v);
+    await b.locator('[data-ra="position"]').click();
+    await dlg.waitFor();
+    ok(attendu.test(await dlg.innerText()), `${page} : confirmation de la position (${lat})`);
+    eq(await lue(), avant, `${page} : rien d'enregistré avant le oui`);
+    await dlg.locator('[data-oui]').click();
+    await st.relance(pid);
+    eq(await lue(), [[Number(lat.replace(',', '.')), -1.25, 80.5], repere || null, null], `${page} : position enregistrée (relue)`);
+  }
 }
 
 async function pageStation(nav, st) {
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-station.html');
   const set = await st.lire('/api/settings');
-  eq(await b.locator('[data-s="name"]').inputValue(), set.station.name, 'Station : nom lu dans station.toml');
+  eq(await b.locator('[data-k="s:name"]').inputValue(), set.station.name, 'Station : nom lu dans station.toml');
   let pid = st.proc.pid;
-  await saisir(b, '[data-s="name"]', 'Ferme des Essais');
+  await saisir(b, '[data-k="s:name"]', 'Ferme des Essais');
+  await saisir(b, '[data-k="s:tagline"]', 'Titre d\'essai');
+  // La relance vient 2 s après un envoi : rien au bout de 3 s, rien n'est parti.
+  await pr.waitForTimeout(3000);
+  eq([st.proc.pid, (await st.lire('/api/settings')).station.name], [pid, set.station.name], 'Station : quitter un champ n\'enregistre rien et ne redémarre pas la Station');
+  await b.locator('[data-ra="identite"]').click();
   await st.relance(pid);
   eq((await st.lire('/api/settings')).station.name, 'Ferme des Essais', 'Station : nom enregistré dans station.toml (relu)');
+  eq((await st.lire('/api/settings')).station.tagline, 'Titre d\'essai', 'Station : titre enregistré dans le même envoi (relu)');
   b = await aller(pr, st, 'reglages-station.html');
-  await saisir(b, '[data-v="commune"]', 'Saint-Essai');
-  await pr.waitForTimeout(600);
-  await choisir(b, '[data-v="pays"]', 'France');
-  await pr.waitForTimeout(600);
+  pid = st.proc.pid;
+  await saisir(b, '[data-k="s:tagline"]', '');
+  await b.locator('[data-ra="identite"]').click();
+  await st.relance(pid);
+  eq((await st.lire('/api/settings')).station.tagline, set.station.tagline, 'Station : titre vidé, retour au texte par défaut (relu)');
+  ok(!/^tagline/m.test(fs.readFileSync(path.join(st.dir, 'station.toml'), 'utf8')), 'Station : titre vidé, retiré de station.toml');
+  b = await aller(pr, st, 'reglages-station.html');
+  pid = st.proc.pid;
+  await saisir(b, '[data-k="s:commune"]', 'Saint-Essai');
+  await choisir(b, '[data-k="s:pays"]', 'France');
+  await b.locator('[data-ra="identite"]').click();
+  await pr.waitForTimeout(3000);
+  eq(st.proc.pid, pid, 'Station : commune et pays sans redémarrage');
   const vs = await st.lire('/api/vigie/settings');
   eq([vs.commune, vs.pays], ['Saint-Essai', 'France'], 'Station : commune et pays enregistrés dans vigie.json (relus), sans redémarrage');
   // Mot de passe : l'actuel faux → refus dit dans la page ; le bon → changé, la session reste.
@@ -526,7 +559,8 @@ async function pageStation(nav, st) {
   // Alertes : ntfy vers 127.0.0.1 (rien ne sort), enregistrées dans station.toml.
   b = await aller(pr, st, 'reglages-station.html');
   pid = st.proc.pid;
-  await saisir(b, '[data-n="ntfy"]', 'http://127.0.0.1:9/essai');
+  await saisir(b, '[data-k="n:ntfy"]', 'http://127.0.0.1:9/essai');
+  await b.locator('[data-ra="alertes"]').click();
   await st.relance(pid);
   eq((await st.lire('/api/settings')).notify.channels.ntfy, 'http://127.0.0.1:9/essai', 'Station : sujet ntfy enregistré (relu)');
   pid = st.proc.pid;

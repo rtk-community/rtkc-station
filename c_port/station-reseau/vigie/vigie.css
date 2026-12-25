@@ -210,6 +210,7 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
 .dlg{width:100%;max-width:640px;background:var(--p);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
 .dlg h2{margin:0;font-family:'Bricolage Grotesque','IBM Plex Sans',sans-serif;font-size:22px;font-weight:600;letter-spacing:-.01em;line-height:1.2}
 .dlg p{margin:10px 0 0;font-size:14px;line-height:1.6;color:var(--ink2)}
+.dlg #confirmation-detail{white-space:pre-line}
 .dlg .pied{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:20px}
 .dlg .res{display:flex;gap:12px;align-items:flex-start}
 .dlg .ri{flex:none;width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center}

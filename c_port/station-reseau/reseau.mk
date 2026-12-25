@@ -173,6 +173,11 @@ essai-vigie-secours: $(SRVIGIE_PAGES)
 .PHONY: essai-vigie-conservation
 essai-vigie-conservation: $(SRVIGIE_PAGES)
 	node ../scripts/test-station-vigie-conservation.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+# Position confirmée, identité et alertes envoyées par leur bouton, dans Chromium, réponses de la Station
+# simulées (scripts/test-station-vigie-saisie.cjs). Lancé par test-station-reseau.
+.PHONY: essai-vigie-saisie
+essai-vigie-saisie: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-saisie.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
 # Affichage honnête des mesures (pages « Position », « Ciel et signal », « Accueil », « Flux ») dans Chromium,
 # réponses de la Station simulées (scripts/test-station-vigie-affichage.cjs). Lancé par test-station-reseau.
 .PHONY: essai-vigie-affichage
@@ -291,6 +296,7 @@ test-station-reseau: corpus-station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
 	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s essai-vigie-conservation
+	$(MAKE) -s essai-vigie-saisie
 	$(MAKE) -s essai-vigie-affichage
 	$(MAKE) -s banc-station-reseau
 

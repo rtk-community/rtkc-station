@@ -173,6 +173,12 @@ var VR = (function () {
       return k.indexOf(prefixe) === 0 && !(Object.prototype.hasOwnProperty.call(reels, k) && String(brouillon[k]) === reels[k]);
     }).length;
   }
+  // Après un envoi accepté : retire du brouillon ce qui est parti (`soumis`), garde ce qui a été saisi
+  // depuis ; faux s'il reste une saisie plus récente.
+  function ranger(soumis, prefixe) {
+    Object.keys(soumis).forEach(function (k) { if (k.indexOf(prefixe) === 0 && soumis[k] === brouillon[k]) { delete brouillon[k]; } });
+    return !Object.keys(brouillon).some(function (k) { return k.indexOf(prefixe) === 0; });
+  }
   // Relie les champs data-k : la saisie reste dans le brouillon ; la page est redessinée au
   // changement (barre « Enregistrer », champs modifiés).
   function brancherChamps(main, o, saisir) {
@@ -314,7 +320,7 @@ var VR = (function () {
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
     voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
-    brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
+    brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, ranger: ranger, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
     appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };

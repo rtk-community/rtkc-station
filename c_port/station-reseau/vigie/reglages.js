@@ -81,6 +81,15 @@
       confirmer: function (x) { return "Confirmer : " + x + " ?"; },
       posTitre: "Position de l'antenne", posNote: function (pos) { return pos; }, lat: "Latitude (°)", lon: "Longitude (°)", h: "Hauteur ellipsoïdale (m)", cadre: "Repère (ITRF2020, ETRF2000, RGF93…)", origine: "Origine (rapport IGN, calcul PPP…)",
       posEnr: "Enregistrer la position", posAucune: "Aucune position déclarée : celle que donne le récepteur est relayée telle quelle.",
+      posInvalide: "Position illisible : latitude (−90 à 90), longitude (−180 à 180) et hauteur en mètres (−500 à 9000), en nombres. Rien n'a été envoyé.",
+      posDisparu: "Ce récepteur n'est plus dans les réglages de la station. Rien n'a été envoyé : rechargez la page.",
+      posQ: "Enregistrer cette position ?", posOui: "Enregistrer la position",
+      posPremiere: "Aucune position n'était déclarée : c'est la première, il n'y a pas d'écart à comparer.",
+      posAvant: function (x) { return "Position actuelle : " + x; }, posApres: function (x) { return "Nouvelle position : " + x; },
+      posEcart: function (m, h) { return "Écart : " + m + " m à l'horizontale, " + h + " m en hauteur."; },
+      posRepere: "Le repère change : l'écart compare les coordonnées telles quelles, sans conversion.",
+      posOrigine: function (a, b) { return "Origine : " + (a || "aucune") + " → " + (b || "aucune"); },
+      posRelance: "La station redémarre : la diffusion de tous ses récepteurs s'interrompt quelques secondes.",
       posDeclaree: function (llh, f) { return "Position déclarée : " + llh + (f ? " (" + f + ")" : "") + "."; }, posCache: "Position déclarée ; connectez-vous pour voir les coordonnées.",
       groupe: "Groupe d'antenne", groupeHint: "Même nom = même antenne (séparateur) : les récepteurs sont comparés et peuvent se compléter.", antEnr: "Enregistrer le groupe",
       chTitre: "Secours et complément", secours: "Secours : prend le relais si ce récepteur se tait", complete: "Complète les constellations manquantes",
@@ -145,6 +154,15 @@
       confirmer: function (x) { return "Confirm: " + x + "?"; },
       posTitre: "Antenna position", posNote: function (pos) { return pos; }, lat: "Latitude (°)", lon: "Longitude (°)", h: "Ellipsoidal height (m)", cadre: "Frame (ITRF2020, ETRF2000, RGF93…)", origine: "Origin (IGN report, PPP solution…)",
       posEnr: "Save the position", posAucune: "No declared position: the receiver's own position is relayed as is.",
+      posInvalide: "Unreadable position: latitude (−90 to 90), longitude (−180 to 180) and height in metres (−500 to 9000), as numbers. Nothing was sent.",
+      posDisparu: "This receiver is no longer in the station settings. Nothing was sent: reload the page.",
+      posQ: "Save this position?", posOui: "Save the position",
+      posPremiere: "No position was declared: this is the first one, there is no offset to compare.",
+      posAvant: function (x) { return "Current position: " + x; }, posApres: function (x) { return "New position: " + x; },
+      posEcart: function (m, h) { return "Offset: " + m + " m horizontally, " + h + " m in height."; },
+      posRepere: "The frame changes: the offset compares the coordinates as they are, without conversion.",
+      posOrigine: function (a, b) { return "Origin: " + (a || "none") + " → " + (b || "none"); },
+      posRelance: "The station restarts: broadcasting from all its receivers stops for a few seconds.",
       posDeclaree: function (llh, f) { return "Declared position: " + llh + (f ? " (" + f + ")" : "") + "."; }, posCache: "Position declared; sign in to see the coordinates.",
       groupe: "Antenna group", groupeHint: "Same name = same antenna (splitter): receivers are compared and can complete each other.", antEnr: "Save the group",
       chTitre: "Backup and completion", secours: "Backup: takes over if this receiver goes silent", complete: "Completes the missing constellations",
@@ -399,11 +417,38 @@
     var st = q.station || {}, pos = (d.page.pos && d.page.pos.pipelines || []).filter(function (x) { return x.id === q.id; })[0], llh = pos && pos.llh;
     var note = !st.has_position ? t.posAucune : llh ? t.posDeclaree(VR.num(llh[0], lg, 7) + "°, " + VR.num(llh[1], lg, 7) + "°, " + VR.num(llh[2], lg, 3) + " m", st.frame) : t.posCache;
     var f = function (key, label, value) { return VR.fd({ label: label, value: value, attrs: ' data-f="' + key + '"' }); };
+    // La saisie passe par le brouillon : un refus, une annulation ou un autre rendu ne l'effacent pas.
+    var g = function (key, label, value) {
+      var c = "pos:" + q.id + ":" + key;
+      return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-f="' + key + '"' });
+    };
     return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, champs:
-      f("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + f("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + f("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
-      f("frame", t.cadre, st.frame || "") + f("origin", t.origine, st.origin || ""), boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
+      g("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + g("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + g("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
+      g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || ""), boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
       VR.formulaire({ titre: t.groupe, icone: "antenna", note: t.groupeHint, champs: f("antenna_group", t.groupe, st.antenna_group || ""),
         boutons: VR.btn(t.antEnr, "check", "sec", ' data-ra="groupe"'), attrs: ' data-form="groupe"' });
+  }
+  // Distance (m) entre deux points [lat, lon, h] ramenés à la surface de l'ellipsoïde GRS80, en ligne droite.
+  function ecartHorizontal(a, b) {
+    var xyz = function (l) {
+      var f = l[0] * Math.PI / 180, g = l[1] * Math.PI / 180, e2 = 0.00669438002290, n = 6378137 / Math.sqrt(1 - e2 * Math.sin(f) * Math.sin(f));
+      return [n * Math.cos(f) * Math.cos(g), n * Math.cos(f) * Math.sin(g), n * (1 - e2) * Math.sin(f)];
+    };
+    var p = xyz(a), q = xyz(b);
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  }
+  // Ce que montre la confirmation : ancienne position `a` (celle de /api/position), nouvelle `b`, écart.
+  function comparerPosition(t, lg, a, b) {
+    var ecrire = function (x) { return VR.num(x.llh[0], lg, 9) + "°, " + VR.num(x.llh[1], lg, 9) + "°, " + VR.num(x.llh[2], lg, 4) + " m" + (x.frame ? " (" + x.frame + ")" : ""); };
+    var l = a.llh ? [t.posAvant(ecrire(a))] : [t.posPremiere];
+    l.push(t.posApres(ecrire(b)));
+    if (a.llh) {
+      var m = ecartHorizontal(a.llh, b.llh), dh = Math.round((b.llh[2] - a.llh[2]) * 1e4) / 1e4;
+      l.push(t.posEcart(VR.num(m, lg, m < 1000 ? 4 : 0), (dh > 0 ? "+" : "") + VR.num(dh, lg, 4)));
+      if ((a.frame || "") !== b.frame) { l.push(t.posRepere); }
+      if ((a.origin || "") !== b.origin) { l.push(t.posOrigine(a.origin, b.origin)); }
+    }
+    return l.concat(t.posRelance).join("\n");
   }
   function formChaines(t, d, q) {
     var autres = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; });
@@ -570,7 +615,7 @@
         return apres();
       }, libelleSortie).catch(function () { envoi = false; o.rendre(); });
     }
-    main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"], [data-ra="preparerEnreg"]').forEach(function (el) {
+    main.querySelectorAll('[data-ra="enregistrer"], [data-ra="sortie"], [data-ra="annuler"], [data-ra="preparerEnreg"], [data-ra="position"]').forEach(function (el) {
       el.disabled = envoi;
     });
     main.querySelectorAll("[data-sortie]").forEach(function (el) {
@@ -705,9 +750,35 @@
       var f = VR.lire(b.closest("section"));
       VR.appliquer(o, lg, [{ op: "output_move", pipeline: q.id, index: Number(b.getAttribute("data-index")), to: f.to }], function () { saisieSortie = null; ouvert = null; }).catch(function () { /* affiché */ });
     });
+    // La position est relue avant l'envoi (cette page ne se relit pas seule) : rien ne part si rien ne
+    // change ; sinon l'ancienne, la nouvelle et l'écart sont montrés, et rien ne part sans un oui.
     on("position", function (b) {
-      var f = VR.lire(b.closest("section"));
-      VR.appliquer(o, lg, [{ op: "position_set", pipeline: q.id, lat: VR.lireNombre(f.lat), lon: VR.lireNombre(f.lon), h: VR.lireNombre(f.h), frame: VR.txt(f.frame), origin: VR.txt(f.origin) }]).catch(function () { /* affiché */ });
+      if (envoi) { return; }
+      var f = VR.lire(b.closest("section")), llh = [VR.lireNombre(f.lat), VR.lireNombre(f.lon), VR.lireNombre(f.h)];
+      if (llh.indexOf(null) >= 0 || Math.abs(llh[0]) > 90 || Math.abs(llh[1]) > 180 || llh[2] < -500 || llh[2] > 9000) { VR.annoncer(o, t.posInvalide, "err"); return; }
+      var neuve = { llh: llh, frame: f.frame.trim(), origin: f.origin.trim() }, soumis = Object.assign({}, VR.brouillon);
+      envoi = true;
+      o.api("/api/position").then(function (r) {
+        envoi = false;
+        var a = (r.pipelines || []).filter(function (x) { return x.id === q.id; })[0];
+        if (!a) { VR.annoncer(o, t.posDisparu, "err"); return; }
+        if (a.declared && !a.llh) { VR.annoncer(o, t.posCache, "err"); return; }
+        var pareil = a.llh && [9, 9, 4].every(function (n, i) { return a.llh[i].toFixed(n) === llh[i].toFixed(n); });
+        if (pareil && (a.frame || "") === neuve.frame && (a.origin || "") === neuve.origin) {
+          VR.oublier("pos:" + q.id + ":");
+          VR.annoncer(o, t.rienAChanger, "ok");
+          return;
+        }
+        Vigie.confirmer(main, t.posQ, comparerPosition(t, lg, a, neuve), t.posOui, function () {
+          // Repère et origine vidés : "" les efface (null les laisserait).
+          sauver([{ op: "position_set", pipeline: q.id, lat: llh[0], lon: llh[1], h: llh[2], frame: neuve.frame, origin: neuve.origin }], function () {
+            // Valeurs acceptées : la page les montre sans attendre la relecture.
+            d.page.pos = r; a.declared = true; a.llh = llh;
+            q.station = Object.assign({}, q.station, { has_position: true, frame: neuve.frame, origin: neuve.origin });
+            return VR.ranger(soumis, "pos:" + q.id + ":");
+          });
+        });
+      }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
     });
     on("groupe", function (b) {
       var f = VR.lire(b.closest("section")), st = q.station || {};
