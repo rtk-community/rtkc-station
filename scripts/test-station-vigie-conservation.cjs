@@ -78,6 +78,7 @@ async function ouvrir(nav, s, page, langue) {
       }
       if (u.pathname === '/api/status' && s.coupures > 0) { s.coupures--; return r.fulfill({ status: 503, json: {} }); }
       s.lus.push(u.pathname);
+      if (s.porte && u.pathname === '/api/records') await s.porte;
       if (s.retard && /^\/api\/(settings|records)$/.test(u.pathname)) await new Promise((f) => setTimeout(f, s.retard));
       return r.fulfill({ json: s.lire(u.pathname) });
     }
@@ -168,6 +169,9 @@ async function disques(nav) {
   await champ(main, 'toit', 0).fill('0');
   await enregistrer();
   ok((await resultat(bloc)).includes('Entre 1 et 3650 jours'), 'durée 0 : refusée');
+  // La relecture d'après la fermeture remet les durées de la Station : sans l'attendre, le clic suivant relirait le 0.
+  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="toit"][data-index="0"]').value === '7' &&
+    document.querySelector('[data-pipeline="banc"]').value === '365');
   await enregistrer();
   ok((await resultat(bloc)).includes('Aucun changement'), 'rien de changé : dit');
   eq(s.envois, [], 'durée refusée ou inchangée : rien ne part');
@@ -185,6 +189,32 @@ async function lenteur(nav) {
   await clic();
   await resultat(bloc);
   eq(s.envois.map((x) => x[1].change.keep_days), [120], 'lecture lente, deux clics : un seul envoi');
+  await ctx.close();
+}
+
+// Relecture d'après l'envoi encore en route (fichiers longs à parcourir) : un second enregistrement part quand même,
+// seul, sans renvoyer le premier ni le prendre pour un changement fait ailleurs.
+async function relectureLente(nav) {
+  const s = station(), { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', 'fr');
+  let ouvrirPorte;
+  s.porte = new Promise((f) => { ouvrirPorte = f; });
+  await champ(main, 'mat', 0).fill('120');
+  await main.locator('#garderJournaux').fill('60');
+  await main.locator('[data-enregistrer]').click();
+  await resultat(bloc);
+  s.envois = [];
+  await champ(main, 'toit', 1).fill('40');
+  await main.locator('[data-enregistrer]').click();
+  ok((await resultat(bloc)).includes('1 · Toit nord · RTCM brut (jours) : 14 → 40 jours'), 'relecture en route : le second enregistrement aboutit');
+  eq(s.envois.map((x) => [x[0], x[1].change && x[1].change.pipeline, x[1].change && x[1].change.keep_days]), [['/api/settings/apply', 'toit', 40]],
+    'relecture en route : seul le nouveau changement part');
+  // Deux relectures sont en route, une par fenêtre fermée ; la première a lu les réglages d'avant le second envoi.
+  let relues = 0;
+  const toutes = bloc.page().waitForResponse((r) => r.url().endsWith('/api/records') && ++relues === 2);
+  ouvrirPorte();
+  await toutes;
+  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="toit"][data-index="1"]').value === '40');
+  eq((await valeurs(main)).map((x) => x[1]), ['7', '120', '60', '40'], 'relecture arrivée : les durées enregistrées restent affichées');
   await ctx.close();
 }
 
@@ -338,7 +368,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, lectures, suspendu, listeChangee, partiel, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }

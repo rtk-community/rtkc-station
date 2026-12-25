@@ -340,6 +340,13 @@
     vieux.forEach(function (j) { somme += nb(j.size) || 0; });
     return t.racPerdu(vieux.length, S.taille(somme, lg));
   }
+  // Valeur acceptée par la Station : elle devient tout de suite celle de référence du champ. La relecture qui suit
+  // peut tarder (fichiers longs à parcourir) ou attendre la fin d'une saisie ; sans cela, l'enregistrement suivant
+  // renverrait cette valeur, ou la prendrait pour un changement fait ailleurs et refuserait tout.
+  function accepte(id, valeur) {
+    var f = document.getElementById(id);
+    if (f) { f.defaultValue = valeur; }
+  }
   var envoi = false; // un seul enregistrement à la fois, de la relecture au retour de la Station
   function enregistrer(o, d, main) {
     if (envoi) { return; }
@@ -352,7 +359,7 @@
       var v = Number(f.value.trim());
       if (f.value === f.defaultValue) { return; }
       if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) { mal = true; f.setAttribute("aria-invalid", "true"); return; }
-      var x = { pipeline: f.getAttribute("data-pipeline"), index: Number(f.getAttribute("data-index")), dir: f.getAttribute("data-dir"),
+      var x = { id: f.id, pipeline: f.getAttribute("data-pipeline"), index: Number(f.getAttribute("data-index")), dir: f.getAttribute("data-dir"),
         rinex: f.getAttribute("data-rinex") === "1", avant: Number(f.defaultValue), jours: v, nom: f.labels[0].textContent.trim() };
       if (x.avant !== v) { changes.push(x); }
     });
@@ -417,6 +424,7 @@
         ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (n) { if (out[n] !== undefined && out[n] !== null) { ch[n] = out[n]; } });
         attente(t.enCours(k + 1, liste.length));
         o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
+          accepte(c.id, String(c.jours));
           faits.push(t.passe(c.nom, c.avant, c.jours));
           return attendreRetour().then(function () { k++; suivant(); }, function () { echec(t.retourAbsent); });
         }, function (e) { echec(S.message(e)); });
@@ -424,6 +432,7 @@
       if (jv === null) { suivant(); return; }
       attente(t.patience);
       o.api("/api/vigie/settings", { methode: "POST", corps: { journaux_jours: jv } }).then(function () {
+        accepte("garderJournaux", jv ? String(jv) : "");
         faits.push(t.journauxFait(jv).replace(/\.$/, ""));
         suivant();
       }, function (e) { refus(S.message(e)); });
