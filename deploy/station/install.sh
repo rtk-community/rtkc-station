@@ -850,9 +850,13 @@ case "$(uname -m)" in
   x86_64|amd64) TARGET=x86_64-unknown-linux-musl ;;
   *) die "architecture $(uname -m) non prévue (aarch64, armv7, x86_64) : --from-source" ;;
 esac
+# --- nom du système : début (deploy/station/test-install-version.py) ---
+# os-release est lu dans un sous-shell : il définit VERSION (« 13 (trixie) »), qui remplaçait ici le
+# numéro demandé par --version, et toute installation en ligne échouait au téléchargement.
 # shellcheck source=/dev/null
-. /etc/os-release 2>/dev/null || true
-say "Système : ${PRETTY_NAME:-Linux}, $(uname -m)"
+SYSTEME="$( (. /etc/os-release && printf '%s' "${PRETTY_NAME:-}") 2>/dev/null || true)"
+say "Système : ${SYSTEME:-Linux}, $(uname -m)"
+# --- nom du système : fin ---
 if command -v timedatectl >/dev/null; then
   [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] \
     || warn "heure non synchronisée (NTP) : la latence des flux et les éphémérides en dépendent"
