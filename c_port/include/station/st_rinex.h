@@ -37,6 +37,7 @@ typedef struct {
     const char *push;                  /* nullptr : aucun envoi */
     const char *marker;
     const st_station_rewrite *station; /* nullptr : aucune */
+    bool voisine; /* propre au C : `station` est celle d'une base voisine, prise en secours */
     unsigned part;                     /* partie de la période (propre au C, voir plus bas) ; 0 ou 1 : première */
 } st_rinex_settings;
 
@@ -48,10 +49,12 @@ typedef struct {
  * garde les noms du Rust. Une partie commence :
  *   - quand un fichier du même nom est déjà publié et que son tampon n'est plus là ;
  *   - quand le numéro de station du flux change ;
- *   - quand l'antenne déclarée (type, numéro de série, hauteur) change.
+ *   - quand l'antenne déclarée (type, numéro de série, hauteur) change ;
+ *   - quand la chaîne passe à une base voisine en secours, ou en revient (`voisine`).
  * L'antenne d'un tampon est gardée à côté (« .spool-….meta », JSON, seulement si une antenne est
  * déclarée) : la partie close est publiée avec elle. Une antenne déclarée pour la première fois ne coupe
- * rien : elle complète la partie ouverte, qui la garde à partir de là. */
+ * rien : elle complète la partie ouverte, qui la garde à partir de là. La déclaration d'une base voisine,
+ * position comprise, est toujours gardée avec le tampon, même vide, et toujours reprise. */
 #define ST_RINEX_PARTS_MAX 999u
 
 /* `marker_from(id)`. */
@@ -192,10 +195,13 @@ int64_t st_rinex_timing_stop(st_rinex_timing *t);
 bool st_rinex_same_antenna(const st_station_rewrite *a, const st_station_rewrite *b);
 /* Changement qui coupe la période : une antenne était déclarée, et ce n'est plus la même. */
 bool st_rinex_antenna_changed(const st_station_rewrite *was, const st_station_rewrite *now);
+/* Même antenne, même récepteur et même position. */
+bool st_rinex_same_station(const st_station_rewrite *a, const st_station_rewrite *b);
 /* Antenne, récepteur et position en JSON (contenu du « .meta »), et leur relecture dans *m, à rendre par
- * st_rinex_antenna_free. Faux : mémoire, ou texte illisible (*m vide). */
-[[nodiscard]] bool st_rinex_antenna_text(const st_station_rewrite *s, ge_ds *d);
-[[nodiscard]] bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m);
+ * st_rinex_antenna_free. `voisine` : déclaration d'une base voisine prise en secours. Faux : mémoire, ou
+ * texte illisible (*m vide). */
+[[nodiscard]] bool st_rinex_antenna_text(const st_station_rewrite *s, bool voisine, ge_ds *d);
+[[nodiscard]] bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m, bool *voisine);
 void st_rinex_antenna_free(st_station_rewrite *m);
 /* Écrit l'antenne déclarée de `c` à côté du tampon de la partie c->part. */
 void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start);

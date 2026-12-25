@@ -165,7 +165,9 @@ main, donner ce délai soi-même.
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
 jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
 commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
-série, hauteur), ou quand la Station reprend une heure déjà publiée. Déclarer une antenne pour la première
+série, hauteur), quand une base voisine prend le relais ou le rend, ou quand la Station reprend une heure
+déjà publiée. Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
+base ; ce qu'elle ne déclare pas reste vide. Déclarer une antenne pour la première
 fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
 convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
 

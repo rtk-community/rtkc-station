@@ -519,6 +519,7 @@ struct st_router {
     size_t n_receivers;
     alt_proc *alt;
     size_t n_alt;
+    const st_processor *emetteur; /* traitement de la trame émise en ce moment */
     bool has_complete;
     bool herite; /* comportement de l'oracle Rust (essais de parité seulement) */
     st_completer comp;
@@ -584,6 +585,13 @@ const st_station_rewrite *st_router_station(const st_router *r, bool *borrowed)
             return &r->alt[k].st;
         }
     return r->p->has_station ? &r->p->station : nullptr;
+}
+
+const st_station_rewrite *st_router_voisine(const st_router *r)
+{
+    for (size_t k = 0; k < r->n_alt; k++)
+        if (r->alt[k].proc == r->emetteur) return &r->alt[k].st;
+    return nullptr;
 }
 
 /* Recopie des compteurs du Processor dans l'état de la chaîne. */
@@ -682,6 +690,7 @@ static bool process(st_router *r, st_processor *pr, const uint8_t *f, size_t n, 
     bool ok = st_sky_push(&r->sky, f, n, now);
     st_out_frame o = {0};
     int k = st_processor_process(pr, f, n, now, &r->pst, &o);
+    r->emetteur = pr;
     if (k < 0) ok = false;
     if (k == 1) ok = emit_one(r, &o, now) && ok;
     return ok;
@@ -919,6 +928,7 @@ bool st_router_tick(st_router *r, int64_t now)
     st_processor *pr = current_proc(r);
     st_out_frame outs[3] = {0};
     size_t no = st_processor_tick(pr, now, &r->pst, outs);
+    r->emetteur = pr;
     for (size_t i = 0; i < no; i++) ok = emit_one(r, &outs[i], now) && ok;
     if (r->has_complete) {
         r->ps->complete.added = r->comp.added;

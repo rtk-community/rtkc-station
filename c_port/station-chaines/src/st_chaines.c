@@ -102,6 +102,7 @@ typedef struct {
     uint32_t refs;
     size_t n;
     uint64_t t;
+    const st_station_rewrite *voisine; /* base voisine dont vient la trame (secours, propre au C) ; nullptr : aucune */
     uint8_t p[];
 } bframe;
 
@@ -188,7 +189,7 @@ static bframe *bsub_pop(bsub *s, uint64_t *lagged)
 }
 
 
-static void bcast_send(bcast *ch, const uint8_t *p, size_t n)
+static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_rewrite *voisine)
 {
     if (!ch->head) return;
     size_t k = 0;
@@ -198,6 +199,7 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n)
     f->refs = (uint32_t)k;
     f->n = n;
     f->t = mono_ms();
+    f->voisine = voisine;
     memcpy(f->p, p, n);
     for (bsub *s = ch->head; s; s = s->next) {
         if (s->len == ch->cap) {
@@ -349,6 +351,7 @@ typedef struct out_rt {
     int ffd;
     /* RINEX */
     st_rinex_task *rt;
+    const st_station_rewrite *voisine; /* sortie RINEX : base voisine des dernières mesures */
     st_rinex_status rst;
     st_rinex_settings rs;
     char *marker;
@@ -1103,12 +1106,12 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
     uint16_t t = gc_frame_msg_type(f, n);
     st_rtcm_mark(&pr->produced, t);
     st_rtcm_made(&pr->seen, t, (int64_t)mono_ms());
-    bcast_send(&pr->btx, f, n);
+    bcast_send(&pr->btx, f, n, st_mode_herite() ? nullptr : st_router_voisine(pr->router));
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
-    if (pr->raw) bcast_send(pr->raw, f, n);
+    if (pr->raw) bcast_send(pr->raw, f, n, nullptr);
 }
 
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
@@ -2473,7 +2476,13 @@ static void rinex_cb(bsub *s, void *arg)
             st_rinex_task_lagged(o->rt, lagged);
             continue;
         }
-        if (st_rinex_task_frame(o->rt, f->p, f->n) != 0) fprintf(stderr, "WARN rinex : mémoire épuisée\n");
+        /* Aux mesures seulement : un message d'attente émis entre deux bascules ne coupe rien. */
+        bool ok = true;
+        if (f->voisine != o->voisine && st_is_observation(gc_frame_msg_type(f->p, f->n))) {
+            ok = st_rinex_task_station(o->rt, f->voisine) == 0;
+            if (ok) o->voisine = f->voisine;
+        }
+        if (st_rinex_task_frame(o->rt, f->p, f->n) != 0 || !ok) fprintf(stderr, "WARN rinex : mémoire épuisée\n");
         bf_unref(f);
     }
 }
