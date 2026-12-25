@@ -43,6 +43,8 @@ typedef enum {
     ST_NTRIP_BAD_RESPONSE, /* texte de la réponse dans `detail` */
     ST_NTRIP_OTHER,
 } st_ntrip_error;
+/* Code de la réponse, indépendamment du nom du point de montage. */
+unsigned st_ntrip_response_code(const char *text);
 st_cause st_backoff_classify(st_ntrip_error e, const char *detail);
 
 #endif
