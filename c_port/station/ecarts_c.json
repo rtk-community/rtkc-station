@@ -51,6 +51,15 @@
    "source": "commit 67119f0d5"
   },
   {
+   "bancs": [
+    "test-reconnexion"
+   ],
+   "genre": "écart voulu",
+   "nom": "test-reconnexion",
+   "raison": "Une sortie en cours de reconnexion garde son alerte et son niveau. Une première connexion ne crée pas d’alerte.",
+   "source": "station/controle/reconnexion.c"
+  },
+  {
    "bancs": ["api"],
    "genre": "jugé en direct",
    "nom": "corps de /ui/bibliotheques.json",
