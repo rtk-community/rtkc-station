@@ -1,0 +1,13 @@
+# RTKC Station, image système : prise Ethernet en DHCP. Le Wi-Fi n'est pas réglé.
+#
+# IPv4 seulement (plus l'adresse IPv6 locale fe80::) : sans adresse IPv6 publique, la carte n'est pas
+# joignable depuis Internet par IPv6, et le nom .local n'annonce que des adresses admises par le
+# pare-feu.
+[Match]
+Name=en* eth*
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+# Nom rtkc-station.local annoncé sur le réseau local.
+MulticastDNS=yes

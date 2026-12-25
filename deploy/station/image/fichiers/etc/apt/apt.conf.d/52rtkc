@@ -1,0 +1,7 @@
+// RTKC Station, image système : correctifs de Debian posés seuls chaque jour (unattended-upgrades),
+// sans redémarrage.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Automatic-Reboot "false";
+// Ce qui fait démarrer la carte ne change jamais seul : « sudo apt full-upgrade » à la main.
+Unattended-Upgrade::Package-Blacklist { "linux-image-"; "linux-base"; "raspi-firmware"; "u-boot"; };

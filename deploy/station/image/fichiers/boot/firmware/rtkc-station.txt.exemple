@@ -1,0 +1,13 @@
+# RTKC Station : réglages facultatifs de la carte, sans écran ni clavier.
+#
+# Copiez ce fichier sous le nom rtkc-station.txt (sur cette même partition RTKC-BOOT, lisible depuis
+# Windows, macOS ou Linux), remplissez-le, puis démarrez la carte. Il est lu une seule fois, puis
+# EFFACÉ.
+#
+# Clé SSH publique du compte basegnss (une ligne, celle de votre fichier .pub :
+# « ssh-ed25519 AAAA… ») :
+cle_ssh=
+#
+# Nom de la machine sur le réseau : minuscules, chiffres et tiret seulement (vide : rtkc-station,
+# visible en rtkc-station.local) :
+nom_machine=

@@ -99,6 +99,32 @@ class PareFeu(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn(f"OUTIL={r}/paquet/station/../pare-feu/rtkc-pare-feu", p.stdout)
 
+    def poser(self, garde, yes=0):
+        """Vrai bloc 5 bis, faux outil et faux systemctl, terminal présent : appels faits à l'outil."""
+        i = TEXTE.index("# --- 5 bis. Pare-feu de la machine")
+        b = TEXTE[i:TEXTE.index('if [ "${IMAGE:-0}" = 1 ]; then\n  say "Image système', i)]
+        self.assertIn("/dev/tty", b)
+        b = b.replace("/dev/tty", "/dev/null")   # lisible partout, comme un terminal
+        script = ('set -euo pipefail\nACTION=install\nETC=/etc/x\nFW_TOOL="$3"\nYES="$2"\n'
+                  'say() { :; }\nwarn() { echo "WARN $*"; }\n'
+                  'systemctl() { [ "$1" = is-enabled ] && [ "$GARDE" = 1 ]; }\n'
+                  'python3() { shift 3; echo "OUTIL $*" >&2; }\nGARDE="$1"\n' + b)
+        p = subprocess.run(["bash", "-c", script, "essai", str(int(garde)), str(yes), __file__],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("WARN", p.stdout)
+        return p.stderr.splitlines()
+
+    def test_mise_a_jour_garde_le_pare_feu(self):
+        """Défaut corrigé : une question sans réponse retirait un pare-feu déjà gardé."""
+        for yes in (0, 1):
+            self.assertEqual(self.poser(garde=True, yes=yes),
+                             ["OUTIL installer --sans-appliquer", "OUTIL appliquer --automatique"])
+
+    def test_premiere_pose_demande_confirmation(self):
+        self.assertEqual(self.poser(garde=False), ["OUTIL installer"])
+        self.assertEqual(self.poser(garde=False, yes=1), ["OUTIL installer --sans-appliquer"])
+
 
 if __name__ == "__main__":
     unittest.main()

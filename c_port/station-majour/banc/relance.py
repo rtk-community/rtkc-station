@@ -40,6 +40,9 @@ RACINE = f'/tmp/essai-0/smj-rl-{os.getpid():07d}'
 ENVOI_S = 120 if PREFIXE else 40
 SORTIE_S = 60 if PREFIXE else 15
 HEURES = 4  # heures en retard au départ
+# Pause du récepteur simulé à chaque lecture de 32 Kio : le fichier doit être encore en route pendant
+# tous les contrôles, donc plus lentement quand la Station l'est aussi (valgrind).
+PAUSE = 0.12 if PREFIXE else 0.02
 # Répétitions du tampon : l'écriture RINEX doit durer plusieurs secondes après l'arrêt (page_fermee).
 GROS = 1000 if PREFIXE else 4000
 # Mémoire rendue par la Station remplie d'octets : la relire se voit, même dans une bibliothèque.
@@ -126,7 +129,7 @@ class Lent:
 
 
 class SeptLent(Sept):
-    pause = 0.02
+    pause = PAUSE
 
     def servir(self, conn, rec):
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
@@ -136,7 +139,7 @@ class SeptLent(Sept):
 class Banc:
     """Une Station C et son récepteur simulé."""
 
-    def __init__(self, nom, config=SIMPLE, prefixe=None, fichiers=None, pause=0.02):
+    def __init__(self, nom, config=SIMPLE, prefixe=None, fichiers=None, pause=PAUSE):
         self.nom = nom
 
         def recepteur():

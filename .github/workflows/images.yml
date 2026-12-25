@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Images système de la Station (deploy/station/image, docs/images.md) : Debian 13 arm64 avec la
+# Station déjà installée, une tâche par carte. Chaque image est contrôlée, puis démarrée en
+# émulation ; l'émulation ne prouve pas la vraie carte (ni U-Boot, ni son Ethernet, ni son USB).
+#
+# Rien n'est publié : l'image et son empreinte SHA-256 restent quelques jours dans les fichiers de
+# l'exécution (« artifacts »), avec la console du démarrage. L'image d'une tâche rouge ne se donne à
+# personne. Droits en lecture seule, aucun secret.
+#
+# Déclencheurs : à la main ; et la branche de travail des images, pour l'essayer avant son entrée
+# dans main.
+name: images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "version publiée de la Station (X.Y.Z ou X.Y.Z-rc.N) ; vide : la plus récente, candidate comprise"
+        required: false
+  push:
+    branches: [claude/images-station]
+    paths:
+      - .github/workflows/images.yml
+      - deploy/station/image/**
+      - deploy/station/install.sh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: image ${{ matrix.carte }}
+    # Machine arm64 : les paquets Debian s'installent et U-Boot se compile sans émulation.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    container:
+      image: debian:trixie
+      # Montages, chroot et disques en boucle.
+      options: --privileged -v /dev:/dev
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - carte: raspberry-pi
+            machine: raspi3b
+          - carte: orange-pi-zero3
+            machine: virt
+    steps:
+      - name: Outils
+        run: |
+          set -eu
+          apt-get -q update
+          apt-get -q -y install --no-install-recommends mmdebstrap fdisk e2fsprogs dosfstools mtools \
+            xz-utils curl ca-certificates git openssl python3 systemd qemu-system-arm openssh-client \
+            gcc libc6-dev make bison flex bc swig libssl-dev libgnutls28-dev python3-dev \
+            python3-setuptools python3-pyelftools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Paquet publié ; construire.sh vérifie sa signature avec la clé du dépôt avant tout usage.
+      - name: Paquet de la Station
+        shell: bash
+        env:
+          DEMANDEE: ${{ inputs.version }}
+          JETON: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          v="$DEMANDEE"
+          if [ -z "$v" ]; then
+            curl -fsSL --retry 3 -H "Authorization: Bearer $JETON" -o versions.json \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases?per_page=30"
+            v="$(python3 -I -c 'import json
+          v = [r for r in json.load(open("versions.json")) if not r["draft"] and r["tag_name"].startswith("v")]
+          print(max(v, key=lambda r: r["published_at"])["tag_name"][1:])')"
+          fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::version « $v » invalide"; exit 1; }
+          mkdir paquet
+          for f in "rtkc-station-c-$v-aarch64-unknown-linux-musl.tar.gz" SHA256SUMS SHA256SUMS.sig; do
+            curl -fsSL --proto '=https' --retry 3 -o "paquet/$f" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$v/$f"
+          done
+      - name: Construction et contrôle
+        env:
+          CARTE: ${{ matrix.carte }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash deploy/station/image/construire.sh "$CARTE" sortie --paquet paquet/rtkc-station-c-*.tar.gz
+          ls -la sortie
+      - name: Démarrage en émulation (${{ matrix.machine }})
+        env:
+          MACHINE: ${{ matrix.machine }}
+        run: bash deploy/station/image/essai-demarrage.sh sortie/*.img "$MACHINE" journaux
+      # Même après un échec : c'est là qu'on en a besoin.
+      - name: Console et journal du démarrage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demarrage-${{ matrix.carte }}
+          path: journaux/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Image et empreinte
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.carte }}
+          path: |
+            sortie/*.img.xz
+            sortie/*.img.xz.sha256
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -9,7 +9,7 @@ Zero et Zero W, en `armv6l`), PC, serveur, Debian, Ubuntu, Raspberry Pi OS, Armb
 ```sh
 curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
-sudo bash install.sh --version 1.0.0-rc.1
+sudo bash install.sh --version 1.0.0-rc.2
 ```
 
 Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
@@ -20,6 +20,10 @@ d'une Station neuve est `admin` ; « Commencer à neuf » ouvre l'assistant de m
 le récepteur, la position et le caster. « J'ai déjà un fichier de réglages » reprend à la place un
 fichier téléchargé depuis une Station (Système › Sauvegardes) ou un `settings.conf` de RTKBase, après un
 aperçu ([guide](../guides/sauvegarde-station.md)).
+
+Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le script
+l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`). Elle ne propose pas
+encore de reprendre un fichier.
 
 - `admin` n'est accepté que depuis le réseau local. Si votre réseau donne des adresses IPv6
   publiques, ouvrez la page par l'adresse IPv4 de la machine.
@@ -85,8 +89,10 @@ le reprend au premier écran, « J'ai déjà un fichier de réglages ». Sur la 
 carte :
 
 ```sh
-sudo bash install.sh --replace-rtkbase
+sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase
 ```
+
+Le numéro est nécessaire tant qu'il n'y a pas de version définitive (§ 1).
 
 1. Le script trouve `settings.conf` de RTKBase et en reprend le port série du récepteur (sous son
    nom stable `/dev/serial/by-id/…`), le débit, la position de la base, l'antenne et le
@@ -142,7 +148,7 @@ silence (code 4), puis la sortie est lue douze secondes pour vérifier les MSM e
 (code 5 s'il en manque). Un port déjà ouvert par un autre programme est refusé (`--force` pour
 passer outre). Sans `--persist`, rien n'est gravé : couper l'alimentation du récepteur défait
 l'essai. Les clés u-blox, commandes Unicore et groupes Septentrio marqués « à confirmer » le
-restent : premier envoi à un vrai récepteur en présence du propriétaire. Puis relancer la reprise
+restent : aucun n'a été envoyé à un vrai récepteur ; faites le premier envoi en restant sur place. Puis relancer la reprise
 avec `--rtcm-ready <identité>` (voir § 6).
 
 ## 3. Plusieurs récepteurs sur une antenne
@@ -208,7 +214,8 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
 
 ## 4. Mettre à jour, désinstaller
 
-- Mise à jour : relancer `sudo bash install.sh`, **sans `--replace-rtkbase`** même si la station a
+- Mise à jour : relancer `sudo bash install.sh` (avec `--version X.Y.Z-rc.N` tant qu'il n'y a pas
+  de version définitive), **sans `--replace-rtkbase`** même si la station a
   remplacé RTKBase ; la configuration et le retour à RTKBase sont gardés. Redonner les options
   propres à la machine (`--sans-pare-feu`, `--from-source`…).
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),

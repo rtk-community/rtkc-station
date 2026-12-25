@@ -40,7 +40,8 @@
 #   --sans-pare-feu            ne pose pas le pare-feu de la machine (posé par défaut : tout ce
 #                              qui entre est refusé sauf SSH, l'interface et les sorties locales
 #                              depuis le réseau local ; retour automatique en 2 min sans
-#                              confirmation ; « sudo rtkc-pare-feu etat » dit ce qui est ouvert)
+#                              confirmation, sauf s'il est déjà en service : il reste, sans
+#                              question ; « sudo rtkc-pare-feu etat » dit ce qui est ouvert)
 #   --force                    reprise même si le récepteur de RTKBase n'envoie pas encore du RTCM 3
 #   --sans-reprise             copie renommée seulement : une Station d'avant le renommage trouvée
 #                              ici n'est PAS reprise (ni arrêtée, ni renommée, ni touchée) ;
@@ -55,6 +56,10 @@
 #                              Réglage gardé dans /etc/rtkc-station/antennes.toml (Station C)
 #   --antennes-adresse <url>   adresse du fichier d'antennes (http:// ou https://, défaut
 #                              https://files.igs.org/pub/station/general/igs20.atx)
+#   --image                    réservé à la construction d'une image système (chroot de
+#                              deploy/station/image/construire.sh), avec --binary : installation
+#                              neuve, sans question ; services activés mais jamais démarrés ici,
+#                              pare-feu posé sans être appliqué
 #
 # Ce que fait le script, sans rien télécharger d'autre que la station elle-même :
 #   1. vérifications : root, systemd, architecture, heure synchronisée ;
@@ -260,7 +265,7 @@ paquet_publie() {
 # --- signature de publication : fin ---
 
 ARCHIVE=""; EDITION=""; VERSION=""; BINARY=""; FROM_SOURCE=0; DEVICE=""; DEVICES=(); RTCM_READY=""; LISTEN="0.0.0.0:8080"
-YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0
+YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0; IMAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --edition) EDITION="${2:?}"; shift ;;
@@ -287,6 +292,7 @@ while [ $# -gt 0 ]; do
       esac ;;
     --antennes-adresse) ANT_ADRESSE="${2:?}"; shift ;;
     --sans-pare-feu) NO_FW=1 ;;
+    --image) IMAGE=1; YES=1 ;;
     --replace-rtkbase) ACTION=replace ;;
     --rollback) ACTION=rollback ;;
     --uninstall) ACTION=uninstall ;;
@@ -739,6 +745,18 @@ reprise_rtkbase_controler() {
 }
 
 [ "$(id -u)" -eq 0 ] || die "à lancer avec sudo"
+# Image système en construction : les services sont activés sans parler à systemd, rien ne démarre.
+if [ "$IMAGE" = 1 ]; then
+  [ "$ACTION" = install ] || die "--image : installation neuve seulement"
+  [ -n "$BINARY" ] || die "--image demande --binary (programme d'un paquet déjà vérifié)"
+  [ ! -e "$UNIT" ] || die "--image : une Station est déjà installée ici ; rien n'a changé"
+  export SYSTEMD_OFFLINE=1
+  systemctl() { # sans --now ; « restart » ne fait rien
+    local a=() x
+    for x in "$@"; do [ "$x" = --now ] || a+=("$x"); done
+    [ "${a[0]}" = restart ] || command systemctl "${a[@]}"
+  }
+fi
 if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
 case "$ACTION" in
   install|replace) ancienne_station_controler ;;
@@ -756,7 +774,7 @@ case "$EDITION" in
   master) BIN=rtkc-station-master ;;
   *) die "--edition station ou master" ;;
 esac
-if ! command -v systemctl >/dev/null || [ ! -d /run/systemd/system ]; then
+if ! command -v systemctl >/dev/null || { [ "${IMAGE:-0}" = 0 ] && [ ! -d /run/systemd/system ]; }; then
   die "systemd requis (sinon : image Docker, deploy/station/conteneur/)"
 fi
 
@@ -850,9 +868,13 @@ case "$(uname -m)" in
   x86_64|amd64) TARGET=x86_64-unknown-linux-musl ;;
   *) die "architecture $(uname -m) non prévue (aarch64, armv7, x86_64) : --from-source" ;;
 esac
+# --- nom du système : début (deploy/station/test-install-version.py) ---
+# os-release est lu dans un sous-shell : il définit VERSION (« 13 (trixie) »), qui remplaçait ici le
+# numéro demandé par --version, et toute installation en ligne échouait au téléchargement.
 # shellcheck source=/dev/null
-. /etc/os-release 2>/dev/null || true
-say "Système : ${PRETTY_NAME:-Linux}, $(uname -m)"
+SYSTEME="$( (. /etc/os-release && printf '%s' "${PRETTY_NAME:-}") 2>/dev/null || true)"
+say "Système : ${SYSTEME:-Linux}, $(uname -m)"
+# --- nom du système : fin ---
 if command -v timedatectl >/dev/null; then
   [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = yes ] \
     || warn "heure non synchronisée (NTP) : la latence des flux et les éphémérides en dépendent"
@@ -1365,17 +1387,30 @@ ancienne_station_terminer
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
   # Outil pris et vérifié à l'étape 2 (révision figée, empreinte SHA-256).
   if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
-    say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
-    if [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
+    if systemctl is-enabled --quiet rtkc-pare-feu.service 2>/dev/null; then
+      # Déjà gardé (mise à jour, image système) : outil et règles renouvelés, SSH toujours compris,
+      # sans question. Une question laissée sans réponse retirerait le pare-feu en service.
+      say "Pare-feu de la machine : déjà en service, gardé"
+      { python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer >/dev/null \
+        && python3 "$FW_TOOL" --station "$ETC/station.toml" appliquer --automatique; } \
+        || warn "pare-feu non renouvelé : les règles d'avant restent ; plus tard : sudo rtkc-pare-feu appliquer"
+    elif [ "${YES:-0}" != 1 ] && [ -r /dev/tty ]; then
+      say "Pare-feu de la machine (retour automatique en 2 min sans confirmation)"
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer < /dev/tty \
         || warn "pare-feu non posé ; plus tard : sudo rtkc-pare-feu appliquer"
     else
+      say "Pare-feu de la machine : outil posé, sans être appliqué"
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer \
-        || warn "outil du pare-feu non installé"
+        || { [ "${IMAGE:-0}" = 0 ] || die "--image : outil du pare-feu non installé"; warn "outil du pare-feu non installé"; }
     fi
   else
     warn "pare-feu non posé (python3 ou l'outil manquent)"
   fi
+fi
+
+if [ "${IMAGE:-0}" = 1 ]; then
+  say "Image système : Station installée et activée, elle démarrera au premier allumage"
+  exit 0
 fi
 
 # --- 6. Contrôle après démarrage -----------------------------------------------------------------
@@ -1405,8 +1440,30 @@ ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
 if [ ! -f "$ETC/station.toml" ]; then
+  # --- première connexion : début (deploy/station/test-install-code.py) ---
+  # Une Station neuve s'ouvre avec le mot de passe « admin ». Jusqu'à la 1.0.0-rc.2, que ce script
+  # installe aussi, l'assistant tire un code à chaque démarrage et l'écrit sur la même ligne que son
+  # adresse : on lit donc la ligne du démarrage en cours (l'étape 5 en fait deux). Tant qu'elle n'est
+  # pas écrite, grep ne trouve rien : ce n'est pas une erreur (set -e et pipefail).
+  ligne=""
+  lancement="$(systemctl show rtkc-station -p InvocationID --value 2>/dev/null || true)"
+  for _ in $(seq 1 10); do
+    ligne="$(journalctl -u rtkc-station ${lancement:+"_SYSTEMD_INVOCATION_ID=$lancement"} -n 50 --no-pager 2>/dev/null \
+      | grep 'assistant sur http' | tail -1 || true)"
+    [ -n "$ligne" ] && break
+    sleep 1
+  done
+  code="$(grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' <<< "$ligne" | tail -1 | cut -d' ' -f2 || true)"
   echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone,"
-  echo "  sur le même réseau. Mot de passe d'une Station neuve : admin"
-  echo "  (à changer ensuite dans Système › Machine, carte « Mots de passe »)"
+  if [ -n "$code" ]; then
+    echo "  et saisissez le code de l'assistant : $code"
+  else
+    echo "  sur le même réseau. Mot de passe d'une Station neuve : admin"
+    echo "  (à changer ensuite dans Système › Machine, carte « Mots de passe »)"
+    if [ -z "$ligne" ]; then
+      echo "  La 1.0.0-rc.2 demande un code à la place : journalctl -u rtkc-station | grep code"
+    fi
+  fi
+  # --- première connexion : fin ---
 fi
 echo "  journal : journalctl -u rtkc-station -f"
