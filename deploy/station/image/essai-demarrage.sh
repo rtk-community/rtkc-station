@@ -149,7 +149,11 @@ monter rw || { echo "[ÉCHEC] carte illisible après le démarrage"; exit 1; }
 journal() { journalctl -D "$M/var/log/journal" --no-pager "$@"; }
 journal -o short-monotonic > "$J/journal.txt" 2>&1
 si 'grep -q "Reached target multi-user.target" "$J/journal.txt"' "démarrage terminé (multi-user.target)"
-echecs="$(grep -E "systemd\[1\]: .*(Failed to start|Failed with result|Failed to mount|Dependency failed)" "$J/journal.txt")"
+# Après l'appui sur le bouton d'arrêt, systemd coupe une tâche en cours (« signal ») : c'est l'arrêt
+# demandé, pas un défaut. Tout autre échec compte, arrêt compris.
+echecs="$(awk '/systemd-logind.*Power key pressed/ { arret = 1 }
+  arret && /Failed with result .signal./ { next }
+  /systemd\[1\]: .*(Failed to start|Failed with result|Failed to mount|Dependency failed)/' "$J/journal.txt")"
 si '[ -z "$echecs" ]' "aucun service en échec${echecs:+ :
 $echecs}"
 si 'journal -o cat UNIT=rtkc-pare-feu.service | grep -q "^Finished"' "pare-feu chargé"
