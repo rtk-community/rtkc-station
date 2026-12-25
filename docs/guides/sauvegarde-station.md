@@ -194,6 +194,11 @@ Sans le programme de la Station : `age -d -i cle-station.txt archive.age | tar x
 
 ## 8. En cas de panne : refaire une Station à l'identique
 
+**Avec le fichier de réglages** : installez une Station neuve, ouvrez sa page, touchez « J'ai déjà un
+fichier de réglages » et donnez le fichier. Vérifiez l'aperçu, puis restaurez.
+
+**Avec l'archive chiffrée** :
+
 1. Installer une Station neuve (guide [installer-station.md](installer-station.md)).
 2. Récupérer la dernière archive (clé USB, Google Drive ou OneDrive).
 3. La restaurer dans un dossier neuf (étape 5 ci-dessus).
