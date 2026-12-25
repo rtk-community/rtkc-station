@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Interface Vigie de la Station C : onglet « Système », sous-onglet « Sauvegardes ». Design : dessin
+// Interface Vigie de la Station C : onglet « Système », sous-onglet « Sauvegardes ». « Garder mes réglages »
+// (POST /api/vigie/restauration/export, GET /api/vigie/restauration : date du dernier) et « Restaurer mes
+// réglages » (restauration.js) ; puis les copies du boîtier, leur historique et la sauvegarde chiffrée. Dessin
 // systeme-sauvegardes.html (generateur/subpages.py sys_sauvegardes) et ses fenêtres
 // systeme-sauvegarde-creer, -creee, -echec (complements.py sauvegarde). Sources : /api/settings
 // (copies de station.toml faites avant chaque changement ou à la demande, journal des changements),
@@ -9,22 +11,44 @@
 // « Restaurer » une copie (POST /api/settings/apply config_restore, la Station redémarre). Une
 // sauvegarde chiffrée ne se restaure pas depuis la page : la Station n'a jamais la clé privée qui la
 // déchiffre. Adresse « systeme-sauvegardes.html#creer » : la page s'ouvre sur la fenêtre de création.
-/* global Vigie, VigieSys */
+/* global SM, Vigie, VigieResto, VigieSys */
 (function () {
   "use strict";
   var S = VigieSys, esc = S.esc, nb = S.nb;
 
+  // Textes des deux cartes du haut et des copies : [français, anglais].
+  var P = {
+    h1: ["Sauvegardes", "Backups"],
+    intro: ["Gardez vos réglages dans un fichier, hors du boîtier. Si la carte meurt, vous retrouvez votre base.", "Keep your settings in a file, away from the box. If the card dies, you get your base back."],
+    garder_t: ["Garder mes réglages", "Keep my settings"],
+    garder_x: ["Un seul fichier pour toute la base. Les enregistrements, le mot de passe de cette page et celui de la machine n'y sont pas.", "A single file for the whole base. The recordings, the password of this page and the one of the machine are not in it."],
+    mdp: ["Inclure les mots de passe", "Include the passwords"],
+    mdp_oui: ["Le fichier contient en clair les mots de passe de la base (casters, liaison au hub) : gardez-le pour vous.", "The file contains the passwords of the base (casters, hub link) in plain text: keep it to yourself."],
+    mdp_non: ["Fichier sans aucun secret, à partager pour demander de l'aide. Il contient encore la position de la base et l'adresse de courriel des alertes. Les mots de passe seront à ressaisir.", "File without any secret, to share when asking for help. It still contains the position of the base and the email address of the alerts. The passwords will have to be typed again."],
+    telecharger: ["Télécharger mes réglages", "Download my settings"],
+    dernier: ["Dernier téléchargement : {date}. Refaites-le après un changement.", "Last download: {date}. Do it again after a change."],
+    dernier_non: ["Aucun téléchargement pour l'instant.", "No download yet."],
+    restaurer_t: ["Restaurer mes réglages", "Restore my settings"],
+    restaurer_x: ["La Station reconnaît le fichier toute seule :", "The Station recognises the file by itself:"],
+    sorte_station: ["Fichier de la Station", "Station file"],
+    sorte_station_x: ["celui téléchargé ici, avec ou sans mots de passe", "the one downloaded here, with or without passwords"],
+    sorte_rtkbase: ["settings.conf de RTKBase", "RTKBase settings.conf"],
+    sorte_rtkbase_x: ["position, récepteur et casters", "position, receiver and casters"],
+    restaurer_n: ["Vous vérifiez tout avant de restaurer.", "You check everything before restoring."],
+    choisir: ["Choisir mon fichier", "Choose my file"],
+    copies_t: ["Copies gardées sur le boîtier", "Copies kept on the box"],
+    copies_x: ["Faites toutes seules avant chaque changement, pour revenir en arrière. Les préférences de la page et OSNMA n'y sont pas. Elles meurent avec la carte.", "Made automatically before each change, to go back. Page preferences and OSNMA are not in them. They die with the card."],
+    copie: ["Faire une copie maintenant", "Make a copy now"]
+  };
+  function p(cle, lg, v) { return P[cle][lg === "en" ? 1 : 0].replace("{date}", v || ""); }
+
   var T = {
     fr: {
-      h1: "Sauvegardes", intro: "Copies des réglages de la station, gardées sur le boîtier. La sauvegarde chiffrée, si elle est réglée, part aussi vers son dépôt.",
-      creer: "Créer une sauvegarde", titre: "Sauvegardes des réglages", meta: function (n) { return n + " copie" + (n > 1 ? "s" : "") + " sur le boîtier"; },
+      creer: "Créer une sauvegarde", titre: "Copies gardées sur le boîtier", meta: function (n) { return n + " copie" + (n > 1 ? "s" : "") + " sur le boîtier"; },
       cols: ["Date", "Pourquoi", "Taille", "Où", "Restaurer"], restaurerAria: function (d) { return "Restaurer la sauvegarde du " + d; },
       demande: "à la demande", avantReglage: "avant un changement de réglage", avantConseil: "avant un conseil appliqué", avantCorrection: "avant une correction",
       avant: function (w) { return "avant « " + w + " »"; }, copie: "copie des réglages", automatique: "automatique, chiffrée", echouee: "chiffrée, échouée",
       boitier: "boîtier", depot: "dépôt", boitierDepot: "boîtier et dépôt",
-      quoi: "Ce qui est sauvegardé",
-      quoiListe: ["Réglages des récepteurs et de la station (station.toml)", "Sorties vers les casters et les fichiers", "Position de référence et antenne", "Alertes et réglages des pages"],
-      quoiNote: "Les mots de passe et les clés restent dans leurs fichiers à part : ils ne sont pas dans la copie. Les fichiers RINEX vont au dépôt de sauvegarde, pas ici.",
       chiffreeOui: function (h, k) { return "Sauvegarde chiffrée réglée : toutes les " + h + " h, " + k + " gardées."; }, chiffreeNon: "Aucune sauvegarde chiffrée réglée ([backup] dans les réglages) : seules les copies du boîtier existent.",
       dlgTitre: "Créer une sauvegarde des réglages ?",
       dlgTexte: "La copie contient les réglages des récepteurs et de la station, les sorties, la position de référence et les alertes. Elle ne contient aucun mot de passe en clair.",
@@ -42,15 +66,11 @@
       journal: "Historique des changements", journalVide: "Aucun changement noté."
     },
     en: {
-      h1: "Backups", intro: "Copies of the station settings, kept on the box. The encrypted backup, when set, also goes to its repository.",
-      creer: "Create a backup", titre: "Settings backups", meta: function (n) { return n + " cop" + (n > 1 ? "ies" : "y") + " on the box"; },
+      creer: "Create a backup", titre: "Copies kept on the box", meta: function (n) { return n + " cop" + (n > 1 ? "ies" : "y") + " on the box"; },
       cols: ["Date", "Why", "Size", "Where", "Restore"], restaurerAria: function (d) { return "Restore the backup of " + d; },
       demande: "on request", avantReglage: "before a settings change", avantConseil: "before an applied advice", avantCorrection: "before a correction",
       avant: function (w) { return "before “" + w + "”"; }, copie: "settings copy", automatique: "automatic, encrypted", echouee: "encrypted, failed",
       boitier: "box", depot: "repository", boitierDepot: "box and repository",
-      quoi: "What is backed up",
-      quoiListe: ["Receiver and station settings (station.toml)", "Outputs to casters and files", "Reference position and antenna", "Alerts and page settings"],
-      quoiNote: "Passwords and keys stay in their own files: they are not in the copy. RINEX files go to the backup repository, not here.",
       chiffreeOui: function (h, k) { return "Encrypted backup set: every " + h + " h, " + k + " kept."; }, chiffreeNon: "No encrypted backup set ([backup] in the settings): only the box copies exist.",
       dlgTitre: "Create a settings backup?",
       dlgTexte: "The copy holds the receiver and station settings, the outputs, the reference position and the alerts. It holds no password in clear text.",
@@ -72,8 +92,49 @@
   var dejaOuverte = false; // Les relectures périodiques ne doivent pas rouvrir une fenêtre.
 
   function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
-  function charger(api) {
-    return Promise.all([lire(api, "/api/settings"), lire(api, "/api/backup")]).then(function (r) { return { cfg: r[0], bak: r[1] }; });
+  // Date du dernier téléchargement : lue seulement pour un visiteur connecté.
+  function charger(api, outils, identite, statut) {
+    var date = statut.then(function (s) { return s && s.logged_in ? lire(api, "/api/vigie/restauration") : null; });
+    return Promise.all([lire(api, "/api/settings"), lire(api, "/api/backup"), date]).then(function (r) { return { cfg: r[0], bak: r[1], fic: r[2] }; });
+  }
+
+  // ---- « Garder mes réglages », « Restaurer mes réglages »
+  var avecMdp = true; // allumé à chaque ouverture de la page
+  var page = null, resto = VigieResto.creer({ langue: function () { return page.langue(); }, rendre: function () { page.rendre(); } });
+  function garder(lg, d) {
+    var R = VigieResto, fic = d.fic;
+    return S.card("down", p("garder_t", lg), "", R.pile(R.para(p("garder_x", lg)) +
+      R.bascule({ id: "avecMdp", icone: "lock", titre: p("mdp", lg), petit: p(avecMdp ? "mdp_oui" : "mdp_non", lg), actif: avecMdp, fort: avecMdp }) +
+      "<div>" + S.btn(p("telecharger", lg), "down", "solid", "var(--ink)", ' id="garderFichier"') + "</div>" +
+      (fic ? R.note(fic.dernier_ms ? p("dernier", lg, S.date(fic.dernier_ms, lg)) : p("dernier_non", lg)) : "")), "c6");
+  }
+  function restaurerCarte(lg) {
+    var R = VigieResto;
+    var sorte = function (k) { return '<li><span style="font-weight:600;color:var(--ink)">' + esc(p(k, lg)) + '</span><br><span style="font-size:13px;color:var(--mut)">' + esc(p(k + "_x", lg)) + "</span></li>"; };
+    return S.card("retry", p("restaurer_t", lg), "", R.pile(R.para(p("restaurer_x", lg)) +
+      '<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:10px;font-size:14px;line-height:1.5">' + sorte("sorte_station") + sorte("sorte_rtkbase") + "</ul><div>" +
+      S.btn(p("choisir", lg), "save", "solid", "var(--ink)", ' id="choisirFichier"') + "</div>" + R.note(p("restaurer_n", lg))), "c6");
+  }
+  // Le fichier arrive en mémoire puis va au navigateur ; la session est demandée d'abord (elle seule ouvre la fenêtre).
+  function garderFichier(o) {
+    var avec = avecMdp;
+    SM.api("/api/vigie/restauration").then(function () {
+      return fetch("/api/vigie/restauration/export", { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { "content-type": "application/json" }, body: JSON.stringify({ passwords: avec }) });
+    }).then(function (r) {
+      if (!r.ok) { return r.json().catch(function () { return null; }).then(function (j) { throw new SM.Refus(r.status, j); }); }
+      var m = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") || "");
+      return r.blob().then(function (b) {
+        var a = document.createElement("a"), u = URL.createObjectURL(b);
+        a.href = u; a.download = m ? m[1] : "rtkc-station.json";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 10000);
+        o.rafraichir();
+      });
+    }).catch(function (e) {
+      var lg = o.langue();
+      S.ouvrir(o, S.resultatHtml("err", p("telecharger", lg), VigieResto.refus(e, lg), S.fermerBtn(lg, true)));
+    });
   }
 
   function pourquoi(lg, c, journal) {
@@ -101,22 +162,22 @@
     return out.sort(function (x, y) { return (y.t || 0) - (x.t || 0); });
   }
 
-  function tableau(lg, p) {
-    var t = T[lg], l = lignes(lg, p), cfg = p.cfg || {}, e = S.etatBloc("sauvegardes", p);
+  function copies(lg, d) {
+    var t = T[lg], l = lignes(lg, d), cfg = d.cfg || {}, e = S.etatBloc("sauvegardes", d);
+    var bouton = "<div>" + S.btn(p("copie", lg), "plus", "ghost", null, " data-creer") + "</div>";
     // Liste des copies illisible (/api/settings) : « inconnu », jamais « vide ».
-    if (e !== "donnees") { return S.bloc("sauvegardes", e, lg, "systeme-sauvegardes.html"); }
+    if (e !== "donnees") { return S.bloc("sauvegardes", e, lg, "systeme-sauvegardes.html", "c12") + '<div class="c12">' + bouton + "</div>"; }
     var rows = l.map(function (x, k) {
-      var d = x.t !== null ? S.dateHeure(x.t, lg) : "—";
-      return '<tr><td class="m">' + esc(d) + "</td><td>" + esc(x.why) + '</td><td class="m">' + esc(S.taille(x.size, lg)) + "</td><td>" + esc(x.ou) +
-        '</td><td><button type="button" class="ib" data-restaurer="' + k + '" aria-label="' + esc(t.restaurerAria(d)) + '">' + S.ico("retry", 18) + "</button></td></tr>";
+      var j = x.t !== null ? S.dateHeure(x.t, lg) : "—";
+      return '<tr><td class="m">' + esc(j) + '</td><td style="white-space:normal;overflow-wrap:anywhere">' + esc(x.why) + '</td><td class="m">' + esc(S.taille(x.size, lg)) + "</td><td>" + esc(x.ou) +
+        '</td><td><button type="button" class="ib" data-restaurer="' + k + '" aria-label="' + esc(t.restaurerAria(j)) + '">' + S.ico("retry", 18) + "</button></td></tr>";
     });
-    return S.card("disk", t.titre, t.meta((cfg.copies || []).length), S.tbl(t.cols, rows, 620), "c8");
+    return S.card("disk", p("copies_t", lg), t.meta((cfg.copies || []).length), VigieResto.pile(VigieResto.para(p("copies_x", lg)) + S.tbl(t.cols, rows, 620) + bouton), "c12");
   }
 
-  function quoi(lg, p) {
-    var t = T[lg], b = p.bak;
-    return S.card("hub", t.quoi, "", '<ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.75;color:var(--ink2)">' + t.quoiListe.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" +
-      '<p style="margin:12px 0 0;font-size:13px;color:var(--mut)">' + esc(t.quoiNote + " " + (b && b.configured ? t.chiffreeOui(b.every_h, b.keep) : t.chiffreeNon)) + "</p>", "c4");
+  function chiffreeCarte(lg, d) {
+    var t = T[lg], b = d.bak;
+    return S.card("lock", t.cTitre, "", VigieResto.para(b && b.configured ? t.chiffreeOui(b.every_h, b.keep) : t.chiffreeNon), "c12");
   }
 
   function journalCarte(lg, p) {
@@ -129,10 +190,12 @@
     return S.card("clock", t.journal, "", rows || '<p style="margin:0;font-size:14px;color:var(--ink2)">' + esc(t.journalVide) + "</p>", "c12");
   }
 
-  function contenu(lg, d) {
-    var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, S.btn(t.creer, "plus", "ghost", null, " data-creer")) + '<div class="g">' + tableau(lg, p) + quoi(lg, p) + "</div>" +
-      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + journalCarte(lg, p) + "</div>";
+  function contenu(lg, d, o) {
+    page = o;
+    if (resto.actif()) { return resto.html(lg); }
+    var x = d.page || {};
+    var html = S.pageHead(p("h1", lg), p("intro", lg), "") + '<div class="g">' + garder(lg, x) + restaurerCarte(lg) + copies(lg, x) + "</div>" +
+      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + journalCarte(lg, x) + chiffreeCarte(lg, x) + "</div>";
     return S.inks(S.svgvars(html));
   }
 
@@ -223,6 +286,11 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    page = o;
+    if (resto.actif()) { resto.brancher(main); return; }
+    main.querySelector("#avecMdp").addEventListener("click", function () { avecMdp = !avecMdp; o.rendre(); });
+    main.querySelector("#garderFichier").addEventListener("click", function () { garderFichier(o); });
+    main.querySelector("#choisirFichier").addEventListener("click", function () { resto.choisir(); });
     var c = main.querySelector("[data-creer]");
     if (c) { c.addEventListener("click", function () { creer(o, d); }); }
     var l = lignes(o.langue(), d.page || {});

@@ -40,7 +40,7 @@ var SM = (function () {
     cadenas: '<rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500"/>', // diagnostics-acces « Journal des accès »
     loupe: '<circle cx="11" cy="11" r="6.500"/><path d="m20 20-4.200-4.200"/>', // diagnostics-journaux « Messages »
     reglages: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>', // reglages-avance « Fonctions »
-    telecharger: '<path d="M12 4v11M7.500 11 12 15.500 16.500 11"/><path d="M4.500 20h15"/>', // reglages-avance « Réglages en fichier »
+    telecharger: '<path d="M12 4v11M7.500 11 12 15.500 16.500 11"/><path d="M4.500 20h15"/>', // systeme-sauvegardes « Télécharger mes réglages »
     maison: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/>', // reglages-station « Identité »
     oeil: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', // reglages-appairage « Comment ça se passe »
     boitier: '<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 12h.01M10.500 12h.01M15 12h3"/>', // reglages-appairage « Ce que voit le hub »
@@ -52,6 +52,7 @@ var SM = (function () {
     fermer: '<path d="M6 6l12 12M18 6 6 18"/>',
     // premier écran de l'assistant
     plus: '<path d="M12 5v14M5 12h14"/>',
+    enregistrer: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
     fleche: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>'
   };
   // Icône d'en-tête de panneau (dessins : <span style="color:var(--mut);display:flex"><svg … 18 …>).

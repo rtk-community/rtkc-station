@@ -5,7 +5,7 @@
 // Fonctions de l'ancien assistant (crates/station-core/src/ui/setup.html et l'éditeur de position de
 // position.js), toutes reprises :
 //   0. connexion avec le mot de passe de la page (SM.connexion ; Station neuve : « admin »), puis
-//      « Commencer à neuf » ;
+//      « Commencer à neuf », ou « J'ai déjà un fichier de réglages » (restauration.js) ;
 //   1. récepteur : ports série (GET /api/setup/ports, « Actualiser la liste »), récepteur en réseau
 //      (TCP), vitesse du port, « Écouter le récepteur » (POST /api/setup/detect), « Configurer mon
 //      récepteur » (aperçu, confirmation, envoi, retour arrière, nouvelle écoute : composant commun
@@ -28,6 +28,7 @@
       lead: "Trois étapes : brancher le récepteur, fixer la position, se relier au caster.",
       nom: "Mise en route",
       intro: "Choisissez votre départ.", neuf: "Commencer à neuf", neufX: "Récepteur, position, puis caster : trois étapes.",
+      fichier: "J'ai déjà un fichier de réglages", fichierX: "Fichier de la Station ou settings.conf de RTKBase. Vous vérifiez avant de restaurer.",
       etapes: ["Récepteur", "Position", "Caster", "Récapitulatif"], etapesAria: "Étapes de la mise en route",
       pied: "Choisissez une rubrique ou suivez les étapes avec « Suivant ».",
       enMesure: "Une mesure est en cours. Attendez la fin ou utilisez « Suivant » avant de changer de rubrique.",
@@ -92,6 +93,7 @@
       lead: "Three steps: connect the receiver, fix the position, link to the caster.",
       nom: "Setup",
       intro: "Choose how to start.", neuf: "Start from scratch", neufX: "Receiver, position, then caster: three steps.",
+      fichier: "I already have a settings file", fichierX: "Station file or RTKBase settings.conf. You check before restoring.",
       etapes: ["Receiver", "Position", "Caster", "Summary"], etapesAria: "Setup steps",
       pied: "Choose a section or follow the steps with Next.",
       enMesure: "A measurement is in progress. Wait for it to finish or use Next before switching sections.",
@@ -181,10 +183,14 @@
   // Premier écran d'une Station neuve. L'ajout d'un récepteur va droit à l'étape 1.
   function depart(t) {
     if (!S.connecte || S.ajout) { return ""; }
-    return SM.grille('<div class="c6"><button type="button" id="neuf" style="display:flex;align-items:center;gap:14px;width:100%;min-height:76px;padding:14px 16px;border-radius:12px;' +
-      'text-align:left;cursor:pointer;font:inherit;background:var(--ink);color:var(--onacc);border:1px solid var(--ink)">' + SM.icone("plus", 22, 1.7) +
-      '<span style="flex:1;min-width:0"><span style="display:block;font-weight:600;font-size:15px">' + SM.esc(t.neuf) +
-      '</span><span style="display:block;margin-top:3px;font-size:13px;line-height:1.45">' + SM.esc(t.neufX) + "</span></span>" + SM.icone("fleche", 18, 1.7) + "</button></div>");
+    var gros = function (id, titre, petit, icone, couleurs) {
+      return '<div class="c6"><button type="button" id="' + id + '" style="display:flex;align-items:center;gap:14px;width:100%;min-height:76px;padding:14px 16px;border-radius:12px;' +
+        'text-align:left;cursor:pointer;font:inherit;' + couleurs + '">' + SM.icone(icone, 22, 1.7) +
+        '<span style="flex:1;min-width:0"><span style="display:block;font-weight:600;font-size:15px">' + SM.esc(titre) +
+        '</span><span style="display:block;margin-top:3px;font-size:13px;line-height:1.45">' + SM.esc(petit) + "</span></span>" + SM.icone("fleche", 18, 1.7) + "</button></div>";
+    };
+    return SM.grille(gros("neuf", t.neuf, t.neufX, "plus", "background:var(--ink);color:var(--onacc);border:1px solid var(--ink)") +
+      gros("fichier", t.fichier, t.fichierX, "enregistrer", "background:var(--p2);color:var(--ink);border:1px solid var(--ink2)"));
   }
   function etapeRecepteur(t) {
     var h = SM.texte(SM.esc(t.e1X)), ch = "";
@@ -321,6 +327,7 @@
     return SM.grille(SM.panneau({ col: "c12", icone: pret ? "ok" : "oeil", titre: pret ? t.e4 : t.bilan, corps: h, id: "p4" }));
   }
   function contenu(lg) {
+    if (resto.actif()) { return resto.html(lg); }
     var t = T[lg];
     var h = SM.entetePage(S.ajout ? t.h1Ajout : t.h1, SM.esc(S.etape || S.ajout ? t.lead : t.intro), "");
     return h + (S.etape ? panneauEtapes(t) : "") + [depart, etapeRecepteur, etapePosition, etapeCaster, etapeFin][S.etape](t, lg);
@@ -495,11 +502,13 @@
 
   // ---- Liens
   function brancher(main) {
+    if (resto.actif()) { resto.brancher(main); return; }
     var $ = function (i) { return main.querySelector("#" + i); };
     var lie = function (i, ev, f) { var e = $(i); if (e) { e.addEventListener(ev, f); } };
     var champ = function (i, k) { lie(i, "input", function (ev) { S[k] = ev.target.value; }); lie(i, "change", function (ev) { S[k] = ev.target.value; }); };
     if (S.etape === 0) {
       lie("neuf", "click", function () { aller(1); lister(); });
+      lie("fichier", "click", function () { resto.choisir(); });
       return;
     }
     main.querySelectorAll("#pe [data-etape]").forEach(function (b) {
@@ -546,6 +555,7 @@
     lie("back3", "click", function () { aller(2); }); lie("test", "click", essayer); lie("next3", "click", suivant3);
     lie("back4", "click", function () { aller(3); }); lie("save", "click", enregistrer);
   }
+  var resto = VigieResto.creer({ neuf: true, langue: SM.langue, rendre: function () { coq.rendre(); }, fenetre: { fixe: true } });
   var coq = SM.autonome({ titre: { fr: "RTKC Station — " + T.fr.titre, en: "RTKC Station — " + T.en.titre },
     nom: function (lg) { return T[lg].nom; }, contenu: contenu, brancher: brancher });
   // La session d'abord : mot de passe de la page (« admin » sur une Station neuve), ou son choix à

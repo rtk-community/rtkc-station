@@ -129,7 +129,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
         await blocDe('Composants').locator('.etq').waitFor();
         eq(await etiquette('Composants'), 'Inconnu', 'composants, /api/system illisible (réponse 500 remplacée) : « Inconnu »');
         ok((await blocDe('Composants').innerText()).includes('Le programme n\'a pas donné son état'), 'composants inconnu : la raison est dite');
-        eq(await main.locator('section.p.c8 tbody tr').count(), 0, 'composants inconnu : aucun tableau dessiné');
+        eq(await blocDe('Copies gardées sur le boîtier').locator('tbody tr').count(), 0, 'composants inconnu : aucun tableau dessiné');
       });
       eq(await etiquette('Composants'), null, 'composants, réponse rendue : plus d\'étiquette (contre-épreuve)');
       const up = await lire('/api/update');
@@ -342,12 +342,12 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
     if (P === 'systeme-sauvegardes') {
       // Liste des copies illisible : « Inconnu », jamais « Vide » (D7).
       await enPanne(['/api/settings'], async () => {
-        await blocDe('Sauvegardes des réglages').locator('.etq').waitFor();
-        eq(await etiquette('Sauvegardes des réglages'), 'Inconnu', 'sauvegardes, /api/settings illisible (réponse 500 remplacée) : « Inconnu », pas « Vide »');
-        ok((await blocDe('Sauvegardes des réglages').innerText()).includes('La liste des copies des réglages ne se lit pas'), 'sauvegardes inconnues : la raison est dite');
+        await blocDe('Copies gardées sur le boîtier').locator('.etq').waitFor();
+        eq(await etiquette('Copies gardées sur le boîtier'), 'Inconnu', 'sauvegardes, /api/settings illisible (réponse 500 remplacée) : « Inconnu », pas « Vide »');
+        ok((await blocDe('Copies gardées sur le boîtier').innerText()).includes('La liste des copies des réglages ne se lit pas'), 'sauvegardes inconnues : la raison est dite');
       });
       const cfg0 = await lire('/api/settings');
-      eq(await etiquette('Sauvegardes des réglages'), cfg0.copies.length ? null : 'Vide', 'sauvegardes, réponse rendue : état réel (' + cfg0.copies.length + ' copie(s))');
+      eq(await etiquette('Copies gardées sur le boîtier'), cfg0.copies.length ? null : 'Vide', 'sauvegardes, réponse rendue : état réel (' + cfg0.copies.length + ' copie(s))');
       // Adresse #creer : la fenêtre s'ouvre ; la sauvegarde est créée par la vraie Station.
       await ouvrir('#creer');
       await dlg().waitFor();
@@ -365,8 +365,8 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await fr.locator('.app > .voile [data-fermer]').first().click();
       await pr.waitForTimeout(500);
       await main.locator('[data-restaurer]').first().waitFor();
-      ok(await main.locator('section.p.c8 tbody tr').count() >= 1, 'tableau : la nouvelle copie y est');
-      eq(await etiquette('Sauvegardes des réglages'), null, 'sauvegardes (une copie) : aucune étiquette d\'état (contre-épreuve)');
+      ok(await blocDe('Copies gardées sur le boîtier').locator('tbody tr').count() >= 1, 'tableau : la nouvelle copie y est');
+      eq(await etiquette('Copies gardées sur le boîtier'), null, 'sauvegardes (une copie) : aucune étiquette d\'état (contre-épreuve)');
       // Échec (disque plein) : réponse remplacée, la Station n'étant pas remplie exprès.
       attendus.add(507);
       await pr.route('**/api/vigie/sauvegarde', (r) => r.fulfill({ status: 507, contentType: 'application/json',
@@ -486,7 +486,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
     }
 
     if (P === 'systeme-etats-vides') {
-      const BLOCS = ['Le boîtier', 'Réseau', 'Composants', 'Historique', 'Sauvegardes des réglages', 'Disques'];
+      const BLOCS = ['Le boîtier', 'Réseau', 'Composants', 'Historique', 'Copies gardées sur le boîtier', 'Disques'];
       eq(await main.locator(':scope > .cath').count(), 6, 'catalogue : six blocs');
       for (let k = 0; k < 6; k++) {
         eq((await main.locator(':scope > .cath h2').nth(k).innerText()).trim(), BLOCS[k], 'catalogue : bloc ' + (k + 1) + ' « ' + BLOCS[k] + ' »');

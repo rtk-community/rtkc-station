@@ -148,7 +148,7 @@ var VigieSys = (function () {
     historique: { icone: "list", cls: "c12", page: "systeme-maj.html", titre: { fr: "Historique", en: "History" }, ou: { fr: "Système › Mises à jour", en: "System › Updates" },
       vide: { fr: "Les mises à jour installées apparaîtront ici après la première mise à jour.", en: "The installed updates will appear here after the first update." },
       coupe: null, inconnu: { fr: "Le journal des mises à jour ne se lit pas.", en: "The update log cannot be read." } },
-    sauvegardes: { icone: "save", cls: "c8", page: "systeme-sauvegardes.html", titre: { fr: "Sauvegardes des réglages", en: "Settings backups" },
+    sauvegardes: { icone: "disk", cls: "c8", page: "systeme-sauvegardes.html", titre: { fr: "Copies gardées sur le boîtier", en: "Copies kept on the box" },
       ou: { fr: "Système › Sauvegardes", en: "System › Backups" },
       vide: { fr: "Les sauvegardes des réglages apparaîtront ici après la première sauvegarde.", en: "The settings backups will appear here after the first backup." },
       coupe: null, pasCoupe: { fr: "Une copie des réglages est faite à chaque changement, que la sauvegarde chiffrée soit réglée ou non : aucun réglage ne coupe ce bloc.",
