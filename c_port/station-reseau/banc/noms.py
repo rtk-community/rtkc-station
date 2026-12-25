@@ -423,11 +423,12 @@ def deux_adresses(racine):
     controle('deux adresses : hub joint', hub.recu.startswith(b'\x16\x03'), (hub.connexions, len(hub.recu)))
     controle('deux adresses : alerte reçue', ntfy.recu.startswith(b'POST /sujet '), len(ntfy.recu))
     try:
-        with socket.create_connection(('127.0.0.1', local), timeout=5) as s:
+        with socket.create_connection(('localhost', local), timeout=5) as s:
             recu = s.recv(4096)
     except OSError as e:
         recu = str(e).encode()
-    controle('deux adresses : sortie locale sur « localhost »', TETE in recu, len(recu))
+    controle('deux adresses : sortie locale sur « localhost »', TETE in recu,
+             len(recu) if TETE in recu else recu.decode(errors='replace'))
     code, _ = st.arret()
     controle('deux adresses : arrêt, code 0', code == 0, code)
     return st
