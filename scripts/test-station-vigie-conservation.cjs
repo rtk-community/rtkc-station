@@ -117,8 +117,9 @@ async function disques(nav) {
   eq(s.pipelines.map((x) => x.outputs[0].keep_days), [7, 90, 60], 'journaux seuls changés : la durée de chaque récepteur reste');
   if (echecs) { await ctx.close(); return; } // page d'avant la correction : la suite n'a pas de champ par récepteur
 
-  // Page relue après l'enregistrement : sans cela, une machine lente renverrait les journaux.
-  await bloc.page().waitForFunction(() => document.querySelector('#garderJournaux').defaultValue === '60');
+  // Page relue après chaque enregistrement : sans cela, sur une machine lente, la suite part des anciennes valeurs.
+  const relue = (sel, v) => bloc.page().waitForFunction(([a, b]) => document.querySelector(a).defaultValue === b, [sel, v]);
+  await relue('#garderJournaux', '60');
 
   // Durée raccourcie : dite avec le récepteur et la quantité, annulable, puis envoyée pour lui seul.
   s.envois = [];
@@ -141,7 +142,7 @@ async function disques(nav) {
     period: 'hourly', interval_s: 30, gzip: false, hatanaka: true, marker: 'ESSAI', dir: 'r-mat', push: 'depot:r-mat' } }]],
   'durée confirmée : un seul envoi, avec les autres réglages de la sortie');
 
-  await bloc.page().waitForFunction(() => document.querySelector('[data-pipeline="mat"]').defaultValue === '20');
+  await relue('[data-pipeline="mat"]', '20');
   // Sans dépôt (RTCM brut) : aucun jour n'attend un envoi.
   await champ(main, 'toit', 1).fill('9');
   await enregistrer();
@@ -156,6 +157,7 @@ async function disques(nav) {
   await enregistrer();
   await resultat(bloc);
   eq(s.envois.map((x) => [x[1].change.pipeline, x[1].change.index, x[1].change.keep_days]), [['toit', 1, 40]], 'durée allongée : envoyée sans question');
+  await relue('[data-pipeline="toit"][data-index="1"]', '40');
 
   // Journaux raccourcis : les vieilles lignes partent tout de suite, donc confirmés aussi.
   s.envois = [];
@@ -167,6 +169,7 @@ async function disques(nav) {
   await q.locator('[data-ok]').click();
   await resultat(bloc);
   eq(s.envois, [['/api/vigie/settings', { journaux_jours: 10 }]], 'journaux raccourcis : envoyés après la confirmation');
+  await relue('#garderJournaux', '10');
 
   // Réglages changés ailleurs entre l'affichage et l'envoi : rien ne part.
   s.envois = [];
