@@ -55,6 +55,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    puis lancez-le :
 
    ```bash
+   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
    less install.sh
    sudo bash install.sh --version 1.0.0-rc.2
    ```
@@ -62,8 +63,9 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    Le numéro est à donner tant qu'il n'y a pas de version définitive : sans lui, le script ne
    trouve rien (voir « Adresse de téléchargement », plus bas).
 
-   Le script ne télécharge qu'un seul fichier : le programme publié pour votre machine, dont il
-   vérifie l'empreinte. Il crée un compte système `rtkc` sans privilège, les dossiers
+   Le script télécharge le paquet publié pour votre machine, dont il vérifie la signature et
+   l'empreinte, puis l'outil du pare-feu, dont il vérifie l'empreinte (sauf avec
+   `--sans-pare-feu`). Il crée un compte système `rtkc` sans privilège, les dossiers
    `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
@@ -110,7 +112,7 @@ Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
 ## 4. Remplacer RTKBase sur le même Pi
 
 ```bash
-sudo bash install.sh --replace-rtkbase
+sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase
 ```
 
 1. Le script reprend la configuration de RTKBase (port du récepteur, position, antenne, casters

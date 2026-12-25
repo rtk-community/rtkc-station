@@ -370,7 +370,7 @@ if [ "$NON_PUBLIE" != 1 ]; then
   esac
 fi
 if [ "$MASTER" = 1 ]; then
-  echo "ancienne Station Master : elle passe au programme unique en mode pro, sans rien perdre"
+  echo "ancienne Station Master : elle passe au programme unique, avec tous ses réglages et toutes ses fonctions"
 fi
 if [ -f "$BINDIR/$OLD_BIN" ]; then
   echo "empreinte en service : $(sha256sum "$BINDIR/$OLD_BIN" | cut -d' ' -f1)"
@@ -440,7 +440,7 @@ elif [ "$VERS_UNIQUE" != 1 ]; then
   echo "  - copie du programme en service, du lanceur, du service, de station.toml et de ce paquet,"
   echo "    avec un script de retour arrière, dans $HOME/station-avant-maj-$STAMP-…"
   if [ "$MASTER" = 1 ]; then
-    echo "  - provenance « master » écrite dans $PROV (mode pro gardé)"
+    echo "  - provenance « master » écrite dans $PROV (ancienne Station Master)"
   fi
   echo "  - installation du programme unique $NEW_BIN (configuration gardée), redémarrage du service"
   if [ "$MASTER" = 1 ]; then
@@ -634,7 +634,7 @@ case "$(systemctl show rtkc-station -p ExecStart --value 2>/dev/null || true)" i
   *"$MASTER_BIN"*) die "le service lance encore $MASTER_BIN ; retour arrière : $ROLLBACK" ;;
 esac
 
-say "Mise à jour faite : $("$BINDIR/$NEW_BIN" --version)$([ "$MASTER" = 1 ] && echo ", mode pro gardé")"
+say "Mise à jour faite : $("$BINDIR/$NEW_BIN" --version)"
 cat <<EOF
 
 Page : http://$(hostname -I 2>/dev/null | awk '{print $1}'):$PORT  (Ctrl+Maj+R pour recharger)

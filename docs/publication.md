@@ -557,7 +557,9 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   lecture d'un dossier local, pour une version définitive et pour une candidate `X.Y.Z-rc.N`.
   Aucune requête HTTP n'est faite, aucune redirection réelle n'est suivie, et l'architecture de
   la machine n'est pas détectée par l'essai ; le téléchargement réel peut être essayé depuis que
-  la version 1.0.0-rc.1 est publiée ; aucun essai de ce genre n'est consigné dans ce dépôt. Trois limites : sans `--version`, le script suit la « dernière version » de GitHub,
+  la version 1.0.0-rc.1 est publiée ; aucun essai de ce genre n'est consigné dans ce dépôt. L'`install.sh` de la
+  1.0.0-rc.1 échouait toujours avec `--version` (il cherchait la version du système) ; celui de `main` est
+  corrigé depuis la 1.0.0-rc.2. Trois limites : sans `--version`, le script suit la « dernière version » de GitHub,
   qui n'est jamais une version candidate ni un brouillon (il n'y a pas encore de version
   définitive : il ne trouve donc rien) ; une candidate se demande par
   `--version X.Y.Z-rc.N` ; et un script qui ne porterait pas la clé de publication refuserait
