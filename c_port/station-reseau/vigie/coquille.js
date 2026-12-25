@@ -614,7 +614,26 @@ var Vigie = (function () {
     var d = m.querySelectorAll("dialog[open], [role=dialog], [role=alertdialog]");
     for (var i = 0; i < d.length; i++) { if (!d[i].closest("[hidden]") && d[i].getClientRects().length > 0) { return true; } }
     var a = document.activeElement;
-    return !!(a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
+    if (a && m.contains(a) && a.tagName === "SELECT") {
+      // Un choix terminé garde le focus. Seule la liste dépliée retient le rendu.
+      try { return a.matches(":open"); } catch (_) { return false; }
+    }
+    return !!(a && m.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
+  }
+  function relireCloche() {
+    var m = blocVisible(), lg = langue(), sel = ".bar > div:last-child > button";
+    var bouton = m && m.querySelectorAll(sel)[1];
+    if (!bouton) { return; }
+    var tmp = document.createElement("template");
+    tmp.innerHTML = entete(lg);
+    var futur = tmp.content.querySelectorAll(sel)[1];
+    if (!futur) { return; }
+    bouton.innerHTML = futur.innerHTML;
+    bouton.setAttribute("aria-label", futur.getAttribute("aria-label"));
+    if (alertesConnues(etat.donnees)) { bouton.removeAttribute("title"); }
+    else { bouton.title = TXT[lg].alertesPourquoi; }
+    var app = bouton.closest(".app");
+    if (app) { app.vigieHtml = null; }
   }
   // Les six liens fixes fonctionnent avant la première réponse. Aucun compte, nom,
   // récepteur ou état supposé. L'index attend la liste des récepteurs et des sorties.
@@ -647,7 +666,7 @@ var Vigie = (function () {
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
         etat.recu = new Date(); etat.muet = false;
-        if (occupe()) { etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
+        if (occupe()) { relireCloche(); etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
         rendre(periodique === true);
         if (d.intervalle) { etat.minuterie = setTimeout(relire, d.intervalle); }
       }, function (e) {
