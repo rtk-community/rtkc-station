@@ -25,8 +25,7 @@ le récepteur, la position et le caster.
   `station.lan`.
 - Le mot de passe se change dans Système › Machine, carte « Mots de passe ». La page rappelle qu'il
   est encore d'origine, sans rien bloquer.
-- **Changez le mot de passe avant de rendre la page accessible par Internet.** Téléchargez vos
-  réglages depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+- **Changez le mot de passe avant de rendre la page accessible par Internet** : la page est en HTTP.
 - La Station ne peut pas reconnaître un relais ou un tunnel qui n'annonce rien dans ses en-têtes, ni
   une box ou un Docker qui remplace l'adresse du visiteur par la sienne : `admin` y est accepté.
 

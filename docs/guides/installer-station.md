@@ -96,8 +96,7 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
    la page le rappelle, la base fonctionne normalement, et la connexion n'est possible que depuis
    le réseau local.
 
-   Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos
-   réglages depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+   Changez le mot de passe avant de rendre la page accessible par Internet : la page est en HTTP.
 
    Deux cas échappent à la Station, qui y accepte `admin` : un relais ou un tunnel qui n'annonce
    rien dans ses en-têtes, et une box ou un Docker qui remplace l'adresse du visiteur par la sienne.

@@ -156,8 +156,8 @@ static int as_owner(const char *base, root_id *k)
     return 0;
 }
 
-/* `reset_local(api, base, chosen)`, f : fichier du mot de passe (`[api] password_file` ou le défaut) : 0 (*shown possédé si tiré), ou -1 et e. access : résultat de
- * as_owner ; non nul, rien n'est écrit. */
+/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. f : fichier du mot de passe
+ * (`[api] password_file` ou le défaut). access : résultat de as_owner ; non nul, rien n'est écrit. */
 static int reset_local(const char *f, const char *base, int access, const char *chosen, size_t cn,
                        ge_ds *shown, st_err *e)
 {
@@ -272,7 +272,8 @@ int st_cli_reset_password(const char *config, st_err *e)
     }
     root_id root;
     int access = as_owner(base.s, &root);
-    int done = reset_local(lue && c.api_password_file ? c.api_password_file : ST_UI_SECRET_FILE, base.s, access, r == 1 ? p.s : nullptr, p.len, &shown, e);
+    const char *f = lue && c.api_password_file ? c.api_password_file : ST_UI_SECRET_FILE;
+    int done = reset_local(f, base.s, access, r == 1 ? p.s : nullptr, p.len, &shown, e);
     back_to_root(&root);
     if (done) goto out;
     if (shown.s) {
