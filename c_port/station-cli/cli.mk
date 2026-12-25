@@ -40,6 +40,7 @@ SCLBANC     = sh -c '$(SCLSANS) python3 -I station-cli/banc/cli.py $(SCLRUST) "$
               $(SCLSANS) python3 -I station-cli/banc/firmware.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/baux.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/mots_de_passe.py "$$1/rtkc-station" && \
+              $(SCLSANS) python3 -I station-cli/banc/restauration.py "$$1/rtkc-station" && \
               $(SCLSANS) sh station-cli/banc/noms_rtkc.sh "$$@"' banc
 
 $(SRLIB): $(SCLOBJS)

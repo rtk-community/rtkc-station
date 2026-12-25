@@ -33,6 +33,7 @@
 #include "station/st_snmp_run.h"
 #include "station/st_hub.h"
 #include "station/st_hub_run.h"
+#include "station/st_restauration.h"
 #include "station/st_netc.h"
 #include "station/st_notify.h"
 #include "station/st_manualupd.h"
@@ -151,6 +152,7 @@ static int serve(const char *path)
     const char *slash = strrchr(path, '/');
     dir = slash ? st_strndup(path, (size_t)(slash - path)) : st_strdup(".");
     if (!dir) return 1;
+    st_resto_reprise(path); /* avant toute lecture des réglages */
     const char *upd = getenv("STATION_BASE_DIR") ? getenv("STATION_BASE_DIR") : dir;
     st_config cfg;
     ge_ds e = {0};

@@ -238,6 +238,50 @@ static void strs_free(strs_t *l)
     *l = (strs_t){0};
 }
 
+/* Avertissements et leurs codes (st_rtk_code), toujours posés ensemble. */
+typedef struct {
+    strs_t txt;
+    st_rtk_code *c;
+    size_t n;
+} avis_t;
+
+static void coder(avis_t *a, const char *code, const char *nom, bool muet)
+{
+    st_rtk_code *v = realloc(a->c, (a->n + 1) * sizeof *v);
+    char *nm = nom ? st_strdup(nom) : nullptr;
+    if (v) a->c = v;
+    if (!v || (nom && !nm)) {
+        free(nm);
+        a->txt.oom = true;
+        return;
+    }
+    a->c[a->n++] = (st_rtk_code){code, nm, muet};
+}
+
+[[gnu::format(printf, 4, 5)]] static void avertir(avis_t *a, const char *code, const char *nom, const char *fmt, ...);
+static void avertir(avis_t *a, const char *code, const char *nom, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    va_list ap2;
+    va_copy(ap2, ap);
+    int n = vsnprintf(nullptr, 0, fmt, ap);
+    char *s = n >= 0 ? malloc((size_t)n + 1) : nullptr;
+    if (s) vsnprintf(s, (size_t)n + 1, fmt, ap2);
+    va_end(ap2);
+    va_end(ap);
+    coder(a, code, nom, false);
+    strs_take(&a->txt, s);
+}
+
+static void avis_free(avis_t *a)
+{
+    strs_free(&a->txt);
+    for (size_t i = 0; i < a->n; i++) free(a->c[i].nom);
+    free(a->c);
+    *a = (avis_t){0};
+}
+
 static const char *get(const st_rtk_settings *s, const char *sec, const char *k)
 {
     const char *v = st_rtk_get(s, sec, k);
@@ -426,6 +470,8 @@ void st_rtk_import_free(st_rtk_import *imp)
     free(imp->secrets);
     for (size_t i = 0; i < imp->n_warnings; i++) free(imp->warnings[i]);
     free(imp->warnings);
+    for (size_t i = 0; i < imp->n_codes; i++) free(imp->codes[i].nom);
+    free(imp->codes);
     for (size_t i = 0; i < imp->n_blocking; i++) free(imp->blocking[i]);
     free(imp->blocking);
     *imp = (st_rtk_import){0};
@@ -434,7 +480,8 @@ void st_rtk_import_free(st_rtk_import *imp)
 bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk_import *imp, ge_ds *err)
 {
     *imp = (st_rtk_import){0};
-    strs_t warn = {0}, block = {0}, ids = {0};
+    avis_t warn = {0};
+    strs_t block = {0}, ids = {0};
     rx_t *rxs = calloc(s->n + 1, sizeof *rxs);
     caster_t cs[6] = {0};
     size_t nrx = 0, ncs = 0;
@@ -472,7 +519,10 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         r->device = main_dev;
         const char *cps = get(s, "main", "com_port_settings");
         const char *colon = strchr(cps, ':');
-        if (!parse_u32_trim(cps, colon ? (size_t)(colon - cps) : strlen(cps), &r->baud)) r->baud = 115200;
+        if (!parse_u32_trim(cps, colon ? (size_t)(colon - cps) : strlen(cps), &r->baud)) {
+            r->baud = 115200;
+            coder(&warn, "vitesse", r->label, true);
+        }
         r->format = st_strdup(get(s, "main", "receiver_format"));
         r->model = rv;
         r->firmware = trim_dup(get(s, "main", "receiver_firmware"));
@@ -480,7 +530,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         ge_ds_cat(err, "settings.conf : com_port vide (aucun récepteur configuré dans RTKBase)");
         goto out;
     } else {
-        strs_take(&warn, st_strdup("récepteur principal sans port (com_port vide) : non repris"));
+        avertir(&warn, "nr_recepteur", "principal", "récepteur principal sans port (com_port vide) : non repris");
     }
     for (size_t i = 0; i < s->n; i++) {
         const char *sec = s->s[i].name;
@@ -498,7 +548,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
             if (!is_blank(d2)) dv = d2;
         }
         if (!dv) {
-            strs_fmt(&warn, "récepteur « %s » sans périphérique : non repris", label);
+            avertir(&warn, "nr_recepteur", label, "récepteur « %s » sans périphérique : non repris", label);
             ge_ds_free(&kn);
             continue;
         }
@@ -509,7 +559,10 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         kn.len = 0;
         st_ds_printf(&kn, "stream_%s_baudrate", id);
         const char *bd = get(s, sec, kn.s ? kn.s : "");
-        if (!parse_u32_trim(bd, strlen(bd), &r->baud)) r->baud = 115200;
+        if (!parse_u32_trim(bd, strlen(bd), &r->baud)) {
+            r->baud = 115200;
+            coder(&warn, "vitesse", r->label, true);
+        }
         kn.len = 0;
         st_ds_printf(&kn, "stream_%s_format", id);
         r->format = st_strdup(get(s, sec, kn.s ? kn.s : ""));
@@ -524,7 +577,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
             goto out;
         }
         if (strncmp(r->device, "/dev/serial/by-id/", 18) && strncmp(r->device, "/dev/serial/by-path/", 20))
-            strs_fmt(&warn,
+            avertir(&warn, "port", r->label,
                      "récepteur « %s » désigné par %s : ce nom peut changer après un redémarrage USB ; préférer "
                      "/dev/serial/by-id/… (l'installateur le cherche)",
                      r->label, r->device);
@@ -546,8 +599,9 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
     bool llh = npos == 3 && pos[0] >= -90.0 && pos[0] <= 90.0 && pos[1] >= -180.0 && pos[1] <= 180.0 &&
                !(pos[0] == 0.0 && pos[1] == 0.0);
     if (!llh)
-        strs_take(&warn, st_strdup("position de la base absente ou illisible dans settings.conf : la 1005 du "
-                                   "récepteur passera telle quelle"));
+        avertir(&warn, "position_absente", nullptr,
+                "position de la base absente ou illisible dans settings.conf : la 1005 du récepteur passera telle "
+                "quelle");
     char *antenna = trim_dup(get(s, "main", "antenna_info"));
     if (!antenna) {
         oom = true;
@@ -564,7 +618,8 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         snprintf(k, sizeof k, "svr_addr_%c", l);
         c.host = trim_dup(get(s, sec, k));
         snprintf(k, sizeof k, "svr_port_%c", l);
-        if (!parse_u16_raw(get(s, sec, k), &c.port)) c.port = 2101;
+        bool port_lu = parse_u16_raw(get(s, sec, k), &c.port);
+        if (!port_lu) c.port = 2101;
         snprintf(k, sizeof k, "mnt_name_%c", l);
         c.mount = trim_dup(get(s, sec, k));
         snprintf(k, sizeof k, "svr_pwd_%c", l);
@@ -586,7 +641,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         if (o->has_enabled && !o->enabled.ntrip[i])
             skip = true;
         else if (o->has_enabled && !configured) {
-            strs_fmt(&warn,
+            avertir(&warn, "nr_caster", *c.host ? c.host : sec,
                      "caster NTRIP %c en service dans RTKBase mais incomplet dans settings.conf : non repris", L);
             skip = true;
         } else if (!configured)
@@ -594,26 +649,36 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         if (!skip) {
             snprintf(k, sizeof k, "ntrip_%c_receiver_options", l);
             if (!is_blank(get(s, sec, k)))
-                strs_fmt(&warn,
+                avertir(&warn, "nr_options", c.host,
                          "sortie %c : options de récepteur de str2str non reprises (la station relaie le RTCM du "
                          "récepteur tel quel)",
                          L);
             bool known = false;
             for (size_t j = 0; j < nrx; j++) known |= !strcmp(rxs[j].id, c.source);
             if (!known) {
-                strs_fmt(&warn, "sortie %c (%s) : récepteur « %s » inconnu ou non repris : sortie non reprise", L,
+                avertir(&warn, "nr_caster", c.host, "sortie %c (%s) : récepteur « %s » inconnu ou non repris : sortie non reprise", L,
                          c.mount, c.source);
                 skip = true;
             }
         }
-        if (skip)
+        if (skip) {
             caster_free(&c);
-        else
+        } else {
+            if (!port_lu) coder(&warn, "caster_port", c.host, true);
+            for (size_t j = 0; j < ncs; j++)
+                if (cs[j].port == c.port && !strcmp(cs[j].mount, c.mount) &&
+                    ge_sv_eq_ignore_ascii_case(ge_sv_cstr(cs[j].host), ge_sv_cstr(c.host))) {
+                    snprintf(k, sizeof k, "ntrip_%c", l);
+                    coder(&warn, "doublon", k, true);
+                    break;
+                }
             cs[ncs++] = c;
+        }
     }
     if (!ncs)
-        strs_take(&warn, st_strdup("aucun caster repris : la station démarrera sans sortie (à compléter dans "
-                                   "station.toml ou l'interface)"));
+        avertir(&warn, "", nullptr,
+                "aucun caster repris : la station démarrera sans sortie (à compléter dans station.toml ou "
+                "l'interface)");
     for (size_t i = 0; i < ncs; i++)
         for (size_t j = i + 1; j < ncs; j++) {
             if (strcmp(cs[i].source, cs[j].source) || !multi) continue;
@@ -623,7 +688,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
                     lab = rxs[q].label;
                     break;
                 }
-            strs_fmt(&warn,
+            avertir(&warn, "", nullptr,
                      "DOUBLON : les sorties %c (%s) et %c (%s) publient le même récepteur « %s » : deux points de "
                      "montage aux mêmes observations",
                      cs[i].letter, cs[i].mount, cs[j].letter, cs[j].mount, lab);
@@ -644,11 +709,16 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         const char *raw = raw_format(r->format);
         bool rr = ready_has(o, r->id);
         if (raw && !rr)
-            strs_fmt(&warn,
+            avertir(&warn, "", nullptr,
                      "le récepteur « %s » envoie des données brutes %s : la station les convertit elle-même en "
                      "RTCM 3 (MSM7 et éphémérides), comme str2str ; rien à changer au récepteur",
                      r->label, raw);
         bool ready = rtcm_format(r->format) || raw || rr || all_ready;
+        if (ready && !rtcm_format(r->format) && !raw && !rr) {
+            char *ft = trim_dup(r->format);
+            coder(&warn, "format_rx", ft && *ft ? ft : "?", true);
+            free(ft);
+        }
         if (!ready) {
             ge_sv ft = ge_sv_trim(ge_sv_cstr(r->format));
             char *what = ft.n ? st_strndup(ft.p, ft.n) : st_strdup("format inconnu");
@@ -664,12 +734,12 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
                 ge_ds_free(&h);
                 free(what);
             } else {
-                strs_fmt(&warn, "récepteur « %s » en « %s », sans sortie : non repris", r->label, what ? what : "");
+                avertir(&warn, "nr_recepteur", r->label, "récepteur « %s » en « %s », sans sortie : non repris", r->label, what ? what : "");
                 free(what);
                 continue;
             }
         } else if (n == 0 && multi) {
-            strs_fmt(&warn, "récepteur « %s » sans sortie active : lu pour le contrôle croisé seulement", r->label);
+            avertir(&warn, "", nullptr, "récepteur « %s » sans sortie active : lu pour le contrôle croisé seulement", r->label);
         }
         if (!o->master && n > ST_MAX_STATION_OUTPUTS)
             strs_fmt(&block,
@@ -693,14 +763,14 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
             if (ft.s) OPENSSL_cleanse(ft.s, ft.len);
             ge_ds_free(&ft);
             st_rxlogin_free(&lg);
-            strs_fmt(&warn,
+            avertir(&warn, "", nullptr,
                      "utilisateur du récepteur « %s » repris du réglage de RTKBase (receiver_cfg) dans secrets/%s : "
                      "la station se connecte avec avant ses commandes (profil, firmware) ; la lecture du SBF n'en "
                      "a pas besoin",
                      r->label, ST_RXLOGIN_FILE);
         } else if (firmware_at_least(r->firmware, 4, 15)) {
             ge_sv fw = ge_sv_trim(ge_sv_cstr(r->firmware));
-            strs_fmt(&warn,
+            avertir(&warn, "nr_sept", nullptr,
                      "le récepteur « %s » (firmware %.*s) refuse ses commandes sans utilisateur : aucun trouvé dans "
                      "le réglage de RTKBase ; l'enregistrer avec --septentrio-login avant d'envoyer un profil ou un "
                      "firmware (la lecture du SBF n'en a pas besoin)",
@@ -710,16 +780,15 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
     }
     st_rtk_enabled e = o->has_enabled ? o->enabled : (st_rtk_enabled){0};
     if (e.file)
-        strs_take(&warn, st_strdup("enregistrement de RTKBase repris en fichiers RTCM horaires "
-                                   "(/var/lib/rtkc-station/rtcm, 30 jours) ; le RINEX natif s'ajoute dans "
-                                   "Réglages (« Ajouter un enregistrement »)"));
+        avertir(&warn, "", nullptr,
+                "enregistrement de RTKBase repris en fichiers RTCM horaires (/var/lib/rtkc-station/rtcm, 30 jours) ; "
+                "le RINEX natif s'ajoute dans Réglages (« Ajouter un enregistrement »)");
     bool group = nk > 1;
     if (group)
-        strs_take(&warn,
-                  st_strdup("toutes les chaînes reprennent la position et l'antenne du récepteur principal, comme "
-                            "le fork de RTKBase : juste seulement si les récepteurs partagent une antenne "
-                            "(séparateur) ; elles forment un groupe d'antenne, que la station contrôle (récepteur lu "
-                            "deux fois, bande affaiblie)"));
+        avertir(&warn, "meme_antenne", nullptr,
+                "toutes les chaînes reprennent la position et l'antenne du récepteur principal, comme le fork de "
+                "RTKBase : juste seulement si les récepteurs partagent une antenne (séparateur) ; elles forment un "
+                "groupe d'antenne, que la station contrôle (récepteur lu deux fois, bande affaiblie)");
 
     /* Écriture. */
     const char *mount_name = ncs ? cs[0].mount : "base";
@@ -820,7 +889,7 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         }
         if (with_1230) {
             ge_ds_cat(&t, "glonass_biases = \"aligned\"\n");
-            strs_fmt(&warn,
+            avertir(&warn, "", nullptr,
                      "« %s » : la 1230 (biais GLONASS « alignés, nuls ») reste émise comme RTKBase le faisait ; à "
                      "retirer (glonass_biases) si des rovers d'une autre marque perdent GLONASS",
                      r->label);
@@ -884,15 +953,17 @@ bool st_rtk_import_run(const st_rtk_settings *s, const st_rtk_options *o, st_rtk
         ge_ds_cat(err, "aucun récepteur à reprendre");
         goto out;
     }
-    if (oom || warn.oom || block.oom || ids.oom || t.oom) {
+    if (oom || warn.txt.oom || block.oom || ids.oom || t.oom) {
         oom = true;
         goto out;
     }
     imp->toml = t;
     t = (ge_ds){0};
-    imp->warnings = warn.v;
-    imp->n_warnings = warn.n;
-    warn = (strs_t){0};
+    imp->warnings = warn.txt.v;
+    imp->n_warnings = warn.txt.n;
+    imp->codes = warn.c;
+    imp->n_codes = warn.n;
+    warn = (avis_t){0};
     imp->blocking = block.v;
     imp->n_blocking = block.n;
     block = (strs_t){0};
@@ -903,7 +974,7 @@ out:
         st_rtk_import_free(imp);
     }
     ge_ds_free(&t);
-    strs_free(&warn);
+    avis_free(&warn);
     strs_free(&block);
     strs_free(&ids);
     for (size_t i = 0; i < nrx; i++) rx_free(&rxs[i]);

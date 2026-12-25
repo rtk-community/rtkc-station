@@ -413,6 +413,30 @@ static void setup_bye(evutil_socket_t fd, short what, void *arg)
     event_base_loopbreak(a->base);
 }
 
+/* Arrêt différé : la réponse part d'abord. */
+static void setup_arret(setup_app *a)
+{
+    if (!a->base) return; /* essais sans réseau */
+    if (!a->bye) a->bye = evtimer_new(a->base, setup_bye, a);
+    struct timeval tv = {1, 500000};
+    if (a->bye) (void)evtimer_add(a->bye, &tv);
+}
+
+/* `/api/vigie/restauration/{apercu,appliquer}` d'une Station neuve : le code de la Station en service. */
+static void setup_restauration(setup_app *a, ctx_t *c, bool appliquer, st_resp *out)
+{
+    if (!resto_session(c, out)) return;
+    st_resto_lieu l = {.config_path = a->config, .neuf = true, .listen = a->listen};
+    if (a->add) {
+        st_resto_refus e = {.code = "existe"};
+        resto_refus(out, &e);
+    } else if (!appliquer) {
+        resto_apercu(c, out, l);
+    } else if (resto_appliquer(c, out, l, a->api.dir)) {
+        setup_arret(a);
+    }
+}
+
 static void setup_save(setup_app *a, const st_req *r, st_resp *out)
 {
     sj *v = setup_json(r, "SaveReq", out);
@@ -482,10 +506,7 @@ static void setup_save(setup_app *a, const st_req *r, st_resp *out)
         goto out;
     }
     st_log("info", "station_core::setup", "assistant : configuration enregistrée dans %s ; redémarrage", a->config);
-    /* arrêt différé : la réponse part d'abord */
-    if (!a->bye) a->bye = evtimer_new(a->base, setup_bye, a);
-    struct timeval tv = {1, 500000};
-    if (a->bye) (void)evtimer_add(a->bye, &tv);
+    setup_arret(a);
     {
         sj *o = sj_obj();
         if (o && sj_set(o, "saved", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
@@ -604,6 +625,9 @@ static void setup_route(setup_app *a, ctx_t *cx, st_resp *out)
     } else if (!strcmp(p, "/api/setup/save")) {
         ONLY(post, "POST");
         setup_save(a, r, out);
+    } else if (!strcmp(p, "/api/vigie/restauration/apercu") || !strcmp(p, "/api/vigie/restauration/appliquer")) {
+        ONLY(post, "POST");
+        setup_restauration(a, cx, !strcmp(p + 24, "appliquer"), out);
     } else if (!strcmp(p, "/api/position/parse")) {
         ONLY(post, "POST");
         position_parse(cx, out);
@@ -620,7 +644,8 @@ void st_setup_app_handle(st_setup_app *a, const st_req *r, st_resp *out)
     ctx_t c = {.a = &a->api, .r = r, .local = demande_locale(r), .session = mark_session(&a->api, r)};
     /* Session d'abord, avant de lire le corps. Les gestionnaires la vérifient encore avant d'agir : setup_route
      * est aussi l'entrée du fuzz, qui lit les corps sans session. */
-    bool reserve = !strncmp(r->path, "/api/setup/", 11) || !strcmp(r->path, "/api/position/parse");
+    bool reserve = !strncmp(r->path, "/api/setup/", 11) || !strcmp(r->path, "/api/position/parse") ||
+                   !strncmp(r->path, "/api/vigie/restauration/", 24);
     if (!reserve || !need_login(&c, out)) setup_route(a, &c, out);
     a->session = nullptr;
     free(c.session);

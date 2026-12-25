@@ -41,6 +41,10 @@ int st_cf_read_external(const char *path, ge_ds *out);
 int st_cf_read_secret_err(const char *path, uint64_t limit, ge_ds *out, ge_ds *err);
 int st_cf_replace_secret(const char *path, const void *p, size_t n);
 int st_cf_create_secret(const char *path, const void *p, size_t n);
+/* Propre au C : fichier privé (0600) posé d'un coup dans un dossier existant, dont les droits ne changent
+ * pas : temporaire, fsync, mise en place, fsync du dossier. Sans `replace`, un fichier déjà là (ou un
+ * lien) est laissé tel quel : -EEXIST. */
+int st_cf_publish(const char *path, const void *p, size_t n, bool replace);
 /* `remove_secret` : 1 retiré, 0 absent, -errno. */
 int st_cf_remove_secret(const char *path);
 

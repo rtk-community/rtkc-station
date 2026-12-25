@@ -69,6 +69,7 @@
 #include <stdckdint.h>
 #include "station/st_ui.h"
 #include "station/st_uiauth.h"
+#include "station/st_restauration.h"
 #include "station/st_vigie.h"
 #include "station/st_osnma.h"
 #include "station/st_osnma_bloc.h"
@@ -1828,7 +1829,20 @@ static void devices(ctx_t *c, st_resp *out)
 }
 
 /* ---- Réglages ---------------------------------------------------------------------------- */
-/* `setup::serial_candidates()` : noms stables, puis les terminaux de /dev non déjà vus. */
+/* `setup::serial_candidates()` : noms stables, puis les terminaux de /dev non déjà vus. Propre au C : les
+ * `ttyS*` aussi (broches série d'une Orange Pi), mais seulement ceux qui existent vraiment : Linux en crée
+ * toujours, et ceux sans matériel ont le type 0. */
+static bool ttys_presente(const char *nom)
+{
+    const char *sys = getenv("STATION_SYS_DIR");
+    char p[PATH_MAX];
+    snprintf(p, sizeof p, "%s/class/tty/%s", sys ? sys : "/sys", nom);
+    char *t = attr(p, "type");
+    bool oui = t && strcmp(t, "0");
+    free(t);
+    return oui;
+}
+
 static int cmp_cstr(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 static sj *serial_candidates(void)
@@ -1869,6 +1883,7 @@ static sj *serial_candidates(void)
         while ((e = readdir(d))) {
             bool m = false;
             for (size_t k = 0; k < 6 && !m; k++) m = strncmp(e->d_name, P[k], strlen(P[k])) == 0;
+            m = m || (!strncmp(e->d_name, "ttyS", 4) && e->d_name[4] >= '0' && e->d_name[4] <= '9' && ttys_presente(e->d_name));
             if (!m) continue;
             char **nv = realloc(names, (nn + 1) * sizeof *nv);
             if (!nv) break;
@@ -3027,8 +3042,15 @@ static void flux_compteurs(ctx_t *c, st_resp *out);
 static void flux_coupures(ctx_t *c, st_resp *out);
 /* Groupe reglages (pages Vigie « Réglages »), st_api_vigie.inc. */
 static void reglages_many(ctx_t *c, st_resp *out);
-static void reglages_export(ctx_t *c, st_resp *out);
-static void reglages_import(ctx_t *c, st_resp *out);
+/* Partagées avec l'assistant (st_api_setup.inc). */
+static bool resto_session(ctx_t *c, st_resp *out);
+static void resto_refus(st_resp *out, st_resto_refus *e);
+static void resto_apercu(ctx_t *c, st_resp *out, st_resto_lieu l);
+static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir);
+static void restauration_get(ctx_t *c, st_resp *out);
+static void restauration_export(ctx_t *c, st_resp *out);
+static void restauration_apercu(ctx_t *c, st_resp *out);
+static void restauration_appliquer(ctx_t *c, st_resp *out);
 static void reglages_reset(ctx_t *c, st_resp *out);
 static void reglages_vue(ctx_t *c, st_resp *out);
 static void mots_de_passe(ctx_t *c, st_resp *out);
@@ -3062,8 +3084,10 @@ static const route_t ROUTES[] = {
     {"/api/vigie/24h", vigie_24h, nullptr, nullptr, "GET,HEAD"},
     /* Groupe reglages. */
     {"/api/vigie/settings/apply", nullptr, reglages_many, nullptr, "POST"},
-    {"/api/vigie/settings/export", reglages_export, nullptr, nullptr, "GET,HEAD"},
-    {"/api/vigie/settings/import", nullptr, reglages_import, nullptr, "POST"},
+    {"/api/vigie/restauration", restauration_get, nullptr, nullptr, "GET,HEAD"},
+    {"/api/vigie/restauration/export", nullptr, restauration_export, nullptr, "POST"},
+    {"/api/vigie/restauration/apercu", nullptr, restauration_apercu, nullptr, "POST"},
+    {"/api/vigie/restauration/appliquer", nullptr, restauration_appliquer, nullptr, "POST"},
     {"/api/vigie/reset", nullptr, reglages_reset, nullptr, "POST"},
     {"/api/vigie/mots-de-passe", mots_de_passe, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/reglages", reglages_vue, nullptr, nullptr, "GET,HEAD"},

@@ -359,7 +359,7 @@ valgrind-station-reseau: corpus-station-reseau station-rust-reseau
 
 # libFuzzer (clang, ASan + UBSan) : une cible par entrée lue, numérotée dans
 # station-reseau/fuzz/fz_reseau.c ; graines versionnées dans station-reseau/fuzz/graines/<cible>.
-SRFUZZ_CIBLES := sr_proc sr_snmp sr_auth sr_http sr_notify sr_rtcm sr_mail sr_smtp sr_httpc sr_hub sr_vigie sr_reglages sr_systeme
+SRFUZZ_CIBLES := sr_proc sr_snmp sr_auth sr_http sr_notify sr_rtcm sr_mail sr_smtp sr_httpc sr_hub sr_vigie sr_reglages sr_systeme sr_restauration
 SRFUZZ_UI     := $(SRBUILD)/fuzz/st_ui_data.c
 $(SRFUZZ_UI): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
 	@mkdir -p $(dir $@)

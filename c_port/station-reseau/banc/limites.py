@@ -242,7 +242,7 @@ def corps_ordinaires(s, ck):
     avant = s.memoire('VmHWM')
     with Attente(s) as a:
         for nom, h in (('sans session', {}), ('avec une session', ck)):
-            for ch in ('/api/settings/apply', '/api/login', '/api/position/parse', '/api/vigie/settings/import'):
+            for ch in ('/api/settings/apply', '/api/login', '/api/position/parse', '/api/vigie/restauration/apercu'):
                 st, _, _ = s.requete('POST', ch, gros, h)
                 controle(f'corps de 8 Mio refusé, {nom}, {ch}', st == 413, st)
     pic = s.memoire('VmHWM') - avant

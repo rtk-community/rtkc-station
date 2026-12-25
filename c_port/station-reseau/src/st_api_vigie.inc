@@ -410,15 +410,10 @@ static void vigie_access(ctx_t *c, st_resp *out)
 }
 
 /* ---- Groupe reglages (pages Vigie « Réglages ») : plusieurs changements en une fois, réglages
- * en fichier (export, import), remise aux réglages d'usine. Connexion demandée pour chacune (même
- * l'export : la configuration entière) ; écritures contrôlées comme toute écriture (origine de la
+ * en fichier (« Restauration »), remise aux réglages d'usine. Connexion demandée pour chacune (même
+ * le téléchargement : la configuration entière) ; écritures contrôlées comme toute écriture (origine de la
  * page, garde::layer) ; chaque écriture garde une copie de station.toml, est notée au journal des
  * réglages et relance la Station dans 2 s, comme POST /api/settings/apply. ---------------------- */
-/* Format des réglages en fichier : « rtkc-station-reglages » à l'export ; l'ancien nom
- * (« rtkc-station-reglages », fichiers exportés avant le 17/12/2026) reste accepté à l'import. */
-#define REGLAGES_FORMAT "rtkc-station-reglages"
-#define REGLAGES_FORMAT_ANCIEN "rtkc-station-reglages"
-#define REGLAGES_CORPS_MAX ((size_t)256 << 10)
 
 /* Corps JSON objet (Content-Type vérifié) ; nullptr et la réponse de refus sinon. */
 static sj *reglages_corps(ctx_t *c, st_resp *out, size_t max)
@@ -512,86 +507,251 @@ static void reglages_many(ctx_t *c, st_resp *out)
     for (size_t i = 0; i < kx; i++) st_settings_extra_free(&xs[i]);
 }
 
-/* `GET /api/vigie/settings/export` : fichier JSON {format, version, exported_at, station_toml,
- * vigie} ; station.toml tel qu'il est (les secrets sont dans secrets/, jamais dans le fichier). */
-static void reglages_export(ctx_t *c, st_resp *out)
+/* ---- Restauration : réglages dans un fichier (st_restauration.h). Mêmes fonctions dans la Station en
+ * service et dans l'assistant d'une Station neuve. ------------------------------------------------ */
+#define RESTO_CORPS_MAX ST_CNX_CORPS_MAX
+#define RESTO_DERNIER "dernier-export"
+
+/* Session, sans rien garder de la réponse dans un cache. */
+static bool resto_session(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
-    size_t n = 0;
-    char *t = st_read_small(c->a->config_path, REGLAGES_CORPS_MAX, &n);
-    sj *vg = st_vigie_settings_json(st_vigie_get_settings(c->a->vigie));
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ge_ds at = {0};
-    st_rfc3339(&at, (int64_t)ts.tv_sec, 0);
-    sj *o = t && vg ? sj_obj() : nullptr;
-    if (o && sj_set(o, "format", sj_str(REGLAGES_FORMAT)) && sj_set(o, "version", sj_u64(1)) &&
-        sj_set(o, "exported_at", sj_str(at.s ? at.s : "")) && sj_set(o, "station_toml", sj_strn(t, n)) &&
-        sj_set(o, "vigie", vg)) {
-        vg = nullptr;
-        json_resp(out, 200, o);
-        hdr(out, "cache-control", "no-store");
-        hdr(out, "content-disposition", "attachment; filename=\"reglages-station.json\"");
-    } else {
-        sj_free(o);
-        err(out, 500, "internal", t ? "mémoire épuisée" : "station.toml illisible", true);
-    }
-    sj_free(vg);
-    free(t);
-    ge_ds_free(&at);
+    if (!need_login(c, out)) return true;
+    hdr(out, "cache-control", "no-store");
+    return false;
 }
 
-/* `POST /api/vigie/settings/import` (le fichier exporté) : station.toml remplacé (accès à la page
- * et liaison au hub de ce boîtier gardés), puis réglages propres au C (vigie.json). */
-static void reglages_import(ctx_t *c, st_resp *out)
+static void resto_refus(st_resp *out, st_resto_refus *e)
 {
-    if (need_login(c, out)) return;
-    sj *b = reglages_corps(c, out, REGLAGES_CORPS_MAX);
-    if (!b) return;
-    const char *f, *t;
-    size_t fn, tn;
-    uint64_t ver = 0;
-    const sj *vg = sj_get(b, "vigie");
-    bool fmt = sj_as_str(sj_get(b, "format"), &f, &fn) &&
-               ((fn == strlen(REGLAGES_FORMAT) && !memcmp(f, REGLAGES_FORMAT, fn)) ||
-                (fn == strlen(REGLAGES_FORMAT_ANCIEN) && !memcmp(f, REGLAGES_FORMAT_ANCIEN, fn)));
-    if (!fmt ||
-        !sj_as_u64(sj_get(b, "version"), &ver) || ver != 1 || !sj_as_str(sj_get(b, "station_toml"), &t, &tn) ||
-        (vg && vg->kind != SJ_OBJ)) {
-        err(out, 422, "import_refused", "fichier attendu : réglages exportés par une Station (format " REGLAGES_FORMAT ", version 1)",
-            false);
-        sj_free(b);
-        return;
+    const char *code = e->code ? e->code : "ecriture";
+    sj *o = sj_obj();
+    bool ok = o && sj_set(o, "code", sj_str(code)) && sj_set(o, "error", sj_str(e->detail.s ? e->detail.s : code));
+    if (ok && e->detail.len) ok = sj_set(o, "detail", sj_str(e->detail.s));
+    if (ok && e->liste.len) ok = sj_set(o, "liste", sj_str(e->liste.s));
+    if (ok && e->champ[0]) ok = sj_set(o, "champ", sj_str(e->champ));
+    if (ok && e->version[0]) ok = sj_set(o, "version", sj_str(e->version)) && sj_set(o, "ici", sj_str(ST_VERSION));
+    if (ok) {
+        json_resp(out, st_resto_statut(code), o);
+    } else {
+        sj_free(o);
+        err(out, 500, "internal", "mémoire épuisée", true);
     }
-    /* vigie.json : contrôlé avant toute écriture. */
-    st_vigie_settings probe = *st_vigie_get_settings(c->a->vigie);
+    hdr(out, "cache-control", "no-store");
+}
+
+/* Nom court d'un port : « u-blox · USB » ; l'appareil en plus quand deux ports ont le même nom. */
+static void resto_nom_port(ge_ds *d, const sj *p)
+{
+    const char *l = nullptr, *path = nullptr;
+    size_t n;
+    (void)sj_as_str(sj_get(p, "label"), &l, &n);
+    (void)sj_as_str(sj_get(p, "path"), &path, &n);
+    const char *m = path && !strncmp(path, "/dev/serial/by-id/", 18) && l ? model_hint(l) : nullptr;
+    static const char A[] = "adaptateur série ";
+    if (m && !strncmp(m, A, sizeof A - 1)) m += sizeof A - 1;
+    if (m)
+        st_ds_printf(d, "%s · USB", m);
+    else
+        ge_ds_cat(d, l ? l : "");
+}
+
+static sj *resto_ports(void)
+{
+    sj *l = serial_candidates();
+    for (size_t i = 0; i < sj_len(l); i++) {
+        ge_ds a = {0};
+        resto_nom_port(&a, sj_at(l, i));
+        bool meme = false;
+        for (size_t j = 0; j < sj_len(l) && !meme; j++) {
+            ge_ds b = {0};
+            if (j != i) resto_nom_port(&b, sj_at(l, j));
+            meme = j != i && a.s && b.s && !strcmp(a.s, b.s);
+            ge_ds_free(&b);
+        }
+        const char *dv;
+        size_t n;
+        /* `label` d'origine gardé jusqu'à la fin : les noms se comparent entre eux. */
+        if (meme && sj_as_str(sj_get(sj_at(l, i), "device"), &dv, &n)) st_ds_printf(&a, " (%s)", base_of(dv));
+        (void)sj_set(l->a.v[i], "nom", sj_str(a.s ? a.s : ""));
+        ge_ds_free(&a);
+    }
+    for (size_t i = 0; i < sj_len(l); i++) (void)sj_set(l->a.v[i], "label", sj_clone(sj_get(l->a.v[i], "nom")));
+    return l;
+}
+
+/* Corps {"file_b64", …} : fichier décodé (à effacer par resto_fini), ou la réponse de refus. */
+static sj *resto_corps(ctx_t *c, st_resp *out, uint8_t **fic, size_t *n)
+{
+    *fic = nullptr;
+    sj *b = reglages_corps(c, out, RESTO_CORPS_MAX);
+    if (!b) {
+        hdr(out, "cache-control", "no-store");
+        return nullptr;
+    }
+    const char *t;
+    size_t tn;
     ge_ds e = {0};
-    if (vg && !st_vigie_settings_patch(&probe, vg, &e)) {
-        err(out, 422, "import_refused", e.s ? e.s : "réglages vigie refusés", false);
+    if (!sj_as_str(sj_get(b, "file_b64"), &t, &tn) || st_b64_decode(t, tn, fic, n, &e)) {
         ge_ds_free(&e);
-        sj_free(b);
-        return;
+        st_resto_json_efface(b);
+        err(out, 400, "corps", "corps attendu : {\"file_b64\": \"…\"}", false);
+        hdr(out, "cache-control", "no-store");
+        return nullptr;
     }
+    ge_ds_free(&e);
+    return b;
+}
+
+static void resto_fini(sj *b, uint8_t *fic, size_t n)
+{
+    st_resto_json_efface(b);
+    if (fic) OPENSSL_cleanse(fic, n);
+    free(fic);
+}
+
+/* `POST …/apercu` : rien n'est écrit, rien n'est gardé. */
+static void resto_apercu(ctx_t *c, st_resp *out, st_resto_lieu l)
+{
+    uint8_t *f;
+    size_t n = 0;
+    sj *b = resto_corps(c, out, &f, &n);
+    if (!b) return;
+    sj *ports = resto_ports();
+    l.ports = ports;
+    st_resto_refus e = {0};
+    sj *o = st_resto_apercu(&l, f ? (const char *)f : "", n, &e);
+    if (o) {
+        json_resp(out, 200, o);
+        hdr(out, "cache-control", "no-store");
+    } else {
+        resto_refus(out, &e);
+    }
+    st_resto_refus_free(&e);
+    sj_free(ports);
+    resto_fini(b, f, n);
+}
+
+/* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */
+static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir)
+{
+    uint8_t *f;
+    size_t n = 0;
+    sj *b = resto_corps(c, out, &f, &n);
+    if (!b) return false;
     if (!write_permit(out, "restart_pending",
                       "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
-        sj_free(b);
+        hdr(out, "cache-control", "no-store");
+        resto_fini(b, f, n);
+        return false;
+    }
+    sj *ports = resto_ports();
+    l.ports = ports;
+    const char *a = nullptr;
+    size_t an;
+    (void)sj_as_str(sj_get(b, "apercu"), &a, &an);
+    st_resto_refus e = {0};
+    st_resto_bilan r = {0};
+    bool ok = st_resto_appliquer(&l, f ? (const char *)f : "", n, a, sj_get(b, "choix"), &r, &e);
+    if (!ok) {
+        st_write_permit_release();
+        resto_refus(out, &e);
+    } else {
+        const char *q = r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
+        if (r.copie.len) st_settings_journal_at(dir, q, r.copie.s, -1);
+        st_etats_record_event_at(dir, "Station", "info", "Réglages restaurés", q, "demande faite depuis la page", "",
+                                 st_now_ms(), "");
+        fprintf(stderr, "%s ; relance\n", q);
+        sj *o = sj_obj();
+        if (o && sj_set(o, "ok", sj_bool(true)) && sj_set(o, "restart", sj_bool(true)) &&
+            sj_set(o, "outputs_off", sj_bool(r.sorties_arretees)) && sj_set(o, "hub_off", sj_bool(r.hub_non_remis))) {
+            json_resp(out, 200, o);
+        } else {
+            sj_free(o);
+            err(out, 500, "internal", "mémoire épuisée", true);
+        }
+        hdr(out, "cache-control", "no-store");
+    }
+    ge_ds_free(&r.copie);
+    st_resto_refus_free(&e);
+    sj_free(ports);
+    resto_fini(b, f, n);
+    return ok;
+}
+
+/* `GET /api/vigie/restauration` : date du dernier téléchargement. */
+static void restauration_get(ctx_t *c, st_resp *out)
+{
+    if (!resto_session(c, out)) return;
+    ge_ds p = {0};
+    st_ds_printf(&p, "%s/" RESTO_DERNIER, c->a->dir);
+    size_t n = 0;
+    char *t = p.oom ? nullptr : st_read_small(p.s, 32, &n);
+    ge_ds_free(&p);
+    uint64_t ms = 0;
+    bool ok = t && ge_parse_uint(ge_sv_trim(ge_sv_of(t, n)), INT64_MAX, &ms) && ms;
+    free(t);
+    sj *o = sj_obj();
+    if (o && sj_set(o, "dernier_ms", ok ? sj_u64(ms) : sj_null())) {
+        json_resp(out, 200, o);
+    } else {
+        sj_free(o);
+        err(out, 500, "internal", "mémoire épuisée", true);
+    }
+    hdr(out, "cache-control", "no-store");
+}
+
+/* `POST /api/vigie/restauration/export` {"passwords": booléen} : le fichier, composé en mémoire. */
+static void restauration_export(ctx_t *c, st_resp *out)
+{
+    if (!resto_session(c, out)) return;
+    sj *b = reglages_corps(c, out, 4096);
+    bool avec = false, ok = b && sj_as_bool(sj_get(b, "passwords"), &avec) && b->o.n == 1;
+    sj_free(b);
+    if (!ok) {
+        if (b) err(out, 400, "corps", "corps attendu : {\"passwords\": true} ou false", false);
+        hdr(out, "cache-control", "no-store");
         return;
     }
-    ge_ds backup = {0}, what = {0};
-    int r = st_settings_rewrite_import(c->a->config_path, edition_mode_of(c->a), t, tn, &backup, &what, &e);
-    if (r) {
-        st_write_permit_release();
-        err(out, 422, "import_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+    ge_ds t = {0}, nom = {0}, d = {0};
+    st_resto_refus e = {0};
+    int64_t now = st_now_ms();
+    if (st_resto_export(c->a->config_path, avec, now, &t, &nom, &e)) {
+        out->status = 200;
+        hdr(out, "content-type", "application/json");
+        st_ds_printf(&d, "attachment; filename=\"%s\"", nom.s);
+        hdr(out, "content-disposition", d.s ? d.s : "attachment");
+        hdr(out, "cache-control", "no-store");
+        out->body = t;
+        t = (ge_ds){0};
+        ge_ds p = {0}, v = {0};
+        st_ds_printf(&p, "%s/" RESTO_DERNIER, c->a->dir);
+        st_ds_printf(&v, "%lld\n", (long long)now);
+        if (!p.oom && !v.oom) (void)st_cf_publish(p.s, v.s, v.len, true);
+        ge_ds_free(&p);
+        ge_ds_free(&v);
+        const char *q = avec ? "réglages téléchargés, avec mots de passe" : "réglages téléchargés, sans mots de passe";
+        st_etats_record_event_at(c->a->dir, "Station", "info", "Réglages téléchargés", q, "demande faite depuis la page",
+                                 "", now, "");
+        fprintf(stderr, "%s\n", q);
     } else {
-        ge_ds e2 = {0};
-        if (vg && !st_vigie_apply(c->a->vigie, vg, st_now_ms(), &e2)) ge_ds_cat(&what, " ; vigie.json non écrit");
-        ge_ds_free(&e2);
-        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages importés");
+        resto_refus(out, &e);
     }
-    ge_ds_free(&backup);
-    ge_ds_free(&what);
-    ge_ds_free(&e);
-    sj_free(b);
+    st_resto_refus_free(&e);
+    st_secret_free(&t);
+    ge_ds_free(&nom);
+    ge_ds_free(&d);
+}
+
+static void restauration_apercu(ctx_t *c, st_resp *out)
+{
+    if (resto_session(c, out)) resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path});
+}
+
+static void restauration_appliquer(ctx_t *c, st_resp *out)
+{
+    if (!resto_session(c, out)) return;
+    if (!resto_appliquer(c, out, (st_resto_lieu){.config_path = c->a->config_path}, c->a->dir)) return;
+    st_notify_publish("settings", "settings", "info", "réglages restaurés depuis la page ; redémarrage");
+    restart_later(c->a, "réglages restaurés");
 }
 
 /* Fichiers ordinaires de `<dossier de station.toml>/secrets` effacés (liens ignorés). */
@@ -649,6 +809,9 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         if (slash) ge_ds_catn(&vp, c->a->config_path, (size_t)(slash - c->a->config_path) + 1);
         ge_ds_cat(&vp, ST_VIGIE_FILE);
         bool vj = !vp.oom && unlink(vp.s) == 0;
+        vp.len -= strlen(ST_VIGIE_FILE);
+        ge_ds_cat(&vp, ST_RESTO_ATTENTE);
+        if (!vp.oom) (void)unlink(vp.s);
         ge_ds_free(&vp);
         st_ds_printf(&what, " ; %zu secret(s) effacé(s)%s", ns, vj ? ", vigie.json effacé" : "");
         st_etats_record_event_at(c->a->dir, "Station", "warn", "Réglages remis à zéro depuis la page", what.s ? what.s : "",

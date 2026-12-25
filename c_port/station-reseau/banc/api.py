@@ -1180,7 +1180,10 @@ def vigie_c(p, o):
              (sorted(v['pairing']), sorted(v['technique'])),
              (['flow', 'hubs', 'previews'], ['log_level', 'log_source', 'ntp_servers', 'ntp_source', 'timezone', 'timezone_source']))
     comparer('vigie/reglages : aucune demande d\'appairage en cours (C)', v['pairing']['flow'], None)
-    for methode, chemin, corps in [('GET', '/api/vigie/settings/export', None), ('POST', '/api/vigie/settings/import', b'{}'),
+    for methode, chemin, corps in [('GET', '/api/vigie/restauration', None),
+                                   ('POST', '/api/vigie/restauration/export', b'{"passwords":false}'),
+                                   ('POST', '/api/vigie/restauration/apercu', b'{"file_b64":""}'),
+                                   ('POST', '/api/vigie/restauration/appliquer', b'{"file_b64":""}'),
                                    ('POST', '/api/vigie/reset', b'{"confirm":true}'),
                                    ('POST', '/api/vigie/settings/apply', b'{"changes":[]}')]:
         sr, _, _ = requete(p.pr, methode, chemin, corps, entetes(p.pr, False, None))
@@ -1188,7 +1191,7 @@ def vigie_c(p, o):
             comparer(f'{chemin} absente du Rust', sr, 404)
         sc, _, _ = requete(p.pc, methode, chemin, corps, entetes(p.pc, False, None))
         comparer(f'{chemin} sans connexion (C)', sc, 401)
-    for chemin, corps, quoi in [('/api/vigie/settings/import', b'{"format":"autre","version":1,"station_toml":""}', 'format inconnu'),
+    for chemin, corps, quoi in [('/api/vigie/restauration/apercu', b'{"file_b64":"eyJmb3JtYXQiOiJhdXRyZSJ9"}', 'format inconnu'),
                                 ('/api/vigie/reset', b'{"confirm":false}', 'sans confirmation'),
                                 ('/api/vigie/settings/apply', b'{"changes":[]}', 'liste vide'),
                                 ('/api/vigie/settings/apply', b'{"changes":[{"op":"station_id_set","pipeline":"base","station_id":5000}]}',
