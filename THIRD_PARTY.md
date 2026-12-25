@@ -82,9 +82,8 @@ leurs licences dans `/usr/share/doc/`. Les versions exactes sont dans `/etc/rtkc
 | Composant | Version | Licence | Ce qu'elle permet |
 | --- | --- | --- | --- |
 | Debian 13 (noyau, système) | celle du jour | celle de chaque paquet, DFSG ; plus `non-free-firmware` | redistribution ; sources sur debian.org |
-| U-Boot (Orange Pi) | v2026.10, commit `5508406582f6f7120dce0c4b3059819a41788db2` | GPL-2.0 | redistribution, en donnant accès aux sources de ce commit |
-| Trusted Firmware-A (Orange Pi) | lts-v2.14.9, commit `16868ce4eafdbf7903fcd7eb15429d4e8b258de4` | BSD-3-Clause | redistribution, mention gardée |
-| rkbin, réglage de la mémoire (Orange Pi 5) | commit `3e288fe814e059dd06833495f845cab04ac20a5c`, `rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin` | propriétaire de Rockchip (`LICENSE` de rkbin), **sans sources** | usage, copie et distribution ; ni rétro-ingénierie ni retrait des mentions |
+| U-Boot (Orange Pi Zero 3) | v2026.10, commit `5508406582f6f7120dce0c4b3059819a41788db2` | GPL-2.0 | redistribution, en donnant accès aux sources de ce commit |
+| Trusted Firmware-A (Orange Pi Zero 3) | lts-v2.14.9, commit `16868ce4eafdbf7903fcd7eb15429d4e8b258de4` | BSD-3-Clause | redistribution, mention gardée |
 | Firmware de démarrage du Raspberry Pi (`raspi-firmware`) | celle du jour | `LICENCE.broadcom`, **sans sources** | redistribution sans modification, seulement pour un appareil Raspberry Pi, mention et avertissement gardés |
 | Noyau du Raspberry Pi (`linux-image-rpi-*`) | celui du jour | GPL-2.0 | redistribution, en donnant accès aux sources |
 

@@ -1,22 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [Unit]
-Description=RTKC Station : écran d'accueil (adresse, code de l'assistant, compte Linux facultatif)
-After=rtkc-premier-demarrage.service systemd-user-sessions.service
-Conflicts=getty@tty1.service
-ConditionPathExists=/dev/tty1
+Description=RTKC Station : adresse et code de l'assistant sur l'écran de connexion
+After=rtkc-premier-demarrage.service
 
 [Service]
-# simple : le démarrage n'attend personne devant l'écran.
-Type=simple
 ExecStart=/usr/local/libexec/rtkc/image-ecran.sh
-# Un compte existe : l'écran de connexion habituel prend la place.
-ExecStopPost=-/usr/bin/systemctl --no-block start getty@tty1.service
-StandardInput=tty-force
-StandardOutput=tty
-StandardError=journal
-TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
+Restart=on-failure
 
 [Install]
 WantedBy=multi-user.target

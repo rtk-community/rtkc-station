@@ -49,15 +49,13 @@ jobs:
             machine: raspi3b
           - carte: orange-pi-zero3
             machine: virt
-          - carte: orange-pi-5
-            machine: virt
     steps:
       - name: Outils
         run: |
           set -eu
           apt-get -q update
           apt-get -q -y install --no-install-recommends mmdebstrap fdisk e2fsprogs dosfstools mtools \
-            xz-utils curl ca-certificates git openssl python3 systemd qemu-system-arm \
+            xz-utils curl ca-certificates git openssl python3 systemd qemu-system-arm openssh-client \
             gcc libc6-dev make bison flex bc swig libssl-dev libgnutls28-dev python3-dev \
             python3-setuptools python3-pyelftools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

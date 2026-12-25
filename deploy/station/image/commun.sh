@@ -14,8 +14,13 @@ PAQUETS_COMMUNS=(
   openssh-server sudo nftables python3 curl ca-certificates openssl
   cloud-guest-utils fdisk e2fsprogs dosfstools initramfs-tools kmod zstd
   iproute2 iputils-ping less nano procps usbutils xz-utils
-  console-setup keyboard-configuration
+  console-setup keyboard-configuration unattended-upgrades
 )
+
+# Compte d'origine, le même sur toutes les images et écrit dans la fiche (choix du projet) : le
+# changement n'est pas imposé, docs/images.md le conseille.
+COMPTE=basegnss
+MOT_DE_PASSE='basegnss!'
 
 dire()   { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 mourir() { printf '\033[1;31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
@@ -102,10 +107,13 @@ reglages() {
   dans "$r" nft -c -f /etc/rtkc/pare-feu.nft || mourir "règles du pare-feu refusées par nft"
   dans "$r" systemctl enable rtkc-premier-demarrage.service rtkc-ecran.service \
     systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
-    rtkc-pare-feu.service rtkc-pare-feu-config.path rtkc-pare-feu-surveiller.timer
-  # SSH éteint tant qu'aucun compte n'existe ; tty1 est à rtkc-ecran.
-  dans "$r" systemctl disable ssh.service ssh.socket getty@tty1.service
+    rtkc-pare-feu.service rtkc-pare-feu-config.path rtkc-pare-feu-surveiller.timer \
+    ssh.service getty@tty1.service apt-daily.timer apt-daily-upgrade.timer
+  dans "$r" systemctl disable ssh.socket   # ssh.service suffit
   dans "$r" usermod -p '*' root
+  # sudo avec mot de passe ; récepteurs sur les ports série ; journal, pour lire le code de l'assistant.
+  dans "$r" useradd -m -s /bin/bash -U -G sudo,dialout,systemd-journal \
+    -p "$(printf '%s' "$MOT_DE_PASSE" | openssl passwd -6 -stdin)" "$COMPTE"
 }
 
 # --- 4. Rien de propre à la machine qui construit, rien de commun à toutes les cartes ----------

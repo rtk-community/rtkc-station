@@ -56,7 +56,7 @@ later). Then open `http://<machine address>:8080`; the wizard access code is in
 `journalctl -u rtkc-station`. All options: `bash install.sh --help`. Details (in French):
 [`INSTALL.md`](INSTALL.md), [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
-A ready-to-flash Debian 13 image for Raspberry Pi and Orange Pi is being tested, not published yet:
+A ready-to-flash Debian 13 image for Raspberry Pi and Orange Pi Zero 3 is being tested, not published yet:
 [`docs/images.md`](docs/images.md) (in French).
 
 ## License, contributing, security

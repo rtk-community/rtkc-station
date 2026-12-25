@@ -31,22 +31,19 @@ PD="$ICI/fichiers/usr/local/libexec/rtkc/image-premier-demarrage.sh"
 lire() { printf '%b' "$1" > "$T/txt"; bash "$PD" --lire "$T/txt" 2>>"$T/lire.err"; }
 ssh-keygen -q -t ed25519 -N '' -C essai -f "$T/cle"
 CLE="$(cat "$T/cle.pub")"
-si 'lire "utilisateur=jean\ncle_ssh=$CLE\n" | grep -qx "utilisateur=jean"' "lecture : compte et clé"
-si 'lire "\xef\xbb\xbfutilisateur=jean\r\ncle_ssh=$CLE\r\nnom_machine=base-nord\r\n" | grep -qx "nom_machine=base-nord"' "lecture : fichier écrit sous Windows"
-si 'lire "cle_ssh=$CLE\n" | grep -qx "utilisateur=station"' "lecture : compte « station » par défaut"
+si 'lire "cle_ssh=$CLE\n" | grep -qx "cle_ssh=oui"' "lecture : clé seule"
+si 'lire "\xef\xbb\xbfcle_ssh=$CLE\r\nnom_machine=base-nord\r\n" | grep -qx "nom_machine=base-nord"' "lecture : fichier écrit sous Windows"
 si 'lire "nom_machine=base-nord\n" | grep -qx "cle_ssh="' "lecture : nom de la machine seul"
 refus() { si '! lire "$1" >/dev/null' "lecture : $2"; }
 refus "mot_de_passe=secret123\ncle_ssh=$CLE\n" "mot de passe refusé"
-refus "utilisateur=root\ncle_ssh=$CLE\n" "compte root refusé"
-refus "utilisateur=daemon\ncle_ssh=$CLE\n" "compte du système refusé"
-refus "utilisateur=Jean Dupont\ncle_ssh=$CLE\n" "nom de compte invalide refusé"
-refus "utilisateur=jean\n" "sans clé ni nom de machine : refusé"
+refus "utilisateur=root\ncle_ssh=$CLE\n" "autre compte refusé"
+refus "cle_ssh=\n" "sans clé ni nom de machine : refusé"
 refus "cle_ssh=ssh-ed25519 pas;une;cle\n" "clé mal formée refusée"
 refus "cle_ssh=ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3 x\n" "clé tronquée refusée"
 refus "cle_ssh=command=\"x\" $CLE\n" "clé précédée d'options refusée"
 refus "cle_ssh=$CLE\nnom_machine=-x\n" "nom de machine invalide refusé"
 cp "$ICI/fichiers/boot/firmware/rtkc-station.txt.exemple" "$T/exemple"
-si '! bash "$PD" --lire "$T/exemple" >/dev/null 2>&1' "lecture : modèle laissé tel quel : rien n'est créé"
+si '! bash "$PD" --lire "$T/exemple" >/dev/null 2>&1' "lecture : modèle laissé tel quel : rien ne change"
 
 # --- 2. Étapes communes sur une couche jetable ------------------------------------------------
 COUCHES=(); SP=""
@@ -70,14 +67,16 @@ couche() { # <nom> <dessous> [dossiers cachés…] : point de montage dans $M
   M="$T/$nom/m"
 }
 # Ce que la machine d'essai a en plus d'une image est caché.
-couche image / home root opt srv mnt media tmp var/tmp var/lib/docker var/lib/containerd var/cache var/log usr/local etc/ssl/private
+couche image / home root opt srv mnt media tmp var/tmp var/lib/docker var/lib/containerd var/cache var/log usr/local etc/ssl/private etc/sudoers.d
 R="$M"
 mkdir -p "$R"/usr/local/{bin,sbin}
+sed -i '/NOPASSWD/d' "$R/etc/sudoers"   # droits propres à la machine d'essai
 # Unités et compte des paquets Debian que la machine d'essai n'a pas forcément.
-for u in ssh.service ssh.socket systemd-resolved.service systemd-networkd.service systemd-timesyncd.service; do
+for u in ssh.service ssh.socket apt-daily.timer apt-daily-upgrade.timer systemd-resolved.service systemd-networkd.service systemd-timesyncd.service; do
   [ -e "$R/usr/lib/systemd/system/$u" ] || printf '[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n' > "$R/usr/lib/systemd/system/$u"
 done
-rm -f "$R"/etc/systemd/system/*.wants/ssh.s* "$R/etc/ssh/sshd_config.d/"*
+[ -e "$R/usr/bin/unattended-upgrade" ] || install -m 0755 /bin/true "$R/usr/bin/unattended-upgrade"
+rm -f "$R"/etc/systemd/system/*.wants/{ssh.s*,apt-daily*,getty*} "$R/etc/ssh/sshd_config.d/"*
 
 monter_chroot "$R"
 ( set -e; installer_station "$R" "$PAQUET" "$DEPOT/deploy/station/install.sh" "$PARE_FEU" ) > "$T/installation.log" 2>&1
@@ -119,28 +118,26 @@ kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null; SP=""
 demonter_chroot "$RM"
 
 # --- 4. Premier démarrage ----------------------------------------------------------------------
-allume_dans() { compgen -G "$1/etc/systemd/system/*.wants/$2" >/dev/null; }
 premier() { env -u TMPDIR unshare --uts chroot "$R2" /usr/local/libexec/rtkc/image-premier-demarrage.sh >> "$T/premier.log" 2>&1; }
 couche premier "$R"; R2="$M"
 monter_chroot "$R2"
 install -d "$R2/var/lib/rtkc-image"; : > "$R2/var/lib/rtkc-image/premier-demarrage-fait"   # pas d'agrandissement ici
 premier
 rc=$?
-si '[ $rc = 0 ] && ! allume_dans "$R2" ssh.service' "premier démarrage sans fichier : SSH reste éteint"
-printf 'utilisateur=jean\ncle_ssh=%s\nnom_machine=base-nord\n' "$CLE" > "$R2/boot/firmware/rtkc-station.txt"
+si '[ $rc = 0 ] && [ ! -e "$R2/home/basegnss/.ssh" ]' "premier démarrage sans fichier : rien ne change"
+ombre="$(grep "^basegnss:" "$R2/etc/shadow")"
+printf 'cle_ssh=%s\nnom_machine=base-nord\n' "$CLE" > "$R2/boot/firmware/rtkc-station.txt"
 premier
-cles="$R2/home/jean/.ssh/authorized_keys"
-si '[ "$(cat "$cles")" = "$CLE" ] && [ "$(stat -c "%a %u" "$cles")" = "600 $(awk -F: "\$1 == \"jean\" { print \$3 }" "$R2/etc/passwd")" ]' "premier démarrage avec clé : compte jean, clé posée"
-si 'grep -q "^jean:!" "$R2/etc/shadow"' "premier démarrage avec clé : aucun mot de passe"
-si 'grep -qx "jean ALL=(ALL:ALL) NOPASSWD: ALL" "$R2/etc/sudoers.d/50-rtkc-image"' "premier démarrage avec clé : sudo permis"
-si 'allume_dans "$R2" ssh.service' "premier démarrage avec clé : SSH allumé"
+cles="$R2/home/basegnss/.ssh/authorized_keys"
+si '[ "$(cat "$cles")" = "$CLE" ] && [ "$(stat -c "%a %u" "$cles")" = "600 $(awk -F: "\$1 == \"basegnss\" { print \$3 }" "$R2/etc/passwd")" ]' "premier démarrage avec clé : posée pour basegnss"
+si '[ "$(grep "^basegnss:" "$R2/etc/shadow")" = "$ombre" ] && [ -z "$(ls -A "$R2/etc/sudoers.d")" ]' "premier démarrage avec clé : mot de passe et sudo inchangés"
 si '[ ! -e "$R2/boot/firmware/rtkc-station.txt" ]' "premier démarrage avec clé : fichier effacé"
 si '[ "$(cat "$R2/etc/hostname")" = base-nord ] && grep -q base-nord "$R2/etc/hosts"' "premier démarrage : nom de la machine"
 printf 'mot_de_passe=secret123\n' > "$R2/boot/firmware/rtkc-station.txt"
 premier
 si '[ ! -e "$R2/boot/firmware/rtkc-station.txt" ] && grep -q "jamais de mot de passe" "$T/premier.log"' "premier démarrage, fichier refusé : effacé aussi"
 demonter_chroot "$R2"
-si '! controler "$R2" > "$T/controle-premier.log" 2>&1 && grep -q "ÉCHEC.*aucun compte de personne" "$T/controle-premier.log"' "une carte déjà démarrée n'est pas acceptée comme image"
+si '! controler "$R2" > "$T/controle-premier.log" 2>&1 && grep -q "ÉCHEC.*aucune clé SSH autorisée" "$T/controle-premier.log"' "une carte déjà démarrée n'est pas acceptée comme image"
 
 # --- 5. Contre-épreuves ------------------------------------------------------------------------
 n=0
@@ -151,11 +148,21 @@ contre() { # <contrôle attendu en échec> <commande qui abîme l'image, dans $X
   controler "$X" > "$T/defaut$n.log" 2>&1
   si 'grep -q "^\[ÉCHEC\] $attendu" "$T/defaut$n.log"' "contre-épreuve : $1"
 }
-contre "aucun mot de passe utilisable" 'sed -i "s#^root:[^:]*:#root:\$6\$x\$abcdefgh:#" "$X/etc/shadow"'
-contre "aucun compte de personne" 'echo "paul:x:1999:1999::/home/paul:/bin/bash" >> "$X/etc/passwd"'
-contre "SSH éteint" 'mkdir -p "$X/etc/systemd/system/multi-user.target.wants"; ln -s /usr/lib/systemd/system/ssh.service "$X/etc/systemd/system/multi-user.target.wants/ssh.service"'
+contre "un seul compte ouvert" 'sed -i "s#^root:[^:]*:#root:\$6\$x\$abcdefgh:#" "$X/etc/shadow"'
+contre "un seul compte ouvert" 'sed -i "s#^daemon:[^:]*:#daemon::#" "$X/etc/shadow"'
+contre "aucun autre compte de personne" 'echo "paul:x:1999:1999::/home/paul:/bin/bash" >> "$X/etc/passwd"'
+contre "basegnss : mot de passe de la fiche" 'usermod -R "$X" -p "$(openssl passwd -6 autre)" basegnss'
+contre "basegnss : mot de passe non expiré" 'chage -R "$X" -d 0 basegnss'
+contre "basegnss : sudo, journal et ports série" 'sed -i "s/^\(systemd-journal:.*[:,]\)basegnss/\1/" "$X/etc/group"'
+contre "sudo demande toujours le mot de passe" 'echo "basegnss ALL=(ALL) NOPASSWD: ALL" > "$X/etc/sudoers.d/x"'
+contre "service allumé : ssh.service" 'rm -f "$X"/etc/systemd/system/*.wants/ssh.service'
+contre "service allumé : getty@tty1.service" 'rm -f "$X"/etc/systemd/system/*.wants/getty@tty1.service'
+contre "pare-feu : SSH ouvert au réseau local" 'sed -i "s/ip saddr @lan4 tcp dport { 22 }/tcp dport { 22 }/" "$X/etc/rtkc/pare-feu.nft"'
+contre "correctifs de Debian automatiques" 'sed -i "/Periodic::Unattended-Upgrade/s/1/0/" "$X/etc/apt/apt.conf.d/52rtkc"'
+contre "correctifs : ni redémarrage ni noyau" 'sed -i "/Package-Blacklist/d" "$X/etc/apt/apt.conf.d/52rtkc"'
 contre "SSH : root refusé" 'printf "PermitRootLogin yes\n" > "$X/etc/ssh/sshd_config.d/01-x.conf"'
-contre "SSH : mot de passe refusé" 'printf "PasswordAuthentication yes\n" > "$X/etc/ssh/sshd_config.d/05-x.conf"'
+contre "SSH : mot de passe accepté" 'printf "PasswordAuthentication no\n" > "$X/etc/ssh/sshd_config.d/05-x.conf"'
+contre "SSH : trois essais" 'printf "MaxAuthTries 6\n" > "$X/etc/ssh/sshd_config.d/05-x.conf"'
 contre "aucune clé d.hôte SSH" 'echo x > "$X/etc/ssh/ssh_host_ed25519_key"'
 contre "aucune clé SSH autorisée" 'mkdir -p "$X/root/.ssh"; echo "$CLE" > "$X/root/.ssh/authorized_keys"'
 contre "identifiant de machine vide" 'echo 0123456789abcdef0123456789abcdef > "$X/etc/machine-id"'

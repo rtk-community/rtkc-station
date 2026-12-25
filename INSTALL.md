@@ -50,7 +50,7 @@ Mise à jour d'une Station seule : relancer `sudo bash install.sh` (sans
 `--replace-rtkbase`) ; la configuration est gardée.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
-**Carte microSD prête à l'emploi** (Raspberry Pi, Orange Pi) : [`docs/images.md`](docs/images.md),
+**Carte microSD prête à l'emploi** (Raspberry Pi, Orange Pi Zero 3) : [`docs/images.md`](docs/images.md),
 à l'essai. L'option `--image` du script ne sert qu'à construire cette image.
 
 **Bibliothèques.** Le paquet est construit contre libc (musl), libevent 2.1, OpenSSL 3 et zlib,

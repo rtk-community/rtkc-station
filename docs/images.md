@@ -12,7 +12,6 @@ l'amorçage, ni le réseau, ni l'USB des vraies cartes.
 | --- | --- |
 | `raspberry-pi` | Raspberry Pi 3B, 3B+, 4, 5 |
 | `orange-pi-zero3` | Orange Pi Zero 3 |
-| `orange-pi-5` | Orange Pi 5 (pas les 5 Plus, 5B, 5 Pro ni 5 Max) |
 
 **Réseau par câble seulement.** Le Wi-Fi n'est pas configuré ; il est éteint sur Raspberry Pi.
 
@@ -25,36 +24,40 @@ l'amorçage, ni le réseau, ni l'USB des vraies cartes.
    démarrage prend quelques minutes.
 3. Depuis un ordinateur du même réseau, ouvrir **<http://rtkc-station.local:8080>**. Si le nom ne
    répond pas, prendre l'adresse affichée sur l'écran ou par la box.
-4. L'assistant demande un **code**. Le lire au choix :
-   - sur un **écran** branché en HDMI : il s'affiche seul, sans clavier ni compte ;
-   - par **SSH**, si une clé a été préparée (ci-dessous) :
-     `sudo journalctl -u rtkc-station | grep code`.
-5. À la fin de l'assistant, **créer tout de suite le mot de passe** de la Station.
+4. L'assistant demande un **code**, écrit seulement dans le journal de la Station. Le lire au choix :
+   - sur un **écran** branché en HDMI : il s'affiche au-dessus de la demande de connexion ;
+   - par **SSH** (`ssh basegnss@rtkc-station.local`) : `journalctl -u rtkc-station | grep code`
+     (prendre le dernier).
+5. À la fin de l'assistant, **créer tout de suite le mot de passe** de la page de la Station.
 
-**Faire cette première visite sans attendre, sur un réseau de confiance.** L'image n'a aucun mot de
-passe d'origine : tant que le vôtre n'est pas créé, la Station n'est protégée que par ce code, puis
-par le fait que seul le réseau local peut créer le mot de passe.
+**Faire cette première visite sans attendre, sur un réseau de confiance.**
 
-## Compte Linux et SSH (facultatif)
+## Compte Linux d'origine
 
-La Station n'en a pas besoin. Au départ il n'y a aucun compte et SSH est éteint. Pour en créer un :
+| Nom | Mot de passe |
+| --- | --- |
+| `basegnss` | `basegnss!` |
 
-- **sans écran** : avant le premier démarrage, ouvrir la partition `RTKC-BOOT` de la carte, copier
-  `rtkc-station.txt.exemple` sous le nom `rtkc-station.txt` et y mettre sa **clé SSH publique**. Le
-  fichier est lu une fois, puis effacé. On peut aussi y changer le nom de la machine. Un mot de
-  passe y est refusé. Ce compte peut tout faire avec `sudo`, sans mot de passe : garder la clé
-  privée en sûreté.
-- **avec écran et clavier** (français) : touche Entrée, puis nom et mot de passe (10 caractères au
-  moins). SSH s'allume, mais il n'accepte que des clés.
+Il sert à l'écran (clavier français) et par SSH, depuis le réseau local seulement. `sudo` demande ce
+même mot de passe ; le compte root est fermé.
+
+**Ce mot de passe est public : le changer avec la commande `passwd`, même si l'on ne se sert pas de
+SSH.**
+
+Facultatif, avant de démarrer la carte : ouvrir sa partition `RTKC-BOOT`, copier
+`rtkc-station.txt.exemple` sous le nom `rtkc-station.txt` et y mettre une **clé SSH publique** pour
+ce compte, ou un autre nom de machine. Le fichier est lu une fois, puis effacé. Un mot de passe y est
+refusé.
 
 ## Ce qui est réglé d'avance
 
 - Pare-feu fermé, sauf l'interface, les sorties locales et SSH depuis le réseau local.
 - Heure par NTP. Journal gardé sur la carte, 100 Mo au plus.
 - La carte s'agrandit seule au premier démarrage ; chaque carte tire ses propres clés.
-- **Les mises à jour ne sont pas automatiques** : Debian se met à jour par `sudo apt update` puis
-  `sudo apt full-upgrade`, ou par la page de la Station. Sur Orange Pi, U-Boot ne se met pas à jour
-  seul.
+- **Correctifs de Debian posés seuls chaque jour**, sans redémarrage. Le noyau et ce qui fait
+  démarrer la carte ne changent jamais seuls : de temps en temps, faire `sudo apt update` puis
+  `sudo apt full-upgrade`, ou la mise à jour depuis la page de la Station, et redémarrer. Sur
+  Orange Pi, U-Boot ne se met pas à jour.
 - Versions exactes : `/etc/rtkc-image`. Licences : `/usr/share/doc/rtkc-station-image/` et
   [`THIRD_PARTY.md`](../THIRD_PARTY.md), § 5.
 
@@ -87,7 +90,7 @@ Pour **chaque** modèle, avant toute publication :
 - [ ] la carte démarre depuis la microSD, à froid, dix fois de suite ;
 - [ ] Ethernet : adresse reçue, débit normal, câble débranché puis rebranché ;
 - [ ] `rtkc-station.local` répond depuis Windows, macOS, Linux et un téléphone ;
-- [ ] l'écran HDMI montre l'adresse et le code ; le clavier USB crée un compte ;
+- [ ] l'écran HDMI montre l'adresse et le code ; connexion `basegnss` au clavier USB et par SSH ;
 - [ ] un vrai récepteur est vu sur **chaque** prise USB, puis débranché et rebranché ;
 - [ ] assistant complet, mot de passe, une heure de corrections vers un caster d'essai ;
 - [ ] `rtkc-station.txt` avec clé : SSH marche, fichier effacé ;

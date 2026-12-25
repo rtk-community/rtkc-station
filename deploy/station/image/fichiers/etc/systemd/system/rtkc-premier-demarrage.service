@@ -3,7 +3,8 @@
 Description=RTKC Station : premier démarrage (carte agrandie, clés SSH, fichier rtkc-station.txt)
 Documentation=https://github.com/rtk-community/rtkc-station/blob/main/docs/images.md
 After=local-fs.target
-RequiresMountsFor=/boot/firmware
+# Souhaitée, pas exigée : même sans elle, les clés de SSH sont tirées et la carte agrandie.
+WantsMountsFor=/boot/firmware
 Before=ssh.service rtkc-station.service rtkc-ecran.service systemd-user-sessions.service
 
 [Service]

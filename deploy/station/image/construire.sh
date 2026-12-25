@@ -5,7 +5,7 @@
 #   sudo construire.sh <carte> <dossier de sortie> --paquet <rtkc-station-c-<version>-aarch64-….tar.gz>
 #                      [--sans-signature]
 #
-# Cartes : raspberry-pi (3B, 3B+, 4 et 5, une seule image), orange-pi-zero3, orange-pi-5.
+# Cartes : raspberry-pi (3B, 3B+, 4 et 5, une seule image), orange-pi-zero3.
 # Le système est le même partout (Debian 13, Station, réglages : commun.sh) ; seul ce qui fait
 # démarrer la carte diffère (amorcage/<carte>.sh).
 #
@@ -22,7 +22,7 @@ DEPOT="$(cd "$ICI/../../.." && pwd)"
 # shellcheck source=deploy/station/image/commun.sh
 . "$ICI/commun.sh"
 
-CARTE="${1:?carte : raspberry-pi, orange-pi-zero3 ou orange-pi-5}"
+CARTE="${1:?carte : raspberry-pi ou orange-pi-zero3}"
 SORTIE="${2:?dossier de sortie}"
 shift 2
 PAQUET=""; SIGNE=1
@@ -34,7 +34,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-case "$CARTE" in raspberry-pi|orange-pi-zero3|orange-pi-5) ;; *) mourir "carte inconnue : $CARTE" ;; esac
+case "$CARTE" in raspberry-pi|orange-pi-zero3) ;; *) mourir "carte inconnue : $CARTE" ;; esac
 [ "$(id -u)" = 0 ] || mourir "à lancer en root (chroot, montages)"
 [[ "$(basename "$PAQUET")" =~ ^rtkc-station-c-([0-9A-Za-z.-]+)-aarch64-unknown-linux-musl\.tar\.gz$ ]] \
   || mourir "--paquet : rtkc-station-c-<version>-aarch64-unknown-linux-musl.tar.gz attendu"
@@ -76,7 +76,7 @@ amorcage_installer "$R"
 nettoyer "$R"
 demonter_chroot "$R"
 
-# Disque : table MBR ; 16 Mio libres au début (U-Boot des Orange Pi) ; partition 1 FAT32
+# Disque : table MBR ; 16 Mio libres au début (U-Boot de l'Orange Pi) ; partition 1 FAT32
 # « RTKC-BOOT » de 512 Mio, lisible depuis n'importe quel ordinateur (/boot/firmware) ; partition 2
 # ext4 « rtkc-racine », agrandie à toute la carte au premier démarrage.
 IMG="$SORTIE/rtkc-station-$VERSION-$CARTE-$(date -u +%Y%m%d).img"
