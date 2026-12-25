@@ -1,6 +1,36 @@
 # Sauvegarder les données de la Station (PC local, Google Drive, OneDrive)
 
-À faire **une fois**, à l'installation. Ensuite la Station sauvegarde toute seule. Rien de ce guide
+## Le plus simple : un fichier, depuis la page
+
+**Garder.** Système › Sauvegardes, « Télécharger mes réglages ». Un seul fichier contient toute la
+base : position, antenne, récepteurs, casters, alertes, liaison au hub et leurs mots de passe. Rangez-le
+hors du boîtier, et refaites-le après un changement. N'y sont pas : les enregistrements, le mot de passe
+de la page et celui de la machine.
+
+- **Avec les mots de passe** (réglage de départ) : ils y sont **en clair**. Gardez ce fichier pour vous.
+- **Sans** : pour demander de l'aide. Le fichier contient encore la position de la base et l'adresse de
+  courriel des alertes. À la restauration, les mots de passe seront à ressaisir, sauf ceux que le même
+  boîtier a encore pour le même destinataire.
+
+Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos réglages depuis
+le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+
+**Restaurer.** Sur une Station en service : Système › Sauvegardes, « Choisir mon fichier ». Sur une
+Station neuve : « J'ai déjà un fichier de réglages », juste après la connexion. La Station reconnaît
+toute seule son propre fichier ou un `settings.conf` de RTKBase, montre ce qu'elle reprend, ce qu'il
+reste à compléter et ce qu'elle ne reprend pas. Rien n'est écrit avant le dernier bouton :
+
+- **Restaurer et envoyer** : la base recommence à émettre après le redémarrage (environ 20 s) ;
+- **Restaurer sans envoyer** : si l'ancienne base émet encore. Deux bases sous le même nom faussent les
+  rovers. Les envois se rallument ensuite dans Réglages, et la liaison au hub est à refaire.
+
+Un champ de mot de passe laissé vide n'empêche rien : cet envoi reste arrêté, le reste est restauré. Le
+mot de passe de la page et la clé des mises à jour du boîtier ne sont jamais remplacés. Sur une Station en
+service, une copie des réglages d'avant est gardée sur le boîtier.
+
+La suite de ce guide décrit la sauvegarde chiffrée **automatique**, facultative.
+
+À faire **une fois**, à l'installation. Ensuite la Station sauvegarde toute seule. Rien de la suite
 n'est allumé par défaut : tant que la section `[backup]` de `station.toml` est absente ou en
 commentaire, la Station ne sauvegarde et n'envoie rien nulle part.
 

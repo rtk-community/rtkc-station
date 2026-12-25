@@ -17,7 +17,9 @@ commande donne donc le numéro de la version candidate publiée.
 
 Puis ouvrir `http://<adresse de la machine>:8080` depuis un appareil du même réseau. Le mot de passe
 d'une Station neuve est `admin` ; « Commencer à neuf » ouvre l'assistant de mise en route, qui demande
-le récepteur, la position et le caster.
+le récepteur, la position et le caster. « J'ai déjà un fichier de réglages » reprend à la place un
+fichier téléchargé depuis une Station (Système › Sauvegardes) ou un `settings.conf` de RTKBase, après un
+aperçu ([guide](../guides/sauvegarde-station.md)).
 
 - `admin` n'est accepté que depuis le réseau local. Si votre réseau donne des adresses IPv6
   publiques, ouvrez la page par l'adresse IPv4 de la machine.
@@ -25,7 +27,8 @@ le récepteur, la position et le caster.
   `station.lan`.
 - Le mot de passe se change dans Système › Machine, carte « Mots de passe ». La page rappelle qu'il
   est encore d'origine, sans rien bloquer.
-- **Changez le mot de passe avant de rendre la page accessible par Internet** : la page est en HTTP.
+- **Changez le mot de passe avant de rendre la page accessible par Internet.** Téléchargez vos réglages
+  depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
 - La Station ne peut pas reconnaître un relais ou un tunnel qui n'annonce rien dans ses en-têtes, ni
   une box ou un Docker qui remplace l'adresse du visiteur par la sienne : `admin` y est accepté.
 
@@ -76,6 +79,10 @@ Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation ver
 un Raspberry Pi de 1 Go suffit.
 
 ## 2. Remplacer RTKBase
+
+**Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Une Station neuve
+le reprend au premier écran, « J'ai déjà un fichier de réglages ». Sur la même machine, sans changer de
+carte :
 
 ```sh
 sudo bash install.sh --replace-rtkbase

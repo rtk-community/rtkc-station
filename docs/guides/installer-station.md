@@ -80,7 +80,9 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
 
 7. **Terminez dans le navigateur** : ouvrez `http://rtkc.local:8080` (ou l'adresse du Pi,
    port 8080) depuis un appareil du même réseau. Le mot de passe d'une Station neuve est
-   **`admin`**. Touchez ensuite « Commencer à neuf ». L'assistant s'ouvre par l'adresse IP ou par
+   **`admin`**. Touchez ensuite « Commencer à neuf ». Vous avez déjà un fichier de réglages de la
+   Station ou un `settings.conf` de RTKBase ? Touchez « J'ai déjà un fichier de réglages », vérifiez
+   l'aperçu, et restaurez : l'étape 8 n'est plus à faire. L'assistant s'ouvre par l'adresse IP ou par
    un nom en `.local`, et non par un autre nom, comme `station.lan`. Si votre réseau donne des
    adresses IPv6 publiques, prenez l'adresse IPv4.
 
@@ -96,10 +98,14 @@ Source : `AGENTS.md` § 1, `docs/exploitation/station-unique.md` § 1 et § 4,
    la page le rappelle, la base fonctionne normalement, et la connexion n'est possible que depuis
    le réseau local.
 
-   Changez le mot de passe avant de rendre la page accessible par Internet : la page est en HTTP.
+   Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos réglages
+   depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
 
    Deux cas échappent à la Station, qui y accepte `admin` : un relais ou un tunnel qui n'annonce
    rien dans ses en-têtes, et une box ou un Docker qui remplace l'adresse du visiteur par la sienne.
+
+10. **Gardez vos réglages** : Système › Sauvegardes, « Télécharger mes réglages »
+    ([guide](sauvegarde-station.md)).
 
 **Récepteur neuf** (un u-blox F9P sorti de sa boîte, qui n'envoie que des positions NMEA) : après
 « Écouter le récepteur », le volet **Configurer mon récepteur** le règle sans logiciel du
@@ -119,6 +125,10 @@ Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
 `deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
 
 ## 4. Remplacer RTKBase sur le même Pi
+
+**Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Avec une carte
+neuve, donnez ce fichier à la Station au premier écran (« J'ai déjà un fichier de réglages »). Sans
+changer de carte :
 
 ```bash
 sudo bash install.sh --replace-rtkbase
