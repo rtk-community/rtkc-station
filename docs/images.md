@@ -50,9 +50,9 @@ SSH.**
 
 Facultatif, avant de démarrer la carte : ouvrir sa partition `RTKC-BOOT`, copier
 `rtkc-station.txt.exemple` sous le nom `rtkc-station.txt` et y mettre une **clé SSH publique** pour
-ce compte, ou un autre nom de machine. Le nom ne contient que des minuscules, des
-chiffres et des tirets. Le fichier est lu une fois, puis effacé. Un mot de passe y est refusé. Une
-seule erreur fait refuser tout le fichier ; la raison : `journalctl -u rtkc-premier-demarrage`.
+ce compte, ou un autre nom de machine (minuscules, chiffres et tirets seulement). Le fichier est lu
+une fois, puis effacé. Un mot de passe y est refusé. Une seule erreur fait refuser tout le fichier ;
+la raison : `journalctl -u rtkc-premier-demarrage`.
 
 ## Ce qui est réglé d'avance
 
@@ -64,7 +64,8 @@ seule erreur fait refuser tout le fichier ; la raison : `journalctl -u rtkc-prem
   `sudo apt full-upgrade`, ou la mise à jour depuis la page de la Station, et redémarrer. Sur
   Orange Pi, U-Boot ne se met pas à jour.
 - **La Station elle-même ne se met pas à jour avec Debian** : voir « Mise à jour d'une Station seule »
-  dans [`INSTALL.md`](../INSTALL.md).
+  dans [`INSTALL.md`](../INSTALL.md). Si un script d'une version plus ancienne demande « Tout
+  fonctionne ? » à propos du pare-feu, répondre `o` : sinon, il le retire.
 - Versions exactes : `/etc/rtkc-image`. Licences : `/usr/share/doc/rtkc-station-image/` et
   [`THIRD_PARTY.md`](../THIRD_PARTY.md), § 5.
 
