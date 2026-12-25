@@ -26,7 +26,12 @@ MJHDRS     := $(SMHDRS) $(wildcard station-majour/src/*.h station-majour/tests/*
 MJORACLE   := $(MJCARGO)/release/station-majour-oracle
 MJRUST     := $(MJCARGO)/release/rtkc-station
 # Le corpus passe par un tube (environ 290 Mo, jamais écrit sur disque).
-MJCORPUS   = $(MJORACLE) |
+MJCONTROLES := test-station-majour normes-station-majour asan-station-majour valgrind-station-majour
+$(MJCONTROLES): private SHELL := /bin/bash
+$(MJCONTROLES): private .SHELLFLAGS := -o pipefail -c
+MJCORPUS   = $(MJORACLE) | LC_ALL=C awk -F '\t' 'NR==FNR { if ($$1=="*") total=$$2; else n[$$1]=$$2; next } \
+  { print; n[$$1]--; vus++ } END { if (!total || vus!=total) { print "corpus de mise à jour incomplet" > "/dev/stderr"; exit 1 } \
+  for (k in n) if (n[k]) { print "nombre de cas inattendu pour " k > "/dev/stderr"; exit 1 } }' station/gel-oracles/station-majour.sommes.tsv - |
 MJTMP      := /tmp/essai-0
 # Créé s'il manque (machine neuve) : le corpus et les essais y prennent leurs dossiers temporaires.
 $(MJTMP):
@@ -108,21 +113,13 @@ asan-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 		LDFLAGS="-fsanitize=address,undefined" station-majour
 	TMPDIR=$(MJTMP) $(MJCORPUS) TMPDIR=$(MJTMP) $(STRUN) $(MJBUILD)/asan/test_station_majour -q /dev/stdin
 	@set -e; d=$(CURDIR)/$(MJBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1; \
 	  $(MJBANC) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
 	  $(MJBANC2) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/asan/banc_firmware; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC4) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC5) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC6) $(CURDIR)/$(MJBUILD)/asan/rtkc-station $(CURDIR)/$(MJBUILD)/asan/faux_recepteur; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
