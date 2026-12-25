@@ -75,7 +75,10 @@ void st_selector_free(st_selector *s)
     s->last_obs = s->alive_since = nullptr;
 }
 
-static bool alive(const st_selector *s, size_t i, int64_t now) { return now - s->last_obs[i] < s->failover_ms; }
+static bool alive(const st_selector *s, size_t i, int64_t now) {
+    /* Une observation datée d'avant une remise à l'heure ne garde pas la priorité. */
+    return now >= s->last_obs[i] && now - s->last_obs[i] < s->failover_ms;
+}
 
 /* `desired(now)` : faux pour None. */
 static bool desired(const st_selector *s, int64_t now, size_t *out)
@@ -116,7 +119,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
 {
     *switched = false;
     if (st_is_observation(t)) {
-        if (!alive(s, idx, now)) s->alive_since[idx] = now;
+        if (!alive(s, idx, now) || s->alive_since[idx] > now) s->alive_since[idx] = now;
         s->last_obs[idx] = now;
     }
     size_t w = 0;

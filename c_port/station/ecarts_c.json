@@ -9,6 +9,15 @@
    "source": "CHANGELOG.md (Station C, propre au C) ; commits 29db6fa9e, 67119f0d5, 8ff20d128, ad2a4543a, dc49f0cfe"
   },
   {
+   "bancs": [
+    "test-delais-station"
+   ],
+   "genre": "écart voulu",
+   "nom": "test-delais-station",
+   "raison": "Les délais de démarrage suivent l’horloge monotone. Le sélecteur et la réinjection écartent les dates futures après une remise à l’heure.",
+   "source": "station/controle/delais.c"
+  },
+  {
    "bancs": ["api"],
    "genre": "propre au C",
    "nom": "tout_pro_c",
