@@ -8,6 +8,7 @@
 #include "station/st_config.h"
 
 #include <math.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -621,6 +622,54 @@ bool st_snmp_validate(const st_snmp_config *c, ge_ds *err)
         return false;
     }
     return true;
+}
+
+/* Les noms persistants et les alias peuvent viser le même port. Ne jamais ouvrir le périphérique. */
+static bool same_serial(const char *a, const char *b)
+{
+    if (!a || !b) return false;
+    if (!strcmp(a, b)) return true;
+    struct stat x, y;
+    if (stat(a, &x) || stat(b, &y)) return false;
+    if (S_ISCHR(x.st_mode) && S_ISCHR(y.st_mode)) return x.st_rdev == y.st_rdev;
+    return x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
+/* Au chargement, l'absence de version précédente permet de signaler un
+ * conflit sans invalider un ancien fichier. À l'édition on ne vérifie que
+ * les affectations modifiées et les réactivations. */
+bool st_serial_conflict(const st_config *old, const st_config *cfg, ge_ds *err)
+{
+    for (size_t pi = 0; pi < cfg->n_pipelines; ++pi) {
+        const st_pipeline *p = &cfg->pipelines[pi], *prev = nullptr;
+        for (size_t q = 0; old && q < old->n_pipelines; ++q)
+            if (!strcmp(old->pipelines[q].id,p->id)) prev = &old->pipelines[q];
+        for (size_t j = 0; j < p->n_inputs; ++j) {
+            const st_input *in = &p->inputs[j];
+            if (in->kind != ST_IN_SERIAL) continue;
+            if (prev && (prev->enabled || !p->enabled) && j < prev->n_inputs &&
+                prev->inputs[j].kind==ST_IN_SERIAL && !strcmp(in->device,prev->inputs[j].device)) continue;
+            for (size_t q = 0; q < cfg->n_pipelines; ++q) {
+                const st_pipeline *other = &cfg->pipelines[q];
+                if (!other->enabled) continue;
+                for (size_t k = 0; k < other->n_outputs; ++k) {
+                    const st_output *out = &other->outputs[k];
+                    if (out->kind == ST_OUT_SERIAL && same_serial(out->device, in->device)) {
+                        st_ds_printf(err, "chaîne %s, port série déjà utilisé en sortie par %s", p->id, other->id);
+                        return true;
+                    }
+                }
+                for (size_t k = 0; k < other->n_inputs; ++k) {
+                    const st_input *used = &other->inputs[k];
+                    if (in != used && used->kind == ST_IN_SERIAL && same_serial(used->device, in->device)) {
+                        st_ds_printf(err, "chaîne %s, port série déjà utilisé par %s", p->id, other->id);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
 }
 
 st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)

@@ -338,6 +338,7 @@ int cli_validate(const st_config *c, st_mode mode, st_err *e)
 {
     ge_ds m = {0};
     if (st_config_validate(c, mode, &m) == ST_VALID_OK) {
+        if (st_serial_conflict(nullptr,c,&m) && m.s) fprintf(stderr,"WARN %s\n",m.s);
         ge_ds_free(&m);
         return 0;
     }
