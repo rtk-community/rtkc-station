@@ -1579,7 +1579,7 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
                     if (n == strlen(R[k]) && memcmp(p, R[k], n) == 0) l->resync = true;
             }
             int64_t seq=st_avis_num(ev,"seq");
-            if(seq>previous&&seq<=next&&!strcmp(st_avis_str(ev,"type"),"operator_message")){
+            if(seq>previous&&seq<=next&&st_avis_notify(ev,now_ms())&&!strcmp(st_avis_str(ev,"type"),"operator_message")){
                 const char *level=st_avis_str(ev,"severity");
                 if(strcmp(level,"critical")&&strcmp(level,"warning"))level="info";
                 st_notify_publish("message","hub.operator",level,st_avis_str(ev,"message"));
