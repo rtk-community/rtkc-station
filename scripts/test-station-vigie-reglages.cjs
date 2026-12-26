@@ -496,6 +496,12 @@ async function positionConfirmee(pr, st, page, id) {
   for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, \+0,0000 m en hauteur/]]) {
     const b = await aller(pr, st, page), pid = st.proc.pid, avant = await lue();
     for (const [c, v] of [['lat', lat], ['lon', '-1,25'], ['h', '80,5'], ['frame', repere]]) await b.locator(`[data-form="position"] [data-f="${c}"]`).fill(v);
+    const identifiant = b.locator('[data-form="position"] [data-f="station_id"]');
+    if (await identifiant.count()) {
+      const q = (await st.lire('/api/settings')).pipelines.find(x => x.id === id);
+      eq(q.station.station_id, null, 'première position : identifiant exigé avant création de la table');
+      await identifiant.fill('12');
+    }
     await b.locator('[data-ra="position"]').click();
     await dlg.waitFor();
     ok(attendu.test(await dlg.innerText()), `${page} : confirmation de la position (${lat})`);

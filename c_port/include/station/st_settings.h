@@ -53,6 +53,7 @@ typedef enum {
     /* Propre au programme unique (refusé ailleurs, comme le Rust qui ne le connaît pas) : clé
      * `mode` de station.toml, « auto » (clé retirée), « simple » ou « pro ». */
     ST_CH_MODE_SET,
+    ST_CH_UPDATE_SIGNING_KEY,
     ST_CH__N,
 } st_change_op;
 

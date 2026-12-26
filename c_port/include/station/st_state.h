@@ -162,6 +162,8 @@ typedef struct {
     const st_sat_view *sky;
     size_t n_sky;
     const char *sky_position;
+    bool has_msm_station_id;
+    uint16_t msm_station_id;
     bool has_autonomous;
     st_auto_view autonomous_position;
     const char *antenna_group;

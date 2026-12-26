@@ -64,7 +64,7 @@ async function simuler(nav, { langue = 'fr', ecran = { width: 1440, height: 900 
     pr.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) fautes.push(m.text()); });
     const lire = { '/api/login': { configured: true, logged_in: true, origine: false }, '/api/vigie': { demarrage: { masque: false }, pipelines: neuve ? [] : [{ id: 'base', label: 'Base' }], max_receivers: 4 },
       '/api/settings': { station: { name: 'Essai' }, pipelines: [], journal: [], ports: [], copies: [{ name: 'station.toml.20261220-120000', size: 1234 }] },
-      '/api/backup': { configured: false }, [R]: { dernier_ms: null }, '/api/setup/ports': { ports: [] } };
+      '/api/backup': { configured: false }, [R]: { dernier_ms: null } };
     await ctx.route('**/*', async (r) => {
       const q = r.request(), u = new URL(q.url());
       if (u.origin !== BASE) return r.abort();

@@ -331,6 +331,101 @@ function controleDansPage({ classes, styles }) {
     eq(await $('.demarrage a[href="reglages.html#ajouter"]').count(), 1, 'accès au caster');
     eq(await $('.demarrage a[href="reglages-appairage.html"]').count(), 1, 'accès à l’appairage');
     await controle('récepteur ajouté');
+
+    await $('.demarrage a[href="reglages.html#position"]').first().click();
+    await $('#pf-text').waitFor();
+    const pos = cle => $('#position [data-f="' + cle + '"]');
+    const config = () => fs.readFileSync(a.config, 'utf8');
+    const initiale = config();
+    await $('[data-ra=position]').click();
+    ok((await texte('[data-message=position]')).length > 0, 'position vide : trois nombres nécessaires');
+    await $('#pf-text').fill('rapport sans coordonnées');
+    await $('#pf-read').click();
+    await $('.rapport-position [role=alert]').waitFor();
+    ok((await texte('.rapport-position [role=alert]')).length > 0, 'rapport illisible signalé');
+    await $('#pf-text').fill('Coordonnées ITRF2020\nX: 4201000.512 m\nY: 177000.204 m\nZ: 4779000.733 m\n');
+    await $('#pf-read').click();
+    await $('#pf-use').waitFor();
+    eq(await $('#pf-frame').inputValue(), 'ITRF2020', 'repère lu par la Station');
+    ok((await texte('#pf-resultat')).includes('4201000,5120'), 'coordonnées ECEF présentées en français');
+    await controle('rapport compris');
+    await matrice('position');
+    await $('#pf-cancel').click();
+    eq(await $('#pf-use').count(), 0, 'annuler la reprise du rapport');
+    await $('#pf-read').click();
+    await $('#pf-use').waitFor();
+    await $('#pf-origin').fill('rapport d’essai');
+    await $('#pf-use').click();
+    ok((await pos('lat').inputValue()).startsWith('48,848375'), 'latitude du rapport');
+    ok((await pos('lon').inputValue()).startsWith('2,412608'), 'longitude du rapport');
+    eq(await pos('frame').inputValue(), 'ITRF2020', 'repère du rapport');
+    eq(await pos('origin').inputValue(), 'rapport d’essai', 'origine corrigée');
+    await pos('h').fill('150,25');
+    eq(await pos('station_id').inputValue(), '', 'faux GGA sans MSM : identifiant vide');
+    for (const id of ['', '5000']) {
+      await pos('station_id').fill(id);
+      await $('[data-ra=position]').click();
+      ok(/4095/.test(await texte('[data-message=position]')), 'identifiant exigé dans la plage 0 à 4095');
+    }
+    await pos('station_id').fill('12');
+    await $('[data-ra=position]').click();
+    await $('dialog[open] [data-oui]').waitFor();
+    ok(/48,8483759.*Nord/.test(await texte('dialog[open]')), 'nouvelle position à confirmer');
+    eq(config(), initiale, 'analyse du rapport et saisie sans écriture');
+    const sauvegardee = await regler('dialog[open] [data-oui]', p => p.station.has_position, 'enregistrement de la position');
+    eq(sauvegardee.station.station_id, 12, 'identifiant conservé');
+    await pr.goto(base + '/vigie/reglages.html#ajouter');
+    const champ = cle => $('[data-form=sortie] [data-f="' + cle + '"]');
+    const bouton = '[data-ra=essayer-caster]', zone = '[data-message=essai-caster]';
+    const avant = config();
+    await $(bouton).click();
+    ok((await texte(zone)).length > 0, 'champs nécessaires au test de connexion');
+    for (const [cle, valeur] of Object.entries({ host: '127.0.0.1', port: String(a.caster), mountpoint: 'ESSAI', user: 'essai', password: 'faux-essai' })) await champ(cle).fill(valeur);
+    await $(bouton).click();
+    await attendre(async () => await actif(bouton) && /refusés/.test(await texte(zone)), 'caster refusé', 30000);
+    ok(true, 'connexion refusée par le faux caster');
+    await champ('password').fill(a['mdp-source']);
+    for (const version of ['1', '2']) {
+      await champ('version').selectOption(version);
+      const [rep] = await Promise.all([pr.waitForResponse(r => r.url().endsWith('/api/setup/test-caster')), $(bouton).click()]);
+      eq(rep.request().postDataJSON().version, Number(version), 'version NTRIP essayée');
+      await attendre(async () => await actif(bouton) && /acceptée/.test(await texte(zone)), 'caster accepté', 30000);
+      ok(true, 'connexion acceptée en NTRIP ' + version);
+    }
+    eq(config(), avant, 'aucune écriture pendant les essais');
+    await champ('tls').selectOption('1');
+    await champ('tls').selectOption('');
+    await champ('name').fill('Base essai');
+    await langue('en');
+    eq(await champ('host').inputValue(), '127.0.0.1', 'anglais : champs conservés');
+    await langue('fr');
+    await matrice('caster');
+    await regler('[data-ra=sortie]', p => p.outputs.some(x => x.kind === 'ntrip' && x.mountpoint === 'ESSAI'), 'ajout du caster');
+    const toml = config();
+    ok(/mountpoint\s*=\s*"ESSAI"/.test(toml) && toml.includes('"127.0.0.1"') && toml.includes(String(a.caster)), 'station.toml : caster');
+    ok(!toml.includes(a['mdp-source']), 'station.toml ne contient pas le mot de passe du caster');
+    const rel = /password_file\s*=\s*"(secrets\/caster-[^"/]+)"/.exec(toml);
+    ok(rel && fs.readFileSync(path.join(path.dirname(a.config), rel[1]), 'utf8').trim() === a['mdp-source'], 'mot de passe du caster dans le fichier séparé');
+    ok(toml.includes('Base essai'), 'station.toml : nom du caster');
+    ok(toml.includes('48.848375949') && toml.includes('2.412608641') && toml.includes('150.25'), 'station.toml : position du rapport');
+    ok(toml.includes('ITRF2020') && toml.includes('rapport d’essai'), 'station.toml : repère et origine');
+    ok(toml.includes('127.0.0.1:' + a.gga), 'station.toml : récepteur choisi');
+    ok(/station_id\s*=\s*12/.test(toml), 'station.toml : identifiant RTCM');
+    await pr.goto(base + '/vigie/reglages-avance.html');
+    await $('#releaseKey').waitFor();
+    await $('#releaseKey').fill('clé incorrecte');
+    await $('[data-ra=cle]').click();
+    ok((await texte('[data-message=cle]')).length > 0, 'clé publique incorrecte signalée');
+    eq(config(), toml, 'clé refusée sans modification');
+    await matrice('cle-publique');
+    const cle = 'ed25519:' + Buffer.alloc(32, 7).toString('base64');
+    await $('#releaseKey').fill(cle);
+    await regler('[data-ra=cle]', p => p.id === 'base', 'clé publique');
+    await attendre(async () => {
+      try { return (await api('/api/settings')).corps.station.update_signing_key === cle; } catch { return false; }
+    }, 'clé publique relue');
+    await pr.reload();
+    eq(await $('#releaseKey').inputValue(), cle, 'clé publique conservée');
   }
 
   async function configRx(quoi) {
@@ -688,6 +783,13 @@ function controleDansPage({ classes, styles }) {
     ok(true, '« Arrêter » : mesure arrêtée');
     await controle('mesure faite');
     await matrice('mesure');
+    eq(await $('#sid-position').inputValue(), '', 'GGA sans MSM : aucun identifiant présumé');
+    for (const id of ['', '4096']) {
+      await $('#sid-position').fill(id);
+      await $('#ssavebtn').click();
+      ok(/4095/.test(await texte('#nsv')), 'identifiant exigé dans la plage 0 à 4095');
+    }
+    await $('#sid-position').fill('0');
     await $('#sant').fill('1.234');
     redemarrage = true;
     await $('#ssavebtn').click();
@@ -699,6 +801,7 @@ function controleDansPage({ classes, styles }) {
     await dormir(8000); // la page relit la Station redémarrée
     redemarrage = false;
     ok(await $('#mopen').count() === 1, 'après le redémarrage, la page revient à « Ouvrir la maintenance »');
+    eq(st.station_id, 0, 'identifiant choisi conservé, y compris zéro');
     eq(st.antenna_height_m, 1.234, 'position enregistrée par la Station, hauteur d\'antenne relue (/api/settings)');
     ok(/46\.5/.test(fs.readFileSync(path.join(a.dossier, 'station.toml'), 'utf8')), 'station.toml : position mesurée');
   }

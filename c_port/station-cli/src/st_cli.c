@@ -1442,7 +1442,7 @@ static int cli_main(int argc, char **argv, bool master, st_cli_master_fn master_
     const char *add_env = getenv("STATION_ADD_RECEIVER");
     st_cli_args a;
     st_err e = {0};
-    st_cli_action act = st_cli_parse(argc, argv, getenv("STATION_CONFIG"), add_env && !strcmp(add_env, "1"), &a, &e);
+    st_cli_action act = st_cli_parse(argc, argv, getenv("STATION_CONFIG"), false, &a, &e);
     /* Programme unique : édition d'origine lue maintenant que la configuration est connue. */
     if (master_of) master = master_of(argc > 0 ? argv[0] : nullptr, a.config);
     /* Nom du programme dans l'aide : celui de l'appel pour le programme unique (la copie
@@ -1536,24 +1536,13 @@ static int cli_main(int argc, char **argv, bool master, st_cli_master_fn master_
     case ST_CLI_CHECK:
         rc = cmd_check(a.config, master, &e) ? 1 : 0;
         break;
-    case ST_CLI_ADD: {
-        st_config c;
-        if (config_load(a.config, &c, &e)) {
-            st_err_context(&e, "ajout d'un récepteur : %s illisible", a.config);
-            rc = 1;
-            break;
-        }
-        int v = validate(&c, master, &e);
-        st_config_free(&c);
-        if (v) {
-            rc = 1;
-            break;
-        }
-        const char *listen = getenv("STATION_LISTEN");
-        rc = st_cli_setup(a.config, listen ? listen : "0.0.0.0:8080", master, true, &e) ? 1 : 0;
+    case ST_CLI_ADD:
+        fprintf(stderr, "Ajoutez le récepteur dans Réglages › Station\n");
+        rc = 2;
         break;
-    }
     case ST_CLI_RUN:
+        if (add_env && !strcmp(add_env, "1"))
+            fprintf(stderr, "STATION_ADD_RECEIVER ignoré. Ajoutez le récepteur dans Réglages › Station\n");
         rc = initialiser_si_absente(a.config, &e) ? 1 : serve(a.config);
         break;
     }

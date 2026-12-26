@@ -42,7 +42,7 @@ async function jouer(nav, page, langue, { positions = {}, notify = { channels: c
     pr.setDefaultTimeout(4000);
     pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
     const pipelines = IDS.map((id) => ({ id, enabled: true, inputs: [{ kind: 'serial', device: '/dev/essai-' + id, baud: 115200, label: 'série' }],
-      station: { has_position: !!positions[id], frame: positions[id] ? 'ITRF2020' : null }, outputs: [], secours: [], complete: [] }));
+      station: { station_id: 12, has_position: !!positions[id], frame: positions[id] ? 'ITRF2020' : null }, outputs: [], secours: [], complete: [] }));
     const lire = { '/api/settings': { station: { name: 'Essai', tagline: 'Titre' }, notify, pipelines, copies: [], journal: [], ports: [] },
       '/api/login': { configured: true, logged_in: true }, '/api/vigie/settings': { code: 'ESSA', commune: 'Ici', pays: 'France' },
       '/api/position': { pipelines: IDS.map((id) => ({ id, declared: !!positions[id], llh: positions[id] === 'cachee' ? null : positions[id] || null, frame: positions[id] ? 'ITRF2020' : null, origin: null })) },

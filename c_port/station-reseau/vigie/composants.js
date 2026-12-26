@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Interface Vigie de la Station C : composants communs des trois pages SANS DESSIN (assistant de
-// mise en route, fenêtre du mot de passe, entretien et micrologiciel des récepteurs).
+// Interface Vigie de la Station C : composants communs des pages SANS DESSIN (fenêtre du mot de passe, entretien et micrologiciel des récepteurs).
 //
 // Règle (16/12/2026) : ces pages n'ont pas de dessin ; elles sont composées SEULEMENT avec les
 // composants, classes et gabarits des dessins de la Station, feuille vigie.css sans aucune
@@ -50,7 +49,6 @@ var SM = (function () {
     warn: '<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',
     err: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.800V8.2z"/><path d="m9 9 6 6M15 9l-6 6"/>',
     fermer: '<path d="M6 6l12 12M18 6 6 18"/>',
-    // premier écran de l'assistant
     plus: '<path d="M12 5v14M5 12h14"/>',
     enregistrer: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
     fleche: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>'
@@ -360,7 +358,6 @@ var SM = (function () {
   // ---- Fenêtre du mot de passe : connexion, nouveau mot de passe
   // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login,
   // /api/login/forgot, /api/login/reset (session, limites d'essais et hachage de la Station).
-  // `fixe` (assistant de mise en route) : rien à voir sans se connecter, ni « Annuler » ni aide.
   var enCours = null;
   function connexion(genre, o) {
     if (enCours) { return enCours; }
@@ -389,7 +386,7 @@ var SM = (function () {
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
         } else {
           h += champs(champ({ id: "sm-mdp1", label: x.mdpStation, type: "password", attrs: { autocomplete: "current-password", required: true } }), 0, { style: "margin-top:16px" });
-          if (!o.fixe) { h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>"; }
+          h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>";
           if (etat.oubli) {
             var l = etat.login;
             h += '<div id="sm-oubli-z" style="display:flex;flex-direction:column;gap:12px">' + "<p>" + esc(x.machine) + "</p>" +
@@ -404,7 +401,7 @@ var SM = (function () {
         var g = etat.genre;
         var titre = g === "reset" ? x.resetT : x.loginT;
         var t = g === "reset" ? x.resetX : x.loginX;
-        var b = (g === "reset" || o.fixe ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
+        var b = (g === "reset" ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
           bouton(g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
         var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
         var vals = {};
@@ -447,7 +444,7 @@ var SM = (function () {
         }
       }
       function clavier(ev) {
-        if (ev.key === "Escape" && etat.genre !== "reset" && !o.fixe) { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
+        if (ev.key === "Escape" && etat.genre !== "reset") { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
         var v = document.getElementById("sm-dlg");
         if (v) { piege(ev, v); }
       }
@@ -462,7 +459,7 @@ var SM = (function () {
     return enCours;
   }
 
-  // ---- Coquille des pages autonomes (sans onglets : assistant de mise en route, fenêtre du mot de
+  // ---- Coquille des pages autonomes (sans onglets : fenêtre du mot de
   // passe) : en-tête du dessin (marque, nom, heure, bouton « Affichage ») et panneau « Affichage »
   // tirés de gabarits.js ; contenu écrit dans le bloc de la langue affichée ; réécrit au changement de
   // langue.
@@ -557,14 +554,8 @@ var SM = (function () {
     return { rendre: rendre };
   }
 
-  // ---- « Configurer mon récepteur » : commun à l'assistant de mise en route (setup.html) et à
-  // l'entretien des récepteurs (receiver.js) de l'ancien écran. Aperçu d'abord (rien n'est
-  // envoyé), puis case de confirmation, envoi commande par commande (chacune accusée), retour aux
-  // réglages d'avant. Routes : POST /api/setup/receiver/preview, /apply, /restore (en-tête
-  // X-Setup-Code : code de l'assistant, ou jeton de la maintenance) ; entretien : POST
-  // /api/settings/apply (op input_baud). o = { appel(chemin, corps), entree() : l'entrée du récepteur,
-  // assistant : vrai dans l'assistant, rendre() : redessine la page, relancer() (assistant : écouter de
-  // nouveau), vitesse(baud) (nouvelle vitesse reçue), enregistrerVitesse(baud) (entretien) }.
+  // Maintenance du récepteur déclaré. Le jeton de maintenance reste obligatoire.
+  // L'aperçu précède toujours la confirmation, l'envoi et la possibilité de restauration.
   var TRX = {
     fr: {
       titre: "Configurer mon récepteur",
@@ -634,13 +625,9 @@ var SM = (function () {
     }
   };
   function configRx(o) {
-    var C = { modele: "ublox_brut", port: "usb", grave: false, vitesse: !!o.assistant, utilisateur: "", mdp: "", garder: false, ok: false,
+    var C = { modele: "ublox_brut", port: "usb", grave: false, vitesse: false, utilisateur: "", mdp: "", garder: false, ok: false,
       apercu: null, msg: null, apres: false, backup: null, persisted: false, newBaud: null, occupe: false };
-    function vitesseVisible() {
-      var e = o.entree() || {};
-      if (!o.assistant) { return e.kind === "serial"; }
-      return C.modele.indexOf("ublox") === 0 && (C.port === "uart1" || C.port === "uart2") && e.kind === "serial" && e.baud && e.baud < 115200;
-    }
+    function vitesseVisible() { return (o.entree() || {}).kind === "serial"; }
     function reset() { C.apercu = null; C.ok = false; C.apres = false; C.msg = null; }
     function req(confirm) {
       var b = { input: o.entree(), model: C.modele, port: C.port, rate_hz: 1, persist: C.grave, confirm: confirm };
@@ -685,8 +672,7 @@ var SM = (function () {
       h += '<div id="rx-msg" role="status">' + (C.msg ? message(C.msg[0], C.msg[1], esc(C.msg[2] || ""), C.msg[3] || "") : "") + "</div>";
       if (C.apres) {
         h += boutons((C.backup ? bouton(t.restaurer, { id: "rx-restaurer", icone: "relancer", desactive: C.occupe }) : "") +
-          (o.assistant ? bouton(t.reecouter, { id: "rx-reecouter", icone: "antenne" }) : "") +
-          (!o.assistant && C.newBaud ? bouton(t.enregistrerVitesse, { id: "rx-enr-vitesse", genre: "principal" }) : ""));
+          (C.newBaud ? bouton(t.enregistrerVitesse, { id: "rx-enr-vitesse", genre: "principal" }) : ""));
       }
       return pile(h);
     }
@@ -725,9 +711,8 @@ var SM = (function () {
               " " + (r.persist ? t.grave : t.pasGrave);
           } else {
             genre = "warn"; titre = t.incomplet;
-            x = (v && v.missing && v.missing.length ? t.absents(v.missing.join(" ")) : t.aucune) + (o.assistant ? " " + t.leve : "");
+            x = (v && v.missing && v.missing.length ? t.absents(v.missing.join(" ")) : t.aucune);
           }
-          if (o.assistant && r.login_saved) { x += " " + t.loginGarde; }
           if (r.new_baud) {
             x += " " + t.nouvelleVitesse(r.new_baud);
             C.newBaud = r.new_baud;
@@ -745,7 +730,7 @@ var SM = (function () {
         if (!oui) { return; }
         C.occupe = true; C.msg = ["info", t.retourEnCours, ""]; o.rendre();
         o.appel("/api/setup/receiver/restore", { input: o.entree(), backup: C.backup, persist: !!C.persisted, confirm: true }).then(function (r) {
-          var garde = o.assistant && r.baud_kept ? " " + t.debitGarde : "";
+          var garde = r.baud_kept ? " " + t.debitGarde : "";
           C.msg = r.already ? ["ok", t.dejaAvant, garde] : r.conform ? ["ok", t.retabli, garde] : ["err", t.retourIncomplet, garde];
         }, function (e) { C.msg = ["err", e.message, ""]; }).then(function () { C.occupe = false; o.rendre(); });
       });
@@ -766,7 +751,6 @@ var SM = (function () {
       if ($("rx-ok")) { $("rx-ok").addEventListener("click", function () { C.ok = !C.ok; o.rendre(); }); }
       if ($("rx-envoyer")) { $("rx-envoyer").addEventListener("click", envoyer); }
       if ($("rx-restaurer")) { $("rx-restaurer").addEventListener("click", function () { restaurer(main); }); }
-      if ($("rx-reecouter")) { $("rx-reecouter").addEventListener("click", function () { if (o.relancer) { o.relancer(); } }); }
       if ($("rx-enr-vitesse")) { $("rx-enr-vitesse").addEventListener("click", function () { o.enregistrerVitesse(C.newBaud); }); }
     }
     return { html: html, brancher: brancher, etat: C, titre: function (lg) { return TRX[lg].titre; },

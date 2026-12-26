@@ -546,8 +546,7 @@ static void reglages_many(ctx_t *c, st_resp *out)
     for (size_t i = 0; i < kx; i++) st_settings_extra_free(&xs[i]);
 }
 
-/* ---- Restauration : réglages dans un fichier (st_restauration.h). Mêmes fonctions dans la Station en
- * service et dans l'assistant d'une Station neuve. ------------------------------------------------ */
+/* Restauration sur une Station en service, y compris sans récepteur. */
 #define RESTO_CORPS_MAX ST_CNX_CORPS_MAX
 #define RESTO_DERNIER "dernier-export"
 

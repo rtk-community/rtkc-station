@@ -519,6 +519,12 @@ def acces_local(nom, ui, brut, entetes, ancien, relais):
             comparer(f'{nom} : processeurs accessibles et en ligne', (accessibles, en_ligne),
                      (ancien['capacity']['machine']['cores'], machine['cores']))
             machine['cores'] = accessibles
+    if ui == '/api/settings':
+        # Les trois chaînes du banc sont suspendues. Aucun message MSM n'a été reçu.
+        comparer(f'{nom} : identifiant MSM absent sur les chaînes suspendues',
+                 [(p['id'], p.pop('msm_station_id', 'absent')) for p in v['pipelines']],
+                 [('base', None), ('serie', None), ('secours', None)])
+        comparer(f'{nom} : clé publique absente', v['station'].pop('update_signing_key', 'absente'), None)
     corps = json.dumps(v, ensure_ascii=False, separators=(',', ':')).encode()
     if 'content-length' in entetes:
         comparer(f'{nom} : longueur du corps C', entetes['content-length'], [str(len(brut))])

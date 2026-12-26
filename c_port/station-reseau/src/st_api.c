@@ -102,6 +102,7 @@ struct st_api {
     st_edition edition;
     st_login *login;
     bool local_password;
+    bool caster_busy;
     st_sessions sessions;
     st_per_address per_address;
     st_oubli oubli; /* lien « mot de passe oublié » en cours */
@@ -1968,6 +1969,22 @@ static void settings(ctx_t *c, st_resp *out)
     sj_free(ns);
     sj_free(devs);
     sj *pipes = v ? sj_get_mut(v, "pipelines") : nullptr;
+    if (pipes && pipes->kind == SJ_ARR) {
+        size_t np;
+        const st_pipeline_status *ps = st_shared_pipelines(a->shared, &np);
+        for (size_t j = 0; j < pipes->a.n; j++) {
+            sj *pipe = pipes->a.v[j];
+            const char *id;
+            size_t len;
+            if (!sj_as_str(sj_get(pipe, "id"), &id, &len)) continue;
+            for (size_t k = 0; k < np; k++) {
+                if (ps[k].id && !strcmp(ps[k].id, id)) {
+                    sj_set(pipe, "msm_station_id", ps[k].has_msm_station_id ? sj_u64(ps[k].msm_station_id) : sj_null());
+                    break;
+                }
+            }
+        }
+    }
     if (!c->session) {
         masquer_identifiants(pipes, "inputs");
         masquer_identifiants(pipes, "outputs");
@@ -3036,6 +3053,7 @@ typedef struct {
 } route_t;
 
 /* Routes du récepteur en maintenance (station-cli/src/st_api_rx.inc, inclus à la fin). */
+static void test_caster(ctx_t *c, st_resp *out);
 static void rx_detect_route(ctx_t *c, st_resp *out);
 static void rx_survey_route(ctx_t *c, st_resp *out);
 static void rx_preview_route(ctx_t *c, st_resp *out);
@@ -3074,11 +3092,6 @@ static void flux_compteurs(ctx_t *c, st_resp *out);
 static void flux_coupures(ctx_t *c, st_resp *out);
 /* Groupe reglages (pages Vigie « Réglages »), st_api_vigie.inc. */
 static void reglages_many(ctx_t *c, st_resp *out);
-/* Partagées avec l'assistant (st_api_setup.inc). */
-static bool resto_session(ctx_t *c, st_resp *out);
-static void resto_refus(st_resp *out, st_resto_refus *e);
-static void resto_apercu(ctx_t *c, st_resp *out, st_resto_lieu l);
-static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir);
 static void restauration_get(ctx_t *c, st_resp *out);
 static void restauration_export(ctx_t *c, st_resp *out);
 static void restauration_apercu(ctx_t *c, st_resp *out);
@@ -3215,6 +3228,7 @@ static const route_t ROUTES[] = {
     {"/api/maintenance/extend", nullptr, maint_extend, nullptr, "POST"},
     {"/api/maintenance/close", nullptr, maint_close, nullptr, "POST"},
     {"/api/update", update_state, nullptr, nullptr, "GET,HEAD"},
+    {"/api/setup/test-caster", nullptr, test_caster, nullptr, "POST"},
     {"/api/setup/detect", nullptr, rx_detect_route, nullptr, "POST"},
     {"/api/setup/survey", rx_survey_route, rx_survey_route, rx_survey_route, "POST,GET,HEAD,DELETE"},
     {"/api/setup/receiver/preview", nullptr, rx_preview_route, nullptr, "POST"},
@@ -3256,8 +3270,7 @@ static void dispatch(ctx_t *c, st_resp *out)
         return;
     }
     if ((strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0) && police(p, out)) return;
-    /* Station déjà installée (marche normale) : l'assistant de mise en route n'a plus lieu d'être,
-     * les routes de l'assistant (/api/setup/…) n'existent que dans le mode assistant ; sa page mène à l'accueil. */
+    /* Les anciens favoris mènent à l’accueil. */
     if ((strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0) && strcmp(p, "/vigie/mise-en-route.html") == 0) {
         out->status = 302;
         hdr(out, "location", "/vigie/accueil.html");
@@ -3320,8 +3333,7 @@ static size_t corps_admis(void *arg, const st_req *r)
     return ok ? ST_MU_MAX_BYTES + 1024 : ST_CNX_CORPS_MAX;
 }
 
-/* garde::layer : Host attendu, puis Origin de toute écriture. Faux et le refus (403) dans out. Station en
- * service et assistant. */
+/* garde::layer : Host attendu, puis Origin de toute écriture. Faux et le refus (403) dans out. Station en service. */
 static bool garde_admise(const st_api *a, const st_req *r, st_resp *out)
 {
     const char *host = hv(r, "host");
@@ -3527,7 +3539,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         st_later *l = calloc(1, sizeof *l);
         void (*fn)(st_later *, void *) = out.later;
         void *arg = out.later_arg;
-        out.later = nullptr; /* la route garde `arg` : st_resp_free ne le libère pas */
+        if (l) out.later = nullptr; /* la route garde `arg` : st_resp_free ne le libère pas */
         st_resp_free(&out);
         if (!l) {
             evhttp_send_error(req, 500, nullptr);
@@ -3846,7 +3858,7 @@ void st_api_free(st_api *a)
 
 /* Assistant de mise en route autonome (lot A, tranche 2, point 7) : mêmes réponses, extracteur JSON
  * et envoi que l'API de la station en service. */
-#include "../../station-cli/src/st_api_setup.inc"
+#include "st_api_caster.inc"
 #include "../../station-cli/src/st_api_rx.inc"
 #include "st_api_vigie.inc"
 #include "../../station-antennes/src/st_api_antennes.inc"

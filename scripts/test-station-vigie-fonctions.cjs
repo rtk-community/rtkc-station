@@ -43,7 +43,8 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     await p.locator('main h1').first().waitFor();
     assert.equal(await bouton.count(), 1, 'bouton Fonctions accessible');
     await ouvrir();
-    const pages = await p.evaluate(() => VIGIE_PAGES.filter(x => x !== 'mise-en-route.html'));
+    const pages = await p.evaluate(() => VIGIE_PAGES);
+    assert(!pages.includes('mise-en-route.html'), 'ancienne page retirée de la liste des fonctions');
     const liens = await menu.locator('a').evaluateAll(as => as.map(a => a.getAttribute('href')));
     const regroupees = { 'systeme-programme.html': 'systeme-maj.html#programme', 'diagnostics-machine.html': 'systeme.html#materiel' };
     for (const nom of pages) {

@@ -339,9 +339,9 @@
   {
    "bancs": ["cli"],
    "genre": "écart voulu",
-   "nom": "accès à l'assistant",
-   "raison": "plus de code de mise en route dans la Station C : une Station neuve a le mot de passe « admin », accepté depuis le réseau local seulement, et l'assistant a la connexion habituelle de la page ; le Rust tire un code, l'écrit dans le journal et le demande dans X-Setup-Code. Les outils acces_reponse, acces_journal, acces_erreurs et acces_fichiers du banc vérifient les deux formes (Rust : la phrase du code une fois ; C : jamais, une ligne par session ouverte, 401 login_required à une route réservée sans session, 404 à /api/setup/login avec une session, ui-password et sessions.json en 0600), jugées en direct ; toutes les réponses avec un accès, le reste du journal et les autres fichiers sont comparés à la référence. La limite des essais, propre au C, est vérifiée par station-cli/banc/mots_de_passe.py",
-   "source": "station-cli/banc/cli.py, acces_* ; CHANGELOG.md (Station C, mot de passe d'origine)"
+   "nom": "ajout dans Réglages",
+   "raison": "Le C renvoie vers Réglages sans écriture pour --add-receiver (code 2). La variable du conteneur ne bloque plus le démarrage. L’annonce de l’assistant du Rust reste contrôlée.",
+   "source": "station-cli/banc/cli.py"
   },
   {
    "bancs": ["cli-firmware", "cli"],

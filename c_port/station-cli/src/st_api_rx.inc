@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Routes du récepteur de l'assistant (station-core/src/setup.rs : `detect`, `survey_start`,
- * `survey_get`, `survey_stop`, `rx_preview`, `rx_apply`, `rx_restore`), servies par l'assistant
- * autonome et par la maintenance de la station en service (`setup::Maintenance::router`). Inclus
- * à la fin de station-reseau/src/st_api.c, après l'assistant (st_api_setup.inc : corps JSON,
- * extracteurs) ; le travail sur le récepteur est dans st_rxsetup.c. Lot A, tranche 2, point 7. */
+/* Routes du récepteur en maintenance. Inclus à la fin de station-reseau/src/st_api.c
+ * après st_api_caster.inc, qui contient les extracteurs JSON communs.
+ * Le travail sur le récepteur reste dans st_rxsetup.c. */
 
-/* Garde : session de l'assistant (ou jeton de la maintenance) puis port permis. */
+/* Garde : jeton de maintenance puis port permis. */
 typedef struct {
     st_rxhost *h;
     bool (*check)(void *g, const st_req *r, st_resp *out);
@@ -111,6 +109,14 @@ static void rx_reply(st_later *l, int status, sj *body)
 
 static void rx_done(void *arg, int status, sj *body) { rx_reply(arg, status, body); }
 
+static void rx_pending_free(void *arg)
+{
+    rx_pending *p = arg;
+    st_setup_input_free(&p->in);
+    st_rxreq_free(&p->req);
+    free(p);
+}
+
 static void rx_later(st_later *l, void *arg)
 {
     rx_pending *p = arg;
@@ -121,19 +127,7 @@ static void rx_later(st_later *l, void *arg)
         sj *b;
         if (!st_rxhost_receiver(p->h, p->op, &p->req, rx_done, l, &st, &b)) rx_reply(l, st, b);
     }
-    st_setup_input_free(&p->in);
-    st_rxreq_free(&p->req);
-    free(p);
-}
-
-static void rx_pending_free(st_resp *out)
-{
-    rx_pending *p = out->later_arg;
-    st_setup_input_free(&p->in);
-    st_rxreq_free(&p->req);
-    free(p);
-    out->later = nullptr;
-    out->later_arg = nullptr;
+    rx_pending_free(p);
 }
 
 static bool rx_defer(st_resp *out, rx_pending *p)
@@ -144,6 +138,7 @@ static bool rx_defer(st_resp *out, rx_pending *p)
     }
     out->later = rx_later;
     out->later_arg = p;
+    out->later_free = rx_pending_free;
     return true;
 }
 
@@ -249,29 +244,6 @@ static void rx_route_survey(const rx_gate *g, const st_req *r, st_resp *out)
     out->status = 200;
     hdr(out, "content-type", "application/json");
     st_rxhost_survey_json(g->h, &out->body);
-}
-
-/* ---- Assistant autonome ------------------------------------------------------------------------- */
-static bool setup_gate_check(void *g, const st_req *r, st_resp *out) { return setup_check(g, r, out); }
-
-static bool gate_any(void *g, const st_setup_input *in, st_resp *out)
-{
-    (void)g;
-    (void)in;
-    (void)out;
-    return true;
-}
-
-static void setup_rx_route(setup_app *a, const char *p, const st_req *r, st_resp *out)
-{
-    rx_gate g = {a->rx, setup_gate_check, gate_any, a};
-    if (!strcmp(p, "/api/setup/detect"))
-        rx_route_detect(&g, r, out);
-    else if (!strcmp(p, "/api/setup/survey"))
-        rx_route_survey(&g, r, out);
-    else
-        rx_route_receiver(&g, !strcmp(p, "/api/setup/receiver/preview") ? 0 : !strcmp(p, "/api/setup/receiver/apply") ? 1 : 2,
-                          r, out);
 }
 
 /* ---- Station en service (setup::Maintenance) ---------------------------------------------------- */

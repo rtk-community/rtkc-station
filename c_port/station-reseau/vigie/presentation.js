@@ -24,7 +24,7 @@ var VigieVue = (function () {
     if (el) el.classList.add("reponse", "reponse-" + type);
   }
   // Nombre de cartes du premier rang laissées en lecture directe. Les
-  // formulaires des assistants et les actions en cours restent déployés.
+  // formulaires ouverts et les actions en cours restent déployés.
   var directs = {
     "diagnostics.html": 2, "diagnostics-reseau.html": 2, "diagnostics-recepteurs.html": 2,
     "diagnostics-machine.html": 2, "diagnostics-journaux.html": 1, "diagnostics-acces.html": 1,
@@ -37,7 +37,7 @@ var VigieVue = (function () {
   };
   function autres(doc, nom, entete, cartes, muet) {
     var categorie = nom.split(/[.-]/)[0];
-    var autonome = nom === "connexion.html" || nom === "mise-en-route.html";
+    var autonome = nom === "connexion.html";
     var premiere = entete || doc.querySelector("h1");
     var couleur = muet ? "neutre" : doc.querySelector('[role=alert]:not(:empty)') ? "err" : "info";
     if (premiere) {

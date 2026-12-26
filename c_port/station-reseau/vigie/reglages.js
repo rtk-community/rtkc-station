@@ -16,8 +16,9 @@
   var page = rang ? "reglages-r" + (rang + 1) + ".html" : "reglages.html";
   var ouvert = null; // formulaire ouvert dans la partie ajoutée : "out:<index>", "add", "pos", "chaines", "rx"
   var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
+  var essaiCaster = false;
   var envoi = false;
-  function destination() { return /^#(?:(messages|sortie)-(\d+)|ajouter|enregistrement)$/.exec(location.hash); }
+  function destination() { return /^#(?:(messages|sortie)-(\d+)|ajouter|enregistrement|position)$/.exec(location.hash); }
   var cible = destination();
   var redessiner;
   window.addEventListener("hashchange", function () {
@@ -64,6 +65,11 @@
       plus: "Autres réglages du récepteur", msg: "Message",
       editTitre: function (x) { return "Sortie : " + x; }, addTitre: "Ajouter une sortie", kind: "Sortie",
       kCaster: "caster NTRIP (Centipède, hub, autre)", kLocal: "caster NTRIP local (rovers du site)", kTcp: "serveur TCP (RTCM brut)", kSerie: "port série (radio, câble)",
+      essayer: "Essayer la connexion", essai: "Essai en cours…", okCaster: "Connexion acceptée.",
+      essaiErreur: "La connexion a échoué.", essaiChamps: "Indiquez le serveur, le point de montage et le mot de passe de la source.",
+      portInvalide: "Le port du caster doit être compris entre 1 et 65535.",
+      raisonsCaster: { auth_refused: "Identifiants refusés.", not_found: "Point de montage introuvable.", conflict: "Point de montage déjà occupé.",
+        timeout: "Le caster n'a pas répondu à temps.", network: "Le caster est injoignable.", caster_busy: "Un essai est déjà en cours." },
       hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
       version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non",
       messages: "Messages RTCM", principe: "Cochez les messages que cette sortie peut transmettre si la Station les produit.",
@@ -137,6 +143,11 @@
       nombre: function (l) { return l + ": a number is expected."; },
       plus: "Other receiver settings", msg: "Message",
       editTitre: function (x) { return "Output: " + x; }, addTitre: "Add an output", kind: "Output",
+      essayer: "Test connection", essai: "Testing connection…", okCaster: "Connection accepted.",
+      essaiErreur: "Connection failed.", essaiChamps: "Enter the server, mountpoint and source password.",
+      portInvalide: "The caster port must be between 1 and 65535.",
+      raisonsCaster: { auth_refused: "Credentials refused.", not_found: "Mountpoint not found.", conflict: "Mountpoint already in use.",
+        timeout: "The caster did not reply in time.", network: "The caster could not be reached.", caster_busy: "A test is already running." },
       kCaster: "NTRIP caster (Centipède, hub, other)", kLocal: "local NTRIP caster (on-site rovers)", kTcp: "TCP server (raw RTCM)", kSerie: "serial port (radio, cable)",
       hote: "Caster address", portC: "Port", mp: "Mountpoint", user: "User", mdp: "Source password", mdpGarde: "unchanged if empty",
       version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no",
@@ -415,14 +426,18 @@
     var champs = "";
     if (!o) { champs += VR.fd({ label: t.kind, ctl: "select", value: kind, k: "_add:kind", options: [["ntrip", t.kCaster], ["ntrip_caster", t.kLocal], ["tcp_server", t.kTcp], ["serial", t.kSerie]] }); }
     var x = o || {};
+    function utilisateur() {
+      return f("user", t.user, x.user_masked ? "" : x.user, x.user_masked ?
+        ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : '');
+    }
     if (kind === "ntrip") {
-      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user, x.user_masked ? ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : "") +
+      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + utilisateur() +
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' }) +
         s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
         s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) +
         s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
     } else if (kind === "ntrip_caster" || kind === "tcp_server") {
-      champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user, x.user_masked ? ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : "") +
+      champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + utilisateur() +
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) : "") + f("max_clients", t.maxC, x.max_clients || 8);
     } else if (kind === "serial") {
       champs += f("device", t.device, x.device) + s("baud", t.baud, String(x.baud || 38400), BAUDS.map(function (b) { return [String(b), String(b)]; }));
@@ -430,6 +445,9 @@
     var autres = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; });
     var libelle = o && kind === "ntrip" ? " · " + nomSortie(o) : "";
     var boutons = VR.btn(o ? t.enregistrerSortie + libelle : t.ajouterSortie, "check", "pri", ' data-ra="sortie" data-kind="' + kind + '"' + (o ? ' data-index="' + o.index + '"' : ""));
+    if (kind === "ntrip") {
+      boutons = VR.btn(t.essayer, "", "sec", ' data-ra="essayer-caster"' + (essaiCaster ? ' disabled' : '')) + boutons;
+    }
     if (o) {
       boutons += VR.btn(t.retirer, "x", "sec", ' data-ra="retirer" data-index="' + o.index + '" data-kind="' + o.kind + '"');
       if (autres.length) {
@@ -438,8 +456,111 @@
       }
     }
     return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : t.addTitre, icone: "cast", champs: champs, boutons: boutons,
-      html: kind === "ntrip" ? messages(t, x) : "", attrs: ' data-form="sortie"' });
+      html: kind === "ntrip" ? messages(t, x) + VR.zoneMessage("essai-caster") : "", attrs: ' data-form="sortie"' });
   }
+  // Ce brouillon est propre à l’onglet. La lecture du rapport ne modifie
+  // ni les réglages ni la position actuellement déclarée à la Station.
+  var rapport = { texte: "", lu: null, lecture: false, erreur: "" };
+  function sansTable(q) { return !q.station || q.station.station_id === null || q.station.station_id === undefined; }
+  function identifiantRecu(q) {
+    var id = q.msm_station_id;
+    return Number.isInteger(id) && id >= 0 && id <= 4095 ? String(id) : "";
+  }
+  function angle(lg, x, i) {
+    var sens = lg === "fr" ? ["Nord", "Sud", "Est", "Ouest"] : ["North", "South", "East", "West"];
+    return VR.num(Math.abs(x), lg, 9) + "° " + sens[i + (x < 0 ? 1 : 0)];
+  }
+  function rapportHtml(t, lg) {
+    var fr = lg === "fr", r = rapport.lu;
+    var h = '<div class="rapport-position"><label for="pf-text">' +
+      (fr ? "Coller un rapport de calcul" : "Paste a computation report") + '</label>' +
+      '<textarea id="pf-text" rows="5" spellcheck="false" autocomplete="off">' + esc(rapport.texte) + '</textarea>' +
+      '<div>' + VR.btn(fr ? "Lire le rapport" : "Read the report", "", "sec", ' id="pf-read"' + (rapport.lecture ? ' disabled' : '')) + '</div>';
+    if (rapport.erreur) h += '<p role="alert">' + esc(rapport.erreur) + '</p>';
+    if (r) {
+      function llh(l) {
+        return angle(lg, l[0], 0) + ", " + angle(lg, l[1], 2) +
+          (l[2] == null ? (fr ? ". Précisez la hauteur ellipsoïdale." : ". Enter the ellipsoidal height.") : ", " + VR.num(l[2], lg, 4) + " m");
+      }
+      h += '<div id="pf-resultat" role="status"><h3>' + (fr ? "Ce que la Station a compris" : "What the Station read") + '</h3>' +
+        VR.kv(fr ? "Calcul" : "Computation", [r.service_name, r.software, r.computed_on].filter(Boolean).join(" · ") || "—") +
+        VR.kv(fr ? "Repère et époque" : "Frame and epoch", (r.frame || "—") + " · " + (r.epoch || "—"));
+      if (r.llh) h += VR.kv("Position", llh(r.llh));
+      if (r.ecef) h += VR.kv("X, Y, Z", r.ecef.map(function (v) { return VR.num(v, lg, 4); }).join(" · ") + " m");
+      if (r.sigma_neu_m) h += VR.kv(fr ? "Précision (N, E, U)" : "Precision (N, E, U)",
+        r.sigma_neu_m.map(function (v) { return VR.num(v * 1000, lg, 1); }).join(" · ") + " mm");
+      if (r.solutions) h += VR.kv("Solutions", String(r.solutions));
+      h += VR.kv(fr ? "Antenne" : "Antenna", (r.antenna || "—") + (r.arp_height_m == null ? "" : " · ARP " + VR.num(r.arp_height_m, lg, 4) + " m"));
+      if (r.convention) h += '<p>' + esc(r.convention) + '</p>';
+      if (r.arp_llh && r.point === "marker") h += VR.kv("ARP", llh(r.arp_llh));
+      h += (r.warnings || []).map(function (w) { return '<p>' + esc(w) + '</p>'; }).join("") + '</div>';
+      h += '<div class="fg fg2">' +
+        VR.fd({ id: "pf-frame", label: t.cadre, value: rapport.repere, attrs: ' maxlength="32"' }) +
+        VR.fd({ id: "pf-origin", label: t.origine, value: rapport.origine, attrs: ' maxlength="160"' }) + '</div><div>' +
+        VR.btn(fr ? "Utiliser cette position" : "Use this position", "", "sec", ' id="pf-use"') + " " +
+        VR.btn(fr ? "Annuler" : "Cancel", "", "sec", ' id="pf-cancel"') + '</div>';
+    }
+    return h + '</div>';
+  }
+  function brancherRapport(main, o, q, lg) {
+    var fr = lg === "fr", champ = main.querySelector("#pf-text"), op = VR.pour(o, "position");
+    if (!champ) return;
+    champ.addEventListener("input", function () {
+      rapport.texte = champ.value;
+      if (rapport.lu || rapport.erreur) { rapport.lu = null; rapport.erreur = ""; o.rendre(); }
+    });
+    main.querySelector("#pf-read").addEventListener("click", async function () {
+      if (rapport.lecture) return;
+      var texte = rapport.texte;
+      rapport.lu = null;
+      rapport.erreur = "";
+      if (!texte.trim()) {
+        rapport.erreur = fr ? "Collez d’abord le rapport." : "Paste the report first.";
+        o.rendre();
+        return;
+      }
+      rapport.lecture = true;
+      o.rendre();
+      try {
+        var r = await o.api("/api/position/parse", { methode: "POST", corps: { text: texte } });
+        if (texte !== rapport.texte) return;
+        rapport.lu = r;
+        rapport.repere = r.frame || "";
+        rapport.origine = r.origin || "";
+      } catch (e) {
+        if (texte === rapport.texte) rapport.erreur = VR.erreurTexte(lg, e);
+      } finally {
+        rapport.lecture = false;
+        o.rendre();
+      }
+    });
+    if (!rapport.lu) return;
+    var repere = main.querySelector("#pf-frame"), origine = main.querySelector("#pf-origin");
+    repere.addEventListener("input", function () { rapport.repere = repere.value; });
+    origine.addEventListener("input", function () { rapport.origine = origine.value; });
+    main.querySelector("#pf-cancel").addEventListener("click", function () { rapport.lu = null; rapport.erreur = ""; o.rendre(); });
+    main.querySelector("#pf-use").addEventListener("click", function () {
+      var p = rapport.lu, l = p.arp_llh || p.llh;
+      if (!l) {
+        rapport.erreur = fr ? "Saisissez latitude, longitude et hauteur." : "Enter latitude, longitude and height.";
+        o.rendre();
+        return;
+      }
+      var k = "pos:" + q.id + ":";
+      VR.brouillon[k + "lat"] = VR.num(l[0], lg, 9);
+      VR.brouillon[k + "lon"] = VR.num(l[1], lg, 9);
+      VR.brouillon[k + "h"] = l[2] == null ? "" : VR.num(l[2], lg, 4);
+      VR.brouillon[k + "frame"] = rapport.repere.trim();
+      VR.brouillon[k + "origin"] = rapport.origine.trim();
+      rapport.lu = null;
+      rapport.erreur = "";
+      VR.annoncer(op, l[2] == null ? (fr ? "Précisez la hauteur ellipsoïdale." : "Enter the ellipsoidal height.") :
+        (fr ? "Vérifiez la position avant de l’enregistrer." : "Check the position before saving."), "");
+      var cible = main.querySelector('#position [data-f="' + (l[2] == null ? "h" : "lat") + '"]');
+      if (cible) cible.focus();
+    });
+  }
+
   function formPosition(t, lg, d, q) {
     var st = q.station || {}, pos = (d.page.pos && d.page.pos.pipelines || []).filter(function (x) { return x.id === q.id; })[0], llh = pos && pos.llh;
     var note = !st.has_position ? t.posAucune : llh ? t.posDeclaree(VR.num(llh[0], lg, 7) + "°, " + VR.num(llh[1], lg, 7) + "°, " + VR.num(llh[2], lg, 3) + " m", st.frame) : t.posCache;
@@ -447,12 +568,16 @@
     // La saisie passe par le brouillon : un refus, une annulation ou un autre rendu ne l'effacent pas.
     var g = function (key, label, value) {
       var c = "pos:" + q.id + ":" + key;
-      return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-note data-f="' + key + '"' });
+      return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-note data-f="' + key + '"' +
+        (key === "station_id" ? ' required inputmode="numeric"' : "") });
     };
-    return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, champs:
+    var sid = lg === "fr" ? "Identifiant de station (0 à 4095) : le numéro que les rovers verront." :
+      "Station ID (0 to 4095): the number rovers will see.";
+    return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, html: rapportHtml(t, lg) + '<div class="fg fg2">' +
+      (sansTable(q) ? g("station_id", sid, identifiantRecu(q)) : "") +
       g("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + g("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + g("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
-      g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || ""), html: VR.zoneMessage("position"),
-      boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' data-form="position"' }) +
+      g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || "") + "</div>" + VR.zoneMessage("position"),
+      boutons: VR.btn(t.posEnr, "check", "pri", ' data-ra="position"'), attrs: ' id="position" tabindex="-1" data-form="position"' }) +
       VR.formulaire({ titre: t.groupe, icone: "antenna", note: t.groupeHint, champs: f("antenna_group", t.groupe, st.antenna_group || ""),
         boutons: VR.btn(t.antEnr, "check", "sec", ' data-ra="groupe"'), attrs: ' data-form="groupe"' });
   }
@@ -467,16 +592,13 @@
   }
   // Ce que montre la confirmation : ancienne position `a` (celle de /api/position), nouvelle `b`, écart.
   function comparerPosition(t, lg, a, b) {
-    var sens = lg === "fr" ? ["Nord", "Sud", "Est", "Ouest"] : ["North", "South", "East", "West"];
-    function angle(x, i) {
-      return VR.num(Math.abs(x), lg, 9) + "° " + sens[i + (x < 0 ? 1 : 0)];
-    }
     function ecrire(x) {
-      return angle(x.llh[0], 0) + ", " + angle(x.llh[1], 2) + ", " +
+      return angle(lg, x.llh[0], 0) + ", " + angle(lg, x.llh[1], 2) + ", " +
         VR.num(x.llh[2], lg, 4) + " m" + (x.frame ? " (" + x.frame + ")" : "");
     }
     var l = a.llh ? [t.posAvant(ecrire(a))] : [t.posPremiere];
     l.push(t.posApres(ecrire(b)));
+    if (b.station_id !== undefined) l.push(t.sid + " · " + b.station_id);
     if (a.llh) {
       var m = ecartHorizontal(a.llh, b.llh), dh = Math.round((b.llh[2] - a.llh[2]) * 1e4) / 1e4;
       l.push(t.posEcart(VR.num(m, lg, m < 1000 ? 4 : 0), (dh >= 0 ? "+" : "−") + VR.num(Math.abs(dh), lg, 4)));
@@ -571,7 +693,7 @@
       VR.p(t.identHint + " " + t.ecartHint, "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       VR.p(t.listeIgs(antennes ? Object.keys(antennes).length : 0), "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       (antennes ? '<datalist id="antennes-igs">' + Object.keys(antennes).slice(0, 5000).map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("") + "</datalist>" : ""));
-    if (cible && cible[0] !== "#enregistrement" && (!cible[1] || diff.some(function (x) { return (cible[1] === "sortie" || x.kind === "ntrip") && x.index === Number(cible[2]); }))) {
+    if (cible && cible[0] !== "#position" && cible[0] !== "#enregistrement" && (!cible[1] || diff.some(function (x) { return (cible[1] === "sortie" || x.kind === "ntrip") && x.index === Number(cible[2]); }))) {
       var nouveau = cible[1] ? "out" + Number(cible[2]) : "add";
       if (ouvert !== nouveau) { saisieSortie = null; ajoutes = []; }
       ouvert = nouveau;
@@ -616,6 +738,7 @@
       main.querySelector("[data-modifs]").innerHTML = VR.inks(pastilles(t, VR.compter(k)));
     }
     VR.brancherChamps(main, o, marquer);
+    brancherRapport(main, o, q, lg);
     // La barre groupée et l'éditeur de sortie ne sauvegardent pas les mêmes réglages.
     // Garder les champs de l'éditeur pendant un rendu ou un refus. Le mot de passe reste
     // une propriété du champ, jamais un attribut dans le balisage.
@@ -658,7 +781,7 @@
       indiquerPosition();
     }
     if (cible) {
-      var bloc = cible[0] === "#enregistrement" ? main.querySelector("#enregistrement") :
+      var bloc = cible[0] === "#position" ? main.querySelector("#position") : cible[0] === "#enregistrement" ? main.querySelector("#enregistrement") :
         (zone && cible[1] === "messages" ? zone : sortie);
       if (bloc) {
         VigieVue.montrer(bloc);
@@ -764,6 +887,26 @@
       }
       main.querySelector(selecteur).focus();
     });
+    on("essayer-caster", async function (b) {
+      if (essaiCaster || envoi) return;
+      var op = VR.pour(o, "essai-caster"), f = VR.lire(b.closest("section"));
+      var corps = { host: f.host.trim(), port: Number(f.port), mountpoint: f.mountpoint.trim(), user: VR.txt(f.user),
+        password: f.password, version: Number(f.version), tls: f.tls === "1" };
+      if (!corps.host || !corps.mountpoint || !corps.password) { VR.annoncer(op, t.essaiChamps, "err"); return; }
+      if (!/^\d+$/.test(f.port.trim()) || corps.port < 1 || corps.port > 65535) { VR.annoncer(op, t.portInvalide, "err"); return; }
+      var edition = ouvert, saisie = saisieSortie;
+      essaiCaster = true;
+      VR.annoncer(op, t.essai, "");
+      var ok = false, erreur;
+      try {
+        var resultat = await o.api("/api/setup/test-caster", { methode: "POST", corps: corps });
+        ok = resultat && resultat.ok === true;
+        erreur = resultat && resultat.code;
+      } catch (e) { erreur = e.code; }
+      essaiCaster = false;
+      if (saisie !== saisieSortie || edition !== ouvert) { VR.annoncer(op, "", ""); return; }
+      VR.annoncer(op, ok ? t.okCaster : t.raisonsCaster[erreur] || t.essaiErreur, ok ? "ok" : "err");
+    });
     on("sortie", function (b) { enregistrerSortie(b, false); });
     on("tous", function () { enregistrerSortie(sortie.querySelector('[data-ra="sortie"]'), true); });
     function enregistrerSortie(b, confirmerTous) {
@@ -790,10 +933,11 @@
         ch = { op: "local_set", pipeline: q.id, kind: kind, listen: VR.txt(f.listen), max_clients: Number(f.max_clients) || 8 };
         if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
       }
+      if (idx === null && !ch.user) delete ch.user;
       if (idx !== null) {
         ch.index = Number(idx);
         var ancien = q.outputs.find(function (x) { return x.index === ch.index; });
-        if (ancien && ancien.user_masked && !ch.user) delete ch.user;
+        if (ancien && (ancien.user_masked ? !ch.user : (ancien.user || null) === ch.user)) delete ch.user;
         else if (ancien && ancien.user && ch.user === null) ch.user = "";
       }
       var soumise = saisieSortie, edition = ouvert;
@@ -827,6 +971,11 @@
       var f = VR.lire(b.closest("section")), llh = [VR.lireNombre(f.lat), VR.lireNombre(f.lon), VR.lireNombre(f.h)];
       if (llh.indexOf(null) >= 0 || Math.abs(llh[0]) > 90 || Math.abs(llh[1]) > 180 || llh[2] < -500 || llh[2] > 9000) { VR.annoncer(op, t.posInvalide, "err"); return; }
       var neuve = { llh: llh, frame: f.frame.trim(), origin: f.origin.trim() }, soumis = Object.assign({}, VR.brouillon);
+      if (sansTable(q)) {
+        var sid = (f.station_id || "").trim();
+        if (!/^\d+$/.test(sid) || Number(sid) > 4095) { VR.annoncer(op, t.sid + ". " + t.sidHint, "err"); return; }
+        neuve.station_id = Number(sid);
+      }
       envoi = true;
       o.api("/api/position").then(function (r) {
         envoi = false;
@@ -840,14 +989,17 @@
           return VR.ranger(soumis, "pos:" + q.id + ":");
         };
         var pareil = a.llh && [9, 9, 4].every(function (n, i) { return a.llh[i].toFixed(n) === llh[i].toFixed(n); });
-        if (pareil && (a.frame || "") === neuve.frame && (a.origin || "") === neuve.origin) {
+        if (neuve.station_id === undefined && pareil && (a.frame || "") === neuve.frame && (a.origin || "") === neuve.origin) {
           enService(a.frame, a.origin);
           VR.annoncer(op, t.rienAChanger, "ok");
           return;
         }
         Vigie.confirmer(main, t.posQ, comparerPosition(t, lg, a, neuve), t.posOui, function () {
           // Repère et origine vidés : "" les efface (null les laisserait).
-          sauver([{ op: "position_set", pipeline: q.id, lat: llh[0], lon: llh[1], h: llh[2], frame: neuve.frame, origin: neuve.origin }], function () {
+          var changement = { op: "position_set", pipeline: q.id, lat: llh[0], lon: llh[1], h: llh[2], frame: neuve.frame, origin: neuve.origin };
+          if (neuve.station_id !== undefined) changement.station_id = neuve.station_id;
+          sauver([changement], function () {
+            if (neuve.station_id !== undefined) q.station = Object.assign({}, q.station, { station_id: neuve.station_id });
             a.declared = true; a.llh = llh;
             return enService(neuve.frame, neuve.origin);
           }, "", op);
