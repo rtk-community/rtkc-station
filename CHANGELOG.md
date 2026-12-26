@@ -5,6 +5,9 @@
 
 - Avant un enregistrement différé, la Station vérifie le modèle, l’identité et les mesures du récepteur. Sur u-blox, elle relit aussi les réglages temporaires. Un profil confirmé dans Entretien retire la proposition de l’Accueil.
 - La Station reconnaît les deux écritures du mode temporaire Unicore. Elle signale un mode inconnu sans envoyer de profil. Pendant le réglage, elle refuse la restauration, la remise à zéro et la relance après appairage.
+- La limite de quatre porte sur les récepteurs branchés, y compris deux récepteurs dans une même chaîne. Une Station qui en a déjà davantage démarre comme avant et garde ses réglages.
+- Une relance attend la fin du réglage en cours d’un récepteur, qu’elle vienne de la page, de l’appairage ou du hub. L’arrêt de la Station libère une relance encore en attente.
+- En IPv6, un visiteur du réseau local arrivé par une adresse de lien (`fe80::`) n’est plus pris pour un visiteur du tunnel.
 - L’écoute commence à la vitesse du port. La Station essaie les autres vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
 - Après restauration, l’Accueil propose de remplacer l’ancien récepteur absent même si le nouveau n’envoie que des phrases NMEA. Une entrée NTRIP de secours laisse la place au quatrième récepteur.
 - L’Accueil attend la clôture du fichier de 24 h pour le déclarer prêt et tient compte des sorties configurées. La confirmation OSNMA reste visible. Une nouvelle modification efface la confirmation précédente.
