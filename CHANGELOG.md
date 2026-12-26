@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Écoute automatique au débit du port. La Station balaie les vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
+
 - Récepteur : avant un enregistrement différé, la Station vérifie le modèle, l’identité et les réglages u-blox. Un réglage permanent confirmé dans Entretien retire la proposition de l’Accueil.
 
 - L’Accueil suit la journée RINEX en cours et distingue une position manquante ou approximative, un envoi coupé et un récepteur à régler. Le service reprend la lecture après le réglage, même si la page est fermée, et garde la trace des réglages qui restent à enregistrer.

@@ -763,7 +763,7 @@ if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
 station_neuve_controler() {
   local u etc="$ETC" compte="$COMPTE"
   for u in $RTKBASE_UNITS; do
-    systemctl is-active --quiet "$u" 2>/dev/null || continue
+    rtkbase_en_service "$u" || continue
     if [ "$SANS_REPRISE" = 0 ] && ancienne_station_presente; then
       etc="$A_ETC"; compte="$A_COMPTE"
     fi
@@ -773,7 +773,7 @@ station_neuve_controler() {
     ' sh "$etc/station.toml"; then
       break
     fi
-    die "Le service RTKBase $u est actif. Installation arrêtée avant toute modification.
+    die "Le service RTKBase $u est actif ou activé au démarrage. Installation arrêtée avant toute modification.
     Pour remplacer RTKBase : sudo bash $0 --replace-rtkbase"
   done
 }

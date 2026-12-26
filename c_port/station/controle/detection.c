@@ -1,7 +1,24 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Ports, console et pilotes fictifs. L’horloge avance par les rappels du
  * moteur lui-même, sans attendre une minute pour chaque essai. */
+#define _XOPEN_SOURCE 700
+#include <dirent.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+
+/* Pour le seul essai du balayage autorisé, rendre tous les descripteurs
+ * vérifiables, même si le banc tourne sans accès au /proc de l'hôte. */
+static int libre;
+static DIR *proc_banc(const char *path)
+{
+    if (libre && !strcmp(path, "/proc")) return opendir("proc-libre");
+    if (libre && !strcmp(path, "/proc/1/fd")) return opendir("proc-libre/1");
+    return opendir(path);
+}
+#define opendir proc_banc
 #include "../../station-chaines/src/st_hotplug.c"
+#undef opendir
 #include <assert.h>
 #include <poll.h>
 
@@ -238,6 +255,53 @@ static void mosaic(struct event_base *base, int a, int b)
     assert(!unlink(MOSAIC) && !unlink(MOSAIC2));
 }
 
+/* L'esclave est détenu sans verrou par un autre compte si le banc
+ * dispose de deux UID. Sinon, le noyau interdit la même lecture de fd
+ * avec PR_SET_DUMPABLE, sans privilège ni compte supplémentaire. */
+static void lecteur_invisible(struct event_base *base, int a)
+{
+    assert(!symlink(ptsname(a), A));
+    int lecteur = open(A, O_RDONLY | O_NOCTTY | O_NONBLOCK);
+    struct termios t;
+    assert(lecteur >= 0 && !tcgetattr(lecteur, &t));
+    assert(!cfsetispeed(&t, B460800) && !cfsetospeed(&t, B460800) && !tcsetattr(lecteur, TCSANOW, &t));
+    int attendu[2], fin[2];
+    assert(!pipe(attendu) && !pipe(fin));
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        close(attendu[0]);
+        close(fin[1]);
+        if (geteuid() == 0 && setuid(65534)) assert(errno == EINVAL || errno == EPERM);
+        assert(!prctl(PR_SET_DUMPABLE, 0, 0, 0, 0));
+        assert(write(attendu[1], "x", 1) == 1);
+        char c;
+        assert(read(fin[0], &c, 1) == 0);
+        _exit(0);
+    }
+    close(lecteur);
+    close(attendu[1]);
+    close(fin[0]);
+    char c;
+    assert(read(attendu[0], &c, 1) == 1);
+    st_hotplug *h = start(base, true);
+    tick(h);
+    /* Un processus privilégié qui voit malgré tout le lecteur le signale occupé. */
+    if (h->step == 2) {
+        assert(!tcgetattr(h->fd, &t) && cfgetospeed(&t) == B460800);
+        tick(h);
+        assert(h->step == 3 && !strcmp(h->det->reason, "nothing"));
+    } else assert(h->step == 3 && !strcmp(h->det->reason, "busy"));
+    assert(!tcgetattr(a, &t) && cfgetospeed(&t) == B460800);
+    silent(a);
+    st_hotplug_free(h);
+    close(fin[1]);
+    close(attendu[0]);
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(!unlink(A));
+}
+
 static void retries(struct event_base *base, int a)
 {
     assert(!symlink(ptsname(a), "dev/ttyACM0"));
@@ -250,6 +314,7 @@ static void retries(struct event_base *base, int a)
     assert(h->step == 3 && !strcmp(h->det->reason, "busy"));
     assert(!tcgetattr(other, &after) && cfgetospeed(&after) == B9600);
     close(other);
+    libre = 1;
     tick(h);
     assert(h->step == 3 && h->det->retry_at > st_mono_ms() + 55000);
     for (int pass = 0; pass < 2; ++pass) {
@@ -277,7 +342,11 @@ static void retries(struct event_base *base, int a)
     send_frame(h, a, bad, sizeof bad - 1);
     send_frame(h, a, gga, sizeof gga - 1);
     tick(h);
-    assert(h->baud_i == 1 && !h->extended && h->blen == 0);
+    /* Même un octet non reconnu interdit de passer au débit suivant. */
+    assert(h->step == 3 && !h->extended && !strcmp(h->det->reason, "nothing"));
+    h->det->retry_at = 0;
+    tick(h);
+    listen_port(h);
     for (int i = 0; i < 2; ++i) send_frame(h, a, gga, sizeof gga - 1);
     tick(h);
     assert(h->extended && h->step == 2);
@@ -311,6 +380,7 @@ static void retries(struct event_base *base, int a)
     rtcm(h, a, 1077);
     tick(h);
     check_added(h, "dev/ttyACM0", "rtcm", 460800);
+    libre = 0;
     assert(!unlink("dev/ttyACM0"));
 }
 
@@ -352,6 +422,8 @@ int main(void)
     filters(a);
     two_ports(base, a, b);
     mosaic(base, a, b);
+    lecteur_invisible(base, a);
+    assert(!mkdir("proc-libre", 0700) && !mkdir("proc-libre/1", 0700));
     retries(base, a);
     ublox(base, a);
     silent(a);

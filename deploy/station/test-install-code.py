@@ -58,18 +58,22 @@ def fin(vides, invocation="en-cours", ligne=AVEC_CODE, config=None):
 
 
 class ProtectionRTKBase(unittest.TestCase):
-    def installation(self, config, actif="str2str_tcp", image=False, ancien=False, separer=False):
+    def installation(self, config, actif="str2str_tcp", image=False, ancien=False, separer=False, active=""):
         debut = TEXTE.index('if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi')
         fin = TEXTE.index('case "$ACTION" in', debut)
         unites = re.search("^RTKBASE_UNITS=.*$", TEXTE, re.M).group()
         faux = r"""
 set -euo pipefail
-ETC=$1; ACTIF=$2; IMAGE=$3; ANCIEN=$4; SANS_REPRISE=$5
+ETC=$1; ACTIF=$2; IMAGE=$3; ANCIEN=$4; SANS_REPRISE=$5; ACTIVE=$6
 A_ETC=$ETC/avant; A_COMPTE=rtkc; COMPTE=rtkc; ACTION=install
 ancienne_station_presente() { [ "$ANCIEN" = 1 ]; }
 systemctl() {
-  [ "$1" = is-active ] && [ "$2" = --quiet ] || exit 99
-  [ "$3" = "$ACTIF" ]
+  [ "$2" = --quiet ] || exit 99
+  case "$1" in
+    is-enabled) [ "$3" = "$ACTIVE" ] ;;
+    is-active) [ "$3" = "$ACTIF" ] ;;
+    *) exit 99 ;;
+  esac
 }
 die() { echo "$*" >&2; exit 1; }
 """
@@ -78,9 +82,10 @@ die() { echo "$*" >&2; exit 1; }
             rep.mkdir(exist_ok=True)
             if config is not None:
                 (rep / "station.toml").write_text(config, encoding="utf-8")
-            script = faux + RTKC + unites + "\n" + TEXTE[debut:fin] + '\necho FIN\n'
+            controle = re.search(r"^rtkbase_en_service\(\) \{.*?^\}\n", TEXTE, re.M | re.S).group()
+            script = faux + controle + RTKC + unites + "\n" + TEXTE[debut:fin] + '\necho FIN\n'
             return subprocess.run(["bash", "-c", script, "essai", d, actif, str(int(image)), str(int(ancien)),
-                                   str(int(separer))], capture_output=True, text=True, timeout=15)
+                                   str(int(separer)), active], capture_output=True, text=True, timeout=15)
 
     def test_refus_installation_neuve_si_rtkbase_actif(self):
         for config in (None, NEUVE, NEUVE + "# [[pipeline]]\n"):
@@ -90,6 +95,12 @@ die() { echo "$*" >&2; exit 1; }
                     self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
                     self.assertIn("--replace-rtkbase", p.stderr)
                     self.assertIn(actif, p.stderr)
+
+    def test_refus_si_rtkbase_arrete_mais_active_au_demarrage(self):
+        p = self.installation(NEUVE, actif="", active="str2str_tcp")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("--replace-rtkbase", p.stderr)
+        self.assertIn("str2str_tcp", p.stderr)
 
     def test_ne_bloque_ni_mise_a_jour_ni_image(self):
         for p in (self.installation(CHAINE), self.installation(CHAINE, ancien=True),

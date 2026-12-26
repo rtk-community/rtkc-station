@@ -582,7 +582,7 @@ static void result(st_hotplug *h, bool has_baud)
     detected *d = &h->d;
     d->format = st_hotplug_classify(&h->last, &d->observations);
     d->has_baud = has_baud || h->n_bauds == 1;
-    d->baud = has_baud ? h->bauds[h->baud_i] : d->has_baud ? 115200 : 0;
+    d->baud = has_baud ? h->bauds[h->baud_i] : d->has_baud ? h->bauds[0] : 0;
     free(d->message);
     ge_ds m = {0};
     if (!d->observations) {
@@ -672,7 +672,7 @@ static void classify(st_hotplug *h, bool eof)
     }
     if (format || h->extended) {
         result(h, true);
-    } else if (!eof && ++h->baud_i < h->n_bauds) {
+    } else if (!eof && !h->blen && ++h->baud_i < h->n_bauds) {
         probe_baud(h);
     } else {
         result(h, false);
@@ -697,37 +697,51 @@ static void on_read(evutil_socket_t fd, short what, void *arg)
 }
 
 /* ---- holders ----------------------------------------------------------------------------- */
-void st_rx_holders(const char *device, ge_ds *who)
+/* Un inventaire incomplet n'est jamais une preuve de disponibilité. */
+static bool holders(const char *device, ge_ds *who)
 {
     char target[PATH_MAX];
-    if (!realpath(device, target)) return;
+    if (!realpath(device, target)) return false;
     DIR *d = opendir("/proc");
-    if (!d) return;
+    if (!d) return false;
+    bool complete = true, init_seen = false;
     pid_t me = getpid();
     struct dirent *de;
     size_t count = 0;
-    while ((de = readdir(d))) {
+    while ((errno = 0, de = readdir(d))) {
         char *end;
         errno = 0;
         unsigned long pid = strtoul(de->d_name, &end, 10);
         if (!de->d_name[0] || *end || errno || pid > UINT32_MAX || de->d_name[0] == '+' || de->d_name[0] == '-' ||
             (de->d_name[0] == '0' && de->d_name[1]))
             continue;
+        if (pid == 1) init_seen = true;
         if ((pid_t)pid == me) continue;
         char fdp[64];
         snprintf(fdp, sizeof fdp, "/proc/%lu/fd", pid);
         DIR *fds = opendir(fdp);
-        if (!fds) continue;
+        if (!fds) {
+            if (errno != ENOENT) complete = false;
+            continue;
+        }
         bool held = false;
         struct dirent *fe;
-        while (!held && (fe = readdir(fds))) {
+        while (!held && (errno = 0, fe = readdir(fds))) {
+            if (fe->d_name[0] == '.') continue;
             char lp[128], l[PATH_MAX + 1];
-            if (snprintf(lp, sizeof lp, "%s/%s", fdp, fe->d_name) >= (int)sizeof lp) continue;
+            if (snprintf(lp, sizeof lp, "%s/%s", fdp, fe->d_name) >= (int)sizeof lp) {
+                complete = false;
+                continue;
+            }
             ssize_t k = readlink(lp, l, PATH_MAX);
-            if (k < 0) continue;
+            if (k < 0) {
+                if (errno != ENOENT) complete = false;
+                continue;
+            }
             l[k] = 0;
             held = !strcmp(l, target);
         }
+        if (!held && errno) complete = false;
         closedir(fds);
         if (!held) continue;
         char cp[64];
@@ -747,21 +761,28 @@ void st_rx_holders(const char *device, ge_ds *who)
         st_ds_printf(who, "%.*s (%lu)", (int)name.len, name.s ? name.s : "", pid);
         ge_ds_free(&name);
     }
+    if (errno) complete = false;
     closedir(d);
+    return complete && init_seen;
 }
 
-static bool reader_active(const char *device)
+void st_rx_holders(const char *device, ge_ds *who)
+{
+    (void)holders(device, who);
+}
+
+static bool reader_active(const char *device, bool *certain)
 {
     ge_ds readers = {0};
-    st_rx_holders(device, &readers);
+    if (!holders(device, &readers)) *certain = false;
     bool busy = readers.oom || readers.len;
     ge_ds_free(&readers);
     return busy;
 }
 
-static int open_port(const entry *e)
+static int open_port(const entry *e, bool *certain)
 {
-    if (reader_active(e->target)) return -EBUSY;
+    if (reader_active(e->target, certain)) return -EBUSY;
     int fd = open(e->target, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -errno;
     struct stat st;
@@ -771,7 +792,7 @@ static int open_port(const entry *e)
     }
     /* L'ordre compte. Même TIOCEXCL n'est pas permis si le propriétaire
      * du terminal détient déjà le verrou. */
-    if (reader_active(e->target)) {
+    if (reader_active(e->target, certain)) {
         close(fd);
         return -EBUSY;
     }
@@ -785,8 +806,9 @@ static int open_port(const entry *e)
 
 int st_serial_listen_baud(int fd, uint32_t baud)
 {
-    speed_t sp;
+    speed_t sp = 0;
     switch (baud) {
+    case 0: break; /* Écoute au débit en place. */
     case 9600: sp = B9600; break;
     case 19200: sp = B19200; break;
     case 38400: sp = B38400; break;
@@ -804,7 +826,8 @@ int st_serial_listen_baud(int fd, uint32_t baud)
     t.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     t.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB | HUPCL);
     t.c_cflag |= CS8 | CLOCAL | CREAD;
-    if (cfsetispeed(&t, sp) || cfsetospeed(&t, sp) || tcsetattr(fd, TCSANOW, &t)) return errno;
+    if (baud && (cfsetispeed(&t, sp) || cfsetospeed(&t, sp))) return errno;
+    if (tcsetattr(fd, TCSANOW, &t)) return errno;
     return 0;
 }
 
@@ -821,7 +844,8 @@ static void probe_baud(st_hotplug *h)
             arm(h, 3, SCAN_EVERY_MS);
             return;
         }
-        int fd = open_port(e);
+        bool certain = true;
+        int fd = open_port(e, &certain);
         if (fd < 0) {
             probe_error(h, "ouverture", -fd);
             return;
@@ -832,22 +856,23 @@ static void probe_baud(st_hotplug *h)
             return;
         }
         h->restore_terminal = true;
-        if (h->initial && h->n_bauds > 1) {
-            /* Un adaptateur libre est d'abord écouté à sa vitesse actuelle.
-             * Conserver l'ordre des autres essais et ne rien modifier en sortant. */
-            static const speed_t speeds[] = {B115200, B460800, B921600, B230400, B38400, B57600, B9600};
-            speed_t original = cfgetospeed(&h->original);
-            if (original == B19200) {
-                memmove(h->bauds + 1, h->bauds, sizeof BAUDS);
-                h->bauds[0] = 19200;
-                h->n_bauds++;
-            }
-            for (size_t i = 0; i < sizeof speeds / sizeof *speeds; i++) {
-                if (original != speeds[i]) continue;
+        /* Écouter d'abord au débit en place, y compris après restauration.
+         * Sur USB natif, 115200 est seulement le débit logique de la chaîne. */
+        static const speed_t speeds[] = {B115200, B460800, B921600, B230400, B38400, B57600, B9600};
+        speed_t original = cfgetospeed(&h->original);
+        if (h->n_bauds > 1) {
+            size_t i = 0;
+            while (i < h->n_bauds && original != speeds[i]) i++;
+            if (i < h->n_bauds || original == B19200) {
                 memmove(h->bauds + 1, h->bauds, i * sizeof *h->bauds);
-                h->bauds[0] = BAUDS[i];
-                break;
+                h->bauds[0] = original == B19200 ? 19200 : BAUDS[i];
+                if (original == B19200) h->n_bauds++;
+            } else {
+                /* Débit non représentable : ne pas inventer une vitesse. */
+                probe_error(h, "écoute", EINVAL);
+                return;
             }
+            if (!certain) h->n_bauds = 1;
         }
         h->buf = malloc(h->initial ? MAX_BYTES : CLASSIFY_BYTES);
         h->rd = event_new(h->base, fd, EV_READ | EV_PERSIST, on_read, h);
@@ -856,12 +881,26 @@ static void probe_baud(st_hotplug *h)
             return;
         }
     }
-    if (h->baud_i && reader_active(h->ents[h->cur].target)) {
-        probe_error(h, "écoute", EBUSY);
-        return;
+    if (h->baud_i) {
+        bool certain = true;
+        if (reader_active(h->ents[h->cur].target, &certain) || !certain) {
+            probe_error(h, "écoute", EBUSY);
+            return;
+        }
+        /* Le délai et la réception peuvent tomber dans le même tour de la
+         * boucle. Ne jamais purger les premiers octets pour changer de débit. */
+        int waiting;
+        if (ioctl(h->fd, FIONREAD, &waiting)) {
+            probe_error(h, "lecture", errno);
+            return;
+        }
+        if (waiting) {
+            h->baud_i--;
+            arm(h, 2, LISTEN_MS);
+            return;
+        }
     }
-    int err = st_serial_listen_baud(h->fd, h->bauds[h->baud_i]);
-    if (!err && h->baud_i && tcflush(h->fd, TCIFLUSH)) err = errno;
+    int err = st_serial_listen_baud(h->fd, h->baud_i ? h->bauds[h->baud_i] : 0);
     if (err) {
         probe_error(h, "réglage", err);
         return;
