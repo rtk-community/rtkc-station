@@ -19,7 +19,7 @@ typedef struct {
     sj *body;
 } st_intent;
 
-typedef enum { ST_PH_PENDING, ST_PH_ACKNOWLEDGED, ST_PH_APPLIED } st_phase;
+typedef enum { ST_PH_PENDING, ST_PH_ACKNOWLEDGED, ST_PH_APPLIED, ST_PH_REFUSED } st_phase;
 
 typedef struct {
     st_intent intent;
@@ -59,6 +59,7 @@ void st_irecord_json(ge_ds *d, const st_irecord *r);
 void st_ijournal_close(st_ijournal *j);
 [[nodiscard]] int st_ijournal_begin(st_ijournal *j, const st_intent *in, ge_ds *err);
 [[nodiscard]] int st_ijournal_acknowledge(st_ijournal *j, const sj *ack, ge_ds *err);
+[[nodiscard]] int st_ijournal_refused(st_ijournal *j, ge_ds *err);
 [[nodiscard]] int st_ijournal_applied(st_ijournal *j, ge_ds *err);
 
 #endif

@@ -534,7 +534,10 @@ static void corr_declared(void *arg, int rc, sj *decl, const char *e)
     corr_t *x = arg;
     st_api *a = x->a;
     if (rc) {
-        corr_err(x, 502, "correction_pending", rc == -2 ? "mémoire épuisée" : e ? e : "", false);
+        if (rc == ST_DECLARE_REFUSED)
+            corr_err(x, 409, "correction_refused", e, false);
+        else
+            corr_err(x, 502, "correction_pending", rc == -2 ? "mémoire épuisée" : e ? e : "", false);
         return;
     }
     ge_ds er = {0};
