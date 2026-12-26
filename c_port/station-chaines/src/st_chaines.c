@@ -1799,11 +1799,11 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
         info(m.s ? m.s : "");
         ge_ds_free(&m);
         k->sub = bsub_new(o->pr->c->base, &o->pr->btx, cl_sub_cb, k);
-        prime_references(o->pr, k->sub);
         if (!k->sub) {
             client_free(k);
             return;
         }
+        prime_references(o->pr, k->sub);
         return;
     }
     if (k->phase == 3) {
