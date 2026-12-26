@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Les essais d’installation vérifient également les contrôles du premier démarrage de l’image.
+
 - Sans session en local, effacer l’identifiant Telegram ou le compte SMTP retire uniquement le réglage choisi.
 
 - Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
