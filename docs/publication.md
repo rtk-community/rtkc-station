@@ -28,6 +28,9 @@ blanc** (paragraphe 4, étape 3).
 
 ## 1. Ce que fait le flux, et qui fait quoi
 
+Le flux contrôle aussi les résumés français et anglais avant la construction.
+Il signe un manifeste par architecture pour la recherche depuis la Station.
+
 Le flux est le fichier [`.github/workflows/publication.yml`](../.github/workflows/publication.yml).
 Il démarre dans deux cas seulement : une étiquette Git `v…` est poussée, ou quelqu'un le lance à
 la main dans l'onglet « Actions ». Il ne démarre jamais pour une « pull request ».
@@ -171,9 +174,11 @@ publication : sans eux, aucune version ne peut être créée.
    la clé dans `/dev/shm`.
 
 5. **Déposer la clé publique dans le dépôt**, par une modification relue comme les autres
-   (« pull request »). Elle va à quatre endroits, qui doivent porter la même ligne : le fichier
+   (« pull request »). Elle va à cinq endroits, qui doivent porter la même ligne : le fichier
    `deploy/station/cle-publication.pub`, et la ligne `CLE_PUBLICATION="…"` de chacun des trois
-   scripts qui vérifient un paquet. Depuis la racine d'une copie du dépôt :
+   scripts qui vérifient un paquet. Reporter aussi la même clé dans la définition de secours
+   de ST_PUBLICATION dans `c_port/station-majour/src/st_enligne.c` pour les compilations directes.
+   La compilation habituelle lit la clé du fichier public. Depuis la racine d'une copie du dépôt :
 
    ```sh
    cle='ed25519:…'        # la ligne affichée à l'étape 3
@@ -255,6 +260,8 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.2
 ## 4. Publier, pas à pas
 
 1. **Préparer, par une modification relue et entrée dans `main` :**
+   - le fichier `docs/notes-de-version/<version>.json` avec `severity` (`normal`, `security` ou `serious`) et
+     les tableaux `fr` et `en` de une à trois lignes non vides chacun.
    - les notes `docs/notes-de-version/<version>.md` (par exemple `1.0.0-rc.2.md`) ;
    - une ligne dans `CHANGELOG.md` qui cite la version (sans elle, le flux refuse l'étiquette) ;
    - le paragraphe « État du projet » du `README.md` : dire qu'une version candidate existe,
@@ -299,7 +306,7 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.2
      trois tâches « paquet » sont vertes.
 
    Un seul doute : refuser (« Reject »). Rien n'est alors signé ni créé.
-6. **Relire le brouillon** dans « Releases » : trois fichiers `.tar.gz`, un fichier `SHA256SUMS`,
+6. **Relire le brouillon** dans « Releases » : trois archives, trois manifestes signés (*.manifest.json), un fichier `SHA256SUMS`,
    un fichier `SHA256SUMS.sig`, les notes (elles rappellent la clé publique : comparez-la au
    fichier `deploy/station/cle-publication.pub` du dépôt), la case « pre-release »
    cochée pour une version candidate. Télécharger au moins un paquet et le vérifier comme au
@@ -588,6 +595,11 @@ Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise
   construction et les contrôles passent.
 
 ## 8. Clé de publication : perte, vol, remplacement
+
+Reprendre les cinq emplacements du paragraphe 2, étape 5. Les Stations munies
+de l’ancienne clé refuseront la nouvelle signature. Après vérification de la
+nouvelle clé par une source indépendante, passer par le terminal avec le
+script mis à jour pour installer la première version portant cette clé.
 
 Clé publique en service : `ed25519:TLGx94ZQeCJB8BQjmCJmFZVITLA/xBTSfpEp6g6Sc8U=`, depuis le 23 décembre 2026. Chaque
 remplacement ajoutera une ligne ici, avec sa date.
