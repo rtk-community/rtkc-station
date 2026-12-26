@@ -22,8 +22,10 @@ bool __wrap_st_http_request(struct event_base *base, const st_http_req *rq,
   cb = fn;
   context = arg;
   calls++;
-  if (rq->sink)
+  if (rq->sink) {
+    assert(rq->timeout_s==1800 && rq->idle_s==90);
     packages++;
+  }
   return true;
 }
 int __real_statvfs(const char *, struct statvfs *);
@@ -88,6 +90,16 @@ static void simulation(const char *json, size_t n, const char *arch,
     assert(!strcmp(s->state, "available") && st_online_important(s));
   }
   assert(packages == 0 && installs == 0);
+  assert(st_online_start(s,nullptr,nullptr,false,now));
+  reply(list,strlen(list),true);
+  reply("{}",2,true);
+  assert(s->search_failed && !strcmp(s->error,"signature") && s->release);
+  assert(st_online_start(s,nullptr,nullptr,false,now));
+  st_http_result expired = {.timed_out=true};
+  st_http_cb pending=cb;
+  cb=nullptr;
+  pending(context,&expired);
+  assert(s->search_failed && !strcmp(s->error,"timeout") && s->release);
   const char *sha = str(manifest(s), "sha256");
   assert(!st_online_start(s, "1.9.9", sha, false, now));
   assert(st_online_start(s, "2.0.0", sha, false, now));
@@ -131,7 +143,7 @@ static void simulation(const char *json, size_t n, const char *arch,
   st_online_free(s);
   /* Même version en service après le redémarrage simulé. */
   s = st_online_new(nullptr, ".", restart, nullptr);
-  assert(!strcmp(s->state, "failed") && !strcmp(s->error, "rollback"));
+  assert(!strcmp(s->state, "failed") && !strcmp(s->error, "interrupted"));
   st_online_free(s);
   unlink("online.json");
 }
@@ -140,12 +152,54 @@ static size_t read_file(const char *file, char *text, size_t size) {
   assert(f);
   size_t n = fread(text, 1, size - 1, f);
   fclose(f);
-  if (size != 8192 && n && text[n - 1] == '\n')
+  if (size < 8192 && n && text[n - 1] == '\n')
     n--;
   text[n] = 0;
   return n;
 }
+#ifdef ST_REAL_INSTALL
+#include <event2/event.h>
+/* Le banc PC glibc reçoit le manifeste de la cible musl de même CPU. */
+const char *__wrap_st_upd_identity(bool master, char arch[32]) {
+  strcpy(arch,"x86_64-musl");
+  return master?"master":"station";
+}
+#endif
 int main(int argc, char **argv) {
+#ifdef ST_REAL_INSTALL
+  if(argc==1){
+    puts("RTKC Station " ST_UPD_VERSION);
+    return 0;
+  }
+  if(argc==6){
+    char json[6002],pubkey[100],data[65536];
+    size_t size=read_file(argv[1],json,sizeof json);
+    read_file(argv[2],pubkey,sizeof pubkey);
+    test_key=pubkey;
+    struct event_base *base=event_base_new();
+    st_online *s=st_online_new(base,".",restart,nullptr);
+    s->container=false;
+    const char *list="[{\"tag_name\":\"v2.0.0\",\"draft\":false,\"prerelease\":false}]";
+    if(!strcmp(argv[5],"rollback")){
+      assert(s->error && !strcmp(s->error,"rollback"));
+    }else{
+      for(int pass=0;pass<2;pass++){
+        assert(st_online_start(s,pass?"2.0.0":nullptr,pass?str(manifest(s),"sha256"):nullptr,false,st_now_ms()));
+        reply(list,strlen(list),true);
+        reply(json,size,true);
+      }
+      size_t count=read_file(argv[4],data,sizeof data);
+      reply(data,count,true);
+      assert(s->job);
+      if(!strcmp(argv[5],"cut")) _exit(70);
+      while(!restarted && !s->error) assert(event_base_loop(base,EVLOOP_ONCE)==0);
+      assert(restarted && !s->error);
+    }
+    st_online_free(s);
+    event_base_free(base);
+    return 0;
+  }
+#endif
   assert(argc == 5);
   char buf[6002], pub[100], other[100];
   size_t n = read_file(argv[1], buf, sizeof buf);
