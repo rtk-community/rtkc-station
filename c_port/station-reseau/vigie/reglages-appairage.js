@@ -376,7 +376,8 @@
       var ids = [s.cible.id];
       main.querySelectorAll("[data-avec]").forEach(function (c) { if (c.checked) { ids.push(c.getAttribute("data-avec")); } });
       var url = host ? "https://" + host + (port ? ":" + port : "") : "";
-      if (envoi || !url) { return; }
+      if (envoi) { return; }
+      if (!url) { VR.annoncer(o, lg === "fr" ? "Indiquez l’adresse du hub." : "Enter the hub address.", "err"); return; }
       var accord = remplacement(url, ids);
       if (accord !== null) { demarrer(url, ids, accord); }
     });
@@ -386,7 +387,8 @@
     on("relancer", function () {
       var m = souvenir() || {}, host = (VR.val("ap:url", "") || "").trim(), url = host ? "https://" + host : m.url || "";
       var ids = (s.flow && s.flow.pipelines) || [s.cible.id];
-      if (envoi || !url) { return; }
+      if (envoi) { return; }
+      if (!url) { VR.annoncer(o, lg === "fr" ? "Indiquez l’adresse du hub." : "Enter the hub address.", "err"); return; }
       var accord = remplacement(url, ids);
       if (accord === null) { return; }
       o.api("/api/pairing/cancel", { methode: "POST", corps: {} }).catch(function () { return null; }).then(function () { demarrer(url, ids, accord); });
