@@ -116,6 +116,10 @@ async function verifier(browser,nom){
             const app=document.querySelector("[data-lang]:not([hidden]) .app");
             if (!app.querySelector(".tabs a.on")) throw Error("Onglet actif absent");
             if (app.querySelectorAll(".save").length>1) throw Error("Deux barres");
+            const nav=app.querySelector(".subs");
+            if(nav && (nav.scrollWidth>nav.clientWidth+1 || nav.scrollLeft ||
+              Array.from(nav.querySelectorAll("a")).some(x=>x.getBoundingClientRect().right>innerWidth+1)))
+              throw Error("Sous-onglet hors de l’écran");
             for (const palette of ["clair","sombre","daltonien"]){
               app.classList.toggle("light",palette!=="sombre");
               app.classList.toggle("cb",palette==="daltonien");
@@ -153,6 +157,92 @@ async function verifier(browser,nom){
       controles+=await p.evaluate(()=>window.controles);
       assert.deepEqual(erreurs,[],nom+" "+cas);
     }
+    // Vérifier les gestes réels sans l’ouverture automatique des volets
+    // employée par les essais consacrés aux formulaires.
+    let lecture=0;
+    const charger=async (hash="")=>{
+      muet=false;
+      api=reponses(nom,"normal");
+      await p.goto("http://127.0.0.1/vigie/"+nom+".html?lecture="+(++lecture)+hash);
+      await p.waitForFunction(()=>window.controles>0);
+    };
+    const visible=p.locator("[data-lang]:not([hidden]) main");
+    if (nom==="reglages") {
+      etape="suppression et volets";
+      await charger();
+      const retirer=visible.locator("[data-ra=retirerRx]");
+      const rouge=()=>retirer.evaluate(x=>{
+        const style=getComputedStyle(x), couleur=style.getPropertyValue("--err").trim();
+        const temoin=document.createElement("span");
+        temoin.style.color=couleur; x.append(temoin);
+        const meme=getComputedStyle(temoin).color===style.backgroundColor;
+        temoin.remove();
+        return meme;
+      });
+      const resume=retirer.locator("xpath=ancestor::details[1]/summary");
+      await resume.click();
+      assert.equal(await rouge(),false,"suppression neutre au repos");
+      await retirer.click();
+      assert.equal(await retirer.getAttribute("data-confirme"),"1");
+      assert(await rouge(),"seule la confirmation devient rouge");
+      controles+=3;
+    }
+    if (["reglages","systeme","systeme-recepteurs"].includes(nom)) {
+      etape="conserver les volets";
+      await charger();
+      const plis=visible.locator("details.pli");
+      const n=await plis.count();
+      assert(n>1,"volets présents");
+      const choix=()=>plis.evaluateAll(xs=>xs.map(x=>x.open));
+      await plis.first().locator(":scope > summary").click();
+      const ouvert=await choix();
+      assert(ouvert[0] && ouvert.includes(false),"choix distincts");
+      await p.evaluate(()=>window.relire());
+      assert.deepEqual(await choix(),ouvert,"relecture");
+      muet=true;
+      await p.evaluate(()=>window.relire());
+      await visible.locator(".stale").first().waitFor({state:"attached"});
+      assert.deepEqual(await choix(),ouvert,"coupure");
+      muet=false;
+      await p.evaluate(()=>window.relire());
+      await visible.locator(".stale").first().waitFor({state:"detached"});
+      assert.deepEqual(await choix(),ouvert,"retour");
+      await p.evaluate(()=>document.querySelector("[data-lang=fr] [data-act=en]").click());
+      await p.locator("[data-lang=en] main").waitFor();
+      assert.deepEqual(await choix(),ouvert,"changement de langue");
+      controles+=6;
+    }
+    if (nom==="systeme-maj") {
+      etape="ancre du programme";
+      await charger("#programme");
+      const cible=visible.locator("#programme");
+      const vue=()=>cible.evaluate(x=>x.getBoundingClientRect().top>=-1 && x.getBoundingClientRect().top<innerHeight);
+      assert(await vue(),"le programme est visible à l’arrivée");
+      await p.evaluate(()=>{window.scrollTo(0,0);return window.relire();});
+      assert.equal(await p.evaluate(()=>scrollY),0,"aucun retour forcé vers l’ancre");
+      await p.evaluate(()=>window.dispatchEvent(new Event("hashchange")));
+      assert(await vue(),"nouvelle arrivée sur la même destination");
+      controles+=3;
+    }
+    if (nom==="accueil") {
+      etape="message du hub et alertes locales";
+      await charger();
+      api["/api/vigie"].pipelines[0].label="Récepteur".repeat(18);
+      api["/api/agents"].diagnoses=["Local 1","Local 2"].map(title=>({title,level:"warning",chains:["toit"],actions:[]}));
+      api["/api/status"].hub_notices=[{kind:"message",chain:"toit",level:"info",message:"Bonjour",seq:8}];
+      await p.evaluate(()=>window.relire());
+      const haut=visible.locator("section.reponse");
+      const lien=haut.locator('[data-aller="diagnostics.html"]');
+      assert.match(await lien.innerText(),/2 alertes/);
+      assert.equal(await haut.locator('a[href="#avis-hub"]').count(),0);
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"nom long");
+      api["/api/status"].hub_notices[0].level="critical";
+      await p.evaluate(()=>window.relire());
+      assert.equal(await lien.count(),1,"conserver les diagnostics");
+      assert.equal(await haut.locator('a[href="#avis-hub"]').count(),1,"montrer l’avis urgent");
+      controles+=5;
+    }
+    assert.deepEqual(erreurs,[],nom+" "+etape);
     console.log(nom,vues,"vues",controles,"contrôles");
     assert.equal(vues,72);
   } catch(e) {throw Error([nom,etape,erreurs.join(" "),e.message].join(" · "));}

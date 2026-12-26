@@ -467,7 +467,14 @@
   }
   // Ce que montre la confirmation : ancienne position `a` (celle de /api/position), nouvelle `b`, écart.
   function comparerPosition(t, lg, a, b) {
-    var ecrire = function (x) { return VR.num(x.llh[0], lg, 9) + "°, " + VR.num(x.llh[1], lg, 9) + "°, " + VR.num(x.llh[2], lg, 4) + " m" + (x.frame ? " (" + x.frame + ")" : ""); };
+    var sens = lg === "fr" ? ["Nord", "Sud", "Est", "Ouest"] : ["North", "South", "East", "West"];
+    function angle(x, i) {
+      return VR.num(Math.abs(x), lg, 9) + "° " + sens[i + (x < 0 ? 1 : 0)];
+    }
+    function ecrire(x) {
+      return angle(x.llh[0], 0) + ", " + angle(x.llh[1], 2) + ", " +
+        VR.num(x.llh[2], lg, 4) + " m" + (x.frame ? " (" + x.frame + ")" : "");
+    }
     var l = a.llh ? [t.posAvant(ecrire(a))] : [t.posPremiere];
     l.push(t.posApres(ecrire(b)));
     if (a.llh) {
@@ -651,8 +658,7 @@
       var bloc = cible[0] === "#enregistrement" ? main.querySelector("#enregistrement") :
         (zone && cible[1] === "messages" ? zone : sortie);
       if (bloc) {
-        var pli = bloc.closest("details") || bloc.querySelector("details");
-        if (pli) pli.open = true;
+        VigieVue.montrer(bloc);
         bloc.setAttribute("tabindex", "-1");
         bloc.focus({ preventScroll: true });
         bloc.scrollIntoView({ block: "start" });

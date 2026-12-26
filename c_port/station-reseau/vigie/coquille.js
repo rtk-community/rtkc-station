@@ -416,6 +416,7 @@ var Vigie = (function () {
     if (!d || !vis) { return; }
     if (!etat.donnees) { patienter(); return; }
     var actif = document.activeElement && document.activeElement.id, pareil = false, n0 = rendus.total;
+    if (typeof VigieVue !== "undefined") VigieVue.retenir();
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
       if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
       var contenu = d.contenu(lg, etat.donnees, outils);

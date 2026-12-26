@@ -37,6 +37,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
   const rq = ctx.request;
   const lire = async (c) => (await rq.get(base + c)).json();
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(m.text()); });
   pr.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));

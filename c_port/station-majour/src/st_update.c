@@ -631,12 +631,17 @@ bool st_upd_apply(const char *base_dir, const char *version, size_t vn, const ui
         vname[vn] = 0;
         if (mkdirat(bin, vname, 0777) != 0) {
             int cause = errno;
-            /* Seul l’installateur qui associe l’empreinte au nom du dossier
-             * sait qu’il s’agit exactement du même programme. */
+            /* Le Hub emploie la version nue. L’installation manuelle y ajoute
+             * huit chiffres de l’empreinte. Dans les deux cas, vérifier aussi
+             * le nom de version et l’empreinte complète dans le marqueur. */
             char digest[65];
             st_upd_sha256_hex(bytes, n, digest);
-            if (cause != EEXIST || vn <= 9 || vname[vn - 9] != '-' ||
-                memcmp(vname + vn - 8, digest, 8)) {
+            const char *label, *hash;
+            size_t len, hn;
+            if (cause != EEXIST ||
+                !str_of(at(pending, "sha256"), &hash, &hn) || hn != 64 || memcmp(hash, digest, hn) ||
+                !str_of(at(pending, "version"), &label, &len) || !len || len > vn || memcmp(label, vname, len) ||
+                !(len == vn || (vn - len == 9 && vname[len] == '-' && !memcmp(vname + len + 1, digest, 8)))) {
                 io(err, cause);
                 goto out;
             }

@@ -66,6 +66,7 @@ async function ouvrir(nav, s, page, langue) {
   const ctx = await nav.newContext({ viewport: { width: 1280, height: 900 }, locale: langue });
   await ctx.addInitScript((l) => localStorage.setItem('rtkc.lang', l), langue);
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   pr.setDefaultTimeout(15000);
   pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
   await ctx.route('**/*', async (r) => {
