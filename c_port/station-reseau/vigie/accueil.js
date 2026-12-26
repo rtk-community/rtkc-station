@@ -614,8 +614,11 @@
         var c = serie(vg, st, s, p.id, k);
         if (!c || c.mesures) return;
         appareils(vg).forEach(function (x) {
-          if (x.state === "to_configure" && x.observations && x.path !== c.path && Number.isInteger(x.baud) && x.baud > 0) {
-            choix.push({ pipeline: c.pipeline, index: k, avant: c.path, device: x.path, baud: x.baud });
+          // Hors première installation, « reason » peut manquer. L’état
+          // to_configure distingue le GNSS reconnu d’un port simplement muet.
+          if (x.state === "to_configure" && typeof x.observations === "boolean" &&
+              x.path !== c.path && Number.isInteger(x.baud) && x.baud > 0) {
+            choix.push({ pipeline: c.pipeline, index: k, avant: c.path, device: x.path, baud: x.baud, regler: !x.observations });
           }
         });
       });
@@ -625,17 +628,19 @@
   function proposer(lg, vg, choix) {
     var fr = lg === "fr";
     return appareils(vg).filter(function (x) {
-      return x.state === "to_configure" && x.observations === true;
+      return x.state === "to_configure" && (x.observations === true || choix.some(function (c) { return c.device === x.path; }));
     }).map(function (x) {
       var texte = fr ? "Nouveau récepteur trouvé sur " + x.path + ". Il n'est pas utilisé." :
         "New receiver found on " + x.path + ". It is not in use.";
       var utiliser = choix.map(function (e, k) {
         if (e.device !== x.path) return "";
-        return btn((fr ? "Utiliser ce récepteur pour " : "Use this receiver for ") + e.pipeline,
-          "arrow", "solid", "var(--ink)", ' data-remplacer="' + k + '"');
+        var libelle = e.regler ? (fr ? "Utiliser et régler ce récepteur pour " : "Use and configure this receiver for ") :
+          (fr ? "Utiliser ce récepteur pour " : "Use this receiver for ");
+        return btn(libelle + e.pipeline, "arrow", "solid", "var(--ink)", ' data-remplacer="' + k + '"');
       }).join("");
-      return '<div class="p proposition">' + esc(texte) + " " + utiliser +
-        lienDebut("reglages-station.html?port=" + encodeURIComponent(x.path) + "#ajout-recepteur", fr ? "Ajouter" : "Add") + "</div>";
+      if (!utiliser) utiliser = lienDebut("reglages-station.html?port=" + encodeURIComponent(x.path) +
+        "#ajout-recepteur", fr ? "Ajouter" : "Add");
+      return '<div class="p proposition">' + esc(texte) + " " + utiliser + (x.observations ? "" : avertir(lg)) + "</div>";
     }).join("");
   }
   function sortiesCoupees(st) {
@@ -675,12 +680,13 @@
     try {
       var r = await Promise.all([o.api("/api/vigie"), o.api("/api/status"), o.api("/api/settings")]);
       var p = cherche(r[2].pipelines, cible.pipeline);
+      if (actionStation !== "envoi") return;
       if (!p || p.enabled === false || o.muet()) throw new Error();
       var resultat;
       if (remplacer) {
         var valable = remplacements(r[0], r[1], r[2]).some(function (c) {
           return c.pipeline === cible.pipeline && c.index === cible.index && c.device === cible.device &&
-            c.baud === cible.baud && c.avant === cible.avant;
+            c.baud === cible.baud && c.avant === cible.avant && c.regler === cible.regler;
         });
         if (!valable) throw new Error();
         resultat = await o.api("/api/vigie/settings/apply", { methode: "POST", corps: { changes: [
@@ -695,8 +701,13 @@
           op: "output_enable", pipeline: cible.pipeline, index: cible.index, enabled: true
         } } });
       }
-      if (!resultat || !resultat.applied) throw new Error();
-      actionStation = "relance";
+      if (actionStation !== "envoi") return;
+      if (!resultat || resultat.applied !== true) throw new Error();
+      if (remplacer && cible.regler) {
+        actionStation = null;
+        reglageRx = { pipeline: cible.pipeline, index: cible.index, path: cible.device, baud: cible.baud, regler: true };
+        attendreRelance(reglageRx);
+      } else actionStation = "relance";
     } catch (_) { actionStation = "erreur"; }
     o.rendre();
   }
@@ -740,7 +751,7 @@
         e.kind !== "serial" || !e.device || !Number.isInteger(e.baud) || e.baud <= 0) return null;
     var recu = (vg.receiver_inputs || []).find(function (x) { return x.pipeline === id && x.index === index; });
     return { pipeline: id, index: index, path: e.device, baud: e.baud, nom: i.label || id,
-      donnees: donnees(entree) && (!recu || recu.data), mesures: recu ? recu.observations : mesures(p),
+      absente: entree.state === "absent", donnees: donnees(entree) && (!recu || recu.data), mesures: recu ? recu.observations : mesures(p),
       attente: pending(vg, id, index, e.baud), modele: (i.receiver || {}).model };
   }
   function entreesReglage(vg, st, s) {
@@ -749,7 +760,7 @@
     (st.pipelines || []).forEach(function (p) {
       (p.inputs || []).forEach(function (_, index) {
         var c = serie(vg, st, s, p.id, index);
-        if (!c || (c.mesures && (!c.attente || (p.active_input != null && p.active_input !== index)))) return;
+        if (!c || c.absente || (c.mesures && (!c.attente || (p.active_input != null && p.active_input !== index)))) return;
         c.enregistrer = c.mesures && c.attente;
         liste.push(c);
       });
@@ -889,20 +900,23 @@
       c.satellites = Number.isInteger(r.satellites) && r.satellites > 0 ? r.satellites : null;
     } else echecRx(c, r.code || "not_confirmed");
   }
+  function attendreRelance(c) {
+    c.etape = "relance";
+    c.ajout = false;
+    relance = { regler: c.regler, debut: Date.now() };
+  }
   async function relancerAvec(c, o, change) {
     var r = await o.api("/api/settings/apply", { methode: "POST", corps: { change: change } });
     if (!r || r.applied !== true) { echecRx(c); return; }
     if (!c.abandon) {
       c.baud = change.baud || c.baud;
-      c.etape = "relance";
-      c.ajout = false;
-      relance = { regler: c.regler, debut: Date.now() };
+      attendreRelance(c);
     }
   }
   async function verifierEntree(c, o) {
     var etat = await Promise.all([o.api("/api/vigie"), o.api("/api/status"), o.api("/api/settings")]);
     var e = serie(etat[0], etat[1], etat[2], c.pipeline, c.index);
-    if (reglageRx !== c || c.abandon || o.muet() || !e || e.path !== c.path || e.baud !== c.baud) {
+    if (reglageRx !== c || c.abandon || o.muet() || !e || e.absente || e.path !== c.path || e.baud !== c.baud) {
       echecRx(c, "changed"); return null;
     }
     return e;
@@ -991,6 +1005,7 @@
     if (reglageRx) reglageRx.abandon = true;
     reglageRx = null;
     relance = null;
+    actionStation = null;
   });
   function ajouterRecepteur(main, d, o) {
     main.querySelectorAll("[data-utiliser]").forEach(function (b) {
@@ -1171,7 +1186,7 @@
     }
     var reprise = relance && reglageRx && reglageRx.regler;
     if (relance && (o.muet() || !premier || !info(premier).id ||
-        (reprise && (!pg.cible || pg.cible.path !== reglageRx.path || pg.cible.baud !== reglageRx.baud)))) {
+        (reprise && (!pg.cible || pg.cible.absente || pg.cible.path !== reglageRx.path || pg.cible.baud !== reglageRx.baud)))) {
       return '<section class="p reponse reponse-neutre" data-relance><h1 class="h1">' +
         esc(relance.regler ? (lg === "fr" ? "Réglage en cours…" : "Configuring receiver…") :
           VigieVue.detection(lg, { state: "added" })) + "</h1></section>";

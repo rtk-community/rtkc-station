@@ -498,10 +498,14 @@ async function verifier(nav, lg, largeur) {
     sansMesures.inputs[0].state = "absent";
     s.vigie.demarrage = { masque: true };
     await relire();
-    assert.equal(await debutRx.count(), 1);
+    assert.equal(await debutRx.count(), 0, "une entrée absente ne peut pas être réglée");
     assert.deepEqual(s.ecritures, []);
     assert.doesNotMatch(await principal.innerText(), fr ? /Récepteur trouvé/ : /Receiver found/);
     assert.match(await accueil.innerText(), fr ? /câble/ : /cable/);
+    // La vérification de cible reste testée sur un appareil présent et silencieux.
+    sansMesures.inputs[0].state = "silent";
+    await relire();
+    assert.equal(await debutRx.count(), 1);
     s.ouverture = { ...voie, device: "/dev/autre" };
     await debutRx.click();
     await panneau.locator("[role=alert]").waitFor();
@@ -529,13 +533,53 @@ async function verifier(nav, lg, largeur) {
     assert.deepEqual(chemins(), []);
     const remplacer = principal.locator("[data-remplacer]");
     assert.match(await remplacer.innerText(), fr ? /Utiliser ce récepteur pour base/ : /Use this receiver for base/);
-    assert.equal(await principal.locator('.proposition a[href*="#ajout-recepteur"]').count(), 1);
+    assert.equal(await debutRx.count(), 0);
+    assert.equal(await principal.locator('.proposition a[href*="#ajout-recepteur"]').count(), 0,
+      "un remplacement ne crée pas de deuxième récepteur");
     await double(remplacer);
     await principal.locator("[data-action-station][role=status]").filter({ hasText: /redémarre|restarting/ }).waitFor();
     assert.deepEqual(s.ecritures, [["/api/vigie/settings/apply", { changes: [
       { op: "input_set", pipeline: "base", index: 0, device: b.path },
       { op: "input_baud", pipeline: "base", index: 0, baud: b.baud }
     ] }]]);
+    // Le port de remplacement ne fournit que du NMEA. Hors première installation il n’a pas de « reason ».
+    const nouveau = { kind: "serial", device: b.path, baud: 115200 };
+    for (const mesuresAuRetour of [false, true]) {
+      s = simuler();
+      const ancienne = installer();
+      ancienne.inputs[0].state = "absent";
+      s.vigie.demarrage = null;
+      s.vigie.detectes = [{ state: "to_configure", path: nouveau.device, format: "nmea", baud: nouveau.baud, observations: false }];
+      await ouvrir("accueil.html");
+      assert.deepEqual(chemins(), []);
+      assert.equal(await debutRx.count(), 0);
+      assert.equal(await remplacer.count(), 1);
+      assert.equal(await principal.locator(".proposition button,.proposition a").count(), 1);
+      assert.match(await remplacer.innerText(), fr ? /régler.*base/i : /configure.*base/i);
+      assert.match(await principal.locator(".proposition").innerText(), fr ? /y compris une position fixe/ : /including a fixed position/);
+      await verifierVue();
+      await double(remplacer);
+      await principal.locator("[data-relance]").waitFor();
+      const adopter = ["/api/vigie/settings/apply", { changes: [
+        { op: "input_set", pipeline: "base", index: 0, device: nouveau.device },
+        { op: "input_baud", pipeline: "base", index: 0, baud: nouveau.baud }
+      ] }];
+      await relire();
+      assert.deepEqual(s.ecritures, [adopter], "aucune commande sur le port absent");
+      s.coupure = true;
+      await relire();
+      s.coupure = false;
+      s.vigie.detectes = [];
+      s.reglages.pipelines[0].inputs[0] = nouveau;
+      ancienne.inputs[0] = { state: "connecting", bytes: 580 };
+      s.vigie.receiver_inputs = [{ pipeline: "base", index: 0, data: true, observations: mesuresAuRetour }];
+      s.commandes = [{ ...okRx, model: "ublox_f9p", satellites: 8 }];
+      await relire();
+      await messageRx.filter({ hasText: mesuresAuRetour ? (fr ? /déjà des mesures/ : /already sending/) : /8 satellites/ }).waitFor();
+      await relire();
+      assert.deepEqual(s.ecritures, mesuresAuRetour ? [adopter] : [adopter, [ouverture, rapide],
+        [configurer, { input: nouveau, confirm: true }]]);
+    }
     // Sortie coupée par réglage. Elle seule peut être rallumée par son bouton.
     s = simuler();
     const eteinte = s.recevoir();

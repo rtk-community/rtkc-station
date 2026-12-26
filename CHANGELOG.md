@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Après restauration, l’Accueil propose aussi un récepteur de remplacement qui n’envoie que des phrases NMEA et cesse de viser l’ancien port absent.
+
 - Écoute automatique au débit du port. La Station balaie les vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
 
 - Récepteur : avant un enregistrement différé, la Station vérifie le modèle, l’identité et les réglages u-blox. Un réglage permanent confirmé dans Entretien retire la proposition de l’Accueil.
