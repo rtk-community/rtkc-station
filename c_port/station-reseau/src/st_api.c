@@ -2939,6 +2939,14 @@ static void not_ported(ctx_t *c, st_resp *out)
     err(out, 501, "not_ported", "route pas encore portée en C (lot A, tranche 2)", false);
 }
 
+/* Une relance ne doit pas couper une commande en cours sur le port série. */
+static bool reglage_en_cours(ctx_t *c, st_resp *out)
+{
+    if (!st_sd_maint_busy(c->a->sd)) return false;
+    err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
+    return true;
+}
+
 #include "../../station-appairage/src/st_api_apply.inc"
 #include "../../station-appairage/src/st_api_pairing.inc"
 

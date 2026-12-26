@@ -1416,10 +1416,7 @@ static void run_apply(rxjob *j)
         return;
     }
     config_dir(h, &dir);
-    if (open_rw(&r->input, cancel, &fd, &target, &e)) {
-        if (quick && r->save_only) pending_clear(dir.s, &r->input);
-        goto fail;
-    }
+    if (open_rw(&r->input, cancel, &fd, &target, &e)) goto fail;
     lk_t l = {fd, cancel};
     st_rxlink_ms io;
     if (quick && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) goto fail;
@@ -1434,8 +1431,6 @@ static void run_apply(rxjob *j)
         free(r->port);
         r->port = st_strdup(pending_str(saved, "port"));
         r->model = st_strdup(!strncmp(model, "ublox_", 6) ? "ublox_brut" : model);
-        const char *name = pending_str(saved, "backup");
-        if (name) backup_name = st_strdup(name);
         if (!r->port || !r->model || rx_profile(h, r, p, &e)) goto fail;
         st_rxlink_ms_init(&io, &l, lk_read, lk_write);
         if (!pending_matches(&io.link, saved, p, &e)) {
@@ -1443,6 +1438,8 @@ static void run_apply(rxjob *j)
             quick_result(j, nullptr, nullptr, 409, "receiver_changed", "récepteur ou réglage non confirmé", nullptr);
             goto out;
         }
+        const char *name = pending_str(saved, "backup");
+        if (name) backup_name = st_strdup(name);
         st_rxcmds none = {0};
         int check_err = 0;
         if (st_rx_apply_checked(&io.link, p->model, &none, &rep, &check_err)) goto fail;
@@ -1537,6 +1534,9 @@ static void run_apply(rxjob *j)
         err_alt_text(&e, &ee);
         goto fail;
     }
+    /* Le profil confirmé dans Entretien remplace le choix de l'Accueil,
+     * même s'il est temporaire ou si la réouverture au nouveau débit échoue. */
+    if (!quick && rep.completed && rep.n_steps) pending_clear(dir.s, &r->input);
     if (p->has_baud && rep.completed) {
         /* Le récepteur peut accuser à l'ancien débit, ou changer de débit avant : un silence n'est
          * pas un refus. Seul un refus explicite (ACK-NAK) arrête. */
@@ -1606,7 +1606,6 @@ static void run_apply(rxjob *j)
             has_new_baud = true;
         }
     }
-    if (!quick && r->persist && rep.completed) pending_clear(dir.s, &r->input);
     /* Utilisateur Septentrio accepté : rangé si demandé (jamais affiché ni journalisé). */
     bool login_saved = false;
     if (r->has_login && rep.n_steps && r->login_save && rep.steps[0].reply == ST_REPLY_ACK && p->cmds.n &&
@@ -1673,6 +1672,7 @@ static void run_apply(rxjob *j)
 oom:
     ge_ds_cat(&e, "mémoire épuisée");
 fail:
+    if (quick && r->save_only) pending_clear(dir.s, &r->input);
     if (quick && listen.observations)
         quick_result(j, model, nullptr, 200, nullptr, nullptr, nullptr);
     else if (quick)

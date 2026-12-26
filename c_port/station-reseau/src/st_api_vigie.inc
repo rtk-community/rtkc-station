@@ -531,11 +531,7 @@ static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *
  * /api/settings/apply (même forme), appliqués dans l'ordre et écrits en une fois. */
 static void reglages_many(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
-    if (st_sd_maint_busy(c->a->sd)) {
-        err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
-        return;
-    }
+    if (need_login(c, out) || reglage_en_cours(c, out)) return;
     sj *b = reglages_corps(c, out, 65536);
     if (!b) return;
     const sj *l = sj_get(b, "changes");
@@ -721,6 +717,7 @@ static void journal_reglages(const char *dir, const char *level, const char *tit
 /* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */
 static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir)
 {
+    if (reglage_en_cours(c, out)) return false;
     uint8_t *f;
     size_t n = 0;
     sj *b = resto_corps(c, out, &f, &n);
@@ -870,7 +867,7 @@ static size_t reglages_secrets_effaces(const char *config_path)
  * de l'ancien station.toml reste dans la liste des copies. */
 static void reglages_reset(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
+    if (need_login(c, out) || reglage_en_cours(c, out)) return;
     sj *b = reglages_corps(c, out, 4096);
     if (!b) return;
     bool confirm = false;

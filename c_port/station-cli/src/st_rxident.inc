@@ -3,7 +3,6 @@
  * La liaison fournie par l'appelant reste la seule voie de lecture et
  * d'écriture. Aucune commande de réglage, de connexion ou de redémarrage. */
 #include "station/st_firmware_unicore.h"
-
 #include "station/st_update.h"
 
 /* Seule l'empreinte du couple produit / numéro reste dans le dossier privé.
@@ -40,8 +39,9 @@ static void rxid_psn(rx_identity *id, ge_sv line)
         if (!p || end - p < 3 || p[1] != '"') return;
         const char *start = p + 2;
         p = memchr(start, '"', (size_t)(end - start));
-        if (!p || ++p == end || *p != ',') return;
-        fields[i] = ge_sv_of(start, (size_t)(p - 1 - start));
+        if (!p || p + 1 == end || p[1] != ',') return;
+        fields[i] = ge_sv_of(start, (size_t)(p - start));
+        p++;
     }
     rxid_serial(id, fields[0], fields[3]);
 }
@@ -160,6 +160,7 @@ static int rxid_ubx(st_rxlink *io, const char **modele, rx_identity *identity, g
                 if (!identity) {
                     *modele = rxid_ubx_modele(p, n);
                 } else if ((n == 9 && p[0] == 1) || (n == 10 && p[0] == 2)) {
+                    /* SEC-UNIQID v1 et v2 : 3 octets réservés, puis 40 ou 48 bits. */
                     bool nonzero = false, valid = false;
                     for (size_t i = 4; i < n; ++i) {
                         nonzero |= p[i] != 0;

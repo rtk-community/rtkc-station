@@ -154,14 +154,17 @@ static int current_mode(rx_listen *s, bool mosaic)
                 if (ge_sv_starts_with(line, "PVTMode, Rover,") || ge_sv_eq(line, "PVTMode, Static, , auto"))
                     result = 0;
                 else if (ge_sv_starts_with(line, "PVTMode, Static,")) result = 1;
+                else result = 2;
             } else {
                 if (!ge_sv_starts_with(line, "#MODE,")) continue;
                 const char *m = memchr(line.p, ';', line.n);
-                if (!m) continue;
+                if (!m) { result = 2; break; }
                 ge_sv mode = ge_sv_of(m + 1, (size_t)(line.p + line.n - m - 1));
-                if (ge_sv_starts_with(mode, "MODE ROVER ") || ge_sv_starts_with(mode, "MODE BASE TIME,"))
+                if (ge_sv_starts_with(mode, "MODE ROVER ") || ge_sv_starts_with(mode, "MODE BASE TIME,") ||
+                    ge_sv_starts_with(mode, "MODE BASE TIME "))
                     result = 0;
-                else if (ge_sv_starts_with(mode, "MODE BASE")) result = 1;
+                else if (ge_sv_starts_with(mode, "MODE BASE,") || ge_sv_starts_with(mode, "MODE BASE ")) result = 1;
+                else result = 2;
             }
             if (result >= 0) break;
         }
@@ -197,6 +200,11 @@ static bool quick_profile(rxjob *j, st_rxlink *io, rx_listen *s, const char **mo
     } else {
         int mode = current_mode(s, !strcmp(*model, "septentrio_mosaic"));
         if (!listening_ok(s)) return false;
+        if (mode == 2) {
+            quick_result(j, *model, nullptr, 422, "unknown_mode",
+                         "Mode du récepteur non reconnu. Aucun réglage envoyé.", nullptr);
+            return false;
+        }
         if (mode) {
             quick_result(j, *model, nullptr, 422, mode > 0 ? "fixed_position" : "no_response",
                          mode > 0 ? "position fixe conservée" : "mode du récepteur non confirmé", nullptr);

@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Une restauration, une remise à zéro ou une relance après appairage attend la fin du réglage. La Station reconnaît les deux écritures du mode temporaire Unicore et signale les modes inconnus sans envoyer de profil.
+
 - Les essais d’installation vérifient également les contrôles du premier démarrage de l’image.
 
 - Sans session en local, effacer l’identifiant Telegram ou le compte SMTP retire uniquement le réglage choisi.

@@ -66,7 +66,7 @@ REPRISES = {**{k: v[0] for k, v in ECHANGES.items()}, 'arret': 'um980', 'arret-u
             'cles-modifiees': 'f9p', 'cles-incompletes': 'f9p',
             'serie-absente': 'f9p', 'serie-tronquee': 'f9p', 'serie-absente-um': 'um980',
             'serie-absente-mosaic': 'mosaic',
-            'entretien-ubx': 'f9p', 'entretien-um': 'um980', **SANS_SERIE}
+            'entretien-ubx': 'f9p', 'entretien-um': 'um980', 'entretien-temporaire': 'um980', **SANS_SERIE}
 
 
 def verifier(ok, detail):
@@ -110,6 +110,8 @@ class Recepteur(Banc.Faux):
         self.cles_lues = set()
         self.numero = '' if cas in SANS_SERIE else '3081234'
         self.port = 'COM2' if modele == 'um982' else 'COM1'
+        self.mode = {'fixe': 'BASE', 'mode-virgule': 'BASE TIME,300,2', 'mode-espace': 'BASE TIME 300 2',
+                     'mode-inconnu': 'HEADING2 FIXLENGTH'}.get(cas, 'ROVER SURVEY')
         self.tronquer = False
         self.cles = CLES_UART1 if cas.startswith('uart') else CLES_USB
         self.trace, self.valeurs, self.erreur = [], {}, None
@@ -180,6 +182,8 @@ class Recepteur(Banc.Faux):
                 return 'entretien' if self.entretien else 'enregistrement'
             verifier(ligne == b'UNLOG ' + port or re.fullmatch(rb'MODE BASE TIME \d+ 2', ligne) or
                      re.fullmatch(rb'RTCM\d+ ' + port + rb' [0-9.]+', ligne), 'commande Unicore hors profil')
+            if self.cas == 'mode-reessayer' and ligne.startswith(b'MODE '):
+                self.mode = ligne[5:].decode('ascii')
         else:
             verifier(self.modele == 'mosaic', 'commande texte hors profil')
             if ligne == b'exeCopyConfigFile, Current, Boot':
@@ -204,9 +208,9 @@ class Recepteur(Banc.Faux):
                 self.ecrire(Banc.ubx(0x27, 0x03, charge[:-1] if self.tronquer else charge))
             return
         if data == b'MODE\r\n':
+            verifier(self.modele.startswith('um'), 'mode demandé hors Unicore')
             self.trace.append('mode')
-            mode = 'BASE' if self.cas == 'fixe' else 'ROVER SURVEY'
-            self.ecrire(f'#MODE,81,GPS,FINE,2230,547967000,0,0,18,518;MODE {mode},*1B\r\n'.encode())
+            self.ecrire(f'#MODE,81,GPS,FINE,2230,547967000,0,0,18,518;MODE {self.mode},*1B\r\n'.encode())
             return
         if data == b'getPVTMode\r\n':
             self.trace.append('mode')
@@ -286,6 +290,8 @@ class Recepteur(Banc.Faux):
                     self.tampon = self.lecture(self.tampon + data)
                     continue
                 instant = time.monotonic()
+                if self.cas == 'double' and self.suspendre.is_set():
+                    continue
                 if instant < prochaine:
                     continue
                 prochaine = instant + 0.2
@@ -297,7 +303,7 @@ class Recepteur(Banc.Faux):
                         self.trace.append('mesures')
                     continue
                 if self.cas in ('deja', 'sans-clic') or (self.cas == 'lent' and not self.suspendre.is_set()) or (
-                        regle and self.cas not in REPRISES and self.cas not in ('sans-mesures', 'refus')):
+                        regle and self.cas not in REPRISES and self.cas not in ('sans-mesures', 'mode-reessayer', 'refus')):
                     vide = self.cas == 'rawx-vide'
                     self.ecrire(mesures_brutes(vide) if self.ublox else Banc.msm7(int(time.time())) + self.autres)
                     marque = 'époque vide' if vide else 'mesures'
@@ -425,15 +431,28 @@ def interroger(proc, port, rx, demande, token):
 
     if rx.cas != 'double' and rx.cas not in REPRISES:
         return action()
+    if rx.cas == 'double':
+        # La vérification attend les mesures jusqu'au dernier contrôle.
+        rx.suspendre.set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as groupe:
         clic = groupe.submit(action)
         verifier(rx.premier_envoi.wait(25), 'aucun réglage temporaire avant la deuxième action')
         if rx.cas == 'double':
-            erreur(action(), 'busy', 409)
-            change = {'op': 'station_name', 'name': 'Autre'}
-            for route, champ in [('/api/settings/apply', {'change': change}),
-                                  ('/api/vigie/settings/apply', {'changes': [change]})]:
-                erreur(requete(port, route, champ), 'maintenance_busy', 409)
+            try:
+                erreur(action(), 'busy', 409)
+                change = {'op': 'station_name', 'name': 'Autre'}
+                ecarts = []
+                for route, champ in [('/api/settings/apply', {'change': change}),
+                                      ('/api/vigie/settings/apply', {'changes': [change]}),
+                                      ('/api/pairing/restart', {}),
+                                      ('/api/vigie/restauration/appliquer', {}),
+                                      ('/api/vigie/reset', {'confirm': True})]:
+                    st, reponse = requete(port, route, champ)
+                    if st != 409 or reponse.get('code') != 'maintenance_busy':
+                        ecarts.append((route, st, reponse.get('code')))
+                verifier(not ecarts, ('maintenance_busy attendu', ecarts))
+            finally:
+                rx.suspendre.clear()
             return clic.result()
         verifier(rx.profil_termine.wait(8), 'profil temporaire incomplet')
         arreter(proc)
@@ -523,6 +542,19 @@ def epreuve(proc, port, rx, autre, dossier):
         return
     st, v = rep
     verifier(requete(port, '/api/maintenance')[1]['open'] is False, 'maintenance laissée ouverte')
+    if cas == 'mode-reessayer':
+        erreur(rep, 'no_measurements', 422)
+        verifier(rx.mode == 'BASE TIME 300 2' and 'réglage' in rx.trace and 'enregistrement' not in rx.trace,
+                 ('mode temporaire attendu', rx.trace))
+        # Le simulateur répond au deuxième MODE avec la commande exacte
+        # qu'il a reçue au premier essai. Les mesures reviennent après envoi.
+        rx.derniere_ecriture = None
+        rx.trace.clear()
+        rx.cas = 'mode-espace'
+        token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
+        st, v = requete(port, ROUTE, demande, token)
+        verifier(not requete(port, '/api/maintenance')[1]['open'], 'maintenance ouverte après nouvel essai')
+        verifier(not requete(port, '/api/vigie')[1]['receiver_pending'], 'premier essai toujours à enregistrer')
     if cas in ('deja', 'lent', 'dix', 'trente'):
         verifier(st == 200 and v.get('already') is True and not v.get('persist'), (st, v.get('code')))
         verifier('mesures' in rx.trace, 'mesures non émises')
@@ -530,6 +562,10 @@ def epreuve(proc, port, rx, autre, dossier):
     elif cas in ('fixe', 'fixe-mosaic'):
         erreur(rep, 'fixed_position', 422)
         verifier('mode' in rx.trace and 'réglage' not in rx.trace, rx.trace)
+    elif cas == 'mode-inconnu':
+        erreur(rep, 'unknown_mode', 422)
+        verifier(rx.trace == ['VERSIONA', 'mode'] and not v.get('completed') and not v.get('persist'), rx.trace)
+        verifier(not requete(port, '/api/vigie')[1]['receiver_pending'], 'aucune marque pour un mode inconnu')
     elif cas.startswith('uart') and debit(cas) < 115200:
         erreur(rep, 'slow_link', 422)
         verifier('réglage' not in rx.trace, rx.trace)
@@ -559,6 +595,8 @@ def epreuve(proc, port, rx, autre, dossier):
         codes = ('command_refused',) if cas == 'refus' else ('receiver',)
         verifier(st == 502 and v['code'] in codes and v['completed'] is False and v['persist'] is False, (st, v.get('code')))
     else:
+        if cas in ('mode-espace', 'mode-virgule', 'mode-reessayer'):
+            verifier(rx.trace[:3] == ['VERSIONA', 'mode', 'réglage'], rx.trace)
         if cas == 'reprise-mosaic':
             erreur(rep, 'login_required_mosaic', 403)
             verifier(v.get('save_only') is True and rx.trace[-2:] == ['mesures', 'enregistrement refusé'], rx.trace)
@@ -659,13 +697,16 @@ def apres_relance(port, rx, cas):
     if cas.startswith('entretien-'):
         rx.entretien = True
         token = requete(port, '/api/maintenance/open', {'pipeline': 'base', 'input': 0})[1]['token']
-        choix = {'input': entree, 'confirm': True, 'persist': True, 'rate_hz': 5 if rx.ublox else 1,
+        permanent = cas != 'entretien-temporaire'
+        choix = {'input': entree, 'confirm': True, 'persist': permanent, 'rate_hz': 5 if rx.ublox else 1,
                  'model': 'ublox_brut' if rx.ublox else 'unicore_um980', 'port': 'usb' if rx.ublox else 'uart1'}
         st, bilan = requete(port, '/api/setup/receiver/apply', choix, token)
         rx.controler()
-        verifier(st == 200 and bilan.get('completed') and bilan.get('persist') and bilan['not_sent'] == 0,
+        verifier(st == 200 and bilan.get('completed') and bilan.get('persist') is permanent and bilan['not_sent'] == 0,
                  ('Entretien non confirmé', st, bilan.get('code')))
-        verifier(rx.trace[debut:].count('entretien') == 1, rx.trace)
+        verifier(rx.trace[debut:].count('entretien') == int(permanent), rx.trace)
+        if not permanent:
+            verifier('réglage' in rx.trace[debut:] and 'enregistrement' not in rx.trace[debut:], rx.trace)
         if rx.ublox:
             verifier(rx.values[CLE_PERIODE] == 200 and rx.cles_lues == CLES_USB, 'profil à 5 Hz absent')
         verifier(requete(port, '/api/maintenance/close', {'token': token})[0] == 200, 'fermeture Entretien')
@@ -756,6 +797,7 @@ def scenario(programme, cas, modele):
 CAS = {**{k: k for k in MODELES}, 'garde': 'um980', 'sans-clic': 'um980', 'deja': 'x20p', 'nmea': 'um980',
        'muet': 'muet', 'inconnu': 'inconnu', 'port': 'x20p', 'refus': 'f9p', 'debranche': 'um980',
        **REPRISES, 'double': 'um982', 'sans-mesures': 'um980', 'rawx-vide': 'f9p', 'utilisateur': 'mosaic', 'reprise-mosaic': 'mosaic',
+       'mode-inconnu': 'um982', 'mode-espace': 'um980', 'mode-virgule': 'um980', 'mode-reessayer': 'um980',
        'debit': 'um980', 'dix': 'um980', 'trente': 'um980', 'quatorze': 'um980',
        'uart115': 'f9p', 'ferme': 'um980', 'avant-envoi': 'um980', 'uart9': 'f9p', 'uart38': 'x20p', 'usb38': 'f9p', 'fixe': 'um980', 'fixe-mosaic': 'mosaic', 'retour': 'x20p', 'tardif': 'um980', 'lent': 'um980', 'lecture-partielle': 'f9p', 'sauvegarde-refusee': 'x20p'}
 

@@ -27,7 +27,9 @@ de réglages » ouvre un aperçu d'un fichier de Station ou d'un `settings.conf`
 ([guide](../guides/sauvegarde-station.md)). Si un récepteur arrive entre l'aperçu et votre
 accord, relisez l'aperçu avant de confirmer à nouveau.
 
-Une Station neuve écoute les ports série disponibles. Elle ajoute le premier récepteur
+Une Station neuve écoute chaque port à sa vitesse actuelle. Elle essaie les autres
+vitesses uniquement si le port est muet et si elle peut vérifier qu’il est libre.
+Elle ajoute le premier récepteur
 qui fournit les observations attendues et redémarre pour enregistrer les mesures au format
 RINEX 3.04, un fichier par jour au pas de 30 secondes. Si vous connaissez déjà la position,
 indiquez-la dans la page. Sinon,
@@ -77,10 +79,17 @@ coordonnée. La Station attend les mesures pendant une minute au maximum avant
 d’enregistrer le réglage dans le récepteur. Elle reprend la lecture à la fin
 de l’opération, même si vous fermez la page.
 
-Si les mesures arrivent plus tard ou après une interruption, choisissez
-**Enregistrer dans le récepteur** sur l’Accueil. La Station vérifie à nouveau
-les mesures avant de demander l’enregistrement. En attendant, les réglages
-temporaires peuvent être perdus si le récepteur est éteint.
+Si les mesures arrivent plus tard ou après une interruption, l’Accueil peut
+proposer **Enregistrer dans le récepteur**. La Station vérifie à nouveau
+le modèle, l’identité du récepteur et les mesures. Sur u-blox, elle relit aussi
+les réglages temporaires. Si elle ne peut pas les confirmer ou si le récepteur
+a changé, elle retire la proposition et ne demande aucun enregistrement.
+Un réglage confirmé dans **Entretien** retire aussi cette proposition.
+Les réglages temporaires peuvent disparaître dès que le récepteur est éteint.
+
+Après une restauration, si le port d’origine est absent, l’Accueil propose
+d’adopter le récepteur de remplacement. S’il émet uniquement des phrases
+NMEA, le réglage suit le changement de port après votre accord.
 
 Sur u-blox, **Revenir aux réglages d’avant** est disponible si la Station a pu
 lire et sauvegarder toutes les valeurs concernées avant l’envoi. Les autres

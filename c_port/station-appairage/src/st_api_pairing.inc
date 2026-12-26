@@ -536,7 +536,7 @@ static void pairing_cancel(ctx_t *c, st_resp *out)
 
 static void pairing_restart(ctx_t *c, st_resp *out)
 {
-    if (!pairing_action(c, out)) return;
+    if (!pairing_action(c, out) || reglage_en_cours(c, out)) return;
     st_api *a = c->a;
     if (a->pairing_busy) {
         err(out, 409, "pairing_busy", "appairage en cours", true);
