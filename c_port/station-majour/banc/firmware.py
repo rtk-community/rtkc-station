@@ -177,7 +177,8 @@ class Sept:
                         if pending:
                             del rec[len(rec) - len(pending):]
                         # « jusquau_bout » (rxjob.py) : le fichier entier est arrivé avant la coupure ; le
-                        # nombre d'octets que la Station annonce ne dépend plus du moment de la coupure.
+                        # nombre d'octets que la Station annonce ne dépend plus du moment de la coupure. Sans
+                        # lui, coupure tout de suite : `fichier_recu` compte ce qui a été lu, rien de plus.
                         self.fichier_recu = len(got) + len(pending)
                         while self.c.get('jusquau_bout') and self.fichier_recu < len(self.expected):
                             d = conn.recv(65536)

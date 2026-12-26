@@ -193,15 +193,22 @@
    "bancs": ["majour-rxjob"],
    "genre": "écart voulu",
    "nom": "coupure pendant l'envoi",
-   "raison": "scénario sept-coupure seulement : la liaison tombe alors que le fichier est parti ; le Rust rapporte « rien n'a été envoyé », état refused, ce qui est faux ; le C rapporte « mise à jour interrompue après au moins N octets (cause), vérifier le récepteur », état failed. Au rejeu, l'outil coupure du banc vérifie les deux phrases et les deux états, une fois chacun dans l'état, le rapport au hub et le résultat gardé, avec N égal aux octets du fichier reçus par le faux récepteur, contrôles jugés en direct ; tout le reste est comparé à la référence",
-   "source": "station-majour/banc/rxjob.py, coupure ; station-majour/src/st_rxjob.c, interrupted_result ; commit 7f4a39e"
+   "raison": "scénarios sept-coupure et sept-coupure-milieu seulement : la liaison tombe pendant l'envoi du fichier (sept-coupure : 5 000 octets, tous arrivés ; sept-coupure-milieu : 16 Mio, coupés dès que 1 000 octets au moins sont lus) ; le Rust rapporte « rien n'a été envoyé », état refused, ce qui est faux ; le C rapporte « mise à jour interrompue après au moins N octets (cause), vérifier le récepteur », état failed. Au rejeu, l'outil coupure du banc vérifie les deux phrases et les deux états, une fois chacun dans l'état, le rapport au hub et le résultat gardé, avec N égal aux octets du fichier reçus par le faux récepteur (sept-coupure) ; pour sept-coupure-milieu, où N change à chaque passage, l'outil au_milieu exige le même N aux trois endroits, au moins égal aux octets lus par le faux récepteur et strictement inférieur à la taille du fichier, puis N est nommé « <n> » ; contrôles jugés en direct ; tout le reste est comparé à la référence",
+   "source": "station-majour/banc/rxjob.py, coupure et au_milieu ; station-majour/src/st_rxjob.c, interrupted_result ; commit 7f4a39e"
   },
   {
    "bancs": ["majour-rxjob"],
    "genre": "auto-essai",
    "nom": "coupure",
-   "raison": "contre-épreuves de l'outil coupure sur des états fabriqués par le banc, sans Station (vrai couple ramené ; ancien texte, autre nombre d'octets, autre cause, autre état, autre champ, Rust au nouveau texte : en écart) ; jugées en direct",
+   "raison": "contre-épreuves de l'outil coupure sur des états fabriqués par le banc, sans Station (vrai couple ramené ; ancien texte, autre nombre d'octets, autre cause, autre état, autre champ, Rust au nouveau texte : en écart) et de l'outil au_milieu (vrai relevé accepté ; fichier entier annoncé, moins que lu, rien lu, autre nombre au hub, ancien texte, autre cause, autre état : en écart) ; jugées en direct",
    "source": "station-majour/banc/rxjob.py, essai_coupure"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "pas encore dans la référence",
+   "nom": "sept-coupure-milieu",
+   "raison": "scénario ajouté après le gel : la référence n'a pas de relevé du Rust. Joué en Rust contre C par banc-station-majour ; au rejeu, joué par la Station C aux deux places et jugé en direct (les deux places d'accord, phrase, cause, état failed et bornes du nombre d'octets vérifiés à chaque place) ; à retirer au prochain gel, qui l'écrira",
+   "source": "station-majour/banc/rxjob.py, main et au_milieu"
   },
   {
    "bancs": ["chaines"],

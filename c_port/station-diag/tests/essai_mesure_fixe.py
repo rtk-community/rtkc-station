@@ -40,7 +40,8 @@ df -P "$plein" | tail -n 1 > "$dossier/df.txt"
 ST_ORACLE_SEULS=system "$@" "$oracle" > "$dossier/corpus-system.txt"
 grep '^sd_storage	' "$dossier/corpus-system.txt" > "$dossier/corpus-storage.txt" || true
 set +e
-"$@" "$test" -q "$dossier/corpus-storage.txt" > "$dossier/test.txt" 2>&1
+# corpus sans cas du moteur des agents, déclaré (sinon les 48 sont exigés : h_agents.c)
+SD_AGENTS_CAS=0 "$@" "$test" -q "$dossier/corpus-storage.txt" > "$dossier/test.txt" 2>&1
 echo $? > "$dossier/test-code.txt"
 '''
 

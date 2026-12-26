@@ -115,7 +115,8 @@ asan-station-diag: corpus-station-diag station-rust-diag
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # valgrind : au plus SDVG_N cas de chaque fonction (tous passent sous AddressSanitizer), les
-# scénarios longs (lignes de base, archives) réduits à SDVG_LONG ; puis le banc HTTP avec
+# scénarios longs (lignes de base, archives) réduits à SDVG_LONG, déclaré au programme d'essai
+# (SD_AGENTS_CAS : sinon il exige les 48 cas du moteur des agents) ; puis le banc HTTP avec
 # l'exécutable C sous valgrind.
 SDVG_N    ?= 300
 SDVG_LONG ?= 4
@@ -123,7 +124,7 @@ valgrind-station-diag: corpus-station-diag station-rust-diag
 	@command -v valgrind >/dev/null || { echo "valgrind absent"; exit 1; }
 	$(MAKE) -s BUILD=$(SDBUILD)/vg OPT="-O1 -g" station-diag
 	awk -F '\t' 'n[$$1]++ < (($$1 ~ /^sd_(pilier|backup_archive|ag_engine)$$/) ? $(SDVG_LONG) : $(SDVG_N))' $(SDCORPUS) > $(SDBUILD)/corpus-station-diag-vg.txt
-	$(SDENV) $(SDMESURE) valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+	$(SDENV) SD_AGENTS_CAS=$(SDVG_LONG) $(SDMESURE) valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
 		--trace-children=no --child-silent-after-fork=yes \
 		$(SDBUILD)/vg/test_station_diag -q $(SDBUILD)/corpus-station-diag-vg.txt
 	@set -e; d=$(CURDIR)/$(SDBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \

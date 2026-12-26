@@ -338,6 +338,7 @@ static void report_out(sb_t *out, const st_ag_report *r)
 #define CASTER_INTERNET " ; l'accès internet de la station fonctionne (d'autres sorties sont reliées)"
 #define HUB_BOUGE "le contrôle de position du hub conclut à une antenne déplacée"
 
+enum { MOTEUR_CAS = 48 }; /* cas sd_ag_engine du corpus entier */
 static struct {
     unsigned cas, cas_sortie, cas_hub;
     unsigned long long pas_sortie, pas_hub;
@@ -600,14 +601,28 @@ static bool diags_du_rust(const st_ag_obs *o, const st_ag_finding *f, size_t nf,
 void c_agents_ecarts(void);
 void c_agents_ecarts(void)
 {
-    if (!ecarts_moteur.cas) return;
+    /* Corpus entier : 48 cas, dont 4 et 11 avec un écart voulu. Un passage qui n'en joue qu'une partie le
+     * déclare : SD_AGENTS_CAS=<cas sd_ag_engine attendus> (valgrind : diag.mk ; aucun corpus : --c-seul,
+     * essai_mesure_fixe.py). Le nombre déclaré est exigé lui aussi. */
+    unsigned attendus = MOTEUR_CAS;
+    const char *declare = getenv("SD_AGENTS_CAS");
+    if (declare) {
+        char *fin = nullptr;
+        unsigned long v = strtoul(declare, &fin, 10);
+        bool lu = *declare >= '0' && *declare <= '9' && !*fin;
+        C_CHECK(lu, "moteur : SD_AGENTS_CAS illisible");
+        if (lu && v < MOTEUR_CAS) attendus = (unsigned)v;
+    }
+    C_CHECK(ecarts_moteur.cas == attendus, "moteur : nombre de cas joués");
+    if (attendus == MOTEUR_CAS)
+        C_CHECK(ecarts_moteur.cas_sortie == 4 && ecarts_moteur.cas_hub == 11, "moteur : compte des écarts voulus");
+    else
+        printf("moteur des agents : passage partiel déclaré, %u cas sur %d (compte des écarts voulus non contrôlé)\n",
+               attendus, MOTEUR_CAS);
     printf("moteur des agents, écarts voulus contrôlés : sortie seule inaccessible, %u cas (%llu pas) ; verdict du hub, "
            "%u cas (%llu pas) ; %u cas joués\n",
            ecarts_moteur.cas_sortie, ecarts_moteur.pas_sortie, ecarts_moteur.cas_hub, ecarts_moteur.pas_hub,
            ecarts_moteur.cas);
-    /* corpus entier (valgrind n'en joue qu'une partie) */
-    if (ecarts_moteur.cas == 48)
-        C_CHECK(ecarts_moteur.cas_sortie == 4 && ecarts_moteur.cas_hub == 11, "moteur : compte des écarts voulus");
 }
 
 static bool h_engine(tr_t *in, sb_t *out)
