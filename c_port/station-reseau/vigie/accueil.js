@@ -512,8 +512,10 @@
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
-    html = conseil + html;
-    if (!o.muet()) { html = Vigie.rappelMotsDePasse(lg, pg.mdp, true) + html; }
+    var avis = o.muet() ? [] : st.hub_notices || [];
+    var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
+    var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
+    html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
@@ -523,7 +525,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -541,6 +543,9 @@
       if (nDiff < n) { titres = t.subPartiel(nDiff, n) + (titres ? " " + titres : ""); }
       h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
     } else { h1 = t.h1err; sub = t.subErr(n, sans); }
+    var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
+    if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
+      (lg === "fr" ? "Le hub ne sert plus cette base." : "The hub no longer serves this base."); }
     var actions = "";
     if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
@@ -945,7 +950,7 @@
 
   // Liste des alertes illisible (connues faux) : jamais « 0 en cours » ni « Aucune alerte » ; « inconnu »
   // et la raison (D6, D7).
-  function alertesPanneau(lg, al, jr, panne, connues, conseil) {
+  function alertesPanneau(lg, al, jr, panne, connues, conseil, suite, total) {
     var t = T[lg], body;
     var entrees = jr && Array.isArray(jr.entries) ? jr.entries.slice() : [];
     entrees.sort(function (x, y) { return String(y.at_utc).localeCompare(String(x.at_utc)); });
@@ -975,8 +980,9 @@
       return [quand(Date.parse(x.at_utc), lg), String(x.title || ""), k];
     });
     if (!rows.length) { rows = [["—", t.journalVide, "mut"]]; }
-    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? (conseil && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length)) : t.alertesInconnues) + "\n" +
-      '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div>\n" +
+    if (total && connues && !al.length && !conseil) { body = ""; }
+    return '<section class="p c7"' + (suite ? ' id="alertes" tabindex="-1"' : "") + '>' + panelHead("bell", t.alertes, connues ? (conseil && !total && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length + total)) : t.alertesInconnues) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:12px">' + suite + body + "</div>\n" +
       '<div style="margin-top:18px"><div style="font-size:12.500px;color:var(--mut);margin-bottom:6px">' + esc(t.journal) + "</div>" + journal(rows) + "</div></section>";
   }
 
@@ -1029,6 +1035,7 @@
   function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
 
   function brancher(main, d, o) {
+    AvisStation.brancher(main, d, o);
     if (!main) { return; }
     if (!rendre) { montrerDetail(); }
     rendre = o.rendre;

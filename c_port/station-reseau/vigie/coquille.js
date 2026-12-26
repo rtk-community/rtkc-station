@@ -159,7 +159,10 @@ var Vigie = (function () {
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
     var l = d && d.agents && Array.isArray(d.agents.diagnoses) ? d.agents.diagnoses : [];
-    return l.filter(function (x) { return !(x && x.level === "info"); });
+    var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
+      return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
+    }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [] }; });
+    return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }
   // liste des alertes lue ou non. Illisible (/api/agents en erreur) : aucune pastille, et un titre
@@ -375,9 +378,10 @@ var Vigie = (function () {
     var t = G[lg], d = etat.donnees || {}, al = alertes(d);
     var nom = d.status && typeof d.status.name === "string" && d.status.name ? d.status.name : "—";
     var code = d.vigie && typeof d.vigie.code === "string" && d.vigie.code ? d.vigie.code : "—";
+    var jaune = ((d.status || {}).hub_notices || []).some(function (x) { return x.kind === "update" && x.level === "update"; });
     var pastille = al.length ? remplir(t.pastille, { N: esc(nombre(al.length, lg)), FOND: al.some(critique) ? "err" : "warn" }) : "";
     return remplir(t.entete, { NOM: esc(nom), CODE: esc(code), HEURE: esc(horloge(new Date(), lg)),
-      ALERTES_ARIA: esc(alertesConnues(d) ? TXT[lg].alertes(al.length) : TXT[lg].alertesInconnues), PASTILLE: pastille });
+      ALERTES_ARIA: esc(alertesConnues(d) ? TXT[lg].alertes(al.length) : TXT[lg].alertesInconnues), PASTILLE: pastille || (jaune ? '<span class="point-maj" aria-hidden="true"></span>' : "") });
   }
   // Zone « dernières valeurs reçues » (dessin accueil-injoignable.html) : pour une page qui n'a pas
   // son propre état injoignable.

@@ -71,6 +71,9 @@
 #include "station/st_uiauth.h"
 #include "station/st_restauration.h"
 #include "station/st_vigie.h"
+#include "station/st_enligne.h"
+#include "station/st_hub_avis.h"
+#include "station/st_keyrot.h"
 #include "station/st_osnma.h"
 #include "station/st_osnma_bloc.h"
 #include "station/st_vigie_ui.h"
@@ -107,6 +110,7 @@ struct st_api {
     char **declared;
     size_t n_declared;
     st_sd *sd; /* point 6 : pilier, system, backup, agents, diag */
+    st_online *online;
     struct event *upd_exit; /* arrêt (code 75) après une mise à jour envoyée depuis la page */
     st_maint *maint; /* points 4 et 5 : maintenance du récepteur (maintenance.rs, setup::Maintenance) */
     struct st_rxhost *rx; /* point 7 : routes /api/setup/… de la maintenance (st_rxsetup.c) */
@@ -982,6 +986,14 @@ static void status(ctx_t *c, st_resp *out)
               sj_set(s, "login_configured", sj_bool(st_login_configured(c->a->login))) &&
               sj_set(s, "logged_in", sj_bool(c->session != nullptr));
     free(tag);
+    if(ok&&sj_len(sj_get(s,"hubs"))){
+        sj *view=st_position_view(cfg,s,true);
+        sj *refs=st_vigie_refs(c->a->dir,nullptr,false,view);
+        sj *prefs=st_vigie_settings_json(st_vigie_get_settings(c->a->vigie));
+        ok=sj_set(s,"hub_notices",st_shared_notices(c->a->shared,sj_get_mut(s,"hubs"),refs,sj_get(prefs,"hub_read"),st_now_ms(),c->session!=nullptr));
+        sj_free(prefs);sj_free(refs);sj_free(view);
+    }
+    if(ok)st_online_notice(c->a->online,s);
     sj *cap = ok ? st_shared_capacity(c->a->shared, s, st_mono_ns()) : nullptr;
     if (ok && cap && sj_set(s, "capacity", cap)) {
         json_resp(out, 200, s);
@@ -2927,6 +2939,9 @@ static void upload_later(st_later *l, void *arg)
     u->l = l;
     st_api *a = st_later_api(l);
     const char *key = a->cfg->update_signing_key;
+    const char *signature=st_avis_str(u->release,"signature");
+    if(st_update_verify(st_online_key(),strlen(st_online_key()),sj_get(u->release,"manifest"),signature,strlen(signature)))
+        key=st_online_key();
     /* le corps n'est lu que d'ici au retour : il reste celui de la requête */
     st_mu_job *j = st_mu_install(a->base, mu_base(a), a->edition == ST_EDITION_MASTER, u->body, u->n, u->sha,
                                  u->shan, key, u->release, upload_done, u);
@@ -2995,6 +3010,8 @@ static void update_upload(ctx_t *c, st_resp *out)
     out->later_arg = u;
     out->later_free = upload_free;
 }
+
+#include "st_api_enligne.inc"
 
 /* ---- Table des routes -------------------------------------------------------------------- */
 typedef void (*route_fn)(ctx_t *c, st_resp *out);
@@ -3112,6 +3129,9 @@ static const route_t ROUTES[] = {
     {"/api/flux/skymap", flux_skymap, nullptr, nullptr, "GET,HEAD"},
     {"/api/flux/compteurs", flux_compteurs, nullptr, nullptr, "GET,HEAD"}, /* groupe « flux » */
     {"/api/flux/coupures", flux_coupures, nullptr, nullptr, "GET,HEAD"},   /* groupe « flux » */
+    {"/api/update/online", online_status, nullptr, nullptr, "GET,HEAD"},
+    {"/api/update/online/check", nullptr, online_check, nullptr, "POST"},
+    {"/api/update/online/install", nullptr, online_install, nullptr, "POST"},
     {"/api/update/upload", nullptr, update_upload, nullptr, "POST"},
     {"/api/receiver/webui", webui_status, nullptr, nullptr, "GET,HEAD"},
     {"/api/receiver/webui/open", nullptr, webui_open, nullptr, "POST"},
@@ -3596,6 +3616,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     st_sd_set_maint(a->sd, (st_sd_maint){.status = maint_status_of, .busy = maint_busy_of, .ctx = a->maint});
     a->vigie = st_vigie_new(a->dir);
     if (!a->vigie) goto fail;
+    a->online=st_online_new(a->base,mu_base(a),online_restart,a);
+    if(!a->online)goto fail;
     /* OSNMA (propre au C) : réglages lus avant le démarrage des chaînes ; fichier illisible = éteint. */
     {
         ge_ds oe = {0};
@@ -3681,6 +3703,9 @@ static void vigie_tick(evutil_socket_t fd, short what, void *arg)
     /* Heure remise à l'heure depuis le relevé précédent : la coupure se mesure sans le saut. */
     int64_t saut = st_horloge_saut(&a->vigie_horloge, now, (int64_t)(clocks.mono_ns / 1000000u), ST_HORLOGE_SEUIL_MS);
     if (saut) st_vigie_clock_step(a->vigie, saut);
+    const st_vigie_settings *pref=st_vigie_get_settings(a->vigie);
+    st_online_tick(a->online,pref->update_check_daily,!strcmp(pref->maj_canal,"essai"),now);
+    st_shared_important(a->shared,st_online_important(a->online));
     sj *pil = st_sd_pilier_status(a->sd, now);
     st_hub_rtt rtt;
     st_hub_rtt_take(&rtt);
@@ -3791,6 +3816,7 @@ void st_api_free(st_api *a)
     st_antennes_free(a->antennes);
     st_mon_state_free(a->mon);
     st_sd_free(a->sd);
+    st_online_free(a->online);
     if (a->upd_exit) event_free(a->upd_exit);
     st_maint_free(a->maint);
     st_login_free(a->login);

@@ -161,3 +161,13 @@ asan-station: asan-station-diag
 valgrind-station: valgrind-station-diag
 test-station: test-station-diag
 endif
+
+.PHONY: test-hub-avis fuzz-hub-avis
+test-hub-avis: $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DST_AVIS_TEST station-diag/tests/g_hub_avis.c $^ $(SDLIBS) $(LDLIBS) -o $(BUILD)/test_hub_avis
+	$(ST_RUN) $(BUILD)/test_hub_avis
+fuzz-hub-avis: $(STLIB) $(ELIB) $(LIB)
+	clang-18 $(CFLAGS) -fsanitize=fuzzer,address,undefined station-diag/fuzz/fz_avis.c station-diag/src/st_hub_avis.c $^ $(SDLIBS) $(LDLIBS) -o $(BUILD)/fz_avis
+	$(BUILD)/fz_avis -max_total_time=$(FUZZ_SECONDS)
+
+include station/controles.mk

@@ -102,8 +102,16 @@ bool st_mu_version_text(const uint8_t *out, size_t n, bool master, ge_ds *ver, g
     ge_ds pre = {0};
     st_ds_printf(&pre, "%s ", edition_name(master));
     bool ok = tn >= pre.len && memcmp(t, pre.s, pre.len) == 0;
-    const char *v = t + pre.len;
-    size_t vn = ok ? tn - pre.len : 0;
+    size_t prefix = pre.len;
+    /* Le programme unique répond sous son nom actuel. Les paquets des
+     * deux anciennes éditions gardent leur préfixe propre. */
+    static const char name[] = "RTKC Station ";
+    if (!master && tn >= sizeof name - 1 && !memcmp(t, name, sizeof name - 1)) {
+        prefix = sizeof name - 1;
+        ok = true;
+    }
+    const char *v = ok ? t + prefix : t;
+    size_t vn = ok ? tn - prefix : 0;
     ge_ds_free(&pre);
     if (!ok || vn == 0 || memchr(v, ' ', vn)) {
         ge_ds_cat(err, "autre édition ou binaire inconnu : « ");

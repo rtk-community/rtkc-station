@@ -24,9 +24,10 @@
   "use strict";
   var E = VigieEtat, esc = E.esc;
   var choix = 0;
-  var m = /^#(?:moyenne-)?r([1-4])$/.exec(location.hash);
+  var m = /^#(?:(?:moyenne|verifier|correction)-)?r([1-4])$/.exec(location.hash);
   if (m) { choix = Number(m[1]) - 1; }
   var fen = /^#moyenne(?:-r[1-4])?$/.test(location.hash) ? "moyenne" : location.hash === "#moyenne-resultat" ? "resultat" : null;
+  if (/^#verifier-r[1-4]$/.test(location.hash)) { fen = "verifier"; }
   var actualiser;
   window.addEventListener("hashchange", function () {
     var cible = /^#(moyenne-)?r([1-4])$/.exec(location.hash);
@@ -363,6 +364,8 @@
     var h = hubDe(st, id), r = h && h.resources && h.resources.position_check, pc = r && r.body;
     var d = pc && Array.isArray(pc.suggested_delta_enu_m) && pc.suggested_delta_enu_m.length === 3 &&
       pc.suggested_delta_enu_m.every(function (v) { return E.nb(v) !== null; }) ? pc.suggested_delta_enu_m : null;
+    var notice = (st.hub_notices || []).find(function (x) { return x.chain === id && x.kind === "corrected"; });
+    if (pc && (h.alignment_blocked || pc.suggested_delta_basis === "network+hub_reference" || (notice && !notice.align))) { return null; }
     return d ? { delta: d, base: pc.suggested_delta_basis } : null;
   }
   // Correction appliquée depuis moins de 30 min (journal corrections.jsonl de la Station).
@@ -443,8 +446,10 @@
   function dlgHtml(lg, d, o) {
     var t = T[lg], pg = d.page || {}, id = chaineChoisie(d, o), x = lien(id, pg), non = moyNon(lg, id, pg);
     var fermer = function (solide) { return E.btn(t.fermer, null, solide ? "solid" : "ghost", solide ? "var(--ink)" : null, " data-fermer"); };
+    if (fen === "verifier") { return AvisStation.suite(lg, d, id); }
     if (fen === "correction" || fen === "corr-attente") {
       var q = "<p>" + esc(t.corrQuestion(t.corrM(corr.delta), corr.chaine)) + "</p><p>" + esc(t.corrAide) + "</p>";
+      if (Math.hypot.apply(null, corr.delta) > 0.30) { q += "<p>" + esc(AvisStation.tx("avis", lg)("corr_grand")) + "</p>"; }
       var oui = fen === "corr-attente" ? E.btn(t.corrEnCours, "retry", "solid", "var(--ink)", " data-corr-oui disabled")
         : E.btn(t.corrBouton, "check", "solid", "var(--ink)", " data-corr-oui");
       return E.fenetre(t.corrTitre, q, E.btn(t.annuler, null, "ghost", null, " data-fermer") + oui);
@@ -490,6 +495,8 @@
     };
     v.querySelectorAll("[data-fermer]").forEach(function (b) { b.addEventListener("click", fermer); });
     v.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && fen !== "attente" && fen !== "corr-attente") { fermer(); } });
+    var ask = v.querySelector("[data-ask]");
+    if (ask) { ask.focus(); ask.onclick = function () { fen = "moyenne"; saisie.motif = "antenna_moved"; montrer(main, d, o); }; }
     var oui = v.querySelector("[data-corr-oui]");
     if (oui && fen === "correction") {
       oui.addEventListener("click", function () {
@@ -578,6 +585,10 @@
         montrer(main, d, o);
       });
     });
+    if (!fen && /^#correction-r[1-4]$/.test(location.hash)) {
+      var btn = main.querySelector("[data-corriger]:not([disabled])");
+      if (btn) { btn.click(); }
+    }
     montrer(main, d, o);
     main.querySelectorAll("[data-rx]").forEach(function (el) {
       el.addEventListener("click", function (ev) {

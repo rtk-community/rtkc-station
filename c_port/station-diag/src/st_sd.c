@@ -408,6 +408,7 @@ typedef struct {
     void **v;
     size_t n, cap;
     bool ok;
+    sj *notices,*unknown;
     st_ag_fleet fleet; /* contexte du réseau lu (FleetContext) */
 } ag_scratch;
 
@@ -439,10 +440,13 @@ static void ag_release(void *ctx, void *scratch)
     if (!k) return;
     for (size_t i = 0; i < k->n; i++) free(k->v[i]);
     free(k->v);
+    sj_free(k->notices);sj_free(k->unknown);
     st_ag_fleet_clear(&k->fleet);
     free(k);
 }
 
+#include "station/st_hub_avis.h"
+#include "station/st_notify.h"
 static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
 {
     st_sd *s = ctx;
@@ -548,10 +552,38 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
         if (s->shared && st_shared_hub_agents(s->shared, &linked, &fleet, &verdict, &vn)) {
             o->hub.linked = linked;
             if (fleet && st_ag_fleet_parse(fleet, &k->fleet)) o->hub.fleet = &k->fleet;
-            /* Seul « moved » compte (`== Some("moved")`) : un verdict porteur d'un NUL vaut autre chose. */
-            if (verdict) o->hub.position_verdict = vn == strlen(verdict) ? verdict : "";
+        }
+        if(s->shared){
+            sj *snap=st_shared_snapshot((st_shared *)s->shared,now);
+            sj *hubs=sj_get_mut(snap,"hubs");
+            o->hub.notices=k->notices=st_shared_notices(s->shared,hubs,nullptr,nullptr,now,false);
+            o->hub.unknown=k->unknown=sj_obj();
+            for(size_t j=0;j<sj_len(hubs);j++){
+                const sj *h=sj_at(hubs,j),*res=sj_get(h,"resources");
+                const char *chain=st_avis_str(h,"pipeline"),*url=st_avis_str(h,"url");
+                static const char *classes[]={"hub.quarantine","position.hub_offset","position.hub_corrected"};
+                for(size_t z=0;z<3;z++){
+                    const sj *r=sj_get(res,z?"position_check":"status"),*b=sj_get(r,"body");
+                    int64_t fetched=st_avis_num(r,"fetched_ms"),ttl=st_avis_num(r,"stale_after_s");
+                    bool unknown=fetched<=0||fetched>now||(now-fetched)/1000>=ttl||!*st_avis_str(b,z?"verdict":"state");
+                    for(size_t k2=0;k2<sj_len(k->notices);k2++){
+                        const sj *no=sj_at(k->notices,k2);
+                        if(strcmp(chain,st_avis_str(no,"chain"))||strcmp(url,st_avis_str(no,"hub")))continue;
+                        const char *kind=st_avis_str(no,"kind");
+                        if(!strcmp(st_avis_str(no,"level"),"unknown")&&
+                            !strcmp(kind,z==0?"quarantine":z==1?"unknown":"corrected"))unknown=true;
+                    }
+                    if(unknown){
+                        ge_ds key={0};st_ds_printf(&key,"agents:%s@%s:%s",classes[z],chain,url);
+                        if(key.s){sj_set(k->unknown,key.s+7,sj_bool(true));st_notify_inconnue(key.s+7);}
+                        ge_ds_free(&key);
+                    }
+                }
+            }
+            sj_free(snap);
         }
     }
+    o->hub.important=st_shared_update_alert(s->shared);
     return k->ok;
 }
 

@@ -21,6 +21,9 @@ typedef struct st_shared st_shared;
 
 /* `start(edition, cfg, base)` : état initial (la configuration est empruntée). */
 [[nodiscard]] st_shared *st_shared_new(const st_config *cfg, const char *base, st_edition edition, int64_t started_ms);
+sj *st_shared_notices(const st_shared *s,sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise);
+void st_shared_important(st_shared *s,const char *version);
+const char *st_shared_update_alert(const st_shared *s);
 void st_shared_free(st_shared *s);
 /* `snapshot()` à l'instant `now` (ms Unix) : objet possédé. */
 [[nodiscard]] sj *st_shared_snapshot(st_shared *s, int64_t now);

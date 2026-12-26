@@ -595,6 +595,7 @@ static void corr_declared(void *arg, int rc, sj *decl, const char *e)
     sj_free(decl);
 }
 
+#include "station/st_hub_avis.h"
 static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
 {
     corr_t *x = arg;
@@ -636,6 +637,23 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
     }
     if (!has_ref || ref < 0) {
         corr_err(x, 502, "hub_generation", "génération de référence absente ou invalide", false);
+        goto done;
+    }
+    sj *log=st_read_journal(a->dir,ST_CORRECTION_JOURNAL,1024);
+    sj *snap=st_shared_snapshot(a->shared,now);
+    const sj *hubs=sj_get(snap,"hubs"),*gens=nullptr;
+    for(size_t j=0;j<sj_len(hubs);j++){
+        const sj *h=sj_at(hubs,j);
+        if(!strcmp(st_avis_str(h,"pipeline"),x->pid)&&!strcmp(st_avis_str(h,"url"),x->hub_url))
+            gens=sj_get(sj_get(sj_get(h,"resources"),"generations"),"body");
+    }
+    bool blocked=!log||st_avis_blocked(pc,log,x->pid,x->pipe->station.frame,gens,now);
+    sj_free(log);sj_free(snap);
+    if(blocked){
+        if(st_avis_different_frame(pc,x->pipe->station.frame))
+            corr_err(x,409,"frame_mismatch","Les repères du hub et de la Station sont différents.",false);
+        else
+            corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
     x->ref_gen = ref;

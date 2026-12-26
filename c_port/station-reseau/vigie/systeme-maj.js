@@ -36,7 +36,7 @@
       retourAuto: "Tant que la mise à jour A/B reste sans confirmation, le lanceur vérifie les limites à chaque démarrage. Par défaut, au quatrième démarrage ou si plus de 15 minutes se sont écoulées depuis la bascule, il reprend la version précédente si elle est utilisable, sinon le programme installé sur la machine.",
       retourPaquet: "Si la mise à jour a utilisé mettre-a-jour.sh, un administrateur peut utiliser le script retour-arriere.sh de la sauvegarde correspondante sur la machine. Par défaut, les réglages actuels sont conservés.",
       reglages: "Réglages des mises à jour", canal: "Canal", stable: "Stable", essai: "Essai", canalDefaut: "Par défaut",
-      auto: "Installer automatiquement", creneau: "Créneau de nuit",
+      auto: "Installer automatiquement (offres du hub)", creneau: "Créneau de nuit",
       autos: [["jamais", "jamais"], ["correctifs", "les correctifs (même version x.y)"], ["toutes", "toutes les versions"]],
       creneaux: [["", "dès l'ouverture par le hub"], ["01:00", "01:00"], ["03:00", "03:00"], ["05:00", "05:00"]],
       reglagesNote: "Stable : une version d'essai (2.9.0-rc.1) attend votre accord ; Essai : elle s'installe comme les autres. Par défaut, la Station suit le canal proposé par le hub. Les versions restent toujours dans la fenêtre fixée par le hub.",
@@ -51,7 +51,7 @@
       annulerAccord: "Retirer l'accord", accordDonne: "Accord enregistré", accordRetire: "Accord retiré",
       confInstaller: function (v) { return ["Installer la " + v + " ?", "La Station vérifie la signature, installe la version à côté de celle en service, puis redémarre. La diffusion sera interrompue. En l’absence de confirmation automatique, le lanceur peut revenir à la version précédente au démarrage."]; },
       confProgrammer: function (v, h) { return ["Programmer la " + v + " à " + h + " ?", "La Station l'installera cette nuit à " + h + " (heure de la Station), dans la fenêtre fixée par le hub, avec la même vérification et le même retour arrière."]; },
-      sansCle: "Clé de publication non épinglée ([hub] update_signing_key) : la Station ne peut vérifier aucune version, l'installation est impossible.",
+      sansCle: "La clé du hub manque pour vérifier cette offre.",
       historique: "Historique", cols: ["Date", "Version", "Comment", "Résultat"], reussie: "Réussie", annulee: "Annulée",
       parFichier: "Envoyée depuis un fichier", parLeHub: function (id) { return "Reçue du hub" + (id ? " (n° " + id + ")" : ""); },
       retour: function (r) { return "Retour à la version d'avant" + (r ? " : " + r : ""); }, illisible: "marqueur illisible",
@@ -96,7 +96,7 @@
       retourAuto: "While an A/B update is unconfirmed, the launcher checks the limits at each startup. By default, on the fourth startup or if more than 15 minutes have passed since the switch, it reverts to the previous version if usable, otherwise to the program installed on the machine.",
       retourPaquet: "If the update used mettre-a-jour.sh, an administrator can use retour-arriere.sh from the corresponding backup on the machine. By default, the current settings are kept.",
       reglages: "Update settings", canal: "Channel", stable: "Stable", essai: "Test", canalDefaut: "Default",
-      auto: "Install automatically", creneau: "Night slot",
+      auto: "Install automatically (hub offers)", creneau: "Night slot",
       autos: [["jamais", "never"], ["correctifs", "fixes (same x.y version)"], ["toutes", "all versions"]],
       creneaux: [["", "as soon as the hub opens it"], ["01:00", "01:00"], ["03:00", "03:00"], ["05:00", "05:00"]],
       reglagesNote: "Stable: a test version (2.9.0-rc.1) waits for your approval; Test: it installs like the others. By default, the Station follows the channel offered by the hub. Versions always stay within the window set by the hub.",
@@ -111,7 +111,7 @@
       annulerAccord: "Withdraw approval", accordDonne: "Approval saved", accordRetire: "Approval withdrawn",
       confInstaller: function (v) { return ["Install " + v + "?", "The Station checks the signature, installs the version next to the running one, then restarts. Broadcasting will be interrupted. Without automatic confirmation, the launcher may revert to the previous version at startup."]; },
       confProgrammer: function (v, h) { return ["Schedule " + v + " at " + h + "?", "The Station will install it tonight at " + h + " (Station time), within the window set by the hub, with the same check and the same roll-back."]; },
-      sansCle: "Release key not pinned ([hub] update_signing_key): the Station cannot check any version, installation is impossible.",
+      sansCle: "Hub key missing. The hub offer cannot be checked.",
       historique: "History", cols: ["Date", "Version", "How", "Result"], reussie: "Succeeded", annulee: "Cancelled",
       parFichier: "Uploaded from a file", parLeHub: function (id) { return "Received from the hub" + (id ? " (no. " + id + ")" : ""); },
       retour: function (r) { return "Back to the previous version" + (r ? ": " + r : ""); }, illisible: "unreadable marker",
@@ -140,8 +140,8 @@
 
   function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
   function charger(api) {
-    return Promise.all([lire(api, "/api/update"), lire(api, "/api/vigie/maj"), lire(api, "/api/system/os")])
-      .then(function (r) { return { upd: r[0], hist: r[1], os: r[2] }; });
+    return Promise.all([lire(api, "/api/update"), lire(api, "/api/vigie/maj"), lire(api, "/api/system/os"), lire(api, "/api/update/online")])
+      .then(function (r) { return { upd: r[0], hist: r[1], os: r[2], online: r[3] }; });
   }
 
   function creneauDe(prefs) { return prefs && prefs.maj_creneau ? prefs.maj_creneau : "03:00"; }
@@ -271,7 +271,7 @@
 
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + offre(lg, d) + reglages(lg, d) + historique(lg, p.hist) + "</div>" +
+    var html = S.pageHead(t.h1, MiseEnLigne.intro(lg, d, t.intro), "") + '<div class="g">' + MiseEnLigne.carte(lg, d, offre) + reglages(lg, d) + historique(lg, p.hist) + "</div>" +
       "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + fichier(lg) + systemeOs(lg, p.os) + retourVersion(lg, p.upd) + "</div>";
     return S.inks(S.svgvars(html));
   }
@@ -285,6 +285,7 @@
   function brancher(main, d, o) {
     if (!main) { return; }
     rejoindreRetour(main);
+    MiseEnLigne.brancher(main, d, o);
     // Accord à l'offre du hub : « Installer », « Programmer », « Retirer l'accord ».
     main.querySelectorAll("[data-maj]").forEach(function (b) {
       b.addEventListener("click", function () {

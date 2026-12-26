@@ -3,6 +3,7 @@
 /* Port de station-core/src/agents.rs (et agents/coordinate.rs, observation.rs). Voir st_agents.h. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_agents.h"
+#include "station/st_hub_avis.h"
 
 #include <math.h>
 #include <stdarg.h>
@@ -989,11 +990,6 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
          {"Comparer avec le contrôle de position du hub",
           "Maintenance : remettre la position de la station dans le récepteur, ou corriger la coordonnée déclarée"},
          2},
-        {"position.hub_moved", "diag.position_hub", "Antenne déplacée selon le hub",
-         "le hub mesure un écart soutenu à la position de référence", 0.85,
-         {"Vérifier le support de l'antenne",
-          "Ne rien corriger sans le rapport du hub : il propose la nouvelle coordonnée"},
-         2},
         {"position.fix_changed", "diag.fix_changed", "Position fixe du récepteur changée",
          "quelqu'un a reprogrammé le récepteur, ou un relevé vient de se terminer", 0.6,
          {"S'assurer que ce changement était voulu"}, 1},
@@ -1026,6 +1022,24 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
         used[i] = true;
     }
 #undef PICK
+    for(size_t j=0;j<sj_len(o->hub.notices);j++){
+        const sj *n=sj_at(o->hub.notices,j);
+        const char *kind=st_avis_str(n,"kind"),*chain=st_avis_str(n,"chain"),*hub=st_avis_str(n,"hub");
+        const char *lev=st_avis_str(n,"level");
+        if(!strcmp(kind,"message")||!strcmp(kind,"advice")||!strcmp(kind,"settled")||!strcmp(lev,"unknown")||!strcmp(lev,"info"))continue;
+        bool q=!strcmp(kind,"quarantine"),c=!strcmp(kind,"corrected");
+        const char *cl=q?"hub.quarantine":c?"position.hub_corrected":"position.hub_offset";
+        const char *title=q?"Base en quarantaine":c?"Écart avec la référence du hub":
+            !strcmp(kind,"moved")?"L’antenne semble avoir bougé":!strcmp(kind,"ppp")?"Écart vu par le PPP":"Écart à surveiller";
+        st_ag_diag d=mk(cl,&chain,1,!strcmp(lev,"critical")?"critical":"warning",0.85,fmt("%s · %s",title,chain),
+            st_strdup(hub),nullptr,nullptr,0,nullptr,0);
+        free(d.key);d.key=fmt("%s@%s:%s",cl,chain,hub);dpush(&dv,d);
+    }
+    if(o->hub.important){
+        st_ag_diag d=mk("maj.importante",nullptr,0,"critical",1.0,fmt("Version %s : mise à jour importante",o->hub.important),
+            st_strdup("Consulter Système, Mises à jour"),nullptr,nullptr,0,nullptr,0);
+        free(d.key);d.key=fmt("maj.importante@%s",o->hub.important);dpush(&dv,d);
+    }
     /* 7. Contexte du réseau */
     const st_ag_fleet *fc = o->hub.fleet;
     for (size_t k = 0; fc && dv.ok && k < dv.n; k++) {
@@ -1526,6 +1540,18 @@ static void agent_flux(st_ag_engine *e, const st_ag_obs *o, fvec *out)
             const char *cl = nullptr, *level = "warning";
             char *text = nullptr;
             if (!strcmp(s->state, "auth_refused")) {
+                bool isolated=false;
+                for(size_t j2=0;j2<sj_len(o->hub.notices);j2++){
+                    const sj *no=sj_at(o->hub.notices,j2);
+                    if(strcmp(st_avis_str(no,"kind"),"quarantine")||strcmp(st_avis_str(no,"chain"),id))continue;
+                    const char *u=strstr(st_avis_str(no,"hub"),"://");
+                    const char *mp=st_avis_str(no,"mountpoint");
+                    const char *path=s->label?strrchr(s->label,'/'):nullptr;
+                    if(!u||!s->host||!*mp||!path||strcmp(path+1,mp))continue;
+                    u+=3;size_t len=strcspn(u,":/");
+                    if(len&&len==strlen(s->host)&&!memcmp(u,s->host,len))isolated=true;
+                }
+                if(isolated){ge_ds_free(&el);continue;}
                 cl = "flux.caster_auth";
                 level = "critical";
                 text = fmt("le caster %s refuse les identifiants", host);
@@ -1674,9 +1700,7 @@ static void agent_position(st_ag_engine *e, const st_ag_obs *o, fvec *out)
             fpush(out, "position", st_strdup("position.fix_changed"), ch->id, "info",
                   st_strdup("la position fixe programmée dans le récepteur vient de changer"));
     }
-    if (streq(o->hub.position_verdict, "moved"))
-        fpush(out, "position", st_strdup("position.hub_moved"), nullptr, "critical",
-              st_strdup("le contrôle de position du hub conclut à une antenne déplacée"));
+
 }
 
 static void agent_records(const st_ag_obs *o, fvec *out)
@@ -1751,7 +1775,7 @@ static int cmp_active(const st_ag_diag *a, const st_ag_diag *b)
     return 0;
 }
 
-static bool hysteresis(st_ag_engine *e, int64_t t, st_ag_diag *diags, size_t nd, st_ag_step *out)
+static bool hysteresis(st_ag_engine *e,const sj *unknown, int64_t t, st_ag_diag *diags, size_t nd, st_ag_step *out)
 {
     char *at = utc_of(t);
     sj *events = sj_arr();
@@ -1784,7 +1808,7 @@ static bool hysteresis(st_ag_engine *e, int64_t t, st_ag_diag *diags, size_t nd,
     /* clés absentes de ce pas */
     for (size_t k = 0; ok && k < e->nh;) {
         hyst *h = &e->h[k];
-        if (h->mark == e->steps) {
+        if (h->mark == e->steps || sj_get(unknown,h->key)) {
             k++;
             continue;
         }
@@ -1840,7 +1864,7 @@ bool st_ag_engine_step(st_ag_engine *e, const st_ag_obs *o, st_ag_step *out)
     st_ag_diag *d = nullptr;
     size_t nd = 0;
     bool ok = f.ok && e->ok && st_ag_coordinate(o, f.v, f.n, &d, &nd);
-    if (ok) ok = hysteresis(e, o->t_ms, d, nd, out);
+    if (ok) ok = hysteresis(e,o->hub.unknown, o->t_ms, d, nd, out);
     st_ag_diags_free(d, nd);
     out->findings = f.v;
     out->n_findings = f.n;

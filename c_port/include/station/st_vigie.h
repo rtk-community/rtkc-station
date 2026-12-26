@@ -87,6 +87,8 @@ typedef struct {
         char label[ST_VIGIE_LABEL_MAX + 1];
     } labels[ST_VIGIE_LABELS_MAX]; /* libellé lisible de chaque récepteur (chaîne) */
     size_t n_labels;
+    struct { char instance[512]; int64_t seq; } read_hub[16];
+    size_t n_read_hub;
     /* Propre à la page Réglages (groupe reglages) : commune et pays de la station (texte libre,
      * 64 octets au plus, vide par défaut) ; durée de conservation des historiques et du journal
      * des accès, en jours (1 à ST_HISTO_KEEP_DAYS, défaut ST_HISTO_KEEP_DAYS ; le journal des
@@ -99,6 +101,7 @@ typedef struct {
      * défaut, REGLES.md § 7) : par défaut aucune offre du hub ne s'installe sans l'accord de
      * l'administrateur ; l'installation automatique est un choix (« correctifs » ou « toutes »).
      * Journaux bornés en taille seulement. */
+    bool update_check_daily;
     char maj_canal[8];  /* "" (aucun choix : ce que le hub propose), "stable" ou "essai" */
     char maj_auto[12];  /* "jamais" (défaut : l'offre attend l'accord), "correctifs" ou "toutes" */
     int maj_creneau;    /* minute locale du créneau de nuit (60, 180, 300) ; -1 : fenêtre du hub */

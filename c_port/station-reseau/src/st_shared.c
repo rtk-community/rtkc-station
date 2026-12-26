@@ -6,6 +6,7 @@
 #include "station/st_backup.h"
 
 #include "station/st_hub_run.h"
+#include "station/st_hub_avis.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,7 @@ struct st_shared {
     size_t n_owned;
     st_input_status **inputs;
     st_output_status **outputs;
+    char important[96];
     sj *corrections, *advice;
     st_hub_link **links; /* liaisons au hub en marche (empruntées), ou nullptr */
     size_t n_links;
@@ -252,6 +254,41 @@ bool st_shared_hub_agents(const st_shared *s, bool *linked, const sj **fleet, co
     if (!s->links || !s->n_links || !s->links[0]) return false;
     st_hub_link_agents_view(s->links[0], linked, fleet, verdict, verdict_n);
     return true;
+}
+
+void st_shared_important(st_shared *s,const char *version){
+    size_t n=version?strlen(version):0;
+    if(n>=sizeof s->important)n=0;
+    if(n)memcpy(s->important,version,n);
+    s->important[n]=0;
+}
+const char *st_shared_update_alert(const st_shared *s){return s&&*s->important?s->important:nullptr;}
+
+sj *st_shared_notices(const st_shared *s,sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise){
+    sj *out=sj_arr();
+    const sj *entries=sj_get(refs,"entries");
+    for(size_t i=0;i<sj_len(hubs);i++){
+        const sj *h=sj_at(hubs,i);
+        const char *id=st_avis_str(h,"pipeline");
+        int64_t changed=0;
+        for(size_t j=0;j<sj_len(entries);j++)if(!strcmp(st_avis_str(sj_at(entries,j),"chain"),id)){
+            changed=st_avis_num(sj_at(entries,j),"t");break;
+        }
+        for(size_t j=0;j<s->cfg->n_pipelines;j++){
+            const st_pipeline *p=&s->cfg->pipelines[j];
+            if(!strcmp(id,p->id)){
+                const sj *res=sj_get(h,"resources");
+                const sj *pc=sj_get(sj_get(res,"position_check"),"body");
+                const sj *gens=sj_get(sj_get(res,"generations"),"body");
+                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now))
+                    sj_set(hubs->a.v[i],"alignment_blocked",sj_bool(true));
+                char key[512];
+                int64_t seq=st_avis_read_key(key,h,id)?st_avis_num(read,key):0;
+                st_hub_avis(out,h,p,now,changed,s->corrections,seq,precise);
+            }
+        }
+    }
+    return out;
 }
 
 sj *st_shared_snapshot(st_shared *s, int64_t now)
