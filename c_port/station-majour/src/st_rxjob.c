@@ -1911,7 +1911,7 @@ int st_rxj_open_link(const char *target, uint32_t baud, ge_ds *err)
 
 /* `Outcome` : (ok, envoyé, avant, après, message, journal). */
 typedef struct {
-    bool ok;
+    bool ok, interrupted;
     uint64_t sent;
     st_rxj_s before, after, msg;
     sj *journal;
@@ -1967,7 +1967,11 @@ static bool do_septentrio(const char *name, const uint8_t *bytes, size_t n, cons
     int rc = st_fw_upgrade(&l, &suf, &o, &r, err);
     close(fd);
     if (lr == 1) st_rxlogin_free(&login);
-    if (rc != 0) return false;
+    if (rc != 0) {
+        out->interrupted = r.command_started;
+        out->sent = r.bytes_sent;
+        return false;
+    }
     sj *j = sj_obj();
     bool ok = add(j, "at_utc", now_secs_json()) && add(j, "device", sj_str(target)) && add(j, "file", sj_str(r.file)) &&
               add(j, "size", sj_u64(r.size)) && add(j, "sha256", sj_str(r.sha256)) &&
@@ -2053,7 +2057,11 @@ static bool do_unicore(const char *name, const uint8_t *bytes, size_t n, const c
     int rc = st_fwu_upgrade(&l, &pkg, &o, &r, err);
     close(fd);
     free(pp);
-    if (rc != 0) return false;
+    if (rc != 0) {
+        out->interrupted = r.command_started;
+        out->sent = r.bytes_sent;
+        return false;
+    }
     sj *j = sj_obj();
     bool ok = add(j, "at_utc", now_secs_json()) && add(j, "device", sj_str(target)) && add(j, "file", sj_str(r.file)) &&
               add(j, "size", sj_u64(r.size)) && add(j, "sha256", sj_str(r.sha256)) &&
@@ -2088,6 +2096,7 @@ typedef struct {
     pthread_t th;
     pthread_mutex_t mu;
     pthread_cond_t cv;
+    clockid_t clock;
     bool stop, on;
 } keepalive;
 
@@ -2101,7 +2110,7 @@ static void *ka_main(void *arg)
         if (sigpending(&s) == 0 && (sigismember(&s, SIGTERM) == 1 || sigismember(&s, SIGINT) == 1))
             st_sd_notify("EXTEND_TIMEOUT_USEC=60000000");
         struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
+        clock_gettime(k->clock, &ts);
         ts.tv_sec += 20;
         while (!k->stop && pthread_cond_timedwait(&k->cv, &k->mu, &ts) == 0) {
         }
@@ -2114,7 +2123,15 @@ static void ka_start(keepalive *k)
 {
     *k = (keepalive){0};
     pthread_mutex_init(&k->mu, nullptr);
-    pthread_cond_init(&k->cv, nullptr);
+    k->clock = CLOCK_REALTIME;
+    pthread_condattr_t a;
+    if (pthread_condattr_init(&a) == 0) {
+        if (pthread_condattr_setclock(&a, CLOCK_MONOTONIC) == 0) k->clock = CLOCK_MONOTONIC;
+        pthread_cond_init(&k->cv, &a);
+        pthread_condattr_destroy(&a);
+    } else {
+        pthread_cond_init(&k->cv, nullptr);
+    }
     if (getenv("NOTIFY_SOCKET")) k->on = pthread_create(&k->th, nullptr, ka_main, k) == 0;
 }
 
@@ -2142,6 +2159,27 @@ static void set_reason(st_rxj_result *r, const char *p, size_t n)
 {
     s_free(&r->reason);
     (void)s_set(&r->reason, p, n);
+}
+
+/* Le compteur porte sur les blocs entièrement remis à la liaison. */
+static void interrupted_result(st_rxj_result *r, const outcome *o, const char *cause)
+{
+    ge_ds text = {0};
+    if (!o->interrupted) {
+        st_ds_printf(&text, "liaison avec le récepteur : %s ; rien n'a été envoyé", cause ? cause : "");
+        if (!text.oom) set_reason(r, text.s, text.len);
+        ge_ds_free(&text);
+        return;
+    }
+    s_free(&r->state);
+    (void)s_set(&r->state, "failed", 6);
+    ge_ds_cat(&text, "mise à jour interrompue");
+    if (o->sent) st_ds_printf(&text, " après au moins %llu octets", (unsigned long long)o->sent);
+    else ge_ds_cat(&text, ", quantité envoyée inconnue");
+    if(cause && *cause) st_ds_printf(&text, " (%s)", cause);
+    ge_ds_cat(&text, ", vérifier le récepteur");
+    if (!text.oom) set_reason(r, text.s, text.len);
+    ge_ds_free(&text);
 }
 
 /* Dernière seconde représentable par chrono (+262142-12-31T23:59:59Z). */
@@ -2209,8 +2247,7 @@ static void execute(const st_rxj_job *j, const char *config_dir, const char *log
         set_reason(r, S(&o.msg), o.msg.n);
         outcome_free(&o);
     } else {
-        st_ds_printf(&t, "liaison avec le récepteur : %s ; rien n'a été envoyé", e.s ? e.s : "");
-        set_reason(r, t.s, t.len);
+        interrupted_result(r, &o, e.s);
     }
     r->at = st_rxj_now();
     st_log("warn", LOGT, "récepteur : %s — %s", S(&r->state), S(&r->reason));
