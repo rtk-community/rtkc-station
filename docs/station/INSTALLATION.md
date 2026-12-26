@@ -48,8 +48,8 @@ peuvent pas utiliser les corrections. Ouvrez **Réglages › Récepteur › Posi
 saisissez les coordonnées ou collez le rapport, vérifiez les valeurs puis confirmez.
 
 Pour un récepteur supplémentaire ou une entrée TCP, ouvrez **Réglages › Station**.
-Chaque chaîne compte pour un récepteur au plus. Une entrée NTRIP, y compris
-en secours, ne prend aucune place dans la limite de quatre récepteurs.
+La limite est de quatre récepteurs branchés. Chacun compte, même en secours dans une
+chaîne qui en a déjà un. Une entrée NTRIP ou la reprise d'une autre chaîne ne compte pas.
 Cette page remplace l'ancienne commande `--add-receiver`. Si le conteneur conserve
 `STATION_ADD_RECEIVER=1`, la Station le signale dans le journal et démarre normalement.
 

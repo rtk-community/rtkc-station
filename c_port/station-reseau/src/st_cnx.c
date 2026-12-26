@@ -215,7 +215,11 @@ static bool visiteur_tunnel(const struct ifaddrs *i, const uint8_t ip[16], const
     return true;
 }
 
-static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], const struct ifaddrs *list)
+static bool lien_local(const uint8_t a[16]) { return a[0] == 0xfe && (a[1] & 0xc0) == 0x80; }
+
+/* `zone` : interface d'arrivée d'un visiteur en fe80::/10. Toutes les interfaces ont ce même
+ * sous-réseau, seul leur numéro les distingue ; inconnu (0), le visiteur doit se connecter. */
+static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], uint32_t zone, const struct ifaddrs *list)
 {
     for (const struct ifaddrs *i = list; i; i = i->ifa_next) {
         uint8_t ip[16];
@@ -223,6 +227,10 @@ static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], co
         bool tunnel = (i->ifa_flags & IFF_POINTOPOINT) ||
                       (nom && (!strncmp(nom, "wg", 2) || !strncmp(nom, "tun", 3) || !strncmp(nom, "tap", 3) ||
                                !strncmp(nom, "tailscale", 9) || !strncmp(nom, "utun", 4)));
+        if (tunnel && lien_local(visiteur)) {
+            if (!zone || !nom || if_nametoindex(nom) == zone) return true;
+            continue;
+        }
         if (tunnel && adresse_de(i->ifa_addr, ip) &&
             (!memcmp(local, ip, sizeof ip) || visiteur_tunnel(i, ip, visiteur))) return true;
     }
@@ -241,9 +249,10 @@ static bool par_tunnel(struct bufferevent *b)
     if (getpeername(fd, (struct sockaddr *)(void *)&sa, &len) ||
         !adresse_de((const struct sockaddr *)(const void *)&sa, visiteur)) return true;
     if (est_machine(ip) && est_machine(visiteur)) return false;
+    uint32_t zone = sa.ss_family == AF_INET6 ? ((const struct sockaddr_in6 *)(const void *)&sa)->sin6_scope_id : 0;
     struct ifaddrs *list = nullptr;
     if (getifaddrs(&list)) return true; /* en cas de doute, exiger la connexion */
-    bool tunnel = point_tunnel(ip, visiteur, list);
+    bool tunnel = point_tunnel(ip, visiteur, zone, list);
     freeifaddrs(list);
     return tunnel;
 }
