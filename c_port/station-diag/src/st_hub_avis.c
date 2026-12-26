@@ -2,6 +2,7 @@
 #include "station/st_hub_avis.h"
 #include "gnss_codec/gc_geo.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -55,13 +56,42 @@ static const sj *gen(const sj *gens, int64_t ref) {
   }
   return nullptr;
 }
+/* Les familles acceptées par le hub, ponctuation et casse indifférentes. */
+static const char *family(const char *s) {
+  char k[64];
+  size_t len = 0;
+  for (const char *p = s; *p; ++p) {
+    char c = *p;
+    if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+      if (len + 1 >= sizeof k) return s;
+      k[len++] = c;
+    }
+  }
+  k[len] = '\0';
+  if (!strcmp(k,"ITRF2020") || !strcmp(k,"IGS20") || !strcmp(k,"ITRF") ||
+      !strcmp(k,"WGS84")) return "ITRF2020";
+  if (!strcmp(k,"ETRF2000") || !strcmp(k,"ETRS89") || !strcmp(k,"RGF93") ||
+      !strcmp(k,"RGF93V2") || !strcmp(k,"RGF93V2B")) return "ETRF2000";
+  return s;
+}
+bool st_avis_different_frame(const sj *pc, const char *frame) {
+  const char *rf = st_avis_str(sj_get(pc,"reference"), "ref_frame");
+  if (!*rf) rf = st_avis_str(pc, "ref_frame");
+  return *rf && frame && *frame && strcmp(family(frame), family(rf));
+}
+bool st_avis_notify(const sj *event, int64_t now) {
+  return recent(date(event,"at",now), now, 86400);
+}
+bool st_avis_read_key(char key[512], const sj *hub, const char *id) {
+  const char *instance = st_avis_str(hub, "hub_instance_id");
+  int n = snprintf(key,512,"%zu:%s:%s",strlen(instance),instance,id);
+  return *instance && *id && n > 0 && n < 512;
+}
 bool st_avis_blocked(const sj *pc, const sj *log, const char *id,
                      const char *frame, const sj *gens, int64_t now) {
   const sj *r = sj_get(pc, "reference"), *prev = last(log, id);
-  const char *rf = st_avis_str(r, "ref_frame");
-  if (!*rf)
-    rf = st_avis_str(pc, "ref_frame");
-  if ((*rf && frame && *frame && strcmp(frame, rf)) ||
+  if (st_avis_different_frame(pc,frame) ||
       is(pc, "suggested_delta_basis", "network+hub_reference"))
     return true;
   if (!prev)
@@ -74,6 +104,7 @@ bool st_avis_blocked(const sj *pc, const sj *log, const char *id,
   if (!is(pc, "suggested_delta_basis", "network"))
     return false;
   int64_t start = date(gen(gens, ref), "started_at_utc", now);
+  if (!gen(gens, ref)) start = date(prev,"at_utc",now);
   int64_t calc =
       date(sj_get(sj_get(pc, "methods"), "network"), "observed_at_utc", now);
   return !start || calc <= start;
@@ -154,7 +185,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
            *ref = sj_get(pc, "reference");
   int64_t rg = st_avis_num(ref, "reference_generation");
   const sj *g = gen(gens, rg);
-  bool critical = false, alert = false;
+  bool critical = false, alert = false, offset = false;
   for (size_t i = 0; i < sj_len(ev); i++) {
     const sj *e = sj_at(ev, i), *d = sj_get(e, "data");
     if (is(e, "type", "state_changed"))
@@ -166,6 +197,11 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
                 : nullptr;
     if (is(e, "type", "position_verdict"))
       ver = is(d, "verdict", "moved") ? e : nullptr;
+    if (is(d, "alert","ppp:offset") ||
+        !strncmp(st_avis_str(d,"alert"), "ppp:offset:", 11)) {
+      if (is(e, "type","alert_opened")) offset = true;
+      if (is(e, "type","alert_closed")) offset = false;
+    }
     if (!strncmp(st_avis_str(d, "alert"), "watch:moved:", 12)) {
       if (is(e, "type", "alert_opened")) {
         alert = true;
@@ -184,6 +220,8 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
                   : r == 7 ? "warning"
                            : "info",
                   r, date(e, "at", now));
+      char key[512];
+      if (st_avis_read_key(key, hub, p->id)) sj_set(o,"read_key",sj_str(key));
       sj_set(o, "seq", sj_i64(st_avis_num(e, "seq")));
       sj_set(o, "message", sj_str(st_avis_str(e, "message")));
     }
@@ -204,6 +242,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
     bool live = fresh(st, now, 30);
     sj *o = add(out, hub, p, "quarantine", live ? "critical" : "unknown",
                 live ? 1 : 11, date(q, "at", now));
+    sj_set(o, "mountpoint", sj_str(st_avis_str(sj_get(st,"body"),"mountpoint")));
     sj_set(o, "reason", sj_str(reason));
     sj_set(o, "fetched_ms", sj_i64(st_avis_num(st, "fetched_ms")));
     if (at) {
@@ -212,14 +251,14 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
       sj_set(o, "neighbours", sj_u64(past));
     }
   }
-  if ((moved || alert) &&
+  if ((moved || alert || offset) &&
       !(quarantine && (!strcmp(reason, "moved") || !*reason))) {
     const char *kind = "unknown";
     int rank = 11;
     if (ok && moved && valid && n) {
       kind = n > 1 ? "moved" : "watch";
       rank = n > 1 && critical ? 2 : 5;
-    } else if (ok && !n && alert && is(ppp, "status", "fixed") &&
+    } else if (ok && !n && (alert || offset) && is(ppp, "status", "fixed") &&
                vector(sj_get(ppp, "offset_enu_m"), d) &&
                recent(date(ppp, "observed_at_utc", now), now, 600)) {
       kind = "ppp";
@@ -269,6 +308,9 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
     sj_set(o, "source", sj_str(src));
     sj_set(o, "by", sj_str(st_avis_str(sj_get(cor, "data"), "by")));
     sj_set(o, "ref_frame", sj_str(st_avis_str(ref, "ref_frame")));
+    if (blocked || !ok || norm(d)>5)
+      sj_set(o, "block_reason", sj_str(st_avis_different_frame(pc,p->station.frame)
+             ? "frame" : "pending"));
     if (pending)
       sj_set(o, "sent_at", sj_i64(date(last(log, p->id), "at_utc", now)));
     sj_set(o, "enu", sj_clone(delta));
@@ -305,7 +347,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
   }
   const sj *prev = last(log, p->id);
   int64_t sent = date(prev, "at_utc", now);
-  bool clear = ok && !moved && !alert && !quarantine && sj_is_null(delta) &&
+  bool clear = ok && !moved && !alert && !offset && !quarantine && sj_is_null(delta) &&
                sj_get(pc, "suggested_delta_basis") &&
                sj_is_null(sj_get(pc, "suggested_delta_basis")) &&
                *st_avis_str(ref, "source");
