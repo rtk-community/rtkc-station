@@ -23,15 +23,6 @@
    "source": "station-reseau/banc/api.py, vigie_c"
   },
   {
-   "bancs": [
-    "test-nom_rinex"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-nom_rinex",
-   "raison": "Les pas trop longs pour deux chiffres passent en minutes ou en heures exactes. Un pas sans représentation exacte prend la valeur inconnue.",
-   "source": "station/controle/nom_rinex.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "outputs/reconnect absente du Rust",
