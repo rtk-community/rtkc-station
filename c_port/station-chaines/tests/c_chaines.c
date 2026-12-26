@@ -23,6 +23,48 @@
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
+#include "../src/st_integrity.h"
+#include "gnss_codec/gc_time.h"
+
+static void check_integrity(void)
+{
+    st_integrity v = {0};
+    gc_msm_header h = {.constellation = GC_GPS, .epoch.tow = 604799000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 0;
+    h.multiple_message = true;
+    st_integrity_msm(&v, &h);
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_BDS_TOW, .tow = 604786000};
+    h.constellation = GC_BEIDOU;
+    st_integrity_msm(&v, &h);
+    h.constellation = GC_GLONASS;
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_GLONASS, .tod_ms = 10800000 - gc_current_gps_utc_leap_s()*1000};
+    st_integrity_msm(&v, &h);
+    CHECK("semaine, minuit et échelles de temps", !v.backwards && !v.mixed && v.msm == 4);
+    h.multiple_message = false;
+    h.constellation = GC_GALILEO;
+    h.epoch = (gc_msm_epoch){.tow = 1000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 500;
+    st_integrity_msm(&v, &h);
+    CHECK("écart entre constellations et retour de temps", v.mixed == 1 && v.backwards == 1);
+    h.station_id++;
+    h.epoch.tow = 0;
+    st_integrity_msm(&v, &h);
+    CHECK("nouvel identifiant", v.backwards == 1);
+    gc_station_position p = {.x = 4000000};
+    st_integrity_position(&v, &p);
+    p.x += 0.1;
+    st_integrity_position(&v, &p);
+    CHECK("attendre une confirmation", !v.changes);
+    p.itrf_year++;
+    st_integrity_position(&v, &p);
+    CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
+    p.station_id++;
+    st_integrity_position(&v, &p);
+    CHECK("autre base", v.changes == 1 && !v.displaced);
+}
+
 void c_rtcm_sortie(void);
 void c_secours(void);
 
@@ -395,48 +437,6 @@ static void c_octets_nuls(void)
     st_lc_request_free(&rq);
 }
 
-#include "../src/st_integrity.h"
-#include "gnss_codec/gc_time.h"
-
-static void check_integrity(void)
-{
-    st_integrity v = {0};
-    gc_msm_header h = {.constellation = GC_GPS, .epoch.tow = 604799000};
-    st_integrity_msm(&v, &h);
-    h.epoch.tow = 0;
-    h.multiple_message = true;
-    st_integrity_msm(&v, &h);
-    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_BDS_TOW, .tow = 604786000};
-    h.constellation = GC_BEIDOU;
-    st_integrity_msm(&v, &h);
-    h.constellation = GC_GLONASS;
-    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_GLONASS, .tod_ms = 10800000 - gc_current_gps_utc_leap_s()*1000};
-    st_integrity_msm(&v, &h);
-    CHECK("semaine, minuit et échelles de temps", !v.backwards && !v.mixed && v.msm == 4);
-    h.multiple_message = false;
-    h.constellation = GC_GALILEO;
-    h.epoch = (gc_msm_epoch){.tow = 1000};
-    st_integrity_msm(&v, &h);
-    h.epoch.tow = 500;
-    st_integrity_msm(&v, &h);
-    CHECK("écart entre constellations et retour de temps", v.mixed == 1 && v.backwards == 1);
-    h.station_id++;
-    h.epoch.tow = 0;
-    st_integrity_msm(&v, &h);
-    CHECK("nouvel identifiant", v.backwards == 1);
-    gc_station_position p = {.x = 4000000};
-    st_integrity_position(&v, &p);
-    p.x += 0.1;
-    st_integrity_position(&v, &p);
-    CHECK("attendre une confirmation", !v.changes);
-    p.itrf_year++;
-    st_integrity_position(&v, &p);
-    CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
-    p.station_id++;
-    st_integrity_position(&v, &p);
-    CHECK("autre base", v.changes == 1 && !v.displaced);
-}
-
 void run_c_specific(void)
 {
     c_rtcm_sortie();
@@ -445,7 +445,6 @@ void run_c_specific(void)
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
-    check_integrity();
     c_announced();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};
@@ -464,6 +463,7 @@ void run_c_specific(void)
     CHECK("adresse de trop refusée", st_lc_attempts_allow(&a, ip, 62000) == 0);
     st_lc_attempts_free(&a);
 
+    check_integrity();
     CHECK("champ propre", st_ntrip_field_ok("MP_1"));
     CHECK("fin de ligne refusée", !st_ntrip_field_ok("MP\r\nX: y"));
     CHECK("DEL refusé", !st_ntrip_field_ok("a\x7f"));

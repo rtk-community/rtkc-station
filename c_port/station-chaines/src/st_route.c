@@ -876,21 +876,21 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
-            r->integrity = (st_integrity){0};
             r->ps->has_autonomous = false;
+            r->integrity = (st_integrity){0};
             r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
             st_eph_seen_clear(&r->eph);
             if (r->has_complete) st_completer_reset_source(&r->comp);
         }
+        if (!r->is_chain[idx]) {
+            r->raw(r->arg, raw, n);
+            note_announced(r, raw, n, now);
+        }
         if (msm) st_integrity_msm(&r->integrity, &header);
         else if (t == 1005 || t == 1006) {
             gc_station_position pos;
             if (gc_decode_1005(pl, pn, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos);
-        }
-        if (!r->is_chain[idx]) {
-            r->raw(r->arg, raw, n);
-            note_announced(r, raw, n, now);
         }
         ok = st_eph_seen_note_receiver(&r->eph, raw, n, now) && ok;
         if (r->has_complete) {
