@@ -1050,7 +1050,10 @@ def vigie_c(p, o):
                                                   # groupe « systeme » (suites) : mises à jour, journaux
                                                   'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours',
                                                   # âge maximal des données des sorties réseau
-                                                  'age_max_s'}),
+                                                  'age_max_s',
+                                                  # messages du hub déjà lus (avis.js), recherche quotidienne
+                                                  # des versions publiées (enligne.js)
+                                                  'hub_read', 'update_check_daily'}),
                          ('/api/vigie/reglages', {'pairing', 'technique'}),
                          ('/api/records/push?limit=5', {'outputs', 'tail_bytes'}),
                          ('/api/backup', {'configured', 'running', 'every_h', 'keep', 'local', 'remote', 'journal',
@@ -1074,7 +1077,7 @@ def vigie_c(p, o):
         comparer(f'{chemin} : présente en C', sc, 200)
         v = json.loads(bc)
         if cles:
-            comparer(f'{chemin} : clés (C)', sorted(v), sorted(cles))
+            comparer(f'{chemin} : clés du C (d\'abord reçues, puis attendues)', sorted(v), sorted(cles))
         if 'points' in v:
             comparer(f'{chemin} : aucun point pendant le banc (C)', v['points'], [])
             comparer(f'{chemin} : heures bornées (C)', v['hours'], 24 if 'hours' not in chemin else 182 * 24)

@@ -1067,7 +1067,16 @@ static void c_purge_jamais_envoye(void)
     cl_stop(&e);
 }
 
-/* Dépôt qui ne répond pas : la doublure attend tant que `<dépôt>/attente` existe. */
+/* Doublure qui attend tant que `<dépôt>/attente` existe, puis passe la main à $ST_FAUX_SUITE. */
+static bool porte_ecrire(const char *p)
+{
+    static const char SH[] = "#!/bin/sh\n"
+                             "while [ -e \"$FAUX_RCLONE_DIR/attente\" ]; do sleep 0.05; done\n"
+                             "exec \"$ST_FAUX_SUITE\" \"$@\"\n";
+    return srx_write(p, SH, sizeof SH - 1) && chmod(p, 0755) == 0;
+}
+
+/* Dépôt qui ne répond pas. */
 static bool gate_start(cl_env *e, const char *nom)
 {
     char rac[512], porte[600];
@@ -1084,10 +1093,7 @@ static bool gate_start(cl_env *e, const char *nom)
     cl_low = nullptr;
     setenv("ST_FAUX_RCLONE", faux, 1);
     free(faux);
-    static const char SH[] = "#!/bin/sh\n"
-                             "while [ -e \"$FAUX_RCLONE_DIR/attente\" ]; do sleep 0.05; done\n"
-                             "exec \"$ST_FAUX_SUITE\" \"$@\"\n";
-    return ok && srx_write(porte, SH, sizeof SH - 1) && chmod(porte, 0755) == 0;
+    return ok && porte_ecrire(porte);
 }
 
 static void gate(cl_env *e, bool closed)
@@ -2208,11 +2214,8 @@ static void c_reprise_suppression(void)
     cl_stop(&e);
     C_CHECK(pa_deux_parties(&e, "cr-suppr", "depot:base"), "jour supprimé : deux tampons laissés");
     char p[700];
-    static const char SH[] = "#!/bin/sh\n"
-                             "while [ -e \"$FAUX_RCLONE_DIR/attente\" ]; do sleep 0.05; done\n"
-                             "exec \"$ST_FAUX_SUITE\" \"$@\"\n";
     snprintf(p, sizeof p, "%s/porte", e.racine);
-    C_CHECK(srx_write(p, SH, sizeof SH - 1) && chmod(p, 0755) == 0, "jour supprimé : doublure écrite");
+    C_CHECK(porte_ecrire(p), "jour supprimé : doublure écrite");
     gate(&e, true);
     ge_ds_free(&cl_log);
     st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = p,
@@ -2731,21 +2734,32 @@ static void c_secours_rinex(void)
     cl_env l;
     C_CHECK(pa_start(&l, "pa-secours-lent", "depot:base", ST_HORLOGE_SYNCHRO), "secours, envoi lent : tâche démarrée");
     if (!l.t) return;
-    char ctl[700];
-    snprintf(ctl, sizeof ctl, "%s/ctl", l.depot);
+    /* L'envoi de la partie 1 est tenu par une porte, pas par une durée : une machine chargée peut mettre
+     * plus d'une seconde à donner les parties suivantes. */
+    char porte[700];
+    snprintf(porte, sizeof porte, "%s/porte", l.racine);
+    char *faux = st_strdup(getenv("ST_FAUX_RCLONE") ? getenv("ST_FAUX_RCLONE") : "faux-rclone");
+    C_CHECK(faux && porte_ecrire(porte), "secours, envoi lent : doublure écrite");
+    if (!faux) return;
     pa_end(&l, true);
     l.c.station = &pa;
+    setenv("ST_FAUX_SUITE", faux, 1);
+    setenv("ST_FAUX_RCLONE", porte, 1);
     pa_task(&l);
-    C_CHECK(srx_write(ctl, "sleep 1\n", 8), "secours, envoi lent : doublure lente");
+    setenv("ST_FAUX_RCLONE", faux, 1);
+    free(faux);
+    gate(&l, true);
     for (int k = 0; k < 4; k++) {
         sec_bascule(&l, k & 1 ? &pv : nullptr, k & 1);
         cl_task_ms += 5000;
         cl_feed_libre(&l, CL_H1 + 10 + 5 * k, CL_H1 + 12 + 5 * k);
         for (int i = 0; i < 20; i++) cl_turn(l.b);
     }
-    C_CHECK(pa_left(&l, "_MO.rnx") == 1 && pa_left(&l, ".rtcm") >= 3, "secours, envoi lent : trois parties en attente");
+    for (int k = 0; k < 5000 && pa_left(&l, "_MO.rnx") == 0; k++) cl_turn(l.b); /* partie 1 publiée */
+    C_CHECK(pa_left(&l, "_MO.rnx") == 1 && pa_left(&l, ".rtcm") >= 3 && !st_rinex_task_idle(l.t),
+            "secours, envoi lent : trois parties en attente");
+    gate(&l, false);
     cl_spin(&l, 20);
-    C_CHECK(srx_write(ctl, "", 0), "secours, envoi lent : dépôt rétabli");
     cl_task_ms = (CL_H1 + 3605) * 1000;
     cl_feed(&l, CL_H1 + 3600, CL_H1 + 3602);
     (void)st_rinex_task_retry_now(l.t);

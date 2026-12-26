@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "station/st_agents.h"
+#include "../src/sd_util.h"
 
 static bool h_family(tr_t *in, sb_t *out)
 {
@@ -323,6 +324,292 @@ static void report_out(sb_t *out, const st_ag_report *r)
     sj_free(v);
 }
 
+/* ---- Écarts voulus du moteur avec le Rust --------------------------------------------------
+ * 1. Sortie seule inaccessible (st_agents.c, « Accès internet ») : une seule adresse de caster, coupée,
+ *    et un hub qui ne dit rien. Le Rust donne le constat brut (« Constat », diag.other) ; le C nomme le
+ *    caster injoignable, avec le texte du constat seul : il ne dit pas qu'Internet marche.
+ * 2. Verdict « moved » du hub : le Rust en fait un constat (position.hub_moved) et un diagnostic
+ *    (diag.position_hub) ; le C passe par les avis du hub (st_hub_avis.h), vérifiés à part, et n'en
+ *    fait plus rien ici.
+ * À chaque pas, les diagnostics du Rust sont refaits avec ces deux seules différences, puis suivis par
+ * une copie de l'hystérésis : c'est cette réponse, entière, qui est comparée à l'oracle (ou à ses
+ * sommes figées). La réponse de production est contrôlée à côté : mêmes diagnostics que ceux du C
+ * quand une autre sortie est reliée, sans la phrase sur Internet, et même suivi. */
+#define CASTER_INTERNET " ; l'accès internet de la station fonctionne (d'autres sorties sont reliées)"
+#define HUB_BOUGE "le contrôle de position du hub conclut à une antenne déplacée"
+
+static struct {
+    unsigned cas, cas_sortie, cas_hub;
+    unsigned long long pas_sortie, pas_hub;
+} ecarts_moteur;
+
+typedef struct {
+    char *key;
+    uint32_t seen, missing;
+    bool raised, vu;
+    int64_t since_ms;
+    st_ag_diag last;
+} suivi;
+
+typedef struct {
+    suivi *v; /* triés par clé */
+    size_t n;
+    st_ag_diag *active; /* copies de surface de v[].last */
+    size_t n_active;
+    sj *events; /* 200 au plus */
+} suivis;
+
+static void diag_libre(st_ag_diag *d)
+{
+    st_ag_diag *p = malloc(sizeof *p);
+    if (!p) abort();
+    *p = *d;
+    st_ag_diags_free(p, 1);
+    *d = (st_ag_diag){0};
+}
+
+static void suivis_libre(suivis *s)
+{
+    for (size_t k = 0; k < s->n; k++) {
+        free(s->v[k].key);
+        diag_libre(&s->v[k].last);
+    }
+    free(s->v);
+    free(s->active);
+    sj_free(s->events);
+}
+
+static void texte(char **p, const char *s)
+{
+    free(*p);
+    *p = st_strdup(s);
+}
+
+static char *date_de(int64_t ms)
+{
+    ge_ds d = {0};
+    if (!sd_date(&d, ms, SD_RFC3339_SECS)) return nullptr;
+    return st_ds_take(&d);
+}
+
+static bool evenement(sj *ev, const char *at, const char *quoi, const st_ag_diag *d)
+{
+    sj *o = sj_obj();
+    return sj_push(ev, o) && sj_set(o, "at_utc", at ? sj_str(at) : sj_null()) && sj_set(o, "event", sj_str(quoi)) &&
+           sj_set(o, "key", sj_str(d->key)) && sj_set(o, "class", sj_str(d->class_)) &&
+           sj_set(o, "level", sj_str(d->level)) && sj_set(o, "title", sj_str(d->title)) &&
+           sj_set(o, "scope", sj_str(d->scope));
+}
+
+static int rang(const char *l) { return !strcmp(l, "critical") ? 3 : !strcmp(l, "warning") ? 2 : !strcmp(l, "info"); }
+
+/* Un pas de `Engine::hysteresis` (levé après 2 pas, résolu après 3 absences). Prend `d`. */
+static bool suivre(suivis *s, int64_t t, st_ag_diag *d, size_t nd, sj *ev)
+{
+    char *at = date_de(t);
+    bool ok = at && ev;
+    for (size_t k = 0; k < s->n; k++) s->v[k].vu = false;
+    for (size_t i = 0; ok && i < nd; i++) {
+        size_t p = 0;
+        while (p < s->n && strcmp(s->v[p].key, d[i].key) < 0) p++;
+        if (p == s->n || strcmp(s->v[p].key, d[i].key)) {
+            suivi *v = realloc(s->v, (s->n + 1) * sizeof *v);
+            if (!v) abort();
+            s->v = v;
+            memmove(&v[p + 1], &v[p], (s->n - p) * sizeof *v);
+            v[p] = (suivi){.key = st_strdup(d[i].key)};
+            s->n++;
+        }
+        suivi *h = &s->v[p];
+        h->vu = true;
+        h->missing = 0;
+        if (++h->seen == 1) h->since_ms = t;
+        free(d[i].since_utc);
+        d[i].since_utc = date_de(h->since_ms);
+        if (!h->raised && h->seen >= 2) {
+            h->raised = true;
+            ok = evenement(ev, at, "raised", &d[i]);
+        } else if (h->raised && h->last.level && strcmp(h->last.level, d[i].level)) {
+            ok = evenement(ev, at, "changed", &d[i]);
+        }
+        diag_libre(&h->last);
+        h->last = d[i];
+        d[i] = (st_ag_diag){0};
+    }
+    st_ag_diags_free(d, nd);
+    for (size_t k = 0; ok && k < s->n;) {
+        suivi *h = &s->v[k];
+        if (!h->vu) {
+            h->seen = 0;
+            if (++h->missing >= 3 || !h->raised) {
+                if (h->raised) ok = evenement(ev, at, "resolved", &h->last);
+                free(h->key);
+                diag_libre(&h->last);
+                memmove(h, h + 1, (s->n - k - 1) * sizeof *h);
+                s->n--;
+                continue;
+            }
+        }
+        k++;
+    }
+    free(at);
+    free(s->active);
+    s->active = calloc(s->n + 1, sizeof *s->active);
+    if (!s->active) abort();
+    s->n_active = 0;
+    for (size_t k = 0; k < s->n; k++) {
+        if (!s->v[k].raised) continue;
+        const st_ag_diag x = s->v[k].last;
+        size_t p = s->n_active++;
+        for (; p; p--) {
+            const st_ag_diag *y = &s->active[p - 1];
+            int a = rang(y->level), b = rang(x.level);
+            if (a > b || (a == b && y->confidence >= x.confidence)) break;
+            s->active[p] = *y;
+        }
+        s->active[p] = x;
+    }
+    if (!s->events) s->events = sj_arr();
+    for (size_t k = 0; ok && k < sj_len(ev); k++) {
+        if (sj_len(s->events) >= 200) {
+            sj_free(s->events->a.v[0]);
+            memmove(&s->events->a.v[0], &s->events->a.v[1], --s->events->a.n * sizeof(sj *));
+        }
+        ok = sj_push(s->events, sj_clone(sj_at(ev, k)));
+    }
+    return ok;
+}
+
+static bool meme_json(const sj *a, const sj *b)
+{
+    ge_ds x = {0}, y = {0};
+    sj_write(&x, a);
+    sj_write(&y, b);
+    bool r = x.s && y.s && x.len == y.len && !memcmp(x.s, y.s, x.len);
+    ge_ds_free(&x);
+    ge_ds_free(&y);
+    return r;
+}
+
+static bool memes_diags(const st_ag_diag *a, size_t na, const st_ag_diag *b, size_t nb)
+{
+    bool r = na == nb;
+    for (size_t k = 0; r && k < na; k++) {
+        sj *x = st_ag_diag_json(&a[k]), *y = st_ag_diag_json(&b[k]);
+        r = x && y && meme_json(x, y);
+        sj_free(x);
+        sj_free(y);
+    }
+    return r;
+}
+
+/* Une seule adresse de caster, coupée, et un hub absent ou dont la liaison n'est pas connue. */
+static bool sortie_seule_coupee(const st_ag_obs *o)
+{
+    const char *seule = nullptr;
+    bool coupee = false;
+    for (size_t c = 0; c < o->n_chains; c++)
+        for (size_t j = 0; j < o->chains[c].n_outputs; j++) {
+            const st_ag_out *s = &o->chains[c].outputs[j];
+            if (strcmp(s->kind, "ntrip") || !strcmp(s->state, "disabled") || !s->host) continue;
+            if (seule && strcmp(seule, s->host)) return false;
+            seule = s->host;
+            coupee |= strcmp(s->state, "connected") && strcmp(s->state, "waiting_data");
+        }
+    return coupee && !(o->hub.configured && o->hub.has_linked);
+}
+
+static bool caster_coupe(const st_ag_finding *x)
+{
+    return !strcmp(x->class_, "flux.caster_unreachable") || !strcmp(x->class_, "flux.dns");
+}
+
+/* Écart 1 : les diagnostics de production `d` sont ceux du C quand une autre sortie est reliée, dont
+ * chaque « Caster injoignable » perd la phrase sur Internet, et rien d'autre. */
+static bool sortie_seule_juste(const st_ag_obs *o, const st_ag_finding *f, size_t nf, const st_ag_diag *d, size_t nd)
+{
+    const st_ag_out reliee = {.kind = "ntrip", .label = "autre", .host = "autre.invalid", .state = "connected"};
+    st_ag_chain *c = case_alloc((o->n_chains + 1) * sizeof *c);
+    memcpy(c, o->chains, o->n_chains * sizeof *c);
+    c[o->n_chains] = (st_ag_chain){.id = "autre", .input_state = "receiving", .outputs = &reliee, .n_outputs = 1};
+    st_ag_obs o2 = *o;
+    o2.chains = c;
+    o2.n_chains++;
+    st_ag_diag *q = nullptr;
+    size_t nq = 0, casters = 0, vus = 0;
+    bool ok = st_ag_coordinate(&o2, f, nf, &q, &nq);
+    for (size_t k = 0; ok && k < nq; k++) {
+        if (strcmp(q[k].class_, "diag.casters")) continue;
+        size_t n = strlen(q[k].cause), m = strlen(CASTER_INTERNET);
+        ok = n > m && !strcmp(q[k].cause + n - m, CASTER_INTERNET);
+        if (ok) q[k].cause[n - m] = 0;
+        casters++;
+    }
+    for (size_t k = 0; k < nf; k++) vus += caster_coupe(&f[k]);
+    ok = ok && casters == vus && memes_diags(q, nq, d, nd);
+    st_ag_diags_free(q, nq);
+    return ok;
+}
+
+/* Constats et diagnostics du Rust pour ce pas, refaits à partir des constats du C (`*fr` : mémoire du
+ * cas, textes empruntés). */
+static bool diags_du_rust(const st_ag_obs *o, const st_ag_finding *f, size_t nf, bool seule, bool bouge,
+                          st_ag_finding **fr, size_t *nfr, st_ag_diag **d, size_t *nd)
+{
+    static char classe[] = "position.hub_moved", dit[] = HUB_BOUGE, reste[] = "rust.reste";
+    st_ag_finding *r = case_alloc((nf + 1) * sizeof *r), *g = case_alloc((nf + 1) * sizeof *g);
+    size_t n = 0;
+    bool mis = !bouge;
+    for (size_t k = 0; k <= nf; k++) {
+        /* après les constats de la position, avant ceux des enregistrements */
+        if (!mis && (k == nf || !strcmp(f[k].agent, "archives"))) {
+            r[n++] = (st_ag_finding){"position", classe, nullptr, "critical", dit};
+            mis = true;
+        }
+        if (k < nf) r[n++] = f[k];
+    }
+    memcpy(g, r, n * sizeof *g);
+    /* écart 1 : le Rust laisse ces constats au reste (« Constat »), à leur rang */
+    for (size_t k = 0; k < n; k++)
+        if (seule && caster_coupe(&g[k])) g[k].class_ = reste;
+    *fr = r;
+    *nfr = n;
+    if (!st_ag_coordinate(o, g, n, d, nd)) return false;
+    /* écart 2 : la ligne que le C n'a plus dans sa table */
+    size_t faits = 0;
+    for (size_t k = 0; bouge && k < *nd; k++) {
+        st_ag_diag *x = &(*d)[k];
+        if (strcmp(x->class_, "diag.other") || strcmp(x->cause, HUB_BOUGE)) continue;
+        texte(&x->class_, "diag.position_hub");
+        texte(&x->family, "diag.position_hub");
+        texte(&x->key, "diag.position_hub");
+        texte(&x->title, "Antenne déplacée selon le hub");
+        texte(&x->cause, "le hub mesure un écart soutenu à la position de référence");
+        x->confidence = 0.85;
+        char **a = realloc(x->actions, 2 * sizeof *a);
+        if (!a || x->n_actions) return false;
+        a[0] = st_strdup("Vérifier le support de l'antenne");
+        a[1] = st_strdup("Ne rien corriger sans le rapport du hub : il propose la nouvelle coordonnée");
+        x->actions = a;
+        x->n_actions = 2;
+        faits++;
+    }
+    return faits == bouge;
+}
+
+void c_agents_ecarts(void);
+void c_agents_ecarts(void)
+{
+    if (!ecarts_moteur.cas) return;
+    printf("moteur des agents, écarts voulus contrôlés : sortie seule inaccessible, %u cas (%llu pas) ; verdict du hub, "
+           "%u cas (%llu pas) ; %u cas joués\n",
+           ecarts_moteur.cas_sortie, ecarts_moteur.pas_sortie, ecarts_moteur.cas_hub, ecarts_moteur.pas_hub,
+           ecarts_moteur.cas);
+    /* corpus entier (valgrind n'en joue qu'une partie) */
+    if (ecarts_moteur.cas == 48)
+        C_CHECK(ecarts_moteur.cas_sortie == 4 && ecarts_moteur.cas_hub == 11, "moteur : compte des écarts voulus");
+}
+
 static bool h_engine(tr_t *in, sb_t *out)
 {
     size_t ln;
@@ -339,8 +626,12 @@ static bool h_engine(tr_t *in, sb_t *out)
     st_ag_fleet *fleet = nullptr;
     bool have_fleet = false, ok = true;
     sj *fj = nullptr;
-    int64_t t = 0;
     bool hubc = false;
+    suivis rust = {0}, prod = {0};
+    st_ag_finding *fr = nullptr;
+    size_t nfr = 0;
+    unsigned long long n_seule = 0, n_bouge = 0;
+    const char *faute = nullptr;
     for (uint64_t k = 0; ok && k < n; k++) {
         size_t jn;
         const char *js = th_bytes(in, &jn);
@@ -360,14 +651,46 @@ static bool h_engine(tr_t *in, sb_t *out)
         sj_free(j);
         st_ag_step_free(&last);
         if (ok) ok = st_ag_engine_step(e, &o, &last);
-        if (ok && (k % every == every - 1 || sj_len(last.events) > 0 || k == n - 1)) {
-            sb_u(out, k);
-            ok = step_out(out, &last);
-        }
-        t = o.t_ms + 0;
+        if (!ok) break;
         hubc = o.hub.configured;
+        bool seule = false, bouge = o.hub.position_verdict && !strcmp(o.hub.position_verdict, "moved");
+        for (size_t i = 0; i < last.n_findings; i++) seule |= caster_coupe(&last.findings[i]);
+        seule = seule && sortie_seule_coupee(&o);
+        n_seule += seule;
+        n_bouge += bouge;
+        /* production : règle de l'écart, puis même suivi que le moteur */
+        st_ag_diag *d = nullptr;
+        size_t nd = 0;
+        sj *ev = sj_arr();
+        ok = st_ag_coordinate(&o, last.findings, last.n_findings, &d, &nd);
+        if (ok && seule && !sortie_seule_juste(&o, last.findings, last.n_findings, d, nd) && !faute)
+            faute = "sortie seule inaccessible";
+        ok = ok && suivre(&prod, o.t_ms, d, nd, ev);
+        if (ok && !(memes_diags(prod.active, prod.n_active, last.active, last.n_active) && meme_json(ev, last.events)) &&
+            !faute)
+            faute = "suivi des diagnostics";
+        sj_free(ev);
+        /* Rust : mêmes constats, aux deux écarts près */
+        st_ag_step r = {.events = sj_arr()};
+        d = nullptr;
+        nd = 0;
+        ok = ok && diags_du_rust(&o, last.findings, last.n_findings, seule, bouge, &fr, &nfr, &d, &nd);
+        if (ok)
+            ok = suivre(&rust, o.t_ms, d, nd, r.events);
+        else
+            st_ag_diags_free(d, nd);
+        r.findings = fr;
+        r.n_findings = nfr;
+        r.active = rust.active;
+        r.n_active = rust.n_active;
+        if (ok && (k % every == every - 1 || sj_len(r.events) > 0 || k == n - 1)) {
+            sb_u(out, k);
+            ok = step_out(out, &r);
+        }
+        sj_free(r.events);
     }
     if (ok) {
+        if (n && !meme_json(prod.events, st_ag_engine_events(e)) && !faute) faute = "journal des événements";
         sj *lr = st_ag_engine_learning(e);
         sd_json(out, lr);
         ge_ds d = {0};
@@ -377,25 +700,32 @@ static bool h_engine(tr_t *in, sb_t *out)
         sb_u(out, st_ag_engine_steps(e));
         /* rapport : instant du pas suivant (lu ci-dessous) */
         int64_t at = tr_i(in);
-        (void)t;
         st_ag_report r = {.at_ms = at,
-                          .active = last.active,
-                          .n_active = last.n_active,
-                          .findings = last.findings,
-                          .n_findings = last.n_findings,
-                          .events = sj_clone(st_ag_engine_events(e)),
+                          .active = rust.active,
+                          .n_active = rust.n_active,
+                          .findings = fr,
+                          .n_findings = nfr,
+                          .events = rust.events,
                           .learning = lr,
                           .fleet = fj,
                           .hub_configured = hubc,
                           .steps = st_ag_engine_steps(e),
                           .running = true};
         report_out(out, &r);
-        sj_free(r.events);
         sj_free(lr);
-        fj = nullptr;
-        sj_free(r.fleet);
+        ecarts_moteur.cas++;
+        ecarts_moteur.cas_sortie += n_seule > 0;
+        ecarts_moteur.cas_hub += n_bouge > 0;
+        ecarts_moteur.pas_sortie += n_seule;
+        ecarts_moteur.pas_hub += n_bouge;
+    }
+    if (faute) {
+        fprintf(stderr, "moteur des agents, production différente de l'attendu : %s\n", faute);
+        sb_tok(out, "production-differente");
     }
     sj_free(fj);
+    suivis_libre(&rust);
+    suivis_libre(&prod);
     st_ag_step_free(&last);
     st_ag_engine_free(e);
     return ok;

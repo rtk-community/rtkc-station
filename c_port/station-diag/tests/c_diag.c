@@ -303,6 +303,7 @@ static void c_probe_arret(void)
 void c_bk_aller_retour(void);
 void c_bk_purge(void);
 
+void c_agents_ecarts(void);
 void run_c_specific(void)
 {
     c_probe_arret();
@@ -313,4 +314,5 @@ void run_c_specific(void)
     c_backup_now();
     c_pilier();
     c_system();
+    c_agents_ecarts();
 }

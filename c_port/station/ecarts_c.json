@@ -37,6 +37,13 @@
    "source": "commit ad2a4543a"
   },
   {
+   "bancs": ["oracle station-diag"],
+   "genre": "écart voulu",
+   "nom": "moteur des agents (sd_ag_engine)",
+   "raison": "deux écarts avec le Rust. Une sortie seule et coupée, sans nouvelle du hub, donne « Caster injoignable » avec le texte du constat, au lieu d'un « Constat » ; Internet n'est pas dit en marche. Le verdict « moved » du hub ne donne plus ni constat ni diagnostic dans le moteur : les avis du hub, qui vérifient l'âge et les mesures, le remplacent. L'essai refait la réponse du Rust à partir de celle du C avec ces deux règles et la compare en entier, contrôle la réponse de production, et compte les cas (4 et 11 sur 48)",
+   "source": "station-diag/tests/h_agents.c ; commits 90d7d7f et 4d3cdd0"
+  },
+  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "records/purge absente du Rust",
@@ -183,6 +190,20 @@
    "source": "station-majour/banc/majour.py et rxjob.py, essai_agent_http ; lot Station Vigie (#406)"
   },
   {
+   "bancs": ["majour-rxjob"],
+   "genre": "écart voulu",
+   "nom": "coupure pendant l'envoi",
+   "raison": "scénario sept-coupure seulement : la liaison tombe alors que le fichier est parti ; le Rust rapporte « rien n'a été envoyé », état refused, ce qui est faux ; le C rapporte « mise à jour interrompue après au moins N octets (cause), vérifier le récepteur », état failed. Au rejeu, l'outil coupure du banc vérifie les deux phrases et les deux états, une fois chacun dans l'état, le rapport au hub et le résultat gardé, avec N égal aux octets du fichier reçus par le faux récepteur, contrôles jugés en direct ; tout le reste est comparé à la référence",
+   "source": "station-majour/banc/rxjob.py, coupure ; station-majour/src/st_rxjob.c, interrupted_result ; commit 7f4a39e"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "auto-essai",
+   "nom": "coupure",
+   "raison": "contre-épreuves de l'outil coupure sur des états fabriqués par le banc, sans Station (vrai couple ramené ; ancien texte, autre nombre d'octets, autre cause, autre état, autre champ, Rust au nouveau texte : en écart) ; jugées en direct",
+   "source": "station-majour/banc/rxjob.py, essai_coupure"
+  },
+  {
    "bancs": ["chaines"],
    "genre": "auto-essai",
    "nom": "meme_heure",
@@ -209,6 +230,34 @@
    "nom": "agent_http",
    "raison": "contre-épreuves de l'outil agent_http sur des requêtes fabriquées par le banc, sans Station (vrai couple ramené ; C avec l'ancien agent, sans agent, qui change un autre en-tête, avec deux agents : en écart) ; ne dépendent pas du Rust, jugées en direct",
    "source": "station-reseau/banc/hub.py, essai_agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "écart voulu",
+   "nom": "verdict de position du hub",
+   "raison": "le verdict « moved » du hub est dit par les avis du hub, qui vérifient l'âge et les mesures ; le moteur des agents du C n'en fait plus ni constat (position.hub_moved) ni diagnostic (diag.position_hub). L'outil vérifie le constat, le diagnostic et l'événement exacts dans le Rust et leur absence dans le C, les retire du relevé du Rust (/api/agents, télémétrie), recalcule le nombre et l'état de l'agent position et du coordinateur, et compare tout le reste",
+   "source": "station-reseau/banc/hub.py, sans_constat_deplace et telemetrie_deplace ; station-diag/src/st_hub_avis.c ; commit 4d3cdd0"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "auto-essai",
+   "nom": "verdict de position du hub",
+   "raison": "contre-épreuves des outils sans_constat_deplace et telemetrie_deplace sur des valeurs fabriquées par le banc, sans Station ; jugées en direct",
+   "source": "station-reseau/banc/hub.py, essai_deplace"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "écart voulu",
+   "nom": "événements gardés",
+   "raison": "hub-events.json : le C garde les derniers événements du hub avec le curseur, pour retrouver ses avis après un redémarrage ; le fichier du Rust complété par la liste de /api/status est comparé à celui du C octet pour octet",
+   "source": "station-reseau/banc/hub.py, avec_evenements ; station-reseau/src/st_hub.c, st_hub_save_events ; commit 4d3cdd0"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "auto-essai",
+   "nom": "événements gardés",
+   "raison": "contre-épreuves de l'outil avec_evenements (ancien fichier, événement manquant, autre curseur : en écart), sans Station ; jugées en direct",
+   "source": "station-reseau/banc/hub.py, essai_evenements"
   },
   {
    "bancs": ["api"],

@@ -176,6 +176,14 @@ class Sept:
                         # Relevé arrêté aux 1 000 octets lus (le reste dépend du découpage TCP).
                         if pending:
                             del rec[len(rec) - len(pending):]
+                        # « jusquau_bout » (rxjob.py) : le fichier entier est arrivé avant la coupure ; le
+                        # nombre d'octets que la Station annonce ne dépend plus du moment de la coupure.
+                        self.fichier_recu = len(got) + len(pending)
+                        while self.c.get('jusquau_bout') and self.fichier_recu < len(self.expected):
+                            d = conn.recv(65536)
+                            if not d:
+                                return
+                            self.fichier_recu += len(d)
                         # Remise à zéro franche (sans FIN avant : « Connection reset by peer » à
                         # coup sûr, des deux côtés ; un FIN d'abord donnerait parfois EPIPE).
                         conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b'\x01\x00\x00\x00\x00\x00\x00\x00')
@@ -202,6 +210,7 @@ class Faux:
         self.port = self.s.getsockname()[1]
         self.rec = bytearray()
         self.fabrique = fabrique
+        self.servi = None  # le récepteur simulé de la connexion
         self.fini = False
         self.t = threading.Thread(target=self.run, daemon=True)
         self.t.start()
@@ -213,7 +222,8 @@ class Faux:
             except (socket.timeout, OSError):
                 continue
             try:
-                self.fabrique().servir(conn, self.rec)
+                self.servi = self.fabrique()
+                self.servi.servir(conn, self.rec)
             except OSError:
                 pass
             finally:
