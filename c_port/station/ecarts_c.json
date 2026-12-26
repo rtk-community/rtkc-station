@@ -44,15 +44,6 @@
    "source": "commit 8ff20d128"
   },
   {
-   "bancs": [
-    "test-nouvel_essai"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-nouvel_essai",
-   "raison": "Le serveur local reprend son écoute quand le port se libère. La tentative est annulée à l’arrêt.",
-   "source": "station/controle/nouvel_essai.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "vigie/access absente du Rust",
