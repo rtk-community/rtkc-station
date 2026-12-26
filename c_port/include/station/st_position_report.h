@@ -20,6 +20,7 @@ typedef struct {
     const char *service; /* "ign", "opus", "rtklib", "generic" */
     ge_ds service_name;
     st_ostr frame, epoch, computed_on, software, antenna;
+    bool missing_height;
     bool has_ecef, has_llh, has_sigma, has_arp_height, has_arp_llh, has_solutions;
     double ecef[3], llh[3], sigma_neu_m[3], arp_height_m, arp_llh[3];
     int phase_centers_zero; /* -1 : None */
