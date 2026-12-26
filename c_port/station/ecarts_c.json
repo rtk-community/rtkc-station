@@ -72,15 +72,6 @@
    "source": "docs/migration-c/ecarts-station-tout-pro.md, T7"
   },
   {
-   "bancs": [
-    "test-retrait"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-retrait",
-   "raison": "Le résultat de tous les changements doit conserver une chaîne active si la configuration en avait une.",
-   "source": "station/controle/retrait.c"
-  },
-  {
    "bancs": ["cli"],
    "genre": "masque",
    "nom": "\"invitation_hash\":\"[0-9a-f]{64}\"",
