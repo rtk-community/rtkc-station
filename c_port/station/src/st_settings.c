@@ -2470,7 +2470,8 @@ static const char *base_name(const char *path)
 
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
-static int many_apply(st_te_doc *, const st_config *, st_applied *, ge_ds *, void *);
+static int many_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
+
 static int rewrite_with(const char *path, st_mode edition_mode, const st_change *c, applier_fn fn, void *ctx,
                         ge_ds *backup, ge_ds *what, ge_ds *err)
 {
@@ -2541,6 +2542,15 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         goto out;
     }
     have_cfg = true;
+    /* Un lot peut retirer un récepteur et en réactiver un autre dans la même écriture. */
+    bool before = false, after = false;
+    for (size_t j = 0; j < cur.n_pipelines; j++) before |= cur.pipelines[j].enabled;
+    for (size_t j = 0; j < cfg.n_pipelines; j++) after |= cfg.pipelines[j].enabled;
+    if (before && !after && ((c && c->op == ST_CH_RECEIVER_REMOVE) || fn == many_apply)) {
+        ge_ds_cat(err, "la dernière chaîne en service ne se retire pas et ne se suspend pas");
+        ret = ret_err(err);
+        goto out;
+    }
     ge_ds ve = {0};
     st_valid v = st_config_validate(&cfg, edition_mode, &ve);
     if (v == ST_VALID_TRANCHE2) {
