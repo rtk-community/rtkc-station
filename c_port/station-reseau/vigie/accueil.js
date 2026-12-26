@@ -512,7 +512,10 @@
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
-    html = (o.muet() ? "" : AvisStation.bandeau(lg, d)) + conseil + html;
+    var avis = o.muet() ? [] : st.hub_notices || [];
+    var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
+    var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
+    html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
@@ -522,8 +525,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    if (!o.muet()) { html += AvisStation.autres(lg, d); }
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -949,7 +951,7 @@
 
   // Liste des alertes illisible (connues faux) : jamais « 0 en cours » ni « Aucune alerte » ; « inconnu »
   // et la raison (D6, D7).
-  function alertesPanneau(lg, al, jr, panne, connues, conseil) {
+  function alertesPanneau(lg, al, jr, panne, connues, conseil, suite, total) {
     var t = T[lg], body;
     var entrees = jr && Array.isArray(jr.entries) ? jr.entries.slice() : [];
     entrees.sort(function (x, y) { return String(y.at_utc).localeCompare(String(x.at_utc)); });
@@ -979,8 +981,9 @@
       return [quand(Date.parse(x.at_utc), lg), String(x.title || ""), k];
     });
     if (!rows.length) { rows = [["—", t.journalVide, "mut"]]; }
-    return '<section class="p c7">' + panelHead("bell", t.alertes, connues ? (conseil && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length)) : t.alertesInconnues) + "\n" +
-      '<div style="display:flex;flex-direction:column;gap:12px">' + body + "</div>\n" +
+    if (total && connues && !al.length && !conseil) { body = ""; }
+    return '<section class="p c7"' + (suite ? ' id="alertes" tabindex="-1"' : "") + '>' + panelHead("bell", t.alertes, connues ? (conseil && !total && !al.length ? (lg === "fr" ? "Diagnostic assisté" : "Assisted diagnostics") : t.enCours(al.length + total)) : t.alertesInconnues) + "\n" +
+      '<div style="display:flex;flex-direction:column;gap:12px">' + suite + body + "</div>\n" +
       '<div style="margin-top:18px"><div style="font-size:12.500px;color:var(--mut);margin-bottom:6px">' + esc(t.journal) + "</div>" + journal(rows) + "</div></section>";
   }
 
