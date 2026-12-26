@@ -1,10 +1,15 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "../../station-rinex/src/st_declare.c"
 #include <assert.h>
+#include <string.h>
 
 static void received(void *arg, int rc, sj *v, const char *err)
 {
     assert(rc != 0 && !v && err);
+    if (rc == ST_DECLARE_REFUSED) {
+        assert(strstr(err, "motif_essai"));
+        assert(strstr(err, "HTTP 403") || strstr(err, "HTTP 412"));
+    }
     *(bool *)arg = true;
 }
 
@@ -25,7 +30,7 @@ static int check(uint16_t code, bool definite, bool query)
     declare_t *d = calloc(1, sizeof(*d));
     assert(d);
     *d = (declare_t){.j = &j, .cb = received, .arg = &done};
-    st_hub_reply reply = {.has_http = code != 0, .http = code};
+    st_hub_reply reply = {.has_http = code != 0, .http = code, .code = "motif_essai"};
     if (query) lookup_done(d, &reply);
     else post_done(d, &reply);
     assert(done);
