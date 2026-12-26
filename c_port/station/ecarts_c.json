@@ -5,7 +5,7 @@
    "bancs": ["api"],
    "genre": "propre au C",
    "nom": "vigie_c",
-   "raison": "routes et champs propres à la Station C (recherche et installation en ligne, nom de version du programme unique, hub_notices, hub_read, événements gardés avec le curseur, diagnostics du hub par chaîne), que le Rust n'a pas (404) : historiques du pilier, du hub et des flux, réglages Vigie, envois des enregistrements, sauvegardes, page Vigie, relancer la liaison, faire de la place, journal des accès ; vérifiées sur le C seul (statut, clés, refus sans connexion ou réglage invalide)",
+   "raison": "routes et champs propres à la Station C (recherche et installation en ligne, nom de version du programme unique, hub_notices, hub_read, événements gardés avec le curseur, diagnostics du hub par chaîne), que le Rust n'a pas (404) : historiques du pilier, du hub et des flux, réglages Vigie, envois des enregistrements, sauvegardes, page Vigie (entrées série, réglages en attente et journées ouvertes), relancer la liaison, faire de la place, journal des accès ; vérifiées sur le C seul (statut, clés, refus sans connexion ou réglage invalide)",
    "source": "CHANGELOG.md (Station C, propre au C) ; commits 29db6fa9e, 67119f0d5, 8ff20d128, ad2a4543a, dc49f0cfe"
   },
   {
@@ -393,11 +393,18 @@
    "source": "station-cli/banc/cli.py, nom_servi et servi ; lot Station Vigie (#406)"
   },
   {
-   "bancs": ["cli"],
+   "bancs": ["cli", "cli-baux"],
    "genre": "écart voulu",
    "nom": "ajout dans Réglages",
    "raison": "Le C renvoie vers Réglages sans écriture pour --add-receiver (code 2). La variable du conteneur ne bloque plus le démarrage. L’annonce de l’assistant du Rust reste contrôlée.",
-   "source": "station-cli/banc/cli.py"
+   "source": "station-cli/banc/cli.py et station-cli/banc/baux.py, aide_argument"
+  },
+  {
+   "bancs": ["miseenroute"],
+   "genre": "écart voulu",
+   "nom": "champ quick de MaintOpen",
+   "raison": "Le champ facultatif quick de l’ouverture de maintenance porte le nombre de champs de deux à trois. Pour le corps [] uniquement, vérifier les deux messages exacts. Comparer le statut et les en-têtes comme avant.",
+   "source": "station-miseenroute/banc/miseenroute.py, refus_maintenance_vide"
   },
   {
    "bancs": ["cli-firmware", "cli"],
@@ -410,7 +417,7 @@
    "bancs": ["api", "appairage"],
    "genre": "écart voulu",
    "nom": "accès local",
-   "raison": "En C, sans relais ni protection locale, un appareil local a les mêmes droits de gestion qu’une session, sans créer de cookie. Le banc compare les refus relayés et vérifie séparément les droits et les champs de la page.",
+   "raison": "En C, sans relais ni protection locale, un appareil local a les mêmes droits de gestion qu’une session, sans créer de cookie. Le banc compare les refus relayés et vérifie séparément les droits et les champs de la page. X-Forwarded-Proto seul signale aussi un relais, même si la connexion réussit.",
    "source": "station-reseau/banc/api.py et station/controle/acces-local.py"
   },
   {

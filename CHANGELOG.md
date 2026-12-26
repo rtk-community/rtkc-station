@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Les bancs comparent l’aide, l’ouverture de maintenance, les relais HTTPS et les champs de la Vigie. Le simulateur libère le port avant la détection.
+
 - L’accès local reconnaît aussi le chemin relatif station.toml. Les contrôles de détection et de la page Données suivent les informations disponibles sur chaque écran.
 
 - Une entrée NTRIP de secours laisse la place au quatrième récepteur dans les réglages et à l’ajout.

@@ -554,6 +554,9 @@ class Paire:
                                              '/api/settings/ssr-state', '/api/notify/test')) or nom in ('basic faux', 'login après logout')
         if relais:
             hr['Forwarded'] = hc['Forwarded'] = 'for=127.0.0.1'
+        # Le cas HTTPS annonce un relais par X-Forwarded-Proto seul. Ne pas ajouter Forwarded
+        # dans ce cas, afin de vérifier ce seul en-tête et le cookie sécurisé sur la même réponse.
+        relais = relais or 'X-Forwarded-Proto' in hc
         sr, er, br = requete(self.pr, methode, chemin, corps, hr)
         bibli = False
         if os.environ.get('BANC_VERBEUX'):
@@ -1114,7 +1117,8 @@ def vigie_c(p, o):
                                           'report'}),
                          ('/api/vigie/24h', {'points', 'hours', 'step_s', 'keep_days', 'enabled', 'chain'}),
                          ('/api/vigie', {'code', 'code_source', 'receivers', 'max_receivers', 'pipelines', 'host',
-                                         'installed_ms', 'demarrage', 'detectes'}),
+                                         'installed_ms', 'demarrage', 'detectes', 'receiver_inputs',
+                                         'receiver_pending', 'recording_days'}),
                          ('/api/vigie/hub/relance', {'links'}),
                          # demande de nouvelle moyenne au hub (document 23, propre au C)
                          ('/api/vigie/hub/moyenne', {'links'}),
@@ -1134,6 +1138,13 @@ def vigie_c(p, o):
             comparer(f'{chemin} : clés du C (d\'abord reçues, puis attendues)', sorted(v), sorted(cles))
         if chemin == '/api/vigie':
             comparer('Station déjà réglée : ni liste ni détection', (v['demarrage'], v['detectes']), (None, []))
+            # CONFIG contient une seule entrée série suspendue, aucun réglage en attente et
+            # aucune journée RINEX en cours. Les fichiers d’archives ne sont pas des journées ouvertes.
+            entrees = [{'pipeline': 'serie', 'index': 0, 'data': False, 'observations': False}]
+            comparer('Vigie : entrées série', json.dumps(v['receiver_inputs'], sort_keys=True),
+                     json.dumps(entrees, sort_keys=True))
+            comparer('Vigie : réglages à enregistrer', v['receiver_pending'], [])
+            comparer('Vigie : journées en cours', v['recording_days'], [])
         if 'points' in v:
             comparer(f'{chemin} : aucun point pendant le banc (C)', v['points'], [])
             comparer(f'{chemin} : heures bornées (C)', v['hours'], 24 if 'hours' not in chemin else 182 * 24)
