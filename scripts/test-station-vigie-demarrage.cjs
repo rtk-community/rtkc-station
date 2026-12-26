@@ -611,6 +611,49 @@ async function verifier(nav, lg, largeur) {
       assert.deepEqual(s.ecritures, mesuresAuRetour ? [adopter] : [adopter, [ouverture, rapide],
         [configurer, { input: nouveau, confirm: true }]]);
     }
+    // Port remplacé mais non reconnu, hors première installation donc sans « reason ». Aucune vitesse
+    // connue : 115200. Les mesures trouvées à une autre vitesse suffisent, sans modèle.
+    s = simuler();
+    const perdue = installer();
+    perdue.inputs[0].state = "absent";
+    s.vigie.demarrage = null;
+    s.vigie.detectes = ["02", "04"].map(n => ({ state: "not_gnss", format: null, baud: null, observations: false,
+      path: "/dev/serial/by-id/usb-1a86_USB_Serial-if" + n }));
+    await ouvrir("accueil.html");
+    assert.deepEqual(chemins(), []);
+    await remplacer.first().waitFor();
+    assert.equal(await remplacer.count(), 1, "deux interfaces d’un même appareil ne font qu’un choix");
+    assert.match(await principal.locator(".proposition").innerText(), fr ?
+      /Appareil branché, aucune donnée\. Si c'est votre récepteur :\s+Utiliser et régler ce récepteur pour base/ :
+      /Device connected, no data\. If this is your receiver:\s+Use and configure this receiver for base/);
+    await verifierVue();
+    await double(remplacer);
+    await principal.locator("[data-relance]").waitFor();
+    const branche = { kind: "serial", device: s.vigie.detectes[0].path, baud: 115200 };
+    const adopte = ["/api/vigie/settings/apply", { changes: [
+      { op: "input_set", pipeline: "base", index: 0, device: branche.device },
+      { op: "input_baud", pipeline: "base", index: 0, baud: 115200 }] }];
+    s.vigie.detectes = [];
+    s.reglages.pipelines[0].inputs[0] = branche;
+    perdue.inputs[0] = { state: "silent", bytes: 0 };
+    s.commandes = [{ code: "baud_found", baud: 460800, model: null }];
+    await relire();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [adopte, [ouverture, rapide], [configurer, { input: branche, confirm: true }],
+      [ajoutRx, { change: { op: "input_baud", pipeline: "base", index: 0, baud: 460800 } }]]);
+    s.reglages.pipelines[0].inputs[0] = { ...branche, baud: 460800 };
+    perdue.inputs[0] = { state: "receiving", bytes: 5800 };
+    perdue.obs.satellites = { GPS: 6 };
+    await relire();
+    await messageRx.filter({ hasText: fr ? /déjà des mesures/ : /already sending/ }).waitFor();
+    assert.equal(s.ecritures.length, 4, "aucune commande à un récepteur qui envoie ses mesures");
+    // Le port de la chaîne est là : un autre appareil muet ne concerne plus l’Accueil.
+    s = simuler();
+    s.recevoir();
+    s.vigie.demarrage = null;
+    s.vigie.detectes = [{ state: "not_gnss", path: branche.device, baud: 9600, observations: false }];
+    await ouvrir("accueil.html");
+    assert.equal(await remplacer.count(), 0);
     // Sortie coupée par réglage. Elle seule peut être rallumée par son bouton.
     s = simuler();
     const eteinte = s.recevoir();
