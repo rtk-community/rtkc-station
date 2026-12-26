@@ -567,7 +567,7 @@ typedef struct {
 
 struct rxjob {
     st_rxhost *h;
-    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection */
+    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection, 4 réglage conseillé */
     st_rxreq req;
     rxplan *plan;
     sj *out; /* aperçu : réponse à compléter */
@@ -627,7 +627,8 @@ static void *job_main(void *arg)
     rxjob *j = arg;
     switch (j->op) {
     case 0: run_preview(j); break;
-    case 1: run_apply(j); break;
+    case 1:
+    case 4: run_apply(j); break;
     case 2: run_restore(j); break;
     default: run_detect(j); break;
     }
@@ -1188,6 +1189,8 @@ static bool plan_frames(const rxplan *p, uint8_t ***frames, size_t **lens, size_
     if (!*frames || !*lens) {
         free(*frames);
         free(*lens);
+        *frames = nullptr;
+        *lens = nullptr;
         return false;
     }
     for (size_t i = 0; i < p->cmds.n; i++)
@@ -1350,11 +1353,16 @@ static int mkdir_all(const char *dir)
 }
 
 /* ---- rx_apply ------------------------------------------------------------------------------------- */
+#include "st_rxquick.inc"
+
 static void run_apply(rxjob *j)
 {
     st_rxhost *h = j->h;
     rxplan *p = j->plan;
-    const st_rxreq *r = &j->req;
+    st_rxreq *r = &j->req;
+    bool quick = j->op == 4;
+    const char *model = nullptr;
+    rx_listen listen = {0};
     int fd = -1, cancel = h->stop[0];
     ge_ds target = {0}, e = {0}, dir = {0};
     uint8_t **frames = nullptr;
@@ -1364,11 +1372,24 @@ static void run_apply(rxjob *j)
     st_rxreport rep = {0};
     char *backup_name = nullptr;
     bool has_new_baud = false;
+    if (quick && r->observed) {
+        quick_result(j, nullptr, nullptr, 200, nullptr, nullptr, nullptr);
+        return;
+    }
     config_dir(h, &dir);
     if (open_rw(&r->input, cancel, &fd, &target, &e)) goto fail;
     lk_t l = {fd, cancel};
     st_rxlink_ms io;
+    if (quick) {
+        listen.l = &l;
+        st_rxlink_ms_init(&io, &listen, listen_read, listen_write);
+        if (!quick_profile(j, &io.link, &listen, &model, &e)) {
+            if (j->body) goto out;
+            goto fail;
+        }
+    } else {
         st_rxlink_ms_init(&io, &l, lk_read, lk_write);
+    }
     if (st_rx_model_is_ublox(p->model)) {
         if (!plan_frames(p, &frames, &lens, &nf)) goto oom;
         st_err ee = {0};
@@ -1378,7 +1399,16 @@ static void run_apply(rxjob *j)
             goto fail;
         }
         have_d = true;
-        if (d.changed == 0 && d.n_unknown == 0 && !r->persist) {
+        if (quick) {
+            if (!listening_ok(&listen)) goto fail;
+            bool complete = d.n_lines && !d.n_unknown;
+            for (size_t k = 0; k < d.n_lines; k++) complete &= d.lines[k].has_current;
+            if (!complete) {
+                quick_result(j, model, nullptr, 502, "backup_failed", "lecture incomplète des réglages", nullptr);
+                goto out;
+            }
+        }
+        if (!quick && d.changed == 0 && d.n_unknown == 0 && !r->persist) {
             sj *o = sj_obj();
             if (o && sj_set(o, "already", sj_bool(true)) && sj_set(o, "completed", sj_bool(true)) &&
                 sj_set(o, "diff", diff_json(&d)))
@@ -1413,11 +1443,19 @@ static void run_apply(rxjob *j)
         const char *slash = path.s ? strrchr(path.s, '/') : nullptr;
         backup_name = st_strdup(slash ? slash + 1 : path.s ? path.s : "");
         ge_ds_free(&path);
+        if (!backup_name) goto oom;
+    }
+    if (quick) {
+        if (!listening_ok(&listen) || rx_stopping(&l)) goto fail;
+        st_rxlink_ms_init(&io, &l, lk_read, lk_write);
     }
     uint16_t expected[64];
     size_t ne = st_rx_expected_for(p->model, &p->setup, expected);
     int er = 0;
-    if (st_rx_apply(&io.link, p->model, p->cmds.v, p->cmds.n, expected, ne, 1500, p->has_baud ? 0 : 12000, &rep, &er)) {
+    int rc = quick ? st_rx_apply_checked(&io.link, p->model, &p->cmds, &rep, &er)
+                   : st_rx_apply(&io.link, p->model, p->cmds.v, p->cmds.n, expected, ne, 1500,
+                                 p->has_baud ? 0 : 12000, &rep, &er);
+    if (rc) {
         st_err ee = {0};
         st_err_io(&ee, er);
         err_alt_text(&e, &ee);
@@ -1530,6 +1568,21 @@ static void run_apply(rxjob *j)
             unauthorized = m;
         }
     }
+    if (quick) {
+        if (unauthorized && p->model == ST_RX_SEPTENTRIO_MOSAIC)
+            quick_result(j, model, backup_name, 403, "login_required_mosaic", "utilisateur requis", nullptr);
+        else if (!rep.completed && rep.n_steps && rep.steps[rep.n_steps - 1].reply == ST_REPLY_REFUSED)
+            quick_result(j, model, backup_name, 502, "command_refused", "commande refusée", nullptr);
+        else if (!rep.completed)
+            quick_result(j, model, backup_name, 502, "receiver", "pas de réponse à la commande", nullptr);
+        else if (!rep.ok)
+            quick_result(j, model, backup_name, 422, "no_measurements", "aucune mesure reçue", &rep);
+        else if (!quick_save(p, &io.link, &l, &e))
+            quick_result(j, model, backup_name, 502, "save_failed", "enregistrement non confirmé", &rep);
+        else
+            quick_result(j, model, backup_name, 200, nullptr, nullptr, &rep);
+        goto out;
+    }
     st_ds_printf(&j->log, "assistant : profil %s envoyé à %s : %zu commande(s) accusée(s) sur %zu%s",
                  st_rx_model_name(p->model), target.s ? target.s : "", acks, p->cmds.n,
                  r->persist ? ", gravé" : "");
@@ -1549,8 +1602,14 @@ static void run_apply(rxjob *j)
 oom:
     ge_ds_cat(&e, "mémoire épuisée");
 fail:
-    set_err(j, 502, "receiver", e.s ? e.s : "");
+    if (quick && listen.observations)
+        quick_result(j, model, nullptr, 200, nullptr, nullptr, nullptr);
+    else if (quick)
+        quick_result(j, model, backup_name, 502, "receiver", "liaison interrompue", nullptr);
+    else
+        set_err(j, 502, "receiver", e.s ? e.s : "");
 out:
+    ge_ds_free(&listen.bytes);
     if (fd >= 0) lk_close(fd);
     if (have_d) st_ubx_diff_free(&d);
     st_rxreport_free(&rep);
@@ -1728,7 +1787,7 @@ bool st_rxhost_receiver(st_rxhost *h, int op, st_rxreq *r, st_rxhost_done done, 
     if (op != 2) {
         j->plan = calloc(1, sizeof *j->plan);
         ge_ds e = {0};
-        if (!j->plan || rx_profile(h, &j->req, j->plan, &e)) {
+        if (!j->plan || (op != 4 && rx_profile(h, &j->req, j->plan, &e))) {
             *status = 400;
             *body = st_rx_err_json("bad_profile", e.s ? e.s : "mémoire épuisée");
             ge_ds_free(&e);

@@ -151,7 +151,7 @@
 .station .demarrage dl>div {display:grid;align-items:baseline;gap:4px 18px;padding:12px 0;border-block:1px solid var(--line)}
 .station .demarrage dl>div+div {border-top:0}
 .station .demarrage dt {display:flex;gap:6px;align-items:center;font-weight:600}
-.station .demarrage dd,.station .demarrage p {color:var(--ink2)}
+.station .demarrage dd,.station .demarrage p {color:var(--ink2);overflow-wrap:anywhere}
 @container(min-width:640px) {
   .station .demarrage dl>div {grid-template-columns:145px minmax(0,1fr)}
 }
@@ -168,3 +168,13 @@
 .station .rapport-position #pf-resultat {display:grid;gap:8px;overflow-wrap:anywhere}
 .station .rapport-position #pf-resultat span {min-width:0}
 .station .protection-locale {display:flex;align-items:center;gap:10px;min-height:44px}
+
+.station .reglage-rx {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.station .reglage-rx p {margin:0;line-height:1.55;flex:1 1 260px}
+.station .reglage-rx label {display:grid;gap:6px;max-width:100%}
+.station .reglage-rx :is(button,input,select) {
+  min-width:0;max-width:100%;min-height:44px;background:var(--p);color:var(--ink);
+  border:1px solid var(--mut);border-radius:10px;padding:8px 14px;font:inherit
+}
+.station .reglage-rx button {cursor:pointer;font-weight:600}
+.station .reglage-rx a {display:inline-flex;align-items:center;min-height:44px}

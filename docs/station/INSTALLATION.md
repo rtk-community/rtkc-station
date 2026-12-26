@@ -43,6 +43,30 @@ Deux adaptateurs identiques dépourvus de numéro de série peuvent partager le 
 stable. Vérifiez le port et le récepteur concernés. L'ouverture du port peut faire varier
 les signaux DTR et RTS sur certains matériels.
 
+### Régler le récepteur depuis l’Accueil
+
+La Station écoute le récepteur sans lui envoyer de commande. S’il fournit déjà
+des mesures, elle conserve ses réglages. Sinon, cliquez sur **Régler le récepteur**.
+Gardez l’Accueil ouvert. Si la Station redémarre pour ajouter le récepteur,
+le réglage reprend sur cette page sans second clic.
+
+Après votre clic, la Station écoute à nouveau puis interroge le récepteur pour
+identifier son modèle. Elle vous demande de préciser le port ou la vitesse
+uniquement en cas de doute. Un mosaic peut aussi demander un nom d’utilisateur.
+
+Le profil conseillé active les mesures brutes à 1 Hz sur les u-blox F9P et X20P,
+ou les messages RTCM MSM7 sur les UM980, UM982 et mosaic. Il ne fixe aucune
+coordonnée. La Station attend de recevoir les mesures avant d’enregistrer le
+réglage dans le récepteur.
+
+Sur u-blox, **Revenir aux réglages d’avant** est disponible si la Station a pu
+lire et sauvegarder toutes les valeurs concernées avant l’envoi. Les autres
+modèles ne disposent pas de cette sauvegarde automatique.
+
+En cas d’échec ou de modèle inconnu, suivez le lien vers **Système › Entretien**.
+Si un récepteur cesse d’émettre, l’Accueil indique lequel et depuis quand.
+Vérifiez d’abord son câble. Ce parcours a été essayé sur simulateur uniquement.
+
 ### Accès à la page
 
 Utilisez un réseau local de confiance. Par défaut, les appareils qui s'y connectent
@@ -68,7 +92,7 @@ avec `--check`, renommez-le en `config/station.toml.neuve` avant de démarrer
 l'ancienne image. Gardez toute copie existante. Avec le script d'installation
 native, cette mise de côté se fait automatiquement.
 
-**Récepteur neuf**. Un ZED-F9P sorti de sa boîte peut n'émettre que du NMEA.
+**Réglage manuel dans Système › Entretien**. Un ZED-F9P sorti de sa boîte peut n'émettre que du NMEA.
 Ajoutez-le dans Réglages › Station et ouvrez sa maintenance. Choisissez le
 modèle (u-blox F9P/X20P en données brutes, conseillé : la station convertit elle-même, comme
 RTKBase ; ou RTCM 3 natif pour u-blox, UM980/UM982, mosaic) et le port du récepteur où arrive le

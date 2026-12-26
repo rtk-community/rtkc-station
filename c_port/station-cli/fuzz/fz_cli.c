@@ -328,7 +328,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static const char *const P[] = {"/api/setup/detect", "/api/setup/survey", "/api/setup/receiver/preview",
                                     "/api/setup/receiver/apply", "/api/setup/receiver/restore", "/api/setup/survey",
-                                    "/api/setup/detect", "/api/setup/receiver/apply"};
+                                    "/api/setup/detect", "/api/setup/receiver/configure"};
     static const char *const M[] = {"POST", "GET", "DELETE", "POST"};
     static const char *const T[] = {"application/json", "text/plain", "application/vnd.x+json; charset=utf-8", nullptr};
     uint8_t f = size ? data[0] : 0;

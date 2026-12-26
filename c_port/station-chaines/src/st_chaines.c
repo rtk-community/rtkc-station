@@ -526,7 +526,12 @@ static void in_close_session(in_rt *r)
     r->nopen = nullptr;
     st_ntrip_conn_free(r->nconn);
     r->nconn = nullptr;
-    if (r->bev) bufferevent_free(r->bev);
+    if (r->bev) {
+        /* Sur un pseudo-terminal, l'autre extrémité peut rester ouverte :
+         * rendre l'exclusivité avant de céder le port à la maintenance. */
+        if (r->in->kind == ST_IN_SERIAL) (void)ioctl(bufferevent_getfd(r->bev), TIOCNXCL);
+        bufferevent_free(r->bev);
+    }
     r->bev = nullptr;
     if (r->fd >= 0) close(r->fd);
     r->fd = -1;
@@ -622,12 +627,19 @@ static int open_serial(const char *dev, uint32_t baud)
     struct termios t;
     bool ok;
     speed_t sp = baud_of(baud, &ok);
-    if (ioctl(fd, TIOCEXCL) != 0 || tcgetattr(fd, &t) != 0) {
+    if (ioctl(fd, TIOCEXCL) != 0) {
         int e = errno;
         close(fd);
         return -e;
     }
+    if (tcgetattr(fd, &t) != 0) {
+        int e = errno;
+        (void)ioctl(fd, TIOCNXCL);
+        close(fd);
+        return -e;
+    }
     if (!ok) {
+        (void)ioctl(fd, TIOCNXCL);
         close(fd);
         return -EINVAL;
     }
@@ -640,6 +652,7 @@ static int open_serial(const char *dev, uint32_t baud)
     t.c_cc[VTIME] = 0;
     if (cfsetispeed(&t, sp) != 0 || cfsetospeed(&t, sp) != 0 || tcsetattr(fd, TCSANOW, &t) != 0) {
         int e = errno;
+        (void)ioctl(fd, TIOCNXCL);
         close(fd);
         return -e;
     }
@@ -810,6 +823,7 @@ static void in_connect(in_rt *r)
         }
         struct bufferevent *b = bufferevent_socket_new(c->base, fd, BEV_OPT_CLOSE_ON_FREE);
         if (!b) {
+            (void)ioctl(fd, TIOCNXCL);
             close(fd);
             in_session_end(r, "Cannot allocate memory");
             return;

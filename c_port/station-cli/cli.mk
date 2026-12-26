@@ -83,6 +83,13 @@ station-rust-cli:
 	$(ST_RUST_GARDE)
 	cd $(ST16RUST) && CARGO_TARGET_DIR=$(SCLCARGO) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked -p rtkc-station
 
+.PHONY: test-reglage-recepteur test-reglage-accueil
+test-reglage-accueil: $(BUILD)/rtkc-station
+	$(SCLSANS) python3 -I station-cli/banc/reglage_accueil.py $(abspath $(BUILD)/rtkc-station)
+
+test-reglage-recepteur: $(BUILD)/rtkc-station
+	$(SCLSANS) python3 -I station-cli/banc/reglage_auto.py $(abspath $(BUILD)/rtkc-station)
+
 banc-station-cli: station-rust-cli
 	$(MAKE) -s BUILD=$(SCLBUILD) station-cli
 	$(SCLBANC) $(CURDIR)/$(SCLBUILD) $(SCLBANC_PREFIXE)

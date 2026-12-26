@@ -109,6 +109,7 @@ var Vigie = (function () {
   function api(chemin, o) {
     o = o || {};
     var init = { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } };
+    if (o.codeMaintenance && chemin.indexOf("/api/setup/receiver/") === 0) init.headers["X-Setup-Code"] = o.codeMaintenance;
     if (o.corps !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(o.corps); }
     return fetch(chemin, init).then(function (r) {
       return r.text().then(function (t) {
