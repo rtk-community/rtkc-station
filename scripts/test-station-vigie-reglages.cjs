@@ -235,7 +235,9 @@ async function affichage(nav, st, page) {
       eq((await b.locator('main h1').innerText()).trim(), TITRES[page][i], `${page} (${langue}, ${largeur} px) : titre`);
       const large = await pr.evaluate(() => document.documentElement.scrollWidth);
       ok(large <= largeur, `${page} (${langue}, ${largeur} px) : rien ne dépasse de l'écran (${large} px)`);
-      ok((await b.locator('main').innerHTML()).includes('<!-- vigie:ajouts -->'), `${page} (${langue}) : partie ajoutée après <!-- vigie:ajouts -->`);
+      // Données n'a plus de volet Message ajouté sous la page.
+      eq((await b.locator('main').innerHTML()).includes('<!-- vigie:ajouts -->'), page !== 'reglages-donnees.html',
+        page + ' (' + langue + ') : repère réservé aux parties ajoutées');
       // Interrupteurs au curseur de la maquette (pas de « main »).
       eq(await b.locator('[role=switch]').evaluateAll((l) => l.filter((e) => getComputedStyle(e).cursor === 'pointer').length), 0,
         `${page} (${langue}, ${largeur} px) : interrupteurs sans curseur « main », comme la maquette`);

@@ -3,6 +3,8 @@
 
 ## À venir
 
+- L’accès local reconnaît aussi le chemin relatif station.toml. Les contrôles de détection et de la page Données suivent les informations disponibles sur chaque écran.
+
 - Une entrée NTRIP de secours laisse la place au quatrième récepteur dans les réglages et à l’ajout.
 
 - Après restauration, l’Accueil propose aussi un récepteur de remplacement qui n’envoie que des phrases NMEA et cesse de viser l’ancien port absent.

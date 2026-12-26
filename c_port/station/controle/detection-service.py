@@ -167,7 +167,12 @@ def detection(chemin, etat):
         liste = api("vigie")["detectes"]
         if liste:
             for occupe in (x for x in liste if Path(x["path"]) in lecteurs and x["state"] != "probing"):
-                assert occupe["reason"] == "busy", occupe
+                assert occupe["state"] == "error", occupe
+                if etat == "added":
+                    assert occupe["reason"] == "busy", occupe
+                else:
+                    # Hors premier démarrage, le motif public est dans le message.
+                    assert str(lecteur) in occupe["message"] and os.strerror(errno.EBUSY) in occupe["message"], occupe
             autres = [x for x in liste if Path(x["path"]) not in lecteurs]
             if not autres:
                 time.sleep(.1)

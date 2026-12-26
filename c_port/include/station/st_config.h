@@ -169,8 +169,8 @@ void st_config_json(ge_ds *d, const st_config *c);
 /* `StationInfo::tagline` (texte taillé, ou ST_DEFAULT_TAGLINE). */
 void st_config_tagline(ge_ds *d, const st_config *c);
 st_mode st_config_mode(const st_config *c, st_mode edition_mode);
-/* Nombre d'entrées de rôle « récepteur », hors flux repris d'une autre chaîne
- * et bases voisines NTRIP sans antenne locale ni diffusion. */
+/* Une chaîne ayant une entrée récepteur hors NTRIP et hors copie
+ * compte une fois, même si elle dispose d'entrées de secours. */
 size_t st_config_receivers(const st_config *c);
 /* Propre au C (programme unique) : mode de l'édition d'origine. Master : pro ; Station : simple,
  * ou ST_MODE_AUTO quand le programme unique l'a demandé (st_mode_auto_set, une fois au

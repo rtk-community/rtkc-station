@@ -1938,12 +1938,26 @@ static sj *read_json_file(const char *dir, const char *name)
     return v;
 }
 
+/* Avec -c station.toml le dossier vaut « . ». Un nom de fichier sans
+ * parent est refusé par st_cf_*. Conserver les mêmes contrôles pour
+ * la lecture et l'écriture de la préférence. */
+static int chemin_protection_locale(ge_ds *chemin, const char *dir)
+{
+    char cwd[PATH_MAX];
+    if (!strcmp(dir, ".")) {
+        if (!getcwd(cwd, sizeof cwd)) return -errno;
+        dir = cwd;
+    }
+    st_ds_printf(chemin, "%s/acces-local.json", dir);
+    return chemin->oom ? -ENOMEM : 0;
+}
+
 /* Une préférence endommagée ne doit pas rendre la page libre. */
 static bool protection_locale(const char *dir)
 {
     ge_ds chemin = {0}, texte = {0};
-    st_ds_printf(&chemin, "%s/acces-local.json", dir);
-    int rc = chemin.oom ? -ENOMEM : st_cf_read_secret(chemin.s, 1024, &texte);
+    int rc = chemin_protection_locale(&chemin, dir);
+    if (!rc) rc = st_cf_read_secret(chemin.s, 1024, &texte);
     bool active = rc != -ENOENT;
     if (!rc) {
         sj *v = sj_parse(texte.s ? texte.s : "", texte.len);
@@ -1970,9 +1984,9 @@ static void login_local(ctx_t *c, st_resp *out)
         return;
     }
     ge_ds p = {0};
-    st_ds_printf(&p, "%s/acces-local.json", a->dir);
+    int rc = chemin_protection_locale(&p, a->dir);
     const char *corps = active ? "{\"required\":true}\n" : "{\"required\":false}\n";
-    int rc = p.oom ? -ENOMEM : st_cf_publish(p.s, corps, strlen(corps), true);
+    if (!rc) rc = st_cf_publish(p.s, corps, strlen(corps), true);
     ge_ds_free(&p);
     if (rc) {
         err(out, 500, "local_access", "impossible d'enregistrer la protection locale", true);

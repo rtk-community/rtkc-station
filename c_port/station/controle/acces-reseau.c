@@ -4,6 +4,8 @@
 #include "station/st_json.h"
 #include "station/st_shared.h"
 #include <assert.h>
+#include <limits.h>
+#include <unistd.h>
 
 static void interfaces(void)
 {
@@ -41,18 +43,23 @@ static size_t limite(cnx *c, const char *h, bool rejet)
     return max;
 }
 
-static void public(st_api *api, int n, char **routes)
+static void protection(st_api *api)
 {
     for (int i = 0; i < 2; ++i) {
         st_req req = {.method = "GET", .path = "/api/login", .body = "", .peer_ip = "10.99.0.7", .tunnel = i != 0};
         st_resp rep;
         st_api_handle(api, &req, &rep);
         sj *obj = sj_parse(rep.body.s, rep.body.len);
-        bool libre;
+        bool libre, mdp;
         assert(rep.status == 200 && obj && sj_as_bool(sj_get(obj, "local_access"), &libre) && libre == !req.tunnel);
+        assert(sj_as_bool(sj_get(obj, "local_password"), &mdp) && !mdp);
         sj_free(obj);
         st_resp_free(&rep);
     }
+}
+
+static void public(st_api *api, int n, char **routes)
+{
     size_t vues = 0;
     for (int i = 0; i < n; ++i) {
         st_req req = {.method = "GET", .path = routes[i], .body = "", .peer_ip = "192.0.2.1"};
@@ -91,10 +98,15 @@ int main(int argc, char **argv)
         "[[pipeline.output]]\nkind='ntrip_caster'\nlisten='127.0.0.1:61000'\nmountpoint='BANCC'\nuser='TEMOIN_LOCAL'\n";
     st_config cfg;
     assert(base && st_config_parse(donnees, sizeof donnees - 1, &cfg));
-    st_shared *partage = st_shared_new(&cfg, ".", ST_EDITION_STATION, 0);
+    char dossier[PATH_MAX], chemin[PATH_MAX];
+    assert(getcwd(dossier, sizeof dossier));
+    int n = snprintf(chemin, sizeof chemin, "%s/station.toml", dossier);
+    assert(n > 0 && (size_t)n < sizeof chemin);
+    st_shared *partage = st_shared_new(&cfg, dossier, ST_EDITION_STATION, 0);
     assert(partage);
-    st_api *api = st_api_new(base, &cfg, "station.toml", ST_EDITION_STATION, partage);
+    st_api *api = st_api_new(base, &cfg, chemin, ST_EDITION_STATION, partage);
     assert(api);
+    protection(api);
     public(api, argc - 1, argv + 1);
     st_cnxs groupe = {.limite = st_api_corps_admis, .arg = api};
     cnx a = {.g = &groupe}, b = {.g = &groupe, .next = &a};
@@ -112,6 +124,11 @@ int main(int argc, char **argv)
     groupe.l = &b;
     b.next = nullptr; /* retrait de la première connexion */
     limite(&b, local, false);
+    st_api_free(api);
+    /* Même préférence, même résultat avec -c station.toml. */
+    api = st_api_new(base, &cfg, "station.toml", ST_EDITION_STATION, partage);
+    assert(api);
+    protection(api);
     st_api_free(api);
     st_shared_free(partage);
     st_config_free(&cfg);
