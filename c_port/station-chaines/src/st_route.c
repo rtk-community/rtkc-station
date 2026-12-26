@@ -905,10 +905,10 @@ bool st_router_has_complete(const st_router *r) { return r->has_complete; }
 
 static void reset_source(st_router *r)
 {
-    r->has_id = false;
-    memset(r->refs, 0, sizeof r->refs);
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
+    r->has_id = false;
+    memset(r->refs, 0, sizeof r->refs);
     r->ps->has_msm_station_id = false;
     if (r->has_complete) st_completer_reset_source(&r->comp);
 }
@@ -953,11 +953,11 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
-            r->has_id = false;
-            memset(r->refs, 0, sizeof r->refs);
             r->ps->has_autonomous = false;
             r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
+            r->has_id = false;
+            memset(r->refs, 0, sizeof r->refs);
             st_eph_seen_clear(&r->eph);
             if (r->has_complete) st_completer_reset_source(&r->comp);
         }
