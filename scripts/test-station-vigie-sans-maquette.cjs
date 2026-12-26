@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Pages SANS MAQUETTE de l'interface Vigie de la Station C, dans Chromium, contre la vraie Station C
+// Pages sans maquette et fonctions de démarrage de l'interface Vigie de la Station C, dans Chromium, contre la vraie Station C
 // lancée par c_port/station-reseau/tools/essai_vigie_sans_maquette.py sur 127.0.0.1 (récepteurs
 // SIMULÉS LOCAUX seulement ; toute autre adresse est refusée). Politique de sécurité en mode bloquant
 // (en-têtes de la Station) : aucune violation ni erreur de script permise.
-//   --page mise-en-route : l'assistant (mode assistant de la Station), chaque étape et chaque fonction,
-//     jusqu'au fichier station.toml écrit ;
+//   --page demarrage : Accueil, pages immédiatement accessibles, ajout manuel d'un récepteur fictif ;
 //   --page connexion : la fenêtre du mot de passe (première visite, connexion, oubli, lien du courriel,
 //     déconnexion, retour à la page demandée, limite d'essais de la Station) ;
-//   --page mots-de-passe : Station encore au mot de passe d'origine (« admin ») : rappel de l'Accueil et de
-//     Système › Machine, rien de bloqué, changement depuis la carte « Mots de passe », rappel parti ;
+//   --page mots-de-passe : Station au mot de passe d'origine, aucun rappel et accès local direct,
+//     carte « Mots de passe », protection locale facultative et changement du mot de passe ;
 //   --page systeme-entretien : entretien et micrologiciel des récepteurs (maintenance, écoute,
 //     configuration, micrologiciel sur la doublure Septentrio, mesure et enregistrement de la position).
-// À chaque état : contrôle de style (chaque classe existe dans les feuilles de style de Vigie ; chaque attribut style est
-// recopié tel quel d'une maquette, catalogue station-reseau/tests/styles-maquettes-vigie.json ; couleurs
+// À chaque état : contrôle de style (chaque classe existe dans les feuilles de style de Vigie, attributs style
+// des pages sans maquette et nouvelles commandes dans station-reseau/tests/styles-maquettes-vigie.json, couleurs
 // en var(--…), currentColor, transparent ou none seulement) et contrôle d'accessibilité (étiquettes,
 // noms des boutons, identifiants uniques, fenêtres nommées, contraste du texte, foyer visible au
 // clavier). Avec --captures DOSSIER : captures bureau (1440 px) et téléphone (360 px), français et
@@ -35,7 +34,7 @@ function args() {
   const a = {};
   const v = process.argv.slice(2);
   for (let i = 0; i + 1 < v.length; i += 2) a[v[i].replace(/^--/, '')] = v[i + 1];
-  const pages = ['mise-en-route', 'connexion', 'mots-de-passe', 'systeme-entretien'];
+  const pages = ['demarrage', 'connexion', 'mots-de-passe', 'systeme-entretien'];
   if (!a.station || new URL(a.station).hostname !== '127.0.0.1' || !pages.includes(a.page)) {
     console.error('usage : node scripts/test-station-vigie-sans-maquette.cjs --page ' + pages.join('|') + ' --station http://127.0.0.1:PORT …');
     process.exit(2);
@@ -68,6 +67,11 @@ function controleDansPage({ classes, styles }) {
   const SN = new Set(styles.map(norme));
   const vis = document.querySelector('[data-lang]:not([hidden])');
   if (!vis) return ['aucun bloc de langue visible'];
+  // Connexion et Entretien gardent le catalogue intégral des pages sans maquette.
+  // Sur les pages avec maquette, il s’applique aux commandes transférées. Le contrôle
+  // des couleurs, des classes et de l’accessibilité couvre également le reste de ces pages.
+  const catalogue = !/\/(accueil|systeme|reglages|reglages-station|reglages-avance)\.html$/.test(location.pathname);
+  const transfert = '.demarrage, .rapport-position, #mdp-local, #mdp-page, #releaseKey, #ajout-recepteur, [data-ra="essayer-caster"], [data-ra="cle"], [data-f="station_id"]';
   const zones = [...vis.querySelectorAll('main, .voile')];
   const els = zones.flatMap((z) => [z, ...z.querySelectorAll('*')]);
   const nom = (e) => '<' + e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + '>';
@@ -75,9 +79,16 @@ function controleDansPage({ classes, styles }) {
     for (const c of e.classList) if (!C.has(c)) fautes.push('style : classe absente des feuilles de Vigie « ' + c + ' » ' + nom(e));
     const st = e.getAttribute('style');
     // (un attribut vide, posé par le navigateur lors des captures, n'applique rien)
-    if (st !== null && st.trim() !== '' && !S.has(st) && !SN.has(norme(st))) fautes.push('style : attribut style absent des maquettes « ' + st + ' » ' + nom(e));
+    if (st && /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i.test(st)) fautes.push('style : couleur en dur ' + nom(e));
+    if ((catalogue || e.closest(transfert)) && st !== null && st.trim() !== '' && !S.has(st) && !SN.has(norme(st))) fautes.push('style : attribut style absent des maquettes « ' + st + ' » ' + nom(e));
     for (const at of ['fill', 'stroke', 'color', 'stop-color', 'bgcolor']) {
       const v = e.getAttribute(at);
+      // Balayage du ciel en Accueil. La référence interne est un dégradé, sa couleur doit venir du thème.
+      if (at === 'fill' && v === 'url(#sw)' && location.pathname.endsWith('/accueil.html')) {
+        const degrade = e.ownerSVGElement && e.ownerSVGElement.querySelector('defs linearGradient#sw');
+        const arrets = degrade && [...degrade.querySelectorAll('stop')];
+        if (arrets && arrets.length === 2 && arrets.every(x => x.style.stopColor === 'var(--ink)')) continue;
+      }
       if (v !== null && !/^(none|currentColor|transparent|var\(--[\w-]+\))$/.test(v)) fautes.push('style : couleur en dur ' + at + '="' + v + '" ' + nom(e));
     }
     if (/^(script|style)$/i.test(e.tagName)) fautes.push('style : élément ' + e.tagName + ' dans la page');
@@ -246,7 +257,7 @@ function controleDansPage({ classes, styles }) {
   };
 
   try {
-    if (a.page === 'mise-en-route') await miseEnRoute();
+    if (a.page === 'demarrage') await demarrage();
     else if (a.page === 'connexion') await connexion();
     else if (a.page === 'mots-de-passe') await motsDePasse();
     else await entretien();
@@ -264,174 +275,65 @@ function controleDansPage({ classes, styles }) {
   console.log(a.page + ' : ' + n + ' vérifications ; ' + refus + ' refus attendus de la Station ; ' + coupures + ' connexions refusées pendant le redémarrage ; ' + ncap + ' captures ; diagnostics : ' + diagnostics.length);
   process.exitCode = diagnostics.length ? 1 : 0;
 
-  // ======================================================================== Assistant de mise en route
-  async function miseEnRoute() {
-    // La racine ne sert plus l'ancienne page de l'assistant : elle mène à l'assistant Vigie.
-    const rr = await pr.goto(base + '/');
-    ok(new URL(pr.url()).pathname === '/vigie/mise-en-route.html' && rr.status() === 200 && (await pr.title()).startsWith('RTKC Station'),
-      '/ mène à l\'assistant Vigie (plus l\'ancienne page)');
-    const r0 = await pr.goto(base + '/vigie/');
-    ok(new URL(pr.url()).pathname === '/vigie/mise-en-route.html' && r0.status() === 200, '/vigie/ mène à l\'assistant Vigie');
-    await $('#sm-dlg').waitFor();
-    eq(await pr.title(), 'RTKC Station — Mise en route', 'titre de la page');
-    ok(/Station neuve.*admin/.test(await texte('#sm-dlg')), 'Station neuve : la fenêtre dit le mot de passe d\'origine');
-    eq(await $('#sm-plus-tard').count() + await $('#sm-oubli').count() + await $('#pe').count(), 0, 'rien d\'autre avant la connexion');
-    await controle('connexion');
-    await matrice('connexion');
-    await foyerVisible('connexion');
-    await pr.keyboard.press('Escape');
-    eq(await $('#sm-dlg').count(), 1, 'Échap ne ferme pas la connexion');
-    // Mauvais mot de passe : refusé par la Station.
-    await $('#sm-mdp1').fill('pas-le-bon');
-    await $('#sm-go').click();
-    await attendre(async () => (await texte('#sm-msg')).length > 0, 'refus du mot de passe');
-    ok(/refus/i.test(await texte('#sm-msg')), 'mauvais mot de passe : refus affiché (« ' + (await texte('#sm-msg')).replace(/\s+/g, ' ') + ' »)');
-    await $('#sm-mdp1').fill('admin');
-    await $('#sm-go').click();
-    await $('#neuf').waitFor({ timeout: 30000 });
-    eq(await $('.voile').count(), 0, 'connecté : fenêtre fermée');
-    await controle('départ');
-    await matrice('depart');
-    await foyerVisible('départ');
-    await $('#neuf').click();
-    await $('#p1').waitFor({ timeout: 30000 });
-    ok(true, '« Commencer à neuf » : étape 1 (récepteur)');
-    const ports = (await api('/api/setup/ports')).corps;
-    eq(await $('[data-port]').count(), (ports.ports || []).length, 'ports série listés : ceux de la Station (/api/setup/ports)');
-    if (!(ports.ports || []).length) ok((await texte('#p1')).includes('Aucun port série'), 'aucun port série : la page le dit');
-    await $('#rescan').click();
-    await dormir(500);
-    eq(await $('[data-port]').count(), (ports.ports || []).length, '« Actualiser la liste »');
-    ok(!(await actif('#next1')), '« Suivant » inactif tant que rien n\'est reconnu');
-    // Écoute d'un récepteur muet (doublure u-blox pas encore configurée) : configuration proposée.
-    await $('#src-tcp').click();
-    eq(await $('#src-tcp').getAttribute('aria-checked'), 'true', 'choix « Récepteur en réseau (TCP) »');
-    await $('#tcpaddr').fill('127.0.0.1:' + a.ubx);
-    await $('#detect').click();
-    await attendre(async () => (await actif('#detect')) && /Aucun flux reconnu/.test(await texte('#m1')), 'écoute du récepteur muet', 90000);
-    ok(true, 'récepteur muet : « ' + (await texte('#m1')).replace(/\s+/g, ' ').slice(0, 80) + ' »');
-    ok(await $('#p1c').count() === 1 && (await $('#cfg-ouvrir').getAttribute('aria-expanded')) === 'true', 'récepteur muet : « Configurer mon récepteur » ouvert');
-    await configRx('assistant', true);
-    await $('#cfg-ouvrir').click();
-    eq(await $('#p1c').count(), 0, '« Configurer mon récepteur » se referme');
-    // Écoute du faux récepteur RTCM : reconnu.
-    await $('#tcpaddr').fill('127.0.0.1:' + a.rtcm);
-    await $('#detect').click();
-    await attendre(async () => (await actif('#detect')) && /Récepteur reconnu/.test(await texte('#m1')), 'écoute RTCM', 90000);
-    ok((await texte('#m1')).includes('RTCM 3'), 'faux récepteur RTCM reconnu (« ' + (await texte('#m1')).replace(/\s+/g, ' ').slice(0, 90) + ' »)');
-    ok(await actif('#next1'), '« Suivant » actif');
-    await controle('étape 1 (récepteur reconnu)');
-    await matrice('recepteur');
-    // Récepteur qui donne sa position (faux GGA) : la mesure est possible.
-    await $('#tcpaddr').fill('127.0.0.1:' + a.gga);
-    await $('#detect').click();
-    await attendre(async () => (await actif('#detect')) && (await actif('#next1')), 'écoute GGA', 90000);
-    await $('#next1').click();
-    await $('#p2').waitFor();
-    eq(await $('#pos-survey').getAttribute('aria-checked'), 'true', 'étape 2 : position mesurée par le récepteur proposée (il donne sa position)');
-    // Mesure.
-    await $('#dur').selectOption({ index: 0 });
-    await $('#survey').click();
-    await attendre(async () => /Échantillons/.test(await texte('#sres')), 'premiers échantillons', 60000);
-    ok(true, 'mesure en cours : « ' + (await texte('#sres')).replace(/\s+/g, ' ').slice(0, 80) + ' »');
-    const sv = (await api('/api/setup/survey')).corps;
-    ok(sv.running && sv.from === 'gga' && Math.abs(sv.mean.lat - 46.5) < 1e-6, 'mesure : celle de la Station (/api/setup/survey)');
-    await controle('étape 2 (mesure)');
-    // « Plus tard », puis position connue : rapport collé, saisie à la main.
-    await $('#pos-later').click();
-    ok(/plus tard|later/i.test(await texte('#m2')) || (await texte('#m2')).length > 0, '« Plus tard » : la note s\'affiche');
-    await $('#pos-manual').click();
-    await $('#p2r').waitFor();
-    await $('#next2').click();
-    ok((await texte('#m2')).length > 0, 'position à la main vide : demande des trois nombres');
-    await $('#pf-text').fill('rien d\'utile ici');
-    await $('#pf-read').click();
-    await attendre(async () => (await texte('#m5')).length > 0, 'rapport illisible');
-    ok(true, 'rapport illisible : « ' + (await texte('#m5')).replace(/\s+/g, ' ').slice(0, 80) + ' »');
-    await $('#pf-text').fill('Coordonnées ITRF2020\nX: 4201000.512 m\nY: 177000.204 m\nZ: 4779000.733 m\n');
-    await $('#pf-read').click();
-    await $('#pf-use').waitFor();
-    eq(await $('#pf-frame').inputValue(), 'ITRF2020', 'rapport compris : repère lu par la Station');
-    ok((await texte('#p2r')).includes('4201000.5120'), 'rapport compris : ECEF affichées');
-    await controle('étape 2 (rapport compris)');
-    await matrice('position');
-    await $('#pf-cancel').click();
-    eq(await $('#pf-use').count(), 0, 'rapport : « Annuler »');
-    await $('#pf-read').click();
-    await $('#pf-use').waitFor();
-    await $('#pf-origin').fill('rapport d\'essai');
-    await $('#pf-use').click();
-    ok((await $('#lat').inputValue()).startsWith('48.848375'), 'rapport repris : latitude remplie');
-    ok((await $('#lon').inputValue()).startsWith('2.412608'), 'rapport repris : longitude remplie');
-    eq(await $('#repere').inputValue(), 'ITRF2020', 'rapport repris : repère');
-    eq(await $('#origine').inputValue(), 'rapport d\'essai', 'rapport repris : origine');
-    await $('#h').fill('150.25');
-    // Quitter l'étape pendant la mesure demande confirmation.
-    await $('#pos-survey').click();
-    await $('#next2').click();
-    await $('.voile .dlg').waitFor();
-    await controle('étape 2 (confirmation, mesure pas finie)');
-    await $('.voile .pied button').first().click();
-    eq(await $('.voile').count(), 0, 'confirmation : « Continuer la mesure » ferme la fenêtre');
-    eq((await api('/api/setup/survey')).corps.running, true, 'la mesure continue');
-    await $('#pos-manual').click();
-    eq(await $('#lat').inputValue() !== '', true, 'les valeurs à la main sont gardées');
-    await $('#next2').click();
-    await $('#p3').waitFor();
-    await attendre(async () => (await api('/api/setup/survey')).corps.running === false, 'mesure arrêtée en quittant l\'étape', 15000);
-    ok(true, 'en quittant l\'étape, la mesure est arrêtée (/api/setup/survey)');
-    // Caster.
-    await $('#next3').click();
-    ok((await texte('#m3')).length > 0, 'caster vide : champs nécessaires demandés');
-    await $('#host').fill('127.0.0.1');
-    await $('#port').fill(String(a.caster));
-    await $('#mount').fill('ESSAI');
-    await $('#user').fill('essai');
-    await $('#pw').fill('faux-essai');
-    await $('#test').click();
-    await attendre(async () => (await actif('#test')) && /Connexion refusée/.test(await texte('#m3')), 'caster refusé', 60000);
-    ok(true, 'mauvais mot de passe : « ' + (await texte('#m3')).replace(/\s+/g, ' ').slice(0, 90) + ' »');
-    await $('#pw').fill(a['mdp-source']);
-    await $('#test').click();
-    await attendre(async () => (await actif('#test')) && /Connexion réussie/.test(await texte('#m3')), 'caster accepté', 60000);
-    ok(true, 'bon mot de passe : « ' + (await texte('#m3')).replace(/\s+/g, ' ').slice(0, 90) + ' »');
-    for (const v of ['1', '2tls', '2']) await $('#ver').selectOption(v);
-    await $('#name').fill('Base essai');
-    await $('#sid').fill('5000');
-    await $('#next3').click();
-    ok((await texte('#m3')).length > 0, 'identifiant RTCM hors bornes refusé');
-    await $('#sid').fill('12');
-    await langue('en');
-    eq(await $('#host').inputValue(), '127.0.0.1', 'anglais : les champs sont gardés');
-    await controle('étape 3 (caster, anglais)');
-    await langue('fr');
-    await matrice('caster');
-    await $('#next3').click();
-    await $('#p4').waitFor();
-    const recap = await texte('#p4');
-    ok(recap.includes('127.0.0.1:' + a.caster + ' / ESSAI (NTRIP 2)') && recap.includes('Base essai') && recap.includes('48.8483759'), 'récapitulatif');
-    await $('#back4').click();
-    eq(await $('#mount').inputValue(), 'ESSAI', '« Retour » garde le caster');
-    await $('#next3').click();
-    await controle('étape 4 (récapitulatif)');
-    await matrice('fin');
-    await $('#save').click();
-    await attendre(async () => /Enregistr|Saved/.test(await texte('#m4')), 'enregistrement', 60000);
-    ok(!(await actif('#save')), '« Enregistrer et démarrer » fait, bouton inactif');
-    const toml = await attendre(() => (fs.existsSync(a.config) ? fs.readFileSync(a.config, 'utf8') : ''), 'station.toml écrit', 30000);
-    ok(/mountpoint\s*=\s*"ESSAI"/.test(toml) && toml.includes('"127.0.0.1"') && toml.includes(String(a.caster)), 'station.toml : caster');
-    ok(!toml.includes(a['mdp-source']), 'station.toml : le mot de passe du caster n\'y est pas (fichier secrets/caster à part)');
-    const sec = path.join(path.dirname(a.config), 'secrets', 'caster');
-    ok(fs.existsSync(sec) && fs.readFileSync(sec, 'utf8').trim() === a['mdp-source'], 'secrets/caster : mot de passe de la source');
-    ok(toml.includes('Base essai'), 'station.toml : nom de la base');
-    ok(toml.includes('48.848375949') && toml.includes('2.412608641') && toml.includes('150.25'), 'station.toml : position reprise du rapport');
-    ok(toml.includes('ITRF2020') && toml.includes('rapport d\'essai'), 'station.toml : repère et origine');
-    ok(toml.includes('127.0.0.1:' + a.gga), 'station.toml : récepteur choisi');
-    ok(/station_id\s*=\s*12/.test(toml), 'station.toml : identifiant RTCM');
+  // Première ouverture depuis une Station sans fichier de configuration.
+  async function demarrage() {
+    for (const route of ['/', '/vigie/', '/vigie/mise-en-route.html']) {
+      const rep = await pr.goto(base + route);
+      eq(rep.status(), 200, route + ' : réponse servie');
+      eq(new URL(pr.url()).pathname, '/vigie/accueil.html', route + ' : Accueil');
+      await $('.demarrage').waitFor();
+      eq(await $('#sm-dlg, .voile').count(), 0, 'aucune fenêtre au démarrage');
+      eq(await $('.demarrage a[href^="systeme-sauvegardes.html"]').count(), 1, 'fichier de réglages accessible');
+    }
+    const l = (await api('/api/login')).corps;
+    ok(l.local_access && l.logged_in && !l.has_session && !l.local_password, 'accès direct sans session');
+    await controle('accueil sans récepteur');
+    await matrice('accueil-neuve');
+    await foyerVisible('première ouverture', 80);
+    await $('.demarrage a[href="reglages-station.html#ajout-recepteur"]').click();
+    const rx = '[data-form="rx"] ';
+    await $(rx + '[data-f=device]').waitFor();
+    const p0 = (await api('/api/settings')).corps;
+    eq(p0.pipelines, [], 'aucun récepteur factice préconfiguré');
+    eq(await $(rx + '[data-f=device] option').evaluateAll(a => a.map(x => x.value)),
+      p0.ports.filter(x => !x.used).map(x => x.path).concat(''), 'ports réellement disponibles puis TCP');
+    await matrice('ajout-manuel');
+    await $(rx + '[data-f=device]').selectOption('');
+    const adresse = '127.0.0.1:' + a.gga;
+    await $(rx + '[data-f=address]').fill(adresse);
+    await $(rx + '[data-f=id]').fill('base');
+    await controle('récepteur par TCP');
+    const regler = async (bouton, verifier, quoi) => {
+      const pid = () => Number(fs.readFileSync(a.pid, 'utf8'));
+      const ancien = pid();
+      redemarrage = true;
+      const [rep] = await Promise.all([pr.waitForResponse(r => r.url().endsWith('/api/settings/apply')), $(bouton).click()]);
+      const confirmation = await rep.json();
+      eq(rep.status(), confirmation.restart_in_s ? 202 : 200, quoi + ' : réponse de la Station');
+      eq(confirmation.applied, true, quoi + ' : changement accepté');
+      if (confirmation.restart_in_s) {
+        await attendre(() => { const actuel = pid(); return actuel > 0 && actuel !== ancien; }, quoi + ' : relance du service');
+        ok(true, quoi + ' : le simulateur du service a relancé la Station');
+      }
+      const p = await attendre(async () => {
+        try {
+          const s = (await api('/api/settings')).corps;
+          return s && s.pipelines.length === 1 && verifier(s.pipelines[0]) ? s.pipelines[0] : null;
+        } catch { return null; }
+      }, quoi + ' : relecture');
+      redemarrage = false;
+      return p;
+    };
+    await regler('[data-ra=rxAjout]', p => p.id === 'base', 'ajout manuel');
+    ok(fs.readFileSync(a.config, 'utf8').includes(adresse), 'adresse du faux GGA enregistrée dans station.toml');
+    await pr.goto(base + '/vigie/accueil.html');
+    await $('.demarrage a[href="reglages.html#position"]').first().waitFor();
+    eq(await $('.demarrage a[href="reglages.html#ajouter"]').count(), 1, 'accès au caster');
+    eq(await $('.demarrage a[href="reglages-appairage.html"]').count(), 1, 'accès à l’appairage');
+    await controle('récepteur ajouté');
   }
 
-  // « Configurer mon récepteur » sur la doublure u-blox : aperçu, confirmation, envoi, retour arrière.
-  async function configRx(quoi, assistant) {
+  async function configRx(quoi) {
     eq(await $('#rx-modele').inputValue(), 'ublox_brut', quoi + ' : modèle conseillé proposé');
     await $('#rx-grave').click();
     eq(await $('#rx-grave').getAttribute('aria-pressed'), 'true', quoi + ' : « Graver » se coche');
@@ -449,7 +351,7 @@ function controleDansPage({ classes, styles }) {
     await attendre(async () => (await actif('#rx-apercu')) && (await $('#rx-msg .pill, #rx-msg [role=status], #rx-msg *').count()) > 0 && !/Envoi au récepteur/.test(await texte('#rx-msg')), quoi + ' : envoi', 120000);
     ok(true, quoi + ' : envoi : « ' + (await texte('#rx-msg')).replace(/\s+/g, ' ').slice(0, 120) + ' »');
     await controle(quoi + ' : après envoi');
-    if (assistant) ok((await $('#rx-reecouter').count()) === 1, quoi + ' : « Écouter de nouveau » proposé');
+    ok((await $('#mdetect').count()) === 1, quoi + ' : nouvelle écoute proposée en entretien');
     if (await $('#rx-restaurer').count()) {
       await $('#rx-restaurer').click();
       await $('.voile .dlg').waitFor();
@@ -461,46 +363,51 @@ function controleDansPage({ classes, styles }) {
       await attendre(async () => (await actif('#rx-apercu')) && /avant|previous/i.test(await texte('#rx-msg')), quoi + ' : retour arrière', 120000);
       ok(true, quoi + ' : retour arrière : « ' + (await texte('#rx-msg')).replace(/\s+/g, ' ').slice(0, 100) + ' »');
     }
-    if (assistant) {
-      await $('#rx-reecouter').click();
-      await attendre(async () => actif('#detect'), quoi + ' : nouvelle écoute', 90000);
-      ok((await texte('#m1')).length > 0, quoi + ' : nouvelle écoute faite');
-    }
+    await $('#mdetect').click();
+    await attendre(async () => (await actif('#mdetect')) && (await texte('#ndet')).length > 0 && !/coute/.test(await texte('#ndet')), quoi + ' : nouvelle écoute', 90000);
+    ok((await texte('#ndet')).length > 0, quoi + ' : nouvelle écoute faite en entretien');
   }
 
   // ======================================================================== Fenêtre du mot de passe
   async function connexion() {
     const mdp = a.mdp;
     await pr.goto(base + '/vigie/connexion.html');
-    await $('#sm-dlg').waitFor();
-    ok(/Choisir le mot de passe/.test(await texte('#sm-dlg')), 'première visite : la fenêtre propose de choisir le mot de passe');
-    eq(await pr.evaluate(() => document.activeElement && document.activeElement.id), 'sm-mdp1', 'le foyer est dans le premier champ');
+    await $('#cx-retour').waitFor();
+    eq(await $('#sm-dlg, #cx-sortir').count(), 0, 'accès direct sans formulaire ni session à fermer');
+    await pr.goto(base + '/vigie/systeme.html#mots-de-passe');
+    await $('#mdp-local').waitFor();
+    eq(await $('#mdp-local').isDisabled(), true, 'sans mot de passe, protection locale indisponible');
     await controle('première visite');
     await matrice('premiere-visite');
-    await foyerVisible('fenêtre de première visite', 8);
+    await $('#mdp-page').click();
+    await $('#mdp-nouveau').waitFor();
+    eq(await $('.voile input[type=password]').count(), 2, 'deux champs masqués pour la création');
+    await controle('création du mot de passe');
+    await foyerVisible('choix du mot de passe', 8);
     eq(await pr.evaluate(() => !!document.activeElement.closest('.voile')), true, 'le foyer reste dans la fenêtre (Tab)');
     await pr.keyboard.press('Escape');
-    eq(await $('#sm-dlg').count(), 0, 'Échap : « Plus tard »');
-    eq((await api('/api/login')).corps.configured, false, 'rien n\'est choisi');
-    await controle('page, pas de mot de passe');
-    await $('#cx-choisir').click();
-    await $('#sm-mdp1').fill('abcdefgh');
-    await $('#sm-mdp2').fill('abcdefgx');
-    await $('#sm-go').click();
-    ok(/diffèrent/.test(await texte('#sm-msg')), 'deux mots de passe différents : refusé par la page');
-    await $('#sm-mdp1').fill('court');
-    await $('#sm-mdp2').fill('court');
-    await $('#sm-go').click();
-    await attendre(async () => (await texte('#sm-msg')).length > 0 && (await actif('#sm-go')), 'mot de passe trop court');
-    ok(true, 'trop court : refusé par la Station (« ' + (await texte('#sm-msg')).replace(/\s+/g, ' ') + ' »)');
+    await $('#mdp-nouveau').waitFor({ state: 'detached' });
+    eq((await api('/api/login')).corps.configured, false, 'Échap annule le choix');
+    await $('#mdp-page').click();
+    const choisir = async (x, y) => {
+      await $('#mdp-nouveau').fill(x);
+      await $('#mdp-encore').fill(y);
+      await $('.voile [data-ok]').click();
+    };
+    await choisir('abcdefgh', 'abcdefgx');
+    ok(/ne sont pas les mêmes/.test(await texte('#mdp-msg')), 'deux mots de passe différents refusés');
+    await choisir('court', 'court');
+    ok(/8 caractères/.test(await texte('#mdp-msg')), 'mot de passe trop court refusé');
+    eq((await api('/api/login/setup', { methode: 'POST', corps: { password: 'court' } })).statut, 422, 'la Station refuse aussi un mot de passe trop court');
     await controle('fenêtre, refus');
-    await $('#sm-mdp1').fill(mdp);
-    await $('#sm-mdp2').fill(mdp);
-    await $('#sm-go').click();
-    await attendre(async () => (await $('#sm-dlg').count()) === 0, 'création du mot de passe');
+    await choisir(mdp, mdp);
+    await attendre(async () => (await $('#mdp-nouveau').count()) === 0, 'création du mot de passe');
     let l = (await api('/api/login')).corps;
-    ok(l.configured && l.logged_in, 'mot de passe choisi et connecté (/api/login)');
-    await attendre(async () => (await $('#cx-sortir').count()) > 0, 'page connectée');
+    ok(l.configured && l.logged_in && !l.local_password, 'mot de passe choisi, accès local direct');
+    eq((await api('/api/login/local', { methode: 'POST', corps: { required: true } })).statut, 200, 'protection locale activée');
+    if (!(await api('/api/login')).corps.has_session) eq((await api('/api/login', { methode: 'POST', corps: { password: mdp } })).statut, 200, 'connexion locale');
+    await pr.goto(base + '/vigie/connexion.html');
+    await $('#cx-sortir').waitFor();
     ok((await texte('#cx-etat')).includes('connecté'), 'la page dit « connecté »');
     // Hachage de la Station : le mot de passe n'est écrit en clair nulle part.
     if (a.dossier) {
@@ -554,11 +461,11 @@ function controleDansPage({ classes, styles }) {
     await pr.unroute('**/api/login');
     // Première visite depuis un autre réseau (réponse retouchée) : la page explique.
     await pr.route('**/api/login', async (r) => {
-      const rep = await r.fetch(); const j = await rep.json(); j.configured = false; j.setup_allowed = false; j.logged_in = false;
+      const rep = await r.fetch(); const j = await rep.json(); j.configured = false; j.setup_allowed = false; j.logged_in = false; j.remote_blocked = true; j.local_access = false;
       return r.fulfill({ response: rep, json: j });
     });
     await pr.goto(base + '/vigie/connexion.html');
-    await attendre(async () => (await texte('#cx-etat')).includes('Aucun mot de passe'), 'accès distant');
+    await attendre(async () => (await texte('#cx-etat')).includes('Accès à distance'), 'accès distant');
     eq(await $('#sm-dlg').count(), 0, 'accès distant sans mot de passe : aucune fenêtre, explication');
     await controle('accès distant sans mot de passe');
     await pr.unroute('**/api/login');
@@ -611,45 +518,31 @@ function controleDansPage({ classes, styles }) {
     const mdp = a.mdp, RAPPEL = 'main [data-rappel-mdp]', CARTE = '#mots-de-passe';
     const ouvrir = async (p, sel) => { await pr.goto('about:blank'); await pr.goto(base + '/vigie/' + p); await $(sel).first().waitFor({ timeout: 30000 }); };
     const accueilPret = async () => { await ouvrir('accueil.html', 'main h1, main h2'); await pr.waitForLoadState('networkidle'); };
-    // Visiteur sans session : ni rappel ni état (la Station ne le dit qu'à une personne connectée).
     await accueilPret();
-    eq(await $(RAPPEL).count(), 0, 'sans session : aucun rappel à l\'accueil');
-    eq((await api('/api/vigie/mots-de-passe')).statut, 401, 'sans session : la Station ne dit pas l\'état');
-    await ouvrir('systeme.html', CARTE);
-    eq(await $(CARTE + ' .chip, ' + CARTE + ' [data-rappel-mdp]').count(), 0, 'sans session : la carte ne dit pas l\'état');
-    await $('#mdp-page').click();
-    await $('#sm-dlg').waitFor();
-    await attendre(async () => /Station neuve/.test(await texte('#sm-dlg')), 'phrase de la Station neuve', 10000);
-    ok(/Station neuve.*admin/.test(await texte('#sm-dlg')), 'la connexion dit le mot de passe d\'origine');
-    await $('#sm-mdp1').fill('admin');
-    await $('#sm-go').click();
-    await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
-    await $(CARTE + ' [data-rappel-mdp]').waitFor();
-    ok(true, 'connecté avec « admin » : retour à la carte « Mots de passe », rappel affiché');
-    eq(await pr.evaluate(() => document.activeElement && document.activeElement.id), 'mdp-page', 'le foyer est sur « Changer »');
-    ok((await texte(CARTE)).includes('Mot de passe d\'origine'), 'état de la page web : « Mot de passe d\'origine »');
-    ok(!/ssh/i.test(await texte(CARTE)), 'aucune ligne SSH : cette Station ne le propose pas');
-    eq(await $(CARTE + ' [data-rappel-mdp] a').count(), 0, 'Système : le rappel est sans lien (la carte est là)');
-    await capturer('systeme-rappel');
-    await langue('en');
-    ok(/Original password still in use/.test(await texte(CARTE)), 'anglais : rappel traduit');
-    await langue('fr');
-    // Accueil : rappel avec son lien ; ni fenêtre ni blocage.
-    await accueilPret();
-    await $(RAPPEL).waitFor();
-    eq(await $(RAPPEL).count(), 1, 'accueil : un rappel, un seul');
-    ok(/la base fonctionne normalement/.test(await texte(RAPPEL)), 'accueil : le rappel le dit, la base fonctionne');
-    eq(await $('.voile').count(), 0, 'accueil : aucune fenêtre ne force le changement');
-    await capturer('accueil-rappel');
+    eq(await $(RAPPEL + ', .voile').count(), 0, 'accès local direct, aucun rappel même avec le mot de passe d’origine');
+    ok(!/mot de passe|admin/i.test(await texte('main')), 'aucune consigne de mot de passe en accueil');
     await pr.setViewportSize({ width: 390, height: 844 });
-    eq(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'accueil à 390 px : le rappel tient');
-    ok((await $(RAPPEL + ' a').boundingBox()).height >= 44, 'accueil à 390 px : lien de 44 px');
+    eq(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'accueil à 390 px');
     await pr.setViewportSize({ width: 1440, height: 900 });
-    eq((await api('/api/vigie/settings', { methode: 'POST', corps: { commune: 'Saint-Essai' } })).statut, 200, 'rien de bloqué : un réglage s\'enregistre avec « admin »');
-    eq((await api('/api/maintenance/open', { methode: 'POST', corps: { pipeline: 'ubx' } })).statut, 200, 'rien de bloqué : la maintenance s\'ouvre avec « admin »');
-    await $(RAPPEL + ' a').click();
-    await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
-    await $('#mdp-page').waitFor();
+    eq((await api('/api/vigie/settings', { methode: 'POST', corps: { commune: 'Saint-Essai' } })).statut, 200, 'enregistrement en local sans mot de passe');
+    eq((await api('/api/maintenance/open', { methode: 'POST', corps: { pipeline: 'ubx' } })).statut, 200, 'ouverture de la maintenance en local');
+    await ouvrir('systeme.html#mots-de-passe', CARTE);
+    eq(await $(CARTE + ' [data-rappel-mdp], #sm-dlg').count(), 0, 'aucun rappel dans Système');
+    ok(!/ssh|admin/i.test(await texte(CARTE)), 'aucune ligne SSH ni mot de passe d’origine');
+    ok((await texte(CARTE)).includes('Demander un mot de passe aussi sur le réseau local'), 'option proposée');
+    eq([await $('#mdp-local').isChecked(), await $('#mdp-local').isDisabled()], [false, true], 'impossible avec le mot de passe d’origine');
+    await langue('en');
+    ok(/Require a password on the local network too/.test(await texte(CARTE)), 'option traduite en anglais');
+    await langue('fr');
+    await capturer('systeme-local');
+    await $('#mdp-page').click();
+    await $('#mdp-nouveau').waitFor();
+    eq(await $('#mdp-actuel').count(), 0, 'aucun mot de passe d’origine à entrer');
+    await $('#mdp-nouveau').fill(mdp + '-1');
+    await $('#mdp-encore').fill(mdp + '-1');
+    await $('.voile [data-ok]').click();
+    await attendre(async () => await actif('#mdp-local') && !await $('.voile').count(), 'option disponible après création');
+    eq((await api('/api/login')).corps.local_password, false, 'choisir un mot de passe laisse l’accès local direct');
     // Changement : refus de la page, refus de la Station, puis le bon.
     const essai = async (x, y, z) => {
       await $('#mdp-actuel').fill(x); await $('#mdp-nouveau').fill(y); await $('#mdp-encore').fill(z);
@@ -659,21 +552,32 @@ function controleDansPage({ classes, styles }) {
     await $('#mdp-actuel').waitFor();
     eq(await $('.voile input[type=password]').count(), 3, 'fenêtre : trois champs masqués');
     await capturer('changer');
-    await essai('admin', 'court', 'court');
+    await essai(mdp + '-1', 'court', 'court');
     ok(/8 caractères au moins/.test(await texte('#mdp-msg')), 'trop court : dit par la page');
-    await essai('admin', mdp, mdp + 'x');
+    await essai(mdp + '-1', mdp, mdp + 'x');
     ok(/ne sont pas les mêmes/.test(await texte('#mdp-msg')), 'différents : dit par la page');
     await essai('pas-le-bon', mdp, mdp);
     await attendre(async () => /page faux/.test(await texte('#mdp-msg')), 'mot de passe actuel faux');
     ok(true, 'mot de passe actuel faux : « ' + (await texte('#mdp-msg')) + ' »');
-    ok((await $(CARTE + ' [data-rappel-mdp]').count()) === 1, 'refusé : le rappel reste');
-    await essai('admin', mdp, mdp);
+    eq(await $('.voile input[type=password]').count(), 3, 'refusé : formulaire conservé');
+    await essai(mdp + '-1', mdp, mdp);
     await attendre(async () => (await $('.voile').count()) === 0, 'fenêtre fermée');
-    await attendre(async () => (await $(RAPPEL).count()) === 0, 'rappel parti');
-    ok(/Mot de passe de la page web changé/.test(await texte('#mdp-fait')), 'changé : la carte le dit');
-    await attendre(async () => /Changé/.test(await texte(CARTE)), 'état « Changé »');
-    ok(true, 'Système : rappel parti, état « Changé »');
+    eq(await $(RAPPEL).count(), 0, 'aucun rappel après changement');
+    await attendre(async () => /Mot de passe de la page web changé/.test(await texte('#mdp-fait')), 'changement confirmé');
     eq((await api('/api/login')).corps.logged_in, true, 'cet appareil reste connecté');
+    for (const required of [true, false]) {
+      const [rep] = await Promise.all([pr.waitForResponse(r => r.url().endsWith('/api/login/local')), $('#mdp-local').click()]);
+      eq(rep.status(), 200, 'réglage local enregistré');
+      eq(rep.request().postDataJSON(), { required }, 'valeur transmise');
+      eq((await api('/api/login')).corps.local_password, required, 'valeur relue');
+      await pr.reload();
+      await $('#mdp-local').waitFor();
+      eq(await $('#mdp-local').isChecked(), required, 'valeur conservée');
+      if (required) {
+        const sans = await fetch(base + '/api/vigie/mots-de-passe');
+        eq(sans.status, 401, 'option active, aucune information sans session');
+      }
+    }
     await capturer('systeme-change');
     await accueilPret();
     await attendre(async () => (await pr.evaluate(() => document.querySelectorAll('[data-lang]:not([hidden]) main section').length)) > 0, 'accueil dessiné');
@@ -691,14 +595,10 @@ function controleDansPage({ classes, styles }) {
   async function entretien() {
     const mdp = a.mdp;
     await pr.goto(base + '/vigie/systeme-entretien.html');
-    await $('#sm-dlg').waitFor();
-    ok(/Choisir le mot de passe/.test(await texte('#sm-dlg')), 'première visite : la fenêtre propose de choisir le mot de passe');
+    await $('#mpipe').waitFor();
+    eq(await $('#sm-dlg').count(), 0, 'entretien accessible directement en local');
     await controle('première visite');
-    await $('#sm-mdp1').fill(mdp);
-    await $('#sm-mdp2').fill(mdp);
-    await $('#sm-go').click();
-    await attendre(async () => (await $('#sm-dlg').count()) === 0, 'mot de passe choisi');
-    eq((await api('/api/login')).corps.logged_in, true, 'connecté');
+    eq((await api('/api/login')).corps.logged_in, true, 'accès direct');
     const reglages = (await api('/api/settings')).corps;
     const ids = reglages.pipelines.map((p) => p.id);
     eq(await $('#mpipe option').evaluateAll((o) => o.map((x) => x.value)), ids, 'récepteurs proposés : ceux de la Station');
@@ -706,6 +606,8 @@ function controleDansPage({ classes, styles }) {
     await matrice('fermee');
     await foyerVisible('maintenance fermée', 80);
     {
+      eq((await api('/api/login/setup', { methode: 'POST', corps: { password: mdp } })).statut, 200, 'mot de passe choisi');
+      eq((await api('/api/login/local', { methode: 'POST', corps: { required: true } })).statut, 200, 'protection locale activée');
       // Sans session (déconnecté entre-temps) : la fenêtre de connexion vient, puis l'action reprend.
       await api('/api/logout', { methode: 'POST', corps: {} });
       await $('#mpipe').selectOption('ubx');
@@ -731,7 +633,7 @@ function controleDansPage({ classes, styles }) {
       await $('#mdetect').click();
       await attendre(async () => (await actif('#mdetect')) && (await texte('#ndet')).length > 0 && !/coute/.test(await texte('#ndet')), 'écoute', 90000);
       ok(true, 'écoute du récepteur en maintenance : « ' + (await texte('#ndet')).replace(/\s+/g, ' ').slice(0, 90) + ' »');
-      await configRx('entretien', false);
+      await configRx('entretien');
       await $('#mclose').click();
       await $('#mopen').waitFor();
       eq((await api('/api/maintenance')).corps.open, false, '« Terminer » : maintenance fermée (/api/maintenance)');

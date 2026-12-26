@@ -199,7 +199,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     for (let i = 0; i < 100 && (await repond()); i++) await pause(200);
     ok(!(await repond()), 'la Station s\'est arrêtée pour redémarrer');
     const journal = fs.openSync(path.join(a.dossier, 'station-relance.log'), 'a');
-    relancee = spawn(a.binaire, ['--config', path.join(a.dossier, 'station.toml')], { cwd: a.dossier, stdio: ['ignore', journal, journal] });
+    relancee = spawn(a.binaire, ['--config', path.join(a.dossier, 'station.toml')], { cwd: a.dossier, env: require('./vigie-environnement.cjs')(a.dossier), stdio: ['ignore', journal, journal] });
     for (let i = 0; i < 150 && !(await repond()); i++) await pause(200);
     ok(await repond(), 'Station relancée avec le nouveau réglage');
     await pr.goto(base + '/vigie/enregistrements.html');

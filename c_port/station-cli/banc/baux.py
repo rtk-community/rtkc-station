@@ -61,6 +61,12 @@ def environ(d, env, qui='R'):
     e = {k.encode(): v.encode() for k, v in os.environ.items()
          if not k.startswith(('RUST_', 'STATION_', 'SCL_', 'RTKC_', 'RTKC_'))}
     e[b'HOME'] = d.encode()
+    ports = d + '.ports'
+    for nom in ('dev/serial/by-id', 'dev/serial/by-path', 'sys/class/tty'):
+        os.makedirs(f'{ports}/{nom}', exist_ok=True)
+    for cle, nom in (('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'),
+                     ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'), ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')):
+        e[cle.encode()] = f'{ports}/{nom}'.encode()
     # Programme réellement lancé à cette place : au gel (BANC_GEL=geler), le Rust tient aussi la
     # place C ; au rejeu (BANC_GEL=gel), la Station C tient aussi la place Rust.
     if (qui == 'C' and not JUGE.geler) or (qui == 'R' and not JUGE.rust_place_r):

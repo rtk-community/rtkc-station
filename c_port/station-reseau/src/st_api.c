@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700 /* realpath (POSIX.1-2008, option XSI) */
 #include "station/st_api.h"
+#include "station/st_files.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -99,6 +100,7 @@ struct st_api {
     char *config_path, *dir;
     st_edition edition;
     st_login *login;
+    bool local_password;
     st_sessions sessions;
     st_per_address per_address;
     st_oubli oubli; /* lien « mot de passe oublié » en cours */
@@ -265,10 +267,22 @@ static bool email_configured(const st_api *a)
     return a->cfg->has_notify && a->cfg->notify.email_to && a->cfg->notify.email_smtp;
 }
 
-/* `need_login()` : vrai (et le refus 401 dans out) si personne n'est connecté. */
+static bool demande_locale(const st_req *r);
+
+/* Un accès direct autorise la gestion sans créer une session réutilisable à distance.
+ * En cas de secret illisible la ligne vide signale un refus, pas une Station neuve. */
+static bool libre(const st_api *a, const st_req *r)
+{
+    const char *ligne = st_login_line(a->login);
+    return !st_mode_herite() && !a->local_password && !st_login_read_protected(a->login) &&
+           (!ligne || *ligne) && demande_locale(r);
+}
+
+static bool autorise(const ctx_t *c) { return c->session || libre(c->a, c->r); }
+
 static bool need_login(ctx_t *c, st_resp *out)
 {
-    if (c->session) return false;
+    if (autorise(c)) return false;
     if (st_login_configured(c->a->login))
         err(out, 401, "login_required", "connectez-vous (mot de passe de la station) pour faire ce changement", false);
     else
@@ -338,10 +352,15 @@ static sj *login_json(ctx_t *c)
     st_api *a = c->a;
     sj *o = sj_obj();
     bool conf = st_login_configured(a->login);
-    sj *list = c->session ? st_sessions_list(&a->sessions, c->session) : sj_arr();
+    bool premier = !conf || st_login_origine(a->login);
+    sj *list = autorise(c) ? st_sessions_list(&a->sessions, c->session) : sj_arr();
     if (o && list && sj_set(o, "configured", sj_bool(conf)) &&
-        sj_set(o, "setup_allowed", sj_bool(!conf && c->local)) &&
-        sj_set(o, "logged_in", sj_bool(c->session != nullptr)) &&
+        sj_set(o, "setup_allowed", sj_bool(c->local && (!conf || (premier && libre(a, c->r))))) &&
+        sj_set(o, "logged_in", sj_bool(autorise(c))) &&
+        sj_set(o, "has_session", sj_bool(c->session != nullptr)) &&
+        sj_set(o, "local_access", sj_bool(libre(a, c->r))) &&
+        sj_set(o, "local_password", sj_bool(a->local_password || st_login_read_protected(a->login))) &&
+        sj_set(o, "remote_blocked", sj_bool(!c->local && premier)) &&
         sj_set(o, "read_protected", sj_bool(st_login_read_protected(a->login))) &&
         sj_set(o, "forgot_email", sj_bool(email_configured(a))) && sj_set(o, "sessions", list) &&
         (!c->local || !st_login_origine(a->login) || sj_set(o, "origine", sj_bool(true))))
@@ -368,6 +387,7 @@ static void open_session(ctx_t *c, st_resp *out)
     sj *v = login_json(c);
     if (v) {
         sj_set(v, "logged_in", sj_bool(true));
+        sj_set(v, "has_session", sj_bool(true));
         sj_set(v, "sessions", st_sessions_list(&a->sessions, id));
     }
     json_resp(out, 200, v);
@@ -488,14 +508,16 @@ static void login_setup(ctx_t *c, st_resp *out)
     const char *pw = b[0].s ? b[0].s : "";
     size_t pn = b[0].s ? b[0].sn : 0;
     st_api *a = c->a;
-    if (st_login_configured(a->login)) {
+    bool origine = st_login_origine(a->login) && libre(a, c->r);
+    if (st_login_configured(a->login) && !origine) {
         err(out, 409, "login_exists", "un mot de passe existe déjà : connectez-vous", false);
     } else if (!c->local) {
         err(out, 403, "login_setup_local_only",
             "le mot de passe se crée depuis le réseau local de la station, en accès direct", false);
     } else {
         ge_ds line = {0}, e = {0};
-        if (st_login_create(a->login, pw, pn, &line, &e)) {
+        if (origine ? st_login_change(a->login, pw, pn, &line, &e)
+                    : st_login_create(a->login, pw, pn, &line, &e)) {
             char fp[65];
             st_sess_fingerprint(line.s, fp);
             (void)st_sessions_rekey(&a->sessions, fp);
@@ -683,7 +705,7 @@ static void logout(ctx_t *c, st_resp *out)
     }
     if (gone) fprintf(stderr, "connexion : %zu appareil(s) déconnecté(s)\n", gone);
     sj *o = sj_obj();
-    sj *list = me ? sj_arr() : st_sessions_list(&a->sessions, cur);
+    sj *list = me || !autorise(c) ? sj_arr() : st_sessions_list(&a->sessions, cur);
     if (o && list && sj_set(o, "ok", sj_bool(true)) && sj_set(o, "revoked", sj_u64(gone)) && sj_set(o, "sessions", list))
         json_resp(out, 200, o);
     else
@@ -910,9 +932,33 @@ static sj *redacted(const st_config *cfg)
     return v;
 }
 
+/* Ni le nom de connexion de la source, ni celui du caster local ne sont
+ * publics. Le formulaire peut distinguer un champ masqué d'un champ vide. */
+static void masquer_identifiants(sj *pipes, const char *table)
+{
+    if (!pipes || pipes->kind != SJ_ARR) return;
+    for (size_t j = 0; j < pipes->a.n; j++) {
+        sj *elems = sj_get_mut(pipes->a.v[j], table);
+        if (!elems || elems->kind != SJ_ARR) continue;
+        for (size_t k = 0; k < elems->a.n; k++) {
+            sj *o = elems->a.v[k];
+            const sj *user = sj_get(o, "user");
+            if (!user || sj_is_null(user)) continue;
+            sj_remove(o, "user");
+            sj_set(o, "user_masked", sj_bool(true));
+        }
+    }
+}
+
 static void config(ctx_t *c, st_resp *out)
 {
-    json_resp(out, 200, redacted(c->a->cfg));
+    sj *o = redacted(c->a->cfg);
+    if (o && !c->session) {
+        sj *pipes = sj_get_mut(o, "pipeline");
+        masquer_identifiants(pipes, "input");
+        masquer_identifiants(pipes, "output");
+    }
+    json_resp(out, 200, o);
     hdr(out, "cache-control", "no-store");
 }
 
@@ -984,13 +1030,15 @@ static void status(ctx_t *c, st_resp *out)
     char *tag = t.n ? st_strndup(t.p, t.n) : st_strdup(ST_DEFAULT_TAGLINE);
     bool ok = tag && sj_set(s, "tagline", sj_str(tag)) &&
               sj_set(s, "login_configured", sj_bool(st_login_configured(c->a->login))) &&
-              sj_set(s, "logged_in", sj_bool(c->session != nullptr));
+              sj_set(s, "has_session", sj_bool(c->session != nullptr)) &&
+              sj_set(s, "local_access", sj_bool(libre(c->a, c->r))) &&
+              sj_set(s, "logged_in", sj_bool(autorise(c)));
     free(tag);
     if(ok&&sj_len(sj_get(s,"hubs"))){
         sj *view=st_position_view(cfg,s,true);
         sj *refs=st_vigie_refs(c->a->dir,nullptr,false,view);
         sj *prefs=st_vigie_settings_json(st_vigie_get_settings(c->a->vigie));
-        ok=sj_set(s,"hub_notices",st_shared_notices(c->a->shared,sj_get_mut(s,"hubs"),refs,sj_get(prefs,"hub_read"),st_now_ms(),c->session!=nullptr));
+        ok=sj_set(s,"hub_notices",st_shared_notices(c->a->shared,sj_get_mut(s,"hubs"),refs,sj_get(prefs,"hub_read"),st_now_ms(),autorise(c)));
         sj_free(prefs);sj_free(refs);sj_free(view);
     }
     if(ok)st_online_notice(c->a->online,s);
@@ -1007,7 +1055,7 @@ static void status(ctx_t *c, st_resp *out)
 static void position_view(ctx_t *c, st_resp *out)
 {
     sj *s = st_shared_snapshot(c->a->shared, st_now_ms());
-    sj *v = s ? st_position_view(c->a->cfg, s, c->session != nullptr) : nullptr;
+    sj *v = s ? st_position_view(c->a->cfg, s, autorise(c)) : nullptr;
     sj_free(s);
     if (!v) {
         err(out, 500, "internal", "état indisponible", true);
@@ -1862,13 +1910,16 @@ static sj *serial_candidates(void)
     sj *out = sj_arr();
     char **seen = nullptr;
     size_t ns = 0;
-    DIR *d = opendir("/dev/serial/by-id");
+    const char *ids = getenv("STATION_SERIAL_BY_ID"), *dev = getenv("STATION_DEV_DIR");
+    if (!ids) ids = "/dev/serial/by-id";
+    if (!dev) dev = "/dev";
+    DIR *d = opendir(ids);
     if (d) {
         struct dirent *e;
         while (out && (e = readdir(d))) {
             if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
             char p[PATH_MAX], t[PATH_MAX];
-            snprintf(p, sizeof p, "/dev/serial/by-id/%s", e->d_name);
+            snprintf(p, sizeof p, "%s/%s", ids, e->d_name);
             bool ht = realpath(p, t) != nullptr;
             if (ht) {
                 char **nv = realloc(seen, (ns + 1) * sizeof *nv);
@@ -1886,7 +1937,7 @@ static sj *serial_candidates(void)
         }
         closedir(d);
     }
-    d = opendir("/dev");
+    d = opendir(dev);
     if (d) {
         static const char *const P[] = {"ttyACM", "ttyUSB", "ttyAMA", "rfcomm", "ttyGNSS", "ttyGPS"};
         char **names = nullptr;
@@ -1907,7 +1958,7 @@ static sj *serial_candidates(void)
         for (size_t k = 0; k < nn; k++) {
             if (!names[k]) continue;
             char p[PATH_MAX];
-            snprintf(p, sizeof p, "/dev/%s", names[k]);
+            snprintf(p, sizeof p, "%s/%s", dev, names[k]);
             bool dup = false;
             for (size_t i = 0; i < ns && !dup; i++) dup = seen[i] && strcmp(seen[i], p) == 0;
             if (!dup && out) {
@@ -1939,6 +1990,50 @@ static sj *read_json_file(const char *dir, const char *name)
     return v;
 }
 
+/* Une préférence endommagée ne doit pas rendre la page libre. */
+static bool protection_locale(const char *dir)
+{
+    ge_ds chemin = {0}, texte = {0};
+    st_ds_printf(&chemin, "%s/acces-local.json", dir);
+    int rc = chemin.oom ? -ENOMEM : st_cf_read_secret(chemin.s, 1024, &texte);
+    bool active = rc != -ENOENT;
+    if (!rc) {
+        sj *v = sj_parse(texte.s ? texte.s : "", texte.len);
+        if (!v || !sj_as_bool(sj_get(v, "required"), &active)) active = true;
+        sj_free(v);
+    }
+    ge_ds_free(&texte);
+    ge_ds_free(&chemin);
+    return active;
+}
+
+static void login_local(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    static const sf_field champs[] = {{"required", SF_BOOL, false}};
+    sf_value b[1];
+    if (!json_extract(c->r, "LocalAccess", champs, 1, b, out)) return;
+    bool active = b[0].b;
+    st_serde_values_free(b, 1);
+    st_api *a = c->a;
+    if (st_login_read_protected(a->login) ||
+        (active && (!st_login_configured(a->login) || st_login_origine(a->login)))) {
+        err(out, 422, "password_required", "vérifiez le mot de passe et la protection de la lecture", false);
+        return;
+    }
+    ge_ds p = {0};
+    st_ds_printf(&p, "%s/acces-local.json", a->dir);
+    const char *corps = active ? "{\"required\":true}\n" : "{\"required\":false}\n";
+    int rc = p.oom ? -ENOMEM : st_cf_publish(p.s, corps, strlen(corps), true);
+    ge_ds_free(&p);
+    if (rc) {
+        err(out, 500, "local_access", "impossible d'enregistrer la protection locale", true);
+        return;
+    }
+    a->local_password = active;
+    login_state(c, out);
+}
+
 static void devices(ctx_t *c, st_resp *out);
 
 static void settings(ctx_t *c, st_resp *out)
@@ -1958,6 +2053,11 @@ static void settings(ctx_t *c, st_resp *out)
     sj_free(det);
     sj_free(ns);
     sj_free(devs);
+    sj *pipes = v ? sj_get_mut(v, "pipelines") : nullptr;
+    if (!c->session) {
+        masquer_identifiants(pipes, "inputs");
+        masquer_identifiants(pipes, "outputs");
+    }
     sj *ssr = read_json_file(a->dir, "ssr-etat.json");
     if (v && sj_set(v, "pairing_hint", st_pair_hint(a->dir, a->cfg)) && sj_set(v, "ssr_state", ssr ? ssr : sj_null())) {
         json_resp(out, 200, v);
@@ -3041,6 +3141,7 @@ static void flux_constellations(ctx_t *c, st_resp *out);
 static void flux_skymap(ctx_t *c, st_resp *out);
 static void vigie_24h(ctx_t *c, st_resp *out);
 static void vigie_identity(ctx_t *c, st_resp *out);
+static void masquer_demarrage(ctx_t *c, st_resp *out);
 static void records_push(ctx_t *c, st_resp *out);
 static void outputs_reconnect(ctx_t *c, st_resp *out);
 static void backup_list(ctx_t *c, st_resp *out);
@@ -3093,6 +3194,7 @@ static void antennes_maj(ctx_t *c, st_resp *out);
 
 #define NP not_ported
 static const route_t ROUTES[] = {
+    {"/api/vigie/demarrage/masquer", nullptr, masquer_demarrage, nullptr, "POST"},
     {"/api/vigie", vigie_identity, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/access", vigie_access, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/settings", vigie_settings_get, vigie_settings_post, nullptr, "GET,HEAD,POST"},
@@ -3189,6 +3291,7 @@ static const route_t ROUTES[] = {
     {"/api/position", position_view, nullptr, nullptr, "GET,HEAD"},
     {"/api/position/parse", nullptr, position_parse, nullptr, "POST"},
     {"/api/login", login_state, login_open, nullptr, "GET,HEAD,POST"},
+    {"/api/login/local", nullptr, login_local, nullptr, "POST"},
     {"/api/login/setup", nullptr, login_setup, nullptr, "POST"},
     {"/api/login/forgot", nullptr, login_forgot, nullptr, "POST"},
     {"/api/login/reset", nullptr, login_reset, nullptr, "POST"},
@@ -3298,7 +3401,7 @@ static size_t corps_admis(void *arg, const st_req *r)
     }
     if (strcmp(r->path, "/api/update/upload") != 0) return ST_CNX_CORPS_MAX;
     char *id = mark_session(a, r);
-    bool ok = id != nullptr;
+    bool ok = id != nullptr || libre(a, r);
     free(id);
     return ok ? ST_MU_MAX_BYTES + 1024 : ST_CNX_CORPS_MAX;
 }
@@ -3594,10 +3697,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     if (!a->config_path || !a->dir) goto fail;
     a->login = st_login_from_config(cfg->api_password_file, cfg->api_user != nullptr, a->dir);
     if (!a->login) goto fail;
-    if (!st_login_configured(a->login))
-        fprintf(stderr, "connexion : aucun mot de passe encore choisi ; la première visite de la page depuis le "
-                        "réseau local le fait créer\n");
-    else if (st_login_read_protected(a->login))
+    a->local_password = protection_locale(a->dir);
+    if (st_login_read_protected(a->login))
         fprintf(stderr, "connexion : la lecture aussi demande le mot de passe ([api] user)\n");
     char fp[65];
     st_sess_fingerprint(st_login_line(a->login), fp);

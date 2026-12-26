@@ -4,16 +4,16 @@
 """Pages Vigie SANS MAQUETTE de la Station C, de bout en bout, sur 127.0.0.1 seulement : aucun vrai
 récepteur, aucun hub, aucun caster, jamais le serveur d’essai ni le poste d’essai.
 
-Pages : mise-en-route (assistant), connexion (fenêtre du mot de passe), systeme-entretien (entretien et
-micrologiciel des récepteurs). Et mots-de-passe : Station encore au mot de passe d'origine (rappel de
-l'Accueil et de Système, carte « Mots de passe »).
+Pages : demarrage (depuis l'Accueil), connexion (fenêtre du mot de passe), systeme-entretien (entretien et
+micrologiciel des récepteurs). Et mots-de-passe : Station encore au mot de passe d'origine (sans rappel sur
+l'Accueil ni dans Système, carte « Mots de passe »).
 
 - Station « en service » : la vraie Station C, avec quatre récepteurs SIMULÉS LOCAUX (faux_recepteur,
   flux RTCM ; doublure Septentrio --simulate-septentrio, qui attend un fichier de micrologiciel fictif
   écrit ici ; doublure u-blox --simulate-ublox ; faux GGA de ce script, position fictive) ; relancée comme par le service quand elle s'arrête.
-- Station « assistant » : la vraie Station C sans configuration (mode assistant), un faux récepteur
+- Station neuve : la vraie Station C sans configuration, un faux récepteur
   RTCM, la doublure u-blox, le faux GGA et un faux caster NTRIP (ce script, 127.0.0.1) pour « Essayer la connexion ».
-- HTTP sans navigateur : /vigie/ servi en mode assistant (fichiers, redirection, 404, 405, politique).
+- HTTP sans navigateur : /vigie/ servi dès le premier démarrage (fichiers, redirection, 404, 405, politique).
 - Dans Chromium : scripts/test-station-vigie-sans-maquette.cjs (chaque fonction, relue à l'API ; contrôle
   de style ; accessibilité ; captures si --captures).
 
@@ -86,6 +86,10 @@ def requete(url, methode='GET', corps=None, entetes=None):
 def environ(d):
     e = {k: v for k, v in os.environ.items() if not k.startswith(('STATION_', 'RUST_', 'RTKC_'))}
     e['HOME'] = str(d)
+    for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
+                     ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
+        (d / nom).mkdir(parents=True, exist_ok=True)
+        e[cle] = str(d / nom)
     return e
 
 
@@ -190,8 +194,13 @@ class Service(Processus):
                 time.sleep(1)
                 if self.fin:
                     return
+                env = environ(self.dir)
+                if hasattr(self, 'pid_fichier'):
+                    env['STATION_LISTEN'] = f'127.0.0.1:{self.port}'
                 self.proc = self.lancer([self.binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir,
-                                        env=environ(self.dir), stdout=self.journal, stderr=subprocess.STDOUT)
+                                        env=env, stdout=self.journal, stderr=subprocess.STDOUT)
+                if hasattr(self, 'pid_fichier'):
+                    self.pid_fichier.write_text(str(self.proc.pid))
             time.sleep(0.2)
 
     def fermer(self):
@@ -213,7 +222,7 @@ def gga(t):
 
 class FauxGga(threading.Thread):
     """Récepteur SIMULÉ LOCAL qui donne sa position en NMEA GGA (5 par seconde), pour la mesure de la
-    position (assistant et entretien) : le faux RTCM et les doublures n'envoient pas de position."""
+    position (démarrage et entretien) : le faux RTCM et les doublures n'envoient pas de position."""
 
     def __init__(self):
         super().__init__(daemon=True)
@@ -297,16 +306,17 @@ class FauxCaster(threading.Thread):
         self.s.close()
 
 
-class Assistant(Processus):
-    """La Station C en mode assistant (aucune configuration) : Station neuve, mot de passe « admin »."""
+class Neuve(Processus):
+    """La Station C dès le premier démarrage sans configuration."""
 
     def __init__(self, binaire, faux):
         super().__init__()
-        self.dir = Path(tempfile.mkdtemp(prefix='essai-vigie-sm-assistant-'))
+        self.dir = Path(tempfile.mkdtemp(prefix='essai-vigie-sm-neuve-'))
         self.port = port_libre()
         self.url = f'http://127.0.0.1:{self.port}'
+        self.binaire, self.fin = binaire, False
         self.config = self.dir / 'station.toml'
-        self.journal_chemin = self.dir / 'assistant.log'
+        self.journal_chemin = self.dir / 'neuve.log'
         self.journal = open(self.journal_chemin, 'wb')
         self.caster = FauxCaster()
         self.caster.start()
@@ -325,16 +335,20 @@ class Assistant(Processus):
             self.proc = self.lancer([binaire, '--config', str(self.config)], cwd=self.dir, env=e, stdout=self.journal,
                                     stderr=subprocess.STDOUT)
             for _ in range(150):
-                if 'Assistant de mise en route' in self.journal_chemin.read_text(errors='replace') and attendre_port(self.port, 1):
+                if attendre_port(self.port, 1) and requete(self.url + '/api/status')[0] == 200:
+                    self.pid_fichier = self.dir / 'service-essai.pid'
+                    self.pid_fichier.write_text(str(self.proc.pid))
+                    threading.Thread(target=Service.surveiller, args=(self,), daemon=True).start()
                     break
                 time.sleep(0.2)
             else:
-                raise SystemExit("l'assistant ne répond pas : " + self.journal_chemin.read_text(errors='replace')[-2000:])
+                raise SystemExit("la Station ne répond pas : " + self.journal_chemin.read_text(errors='replace')[-2000:])
         except BaseException:
             self.fermer()
             raise
 
     def fermer(self):
+        self.fin = True
         self.arreter()
         self.caster.fermer()
         self.gga.fermer()
@@ -342,31 +356,34 @@ class Assistant(Processus):
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def http_assistant(a):
-    """/vigie/ en mode assistant (route propre au C)."""
+def http_neuve(a):
+    """/vigie/ dès le premier démarrage (route propre au C)."""
     vigie = ICI / 'vigie'
     for f in sorted(vigie.iterdir()):
-        if f.suffix not in ('.html', '.js', '.css'):
+        if f.suffix not in ('.html', '.js', '.css') or f.name == 'mise-en-route.html':
             continue
         s, h, b = requete(f'{a.url}/vigie/{f.name}')
         bon = s == 200 and b == f.read_bytes() and h.get('x-content-type-options') == 'nosniff'
         if f.suffix == '.html':
             bon = bon and h.get('content-security-policy') == POLITIQUE and h.get('x-frame-options') == 'DENY'
-        ok(bon, f'assistant : /vigie/{f.name} servi octet pour octet')
+        ok(bon, f'neuve : /vigie/{f.name} servi octet pour octet')
     for nom in ('', '/'):
         s, h, _ = requete(f'{a.url}/vigie{nom}')
-        ok(s == 302 and h.get('location') == '/vigie/mise-en-route.html', f"assistant : /vigie{nom} mène à l'assistant Vigie")
+        ok(s == 302 and h.get('location') == '/vigie/accueil.html', f"neuve : /vigie{nom} mène à l'accueil")
     for nom in ('absent.html', '../station.toml', 'Mise-en-route.html'):
-        ok(requete(f'{a.url}/vigie/{nom}')[0] == 404, f'assistant : /vigie/{nom} : 404')
+        ok(requete(f'{a.url}/vigie/{nom}')[0] == 404, f'neuve : /vigie/{nom} : 404')
     ok(requete(f'{a.url}/vigie/mise-en-route.html', 'POST', b'{}')[0] == 405, 'assistant : POST /vigie/mise-en-route.html : 405')
-    # La racine ne sert plus l'ancienne page de l'assistant (décision du 17/12/2026) : elle mène à
-    # l'assistant Vigie, comme /vigie (sans suivre la redirection : réponse du serveur elle-même).
-    for m in ('GET', 'HEAD'):
-        s, h, b = requete(f'{a.url}/', m)
-        ok(s == 302 and h.get('location') == '/vigie/mise-en-route.html' and h.get('cache-control') == 'no-store' and b == b'',
-           f"assistant : {m} / mène à l'assistant Vigie (plus l'ancienne page)")
+    for chemin in ('/', '/vigie/mise-en-route.html'):
+        for m in ('GET', 'HEAD'):
+            s, h, b = requete(a.url + chemin, m)
+            ok(s == 302 and h.get('location') == '/vigie/accueil.html' and h.get('cache-control') == 'no-store' and b == b'',
+               f"neuve : {m} {chemin} mène à l'accueil")
     s, _, b = requete(f'{a.url}/api/status')
-    ok(s == 200 and json.loads(b) == {'setup': True}, 'assistant : /api/status {"setup":true}')
+    etat = json.loads(b)
+    ok(s == 200 and etat.get('pipelines') == [] and etat.get('logged_in') and etat.get('local_access'),
+       'neuve : aucune chaîne et accès local direct')
+    vigie = json.loads(requete(a.url + '/api/vigie')[2])
+    ok(vigie.get('demarrage', {}).get('masque') is False, 'neuve : premiers réglages proposés')
 
 
 def navigateur(page, quoi, captures, **k):
@@ -383,14 +400,14 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('--station', required=True)
     a.add_argument('--faux-recepteur', required=True)
-    a.add_argument('--page', choices=['mise-en-route', 'connexion', 'mots-de-passe', 'systeme-entretien'])
+    a.add_argument('--page', choices=['demarrage', 'connexion', 'mots-de-passe', 'systeme-entretien'])
     a.add_argument('--captures')
     a.add_argument('--servir', action='store_true')
     o = a.parse_args()
     o.station, o.faux_recepteur = os.path.abspath(o.station), os.path.abspath(o.faux_recepteur)
     if o.servir:
-        st, asst = Service(o.station, o.faux_recepteur), Assistant(o.station, o.faux_recepteur)
-        print(json.dumps({'service': st.url, 'assistant': asst.url, 'rtcm': asst.rtcm, 'ubx': asst.ubx, 'gga': asst.gga.port,
+        st, asst = Service(o.station, o.faux_recepteur), Neuve(o.station, o.faux_recepteur)
+        print(json.dumps({'service': st.url, 'demarrage': asst.url, 'rtcm': asst.rtcm, 'ubx': asst.ubx, 'gga': asst.gga.port,
                           'caster': asst.caster.port, 'dossier': str(st.dir)}), flush=True)
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
         try:
@@ -400,18 +417,16 @@ def main():
         st.fermer()
         asst.fermer()
         return
-    if o.page == 'mise-en-route':
-        asst = Assistant(o.station, o.faux_recepteur)
+    if o.page == 'demarrage':
+        asst = Neuve(o.station, o.faux_recepteur)
         try:
-            http_assistant(asst)
-            navigateur('mise-en-route', 'mode assistant', o.captures, station=asst.url, rtcm=asst.rtcm,
-                       ubx=asst.ubx, gga=asst.gga.port, caster=asst.caster.port, config=asst.config, mdp_source=SOURCE_ESSAI)
-            # L'assistant s'arrête 1,5 s après sa réponse (station-cli/src/st_api_setup.inc) : on attend
-            # sa sortie jusqu'à 10 s au lieu d'une seconde fixe, qui ne suffisait pas toujours.
-            fin = time.monotonic() + 10
-            while asst.proc.poll() is None and time.monotonic() < fin:
-                time.sleep(0.1)
-            ok(asst.proc.poll() is not None, "assistant : arrêté après « Enregistrer et démarrer » (le service le relance)")
+            http_neuve(asst)
+            pid = asst.proc.pid
+            navigateur('demarrage', 'démarrage sans configuration', o.captures, station=asst.url, rtcm=asst.rtcm,
+                       ubx=asst.ubx, gga=asst.gga.port, caster=asst.caster.port, config=asst.config, pid=asst.pid_fichier, mdp_source=SOURCE_ESSAI)
+            ok(asst.proc.pid != pid and asst.proc.poll() is None, 'neuve : relancée après les premiers réglages')
+            reg = json.loads(requete(asst.url + '/api/settings')[2])
+            ok(len(reg['pipelines']) == 1, 'neuve : premier récepteur conservé après redémarrage')
         finally:
             asst.fermer()
     else:

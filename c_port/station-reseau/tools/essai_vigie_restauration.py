@@ -124,7 +124,7 @@ password_file = "secrets/source"
                                 ('neuve-rtkbase', None, ['--neuve', '--neuve-fichier', 'settings.conf', '--nom', 'FERME1'])):
             st = Station(racine, nom, binaire, conf)
             try:
-                r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-restauration.cjs'), '--station', st.url, '--mdp', 'admin',
+                r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-restauration.cjs'), '--station', st.url,
                                     '--fichiers', str(fichiers), '--dossier', str(st.d), '--secret', SECRET, *plus], cwd=RACINE)
                 bon = bon and r.returncode == 0
             finally:

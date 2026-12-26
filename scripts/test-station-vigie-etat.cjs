@@ -230,7 +230,8 @@ function rover(port, mp) {
       await pr.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
       ok(true, 'relance : Échap ferme la fenêtre');
       // Avec un hub (seul /api/status de cette page est complété d'un hub, 127.0.0.1) : le vrai POST part
-      // vers la Station, qui le refuse sans mot de passe choisi (401) ; la page dit le refus.
+      // vers la Station, qui le refuse sans session (401) ; la page dit le refus.
+      await require('./vigie-proteger.cjs')(ctx, base, 'essai-etat-protege');
       const ph = await ctx.newPage();
       await require("./vigie-ouvrir.cjs")(ph);
       ph.on('pageerror', (e) => fautes.push('liaisons (hub) : erreur de script : ' + e.message));
@@ -257,7 +258,7 @@ function rover(port, mp) {
       eq(fo2, false, 'relance : focus déplacé (Tab)');
       await ph.keyboard.press('Shift+Tab');
       const [rep] = await Promise.all([ph.waitForResponse((r) => r.url().endsWith('/api/vigie/hub/relancer')), ph.locator('[data-lang="fr"] [data-confirmer]').click()]);
-      eq(rep.status(), 401, 'relance : POST /api/vigie/hub/relancer refusé sans mot de passe choisi');
+      eq(rep.status(), 401, 'relance : POST /api/vigie/hub/relancer refusé sans session');
       await ph.waitForFunction(() => /refusée/.test((document.querySelector('[data-lang="fr"] .dlg[role=dialog]') || {}).innerText || ''));
       ok(true, 'relance : refus dit dans la fenêtre');
       eq(await ph.evaluate(() => location.hash), '#resultat', 'relance : adresse « #resultat »');

@@ -281,6 +281,9 @@ class Station:
                 h['Origin'] = f'http://127.0.0.1:{self.port}'
         if session and self.cookie:
             h['Cookie'] = self.cookie
+        elif not session:
+            # L'absence de session est un motif de refus pour les demandes relayées.
+            h['Forwarded'] = 'for=127.0.0.1'
         try:
             c.request(methode, chemin, body=corps, headers=h)
             r = c.getresponse()
@@ -482,8 +485,15 @@ def scenario(nom, extra, scripts, requetes, fichiers=None, tls=False, sortie=Tru
         rep = []
         for methode, chemin, corps, *opt in requetes:
             ctype = opt[0] if opt else 'application/json'
-            s, ct, b = st.http(methode, chemin, corps, ctype)
-            rep.append((s, ct, corps_reponse(st, b, s, ct)))
+            s, ct, b = st.http(methode, chemin, corps, ctype, session=connecte)
+            reponse = corps_reponse(st, b, s, ct)
+            if nom == 'reglage-mot-de-passe' and s == 200 and not JUGE.geler and (qui == 'c' or JUGE.rejeu):
+                # Après changement du mot de passe, la session de la page doit rester ouverte.
+                with JUGE.controles('accès local'):
+                    regles = {'has_session': True, 'local_access': True, 'local_password': False, 'remote_blocked': False}
+                    for cle, valeur in regles.items():
+                        comparer(f'{nom} : {cle}', True, reponse.pop(cle, None) is valeur)
+            rep.append((s, ct, reponse))
         code = st.fin(sortie)
         recu = [st.masquer(EFFECTIVE.sub(b'"effective_at_utc":"<date>"', r)) for r in (faux.recu if faux else [])]
         res[qui] = (rep, recu, code, st.fichiers())

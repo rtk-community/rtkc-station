@@ -14,7 +14,7 @@
 // ouvre sans recharger la page.
 // Partie ajoutée (ancien écran : détail de chaque sortie, erreur et prochain essai ; détail de la
 // liaison au hub) : après <!-- vigie:ajouts -->.
-/* global Vigie, VigieEtat */
+/* global VigieVue, Vigie, VigieEtat */
 (function () {
   "use strict";
   var E = VigieEtat, esc = E.esc, MONO = E.MONO;
@@ -222,7 +222,7 @@
     var mon = pg.monitor && pg.monitor.host ? pg.monitor.host.hostname : null;
     var rtt = pg.hubH && E.nb(pg.hubH.rtt_ms) !== null ? Math.round(pg.hubH.rtt_ms) : null;
     var et = [
-      ["antenna", t.antennes, t.rx(chs.length), !chs.length ? "err" : recoit === chs.length ? "ok" : recoit ? "warn" : "err"],
+      ["antenna", t.antennes, t.rx(chs.length), !chs.length ? "mut" : recoit === chs.length ? "ok" : recoit ? "warn" : "err"],
       ["box", t.boitier, mon || "—", "ok"],
       ["hub", t.hub, !h ? t.aucunHub : h.state === "ok" ? (rtt !== null ? rtt + " ms" : t.relie) : h.state === "error" || h.state === "refused" ? t.injoignable : t.attente,
         !h ? "mut" : h.state === "ok" ? "ok" : h.state === "error" || h.state === "refused" ? "err" : "warn"],

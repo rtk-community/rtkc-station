@@ -31,7 +31,7 @@
       alimNonMesuree: function (d) { return "non mesurée" + (d ? " : " + d : ""); },
       alimSousTension: function (n) { return n + " sous-tension" + (n > 1 ? "s" : "") + " depuis le démarrage"; },
       mdp: {
-        titre: "Mots de passe", page: "Page web", pageX: "Pour ouvrir cette page et changer les réglages.",
+        titre: "Mots de passe", page: "Page web", pageX: "Accès à distance.", local: "Demander un mot de passe aussi sur le réseau local",
         origine: "Mot de passe d'origine", change: "Changé", inconnu: "État inconnu", bouton: "Changer", boutonPage: "Changer le mot de passe de la page web",
         fPage: "Mot de passe de la page web", fPageX: "Les autres appareils connectés devront se reconnecter.",
         actuel: "Mot de passe actuel de la page web", nouveau: "Nouveau mot de passe (8 caractères au moins)", encore: "Le même, encore une fois",
@@ -60,7 +60,7 @@
       alimNonMesuree: function (d) { return "not measured" + (d ? ": " + d : ""); },
       alimSousTension: function (n) { return n + " under-voltage event" + (n > 1 ? "s" : "") + " since start-up"; },
       mdp: {
-        titre: "Passwords", page: "Web page", pageX: "To open this page and change the settings.",
+        titre: "Passwords", page: "Web page", pageX: "Remote access.", local: "Require a password on the local network too",
         origine: "Original password", change: "Changed", inconnu: "State unknown", bouton: "Change", boutonPage: "Change the web page password",
         fPage: "Web page password", fPageX: "Other signed-in devices will have to sign in again.",
         actuel: "Current web page password", nouveau: "New password (at least 8 characters)", encore: "The same, once more",
@@ -181,26 +181,23 @@
     return S.card("box", t.boitier, "", body, "c5");
   }
 
-  // Carte « Mots de passe » : une ligne par mot de passe. Sans session, l'état n'est pas dit et le
-  // bouton mène à la connexion (ou au choix du mot de passe), puis revient ici.
   var fait = false;
   function motsDePasse(lg, p) {
-    var t = T[lg].mdp, l = p.login, m = p.mdp && p.mdp.page, vide = !!(l && !l.configured), etat = "";
-    if (vide) { etat = S.chipc("warn", t.aucun); }
-    else if (m) { etat = m.origine === true ? S.chipc("warn", t.origine) : m.origine === false ? S.chipc("ok", t.change) : S.chipc("unk", t.inconnu); }
-    else if (l && l.logged_in) { etat = S.chipc("unk", t.inconnu); }
-    var rappel = Vigie.rappelMotsDePasse(lg, p.mdp, false);
-    var corps = (rappel ? rappel + '<div style="height:16px"></div>' : "") +
+    var t = T[lg].mdp, l = p.login || {}, vide = !!l.setup_allowed;
+    var proteger = '<label class="protection-locale"><input type="checkbox" id="mdp-local"' +
+      (l.local_password || l.read_protected ? " checked" : "") +
+      (l.logged_in && l.configured && !l.origine && !l.read_protected ? "" : " disabled") + ">" + esc(t.local) + "</label>";
+    var corps =
       '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 0;border-top:1px solid var(--line)"><span style="flex:1 1 230px;min-width:0">' +
       '<span style="display:block;font-size:14px;font-weight:600">' + esc(t.page) + '</span><span style="display:block;margin-top:3px;font-size:13px;line-height:1.45;color:var(--mut)">' + esc(t.pageX) + "</span></span>" +
-      etat + S.btn(vide ? t.choisir : t.bouton, null, "ghost", null, ' id="mdp-page" aria-label="' + esc(vide ? t.choisirPage : t.boutonPage) + '"') + "</div>" +
+      S.btn(vide ? t.choisir : t.bouton, null, "ghost", null, ' id="mdp-page" aria-label="' + esc(vide ? t.choisirPage : t.boutonPage) + '"') + "</div>" + proteger +
       '<div role="status" id="mdp-fait" style="font-size:13px;color:var(--ink2)">' + (fait ? esc(t.fait) : "") + "</div>";
     return S.card("lock", t.titre, "", corps, "c12").replace("<section ", '<section id="mots-de-passe" ');
   }
-  function changerPage(o) {
+  function changerPage(o, creation) {
     var lg = o.langue(), t = T[lg].mdp;
     var champ = function (id, label, auto) { return S.field(label, "", { id: id, attr: ' type="password" autocomplete="' + auto + '"' }); };
-    var html = S.fenetreHtml(t.fPage, "<p>" + esc(t.fPageX) + '</p><div class="fg" style="margin-top:16px">' + champ("mdp-actuel", t.actuel, "current-password") +
+    var html = S.fenetreHtml(t.fPage, "<p>" + esc(t.fPageX) + '</p><div class="fg" style="margin-top:16px">' + (creation ? "" : champ("mdp-actuel", t.actuel, "current-password")) +
       champ("mdp-nouveau", t.nouveau, "new-password") + champ("mdp-encore", t.encore, "new-password") + '</div><div role="alert" id="mdp-msg" style="margin-top:12px;font-size:14px;color:var(--err)"></div>',
       S.annulerBtn(lg) + S.btn(t.bouton, "check", "solid", "var(--ink)", " data-ok"));
     S.ouvrir(o, html, function (dlg) {
@@ -208,7 +205,7 @@
       var val = function (id) { return dlg.querySelector("#" + id).value; };
       var dire = function (texte, id) {
         msg.textContent = texte;
-        ["mdp-actuel", "mdp-nouveau", "mdp-encore"].forEach(function (k) { dlg.querySelector("#" + k).toggleAttribute("aria-invalid", k === id); });
+        ["mdp-actuel", "mdp-nouveau", "mdp-encore"].forEach(function (k) { var el = dlg.querySelector("#" + k); if (el) { el.toggleAttribute("aria-invalid", k === id); } });
         if (id) { dlg.querySelector("#" + id).focus(); }
       };
       var partir = function () {
@@ -217,7 +214,8 @@
         if (Array.from(p).length < 8) { dire(t.court, "mdp-nouveau"); return; }
         if (p !== val("mdp-encore")) { dire(t.differents, "mdp-encore"); return; }
         envoi = true; dire(t.enCours);
-        o.api("/api/settings/apply", { methode: "POST", corps: { change: { op: "ui_password_set", password: p, current: val("mdp-actuel") } } }).then(function () {
+        o.api(creation ? "/api/login/setup" : "/api/settings/apply", { methode: "POST",
+          corps: creation ? { password: p } : { change: { op: "ui_password_set", password: p, current: val("mdp-actuel") } } }).then(function () {
           fait = true; S.fermer(o);
         }, function (e) {
           envoi = false;
@@ -245,7 +243,17 @@
     if (!b) { return; }
     b.addEventListener("click", function () {
       var l = (d.page && d.page.login) || {};
-      if (l.logged_in) { fait = false; changerPage(o); } else { location.assign("/vigie/connexion.html?retour=" + encodeURIComponent("systeme.html#mots-de-passe")); }
+      if (l.logged_in) { fait = false; changerPage(o, l.setup_allowed); } else { location.assign("/vigie/connexion.html?retour=" + encodeURIComponent("systeme.html#mots-de-passe")); }
+    });
+    var local = main.querySelector("#mdp-local");
+    local.addEventListener("change", function () {
+      local.disabled = true;
+      o.api("/api/login/local", { methode: "POST", corps: { required: local.checked } }).then(function () {
+        fait = false; o.rafraichir();
+      }, function (e) {
+        local.checked = !local.checked; local.disabled = false;
+        main.querySelector("#mdp-fait").textContent = S.message(e);
+      });
     });
     rejoindre(main);
   }

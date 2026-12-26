@@ -73,15 +73,26 @@ class SansSuite(urllib.request.HTTPRedirectHandler):
 OUVRIR = urllib.request.build_opener(SansSuite)
 
 
-def requete(url, methode='GET', corps=None):
+def requete(url, methode='GET', corps=None, entetes=None):
     assert url.startswith('http://127.0.0.1:')
     r = urllib.request.Request(url, method=methode, data=corps,
                                headers={'content-type': 'application/json'} if corps is not None else {})
+    for k, v in (entetes or {}).items():
+        r.add_header(k, v)
     try:
         with OUVRIR.open(r, timeout=20) as rep:
             return rep.status, dict(rep.headers), rep.read()
     except urllib.error.HTTPError as e:
         return e.code, dict(e.headers), e.read()
+
+
+def environnement(d):
+    env = os.environ.copy()
+    for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
+                     ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
+        (d / nom).mkdir(parents=True, exist_ok=True)
+        env[cle] = str(d / nom)
+    return env
 
 
 class Station:
@@ -115,12 +126,11 @@ class Station:
             raise
 
     def demarrer(self, binaire, protegee=False, *, diagnostics=False):
-        env = None
+        env = environnement(self.dir)
         if diagnostics:
             # L'horloge simulée produit une vraie alerte du module monitor, même sur un hôte sain.
             # Ne pas changer l'environnement de Chromium, des autres Stations ou des simulateurs.
             machine = Path(binaire).with_name('machine_banc.so').resolve(strict=True)
-            env = os.environ.copy()
             env['LD_PRELOAD'] = os.pathsep.join(filter(None, (str(machine), env.get('LD_PRELOAD'))))
         self.proc = subprocess.Popen([binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir,
                                      stdout=self.journal, stderr=subprocess.STDOUT, env=env)
@@ -154,7 +164,7 @@ class Station:
 
 def fichiers_servis(st, gen_pages):
     vigie = ICI / 'vigie'
-    # mise-en-route.html : seulement dans le mode assistant ; une Station installée mène à l'accueil (plus bas).
+    # L’ancienne adresse mène directement à l’accueil.
     attendus = [(f.name, TYPES[f.suffix], f.read_bytes(), 'no-cache' if f.suffix == '.html' else 'public, max-age=300')
                 for f in sorted(vigie.iterdir()) if f.suffix in TYPES and f.name != 'mise-en-route.html']
     attendus.append(('pages.js', 'text/javascript; charset=utf-8', Path(gen_pages).read_bytes(), 'public, max-age=300'))
@@ -175,7 +185,7 @@ def fichiers_servis(st, gen_pages):
         ok(s == 302 and h.get('location') == '/vigie/accueil.html', f'/vigie{nom} : redirigé vers l\'accueil')
     # Programme unique : plus d'ancienne page. La racine (et donc toute ancienne ancre « /#… », que le
     # navigateur garde) mène à l'accueil Vigie ; /pairing (lien du hub) à la page Vigie de l'appairage ;
-    # l'assistant d'une Station déjà installée à l'accueil. Sans corps.
+    # l’ancienne adresse de mise en route à l’accueil. Sans corps.
     for m in ('GET', 'HEAD'):
         for chemin, statut, cible, garde in (('/', 302, '/vigie/accueil.html', 'no-store'),
                                             ('/pairing', 308, '/vigie/reglages-appairage.html', None),
@@ -221,7 +231,7 @@ def ancien_nom_du_hub(binaire):
     (d / 'station.toml').write_text('\n'.join(toml))
     url = f'http://127.0.0.1:{port}'
     journal = open(d / 'station.log', 'wb')
-    p = subprocess.Popen([binaire, '--config', str(d / 'station.toml')], cwd=d, stdout=journal, stderr=subprocess.STDOUT)
+    p = subprocess.Popen([binaire, '--config', str(d / 'station.toml')], cwd=d, env=environnement(d), stdout=journal, stderr=subprocess.STDOUT)
     try:
         for _ in range(150):
             try:
@@ -282,14 +292,16 @@ def api(st, n):
     s, _, b = requete(st.url + '/api/vigie/24h?chain=absente')
     ok(s == 200 and json.loads(b)['points'] == [], '/api/vigie/24h?chain=absente : aucun point')
     s, _, b = requete(st.url + '/api/outputs/reconnect', 'POST', b'{}')
-    ok(s == 401 and json.loads(b).get('code') == 'login_setup_required',
-       'POST /api/outputs/reconnect sans mot de passe choisi : refusé (401, login_setup_required), la page le dit')
+    ok(s == 200 and isinstance(json.loads(b).get('reconnected'), int),
+       'POST /api/outputs/reconnect : accès direct en local')
+    s, _, _ = requete(st.url + '/api/outputs/reconnect', 'POST', b'{}', {'Origin': 'http://127.0.0.2:8123'})
+    ok(s == 403, 'POST /api/outputs/reconnect : origine étrangère refusée')
 
 
 def navigateur(st, neuve, muette=None):
     r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-accueil.cjs'), '--station', st.url], cwd=RACINE)
     ok(r.returncode == 0, 'page Accueil dans Chromium')
-    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'chargement', 'graphiques', 'courbes', 'debranches', 'confirmations', 'depot', 'conseiller'):
+    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'demarrage', 'chargement', 'graphiques', 'courbes', 'debranches', 'confirmations', 'depot', 'conseiller'):
         script = RACINE / 'scripts' / f'test-station-vigie-{nom}.cjs'
         r = subprocess.run(['node', str(script), '--station', st.url], cwd=RACINE)
         ok(r.returncode == 0, f'{nom} dans Chromium (données simulées)')
@@ -391,7 +403,7 @@ def main():
            'fonctions du hub de l\'ancienne page (correction, conseils, échanges, SSR) et défauts des réglages, avec un hub local, dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_restauration.py'), '--station', o.station], cwd=RACINE).returncode == 0,
            'garder et restaurer ses réglages, en service et sur une Station neuve, dans Chromium')
-        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mise-en-route'], cwd=RACINE).returncode == 0, 'mise-en-route.html (sans maquette) dans Chromium')
+        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'demarrage'], cwd=RACINE).returncode == 0, 'démarrage depuis l’accueil dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'connexion'], cwd=RACINE).returncode == 0, 'connexion.html (sans maquette) dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mots-de-passe'], cwd=RACINE).returncode == 0, 'mot de passe d\'origine : rappel et carte « Mots de passe » dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'systeme-entretien'], cwd=RACINE).returncode == 0, 'systeme-entretien.html (sans maquette) dans Chromium')

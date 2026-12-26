@@ -678,7 +678,10 @@ st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
         FAIL("station.update_signing_key : clé Ed25519 invalide");
     if (cfg->version != ST_CONFIG_VERSION)
         FAIL("station.toml version %u non prise en charge (attendu %u)", cfg->version, ST_CONFIG_VERSION);
-    if (!cfg->n_pipelines) FAIL("aucune chaîne [[pipeline]] déclarée");
+    /* Seule une Station explicitement en attente du premier récepteur peut
+     * fonctionner sans chaîne. Le contrôle des autres sections reste actif. */
+    if (!cfg->n_pipelines && (st_mode_herite() || !cfg->has_auto_receivers || !cfg->auto_receivers || cfg->n_hub))
+        FAIL("aucune chaîne [[pipeline]] déclarée");
     for (size_t pi = 0; pi < cfg->n_pipelines; pi++) {
         const st_pipeline *p = &cfg->pipelines[pi];
         if (!id_ok(p->id)) {

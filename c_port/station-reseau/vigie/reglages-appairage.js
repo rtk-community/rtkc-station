@@ -16,7 +16,7 @@
 // /api/pairing/restart ; partie ajoutée : recherche du hub (GET /api/pairing/discover), options
 // d'une liaison (hub_set : télémétrie, mises à jour du récepteur), retrait (hub_remove), mises à
 // jour de la station par le hub (hub_station_updates).
-/* global Vigie, VR */
+/* global VigieVue, Vigie, VR */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -29,6 +29,7 @@
     viserRemplacement = location.hash === "#remplacement";
     if (viserRemplacement && redessiner) { redessiner(); }
   });
+  var echecDemande = null;
   var envoi = false; // le hub n'a pas encore confirmé la demande
   var T = {
     fr: {
@@ -211,6 +212,7 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], s = etat(d), q = s.cible;
+    if (!q) { return VigieVue.sansRecepteur(lg, t.h1); }
     // L'index ouvre seulement le formulaire. Une demande en cours garde la priorité.
     if (viserRemplacement && !s.flow && !envoi) {
       var relie = q && q.hub_link ? q : s.rx.find(function (rx) { return rx.hub_link; });
@@ -286,7 +288,12 @@
         VR.card("c5", VR.panelHead("eye", t.comment) + etapes(t, lg, [{ s: envoi ? "attente" : "", t: t.envoyer }, { s: "", t: t.e2 }, { s: "", t: t.e3 }, { s: "", t: t.e4 }]) +
           VR.p(t.commentTxt, "margin:12px 0 0;font-size:13px;color:var(--mut);line-height:1.5"));
     }
-    var page = VR.ph(t.h1, t.sous, chip) + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
+    // La zone commune peut être dans un volet replié. Garder la tentative
+    // et la réponse visibles en tête de page jusqu'à la demande suivante.
+    var echec = echecDemande ? '<p class="p" role="alert">' +
+      esc((lg === "fr" ? "Demande non transmise à " : "Request not sent to ") + echecDemande.adresse + ". " +
+        VR.erreurTexte(lg, echecDemande.erreur)) + "</p>" : "";
+    var page = VR.ph(t.h1, t.sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
     return VR.inks(page) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d, s);
   }
 
@@ -325,6 +332,7 @@
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], s = etat(d);
     redessiner = o.rendre;
+    if (!s.cible) { return; }
     if (viserRemplacement) {
       viserRemplacement = false;
       var hote = main.querySelector('[data-k="ap:host"]');
@@ -366,11 +374,18 @@
     var demarrer = function (url, ids, remplacer) {
       if (envoi) { return; }
       envoi = true;
+      echecDemande = null;
       VR.ecrire(o, lg, "/api/pairing/start", { url: url, pipeline: ids[0], pipelines: ids, replace: !!remplacer }).then(function (r) {
         memo({ etat: "pending", url: url, pipelines: ids, code: r.code });
         versDebut = false;
         return o.rafraichir().then(function () { envoi = false; VR.annoncer(o, "", ""); });
-      }, function () { envoi = false; o.rendre(); });
+      }, function (e) {
+        envoi = false;
+        echecDemande = { adresse: hubHote(url).replace(/^.*@/, ""), erreur: e };
+        o.rendre();
+        var message = main.querySelector("p[role=alert]");
+        if (message) { message.scrollIntoView({ block: "center" }); }
+      });
     };
     on("relier", function (b) {
       var sec = b.closest("section"), host = (VR.val("ap:host", "") || (sec.querySelector('[data-k="ap:host"]') || {}).value || "").trim();

@@ -529,6 +529,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       const dm = await main.locator('section.p.c4').innerText();
       ok(dm.includes('Programme') || dm.includes('Machine'), 'derniers démarrages : programme et machine');
+      eq((await rq.post(base + '/api/login/local', { data: { required: true } })).status(), 200, 'mot de passe exigé en local');
       // Appareils connectés : un second appareil (autre contexte) est déconnecté depuis la page.
       // L'autre appareil se reconnaît à son agent : la liste peut contenir d'autres connexions de l'essai
       // (ordre selon la dernière activité), et le premier bouton n'est pas forcément le sien.

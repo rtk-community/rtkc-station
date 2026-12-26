@@ -41,13 +41,15 @@ $(STG_MACHINE): station/machine_banc.c
 	$(CC) -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -shared -fPIC $< -o $@
 
 # $(call STG_BANCS,mode,programme place Rust,programme place C,dossier place C,préfixe place C)
+# Même protection explicite qu’en comparaison directe, aux deux places du rejeu C.
+STG_SM = $(CURDIR)/station/controle/protection-locale.py
 define STG_BANCS
 	BANC_GEL=$(1) $(STG_REF)/reseau-api.json.gz $(STG_ENV) python3 -I station-reseau/banc/api.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/reseau-alertes.json.gz $(STG_ENV) python3 -I station-reseau/banc/alertes.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/reseau-hub.json.gz $(STG_ENV) python3 -I station-reseau/banc/hub.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/appairage-apply.json.gz $(STG_ENV) $(SANS_SORTIE) python3 -I station-appairage/banc/apply.py $(2) $(3) $(5)
 	BANC_GEL=$(1) $(STG_REF)/chaines.json.gz $(STG_ENV) python3 -I station-chaines/banc/chaines.py $(2) $(3) $(5)
-	BANC_GEL=$(1) $(STG_REF)/miseenroute.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-miseenroute/banc/miseenroute.py $(2) $(3) $(5)
+	BANC_GEL=$(1) $(STG_REF)/miseenroute.json.gz $(STG_ENV) SM_CHEMIN="$$PATH" SM_PROGRAMME=$(2) $(STG_SANS) python3 -I station-miseenroute/banc/miseenroute.py $(if $(filter gel,$(1)),$(STG_SM),$(2)) $(3) $(if $(filter gel,$(1)),$(SMPROTECTION)) $(5)
 	BANC_GEL=$(1) $(STG_REF)/cli-cli.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/cli.py $(2) $(4) $(5)
 	BANC_GEL=$(1) $(STG_REF)/cli-firmware.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/firmware.py $(2) $(4) $(5)
 	BANC_GEL=$(1) $(STG_REF)/cli-baux.json.gz $(STG_ENV) $(STG_SANS) python3 -I station-cli/banc/baux.py $(2) $(4) $(5)

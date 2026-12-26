@@ -16,7 +16,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
   const erreurs = [];
   try {
     const ctx = await nav.newContext({ viewport: { width: 390, height: 844 }, locale: 'fr-FR', serviceWorkers: 'block' });
-    const mdp = 'admin', valeur = 'simulation-' + process.pid;
+    const mdp = 'essai-protege', valeur = 'simulation-' + process.pid;
     let ouverte = false; // session de la Station simulée
     await ctx.route('**/*', r => {
       const req = r.request(), url = new URL(req.url());
@@ -30,7 +30,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
         }
         const demande = req.method() + ' ' + url.pathname;
         if (demande === 'GET /api/login') {
-          return r.fulfill({ json: { configured: true, logged_in: ouverte, basic_user: false, forgot_email: false, setup_allowed: false, origine: true } });
+          return r.fulfill({ json: { configured: true, logged_in: ouverte, basic_user: false, forgot_email: false, setup_allowed: false, origine: false, local_password: true } });
         }
         if (demande === 'POST /api/login') {
           ouverte = req.postDataJSON().password === mdp;
@@ -64,7 +64,8 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
     await page.goto(base + '/vigie/mise-en-route.html#fin');
     await fenetre('#sm-dlg').waitFor();
     assert.equal(await $('#pe').count() + await $('#neuf').count(), 0, 'rien avant la connexion');
-    assert.match(await fenetre('#sm-dlg').innerText(), /Station neuve.*admin/);
+    assert.match(await fenetre('#sm-dlg').innerText(), /Se connecter/);
+    assert.doesNotMatch(await fenetre('#sm-dlg').innerText(), /Station neuve|admin/);
     assert.equal(await fenetre('#sm-plus-tard').count() + await fenetre('#sm-oubli').count(), 0, 'ni « Annuler » ni aide');
     await page.keyboard.press('Escape');
     assert(await fenetre('#sm-dlg').isVisible(), 'Échap ne ferme pas la connexion de l\'assistant');

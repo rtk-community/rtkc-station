@@ -801,7 +801,8 @@ static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
             goto out;
         }
         if (!ins_str(o, "host", host) || !ins_int(o, "port", (int64_t)port) || !ins_str(o, "mountpoint", mp) ||
-            !ins_int(o, "version", (int64_t)version) || !set_or_remove(o, "user", user) ||
+            !ins_int(o, "version", (int64_t)version) ||
+            ((F("user")->has || st_mode_herite()) && !set_or_remove(o, "user", user)) ||
             !set_or_remove(o, "name", name))
             OOM();
         if (F("tls")->b) {
@@ -895,6 +896,17 @@ static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur
     char *dev = nullptr, *addr = nullptr, *ant = nullptr;
     ge_ds label = {0};
     st_te *inp = nullptr, *t = nullptr;
+    st_te *present = st_te_get(doc->root, "pipeline");
+    bool first = !st_mode_herite() && !cur->n_pipelines && cur->has_auto_receivers && cur->auto_receivers &&
+                 !cur->n_hub && (!present || !present->n);
+    if (!st_mode_herite() && st_config_receivers(cur) >= 4) {
+        ge_ds_cat(err, "quatre récepteurs au plus");
+        FAIL();
+    }
+    if (first && !id) {
+        id = st_strdup("base");
+        if (!id) OOM();
+    }
     if (!id) {
         for (unsigned n = 2;; n++) {
             char b[32];
@@ -979,6 +991,10 @@ static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur
         }
         if (!st_te_insert(t, "station", st)) OOM();
     }
+    /* Seul receiver_add peut créer la première table, y compris si un
+     * tableau vide avait été écrit explicitement dans le fichier. */
+    if (first && (!present || present->kind == ST_TE_ARR) &&
+        !st_te_insert(doc->root, "pipeline", st_te_aot())) OOM();
     st_te *pipes = pipelines_mut(doc, err);
     if (!pipes) FAIL();
     if (!st_te_push(pipes, t)) {
@@ -1638,6 +1654,13 @@ static int local_set(st_te_doc *doc, const st_change *c, const st_config *cur, s
     st_te *o = st_te_table();
     if (!o) OOM();
     if (!strcmp(kind, "ntrip_caster")) {
+        /* Sur la page sans session, un identifiant masqué reste inchangé si le champ est vide. */
+        const st_pipeline *ancien = idx->has ? cfg_pipeline(cur, pipeline) : nullptr;
+        if (!F("user")->has && !st_mode_herite() && ancien && idx->u < ancien->n_outputs &&
+            ancien->outputs[idx->u].kind == ST_OUT_NTRIP_CASTER && ancien->outputs[idx->u].user) {
+            user = st_strdup(ancien->outputs[idx->u].user);
+            if (!user) OOM();
+        }
         if (!listen) {
             ge_ds_cat(err, "adresse d'écoute requise (0.0.0.0:2101)");
             FAIL();
@@ -2542,6 +2565,19 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         goto out;
     }
     have_cfg = true;
+    if (!st_mode_herite() && cur.n_pipelines && !cfg.n_pipelines) {
+        ge_ds_cat(err, "Ce fichier ne contient aucun récepteur ; rien n'a été changé.");
+        ret = ret_err(err);
+        goto out;
+    }
+    /* Les opérations groupées voient toutes la même configuration initiale.
+     * Compter aussi les récepteurs du résultat, sans les chaînes dérivées. */
+    if (!st_mode_herite() && st_config_receivers(&cfg) > 4 &&
+        st_config_receivers(&cfg) > st_config_receivers(&cur)) {
+        ge_ds_cat(err, "quatre récepteurs au plus");
+        ret = ret_err(err);
+        goto out;
+    }
     /* Un lot peut retirer un récepteur et en réactiver un autre dans la même écriture. */
     bool before = false, after = false;
     for (size_t j = 0; j < cur.n_pipelines; j++) before |= cur.pipelines[j].enabled;
@@ -3688,6 +3724,10 @@ static void toml_quote(ge_ds *d, const char *s)
 
 bool st_settings_factory_text(const st_config *cur, ge_ds *out, ge_ds *err)
 {
+    if (!cur->n_pipelines && !st_mode_herite()) {
+        ge_ds_cat(err, "aucun récepteur à garder");
+        return false;
+    }
     const st_pipeline *p = cur->n_pipelines ? &cur->pipelines[0] : nullptr;
     const st_input *in = p && p->n_inputs ? &p->inputs[0] : nullptr;
     if (!in || (in->kind != ST_IN_SERIAL && in->kind != ST_IN_TCP) || (in->kind == ST_IN_SERIAL && !in->device) ||
