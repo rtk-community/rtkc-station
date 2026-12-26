@@ -1546,7 +1546,9 @@ static void agent_flux(st_ag_engine *e, const st_ag_obs *o, fvec *out)
                     const sj *no=sj_at(o->hub.notices,j2);
                     if(strcmp(st_avis_str(no,"kind"),"quarantine")||strcmp(st_avis_str(no,"chain"),id))continue;
                     const char *u=strstr(st_avis_str(no,"hub"),"://");
-                    if(!u||!s->host)continue;
+                    const char *mp=st_avis_str(no,"mountpoint");
+                    const char *path=s->label?strrchr(s->label,'/'):nullptr;
+                    if(!u||!s->host||!*mp||!path||strcmp(path+1,mp))continue;
                     u+=3;size_t len=strcspn(u,":/");
                     if(len&&len==strlen(s->host)&&!memcmp(u,s->host,len))isolated=true;
                 }

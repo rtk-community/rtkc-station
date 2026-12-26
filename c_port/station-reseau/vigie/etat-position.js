@@ -365,7 +365,7 @@
     var d = pc && Array.isArray(pc.suggested_delta_enu_m) && pc.suggested_delta_enu_m.length === 3 &&
       pc.suggested_delta_enu_m.every(function (v) { return E.nb(v) !== null; }) ? pc.suggested_delta_enu_m : null;
     var notice = (st.hub_notices || []).find(function (x) { return x.chain === id && x.kind === "corrected"; });
-    if (pc && (pc.suggested_delta_basis === "network+hub_reference" || (notice && !notice.align))) { return null; }
+    if (pc && (h.alignment_blocked || pc.suggested_delta_basis === "network+hub_reference" || (notice && !notice.align))) { return null; }
     return d ? { delta: d, base: pc.suggested_delta_basis } : null;
   }
   // Correction appliquée depuis moins de 30 min (journal corrections.jsonl de la Station).

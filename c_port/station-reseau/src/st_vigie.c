@@ -533,13 +533,13 @@ bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err)
             continue;
         }
         if(!strcmp(m->k,"hub_read")){
-            if(m->v->kind!=SJ_OBJ||m->v->o.n>8)return false;
+            if(m->v->kind!=SJ_OBJ||m->v->o.n>16)return false;
             for(size_t j=0;j<m->v->o.n;j++){
                 const sj_member *item=&m->v->o.m[j];int64_t seq;
-                if(!item->kn||item->kn>128||strlen(item->k)!=item->kn||!sj_as_i64(item->v,&seq)||seq<0)return false;
+                if(!item->kn||item->kn>=sizeof n.read_hub[0].instance||strlen(item->k)!=item->kn||!sj_as_i64(item->v,&seq)||seq<0)return false;
                 size_t k=0;
                 while(k<n.n_read_hub&&strcmp(n.read_hub[k].instance,item->k))k++;
-                if(k>=8)return false;
+                if(k>=16)return false;
                 if(k==n.n_read_hub)n.n_read_hub++;
                 memcpy(n.read_hub[k].instance,item->k,item->kn+1);
                 if(seq>n.read_hub[k].seq)n.read_hub[k].seq=seq;

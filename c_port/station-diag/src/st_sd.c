@@ -555,7 +555,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
         }
         if(s->shared){
             sj *snap=st_shared_snapshot((st_shared *)s->shared,now);
-            const sj *hubs=sj_get(snap,"hubs");
+            sj *hubs=sj_get_mut(snap,"hubs");
             o->hub.notices=k->notices=st_shared_notices(s->shared,hubs,nullptr,nullptr,now,false);
             o->hub.unknown=k->unknown=sj_obj();
             for(size_t j=0;j<sj_len(hubs);j++){
