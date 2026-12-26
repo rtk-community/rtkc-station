@@ -94,6 +94,41 @@ int main(void) {
   assert(st_avis_blocked(pc, log, "r2", nullptr, nullptr, now));
   sj_set(sj_get_mut(pc, "reference"), "reference_generation", sj_i64(10));
   assert(!st_avis_blocked(pc, log, "r2", nullptr, nullptr, now));
+  sj_set(pc,"ref_frame",sj_str("ETRF2000"));
+  assert(!st_avis_blocked(pc,log,"r2","RGF93",nullptr,now));
+  assert(!st_avis_different_frame(pc,"RGF93 v2b"));
+  assert(!st_avis_different_frame(pc,"ETRS89"));
+  assert(st_avis_different_frame(pc,"WGS84"));
+  sj_set(pc,"ref_frame",sj_str("WGS84"));
+  assert(!st_avis_different_frame(pc,"ITRF2020"));
+  sj_set(pc,"suggested_delta_basis",sj_str("network"));
+  sj_set(log->a.v[0],"at_utc",sj_str("2026-01-01T00:09:49Z"));
+  assert(!st_avis_blocked(pc,log,"r2",nullptr,nullptr,now));
+  sj_set(log->a.v[0],"at_utc",sj_str("2026-01-01T00:09:51Z"));
+  assert(st_avis_blocked(pc,log,"r2",nullptr,nullptr,now));
+  sj_set(l,"status",sj_str("float"));
+  sj_set(me,"ppp",parse("{\"status\":\"fixed\",\"offset_enu_m\":[0.1,0,0],\"observed_at_utc\":\"2026-01-01T00:09:50Z\"}"));
+  sj_push(events,parse("{\"type\":\"alert_opened\",\"data\":{\"alert\":\"ppp:offset:r2\"}}"));
+  check("ppp","warning",0);
+  sj_push(events,parse("{\"type\":\"alert_closed\",\"data\":{\"alert\":\"ppp:offset:r2\"}}"));
+  sj_free(run(0,"","",-1));
+  sj *msg=parse("{\"seq\":40,\"type\":\"operator_message\",\"at\":\"2026-01-01T00:09:50Z\",\"message\":\"OK\"}");
+  assert(st_avis_notify(msg,now) && !st_avis_notify(msg,now+86400000));
+  sj_push(events,msg);
+  sj_set(link_hub,"hub_instance_id",sj_str("ex"));
+  sj *seen=sj_obj();
+  char k[512];
+  assert(st_avis_read_key(k,link_hub,"r1"));
+  sj_set(seen,k,sj_i64(40));
+  out=sj_arr();
+  for(int j=1;j<=2;j++){
+    st_pipeline p={.id=j==1?"r1":"r2"};
+    assert(st_avis_read_key(k,link_hub,p.id));
+    st_hub_avis(out,link_hub,&p,now,0,nullptr,st_avis_num(seen,k),false);
+  }
+  assert(sj_len(out)==1 && !strcmp(st_avis_str(sj_at(out,0),"chain"),"r2"));
+  sj_free(out);
+  sj_free(seen);
   sj_free(log);
   sj_free(link_hub);
   sj *saved = parse(

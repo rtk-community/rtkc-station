@@ -87,7 +87,7 @@ typedef struct {
         char label[ST_VIGIE_LABEL_MAX + 1];
     } labels[ST_VIGIE_LABELS_MAX]; /* libellé lisible de chaque récepteur (chaîne) */
     size_t n_labels;
-    struct { char instance[129]; int64_t seq; } read_hub[8];
+    struct { char instance[512]; int64_t seq; } read_hub[16];
     size_t n_read_hub;
     /* Propre à la page Réglages (groupe reglages) : commune et pays de la station (texte libre,
      * 64 octets au plus, vide par défaut) ; durée de conservation des historiques et du journal

@@ -24,7 +24,7 @@ avis:{
  oui:["Je l'ai déplacée","I moved it"],non:["Je n'y ai pas touché","I did not touch it"],
  quar_t:["{base} est en quarantaine : le hub ne la sert plus aux rovers","{base} is in quarantine: the hub no longer serves it to rovers"],
  quar_moved:["Raison : l'antenne semble avoir bougé. Dernier écart mesuré : {ecart}, avec {n} bases voisines, {q}.","Reason: the antenna seems to have moved. Last offset measured: {ecart}, with {n} neighbouring bases, {q}."],
- quar_autre:["Raison donnée par le hub : {raison}.","Reason given by the hub: {raison}."],quar_sans:["Le hub n'a pas donné de raison. Demandez-la à son opérateur.","The hub gave no reason. Ask its operator."],
+ quar_autre:["Raison donnée par le hub : {raison}.","Reason given by the hub: {raison}."],quar_sans:["La Station ne connaît pas la raison. Demandez-la à son opérateur.","The Station does not know the reason. Ask its operator."],
  quar_x:["Le hub ne la reçoit plus : son opérateur doit la remettre en service. Vos autres casters reçoivent toujours la position d'avant.","The hub no longer receives it: its operator must put it back in service. Your other casters still receive the previous position."],
  quar_fin:["{base} est de nouveau servie par le hub.","{base} is served by the hub again."],
  msg_t:["Message de l'opérateur du hub","Message from the hub operator"],lu:["J'ai lu","Got it"],
@@ -67,7 +67,12 @@ suite:{
   var s=Math.floor((Date.now()-t)/1000);
   return s<60?s+" s":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+String(Math.floor(s/60)%60).padStart(2,"0");
  }
- function date(t,lg){return t?new Date(t).toLocaleString(lg==="en"?"en-GB":"fr-FR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"—"}
+ function date(t,lg){
+  if(!t)return "—";
+  var d=new Date(t),en=L(lg),locale=en?"en-GB":"fr-FR";
+  var day=d.toDateString()===new Date().toDateString()?(en?"today":"aujourd'hui"):(en?"on ":"le ")+d.toLocaleDateString(locale,{day:"numeric",month:"short"});
+  return day+(en?" at ":" à ")+d.toLocaleTimeString(locale,{hour:"2-digit",minute:"2-digit"});
+ }
  function cm(x,lg){return Vigie.nombre(x*100,lg,1)+"\u00a0cm"}
  function draw(lg,d,x,others){
   var st=d.status||{},t=tx("avis",lg),k=x.kind,en=L(lg);
@@ -76,7 +81,7 @@ suite:{
   var niv=({critical:"critique",warning:"regarder",info:"info",unknown:"inconnu",settled:"regle",update:"nouvelle"})[x.level]||"inconnu";
   var pos="etat-position.html#",link=lien(t("voir_pos"),pos+rx);
   var pair='<a class="ab plein" href="'+pos+'moyenne-'+rx+'">'+esc(t("oui"))+'</a>'+lien(t("non"),pos+"verifier-"+rx);
-  var a=x.enu||[],h=cm(Math.hypot(a[0],a[1]),lg),u=cm(a[2],lg);
+  var a=x.enu||[],h=cm(Math.hypot(a[0],a[1]),lg),u=(a[2]>0?"+":"")+cm(a[2],lg);
   var dim=a.length?t("dimension",{h:h,v:u}):"—";
   var o={niv:niv,autres:others,boutons:link,lignes:[],pied:x.hub?t("du_hub",{hub:x.hub.replace(/^https?:\/\//,"")}):""};
   if(k==="advice"){
@@ -85,7 +90,7 @@ suite:{
   }else if(k==="message"){
     o.titre=t("msg_t");o.lignes.push(x.message);
     o.pied+=" · "+t("recu",{q:date(x.since,lg)});
-    o.boutons=x.instance?b(t("lu"),false,'data-read="'+esc(x.instance)+'" data-seq="'+esc(x.seq)+'"'):"";
+    o.boutons=!st.logged_in?lien(en?"Sign in":"Se connecter","connexion.html?retour=accueil.html"):x.read_key?b(t("lu"),false,'data-read="'+esc(x.read_key)+'" data-seq="'+esc(x.seq)+'"'):"";
   }else if(k==="settled"){
     o.titre=x.reason==="quarantine"?t("quar_fin",{base:base}):t("regle_x");o.boutons="";
   }else if(k==="quarantine"){
@@ -99,20 +104,22 @@ suite:{
     }
   }else if(k==="corrected"){
     o.titre=t(x.adopted?"corr_t":"corr_diff_t",{base:base});
-    if(x.sent_at)o.lignes.push(t("corr_att",{q:date(x.sent_at,lg)}));
+    if(x.block_reason==="frame")o.lignes.push(en?"The reference frames differ. Check the Station and hub settings.":"Les repères sont différents. Vérifiez ceux de la Station et du hub.");
+    else if(x.block_reason==="pending"&&!x.sent_at)o.lignes.push(en?"Waiting for a new hub check.":"En attente d’un nouveau contrôle du hub.");
+    if(x.sent_at&&x.block_reason!=="frame")o.lignes.push(t("corr_att",{q:date(x.sent_at,lg)}));
     else{
       if(x.declared&&x.outputs)o.lignes.push(t("corr_x",{n:x.outputs}));
       if(!x.declared)o.lignes.push(t("corr_pas"));
       if(x.large)o.lignes.push(t("corr_grand"));
       if(x.ref_frame)o.lignes.push((en?"Reference frame":"Repère")+" · "+x.ref_frame);
-      if(x.adopted)o.pied=t(/^auto-/.test(x.source)?"corr_auto":/^(manual|ppp|réseau|network)$/.test(x.source)?"corr_main":"corr_inconnu",{q:date(x.since,lg)})+" "+(x.by?x.by+" · ":"")+o.pied;
+      if(x.adopted)o.pied=t(/^auto-/.test(x.source)?"corr_auto":/^(manual|ppp|réseau|network)$/.test(x.source)?"corr_main":"corr_inconnu",{q:date(x.since,lg)})+" "+(x.by&&!/^(watch|regles|operator)$/i.test(x.by.trim())?x.by+" · ":"")+o.pied;
       if(x.align)o.boutons='<a class="ab plein" href="'+pos+'correction-'+rx+'">'+esc(t("corr_b"))+'</a>'+link;
       function f(label,vals){return "<div><span>"+esc(t(label))+"</span>"+vals.map(function(z){return "<b>"+esc(z)+"</b>"}).join("")+"</div>"}
       function coords(y){return [Vigie.nombre(Math.abs(y[0]),lg,8)+"° "+(y[0]<0?"S":"N"),Vigie.nombre(Math.abs(y[1]),lg,8)+"° "+(y[1]<0?(en?"W":"O"):"E"),Vigie.nombre(y[2],lg,3)+" m"]}
       o.corps='<div class="af">'+(st.logged_in&&x.old&&x.new?f("corr_anc",coords(x.old))+f("corr_nouv",coords(x.new)):"")+f("corr_ecart",[h+(en?" horizontally":" à l’horizontale"),u+(en?" in height":" en hauteur")])+"</div>";
     }
   }else if(k==="unknown"){
-    o.titre=t("vieux_t",{base:base});if(x.measured_at)o.lignes.push(t("vieux_x",{age:age(x.measured_at,lg)}));
+    o.titre=t("vieux_t",{base:base});o.lignes.push(x.measured_at&&Date.now()-x.measured_at>600000?t("vieux_x",{age:age(x.measured_at,lg)}):en?"The measurements are inconclusive.":"Les mesures ne permettent pas de conclure.");
   }else if(k==="moved"){
     o.titre=t("bouge_t",{base:base});o.boutons=pair;
     o.lignes.push(t("bouge_x",{ecart:dim,q:date(x.since,lg)})+" "+t("bouge_rtk",{n:x.neighbours,age:t("il_y_a",{d:age(x.measured_at,lg)})}));
@@ -139,11 +146,17 @@ suite:{
    return items;
  }
  function bandeau(lg,d){var l=notices(d);return l.length?draw(lg,d,l[0],l.length-1):""}
- function autres(lg,d){var l=notices(d);return l.length<2?"":'<div id="alertes" tabindex="-1">'+l.slice(1).map(function(x){return draw(lg,d,x,0).replace('class="avis ','class="avis secondaire ')}).join("")+"</div>"}
+ function autres(lg,d){var l=notices(d);return l.length<2?"":l.slice(1).map(function(x){return draw(lg,d,x,0).replace('class="avis ','class="avis secondaire ')}).join("")}
  function brancher(main,d,o){
   main.querySelectorAll("[data-read]").forEach(function(el){el.onclick=function(){
     var read=Object.create(null);read[el.dataset.read]=Number(el.dataset.seq);el.disabled=true;
-    o.api("/api/vigie/settings",{methode:"POST",corps:{hub_read:read}}).then(function(){o.rafraichir()},function(){el.disabled=false});
+    o.api("/api/vigie/settings",{methode:"POST",corps:{hub_read:read}}).then(function(){o.rafraichir()},function(){
+      el.disabled=false;
+      var msg=el.parentNode.querySelector("[role=alert]")||document.createElement("span");
+      msg.setAttribute("role","alert");
+      msg.textContent=document.documentElement.lang==="en"?"Could not save. Try again.":"Lecture non enregistrée. Réessayez.";
+      el.parentNode.appendChild(msg);
+    });
   }});
  }
  function suite(lg,d,id){
@@ -156,6 +169,6 @@ suite:{
   var p=(((d.page||{}).position||{}).pipelines||[]).find(function(x){return x.id===id})||{};
   var x=notices(d).find(function(z){return z.chain===id&&z.measured_at})||{};
   var et=function(k,o){return "<li>"+esc(s(k,o))+"</li>"};
-  return '<div class="voile"><div class="dlg suite" role="dialog" aria-modal="true" aria-label="'+esc(s("titre"))+'"><h2>'+esc(s("titre"))+"</h2><p>"+esc(s("intro"))+"</p><h3>"+esc(s("mesures"))+'</h3><table><thead><tr>'+col.map(function(x){return "<th>"+esc(x)+"</th>"}).join("")+"</tr></thead><tbody>"+r.map(function(x){return "<tr>"+x.map(function(y,i){return "<td>"+esc(y)+"</td>"}).join("")+"</tr>"}).join("")+'</tbody></table><p class="pt">'+esc(s("accord",{n:x.neighbours||"—",age:age(x.measured_at,lg)}))+"</p><h3>"+esc(s("a_voir"))+"</h3><ul>"+et("e1")+et("e2",{ant:p.antenna||"—",h:Number.isFinite(p.antenna_height_m)?Vigie.nombre(p.antenna_height_m,lg,2)+" m":"—"})+et("e3")+'</ul><div class="deux"><div><h3>'+esc(s("bouge_t"))+"</h3><p>"+esc(s("bouge_x"))+"</p>"+b(s("bouge_b"),1,"data-ask")+"</div><div><h3>"+esc(s("place_t"))+"</h3><p>"+esc(s("place_x"))+"</p>"+b(s("place_b"),0,"data-fermer")+'</div></div><div class="pied"><span class="pt" style="flex:1 1 200px">'+esc(s("rien"))+"</span>"+b(s("fermer"),0,"data-fermer")+"</div></div></div>"}
+  return '<div class="voile"><div class="dlg suite" role="dialog" aria-modal="true" aria-label="'+esc(s("titre"))+'"><h2>'+esc(s("titre"))+"</h2><p>"+esc(s("intro"))+"</p><h3>"+esc(s("mesures"))+'</h3><table><thead><tr>'+col.map(function(x){return "<th>"+esc(x)+"</th>"}).join("")+"</tr></thead><tbody>"+r.map(function(x){return "<tr>"+x.map(function(y,i){return "<td>"+esc(y)+"</td>"}).join("")+"</tr>"}).join("")+'</tbody></table><p class="pt">'+esc(s("accord",{n:x.neighbours||"—",age:tx("avis",lg)("il_y_a",{d:age(x.measured_at,lg)})}))+"</p><h3>"+esc(s("a_voir"))+"</h3><ul>"+et("e1")+et("e2",{ant:p.antenna||"—",h:Number.isFinite(p.antenna_height_m)?Vigie.nombre(p.antenna_height_m,lg,2)+" m":"—"})+et("e3")+'</ul><div class="deux"><div><h3>'+esc(s("bouge_t"))+"</h3><p>"+esc(s("bouge_x"))+"</p>"+b(s("bouge_b"),1,"data-ask")+"</div><div><h3>"+esc(s("place_t"))+"</h3><p>"+esc(s("place_x"))+"</p>"+b(s("place_b"),0,"data-fermer")+'</div></div><div class="pied"><span class="pt" style="flex:1 1 200px">'+esc(s("rien"))+"</span>"+b(s("fermer"),0,"data-fermer")+"</div></div></div>"}
  return {bandeau:bandeau,autres:autres,brancher:brancher,suite:suite,tx:tx};
 })();

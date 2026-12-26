@@ -962,7 +962,7 @@ static void status(ctx_t *c, st_resp *out)
         sj *view=st_position_view(cfg,s,true);
         sj *refs=st_vigie_refs(c->a->dir,nullptr,false,view);
         sj *prefs=st_vigie_settings_json(st_vigie_get_settings(c->a->vigie));
-        ok=sj_set(s,"hub_notices",st_shared_notices(c->a->shared,sj_get(s,"hubs"),refs,sj_get(prefs,"hub_read"),st_now_ms(),c->session!=nullptr));
+        ok=sj_set(s,"hub_notices",st_shared_notices(c->a->shared,sj_get_mut(s,"hubs"),refs,sj_get(prefs,"hub_read"),st_now_ms(),c->session!=nullptr));
         sj_free(prefs);sj_free(refs);sj_free(view);
     }
     sj *cap = ok ? st_shared_capacity(c->a->shared, s, st_mono_ns()) : nullptr;
