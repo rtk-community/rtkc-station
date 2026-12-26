@@ -15,6 +15,7 @@
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
 #include "../src/st_profil.h"
+#include "../src/st_table.h"
 #include "gnss_codec/gc_bits.h"
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
@@ -387,6 +388,41 @@ static int hs_sh(const char *dir, const char *cmd)
     return system(s);
 }
 
+static void c_description(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\n"
+                               "kind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                               "auto_description=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("description locale, choix", ok && cfg.pipelines[0].outputs[0].auto_description);
+    if (ok) st_config_free(&cfg);
+    st_lc_settings settings = {.mountpoint = "B", .name = "base"};
+    st_table table = {0};
+    uint8_t pl[22] = {0x43, 0x20, 7};
+    gc_frame f;
+    ge_ds d = {0};
+    CHECK("description locale, MSM4", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 1000, nullptr);
+    st_table_note(&table, f.raw, f.len, 2000, nullptr);
+    st_table_response(&d, &settings, true, &table, 3000);
+    CHECK("description locale, fréquence et débit", d.s && strstr(d.s, "STR;B;base;RTCM 3;1074(1);0;GPS;") &&
+          strstr(d.s, ";none;N;N;224;\r\nENDSOURCETABLE\r\n"));
+    ge_ds_free(&d);
+    pl[0] = 0x44; pl[1] = 0x60; pl[2] = 8;
+    CHECK("description locale, autre station", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 3100, nullptr);
+    st_table_response(&d, &settings, false, &table, 3200);
+    CHECK("description locale, bascule", d.s && !strstr(d.s, "1074") && strstr(d.s, ";1094;0;GAL;"));
+    ge_ds_free(&d);
+    st_table_response(&d, &settings, true, &table, 123100);
+    CHECK("description locale, expiration", d.s && !strstr(d.s, "1094") && !strstr(d.s, "GAL"));
+    ge_ds_free(&d);
+    st_lc_sourcetable_response(&d, &settings, false);
+    CHECK("description par défaut inchangée", d.s && strstr(d.s, ";RTCM 3.3;;2;GNSS;"));
+    ge_ds_free(&d);
+}
+
 static void c_heure_sure(void)
 {
     char dir[] = "/tmp/c-chaines-heure-XXXXXX";
@@ -508,6 +544,7 @@ void run_c_specific(void)
     c_octets_nuls();
     c_reconnect();
     c_purge_avant_ouverture();
+    c_description();
     c_heure_sure();
     c_tail();
     c_announced();
