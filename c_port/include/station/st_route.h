@@ -156,6 +156,7 @@ typedef struct st_router st_router;
                                        st_route_out_fn emit, st_route_out_fn raw, void *arg);
 void st_router_free(st_router *r);
 /* Trame de l'entrée `idx` (connexion `connection`). Faux si mémoire épuisée. */
+[[nodiscard]] bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n, int64_t now, int64_t mono);
 [[nodiscard]] bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n,
                                    int64_t now);
 /* Trame brute d'une chaîne `from` du complément. */
@@ -164,6 +165,7 @@ void st_router_free(st_router *r);
 bool st_router_deadline(const st_router *r, int64_t *d);
 [[nodiscard]] bool st_router_timeout(st_router *r, int64_t now);
 /* Tic d'une seconde. */
+[[nodiscard]] bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono);
 [[nodiscard]] bool st_router_tick(st_router *r, int64_t now);
 bool st_router_has_complete(const st_router *r);
 /* Lecture seule (propre au C) : déclaration de station appliquée au flux de l'entrée active, ou de la

@@ -8,6 +8,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_monitor_run.h"
 #include "station/st_horloge.h"
+#include "station/st_delays.h"
 #include "station/st_hub_run.h"
 #include "station/st_notify.h"
 #include "station/st_system.h"
@@ -64,7 +65,7 @@ struct st_mon_state {
     /* compteurs */
     bool has_prev;
     counters prev;
-    uint64_t prev_at;
+    uint64_t prev_at, start_ns;
     pipe_counters *prev_pipes;
     size_t n_prev_pipes;
 };
@@ -654,6 +655,8 @@ static void clock_watch(st_mon_state *s, int64_t now, int64_t mono_ms)
 void st_mon_tick(st_mon_state *s, const st_pipeline_status *ps, size_t np, int64_t started_ms, const char *base,
                  int64_t now, uint64_t mono_ns, const st_mon_cond *extra, size_t nextra)
 {
+    (void)started_ms;
+    if (!s->has_prev) s->start_ns = mono_ns;
     double dt = s->has_prev ? (double)(mono_ns - s->prev_at) / 1e9 : 0.0;
     counters c;
     sample_host(s, base, dt, &c);
@@ -672,7 +675,7 @@ void st_mon_tick(st_mon_state *s, const st_pipeline_status *ps, size_t np, int64
         if (s->pipes[i].unplugged) st_notify_inconnue(s->pipes[i].id);
     st_mon_cond *cv;
     size_t nc;
-    bool early = first || now - started_ms < 30000;
+    bool early = first || st_monitor_starting(s->start_ns, mono_ns);
     if (!st_mon_conditions(&s->host, early ? nullptr : s->pipes, early ? 0 : s->n_pipes, &s->alerts, extra, nextra, &cv,
                            &nc))
         return;

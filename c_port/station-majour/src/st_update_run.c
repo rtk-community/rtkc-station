@@ -69,7 +69,7 @@ struct st_upd_run {
 static int64_t now_ms(void)
 {
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
@@ -562,12 +562,7 @@ static void plan_tick(st_upd_run *r)
         }
         ge_ds_free(&why);
     }
-    int64_t uptime = (int64_t)ts.tv_sec - r->started_ms / 1000;
-    {
-        /* `(now - started).num_seconds()` : différence tronquée vers zéro */
-        int64_t d = ((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000) - r->started_ms;
-        uptime = d / 1000;
-    }
+    int64_t uptime = (now_ms() - r->started_ms) / 1000;
     if (uptime < r->min_uptime_s || !chain_up(r)) {
         ge_ds why = {0};
         st_ds_printf(&why, "chaîne pas encore stable (%lld s)", (long long)uptime);
