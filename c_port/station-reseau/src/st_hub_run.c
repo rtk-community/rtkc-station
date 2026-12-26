@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
 #include "station/st_hub_run.h"
+#include "station/st_horloge.h"
 
 #include <errno.h>
 #include <math.h>
@@ -277,6 +278,7 @@ struct st_hub_link {
     int64_t next_due[9];
     bool due_set[9];
     int64_t next_telemetry;
+    st_horloge_veille clock;
     uint32_t attempts;
     bool have_meta;
     int64_t rotate_retry_ms; /* rotation de clé remise pendant l'écriture d'un firmware ; 0 : aucune */
@@ -714,6 +716,11 @@ static void relance_fin(st_hub_link *l, bool ok)
 bool st_hub_link_relancer(st_hub_link *l, int64_t now)
 {
     if (!l || l->stopping || !l->tick) return false;
+    if (!strcmp(l->metadata_state, "refused")) {
+        l->metadata_state = "pending";
+        free(l->metadata_sent);
+        l->metadata_sent = nullptr;
+    }
     l->rl.asked = true;
     l->rl.done = false;
     l->rl.asked_ms = now;
@@ -1334,12 +1341,25 @@ static sj *telemetry_body(st_hub_link *l, const char *sample)
     return o;
 }
 
+/* Les dates transmises au hub restent en UTC. Les délais internes suivent le temps écoulé. */
+static void link_clock(st_hub_link *l, int64_t now, int64_t mono)
+{
+    int64_t jump = st_horloge_saut(&l->clock, now, mono, ST_HORLOGE_SEUIL_MS);
+    if (!jump) return;
+    if (l->has_next_try) l->next_try_ms += jump;
+    if (l->rotate_retry_ms) l->rotate_retry_ms += jump;
+    if (l->next_telemetry) l->next_telemetry += jump;
+    for (int k = 0; k < NCAD; k++)
+        if (l->due_set[k]) l->next_due[k] += jump;
+}
+
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     st_hub_link *l = arg;
     int64_t now = now_ms();
+    link_clock(l, now, st_mono_ms());
     if (l->resync) {
         l->resync = false;
         memset(l->due_set, 0, sizeof l->due_set);
@@ -1480,7 +1500,7 @@ static bool persist(st_hub_link *l, st_hub_cursor *next,sj *list)
         sj_free(list);
         fprintf(stderr, "hub : curseur non enregistré, progression suspendue\n");
         l->events_state = "error";
-        l->resync = true;
+        /* L'attente ne concerne que les événements. La télémétrie garde ses échéances. */
         st_hub_cursor_free(next);
         ev_sleep(l, 5000);
         return false;
@@ -1898,7 +1918,9 @@ bool st_hub_link_start(st_hub_link *l, struct event_base *base, const char *base
         l->receiver_update = sj_parse("{\"state\":\"disabled\"}", 20);
     }
     l->telemetry_on = cfg->telemetry;
-    l->next_telemetry = now_ms() + 15000;
+    int64_t origin = now_ms();
+    link_clock(l, origin, st_mono_ms());
+    l->next_telemetry = origin + 15000;
     l->tick = evtimer_new(base, tick_cb, l);
     if (!l->tick) return false;
     arm_tick(l);
