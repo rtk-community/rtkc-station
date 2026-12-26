@@ -93,15 +93,6 @@
    "source": "tools/banc_gel.py, CLES_MACHINE"
   },
   {
-   "bancs": [
-    "test-relais"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-relais",
-   "raison": "La fin de lecture laisse les données déjà reçues rejoindre le navigateur. Les erreurs et le délai d’écriture ferment la liaison.",
-   "source": "station/controle/relais.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "clé propre à la machine",
    "nom": "hostname",
