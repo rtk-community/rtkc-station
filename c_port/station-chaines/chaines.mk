@@ -174,3 +174,14 @@ asan-station: asan-station-chaines
 valgrind-station: valgrind-station-chaines
 test-station: test-station-chaines
 endif
+
+# Décodeur externe fourni par le banc uniquement. Même configuration des constellations
+# pour la bibliothèque et son en-tête. Aucun téléchargement ni édition de liens en production.
+# make essai-lecture-independante RTKLIB_INCLUDE=... RTKLIB_ARCHIVE=... RTKLIB_DEFS=...
+.PHONY: essai-lecture-independante
+essai-lecture-independante: $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	@test -f "$(RTKLIB_INCLUDE)/rtklib.h" && test -f "$(RTKLIB_ARCHIVE)" || \
+	  { echo "Fournir RTKLIB_INCLUDE et RTKLIB_ARCHIVE pour cet essai"; exit 1; }
+	$(CC) $(CFLAGS) $(LDFLAGS) -isystem "$(RTKLIB_INCLUDE)" $(RTKLIB_DEFS) \
+	  station-chaines/banc/lecture_independante.c $^ "$(RTKLIB_ARCHIVE)" $(SCLIBS) $(LDLIBS) -o $(BUILD)/lecture_independante
+	$(BUILD)/lecture_independante station/gel-bancs/jeux-chaines/rtcm.bin

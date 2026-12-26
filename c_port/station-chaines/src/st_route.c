@@ -3,6 +3,7 @@
 /* Cœur des chaînes : choix de l'entrée, complément, boucle `route` (lot A, tranche 2). Voir
  * st_route.h. */
 #include "station/st_route.h"
+#include "st_fin.h"
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -523,6 +524,11 @@ struct st_router {
     alt_proc *alt;
     size_t n_alt;
     const st_processor *emetteur; /* traitement de la trame émise en ce moment */
+    bool filter_msm;
+    st_out_frame tail;
+    st_fin_key tail_key;
+    const st_processor *tail_source;
+    int64_t tail_at;
     bool has_complete;
     bool herite; /* comportement de l'oracle Rust (essais de parité seulement) */
     st_completer comp;
@@ -646,6 +652,14 @@ static bool emit_one(st_router *r, st_out_frame *o, int64_t now)
     return ok;
 }
 
+static bool flush_tail(st_router *r, bool close_epoch)
+{
+    if (!r->tail.frame) return true;
+    if (close_epoch) st_fin_close(r->tail.frame, r->tail.len);
+    r->emetteur = r->tail_source;
+    return emit_one(r, &r->tail, r->tail_at);
+}
+
 /* Texte annoncé par le récepteur, caractères visibles seulement (l'UTF-8 du décodeur est gardé,
  * sans couper un caractère). */
 static void rcv_txt(char *d, const gc_rtcm_str *s)
@@ -693,6 +707,22 @@ static bool process(st_router *r, st_processor *pr, const uint8_t *f, size_t n, 
     bool ok = st_sky_push(&r->sky, f, n, now);
     st_out_frame o = {0};
     int k = st_processor_process(pr, f, n, now, &r->pst, &o);
+    if (r->filter_msm) {
+        st_fin_key key = st_fin_read(f, n);
+        if (r->tail.frame) {
+            bool same = r->tail_source == pr && now >= r->tail_at && now - r->tail_at < ST_FIN_MS &&
+                        st_fin_same(r->tail_key, key);
+            if (same && k == 0 && key.more) return ok;
+            ok = flush_tail(r, same && k == 0 && !key.more) && ok;
+        }
+        if (k == 1 && key.more) {
+            r->tail = o;
+            r->tail_at = now;
+            r->tail_source = pr;
+            r->tail_key = key;
+            return ok;
+        }
+    }
     r->emetteur = pr;
     if (k < 0) ok = false;
     if (k == 1) ok = emit_one(r, &o, now) && ok;
@@ -720,6 +750,7 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
     r->raw = raw;
     r->arg = arg;
     r->herite = st_mode_herite();
+    r->filter_msm = !r->herite && st_fin_filter(p->drop_types, p->n_drop, p->keep_types, p->n_keep);
     st_proc_status_init(&r->pst);
     r->pst.obs.hardware_declared = p->has_station && st_station_declares_hardware(&p->station);
     double e[3];
@@ -799,6 +830,7 @@ void st_router_free(st_router *r)
         r->ps->sky = nullptr;
         r->ps->n_sky = 0;
     }
+    free(r->tail.frame);
     free(r->types);
     free(r->vsky);
     free(r->vstr);
@@ -811,6 +843,7 @@ bool st_router_has_complete(const st_router *r) { return r->has_complete; }
 
 static void reset_source(st_router *r)
 {
+    (void)flush_tail(r, false);
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
     r->ps->has_msm_station_id = false;
@@ -855,6 +888,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
+            ok = flush_tail(r, false) && ok;
             r->ps->has_autonomous = false;
             r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
@@ -911,13 +945,23 @@ bool st_router_other(st_router *r, const uint8_t *raw, size_t n, int64_t now)
     return ok;
 }
 
-bool st_router_deadline(const st_router *r, int64_t *d) { return r->has_complete && st_completer_deadline(&r->comp, d); }
+bool st_router_deadline(const st_router *r, int64_t *d)
+{
+    bool set = r->has_complete && st_completer_deadline(&r->comp, d);
+    int64_t until;
+    if (r->tail.frame && !ckd_add(&until, r->tail_at, ST_FIN_MS) && (!set || until < *d)) {
+        *d = until;
+        return true;
+    }
+    return set;
+}
 
 bool st_router_timeout(st_router *r, int64_t now)
 {
-    if (!r->has_complete) return true;
+    bool ok = true;
+    if (r->tail.frame && (now < r->tail_at || now - r->tail_at >= ST_FIN_MS)) ok = flush_tail(r, false);
     st_frames fs = {0};
-    bool ok = st_completer_on_timeout(&r->comp, now, &fs);
+    if (r->has_complete) ok = st_completer_on_timeout(&r->comp, now, &fs) && ok;
     st_processor *pr = current_proc(r);
     for (size_t i = 0; i < fs.n; i++) ok = process(r, pr, fs.v[i].p, fs.v[i].n, now) && ok;
     st_frames_free(&fs);
@@ -943,6 +987,7 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
     st_processor *pr = current_proc(r);
     st_out_frame outs[3] = {0};
     size_t no = st_processor_tick(pr, now, &r->pst, outs);
+    if (no) ok = flush_tail(r, false) && ok;
     r->emetteur = pr;
     for (size_t i = 0; i < no; i++) ok = emit_one(r, &outs[i], now) && ok;
     if (r->has_complete) {

@@ -49,6 +49,55 @@ static size_t frame_1033(const char *model, const char *fw, uint8_t *out, size_t
     return n;
 }
 
+typedef struct {
+    int count;
+    bool closed, valid;
+} receipt;
+
+static void inspect(void *arg, const uint8_t *f, size_t n)
+{
+    receipt *v = arg;
+    v->count++;
+    v->closed = n > 9 && !(f[9] & 2);
+    v->valid = n >= 6 && gc_crc24q(f, n) == 0;
+}
+
+static void c_tail(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.filter]\ndrop_types=[1097,1127]\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n";
+    st_config cfg;
+    st_pipeline_status ps = {0};
+    receipt v = {0};
+    st_mode_herite_set(false);
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("fin MSM, configuration", ok);
+    if (!ok) goto end;
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, inspect, sink, &v);
+    CHECK("fin MSM, routeur", r);
+    if (r) {
+        uint8_t pl[22] = {0x43, 0x50, 7, 0, 0, 15, 162}, f[64];
+        size_t n;
+        for (int j = 0; j < 3; j++) {
+            v = (receipt){0};
+            int64_t now = 1000 + j * 1000;
+            pl[0] = 0x43; pl[1] = 0x50; pl[2] = 7; pl[6] = 162;
+            CHECK("fin MSM, première", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                  st_router_input(r, 0, 1, f, n, now));
+            pl[0] = 0x44; pl[1] = 0x90; pl[2] = j == 1 ? 8 : 7; pl[6] = 160;
+            if (j != 2)
+                CHECK("fin MSM, dernière", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                      st_router_input(r, 0, 1, f, n, now + 1));
+            CHECK("fin MSM, délai", st_router_timeout(r, now + 500));
+            CHECK("DF393 et CRC après filtrage, autre station ou silence", v.count == 1 && v.valid && v.closed == (j == 0));
+        }
+        st_router_free(r);
+    }
+    st_config_free(&cfg);
+end:
+    st_mode_herite_set(true);
+}
+
 /* Propre au C (données Vigie) : matériel annoncé dans le 1033 du récepteur, lu avant réécriture. */
 static void c_announced(void)
 {
@@ -403,6 +452,7 @@ void run_c_specific(void)
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
+    c_tail();
     c_announced();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};

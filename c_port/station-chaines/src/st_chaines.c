@@ -53,6 +53,7 @@
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
+#include "st_fin.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
@@ -118,6 +119,10 @@ typedef struct {
 } bcast;
 
 struct bsub {
+    const st_shaper *filter;
+    struct event *release;
+    bframe *tail;
+    st_fin_key tail_key;
     bsub *prev, *next;
     bcast *ch;
     bframe **q;
@@ -170,6 +175,8 @@ static void bsub_free(bsub *s)
         s->head = (s->head + 1) % s->ch->cap;
         s->len--;
     }
+    if (s->release) event_free(s->release);
+    bf_unref(s->tail);
     event_free(s->ev);
     free(s->q);
     free(s);
@@ -189,6 +196,73 @@ static bframe *bsub_pop(bsub *s, uint64_t *lagged)
 }
 
 
+/* Une référence par abonné. La trame retenue peut rester partagée jusqu'au
+ * moment où cette destination seule doit refermer son époque. */
+static void enqueue(bsub *s, bframe *f)
+{
+    if (s->len == s->ch->cap) {
+        bf_unref(s->q[s->head]);
+        s->head = (s->head + 1) % s->ch->cap;
+        s->len--;
+        s->lagged++;
+    }
+    s->q[(s->head + s->len) % s->ch->cap] = f;
+    s->len++;
+    event_active(s->ev, EV_TIMEOUT, 0);
+}
+
+static void release_tail(bsub *s, bool close_epoch)
+{
+    bframe *f = s->tail;
+    if (!f) return;
+    s->tail = nullptr;
+    event_del(s->release);
+    if (close_epoch) {
+        bframe *copy = malloc(sizeof *copy + f->n + 1);
+        if (copy) {
+            memcpy(copy, f, sizeof *copy + f->n);
+            copy->refs = 1;
+            bf_unref(f);
+            f = copy;
+            st_fin_close(f->p, f->n);
+        }
+    }
+    enqueue(s, f);
+}
+
+static void release_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    release_tail(arg, false);
+}
+
+static void deliver(bsub *s, bframe *f)
+{
+    const st_shaper *filter = s->filter;
+    if (filter) {
+        st_fin_key key = st_fin_read(f->p, f->n);
+        uint16_t t = gc_frame_msg_type(f->p, f->n);
+        bool pass = st_filter_passes(filter->drop, filter->nd, filter->keep, filter->nk, t);
+        if (s->tail) {
+            bool same = s->tail->voisine == f->voisine && f->t - s->tail->t < ST_FIN_MS &&
+                        st_fin_same(s->tail_key, key);
+            if (!same || pass || !key.more) release_tail(s, same && !pass && !key.more);
+        }
+        if (!pass) {
+            bf_unref(f);
+            return;
+        }
+        if (key.more) {
+            s->tail = f;
+            s->tail_key = key;
+            timer_in(s->release, ST_FIN_MS);
+            return;
+        }
+    }
+    enqueue(s, f);
+}
+
 static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_rewrite *voisine)
 {
     if (!ch->head) return;
@@ -201,17 +275,7 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_r
     f->t = mono_ms();
     f->voisine = voisine;
     memcpy(f->p, p, n);
-    for (bsub *s = ch->head; s; s = s->next) {
-        if (s->len == ch->cap) {
-            bf_unref(s->q[s->head]);
-            s->head = (s->head + 1) % ch->cap;
-            s->len--;
-            s->lagged++;
-        }
-        s->q[(s->head + s->len) % ch->cap] = f;
-        s->len++;
-        event_active(s->ev, EV_TIMEOUT, 0);
-    }
+    for (bsub *s = ch->head; s; s = s->next) deliver(s, f);
 }
 
 /* Date de la plus vieille trame en attente dans la file d'un abonné ; faux si la file est vide. */
@@ -1638,6 +1702,11 @@ static void src_wait(out_rt *o)
     o->st->state = "waiting_data";
     o->st->has_next_retry_ms = false;
     o->sub = bsub_new(o->pr->c->base, &o->pr->btx, src_sub_cb, o);
+    const st_shaper *sh = &o->shaper;
+    if (o->sub && !st_mode_herite() && st_fin_filter(sh->drop, sh->nd, sh->keep, sh->nk)) {
+        o->sub->release = evtimer_new(o->pr->c->base, release_cb, o->sub);
+        if (o->sub->release) o->sub->filter = sh;
+    }
 }
 
 static void src_start(out_rt *o)
