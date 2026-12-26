@@ -7,7 +7,7 @@
     python3 -I tools/signature_publication.py verifier --cle-publique <fichier> \
         --fichier SHA256SUMS --signature SHA256SUMS.sig
     python3 -I tools/signature_publication.py cle-publique --cle-privee <fichier>
-    python3 -I tools/signature_publication.py depot [--exiger] [racine]
+    python3 -I tools/signature_publication.py depot [--exiger] [--version VERSION] [racine]
     python3 -I tools/signature_publication.py --essai
 
 Ce qui est signé : le fichier SHA256SUMS d'une version, qui porte l'empreinte de chaque paquet.
@@ -263,7 +263,7 @@ def ecritures_hors_bloc(texte, nom_script):
     return defauts
 
 
-def depot(racine, exiger=False):
+def depot(racine, exiger=False, version=None):
     """Liste des défauts de cohérence (vide : tout va bien) et clé du dépôt (None : absente)."""
     racine = Path(racine)
     defauts, cle = [], None
@@ -308,6 +308,8 @@ def depot(racine, exiger=False):
                     numero = (racine / NUMERO_DEPOT).read_text(encoding="utf-8").strip()
                 except OSError:
                     numero = None
+                if version is not None and (rang(version) is None or r > rang(version)):
+                    defauts.append(f"{nom} : la version minimale dépasse la version à publier ({version})")
                 if numero is not None and (rang(numero) is None or r > rang(numero)):
                     defauts.append(f"{nom} : VERSION_MINIMALE=\"{minimales[0]}\" dépasse {NUMERO_DEPOT} ({numero}) : "
                                    "la version en préparation serait refusée")
@@ -472,9 +474,9 @@ def essai():
                 (faux / PAGE).write_text("# Publier\n\nClé publique en service : " + (pub if page is None else page) + "\n"
                                          if (pub or page) else "# Publier\n\nClé publique en service : aucune.\n")
 
-            def attendre(nom, attendu, exiger=False):
+            def attendre(nom, attendu, exiger=False, version=None):
                 def f():
-                    defauts, _ = depot(faux, exiger)
+                    defauts, _ = depot(faux, exiger, version) if version else depot(faux, exiger)
                     if defauts:
                         raise Refus(" | ".join(defauts))
                 cas("dépôt : " + nom, attendu, f)
@@ -564,6 +566,8 @@ def essai():
             poser([texte_pub] * 3, texte_pub, minimales=("1.0.1-rc.1",) * 3)
             attendre("version minimale candidate au-delà du numéro du dépôt", "dépasse")
             poser([texte_pub] * 3, texte_pub, minimales=("1.0.0",) * 3)
+            attendre("candidate antérieure à la version minimale", "dépasse", version="1.0.0-rc.2")
+            attendre("version finale au seuil", None, version="1.0.0")
             t = (faux / SCRIPTS[1]).read_text()
             (faux / SCRIPTS[1]).write_text(t.replace('VERSION_MINIMALE="1.0.0"\n', ""))
             attendre("ligne de version minimale absente", "une seule ligne VERSION_MINIMALE")
@@ -656,6 +660,7 @@ def main():
     c.add_argument("--cle-privee", required=True)
     dp = sp.add_parser("depot")
     dp.add_argument("--exiger", action="store_true")
+    dp.add_argument("--version", help="numéro exact du paquet, suffixe de candidate compris")
     dp.add_argument("racine", nargs="?", default=str(Path(__file__).resolve().parent.parent))
     a = ap.parse_args()
     try:
@@ -671,7 +676,7 @@ def main():
         elif a.commande == "cle-publique":
             print(publique_de(a.cle_privee))
         else:
-            defauts, cle = depot(a.racine, a.exiger)
+            defauts, cle = depot(a.racine, a.exiger, a.version)
             for x in defauts:
                 print(f"clé de publication : {x}")
             if defauts:
