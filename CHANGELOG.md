@@ -3,6 +3,8 @@
 
 ## À venir
 
+- La Station ouvre l’Accueil complet dès le premier démarrage, même sans récepteur. L’accès direct sur le réseau local est libre par défaut et la protection par mot de passe se règle dans Système. La lecture protégée et l’accès à distance restent contrôlés.
+
 - Vigie ouvre les détails visés par les raccourcis et affiche tous les sous-onglets sur téléphone.
 
 - Vigie. Le même affichage s’étend aux pages de détail, à la connexion et à la mise en route. La page Machine rassemble les réglages et le diagnostic matériel.

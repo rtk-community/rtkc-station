@@ -266,6 +266,8 @@ class Station:
             corps = json.dumps(corps).encode() if not isinstance(corps, bytes) else corps
         if connecte and self.cookie:
             h['Cookie'] = f'rtkc_session={self.cookie}'
+        elif not connecte:
+            h['Forwarded'] = 'for=127.0.0.1'
         c.request(methode, chemin, body=corps, headers=h)
         r = c.getresponse()
         b = r.read()
@@ -381,10 +383,10 @@ def main():
         verifie(s == 404 and l.get('code') == 'antennes_absentes', f'liste absente : {s}')
         verifie(Etat.connexions == 0, 'aucune connexion aux faux serveurs')
         verifie(not os.path.exists(os.path.join(d, 'antennes.toml')), 'antennes.toml non créé')
-        # 2. Réglages : connexion exigée ; adresses refusées ; rien d'écrit.
-        s, _ = st.req('POST', '/api/antennes/reglages', {'telechargement': True})
+        # 2. Réglages : connexion exigée sur une demande relayée ; adresses refusées ; rien d'écrit.
+        s, _ = st.req('POST', '/api/antennes/reglages', {'telechargement': True}, connecte=False)
         verifie(s == 401, f'réglage sans connexion : {s}')
-        s, _ = st.req('POST', '/api/antennes/mettre-a-jour', b'')
+        s, _ = st.req('POST', '/api/antennes/mettre-a-jour', b'', connecte=False)
         verifie(s == 401, f'mise à jour sans connexion : {s}')
         st.connexion()
         for a in ['ftp://x/y', 'https://', 'https://exemple.fr/a b', 'https://moi:mdp@exemple.fr/a', 'x' * 600,

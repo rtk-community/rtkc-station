@@ -300,7 +300,7 @@ var SM = (function () {
   function api(chemin, o) {
     return brut(chemin, o).catch(function (e) {
       if (e.statut === 401 && (e.code === "login_required" || e.code === "login_setup_required") && document.body) {
-        return connexion(e.code === "login_setup_required" ? "setup" : "login", o && o.fenetre).then(function (ok) {
+        return connexion("login", o && o.fenetre).then(function (ok) {
           if (!ok) { throw e; }
           return brut(chemin, o);
         });
@@ -314,15 +314,12 @@ var SM = (function () {
     fr: {
       injoignable: "station injoignable",
       tropGros: "envoi refusé : fichier trop volumineux, ou session terminée (rechargez la page et connectez-vous de nouveau)",
-      setupT: "Choisir le mot de passe de la station",
-      setupX: "Première visite : choisissez le mot de passe qui protégera les changements (8 caractères au moins). Il sera demandé une fois par appareil, jusqu'à « Se déconnecter ».",
       loginT: "Se connecter à la station",
       loginX: "Mot de passe de la station : il n'est demandé qu'une fois sur cet appareil, jusqu'à « Se déconnecter » (en haut à droite).",
       resetT: "Nouveau mot de passe de la station",
       resetX: "Lien à usage unique, valable 30 minutes. Tous les appareils connectés seront déconnectés.",
-      neuve: "Station neuve : le mot de passe est « admin ». Vous pourrez le changer dans Système.",
       codes: {
-        origine_locale: "Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.",
+        origine_locale: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
         login_locked: "Trop d'essais. Attendez un peu, puis réessayez."
       },
       mdp: "Mot de passe", mdpStation: "Mot de passe de la station", mdp2: "Mot de passe, encore",
@@ -339,15 +336,12 @@ var SM = (function () {
     en: {
       injoignable: "station unreachable",
       tropGros: "upload refused: file too large, or session ended (reload the page and sign in again)",
-      setupT: "Choose the station password",
-      setupX: "First visit: choose the password that will protect changes (at least 8 characters). It is asked once per device, until \"Sign out\".",
       loginT: "Sign in to the station",
       loginX: "Station password: it is only asked once on this device, until \"Sign out\" (top right).",
       resetT: "New station password",
       resetX: "Single-use link, valid for 30 minutes. All signed-in devices will be signed out.",
-      neuve: "New station: the password is “admin”. You can change it in System.",
       codes: {
-        origine_locale: "You can sign in from the Station's local network only. Sign in from there, then change the page password.",
+        origine_locale: "Remote access: choose a password on the local network first",
         login_locked: "Too many attempts. Wait a little, then try again."
       },
       mdp: "Password", mdpStation: "Station password", mdp2: "Password, again",
@@ -363,8 +357,8 @@ var SM = (function () {
     }
   };
 
-  // ---- Fenêtre du mot de passe : création à la première visite, connexion, nouveau mot de passe
-  // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login, /api/login/setup,
+  // ---- Fenêtre du mot de passe : connexion, nouveau mot de passe
+  // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login,
   // /api/login/forgot, /api/login/reset (session, limites d'essais et hachage de la Station).
   // `fixe` (assistant de mise en route) : rien à voir sans se connecter, ni « Annuler » ni aide.
   var enCours = null;
@@ -389,7 +383,7 @@ var SM = (function () {
       }
       function corps() {
         var g = etat.genre, h = "";
-        if (g === "setup" || g === "reset") {
+        if (g === "reset") {
           h += champs(champ({ id: "sm-mdp1", label: g === "reset" ? x.mdpNouveau : x.mdp, type: "password", hint: x.huit,
             attrs: { autocomplete: "new-password", minlength: "8", required: true } }) +
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
@@ -408,10 +402,10 @@ var SM = (function () {
       }
       function dessiner() {
         var g = etat.genre;
-        var titre = g === "setup" ? x.setupT : g === "reset" ? x.resetT : x.loginT;
-        var t = g === "setup" ? x.setupX : g === "reset" ? x.resetX : etat.login && etat.login.origine ? x.neuve : x.loginX;
-        var b = (g === "reset" || o.fixe ? "" : bouton(g === "setup" ? x.plusTard : x.annuler, { id: "sm-plus-tard" })) +
-          bouton(g === "setup" ? x.enregistrer : g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
+        var titre = g === "reset" ? x.resetT : x.loginT;
+        var t = g === "reset" ? x.resetX : x.loginX;
+        var b = (g === "reset" || o.fixe ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
+          bouton(g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
         var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
         var vals = {};
         ["sm-mdp1", "sm-mdp2"].forEach(function (i) { var e = document.getElementById(i); if (e) { vals[i] = e.value; } });
@@ -423,9 +417,9 @@ var SM = (function () {
       }
       function envoyer() {
         var g = etat.genre, p1 = document.getElementById("sm-mdp1").value, e2 = document.getElementById("sm-mdp2");
-        if ((g === "setup" || g === "reset") && e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
+        if ((g === "reset") && e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
         etat.occupe = true; etat.msg = ""; dessiner();
-        var chemin = g === "setup" ? "/api/login/setup" : g === "reset" ? "/api/login/reset" : "/api/login";
+        var chemin = g === "reset" ? "/api/login/reset" : "/api/login";
         var c = g === "reset" ? { token: o.jeton, password: p1 } : { password: p1 };
         brut(chemin, { methode: "POST", corps: c }).then(function () {
           if (g === "reset") { history.replaceState(null, "", location.pathname + location.search); }
@@ -433,7 +427,6 @@ var SM = (function () {
         }, function (e) {
           etat.occupe = false; etat.msg = x.codes[e.code] || e.message; etat.msgGenre = "err";
           if (e.code === "login_exists") { etat.genre = "login"; }
-          if (e.code === "login_setup_required") { etat.genre = "setup"; }
           dessiner();
         });
       }
@@ -459,7 +452,12 @@ var SM = (function () {
         if (v) { piege(ev, v); }
       }
       document.addEventListener("keydown", clavier, true);
-      brut("/api/login").then(function (l) { etat.login = l; }, function () { etat.login = null; }).then(dessiner);
+      brut("/api/login").then(function (l) { etat.login = l; }, function () { etat.login = null; }).then(function () {
+        if (etat.login && etat.login.remote_blocked && genre !== "reset") {
+          fin(false); location.assign("connexion.html"); return;
+        }
+        dessiner();
+      });
     });
     return enCours;
   }

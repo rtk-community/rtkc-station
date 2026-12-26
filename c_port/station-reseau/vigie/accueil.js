@@ -12,7 +12,7 @@
 //   /api/position, /api/pilier et /api/pilier/history (contrôle de position), /api/hub/history
 //   (temps de réponse du hub), /api/journal/etats (journal récent), /api/update (logiciel),
 //   /api/monitor (le boîtier).
-/* global Vigie */
+/* global VigieVue, Vigie */
 (function () {
   "use strict";
 
@@ -486,13 +486,68 @@
   }
 
   // ---- page
-  function charger(api, outils, identite, statut) {
+  function charger(api) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     return Promise.all([lire("/api/vigie/24h"), lire("/api/position"), lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), Vigie.lireMotsDePasse(statut)])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm")])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], mdp: r[9] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8] };
       });
+  }
+
+  function lienDebut(href, libelle) {
+    return '<a class="repere-lien" href="' + esc(href) + '">' + esc(libelle) + '</a>';
+  }
+  function sansDiffuser(lg, rx, infos) {
+    var fr = lg === "fr", nom = infos && ((infos.receiver || {}).model || infos.label || rx.id);
+    var titre = !rx ? (fr ? "Station prête. Branchez un récepteur." : "Station ready. Plug in a receiver.") :
+      recoit(rx) ? (fr ? "Récepteur reçu. Rien n'est envoyé pour l'instant." : "Receiver connected. Nothing is being sent yet.") :
+      fr ? "Le récepteur n'envoie plus rien. Vérifiez son câble et son alimentation." : "The receiver has gone silent. Check its cable and power.";
+    return '<section class="p reponse reponse-neutre" data-debut><h1 class="h1">' + esc(titre) + '</h1>' +
+      (rx && !recoit(rx) ? '<p>' + esc(nom) + (fr ? " débranché ou en panne." : " is disconnected or faulty.") + '</p>' : '') + '</section>';
+  }
+  function premierRecepteur(lg, rx) {
+    var fr = lg === "fr";
+    if (!rx) return (fr ? "Branchez votre récepteur en USB." : "Plug in your receiver by USB.") + " " +
+      lienDebut("reglages-station.html#ajout-recepteur", fr ? "Ajouter à la main" : "Add manually");
+    if (!recoit(rx)) return fr ? "Vérifiez son câble et son alimentation." : "Check its cable and power.";
+    return (fr ? "Récepteur reçu : " : "Receiver connected: ") + sats(rx).length + " satellites. " +
+      lienDebut("etat-ciel.html", fr ? "Voir le ciel" : "View the sky");
+  }
+  function positionDebut(lg) {
+    return lienDebut("reglages.html#position", lg === "fr" ? "Régler la position" : "Set the position");
+  }
+  function casterDebut(lg, sortie, rx) {
+    var fr = lg === "fr";
+    if (sortie) {
+      // Ne jamais recopier un libellé complet susceptible de contenir un identifiant.
+      var nom = String(sortie.label || "").replace(/^.*@/, "").replace(/^ntrip(?: v[12])? /i, "").split("/");
+      var hote = String(sortie.host || nom[0]).replace(/^.*@/, ""), montage = sortie.mountpoint || nom[1];
+      return (fr ? "Caster réglé" : "Caster set") + (hote && montage ? " : " + esc(hote) + " / " + esc(montage) : "") + ".";
+    }
+    return (fr ? "Aucun caster réglé : rien n'est envoyé." : "No caster set: nothing is sent.") +
+      (rx ? " " + lienDebut("reglages.html#ajouter", fr ? "Régler un caster" : "Set up a caster") +
+        " " + lienDebut("reglages-appairage.html", fr ? "Relier à un hub" : "Link to a hub") : "");
+  }
+  var masquage = false, refusMasquage = false;
+  function pourCommencer(lg, d, rx) {
+    var fr = lg === "fr", pg = d.page || {};
+    var pos = rx && pg.position && (pg.position.pipelines || []).find(function (x) { return x.id === rx.id; });
+    var sortie = diffusions(rx).find(function (x) { return x.kind === "ntrip" || x.kind === "ntrip_caster"; });
+    if (rx && pos && pos.declared && sortie) return "";
+    function ligne(nom, contenu, fait) {
+      return '<div><dt>' + (fait ? ico("check", 18, "var(--ok)") : "") + esc(nom) + '</dt><dd>' + contenu + '</dd></div>';
+    }
+    return '<section class="p demarrage"><h2>' + (fr ? "Pour commencer" : "Getting started") + '</h2><p>' +
+      (fr ? "Dans l'ordre que vous voulez. Rien n'est envoyé tant qu'aucun caster n'est réglé."
+        : "In any order. Nothing is sent until a caster is set up.") + '</p><dl>' +
+      ligne(fr ? "Récepteur" : "Receiver", premierRecepteur(lg, rx), !!rx) +
+      ligne("Position", !rx ? (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.") :
+        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg), pos && pos.declared) +
+      ligne("Caster", casterDebut(lg, sortie, rx), sortie) + '</dl><footer>' +
+      lienDebut("systeme-sauvegardes.html#choisirFichier", fr ? "J'ai déjà un fichier de réglages" : "I already have a settings file") +
+      '<button type="button" data-masquer-debut' + (masquage ? " disabled" : "") + '>' + (fr ? "Masquer" : "Hide") + '</button></footer>' +
+      (refusMasquage ? '<p role="alert">' + (fr ? "La liste n’a pas pu être masquée." : "The list could not be hidden.") + '</p>' : "") + '</section>';
   }
 
   function contenu(lg, d, o) {
@@ -513,10 +568,18 @@
     var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
     var rel = o.recu() || new Date();
 
-    var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
-    if (nouvelle && !o.muet()) {
-      html = '<section class="p reponse reponse-info"><h1>' + esc(t.branches(0, vg.max_receivers || 4)) + '</h1>' +
-        '<a class="repere-lien" href="reglages-station.html#ajout-recepteur">' + esc(t.ajouter) + '</a></section>';
+    var demarrage = vg.demarrage && typeof vg.demarrage.masque === "boolean" &&
+      Array.isArray(st.pipelines) && Array.isArray(vg.pipelines);
+    var premier = chs.find(function (p) { return !p.derived && !info(p).derived; });
+    var neutre = demarrage && sansDiffusion;
+    var html = o.muet() ? heroMuet(lg, rel) :
+      neutre ? sansDiffuser(lg, premier, premier && info(premier)) :
+      nouvelle ? VigieVue.sansRecepteur(lg, lg === "fr" ? "Accueil" : "Overview") :
+      hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    if (demarrage && !vg.demarrage.masque && !o.muet()) html += pourCommencer(lg, d, premier);
+    if (nouvelle) {
+      if (!o.muet() && demarrage && vg.demarrage.masque) html += lienDebut("reglages-station.html#ajout-recepteur", t.ajouter);
+      return inks(svgvars(o.muet() ? staleFin(html) : html));
     }
     var avis = o.muet() ? [] : st.hub_notices || [];
     // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
@@ -532,9 +595,7 @@
     });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
     if (avis.length) haut = haut.replace('class="avis ', 'id="avis-hub" tabindex="-1" class="avis ');
-    var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
-    html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
-    if (!nouvelle) html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
+    html = haut + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
         " · " + esc(s.titre) + "</a>";
@@ -543,7 +604,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !neutre && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -651,7 +712,7 @@
       esc(t.hier(heureMinute(new Date(debut + q > now - 86400000 ? debut : debut + q)))) + "</span><span>" + esc(note) + '</span><span style="font-family:' + MONO + '">' + esc(t.maintenant) + "</span></div>";
   }
 
-  function recepteurs(lg, chs, etats, info, vg, pts) {
+  function recepteurs(lg, chs, etats, info, vg, pts, neutre) {
     var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
     var derive = lg === "fr" ? "Flux dérivé" : "Derived stream";
     var nombre = 0, rangs = chs.map(function (p) { return info(p).derived || p.derived ? 0 : ++nombre; });
@@ -668,7 +729,7 @@
         '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
         '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
-        '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
+        '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 && !neutre ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
     });
     var max = nb(vg.max_receivers) || nombre;
     if (nombre < max) {
@@ -911,9 +972,11 @@
     var t = T[lg], st = d.status || {}, pg = d.page || {}, host = (pg.monitor && pg.monitor.host) || null;
     var e = entreeActive(p), vit = recoit(p), sysN = {};
     ss.forEach(function (s) { if (s.used) { sysN[s.sys] = 1; } });
-    var n0 = node("antenna", t.antenne, "", vit ? chipc("ok", t.recoit) : chipc("err", t.muet),
-      vit ? t.antenneFaits(ss.filter(function (s) { return s.used; }).length, Object.keys(sysN).length, nb(p && p.obs && p.obs.latency_ms), e && e.label) : t.antenneMuette(e && e.last_error),
-      vit ? "var(--ok)" : "var(--err)", false, !vit);
+    var attente = d.vigie && d.vigie.demarrage && !diffusions(p).length;
+    var n0 = node("antenna", t.antenne, "", vit ? chipc("ok", t.recoit) : chipc(attente ? "mut" : "err", t.muet),
+      vit ? t.antenneFaits(ss.filter(function (s) { return s.used; }).length, Object.keys(sysN).length, nb(p && p.obs && p.obs.latency_ms), e && e.label) :
+        attente ? (lg === "fr" ? "Vérifiez le câble et l'alimentation." : "Check the cable and power.") : t.antenneMuette(e && e.last_error),
+      vit ? "var(--ok)" : attente ? "var(--mut)" : "var(--err)", false, !vit && !attente);
     var n1;
     var pousses = diffusions(p).filter(function (x) { return x.kind === "ntrip"; });
     var horsLigne = !!(st.hub && st.hub.state === "error" && pousses.length && !pousses.some(function (x) { return ACTIVES[x.state]; }));
@@ -1065,6 +1128,20 @@
   function brancher(main, d, o) {
     AvisStation.brancher(main, d, o);
     if (!main) { return; }
+    var masquer = main.querySelector("[data-masquer-debut]");
+    if (masquer) masquer.addEventListener("click", function () {
+      if (masquage || o.muet()) return;
+      masquage = true;
+      masquer.disabled = true;
+      o.api("/api/vigie/demarrage/masquer", { methode: "POST", corps: {} }).then(function () {
+        masquage = refusMasquage = false;
+        o.rafraichir();
+      }, function () {
+        masquage = false;
+        refusMasquage = true;
+        o.rendre();
+      });
+    });
     if (!rendre) { montrerDetail(); }
     rendre = o.rendre;
     main.querySelectorAll("[data-rx]").forEach(function (el) {

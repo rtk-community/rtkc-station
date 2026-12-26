@@ -14,7 +14,7 @@
   7. connexions muettes : limite par adresse et en tout, descripteurs épuisés sans tourner à vide ;
   8. octets reçus pendant une réponse et taille de morceau sans fin : connexion close, mémoire bornée ;
   9. « Expect: 100-continue » : refus immédiat d'un gros corps sans droit, accord dans les autres cas ;
- 10. assistant de mise en route : même petite limite.
+ 10. Station neuve : même petite limite sans cookie en local.
 
   unshare -rn python3 -I banc/limites.py <rtkc-station C> [préfixe…]
 
@@ -152,7 +152,15 @@ class Station:
                if k.lower() not in ('http_proxy', 'https_proxy', 'all_proxy', 'no_proxy', 'station_allowed_hosts')}
         env.update(STATION_CONFIG=f'{self.d}/station.toml', STATION_BASE_DIR=self.d, STATION_STATE_DIR=self.d,
                    PATH=f'{self.d}/bin:' + env['PATH'])
-        if ecoute:  # sans configuration : l'assistant
+        materiel = self.d + '.ports'
+        os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
+        for nom in ('by-id', 'by-path'):
+            os.makedirs(materiel + '/dev/serial/' + nom, exist_ok=True)
+        env.update(STATION_DEV_DIR=materiel + '/dev', STATION_SYS_DIR=materiel + '/sys',
+                   STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
+                   STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
+        env.pop('STATION_ADD_RECEIVER', None)
+        if ecoute:  # sans configuration, le premier démarrage écrit cette adresse
             env['STATION_LISTEN'] = ecoute
         poser = (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (descripteurs,) * 2)) if descripteurs else None
         self.log = open(f'{self.d}/station.log', 'a')
@@ -599,23 +607,23 @@ def descripteurs(d):
         s.arrete()
 
 
-def assistant(d):
+def neuve(d):
     s = Station.__new__(Station)
     s.d, s.port = d, port_libre()
     os.makedirs(d)
     s.lance(ecoute=f'127.0.0.1:{s.port}')
     try:
-        # Station neuve : la connexion habituelle, avec « admin »
-        st, h, _ = s.requete('POST', '/api/login', b'{"password":"admin"}')
-        ck = {'Cookie': h.get('set-cookie', '').split(';')[0]}
-        controle('assistant : session ouverte', st == 200 and 'rtkc_session=' in ck['Cookie'], st)
+        st, h, corps = s.requete('GET', '/api/login')
+        controle('Station neuve : accès direct sans cookie', st == 200 and 'set-cookie' not in h and
+                 json.loads(corps)['local_access'] is True, st)
+        ck = {}
         st, _, b = s.requete('POST', '/api/position/parse', b'{"text":"rien d\'utile"}', ck)
-        controle('assistant : petite demande lue', st == 422, f'{st} {b[:80]}')
+        controle('Station neuve : petite demande lue', st == 422, f'{st} {b[:80]}')
         st = s.requete('POST', '/api/position/parse', b'{"text":"' + b'x' * (1 << 20) + b'"}', ck)[0]
-        controle('assistant : corps de 1 Mio refusé', st == 413, st)
+        controle('Station neuve : corps de 1 Mio refusé', st == 413, st)
     finally:
         r = s.arrete()
-        controle('assistant : arrêt', r[1] < 30, r)
+        controle('Station neuve : arrêt', r[1] < 30, r)
 
 
 def main():
@@ -627,6 +635,16 @@ def main():
             st, h, b = s.requete('POST', '/api/login/setup', json.dumps({'password': MDP}).encode())
             ck = {'Cookie': h.get('set-cookie', '').split(';')[0]}
             controle('mot de passe créé', st == 200 and 'rtkc_session=' in ck['Cookie'], st)
+            # La limite d'envoi est choisie avant de lire le corps, à partir de la requête.
+            maj = '/api/update/upload?sha256=' + '0' * 64
+            for relais, attendu in (({}, 422), ({'Forwarded': 'for=127.0.0.1'}, 413),
+                                    ({'X-Forwarded-For': '127.0.0.1'}, 413), ({'X-Real-IP': '127.0.0.1'}, 413)):
+                st, _, b = s.requete('POST', maj, bytes(2 << 20), {'Content-Type': 'application/octet-stream', **relais})
+                controle(f'envoi sans cookie, {relais or "local"}', st == attendu and
+                         (attendu != 422 or code(b) == 'update_refused'), (st, b[:90]))
+            # Les épreuves historiques distinguent encore sessions, mauvais mots de passe et refus.
+            st, _, b = s.requete('POST', '/api/login/local', b'{"required":true}', ck)
+            controle('accès local protégé demandé', st == 200, (st, b[:90]))
             corps_ordinaires(s, ck)
             tampon_borne(s)
             envois(s, ck)
@@ -646,7 +664,7 @@ def main():
         if COMPTE['echecs']:
             print(s.journal()[-3000:])
         descripteurs(os.path.join(base, 'b'))
-        assistant(os.path.join(base, 'c'))
+        neuve(os.path.join(base, 'c'))
     finally:
         shutil.rmtree(base, ignore_errors=True)
     print(f"Limites de la page : {COMPTE['controles']} contrôles, {COMPTE['echecs']} échecs")

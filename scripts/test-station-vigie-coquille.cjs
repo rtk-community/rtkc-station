@@ -188,7 +188,11 @@ const ALERTE = (level, title) => ({ level, title, class: 'diag.internet', cause:
       pr.attendu500 = false;
     }
     // Compte : pas connecté, « Se connecter » mène à la page Vigie de connexion, avec le retour
-    // (Accueil : l'entretien ouvre de lui-même la fenêtre du mot de passe tant qu'il n'est pas choisi).
+    await pr.route('**/api/status', async (route) => {
+      const rep = await route.fetch();
+      await route.fulfill({ json: { ...await rep.json(), logged_in: false, local_access: false, has_session: false } });
+    });
+    await pr.route('**/api/login', (route) => route.fulfill({ json: { configured: true, logged_in: false, local_access: false } }));
     await ouvrir(pr, bloc, 'accueil.html');
     await bloc.locator('header .bar > div:last-child > button').nth(2).click();
     const lien = bloc.locator('#compte-panneau a');
@@ -205,6 +209,9 @@ const ALERTE = (level, title) => ({ level, title, class: 'diag.internet', cause:
   }
 
   async function protegee() {
+    const mdp = crypto.randomBytes(12).toString('hex');
+    const rep = await fetch(base + '/api/login/setup', { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify({ password: mdp }) });
+    eq(rep.status, 200, 'mot de passe de lecture choisi en local');
     const l0 = await lire('/api/login');
     eq(l0.read_protected, true, 'Station à lecture protégée ([api] user)');
     const s = await fetch(base + '/api/status');
@@ -221,19 +228,12 @@ const ALERTE = (level, title) => ({ level, title, class: 'diag.internet', cause:
       await pr.waitForURL('**/vigie/connexion.html?retour=systeme-entretien.html');
       ok(true, lg + ' : page ouverte sans session → /vigie/connexion.html?retour=systeme-entretien.html (et non l\'ancienne interface)');
       await pr.locator('#sm-dlg').waitFor();
-      const mdp = crypto.randomBytes(12).toString('hex');
-      if (lg === 'fr') {
-        // Première visite : la Station demande de choisir le mot de passe (depuis 127.0.0.1).
-        await pr.locator('#sm-mdp1').fill(mdp);
-        await pr.locator('#sm-mdp2').fill(mdp);
-        protegee.mdp = mdp;
-      } else {
-        await pr.locator('#sm-mdp1').fill(protegee.mdp);
-      }
+      eq(await pr.locator('#sm-mdp2').count(), 0, lg + ' : un seul champ pour la connexion');
+      await pr.locator('#sm-mdp1').fill(mdp);
       await pr.locator('#sm-go').click();
       await pr.waitForURL('**/vigie/systeme-entretien.html');
       await bloc.locator('header .nm').waitFor();
-      ok(true, lg + ' : mot de passe ' + (lg === 'fr' ? 'choisi' : 'donné') + ', retour à la page demandée');
+      ok(true, lg + ' : mot de passe donné, retour à la page demandée');
       const st = await pr.evaluate(async () => (await fetch('/api/status', { credentials: 'same-origin' })).status);
       eq(st, 200, lg + ' : session ouverte, /api/status lisible');
       if (lg === 'en') ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), lg + ', 360 px : page de retour sans défilement horizontal');

@@ -160,6 +160,14 @@ var VigieVue = (function () {
     });
     main.addEventListener("invalid", function (ev) { montrer(ev.target); }, true);
   }
+  function sansRecepteur(lg, titre) {
+    var fr = lg === "fr";
+    return '<div class="ph" data-sans-recepteur><div><h1>' + Vigie.esc(titre) + '</h1><p>' +
+      (fr ? "Aucun récepteur pour l'instant. Branchez-le en USB, ou ajoutez-le à la main."
+        : "No receiver yet. Plug it in by USB, or add it manually.") +
+      '</p></div><a class="repere-lien" href="reglages-station.html#ajout-recepteur">' +
+      (fr ? "Ajouter à la main" : "Add manually") + '</a></div>\n<!-- vigie:ajouts -->\n';
+  }
   function horsLigne(lg) {
     var textes = {fr: {
       h1Muet: "Cette page ne reçoit plus rien de la station.",
@@ -183,5 +191,5 @@ var VigieVue = (function () {
       textes.faire.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol></details><p>' + textes.essaiAuto + '</p><button type="button" class="relire-station">' +
       textes.reessayer + '</button></section>';
   }
-  return { ranger: ranger, brancher: brancher, horsLigne: horsLigne, montrer: montrer, retenir: retenir };
+  return { sansRecepteur: sansRecepteur, ranger: ranger, brancher: brancher, horsLigne: horsLigne, montrer: montrer, retenir: retenir };
 })();

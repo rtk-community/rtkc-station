@@ -159,6 +159,36 @@ static void flux_skymap(ctx_t *c, st_resp *out)
 }
 
 /* `GET /api/vigie` : identité de la Station pour la page (code court, récepteurs, numéro de série). */
+static sj *etat_demarrage(const char *dir)
+{
+    sj *o = read_json_file(dir, "demarrage.json");
+    bool masque;
+    if (o && sj_len(o) == 1 && sj_as_bool(sj_get(o, "masque"), &masque)) return o;
+    sj_free(o);
+    return nullptr;
+}
+
+static void masquer_demarrage(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    sj *o = etat_demarrage(c->a->dir);
+    if (!o) {
+        err(out, 409, "no_startup", "aucune liste de démarrage", false);
+        return;
+    }
+    ge_ds p = {0};
+    st_ds_printf(&p, "%s/demarrage.json", c->a->dir);
+    static const char texte[] = "{\"masque\":true}\n";
+    int rc = p.oom ? -ENOMEM : st_cf_publish(p.s, texte, sizeof texte - 1, true);
+    ge_ds_free(&p);
+    if (!rc && sj_set(o, "masque", sj_bool(true)))
+        json_resp(out, 200, o);
+    else {
+        sj_free(o);
+        err(out, 500, "startup", "impossible de masquer la liste", true);
+    }
+}
+
 static void vigie_identity(ctx_t *c, st_resp *out)
 {
     const char *sp = getenv("STATION_SERIAL_PATH");
@@ -167,6 +197,15 @@ static void vigie_identity(ctx_t *c, st_resp *out)
     const st_pipeline_status *ps = st_shared_pipelines(c->a->shared, &np);
     sj *o = st_vigie_identity(c->a->vigie, c->a->cfg, ps, np, serial);
     free(serial);
+    if (o) {
+        sj *etat = etat_demarrage(c->a->dir);
+        st_api *a = c->a;
+        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) ||
+            !sj_set(o, "detectes", a->detected ? a->detected(a->detected_arg, nullptr) : sj_arr())) {
+            sj_free(o);
+            o = nullptr;
+        }
+    }
     /* Toutes les fonctions pour toutes les Stations (décision du 16/12/2026) : plus de champ `mode`,
      * 4 récepteurs au plus (`max_receivers`, posé par st_vigie_identity). Date d'installation du
      * programme : date de modification de l'exécutable (rien si elle est illisible). */
@@ -810,6 +849,11 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         ge_ds_cat(&vp, ST_VIGIE_FILE);
         bool vj = !vp.oom && unlink(vp.s) == 0;
         vp.len -= strlen(ST_VIGIE_FILE);
+        ge_ds_cat(&vp, "acces-local.json");
+        if (!vp.oom) {
+            (void)unlink(vp.s);
+            vp.len -= strlen("acces-local.json");
+        }
         ge_ds_cat(&vp, ST_RESTO_ATTENTE);
         if (!vp.oom) (void)unlink(vp.s);
         ge_ds_free(&vp);
@@ -1100,7 +1144,7 @@ static int moyenne_commentaire(const char *p, size_t n)
  * relu auprès du hub (au plus toutes les 20 s), avec le commentaire et le motif du refus. */
 static void etat_hub_moyenne(ctx_t *c, st_resp *out)
 {
-    bool details = c->session != nullptr;
+    bool details = autorise(c);
     int64_t now = st_now_ms();
     sj *l = sj_arr(), *o = l ? sj_obj() : nullptr;
     bool ok = o != nullptr;
@@ -1326,7 +1370,7 @@ static void etat_references(ctx_t *c, st_resp *out)
 {
     char *chain = query_get(c->r->query, "chain");
     sj *v = etat_positions(c->a);
-    sj *o = st_vigie_refs(c->a->dir, chain, c->session != nullptr, v);
+    sj *o = st_vigie_refs(c->a->dir, chain, autorise(c), v);
     sj_free(v);
     free(chain);
     if (!o) {

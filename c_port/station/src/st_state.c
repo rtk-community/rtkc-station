@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Port de station-core/src/state.rs, autonomous.rs, crosscheck.rs (voir st_state.h). */
 #include "station/st_state.h"
+#include "station/st_config.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -221,7 +222,8 @@ bool st_overall_health(const st_pipeline_status *pipes, size_t n, int64_t now, s
         hraise(out, "warn", &d);
     }
     if (active == 0 && !nwait) {
-        ge_ds_cat(&d, "aucune chaîne active : les chaînes sont suspendues ou absentes");
+        ge_ds_cat(&d, !n && !st_mode_herite() ? "aucun récepteur : branchez-en un"
+                                           : "aucune chaîne active : les chaînes sont suspendues ou absentes");
         hraise(out, "warn", &d);
     }
     ge_ds_free(&waiting);

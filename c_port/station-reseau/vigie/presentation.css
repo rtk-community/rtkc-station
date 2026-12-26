@@ -136,3 +136,23 @@
 
 .station .valeurs-anciennes > :not(.coupure) {filter:grayscale(1);opacity:.78}
 .station .coupure {display:grid;gap:14px}
+
+.station [data-debut] :is(h1,p),.station .demarrage :is(h2,p,dl,dd) {margin:0}
+.station .demarrage {display:grid;gap:12px;line-height:1.55}
+.station .demarrage :is(a,button),.station [data-sans-recepteur] a {
+  display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;max-width:100%
+}
+.station .demarrage :is(a,button) {font-size:14px}
+.station .demarrage dd a {margin-inline-end:12px}
+.station .demarrage button {
+  background:var(--p);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer
+}
+.station .demarrage footer {display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+.station .demarrage dl>div {display:grid;align-items:baseline;gap:4px 18px;padding:12px 0;border-block:1px solid var(--line)}
+.station .demarrage dl>div+div {border-top:0}
+.station .demarrage dt {display:flex;gap:6px;align-items:center;font-weight:600}
+.station .demarrage dd,.station .demarrage p {color:var(--ink2)}
+@container(min-width:640px) {
+  .station .demarrage dl>div {grid-template-columns:145px minmax(0,1fr)}
+}
+.station .protection-locale {display:flex;align-items:center;gap:10px;min-height:44px}

@@ -148,6 +148,7 @@ def arbre(d):
 
 def lancer(qui, args, d, stdin=b'', env=None, master=False, timeout=60):
     e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'SCL_'))}
+    ports_fictifs(e, d)
     e.update(env or {})
     e['HOME'] = d
     p = subprocess.run(binaire(qui, master) + args, cwd=d, input=stdin, capture_output=True, env=e, timeout=timeout)
@@ -267,6 +268,11 @@ def version_sans_ancien(nom, r, c):
     return (r[0], r[1].replace(NOM_RUST + ' ', NOM_C + ' ', 1)) + tuple(r[2:])
 
 
+def adresse_refusee(r, c, cmp):
+    cmp('adresse refusée par le Rust', True, 'invalid socket address' in r)
+    return "Error: STATION_LISTEN : adresse d'écoute invalide, IP et port attendus\n", c
+
+
 def scenario(nom, args, prep=None, stdin=b'', env=None, master=False, tete=False):
     if SEULS and nom.split(':')[0] not in SEULS:
         return
@@ -286,8 +292,22 @@ def scenario(nom, args, prep=None, stdin=b'', env=None, master=False, tete=False
         res['R'] = nom_unique(res['R'])
     if SANS_ANCIEN and not JUGE.actif and nom in ('version', 'version-court'):
         res['R'] = version_sans_ancien(nom, res['R'], res['C'])
-    cmp_n = servi(nom, res)
+    if nom == 'assistant-adresse':
+        JUGE.ecart('accueil sans assistant', lambda r, c, cmp: adresse_refusee(r, c, cmp),
+                   f'{nom} [erreurs]', res['R'][2], res['C'][2], comparer)
+    if not AJOUT_ASSISTANT and nom in ('ajout-illisible', 'ajout-invalide'):
+        for i, point in enumerate(('code', 'sortie', 'erreurs', 'journal', 'fichiers')):
+            if i in (0, 2):
+                attendu = 2 if not i else 'Ajoutez le récepteur dans Réglages › Station\n'
+                JUGE.ecart('ajout dans Réglages', lambda r, c, cmp, v=attendu: (v, c),
+                           f'{nom} [{point}]', res['R'][i], res['C'][i], comparer)
+            else:
+                comparer(f'{nom} [{point}]', res['R'][i], res['C'][i])
+        return
+    cmp_n = comparer if nom == 'assistant-adresse' else servi(nom, res)
     for i, what in enumerate(('code', 'sortie', 'erreurs', 'journal', 'fichiers')):
+        if nom == 'assistant-adresse' and what == 'erreurs':
+            continue
         cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 
 
@@ -487,7 +507,7 @@ class Caster:
         self.l.close()
 
 
-def requete(port, methode, chemin, corps=None, entetes=None):
+def requete(port, methode, chemin, corps=None, entetes=None, *, brut=False):
     h = dict(entetes or {})
     c = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
     if isinstance(corps, (dict, list)):
@@ -498,7 +518,8 @@ def requete(port, methode, chemin, corps=None, entetes=None):
     b = r.read()
     garde = {k: v for k, v in r.getheaders() if k.lower() in ('content-type', 'allow', 'cache-control', 'x-content-type-options', 'location')}
     c.close()
-    return r.status, sorted(garde.items()), masquer(b.decode(errors='replace'))
+    texte = b.decode(errors='replace')
+    return r.status, sorted(garde.items()), texte if brut else masquer(texte)
 
 
 # Racine de l'assistant (décision du 17/12/2026) : le programme unique C ne sert plus l'ancienne page
@@ -697,23 +718,223 @@ def acces_juger(point, outil, a, b, nomme=True):
     JUGE.ecart('accès à l\'assistant', f, point, a, b, comparer)
 
 
-def materiel_sans_ttys():
-    """Copie (liens) de /sys/class/tty sans les ttyS* de la machine d'essai : la Station C liste ceux qui
-    existent, ce que la Station Rust ne fait pas (règle essayée par station-cli/banc/restauration.py, R14)."""
-    d = f'{RACINE}/materiel'
-    if os.path.isdir(d):
-        return d
-    os.makedirs(f'{d}/class/tty')
-    for n in os.listdir('/sys/class/tty') if os.path.isdir('/sys/class/tty') else []:
-        if not n.startswith('ttyS'):
-            os.symlink(f'/sys/class/tty/{n}', f'{d}/class/tty/{n}')
-    return d
+def ports_fictifs(e, d):
+    """Emplacements propres au scénario, isolés des ports de la machine d'essai."""
+    materiel = d + '.ports'
+    os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
+    for nom in ('by-id', 'by-path'):
+        os.makedirs(materiel + '/dev/serial/' + nom, exist_ok=True)
+    e.update(STATION_DEV_DIR=materiel + '/dev', STATION_SYS_DIR=materiel + '/sys',
+             STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
+             STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
+    e['STATION_BASE_DIR'] = d + '.etat'
+    os.makedirs(e['STATION_BASE_DIR'], exist_ok=True)
+
+
+def programme_c(qui):
+    return (qui == 'C' and not JUGE.geler) or (qui == 'R' and not JUGE.rust_place_r)
+
+
+def service_pret(p, port):
+    fin = time.monotonic() + 60
+    while time.monotonic() < fin and p.poll() is None:
+        try:
+            socket.create_connection(('127.0.0.1', port), 0.2).close()
+            return
+        except OSError:
+            time.sleep(0.05)
+    if p.poll() is None:
+        p.terminate()
+    sortie, journal = p.communicate(timeout=30)
+    raise RuntimeError(f"Station indisponible sur {port} : {sortie[-400:]!r} {journal[-500:]!r}")
+
+
+AJOUT_ASSISTANT = True  # pendant la transition, --add-receiver garde le serveur d'ajout
+ACCUEIL = (302, [('cache-control', 'no-store'), ('location', '/vigie/accueil.html')], '')
+INCONNUE = {'error': 'route inconnue', 'code': 'not_found', 'retryable': False, 'retry_after_s': None, 'request_id': None}
+
+
+def eprouver_ajout(nom, port, d, existante, master):
+    """Les anciens cas de /api/setup/save passent maintenant par les réglages courants."""
+    import tomllib
+    chemin = '/api/vigie/settings/apply'
+    fichier = f'{d}/etc/station.toml'
+    with open(fichier, 'rb') as f:
+        avant = f.read()
+    ident = 'base2' if existante else 'base'
+    entree = {'kind': 'tcp', 'address': '127.0.0.1:5016'} if master else {
+        'kind': 'serial', 'device': d + '.ports/dev/ttyACM0', 'baud': 115200}
+    ajout = dict(op='receiver_add', id=ident, input=entree, station_id=12, antenna='TRM57971.00     NONE')
+    position = dict(op='position_set', pipeline=ident, lat=45.123456789123, lon=5.98765432155, h=312.45678,
+                    frame='RGF93', origin='rapport IGN')
+    sortie = dict(op='caster_set', pipeline=ident, host='127.0.0.1', port=2101, mountpoint='MP2',
+                  password='secret-du-banc', user='u')
+    for changements in ([], [dict(ajout, station_id=5000)], [dict(ajout, input={'kind': 'usb'})],
+                        [ajout, dict(position, lat=91)], [ajout, dict(sortie, host=' ')],
+                        [{'op': 'update_signing_key', 'key': 'ed25519:abc'}]):
+        st, _, t = requete(port, 'POST', chemin, {'changes': changements})
+        comparer(f'{nom} [refus du changement]', (422, 'settings_refused'), (st, json.loads(t).get('code')))
+    for malforme in (b'{', b'[1]', b'{}'):
+        st, _, t = requete(port, 'POST', chemin, malforme, {'Content-Type': 'application/json'})
+        comparer(f'{nom} [corps refusé {malforme}]', (422, 'settings_refused'), (st, json.loads(t).get('code')))
+    st, _, t = requete(port, 'POST', chemin, {'changes': [ajout]}, {'Forwarded': 'for=127.0.0.1'})
+    comparer(f'{nom} [ajout relayé sans session]', 401, st)
+    with open(fichier, 'rb') as f:
+        comparer(f'{nom} [aucun changement après les refus]', avant, f.read())
+    changements = [ajout, sortie] if master else [ajout, position, sortie]
+    # La date fait partie du nom de la copie à contrôler sur le disque.
+    st, _, t = requete(port, 'POST', chemin, {'changes': changements}, brut=True)
+    bilan = json.loads(t)
+    comparer(f'{nom} [enregistrement depuis les réglages]', (202, True, 2), (st, bilan.get('applied'), bilan.get('restart_in_s')))
+    if st != 202:
+        return
+    with open(fichier, 'rb') as f:
+        contenu = f.read()
+    cfg = tomllib.loads(contenu.decode())
+    pipes = cfg['pipeline']
+    chaine = pipes[-1]
+    comparer(f'{nom} [récepteur enregistré]', (1 + int(existante), ident, 12, entree),
+             (len(pipes), chaine['id'], chaine['station']['station_id'], chaine['input'][0]))
+    comparer(f'{nom} [position explicite]', not master, 'llh' in chaine['station'])
+    caster = chaine['output'][-1]
+    comparer(f'{nom} [caster déclaré]', ('127.0.0.1', 'MP2', 'u'), (caster['host'], caster['mountpoint'], caster['user']))
+    with open(os.path.join(d, 'etc', caster['password_file']), 'rb') as f:
+        comparer(f'{nom} [secret privé séparé]', (0o600, True, False),
+                 (os.fstat(f.fileno()).st_mode & 0o777, f.read().strip() == b'secret-du-banc', b'secret-du-banc' in contenu))
+    if not re.fullmatch(r'station\.toml\.avant-reglage-\d{8}T\d{6}Z-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', bilan['backup']):
+        raise AssertionError(f"{nom} : nom de copie inattendu {bilan['backup']!r}")
+    with open(os.path.join(d, 'etc', bilan['backup']), 'rb') as f:
+        comparer(f'{nom} [copie exacte]', avant, f.read())
+
+
+def accueil(nom, qui, master, add, d, e, port, actions):
+    """L'Accueil de la Station C. Toutes les actions de l'ancien banc sont rejouées,
+    puis on essaie les nouvelles routes sur les mêmes données."""
+    fichier = e['STATION_CONFIG']
+    caster = nom.startswith('caster-') and AJOUT_ASSISTANT
+    if caster or add:
+        # Chaîne suspendue, aucun flux. Avant le retrait du serveur d'ajout, on l'utilise
+        # pour les seuls essais de connexion au faux caster.
+        initiale = CONFIG.replace('[[pipeline]]', '[[pipeline]]\nenabled = false').replace('caster.example', '127.0.0.1')
+        initiale += f'\n[api]\nlisten = "127.0.0.1:{port}"\n'
+        os.makedirs(os.path.dirname(fichier), exist_ok=True)
+        with open(fichier, 'w') as f:
+            f.write(initiale)
+    else:
+        initiale = f'version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = "127.0.0.1:{port}"\n'
+    p = subprocess.Popen(binaire(qui, master) + (['--add-receiver'] if caster else []), cwd=d, env=e,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    sorties = []
+    try:
+        service_pret(p, port)
+        with JUGE.controles('accueil sans assistant'):
+            with open(fichier) as f:
+                comparer(f'{nom} [configuration de départ]', initiale, f.read())
+                if not add and not caster:
+                    comparer(f'{nom} [configuration privée]', 0o600, os.fstat(f.fileno()).st_mode & 0o777)
+            if not add and not caster:
+                with open(f'{d}/etc/demarrage.json') as f:
+                    comparer(f'{nom} [liste initiale]', (0o600, {'masque': False}),
+                             (os.fstat(f.fileno()).st_mode & 0o777, json.load(f)))
+            comparer(f'{nom} [aucun mot de passe créé]', False, os.path.lexists(f'{d}/etc/secrets/ui-password'))
+            fichiers = [x[0] for x in arbre(d) if x[1] != 'd']
+            listes = ['etc/station.toml'] if caster or add else ['etc/demarrage.json', 'etc/station.toml']
+            comparer(f'{nom} [fichiers du premier démarrage]', listes, fichiers)
+            for a in actions:
+                h = dict(a.get('h', {}))
+                if a.get('code'):
+                    h.update(acces_action({}, a['code']))
+                corps = a.get('corps')
+                reponse = requete(port, a.get('m', 'GET'), a['p'], corps(d) if callable(corps) else corps, h)
+                if a['p'] == '/api/status':
+                    # Le service ajoute notamment les horloges et les mesures de la machine.
+                    # L'intégralité de cet état est comparée par station-reseau/banc/api.py.
+                    st, hs, brut = reponse
+                    etat = json.loads(brut)
+                    comparer(f'{nom} [état sans accès ni session distante]', (200, 'application/json', False),
+                             (st, dict(hs).get('content-type'), etat['login_configured']))
+                    reponse = (st, hs, json.dumps({k: etat[k] for k in ('pipelines', 'logged_in', 'local_access', 'has_session')}))
+                sorties.append(reponse)
+            if not caster:
+                st, _, t = requete(port, 'GET', '/api/settings')
+                reg = json.loads(t)
+                comparer(f'{nom} [état sans accès implicite au matériel]', (200, [], int(add)),
+                         (st, reg['ports'], len(reg['pipelines'])))
+            with open(fichier) as f:
+                comparer(f'{nom} [les anciennes routes ne modifient rien]', initiale, f.read())
+            if nom in ('aucune-config', 'aucune-config-master', 'ajout', 'ajout-ok'):
+                eprouver_ajout(nom, port, d, add, master)
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        try:
+            out, err = p.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            raise
+    logs, out, err = journaux(out.decode(errors='replace'), err.decode(errors='replace'))
+    erreurs = re.findall(r'saisissez le code|Error:|secret-du-banc|AddressSanitizer|runtime error:', err)
+    journal = [(niveau, cible) for niveau, cible, message in logs
+               if niveau == 'ERROR' or 'interface sur http://' in message or 'assistant sur http' in message]
+    return (masquer(out), erreurs, journal, sorties, p.returncode, fichiers)
+
+
+def comparer_accueil(nom, actions, res):
+    """Les réponses encore communes restent comparées intégralement, notamment celles du faux caster.
+    Les anciennes routes doivent avoir disparu, leur remplacement est éprouvé dans accueil()."""
+    def verifier(quoi, a, r, c, cmp):
+        if quoi == 'sortie':
+            return r, c
+        if quoi == 'réponse':
+            chemin = a['p']
+            if chemin == '/':
+                cmp(f'{nom} [ancienne page HTML]', (200, 'text/html; charset=utf-8'), (r[0], dict(r[1]).get('content-type')))
+                return ACCUEIL, c
+            if chemin in ('/api/setup/save', '/api/setup/ports', '/api/setup/login', '/nulle/part') or (
+                    chemin == '/api/setup/test-caster' and AJOUT_ASSISTANT and not nom.startswith('caster-')):
+                return (404, 'application/json', INCONNUE), (c[0], dict(c[1]).get('content-type'), json.loads(c[2]))
+            if chemin == '/api/status':
+                return (200, {'pipelines': [], 'logged_in': True, 'local_access': True, 'has_session': False}), (c[0], json.loads(c[2]))
+            if chemin == '/health' and a.get('m', 'GET') == 'GET':
+                attendu = {'ok': True, 'health': 'warn', 'reason': 'aucun récepteur : branchez-en un'}
+                return (200, attendu), (c[0], json.loads(c[2]))
+            return r, c
+        caster = AJOUT_ASSISTANT and nom.startswith('caster-')
+        if quoi == 'erreurs':
+            cmp(f'{nom} [ancien code de mise en route]', 1, r.count(CODE_ERREURS))
+            return [], c
+        if quoi == 'journal':
+            cmp(f'{nom} [journal du Rust]', 1, sum(l[2].endswith(CODE_JOURNAL) for l in r))
+            attendu = [('INFO', 'station_core::setup')] if caster else [('INFO', 'station_core')]
+            return attendu, c
+        if quoi == 'code':
+            return -15 if caster else 0, c
+        if quoi == 'fichiers':
+            ajoute = nom in ('ajout', 'ajout-ok')
+            cmp(f'{nom} [configuration du Rust]', nom in ('aucune-config', 'aucune-config-master', 'ajout', 'ajout-ok'),
+                any(x[0] == 'etc/station.toml' for x in r))
+            return (['etc/station.toml'] if ajoute or caster else ['etc/demarrage.json', 'etc/station.toml']), c
+        raise AssertionError(quoi)
+
+    for idx, quoi in enumerate(('sortie', 'erreurs', 'journal', 'réponses', 'code', 'fichiers')):
+        r, c = res['R'][idx], res['C'][idx]
+        if quoi == 'réponses':
+            if len(r) != len(actions) or len(c) != len(actions):
+                raise AssertionError(f'{nom} : réponse manquante')
+            for k, action in enumerate(actions):
+                JUGE.ecart('accueil sans assistant', lambda x, y, cmp, a=action: verifier('réponse', a, x, y, cmp),
+                           f'{nom} [réponse {k}]', r[k], c[k], comparer)
+        else:
+            JUGE.ecart('accueil sans assistant', lambda x, y, cmp, q=quoi: verifier(q, None, x, y, cmp),
+                       f'{nom} [{quoi}]', r, c, comparer)
 
 
 def assistant(nom, prep, add, actions, master=False):
     if SEULS and nom not in SEULS:
         return
     res = {}
+    ancien_ajout = add and AJOUT_ASSISTANT
     for qui in 'RC':
         d = f'{RACINE}/{qui}/{nom}'
         os.makedirs(d)
@@ -724,8 +945,12 @@ def assistant(nom, prep, add, actions, master=False):
         port = s.getsockname()[1]
         s.close()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_'))}
-        e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d,
-                  'STATION_SYS_DIR': materiel_sans_ttys()})
+        ports_fictifs(e, d)
+        e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d})
+        moderne = programme_c(qui)
+        if moderne and not ancien_ajout:
+            res[qui] = accueil(nom, qui, master, add, d, e, port, actions)
+            continue
         args = ['--add-receiver'] if add else []
         p = subprocess.Popen(binaire(qui, master) + args, cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         err_lines, entrees = acces_du_journal(p, port, add)
@@ -749,6 +974,9 @@ def assistant(nom, prep, add, actions, master=False):
         res[qui] = (masquer(out), masquer(err), [tuple(masquer(x) for x in l) for l in logs], sorties, rc, arbre(d))
     if master:
         res['R'] = nom_unique(res['R'])
+    if not ancien_ajout:
+        comparer_accueil(nom, actions, res)
+        return
     if not JUGE.actif:
         res['R'] = res['R'][:3] + (acces_reponses(nom, actions, res['R'][3], res['C'][3]),) + res['R'][4:]
         res['C'] = res['C'][:3] + (page_assistant(nom, actions, res['R'][3], res['C'][3]),) + res['C'][4:]
@@ -1594,6 +1822,98 @@ def masquer_api(t):
     return masquer_rx(masquer(t))
 
 
+class Maintenance:
+    """Anciennes épreuves de l'assistant, rejouées sur une chaîne suspendue.
+    Son entrée correspond au seul faux récepteur auquel la maintenance donne accès."""
+
+    @staticmethod
+    def cible(corps):
+        if not isinstance(corps, dict):
+            return None
+        entree = corps.get('input', corps)
+        if not isinstance(entree, dict):
+            return None
+        adresse = entree.get('address') if entree.get('kind') == 'tcp' else entree.get('device')
+        if not isinstance(adresse, str):
+            return None
+        return ('tcp' if entree.get('kind') == 'tcp' else 'serial', adresse.strip())
+
+    def __init__(self, actions, faux, pty, d, port):
+        self.port = port
+        self.cibles = []
+        self.active, self.jeton = None, None
+        for action in actions:
+            for a in action.get('ensemble', [action]):
+                cible = self.cible(a.get('corps'))
+                if cible and cible not in self.cibles:
+                    self.cibles.append(cible)
+        self.cibles = self.cibles or [('tcp', '127.0.0.1:1')]
+        os.makedirs(f'{d}/etc', exist_ok=True)
+        with open(f'{d}/etc/station.toml', 'w') as h:
+            h.write(f'[station]\nname = "Banc récepteur"\n[api]\nlisten = "127.0.0.1:{port}"\n')
+            for i, (genre, adresse) in enumerate(self.cibles):
+                # Les séries de refus et de ports absents couvrent plus de quatre entrées.
+                chaine, indice = self.emplacement(i)
+                if indice == 0:
+                    h.write(f'[[pipeline]]\nid = "{chaine}"\nenabled = false\n')
+                adresse = adresse.replace('@P', str(faux.port if faux and not pty else 0))
+                adresse = adresse.replace('@T', faux.chemin if faux and pty else '')
+                cle = 'address' if genre == 'tcp' else 'device'
+                h.write(f'[[pipeline.input]]\nkind = "{genre}"\n{cle} = {json.dumps(adresse)}\n')
+
+    @staticmethod
+    def emplacement(i):
+        groupe, indice = divmod(i, 4)
+        return ('base' if groupe == 0 else f'base{groupe + 1}'), indice
+
+    def entetes(self, corps):
+        cible = self.cible(corps)
+        if cible is None and self.active is None:
+            cible = self.cibles[0]
+        if cible is not None and cible != self.active:
+            if self.jeton:
+                st, _, t = requete(self.port, 'POST', '/api/maintenance/close', {'token': self.jeton})
+                if st != 200:
+                    raise RuntimeError(f'fermeture de maintenance : {st} {t}')
+            chaine, indice = self.emplacement(self.cibles.index(cible))
+            st, _, t = requete(self.port, 'POST', '/api/maintenance/open',
+                               {'pipeline': chaine, 'input': indice})
+            if st != 200:
+                raise RuntimeError(f'ouverture de maintenance : {st} {t}')
+            self.jeton = json.loads(t)['token']
+            self.active = cible
+        return {'X-Setup-Code': self.jeton}
+
+
+def verrou_maintenance(maintien):
+    """Le verrou historique du code se vérifie désormais sur la maintenance d'une chaîne."""
+    chemin = '/api/setup/survey'
+    port = maintien.port
+    st, _, t = requete(port, 'GET', chemin)
+    comparer('sans maintenance, même en local', (403, 'maintenance_closed'), (st, json.loads(t).get('code')))
+    jeton = maintien.entetes(None)
+    for i in range(7):
+        st, _, t = requete(port, 'GET', chemin, entetes={'X-Setup-Code': f'FAUX{i}'})
+        attendu = (403, 'setup_code') if i < 5 else (429, 'setup_locked')
+        comparer(f'maintenance, jeton faux {i + 1}', attendu, (st, json.loads(t).get('code')))
+    st, _, t = requete(port, 'GET', chemin, entetes=jeton)
+    comparer('bon jeton pendant le verrou', (200, False), (st, json.loads(t).get('running')))
+    st, _, t = requete(port, 'POST', '/api/setup/detect', {'kind': 'tcp', 'address': '127.0.0.1:1'}, jeton)
+    comparer('bon jeton, autre port', (403, 'port_not_in_maintenance'), (st, json.loads(t).get('code')))
+
+
+def sortie_service(nom, r, c, cmp):
+    cmp(f'{nom} [SIGTERM puis arrêt du service]', (-15, 0), (r, c))
+    return 0, c
+
+
+def journal_service(nom, r, c, cmp):
+    cmp(f'{nom} [annonce uniquement dans le journal du Rust]', (1, 0),
+        (sum(l[0] == 'INFO' and l[2].startswith(NOM_RUST + ' : aucune configuration (')
+             and l[2].endswith(CODE_JOURNAL) for l in r), sum('assistant sur http' in l[2] for l in c)))
+    return [l for l in r if not l[2].endswith(CODE_JOURNAL)], c
+
+
 def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
     """Assistant autonome (ou station en service avec la maintenance ouverte : service=True), un faux
     récepteur par implémentation. « @P » : port TCP du faux, « @T » : son pseudo-terminal, « @B » :
@@ -1613,9 +1933,30 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         port.close()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'SCL_'))}
         e['HOME'] = d
-        f, debut = None, []
+        ports_fictifs(e, d)
+        f, debut, maintien = None, [], None
         hote = {'Host': f'127.0.0.1:{lport}'}
-        if service:
+        if not service and programme_c(qui):
+            if conduite:
+                f = Faux(conduite, pty)
+            maintien = Maintenance(actions, f, pty, d, lport)
+            e['STATION_CONFIG'] = f'{d}/etc/station.toml'
+            p = subprocess.Popen(binaire(qui), cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                service_pret(p, lport)
+                if nom == 'rx-refus-login-lisible':
+                    with JUGE.controles('accueil sans assistant'):
+                        verrou_maintenance(maintien)
+                entrees = maintien.entetes(None)
+            except Exception:
+                if p.poll() is None:
+                    p.terminate()
+                    p.communicate(timeout=20)
+                if f:
+                    f.fin()
+                raise
+            code = None
+        elif service:
             s = socket.socket()
             s.bind(('127.0.0.1', 0))
             rxp = s.getsockname()[1]
@@ -1674,6 +2015,8 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
                 x = ('fermeture', r.status, masquer_api(r.read().decode(errors='replace')))
                 c.close()
                 return x
+            if maintien is not None:
+                entrees = maintien.entetes(a.get('corps'))
             h = {**hote, **a.get('h', {}), **acces_action(entrees, a.get('code', 'bon'))}
             m = a.get('m', 'POST')
             if m in ('POST', 'DELETE'):
@@ -1734,17 +2077,13 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         logs = [tuple(masquer_api(x) for x in l) for l in logs if l[1] == 'station_core::setup']
         fichiers = [x for x in arbre(d) if x[0].startswith(('etc/ubx-config', 'etc/secrets/septentrio'))]
         res[qui] = (sorties, logs, recu, fichiers, p.returncode)
-    # réponses que l'accès change (la maintenance d'une Station en service garde son jeton)
-    jouees = [{'code': 'bon', 'p': '', **x} for a in actions if 'pause' not in a for x in a.get('ensemble', [a])]
-    jouees = [] if service else jouees
-    if not JUGE.actif and not service:
-        res['R'] = (acces_reponses(nom, jouees, res['R'][0], res['C'][0]),) + res['R'][1:]
-    cmp_n = servi(nom, res)
+    # Le journal de l'ancien assistant est contrôlé à part par journal_service.
+    if service or JUGE.actif:
+        cmp_n = servi(nom, res)
+    else:
+        def cmp_n(point, r, c):
+            comparer(point, nom_servi(nom, r, c), c)
     for k, (a, b) in enumerate(zip(res['R'][0], res['C'][0])):
-        x = jouees[k] if k < len(jouees) else {'p': ''}
-        if JUGE.actif and acces_change(x):
-            acces_juger(f'{nom} [réponse {k}]', lambda r, c, cmp, x=x: acces_reponse(nom, x, r, c, cmp), a, b, False)
-            continue
         cmp_n(f'{nom} [réponse {k}]', a, b)
     cmp_n(f'{nom} [nombre de réponses]', len(res['R'][0]), len(res['C'][0]))
     if os.environ.get('SCL_VOIR'):
@@ -1752,8 +2091,10 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
             print(nom, str(x)[:600])
     # Station en service : l'arrêt par SIGTERM (code de sortie) n'est pas le sujet de ce banc.
     for i, what in enumerate(('journal', 'octets reçus par le récepteur', 'fichiers', 'code'), 1):
-        if what == 'journal' and not service:
-            acces_juger(f'{nom} [{what}]', lambda r, c, cmp: acces_journal(nom, r, c, cmp), res['R'][i], res['C'][i])
+        if not service and what in ('journal', 'code'):
+            outil = journal_service if what == 'journal' else sortie_service
+            JUGE.ecart('accueil sans assistant', lambda r, c, cmp: outil(nom, r, c, cmp),
+                       f'{nom} [{what}]', res['R'][i], res['C'][i], comparer)
         elif not (service and what == 'code'):
             cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 

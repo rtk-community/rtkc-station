@@ -124,7 +124,7 @@ var VigieResto = (function () {
     login_locked: ["Trop d'essais. Attendez un peu, puis réessayez.", "Too many attempts. Wait a little, then try again."],
     origine_locale: ["Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.", "You can sign in from the Station's local network only. Sign in from there, then change the page password."],
     login_required: ["Connectez-vous d'abord.", "Log in first."],
-    login_setup_required: ["Choisissez d'abord le mot de passe de cette page.", "First choose the password of this page."],
+    login_setup_required: ["Accès à distance : choisissez d'abord un mot de passe depuis le réseau local", "Remote access: choose a password on the local network first"],
     origin_refused: ["Demande refusée. Ouvrez la page par l'adresse de la Station, puis recommencez.", "Request refused. Open the page at the Station's address, then try again."],
     restart_pending: ["Un changement vient d'être enregistré. Attendez le redémarrage, puis recommencez.", "A change has just been saved. Wait for the restart, then try again."],
     // Réponse perdue pendant l'application : la page ne sait pas si la Station a écrit.

@@ -205,6 +205,10 @@ class Station:
         if vigie is not None:
             (self.dir / 'vigie.json').write_text(json.dumps(vigie))
         env = dict(os.environ, STATION_BASE_DIR=str(self.dir), RUST_LOG='warn')
+        for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
+                         ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
+            (self.dir / nom).mkdir(parents=True, exist_ok=True)
+            env[cle] = str(self.dir / nom)
         self.log = open(self.dir / 'station.log', 'wb')
         self.proc = subprocess.Popen([binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir, env=env,
                                      stdout=self.log, stderr=subprocess.STDOUT)
@@ -286,9 +290,11 @@ def scenario_accord(binaire):
         time.sleep(32)  # un passage de plus : toujours rien
         ok(not hub.demandes('/api/v1/station/update/7/binary') and not hub.demandes('POST /api/v1/station/update/7/report'),
            '« jamais » : rien téléchargé, rien rapporté au hub')
-        s, _, j = jrequete(st.url + '/api/vigie/maj', 'POST', {'action': 'installer', 'update_id': 7})
-        ok(s == 401 and j and j.get('code') == 'login_setup_required', 'POST /api/vigie/maj sans mot de passe : refusé (401)')
         biscuit = connexion(st)
+        s, _, _ = jrequete(st.url + '/api/login/local', 'POST', {'required': True}, biscuit)
+        ok(s == 200, 'mot de passe local requis')
+        s, _, j = jrequete(st.url + '/api/vigie/maj', 'POST', {'action': 'installer', 'update_id': 7})
+        ok(s == 401 and j and j.get('code') == 'login_required', 'POST /api/vigie/maj sans session : refusé (401)')
         s, _, j = jrequete(st.url + '/api/vigie/maj', 'POST', {'action': 'installer', 'update_id': 7},
                            dict(biscuit, origin='http://127.0.0.2:9'))
         ok(s == 403 and j and j.get('code') == 'origin_refused', 'POST /api/vigie/maj depuis une autre origine : refusé (403)')

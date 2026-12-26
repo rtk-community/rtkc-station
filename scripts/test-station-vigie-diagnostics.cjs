@@ -85,6 +85,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     const ag = await lire('/api/agents');
     for (const x of ag.agents) ok(txtBilan.includes(x.name), 'bilan, ajouts : agent « ' + x.name + ' »');
 
+    await require('./vigie-proteger.cjs')(ctx, base, MDP);
     // ---- « Relancer le bilan » sans mot de passe : refusé, la page le dit.
     await fr.locator('main [data-relancer]').click();
     await fr.locator('main [data-relancer] + span[role=alert]').waitFor({ timeout: 10000 });
@@ -181,11 +182,11 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     ok(/\.(txt|log)$/.test(tele.suggestedFilename()), 'journaux : téléchargement du journal (' + tele.suggestedFilename() + ')');
     eq(await fr.locator('main .ph a').first().getAttribute('href'), 'diagnostics-acces.html', 'journaux : lien vers le journal des accès');
 
-    // ---- Journal des accès : sans mot de passe choisi, puis réglage coupé, puis activé.
+    // ---- Journal des accès : sans session, puis réglage coupé, puis activé.
     await ouvrir('diagnostics-acces.html');
     ok((await fr.locator('main').innerText()).includes('Désactivé : journal des accès'), 'accès : réglage coupé par défaut (RGPD), la page le dit');
-    let s = await pr.request.post(base + '/api/login/setup', { data: { password: MDP } });
-    ok(s.ok(), 'mot de passe de la Station d\'essai choisi');
+    let s = await pr.request.post(base + '/api/login', { data: { password: MDP } });
+    ok(s.ok(), 'connexion à la Station d’essai');
     s = await pr.request.post(base + '/api/vigie/settings', { data: { journal_acces: true } });
     ok(s.ok(), 'accès : réglage activé (Station d\'essai)');
     const refus = await pr.request.post(base + '/api/login', { data: { password: 'pas-le-bon' } });

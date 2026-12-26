@@ -547,12 +547,13 @@ def scenario_system():
                   '?q=%CE%A3', '?q=%00', '?q=a%ZZ', '?q=+', '?n=5000&n=2', '?q=station_core']:
             p.appel(f'/api/system/logs {q}', 'GET', '/api/system/logs' + q)
         p.appel('/api/system/logs.txt', 'GET', '/api/system/logs.txt')
-        # Alimentation et relance : connexion exigée, corps lu d'abord.
-        p.appel('power sans connexion', 'POST', '/api/system/power', b'{"action":"reboot"}', o)
+        # Alimentation et relance par une demande relayée : connexion exigée, corps lu d'abord.
+        distant = dict(o, Forwarded='for=127.0.0.1')
+        p.appel('power sans connexion', 'POST', '/api/system/power', b'{"action":"reboot"}', distant)
         p.appel('power sans content-type', 'POST', '/api/system/power', b'{"action":"reboot"}',
-                {'Origin': 'http://127.0.0.1:{port}'})
-        p.appel('power corps invalide', 'POST', '/api/system/power', b'{"action":1}', o)
-        p.appel('restart sans connexion', 'POST', '/api/system/restart', b'{}', o)
+                {'Origin': 'http://127.0.0.1:{port}', 'Forwarded': 'for=127.0.0.1'})
+        p.appel('power corps invalide', 'POST', '/api/system/power', b'{"action":1}', distant)
+        p.appel('restart sans connexion', 'POST', '/api/system/restart', b'{}', distant)
         p.connecter()
         for corps in [b'{"action":"reboot"}', b'{"action":"poweroff"}', b'{"action":"halt"}', b'{}', b'{"action":""}',
                       b'{"action":"\xc3\xa9"}', b'{"autre":1}', b'[]', b'', b'{"action":"reboot"} x']:
@@ -671,7 +672,9 @@ def scenario_stockage():
     o = {'Origin': 'http://127.0.0.1:{port}', 'Content-Type': 'application/json'}
     tok = 'a' * 64
     try:
-        p.appel('stockage sans connexion', 'POST', '/api/system/storage', b'{"request":{"command":"status"}}', o)
+        distant = dict(o, Forwarded='for=127.0.0.1')
+        p.appel('stockage sans connexion', 'POST', '/api/system/storage', b'{"request":{"command":"status"}}',
+                distant)
         p.connecter()
         corps = [
             b'{"request":{"command":"status"}}', b'{"code":"X","request":{"command":"status"}}',

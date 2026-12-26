@@ -7,7 +7,7 @@
 // antennes de l'IGS, si téléchargée). Écritures : barre « Enregistrer » (un seul envoi, un seul
 // redémarrage) et formulaires de la partie ajoutée (fonctions de l'ancien écran : sorties,
 // enregistrement complet, position, antenne, chaînes, récepteur).
-/* global Vigie, VR */
+/* global VigieVue, Vigie, VR */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -416,13 +416,13 @@
     if (!o) { champs += VR.fd({ label: t.kind, ctl: "select", value: kind, k: "_add:kind", options: [["ntrip", t.kCaster], ["ntrip_caster", t.kLocal], ["tcp_server", t.kTcp], ["serial", t.kSerie]] }); }
     var x = o || {};
     if (kind === "ntrip") {
-      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
+      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user, x.user_masked ? ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : "") +
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' }) +
         s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
         s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) +
         s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
     } else if (kind === "ntrip_caster" || kind === "tcp_server") {
-      champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user) +
+      champs += f("listen", t.ecoute, x.listen) + (kind === "ntrip_caster" ? f("mountpoint", t.mp, x.mountpoint) + f("user", t.user, x.user, x.user_masked ? ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : "") +
         VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) : "") + f("max_clients", t.maxC, x.max_clients || 8);
     } else if (kind === "serial") {
       champs += f("device", t.device, x.device) + s("baud", t.baud, String(x.baud || 38400), BAUDS.map(function (b) { return [String(b), String(b)]; }));
@@ -521,6 +521,9 @@
   function contenu(lg, d, o) {
     var t = T[lg], q = rxDe(d);
     if (!q) {
+      if (Array.isArray(d.page.set && d.page.set.pipelines) && !VR.recepteurs(d.page.set).length) {
+        return VigieVue.sansRecepteur(lg, t.titre);
+      }
       var debut = '<a class="repere-lien" href="reglages-station.html#ajout-recepteur">' +
         (lg === "fr" ? "Ajouter un récepteur" : "Add a receiver") + "</a>";
       return VR.ph(t.h1(rang + 1), t.pasDeRx(rang + 1), debut) + "\n<!-- vigie:ajouts -->\n" + VR.zoneMessage();
@@ -787,7 +790,12 @@
         ch = { op: "local_set", pipeline: q.id, kind: kind, listen: VR.txt(f.listen), max_clients: Number(f.max_clients) || 8 };
         if (kind === "ntrip_caster") { ch.mountpoint = VR.txt(f.mountpoint); ch.user = VR.txt(f.user); ch.password = VR.txt(f.password); }
       }
-      if (idx !== null) { ch.index = Number(idx); }
+      if (idx !== null) {
+        ch.index = Number(idx);
+        var ancien = q.outputs.find(function (x) { return x.index === ch.index; });
+        if (ancien && ancien.user_masked && !ch.user) delete ch.user;
+        else if (ancien && ancien.user && ch.user === null) ch.user = "";
+      }
       var soumise = saisieSortie, edition = ouvert;
       sauver([ch], function () {
         if (soumise !== saisieSortie || edition !== ouvert) { return false; }

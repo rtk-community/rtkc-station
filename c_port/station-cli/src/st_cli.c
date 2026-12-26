@@ -4,7 +4,7 @@
  * des commandes, commandes hors service) ; lot A, tranche 2, point 7.
  *
  * Portées : --version, usage, --config/-c, --check, --enroll-invitation/--enroll-attempts,
- * --add-receiver (et STATION_ADD_RECEIVER=1), l'assistant de mise en route sans configuration,
+ * --add-receiver (et STATION_ADD_RECEIVER=1), l'initialisation sans récepteur,
  * --septentrio-login, --backup-keygen, --list-backup/--restore-backup (--identity, --to),
  * --backup-now, --print-profile (--port, --persist), --import-rtkbase (--device, --enabled,
  * --rtcm-ready, --replace, --force), --apply-profile, --diff-profile, --restore-profile,
@@ -34,6 +34,7 @@
 
 #include "station/st_backup.h"
 #include "station/st_files.h"
+#include "station/st_uiauth.h"
 #include "station/st_receivers.h"
 #include "station/st_rtkbase.h"
 #include "station/st_rxlogin.h"
@@ -1318,6 +1319,86 @@ out:
     return rc;
 }
 
+/* Le fichier de configuration publié en dernier marque la fin de l'initialisation.
+ * Un arrêt entre les deux publications ne doit ni écraser la marque, ni bloquer la reprise. */
+static int initialiser_si_absente(const char *config, st_err *e)
+{
+    struct stat sb;
+    if (stat(config, &sb) == 0) {
+        if (S_ISREG(sb.st_mode)) return 0; /* lecture et validation dans serve */
+        st_err_set(e, "%s : la configuration doit être un fichier ordinaire", config);
+        return -1;
+    }
+    int cause = errno;
+    if (cause != ENOENT || lstat(config, &sb) == 0 || errno != ENOENT) {
+        /* Carte abîmée, droit manquant ou lien cassé : ne rien créer. */
+        st_err_io(e, cause);
+        st_err_context(e, "%s : configuration illisible, rien n'a été écrit", config);
+        return -1;
+    }
+    const char *nom = strrchr(config, '/');
+    nom = nom ? nom + 1 : config;
+    if (!*nom || !strcmp(nom, ".") || !strcmp(nom, "..") || !strcmp(nom, "demarrage.json")) {
+        st_err_set(e, "%s : nom de configuration invalide", config);
+        return -1;
+    }
+    const char *listen = getenv("STATION_LISTEN");
+    if (!listen) listen = "0.0.0.0:8080";
+    const char *colon = strrchr(listen, ':');
+    if (!colon || (size_t)(colon - listen) >= 256 || !st_rust_socket_addr_ok(listen, strlen(listen))) {
+        st_err_set(e, "STATION_LISTEN : adresse d'écoute invalide, IP et port attendus");
+        return -1;
+    }
+
+    ge_ds parent = {0}, marque = {0}, contenu = {0};
+    parent_or_dot(&parent, config, true);
+    st_login *login = parent.oom ? nullptr : st_login_from_config(nullptr, false, parent.s);
+    const char *ligne = login ? st_login_line(login) : nullptr;
+    bool illisible = ligne && !*ligne;
+    if (!login || illisible) {
+        st_err_set(e, illisible ? "le mot de passe de la page est illisible (raison ci-dessus) : rien n'a été écrit. Mot de passe oublié : sudo rtkc-station --reset-password"
+                               : "mémoire épuisée");
+        st_login_free(login);
+        ge_ds_free(&parent);
+        return -1;
+    }
+    st_login_free(login);
+    if (!parent.oom) st_rs_join(&marque, parent.s, "demarrage.json");
+    ge_ds_cat(&contenu, "version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = ");
+    /* Pour une adresse IP numérique validée, les guillemets JSON conviennent aussi au TOML. */
+    ge_json_str(&contenu, listen, strlen(listen));
+    ge_ds_ch(&contenu, '\n');
+
+    const char *cible = config;
+    int r = -ENOMEM;
+    if (!parent.oom && !marque.oom && !contenu.oom) {
+        cible = parent.s;
+        r = st_ad_create(parent.s);
+        if (r >= 0) {
+            int dir = r;
+            static const char etat[] = "{\"masque\":false}\n";
+            cible = marque.s;
+            r = st_cf_publish(cible, etat, sizeof etat - 1, false);
+            if (r == -EEXIST && fstatat(dir, "demarrage.json", &sb, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISREG(sb.st_mode))
+                r = 0;
+            close(dir);
+            if (!r) {
+                cible = config;
+                r = st_cf_publish(cible, contenu.s, contenu.len, false);
+            }
+        }
+    }
+    if (r) {
+        st_err_io(e, -r);
+        st_err_context(e, "premier démarrage : création de %s impossible", cible);
+    }
+    ge_ds_free(&parent);
+    ge_ds_free(&marque);
+    ge_ds_free(&contenu);
+    return r;
+}
+
 static int cli_main(int argc, char **argv, bool master, st_cli_master_fn master_of, st_cli_serve_fn serve);
 
 int st_cli_main(int argc, char **argv, bool master, st_cli_serve_fn serve)
@@ -1455,37 +1536,26 @@ static int cli_main(int argc, char **argv, bool master, st_cli_master_fn master_
     case ST_CLI_CHECK:
         rc = cmd_check(a.config, master, &e) ? 1 : 0;
         break;
-    case ST_CLI_ADD:
-    case ST_CLI_RUN: {
-        struct stat sb;
-        const char *listen = getenv("STATION_LISTEN") ? getenv("STATION_LISTEN") : "0.0.0.0:8080";
-        if (act == ST_CLI_ADD) {
-            st_config c;
-            if (config_load(a.config, &c, &e)) {
-                st_err_context(&e, "ajout d'un récepteur : %s illisible", a.config);
-                rc = 1;
-                break;
-            }
-            int v = validate(&c, master, &e);
-            st_config_free(&c);
-            if (v) {
-                rc = 1;
-                break;
-            }
-            rc = st_cli_setup(a.config, listen, master, true, &e) ? 1 : 0;
-        } else if (stat(a.config, &sb) == 0) {
-            rc = serve(a.config);
-        } else if (errno != ENOENT || lstat(a.config, &sb) == 0) {
-            /* Carte abîmée, droit manquant, lien cassé : ce n'est pas la preuve d'une Station neuve. */
-            st_err_io(&e, errno);
-            st_err_context(&e, "%s : configuration illisible ; rien n'a été écrit, l'assistant ne démarre pas",
-                           a.config);
+    case ST_CLI_ADD: {
+        st_config c;
+        if (config_load(a.config, &c, &e)) {
+            st_err_context(&e, "ajout d'un récepteur : %s illisible", a.config);
             rc = 1;
-        } else {
-            rc = st_cli_setup(a.config, listen, master, false, &e) ? 1 : 0;
+            break;
         }
+        int v = validate(&c, master, &e);
+        st_config_free(&c);
+        if (v) {
+            rc = 1;
+            break;
+        }
+        const char *listen = getenv("STATION_LISTEN");
+        rc = st_cli_setup(a.config, listen ? listen : "0.0.0.0:8080", master, true, &e) ? 1 : 0;
         break;
     }
+    case ST_CLI_RUN:
+        rc = initialiser_si_absente(a.config, &e) ? 1 : serve(a.config);
+        break;
     }
     if (st_cli_term_signal) st_err_free(&e);
     if ((rc == 1 || rc == 101) && (e.msg.len || e.n)) st_err_print(&e);

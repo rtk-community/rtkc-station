@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Mot de passe de la page d'une Station neuve (« admin »), Station C seule, sur 127.0.0.1 :
+"""Accès à la page d'une Station C sur la seule boucle locale.
 
-  M1. Station neuve : « admin » ouvre l'assistant, ses routes demandent la session, aucun code dans le
-      journal ; après l'assistant, « admin » et la session servent encore ;
-  M2. Station déjà réglée, avec ou sans mot de passe : rien n'est écrit au démarrage, « admin » refusé ;
-  M3. station.toml perdu : le mot de passe présent est gardé et demandé, --reset-password le remplace ;
-      station.toml ou ui-password illisible : arrêt avec un message, rien d'écrit ;
-  M6. échecs locaux : attente (429), dans l'assistant aussi, une limite par adresse ;
-  M7. page d'un autre site (Host, Origin) : refusée par l'assistant et par la Station en service, sans
-      compter d'échec, aucun en-tête Access-Control-Allow-* ;
-  M8. « admin » refusé comme nouveau mot de passe ; ni la remise à zéro ni --reset-password ne l'écrivent ;
-  M10 (partie serveur). GET /api/vigie/mots-de-passe : « origine » vrai, puis faux après le changement.
+  M1. Accueil sans chaîne et sans cookie ; les écritures distantes restent protégées ;
+  M2. avec ou sans mot de passe, rien d'écrit à la mise à jour ; lecture protégée conservée ;
+  M3. station.toml perdu : empreinte gardée, --reset-password la remplace ; fichiers illisibles refusés ;
+  M6 et M7. Limites de connexion, garde Host et Origin, demandes relayées ;
+  M8. refus des mots de passe trop courts ; remise à zéro ;
+  M10. option locale, déconnexion des autres appareils et absence de rappel.
 
 M4, M5 et les échecs distants de M6 (adresse publique) : tests/c_cli.c, sans réseau. M9 (jeton de la
 maintenance) : station-majour/banc/maintfw.py et station-reseau/banc/limites.py.
@@ -51,8 +47,7 @@ address = "127.0.0.1:9"
 kind = "tcp_server"
 listen = "127.0.0.1:0"
 '''
-DEMANDE = {'name': 'Ma base', 'input': {'kind': 'tcp', 'address': '127.0.0.1:9'},
-           'position': None, 'caster': {'host': '127.0.0.1', 'port': 9, 'mountpoint': 'MP1', 'password': 'secret'}}
+RELAIS = ({'X_Forwarded_For': '127.0.0.1'}, {'Forwarded': 'for=127.0.0.1'}, {'X_Real_IP': '127.0.0.1'})
 
 
 def controle(nom, vrai, detail=''):
@@ -87,7 +82,7 @@ def arbre(d):
 
 
 class Station:
-    """L'exécutable dans un dossier jetable ; assistant ou service selon ce qui s'y trouve."""
+    """L'exécutable dans un dossier jetable avec des ports série fictifs."""
 
     def __init__(self, racine, nom, config=None, mdp=None):
         self.d = os.path.join(racine, nom)
@@ -106,8 +101,15 @@ class Station:
     def lancer(self, *args, attendre=True):
         self.port = port_libre()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'RTKC_'))}
+        materiel = self.d + '.ports'
+        os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
+        for nom in ('by-id', 'by-path'):
+            os.makedirs(materiel + '/dev/serial/' + nom, exist_ok=True)
+        e.update(STATION_DEV_DIR=materiel + '/dev', STATION_SYS_DIR=materiel + '/sys',
+                 STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
+                 STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
         e.update(STATION_LISTEN=f'127.0.0.1:{self.port}', HOME=self.d, RUST_LOG='info')
-        if os.path.isfile(self.toml):  # en service, l'adresse d'écoute est dans la configuration
+        if attendre and os.path.isfile(self.toml):  # en service, l'adresse d'écoute est dans la configuration
             t = lire(self.toml).decode()
             ecoute = f'listen = "127.0.0.1:{self.port}"\n'
             avant, api, apres = t.partition('[api]\n')
@@ -174,59 +176,89 @@ class Station:
         return s, (j or {}).get('code'), t.get('set-cookie', '').split(';')[0]
 
 
+def local(s, configure):
+    st, j, h = s.req('GET', '/api/login')
+    controle('M1 : accès local, sans session créée', st == 200 and j and j.get('configured') is configure and
+             j.get('logged_in') is True and j.get('local_access') is True and j.get('local_password') is False and
+             j.get('remote_blocked') is False and 'set-cookie' not in h, (st, j))
+    for relais in RELAIS:
+        st, j, _ = s.req('GET', '/api/login', **relais)
+        controle(f'M1 : état relayé, {relais}', st == 200 and j and j.get('logged_in') is False and
+                 j.get('local_access') is False and j.get('remote_blocked') is (not configure), (st, j))
+        st, j, _ = s.req('GET', '/api/vigie/mots-de-passe', **relais)
+        controle(f'M1 : lecture privée relayée, {relais}', st == 401, (st, j))
+        st, j, _ = s.req('POST', '/api/vigie/demarrage/masquer', {}, **relais)
+        controle(f'M1 : écriture relayée, {relais}', st == 401, (st, j))
+
+
 def neuve(racine):
     s = Station(racine, 'neuve').lancer()
+    local(s, False)
+    controle('M1 : aucun mot de passe créé', not os.path.lexists(s.pw))
+    st, j, _ = s.req('POST', '/api/login/local', {'required': True})
+    controle('M1 : protection impossible sans mot de passe choisi', st == 422, (st, j))
+    controle('M1 : aucun code de mise en route', s.req('POST', '/api/setup/login', {})[0] == 404)
+    controle('M1 : aucun enregistrement par l’ancien assistant', s.req('POST', '/api/setup/save', {})[0] == 404)
+    st, j, _ = s.req('GET', '/api/setup/survey', X_Setup_Code='AAAAA-AAAAA')
+    controle('M1 : accès local distinct de la maintenance', st == 403 and j['code'] == 'maintenance_closed', (st, j))
+    for chemin in ('/api/status', '/api/vigie', '/api/settings'):
+        st, j, _ = s.req('GET', chemin)
+        controle(f'M1 : {chemin} sans chaîne', st == 200 and j.get('pipelines') == [], (st, j))
+        if chemin == '/api/vigie':
+            controle('M1 : liste visible et aucun port', j.get('demarrage') == {'masque': False} and j.get('detectes') == [], j)
+    st, j, _ = s.req('POST', '/api/position/parse', {'text': 'rien'})
+    controle('M1 : position/parse sans cookie', st == 422, (st, j))
+    # Même sans cookie, la garde des écritures passe avant l'accès local.
+    for h, code in (({'Origin': 'http://piege.exemple.net'}, 'origin_refused'), ({'Host': 'piege.exemple.net'}, 'host_refused'),
+                    ({'Sec_Fetch_Site': 'cross-site'}, 'origin_refused'),
+                    ({'Origin': 'http://piege.exemple.net', 'Content_Type': 'application/x-www-form-urlencoded'}, 'origin_refused')):
+        st, j, _ = s.req('POST', '/api/vigie/demarrage/masquer', {}, **h)
+        controle(f'M7 : garde locale {h}', st == 403 and j['code'] == code, (st, j))
+    st, j, _ = s.req('GET', '/api/login', Upgrade='websocket', Connection='Upgrade', Origin='http://piege.exemple.net')
+    controle('M7 : WebSocket étranger', st == 403 and j['code'] == 'origin_refused', (st, j))
+    st, j, _ = s.req('GET', '/api/vigie')
+    controle('M7 : aucun changement après les refus', st == 200 and j['demarrage'] == {'masque': False}, (st, j))
+    initiale = lire(s.toml)
+    st, j, _ = s.req('POST', '/api/vigie/demarrage/masquer', {})
+    controle('M1 : sans Origin ni Sec-Fetch-Site, écriture locale permise', st == 200 and lire(s.toml) == initiale, (st, j))
+    st, j, _ = s.req('GET', '/api/vigie')
+    controle('M1 : liste masquée', st == 200 and j.get('demarrage') == {'masque': True}, (st, j))
+    st, j, t = s.req('POST', '/api/login/setup', {'password': MDP})
+    ck = t.get('set-cookie', '').split(';')[0]
+    controle('M1 : choix du mot de passe', st == 200 and ck.startswith('rtkc_session='), st)
     controle('M1 : ui-password écrit en 0600, dossier en 0700',
              os.path.isfile(s.pw) and os.stat(s.pw).st_mode & 0o777 == 0o600 and
              os.stat(os.path.dirname(s.pw)).st_mode & 0o777 == 0o700)
-    controle('M1 : empreinte seulement', b'admin' not in (lire(s.pw) or b'admin'))
-    st, j, _ = s.req('GET', '/api/login')
-    controle('M1 : la page sait que le mot de passe est celui d\'origine', st == 200 and j and j.get('origine') is True and
-             j.get('configured') is True and j.get('logged_in') is False, (st, j))
-    routes = [('GET', '/api/setup/ports'), ('POST', '/api/setup/detect'), ('POST', '/api/setup/survey'),
-              ('GET', '/api/setup/survey'), ('DELETE', '/api/setup/survey'), ('POST', '/api/setup/test-caster'),
-              ('POST', '/api/setup/receiver/preview'), ('POST', '/api/setup/receiver/apply'),
-              ('POST', '/api/setup/receiver/restore'), ('POST', '/api/setup/save'), ('POST', '/api/position/parse')]
-    for m, p in routes:
-        for corps in ([None] if m != 'POST' else [{}, DEMANDE]):
-            st, j, _ = s.req(m, p, corps, X_Setup_Code='AAAAA-AAAAA')
-            controle(f'M1 : {m} {p} sans session', st == 401 and (j or {}).get('code') == 'login_required', (st, j))
-    controle('M1 : mauvais mot de passe', s.entrer('Admin')[:2] == (403, 'login_refused'))
-    st, _, ck = s.entrer('admin')
-    controle('M1 : « admin » ouvre la session', st == 200 and ck.startswith('rtkc_session='), st)
-    st, j, _ = s.req('GET', '/api/setup/ports', ck=ck)
-    controle('M1 : la route du code n\'existe plus', s.req('POST', '/api/setup/login', {}, ck=ck)[0] == 404)
-    controle('M1 : avec la session', st == 200 and 'ports' in (j or {}), (st, j))
-    st, j, _ = s.req('GET', '/api/login', ck=ck)
-    controle('M1 : la page se sait connectée', j and j.get('logged_in') is True, j)
-    st, j, _ = s.req('POST', '/api/position/parse', {'text': 'rien'}, ck=ck)
-    controle('M1 : position/parse avec la session', st == 422, (st, j))
-    # Se déconnecter ferme la session de l'assistant.
-    _, _, autre = s.entrer('admin')
-    st, _, _ = s.req('POST', '/api/logout', {}, ck=autre)
-    controle('M1 : déconnexion', st == 200 and s.req('GET', '/api/setup/ports', ck=autre)[0] == 401, st)
     avant = lire(s.pw)
-    st, j, _ = s.req('POST', '/api/setup/save', DEMANDE, ck=ck)
-    controle('M1 : enregistrement', st == 200, (st, j))
-    controle('M1 : l\'assistant s\'arrête', s.fin(tuer=False) == 0)
+    controle('M1 : empreinte seulement', avant and MDP.encode() not in avant)
+    local(s, True)
+    st, j, _ = s.req('POST', '/api/login/local', {'required': True}, ck=ck)
+    controle('M10 : protection demandée', st == 200, (st, j))
+    controle('M1 : mauvais mot de passe', s.entrer('Admin')[:2] == (403, 'login_refused'))
+    st, _, autre = s.entrer(MDP)
+    controle('M1 : le mot de passe ouvre la session', st == 200 and autre.startswith('rtkc_session='), st)
+    st, _, _ = s.req('POST', '/api/logout', {}, ck=autre)
+    controle('M1 : déconnexion', st == 200 and s.req('GET', '/api/vigie/mots-de-passe', ck=autre)[0] == 401, st)
+    s.fin()
     t = s.lignes()
     controle('M1 : aucun code dans le journal', 'saisissez' not in t and not re.search(r'\b[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}\b', t), t)
-    controle('M1 : ni le mot de passe', 'admin' not in t, t)
+    controle('M1 : ni le mot de passe', MDP not in t and 'admin' not in t, t)
     s.lancer()
-    controle('M1 : mot de passe gardé après l\'assistant', lire(s.pw) == avant)
+    controle('M1 : mot de passe gardé après redémarrage', lire(s.pw) == avant)
+    st, j, _ = s.req('GET', '/api/login')
+    controle('M10 : protection locale persistante', st == 200 and j['local_password'] and not j['logged_in'] and not j['local_access'], j)
     st, j, _ = s.req('GET', '/api/vigie/mots-de-passe', ck=ck)
-    controle('M1 : la session de l\'assistant sert encore', st == 200, (st, j))
-    controle('M10 : mot de passe d\'origine annoncé', j == {'page': {'origine': True}, 'ssh': None}, j)
-    controle('M1 : « admin » sert encore', s.entrer('admin')[0] == 200)
+    controle('M1 : la session sert encore', st == 200, (st, j))
+    controle('M10 : aucun rappel', j == {'page': {'origine': False}, 'ssh': None}, j)
     controle('M10 : rien sans session', s.req('GET', '/api/vigie/mots-de-passe')[0] == 401)
     controle('M10 : pas de route SSH', s.req('POST', '/api/vigie/mots-de-passe/ssh', {}, ck=ck)[0] == 404)
     changer = lambda nouveau, actuel: s.req('POST', '/api/settings/apply', {
         'change': {'op': 'ui_password_set', 'password': nouveau, 'current': actuel}}, ck=ck)
     for court in ('admin', 'admin12'):
-        st, j, _ = changer(court, 'admin')
+        st, j, _ = changer(court, MDP)
         controle(f'M8 : « {court} » refusé comme nouveau mot de passe', st == 422 and lire(s.pw) == avant, (st, j))
-    _, _, vieux = s.entrer('admin')
-    st, j, t = changer(MDP, 'admin')
+    _, _, vieux = s.entrer(MDP)
+    st, j, t = changer(MDP + '-nouveau', MDP)
     ck = t.get('set-cookie', '').split(';')[0]
     controle('M10 : changement', st == 200 and ck, (st, j))
     st, j, _ = s.req('GET', '/api/vigie/mots-de-passe', ck=ck)
@@ -235,6 +267,15 @@ def neuve(racine):
     controle('M10 : « admin » refusé après le changement', s.entrer('admin')[0] == 403)
     st, j, _ = s.req('GET', '/api/login')
     controle('M10 : plus d\'« origine »', 'origine' not in (j or {}), j)
+    st, j, _ = s.req('POST', '/api/login/local', {'required': False}, ck=ck)
+    controle('M10 : protection locale retirée', st == 200, (st, j))
+    local(s, True)
+    st, j, _ = s.req('POST', '/api/vigie/reset', {'confirm': True}, ck=ck)
+    controle('M8 : remise à zéro impossible sans chaîne', st == 422 and 'aucun récepteur à garder' in j['error'], (st, j))
+    s.fin()
+    with open(s.toml, 'w', encoding='utf-8') as config:
+        config.write(CONFIG)
+    s.lancer()
     # Remise à zéro : réglages d'usine, mot de passe à choisir ; jamais « admin ».
     st, j, _ = s.req('POST', '/api/vigie/reset', {'confirm': True}, ck=ck)
     controle('M8 : remise à zéro', st == 202, (st, j))
@@ -248,10 +289,37 @@ def neuve(racine):
     s.fin()
 
 
+def identifiants(racine, empreinte):
+    sujet = CONFIG.replace('kind = "tcp_server"', 'kind = "ntrip_caster"\nmountpoint = "BASE"\n'
+                           'user = "utilisateur-fictif"\npassword_file = "secrets/local"')
+    s = Station(racine, 'identifiants', sujet, empreinte)
+    with open(f'{s.d}/secrets/local', 'w', encoding='utf-8') as f:
+        f.write('secret-fictif\n')
+    s.lancer()
+    try:
+        for route in ('/api/settings', '/api/config'):
+            for entetes in ({}, {'Forwarded': 'for=127.0.0.1'}):
+                st, j, _ = s.req('GET', route, **entetes)
+                texte = json.dumps(j)
+                controle(f'{route} : identifiant masqué', st == 200 and 'user_masked' in texte and
+                         'utilisateur-fictif' not in texte and 'secret-fictif' not in texte, st)
+        _, _, ck = s.entrer(MDP)
+        st, j, _ = s.req('GET', '/api/settings', ck=ck)
+        controle('identifiant du caster visible après connexion', st == 200 and
+                 j['pipelines'][0]['outputs'][0].get('user') == 'utilisateur-fictif' and 'secret-fictif' not in str(j))
+        st, j, _ = s.req('POST', '/api/settings/apply', {'change': {
+            'op': 'local_set', 'index': 0, 'pipeline': 'base', 'kind': 'ntrip_caster',
+            'listen': '127.0.0.1:0', 'mountpoint': 'BASE', 'max_clients': 2}})
+        controle('édition sans cookie : identifiant conservé', st == 202 and b'utilisateur-fictif' in lire(s.toml), st)
+    finally:
+        s.fin()
+
+
 def deja_reglee(racine, empreinte):
     s = Station(racine, 'reglee', CONFIG, empreinte)
     for tour in (1, 2):
         s.lancer()
+        local(s, True)
         controle(f'M2 : « admin » refusé (démarrage {tour})', s.entrer('admin')[:2] == (403, 'login_refused'))
         controle(f'M2 : son mot de passe marche (démarrage {tour})', s.entrer(MDP)[0] == 200)
         controle('M2 : arrêt', s.fin() != 'arrêtée de force')
@@ -260,16 +328,24 @@ def deja_reglee(racine, empreinte):
     for tour in (1, 2):
         s.lancer()
         st, code, _ = s.entrer('admin')
+        local(s, False)
         controle(f'M2 : sans mot de passe, « admin » refusé (démarrage {tour})', (st, code) == (409, 'login_setup_required'), (st, code))
         st, j, _ = s.req('GET', '/api/login')
         controle('M2 : à choisir, pas d\'« origine »', j and j.get('configured') is False and 'origine' not in j, j)
         s.fin()
         controle(f'M2 : ui-password toujours absent (démarrage {tour})', not os.path.lexists(s.pw))
-    # Ajout d'un récepteur : le mot de passe se choisit d'abord, jamais « admin ».
+    protegee = Station(racine, 'protegee', CONFIG + '[api]\nuser = "lecteur"\n', empreinte).lancer()
+    st, j, _ = protegee.req('GET', '/api/login')
+    controle('M2 : lecture protégée explicite', st == 200 and j['read_protected'] and not j['local_access'] and not j['logged_in'], j)
+    controle('M2 : lecture protégée sans cookie', protegee.req('GET', '/api/settings')[0] == 401)
+    st, _, ck = protegee.entrer(MDP)
+    controle('M2 : lecture protégée après connexion', st == 200 and protegee.req('GET', '/api/settings', ck=ck)[0] == 200)
+    protegee.fin()
+    # Ajout d'un récepteur : le premier choix de mot de passe reste possible.
     s.lancer('--add-receiver')
     controle('ajout d\'un récepteur, sans mot de passe : rien d\'écrit', not os.path.lexists(s.pw))
     st, j, _ = s.req('GET', '/api/setup/ports')
-    controle('ajout d\'un récepteur : à choisir d\'abord', st == 401 and (j or {}).get('code') == 'login_setup_required', (st, j))
+    controle('ajout d\'un récepteur : accès local', st == 200 and 'ports' in j, (st, j))
     st, _, t = s.req('POST', '/api/login/setup', {'password': MDP})
     st2 = s.req('GET', '/api/setup/ports', ck=t.get('set-cookie', '').split(';')[0])[0]
     controle('ajout d\'un récepteur : mot de passe choisi, session ouverte', (st, st2) == (200, 200), (st, st2))
@@ -287,6 +363,7 @@ def sans_config(racine, empreinte):
     controle('M3 : station.toml perdu, « admin » refusé', s.entrer('admin')[0] == 403)
     controle('M3 : station.toml perdu, l\'ancien mot de passe marche', s.entrer(MDP)[0] == 200)
     s.fin()
+    os.unlink(s.toml)  # recréé au démarrage précédent, même sans récepteur
     e = {'PATH': s.d, 'HOME': s.d}
     r = subprocess.run([*PREFIXE, CBIN, '--reset-password', '-c', s.toml], input=b'', cwd=s.d, env={**os.environ, **e}, capture_output=True, timeout=120)
     m = re.search(r'mot de passe de la station : (\S{20})\n', r.stdout.decode())
@@ -294,13 +371,14 @@ def sans_config(racine, empreinte):
     controle('M8 : --reset-password dit où le changer', 'Système › Machine' in (r.stdout + r.stderr).decode(), r.stdout)
     if m:
         s.lancer()
-        controle('M3 : le mot de passe tiré ouvre l\'assistant', s.entrer(m[1])[0] == 200)
+        controle('M3 : le mot de passe tiré ouvre une session', s.entrer(m[1])[0] == 200)
         controle('M8 : « admin » toujours refusé', s.entrer('admin')[0] == 403)
         s.fin()
     s = Station(racine, 'dossier-absent')
     s.toml, s.pw = f'{s.d}/etc/station.toml', f'{s.d}/etc/secrets/ui-password'
     s.lancer()
-    controle('M1 : dossier de configuration absent, « admin » ouvre l\'assistant', s.entrer('admin')[0] == 200)
+    local(s, False)
+    controle('M1 : dossier de configuration créé', os.path.isfile(s.toml) and not os.path.lexists(s.pw))
     s.fin()
     vide = Station(racine, 'rien')
     r = subprocess.run([*PREFIXE, CBIN, '--reset-password', '-c', vide.toml], input=b'', cwd=vide.d, capture_output=True, timeout=120)
@@ -379,15 +457,15 @@ def main():
         controle('modèle : mot de passe choisi', s.req('POST', '/api/login/setup', {'password': MDP})[0] == 200)
         s.fin()
         empreinte = lire(s.pw)
+        identifiants(racine, empreinte)
         deja_reglee(racine, empreinte)
         sans_config(racine, empreinte)
         illisibles(racine, empreinte)
-        s = Station(racine, 'gardes-assistant').lancer()
-        origine = lire(s.pw) or empreinte
-        gardes('assistant', s, 'admin', '/api/setup/save')
+        s = Station(racine, 'gardes-neuve', None, empreinte).lancer()
+        gardes('Station neuve', s, MDP, '/api/vigie/demarrage/masquer')
         s.fin()
-        s = Station(racine, 'gardes-service', CONFIG, origine).lancer()
-        gardes('en service', s, 'admin', '/api/settings/apply')
+        s = Station(racine, 'gardes-service', CONFIG, empreinte).lancer()
+        gardes('en service', s, MDP, '/api/settings/apply')
         s.fin()
     finally:
         shutil.rmtree(racine, ignore_errors=True)

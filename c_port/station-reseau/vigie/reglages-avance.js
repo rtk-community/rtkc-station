@@ -39,7 +39,7 @@
       defaut: function (v) { return v + " (par défaut)"; },
       zero: "Remise à zéro", zeroTxt: "Efface tous les réglages de ce boîtier. Les fichiers enregistrés sont gardés. La station devra être réinscrite auprès du hub.",
       zeroB: "Remettre les réglages d'usine", zeroConfirmer: "Confirmer la remise à zéro", zeroAvant: "Cliquez encore pour confirmer : réglages d'usine (nom « Ma base », premier récepteur seul), mot de passe de la page et liaison au hub effacés.",
-      zeroOk: "Réglages d'usine écrits : la station redémarre. Choisissez un nouveau mot de passe à la connexion.",
+      zeroOk: "Réglages d'usine écrits : la station redémarre.",
       // partie ajoutée
       plus: "Autres réglages avancés",
       techNote: function (t) { return "Valeurs de la machine, lues par la station : journal " + (t.log_source === "RUST_LOG" ? "réglé par la variable RUST_LOG du service" : "au niveau par défaut") + " ; fuseau " + (t.timezone_source ? "lu dans " + t.timezone_source : "inconnu") + " ; serveurs de temps " + (t.ntp_source ? "lus dans " + t.ntp_source : "introuvables dans la configuration de chrony, timesyncd ou ntpd") + ". Ils se changent sur la machine (service, timedatectl)."; },
@@ -112,7 +112,7 @@
       defaut: function (v) { return v + " (default)"; },
       zero: "Factory reset", zeroTxt: "Erases all settings of this unit. Recorded files are kept. The station will have to be registered with the hub again.",
       zeroB: "Restore factory settings", zeroConfirmer: "Confirm the factory reset", zeroAvant: "Click again to confirm: factory settings (name “Ma base”, first receiver only), page password and hub link erased.",
-      zeroOk: "Factory settings written: the station restarts. Choose a new password when signing in.",
+      zeroOk: "Factory settings written: the station restarts.",
       plus: "Other advanced settings",
       techNote: function (t) { return "Machine values, read by the station: log " + (t.log_source === "RUST_LOG" ? "set by the service's RUST_LOG variable" : "at the default level") + "; time zone " + (t.timezone_source ? "read from " + t.timezone_source : "unknown") + "; time servers " + (t.ntp_source ? "read from " + t.ntp_source : "not found in the chrony, timesyncd or ntpd configuration") + ". They are changed on the machine (service, timedatectl)."; },
       voisine: "Add a neighbouring base", vId: "Neighbouring base ID", vHote: "Caster", vPort: "Port", vMp: "Neighbouring base mountpoint", vUser: "User", vMdp: "Password", vTls: "TLS",

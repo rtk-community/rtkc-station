@@ -17,7 +17,7 @@
 //     position du récepteur, avec la hauteur d'antenne (POST /api/settings/apply position_set).
 // Les appels du récepteur portent le jeton dans l'en-tête X-Setup-Code. Une écriture refusée faute de
 // connexion ouvre la fenêtre du mot de passe (SM.api). Essais : récepteurs simulés locaux seulement.
-/* global Vigie */
+/* global VigieVue, Vigie */
 (function () {
   "use strict";
   var T = {
@@ -105,7 +105,7 @@
     }
   };
   var M = { token: null, open: null, choix: null, fichier: null, version: "", fwOk: false, duree: "1800", survey: null, antenne: "",
-    m: {}, minuterie: 0, sondeur: 0, d: null, premiere: false, occupe: false };
+    m: {}, minuterie: 0, sondeur: 0, d: null, occupe: false };
   var outils = null;
   function rendre() { if (outils) { outils.rendre(); } }
   function appel(chemin, corps, o) {
@@ -233,6 +233,9 @@
   function contenu(lg, d, o) {
     var t = T[lg];
     M.d = d;
+    if (!M.token && Array.isArray(d.page.settings && d.page.settings.pipelines) && !recepteurs(d, o).length) {
+      return VigieVue.sansRecepteur(lg, t.titre);
+    }
     if (!M.token) { return SM.entetePage(t.titre, SM.esc(t.intro), "") + fermee(t, d, o); }
     var droite = SM.pastille("warn", t.enCours) + '<span style="font-family:\'IBM Plex Mono\',ui-monospace,monospace;font-size:12px;color:var(--mut)" id="mleft">' +
       SM.esc(M.reste !== undefined ? t.reste(Math.floor(M.reste / 60), M.reste % 60) : "") + "</span>" +
@@ -353,9 +356,6 @@
         fini(); M.m = { mnote: ["ok", "", T[SM.langue()].redemarre(r.what || "")] }; rendre(); setTimeout(relire, 6000);
       }, function (e) { M.m.nsv = ["err", "", e.message]; rendre(); });
     });
-    // Première visite : la fenêtre propose de choisir le mot de passe.
-    var l = d.page.login;
-    if (!M.premiere && l && !l.configured && l.setup_allowed) { M.premiere = true; SM.connexion("setup").then(relire); }
   }
   function charger(api) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };

@@ -191,6 +191,15 @@ class RepriseRtkbase(unittest.TestCase):
         self.assertIn(dit, p.stderr)
         self.assertEqual(self.photo(), avant, "un refus ne doit rien toucher")
 
+    def test_reprise_apres_premier_demarrage_sans_recepteur(self):
+        """Le programme doit recevoir --replace même lorsque le fichier ne porte aucune chaîne."""
+        self.toml.parent.mkdir(exist_ok=True)
+        self.toml.write_text('version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = "0.0.0.0:8080"\n')
+        self.reussi(self.reprendre())
+        self.assertEqual(self.casters(), ["ESSAIA", "ESSAIB"])
+        self.assertEqual(self.en_service(), ([], True))
+        self.assertFalse(self.toml.with_suffix(".toml.neuve").exists())
+
     def test_seconde_reprise_refusee_et_retour_possible(self):
         self.reussi(self.reprendre())
         self.assertEqual(self.casters(), ["ESSAIA", "ESSAIB"])
@@ -351,6 +360,12 @@ class RepriseRtkbase(unittest.TestCase):
         self.reussi(self.reprendre("--listen", f"127.0.0.1:{port}"))
         env = {"PATH": os.environ["PATH"], "STATION_CONFIG": str(self.toml),
                "STATION_BASE_DIR": str(self.r / "var/lib/rtkc-station")}
+        # Ne jamais ouvrir un port de la machine qui exécute ce test.
+        dev = self.r / "materiel-fictif"
+        dev.mkdir()
+        env.update(STATION_SERIAL_BY_ID=str(dev), STATION_SERIAL_BY_PATH=str(dev),
+                   STATION_DEV_DIR=str(dev), STATION_SYS_DIR=str(dev))
+        self.toml.write_text(self.toml.read_text().replace("/dev/ttyACM0", str(dev / "ttyACM0")))
         with (self.r / "journal").open("wb") as j:
             p = subprocess.Popen([str(PROGRAMME)], env=env, stdout=j, stderr=j)
         direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))

@@ -1474,6 +1474,8 @@ static bool preparer(prep *p, const st_resto_lieu *l, const char *t, size_t tn, 
         return false;
     p->a_cfg = st_config_parse(p->f.toml.s ? p->f.toml.s : "", p->f.toml.len, &p->cfg);
     if (!p->a_cfg) return refus_reglages(&p->f, e, "station.toml : clé inconnue ou valeur inattendue");
+    if (!p->cfg.n_pipelines)
+        return refus_reglages(&p->f, e, "Ce fichier ne contient aucun récepteur ; rien n'a été changé.");
     p->a_doc = st_te_parse(p->f.toml.s, p->f.toml.len, &p->doc) == 0;
     if (!p->a_doc) return refus_reglages(&p->f, e, "station.toml illisible");
     if (!envoi_repondu(p, e) || !preparer_secrets(p, e) || !saisies_connues(p, e) || !preparer_ports(p, e)) return false;
