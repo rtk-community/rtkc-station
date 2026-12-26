@@ -130,6 +130,19 @@ asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-ch
 	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age essai-secours-rinex; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
+# Hors du programme installé. Essai court, 30 jours d'horloge simulée ou
+# 30 jours à cadence réelle. Les deux derniers ne sont jamais automatiques.
+.PHONY: essai-endurance endurance-30j endurance-temps-reel
+endurance-30j: DUREE_ENDURANCE = 2592000
+endurance-temps-reel: DUREE_ENDURANCE = 2592000
+endurance-temps-reel: TEMPS_REEL = 1
+DUREE_ENDURANCE ?= 7200
+TEMPS_REEL ?= 0
+essai-endurance endurance-30j endurance-temps-reel: $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DSECONDS=$(DUREE_ENDURANCE) -DPACED=$(TEMPS_REEL) \
+	  station-chaines/banc/endurance.c $^ $(SCLIBS) $(LDLIBS) -o $(BUILD)/$@
+	$(STRUN) $(BUILD)/$@
+
 # valgrind : au plus SCVG_N cas de chaque fonction (tous passent sous AddressSanitizer), puis le
 # banc avec l'exécutable C sous valgrind (suppression versionnée de station-reseau).
 SCVG_N ?= 150
