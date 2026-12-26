@@ -688,9 +688,17 @@ sj *st_integrity_json(const st_router *r)
 
 static void note_announced(st_router *r, const uint8_t *f, size_t n, int64_t now)
 {
-    if (gc_frame_msg_type(f, n) != 1033) return;
+    uint16_t t = gc_frame_msg_type(f, n);
+    if (t != 1033 && t != 1005 && t != 1006) return;
     size_t off, plen;
     gc_frame_payload(f, n, &off, &plen);
+    if (t != 1033) {
+        /* Même chemin pour une référence reçue avant le premier MSM
+         * et réémise lorsque la source est identifiée. */
+        gc_station_position pos;
+        if (gc_decode_1005(f + off, plen, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos);
+        return;
+    }
     gc_receiver_info *i = malloc(sizeof *i);
     if (!i) return;
     if (gc_decode_1033(f + off, plen, i) == GC_OK) {
@@ -886,12 +894,10 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (!r->is_chain[idx]) {
             r->raw(r->arg, raw, n);
             note_announced(r, raw, n, now);
+        } else if (t == 1005 || t == 1006) {
+            note_announced(r, raw, n, now);
         }
         if (msm) st_integrity_msm(&r->integrity, &header);
-        else if (t == 1005 || t == 1006) {
-            gc_station_position pos;
-            if (gc_decode_1005(pl, pn, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos);
-        }
         ok = st_eph_seen_note_receiver(&r->eph, raw, n, now) && ok;
         if (r->has_complete) {
             st_frames fs = {0};

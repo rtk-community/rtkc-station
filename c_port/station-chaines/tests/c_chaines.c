@@ -123,6 +123,19 @@ static void c_announced(void)
         n = frame_1033("U-BLOX ZED-F9P", "HPG 1.32", f, sizeof f);
         (void)st_router_input(r, 0, 1, f, n, 2000);
         CHECK("annonce : remplacée", !strcmp(ps.announced.receiver, "U-BLOX ZED-F9P") && ps.announced.at_ms == 2000);
+        uint8_t ref[19] = {0x3e, 0xd0, 7};
+        CHECK("intégrité : référence reçue", gc_encode_frame(ref, sizeof ref, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 2100));
+        sj *diag = st_integrity_json(r);
+        uint64_t refs;
+        CHECK("intégrité : référence comptée une seule fois",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 1);
+        sj_free(diag);
+        CHECK("intégrité : nouvelle session", st_router_input(r, 0, 2, m, mn, 2200));
+        diag = st_integrity_json(r);
+        CHECK("intégrité : ancienne référence oubliée",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 0);
+        sj_free(diag);
     }
     st_router_free(r);
     st_config_free(&cfg);
