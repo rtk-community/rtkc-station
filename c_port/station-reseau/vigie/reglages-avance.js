@@ -373,13 +373,13 @@
     redessiner = o.rendre;
     var viser;
     if (cible === "#ssr") {
-      var detail = main.querySelector("[data-ssr-panneau] details");
-      if (detail) { detail.open = true; viser = detail.querySelector("summary"); }
+      var detail = main.querySelector("[data-ssr-panneau] details:not(.pli)");
+      if (detail) { VigieVue.montrer(detail); viser = detail.querySelector("summary"); }
     } else if (cible === "#secours") {
       viser = main.querySelector('[data-form="chaines-choix"] select') || main.querySelector('[data-ra="chaines"]');
     }
     cible = "";
-    if (viser) { viser.focus({ preventScroll: true }); viser.scrollIntoView({ block: "center" }); }
+    if (viser) { VigieVue.montrer(viser); viser.focus({ preventScroll: true }); viser.scrollIntoView({ block: "center" }); }
     var lg = o.langue(), t = T[lg], e = etat(d);
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     var sw = function (act, fn) { main.querySelectorAll('[role="switch"][data-ra="' + act + '"]').forEach(function (s) { VR.brancherSwitch(s, fn); }); };

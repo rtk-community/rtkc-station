@@ -3,6 +3,10 @@
 
 ## À venir
 
+- Vigie ouvre les détails visés par les raccourcis et affiche tous les sous-onglets sur téléphone.
+
+- Vigie. Le même affichage s’étend aux pages de détail, à la connexion et à la mise en route. La page Machine rassemble les réglages et le diagnostic matériel.
+
 - Vigie garde les volets ouverts après une coupure et distingue les messages des alertes. Les confirmations de position indiquent les directions en toutes lettres.
 
 - Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.

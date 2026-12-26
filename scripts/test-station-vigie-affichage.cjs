@@ -48,6 +48,7 @@ async function voir(nav, page, rep, o, geste) {
   const ctx = await nav.newContext({ viewport: { width: largeur, height: 900 }, locale: langue, timezoneId: 'Europe/Paris', reducedMotion: 'reduce' });
   await ctx.addInitScript(([l, t]) => { localStorage.setItem('rtkc.lang', l); localStorage.setItem('rtkc.theme', t); }, [langue, theme === 'clair' ? 'light' : 'dark']);
   const pr = await ctx.newPage(), quoi = page + ' ' + langue + ' ' + theme + ' ' + largeur + ' px';
+  await require("./vigie-ouvrir.cjs")(pr);
   pr.setDefaultTimeout(15000);
   pr.on('pageerror', (e) => eq(e.message, null, quoi + ' : erreur de script'));
   await ctx.route('**/*', async (r) => {
@@ -63,7 +64,14 @@ async function voir(nav, page, rep, o, geste) {
     await main.locator('h1').waitFor();
     eq(await pr.evaluate((l) => document.querySelector('[data-lang="' + l + '"] .app').classList.contains('light'), langue), theme === 'clair', quoi + ' : thème appliqué');
     await geste(main, pr, quoi);
-    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), quoi + ' : pas de défilement horizontal');
+    const largeurPage = await pr.evaluate(() => {
+      if (document.documentElement.scrollWidth <= innerWidth) return [];
+      const hors = Array.from(document.querySelectorAll('main *')).filter(x =>
+        !x.closest('.tbl') && x.getBoundingClientRect().right > innerWidth + 1);
+      return [document.documentElement.scrollWidth, ...hors.slice(0, 5).map(x =>
+        [x.tagName, x.id || x.className, x.textContent.trim().slice(0, 50)])];
+    });
+    eq(largeurPage, [], quoi + ' : pas de défilement horizontal');
     ok(await pr.evaluate(() => !window.piege && !document.querySelector('main img')), quoi + ' : textes échappés');
     if (CAPTURES) await pr.screenshot({ path: path.join(CAPTURES, quoi.replace(/\W+/g, '-') + '-' + n + '.png'), fullPage: true });
   } catch (e) {

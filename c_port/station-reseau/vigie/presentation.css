@@ -103,3 +103,36 @@
  .station .main section.reponse>.g>:is(.c7,.c5) {grid-column:span 12}
  .station .main section.reponse>.g>.c5 {grid-template-columns:repeat(4,minmax(0,1fr))!important}
 }
+
+.station .rubrique {margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.station .rubrique>div {flex:1 1 270px}
+.station .rubrique h2,.station .rubrique p {margin:0 0 6px}
+.station .rubrique p {font-size:14px;line-height:1.55;color:var(--ink2)}
+.station .main .large {grid-column:1/-1}
+.station .main > .g:has(#garderFichier):has(#choisirFichier) {align-items:stretch}
+.station .teinte-0 {--accent:var(--G)}
+.station .main .principale>div:first-child>h2 {line-height:1.3}
+.station .main .p :is(input:not([type=checkbox],[type=radio]),select,textarea) {min-width:0;max-width:100%;border-radius:10px}
+.station .main .p label {line-height:1.45}
+.station .main .p {overflow-wrap:anywhere}
+.station .main .titre-diagnostics.reponse-info {--etat:var(--B)}
+.station .main .titre-flux.reponse-info {--etat:var(--E)}
+.station .main .titre-enregistrements.reponse-info {--etat:var(--B)}
+.station .main .titre-systeme.reponse-info {--etat:var(--G)}
+.station.autonome .main {max-width:1000px}
+.station.autonome .main:has(#cx-etat) {max-width:760px;margin-top:18px}
+.station.autonome #cx-etat {grid-column:1/-1}
+.station .main .corps-pli>.g {gap:14px}
+.station .main :is(section,aside,details)[id] {scroll-margin-top:16px}
+.station .main .p:target {outline:2px solid var(--G);outline-offset:3px}
+.station .main .p .tbl {font-size:13px}
+.station .main .p .tbl td {line-height:1.5}
+@container(max-width:899px){
+  .station .main :is(.ph,.rubrique) .ib {min-width:40px}
+  .station .main .p :is(.row,.fg)>* {min-width:0}
+  .station .main .p :is(.fd input,.fd textarea,.fd select){font-size:16px}
+  .station .main .p :is(.tbl th,.tbl td){padding-inline:8px}
+}
+
+.station .valeurs-anciennes > :not(.coupure) {filter:grayscale(1);opacity:.78}
+.station .coupure {display:grid;gap:14px}

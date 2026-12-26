@@ -274,6 +274,7 @@ var SM = (function () {
     this.statut = statut; this.code = corps && corps.code; this.corps = corps;
     this.message = (corps && corps.error) || (statut === 413 ? TXT[langue()].tropGros : "HTTP " + statut);
   }
+  var etatAutonome = null;
   function brut(chemin, o) {
     o = o || {};
     var h = { accept: "application/json" };
@@ -282,13 +283,17 @@ var SM = (function () {
     return fetch(chemin, { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: h,
       body: o.brut !== undefined ? o.brut : o.corps !== undefined ? JSON.stringify(o.corps) : undefined })
       .then(function (r) {
+        if (etatAutonome) etatAutonome(true);
         return r.text().then(function (t) {
           var j = null;
           try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
           if (!r.ok) { throw new Refus(r.status, j); }
           return j;
         });
-      }, function () { throw new Refus(0, { error: TXT[langue()].injoignable }); });
+      }, function () {
+        if (etatAutonome) etatAutonome(false);
+        throw new Refus(0, { error: TXT[langue()].injoignable });
+      });
   }
   // Une écriture refusée faute de connexion (401 login_required, login_setup_required) ouvre la
   // fenêtre du mot de passe, puis est renvoyée une fois connecté (comme l'ancien écran).
@@ -477,7 +482,42 @@ var SM = (function () {
     return null;
   }
   function autonome(def) {
-    var G = VIGIE_GABARITS;
+    var G = VIGIE_GABARITS, dernierReleve, attente = false, prochain;
+    // Vérifier uniquement la lecture de l'état. Ne jamais répéter une écriture.
+    function verifier() {
+      clearTimeout(prochain);
+      brut("/api/status").catch(function () {});
+    }
+    function signaler() {
+      var main = document.querySelector("[data-lang]:not([hidden]) main");
+      if (!main || typeof VigieVue === "undefined") return;
+      var ancien = main.querySelector(".coupure");
+      if (ancien) ancien.remove();
+      main.classList.toggle("valeurs-anciennes", attente);
+      if (!attente) return;
+      var lg = langue(), avis = document.createElement("div");
+      avis.className = "coupure";
+      avis.innerHTML = VigieVue.horsLigne(lg);
+      if (dernierReleve) {
+        var ligne = document.createElement("p");
+        ligne.className = "stalebar";
+        ligne.textContent = (lg === "fr" ? "Dernières valeurs reçues à " : "Last values received at ") +
+          dernierReleve.toLocaleTimeString(lg === "fr" ? "fr-FR" : "en-GB");
+        avis.append(ligne);
+      }
+      avis.querySelector("button").addEventListener("click", verifier);
+      main.prepend(avis);
+    }
+    etatAutonome = function (ok) {
+      if (ok) dernierReleve = new Date();
+      clearTimeout(prochain);
+      if (!ok) prochain = setTimeout(verifier, 2000);
+      if (attente === !ok) return;
+      attente = !ok;
+      signaler();
+    };
+    window.addEventListener("offline", function () { etatAutonome(false); });
+    window.addEventListener("online", verifier);
     function rendre() {
       var lg = langue(), vis = blocVisible();
       if (!vis) { return; }
@@ -487,7 +527,12 @@ var SM = (function () {
         var e = G[lg].entete.replace(/\{\{([A-Z_]+)\}\}/g, function (m, k) {
           return { NOM: esc(def.nom(lg)), CODE: "", HEURE: esc(horloge(new Date(), lg)), ALERTES_ARIA: "", PASTILLE: "" }[k] || "";
         });
-        app.innerHTML = e + G[lg].menu + '\n<main class="main wrap">\n' + def.contenu(lg) + "\n</main>";
+        var contenu = def.contenu(lg);
+        if (typeof VigieVue !== "undefined") {
+          app.classList.add("station", "autonome");
+          contenu = VigieVue.ranger(location.pathname.split("/").pop(), lg, contenu, {}, false);
+        }
+        app.innerHTML = e + G[lg].menu + '\n<main class="main wrap">\n' + contenu + "\n</main>";
         // Page autonome : ni alertes ni compte (la Station n'est pas encore en service, ou pas connecté) ;
         // le code court est vide.
         var b = app.querySelectorAll(".bar > div:last-child > button");
@@ -498,6 +543,7 @@ var SM = (function () {
       });
       document.title = def.titre[lg];
       if (def.brancher) { def.brancher(vis.querySelector("main"), lg); }
+      signaler();
       var el = actif && vis.querySelector("#" + CSS.escape(actif));
       if (el) { el.focus(); }
       document.dispatchEvent(new CustomEvent("vigie:rendu"));

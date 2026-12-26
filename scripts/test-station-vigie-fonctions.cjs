@@ -45,7 +45,11 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     await ouvrir();
     const pages = await p.evaluate(() => VIGIE_PAGES.filter(x => x !== 'mise-en-route.html'));
     const liens = await menu.locator('a').evaluateAll(as => as.map(a => a.getAttribute('href')));
-    for (const nom of pages) assert(liens.includes(nom), nom + ' accessible depuis Fonctions');
+    const regroupees = { 'systeme-programme.html': 'systeme-maj.html#programme', 'diagnostics-machine.html': 'systeme.html#materiel' };
+    for (const nom of pages) {
+      const cible = regroupees[nom] || nom;
+      assert(liens.includes(cible), cible + ' accessible depuis Fonctions');
+    }
     for (const nom of ['reglages-avance.html#ssr', 'flux-qualite.html#r3', 'flux-detail.html#r3',
       'systeme-entretien.html#r3', 'systeme-entretien.html#micro-r3', 'systeme-entretien.html#position-r3',
       'enregistrements-r2.html#enr-jours', 'reglages-r3.html#messages-1', 'connexion.html#oubli'])
@@ -80,6 +84,15 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       assert.equal(await lien.count(), 1, href);
       await lien.click();
     };
+    for (const cible of Object.values(regroupees)) {
+      await atteindre(cible);
+      const section = p.locator('#' + cible.split('#')[1]);
+      await section.waitFor();
+      assert(await section.evaluate(x => {
+        const r = x.getBoundingClientRect();
+        return r.top >= -1 && r.top < innerHeight && document.activeElement === x;
+      }), cible + ' visible et focalisée');
+    }
     await atteindre('accueil.html#r3');
     await p.locator('a.rxc[data-rx="2"][aria-current="true"]:visible').waitFor();
     await atteindre('accueil.html#r2');
@@ -143,6 +156,12 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
     donnees['/api/maintenance'] = { open: false };
     await p.goto(base + '/vigie/etat-liaisons.html');
     const rtcm = p.locator('main:visible .lien-rtcm');
+    // Hors raccourci, les sorties détaillées s’ouvrent depuis leur propre résumé.
+    await p.locator('main:visible [data-rtcm]').first().waitFor();
+    const resumes = p.locator('main:visible [data-rtcm] details.pli > summary');
+    for (const resume of await resumes.all()) {
+      if (!await resume.evaluate(x => x.parentElement.open)) await resume.click();
+    }
     await rtcm.first().waitFor();
     assert.equal(await rtcm.filter({ hasText: 'ESSAI2' }).count(), 0, 'aucune édition de la dérivée');
     assert.equal(await rtcm.filter({ hasText: 'ESSAI3 · R2' }).getAttribute('href'), 'reglages-r2.html#messages-1');

@@ -76,6 +76,7 @@ function rover(port, mp) {
   const fautes = [];
   const ouvrir = async (page) => {
     const pr = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pr);
     pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(page + ' : ' + m.text()); });
     pr.on('pageerror', (e) => fautes.push(page + ' : erreur de script : ' + e.message));
     await pr.goto(base + '/vigie/' + page);
@@ -152,7 +153,10 @@ function rover(port, mp) {
 
     // Retour de connexion. Trois références fictives et une session simulée, sans modifier la Station.
     {
-      const pr = await ctx.newPage(), pipelines = [1, 2, 3].map((n) => ({ id: 'essai' + n }));
+      const pr = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(pr);
+      const pipelines = [1, 2, 3].map((n) => ({ id: 'essai' + n }));
+      await require("./vigie-ouvrir.cjs")(pr);
       pr.on('pageerror', (e) => fautes.push('retour Position : ' + e.message));
       let connecte = false, refuser = true;
       await pr.route('**/api/status', (r) => r.fulfill({ json: { ...st, pipelines, logged_in: connecte } }));
@@ -228,6 +232,7 @@ function rover(port, mp) {
       // Avec un hub (seul /api/status de cette page est complété d'un hub, 127.0.0.1) : le vrai POST part
       // vers la Station, qui le refuse sans mot de passe choisi (401) ; la page dit le refus.
       const ph = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(ph);
       ph.on('pageerror', (e) => fautes.push('liaisons (hub) : erreur de script : ' + e.message));
       await ph.route('**/api/status', async (r) => {
         const v = await (await fetch(base + '/api/status')).json();
@@ -263,6 +268,7 @@ function rover(port, mp) {
       // L'état global de la sortie ne prouve aucune écriture de message.
       {
         const pf = await ctx.newPage();
+        await require("./vigie-ouvrir.cjs")(pf);
         pf.on('pageerror', e => fautes.push('RTCM : ' + e.message));
         const flux = { chain: chs[0].id, index: 2, mountpoint: 'ESSAI3', types: [
           { type: 1005, produced: true, allowed: false, state: 'excluded', reason: 'keep', sent: 0 },
@@ -381,6 +387,7 @@ function rover(port, mp) {
       // donne l'âge des données en attente, les trames écartées et les coupures ; en anglais « Late ».
       {
         const pl = await ctx.newPage();
+        await require("./vigie-ouvrir.cjs")(pl);
         pl.on('pageerror', (e) => fautes.push('liaisons (retard) : erreur de script : ' + e.message));
         const fresh = { late: true, pending_age_ms: 7400, max_age_ms: 10000, stale_frames: 3, late_cuts: 1 };
         const marquer = async (r) => {

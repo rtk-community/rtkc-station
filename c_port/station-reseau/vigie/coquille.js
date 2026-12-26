@@ -202,10 +202,13 @@ var Vigie = (function () {
         return ["enregistrements-r" + (k + 1) + ".html", nom];
       }));
     }
-    return s.liens;
+    return s.liens.filter(function (l) {
+      return l[0] !== "systeme-programme.html" && l[0] !== "diagnostics-machine.html";
+    });
   }
   function sousOnglets(lg, onglet, actif) {
     var t = G[lg], s = t.sous[onglet];
+    if (actif === "systeme-programme.html") actif = "systeme-maj.html";
     if (!s) { return ""; }
     return t.sous_debut + s.aria + '"' + t.sous_style + ">" + liens(lg, onglet).map(function (l) {
       var on = l[0] === actif;
@@ -260,6 +263,11 @@ var Vigie = (function () {
     g.onglets.forEach(function (onglet) {
       var page = onglet[0], items = g.sous[page].liens.filter(function (l) {
         return !/^(?:reglages|enregistrements)-r\d\.html$/.test(l[0]) && l[0] !== "reglages.html";
+      });
+      items = items.map(function (l) {
+        if (l[0] === "systeme-programme.html") return ["systeme-maj.html#programme", l[1]];
+        if (l[0] === "diagnostics-machine.html") return ["systeme.html#materiel", l[1]];
+        return l;
       });
       if (page === "reglages.html") {
         if (!materiel.length) { items.unshift(["reglages.html", onglet[1]]); }
@@ -452,7 +460,8 @@ var Vigie = (function () {
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });
     var el = actif && vis.querySelector("#" + CSS.escape(actif));
-    if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); }
+    // Une arrivée sur un raccourci a pu déplacer volontairement le focus.
+    if (el && document.activeElement === document.body) { el.focus({ preventScroll: true }); }
     document.dispatchEvent(new CustomEvent("vigie:rendu"));
   }
 

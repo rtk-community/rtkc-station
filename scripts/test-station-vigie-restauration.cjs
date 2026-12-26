@@ -58,6 +58,7 @@ async function simuler(nav, { langue = 'fr', ecran = { width: 1440, height: 900 
   try {
     await ctx.addInitScript((x) => { localStorage.setItem('rtkc.lang', x[0]); localStorage.setItem('rtkc.theme', x[1]); }, [langue, theme]);
     const pr = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pr);
     pr.setDefaultTimeout(5000);
     pr.on('pageerror', (e) => fautes.push(e.message));
     pr.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) fautes.push(m.text()); });
@@ -358,7 +359,9 @@ async function reel(nav) {
   };
   const ctx = await nav.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).origin === BASE ? r.continue() : r.abort()));
-  const pr = await ctx.newPage(), fautes = [];
+  const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
+  const fautes = [];
   pr.setDefaultTimeout(30000);
   pr.on('pageerror', (e) => fautes.push(e.message));
   pr.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text())) fautes.push(m.text()); });

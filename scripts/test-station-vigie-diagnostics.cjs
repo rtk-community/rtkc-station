@@ -42,6 +42,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   // Lectures de l'API avec les cookies de la page (session après le mot de passe).
   const lire = async (c) => { const r = await pr.request.get(base + c); return r.ok() ? r.json() : null; };
   const fautes = [];
@@ -202,6 +203,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     const ctx2 = await navig.newContext({ locale: 'fr-FR' });
     await ctx2.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
     const p2 = await ctx2.newPage();
+    await require("./vigie-ouvrir.cjs")(p2);
     await p2.goto(base + '/vigie/diagnostics-acces.html');
     await p2.locator('[data-lang="fr"] main a.va').waitFor();
     eq((await p2.locator('[data-lang="fr"] main a.va').innerText()).trim(), 'Se connecter', 'accès sans session : mot de passe demandé, aucune adresse montrée');
