@@ -6,6 +6,7 @@
  * voisine à 5 km (GPS seul), en secours de A : chaîne à part, ou seconde entrée directe de A. */
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -130,6 +131,32 @@ static bool secondes(banc_t *b, int de, int a_, bool a, bool v)
     return ok;
 }
 
+static void c_decalage(void)
+{
+    st_station_rewrite a = {.has_pco = true, .antenna_pco_l1_neu_mm = {0, 0, 20}};
+    st_station_rewrite v = {.has_pco = true, .antenna_pco_l1_neu_mm = {0, 0, 120}};
+    st_station_rewrite inconnue = {0};
+    st_shaper sh;
+    bool ok = st_shaper_init(&sh, nullptr, 0, nullptr, 0, true, &a);
+    CHECK("centre de phase : préparation", ok);
+    if (!ok) return;
+    const st_station_rewrite *source[] = {nullptr, &v, &inconnue, nullptr};
+    const double mm[] = {20, 120, 0, 20};
+    for (int k = 0; k < 4; k++) {
+        uint8_t pl[32], f[64], *out = nullptr;
+        size_t pn, n, len;
+        gc_station_position pos = {.msg_type = 1005, .x = 6378137, .station_id = 41}, got;
+        CHECK("centre de phase de la trame",
+              gc_encode_1005(&pos, pl, sizeof pl, &pn) == GC_OK &&
+              gc_encode_frame(pl, pn, f, sizeof f, &n) == GC_OK &&
+              st_shaper_from(&sh, source[k], f, n, &out, &len) == 1 && len >= 6 &&
+              gc_decode_1005(out + 3, len - 6, &got) == GC_OK && got.station_id == 41 &&
+              fabs(got.x - pos.x - mm[k] / 1000.) < 0.0001);
+        free(out);
+    }
+    st_shaper_free(&sh);
+}
+
 /* Un secours par une autre antenne arrête le complément ; il reprend au retour de A. */
 static void c_autre_antenne(void)
 {
@@ -219,6 +246,7 @@ void c_secours(void)
     st_mode_herite_set(false);
     c_autre_antenne();
     c_secours_direct();
+    c_decalage();
     c_meme_antenne();
     c_depart_sur_secours();
     st_mode_herite_set(true);

@@ -1522,7 +1522,7 @@ static void src_pump(out_rt *o)
         uint8_t *sh = nullptr;
         size_t sn = 0;
         uint64_t ft = f->t;
-        int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
+        int k = st_shaper_from(&o->shaper, f->voisine, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
         uint8_t *own, *q;
@@ -1557,7 +1557,7 @@ static void src_sub_cb(bsub *s, void *arg)
         uint8_t *sh = nullptr;
         size_t sn = 0;
         uint64_t ft = f->t;
-        int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
+        int k = st_shaper_from(&o->shaper, f->voisine, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
         uint8_t *own, *q;
