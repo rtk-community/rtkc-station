@@ -65,6 +65,7 @@ typedef struct {
     bool has_menu;
     uint64_t menu_ms;
     uint32_t packets, resent;
+    bool command_started;
     uint64_t bytes_sent, send_ms;
     bool verified;
     bool has_after;

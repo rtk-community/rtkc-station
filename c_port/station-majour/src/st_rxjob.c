@@ -1968,7 +1968,7 @@ static bool do_septentrio(const char *name, const uint8_t *bytes, size_t n, cons
     close(fd);
     if (lr == 1) st_rxlogin_free(&login);
     if (rc != 0) {
-        out->interrupted = true;
+        out->interrupted = r.command_started;
         out->sent = r.bytes_sent;
         return false;
     }
@@ -2058,7 +2058,7 @@ static bool do_unicore(const char *name, const uint8_t *bytes, size_t n, const c
     close(fd);
     free(pp);
     if (rc != 0) {
-        out->interrupted = true;
+        out->interrupted = r.command_started;
         out->sent = r.bytes_sent;
         return false;
     }
@@ -2162,13 +2162,21 @@ static void set_reason(st_rxj_result *r, const char *p, size_t n)
 }
 
 /* Le compteur porte sur les blocs entièrement remis à la liaison. */
-static void interrupted_result(st_rxj_result *r, const outcome *o)
+static void interrupted_result(st_rxj_result *r, const outcome *o, const char *cause)
 {
     ge_ds text = {0};
+    if (!o->interrupted) {
+        st_ds_printf(&text, "liaison avec le récepteur : %s ; rien n'a été envoyé", cause ? cause : "");
+        if (!text.oom) set_reason(r, text.s, text.len);
+        ge_ds_free(&text);
+        return;
+    }
     s_free(&r->state);
     (void)s_set(&r->state, "failed", 6);
     ge_ds_cat(&text, "mise à jour interrompue");
     if (o->sent) st_ds_printf(&text, " après au moins %llu octets", (unsigned long long)o->sent);
+    else ge_ds_cat(&text, ", quantité envoyée inconnue");
+    if(cause && *cause) st_ds_printf(&text, " (%s)", cause);
     ge_ds_cat(&text, ", vérifier le récepteur");
     if (!text.oom) set_reason(r, text.s, text.len);
     ge_ds_free(&text);
@@ -2238,11 +2246,8 @@ static void execute(const st_rxj_job *j, const char *config_dir, const char *log
         (void)s_set(&r->state, state_of(&o), strlen(state_of(&o)));
         set_reason(r, S(&o.msg), o.msg.n);
         outcome_free(&o);
-    } else if (o.interrupted) {
-        interrupted_result(r, &o);
     } else {
-        st_ds_printf(&t, "liaison avec le récepteur : %s ; rien n'a été envoyé", e.s ? e.s : "");
-        set_reason(r, t.s, t.len);
+        interrupted_result(r, &o, e.s);
     }
     r->at = st_rxj_now();
     st_log("warn", LOGT, "récepteur : %s — %s", S(&r->state), S(&r->reason));

@@ -539,6 +539,7 @@ int st_fwu_upgrade(st_rxlink *l, const st_pkg *pkg, const st_fwu_options *o, st_
     }
     /* 2. Chargeur. */
     int64_t t0 = st_fw_mono_ns();
+    r->command_started = true;
     rc = enter_bootloader(l, o->menu_ms, err);
     if (rc < 0) goto fail;
     if (rc == 0) {
@@ -673,11 +674,13 @@ int st_fwu_upgrade(st_rxlink *l, const st_pkg *pkg, const st_fwu_options *o, st_
     }
 done:
     st_fwu_version_free(&before);
+    bool started = r->command_started;
     uint64_t confirmed = r->bytes_sent;
     if (m.oom || !r->file || !r->product || !s_dup(&r->message, m.s ? m.s : "", m.len)) {
         ge_ds_free(&m);
         ge_ds_cat(err, "memory allocation failed");
         st_fwu_report_free(r);
+        r->command_started = started;
         r->bytes_sent = confirmed;
         return ST_LK_ERR;
     }
@@ -686,8 +689,10 @@ done:
 fail:
     st_fwu_version_free(&before);
     ge_ds_free(&m);
+    started = r->command_started;
     confirmed = r->bytes_sent;
     st_fwu_report_free(r);
+    r->command_started = started;
     r->bytes_sent = confirmed;
     return rc;
 }

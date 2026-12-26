@@ -86,15 +86,6 @@
    "source": "station-majour/banc/rxjob.py, main"
   },
   {
-   "bancs": [
-    "test-interruption"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-interruption",
-   "raison": "Le résultat signale une interruption et le nombre minimal d’octets connus, sans prétendre que le récepteur est intact. Le délai de surveillance repose sur le temps écoulé.",
-   "source": "station/controle/interruption.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "clé propre à la machine",
    "nom": "capacity",
