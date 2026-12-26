@@ -463,7 +463,6 @@ void run_c_specific(void)
     CHECK("adresse de trop refusée", st_lc_attempts_allow(&a, ip, 62000) == 0);
     st_lc_attempts_free(&a);
 
-    check_integrity();
     CHECK("champ propre", st_ntrip_field_ok("MP_1"));
     CHECK("fin de ligne refusée", !st_ntrip_field_ok("MP\r\nX: y"));
     CHECK("DEL refusé", !st_ntrip_field_ok("a\x7f"));
@@ -474,4 +473,5 @@ void run_c_specific(void)
     CHECK("tic sans entrée", !st_selector_on_tick(&s, 5));
     (void)sw;
     st_selector_free(&s);
+    check_integrity();
 }
