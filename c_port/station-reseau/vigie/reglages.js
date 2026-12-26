@@ -198,6 +198,11 @@
   }
 
   // ---- champs du dessin (clés du brouillon : "<chaîne>:<champ>")
+  function avecValeur(liste, v, unite) {
+    var s = String(v);
+    if (!s || liste.some(function (op) { return String(op[0]) === s; })) { return liste; }
+    return [[s, s + unite]].concat(liste);
+  }
   function champsConnexion(t, d, q, k) {
     var e = entree(q) || {}, serial = e.kind === "serial", tcp = e.kind === "tcp", modif = !serial && !tcp;
     var ports = (d.page.set.ports || []).map(function (p) { return p.path; });
@@ -219,7 +224,7 @@
     var sidBad = !VR.vide(sidv) && !(sidn !== null && sidn >= 0 && sidn <= 4095 && Math.floor(sidn) === sidn);
     return [
       VR.fd({ label: t.port, ctl: "select", value: dev, options: opts, k: k + "device", mod: VR.modifie(k + "device", serial ? e.device : ""), ro: modif }),
-      VR.fd({ label: t.vitesse, ctl: "select", value: baud, options: (serial ? [] : [["", "—"]]).concat(BAUDS.map(function (b) { return [String(b), String(b)]; })), k: k + "baud", mod: VR.modifie(k + "baud", serial ? String(e.baud || 115200) : ""), ro: !serial }),
+      VR.fd({ label: t.vitesse, ctl: "select", value: baud, options: avecValeur((serial ? [] : [["", "—"]]).concat(BAUDS.map(function (b) { return [String(b), String(b)]; })), baud, ""), k: k + "baud", mod: VR.modifie(k + "baud", serial ? String(e.baud || 115200) : ""), ro: !serial }),
       VR.fd({ label: t.adresse, value: VR.val(k + "address", tcp ? e.address : ""), k: k + "address", hint: t.adresseHint, mod: VR.modifie(k + "address", tcp ? e.address : ""), ro: modif }),
       VR.fd({ label: t.ident, value: q.id, ro: true }),
       VR.fd({ label: t.sid, value: sidv, k: k + "station_id", hint: sidBad ? t.sidHint : t.sidHint, bad: sidBad, mod: VR.modifie(k + "station_id", sid) }),
@@ -262,7 +267,7 @@
     return '<div class="fg fg2">' + [
       VR.fd({ label: t.format, ctl: "select", value: VR.val(k + "format", fmt0), options: [["3.04", "RINEX 3.04"], ["3.05", "RINEX 3.05"], ["4.02", "RINEX 4.02"], ["rtcm", t.rtcmBrut]], k: k + "format", mod: VR.modifie(k + "format", fmt0) }),
       VR.fd({ label: t.decoupage, ctl: "select", value: VR.val(k + "period", per0), options: perOpts, k: k + "period", mod: VR.modifie(k + "period", per0) }),
-      VR.fd({ label: t.pas, ctl: "select", value: VR.val(k + "interval_s", int0), options: [["1", "1 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"], ["0", t.tout]], k: k + "interval_s", mod: VR.modifie(k + "interval_s", int0) }),
+      VR.fd({ label: t.pas, ctl: "select", value: VR.val(k + "interval_s", int0), options: avecValeur([["1", "1 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"], ["0", t.tout]], VR.val(k + "interval_s", int0), " s"), k: k + "interval_s", mod: VR.modifie(k + "interval_s", int0) }),
       VR.fd({ label: t.jours, value: jv, k: k + "keep_days", hint: err[k + "keep_days"] || t.joursHint, bad: !!err[k + "keep_days"], mod: VR.modifie(k + "keep_days", j0) })
     ].join("") + "</div>";
   }
@@ -282,6 +287,16 @@
     nombre("pco_n", t.pcoN, -1000, 1000, false);
     nombre("pco_e", t.pcoE, -1000, 1000, false);
     nombre("pco_u", t.pcoU, -1000, 1000, false);
+    var st = q.station || {}, avant = st.pco_l1_neu_mm || [];
+    var axes = ["pco_n", "pco_e", "pco_u"];
+    var vides = axes.filter(function (x, i) { return VR.vide(VR.val(k + x, avant[i])); });
+    if (vides.length && vides.length < 3) {
+      vides.forEach(function (x) {
+        err[k + x] = lg === "fr" ? "Renseignez les trois décalages ou videz-les ensemble." :
+          "Enter all three offsets or clear all three.";
+        lab[k + x] = { pco_n: t.pcoN, pco_e: t.pcoE, pco_u: t.pcoU }[x];
+      });
+    }
     nombre("keep_days", t.jours, 1, 3650, true);
     if (Object.prototype.hasOwnProperty.call(VR.brouillon, k + "keep_days") && VR.vide(VR.brouillon[k + "keep_days"])) { err[k + "keep_days"] = t.joursBad("—"); lab[k + "keep_days"] = t.jours; }
     return { err: err, lab: lab };
@@ -563,11 +578,15 @@
     // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les
     // trois champs (comme l'ancien écran) ; les valeurs restent modifiables avant « Enregistrer ».
     var liste = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null, champAnt = main.querySelector('[data-k="' + k + 'antenna"]');
-    if (liste && champAnt) {
+    if (champAnt) {
       champAnt.addEventListener("change", function () {
-        var pco = liste[champAnt.value.trim()];
-        if (Array.isArray(pco) && pco.length === 3) {
+        var nom = champAnt.value.trim().replace(/\s+/g, " ");
+        var exact = Object.keys(liste || {}).filter(function (x) { return x.trim().replace(/\s+/g, " ") === nom; });
+        var pco = exact.length === 1 ? liste[exact[0]] : null;
+        if (Array.isArray(pco) && pco.length === 3 && pco.every(Number.isFinite)) {
           VR.brouillon[k + "pco_n"] = VR.num(pco[0], lg); VR.brouillon[k + "pco_e"] = VR.num(pco[1], lg); VR.brouillon[k + "pco_u"] = VR.num(pco[2], lg);
+        } else {
+          ["pco_n", "pco_e", "pco_u"].forEach(function (axe) { VR.brouillon[k + axe] = ""; });
         }
       });
     }
