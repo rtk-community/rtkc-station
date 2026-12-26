@@ -23,6 +23,48 @@
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
+#include "../src/st_integrity.h"
+#include "gnss_codec/gc_time.h"
+
+static void check_integrity(void)
+{
+    st_integrity v = {0};
+    gc_msm_header h = {.constellation = GC_GPS, .epoch.tow = 604799000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 0;
+    h.multiple_message = true;
+    st_integrity_msm(&v, &h);
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_BDS_TOW, .tow = 604786000};
+    h.constellation = GC_BEIDOU;
+    st_integrity_msm(&v, &h);
+    h.constellation = GC_GLONASS;
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_GLONASS, .tod_ms = 10800000 - gc_current_gps_utc_leap_s()*1000};
+    st_integrity_msm(&v, &h);
+    CHECK("semaine, minuit et échelles de temps", !v.backwards && !v.mixed && v.msm == 4);
+    h.multiple_message = false;
+    h.constellation = GC_GALILEO;
+    h.epoch = (gc_msm_epoch){.tow = 1000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 500;
+    st_integrity_msm(&v, &h);
+    CHECK("écart entre constellations et retour de temps", v.mixed == 1 && v.backwards == 1);
+    h.station_id++;
+    h.epoch.tow = 0;
+    st_integrity_msm(&v, &h);
+    CHECK("nouvel identifiant", v.backwards == 1);
+    gc_station_position p = {.x = 4000000};
+    st_integrity_position(&v, &p);
+    p.x += 0.1;
+    st_integrity_position(&v, &p);
+    CHECK("attendre une confirmation", !v.changes);
+    p.itrf_year++;
+    st_integrity_position(&v, &p);
+    CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
+    p.station_id++;
+    st_integrity_position(&v, &p);
+    CHECK("autre base", v.changes == 1 && !v.displaced);
+}
+
 void c_rtcm_sortie(void);
 void c_secours(void);
 
@@ -81,6 +123,19 @@ static void c_announced(void)
         n = frame_1033("U-BLOX ZED-F9P", "HPG 1.32", f, sizeof f);
         (void)st_router_input(r, 0, 1, f, n, 2000);
         CHECK("annonce : remplacée", !strcmp(ps.announced.receiver, "U-BLOX ZED-F9P") && ps.announced.at_ms == 2000);
+        uint8_t ref[19] = {0x3e, 0xd0, 7};
+        CHECK("intégrité : référence reçue", gc_encode_frame(ref, sizeof ref, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 2100));
+        sj *diag = st_integrity_json(r);
+        uint64_t refs;
+        CHECK("intégrité : référence comptée une seule fois",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 1);
+        sj_free(diag);
+        CHECK("intégrité : nouvelle session", st_router_input(r, 0, 2, m, mn, 2200));
+        diag = st_integrity_json(r);
+        CHECK("intégrité : ancienne référence oubliée",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 0);
+        sj_free(diag);
     }
     st_router_free(r);
     st_config_free(&cfg);
@@ -431,4 +486,5 @@ void run_c_specific(void)
     CHECK("tic sans entrée", !st_selector_on_tick(&s, 5));
     (void)sw;
     st_selector_free(&s);
+    check_integrity();
 }
