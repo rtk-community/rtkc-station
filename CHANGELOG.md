@@ -3,6 +3,9 @@
 
 ## À venir
 
+- Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
+- Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
+- Le numéro de série et le mode d’un récepteur Unicore sont lus même si une trame binaire précède la réponse. L’enregistrement proposé après une interruption n’est plus refusé à tort.
 - Avant un enregistrement différé, la Station vérifie le modèle, l’identité et les mesures du récepteur. Sur u-blox, elle relit aussi les réglages temporaires. Un profil confirmé dans Entretien retire la proposition de l’Accueil.
 - La Station reconnaît les deux écritures du mode temporaire Unicore. Elle signale un mode inconnu sans envoyer de profil. Pendant le réglage, elle refuse la restauration, la remise à zéro et la relance après appairage.
 - L’écoute commence à la vitesse du port. La Station essaie les autres vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.

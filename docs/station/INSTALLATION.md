@@ -67,9 +67,10 @@ Si vous souhaitez remplacer les réglages, cliquez sur **Régler le récepteur**
 Gardez l’Accueil ouvert. Si la Station redémarre pour ajouter le récepteur,
 le réglage reprend sur cette page sans second clic.
 
-Après votre clic, la Station écoute à nouveau puis interroge le récepteur pour
-identifier son modèle. Elle cherche la vitesse d’écoute sans modifier la vitesse
-du récepteur. Si le port reste ambigu, précisez-le. Pour un u-blox sur UART à
+Après votre clic, la Station écoute chaque vitesse sans rien envoyer. Si elle
+reçoit des mesures, elle enregistre la vitesse trouvée et conserve les réglages
+du récepteur. Sinon, elle l’interroge pour identifier son modèle. Elle ne modifie
+jamais la vitesse du récepteur. Si le port reste ambigu, précisez-le. Pour un u-blox sur UART à
 moins de 115 200 bauds, branchez le récepteur directement en USB. Un mosaic
 peut demander ses identifiants. Sur UM980, UM982 et mosaic, la Station
 interrompt le réglage si elle détecte une position fixe ou si elle ne peut
@@ -91,7 +92,10 @@ Les réglages temporaires peuvent disparaître dès que le récepteur est étein
 
 Après une restauration, si le port d’origine est absent, l’Accueil propose
 d’adopter le récepteur de remplacement. S’il émet uniquement des phrases
-NMEA, le réglage suit le changement de port après votre accord.
+NMEA, le réglage suit le changement de port après votre accord. Un récepteur
+sur adaptateur série peut apparaître comme « Appareil branché, aucune donnée »
+si le port n’est pas à sa vitesse. **Utiliser et régler ce récepteur** le met
+à la place de l’ancien, puis cherche la vitesse.
 
 Sur u-blox, **Revenir aux réglages d’avant** est disponible si la Station a pu
 lire et sauvegarder toutes les valeurs concernées avant l’envoi. Les autres

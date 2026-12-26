@@ -26,6 +26,8 @@ typedef struct {
 [[nodiscard]] bool st_sniff_buf(const uint8_t *b, size_t n, st_sniff *s);
 /* `classify` : format (nullptr : None) et utilisabilité. */
 const char *st_hotplug_classify(const st_sniff *s, bool *usable);
+/* Phrases NMEA à somme juste. Zéro s'il y en a moins de deux. */
+size_t st_hotplug_valid_nmea(const uint8_t *b, size_t n);
 void st_hotplug_device_key(ge_ds *d, const char *label);
 const char *st_hotplug_model_hint(const char *label);
 /* Processus visibles qui tiennent déjà le port, même sans verrou. */
