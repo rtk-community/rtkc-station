@@ -635,6 +635,43 @@ static bool same_serial(const char *a, const char *b)
     return x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
+/* Au chargement, l'absence de version précédente permet de signaler un
+ * conflit sans invalider un ancien fichier. À l'édition on ne vérifie que
+ * les affectations modifiées et les réactivations. */
+bool st_serial_conflict(const st_config *old, const st_config *cfg, ge_ds *err)
+{
+    for (size_t pi = 0; pi < cfg->n_pipelines; ++pi) {
+        const st_pipeline *p = &cfg->pipelines[pi], *prev = nullptr;
+        for (size_t q = 0; old && q < old->n_pipelines; ++q)
+            if (!strcmp(old->pipelines[q].id,p->id)) prev = &old->pipelines[q];
+        for (size_t j = 0; j < p->n_inputs; ++j) {
+            const st_input *in = &p->inputs[j];
+            if (in->kind != ST_IN_SERIAL) continue;
+            if (prev && (prev->enabled || !p->enabled) && j < prev->n_inputs &&
+                prev->inputs[j].kind==ST_IN_SERIAL && !strcmp(in->device,prev->inputs[j].device)) continue;
+            for (size_t q = 0; q < cfg->n_pipelines; ++q) {
+                const st_pipeline *other = &cfg->pipelines[q];
+                if (!other->enabled) continue;
+                for (size_t k = 0; k < other->n_outputs; ++k) {
+                    const st_output *out = &other->outputs[k];
+                    if (out->kind == ST_OUT_SERIAL && same_serial(out->device, in->device)) {
+                        st_ds_printf(err, "chaîne %s, port série déjà utilisé en sortie par %s", p->id, other->id);
+                        return true;
+                    }
+                }
+                for (size_t k = 0; k < other->n_inputs; ++k) {
+                    const st_input *used = &other->inputs[k];
+                    if (in != used && used->kind == ST_IN_SERIAL && same_serial(used->device, in->device)) {
+                        st_ds_printf(err, "chaîne %s, port série déjà utilisé par %s", p->id, other->id);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
 {
     if (cfg->update_signing_key && !st_public_key_valid(cfg->update_signing_key))
@@ -652,18 +689,6 @@ st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
         for (size_t q = 0; q < pi; q++)
             if (strcmp(cfg->pipelines[q].id, p->id) == 0) FAIL("identifiant de chaîne en double : %s", p->id);
         if (!p->n_inputs) FAIL("chaîne %s : aucune entrée", p->id);
-        for (size_t j = 0; j < p->n_inputs; j++) {
-            const st_input *in = &p->inputs[j];
-            if (in->kind != ST_IN_SERIAL) continue;
-            for (size_t q = 0; q <= pi; q++) {
-                const st_pipeline *other = &cfg->pipelines[q];
-                for (size_t k = 0; k < (q == pi ? j : other->n_inputs); k++) {
-                    const st_input *prev = &other->inputs[k];
-                    if (prev->kind == ST_IN_SERIAL && same_serial(prev->device, in->device))
-                        FAIL("chaîne %s : port série déjà utilisé par %s", p->id, other->id);
-                }
-            }
-        }
         if (p->has_station) {
             const st_station_rewrite *s = &p->station;
             if (s->has_ecef && s->has_llh) FAIL("chaîne %s : donner `ecef` ou `llh`, pas les deux", p->id);
@@ -710,7 +735,7 @@ st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
                 for (size_t q = 0; q < cfg->n_pipelines; q++)
                     for (size_t k = 0; k < cfg->pipelines[q].n_inputs; k++) {
                         const st_input *in = &cfg->pipelines[q].inputs[k];
-                        if (in->kind == ST_IN_SERIAL && same_serial(in->device, o->device))
+                        if (in->kind == ST_IN_SERIAL && strcmp(in->device, o->device) == 0)
                             FAIL("chaîne %s : %s est déjà le port d'un récepteur lu par la station", p->id, o->device);
                     }
             }

@@ -207,7 +207,7 @@
     // il suffit de remplir « Ou adresse TCP » (changements).
     var opts = ports.map(function (p) {
       var pris = (d.page.set.pipelines || []).find(function (autre) {
-        return (autre.inputs || []).some(function (i) {
+        return autre.enabled !== false && (autre.inputs || []).some(function (i) {
           return i.kind === "serial" && i.device === p && (autre.id !== q.id || i !== e);
         });
       });

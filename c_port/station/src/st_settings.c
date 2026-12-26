@@ -2470,6 +2470,7 @@ static const char *base_name(const char *path)
 
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
+static int many_apply(st_te_doc *, const st_config *, st_applied *, ge_ds *, void *);
 static int rewrite_with(const char *path, st_mode edition_mode, const st_change *c, applier_fn fn, void *ctx,
                         ge_ds *backup, ge_ds *what, ge_ds *err)
 {
@@ -2555,6 +2556,11 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
             ge_ds_cat(err, ve.s);
         }
         ge_ds_free(&ve);
+        ret = ret_err(err);
+        goto out;
+    }
+    if (((c && c->op != ST_CH_CONFIG_RESTORE) || fn == many_apply) &&
+        st_serial_conflict(&cur, &cfg, err)) {
         ret = ret_err(err);
         goto out;
     }
