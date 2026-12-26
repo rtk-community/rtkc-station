@@ -94,12 +94,15 @@ typedef struct {
     uint16_t missing[64];
     size_t n_missing;
     size_t rawx, sfrbx;
+    size_t satellites;
     bool ok;
 } st_rxreport;
 void st_rxreport_free(st_rxreport *r);
 /* `apply(link, model, cmds, expected, {ack_ms, verify_ms})` : 0, ou -1 et *err (errno). */
 int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, const uint16_t *expected,
                 size_t ne, int64_t ack_ms, int64_t verify_ms, st_rxreport *rep, int *err);
+/* Profil conseillé : arrêter la vérification à la première mesure décodée. */
+int st_rx_apply_checked(st_rxlink *io, st_rx_model m, const st_rxcmds *cmds, st_rxreport *rep, int *err);
 /* `holders(device)` : « nom (pid), … » ajouté à who (rien si personne). */
 void st_rx_holders(const char *device, ge_ds *who);
 int64_t st_rx_now_ms(void);
@@ -177,6 +180,7 @@ typedef struct {
     char *model, *port, *backup;
     uint32_t rate_hz;
     bool persist, confirm;
+    bool observed; /* renseigné par le service uniquement */
     bool has_uart_baud;
     uint32_t uart_baud;
     bool has_login, login_save;
@@ -199,7 +203,7 @@ bool st_rxhost_busy(st_rxhost *h);
 void st_rxhost_survey_stop(st_rxhost *h);
 [[nodiscard]] bool st_rxhost_survey_start(st_rxhost *h, const st_setup_input *in, uint64_t seconds);
 void st_rxhost_survey_json(st_rxhost *h, ge_ds *out);
-/* `detect` ; `rx_preview` (op 0), `rx_apply` (1), `rx_restore` (2), garde déjà passée (code,
+/* `detect` ; `rx_preview` (op 0), `rx_apply` (1), `rx_restore` (2), `configure` (4), garde déjà passée (code,
  * port, confirmation, nom de sauvegarde). Faux : réponse immédiate dans *status, *body. Req pris. */
 [[nodiscard]] bool st_rxhost_detect(st_rxhost *h, st_setup_input *in, st_rxhost_done done, void *arg);
 [[nodiscard]] bool st_rxhost_receiver(st_rxhost *h, int op, st_rxreq *r, st_rxhost_done done, void *arg, int *status,

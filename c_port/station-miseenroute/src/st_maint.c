@@ -384,6 +384,12 @@ static bool same_path(const char *x, const char *y)
     return r;
 }
 
+bool st_maint_configure_target(const st_maint *m, const char *device, uint32_t baud)
+{
+    return m->open && m->has_only && m->only.serial && m->only.has_baud && m->only.baud == baud &&
+           device && !strcmp(m->only.dev, device);
+}
+
 bool st_maint_setup_allowed(st_maint *m, bool serial, const char *dev)
 {
     if (!m->has_only) return true;

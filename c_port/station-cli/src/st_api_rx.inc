@@ -52,14 +52,22 @@ static bool input_of(const sj *o, const char *key, st_setup_input *i, bool *bad)
     return input_body(sj_get(o, key), i, bad);
 }
 
-static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
+static bool rxreq_of(const sj *o, int op, st_rxreq *r, bool *bad)
 {
+    bool restore = op == 2;
     *r = (st_rxreq){.rate_hz = 1};
     if (!input_of(o, "input", &r->input, bad)) return false;
     bool has;
     uint64_t u = 0;
     if (restore) {
         if (!jstr(o, "backup", true, false, &r->backup, bad)) return false;
+    } else if (op == 4) {
+        if (r->input.tcp || !r->input.has_baud || !r->input.baud || sj_count_key(o, "model") ||
+            sj_count_key(o, "uart_baud") || sj_count_key(o, "rate_hz") || sj_count_key(o, "persist")) {
+            *bad = true;
+            return false;
+        }
+        if (sj_count_key(o, "port") && !jstr(o, "port", true, false, &r->port, bad)) return false;
     } else {
         if (!jstr(o, "model", true, false, &r->model, bad)) return false;
         if (!jstr(o, "port", true, false, &r->port, bad)) return false;
@@ -84,6 +92,10 @@ static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
         if (!jstr(l, "user", true, false, &r->user, bad)) return false;
         if (!jstr(l, "password", true, false, &r->password, bad)) return false;
         if (!jbool(l, "save", &r->login_save, bad)) return false;
+        if (op == 4 && r->login_save) {
+            *bad = true;
+            return false;
+        }
         r->has_login = true;
     }
     return true;
@@ -92,7 +104,7 @@ static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
 /* ---- Réponses différées ------------------------------------------------------------------------ */
 typedef struct {
     st_rxhost *h;
-    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection */
+    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection, 4 réglage conseillé */
     st_setup_input in;
     st_rxreq req;
 } rx_pending;
@@ -177,7 +189,7 @@ static void rx_route_receiver(const rx_gate *g, int op, const st_req *r, st_resp
     if (!v) return;
     st_rxreq q;
     bool bad = false;
-    rxreq_of(v, op == 2, &q, &bad);
+    if (!rxreq_of(v, op, &q, &bad)) bad = true;
     sj_free(v);
     if (bad) {
         st_rxreq_free(&q);
@@ -188,6 +200,7 @@ static void rx_route_receiver(const rx_gate *g, int op, const st_req *r, st_resp
         st_rxreq_free(&q);
         return;
     }
+    if (op == 4) q.observed = ((st_api *)g->g)->maintenance_observed;
     rx_pending *p = calloc(1, sizeof *p);
     if (p) {
         p->h = g->h;
@@ -263,6 +276,13 @@ static bool maint_gate_allowed(void *g, const st_setup_input *in, st_resp *out)
     return false;
 }
 
+static bool configure_allowed(void *g, const st_setup_input *in, st_resp *out)
+{
+    if (st_maint_configure_target(((st_api *)g)->maint, in->device, in->baud)) return true;
+    err(out, 403, "port_not_in_maintenance", "le port ou la vitesse a changé", false);
+    return false;
+}
+
 static rx_gate maint_gate(ctx_t *c) { return (rx_gate){c->a->rx, maint_gate_check, maint_gate_allowed, c->a}; }
 
 static void rx_detect_route(ctx_t *c, st_resp *out)
@@ -281,6 +301,14 @@ static void rx_preview_route(ctx_t *c, st_resp *out)
 {
     rx_gate g = maint_gate(c);
     rx_route_receiver(&g, 0, c->r, out);
+}
+
+static void rx_configure_route(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    rx_gate g = maint_gate(c);
+    g.allowed = configure_allowed;
+    rx_route_receiver(&g, 4, c->r, out);
 }
 
 static void rx_apply_route(ctx_t *c, st_resp *out)

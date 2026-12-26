@@ -117,6 +117,7 @@ struct st_api {
     st_online *online;
     struct event *upd_exit; /* arrêt (code 75) après une mise à jour envoyée depuis la page */
     st_maint *maint; /* points 4 et 5 : maintenance du récepteur (maintenance.rs, setup::Maintenance) */
+    bool maintenance_observed; /* mesures de la chaîne avant suspension */
     struct st_rxhost *rx; /* point 7 : routes /api/setup/… de la maintenance (st_rxsetup.c) */
     size_t deferred;           /* réponses différées en cours */
     st_api_exit_fn exit_fn;    /* `lifecycle::exit` (nullptr : aucune sortie) */
@@ -2562,6 +2563,21 @@ static const sf_field MAINT_TOKEN[] = {{"token", SF_STRING, false}};
 
 /* `POST /api/maintenance/open` : l'entrée de la chaîne est mise en pause (port refermé avant la
  * réponse : le Rust attend 500 ms que la tâche abandonnée le referme, le C l'arrête aussitôt). */
+/* La pause peut vider le ciel courant. Conserver la preuve des mesures
+ * reçues avant le clic, y compris si elles sont espacées de trente secondes. */
+static bool pipeline_observed(const st_pipeline_status *p)
+{
+    if (p->obs.has_latency_ms || p->has_msm_station_id) return true;
+    for (size_t i = 0; i < p->obs.n_satellites; i++)
+        if (p->obs.satellites[i].n) return true;
+    for (size_t i = 0; i < p->n_types; i++) {
+        uint16_t t = p->types[i].type;
+        if (p->types[i].count && ((t >= 1071 && t <= 1137) || (t >= 1001 && t <= 1004) ||
+                                  (t >= 1009 && t <= 1012))) return true;
+    }
+    return false;
+}
+
 static void maint_open(ctx_t *c, st_resp *out)
 {
     sf_value b[2];
@@ -2570,19 +2586,21 @@ static void maint_open(ctx_t *c, st_resp *out)
         st_serde_values_free(b, 2);
         return;
     }
-    bool has_active = false;
+    bool has_active = false, observed = false;
     size_t active = 0, np;
     const st_pipeline_status *ps = st_shared_pipelines(c->a->shared, &np);
     for (size_t i = 0; i < np; i++)
         if (!strcmp(ps[i].id, b[0].s)) {
             has_active = ps[i].has_active_input;
             active = ps[i].active_input;
+            observed = pipeline_observed(&ps[i]);
             break;
         }
     ge_ds e = {0};
     bool has_input = b[1].present && !b[1].is_null;
     sj *v = st_maint_open(c->a->maint, c->a->cfg, has_active, active, b[0].s, has_input, (size_t)b[1].u, &e);
     if (v) {
+        c->a->maintenance_observed = observed;
         json_resp(out, 200, v);
         hdr(out, "cache-control", "no-store");
     } else {
@@ -3058,6 +3076,7 @@ static void rx_detect_route(ctx_t *c, st_resp *out);
 static void rx_survey_route(ctx_t *c, st_resp *out);
 static void rx_preview_route(ctx_t *c, st_resp *out);
 static void rx_apply_route(ctx_t *c, st_resp *out);
+static void rx_configure_route(ctx_t *c, st_resp *out);
 static void rx_restore_route(ctx_t *c, st_resp *out);
 static bool maint_rx_lock(void *m);
 static void maint_rx_unlock(void *m);
@@ -3232,6 +3251,7 @@ static const route_t ROUTES[] = {
     {"/api/setup/detect", nullptr, rx_detect_route, nullptr, "POST"},
     {"/api/setup/survey", rx_survey_route, rx_survey_route, rx_survey_route, "POST,GET,HEAD,DELETE"},
     {"/api/setup/receiver/preview", nullptr, rx_preview_route, nullptr, "POST"},
+    {"/api/setup/receiver/configure", nullptr, rx_configure_route, nullptr, "POST"},
     {"/api/setup/receiver/apply", nullptr, rx_apply_route, nullptr, "POST"},
     {"/api/setup/receiver/restore", nullptr, rx_restore_route, nullptr, "POST"},
     /* Vigie, pages Diagnostics */

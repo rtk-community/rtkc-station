@@ -534,18 +534,26 @@
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     var pos = lire("/api/position");
     var jour = Promise.all([identite, statut, pos]).then(function (r) { return releverJour(lire, r[0], r[1], r[2]); });
+    var entree = Promise.all([identite, statut]).then(function (r) {
+      if (reglageRx || !stationInitiale(r[0], r[1]) || mesures(r[1].pipelines[0])) return null;
+      return lire("/api/settings").then(function (s) { return serieInitiale(s, r[1].pipelines[0].id); });
+    });
     return Promise.all([lire("/api/vigie/24h"), pos, lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour, entree])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9], entreeReglage: r[10] };
       });
   }
 
   function lienDebut(href, libelle) {
     return '<a class="repere-lien" href="' + esc(href) + '">' + esc(libelle) + '</a>';
   }
-  function sansDiffuser(lg, rx, infos) {
+  function sansDiffuser(lg, rx, infos, detecte) {
     var fr = lg === "fr", nom = infos && ((infos.receiver || {}).model || infos.label || rx.id);
+    if (detecte) {
+      return '<section class="p reponse reponse-neutre" data-debut><h1 class="h1">' +
+        (fr ? "Station prête." : "Station ready.") + '</h1></section>';
+    }
     var titre = !rx ? (fr ? "Station prête. Branchez un récepteur." : "Station ready. Plug in a receiver.") :
       recoit(rx) ? (fr ? "Récepteur reçu. Rien n'est envoyé pour l'instant." : "Receiver connected. Nothing is being sent yet.") :
       fr ? "Le récepteur n'envoie plus rien. Vérifiez son câble et son alimentation." : "The receiver has gone silent. Check its cable and power.";
@@ -568,13 +576,37 @@
         lienDebut("reglages-station.html?port=" + encodeURIComponent(x.path) + "#ajout-recepteur", fr ? "Ajouter" : "Add") + "</div>";
     }).join("");
   }
-  var envoiRx = false, erreurRx = false, relance = null;
+  // L’accord reste en mémoire dans cet onglet seulement, jamais dans l’adresse ni le stockage du navigateur.
+  var reglageRx = null, relance = null;
   function principal(x) {
     return x.state === "to_configure" && x.observations === true && x.reason === "several" && x.baud > 0;
   }
   function aRegler(x) {
-    return !x.observations && ["nmea_only", "no_observations", "nothing"].includes(x.reason);
+    return !x.observations && ["to_configure", "not_gnss"].includes(x.state) &&
+      ["nmea_only", "no_observations", "nothing"].includes(x.reason);
   }
+  function mesures(p) {
+    var obs = p.obs || {};
+    return p.observations === true || nb(obs.latency_ms) !== null ||
+      Object.values(obs.satellites || {}).some(function (n) { return n > 0; }) ||
+      Object.keys(p.types || {}).some(function (k) { return /^(100[1-49]|101[0-2]|10[789][1-7]|11[0-3][1-7])$/.test(k) && p.types[k].count > 0; }) ||
+      sats(p).some(function (s) { return s.used; });
+  }
+  function stationInitiale(vg, st) {
+    if (!vg || !vg.demarrage || typeof vg.demarrage.masque !== "boolean" || !st ||
+        !Array.isArray(st.pipelines) || st.pipelines.length !== 1 || !Array.isArray(vg.pipelines) || vg.pipelines.length !== 1) return false;
+    var p = st.pipelines[0], i = vg.pipelines[0], e = entreeActive(p);
+    return p.id && p.id === i.id && !p.derived && !i.derived && !p.suspended && !diffusions(p).length &&
+      (!p.active_input || p.active_input === 0) && e && !["maintenance", "disabled"].includes(e.state);
+  }
+  function serieInitiale(s, id) {
+    var p = s && s.pipelines && s.pipelines.length === 1 && s.pipelines[0];
+    var e = p && p.inputs && p.inputs[0];
+    if (!p || p.id !== id || p.derived || p.enabled === false || diffusions(p).length ||
+        !e || e.kind !== "serial" || !e.device || !Number.isInteger(e.baud) || e.baud <= 0) return null;
+    return { pipeline: id, path: e.device, baud: e.baud };
+  }
+  function memeEntree(c, e) { return e && e.kind === "serial" && e.device === c.path && e.baud === c.baud; }
   function choixInitial(lg, vg) {
     var fr = lg === "fr", liste = appareils(vg);
     if (!liste.length) return (fr ?
@@ -585,38 +617,217 @@
     var texte = plusieurs ? (fr ? "Plusieurs récepteurs trouvés. Lequel est le principal ?" :
       "Several receivers found. Which one is the main one?") : "";
     texte += liste.map(function (x, i) {
+      if (reglageRx && reglageRx.path === x.path) return '<div class="port-detecte">' + esc(x.path) + '</div>';
       var quel = principal(x), regler = aRegler(x);
       var libelle = quel ? (fr ? "Utiliser ce récepteur" : "Use this receiver") :
-        (fr ? "L'ajouter puis le régler" : "Add it, then configure it");
-      var ligne = quel ? esc(x.path) :
-        (regler && x.reason !== "nothing" ? esc(x.path) + " · " : "") + esc(VigieVue.detection(lg, x));
+        (fr ? "Régler le récepteur" : "Configure receiver");
+      var ligne = quel ? esc(x.path) : regler ? (liste.length > 1 ? esc(x.path) + " · " : "") +
+        (fr ? "Récepteur trouvé, il reste à le régler" : "Receiver found, ready to configure") : esc(VigieVue.detection(lg, x));
       if (quel || regler) ligne += '<button type="button" data-utiliser="' + i + '" aria-label="' +
-        esc(libelle + " · " + x.path) + '"' + (envoiRx ? ' disabled' : '') + '>' + esc(libelle) + '</button>';
+        esc(libelle + " · " + x.path) + '"' + (regler ? ' title="' + esc(VigieVue.detection(lg, x)) + '"' : '') +
+        (reglageRx ? ' disabled' : '') + '>' + esc(libelle) + '</button>';
       return '<div class="port-detecte">' + ligne + '</div>';
     }).join("");
-    if (erreurRx) texte += '<p role="alert">' + (fr ? "Ajout non confirmé. Vérifiez le port puis réessayez." :
-      "Addition not confirmed. Check the port and try again.") + '</p>';
     return texte;
   }
+
+  function panneauReglage(lg, d, rx) {
+    var fr = lg === "fr", c = reglageRx, p = d.page && d.page.entreeReglage;
+    var bouton = function (action, titre) { return '<button type="button" data-reglage="' + action + '">' + esc(titre) + '</button>'; };
+    var titre = fr ? "Régler le récepteur" : "Configure receiver";
+    var lien = lienDebut("systeme-entretien.html#config-r1", fr ? "Ouvrir l’entretien du récepteur" : "Open receiver maintenance");
+    var contenu = "", suite = "", erreur = false;
+    if (!c) {
+      if (!p || !rx || mesures(rx)) return "";
+      contenu = fr ? "Récepteur trouvé, il reste à le régler" : "Receiver found, ready to configure";
+      suite = bouton("commencer", titre);
+    } else if (c.etape === "vitesse" || c.etape === "port") {
+      var vitesse = c.etape === "vitesse";
+      var options = vitesse ? [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600].map(function (v) { return [String(v), v + (fr ? " bauds" : " baud")]; }) :
+        [["uart1", "UART1 / COM1"], ["uart2", "UART2 / COM2"]];
+      if (!vitesse && /^ublox/.test(c.modele)) options.unshift(["usb", "USB"]);
+      if (!vitesse && /^(unicore|um98)/.test(c.modele)) options.push(["usb", "COM3"]);
+      if (!vitesse && /mosaic/.test(c.modele)) options.unshift(["usb", "USB1"], ["usb2", "USB2"]);
+      var question = vitesse ? (fr ? "Quelle vitesse utilise le récepteur ?" : "Which baud rate does the receiver use?") :
+        (fr ? "Quel port du récepteur est branché ?" : "Which receiver port is connected?");
+      contenu = esc(question);
+      suite = '<select id="reglage-choix" aria-label="' + esc(question) + '"><option value="">' +
+        (fr ? "Choisir" : "Choose") + '</option>' + options.map(function (x) {
+          return '<option value="' + x[0] + '"' + (c.choix === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
+        }).join("") + '</select>' +
+        bouton("continuer", titre) + lien;
+    } else if (c.etape === "identifiants") {
+      contenu = fr ? "Le mosaic demande ses identifiants. Ils ne seront pas enregistrés." :
+        "The mosaic requires sign-in. These details will not be saved.";
+      suite = '<label>' + (fr ? "Utilisateur" : "User") + '<input id="reglage-user" autocomplete="off"></label>' +
+        '<label>' + (fr ? "Mot de passe" : "Password") + '<input type="password" id="reglage-mdp" autocomplete="off"></label>' +
+        bouton("continuer", titre) + lien;
+    } else if (c.etape === "ok" || c.etape === "deja") {
+      if (c.etape === "deja") contenu = fr ? "Le récepteur envoie déjà des mesures. Aucun réglage nécessaire." :
+        "The receiver is already sending observations. No changes needed.";
+      else {
+        contenu = fr ? "Récepteur réglé" : "Receiver configured";
+        var nombre = (rx && rx.id === c.pipeline && sats(rx).length) || c.satellites;
+        if (nombre) contenu += (fr ? " : " : ": ") + nombre + (nombre === 1 ? " satellite" : " satellites");
+        if (!c.sauvegarde) contenu += fr ? ". Le retour aux réglages d’avant n’est pas disponible pour ce modèle." :
+          ". Previous settings cannot be restored for this model.";
+      }
+    } else if (c.etape === "retabli") {
+      contenu = fr ? "Réglages d’avant rétablis et vérifiés." : "Previous settings restored and verified.";
+    } else if (c.etape === "echec") {
+      erreur = true;
+      var raisons = {
+        unknown_model: ["Modèle non reconnu.", "Receiver model not recognised."],
+        no_measurements: ["Aucune mesure reçue après l’envoi. Rien n’a été enregistré dans le récepteur.", "No observations received after configuration. Nothing was saved to the receiver."],
+        not_confirmed: ["Le réglage n’a pas été confirmé.", "Configuration was not confirmed."],
+        busy: ["Le récepteur est occupé.", "The receiver is busy."],
+        command_refused: ["Le récepteur a refusé la commande.", "The receiver refused the command."],
+        backup_failed: ["Les réglages d’avant n’ont pas pu être sauvegardés.", "Previous settings could not be backed up."],
+        bad_profile: ["Le profil conseillé ne convient pas à ce récepteur.", "The recommended profile is unsuitable for this receiver."],
+        save_failed: ["L’enregistrement dans le récepteur n’est pas confirmé.", "Saving settings to the receiver could not be confirmed."],
+        receiver: ["Le récepteur ne répond pas. Vérifiez son branchement.", "No response from the receiver. Check its connection."],
+        changed: ["Le port, la vitesse ou le récepteur a changé.", "The port, baud rate or receiver has changed."],
+        restore: ["Le retour aux réglages d’avant n’est pas confirmé.", "Restoring previous settings could not be confirmed."],
+        interrupted: ["Réglage interrompu. Vérifiez le récepteur dans Entretien.", "Configuration interrupted. Check the receiver in Maintenance."]
+      };
+      contenu = (raisons[c.code] || raisons.interrupted)[fr ? 0 : 1];
+      suite = lien;
+    } else {
+      contenu = c.etape === "retour" ? (fr ? "Retour aux réglages d’avant…" : "Restoring previous settings…") :
+        (fr ? "Réglage en cours…" : "Configuring receiver…");
+    }
+    if (c && c.sauvegarde && ["ok", "echec"].includes(c.etape)) {
+      suite += bouton("retour", fr ? "Revenir aux réglages d'avant" : "Restore previous settings");
+    }
+    return '<section class="p reglage-rx"><p role="' + (erreur ? "alert" : "status") + '">' + contenu + '</p>' + suite + '</section>';
+  }
+
+  function echecRx(c, code) { c.etape = "echec"; c.code = code || "interrupted"; }
+  function reponseRx(c, r, retour) {
+    if (!r) { echecRx(c); return; }
+    if (!retour && typeof r.backup === "string" && r.backup) c.sauvegarde = r.backup;
+    if (retour) {
+      if (r.completed && r.conform) { c.etape = "retabli"; c.sauvegarde = null; }
+      else echecRx(c, "restore");
+    } else if (r.already) c.etape = "deja";
+    else if (r.unauthorized || r.code === "login_required_mosaic") c.etape = "identifiants";
+    else if (r.code === "port_required" && r.model) { c.etape = "port"; c.modele = r.model; }
+    else if (r.completed === true && r.persist === true && (!r.verification || r.verification.ok === true)) {
+      c.etape = "ok";
+      c.satellites = Number.isInteger(r.satellites) && r.satellites > 0 ? r.satellites : null;
+    } else echecRx(c, r.code || "not_confirmed");
+  }
+  // Vérifier de nouveau à chaque clic et après la relance. La fermeture est tentée
+  // même en cas d’erreur de commande, de coupure ou de port différent.
+  async function configurer(c, o, retour, login) {
+    c.occupe = true;
+    c.etape = retour ? "retour" : "envoi";
+    o.rendre();
+    var token, reponse;
+    try {
+      var etat = await Promise.all([o.api("/api/vigie"), o.api("/api/status"), o.api("/api/settings")]);
+      var p = etat[1] && etat[1].pipelines && etat[1].pipelines[0];
+      var cible = serieInitiale(etat[2], c.pipeline);
+      if (reglageRx !== c || c.abandon || o.muet() || !stationInitiale(etat[0], etat[1]) || p.id !== c.pipeline ||
+          !cible || cible.path !== c.path || cible.baud !== c.baud) { echecRx(c, "changed"); return; }
+      if (!retour && mesures(p)) { c.etape = "deja"; return; }
+      var r = await o.api("/api/maintenance/open", { methode: "POST", corps: { pipeline: c.pipeline } });
+      token = r && r.token;
+      if (!token || c.abandon || o.muet() || !memeEntree(c, r.input) ||
+          (r.pipeline !== undefined && r.pipeline !== c.pipeline) || (r.input_index !== undefined && r.input_index !== 0)) {
+        echecRx(c, "changed"); return;
+      }
+      var corps = { input: r.input, confirm: true };
+      if (retour) { corps.backup = c.sauvegarde; corps.persist = true; }
+      else {
+        if (c.port) corps.port = c.port;
+        if (login) corps.login = login;
+      }
+      reponse = await o.api("/api/setup/receiver/" + (retour ? "restore" : "configure"),
+        { methode: "POST", codeMaintenance: token, corps: corps });
+    } catch (e) {
+      reponse = e.corps && e.code ? Object.assign({}, e.corps, { code: e.code, completed: false }) : null;
+    } finally {
+      if (token) {
+        try { await o.api("/api/maintenance/close", { methode: "POST", corps: { token: token } }); }
+        catch (_) {
+          if (!retour && reponse && typeof reponse.backup === "string") c.sauvegarde = reponse.backup;
+          echecRx(c);
+        }
+      }
+      if (c.etape === "envoi" || c.etape === "retour") reponseRx(c, reponse, retour);
+      c.occupe = false;
+      if (!c.abandon) {
+        o.rendre();
+        if (["ok", "retabli", "deja"].includes(c.etape)) o.rafraichir();
+      }
+    }
+  }
+
+  async function ajouter(c, o) {
+    c.etape = "ajout";
+    o.rendre();
+    try {
+      var etat = await Promise.all([o.api("/api/vigie"), o.api("/api/status")]);
+      var vg = etat[0], st = etat[1];
+      var x = vg && appareils(vg).find(function (x) { return x.path === c.path; });
+      if (o.muet() || c.abandon || !x || !vg.demarrage || !st || !Array.isArray(st.pipelines) || st.pipelines.length ||
+          !Array.isArray(vg.pipelines) || vg.pipelines.length || (x.baud && x.baud !== c.baud) ||
+          !(c.regler ? aRegler(x) : principal(x))) { echecRx(c, "changed"); return; }
+      var change = { op: "receiver_add", input: { kind: "serial", device: c.path, baud: c.baud }, rinex: true };
+      var r = await o.api("/api/settings/apply", { methode: "POST", corps: { change: change } });
+      if (!r || r.applied !== true) { echecRx(c, "not_confirmed"); return; }
+      if (!c.abandon) {
+        c.etape = "relance";
+        relance = { regler: c.regler, debut: Date.now() };
+      }
+    } catch (_) { echecRx(c); }
+    finally { if (!c.abandon) o.rendre(); }
+  }
+
+  window.addEventListener("pagehide", function () {
+    if (reglageRx) reglageRx.abandon = true;
+    reglageRx = null;
+    relance = null;
+  });
   function ajouterRecepteur(main, d, o) {
     main.querySelectorAll("[data-utiliser]").forEach(function (b) {
       b.addEventListener("click", function () {
         var x = appareils(d.vigie)[Number(b.dataset.utiliser)];
-        if (!x || envoiRx || relance || o.muet() || d.vigie.pipelines.length || d.status.pipelines.length) return;
-        var regler = aRegler(x);
-        if (!regler && !principal(x)) return;
-        var change = { op: "receiver_add", input: { kind: "serial", device: x.path, baud: x.baud || 115200 } };
-        if (!regler) change.rinex = true;
-        envoiRx = true;
-        erreurRx = false;
-        o.rendre();
-        o.api("/api/settings/apply", { methode: "POST", corps: { change: change } }).then(function (r) {
-          if (!r || r.applied !== true) { erreurRx = true; return; }
-          relance = { regler: regler, debut: Date.now() };
-        }, function () { erreurRx = true; }).then(function () {
-          envoiRx = false;
-          o.rendre();
-        });
+        if (!x || reglageRx || relance || o.muet() || d.vigie.pipelines.length || d.status.pipelines.length) return;
+        if (!aRegler(x) && !principal(x)) return;
+        var c = reglageRx = { pipeline: "base", path: x.path, baud: x.baud, regler: aRegler(x) };
+        if (!Number.isInteger(c.baud) || c.baud <= 0) { c.etape = "vitesse"; o.rendre(); return; }
+        ajouter(c, o);
+      });
+    });
+    var liste = main.querySelector("#reglage-choix");
+    if (liste) liste.addEventListener("change", function () {
+      if (reglageRx) reglageRx.choix = liste.value;
+    });
+    main.querySelectorAll("[data-reglage]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (o.muet() || relance || (reglageRx && reglageRx.occupe)) return;
+        var action = b.dataset.reglage, c = reglageRx;
+        if (action === "commencer" && !c && d.page.entreeReglage) {
+          reglageRx = Object.assign({}, d.page.entreeReglage);
+          configurer(reglageRx, o, false);
+        } else if (action === "retour" && c && c.sauvegarde && ["ok", "echec"].includes(c.etape)) configurer(c, o, true);
+        else if (action === "continuer" && c) {
+          if (c.etape === "identifiants") {
+            var utilisateur = main.querySelector("#reglage-user"), secret = main.querySelector("#reglage-mdp");
+            if (!utilisateur.value.trim() || !secret.value) { (!utilisateur.value.trim() ? utilisateur : secret).focus(); return; }
+            var login = { user: utilisateur.value.trim(), password: secret.value };
+            utilisateur.value = secret.value = "";
+            configurer(c, o, false, login);
+          } else if (c.etape === "port" || c.etape === "vitesse") {
+            var choix = main.querySelector("#reglage-choix");
+            if (!choix.value) { choix.focus(); return; }
+            c.choix = null;
+            if (c.etape === "vitesse") { c.baud = Number(choix.value); ajouter(c, o); }
+            else { c.port = choix.value; configurer(c, o, false); }
+          }
+        }
       });
     });
   }
@@ -683,11 +894,15 @@
     function ligne(nom, contenu, fait) {
       return '<div><dt>' + (fait ? ico("check", 18, "var(--ok)") : "") + esc(nom) + '</dt><dd>' + contenu + '</dd></div>';
     }
+    var reglage = reglageRx || pg.entreeReglage;
+    var reglable = rx && reglage && reglage.pipeline === rx.id && !mesures(rx) && reglage.etape !== "deja";
+    var attente = !!reglage || appareils(d.vigie).some(function (x) { return principal(x) || aRegler(x); });
     return '<section class="p demarrage"><h2>' + (fr ? "Pour commencer" : "Getting started") + '</h2><p>' +
       (fr ? "Dans l'ordre que vous voulez. Rien n'est envoyé tant qu'aucun caster n'est réglé."
         : "In any order. Nothing is sent until a caster is set up.") + '</p><dl>' +
-      ligne(fr ? "Récepteur" : "Receiver", premierRecepteur(lg, rx, d.vigie), !!rx) +
-      ligne("Position", !rx ? (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.") :
+      ligne(fr ? "Récepteur" : "Receiver", reglable ? esc(reglage.path) : premierRecepteur(lg, rx, d.vigie), !!rx && !reglable) +
+      ligne("Position", !rx ? (attente ? (fr ? "En attente du récepteur." : "Waiting for the receiver.") :
+        (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.")) :
         pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg, pg), pos && pos.declared) +
       ligne("Caster", casterDebut(lg, sortie, rx), sortie) + '</dl><footer>' +
       lienDebut("systeme-sauvegardes.html#choisirFichier", fr ? "J'ai déjà un fichier de réglages" : "I already have a settings file") +
@@ -717,19 +932,26 @@
       Array.isArray(st.pipelines) && Array.isArray(vg.pipelines);
     var premier = chs.find(function (p) { return !p.derived && !info(p).derived; });
     // Une coupure attendue pendant la relance ne doit pas simuler une panne.
-    if (!relance && nouvelle && appareils(vg).some(function (x) { return x.state === "added"; })) {
+    if (!relance && !reglageRx && nouvelle && appareils(vg).some(function (x) { return x.state === "added"; })) {
       relance = { debut: Date.now() };
     }
-    if (relance && Date.now() - relance.debut >= 120000) relance = null;
+    if (relance && Date.now() - relance.debut >= 120000) {
+      if (reglageRx && reglageRx.etape === "relance") echecRx(reglageRx);
+      relance = null;
+    }
     if (relance && (o.muet() || !premier || !info(premier).id)) {
       return '<section class="p reponse reponse-neutre" data-relance><h1 class="h1">' +
-        esc(VigieVue.detection(lg, { state: "added" })) + "</h1></section>";
+        esc(relance.regler ? (lg === "fr" ? "Réglage en cours…" : "Configuring receiver…") :
+          VigieVue.detection(lg, { state: "added" })) + "</h1></section>";
     }
     var neutre = demarrage && sansDiffusion;
+    var detecte = premier ? !mesures(premier) && (pg.entreeReglage || (reglageRx && reglageRx.pipeline === premier.id)) :
+      appareils(vg).some(function (x) { return principal(x) || aRegler(x); });
     var html = o.muet() ? heroMuet(lg, rel) :
-      neutre ? sansDiffuser(lg, premier, premier && info(premier)) :
+      neutre ? sansDiffuser(lg, premier, premier && info(premier), detecte) :
       nouvelle ? VigieVue.sansRecepteur(lg, lg === "fr" ? "Accueil" : "Overview") :
       hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    if (!o.muet() || (reglageRx && reglageRx.etape === "echec")) html += panneauReglage(lg, d, premier);
     if (demarrage && !vg.demarrage.masque && !o.muet()) html += pourCommencer(lg, d, premier);
     if (nouvelle) {
       if (!o.muet() && (!demarrage || vg.demarrage.masque) && appareils(vg).length) {
@@ -766,6 +988,35 @@
     return inks(svgvars(html));
   }
 
+  function diffusionPartielle(lg, d, chs, etats, nDiff) {
+    var fr = lg === "fr", arrets = chs.filter(function (_, i) { return etats[i] === "err"; });
+    if (arrets.length !== 1) return T[lg].subPartiel(nDiff, chs.length);
+    var p = arrets[0], e = entreeActive(p);
+    var i = ((d.vigie || {}).pipelines || []).find(function (x) { return x.id === p.id; }) || {};
+    var nom = i.label || p.id;
+    if (i.mountpoint && i.mountpoint !== nom) nom += " (" + i.mountpoint + ")";
+    // Une sortie coupée, une suspension ou une maintenance ne prouvent pas une panne du récepteur.
+    if (!e || p.derived || i.derived || p.suspended || e.state === "maintenance" || e.state === "disabled") {
+      return nom + (fr ? " ne diffuse pas." : " is not broadcasting.");
+    }
+    if (recoit(p)) return nom + (fr ? " reçoit des données mais ne diffuse plus : vérifiez ses sorties." :
+      " is receiving data but is not broadcasting — check its outputs.");
+    var maintenant = nb(d.status.now_ms) || Date.now();
+    var ms = [e.last_frame_ms, e.state_since_ms].find(function (v) { return nb(v) > 0 && v <= maintenant; });
+    var depuis = "";
+    if (ms !== undefined) {
+      var dateArret = new Date(ms), jour = new Date(maintenant);
+      var heure = fr ? dateArret.getHours() + " h " + deux(dateArret.getMinutes()) : heureMinute(dateArret);
+      if (dateArret.toDateString() !== jour.toDateString()) {
+        heure = (fr ? "le " : "") + date(ms, lg) + (fr ? " à " : " at ") + heure;
+      }
+      depuis = (fr ? " depuis " : " since ") + heure;
+    }
+    var usb = /usb|ttyACM/i.test(e.device || e.label || "");
+    if (fr) return nom + " ne donne plus rien" + depuis + " : vérifiez " + (usb ? "son câble USB." : "sa connexion.");
+    return nom + " has sent no data" + depuis + " — check its " + (usb ? "USB cable." : "connection.");
+  }
+
   function hero(lg, d, etat, chs, etats, nDiff, sans, al, pts) {
     var t = T[lg], st = d.status || {};
     var col = { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
@@ -773,10 +1024,12 @@
     var mot = { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
     var n = chs.length, rov = chs.reduce(function (s, p) { return s + clients(p); }, 0);
     var h1, sub;
-    if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg), rov); }
+    if (nDiff > 0 && nDiff < n) {
+      h1 = etat === "alerte" ? t.h1warn(Math.max(al.length, 1)) : t.h1ok;
+      sub = diffusionPartielle(lg, d, chs, etats, nDiff);
+    } else if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg), rov); }
     else if (etat === "alerte") {
       var titres = al.map(function (x) { return String(x.title || "") + "."; }).join(" ");
-      if (nDiff < n) { titres = t.subPartiel(nDiff, n) + (titres ? " " + titres : ""); }
       h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
     } else { h1 = t.h1err; sub = t.subErr(n, sans); }
     var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
@@ -1288,7 +1541,16 @@
     if (relance && !o.muet() && !main.querySelector("[data-relance]")) {
       var regler = relance.regler;
       relance = null;
-      if (regler) { location.assign("systeme-entretien.html#config-r1"); return; }
+      var c = reglageRx;
+      if (c && c.etape === "relance") {
+        if (regler) {
+          c.etape = "envoi";
+          Promise.resolve().then(function () { if (!c.abandon && reglageRx === c) configurer(c, o, false); });
+        } else {
+          reglageRx = null;
+          Promise.resolve().then(o.rendre);
+        }
+      }
     }
     ajouterRecepteur(main, d, o);
     var masquer = main.querySelector("[data-masquer-debut]");
