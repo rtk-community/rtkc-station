@@ -40,6 +40,7 @@ LOTS = re.compile(r"\b[Ll]" + r"ots? [A-H]\b")
 IGNORES = {".git", "target"}
 
 LIEN = re.compile(r"!?\[[^\[\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
+IMAGE_LIEE = re.compile(r"\[\s*!\[[^\[\]]*\]\([^)]+\)\s*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 DEF = re.compile(r"(?m)^[ ]{0,3}\[([^\]]+)\]:[ \t]*(\S+)")
 HTML = re.compile(r"""(?:href|src)\s*=\s*["']([^"']+)["']""", re.I)
 TITRE = re.compile(r"(?m)^(#{1,6})[ \t]+(.+?)[ \t]*$")
@@ -63,7 +64,7 @@ def texte(p):
         return None
     if b"\0" in b[:8192]:
         return None  # binaire
-    return b.decode("utf-8", errors="replace")
+    return b.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def ancre_de(titre):
@@ -71,7 +72,7 @@ def ancre_de(titre):
     titre = re.sub(r"`([^`]*)`", r"\1", titre)
     titre = re.sub(r"<[^>]+>", "", titre).lower()
     garde = "".join(c if (c.isalnum() or c in " _-") else (" " if c.isspace() else "") for c in titre)
-    return re.sub(r"[ \t_]+", "-", garde).strip("-")
+    return garde.strip().replace(" ", "-")
 
 
 def ancres(t):
@@ -92,6 +93,7 @@ def liens_morts(racine, pages):
         ici = ancres(t)
         brut = BLOC.sub("", t)
         cibles = [m.group(1) for m in LIEN.finditer(brut)] + [m.group(2) for m in DEF.finditer(brut)]
+        cibles += IMAGE_LIEE.findall(brut)
         cibles += HTML.findall(brut)
         for url in cibles:
             u = url.strip().strip("<>")
@@ -179,6 +181,11 @@ def essai():
     zone = "docs/gem" + "ini"
     cas = {
         "propre": {},
+        "image liée": {"img.md": "[![miniature](README.md)](absent.md)\n"},
+        "image absente": {"img.md": "[![miniature](absente.png)](README.md)\n"},
+        "espaces": {"titre.md": "# A : B\n\n[ok](#a--b)\n"},
+        "ancre proche": {"titre.md": "# A : B\n\n[erreur](#a-b)\n"},
+        "souligné": {"titre.md": "# A_B\n\n[ok](#a_b)\n"},
         "noms": {"a.txt": f"voir {nom_interdit}\n"},
         "salle": {"b.md": f"# B\n\nNe pas lire `{zone}/`.\n"},
         "chemin": {f"{zone}/c.txt": "x\n"},
@@ -195,6 +202,8 @@ def essai():
     attendu = {"propre": (0, 0, 0, 0), "noms": (1, 0, 0, 0), "salle": (0, 1, 0, 0), "chemin": (0, 1, 0, 0),
                "lien": (0, 0, 1, 0), "ancre": (0, 0, 1, 0), "mission": (0, 0, 0, 1),
                "fichier de mission": (0, 0, 0, 1), "agent": (0, 0, 0, 1), "lot": (0, 0, 0, 1),
+               "image liée": (0, 0, 1, 0), "image absente": (0, 0, 1, 0),
+               "espaces": (0, 0, 0, 0), "ancre proche": (0, 0, 1, 0), "souligné": (0, 0, 0, 0),
                "ordinaire": (0, 0, 0, 0)}
     fautes = 0
     for nom, ajouts in cas.items():
