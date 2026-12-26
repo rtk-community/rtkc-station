@@ -157,7 +157,7 @@ fuzz-station-chaines: $(SRVIGIE_C)
 	@mkdir -p $(SCBUILD)/fuzz
 	@set -e; for c in $(SCFUZZ_CIBLES); do \
 	  k=$$(echo "$(SCFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-chaines/fuzz/fz_chaines.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-chaines/fuzz/fz_chaines.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_restauration.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SCBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SCBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SCBUILD)/fuzz/ -print_final_stats=1 $(SCBUILD)/fuzz/corpus-$$c station-chaines/fuzz/graines/$$c \
