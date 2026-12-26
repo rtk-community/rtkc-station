@@ -211,6 +211,18 @@ int main(void)
     CHECK(cfg.has_notify && cfg.notify.quiet_s == 45 && cfg.notify.email_user && cfg.notify.telegram_chat_id &&
           !strcmp(cfg.notify.email_user, "b@example.invalid") && !strcmp(cfg.notify.telegram_chat_id, "874569012"));
     st_config_free(&cfg);
+    /* La page locale ne garde que les champs masqués qui n'ont pas été touchés. */
+    apply("{\"op\":\"notify_set\",\"telegram_chat_id\":null,\"keep_email_user\":true,"
+          "\"email_to\":\"a@example.invalid\",\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(!cfg.notify.telegram_chat_id && !cfg.notify.telegram_token_file &&
+          cfg.notify.email_user && cfg.notify.email_password_file);
+    st_config_free(&cfg);
+    apply("{\"op\":\"notify_set\",\"email_user\":null,\"email_to\":\"a@example.invalid\","
+          "\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(!cfg.notify.email_user && !cfg.notify.email_password_file && cfg.notify.email_to);
+    st_config_free(&cfg);
     printf("Réglages de démarrage : %zu contrôles OK\n", checks);
     return 0;
 }

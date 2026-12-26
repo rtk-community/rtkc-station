@@ -517,7 +517,52 @@ async function positionConfirmee(pr, st, page, id) {
   }
 }
 
+// Vue locale sans session. Les deux canaux masqués et leurs envois restent
+// dans le navigateur. Le banc reglages-demarrage.c vérifie la relecture du fichier.
+async function canauxMasques(nav, st) {
+  const local = { url: st.url };
+  const pr = await ouvrir(nav, local);
+  try {
+    const set = (await st.http('GET', '/api/settings', undefined, { session: false })).j;
+    const c = { telegram_chat_id_masked: true, telegram_token: true, email_user_masked: true, email_password: true,
+      email_to: 'a@essai.invalid', email_smtp: 'smtp://127.0.0.1:9', quiet_s: 300, resolved: true, min_level: 'warning' };
+    set.notify = { channels: c };
+    await pr.route('**/api/settings', r => r.fulfill({ json: set }));
+    const envois = [];
+    await pr.route('**/api/settings/apply', r => {
+      const ch = r.request().postDataJSON().change;
+      envois.push(ch);
+      c.telegram_chat_id_masked = !!ch.keep_telegram_chat_id;
+      c.email_user_masked = !!ch.keep_email_user;
+      c.quiet_s = ch.quiet_s;
+      return r.fulfill({ json: { applied: true, what: 'alertes' } });
+    });
+    const soumettre = async (nom, valeur, vider) => {
+      const b = await aller(pr, local, 'reglages-station.html');
+      const el = b.locator(nom);
+      if (vider) eq(await el.inputValue(), '', 'Station : identifiant masqué sans session');
+      await el.fill(valeur);
+      if (vider) await el.fill('');
+      const avant = envois.length;
+      await b.locator('[data-ra="canaux"]').click();
+      await b.locator('[data-message="canaux"]').filter({ hasText: /Enregistré|Rien|Aucun/ }).waitFor();
+      eq(envois.length, avant + 1, 'Station : une modification envoyée depuis la vue locale');
+      return envois[avant];
+    };
+    const delai = await soumettre('[data-k="n:quiet_s"]', '45', false);
+    ok(delai.keep_telegram_chat_id && delai.keep_email_user, 'Station : champs masqués intacts après modification du délai');
+    const tg = await soumettre('[data-form="canaux"] [data-f="telegram_chat_id"]', '123456', true);
+    eq([tg.telegram_chat_id, tg.keep_telegram_chat_id, tg.keep_email_user], [null, undefined, true],
+      'Station : retrait de Telegram seul sans session');
+    const mail = await soumettre('[data-form="canaux"] [data-f="email_user"]', 'a@essai.invalid', true);
+    eq([mail.email_user, mail.keep_email_user, mail.email_to], [null, undefined, c.email_to],
+      'Station : retrait du compte SMTP seul sans session');
+    await sansFaute(pr, 'Alertes locales');
+  } finally { await pr.ctx.close(); }
+}
+
 async function pageStation(nav, st) {
+  await canauxMasques(nav, st);
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-station.html');
   const set = await st.lire('/api/settings');

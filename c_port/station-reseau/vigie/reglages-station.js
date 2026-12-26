@@ -354,8 +354,11 @@
           if (v !== null || !/_token$|_password$/.test(k)) { ch[k] = v; } // jeton vide : inchangé
         });
       }
-      if (c.email_user_masked && !ch.email_user && ch.email_to) { ch.keep_email_user = true; }
-      if (c.telegram_chat_id_masked && !ch.telegram_chat_id) { ch.keep_telegram_chat_id = true; }
+      // Un champ masqué est vide à l'affichage. Le vider après saisie
+      // retire le compte, sans changer l'autre canal.
+      function intact(k) { return !saisi || !Object.prototype.hasOwnProperty.call(saisieCanaux, k); }
+      if (c.email_user_masked && intact("email_user") && ch.email_to) { ch.keep_email_user = true; }
+      if (c.telegram_chat_id_masked && intact("telegram_chat_id")) { ch.keep_telegram_chat_id = true; }
       return ch;
     };
     var alertesChangees = function () { return JSON.stringify(notif(true)) !== JSON.stringify(notif(false)); };
@@ -371,6 +374,8 @@
         return VR.appliquer(oa, lg, [ch], function () {
           var c = Object.assign({}, canaux(d));
           Object.keys(ch).forEach(function (k) { if (/_token$|_password$/.test(k)) { c[k] = true; } else if (k !== "op") { c[k] = ch[k]; } });
+          c.email_user_masked = !!ch.keep_email_user;
+          c.telegram_chat_id_masked = !!ch.keep_telegram_chat_id;
           set.notify = Object.assign({}, set.notify, { channels: c });
           Object.keys(soumisC).forEach(function (k) { if (saisieCanaux[k] === soumisC[k]) { delete saisieCanaux[k]; } });
           return VR.ranger(soumis, "n:") && !Object.keys(saisieCanaux).length;
