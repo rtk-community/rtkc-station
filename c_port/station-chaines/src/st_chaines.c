@@ -53,6 +53,9 @@
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
+#include "st_fin.h"
+#include "st_profil.h"
+#include "st_table.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
@@ -118,6 +121,10 @@ typedef struct {
 } bcast;
 
 struct bsub {
+    const st_shaper *filter;
+    struct event *release;
+    bframe *tail;
+    st_fin_key tail_key;
     bsub *prev, *next;
     bcast *ch;
     bframe **q;
@@ -170,6 +177,8 @@ static void bsub_free(bsub *s)
         s->head = (s->head + 1) % s->ch->cap;
         s->len--;
     }
+    if (s->release) event_free(s->release);
+    bf_unref(s->tail);
     event_free(s->ev);
     free(s->q);
     free(s);
@@ -189,6 +198,73 @@ static bframe *bsub_pop(bsub *s, uint64_t *lagged)
 }
 
 
+/* Une référence par abonné. La trame retenue peut rester partagée jusqu'au
+ * moment où cette destination seule doit refermer son époque. */
+static void enqueue(bsub *s, bframe *f)
+{
+    if (s->len == s->ch->cap) {
+        bf_unref(s->q[s->head]);
+        s->head = (s->head + 1) % s->ch->cap;
+        s->len--;
+        s->lagged++;
+    }
+    s->q[(s->head + s->len) % s->ch->cap] = f;
+    s->len++;
+    event_active(s->ev, EV_TIMEOUT, 0);
+}
+
+static void release_tail(bsub *s, bool close_epoch)
+{
+    bframe *f = s->tail;
+    if (!f) return;
+    s->tail = nullptr;
+    event_del(s->release);
+    if (close_epoch) {
+        bframe *copy = malloc(sizeof *copy + f->n + 1);
+        if (copy) {
+            memcpy(copy, f, sizeof *copy + f->n);
+            copy->refs = 1;
+            bf_unref(f);
+            f = copy;
+            st_fin_close(f->p, f->n);
+        }
+    }
+    enqueue(s, f);
+}
+
+static void release_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    release_tail(arg, false);
+}
+
+static void deliver(bsub *s, bframe *f)
+{
+    const st_shaper *filter = s->filter;
+    if (filter) {
+        st_fin_key key = st_fin_read(f->p, f->n);
+        uint16_t t = gc_frame_msg_type(f->p, f->n);
+        bool pass = st_filter_passes(filter->drop, filter->nd, filter->keep, filter->nk, t);
+        if (s->tail) {
+            bool same = s->tail->voisine == f->voisine && f->t - s->tail->t < ST_FIN_MS &&
+                        st_fin_same(s->tail_key, key);
+            if (!same || pass || !key.more) release_tail(s, same && !pass && !key.more);
+        }
+        if (!pass) {
+            bf_unref(f);
+            return;
+        }
+        if (key.more) {
+            s->tail = f;
+            s->tail_key = key;
+            timer_in(s->release, ST_FIN_MS);
+            return;
+        }
+    }
+    enqueue(s, f);
+}
+
 static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_rewrite *voisine)
 {
     if (!ch->head) return;
@@ -201,17 +277,7 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_r
     f->t = mono_ms();
     f->voisine = voisine;
     memcpy(f->p, p, n);
-    for (bsub *s = ch->head; s; s = s->next) {
-        if (s->len == ch->cap) {
-            bf_unref(s->q[s->head]);
-            s->head = (s->head + 1) % ch->cap;
-            s->len--;
-            s->lagged++;
-        }
-        s->q[(s->head + s->len) % ch->cap] = f;
-        s->len++;
-        event_active(s->ev, EV_TIMEOUT, 0);
-    }
+    for (bsub *s = ch->head; s; s = s->next) deliver(s, f);
 }
 
 /* Date de la plus vieille trame en attente dans la file d'un abonné ; faux si la file est vide. */
@@ -310,6 +376,9 @@ typedef struct out_rt {
     char *err;
     struct event *timer, *wtimer, *idle;
     /* source NTRIP */
+    bcast adapted;
+    st_rate *rate;
+    struct event *rate_timer;
     st_shaper shaper;
     bool has_shaper;
     st_ntrip_ep ep;
@@ -339,6 +408,7 @@ typedef struct out_rt {
     client *clients;
     size_t n_clients, pending;
     st_lc_settings lc;
+    st_table *table;
     ge_ds lc_user, lc_pw;
     st_lc_attempts att;
     /* série */
@@ -1117,6 +1187,61 @@ static int osnma_copie(pipe_rt *pr, uint8_t *p, size_t n, uint8_t **own, uint8_t
     return 1; /* PASS, ou mémoire épuisée : la trame passe telle quelle (on ne coupe pas pour une panne) */
 }
 
+static bcast *destination(out_rt *o)
+{
+    return o->adapted.cap ? &o->adapted : &o->pr->btx;
+}
+
+/* Le caster local a un flux commun à ses rovers. Pour une source, conserver
+ * les types d'origine tant que les filtres de la destination n'ont pas joué. */
+static void dispatch(void *arg, const uint8_t *f, size_t n, const void *source)
+{
+    out_rt *o = arg;
+    gc_frame compact;
+    if (o->o->kind == ST_OUT_NTRIP_CASTER && (o->o->msm_profile & 1) && st_to_msm4(f, n, &compact)) {
+        f = compact.raw;
+        n = compact.len;
+    }
+    if (o->table) {
+        /* Évaluer la copie sortante, y compris sans rover. Une copie de la
+         * porte évite de changer la décision appliquée aux connexions. */
+        st_osnma_gate gate = o->pr->og;
+        st_osnma_settings settings;
+        st_osnma_current(&settings);
+        const st_input_status *in = st_osnma_input_of(o->pr->ps);
+        uint8_t *copy = nullptr;
+        size_t len = 0;
+        int decision = ST_GATE_PASS;
+        if (settings.actif && settings.bloquer)
+            decision = st_osnma_gate_frame(&gate, f, n, in ? &in->osnma : nullptr, &settings,
+                                           st_now_ms(), &copy, &len);
+        if (decision != ST_GATE_DROPPED)
+            st_table_note(o->table, copy ? copy : f, copy ? len : n, mono_ms(), source);
+        free(copy);
+    }
+    bcast_send(&o->adapted, f, n, source);
+}
+
+static void rate_timeout(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    out_rt *o = arg;
+    st_rate_flush(o->rate, dispatch, o);
+}
+
+static void adapt(out_rt *o, const uint8_t *f, size_t n, const st_station_rewrite *source)
+{
+    if (!o->rate) {
+        dispatch(o, f, n, source);
+        return;
+    }
+    uint64_t now = mono_ms();
+    st_rate_feed(o->rate, f, n, now, source, dispatch, o);
+    if (o->rate->count) timer_in(o->rate_timer, ST_FIN_MS - (now - o->rate->since));
+    else event_del(o->rate_timer);
+}
+
 static void route_emit(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
@@ -1125,6 +1250,8 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
     st_rtcm_mark(&pr->produced, t);
     st_rtcm_made(&pr->seen, t, (int64_t)mono_ms());
     bcast_send(&pr->btx, f, n, st_mode_herite() ? nullptr : st_router_voisine(pr->router));
+    for (size_t j = 0; j < pr->p->n_outputs; j++)
+        if (pr->outs[j].adapted.cap) adapt(pr->outs + j, f, n, st_router_voisine(pr->router));
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
@@ -1431,6 +1558,11 @@ static void src_idle(evutil_socket_t fd, short what, void *arg)
 
 static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
 {
+    gc_frame compact;
+    if ((o->o->msm_profile & 1) && st_to_msm4(p, n, &compact)) {
+        p = compact.raw;
+        n = compact.len;
+    }
     event_del(o->idle);
     o->rtcm.current = gc_frame_msg_type(p, n);
     struct evbuffer *ob = bufferevent_get_output(st_ntrip_conn_bev(o->conn));
@@ -1637,7 +1769,12 @@ static void src_wait(out_rt *o)
 {
     o->st->state = "waiting_data";
     o->st->has_next_retry_ms = false;
-    o->sub = bsub_new(o->pr->c->base, &o->pr->btx, src_sub_cb, o);
+    o->sub = bsub_new(o->pr->c->base, destination(o), src_sub_cb, o);
+    const st_shaper *sh = &o->shaper;
+    if (o->sub && !st_mode_herite() && st_fin_filter(sh->drop, sh->nd, sh->keep, sh->nk)) {
+        o->sub->release = evtimer_new(o->pr->c->base, release_cb, o->sub);
+        if (o->sub->release) o->sub->filter = sh;
+    }
 }
 
 static void src_start(out_rt *o)
@@ -1750,7 +1887,7 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
                      k->v2 ? "2" : "1");
         info(m.s ? m.s : "");
         ge_ds_free(&m);
-        k->sub = bsub_new(o->pr->c->base, &o->pr->btx, cl_sub_cb, k);
+        k->sub = bsub_new(o->pr->c->base, destination(o), cl_sub_cb, k);
         if (!k->sub) {
             client_free(k);
             return;
@@ -1920,7 +2057,7 @@ static void lc_head(struct bufferevent *bev, void *arg)
     /* comparaisons sur toute la longueur : un chemin à octet nul ne vaut jamais « /<point> » */
     if (!(rq.path_len == want.len && memcmp(rq.path, want.s, want.len) == 0)) {
         if ((rq.path_len == 1 && rq.path[0] == '/') || !rq.v2)
-            st_lc_sourcetable_response(&resp, &o->lc, rq.v2);
+            st_table_response(&resp, &o->lc, rq.v2, o->table, mono_ms());
         else
             st_lc_simple(&resp, true, "404 Not Found", "");
         lc_reply(k, resp.s, resp.len, 3);
@@ -2038,7 +2175,7 @@ static void on_accept(struct evconnlistener *l, evutil_socket_t fd, struct socka
     st_ds_printf(&m, "serveur tcp %s : client %s", o->o->listen, k->peer);
     info(m.s ? m.s : "");
     ge_ds_free(&m);
-    k->sub = bsub_new(o->pr->c->base, &o->pr->btx, cl_sub_cb, k);
+    k->sub = bsub_new(o->pr->c->base, destination(o), cl_sub_cb, k);
     if (!k->sub) client_free(k);
 }
 
@@ -2180,6 +2317,7 @@ static void server_start(out_rt *o)
         ge_ds_free(&e);
         const st_pipeline *p = o->pr->p;
         o->lc = (st_lc_settings){.mountpoint = out->mountpoint, .name = p->id};
+        if (out->auto_description) o->table = calloc(1, sizeof *o->table);
         if (s == 1) {
             o->lc.user = out->user;
             o->lc.password = o->lc_pw.s ? o->lc_pw.s : "";
@@ -2558,6 +2696,11 @@ static void rinex_start(out_rt *o)
 static void out_start(out_rt *o)
 {
     st_chaines *c = o->pr->c;
+    if (o->o->msm_profile || o->o->kind == ST_OUT_NTRIP_CASTER) o->adapted.cap = BTX_CAP;
+    if (o->o->msm_profile & 2) {
+        o->rate_timer = evtimer_new(c->base, rate_timeout, o);
+        if (o->rate_timer) o->rate = calloc(1, sizeof *o->rate);
+    }
     switch (o->o->kind) {
     case ST_OUT_NTRIP: src_start(o); break;
     case ST_OUT_TCP_SERVER:
@@ -2919,6 +3062,10 @@ void st_chaines_free(st_chaines *c)
             if (o->wtimer) event_free(o->wtimer);
             if (o->idle) event_free(o->idle);
             if (o->fr.ev) event_free(o->fr.ev);
+            if (o->rate_timer) event_free(o->rate_timer);
+            free(o->table);
+            free(o->rate);
+            bcast_close(&o->adapted);
             if (o->has_shaper) st_shaper_free(&o->shaper);
             free(o->rtcm.stats);
             free(o->first);

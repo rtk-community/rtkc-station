@@ -4,6 +4,7 @@
 #include "station/st_version.h"
 #include "station/st_provenance.h"
 #include "station/st_lcaster.h"
+#include "st_table.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -114,13 +115,17 @@ static void clean(ge_ds *d, const char *t)
     for (; *t; t++) ge_ds_ch(d, (*t == ';' || *t == '\r' || *t == '\n') ? ' ' : *t);
 }
 
-void st_lc_sourcetable(ge_ds *d, const st_lc_settings *s)
+static void describe(ge_ds *d, const st_lc_settings *s, const st_table *table, uint64_t now)
 {
     double lat = s->has_approx ? s->lat : 0.0, lon = s->has_approx ? s->lon : 0.0;
     ge_ds_cat(d, "STR;");
     clean(d, s->mountpoint);
     ge_ds_ch(d, ';');
     clean(d, s->name);
+    if (table) {
+        st_table_describe(d, s, table, now);
+        return;
+    }
     /* Réseau et générateur : nouveau nom dans le programme unique (décision du 17/12/2026). */
     st_ds_printf(d, ";RTCM 3.3;;2;GNSS;%s;FRA;", st_prov_texte("RTK Community", "RTKC"));
     ge_ds_fixed(d, lat, 0, 1);
@@ -129,10 +134,17 @@ void st_lc_sourcetable(ge_ds *d, const st_lc_settings *s)
     st_ds_printf(d, ";0;0;%s;none;%s;N;0;\r\nENDSOURCETABLE\r\n", st_prov_texte("Station de RTK Community", "RTKC Station"), s->user ? "B" : "N");
 }
 
+void st_lc_sourcetable(ge_ds *d, const st_lc_settings *s) { describe(d, s, nullptr, 0); }
+
 void st_lc_sourcetable_response(ge_ds *d, const st_lc_settings *s, bool v2)
 {
+    st_table_response(d, s, v2, nullptr, 0);
+}
+
+void st_table_response(ge_ds *d, const st_lc_settings *s, bool v2, const st_table *table, uint64_t now)
+{
     ge_ds body = {0};
-    st_lc_sourcetable(&body, s);
+    describe(&body, s, table, now);
     if (v2)
         st_ds_printf(d,
                      "HTTP/1.1 200 OK\r\nNtrip-Version: Ntrip/2.0\r\nServer: %s\r\nContent-Type: "
