@@ -2,15 +2,6 @@
  "_lisez_moi": "Écarts voulus de la Station C, déclarés pour les bancs figés (tools/banc_gel.py, c_port/docs/station-sortie-du-rust.md, étape 4). Ce fichier est À PART des références figées du Rust (station/gel-bancs) : il ne décrit que ce que les bancs jugent autrement que « même valeur que le Rust », n'entre pas dans les SHA-256 du LISEZ-MOI.md et se lit à chaque passage figé (geler et gel). Chaque entrée dit le banc, le genre de mise de côté, son nom (celui que le banc donne), sa raison et sa source. Le banc écrit chaque entrée qu'il applique, jamais en silence ; une mise de côté sans entrée, ou une entrée que le rejeu du C ne sert jamais, est un défaut. Une entrée se retire dès que le C n'a plus l'écart ; on n'y met jamais un défaut du C. Genres : « propre au C » (partie du banc jouée sur le C seul : pas jouée au gel, jugée en direct au rejeu, les deux places du C doivent être d'accord), « fait du Rust » (point qui ne dit quelque chose que du Rust, comme « route absente du Rust » : jugé sur la référence seule), « jugé en direct » (point que le banc côte à côte comparait déjà au corps du C), « masque » (motif tiré à chaque passage, remplacé aux deux temps et aux deux places), « clé propre à la machine » et « rapport propre à la machine » (valeurs de la machine du banc).",
  "declarations": [
   {
-   "bancs": [
-    "test-lecture-position"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-lecture-position",
-   "raison": "Les hauteurs d’antenne et les repères ambigus ne sont plus attribués à la position. La lecture vérifie les angles et les unités.",
-   "source": "station/controle/lecture.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "propre au C",
    "nom": "vigie_c",

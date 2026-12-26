@@ -35,5 +35,20 @@ int main(void)
     check("ligne de base", "% RTKPOST\n% e-baseline(m) n-baseline(m) u-baseline(m)\n2026/12/01 00:00 1 2 3 1", false,0,0,0,false);
     check("dms", "% RTKPOST\n% latitude(d'\") longitude(d'\") height(m)\n2026/12/01 00:00 48 30 0 2 0 0 20 1", false,0,0,0,false);
     check("degrés", "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n2026/12/01 00:00 48 2 3 1", true,48,2,3,false);
+    check("même ligne","Latitude: 48.5 N Longitude: 2.5 E\nEll. height: 170.5",true,48.5,2.5,170.5,false);
+    check("ell abrégé","Lat: 48\nLon: 2\nHauteur ell.: 170.5",true,48,2,170.5,false);
+    check("ell isolé","Lat: 48\nLon: 2\nh ell: 170.5",true,48,2,170.5,false);
+    check("sigma","Lat: 48\nLon: 2\nEllipsoidal height (m): 170.5 sigma 0.01",true,48,2,170.5,false);
+    const char *names[]={"ITRF2020 (IGS20)","ITRF2014 IGb14","RGF93 v2b (ETRS89)","RGF93 ETRF2000"};
+    for(size_t j=0;j<4;j++){
+        char buf[192];
+        snprintf(buf,sizeof buf,"%s\nLat: 48\nLon: 2\n%s: 100",names[j],j%2?"Hauteur":"Height");
+        st_pr_parsed p;
+        const char *err;
+        if(st_pr_parse(buf,strlen(buf),&p,&err)!=ST_PR_OK) {errors++; continue;}
+        if(!p.frame.some || !p.missing_height || p.has_llh || p.has_ecef ||
+           p.llh[0]!=48 || p.llh[1]!=2 || !p.n_warnings) errors++;
+        st_pr_free(&p);
+    }
     return errors ? 1 : 0;
 }

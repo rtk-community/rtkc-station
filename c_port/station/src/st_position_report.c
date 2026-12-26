@@ -161,14 +161,16 @@ static const char *frame_of(ctx *c, ge_sv text)
     };
     ge_ds up = upper(c, text);
     const char *r = nullptr;
+    static const int family[14] = {0,0,2,3,0,5,5,7,7,9,10,11,12,12};
+    int selected = -1;
     for (int k = 0; k < 14; k++) {
         if (!contains(dsv(&up), K[k][0])) continue;
-        if (r && strcmp(r, K[k][1])) {
+        if (selected >= 0 && family[selected] != family[k]) {
             /* Un rapport à deux repères ne permet pas de choisir par priorité. */
             r = nullptr;
             break;
         }
-        r = K[k][1];
+        if (!r) { r = K[k][1]; selected = k; }
     }
     ge_ds_free(&up);
     return r;
@@ -189,6 +191,10 @@ static bool angle(ctx *c, ge_sv s, bool latitude, double *out)
 {
     ge_ds up = upper(c, s);
     ge_sv u = dsv(&up);
+    size_t stop = find(u,0,"SIGMA");
+    if (stop < u.n) u.n=stop;
+    stop = find(u,0,"LON");
+    if (latitude && stop < u.n) u.n=stop;
     int direction = 0;
     bool ok = true;
     /* Une lettre de direction peut toucher le nombre, jamais une autre lettre.
@@ -197,8 +203,9 @@ static bool angle(ctx *c, ge_sv s, bool latitude, double *out)
         char ch = u.p[i];
         if (!ch || !strchr("NSWEO", ch) || (i && letter(u.p[i-1])) ||
             (i+1 < u.n && letter(u.p[i+1]))) continue;
-        if (latitude != (ch == 'N' || ch == 'S') || direction) ok = false;
-        direction = ch == 'S' || ch == 'W' || ch == 'O' ? -1 : 1;
+        int sign = ch == 'S' || ch == 'W' || ch == 'O' ? -1 : 1;
+        if (latitude != (ch == 'N' || ch == 'S') || (direction && direction != sign)) ok = false;
+        direction = sign;
         up.s[i] = ' ';
     }
     double *v;
@@ -880,10 +887,21 @@ static st_pr_status rtklib(ctx *c, ge_sv text, st_pr_parsed *p, const char **err
 }
 
 /* ---- Générique --------------------------------------------------------------------------- */
+static bool ell_label(ge_sv s)
+{
+    for (size_t j = 0; j + 3 <= s.n; ++j) {
+        if (s.p[j]==':' || s.p[j]=='=') break;
+        if ((j==0 || !letter(s.p[j-1])) && !memcmp(s.p+j,"ELL",3) &&
+            (j+3==s.n || !letter(s.p[j+3]))) return true;
+    }
+    return false;
+}
+
 static st_pr_status generic(ctx *c, ge_sv text, st_pr_parsed *p, const char **err)
 {
     size_t nl;
     ge_sv *lines = split_lines(c, text, &nl);
+    bool unspecified = false;
     p->service = "generic";
     ge_ds_cat(&p->service_name, "rapport collé");
     const char *f = frame_of(c, text);
@@ -900,13 +918,29 @@ static st_pr_status generic(ctx *c, ge_sv text, st_pr_parsed *p, const char **er
                 hla = (after(c, l, "LATITUDE", &a) || after(c, l, "LAT", &a)) && angle(c, a, true, &la);
             if (!hlo && contains(up, "LON"))
                 hlo = (after(c, l, "LONGITUDE", &a) || after(c, l, "LON", &a)) && angle(c, a, false, &lo);
-            if (!hh && (contains(up, "ELLIPSO") || starts(ge_sv_trim_start(up), "HELL")) &&
-                !contains(up, "ANTENN") && !contains(up, "SIGMA")) {
-                size_t at = find(l, 0, ":");
-                if (at == SIZE_MAX) at = find(l, 0, "=");
-                hh = at != SIZE_MAX && first_num(c, ge_sv_of(l.p + at + 1, l.n - at - 1), &h);
+            if (!hh && !contains(up,"ANTENN") && !starts(ge_sv_trim_start(up),"SIGMA")) {
+                size_t at = find(l,0,":");
+                if(at==SIZE_MAX) at=find(l,0,"=");
+                double number;
+                if(at!=SIZE_MAX && first_num(c,ge_sv_of(l.p+at+1,l.n-at-1),&number)) {
+                    if (contains(up,"ELLIPSO") || ell_label(up) || starts(ge_sv_trim_start(up),"HELL")) {
+                        h=number;
+                        hh=true;
+                    } else if (starts(ge_sv_trim_start(up),"HAUTEUR") || starts(ge_sv_trim_start(up),"HEIGHT")) {
+                        unspecified=true;
+                    }
+                }
             }
             ge_ds_free(&upd);
+        }
+        if (hla && hlo && !hh && unspecified && fabs(la)<=90 && fabs(lo)<=180) {
+            p->missing_height=true;
+            p->llh[0]=la;
+            p->llh[1]=lo;
+            p->point="unknown";
+            warn_c(p,"Latitude et longitude conservées. Seule la hauteur ellipsoïdale reste à préciser.");
+            free(lines);
+            return ST_PR_OK;
         }
         if (hla && hlo && hh && la >= -90.0 && la <= 90.0 && lo >= -180.0 && lo <= 180.0) {
             p->has_llh = true;
@@ -997,7 +1031,13 @@ void st_pr_json(ge_ds *d, const st_pr_parsed *p)
     ge_json_key(d, "ecef", false);
     j_arr3(d, p->has_ecef, p->ecef);
     ge_json_key(d, "llh", false);
-    j_arr3(d, p->has_llh, p->llh);
+    if(p->missing_height) {
+        ge_ds_ch(d,'[');
+        ge_json_f64(d, p->llh[0]);
+        ge_ds_ch(d, ',');
+        ge_json_f64(d, p->llh[1]);
+        ge_ds_cat(d, ",null]");
+    } else j_arr3(d, p->has_llh, p->llh);
     ge_json_key(d, "sigma_neu_m", false);
     j_arr3(d, p->has_sigma, p->sigma_neu_m);
     ge_json_key(d, "antenna", false);

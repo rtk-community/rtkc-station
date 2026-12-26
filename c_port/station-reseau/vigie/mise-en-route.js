@@ -241,7 +241,7 @@
   }
   function comprisHtml(t, p) {
     var deg = function (v) { return fx(v, 9) + "°"; };
-    var llh = function (l) { return deg(l[0]) + " · " + deg(l[1]) + " · h " + fx(l[2], 4) + " m"; };
+    var llh = function (l) { return deg(l[0]) + " · " + deg(l[1]) + (l[2] === null ? "" : " · h " + fx(l[2], 4) + " m"); };
     var h = SM.kv([
       [t.service, p.service_name + (p.software ? " · " + p.software : "") + (p.computed_on ? " · " + t.calculDu(p.computed_on) : "")],
       [t.repereEpoque, (p.frame || t.nonIndique) + " · " + (p.epoch || t.nonIndiquee)],
@@ -451,9 +451,10 @@
   function utiliserRapport() {
     var t = T[SM.langue()], p = S.compris, l = p.arp_llh || p.llh;
     if (!l) { poser(5, ["warn", "", SM.esc(t.ecefSeul)]); coq.rendre(); return; }
-    S.lat = String(l[0]); S.lon = String(l[1]); S.h = String(l[2]);
+    S.lat = String(l[0]); S.lon = String(l[1]); S.h = l[2] === null ? "" : String(l[2]);
     S.repere = S.repereLu.trim(); S.origine = S.origineLue.trim();
-    S.compris = null; poser(5, ["ok", t.reprise]); coq.rendre();
+    S.compris = null;
+    poser(5, l[2] === null ? ["warn", SM.langue() === "fr" ? "Précisez seulement la hauteur ellipsoïdale." : "Only the ellipsoidal height is missing."] : ["ok", t.reprise]); coq.rendre();
   }
   function erreurCaster(t, c, essai) {
     if (!c.host || !c.mountpoint || !c.password) { return t.necessaires; }
