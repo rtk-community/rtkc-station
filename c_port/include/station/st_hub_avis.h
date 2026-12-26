@@ -4,6 +4,9 @@
 #include "station/st_correction.h"
 const char *st_avis_str(const sj *o, const char *k);
 int64_t st_avis_num(const sj *o, const char *k);
+bool st_avis_different_frame(const sj *pc, const char *frame);
+bool st_avis_notify(const sj *event, int64_t now);
+bool st_avis_read_key(char key[512], const sj *hub, const char *id);
 bool st_avis_blocked(const sj *pc, const sj *log, const char *id,
                      const char *frame, const sj *generations, int64_t now);
 void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
