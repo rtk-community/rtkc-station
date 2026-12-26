@@ -282,15 +282,8 @@
     nombre("pco_u", t.pcoU, -1000, 1000, false);
     var st = q.station || {}, avant = st.pco_l1_neu_mm || [];
     var axes = ["pco_n", "pco_e", "pco_u"];
-    var touches = axes.filter(function (x) { return Object.prototype.hasOwnProperty.call(VR.brouillon, k + x); });
-    var autre = String(VR.val(k + "antenna", st.antenna || "")).trim() !== String(st.antenna || "").trim();
-    if (autre && avant.length && touches.length !== 3) {
-      err[k + "antenna"] = lg === "fr" ? "Antenne modifiée. Renseignez les trois décalages ou videz-les ensemble." :
-        "Antenna changed. Enter all three offsets or clear all three.";
-      lab[k + "antenna"] = t.type;
-    }
     var vides = axes.filter(function (x, i) { return VR.vide(VR.val(k + x, avant[i])); });
-    if (touches.length && vides.length && vides.length < 3) {
+    if (vides.length && vides.length < 3) {
       vides.forEach(function (x) {
         err[k + x] = lg === "fr" ? "Renseignez les trois décalages ou videz-les ensemble." :
           "Enter all three offsets or clear all three.";
@@ -578,13 +571,15 @@
     // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les
     // trois champs (comme l'ancien écran) ; les valeurs restent modifiables avant « Enregistrer ».
     var liste = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null, champAnt = main.querySelector('[data-k="' + k + 'antenna"]');
-    if (liste && champAnt) {
+    if (champAnt) {
       champAnt.addEventListener("change", function () {
         var nom = champAnt.value.trim().replace(/\s+/g, " ");
-        var exact = Object.keys(liste).filter(function (x) { return x.trim().replace(/\s+/g, " ") === nom; });
+        var exact = Object.keys(liste || {}).filter(function (x) { return x.trim().replace(/\s+/g, " ") === nom; });
         var pco = exact.length === 1 ? liste[exact[0]] : null;
         if (Array.isArray(pco) && pco.length === 3 && pco.every(Number.isFinite)) {
           VR.brouillon[k + "pco_n"] = VR.num(pco[0], lg); VR.brouillon[k + "pco_e"] = VR.num(pco[1], lg); VR.brouillon[k + "pco_u"] = VR.num(pco[2], lg);
+        } else {
+          ["pco_n", "pco_e", "pco_u"].forEach(function (axe) { VR.brouillon[k + axe] = ""; });
         }
       });
     }

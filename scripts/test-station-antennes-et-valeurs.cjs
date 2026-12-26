@@ -20,9 +20,24 @@ const cases={
     assert.equal(count(),0);
   },
   antenne(){
-    b["r1:antenna"]="B";
+    const inputs=["antenna","pco_n","pco_e","pco_u"].map((key,j)=>{
+      const listeners={};
+      const value=["A","0","1,5","2"][j];
+      VR.modifie("r1:"+key,value);
+      return {tagName:"INPUT",getAttribute:()=>"r1:"+key,hasAttribute:()=>false,value,
+        addEventListener:(type,fn)=>(listeners[type]??=[]).push(fn),
+        set(x){this.value=x; for(const fn of listeners.change)fn();}};
+    });
+    ctx.main={querySelector:()=>inputs[0],querySelectorAll:()=>inputs};
+    ctx.d={page:{}};ctx.k="r1:";ctx.lg="fr";
+    vm.runInNewContext(src("reglages.js").split("    // Antenne connue")[1].split("    // Marquer")[0].split("    var liste =").map((x,i)=>i?"var liste ="+x:"").join(""),ctx);
+    VR.brancherChamps(ctx.main,{rendre(){}});
+    inputs[0].set("B");
+    assert.equal(b["r1:pco_n"],"");
+    assert.equal(count(),0);
+    inputs[1].set("0");
     assert.ok(count()>0);
-    b["r1:pco_e"]="2"; b["r1:pco_n"]="0"; b["r1:pco_u"]="1";
+    inputs[2].set("2");inputs[3].set("1");
     assert.equal(count(),0);
   },
   vitesse(){assert.match(V.champsConnexion(V.T.fr,{page:{set:{}}},q,"r1:"), /value="4800" selected/);},
