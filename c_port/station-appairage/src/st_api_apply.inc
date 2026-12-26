@@ -653,7 +653,10 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
     bool blocked=!log||st_avis_blocked(pc,log,x->pid,x->pipe->station.frame,gens,now);
     sj_free(log);sj_free(snap);
     if(blocked){
-        corr_err(x,409,"correction_pending","Vérifiez le repère et attendez un nouveau contrôle du hub.",false);
+        if(st_avis_different_frame(pc,x->pipe->station.frame))
+            corr_err(x,409,"frame_mismatch","Les repères du hub et de la Station sont différents.",false);
+        else
+            corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
     x->ref_gen = ref;

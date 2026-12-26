@@ -189,16 +189,28 @@ $(BUILD)/mjobj/st_enligne.o: $(BUILD)/cle_publication.h
 $(BUILD)/mjobj/st_enligne.o: CFLAGS += -I$(BUILD)
 
 .PHONY: test-enligne
-test-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+test-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/rtkc-station
 	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST station-majour/tests/g_enligne.c -Wl,--wrap=st_http_request,--wrap=st_mu_install,--wrap=statvfs $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_enligne
-	python3 -I ../tools/test_manifestes.py $(abspath $(BUILD)/test_enligne)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST -DST_REAL_INSTALL station-majour/tests/g_enligne.c -Wl,--wrap=st_http_request,--wrap=st_upd_identity,--wrap=statvfs $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_lanceur
+	ST_RUN="$(ST_RUN)" python3 -I ../tools/test_manifestes.py $(abspath $(BUILD)/test_enligne) $(abspath $(BUILD)/test_lanceur) $(abspath $(BUILD)/rtkc-station)
 
 .PHONY: test-version-enligne
 test-version-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/rtkc-station
 	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST station-majour/tests/version_enligne.c $(SOURCE_VERSION_TEST) $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_version_enligne
-	$(BUILD)/rtkc-station --version | $(BUILD)/test_version_enligne
+	$(BUILD)/rtkc-station --version | $(ST_RUN) $(BUILD)/test_version_enligne
 
 .PHONY: fuzz-enligne
 fuzz-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/cle_publication.h
 	clang-18 $(CFLAGS) -I$(BUILD) -fsanitize=fuzzer,address,undefined station-majour/fuzz/fz_enligne.c station-majour/src/st_enligne.c $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/fz_enligne
 	$(BUILD)/fz_enligne -max_total_time=$(FUZZ_SECONDS)
+
+ST_ONLINE_TESTS := test-enligne test-version-enligne
+test-station test-station-c test-station-majour: $(ST_ONLINE_TESTS)
+fuzz-station-majour: fuzz-enligne
+.PHONY: station-enligne-asan station-enligne-vg
+asan-station-majour: station-enligne-asan
+station-enligne-asan:
+	$(MAKE) BUILD=$(BUILD)/enligne-asan OPT="$(ST_SAN)" LDFLAGS="-fsanitize=address,undefined" $(ST_ONLINE_TESTS)
+valgrind-station-majour: station-enligne-vg
+station-enligne-vg:
+	$(MAKE) BUILD=$(BUILD)/enligne-vg ST_RUN="$(ST_VG)" $(ST_ONLINE_TESTS)
