@@ -119,7 +119,7 @@ valgrind-station-cli: corpus-station-cli station-rust-cli
 		--child-silent-after-fork=yes \
 		$(SCLBUILD)/vg/test_station_cli -q $(SCLBUILD)/corpus-station-cli-vg.txt
 	@set -e; d=$(CURDIR)/$(SCLBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
-	  SCL_VALGRIND="valgrind -q --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	  SCL_VALGRIND="valgrind --vgdb=no -q --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --suppressions=$(CURDIR)/station-cli/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
 	    --log-file=$$d/vg-%p.log" $(SCLBANC) $(CURDIR)/$(SCLBUILD)/vg; \
