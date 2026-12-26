@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Récepteur : avant un enregistrement différé, la Station vérifie le modèle, l’identité et les réglages u-blox. Un réglage permanent confirmé dans Entretien retire la proposition de l’Accueil.
+
 - L’Accueil suit la journée RINEX en cours et distingue une position manquante ou approximative, un envoi coupé et un récepteur à régler. Le service reprend la lecture après le réglage, même si la page est fermée, et garde la trace des réglages qui restent à enregistrer.
 
 - La mise à jour ouvre par défaut les modifications sur le réseau local. Docker ou un relais silencieux peut faire passer des visiteurs distants pour des utilisateurs locaux. Fermez cet accès avant la mise à jour. Avant de le rouvrir, activez « Demander un mot de passe aussi sur le réseau local », même si vous avez déjà choisi un mot de passe. Activez aussi la protection de la lecture pour réserver les pages aux personnes connectées.

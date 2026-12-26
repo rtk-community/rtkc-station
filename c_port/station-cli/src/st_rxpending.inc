@@ -56,6 +56,10 @@ sj *st_rx_pending_list(const char *dir, const st_config *cfg)
             if (in->kind != ST_IN_SERIAL) continue;
             sj *o = pending_read(dir, in->device, in->baud);
             if (!o) continue;
+            if (!pending_str(o, "identity")) {
+                sj_free(o);
+                continue;
+            }
             sj *item = sj_obj();
             bool ok = item && sj_set(item, "pipeline", sj_str(p->id)) && sj_set(item, "index", sj_u64(k)) &&
                       sj_set(item, "model", sj_str(pending_str(o, "model"))) && sj_set(item, "baud", sj_u64(in->baud));
@@ -70,13 +74,15 @@ sj *st_rx_pending_list(const char *dir, const st_config *cfg)
     return list;
 }
 
-static bool pending_write(const char *dir, const st_rxreq *r, const char *model, const char *backup)
+static bool pending_write(const char *dir, const st_rxreq *r, const char *model, const char *backup,
+                          const rx_identity *identity)
 {
     ge_ds path = {0}, t = {0};
     sj *o = sj_obj();
     bool ok = o && pending_path(&path, dir, r->input.device) &&
               sj_set(o, "device", sj_str(r->input.device)) && sj_set(o, "baud", sj_u64(r->input.baud)) &&
               sj_set(o, "port", sj_str(r->port)) && sj_set(o, "model", sj_str(model)) &&
+              sj_set(o, "identity", sj_str(identity->key)) &&
               sj_set(o, "backup", backup ? sj_str(backup) : sj_null());
     if (ok) {
         sj_write(&t, o);

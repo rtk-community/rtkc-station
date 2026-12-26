@@ -45,6 +45,7 @@ ROUTE = '/api/setup/receiver/configure'
 MODELES = {'f9p': 'ublox_f9p', 'x20p': 'ublox_x20p', 'um980': 'unicore_um980',
            'um982': 'unicore_um982', 'mosaic': 'septentrio_mosaic'}
 IDENTITE = Banc.ubx(10, 4, b'')
+UNIQID = Banc.ubx(0x27, 0x03, b'')
 VERSION = b'VERSIONA\r\n'
 LIF = b'lif, Identification\r\n'
 SECRET = 'secret-fictif-du-banc'
@@ -53,6 +54,19 @@ CLE_PERIODE = 0x30210001
 CLES_USB = {CLE_PERIODE, 0x20110021, 0x10780001, 0x209102A7, 0x20910234, 0x20910009, 0x2091035C}
 CLES_UART1 = {CLE_PERIODE, 0x20110021, 0x10740001, 0x209102A5, 0x20910232, 0x20910007, 0x2091035A}
 TYPES = (1005, 1077, 1019, 1087, 1020, 1097, 1046, 1127, 1042, 1230, 1033)
+# Chaque reprise part d'un vrai profil volatile accusé, interrompu avant
+# les mesures. Un échange change uniquement la cible du lien série.
+ECHANGES = {'echange-modele': ('f9p', 'x20p'), 'echange-serie': ('f9p', 'f9p'),
+            'echange-x20p': ('x20p', 'x20p'),
+            'echange-um': ('um980', 'um982'), 'echange-serie-um': ('um980', 'um980'),
+            'echange-mosaic': ('mosaic', 'mosaic')}
+SANS_SERIE = {'sans-serie-ubx': 'f9p', 'sans-serie-um': 'um980', 'sans-serie-mosaic': 'mosaic'}
+REPRISES = {**{k: v[0] for k, v in ECHANGES.items()}, 'arret': 'um980', 'arret-ubx': 'f9p',
+            'arret-mosaic': 'mosaic', 'arret-x20p': 'x20p',
+            'cles-modifiees': 'f9p', 'cles-incompletes': 'f9p',
+            'serie-absente': 'f9p', 'serie-tronquee': 'f9p', 'serie-absente-um': 'um980',
+            'serie-absente-mosaic': 'mosaic',
+            'entretien-ubx': 'f9p', 'entretien-um': 'um980', **SANS_SERIE}
 
 
 def verifier(ok, detail):
@@ -70,14 +84,18 @@ def mesures_brutes(vide):
     return Banc.ubx(2, 0x15, p) + Banc.ubx(2, 0x13, bytes([0, 5, 0, 0, 10, 0, 2, 0]) + bytes(40))
 
 
-def reponse_version(modele):
+def reponse_version(modele, numero, port):
     if modele in ('um980', 'um982'):
-        port = 'COM1' if modele == 'um980' else 'COM2'
+        # Le numéro d'appareil est le quatrième champ. Les deux appareils
+        # gardent volontairement la même carte et la même version logicielle.
+        serie = f'2310415000012-LR23A2{numero}' if numero else '-'
         return (f'#VERSIONA,{port},0,97.0,FINE,2290,375490,0,0,18,813;'
-                f'"{modele.upper()}","R4.10Build11833","ff"*a2d9\r\n').encode()
+                f'"{modele.upper()}","R4.10Build15434","HRPT00-S10C-P","{serie}",'
+                '"ff2740966a10124c","2024/08/08"*769fd54f\r\n').encode()
     if modele == 'mosaic':
-        return (b'$R: lif, Identification\r\nProduct: mosaic-X5\r\nSerial number: 3081234\r\n'
-                b'Firmware version: 4.15.0\r\nUSB1>')
+        serie = f'Serial number: {numero}\r\n' if numero else ''
+        return (f'$R: lif, Identification\r\nProduct: mosaic-X5\r\n{serie}'
+                'Firmware version: 4.15.0\r\nUSB1>').encode()
     mod = {'f9p': 'ZED-F9P', 'x20p': 'ZED-X20P'}.get(modele, 'INCONNU')
     charge = b'EXT CORE 1.00'.ljust(30, b'\0') + b'00190000'.ljust(10, b'\0')
     return Banc.ubx(10, 4, charge + f'MOD={mod}'.encode().ljust(30, b'\0'))
@@ -88,6 +106,11 @@ class Recepteur(Banc.Faux):
 
     def __init__(self, modele, cas):
         self.modele, self.cas = modele, cas
+        self.entretien = False
+        self.cles_lues = set()
+        self.numero = '' if cas in SANS_SERIE else '3081234'
+        self.port = 'COM2' if modele == 'um982' else 'COM1'
+        self.tronquer = False
         self.cles = CLES_UART1 if cas.startswith('uart') else CLES_USB
         self.trace, self.valeurs, self.erreur = [], {}, None
         self.premier_envoi = threading.Event()
@@ -116,6 +139,12 @@ class Recepteur(Banc.Faux):
     def ubx_reglage(self, trame):
         verifier(Banc.fletcher(trame[2:-2]) == trame[-2:], 'somme UBX')
         if trame[2:4] == b'\x06\x8b':
+            charge = trame[6:-2]
+            verifier(charge[:4] == bytes(4) and len(charge) > 4 and len(charge) % 4 == 0,
+                     'lecture VALGET en RAM attendue')
+            cles = [k for k, in struct.iter_unpack('<I', charge[4:])]
+            verifier(len(set(cles)) == len(cles) and set(cles) <= self.cles, 'lecture UBX hors profil')
+            self.cles_lues.update(cles)
             return 'lecture'
         verifier(trame[2:4] == b'\x06\x8a', 'commande UBX hors profil')
         charge = trame[6:-2]
@@ -125,12 +154,19 @@ class Recepteur(Banc.Faux):
         while suite:
             cle = int.from_bytes(suite[:4], 'little')
             taille = Banc.ksize(cle)
-            verifier(cle in self.cles and len(suite) >= 4 + taille, f'clé UBX hors profil brut USB {cle:#x}')
+            verifier(cle in self.cles and cle not in ensemble and len(suite) >= 4 + taille,
+                     f'clé UBX hors profil ou répétée {cle:#x}')
             ensemble[cle] = int.from_bytes(suite[4:4 + taille], 'little')
             suite = suite[4 + taille:]
         if charge[1] == 1:
+            verifier(not self.entretien, 'un seul VALSET persistant attendu en entretien')
             self.valeurs.update(ensemble)
             return 'réglage'
+        if self.entretien:
+            # Entretien demande un profil brut à 5 Hz. MON-RF reste émis toutes les 10 s.
+            attendu = {**self.valeurs, CLE_PERIODE: 200, 0x2091035C: 50}
+            verifier(ensemble == attendu and set(ensemble) == CLES_USB, 'profil à 5 Hz incorrect')
+            return 'entretien'
         if self.cas == 'retour' and 'enregistrement' in self.trace:
             verifier(ensemble == {k: 250 if k == CLE_PERIODE else 0 for k in CLES_USB}, 'valeurs à restaurer')
             return 'restauration'
@@ -139,9 +175,9 @@ class Recepteur(Banc.Faux):
 
     def texte_reglage(self, ligne):
         if self.modele.startswith('um'):
-            port = b'COM1' if self.modele == 'um980' else b'COM2'
+            port = self.port.encode()
             if ligne == b'SAVECONFIG':
-                return 'enregistrement'
+                return 'entretien' if self.entretien else 'enregistrement'
             verifier(ligne == b'UNLOG ' + port or re.fullmatch(rb'MODE BASE TIME \d+ 2', ligne) or
                      re.fullmatch(rb'RTCM\d+ ' + port + rb' [0-9.]+', ligne), 'commande Unicore hors profil')
         else:
@@ -157,6 +193,16 @@ class Recepteur(Banc.Faux):
         return 'réglage'
 
     def commande(self, data):
+        if data == UNIQID:
+            verifier(self.ublox and self.trace[-1] in ('MON-VER', 'mesures'), 'identifiant demandé hors u-blox')
+            self.trace.append('SEC-UNIQID')
+            if self.numero:
+                # Deux identifiants fictifs qui ne diffèrent que du dernier octet.
+                x20 = self.modele == 'x20p'
+                uid = bytes.fromhex('8123456789' if x20 else '81234567') + bytes([int(self.numero[-1])])
+                charge = bytes([2 if x20 else 1, 0, 0, 0]) + uid
+                self.ecrire(Banc.ubx(0x27, 0x03, charge[:-1] if self.tronquer else charge))
+            return
         if data == b'MODE\r\n':
             self.trace.append('mode')
             mode = 'BASE' if self.cas == 'fixe' else 'ROVER SURVEY'
@@ -175,11 +221,12 @@ class Recepteur(Banc.Faux):
                 if int.from_bytes(etat[-4:], sys.byteorder) != (460800 if self.cas == 'debit' else debit(self.cas)):
                     return
             if data == self.identification and self.cas != 'muet':
+                version = reponse_version(self.modele, self.numero, self.port)
                 if self.cas == 'tardif':
                     self.trace.append('mesures')
-                    self.ecrire(Banc.msm7(int(time.time())) + reponse_version(self.modele))
+                    self.ecrire(Banc.msm7(int(time.time())) + version)
                 else:
-                    self.ecrire(reponse_version(self.modele))
+                    self.ecrire(version)
             return
         etape = self.ubx_reglage(data) if data.startswith(b'\xb5\x62') else self.texte_reglage(data[:-2])
         self.trace.append(etape)
@@ -201,7 +248,8 @@ class Recepteur(Banc.Faux):
                 return
             self.derniere_ecriture = time.monotonic()
         verifier(self.traiter(data, self.ecrire) == b'', 'commande non consommée par le banc CLI')
-        if data == b'RTCM1033 COM1 10\r\n':
+        if (data in (b'RTCM1033 COM1 10\r\n', b'setSBFOutput, Stream10, USB1, ReceiverStatus, sec10\r\n')
+                or (self.ublox and etape == 'réglage')):
             self.profil_termine.set()
 
     def lecture(self, tampon):
@@ -249,7 +297,7 @@ class Recepteur(Banc.Faux):
                         self.trace.append('mesures')
                     continue
                 if self.cas in ('deja', 'sans-clic') or (self.cas == 'lent' and not self.suspendre.is_set()) or (
-                        regle and self.cas not in ('sans-mesures', 'refus', 'arret')):
+                        regle and self.cas not in REPRISES and self.cas not in ('sans-mesures', 'refus')):
                     vide = self.cas == 'rawx-vide'
                     self.ecrire(mesures_brutes(vide) if self.ublox else Banc.msm7(int(time.time())) + self.autres)
                     marque = 'époque vide' if vide else 'mesures'
@@ -272,16 +320,18 @@ class Recepteur(Banc.Faux):
         self.controler()
         verifier(not self.recu, 'octets de commande reçus sans accord ou malgré les mesures')
 
+    def interrogations(self):
+        if self.ublox:
+            return ['VERSIONA', 'lif', 'MON-VER', 'SEC-UNIQID']
+        return ['VERSIONA', 'lif'] if self.modele == 'mosaic' else ['VERSIONA']
+
     def succes(self, bilan, dossier):
         self.controler()
         verifier(bilan['completed'] is True and bilan['persist'] is True, 'réglage non enregistré')
         verifier(bilan['model'] == MODELES[self.modele], f"modèle {bilan.get('model')}")
-        attendu = ['VERSIONA']
-        if not self.modele.startswith('um'):
-            attendu.append('lif')
-        if self.ublox:
-            attendu.append('MON-VER')
-        verifier([x for x in self.trace if x in ('VERSIONA', 'lif', 'MON-VER')] == attendu, 'ordre des requêtes de modèle')
+        attendu = self.interrogations() * (3 if self.cas == 'reprise-mosaic' else 1)
+        verifier([x for x in self.trace if x in ('VERSIONA', 'lif', 'MON-VER', 'SEC-UNIQID')] == attendu,
+                 ('ordre des requêtes de modèle et de série', self.trace))
         verifier(self.trace.index('réglage') < self.trace.index('mesures') and self.trace.count('enregistrement') == 1,
                  'réglage, mesures puis un enregistrement attendus')
         if self.ublox:
@@ -373,7 +423,7 @@ def interroger(proc, port, rx, demande, token):
     def action():
         return requete(port, ROUTE, demande, token)
 
-    if rx.cas not in ('double', 'arret'):
+    if rx.cas != 'double' and rx.cas not in REPRISES:
         return action()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as groupe:
         clic = groupe.submit(action)
@@ -397,7 +447,7 @@ def interroger(proc, port, rx, demande, token):
 
 def epreuve(proc, port, rx, autre, dossier):
     cas = rx.cas
-    entree = {'kind': 'serial', 'device': rx.chemin, 'baud': debit(cas)}
+    entree = {'kind': 'serial', 'device': rx.lien, 'baud': debit(cas)}
     demande = {'input': entree, 'confirm': True}
     if rx.ublox and cas != 'port':
         demande['port'] = 'uart1' if cas.startswith('uart') else 'usb'
@@ -467,8 +517,9 @@ def epreuve(proc, port, rx, autre, dossier):
         return
     rep = interroger(proc, port, rx, demande, token)
     rx.controler()
-    if cas == 'arret':
-        verifier('réglage' in rx.trace and 'enregistrement' not in rx.trace, 'arrêt sans mesure')
+    if cas in REPRISES:
+        verifier('réglage' in rx.trace and 'mesures' not in rx.trace and 'enregistrement' not in rx.trace,
+                 'arrêt sans mesure')
         return
     st, v = rep
     verifier(requete(port, '/api/maintenance')[1]['open'] is False, 'maintenance laissée ouverte')
@@ -513,14 +564,16 @@ def epreuve(proc, port, rx, autre, dossier):
             verifier(v.get('save_only') is True and rx.trace[-2:] == ['mesures', 'enregistrement refusé'], rx.trace)
             verifier(len(requete(port, '/api/vigie')[1]['receiver_pending']) == 1, 'marque absente')
             reprise = dict(demande, save_only=True)
+            debut = len(rx.trace)
             token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
             erreur(requete(port, ROUTE, reprise, token), 'login_required_mosaic', 403)
+            verifier(rx.trace[debut:] == rx.interrogations() + ['enregistrement refusé'], rx.trace)
             debut = len(rx.trace)
             rx.refuser_login = False
             reprise['login'] = {'user': 'base', 'password': SECRET}
             token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
             st, v = requete(port, ROUTE, reprise, token)
-            verifier(rx.trace[debut:] == ['utilisateur', 'enregistrement'], rx.trace)
+            verifier(rx.trace[debut:] == rx.interrogations() + ['utilisateur', 'enregistrement'], rx.trace)
             verifier(not requete(port, '/api/vigie')[1]['receiver_pending'], 'marque conservée')
         if cas == 'utilisateur':
             erreur(rep, 'login_required_mosaic', 403)
@@ -553,6 +606,105 @@ def debit(cas):
     return {'uart9': 9600, 'uart38': 38400, 'usb38': 38400}.get(cas, 115200)
 
 
+def remplacer(ressources, ancien, cas):
+    # Deux maîtres PTY distincts. Ni le chemin enregistré, ni le débit, ni
+    # les clés en RAM ne permettent de distinguer les deux récepteurs.
+    nouveau = Recepteur(ECHANGES[cas][1], cas)
+    ressources.callback(nouveau.fin)
+    verifier(nouveau.chemin != ancien.chemin, 'un second pseudo-terminal est requis')
+    if nouveau.modele == ancien.modele:
+        nouveau.numero = '3081235'
+    nouveau.port = ancien.port
+    nouveau.values = ancien.values.copy()
+    nouveau.valeurs = ancien.valeurs.copy()
+    nouveau.lien = ancien.lien
+    lien = Path(ancien.lien)
+    verifier(lien.readlink() == Path(ancien.chemin), 'cible initiale inattendue')
+    lien.unlink()
+    lien.symlink_to(nouveau.chemin)
+    return nouveau
+
+
+def apres_relance(port, rx, cas):
+    ouverture = {'pipeline': 'base', 'input': 0, 'quick': True}
+    entree = {'kind': 'serial', 'device': rx.lien, 'baud': 115200}
+    demande = {'input': entree, 'confirm': True, 'save_only': True}
+    attentes = requete(port, '/api/vigie')[1]['receiver_pending']
+    if cas in SANS_SERIE:
+        verifier(not attentes, 'reprise proposée sans identité initiale')
+        # L'identité redevient lisible à la relance. Elle ne prouve rien
+        # sur le récepteur qui avait reçu le réglage temporaire.
+        rx.numero = '3081234'
+        rx.cas = 'deja'
+        taille = len(rx.recu)
+        token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
+        erreur(requete(port, ROUTE, demande, token), 'no_pending', 409)
+        verifier(len(rx.recu) == taille, 'commande reçue sans identité initiale')
+        rx.controler()
+        return
+    attente, = attentes
+    verifier(attente == {'pipeline': 'base', 'index': 0, 'model': MODELES[REPRISES[cas]], 'baud': 115200}, attente)
+    debut = len(rx.trace)
+    rx.cles_lues.clear()
+    if cas == 'cles-modifiees':
+        rx.values[CLE_PERIODE] = 200
+    if cas == 'cles-incompletes':
+        rx.unknown.add(0x2091035C)
+    if cas.startswith('serie-absente'):
+        rx.numero = ''
+    if cas == 'serie-tronquee':
+        rx.tronquer = True
+    avant = rx.values.copy()
+    rx.cas = 'deja'
+    if cas.startswith('entretien-'):
+        rx.entretien = True
+        token = requete(port, '/api/maintenance/open', {'pipeline': 'base', 'input': 0})[1]['token']
+        choix = {'input': entree, 'confirm': True, 'persist': True, 'rate_hz': 5 if rx.ublox else 1,
+                 'model': 'ublox_brut' if rx.ublox else 'unicore_um980', 'port': 'usb' if rx.ublox else 'uart1'}
+        st, bilan = requete(port, '/api/setup/receiver/apply', choix, token)
+        rx.controler()
+        verifier(st == 200 and bilan.get('completed') and bilan.get('persist') and bilan['not_sent'] == 0,
+                 ('Entretien non confirmé', st, bilan.get('code')))
+        verifier(rx.trace[debut:].count('entretien') == 1, rx.trace)
+        if rx.ublox:
+            verifier(rx.values[CLE_PERIODE] == 200 and rx.cles_lues == CLES_USB, 'profil à 5 Hz absent')
+        verifier(requete(port, '/api/maintenance/close', {'token': token})[0] == 200, 'fermeture Entretien')
+    else:
+        token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
+        st, bilan = requete(port, ROUTE, demande, token)
+        rx.controler()
+        trace = rx.trace[debut:]
+        commandes = [x for x in trace if x != 'mesures']
+        verifier(not requete(port, '/api/maintenance')[1]['open'], 'maintenance laissée ouverte à la reprise')
+        if cas.startswith('arret'):
+            verifier(st == 200 and bilan.get('persist') and bilan.get('completed'), (st, bilan.get('code')))
+            verifier(bilan['model'] == MODELES[rx.modele] and bilan['verification']['ok'] and bilan['satellites'] == 1,
+                     'identité ou vérification des mesures absente à la reprise')
+            attendu = rx.interrogations() + (['lecture'] if rx.ublox else []) + ['enregistrement']
+            verifier('mesures' in trace and commandes == attendu and trace[-1] == 'enregistrement', trace)
+        else:
+            verifier('enregistrement' not in trace and not bilan.get('persist') and not bilan.get('completed'),
+                     ('enregistrement indu', st, trace))
+            erreur((st, bilan), 'receiver_changed', 409)
+            verifier(not bilan.get('backup'), 'la copie du premier récepteur ne doit pas être proposée au second')
+            if cas.startswith('cles-'):
+                verifier(commandes[:4] == rx.interrogations() and commandes[4:] and set(commandes[4:]) == {'lecture'},
+                         ('relecture des clés après identification seule', trace))
+            else:
+                # Un autre modèle u-blox est déjà exclu par MON-VER.
+                ident = rx.interrogations()[:-1] if cas == 'echange-modele' else rx.interrogations()
+                verifier(commandes == ident, ('seule l’identification est autorisée', trace))
+        verifier('réglage' not in trace and rx.values == avant, ('profil écrasé', trace))
+        if rx.ublox and cas.startswith(('arret', 'cles-')):
+            verifier(rx.cles_lues == CLES_USB, 'toutes les clés UBX doivent être relues')
+    verifier(not requete(port, '/api/vigie')[1]['receiver_pending'], ('marque conservée', cas))
+    taille = len(rx.recu)
+    token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
+    erreur(requete(port, ROUTE, demande, token), 'no_pending', 409)
+    verifier(len(rx.recu) == taille, 'commande reçue sans marque')
+    rx.controler()
+
+
 def scenario(programme, cas, modele):
     with contextlib.ExitStack() as ressources:
         tmp = ressources.enter_context(tempfile.TemporaryDirectory(prefix='station-reglage-'))
@@ -560,6 +712,11 @@ def scenario(programme, cas, modele):
         dossier.mkdir()
         rx = Recepteur(modele, cas)
         ressources.callback(rx.fin)
+        rx.lien = rx.chemin
+        if cas in ECHANGES:
+            lien = dossier / 'port-simule'
+            lien.symlink_to(rx.chemin)
+            rx.lien = str(lien)
         autre = None
         if cas == 'garde':
             autre = Recepteur('um980', 'garde')
@@ -573,41 +730,32 @@ def scenario(programme, cas, modele):
             f.write(f'version = 1\n[station]\nname = "Banc"\n[api]\nlisten = "127.0.0.1:{port}"\n'
                     f'[[pipeline]]\nid = "base"\nenabled = {actif}\n')
             for cible in ([rx, autre] if autre else [rx]):
-                f.write(f'[[pipeline.input]]\nkind = "serial"\ndevice = "{cible.chemin}"\nbaud = {debit(cas)}\n')
+                chemin = rx.lien if cible is rx else cible.chemin
+                f.write(f'[[pipeline.input]]\nkind = "serial"\ndevice = "{chemin}"\nbaud = {debit(cas)}\n')
         cfg.chmod(0o600)
         try:
             with station(programme, dossier, port) as proc:
                 epreuve(proc, port, rx, autre, dossier)
             rx.controler()
-            if cas == 'arret':
+            if cas in REPRISES:
+                premier = rx
+                if cas in ECHANGES:
+                    rx = remplacer(ressources, rx, cas)
                 taille = len(rx.recu)
                 with station(programme, dossier, port):
-                    time.sleep(2)
+                    time.sleep(2 if cas == 'arret' else .2)
                     verifier(len(rx.recu) == taille and 'enregistrement' not in rx.trace, 'réglage rejoué après relance')
                     rx.controler()
-                    attente, = requete(port, '/api/vigie')[1]['receiver_pending']
-                    verifier(attente == {'pipeline': 'base', 'index': 0, 'model': MODELES[modele], 'baud': 115200}, attente)
-                    debut = len(rx.trace)
-                    rx.cas = 'deja'
-                    ouverture = {'pipeline': 'base', 'input': 0, 'quick': True}
-                    demande = {'input': {'kind': 'serial', 'device': rx.chemin, 'baud': 115200},
-                               'confirm': True, 'save_only': True}
-                    token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
-                    st, v = requete(port, ROUTE, demande, token)
-                    verifier(st == 200 and v.get('persist'), (st, v.get('code')))
-                    verifier(rx.trace[debut:] == ['mesures', 'enregistrement'], rx.trace)
-                    verifier(not requete(port, '/api/vigie')[1]['receiver_pending'], 'marque conservée')
-                    token = requete(port, '/api/maintenance/open', ouverture)[1]['token']
-                    erreur(requete(port, ROUTE, demande, token), 'no_pending', 409)
-                    verifier(rx.trace.count('enregistrement') == 1, rx.trace)
-                    rx.controler()
+                    apres_relance(port, rx, cas)
+                    ident = premier.interrogations()
+                    verifier(premier.trace[:len(ident)] == ident, ('identification initiale', premier.trace))
         finally:
             print(f'  {sum(map(len, rx.recu))} octets reçus, événements {rx.trace}', flush=True)
 
 
 CAS = {**{k: k for k in MODELES}, 'garde': 'um980', 'sans-clic': 'um980', 'deja': 'x20p', 'nmea': 'um980',
        'muet': 'muet', 'inconnu': 'inconnu', 'port': 'x20p', 'refus': 'f9p', 'debranche': 'um980',
-       'arret': 'um980', 'double': 'um982', 'sans-mesures': 'um980', 'rawx-vide': 'f9p', 'utilisateur': 'mosaic', 'reprise-mosaic': 'mosaic',
+       **REPRISES, 'double': 'um982', 'sans-mesures': 'um980', 'rawx-vide': 'f9p', 'utilisateur': 'mosaic', 'reprise-mosaic': 'mosaic',
        'debit': 'um980', 'dix': 'um980', 'trente': 'um980', 'quatorze': 'um980',
        'uart115': 'f9p', 'ferme': 'um980', 'avant-envoi': 'um980', 'uart9': 'f9p', 'uart38': 'x20p', 'usb38': 'f9p', 'fixe': 'um980', 'fixe-mosaic': 'mosaic', 'retour': 'x20p', 'tardif': 'um980', 'lent': 'um980', 'lecture-partielle': 'f9p', 'sauvegarde-refusee': 'x20p'}
 

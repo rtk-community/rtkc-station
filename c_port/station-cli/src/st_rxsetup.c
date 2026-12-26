@@ -1359,6 +1359,40 @@ static int mkdir_all(const char *dir)
 /* ---- rx_apply ------------------------------------------------------------------------------------- */
 #include "st_rxquick.inc"
 
+static bool complete_keys(const st_ubx_diff *d)
+{
+    if (!d->n_lines || d->n_unknown) return false;
+    for (size_t k = 0; k < d->n_lines; k++)
+        if (!d->lines[k].has_current) return false;
+    return true;
+}
+
+/* Même ouverture pour l'identification, la relecture des valeurs temporaires,
+ * les mesures et la confirmation. Aucune sauvegarde de remplacement. */
+static bool pending_matches(st_rxlink *io, const sj *saved, rxplan *plan, ge_ds *e)
+{
+    const char *key = pending_str(saved, "identity"), *model, *port;
+    rx_identity identity;
+    if (!key || st_rx_identify(io, &model, e, &port, &identity) != 1 ||
+        strcmp(model, pending_str(saved, "model")) || (port && strcmp(port, pending_str(saved, "port"))))
+        return false;
+    if (!st_rx_model_is_ublox(plan->model)) return !strcmp(identity.key, key);
+    if (rxid_ubx(io, nullptr, &identity, e) != 1 || strcmp(identity.key, key)) return false;
+    uint8_t **frames = nullptr;
+    size_t *lens = nullptr, nf = 0;
+    st_ubx_diff d = {0};
+    st_err err = {0};
+    bool ok = false;
+    if (plan_frames(plan, &frames, &lens, &nf) && !st_rx_run_diff(io, frames, lens, nf, &d, &err)) {
+        ok = complete_keys(&d) && !d.changed;
+        st_ubx_diff_free(&d);
+    }
+    st_err_free(&err);
+    free(frames);
+    free(lens);
+    return ok;
+}
+
 static void run_apply(rxjob *j)
 {
     st_rxhost *h = j->h;
@@ -1382,13 +1416,17 @@ static void run_apply(rxjob *j)
         return;
     }
     config_dir(h, &dir);
-    if (open_rw(&r->input, cancel, &fd, &target, &e)) goto fail;
+    if (open_rw(&r->input, cancel, &fd, &target, &e)) {
+        if (quick && r->save_only) pending_clear(dir.s, &r->input);
+        goto fail;
+    }
     lk_t l = {fd, cancel};
     st_rxlink_ms io;
     if (quick && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) goto fail;
     if (quick && r->save_only) {
         saved = pending_read(dir.s, r->input.device, r->input.baud);
         if (!saved) {
+            pending_clear(dir.s, &r->input);
             quick_result(j, nullptr, nullptr, 409, "no_pending", "aucun réglage en attente", nullptr);
             goto out;
         }
@@ -1400,6 +1438,11 @@ static void run_apply(rxjob *j)
         if (name) backup_name = st_strdup(name);
         if (!r->port || !r->model || rx_profile(h, r, p, &e)) goto fail;
         st_rxlink_ms_init(&io, &l, lk_read, lk_write);
+        if (!pending_matches(&io.link, saved, p, &e)) {
+            pending_clear(dir.s, &r->input);
+            quick_result(j, nullptr, nullptr, 409, "receiver_changed", "récepteur ou réglage non confirmé", nullptr);
+            goto out;
+        }
         st_rxcmds none = {0};
         int check_err = 0;
         if (st_rx_apply_checked(&io.link, p->model, &none, &rep, &check_err)) goto fail;
@@ -1430,9 +1473,7 @@ static void run_apply(rxjob *j)
         have_d = true;
         if (quick) {
             if (!listening_ok(&listen)) goto fail;
-            bool complete = d.n_lines && !d.n_unknown;
-            for (size_t k = 0; k < d.n_lines; k++) complete &= d.lines[k].has_current;
-            if (!complete) {
+            if (!complete_keys(&d)) {
                 quick_result(j, model, nullptr, 502, "backup_failed", "lecture incomplète des réglages", nullptr);
                 goto out;
             }
@@ -1476,7 +1517,9 @@ static void run_apply(rxjob *j)
     }
     if (quick) {
         if (!listening_ok(&listen) || rx_stopping(&l)) goto fail;
-        if (!pending_write(dir.s, r, model, backup_name)) {
+        if (!listen.identity.key[0]) {
+            pending_clear(dir.s, &r->input);
+        } else if (!pending_write(dir.s, r, model, backup_name, &listen.identity)) {
             quick_result(j, model, backup_name, 500, "backup_failed", "suivi du réglage impossible", nullptr);
             goto out;
         }
@@ -1563,6 +1606,7 @@ static void run_apply(rxjob *j)
             has_new_baud = true;
         }
     }
+    if (!quick && r->persist && rep.completed) pending_clear(dir.s, &r->input);
     /* Utilisateur Septentrio accepté : rangé si demandé (jamais affiché ni journalisé). */
     bool login_saved = false;
     if (r->has_login && rep.n_steps && r->login_save && rep.steps[0].reply == ST_REPLY_ACK && p->cmds.n &&

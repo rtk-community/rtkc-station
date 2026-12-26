@@ -4,8 +4,51 @@
  * d'écriture. Aucune commande de réglage, de connexion ou de redémarrage. */
 #include "station/st_firmware_unicore.h"
 
+#include "station/st_update.h"
+
+/* Seule l'empreinte du couple produit / numéro reste dans le dossier privé.
+ * Ni le chemin USB ni la version du logiciel ne désignent un exemplaire. */
+typedef struct {
+    char key[65];
+} rx_identity;
+
+static void rxid_serial(rx_identity *id, ge_sv product, ge_sv serial)
+{
+    if (!serial.p || serial.n < 4 || serial.n > 66 || product.n > 32) return;
+    bool digit = false;
+    for (size_t i = 0; i < serial.n; i++) {
+        char c = serial.p[i];
+        if (c >= '1' && c <= '9') digit = true;
+        else if (c != '0' && c != '-' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z')) return;
+    }
+    if (!digit) return;
+    char pair[32 + 1 + 66];
+    memcpy(pair, product.p, product.n);
+    pair[product.n] = '/';
+    memcpy(pair + product.n + 1, serial.p, serial.n);
+    st_upd_sha256_hex(pair, product.n + 1 + serial.n, id->key);
+}
+
+/* N4, VERSIONA : modèle, logiciel, matériel, Psn, autorisations, date.
+ * Un Psn absent (« - ») ou tronqué ne permet aucune reprise différée. */
+static void rxid_psn(rx_identity *id, ge_sv line)
+{
+    const char *end = line.p + line.n;
+    const char *p = memchr(line.p, ';', line.n);
+    ge_sv fields[4];
+    for (size_t i = 0; i < 4; ++i) {
+        if (!p || end - p < 3 || p[1] != '"') return;
+        const char *start = p + 2;
+        p = memchr(start, '"', (size_t)(end - start));
+        if (!p || ++p == end || *p != ',') return;
+        fields[i] = ge_sv_of(start, (size_t)(p - 1 - start));
+    }
+    rxid_serial(id, fields[0], fields[3]);
+}
+
 typedef struct {
     st_rxlink *io;
+    rx_identity *identity;
     bool mosaic;
     const char *port;
 } rxid_liaison;
@@ -24,6 +67,7 @@ static bool rxid_fin(rxid_liaison *l, const uint8_t *b, size_t n)
         if (!l->mosaic) {
             if (!ge_sv_starts_with(ligne, "#VERSIONA,")) continue;
             if (ligne.p + ligne.n == (const char *)b + n) return false;
+            rxid_psn(l->identity, ligne);
             if (ge_sv_starts_with(ligne, "#VERSIONA,COM1,")) l->port = "uart1";
             if (ge_sv_starts_with(ligne, "#VERSIONA,COM2,")) l->port = "uart2";
             if (ge_sv_starts_with(ligne, "#VERSIONA,COM3,")) l->port = "usb";
@@ -83,11 +127,13 @@ static const char *rxid_ubx_modele(const uint8_t *b, size_t n)
     return modele;
 }
 
-static int rxid_ubx(st_rxlink *io, const char **modele, ge_ds *err)
+static int rxid_ubx(st_rxlink *io, const char **modele, rx_identity *identity, ge_ds *err)
 {
     ge_ubx_deframer d = {0};
     size_t n;
-    uint8_t *requete = st_ubx_frame(0x0a, 0x04, nullptr, 0, &n);
+    /* MON-VER, puis SEC-UNIQID uniquement pour un modèle reconnu. */
+    uint8_t cls = identity ? 0x27 : 0x0a, msg = identity ? 0x03 : 0x04;
+    uint8_t *requete = st_ubx_frame(cls, msg, nullptr, 0, &n);
     int e = ENOMEM, r = ST_LK_ERR;
     if (requete) {
         r = io->write(io, requete, n, &e);
@@ -110,11 +156,20 @@ static int rxid_ubx(st_rxlink *io, const char **modele, ge_ds *err)
         }
         uint8_t cl, id, *p;
         while ((k = ge_ubx_deframer_next(&d, &cl, &id, &p, &n)) == GC_OK) {
-            if (cl == 0x0a && id == 0x04 && n) {
-                *modele = rxid_ubx_modele(p, n);
+            if (cl == cls && id == msg && n) {
+                if (!identity) {
+                    *modele = rxid_ubx_modele(p, n);
+                } else if ((n == 9 && p[0] == 1) || (n == 10 && p[0] == 2)) {
+                    bool nonzero = false, valid = false;
+                    for (size_t i = 4; i < n; ++i) {
+                        nonzero |= p[i] != 0;
+                        valid |= p[i] != 0xff;
+                    }
+                    if (nonzero && valid) st_upd_sha256_hex(p + 4, n - 4, identity->key);
+                }
                 free(p);
                 ge_ubx_deframer_free(&d);
-                return *modele ? 1 : 2;
+                return (identity ? identity->key[0] != 0 : *modele != nullptr) ? 1 : 2;
             }
             free(p);
         }
@@ -127,10 +182,11 @@ static int rxid_ubx(st_rxlink *io, const char **modele, ge_ds *err)
 
 /* 1 = modèle exact, 2 = réponse non prise en charge, 0 = silence, ST_LK_ERR ou ST_LK_CANCEL.
  * Chaînes statiques. Port inconnu si l'identification ne le précise pas. */
-static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const char **port)
+static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const char **port, rx_identity *identity)
 {
     *modele = *port = nullptr;
-    rxid_liaison l = {.io = io};
+    *identity = (rx_identity){0};
+    rxid_liaison l = {.io = io, .identity = identity};
     st_rxlink lien = {.read = rxid_read, .write = rxid_write, .ctx = &l, .fd = -1, .cancel_fd = -1};
     st_fwu_version v;
     int r = st_fwu_version_query(&lien, 1000, &v, err);
@@ -151,10 +207,11 @@ static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const 
         ge_sv m = ge_sv_of(id.product.p ? id.product.p : "", id.product.n);
         if (ge_sv_eq(m, "mosaic-X5") || ge_sv_eq(m, "mosaic-G5") || ge_sv_eq(m, "mosaic")) {
             *modele = "septentrio_mosaic";
+            rxid_serial(identity, m, ge_sv_of(id.serial.p, id.serial.n));
             *port = l.port;
         }
         st_fw_ident_free(&id);
         return *modele ? 1 : 2;
     }
-    return rxid_ubx(io, modele, err);
+    return rxid_ubx(io, modele, nullptr, err);
 }

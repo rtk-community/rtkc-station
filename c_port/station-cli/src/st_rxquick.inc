@@ -8,6 +8,7 @@
  * Une mesure tardive arrête la procédure avant la première écriture de profil. */
 typedef struct {
     lk_t *l;
+    rx_identity identity;
     ge_ds bytes;
     bool observations;
 } rx_listen;
@@ -84,7 +85,7 @@ static bool probe_model(rxjob *j, st_rxlink *io, rx_listen *s, const char **mode
         if (i && baud == speeds[0]) continue;
         if (baud != current && st_serial_listen_baud(s->l->fd, baud)) return false;
         current = baud;
-        int result = st_rx_identify(io, model, e, port);
+        int result = st_rx_identify(io, model, e, port, &s->identity);
         if (!listening_ok(s) || result < 0) return false;
         if (result == 2) {
             quick_result(j, nullptr, nullptr, 422, "unknown_model", "modèle non pris en charge", nullptr);
@@ -191,7 +192,9 @@ static bool quick_profile(rxjob *j, st_rxlink *io, rx_listen *s, const char **mo
         quick_result(j, *model, nullptr, 422, "slow_link", "liaison trop lente, utilisez l’USB", nullptr);
         return false;
     }
-    if (!ubx) {
+    if (ubx) {
+        if (rxid_ubx(io, nullptr, &s->identity, e) < 0 || !listening_ok(s)) return false;
+    } else {
         int mode = current_mode(s, !strcmp(*model, "septentrio_mosaic"));
         if (!listening_ok(s)) return false;
         if (mode) {

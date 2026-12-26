@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as dossier, contextlib.ExitStack() as pile:
         apres = demarrer()
         assert nav.wait(timeout=175) == 0, (rx.trace, rx.erreur)
         rx.controler()
-        assert rx.trace == ["VERSIONA", "lif", "MON-VER", "lecture", "réglage", "mesures", "enregistrement"], rx.trace
+        assert rx.trace == ["VERSIONA", "lif", "MON-VER", "SEC-UNIQID", "lecture", "réglage", "mesures", "enregistrement"], rx.trace
         assert cfg.read_bytes() == contenu
         assert apres.poll() is None
         print("Un clic, une relance, un seul enregistrement après les mesures", flush=True)
