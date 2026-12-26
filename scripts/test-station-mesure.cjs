@@ -4,12 +4,13 @@ const path = require("node:path"), fs = require("node:fs"), vm = require("node:v
 const dir = process.argv[2] || path.join(__dirname, "../c_port/station-reseau/vigie");
 const src = fs.readFileSync(path.join(dir, "systeme-entretien.js"), "utf8");
 const poll = src.slice(src.indexOf("  function sonderMesure()"),src.indexOf("  function ouvrir()"));
-const save = src.slice(src.indexOf('    lie("ssavebtn"'),src.indexOf("    // Première visite",src.indexOf('    lie("ssavebtn"')));
+const save = src.slice(src.indexOf('    lie("ssavebtn"'),src.indexOf("  function charger(api)")).replace(/  \}\s*$/,"");
 async function run(){
   let stop=0, click, posted, fail=0;
   const M={open:{pipeline:"r1"},antenne:"",sondeur:42,token:"demo"};
   const result={running:false, mean:{lat:45,lon:1,h:4}};
   const ctx={ M, clearInterval:id=>{assert.equal(id,42);stop++;},rendre(){},
+    sansTable:()=>false,
     SM:{brut:async()=>{if(!fail++)throw new Error("indisponible");return result;}},
     appel:(p,v)=>{posted=v;return {then(){}};},lie:(k,e,f)=>{click=f;} };
   vm.runInNewContext(poll+save,ctx);
