@@ -31,6 +31,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
 // Horloge et réponses isolées. Les changements de vue réutilisent le relevé courant.
 async function verifierDebits(navig, base, fautes) {
   const p = await navig.newPage({ locale: 'fr-FR', serviceWorkers: 'block' });
+  await require("./vigie-ouvrir.cjs")(p);
   p.setDefaultTimeout(5000);
   p.on('pageerror', e => fautes.push('débit : ' + e.message));
   p.on('console', m => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(m.text()); });
@@ -112,6 +113,7 @@ async function verifierDebits(navig, base, fautes) {
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   let coupe = false; // requêtes coupées exprès (Station injoignable) : leurs échecs de chargement sont attendus
   pr.on('console', (m) => {
@@ -208,6 +210,7 @@ async function verifierDebits(navig, base, fautes) {
     // « Tester la liaison » : la carte d'alerte d'une famille réseau lance les vraies vérifications du réseau de
     // la Station (GET /api/diagnostics). Seule la liste des agents est remplacée, pour faire paraître la carte.
     const pt = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pt);
     pt.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));
     await pt.route('**/api/agents', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ agents: ag.agents || [],
       diagnoses: [{ level: 'warning', title: 'Essai : liaison', class: 'diag.internet', cause: 'essai', actions: [], chains: [] }] }) }));
@@ -230,6 +233,7 @@ async function verifierDebits(navig, base, fautes) {
     // que rend la Station).
     {
       const pl = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(pl);
       pl.on('pageerror', (e) => fautes.push('sortie en retard : erreur de script : ' + e.message));
       await pl.route('**/api/status', async (r) => {
         const v = await (await fetch(base + '/api/status')).json();
@@ -255,7 +259,9 @@ async function verifierDebits(navig, base, fautes) {
 
     // Raccourci d'ajout, réglages simulés. L'ouverture ne doit déclencher aucune écriture.
     {
-      const pa = await ctx.newPage(), ecritures = [];
+      const pa = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(pa);
+      const ecritures = [];
       pa.on('pageerror', (e) => fautes.push('ajout : ' + e.message));
       await pa.setViewportSize({ width: 390, height: 844 });
       let total = 1;
@@ -293,6 +299,7 @@ async function verifierDebits(navig, base, fautes) {
     // dit « masquée (connectez-vous) », pas « inconnue » ; en anglais « hidden (sign in) ».
     {
       const pm = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(pm);
       pm.on('pageerror', (e) => fautes.push('position masquée : erreur de script : ' + e.message));
       await pm.route('**/api/position', async (r) => {
         const v = await (await fetch(base + '/api/position')).json();

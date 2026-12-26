@@ -3,6 +3,10 @@
 
 ## À venir
 
+- Vigie garde les volets ouverts après une coupure et distingue les messages des alertes. Les confirmations de position indiquent les directions en toutes lettres.
+
+- Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.
+
 - La lecture des rapports refuse les angles ambigus et demande les hauteurs incertaines. Une copie de mise à jour interrompue peut aussi reprendre depuis le hub.
 
 - Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
