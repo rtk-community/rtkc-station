@@ -205,7 +205,7 @@ fuzz-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/cle_publication.h
 	$(BUILD)/fz_enligne -max_total_time=$(FUZZ_SECONDS)
 
 ST_ONLINE_TESTS := test-enligne test-version-enligne
-test-station test-station-c test-station-majour: $(ST_ONLINE_TESTS)
+test-station-c test-station-majour: $(ST_ONLINE_TESTS)
 fuzz-station-majour: fuzz-enligne
 .PHONY: station-enligne-asan station-enligne-vg
 asan-station-majour: station-enligne-asan
