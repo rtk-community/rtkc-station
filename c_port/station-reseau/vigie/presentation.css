@@ -155,4 +155,7 @@
 @container(min-width:640px) {
   .station .demarrage dl>div {grid-template-columns:145px minmax(0,1fr)}
 }
+.station .port-detecte,.station .proposition {display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:44px}
+.station .port-detecte+.port-detecte {margin-top:8px}
+.station .proposition a {display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600}
 .station .protection-locale {display:flex;align-items:center;gap:10px;min-height:44px}

@@ -59,6 +59,13 @@
   },
   {
    "bancs": ["chaines"],
+   "genre": "écart voulu",
+   "nom": "premier récepteur",
+   "raison": "Si aucune chaîne n’est déclarée et que auto_receivers est actif, le C ajoute le seul récepteur utilisable et une sortie RINEX quotidienne. Le Rust ne démarre pas en service dans cet état. Sur une Station réglée, le banc de branchement reste inchangé.",
+   "source": "station/controle/detection.c et station/controle/detection-service.py"
+  },
+  {
+   "bancs": ["chaines"],
    "genre": "fait du Rust",
    "nom": "champs propres au C absents du Rust",
    "raison": "les champs de chronométrage des chaînes propres au C (forme, durées, étapes, issue) ne doivent pas apparaître chez le Rust ; jugé sur la référence, les champs du C restent comparés à l'attendu",

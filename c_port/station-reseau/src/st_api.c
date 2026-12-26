@@ -50,6 +50,7 @@
 #include "station/st_position_report.h"
 #include "station/st_serde.h"
 #include "station/st_horloge.h"
+#include "station/st_hotplug.h"
 #include "station/st_hub_run.h"
 #include "station/st_notify.h"
 #include "station/st_pairing.h"
@@ -1889,94 +1890,7 @@ static void devices(ctx_t *c, st_resp *out)
 }
 
 /* ---- Réglages ---------------------------------------------------------------------------- */
-/* `setup::serial_candidates()` : noms stables, puis les terminaux de /dev non déjà vus. Propre au C : les
- * `ttyS*` aussi (broches série d'une Orange Pi), mais seulement ceux qui existent vraiment : Linux en crée
- * toujours, et ceux sans matériel ont le type 0. */
-static bool ttys_presente(const char *nom)
-{
-    const char *sys = getenv("STATION_SYS_DIR");
-    char p[PATH_MAX];
-    snprintf(p, sizeof p, "%s/class/tty/%s", sys ? sys : "/sys", nom);
-    char *t = attr(p, "type");
-    bool oui = t && strcmp(t, "0");
-    free(t);
-    return oui;
-}
-
-static int cmp_cstr(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-
-static sj *serial_candidates(void)
-{
-    sj *out = sj_arr();
-    char **seen = nullptr;
-    size_t ns = 0;
-    const char *ids = getenv("STATION_SERIAL_BY_ID"), *dev = getenv("STATION_DEV_DIR");
-    if (!ids) ids = "/dev/serial/by-id";
-    if (!dev) dev = "/dev";
-    DIR *d = opendir(ids);
-    if (d) {
-        struct dirent *e;
-        while (out && (e = readdir(d))) {
-            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-            char p[PATH_MAX], t[PATH_MAX];
-            snprintf(p, sizeof p, "%s/%s", ids, e->d_name);
-            bool ht = realpath(p, t) != nullptr;
-            if (ht) {
-                char **nv = realloc(seen, (ns + 1) * sizeof *nv);
-                if (nv) {
-                    seen = nv;
-                    seen[ns++] = st_strdup(t);
-                }
-            }
-            sj *o = sj_obj();
-            if (o && sj_set(o, "path", sj_str(p)) && sj_set(o, "label", sj_str(e->d_name)) &&
-                sj_set(o, "device", ht ? sj_str(t) : sj_null()))
-                sj_push(out, o);
-            else
-                sj_free(o);
-        }
-        closedir(d);
-    }
-    d = opendir(dev);
-    if (d) {
-        static const char *const P[] = {"ttyACM", "ttyUSB", "ttyAMA", "rfcomm", "ttyGNSS", "ttyGPS"};
-        char **names = nullptr;
-        size_t nn = 0;
-        struct dirent *e;
-        while ((e = readdir(d))) {
-            bool m = false;
-            for (size_t k = 0; k < 6 && !m; k++) m = strncmp(e->d_name, P[k], strlen(P[k])) == 0;
-            m = m || (!strncmp(e->d_name, "ttyS", 4) && e->d_name[4] >= '0' && e->d_name[4] <= '9' && ttys_presente(e->d_name));
-            if (!m) continue;
-            char **nv = realloc(names, (nn + 1) * sizeof *nv);
-            if (!nv) break;
-            names = nv;
-            names[nn++] = st_strdup(e->d_name);
-        }
-        closedir(d);
-        if (nn) qsort(names, nn, sizeof *names, cmp_cstr);
-        for (size_t k = 0; k < nn; k++) {
-            if (!names[k]) continue;
-            char p[PATH_MAX];
-            snprintf(p, sizeof p, "%s/%s", dev, names[k]);
-            bool dup = false;
-            for (size_t i = 0; i < ns && !dup; i++) dup = seen[i] && strcmp(seen[i], p) == 0;
-            if (!dup && out) {
-                sj *o = sj_obj();
-                if (o && sj_set(o, "path", sj_str(p)) && sj_set(o, "label", sj_str(names[k])) &&
-                    sj_set(o, "device", sj_null()))
-                    sj_push(out, o);
-                else
-                    sj_free(o);
-            }
-            free(names[k]);
-        }
-        free(names);
-    }
-    for (size_t i = 0; i < ns; i++) free(seen[i]);
-    free(seen);
-    return out;
-}
+static sj *serial_candidates(void) { return st_serial_candidates(); }
 
 static sj *read_json_file(const char *dir, const char *name)
 {

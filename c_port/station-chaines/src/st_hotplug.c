@@ -4,7 +4,8 @@
 #define _XOPEN_SOURCE 700
 #include "station/st_hotplug.h"
 
-#include <dirent.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -21,13 +22,18 @@
 #include "gnss_engine/ge_ubx.h"
 #include "station/st_hub_run.h"
 #include "station/st_notify.h"
-#include "station/st_rinex_run.h"
+#include "station/st_horloge.h"
 #include "station/st_settings.h"
+#include "station/st_rinex_run.h"
 #include "../../station/src/st_util.h"
 
 #define SCAN_EVERY_MS 3000
 #define SETTLE_MS 1500
 #define LISTEN_MS 2500
+#define OBSERVATIONS_MS 35000
+#define CLASSIFY_BYTES (12 * 1024)
+#define MAX_BYTES (256 * 1024)
+#define RETRY_MS 60000
 static const uint32_t BAUDS[7] = {115200, 460800, 921600, 230400, 38400, 57600, 9600};
 
 /* ---- partie pure ------------------------------------------------------------------------- */
@@ -225,7 +231,11 @@ void st_hotplug_chain_id(ge_ds *d, const char *label, char *const *existing, siz
 
 typedef struct {
     char *path, *label, *at_utc, *model, *chain, *message;
-    const char *state, *format;
+    const char *state, *format, *reason;
+    bool initial;
+    int64_t retry_at;
+    dev_t device, fs;
+    ino_t ino;
     bool has_baud, observations;
     uint32_t baud;
 } detected;
@@ -240,15 +250,13 @@ static void det_free(detected *d)
     free(d->message);
 }
 
-typedef struct {
-    char *path, *label, *target;
-} entry;
+typedef st_serial_entry entry;
 
 struct st_hotplug {
     struct event_base *base;
     char *config_path;
     st_mode mode;
-    bool auto_add;
+    bool initial;
     void (*restart)(void *);
     void *arg;
     struct event *timer, *rd;
@@ -258,19 +266,17 @@ struct st_hotplug {
     size_t n_ents, cur;
     st_config cfg;
     bool has_cfg;
-    char **known;
-    size_t n_known;
-    char **keys;
-    size_t n_keys;
     /* écoute en cours */
     detected d;
     size_t baud_i, n_bauds;
     const uint32_t *bauds;
     int fd;
     uint8_t *buf;
-    size_t blen;
+    size_t blen, threshold;
+    int64_t started;
+    bool extended;
     st_sniff last;
-    int step; /* 0 balayage, 1 après le repos, 2 fin d'écoute, 3 relance */
+    int step; /* 0 ou 3 balayage, 1 après le repos, 2 fin d’écoute, 4 relance */
 };
 
 static detected *det_find(st_hotplug *h, const char *path)
@@ -303,8 +309,8 @@ static void det_set(st_hotplug *h, const detected *src)
     c.model = dupn(src->model);
     c.chain = dupn(src->chain);
     c.message = dupn(src->message);
-    detected *v = realloc(h->det, (h->n_det + 1) * sizeof *v);
-    if (!v || !c.path) {
+    detected *v = c.path && c.label && c.at_utc ? realloc(h->det, (h->n_det + 1) * sizeof *v) : nullptr;
+    if (!v) {
         det_free(&c);
         return;
     }
@@ -324,6 +330,7 @@ static sj *det_json(const detected *d)
         sj_set(o, "format", d->format ? sj_str(d->format) : sj_null()) &&
         sj_set(o, "baud", d->has_baud ? sj_u64(d->baud) : sj_null()) &&
         sj_set(o, "observations", sj_bool(d->observations)) &&
+        (!d->initial || sj_set(o, "reason", d->reason ? sj_str(d->reason) : sj_null())) &&
         sj_set(o, "model", d->model ? sj_str(d->model) : sj_null()) &&
         sj_set(o, "chain", d->chain ? sj_str(d->chain) : sj_null()) &&
         sj_set(o, "message", sj_str(d->message ? d->message : "")))
@@ -343,7 +350,6 @@ sj *st_hotplug_detected(void *arg, const char *path)
     for (size_t i = 0; a && h && i < h->n_det; i++) {
         sj *o = det_json(&h->det[i]);
         if (!o || !sj_push(a, o)) {
-            sj_free(o);
             sj_free(a);
             return nullptr;
         }
@@ -364,49 +370,12 @@ static void now_utc(char out[32])
 
 static void ents_free(st_hotplug *h)
 {
-    for (size_t i = 0; i < h->n_ents; i++) {
-        free(h->ents[i].path);
-        free(h->ents[i].label);
-        free(h->ents[i].target);
-    }
-    free(h->ents);
+    st_serial_entries_free(h->ents, h->n_ents);
     h->ents = nullptr;
     h->n_ents = 0;
-    for (size_t i = 0; i < h->n_known; i++) free(h->known[i]);
-    free(h->known);
-    h->known = nullptr;
-    h->n_known = 0;
-    for (size_t i = 0; i < h->n_keys; i++) free(h->keys[i]);
-    free(h->keys);
-    h->keys = nullptr;
-    h->n_keys = 0;
     if (h->has_cfg) st_config_free(&h->cfg);
     h->has_cfg = false;
 }
-
-static int ent_cmp(const void *a, const void *b) { return strcmp(((const entry *)a)->path, ((const entry *)b)->path); }
-
-static const char *by_id_dir(void) { return getenv("STATION_SERIAL_BY_ID") ? getenv("STATION_SERIAL_BY_ID") : "/dev/serial/by-id"; }
-
-static bool push_str(char ***v, size_t *n, const char *s)
-{
-    char **x = realloc(*v, (*n + 1) * sizeof *x);
-    if (!x) return false;
-    *v = x;
-    x[*n] = st_strdup(s);
-    if (!x[*n]) return false;
-    (*n)++;
-    return true;
-}
-
-static bool is_known(st_hotplug *h, const char *p)
-{
-    for (size_t i = 0; p && i < h->n_known; i++)
-        if (strcmp(h->known[i], p) == 0) return true;
-    return false;
-}
-
-static void next_entry(st_hotplug *h);
 
 static void arm(st_hotplug *h, int step, unsigned ms)
 {
@@ -415,80 +384,100 @@ static void arm(st_hotplug *h, int step, unsigned ms)
     event_add(h->timer, &tv);
 }
 
-static void scan(st_hotplug *h)
+static bool new_station(const st_config *cfg)
 {
-    ents_free(h);
-    const char *dir = by_id_dir();
-    DIR *d = opendir(dir);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)) != nullptr) {
-            if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-            entry *v = realloc(h->ents, (h->n_ents + 1) * sizeof *v);
-            if (!v) break;
-            h->ents = v;
-            ge_ds p = {0};
-            st_ds_printf(&p, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", e->d_name);
-            char t[PATH_MAX];
-            h->ents[h->n_ents++] = (entry){st_ds_take(&p), st_strdup(e->d_name), nullptr};
-            entry *en = &h->ents[h->n_ents - 1];
-            en->target = en->path && realpath(en->path, t) ? st_strdup(t) : nullptr;
-        }
-        closedir(d);
-        if (h->n_ents) qsort(h->ents, h->n_ents, sizeof *h->ents, ent_cmp);
-    }
-    /* périphériques retirés : oubliés */
-    for (size_t i = 0; i < h->n_det;) {
-        bool here = false;
-        for (size_t k = 0; k < h->n_ents && !here; k++) here = h->ents[k].path && strcmp(h->ents[k].path, h->det[i].path) == 0;
-        if (here)
-            i++;
-        else
-            det_remove(h, h->det[i].path);
-    }
-    ge_ds err = {0};
-    if (st_config_load(h->config_path, &h->cfg, &err) != 0) {
-        ge_ds_free(&err);
-        arm(h, 3, SCAN_EVERY_MS);
-        return;
-    }
-    ge_ds_free(&err);
-    h->has_cfg = true;
-    for (size_t i = 0; i < h->cfg.n_pipelines; i++) {
-        const st_pipeline *p = &h->cfg.pipelines[i];
+    return !cfg->n_pipelines && cfg->has_auto_receivers && cfg->auto_receivers && !cfg->n_hub;
+}
+
+/* Inclut les entrées et les sorties, même suspendues, et tous leurs alias. */
+static bool used(const st_config *cfg, const entry *e)
+{
+    for (size_t i = 0; i < cfg->n_pipelines; i++) {
+        const st_pipeline *p = &cfg->pipelines[i];
         for (size_t j = 0; j < p->n_inputs + p->n_outputs; j++) {
             const char *dev = j < p->n_inputs ? (p->inputs[j].kind == ST_IN_SERIAL ? p->inputs[j].device : nullptr)
                                               : (p->outputs[j - p->n_inputs].kind == ST_OUT_SERIAL
                                                      ? p->outputs[j - p->n_inputs].device
                                                      : nullptr);
-            if (!dev) continue;
-            char t[PATH_MAX];
-            (void)push_str(&h->known, &h->n_known, realpath(dev, t) ? t : dev);
-            (void)push_str(&h->known, &h->n_known, dev);
+            struct stat st;
+            if (dev && (!strcmp(e->path, dev) || !strcmp(e->target, dev) ||
+                        (!stat(dev, &st) && S_ISCHR(st.st_mode) && e->device == st.st_rdev))) return true;
         }
     }
-    for (size_t k = 0; k < h->n_ents; k++) {
-        entry *e = &h->ents[k];
-        if (!e->path || !e->label) continue;
-        if (is_known(h, e->path) || is_known(h, e->target)) {
-            ge_ds key = {0};
-            st_hotplug_device_key(&key, e->label);
-            (void)push_str(&h->keys, &h->n_keys, key.s ? key.s : "");
-            ge_ds_free(&key);
-        }
-    }
-    h->cur = 0;
-    next_entry(h);
+    return false;
 }
 
-static void probe_baud(st_hotplug *h);
-
-static void finish_entry(st_hotplug *h)
+static bool native_label(const char *label)
 {
-    det_set(h, &h->d);
-    det_free(&h->d);
-    h->d = (detected){0};
-    h->cur++;
+    const char *m = st_hotplug_model_hint(label);
+    return m && (!strcmp(m, "u-blox") || !strcmp(m, "Septentrio"));
+}
+
+static bool same_device(const char *a, const char *b)
+{
+    ge_ds x = {0}, y = {0};
+    st_hotplug_device_key(&x, a);
+    st_hotplug_device_key(&y, b);
+    bool same = !x.oom && !y.oom && x.len && x.len == y.len && !memcmp(x.s, y.s, x.len);
+    ge_ds_free(&x);
+    ge_ds_free(&y);
+    return same;
+}
+
+static bool already_running(st_hotplug *h, const entry *e)
+{
+    for (size_t i = 0; i < h->n_ents; i++) {
+        const entry *other = &h->ents[i];
+        if (other != e && used(&h->cfg, other) && same_device(e->label, other->label)) return true;
+    }
+    return false;
+}
+
+/* Une liaison peut être créée pendant l'écoute. Toute nouvelle ouverture
+ * doit encore être autorisée par la configuration présente sur disque. */
+static bool open_allowed(st_hotplug *h, const entry *e)
+{
+    if (st_write_permit_taken() || !st_serial_current(e)) return false;
+    st_config cfg;
+    ge_ds err = {0};
+    bool ok = st_config_load(h->config_path, &cfg, &err) == 0;
+    ge_ds_free(&err);
+    if (!ok) return false;
+    bool available = h->initial == new_station(&cfg) && !used(&cfg, e);
+    st_config_free(&cfg);
+    return available;
+}
+
+static void next_entry(st_hotplug *h);
+static void select_receiver(st_hotplug *h);
+
+static void scan(st_hotplug *h)
+{
+    ents_free(h);
+    ge_ds err = {0};
+    h->has_cfg = st_config_load(h->config_path, &h->cfg, &err) == 0;
+    ge_ds_free(&err);
+    h->initial = h->has_cfg && new_station(&h->cfg);
+    if (!h->has_cfg || !st_serial_collect(h->initial, &h->ents, &h->n_ents)) {
+        arm(h, 3, SCAN_EVERY_MS);
+        return;
+    }
+    /* Même nom après débranchement : le résultat ne vaut que pour le
+     * périphérique qui a réellement été écouté. */
+    for (size_t i = 0; i < h->n_det;) {
+        detected *d = &h->det[i];
+        bool here = false;
+        for (size_t k = 0; k < h->n_ents && !here; k++) {
+            const entry *e = &h->ents[k];
+            here = d->initial == h->initial && !strcmp(e->path, d->path) && d->device == e->device &&
+                   d->fs == e->fs && d->ino == e->ino && !used(&h->cfg, e);
+        }
+        if (here)
+            i++;
+        else
+            det_remove(h, d->path);
+    }
+    h->cur = 0;
     next_entry(h);
 }
 
@@ -496,24 +485,21 @@ static void next_entry(st_hotplug *h)
 {
     for (; h->cur < h->n_ents; h->cur++) {
         entry *e = &h->ents[h->cur];
-        if (!e->path || !e->label) continue;
-        if (is_known(h, e->path) || is_known(h, e->target)) continue;
-        if (det_find(h, e->path)) continue;
-        const char *m = st_hotplug_model_hint(e->label);
+        if (used(&h->cfg, e)) continue;
+        detected *last = det_find(h, e->path);
+        if (last && (!h->initial || last->observations || last->retry_at > st_mono_ms())) continue;
         char at[32];
         now_utc(at);
-        h->d = (detected){.path = st_strdup(e->path),
-                          .label = st_strdup(e->label),
-                          .at_utc = st_strdup(at),
-                          .state = "probing",
-                          .model = dupn(m),
+        h->d = (detected){.path = st_strdup(e->path), .label = st_strdup(e->label), .at_utc = st_strdup(at),
+                          .state = "probing", .initial = h->initial, .device = e->device, .fs = e->fs, .ino = e->ino,
+                          .model = dupn(st_hotplug_model_hint(e->label)),
                           .message = st_strdup("écoute en cours (rien n'est envoyé au périphérique)")};
-        ge_ds key = {0};
-        st_hotplug_device_key(&key, e->label);
-        bool same = false;
-        for (size_t i = 0; i < h->n_keys && !same; i++) same = strcmp(h->keys[i], key.s ? key.s : "") == 0;
-        ge_ds_free(&key);
-        if (same) {
+        if (!h->d.path || !h->d.label || !h->d.at_utc) {
+            det_free(&h->d);
+            h->d = (detected){0};
+            break;
+        }
+        if (!h->initial && already_running(h, e)) {
             h->d.state = "same_device";
             free(h->d.message);
             h->d.message = st_strdup("autre port d'un récepteur déjà en service");
@@ -522,9 +508,13 @@ static void next_entry(st_hotplug *h)
             h->d = (detected){0};
             continue;
         }
-        det_set(h, &h->d);
-        fprintf(stderr, "INFO [branchement] nouveau périphérique %s : écoute\n", e->label);
-        bool native = st_hotplug_native_usb(e->label, e->target);
+        if (!last) {
+            det_set(h, &h->d);
+            fprintf(stderr, "INFO [branchement] nouveau périphérique %s : écoute\n", e->label);
+        }
+        /* Une nouvelle Station essaie également les autres vitesses sur
+         * ttyACM. Seuls les USB natifs identifiés se passent de ce balayage. */
+        bool native = h->initial ? native_label(e->label) : st_hotplug_native_usb(e->label, e->target);
         h->bauds = BAUDS;
         h->n_bauds = native ? 1 : 7;
         h->baud_i = 0;
@@ -532,92 +522,194 @@ static void next_entry(st_hotplug *h)
         arm(h, 1, SETTLE_MS);
         return;
     }
+    if (h->initial && h->cur == h->n_ents) select_receiver(h);
     ents_free(h);
-    arm(h, 3, SCAN_EVERY_MS);
+    if (h->step != 4) arm(h, 3, SCAN_EVERY_MS);
 }
 
-static void probe_error(st_hotplug *h, const char *what, int e)
-{
-    entry *en = &h->ents[h->cur];
-    h->d.state = "error";
-    free(h->d.message);
-    ge_ds m = {0};
-    st_ds_printf(&m, "%s de %s : %s", what, en->path, strerror(e));
-    h->d.message = st_ds_take(&m);
-    finish_entry(h);
-}
-
-static void result(st_hotplug *h, bool has_baud, uint32_t baud);
-
-static void listen_done(st_hotplug *h)
+static void close_port(st_hotplug *h)
 {
     if (h->rd) {
         event_free(h->rd);
         h->rd = nullptr;
     }
-    if (h->fd >= 0) close(h->fd);
-    h->fd = -1;
-    st_sniff s;
-    (void)st_sniff_buf(h->buf, h->blen, &s);
+    if (h->fd >= 0) {
+        /* Sur un pseudo-terminal, l'autre extrémité encore ouverte peut
+         * conserver TIOCEXCL. La libérer avant de rendre le verrou. */
+        (void)ioctl(h->fd, TIOCNXCL);
+        close(h->fd);
+        h->fd = -1;
+    }
     free(h->buf);
     h->buf = nullptr;
     h->blen = 0;
-    bool usable;
-    if (st_hotplug_classify(&s, &usable)) {
-        h->last = s;
-        result(h, true, h->bauds[h->baud_i]);
+}
+
+static void finish_entry(st_hotplug *h)
+{
+    close_port(h);
+    detected *d = &h->d, *old = det_find(h, d->path);
+    if (h->initial && !d->observations) d->retry_at = st_mono_ms() + RETRY_MS;
+    if (d->message && (!old || strcmp(old->state, d->state) || !old->message || strcmp(old->message, d->message)))
+        fprintf(stderr, "INFO [branchement] %s : %s\n", d->label, d->message);
+    det_set(h, d);
+    det_free(d);
+    *d = (detected){0};
+    h->cur++;
+    next_entry(h);
+}
+
+static void probe_error(st_hotplug *h, const char *what, int e)
+{
+    h->d.state = "error";
+    h->d.reason = (e == EBUSY || e == EWOULDBLOCK) ? "busy" : (e == EACCES || e == EPERM) ? "denied" : "nothing";
+    free(h->d.message);
+    ge_ds m = {0};
+    st_ds_printf(&m, "%s de %s : %s", what, h->d.path, strerror(e));
+    h->d.message = st_ds_take(&m);
+    finish_entry(h);
+}
+
+static void result(st_hotplug *h, bool has_baud)
+{
+    detected *d = &h->d;
+    d->format = st_hotplug_classify(&h->last, &d->observations);
+    d->has_baud = has_baud;
+    d->baud = has_baud ? h->bauds[h->baud_i] : 0;
+    free(d->message);
+    ge_ds m = {0};
+    if (!d->observations) {
+        d->state = d->format ? "to_configure" : "not_gnss";
+        d->reason = d->format ? "no_observations" : "nothing";
+        if (d->format && !strcmp(d->format, "nmea")) {
+            d->reason = "nmea_only";
+            ge_ds_cat(&m, "récepteur GNSS qui n'émet que du NMEA : Système › Récepteur, « Configurer mon récepteur » "
+                          "(sortie RTCM ou brute)");
+        } else if (d->format)
+            st_ds_printf(&m, "récepteur GNSS (%s) sans observations : Système › Récepteur, « Configurer mon récepteur »",
+                         d->format);
+        else
+            ge_ds_cat(&m, "aucune donnée GNSS reconnue (autre appareil, ou récepteur muet à configurer)");
+    } else {
+        d->state = "to_configure";
+        if (h->initial) {
+            d->chain = st_strdup("base");
+            ge_ds_cat(&m, "récepteur détecté");
+        } else {
+            ge_ds id = {0};
+            char **ids = calloc(h->cfg.n_pipelines + 1, sizeof *ids);
+            for (size_t i = 0; ids && i < h->cfg.n_pipelines; i++) ids[i] = h->cfg.pipelines[i].id;
+            st_hotplug_chain_id(&id, d->label, ids, ids ? h->cfg.n_pipelines : 0);
+            free(ids);
+            d->chain = st_ds_take(&id);
+            st_ds_printf(&m, "récepteur GNSS (%s) détecté ; ajout automatique désactivé : Réglages, « Ajouter un récepteur »",
+                         d->format ? d->format : "?");
+        }
+    }
+    d->message = st_ds_take(&m);
+    finish_entry(h);
+}
+
+static int hex_digit(uint8_t c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/* Deux phrases distinctes dans le flux, pas deux lectures de la même
+ * phrase. L'analyse générale st_sniff_buf reste celle de l'oracle. */
+static size_t valid_nmea(const uint8_t *b, size_t n)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (b[i] != '$') continue;
+        size_t j = i + 1;
+        uint8_t sum = 0;
+        while (j < n && b[j] >= 32 && b[j] <= 126 && b[j] != '*' && b[j] != '$') sum ^= b[j++];
+        if (j >= i + 6 && j + 2 < n && b[j] == '*' &&
+            hex_digit(b[j+1]) == (sum >> 4) && hex_digit(b[j+2]) == (sum & 15) &&
+            (j+3 == n || b[j+3] == '\r' || b[j+3] == '\n')) count++;
+        i = j - 1;
+    }
+    return count < 2 ? 0 : count;
+}
+
+static void probe_baud(st_hotplug *h);
+
+/* Le premier délai vaut pour toutes les vitesses. Sur une Station neuve
+ * une trame déjà reconnue justifie de laisser venir les observations lentes,
+ * en gardant la même ouverture et une échéance absolue de 35 s. */
+static void classify(st_hotplug *h, bool eof)
+{
+    event_del(h->timer);
+    st_sniff s;
+    if (!st_sniff_buf(h->buf, h->blen, &s)) {
+        probe_error(h, "lecture", ENOMEM);
         return;
     }
-    h->last = s;
-    h->baud_i++;
-    if (h->baud_i < h->n_bauds)
+    if (h->initial) s.nmea_sentences = valid_nmea(h->buf, h->blen);
+    bool usable;
+    const char *format = st_hotplug_classify(&s, &usable);
+    if (format || !h->extended) h->last = s;
+    if (h->initial && !eof && !usable && (format || h->extended) && h->blen < MAX_BYTES) {
+        int64_t remain = h->started + OBSERVATIONS_MS - st_mono_ms();
+        if (remain > 0) {
+            h->extended = true;
+            h->threshold = h->blen + CLASSIFY_BYTES;
+            if (h->threshold > MAX_BYTES) h->threshold = MAX_BYTES;
+            arm(h, 2, (unsigned)remain);
+            return;
+        }
+    }
+    if (format || h->extended) {
+        result(h, true);
+    } else if (!eof && ++h->baud_i < h->n_bauds) {
         probe_baud(h);
-    else
-        result(h, false, 0);
+    } else {
+        result(h, false);
+    }
 }
 
 static void on_read(evutil_socket_t fd, short what, void *arg)
 {
     (void)what;
     st_hotplug *h = arg;
-    uint8_t chunk[4096];
-    ssize_t n = read(fd, chunk, sizeof chunk);
+    size_t left = h->threshold - h->blen;
+    ssize_t n = read(fd, h->buf + h->blen, left < 4096 ? left : 4096);
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n < 0) {
         int e = errno;
         event_del(h->timer);
-        event_free(h->rd);
-        h->rd = nullptr;
-        close(h->fd);
-        h->fd = -1;
-        free(h->buf);
-        h->buf = nullptr;
-        h->blen = 0;
         probe_error(h, "lecture", e);
         return;
     }
-    if (n == 0) {
-        event_del(h->timer);
-        listen_done(h);
-        return;
-    }
-    uint8_t *b = realloc(h->buf, h->blen + (size_t)n);
-    if (b) {
-        memcpy(b + h->blen, chunk, (size_t)n);
-        h->buf = b;
-        h->blen += (size_t)n;
-    }
-    if (h->blen >= 12 * 1024) {
-        event_del(h->timer);
-        listen_done(h);
-    }
+    h->blen += (size_t)n;
+    if (!n || h->blen >= h->threshold) classify(h, !n);
 }
 
-static int open_port(const char *dev, uint32_t baud)
+static int open_port(const entry *e)
 {
-    int fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(e->target, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -errno;
-    struct termios t;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISCHR(st.st_mode) || st.st_dev != e->fs || st.st_ino != e->ino || st.st_rdev != e->device) {
+        close(fd);
+        return -ENODEV;
+    }
+    /* L'ordre compte. Même TIOCEXCL n'est pas permis si le propriétaire
+     * du terminal détient déjà le verrou. */
+    if (flock(fd, LOCK_EX | LOCK_NB) || ioctl(fd, TIOCEXCL)) {
+        int error = errno;
+        close(fd);
+        return -error;
+    }
+    return fd;
+}
+
+static int set_baud(int fd, uint32_t baud)
+{
     speed_t sp;
     switch (baud) {
     case 9600: sp = B9600; break;
@@ -628,139 +720,145 @@ static int open_port(const char *dev, uint32_t baud)
     case 460800: sp = B460800; break;
     default: sp = B921600; break;
     }
-    if (ioctl(fd, TIOCEXCL) != 0 || tcgetattr(fd, &t) != 0) {
-        int e = errno;
-        close(fd);
-        return -e;
-    }
+    struct termios t;
+    if (tcgetattr(fd, &t)) return errno;
     t.c_iflag &= ~(tcflag_t)(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON | IXOFF | IXANY);
     t.c_oflag &= ~(tcflag_t)OPOST;
     t.c_lflag &= ~(tcflag_t)(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
-    t.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB);
+    t.c_cflag &= ~(tcflag_t)(CSIZE | PARENB | CSTOPB | HUPCL);
     t.c_cflag |= CS8 | CLOCAL | CREAD;
-    if (cfsetispeed(&t, sp) != 0 || cfsetospeed(&t, sp) != 0 || tcsetattr(fd, TCSANOW, &t) != 0) {
-        int e = errno;
-        close(fd);
-        return -e;
-    }
-    return fd;
+    if (cfsetispeed(&t, sp) || cfsetospeed(&t, sp) || tcsetattr(fd, TCSANOW, &t)) return errno;
+    return 0;
 }
 
 static void probe_baud(st_hotplug *h)
 {
-    int fd = open_port(h->ents[h->cur].path, h->bauds[h->baud_i]);
-    if (fd < 0) {
-        probe_error(h, "ouverture", -fd);
+    if (h->fd < 0) {
+        const entry *e = &h->ents[h->cur];
+        if (!open_allowed(h, e)) {
+            detected *old = det_find(h, e->path);
+            if (old && !strcmp(old->state, "probing")) det_remove(h, e->path);
+            det_free(&h->d);
+            h->d = (detected){0};
+            ents_free(h);
+            arm(h, 3, SCAN_EVERY_MS);
+            return;
+        }
+        int fd = open_port(e);
+        if (fd < 0) {
+            probe_error(h, "ouverture", -fd);
+            return;
+        }
+        h->fd = fd;
+        h->buf = malloc(h->initial ? MAX_BYTES : CLASSIFY_BYTES);
+        h->rd = event_new(h->base, fd, EV_READ | EV_PERSIST, on_read, h);
+        if (!h->buf || !h->rd || event_add(h->rd, nullptr)) {
+            probe_error(h, "lecture", ENOMEM);
+            return;
+        }
+    }
+    int err = set_baud(h->fd, h->bauds[h->baud_i]);
+    if (!err && h->baud_i && tcflush(h->fd, TCIFLUSH)) err = errno;
+    if (err) {
+        probe_error(h, "réglage", err);
         return;
     }
-    h->fd = fd;
-    h->rd = event_new(h->base, fd, EV_READ | EV_PERSIST, on_read, h);
-    if (h->rd) event_add(h->rd, nullptr);
+    h->threshold = CLASSIFY_BYTES;
+    h->blen = 0;
+    h->extended = false;
+    h->started = st_mono_ms();
     arm(h, 2, LISTEN_MS);
 }
 
-static void up(ge_ds *d, const char *s)
+/* Pendant les écoutes successives un périphérique peut disparaître ou
+ * un autre se présenter. Dans ce cas, le prochain passage tranche. */
+static bool unchanged_ports(const st_hotplug *h)
 {
-    for (; *s; s++) ge_ds_ch(d, (char)(*s >= 'a' && *s <= 'z' ? *s - 32 : *s));
+    entry *ports;
+    size_t n;
+    if (!st_serial_collect(true, &ports, &n)) return false;
+    bool same = n == h->n_ents;
+    for (size_t i = 0; i < n && same; i++) {
+        const entry *a = &h->ents[i], *b = &ports[i];
+        same = !strcmp(a->path, b->path) && a->device == b->device && a->ino == b->ino && a->fs == b->fs;
+    }
+    st_serial_entries_free(ports, n);
+    return same;
 }
 
-static void result(st_hotplug *h, bool has_baud, uint32_t baud)
+static void select_receiver(st_hotplug *h)
 {
-    entry *en = &h->ents[h->cur];
-    bool usable;
-    const char *format = st_hotplug_classify(&h->last, &usable);
-    h->d.format = format;
-    h->d.has_baud = has_baud;
-    h->d.baud = baud;
-    h->d.observations = usable;
-    free(h->d.message);
-    h->d.message = nullptr;
-    ge_ds m = {0};
-    if (!usable) {
-        h->d.state = format ? "to_configure" : "not_gnss";
-        if (format && strcmp(format, "nmea") == 0)
-            ge_ds_cat(&m, "récepteur GNSS qui n'émet que du NMEA : Système › Récepteur, « Configurer mon récepteur » "
-                          "(sortie RTCM ou brute)");
-        else if (format)
-            st_ds_printf(&m, "récepteur GNSS (%s) sans observations : Système › Récepteur, « Configurer mon récepteur »",
-                         format);
-        else
-            ge_ds_cat(&m, "aucune donnée GNSS reconnue (autre appareil, ou récepteur muet à configurer)");
-        fprintf(stderr, "INFO [branchement] %s : %s\n", en->label, m.s ? m.s : "");
-        h->d.message = st_ds_take(&m);
-        finish_entry(h);
+    detected *first = nullptr;
+    bool several = false;
+    for (size_t i = 0; i < h->n_ents; i++) {
+        detected *d = det_find(h, h->ents[i].path);
+        if (!d || !strcmp(d->state, "probing")) return;
+        if (!d->observations) continue;
+        if (!first)
+            first = d;
+        else if (!native_label(first->label) || !native_label(d->label) || !same_device(first->label, d->label))
+            several = true;
+    }
+    if (!first) return;
+    for (size_t i = 0; i < h->n_det; i++)
+        if (h->det[i].observations) h->det[i].reason = several ? "several" : nullptr;
+    if (several || !st_write_permit_acquire()) return;
+
+    /* Ne pas décider sur la copie du début de passage. Une restauration
+     * ou un ajout manuel a pu être enregistré entre-temps. */
+    st_config fresh;
+    ge_ds err = {0}, backup = {0}, what = {0};
+    bool loaded = st_config_load(h->config_path, &fresh, &err) == 0;
+    bool add = loaded && new_station(&fresh) && unchanged_ports(h);
+    if (loaded) st_config_free(&fresh);
+    if (!add) {
+        st_write_permit_release();
+        ge_ds_free(&err);
         return;
     }
-    ge_ds id = {0};
-    char **ids = calloc(h->cfg.n_pipelines + 1, sizeof *ids);
-    for (size_t i = 0; ids && i < h->cfg.n_pipelines; i++) ids[i] = h->cfg.pipelines[i].id;
-    st_hotplug_chain_id(&id, en->label, ids, ids ? h->cfg.n_pipelines : 0);
-    free(ids);
-    h->d.chain = st_ds_take(&id);
-    if (!h->auto_add) {
-        h->d.state = "to_configure";
-        st_ds_printf(&m, "récepteur GNSS (%s) détecté ; ajout automatique désactivé : Réglages, « Ajouter un récepteur »",
-                     format ? format : "?");
-        h->d.message = st_ds_take(&m);
-        finish_entry(h);
-        return;
-    }
-    /* `settings::rewrite(config_path, edition, ReceiverAdd { id, input: Serial { device, baud } })` */
+
     sj *c = sj_obj(), *in = sj_obj();
-    bool ok = c && in && sj_set(in, "kind", sj_str("serial")) && sj_set(in, "device", sj_str(en->path)) &&
-              sj_set(in, "baud", has_baud ? sj_u64(baud) : sj_null()) && sj_set(c, "op", sj_str("receiver_add")) &&
-              sj_set(c, "id", sj_str(h->d.chain ? h->d.chain : "")) && sj_set(c, "input", in);
-    if (!ok) sj_free(in);
+    bool ok = c && in && sj_set(in, "kind", sj_str("serial")) && sj_set(in, "device", sj_str(first->path)) &&
+              sj_set(in, "baud", sj_u64(first->baud)) && sj_set(c, "op", sj_str("receiver_add")) &&
+              sj_set(c, "id", sj_str("base")) && sj_set(c, "rinex", sj_bool(true));
+    if (ok) ok = sj_set(c, "input", in);
+    else sj_free(in);
     st_change ch;
-    ge_ds backup = {0}, what = {0}, err = {0};
     int r = -2;
     if (ok && st_change_from_json(c, &ch)) {
         r = st_settings_rewrite(h->config_path, h->mode, &ch, &backup, &what, &err);
         st_change_free(&ch);
     }
     sj_free(c);
+    ge_ds msg = {0};
     if (r == 0) {
         const char *slash = strrchr(h->config_path, '/');
-        char *base = slash ? st_strndup(h->config_path, (size_t)(slash - h->config_path)) : st_strdup("");
-        ge_ds w = {0};
-        const char *model = h->d.model;
-        ge_ds_cat(&w, "récepteur branché détecté (");
-        if (model) st_ds_printf(&w, "%s, ", model);
-        up(&w, format ? format : "?");
-        ge_ds_cat(&w, ", ");
-        if (has_baud) st_ds_printf(&w, "%u bauds", (unsigned)baud);
-        st_ds_printf(&w, ") : %s", what.s ? what.s : "");
-        st_settings_journal_at(base ? base : "", w.s ? w.s : "", backup.s ? backup.s : "", -1);
-        ge_ds msg = {0};
-        st_ds_printf(&msg, "[branchement] %s ; relance de la station", w.s ? w.s : "");
-        fprintf(stderr, "WARN %s\n", msg.s ? msg.s : "");
-        st_hub_report("warning", "station_core::hotplug", msg.s ? msg.s : "");
-        ge_ds n = {0}, key = {0};
-        st_ds_printf(&n, "nouveau récepteur branché, chaîne « %s » ajoutée ; la station redémarre", h->d.chain);
-        st_ds_printf(&key, "hotplug:%s", h->d.chain);
-        st_notify_publish("receiver_added", key.s ? key.s : "", "info", n.s ? n.s : "");
-        h->d.state = "added";
-        h->d.message = st_ds_take(&w);
-        det_set(h, &h->d);
-        det_free(&h->d);
-        h->d = (detected){0};
-        ge_ds_free(&msg);
-        ge_ds_free(&n);
-        ge_ds_free(&key);
+        char *base = slash ? st_strndup(h->config_path, (size_t)(slash - h->config_path)) : st_strdup(".");
+        st_ds_printf(&msg, "premier récepteur détecté (%s, %u bauds) : %s",
+                     first->format ? first->format : "?", (unsigned)first->baud, what.s ? what.s : "");
+        st_settings_journal_at(base ? base : ".", msg.s ? msg.s : "", backup.s ? backup.s : "", -1);
         free(base);
-        ents_free(h);
+        fprintf(stderr, "WARN [branchement] %s ; relance de la station\n", msg.s ? msg.s : "");
+        st_hub_report("warning", "station_core::hotplug", msg.s ? msg.s : "");
+        st_notify_publish("receiver_added", "hotplug:base", "info",
+                          "premier récepteur branché, chaîne « base » ajoutée ; la station redémarre");
+        first->state = "added";
+        free(first->message);
+        first->message = st_ds_take(&msg);
+        /* La garde d'écriture reste prise jusqu'à la relance. */
         arm(h, 4, 2000);
     } else {
-        h->d.state = "error";
-        st_ds_printf(&m, "ajout refusé : %s", err.s ? err.s : "mémoire épuisée");
-        h->d.message = st_ds_take(&m);
-        ge_ds w = {0};
-        st_ds_printf(&w, "[branchement] %s : %s", en->label, h->d.message);
-        fprintf(stderr, "WARN %s\n", w.s ? w.s : "");
-        st_hub_report("warning", "station_core::hotplug", w.s ? w.s : "");
-        ge_ds_free(&w);
-        finish_entry(h);
+        st_write_permit_release();
+        st_ds_printf(&msg, "ajout refusé : %s", err.s ? err.s : "mémoire épuisée");
+        if (!first->message || !msg.s || strcmp(first->message, msg.s))
+            fprintf(stderr, "WARN [branchement] %s : %s\n", first->label, msg.s ? msg.s : "");
+        free(first->message);
+        first->message = st_ds_take(&msg);
+        first->state = "error";
+        first->observations = false;
+        first->retry_at = st_mono_ms() + RETRY_MS;
     }
+    ge_ds_free(&msg);
     ge_ds_free(&backup);
     ge_ds_free(&what);
     ge_ds_free(&err);
@@ -773,18 +871,18 @@ static void timer_cb(evutil_socket_t fd, short what, void *arg)
     st_hotplug *h = arg;
     switch (h->step) {
     case 1: probe_baud(h); break;
-    case 2: listen_done(h); break;
+    case 2: classify(h, false); break;
     case 4: h->restart(h->arg); break;
     default: scan(h); break;
     }
 }
 
-st_hotplug *st_hotplug_start(struct event_base *base, const char *config_path, st_mode mode, bool auto_add,
+st_hotplug *st_hotplug_start(struct event_base *base, const char *config_path, st_mode mode,
                              void (*restart)(void *), void *arg)
 {
     st_hotplug *h = calloc(1, sizeof *h);
     if (!h) return nullptr;
-    *h = (st_hotplug){.base = base, .mode = mode, .auto_add = auto_add, .restart = restart, .arg = arg, .fd = -1};
+    *h = (st_hotplug){.base = base, .mode = mode, .restart = restart, .arg = arg, .fd = -1};
     h->config_path = st_strdup(config_path);
     h->timer = evtimer_new(base, timer_cb, h);
     if (!h->config_path || !h->timer) {
@@ -799,9 +897,7 @@ void st_hotplug_free(st_hotplug *h)
 {
     if (!h) return;
     if (h->timer) event_free(h->timer);
-    if (h->rd) event_free(h->rd);
-    if (h->fd >= 0) close(h->fd);
-    free(h->buf);
+    close_port(h);
     ents_free(h);
     det_free(&h->d);
     for (size_t i = 0; i < h->n_det; i++) det_free(&h->det[i]);

@@ -27,7 +27,7 @@ function simuler() {
     position.pipelines = [{ id: "base", declared: false }];
     return rx;
   }
-  return { api, etat, vigie, reglages, position, recevoir, ecritures: [] };
+  return { api, etat, vigie, reglages, position, recevoir, ecritures: [], controles: [] };
 }
 async function verifier(nav, lg, largeur) {
   const p = await nav.newPage({ viewport: { width: largeur, height: 844 }, locale: lg, timezoneId: "Europe/Paris" });
@@ -44,12 +44,18 @@ async function verifier(nav, lg, largeur) {
     const req = r.request(), url = new URL(req.url()), route = url.pathname;
     if (url.origin !== origine) { erreurs.push(req.url()); return r.abort(); }
     if (route.startsWith("/api/")) {
-      if (req.method() === "GET") return r.fulfill({ json: s.api[route] || {} });
+      if (req.method() === "GET") {
+        if (route === "/api/records/check") s.controles.push(Object.fromEntries(url.searchParams));
+        return r.fulfill({ json: s.api[route] || {} });
+      }
       s.ecritures.push([route, req.postDataJSON()]);
       if (req.method() !== "POST") { erreurs.push(req.method()); return r.abort(); }
       if (route === "/api/vigie/demarrage/masquer") {
         s.vigie.demarrage.masque = true;
         return r.fulfill({ json: { masque: true } });
+      }
+      if (route === "/api/settings/apply") {
+        return r.fulfill({ status: 202, json: { applied: true, restart_in_s: 2 } });
       }
       if (route === "/api/pairing/start") return r.fulfill({ status: 422, json: { error: "Essai refusé" } });
       erreurs.push(route);
@@ -103,6 +109,34 @@ async function verifier(nav, lg, largeur) {
     assert.equal(await principal.locator("[data-rx],[data-detail-rx],.g").count(), 0);
     assert.doesNotMatch(await principal.innerText(), /(?:Récepteur|Receiver) 1\b/);
     await neutre();
+    // L’état est relu sur la page en cours, sans action ni commande.
+    const a = { path: "/dev/ttyAMA0", state: "probing", observations: false };
+    const b = { path: "/dev/serial/by-id/port-2", state: "to_configure", observations: true, baud: 57600 };
+    s.vigie.detectes = [a];
+    await relire();
+    assert.match(await liste.innerText(), fr ? /Écoute de \/dev\/ttyAMA0/ : /Listening on \/dev\/ttyAMA0/);
+    const utiliser = liste.locator("[data-utiliser]");
+    for (const [motif, message, choix] of [
+      ["busy", fr ? /autre programme/ : /another program/, false],
+      ["denied", fr ? /Relancez l'installation/ : /Run the installer/, false],
+      ["nothing", fr ? /aucune donnée reconnue/ : /no recognised data/, true],
+      ["no_observations", fr ? /pas de mesures/ : /no satellite measurements/, true],
+      ["nmea_only", fr ? /que sa position/ : /only sends its position/, true]
+    ]) {
+      a.reason = motif;
+      a.state = choix ? "to_configure" : "error";
+      await relire();
+      assert.match(await liste.innerText(), message);
+      assert.equal(await utiliser.count(), Number(choix));
+      await neutre();
+    }
+    assert.deepEqual(s.ecritures, []);
+    a.state = "added";
+    a.reason = null;
+    await relire();
+    assert.match(await principal.innerText(), fr ? /redémarre/ : /restarting/);
+    assert.deepEqual(s.ecritures, []);
+    s.vigie.detectes = [];
     const rx = s.recevoir();
     await relire();
     assert.match(await accueil.innerText(), fr ? /Récepteur reçu\. Rien n'est envoyé/ : /Receiver connected\. Nothing is being sent/);
@@ -111,6 +145,43 @@ async function verifier(nav, lg, largeur) {
     assert(await liste.locator('a[href="reglages.html#ajouter"]').isVisible());
     assert(await liste.locator('a[href="reglages-appairage.html"]').isVisible());
     await neutre();
+    const jour = { name: "BASE00FRA_R_20263600000_01D_30S_MO.rnx.gz", size: 34567, epochs: 420, expected_epochs: 2880, complete: false };
+    const clos = { name: "BASE00FRA_R_20263590000_01D_30S_MO.rnx.gz", size: 84567, epochs: 2735, expected_epochs: 2880, complete: false };
+    const captation = { pipeline: "base", kind: "rinex", index: 0, days: [{ day: "20261226", files: [jour] }] };
+    s.api["/api/records"] = { recordings: [captation] };
+    const pret = liste.locator("a[download]");
+    await relire();
+    assert.match(await liste.innerText(), fr ? /3,5 h sur 24/ : /3\.5 of 24 h/, "420 époques à 30 s, indépendamment de l’heure");
+    Object.assign(jour, { epochs: 2880, complete: true });
+    await relire();
+    assert.equal(await pret.count(), 0, "jour UTC non terminé");
+    captation.days.push({ day: "20261225", files: [clos] });
+    await relire();
+    assert.equal(await pret.count(), 0);
+    assert.match(await liste.innerText(), fr ? /a des coupures/ : /has gaps/);
+    Object.assign(clos, { epochs: 2736, complete: true });
+    await relire();
+    await pret.waitFor();
+    assert.deepEqual(await pret.evaluate(x => Object.fromEntries(new URL(x.href).searchParams)), {
+      pipeline: "base", index: "0", path: "20261225/" + clos.name
+    });
+    assert.match(await liste.innerText(), fr ? /Coller le rapport/ : /Paste the report/);
+    assert.deepEqual(s.controles, [], "époques fournies par l’inventaire");
+    delete jour.epochs;
+    delete clos.epochs;
+    delete clos.complete;
+    s.api["/api/records/check"] = { epochs: 2735, interval_s: 30, conform: true };
+    await relire();
+    await relire();
+    assert.equal(await pret.count(), 0, "sous 95 %");
+    assert.deepEqual(s.controles, [{ pipeline: "base", index: "0", path: "20261225/" + clos.name }]);
+    clos.size++;
+    s.api["/api/records/check"].epochs = 2736;
+    await relire();
+    assert.equal(await pret.count(), 1, "95 % exactement");
+    assert.equal(s.controles.length, 2, "fichier modifié");
+    captation.days = [];
+    await verifierVue();
     rx.inputs[0].state = "absent";
     await relire();
     assert.match(await accueil.innerText(), /UM980/);
@@ -134,6 +205,54 @@ async function verifier(nav, lg, largeur) {
     s.vigie.demarrage = null;
     await relire();
     assert.equal(await accueil.count() + await liste.count(), 0, "station déjà réglée");
+    // Station déjà réglée : seule une proposition utilisable, sans ajout.
+    s.vigie.detectes = [b, { path: "/dev/ttyUSB0", state: "to_configure", observations: false },
+      { path: "/dev/ttyUSB1", state: "same_device", observations: true }];
+    s.reglages.ports = [{ path: "/dev/ttyUSB0", label: "Autre port" }, { path: b.path, label: "Port choisi" }];
+    s.reglages.devices = { devices: [{ label: "Test", detection: b }] };
+    await relire();
+    const ajouter = principal.locator(".proposition a");
+    assert.equal(await ajouter.count(), 1);
+    assert.equal(s.ecritures.length, 1, "seul le masquage précédent a été demandé");
+    await ajouter.click();
+    const ajout = principal.locator("#ajout-recepteur");
+    await ajout.locator('[data-f="device"]').waitFor();
+    assert.equal(await ajout.locator('[data-f="device"]').inputValue(), b.path);
+    assert.equal(await ajout.locator('[data-f="baud"]').inputValue(), "57600");
+    assert.equal(await ajout.evaluate(x => x === document.activeElement), true);
+    for (const resume of await principal.locator("details.pli > summary").all()) {
+      if (!await resume.evaluate(x => x.parentElement.open)) await resume.click();
+    }
+    assert.doesNotMatch(await principal.innerText(), /to_configure|same_device/);
+    await verifierVue();
+    s = simuler();
+    a.state = "to_configure";
+    a.reason = b.reason = "several";
+    a.observations = true;
+    a.baud = 115200;
+    s.vigie.detectes = [a, b];
+    await ouvrir("accueil.html");
+    assert.equal(await utiliser.count(), 2);
+    assert.deepEqual(s.ecritures, []);
+    await utiliser.nth(1).click();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [["/api/settings/apply", {
+      change: { op: "receiver_add", input: { kind: "serial", device: b.path, baud: 57600 }, rinex: true }
+    }]]);
+    s = simuler();
+    s.vigie.detectes = [{ path: a.path, state: "to_configure", reason: "nmea_only", observations: false, baud: null }];
+    await ouvrir("accueil.html");
+    await utiliser.click();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [["/api/settings/apply", {
+      change: { op: "receiver_add", input: { kind: "serial", device: a.path, baud: 115200 } }
+    }]]);
+    s.recevoir();
+    await p.evaluate(() => { void window.relire(); });
+    await p.waitForURL("**/systeme-entretien.html#config-r1");
+    await principal.locator("#apercu-config").waitFor();
+    assert.equal(s.ecritures.length, 1, "aucune commande de maintenance");
+    await verifierVue();
     s = simuler();
     for (const nom of ["etat-ciel", "etat-position", "reglages", "systeme-entretien", "reglages-appairage"]) {
       await ouvrir(nom + ".html");
@@ -157,7 +276,7 @@ async function verifier(nav, lg, largeur) {
     assert.match(await alerte.innerText(), /hub\.example:8888.*Essai refusé/);
     assert.equal(s.ecritures.length, 1);
     await verifierVue();
-    console.log("ok    " + lg + " " + largeur + " px · démarrage, débranchement, masquage, pages vides et message du hub");
+    console.log("ok    " + lg + " " + largeur + " px · démarrage, choix, RINEX, débranchement, masquage, pages vides et message du hub");
   } catch (e) { throw Error([lg, largeur, vue, erreurs, e.stack].join(" · ")); }
   finally { await p.close(); }
 }

@@ -86,8 +86,9 @@ static const vdesc VARIANTS[ST_CH__N] = {
                             {{"id", FT_OSTR, D_DEF},
                              {"input", FT_INPUT, D_REQ},
                              {"station_id", FT_OU16, D_DEF},
-                             {"antenna", FT_OSTR, D_DEF}},
-                            4},
+                             {"antenna", FT_OSTR, D_DEF},
+                             {"rinex", FT_BOOL, D_DEF}},
+                            5},
     [ST_CH_RECEIVER_REMOVE] = {"receiver_remove", {{"id", FT_STR, D_REQ}}, 1},
     [ST_CH_STATION_NAME] = {"station_name", {{"name", FT_STR, D_REQ}, {"tagline", FT_OSTR, D_DEF}}, 2},
     [ST_CH_POSITION_SET] = {"position_set",
@@ -393,6 +394,10 @@ bool st_change_from_json(const sj *v, st_change *out)
     if (op == ST_CH_MODE_SET && !st_prov_unique()) return false;
     out->op = (st_change_op)op;
     const vdesc *d = &VARIANTS[op];
+    /* Les extensions sont en fin de liste pour conserver le format des
+     * changements positionnels, y compris les refus du mode hérité. */
+    int fields = d->n;
+    if (st_mode_herite() && op == ST_CH_RECEIVER_ADD) fields--;
     bool ok = true;
     if (v->kind == SJ_OBJ) {
         for (size_t i = 0; ok && i < v->o.n; i++) {
@@ -400,16 +405,16 @@ bool st_change_from_json(const sj *v, st_change *out)
             size_t kn = v->o.m[i].kn;
             if (kn == 2 && !memcmp(k, "op", 2)) continue;
             int j = -1;
-            for (int q = 0; q < d->n; q++)
+            for (int q = 0; q < fields; q++)
                 if (strlen(d->f[q].name) == kn && !memcmp(d->f[q].name, k, kn)) j = q;
             /* deny_unknown_fields (sans champ pour un variant unité : ignorés). */
             if (j < 0) {
-                if (d->n) ok = false;
+                if (fields) ok = false;
                 continue;
             }
             ok = field_of(v->o.m[i].v, d->f[j].t, &out->f[j]);
         }
-        for (int j = 0; ok && j < d->n; j++) {
+        for (int j = 0; ok && j < fields; j++) {
             if (sj_get(v, d->f[j].name)) continue;
             if (d->f[j].def == D_REQ) {
                 ok = false;
@@ -420,8 +425,8 @@ bool st_change_from_json(const sj *v, st_change *out)
         }
     } else {
         size_t m = v->a.n - 1;
-        if (m > (size_t)d->n) ok = false;
-        for (int j = 0; ok && j < d->n; j++) {
+        if (m > (size_t)fields) ok = false;
+        for (int j = 0; ok && j < fields; j++) {
             if ((size_t)j < m) {
                 ok = field_of(v->a.v[j + 1], d->f[j].t, &out->f[j]);
             } else if (d->f[j].def == D_REQ) {
@@ -889,6 +894,8 @@ static bool parse_u16(const char *s, size_t n)
     return ge_parse_uint((ge_sv){s, n}, 65535, &v);
 }
 
+static int initial_recording(st_te_doc *doc, const char *id, ge_ds *err);
+
 static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
     int ret = -1;
@@ -899,6 +906,11 @@ static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur
     st_te *present = st_te_get(doc->root, "pipeline");
     bool first = !st_mode_herite() && !cur->n_pipelines && cur->has_auto_receivers && cur->auto_receivers &&
                  !cur->n_hub && (!present || !present->n);
+    bool rinex = F("rinex")->b;
+    if (rinex && (!first || !F("input")->serial)) {
+        ge_ds_cat(err, "la Station doit encore attendre son premier récepteur série");
+        FAIL();
+    }
     if (!st_mode_herite() && st_config_receivers(cur) >= 4) {
         ge_ds_cat(err, "quatre récepteurs au plus");
         FAIL();
@@ -1002,7 +1014,12 @@ static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur
         OOM();
     }
     t = nullptr;
+    if (rinex) {
+        ret = initial_recording(doc, id, err);
+        if (ret) goto out;
+    }
     st_ds_printf(&a->what, "chaîne %s ajoutée (%s) ; casters à ajouter ensuite", id, label.s ? label.s : "");
+    if (rinex) ge_ds_cat(&a->what, " ; enregistrement RINEX quotidien");
     ret = a->what.oom || label.oom ? -2 : 0;
 out:
     st_te_free(inp);
@@ -1992,6 +2009,22 @@ static void mk_recording_daily(st_change *s, const char *b)
     set_str(&s->f[0], b);
     free(s->f[4].s);
     s->f[4].s = st_strdup("daily");
+}
+
+/* Réutiliser la construction des enregistrements (dont le dossier par
+ * défaut) sur le même document. L'ajout et sa seule sortie sont publiés
+ * en une seule écriture par rewrite_with. Aucune destination réseau. */
+static int initial_recording(st_te_doc *doc, const char *id, ge_ds *err)
+{
+    st_change rec;
+    mk_recording_daily(&rec, id);
+    set_str(&rec.f[3], "3.04"); /* version */
+    rec.f[5].f = 30.0;          /* interval_s */
+    st_applied tmp = {0};
+    int ret = change_ok(&rec) ? recording_set(doc, &rec, &tmp, err) : -2;
+    st_applied_free(&tmp);
+    st_change_free(&rec);
+    return ret;
 }
 
 /* Groupe : `group` non blanc (tel quel), sinon celui de a, sinon « antenne-<a> ». */
@@ -3460,10 +3493,10 @@ sj *st_settings_view(const st_config *cfg, st_mode edition_mode, bool master, co
          sj_set(v, "journal", st_read_journal(base, ST_SETTINGS_JOURNAL, 20)) &&
          sj_set(v, "detected", detected ? sj_clone(detected) : sj_null()) &&
          sj_set(v, "devices", devices ? sj_clone(devices) : sj_null()) &&
-         /* 16/12/2026 : un récepteur branché n'est plus ajouté tout seul (le rôle de chacun se choisit
-          * à la main) ; l'oracle Rust, lui, ajoute (écart voulu, essais en mode hérité). */
-         sj_set(v, "auto_receivers",
-                sj_bool(st_mode_herite() ? (cfg->has_auto_receivers ? cfg->auto_receivers : true) : false)) &&
+         /* La possibilité d'ajout automatique disparaît dès la première chaîne. */
+         sj_set(v, "auto_receivers", sj_bool(st_mode_herite()
+              ? (!cfg->has_auto_receivers || cfg->auto_receivers)
+              : (!cfg->n_pipelines && cfg->has_auto_receivers && cfg->auto_receivers && !cfg->n_hub))) &&
          sj_set(v, "notify", notify_status ? sj_clone(notify_status) : sj_null()) && sj_set(v, "login", login) &&
          (login = nullptr, true) && !cp.oom && sj_set(v, "copies", st_settings_copies(cp.s));
     ge_ds_free(&tg);

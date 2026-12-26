@@ -115,6 +115,26 @@ int main(void)
     load(&cfg);
     CHECK(cfg.n_pipelines == 5 && st_config_receivers(&cfg) == 4);
     st_config_free(&cfg);
+
+    /* Choix sur Station neuve, puis clic devenu périmé après le premier ajout. */
+    create("station.toml", empty);
+    apply("{\"op\":\"receiver_add\",\"rinex\":true,\"input\":{\"kind\":\"serial\","
+          "\"device\":\"essai-1\",\"baud\":38400}}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.n_pipelines == 1 && !cfg.n_hub && !strcmp(cfg.pipelines[0].id, "base"));
+    const st_pipeline *p = &cfg.pipelines[0];
+    CHECK(!p->has_station && p->n_inputs == 1 && p->inputs[0].baud == 38400 && p->n_outputs == 1);
+    const st_output *o = &p->outputs[0];
+    CHECK(o->kind == ST_OUT_RINEX && !strcmp(o->rinex_version, "3.04") && !strcmp(o->dir, "enregistrements/base"));
+    CHECK(o->enabled && o->period == ST_RINEX_DAILY && o->interval_s == 30 && o->keep_days == 30);
+    CHECK(o->gzip && !o->hatanaka && !o->push);
+    st_config_free(&cfg);
+    apply("{\"op\":\"receiver_add\",\"rinex\":true,\"input\":{\"kind\":\"serial\","
+          "\"device\":\"essai-2\"}}", nullptr, "premier récepteur");
+    apply(RECEIVER("b", "essai-2"), nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.n_pipelines == 2 && !cfg.pipelines[1].n_outputs);
+    st_config_free(&cfg);
     printf("Réglages de démarrage : %zu contrôles OK\n", checks);
     return 0;
 }
