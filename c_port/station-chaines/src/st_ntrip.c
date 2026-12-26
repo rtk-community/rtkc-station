@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
 #include "station/st_ntrip.h"
+#include "station/st_backoff.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -508,7 +509,7 @@ static void head_read(st_ntrip_open *o, bool eof)
                     }
                 }
                 o->status = ok ? v : 0;
-            } else if (strncmp(s, "ERROR - Bad Password", 20) == 0 || strstr(s, "401")) {
+            } else if (strncmp(s, "ERROR - Bad Password", 20) == 0 || st_ntrip_response_code(s) == 401) {
                 err_set(&o->err, ST_NTRIP_UNAUTHORIZED, "authentification refusée (401)");
                 open_fail(o);
                 break;
