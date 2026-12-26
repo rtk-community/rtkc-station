@@ -160,6 +160,36 @@ var VigieVue = (function () {
     });
     main.addEventListener("invalid", function (ev) { montrer(ev.target); }, true);
   }
+  // L’état technique et le motif ne sont jamais repris tels quels par la page.
+  function detection(lg, d) {
+    var fr = lg === "fr", port = d.path || d.label || "";
+    if (d.state === "added") return fr ?
+      "Récepteur trouvé. La Station redémarre pour l'utiliser ; cela peut prendre jusqu'à deux minutes." :
+      "Receiver found. The Station is restarting to use it; this can take up to two minutes.";
+    if (d.state === "probing") return fr ? "Écoute de " + port + "… Rien n'est envoyé au récepteur." :
+      "Listening on " + port + "… Nothing is sent to the receiver.";
+    switch (d.reason) {
+    case "nmea_only":
+      return fr ? "Récepteur trouvé, mais il n'envoie que sa position. Une base a besoin des mesures des satellites." :
+        "Receiver found, but it only sends its position. A base needs satellite measurements.";
+    case "no_observations":
+      return fr ? "Récepteur trouvé, mais il n'envoie pas de mesures de satellites." :
+        "Receiver found, but it sends no satellite measurements.";
+    case "nothing":
+      return fr ? "Appareil branché sur " + port + ", mais aucune donnée reconnue. Si c'est un récepteur, vérifiez son alimentation ou réglez-le. Nouvel essai automatique." :
+        "Device connected on " + port + ", but no recognised data. If it is a receiver, check its power or configure it. It will be tried again automatically.";
+    case "busy":
+      return fr ? port + " est utilisé par un autre programme." : port + " is in use by another program.";
+    case "denied":
+      return fr ? "La Station n'a pas le droit de lire " + port + ". Relancez l'installation." :
+        "The Station is not allowed to read " + port + ". Run the installer again.";
+    }
+    if (d.state === "to_configure") return d.observations ?
+      (fr ? "Récepteur trouvé." : "Receiver found.") : (fr ? "Récepteur sans mesures." : "No satellite measurements.");
+    if (d.state === "not_gnss") return fr ? "Aucune donnée reconnue." : "No recognised data.";
+    return fr ? "Vérifiez le port et son câble." : "Check the port and its cable.";
+  }
+
   function sansRecepteur(lg, titre) {
     var fr = lg === "fr";
     return '<div class="ph" data-sans-recepteur><div><h1>' + Vigie.esc(titre) + '</h1><p>' +
@@ -191,5 +221,5 @@ var VigieVue = (function () {
       textes.faire.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol></details><p>' + textes.essaiAuto + '</p><button type="button" class="relire-station">' +
       textes.reessayer + '</button></section>';
   }
-  return { sansRecepteur: sansRecepteur, ranger: ranger, brancher: brancher, horsLigne: horsLigne, montrer: montrer, retenir: retenir };
+  return { detection: detection, sansRecepteur: sansRecepteur, ranger: ranger, brancher: brancher, horsLigne: horsLigne, montrer: montrer, retenir: retenir };
 })();

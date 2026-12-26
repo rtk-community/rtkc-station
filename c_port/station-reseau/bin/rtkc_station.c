@@ -244,9 +244,7 @@ static int serve(const char *path)
                 sj_free(pend);
         }
         /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
-        /* 16/12/2026 : jamais d'ajout automatique ; le récepteur détecté est seulement proposé, son
-         * rôle se choisit à la main dans Réglages (écart voulu avec le Rust, qui l'ajoute). */
-        hot = st_hotplug_start(base, path, st_edition_mode(g_master), false, on_restart, &restart);
+        hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
         if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
         if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
         /* Maintenance du récepteur : pause et reprise des entrées (`InputCtl`). */
