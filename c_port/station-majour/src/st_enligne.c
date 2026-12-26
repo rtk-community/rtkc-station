@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
 #if defined(ST_ONLINE_TEST)
@@ -42,6 +43,7 @@ struct st_online {
   char *dir, arch[32], version[96], target[96], published[64],
       candidate_date[64], previous[96];
   const char *state, *error;
+  char saved_error[32];
   sj *release;
   int64_t checked, next, limit;
   bool test, busy, install, container, search_failed;
@@ -114,6 +116,9 @@ static void clean(st_online *s) {
 static bool save(st_online *s) {
   sj *j = sj_obj();
   sj_set(j, "checked", sj_i64(s->checked));
+  /* Une coupure en pleine recherche ne constitue pas un contrôle réussi. */
+  if (s->search_failed || !strcmp(s->state, "checking"))
+    sj_set(j, "search_error", sj_str(s->error ? s->error : "interrupted"));
   sj_set(j, "next", sj_i64(s->next));
   sj_set(j, "limit", sj_i64(s->limit));
   sj_set(j, "previous", sj_str(s->previous));
@@ -144,6 +149,14 @@ static bool save(st_online *s) {
   }
   ge_ds_free(&b);
   return ok;
+}
+static bool pending_absent(const char *dir) {
+  ge_ds file = {0};
+  st_ds_printf(&file, "%s/bin/pending.json", dir);
+  struct stat st;
+  bool absent = !file.oom && file.s && lstat(file.s, &st) < 0 && errno == ENOENT;
+  ge_ds_free(&file);
+  return absent;
 }
 st_online *st_online_new(struct event_base *base, const char *dir,
                          st_online_restart restart, void *arg) {
@@ -177,12 +190,24 @@ st_online *st_online_new(struct event_base *base, const char *dir,
   snprintf(s->published, sizeof s->published, "%s", str(j, "published"));
   snprintf(s->previous, sizeof s->previous, "%s", str(j, "previous"));
   snprintf(s->target, sizeof s->target, "%s", str(j, "target"));
+  snprintf(s->saved_error, sizeof s->saved_error, "%s", str(j, "search_error"));
   sj_free(j);
   s->state = s->release ? "available" : "idle";
+  if (*s->saved_error && !*s->target) {
+    s->state = "failed";
+    s->search_failed = true;
+    s->error = s->saved_error;
+  }
   if (*s->target) {
-    if (!strcmp(s->target, ST_UPD_VERSION))
-      s->state = "confirming";
-    else {
+    if (!strcmp(s->target, ST_UPD_VERSION)) {
+      if (pending_absent(dir)) {
+        s->state = "done";
+        *s->target = 0;
+        save(s);
+      } else {
+        s->state = "confirming";
+      }
+    } else {
       s->state = "failed";
       sj *state = st_mu_state(dir, false);
       const char *rolled = str(sj_get(state, "rollback"), "version");
@@ -255,11 +280,10 @@ static void get(st_online *s, const char *url) {
     fail(s, "network");
 }
 static void installed(void *arg, sj *v, const char *e) {
-  (void)e;
   st_online *s = arg;
   s->job = nullptr;
   if (!v) {
-    fail(s, "trial");
+    fail(s, e && !strcmp(e, "version encore utilisée") ? "retained" : "trial");
     return;
   }
   sj_free(v);
@@ -462,8 +486,8 @@ void st_online_tick(st_online *s, bool daily, bool test, int64_t now) {
   if (!strcmp(s->state, "confirming")) {
     sj *h = st_vigie_maj_history(s->dir, 5);
     const sj *head = sj_at(sj_get(h, "entries"), 0);
-    if (!strcmp(str(head, "kind"), "installed") &&
-        !strcmp(str(head, "version"), s->target)) {
+    if (pending_absent(s->dir) || (!strcmp(str(head, "kind"), "installed") &&
+        !strcmp(str(head, "version"), s->target))) {
       s->state = "done";
       *s->target = 0;
       save(s);

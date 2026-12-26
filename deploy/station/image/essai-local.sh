@@ -9,7 +9,7 @@
 #
 # Rien n'est écrit dans la machine d'essai : tout va dans des couches jetables (overlayfs) posées
 # sur « / ». Étapes : lecture de rtkc-station.txt ; installation par install.sh --image, réglages,
-# nettoyage et verifier-image.sh ; la Station installée sert son assistant sur 127.0.0.1 ; premier
+# nettoyage et verifier-image.sh ; la Station installée sert son Accueil sur 127.0.0.1 ; premier
 # démarrage avec et sans clé ; contre-épreuves (chaque défaut glissé dans l'image doit être vu).
 # shellcheck disable=SC2034,SC2016  # contrôles : chaînes passées à eval
 set -uo pipefail
@@ -101,21 +101,24 @@ rc=$?
 sed 's/^/    /' "$T/controle.log"
 si '[ $rc = 0 ]' "verifier-image.sh : arborescence installée conforme"
 
-# --- 3. La Station installée sert son assistant ------------------------------------------------
+# --- 3. La Station installée sert son Accueil ------------------------------------------------
 couche marche "$R"; RM="$M"
 monter_chroot "$RM"
 env -u TMPDIR chroot "$RM" runuser -u rtkc -- env STATION_CONFIG=/etc/rtkc-station/station.toml \
+  STATION_DEV_DIR=/var/ports-absents STATION_SERIAL_BY_ID=/var/ports-absents/by-id \
   STATION_BASE_DIR=/var/lib/rtkc-station STATION_LISTEN=127.0.0.1:25391 /usr/local/bin/rtkc-station > "$T/station.log" 2>&1 &
 SP=$!
 for _ in $(seq 1 30); do
   if curl -fsSL --noproxy '*' -m 5 -o "$T/page.html" http://127.0.0.1:25391/ 2>/dev/null; then break; fi
   sleep 1
 done
-si 'grep -qi "<title>.*mise en route" "$T/page.html"' "Station de l'image : page de l'assistant servie"
-entree() { curl -s --noproxy '*' -m 30 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" http://127.0.0.1:25391/api/login; }
-si '[ "$(entree admin)" = 200 ]' "Station de l'image : le mot de passe d'origine « admin » ouvre l'assistant"
-si '[ "$(entree autre-mot-de-passe)" = 403 ]' "Station de l'image : mauvais mot de passe refusé"
-si '[ "$(curl -s --noproxy "*" -o /dev/null -w "%{http_code}" http://127.0.0.1:25391/api/setup/ports)" = 401 ]' "Station de l'image : sans connexion, l'assistant refuse"
+si 'grep -q "accueil.js" "$T/page.html"' "Station de l'image : Accueil servi"
+cfg="$RM/etc/rtkc-station"
+si 'grep -q "^auto_receivers = true" "$cfg/station.toml" && ! grep -q pipeline "$cfg/station.toml"' "Station neuve sans chaîne"
+si 'grep -Fq "\"masque\":false" "$cfg/demarrage.json"' "Station de l'image : liste visible"
+for route in status vigie settings; do
+  si '[ "$(curl -s --noproxy "*" -m 5 -o /dev/null -w "%{http_code}" "http://127.0.0.1:25391/api/$route")" = 200 ]' "Station de l'image : /api/$route sans connexion en local"
+done
 kill "$SP" 2>/dev/null; wait "$SP" 2>/dev/null; SP=""
 demonter_chroot "$RM"
 

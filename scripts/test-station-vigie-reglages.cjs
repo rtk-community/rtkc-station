@@ -71,7 +71,7 @@ class Station {
     await this.attendre();
   }
   demarrer() {
-    const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
+    const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, env: require('./vigie-environnement.cjs')(this.dir), stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
     this.proc = p;
     p.on('exit', (code) => { if (!this.fin && code === 76) this.demarrer(); });
   }
@@ -190,6 +190,7 @@ async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
   const [nom, val] = st.cookie.split('=');
   await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   pr.fautes = [];
   pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text()); });
   pr.on('pageerror', (e) => pr.fautes.push('erreur de script : ' + e.message));
@@ -492,9 +493,15 @@ async function pageRecepteur(nav, st, page) {
 async function positionConfirmee(pr, st, page, id) {
   const lue = async () => { const p = (await st.lire('/api/position')).pipelines.find((x) => x.id === id); return [p.llh, p.frame, p.origin]; };
   const dlg = pr.locator('dialog.voile');
-  for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, 0,0000 m en hauteur/]]) {
+  for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, \+0,0000 m en hauteur/]]) {
     const b = await aller(pr, st, page), pid = st.proc.pid, avant = await lue();
     for (const [c, v] of [['lat', lat], ['lon', '-1,25'], ['h', '80,5'], ['frame', repere]]) await b.locator(`[data-form="position"] [data-f="${c}"]`).fill(v);
+    const identifiant = b.locator('[data-form="position"] [data-f="station_id"]');
+    if (await identifiant.count()) {
+      const q = (await st.lire('/api/settings')).pipelines.find(x => x.id === id);
+      eq(q.station.station_id, null, 'première position : identifiant exigé avant création de la table');
+      await identifiant.fill('12');
+    }
     await b.locator('[data-ra="position"]').click();
     await dlg.waitFor();
     ok(attendu.test(await dlg.innerText()), `${page} : confirmation de la position (${lat})`);
@@ -710,6 +717,7 @@ async function pageAvance(nav, st, a) {
   const ancien = await appliquer({ ...v1, version: 1 });
   ok(ancien.s >= 200 && ancien.s < 300, 'Sauvegardes : fichier de version 1 accepté (' + ancien.s + ')');
   await st.relance(pid);
+  eq((await st.http('POST', '/api/login/local', { required: true })).s, 200, 'Sauvegardes : mot de passe exigé aussi en local');
   // CSRF et session. Garde existante de la Station (st_origin_allowed) : Origin d'un autre site, ou requête
   // marquée « cross-site » par le navigateur, refusée ; sans Origin ni Sec-Fetch-Site (client hors navigateur)
   // la session reste exigée.

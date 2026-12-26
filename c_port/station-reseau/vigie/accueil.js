@@ -12,7 +12,7 @@
 //   /api/position, /api/pilier et /api/pilier/history (contrôle de position), /api/hub/history
 //   (temps de réponse du hub), /api/journal/etats (journal récent), /api/update (logiciel),
 //   /api/monitor (le boîtier).
-/* global Vigie */
+/* global VigieVue, Vigie */
 (function () {
   "use strict";
 
@@ -485,14 +485,214 @@
     return null;
   }
 
+  // L’heure de la Station sert à fermer une journée UTC et à donner une
+  // échéance. Seules les époques réellement lues comptent dans les 24 h.
+  var controleJour = null;
+  function jourUtc(ms) { return new Date(ms).toISOString().slice(0, 10).replace(/-/g, ""); }
+  function journee(recordings, id, maintenant) {
+    var auj = jourUtc(maintenant), etat = { maintenant: maintenant };
+    recordings.forEach(function (r) {
+      if (r.pipeline !== id || r.kind !== "rinex" || r.unavailable || !Number.isInteger(r.index)) return;
+      (r.days || []).forEach(function (j) {
+        if (!/^\d{8}$/.test(j.day) || j.day > auj) return;
+        (j.files || []).forEach(function (f) {
+          if (!/^[^/\\]+_01D_30S_MO\.rnx(?:\.gz)?$/.test(f.name)) return;
+          var fichier = { jour: j.day, f: f, param: new URLSearchParams({
+            pipeline: id, index: String(r.index), path: j.day + "/" + f.name
+          }).toString() };
+          if (j.day === auj) etat.actuel = fichier;
+          else if (!etat.clos || j.day > etat.clos.jour) etat.clos = fichier;
+        });
+      });
+    });
+    return etat;
+  }
+  async function releverJour(lire, vg, st, pos) {
+    if (!vg || !vg.demarrage || vg.demarrage.masque !== false || !st || !Array.isArray(st.pipelines)) return null;
+    var rx = st.pipelines.find(function (p) { return !p.derived; });
+    if (!rx || (pos && (pos.pipelines || []).some(function (p) { return p.id === rx.id && p.declared; }))) return null;
+    var bilan = await lire("/api/records");
+    if (!bilan || !Array.isArray(bilan.recordings)) return null;
+    var jour = journee(bilan.recordings, rx.id, nb(st.now_ms) || Date.now()), clos = jour.clos;
+    // L’inventaire récent fournit déjà les nombres. Pour les anciens fichiers,
+    // mémoriser une seule vérification, jamais sur une journée encore en cours.
+    if (clos && !Number.isInteger(clos.f.epochs)) {
+      var cle = JSON.stringify([clos.param, clos.f.size, clos.f.modified_utc]);
+      if (!controleJour || controleJour.cle !== cle) {
+        controleJour = { cle: cle, resultat: lire("/api/records/check?" + clos.param).catch(function () { return null; }) };
+      }
+      var q = await controleJour.resultat;
+      if (q && !q.error && q.conform !== false && (!q.interval_s || q.interval_s === 30)) {
+        clos.f = Object.assign({}, clos.f, { epochs: q.epochs });
+      }
+    }
+    return jour;
+  }
+
   // ---- page
   function charger(api, outils, identite, statut) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
-    return Promise.all([lire("/api/vigie/24h"), lire("/api/position"), lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), Vigie.lireMotsDePasse(statut)])
+    var pos = lire("/api/position");
+    var jour = Promise.all([identite, statut, pos]).then(function (r) { return releverJour(lire, r[0], r[1], r[2]); });
+    return Promise.all([lire("/api/vigie/24h"), pos, lire("/api/pilier"), lire("/api/pilier/history"),
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], mdp: r[9] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9] };
       });
+  }
+
+  function lienDebut(href, libelle) {
+    return '<a class="repere-lien" href="' + esc(href) + '">' + esc(libelle) + '</a>';
+  }
+  function sansDiffuser(lg, rx, infos) {
+    var fr = lg === "fr", nom = infos && ((infos.receiver || {}).model || infos.label || rx.id);
+    var titre = !rx ? (fr ? "Station prête. Branchez un récepteur." : "Station ready. Plug in a receiver.") :
+      recoit(rx) ? (fr ? "Récepteur reçu. Rien n'est envoyé pour l'instant." : "Receiver connected. Nothing is being sent yet.") :
+      fr ? "Le récepteur n'envoie plus rien. Vérifiez son câble et son alimentation." : "The receiver has gone silent. Check its cable and power.";
+    return '<section class="p reponse reponse-neutre" data-debut><h1 class="h1">' + esc(titre) + '</h1>' +
+      (rx && !recoit(rx) ? '<p>' + esc(nom) + (fr ? " débranché ou en panne." : " is disconnected or faulty.") + '</p>' : '') + '</section>';
+  }
+  function appareils(vg) {
+    return (Array.isArray(vg.detectes) ? vg.detectes : []).filter(function (x) {
+      return x && typeof x.path === "string" && x.path && x.state !== "same_device";
+    });
+  }
+  function proposer(lg, vg) {
+    var fr = lg === "fr";
+    return appareils(vg).filter(function (x) {
+      return x.state === "to_configure" && x.observations === true;
+    }).map(function (x) {
+      var texte = fr ? "Nouveau récepteur trouvé sur " + x.path + ". Il n'est pas utilisé." :
+        "New receiver found on " + x.path + ". It is not in use.";
+      return '<div class="p proposition">' + esc(texte) + " " +
+        lienDebut("reglages-station.html?port=" + encodeURIComponent(x.path) + "#ajout-recepteur", fr ? "Ajouter" : "Add") + "</div>";
+    }).join("");
+  }
+  var envoiRx = false, erreurRx = false, relance = null;
+  function principal(x) {
+    return x.state === "to_configure" && x.observations === true && x.reason === "several" && x.baud > 0;
+  }
+  function aRegler(x) {
+    return !x.observations && ["nmea_only", "no_observations", "nothing"].includes(x.reason);
+  }
+  function choixInitial(lg, vg) {
+    var fr = lg === "fr", liste = appareils(vg);
+    if (!liste.length) return (fr ?
+      "Branchez votre récepteur en USB : il sera trouvé tout seul. Un port série libre est aussi écouté." :
+      "Plug in your receiver by USB: it will be found automatically. A free serial port is checked too.") + " " +
+      lienDebut("reglages-station.html#ajout-recepteur", fr ? "Ajouter à la main" : "Add manually");
+    var plusieurs = liste.some(principal);
+    var texte = plusieurs ? (fr ? "Plusieurs récepteurs trouvés. Lequel est le principal ?" :
+      "Several receivers found. Which one is the main one?") : "";
+    texte += liste.map(function (x, i) {
+      var quel = principal(x), regler = aRegler(x);
+      var libelle = quel ? (fr ? "Utiliser ce récepteur" : "Use this receiver") :
+        (fr ? "L'ajouter puis le régler" : "Add it, then configure it");
+      var ligne = quel ? esc(x.path) :
+        (regler && x.reason !== "nothing" ? esc(x.path) + " · " : "") + esc(VigieVue.detection(lg, x));
+      if (quel || regler) ligne += '<button type="button" data-utiliser="' + i + '" aria-label="' +
+        esc(libelle + " · " + x.path) + '"' + (envoiRx ? ' disabled' : '') + '>' + esc(libelle) + '</button>';
+      return '<div class="port-detecte">' + ligne + '</div>';
+    }).join("");
+    if (erreurRx) texte += '<p role="alert">' + (fr ? "Ajout non confirmé. Vérifiez le port puis réessayez." :
+      "Addition not confirmed. Check the port and try again.") + '</p>';
+    return texte;
+  }
+  function ajouterRecepteur(main, d, o) {
+    main.querySelectorAll("[data-utiliser]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var x = appareils(d.vigie)[Number(b.dataset.utiliser)];
+        if (!x || envoiRx || relance || o.muet() || d.vigie.pipelines.length || d.status.pipelines.length) return;
+        var regler = aRegler(x);
+        if (!regler && !principal(x)) return;
+        var change = { op: "receiver_add", input: { kind: "serial", device: x.path, baud: x.baud || 115200 } };
+        if (!regler) change.rinex = true;
+        envoiRx = true;
+        erreurRx = false;
+        o.rendre();
+        o.api("/api/settings/apply", { methode: "POST", corps: { change: change } }).then(function (r) {
+          if (!r || r.applied !== true) { erreurRx = true; return; }
+          relance = { regler: regler, debut: Date.now() };
+        }, function () { erreurRx = true; }).then(function () {
+          envoiRx = false;
+          o.rendre();
+        });
+      });
+    });
+  }
+  function premierRecepteur(lg, rx, vg) {
+    var fr = lg === "fr";
+    if (!rx) return choixInitial(lg, vg);
+    if (!recoit(rx)) return fr ? "Vérifiez son câble et son alimentation." : "Check its cable and power.";
+    return (fr ? "Récepteur reçu : " : "Receiver connected: ") + sats(rx).length + " satellites. " +
+      lienDebut("etat-ciel.html", fr ? "Voir le ciel" : "View the sky");
+  }
+  function positionDebut(lg, pg) {
+    var fr = lg === "fr", jour = pg.jour, texte = "";
+    var lien = lienDebut("reglages.html#position", fr ? "Je connais déjà la position" : "I already know the position");
+    if (!jour || (!jour.clos && !jour.actuel)) return lien;
+    var langue = fr ? "fr-FR" : "en-GB";
+    var a = jour.actuel && jour.actuel.f, c = jour.clos && jour.clos.f;
+    // Fichier 01D à 30 s, soit 2880 époques. Un décompte partiel ou
+    // incompatible n’est pas assimilé à une journée entière.
+    function attendu(f) { return f.expected_epochs === undefined || f.expected_epochs === 2880; }
+    function compte(f) {
+      return f && attendu(f) && Number.isInteger(f.epochs) && f.epochs >= 0 && f.epochs <= 2880;
+    }
+    if (compte(c) && c.complete !== false && c.epochs * 100 >= 95 * 2880) {
+      return (fr ? "Fichier de 24 h prêt. Envoyez-le à l'IGN, puis collez ici son rapport." :
+        "24-hour file ready. Send it to a computation service (IGN in France), then paste its report here.") + " " +
+        '<a class="repere-lien" download href="/api/records/file?' + esc(jour.clos.param) + '">' +
+        (fr ? "Télécharger le fichier" : "Download the file") + "</a> " +
+        lienDebut("reglages.html#position", fr ? "Coller le rapport" : "Paste the report");
+    }
+    var restant = 86400000 - jour.maintenant % 86400000;
+    var demain = new Date(jour.maintenant + restant + (compte(a) && a.epochs + Math.ceil(restant / 30000) < 2736 ? 86400000 : 0));
+    var date = demain.toLocaleDateString(langue, { timeZone: "UTC", day: "numeric", month: "long" });
+    if (compte(c) && c.epochs * 100 < 95 * 2880) {
+      var d = jour.clos.jour;
+      var avant = new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6)));
+      var libelle = avant.toLocaleDateString(langue, { timeZone: "UTC", day: "numeric", month: "long" });
+      texte = fr ? "La journée du " + libelle + " a des coupures. L'enregistrement continue ; le prochain fichier est attendu le " + date + "." :
+        "The " + libelle + " file has gaps. Recording continues; the next file is expected on " + date + ".";
+    } else if (compte(a)) {
+      var heures = (Math.floor(a.epochs / 12) / 10).toLocaleString(langue);
+      texte = fr ? "Enregistrement en cours pour le calcul de l'IGN : " + heures + " h sur 24. Fichier complet attendu le " + date + " à 00 h 00 UTC." :
+        "Recording for the position computation: " + heures + " of 24 h. Full file expected on " + date + " at 00:00 UTC.";
+    } else texte = fr ? "Durée enregistrée indisponible." : "Recorded duration unavailable.";
+    return esc(texte) + " " + lien;
+  }
+  function casterDebut(lg, sortie, rx) {
+    var fr = lg === "fr";
+    if (sortie) {
+      // Ne jamais recopier un libellé complet susceptible de contenir un identifiant.
+      var nom = String(sortie.label || "").replace(/^.*@/, "").replace(/^ntrip(?: v[12])? /i, "").split("/");
+      var hote = String(sortie.host || nom[0]).replace(/^.*@/, ""), montage = sortie.mountpoint || nom[1];
+      return (fr ? "Caster réglé" : "Caster set") + (hote && montage ? " : " + esc(hote) + " / " + esc(montage) : "") + ".";
+    }
+    return (fr ? "Aucun caster réglé : rien n'est envoyé." : "No caster set: nothing is sent.") +
+      (rx ? " " + lienDebut("reglages.html#ajouter", fr ? "Régler un caster" : "Set up a caster") +
+        " " + lienDebut("reglages-appairage.html", fr ? "Relier à un hub" : "Link to a hub") : "");
+  }
+  var masquage = false, refusMasquage = false;
+  function pourCommencer(lg, d, rx) {
+    var fr = lg === "fr", pg = d.page || {};
+    var pos = rx && pg.position && (pg.position.pipelines || []).find(function (x) { return x.id === rx.id; });
+    var sortie = diffusions(rx).find(function (x) { return x.kind === "ntrip" || x.kind === "ntrip_caster"; });
+    if (rx && pos && pos.declared && sortie) return "";
+    function ligne(nom, contenu, fait) {
+      return '<div><dt>' + (fait ? ico("check", 18, "var(--ok)") : "") + esc(nom) + '</dt><dd>' + contenu + '</dd></div>';
+    }
+    return '<section class="p demarrage"><h2>' + (fr ? "Pour commencer" : "Getting started") + '</h2><p>' +
+      (fr ? "Dans l'ordre que vous voulez. Rien n'est envoyé tant qu'aucun caster n'est réglé."
+        : "In any order. Nothing is sent until a caster is set up.") + '</p><dl>' +
+      ligne(fr ? "Récepteur" : "Receiver", premierRecepteur(lg, rx, d.vigie), !!rx) +
+      ligne("Position", !rx ? (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.") :
+        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg, pg), pos && pos.declared) +
+      ligne("Caster", casterDebut(lg, sortie, rx), sortie) + '</dl><footer>' +
+      lienDebut("systeme-sauvegardes.html#choisirFichier", fr ? "J'ai déjà un fichier de réglages" : "I already have a settings file") +
+      '<button type="button" data-masquer-debut' + (masquage ? " disabled" : "") + '>' + (fr ? "Masquer" : "Hide") + '</button></footer>' +
+      (refusMasquage ? '<p role="alert">' + (fr ? "La liste n’a pas pu être masquée." : "The list could not be hidden.") + '</p>' : "") + '</section>';
   }
 
   function contenu(lg, d, o) {
@@ -507,16 +707,52 @@
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
     var conseil = ConseillerStation.resume(d, lg, o.muet());
-    var etat = !chs.length || !nDiff ? "panne" : (conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
+    var nouvelle = !chs.length && Array.isArray(st.pipelines) && Array.isArray(vg.pipelines) && !vg.pipelines.length;
+    var vigilance = (st.hub_notices || []).some(function (x) { return x.level === "critical" || x.level === "warning"; });
+    var etat = !chs.length || !nDiff ? "panne" : (vigilance || conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
     var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
     var rel = o.recu() || new Date();
 
-    var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    var demarrage = vg.demarrage && typeof vg.demarrage.masque === "boolean" &&
+      Array.isArray(st.pipelines) && Array.isArray(vg.pipelines);
+    var premier = chs.find(function (p) { return !p.derived && !info(p).derived; });
+    // Une coupure attendue pendant la relance ne doit pas simuler une panne.
+    if (!relance && nouvelle && appareils(vg).some(function (x) { return x.state === "added"; })) {
+      relance = { debut: Date.now() };
+    }
+    if (relance && Date.now() - relance.debut >= 120000) relance = null;
+    if (relance && (o.muet() || !premier || !info(premier).id)) {
+      return '<section class="p reponse reponse-neutre" data-relance><h1 class="h1">' +
+        esc(VigieVue.detection(lg, { state: "added" })) + "</h1></section>";
+    }
+    var neutre = demarrage && sansDiffusion;
+    var html = o.muet() ? heroMuet(lg, rel) :
+      neutre ? sansDiffuser(lg, premier, premier && info(premier)) :
+      nouvelle ? VigieVue.sansRecepteur(lg, lg === "fr" ? "Accueil" : "Overview") :
+      hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    if (demarrage && !vg.demarrage.masque && !o.muet()) html += pourCommencer(lg, d, premier);
+    if (nouvelle) {
+      if (!o.muet() && (!demarrage || vg.demarrage.masque) && appareils(vg).length) {
+        html += '<section class="p demarrage">' + choixInitial(lg, vg) + "</section>";
+      } else if (!o.muet() && demarrage && vg.demarrage.masque) html += lienDebut("reglages-station.html#ajout-recepteur", t.ajouter);
+      return inks(svgvars(o.muet() ? staleFin(html) : html));
+    }
+    if (premier && !o.muet()) html += proposer(lg, vg);
     var avis = o.muet() ? [] : st.hub_notices || [];
+    // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
+    // leurs diagnostics, ni masquer une alerte indépendante sur une autre chaîne.
+    if (avis.length) al = al.filter(function (a) {
+      if (a.hubNotice) return false;
+      if (["hub.quarantine","position.hub_offset","position.hub_corrected","maj.importante"].indexOf(a.class) < 0) return true;
+      return !avis.some(function (x) {
+        if (a.class === "maj.importante") return x.kind === "update";
+        return ["quarantine","moved","corrected","unknown","ppp","watch"].indexOf(x.kind) >= 0 &&
+          (!a.chains || !a.chains.length || a.chains.indexOf(x.chain) >= 0);
+      });
+    });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
-    var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
-    html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
-    html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
+    if (avis.length) haut = haut.replace('class="avis ', 'id="avis-hub" tabindex="-1" class="avis ');
+    html = haut + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
         " · " + esc(s.titre) + "</a>";
@@ -525,7 +761,7 @@
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
-    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !neutre && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -550,8 +786,14 @@
     if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
         btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"') + "</div>";
-    } else if (etat === "alerte" && al.length) {
-      actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+    } else if (etat === "alerte") {
+      var urgents = (st.hub_notices || []).filter(function (x) { return x.level === "warning" || x.level === "critical"; });
+      if (urgents.length) {
+        actions = '<a class="repere-lien" href="#avis-hub">' + esc(t.voirAlertes(urgents.length)) + "</a>";
+      }
+      if (al.length) {
+        actions += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+      }
     }
     var panne = etat === "panne";
     var dispo = dispo24(pts);
@@ -562,7 +804,7 @@
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
       kpi(t.kDispo, dispo.pct === null ? "—" : nombre(dispo.pct, lg, 2), "%", "var(--ink)", t.mesurees(dispo.h));
     var b = bande(lg, pts);
-    return '<section class="p" style="border-color:' + a(col, 40) + ';background:linear-gradient(0deg,var(--p),var(--p))">\n' +
+    return '<section class="p reponse reponse-' + kind + '" style="border-color:' + a(col, 40) + ';background:linear-gradient(0deg,var(--p),var(--p))">\n' +
       '<div class="g" style="align-items:center">\n' +
       '<div class="c7" style="display:flex;flex-direction:column;gap:14px;min-width:0">\n' +
       '<div style="display:flex;align-items:center;gap:10px">' + chipc(kind, mot) +
@@ -627,7 +869,7 @@
       esc(t.hier(heureMinute(new Date(debut + q > now - 86400000 ? debut : debut + q)))) + "</span><span>" + esc(note) + '</span><span style="font-family:' + MONO + '">' + esc(t.maintenant) + "</span></div>";
   }
 
-  function recepteurs(lg, chs, etats, info, vg, pts) {
+  function recepteurs(lg, chs, etats, info, vg, pts, neutre) {
     var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
     var derive = lg === "fr" ? "Flux dérivé" : "Derived stream";
     var nombre = 0, rangs = chs.map(function (p) { return info(p).derived || p.derived ? 0 : ++nombre; });
@@ -644,7 +886,7 @@
         '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
         '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
-        '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
+        '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 && !neutre ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
     });
     var max = nb(vg.max_receivers) || nombre;
     if (nombre < max) {
@@ -887,9 +1129,11 @@
     var t = T[lg], st = d.status || {}, pg = d.page || {}, host = (pg.monitor && pg.monitor.host) || null;
     var e = entreeActive(p), vit = recoit(p), sysN = {};
     ss.forEach(function (s) { if (s.used) { sysN[s.sys] = 1; } });
-    var n0 = node("antenna", t.antenne, "", vit ? chipc("ok", t.recoit) : chipc("err", t.muet),
-      vit ? t.antenneFaits(ss.filter(function (s) { return s.used; }).length, Object.keys(sysN).length, nb(p && p.obs && p.obs.latency_ms), e && e.label) : t.antenneMuette(e && e.last_error),
-      vit ? "var(--ok)" : "var(--err)", false, !vit);
+    var attente = d.vigie && d.vigie.demarrage && !diffusions(p).length;
+    var n0 = node("antenna", t.antenne, "", vit ? chipc("ok", t.recoit) : chipc(attente ? "mut" : "err", t.muet),
+      vit ? t.antenneFaits(ss.filter(function (s) { return s.used; }).length, Object.keys(sysN).length, nb(p && p.obs && p.obs.latency_ms), e && e.label) :
+        attente ? (lg === "fr" ? "Vérifiez le câble et l'alimentation." : "Check the cable and power.") : t.antenneMuette(e && e.last_error),
+      vit ? "var(--ok)" : attente ? "var(--mut)" : "var(--err)", false, !vit && !attente);
     var n1;
     var pousses = diffusions(p).filter(function (x) { return x.kind === "ntrip"; });
     var horsLigne = !!(st.hub && st.hub.state === "error" && pousses.length && !pousses.some(function (x) { return ACTIVES[x.state]; }));
@@ -962,6 +1206,8 @@
         '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.alertesInconnuesPourquoi) + "</div></div></div>";
     } else if (!al.length && conseil) {
       body = '<a href="diagnostics.html#conseiller">' + (lg === "fr" ? "Consulter le diagnostic assisté" : "View assisted diagnostics") + "</a>";
+    } else if (!al.length && total) {
+      body = "";
     } else if (!al.length) {
       var bonne = entrees.filter(function (x) { return x.level === "good"; })[0];
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +
@@ -1039,6 +1285,26 @@
   function brancher(main, d, o) {
     AvisStation.brancher(main, d, o);
     if (!main) { return; }
+    if (relance && !o.muet() && !main.querySelector("[data-relance]")) {
+      var regler = relance.regler;
+      relance = null;
+      if (regler) { location.assign("systeme-entretien.html#config-r1"); return; }
+    }
+    ajouterRecepteur(main, d, o);
+    var masquer = main.querySelector("[data-masquer-debut]");
+    if (masquer) masquer.addEventListener("click", function () {
+      if (masquage || o.muet()) return;
+      masquage = true;
+      masquer.disabled = true;
+      o.api("/api/vigie/demarrage/masquer", { methode: "POST", corps: {} }).then(function () {
+        masquage = refusMasquage = false;
+        o.rafraichir();
+      }, function () {
+        masquage = false;
+        refusMasquage = true;
+        o.rendre();
+      });
+    });
     if (!rendre) { montrerDetail(); }
     rendre = o.rendre;
     main.querySelectorAll("[data-rx]").forEach(function (el) {

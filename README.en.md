@@ -60,9 +60,18 @@ firewall, then asks whether your access still works: open a second SSH session, 
 `o`** (yes); pressing Enter, or no answer within 2 minutes, removes it. Use `--sans-pare-feu` to
 skip the firewall.
 
-Then open `http://<machine address>:8080`; the wizard access code is in
-`sudo journalctl -u rtkc-station`. To update, run the same command with the new number; settings
-are kept. The Station can also be built on the machine (`--from-source`; gcc 14 or clang 18:
+Open `http://<machine address>:8080` on the same network. **1.0.0-rc.2**, installed by the
+command above, uses a wizard. Its code appears at the end of the installation and in the
+journal (`sudo journalctl -u rtkc-station`).
+
+The development version opens Home even without a receiver. Plug in a USB receiver or
+restore a settings file. The Station can add the first receiver and record observations.
+You choose the position and where to send corrections. Direct access on a trusted local
+network is open by default. In System › Machine you can set a password for remote access
+and also require it on your local network.
+
+To update, run the same command with the new version number. Your settings are kept.
+You can also build the Station on the machine (`--from-source`, gcc 14 or clang 18 on
 Debian 13, Ubuntu 24.04 or later). All options: `bash install.sh --help`. Details:
 [`INSTALL.md`](INSTALL.md) (French and English),
 [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).

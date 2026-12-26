@@ -38,6 +38,7 @@ async function jouer(nav, page, langue, pipelines, geste) {
   try {
     await ctx.addInitScript((l) => localStorage.setItem('rtkc.lang', l), langue);
     const pr = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pr);
     pr.setDefaultTimeout(10000);
     pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
     const lire = { '/api/settings': { pipelines, copies: [], journal: [], ports: [] }, '/api/login': { configured: true, logged_in: true },
@@ -198,10 +199,18 @@ async function suspendre(nav) {
   eq(e, [], 'suspendre un récepteur lu par un montage : annulé, rien d\'envoyé');
   for (const [quoi, liste, enabled] of [['sans lien', [rx('mat'), rx('toit')], false],
     ['reprise', [rx('mat', { enabled: false }), rx('toit', { secours: ['mat'] })], true]]) {
-    e = await jouer(nav, 'reglages.html', 'en', liste, async ({ main, reponse }) => {
-      await Promise.all([reponse(), main.locator('[data-ra="suspendre"]').click()]);
+    e = await jouer(nav, 'reglages.html', 'en', liste, async ({ main, dlg, envois, reponse }) => {
+      const b = main.locator('[data-ra="suspendre"]');
+      if (enabled) {
+        await Promise.all([reponse(), b.click()]);
+      } else {
+        await b.click();
+        await dlg.waitFor({ timeout: 3000 });
+        eq(envois, [], 'suspension isolée : aucune écriture avant accord');
+        await Promise.all([reponse(), dlg.locator('[data-oui]').click()]);
+      }
     });
-    eq(e, [{ op: 'pipeline_enable', id: 'mat', enabled }], 'suspendre (en), ' + quoi + ' : sans question');
+    eq(e, [{ op: 'pipeline_enable', id: 'mat', enabled }], 'récepteur (en), ' + quoi);
   }
 }
 

@@ -221,6 +221,10 @@ class Station:
         # Le mode SSR a déjà servi : chaque changement d'état du panneau est noté au journal (ssr-state).
         (self.dir / 'ssr-etat.json').write_text('{"in_service":true,"at_utc":"2026-12-01T00:00:00Z"}')
         self.env = dict(os.environ, STATION_BASE_DIR=str(self.dir), RUST_LOG='warn')
+        for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
+                         ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
+            (self.dir / nom).mkdir(parents=True, exist_ok=True)
+            self.env[cle] = str(self.dir / nom)
         self.cmd = (['valgrind', '--error-exitcode=99', '--leak-check=full', '--errors-for-leak-kinds=definite',
                      f'--suppressions={ICI}/banc/valgrind.supp', '-q'] if valgrind else []) + [binaire, '--config', str(self.dir / 'station.toml')]
         self.codes = []

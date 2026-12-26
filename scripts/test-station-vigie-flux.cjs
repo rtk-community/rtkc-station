@@ -48,6 +48,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   let coupe = false; // requêtes coupées ou refusées exprès : leurs échecs de chargement sont attendus
   pr.on('console', (m) => {

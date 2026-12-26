@@ -4,7 +4,7 @@
 #
 #   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
 #   less install.sh                       # le lire avant de le lancer
-#   sudo bash install.sh                  # installation neuve : assistant sur http://<machine>:8080
+#   sudo bash install.sh                  # installation neuve : Accueil sur http://<machine>:8080
 #   sudo bash install.sh --replace-rtkbase   # reprend la configuration de RTKBase, puis la remplace
 #   sudo bash install.sh --rollback          # revient à RTKBase (services remis comme avant)
 #   sudo bash install.sh --uninstall [--purge]
@@ -323,7 +323,7 @@ confirm() {
 # --- 0. Reprise d'une Station d'avant le renommage ---------------------------------------------
 # Copie publiée (rtkc-station, tools/marque) lancée sur une Station d'avant le renommage : son
 # service, son compte et ses dossiers portent encore l'ancien préfixe. Sans reprise, la copie
-# installait une Station neuve à côté (assistant, configuration vide) et laissait l'ancienne en
+# installait une Station neuve à côté (configuration vide) et laissait l'ancienne en
 # service : deux programmes sur le même récepteur et le même port, l'ancienne activée au démarrage.
 # RTKC_ANCIEN_PREFIXE est un nom protégé de la marque (tools/marque/proteges.tsv), gardé tel quel
 # dans la copie ; les anciens noms se construisent avec lui, jamais écrits en entier (la marque les
@@ -1095,7 +1095,7 @@ if [ "$ACTION" = replace ]; then
   [ "$rc" = 3 ] && die "le récepteur n'envoie pas encore du RTCM 3 : RTKBase reste en service (voir le message ci-dessus)"
   [ "$rc" = 0 ] || die "reprise impossible : RTKBase reste en service"
   # La configuration reprise n'a pas de table [api] : sans elle, la Station écoute sur 0.0.0.0:8080
-  # (STATION_LISTEN ne sert qu'à l'assistant). --listen y est donc écrit.
+  # (STATION_LISTEN ne vaut que pour la création du fichier). --listen y est donc écrit.
   if [ "$LISTEN" != 0.0.0.0:8080 ]; then
     runuser -u rtkc -- sh -eu -c 'printf "\n[api]\nlisten = \"%s\"\n" "$2" >> "$1"' sh "$ETC/station.toml" "$LISTEN" \
       || die "adresse de l'interface non écrite : RTKBase reste en service"
@@ -1370,7 +1370,7 @@ ExecStart=/usr/local/libexec/rtkc/station-os.sh $VAR $OS_STATUS
 Alias=rtkc-station-os.service
 EOF2
 
-# Adresse de l'interface (assistant au premier démarrage, puis [api] de station.toml).
+# Adresse de l'interface (création au premier démarrage, puis [api] de station.toml).
 install -d -m 0755 "$UNIT.d"
 printf '[Service]\nEnvironment=STATION_LISTEN=%s\n' "$LISTEN" > "$UNIT.d/listen.conf"
 chmod 0644 "$UNIT.d/listen.conf"
@@ -1378,6 +1378,24 @@ systemctl daemon-reload
 systemctl enable rtkc-station-power.service rtkc-station-os.service 2>/dev/null || true
 systemctl enable --now rtkc-station-power.path 2>/dev/null || warn "redémarrage de la machine depuis la page indisponible (rtkc-station-power.path)"
 systemctl enable --now rtkc-station-os.path 2>/dev/null || warn "mise à jour du système depuis la page indisponible (rtkc-station-os.path)"
+# --- version sans prise en charge de zéro chaîne : début ---
+# Avant tout lancement, y compris enable --now. Une version ancienne (rc.2) ne
+# peut pas lire la configuration initiale : la conserver à côté sous le compte du service.
+if [ "$IMAGE" = 0 ] && [ -f "$ETC/station.toml" ]; then
+  runuser -u rtkc -- sh -eu -c '
+    cfg="$1"
+    [ ! -L "$cfg" ] && [ -f "$cfg" ] || exit 0
+    grep -Fq pipeline "$cfg" && exit 0
+    [ "$?" = 1 ] || exit 1
+    STATION_CONFIG="$cfg" "$2" --check >/dev/null 2>&1 && exit 0
+    [ "$?" = 1 ] || exit 1
+    mv -nT -- "$cfg" "$cfg.neuve"
+    [ ! -e "$cfg" ] && [ ! -L "$cfg" ] || exit 1
+    echo "  Version ancienne : configuration sans récepteur conservée dans $cfg.neuve"
+  ' sh "$ETC/station.toml" "/usr/local/bin/$BIN" \
+    || die "configuration sans récepteur : contrôle ou mise de côté impossible (vérifier $ETC/station.toml.neuve)"
+fi
+# --- version sans prise en charge de zéro chaîne : fin ---
 systemctl enable --now rtkc-station
 systemctl restart rtkc-station
 ancienne_station_terminer
@@ -1439,31 +1457,30 @@ ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 # Une seule adresse écoutée (--replace-rtkbase --listen) : c'est elle qui est annoncée.
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
+# --- première connexion : début (deploy/station/test-install-code.py) ---
+# Seule la rc.2 laisse le fichier absent et écrit le code de son assistant dans le journal.
+ligne=""
 if [ ! -f "$ETC/station.toml" ]; then
-  # --- première connexion : début (deploy/station/test-install-code.py) ---
-  # Une Station neuve s'ouvre avec le mot de passe « admin ». Jusqu'à la 1.0.0-rc.2, que ce script
-  # installe aussi, l'assistant tire un code à chaque démarrage et l'écrit sur la même ligne que son
-  # adresse : on lit donc la ligne du démarrage en cours (l'étape 5 en fait deux). Tant qu'elle n'est
-  # pas écrite, grep ne trouve rien : ce n'est pas une erreur (set -e et pipefail).
-  ligne=""
   lancement="$(systemctl show rtkc-station -p InvocationID --value 2>/dev/null || true)"
   for _ in $(seq 1 10); do
+    [ ! -f "$ETC/station.toml" ] || break
     ligne="$(journalctl -u rtkc-station ${lancement:+"_SYSTEMD_INVOCATION_ID=$lancement"} -n 50 --no-pager 2>/dev/null \
       | grep 'assistant sur http' | tail -1 || true)"
     [ -n "$ligne" ] && break
     sleep 1
   done
-  code="$(grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' <<< "$ligne" | tail -1 | cut -d' ' -f2 || true)"
+fi
+if [ ! -f "$ETC/station.toml" ] || ! runuser -u rtkc -- grep -qsE '^[[:space:]]*\[\[[[:space:]]*pipeline[[:space:]]*\]\]' "$ETC/station.toml"; then
   echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone,"
-  if [ -n "$code" ]; then
-    echo "  et saisissez le code de l'assistant : $code"
-  else
-    echo "  sur le même réseau. Mot de passe d'une Station neuve : admin"
-    echo "  (à changer ensuite dans Système › Machine, carte « Mots de passe »)"
-    if [ -z "$ligne" ]; then
-      echo "  La 1.0.0-rc.2 demande un code à la place : journalctl -u rtkc-station | grep code"
+  echo "  sur le même réseau."
+  if [ ! -f "$ETC/station.toml" ]; then
+    code="$(grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' <<< "$ligne" | tail -1 | cut -d' ' -f2 || true)"
+    if [ -n "$code" ]; then
+      echo "  et saisissez le code de l'assistant : $code"
+    else
+      echo "  Si vous installez la 1.0.0-rc.2, retrouvez son code avec : journalctl -u rtkc-station | grep code"
     fi
   fi
-  # --- première connexion : fin ---
 fi
+# --- première connexion : fin ---
 echo "  journal : journalctl -u rtkc-station -f"

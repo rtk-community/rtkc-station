@@ -19,7 +19,7 @@
 // partie ajoutée.
 // Partie ajoutée (ancien écran, position.js : repère, origine, antenne, point déclaré, ce qu'en dit
 // le hub, contrôle autonome) : après <!-- vigie:ajouts -->.
-/* global Vigie, VigieEtat */
+/* global VigieVue, Vigie, VigieEtat */
 (function () {
   "use strict";
   var E = VigieEtat, esc = E.esc;
@@ -428,6 +428,7 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, chs = E.chaines(d, o), info = E.infos(d, o);
+    if (Array.isArray(st.pipelines) && !chs.length) { return VigieVue.sansRecepteur(lg, t.titre); }
     if (choix >= chs.length) { choix = 0; }
     var p = chs[choix] || {}, id = p.id;
     var ps = pg.position && Array.isArray(pg.position.pipelines) ? pg.position.pipelines : [];

@@ -70,6 +70,66 @@ static void reply(const char *body, size_t n, bool ok) {
   ge_ds_free(&r.body);
 }
 static size_t read_file(const char *file, char *text, size_t size);
+/* Une mise à jour par le Hub utilise « bin/version » sans suffixe.
+ * Travailler dans un sous-dossier du répertoire jetable de test_manifestes.py. */
+static void reprise_hub(void) {
+  char dir[] = "reprise-hub-XXXXXX";
+  int cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  assert(cwd >= 0 && mkdtemp(dir) && !chdir(dir));
+  assert(!mkdir("bin", 0700) && !mkdir("bin/1.1.0", 0700) && !mkdir("bin/1.2.0", 0700));
+  const char *current = "bin/1.1.0/rtkc-station", *partial = "bin/1.2.0/rtkc-station";
+  FILE *f = fopen(current, "wx");
+  assert(f && fputs("ancien", f) >= 0 && !fclose(f));
+  f = fopen(partial, "wx");
+  assert(f && fputs("copie", f) >= 0 && !fclose(f));
+  assert(!symlink("1.1.0", "bin/current"));
+  static const uint8_t bytes[] = "\x7f" "ELF" "programme de test";
+  const size_t n = sizeof bytes - 1;
+  char digest[65], altered[65], buf[128];
+  st_upd_sha256_hex(bytes, n, digest);
+  memcpy(altered, digest, sizeof altered);
+  altered[63] = digest[63] == '0' ? '1' : '0';
+  sj *p = sj_obj();
+  assert(p && sj_set(p, "update_id", sj_u64(7)) && sj_set(p, "version", sj_str("1.2.0")) &&
+         sj_set(p, "sha256", sj_str(digest)) && sj_set(p, "attempts", sj_u64(0)) &&
+         sj_set(p, "confirm_within_s", sj_u64(300)) &&
+         sj_set(p, "applied_at_utc", sj_str("2026-01-01T00:00:00+00:00")));
+  ge_ds e = {0};
+  /* Chaque refus doit conserver les deux programmes et n'écrire aucun marqueur. */
+  enum { BAD_HASH, BAD_VERSION, PREVIOUS, CURRENT, FOREIGN, LINK, REFUSALS };
+  for (int i = 0; i < REFUSALS; ++i) {
+    if (i == BAD_HASH) assert(sj_set(p, "sha256", sj_str(altered)));
+    if (i == BAD_VERSION) assert(sj_set(p, "version", sj_str("1.3.0")));
+    if (i == PREVIOUS) assert(!symlink("1.2.0", "bin/previous"));
+    if (i == CURRENT) assert(!unlink("bin/current") && !symlink("1.2.0", "bin/current"));
+    if (i == FOREIGN) assert(!symlink("ailleurs", "bin/1.2.0/autre"));
+    if (i == LINK) assert(!rename("bin/1.2.0", "bin/copie") && !symlink("copie", "bin/1.2.0"));
+    assert(!st_upd_apply(".", "1.2.0", 5, bytes, n, p, nullptr, nullptr, &e));
+    assert(e.len && access("bin/pending.json", F_OK) == -1 && errno == ENOENT);
+    ge_ds_free(&e);
+    assert(read_file(partial, buf, sizeof buf) == 5 && !strcmp(buf, "copie"));
+    assert(read_file(current, buf, sizeof buf) == 6 && !strcmp(buf, "ancien"));
+    if (i == BAD_HASH) assert(sj_set(p, "sha256", sj_str(digest)));
+    if (i == BAD_VERSION) assert(sj_set(p, "version", sj_str("1.2.0")));
+    if (i == PREVIOUS) assert(!unlink("bin/previous"));
+    if (i == CURRENT) assert(!unlink("bin/current") && !symlink("1.1.0", "bin/current"));
+    if (i == FOREIGN) assert(!unlink("bin/1.2.0/autre"));
+    if (i == LINK) assert(!unlink("bin/1.2.0") && !rename("bin/copie", "bin/1.2.0"));
+  }
+  assert(st_upd_apply(".", "1.2.0", 5, bytes, n, p, nullptr, nullptr, &e));
+  assert(readlink("bin/current", buf, sizeof buf) == 5 && !memcmp(buf, "1.2.0", 5));
+  assert(readlink("bin/previous", buf, sizeof buf) == 5 && !memcmp(buf, "1.1.0", 5));
+  assert(read_file(partial, buf, sizeof buf) == n && !memcmp(buf, bytes, n) && !access(partial, X_OK));
+  assert(read_file(current, buf, sizeof buf) == 6 && !strcmp(buf, "ancien"));
+  sj *actual = st_upd_read_json("bin/pending.json");
+  assert(actual && sj_eq(p, actual));
+  sj_free(actual);
+  sj_free(p);
+  ge_ds_free(&e);
+  assert(!fchdir(cwd) && !close(cwd));
+  puts("Hub : copie interrompue reprise, six refus vérifiés");
+}
+
 static void simulation(const char *json, size_t n, const char *arch,
                        const char *archive) {
   const char *list =
@@ -79,6 +139,40 @@ static void simulation(const char *json, size_t n, const char *arch,
   st_online *s = st_online_new(nullptr, ".", restart, nullptr);
   strcpy(s->arch, arch);
   s->container = false;
+  assert(st_online_start(s,nullptr,nullptr,false,now));
+  reply("{}",2,false);
+  assert(s->search_failed && !s->release);
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(s->search_failed && !strcmp(s->state,"failed") && !strcmp(s->error,"network"));
+  assert(s->checked == now && !s->release);
+  strcpy(s->target,ST_UPD_VERSION);
+  s->search_failed=false;
+  assert(save(s));
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(!strcmp(s->state,"done") && !*s->target);
+  assert(mkdir("bin",0700)==0);
+  FILE *marker=fopen("bin/pending.json","wx");
+  assert(marker && fputs("{}",marker)>=0 && !fclose(marker));
+  strcpy(s->target,ST_UPD_VERSION);
+  assert(save(s));
+  st_online_free(s);
+  s=st_online_new(nullptr,".",restart,nullptr);
+  strcpy(s->arch,arch);
+  s->container=false;
+  assert(!strcmp(s->state,"confirming") && *s->target);
+  assert(!st_online_start(s,nullptr,nullptr,false,now));
+  assert(!unlink("bin/pending.json") && !rmdir("bin"));
+  st_online_tick(s,false,false,now);
+  assert(!strcmp(s->state,"done") && !*s->target);
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(!*s->target && !s->search_failed);
+  strcpy(s->arch,arch);
+  s->container=false;
+  assert(calls == 1);
+  calls = 0;
   for (int k = 0; k < 49; k++)
     st_online_tick(s, false, false, now + k * 3600000LL);
   assert(calls == 0);
@@ -193,7 +287,10 @@ int main(int argc, char **argv) {
       assert(s->job);
       if(!strcmp(argv[5],"cut")) _exit(70);
       while(!restarted && !s->error) assert(event_base_loop(base,EVLOOP_ONCE)==0);
-      assert(restarted && !s->error);
+      if (!strcmp(argv[5],"current") || !strcmp(argv[5],"previous"))
+        assert(!restarted && s->error && !strcmp(s->error, "retained"));
+      else
+        assert(restarted && !s->error);
     }
     st_online_free(s);
     event_base_free(base);
@@ -209,6 +306,7 @@ int main(int argc, char **argv) {
   sj *m = sj_get_mut(r, "manifest");
   const char *arch = st_avis_str(m, "arch");
   test_key = pub;
+  reprise_hub();
   simulation(buf, n, arch, argv[4]);
   assert(st_online_valid(r, pub, arch, "2.0.0"));
   assert(!st_online_valid(r, other, arch, "2.0.0"));

@@ -2,8 +2,8 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Cibles libFuzzer de l'exécutable (lot A, tranche 2, point 7). FZ_CIBLE choisit l'entrée lue :
  *   0 scl_args       : arguments de la ligne de commande (séparés par des octets nuls)
- *   1 scl_save       : corps des requêtes de l'assistant (save, test-caster, login, ports),
- *                      Content-Type choisi par le premier octet, code de mise en route absent
+ *   1 scl_save       : requêtes de la Station en service (réglages, essai caster, position),
+ *                      Content-Type choisi par le premier octet, aucune réponse différée exécutée
  *   2 scl_invitation : invitation d'appairage initial (lecture, contrôles, empreinte)
  *   3 scl_journal    : journal de reprise de l'appairage initial (lecture, clé PKCS#8)
  *   4 scl_toml       : station.toml lu puis réécrit (`to_string_pretty`) ; la réécriture doit se
@@ -12,7 +12,7 @@
  *                      premier octet = modèle, port, connexion Septentrio ; second = morceaux
  *   6 scl_sauvegarde : sauvegarde ubx-config-avant-….json (--restore-profile) puis trames VALSET
  *   7 scl_doublure   : octets reçus par la doublure u-blox (--simulate-ublox)
- *   8 scl_rxreq      : corps des routes du récepteur de l'assistant (detect, survey, receiver/…)
+ *   8 scl_rxreq      : corps des routes de maintenance du récepteur (detect, survey, receiver/…)
  *   9 scl_flux       : octets reçus d'un récepteur (sniff, moyenne de position par morceaux)
  *  10 scl_doublure_fw: octets reçus par les doublures Septentrio et Unicore (--simulate-septentrio,
  *                      --simulate-unicore), fichier attendu compris ; délais ramenés à 1 ms
@@ -60,17 +60,88 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 #endif
 
+#if FZ_CIBLE == 1 || FZ_CIBLE == 8
+#include <stdio.h>
+#include <unistd.h>
+#include "station/st_api.h"
+#include "station/st_shared.h"
+
+/* Comme la cible HTTP de station-reseau, l'API est appelée directement.
+ * La boucle n'est jamais lancée et st_resp_free abandonne les opérations
+ * différées. La maintenance reste fermée et les réglages sont présentés
+ * depuis une adresse distante sans session, après lecture du corps JSON. */
+static char dossier[] = "/tmp/station-requetes-XXXXXX";
+static struct event_base *boucle;
+static st_shared *partage;
+static st_config config;
+static st_api *api;
+
+static void terminer(void)
+{
+    st_api_free(api);
+    st_shared_free(partage);
+    st_config_free(&config);
+    if (boucle) event_base_free(boucle);
+    const char *fichiers[] = {"diag-demarrages.json", "journal-etats.jsonl", "secrets/sessions.json",
+                              "acces-local.json", "demarrage.json"};
+    char p[256];
+    for (size_t i = 0; i < sizeof fichiers / sizeof *fichiers; ++i) {
+        snprintf(p, sizeof p, "%s/%s", dossier, fichiers[i]);
+        (void)unlink(p);
+    }
+    snprintf(p, sizeof p, "%s/secrets", dossier);
+    (void)rmdir(p);
+    (void)rmdir(dossier);
+}
+
+static bool ouvrir(void)
+{
+    static bool essaye;
+    if (essaye) return api != nullptr;
+    essaye = true;
+    if (!mkdtemp(dossier) || atexit(terminer)) return false;
+    char vide[128], chemin[128];
+    snprintf(vide, sizeof vide, "%s/vide", dossier);
+    if (setenv("STATION_SYS_DIR", vide, 1) || setenv("STATION_DEV_DIR", vide, 1) ||
+        setenv("STATION_SERIAL_BY_ID", vide, 1) || setenv("STATION_SERIAL_BY_PATH", vide, 1) ||
+        setenv("STATION_BASE_DIR", dossier, 1)) return false;
+    static const char texte[] = "version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = \"127.0.0.1:1\"\n";
+    if (!st_config_parse(texte, sizeof texte - 1, &config)) return false;
+    snprintf(chemin, sizeof chemin, "%s/station.toml", dossier);
+    partage = st_shared_new(&config, dossier, ST_EDITION_STATION, 1700000000000);
+    boucle = event_base_new();
+    if (partage && boucle) api = st_api_new(boucle, &config, chemin, ST_EDITION_STATION, partage);
+    return api != nullptr;
+}
+
+static const char *entete(const void *ctx, const char *name)
+{
+    return !strcmp(name, "content-type") ? ctx : nullptr;
+}
+
+static void requete(uint8_t f, const char *m, const char *p, const char *type, const char *body, size_t n)
+{
+    if (!ouvrir()) abort();
+    bool distant = (f & 0x80) || !strcmp(p, "/api/settings/apply");
+    st_req r = {.method = m, .path = p, .body = body, .body_n = n,
+                .peer_ip = distant ? "203.0.113.7" : "127.0.0.1", .header = entete, .hctx = type};
+    st_resp out;
+    st_api_handle(api, &r, &out);
+    st_resp_free(&out);
+}
+#endif
+
 #if FZ_CIBLE == 1
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    static const char *const P[] = {"/api/setup/save", "/api/setup/test-caster", "/api/login", "/api/setup/ports",
-                                    "/api/position/parse", "/ui/common.js", "/", "/x"};
+    static const char *const P[] = {"/api/settings/apply", "/api/setup/test-caster", "/api/login", "/api/settings",
+                                    "/api/position/parse", "/ui/common.js", "/", "/api/vigie/mots-de-passe"};
     static const char *const T[] = {"application/json", "text/plain", "application/vnd.x+json; charset=utf-8", nullptr};
     uint8_t f = size ? data[0] : 0;
     const char *b = size ? (const char *)data + 1 : "";
     size_t n = size ? size - 1 : 0;
-    (void)st_setup_request_check(f & 0x80, "/nonexistent/station.toml", (f & 0x40) ? "GET" : "POST", P[f & 7],
-                                 T[(f >> 3) & 3], b, n);
+    const char *path = f & 0x20 ? (f & 1 ? "/api/login/local" : "/api/vigie/demarrage/masquer") : P[f & 7];
+    requete(f, (f & 0x40) ? "GET" : "POST", path, T[(f >> 3) & 3], b, n);
     return 0;
 }
 #endif
@@ -252,7 +323,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 #if FZ_CIBLE == 8
 /* Corps des requêtes du récepteur (detect, survey, receiver/preview, apply, restore) : premier
- * octet = chemin, méthode, Content-Type ; code de mise en route absent (rien n'est ouvert). */
+ * octet = chemin, méthode, Content-Type ; jeton de maintenance absent (rien n'est ouvert). */
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static const char *const P[] = {"/api/setup/detect", "/api/setup/survey", "/api/setup/receiver/preview",
@@ -263,8 +334,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     uint8_t f = size ? data[0] : 0;
     const char *b = size ? (const char *)data + 1 : "";
     size_t n = size ? size - 1 : 0;
-    (void)st_setup_request_check(f & 0x80, "/nonexistent/station.toml", M[(f >> 5) & 3], P[f & 7], T[(f >> 3) & 3], b,
-                                 n);
+    requete(f, M[(f >> 5) & 3], P[f & 7], T[(f >> 3) & 3], b, n);
     return 0;
 }
 #endif

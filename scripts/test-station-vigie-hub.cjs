@@ -35,6 +35,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const rq = ctx.request;
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) fautes.push(m.text()); });
   pr.on('pageerror', (e) => fautes.push('erreur de script : ' + e.message));

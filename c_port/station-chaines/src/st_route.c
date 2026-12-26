@@ -813,6 +813,7 @@ static void reset_source(st_router *r)
 {
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
+    r->ps->has_msm_station_id = false;
     if (r->has_complete) st_completer_reset_source(&r->comp);
 }
 
@@ -855,6 +856,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
             r->ps->has_autonomous = false;
+            r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
             st_eph_seen_clear(&r->eph);
             if (r->has_complete) st_completer_reset_source(&r->comp);
@@ -993,6 +995,8 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
         ok = false;
     }
     r->ps->sky_position = st_sky_position_source(&r->sky);
+    r->ps->has_msm_station_id = r->sky.has_msm_station_id && !st_sky_mixed_station_ids(&r->sky);
+    r->ps->msm_station_id = r->sky.msm_station_id;
     r->ps->has_autonomous = st_sky_autonomous_view(&r->sky, now, &r->ps->autonomous_position);
     sync(r);
     return ok;

@@ -17,7 +17,7 @@
 //     position du récepteur, avec la hauteur d'antenne (POST /api/settings/apply position_set).
 // Les appels du récepteur portent le jeton dans l'en-tête X-Setup-Code. Une écriture refusée faute de
 // connexion ouvre la fenêtre du mot de passe (SM.api). Essais : récepteurs simulés locaux seulement.
-/* global Vigie */
+/* global VigieVue, Vigie */
 (function () {
   "use strict";
   var T = {
@@ -59,6 +59,7 @@
       echantillons: "Échantillons", dispersion: "Dispersion", ecoule: "Temps écoulé", latlon: "Latitude, longitude", hauteur: "Hauteur ellipsoïdale",
       sources: { "1005": "messages 1005", sbf: "positions SBF", ubx: "positions NAV-PVT", gga: "phrases GGA" }, positions: "positions",
       ecouleV: function (a, b) { return a + " min sur " + b; }, attente: "En attente des premières positions…",
+      idStation: "Identifiant de station (0 à 4095) : le numéro que les rovers verront.",
       antenne: "Hauteur d'antenne (m, facultatif)", enregistrerPos: "Enregistrer comme position du récepteur",
       redemarre: function (w) { return w + " — la station redémarre (la maintenance se termine)."; }
     },
@@ -100,12 +101,13 @@
       echantillons: "Samples", dispersion: "Spread", ecoule: "Elapsed time", latlon: "Latitude, longitude", hauteur: "Ellipsoidal height",
       sources: { "1005": "1005 messages", sbf: "SBF positions", ubx: "NAV-PVT positions", gga: "GGA sentences" }, positions: "positions",
       ecouleV: function (a, b) { return a + " min of " + b; }, attente: "Waiting for the first positions…",
+      idStation: "Station ID (0 to 4095): the number rovers will see.",
       antenne: "Antenna height (m, optional)", enregistrerPos: "Save as the receiver position",
       redemarre: function (w) { return w + " — the station restarts (maintenance ends)."; }
     }
   };
   var M = { token: null, open: null, choix: null, fichier: null, version: "", fwOk: false, duree: "1800", survey: null, antenne: "",
-    m: {}, minuterie: 0, sondeur: 0, d: null, premiere: false, occupe: false };
+    m: {}, minuterie: 0, sondeur: 0, d: null, occupe: false };
   var outils = null;
   function rendre() { if (outils) { outils.rendre(); } }
   function appel(chemin, corps, o) {
@@ -115,7 +117,6 @@
     return SM.api(chemin, { methode: o.methode || "POST", corps: corps, brut: o.brut, entetes: e });
   }
   var rx = SM.configRx({
-    assistant: false,
     appel: function (c, b) { return appel(c, b); },
     entree: function () { return M.open ? M.open.input : null; },
     rendre: rendre,
@@ -205,6 +206,10 @@
     return [f.state === "installed" ? "ok" : f.state === "refused" ? "warn" : "err", f.state === "installed" ? t.installe : f.state === "refused" ? t.refuse : t.incomplete,
       (r.reason || "") + v];
   }
+  function sansTable() {
+    var p = recepteurs(M.d).find(function (x) { return x.id === M.open.pipeline; });
+    return p && (!p.station || p.station.station_id === null || p.station.station_id === undefined) ? p : null;
+  }
   function ouverte(t, lg) {
     var o = M.open, h = "";
     var g = SM.panneau({ col: "c12", icone: "antenne", titre: t.e1, id: "p-ecouter",
@@ -222,6 +227,12 @@
       '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.demarrer, { id: "sgo", icone: "horloge", desactive: running }) + (running ? SM.bouton(t.arreter, { id: "sstop" }) : "")) + "</div>" +
       '<div style="margin-top:16px" id="sres">' + surveyHtml(t) + "</div>";
     if (M.survey && M.survey.mean) {
+      var rxPos = sansTable();
+      if (rxPos) {
+        var msm = rxPos.msm_station_id;
+        var id = M.idStation === undefined ? (Number.isInteger(msm) && msm >= 0 && msm <= 4095 ? String(msm) : "") : M.idStation;
+        sv += SM.champs(SM.champ({ id: "sid-position", label: t.idStation, valeur: id, attrs: { inputmode: "numeric", required: "required" } }), 0, { style: "margin-top:16px" });
+      }
       sv += SM.champs(SM.champ({ id: "sant", label: t.antenne, type: "number", valeur: M.antenne, attrs: { step: "0.001", min: "0", max: "20", inputmode: "decimal" } }), 0, { style: "margin-top:16px" }) +
         '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.enregistrerPos, { id: "ssavebtn", genre: "principal", icone: "position" })) + "</div>";
     }
@@ -233,6 +244,9 @@
   function contenu(lg, d, o) {
     var t = T[lg];
     M.d = d;
+    if (!M.token && Array.isArray(d.page.settings && d.page.settings.pipelines) && !recepteurs(d, o).length) {
+      return VigieVue.sansRecepteur(lg, t.titre);
+    }
     if (!M.token) { return SM.entetePage(t.titre, SM.esc(t.intro), "") + fermee(t, d, o); }
     var droite = SM.pastille("warn", t.enCours) + '<span style="font-family:\'IBM Plex Mono\',ui-monospace,monospace;font-size:12px;color:var(--mut)" id="mleft">' +
       SM.esc(M.reste !== undefined ? t.reste(Math.floor(M.reste / 60), M.reste % 60) : "") + "</span>" +
@@ -242,7 +256,7 @@
 
   // ---- Actions
   function fini() {
-    M.token = null; M.open = null; M.survey = null; M.fichier = null; M.fwOk = false; clearInterval(M.minuterie); clearInterval(M.sondeur); rx.reset();
+    M.idStation = undefined; M.token = null; M.open = null; M.survey = null; M.fichier = null; M.fwOk = false; clearInterval(M.minuterie); clearInterval(M.sondeur); rx.reset();
   }
   function relire() { if (outils) { outils.rafraichir(); } }
   function sonder() {
@@ -290,6 +304,7 @@
       var section = cible.outil && M.choix && !M.token ? $("apercu-" + cible.outil) : $("mpipe");
       cible = null;
       if (section) {
+        VigieVue.montrer(section);
         if (section.tagName === "SECTION") { section.tabIndex = -1; }
         section.focus({ preventScroll: true });
         section.scrollIntoView({ block: "center" });
@@ -342,19 +357,25 @@
       }, function (e) { M.m.nsv = ["err", "", e.message]; rendre(); });
     });
     lie("sstop", "click", function () { appel("/api/setup/survey", undefined, { methode: "DELETE" }).catch(function () { return null; }).then(sonderMesure); });
+    lie("sid-position", "input", function (ev) { M.idStation = ev.target.value; });
     lie("sant", "input", function (ev) { M.antenne = ev.target.value; });
     lie("ssavebtn", "click", function () {
       var s = M.survey;
       if (!s || !s.mean) { return; }
       var a = M.antenne.trim();
-      appel("/api/settings/apply", { change: { op: "position_set", pipeline: M.open.pipeline, lat: s.mean.lat, lon: s.mean.lon, h: s.mean.h,
-        frame: "", origin: "", antenna_height_m: a === "" ? null : Number(a) } }).then(function (r) {
+      var changement = { op: "position_set", pipeline: M.open.pipeline, lat: s.mean.lat, lon: s.mean.lon, h: s.mean.h,
+        frame: "", origin: "", antenna_height_m: a === "" ? null : Number(a) };
+      if (sansTable()) {
+        var id = $("sid-position").value.trim();
+        if (!/^\d+$/.test(id) || Number(id) > 4095) {
+          M.m.nsv = ["err", "", t.idStation]; rendre(); $("sid-position").focus(); return;
+        }
+        changement.station_id = Number(id);
+      }
+      appel("/api/settings/apply", { change: changement }).then(function (r) {
         fini(); M.m = { mnote: ["ok", "", T[SM.langue()].redemarre(r.what || "")] }; rendre(); setTimeout(relire, 6000);
       }, function (e) { M.m.nsv = ["err", "", e.message]; rendre(); });
     });
-    // Première visite : la fenêtre propose de choisir le mot de passe.
-    var l = d.page.login;
-    if (!M.premiere && l && !l.configured && l.setup_allowed) { M.premiere = true; SM.connexion("setup").then(relire); }
   }
   function charger(api) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };

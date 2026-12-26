@@ -6,7 +6,7 @@
 // sont connus qu'avec la position de la base et les éphémérides : sans elles, « inconnu » (D7). Partie
 // ajoutée (fonctions de l'ancien écran sans place dans le dessin, crates/station-core/src/ui
 // station.html : « Ce que votre base a partagé », messages RTCM envoyés) : après <!-- vigie:ajouts -->.
-/* global Vigie, VigieEtat */
+/* global VigieVue, Vigie, VigieEtat */
 (function () {
   "use strict";
   var E = VigieEtat, esc = E.esc, MONO = E.MONO, SEUIL = E.SEUIL_CN0;
@@ -297,6 +297,7 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, chs = E.chaines(d, o), info = E.infos(d, o);
+    if (Array.isArray(st.pipelines) && !chs.length) { return VigieVue.sansRecepteur(lg, t.titre); }
     if (choix >= chs.length) { choix = 0; }
     var p = chs[choix] || {}, ss = E.sats(p), zone = zoneFaible(ss);
     var rows = lignesSats(lg, ss);

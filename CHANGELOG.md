@@ -3,6 +3,24 @@
 
 ## À venir
 
+- Dans Réglages, coller un rapport de calcul, confirmer l’identifiant de station, essayer un caster sur demande et saisir la clé publique des mises à jour. L’ancien assistant est retiré et son adresse mène à l’Accueil.
+
+- Sur une Station sans chaîne et en détection automatique, écoute en lecture seule du premier récepteur, choix si plusieurs conviennent et enregistrement local en RINEX 3.04. L’Accueil propose les jours UTC terminés qui ont au moins 95 % des époques attendues.
+
+- La Station ouvre l’Accueil complet dès le premier démarrage, même sans récepteur. L’accès direct sur le réseau local est libre par défaut et la protection par mot de passe se règle dans Système. La lecture protégée et l’accès à distance restent contrôlés.
+
+- Vigie ouvre les détails visés par les raccourcis et affiche tous les sous-onglets sur téléphone.
+
+- Vigie. Le même affichage s’étend aux pages de détail, à la connexion et à la mise en route. La page Machine rassemble les réglages et le diagnostic matériel.
+
+- Vigie garde les volets ouverts après une coupure et distingue les messages des alertes. Les confirmations de position indiquent les directions en toutes lettres.
+
+- Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.
+
+- La lecture des rapports refuse les angles ambigus et demande les hauteurs incertaines. Une copie de mise à jour interrompue peut aussi reprendre depuis le hub.
+
+- Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
+
 - Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.
 - Accueil. La Station signale les quarantaines, les écarts de position et les messages du hub. Elle vérifie les mesures et empêche de répéter une correction déjà envoyée.
 - Sauvegardes. Système › Sauvegardes a deux nouveaux boutons. « Télécharger mes réglages » donne un seul fichier avec toute la base, mots de passe compris (en clair, la page le dit) ou sans ; le fichier sans mots de passe contient encore la position et l'adresse de courriel des alertes, et la page le dit aussi. « Choisir mon fichier » restaure ce fichier ou un `settings.conf` de RTKBase : la Station le reconnaît, montre ce qu'elle reprend, ce qu'il reste à compléter et ce qu'elle ne reprend pas, et n'écrit rien avant « Restaurer et envoyer » ou « Restaurer sans envoyer ». Une Station neuve le propose dès le premier écran (« J'ai déjà un fichier de réglages »). Un mot de passe du boîtier n'est repris que pour le même destinataire ; un champ laissé vide arrête cet envoi seulement ; une coupure de courant laisse les anciens réglages ou les nouveaux, jamais un mélange. Le mot de passe de la page et la clé des mises à jour du boîtier restent. « Réglages en fichier » quitte Réglages › Avancé, et les routes `/api/vigie/settings/export` et `/import` sont retirées ; les fichiers qu'elles ont faits sont toujours acceptés. Essayé sur PC avec de faux casters et un faux récepteur, pas sur un vrai boîtier.

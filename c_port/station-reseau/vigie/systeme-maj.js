@@ -140,8 +140,9 @@
 
   function lire(api, chemin) { return api(chemin).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); }
   function charger(api) {
-    return Promise.all([lire(api, "/api/update"), lire(api, "/api/vigie/maj"), lire(api, "/api/system/os"), lire(api, "/api/update/online")])
-      .then(function (r) { return { upd: r[0], hist: r[1], os: r[2], online: r[3] }; });
+    return Promise.all([lire(api, "/api/update"), lire(api, "/api/vigie/maj"), lire(api, "/api/system/os"), lire(api, "/api/update/online"),
+      lire(api, "/api/system"), lire(api, "/api/monitor"), lire(api, "/api/backup")])
+      .then(function (r) { return { upd: r[0], hist: r[1], os: r[2], online: r[3], sys: r[4], mon: r[5], bak: r[6] }; });
   }
 
   function creneauDe(prefs) { return prefs && prefs.maj_creneau ? prefs.maj_creneau : "03:00"; }
@@ -271,8 +272,11 @@
 
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, MiseEnLigne.intro(lg, d, t.intro), "") + '<div class="g">' + MiseEnLigne.carte(lg, d, offre) + reglages(lg, d) + historique(lg, p.hist) + "</div>" +
-      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + fichier(lg) + systemeOs(lg, p.os) + retourVersion(lg, p.upd) + "</div>";
+    var html = S.pageHead(t.h1, MiseEnLigne.intro(lg, d, t.intro), "") +
+      '<div class="versions"><div class="offres">' + MiseEnLigne.carte(lg, d, offre) + '</div>' +
+      '<div class="programme" id="programme">' + VigieProgramme.version(lg, d) + VigieProgramme.bouton(lg) + '</div></div>' +
+      '<div class="g">' + reglages(lg, d) + VigieProgramme.composants(lg, d) + historique(lg, p.hist) + "</div>" +
+      "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + fichier(lg) + systemeOs(lg, p.os) + retourVersion(lg, p.upd) + "</div>";
     return S.inks(S.svgvars(html));
   }
 
@@ -284,6 +288,7 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    VigieProgramme.brancher(main, d, o);
     rejoindreRetour(main);
     MiseEnLigne.brancher(main, d, o);
     // Accord à l'offre du hub : « Installer », « Programmer », « Retirer l'accord ».

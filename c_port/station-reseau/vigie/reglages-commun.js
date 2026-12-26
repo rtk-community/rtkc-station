@@ -216,7 +216,7 @@ var VR = (function () {
       faitSans: function (w) { return "Enregistré : " + w + "."; },
       refus: function (e) { return "Refusé par la station : " + e; },
       connexion: "Connectez-vous (bouton du compte, en haut à droite) pour changer les réglages.",
-      motDePasse: "Choisissez d'abord le mot de passe de la station (page de connexion).",
+      motDePasse: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
       injoignable: "La station ne répond pas : rien n'a été changé."
     },
     en: {
@@ -226,7 +226,7 @@ var VR = (function () {
       faitSans: function (w) { return "Saved: " + w + "."; },
       refus: function (e) { return "Refused by the station: " + e; },
       connexion: "Sign in (account button, top right) to change settings.",
-      motDePasse: "First choose the station password (sign-in page).",
+      motDePasse: "Remote access: choose a password on the local network first",
       injoignable: "The station does not answer: nothing was changed."
     }
   };

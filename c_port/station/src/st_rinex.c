@@ -27,6 +27,7 @@
 #include "gnss_engine/ge_crinex.h"
 #include "gnss_engine/ge_products.h"
 #include "station/st_files.h"
+#include "st_rinex_compte.h"
 #include "st_util.h"
 
 #define PROGRAM "mp-station " ST_RINEX_PKG_VERSION
@@ -1065,6 +1066,7 @@ typedef struct {
     const ge_rinex_obs_header *h;
     sink *out;
     ge_string line;
+    uint64_t epochs;
 } pass2;
 
 static int pass2_fn(void *ctx, const ge_epoch_obs *e)
@@ -1072,7 +1074,9 @@ static int pass2_fn(void *ctx, const ge_epoch_obs *e)
     pass2 *p = ctx;
     ge_string_free(&p->line);
     if (ge_rinex_obs_epoch(p->h, e, &p->line) != GC_OK) return -2;
-    return p->line.len ? p->out->write(p->out, p->line.s, p->line.len) : 0;
+    if (!p->line.len) return 0;
+    p->epochs++;
+    return p->out->write(p->out, p->line.s, p->line.len);
 }
 
 typedef struct {
@@ -1086,6 +1090,7 @@ typedef struct {
     ge_ds *err;
     int code; /* code de l'erreur (rendue par publish) */
     st_rinex_timing *tm;
+    uint64_t epochs;
 } emit_ctx;
 
 /* `emit_spool` vers `out`. */
@@ -1096,13 +1101,30 @@ static int emit_spool(emit_ctx *x, sink *out)
     int r = hd.len ? out->write(out, hd.s, hd.len) : 0;
     ge_string_free(&hd);
     if (r) return r;
-    pass2 p = {x->h, out, {0}};
+    pass2 p = {.h = x->h, .out = out};
     unsigned char d2[32];
     r = replay(x->c, x->sp, x->start, x->nav, true, pass2_fn, &p, nullptr, d2, x->err);
+    x->epochs = p.epochs;
     ge_string_free(&p.line);
     if (r) return r;
     if (memcmp(d2, x->digest, 32)) return fail(x->err, "tampon modifie entre les deux passes");
     return 0;
+}
+
+/* La réécriture périodique du jour en cours et la clôture passent ici.
+ * Les époques comptées sont les lignes de la seconde passe, après le
+ * filtrage de la période et du pas. Le fichier ne sera renommé qu'après. */
+static void note_epochs(int fd, const emit_ctx *x)
+{
+    double step = x->c->interval_s;
+    if (x->c->period != ST_RINEX_DAILY || !(step >= 1 && step <= 3600) ||
+        x->start < 0 || x->start % 86400 || st_mode_herite()) return;
+    struct stat st;
+    if (fstat(fd, &st) || st.st_size <= 0) return;
+    st_rinex_compte c = {.debut_utc = (uint64_t)x->start, .epoques = x->epochs,
+                         .attendues = (uint64_t)ceil(86400.0 / step), .taille = (uint64_t)st.st_size,
+                         .secondes = (uint64_t)st.st_mtim.tv_sec, .nanos = (uint64_t)st.st_mtim.tv_nsec};
+    (void)fsetxattr(fd, ST_RINEX_COMPTE, &c, sizeof c, 0);
 }
 
 static int publish_writer(int fd, void *ctx)
@@ -1144,6 +1166,7 @@ out:
         x->code = r;
         return -EPROTO;
     }
+    note_epochs(fd, x);
     st_rinex_timing_enter(x->tm, ST_RXP_PUBLICATION);
     return 0;
 }
@@ -1260,7 +1283,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
         r = -2;
         goto out;
     }
-    emit_ctx x = {c, sp, start, &h, &nav, &p.first, digest, err, 0, tm};
+    emit_ctx x = {c, sp, start, &h, &nav, &p.first, digest, err, 0, tm, 0};
     uint64_t total = 0;
     st_rinex_timing_enter(tm, ST_RXP_PUBLICATION);
     r = st_ad_publish(fp.s, publish_writer, &x, &total);

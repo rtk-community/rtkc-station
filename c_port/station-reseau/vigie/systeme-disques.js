@@ -508,6 +508,7 @@
       var lire = derniers.main.querySelector("[data-ssd-lire]");
       if (lire) {
         dejaOuverte = true;
+        VigieVue.montrer(lire);
         lire.focus();
         // Lire les destinations uniquement. Préparation et confirmation restent explicites.
         if (!derniers.main.querySelector("#ssdCible")) { lire.click(); }

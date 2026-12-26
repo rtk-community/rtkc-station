@@ -10,6 +10,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 
 async function verifier(nav, lg, largeur) {
   const p = await nav.newPage({ viewport: { width: largeur, height: 900 }, locale: lg });
+  await require("./vigie-ouvrir.cjs")(p);
   p.setDefaultTimeout(4500);
   const relecture = lg === 'fr' && largeur === 390;
   if (relecture) await p.clock.install();

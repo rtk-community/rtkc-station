@@ -15,29 +15,61 @@ sudo bash install.sh --version 1.0.0-rc.2
 Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
 commande donne donc le numéro de la version candidate publiée.
 
-Puis ouvrir `http://<adresse de la machine>:8080` depuis un appareil du même réseau. Le mot de passe
-d'une Station neuve est `admin` ; « Commencer à neuf » ouvre l'assistant de mise en route, qui demande
-le récepteur, la position et le caster. « J'ai déjà un fichier de réglages » reprend à la place un
-fichier téléchargé depuis une Station (Système › Sauvegardes) ou un `settings.conf` de RTKBase, après un
-aperçu ([guide](../guides/sauvegarde-station.md)).
+Ouvrez `http://<adresse de la machine>:8080` sur le même réseau, avec l'adresse IP
+ou un nom en `.local`. Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande
+un code affiché à la fin de l'installation et dans `sudo journalctl -u rtkc-station`.
+Cette version ne propose pas encore la reprise d'un fichier depuis la page.
 
-Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le script
-l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`). Elle ne propose pas
-encore de reprendre un fichier.
+### Premier démarrage de la version de développement
 
-- `admin` n'est accepté que depuis le réseau local. Si votre réseau donne des adresses IPv6
-  publiques, ouvrez la page par l'adresse IPv4 de la machine.
-- L'assistant s'ouvre par l'adresse IP ou par un nom en `.local`, et non par un autre nom, comme
-  `station.lan`.
-- Le mot de passe se change dans Système › Machine, carte « Mots de passe ». La page rappelle qu'il
-  est encore d'origine, sans rien bloquer.
-- **Changez le mot de passe avant de rendre la page accessible par Internet.** Téléchargez vos réglages
-  depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
-- La Station ne peut pas reconnaître un relais ou un tunnel qui n'annonce rien dans ses en-têtes, ni
-  une box ou un Docker qui remplace l'adresse du visiteur par la sienne : `admin` y est accepté.
+L'Accueil et tous les menus sont disponibles même sans récepteur. « J'ai déjà un fichier
+de réglages » ouvre un aperçu d'un fichier de Station ou d'un `settings.conf` de RTKBase
+([guide](../guides/sauvegarde-station.md)). Si un récepteur arrive entre l'aperçu et votre
+accord, relisez l'aperçu avant de confirmer à nouveau.
 
-**Récepteur neuf** (un ZED-F9P sorti de sa boîte, qui n'émet que du NMEA) : après « Écouter le
-récepteur », le volet **Configurer mon récepteur** le règle sans SSH ni u-center. Choisir le
+Une Station neuve écoute les ports série disponibles. Elle ajoute le premier récepteur
+qui fournit les observations attendues et redémarre pour enregistrer les mesures au format
+RINEX 3.04. Si vous connaissez déjà la position, indiquez-la dans la page. Sinon,
+suivez l'avancement sur l'Accueil. Quand le fichier de 24 h est prêt, téléchargez-le,
+envoyez-le à l'IGN et collez le rapport dans la Station. Vérifiez la position avant
+de configurer les sorties. La Station n'envoie aucune correction tant que vous
+n'avez pas configuré de diffusion.
+
+Pour un récepteur supplémentaire ou une entrée TCP, ouvrez **Réglages › Station**.
+Cette page remplace l'ancienne commande `--add-receiver`. Si le conteneur conserve
+`STATION_ADD_RECEIVER=1`, la Station le signale dans le journal et démarre normalement.
+
+Deux adaptateurs identiques dépourvus de numéro de série peuvent partager le même nom
+stable. Vérifiez le port et le récepteur concernés. L'ouverture du port peut faire varier
+les signaux DTR et RTS sur certains matériels.
+
+### Accès à la page
+
+Utilisez un réseau local de confiance. Par défaut, les appareils qui s'y connectent
+directement peuvent modifier les réglages et télécharger la sauvegarde, y compris après
+une mise à jour. La protection de lecture explicite (`[api] user`) reste active.
+Dans **Système › Machine**, choisissez un mot de passe pour vous connecter à distance.
+Vous pouvez ensuite cocher « Demander un mot de passe aussi sur le réseau local ».
+Les identifiants SSH restent ceux de la machine.
+
+La page utilise HTTP. Gardez les sauvegardes contenant des mots de passe sur un réseau
+de confiance. Si un relais remplace l'adresse du visiteur par une adresse locale sans
+signaler le transfert, la Station peut croire que la demande vient du réseau local.
+Dans ce cas, activez la protection locale avant de permettre l'accès par ce relais.
+
+### Docker et retour à une ancienne version
+
+En conteneur, la Station écoute le port série partagé sous `/dev/ttyGNSS`. Le montage
+ne permet pas le branchement à chaud. Après changement du périphérique, vérifiez le
+nom stable et recréez le conteneur. Pour revenir à une version qui refuse une Station
+sans récepteur, arrêtez le conteneur et conservez une copie des réglages. Si
+`config/station.toml` ne contient aucune chaîne et que l'ancien programme le refuse
+avec `--check`, renommez-le en `config/station.toml.neuve` avant de démarrer
+l'ancienne image. Gardez toute copie existante. Avec le script d'installation
+native, cette mise de côté se fait automatiquement.
+
+**Récepteur neuf**. Un ZED-F9P sorti de sa boîte peut n'émettre que du NMEA.
+Ajoutez-le dans Réglages › Station et ouvrez sa maintenance. Choisissez le
 modèle (u-blox F9P/X20P en données brutes, conseillé : la station convertit elle-même, comme
 RTKBase ; ou RTCM 3 natif pour u-blox, UM980/UM982, mosaic) et le port du récepteur où arrive le
 câble (USB, UART1, UART2). « Voir ce qui sera envoyé » montre les commandes et, pour u-blox, les
@@ -71,7 +103,7 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 
 | Option | Effet |
 | --- | --- |
-| `--edition station\|master` | ancienne option, inutile, acceptée pour les scripts existants : la Station unique a toutes ses fonctions d'origine (jusqu'à 4 récepteurs, entrées de secours, serveur TCP, fichiers RTCM), un seul récepteur au départ |
+| `--edition station\|master` | Ancienne option acceptée pour les scripts existants. La Station unique gère jusqu'à quatre récepteurs, les entrées de secours, le serveur TCP et les fichiers RTCM. |
 | `--version X.Y.Z` | une version précise, candidate comprise (`X.Y.Z-rc.N`) ; défaut : la dernière version définitive |
 | `--verifier <archive>` | ne fait que vérifier un paquet publié déjà téléchargé (signature, puis empreinte) ; rien n'est installé, `sudo` inutile |
 | `--binary <fichier>` | hors ligne : binaire copié sur la machine. Seule dérogation à la signature : le script ne vérifie alors ni signature ni empreinte ; à réserver à un programme construit sur place ou sorti d'un paquet déjà vérifié |
@@ -153,11 +185,11 @@ avec `--rtcm-ready <identité>` (voir § 6).
 
 ## 3. Plusieurs récepteurs sur une antenne
 
-**Par défaut, une installation neuve prend UN seul récepteur.** Il n'y a plus de mode simple ou pro :
-jusqu'à 4 récepteurs, l'enregistrement horaire, l'entrée de secours et le contrôle croisé sont
-disponibles d'origine. Un récepteur branché en plus est **proposé** dans Réglages, jamais ajouté tout
-seul : le rôle de chacun se choisit à la main. Une ancienne Station Master (ou Station simple) garde
-tous ses réglages ; une ancienne clé `mode` de `station.toml` est acceptée et ignorée.
+**Seul le premier récepteur peut être ajouté automatiquement sur une Station neuve.**
+Vous disposez dès le départ de quatre emplacements, de l'enregistrement horaire,
+de l'entrée de secours et du contrôle croisé. Choisissez le rôle de chaque récepteur
+supplémentaire dans Réglages. Une ancienne Station Master ou simple garde ses réglages.
+Une ancienne clé `mode` de `station.toml` est acceptée et ignorée.
 
 Une chaîne `[[pipeline]]` par récepteur, chacune avec son port série stable, et le même
 `antenna_group` dans `[pipeline.station]` : la station les compare en continu et signale un

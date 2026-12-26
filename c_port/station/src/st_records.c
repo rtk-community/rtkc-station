@@ -22,6 +22,7 @@
 #include "gnss_engine/ge_crinex.h"
 #include "station/st_etats.h"
 #include "station/st_files.h"
+#include "st_rinex_compte.h"
 #include "st_util.h"
 
 void st_record_close(st_record *r)
@@ -434,7 +435,36 @@ static void utc_secs(ge_ds *d, const struct timespec *t)
     ge_ds_free(&s);
 }
 
-static sj *list_day(int day_fd, size_t *entries_left, size_t *files_left, bool *partial, uint64_t *size_out)
+/* Pas de lecture du corps ni de décompression dans la boucle réseau. Une
+ * copie sans attribut ou un fichier modifié reste proposé dans les archives,
+ * mais n'est jamais présenté comme journée complète sur l'Accueil. */
+static void list_epochs(sj *file, int dir, const char *day, const char *name, const struct stat *seen)
+{
+    if (!day || !strstr(name, "_01D") || !strstr(name, "_MO.") || st_mode_herite()) return;
+    int fd = openat(dir, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return;
+    struct stat st;
+    st_rinex_compte c;
+    bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == seen->st_dev &&
+              st.st_ino == seen->st_ino && st.st_size == seen->st_size &&
+              fgetxattr(fd, ST_RINEX_COMPTE, &c, sizeof c) == (ssize_t)sizeof c;
+    close(fd);
+    if (!ok || !c.taille || c.taille != (uint64_t)st.st_size || c.secondes != (uint64_t)st.st_mtim.tv_sec ||
+        c.nanos != (uint64_t)st.st_mtim.tv_nsec || !c.attendues || c.attendues > 86400 ||
+        c.epoques > 86401 || c.debut_utc > INT64_MAX || c.debut_utc % 86400) return;
+    time_t start = (time_t)c.debut_utc, now = time(nullptr);
+    struct tm utc;
+    char date[32];
+    if ((uint64_t)start != c.debut_utc || !gmtime_r(&start, &utc) ||
+        !strftime(date, sizeof date, "%Y%m%d", &utc) || strcmp(date, day)) return;
+    bool closed = now >= 86400 && c.debut_utc <= (uint64_t)now - 86400;
+    (void)sj_set(file, "epochs", sj_u64(c.epoques));
+    (void)sj_set(file, "expected_epochs", sj_u64(c.attendues));
+    (void)sj_set(file, "complete", sj_bool(closed && 100 * c.epoques >= 95 * c.attendues));
+}
+
+static sj *list_day(int day_fd, const char *rinex_day, size_t *entries_left, size_t *files_left, bool *partial,
+                    uint64_t *size_out)
 {
     entries es = {0};
     bounded_entries(day_fd, entries_left, partial, &es);
@@ -462,6 +492,7 @@ static sj *list_day(int day_fd, size_t *entries_left, size_t *files_left, bool *
             (void)sj_set(f, "name", sj_str(name));
             (void)sj_set(f, "size", sj_u64((uint64_t)st.st_size));
             (void)sj_set(f, "modified_utc", sj_strn(m.s ? m.s : "", m.len));
+            list_epochs(f, day_fd, rinex_day, name, &st);
         }
         ge_ds_free(&m);
         files[nf++] = (file_item){(char *)name, f};
@@ -528,7 +559,8 @@ sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entri
                         continue;
                     }
                     uint64_t size = 0;
-                    sj *files = list_day(dfd, &entries_left, &files_left, &partial, &size);
+                    sj *files = list_day(dfd, o->kind == ST_OUT_RINEX ? day : nullptr,
+                                         &entries_left, &files_left, &partial, &size);
                     close(dfd);
                     total = ckd_add(&total, total, size) ? UINT64_MAX : total;
                     sj *d = sj_obj();

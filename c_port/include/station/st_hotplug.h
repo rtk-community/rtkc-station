@@ -2,16 +2,15 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Port de station-core/src/hotplug.rs (récepteurs branchés à chaud ou à froid) et de la partie
  * de setup.rs qu'il emploie (`sniff`, comptes seulement) — lot A, tranche 2, moteur des chaînes.
- * Toutes les 3 s, le dossier des noms stables (`STATION_SERIAL_BY_ID`, sinon /dev/serial/by-id)
- * est relu ; un périphérique absent de la configuration est écouté sans rien y écrire, aux
- * vitesses usuelles ; un récepteur GNSS utilisable ajoute une chaîne à station.toml (copie
- * gardée, journal, alerte) puis la station redémarre (code 76). `DETECTED` est servi à
- * /api/devices et /api/settings. */
+ * Le premier récepteur d'une Station sans chaîne et en recherche
+ * automatique est ajouté si le choix est unique. Une Station réglée
+ * continue de proposer les nouveaux récepteurs sans écrire. */
 #ifndef ST_HOTPLUG_H
 #define ST_HOTPLUG_H
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <event2/event.h>
 
@@ -32,12 +31,25 @@ const char *st_hotplug_model_hint(const char *label);
 bool st_hotplug_native_usb(const char *label, const char *target /* nullptr : None */);
 void st_hotplug_chain_id(ge_ds *d, const char *label, char *const *existing, size_t n);
 
+/* Même liste pour les réglages et l’écoute. Les noms stables priment.
+ * En service, la détection n’inspecte que les noms by-id. */
+typedef struct {
+    char *path, *label, *target;
+    dev_t device, fs;
+    ino_t ino;
+    bool link;
+} st_serial_entry;
+[[nodiscard]] bool st_serial_collect(bool all, st_serial_entry **entries, size_t *count);
+void st_serial_entries_free(st_serial_entry *entries, size_t count);
+bool st_serial_current(const st_serial_entry *entry);
+[[nodiscard]] sj *st_serial_candidates(void);
+
 /* ---- tâche ------------------------------------------------------------------------------- */
 typedef struct st_hotplug st_hotplug;
-/* `run(config_path, edition, auto)` : premier passage après 5 s. `restart(arg)` est appelé
+/* `run(config_path, edition)` : premier passage après 5 s. `restart(arg)` est appelé
  * quand la configuration a été réécrite (2 s après), au lieu de `lifecycle::exit(76, …)`. */
 [[nodiscard]] st_hotplug *st_hotplug_start(struct event_base *base, const char *config_path, st_mode edition_mode,
-                                           bool auto_add, void (*restart)(void *arg), void *arg);
+                                           void (*restart)(void *arg), void *arg);
 void st_hotplug_free(st_hotplug *h);
 /* `detected()` (path nullptr : tableau trié par chemin) ou la détection d'un chemin (Null). */
 [[nodiscard]] sj *st_hotplug_detected(void *h, const char *path);
