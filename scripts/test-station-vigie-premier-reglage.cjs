@@ -45,6 +45,10 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
       const corps = req.postDataJSON();
       if (route === "/api/vigie/settings" || route === "/api/osnma/settings") {
         const cible = route === "/api/vigie/settings" ? api[route] : api["/api/osnma"].settings;
+        if (route === "/api/osnma/settings" && corps.actif === true) {
+          api["/api/osnma"].enabled = true;
+          api["/api/osnma"].chains = [{ id: "base", label: "Base 1", state: "attente", blocking: { enabled: false } }];
+        }
         return r.fulfill({ json: Object.assign(cible, corps) });
       }
       if (route === "/api/position/parse") {
@@ -134,11 +138,20 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
       await relire(7000, true);
       assert.equal(await $(".relire-station").count(), 0, "pas de fausse panne pendant la relance");
       await annonce(fr ? /Station redémarre/ : /Station is restarting/);
+      // Après la relance, le caster tout juste enregistré fait partie des réglages.
+      q.outputs = [{ index: 0, enabled: true, host: "127.0.0.1", port: 2101, mountpoint: "ESSAI", kind: "ntrip" }];
       await relire(2500, false);
       await attente.waitFor({ state: "detached" });
       await annonce(fr ? /Enregistré/ : /Saved/);
       assert.equal(await $("[data-ra=ajouter]").count(), 1);
-      q.outputs = [{ index: 0, enabled: true, host: "127.0.0.1", port: 2101, mountpoint: "ESSAI", kind: "ntrip" }];
+      const retourBarre = $(".save [data-retour-reglage]");
+      assert.match(await retourBarre.innerText(), /ESSAI.*R1/);
+      await montrer($("[data-sortie]"));
+      await $("[data-sortie]").click();
+      assert.match(await $(".save").innerText(), fr ? /1 changement non enregistré/ : /1 unsaved change/);
+      assert.equal(await retourBarre.innerText(), "", "la modification efface l’annonce de l’enregistrement précédent");
+      await $("[data-sortie]").click();
+      assert.equal(await retourBarre.innerText(), "", "l’ancienne annonce ne revient pas après annulation");
       await ouvrir("reglages.html#ajouter");
       const formulaire = $("[data-form=sortie]");
       assert.match(await formulaire.innerText(), fr ? /Ajouter un caster/ : /Add a caster/);
@@ -171,6 +184,15 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
         await annonce(fr ? "Enregistré." : "Saved.");
         assert.equal(await $("summary").filter({ hasText: /^Message$/ }).count(), 0);
       }
+      // À l’activation d’OSNMA, une nouvelle carte s’intercale au-dessus du message.
+      // Vérifier la visibilité après la relecture, sans faire défiler la page depuis l’essai.
+      const actif = $('[data-sw="actif"]');
+      await montrer(actif);
+      await actif.click();
+      await $("[data-ra=enregistrer]").click();
+      await $("summary").filter({ hasText: fr ? /Blocage en cours/ : /Blocking in progress/ }).waitFor();
+      await annonce(fr ? "Enregistré." : "Saved.");
+      assert.equal(await actif.getAttribute("aria-checked"), "true");
       console.log("ok    " + lg + " " + largeur + " px · annonces visibles sans ouvrir les autres volets");
       return;
     }

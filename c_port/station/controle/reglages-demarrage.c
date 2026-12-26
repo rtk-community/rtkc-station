@@ -219,6 +219,7 @@ int main(void)
           cfg.notify.email_user && cfg.notify.email_password_file);
     st_config_free(&cfg);
     apply("{\"op\":\"notify_set\",\"email_user\":null,\"email_to\":\"a@example.invalid\","
+          "\"email_from\":\"de@example.invalid\","
           "\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
     load(&cfg);
     CHECK(!cfg.notify.email_user && !cfg.notify.email_password_file && cfg.notify.email_to);

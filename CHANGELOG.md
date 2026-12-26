@@ -3,6 +3,8 @@
 
 ## À venir
 
+- L’Accueil attend la clôture du fichier de 24 h et tient compte des sorties configurées. La confirmation OSNMA reste visible et un nouveau changement efface le succès précédent.
+
 - Une restauration, une remise à zéro ou une relance après appairage attend la fin du réglage. La Station reconnaît les deux écritures du mode temporaire Unicore et signale les modes inconnus sans envoyer de profil.
 
 - Les essais d’installation vérifient également les contrôles du premier démarrage de l’image.

@@ -859,12 +859,19 @@
       if (c.sauvegarde) suite = bouton("retour", fr ? "Revenir aux réglages d'avant" : "Restore previous settings");
     } else if (c.etape === "retabli") {
       contenu = fr ? "Réglages d’avant rétablis et vérifiés." : "Previous settings restored and verified.";
+    } else if (c.etape === "non-verifie") {
+      erreur = true;
+      contenu = fr ? "Récepteur ou réglages non confirmés. Rien n’a été enregistré." :
+        "Receiver or settings not verified. Nothing was saved.";
+      suite = lien;
     } else if (c.etape === "echec") {
       erreur = true;
       if (c.code === "slow_link") contenu = fr ? "Cette liaison est trop lente. Branchez le récepteur en USB." :
         "This connection is too slow. Connect the receiver via USB.";
       else if (c.code === "fixed_position") contenu = fr ? "Le récepteur a une position fixe. Aucun réglage envoyé." :
         "The receiver has a fixed position. No settings sent.";
+      else if (c.code === "unknown_mode") contenu = fr ? "Mode du récepteur non reconnu. Aucun réglage envoyé." :
+        "Receiver mode not recognised. No settings sent.";
       else if (c.code === "unknown_model") contenu = fr ? "Modèle non pris en charge. Modèles compatibles : F9P, X20P, UM980, UM982 et mosaic." :
         "Model not supported. Supported receivers: F9P, X20P, UM980, UM982 and mosaic.";
       else if (c.code === "no_measurements") contenu = fr ? "Aucune mesure reçue. Rien n’a été enregistré. Vérifiez l’antenne et sa vue du ciel." :
@@ -883,6 +890,13 @@
   function echecRx(c, code) { c.etape = "echec"; c.code = code || "interrupted"; }
   function reponseRx(c, r, retour) {
     if (!r) { echecRx(c); return; }
+    // Le service a retiré la marque. Ni nouvelle tentative ni restauration
+    // de la copie d’un appareil dont l’identité n’est plus confirmée.
+    if (r.code === "receiver_changed") {
+      c.sauvegarde = null;
+      c.etape = "non-verifie";
+      return;
+    }
     if (r.model) c.modele = r.model;
     if (!retour && typeof r.backup === "string" && r.backup) c.sauvegarde = r.backup;
     if (retour) {
@@ -980,7 +994,7 @@
       c.occupe = false;
       if (!c.abandon) {
         o.rendre();
-        if (["ok", "retabli", "deja"].includes(c.etape)) o.rafraichir();
+        if (["ok", "retabli", "deja", "non-verifie"].includes(c.etape)) o.rafraichir();
       }
     }
   }
@@ -1082,9 +1096,8 @@
         (fr ? "Ouvrir le calcul en ligne de l’IGN" : "Open the IGN online computation service") + '</a> ' +
         lienDebut("reglages.html#position", fr ? "Coller le rapport" : "Paste the report");
     }
-    var restant = 86400000 - jour.maintenant % 86400000;
-    var demain = new Date(jour.maintenant + restant + (compte(a) && a.epochs + Math.ceil(restant / 30000) < 2736 ? 86400000 : 0));
-    var date = demain.toLocaleDateString(langue, { timeZone: "UTC", day: "numeric", month: "long" });
+    // Le compteur de la période ouverte repart au redémarrage du service.
+    // Seul le fichier clos permet de confirmer qu’une journée est complète.
     if (compte(c) && c.epochs * 100 < 95 * 2880) {
       var d = jour.clos.jour;
       var avant = new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6)));
@@ -1101,9 +1114,7 @@
       if (jour.actuel.ouvert) texte += fr ? " depuis le dernier démarrage du service" : " since the last service restart";
       texte += ". ";
     }
-    if (texte) texte += fr ? "Fichier complet attendu le " + date + " à 00 h 00 UTC." :
-      "Full file expected on " + date + " at 00:00 UTC.";
-    else texte = fr ? "Durée enregistrée indisponible." : "Recorded duration unavailable.";
+    if (!texte) texte = fr ? "Durée enregistrée indisponible." : "Recorded duration unavailable.";
     return esc(texte) + " " + lien;
   }
   function casterDebut(lg, sortie, rx) {
@@ -1130,9 +1141,11 @@
     var reglage = rx && (pg.entrees || []).find(function (c) { return c.pipeline === rx.id && c.donnees && !c.mesures; });
     var nom = reglage && (nomModele(reglage.modele) || (fr ? "Récepteur à régler" : "Receiver needs configuration"));
     var attente = !!reglage || appareils(d.vigie).some(function (x) { return principal(x) || aRegler(x); });
-    return '<section class="p demarrage"><h2>' + (fr ? "Pour commencer" : "Getting started") + '</h2><p>' +
-      (fr ? "Dans l'ordre que vous voulez. Rien n'est envoyé tant qu'aucun caster n'est réglé."
-        : "In any order. Nothing is sent until a caster is set up.") + '</p><dl>' +
+    var envoiRegle = (d.status.pipelines || []).some(function (p) { return diffusions(p).length > 0; });
+    var introduction = fr ? "Dans l'ordre que vous voulez." : "In any order.";
+    if (!envoiRegle) introduction += fr ? " Rien n'est envoyé tant qu'aucun caster n'est réglé." :
+      " Nothing is sent until a caster is set up.";
+    return '<section class="p demarrage"><h2>' + (fr ? "Pour commencer" : "Getting started") + '</h2><p>' + introduction + '</p><dl>' +
       ligne(fr ? "Récepteur" : "Receiver", nom && !suivi(lg, rx) ? esc(nom) : premierRecepteur(lg, rx, d.vigie), !!rx && recoit(rx) && !reglage) +
       ligne("Position", !rx ? (attente ? (fr ? "En attente du récepteur." : "Waiting for the receiver.") :
         (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.")) :

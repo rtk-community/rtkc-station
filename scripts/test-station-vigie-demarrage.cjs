@@ -69,7 +69,9 @@ async function verifier(nav, lg, largeur) {
         const reponse = s.commandes && s.commandes.shift();
         if (!reponse) { erreurs.push("commande non attendue"); return r.abort(); }
         if (reponse.coupure) return r.abort();
-        const status = reponse.code === "baud_found" ? 409 : reponse.code === "login_refused_mosaic" ? 403 : reponse.code ? 422 : 200;
+        if (reponse.code === "receiver_changed") s.vigie.receiver_pending = [];
+        const status = ["baud_found", "receiver_changed"].includes(reponse.code) ? 409 :
+          reponse.code === "login_refused_mosaic" ? 403 : reponse.code ? 422 : 200;
         return r.fulfill({ status, json: reponse });
       }
       if (route === "/api/pairing/start") return r.fulfill({ status: 422, json: { error: "Essai refusé" } });
@@ -185,6 +187,7 @@ async function verifier(nav, lg, largeur) {
     assert(await liste.locator('a[href="reglages.html#position"]').isVisible());
     assert(await liste.locator('a[href="reglages.html#ajouter"]').isVisible());
     assert(await liste.locator('a[href="reglages-appairage.html"]').isVisible());
+    assert.match(await liste.innerText(), fr ? /Rien n'est envoyé tant/ : /Nothing is sent until/);
     await neutre();
     const jour = { name: "BASE00FRA_R_20263600000_01D_30S_MO.rnx.gz", size: 34567, epochs: 420, expected_epochs: 2880, complete: false };
     const clos = { name: "BASE00FRA_R_20263590000_01D_30S_MO.rnx.gz", size: 84567, epochs: 2735, expected_epochs: 2880, complete: false };
@@ -199,13 +202,20 @@ async function verifier(nav, lg, largeur) {
       { pipeline: "base", index: 0, start_ms: instant - 12600000, epochs: 420 }
     ];
     await relire();
-    assert.match(await liste.innerText(), fr ? /3,5 h sur 24 depuis le dernier démarrage du service.*28 décembre/ :
-      /3\.5 of 24 h since the last service restart.*28 December/);
+    assert.match(await liste.innerText(), fr ? /3,5 h sur 24 depuis le dernier démarrage du service/ :
+      /3\.5 of 24 h since the last service restart/);
+    assert.doesNotMatch(await liste.innerText(), /Fichier complet attendu|Full file expected/);
+    // À 23 h 58, les mesures prises avant la relance restent dans le tampon mais pas dans le compteur.
+    s.etat.now_ms = Date.parse("2026-12-26T23:58:00Z");
+    s.etat.uptime_s = 16;
     s.vigie.recording_days[1].epochs = 1;
     await relire();
     assert.match(await liste.innerText(), fr ? /moins de 0,1 h sur 24/ : /less than 0\.1 of 24 h/);
     assert.equal(await pret.count(), 0);
     assert.deepEqual(s.controles, []);
+    assert.doesNotMatch(await liste.innerText(), /28 décembre|28 December|Fichier complet attendu|Full file expected/);
+    s.etat.now_ms = instant;
+    delete s.etat.uptime_s;
     delete s.vigie.recording_days;
     captation.days[0].files = [jour];
     await relire();
@@ -257,8 +267,10 @@ async function verifier(nav, lg, largeur) {
     assert.equal(await accueil.count(), 0);
     assert(await principal.locator(".reponse-err [data-relancer]").isVisible(), "une vraie panne est signalée");
     assert.match(await liste.innerText(), /caster\.example:2101 \/ BASE/);
+    assert.doesNotMatch(await liste.innerText(), /Rien n'est envoyé tant|Nothing is sent until/);
     rx.outputs[1].state = "connected";
     await relire();
+    assert.doesNotMatch(await liste.innerText(), /Rien n'est envoyé tant|Nothing is sent until/);
     const avertissement = principal.locator("section.reponse-warn");
     assert.match(await avertissement.innerText(), fr ? /position de la base manque/i : /base position is missing/i);
     assert.equal(await avertissement.locator('a[href="reglages.html#position"]').count(), 1);
@@ -457,6 +469,25 @@ async function verifier(nav, lg, largeur) {
     assert.equal(await sauvegarder.count() + await debutRx.count(), 0);
     assert.deepEqual(chemins(), [ajoutRx, ouverture, configurer]);
 
+    // Même chemin et même débit, mais le service n’a pas confirmé le récepteur ou ses réglages.
+    s = simuler();
+    const autreAppareil = installer();
+    autreAppareil.obs.satellites = { GPS: 7 };
+    s.vigie.receiver_pending = [{ pipeline: "base", index: 0, model: "ublox_f9p", baud: voie.baud }];
+    s.commandes = [{ code: "receiver_changed" }];
+    await ouvrir("accueil.html");
+    await double(sauvegarder);
+    await panneau.locator("[role=alert]").waitFor();
+    assert.match(await messageRx.innerText(), fr ? /Récepteur ou réglages non confirmés.*Rien n’a été enregistré/ :
+      /Receiver or settings not verified.*Nothing was saved/);
+    await relire();
+    assert.equal(await panneau.locator("button").count(), 0, "aucun nouvel essai ni retour aux réglages de l’ancien appareil");
+    assert.deepEqual(s.ecritures, [[ouverture, rapide], [configurer, { input: voie, confirm: true, save_only: true }]]);
+    await p.reload();
+    await principal.locator("h1").first().waitFor();
+    assert.equal(await sauvegarder.count() + await debutRx.count() + await retour.count(), 0);
+    assert.deepEqual(chemins(), [ouverture, configurer]);
+
     // Une entrée de secours qui ne fournit pas de mesures reste réglable,
     // même si le premier récepteur de cette chaîne en produit.
     s = simuler();
@@ -639,7 +670,7 @@ async function verifier(nav, lg, largeur) {
       await verifierVue();
     }
     for (const incident of [{ code: "no_measurements", backup: "avant" }, { code: "command_refused" }, { code: "receiver" },
-      { code: "no_response" }, { code: "slow_link" }, { code: "fixed_position" }, { code: "backup_failed" }, { code: "bad_profile" }, { code: "save_failed" }, { coupure: true }, { completed: true, persist: false }]) {
+      { code: "no_response" }, { code: "unknown_mode" }, { code: "slow_link" }, { code: "fixed_position" }, { code: "backup_failed" }, { code: "bad_profile" }, { code: "save_failed" }, { coupure: true }, { completed: true, persist: false }]) {
       s = simuler();
       installer();
       s.commandes = [incident];
@@ -654,10 +685,15 @@ async function verifier(nav, lg, largeur) {
       if (incident.code === "slow_link") assert.match(await messageRx.innerText(), fr ? /trop lente.*USB/ : /too slow.*USB/);
       if (incident.code === "fixed_position") assert.match(await messageRx.innerText(), fr ? /position fixe/i : /fixed position/i);
       if (incident.code === "no_response") assert.match(await messageRx.innerText(), fr ? /alimentation/ : /power/);
+      if (incident.code === "unknown_mode") {
+        assert.equal(await messageRx.innerText(), fr ? "Mode du récepteur non reconnu. Aucun réglage envoyé." :
+          "Receiver mode not recognised. No settings sent.");
+        assert.equal(await panneau.locator('a[href="systeme-entretien.html?recepteur=base#mopen"]').count(), 1);
+      }
       await relire();
       assert.deepEqual(chemins(), [ouverture, configurer], "fermeture assurée par le service, sans relance automatique");
       assert.doesNotMatch(await messageRx.innerText(), /Récepteur réglé|Receiver configured/);
-      if (incident.code === "no_response") {
+      if (incident.code === "no_response" || incident.code === "no_measurements") {
         s.commandes.push({ ...okRx, satellites: 9 });
         await double(retry);
         await messageRx.filter({ hasText: /9 satellites/ }).waitFor();

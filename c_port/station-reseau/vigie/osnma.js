@@ -172,7 +172,14 @@
         ["actif", "alerte", "bloquer"].forEach(function (c) { if (("o:" + c) in br) { corps[c] = br["o:" + c] === "true"; } });
         if ("o:delai_s" in br) { corps.delai_s = Number(VR.lireNombre(br["o:delai_s"])); }
         if (!Object.keys(corps).length) { VR.annoncer(o, T[lg].aucunChg, ""); return; }
-        VR.ecrire(o, lg, "/api/osnma/settings", corps).then(function () { VR.oublier("o:"); VR.annoncer(o, T[lg].ok, "ok"); o.rafraichir(); }, function () { /* affiché */ });
+        VR.ecrire(o, lg, "/api/osnma/settings", corps).then(function () {
+          VR.oublier("o:");
+          // L’activation ajoute une carte au-dessus de la barre. Attendre la
+          // mise en page définitive avant de faire défiler la confirmation.
+          return o.rafraichir().then(function () {
+            VR.annoncer(o, T[o.langue()].ok, "ok");
+          }, function (e) { VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+        }, function () { /* affiché */ });
       });
     });
   }

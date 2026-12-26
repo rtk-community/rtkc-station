@@ -525,7 +525,7 @@ async function canauxMasques(nav, st) {
   try {
     const set = (await st.http('GET', '/api/settings', undefined, { session: false })).j;
     const c = { telegram_chat_id_masked: true, telegram_token: true, email_user_masked: true, email_password: true,
-      email_to: 'a@essai.invalid', email_smtp: 'smtp://127.0.0.1:9', quiet_s: 300, resolved: true, min_level: 'warning' };
+      email_to: 'a@essai.invalid', email_from: 'de@essai.invalid', email_smtp: 'smtp://127.0.0.1:9', quiet_s: 300, resolved: true, min_level: 'warning' };
     set.notify = { channels: c };
     await pr.route('**/api/settings', r => r.fulfill({ json: set }));
     const envois = [];

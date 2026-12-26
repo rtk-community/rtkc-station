@@ -696,6 +696,7 @@
     }
     var k = q.id + ":", e = entree(q) || {}, v = verifier(t, lg, q), err = v.err;
     var n = VR.compter(k);
+    if (n || saisieSortie) VR.effacerSucces();
     var hub = q.hub_link && q.hub_link.url;
     var droite = '<span data-modifs style="display:flex;flex-wrap:wrap;gap:8px">' + pastilles(t, n) + "</span>";
     var meta = e.kind === "serial" ? (/ttyACM|ttyUSB|by-id/.test(e.device || "") ? t.usb : t.serie) : e.kind === "tcp" ? t.tcp : t.autre(e.kind || "?");
@@ -779,7 +780,9 @@
     }
     // Marquer la saisie sans redessiner le champ en cours de frappe.
     function marquer() {
-      main.querySelector("[data-modifs]").innerHTML = VR.inks(pastilles(t, VR.compter(k)));
+      var n = VR.compter(k);
+      if (n || saisieSortie) VR.effacerSucces(main);
+      main.querySelector("[data-modifs]").innerHTML = VR.inks(pastilles(t, n));
     }
     VR.brancherChamps(main, o, marquer);
     brancherRapport(main, o, q, lg);
@@ -825,6 +828,7 @@
       });
       indiquerPosition();
     }
+    if (!cible) VR.montrerReprise(main, o);
     if (cible) {
       var bloc = cible[0] === "#position" ? main.querySelector("#position") : cible[0] === "#enregistrement" ? main.querySelector("#enregistrement") :
         (zone && cible[1] === "messages" ? zone : sortie);

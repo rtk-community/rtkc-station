@@ -246,6 +246,15 @@ var VR = (function () {
     }
   };
   var message = { texte: "", kind: "", carte: "" };
+  // Un nouveau brouillon rend caduque la confirmation de la barre commune.
+  // Garder les refus, les opérations en cours et les retours des formulaires.
+  function effacerSucces(main) {
+    if (message.carte || message.kind !== "ok") return;
+    message = { texte: "", kind: "", carte: "" };
+    // En cours de frappe, aucun nouveau rendu ne doit déplacer le curseur.
+    var zone = main && main.querySelector("[data-retour-reglage]");
+    if (zone) { zone.textContent = ""; zone.removeAttribute("data-redemarrage"); }
+  }
   function erreurTexte(lg, e) {
     if (e && e.statut === 401) { return e.code === "login_setup_required" ? TXT[lg].motDePasse : TXT[lg].connexion; }
     if (e && e.statut) { return TXT[lg].refus(e.message || e.code || String(e.statut)); }
@@ -259,11 +268,22 @@ var VR = (function () {
     o.rendre();
     var zone = o.carte ? '[data-message="' + o.carte + '"]' : '[data-retour-reglage]';
     var z = texte && texte !== TXT[o.langue()].envoi && document.querySelector('[data-lang]:not([hidden]) main ' + zone);
+    montrerAnnonce(z);
+  }
+  function montrerAnnonce(z) {
     if (z) {
       if (typeof VigieVue !== "undefined") VigieVue.montrer(z);
       var rect = z.getBoundingClientRect();
       if (rect.top < 96 || rect.bottom > window.innerHeight - 80) z.scrollIntoView({ block: "center", behavior: "instant" });
     }
+  }
+  // Après la reprise, une sortie ajoutée au-dessus de la barre peut décaler
+  // la confirmation. La montrer une seule fois, une fois la page à jour.
+  function montrerReprise(main, o) {
+    if (message.carte || !message.reprise || !message.relance || message.relance() || o.muet()) return;
+    message.texte = message.reprise;
+    message.reprise = null;
+    montrerAnnonce(main.querySelector(".save [data-retour-reglage]"));
   }
   // Zone de message (role=status) : commune (partie ajoutée de chaque page) ou celle d'une carte.
   function zoneMessage(carte) {
@@ -357,7 +377,7 @@ var VR = (function () {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
     voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, dateJournal: dateJournal, changement: changement, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, ranger: ranger, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
-    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, pour: pour, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
+    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, montrerReprise: montrerReprise, effacerSucces: effacerSucces, pour: pour, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };
 })();
