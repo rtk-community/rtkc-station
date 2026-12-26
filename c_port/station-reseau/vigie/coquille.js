@@ -616,7 +616,14 @@ var Vigie = (function () {
     var a = document.activeElement;
     if (a && m.contains(a) && a.tagName === "SELECT") {
       // Un choix terminé garde le focus. Seule la liste dépliée retient le rendu.
-      try { return a.matches(":open"); } catch (_) { return false; }
+      try { return a.matches(":open"); } catch (_) {
+        if (a.vigieChoix === undefined) {
+          var agir = function () { a.vigieChoix = Date.now(); };
+          agir();
+          ["pointerdown", "keydown", "input", "focus"].forEach(function (type) { a.addEventListener(type, agir); });
+        }
+        return Date.now() - a.vigieChoix < 30000;
+      }
     }
     return !!(a && m.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
   }
