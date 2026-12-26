@@ -2039,12 +2039,16 @@ static void on_accept_error(struct evconnlistener *l, void *arg)
     timer_in(o->timer, 500);
 }
 
+static void server_bind(out_rt *o);
+
 static void lis_resume(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     out_rt *o = arg;
+    if (o->pr->c->stopping) return;
     if (o->lis) evconnlistener_enable(o->lis);
+    else if (!o->res) server_bind(o);
 }
 
 /* `TcpListener::bind(listen)` : première adresse libre, SO_REUSEADDR ; fd ou -1 et le texte. */
@@ -2074,6 +2078,7 @@ static void server_err(out_rt *o, const char *e)
     st_ds_printf(&m, "écoute sur %s : %s", o->o->listen, e);
     out_set_err(o, m.s);
     ge_ds_free(&m);
+    if (!o->pr->c->stopping) timer_in(o->timer, 5000);
 }
 
 static void server_listen(out_rt *o, const st_addrs *a)
@@ -2088,9 +2093,10 @@ static void server_listen(out_rt *o, const st_addrs *a)
     o->lis = evconnlistener_new(o->pr->c->base, on_accept, o, LEV_OPT_CLOSE_ON_FREE, -1, fd);
     if (!o->lis) {
         close(fd);
-        o->st->state = "error";
+        server_err(o, "écoute indisponible");
         return;
     }
+    out_set_err(o, nullptr);
     evconnlistener_set_error_cb(o->lis, on_accept_error);
     o->st->state = "listening";
 }
