@@ -224,6 +224,37 @@
     cibleDemandee = location.hash;
     rejoindre(document);
   });
+  // La réponse 202 ne dit rien du résultat des envois. Attendre un nouveau bilan d'essai.
+  var essaiEnCours = false;
+  async function essaiAlerte(o, oa, t, lg, bouton) {
+    if (essaiEnCours || bouton.disabled) { return; }
+    essaiEnCours = bouton.disabled = true;
+    var attente = lg === "fr" ? "Essai demandé. Résultat en attente." : "Test requested. Waiting for the result.";
+    var inconnu = lg === "fr" ? "Résultat de l’essai inconnu." : "Test result unknown.";
+    var accepte = false;
+    function dernier(r) { return r && r.notify && r.notify.last_sent; }
+    try {
+      var ancien = dernier(await o.api("/api/settings"));
+      var reponse = await o.api("/api/notify/test", { methode: "POST", corps: { action: "test" } });
+      if (!reponse || reponse.queued !== true) { VR.annoncer(oa, inconnu, "err"); return; }
+      accepte = true;
+      VR.annoncer(oa, attente, "");
+      for (var i = 0; i < 30; i++) {
+        var recu = dernier(await o.api("/api/settings"));
+        if (recu && recu.event === "test" && recu.at_utc && (!ancien || recu.at_utc !== ancien.at_utc)) {
+          if (recu.ok === true) { VR.annoncer(oa, t.essaiOk, "ok"); }
+          else if (recu.ok === false) {
+            VR.annoncer(oa, lg === "fr" ? "Au moins un canal n’a pas reçu l’essai." : "At least one test delivery failed.", "err");
+          } else { VR.annoncer(oa, inconnu, "err"); }
+          return;
+        }
+        await new Promise(function (suite) { setTimeout(suite, 1000); });
+      }
+      VR.annoncer(oa, inconnu, "err");
+    } catch (e) {
+      VR.annoncer(oa, accepte ? inconnu : t.essaiNon(VR.erreurTexte(lg, e)), "err");
+    } finally { essaiEnCours = bouton.disabled = false; }
+  }
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;
     rejoindre(main);
@@ -319,10 +350,10 @@
     };
     on("alertes", function () { enregistrerAlertes("alertes"); });
     on("canaux", function () { enregistrerAlertes("canaux"); });
-    on("essai", function () {
+    on("essai", function (bouton) {
       var oa = VR.pour(o, "alertes");
       if (alertesChangees()) { VR.annoncer(oa, t.essaiAvant, "err"); return; }
-      o.api("/api/notify/test", { methode: "POST", corps: {} }).then(function () { VR.annoncer(oa, t.essaiOk, "ok"); }, function (e) { VR.annoncer(oa, t.essaiNon(VR.erreurTexte(lg, e)), "err"); });
+      return essaiAlerte(o, oa, t, lg, bouton);
     });
     // partie ajoutée
     on("rxAjout", function (b) {
