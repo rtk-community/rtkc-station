@@ -370,9 +370,11 @@ email_from = "a@exemple.fr"
     entrees = [i.get('last_error') for k in ('autre', 'voisine') for i in etat[k]['inputs']]
     controle('DNS muet : échec dit pour les deux casters', all(map(echec_dit, casters)), casters)
     controle('DNS muet : échec dit pour les deux entrées', all(map(echec_dit, entrees)), entrees)
+    # L'écoute est retentée 5 s après un échec : le second essai attend le même nom, comme les casters.
     ecoute = etat['autre']['outputs'][0]
     controle('DNS muet : échec dit pour l\'adresse d\'écoute',
-             ecoute['state'] == 'error' and 'serveur de noms' in (ecoute.get('last_error') or ''), ecoute)
+             ecoute['state'] == 'error' and (ecoute.get('last_error') or '').startswith(
+                 'écoute sur ecoute.muet.test:5016 : ') and echec_dit(ecoute['last_error']), ecoute)
     controle('DNS muet : échec dit pour le hub', (tout['hub']['last_error'] or '').startswith('network : '),
              tout['hub']['last_error'])
     with open(st.log.name, errors='replace') as f:
