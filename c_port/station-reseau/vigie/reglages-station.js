@@ -233,9 +233,10 @@
     rejoindre(document);
   });
   // La réponse 202 ne dit rien du résultat des envois. Attendre un nouveau bilan d'essai.
+  var essaiEnCours = false;
   async function essaiAlerte(o, oa, t, lg, bouton) {
-    if (bouton.disabled) { return; }
-    bouton.disabled = true;
+    if (essaiEnCours || bouton.disabled) { return; }
+    essaiEnCours = bouton.disabled = true;
     var attente = lg === "fr" ? "Essai demandé. Résultat en attente." : "Test requested. Waiting for the result.";
     var inconnu = lg === "fr" ? "Résultat de l’essai inconnu." : "Test result unknown.";
     var accepte = false;
@@ -246,7 +247,7 @@
       if (!reponse || reponse.queued !== true) { VR.annoncer(oa, inconnu, "err"); return; }
       accepte = true;
       VR.annoncer(oa, attente, "");
-      for (var i = 0; i < 30 && bouton.isConnected; i++) {
+      for (var i = 0; i < 30; i++) {
         var recu = dernier(await o.api("/api/settings"));
         if (recu && recu.event === "test" && recu.at_utc && (!ancien || recu.at_utc !== ancien.at_utc)) {
           if (recu.ok === true) { VR.annoncer(oa, t.essaiOk, "ok"); }
@@ -257,10 +258,10 @@
         }
         await new Promise(function (suite) { setTimeout(suite, 1000); });
       }
-      if (bouton.isConnected) { VR.annoncer(oa, inconnu, "err"); }
+      VR.annoncer(oa, inconnu, "err");
     } catch (e) {
       VR.annoncer(oa, accepte ? inconnu : t.essaiNon(VR.erreurTexte(lg, e)), "err");
-    } finally { bouton.disabled = false; }
+    } finally { essaiEnCours = bouton.disabled = false; }
   }
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;

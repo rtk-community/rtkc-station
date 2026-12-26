@@ -11,7 +11,10 @@ async function run(lg, ok) {
     location:{hash:""}, window:{addEventListener(){}},setTimeout:f=>Promise.resolve().then(f)};
   vm.runInNewContext(src.replace("Vigie.page({", "Vigie.essai=essaiAlerte; Vigie.t=T; Vigie.page({"),ctx);
   const b={disabled:false,isConnected:true};
-  await ctx.Vigie.essai(o,{},ctx.Vigie.t[lg],lg,b);
+  const first=ctx.Vigie.essai(o,{},ctx.Vigie.t[lg],lg,b);
+  b.isConnected=false;
+  await ctx.Vigie.essai(o,{},ctx.Vigie.t[lg],lg,{disabled:false,isConnected:true});
+  await first;
   assert.equal(calls.filter(s=>s==="/api/notify/test").length,1);
   assert.equal(calls.length,5);
   assert.equal(values.at(-1)[1],ok===true?"ok":"err");
