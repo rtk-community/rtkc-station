@@ -117,6 +117,16 @@ class Pair:
             self.recu.append(d)
             c.close()
 
+    def vider(self):
+        """Attend que les connexions déjà reçues soient notées : elles le sont une à une, celle-ci en dernier."""
+        with socket.create_connection(('127.0.0.1', self.port), 30 * LENT) as c:
+            try:
+                c.sendall(b'TEMOIN\r\n\r\n')
+                while c.recv(4096):
+                    pass
+            except ConnectionError:
+                pass
+
     def attendre(self, mdp, s=20, depuis=0):
         """Une source est venue avec ce mot de passe (NTRIP 2, « Authorization: Basic » ; NTRIP 1, « SOURCE »)."""
         def venue(d):
@@ -354,6 +364,8 @@ def en_service(racine, caster, hub):
     controle('R10 : rien d\'écrit', all(apres.get(k) == v for k, v in photo.items() if k == 'station.toml' or k.startswith('secrets')) and
              set(apres) - set(photo) <= {'.station.toml.write.lock'}, set(apres) - set(photo))
     s.fin()
+    caster.vider()
+    hub.vider()
     # R17
     journal = s.journal() + ''.join((v or b'').decode(errors='replace') if isinstance(v, bytes) else '' for k, v in arbre(s.d).items()
                                     if not k.startswith('secrets') and not k.startswith('station.toml'))
