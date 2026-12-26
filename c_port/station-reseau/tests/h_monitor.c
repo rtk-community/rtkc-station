@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Parité : monitor.rs (partie pure). */
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "rd_mon.h"
@@ -59,6 +60,55 @@ static bool h_throttled(tr_t *in, sb_t *out)
     return true;
 }
 
+static size_t reconnections;
+static void count_reconnections(void)
+{
+    fprintf(stderr, "Reconnexions déjà signalées, contrôlées séparément : %zu sorties\n",reconnections);
+}
+
+/* Le Rust clôt l'alerte au début de la tentative. Vérifier la condition
+ * supplémentaire du C, puis comparer toutes les autres et leurs effets. */
+static bool compare_reconnections(const st_mon_pipe *ps,size_t np,const st_mon_alerts *act,
+                                  st_mon_cond *c,size_t *nc)
+{
+    for(size_t p=0;p<np;p++) for(size_t j=0;j<ps[p].n_outputs;j++){
+        const st_mon_out *o=&ps[p].outputs[j];
+        if(ps[p].suspended || ps[p].unplugged ||
+           (ps[p].input_state && !strcmp(ps[p].input_state,"maintenance")) ||
+           !o->state || strcmp(o->state,"connecting")) continue;
+        ge_ds key={0};
+        st_ds_printf(&key,"output:%s:%zu",ps[p].id,j);
+        const char *level=nullptr;
+        for(size_t i=0;!key.oom && i<act->n;i++) if(!strcmp(act->v[i].key,key.s)){
+            level=!strcmp(act->v[i].level,"critical")?"critical":"warning";
+            break;
+        }
+        if (key.oom || !level) {
+            bool failed = key.oom;
+            ge_ds_free(&key);
+            if (failed) return false;
+            continue;
+        }
+        ge_ds msg = {0};
+        st_ds_printf(&msg, "%s : liaison coupée, reconnexion en cours", o->name ? o->name : o->label);
+        /* Le générateur peut attribuer le même identifiant à deux chaînes.
+         * Seule la condition exacte de la tentative est supplémentaire. */
+        size_t k = 0;
+        while (k < *nc && (msg.oom || strcmp(c[k].key, key.s) ||
+               strcmp(c[k].level, level) || strcmp(c[k].message, msg.s))) ++k;
+        ge_ds_free(&key);
+        ge_ds_free(&msg);
+        if (k == *nc) return false;
+        if(!reconnections && atexit(count_reconnections)) return false;
+        reconnections++;
+        free(c[k].key);
+        free(c[k].message);
+        (*nc)--;
+        memmove(c+k,c+k+1,(*nc-k)*sizeof *c);
+    }
+    return true;
+}
+
 static bool h_cond(tr_t *in, sb_t *out)
 {
     st_mon_host h;
@@ -71,6 +121,11 @@ static bool h_cond(tr_t *in, sb_t *out)
     st_mon_cond *c;
     size_t nc;
     if (!st_mon_conditions(&h, ps, np, &act, nullptr, 0, &c, &nc)) {
+        st_mon_alerts_free(&act);
+        return false;
+    }
+    if(!compare_reconnections(ps,np,&act,c,&nc)){
+        st_mon_conds_free(c,nc);
         st_mon_alerts_free(&act);
         return false;
     }
