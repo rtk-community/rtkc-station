@@ -43,7 +43,7 @@ struct cnx {
     char *tete; /* en-têtes en cours de lecture */
     size_t n;
     size_t corps;  /* limite de corps de la requête en cours de lecture */
-    bool tunnel;   /* adresse locale de la connexion sur une interface de tunnel */
+    bool tunnel;   /* adresse locale de tunnel ou visiteur de son sous-réseau */
     bool grand;    /* envoi admis, jusqu'à la fin de la réponse ou à la fermeture */
     bool lue;      /* en-têtes complets : on attend la fin de la requête */
     bool servie;   /* requête remise au programme, réponse pas encore partie en entier */
@@ -200,9 +200,22 @@ static bool est_machine(const uint8_t a[16])
     return memcmp(a, UN, sizeof UN) == 0 || (est_v4(a) && a[12] == 127);
 }
 
-/* Rechercher le point local réellement joint, même si le serveur écoute
- * sur toutes les interfaces. Un tunnel peut utiliser une autre plage privée. */
-static bool point_tunnel(const uint8_t local[16], const struct ifaddrs *list)
+/* Même en visant l'adresse Ethernet de la Station, un visiteur du
+ * sous-réseau d'un tunnel doit se connecter. Utiliser le masque réel,
+ * sans confondre les 12 octets de représentation d'IPv4 avec un masque. */
+static bool visiteur_tunnel(const struct ifaddrs *i, const uint8_t ip[16], const uint8_t visiteur[16])
+{
+    uint8_t masque[16], pair[16];
+    if ((i->ifa_flags & IFF_POINTOPOINT) && adresse_de(i->ifa_dstaddr, pair) &&
+        !memcmp(visiteur, pair, sizeof pair)) return true;
+    if (est_v4(ip) != est_v4(visiteur) || !i->ifa_netmask || i->ifa_netmask->sa_family != i->ifa_addr->sa_family ||
+        !adresse_de(i->ifa_netmask, masque)) return false;
+    for (size_t j = i->ifa_addr->sa_family == AF_INET ? 12 : 0; j < 16; ++j)
+        if ((visiteur[j] ^ ip[j]) & masque[j]) return false;
+    return true;
+}
+
+static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], const struct ifaddrs *list)
 {
     for (const struct ifaddrs *i = list; i; i = i->ifa_next) {
         uint8_t ip[16];
@@ -210,7 +223,8 @@ static bool point_tunnel(const uint8_t local[16], const struct ifaddrs *list)
         bool tunnel = (i->ifa_flags & IFF_POINTOPOINT) ||
                       (nom && (!strncmp(nom, "wg", 2) || !strncmp(nom, "tun", 3) || !strncmp(nom, "tap", 3) ||
                                !strncmp(nom, "tailscale", 9) || !strncmp(nom, "utun", 4)));
-        if (tunnel && adresse_de(i->ifa_addr, ip) && !memcmp(local, ip, sizeof ip)) return true;
+        if (tunnel && adresse_de(i->ifa_addr, ip) &&
+            (!memcmp(local, ip, sizeof ip) || visiteur_tunnel(i, ip, visiteur))) return true;
     }
     return false;
 }
@@ -219,13 +233,17 @@ static bool par_tunnel(struct bufferevent *b)
 {
     struct sockaddr_storage sa;
     socklen_t len = sizeof sa;
-    uint8_t ip[16];
-    if (getsockname(bufferevent_getfd(b), (struct sockaddr *)(void *)&sa, &len) ||
+    uint8_t ip[16], visiteur[16];
+    evutil_socket_t fd = bufferevent_getfd(b);
+    if (getsockname(fd, (struct sockaddr *)(void *)&sa, &len) ||
         !adresse_de((const struct sockaddr *)(const void *)&sa, ip)) return true;
-    if (est_machine(ip)) return false;
+    len = sizeof sa;
+    if (getpeername(fd, (struct sockaddr *)(void *)&sa, &len) ||
+        !adresse_de((const struct sockaddr *)(const void *)&sa, visiteur)) return true;
+    if (est_machine(ip) && est_machine(visiteur)) return false;
     struct ifaddrs *list = nullptr;
     if (getifaddrs(&list)) return true; /* en cas de doute, exiger la connexion */
-    bool tunnel = point_tunnel(ip, list);
+    bool tunnel = point_tunnel(ip, visiteur, list);
     freeifaddrs(list);
     return tunnel;
 }

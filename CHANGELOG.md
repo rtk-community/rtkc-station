@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
+
 - Les bancs comparent l’aide, l’ouverture de maintenance, les relais HTTPS et les champs de la Vigie. Le simulateur libère le port avant la détection.
 
 - L’accès local reconnaît aussi le chemin relatif station.toml. Les contrôles de détection et de la page Données suivent les informations disponibles sur chaque écran.
