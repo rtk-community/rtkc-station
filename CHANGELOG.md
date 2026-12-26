@@ -3,6 +3,8 @@
 
 ## À venir
 
+- La lecture des rapports refuse les angles ambigus et demande les hauteurs incertaines. Une copie de mise à jour interrompue peut aussi reprendre depuis le hub.
+
 - Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
 
 - Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.

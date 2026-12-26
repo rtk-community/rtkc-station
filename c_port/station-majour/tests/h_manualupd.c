@@ -12,6 +12,11 @@
 #include "station/st_update.h"
 
 static unsigned NUM = 500000;
+static size_t resumed;
+static void count_resumed(void)
+{
+    fprintf(stderr, "Reprises de mise à jour vérifiées séparément : %zu\n", resumed);
+}
 
 static bool h_rte(tr_t *in, sb_t *out)
 {
@@ -85,7 +90,7 @@ static bool h_state(tr_t *in, sb_t *out)
 }
 
 /* pending.json : date vérifiée puis masquée, réécrit en compact (comme masque_pending). */
-static void masque_pending(sb_t *out, const char *base)
+static ge_ds masque_pending(const char *base)
 {
     char p[400];
     snprintf(p, sizeof p, "%s/bin/pending.json", base);
@@ -119,9 +124,94 @@ static void masque_pending(sb_t *out, const char *base)
         }
         sj_free(v);
     }
-    sb_x(out, forme.s ? forme.s : "", forme.len);
     ge_ds_free(&b);
-    ge_ds_free(&forme);
+    return forme;
+}
+
+static void append_hex(ge_ds *d, const char *bytes, size_t n)
+{
+    static const char digits[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t c = (uint8_t)bytes[i];
+        ge_ds_ch(d, digits[c >> 4]);
+        ge_ds_ch(d, digits[c & 15]);
+    }
+}
+
+/* Écart volontaire : un seul dossier de version vide, ni courant ni
+ * précédent. Le Rust s'arrêtait à mkdir après l'instantané. Ne restituer
+ * ce résultat au comparateur qu'après vérification de toute la bascule C. */
+static bool reprise(const char *base, const char *sc, size_t sn, const sj *release, bool master,
+                    const char *up, size_t un, bool installed, const ge_ds *result,
+                    const ge_ds *date, const ge_ds *tree, sb_t *out)
+{
+    const sj *m = sj_get(release, "manifest");
+    const char *version, *hash;
+    size_t vn, hn;
+    if (!sj_as_str(sj_get(m, "version"), &version, &vn) || vn > 119 || !st_upd_version_name_ok(version, vn) ||
+        !sj_as_str(sj_get(m, "sha256"), &hash, &hn) || hn != 64 || strspn(hash, "0123456789abcdef") != hn)
+        return false;
+    char dir[129], scene[200];
+    snprintf(dir, sizeof dir, "%s-%.8s", version, hash);
+    int len = snprintf(scene, sizeof scene, "d base 755\nd base/bin 755\nd base/bin/%s 755", dir);
+    if (len < 0 || (size_t)len != sn || memcmp(sc, scene, sn)) return false;
+    const char *exists = "File exists (os error 17)";
+    if (!installed) {
+        /* Les anciens refus (signature, --version, etc.) restent comparés
+         * tels quels. Un retour à EEXIST doit faire échouer cet essai. */
+        C_CHECK(result->s && strcmp(result->s, exists), "reprise de la copie interrompue");
+        return false;
+    }
+
+    ge_ds bin = {0}, err = {0}, expected = {0}, marker = {0}, files = {0}, old = {0};
+    char uploaded[65], actual[65], previous[400];
+    st_upd_sha256_hex(up, un, uploaded);
+    bool ok = st_mu_extract((const uint8_t *)up, un, master, ST_MU_MAX_BYTES, ST_MU_MAX_ARCHIVE, &bin, &err);
+    st_upd_sha256_hex(bin.s ? bin.s : "", bin.len, actual);
+    st_ds_printf(&expected, "{\"dir\":\"%s\",\"sha256\":\"%s\",\"uploaded_sha256\":\"%s\",\"version\":\"%s\"}",
+                 dir, hash, uploaded, version);
+    st_ds_printf(&marker, "{\"applied_at_utc\":\"<date>\",\"attempts\":0,\"confirm_within_s\":300,"
+                          "\"origin\":\"manual\",\"sha256\":\"%s\",\"update_id\":0,\"version\":\"%s\"}", hash, version);
+    /* Le sous-dossier initial avait le mode 0755 explicite. Le dossier
+     * recréé et l'instantané prennent les droits imposés par l'umask. */
+    mode_t mask = umask(077);
+    (void)umask(mask);
+    unsigned dm = 0777u & ~mask, fm = 0755u & ~mask;
+    const char *snapshot = "d base/bin/system-*";
+    st_ds_printf(&old, "%s\n%s %o\nf base/bin/.update.lock 600 \nf base/bin/system-*/rtkc-station %o @exe",
+                 scene, snapshot, dm, fm);
+    st_ds_printf(&files, "d base 755\nd base/bin 755\nd base/bin/%s %o\n%s %o\nf base/bin/.update.lock 600 "
+                         "\nf base/bin/%s/rtkc-station %o ", dir, dm, snapshot, dm, dir, fm);
+    append_hex(&files, bin.s, bin.len);
+    ge_ds_cat(&files, "\nf base/bin/pending.json 600 ");
+    append_hex(&files, marker.s, marker.len);
+    st_ds_printf(&files, "\nf base/bin/system-*/rtkc-station %o @exe\nl base/bin/current %s\nl base/bin/previous system-*",
+                 fm, dir);
+    /* Le relevé masque les UUID. Vérifier aussi que le lien previous aboutit
+     * effectivement à l'instantané du programme courant. */
+    snprintf(previous, sizeof previous, "%s/bin/previous/rtkc-station", base);
+    struct stat st;
+    ok = ok && !strcmp(actual, hash) && !expected.oom && !marker.oom && !files.oom && !old.oom &&
+         !result->oom && !tree->oom && !date->oom && date->s && !strcmp(date->s, "date-ok") &&
+         result->len == expected.len && !memcmp(result->s, expected.s, expected.len) &&
+         tree->len == files.len && !memcmp(tree->s, files.s, files.len) &&
+         !stat(previous, &st) && S_ISREG(st.st_mode) && (size_t)st.st_size == mj_exe()->len;
+    C_CHECK(ok, "reprise : programme, version, empreintes, marqueur et arbre complet");
+    if (ok && !resumed && atexit(count_resumed)) ok = false;
+    if (ok) {
+        resumed++;
+        sb_b(out, false);
+        sb_xs(out, exists);
+        sb_xs(out, "");
+        sb_x(out, old.s, old.len);
+    }
+    ge_ds_free(&bin);
+    ge_ds_free(&err);
+    ge_ds_free(&expected);
+    ge_ds_free(&marker);
+    ge_ds_free(&files);
+    ge_ds_free(&old);
+    return ok;
 }
 
 static bool h_install(tr_t *in, sb_t *out)
@@ -147,19 +237,22 @@ static bool h_install(tr_t *in, sb_t *out)
         ge_ds e = {0};
         bool r = st_mu_install_wait(base, master, (const uint8_t *)up, un, has_sha ? sha : nullptr, shn,
                                     has_key ? key : nullptr, release, &res, &e);
-        sb_b(out, r);
         ge_ds d = {0};
         if (r) sj_write(&d, res);
         else ge_ds_catn(&d, e.s ? e.s : "", e.len);
-        sb_x(out, d.s ? d.s : "", d.len);
+        ge_ds date = masque_pending(base), rv = {0};
+        (void)chmod(base, 0755);
+        mj_releve(&rv, root);
+        if (!reprise(base, sc, sn, release, master, up, un, r, &d, &date, &rv, out)) {
+            sb_b(out, r);
+            sb_x(out, d.s ? d.s : "", d.len);
+            sb_x(out, date.s ? date.s : "", date.len);
+            sb_x(out, rv.s ? rv.s : "", rv.len);
+        }
+        ge_ds_free(&date);
         ge_ds_free(&d);
         ge_ds_free(&e);
         sj_free(res);
-        masque_pending(out, base);
-        (void)chmod(base, 0755);
-        ge_ds rv = {0};
-        mj_releve(&rv, root);
-        sb_x(out, rv.s ? rv.s : "", rv.len);
         ge_ds_free(&rv);
     }
     sj_free(release);
