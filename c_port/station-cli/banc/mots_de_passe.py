@@ -341,20 +341,13 @@ def deja_reglee(racine, empreinte):
     st, _, ck = protegee.entrer(MDP)
     controle('M2 : lecture protégée après connexion', st == 200 and protegee.req('GET', '/api/settings', ck=ck)[0] == 200)
     protegee.fin()
-    # Ajout d'un récepteur : le premier choix de mot de passe reste possible.
-    s.lancer('--add-receiver')
-    controle('ajout d\'un récepteur, sans mot de passe : rien d\'écrit', not os.path.lexists(s.pw))
-    st, j, _ = s.req('GET', '/api/setup/ports')
-    controle('ajout d\'un récepteur : accès local', st == 200 and 'ports' in j, (st, j))
-    st, _, t = s.req('POST', '/api/login/setup', {'password': MDP})
-    st2 = s.req('GET', '/api/setup/ports', ck=t.get('set-cookie', '').split(';')[0])[0]
-    controle('ajout d\'un récepteur : mot de passe choisi, session ouverte', (st, st2) == (200, 200), (st, st2))
-    s.fin()
-    s = Station(racine, 'ajout', CONFIG, empreinte).lancer('--add-receiver')
-    controle('ajout d\'un récepteur : « admin » refusé', s.entrer('admin')[0] == 403)
-    controle('ajout d\'un récepteur : mot de passe en place demandé', s.entrer(MDP)[0] == 200)
-    s.fin()
-    controle('ajout d\'un récepteur : mot de passe gardé', lire(s.pw) == empreinte)
+    # L'ancienne option ne lance plus de serveur et ne touche aucun fichier.
+    for nom, mot in [('sans_mdp', None), ('avec_mdp', empreinte)]:
+        ajout = Station(racine, 'ajout-' + nom, CONFIG, mot)
+        avant = arbre(ajout.d)
+        ajout.lancer('--add-receiver', attendre=False)
+        controle('ajout : commande retirée', ajout.fin(tuer=False) == 2 and
+                 'Ajoutez le récepteur dans Réglages › Station' in ajout.lignes() and arbre(ajout.d) == avant)
 
 
 def sans_config(racine, empreinte):

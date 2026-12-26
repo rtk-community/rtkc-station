@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Mot de passe d'origine (« admin ») reconnu depuis le réseau local seulement : la même suite contre
- * st_api_handle (Station en service) et st_setup_app_handle (assistant), sans réseau, avec l'adresse du
- * pair et les en-têtes choisis. Le reste (disque, journal, autres sites) est dans banc/mots_de_passe.py. */
+/* Même API en service avec et sans récepteur. Toutes les adresses sont fournies
+ * à st_api_handle, sans connexion ni socket. La configuration sans secret
+ * et le mot de passe d'origine hérité d'une ancienne version sont distincts. */
 #define _POSIX_C_SOURCE 200809L
 #include <event2/event.h>
 #include <stdio.h>
@@ -14,18 +14,17 @@
 #include "gc_test/harness.h"
 #include "station/st_config.h"
 #include "station/st_shared.h"
-#include "../src/cli_int.h"
+#include "station/st_api.h"
+#include "station/st_uiauth.h"
 
 void c_mots_de_passe(void);
 
 static const char LOCAL[] = "192.168.1.20", PUBLIC[] = "203.0.113.7";
 #define CHOISI "motdepasse-de-l-essai"
 
-/* Station en service (api) ou assistant (app). */
 typedef struct {
     const char *nom;
     st_api *api;
-    st_setup_app *app;
     const char *reserve; /* lecture qui demande la session */
 } cible;
 
@@ -51,10 +50,7 @@ static int demander(const cible *c, const char *m, const char *chemin, const cha
     st_req r = {.method = m, .path = chemin, .body = corps ? corps : "", .body_n = corps ? strlen(corps) : 0,
                 .peer_ip = ip, .header = entete, .hctx = h};
     st_resp out;
-    if (c->api)
-        st_api_handle(c->api, &r, &out);
-    else
-        st_setup_app_handle(c->app, &r, &out);
+    st_api_handle(c->api, &r, &out);
     if (code) {
         code[0] = 0;
         const char *p = out.body.s ? strstr(out.body.s, "\"code\":\"") : nullptr;
@@ -91,11 +87,21 @@ static bool refusee(const cible *c, const char *ip, const char *nom, const char 
     if (demander(c, "GET", c->reserve, nullptr, ip, &ba, code, nullptr) != 401 || strcmp(code, "login_required") != 0) return false;
     st_req r = {.method = "GET", .path = "/api/login", .body = "", .peer_ip = ip, .header = entete, .hctx = &ck};
     st_resp out;
-    if (c->api)
-        st_api_handle(c->api, &r, &out);
-    else
-        st_setup_app_handle(c->app, &r, &out);
+    st_api_handle(c->api, &r, &out);
     bool ok = out.status == 200 && out.body.s && strstr(out.body.s, "\"logged_in\":false") && !strstr(out.body.s, "origine");
+    st_resp_free(&out);
+    return ok;
+}
+
+/* L'autorisation locale seule ne prouve plus qu'un cookie ou Basic a
+ * été reconnu. Contrôler aussi la présence d'une session effective. */
+static bool session(const cible *c, const entetes *h, bool attendue)
+{
+    st_req r = {.method = "GET", .path = "/api/login", .body = "", .peer_ip = LOCAL, .header = entete, .hctx = h};
+    st_resp out;
+    st_api_handle(c->api, &r, &out);
+    bool ok = out.status == 200 && out.body.s &&
+              strstr(out.body.s, attendue ? "\"has_session\":true" : "\"has_session\":false");
     st_resp_free(&out);
     return ok;
 }
@@ -110,10 +116,14 @@ static void suite(const cible *c)
         snprintf(quoi, sizeof quoi, __VA_ARGS__);      \
         C_CHECK(vrai, quoi);                          \
     } while (0)
+    DIT(session(c, &RIEN, false) && demander(c, "GET", c->reserve, nullptr, LOCAL, &RIEN, code, nullptr) == 200,
+        "%s : accès local direct sans session", c->nom);
+    DIT(demander(c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &RIEN, code, nullptr) == 422,
+        "%s : aucun verrou local avec le mot de passe d'origine", c->nom);
     DIT(entrer(c, "admin", LOCAL, &RIEN, code, cookie) == 200 && cookie[0], "%s : « admin » depuis le réseau local", c->nom);
     entetes ck = {.cookie = cookie}, ba = {.basic = "Basic YWRtaW46YWRtaW4="};
-    DIT(demander(c, "GET", c->reserve, nullptr, LOCAL, &ck, code, nullptr) == 200, "%s : cookie local reconnu", c->nom);
-    DIT(demander(c, "GET", c->reserve, nullptr, LOCAL, &ba, code, nullptr) == 200, "%s : Basic local reconnu", c->nom);
+    DIT(session(c, &ck, true) && demander(c, "GET", c->reserve, nullptr, LOCAL, &ck, code, nullptr) == 200, "%s : cookie local reconnu", c->nom);
+    DIT(session(c, &ba, true) && demander(c, "GET", c->reserve, nullptr, LOCAL, &ba, code, nullptr) == 200, "%s : Basic local reconnu", c->nom);
     /* Pair public, seul ou avec un en-tête qui prétend le contraire (10.88/16 : réseau des conteneurs). */
     static const char *const LOIN[] = {"203.0.113.7", "2001:db8::7", "10.88.0.1", "0.0.0.0", ""};
     for (size_t k = 0; k < sizeof LOIN / sizeof *LOIN; k++)
@@ -157,7 +167,7 @@ static void apres_changement(const cible *c)
 
 static void retirer(const char *d)
 {
-    static const char *const N[] = {"secrets/ui-password", "secrets/sessions.json", "journal-etats.jsonl", "diag-demarrages.json", "station.toml"};
+    static const char *const N[] = {"secrets/ui-password", "secrets/sessions.json", "journal-etats.jsonl", "diag-demarrages.json", "acces-local.json", "station.toml"};
     char p[256];
     for (size_t k = 0; k < sizeof N / sizeof *N; k++) {
         snprintf(p, sizeof p, "%s/%s", d, N[k]);
@@ -168,6 +178,65 @@ static void retirer(const char *d)
     C_CHECK(rmdir(d) == 0, "dossier d'essai vide à la fin");
 }
 
+enum scenario { NEUVE, ANCIENNE_VIDE, ANCIENNE_REGLEE, APRES_CHOIX, OPTION_ACTIVE };
+
+static void verifier(const char *d, const char *toml, enum scenario cas)
+{
+    static const char vide[] = "version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = \"127.0.0.1:1\"\n";
+    static const char reglee[] = "[api]\nlisten = \"127.0.0.1:1\"\n[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\n"
+                                 "kind = \"tcp\"\naddress = \"127.0.0.1:9\"\n";
+    const char *texte = cas <= ANCIENNE_VIDE ? vide : reglee;
+    FILE *f = fopen(toml, "w");
+    C_CHECK(f && fputs(texte, f) >= 0, "station.toml d'essai");
+    if (f) (void)fclose(f);
+    st_config cfg;
+    C_CHECK(st_config_parse(texte, strlen(texte), &cfg), "configuration d'essai");
+    st_shared *sh = st_shared_new(&cfg, d, ST_EDITION_STATION, 1700000000000);
+    struct event_base *base = event_base_new();
+    cible c = {.nom = cas <= ANCIENNE_VIDE ? "sans chaîne" : "en service",
+               .api = st_api_new(base, &cfg, toml, ST_EDITION_STATION, sh), .reserve = "/api/vigie/mots-de-passe"};
+    C_CHECK(c.api != nullptr, "Station en service");
+    const entetes rien = {0};
+    char code[32], cookie[256];
+    if (c.api && cas == NEUVE) {
+        C_CHECK(session(&c, &rien, false) && demander(&c, "GET", c.reserve, nullptr, LOCAL, &rien, code, nullptr) == 200,
+                "Station neuve : accès direct sans mot de passe");
+        C_CHECK(demander(&c, "GET", c.reserve, nullptr, PUBLIC, &rien, code, nullptr) == 401 &&
+                demander(&c, "GET", c.reserve, nullptr, "10.88.0.1", &rien, code, nullptr) == 401,
+                "Station neuve : lecture réservée refusée à distance et par le tunnel");
+        C_CHECK(demander(&c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &rien, code, nullptr) == 422,
+                "Station neuve : pas de verrou sans mot de passe choisi");
+    }
+    if (c.api && (cas == ANCIENNE_VIDE || cas == ANCIENNE_REGLEE)) suite(&c);
+    if (c.api && cas == ANCIENNE_REGLEE) {
+        /* Changé depuis une autre adresse locale (la première attend). */
+        C_CHECK(entrer(&c, "admin", "192.168.1.21", &rien, code, cookie) == 200, "connexion avant le changement");
+        C_CHECK(demander(&c, "POST", "/api/settings/apply",
+                         "{\"change\":{\"op\":\"ui_password_set\",\"password\":\"" CHOISI "\",\"current\":\"admin\"}}",
+                         "192.168.1.21", &(entetes){.cookie = cookie}, code, nullptr) == 200, "changement du mot de passe");
+        apres_changement(&c);
+    }
+    if (c.api && cas == APRES_CHOIX) {
+        C_CHECK(demander(&c, "GET", c.reserve, nullptr, LOCAL, &rien, code, nullptr) == 200,
+                "mise à jour : libre localement même avec un mot de passe choisi");
+        C_CHECK(demander(&c, "GET", c.reserve, nullptr, PUBLIC, &rien, code, nullptr) == 401,
+                "mise à jour : accès distant toujours réservé");
+        C_CHECK(demander(&c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &rien, code, nullptr) == 200,
+                "option locale activée avec un mot de passe choisi");
+    }
+    if (c.api && cas == OPTION_ACTIVE) {
+        C_CHECK(demander(&c, "GET", c.reserve, nullptr, LOCAL, &rien, code, nullptr) == 401,
+                "option locale conservée après redémarrage");
+        C_CHECK(entrer(&c, CHOISI, LOCAL, &rien, code, cookie) == 200 && cookie[0] &&
+                demander(&c, "GET", c.reserve, nullptr, LOCAL, &(entetes){.cookie = cookie}, code, nullptr) == 200,
+                "option locale : accès avec le mot de passe choisi");
+    }
+    st_api_free(c.api);
+    st_shared_free(sh);
+    st_config_free(&cfg);
+    event_base_free(base);
+}
+
 void c_mots_de_passe(void)
 {
     char d[128], toml[160];
@@ -176,39 +245,20 @@ void c_mots_de_passe(void)
     C_CHECK(mkdtemp(d) != nullptr, "dossier d'essai");
     snprintf(toml, sizeof toml, "%s/station.toml", d);
 
-    st_err e = {0};
-    st_setup_app *app = st_setup_app_new(toml, "127.0.0.1:0", false, false, &e);
-    C_CHECK(app != nullptr, "assistant d'une Station neuve");
-    if (app) suite(&(cible){.nom = "assistant", .app = app, .reserve = "/api/setup/ports"});
-    st_setup_app_free(app);
-    st_err_free(&e);
-
-    /* Le même dossier, une fois réglé : ui-password est celui qu'a posé l'assistant. */
-    static const char T[] = "[api]\nlisten = \"127.0.0.1:1\"\n[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\n"
-                            "kind = \"tcp\"\naddress = \"127.0.0.1:9\"\n";
-    FILE *f = fopen(toml, "w");
-    C_CHECK(f && fputs(T, f) >= 0, "station.toml d'essai");
-    if (f) (void)fclose(f);
-    st_config cfg;
-    C_CHECK(st_config_parse(T, sizeof T - 1, &cfg), "configuration d'essai");
-    st_shared *sh = st_shared_new(&cfg, d, ST_EDITION_STATION, 1700000000000);
-    struct event_base *base = event_base_new();
-    cible c = {.nom = "en service", .api = st_api_new(base, &cfg, toml, ST_EDITION_STATION, sh), .reserve = "/api/vigie/mots-de-passe"};
-    C_CHECK(c.api != nullptr, "Station en service");
-    if (c.api) {
-        suite(&c);
-        /* Changé depuis une autre adresse locale (la première attend). */
-        char code[32], cookie[256];
-        C_CHECK(entrer(&c, "admin", "192.168.1.21", &(entetes){0}, code, cookie) == 200, "connexion avant le changement");
-        C_CHECK(demander(&c, "POST", "/api/settings/apply",
-                         "{\"change\":{\"op\":\"ui_password_set\",\"password\":\"" CHOISI "\",\"current\":\"admin\"}}",
-                         "192.168.1.21", &(entetes){.cookie = cookie}, code, nullptr) == 200, "changement du mot de passe");
-        apres_changement(&c);
-        st_api_close(c.api);
-        st_api_free(c.api);
-    }
-    st_shared_free(sh);
-    st_config_free(&cfg);
-    event_base_free(base);
+    /* Le corpus de parité du même exécutable conserve son propre mode. */
+    bool herite = st_mode_herite();
+    st_mode_herite_set(false);
+    verifier(d, toml, NEUVE);
+    st_login *login = st_login_from_config(nullptr, false, d);
+    ge_ds erreur = {0};
+    C_CHECK(login && !st_login_configured(login), "Station neuve : aucun secret déposé");
+    C_CHECK(login && st_login_poser_origine(login, &erreur), "préparation du mot de passe de la rc.2");
+    ge_ds_free(&erreur);
+    st_login_free(login);
+    verifier(d, toml, ANCIENNE_VIDE);
+    verifier(d, toml, ANCIENNE_REGLEE);
+    verifier(d, toml, APRES_CHOIX);
+    verifier(d, toml, OPTION_ACTIVE);
+    st_mode_herite_set(herite);
     retirer(d);
 }

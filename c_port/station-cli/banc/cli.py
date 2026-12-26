@@ -268,6 +268,15 @@ def version_sans_ancien(nom, r, c):
     return (r[0], r[1].replace(NOM_RUST + ' ', NOM_C + ' ', 1)) + tuple(r[2:])
 
 
+def aide_ajout(r, c, cmp):
+    """Tout le texte de l'aide reste comparé après vérification de la seule ligne modifiée."""
+    avant = "  --add-receiver  assistant d'ajout d'un récepteur (la configuration existante est complétée)"
+    apres = "  --add-receiver  Ajoutez le récepteur dans Réglages › Station"
+    cmp('aide de la commande de transition', (1, 0, 0, 1),
+        (r.splitlines().count(avant), r.splitlines().count(apres), c.splitlines().count(avant), c.splitlines().count(apres)))
+    return r.replace(avant, apres), c
+
+
 def adresse_refusee(r, c, cmp):
     cmp('adresse refusée par le Rust', True, 'invalid socket address' in r)
     return "Error: STATION_LISTEN : adresse d'écoute invalide, IP et port attendus\n", c
@@ -306,6 +315,9 @@ def scenario(nom, args, prep=None, stdin=b'', env=None, master=False, tete=False
         return
     cmp_n = comparer if nom == 'assistant-adresse' else servi(nom, res)
     for i, what in enumerate(('code', 'sortie', 'erreurs', 'journal', 'fichiers')):
+        if what == 'erreurs' and nom in ('usage', 'usage-master', 'usage-apres'):
+            JUGE.ecart('ajout dans Réglages', aide_ajout, f'{nom} [{what}]', res['R'][i], res['C'][i], comparer)
+            continue
         if nom == 'assistant-adresse' and what == 'erreurs':
             continue
         cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
@@ -749,7 +761,7 @@ def service_pret(p, port):
     raise RuntimeError(f"Station indisponible sur {port} : {sortie[-400:]!r} {journal[-500:]!r}")
 
 
-AJOUT_ASSISTANT = True  # pendant la transition, --add-receiver garde le serveur d'ajout
+AJOUT_ASSISTANT = False  # seul le Rust de référence lance encore un assistant
 ACCUEIL = (302, [('cache-control', 'no-store'), ('location', '/vigie/accueil.html')], '')
 INCONNUE = {'error': 'route inconnue', 'code': 'not_found', 'retryable': False, 'retry_after_s': None, 'request_id': None}
 

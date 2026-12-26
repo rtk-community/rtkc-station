@@ -12,7 +12,6 @@ function exemple(nom) {
 function reponses(nom, cas) {
   const api = {...exemple("accueil"), ...exemple("reglages"), ...exemple("systeme-programme"),
     ...exemple("reglages-station"), ...exemple(nom.startsWith("enregistrements-") ? "enregistrements" : nom), ...exemple(nom)};
-  api["/api/setup/ports"]={ports:[],add:false};
   api["/api/login"]={configured:true,logged_in:nom!=="connexion"};
   api["/api/maintenance"]={active:false};
   api["/api/osnma"]={settings:{actif:false},chains:[]};
@@ -78,7 +77,7 @@ function observer() {
 }
 async function verifier(browser,nom){
   const p=await browser.newPage({viewport:{width:1440,height:940},timezoneId:"Europe/Paris"});
-  const erreurs=[], autonome=nom==="connexion" || nom==="mise-en-route";
+  const erreurs=[], autonome=nom==="connexion";
   p.setDefaultTimeout(4500);
   p.on("pageerror", e=>erreurs.push(e.message));
   let etape,api,muet=false,vues=0,controles=0;

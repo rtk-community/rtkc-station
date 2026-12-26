@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Station en service, sans récepteur. Requêtes de simulation sur la boucle locale."""
+import base64
 import hashlib
 import http.client
 import json
@@ -72,6 +73,21 @@ def verifier():
     original = cfg.read_bytes()
     for faux in ("null", "[]", "false", '{"required":null}', '{"required":0}', '{"required":[]}', '{"required":'):
         appel("/api/login/local", 422 if faux.endswith("}") or faux in ("null", "[]", "false") else 400, faux)
+    # Le cinquième ajout doit faire refuser tout le lot, même depuis l’Accueil vide.
+    ajouts = [{"op": "receiver_add", "id": f"base{k}",
+               "input": {"kind": "tcp", "address": f"127.0.0.1:{5020 + k}"}} for k in range(5)]
+    refus = appel("/api/vigie/settings/apply", 422, json.dumps({"changes": ajouts}))
+    assert refus["code"] == "settings_refused" and "quatre récepteurs au plus" in str(refus), refus
+    # Un import TOML doit respecter la même limite, avant toute confirmation.
+    def copie(n):
+        toml = "version = 1\n" + "".join(
+            f'[[pipeline]]\nid="base{k}"\n[[pipeline.input]]\nkind="tcp"\naddress="127.0.0.1:{5020 + k}"\n'
+            for k in range(n))
+        return json.dumps({"file_b64": base64.b64encode(toml.encode()).decode("ascii")})
+
+    route = "/api/vigie/restauration/apercu"
+    appel(route, 200, copie(4))
+    assert "quatre récepteurs au plus" in str(appel(route, 422, copie(5)))
     assert cfg.read_bytes() == original and not (rep / "acces-local.json").exists()
 
 

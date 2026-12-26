@@ -360,7 +360,7 @@ def http_neuve(a):
     """/vigie/ dès le premier démarrage (route propre au C)."""
     vigie = ICI / 'vigie'
     for f in sorted(vigie.iterdir()):
-        if f.suffix not in ('.html', '.js', '.css') or f.name == 'mise-en-route.html':
+        if f.suffix not in ('.html', '.js', '.css'):
             continue
         s, h, b = requete(f'{a.url}/vigie/{f.name}')
         bon = s == 200 and b == f.read_bytes() and h.get('x-content-type-options') == 'nosniff'
@@ -427,6 +427,8 @@ def main():
             ok(asst.proc.pid != pid and asst.proc.poll() is None, 'neuve : relancée après les premiers réglages')
             reg = json.loads(requete(asst.url + '/api/settings')[2])
             ok(len(reg['pipelines']) == 1, 'neuve : premier récepteur conservé après redémarrage')
+            ok(any(r.startswith('POST /ESSAI ') for r in asst.caster.vus) and any(r.startswith('SOURCE ') for r in asst.caster.vus),
+               'neuve : tentatives NTRIP v2 et v1 reçues par le faux caster local')
         finally:
             asst.fermer()
     else:

@@ -166,7 +166,7 @@ def fichiers_servis(st, gen_pages):
     vigie = ICI / 'vigie'
     # L’ancienne adresse mène directement à l’accueil.
     attendus = [(f.name, TYPES[f.suffix], f.read_bytes(), 'no-cache' if f.suffix == '.html' else 'public, max-age=300')
-                for f in sorted(vigie.iterdir()) if f.suffix in TYPES and f.name != 'mise-en-route.html']
+                for f in sorted(vigie.iterdir()) if f.suffix in TYPES]
     attendus.append(('pages.js', 'text/javascript; charset=utf-8', Path(gen_pages).read_bytes(), 'public, max-age=300'))
     attendus += [(f'polices/{n}', 'font/ttf', (CPORT / 'vigie' / 'polices' / n).read_bytes(), 'public, max-age=31536000') for n in POLICES]
     attendus += [(f'polices/{n}', 'text/plain; charset=utf-8', (CPORT / 'vigie' / 'polices' / n).read_bytes(), 'public, max-age=31536000')
@@ -301,7 +301,7 @@ def api(st, n):
 def navigateur(st, neuve, muette=None):
     r = subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-accueil.cjs'), '--station', st.url], cwd=RACINE)
     ok(r.returncode == 0, 'page Accueil dans Chromium')
-    for nom in ('fonctions', 'raccourcis', 'mobile', 'assistant', 'demarrage', 'chargement', 'graphiques', 'courbes', 'debranches', 'confirmations', 'depot', 'conseiller'):
+    for nom in ('fonctions', 'raccourcis', 'mobile', 'premier-reglage', 'demarrage', 'chargement', 'graphiques', 'courbes', 'debranches', 'confirmations', 'depot', 'conseiller'):
         script = RACINE / 'scripts' / f'test-station-vigie-{nom}.cjs'
         r = subprocess.run(['node', str(script), '--station', st.url], cwd=RACINE)
         ok(r.returncode == 0, f'{nom} dans Chromium (données simulées)')
@@ -405,7 +405,7 @@ def main():
            'garder et restaurer ses réglages, en service et sur une Station neuve, dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'demarrage'], cwd=RACINE).returncode == 0, 'démarrage depuis l’accueil dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'connexion'], cwd=RACINE).returncode == 0, 'connexion.html (sans maquette) dans Chromium')
-        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mots-de-passe'], cwd=RACINE).returncode == 0, 'mot de passe d\'origine : rappel et carte « Mots de passe » dans Chromium')
+        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'mots-de-passe'], cwd=RACINE).returncode == 0, 'mot de passe d\'origine : accès direct et carte « Mots de passe » dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_sans_maquette.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur, '--page', 'systeme-entretien'], cwd=RACINE).returncode == 0, 'systeme-entretien.html (sans maquette) dans Chromium')
     if ECHECS:
         print(f'{len(ECHECS)} échec(s)')

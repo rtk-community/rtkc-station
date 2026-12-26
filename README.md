@@ -112,12 +112,15 @@ sudo bash install.sh --version 1.0.0-rc.2
 - Il crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`,
   et un service systemd durci. Toutes les options : `bash install.sh --help`.
 
-Ouvrez ensuite `http://<adresse de la machine>:8080` depuis le même réseau : le mot de passe d'une
-Station neuve est `admin`, puis l'assistant demande le récepteur, la position et le caster. Changez
-ce mot de passe (Système › Machine › Mots de passe) avant de rendre la page accessible par Internet.
+Depuis un appareil du même réseau, ouvrez `http://<adresse de la machine>:8080`.
+Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande un code. Le script l'affiche
+à la fin et vous pouvez le retrouver avec `sudo journalctl -u rtkc-station`.
 
-Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le script
-l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`).
+La version de développement ouvre directement l'Accueil, même sans récepteur. Branchez
+un récepteur USB ou choisissez « J'ai déjà un fichier de réglages ». La Station peut ajouter
+le premier récepteur et enregistrer ses mesures. Vous décidez de la position et de la diffusion.
+Sur un réseau local de confiance, l'accès direct est libre par défaut. Dans Système › Machine,
+vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi en local.
 
 **Mettre à jour** : relancez la même commande avec le nouveau numéro et vos options
 (`--sans-pare-feu` par exemple). Les réglages sont gardés.

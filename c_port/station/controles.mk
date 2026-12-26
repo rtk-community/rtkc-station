@@ -3,7 +3,7 @@
 # accompagnent le diagnostic, y compris si plusieurs correctifs sont réunis.
 ST_CASES := $(wildcard station/controle/*.mk)
 ST_CHECKS := test-hub-avis $(if $(ST_CASES),$(shell sed -n 's/^\.PHONY: \(test-.*\)/\1/p' $(ST_CASES)))
-ST_PAGES := avertissements maj-en-ligne presentation demarrage
+ST_PAGES := avertissements maj-en-ligne presentation demarrage premier-reglage
 ST_UI := $(wildcard $(addprefix ../scripts/test-station-vigie-,$(addsuffix .cjs,$(ST_PAGES))))
 ST_EXTRAS := antennes-et-valeurs relecture-listes liaison-hub resultat-alerte signal-retabli mesure ports saisie-nombres
 ST_UI += $(wildcard $(addprefix ../scripts/test-station-,$(addsuffix .cjs,$(ST_EXTRAS))))

@@ -158,4 +158,13 @@
 .station .port-detecte,.station .proposition {display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;min-height:44px}
 .station .port-detecte+.port-detecte {margin-top:8px}
 .station .proposition a {display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600}
+.station .rapport-position {display:grid;gap:12px;margin:16px 0 24px;min-width:0}
+.station .rapport-position textarea {
+  width:100%;max-width:100%;min-height:110px;resize:vertical;padding:12px;
+  color:var(--ink);background:var(--p);font:inherit;border:1px solid var(--mut);border-radius:10px
+}
+.station .rapport-position :is(h3,p) {margin:0;line-height:1.55}
+.station .rapport-position [role=alert] {color:var(--errt)}
+.station .rapport-position #pf-resultat {display:grid;gap:8px;overflow-wrap:anywhere}
+.station .rapport-position #pf-resultat span {min-width:0}
 .station .protection-locale {display:flex;align-items:center;gap:10px;min-height:44px}

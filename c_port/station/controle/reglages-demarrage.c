@@ -135,6 +135,37 @@ int main(void)
     load(&cfg);
     CHECK(cfg.n_pipelines == 2 && !cfg.pipelines[1].n_outputs);
     st_config_free(&cfg);
+
+    /* Numéro de station sur une chaîne neuve, puis sur une table existante. */
+    apply("{\"op\":\"position_set\",\"pipeline\":\"base\",\"lat\":48,\"lon\":2,\"h\":120,"
+          "\"station_id\":4096}", nullptr, "4095");
+    apply("{\"op\":\"position_set\",\"pipeline\":\"base\",\"lat\":48,\"lon\":2,\"h\":120,"
+          "\"station_id\":4095}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.pipelines[0].has_station && cfg.pipelines[0].station.station_id == 4095);
+    st_config_free(&cfg);
+    apply("{\"op\":\"position_set\",\"pipeline\":\"base\",\"lat\":47,\"lon\":3,\"h\":99,"
+          "\"station_id\":7}", nullptr, nullptr);
+    apply("{\"op\":\"position_set\",\"pipeline\":\"b\",\"lat\":46,\"lon\":1,\"h\":100,"
+          "\"station_id\":0}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.pipelines[0].station.station_id == 4095 && cfg.pipelines[0].station.llh[2] == 99);
+    CHECK(cfg.pipelines[1].has_station && cfg.pipelines[1].station.station_id == 0);
+    st_config_free(&cfg);
+
+    /* La clé publique de démonstration a le bon format. Aucun paquet n'est installé. */
+#define PUBLIC_KEY "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    apply("{\"op\":\"update_signing_key\",\"key\":\"" PUBLIC_KEY "\"}", nullptr, nullptr);
+    apply("{\"op\":\"update_signing_key\",\"key\":\"invalide\"}", nullptr, "Ed25519");
+    load(&cfg);
+    CHECK(cfg.update_signing_key && !strcmp(cfg.update_signing_key, PUBLIC_KEY));
+    sj *settings = st_settings_view(&cfg, ST_MODE_PRO, false, ".", nullptr, nullptr, nullptr, nullptr);
+    const char *key;
+    size_t n;
+    CHECK(settings && sj_as_str(sj_get(sj_get(settings, "station"), "update_signing_key"), &key, &n) &&
+          n == sizeof PUBLIC_KEY - 1 && !memcmp(key, PUBLIC_KEY, n));
+    sj_free(settings);
+    st_config_free(&cfg);
     printf("Réglages de démarrage : %zu contrôles OK\n", checks);
     return 0;
 }

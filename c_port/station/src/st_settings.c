@@ -99,8 +99,9 @@ static const vdesc VARIANTS[ST_CH__N] = {
                              {"ecef", FT_OARR3, D_DEF},
                              {"antenna_height_m", FT_OF64, D_DEF},
                              {"frame", FT_OSTR, D_DEF},
-                             {"origin", FT_OSTR, D_DEF}},
-                            8},
+                             {"origin", FT_OSTR, D_DEF},
+                             {"station_id", FT_OU16, D_DEF}},
+                            9},
     [ST_CH_LOCAL_SET] = {"local_set",
                          {{"pipeline", FT_STR, D_REQ},
                           {"index", FT_OUSIZE, D_DEF},
@@ -198,6 +199,7 @@ static const vdesc VARIANTS[ST_CH__N] = {
     [ST_CH_HUB_STATION_UPDATES] = {"hub_station_updates", {{"enabled", FT_BOOL, D_REQ}}, 1},
     [ST_CH_CONFIG_RESTORE] = {"config_restore", {{"name", FT_STR, D_REQ}}, 1},
     [ST_CH_MODE_SET] = {"mode_set", {{"mode", FT_STR, D_REQ}}, 1},
+    [ST_CH_UPDATE_SIGNING_KEY] = {"update_signing_key", {{"key", FT_STR, D_REQ}}, 1},
 };
 
 static void fval_free(st_fval *v)
@@ -392,12 +394,13 @@ bool st_change_from_json(const sj *v, st_change *out)
     if (op < 0) return false;
     /* Interrupteur du mode : programme unique seulement (parité avec le Rust sinon). */
     if (op == ST_CH_MODE_SET && !st_prov_unique()) return false;
+    if (op == ST_CH_UPDATE_SIGNING_KEY && st_mode_herite()) return false;
     out->op = (st_change_op)op;
     const vdesc *d = &VARIANTS[op];
     /* Les extensions sont en fin de liste pour conserver le format des
      * changements positionnels, y compris les refus du mode hérité. */
     int fields = d->n;
-    if (st_mode_herite() && op == ST_CH_RECEIVER_ADD) fields--;
+    if (st_mode_herite() && (op == ST_CH_RECEIVER_ADD || op == ST_CH_POSITION_SET)) fields--;
     bool ok = true;
     if (v->kind == SJ_OBJ) {
         for (size_t i = 0; ok && i < v->o.n; i++) {
@@ -1604,6 +1607,9 @@ static int position_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_ds
     const char *pipeline = S("pipeline");
     st_te *t = pipeline_mut(doc, pipeline, err);
     if (!t) return ret_err(err);
+    const st_fval *sid = F("station_id");
+    if (sid->has && sid->u > 4095) return ferr(err, "station_id au-delà de 4095");
+    bool create = !st_te_get(t, "station");
     bool oom = false;
     st_te *st = station_table(t, pipeline, true, err, &oom);
     if (oom) return -2;
@@ -1637,6 +1643,9 @@ static int position_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_ds
         ge_ds_cat(err, "position incomplète : latitude, longitude et hauteur, ou X, Y, Z");
         return ret_err(err);
     }
+    /* Une position modifiée ne change jamais le numéro d'une table
+     * existante. Lors de sa création, 0 est un numéro explicite valide. */
+    if (create && sid->has && !ins_int(st, "station_id", (int64_t)sid->u)) return -2;
     const st_fval *ah = F("antenna_height_m");
     if (ah->has && !st_te_insert(st, "antenna_height_m", st_te_float(round(ah->f * 1e4) / 1e4))) return -2;
     static const char *const keys[2] = {"frame", "origin"};
@@ -1920,6 +1929,35 @@ static int mode_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_ds *er
         return -2;
     st_ds_printf(&a->what, "mode de la station : %s",
                  !strcmp(m, "auto") ? "automatique (pro dès le deuxième récepteur)" : m);
+    return a->what.oom ? -2 : 0;
+}
+
+/* Clé publique des mises à jour manuelles de la Station. Les clés des hubs
+ * sont gérées séparément et restent intactes. */
+static int update_signing_key(st_te_doc *doc, const st_change *c, st_applied *a, ge_ds *err)
+{
+    char *key = clean(S("key"));
+    if (!key) return -2;
+    if (!st_public_key_valid(key)) {
+        free(key);
+        return ferr(err, "station.update_signing_key : clé Ed25519 invalide");
+    }
+    st_te *st = st_te_get(doc->root, "station");
+    if (!st) {
+        if (!st_te_insert(doc->root, "station", st_te_table())) {
+            free(key);
+            return -2;
+        }
+        st = st_te_get(doc->root, "station");
+    }
+    if (!st_te_is_table_like(st)) {
+        free(key);
+        return ferr(err, "[station] illisible");
+    }
+    bool ok = ins_str(st, "update_signing_key", key);
+    free(key);
+    if (!ok) return -2;
+    ge_ds_cat(&a->what, "clé publique des mises à jour manuelles modifiée");
     return a->what.oom ? -2 : 0;
 }
 
@@ -2503,6 +2541,7 @@ static int apply_change(st_te_doc *doc, const st_change *c, const st_config *cur
         ge_ds_cat(err, "retour à une copie : par rewrite");
         return ret_err(err);
     case ST_CH_STATION_NAME: return station_name(doc, c, a, err);
+    case ST_CH_UPDATE_SIGNING_KEY: return update_signing_key(doc, c, a, err);
     case ST_CH_MODE_SET: return mode_set(doc, c, a, err);
     case ST_CH_NOTIFY_SET: return notify_set(doc, c, cur, a, err);
     case ST_CH_HUB_SET: return hub_set(doc, c, cur, a, err);
@@ -3481,6 +3520,7 @@ sj *st_settings_view(const st_config *cfg, st_mode edition_mode, bool master, co
     if (cp.len && cp.s[cp.len - 1] != '/') ge_ds_ch(&cp, '/');
     ge_ds_cat(&cp, "station.toml");
     ok = ok && sj_set(station, "name", sj_str(cfg->name ? cfg->name : "")) && set_ds(station, "tagline", &tg) &&
+         (st_mode_herite() || sj_set(station, "update_signing_key", ostr(cfg->update_signing_key))) &&
          sj_set(login, "read_protected", sj_bool(cfg->api_user != nullptr)) &&
          sj_set(v, "edition", sj_str(master ? "master" : "station")) && sj_set(v, "mode", sj_str(st_mode_code(m))) &&
          sj_set(v, "max_outputs", m == ST_MODE_SIMPLE ? sj_u64(ST_MAX_STATION_OUTPUTS) : sj_null()) &&

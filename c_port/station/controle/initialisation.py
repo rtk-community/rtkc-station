@@ -62,3 +62,11 @@ with tempfile.TemporaryDirectory() as dossier:
     lancer(servi)
     assert cfg.read_bytes() == contenu.replace(b"[::1]:23456", b"0.0.0.0:8080")
     lancer(0, "--check")
+
+    cfg.unlink()
+    marque.unlink()
+    message = "Ajoutez le récepteur dans Réglages › Station"
+    assert lancer(2, "--add-receiver").strip() == message
+    assert not list(cfg.parent.iterdir())
+    assert message in lancer(servi, STATION_ADD_RECEIVER="1")
+    assert cfg.exists() and marque.exists()
