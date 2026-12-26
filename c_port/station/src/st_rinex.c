@@ -22,6 +22,7 @@
 #include <openssl/evp.h>
 
 #include "gnss_codec/gc_frame.h"
+#include "gnss_codec/gc_geo.h"
 #include "gnss_codec/gc_msm.h"
 #include "gnss_engine/ge_crinex.h"
 #include "gnss_engine/ge_products.h"
@@ -453,6 +454,16 @@ static bool has_glo(const ge_rinex_obs_header *h, gc_sat s)
     h->has_approx_xyz = st && st_station_position_ecef(st, h->approx_xyz);
     h->antenna_delta_hen[0] = st && st->has_antenna_height ? st->antenna_height_m : 0.0;
     h->antenna_delta_hen[1] = h->antenna_delta_hen[2] = 0.0;
+    /* La position déclarée est celle de l’ARP. APPROX POSITION désigne le repère au sol. */
+    if (h->has_approx_xyz && h->antenna_delta_hen[0] != 0.0) {
+        double *p = h->approx_xyz;
+        gc_llh mark = gc_ecef_to_llh((gc_ecef){p[0], p[1], p[2]});
+        mark.h -= h->antenna_delta_hen[0];
+        gc_ecef xyz = gc_llh_to_ecef(mark);
+        p[0] = xyz.x;
+        p[1] = xyz.y;
+        p[2] = xyz.z;
+    }
     h->has_interval = c->interval_s > 0.0;
     h->interval = h->has_interval ? c->interval_s : 0.0;
     size_t total = 0;

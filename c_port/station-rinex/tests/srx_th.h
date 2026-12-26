@@ -17,6 +17,7 @@
 #include <zlib.h>
 
 #include "gc_test/harness.h"
+#include "station/st_rinex.h"
 #include "../../station/src/st_util.h"
 #include "../../station/tests/st_th.h"
 
@@ -26,7 +27,7 @@ char *srx_slurp(const char *path, size_t *n);
 bool srx_write(const char *path, const void *p, size_t n);
 /* Arborescence triée : noms, puis contenu (gzip décompressé, tampons `.rtcm` par leur taille,
  * `push.jsonl` horodatage masqué, date des lignes de programme masquée). */
-void srx_arbre(sb_t *out, const char *dir);
+void srx_arbre(sb_t *out, const char *dir, const st_station_rewrite *station);
 /* Dossier d'essai propre au processus : /tmp/essai-0/srx-c-<pid>/<nom>. */
 void srx_base(char *out, size_t cap, const char *nom);
 

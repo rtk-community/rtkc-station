@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <fcntl.h>
+#include "st_rinex_repere.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,7 +141,7 @@ static bool ends(const char *s, const char *suf)
 }
 
 /* Date des lignes de programme masquée (colonnes 41 à 60). */
-static void masque(ge_ds *d, const char *p, size_t n)
+static void masque(ge_ds *d, const char *p, size_t n, const st_station_rewrite *station)
 {
     size_t i = 0;
     while (i <= n) {
@@ -149,6 +150,10 @@ static void masque(ge_ds *d, const char *p, size_t n)
         size_t start = d->len;
         ge_ds_catn(d, p + i, j - i);
         size_t ln = j - i;
+        if (!d->oom && ln>=79 && !memcmp(p+i+60,"APPROX POSITION XYZ",19) &&
+            !ground_line(station,d->s+start)) {
+            ge_ds_cat(d,"!coordonnées du repère incorrectes");
+        }
         static const char *labels[2] = {"PGM / RUN BY / DATE", "CRINEX PROG / DATE"};
         for (int k = 0; k < 2 && !d->oom; k++) {
             size_t ll = strlen(labels[k]);
@@ -254,7 +259,7 @@ static void walk(const char *d, const char *rel, entry **v, size_t *n, size_t *c
 
 static int ecmp(const void *a, const void *b) { return strcmp(((const entry *)a)->rel, ((const entry *)b)->rel); }
 
-static void arbre(sb_t *out, const char *dir)
+static void arbre(sb_t *out, const char *dir,const st_station_rewrite *station)
 {
     entry *v = nullptr;
     size_t n = 0, cap = 0;
@@ -270,7 +275,7 @@ static void arbre(sb_t *out, const char *dir)
                 ge_ds raw = {0}, m = {0};
                 if (gunzip(b ? b : "", len, &raw)) {
                     sb_tok(out, "gz");
-                    masque(&m, raw.s ? raw.s : "", raw.len);
+                    masque(&m, raw.s ? raw.s : "", raw.len, station);
                     sb_x(out, m.s ? m.s : "", m.len);
                 } else {
                     sb_tok(out, "gzbad");
@@ -281,7 +286,7 @@ static void arbre(sb_t *out, const char *dir)
                 sb_u(out, len);
             } else {
                 ge_ds m = {0};
-                masque(&m, b ? b : "", len);
+                masque(&m, b ? b : "", len, station);
                 sb_x(out, m.s ? m.s : "", m.len);
                 ge_ds_free(&m);
             }
@@ -403,7 +408,7 @@ static bool h_spool(tr_t *in, sb_t *out)
     }
     ge_ds_free(&sp);
     ge_ds_free(&err);
-    arbre(out, dir);
+    arbre(out, dir, s.c.station);
     th_rm_rf(dir);
     return ok;
 }
@@ -458,7 +463,7 @@ static bool h_period(tr_t *in, sb_t *out)
     for (size_t q = 0; q < na; q++) ge_epoch_obs_free(&all[q]);
     free(all);
     ge_feeder_free(&feeder);
-    arbre(out, dir);
+    arbre(out, dir, s.c.station);
     th_rm_rf(dir);
     return ok;
 }
