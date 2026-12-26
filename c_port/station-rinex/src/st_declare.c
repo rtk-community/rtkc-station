@@ -216,7 +216,10 @@ static void post_done(void *p, st_hub_reply *r)
         /* Uniquement la réponse du POST. Une recherche infructueuse ne prouve rien. */
         if (r->has_http && (r->http == 403 || r->http == 412)) {
             if (!st_ijournal_refused(d->j, &err)) {
-                declare_end(d, ST_DECLARE_REFUSED, nullptr, "déclaration refusée par le hub");
+                st_ds_printf(&err, "déclaration refusée par le hub (HTTP %u", (unsigned)r->http);
+                if (r->code && *r->code) st_ds_printf(&err, ", %.128s", r->code);
+                ge_ds_ch(&err, ')');
+                declare_end(d, ST_DECLARE_REFUSED, nullptr, err.s ? err.s : "déclaration refusée par le hub");
                 ge_ds_free(&err);
                 return;
             }
