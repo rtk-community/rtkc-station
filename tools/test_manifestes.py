@@ -17,7 +17,7 @@ SIGN = [sys.executable, "-I", str(ROOT / "tools/signature_publication.py")]
 
 def launcher(p, f, archive, driver, native):
     """Le lanceur et l'installation sont ceux du produit. Seul le réseau est remplacé."""
-    for mode in ("good", "crash", "cut"):
+    for mode in ("good", "crash", "cut", "copy", "current", "previous"):
         root = p/mode
         root.mkdir()
         cmd = [driver, f, p/"test.pub", p/"autre.pub", archive]
@@ -28,11 +28,33 @@ def launcher(p, f, archive, driver, native):
                                   cwd=root, capture_output=True, timeout=15)
         before = boot()
         assert before.returncode == 0 and b"RTKC Station " in before.stdout, before.stderr
+        if mode in ("copy", "current", "previous"):
+            sha = json.loads(f.read_text())["manifest"]["sha256"]
+            partial = root/"bin"/("2.0.0-"+sha[:8])
+            partial.mkdir(parents=True, exist_ok=True)
+            (partial/"rtkc-station").write_bytes(b"partial")
+            if mode != "copy":
+                (root/"bin"/mode).symlink_to(partial.name)
+            else:
+                unrelated = root/"outside"
+                unrelated.mkdir()
+                (unrelated/"rtkc-station").write_bytes(b"keep")
+                (root/"bin/.essai-link").symlink_to(unrelated)
         r = subprocess.run(cmd+[mode], cwd=root, timeout=25)
         assert r.returncode == (70 if mode == "cut" else 0), r
-        if mode == "cut":
+        if mode in ("current", "previous"):
+            assert (partial/"rtkc-station").read_bytes() == b"partial"
+            assert os.readlink(root/"bin"/mode) == partial.name
+            assert not (root/"bin/pending.json").exists()
+        elif mode == "cut":
             assert boot().stdout == before.stdout and not (root/"bin/pending.json").exists()
-        elif mode == "good":
+            assert list((root/"bin").glob(".essai-*"))
+            subprocess.run(cmd+["good"], cwd=root, check=True, timeout=25)
+            assert not list((root/"bin").glob(".essai-*"))
+            assert b"2.0.0" in boot().stdout
+        elif mode in ("good", "copy"):
+            if mode == "copy":
+                assert (unrelated/"rtkc-station").read_bytes() == b"keep"
             r = boot()
             assert r.returncode == 0 and b"2.0.0" in r.stdout, (r.stdout, r.stderr)
         else:
@@ -43,6 +65,8 @@ def launcher(p, f, archive, driver, native):
             assert r.returncode == 0 and r.stdout == before.stdout, (r.stdout, r.stderr)
             assert (root/"bin/rollback.json").is_file()
             subprocess.run(cmd+["rollback"], cwd=root, check=True, timeout=15)
+            subprocess.run(cmd+["good"], cwd=root, check=True, timeout=25)
+            assert b"2.0.0" in boot().stdout
         print("lanceur", mode, "OK")
 
 

@@ -39,6 +39,38 @@ int main(void)
     check("ell abrégé","Lat: 48\nLon: 2\nHauteur ell.: 170.5",true,48,2,170.5,false);
     check("ell isolé","Lat: 48\nLon: 2\nh ell: 170.5",true,48,2,170.5,false);
     check("sigma","Lat: 48\nLon: 2\nEllipsoidal height (m): 170.5 sigma 0.01",true,48,2,170.5,false);
+    check("Nord Ouest","Lat: 48.5 Nord\nLongitude: 2° 15' 00.0\" Ouest\nHELL: 100",true,48.5,-2.25,100,false);
+    check("South West","Lat: 33° 30' South\nLon: 70° 15' West\nHELL: 10",true,-33.5,-70.25,10,false);
+    check("Sud Est","Lat: 48 Sud\nLon: 2 Est\nHELL: 10",true,-48,2,10,false);
+    check("North East","Lat: 48 North\nLon: 2 East\nHELL: 10",true,48,2,10,false);
+    check("avant","Lat: 48\nLongitude Ouest: 4.2\nHELL: 10",true,48,-4.2,10,false);
+    check("sens incompatibles","Lat: 48 South Nord\nLon: 2\nHELL: 10",false,0,0,0,false);
+    check("Nord contradictoire","Lat: -48 Nord\nLon: 2\nHELL: 10",false,0,0,0,false);
+    check("North contradictoire","Lat: -48 North\nLon: 2\nHELL: 10",false,0,0,0,false);
+    check("Est contradictoire","Lat: 48\nLon: -2 Est\nHELL: 10",false,0,0,0,false);
+    check("East contradictoire","Lat: 48\nLon: -2 East\nHELL: 10",false,0,0,0,false);
+    check("mots","Lat: 48 seconde\nLon: 2 Ouestin\nHELL: 10",true,48,2,10,false);
+    check("géoid","Lat: 48\nLon: 2\nSeparation geoide-ellipsoide: 47.2\nHauteur ellipsoidale: 170.5",true,48,2,170.5,false);
+    check("écart","Lat: 48\nLon: 2\nÉcart géoïde-ellipsoïde: 47.2\nHELL: 170.5",true,48,2,170.5,false);
+    check("sigma avant","Lat: 48\nLon: 2\nEllipsoidal height sigma (m): 0.012\nEllipsoidal height: 170.5",true,48,2,170.5,false);
+    check("antenne","Lat: 48\nLon: 2\nHauteur ellipsoidale antenne: 170.5",true,48,2,170.5,false);
+    check("trop haut","Lat: 48\nLon: 2\nHELL: 9000.01",false,0,0,0,false);
+    check("trop bas","Lat: 48\nLon: 2\nHELL: -500.01",false,0,0,0,false);
+    check("limites","Lat: 48\nLon: 2\nHELL: -501\nHELL: 9000",true,48,2,9000,false);
+    check("mélange","ETRS89 ETRF2014 ETRF2020\nLat: 48\nLon: 2\nHELL: 10",true,0,0,0,true);
+    const char *pairs[][2]={{"ETRS89 (ETRF2014)","ETRF2014"},{"WGS84 (ITRF2020)","ITRF2020"},
+                            {"ETRS89 ETRF2020","ETRF2020"},{"ETRS89 ETRF2000","ETRF2000"}};
+    for(size_t j=0;j<4;j++) {
+        char buf[192];
+        snprintf(buf,sizeof buf,"%s\nLat: 48\nLon: 2\nHELL: -500",pairs[j][0]);
+        st_pr_parsed p;
+        const char *err;
+        bool ok=st_pr_parse(buf,strlen(buf),&p,&err)==ST_PR_OK && p.frame.some &&
+                !strcmp(p.frame.s.s,pairs[j][1]) && p.has_llh && p.llh[2]==-500;
+        printf("%s %s\n", pairs[j][0], ok ? "OK" : "ECHEC");
+        if(!ok) errors++;
+        st_pr_free(&p);
+    }
     const char *names[]={"ITRF2020 (IGS20)","ITRF2014 IGb14","RGF93 v2b (ETRS89)","RGF93 ETRF2000"};
     for(size_t j=0;j<4;j++){
         char buf[192];

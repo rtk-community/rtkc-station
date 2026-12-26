@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -299,6 +300,7 @@ struct st_mu_job {
     char sha[65], got[65];
     char *version;
     int vdir; /* bin/ (ancre de l'essai) */
+    int trial_fd;
     char trial[64];
     st_mu_cb cb;
     void *arg;
@@ -318,6 +320,7 @@ static void inst_free(inst_t *t)
     if (t->timer) event_free(t->timer);
     if (t->reap) event_free(t->reap);
     if (t->out >= 0) close(t->out);
+    if (t->trial_fd >= 0) close(t->trial_fd);
     if (t->vdir >= 0) close(t->vdir);
     ge_ds_free(&t->bin);
     free(t->base_dir);
@@ -330,9 +333,7 @@ static void io_err(ge_ds *e, int no) { sm_io_text(e, no); }
 /* Fin : nettoyage de l'essai, contrôle de la version, bascule, rappel. */
 static void finish(inst_t *t, const char *ver, size_t vn, const char *verr)
 {
-    char path[128];
-    snprintf(path, sizeof path, "%s/%s", t->trial, bin_name(t->master));
-    (void)unlinkat(t->vdir, path, 0);
+    (void)unlinkat(t->trial_fd, bin_name(t->master), 0);
     (void)unlinkat(t->vdir, t->trial, AT_REMOVEDIR);
     ge_ds e = {0};
     sj *res = nullptr;
@@ -572,6 +573,33 @@ static bool ours_machine(uint16_t *m)
     return st_mu_elf_machine(h, got, m);
 }
 
+/* Les essais interrompus ne contiennent que le binaire temporaire.
+ * Un répertoire verrouillé appartient à une autre installation en cours. */
+static void stale_trials(int bin)
+{
+    int fd = openat(bin, ".", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    DIR *dir = fdopendir(fd);
+    if (!dir) {
+        close(fd);
+        return;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *name = entry->d_name;
+        if (strncmp(name, ".essai-", 7)) continue;
+        int trial = openat(bin, name, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (trial < 0) continue;
+        if (!flock(trial, LOCK_EX | LOCK_NB)) {
+            (void)unlinkat(trial, "rtkc-station", 0);
+            (void)unlinkat(trial, "rtkc-station-master", 0);
+            (void)unlinkat(bin, name, AT_REMOVEDIR);
+        }
+        close(trial);
+    }
+    closedir(dir);
+}
+
 st_mu_job *st_mu_install(struct event_base *base, const char *base_dir, bool master, const uint8_t *up, size_t n,
                          const char *sha, size_t shan, const char *key, const sj *release, st_mu_cb cb, void *arg)
 {
@@ -585,7 +613,7 @@ st_mu_job *st_mu_install(struct event_base *base, const char *base_dir, bool mas
     t->master = master;
     t->cb = cb;
     t->arg = arg;
-    t->vdir = t->out = -1;
+    t->trial_fd = t->vdir = t->out = -1;
     t->base_dir = st_strdup(base_dir);
     if (!t->base_dir) {
         ge_ds_cat(&e, "mémoire épuisée");
@@ -695,14 +723,18 @@ st_mu_job *st_mu_install(struct event_base *base, const char *base_dir, bool mas
     {
         char id[37];
         st_upd_uuid4(id);
+        stale_trials(t->vdir);
         snprintf(t->trial, sizeof t->trial, ".essai-%s", id);
         if (mkdirat(t->vdir, t->trial, 0777) != 0) {
             io_err(&e, errno);
             goto fail;
         }
-        char path[128];
-        snprintf(path, sizeof path, "%s/%s", t->trial, bin_name(master));
-        int fd = openat(t->vdir, path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+        t->trial_fd = openat(t->vdir, t->trial, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY);
+        if (t->trial_fd < 0 || flock(t->trial_fd, LOCK_EX | LOCK_NB)) {
+            io_err(&e, errno);
+            goto fail;
+        }
+        int fd = openat(t->trial_fd, bin_name(master), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
         int werr = fd < 0 ? errno : sm_write_all(fd, t->bin.s, t->bin.len);
         if (!werr && fsync(fd) != 0) werr = errno;
         if (fd >= 0) close(fd);

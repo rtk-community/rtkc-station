@@ -161,7 +161,7 @@ var Vigie = (function () {
     var l = d && d.agents && Array.isArray(d.agents.diagnoses) ? d.agents.diagnoses : [];
     var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
       return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
-    }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [] }; });
+    }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [], hubNotice: true }; });
     return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }

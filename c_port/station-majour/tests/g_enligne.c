@@ -79,6 +79,40 @@ static void simulation(const char *json, size_t n, const char *arch,
   st_online *s = st_online_new(nullptr, ".", restart, nullptr);
   strcpy(s->arch, arch);
   s->container = false;
+  assert(st_online_start(s,nullptr,nullptr,false,now));
+  reply("{}",2,false);
+  assert(s->search_failed && !s->release);
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(s->search_failed && !strcmp(s->state,"failed") && !strcmp(s->error,"network"));
+  assert(s->checked == now && !s->release);
+  strcpy(s->target,ST_UPD_VERSION);
+  s->search_failed=false;
+  assert(save(s));
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(!strcmp(s->state,"done") && !*s->target);
+  assert(mkdir("bin",0700)==0);
+  FILE *marker=fopen("bin/pending.json","wx");
+  assert(marker && fputs("{}",marker)>=0 && !fclose(marker));
+  strcpy(s->target,ST_UPD_VERSION);
+  assert(save(s));
+  st_online_free(s);
+  s=st_online_new(nullptr,".",restart,nullptr);
+  strcpy(s->arch,arch);
+  s->container=false;
+  assert(!strcmp(s->state,"confirming") && *s->target);
+  assert(!st_online_start(s,nullptr,nullptr,false,now));
+  assert(!unlink("bin/pending.json") && !rmdir("bin"));
+  st_online_tick(s,false,false,now);
+  assert(!strcmp(s->state,"done") && !*s->target);
+  st_online_free(s);
+  s = st_online_new(nullptr, ".", restart, nullptr);
+  assert(!*s->target && !s->search_failed);
+  strcpy(s->arch,arch);
+  s->container=false;
+  assert(calls == 1);
+  calls = 0;
   for (int k = 0; k < 49; k++)
     st_online_tick(s, false, false, now + k * 3600000LL);
   assert(calls == 0);
@@ -193,7 +227,10 @@ int main(int argc, char **argv) {
       assert(s->job);
       if(!strcmp(argv[5],"cut")) _exit(70);
       while(!restarted && !s->error) assert(event_base_loop(base,EVLOOP_ONCE)==0);
-      assert(restarted && !s->error);
+      if (!strcmp(argv[5],"current") || !strcmp(argv[5],"previous"))
+        assert(!restarted && s->error && !strcmp(s->error, "retained"));
+      else
+        assert(restarted && !s->error);
     }
     st_online_free(s);
     event_base_free(base);

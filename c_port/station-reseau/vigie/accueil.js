@@ -513,6 +513,17 @@
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
     var avis = o.muet() ? [] : st.hub_notices || [];
+    // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
+    // leurs diagnostics, ni masquer une alerte indépendante sur une autre chaîne.
+    if (avis.length) al = al.filter(function (a) {
+      if (a.hubNotice) return false;
+      if (["hub.quarantine","position.hub_offset","position.hub_corrected","maj.importante"].indexOf(a.class) < 0) return true;
+      return !avis.some(function (x) {
+        if (a.class === "maj.importante") return x.kind === "update";
+        return ["quarantine","moved","corrected","unknown","ppp","watch"].indexOf(x.kind) >= 0 &&
+          (!a.chains || !a.chains.length || a.chains.indexOf(x.chain) >= 0);
+      });
+    });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
     var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
     html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
@@ -962,6 +973,8 @@
         '<div style="font-size:13.500px;color:var(--ink2)">' + esc(t.alertesInconnuesPourquoi) + "</div></div></div>";
     } else if (!al.length && conseil) {
       body = '<a href="diagnostics.html#conseiller">' + (lg === "fr" ? "Consulter le diagnostic assisté" : "View assisted diagnostics") + "</a>";
+    } else if (!al.length && total) {
+      body = "";
     } else if (!al.length) {
       var bonne = entrees.filter(function (x) { return x.level === "good"; })[0];
       body = '<div style="display:flex;gap:14px;align-items:center;padding:16px;border-radius:12px;background:var(--p2)">' +

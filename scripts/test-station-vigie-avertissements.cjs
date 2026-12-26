@@ -18,6 +18,8 @@ const samples=[
  ["5-accueil-plusieurs",[quarantine,corrected,message]],["6-pas-touche",[moved]],
  ["14-accueil-mesure-trop-vieille",[{...moved,kind:"unknown",level:"unknown",measured_at:now-11400000}]],
  ["15-accueil-regle",[{kind:"settled",level:"settled"}]],
+ ["27-accueil-message-urgent",[{...message,level:"critical"}]],
+ ["28-accueil-ppp",[{...moved,kind:"ppp"}]],
  ["16-accueil-correction-envoyee",[{...corrected,level:"info",sent_at:now-494000,align:false}]]
 ];
 async function run(cases,configure){
@@ -30,7 +32,7 @@ async function run(cases,configure){
  const api={...fixture("etat-position"),...fixture(page)},st=api["/api/status"],posts=[],errors=[];
  st.logged_in=true;st.hub_notices=notices.map(x=>({chain:"toit",hub:"https://hub.example",instance:"test",read_key:"4:test:toit",...x}));
  st.hubs=[{pipeline:"toit",resources:{position_check:{body:{suggested_delta_basis:"hub_reference",suggested_delta_enu_m:corrected.enu,methods:{rtk_links:[12.4,18.7,31].map((n,j)=>({status:"fixed",reference:"VOIS"+(1+j),baseline_km:n,offset_enu_m:[.025,0,-.009]}))}}}}}];
- api["/api/agents"].diagnoses=st.hub_notices.filter(x=>["warning","critical"].includes(x.level)).map(x=>({level:x.level,title:x.kind==="quarantine"?"Toit nord en quarantaine":x.kind==="corrected"?"Écart avec la référence du hub":"Écart de position sur Toit nord",class:"position.hub_offset",chains:["toit"],actions:[],since_utc:"2026-12-06T08:41:00Z"}));
+ api["/api/agents"].diagnoses=st.hub_notices.filter(x=>x.kind!=="message"&&["warning","critical"].includes(x.level)).map(x=>({level:x.level,title:x.kind==="quarantine"?"Toit nord en quarantaine":x.kind==="corrected"?"Écart avec la référence du hub":"Écart de position sur Toit nord",class:"position.hub_offset",chains:["toit"],actions:[],since_utc:"2026-12-06T08:41:00Z"}));
  if(lg==="en")api["/api/vigie"].pipelines[0].label="North roof";
  const validate=configure&&configure(api,name,lg);
  p.on("pageerror",e=>errors.push(e.message));
@@ -50,6 +52,10 @@ async function run(cases,configure){
  if(notices.length){
   await home.waitFor();assert.equal(await home.count(),1);
   assert(await home.evaluate(el=>!el.previousElementSibling));
+  if(name==="3-accueil-quarantaine"||name==="5-accueil-plusieurs"||name.startsWith("27-")||name.startsWith("28-")){
+    const label=notices.length+(lg==="fr"?" en cours":" active");
+    assert.equal(await scope.locator("section.p").getByText(label,{exact:true}).count(),1,label);
+  }
   if(notices.length>1){await home.locator('a[href="#alertes"]').click();assert.equal(await scope.locator("section.p#alertes .avis").count(),2)}
  }
  if(name.startsWith("6-")){await home.locator('[href*="verifier-"]').click();await scope.locator(".suite").waitFor();assert.equal(await home.count(),0)}

@@ -8,6 +8,7 @@
 #endif
 #include "station/st_update.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -498,6 +499,47 @@ static int self_snapshot(void *ctx)
     return fd < 0 ? -errno : fd;
 }
 
+/* Sous le verrou de mise à jour, reprendre uniquement une copie inachevée.
+ * Ne jamais suivre un lien de dossier ni vider un répertoire étranger. */
+static bool retry_dir(int bin, const char *name, const char *current, ge_ds *err)
+{
+    char previous[160];
+    ssize_t n = readlinkat(bin, "previous", previous, sizeof previous - 1);
+    if (n < 0 && errno != ENOENT) return fail(err, "lien précédent illisible");
+    previous[n < 0 ? 0 : n] = 0;
+    if (n >= 0 && strcmp(previous, "system") && !st_upd_version_name_ok(previous, (size_t)n))
+        return fail(err, "lien précédent hors versions");
+    if (!strcmp(name, current) || !strcmp(name, previous)) return fail(err, "version encore utilisée");
+    int dir = open_dir_at(bin, name);
+    if (dir < 0) return fail(err, "dossier de version inaccessible");
+    DIR *contents = fdopendir(dir);
+    if (!contents) {
+        close(dir);
+        return fail(err, "dossier de version illisible");
+    }
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(contents))) {
+        const char *item = entry->d_name;
+        if (strcmp(item, ".") && strcmp(item, "..") && strcmp(item, "rtkc-station")) {
+            closedir(contents);
+            return fail(err, "autre fichier dans le dossier de version");
+        }
+    }
+    if (errno) {
+        closedir(contents);
+        return fail(err, "lecture du dossier de version interrompue");
+    }
+    struct stat st;
+    bool ok = fstatat(dir, "rtkc-station", &st, AT_SYMLINK_NOFOLLOW) == 0
+                  ? S_ISREG(st.st_mode) && unlinkat(dir, "rtkc-station", 0) == 0
+                  : errno == ENOENT;
+    closedir(contents);
+    if (!ok || unlinkat(bin, name, AT_REMOVEDIR) || mkdirat(bin, name, 0777))
+        return fail(err, "impossible de reprendre la copie du programme");
+    return true;
+}
+
 bool st_upd_apply(const char *base_dir, const char *version, size_t vn, const uint8_t *bytes, size_t n,
                   const sj *pending, st_upd_snapshot_fn snap, void *ctx, ge_ds *err)
 {
@@ -588,8 +630,17 @@ bool st_upd_apply(const char *base_dir, const char *version, size_t vn, const ui
         memcpy(vname, version, vn);
         vname[vn] = 0;
         if (mkdirat(bin, vname, 0777) != 0) {
-            io(err, errno);
-            goto out;
+            int cause = errno;
+            /* Seul l’installateur qui associe l’empreinte au nom du dossier
+             * sait qu’il s’agit exactement du même programme. */
+            char digest[65];
+            st_upd_sha256_hex(bytes, n, digest);
+            if (cause != EEXIST || vn <= 9 || vname[vn - 9] != '-' ||
+                memcmp(vname + vn - 8, digest, 8)) {
+                io(err, cause);
+                goto out;
+            }
+            if (!retry_dir(bin, vname, prev, err)) goto out;
         }
         vd = open_dir_at(bin, vname);
         if (vd < 0) {

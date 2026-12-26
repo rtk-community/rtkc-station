@@ -161,10 +161,13 @@ static const char *frame_of(ctx *c, ge_sv text)
     };
     ge_ds up = upper(c, text);
     const char *r = nullptr;
-    static const int family[14] = {0,0,2,3,0,5,5,7,7,9,10,11,12,12};
+    static const int family[14] = {0,0,2,3,0,5,5,7,7,9,10,11,5,5};
     int selected = -1;
     for (int k = 0; k < 14; k++) {
         if (!contains(dsv(&up), K[k][0])) continue;
+        /* ETRS89 peut accompagner chacune de ses réalisations ETRF.
+         * Deux réalisations précises différentes restent incompatibles. */
+        if (k == 4 && selected >= 1 && selected <= 3) continue;
         if (selected >= 0 && family[selected] != family[k]) {
             /* Un rapport à deux repères ne permet pas de choisir par priorité. */
             r = nullptr;
@@ -195,6 +198,19 @@ static bool angle(ctx *c, ge_sv s, bool latitude, double *out)
     if (stop < u.n) u.n=stop;
     stop = find(u,0,"LON");
     if (latitude && stop < u.n) u.n=stop;
+    static const char *const names[] = {"NORD", "NORTH", "SUD", "SOUTH",
+                                        "EST", "EAST", "OUEST", "WEST"};
+    for (size_t i = 0; i < u.n;) {
+        if (!letter(u.p[i])) {
+            ++i;
+            continue;
+        }
+        size_t start = i;
+        while (i < u.n && letter(u.p[i])) ++i;
+        for (size_t k = 0; k < sizeof names / sizeof *names; ++k)
+            if (i - start == strlen(names[k]) && !memcmp(u.p + start, names[k], i - start))
+                memset(up.s + start + 1, ' ', i - start - 1);
+    }
     int direction = 0;
     bool ok = true;
     /* Une lettre de direction peut toucher le nombre, jamais une autre lettre.
@@ -918,16 +934,26 @@ static st_pr_status generic(ctx *c, ge_sv text, st_pr_parsed *p, const char **er
                 hla = (after(c, l, "LATITUDE", &a) || after(c, l, "LAT", &a)) && angle(c, a, true, &la);
             if (!hlo && contains(up, "LON"))
                 hlo = (after(c, l, "LONGITUDE", &a) || after(c, l, "LON", &a)) && angle(c, a, false, &lo);
-            if (!hh && !contains(up,"ANTENN") && !starts(ge_sv_trim_start(up),"SIGMA")) {
-                size_t at = find(l,0,":");
-                if(at==SIZE_MAX) at=find(l,0,"=");
+            if (!hh) {
+                size_t at = find(up, 0, ":");
+                if (at == SIZE_MAX) at = find(up, 0, "=");
+                ge_sv label = ge_sv_trim(ge_sv_of(up.p, at == SIZE_MAX ? up.n : at));
+                bool ell = contains(label, "ELLIPSO");
+                bool other = contains(label, "GEOID") || contains(label, "GÉOÏD") ||
+                             contains(label, "GÉOID") || contains(label, "GEOÏD") ||
+                             contains(label, "SEPARATION") || contains(label, "SÉPARATION") ||
+                             contains(label, "ECART") || contains(label, "ÉCART") ||
+                             contains(label, "SIGMA") || contains(label, "PRECISION") ||
+                             contains(label, "PRÉCISION") || (!ell && contains(label, "ANTENN"));
                 double number;
-                if(at!=SIZE_MAX && first_num(c,ge_sv_of(l.p+at+1,l.n-at-1),&number)) {
-                    if (contains(up,"ELLIPSO") || ell_label(up) || starts(ge_sv_trim_start(up),"HELL")) {
-                        h=number;
-                        hh=true;
-                    } else if (starts(ge_sv_trim_start(up),"HAUTEUR") || starts(ge_sv_trim_start(up),"HEIGHT")) {
-                        unspecified=true;
+                if (!other && at != SIZE_MAX && first_num(c, ge_sv_of(up.p + at + 1, up.n - at - 1), &number)) {
+                    if (ell || ell_label(label) || starts(label, "HELL")) {
+                        if (number >= -500 && number <= 9000) {
+                            h = number;
+                            hh = true;
+                        }
+                    } else if (starts(label, "HAUTEUR") || starts(label, "HEIGHT")) {
+                        unspecified = true;
                     }
                 }
             }

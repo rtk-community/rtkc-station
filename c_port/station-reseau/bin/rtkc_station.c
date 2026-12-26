@@ -173,6 +173,10 @@ static int serve(const char *path)
     }
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
+    ge_ds conflict = {0};
+    if (st_serial_conflict(nullptr, &cfg, &conflict) && conflict.s)
+        fprintf(stderr, "WARN %s\n", conflict.s);
+    ge_ds_free(&conflict);
     if (pending_receiver_job(upd, dir, &cfg)) {
         st_log("warn", "station_core", "arrêt demandé avant l'ouverture des entrées : la Station s'arrête");
         st_config_free(&cfg);
