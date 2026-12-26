@@ -253,8 +253,10 @@
         '<div style="padding:14px 16px;border-radius:12px;border:1px solid ' + VR.a("var(--err)", 40) + ";background:" + VR.a("var(--err)", 8) + ';margin-bottom:16px"><div style="font-weight:600;color:var(--errt);margin-bottom:4px">' +
         esc(s.vue === "refused" ? t.parAdmin : t.expTitre) + '</div><div style="font-size:14px;color:var(--ink);line-height:1.55">' + esc(s.vue === "refused" ? (motif ? t.motif(motif) : t.sansMotif) : t.expTxt) + "</div></div>" +
         VR.p(t.rienChange, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.6") + '<div class="fg fg2">' +
-        VR.fd({ label: t.nomBase, value: (preview(s, q ? q.id : "").mountpoints || [])[0] || "", ro: true }) +
+        VR.fd({ label: t.nomBase, value: (preview(s, q ? q.id : "").mountpoints || [])[0] || "", ro: true, hint: t.nomBaseHint }) +
         VR.fd({ label: t.adresse, value: VR.val("ap:url", s.mem && s.mem.url ? hubHote(s.mem.url) : ""), k: "ap:url" }) + "</div>" +
+        (s.vue === "refused" ? '<p><a class="repere-lien" href="reglages-station.html">' +
+          (lg === "fr" ? "Vérifier le nom de la station et du récepteur" : "Check the station and receiver names") + "</a></p>" : "") +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' + VR.btn(t.relancer, "retry", "pri", ' data-ra="relancer"') + VR.btn(t.abandonner, "x", "sec", ' data-ra="annuler"') + "</div>") +
         VR.card("c5", VR.panelHead("clock", t.ouEtait) + etapes(t, lg, [{ s: "fait", t: t.e1, h: hm(debut2, lg, true) }, { s: "fait", t: t.e2, h: hm(debut2, lg, true) }, { s: "refus", t: t.e3 }, { s: "", t: t.e4 }]) + code(t, flow.code, true));
     } else if (s.vue === "relie") {

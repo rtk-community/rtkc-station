@@ -67,7 +67,7 @@
       hote: "Adresse du caster", portC: "Port", mp: "Point de montage", user: "Utilisateur", mdp: "Mot de passe de la source", mdpGarde: "inchangé si vide",
       version: "Version NTRIP", nom: "Nom court", tlsL: "TLS (chiffré)", oui: "oui", non: "non",
       messages: "Messages RTCM", principe: "Cochez les messages que cette sortie peut transmettre si la Station les produit.",
-      materiel: "Position et matériel", base: "Position de la base", hauteur: "Position et hauteur d’antenne", equipement: "Antenne et récepteur",
+      materiel: "Position et matériel", base: "Position de la base", hauteurMessage: "Position et hauteur d’antenne", equipement: "Antenne et récepteur",
       eph: "Éphémérides", autres: "Autres types", futurs: "Transmettre aussi les types non listés, y compris les nouveaux",
       numero: "Autre numéro (1 à 4095)", afficherType: "Afficher la case", invalide: "Indiquez un seul numéro entier de 1 à 4095.",
       aucunType: "Aucun type sélectionné. Une liste vide autorise tous les messages sauf exclusions. Cochez au moins un type ou confirmez ce choix.",
@@ -141,7 +141,7 @@
       hote: "Caster address", portC: "Port", mp: "Mountpoint", user: "User", mdp: "Source password", mdpGarde: "unchanged if empty",
       version: "NTRIP version", nom: "Short name", tlsL: "TLS (encrypted)", oui: "yes", non: "no",
       messages: "RTCM messages", principe: "Select the messages this output can forward if the Station produces them.",
-      materiel: "Position and equipment", base: "Base position", hauteur: "Position and antenna height", equipement: "Antenna and receiver",
+      materiel: "Position and equipment", base: "Base position", hauteurMessage: "Position and antenna height", equipement: "Antenna and receiver",
       eph: "Ephemerides", autres: "Other types", futurs: "Also forward unlisted types, including new ones",
       numero: "Other number (1 to 4095)", afficherType: "Show checkbox", invalide: "Enter one whole number between 1 and 4095.",
       aucunType: "No type selected. An empty list allows all messages except exclusions. Select at least one type or confirm this choice.",
@@ -373,7 +373,9 @@
           return caseType(ligne[0], ligne.join(" · "), autorise(x, ligne[0]));
         }).join("") + (suite || "") + "</fieldset>";
     }
-    var html = groupe(t.materiel, [[1005, t.base], [1006, t.hauteur], [1033, t.equipement], [1230, "GLONASS"]]);
+    var rapides = groupe(t.materiel, [[1005, t.base], [1006, t.hauteurMessage], [1033, t.equipement]],
+      '<label style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" data-msm style="width:19px;height:19px">MSM4 / MSM7</label>');
+    var html = groupe(t.materiel, [[1230, "GLONASS"]]);
     var systemes = ["GPS", "GLONASS", "Galileo", "SBAS", "QZSS", "BeiDou", "NavIC"];
     [7, 4].forEach(function (m) {
       html += groupe("Observations MSM" + m, systemes.map(function (s, i) { return [1070 + i * 10 + m, s]; }));
@@ -388,7 +390,8 @@
     return '<div data-messages tabindex="-1" style="margin-top:20px;scroll-margin:16px"><h3>' + esc(t.messages) +
       (x.mountpoint ? " · " + esc(nomSortie(x)) : "") + "</h3><p>" + esc(t.principe) + "</p>" +
       (conflit ? VR.p(t.conflit, "color:var(--warnt)") : "") +
-      '<p data-position-rtcm aria-live="polite" style="color:var(--warnt)"></p><div class="fg fg2">' + html + '</div>' +
+      rapides + '<p data-position-rtcm aria-live="polite" style="color:var(--warnt)"></p>' +
+      '<details class="types"><summary>' + esc(t.messages) + ' · RTCM</summary><div class="fg fg2">' + html + '</div></details>' +
       '<div data-vide hidden><p role="alert">' + esc(t.aucunType) + "</p>" +
       VR.btn(t.tous, "", "sec", ' data-ra="tous"') + "</div></div>";
   }
@@ -469,7 +472,7 @@
     l.push(t.posApres(ecrire(b)));
     if (a.llh) {
       var m = ecartHorizontal(a.llh, b.llh), dh = Math.round((b.llh[2] - a.llh[2]) * 1e4) / 1e4;
-      l.push(t.posEcart(VR.num(m, lg, m < 1000 ? 4 : 0), (dh > 0 ? "+" : "") + VR.num(dh, lg, 4)));
+      l.push(t.posEcart(VR.num(m, lg, m < 1000 ? 4 : 0), (dh >= 0 ? "+" : "−") + VR.num(Math.abs(dh), lg, 4)));
       if ((a.frame || "") !== b.frame) { l.push(t.posRepere); }
       if ((a.origin || "") !== b.origin) { l.push(t.posOrigine(a.origin, b.origin)); }
     }
@@ -511,7 +514,9 @@
   function contenu(lg, d, o) {
     var t = T[lg], q = rxDe(d);
     if (!q) {
-      return VR.ph(t.h1(rang + 1), t.pasDeRx(rang + 1), "") + "\n<!-- vigie:ajouts -->\n" + VR.zoneMessage();
+      var debut = '<a class="repere-lien" href="reglages-station.html#ajout-recepteur">' +
+        (lg === "fr" ? "Ajouter un récepteur" : "Add a receiver") + "</a>";
+      return VR.ph(t.h1(rang + 1), t.pasDeRx(rang + 1), debut) + "\n<!-- vigie:ajouts -->\n" + VR.zoneMessage();
     }
     var k = q.id + ":", e = entree(q) || {}, v = verifier(t, lg, q), err = v.err;
     var n = VR.compter(k);
@@ -542,14 +547,14 @@
       VR.card("c12", VR.panelHead("chip", t.connexion, meta) + '<div class="fg fg2">' + champsConnexion(t, d, q, k) + "</div>") +
       VR.card("c12", VR.panelHead("antenna", t.antenne, t.igs) + champsAntenne(t, lg, q, k, err)) +
       VR.card("c7", VR.panelHead("cast", t.sorties, t.nSorties(diff.length, actives)) +
-        (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0); }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
-        '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div>") +
+        (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0) + "<!-- sortie-" + x.index + " -->"; }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
+        '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div><!-- ajout-sortie -->") +
       VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err) +
         (!rec && !creation ? '<div style="margin-top:12px">' + VR.btn(t.preparerEnreg, "plus", "sec", ' data-ra="preparerEnreg"') + "</div>" : ""), ' id="enregistrement" tabindex="-1"') +
       VR.card("c12", VR.panelHead("pin", t.controle) + '<div class="fg fg2">' +
         VR.fd({ label: t.controleDepuis, ctl: "select", value: mon, options: [["", t.pasControle]].concat(refs), k: k + "monitor", mod: VR.modifie(k + "monitor", q.monitor || "") }) +
         VR.fd({ label: t.ecart, value: "30", ro: true }) + "</div>") +
-      "</div>" + saveBar;
+      "</div>";
     // partie ajoutée : formulaires de l'ancien écran les deux explications quittent le dessin
     // (indice en plus qui la déformait) pour la partie ajoutée.
     var plus = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + VR.zoneMessage() +
@@ -561,20 +566,26 @@
       if (ouvert !== nouveau) { saisieSortie = null; ajoutes = []; }
       ouvert = nouveau;
     }
-    if (ouvert === "add") { plus += formSortie(t, d, q, null); }
+    if (ouvert === "add") html = html.replace("<!-- ajout-sortie -->", function () { return formSortie(t, d, q, null); });
     var oi = ouvert && /^out(\d+)$/.exec(ouvert);
     if (oi) {
       var oo = (q.outputs || []).filter(function (x) { return x.index === Number(oi[1]); })[0];
-      if (oo) { plus += formSortie(t, d, q, oo); }
+      if (oo) {
+        var emplacement = "<!-- sortie-" + oo.index + " -->";
+        if (!html.includes(emplacement)) emplacement = "<!-- ajout-sortie -->";
+        html = html.replace(emplacement, function () { return formSortie(t, d, q, oo); });
+      }
     }
     plus += formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
-    return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + plus;
+    return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + plus + saveBar;
   }
 
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], q = rxDe(d);
     if (!q) { return; }
     var k = q.id + ":";
+    var edition = main.querySelector('[data-form="sortie"]');
+    if (edition && edition.closest("details")) edition.closest("details").open = true;
     // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les
     // trois champs (comme l'ancien écran) ; les valeurs restent modifiables avant « Enregistrer ».
     var liste = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null, champAnt = main.querySelector('[data-k="' + k + 'antenna"]');
@@ -601,8 +612,15 @@
     var sortie = main.querySelector('[data-form="sortie"]');
     redessiner = o.rendre;
     var zone = sortie && sortie.querySelector("[data-messages]");
+    var msm = zone && zone.querySelector("[data-msm]");
+    var types = zone ? Array.from(zone.querySelectorAll("input[data-f]")).filter(function (x) {
+      return /^rtcm-(10[789]|11[0123])[47]$/.test(x.dataset.f);
+    }) : [];
     function indiquerPosition() {
       if (!zone) { return; }
+      var choix = types.filter(function (x) { return x.checked; }).length;
+      msm.indeterminate = choix > 0 && choix < types.length;
+      msm.checked = choix === types.length;
       var a = zone.querySelector('[data-f="rtcm-1005"]').checked;
       var b = zone.querySelector('[data-f="rtcm-1006"]').checked;
       zone.querySelector("[data-position-rtcm]").textContent = a ? "" : t.manque + (b ? "" : ". " + t.sansPosition);
@@ -616,7 +634,10 @@
         }
       });
       sortie.addEventListener("input", function (ev) {
-        if (ev.target.hasAttribute("data-k")) { saisieSortie = null; ajoutes = []; }
+        if (ev.target === msm) {
+          types.forEach(function (x) { x.checked = msm.checked; });
+          saisieSortie = VR.lire(sortie);
+        } else if (ev.target.hasAttribute("data-k")) { saisieSortie = null; ajoutes = []; }
         else if (ev.target.hasAttribute("data-f")) { saisieSortie = VR.lire(sortie); }
         if (zone) {
           zone.querySelector("[data-vide]").hidden = true;
@@ -630,6 +651,8 @@
       var bloc = cible[0] === "#enregistrement" ? main.querySelector("#enregistrement") :
         (zone && cible[1] === "messages" ? zone : sortie);
       if (bloc) {
+        var pli = bloc.closest("details") || bloc.querySelector("details");
+        if (pli) pli.open = true;
         bloc.setAttribute("tabindex", "-1");
         bloc.focus({ preventScroll: true });
         bloc.scrollIntoView({ block: "start" });
@@ -662,7 +685,7 @@
       saisieSortie = null;
       ajoutes = [];
       ouvert = ouvert === x ? null : x; o.rendre();
-      var f = document.querySelector("[data-lang]:not([hidden]) [data-form]"); if (f && ouvert) { f.scrollIntoView({ block: "start" }); }
+      var f = document.querySelector("[data-lang]:not([hidden]) [data-form=sortie]"); if (f && ouvert) { f.scrollIntoView({ block: "start" }); }
     };
     main.querySelectorAll("[data-edit]").forEach(function (b) { b.addEventListener("click", function () { ouvrir("out" + b.getAttribute("data-edit")); }); });
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
@@ -841,7 +864,8 @@
     on("suspendre", function () {
       var envoyer = function () { VR.appliquer(o, lg, [{ op: "pipeline_enable", id: q.id, enabled: q.enabled === false }]).catch(function () { /* affiché */ }); };
       var liens = q.enabled === false ? [] : dependants(t, d, q.id);
-      if (!liens.length) { envoyer(); return; }
+      if (q.enabled === false) { envoyer(); return; }
+      if (!liens.length) liens.push(lg === "fr" ? "ce récepteur ne diffusera plus" : "this receiver will stop broadcasting");
       Vigie.confirmer(main, t.suspQ, t.suspTexte(liens.join(" ; ")), t.suspOui, envoyer);
     });
     on("retirerRx", function (b) { confirmer(b, t.retirerRx, function () { VR.appliquer(o, lg, [{ op: "receiver_remove", id: q.id }]).catch(function () { /* affiché */ }); }); });

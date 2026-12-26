@@ -419,8 +419,12 @@ var Vigie = (function () {
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
       if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
       var contenu = d.contenu(lg, etat.donnees, outils);
+      if (typeof VigieVue !== "undefined") {
+        app.classList.add("station");
+        contenu = VigieVue.ranger(d.sous, lg, contenu, etat.donnees, etat.muet);
+      }
       // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
-      if (etat.muet && !d.injoignable) { contenu = perime(lg, contenu); }
+      if (etat.muet && !d.injoignable) { contenu = (typeof VigieVue !== "undefined" ? VigieVue.horsLigne(lg) : "") + perime(lg, contenu); }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
@@ -443,6 +447,7 @@ var Vigie = (function () {
     // avant les nouveaux, comme si la page était neuve (sinon un bouton gardé aurait deux écouteurs).
     brancherTout(vis, function () {
       brancher(vis, lg);
+      if (typeof VigieVue !== "undefined") VigieVue.brancher(vis.querySelector("main"), outils);
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });
     var el = actif && vis.querySelector("#" + CSS.escape(actif));

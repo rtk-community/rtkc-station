@@ -507,11 +507,17 @@
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
     var conseil = ConseillerStation.resume(d, lg, o.muet());
-    var etat = !chs.length || !nDiff ? "panne" : (conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
+    var nouvelle = !chs.length && Array.isArray(st.pipelines) && Array.isArray(vg.pipelines) && !vg.pipelines.length;
+    var vigilance = (st.hub_notices || []).some(function (x) { return x.level === "critical" || x.level === "warning"; });
+    var etat = !chs.length || !nDiff ? "panne" : (vigilance || conseil || al.length || etats.indexOf("warn") >= 0 || etats.indexOf("err") >= 0 ? "alerte" : "normal");
     var pts = pg.j24 && Array.isArray(pg.j24.points) ? pg.j24.points.filter(function (x) { return chs.some(function (p) { return p.id === x.chain; }); }) : [];
     var rel = o.recu() || new Date();
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
+    if (nouvelle && !o.muet()) {
+      html = '<section class="p reponse reponse-info"><h1>' + esc(t.branches(0, vg.max_receivers || 4)) + '</h1>' +
+        '<a class="repere-lien" href="reglages-station.html#ajout-recepteur">' + esc(t.ajouter) + '</a></section>';
+    }
     var avis = o.muet() ? [] : st.hub_notices || [];
     // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
     // leurs diagnostics, ni masquer une alerte indépendante sur une autre chaîne.
@@ -525,9 +531,10 @@
       });
     });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
+    if (avis.length) haut = haut.replace('class="avis ', 'id="avis-hub" tabindex="-1" class="avis ');
     var rappel = !o.muet() && Vigie.rappelMotsDePasse ? Vigie.rappelMotsDePasse(lg, pg.mdp, true) : "";
     html = (avis.length && avis[0].level === "critical" ? haut + rappel : rappel + haut) + conseil + html;
-    html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
+    if (!nouvelle) html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
         " · " + esc(s.titre) + "</a>";
@@ -561,6 +568,8 @@
     if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
         btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"') + "</div>";
+    } else if (etat === "alerte" && (st.hub_notices || []).length) {
+      actions = '<a class="repere-lien" href="#avis-hub">' + esc(t.voirAlertes(st.hub_notices.length)) + "</a>";
     } else if (etat === "alerte" && al.length) {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
     }
@@ -573,7 +582,7 @@
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
       kpi(t.kDispo, dispo.pct === null ? "—" : nombre(dispo.pct, lg, 2), "%", "var(--ink)", t.mesurees(dispo.h));
     var b = bande(lg, pts);
-    return '<section class="p" style="border-color:' + a(col, 40) + ';background:linear-gradient(0deg,var(--p),var(--p))">\n' +
+    return '<section class="p reponse reponse-' + kind + '" style="border-color:' + a(col, 40) + ';background:linear-gradient(0deg,var(--p),var(--p))">\n' +
       '<div class="g" style="align-items:center">\n' +
       '<div class="c7" style="display:flex;flex-direction:column;gap:14px;min-width:0">\n' +
       '<div style="display:flex;align-items:center;gap:10px">' + chipc(kind, mot) +

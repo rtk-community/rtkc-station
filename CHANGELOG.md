@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.
+
 - Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
 
 - Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.

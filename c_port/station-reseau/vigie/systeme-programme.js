@@ -7,7 +7,7 @@
 // /api/backup (sauvegarde chiffrée), /api/status (chaînes, hub), /api/vigie (date d'installation).
 // « Redémarrer le programme » : POST /api/system/restart.
 /* global Vigie, VigieSys */
-(function () {
+var VigieProgramme = (function () {
   "use strict";
   var S = VigieSys, esc = S.esc, nb = S.nb;
 
@@ -96,10 +96,14 @@
     var ab = sys.ab || {};
     var abTxt = ab.current ? t.abCourante(ab.current) + (ab.previous ? " · " + t.abPrec(ab.previous) : "") : t.abSimple;
     var lr = sys.last_restart;
-    body += S.kv(t.edition, sys.edition_name || t.nonDispo) + S.kv(t.os, sys.os || t.nonDispo) + S.kv(t.lancee, nb(sys.pid) !== null ? "pid " + sys.pid : t.nonDispo) +
-      S.kv(t.chemin, coupable(sys.executable) || t.nonDispo) + S.kv(t.config, coupable(sys.config) || t.nonDispo) + S.kv(t.ab, abTxt) +
+    body += S.kv(t.ab, abTxt);
+    var suite = S.kv(t.edition, sys.edition_name || t.nonDispo) + S.kv(t.os, sys.os || t.nonDispo) + S.kv(t.lancee, nb(sys.pid) !== null ? "pid " + sys.pid : t.nonDispo) +
+      S.kv(t.chemin, coupable(sys.executable) || t.nonDispo) + S.kv(t.config, coupable(sys.config) || t.nonDispo) +
       S.kv(t.dernier, lr && lr.cause ? lr.cause + (nb(lr.previous_exit_ms) !== null ? " · " + S.dateHeure(lr.previous_exit_ms, lg) : "") : t.nonDispo);
-    return S.card("box", t.version, "", body, "c4");
+    if (p.online !== undefined) {
+      body += '<details class="types"><summary>' + esc(t.edition + ' · ' + t.os) + '</summary>' + suite + '</details>';
+    } else body += suite;
+    return S.card("box", p.online !== undefined ? t.h1 : t.version, "", body, "c4");
   }
 
   function contenu(lg, d) {
@@ -129,6 +133,8 @@
     if (b) { b.addEventListener("click", function () { redemarrer(o); }); }
   }
 
-  Vigie.page({ onglet: "systeme.html", sous: "systeme-programme.html", titre: { fr: "Système", en: "System" }, intervalle: 10000, injoignable: false,
+  if (!document.querySelector('script[src="systeme-maj.js"]')) Vigie.page({ onglet: "systeme.html", sous: "systeme-programme.html", titre: { fr: "Système", en: "System" }, intervalle: 10000, injoignable: false,
     charger: charger, contenu: contenu, brancher: brancher });
+  return { version: version, composants: composants, brancher: brancher,
+    bouton: function (lg) { return S.btn(T[lg].redemarrer, "retry", "ghost", null, " data-redemarrer"); } };
 })();
