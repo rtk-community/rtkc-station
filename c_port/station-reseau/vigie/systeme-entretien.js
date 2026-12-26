@@ -290,6 +290,7 @@
       var section = cible.outil && M.choix && !M.token ? $("apercu-" + cible.outil) : $("mpipe");
       cible = null;
       if (section) {
+        VigieVue.montrer(section);
         if (section.tagName === "SECTION") { section.tabIndex = -1; }
         section.focus({ preventScroll: true });
         section.scrollIntoView({ block: "center" });

@@ -424,6 +424,7 @@ var Vigie = (function () {
     if (!d || !vis) { return; }
     if (!etat.donnees) { patienter(); return; }
     var actif = document.activeElement && document.activeElement.id, pareil = false, n0 = rendus.total;
+    if (typeof VigieVue !== "undefined") VigieVue.retenir();
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
       if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
       var contenu = d.contenu(lg, etat.donnees, outils);
@@ -459,7 +460,8 @@ var Vigie = (function () {
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });
     var el = actif && vis.querySelector("#" + CSS.escape(actif));
-    if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); }
+    // Une arrivée sur un raccourci a pu déplacer volontairement le focus.
+    if (el && document.activeElement === document.body) { el.focus({ preventScroll: true }); }
     document.dispatchEvent(new CustomEvent("vigie:rendu"));
   }
 

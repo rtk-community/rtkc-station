@@ -31,6 +31,7 @@
       echLignes = {};
       if (volet.open) { redessinerEchanges(); }
       else { volet.open = true; }
+      VigieVue.montrer(volet);
       volet.scrollIntoView();
     }
   });
@@ -651,7 +652,7 @@
     var ech = main.querySelector("[data-echanges]");
     if (ech) {
       redessinerEchanges = o.rendre;
-      if (viserEchanges) { ech.scrollIntoView(); viserEchanges = false; }
+      if (viserEchanges) { VigieVue.montrer(ech); ech.scrollIntoView(); viserEchanges = false; }
       ech.addEventListener("toggle", function () {
         if (echOuvert === ech.open) { return; }
         echOuvert = ech.open;

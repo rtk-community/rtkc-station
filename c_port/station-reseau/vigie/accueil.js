@@ -568,10 +568,14 @@
     if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
         btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"') + "</div>";
-    } else if (etat === "alerte" && (st.hub_notices || []).length) {
-      actions = '<a class="repere-lien" href="#avis-hub">' + esc(t.voirAlertes(st.hub_notices.length)) + "</a>";
-    } else if (etat === "alerte" && al.length) {
-      actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+    } else if (etat === "alerte") {
+      var urgents = (st.hub_notices || []).filter(function (x) { return x.level === "warning" || x.level === "critical"; });
+      if (urgents.length) {
+        actions = '<a class="repere-lien" href="#avis-hub">' + esc(t.voirAlertes(urgents.length)) + "</a>";
+      }
+      if (al.length) {
+        actions += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+      }
     }
     var panne = etat === "panne";
     var dispo = dispo24(pts);

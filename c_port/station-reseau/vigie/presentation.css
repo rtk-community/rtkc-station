@@ -4,6 +4,8 @@
   font-variant-numeric:tabular-nums;
 }
 .station .wrap { max-width:1290px }
+.station .main :is([data-detail-rx],.rxc,.ph,.reponse) {overflow-wrap:anywhere;min-width:0}
+.station .main :is([data-detail-rx],.rxc) > * {min-width:0;max-width:100%}
 .station .main { padding-bottom:64px;gap:18px }
 .station .main > .g {align-items:start;gap:16px}
 .station .p {padding:21px;border-radius:16px;box-shadow:0 2px 3px #14233b04}
@@ -15,8 +17,8 @@
 .station .main a:not(.ib,.rxc):is([href="#alertes"],[href*="mots-de-passe"],.repere-lien), .station .avis a:not(.ab) {
   text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px
 }
-.station .main :is(button,a)[style*="var(--err"]:not([role=switch]):not(:disabled),
-.station .main [data-ra="retirerRx"],.station .main [data-ra="delier"] {
+.station .main :is(button,a)[style*="var(--err"]:not([role=switch]):not(:disabled):not([data-confirme="1"]),
+.station .main :is([data-ra="retirerRx"],[data-ra="retirerLiaison"]):not([data-confirme="1"]) {
   background:var(--p)!important;color:var(--ink)!important;border:1px solid var(--mut)!important
 }
 .station .main button:not(:disabled):hover,.station .pli>summary:hover {background-color:color-mix(in srgb,var(--G) 7%,var(--p))}
@@ -78,14 +80,15 @@
 }
 
 .station .main .save:not(:has([data-ra=annuler])) {position:static;box-shadow:none}
-.station .main button[data-ra="retirerRx"] svg {color:var(--ink)!important}
+.station .main button[data-confirme="1"] {background:var(--err)!important;color:var(--onacc)!important;border-color:var(--err)!important}
+.station .main button:is([data-ra="retirerRx"],[data-ra="retirerLiaison"],[data-confirme="1"]) svg {color:inherit!important}
 .station .pli>summary>div>span:first-child svg {color:inherit!important}
 .station .types {margin-top:12px}
 .station .main .jour .liaisons>div {min-width:0}
 .station .main .pli>summary h2 {min-width:0;white-space:normal!important}
 @container(max-width:899px){
-  .station .subs {flex-wrap:nowrap;overflow-x:auto;padding:10px 14px;scroll-padding-inline:14px}
-  .station .subs a {white-space:nowrap;min-height:40px}
+  .station .subs {padding:10px 14px;flex-wrap:wrap}
+  .station .subs a {white-space:normal;overflow-wrap:anywhere;min-height:44px;min-width:0}
   .station .main {padding-top:8px}
 }
 
@@ -106,6 +109,8 @@
 .station .rubrique h2,.station .rubrique p {margin:0 0 6px}
 .station .rubrique p {font-size:14px;line-height:1.55;color:var(--ink2)}
 .station .main .large {grid-column:1/-1}
+.station .main > .g:has(#garderFichier):has(#choisirFichier) {align-items:stretch}
+.station .teinte-0 {--accent:var(--G)}
 .station .main .principale>div:first-child>h2 {line-height:1.3}
 .station .main .p :is(input:not([type=checkbox],[type=radio]),select,textarea) {min-width:0;max-width:100%;border-radius:10px}
 .station .main .p label {line-height:1.45}

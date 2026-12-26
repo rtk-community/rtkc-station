@@ -102,9 +102,9 @@ async function position(nav) {
       await dlg.waitFor();
       eq(envois.length, 0, quoi + 'aucun envoi avant la confirmation');
       const texte = await dlg.innerText();
-      ok(/Position actuelle : 47,123456789°, -1,500000000°, 100,2500 m \(ITRF2020\)/.test(texte), quoi + 'ancienne position montrée');
-      ok(/Nouvelle position : 47,123466789°, -1,500000000°, 99,7500 m \(ITRF2020\)/.test(texte), quoi + 'nouvelle position montrée');
-      ok(/Écart : 1,1117 m à l'horizontale, -0,5000 m en hauteur/.test(texte), quoi + 'écart en mètres, horizontal et hauteur');
+      ok(/Position actuelle : 47,123456789° Nord, 1,500000000° Ouest, 100,2500 m \(ITRF2020\)/.test(texte), quoi + 'ancienne position montrée');
+      ok(/Nouvelle position : 47,123466789° Nord, 1,500000000° Ouest, 99,7500 m \(ITRF2020\)/.test(texte), quoi + 'nouvelle position montrée');
+      ok(/Écart : 1,1117 m à l'horizontale, −0,5000 m en hauteur/.test(texte), quoi + 'écart en mètres, horizontal et hauteur');
       ok(/redémarre/.test(texte), quoi + 'redémarrage annoncé');
       await dlg.locator('[data-non]').click();
       await calme();
@@ -115,6 +115,17 @@ async function position(nav) {
       eq(envois, [['/api/settings/apply', { change: { op: 'position_set', pipeline: id, lat: 47.123466789, lon: -1.5, h: 99.75, frame: 'ITRF2020', origin: '' } }]], quoi + 'un seul envoi, après le oui');
     });
   }
+  await jouer(nav, 'reglages.html', 'fr', {}, async ({ main, dlg, envois }) => {
+    const { champ, bouton } = formulaire(main);
+    await champ('lat').fill('-48,5');
+    await champ('lon').fill('2,25');
+    await champ('h').fill('-12,5');
+    await bouton.click();
+    await dlg.waitFor();
+    ok((await dlg.innerText()).includes('48,500000000° Sud, 2,250000000° Est, -12,5000 m'), 'Position au sud et à l’est, hauteur négative');
+    await dlg.locator('[data-non]').click();
+    eq(envois.length, 0, 'Position annulée sans envoi');
+  });
   await jouer(nav, 'reglages.html', 'en', { refus: ['position hors limites'] }, async ({ main, dlg, envois, dit, calme }) => {
     const { champ, bouton } = formulaire(main);
     await champ('lat').fill('47.1');
@@ -126,6 +137,7 @@ async function position(nav) {
     await bouton.click();
     await dlg.waitFor();
     const texte = await dlg.innerText();
+    ok(texte.includes('47.100000000° North, 1.500000000° West, 100.0000 m'), 'Position en anglais avec les deux directions');
     ok(/this is the first one, there is no offset/.test(texte) && !/Offset:/.test(texte), 'Première position : dite comme telle, sans écart');
     await dlg.locator('[data-oui]').click();
     await dit(/Refused by the station/);

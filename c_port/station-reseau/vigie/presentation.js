@@ -8,6 +8,8 @@ var VigieVue = (function () {
     if (!tete || !tete.querySelector("h2") || tete.querySelector("button,a,input,select")) return;
     var details = document.createElement("details"), titre = document.createElement("summary");
     details.className = "pli teinte-" + (indice % 5);
+    // L'indice est celui de la carte, même lorsqu'elle est affichée sans volet.
+    details.dataset.volet = section.id ? "id-" + section.id : "carte-" + indice;
     details.open = ouvert;
     titre.append(tete);
     details.append(titre);
@@ -28,7 +30,7 @@ var VigieVue = (function () {
     "diagnostics-machine.html": 2, "diagnostics-journaux.html": 1, "diagnostics-acces.html": 1,
     "etat-position.html": 2, "etat-ciel.html": 2, "etat-liaisons.html": 2, "etat-journal.html": 1,
     "systeme.html": 1, "systeme-programme.html": 2, "systeme-entretien.html": 2,
-    "systeme-recepteurs.html": 1, "systeme-sauvegardes.html": 1, "systeme-disques.html": 1,
+    "systeme-recepteurs.html": 1, "systeme-sauvegardes.html": 2, "systeme-disques.html": 1,
     "systeme-arret.html": 1, "reglages-station.html": 1, "reglages-avance.html": 1,
     "reglages-donnees.html": 1, "osnma.html": 1, "flux.html": 2, "flux-detail.html": 1,
     "flux-dispo.html": 1, "flux-qualite.html": 1, "enregistrements.html": 2
@@ -40,7 +42,7 @@ var VigieVue = (function () {
     var couleur = muet ? "neutre" : doc.querySelector('[role=alert]:not(:empty)') ? "err" : "info";
     if (premiere) {
       reponse(premiere, couleur);
-      premiere.classList.add("titre-" + categorie);
+      if (["diagnostics", "flux", "enregistrements", "systeme"].includes(categorie)) premiere.classList.add("titre-" + categorie);
     }
     if (autonome) return;
     var garder = directs[nom] || (categorie === "enregistrements" ? 2 : 1);
@@ -108,32 +110,53 @@ var VigieVue = (function () {
     }
     return modele.innerHTML;
   }
+  // Ce tableau ne survit pas à la page. Ni titre traduit ni saisie n'y sont conservés.
+  var volets = new Map(), ancre = location.hash;
+  function retenir() {
+    // Une coupure remplace le contenu par le bloc grisé. Un changement de langue
+    // vide même l'ancien bloc. Sauver les choix avant ces deux opérations.
+    document.querySelectorAll("[data-lang] main details[data-volet]").forEach(function (x) {
+      volets.set(x.dataset.volet, x.open);
+    });
+  }
   function montrer(el) {
+    if (el && el.classList.contains("repliable")) el = el.firstElementChild;
     for (var x = el; x; x = x.parentElement) if (x.tagName === "DETAILS") x.open = true;
   }
+  function rejoindre(main) {
+    if (!ancre || !main) return;
+    var el = document.getElementById(ancre.slice(1));
+    if (!el || !main.contains(el)) return;
+    ancre = "";
+    montrer(el);
+    // Ces deux cartes n'existent qu'une fois les données reçues. Les autres
+    // destinations conservent leur propre prise de focus (retour de version…).
+    if (el.id === "programme" || el.id === "materiel") {
+      el.tabIndex = -1;
+      el.focus({preventScroll:true});
+      el.scrollIntoView({block:"start"});
+    }
+  }
+  window.addEventListener("hashchange", function () {
+    ancre = location.hash;
+    // Le menu Fonctions peut encore être ouvert, notamment sur une seconde arrivée.
+    queueMicrotask(function () { rejoindre(document.querySelector("[data-lang]:not([hidden]) main")); });
+  });
   function brancher(main, outils) {
     if (!main) return;
     var relire = main.querySelector(".relire-station");
     if (relire) relire.addEventListener("click", outils.rafraichir);
-    var active = main.parentElement.querySelector(".subs a.on");
-    if (active) {
-      var nav = active.parentElement;
-      if (nav.scrollWidth > nav.clientWidth && nav.scrollLeft === 0)
-        nav.scrollLeft += active.getBoundingClientRect().left - nav.getBoundingClientRect().left - 14;
-    }
-    if (location.hash) {
-      var el = document.getElementById(location.hash.slice(1));
-      if (el && main.contains(el)) {
-        montrer(el);
-        if (el.classList.contains("repliable")) montrer(el.firstElementChild);
-      }
-    }
+    main.querySelectorAll("details[data-volet]").forEach(function (x) {
+      if (volets.has(x.dataset.volet)) x.open = volets.get(x.dataset.volet);
+      x.addEventListener("toggle", function () { volets.set(x.dataset.volet, x.open); });
+    });
+    rejoindre(main);
     main.querySelectorAll("[aria-invalid=true],[role=alert]:not(:empty),[role=status][data-message]:not(:empty),[role=progressbar]").forEach(montrer);
     main.addEventListener("click", function (ev) {
       var lien = ev.target.closest("a[href]");
       if (!lien || !lien.hash || lien.pathname !== location.pathname) return;
       var cible = document.getElementById(lien.hash.slice(1));
-      if (cible) montrer(cible.classList.contains("repliable") ? cible.firstElementChild : cible);
+      if (cible) montrer(cible);
     });
     main.addEventListener("invalid", function (ev) { montrer(ev.target); }, true);
   }
@@ -160,5 +183,5 @@ var VigieVue = (function () {
       textes.faire.map(function (s) { return '<li>' + s + '</li>'; }).join('') + '</ol></details><p>' + textes.essaiAuto + '</p><button type="button" class="relire-station">' +
       textes.reessayer + '</button></section>';
   }
-  return { ranger: ranger, brancher: brancher, horsLigne: horsLigne };
+  return { ranger: ranger, brancher: brancher, horsLigne: horsLigne, montrer: montrer, retenir: retenir };
 })();

@@ -109,6 +109,7 @@ async function navigation(nav, largeur, theme, nombre) {
 
 async function verifier(nav, largeur, theme) {
   const { ctx, page, bloc, erreurs } = await simulation(nav, largeur, theme, 4);
+  await require("./vigie-ouvrir.cjs")(page);
   for (const fichier of ['accueil.html', 'reglages.html', 'etat-liaisons.html']) {
     await page.goto(base + '/vigie/' + fichier);
     await bloc.locator('.tabs').waitFor();

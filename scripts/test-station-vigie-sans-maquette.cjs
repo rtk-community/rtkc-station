@@ -11,7 +11,7 @@
 //     Système › Machine, rien de bloqué, changement depuis la carte « Mots de passe », rappel parti ;
 //   --page systeme-entretien : entretien et micrologiciel des récepteurs (maintenance, écoute,
 //     configuration, micrologiciel sur la doublure Septentrio, mesure et enregistrement de la position).
-// À chaque état : contrôle de style (chaque classe existe dans vigie.css ; chaque attribut style est
+// À chaque état : contrôle de style (chaque classe existe dans les feuilles de style de Vigie ; chaque attribut style est
 // recopié tel quel d'une maquette, catalogue station-reseau/tests/styles-maquettes-vigie.json ; couleurs
 // en var(--…), currentColor, transparent ou none seulement) et contrôle d'accessibilité (étiquettes,
 // noms des boutons, identifiants uniques, fenêtres nommées, contraste du texte, foyer visible au
@@ -26,7 +26,8 @@ const path = require('path');
 
 const RACINE = path.resolve(__dirname, '..');
 const SR = path.join(RACINE, 'c_port', 'station-reseau');
-const CLASSES = [...new Set([...fs.readFileSync(path.join(SR, 'vigie', 'vigie.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+const CLASSES = [...new Set([...['vigie.css', 'presentation.css']
+  .map(f => fs.readFileSync(path.join(SR, 'vigie', f), 'utf8')).join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
   .matchAll(/\.(-?[A-Za-z_][\w-]*)/g)].map((m) => m[1]))];
 const STYLES = JSON.parse(fs.readFileSync(path.join(SR, 'tests', 'styles-maquettes-vigie.json'), 'utf8')).styles;
 
@@ -71,7 +72,7 @@ function controleDansPage({ classes, styles }) {
   const els = zones.flatMap((z) => [z, ...z.querySelectorAll('*')]);
   const nom = (e) => '<' + e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + '>';
   for (const e of els) {
-    for (const c of e.classList) if (!C.has(c)) fautes.push('style : classe absente de vigie.css « ' + c + ' » ' + nom(e));
+    for (const c of e.classList) if (!C.has(c)) fautes.push('style : classe absente des feuilles de Vigie « ' + c + ' » ' + nom(e));
     const st = e.getAttribute('style');
     // (un attribut vide, posé par le navigateur lors des captures, n'applique rien)
     if (st !== null && st.trim() !== '' && !S.has(st) && !SN.has(norme(st))) fautes.push('style : attribut style absent des maquettes « ' + st + ' » ' + nom(e));
