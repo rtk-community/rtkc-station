@@ -712,6 +712,8 @@ typedef struct {
     uint64_t prev_bytes;
     int64_t first, last, last_ok;
     size_t ticks, alive;
+    uint64_t prev_sent, observed, received, sent;
+    size_t prev_sinks;
     int64_t gf[DISPO_GAPS], gs[DISPO_GAPS]; /* coupures : début (ms), durée (s) */
     size_t ng;
     int64_t down_s;
@@ -926,6 +928,8 @@ static void dispo_line(const dispo_acc *a, int64_t end, ge_ds *d)
     }
     if (ok && sj_set(o, "chain", sj_str(a->chain)) && sj_set(o, "day", sj_str(day)) &&
         sj_set(o, "from_ms", sj_i64(a->first)) && sj_set(o, "to_ms", sj_i64(end)) &&
+        sj_set(o, "observed_steps", sj_u64(a->observed)) && sj_set(o, "input_steps", sj_u64(a->received)) &&
+        sj_set(o, "sent_steps", sj_u64(a->sent)) &&
         sj_set(o, "expected", sj_i64(expected)) && sj_set(o, "alive", sj_u64(a->alive)) &&
         sj_set(o, "availability_pct", sj_f64(pct)) && sj_set(o, "down_s", sj_i64(a->down_s)) &&
         sj_set(o, "cuts", sj_u64(a->ng)) && sj_set(o, "gaps", g))
@@ -1603,16 +1607,38 @@ static void dispo_sample(st_vigie *v, int64_t now, const st_pipeline_status *ps,
             if (!a->chain) continue;
             v->n_dp++;
         }
+        int64_t previous = a->last;
         if (a->day != day) { /* minuit passé : le jour fermé est écrit, coupure en cours coupée à minuit */
             int64_t mid = day * 86400000LL;
             if (a->day < day && mid - a->last_ok > DISPO_GAP_MS) dispo_gap(a, a->last_ok, mid);
             dispo_line(a, mid - ST_VIGIE_STEP_MS, &d);
             int64_t lok = a->last_ok > mid ? a->last_ok : mid;
             *a = (dispo_acc){.chain = a->chain, .day = day, .has_prev = a->has_prev, .prev_bytes = a->prev_bytes,
+                             .prev_sinks = a->prev_sinks, .prev_sent = a->prev_sent,
                              .first = mid, .last = now, .last_ok = lok};
         }
         uint64_t bytes = 0;
         for (size_t i = 0; i < p->n_inputs; i++) bytes += p->inputs[i].bytes;
+        /* Paire de relevés successifs, aucune extrapolation en cas de trou.
+         * Les fichiers, sorties série et clients locaux ne valident jamais un envoi NTRIP. */
+        size_t sinks = 0;
+        uint64_t sent = 0;
+        for (size_t j = 0; j < p->n_outputs; j++) {
+            const st_output_status *o = &p->outputs[j];
+            if (!o->kind || strcmp(o->kind, "ntrip")) continue;
+            sinks++;
+            sent += o->bytes_sent;
+        }
+        int64_t elapsed;
+        if (sinks && sinks == a->prev_sinks && a->has_prev && bytes >= a->prev_bytes &&
+            sent >= a->prev_sent && !ckd_sub(&elapsed, now, previous) &&
+            elapsed >= ST_VIGIE_STEP_MS / 2 && elapsed < 3 * ST_VIGIE_STEP_MS / 2) {
+            a->observed++;
+            a->received += bytes > a->prev_bytes;
+            a->sent += sent > a->prev_sent;
+        }
+        a->prev_sinks = sinks;
+        a->prev_sent = sent;
         bool alive = a->has_prev && bytes > a->prev_bytes;
         a->has_prev = true;
         a->prev_bytes = bytes;
@@ -1820,6 +1846,8 @@ typedef struct {
     char *chain;
     char day[11];
     int64_t from, to, alive, down_s;
+    uint64_t observed, received, sent;
+    bool overlap;
     size_t cuts;
     bool has_longest;
     int64_t lf, ls;
@@ -1835,7 +1863,7 @@ static int cmp_dday(const void *x, const void *y)
 /* Ajoute (ou fusionne) une ligne de jour : plusieurs lignes du même jour (redémarrage) se fusionnent,
  * l'arrêt entre deux comptant comme une coupure. */
 static bool dday_add(dday **v, size_t *n, const char *chain, const char *day, int64_t from, int64_t to, int64_t alive,
-                     int64_t down_s, size_t cuts, const sj *gaps)
+                     int64_t down_s, size_t cuts, const sj *gaps, uint64_t observed, uint64_t received, uint64_t sent)
 {
     dday *e = nullptr;
     for (size_t k = 0; k < *n && !e; k++)
@@ -1850,6 +1878,7 @@ static bool dday_add(dday **v, size_t *n, const char *chain, const char *day, in
         snprintf(e->day, sizeof e->day, "%s", day);
         (*n)++;
     } else {
+        if (from <= e->to && to >= e->from) e->overlap = true;
         int64_t a = e->to < from ? e->to : to, b = e->to < from ? from : e->from;
         if (b - a > DISPO_GAP_MS) {
             e->down_s += (b - a) / 1000;
@@ -1862,6 +1891,11 @@ static bool dday_add(dday **v, size_t *n, const char *chain, const char *day, in
         }
         if (from < e->from) e->from = from;
         if (to > e->to) e->to = to;
+    }
+    if (observed <= (uint64_t)(to - from) / ST_VIGIE_STEP_MS + 1 && received <= observed && sent <= observed) {
+        e->observed += observed;
+        e->received += received;
+        e->sent += sent;
     }
     e->alive += alive;
     e->down_s += down_s;
@@ -1913,6 +1947,19 @@ static bool dispo_line_sane(int64_t f, int64_t t, int64_t alive, int64_t down_s,
     return true;
 }
 
+/* Un pas sans octets peut être normal à basse cadence. Le taux historique
+ * reste inchangé. Les nouveaux compteurs portent sur la fenêtre UTC entière. */
+static sj *continuity(uint64_t window, uint64_t observed, uint64_t received, uint64_t sent)
+{
+    if (observed > window) observed = received = sent = 0;
+    sj *o = sj_obj();
+    if (o && sj_set(o, "step_s", sj_u64(ST_VIGIE_STEP_MS / 1000)) &&
+        sj_set(o, "observed_steps", sj_u64(observed)) && sj_set(o, "unknown_steps", sj_u64(window - observed)) &&
+        sj_set(o, "input_steps", sj_u64(received)) && sj_set(o, "sent_steps", sj_u64(sent))) return o;
+    sj_free(o);
+    return nullptr;
+}
+
 sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
 {
     uint64_t kd = keep_days_of(&v->s), nd = days < 1 ? 1 : days > kd ? kd : days;
@@ -1936,7 +1983,11 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
         char dd[11];
         memcpy(dd, dy, 10);
         dd[10] = 0;
-        ok = cc && dday_add(&dv, &n, cc, dd, f, t, al, ds, (size_t)cu, sj_get(l, "gaps"));
+        uint64_t observed = 0, received = 0, sent = 0;
+        if (!sj_as_u64(sj_get(l, "observed_steps"), &observed) ||
+            !sj_as_u64(sj_get(l, "input_steps"), &received) || !sj_as_u64(sj_get(l, "sent_steps"), &sent))
+            observed = received = sent = 0; /* ancien historique */
+        ok = cc && dday_add(&dv, &n, cc, dd, f, t, al, ds, (size_t)cu, sj_get(l, "gaps"), observed, received, sent);
         free(cc);
     }
     /* Jour en cours, en mémoire. */
@@ -1953,7 +2004,8 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
                 break;
             }
         }
-        ok = g && dday_add(&dv, &n, a->chain, dd, a->first, a->last, (int64_t)a->alive, a->down_s, a->ng, g);
+        ok = g && dday_add(&dv, &n, a->chain, dd, a->first, a->last, (int64_t)a->alive, a->down_s, a->ng, g,
+                           a->observed, a->received, a->sent);
         sj_free(g);
     }
     sj_free(lines);
@@ -1962,6 +2014,7 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
     ok = o && chains;
     for (size_t k = 0; ok && k < n;) {
         size_t e = k;
+        uint64_t observed = 0, received = 0, sent = 0;
         int64_t alive = 0, expected = 0, down = 0;
         size_t cuts = 0;
         bool hl = false;
@@ -1971,6 +2024,11 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
         for (; e < n && !strcmp(dv[e].chain, dv[k].chain); e++) {
             const dday *x = &dv[e];
             int64_t ex = (x->to - x->from) / ST_VIGIE_STEP_MS + 1;
+            if (!x->overlap && x->from >= since && x->to <= now_ms) {
+                observed += x->observed;
+                received += x->received;
+                sent += x->sent;
+            }
             alive += x->alive;
             expected += ex < 1 ? 1 : ex;
             down += x->down_s;
@@ -1990,6 +2048,7 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
         double pct = round((double)alive / (double)(expected < 1 ? 1 : expected) * 10000.0) / 100.0;
         sj *c = ok ? sj_obj() : nullptr;
         ok = c && sj_set(c, "id", sj_str(dv[k].chain)) && sj_set(c, "availability_pct", sj_f64(pct > 100 ? 100 : pct)) &&
+             sj_set(c, "continuity", continuity((uint64_t)(now_ms - since) / ST_VIGIE_STEP_MS, observed, received, sent)) &&
              sj_set(c, "down_s", sj_i64(down)) && sj_set(c, "cuts", sj_u64(cuts)) &&
              sj_set(c, "longest", longest_json(hl, lf, ls)) && sj_set(c, "days", days_a);
         if (ok) {
