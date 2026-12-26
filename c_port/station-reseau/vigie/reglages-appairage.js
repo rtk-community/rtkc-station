@@ -2,8 +2,8 @@
 // Interface Vigie de la Station C : onglet « Réglages », sous-onglet « Appairage ». Design : dessins
 // reglages-appairage.html (demande en attente), -debut (pas encore relié), -refuse (refusée), -relie
 // (reliée) ; générateur appairage.py. Une seule page : l'état affiché est celui de la Station.
-//   - Demande en cours : /api/vigie/reglages (pairing.flow : code, chaînes, temps restant ; avec une
-//     session) puis POST /api/pairing/poll toutes les 3 s (pending, refused, expired, done…).
+//   - Demande en cours : /api/vigie/reglages (pairing.flow : code, chaînes, temps restant,
+//     en accès local autorisé ou avec une session), puis POST /api/pairing/poll toutes les 3 s.
 //   - Ce que voit le hub : ce que la station envoie avec la demande (pairing.previews, calculé par
 //     la Station comme pour la vraie demande : position arrondie à 0,01°, récepteur, point de
 //     montage proposé), le nom et la version de la station. L'adresse vue par le hub n'est connue

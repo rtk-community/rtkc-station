@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Station en service, sans matériel. Utiliser test-detection-service (réseau isolé)."""
 from contextlib import ExitStack, contextmanager
+import errno
+import termios
 import gzip
 import http.client
 import json
@@ -41,10 +43,9 @@ def msm7(utc):
     return paquet + crc.to_bytes(3, "big")
 
 
-def terminal(nom, alias=None):
+def terminal(nom, alias=None, lecteur=False):
     maitre, esclave = pty.openpty()
     pile.callback(os.close, maitre)
-    pile.callback(os.close, esclave)
     tty.setraw(esclave)
     os.set_blocking(maitre, False)
     chemin = ident / nom
@@ -54,6 +55,14 @@ def terminal(nom, alias=None):
         chemin.symlink_to("../../" + alias)
     else:
         chemin.symlink_to(cible)
+    if lecteur:
+        pile.callback(os.close, esclave)
+        t = termios.tcgetattr(esclave)
+        t[4] = t[5] = termios.B460800
+        termios.tcsetattr(esclave, termios.TCSANOW, t)
+        lecteurs[chemin] = (esclave, termios.tcgetattr(esclave))
+    else:
+        os.close(esclave)
     ports[chemin] = (maitre, cible)
     return chemin
 
@@ -61,7 +70,16 @@ def terminal(nom, alias=None):
 def silence():
     prets, _, _ = select.select([caster, *(m for m, _ in ports.values())], [], [], 0)
     assert caster not in prets, "connexion au caster factice"
-    assert not prets, ("octets écrits sur un port", prets)
+    for fd in prets:
+        try:
+            octets = os.read(fd, 4096)
+        except OSError as e:
+            if e.errno != errno.EIO:
+                raise
+        else:
+            assert not octets, ("octets écrits sur un port", fd, octets[:20])
+    for fd, avant in lecteurs.values():
+        assert termios.tcgetattr(fd) == avant, "port d'un autre programme modifié"
 
 
 def api(route):
@@ -148,7 +166,13 @@ def detection(chemin, etat):
         silence()
         liste = api("vigie")["detectes"]
         if liste:
-            d, = liste
+            for occupe in (x for x in liste if Path(x["path"]) in lecteurs and x["state"] != "probing"):
+                assert occupe["reason"] == "busy", occupe
+            autres = [x for x in liste if Path(x["path"]) not in lecteurs]
+            if not autres:
+                time.sleep(.1)
+                continue
+            d, = autres
             assert d["path"] == str(chemin), d
             if d["state"] == etat:
                 assert ecoute and d["observations"] and d["format"] == "rtcm" and d["baud"] == 115200, d
@@ -224,9 +248,11 @@ with tempfile.TemporaryDirectory() as dossier, ExitStack() as pile:
         chemin.mkdir(parents=True)
     (classe / "console/active").write_text("tty0 ttyAMA0\n")
     (classe / "ttyUSB7/device/driver").symlink_to("option")
-    ports = {}
+    ports, lecteurs = {}, {}
     exclus = {terminal("usb-console", "ttyAMA0"), terminal("usb-modem", "ttyUSB7"),
               terminal("usb-bluetooth", "rfcomm0")}
+    lecteur = terminal("usb-FTDI_00-if00", lecteur=True)
+    exclus.add(lecteur)
     a = terminal("usb-u-blox_simule_A-if00")
     caster = pile.enter_context(socket.socket())
     caster.bind(("127.0.0.1", 2101))
@@ -261,6 +287,22 @@ with tempfile.TemporaryDirectory() as dossier, ExitStack() as pile:
     with station(2, b) as service:
         detection(b, "to_configure")
         controle(destination, attendues)
+        # Journée ouverte, à la cadence GPS de 30 s. La lecture de la vigie ne
+        # publie rien et ne confond pas cette période avec celles de la veille.
+        assert api("vigie")["recording_days"] == []
+        debut = int(time.time()) // 86400 * 86400
+        trames = b"".join(msm7(debut + 12 + j * 30) for j in range(4))
+        assert os.write(ports[a][0], trames) == len(trames)
+        fin = time.monotonic() + 15
+        while not (jours := api("vigie")["recording_days"]):
+            assert time.monotonic() < fin, "journée ouverte absente"
+            time.sleep(.1)
+        jour, = jours
+        assert (jour["pipeline"], jour["index"], jour["start_ms"]) == ("base", 0, debut * 1000), jour
+        assert 1 <= jour["epochs"] <= 4, jour
+        courant = destination / time.strftime("%Y%m%d", time.gmtime(debut))
+        assert any(courant.glob(".spool-*.rtcm"))
+        assert not list(courant.glob("*_MO.rnx*"))
         time.sleep(3)  # dépasser le délai de relance de l'ajout automatique
         assert service.poll() is None
         assert len(api("settings")["pipelines"]) == 1

@@ -4,6 +4,7 @@
 #define _XOPEN_SOURCE 700
 #include "station/st_hotplug.h"
 
+#include <dirent.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <errno.h>
@@ -160,6 +161,12 @@ const char *st_hotplug_model_hint(const char *label)
     return nullptr;
 }
 
+bool st_hotplug_native_label(const char *label)
+{
+    const char *m = st_hotplug_model_hint(label);
+    return m && (!strcmp(m, "u-blox") || !strcmp(m, "Septentrio"));
+}
+
 bool st_hotplug_native_usb(const char *label, const char *target)
 {
     const char *m = st_hotplug_model_hint(label);
@@ -269,7 +276,9 @@ struct st_hotplug {
     /* écoute en cours */
     detected d;
     size_t baud_i, n_bauds;
-    const uint32_t *bauds;
+    uint32_t bauds[8];
+    struct termios original;
+    bool restore_terminal;
     int fd;
     uint8_t *buf;
     size_t blen, threshold;
@@ -407,12 +416,6 @@ static bool used(const st_config *cfg, const entry *e)
     return false;
 }
 
-static bool native_label(const char *label)
-{
-    const char *m = st_hotplug_model_hint(label);
-    return m && (!strcmp(m, "u-blox") || !strcmp(m, "Septentrio"));
-}
-
 static bool same_device(const char *a, const char *b)
 {
     ge_ds x = {0}, y = {0};
@@ -514,8 +517,8 @@ static void next_entry(st_hotplug *h)
         }
         /* Une nouvelle Station essaie également les autres vitesses sur
          * ttyACM. Seuls les USB natifs identifiés se passent de ce balayage. */
-        bool native = h->initial ? native_label(e->label) : st_hotplug_native_usb(e->label, e->target);
-        h->bauds = BAUDS;
+        bool native = h->initial ? st_hotplug_native_label(e->label) : st_hotplug_native_usb(e->label, e->target);
+        memcpy(h->bauds, BAUDS, sizeof BAUDS);
         h->n_bauds = native ? 1 : 7;
         h->baud_i = 0;
         h->last = (st_sniff){0};
@@ -536,6 +539,10 @@ static void close_port(st_hotplug *h)
     if (h->fd >= 0) {
         /* Sur un pseudo-terminal, l'autre extrémité encore ouverte peut
          * conserver TIOCEXCL. La libérer avant de rendre le verrou. */
+        if (h->restore_terminal) {
+            (void)tcsetattr(h->fd, TCSANOW, &h->original);
+            h->restore_terminal = false;
+        }
         (void)ioctl(h->fd, TIOCNXCL);
         close(h->fd);
         h->fd = -1;
@@ -574,8 +581,8 @@ static void result(st_hotplug *h, bool has_baud)
 {
     detected *d = &h->d;
     d->format = st_hotplug_classify(&h->last, &d->observations);
-    d->has_baud = has_baud;
-    d->baud = has_baud ? h->bauds[h->baud_i] : 0;
+    d->has_baud = has_baud || h->n_bauds == 1;
+    d->baud = has_baud ? h->bauds[h->baud_i] : d->has_baud ? 115200 : 0;
     free(d->message);
     ge_ds m = {0};
     if (!d->observations) {
@@ -689,8 +696,72 @@ static void on_read(evutil_socket_t fd, short what, void *arg)
     if (!n || h->blen >= h->threshold) classify(h, !n);
 }
 
+/* ---- holders ----------------------------------------------------------------------------- */
+void st_rx_holders(const char *device, ge_ds *who)
+{
+    char target[PATH_MAX];
+    if (!realpath(device, target)) return;
+    DIR *d = opendir("/proc");
+    if (!d) return;
+    pid_t me = getpid();
+    struct dirent *de;
+    size_t count = 0;
+    while ((de = readdir(d))) {
+        char *end;
+        errno = 0;
+        unsigned long pid = strtoul(de->d_name, &end, 10);
+        if (!de->d_name[0] || *end || errno || pid > UINT32_MAX || de->d_name[0] == '+' || de->d_name[0] == '-' ||
+            (de->d_name[0] == '0' && de->d_name[1]))
+            continue;
+        if ((pid_t)pid == me) continue;
+        char fdp[64];
+        snprintf(fdp, sizeof fdp, "/proc/%lu/fd", pid);
+        DIR *fds = opendir(fdp);
+        if (!fds) continue;
+        bool held = false;
+        struct dirent *fe;
+        while (!held && (fe = readdir(fds))) {
+            char lp[128], l[PATH_MAX + 1];
+            if (snprintf(lp, sizeof lp, "%s/%s", fdp, fe->d_name) >= (int)sizeof lp) continue;
+            ssize_t k = readlink(lp, l, PATH_MAX);
+            if (k < 0) continue;
+            l[k] = 0;
+            held = !strcmp(l, target);
+        }
+        closedir(fds);
+        if (!held) continue;
+        char cp[64];
+        snprintf(cp, sizeof cp, "/proc/%lu/comm", pid);
+        ge_ds name = {0};
+        FILE *f = fopen(cp, "r");
+        if (f) {
+            char tmp[256];
+            size_t k = fread(tmp, 1, sizeof tmp, f);
+            fclose(f);
+            if (ge_utf8_valid(tmp, k)) {
+                ge_sv t = ge_sv_trim(ge_sv_of(tmp, k));
+                ge_ds_catn(&name, t.p, t.n);
+            }
+        }
+        if (count++) ge_ds_cat(who, ", ");
+        st_ds_printf(who, "%.*s (%lu)", (int)name.len, name.s ? name.s : "", pid);
+        ge_ds_free(&name);
+    }
+    closedir(d);
+}
+
+static bool reader_active(const char *device)
+{
+    ge_ds readers = {0};
+    st_rx_holders(device, &readers);
+    bool busy = readers.oom || readers.len;
+    ge_ds_free(&readers);
+    return busy;
+}
+
 static int open_port(const entry *e)
 {
+    if (reader_active(e->target)) return -EBUSY;
     int fd = open(e->target, O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) return -errno;
     struct stat st;
@@ -700,6 +771,10 @@ static int open_port(const entry *e)
     }
     /* L'ordre compte. Même TIOCEXCL n'est pas permis si le propriétaire
      * du terminal détient déjà le verrou. */
+    if (reader_active(e->target)) {
+        close(fd);
+        return -EBUSY;
+    }
     if (flock(fd, LOCK_EX | LOCK_NB) || ioctl(fd, TIOCEXCL)) {
         int error = errno;
         close(fd);
@@ -708,17 +783,19 @@ static int open_port(const entry *e)
     return fd;
 }
 
-static int set_baud(int fd, uint32_t baud)
+int st_serial_listen_baud(int fd, uint32_t baud)
 {
     speed_t sp;
     switch (baud) {
     case 9600: sp = B9600; break;
+    case 19200: sp = B19200; break;
     case 38400: sp = B38400; break;
     case 57600: sp = B57600; break;
     case 115200: sp = B115200; break;
     case 230400: sp = B230400; break;
     case 460800: sp = B460800; break;
-    default: sp = B921600; break;
+    case 921600: sp = B921600; break;
+    default: return EINVAL;
     }
     struct termios t;
     if (tcgetattr(fd, &t)) return errno;
@@ -750,6 +827,28 @@ static void probe_baud(st_hotplug *h)
             return;
         }
         h->fd = fd;
+        if (tcgetattr(fd, &h->original)) {
+            probe_error(h, "lecture", errno);
+            return;
+        }
+        h->restore_terminal = true;
+        if (h->initial && h->n_bauds > 1) {
+            /* Un adaptateur libre est d'abord écouté à sa vitesse actuelle.
+             * Conserver l'ordre des autres essais et ne rien modifier en sortant. */
+            static const speed_t speeds[] = {B115200, B460800, B921600, B230400, B38400, B57600, B9600};
+            speed_t original = cfgetospeed(&h->original);
+            if (original == B19200) {
+                memmove(h->bauds + 1, h->bauds, sizeof BAUDS);
+                h->bauds[0] = 19200;
+                h->n_bauds++;
+            }
+            for (size_t i = 0; i < sizeof speeds / sizeof *speeds; i++) {
+                if (original != speeds[i]) continue;
+                memmove(h->bauds + 1, h->bauds, i * sizeof *h->bauds);
+                h->bauds[0] = BAUDS[i];
+                break;
+            }
+        }
         h->buf = malloc(h->initial ? MAX_BYTES : CLASSIFY_BYTES);
         h->rd = event_new(h->base, fd, EV_READ | EV_PERSIST, on_read, h);
         if (!h->buf || !h->rd || event_add(h->rd, nullptr)) {
@@ -757,7 +856,11 @@ static void probe_baud(st_hotplug *h)
             return;
         }
     }
-    int err = set_baud(h->fd, h->bauds[h->baud_i]);
+    if (h->baud_i && reader_active(h->ents[h->cur].target)) {
+        probe_error(h, "écoute", EBUSY);
+        return;
+    }
+    int err = st_serial_listen_baud(h->fd, h->bauds[h->baud_i]);
     if (!err && h->baud_i && tcflush(h->fd, TCIFLUSH)) err = errno;
     if (err) {
         probe_error(h, "réglage", err);
@@ -796,7 +899,7 @@ static void select_receiver(st_hotplug *h)
         if (!d->observations) continue;
         if (!first)
             first = d;
-        else if (!native_label(first->label) || !native_label(d->label) || !same_device(first->label, d->label))
+        else if (!st_hotplug_native_label(first->label) || !st_hotplug_native_label(d->label) || !same_device(first->label, d->label))
             several = true;
     }
     if (!first) return;

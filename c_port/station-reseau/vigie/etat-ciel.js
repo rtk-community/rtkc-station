@@ -284,7 +284,9 @@
       return '<tr><td class="m">' + esc(k) + '</td><td class="m">' + esc(Vigie.nombre(E.nb(v.count) || 0, lg)) + '</td><td class="m">' +
         esc(E.nb(v.last_ms) === null ? "—" : t.ilYa(Math.max(0, Math.round((now - v.last_ms) / 1000)))) + "</td></tr>";
     }), 320) : '<p style="margin:0;font-size:13px;color:var(--ink2)">' + esc(t.aucunRtcm) + "</p>";
-    o.push(E.card("cast", t.rtcm, "", rtcm, "c6"));
+    var diffuse = E.diffusions(p).some(function (x) { return E.ACTIVES[x.state] && x.bytes_sent > 0; });
+    var titre = diffuse ? t.rtcm : lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver";
+    o.push(E.card("cast", titre, "", rtcm, "c6"));
     var reste = rows.slice(PREMIERS);
     if (reste.length) { o.push(E.card("chip", t.autres, t.autresMeta(reste.length), E.tbl(t.cols, reste, 600), "c12")); }
     return '<div class="g">' + o.join("") + "</div>";

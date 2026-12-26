@@ -29,11 +29,21 @@ accord, relisez l'aperçu avant de confirmer à nouveau.
 
 Une Station neuve écoute les ports série disponibles. Elle ajoute le premier récepteur
 qui fournit les observations attendues et redémarre pour enregistrer les mesures au format
-RINEX 3.04. Si vous connaissez déjà la position, indiquez-la dans la page. Sinon,
+RINEX 3.04, un fichier par jour au pas de 30 secondes. Si vous connaissez déjà la position,
+indiquez-la dans la page. Sinon,
 suivez l'avancement sur l'Accueil. Quand le fichier de 24 h est prêt, téléchargez-le,
 envoyez-le à l'IGN et collez le rapport dans la Station. Vérifiez la position avant
 de configurer les sorties. La Station n'envoie aucune correction tant que vous
 n'avez pas configuré de diffusion.
+
+**Position approximative.** Sans position déclarée, la Station peut relayer la position
+calculée par le récepteur dans un message RTCM 1005 ou 1006. Les rovers peuvent alors
+être décalés de plusieurs mètres, même avec une solution annoncée comme centimétrique.
+Cette position peut aussi changer après une coupure de courant. L’avertissement de
+l’Accueil et du formulaire d’ajout du caster laisse l’envoi actif. Si le récepteur ne
+fournit aucun de ces messages et qu’aucune position n’est déclarée, les rovers ne
+peuvent pas utiliser les corrections. Ouvrez **Réglages › Récepteur › Position**,
+saisissez les coordonnées ou collez le rapport, vérifiez les valeurs puis confirmez.
 
 Pour un récepteur supplémentaire ou une entrée TCP, ouvrez **Réglages › Station**.
 Cette page remplace l'ancienne commande `--add-receiver`. Si le conteneur conserve
@@ -46,25 +56,38 @@ les signaux DTR et RTS sur certains matériels.
 ### Régler le récepteur depuis l’Accueil
 
 La Station écoute le récepteur sans lui envoyer de commande. S’il fournit déjà
-des mesures, elle conserve ses réglages. Sinon, cliquez sur **Régler le récepteur**.
+des mesures, elle conserve ses réglages. Sinon, vérifiez d’abord si le récepteur
+utilise une position fixe. Le réglage automatique peut la remplacer, notamment sur
+les UM980, UM982 et mosaic. Pour la conserver, utilisez **Système › Entretien**.
+Si vous souhaitez remplacer les réglages, cliquez sur **Régler le récepteur**.
 Gardez l’Accueil ouvert. Si la Station redémarre pour ajouter le récepteur,
 le réglage reprend sur cette page sans second clic.
 
 Après votre clic, la Station écoute à nouveau puis interroge le récepteur pour
-identifier son modèle. Elle vous demande de préciser le port ou la vitesse
-uniquement en cas de doute. Un mosaic peut aussi demander un nom d’utilisateur.
+identifier son modèle. Elle cherche la vitesse d’écoute sans modifier la vitesse
+du récepteur. Si le port reste ambigu, précisez-le. Pour un u-blox sur UART à
+moins de 115 200 bauds, branchez le récepteur directement en USB. Un mosaic
+peut demander ses identifiants. Sur UM980, UM982 et mosaic, la Station
+interrompt le réglage si elle détecte une position fixe ou si elle ne peut
+pas confirmer le mode du récepteur.
 
 Le profil conseillé active les mesures brutes à 1 Hz sur les u-blox F9P et X20P,
 ou les messages RTCM MSM7 sur les UM980, UM982 et mosaic. Il ne fixe aucune
-coordonnée. La Station attend de recevoir les mesures avant d’enregistrer le
-réglage dans le récepteur.
+coordonnée. La Station attend les mesures pendant une minute au maximum avant
+d’enregistrer le réglage dans le récepteur. Elle reprend la lecture à la fin
+de l’opération, même si vous fermez la page.
+
+Si les mesures arrivent plus tard ou après une interruption, choisissez
+**Enregistrer dans le récepteur** sur l’Accueil. La Station vérifie à nouveau
+les mesures avant de demander l’enregistrement. En attendant, les réglages
+temporaires peuvent être perdus si le récepteur est éteint.
 
 Sur u-blox, **Revenir aux réglages d’avant** est disponible si la Station a pu
 lire et sauvegarder toutes les valeurs concernées avant l’envoi. Les autres
 modèles ne disposent pas de cette sauvegarde automatique.
 
 En cas d’échec ou de modèle inconnu, suivez le lien vers **Système › Entretien**.
-Si un récepteur cesse d’émettre, l’Accueil indique lequel et depuis quand.
+Si un récepteur cesse d’émettre, l’Accueil indique lequel et, si elle la connaît, l’heure de la dernière donnée.
 Vérifiez d’abord son câble. Ce parcours a été essayé sur simulateur uniquement.
 
 ### Accès à la page
@@ -77,9 +100,11 @@ Vous pouvez ensuite cocher « Demander un mot de passe aussi sur le réseau loca
 Les identifiants SSH restent ceux de la machine.
 
 La page utilise HTTP. Gardez les sauvegardes contenant des mots de passe sur un réseau
-de confiance. Si un relais remplace l'adresse du visiteur par une adresse locale sans
-signaler le transfert, la Station peut croire que la demande vient du réseau local.
-Dans ce cas, activez la protection locale avant de permettre l'accès par ce relais.
+de confiance. Docker ou un relais silencieux peut remplacer l’adresse du visiteur
+par une adresse locale. Ce visiteur peut alors administrer la Station et télécharger
+les mots de passe, même si vous avez déjà choisi un mot de passe pour la page.
+Fermez cet accès avant une mise à jour et vérifiez que la protection locale est active
+avant de le rouvrir.
 
 ### Docker et retour à une ancienne version
 

@@ -187,8 +187,10 @@ async function navigateur() {
 async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
   const ctx = await nav.newContext({ viewport: { width: largeur, height: 900 }, locale: langue === 'fr' ? 'fr-FR' : 'en-GB', timezoneId: 'Europe/Paris', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
-  const [nom, val] = st.cookie.split('=');
-  await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
+  if (st.cookie) {
+    const [nom, val] = st.cookie.split('=');
+    await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
+  }
   const pr = await ctx.newPage();
   await require("./vigie-ouvrir.cjs")(pr);
   pr.fautes = [];
@@ -258,7 +260,7 @@ async function retenir(pr, chemin, clic) {
 }
 
 async function brouillons(pr, b, k) {
-  const titre = b.locator('main div.ph'), message = b.locator('main [role=status]').first();
+  const titre = b.locator('main div.ph'), message = b.locator('main [role=status]:not(:empty)');
   const point = b.locator('[data-form="sortie"] [data-f="mountpoint"]');
   await b.locator('[data-edit]').first().click();
   await point.fill('ESSAI3');
@@ -304,6 +306,7 @@ async function premierEnregistrement(nav, st) {
     const pr = await ouvrir(nav, st, { largeur, langue });
     const set = await st.lire('/api/settings'), envois = [];
     const q = set.pipelines.filter(x => !x.derived)[rang];
+    q.station = { ...q.station, has_position: rang === 1 };
     q.outputs = q.outputs.filter(x => x.kind !== 'file' && x.kind !== 'rinex').map((x, index) => ({ ...x, index }));
     await pr.route('**/api/**', r => {
       const req = r.request(), chemin = new URL(req.url()).pathname;
@@ -331,8 +334,8 @@ async function premierEnregistrement(nav, st) {
     await sauver.click();
     await b.getByText(langue === 'fr' ? 'fichiers RINEX' : 'RINEX files', { exact: true }).waitFor();
     eq(envois, [['POST', '/api/settings/apply', { change: {
-      op: 'recording_set', pipeline: q.id, kind: 'rinex', version: '4.02', period: 'hourly',
-      interval_s: 1, keep_days: 30, gzip: true, hatanaka: false, marker: null, dir: null, push: null
+      op: 'recording_set', pipeline: q.id, kind: 'rinex', version: rang ? '4.02' : '3.04', period: rang ? 'hourly' : 'daily',
+      interval_s: rang ? 1 : 30, keep_days: 30, gzip: true, hatanaka: false, marker: null, dir: null, push: null
     } }]], page + ' : un seul ajout avec les valeurs proposées et le bon récepteur');
     eq(await preparer.count(), 0, page + ' : aucun ajout proposé pour un enregistrement existant');
     await sansFaute(pr, page + ' premier enregistrement');
@@ -379,7 +382,7 @@ async function messagesRtcm(nav, st) {
   ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'RTCM : pas de débordement à 390 px');
   await form.locator('[data-f="name"]').fill('Essai');
   eq(await enregistrer(2), [sorties[2].keep_types, sorties[2].drop_types], 'RTCM : ordre et doublons inchangés si on renomme');
-  ok((await b.locator('[role=status]').first().innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
+  ok((await b.locator('main .save [role=status]').innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
   await modifier(2).click();
   await caseDe(1005).check();
   ok(!(await caseDe(1006).isChecked()) && await caseDe(4089).isChecked(), 'RTCM : aucune autre case ne change');
@@ -634,7 +637,7 @@ async function brouillonDonnees(pr, st, initial) {
   ok(bloque, 'Données : second envoi bloqué pendant le premier');
   ok(await duree.evaluate(champ => champ === document.activeElement), 'Données : la durée conserve le focus');
   ok((await message.innerText()).includes('restent à enregistrer'), 'Données : aucune annonce de succès pour la nouvelle saisie');
-  const compteur = b.locator('main .save > span');
+  const compteur = b.locator('main .save > div > span');
   eq(await compteur.innerText(), '2 changements à enregistrer.', 'Données : les deux saisies restent à enregistrer après relecture');
   await sauver.click();
   await message.filter({ hasText: 'Enregistré.' }).waitFor();
@@ -907,7 +910,7 @@ async function master(nav, a) {
   } finally { st.arreter(); st.nettoyer(); }
 }
 
-(async () => {
+if (require.main === module) (async () => {
   const a = args();
   const nav = await navigateur();
   try {
@@ -935,3 +938,5 @@ async function master(nav, a) {
     console.log(`${a.page} : ${n} vérifications, tout est bon`);
   } finally { await nav.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });
+
+module.exports = { FauxHub, Station, ouvrir, aller, navigateur, saisir };

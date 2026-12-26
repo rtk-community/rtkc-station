@@ -143,6 +143,9 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     // Tableau : fichiers d'aujourd'hui, un par ligne, avec leur récepteur et leur taille.
     const fic = section('Fichiers');
     const lignes = fic.locator('tr[data-ligne]');
+    eq(await fr.locator('#enr-periode').inputValue(), '1', 'les sept derniers jours au premier affichage');
+    eq(await lignes.count(), Math.min(200, tous.filter(x => x.d >= jourUtc(Date.now() - 6 * 86400e3)).length), 'tableau initial, hier inclus');
+    await fr.locator('#enr-periode').selectOption('0');
     const aujF = tous.filter((x) => x.d === auj);
     eq(await lignes.count(), Math.min(200, aujF.length), 'tableau : une ligne par fichier d\'aujourd\'hui');
     ok(aujF.length > 0, 'la Station d\'essai a enregistré des fichiers aujourd\'hui (' + aujF.length + ')');
@@ -176,7 +179,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     ok((await dep.innerText()).includes('Désactivé : envoi vers le dépôt'), 'dépôt : « Désactivé » (aucun envoi réglé)');
 
     eq(await dep.locator('a[href="reglages-avance.html"]').count(), 0, 'dépôt : aucun renvoi vers un formulaire absent');
-    ok((await dep.innerText()).includes('station.toml') && (await dep.innerText()).includes('rclone'), 'dépôt : réglage et outil indiqués');
+    ok((await dep.innerText()).includes('copie de vos fichiers RINEX') && !/station\.toml|rclone|push/.test(await dep.innerText()), 'dépôt : objectif de la sauvegarde, sans jargon');
 
     // Choix du récepteur : la page du récepteur.
     const dernier = chs.length;
@@ -366,7 +369,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await pr.route('**/api/records', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"partial":false,"recordings":[]}' }));
     await ouvrir('enregistrements.html');
     ok((await section('Fichiers').innerText()).includes('Désactivé : enregistrement RINEX'), 'fichiers : « Désactivé » quand aucune sortie n\'enregistre');
-    ok(/^(reglages\.html|\/#reglages)$/.test(await section('Fichiers').locator('a.va').getAttribute('href')), 'fichiers « Désactivé » : lien vers les réglages du récepteur 1');
+    ok(/^reglages\.html#enregistrement$/.test(await section('Fichiers').locator('a.va').getAttribute('href')), 'fichiers « Désactivé » : lien vers les réglages du récepteur 1');
     await pr.unroute('**/api/records');
     const vide = { partial: false, recordings: [{ pipeline: id1, index: 0, kind: 'rtcm', label: 'fichiers', dir: './archives', size: 0, days: [], unavailable: false, keep_days: 30 }] };
     await pr.route('**/api/records', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(vide) }));

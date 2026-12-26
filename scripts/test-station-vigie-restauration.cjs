@@ -104,7 +104,7 @@ async function boutons(nav) {
     await ouvrir(COMPLET);
     let t = await texte(main);
     for (const x of ['Vérifiez avant de restaurer', 'Fichier de la Station du 20 déc. 2026. Rien n\'a encore changé. Rien à compléter.', 'Base du Verger', '46,500000000° · 2,500000000°', '210,0000 m', '1,2500 m', 'RGF93 v2b', 'TRM57971.00 NONE',
-      'u-blox ZED-F9P · 115200', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
+      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
       'deux bases sous le même nom faussent les rovers', 'environ 20 s sans diffusion']) ok(t.includes(x), '20 aperçu Station : « ' + x + ' »');
     eq(await main.locator('section.p h2').allInnerTexts(), ['Repris', 'Non repris'], '20 rien à compléter : la carte disparaît');
     ok(await main.locator('section.p').first().evaluate((e) => e.classList.contains('c12')), '20 rien à compléter : « Repris » prend toute la largeur');

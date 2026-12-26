@@ -314,6 +314,8 @@ var SM = (function () {
       tropGros: "envoi refusé : fichier trop volumineux, ou session terminée (rechargez la page et connectez-vous de nouveau)",
       loginT: "Se connecter à la station",
       loginX: "Mot de passe de la station : il n'est demandé qu'une fois sur cet appareil, jusqu'à « Se déconnecter » (en haut à droite).",
+      setupT: "Choisir un mot de passe",
+      setupX: "Ce mot de passe permettra de vous connecter à la station.",
       resetT: "Nouveau mot de passe de la station",
       resetX: "Lien à usage unique, valable 30 minutes. Tous les appareils connectés seront déconnectés.",
       codes: {
@@ -336,6 +338,8 @@ var SM = (function () {
       tropGros: "upload refused: file too large, or session ended (reload the page and sign in again)",
       loginT: "Sign in to the station",
       loginX: "Station password: it is only asked once on this device, until \"Sign out\" (top right).",
+      setupT: "Choose a password",
+      setupX: "Use this password to sign in to the station.",
       resetT: "New station password",
       resetX: "Single-use link, valid for 30 minutes. All signed-in devices will be signed out.",
       codes: {
@@ -357,7 +361,7 @@ var SM = (function () {
 
   // ---- Fenêtre du mot de passe : connexion, nouveau mot de passe
   // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login,
-  // /api/login/forgot, /api/login/reset (session, limites d'essais et hachage de la Station).
+  // /api/login/setup, /api/login/forgot, /api/login/reset (session et hachage de la Station).
   var enCours = null;
   function connexion(genre, o) {
     if (enCours) { return enCours; }
@@ -380,8 +384,8 @@ var SM = (function () {
       }
       function corps() {
         var g = etat.genre, h = "";
-        if (g === "reset") {
-          h += champs(champ({ id: "sm-mdp1", label: g === "reset" ? x.mdpNouveau : x.mdp, type: "password", hint: x.huit,
+        if (g === "reset" || g === "setup") {
+          h += champs(champ({ id: "sm-mdp1", label: x.mdpNouveau, type: "password", hint: x.huit,
             attrs: { autocomplete: "new-password", minlength: "8", required: true } }) +
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
         } else {
@@ -399,10 +403,10 @@ var SM = (function () {
       }
       function dessiner() {
         var g = etat.genre;
-        var titre = g === "reset" ? x.resetT : x.loginT;
-        var t = g === "reset" ? x.resetX : x.loginX;
+        var titre = g === "reset" ? x.resetT : g === "setup" ? x.setupT : x.loginT;
+        var t = g === "reset" ? x.resetX : g === "setup" ? x.setupX : x.loginX;
         var b = (g === "reset" ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
-          bouton(g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
+          bouton(g === "reset" ? x.remplacer : g === "setup" ? x.enregistrer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
         var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
         var vals = {};
         ["sm-mdp1", "sm-mdp2"].forEach(function (i) { var e = document.getElementById(i); if (e) { vals[i] = e.value; } });
@@ -414,9 +418,9 @@ var SM = (function () {
       }
       function envoyer() {
         var g = etat.genre, p1 = document.getElementById("sm-mdp1").value, e2 = document.getElementById("sm-mdp2");
-        if ((g === "reset") && e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
+        if (e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
         etat.occupe = true; etat.msg = ""; dessiner();
-        var chemin = g === "reset" ? "/api/login/reset" : "/api/login";
+        var chemin = g === "reset" ? "/api/login/reset" : g === "setup" ? "/api/login/setup" : "/api/login";
         var c = g === "reset" ? { token: o.jeton, password: p1 } : { password: p1 };
         brut(chemin, { methode: "POST", corps: c }).then(function () {
           if (g === "reset") { history.replaceState(null, "", location.pathname + location.search); }

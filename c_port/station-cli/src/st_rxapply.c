@@ -7,7 +7,6 @@
 #define _XOPEN_SOURCE 700
 #include "cli_int.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -567,59 +566,5 @@ int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, co
 
 int st_rx_apply_checked(st_rxlink *io, st_rx_model m, const st_rxcmds *cmds, st_rxreport *rep, int *err)
 {
-    return apply(io, m, cmds->v, cmds->n, nullptr, 0, 1500, 12000, true, rep, err);
-}
-
-/* ---- holders ----------------------------------------------------------------------------- */
-void st_rx_holders(const char *device, ge_ds *who)
-{
-    char target[PATH_MAX];
-    if (!realpath(device, target)) return;
-    DIR *d = opendir("/proc");
-    if (!d) return;
-    pid_t me = getpid();
-    struct dirent *de;
-    size_t count = 0;
-    while ((de = readdir(d))) {
-        char *end;
-        errno = 0;
-        unsigned long pid = strtoul(de->d_name, &end, 10);
-        if (!de->d_name[0] || *end || errno || pid > UINT32_MAX || de->d_name[0] == '+' || de->d_name[0] == '-' ||
-            (de->d_name[0] == '0' && de->d_name[1]))
-            continue;
-        if ((pid_t)pid == me) continue;
-        char fdp[64];
-        snprintf(fdp, sizeof fdp, "/proc/%lu/fd", pid);
-        DIR *fds = opendir(fdp);
-        if (!fds) continue;
-        bool held = false;
-        struct dirent *fe;
-        while (!held && (fe = readdir(fds))) {
-            char lp[128], l[PATH_MAX + 1];
-            if (snprintf(lp, sizeof lp, "%s/%s", fdp, fe->d_name) >= (int)sizeof lp) continue;
-            ssize_t k = readlink(lp, l, PATH_MAX);
-            if (k < 0) continue;
-            l[k] = 0;
-            held = !strcmp(l, target);
-        }
-        closedir(fds);
-        if (!held) continue;
-        char cp[64];
-        snprintf(cp, sizeof cp, "/proc/%lu/comm", pid);
-        ge_ds name = {0};
-        FILE *f = fopen(cp, "r");
-        if (f) {
-            char tmp[256];
-            size_t k = fread(tmp, 1, sizeof tmp, f);
-            fclose(f);
-            if (ge_utf8_valid(tmp, k)) {
-                ge_sv t = ge_sv_trim(ge_sv_of(tmp, k));
-                ge_ds_catn(&name, t.p, t.n);
-            }
-        }
-        if (count++) ge_ds_cat(who, ", ");
-        st_ds_printf(who, "%.*s (%lu)", (int)name.len, name.s ? name.s : "", pid);
-        ge_ds_free(&name);
-    }
-    closedir(d);
+    return apply(io, m, cmds->v, cmds->n, nullptr, 0, 1500, 60000, true, rep, err);
 }

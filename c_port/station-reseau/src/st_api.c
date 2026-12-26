@@ -111,6 +111,8 @@ struct st_api {
     void *flux_arg;
     st_detected_fn detected; /* hotplug::DETECTED, nullptr : aucune détection */
     void *detected_arg;
+    st_recording_days_fn recording_days;
+    void *recording_arg;
     char **declared;
     size_t n_declared;
     st_sd *sd; /* point 6 : pilier, system, backup, agents, diag */
@@ -336,10 +338,15 @@ static bool json_extract(const st_req *r, const char *name, const sf_field *f, s
 static bool peer_local(const char *ip);
 static bool demande_relayee(const st_req *r)
 {
-    return r->header && (r->header(r->hctx, "x-forwarded-for") || r->header(r->hctx, "forwarded") ||
-                         r->header(r->hctx, "x-real-ip"));
+    static const char *const noms[] = {
+        "forwarded", "x-forwarded-for", "x-real-ip", "x-forwarded-proto", "x-forwarded-host",
+        "x-forwarded-server", "via", "cf-connecting-ip", "true-client-ip", "x-client-ip"
+    };
+    for (size_t i = 0; r->header && i < sizeof noms / sizeof *noms; ++i)
+        if (r->header(r->hctx, noms[i])) return true;
+    return false;
 }
-static bool demande_locale(const st_req *r) { return !demande_relayee(r) && peer_local(r->peer_ip); }
+static bool demande_locale(const st_req *r) { return !r->tunnel && !demande_relayee(r) && peer_local(r->peer_ip); }
 
 /* Mot de passe d'origine, connu de tous : aucune connexion ni session hors du réseau local. */
 static bool origine_interdite(const st_api *a, const st_req *r)
@@ -953,14 +960,33 @@ static void masquer_identifiants(sj *pipes, const char *table)
     }
 }
 
+static void masquer_alertes(sj *v)
+{
+    if (!v || v->kind != SJ_OBJ) return;
+    static const char *const noms[][2] = {
+        {"email_user", "email_user_masked"}, {"telegram_chat_id", "telegram_chat_id_masked"}
+    };
+    for (size_t i = 0; i < sizeof noms / sizeof *noms; ++i) {
+        const sj *champ = sj_get(v, noms[i][0]);
+        if (!champ || sj_is_null(champ)) continue;
+        sj_remove(v, noms[i][0]);
+        sj_set(v, noms[i][1], sj_bool(true));
+    }
+}
+
+static void masquer_configuration(sj *v)
+{
+    if (!v) return;
+    sj *pipes = sj_get_mut(v, "pipeline");
+    masquer_identifiants(pipes, "input");
+    masquer_identifiants(pipes, "output");
+    masquer_alertes(sj_get_mut(v, "notify"));
+}
+
 static void config(ctx_t *c, st_resp *out)
 {
     sj *o = redacted(c->a->cfg);
-    if (o && !c->session) {
-        sj *pipes = sj_get_mut(o, "pipeline");
-        masquer_identifiants(pipes, "input");
-        masquer_identifiants(pipes, "output");
-    }
+    if (!c->session) masquer_configuration(o);
     json_resp(out, 200, o);
     hdr(out, "cache-control", "no-store");
 }
@@ -1214,6 +1240,12 @@ static void monitor_history(ctx_t *c, st_resp *out)
 }
 
 /* ---- Flux (fluxhist.rs : `history`, `report`) ------------------------------------------- */
+void st_api_set_recording_days(st_api *a, st_recording_days_fn fn, void *arg)
+{
+    a->recording_days = fn;
+    a->recording_arg = arg;
+}
+
 void st_api_set_detected(st_api *a, st_detected_fn fn, void *arg)
 {
     a->detected = fn;
@@ -1961,6 +1993,7 @@ static void settings(ctx_t *c, st_resp *out)
     st_resp_free(&dv);
     sj *cand = serial_candidates(), *det = a->detected ? a->detected(a->detected_arg, nullptr) : sj_arr();
     sj *ns = st_notify_status(a->cfg->has_notify ? &a->cfg->notify : nullptr);
+    if (!c->session && ns) masquer_alertes(sj_get_mut(ns, "channels"));
     sj *v = cand && det && ns && devs
                 ? st_settings_view(a->cfg, st_edition_mode(a->edition == ST_EDITION_MASTER),
                                    a->edition == ST_EDITION_MASTER, a->dir, cand, det, devs, ns)
@@ -2379,6 +2412,7 @@ static void diag_report(ctx_t *c, st_resp *out)
     int64_t now = st_now_ms();
     sj *info = st_sd_system_info(a->sd, ed_code(a), ed_name(a), now);
     sj *cfg = redacted(a->cfg);
+    masquer_configuration(cfg); /* le rapport peut être transmis, même si son auteur est connecté */
     size_t n = 0;
     char *t = st_diag_report_text(a->mon, info, cfg, &n);
     sj_free(info);
@@ -2558,7 +2592,8 @@ static void maint_status(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
-static const sf_field MAINT_OPEN[] = {{"pipeline", SF_STRING, false}, {"input", SF_OPT_USIZE, true}};
+static const sf_field MAINT_OPEN[] = {{"pipeline", SF_STRING, false}, {"input", SF_OPT_USIZE, true},
+                                      {"quick", SF_BOOL, true}};
 static const sf_field MAINT_TOKEN[] = {{"token", SF_STRING, false}};
 
 /* `POST /api/maintenance/open` : l'entrée de la chaîne est mise en pause (port refermé avant la
@@ -2580,10 +2615,10 @@ static bool pipeline_observed(const st_pipeline_status *p)
 
 static void maint_open(ctx_t *c, st_resp *out)
 {
-    sf_value b[2];
-    if (!json_extract(c->r, "MaintOpen", MAINT_OPEN, 2, b, out)) return;
+    sf_value b[3];
+    if (!json_extract(c->r, "MaintOpen", MAINT_OPEN, 3, b, out)) return;
     if (need_login(c, out)) {
-        st_serde_values_free(b, 2);
+        st_serde_values_free(b, 3);
         return;
     }
     bool has_active = false, observed = false;
@@ -2593,7 +2628,10 @@ static void maint_open(ctx_t *c, st_resp *out)
         if (!strcmp(ps[i].id, b[0].s)) {
             has_active = ps[i].has_active_input;
             active = ps[i].active_input;
-            observed = pipeline_observed(&ps[i]);
+            if (b[1].present && !b[1].is_null && b[1].u < ps[i].n_inputs)
+                observed = ps[i].inputs[b[1].u].serial_observations;
+            else
+                observed = pipeline_observed(&ps[i]);
             break;
         }
     ge_ds e = {0};
@@ -2601,13 +2639,19 @@ static void maint_open(ctx_t *c, st_resp *out)
     sj *v = st_maint_open(c->a->maint, c->a->cfg, has_active, active, b[0].s, has_input, (size_t)b[1].u, &e);
     if (v) {
         c->a->maintenance_observed = observed;
-        json_resp(out, 200, v);
-        hdr(out, "cache-control", "no-store");
+        if (b[2].present && b[2].b && !st_maint_quick_deadline(c->a->maint, v)) {
+            sj_free(v);
+            (void)st_maint_close(c->a->maint, "ouverture impossible", &e);
+            err(out, 500, "internal", "mémoire épuisée", true);
+        } else {
+            json_resp(out, 200, v);
+            hdr(out, "cache-control", "no-store");
+        }
     } else {
         err(out, 409, "maintenance_refused", e.s ? e.s : "", false);
     }
     ge_ds_free(&e);
-    st_serde_values_free(b, 2);
+    st_serde_values_free(b, 3);
 }
 
 static bool maint_token(ctx_t *c, st_resp *out, sf_value *b)
@@ -3335,13 +3379,15 @@ static char *mark_session(st_api *a, const st_req *r)
     return au && st_login_check_basic(a->login, au, strlen(au)) == ST_VERDICT_OK ? st_strdup("basic") : nullptr;
 }
 
+static bool garde_admise(const st_api *a, const st_req *r, st_resp *out);
+
 /* Limite de corps d'après les en-têtes (st_cnx.h) : les deux envois de fichier, et seulement une fois
  * prouvé le droit que leur route demandera (session ; jeton de la maintenance ouverte). 1 Kio de plus
  * que le fichier : la route refuse elle-même un fichier à peine trop gros. */
-static size_t corps_admis(void *arg, const st_req *r)
+size_t st_api_corps_admis(void *arg, const st_req *r)
 {
     st_api *a = arg;
-    if (strcmp(r->method, "POST") != 0) return ST_CNX_CORPS_MAX;
+    if (strcmp(r->method, "POST") != 0 || !garde_admise(a, r, nullptr)) return ST_CNX_CORPS_MAX;
     if (strcmp(r->path, "/api/maintenance/firmware") == 0) {
         const char *token = hv(r, "x-setup-code");
         return token && st_maint_token_ok(a->maint, token) ? FIRMWARE_MAX_BYTES + 1024u : ST_CNX_CORPS_MAX;
@@ -3358,6 +3404,7 @@ static bool garde_admise(const st_api *a, const st_req *r, st_resp *out)
 {
     const char *host = hv(r, "host");
     if (host && !st_host_allowed(host, strlen(host), a->declared, a->n_declared)) {
+        if (!out) return false;
         ge_ds n = {0};
         st_host_name(&n, host, strlen(host));
         fprintf(stderr,
@@ -3375,6 +3422,7 @@ static bool garde_admise(const st_api *a, const st_req *r, st_resp *out)
     }
     const char *up = r->header ? r->header(r->hctx, "upgrade") : nullptr;
     if (st_is_write(r->method, up) && !st_origin_allowed(hv(r, "origin"), hv(r, "host"), hv(r, "sec-fetch-site"))) {
+        if (!out) return false;
         sj *o = sj_obj();
         if (o && sj_set(o, "error", sj_str("écriture refusée : la demande vient d'une page d'un autre site")) &&
             sj_set(o, "code", sj_str("origin_refused")) && sj_set(o, "retryable", sj_bool(false)))
@@ -3548,6 +3596,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         .body = body,
         .body_n = bn,
         .peer_ip = ip,
+        .tunnel = st_cnx_sur_tunnel(con),
         .header = st_cnx_entete,
         .hctx = evhttp_request_get_input_headers(req),
     };
@@ -3806,7 +3855,7 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
     evhttp_set_default_content_type(a->http, nullptr);
     evhttp_set_allowed_methods(a->http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD | EVHTTP_REQ_PUT |
                                             EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
-    a->cnx = st_cnxs_new(a->base, a->http, ST_CNX_SILENCE_MS, corps_admis, a);
+    a->cnx = st_cnxs_new(a->base, a->http, ST_CNX_SILENCE_MS, st_api_corps_admis, a);
     if (!a->cnx) {
         ge_ds_cat(err, "mémoire épuisée");
         return -1;

@@ -245,6 +245,7 @@ static int serve(const char *path)
         }
         /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
         hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
+        if (chaines) st_api_set_recording_days(api, st_chaines_recording_days, chaines);
         if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
         if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
         /* Maintenance du récepteur : pause et reprise des entrées (`InputCtl`). */

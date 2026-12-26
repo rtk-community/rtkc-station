@@ -23,6 +23,7 @@
 #include "station/st_shared.h"
 
 typedef struct st_chaines st_chaines;
+sj *st_chaines_recording_days(void *arg);
 
 /* Âge maximal des données d'une sortie réseau (source NTRIP, serveur TCP, caster local ; propre au
  * C, constat N1) : une trame qui a attendu plus longtemps dans la Station est écartée, et une

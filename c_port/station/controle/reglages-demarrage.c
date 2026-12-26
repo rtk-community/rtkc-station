@@ -115,6 +115,23 @@ int main(void)
     load(&cfg);
     CHECK(cfg.n_pipelines == 5 && st_config_receivers(&cfg) == 4);
     st_config_free(&cfg);
+    apply("{\"op\":\"neighbor_add\",\"id\":\"voisine\",\"host\":\"127.0.0.1\",\"mountpoint\":\"TEST\"}",
+          nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.n_pipelines == 6 && st_config_receivers(&cfg) == 4);
+    st_config_free(&cfg);
+    apply(RECEIVER("e", "essai-5"), nullptr, "quatre récepteurs");
+
+    /* Ajout manuel du premier récepteur, sans ouvrir de connexion. */
+    create("station.toml", empty);
+    apply("{\"op\":\"receiver_add\",\"id\":\"manuel\",\"rinex\":true,\"input\":{\"kind\":\"tcp\","
+          "\"address\":\"127.0.0.1:61000\"}}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.n_pipelines == 1 && cfg.pipelines[0].n_outputs == 1);
+    const st_output *manuel = cfg.pipelines[0].outputs;
+    CHECK(manuel->kind == ST_OUT_RINEX && !strcmp(manuel->rinex_version, "3.04") &&
+          manuel->period == ST_RINEX_DAILY && manuel->interval_s == 30);
+    st_config_free(&cfg);
 
     /* Choix sur Station neuve, puis clic devenu périmé après le premier ajout. */
     create("station.toml", empty);
@@ -165,6 +182,16 @@ int main(void)
     CHECK(settings && sj_as_str(sj_get(sj_get(settings, "station"), "update_signing_key"), &key, &n) &&
           n == sizeof PUBLIC_KEY - 1 && !memcmp(key, PUBLIC_KEY, n));
     sj_free(settings);
+    st_config_free(&cfg);
+    /* Modifier un délai depuis la vue qui masque les identifiants. */
+    apply("{\"op\":\"notify_set\",\"telegram_chat_id\":\"874569012\",\"telegram_token\":\"essai\","
+          "\"email_to\":\"a@example.invalid\",\"email_smtp\":\"smtps://127.0.0.1:465\",\"email_user\":\"b@example.invalid\","
+          "\"email_password\":\"essai\"}", nullptr, nullptr);
+    apply("{\"op\":\"notify_set\",\"quiet_s\":45,\"keep_telegram_chat_id\":true,\"keep_email_user\":true,"
+          "\"email_to\":\"a@example.invalid\",\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.has_notify && cfg.notify.quiet_s == 45 && cfg.notify.email_user && cfg.notify.telegram_chat_id &&
+          !strcmp(cfg.notify.email_user, "b@example.invalid") && !strcmp(cfg.notify.telegram_chat_id, "874569012"));
     st_config_free(&cfg);
     printf("Réglages de démarrage : %zu contrôles OK\n", checks);
     return 0;

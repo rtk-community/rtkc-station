@@ -82,6 +82,8 @@ typedef struct {
      * (heure remise à l'heure par chrony après une coupure de courant). */
     bool has_last_frame_mono;
     int64_t last_frame_mono_ms;
+    /* Dernière ouverture de cette entrée seulement, y compris en secours. */
+    bool serial_data, serial_observations;
 } st_input_status;
 
 typedef struct {

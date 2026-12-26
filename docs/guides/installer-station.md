@@ -78,42 +78,48 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 6. **Confirmez le pare-feu** : ouvrez une deuxième session SSH, puis répondez « o ». Sans réponse
    en 2 minutes, il est retiré tout seul.
 
-7. **Terminez dans le navigateur** : ouvrez `http://rtkc.local:8080` (ou l'adresse du Pi,
-   port 8080) depuis un appareil du même réseau. Le mot de passe d'une Station neuve est
-   **`admin`**. Touchez ensuite « Commencer à neuf ». Vous avez déjà un fichier de réglages de la
-   Station ou un `settings.conf` de RTKBase ? Touchez « J'ai déjà un fichier de réglages », vérifiez
-   l'aperçu, et restaurez : l'étape 8 n'est plus à faire. L'assistant s'ouvre par l'adresse IP ou par
-   un nom en `.local`, et non par un autre nom, comme `station.lan`. Si votre réseau donne des
-   adresses IPv6 publiques, prenez l'adresse IPv4.
+7. **Ouvrez la page** sur un appareil du même réseau de confiance, à `http://rtkc.local:8080`
+   ou à l’adresse IP du Pi, port 8080. Si votre réseau donne des adresses IPv6 publiques,
+   utilisez l’adresse IPv4.
 
-   Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le
-   script l'affiche à la fin. Elle ne propose pas encore de reprendre un fichier.
+   **Avec la 1.0.0-rc.2 installée à l’étape 4**, entrez le code donné par le script en fin
+   d’installation. L’assistant de cette version vous guide pour le récepteur, la position et le
+   caster. Utilisez l’adresse IP ou un nom en `.local`. La reprise d’un fichier depuis la page
+   et les étapes ci-dessous concernent la version de développement.
 
-8. **Suivez les trois étapes de l'assistant** :
-   1. brancher le récepteur (il est seulement écouté, aucune commande ne lui est envoyée) ;
-   2. fixer la position (saisie, ou moyenne mesurée) ;
-   3. se relier au caster (essai de connexion).
+8. **Version de développement.** L’Accueil et tous les menus s’ouvrent directement.
+   Si vous avez un fichier de la Station ou un `settings.conf` de RTKBase, choisissez
+   **J’ai déjà un fichier de réglages** puis vérifiez l’aperçu avant de restaurer
+   ([guide](sauvegarde-station.md)). Pour une installation sans sauvegarde, branchez un
+   récepteur libre. Dès que le premier récepteur série fournit des mesures, la Station
+   l’ajoute, redémarre et prépare un fichier RINEX 3.04 par jour, avec une mesure toutes
+   les 30 secondes. Pour une entrée TCP, utilisez **Ajouter à la main**.
 
-   La Station écrit sa configuration et redémarre en service.
+   Sur l’Accueil, ouvrez **Je connais déjà la position** pour saisir vos coordonnées ou lire
+   un rapport de calcul. Sinon, suivez l’enregistrement du premier fichier quotidien.
+   Vérifiez la position avant de choisir **Régler un caster**. Une position approximative
+   transmise par le récepteur peut décaler les rovers de plusieurs mètres.
 
-9. **Changez le mot de passe de la page** : Système › Machine, carte « Mots de passe »
-   (8 caractères au moins). Il est demandé pour tout changement. Tant que `admin` est en service,
-   la page le rappelle, la base fonctionne normalement, et la connexion n'est possible que depuis
-   le réseau local.
+9. **Protégez la page avant tout accès extérieur.** Dans la version de développement, tout
+   appareil du réseau local peut par défaut changer les réglages et télécharger la sauvegarde
+   avec les mots de passe des casters. Dans **Système › Machine › Mots de passe**, choisissez
+   un mot de passe, puis cochez **Demander un mot de passe aussi sur le réseau local**.
+   Le seul choix du mot de passe laisse l’accès local libre.
 
-   Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos réglages
-   depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
-
-   Deux cas échappent à la Station, qui y accepte `admin` : un relais ou un tunnel qui n'annonce
-   rien dans ses en-têtes, et une box ou un Docker qui remplace l'adresse du visiteur par la sienne.
+   Docker ou un relais silencieux peut donner au visiteur une adresse locale. Avant une mise
+   à jour, fermez cet accès jusqu’à ce que vous ayez activé et vérifié la protection locale.
+   Utilisez un réseau de confiance pour la sauvegarde, car la page utilise HTTP. Gardez
+   le port 8080 fermé sur Internet.
 
 10. **Gardez vos réglages** : Système › Sauvegardes, « Télécharger mes réglages »
     ([guide](sauvegarde-station.md)).
 
-**Récepteur neuf** (un u-blox F9P sorti de sa boîte, qui n'envoie que des positions NMEA) : après
-« Écouter le récepteur », le volet **Configurer mon récepteur** le règle sans logiciel du
-constructeur. Rien ne part sans la case « J'ai lu les commandes… ». Sans « Graver », couper
-l'alimentation du récepteur annule l'essai.
+**Récepteur neuf, version de développement.** Si le récepteur envoie seulement sa
+position (NMEA), utilisez **Régler le récepteur** sur l’Accueil. La Station écoute sans
+envoyer de commande avant votre clic. Lisez d’abord l’avertissement si le récepteur est
+déjà réglé sur une position fixe. Laissez la page ouverte et vérifiez le retour des
+mesures. Pour un modèle inconnu, ouvrez **Système › Entretien**.
+[Voir les précautions par modèle](../station/INSTALLATION.md#régler-le-récepteur-depuis-laccueil).
 
 Source : `docs/manuel/fr/manuel.md` § 14 (Installer pas à pas, Première mise en route,
 Système), `docs/station/INSTALLATION.md` § 1, `deploy/station/install.sh`.
@@ -200,8 +206,9 @@ Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
 - **Relais vers la page du récepteur** : ouvert seulement à la demande, refermé au bout de
   30 minutes.
 - **SNMP** : seulement s'il est réglé.
-- **Lecture protégée par mot de passe** : par défaut, la page se lit librement sur le réseau local
-  (case « Demander aussi le mot de passe pour lire »).
+- **Protection du réseau local dans la version de développement**. L’option **Demander un mot de
+  passe aussi sur le réseau local** se règle dans **Système › Machine**. Un accès local libre
+  autorise aussi les modifications et le téléchargement des mots de passe dans la sauvegarde.
 
 Source : `deploy/station/install.sh`, `docs/exploitation/station-unique.md`,
 `docs/exploitation.md` (Firmware des récepteurs), `docs/manuel/fr/manuel.md` § 14.

@@ -758,6 +758,26 @@ if [ "$IMAGE" = 1 ]; then
   }
 fi
 if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi
+# Avant toute installation ou reprise : l’écoute automatique d’une Station
+# sans chaîne ne doit pas se disputer le port série avec RTKBase.
+station_neuve_controler() {
+  local u etc="$ETC" compte="$COMPTE"
+  for u in $RTKBASE_UNITS; do
+    systemctl is-active --quiet "$u" 2>/dev/null || continue
+    if [ "$SANS_REPRISE" = 0 ] && ancienne_station_presente; then
+      etc="$A_ETC"; compte="$A_COMPTE"
+    fi
+    if [ ! -L "$etc" ] && [ -f "$etc/station.toml" ] && runuser -u "$compte" -- sh -eu -c '
+      [ ! -L "$1" ] && [ -f "$1" ] &&
+        grep -qsE "^[[:space:]]*\[\[[[:space:]]*pipeline[[:space:]]*\]\]" "$1"
+    ' sh "$etc/station.toml"; then
+      break
+    fi
+    die "Le service RTKBase $u est actif. Installation arrêtée avant toute modification.
+    Pour remplacer RTKBase : sudo bash $0 --replace-rtkbase"
+  done
+}
+if [ "$ACTION" = install ] && [ "$IMAGE" = 0 ]; then station_neuve_controler; fi
 case "$ACTION" in
   install|replace) ancienne_station_controler ;;
   *)
@@ -1389,9 +1409,17 @@ if [ "$IMAGE" = 0 ] && [ -f "$ETC/station.toml" ]; then
     [ "$?" = 1 ] || exit 1
     STATION_CONFIG="$cfg" "$2" --check >/dev/null 2>&1 && exit 0
     [ "$?" = 1 ] || exit 1
-    mv -nT -- "$cfg" "$cfg.neuve"
+    copie="$cfg.neuve"
+    if [ -e "$copie" ] || [ -L "$copie" ]; then
+      nom="$copie-$(date -u +%Y%m%dT%H%M%S)"
+      copie="$nom"; i=0
+      while [ -e "$copie" ] || [ -L "$copie" ]; do
+        i=$((i + 1)); copie="$nom-$i"
+      done
+    fi
+    mv -nT -- "$cfg" "$copie"
     [ ! -e "$cfg" ] && [ ! -L "$cfg" ] || exit 1
-    echo "  Version ancienne : configuration sans récepteur conservée dans $cfg.neuve"
+    echo "  Version ancienne : configuration sans récepteur conservée dans $copie"
   ' sh "$ETC/station.toml" "/usr/local/bin/$BIN" \
     || die "configuration sans récepteur : contrôle ou mise de côté impossible (vérifier $ETC/station.toml.neuve)"
 fi

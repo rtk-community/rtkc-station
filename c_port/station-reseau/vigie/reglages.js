@@ -29,7 +29,7 @@
   var T = {
     fr: {
       titre: "Réglages", h1: function (n) { return "Réglages du récepteur " + n; },
-      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Réglages lus dans station.toml de la station" + (hub ? ", relié au hub " + hub : "") + " ; ce que vous enregistrez ici relance la station (2 s)."; },
+      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Réglages du récepteur" + (hub ? ", relié au Hub " + hub : "") + ". Après enregistrement, comptez environ 10 s pour le redémarrage de la Station."; },
       pasDeRx: function (n) { return "La station n'a pas de récepteur " + n + "."; },
       nChg: function (n) { return n > 1 ? n + " changements non enregistrés" : "1 changement non enregistré"; },
       modifSortie: "Sortie non enregistrée",
@@ -57,16 +57,19 @@
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps, tant qu’il y a de la place.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
       ecart: "Écart qui déclenche une alerte (mm)", ecartHint: "Écart d'alerte fixé par la station : 30 mm d'un coup (alerte critique) ; 15 mm en plan ou 25 mm en hauteur sur 10 min (avertissement).",
-      enregistrer: "Enregistrer les changements", aucun: "Aucun changement groupé", annuler: "Annuler les changements", envoyer: "Enregistrer",
+      enregistrer: "Enregistrer les changements", aucun: "Rien à enregistrer", annuler: "Annuler les changements", envoyer: "Enregistrer",
       dernier: function (j) { return j ? "Dernier changement enregistré : " + j + "." : "Aucun changement enregistré depuis la page."; },
       corriger: function (l) { return "Corrigez « " + l + " » avant d'enregistrer."; }, pret: "Les changements partent ensemble, la station redémarre une fois.",
       nombre: function (l) { return l + " : nombre attendu."; },
       // partie ajoutée
       plus: "Autres réglages du récepteur", msg: "Message",
-      editTitre: function (x) { return "Sortie : " + x; }, addTitre: "Ajouter une sortie", kind: "Sortie",
+      editTitre: function (x) { return "Sortie : " + x; }, addTitre: "Ajouter une sortie", addCaster: "Ajouter un caster", fermer: "Annuler", kind: "Sortie",
       kCaster: "caster NTRIP (Centipède, hub, autre)", kLocal: "caster NTRIP local (rovers du site)", kTcp: "serveur TCP (RTCM brut)", kSerie: "port série (radio, câble)",
       essayer: "Essayer la connexion", essai: "Essai en cours…", okCaster: "Connexion acceptée.",
       essaiErreur: "La connexion a échoué.", essaiChamps: "Indiquez le serveur, le point de montage et le mot de passe de la source.",
+      provisoire: "Position approximative. Les rovers peuvent être décalés de plusieurs mètres.",
+      sansBase: "La position de la base manque. Les rovers ne peuvent pas utiliser les corrections.",
+      reglerPosition: "Régler la position",
       portInvalide: "Le port du caster doit être compris entre 1 et 65535.",
       raisonsCaster: { auth_refused: "Identifiants refusés.", not_found: "Point de montage introuvable.", conflict: "Point de montage déjà occupé.",
         timeout: "Le caster n'a pas répondu à temps.", network: "Le caster est injoignable.", caster_busy: "Un essai est déjà en cours." },
@@ -109,7 +112,7 @@
     },
     en: {
       titre: "Settings", h1: function (n) { return "Receiver " + n + " settings"; },
-      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Settings read from the station's station.toml" + (hub ? ", linked to hub " + hub : "") + "; saving here restarts the station (2 s)."; },
+      sous: function (l, m, hub) { return l + (m ? ", " + m : "") + ". Receiver settings" + (hub ? ", linked to Hub " + hub : "") + ". After saving, allow about 10 seconds for the Station to restart."; },
       pasDeRx: function (n) { return "The station has no receiver " + n + "."; },
       nChg: function (n) { return n > 1 ? n + " unsaved changes" : "1 unsaved change"; },
       modifSortie: "Unsaved output",
@@ -137,14 +140,17 @@
       jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer while there is room.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
       ecart: "Offset that triggers an alert (mm)", ecartHint: "Alert offset set by the station: 30 mm at once (critical alert); 15 mm horizontally or 25 mm vertically over 10 min (warning).",
-      enregistrer: "Save changes", aucun: "No grouped changes", annuler: "Discard changes", envoyer: "Save",
+      enregistrer: "Save changes", aucun: "Nothing to save", annuler: "Discard changes", envoyer: "Save",
       dernier: function (j) { return j ? "Last saved change: " + j + "." : "No change saved from the page."; },
       corriger: function (l) { return "Fix “" + l + "” before saving."; }, pret: "The changes are sent together; the station restarts once.",
       nombre: function (l) { return l + ": a number is expected."; },
       plus: "Other receiver settings", msg: "Message",
-      editTitre: function (x) { return "Output: " + x; }, addTitre: "Add an output", kind: "Output",
+      editTitre: function (x) { return "Output: " + x; }, addTitre: "Add an output", addCaster: "Add a caster", fermer: "Cancel", kind: "Output",
       essayer: "Test connection", essai: "Testing connection…", okCaster: "Connection accepted.",
       essaiErreur: "Connection failed.", essaiChamps: "Enter the server, mountpoint and source password.",
+      provisoire: "Approximate position. Rover positions may be off by several metres.",
+      sansBase: "The base position is missing. Rovers cannot use the corrections.",
+      reglerPosition: "Set the position",
       portInvalide: "The caster port must be between 1 and 65535.",
       raisonsCaster: { auth_refused: "Credentials refused.", not_found: "Mountpoint not found.", conflict: "Mountpoint already in use.",
         timeout: "The caster did not reply in time.", network: "The caster could not be reached.", caster_busy: "A test is already running." },
@@ -269,11 +275,20 @@
       '<span style="font-size:13px;color:var(--ink2)">' + esc(droite) + '</span><button type="button" class="ib" data-edit="' + o.index + '" aria-label="' + esc(t.modifier(nomSortie(o))) + '">' +
       VR.ico("sliders", 18) + "</button></div>";
   }
+  // Le premier rapport de position utilise un fichier RINEX quotidien au pas de 30 s.
+  // Une sortie déjà réglée garde ses propres valeurs.
+  function valeursEnreg(q, rec) {
+    var r = rec || {}, rapport = !rec && !(q.station && q.station.has_position);
+    return {
+      format: rec && rec.kind !== "rinex" ? "rtcm" : r.version || (rapport ? "3.04" : "4.02"),
+      periode: r.period || (rapport ? "daily" : "hourly"),
+      pas: String(r.interval_s == null ? (rapport ? 30 : 1) : r.interval_s),
+      jours: String(r.keep_days || 30)
+    };
+  }
   function champsEnreg(t, lg, q, k, rec, err) {
-    var r = rec || {}, rinex = !rec || rec.kind === "rinex";
-    var fmt0 = rinex ? (r.version || "4.02") : "rtcm";
-    var per0 = r.period || "hourly", int0 = String(r.interval_s === undefined || r.interval_s === null ? 1 : r.interval_s);
-    var j0 = String(r.keep_days || 30), jv = VR.val(k + "keep_days", j0);
+    var def = valeursEnreg(q, rec), fmt0 = def.format, per0 = def.periode, int0 = def.pas;
+    var j0 = def.jours, jv = VR.val(k + "keep_days", j0);
     var perOpts = [["hourly", t.horaire], ["daily", t.quotidien]];
     return '<div class="fg fg2">' + [
       VR.fd({ label: t.format, ctl: "select", value: VR.val(k + "format", fmt0), options: [["3.04", "RINEX 3.04"], ["3.05", "RINEX 3.05"], ["4.02", "RINEX 4.02"], ["rtcm", t.rtcmBrut]], k: k + "format", mod: VR.modifie(k + "format", fmt0) }),
@@ -346,8 +361,7 @@
     });
     // enregistrement (recording_set remplace la sortie : dossier, marqueur, envoi et compression repris)
     var rec = enregistrement(q), r = rec || {};
-    var fmt0 = !rec || rec.kind === "rinex" ? (r.version || "4.02") : "rtcm";
-    var per0 = r.period || "hourly", int0 = String(r.interval_s === undefined || r.interval_s === null ? 1 : r.interval_s), j0 = String(r.keep_days || 30);
+    var def = valeursEnreg(q, rec), fmt0 = def.format, per0 = def.periode, int0 = def.pas, j0 = def.jours;
     if ((!rec && has("nouvelEnreg")) || mod("format", fmt0) || mod("period", per0) || mod("interval_s", int0) || mod("keep_days", j0)) {
       var fmt = has("format") ? b[k + "format"] : fmt0;
       var rc = { op: "recording_set", pipeline: q.id, kind: fmt === "rtcm" ? "rtcm" : "rinex", version: fmt === "rtcm" ? "4.02" : fmt,
@@ -370,7 +384,7 @@
   function autorise(x, n) {
     return (!x.keep_types || !x.keep_types.length || x.keep_types.includes(n)) && !(x.drop_types || []).includes(n);
   }
-  function messages(t, x) {
+  function messages(t, x, dansOptions) {
     var vus = new Set(), garder = x.keep_types || [], retirer = x.drop_types || [];
     function caseType(n, texte, coche) {
       return '<label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">' +
@@ -402,8 +416,9 @@
       (x.mountpoint ? " · " + esc(nomSortie(x)) : "") + "</h3><p>" + esc(t.principe) + "</p>" +
       (conflit ? VR.p(t.conflit, "color:var(--warnt)") : "") +
       rapides + '<p data-position-rtcm aria-live="polite" style="color:var(--warnt)"></p>' +
-      '<details class="types"><summary>' + esc(t.messages) + ' · RTCM</summary><div class="fg fg2">' + html + '</div></details>' +
-      '<div data-vide hidden><p role="alert">' + esc(t.aucunType) + "</p>" +
+      (dansOptions ? "" : '<details class="types"><summary>' + esc(t.messages) + '</summary>') +
+      '<div class="fg fg2">' + html + '</div>' + (dansOptions ? "" : "</details>") +
+      '<div data-vide hidden><p role="alert"></p>' +
       VR.btn(t.tous, "", "sec", ' data-ra="tous"') + "</div></div>";
   }
   function filtres(x, f) {
@@ -419,21 +434,32 @@
     var drop = ouvertAuxAutres ? types : retirer;
     return { keep_types: keep, drop_types: drop.filter(function (n) { return !coche(n); }) };
   }
+  function avertirPosition(t, d, q) {
+    var position = (d.page.pos && d.page.pos.pipelines || []).find(function (x) { return x.id === q.id; });
+    if (position ? position.declared !== false : !q.station || q.station.has_position !== false) return "";
+    var etat = (d.status && d.status.pipelines || []).find(function (x) { return x.id === q.id; });
+    var types = etat && etat.types || {};
+    var recue = [1005, 1006].some(function (type) { return types[type] && types[type].count > 0; });
+    return '<p data-position-caster style="margin:14px 0 0;color:var(--warnt);line-height:1.55">' +
+      esc(recue ? t.provisoire : t.sansBase) + ' <a href="#position" style="color:inherit;text-decoration:underline">' +
+      esc(t.reglerPosition) + "</a></p>";
+  }
+
   function formSortie(t, d, q, o) {
     var kind = o ? o.kind : (VR.brouillon["_add:kind"] || "ntrip");
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value === null || value === undefined ? "" : value, attrs: ' data-f="' + key + '"' + (extra || "") }); };
     var s = function (key, label, value, opts) { return VR.fd({ label: label, ctl: "select", value: value, options: opts, attrs: ' data-f="' + key + '"' }); };
     var champs = "";
     if (!o) { champs += VR.fd({ label: t.kind, ctl: "select", value: kind, k: "_add:kind", options: [["ntrip", t.kCaster], ["ntrip_caster", t.kLocal], ["tcp_server", t.kTcp], ["serial", t.kSerie]] }); }
-    var x = o || {};
+    var x = o || {}, choix = champs, options = "";
     function utilisateur() {
       return f("user", t.user, x.user_masked ? "" : x.user, x.user_masked ?
         ' autocomplete="off" placeholder="' + esc(t.mdpGarde) + '"' : '');
     }
     if (kind === "ntrip") {
-      champs += f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + utilisateur() +
-        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' }) +
-        s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
+      champs = f("host", t.hote, x.host) + f("port", t.portC, x.port || 2101) + f("mountpoint", t.mp, x.mountpoint) + utilisateur() +
+        VR.fd({ label: t.mdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" placeholder="' + (o && o.has_password ? esc(t.mdpGarde) : "") + '"' });
+      options = choix + s("version", t.version, String(x.version || 2), [["2", "2"], ["1", "1"]]) + f("name", t.nom, x.name) +
         s("tls", t.tlsL, x.tls ? "1" : "", [["", t.non], ["1", t.oui]]) +
         s("antenna", t.annoncee, x.antenna === "null" ? "null" : "declared", [["declared", t.declaree], ["null", t.nulle]]);
     } else if (kind === "ntrip_caster" || kind === "tcp_server") {
@@ -448,6 +474,17 @@
     if (kind === "ntrip") {
       boutons = VR.btn(t.essayer, "", "sec", ' data-ra="essayer-caster"' + (essaiCaster ? ' disabled' : '')) + boutons;
     }
+    var complement = "";
+    if (!o) boutons += VR.btn(t.fermer, "", "sec", ' data-ra="fermer-sortie"');
+    if (kind === "ntrip") {
+      if (o) {
+        champs += options;
+        complement = messages(t, x);
+      } else {
+        complement = '<details class="types" data-options><summary>Options</summary><div class="fg fg2">' +
+          options + "</div>" + messages(t, x, true) + "</details>";
+      }
+    }
     if (o) {
       boutons += VR.btn(t.retirer, "x", "sec", ' data-ra="retirer" data-index="' + o.index + '" data-kind="' + o.kind + '"');
       if (autres.length) {
@@ -455,8 +492,10 @@
         boutons += VR.btn(t.deplacerB, "arrow", "sec", ' data-ra="deplacer" data-index="' + o.index + '"');
       }
     }
-    return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : t.addTitre, icone: "cast", champs: champs, boutons: boutons,
-      html: kind === "ntrip" ? messages(t, x) + VR.zoneMessage("essai-caster") : "", attrs: ' data-form="sortie"' });
+    return VR.formulaire({ titre: o ? t.editTitre(nomSortie(o)) : kind === "ntrip" ? t.addCaster : t.addTitre, icone: "cast", champs: champs, boutons: boutons,
+      html: complement +
+        (!o && (kind === "ntrip" || kind === "ntrip_caster") ? avertirPosition(t, d, q) : "") +
+        (kind === "ntrip" ? VR.zoneMessage("essai-caster") : "") + VR.zoneMessage("sortie"), attrs: ' data-form="sortie"' });
   }
   // Ce brouillon est propre à l’onglet. La lecture du rapport ne modifie
   // ni les réglages ni la position actuellement déclarée à la Station.
@@ -470,7 +509,12 @@
     var sens = lg === "fr" ? ["Nord", "Sud", "Est", "Ouest"] : ["North", "South", "East", "West"];
     return VR.num(Math.abs(x), lg, 9) + "° " + sens[i + (x < 0 ? 1 : 0)];
   }
-  function rapportHtml(t, lg) {
+  function ligneRapport(label, valeur) {
+    return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:4px 12px;border-top:1px solid var(--line);padding:9px 0">' +
+      '<span style="font-size:13px;color:var(--mut);overflow-wrap:normal">' + esc(label) +
+      '</span><span style="font-size:13.5px;font-family:' + VR.MONO + '">' + esc(valeur) + "</span></div>";
+  }
+  function rapportHtml(lg) {
     var fr = lg === "fr", r = rapport.lu;
     var h = '<div class="rapport-position"><label for="pf-text">' +
       (fr ? "Coller un rapport de calcul" : "Paste a computation report") + '</label>' +
@@ -483,36 +527,46 @@
           (l[2] == null ? (fr ? ". Précisez la hauteur ellipsoïdale." : ". Enter the ellipsoidal height.") : ", " + VR.num(l[2], lg, 4) + " m");
       }
       h += '<div id="pf-resultat" role="status"><h3>' + (fr ? "Ce que la Station a compris" : "What the Station read") + '</h3>' +
-        VR.kv(fr ? "Calcul" : "Computation", [r.service_name, r.software, r.computed_on].filter(Boolean).join(" · ") || "—") +
-        VR.kv(fr ? "Repère et époque" : "Frame and epoch", (r.frame || "—") + " · " + (r.epoch || "—"));
-      if (r.llh) h += VR.kv("Position", llh(r.llh));
-      if (r.ecef) h += VR.kv("X, Y, Z", r.ecef.map(function (v) { return VR.num(v, lg, 4); }).join(" · ") + " m");
-      if (r.sigma_neu_m) h += VR.kv(fr ? "Précision (N, E, U)" : "Precision (N, E, U)",
+        ligneRapport(fr ? "Calcul" : "Computation", [r.service_name, r.software, r.computed_on].filter(Boolean).join(" · ") || "—") +
+        ligneRapport(fr ? "Repère et époque" : "Frame and epoch", (r.frame || "—") + " · " + (r.epoch || "—"));
+      if (r.llh) h += ligneRapport("Position", llh(r.llh));
+      if (r.ecef) h += ligneRapport("X, Y, Z", r.ecef.map(function (v) { return VR.num(v, lg, 4); }).join(" · ") + " m");
+      if (r.sigma_neu_m) h += ligneRapport(fr ? "Précision (N, E, U)" : "Precision (N, E, U)",
         r.sigma_neu_m.map(function (v) { return VR.num(v * 1000, lg, 1); }).join(" · ") + " mm");
-      if (r.solutions) h += VR.kv("Solutions", String(r.solutions));
-      h += VR.kv(fr ? "Antenne" : "Antenna", (r.antenna || "—") + (r.arp_height_m == null ? "" : " · ARP " + VR.num(r.arp_height_m, lg, 4) + " m"));
+      if (r.solutions) h += ligneRapport("Solutions", String(r.solutions));
+      h += ligneRapport(fr ? "Antenne" : "Antenna", (r.antenna || "—") + (r.arp_height_m == null ? "" : " · ARP " + VR.num(r.arp_height_m, lg, 4) + " m"));
       if (r.convention) h += '<p>' + esc(r.convention) + '</p>';
-      if (r.arp_llh && r.point === "marker") h += VR.kv("ARP", llh(r.arp_llh));
+      if (r.arp_llh && r.point === "marker") h += ligneRapport("ARP", llh(r.arp_llh));
       h += (r.warnings || []).map(function (w) { return '<p>' + esc(w) + '</p>'; }).join("") + '</div>';
-      h += '<div class="fg fg2">' +
-        VR.fd({ id: "pf-frame", label: t.cadre, value: rapport.repere, attrs: ' maxlength="32"' }) +
-        VR.fd({ id: "pf-origin", label: t.origine, value: rapport.origine, attrs: ' maxlength="160"' }) + '</div><div>' +
-        VR.btn(fr ? "Utiliser cette position" : "Use this position", "", "sec", ' id="pf-use"') + " " +
-        VR.btn(fr ? "Annuler" : "Cancel", "", "sec", ' id="pf-cancel"') + '</div>';
+      h += '<div>' + VR.btn(fr ? "Annuler la reprise du rapport" : "Undo report import", "", "sec", ' id="pf-cancel"') + '</div>';
     }
     return h + '</div>';
   }
   function brancherRapport(main, o, q, lg) {
     var fr = lg === "fr", champ = main.querySelector("#pf-text"), op = VR.pour(o, "position");
     if (!champ) return;
+    var k = "pos:" + q.id + ":", cles = ["lat", "lon", "h", "frame", "origin"];
+    function annuler() {
+      // Ne pas effacer une correction saisie à la main depuis la lecture du rapport.
+      if (rapport.lu) cles.forEach(function (cle) {
+        if (VR.brouillon[k + cle] !== rapport.propose[cle]) return;
+        if (rapport.avant[cle] === undefined) delete VR.brouillon[k + cle];
+        else VR.brouillon[k + cle] = rapport.avant[cle];
+      });
+      rapport.lu = null;
+      rapport.erreur = "";
+      VR.annoncer(op, "", "");
+    }
     champ.addEventListener("input", function () {
       rapport.texte = champ.value;
-      if (rapport.lu || rapport.erreur) { rapport.lu = null; rapport.erreur = ""; o.rendre(); }
+      if (rapport.lu || rapport.erreur) annuler();
     });
+    if (rapport.lu) main.querySelector("#pf-cancel").addEventListener("click", annuler);
     main.querySelector("#pf-read").addEventListener("click", async function () {
       if (rapport.lecture) return;
-      var texte = rapport.texte;
-      rapport.lu = null;
+      if (rapport.lu) annuler();
+      var texte = rapport.texte, avant = {};
+      cles.forEach(function (cle) { avant[cle] = VR.brouillon[k + cle]; });
       rapport.erreur = "";
       if (!texte.trim()) {
         rapport.erreur = fr ? "Collez d’abord le rapport." : "Paste the report first.";
@@ -524,40 +578,30 @@
       try {
         var r = await o.api("/api/position/parse", { methode: "POST", corps: { text: texte } });
         if (texte !== rapport.texte) return;
+        var l = r.arp_llh || r.llh;
+        if (!l) {
+          rapport.erreur = fr ? "Saisissez latitude, longitude et hauteur." : "Enter latitude, longitude and height.";
+          return;
+        }
+        if (cles.some(function (cle) { return avant[cle] !== VR.brouillon[k + cle]; })) {
+          rapport.erreur = fr ? "La position a changé pendant la lecture. Relisez le rapport." : "The position changed during parsing. Read the report again.";
+          return;
+        }
         rapport.lu = r;
-        rapport.repere = r.frame || "";
-        rapport.origine = r.origin || "";
+        rapport.avant = avant;
+        rapport.propose = {
+          lat: VR.num(l[0], lg, 9), lon: VR.num(l[1], lg, 9), h: l[2] == null ? "" : VR.num(l[2], lg, 4),
+          frame: (r.frame || "").trim(), origin: (r.origin || "").trim()
+        };
+        cles.forEach(function (cle) { VR.brouillon[k + cle] = rapport.propose[cle]; });
+        VR.annoncer(op, l[2] == null ? (fr ? "Précisez la hauteur ellipsoïdale." : "Enter the ellipsoidal height.") :
+          (fr ? "Vérifiez la position avant de l’enregistrer." : "Check the position before saving."), "");
       } catch (e) {
         if (texte === rapport.texte) rapport.erreur = VR.erreurTexte(lg, e);
       } finally {
         rapport.lecture = false;
         o.rendre();
       }
-    });
-    if (!rapport.lu) return;
-    var repere = main.querySelector("#pf-frame"), origine = main.querySelector("#pf-origin");
-    repere.addEventListener("input", function () { rapport.repere = repere.value; });
-    origine.addEventListener("input", function () { rapport.origine = origine.value; });
-    main.querySelector("#pf-cancel").addEventListener("click", function () { rapport.lu = null; rapport.erreur = ""; o.rendre(); });
-    main.querySelector("#pf-use").addEventListener("click", function () {
-      var p = rapport.lu, l = p.arp_llh || p.llh;
-      if (!l) {
-        rapport.erreur = fr ? "Saisissez latitude, longitude et hauteur." : "Enter latitude, longitude and height.";
-        o.rendre();
-        return;
-      }
-      var k = "pos:" + q.id + ":";
-      VR.brouillon[k + "lat"] = VR.num(l[0], lg, 9);
-      VR.brouillon[k + "lon"] = VR.num(l[1], lg, 9);
-      VR.brouillon[k + "h"] = l[2] == null ? "" : VR.num(l[2], lg, 4);
-      VR.brouillon[k + "frame"] = rapport.repere.trim();
-      VR.brouillon[k + "origin"] = rapport.origine.trim();
-      rapport.lu = null;
-      rapport.erreur = "";
-      VR.annoncer(op, l[2] == null ? (fr ? "Précisez la hauteur ellipsoïdale." : "Enter the ellipsoidal height.") :
-        (fr ? "Vérifiez la position avant de l’enregistrer." : "Check the position before saving."), "");
-      var cible = main.querySelector('#position [data-f="' + (l[2] == null ? "h" : "lat") + '"]');
-      if (cible) cible.focus();
     });
   }
 
@@ -569,11 +613,11 @@
     var g = function (key, label, value) {
       var c = "pos:" + q.id + ":" + key;
       return VR.fd({ label: label, value: VR.val(c, value), k: c, mod: VR.modifie(c, value), attrs: ' data-note data-f="' + key + '"' +
-        (key === "station_id" ? ' required inputmode="numeric"' : "") });
+        (key === "station_id" ? ' required inputmode="numeric"' : key === "frame" ? ' maxlength="32"' : key === "origin" ? ' maxlength="160"' : "") });
     };
     var sid = lg === "fr" ? "Identifiant de station (0 à 4095) : le numéro que les rovers verront." :
       "Station ID (0 to 4095): the number rovers will see.";
-    return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, html: rapportHtml(t, lg) + '<div class="fg fg2">' +
+    return VR.formulaire({ titre: t.posTitre, icone: "pin", note: note, html: rapportHtml(lg) + '<div class="fg fg2">' +
       (sansTable(q) ? g("station_id", sid, identifiantRecu(q)) : "") +
       g("lat", t.lat, llh ? VR.num(llh[0], lg, 9) : "") + g("lon", t.lon, llh ? VR.num(llh[1], lg, 9) : "") + g("h", t.h, llh ? VR.num(llh[2], lg, 4) : "") +
       g("frame", t.cadre, st.frame || "") + g("origin", t.origine, st.origin || "") + "</div>" + VR.zoneMessage("position"),
@@ -666,21 +710,26 @@
     if (q.monitor && !refs.some(function (r) { return r[0] === q.monitor; })) { refs.push([q.monitor, q.monitor]); }
     var mon = VR.val(k + "monitor", q.monitor || "");
     var nb = Object.keys(err);
-    var journal = (d.page.set.journal || [])[0];
+    var liste = d.page.set.journal || [], journal = liste[liste.length - 1];
     var saveBar = n
       ? '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '">' + VR.ico("warn", 20, "var(--warn)", 2) + '\n<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.nChg(n)) +
-        '</div><div style="font-size:13px;color:var(--ink2)">' + esc(nb.length ? t.corriger(v.lab[nb[0]]) : t.pret) + "</div></div>\n" +
+        '</div><div style="font-size:13px;color:var(--ink2)">' + esc(nb.length ? t.corriger(v.lab[nb[0]]) : t.pret) + "</div>" + VR.zoneMessage() + "</div>\n" +
         VR.btn(t.annuler, "", "sec", ' data-ra="annuler"') + (nb.length ? VR.btn(t.envoyer, "check", "off") : VR.btn(t.envoyer, "check", "pri", ' data-ra="enregistrer"')) + "</div>"
       : '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '" style="border-color:var(--line);box-shadow:none">' + VR.ico("check", 20, "var(--ok)", 2) +
         '<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.aucun) + '</div><div style="font-size:13px;color:var(--ink2)">' +
-        esc(t.dernier(journal ? journal.what + " (" + new Date(journal.at_utc).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB") + ")" : "")) + "</div></div></div>";
+        esc(t.dernier(journal ? VR.changement(journal.what, lg) + " (" + VR.dateJournal(journal.at_utc, lg) + ")" : "")) + "</div>" + VR.zoneMessage() + "</div></div>";
     var antennes = d.page.ant && d.page.ant.antennes ? d.page.ant.antennes : null;
+    if (cible && cible[0] !== "#position" && cible[0] !== "#enregistrement" && (!cible[1] || diff.some(function (x) { return (cible[1] === "sortie" || x.kind === "ntrip") && x.index === Number(cible[2]); }))) {
+      var nouveau = cible[1] ? "out" + Number(cible[2]) : "add";
+      if (ouvert !== nouveau) { saisieSortie = null; ajoutes = []; }
+      ouvert = nouveau;
+    }
     var html = VR.ph(t.h1(rang + 1), t.sous(VR.libelle(d, q.id), (q.station || {}).receiver, hub), droite) + '<div class="g">' +
       VR.card("c12", VR.panelHead("chip", t.connexion, meta) + '<div class="fg fg2">' + champsConnexion(t, d, q, k) + "</div>") +
       VR.card("c12", VR.panelHead("antenna", t.antenne, t.igs) + champsAntenne(t, lg, q, k, err)) +
       VR.card("c7", VR.panelHead("cast", t.sorties, t.nSorties(diff.length, actives)) +
         (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0) + "<!-- sortie-" + x.index + " -->"; }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
-        '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div><!-- ajout-sortie -->") +
+        (ouvert === "add" ? "" : '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div>") + "<!-- ajout-sortie -->") +
       VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err) +
         (!rec && !creation ? '<div style="margin-top:12px">' + VR.btn(t.preparerEnreg, "plus", "sec", ' data-ra="preparerEnreg"') + "</div>" : ""), ' id="enregistrement" tabindex="-1"') +
       VR.card("c12", VR.panelHead("pin", t.controle) + '<div class="fg fg2">' +
@@ -689,15 +738,10 @@
       "</div>";
     // partie ajoutée : formulaires de l'ancien écran les deux explications quittent le dessin
     // (indice en plus qui la déformait) pour la partie ajoutée.
-    var plus = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + VR.zoneMessage() +
+    var plus = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) +
       VR.p(t.identHint + " " + t.ecartHint, "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       VR.p(t.listeIgs(antennes ? Object.keys(antennes).length : 0), "margin:8px 0 0;font-size:13px;color:var(--mut)") +
       (antennes ? '<datalist id="antennes-igs">' + Object.keys(antennes).slice(0, 5000).map(function (a) { return '<option value="' + esc(a) + '"></option>'; }).join("") + "</datalist>" : ""));
-    if (cible && cible[0] !== "#position" && cible[0] !== "#enregistrement" && (!cible[1] || diff.some(function (x) { return (cible[1] === "sortie" || x.kind === "ntrip") && x.index === Number(cible[2]); }))) {
-      var nouveau = cible[1] ? "out" + Number(cible[2]) : "add";
-      if (ouvert !== nouveau) { saisieSortie = null; ajoutes = []; }
-      ouvert = nouveau;
-    }
     if (ouvert === "add") html = html.replace("<!-- ajout-sortie -->", function () { return formSortie(t, d, q, null); });
     var oi = ouvert && /^out(\d+)$/.exec(ouvert);
     if (oi) {
@@ -774,6 +818,7 @@
         else if (ev.target.hasAttribute("data-f")) { saisieSortie = VR.lire(sortie); }
         if (zone) {
           zone.querySelector("[data-vide]").hidden = true;
+          zone.querySelector("[data-vide] [role=alert]").textContent = "";
           indiquerPosition();
         }
         marquer();
@@ -822,6 +867,13 @@
     main.querySelectorAll("[data-edit]").forEach(function (b) { b.addEventListener("click", function () { ouvrir("out" + b.getAttribute("data-edit")); }); });
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     on("ajouter", function () { ouvrir("add"); });
+    on("fermer-sortie", function () {
+      if (envoi) return;
+      VR.oublier("_add:");
+      ouvrir("add");
+      VR.annoncer(o, "", "");
+      main.querySelector('[data-ra="ajouter"]').focus();
+    });
     // Le premier enregistrement peut reprendre les quatre valeurs proposées.
     // La création reste dans le brouillon de ce récepteur jusqu'à la validation groupée.
     on("preparerEnreg", function () {
@@ -918,7 +970,10 @@
         if (!filtre) {
           if (!confirmerTous) {
             var choix = zone.querySelector("[data-vide]");
+            var volet = zone.closest("[data-options]");
+            if (volet) volet.open = true;
             choix.hidden = false;
+            choix.querySelector("[role=alert]").textContent = t.aucunType;
             choix.querySelector("button").focus();
             return;
           }
@@ -940,14 +995,15 @@
         if (ancien && (ancien.user_masked ? !ch.user : (ancien.user || null) === ch.user)) delete ch.user;
         else if (ancien && ancien.user && ch.user === null) ch.user = "";
       }
-      var soumise = saisieSortie, edition = ouvert;
+      var soumise = saisieSortie, edition = ouvert, retour = VR.pour(o, "sortie");
       sauver([ch], function () {
         if (soumise !== saisieSortie || edition !== ouvert) { return false; }
         saisieSortie = null;
         ajoutes = [];
         ouvert = null;
         delete VR.brouillon["_add:kind"];
-      }, kind === "ntrip" ? ch.mountpoint + " · R" + (rang + 1) : "");
+        retour.carte = ""; // Après ajout, le formulaire fermé laisse la place à la barre d'enregistrement.
+      }, kind === "ntrip" ? ch.mountpoint + " · R" + (rang + 1) : "", retour);
     }
     var confirmer = function (b, texte, fn) {
       if (b.getAttribute("data-confirme") !== "1") { b.setAttribute("data-confirme", "1"); b.lastChild.nodeValue = t.confirmer(texte); return; }
@@ -984,6 +1040,7 @@
         if (a.declared && !a.llh) { VR.annoncer(op, t.posCache, "err"); return; }
         // Position en service : la page la montre sans attendre la relecture.
         var enService = function (frame, origin) {
+          rapport.lu = null;
           d.page.pos = r;
           q.station = Object.assign({}, q.station, { has_position: true, frame: frame, origin: origin });
           return VR.ranger(soumis, "pos:" + q.id + ":");

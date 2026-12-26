@@ -28,6 +28,12 @@ typedef struct {
 const char *st_hotplug_classify(const st_sniff *s, bool *usable);
 void st_hotplug_device_key(ge_ds *d, const char *label);
 const char *st_hotplug_model_hint(const char *label);
+/* Processus visibles qui tiennent déjà le port, même sans verrou. */
+void st_rx_holders(const char *device, ge_ds *who);
+/* Débit du terminal local uniquement. Aucune commande au récepteur. */
+int st_serial_listen_baud(int fd, uint32_t baud);
+/* Identification par libellé pour la première écoute et le réglage sur demande. */
+bool st_hotplug_native_label(const char *label);
 bool st_hotplug_native_usb(const char *label, const char *target /* nullptr : None */);
 void st_hotplug_chain_id(ge_ds *d, const char *label, char *const *existing, size_t n);
 

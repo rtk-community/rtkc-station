@@ -384,6 +384,9 @@ def main():
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-reglages.cjs'), '--station', o.station, '--faux', o.faux_recepteur, '--page', 'reglages-avance.html'], cwd=RACINE).returncode == 0, 'reglages-avance.html dans Chromium')
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-reglages.cjs'), '--station', o.station, '--faux', o.faux_recepteur, '--page', 'reglages-donnees.html'], cwd=RACINE).returncode == 0, 'reglages-donnees.html dans Chromium')
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-reglages.cjs'), '--station', o.station, '--faux', o.faux_recepteur, '--page', 'reglages-appairage.html'], cwd=RACINE).returncode == 0, 'reglages-appairage.html dans Chromium')
+        ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-acces-local.cjs'),
+                           '--station', o.station, '--faux', o.faux_recepteur], cwd=RACINE).returncode == 0,
+           'Appairage et protection de la lecture dans Chromium sans cookie initial')
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-reglages.cjs'), '--station', o.station, '--faux', o.faux_recepteur, '--page', 'reglages-etats-vides.html'], cwd=RACINE).returncode == 0, 'reglages-etats-vides.html dans Chromium')
         st = Station(o.station, o.faux_recepteur, ['toit', 'mat'], protegee=True)
         try:

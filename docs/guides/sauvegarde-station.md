@@ -12,11 +12,16 @@ de la page et celui de la machine.
   courriel des alertes. À la restauration, les mots de passe seront à ressaisir, sauf ceux que le même
   boîtier a encore pour le même destinataire.
 
-Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos réglages depuis
-le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+**Protégez la sauvegarde.** Dans la version de développement, tout appareil qui accède
+directement au réseau local peut par défaut télécharger ce fichier avec ses mots de passe.
+La page utilise HTTP. Téléchargez le fichier sur un réseau de confiance. Avant tout accès
+par Docker ou un relais qui masque l’adresse du visiteur, choisissez un mot de passe dans
+**Système › Machine**, puis cochez **Demander un mot de passe aussi sur le réseau local**.
 
-**Restaurer.** Sur une Station en service : Système › Sauvegardes, « Choisir mon fichier ». Sur une
-Station neuve : « J'ai déjà un fichier de réglages », juste après la connexion. La Station reconnaît
+**Restaurer.** Sur une Station en service, ouvrez **Système › Sauvegardes › Choisir mon fichier**.
+Sur une Station neuve, choisissez **J’ai déjà un fichier de réglages** sur l’Accueil.
+La version 1.0.0-rc.2 ne propose pas encore cette restauration depuis la page.
+La Station reconnaît
 toute seule son propre fichier ou un `settings.conf` de RTKBase, montre ce qu'elle reprend, ce qu'il
 reste à compléter et ce qu'elle ne reprend pas. Rien n'est écrit avant le dernier bouton :
 

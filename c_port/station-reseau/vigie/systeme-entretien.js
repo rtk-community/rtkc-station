@@ -25,7 +25,7 @@
       titre: "Entretien des récepteurs",
       apercu: "Aperçu des outils",
       condition: "La lecture continue. Pour utiliser ces outils, ouvrez la maintenance du récepteur choisi. Seule cette ouverture suspend sa lecture.",
-      configX: "Vérifiez le modèle et la configuration proposée avant toute commande.",
+      configX: "Vérifiez le modèle et la configuration proposée avant toute commande. Certains modèles ne permettent pas de revenir aux réglages d’avant.",
       absent: "Récepteur indisponible. Choisissez un récepteur.",
       intro: "Configurer le récepteur, mettre à jour son micrologiciel ou mesurer sa position, sans arrêter la station : la lecture du récepteur choisi est suspendue le temps de la maintenance (ses casters n'ont plus de données), les autres récepteurs continuent.",
       ouvrirQ: function (id) { return "Ouvrir la maintenance de " + id + " ?"; },
@@ -67,7 +67,7 @@
       titre: "Receiver maintenance",
       apercu: "Tool preview",
       condition: "Reading continues. To use these tools, open maintenance for the selected receiver. Only opening maintenance pauses reading.",
-      configX: "Check the model and proposed configuration before sending any command.",
+      configX: "Check the model and proposed configuration before sending any command. Some models cannot restore previous settings.",
       absent: "Receiver unavailable. Choose a receiver.",
       intro: "Configure the receiver, update its firmware or measure its position, without stopping the station: reading of the chosen receiver is paused during maintenance (its casters get no data), the other receivers continue.",
       ouvrirQ: function (id) { return "Open maintenance for " + id + "?"; },
@@ -140,6 +140,7 @@
   // Les raccourcis ne font que sélectionner une destination. L'ouverture de la
   // maintenance reste réservée au bouton prévu à cet effet.
   function destination() {
+    if (location.hash === "#mopen") return { ouvrir: true, id: new URLSearchParams(location.search).get("recepteur") };
     var m = /^#(?:(micro|position|config|ecouter)-)?r([1-4])$/.exec(location.hash);
     return m ? { outil: m[1], rang: Number(m[2]) - 1 } : null;
   }
@@ -164,7 +165,8 @@
     // Récepteur demandé par l'adresse (« Ouvrir la page du récepteur » de Système › Récepteurs).
     if (cible) {
       M.adresseLue = true;
-      var rxCible = ch.filter(function (p) { return !p.derived; })[cible.rang];
+      var disponibles = ch.filter(function (p) { return !p.derived; });
+      var rxCible = cible.ouvrir ? disponibles.find(function (p) { return p.id === cible.id; }) : disponibles[cible.rang];
       M.choix = rxCible ? rxCible.id : "";
     } else if (!M.choix && !M.adresseLue) {
       M.adresseLue = true;
@@ -301,7 +303,7 @@
     var lie = function (i, ev, f) { var e = $(i); if (e) { e.addEventListener(ev, f); } };
     var t = T[SM.langue()];
     if (cible) {
-      var section = cible.outil && M.choix && !M.token ? $("apercu-" + cible.outil) : $("mpipe");
+      var section = cible.ouvrir && M.choix && !M.token ? $("mopen") : cible.outil && M.choix && !M.token ? $("apercu-" + cible.outil) : $("mpipe");
       cible = null;
       if (section) {
         VigieVue.montrer(section);

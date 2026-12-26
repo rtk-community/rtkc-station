@@ -176,7 +176,9 @@ var VigieResto = (function () {
       case "position_xyz": return [a("position_xyz", lg) + nom, [x.x, x.y, x.z].map(function (v) { return virgule(v, lg); }).join(" · ")];
       case "position_rx": return [a("position", lg) + nom, a("position_rx", lg)];
       case "hauteur": case "h_antenne": return [a(x.code, lg), virgule(x.m, lg) + " m"];
-      case "recepteur": return [a("recepteur", lg), [x.nom, x.vitesse || x.adresse].filter(Boolean).join(" · ")];
+      case "recepteur":
+        var port = x.vitesse ? (lg === "fr" ? "port série, " + x.vitesse + " bauds" : "serial port, " + x.vitesse + " baud") : x.adresse;
+        return [a("recepteur", lg), [x.nom, port].filter(Boolean).join(" · ")];
       case "caster": return [a("caster", lg), x.host + " · " + x.mountpoint];
       case "enreg": return [a("enreg", lg), x.sorte + (x.version ? " " + x.version : "")];
       case "mdps_fichier": case "mdps_boitier": return [a("mdps", lg), a(x.code, lg)];

@@ -48,6 +48,9 @@ typedef struct sj sj;
 typedef sj *(*st_flux_history_fn)(void *arg, uint64_t minutes, size_t points);
 typedef sj *(*st_flux_report_fn)(void *arg, uint64_t hours);
 void st_api_set_flux(st_api *a, st_flux_history_fn h, st_flux_report_fn r, void *arg);
+/* Journées RINEX en cours. Le rappel renvoie un tableau possédé. */
+typedef sj *(*st_recording_days_fn)(void *arg);
+void st_api_set_recording_days(st_api *a, st_recording_days_fn fn, void *arg);
 /* Détection à chaud (`hotplug::DETECTED`) : path nullptr → `detected()` (tableau), sinon la
  * détection du chemin ou Null. Objet possédé. Sans elle : Null et tableau vide. */
 typedef sj *(*st_detected_fn)(void *arg, const char *path);
@@ -118,6 +121,7 @@ typedef struct {
     /* En-têtes : fonction de lecture fournie par la couche HTTP (nullptr si absent). */
     const char *(*header)(const void *ctx, const char *name);
     const void *hctx;
+    bool tunnel; /* interface locale de la connexion, jamais fournie par un en-tête */
 } st_req;
 
 

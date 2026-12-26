@@ -40,7 +40,7 @@
   var T = {
     fr: {
       titre: "Liaisons", intro: "Le chemin des corrections, de l'antenne jusqu'aux rovers, et l'état de chaque étape.",
-      relancer: "Relancer la liaison au hub", chemin: "Chemin des corrections", toutVa: "tout fonctionne",
+      relancer: "Relancer la liaison au hub", chemin: "Chemin des corrections", toutVa: "tout fonctionne", rien: "Rien de réglé",
       aVoir: function (n) { return n + " étape" + (n > 1 ? "s" : "") + " à vérifier"; },
       antennes: "Antennes", rx: function (n) { return n + " récepteur" + (n > 1 ? "s" : ""); },
       boitier: "Ce boîtier", hub: "Hub", aucunHub: "aucun hub", relie: "relié", injoignable: "injoignable", attente: "en attente",
@@ -119,7 +119,7 @@
     },
     en: {
       titre: "Links", intro: "The path of the corrections, from the antenna to the rovers, and the state of each step.",
-      relancer: "Restart the hub link", chemin: "Correction path", toutVa: "all working",
+      relancer: "Restart the hub link", chemin: "Correction path", toutVa: "all working", rien: "Nothing configured",
       aVoir: function (n) { return n + " step" + (n > 1 ? "s" : "") + " to check"; },
       antennes: "Antennas", rx: function (n) { return n + " receiver" + (n > 1 ? "s" : ""); },
       boitier: "This box", hub: "Hub", aucunHub: "no hub", relie: "linked", injoignable: "unreachable", attente: "waiting",
@@ -233,7 +233,7 @@
     var c = et.map(function (x, j) {
       return noeud(x[0], x[1], x[2], x[3]) + (j < et.length - 1 ? '<div class="trait-liaison" aria-hidden="true"></div>' : "");
     }).join("");
-    return E.card("hub", t.chemin, n ? t.aVoir(n) : t.toutVa, '<div class="chemin-liaisons">' + c + "</div>", "c12");
+    return E.card("hub", t.chemin, !chs.length ? t.rien : n ? t.aVoir(n) : t.toutVa, '<div class="chemin-liaisons">' + c + "</div>", "c12");
   }
 
   // Sur téléphone chaque valeur reprend le titre de sa colonne. Les lecteurs
@@ -274,6 +274,7 @@
     var note = function () {
       return '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.masques + (ext ? " " + t.exterieurs(ext) : "")) + "</p>";
     };
+    if (!chs.length) return bloc(lg, "rovers", "vide", "c5", o);
     if (!r || !Array.isArray(r.rovers) || r.known === false) { return bloc(lg, "rovers", "inconnu", "c5", o); }
     if (!r.local_casters) { return bloc(lg, "rovers", "coupe", "c5", o, "reglages.html"); }
     var ids = chs.map(function (p) { return p.id; });

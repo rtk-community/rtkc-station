@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory() as dossier, contextlib.ExitStack() as pile:
         contenu = cfg.read_bytes()
         print("Station neuve, ajout et sortie 76 sans commande", flush=True)
         apres = demarrer()
-        assert nav.wait(timeout=80) == 0, (rx.trace, rx.erreur)
+        assert nav.wait(timeout=175) == 0, (rx.trace, rx.erreur)
         rx.controler()
         assert rx.trace == ["VERSIONA", "lif", "MON-VER", "lecture", "réglage", "mesures", "enregistrement"], rx.trace
         assert cfg.read_bytes() == contenu

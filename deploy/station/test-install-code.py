@@ -57,6 +57,48 @@ def fin(vides, invocation="en-cours", ligne=AVEC_CODE, config=None):
         return p
 
 
+class ProtectionRTKBase(unittest.TestCase):
+    def installation(self, config, actif="str2str_tcp", image=False, ancien=False, separer=False):
+        debut = TEXTE.index('if [ "$ACTION" = replace ]; then reprise_rtkbase_controler; fi')
+        fin = TEXTE.index('case "$ACTION" in', debut)
+        unites = re.search("^RTKBASE_UNITS=.*$", TEXTE, re.M).group()
+        faux = r"""
+set -euo pipefail
+ETC=$1; ACTIF=$2; IMAGE=$3; ANCIEN=$4; SANS_REPRISE=$5
+A_ETC=$ETC/avant; A_COMPTE=rtkc; COMPTE=rtkc; ACTION=install
+ancienne_station_presente() { [ "$ANCIEN" = 1 ]; }
+systemctl() {
+  [ "$1" = is-active ] && [ "$2" = --quiet ] || exit 99
+  [ "$3" = "$ACTIF" ]
+}
+die() { echo "$*" >&2; exit 1; }
+"""
+        with tempfile.TemporaryDirectory() as d:
+            rep = pathlib.Path(d) / "avant" if ancien else pathlib.Path(d)
+            rep.mkdir(exist_ok=True)
+            if config is not None:
+                (rep / "station.toml").write_text(config, encoding="utf-8")
+            script = faux + RTKC + unites + "\n" + TEXTE[debut:fin] + '\necho FIN\n'
+            return subprocess.run(["bash", "-c", script, "essai", d, actif, str(int(image)), str(int(ancien)),
+                                   str(int(separer))], capture_output=True, text=True, timeout=15)
+
+    def test_refus_installation_neuve_si_rtkbase_actif(self):
+        for config in (None, NEUVE, NEUVE + "# [[pipeline]]\n"):
+            for actif in ("str2str_tcp", "rtkbase_receiver_streams", "rtkbase_web"):
+                with self.subTest(config=config, actif=actif):
+                    p = self.installation(config, actif)
+                    self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+                    self.assertIn("--replace-rtkbase", p.stderr)
+                    self.assertIn(actif, p.stderr)
+
+    def test_ne_bloque_ni_mise_a_jour_ni_image(self):
+        for p in (self.installation(CHAINE), self.installation(CHAINE, ancien=True),
+                  self.installation(None, actif=""), self.installation(None, image=True)):
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout, "FIN\n")
+        self.assertEqual(self.installation(CHAINE, ancien=True, separer=True).returncode, 1)
+
+
 class RetourAncien(unittest.TestCase):
     def repli(self, config, code, avant=None):
         with tempfile.TemporaryDirectory() as d:
@@ -73,11 +115,30 @@ class RetourAncien(unittest.TestCase):
             script = 'set -euo pipefail\nETC="$1"; BIN=station; IMAGE=0\ndie() { exit 1; }\n'
             p = subprocess.run(["bash", "-c", script + RTKC + REPLI.replace("/usr/local/bin/", "$ETC/"),
                                 "essai", d], capture_output=True, text=True, timeout=30)
-            self.assertEqual(p.returncode, int(avant is not None or code > 1), p.stdout + p.stderr)
+            self.assertEqual(p.returncode, int(code > 1), p.stdout + p.stderr)
             self.assertEqual((rep / "station.verifie").exists(), "pipeline" not in config)
             if avant is not None:
                 self.assertEqual(copie.read_text(), avant)
-                self.assertEqual(cfg.read_text(), config)
+                self.assertFalse(cfg.exists(), "le deuxième retour doit permettre le démarrage")
+                sauvegardes = list(rep.glob("station.toml.neuve-*"))
+                self.assertEqual(len(sauvegardes), 1)
+                self.assertRegex(sauvegardes[0].name, r"^station\.toml\.neuve-\d{8}T\d{6}$")
+                self.assertEqual(sauvegardes[0].read_text(), config)
+                self.assertIn(str(sauvegardes[0]), p.stdout)
+                # Même seconde au troisième passage. Ni le fichier d’origine ni les copies ne sont écrasés.
+                nouveau = config + "# troisième passage\n"
+                cfg.write_text(nouveau)
+                date = rep / "date"
+                date.write_text("#!/bin/sh\necho " + sauvegardes[0].name.split("-")[-1] + "\n")
+                date.chmod(0o755)
+                p = subprocess.run(["bash", "-c", script + 'PATH="$ETC:$PATH"\n' + RTKC +
+                                    REPLI.replace("/usr/local/bin/", "$ETC/"), "essai", d],
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertFalse(cfg.exists())
+                self.assertEqual(copie.read_text(), avant)
+                self.assertEqual(sauvegardes[0].read_text(), config)
+                self.assertCountEqual([c.read_text() for c in rep.glob("station.toml.neuve-*")], [config, nouveau])
             elif "pipeline" not in config and code == 1:
                 self.assertFalse(cfg.exists(), "l'ancien programme ne pourrait pas démarrer")
                 self.assertEqual(copie.read_text(), config)

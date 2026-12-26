@@ -55,7 +55,9 @@
       exp: "Expéditeur (facultatif)", resolu: "Prévenir aussi quand c'est résolu", garde: "inchangé si vide", canauxEnr: "Enregistrer les alertes", canauxRetirer: "Retirer toutes les alertes",
       canauxNote: "Au moins un canal. Les jetons et le mot de passe SMTP vont dans secrets/ (0600), jamais dans station.toml.",
       lectureQ: "Ouvrir la lecture au réseau local ?", lectureOui: "Autoriser la lecture",
-      lecture: "Lecture des pages réservée aux personnes connectées", lectureTxt: "Sans protection, tout le réseau local peut lire les pages. Les modifications exigent toujours une connexion.",
+      lecture: "Lecture des pages réservée aux personnes connectées",
+      lectureAvant: "Choisissez d’abord un mot de passe dans Système › Machine.",
+      lectureTxt: "Par défaut, tout le réseau local peut modifier les réglages et télécharger les sauvegardes. Avant tout accès par Docker ou un relais qui masque l’adresse du visiteur, exigez le mot de passe en local dans Système › Machine.",
       copies: "Copies de station.toml", copiesMeta: function (n) { return n + " copie(s)"; }, comparer: "Comparer", revenir: "Revenir à cette copie", aucuneCopie: "Aucune copie : chaque changement en garde une.",
       diff: function (n) { return "Différences avec « " + n + " » (− dans la copie, + aujourd'hui) :"; }, confirmer: function (x) { return "Confirmer : " + x + " ?"; }
     },
@@ -96,7 +98,9 @@
       exp: "Sender (optional)", resolu: "Also notify when resolved", garde: "unchanged if empty", canauxEnr: "Save alerts", canauxRetirer: "Remove all alerts",
       canauxNote: "At least one channel. Tokens and the SMTP password go to secrets/ (0600), never into station.toml.",
       lectureQ: "Allow the local network to read these pages?", lectureOui: "Allow access",
-      lecture: "Pages readable by signed-in people only", lectureTxt: "Without protection, anyone on the local network can read the pages. Changes still require signing in.",
+      lecture: "Pages readable by signed-in people only",
+      lectureAvant: "Choose a password first in System › Machine.",
+      lectureTxt: "By default, anyone on the local network can change settings and download backups. Before allowing access through Docker or a proxy that hides the visitor’s address, require a local password in System › Machine.",
       copies: "Copies of station.toml", copiesMeta: function (n) { return n + " cop(ies)"; }, comparer: "Compare", revenir: "Go back to this copy", aucuneCopie: "No copy: each change keeps one.",
       diff: function (n) { return "Differences with “" + n + "” (− in the copy, + today):"; }, confirmer: function (x) { return "Confirm: " + x + "?"; }
     }
@@ -156,7 +160,8 @@
         esc((q.inputs || []).map(function (x) { return x.label; }).join(", ")) + (q.enabled === false ? " · " + t.suspendu : "") + "</div></div>" +
         ('<a href="' + lien + '" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px">' + esc(t.ouvrir) + "</a>") + "</div>";
     }).join("");
-    h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(rx.length, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
+    var nombre = rx.length - VR.voisines(set).length;
+    h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(nombre, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
     var libres = (set.ports || []).filter(function (p) { return !p.used; });
     // Le lien de l’Accueil désigne un port. Relire sa disponibilité et sa
     // vitesse sur la Station, sans jamais prendre une vitesse dans l’adresse.
@@ -172,7 +177,7 @@
         : "This port is no longer available. Check the connection and choose a port.") : t.rxNote;
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
     var ajout = ' id="ajout-recepteur" tabindex="-1" aria-label="' + esc(t.rxAjout) + '"';
-    h += rx.length >= max ? VR.card("c12", VR.panelHead("chip", t.rxAjout) + VR.p(t.rxLimite(max), "margin:0"), ajout)
+    h += nombre >= max ? VR.card("c12", VR.panelHead("chip", t.rxAjout) + VR.p(t.rxLimite(max), "margin:0"), ajout)
       : VR.formulaire({ titre: t.rxAjout, icone: "plus", note: note, attrs: ajout + ' data-form="rx"', champs:
       VR.fd({ label: t.port, ctl: "select", value: appareil, options: libres.map(function (p) { return [p.path, p.label + (p.device ? " → " + p.device : "")]; }).concat([["", t.tcp]]), attrs: ' data-f="device"' }) +
       VR.fd({ label: t.vitesse, ctl: "select", value: String(vitesse), options: BAUDS.map(function (b) { return [String(b), String(b)]; }), attrs: ' data-f="baud"' }) +
@@ -199,13 +204,17 @@
     var mdp = function (key, label, has) { return VR.fd({ label: label, type: "password", value: "", attrs: ' data-f="' + key + '" autocomplete="off"' + (has ? ' placeholder="' + esc(t.garde) + '"' : "") }); };
     h += VR.formulaire({ titre: t.canaux, icone: "bell", note: t.canauxNote + " " + t.ensemble + " " + t.redemarre, attrs: ' data-form="canaux"', champs:
       mdp("ntfy_token", t.ntfyTok, c.ntfy_token) + f("webhook", t.webhook, c.webhook) + mdp("webhook_token", t.webhookTok, c.webhook_token) +
-      f("telegram_chat_id", t.tgId, c.telegram_chat_id) + mdp("telegram_token", t.tgTok, c.telegram_token) + f("email_smtp", t.smtp, c.email_smtp) +
-      f("email_user", t.smtpUser, c.email_user) + mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from),
+      f("telegram_chat_id", t.tgId, c.telegram_chat_id, c.telegram_chat_id_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
+      mdp("telegram_token", t.tgTok, c.telegram_token) + f("email_smtp", t.smtp, c.email_smtp) +
+      f("email_user", t.smtpUser, c.email_user, c.email_user_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
+      mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from),
       html: VR.swRow(t.resolu, "", VR.sw(c.resolved !== false, t.resolu, ' data-f="resolved"')) + VR.zoneMessage("canaux"),
       boutons: VR.btn(t.canauxEnr, "check", "pri", ' data-ra="canaux"') + (set.notify && set.notify.channels ? VR.btn(t.canauxRetirer, "x", "sec", ' data-ra="canauxRetirer"') : "") });
     // lecture protégée
     var prot = !!(set.login && set.login.read_protected);
-    h += VR.card("c12", VR.panelHead("user", t.acces) + VR.swRow(t.lecture, t.lectureTxt, VR.sw(prot, t.lecture, ' data-ra="lecture"')));
+    var verrou = !prot && (!d.page.login || !d.page.login.configured || d.page.login.origine || d.page.login.remote_blocked);
+    h += VR.card("c12", VR.panelHead("user", t.acces) + VR.swRow(t.lecture,
+      (verrou ? t.lectureAvant + " " : "") + t.lectureTxt, VR.sw(prot, t.lecture, ' data-ra="lecture"', verrou)));
     // copies
     var cp = set.copies || [];
     h += VR.card("c12", VR.panelHead("db", t.copies, t.copiesMeta(cp.length)) + (cp.length ? cp.slice(0, 20).map(function (x, i) {
@@ -340,6 +349,8 @@
           if (v !== null || !/_token$|_password$/.test(k)) { ch[k] = v; } // jeton vide : inchangé
         });
       }
+      if (c.email_user_masked && !ch.email_user && ch.email_to) { ch.keep_email_user = true; }
+      if (c.telegram_chat_id_masked && !ch.telegram_chat_id) { ch.keep_telegram_chat_id = true; }
       return ch;
     };
     var alertesChangees = function () { return JSON.stringify(notif(true)) !== JSON.stringify(notif(false)); };
@@ -349,7 +360,7 @@
       var oa = VR.pour(o, carte), ch = notif(true);
       if (!alertesChangees()) { oublierAlertes(); VR.annoncer(oa, t.rien, "ok"); return; }
       if (ch.quiet_s === null) { VR.annoncer(oa, t.silenceFaux, "err"); return; }
-      if (!ch.ntfy && !ch.email_to && !ch.webhook && !ch.telegram_chat_id) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
+      if (!ch.ntfy && !ch.email_to && !ch.webhook && !ch.telegram_chat_id && !ch.keep_telegram_chat_id) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
       var soumis = Object.assign({}, VR.brouillon), soumisC = Object.assign({}, saisieCanaux);
       envoyer(function () {
         return VR.appliquer(oa, lg, [ch], function () {
@@ -372,7 +383,9 @@
     on("rxAjout", function (b) {
       var f = VR.lire(b.closest("section")), input = f.device ? { kind: "serial", device: f.device, baud: Number(f.baud) || 115200 } : { kind: "tcp", address: (f.address || "").trim() };
       var sid = VR.lireNombre(f.station_id);
-      VR.appliquer(o, lg, [{ op: "receiver_add", id: VR.txt(f.id), input: input, station_id: sid, antenna: VR.txt(f.antenna) }]).catch(function () { /* affiché */ });
+      var ajout = { op: "receiver_add", id: VR.txt(f.id), input: input, station_id: sid, antenna: VR.txt(f.antenna) };
+      if (Array.isArray(set.pipelines) && !set.pipelines.length) ajout.rinex = true;
+      VR.appliquer(o, lg, [ajout]).catch(function () { /* affiché */ });
     });
     var formIgs = main.querySelector('[data-form="igs"]');
     if (formIgs) {
@@ -416,8 +429,8 @@
     onglet: "reglages.html", sous: "reglages-station.html", titre: { fr: "Réglages", en: "Settings" }, intervalle: 0,
     charger: function (api) {
       var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
-      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/antennes")])
-        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], ant: r[3] }; });
+      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/antennes"), lire("/api/login")])
+        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], ant: r[3], login: r[4] }; });
     },
     contenu: contenu, brancher: brancher
   });

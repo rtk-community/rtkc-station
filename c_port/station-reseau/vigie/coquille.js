@@ -104,8 +104,10 @@ var Vigie = (function () {
   }
 
   // ---- appels à la Station
-  var etat = { donnees: null, recu: null, muet: false, def: null, minuterie: 0 };
+  var etat = { donnees: null, recu: null, redemarrage: null, muet: false, def: null, minuterie: 0 };
   function Muet(statut) { this.statut = statut; }
+  function relance() { return !!etat.redemarrage && Date.now() < etat.redemarrage.fin; }
+
   function api(chemin, o) {
     o = o || {};
     var init = { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } };
@@ -126,6 +128,10 @@ var Vigie = (function () {
           var err = new Error((j && j.error) || ("HTTP " + r.status));
           err.statut = r.status; err.code = j && j.code; err.corps = j;
           throw err;
+        }
+        // restart_in_s indique le délai AVANT l’arrêt. La remise en service demande encore quelques secondes.
+        if (init.method === "POST" && j && j.applied !== false && Number(j.restart_in_s) > 0) {
+          etat.redemarrage = { fin: Date.now() + 30000, apres: Date.now() + 1000 * Number(j.restart_in_s), coupure: false };
         }
         return j;
       });
@@ -394,7 +400,7 @@ var Vigie = (function () {
   }
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
     heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
-    critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, recu: function () { return etat.recu; },
+    critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, relance: relance, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 
   // Compteurs lus par les essais (Vigie.rendus) : rendus faits, relectures sans rendu (balisage
@@ -418,10 +424,15 @@ var Vigie = (function () {
       var contenu = d.contenu(lg, etat.donnees, outils);
       if (typeof VigieVue !== "undefined") {
         app.classList.add("station");
-        contenu = VigieVue.ranger(d.sous, lg, contenu, etat.donnees, etat.muet);
+        contenu = VigieVue.ranger(d.sous, lg, contenu, etat.donnees, etat.muet && !relance());
       }
       // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
-      if (etat.muet && !d.injoignable) { contenu = (typeof VigieVue !== "undefined" ? VigieVue.horsLigne(lg) : "") + perime(lg, contenu); }
+      if (etat.muet && !d.injoignable) {
+        if (!relance()) { contenu = (typeof VigieVue !== "undefined" ? VigieVue.horsLigne(lg) : "") + perime(lg, contenu); }
+        else if (!contenu.includes("data-redemarrage")) {
+          contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
+        }
+      }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
@@ -693,16 +704,20 @@ var Vigie = (function () {
     if (periodique === true && document.hidden && etat.donnees) { etat.enAttente = true; return Promise.resolve(); }
     etat.enAttente = false;
     // Partager les lectures d’identité et d’état avec la page pour ce tour uniquement.
+    var debut = Date.now(), reprise = etat.redemarrage;
     var statut = lire("/api/status"), identite = lire("/api/vigie");
     return Promise.all([statut, identite, lire("/api/agents"), d.charger(api, outils, identite, statut)])
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
+        // Une lecture déjà en vol au clic ne vaut pas confirmation de reprise.
+        if (reprise && reprise === etat.redemarrage && (reprise.coupure || debut >= reprise.apres)) etat.redemarrage = null;
         etat.recu = new Date(); etat.muet = false;
         if (occupe()) { relireCloche(); etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
         rendre(periodique === true);
         if (d.intervalle) { etat.minuterie = setTimeout(relire, d.intervalle); }
       }, function (e) {
         if (!(e instanceof Muet)) { throw e; }
+        if (relance()) etat.redemarrage.coupure = true;
         etat.muet = true;
         rendre(periodique === true);
         etat.minuterie = setTimeout(relire, RELANCE_MS);

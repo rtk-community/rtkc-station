@@ -166,6 +166,9 @@ typedef struct {
 } st_rinex_task_opts;
 
 typedef struct st_rinex_task st_rinex_task;
+/* Époques retenues depuis le démarrage pour la journée ouverte (3.04, 30 s).
+ * Lecture en mémoire dans la boucle des chaînes, sans rouvrir le tampon. */
+uint64_t st_rinex_task_open_day(const st_rinex_task *t, int64_t *start);
 /* Démarre la tâche : reprise initiale (asynchrone), puis état « writing ». nullptr : mémoire. */
 [[nodiscard]] st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o);
 /* Une trame du flux de la chaîne (copiée ; traitée dans l'ordre). 0 ou -2 (mémoire). */

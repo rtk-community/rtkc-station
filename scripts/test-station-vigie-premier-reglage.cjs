@@ -8,9 +8,9 @@ const ui = path.resolve(__dirname, "../c_port/station-reseau/vigie");
 const pages = fs.readdirSync(ui).filter(f => f.endsWith(".html"));
 const origine = "http://127.0.0.1:9";
 const instant = Date.parse("2026-12-26T14:00:00Z");
-async function verifier(nav, lg, largeur) {
+async function verifier(nav, lg, largeur, voletsFermes = false) {
   const p = await nav.newPage({ viewport: { width: largeur, height: 844 }, locale: lg });
-  await require("./vigie-ouvrir.cjs")(p);
+  if (!voletsFermes) await require("./vigie-ouvrir.cjs")(p);
   p.setDefaultTimeout(5000);
   const erreurs = [], fr = lg === "fr", ecritures = [], essais = [], rapports = [];
   p.on("pageerror", e => erreurs.push(e.message));
@@ -19,6 +19,8 @@ async function verifier(nav, lg, largeur) {
     outputs: [], station: { station_id: null, has_position: false }, msm_station_id: 0, secours: [], complete: [] };
   const set = { station: { name: "Essai", tagline: "Titre", update_signing_key: cle }, pipelines: [q], ports: [], copies: [], journal: [] };
   const api = {
+    "/api/vigie/settings": { duree_jours: 30, journal_acces: false },
+    "/api/osnma": { chains: [], settings: { actif: false, delai_s: 600, bloquer: false, alerte: false } },
     "/api/settings": set, "/api/login": { logged_in: true, local_access: true, configured: false },
     "/api/status": { name: "Essai", logged_in: true, local_access: true, now_ms: instant, pipelines: [{ id: "base", outputs: [] }] },
     "/api/vigie": { pipelines: [{ id: "base", label: "Récepteur" }], max_receivers: 4 },
@@ -26,7 +28,8 @@ async function verifier(nav, lg, largeur) {
   };
   const rapport = { service_name: "Essai", llh: [-45, -2, 20], arp_llh: [-45, -2, 21.25], point: "marker", frame: "ITRF2020",
     origin: "calcul", sigma_neu_m: [0.001, 0.002, 0.003], epoch: "2026.1", warnings: ["<signal>"] };
-  let liberation;
+  let liberation, muet = false;
+  if (voletsFermes) await p.clock.install();
   const retenue = new Promise(resolve => { liberation = resolve; });
   await p.addInitScript(l => {
     if (location.protocol !== "http:") return; // about:blank n’a pas de stockage.
@@ -37,9 +40,13 @@ async function verifier(nav, lg, largeur) {
     const req = r.request(), url = new URL(req.url()), route = url.pathname;
     if (url.origin !== origine) { erreurs.push(req.url()); return r.abort(); }
     if (route.startsWith("/api/")) {
-      if (req.method() === "GET") return r.fulfill({ json: api[route] || {} });
+      if (req.method() === "GET") return r.fulfill(muet ? { status: 503, body: "" } : { json: api[route] || {} });
       if (req.method() !== "POST") { erreurs.push(req.method()); return r.abort(); }
       const corps = req.postDataJSON();
+      if (route === "/api/vigie/settings" || route === "/api/osnma/settings") {
+        const cible = route === "/api/vigie/settings" ? api[route] : api["/api/osnma"].settings;
+        return r.fulfill({ json: Object.assign(cible, corps) });
+      }
       if (route === "/api/position/parse") {
         rapports.push(corps);
         return r.fulfill({ json: rapport });
@@ -51,6 +58,10 @@ async function verifier(nav, lg, largeur) {
       }
       if (route === "/api/settings/apply") {
         ecritures.push(corps.change);
+        if (voletsFermes && corps.change.op === "caster_set" && (!corps.change.host || !corps.change.mountpoint)) {
+          const error = !corps.change.host ? "Adresse du caster invalide" : "Point de montage invalide";
+          return r.fulfill({ status: 422, json: { code: "settings_refused", error } });
+        }
         return r.fulfill({ status: 202, json: { applied: true, restart_in_s: 2 } });
       }
       erreurs.push(route);
@@ -79,7 +90,90 @@ async function verifier(nav, lg, largeur) {
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "débordement " + p.url());
     assert.deepEqual(erreurs, []);
   };
+  async function annonce(texte) {
+    const zone = $('[role="status"]').filter({ hasText: texte });
+    await zone.waitFor({ state: "attached" });
+    // Un texte présent dans le DOM ne suffit pas. Ne pas le faire défiler depuis le test.
+    const vue = await zone.evaluate(el => {
+      const b = el.getBoundingClientRect();
+      const lu = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      return el.checkVisibility() && b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 &&
+        b.right <= innerWidth && el.contains(lu);
+    });
+    assert(vue, "annonce masquée ou hors de la fenêtre " + texte);
+    await verifierVue();
+  }
+  async function montrer(champ) {
+    if (!await champ.isVisible()) await champ.locator("xpath=ancestor::details[1]/summary").click();
+  }
   try {
+    if (voletsFermes) {
+      await ouvrir("reglages.html#ajouter");
+      await sortie("password").fill("essai");
+      await $("[data-ra=sortie]").click();
+      await annonce("Adresse du caster invalide");
+      await sortie("host").fill("127.0.0.1");
+      await $("[data-ra=sortie]").click();
+      await annonce("Point de montage invalide");
+      assert.equal(await sortie("host").inputValue(), "127.0.0.1");
+      assert.equal(await sortie("password").inputValue(), "essai");
+      await sortie("mountpoint").fill("ESSAI");
+      await appliquer($("[data-ra=sortie]"));
+      await annonce(fr ? /Enregistré/ : /Saved/);
+      const attente = $("[data-redemarrage]");
+      assert.match(await attente.innerText(), /10 s/);
+      const relire = async (ms, panne) => {
+        muet = panne;
+        const n = await p.evaluate(() => Vigie.rendus.faits + Vigie.rendus.sautes);
+        const [rep] = await Promise.all([p.waitForResponse(r => r.url().endsWith("/api/status")), p.clock.fastForward(ms)]);
+        assert.equal(rep.status(), panne ? 503 : 200);
+        await rep.finished();
+        await p.waitForFunction(n => Vigie.rendus.faits + Vigie.rendus.sautes > n, n);
+      };
+      await relire(2700, true);
+      await relire(7000, true);
+      assert.equal(await $(".relire-station").count(), 0, "pas de fausse panne pendant la relance");
+      await annonce(fr ? /Station redémarre/ : /Station is restarting/);
+      await relire(2500, false);
+      await attente.waitFor({ state: "detached" });
+      await annonce(fr ? /Enregistré/ : /Saved/);
+      assert.equal(await $("[data-ra=ajouter]").count(), 1);
+      q.outputs = [{ index: 0, enabled: true, host: "127.0.0.1", port: 2101, mountpoint: "ESSAI", kind: "ntrip" }];
+      await ouvrir("reglages.html#ajouter");
+      const formulaire = $("[data-form=sortie]");
+      assert.match(await formulaire.innerText(), fr ? /Ajouter un caster/ : /Add a caster/);
+      assert.equal(await $("[data-ra=ajouter]").count(), 0, "pas de second bouton");
+      assert.deepEqual(await formulaire.locator("input:visible,select:visible").evaluateAll(els => els.map(el => el.dataset.f)),
+        ["host", "port", "mountpoint", "user", "password"]);
+      assert.equal(await formulaire.locator("details").count(), 1);
+      await formulaire.getByText("Options", { exact: true }).click();
+      for (const cle of ["tls", "version", "name", "antenna", "rtcm-1005", "rtcm-1077"]) assert(await sortie(cle).isVisible(), cle);
+      await verifierVue();
+      await $("[data-ra=fermer-sortie]").click();
+      assert.equal(await formulaire.count(), 0);
+      assert(await $("[data-ra=ajouter]").isVisible());
+      await ouvrir("reglages.html");
+      await montrer($("[data-sortie]"));
+      await $("[data-sortie]").click();
+      assert.equal((await appliquer($("[data-ra=enregistrer]"))).enabled, false);
+      await annonce(fr ? /Enregistré/ : /Saved/);
+      await relire(31000, true);
+      await $(".relire-station").waitFor();
+      assert.equal(await attente.count(), 0, "la panne réelle reste signalée");
+      muet = false;
+      for (const [page, k, valeur] of [["reglages-donnees.html", "d:duree_jours", "48"], ["osnma.html", "o:delai_s", "900"]]) {
+        await ouvrir(page);
+        const champ = $('[data-k="' + k + '"]');
+        await montrer(champ);
+        await champ.fill(valeur);
+        await champ.blur();
+        await $("[data-ra=enregistrer]").click();
+        await annonce(fr ? "Enregistré." : "Saved.");
+        assert.equal(await $("summary").filter({ hasText: /^Message$/ }).count(), 0);
+      }
+      console.log("ok    " + lg + " " + largeur + " px · annonces visibles sans ouvrir les autres volets");
+      return;
+    }
     await ouvrir("reglages.html#position");
     assert.equal(await pos("station_id").inputValue(), "0", "zéro réellement reçu");
     assert(await pos("station_id").evaluate(x => x.required));
@@ -93,13 +187,19 @@ async function verifier(nav, lg, largeur) {
     for (const mot of ["Essai", "ITRF2020", "2026.1", "<signal>", "ARP", fr ? "Sud" : "South", fr ? "Ouest" : "West"]) assert(lu.includes(mot), mot);
     assert.equal(await $("signal").count(), 0);
     await verifierVue();
+    assert.equal(await $("#pf-use, #pf-frame, #pf-origin").count(), 0, "une seule saisie de position");
+    assert.equal(await pos("lat").inputValue(), fr ? "-45,000000000" : "-45.000000000");
+    assert.equal(await pos("frame").inputValue(), "ITRF2020");
+    assert.equal(await pos("origin").inputValue(), "calcul");
+    assert(await $("#pf-resultat > div > span:first-child").evaluateAll(labels =>
+      labels.length > 3 && labels.every(el => el.getBoundingClientRect().height < 26)), "libellés entiers");
     await $("#pf-cancel").click();
-    assert.equal(await $("#pf-use").count(), 0);
+    assert.equal(await $("#pf-resultat").count(), 0);
     assert.equal(await pos("lat").inputValue(), "");
     await $("#pf-read").click();
-    await $("#pf-frame").fill("ITRF2014");
-    await $("#pf-origin").fill("rapport modifié");
-    await $("#pf-use").click();
+    await $("#pf-resultat").waitFor();
+    await pos("frame").fill("ITRF2014");
+    await pos("origin").fill("rapport modifié");
     assert.equal(await pos("lat").inputValue(), fr ? "-45,000000000" : "-45.000000000");
     assert.equal(await pos("h").inputValue(), fr ? "21,2500" : "21.2500");
     assert.equal(await pos("frame").inputValue(), "ITRF2014");
@@ -135,7 +235,21 @@ async function verifier(nav, lg, largeur) {
     await $("[data-ra=position]").click();
     assert(!Object.hasOwn(await appliquer(dlg.locator("[data-oui]")), "station_id"));
 
+    const base = api["/api/position"].pipelines[0], flux = api["/api/status"].pipelines[0];
+    const avertissement = $('[data-form="sortie"] [data-position-caster]');
+    for (const type of [1005, 1006]) {
+      flux.types = { [type]: { count: 1 } };
+      await ouvrir("reglages.html#ajouter");
+      assert.match(await avertissement.innerText(), fr ? /Position approximative/ : /Approximate position/);
+      assert.equal(await avertissement.locator("a").getAttribute("href"), "#position");
+    }
+    base.declared = true;
     await ouvrir("reglages.html#ajouter");
+    assert.equal(await avertissement.count(), 0, "position déclarée");
+    base.declared = false;
+    flux.types = { 1005: { count: 0 } };
+    await ouvrir("reglages.html#ajouter");
+    assert.match(await avertissement.innerText(), fr ? /position de la base manque/ : /base position is missing/);
     const bouton = $("[data-ra=essayer-caster]"), message = $("[data-message=essai-caster]");
     await bouton.click();
     assert((await message.innerText()).length > 0);
@@ -174,7 +288,24 @@ async function verifier(nav, lg, largeur) {
         else assert(!Object.hasOwn(ch, "user"));
       }
     }
+    set.journal = Array.from({ length: 32 }, (_, i) => ({ at_utc: i === 31 ? "" : "2026-12-26T14:00:00Z", what: "Changement-" + String(i).padStart(2, "0") }));
+    set.journal.splice(30, 0, { at_utc: "2026-12-26T14:00:00Z", what: "premier récepteur détecté (rtcm, 115200 bauds) : chaîne base ajoutée (série port simulé à 115200 bauds)" });
+    await ouvrir("reglages.html#enregistrement");
+    const dernier = await $(".save").innerText();
+    assert.match(dernier, fr ? /Rien à enregistrer/ : /Nothing to save/);
+    assert.match(dernier, /Changement-31 \(—\)/);
+    assert.doesNotMatch(dernier, /Changement-00|Invalid Date/);
+    for (const [k,v] of Object.entries({ format: "3.04", period: "daily", interval_s: "30" }))
+      assert.equal(await $('[data-k="base:' + k + '"]').inputValue(), v);
+    await $("[data-ra=preparerEnreg]").click();
+    const rec = await appliquer($("[data-ra=enregistrer]"));
+    assert.deepEqual([rec.op, rec.version, rec.period, rec.interval_s], ["recording_set", "3.04", "daily", 30]);
     await ouvrir("reglages-avance.html");
+    const journal = await principal.innerText();
+    assert.deepEqual(journal.match(/Changement-\d\d/g), set.journal.slice(-30).reverse().map(x => x.what).filter(s => s.startsWith("Changement-")));
+    assert.match(journal, fr ? /Premier récepteur ajouté automatiquement/ : /First receiver added automatically/);
+    assert.doesNotMatch(journal, /rtcm, 115200 bauds|chaîne base ajoutée/);
+    assert(!journal.includes("Invalid Date"));
     assert.equal(await $("#releaseKey").inputValue(), cle);
     const avant = ecritures.length;
     for (const valeur of ["", "ed25519:abc", cle.slice(0, -2) + "B="]) {
@@ -187,13 +318,49 @@ async function verifier(nav, lg, largeur) {
     await $("#releaseKey").fill(suivante);
     assert.deepEqual(await appliquer($("[data-ra=cle]")), { op: "update_signing_key", key: suivante });
     await verifierVue();
-    console.log("ok    " + lg + " " + largeur + " px · rapport, identifiant, caster, nom masqué et clé publique");
+
+    const archive = { pipeline: q.id, index: 0, kind: "rinex", days: [], size: 0 };
+    api["/api/config"] = { pipeline: [{ id: q.id, output: [rec] }] };
+    api["/api/records"] = { partial: false, recordings: [archive] };
+    await ouvrir("enregistrements.html");
+    assert.match(await principal.innerText(), fr ? /minuit UTC/ : /midnight UTC/);
+    const hier = new Date(Date.now() - 86400e3);
+    const jour = hier.toISOString().slice(0, 10).replaceAll("-", "");
+    archive.days = [{ day: jour, files: [{ name: "hier.rnx", modified_utc: hier.toISOString(), size: 43000 }] }];
+    await ouvrir("enregistrements.html");
+    assert.equal(await $("#enr-periode").inputValue(), "1");
+    assert.match(await $("tr[data-ligne]").innerText(), /hier\.rnx/);
+    await $("#enr-periode").selectOption("0");
+    assert.equal(await $("tr[data-ligne]").count(), 0, "hier doit disparaître");
+    api["/api/records"].recordings = [];
+    await ouvrir("enregistrements.html");
+    assert.equal(await $('a[href="reglages.html#enregistrement"]').first().isVisible(), true);
+    flux.types = { 1077: { count: 18 }, 1097: { count: 19 } };
+    for (const page of ["etat-ciel.html", "flux.html"]) {
+      flux.outputs = [];
+      await ouvrir(page);
+      assert.match(await principal.innerText(), fr ? /Messages reçus du récepteur/ : /Messages received from the receiver/);
+      flux.outputs = [{ kind: "ntrip", state: "connected", bytes_sent: 1200, index: 0 }];
+      await ouvrir(page);
+      assert.match(await principal.innerText(), fr ? /Messages RTCM envoyés/ : /RTCM messages sent/);
+    }
+    for (const nom of ["status", "vigie", "settings"]) api["/api/" + nom].pipelines = [];
+    await ouvrir("enregistrements.html");
+    assert.match(await principal.innerText(), fr ? /Aucun récepteur pour l'instant/ : /No receiver yet/);
+    assert.equal(await $('a[href^="reglages.html"]').count(), 0);
+    api["/api/vigie/rovers"] = { local_casters: 0, rovers: [] };
+    await ouvrir("etat-liaisons.html");
+    assert.match(await principal.innerText(), fr ? /Rien de réglé/ : /Nothing configured/);
+    assert.equal(await $('a[href="reglages.html"]').count(), 0, "pas de lien d’activation sans récepteur");
+    await verifierVue();
+    console.log("ok    " + lg + " " + largeur + " px · rapport, identifiant, caster, nom masqué, clé, journal et fichiers");
   } catch (e) { throw Error([lg, largeur, p.url(), erreurs, e.stack].join(" · ")); }
   finally { liberation(); await p.close(); }
 }
 (async () => {
   const nav = await chromium.launch({ executablePath: process.env.CSP_CHROME || undefined });
   try {
+    for (const lg of ["fr", "en"]) for (const largeur of [390, 1440]) await verifier(nav, lg, largeur, true);
     for (const lg of ["fr", "en"]) for (const largeur of [390, 1440]) await verifier(nav, lg, largeur);
   } finally { await nav.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

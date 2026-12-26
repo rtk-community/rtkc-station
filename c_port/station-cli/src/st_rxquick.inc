@@ -2,6 +2,7 @@
 /* Inclus par st_rxsetup.c. Réglage conseillé après accord explicite.
  * Un seul descripteur est conservé jusqu'à la dernière réponse. */
 #include "st_rxident.inc"
+#include "st_rxpending.inc"
 
 /* Continuer à écouter pendant l'identification et la lecture des clés.
  * Une mesure tardive arrête la procédure avant la première écriture de profil. */
@@ -66,29 +67,139 @@ static void quick_result(rxjob *j, const char *model, const char *backup, int st
         sj_free(o);
 }
 
+/* En USB direct le débit du terminal ne sélectionne aucun débit physique.
+ * Un adaptateur muet peut être écouté à plusieurs vitesses après accord.
+ * Le service ne règle jamais le débit du récepteur. */
+static bool probe_model(rxjob *j, st_rxlink *io, rx_listen *s, const char **model,
+                        const char **port, ge_ds *e)
+{
+    const st_setup_input *in = &j->req.input;
+    const char *label = strrchr(in->device, '/');
+    bool native = st_hotplug_native_label(label ? label + 1 : in->device);
+    uint32_t speeds[] = {s->bytes.len && !native ? in->baud : 115200,
+                         115200, 460800, 921600, 230400, 38400, 57600, 9600, 19200};
+    uint32_t current = in->baud;
+    for (size_t i = 0; i < (native ? 1 : sizeof speeds / sizeof *speeds); i++) {
+        uint32_t baud = speeds[i];
+        if (i && baud == speeds[0]) continue;
+        if (baud != current && st_serial_listen_baud(s->l->fd, baud)) return false;
+        current = baud;
+        int result = st_rx_identify(io, model, e, port);
+        if (!listening_ok(s) || result < 0) return false;
+        if (result == 2) {
+            quick_result(j, nullptr, nullptr, 422, "unknown_model", "modèle non pris en charge", nullptr);
+            return false;
+        }
+        if (!result) continue;
+        if (baud == in->baud) return true;
+        /* L'Accueil enregistre le débit reconnu pour la chaîne et attend
+         * sa relance. Aucun envoi de profil sur cette première ouverture. */
+        quick_result(j, *model, nullptr, 409, "baud_found", "vitesse du port reconnue", nullptr);
+        if (j->body && !sj_set(j->body, "baud", sj_u64(baud))) {
+            sj_free(j->body);
+            j->body = nullptr;
+        }
+        return false;
+    }
+    quick_result(j, nullptr, nullptr, 422, "no_response", "aucune réponse du récepteur", nullptr);
+    return false;
+}
+
+/* Écoute passive étendue seulement sur un port qui fournit des octets.
+ * Conserver les fragments des décodeurs d'un bloc au suivant. */
+static bool quick_listen(rx_listen *s)
+{
+    int64_t end = st_rx_now_ms() + 35000;
+    read_for(s->l, 3000, 256 * 1024, &s->bytes);
+    if (!listening_ok(s)) return false;
+    if (!s->bytes.len) return true;
+    while (st_rx_now_ms() < end) {
+        if (s->bytes.len > 128 * 1024) {
+            memmove(s->bytes.s, s->bytes.s + s->bytes.len - 65536, 65536);
+            s->bytes.len = 65536;
+            s->bytes.s[s->bytes.len] = 0;
+        }
+        uint8_t bytes[8192];
+        ssize_t n = listen_read(s, bytes, sizeof bytes, end - st_rx_now_ms());
+        if (n == -2) break;
+        if (n <= 0 || !listening_ok(s)) return false;
+    }
+    return true;
+}
+
+/* Unicore N4, Reference Commands §3.1, et mosaic-X5, Reference Guide,
+ * getPVTMode. Ne jamais remplacer une base fixe ou un mode indéterminé. */
+static int current_mode(rx_listen *s, bool mosaic)
+{
+    const char *request = mosaic ? "getPVTMode\r\n" : "MODE\r\n";
+    if (listen_write(s, (const uint8_t *)request, strlen(request))) return -1;
+    int64_t until = st_rx_now_ms() + 1500;
+    ge_ds b = {0};
+    int result = -1;
+    while (st_rx_now_ms() < until && b.len < 16384) {
+        uint8_t data[2048];
+        ssize_t k = listen_read(s, data, sizeof data, until - st_rx_now_ms());
+        if (k <= 0 || !listening_ok(s)) break;
+        ge_ds_catn(&b, (const char *)data, (size_t)k);
+        if (b.oom) break;
+        ge_lines it;
+        ge_sv line;
+        ge_lines_init(&it, b.s, b.len);
+        while (ge_lines_next(&it, &line)) {
+            if (line.p + line.n == b.s + b.len) continue;
+            line = ge_sv_trim(line);
+            if (mosaic) {
+                if (!ge_sv_starts_with(line, "PVTMode,")) continue;
+                if (ge_sv_starts_with(line, "PVTMode, Rover,") || ge_sv_eq(line, "PVTMode, Static, , auto"))
+                    result = 0;
+                else if (ge_sv_starts_with(line, "PVTMode, Static,")) result = 1;
+            } else {
+                if (!ge_sv_starts_with(line, "#MODE,")) continue;
+                const char *m = memchr(line.p, ';', line.n);
+                if (!m) continue;
+                ge_sv mode = ge_sv_of(m + 1, (size_t)(line.p + line.n - m - 1));
+                if (ge_sv_starts_with(mode, "MODE ROVER ") || ge_sv_starts_with(mode, "MODE BASE TIME,"))
+                    result = 0;
+                else if (ge_sv_starts_with(mode, "MODE BASE")) result = 1;
+            }
+            if (result >= 0) break;
+        }
+        if (result >= 0) break;
+    }
+    ge_ds_free(&b);
+    return result;
+}
+
 static bool quick_profile(rxjob *j, st_rxlink *io, rx_listen *s, const char **model, ge_ds *e)
 {
     st_rxreq *r = &j->req;
     const char *port = nullptr;
-    read_for(s->l, 3000, 256 * 1024, &s->bytes);
-    if (!listening_ok(s)) return false;
-    int result = st_rx_identify(io, model, e, &port);
-    if (!listening_ok(s) || result < 0) return false;
-    if (!result) {
-        quick_result(j, nullptr, nullptr, 422, "unknown_model", "modèle non reconnu", nullptr);
-        return false;
-    }
+    if (!quick_listen(s)) return false;
+    if (!probe_model(j, io, s, model, &port, e)) return false;
     bool ubx = !strncmp(*model, "ublox_", 6);
     /* Un adaptateur USB-série ou le seul nom ttyACM ne désigne pas
      * le port logique. Ne retenir que l'USB natif identifié par udev. */
     const char *id = strrchr(r->input.device, '/');
-    if (ubx && id && !strncmp(id, "/usb-u-blox_", 12))
-        port = "usb";
+    const char *hint = id ? st_hotplug_model_hint(id + 1) : nullptr;
+    if (ubx && hint && !strcmp(hint, "u-blox")) port = "usb";
     if ((!port && !r->port) || (port && r->port && strcmp(port, r->port))) {
         quick_result(j, *model, nullptr, 422, "port_required", "port du récepteur à préciser", nullptr);
         return false;
     }
     if (!r->port) r->port = st_strdup(port);
+    if (ubx && r->input.baud < 115200 && (!r->port || strcmp(r->port, "usb"))) {
+        quick_result(j, *model, nullptr, 422, "slow_link", "liaison trop lente, utilisez l’USB", nullptr);
+        return false;
+    }
+    if (!ubx) {
+        int mode = current_mode(s, !strcmp(*model, "septentrio_mosaic"));
+        if (!listening_ok(s)) return false;
+        if (mode) {
+            quick_result(j, *model, nullptr, 422, mode > 0 ? "fixed_position" : "no_response",
+                         mode > 0 ? "position fixe conservée" : "mode du récepteur non confirmé", nullptr);
+            return false;
+        }
+    }
     r->model = st_strdup(ubx ? "ublox_brut" : *model);
     if (!r->model || !r->port || rx_profile(j->h, r, j->plan, e)) {
         quick_result(j, *model, nullptr, 422, "bad_profile", "profil indisponible sur ce port", nullptr);
@@ -97,24 +208,67 @@ static bool quick_profile(rxjob *j, st_rxlink *io, rx_listen *s, const char **mo
     return true;
 }
 
+static bool refused_login(const st_rxstep *step)
+{
+    if (step->reply != ST_REPLY_REFUSED) return false;
+    const ge_ds *t = &step->detail;
+    for (size_t k = 0; t->s && k + 14 <= t->len; k++) {
+        bool match = true;
+        for (size_t i = 0; i < 14 && match; i++) {
+            char c = t->s[k + i];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            match = c == "not authorized"[i];
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
 /* Refaire le même profil avec persistance. Sur u-blox le VALSET contient
  * les couches à écrire. En ASCII seule la commande finale est nouvelle. */
-static bool quick_save(const rxplan *p, st_rxlink *io, lk_t *l, ge_ds *err)
+static void quick_save(rxjob *j, st_rxlink *io, lk_t *l, ge_ds *err, const char *dir, const char *model,
+                       const char *backup, const st_rxreport *rep)
 {
+    const rxplan *p = j->plan;
     st_base_setup save = p->setup;
     save.persist = true;
     st_rxcmds cmds = {0};
     st_rxreport ack = {0};
     int e = 0;
-    bool ok = false;
+    bool ok = false, refused = false, required = false;
     if (st_rx_commands(p->model, &save, p->has_login ? &p->login : nullptr, &cmds, err)) goto out;
     bool ubx = st_rx_model_is_ublox(p->model);
     size_t i = ubx ? 0 : p->cmds.n;
     if (cmds.n != i + 1 || cmds.v[i].kind != (ubx ? ST_RXCMD_UBX : ST_RXCMD_ASCII)) goto out;
-    if (!rx_stopping(l) && !st_rx_apply(io, p->model, &cmds.v[i], 1, nullptr, 0, 1500, 0, &ack, &e))
+    /* Une reprise ne renvoie jamais le profil. Le mosaic peut avoir
+     * refermé sa session. Se connecter uniquement sur demande explicite. */
+    if (j->req.save_only && j->req.has_login && p->model == ST_RX_SEPTENTRIO_MOSAIC) {
+        if (!i || cmds.v[0].kind != ST_RXCMD_LOGIN || rx_stopping(l) ||
+            st_rx_apply(io, p->model, cmds.v, 1, nullptr, 0, 1500, 0, &ack, &e)) goto out;
+        if (!ack.completed) {
+            refused = ack.n_steps && ack.steps[0].reply == ST_REPLY_REFUSED;
+            goto out;
+        }
+        st_rxreport_free(&ack);
+        ack = (st_rxreport){0};
+    }
+    if (!rx_stopping(l) && !st_rx_apply(io, p->model, &cmds.v[i], 1, nullptr, 0, 1500, 0, &ack, &e)) {
         ok = ack.completed;
+        required = p->model == ST_RX_SEPTENTRIO_MOSAIC && ack.n_steps && refused_login(ack.steps);
+    }
 out:
     st_rxreport_free(&ack);
     st_rxcmds_free(&cmds);
-    return ok;
+    if (ok) {
+        pending_clear(dir, &j->req.input);
+        quick_result(j, model, backup, 200, nullptr, nullptr, rep);
+    } else if (refused || required) {
+        quick_result(j, model, backup, 403, refused ? "login_refused_mosaic" : "login_required_mosaic",
+                     refused ? "connexion refusée" : "utilisateur requis", nullptr);
+        if (j->body && !sj_set(j->body, "save_only", sj_bool(true))) {
+            sj_free(j->body);
+            j->body = nullptr;
+        }
+    } else
+        quick_result(j, model, backup, 502, "save_failed", "enregistrement non confirmé", rep);
 }

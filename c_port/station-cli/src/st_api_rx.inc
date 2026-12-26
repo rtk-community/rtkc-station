@@ -62,6 +62,7 @@ static bool rxreq_of(const sj *o, int op, st_rxreq *r, bool *bad)
     if (restore) {
         if (!jstr(o, "backup", true, false, &r->backup, bad)) return false;
     } else if (op == 4) {
+        if (!jbool(o, "save_only", &r->save_only, bad)) return false;
         if (r->input.tcp || !r->input.has_baud || !r->input.baud || sj_count_key(o, "model") ||
             sj_count_key(o, "uart_baud") || sj_count_key(o, "rate_hz") || sj_count_key(o, "persist")) {
             *bad = true;
@@ -121,6 +122,18 @@ static void rx_reply(st_later *l, int status, sj *body)
 
 static void rx_done(void *arg, int status, sj *body) { rx_reply(arg, status, body); }
 
+/* La requête différée vit jusqu'au dernier accusé, y compris si le
+ * navigateur est parti. Le fil du récepteur a déjà rendu le verrou. */
+static void configure_done(void *arg, int status, sj *body)
+{
+    if (status > 0) {
+        ge_ds e = {0};
+        (void)st_maint_close(st_later_api(arg)->maint, "réglage terminé", &e);
+        ge_ds_free(&e);
+    }
+    rx_reply(arg, status, body);
+}
+
 static void rx_pending_free(void *arg)
 {
     rx_pending *p = arg;
@@ -137,7 +150,8 @@ static void rx_later(st_later *l, void *arg)
     } else {
         int st;
         sj *b;
-        if (!st_rxhost_receiver(p->h, p->op, &p->req, rx_done, l, &st, &b)) rx_reply(l, st, b);
+        st_rxhost_done done = p->op == 4 ? configure_done : rx_done;
+        if (!st_rxhost_receiver(p->h, p->op, &p->req, done, l, &st, &b)) rx_reply(l, st, b);
     }
     rx_pending_free(p);
 }

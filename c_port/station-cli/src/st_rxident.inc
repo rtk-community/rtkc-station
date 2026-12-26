@@ -114,7 +114,7 @@ static int rxid_ubx(st_rxlink *io, const char **modele, ge_ds *err)
                 *modele = rxid_ubx_modele(p, n);
                 free(p);
                 ge_ubx_deframer_free(&d);
-                return *modele ? 1 : 0;
+                return *modele ? 1 : 2;
             }
             free(p);
         }
@@ -125,7 +125,7 @@ static int rxid_ubx(st_rxlink *io, const char **modele, ge_ds *err)
     return r;
 }
 
-/* 1 = modèle exact, 0 = inconnu, ST_LK_ERR ou ST_LK_CANCEL.
+/* 1 = modèle exact, 2 = réponse non prise en charge, 0 = silence, ST_LK_ERR ou ST_LK_CANCEL.
  * Chaînes statiques. Port inconnu si l'identification ne le précise pas. */
 static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const char **port)
 {
@@ -141,7 +141,7 @@ static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const 
         if (ge_sv_eq(m, "UM982")) *modele = "unicore_um982";
         st_fwu_version_free(&v);
         if (*modele) *port = l.port;
-        return *modele ? 1 : 0;
+        return *modele ? 1 : 2;
     }
     l = (rxid_liaison){.io = io, .mosaic = true};
     st_fw_ident id;
@@ -154,7 +154,7 @@ static int st_rx_identify(st_rxlink *io, const char **modele, ge_ds *err, const 
             *port = l.port;
         }
         st_fw_ident_free(&id);
-        return *modele ? 1 : 0;
+        return *modele ? 1 : 2;
     }
     return rxid_ubx(io, modele, err);
 }

@@ -103,8 +103,6 @@ int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, co
                 size_t ne, int64_t ack_ms, int64_t verify_ms, st_rxreport *rep, int *err);
 /* Profil conseillé : arrêter la vérification à la première mesure décodée. */
 int st_rx_apply_checked(st_rxlink *io, st_rx_model m, const st_rxcmds *cmds, st_rxreport *rep, int *err);
-/* `holders(device)` : « nom (pid), … » ajouté à who (rien si personne). */
-void st_rx_holders(const char *device, ge_ds *who);
 int64_t st_rx_now_ms(void);
 
 /* Commandes : code de sortie (0, 2, 3, 4, 5), ou -1 et err. */
@@ -180,6 +178,7 @@ typedef struct {
     char *model, *port, *backup;
     uint32_t rate_hz;
     bool persist, confirm;
+    bool save_only;
     bool observed; /* renseigné par le service uniquement */
     bool has_uart_baud;
     uint32_t uart_baud;
@@ -187,6 +186,7 @@ typedef struct {
     char *user, *password;
 } st_rxreq;
 void st_rxreq_free(st_rxreq *r);
+sj *st_rx_pending_list(const char *dir, const st_config *cfg);
 
 /* Opérations sur le récepteur en maintenance :
  * les attentes (lecture, envoi) tournent sur un fil ; done est appelé sur la boucle libevent avec

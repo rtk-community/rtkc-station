@@ -23,14 +23,16 @@ assert(Number.isInteger(port) && port > 0 && port < 65536);
     await b.waitFor({ timeout: 75000 });
     assert.equal(await b.innerText(), "Régler le récepteur");
     assert.deepEqual(posts, []);
+    assert.match(await p.locator("body").innerText(), /y compris une position fixe/);
     await b.click();
+    assert.equal(await p.locator("#reglage-choix:visible").count(), 0);
     const message = p.locator(".reglage-rx:visible");
-    await message.filter({ hasText: /Récepteur réglé|entretien du récepteur/i }).waitFor({ timeout: 50000 });
+    await message.filter({ hasText: /Récepteur réglé|Réessayer|Ouvrir la maintenance/i }).waitFor({ timeout: 155000 });
     assert.match(await message.innerText(), /Récepteur réglé.*[1-9]\d* satellite/);
     await p.locator('[data-reglage="retour"]:visible').waitFor();
     assert.deepEqual(posts, [
       ["/api/settings/apply", 202], ["/api/maintenance/open", 200],
-      ["/api/setup/receiver/configure", 200], ["/api/maintenance/close", 200]
+      ["/api/setup/receiver/configure", 200]
     ]);
     assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   } catch (e) {

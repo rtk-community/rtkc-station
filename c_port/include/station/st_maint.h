@@ -53,6 +53,8 @@ int st_maint_setup_check(st_maint *m, const char *header, const char **code, con
 /* `allowed(app, input)` : vrai si l'entrée désignée (série : device, TCP : address) est celle
  * de la maintenance (ou si aucune n'est imposée). */
 /* Le réglage conseillé ne peut viser que le port série suspendu, à son débit actuel. */
+/* Une maintenance demandée par l'Accueil doit démarrer rapidement. */
+[[nodiscard]] bool st_maint_quick_deadline(st_maint *m, sj *opening);
 bool st_maint_configure_target(const st_maint *m, const char *device, uint32_t baud);
 bool st_maint_setup_allowed(st_maint *m, bool serial, const char *device_or_address);
 /* Opération longue sur le récepteur (aperçu, envoi, retour arrière) : `rx_busy`. */

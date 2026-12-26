@@ -1375,14 +1375,31 @@ void st_config_tagline(ge_ds *d, const st_config *c)
     ge_ds_cat(d, ST_DEFAULT_TAGLINE);
 }
 
+/* Même définition que VR.voisines. L'entrée d'éphémérides n'est qu'un complément. */
+static bool voisine_ntrip(const st_pipeline *p)
+{
+    if (p->has_station && p->station.antenna_group && *p->station.antenna_group) return false;
+    for (size_t j = 0; j < p->n_outputs; ++j)
+        if (p->outputs[j].kind != ST_OUT_FILE && p->outputs[j].kind != ST_OUT_RINEX) return false;
+    const st_input *principale = nullptr;
+    for (size_t j = 0; j < p->n_inputs; ++j) {
+        const st_input *x = &p->inputs[j];
+        if (x->kind == ST_IN_CHAIN) return false;
+        if (!principale && st_input_role_of(x) == ST_ROLE_RECEIVER) principale = x;
+    }
+    return principale && principale->kind == ST_IN_NTRIP;
+}
+
 size_t st_config_receivers(const st_config *c)
 {
     size_t n = 0;
-    for (size_t i = 0; c && i < c->n_pipelines; i++)
+    for (size_t i = 0; c && i < c->n_pipelines; i++) {
+        if (voisine_ntrip(&c->pipelines[i])) continue;
         for (size_t j = 0; j < c->pipelines[i].n_inputs; j++) {
             const st_input *x = &c->pipelines[i].inputs[j];
             if (x->kind != ST_IN_CHAIN && st_input_role_of(x) == ST_ROLE_RECEIVER) n++;
         }
+    }
     return n;
 }
 

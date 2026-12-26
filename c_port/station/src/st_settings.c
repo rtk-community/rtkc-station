@@ -149,8 +149,10 @@ static const vdesc VARIANTS[ST_CH__N] = {
                            {"email_from", FT_OSTR, D_DEF},
                            {"min_level", FT_STR, D_WARNING},
                            {"quiet_s", FT_U64, D_QUIET},
-                           {"resolved", FT_BOOL, D_YES}},
-                          14},
+                          {"resolved", FT_BOOL, D_YES},
+                          {"keep_telegram_chat_id", FT_BOOL, D_DEF},
+                          {"keep_email_user", FT_BOOL, D_DEF}},
+                         16},
     [ST_CH_NOTIFY_REMOVE] = {"notify_remove", {{0}}, 0},
     [ST_CH_UI_PASSWORD_SET] = {"ui_password_set", {{"password", FT_STR, D_REQ}, {"current", FT_STR, D_DEF}}, 2},
     [ST_CH_UI_READ_PROTECT] = {"ui_read_protect", {{"enabled", FT_BOOL, D_REQ}}, 1},
@@ -401,6 +403,7 @@ bool st_change_from_json(const sj *v, st_change *out)
      * changements positionnels, y compris les refus du mode hérité. */
     int fields = d->n;
     if (st_mode_herite() && (op == ST_CH_RECEIVER_ADD || op == ST_CH_POSITION_SET)) fields--;
+    if (st_mode_herite() && op == ST_CH_NOTIFY_SET) fields -= 2;
     bool ok = true;
     if (v->kind == SJ_OBJ) {
         for (size_t i = 0; ok && i < v->o.n; i++) {
@@ -910,8 +913,8 @@ static int receiver_add(st_te_doc *doc, const st_change *c, const st_config *cur
     bool first = !st_mode_herite() && !cur->n_pipelines && cur->has_auto_receivers && cur->auto_receivers &&
                  !cur->n_hub && (!present || !present->n);
     bool rinex = F("rinex")->b;
-    if (rinex && (!first || !F("input")->serial)) {
-        ge_ds_cat(err, "la Station doit encore attendre son premier récepteur série");
+    if (rinex && !first) {
+        ge_ds_cat(err, "la Station doit encore attendre son premier récepteur");
         FAIL();
     }
     if (!st_mode_herite() && st_config_receivers(cur) >= 4) {
@@ -1890,7 +1893,7 @@ static int ui_read_protect(st_te_doc *doc, const st_change *c, st_applied *a, ge
         st_te_free(u);
     }
     ge_ds_cat(&a->what, en ? "lecture des pages réservée aux utilisateurs connectés"
-                           : "lecture des pages libre ; les changements demandent toujours la connexion");
+                           : "lecture des pages libre");
     return a->what.oom ? -2 : 0;
 }
 
@@ -2308,6 +2311,16 @@ static int notify_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
     free(smtp);
     free(user);
     free(from);
+    /* Les identifiants masqués ne sont pas renvoyés au navigateur. Les
+     * reprendre du fichier actuel si le formulaire les a laissés en place. */
+    if (!n.telegram_chat_id && F("keep_telegram_chat_id")->b && had->telegram_chat_id) {
+        n.telegram_chat_id = st_strdup(had->telegram_chat_id);
+        if (!n.telegram_chat_id) OOM();
+    }
+    if (n.email_to && !n.email_user && F("keep_email_user")->b && had->email_user) {
+        n.email_user = st_strdup(had->email_user);
+        if (!n.email_user) OOM();
+    }
     n.min_level = clean(S("min_level"));
     n.quiet_s = F("quiet_s")->u;
     n.resolved = F("resolved")->b;
@@ -2566,6 +2579,7 @@ static const char *base_name(const char *path)
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
 static int many_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
+static bool many_adds_receiver(const void *ctx);
 
 static int rewrite_with(const char *path, st_mode edition_mode, const st_change *c, applier_fn fn, void *ctx,
                         ge_ds *backup, ge_ds *what, ge_ds *err)
@@ -2642,10 +2656,9 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         ret = ret_err(err);
         goto out;
     }
-    /* Les opérations groupées voient toutes la même configuration initiale.
-     * Compter aussi les récepteurs du résultat, sans les chaînes dérivées. */
-    if (!st_mode_herite() && st_config_receivers(&cfg) > 4 &&
-        st_config_receivers(&cfg) > st_config_receivers(&cur)) {
+    /* Un lot peut contenir plusieurs ajouts validés sur le même état initial.
+     * La limite ne s'applique ni à une copie restaurée ni aux autres opérations. */
+    if (!st_mode_herite() && fn == many_apply && many_adds_receiver(ctx) && st_config_receivers(&cfg) > 4) {
         ge_ds_cat(err, "quatre récepteurs au plus");
         ret = ret_err(err);
         goto out;
@@ -3591,6 +3604,14 @@ typedef struct {
     const st_settings_extra *xs;
     size_t nx;
 } many_ctx;
+
+static bool many_adds_receiver(const void *ctx)
+{
+    const many_ctx *m = ctx;
+    for (size_t i = 0; i < m->n; ++i)
+        if (m->cs[i].op == ST_CH_RECEIVER_ADD) return true;
+    return false;
+}
 
 /* Ajoute les chemins et secrets de `b` à `a` (b vidé). */
 static bool applied_merge(st_applied *a, st_applied *b)

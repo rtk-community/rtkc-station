@@ -44,8 +44,7 @@
       g4: "Les messages sans satellite écarté passent sans un octet changé.",
       blocT: "Blocage en cours", blocMeta: function (b) { return b.enabled ? "option activée" : "option désactivée"; },
       blocRien: "Aucun satellite n’est écarté en ce moment.",
-      compteurs: function (b) { return b.rewritten_messages + " messages réécrits, " + b.dropped_messages + " supprimés, " + b.dropped_satellites + " satellites écartés (copies, depuis le démarrage)"; },
-      msg: "Message"
+      compteurs: function (b) { return b.rewritten_messages + " messages réécrits, " + b.dropped_messages + " supprimés, " + b.dropped_satellites + " satellites écartés (copies, depuis le démarrage)"; }
     },
     en: {
       h1: "Galileo authentication (OSNMA)",
@@ -79,8 +78,7 @@
       g4: "Messages without a removed satellite pass with not one byte changed.",
       blocT: "Blocking in progress", blocMeta: function (b) { return b.enabled ? "option on" : "option off"; },
       blocRien: "No satellite is removed right now.",
-      compteurs: function (b) { return b.rewritten_messages + " messages rewritten, " + b.dropped_messages + " dropped, " + b.dropped_satellites + " satellites removed (copies, since start)"; },
-      msg: "Message"
+      compteurs: function (b) { return b.rewritten_messages + " messages rewritten, " + b.dropped_messages + " dropped, " + b.dropped_satellites + " satellites removed (copies, since start)"; }
     }
   };
 
@@ -153,10 +151,9 @@
       }).join("") || VR.p(t.blocRien, "margin:0;font-size:14px;color:var(--mut)");
       bl = VR.card("c12", VR.panelHead("stop", t.blocT, t.blocMeta({ enabled: !!s.bloquer })) + corps);
     }
-    var barre = '<div class="save"><span style="flex:1 1 auto;font-size:14px;color:var(--ink2)">' + VR.esc(err ? t.corriger : n ? t.n(n) : t.aucunChg) + "</span>" +
+    var barre = '<div class="save"><div style="flex:1 1 190px;font-size:14px;color:var(--ink2)"><span>' + VR.esc(err ? t.corriger : n ? t.n(n) : t.aucunChg) + "</span>" + VR.zoneMessage() + "</div>" +
       (err ? VR.btn(t.enregistrer, "check", "off") : VR.btn(t.enregistrer, "check", "pri", ' data-ra="enregistrer"')) + "</div>";
-    return VR.inks(head + '<div class="g">' + etatCarte(lg, d) + reg + garde + bl + "</div>" + barre) +
-      "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.msg) + VR.zoneMessage()) + "</div>";
+    return VR.inks(head + '<div class="g">' + etatCarte(lg, d) + reg + garde + bl + "</div>" + barre);
   }
 
   function brancher(main, d, o) {

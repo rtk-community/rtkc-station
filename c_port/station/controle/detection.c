@@ -30,6 +30,11 @@ static int port(void)
 {
     int m = posix_openpt(O_RDWR | O_NONBLOCK | O_NOCTTY);
     assert(m >= 0 && !grantpt(m) && !unlockpt(m));
+    int fd = open(ptsname(m), O_RDWR | O_NOCTTY);
+    struct termios t;
+    assert(fd >= 0 && !tcgetattr(fd, &t) && !cfsetispeed(&t, B115200) && !cfsetospeed(&t, B115200));
+    assert(!tcsetattr(fd, TCSANOW, &t));
+    close(fd);
     return m;
 }
 
@@ -252,6 +257,7 @@ static void retries(struct event_base *base, int a)
         tick(h);
         listen_port(h);
         assert(h->n_bauds == 7 && !strcmp(h->det->reason, pass ? "nothing" : "busy"));
+        assert(!tcgetattr(h->fd, &after) && cfgetospeed(&after) == B9600);
         int fd = h->fd;
         for (size_t i = 0; i < 7; ++i) {
             assert(h->baud_i == i && h->fd == fd);
@@ -293,6 +299,10 @@ static void retries(struct event_base *base, int a)
     listen_port(h);
     tick(h);
     assert(h->baud_i == 1);
+    while (h->bauds[h->baud_i] != 460800) {
+        assert(h->baud_i + 1 < h->n_bauds);
+        tick(h);
+    }
     rtcm(h, a, 1005);
     tick(h);
     h->started -= 30000;
@@ -309,6 +319,13 @@ static void ublox(struct event_base *base, int a)
     assert(!symlink(ptsname(a), ID "usb-u-blox_01-if00"));
     st_hotplug *h = start(base, true);
     assert(h->n_bauds == 1);
+    listen_port(h);
+    tick(h);
+    assert(h->step == 3 && !strcmp(h->det->reason, "nothing"));
+    assert(h->det->has_baud && h->det->baud == 115200);
+    silent(a);
+    h->det->retry_at = 0;
+    tick(h);
     listen_port(h);
     uint8_t body[16] = {0}, *f = nullptr;
     size_t n;
@@ -329,6 +346,8 @@ int main(void)
            !setenv("STATION_SERIAL_BY_ID", ID, 1) && !setenv("STATION_SERIAL_BY_PATH", PATH, 1));
     struct event_base *base = event_base_new();
     assert(base);
+    assert(st_hotplug_native_label("usb-ublox_X20P-if00"));
+    assert(!st_hotplug_native_label("usb-FTDI_00-if00"));
     int a = port(), b = port();
     filters(a);
     two_ports(base, a, b);

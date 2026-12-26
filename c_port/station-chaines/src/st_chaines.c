@@ -495,6 +495,7 @@ static size_t sink_push(in_rt *r, const uint8_t *data, size_t n, st_frames *keep
     st_frames frames = {0};
     bool ok = st_sink_push(s, data, n, st_now_ms(), r->st, &frames);
     st_input_status *i = r->st;
+    if (n && r->in->kind == ST_IN_SERIAL) i->serial_data = true;
     if (frames.n) {
         i->has_last_frame_ms = true;
         i->last_frame_ms = st_now_ms();
@@ -816,6 +817,7 @@ static void in_connect(in_rt *r)
     in_new_sink(r);
     switch (in->kind) {
     case ST_IN_SERIAL: {
+        r->st->serial_data = r->st->serial_observations = false;
         int fd = open_serial(in->device, in->baud);
         if (fd < 0) {
             in_session_end(r, strerror(-fd));
@@ -1048,6 +1050,8 @@ static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f
     uint64_t sw = pr->ps->switches;
     uint16_t t = gc_frame_msg_type(f, n);
     bool rx = st_input_role_of(&pr->p->inputs[idx]) == ST_ROLE_RECEIVER;
+    if (pr->ins && pr->p->inputs[idx].kind == ST_IN_SERIAL && st_is_observation(t))
+        pr->ins[idx].st->serial_observations = true;
     if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
     if (!st_router_input_mono(pr->router, idx, conn, f, n, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
@@ -2687,6 +2691,32 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         }
     }
     return true;
+}
+
+sj *st_chaines_recording_days(void *arg)
+{
+    const st_chaines *c = arg;
+    sj *days = sj_arr();
+    if (!days) return nullptr;
+    for (size_t i = 0; i < c->n; i++) {
+        const pipe_rt *pr = &c->pipes[i];
+        for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
+            int64_t start;
+            uint64_t epochs = st_rinex_task_open_day(pr->outs[j].rt, &start);
+            if (!epochs) continue;
+            sj *d = sj_obj();
+            if (!d || !sj_set(d, "pipeline", sj_str(pr->p->id)) || !sj_set(d, "index", sj_u64(j)) ||
+                !sj_set(d, "start_ms", sj_i64(start * 1000)) || !sj_set(d, "epochs", sj_u64(epochs))) {
+                sj_free(d);
+                goto fail;
+            }
+            if (!sj_push(days, d)) goto fail;
+        }
+    }
+    return days;
+fail:
+    sj_free(days);
+    return nullptr;
 }
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour

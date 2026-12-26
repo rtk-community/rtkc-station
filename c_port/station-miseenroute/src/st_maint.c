@@ -384,6 +384,13 @@ static bool same_path(const char *x, const char *y)
     return r;
 }
 
+bool st_maint_quick_deadline(st_maint *m, sj *opening)
+{
+    if (!m->open) return false;
+    m->deadline_ms = mono_ms() + 30000;
+    return sj_set(opening, "expires_in_s", sj_u64(30));
+}
+
 bool st_maint_configure_target(const st_maint *m, const char *device, uint32_t baud)
 {
     return m->open && m->has_only && m->only.serial && m->only.has_baud && m->only.baud == baud &&

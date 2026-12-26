@@ -189,6 +189,37 @@ static void masquer_demarrage(ctx_t *c, st_resp *out)
     }
 }
 
+/* Les types cumulés de la chaîne ne disent pas si une entrée de secours
+ * ni si le récepteur rebranché sur le même port produit des observations. */
+static sj *serial_inputs(const st_config *cfg, const st_pipeline_status *ps, size_t np)
+{
+    sj *list = sj_arr();
+    if (!list) return nullptr;
+    for (size_t i = 0; i < np; i++) {
+        const st_pipeline *p = nullptr;
+        for (size_t j = 0; j < cfg->n_pipelines && !p; j++)
+            if (!strcmp(cfg->pipelines[j].id, ps[i].id)) p = &cfg->pipelines[j];
+        if (!p) continue;
+        for (size_t k = 0; k < ps[i].n_inputs && k < p->n_inputs; k++) {
+            if (p->inputs[k].kind != ST_IN_SERIAL) continue;
+            const st_input_status *in = &ps[i].inputs[k];
+            sj *o = sj_obj();
+            if (!o || !sj_set(o, "pipeline", sj_str(ps[i].id)) || !sj_set(o, "index", sj_u64(k)) ||
+                !sj_set(o, "data", sj_bool(in->serial_data)) ||
+                !sj_set(o, "observations", sj_bool(in->serial_observations))) {
+                sj_free(o);
+                sj_free(list);
+                return nullptr;
+            }
+            if (!sj_push(list, o)) {
+                sj_free(list);
+                return nullptr;
+            }
+        }
+    }
+    return list;
+}
+
 static void vigie_identity(ctx_t *c, st_resp *out)
 {
     const char *sp = getenv("STATION_SERIAL_PATH");
@@ -201,6 +232,9 @@ static void vigie_identity(ctx_t *c, st_resp *out)
         sj *etat = etat_demarrage(c->a->dir);
         st_api *a = c->a;
         if (!sj_set(o, "demarrage", etat ? etat : sj_null()) ||
+            !sj_set(o, "recording_days", a->recording_days ? a->recording_days(a->recording_arg) : sj_arr()) ||
+            !sj_set(o, "receiver_inputs", serial_inputs(a->cfg, ps, np)) ||
+            !sj_set(o, "receiver_pending", st_rx_pending_list(a->dir, a->cfg)) ||
             !sj_set(o, "detectes", a->detected ? a->detected(a->detected_arg, nullptr) : sj_arr())) {
             sj_free(o);
             o = nullptr;
@@ -498,6 +532,10 @@ static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *
 static void reglages_many(ctx_t *c, st_resp *out)
 {
     if (need_login(c, out)) return;
+    if (st_sd_maint_busy(c->a->sd)) {
+        err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
+        return;
+    }
     sj *b = reglages_corps(c, out, 65536);
     if (!b) return;
     const sj *l = sj_get(b, "changes");
@@ -526,6 +564,8 @@ static void reglages_many(ctx_t *c, st_resp *out)
             k++;
     }
     sj_free(b);
+    for (size_t i = 0; ok && i < k; ++i)
+        if (lecture_refusee(c->a, out, &cs[i])) goto fini;
     if (!ok) {
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
     } else if (write_permit(out, "restart_pending",
@@ -541,6 +581,7 @@ static void reglages_many(ctx_t *c, st_resp *out)
         ge_ds_free(&backup);
         ge_ds_free(&what);
     }
+fini:
     ge_ds_free(&e);
     for (size_t i = 0; i < k; i++) st_change_free(&cs[i]);
     for (size_t i = 0; i < kx; i++) st_settings_extra_free(&xs[i]);
@@ -668,6 +709,15 @@ static void resto_apercu(ctx_t *c, st_resp *out, st_resto_lieu l)
     resto_fini(b, f, n);
 }
 
+static void journal_reglages(const char *dir, const char *level, const char *title, const char *why, int64_t now)
+{
+    ge_ds at = {0};
+    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
+    if (!at.oom && at.len)
+        st_etats_record_event_at(dir, "Station", level, title, why, "demande faite depuis la page", "", now, at.s);
+    ge_ds_free(&at);
+}
+
 /* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */
 static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir)
 {
@@ -695,8 +745,7 @@ static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char 
     } else {
         const char *q = r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
         if (r.copie.len) st_settings_journal_at(dir, q, r.copie.s, -1);
-        st_etats_record_event_at(dir, "Station", "info", "Réglages restaurés", q, "demande faite depuis la page", "",
-                                 st_now_ms(), "");
+        journal_reglages(dir, "info", "Réglages restaurés", q, st_now_ms());
         fprintf(stderr, "%s ; relance\n", q);
         sj *o = sj_obj();
         if (o && sj_set(o, "ok", sj_bool(true)) && sj_set(o, "restart", sj_bool(true)) &&
@@ -767,8 +816,7 @@ static void restauration_export(ctx_t *c, st_resp *out)
         ge_ds_free(&p);
         ge_ds_free(&v);
         const char *q = avec ? "réglages téléchargés, avec mots de passe" : "réglages téléchargés, sans mots de passe";
-        st_etats_record_event_at(c->a->dir, "Station", "info", "Réglages téléchargés", q, "demande faite depuis la page",
-                                 "", now, "");
+        journal_reglages(c->a->dir, "info", "Réglages téléchargés", q, now);
         fprintf(stderr, "%s\n", q);
     } else {
         resto_refus(out, &e);
@@ -857,8 +905,7 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         if (!vp.oom) (void)unlink(vp.s);
         ge_ds_free(&vp);
         st_ds_printf(&what, " ; %zu secret(s) effacé(s)%s", ns, vj ? ", vigie.json effacé" : "");
-        st_etats_record_event_at(c->a->dir, "Station", "warn", "Réglages remis à zéro depuis la page", what.s ? what.s : "",
-                                 "demande faite depuis la page", "", st_now_ms(), "");
+        journal_reglages(c->a->dir, "warn", "Réglages remis à zéro depuis la page", what.s ? what.s : "", st_now_ms());
         reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "remise à zéro");
     }
     ge_ds_free(&backup);
@@ -891,7 +938,7 @@ static void mots_de_passe(ctx_t *c, st_resp *out)
  *    (st_pair_request_extra : position arrondie à 0,01°, récepteur, point de montage proposé) ;
  *    liaisons au hub (adresse, clé présente, droits accordés, empreinte SHA-256 du certificat de
  *    l'autorité du hub) ;
- *    demande en cours (code, chaînes, temps restant), avec une session seulement. */
+ *    demande en cours (code, chaînes, temps restant), accès local autorisé ou session. */
 #include <openssl/pem.h>
 #include <openssl/x509.h>
 
@@ -1041,16 +1088,17 @@ static void reglages_vue(ctx_t *c, st_resp *out)
     }
     sj *flow = sj_null();
     const st_pairing_flow *f = a->flow;
-    if (ok && c->session && f && !f->installed) {
+    if (ok && autorise(c) && f && !f->installed) {
         sj_free(flow);
         flow = sj_obj();
         sj *ids = sj_arr();
         bool io = ids != nullptr;
         for (size_t i = 0; io && i < f->np; i++) io = sj_push(ids, sj_str(f->pipelines[i]));
-        if (!flow || !io || !sj_set(flow, "pipelines", ids)) {
+        if (!flow || !io) {
             sj_free(ids);
             ok = false;
-        }
+        } else
+            ok = sj_set(flow, "pipelines", ids);
         ok = ok && sj_set(flow, "code", sj_str(st_pair_session_code(f->session))) &&
              sj_set(flow, "remaining_ms", sj_u64(st_pair_session_remaining_ms(f->session))) &&
              sj_set(flow, "ttl_ms", sj_u64(ST_PAIR_TTL_MS));

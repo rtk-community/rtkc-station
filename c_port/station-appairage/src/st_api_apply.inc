@@ -163,6 +163,17 @@ static const char *base_of(const char *p)
 
 static st_mode edition_mode_of(const st_api *a) { return st_edition_mode(a->edition == ST_EDITION_MASTER); }
 
+/* Même garde pour un changement seul et pour l'enregistrement groupé.
+ * La présence de [api] user ne garantit pas qu'un mot de passe ait été choisi. */
+static bool lecture_refusee(const st_api *a, st_resp *out, const st_change *ch)
+{
+    if (ch->op != ST_CH_UI_READ_PROTECT) return false;
+    const st_fval *en = st_change_field(ch, "enabled");
+    if (!en || !en->b || (st_login_configured(a->login) && !st_login_origine(a->login))) return false;
+    err(out, 422, "password_required", "choisissez d'abord un mot de passe dans Système", false);
+    return true;
+}
+
 /* ---- POST /api/settings/apply --------------------------------------------------------------- */
 static void settings_apply(ctx_t *c, st_resp *out)
 {
@@ -183,7 +194,11 @@ static void settings_apply(ctx_t *c, st_resp *out)
     }
     sj_free(v);
     st_api *a = c->a;
-    if (need_login(c, out)) goto out;
+    if (need_login(c, out) || lecture_refusee(a, out, &ch)) goto out;
+    if (st_sd_maint_busy(a->sd)) {
+        err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
+        goto out;
+    }
     if (ch.op == ST_CH_MODEL) {
         const st_fval *m = st_change_field(&ch, "model");
         if (m && m->s && strcmp(m->s, "ssr") == 0) {

@@ -27,7 +27,7 @@
       refus: "Valeur refusée", refusMeta: "dernière refusée", aucune: "Aucune valeur refusée depuis l’ouverture de la page.",
       aucun: "Aucun changement.", n: function (k) { return k > 1 ? k + " changements à enregistrer." : "1 changement à enregistrer."; }, corriger: "Corrigez la durée avant d’enregistrer.",
       enregistrer: "Enregistrer", ok: "Enregistré.", reste: "Les dernières modifications restent à enregistrer.",
-      nonConfirme: "Enregistrement non confirmé par la station.", plus: "Message"
+      nonConfirme: "Enregistrement non confirmé par la station."
     },
     en: {
       h1: "Data", sous: "What the station keeps beyond what broadcasting needs. Nothing personal is kept without your consent.",
@@ -42,7 +42,7 @@
       refus: "Refused value", refusMeta: "last refused", aucune: "No value refused since the page was opened.",
       aucun: "No change.", n: function (k) { return k > 1 ? k + " changes to save." : "1 change to save."; }, corriger: "Fix the period before saving.",
       enregistrer: "Save", ok: "Saved.", reste: "Your latest changes are still unsaved.",
-      nonConfirme: "Save not confirmed by the station.", plus: "Message"
+      nonConfirme: "Save not confirmed by the station."
     }
   };
   function verifier(lg, v) {
@@ -76,9 +76,9 @@
       VR.card("c12", VR.panelHead("warn", t.refus, refusee ? t.refusMeta : "") + (refusee
         ? '<div class="fg" style="max-width:320px">' + VR.fd({ label: t.jours, value: refusee.v, ro: true, bad: true, hint: refusee.texte }) + "</div>"
         : VR.p(t.aucune, "margin:0;font-size:14px;color:var(--mut)"))) +
-      '</div><div class="save"><span style="flex:1 1 auto;font-size:14px;color:var(--ink2)">' + VR.esc(err ? t.corriger : n ? t.n(n) : t.aucun) + "</span>" +
+      '</div><div class="save"><div style="flex:1 1 190px;font-size:14px;color:var(--ink2)"><span>' + VR.esc(err ? t.corriger : n ? t.n(n) : t.aucun) + "</span>" + VR.zoneMessage() + "</div>" +
       (err ? VR.btn(t.enregistrer, "check", "off") : VR.btn(t.enregistrer, "check", envoi ? "off" : "pri", ' data-ra="enregistrer"')) + "</div>";
-    return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + VR.zoneMessage()) + "</div>";
+    return VR.inks(html);
   }
   function brancher(main, d, o) {
     var lg = o.langue(), s = d.page.vg || {};

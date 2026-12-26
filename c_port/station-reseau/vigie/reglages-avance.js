@@ -365,9 +365,9 @@
       VR.fd({ label: t.expSrc, ctl: "select", value: e.rx.length ? e.rx[0].id : "", options: e.rx.map(function (q) { return [q.id, VR.libelle(d, q.id)]; }), attrs: ' data-f="source"' }) +
       f("id", t.expId, "", ' maxlength="32"'), boutons: VR.btn(t.expEnr, "plus", "sec", ' data-ra="exp"' + (e.rx.length ? "" : " disabled")) });
     var j = set.journal || [];
-    h += VR.card("c12", VR.panelHead("clock", t.journalT, String(j.length)) + (j.length ? j.slice(0, 30).map(function (x, i) {
+    h += VR.card("c12", VR.panelHead("clock", t.journalT, String(j.length)) + (j.length ? j.slice(-30).reverse().map(function (x, i) {
       return '<div style="display:flex;gap:12px;align-items:baseline;padding:10px 0;border-top:' + (i ? "1px solid var(--line)" : "0") + '"><span style="font-family:' + VR.MONO + ';font-size:12px;color:var(--mut);flex:0 0 150px">' +
-        esc(new Date(x.at_utc).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB")) + '</span><span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(x.what) + "</span></div>";
+        esc(VR.dateJournal(x.at_utc, lg)) + '</span><span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(VR.changement(x.what, lg)) + "</span></div>";
     }).join("") : VR.p(t.journalVide, "margin:0;font-size:14px;color:var(--mut)")));
     return h + "</div>";
   }
