@@ -28,7 +28,7 @@ async function run(cases,configure){
  const p=await b.newPage({viewport:{width:w,height:w>900?900:844},timezoneId:"Europe/Paris",locale:lg==="en"?"en-GB":"fr-FR"});
  p.setDefaultTimeout(4500);await p.clock.setFixedTime(new Date(now));
  const api={...fixture("etat-position"),...fixture(page)},st=api["/api/status"],posts=[],errors=[];
- st.logged_in=true;st.hub_notices=notices.map(x=>({chain:"toit",hub:"https://hub.example",instance:"test",...x}));
+ st.logged_in=true;st.hub_notices=notices.map(x=>({chain:"toit",hub:"https://hub.example",instance:"test",read_key:"4:test:toit",...x}));
  st.hubs=[{pipeline:"toit",resources:{position_check:{body:{suggested_delta_basis:"hub_reference",suggested_delta_enu_m:corrected.enu,methods:{rtk_links:[12.4,18.7,31].map((n,j)=>({status:"fixed",reference:"VOIS"+(1+j),baseline_km:n,offset_enu_m:[.025,0,-.009]}))}}}}}];
  api["/api/agents"].diagnoses=st.hub_notices.filter(x=>["warning","critical"].includes(x.level)).map(x=>({level:x.level,title:x.kind==="quarantine"?"Toit nord en quarantaine":x.kind==="corrected"?"Écart avec la référence du hub":"Écart de position sur Toit nord",class:"position.hub_offset",chains:["toit"],actions:[],since_utc:"2026-12-06T08:41:00Z"}));
  if(lg==="en")api["/api/vigie"].pipelines[0].label="North roof";
@@ -50,7 +50,7 @@ async function run(cases,configure){
  if(notices.length){
   await home.waitFor();assert.equal(await home.count(),1);
   assert(await home.evaluate(el=>!el.previousElementSibling));
-  if(notices.length>1){await home.locator('a[href="#alertes"]').click();assert.equal(await scope.locator("#alertes .avis").count(),2)}
+  if(notices.length>1){await home.locator('a[href="#alertes"]').click();assert.equal(await scope.locator("section.p#alertes .avis").count(),2)}
  }
  if(name.startsWith("6-")){await home.locator('[href*="verifier-"]').click();await scope.locator(".suite").waitFor();assert.equal(await home.count(),0)}
  await scope.locator("main section").first().waitFor();
@@ -69,7 +69,7 @@ async function run(cases,configure){
    st.hub_notices[0].message="<img onerror>";await p.reload();await home.waitFor();
    assert((await home.textContent()).includes("<img onerror>"));assert.equal(await home.locator("img").count(),0);
    await Promise.all([p.waitForResponse(r=>r.request().method()==="POST"),home.locator("[data-read]").press("Enter")]);
-   assert.deepEqual(posts,[["/api/vigie/settings",{hub_read:{test:8}}]]);
+   assert.deepEqual(posts,[["/api/vigie/settings",{hub_read:{"4:test:toit":8}}]]);
  }
  await p.close();total++;
  }
