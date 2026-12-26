@@ -29,9 +29,9 @@ accord, relisez l'aperçu avant de confirmer à nouveau.
 
 Une Station neuve écoute chaque port à sa vitesse actuelle. Elle essaie les autres
 vitesses uniquement si le port est muet et si elle peut vérifier qu’il est libre.
-Elle ajoute le premier récepteur
-qui fournit les observations attendues et redémarre pour enregistrer les mesures au format
-RINEX 3.04, un fichier par jour au pas de 30 secondes. Si vous connaissez déjà la position,
+Elle ajoute le premier récepteur qui fournit les observations attendues et redémarre
+pour enregistrer les mesures au format RINEX 3.04, un fichier par jour au pas de
+30 secondes. Si vous connaissez déjà la position,
 indiquez-la dans la page. Sinon,
 suivez l'avancement sur l'Accueil. Quand le fichier de 24 h est prêt, téléchargez-le,
 envoyez-le à l'IGN et collez le rapport dans la Station. Vérifiez la position avant
@@ -48,6 +48,8 @@ peuvent pas utiliser les corrections. Ouvrez **Réglages › Récepteur › Posi
 saisissez les coordonnées ou collez le rapport, vérifiez les valeurs puis confirmez.
 
 Pour un récepteur supplémentaire ou une entrée TCP, ouvrez **Réglages › Station**.
+Chaque chaîne compte pour un récepteur au plus. Une entrée NTRIP, y compris
+en secours, ne prend aucune place dans la limite de quatre récepteurs.
 Cette page remplace l'ancienne commande `--add-receiver`. Si le conteneur conserve
 `STATION_ADD_RECEIVER=1`, la Station le signale dans le journal et démarre normalement.
 
@@ -104,6 +106,8 @@ Vérifiez d’abord son câble. Ce parcours a été essayé sur simulateur uniqu
 Utilisez un réseau local de confiance. Par défaut, les appareils qui s'y connectent
 directement peuvent modifier les réglages et télécharger la sauvegarde, y compris après
 une mise à jour. La protection de lecture explicite (`[api] user`) reste active.
+Si vous arrivez du sous-réseau d’un tunnel, la Station demande une connexion,
+même si vous ouvrez son adresse locale.
 Dans **Système › Machine**, choisissez un mot de passe pour vous connecter à distance.
 Vous pouvez ensuite cocher « Demander un mot de passe aussi sur le réseau local ».
 Les identifiants SSH restent ceux de la machine.

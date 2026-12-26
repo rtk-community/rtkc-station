@@ -3,27 +3,13 @@
 
 ## À venir
 
-- L’Accueil attend la clôture du fichier de 24 h et tient compte des sorties configurées. La confirmation OSNMA reste visible et un nouveau changement efface le succès précédent.
-
-- Une restauration, une remise à zéro ou une relance après appairage attend la fin du réglage. La Station reconnaît les deux écritures du mode temporaire Unicore et signale les modes inconnus sans envoyer de profil.
-
-- Les essais d’installation vérifient également les contrôles du premier démarrage de l’image.
-
-- Sans session en local, effacer l’identifiant Telegram ou le compte SMTP retire uniquement le réglage choisi.
-
-- Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
-
-- Les bancs comparent l’aide, l’ouverture de maintenance, les relais HTTPS et les champs de la Vigie. Le simulateur libère le port avant la détection.
-
-- L’accès local reconnaît aussi le chemin relatif station.toml. Les contrôles de détection et de la page Données suivent les informations disponibles sur chaque écran.
-
-- Une entrée NTRIP de secours laisse la place au quatrième récepteur dans les réglages et à l’ajout.
-
-- Après restauration, l’Accueil propose aussi un récepteur de remplacement qui n’envoie que des phrases NMEA et cesse de viser l’ancien port absent.
-
-- Écoute automatique au débit du port. La Station balaie les vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
-
-- Récepteur : avant un enregistrement différé, la Station vérifie le modèle, l’identité et les réglages u-blox. Un réglage permanent confirmé dans Entretien retire la proposition de l’Accueil.
+- Avant un enregistrement différé, la Station vérifie le modèle, l’identité et les mesures du récepteur. Sur u-blox, elle relit aussi les réglages temporaires. Un profil confirmé dans Entretien retire la proposition de l’Accueil.
+- La Station reconnaît les deux écritures du mode temporaire Unicore. Elle signale un mode inconnu sans envoyer de profil. Pendant le réglage, elle refuse la restauration, la remise à zéro et la relance après appairage.
+- L’écoute commence à la vitesse du port. La Station essaie les autres vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
+- Après restauration, l’Accueil propose de remplacer l’ancien récepteur absent même si le nouveau n’envoie que des phrases NMEA. Une entrée NTRIP de secours laisse la place au quatrième récepteur.
+- L’Accueil attend la clôture du fichier de 24 h pour le déclarer prêt et tient compte des sorties configurées. La confirmation OSNMA reste visible. Une nouvelle modification efface la confirmation précédente.
+- En local, on peut retirer séparément Telegram et le compte SMTP sans ouvrir de session. La préférence d’accès local fonctionne aussi avec le chemin relatif `station.toml`. Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
+- Les essais d’installation vérifient le premier démarrage de l’image. Les bancs de comparaison suivent les évolutions de l’aide, de la maintenance et de la Vigie, et libèrent les ports simulés avant détection.
 
 - L’Accueil suit la journée RINEX en cours et distingue une position manquante ou approximative, un envoi coupé et un récepteur à régler. Le service reprend la lecture après le réglage, même si la page est fermée, et garde la trace des réglages qui restent à enregistrer.
 
