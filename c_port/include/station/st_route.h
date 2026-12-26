@@ -31,6 +31,7 @@ bool st_closes_epoch(const uint8_t *payload, size_t n);
 typedef enum { ST_ROUTE_EMIT, ST_ROUTE_STANDBY } st_route_kind;
 typedef struct {
     int64_t failover_ms;
+    struct st_progress *progress; /* par récepteur, sans effet en l’absence de secours frais */
     int64_t *last_obs, *alive_since;
     size_t n;
     bool has_active, has_pending, has_await;

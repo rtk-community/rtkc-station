@@ -52,12 +52,60 @@ bool st_closes_epoch(const uint8_t *payload, size_t n)
 
 /* ---- Selector ----------------------------------------------------------------------------- */
 
+/* Les octets continuent parfois alors que le temps des mesures ne progresse
+ * plus. Une horloge douteuse ou un flux non MSM ne permettent pas de conclure. */
+typedef struct st_progress {
+    int64_t epoch, advanced, interval, observed;
+    uint64_t connection;
+    unsigned repeats;
+    bool valid, progressing, frozen;
+} st_progress;
+
+static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t *p, size_t n,
+                    int64_t wall, int64_t mono)
+{
+    st_progress *v = &s->progress[i];
+    gc_msm_header h;
+    int64_t age, epoch;
+    if (gc_decode_msm_header(p, n, &h) != GC_OK ||
+        gc_latency_ms(&h.epoch, wall, &age) != GC_OK || age < -1000 ||
+        ckd_sub(&epoch, wall, age)) {
+        *v = (st_progress){0};
+        return;
+    }
+    if (h.multiple_message) return;
+    if (!v->valid || v->connection != connection || mono < v->observed ||
+        mono - v->observed >= s->failover_ms) {
+        *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
+                           .advanced = mono, .observed = mono};
+        return;
+    }
+    v->observed = mono;
+    int64_t gap = mono - v->advanced;
+    if (epoch > v->epoch) {
+        if (v->frozen) s->alive_since[i] = mono;
+        if (!v->frozen && gap > v->interval) v->interval = gap;
+        v->progressing = age <= 2000;
+        v->advanced = mono;
+        v->epoch = epoch;
+        v->frozen = false;
+        v->repeats = 0;
+    } else {
+        /* Nécessite des fins d'époque répétées. Ne pas traiter les fragments
+         * d'une même mesure ou un simple silence comme un blocage. */
+        if (v->repeats < 3) v->repeats++;
+        if (v->repeats >= 3 && gap >= 5000 && gap >= s->failover_ms &&
+            gap / 4 >= v->interval && age >= 5000) v->frozen = true;
+    }
+}
+
 bool st_selector_init(st_selector *s, size_t n, int64_t failover_ms)
 {
     *s = (st_selector){.failover_ms = failover_ms, .n = n};
     s->last_obs = malloc((n + 1) * sizeof *s->last_obs);
     s->alive_since = malloc((n + 1) * sizeof *s->alive_since);
-    if (!s->last_obs || !s->alive_since) {
+    s->progress = calloc(n + 1, sizeof *s->progress);
+    if (!s->last_obs || !s->alive_since || !s->progress) {
         st_selector_free(s);
         return false;
     }
@@ -72,10 +120,19 @@ void st_selector_free(st_selector *s)
 {
     free(s->last_obs);
     free(s->alive_since);
+    free(s->progress);
+    s->progress = nullptr;
     s->last_obs = s->alive_since = nullptr;
 }
 
 static bool alive(const st_selector *s, size_t i, int64_t now) {
+    if (s->progress[i].frozen) {
+        for (size_t j = 0; j < s->n; j++) {
+            const st_progress *other = &s->progress[j];
+            if (other->progressing && !other->frozen && now >= other->advanced &&
+                now - other->advanced <= 2000 && now - other->advanced < s->failover_ms) return false;
+        }
+    }
     /* Une observation datée d'avant une remise à l'heure ne garde pas la priorité. */
     return now >= s->last_obs[i] && now - s->last_obs[i] < s->failover_ms;
 }
@@ -846,6 +903,8 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
+    if (!r->herite && r->n_receivers > 1 && st_is_observation(t))
+        measure(&r->sel, (size_t)r->rank[idx], connection, pl, pn, now, mono);
     st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, mono, &switched);
     if (k == ST_ROUTE_EMIT) {
         if (!r->herite) {

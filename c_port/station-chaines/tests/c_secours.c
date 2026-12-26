@@ -11,6 +11,7 @@
 
 #include "gc_test/harness.h"
 #include "gnss_codec/gc_frame.h"
+#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_station.h"
 #include "station/st_config.h"
 #include "station/st_route.h"
@@ -214,12 +215,39 @@ static void c_depart_sur_secours(void)
     fermer(&b);
 }
 
+/* Les deux prises restent ouvertes. Le principal peut aussi être lent ou repartir. */
+static bool scenario(int pas, bool frais, bool reprise)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    bool ok = true;
+    for (int s = 0; s <= (reprise ? 36 : 24); s++) {
+        int64_t now = T0 + s * 1000;
+        int a = s < 5 || (reprise && s > 24) ? s : (pas ? s - s % pas : 4);
+        for (size_t i = 0; i < 2; i++) {
+            uint8_t f[64];
+            int epoch = i ? (frais ? s : 0) : a;
+            uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + epoch * 1000);
+            size_t n = msm(GPS, i ? ID_V : ID_A, tow, false, f, sizeof f);
+            ok = ok && n && st_router_input(b.r, i, 1, f, n, now);
+        }
+        ok = ok && st_router_tick(b.r, now);
+        if (s == 24 || s == 36)
+            ok = ok && b.ps.has_active_input && b.ps.active_input == (size_t)(!pas && frais && s == 24);
+    }
+    fermer(&b);
+    return ok;
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
     c_autre_antenne();
     c_secours_direct();
     c_meme_antenne();
+    CHECK("secours frais malgré un flux figé", scenario(0, true, true));
+    CHECK("deux flux figés, garder le principal", scenario(0, false, false));
+    CHECK("époques espacées", scenario(4, true, false));
     c_depart_sur_secours();
     st_mode_herite_set(true);
 }
