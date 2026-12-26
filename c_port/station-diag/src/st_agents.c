@@ -747,7 +747,7 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
                           net, nnet, A, NA(A)));
             ge_ds_free(&h);
             for (size_t k = 0; k < nnet; k++) used[net[k]] = true;
-        } else if (hub_up || !all_down) {
+        } else {
             static const char *const A[] = {"Vérifier l'adresse et le port du caster (Réglages)",
                                             "Le caster peut être en panne : consulter son exploitant"};
             for (size_t k = 0; k < nnet; k++) {
@@ -755,6 +755,7 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
                 const char *ch[1] = {x->chain};
                 dpush(&dv, mk("diag.casters", ch, x->chain ? 1 : 0, "warning", hub_up ? 0.8 : 0.6,
                               st_strdup("Caster injoignable"),
+                              all_down && !hub_up ? st_strdup(x->text) :
                               fmt("%s ; l'accès internet de la station fonctionne%s", x->text,
                                   hub_up ? " (le hub répond)" : " (d'autres sorties sont reliées)"),
                               f, &net[k], 1, A, NA(A)));
