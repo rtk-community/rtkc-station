@@ -247,7 +247,7 @@ st_rtcm_pos st_rtcm_position(const st_rtcm_tx *tx, const st_pipeline *p, size_t 
         }
         waits = waits || has(pending, POS[i]);
         flows = flows || (seen->pos[i].last_ms && now - seen->pos[i].last_ms <= ST_RTCM_POS_LIVE_MS);
-        fresh = fresh || (written && s->result == ST_RTCM_WRITTEN && now - written <= limit);
+        fresh = fresh || (written && written >= c->linked_ms && s->result == ST_RTCM_WRITTEN && now - written <= limit);
         missing = missing && now - (written > start ? written : start) > limit;
     }
     if (v.count) v.age_ms = now - mono;
