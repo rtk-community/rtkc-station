@@ -155,10 +155,33 @@ static void relay_read(struct bufferevent *bev, void *arg)
     if (other) bufferevent_write_buffer(other, bufferevent_get_input(bev));
 }
 
+static void relay_drained(struct bufferevent *bev, void *arg)
+{
+    if (!evbuffer_get_length(bufferevent_get_output(bev))) pipe_close(arg);
+}
+
 static void relay_event(struct bufferevent *bev, short what, void *arg)
 {
-    (void)bev;
-    if (what & (BEV_EVENT_EOF | BEV_EVENT_ERROR | BEV_EVENT_TIMEOUT)) pipe_close(arg);
+    pipe_t *p = arg;
+    if (what & (BEV_EVENT_ERROR | BEV_EVENT_TIMEOUT)) {
+        pipe_close(p);
+        return;
+    }
+    if (!(what & BEV_EVENT_EOF)) return;
+    if (bev == p->b && p->a) {
+        /* La fin de la réponse peut arriver avant sa transmission complète au navigateur. */
+        relay_read(bev, p);
+        if (evbuffer_get_length(bufferevent_get_output(p->a))) {
+            bufferevent_disable(p->a, EV_READ);
+            bufferevent_setcb(p->a, nullptr, relay_drained, relay_event, p);
+            bufferevent_free(p->b);
+            p->b = nullptr;
+            struct timeval limit = {.tv_sec = 30};
+            bufferevent_set_timeouts(p->a, nullptr, &limit);
+            return;
+        }
+    }
+    pipe_close(p);
 }
 
 static void up_event(struct bufferevent *bev, short what, void *arg)
