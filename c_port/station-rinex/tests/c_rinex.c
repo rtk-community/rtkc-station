@@ -1663,7 +1663,7 @@ static void c_antenne(void)
     pa_task(&e);
     cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
     pa_end(&e, false);
-    C_CHECK(pa_epochs(&e, PA_OBS) == 12 && pa_epochs(&e, PA_OBS2) == -1 && pa_has(&e, PA_OBS, "4202000.0000"),
+    C_CHECK(pa_epochs(&e, PA_OBS) == 12 && pa_epochs(&e, PA_OBS2) == -1 && pa_has(&e, PA_OBS, "4201999.6712"),
             "position : un seul fichier, dernière position");
     cl_stop(&e);
 }

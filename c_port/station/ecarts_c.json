@@ -58,15 +58,6 @@
    "source": "c_port/docs/station-sortie-du-rust.md, étape 1 ; commit affcb4acc"
   },
   {
-   "bancs": [
-    "test-hauteur"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-hauteur",
-   "raison": "La position publiée désigne le repère au sol. La hauteur du point de référence de l’antenne reste un décalage indépendant.",
-   "source": "station/controle/hauteur.c"
-  },
-  {
    "bancs": ["chaines"],
    "genre": "fait du Rust",
    "nom": "champs propres au C absents du Rust",

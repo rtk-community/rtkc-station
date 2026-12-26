@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Aides du banc de la tranche 2 (voir srx_th.h). */
 #include "srx_th.h"
+#include "../../station/tests/st_rinex_repere.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -76,7 +77,7 @@ static bool ends(const char *s, const char *suf)
     return a >= b && !memcmp(s + a - b, suf, b);
 }
 
-static void masque(ge_ds *d, const char *p, size_t n)
+static void masque(ge_ds *d, const char *p, size_t n, const st_station_rewrite *station)
 {
     size_t i = 0;
     for (;;) {
@@ -85,6 +86,10 @@ static void masque(ge_ds *d, const char *p, size_t n)
         size_t start = d->len;
         ge_ds_catn(d, p + i, j - i);
         size_t ln = j - i;
+        if (!d->oom && ln>=79 && !memcmp(p+i+60,"APPROX POSITION XYZ",19) &&
+            !ground_line(station,d->s+start)) {
+            ge_ds_cat(d,"!coordonnées du repère incorrectes");
+        }
         static const char *labels[2] = {"PGM / RUN BY / DATE", "CRINEX PROG / DATE"};
         for (int k = 0; k < 2 && !d->oom; k++) {
             size_t ll = strlen(labels[k]);
@@ -217,7 +222,7 @@ static void walk(const char *d, const char *rel, entry **v, size_t *n, size_t *c
 
 static int ecmp(const void *a, const void *b) { return strcmp(((const entry *)a)->rel, ((const entry *)b)->rel); }
 
-void srx_arbre(sb_t *out, const char *dir)
+void srx_arbre(sb_t *out, const char *dir, const st_station_rewrite *station)
 {
     entry *v = nullptr;
     size_t n = 0, cap = 0;
@@ -234,7 +239,7 @@ void srx_arbre(sb_t *out, const char *dir)
                 ge_ds raw = {0};
                 if (gunzip(b ? b : "", len, &raw)) {
                     sb_tok(out, "gz");
-                    masque(&m, raw.s ? raw.s : "", raw.len);
+                    masque(&m, raw.s ? raw.s : "", raw.len, station);
                     sb_x(out, m.s ? m.s : "", m.len);
                 } else {
                     sb_tok(out, "gzbad");
@@ -246,7 +251,7 @@ void srx_arbre(sb_t *out, const char *dir)
                 masque_journal(&m, b ? b : "", len);
                 sb_x(out, m.s ? m.s : "", m.len);
             } else {
-                masque(&m, b ? b : "", len);
+                masque(&m, b ? b : "", len, station);
                 sb_x(out, m.s ? m.s : "", m.len);
             }
             ge_ds_free(&m);

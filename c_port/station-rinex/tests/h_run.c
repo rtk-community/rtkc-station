@@ -177,9 +177,9 @@ static bool h_run(tr_t *in, sb_t *out)
     snprintf(p, sizeof p, "%s/ctl", depot);
     unlink(p);
     sb_tok(out, "rinex");
-    srx_arbre(out, dir);
+    srx_arbre(out, dir, s.c.station);
     sb_tok(out, "depot");
-    srx_arbre(out, depot);
+    srx_arbre(out, depot, s.c.station);
     srx_rm_rf(racine);
     return ok;
 }
