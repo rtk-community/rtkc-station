@@ -122,6 +122,24 @@ int main(void)
     st_config_free(&cfg);
     apply(RECEIVER("e", "essai-5"), nullptr, "quatre récepteurs");
 
+    /* Un secours NTRIP dans la chaîne principale laisse le quatrième
+     * emplacement libre, comme une chaîne de voisin ou une copie. */
+    create("station.toml", "version = 1\n[[pipeline]]\nid='base'\n"
+           "[[pipeline.input]]\nkind='serial'\ndevice='essai-1'\n"
+           "[[pipeline.input]]\nkind='ntrip'\nhost='127.0.0.1'\nmountpoint='SECOURS'\n");
+    apply(RECEIVER("b", "essai-2"), RECEIVER("c", "essai-3"), nullptr);
+    load(&cfg);
+    CHECK(cfg.pipelines[0].n_inputs == 2 && st_config_receivers(&cfg) == 3);
+    cfg.pipelines[0].inputs[1].kind = ST_IN_SERIAL;
+    CHECK(st_config_receivers(&cfg) == 3);
+    cfg.pipelines[0].inputs[1].kind = ST_IN_NTRIP;
+    st_config_free(&cfg);
+    apply(RECEIVER("d", "essai-4"), nullptr, nullptr);
+    apply(RECEIVER("e", "essai-5"), nullptr, "quatre récepteurs");
+    load(&cfg);
+    CHECK(st_config_receivers(&cfg) == 4 && cfg.pipelines[0].inputs[1].kind == ST_IN_NTRIP);
+    st_config_free(&cfg);
+
     /* Ajout manuel du premier récepteur, sans ouvrir de connexion. */
     create("station.toml", empty);
     apply("{\"op\":\"receiver_add\",\"id\":\"manuel\",\"rinex\":true,\"input\":{\"kind\":\"tcp\","

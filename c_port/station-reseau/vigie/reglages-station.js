@@ -160,7 +160,12 @@
         esc((q.inputs || []).map(function (x) { return x.label; }).join(", ")) + (q.enabled === false ? " · " + t.suspendu : "") + "</div></div>" +
         ('<a href="' + lien + '" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px">' + esc(t.ouvrir) + "</a>") + "</div>";
     }).join("");
-    var nombre = rx.length - VR.voisines(set).length;
+    // Comme st_config_receivers, compter une seule fois chaque chaîne physique.
+    var nombre = (set.pipelines || []).filter(function (p) {
+      return (p.inputs || []).some(function (x) {
+        return x.kind !== "ntrip" && x.kind !== "chain" && x.role !== "ephemeris";
+      });
+    }).length;
     h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(nombre, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
     var libres = (set.ports || []).filter(function (p) { return !p.used; });
     // Le lien de l’Accueil désigne un port. Relire sa disponibilité et sa
