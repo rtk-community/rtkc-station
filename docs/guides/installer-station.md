@@ -79,12 +79,15 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    en 2 minutes, il est retiré tout seul.
 
 7. **Terminez dans le navigateur** : ouvrez `http://rtkc.local:8080` (ou l'adresse du Pi,
-   port 8080). Le **code de l'assistant** (dix caractères, forme `ABCDE-FGHJK`) se lit dans le
-   journal :
+   port 8080) depuis un appareil du même réseau. Le mot de passe d'une Station neuve est
+   **`admin`**. Touchez ensuite « Commencer à neuf ». Vous avez déjà un fichier de réglages de la
+   Station ou un `settings.conf` de RTKBase ? Touchez « J'ai déjà un fichier de réglages », vérifiez
+   l'aperçu, et restaurez : l'étape 8 n'est plus à faire. L'assistant s'ouvre par l'adresse IP ou par
+   un nom en `.local`, et non par un autre nom, comme `station.lan`. Si votre réseau donne des
+   adresses IPv6 publiques, prenez l'adresse IPv4.
 
-   ```bash
-   journalctl -u rtkc-station
-   ```
+   Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le
+   script l'affiche à la fin. Elle ne propose pas encore de reprendre un fichier.
 
 8. **Suivez les trois étapes de l'assistant** :
    1. brancher le récepteur (il est seulement écouté, aucune commande ne lui est envoyée) ;
@@ -93,8 +96,19 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 
    La Station écrit sa configuration et redémarre en service.
 
-9. **Choisissez le mot de passe de la Station** à la première visite (8 caractères au moins,
-   seulement depuis le réseau local). Il est demandé pour tout changement.
+9. **Changez le mot de passe de la page** : Système › Machine, carte « Mots de passe »
+   (8 caractères au moins). Il est demandé pour tout changement. Tant que `admin` est en service,
+   la page le rappelle, la base fonctionne normalement, et la connexion n'est possible que depuis
+   le réseau local.
+
+   Changez le mot de passe avant de rendre la page accessible par Internet. Téléchargez vos réglages
+   depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+
+   Deux cas échappent à la Station, qui y accepte `admin` : un relais ou un tunnel qui n'annonce
+   rien dans ses en-têtes, et une box ou un Docker qui remplace l'adresse du visiteur par la sienne.
+
+10. **Gardez vos réglages** : Système › Sauvegardes, « Télécharger mes réglages »
+    ([guide](sauvegarde-station.md)).
 
 **Récepteur neuf** (un u-blox F9P sorti de sa boîte, qui n'envoie que des positions NMEA) : après
 « Écouter le récepteur », le volet **Configurer mon récepteur** le règle sans logiciel du
@@ -114,6 +128,10 @@ Debian 13 ou plus récent ; quelques minutes) ou `--binary <fichier>`. Source :
 `deploy/station/install.sh`, `INSTALL.md`, `docs/station/INSTALLATION.md` § 5.
 
 ## 4. Remplacer RTKBase sur le même Pi
+
+**Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Avec une carte
+neuve, donnez ce fichier à la Station au premier écran (« J'ai déjà un fichier de réglages »). Sans
+changer de carte :
 
 ```bash
 sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase

@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Assistant de mise en route autonome (station-core/src/setup.rs : `run`, `run_add`, `serve`,
- * `router`, `check`, `login`, `ports`, `serial_candidates`, `test_caster`, `save`) sur libevent.
+ * `router`, `ports`, `serial_candidates`, `test_caster`, `save`) sur libevent.
  * Inclus à la fin de station-reseau/src/st_api.c (réponses, extracteur JSON, envoi, réponses
  * différées) ; lot A, tranche 2, point 7 (station-cli). Les routes du récepteur (`detect`,
- * `survey`, `receiver/{preview,apply,restore}`) sont dans st_api_rx.inc, inclus après. */
+ * `survey`, `receiver/{preview,apply,restore}`) sont dans st_api_rx.inc, inclus après.
+ *
+ * Écart voulu avec le Rust : le code de mise en route n'existe plus. L'assistant s'ouvre avec le mot de
+ * passe de la page (celui d'origine sur une Station neuve), par /api/login, comme la Station en service ;
+ * la session sert encore après le redémarrage. */
 #include <dirent.h>
 #include <signal.h>
 #include <math.h>
@@ -15,19 +19,22 @@
 #include "station/st_valid.h"
 #include "../../station-cli/src/cli_int.h"
 
-typedef struct {
+/* Accès : le mot de passe et les sessions de la page, avec les fonctions de la Station en service
+ * (login_open, mark_session, garde_admise). `api` ne porte que ce qu'elles lisent : dossier, connexion,
+ * sessions, limites d'essais, noms d'hôtes déclarés. */
+struct st_setup_app {
     bool master, add;
     const char *config, *listen;
-    char code[12];
-    unsigned fails;
-    bool locked;
-    int64_t locked_at_ms;
+    st_api api;
+    st_config vide;      /* configuration lue par la connexion : aucun courriel */
+    const char *session; /* session de la demande en cours, ou nullptr */
     struct event_base *base;
     struct event *bye;
     int exit_code;
     int signo; /* SIGTERM ou SIGINT reçu */
     st_rxhost *rx; /* récepteur : détection, moyenne, configuration */
-} setup_app;
+};
+typedef struct st_setup_app setup_app;
 
 /* Routes du récepteur (st_api_rx.inc). */
 static void setup_rx_route(setup_app *a, const char *p, const st_req *r, st_resp *out);
@@ -44,53 +51,11 @@ static void setup_signal(evutil_socket_t fd, short what, void *arg)
     event_base_loopbreak(a->base);
 }
 
-static int64_t setup_mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-/* `check(app, headers)` : vrai, sinon la réponse de refus dans out. */
+/* Session exigée ; sinon le refus 401 dans out. */
 static bool setup_check(setup_app *a, const st_req *r, st_resp *out)
 {
-    const char *v = hv(r, "x-setup-code");
-    ge_ds given = {0}, want = {0};
-    st_setup_normalize_code(&given, v ? v : "", v ? strlen(v) : 0);
-    st_setup_normalize_code(&want, a->code, strlen(a->code));
-    bool ok = want.len && given.len == want.len;
-    unsigned char diff = 0;
-    for (size_t i = 0; ok && i < want.len; i++) diff |= (unsigned char)(given.s[i] ^ want.s[i]);
-    ok = ok && diff == 0;
-    ge_ds_free(&given);
-    ge_ds_free(&want);
-    if (ok) return true;
-    if (a->locked) {
-        if (setup_mono_ms() - a->locked_at_ms < 30000) {
-            err(out, 429, "setup_locked", "trop de codes faux : réessayez dans 30 s", false);
-            return false;
-        }
-        a->fails = 0;
-        a->locked = false;
-    }
-    a->fails++;
-    if (a->fails >= 5) {
-        a->locked = true;
-        a->locked_at_ms = setup_mono_ms();
-    }
-    err(out, 403, "setup_code", "code de mise en route incorrect (il est affiché dans le journal de la station)", false);
-    return false;
-}
-
-static void setup_login(setup_app *a, const st_req *r, st_resp *out)
-{
-    if (!setup_check(a, r, out)) return;
-    sj *o = sj_obj();
-    if (o && sj_set(o, "ok", sj_bool(true)) && sj_set(o, "edition", sj_str(a->master ? "master" : "station")) &&
-        sj_set(o, "edition_name", sj_str(st_prov_nom(a->master))))
-        json_resp(out, 200, o);
-    else
-        sj_free(o);
+    ctx_t c = {.a = &a->api, .r = r, .session = (char *)a->session};
+    return !need_login(&c, out);
 }
 
 /* `serial_candidates()` : celle de l'API (st_api.c). */
@@ -448,6 +413,30 @@ static void setup_bye(evutil_socket_t fd, short what, void *arg)
     event_base_loopbreak(a->base);
 }
 
+/* Arrêt différé : la réponse part d'abord. */
+static void setup_arret(setup_app *a)
+{
+    if (!a->base) return; /* essais sans réseau */
+    if (!a->bye) a->bye = evtimer_new(a->base, setup_bye, a);
+    struct timeval tv = {1, 500000};
+    if (a->bye) (void)evtimer_add(a->bye, &tv);
+}
+
+/* `/api/vigie/restauration/{apercu,appliquer}` d'une Station neuve : le code de la Station en service. */
+static void setup_restauration(setup_app *a, ctx_t *c, bool appliquer, st_resp *out)
+{
+    if (!resto_session(c, out)) return;
+    st_resto_lieu l = {.config_path = a->config, .neuf = true, .listen = a->listen};
+    if (a->add) {
+        st_resto_refus e = {.code = "existe"};
+        resto_refus(out, &e);
+    } else if (!appliquer) {
+        resto_apercu(c, out, l);
+    } else if (resto_appliquer(c, out, l, a->api.dir)) {
+        setup_arret(a);
+    }
+}
+
 static void setup_save(setup_app *a, const st_req *r, st_resp *out)
 {
     sj *v = setup_json(r, "SaveReq", out);
@@ -517,10 +506,7 @@ static void setup_save(setup_app *a, const st_req *r, st_resp *out)
         goto out;
     }
     st_log("info", "station_core::setup", "assistant : configuration enregistrée dans %s ; redémarrage", a->config);
-    /* arrêt différé : la réponse part d'abord */
-    if (!a->bye) a->bye = evtimer_new(a->base, setup_bye, a);
-    struct timeval tv = {1, 500000};
-    if (a->bye) (void)evtimer_add(a->bye, &tv);
+    setup_arret(a);
     {
         sj *o = sj_obj();
         if (o && sj_set(o, "saved", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
@@ -557,12 +543,13 @@ static void setup_static_json(st_resp *out, bool health)
         sj_free(o);
 }
 
-static void setup_route(setup_app *a, const st_req *r, st_resp *out)
+/* La demande est admise (garde_admise) ; c : adresse locale et session. */
+static void setup_route(setup_app *a, ctx_t *cx, st_resp *out)
 {
-    *out = (st_resp){0};
+    const st_req *r = cx->r;
+    a->session = cx->session;
     const char *p = r->path, *m = r->method;
     bool get = !strcmp(m, "GET") || !strcmp(m, "HEAD"), post = !strcmp(m, "POST"), del = !strcmp(m, "DELETE");
-    ctx_t c = {.r = r};
 #define ONLY(cond, allow)                                                                                             \
     do {                                                                                                              \
         if (!(cond)) {                                                                                                \
@@ -579,7 +566,7 @@ static void setup_route(setup_app *a, const st_req *r, st_resp *out)
             text_resp(out, 400, "Invalid URL: Cannot parse `name` with value `…`");
             return;
         }
-        ui_script(&c, out, nul ? "" : name);
+        ui_script(cx, out, nul ? "" : name);
         free(name);
         return;
     }
@@ -609,9 +596,19 @@ static void setup_route(setup_app *a, const st_req *r, st_resp *out)
     } else if (!strcmp(p, "/health") || !strcmp(p, "/api/status")) {
         ONLY(get, "GET,HEAD");
         setup_static_json(out, p[1] == 'h');
-    } else if (!strcmp(p, "/api/setup/login")) {
+    } else if (!strcmp(p, "/api/login")) {
+        ONLY(get || post, "GET,HEAD,POST");
+        if (get)
+            login_state(cx, out);
+        else
+            login_open(cx, out);
+    } else if (!strcmp(p, "/api/login/setup")) {
+        /* ajout d'un récepteur à une Station sans mot de passe : il se choisit d'abord */
         ONLY(post, "POST");
-        setup_login(a, r, out);
+        login_setup(cx, out);
+    } else if (!strcmp(p, "/api/logout")) {
+        ONLY(post, "POST");
+        logout(cx, out);
     } else if (!strcmp(p, "/api/setup/ports")) {
         ONLY(get, "GET,HEAD");
         setup_ports(a, r, out);
@@ -628,13 +625,30 @@ static void setup_route(setup_app *a, const st_req *r, st_resp *out)
     } else if (!strcmp(p, "/api/setup/save")) {
         ONLY(post, "POST");
         setup_save(a, r, out);
+    } else if (!strcmp(p, "/api/vigie/restauration/apercu") || !strcmp(p, "/api/vigie/restauration/appliquer")) {
+        ONLY(post, "POST");
+        setup_restauration(a, cx, !strcmp(p + 24, "appliquer"), out);
     } else if (!strcmp(p, "/api/position/parse")) {
         ONLY(post, "POST");
-        position_parse(&c, out);
+        position_parse(cx, out);
     } else {
         out->status = 404; /* routeur sans repli : 404 sans corps */
     }
 #undef ONLY
+}
+
+void st_setup_app_handle(st_setup_app *a, const st_req *r, st_resp *out)
+{
+    *out = (st_resp){0};
+    if (!garde_admise(&a->api, r, out)) return;
+    ctx_t c = {.a = &a->api, .r = r, .local = demande_locale(r), .session = mark_session(&a->api, r)};
+    /* Session d'abord, avant de lire le corps. Les gestionnaires la vérifient encore avant d'agir : setup_route
+     * est aussi l'entrée du fuzz, qui lit les corps sans session. */
+    bool reserve = !strncmp(r->path, "/api/setup/", 11) || !strcmp(r->path, "/api/position/parse") ||
+                   !strncmp(r->path, "/api/vigie/restauration/", 24);
+    if (!reserve || !need_login(&c, out)) setup_route(a, &c, out);
+    a->session = nullptr;
+    free(c.session);
 }
 
 static void setup_on_request(struct evhttp_request *req, void *arg)
@@ -654,6 +668,8 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
         evhttp_send_error(req, 500, nullptr);
         return;
     }
+    char ip[ST_CNX_IP_MAX];
+    st_cnx_ip(con, ip);
     struct evbuffer *in = evhttp_request_get_input_buffer(req);
     size_t bn = evbuffer_get_length(in);
     const char *body = bn ? (const char *)evbuffer_pullup(in, -1) : "";
@@ -662,11 +678,11 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
                 .query = q ? q + 1 : nullptr,
                 .body = body,
                 .body_n = bn,
-                .peer_ip = "0.0.0.0",
+                .peer_ip = ip,
                 .header = st_cnx_entete,
                 .hctx = evhttp_request_get_input_headers(req)};
     st_resp out;
-    setup_route(a, &r, &out);
+    st_setup_app_handle(a, &r, &out);
     free(path);
     if (out.later) {
         st_later *l = calloc(1, sizeof *l);
@@ -686,13 +702,83 @@ static void setup_on_request(struct evhttp_request *req, void *arg)
     send_out(nullptr, req, con, &out);
 }
 
+/* Mot de passe et sessions de l'assistant. Station neuve : pose le mot de passe d'origine ; un mot de
+ * passe déjà là est gardé et demandé. Illisible : rien n'est écrit, l'assistant ne démarre pas. */
+static bool setup_acces(setup_app *a, st_err *e)
+{
+    st_api *p = &a->api;
+    st_config c;
+    bool lue = a->add;
+    if (lue && config_load_cli(a->config, &c, e)) return false;
+    p->cfg = &a->vide;
+    p->dir = dossier_config(a->config);
+    if (p->dir)
+        p->login = st_login_from_config(lue ? c.api_password_file : nullptr, lue && c.api_user != nullptr, p->dir);
+    if (lue) st_config_free(&c);
+    if (!p->login) {
+        st_err_set(e, "mémoire épuisée");
+        return false;
+    }
+    const char *ligne = st_login_line(p->login);
+    if (ligne && !ligne[0]) {
+        st_err_set(e, "le mot de passe de la page est illisible (raison ci-dessus) : rien n'a été écrit ; réparez le "
+                      "fichier ou choisissez un autre mot de passe sur la machine (sudo rtkc-station --reset-password)");
+        return false;
+    }
+    if (!ligne && !a->add) {
+        ge_ds m = {0};
+        (void)sd_create_dir_all(p->dir); /* dossier absent, comme à l'enregistrement ; un échec est dit ci-dessous */
+        bool ok = st_login_poser_origine(p->login, &m);
+        if (!ok)
+            st_err_set(e, "mot de passe d'origine non écrit : %s (le dossier de configuration doit être accessible en "
+                          "écriture pendant la mise en route)", m.s ? m.s : "");
+        ge_ds_free(&m);
+        if (!ok) return false;
+    }
+    char fp[65];
+    st_sess_fingerprint(st_login_line(p->login), fp);
+    if (!st_sessions_load(&p->sessions, p->dir, fp)) {
+        st_err_set(e, "mémoire épuisée");
+        return false;
+    }
+    st_per_address_init(&p->per_address);
+    const char *noms = getenv("STATION_ALLOWED_HOSTS");
+    st_declared_hosts(noms ? noms : "", &p->declared, &p->n_declared);
+    return true;
+}
+
+void st_setup_app_free(st_setup_app *a)
+{
+    if (!a) return;
+    st_api *p = &a->api;
+    if (p->login) st_login_free(p->login);
+    st_sessions_free(&p->sessions);
+    st_per_address_free(&p->per_address);
+    for (size_t k = 0; k < p->n_declared; k++) free(p->declared[k]);
+    free(p->declared);
+    free(p->dir);
+    free(a);
+}
+
+st_setup_app *st_setup_app_new(const char *config, const char *listen, bool master, bool add, st_err *e)
+{
+    setup_app *a = calloc(1, sizeof *a);
+    if (!a) {
+        st_err_set(e, "mémoire épuisée");
+        return nullptr;
+    }
+    a->master = master;
+    a->add = add;
+    a->config = config;
+    a->listen = listen;
+    a->exit_code = -1;
+    if (setup_acces(a, e)) return a;
+    st_setup_app_free(a);
+    return nullptr;
+}
+
 int st_cli_setup(const char *config, const char *listen, bool master, bool add, st_err *e)
 {
-    setup_app a = {.master = master, .add = add, .config = config, .listen = listen, .exit_code = -1};
-    if (!st_setup_new_code(a.code)) {
-        st_err_set(e, "tirage du code impossible");
-        return -1;
-    }
     char host[256];
     const char *colon = strrchr(listen, ':');
     char *end = nullptr;
@@ -711,12 +797,14 @@ int st_cli_setup(const char *config, const char *listen, bool master, bool add, 
         memmove(host, host + 1, hn - 2);
         host[hn - 2] = 0;
     }
-    a.base = event_base_new();
-    a.rx = a.base ? st_rxhost_new(a.base, config, nullptr, nullptr, nullptr) : nullptr;
-    struct evhttp *http = a.rx ? evhttp_new(a.base) : nullptr;
+    setup_app *a = st_setup_app_new(config, listen, master, add, e);
+    if (!a) return -1;
+    a->base = event_base_new();
+    a->rx = a->base ? st_rxhost_new(a->base, config, nullptr, nullptr, nullptr) : nullptr;
+    struct evhttp *http = a->rx ? evhttp_new(a->base) : nullptr;
     struct event *sig[2] = {nullptr, nullptr};
-    for (int k = 0; a.base && k < 2; k++) {
-        sig[k] = evsignal_new(a.base, k ? SIGINT : SIGTERM, setup_signal, &a);
+    for (int k = 0; a->base && k < 2; k++) {
+        sig[k] = evsignal_new(a->base, k ? SIGINT : SIGTERM, setup_signal, a);
         if (sig[k]) (void)event_add(sig[k], nullptr);
     }
     int rc = -1;
@@ -729,12 +817,12 @@ int st_cli_setup(const char *config, const char *listen, bool master, bool add, 
     evhttp_set_default_content_type(http, nullptr);
     evhttp_set_allowed_methods(http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD | EVHTTP_REQ_PUT |
                                          EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
-    cnx = st_cnxs_new(a.base, http, ST_CNX_SILENCE_MS, nullptr, nullptr); /* petite limite de corps partout */
+    cnx = st_cnxs_new(a->base, http, ST_CNX_SILENCE_MS, nullptr, nullptr); /* petite limite de corps partout */
     if (!cnx) {
         st_err_set(e, "mémoire épuisée");
         goto out;
     }
-    evhttp_set_gencb(http, setup_on_request, &a);
+    evhttp_set_gencb(http, setup_on_request, a);
     struct evhttp_bound_socket *s = evhttp_bind_socket_with_handle(http, host, (uint16_t)port);
     if (!s) {
         st_err_io(e, errno);
@@ -744,48 +832,50 @@ int st_cli_setup(const char *config, const char *listen, bool master, bool add, 
     st_cnxs_ecoute(cnx, s);
     /* `WatchdogKeepalive::start()` : WATCHDOG=1 toutes les 20 s tant que l'assistant tourne (rien
      * sans NOTIFY_SOCKET), premier battement tout de suite. */
-    beat = st_keepalive_start(a.base, getenv("NOTIFY_SOCKET"), 20000);
-    st_log("info", "station_core::setup", "%s : %s (%s) : assistant sur http://%s — code %s",
+    beat = st_keepalive_start(a->base, getenv("NOTIFY_SOCKET"), 20000);
+    st_log("info", "station_core::setup", "%s : %s (%s) : assistant sur http://%s",
            st_prov_nom(master),
-           add ? "ajout d'un récepteur" : "aucune configuration", config, listen, a.code);
-    fprintf(stderr, "\n  Assistant de mise en route : ouvrez http://<adresse de cette machine>:%s et saisissez le code %s\n\n",
-            colon + 1, a.code);
+           add ? "ajout d'un récepteur" : "aucune configuration", config, listen);
+    fprintf(stderr, "\n  Assistant de mise en route : ouvrez http://<adresse de cette machine>:%s\n\n", colon + 1);
     fflush(stderr);
-    event_base_dispatch(a.base);
-    rc = a.exit_code == 0 ? 0 : a.signo ? -2 : -1;
-    if (rc == -2) st_cli_term_signal = a.signo;
+    event_base_dispatch(a->base);
+    rc = a->exit_code == 0 ? 0 : a->signo ? -2 : -1;
+    if (rc == -2) st_cli_term_signal = a->signo;
     else if (rc) st_err_set(e, "assistant arrêté");
 out:
     st_keepalive_stop(beat);
     for (int k = 0; k < 2; k++)
         if (sig[k]) event_free(sig[k]);
-    if (a.bye) event_free(a.bye);
+    if (a->bye) event_free(a->bye);
     if (http) evhttp_free(http);
     st_cnxs_free(cnx);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
-    st_rxhost_free(a.rx);
+    st_rxhost_free(a->rx);
     st_netc_abort_all();
-    if (a.base) event_base_free(a.base);
-    OPENSSL_cleanse(a.code, sizeof a.code);
+    if (a->base) event_base_free(a->base);
+    st_setup_app_free(a);
     return rc;
 }
 
 static const char *kv_header(const void *ctx, const char *name)
 {
     const char *const *h = ctx;
-    return !strcmp(name, "content-type") ? h[0] : !strcmp(name, "x-setup-code") ? h[1] : nullptr;
+    return !strcmp(name, "content-type") ? h[0] : nullptr;
 }
 
 int st_setup_request_check(bool add, const char *config, const char *method, const char *path, const char *ctype,
                            const char *body, size_t n)
 {
     setup_app a = {.add = add, .config = config, .listen = "127.0.0.1:0", .exit_code = -1};
-    memcpy(a.code, "AAAAA-AAAAA", 12); /* jamais celui de la requête (« X-Setup-Code » absent) */
-    const char *h[2] = {ctype, nullptr};
+    a.api.cfg = &a.vide;
+    a.api.login = st_login_new("", "", false); /* un mot de passe est là, aucun n'est accepté : jamais de session */
+    if (!a.api.login) return 0;
+    const char *h[1] = {ctype};
     st_req r = {.method = method, .path = path, .body = body, .body_n = n, .peer_ip = "127.0.0.1", .header = kv_header,
                 .hctx = h};
-    st_resp out;
-    setup_route(&a, &r, &out);
+    st_resp out = {0};
+    ctx_t c = {.a = &a.api, .r = &r, .local = true};
+    setup_route(&a, &c, &out);
     int st = out.status;
     if (out.later == rx_later) {
         rx_pending_free(&out);
@@ -795,5 +885,7 @@ int st_setup_request_check(bool add, const char *config, const char *method, con
         free(t);
     }
     st_resp_free(&out);
+    st_login_free(a.api.login);
+    st_per_address_free(&a.api.per_address);
     return st;
 }

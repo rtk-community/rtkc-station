@@ -27,9 +27,17 @@ extern int st_cli_term_signal;
 /* `setup::run` (add faux) ou `setup::run_add` : ne rend la main qu'en cas d'erreur (-1, err) ou
  * après l'enregistrement (0, sortie du programme). */
 int st_cli_setup(const char *config, const char *listen, bool master, bool add, st_err *err);
+/* L'assistant sans réseau : mot de passe et sessions (config et listen empruntés), puis une demande
+ * jusqu'à sa réponse. Sert à st_cli_setup et aux essais. nullptr et err : rien n'a été écrit. */
+#include "station/st_api.h"
+typedef struct st_setup_app st_setup_app;
+[[nodiscard]] st_setup_app *st_setup_app_new(const char *config, const char *listen, bool master, bool add,
+                                             st_err *err);
+void st_setup_app_free(st_setup_app *a);
+void st_setup_app_handle(st_setup_app *a, const st_req *r, st_resp *out);
 
 /* Points d'entrée des essais et du fuzz : lecture d'une invitation et d'un journal de reprise
- * (0 lu, -1 refusé), requête à l'assistant (code de mise en route jamais donné : rien n'est écrit). */
+ * (0 lu, -1 refusé), requête à l'assistant (sans session : rien n'est écrit). */
 int st_cli_invitation_check(const char *t, size_t n);
 int st_cli_journal_check(const char *t, size_t n);
 int st_setup_request_check(bool add, const char *config, const char *method, const char *path, const char *ctype,

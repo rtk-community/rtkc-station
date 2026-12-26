@@ -21,9 +21,15 @@
   - la Station n'envoie aucune commande au récepteur sans que vous l'ayez demandé et confirmé ;
   - les mises à jour venues du hub sont éteintes à l'appairage tant que vous ne les autorisez pas ;
   - les fonctions nouvelles arrivent éteintes par défaut.
-- **Changez le code et les mots de passe initiaux.** L'assistant s'ouvre avec un code donné dans
-  le journal. Réglez ensuite une connexion à l'interface (Réglages) avec un mot de passe à vous.
-  Ne laissez pas l'interface joignable depuis Internet.
+- **Changez le mot de passe d'origine.** Une Station neuve a le mot de passe `admin`, connu de tous.
+  La page le rappelle tant qu'il est en service, sans rien bloquer. Changez-le dans Système ›
+  Machine, carte « Mots de passe ».
+- **`admin` ne marche que depuis le réseau local.** Une demande venue d'ailleurs, ou passée par un
+  relais qui l'annonce dans ses en-têtes, est refusée. Deux limites : la Station ne peut pas voir un
+  relais ou un tunnel qui n'annonce rien, ni une box ou un Docker qui remplace l'adresse du visiteur
+  par la sienne ; dans ces cas, `admin` est accepté. Changez-le avant de rendre la page accessible
+  par Internet.
+- **La page est en HTTP.** Ne laissez pas l'interface joignable directement depuis Internet.
 - **Données personnelles.** La Station est prévue pour respecter le RGPD par défaut : rien de
   personnel n'est gardé au-delà du strict nécessaire. Toute conservation plus longue est un réglage,
   désactivé par défaut.
@@ -46,9 +52,14 @@
   - the Station sends no command to the receiver unless you asked for it and confirmed it;
   - updates from the hub are off at pairing until you allow them;
   - new features arrive disabled by default.
-- **Change the initial code and passwords.** The wizard opens with a code given in the log. Then
-  set up a login for the interface (Settings) with a password of your own. Do not leave the
-  interface reachable from the Internet.
+- **Change the original password.** A new Station has the password `admin`, which everyone knows. The
+  page reminds you while it is in use, without blocking anything. Change it in System › Machine,
+  "Passwords" card.
+- **`admin` only works from the local network.** A request from elsewhere, or through a proxy that
+  says so in its headers, is refused. Two limits: the Station cannot see a proxy or tunnel that says
+  nothing, nor a router or Docker that replaces the visitor's address with its own; in those cases
+  `admin` is accepted. Change it before making the page reachable from the Internet.
+- **The page uses HTTP.** Do not leave the interface directly reachable from the Internet.
 - **Personal data.** The Station is designed to comply with the GDPR by default: nothing personal
   is kept longer than strictly needed. Any longer retention is a setting, disabled by default.
 - Never put a password, a key or a token in a public message.

@@ -227,7 +227,6 @@ def refus():
             h.write('essai\n')
     b.s.ouvrir()
     avant = open(toml).read()
-    export = json.loads(b.s.requete('GET', '/api/vigie/settings/export')[2])
     nom = {'op': 'station_name', 'name': 'Autre nom'}
     st, r = b.ecrire()
     verifier('refus : écriture acceptée', st == 202, (st, r))
@@ -237,7 +236,7 @@ def refus():
         ('/api/vigie/settings/apply', {'changes': [nom]}),
         ('/api/settings/apply', {'change': {'op': 'recording_set', 'pipeline': 'base', 'index': 0, 'keep_days': 1,
                                             'dir': 'rinex'}}),
-        ('/api/vigie/settings/import', export),
+        ('/api/vigie/restauration/appliquer', {'file_b64': base64.b64encode(avant.encode()).decode(), 'apercu': '', 'choix': {}}),
         ('/api/vigie/reset', {'confirm': True}),
         ('/api/advice/apply', {'finding': 'x', 'patch': {'op': 'drop_types', 'types': [1077]}}),
         ('/api/correction/apply', {'delta_enu_m': [0.0, 0.0, 0.0]}),

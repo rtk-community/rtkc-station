@@ -6,7 +6,7 @@
  * à la fin de station-reseau/src/st_api.c, après l'assistant (st_api_setup.inc : corps JSON,
  * extracteurs) ; le travail sur le récepteur est dans st_rxsetup.c. Lot A, tranche 2, point 7. */
 
-/* Garde : code de mise en route (ou jeton de la maintenance) puis port permis. */
+/* Garde : session de l'assistant (ou jeton de la maintenance) puis port permis. */
 typedef struct {
     st_rxhost *h;
     bool (*check)(void *g, const st_req *r, st_resp *out);

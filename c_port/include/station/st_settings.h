@@ -167,10 +167,6 @@ void st_settings_extra_free(st_settings_extra *x);
 [[nodiscard]] int st_settings_rewrite_many(const char *path, st_mode edition_mode, const st_change *cs, size_t n,
                                            const st_settings_extra *xs, size_t nx, ge_ds *backup, ge_ds *what,
                                            ge_ds *err);
-/* Réglages importés (texte TOML d'un fichier exporté) : remplacent station.toml, sauf la table
- * [api] et les [[hub]] du boîtier, gardées. Mêmes retours. */
-[[nodiscard]] int st_settings_rewrite_import(const char *path, st_mode edition_mode, const char *toml, size_t n,
-                                             ge_ds *backup, ge_ds *what, ge_ds *err);
 /* Réglages d'usine : nom « Ma base », [api] listen gardé, première chaîne avec son premier
  * récepteur (port série ou TCP) seulement ; faux et *err sinon. */
 [[nodiscard]] bool st_settings_factory_text(const st_config *cur, ge_ds *out, ge_ds *err);

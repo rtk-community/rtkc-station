@@ -112,7 +112,7 @@ lignes 2880–2990 environ). Familles :
 | État | `/api/status`, `/api/position`, `/api/flux/*` (compteurs, constellations, coupures, disponibilité, ciel, historique), `/api/journal/etats`, `/api/monitor`, `/api/agents`, `/api/pilier` |
 | Vigie | `/api/vigie`, `/api/vigie/{24h,access,references,reglages,rovers,settings,…}` |
 | Réglages | `/api/settings`, `/api/settings/apply`, `/api/settings/copy-diff`, `/api/vigie/settings/{export,import,apply}`, `/api/config` |
-| Mise en route | `/api/setup/{detect,ports,survey,save,test-caster,login}`, `/api/setup/receiver/{preview,apply,restore}` |
+| Mise en route | `/api/setup/{detect,ports,survey,save,test-caster}`, `/api/login` (mot de passe d’origine `admin`, réseau local seulement), `/api/setup/receiver/{preview,apply,restore}` |
 | Récepteur (envoi de commandes, sur action explicite) | `/api/setup/receiver/apply`, `/api/maintenance/firmware`, `/api/receiver/webui/*` |
 | Enregistrements | `/api/records`, `/api/records/{file,check,delete,purge,push,push/retry}` |
 | Sauvegarde | `/api/backup`, `/api/backup/now`, `/api/vigie/sauvegarde` (copie locale de la configuration, liste, téléchargement) |

@@ -199,10 +199,24 @@ def preparer(nom, port, port2, lecture_protegee, snmp=0):
     return d
 
 
+def materiel_sans_ttys():
+    """Copie (liens) de /sys/class/tty sans les ttyS* de la machine d'essai : la Station C liste ceux qui
+    existent, ce que la Station Rust ne fait pas (règle essayée par station-cli/banc/restauration.py, R14)."""
+    d = f'{RACINE}/materiel'
+    if os.path.isdir(d):
+        return d
+    os.makedirs(f'{d}/class/tty')
+    for n in os.listdir('/sys/class/tty') if os.path.isdir('/sys/class/tty') else []:
+        if not n.startswith('ttyS'):
+            os.symlink(f'/sys/class/tty/{n}', f'{d}/class/tty/{n}')
+    return d
+
+
 def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['STATION_CONFIG'] = os.path.join(dossier, 'station.toml')
     env['RUST_LOG'] = 'warn'
+    env['STATION_SYS_DIR'] = materiel_sans_ttys()
     env.pop('STATION_ALLOWED_HOSTS', None)
     log = open(os.path.join(RACINE, os.path.basename(dossier) + '.log'), 'w')
     p = subprocess.Popen(prefixe + [binaire, '--config', env['STATION_CONFIG']], env=env, stdout=log, stderr=log,
@@ -1180,7 +1194,10 @@ def vigie_c(p, o):
              (sorted(v['pairing']), sorted(v['technique'])),
              (['flow', 'hubs', 'previews'], ['log_level', 'log_source', 'ntp_servers', 'ntp_source', 'timezone', 'timezone_source']))
     comparer('vigie/reglages : aucune demande d\'appairage en cours (C)', v['pairing']['flow'], None)
-    for methode, chemin, corps in [('GET', '/api/vigie/settings/export', None), ('POST', '/api/vigie/settings/import', b'{}'),
+    for methode, chemin, corps in [('GET', '/api/vigie/restauration', None),
+                                   ('POST', '/api/vigie/restauration/export', b'{"passwords":false}'),
+                                   ('POST', '/api/vigie/restauration/apercu', b'{"file_b64":""}'),
+                                   ('POST', '/api/vigie/restauration/appliquer', b'{"file_b64":""}'),
                                    ('POST', '/api/vigie/reset', b'{"confirm":true}'),
                                    ('POST', '/api/vigie/settings/apply', b'{"changes":[]}')]:
         sr, _, _ = requete(p.pr, methode, chemin, corps, entetes(p.pr, False, None))
@@ -1188,7 +1205,7 @@ def vigie_c(p, o):
             comparer(f'{chemin} absente du Rust', sr, 404)
         sc, _, _ = requete(p.pc, methode, chemin, corps, entetes(p.pc, False, None))
         comparer(f'{chemin} sans connexion (C)', sc, 401)
-    for chemin, corps, quoi in [('/api/vigie/settings/import', b'{"format":"autre","version":1,"station_toml":""}', 'format inconnu'),
+    for chemin, corps, quoi in [('/api/vigie/restauration/apercu', b'{"file_b64":"eyJmb3JtYXQiOiJhdXRyZSJ9"}', 'format inconnu'),
                                 ('/api/vigie/reset', b'{"confirm":false}', 'sans confirmation'),
                                 ('/api/vigie/settings/apply', b'{"changes":[]}', 'liste vide'),
                                 ('/api/vigie/settings/apply', b'{"changes":[{"op":"station_id_set","pipeline":"base","station_id":5000}]}',

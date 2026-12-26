@@ -544,22 +544,28 @@ async function pageStation(nav, st) {
   const vs = await st.lire('/api/vigie/settings');
   eq([vs.commune, vs.pays], ['Saint-Essai', 'France'], 'Station : commune et pays enregistrés dans vigie.json (relus), sans redémarrage');
   // Mot de passe : l'actuel faux → refus dit dans la page ; le bon → changé, la session reste.
-  await b.locator('[data-f="current"]').fill('pas-le-bon');
-  await b.locator('[data-f="password"]').fill('essai-reglages-2');
-  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
-  await b.locator('[data-ra="mdp"]').click();
-  await pr.waitForTimeout(800);
-  ok(/Refusé|refusé/.test(await b.locator('main [role=status]:not([data-message])').first().innerText()), 'Station : mot de passe actuel faux → refus écrit dans la page');
+  // La carte est dans Système › Machine ; l'ancienne adresse y mène.
+  eq(await b.locator('main input[type=password][data-f="current"]').count(), 0, 'Station : plus de mot de passe de la page dans Réglages › Station');
+  await pr.goto('about:blank');
+  await pr.goto(st.url + '/vigie/reglages-station.html#mot-de-passe');
+  await pr.waitForURL('**/vigie/systeme.html#mots-de-passe');
+  const carte = pr.locator('[data-lang="fr"]');
+  const changer = async (actuel) => {
+    await carte.locator('#mdp-actuel').fill(actuel);
+    await carte.locator('#mdp-nouveau').fill('essai-reglages-2');
+    await carte.locator('#mdp-encore').fill('essai-reglages-2');
+    await carte.locator('.voile [data-ok]').click();
+  };
+  await carte.locator('#mdp-page').click();
+  await changer('pas-le-bon');
+  await carte.locator('#mdp-msg', { hasText: 'Mot de passe de la page faux.' }).waitFor();
+  ok(true, 'Station : mot de passe actuel faux → refus écrit dans la page');
   // Ce refus (403) est voulu : le navigateur le note dans la console ; seul lui est retiré.
   eq(pr.reponses.filter((r) => r.startsWith('403 ')), ['403 POST /api/settings/apply'], 'Station : un seul refus 403, celui du mot de passe faux');
   pr.fautes = pr.fautes.filter((f) => !/status of 403 \(Forbidden\)/.test(f));
   pr.reponses = pr.reponses.filter((r) => !r.startsWith('403 '));
-  b = await aller(pr, st, 'reglages-station.html');
-  await b.locator('[data-f="current"]').fill('essai-reglages-1');
-  await b.locator('[data-f="password"]').fill('essai-reglages-2');
-  await b.locator('[data-f="password2"]').fill('essai-reglages-2');
-  await b.locator('[data-ra="mdp"]').click();
-  await pr.waitForTimeout(1200);
+  await changer('essai-reglages-1');
+  await carte.locator('#mdp-fait', { hasText: 'Mot de passe de la page web changé.' }).waitFor();
   const r = await fetch(st.url + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json', origin: st.url }, body: JSON.stringify({ password: 'essai-reglages-2' }) });
   eq(r.status, 200, 'Station : nouveau mot de passe accepté par /api/login');
   st.cookie = r.headers.get('set-cookie').split(';')[0];
@@ -667,41 +673,53 @@ async function pageAvance(nav, st, a) {
   eq(await b.locator('[role="switch"][data-ra]').count(), 3, 'Avancé : trois fonctions (contrôle croisé, secours, complément)');
   eq(await b.locator('[role="switch"][data-ra="secours"]').getAttribute('aria-disabled'), null, 'Avancé : entrée de secours réglable');
   ok(!/mode pro|mode simple/i.test(await b.locator('main').innerText()), 'Avancé : la page ne parle plus de mode simple ni pro');
-  // Réglages en fichier : export (aucun mot de passe dans le fichier), import.
-  const [tel] = await Promise.all([pr.waitForEvent('download'), b.locator('[data-ra="exporter"]').click()]);
+  // Réglages en fichier : partis dans Système › Sauvegardes ; ici, ni bouton ni champ, anciennes routes retirées.
+  eq(await b.locator('[data-ra="exporter"], [data-ra="importer"], [data-fichier], input[type=file]').count(), 0, 'Avancé : plus de réglages en fichier');
+  ok(await b.locator('[data-ra="zero"]').isVisible(), 'Avancé : la remise à zéro reste');
+  eq([(await st.http('GET', '/api/vigie/settings/export')).s, (await st.http('POST', '/api/vigie/settings/import', { format: 'x' })).s], [404, 404], 'Avancé : anciennes routes export et import → 404');
+  // Les mêmes garanties sur les nouvelles routes : sans mot de passe sur demande, aller-retour, ancien format
+  // accepté, format inconnu refusé, autre site et absence de session refusés.
+  const route = '/api/vigie/restauration', b64 = (x) => Buffer.from(JSON.stringify(x)).toString('base64');
+  const [tel] = await (async () => { const p = await aller(pr, st, 'systeme-sauvegardes.html'); await p.locator('#avecMdp').click(); return Promise.all([pr.waitForEvent('download'), p.locator('#garderFichier').click()]); })();
   const fichier = path.join(st.dir, 'export.json');
   await tel.saveAs(fichier);
   const ex = JSON.parse(fs.readFileSync(fichier, 'utf8'));
-  eq(ex.format, 'rtkc-station-reglages', 'Avancé : export, format « rtkc-station-reglages »');
-  ok(!/essai-reglages|password\s*=\s*"[^"]/.test(JSON.stringify(ex)), 'Avancé : export sans mot de passe');
+  eq(ex.format, 'rtkc-station-reglages', 'Sauvegardes : export, format « rtkc-station-reglages »');
+  ok(!/essai-reglages|password\s*=\s*"[^"]/.test(JSON.stringify(ex)), 'Sauvegardes : export sans mot de passe');
+  const appliquer = async (x, o) => {
+    const a = await st.http('POST', route + '/apercu', { file_b64: b64(x) }, o);
+    if (a.s !== 200) return a;
+    const c = { ports: {}, secrets: {}, casters: {} };
+    for (const y of a.j.a_completer) if (y.code === 'port') c.ports[y.id] = '';
+    if (a.j.envoi !== 'aucun') c.envoyer = a.j.envoi === 'choix';
+    return st.http('POST', route + '/appliquer', { file_b64: b64(x), apercu: a.j.apercu, choix: c }, o);
+  };
   let pid = st.proc.pid;
   await st.http('POST', '/api/settings/apply', { change: { op: 'station_name', name: 'Nom à remplacer', tagline: null } });
   await st.relance(pid);
-  await pr.waitForTimeout(2600);
-  b = await aller(pr, st, 'reglages-avance.html');
-  await b.locator('[data-fichier]').setInputFiles(fichier);
-  await pr.waitForTimeout(300);
   pid = st.proc.pid;
-  await b.locator('[data-ra="importer"]').click();
+  const remis = await appliquer(ex);
+  ok(remis.s >= 200 && remis.s < 300, 'Sauvegardes : fichier sans mots de passe restauré (' + remis.s + ')');
   await st.relance(pid);
   const nomFichier = (ex.station_toml.match(/^name = "([^"]*)"/m) || [])[1];
-  eq((await st.lire('/api/settings')).station.name, nomFichier, 'Avancé : import → le nom du fichier exporté (« ' + nomFichier + ' ») remplace « Nom à remplacer » (relu)');
-  // Fichier exporté avant le renommage (ancien nom du format) : toujours accepté ; format inconnu : refusé.
-  eq((await st.http('POST', '/api/vigie/settings/import', { ...ex, format: 'autre-format' })).s, 422, 'Avancé : import d\'un format inconnu → 422');
+  eq((await st.lire('/api/settings')).station.name, nomFichier, 'Sauvegardes : le nom du fichier (« ' + nomFichier + ' ») remplace « Nom à remplacer » (relu)');
+  // Version 1 (fichier d'avant, sans mots de passe) : toujours acceptée ; format inconnu : refusé.
+  eq((await appliquer({ ...ex, format: 'autre-format' })).s, 422, 'Sauvegardes : format inconnu → 422');
+  const { secrets, ...v1 } = ex;
   pid = st.proc.pid;
-  const ancien = await st.http('POST', '/api/vigie/settings/import', { ...ex, format: 'rtkc-station-reglages' });
-  ok(ancien.s >= 200 && ancien.s < 300, 'Avancé : import d\'un fichier à l\'ancien nom de format (« rtkc-station-reglages ») accepté (' + ancien.s + ')');
+  const ancien = await appliquer({ ...v1, version: 1 });
+  ok(ancien.s >= 200 && ancien.s < 300, 'Sauvegardes : fichier de version 1 accepté (' + ancien.s + ')');
   await st.relance(pid);
-  // CSRF et session sur les routes ajoutées.
-  // Garde existante de la Station (st_origin_allowed) : Origin d'un autre site, ou requête marquée
-  // « cross-site » par le navigateur, refusée ; sans Origin ni Sec-Fetch-Site (client hors navigateur)
+  // CSRF et session. Garde existante de la Station (st_origin_allowed) : Origin d'un autre site, ou requête
+  // marquée « cross-site » par le navigateur, refusée ; sans Origin ni Sec-Fetch-Site (client hors navigateur)
   // la session reste exigée.
-  eq((await st.http('POST', '/api/vigie/settings/import', ex, { origine: 'http://127.0.0.2:8123' })).s, 403, 'Avancé : import depuis un autre site (Origin) → 403');
+  for (const [c, corps] of [['/export', { passwords: true }], ['/apercu', { file_b64: b64(ex) }], ['/appliquer', { file_b64: b64(ex), apercu: 'x', choix: {} }]]) {
+    eq((await st.http('POST', route + c, corps, { origine: 'http://127.0.0.2:8123' })).s, 403, 'Sauvegardes : ' + c + ' depuis un autre site (Origin) → 403');
+    eq((await st.http('POST', route + c, corps, { origine: false, session: false })).s, 401, 'Sauvegardes : ' + c + ' sans session (client hors navigateur) → 401');
+  }
   eq((await st.http('POST', '/api/vigie/reset', { confirm: true }, { origine: false, site: 'cross-site' })).s, 403, 'Avancé : remise à zéro « cross-site » → 403');
   eq((await st.http('POST', '/api/vigie/reset', { confirm: true }, { session: false })).s, 401, 'Avancé : remise à zéro sans session → 401');
-  eq((await st.http('GET', '/api/vigie/settings/export', undefined, { session: false })).s, 401, 'Avancé : export sans session → 401');
   eq((await st.http('POST', '/api/vigie/settings/apply', { changes: [] }, { origine: 'http://127.0.0.2:8123' })).s, 403, 'Avancé : changements groupés depuis un autre site → 403');
-  eq((await st.http('POST', '/api/vigie/settings/import', ex, { origine: false, session: false })).s, 401, 'Avancé : import sans session (client hors navigateur) → 401');
   // Remise à zéro (Station d'essai locale seulement) : deux clics, réglages d'usine relus.
   await pr.waitForTimeout(2600);
   b = await aller(pr, st, 'reglages-avance.html');

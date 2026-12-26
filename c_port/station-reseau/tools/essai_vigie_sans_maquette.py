@@ -5,7 +5,8 @@
 récepteur, aucun hub, aucun caster, jamais le serveur d’essai ni le poste d’essai.
 
 Pages : mise-en-route (assistant), connexion (fenêtre du mot de passe), systeme-entretien (entretien et
-micrologiciel des récepteurs).
+micrologiciel des récepteurs). Et mots-de-passe : Station encore au mot de passe d'origine (rappel de
+l'Accueil et de Système, carte « Mots de passe »).
 
 - Station « en service » : la vraie Station C, avec quatre récepteurs SIMULÉS LOCAUX (faux_recepteur,
   flux RTCM ; doublure Septentrio --simulate-septentrio, qui attend un fichier de micrologiciel fictif
@@ -22,6 +23,8 @@ Usage : essai_vigie_sans_maquette.py --station BIN --faux-recepteur BIN --page N
         essai_vigie_sans_maquette.py --station BIN --faux-recepteur BIN --servir (essai à la main)
 """
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
@@ -117,13 +120,24 @@ class Processus:
                     p.wait()
 
 
+def empreinte_origine():
+    """Fichier secrets/ui-password d'une Station encore au mot de passe d'origine (« admin »)."""
+    sel = os.urandom(16)
+    h = hashlib.pbkdf2_hmac('sha256', b'admin', sel, 100000)
+    return f'pbkdf2-sha256$100000${base64.b64encode(sel).decode()}${base64.b64encode(h).decode()}\n'
+
+
 class Service(Processus):
     """La Station C en service : récepteurs « toit » (faux RTCM), « sept » (doublure Septentrio), « ubx »
     (doublure u-blox) et « pos » (faux GGA)."""
 
-    def __init__(self, binaire, faux):
+    def __init__(self, binaire, faux, origine=False):
         super().__init__()
         self.dir = Path(tempfile.mkdtemp(prefix='essai-vigie-sm-'))
+        if origine:
+            (self.dir / 'secrets').mkdir(mode=0o700)
+            (self.dir / 'secrets' / 'ui-password').write_text(empreinte_origine())
+            (self.dir / 'secrets' / 'ui-password').chmod(0o600)
         self.port = port_libre()
         self.url = f'http://127.0.0.1:{self.port}'
         self.journal = open(self.dir / 'station.log', 'wb')
@@ -245,7 +259,6 @@ class FauxCaster(threading.Thread):
         self.vus = []
 
     def run(self):
-        import base64
         while True:
             try:
                 c, _ = self.s.accept()
@@ -285,7 +298,7 @@ class FauxCaster(threading.Thread):
 
 
 class Assistant(Processus):
-    """La Station C en mode assistant (aucune configuration) : son code est lu dans son journal."""
+    """La Station C en mode assistant (aucune configuration) : Station neuve, mot de passe « admin »."""
 
     def __init__(self, binaire, faux):
         super().__init__()
@@ -311,11 +324,8 @@ class Assistant(Processus):
             e['STATION_LISTEN'] = f'127.0.0.1:{self.port}'
             self.proc = self.lancer([binaire, '--config', str(self.config)], cwd=self.dir, env=e, stdout=self.journal,
                                     stderr=subprocess.STDOUT)
-            self.code = None
             for _ in range(150):
-                m = re.search(r'saisissez le code ([A-Z0-9]{5}-[A-Z0-9]{5})', self.journal_chemin.read_text(errors='replace'))
-                if m and attendre_port(self.port, 1):
-                    self.code = m.group(1)
+                if 'Assistant de mise en route' in self.journal_chemin.read_text(errors='replace') and attendre_port(self.port, 1):
                     break
                 time.sleep(0.2)
             else:
@@ -373,14 +383,14 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument('--station', required=True)
     a.add_argument('--faux-recepteur', required=True)
-    a.add_argument('--page', choices=['mise-en-route', 'connexion', 'systeme-entretien'])
+    a.add_argument('--page', choices=['mise-en-route', 'connexion', 'mots-de-passe', 'systeme-entretien'])
     a.add_argument('--captures')
     a.add_argument('--servir', action='store_true')
     o = a.parse_args()
     o.station, o.faux_recepteur = os.path.abspath(o.station), os.path.abspath(o.faux_recepteur)
     if o.servir:
-        st, asst = Service(o.station, o.faux_recepteur, 'pro'), Assistant(o.station, o.faux_recepteur)
-        print(json.dumps({'service': st.url, 'assistant': asst.url, 'code': asst.code, 'rtcm': asst.rtcm, 'ubx': asst.ubx, 'gga': asst.gga.port,
+        st, asst = Service(o.station, o.faux_recepteur), Assistant(o.station, o.faux_recepteur)
+        print(json.dumps({'service': st.url, 'assistant': asst.url, 'rtcm': asst.rtcm, 'ubx': asst.ubx, 'gga': asst.gga.port,
                           'caster': asst.caster.port, 'dossier': str(st.dir)}), flush=True)
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
         try:
@@ -394,7 +404,7 @@ def main():
         asst = Assistant(o.station, o.faux_recepteur)
         try:
             http_assistant(asst)
-            navigateur('mise-en-route', 'mode assistant', o.captures, station=asst.url, code=asst.code, rtcm=asst.rtcm,
+            navigateur('mise-en-route', 'mode assistant', o.captures, station=asst.url, rtcm=asst.rtcm,
                        ubx=asst.ubx, gga=asst.gga.port, caster=asst.caster.port, config=asst.config, mdp_source=SOURCE_ESSAI)
             # L'assistant s'arrête 1,5 s après sa réponse (station-cli/src/st_api_setup.inc) : on attend
             # sa sortie jusqu'à 10 s au lieu d'une seconde fixe, qui ne suffisait pas toujours.
@@ -405,7 +415,7 @@ def main():
         finally:
             asst.fermer()
     else:
-        st = Service(o.station, o.faux_recepteur)
+        st = Service(o.station, o.faux_recepteur, origine=o.page == 'mots-de-passe')
         try:
             navigateur(o.page, 'Station en service', o.captures, station=st.url, mdp=MDP_ESSAI, dossier=st.dir)
         finally:

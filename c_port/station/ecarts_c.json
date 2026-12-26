@@ -338,6 +338,27 @@
   },
   {
    "bancs": ["cli"],
+   "genre": "écart voulu",
+   "nom": "accès à l'assistant",
+   "raison": "plus de code de mise en route dans la Station C : une Station neuve a le mot de passe « admin », accepté depuis le réseau local seulement, et l'assistant a la connexion habituelle de la page ; le Rust tire un code, l'écrit dans le journal et le demande dans X-Setup-Code. Les outils acces_reponse, acces_journal, acces_erreurs et acces_fichiers du banc vérifient les deux formes (Rust : la phrase du code une fois ; C : jamais, une ligne par session ouverte, 401 login_required à une route réservée sans session, 404 à /api/setup/login avec une session, ui-password et sessions.json en 0600), jugées en direct ; toutes les réponses avec un accès, le reste du journal et les autres fichiers sont comparés à la référence. La limite des essais, propre au C, est vérifiée par station-cli/banc/mots_de_passe.py",
+   "source": "station-cli/banc/cli.py, acces_* ; CHANGELOG.md (Station C, mot de passe d'origine)"
+  },
+  {
+   "bancs": ["cli-firmware"],
+   "genre": "écart voulu",
+   "nom": "mot de passe d'origine",
+   "raison": "l'assistant de mise en route de la Station C écrit l'empreinte du mot de passe d'origine d'une Station neuve (secrets/ui-password, 0600) ; le Rust, qui tire un code, n'écrit rien ; l'outil origine du banc vérifie les deux, jugés en direct, puis compare le reste des fichiers à la référence",
+   "source": "station-cli/banc/firmware.py, origine ; CHANGELOG.md (Station C, mot de passe d'origine)"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "écart voulu",
+   "nom": "place du mot de passe",
+   "raison": "le mot de passe de la page se change dans Système › Machine, et non plus dans Réglages › Station : la phrase de --reset-password qui le dit suit ; l'outil place_mdp du banc vérifie l'ancienne phrase dans le relevé du Rust et la nouvelle dans celui du C, une fois chacune, jugées en direct, puis compare le reste de la sortie",
+   "source": "station-cli/banc/cli.py, place_mdp"
+  },
+  {
+   "bancs": ["cli"],
    "genre": "auto-essai",
    "nom": "nom_servi",
    "raison": "contre-épreuves de l'outil nom_servi sur des sorties fabriquées par le banc, sans Station ; jugées en direct",
@@ -349,6 +370,13 @@
    "nom": "page_assistant",
    "raison": "contre-épreuves de l'outil page_assistant sur des réponses fabriquées par le banc, sans Station ; jugées en direct",
    "source": "station-cli/banc/cli.py, essai_page_assistant"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "auto-essai",
+   "nom": "acces",
+   "raison": "contre-épreuves des outils acces_reponse, acces_journal, acces_erreurs et acces_fichiers sur des relevés fabriqués par le banc, sans Station ; jugées en direct",
+   "source": "station-cli/banc/cli.py, essai_acces"
   },
   {
    "bancs": ["diag"],

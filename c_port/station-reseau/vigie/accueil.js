@@ -486,12 +486,12 @@
   }
 
   // ---- page
-  function charger(api) {
+  function charger(api, outils, identite, statut) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     return Promise.all([lire("/api/vigie/24h"), lire("/api/position"), lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm")])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), Vigie.lireMotsDePasse(statut)])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8] };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], mdp: r[9] };
       });
   }
 
@@ -513,6 +513,7 @@
 
     var html = o.muet() ? heroMuet(lg, rel) : hero(lg, d, etat, chs, etats, nDiff, sansDiffusion, al, pts);
     html = conseil + html;
+    if (!o.muet()) { html = Vigie.rappelMotsDePasse(lg, pg.mdp, true) + html; }
     html += "\n" + recepteurs(lg, chs, etats, info, vg, pts);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +

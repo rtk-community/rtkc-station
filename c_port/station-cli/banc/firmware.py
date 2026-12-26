@@ -469,8 +469,17 @@ def battement(nom, avec_socket=True, abstrait=False):
             if not abstrait:
                 os.remove(f'{d}/notify')
         res[qui] = (p.returncode, recu, arbre(d))
-    for i, what in enumerate(('code', 'datagrammes', 'fichiers')):
+    for i, what in enumerate(('code', 'datagrammes')):
         comparer(f'{nom} [{what}]', res['R'][i], res['C'][i])
+    JUGE.ecart('mot de passe d\'origine', lambda r, c, cmp: origine(nom, r, c, cmp), f'{nom} [fichiers]', res['R'][2], res['C'][2], comparer)
+
+
+def origine(nom, r, c, cmp):
+    """Écart voulu : l'assistant du C d'une Station neuve écrit l'empreinte du mot de passe d'origine
+    (0600), le Rust n'écrit rien ; ce fichier vérifié et retiré, le reste est comparé."""
+    propre = [x[:2] for x in c if x[0] == 'secrets/ui-password']
+    cmp(f'{nom} [ui-password du C seulement, en 0600]', ([], [('secrets/ui-password', '0o600')]), ([x for x in r if x[0] == 'secrets/ui-password'], propre))
+    return r, [x for x in c if x[0] != 'secrets/ui-password']
 
 
 def battements():

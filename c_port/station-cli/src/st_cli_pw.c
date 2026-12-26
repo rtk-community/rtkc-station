@@ -156,9 +156,9 @@ static int as_owner(const char *base, root_id *k)
     return 0;
 }
 
-/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. access : résultat de
- * as_owner ; non nul, rien n'est écrit. */
-static int reset_local(const st_config *c, const char *base, int access, const char *chosen, size_t cn,
+/* `reset_local(api, base, chosen)` : 0 (*shown possédé si tiré), ou -1 et e. f : fichier du mot de passe
+ * (`[api] password_file` ou le défaut). access : résultat de as_owner ; non nul, rien n'est écrit. */
+static int reset_local(const char *f, const char *base, int access, const char *chosen, size_t cn,
                        ge_ds *shown, st_err *e)
 {
     ge_ds gen = {0};
@@ -181,7 +181,6 @@ static int reset_local(const st_config *c, const char *base, int access, const c
     }
     ge_ds_free(&m);
     ge_ds file = {0};
-    const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
     st_rs_join(&file, base, f);
     ge_ds_ch(&line, '\n');
     int r = access;
@@ -236,13 +235,30 @@ static bool try_restart(void)
     return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
+/* station.toml absent (absence certaine) et secrets/ui-password présent. */
+static bool seul_reste(const char *config, const char *base)
+{
+    struct stat sb;
+    if (lstat(config, &sb) == 0 || errno != ENOENT) return false;
+    ge_ds f = {0};
+    st_rs_join(&f, base, ST_UI_SECRET_FILE);
+    bool la = f.s && !f.oom && lstat(f.s, &sb) == 0;
+    ge_ds_free(&f);
+    return la;
+}
+
 int st_cli_reset_password(const char *config, st_err *e)
 {
-    st_config c;
-    if (config_load_cli(config, &c, e)) return -1;
     ge_ds base = {0};
     if (!st_rs_parent(config, &base)) ge_ds_cat(&base, ".");
     ge_ds_catn(&base, "", 0);
+    st_config c;
+    /* station.toml perdu mais mot de passe présent : l'assistant le demande, il doit pouvoir être remplacé. */
+    bool lue = !seul_reste(config, base.s);
+    if (lue && config_load_cli(config, &c, e)) {
+        ge_ds_free(&base);
+        return -1;
+    }
     ge_ds p = {0}, again = {0}, shown = {0};
     int rc = -1;
     int r = read_masked("Nouveau mot de passe de la station (8 caractères au moins ; vide = généré) : ", &p, e);
@@ -256,12 +272,13 @@ int st_cli_reset_password(const char *config, st_err *e)
     }
     root_id root;
     int access = as_owner(base.s, &root);
-    int done = reset_local(&c, base.s, access, r == 1 ? p.s : nullptr, p.len, &shown, e);
+    const char *f = lue && c.api_password_file ? c.api_password_file : ST_UI_SECRET_FILE;
+    int done = reset_local(f, base.s, access, r == 1 ? p.s : nullptr, p.len, &shown, e);
     back_to_root(&root);
     if (done) goto out;
     if (shown.s) {
         printf("nouveau mot de passe de la station : %s\n", shown.s);
-        printf("(affiché une seule fois : notez-le, puis changez-le dans Réglages › Station)\n");
+        printf("(affiché une seule fois : notez-le, puis changez-le dans Système › Machine)\n");
     } else {
         printf("mot de passe de la station remplacé\n");
     }
@@ -276,6 +293,6 @@ out:
     wipe(&again);
     wipe(&shown);
     ge_ds_free(&base);
-    st_config_free(&c);
+    if (lue) st_config_free(&c);
     return rc;
 }

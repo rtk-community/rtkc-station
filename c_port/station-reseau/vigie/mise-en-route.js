@@ -4,7 +4,8 @@
 // récepteur : --add-receiver) à /vigie/mise-en-route.html (/vigie et /vigie/ y mènent dans ce mode).
 // Fonctions de l'ancien assistant (crates/station-core/src/ui/setup.html et l'éditeur de position de
 // position.js), toutes reprises :
-//   0. code de mise en route (affiché dans le journal de la station) : POST /api/setup/login ;
+//   0. connexion avec le mot de passe de la page (SM.connexion ; Station neuve : « admin »), puis
+//      « Commencer à neuf », ou « J'ai déjà un fichier de réglages » (restauration.js) ;
 //   1. récepteur : ports série (GET /api/setup/ports, « Actualiser la liste »), récepteur en réseau
 //      (TCP), vitesse du port, « Écouter le récepteur » (POST /api/setup/detect), « Configurer mon
 //      récepteur » (aperçu, confirmation, envoi, retour arrière, nouvelle écoute : composant commun
@@ -17,19 +18,17 @@
 //      (POST /api/setup/test-caster) ;
 //   4. récapitulatif, « Enregistrer et démarrer » (POST /api/setup/save), puis attente du redémarrage
 //      (GET /api/status jusqu'à la fin du mode assistant) et passage à l'accueil Vigie.
-// Chaque appel porte le code dans l'en-tête X-Setup-Code (essais limités par la Station : 5 codes
-// faux, puis 30 s d'attente). Le mot de passe du caster ne quitte la page que vers la Station.
+// Chaque appel demande la session ouverte. Le mot de passe du caster ne quitte la page que vers la
+// Station.
 (function () {
   "use strict";
   var T = {
     fr: {
       titre: "Mise en route", h1: "Mise en route de votre base", h1Ajout: "Ajouter un récepteur à votre station",
       lead: "Trois étapes : brancher le récepteur, fixer la position, se relier au caster.",
-      leadEd: function (e) { return e + " — trois étapes : brancher le récepteur, fixer la position, se relier au caster."; },
       nom: "Mise en route",
-      codeT: "Code de mise en route",
-      codeSaisie: "Pour que personne d'autre sur le réseau ne puisse configurer votre base, saisissez le code de dix caractères affiché dans le journal de la station (« docker compose logs station », ou la console).",
-      code: "Code", commencer: "Commencer", codeRefuse: "Code refusé",
+      intro: "Choisissez votre départ.", neuf: "Commencer à neuf", neufX: "Récepteur, position, puis caster : trois étapes.",
+      fichier: "J'ai déjà un fichier de réglages", fichierX: "Fichier de la Station ou settings.conf de RTKBase. Vous vérifiez avant de restaurer.",
       etapes: ["Récepteur", "Position", "Caster", "Récapitulatif"], etapesAria: "Étapes de la mise en route",
       pied: "Choisissez une rubrique ou suivez les étapes avec « Suivant ».",
       enMesure: "Une mesure est en cours. Attendez la fin ou utilisez « Suivant » avant de changer de rubrique.",
@@ -92,11 +91,9 @@
     en: {
       titre: "Setup", h1: "Setting up your base", h1Ajout: "Add a receiver to your station",
       lead: "Three steps: connect the receiver, fix the position, link to the caster.",
-      leadEd: function (e) { return e + " — three steps: connect the receiver, fix the position, link to the caster."; },
       nom: "Setup",
-      codeT: "Setup code",
-      codeSaisie: "So that nobody else on the network can configure your base, enter the ten-character code shown in the station log (\"docker compose logs station\", or the console).",
-      code: "Code", commencer: "Start", codeRefuse: "Code refused",
+      intro: "Choose how to start.", neuf: "Start from scratch", neufX: "Receiver, position, then caster: three steps.",
+      fichier: "I already have a settings file", fichierX: "Station file or RTKBase settings.conf. You check before restoring.",
       etapes: ["Receiver", "Position", "Caster", "Summary"], etapesAria: "Setup steps",
       pied: "Choose a section or follow the steps with Next.",
       enMesure: "A measurement is in progress. Wait for it to finish or use Next before switching sections.",
@@ -158,13 +155,14 @@
     }
   };
   var S = {
-    etape: 0, code: "", edition: "", ajout: false, ports: null, src: null, portLabel: "", tcp: "", baud: "", detect: null, entree: null,
+    etape: 0, connecte: false, ajout: false, ports: null, src: null, portLabel: "", tcp: "", baud: "", detect: null, entree: null,
     m: [null, null, null, null, null], cfgVisible: false, cfgOuvert: false,
     pos: null, duree: "1800", survey: null, minuterie: 0, lat: "", lon: "", h: "", repere: "", origine: "", rapport: "", compris: null, repereLu: "", origineLue: "",
     hote: "", portC: "2101", montage: "", ver: "2", util: "", mdp: "", nom: "", sid: "", cle: "", occupe: false, fini: false
   };
+  // Session finie en route : la fenêtre de connexion revient, puis la demande repart.
   function appel(chemin, corps, methode) {
-    return SM.brut(chemin, { methode: methode || (corps === undefined ? "GET" : "POST"), corps: corps, entetes: { "x-setup-code": S.code } });
+    return SM.api(chemin, { methode: methode || (corps === undefined ? "GET" : "POST"), corps: corps, fenetre: { fixe: true } });
   }
   var rx = SM.configRx({
     assistant: true,
@@ -182,12 +180,17 @@
   function fx(v, n) { return Number(v).toFixed(n); }
 
   // ---- Étapes
-  function etapeCode(t) {
-    var c = SM.texte(SM.esc(t.codeSaisie)) + '<form id="f0" novalidate style="margin-top:16px">' +
-      SM.champs(SM.champ({ id: "code", label: t.code, valeur: S.code, attrs: { autocomplete: "one-time-code", autocapitalize: "characters", spellcheck: "false", maxlength: "13", required: true } })) +
-      '<div style="margin-top:16px">' + SM.boutons(SM.bouton(t.commencer, { type: "submit", genre: "principal", desactive: S.occupe })) + "</div></form>" +
-      '<div style="margin-top:16px">' + msg(0) + "</div>";
-    return SM.grille(SM.panneau({ col: "c7", icone: "cadenas", titre: t.codeT, corps: c, id: "p0" }));
+  // Premier écran d'une Station neuve. L'ajout d'un récepteur va droit à l'étape 1.
+  function depart(t) {
+    if (!S.connecte || S.ajout) { return ""; }
+    var gros = function (id, titre, petit, icone, couleurs) {
+      return '<div class="c6"><button type="button" id="' + id + '" style="display:flex;align-items:center;gap:14px;width:100%;min-height:76px;padding:14px 16px;border-radius:12px;' +
+        'text-align:left;cursor:pointer;font:inherit;' + couleurs + '">' + SM.icone(icone, 22, 1.7) +
+        '<span style="flex:1;min-width:0"><span style="display:block;font-weight:600;font-size:15px">' + SM.esc(titre) +
+        '</span><span style="display:block;margin-top:3px;font-size:13px;line-height:1.45">' + SM.esc(petit) + "</span></span>" + SM.icone("fleche", 18, 1.7) + "</button></div>";
+    };
+    return SM.grille(gros("neuf", t.neuf, t.neufX, "plus", "background:var(--ink);color:var(--onacc);border:1px solid var(--ink)") +
+      gros("fichier", t.fichier, t.fichierX, "enregistrer", "background:var(--p2);color:var(--ink);border:1px solid var(--ink2)"));
   }
   function etapeRecepteur(t) {
     var h = SM.texte(SM.esc(t.e1X)), ch = "";
@@ -324,10 +327,10 @@
     return SM.grille(SM.panneau({ col: "c12", icone: pret ? "ok" : "oeil", titre: pret ? t.e4 : t.bilan, corps: h, id: "p4" }));
   }
   function contenu(lg) {
+    if (resto.actif()) { return resto.html(lg); }
     var t = T[lg];
-    var lead = S.edition ? t.leadEd(S.edition) : t.lead;
-    var h = SM.entetePage(S.ajout ? t.h1Ajout : t.h1, SM.esc(lead), "");
-    return h + (S.etape ? panneauEtapes(t) : "") + [etapeCode, etapeRecepteur, etapePosition, etapeCaster, etapeFin][S.etape](t, lg);
+    var h = SM.entetePage(S.ajout ? t.h1Ajout : t.h1, SM.esc(S.etape || S.ajout ? t.lead : t.intro), "");
+    return h + (S.etape ? panneauEtapes(t) : "") + [depart, etapeRecepteur, etapePosition, etapeCaster, etapeFin][S.etape](t, lg);
   }
 
   // ---- Actions
@@ -499,18 +502,13 @@
 
   // ---- Liens
   function brancher(main) {
+    if (resto.actif()) { resto.brancher(main); return; }
     var $ = function (i) { return main.querySelector("#" + i); };
     var lie = function (i, ev, f) { var e = $(i); if (e) { e.addEventListener(ev, f); } };
     var champ = function (i, k) { lie(i, "input", function (ev) { S[k] = ev.target.value; }); lie(i, "change", function (ev) { S[k] = ev.target.value; }); };
     if (S.etape === 0) {
-      champ("code", "code");
-      lie("f0", "submit", function (ev) {
-        ev.preventDefault();
-        var t = T[SM.langue()];
-        S.code = $("code").value.trim(); S.occupe = true; coq.rendre();
-        appel("/api/setup/login", {}).then(function (r) { S.edition = r.edition_name || ""; S.occupe = false; poser(0, null); aller(1); return lister(); },
-          function (e) { S.occupe = false; poser(0, ["err", t.codeRefuse, SM.esc(e.message)]); coq.rendre(); });
-      });
+      lie("neuf", "click", function () { aller(1); lister(); });
+      lie("fichier", "click", function () { resto.choisir(); });
       return;
     }
     main.querySelectorAll("#pe [data-etape]").forEach(function (b) {
@@ -557,6 +555,18 @@
     lie("back3", "click", function () { aller(2); }); lie("test", "click", essayer); lie("next3", "click", suivant3);
     lie("back4", "click", function () { aller(3); }); lie("save", "click", enregistrer);
   }
+  var resto = VigieResto.creer({ neuf: true, langue: SM.langue, rendre: function () { coq.rendre(); }, fenetre: { fixe: true } });
   var coq = SM.autonome({ titre: { fr: "RTKC Station — " + T.fr.titre, en: "RTKC Station — " + T.en.titre },
     nom: function (lg) { return T[lg].nom; }, contenu: contenu, brancher: brancher });
+  // La session d'abord : mot de passe de la page (« admin » sur une Station neuve), ou son choix à
+  // l'ajout d'un récepteur à une Station qui n'en a pas.
+  function ouvrir() {
+    SM.brut("/api/login").then(function (l) {
+      return l.logged_in ? true : SM.connexion(l.configured ? "login" : "setup", { fixe: true });
+    }).then(function () { return appel("/api/setup/ports"); }).then(function (r) {
+      S.connecte = true; S.ports = r.ports || []; S.ajout = !!r.add;
+      if (S.ajout) { aller(1); } else { coq.rendre(); }
+    }, function () { setTimeout(ouvrir, 2000); });
+  }
+  ouvrir();
 })();

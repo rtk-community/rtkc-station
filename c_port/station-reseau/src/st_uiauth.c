@@ -164,12 +164,9 @@ static void hexs(char *out, const uint8_t *b, size_t n)
 
 static size_t nchars(const char *s, size_t n) { return ge_sv_chars(ge_sv_of(s, n)); }
 
-bool st_hash_password(const char *pw, size_t pn, ge_ds *line, ge_ds *err)
+/* Empreinte PBKDF2 d'un mot de passe, sans règle de longueur. */
+static bool empreinte(const char *pw, size_t pn, ge_ds *line, ge_ds *err)
 {
-    if (nchars(pw, pn) < 8) {
-        ge_ds_cat(err, "mot de passe de l'interface : 8 caractères au moins");
-        return false;
-    }
     uint8_t salt[16], out[32];
     if (RAND_bytes(salt, sizeof salt) != 1) {
         ge_ds_cat(err, "générateur aléatoire indisponible");
@@ -186,6 +183,15 @@ bool st_hash_password(const char *pw, size_t pn, ge_ds *line, ge_ds *err)
     st_b64_encode(line, out, sizeof out, false);
     OPENSSL_cleanse(out, sizeof out);
     return true;
+}
+
+bool st_hash_password(const char *pw, size_t pn, ge_ds *line, ge_ds *err)
+{
+    if (nchars(pw, pn) < 8) {
+        ge_ds_cat(err, "mot de passe de l'interface : 8 caractères au moins");
+        return false;
+    }
+    return empreinte(pw, pn, line, err);
 }
 
 /* `str::parse::<u32>` : 0, ou le texte de ParseIntError. */
@@ -314,6 +320,7 @@ struct st_login {
     char *file;
     char *stored; /* nullptr : aucun mot de passe */
     bool read_protected;
+    bool origine; /* `stored` est l'empreinte du mot de passe d'origine */
     uint8_t admitted[16][32];
     size_t n_admitted;
     uint64_t *failures;
@@ -329,6 +336,19 @@ uint64_t st_mono_ns(void)
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 
+/* Mot de passe d'origine d'une Station neuve. Un mot de passe choisi a 8 caractères au moins : il ne peut
+ * pas être confondu avec lui. */
+static const char ORIGINE[] = "admin";
+
+static bool est_origine(const char *line)
+{
+    if (!line || !line[0]) return false;
+    ge_ds e = {0};
+    bool o = st_verify_hash(line, strlen(line), ORIGINE, sizeof ORIGINE - 1, &e) == 1;
+    ge_ds_free(&e);
+    return o;
+}
+
 st_login *st_login_new(const char *file, const char *stored, bool read_protected)
 {
     st_login *l = calloc(1, sizeof *l);
@@ -340,6 +360,7 @@ st_login *st_login_new(const char *file, const char *stored, bool read_protected
         st_login_free(l);
         return nullptr;
     }
+    l->origine = est_origine(l->stored);
     return l;
 }
 
@@ -395,6 +416,7 @@ st_login *st_login_from_config(const char *password_file, bool has_user, const c
 bool st_login_configured(const st_login *l) { return l->stored != nullptr; }
 bool st_login_read_protected(const st_login *l) { return l->read_protected; }
 const char *st_login_line(const st_login *l) { return l->stored; }
+bool st_login_origine(const st_login *l) { return l->origine; }
 
 static bool set_line(st_login *l, ge_ds *line, bool create, ge_ds *err)
 {
@@ -415,7 +437,20 @@ static bool set_line(st_login *l, ge_ds *line, bool create, ge_ds *err)
     free(l->stored);
     l->stored = n;
     l->n_admitted = 0;
+    l->origine = est_origine(n);
     return true;
+}
+
+bool st_login_poser_origine(st_login *l, ge_ds *err)
+{
+    if (l->stored) {
+        ge_ds_cat(err, "un mot de passe existe déjà");
+        return false;
+    }
+    ge_ds line = {0};
+    bool ok = empreinte(ORIGINE, sizeof ORIGINE - 1, &line, err) && set_line(l, &line, true, err);
+    ge_ds_free(&line);
+    return ok;
 }
 
 bool st_login_create(st_login *l, const char *pw, size_t pn, ge_ds *line, ge_ds *err)

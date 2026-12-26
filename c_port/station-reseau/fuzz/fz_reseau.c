@@ -17,10 +17,12 @@
  *                collecteur, journal des envois RINEX (push.jsonl) et des sauvegardes (backups.jsonl)
  *  11 sr_reglages : page Vigie « Réglages » (groupe reglages) : changements groupés de
  *                POST /api/vigie/settings/apply (changements propres input_set, station_id_set et
- *                ceux de /api/settings/apply), réglages importés (texte TOML d'un fichier exporté),
+ *                ceux de /api/settings/apply), station.toml restauré seul (st_restauration.h),
  *                réglages d'usine tirés d'un station.toml
  *  12 sr_systeme : pages Vigie Système (groupe « systeme ») : marqueurs de l'historique des mises à
  *                jour (bin/history), raison et fichier de réglages de « Créer une sauvegarde »
+ *  13 sr_restauration : réglages gardés dans un fichier : reconnaissance (JSON, station.toml, settings.conf
+ *                de RTKBase, archive age), aperçu puis application, restauration-en-cours.json au démarrage
  */
 #define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
@@ -726,11 +728,48 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 #endif
 
-#if FZ_CIBLE == 11
+#if FZ_CIBLE == 11 || FZ_CIBLE == 13
+#include <openssl/sha.h>
+
+#include "station/st_restauration.h"
 #include "station/st_settings.h"
 
+/* Aperçu, puis application avec la réponse qu'il demande ; ce qui est écrit se relit. */
+static void restaurer_essai(const char *p, bool neuf, const char *d, size_t n)
+{
+    static const char PORTS[] = "[{\"path\":\"/dev/serial/by-id/usb-u-blox_GNSS-if00\",\"device\":\"/dev/ttyACM0\",\"label\":\"a\"}]";
+    sj *ports = sj_parse(PORTS, sizeof PORTS - 1);
+    st_resto_lieu l = {.config_path = p, .neuf = neuf, .listen = neuf ? "127.0.0.1:2" : nullptr, .ports = ports};
+    st_resto_refus e = {0};
+    sj *a = st_resto_apercu(&l, d, n, &e);
+    st_resto_refus_free(&e);
+    const char *h, *envoi;
+    size_t hn, en;
+    if (a && sj_as_str(sj_get(a, "apercu"), &h, &hn) && sj_as_str(sj_get(a, "envoi"), &envoi, &en)) {
+        sj *c = sj_obj();
+        if (c && strcmp(envoi, "aucun")) (void)sj_set(c, "envoyer", sj_bool(!strcmp(envoi, "choix") && n % 2));
+        st_resto_bilan b;
+        if (st_resto_appliquer(&l, d, n, h, c, &b, &e)) {
+            st_config cfg;
+            ge_ds x = {0};
+            if (st_config_load(p, &cfg, &x)) abort();
+            st_config_free(&cfg);
+            ge_ds_free(&x);
+            st_resto_reprise(p);
+        }
+        ge_ds_free(&b.copie);
+        st_resto_refus_free(&e);
+        sj_free(c);
+    }
+    sj_free(a);
+    sj_free(ports);
+}
+#endif
+
+#if FZ_CIBLE == 11
+
 /* Premier octet : 0 changements groupés {"changes":[…]} appliqués à un station.toml d'essai,
- * 1 texte TOML importé, 2 réglages d'usine tirés du texte lu comme station.toml. */
+ * 1 fichier de réglages restauré, 2 réglages d'usine tirés du texte lu comme station.toml. */
 static const char T0[] = "[api]\nlisten = \"127.0.0.1:1\"\n[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\n"
                          "kind = \"tcp\"\naddress = \"127.0.0.1:9\"\n[[pipeline.output]]\nkind = \"file\"\ndir = \"a\"\n";
 
@@ -800,7 +839,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     case 1: {
         const char *p = toml_essai();
-        (void)st_settings_rewrite_import(p, data[0] & 4 ? ST_MODE_PRO : ST_MODE_SIMPLE, d, n, &bk, &what, &err);
+        restaurer_essai(p, false, d, n);
         sans_copies(p);
         break;
     }
@@ -932,6 +971,64 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     sj_free(r);
     snprintf(p, sizeof p, "%s/reglages.jsonl", b);
     unlink(p);
+    return 0;
+}
+#endif
+
+#if FZ_CIBLE == 13
+/* Premier octet : bit 0 → restauration-en-cours.json (son empreinte est celle de station.toml si elle n'y
+ * est pas) ; sinon fichier de réglages, sur une Station neuve (bit 1) ou en service. */
+static const char T0[] = "[api]\nlisten = \"127.0.0.1:1\"\n[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\n"
+                         "kind = \"tcp\"\naddress = \"127.0.0.1:9\"\n[[pipeline.output]]\nkind = \"ntrip\"\nhost = \"h\"\n"
+                         "mountpoint = \"M\"\npassword_file = \"secrets/a\"\n";
+
+static void poser(const char *b, const char *nom, const char *t, size_t n)
+{
+    char p[300];
+    snprintf(p, sizeof p, "%s/%s", b, nom);
+    int fd = open(p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    (void)!write(fd, t, n);
+    close(fd);
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    if (size < 1) return 0;
+    const char *d = (const char *)data + 1;
+    size_t n = size - 1;
+    char b[128], p[200], cmd[300];
+    mkdir("/tmp/essai-0", 0700);
+    snprintf(b, sizeof b, "/tmp/essai-0/fz-sr-resto-%d", (int)getpid());
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", b);
+    mkdir(b, 0700);
+    snprintf(p, sizeof p, "%s/secrets", b);
+    mkdir(p, 0700);
+    snprintf(p, sizeof p, "%s/station.toml", b);
+    bool neuf = !(data[0] & 1) && (data[0] & 2);
+    if (!neuf) {
+        poser(b, "station.toml", T0, sizeof T0 - 1);
+        poser(b, "secrets/a", "motdupasse", 10);
+    }
+    if (data[0] & 1) {
+        poser(b, "restauration-en-cours.json", d, n);
+        sj *v = sj_parse(d, n);
+        if (v && v->kind == SJ_OBJ && !sj_get(v, "station_sha256")) {
+            unsigned char h[SHA256_DIGEST_LENGTH];
+            char x[65];
+            SHA256((const unsigned char *)T0, sizeof T0 - 1, h);
+            for (int k = 0; k < 32; k++) snprintf(x + 2 * k, 3, "%02x", h[k]);
+            ge_ds t = {0};
+            if (sj_set(v, "station_sha256", sj_str(x))) sj_write(&t, v);
+            if (t.s) poser(b, "restauration-en-cours.json", t.s, t.len);
+            ge_ds_free(&t);
+        }
+        sj_free(v);
+        st_resto_reprise(p);
+    } else {
+        restaurer_essai(p, neuf, d, n);
+    }
+    (void)!system(cmd);
     return 0;
 }
 #endif

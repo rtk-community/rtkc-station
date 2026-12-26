@@ -1440,25 +1440,30 @@ ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi
 say "Station de RTK Community en service : http://${ip:-<adresse>}:$port"
 if [ ! -f "$ETC/station.toml" ]; then
-  # --- code de l'assistant : début (deploy/station/test-install-code.py) ---
-  # Code de l'assistant, repris du journal (tiré à chaque démarrage de l'assistant) : seulement
-  # celui du démarrage en cours, l'étape 5 en fait deux. Tant que l'assistant ne l'a pas écrit,
-  # grep ne trouve rien : ce n'est pas une erreur (set -e et pipefail arrêtaient le script ici,
-  # code 1, sans l'adresse à ouvrir ni le code).
-  code=""
+  # --- première connexion : début (deploy/station/test-install-code.py) ---
+  # Une Station neuve s'ouvre avec le mot de passe « admin ». Jusqu'à la 1.0.0-rc.2, que ce script
+  # installe aussi, l'assistant tire un code à chaque démarrage et l'écrit sur la même ligne que son
+  # adresse : on lit donc la ligne du démarrage en cours (l'étape 5 en fait deux). Tant qu'elle n'est
+  # pas écrite, grep ne trouve rien : ce n'est pas une erreur (set -e et pipefail).
+  ligne=""
   lancement="$(systemctl show rtkc-station -p InvocationID --value 2>/dev/null || true)"
   for _ in $(seq 1 10); do
-    code="$(journalctl -u rtkc-station ${lancement:+"_SYSTEMD_INVOCATION_ID=$lancement"} -n 50 --no-pager 2>/dev/null \
-      | grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' | tail -1 | cut -d' ' -f2 || true)"
-    [ -n "$code" ] && break
+    ligne="$(journalctl -u rtkc-station ${lancement:+"_SYSTEMD_INVOCATION_ID=$lancement"} -n 50 --no-pager 2>/dev/null \
+      | grep 'assistant sur http' | tail -1 || true)"
+    [ -n "$ligne" ] && break
     sleep 1
   done
-  echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone"
+  code="$(grep -oE 'code [A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}' <<< "$ligne" | tail -1 | cut -d' ' -f2 || true)"
+  echo "  premier démarrage : ouvrez cette adresse dans le navigateur de votre ordinateur ou téléphone,"
   if [ -n "$code" ]; then
     echo "  et saisissez le code de l'assistant : $code"
   else
-    echo "  (code de l'assistant : journalctl -u rtkc-station | grep code)"
+    echo "  sur le même réseau. Mot de passe d'une Station neuve : admin"
+    echo "  (à changer ensuite dans Système › Machine, carte « Mots de passe »)"
+    if [ -z "$ligne" ]; then
+      echo "  La 1.0.0-rc.2 demande un code à la place : journalctl -u rtkc-station | grep code"
+    fi
   fi
-  # --- code de l'assistant : fin ---
+  # --- première connexion : fin ---
 fi
 echo "  journal : journalctl -u rtkc-station -f"

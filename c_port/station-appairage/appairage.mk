@@ -98,7 +98,7 @@ fuzz-station-appairage: $(SRFUZZ_UI)
 	@mkdir -p $(SABUILD)/fuzz
 	@set -e; for c in $(SAFUZZ_CIBLES); do \
 	  k=$$(echo "$(SAFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-appairage/fuzz/fz_appairage.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SALIBS) -lm -o $(SABUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-appairage/fuzz/fz_appairage.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_restauration.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SALIBS) -lm -o $(SABUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SABUILD)/fuzz/corpus-$$c; \
 	  if ! $(SABUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SABUILD)/fuzz/ -print_final_stats=1 $(SABUILD)/fuzz/corpus-$$c station-appairage/fuzz/graines/$$c \

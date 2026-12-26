@@ -179,8 +179,13 @@ static void c_recepteur_nomme(void)
     (void)nanosleep(&(struct timespec){0, 200000000}, nullptr);
 }
 
+void c_mots_de_passe(void); /* c_mots_de_passe.c */
+void c_restauration(void);  /* c_restauration.c */
+
 void run_c_specific(void)
 {
+    c_mots_de_passe();
+    c_restauration();
     c_recepteur_double();
     c_recepteur_nomme(); /* en dernier : attend la fin des fils de recherche des deux */
     c_paths();

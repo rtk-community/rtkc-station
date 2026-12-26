@@ -3,7 +3,7 @@
 // reglages-station.html (générateur subpages.py, reglages_station). Données : /api/settings (nom,
 // sous-titre, alertes envoyées, liaisons au hub, appareils, copies de station.toml),
 // /api/vigie/settings (code court, commune, pays : réglages propres au C, vigie.json),
-// /api/vigie/reglages (clé de la liaison au hub), /api/login (mot de passe), /api/antennes (liste des
+// /api/vigie/reglages (clé de la liaison au hub), /api/antennes (liste des
 // antennes de l'IGS). Identité et alertes : un bouton « Enregistrer » (absent du dessin), rien ne part
 // avant ; les deux cartes d'alertes partent ensemble. Le nom et le sous-titre, comme les alertes, sont dans
 // station.toml, que la Station ne lit qu'à son démarrage : elle redémarre (code 76, 2 s) et la diffusion
@@ -36,11 +36,8 @@
       alertes: "Alertes envoyées", ntfy: "ntfy : URL du sujet", courriel: "Courriel : destinataire(s)", niveau: "Niveau envoyé",
       nTout: "Tout", nAlertes: "Alertes et pannes", nPannes: "Pannes seulement", silence: "Silence entre deux envois d'une même alerte (s)",
       essai: "Envoyer une alerte d’essai", essaiOk: "Alerte d'essai envoyée.", essaiNon: function (e) { return "Alerte d'essai non envoyée : " + e; },
-      acces: "Accès à cette page", actuel: "Mot de passe actuel", nouveau: "Nouveau mot de passe (8 caractères au moins)", encore: "Nouveau mot de passe, encore",
-      changer: "Changer le mot de passe", choisir: "Choisir le mot de passe", court: "8 caractères au moins.", differents: "Les deux nouveaux mots de passe diffèrent.",
+      acces: "Lecture des pages",
       suspendu: "suspendu",
-      change: "Mot de passe changé : les autres appareils sont déconnectés ; celui-ci reste connecté.",
-      sansMdp: "Aucun mot de passe choisi : laissez « actuel » vide.",
       // partie ajoutée
       plus: "Autres réglages de la station",
       rx: "Récepteurs", rxMeta: function (n, m) { return n + " sur " + m + " au plus"; }, ouvrir: "Régler",
@@ -81,11 +78,8 @@
       alertes: "Alerts sent", ntfy: "ntfy: topic URL", courriel: "Email: recipient(s)", niveau: "Level sent",
       nTout: "Everything", nAlertes: "Alerts and failures", nPannes: "Failures only", silence: "Silence between two sends of the same alert (s)",
       essai: "Send a test alert", essaiOk: "Test alert sent.", essaiNon: function (e) { return "Test alert not sent: " + e; },
-      acces: "Access to this page", actuel: "Current password", nouveau: "New password (at least 8 characters)", encore: "New password, again",
-      changer: "Change password", choisir: "Choose the password", court: "At least 8 characters.", differents: "The two new passwords differ.",
+      acces: "Reading the pages",
       suspendu: "suspended",
-      change: "Password changed: other devices are signed out; this one stays signed in.",
-      sansMdp: "No password chosen yet: leave “current” empty.",
       plus: "Other station settings",
       rx: "Receivers", rxMeta: function (n, m) { return n + " of " + m + " at most"; }, ouvrir: "Settings",
       rxAjout: "Add a receiver", port: "Serial port", tcp: "— TCP address alongside —", vitesse: "Speed (baud)", adresse: "Or TCP address",
@@ -118,7 +112,6 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], set = d.page.set, vg = d.page.vg || {}, c = canaux(d), hubs = liaisons(d);
-    var login = d.page.login || {}, conf = !!login.configured;
     var paysOpts = PAYS.map(function (x) { return [x, x]; });
     if (vg.pays && PAYS.indexOf(vg.pays) < 0) { paysOpts.push([vg.pays, vg.pays]); }
     paysOpts.unshift(["", "—"]);
@@ -142,17 +135,12 @@
         VR.fd({ label: t.cle, value: hubs.some(function (h) { return h.token; }) ? "••••••••••••••••" : t.cleAucune, ro: true, hint: t.cleHint }) + "</div>" +
         '<div style="margin-top:14px"><a href="reglages-appairage.html" style="display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font:600 14px \'IBM Plex Sans\',sans-serif;color:var(--ink);border:1px solid var(--line)">' +
         VR.ico("hub", 16, "currentColor", 2) + esc(t.appairage) + "</a></div>") +
-      VR.card("c6", VR.panelHead("bell", t.alertes) + '<div class="fg fg2">' +
+      VR.card("c12", VR.panelHead("bell", t.alertes) + '<div class="fg fg2">' +
         ch("n:ntfy", c.ntfy || "", { label: t.ntfy }) +
         ch("n:email_to", c.email_to || "", { label: t.courriel }) +
         ch("n:min_level", c.min_level || "warning", { label: t.niveau, ctl: "select", options: [["info", t.nTout], ["warning", t.nAlertes], ["critical", t.nPannes]] }) +
         ch("n:quiet_s", c.quiet_s === undefined || c.quiet_s === null ? 300 : c.quiet_s, { label: t.silence, attrs: ' inputmode="numeric"' }) + "</div>" +
         pied("alertes", t.ensemble + " " + t.redemarre, VR.btn(t.enregistrer, "check", "pri", ' data-ra="alertes"') + VR.btn(t.essai, "bell", "sec", ' data-ra="essai"'))) +
-      VR.card("c6", VR.panelHead("user", t.acces) + '<div class="fg">' +
-        VR.fd({ id: "mot-de-passe", label: t.actuel, type: "password", value: "", attrs: ' data-f="current" autocomplete="current-password"' + (conf ? "" : ' placeholder="' + esc(t.sansMdp) + '"') }) +
-        VR.fd({ label: t.nouveau, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password" minlength="8"' }) +
-        VR.fd({ label: t.encore, type: "password", value: "", attrs: ' data-f="password2" autocomplete="new-password" minlength="8"' }) + "</div>" +
-        '<div style="margin-top:14px">' + VR.btn(conf ? t.changer : t.choisir, "check", "sec", ' data-ra="mdp"') + "</div>") +
       "</div>";
     return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d);
   }
@@ -218,10 +206,13 @@
     return h + "</div>";
   }
 
+  // Ancienne ancre du mot de passe : la carte est dans Système › Machine.
+  function ailleurs() { if (location.hash === "#mot-de-passe") { location.replace("systeme.html#mots-de-passe"); } }
+  ailleurs();
   // Les champs n'existent qu'après lecture des réglages. Ne pas reprendre le focus aux rendus suivants.
   var cibleDemandee = location.hash;
   function rejoindre(racine) {
-    if (cibleDemandee !== "#ajout-recepteur" && cibleDemandee !== "#mot-de-passe") { return; }
+    if (cibleDemandee !== "#ajout-recepteur") { return; }
     var cible = racine.querySelector(cibleDemandee);
     if (!cible) { return; }
     cibleDemandee = "";
@@ -229,6 +220,7 @@
     cible.scrollIntoView({ block: "start" });
   }
   window.addEventListener("hashchange", function () {
+    ailleurs();
     cibleDemandee = location.hash;
     rejoindre(document);
   });
@@ -332,14 +324,6 @@
       if (alertesChangees()) { VR.annoncer(oa, t.essaiAvant, "err"); return; }
       o.api("/api/notify/test", { methode: "POST", corps: {} }).then(function () { VR.annoncer(oa, t.essaiOk, "ok"); }, function (e) { VR.annoncer(oa, t.essaiNon(VR.erreurTexte(lg, e)), "err"); });
     });
-    on("mdp", function (b) {
-      var f = VR.lire(b.closest("section")), conf = d.page.login && d.page.login.configured;
-      if ((f.password || "").length < 8) { VR.annoncer(o, t.court, "err"); return; }
-      if (f.password !== f.password2) { VR.annoncer(o, t.differents, "err"); return; }
-      var pr = conf ? o.api("/api/settings/apply", { methode: "POST", corps: { change: { op: "ui_password_set", password: f.password, current: f.current } } })
-        : o.api("/api/login/setup", { methode: "POST", corps: { password: f.password } });
-      pr.then(function () { VR.annoncer(o, t.change, "ok"); o.rafraichir(); }, function (e) { VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
-    });
     // partie ajoutée
     on("rxAjout", function (b) {
       var f = VR.lire(b.closest("section")), input = f.device ? { kind: "serial", device: f.device, baud: Number(f.baud) || 115200 } : { kind: "tcp", address: (f.address || "").trim() };
@@ -388,8 +372,8 @@
     onglet: "reglages.html", sous: "reglages-station.html", titre: { fr: "Réglages", en: "Settings" }, intervalle: 0,
     charger: function (api) {
       var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
-      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/login"), lire("/api/antennes")])
-        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], login: r[3], ant: r[4] }; });
+      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/antennes")])
+        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], ant: r[3] }; });
     },
     contenu: contenu, brancher: brancher
   });

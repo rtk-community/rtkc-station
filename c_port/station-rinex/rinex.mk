@@ -94,7 +94,7 @@ fuzz-station-rinex: $(SRVIGIE_C)
 	@mkdir -p $(SRXBUILD)/fuzz
 	@set -e; for c in $(SRXFUZZ_CIBLES); do \
 	  k=$$(echo "$(SRXFUZZ_TOUTES)" | tr ' ' '\n' | grep -nx "$$c" | cut -d: -f1); k=$$((k-1)); \
-	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-rinex/fuzz/fz_rinex.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SRXLIBS) -lm -o $(SRXBUILD)/fuzz/fz_$$c; \
+	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-rinex/fuzz/fz_rinex.c $(filter-out station-reseau/src/st_api.c station-reseau/src/st_restauration.c station-reseau/src/st_ui.c station-cli/src/%,$(sort $(SCSRCS) $(SRSRCS) $(SRXSRCS))) $(STSRCS) $(ESRCS) $(SRCS) $(SRXLIBS) -lm -o $(SRXBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SRXBUILD)/fuzz/corpus-$$c; \
 	  if ! $(SRXENV) $(SRXBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
 	       -artifact_prefix=$(SRXBUILD)/fuzz/ -print_final_stats=1 $(SRXBUILD)/fuzz/corpus-$$c station-rinex/fuzz/graines/$$c \

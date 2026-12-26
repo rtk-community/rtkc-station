@@ -112,8 +112,12 @@ sudo bash install.sh --version 1.0.0-rc.2
 - Il crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`,
   et un service systemd durci. Toutes les options : `bash install.sh --help`.
 
-Ouvrez ensuite `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
-position et le caster. Son code d'accès est dans le journal : `sudo journalctl -u rtkc-station`.
+Ouvrez ensuite `http://<adresse de la machine>:8080` depuis le même réseau : le mot de passe d'une
+Station neuve est `admin`, puis l'assistant demande le récepteur, la position et le caster. Changez
+ce mot de passe (Système › Machine › Mots de passe) avant de rendre la page accessible par Internet.
+
+Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le script
+l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`).
 
 **Mettre à jour** : relancez la même commande avec le nouveau numéro et vos options
 (`--sans-pare-feu` par exemple). Les réglages sont gardés.

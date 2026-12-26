@@ -570,6 +570,28 @@ out:
 int st_cf_replace_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, true); }
 int st_cf_create_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, false); }
 
+int st_cf_publish(const char *path, const void *p, size_t n, bool replace)
+{
+    char *parent, *name;
+    int e = parent_name(path, &parent, &name);
+    if (e) return e;
+    int r = -EINVAL, dir = -1;
+    if (parent && name && n <= ST_CONFIG_MAX_BYTES) r = dir = st_ad_open(parent[0] ? parent : ".");
+    if (dir >= 0) {
+        char id[37], tmp[64];
+        uuid4(id);
+        snprintf(tmp, sizeof tmp, ".prive-%s.tmp", id);
+        r = new_private_at(dir, tmp, p, n);
+        if (!r && (replace ? renameat(dir, tmp, dir, name) : linkat(dir, tmp, dir, name, 0)) != 0) r = -errno;
+        if (r || !replace) (void)unlinkat(dir, tmp, 0);
+        if (!r && fsync(dir) != 0) r = -errno;
+        close(dir);
+    }
+    free(parent);
+    free(name);
+    return r;
+}
+
 bool st_copy_name_ok(const char *cf, const char *name)
 {
     size_t l = strlen(cf);

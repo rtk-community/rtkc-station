@@ -3634,12 +3634,10 @@ int st_settings_rewrite_many(const char *path, st_mode edition_mode, const st_ch
 typedef struct {
     const char *text;
     size_t n;
-    bool keep_api_hub;
     const char *what;
 } text_ctx;
 
-/* Remplace le document par `text` ; garde, s'il le faut, la table [api] et les [[hub]] du document
- * en place (accès à la page et liaison au hub propres à ce boîtier). */
+/* Remplace le document par `text`. */
 static int text_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx)
 {
     (void)cur;
@@ -3651,33 +3649,10 @@ static int text_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds
         ge_ds_cat(err, "fichier de réglages : TOML illisible");
         return ret_err(err);
     }
-    if (t->keep_api_hub) {
-        static const char *const K[] = {"api", "hub"};
-        for (size_t k = 0; k < 2; k++) {
-            st_te_remove(nw.root, K[k]);
-            const st_te *old = st_te_get(doc->root, K[k]);
-            st_te *c = old ? st_te_clone(old) : nullptr;
-            if (old && (!c || !st_te_insert(nw.root, K[k], c))) {
-                st_te_doc_free(&nw);
-                return -2;
-            }
-        }
-    }
     st_te_doc_free(doc);
     *doc = nw;
     ge_ds_cat(&a->what, t->what);
     return a->what.oom ? -2 : 0;
-}
-
-int st_settings_rewrite_import(const char *path, st_mode edition_mode, const char *toml, size_t n, ge_ds *backup,
-                               ge_ds *what, ge_ds *err)
-{
-    if (!ge_utf8_valid(toml, n) || memchr(toml, 0, n)) {
-        ge_ds_cat(err, "fichier de réglages : texte UTF-8 attendu");
-        return ret_err(err);
-    }
-    text_ctx t = {toml, n, true, "réglages importés d'un fichier (accès à la page et liaison au hub gardés)"};
-    return rewrite_with(path, edition_mode, nullptr, text_apply, &t, backup, what, err);
 }
 
 /* Chaîne TOML entre guillemets (échappements de base). */
@@ -3734,7 +3709,7 @@ int st_settings_rewrite_factory(const char *path, st_mode edition_mode, const st
         ge_ds_free(&text);
         return ret_err(err);
     }
-    text_ctx t = {text.s, text.len, false, "remise aux réglages d'usine (premier récepteur gardé)"};
+    text_ctx t = {text.s, text.len, "remise aux réglages d'usine (premier récepteur gardé)"};
     int r = rewrite_with(path, edition_mode, nullptr, text_apply, &t, backup, what, err);
     ge_ds_free(&text);
     return r;

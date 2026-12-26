@@ -8,8 +8,6 @@
 //     (base voisine en secours des récepteurs, secours_set), secours et complément des constellations
 //     (secours_set, complete_set).
 //   - Technique : valeurs de la machine, en lecture seule (elles se règlent sur la machine).
-//   - Réglages en fichier : GET /api/vigie/settings/export, POST /api/vigie/settings/import (format
-//     « rtkc-station-reglages », version 1, propre au C ; ancien nom du format accepté ; sans les secrets).
 //   - Remise à zéro : POST /api/vigie/reset {"confirm": true} (réglages d'usine, premier récepteur
 //     gardé, fichiers enregistrés gardés, secrets et liaison au hub effacés).
 // Partie ajoutée : base voisine (neighbor_add), modèle du site (model),
@@ -19,7 +17,6 @@
   "use strict";
   var zeroArme = false; // remise à zéro : premier clic fait, en attente de confirmation
   var esc = VR.esc;
-  var aImporter = null; // {nom, corps}
   var croiseOuvert = false, croiseChoix = []; // récepteurs cochés, gardés si la Station refuse
   var chainesOuvert = false; // Le choix des récepteurs ne vaut pas activation du secours.
   var chainesChoix = { a: "", b: "", relais: true, complete: false }; // choix gardé si la Station refuse
@@ -40,10 +37,6 @@
       actif: "activé", coupe: "coupé",
       technique: "Technique", journal: "Niveau du journal", fuseau: "Fuseau horaire", ntp: "Serveur de temps", inconnu: "inconnu",
       defaut: function (v) { return v + " (par défaut)"; },
-      fichier: "Réglages en fichier", fichierTxt: "Pour copier les réglages sur une autre station ou les garder à part. Les mots de passe ne sont jamais dans le fichier.",
-      exporter: "Exporter les réglages", importer: "Importer un fichier", confirmerImport: function (n) { return "Importer « " + n + " » : confirmer"; },
-      importOk: "Réglages importés : la station redémarre (2 s).", lu: function (n) { return "Fichier « " + n + " » lu : cliquez encore pour l'importer (station.toml remplacé, accès à la page et liaison au hub de ce boîtier gardés ; une copie de l'ancien station.toml est gardée)."; },
-      illisible: "Fichier illisible : il faut un fichier exporté par une station (JSON).", exportOk: "Fichier « reglages-station.json » téléchargé.",
       zero: "Remise à zéro", zeroTxt: "Efface tous les réglages de ce boîtier. Les fichiers enregistrés sont gardés. La station devra être réinscrite auprès du hub.",
       zeroB: "Remettre les réglages d'usine", zeroConfirmer: "Confirmer la remise à zéro", zeroAvant: "Cliquez encore pour confirmer : réglages d'usine (nom « Ma base », premier récepteur seul), mot de passe de la page et liaison au hub effacés.",
       zeroOk: "Réglages d'usine écrits : la station redémarre. Choisissez un nouveau mot de passe à la connexion.",
@@ -117,10 +110,6 @@
       actif: "on", coupe: "off",
       technique: "Technical", journal: "Log level", fuseau: "Time zone", ntp: "Time server", inconnu: "unknown",
       defaut: function (v) { return v + " (default)"; },
-      fichier: "Settings file", fichierTxt: "To copy the settings to another station or keep them aside. Passwords are never in the file.",
-      exporter: "Export settings", importer: "Import a file", confirmerImport: function (n) { return "Import “" + n + "”: confirm"; },
-      importOk: "Settings imported: the station restarts (2 s).", lu: function (n) { return "File “" + n + "” read: click again to import it (station.toml replaced, this unit's page access and hub link kept; a copy of the old station.toml is kept)."; },
-      illisible: "Unreadable file: a file exported by a station (JSON) is expected.", exportOk: "File “reglages-station.json” downloaded.",
       zero: "Factory reset", zeroTxt: "Erases all settings of this unit. Recorded files are kept. The station will have to be registered with the hub again.",
       zeroB: "Restore factory settings", zeroConfirmer: "Confirm the factory reset", zeroAvant: "Click again to confirm: factory settings (name “Ma base”, first receiver only), page password and hub link erased.",
       zeroOk: "Factory settings written: the station restarts. Choose a new password when signing in.",
@@ -343,10 +332,7 @@
         VR.fd({ label: t.journal, ctl: "select", ro: true, value: tech.log_level || "", options: [[tech.log_level || "", tech.log_level ? (tech.log_source === "RUST_LOG" ? tech.log_level : t.defaut(tech.log_level)) : t.inconnu]] }) +
         VR.fd({ label: t.fuseau, ctl: "select", ro: true, value: tech.timezone || "", options: [[tech.timezone || "", tech.timezone || t.inconnu]] }) +
         VR.fd({ label: t.ntp, ro: true, value: tech.ntp_servers && tech.ntp_servers.length ? tech.ntp_servers.join(", ") : t.inconnu }) + "</div>") +
-      VR.card("c6", VR.panelHead("down", t.fichier) + VR.p(t.fichierTxt, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.55") +
-        '<div style="display:flex;gap:10px;flex-wrap:wrap">' + VR.btn(t.exporter, "down", "sec", ' data-ra="exporter"') +
-        VR.btn(aImporter ? t.confirmerImport(aImporter.nom) : t.importer, "arrow", "sec", ' data-ra="importer"') + "</div>") +
-      VR.card("c6", VR.panelHead("stop", t.zero) + VR.p(t.zeroTxt, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.55") +
+      VR.card("c12", VR.panelHead("stop", t.zero) + VR.p(t.zeroTxt, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.55") +
         VR.btn(zeroArme ? t.zeroConfirmer : t.zeroB, "stop", "danger", ' data-ra="zero"')) +
       "</div>";
     return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d, e, tech, o);
@@ -354,8 +340,7 @@
 
   function ajouts(t, lg, d, e, tech, o) {
     var set = d.page.set, f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
-    var h = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + (croiseOuvert || (chainesOuvert && !e.liens.length) ? "" : VR.zoneMessage()) + VR.p(t.techNote(tech), "margin:8px 0 0;font-size:13px;color:var(--mut);line-height:1.5") +
-      '<input type="file" accept="application/json,.json" data-fichier hidden>') + ssrPanneau(t, d, o);
+    var h = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + (croiseOuvert || (chainesOuvert && !e.liens.length) ? "" : VR.zoneMessage()) + VR.p(t.techNote(tech), "margin:8px 0 0;font-size:13px;color:var(--mut);line-height:1.5")) + ssrPanneau(t, d, o);
     h += VR.formulaire({ titre: t.voisine, icone: "hub", note: t.vNote, attrs: ' data-form="voisine"', champs:
       f("id", t.vId, "", ' maxlength="32"') + f("host", t.vHote, "") + f("port", t.vPort, "2101", ' inputmode="numeric"') + f("mountpoint", t.vMp, "") + f("user", t.vUser, "") +
       VR.fd({ label: t.vMdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) +
@@ -376,18 +361,6 @@
         esc(new Date(x.at_utc).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB")) + '</span><span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(x.what) + "</span></div>";
     }).join("") : VR.p(t.journalVide, "margin:0;font-size:14px;color:var(--mut)")));
     return h + "</div>";
-  }
-
-  function telecharger(lg, o) {
-    return fetch("/api/vigie/settings/export", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
-      if (!r.ok) { return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error(j.error || "HTTP " + r.status); e.statut = r.status; e.code = j.code; throw e; }); }
-      return r.blob();
-    }).then(function (b) {
-      var u = URL.createObjectURL(b), a = document.createElement("a");
-      a.href = u; a.download = "reglages-station.json"; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(u); }, 10000);
-      VR.annoncer(o, T[lg].exportOk, "ok");
-    }, function (e) { VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
   }
 
   // Une seule ouverture par arrivée. Une liaison déjà active reste intacte.
@@ -485,29 +458,6 @@
     if ((S0.was || S0.e.key === "service") && ssrNote !== niv && presents(d.page.set).length) {
       ssrNote = niv;
       o.api("/api/settings/ssr-state", { methode: "POST", corps: { in_service: niv === "good", level: niv, title: t.ssrEtats[S0.e.key], reason: S0.e.phrase || "", cause: S0.e.phrase || "", todo: S0.e.todo || "" } }).catch(function () { /* journal seulement */ });
-    }
-    on("exporter", function () { telecharger(lg, o); });
-    var fichier = main.querySelector("[data-fichier]");
-    on("importer", function () {
-      if (aImporter) {
-        var c = aImporter; aImporter = null;
-        VR.ecrire(o, lg, "/api/vigie/settings/import", c.corps).then(function () { VR.annoncer(o, t.importOk, "ok"); setTimeout(function () { o.rafraichir(); }, 2500); }, function () { /* affiché */ });
-        return;
-      }
-      if (fichier) { fichier.click(); }
-    });
-    if (fichier) {
-      fichier.addEventListener("change", function () {
-        var fl = fichier.files && fichier.files[0];
-        if (!fl) { return; }
-        fl.text().then(function (s) {
-          var j = null;
-          try { j = JSON.parse(s); } catch (x) { j = null; }
-          if (!j || typeof j !== "object" || Array.isArray(j)) { VR.annoncer(o, t.illisible, "err"); return; }
-          aImporter = { nom: fl.name, corps: j };
-          VR.annoncer(o, t.lu(fl.name), "");
-        });
-      });
     }
     on("zero", function (b) {
       // Premier clic : la page est redessinée avec le bouton « Confirmer » (l'état est gardé ici).

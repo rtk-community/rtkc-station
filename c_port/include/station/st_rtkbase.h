@@ -57,12 +57,22 @@ typedef struct {
 typedef struct {
     char *name, *content; /* content : secret (effacé à la libération) */
 } st_rtk_secret;
+/* Propre au C : ce que la page doit dire de l'import, un code par avertissement (`muet` faux, dans
+ * l'ordre de `warnings`), plus les cas que la ligne de commande ne dit pas (`muet` vrai). `code` vide :
+ * aucune action à faire, rien à montrer. `nom` : récepteur, caster ou format concerné, ou nullptr. */
+typedef struct {
+    const char *code;
+    char *nom;
+    bool muet;
+} st_rtk_code;
 typedef struct {
     ge_ds toml;
     st_rtk_secret *secrets;
     size_t n_secrets;
     char **warnings;
     size_t n_warnings;
+    st_rtk_code *codes;
+    size_t n_codes;
     char **blocking;
     size_t n_blocking;
 } st_rtk_import;

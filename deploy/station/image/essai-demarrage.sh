@@ -12,7 +12,7 @@
 #           firmware du Raspberry Pi est sauté ; réseau par une carte USB émulée).
 #
 # Attendu : page de la Station servie sur le port 8080, connexion avec les identifiants de la fiche
-# par SSH et au clavier sur l'écran (clavier français), code de l'assistant lisible des deux façons,
+# par SSH et au clavier sur l'écran (clavier français), page ouverte avec « admin »,
 # root et mauvais mot de passe refusés, nom rtkc-station.local annoncé, aucun service en échec, carte
 # agrandie, clés SSH et identifiant propres à la carte. Les journaux (console série, journal du
 # système) restent dans le dossier donné, même en cas d'échec.
@@ -106,27 +106,26 @@ taper() { # <touches de QEMU, nommées d'après un clavier américain>
   local k
   for k in "$@"; do moniteur "sendkey $k"; done
 }
-CODE='[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}'
 : > "$J/ssh.txt"
 if [ $page = 1 ]; then
   for _ in $(seq 1 12); do
     qui="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'id -un')"; [ -z "$qui" ] || break; sleep 10
   done
   si '[ "$qui" = "$COMPTE" ]' "SSH : $COMPTE se connecte avec le mot de passe de la fiche"
-  code="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'journalctl -u rtkc-station | grep code' | grep -oE "$CODE" | tail -n 1)"
-  si '[ -n "$code" ]' "SSH : $COMPTE lit le code de l'assistant dans le journal"
+  entree() { curl -s --noproxy '*' -m 60 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" http://127.0.0.1:18080/api/login; }
+  si '[ "$(entree admin)" = 200 ]' "page : le mot de passe d'origine « admin » ouvre l'assistant"
+  si '[ "$(entree autre-mot-de-passe)" = 403 ]' "page : mauvais mot de passe refusé"
   si '[ "$(par_ssh "$COMPTE" "$MOT_DE_PASSE" "sudo -n true 2>/dev/null && echo libre; echo '"'$MOT_DE_PASSE'"' | sudo -S -p \"\" id -u")" = 0 ]' "sudo : permis, avec le mot de passe seulement"
-  # L'écran se lit avant de s'y connecter : il n'est plus réaffiché une fois quelqu'un connecté, et le
-  # code y arrive jusqu'à 15 s après le journal. Taille (« lignes colonnes »), puis texte de l'écran.
+  # L'écran se lit avant de s'y connecter : il n'est plus réaffiché une fois quelqu'un connecté, et
+  # son texte est revu toutes les 15 s. Taille (« lignes colonnes »), puis texte de l'écran.
   for _ in $(seq 1 9); do
     par_ssh "$COMPTE" "$MOT_DE_PASSE" "echo '$MOT_DE_PASSE' | sudo -S -p '' sh -c 'stty -F /dev/tty1 size; cat /dev/vcs1'" \
       | { read -r _ colonnes; fold -w "${colonnes:-80}"; } > "$J/ecran.txt"
-    if [ -n "$code" ] && grep -q "$code" "$J/ecran.txt"; then break; fi
+    if grep -q "premier accès : admin" "$J/ecran.txt"; then break; fi
     sleep 10
   done
-  si '[ -n "$code" ] && grep -q "$code" "$J/ecran.txt"' "écran de connexion : code de l'assistant affiché"
-  # Machine d'essai jetable : son code peut se montrer.
-  if ! grep -q "${code:-aucun}" "$J/ecran.txt"; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
+  si 'grep -q "premier accès : admin" "$J/ecran.txt"' "écran de connexion : mot de passe d'origine de la page affiché"
+  if ! grep -q "premier accès : admin" "$J/ecran.txt"; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
   # Au clavier : « basegnss », Entrée, « basegnss! », Entrée. Sur un clavier français, « a » est à la
   # place du « q » américain, « ! » à celle du « / ».
   # Le clavier USB émulé peut perdre une touche : trois essais, chacun avec les bons identifiants, et
@@ -172,7 +171,7 @@ echecs="$(awk '/systemd-logind.*Power key pressed/ { arret = 1 }
 si '[ -z "$echecs" ]' "aucun service en échec${echecs:+ :
 $echecs}"
 si 'journal -o cat UNIT=rtkc-pare-feu.service | grep -q "^Finished"' "pare-feu chargé"
-si 'journal -o cat -u rtkc-station | grep -qE "code $CODE"' "assistant de la Station prêt, avec son code"
+si 'journal -o cat -u rtkc-station | grep -q "assistant sur http"' "assistant de la Station prêt"
 si '[ "$(df --output=size -BM "$M" | tail -n 1 | tr -dc 0-9)" -gt 6500 ]' "carte agrandie au premier démarrage"
 si '[ -s "$M/etc/ssh/ssh_host_ed25519_key" ] && [ -s "$M/etc/machine-id" ]' "clés SSH et identifiant tirés par cette carte"
 si 'python3 -I -c "import sys; sys.exit(b\"\x0crtkc-station\x05local\" not in open(sys.argv[1], \"rb\").read())" "$T/reseau.pcap"' "nom rtkc-station.local annoncé sur le réseau"

@@ -63,7 +63,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 #if FZ_CIBLE == 1
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    static const char *const P[] = {"/api/setup/save", "/api/setup/test-caster", "/api/setup/login", "/api/setup/ports",
+    static const char *const P[] = {"/api/setup/save", "/api/setup/test-caster", "/api/login", "/api/setup/ports",
                                     "/api/position/parse", "/ui/common.js", "/", "/x"};
     static const char *const T[] = {"application/json", "text/plain", "application/vnd.x+json; charset=utf-8", nullptr};
     uint8_t f = size ? data[0] : 0;

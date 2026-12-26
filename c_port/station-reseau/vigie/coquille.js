@@ -95,6 +95,27 @@ var Vigie = (function () {
     return p.weekday + " " + p.day + " " + mois + " " + p.year + " · " + heureMinute(d);
   }
 
+  // Mot de passe d'origine encore en service : rappel de l'accueil (avec le lien) et de la carte
+  // « Mots de passe ». Ni alerte, ni pastille, ni courriel ; rien n'est bloqué. `m` : réponse de
+  // GET /api/vigie/mots-de-passe (visiteur connecté), ou null.
+  var RAPPEL = {
+    fr: { t: "Mot de passe d'origine encore en service", x: "Il est connu de tous. Pensez à le changer. En attendant, la base fonctionne normalement.", lien: "Changer les mots de passe" },
+    en: { t: "Original password still in use", x: "Everyone knows it. Remember to change it. In the meantime, the base works normally.", lien: "Change the passwords" }
+  };
+  function rappelMotsDePasse(lg, m, lien) {
+    if (!m || !((m.page && m.page.origine === true) || (m.ssh && m.ssh.origine === true))) { return ""; }
+    var t = RAPPEL[lg];
+    return '<div data-rappel-mdp style="display:flex;gap:14px;padding:16px;border-radius:12px;background:color-mix(in srgb,var(--warn) 8%,transparent);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)">' +
+      '<span style="color:var(--warnt);display:flex;padding-top:1px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/></svg></span>' +
+      '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px"><h3 style="margin:0;font-size:15.500px;font-weight:600">' + esc(t.t) +
+      '</h3><p style="margin:0;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.x) + "</p>" +
+      (lien ? '<div><a href="systeme.html#mots-de-passe" style="display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;font-size:14px">' + esc(t.lien) + "</a></div>" : "") + "</div></div>";
+  }
+  // Demande la session : lue seulement pour un visiteur connecté (sinon null, sans quitter la page).
+  function lireMotsDePasse(statut) {
+    return statut.then(function (s) { return s && s.logged_in ? lire("/api/vigie/mots-de-passe") : null; });
+  }
+
   // ---- appels à la Station
   var etat = { donnees: null, recu: null, muet: false, def: null, minuterie: 0 };
   function Muet(statut) { this.statut = statut; }
@@ -215,8 +236,9 @@ var Vigie = (function () {
       "etat-ciel.html": "satellites antenne C/N0 CN0",
       "connexion.html": "connexion login",
       "reglages-station.html": "identité USB notifications courriel webhook Telegram ntfy catalogue IGS",
-      "reglages-avance.html": "import export modèle base voisine horloge réinitialisation",
+      "reglages-avance.html": "modèle base voisine horloge réinitialisation",
       "systeme-recepteurs.html": "micrologiciel relais expérimental",
+      "systeme-sauvegardes.html": "import export télécharger restaurer fichier de réglages RTKBase settings.conf download restore settings file",
       "systeme-disques.html": "espace disque stockage storage",
       "systeme-maj.html": "logiciel software",
       "systeme-arret.html": "redémarrer reboot restart",
@@ -302,7 +324,7 @@ var Vigie = (function () {
     });
     var connecte = d.status && d.status.logged_in;
     groupe(TXT[lg].compte, [["connexion.html", connecte ? TXT[lg].compte : TXT[lg].entrer], connecte ?
-      ["reglages-station.html#mot-de-passe", fr ? "Changer le mot de passe" : "Change password", "station"] :
+      ["systeme.html#mots-de-passe", fr ? "Changer le mot de passe" : "Change password", "system page web station"] :
       ["connexion.html#oubli", fr ? "Mot de passe oublié" : "Forgot password"]]);
     groupe(fr ? "États sans donnée" : "Empty states", g.onglets.map(function (o) {
       return [(o[0] === "accueil.html" ? "etat" : o[0].split(".")[0]) + "-etats-vides.html", o[1]];
@@ -675,6 +697,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, rappelMotsDePasse: rappelMotsDePasse, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

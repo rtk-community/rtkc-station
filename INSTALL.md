@@ -27,8 +27,13 @@ ensuite le programme depuis la page des publications (« Releases ») de ce dép
 `RTKC_RELEASES_URL`). Il n'y a pas encore de version définitive : sans `--version`, le script ne
 trouve rien ; c'est pourquoi la commande donne le numéro de la version candidate.
 
-Ensuite, ouvrir `http://<adresse de la machine>:8080` : l'assistant demande le récepteur, la
-position et le caster. Le code d'accès de l'assistant est dans `journalctl -u rtkc-station`.
+Ensuite, ouvrir `http://<adresse de la machine>:8080` depuis un appareil du même réseau. Sur une
+Station neuve, le mot de passe est `admin`, puis l'assistant demande le récepteur, la position et le
+caster. `admin` n'est accepté que depuis le réseau local ; il se change dans Système › Machine,
+carte « Mots de passe ». Changez-le avant de rendre la page accessible par Internet.
+
+Avec la 1.0.0-rc.2, publiée avant ce changement, l'assistant demande à la place un code : le script
+l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`).
 
 Le script télécharge le programme, un fichier statique, et vérifie son empreinte SHA-256. Il
 crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
@@ -106,8 +111,13 @@ program from the releases page of this repository,
 `RTKC_RELEASES_URL` variable). There is no final release yet: without `--version` the script finds
 nothing, which is why the command gives the release candidate's number.
 
-Then open `http://<machine address>:8080`: the wizard asks for the receiver, the position and the
-caster. The wizard access code is in `journalctl -u rtkc-station`.
+Then open `http://<machine address>:8080` from a device on the same network. On a new Station the
+password is `admin`; the wizard then asks for the receiver, the position and the caster. `admin` is
+only accepted from the local network; change it in System › Machine, "Passwords" card. Change it
+before making the page reachable from the Internet.
+
+With 1.0.0-rc.2, released before this change, the wizard asks for a code instead: the script prints it
+at the end, and it is in the journal (`sudo journalctl -u rtkc-station`).
 
 The script downloads the program, a static file, and checks its SHA-256 hash. It creates the
 `rtkc` system account, the `/etc/rtkc-station` and `/var/lib/rtkc-station` folders,

@@ -15,9 +15,26 @@ sudo bash install.sh --version 1.0.0-rc.2
 Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
 commande donne donc le numéro de la version candidate publiée.
 
-Puis ouvrir `http://<adresse de la machine>:8080` : l'assistant de mise en route demande le
-récepteur, la position et le caster. Le code d'accès de l'assistant est dans
-`journalctl -u rtkc-station`.
+Puis ouvrir `http://<adresse de la machine>:8080` depuis un appareil du même réseau. Le mot de passe
+d'une Station neuve est `admin` ; « Commencer à neuf » ouvre l'assistant de mise en route, qui demande
+le récepteur, la position et le caster. « J'ai déjà un fichier de réglages » reprend à la place un
+fichier téléchargé depuis une Station (Système › Sauvegardes) ou un `settings.conf` de RTKBase, après un
+aperçu ([guide](../guides/sauvegarde-station.md)).
+
+Avec la **1.0.0-rc.2**, publiée avant ce changement, l'assistant demande à la place un code : le script
+l'affiche à la fin, et il est dans le journal (`sudo journalctl -u rtkc-station`). Elle ne propose pas
+encore de reprendre un fichier.
+
+- `admin` n'est accepté que depuis le réseau local. Si votre réseau donne des adresses IPv6
+  publiques, ouvrez la page par l'adresse IPv4 de la machine.
+- L'assistant s'ouvre par l'adresse IP ou par un nom en `.local`, et non par un autre nom, comme
+  `station.lan`.
+- Le mot de passe se change dans Système › Machine, carte « Mots de passe ». La page rappelle qu'il
+  est encore d'origine, sans rien bloquer.
+- **Changez le mot de passe avant de rendre la page accessible par Internet.** Téléchargez vos réglages
+  depuis le réseau local : la page est en HTTP et le fichier contient des mots de passe.
+- La Station ne peut pas reconnaître un relais ou un tunnel qui n'annonce rien dans ses en-têtes, ni
+  une box ou un Docker qui remplace l'adresse du visiteur par la sienne : `admin` y est accepté.
 
 **Récepteur neuf** (un ZED-F9P sorti de sa boîte, qui n'émet que du NMEA) : après « Écouter le
 récepteur », le volet **Configurer mon récepteur** le règle sans SSH ni u-center. Choisir le
@@ -66,6 +83,10 @@ Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation ver
 un Raspberry Pi de 1 Go suffit.
 
 ## 2. Remplacer RTKBase
+
+**Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Une Station neuve
+le reprend au premier écran, « J'ai déjà un fichier de réglages ». Sur la même machine, sans changer de
+carte :
 
 ```sh
 sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase

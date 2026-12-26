@@ -27,12 +27,9 @@ gère pas cette sortie. Sur cette carte, tout se fait par le réseau.
    démarrage prend quelques minutes.
 3. Depuis un ordinateur du même réseau, ouvrir **<http://rtkc-station.local:8080>**. Si le nom ne
    répond pas, prendre l'adresse donnée par la box, ou par l'écran d'un Raspberry Pi.
-4. L'assistant demande un **code**, écrit seulement dans le journal de la Station. Le lire au choix :
-   - toutes les cartes, par **SSH** depuis un ordinateur du même réseau :
-     `ssh basegnss@rtkc-station.local`, puis `journalctl -u rtkc-station | grep code` (prendre le
-     dernier) ;
-   - Raspberry Pi, sur un **écran** branché en HDMI : il s'affiche au-dessus de la demande de connexion.
-5. À la fin de l'assistant, **créer tout de suite le mot de passe** de la page de la Station.
+4. Le mot de passe de la page est **`admin`** (accepté depuis le réseau local seulement). Suivre
+   l'assistant, ou reprendre un fichier de réglages.
+5. **Changer ce mot de passe** : Système › Machine, carte « Mots de passe ».
 
 **Faire cette première visite sans attendre, sur un réseau de confiance.**
 
@@ -72,7 +69,8 @@ la raison : `journalctl -u rtkc-premier-demarrage`.
 ## Construire une image
 
 Sur GitHub : **Actions › images › Run workflow** (version de la Station à indiquer, ou rien pour la
-plus récente, candidate comprise). Les images et leurs empreintes SHA-256 restent sept jours dans
+plus récente, candidate comprise). Il faut une version **après la 1.0.0-rc.2** : celle-ci demande encore
+un code, et la tâche devient rouge. Les images et leurs empreintes SHA-256 restent sept jours dans
 les fichiers de l'exécution. **Une tâche rouge veut dire : ne pas utiliser cette image** ; sa
 console est dans `demarrage-<carte>`. Rien n'est publié.
 
@@ -98,8 +96,8 @@ Pour **chaque** modèle, avant toute publication :
 - [ ] la carte démarre depuis la microSD, à froid, dix fois de suite ;
 - [ ] Ethernet : adresse reçue, débit normal, câble débranché puis rebranché ;
 - [ ] `rtkc-station.local` répond depuis Windows, macOS, Linux et un téléphone ;
-- [ ] connexion `basegnss` par SSH et code lu ; sur Raspberry Pi, l'écran HDMI montre l'adresse et le
-      code, et la connexion marche au clavier USB ;
+- [ ] page ouverte avec `admin` ; connexion `basegnss` par SSH ; sur Raspberry Pi, l'écran HDMI montre
+      l'adresse et `admin`, et la connexion marche au clavier USB ;
 - [ ] mise à jour de la Station avec `install.sh` : aucune question sur le pare-feu, qui reste chargé ;
 - [ ] un vrai récepteur est vu sur **chaque** prise USB, puis débranché et rebranché ;
 - [ ] assistant complet, mot de passe, une heure de corrections vers un caster d'essai ;

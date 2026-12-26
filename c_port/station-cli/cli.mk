@@ -31,13 +31,16 @@ SCLORACLE  := $(SCLCARGO)/release/station-cli-oracle
 SCLCORPUS  := $(SCLBUILD)/corpus-station-cli.txt
 SCLRUST    := $(SCLCARGO)/release/rtkc-station
 SCLSANS    := unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau
-# Trois bancs : commandes, assistant, appairage, profils (cli.py) ; firmware, doublures Septentrio et
+# Bancs : commandes, assistant, appairage, profils (cli.py) ; firmware, doublures Septentrio et
 # Unicore, --launcher-guard (firmware.py) ; baux de stockage RTKC_STORAGE_* (baux.py ; anciens noms
-# RTKC_*) ; noms d'appel rtkc-station et anciens noms (noms_rtkc.sh, C seulement). À part, car il lui
-# faut plusieurs comptes : --reset-password avec sudo (mot_de_passe_sudo.py, tâche deploy de la CI).
+# RTKC_*) ; mot de passe d'origine et accès à l'assistant (mots_de_passe.py, C seulement) ; noms d'appel
+# rtkc-station et anciens noms (noms_rtkc.sh, C seulement). À part, car il lui faut plusieurs comptes :
+# --reset-password avec sudo (mot_de_passe_sudo.py, tâche deploy de la CI).
 SCLBANC     = sh -c '$(SCLSANS) python3 -I station-cli/banc/cli.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/firmware.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/baux.py $(SCLRUST) "$$@" && \
+              $(SCLSANS) python3 -I station-cli/banc/mots_de_passe.py "$$1/rtkc-station" && \
+              $(SCLSANS) python3 -I station-cli/banc/restauration.py "$$1/rtkc-station" && \
               $(SCLSANS) sh station-cli/banc/noms_rtkc.sh "$$@"' banc
 
 $(SRLIB): $(SCLOBJS)
@@ -111,10 +114,12 @@ valgrind-station-cli: corpus-station-cli station-rust-cli
 	@command -v valgrind >/dev/null || { echo "valgrind absent"; exit 1; }
 	$(MAKE) -s BUILD=$(SCLBUILD)/vg OPT="-O1 -g" station-cli
 	awk -F '\t' 'n[$$1]++ < $(SCLVG_N)' $(SCLCORPUS) > $(SCLBUILD)/corpus-station-cli-vg.txt
+	@# Enfants arrêtés net par l'essai des coupures : muets. Le même code passe entier dans le parent.
 	valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
+		--child-silent-after-fork=yes \
 		$(SCLBUILD)/vg/test_station_cli -q $(SCLBUILD)/corpus-station-cli-vg.txt
 	@set -e; d=$(CURDIR)/$(SCLBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
-	  SCL_VALGRIND="valgrind -q --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
+	  SCL_VALGRIND="valgrind --vgdb=no -q --leak-check=full --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --suppressions=$(CURDIR)/station-cli/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
 	    --log-file=$$d/vg-%p.log" $(SCLBANC) $(CURDIR)/$(SCLBUILD)/vg; \

@@ -111,7 +111,7 @@ reglages() {
     ssh.service getty@tty1.service apt-daily.timer apt-daily-upgrade.timer
   dans "$r" systemctl disable ssh.socket   # ssh.service suffit
   dans "$r" usermod -p '*' root
-  # sudo avec mot de passe ; récepteurs sur les ports série ; journal, pour lire le code de l'assistant.
+  # sudo avec mot de passe ; récepteurs sur les ports série ; journal.
   dans "$r" useradd -m -s /bin/bash -U -G sudo,dialout,systemd-journal \
     -p "$(printf '%s' "$MOT_DE_PASSE" | openssl passwd -6 -stdin)" "$COMPTE"
 }

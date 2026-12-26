@@ -1,0 +1,10 @@
+[main]
+position='46.5 2.5 210.0'
+com_port='ttyGNSS'
+com_port_settings='115200:8:n:1'
+receiver_format='ubx'
+[ntrip_A]
+svr_addr_a='h'
+svr_port_a='2101'
+svr_pwd_a='v'
+mnt_name_a='M'

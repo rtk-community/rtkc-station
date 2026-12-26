@@ -183,6 +183,12 @@ essai-vigie-saisie: $(SRVIGIE_PAGES)
 .PHONY: essai-vigie-affichage
 essai-vigie-affichage: $(SRVIGIE_PAGES)
 	node ../scripts/test-station-vigie-affichage.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+# « Garder » et « Restaurer mes réglages » : aperçu, boutons, refus en deux langues, tailles et thèmes,
+# réponses de la Station simulées (scripts/test-station-vigie-restauration.cjs). Lancé par test-station-reseau ;
+# contre la vraie Station : essai-vigie-station (tools/essai_vigie_restauration.py).
+.PHONY: essai-vigie-restauration
+essai-vigie-restauration: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-restauration.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
 
 # Banc du rendu partiel de la Vigie (c_port/docs/station-vigie-rendu-partiel.md) : la vraie Station C et deux
 # faux récepteurs sur 127.0.0.1, les pages relues à intervalle ouvertes 3 minutes dans Chromium. Mesure,
@@ -298,6 +304,7 @@ test-station-reseau: corpus-station-reseau
 	$(MAKE) -s essai-vigie-conservation
 	$(MAKE) -s essai-vigie-saisie
 	$(MAKE) -s essai-vigie-affichage
+	$(MAKE) -s essai-vigie-restauration
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau
@@ -359,7 +366,7 @@ valgrind-station-reseau: corpus-station-reseau station-rust-reseau
 
 # libFuzzer (clang, ASan + UBSan) : une cible par entrée lue, numérotée dans
 # station-reseau/fuzz/fz_reseau.c ; graines versionnées dans station-reseau/fuzz/graines/<cible>.
-SRFUZZ_CIBLES := sr_proc sr_snmp sr_auth sr_http sr_notify sr_rtcm sr_mail sr_smtp sr_httpc sr_hub sr_vigie sr_reglages sr_systeme
+SRFUZZ_CIBLES := sr_proc sr_snmp sr_auth sr_http sr_notify sr_rtcm sr_mail sr_smtp sr_httpc sr_hub sr_vigie sr_reglages sr_systeme sr_restauration
 SRFUZZ_UI     := $(SRBUILD)/fuzz/st_ui_data.c
 $(SRFUZZ_UI): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
 	@mkdir -p $(dir $@)
