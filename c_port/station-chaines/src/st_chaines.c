@@ -1035,7 +1035,7 @@ static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f
     uint16_t t = gc_frame_msg_type(f, n);
     bool rx = st_input_role_of(&pr->p->inputs[idx]) == ST_ROLE_RECEIVER;
     if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
-    if (!st_router_input(pr->router, idx, conn, f, n, st_now_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (!st_router_input_mono(pr->router, idx, conn, f, n, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
     note_switch(pr, sw);
     pipe_deadline(pr);
@@ -1120,7 +1120,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
-    if (!st_router_tick(pr->router, st_now_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     note_switch(pr, sw);
     pipe_deadline(pr);
 }

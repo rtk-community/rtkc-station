@@ -818,6 +818,11 @@ static void reset_source(st_router *r)
 
 bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n, int64_t now)
 {
+    return st_router_input_mono(r, idx, connection, raw, n, now, now);
+}
+
+bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n, int64_t now, int64_t mono)
+{
     bool ok = true;
     uint16_t t = gc_frame_msg_type(raw, n);
     st_processor *pr = current_proc(r);
@@ -840,7 +845,7 @@ bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
-    st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, now, &switched);
+    st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, mono, &switched);
     if (k == ST_ROUTE_EMIT) {
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
@@ -920,8 +925,13 @@ bool st_router_timeout(st_router *r, int64_t now)
 
 bool st_router_tick(st_router *r, int64_t now)
 {
+    return st_router_tick_mono(r, now, now);
+}
+
+bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
+{
     bool ok = true;
-    if (st_selector_on_tick(&r->sel, now)) st_pipeline_note_switch(r->ps, now);
+    if (st_selector_on_tick(&r->sel, mono)) st_pipeline_note_switch(r->ps, now);
     size_t in = 0;
     bool has_in = input_of(r, &in);
     if (has_in != r->ps->has_active_input || (has_in && in != r->ps->active_input)) {

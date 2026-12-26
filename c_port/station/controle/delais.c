@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #define _GNU_SOURCE
 #include "station/st_route.h"
+#include "station/st_monitor_run.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,31 @@ int main(void)
     (void)st_selector_on_frame(&s, 0, 1077, true, 1000, &switched);
     bool route = s.has_active && s.active == 0;
     st_selector_free(&s);
+    assert(st_selector_init(&s, 2, 1000));
+    civil = 25;
+    stable = 100;
+    (void)st_selector_on_frame(&s,0,1077,true,stable*1000,&switched);
+    int64_t wall = civil*1000;
+    wall -= 500;
+    (void)st_selector_on_frame(&s,1,1077,true,stable*1000+100,&switched);
+    assert(wall==24500 && !switched && s.has_active && s.active==0);
+    st_selector_free(&s);
+    st_mon_state *monitor=st_mon_state_new();
+    assert(monitor);
+    st_mon_cond test={.key="input:sim",.level="warning",.message="simulation"};
+    for (int j=0;j<3;j++){
+        st_mon_tick(monitor,nullptr,0,100000,".",j==1?3700000:95000,
+                    (1+15*(uint64_t)j)*1000000000,&test,1);
+        const st_mon_alerts *active;
+        const st_mon_host *host;
+        const st_mon_pipe *pipes;
+        size_t np;
+        st_mon_view(monitor,&host,&pipes,&np,&active);
+        bool raised=false;
+        for(size_t k=0;k<active->n;k++) if(!strcmp(active->v[k].key,test.key)) raised=true;
+        assert(raised==(j==2));
+    }
+    st_mon_state_free(monitor);
 
     st_station_rewrite rewrite = {.has_ecef = true, .ecef = {4e6, 1e6, 5e6}, .inject_every_s = 1};
     st_processor *p = st_processor_new(&rewrite, nullptr, 0, nullptr, 0);
