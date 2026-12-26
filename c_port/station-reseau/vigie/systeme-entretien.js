@@ -272,7 +272,7 @@
       // Mise à jour de la zone seule, sauf à l'arrivée de la première moyenne (champ de la hauteur d'antenne).
       var champ = document.querySelector("[data-lang]:not([hidden]) #sant");
       if (z && (champ || !s.mean)) { z.innerHTML = surveyHtml(T[SM.langue()]); } else { rendre(); }
-    }, function () { clearInterval(M.sondeur); });
+    }, function () { /* La lecture suivante reprend le suivi. */ });
   }
   function ouvrir() {
     var t = T[SM.langue()];
@@ -348,7 +348,7 @@
       if (!s || !s.mean) { return; }
       var a = M.antenne.trim();
       appel("/api/settings/apply", { change: { op: "position_set", pipeline: M.open.pipeline, lat: s.mean.lat, lon: s.mean.lon, h: s.mean.h,
-        antenna_height_m: a === "" ? null : Number(a) } }).then(function (r) {
+        frame: "", origin: "", antenna_height_m: a === "" ? null : Number(a) } }).then(function (r) {
         fini(); M.m = { mnote: ["ok", "", T[SM.langue()].redemarre(r.what || "")] }; rendre(); setTimeout(relire, 6000);
       }, function (e) { M.m.nsv = ["err", "", e.message]; rendre(); });
     });
