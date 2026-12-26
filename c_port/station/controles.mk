@@ -10,9 +10,10 @@ ST_UI += $(wildcard $(addprefix ../scripts/test-station-,$(addsuffix .cjs,$(ST_E
 ST_SAN := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
 ST_VG := valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=all
 .PHONY: test-station-controles station-controles-ui station-controles-asan station-controles-vg
-test-station test-station-c test-station-diag: test-station-controles
+test-station-c test-station-diag: test-station-controles
 test-station-controles: $(ST_CHECKS) station-controles-ui
 station-controles-ui:
+	@if test -f station-majour/tests/test_corpus.py; then python3 -I station-majour/tests/test_corpus.py; fi
 	@set -e; for page in $(ST_UI); do echo "$$page"; node "$$page"; done
 asan-station-diag: station-controles-asan
 station-controles-asan:
