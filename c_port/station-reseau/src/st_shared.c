@@ -264,7 +264,7 @@ void st_shared_important(st_shared *s,const char *version){
 }
 const char *st_shared_update_alert(const st_shared *s){return s&&*s->important?s->important:nullptr;}
 
-sj *st_shared_notices(const st_shared *s,const sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise){
+sj *st_shared_notices(const st_shared *s,sj *hubs,const sj *refs,const sj *read,int64_t now,bool precise){
     sj *out=sj_arr();
     const sj *entries=sj_get(refs,"entries");
     for(size_t i=0;i<sj_len(hubs);i++){
@@ -276,7 +276,16 @@ sj *st_shared_notices(const st_shared *s,const sj *hubs,const sj *refs,const sj 
         }
         for(size_t j=0;j<s->cfg->n_pipelines;j++){
             const st_pipeline *p=&s->cfg->pipelines[j];
-            if(!strcmp(id,p->id))st_hub_avis(out,h,p,now,changed,s->corrections,st_avis_num(read,st_avis_str(h,"hub_instance_id")),precise);
+            if(!strcmp(id,p->id)){
+                const sj *res=sj_get(h,"resources");
+                const sj *pc=sj_get(sj_get(res,"position_check"),"body");
+                const sj *gens=sj_get(sj_get(res,"generations"),"body");
+                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now))
+                    sj_set(hubs->a.v[i],"alignment_blocked",sj_bool(true));
+                char key[512];
+                int64_t seq=st_avis_read_key(key,h,id)?st_avis_num(read,key):0;
+                st_hub_avis(out,h,p,now,changed,s->corrections,seq,precise);
+            }
         }
     }
     return out;
