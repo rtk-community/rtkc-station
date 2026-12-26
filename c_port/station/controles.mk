@@ -13,6 +13,7 @@ ST_VG := valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kin
 test-station-c test-station-diag: test-station-controles
 test-station-controles: $(ST_CHECKS) station-controles-ui
 station-controles-ui:
+	@if test -f station-majour/tests/test_corpus.py; then python3 -I station-majour/tests/test_corpus.py; fi
 	@set -e; for page in $(ST_UI); do echo "$$page"; node "$$page"; done
 asan-station-diag: station-controles-asan
 station-controles-asan:
