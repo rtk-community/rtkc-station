@@ -54,6 +54,7 @@
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
 #include "st_fin.h"
+#include "st_profil.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
@@ -374,6 +375,9 @@ typedef struct out_rt {
     char *err;
     struct event *timer, *wtimer, *idle;
     /* source NTRIP */
+    bcast adapted;
+    st_rate *rate;
+    struct event *rate_timer;
     st_shaper shaper;
     bool has_shaper;
     st_ntrip_ep ep;
@@ -1181,6 +1185,44 @@ static int osnma_copie(pipe_rt *pr, uint8_t *p, size_t n, uint8_t **own, uint8_t
     return 1; /* PASS, ou mémoire épuisée : la trame passe telle quelle (on ne coupe pas pour une panne) */
 }
 
+static bcast *destination(out_rt *o)
+{
+    return o->adapted.cap ? &o->adapted : &o->pr->btx;
+}
+
+/* Le caster local a un flux commun à ses rovers. Pour une source, conserver
+ * les types d'origine tant que les filtres de la destination n'ont pas joué. */
+static void dispatch(void *arg, const uint8_t *f, size_t n, const void *source)
+{
+    out_rt *o = arg;
+    gc_frame compact;
+    if (o->o->kind == ST_OUT_NTRIP_CASTER && (o->o->msm_profile & 1) && st_to_msm4(f, n, &compact)) {
+        f = compact.raw;
+        n = compact.len;
+    }
+    bcast_send(&o->adapted, f, n, source);
+}
+
+static void rate_timeout(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    out_rt *o = arg;
+    st_rate_flush(o->rate, dispatch, o);
+}
+
+static void adapt(out_rt *o, const uint8_t *f, size_t n, const st_station_rewrite *source)
+{
+    if (!o->rate) {
+        dispatch(o, f, n, source);
+        return;
+    }
+    uint64_t now = mono_ms();
+    st_rate_feed(o->rate, f, n, now, source, dispatch, o);
+    if (o->rate->count) timer_in(o->rate_timer, ST_FIN_MS - (now - o->rate->since));
+    else event_del(o->rate_timer);
+}
+
 static void route_emit(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
@@ -1189,6 +1231,8 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
     st_rtcm_mark(&pr->produced, t);
     st_rtcm_made(&pr->seen, t, (int64_t)mono_ms());
     bcast_send(&pr->btx, f, n, st_mode_herite() ? nullptr : st_router_voisine(pr->router));
+    for (size_t j = 0; j < pr->p->n_outputs; j++)
+        if (pr->outs[j].adapted.cap) adapt(pr->outs + j, f, n, st_router_voisine(pr->router));
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
 {
@@ -1495,6 +1539,11 @@ static void src_idle(evutil_socket_t fd, short what, void *arg)
 
 static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
 {
+    gc_frame compact;
+    if ((o->o->msm_profile & 1) && st_to_msm4(p, n, &compact)) {
+        p = compact.raw;
+        n = compact.len;
+    }
     event_del(o->idle);
     o->rtcm.current = gc_frame_msg_type(p, n);
     struct evbuffer *ob = bufferevent_get_output(st_ntrip_conn_bev(o->conn));
@@ -1701,7 +1750,7 @@ static void src_wait(out_rt *o)
 {
     o->st->state = "waiting_data";
     o->st->has_next_retry_ms = false;
-    o->sub = bsub_new(o->pr->c->base, &o->pr->btx, src_sub_cb, o);
+    o->sub = bsub_new(o->pr->c->base, destination(o), src_sub_cb, o);
     const st_shaper *sh = &o->shaper;
     if (o->sub && !st_mode_herite() && st_fin_filter(sh->drop, sh->nd, sh->keep, sh->nk)) {
         o->sub->release = evtimer_new(o->pr->c->base, release_cb, o->sub);
@@ -1819,7 +1868,7 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
                      k->v2 ? "2" : "1");
         info(m.s ? m.s : "");
         ge_ds_free(&m);
-        k->sub = bsub_new(o->pr->c->base, &o->pr->btx, cl_sub_cb, k);
+        k->sub = bsub_new(o->pr->c->base, destination(o), cl_sub_cb, k);
         if (!k->sub) {
             client_free(k);
             return;
@@ -2107,7 +2156,7 @@ static void on_accept(struct evconnlistener *l, evutil_socket_t fd, struct socka
     st_ds_printf(&m, "serveur tcp %s : client %s", o->o->listen, k->peer);
     info(m.s ? m.s : "");
     ge_ds_free(&m);
-    k->sub = bsub_new(o->pr->c->base, &o->pr->btx, cl_sub_cb, k);
+    k->sub = bsub_new(o->pr->c->base, destination(o), cl_sub_cb, k);
     if (!k->sub) client_free(k);
 }
 
@@ -2627,6 +2676,11 @@ static void rinex_start(out_rt *o)
 static void out_start(out_rt *o)
 {
     st_chaines *c = o->pr->c;
+    if (o->o->msm_profile || o->o->kind == ST_OUT_NTRIP_CASTER) o->adapted.cap = BTX_CAP;
+    if (o->o->msm_profile & 2) {
+        o->rate_timer = evtimer_new(c->base, rate_timeout, o);
+        if (o->rate_timer) o->rate = calloc(1, sizeof *o->rate);
+    }
     switch (o->o->kind) {
     case ST_OUT_NTRIP: src_start(o); break;
     case ST_OUT_TCP_SERVER:
@@ -2988,6 +3042,9 @@ void st_chaines_free(st_chaines *c)
             if (o->wtimer) event_free(o->wtimer);
             if (o->idle) event_free(o->idle);
             if (o->fr.ev) event_free(o->fr.ev);
+            if (o->rate_timer) event_free(o->rate_timer);
+            free(o->rate);
+            bcast_close(&o->adapted);
             if (o->has_shaper) st_shaper_free(&o->shaper);
             free(o->rtcm.stats);
             free(o->first);

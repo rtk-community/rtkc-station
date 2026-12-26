@@ -64,6 +64,7 @@ typedef struct {
     uint16_t *drop_types, *keep_types;
     size_t n_drop, n_keep;
     st_antenna_profile antenna;
+    unsigned msm_profile; /* 0 original, bit 0 MSM4, bit 1 une époque par seconde */
     bool tls;
     char *ca_file;
     char *listen; /* ntrip_caster, tcp_server */

@@ -14,6 +14,8 @@
 
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
+#include "../src/st_profil.h"
+#include "gnss_codec/gc_bits.h"
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
@@ -424,6 +426,60 @@ static void c_heure_sure(void)
     CHECK("heure sûre : dossier effacé", hs_sh("/tmp", cmd) == 0);
 }
 
+static void count_sent(void *arg, const uint8_t *f, size_t n, const void *source)
+{
+    (void)source;
+    CHECK("cadence, CRC", !gc_crc24q(f, n));
+    (*(int *)arg)++;
+}
+
+static void c_profil(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                               "host=\"127.0.0.1\"\nmountpoint=\"B\"\nmsm=\"msm4_1hz\"\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("profil par destination", ok && cfg.pipelines[0].outputs[0].msm_profile == 3);
+    if (ok) st_config_free(&cfg);
+    st_rate rate = {0};
+    int sent = 0;
+    for (int j = 0; j < 5; j++) {
+        uint8_t pl[64];
+        gc_bitwriter w;
+        gc_bw_init(&w, pl, sizeof pl);
+        gc_bw_u(&w, 1077, 12); gc_bw_u(&w, 17, 12); gc_bw_u(&w, 500 * j, 30);
+        gc_bw_u(&w, j == 3, 1); gc_bw_u(&w, 0, 18);
+        gc_bw_u(&w, 1, 64); gc_bw_u(&w, 1, 32); gc_bw_u(&w, 1, 1);
+        gc_bw_u(&w, 74, 8); gc_bw_u(&w, 0, 4); gc_bw_u(&w, 215, 10); gc_bw_i(&w, 44, 14);
+        gc_bw_i(&w, -64, 20); gc_bw_i(&w, 48, 24); gc_bw_u(&w, 64, 10);
+        gc_bw_u(&w, 1, 1); gc_bw_u(&w, 736, 10); gc_bw_i(&w, -42, 15);
+        gc_frame input, out;
+        CHECK("MSM7", gc_encode_frame(pl, gc_bw_len_bytes(&w), input.raw, sizeof input.raw, &input.len) == GC_OK);
+        bool converted = st_to_msm4(input.raw, input.len, &out);
+        CHECK("MSM4", converted && out.len < input.len && gc_frame_msg_type(out.raw, out.len) == 1074 &&
+              gc_crc24q(out.raw, out.len) == 0 && st_fin_same(st_fin_read(input.raw, input.len), st_fin_read(out.raw, out.len)));
+        if (converted) {
+            gc_bitreader r;
+            gc_br_init(&r, out.raw + 3, out.len - 6);
+            int64_t x;
+            uint64_t u;
+            CHECK("distance, phase, verrouillage, demi-cycle, C/N0",
+                  gc_br_skip(&r, 188) && gc_br_i(&r, 15, &x) && x == -2 &&
+                  gc_br_i(&r, 22, &x) && x == 12 && gc_br_u(&r, 4, &u) && u == 2 &&
+                  gc_br_u(&r, 1, &u) && u == 1 && gc_br_u(&r, 6, &u) && u == 46);
+        }
+        st_rate_feed(&rate, input.raw, input.len, j * 500, nullptr, count_sent, &sent);
+        CHECK("troncature, ne rien convertir", !st_to_msm4(input.raw, input.len - 1, &out));
+    }
+    CHECK("une époque par seconde et reprise intacte de la trame isolée", sent == 4);
+    /* Un profil à l'arrêt ne doit laisser aucun paramètre implicite. */
+    const char original[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                            "host=\"127.0.0.1\"\nmountpoint=\"B\"\n";
+    ok = st_config_parse(original, sizeof original - 1, &cfg);
+    CHECK("sans choix, aucune transformation", ok && cfg.pipelines[0].outputs[0].msm_profile == 0);
+    if (ok) st_config_free(&cfg);
+}
+
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
  * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
  * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
@@ -448,6 +504,7 @@ void run_c_specific(void)
 {
     c_rtcm_sortie();
     c_secours();
+    c_profil();
     c_octets_nuls();
     c_reconnect();
     c_purge_avant_ouverture();
