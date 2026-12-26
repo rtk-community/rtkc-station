@@ -10,7 +10,12 @@ function exemple(nom) {
   return fs.existsSync(fichier) ? JSON.parse(fs.readFileSync(fichier, "utf8")).api : {};
 }
 function reponses(nom, cas) {
-  const api = {...exemple("accueil"), ...exemple("reglages"), ...exemple("systeme-programme"), ...exemple(nom)};
+  const api = {...exemple("accueil"), ...exemple("reglages"), ...exemple("systeme-programme"),
+    ...exemple("reglages-station"), ...exemple(nom.startsWith("enregistrements-") ? "enregistrements" : nom), ...exemple(nom)};
+  api["/api/setup/ports"]={ports:[],add:false};
+  api["/api/login"]={configured:true,logged_in:nom!=="connexion"};
+  api["/api/maintenance"]={active:false};
+  api["/api/osnma"]={settings:{actif:false},chains:[]};
   if (cas === "probleme") {
     const incidents = {"accueil":"accueil-panne", "reglages-appairage":"reglages-appairage-refuse",
       "diagnostics-acces":"diagnostics-acces-coupe"};
@@ -73,7 +78,7 @@ function observer() {
 }
 async function verifier(browser,nom){
   const p=await browser.newPage({viewport:{width:1440,height:940},timezoneId:"Europe/Paris"});
-  const erreurs=[];
+  const erreurs=[], autonome=nom==="connexion" || nom==="mise-en-route";
   p.setDefaultTimeout(4500);
   p.on("pageerror", e=>erreurs.push(e.message));
   let etape,api,muet=false,vues=0,controles=0;
@@ -82,8 +87,9 @@ async function verifier(browser,nom){
   await p.route("**/*",r=>{
     const u=new URL(r.request().url()),f=path.basename(u.pathname);
     if (u.hostname!=="127.0.0.1" || (r.request().method()!=="GET" && u.pathname!=="/api/pairing/poll"))return r.abort();
-    if (u.pathname.startsWith("/api/"))return muet?r.abort():api[u.pathname]===undefined?
-      r.fulfill({status:404,json:{}}):r.fulfill({json:api[u.pathname]});
+    const cle=u.pathname+u.search in api ? u.pathname+u.search : u.pathname;
+    if (u.pathname.startsWith("/api/"))return muet?r.abort():api[cle]===undefined?
+      r.fulfill({status:404,json:{}}):r.fulfill({json:api[cle]});
     if (f==="pages.js")return r.fulfill({contentType:"text/javascript",body:"var VIGIE_PAGES="+JSON.stringify(html)});
     const file=path.join(u.pathname.includes("/polices/")?path.resolve(base,"../vigie/polices"):ui,f);
     if(!fs.existsSync(file))return r.fulfill({status:404,body:""});
@@ -104,8 +110,9 @@ async function verifier(browser,nom){
       await p.waitForFunction(()=>window.controles>0);
       if(cas==="muet"){
         muet=true;
-        await p.evaluate(()=>window.relire());
-        await p.locator(".stale").first().waitFor({state:"attached"});
+        if (autonome) await p.evaluate(()=>window.dispatchEvent(new Event("offline")));
+        else await p.evaluate(()=>window.relire());
+        await p.locator(autonome?".valeurs-anciennes":".stale").first().waitFor({state:"attached"});
       }
       for(const lg of ["fr","en"]){
         await p.evaluate(l=>document.querySelector("[data-lang]:not([hidden]) [data-act="+l+"]").click(),lg);
@@ -114,7 +121,7 @@ async function verifier(browser,nom){
           await p.setViewportSize({width,height:width===1440?930:844});
           const n=await p.evaluate(()=>{
             const app=document.querySelector("[data-lang]:not([hidden]) .app");
-            if (!app.querySelector(".tabs a.on")) throw Error("Onglet actif absent");
+            if (!app.classList.contains("autonome") && !app.querySelector(".tabs a.on")) throw Error("Onglet actif absent");
             if (app.querySelectorAll(".save").length>1) throw Error("Deux barres");
             for (const palette of ["clair","sombre","daltonien"]){
               app.classList.toggle("light",palette!=="sombre");
@@ -125,6 +132,13 @@ async function verifier(browser,nom){
           });
           vues+=n;
         }
+      }
+      if (cas==="normal" && nom==="accueil") {
+        const courbes=p.locator("[data-lang=en] .jour details.pli");
+        assert.equal(await courbes.evaluate(x=>x.open),false);
+        await courbes.locator("summary").click();
+        assert.equal(await courbes.evaluate(x=>x.open),true);
+        controles+=2;
       }
       if (cas==="normal" && nom==="reglages") {
         const scope=p.locator("[data-lang=en] main");

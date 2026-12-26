@@ -240,6 +240,7 @@
   }
   window.addEventListener("hashchange", function () { aRejoindre = location.hash === "#mots-de-passe"; rejoindre(document); });
   function brancher(main, d, o) {
+    VigieMateriel.brancher(main, d, o);
     var b = main && main.querySelector("#mdp-page");
     if (!b) { return; }
     b.addEventListener("click", function () {
@@ -249,10 +250,10 @@
     rejoindre(main);
   }
 
-  function contenu(lg, d) {
+  function contenu(lg, d, o) {
     var t = T[lg], p = d.page || {};
     var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + motsDePasse(lg, p) + reseau(lg, p.diag) + boitier(lg, d) + "</div>";
-    return S.inks(S.svgvars(html));
+    return S.inks(S.svgvars(html)) + VigieMateriel.contenu(lg, d, o, true);
   }
 
   Vigie.page({ onglet: "systeme.html", sous: "systeme.html", titre: { fr: "Système", en: "System" }, intervalle: 10000, injoignable: false,

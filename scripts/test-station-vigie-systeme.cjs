@@ -60,6 +60,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(false, quoi);
   };
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   let relance = false; // la Station redémarre exprès : les requêtes coupées pendant ce temps sont attendues
   const attendus = new Set(); // refus HTTP provoqués exprès par l'essai (le navigateur les note en console)

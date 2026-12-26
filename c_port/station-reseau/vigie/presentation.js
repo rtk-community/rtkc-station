@@ -21,6 +21,41 @@ var VigieVue = (function () {
   function reponse(el, type) {
     if (el) el.classList.add("reponse", "reponse-" + type);
   }
+  // Nombre de cartes du premier rang laissées en lecture directe. Les
+  // formulaires des assistants et les actions en cours restent déployés.
+  var directs = {
+    "diagnostics.html": 2, "diagnostics-reseau.html": 2, "diagnostics-recepteurs.html": 2,
+    "diagnostics-machine.html": 2, "diagnostics-journaux.html": 1, "diagnostics-acces.html": 1,
+    "etat-position.html": 2, "etat-ciel.html": 2, "etat-liaisons.html": 2, "etat-journal.html": 1,
+    "systeme.html": 1, "systeme-programme.html": 2, "systeme-entretien.html": 2,
+    "systeme-recepteurs.html": 1, "systeme-sauvegardes.html": 1, "systeme-disques.html": 1,
+    "systeme-arret.html": 1, "reglages-station.html": 1, "reglages-avance.html": 1,
+    "reglages-donnees.html": 1, "osnma.html": 1, "flux.html": 2, "flux-detail.html": 1,
+    "flux-dispo.html": 1, "flux-qualite.html": 1, "enregistrements.html": 2
+  };
+  function autres(doc, nom, entete, cartes, muet) {
+    var categorie = nom.split(/[.-]/)[0];
+    var autonome = nom === "connexion.html" || nom === "mise-en-route.html";
+    var premiere = entete || doc.querySelector("h1");
+    var couleur = muet ? "neutre" : doc.querySelector('[role=alert]:not(:empty)') ? "err" : "info";
+    if (premiere) {
+      reponse(premiere, couleur);
+      premiere.classList.add("titre-" + categorie);
+    }
+    if (autonome) return;
+    var garder = directs[nom] || (categorie === "enregistrements" ? 2 : 1);
+    cartes.forEach(function (x, i) {
+      var debut = i < garder || x.matches("#mots-de-passe,#conseiller") ||
+        x.querySelector("dialog[open],[aria-busy=true],[role=progressbar],[role=alert]:not(:empty)");
+      if (debut) {
+        x.classList.add("principale");
+        var suivante = cartes[i+1];
+        if (!suivante || i === garder-1 && i === 0) x.classList.add("large");
+      } else {
+        pli(x, i, !!x.querySelector("input[autofocus], [aria-invalid=true]"));
+      }
+    });
+  }
   function ranger(nom, lg, html, donnees, muet) {
     var modele = document.createElement("template");
     modele.innerHTML = html;
@@ -68,6 +103,8 @@ var VigieVue = (function () {
         o.state === "done" || (o.state === "idle" && o.checked_ms) ? "ok" : "neutre";
       reponse(offre, muet ? "neutre" : etat);
       cartes.forEach(function (x, i) { pli(x, i, !!x.querySelector("progress,[aria-busy=true],[role=progressbar]")); });
+    } else {
+      autres(doc, nom || location.pathname.split("/").pop(), entete, cartes, muet);
     }
     return modele.innerHTML;
   }
@@ -91,7 +128,13 @@ var VigieVue = (function () {
         if (el.classList.contains("repliable")) montrer(el.firstElementChild);
       }
     }
-    main.querySelectorAll("[aria-invalid=true],[role=alert]:not(:empty)").forEach(montrer);
+    main.querySelectorAll("[aria-invalid=true],[role=alert]:not(:empty),[role=status][data-message]:not(:empty),[role=progressbar]").forEach(montrer);
+    main.addEventListener("click", function (ev) {
+      var lien = ev.target.closest("a[href]");
+      if (!lien || !lien.hash || lien.pathname !== location.pathname) return;
+      var cible = document.getElementById(lien.hash.slice(1));
+      if (cible) montrer(cible.classList.contains("repliable") ? cible.firstElementChild : cible);
+    });
     main.addEventListener("invalid", function (ev) { montrer(ev.target); }, true);
   }
   function horsLigne(lg) {

@@ -190,6 +190,7 @@ async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
   const [nom, val] = st.cookie.split('=');
   await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   pr.fautes = [];
   pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text()); });
   pr.on('pageerror', (e) => pr.fautes.push('erreur de script : ' + e.message));

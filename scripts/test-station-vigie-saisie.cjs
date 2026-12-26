@@ -38,6 +38,7 @@ async function jouer(nav, page, langue, { positions = {}, notify = { channels: c
   try {
     await ctx.addInitScript((l) => localStorage.setItem('rtkc.lang', l), langue);
     const pr = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pr);
     pr.setDefaultTimeout(4000);
     pr.on('pageerror', (e) => eq(e.message, null, page + ' : erreur de script'));
     const pipelines = IDS.map((id) => ({ id, enabled: true, inputs: [{ kind: 'serial', device: '/dev/essai-' + id, baud: 115200, label: 'série' }],

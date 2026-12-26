@@ -84,6 +84,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   let coupe = false; // réponses coupées exprès : leurs erreurs de chargement sont attendues
   pr.on('console', (m) => {
@@ -247,6 +248,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     // Entrées de l'index depuis une autre page, puis depuis cette même page.
     // Les liens ouvrent le détail sans lancer de contrôle ni de suppression.
     const direct = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(direct);
     direct.on('pageerror', e => fautes.push('journées : ' + e.message));
     const actions = [];
     await direct.route('**/api/**', r => {

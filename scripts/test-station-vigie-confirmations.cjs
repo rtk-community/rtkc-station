@@ -64,6 +64,7 @@ function simuler(lg) {
 }
 async function verifier(ctx, lg, largeur) {
   const p = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(p);
   p.setDefaultTimeout(2200);
   p.on('pageerror', e => erreurs.push(e.message));
   p.on('console', m => { if (/Content Security Policy/i.test(m.text())) erreurs.push(m.text()); });

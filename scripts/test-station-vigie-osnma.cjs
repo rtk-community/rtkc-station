@@ -38,6 +38,7 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
   await ctx.route('**/api/osnma', (r) => (faux && r.request().method() === 'GET'
     ? r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(faux) }) : r.continue()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   pr.on('console', (m) => {
     if (/^Failed to load resource: the server responded with a status of 401/.test(m.text())) return; // refus attendu sans session

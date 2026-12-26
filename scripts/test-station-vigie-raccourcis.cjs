@@ -33,6 +33,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
       return r.fulfill({ json: donnees[url.pathname] || {} });
     });
     const page = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(page);
     page.on('pageerror', e => erreurs.push(e.message));
     const main = page.locator('[data-lang="fr"] main');
     const ouvrir = async href => {

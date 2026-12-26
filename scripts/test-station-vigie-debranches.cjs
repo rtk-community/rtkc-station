@@ -14,6 +14,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       const refus = [];
       const ctx = await nav.newContext({ locale: 'fr-FR', serviceWorkers: 'block', viewport: { width, height: 870 } });
       const page = await ctx.newPage();
+      await require("./vigie-ouvrir.cjs")(page);
       page.setDefaultTimeout(4000);
       page.on('pageerror', e => refus.push(e.message));
       await page.routeWebSocket('**/*', () => {});
