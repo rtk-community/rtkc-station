@@ -56,9 +56,18 @@ uint32_t st_backoff_attempts(const st_backoff *b) { return b->attempts; }
 unsigned st_ntrip_response_code(const char *text)
 {
     if (!text) return 0;
+    size_t first = strcspn(text, "\r\n");
+    if ((!strncmp(text, "ERROR", 5) && strchr(" :-\t",text[5])) ||
+        (!strncmp(text, "SOURCETABLE", 11) && strchr(" :-\t",text[11]))) {
+        const char *word = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+        for (size_t j=1; j+3<=first; ++j) {
+            if (!memcmp(text+j,"401",3) && !strchr(word,text[j-1]) &&
+                (j+3==first || !strchr(word,text[j+3]))) return 401;
+        }
+    }
     if (!strncmp(text, "statut HTTP ", 12)) text += 12;
     else if (!strncmp(text, "HTTP/", 5)) {
-        text = strchr(text, ' ');
+        text = memchr(text, ' ', first);
         if (!text) return 0;
     } else if (!strncmp(text, "ERROR - ", 8)) text += 8;
     else if (!strncmp(text, "ICY ", 4)) text += 4;

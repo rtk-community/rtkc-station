@@ -30,15 +30,6 @@
    "source": "commit dc49f0cfe"
   },
   {
-   "bancs": [
-    "test-code_reponse"
-   ],
-   "genre": "écart voulu",
-   "nom": "test-code_reponse",
-   "raison": "Seul le code de réponse indique un conflit, indépendamment des chiffres du nom de montage.",
-   "source": "station/controle/code_reponse.c"
-  },
-  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "backup/now absente du Rust",
