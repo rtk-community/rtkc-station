@@ -44,7 +44,7 @@ struct st_online {
   const char *state, *error;
   sj *release;
   int64_t checked, next, limit;
-  bool test, busy, install, container;
+  bool test, busy, install, container, search_failed;
   unsigned hops;
   int fd;
   size_t size;
@@ -184,7 +184,12 @@ st_online *st_online_new(struct event_base *base, const char *dir,
       s->state = "confirming";
     else {
       s->state = "failed";
-      s->error = "rollback";
+      sj *state = st_mu_state(dir, false);
+      const char *rolled = str(sj_get(state, "rollback"), "version");
+      size_t len = strlen(s->target);
+      s->error = !strncmp(rolled,s->target,len) && rolled[len]=='-' ?
+                     "rollback" : "interrupted";
+      sj_free(state);
       *s->target = 0;
       save(s);
     }
@@ -206,6 +211,7 @@ void st_online_free(st_online *s) {
 static void fail(st_online *s, const char *why) {
   clean(s);
   s->state = "failed";
+  s->search_failed = !s->install;
   s->error = why;
   s->busy = false;
   if (s->install) {
@@ -238,7 +244,8 @@ static void get(st_online *s, const char *url) {
   bool package = !strcmp(s->state, "downloading");
   st_http_req req = {.method = "GET",
                      .url = url,
-                     .timeout_s = package ? 180 : 30,
+                     .timeout_s = package ? 1800 : 30,
+                     .idle_s = package ? 90 : 0,
                      .limit = package ? (size_t)num(manifest(s), "archive_size")
                               : *s->version ? 6000
                                             : 4 * 1024 * 1024,
@@ -325,6 +332,10 @@ static void download(st_online *s) {
 }
 static void received(void *arg, st_http_result *r) {
   st_online *s = arg;
+  if (r->timed_out) {
+    fail(s, "timeout");
+    return;
+  }
   if (r->status >= 300 && r->status < 400) {
     get(s, r->location);
     return;
@@ -437,6 +448,7 @@ bool st_online_start(st_online *s, const char *version, const char *sha,
   s->test = test;
   s->busy = true;
   s->state = "checking";
+  s->search_failed = false;
   s->error = nullptr;
   s->hops = 0;
   *s->version = 0;
@@ -490,6 +502,7 @@ sj *st_online_state(st_online *s, bool daily) {
   sj_set(o, "checked_ms", sj_i64(s->checked));
   sj_set(o, "container", sj_bool(s->container));
   sj_set(o, "supported", sj_bool(strstr(s->arch, "-musl") != nullptr));
+  sj_set(o, "search_failed", sj_bool(s->search_failed));
   sj_set(o, "error", s->error ? sj_str(s->error) : sj_null());
   sj_set(o, "offer", s->release ? sj_clone(manifest(s)) : sj_null());
   sj_set(o, "published_at", sj_str(s->published));
