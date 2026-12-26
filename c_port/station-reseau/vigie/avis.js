@@ -62,7 +62,7 @@ maj:{b_normale:["Version {v} disponible.","Version {v} available."],b_securite:[
  fait:["fait","done"],encours:["en cours","in progress"],avenir:["à venir","to come"],echec:["échec","failed"],
  n1:["Quelques minutes selon votre connexion. La base diffuse normalement.","A few minutes depending on your connection. The base broadcasts normally."],
  n4:["La page se reconnecte seule.","The page reconnects by itself."],
- n5:["La base diffuse. De 1 à 5 min pour confirmer ; sinon, retour seul à la {v}.","The base is broadcasting. 1 to 5 min to confirm; otherwise it goes back to {v} by itself."],
+ n5:["La confirmation peut prendre jusqu’à une quinzaine de minutes. En cas d’échec, retour automatique à la {v}.","Confirmation may take up to 15 minutes. On failure the Station goes back to {v} automatically."],
  couper:["Ne coupez pas le courant.","Do not cut the power."],
  e_t:["La mise à jour n'a pas été faite","The update was not done"],e_sig:["La signature du fichier est mauvaise : il a été refusé. La {v} continue de tourner, rien n'a changé.","The file signature is wrong: it was refused. {v} keeps running, nothing changed."],
  e_net:["GitHub ne répond pas. La {v} continue de tourner. Réessayez plus tard, ou installez depuis un fichier, plus bas.","GitHub does not answer. {v} keeps running. Try again later, or install from a file, below."],
