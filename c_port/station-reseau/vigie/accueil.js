@@ -611,7 +611,8 @@
     var seg = pire.map(function (v, i) {
       var c = v === null ? "var(--line)" : v >= 99.5 ? (faible[i] ? "var(--warn)" : "var(--ok)") : v > 0 ? "var(--warn)" : "var(--err)";
       if (v !== null && v < 99.5) { coupures++; derniere = debut + (i + 1) * q; }
-      if (!faible[i] || v === null || v < 99.5) { premierFaible = null; }
+      if (i === 95 && v === null && now < fin) { /* quart d’heure incomplet */ }
+      else if (!faible[i] || v === null || v < 99.5) { premierFaible = null; }
       else if (premierFaible === null) { premierFaible = i; }
       var cls = { "var(--warn)": "hw", "var(--err)": "he" }[c] || "";
       if (i === 95) { cls += " now"; }

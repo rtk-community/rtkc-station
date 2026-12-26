@@ -15,4 +15,7 @@ check([15],95,undefined);
 check([15,94,95],95,"bas 94");
 check([15,94],94,undefined);
 check([95],95,"bas 95");
-console.log("4 épisodes de signal faible OK");
+vm.runInNewContext("Date.now=()=>96*900000-1000;",ctx);
+check([94],94,"bas 94");
+check([93],93,undefined);
+console.log("6 épisodes de signal faible OK");
