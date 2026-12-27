@@ -29,8 +29,6 @@ import sys
 import threading
 import time
 
-RUST, CBIN = sys.argv[1], sys.argv[2]
-PREFIXE = sys.argv[3:]
 RACINE = f'/tmp/essai-0/sr-hub-{os.getpid():07d}'
 COMPTE = {'comparaisons': 0, 'ecarts': 0}
 PKI = {}
@@ -749,5 +747,8 @@ token_file = "secrets/mauvais"
     sys.exit(1 if COMPTE['ecarts'] else 0)
 
 
-JUGE = charger_gel().juge('hub', globals())
-main()
+if __name__ == '__main__':
+    RUST, CBIN = sys.argv[1], sys.argv[2]
+    PREFIXE = sys.argv[3:]
+    JUGE = charger_gel().juge('hub', globals())
+    main()
