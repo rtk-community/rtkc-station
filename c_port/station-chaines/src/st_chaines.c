@@ -53,6 +53,7 @@
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
+#include "st_fin.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
@@ -118,6 +119,11 @@ typedef struct {
 } bcast;
 
 struct bsub {
+    const st_shaper *filter;
+    struct event *release;
+    bframe *tail;
+    st_fin_key tail_key;
+    uint64_t tail_until, tail_wait; /* échéance, attente propre à la chaîne */
     bsub *prev, *next;
     bcast *ch;
     bframe **q;
@@ -170,6 +176,8 @@ static void bsub_free(bsub *s)
         s->head = (s->head + 1) % s->ch->cap;
         s->len--;
     }
+    if (s->release) event_free(s->release);
+    bf_unref(s->tail);
     event_free(s->ev);
     free(s->q);
     free(s);
@@ -189,6 +197,79 @@ static bframe *bsub_pop(bsub *s, uint64_t *lagged)
 }
 
 
+/* Une référence par abonné. La trame retenue peut rester partagée jusqu'au
+ * moment où cette destination seule doit refermer son époque. */
+static void enqueue(bsub *s, bframe *f)
+{
+    if (s->len == s->ch->cap) {
+        bf_unref(s->q[s->head]);
+        s->head = (s->head + 1) % s->ch->cap;
+        s->len--;
+        s->lagged++;
+    }
+    s->q[(s->head + s->len) % s->ch->cap] = f;
+    s->len++;
+    event_active(s->ev, EV_TIMEOUT, 0);
+}
+
+static void release_tail(bsub *s, bool close_epoch)
+{
+    bframe *f = s->tail;
+    if (!f) return;
+    s->tail = nullptr;
+    event_del(s->release);
+    if (close_epoch) {
+        bframe *copy = malloc(sizeof *copy + f->n + 1);
+        if (copy) {
+            memcpy(copy, f, sizeof *copy + f->n);
+            copy->refs = 1;
+            bf_unref(f);
+            f = copy;
+            st_fin_close(f->p, f->n);
+        }
+    }
+    enqueue(s, f);
+}
+
+static void release_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    release_tail(arg, false);
+}
+
+static void deliver(bsub *s, bframe *f)
+{
+    const st_shaper *filter = s->filter;
+    if (filter) {
+        st_fin_key key = st_fin_read(f->p, f->n);
+        uint16_t t = gc_frame_msg_type(f->p, f->n);
+        bool pass = st_filter_passes(filter->drop, filter->nd, filter->keep, filter->nk, t);
+        bool related = s->tail && s->tail->voisine == f->voisine && f->t < s->tail_until;
+        if (s->tail && (!related || gc_msm_kind(t, nullptr, nullptr) == GC_OK)) {
+            bool same = related && st_fin_same(s->tail_key, key);
+            if (!same || pass || !key.more) release_tail(s, same && !pass && !key.more);
+            else {
+                uint64_t most = s->tail->t + ST_FIN_MAX_MS;
+                s->tail_until = f->t + s->tail_wait < most ? f->t + s->tail_wait : most;
+                timer_in(s->release, s->tail_until - f->t);
+            }
+        }
+        if (!pass) {
+            bf_unref(f);
+            return;
+        }
+        if (key.more) {
+            s->tail = f;
+            s->tail_key = key;
+            s->tail_until = f->t + s->tail_wait;
+            timer_in(s->release, s->tail_wait);
+            return;
+        }
+    }
+    enqueue(s, f);
+}
+
 static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_rewrite *voisine)
 {
     if (!ch->head) return;
@@ -201,17 +282,7 @@ static void bcast_send(bcast *ch, const uint8_t *p, size_t n, const st_station_r
     f->t = mono_ms();
     f->voisine = voisine;
     memcpy(f->p, p, n);
-    for (bsub *s = ch->head; s; s = s->next) {
-        if (s->len == ch->cap) {
-            bf_unref(s->q[s->head]);
-            s->head = (s->head + 1) % ch->cap;
-            s->len--;
-            s->lagged++;
-        }
-        s->q[(s->head + s->len) % ch->cap] = f;
-        s->len++;
-        event_active(s->ev, EV_TIMEOUT, 0);
-    }
+    for (bsub *s = ch->head; s; s = s->next) deliver(s, f);
 }
 
 /* Date de la plus vieille trame en attente dans la file d'un abonné ; faux si la file est vide. */
@@ -321,6 +392,7 @@ typedef struct out_rt {
     st_ntrip_open *open;
     st_ntrip_conn *conn;
     uint64_t since;
+    bool prime;
     bool idled; /* session fermée faute de trames à envoyer, pas encore rouverte ni refusée */
     uint8_t *first;
     size_t first_n;
@@ -1507,6 +1579,45 @@ static void src_drained(void *arg)
     src_pump(o);
 }
 
+/* Avant le premier envoi de la session seulement. Déplacer une référence
+ * déjà en file ou en ajouter une copie, sans évincer de trame en attente.
+ * Le chemin ordinaire applique les filtres et la correction d'antenne. */
+static void prime_references(pipe_rt *pr, bsub *s)
+{
+    if (!s || st_mode_herite()) return;
+    int64_t now = st_now_ms();
+    bool borrowed;
+    st_router_prime(pr->router, now);
+    const st_station_rewrite *st = st_router_station(pr->router, &borrowed);
+    for (size_t j = ST_REFERENCES; j > 0; j--) {
+        const gc_frame *ref = st_router_reference(pr->router, j - 1, now);
+        if (!ref) continue;
+        size_t cap = s->ch->cap;
+        bframe *f = nullptr;
+        for (size_t i = 0; i < s->len; i++) {
+            bframe *q = s->q[(s->head + i) % cap];
+            if (q->n != ref->len || memcmp(q->p, ref->raw, q->n)) continue;
+            f = q;
+            for (; i; i--) s->q[(s->head + i) % cap] = s->q[(s->head + i - 1) % cap];
+            break;
+        }
+        if (!f) {
+            if (s->len == cap) continue;
+            f = malloc(sizeof *f + ref->len);
+            if (!f) continue;
+            f->n = ref->len;
+            f->refs = 1;
+            f->voisine = borrowed ? st : nullptr;
+            f->t = mono_ms();
+            memcpy(f->p, ref->raw, ref->len);
+            s->head = (s->head + cap - 1) % cap;
+            s->len++;
+        }
+        s->q[s->head] = f;
+    }
+    if (s->len) event_active(s->ev, EV_TIMEOUT, 0);
+}
+
 static void src_pump(out_rt *o)
 {
     if (!o->conn || !o->sub) return;
@@ -1522,7 +1633,7 @@ static void src_pump(out_rt *o)
         uint8_t *sh = nullptr;
         size_t sn = 0;
         uint64_t ft = f->t;
-        int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
+        int k = st_shaper_from(&o->shaper, f->voisine, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
         uint8_t *own, *q;
@@ -1549,6 +1660,10 @@ static void src_sub_cb(bsub *s, void *arg)
         return;
     }
     if (o->open || o->first) return;
+    if (o->prime) {
+        o->prime = false;
+        prime_references(o->pr, o->sub);
+    }
     /* `first_frame` : la première trame que le Shaper laisse passer. */
     uint64_t lagged;
     bframe *f;
@@ -1557,7 +1672,7 @@ static void src_sub_cb(bsub *s, void *arg)
         uint8_t *sh = nullptr;
         size_t sn = 0;
         uint64_t ft = f->t;
-        int k = st_shaper_apply(&o->shaper, f->p, f->n, &sh, &sn);
+        int k = st_shaper_from(&o->shaper, f->voisine, f->p, f->n, &sh, &sn);
         bf_unref(f);
         if (k != 1) continue;
         uint8_t *own, *q;
@@ -1635,9 +1750,16 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
 
 static void src_wait(out_rt *o)
 {
+    o->prime = true;
     o->st->state = "waiting_data";
     o->st->has_next_retry_ms = false;
     o->sub = bsub_new(o->pr->c->base, &o->pr->btx, src_sub_cb, o);
+    const st_shaper *sh = &o->shaper;
+    if (o->sub && !st_mode_herite() && st_fin_filter(sh->drop, sh->nd, sh->keep, sh->nk)) {
+        o->sub->release = evtimer_new(o->pr->c->base, release_cb, o->sub);
+        o->sub->tail_wait = ST_FIN_MS + (o->pr->p->has_complete ? ST_COMPLETE_HOLD_MS : 0);
+        if (o->sub->release) o->sub->filter = sh;
+    }
 }
 
 static void src_start(out_rt *o)
@@ -1755,6 +1877,7 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
             client_free(k);
             return;
         }
+        prime_references(o->pr, k->sub);
         return;
     }
     if (k->phase == 3) {

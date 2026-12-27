@@ -611,6 +611,9 @@ static void position(void)
     v = verdict(&tx, &p, 0, &with5, &none, base + 3600000);
     CHECK("position : récepteur revenu après une heure, en attente", pos_is(&v, false, "pending", 1005));
     live[0] = (st_rtcm_stat){.type = 1005, .result = ST_RTCM_WRITTEN, .sent = 3, .last_ms = 99000, .mono_ms = 99000};
+    ctx.linked_for = 100;
+    v = verdict(&tx, &p, 0, &with5, &none, 101000);
+    CHECK("la session précédente ne confirme pas la nouvelle", !v.sent && v.count == 3);
     /* Jamais écrite sur cette sortie : l'attente part de l'ouverture de la session. */
     ctx.since = 5000000;
     ctx.linked_for = ST_RTCM_POS_FRESH_MS;

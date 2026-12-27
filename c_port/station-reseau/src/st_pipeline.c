@@ -366,6 +366,13 @@ size_t st_processor_tick(st_processor *p, int64_t now, st_proc_status *st, st_ou
 }
 
 /* ---- Shaper ------------------------------------------------------------------------------ */
+static void set_pco(st_shaper *s, const st_station_rewrite *station)
+{
+    s->has_pco = station && station->has_pco;
+    if (s->has_pco)
+        for (int i = 0; i < 3; i++) s->pco_l1_neu_m[i] = station->antenna_pco_l1_neu_mm[i] / 1000.0;
+}
+
 bool st_shaper_init(st_shaper *s, const uint16_t *drop, size_t nd, const uint16_t *keep, size_t nk, bool null_antenna,
                     const st_station_rewrite *station)
 {
@@ -375,10 +382,7 @@ bool st_shaper_init(st_shaper *s, const uint16_t *drop, size_t nd, const uint16_
     s->nd = nd;
     s->nk = nk;
     s->null_antenna = null_antenna;
-    if (station && station->has_pco) {
-        s->has_pco = true;
-        for (int i = 0; i < 3; i++) s->pco_l1_neu_m[i] = station->antenna_pco_l1_neu_mm[i] / 1000.0;
-    }
+    set_pco(s, station);
     if (!s->drop || !s->keep) {
         st_shaper_free(s);
         return false;
@@ -413,6 +417,17 @@ static void enu_to_ecef_delta(const double p[3], const double enu[3], double d[3
     d[0] = -so * e - sl * co * n + cl * co * u;
     d[1] = co * e - sl * so * n + cl * so * u;
     d[2] = cl * n + sl * u;
+}
+
+int st_shaper_from(const st_shaper *s, const st_station_rewrite *source, const uint8_t *f, size_t n,
+                   uint8_t **out, size_t *on)
+{
+    if (!source || !s->null_antenna) return st_shaper_apply(s, f, n, out, on);
+    /* L'abonné peut encore vider sa file après une bascule. Ne jamais modifier
+     * le filtre ni l'antenne du principal à partir d'une trame de secours. */
+    st_shaper local = *s;
+    set_pco(&local, source);
+    return st_shaper_apply(&local, f, n, out, on);
 }
 
 int st_shaper_apply(const st_shaper *s, const uint8_t *f, size_t n, uint8_t **out, size_t *on)

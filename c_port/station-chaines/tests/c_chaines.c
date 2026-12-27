@@ -4,6 +4,8 @@
  * adresse et par minute, 1 024 adresses), champs NTRIP refusés, `Selector` sans récepteur. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,6 +21,8 @@
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
 #include "gnss_codec/gc_frame.h"
+#include "gnss_codec/gc_time.h"
+#include "gnss_codec/gc_bits.h"
 #include "gnss_codec/gc_station.h"
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
@@ -47,6 +51,174 @@ static size_t frame_1033(const char *model, const char *fw, uint8_t *out, size_t
     if (gc_encode_1033(i, pl, sizeof pl, &pn) != GC_OK || gc_encode_frame(pl, pn, out, cap, &n) != GC_OK) n = 0;
     free(i);
     return n;
+}
+
+typedef struct {
+    int count;
+    bool closed, valid;
+    uint16_t last;
+} receipt;
+
+static void inspect(void *arg, const uint8_t *f, size_t n)
+{
+    receipt *v = arg;
+    v->count++;
+    v->last = gc_frame_msg_type(f, n);
+    v->closed = n > 9 && !(f[9] & 2);
+    v->valid = n >= 6 && gc_crc24q(f, n) == 0;
+}
+
+void c_fin_ntrip(void);
+
+static bool msm(st_router *r, unsigned type, unsigned epoch, bool more, int64_t now)
+{
+    uint8_t pl[22] = {0}, f[28];
+    gc_bitwriter w;
+    gc_bw_init(&w, pl, sizeof pl);
+    gc_bw_u(&w, type, 12);
+    gc_bw_u(&w, 7, 12);
+    gc_bw_u(&w, epoch, 30);
+    gc_bw_bool(&w, more);
+    size_t n;
+    return gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK && st_router_input(r, 0, 1, f, n, now);
+}
+
+static void c_interleaved(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.filter]\ndrop_types=[1097,1127]\n"
+                               "[pipeline.station]\nstation_id=7\necef=[6378137.0,0.0,0.0]\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n";
+    st_config cfg;
+    st_pipeline_status ps = {.id = "base"};
+    receipt v = {0};
+    st_mode_herite_set(false);
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("messages intercalés, configuration", ok);
+    if (!ok) goto end;
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, inspect, sink, &v);
+    CHECK("messages intercalés, routeur", r);
+    if (r) {
+        const uint16_t types[] = {1230, 1019, 1005};
+        int64_t now = 1790000000000LL;
+        for (size_t j = 0; j < 3; j++, now += 1000) {
+            v = (receipt){0};
+            CHECK("1077 retenue", msm(r, 1077, 15000, true, now) && !v.count);
+            if (types[j] == 1005) {
+                CHECK("injection", st_router_tick(r, now + 1));
+            } else {
+                uint8_t pl[61] = {0}, f[67];
+                size_t n;
+                pl[0] = (uint8_t)(types[j] >> 4);
+                pl[1] = (uint8_t)(types[j] << 4);
+                pl[2] = 7;
+                CHECK("message intermédiaire", gc_encode_frame(pl, j ? 61 : 4, f, sizeof f, &n) == GC_OK &&
+                      st_router_input(r, 0, 1, f, n, now + 1));
+            }
+            CHECK("message transmis seul devant la 1077", v.count == 1 && v.last == types[j] && v.valid);
+            CHECK("1127 écartée, fin sur la 1077", msm(r, 1127, 1000, false, now + 2) &&
+                  v.count == 2 && v.last == 1077 && v.closed && v.valid);
+        }
+        unsigned tod = 10801000u - 1000u * (unsigned)gc_current_gps_utc_leap_s();
+        for (unsigned j = 0; j < 3; j++, now += 1000) {
+            v = (receipt){0};
+            unsigned day = j == 2 ? 0u : 7u;
+            CHECK("1087 GLONASS retenue", msm(r, 1087, (day << 27) | tod, true, now) && !v.count);
+            CHECK("jour inconnu, heure différente ou jour connu différent",
+                  msm(r, 1097, 86401000u + (j == 1), false, now + 1) &&
+                  v.count == 1 && v.last == 1087 && v.closed == (j == 0) && v.valid);
+        }
+        st_router_free(r);
+    }
+    st_config_free(&cfg);
+end:
+    st_mode_herite_set(true);
+}
+
+static void c_tail(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.filter]\ndrop_types=[1097,1127]\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n";
+    st_config cfg;
+    st_pipeline_status ps = {0};
+    receipt v = {0};
+    st_mode_herite_set(false);
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("fin MSM, configuration", ok);
+    if (!ok) goto end;
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, inspect, sink, &v);
+    CHECK("fin MSM, routeur", r);
+    if (r) {
+        uint8_t pl[22] = {0x43, 0x50, 7, 0, 0, 15, 162}, f[64];
+        size_t n;
+        for (int j = 0; j < 3; j++) {
+            v = (receipt){0};
+            int64_t now = 1000 + j * 1000;
+            pl[0] = 0x43; pl[1] = 0x50; pl[2] = 7; pl[6] = 162;
+            CHECK("fin MSM, première", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                  st_router_input(r, 0, 1, f, n, now));
+            pl[0] = 0x44; pl[1] = 0x90; pl[2] = j == 1 ? 8 : 7; pl[6] = 160;
+            if (j != 2)
+                CHECK("fin MSM, dernière", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                      st_router_input(r, 0, 1, f, n, now + 1));
+            CHECK("fin MSM, délai", st_router_timeout(r, now + 500));
+            CHECK("DF393 et CRC après filtrage, autre station ou silence", v.count == 1 && v.valid && v.closed == (j == 0));
+        }
+        st_router_free(r);
+    }
+    st_config_free(&cfg);
+end:
+    st_mode_herite_set(true);
+}
+
+/* Sur une liaison lente, la fin de l'époque arrive plus de 180 ms après la trame gardée ; un complément en
+ * retard peut aussi la retenir. L'attente totale reste bornée. */
+static void c_tail_slow(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.filter]\ndrop_types=[1097,1127]\n"
+                               "[pipeline.complete]\nfrom=[\"B\"]\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n"
+                               "[[pipeline]]\nid=\"B\"\n[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10\"\n";
+    st_mode_herite_set(false);
+    for (int complete = 0; complete < 2; complete++) {
+        st_config cfg;
+        st_pipeline_status ps = {.id = "base"};
+        receipt v = {0};
+        bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+        CHECK("fin MSM lente, configuration", ok);
+        if (!ok) break;
+        cfg.pipelines[0].has_complete = complete;
+        st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, inspect, sink, &v);
+        CHECK("fin MSM lente, routeur", r);
+        const int64_t t0 = 1790000000000LL;
+        for (int j = 0; r && j < 6; j++) {
+            int64_t now = t0 + j * 1000, d;
+            unsigned tow = (unsigned)gc_gps_tow_ms(now), late = complete ? 10 : 150;
+            v = (receipt){0};
+            ok = msm(r, 1077, tow, true, now) && (complete || msm(r, 1097, tow, true, now + late)) &&
+                 !v.count && st_router_deadline(r, &d) && d >= now + late + 180 &&
+                 st_router_timeout(r, now + 200) && !v.count &&
+                 msm(r, 1127, tow - 14000, false, now + (complete ? 10 : 260)) &&
+                 st_router_timeout(r, now + 320);
+            CHECK("fin MSM lente, époque refermée", ok && v.count == 1 && v.last == 1077 && v.closed && v.valid);
+            uint8_t pl[22] = {0x43, 0xf0, 8, (uint8_t)(tow >> 22), (uint8_t)(tow >> 14), (uint8_t)(tow >> 6),
+                              (uint8_t)((tow & 0x3f) << 2)}, f[28];
+            size_t n;
+            if (complete)
+                CHECK("fin MSM lente, complément", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                      st_router_other(r, f, n, now + 350));
+        }
+        if (r && !complete) {
+            int64_t now = t0 + 10000;
+            unsigned tow = (unsigned)gc_gps_tow_ms(now);
+            v = (receipt){0};
+            ok = msm(r, 1077, tow, true, now);
+            for (int k = 1; k < 5; k++) ok = ok && msm(r, 1097, tow, true, now + k * 120) && !v.count;
+            CHECK("fin MSM lente, attente bornée", ok && st_router_timeout(r, now + 500) && v.count == 1 && !v.closed);
+        }
+        if (r) st_router_free(r);
+        st_config_free(&cfg);
+    }
+    st_mode_herite_set(true);
 }
 
 /* Propre au C (données Vigie) : matériel annoncé dans le 1033 du récepteur, lu avant réécriture. */
@@ -113,6 +285,42 @@ static void rc_tick(evutil_socket_t fd, short what, void *arg)
         t->retry_after = os->has_next_retry_ms ? os->next_retry_ms : -1;
     }
     if (t->waited || t->step > 200) event_base_loopbreak(t->base);
+}
+
+void c_vigie_reprise(void);
+
+static void c_position_initiale(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.station]\n"
+                               "station_id=7\necef=[6378137.0,0.0,0.0]\nantenna_height_m=0.25\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n"
+                               "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:8\"\nmountpoint=\"B\"\n";
+    st_config cfg;
+    st_mode_herite_set(false);
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("références, configuration", ok);
+    if (!ok) goto end;
+    st_pipeline_status ps = {.id = "base"};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, sink, sink, nullptr);
+    CHECK("références, routeur", r);
+    if (r) {
+        uint8_t f[64], pl[22] = {0x3e, 0xd0, 7};
+        size_t n;
+        CHECK("références, position avant MSM", gc_encode_frame(pl, 19, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 1000));
+        pl[0] = 0x43; pl[1] = 0x20;
+        CHECK("références, activation", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 1010));
+        CHECK("références, type réellement émis", ps.n_types == 2 && ps.types[0].type == 1006 && ps.rewritten);
+        CHECK("références, disponible", st_router_reference(r, 0, 1011));
+        CHECK("références, silence", !st_router_reference(r, 0, 31011));
+        CHECK("références, autre connexion", st_router_input(r, 0, 2, f, n, 1020) &&
+              !st_router_reference(r, 0, 1020));
+        st_router_free(r);
+    }
+    st_config_free(&cfg);
+end:
+    st_mode_herite_set(true);
 }
 
 static void c_reconnect(void)
@@ -395,14 +603,89 @@ static void c_octets_nuls(void)
     st_lc_request_free(&rq);
 }
 
+typedef struct {
+    bool called, connected;
+    st_ntrip_error error;
+} verdict;
+
+static void result(void *arg, st_ntrip_conn *c, st_ntrip_err *err)
+{
+    verdict *v = arg;
+    *v = (verdict){true, c != nullptr, c ? ST_NTRIP_OTHER : err->kind};
+    if (c) st_ntrip_conn_free(c);
+}
+
+/* Réponse du faux caster, en deux fragments. Ne jamais confirmer une liste de flux. */
+static bool response_as(st_ntrip_mode mode, const char *reply, bool ok, st_ntrip_error expected)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0), peer = -1;
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t len = sizeof addr;
+    struct event_base *base = event_base_new();
+    verdict v = {0};
+    st_ntrip_open *op = nullptr;
+    if (!base || fd < 0 || bind(fd, (struct sockaddr *)&addr, len) || listen(fd, 1) ||
+        getsockname(fd, (struct sockaddr *)&addr, &len) || evutil_make_socket_nonblocking(fd)) goto done;
+    st_ntrip_ep ep = {.host = "127.0.0.1", .port = ntohs(addr.sin_port), .password = "test"};
+    op = st_ntrip_connect(base, &ep, "BASE", mode, result, &v);
+    if (!op) goto done;
+    for (int i = 0; i < 500 && !v.called; i++) {
+        event_base_loop(base, EVLOOP_NONBLOCK);
+        if (peer < 0) peer = accept(fd, nullptr, nullptr);
+        if (peer >= 0 && reply) {
+            char req[1024];
+            if (recv(peer, req, sizeof req, MSG_DONTWAIT) > 0) {
+                if (send(peer, reply, 5, MSG_NOSIGNAL) != 5) break;
+                event_base_loop(base, EVLOOP_NONBLOCK);
+                size_t n = strlen(reply) - 5;
+                if (send(peer, reply + 5, n, MSG_NOSIGNAL) != (ssize_t)n) break;
+                reply = nullptr;
+            }
+        }
+        nanosleep(&(struct timespec){.tv_nsec = 1000000}, nullptr);
+    }
+done:
+    if (op && !v.called) st_ntrip_open_cancel(op);
+    if (peer >= 0) close(peer);
+    if (fd >= 0) close(fd);
+    if (base) event_base_free(base);
+    return v.called && v.connected == ok && v.error == expected;
+}
+
+static bool response(st_ntrip_mode mode, const char *reply, bool ok)
+{
+    return response_as(mode, reply, ok, ok ? ST_NTRIP_OTHER : ST_NTRIP_MOUNTPOINT_NOT_FOUND);
+}
+
+static void c_table(void)
+{
+    CHECK("POST, refus 401 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_UNAUTHORIZED));
+    CHECK("POST, conflit 409 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 409 Conflict\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_CONFLICT));
+    CHECK("client, réponse de table inchangée", response(ST_NTRIP_CLIENT_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false));
+    CHECK("SOURCE, liste seule", response(ST_NTRIP_SOURCE_V1, "SOURCETABLE 200 OK\r\n", false));
+    CHECK("POST, liste HTTP", response(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 200 OK\r\nContent-Type: GNSS/SourceTable; charset=utf-8\r\n\r\n", false));
+    CHECK("SOURCE, succès", response(ST_NTRIP_SOURCE_V1, "ICY 200 OK\r\n", true));
+    CHECK("POST, succès", response(ST_NTRIP_SOURCE_V2, "HTTP/1.1 200 OK\r\n\r\n", true));
+}
+
 void run_c_specific(void)
 {
     c_rtcm_sortie();
     c_secours();
     c_octets_nuls();
+    c_position_initiale();
+    c_vigie_reprise();
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
+    c_tail();
+    c_tail_slow();
+    c_interleaved();
+    c_fin_ntrip();
     c_announced();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};
@@ -421,6 +704,7 @@ void run_c_specific(void)
     CHECK("adresse de trop refusée", st_lc_attempts_allow(&a, ip, 62000) == 0);
     st_lc_attempts_free(&a);
 
+    c_table();
     CHECK("champ propre", st_ntrip_field_ok("MP_1"));
     CHECK("fin de ligne refusée", !st_ntrip_field_ok("MP\r\nX: y"));
     CHECK("DEL refusé", !st_ntrip_field_ok("a\x7f"));

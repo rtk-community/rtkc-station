@@ -31,6 +31,7 @@ bool st_closes_epoch(const uint8_t *payload, size_t n);
 typedef enum { ST_ROUTE_EMIT, ST_ROUTE_STANDBY } st_route_kind;
 typedef struct {
     int64_t failover_ms;
+    struct st_progress *progress; /* par récepteur, sans effet en l’absence de secours frais */
     int64_t *last_obs, *alive_since;
     size_t n;
     bool has_active, has_pending, has_await;
@@ -167,6 +168,11 @@ bool st_router_deadline(const st_router *r, int64_t *d);
 /* Tic d'une seconde. */
 [[nodiscard]] bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono);
 [[nodiscard]] bool st_router_tick(st_router *r, int64_t now);
+/* Dernière référence traitée, seulement pour la source active. Empruntée. */
+enum { ST_REFERENCES = 4 };
+void st_router_prime(st_router *r, int64_t now);
+const gc_frame *st_router_reference(const st_router *r, size_t index, int64_t now);
+
 bool st_router_has_complete(const st_router *r);
 /* Lecture seule (propre au C) : déclaration de station appliquée au flux de l'entrée active, ou de la
  * première entrée tant qu'aucune n'est active ; nullptr si aucune. `*borrowed` : c'est celle d'une

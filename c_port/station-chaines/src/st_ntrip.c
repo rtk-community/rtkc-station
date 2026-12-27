@@ -445,7 +445,7 @@ static void head_done(st_ntrip_open *o)
 {
     event_del(o->timer);
     bool client = o->mode == ST_NTRIP_CLIENT_V1 || o->mode == ST_NTRIP_CLIENT_V2;
-    if (client && o->sourcetable) {
+    if (o->sourcetable && (client || o->status == 200)) {
         err_set(&o->err, ST_NTRIP_MOUNTPOINT_NOT_FOUND,
                 "mountpoint inconnu ou inactif : le caster a renvoyé sa sourcetable");
         open_fail(o);
@@ -489,6 +489,9 @@ static void head_read(st_ntrip_open *o, bool eof)
             if (strncmp(s, "SOURCETABLE 200", 15) == 0) {
                 o->status = 200;
                 o->sourcetable = true;
+                /* La ligne v1 suffit, même sans fin d'en-tête HTTP. */
+                head_done(o);
+                break;
             } else if (strncmp(s, "HTTP/1.", 7) == 0) {
                 const char *rest = s + 7;
                 size_t rl = l.len - 7;
@@ -538,7 +541,7 @@ static void head_read(st_ntrip_open *o, bool eof)
             o->chunked = vn == 7 && strncasecmp(v, "chunked", 7) == 0;
         else if (kn == 12 && strncasecmp(k, "content-type", 12) == 0) {
             for (size_t i = 0; i + 11 <= vn; i++)
-                if (memcmp(v + i, "sourcetable", 11) == 0) {
+                if (strncasecmp(v + i, "sourcetable", 11) == 0) {
                     o->sourcetable = true;
                     break;
                 }
