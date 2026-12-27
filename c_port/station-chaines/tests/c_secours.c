@@ -12,6 +12,7 @@
 
 #include "gc_test/harness.h"
 #include "gnss_codec/gc_frame.h"
+#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_station.h"
 #include "station/st_config.h"
 #include "station/st_route.h"
@@ -298,6 +299,85 @@ static void c_depart_sur_secours(void)
     fermer(&b);
 }
 
+/* Les deux prises restent ouvertes. Le principal peut aussi être lent ou repartir. */
+static bool scenario(int pas, bool frais, bool reprise)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    bool ok = true;
+    for (int s = 0; s <= (reprise ? 36 : 24); s++) {
+        int64_t now = T0 + s * 1000;
+        int a = s < 5 || (reprise && s > 24) ? s : (pas ? s - s % pas : 4);
+        for (size_t i = 0; i < 2; i++) {
+            uint8_t f[64];
+            int epoch = i ? (frais ? s : 0) : a;
+            uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + epoch * 1000);
+            size_t n = msm(GPS, i ? ID_V : ID_A, tow, false, f, sizeof f);
+            ok = ok && n && st_router_input(b.r, i, 1, f, n, now);
+        }
+        ok = ok && st_router_tick(b.r, now);
+        if (s == 24 || s == 36)
+            ok = ok && b.ps.has_active_input && b.ps.active_input == (size_t)(!pas && frais && s == 24);
+    }
+    fermer(&b);
+    return ok;
+}
+
+/* Une vraie minute de silence entre deux mesures du primaire, le secours
+ * progressant chaque seconde. Le délai de silence autorisé vaut 90 s. */
+static bool slow_primary(bool replay)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=90\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n";
+    static banc_t b;
+    b = (banc_t){.ps.id = "A"};
+    if (!st_config_parse(toml, sizeof toml - 1, &b.cfg)) return false;
+    b.ps.switch_times_ms = b.sw;
+    b.r = st_router_new(&b.cfg, &b.cfg.pipelines[0], &b.ps, note, rien, &b.v);
+    bool ok = b.r != nullptr;
+    for (int s = 0; ok && s < 600; s++) {
+        int64_t now = T0 + s * 1000;
+        for (size_t i = 0; i < 2; i++) {
+            if (!i && !replay && s % 60) continue;
+            uint8_t f[64];
+            int64_t epoch = i ? now : now - (s % 60) * 1000;
+            size_t n = msm(GPS, i ? ID_V : ID_A, (uint32_t)gc_gps_tow_ms(epoch), false, f, sizeof f);
+            ok = ok && n && st_router_input(b.r, i, 1, f, n, now);
+        }
+        ok = ok && st_router_tick(b.r, now) && b.ps.has_active_input && b.ps.active_input == 0;
+    }
+    fermer(&b);
+    return ok;
+}
+
+/* Une seule fin par époque. Après la bascule, reconnecter le primaire
+ * figé ou espacer ses répétitions au-delà du délai de secours. */
+static bool sans_retour(bool irregular)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    bool ok = true;
+    for (int s = 0; ok && s <= 57; s++) {
+        int64_t now = T0 + s * 1000;
+        for (size_t i = 0; i < 2; i++) {
+            if (!i && irregular && s >= 16 && s < 40 && s != 23 && s != 29 && s != 30 && s != 38) continue;
+            uint8_t f[64];
+            int epoch = i || s < 5 || s >= 40 ? s : 4;
+            uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + epoch * 1000);
+            size_t n = msm(GPS, i ? ID_V : ID_A, tow, false, f, sizeof f);
+            uint64_t session = !i && !irregular && s >= 16 ? 2 : 1;
+            ok = ok && n && st_router_input(b.r, i, session, f, n, now);
+            if (s >= 15 && s < 40) ok = ok && b.ps.has_active_input && b.ps.active_input == 1;
+        }
+        ok = ok && st_router_tick(b.r, now);
+        if (s >= 15 && s < 40) ok = ok && b.ps.has_active_input && b.ps.active_input == 1;
+    }
+    ok = ok && b.ps.has_active_input && b.ps.active_input == 0;
+    fermer(&b);
+    return ok;
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
@@ -312,6 +392,13 @@ void c_secours(void)
     CHECK("décalage explicite conservé", secours_pco("antenna=\"TYPE-A\"\necef=[6378137.0,0.0,0.0]\n"
           "antenna_pco_l1_neu_mm=[0.0,0.0,35.0]", 35, true));
     c_meme_antenne();
+    CHECK("primaire figé reconnecté", sans_retour(false));
+    CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
+    CHECK("secours frais malgré un flux figé", scenario(0, true, true));
+    CHECK("deux flux figés, garder le principal", scenario(0, false, false));
+    CHECK("époques espacées", scenario(4, true, false));
+    CHECK("primaire à la minute, secours à la seconde", slow_primary(false));
+    CHECK("mesure à la minute répétée entre deux époques", slow_primary(true));
     c_depart_sur_secours();
     st_mode_herite_set(true);
 }
