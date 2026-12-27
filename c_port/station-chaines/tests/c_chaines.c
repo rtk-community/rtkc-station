@@ -4,6 +4,8 @@
  * adresse et par minute, 1 024 adresses), champs NTRIP refusés, `Selector` sans récepteur. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -514,6 +516,75 @@ static void c_octets_nuls(void)
     st_lc_request_free(&rq);
 }
 
+typedef struct {
+    bool called, connected;
+    st_ntrip_error error;
+} verdict;
+
+static void result(void *arg, st_ntrip_conn *c, st_ntrip_err *err)
+{
+    verdict *v = arg;
+    *v = (verdict){true, c != nullptr, c ? ST_NTRIP_OTHER : err->kind};
+    if (c) st_ntrip_conn_free(c);
+}
+
+/* Réponse du faux caster, en deux fragments. Ne jamais confirmer une liste de flux. */
+static bool response_as(st_ntrip_mode mode, const char *reply, bool ok, st_ntrip_error expected)
+{
+    int fd = socket(AF_INET, SOCK_STREAM, 0), peer = -1;
+    struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t len = sizeof addr;
+    struct event_base *base = event_base_new();
+    verdict v = {0};
+    st_ntrip_open *op = nullptr;
+    if (!base || fd < 0 || bind(fd, (struct sockaddr *)&addr, len) || listen(fd, 1) ||
+        getsockname(fd, (struct sockaddr *)&addr, &len) || evutil_make_socket_nonblocking(fd)) goto done;
+    st_ntrip_ep ep = {.host = "127.0.0.1", .port = ntohs(addr.sin_port), .password = "test"};
+    op = st_ntrip_connect(base, &ep, "BASE", mode, result, &v);
+    if (!op) goto done;
+    for (int i = 0; i < 500 && !v.called; i++) {
+        event_base_loop(base, EVLOOP_NONBLOCK);
+        if (peer < 0) peer = accept(fd, nullptr, nullptr);
+        if (peer >= 0 && reply) {
+            char req[1024];
+            if (recv(peer, req, sizeof req, MSG_DONTWAIT) > 0) {
+                if (send(peer, reply, 5, MSG_NOSIGNAL) != 5) break;
+                event_base_loop(base, EVLOOP_NONBLOCK);
+                size_t n = strlen(reply) - 5;
+                if (send(peer, reply + 5, n, MSG_NOSIGNAL) != (ssize_t)n) break;
+                reply = nullptr;
+            }
+        }
+        nanosleep(&(struct timespec){.tv_nsec = 1000000}, nullptr);
+    }
+done:
+    if (op && !v.called) st_ntrip_open_cancel(op);
+    if (peer >= 0) close(peer);
+    if (fd >= 0) close(fd);
+    if (base) event_base_free(base);
+    return v.called && v.connected == ok && v.error == expected;
+}
+
+static bool response(st_ntrip_mode mode, const char *reply, bool ok)
+{
+    return response_as(mode, reply, ok, ok ? ST_NTRIP_OTHER : ST_NTRIP_MOUNTPOINT_NOT_FOUND);
+}
+
+static void c_table(void)
+{
+    CHECK("POST, refus 401 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_UNAUTHORIZED));
+    CHECK("POST, conflit 409 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 409 Conflict\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_CONFLICT));
+    CHECK("client, réponse de table inchangée", response(ST_NTRIP_CLIENT_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false));
+    CHECK("SOURCE, liste seule", response(ST_NTRIP_SOURCE_V1, "SOURCETABLE 200 OK\r\n", false));
+    CHECK("POST, liste HTTP", response(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 200 OK\r\nContent-Type: GNSS/SourceTable; charset=utf-8\r\n\r\n", false));
+    CHECK("SOURCE, succès", response(ST_NTRIP_SOURCE_V1, "ICY 200 OK\r\n", true));
+    CHECK("POST, succès", response(ST_NTRIP_SOURCE_V2, "HTTP/1.1 200 OK\r\n\r\n", true));
+}
+
 void run_c_specific(void)
 {
     c_rtcm_sortie();
@@ -543,6 +614,7 @@ void run_c_specific(void)
     CHECK("adresse de trop refusée", st_lc_attempts_allow(&a, ip, 62000) == 0);
     st_lc_attempts_free(&a);
 
+    c_table();
     CHECK("champ propre", st_ntrip_field_ok("MP_1"));
     CHECK("fin de ligne refusée", !st_ntrip_field_ok("MP\r\nX: y"));
     CHECK("DEL refusé", !st_ntrip_field_ok("a\x7f"));
