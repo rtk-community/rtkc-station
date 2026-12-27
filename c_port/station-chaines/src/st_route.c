@@ -809,7 +809,15 @@ static bool emit_one(st_router *r, st_out_frame *o, int64_t now)
     if (!r->herite) {
         if (st_is_observation(type) && o->len >= 9) {
             uint16_t id = station_of(o->frame);
-            if (r->has_id && r->id != id) memset(r->refs, 0, sizeof r->refs);
+            if (r->has_id && r->id != id) {
+                /* La nouvelle base peut annoncer ses références avant son
+                 * premier MSM. Un changement de source ou de connexion vide
+                 * déjà tout le cache dans st_router_input_mono. */
+                for (size_t j = 0; j < ST_REFERENCES; j++) {
+                    gc_frame *f = &r->refs[j].frame;
+                    if (f->len && station_of(f->raw) != id) f->len = 0;
+                }
+            }
             r->id = id;
             r->has_id = true;
             r->obs_at = now;
