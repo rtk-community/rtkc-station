@@ -49,6 +49,7 @@
 #include "station/st_osnma_bloc.h"
 #include "station/st_ntrip.h"
 #include "station/st_pipeline.h"
+#include "station/st_priorite.h"
 #include "station/st_resolve.h"
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
@@ -389,6 +390,7 @@ struct pipe_rt {
     st_rtcm_chain seen; /* pour le verdict « position de la base » seulement (lecture) */
     st_osnma_gate og; /* blocage OSNMA en option (propre au C) : état de la chaîne */
     bcast *raw;
+    st_priority priority;
     struct event *tick, *deadline;
     in_rt *ins;
     out_rt *outs;
@@ -408,6 +410,7 @@ struct st_chaines {
     size_t n_raws;
     pipe_rt *pipes;
     size_t n;
+    uint64_t yield_until;
     bool stopping;
     struct rwatch **watch; /* abonnés extérieurs de `raw_tx` (st_chaines_raw_watch) */
     size_t n_watch;
@@ -738,7 +741,9 @@ static void in_file_pass(in_rt *r)
 static void in_file_step(in_rt *r)
 {
     const st_input *in = r->in;
-    for (int rounds = 0; rounds < 64; rounds++) {
+    bool busy = !in->realtime && r->pr->c->yield_until > mono_ms();
+    unsigned limit = st_replay_limit(busy);
+    for (unsigned rounds = 0; rounds < limit; rounds++) {
         if (r->fpos >= r->flen) {
             free(r->fbuf);
             r->fbuf = malloc(8192);
@@ -803,7 +808,7 @@ static void in_file_step(in_rt *r)
         }
     }
     r->next = 2;
-    timer_in(r->timer, 0);
+    timer_in(r->timer, busy ? 2 : 0);
 }
 
 static void in_connect(in_rt *r)
@@ -1132,11 +1137,32 @@ static void route_raw(void *arg, const uint8_t *f, size_t n)
     if (pr->raw) bcast_send(pr->raw, f, n, nullptr);
 }
 
+/* Les travaux de fond des autres chaînes partagent la même boucle. */
+static void background_budget(pipe_rt *pr)
+{
+    st_chaines *c = pr->c;
+    uint64_t now = mono_ms(), oldest;
+    bool late = false;
+    for (size_t j = 0; !late && j < pr->p->n_outputs; j++) {
+        const out_rt *o = &pr->outs[j];
+        if (o->o->kind == ST_OUT_NTRIP || o->o->kind == ST_OUT_SERIAL)
+            late = o->fr.late_since || (o->sub && bsub_oldest(o->sub, &oldest) &&
+                                        now > oldest && now - oldest >= 250);
+        for (const client *k = o->clients; !late && k; k = k->next)
+            late = k->fr.late_since || (k->sub && bsub_oldest(k->sub, &oldest) &&
+                                        now > oldest && now - oldest >= 250);
+    }
+    if (st_priority_tick(&pr->priority, now, late)) c->yield_until = now + 1100;
+    for (size_t j = 0; j < pr->p->n_outputs; j++)
+        if (pr->outs[j].rt) st_rinex_task_pressure(pr->outs[j].rt, now < c->yield_until);
+}
+
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     pipe_rt *pr = arg;
+    background_budget(pr);
     uint64_t sw = pr->ps->switches;
     if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     note_switch(pr, sw);
