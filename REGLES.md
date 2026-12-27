@@ -73,7 +73,7 @@ avec l'AGPL-3.0 (BSD, MIT, Apache-2.0…), mention de copyright gardée, inscrit
 - **Aucun secret dans le dépôt** : mots de passe, clés, jetons et `.env` restent en dehors.
 - **Données personnelles** : RGPD par défaut ; toute conservation plus longue est un réglage de
   l'administrateur, désactivé par défaut.
-- Ce dépôt est **privé** : rien n'est publié sans l'accord du propriétaire.
+- Ce dépôt est **public**. Toute publication nécessite l’accord du propriétaire.
 
 ## 7. Compte rendu
 
