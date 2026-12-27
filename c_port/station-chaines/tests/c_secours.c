@@ -197,6 +197,37 @@ static void c_meme_antenne(void)
     fermer(&b);
 }
 
+/* À la seconde 5 le principal a expiré. Sur le secours, la trame
+ * précédente fermait son époque ou en était seulement un fragment. */
+enum handoff { ONE, MULTIPLE, PARTIAL, RECONNECTED, TICK };
+static bool premiere_epoque(enum handoff mode)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    uint8_t f[64];
+    size_t n = msm(GPS, ID_A, 100000000, false, f, sizeof f);
+    bool ok = n && st_router_input(b.r, 0, 1, f, n, T0);
+    n = msm(GPS, ID_V, mode == PARTIAL ? 100005000 : 100004000, mode == PARTIAL, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, 1, f, n, T0 + 4000);
+    if (mode == TICK) ok = ok && st_router_tick(b.r, T0 + 5000);
+    b.v = (vu_t){0};
+    uint64_t session = mode == RECONNECTED ? 2 : 1;
+    n = msm(GPS, ID_V, 100005000, mode == MULTIPLE, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 5001);
+    if (mode == MULTIPLE) {
+        n = msm(GPS, ID_V, 100005000, false, f, sizeof f);
+        ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 5002);
+    }
+    int expected = mode == PARTIAL || mode == RECONNECTED ? 0 : mode == MULTIPLE ? 2 : 1;
+    ok = ok && b.ps.has_active_input && b.ps.active_input == 1 && b.v.gps_v == expected &&
+         !b.v.gps_a && !b.v.faux;
+    n = msm(GPS, ID_V, 100006000, false, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 6000) &&
+         b.v.gps_v == expected + 1 && !b.v.faux;
+    fermer(&b);
+    return ok;
+}
+
 /* Station démarrée sans A : la première trame de V part déjà sous l'identifiant du secours. */
 static void c_depart_sur_secours(void)
 {
@@ -221,5 +252,10 @@ void c_secours(void)
     c_secours_direct();
     c_meme_antenne();
     c_depart_sur_secours();
+    CHECK("bascule sur une époque complète", premiere_epoque(ONE));
+    CHECK("bascule sur le début d'une époque à deux trames", premiere_epoque(MULTIPLE));
+    CHECK("bascule en cours d'époque, aucun fragment isolé", premiere_epoque(PARTIAL));
+    CHECK("bascule après changement de connexion", premiere_epoque(RECONNECTED));
+    CHECK("bascule par la minuterie", premiere_epoque(TICK));
     st_mode_herite_set(true);
 }
