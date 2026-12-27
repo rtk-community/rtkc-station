@@ -569,6 +569,55 @@ typedef struct {
     st_station_rewrite st; /* déclaration de l'autre chaîne (chaînes empruntées à la configuration) */
 } alt_proc;
 
+/* Une position, une description d'antenne, le récepteur et les biais GLONASS.
+ * Ne jamais conserver les observations pour une reconnexion. */
+typedef struct {
+    gc_frame frame;
+    int64_t at;
+    uint64_t connection;
+} reference;
+
+static int slot(uint16_t t)
+{
+    switch (t) {
+    case 1005: case 1006: return 0;
+    case 1007: case 1008: return 1;
+    case 1033: return 2;
+    case 1230: return 3;
+    default: return -1;
+    }
+}
+
+static uint16_t station_of(const uint8_t *f) { return (uint16_t)((f[4] & 15) * 256 + f[5]); }
+
+static void remember(reference *refs, const uint8_t *f, size_t n, int64_t now, uint64_t connection)
+{
+    if (n < 10 || n > GC_MAX_FRAME) return;
+    uint16_t t = gc_frame_msg_type(f, n);
+    int index = slot(t);
+    if (index < 0 || !refs || gc_crc24q(f, n)) return;
+    gc_station_position pos;
+    gc_receiver_info info;
+    gc_glonass_bias bias;
+    if ((index == 0 && gc_decode_1005(f + 3, n - 6, &pos) != GC_OK) ||
+        (index == 2 && gc_decode_1033(f + 3, n - 6, &info) != GC_OK) ||
+        (index == 3 && gc_decode_1230(f + 3, n - 6, &bias) != GC_OK)) return;
+    if (index == 1) {
+        size_t end = 8u + f[6];
+        if (end > n - 3 || (t == 1008 && (end >= n - 3 || end + 1 + f[end] != n - 3))) return;
+    }
+    reference *v = refs + index;
+    v->at = now;
+    v->connection = connection;
+    v->frame.len = n;
+    memcpy(v->frame.raw, f, n);
+}
+
+static bool recent_ref(const reference *v, int64_t now)
+{
+    return v->frame.len && now >= v->at && now - v->at <= 300000;
+}
+
 struct st_router {
     const st_pipeline *p;
     st_pipeline_status *ps;
@@ -596,6 +645,11 @@ struct st_router {
     uint32_t missing[16];
     st_selector sel;
     st_eph_seen eph;
+    reference *early; /* reçues avant sélection, par entrée */
+    reference refs[ST_REFERENCES];
+    bool has_id;
+    uint16_t id;
+    int64_t obs_at;
     st_type_stat *types;
     size_t n_types, cap_types;
     bool has_auto;
@@ -701,10 +755,29 @@ static bool note_type(st_router *r, uint16_t t, int64_t now)
     return true;
 }
 
+const gc_frame *st_router_reference(const st_router *r, size_t index, int64_t now)
+{
+    if (r->herite || !r->has_id || !r->sel.has_active || index >= ST_REFERENCES ||
+        now < r->obs_at || now - r->obs_at > 30000) return nullptr;
+    const reference *v = r->refs + index;
+    return recent_ref(v, now) && station_of(v->frame.raw) == r->id ? &v->frame : nullptr;
+}
+
 static bool emit_one(st_router *r, st_out_frame *o, int64_t now)
 {
     r->ps->frames_out++;
-    bool ok = note_type(r, o->msg_type, now);
+    uint16_t type = r->herite ? o->msg_type : gc_frame_msg_type(o->frame, o->len);
+    if (!r->herite) {
+        if (st_is_observation(type) && o->len >= 9) {
+            uint16_t id = station_of(o->frame);
+            if (r->has_id && r->id != id) memset(r->refs, 0, sizeof r->refs);
+            r->id = id;
+            r->has_id = true;
+            r->obs_at = now;
+        }
+        remember(r->refs, o->frame, o->len, now, 0);
+    }
+    bool ok = note_type(r, type, now);
     r->emit(r->arg, o->frame, o->len);
     free(o->frame);
     o->frame = nullptr;
@@ -789,6 +862,19 @@ static bool process(st_router *r, st_processor *pr, const uint8_t *f, size_t n, 
     return ok;
 }
 
+/* Les références configurées peuvent déjà avoir été reçues dans le même lot
+ * que la première observation. Compléter uniquement au moment de s'abonner. */
+void st_router_prime(st_router *r, int64_t now)
+{
+    if (r->herite || !r->sel.has_active || !r->has_id) return;
+    st_processor *pr = current_proc(r);
+    st_out_frame refs[3] = {0};
+    size_t nr = st_processor_tick(pr, now, &r->pst, refs);
+    r->emetteur = pr;
+    for (size_t j = 0; j < nr; j++) (void)emit_one(r, &refs[j], now);
+    sync(r);
+}
+
 static void set_inputs(st_router *r)
 {
     size_t k = r->sel.has_active ? r->sel.active : 0;
@@ -818,6 +904,13 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
     st_sky_new(&r->sky, has_e ? e : nullptr);
     r->proc = st_processor_new(p->has_station ? &p->station : nullptr, p->drop_types, p->n_drop, p->keep_types,
                                p->n_keep);
+    for (size_t i = 0; !r->herite && i < p->n_outputs; i++) {
+        const st_output *o = p->outputs + i;
+        if ((o->kind == ST_OUT_NTRIP || o->kind == ST_OUT_NTRIP_CASTER) && st_output_enabled(o)) {
+            r->early = calloc(p->n_inputs, ST_REFERENCES * sizeof *r->early);
+            break;
+        }
+    }
     r->is_chain = calloc(p->n_inputs + 1, sizeof *r->is_chain);
     r->rank = calloc(p->n_inputs + 1, sizeof *r->rank);
     r->alt = calloc(p->n_inputs + 1, sizeof *r->alt);
@@ -891,6 +984,7 @@ void st_router_free(st_router *r)
     for (size_t k = 0; k < r->n_alt; k++) st_processor_free(r->alt[k].proc);
     free(r->alt);
     free(r->is_chain);
+    free(r->early);
     free(r->rank);
     st_sky_free(&r->sky);
     st_completer_free(&r->comp);
@@ -919,6 +1013,8 @@ static void reset_source(st_router *r)
     (void)flush_tail(r, false);
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
+    r->has_id = false;
+    memset(r->refs, 0, sizeof r->refs);
     r->ps->has_msm_station_id = false;
     if (r->has_complete) st_completer_reset_source(&r->comp);
 }
@@ -955,6 +1051,8 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     if (!r->herite && r->n_receivers > 1 && st_is_observation(t))
         measure(&r->sel, (size_t)r->rank[idx], connection, pl, pn, now, mono);
     st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, mono, &switched);
+    reference *early = r->early ? r->early + idx * ST_REFERENCES : nullptr;
+    if (k == ST_ROUTE_STANDBY) remember(early, raw, n, now, connection);
     if (k == ST_ROUTE_EMIT) {
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
@@ -967,8 +1065,24 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
             r->ps->has_autonomous = false;
             r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
+            r->has_id = false;
+            memset(r->refs, 0, sizeof r->refs);
             st_eph_seen_clear(&r->eph);
             if (r->has_complete) st_completer_reset_source(&r->comp);
+        }
+        bool first_obs = !r->herite && !r->has_id && st_is_observation(t) && n >= 9;
+        if (early && first_obs) {
+            for (size_t j = 0; j < ST_REFERENCES; j++) {
+                reference *v = early + j;
+                if (recent_ref(v, now) && v->connection == connection && station_of(v->frame.raw) == station_of(raw)) {
+                    if (!r->is_chain[idx]) {
+                        r->raw(r->arg, v->frame.raw, v->frame.len);
+                        note_announced(r, v->frame.raw, v->frame.len, now);
+                    }
+                    ok = process(r, pr, v->frame.raw, v->frame.len, now) && ok;
+                }
+                v->frame.len = 0;
+            }
         }
         if (!r->is_chain[idx]) {
             r->raw(r->arg, raw, n);

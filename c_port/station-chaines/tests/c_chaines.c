@@ -236,6 +236,42 @@ static void rc_tick(evutil_socket_t fd, short what, void *arg)
     if (t->waited || t->step > 200) event_base_loopbreak(t->base);
 }
 
+void c_vigie_reprise(void);
+
+static void c_position_initiale(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.station]\n"
+                               "station_id=7\necef=[6378137.0,0.0,0.0]\nantenna_height_m=0.25\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n"
+                               "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:8\"\nmountpoint=\"B\"\n";
+    st_config cfg;
+    st_mode_herite_set(false);
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("références, configuration", ok);
+    if (!ok) goto end;
+    st_pipeline_status ps = {.id = "base"};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, sink, sink, nullptr);
+    CHECK("références, routeur", r);
+    if (r) {
+        uint8_t f[64], pl[22] = {0x3e, 0xd0, 7};
+        size_t n;
+        CHECK("références, position avant MSM", gc_encode_frame(pl, 19, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 1000));
+        pl[0] = 0x43; pl[1] = 0x20;
+        CHECK("références, activation", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 1010));
+        CHECK("références, type réellement émis", ps.n_types == 2 && ps.types[0].type == 1006 && ps.rewritten);
+        CHECK("références, disponible", st_router_reference(r, 0, 1011));
+        CHECK("références, silence", !st_router_reference(r, 0, 31011));
+        CHECK("références, autre connexion", st_router_input(r, 0, 2, f, n, 1020) &&
+              !st_router_reference(r, 0, 1020));
+        st_router_free(r);
+    }
+    st_config_free(&cfg);
+end:
+    st_mode_herite_set(true);
+}
+
 static void c_reconnect(void)
 {
     char dir[] = "/tmp/c-chaines-relance-XXXXXX";
@@ -590,6 +626,8 @@ void run_c_specific(void)
     c_rtcm_sortie();
     c_secours();
     c_octets_nuls();
+    c_position_initiale();
+    c_vigie_reprise();
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
