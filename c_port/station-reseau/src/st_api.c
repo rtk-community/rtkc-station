@@ -124,6 +124,8 @@ struct st_api {
     size_t deferred;           /* réponses différées en cours */
     st_api_exit_fn exit_fn;    /* `lifecycle::exit` (nullptr : aucune sortie) */
     void *exit_arg;
+    struct event *restart_ev;  /* relance demandée, dans 2 s ; libérée avec l'API */
+    const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
     bool pairing_busy;         /* appel au hub de la démarche en cours (`try_lock` refusé) */
     st_vigie *vigie;           /* données Vigie propres au C (st_vigie.h) */
@@ -3936,6 +3938,7 @@ void st_api_free(st_api *a)
     st_sd_free(a->sd);
     st_online_free(a->online);
     if (a->upd_exit) event_free(a->upd_exit);
+    if (a->restart_ev) event_free(a->restart_ev);
     st_maint_free(a->maint);
     st_login_free(a->login);
     st_sessions_free(&a->sessions);

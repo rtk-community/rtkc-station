@@ -627,7 +627,7 @@ static int hex_digit(uint8_t c)
 
 /* Deux phrases distinctes dans le flux, pas deux lectures de la même
  * phrase. L'analyse générale st_sniff_buf reste celle de l'oracle. */
-static size_t valid_nmea(const uint8_t *b, size_t n)
+size_t st_hotplug_valid_nmea(const uint8_t *b, size_t n)
 {
     size_t count = 0;
     for (size_t i = 0; i < n; ++i) {
@@ -656,7 +656,7 @@ static void classify(st_hotplug *h, bool eof)
         probe_error(h, "lecture", ENOMEM);
         return;
     }
-    if (h->initial) s.nmea_sentences = valid_nmea(h->buf, h->blen);
+    if (h->initial) s.nmea_sentences = st_hotplug_valid_nmea(h->buf, h->blen);
     bool usable;
     const char *format = st_hotplug_classify(&s, &usable);
     if (format || !h->extended) h->last = s;

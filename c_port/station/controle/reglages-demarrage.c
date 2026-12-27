@@ -131,13 +131,30 @@ int main(void)
     load(&cfg);
     CHECK(cfg.pipelines[0].n_inputs == 2 && st_config_receivers(&cfg) == 3);
     cfg.pipelines[0].inputs[1].kind = ST_IN_SERIAL;
+    CHECK(st_config_receivers(&cfg) == 4); /* deux récepteurs dans la même chaîne */
+    cfg.pipelines[0].inputs[1].role = ST_ROLE_EPHEMERIS;
     CHECK(st_config_receivers(&cfg) == 3);
-    cfg.pipelines[0].inputs[1].kind = ST_IN_NTRIP;
     st_config_free(&cfg);
     apply(RECEIVER("d", "essai-4"), nullptr, nullptr);
     apply(RECEIVER("e", "essai-5"), nullptr, "quatre récepteurs");
     load(&cfg);
     CHECK(st_config_receivers(&cfg) == 4 && cfg.pipelines[0].inputs[1].kind == ST_IN_NTRIP);
+    st_config_free(&cfg);
+
+    /* Une Station déjà au-delà de quatre démarre et garde ses réglages.
+     * Seul l'ajout d'un récepteur de plus est refusé. */
+    create("station.toml", "version = 1\n[[pipeline]]\nid='a'\n"
+           "[[pipeline.input]]\nkind='serial'\ndevice='essai-1'\n[[pipeline.input]]\nkind='serial'\ndevice='essai-2'\n"
+           "[[pipeline.input]]\nkind='serial'\ndevice='essai-3'\n[[pipeline]]\nid='b'\n"
+           "[[pipeline.input]]\nkind='serial'\ndevice='essai-4'\n[[pipeline.input]]\nkind='serial'\ndevice='essai-5'\n");
+    load(&cfg);
+    CHECK(st_config_receivers(&cfg) == 5 && st_config_validate(&cfg, ST_MODE_PRO, &err) == ST_VALID_OK);
+    ge_ds_free(&err);
+    st_config_free(&cfg);
+    apply(RECEIVER("c", "essai-6"), nullptr, "quatre récepteurs");
+    apply("{\"op\":\"station_name\",\"name\":\"Banc\"}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(st_config_receivers(&cfg) == 5);
     st_config_free(&cfg);
 
     /* Ajout manuel du premier récepteur, sans ouvrir de connexion. */
