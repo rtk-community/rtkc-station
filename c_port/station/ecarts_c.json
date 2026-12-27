@@ -375,7 +375,7 @@
    "bancs": ["alertes"],
    "genre": "écart voulu",
    "nom": "adresses absentes des erreurs d’envoi",
-   "raison": "Les adresses ntfy et webhook peuvent contenir un secret. Seule la destination est retirée des erreurs dans le journal et le dernier échec. La cause, le canal, les réglages et les réponses HTTP restent comparés intégralement.",
+   "raison": "Les adresses ntfy et webhook peuvent contenir un secret. Le journal et le dernier échec omettent l’adresse et le corps de la réponse qui peut la répéter. Le banc vérifie les réponses Rust exactes, les canaux, les statuts et les réglages.",
    "source": "station-reseau/banc/alertes.py, sans_adresses et station-reseau/banc/alertes_fiables.py, adresses"
   },
   {
