@@ -466,6 +466,68 @@ static bool position_recente(void)
     return ok;
 }
 
+/* L'entrée choisie et les observations effectivement sorties doivent concorder.
+ * Les identifiants reçus sont identiques, le routeur ajoute le rang de l'entrée. */
+typedef struct {
+    unsigned sent[3];
+    int64_t now, age;
+    bool bad;
+} progression;
+
+static void emitted(void *arg, const uint8_t *f, size_t n)
+{
+    progression *b = arg;
+    gc_msm_header h;
+    if (n < 6 || gc_crc24q(f, n) || gc_decode_msm_header(f + 3, n - 6, &h) != GC_OK ||
+        h.station_id < ID_A || h.station_id > ID_A + 2 ||
+        gc_latency_ms(&h.epoch, b->now, &b->age) != GC_OK) {
+        b->bad = true;
+        return;
+    }
+    b->sent[h.station_id - ID_A]++;
+}
+
+enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS };
+
+static bool verifier_progression(enum situation cas)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r && cfg.pipelines->failover_after_s == 10;
+    for (int s = 0; ok && s <= 185; s++) {
+        int a = cas == MINUTE ? s - s % 60 : (s < 5 ? s : 4);
+        if (cas == RATTRAPAGE && s >= 65) a = s < 120 ? s - 60 : s;
+        const int times[] = {a, cas == TROIS || cas == SANS_FRAIS ? s - 60 : s, s};
+        for (size_t i = 0; i < (cas == TROIS ? 3u : 2u); i++) {
+            uint8_t f[64];
+            uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + times[i] * 1000);
+            size_t n = msm(GPS, ID_A, tow, false, f, sizeof f);
+            b.now = T0 + s * 1000 + (int64_t)i * 10;
+            uint64_t session = cas == RATTRAPAGE && !i && s >= 65 ? 2 : 1;
+            ok = ok && n && st_router_input(r, i, session, f, n, b.now);
+            if (cas == MINUTE || cas == SANS_FRAIS) ok = ok && ps.has_active_input && !ps.active_input;
+            if (cas == RATTRAPAGE && s >= 20 && s < 120) ok = ok && ps.active_input == 1;
+            if (cas == TROIS && s >= 20) ok = ok && ps.active_input == 2;
+        }
+        ok = ok && st_router_tick(r, b.now + 10) && ps.has_active_input && !b.bad;
+        if ((cas == RATTRAPAGE || cas == TROIS) && s >= 20) ok = ok && b.age <= 20;
+    }
+    if (cas == TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 160;
+    else if (cas == RATTRAPAGE) ok = ok && b.sent[1] >= 90 && b.sent[0] >= 50 && !ps.active_input;
+    else ok = ok && b.sent[0] == 186 && !b.sent[1];
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
@@ -480,6 +542,10 @@ void c_secours(void)
     CHECK("décalage explicite conservé", secours_pco("antenna=\"TYPE-A\"\necef=[6378137.0,0.0,0.0]\n"
           "antenna_pco_l1_neu_mm=[0.0,0.0,35.0]", 35, true));
     c_meme_antenne();
+    CHECK("cadence inconnue puis minute, délai par défaut", verifier_progression(MINUTE));
+    CHECK("reconnexion en retard puis mesures courantes", verifier_progression(RATTRAPAGE));
+    CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
+    CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
     CHECK("primaire figé reconnecté", sans_retour(false));
     CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
     CHECK("secours frais malgré un flux figé", scenario(0, true, true));
