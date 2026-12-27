@@ -56,7 +56,7 @@ bool st_closes_epoch(const uint8_t *payload, size_t n)
 /* Les octets continuent parfois alors que le temps des mesures ne progresse
  * plus. Une horloge douteuse ou un flux non MSM ne permettent pas de conclure. */
 typedef struct st_progress {
-    int64_t epoch, advanced, interval, observed;
+    int64_t epoch, advanced, interval, observed, age;
     uint64_t connection;
     unsigned repeats, resumed;
     bool valid, progressing, frozen;
@@ -93,13 +93,15 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     int64_t gap = mono - v->advanced;
     if (epoch > v->epoch) {
         if (v->frozen) {
-            /* Une époque isolée ne prouve pas la reprise. */
-            v->resumed = gap < s->failover_ms ? v->resumed + 1 : 1;
+            /* Une époque isolée ne prouve pas la reprise, une file en retard
+             * qui défile à vitesse normale non plus. */
+            v->resumed = age >= 5000 ? 0 : gap < s->failover_ms ? v->resumed + 1 : 1;
             if (v->resumed >= 3) {
                 v->frozen = false;
                 s->alive_since[i] = mono;
             }
         } else if (gap > v->interval) v->interval = gap;
+        v->age = age;
         v->progressing = age < 5000;
         v->advanced = mono;
         v->epoch = epoch;
@@ -108,7 +110,9 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
         /* Nécessite des fins d'époque répétées. Ne pas traiter les fragments
          * d'une même mesure ou un simple silence comme un blocage. */
         if (v->repeats < 3) v->repeats++;
-        if (v->repeats >= 3 && gap >= 5000 && gap >= s->failover_ms &&
+        /* Avant la première avancée, la cadence reste inconnue : attendre plus
+         * d'une minute avant de conclure. */
+        if (v->repeats >= 3 && gap >= (v->interval ? 5000 : 90000) && gap >= s->failover_ms &&
             gap / 4 >= v->interval && age >= 5000) {
             v->frozen = true;
             v->resumed = 0;
@@ -142,6 +146,21 @@ void st_selector_free(st_selector *s)
     s->last_obs = s->alive_since = nullptr;
 }
 
+static bool fresh(const st_selector *s, size_t i, int64_t now)
+{
+    const st_progress *v = &s->progress[i];
+    if (!v->progressing || v->frozen || now < v->advanced) return false;
+    int64_t elapsed = now - v->advanced;
+    return elapsed < s->failover_ms && elapsed <= 2000 && v->age + elapsed < 5000;
+}
+
+static bool has_fresh(const st_selector *s, int64_t now)
+{
+    for (size_t i = 0; i < s->n; i++)
+        if (fresh(s, i, now)) return true;
+    return false;
+}
+
 static bool alive(const st_selector *s, size_t i, int64_t now) {
     if (s->progress[i].frozen) {
         /* Une fois sur le secours, ne pas revenir vers une mesure figée tant
@@ -149,11 +168,7 @@ static bool alive(const st_selector *s, size_t i, int64_t now) {
         size_t a = s->active;
         if (s->has_active && a != i && !s->progress[a].frozen && now >= s->last_obs[a] &&
             now - s->last_obs[a] < s->failover_ms) return false;
-        for (size_t j = 0; j < s->n; j++) {
-            const st_progress *other = &s->progress[j];
-            if (other->progressing && !other->frozen && now >= other->advanced &&
-                now - other->advanced <= 2000 && now - other->advanced < s->failover_ms) return false;
-        }
+        if (has_fresh(s, now)) return false;
     }
     /* Une observation datée d'avant une remise à l'heure ne garde pas la priorité. */
     return now >= s->last_obs[i] && now - s->last_obs[i] < s->failover_ms;
@@ -163,8 +178,13 @@ static bool alive(const st_selector *s, size_t i, int64_t now) {
 static bool desired(const st_selector *s, int64_t now, size_t *out)
 {
     bool active_alive = s->has_active && alive(s, s->active, now);
+    /* Si le gel justifie de passer outre une priorité, seuls les secours
+     * qui en apportent la preuve sont candidats. Garder l'ordre à fraîcheur
+     * égale et la sélection habituelle en l'absence de mesure fraîche. */
+    bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
     for (size_t i = 0; i < s->n; i++) {
-        if (!alive(s, i, now)) continue;
+        if (!require_fresh && s->progress[i].frozen) require_fresh = has_fresh(s, now);
+        if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;
             return true;
@@ -789,7 +809,15 @@ static bool emit_one(st_router *r, st_out_frame *o, int64_t now)
     if (!r->herite) {
         if (st_is_observation(type) && o->len >= 9) {
             uint16_t id = station_of(o->frame);
-            if (r->has_id && r->id != id) memset(r->refs, 0, sizeof r->refs);
+            if (r->has_id && r->id != id) {
+                /* La nouvelle base peut annoncer ses références avant son
+                 * premier MSM. Un changement de source ou de connexion vide
+                 * déjà tout le cache dans st_router_input_mono. */
+                for (size_t j = 0; j < ST_REFERENCES; j++) {
+                    gc_frame *f = &r->refs[j].frame;
+                    if (f->len && station_of(f->raw) != id) f->len = 0;
+                }
+            }
             r->id = id;
             r->has_id = true;
             r->obs_at = now;
