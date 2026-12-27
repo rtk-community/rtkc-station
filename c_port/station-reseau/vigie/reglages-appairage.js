@@ -20,6 +20,36 @@
   });
   var T = {
     fr: {
+      acces: "Accès refusé par le hub", reprendre: "Relier de nouveau",
+      arretSuppression: "Abandonner arrête la reprise automatique de cette demande.",
+      arret: "Abandonner arrête la reprise automatique. Pour reprendre, choisissez « Relier de nouveau ».",
+      confirmerArret: "Arrêter la reprise automatique ? Vous devrez choisir « Relier de nouveau » pour la reprendre.",
+      motifs: {
+        clock: "En attente de la synchronisation de l’heure de la Station.",
+        receiver_absent: "Récepteur débranché, la demande reprendra à son retour.",
+        serial_wait: "La Station attend le numéro de série du récepteur.",
+        serial_changed: "Le numéro de série du récepteur a changé. Vérifiez le récepteur avant de le relier.",
+        receiver_missing: "Ce récepteur ne figure plus dans les réglages de la Station.",
+        settings_changed: "Les réglages ont changé. La Station reprend la demande avec les réglages actuels.",
+        settings_conflict: "Les réglages ont changé après l’accord du hub. Vérifiez-les avant de recommencer.",
+        opening: "Connexion au hub…", retry: "Hub injoignable. La Station réessaiera automatiquement.",
+        busy: "Le hub est occupé. La Station réessaiera automatiquement.",
+        rate_limit: "Le hub demande de patienter avant le prochain essai.",
+        interrupted: "Échange interrompu. La Station va réessayer.",
+        expired: "Demande expirée.", identity: "Vérifiez l’identité du hub auprès de l’exploitant.",
+        signature: "Signature refusée. Vérifiez l’heure et la clé de la Station.",
+        https: "Vérifiez l’adresse et le port HTTPS des Stations avec l’exploitant.",
+        bad_reply: "La Station ne peut pas lire la réponse du hub.",
+        writing: "La Station termine un autre enregistrement.",
+        settings_unreadable: "Réglages momentanément illisibles. La Station va réessayer.",
+        storage: "La Station ne peut pas enregistrer la liaison. Vérifiez l’espace disponible et les droits d’écriture.",
+        key_missing: "La clé de la Station est absente. La demande n’a pas pu reprendre. Les liaisons existantes sont conservées.",
+        key_invalid: "La clé de la Station est absente ou illisible. La demande n’a pas pu reprendre. Les liaisons existantes sont conservées.",
+        renewal_delay: "La Station attend avant de renouveler la demande. Elle peut faire une demande par heure.",
+        reopening: "La Station renouvelle la demande.",
+        confirmation_failed: "Confirmation refusée par le hub. Vérifiez la liaison avec son administrateur.",
+        refused: "Demande refusée par l’administrateur du hub.", cancelled: "Demande annulée."
+      },
       h1: "Appairage avec le hub", sous: "La Station envoie la demande. L’administrateur du hub clique sur « Accepter ».",
       cAttente: "En attente de l'administrateur", cDebut: function (n) { return "Récepteur " + n + " pas encore relié"; },
       cExpire: "Demande expirée", cRelies: function (n) { return n > 1 ? n + " récepteurs reliés" : "1 récepteur relié"; },
@@ -60,6 +90,36 @@
       avec: "Relier aussi dans la même demande", confirmer: function (x) { return "Confirmer : " + x + " ?"; }, connexion: "Connectez-vous pour voir et suivre une demande en cours."
     },
     en: {
+      acces: "Access denied by the hub", reprendre: "Link again",
+      arretSuppression: "Cancelling stops automatic retries for this request.",
+      arret: "Cancelling stops automatic retries. To resume, choose “Link again”.",
+      confirmerArret: "Stop automatic retries? You will need to choose “Link again” to resume.",
+      motifs: {
+        clock: "Waiting for the Station clock to synchronise.",
+        receiver_absent: "Receiver disconnected. The request will resume when it reconnects.",
+        serial_wait: "Waiting for the receiver’s serial number.",
+        serial_changed: "The receiver’s serial number has changed. Check the receiver before linking it.",
+        receiver_missing: "This receiver is no longer in the Station settings.",
+        settings_changed: "Settings have changed. The Station is resuming the request with the current settings.",
+        settings_conflict: "The settings changed after the hub gave its approval. Check them before trying again.",
+        opening: "Connecting to the hub…", retry: "Hub unreachable. The Station will retry automatically.",
+        busy: "The hub is busy. The Station will retry automatically.",
+        rate_limit: "The hub has asked the Station to wait before trying again.",
+        interrupted: "Connection interrupted. The Station will retry.",
+        expired: "Request expired.", identity: "Check the identity of the hub with the operator.",
+        signature: "Signature rejected. Check the Station clock and key.",
+        https: "Check the hub address and HTTPS port for Stations with the operator.",
+        bad_reply: "The Station cannot read the response from the hub.",
+        writing: "The Station is finishing another save.",
+        settings_unreadable: "The Station cannot read its settings right now. It will retry.",
+        storage: "The Station cannot save the link. Check available space and write permissions.",
+        key_missing: "The Station key is missing. The request could not resume. Existing links have been kept.",
+        key_invalid: "The Station key is missing or unreadable. The request could not resume. Existing links have been kept.",
+        renewal_delay: "The Station is waiting to renew the request. It can send one request per hour.",
+        reopening: "The Station is renewing the request.",
+        confirmation_failed: "The hub rejected the confirmation. Check the link with its administrator.",
+        refused: "The hub administrator refused the request.", cancelled: "Request cancelled."
+      },
       h1: "Pairing with the hub", sous: "The station sends a request. The hub administrator clicks “Accept”.",
       cAttente: "Waiting for the administrator", cDebut: function (n) { return "Receiver " + n + " not linked yet"; },
       cExpire: "Request expired", cRelies: function (n) { return n > 1 ? n + " receivers linked" : "1 receiver linked"; },
@@ -120,13 +180,40 @@
   }
   // Ne pas substituer l’adresse ni perdre un port HTTPS explicite (y compris 443).
   // La Station assure la validation finale du nom et du certificat.
-  function adresse(valeur) {
+  function adresse(valeur, memorisee) {
     var m = /^(?:https:\/\/)?([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::([0-9]{1,5}))?\/?$/i.exec(String(valeur || "").trim());
     if (!m) return "";
-    var port = m[2] ? Number(m[2]) : 8443;
+    // Une ancienne URL HTTPS enregistrée sans port désigne le port standard.
+    var port = m[2] ? Number(m[2]) : memorisee ? 443 : 8443;
     return port > 0 && port <= 65535 ? "https://" + m[1] + ":" + port : "";
   }
   function hubHote(u) { return String(u || "").replace(/^https?:\/\//i, "").replace(/\/$/, ""); }
+  function hoteMemorise(url) { return hubHote(adresse(url, true) || url); }
+  function motifService(t, f, defaut) {
+    var cle = f.message_code;
+    if (cle === "confirming") return t.confirmation;
+    if (Object.prototype.hasOwnProperty.call(t.motifs, cle)) return t.motifs[cle];
+    // Les versions antérieures et les erreurs locales peuvent encore fournir
+    // un texte en français seulement. Ne pas le recopier dans la page anglaise.
+    return t === T.fr && f.message || defaut;
+  }
+  function erreurLocale(lg, e) {
+    var t = T[lg];
+    if (e.statut === 429) return t.trop;
+    if (lg === "fr" || !e.statut || e.statut === 401) return VR.erreurTexte(lg, e);
+    var messages = {
+      hub_address_missing: t.saisie, hub_address_invalid: t.incorrecte,
+      pipeline_invalid: "Check that the selected receiver is connected.",
+      config_invalid: "Check the receivers and the Station settings.",
+      pairing_key: "Check the Station key and the identity of the hub.",
+      pairing_busy: "Another request is in progress. Try again shortly.",
+      pairing_exists: "Cancel the current request before sending a new one.",
+      replace_confirmation_required: "Confirm the replacement of the existing link.",
+      already_saved: t.confirmation, unavailable: "The pairing service is unavailable."
+    };
+    return Object.prototype.hasOwnProperty.call(messages, e.code) ? messages[e.code] :
+      motifService(t, { message_code: (e.corps || {}).message_code || e.code }, t.verifier);
+  }
   function actif(etape) { return ["pending", "waiting", "confirming", "confirmation_pending", "accepted"].includes(etape); }
   function disponible(d, q) {
     var p = ((d.status && d.status.pipelines) || []).find(function (x) { return x.id === q.id; });
@@ -134,12 +221,34 @@
     return q.enabled !== false && !(p && p.suspended) && (!entrees || !entrees.length ||
       entrees.some(function (e) { return e.state !== "absent" && e.state !== "disabled"; }));
   }
+  function hubsDe(statut) {
+    return Array.isArray(statut.hubs) && statut.hubs.length ? statut.hubs : statut.hub ? [statut.hub] : [];
+  }
+  function aRevoir(hubs) {
+    return hubs.filter(function (h) { return h.state === "starting" || h.state === "refused"; })
+      .map(function (h) { return h.pipeline + ":" + h.state; }).sort().join(",");
+  }
   function etat(d) {
     var rx = VR.recepteurs(d.page.set), pr = (d.page.rg || {}).pairing || {};
     var flow = pr.flow && Object.assign({}, pr.flow, d.page.poll);
     if (flow && !flow.state) flow.state = "pending";
     var s = { rx: rx, flow: flow, hubs: pr.hubs || [], previews: pr.previews || [] };
+    // Le service a arrêté la demande. Ne jamais reprendre sa cible sur
+    // le premier récepteur restant, même si la liste a changé entre deux lectures.
+    if (flow && flow.message_code === "receiver_missing") {
+      s.vue = "supprime";
+      return s;
+    }
     var lies = rx.filter(function (q) { return q.hub_link; });
+    var statut = d.page.statut || d.status || {};
+    var hubs = hubsDe(statut);
+    s.aRevoir = aRevoir(hubs);
+    // Plusieurs récepteurs peuvent joindre la même adresse avec des droits différents.
+    s.refus = lies.filter(function (q) {
+      return hubs.some(function (h) {
+        return h.state === "refused" && (h.pipeline === q.id || (!h.pipeline && hubs.length === 1 && lies.length === 1));
+      });
+    });
     var libres = rx.filter(function (q) { return !q.hub_link && disponible(d, q); });
     if (flow && flow.state !== "done") s.vue = flow.state;
     else if (!versDebut && (lies.length || flow)) s.vue = "relie";
@@ -150,6 +259,7 @@
     } else if (flow && flow.pipelines) {
       s.cible = rx.find(function (q) { return q.id === flow.pipelines[0]; });
     }
+    if (s.vue === "relie" && s.refus.length) s.cible = s.refus[0];
     s.cible = s.cible || lies[0] || rx[0];
     s.n = rx.indexOf(s.cible) + 1;
     return s;
@@ -204,12 +314,14 @@
   }
   function tableau(t, lg, d, s) {
     var ev = VR.etatHub(d.page.set, d.page.rgErreur);
-    if (ev) return VR.blocVide(ev, lg, d.page.rgErreur, "reglages-appairage.html", "c12");
+    if (ev) return VR.blocVide(ev, lg, lg === "fr" ? d.page.rgErreur : "", "reglages-appairage.html", "c12");
     var max = (d.vigie && d.vigie.max_receivers) || 4;
     var lignes = s.rx.map(function (q, i) {
       var courant = s.flow && (s.flow.pipelines || []).includes(q.id);
+      var refuse = s.refus.includes(q);
       var chip, quand = "—", act = "";
-      if (courant && actif(s.vue)) chip = VR.chipc("warn", t.attente);
+      if (refuse) chip = VR.chipc("err", t.acces);
+      else if (courant && actif(s.vue)) chip = VR.chipc("warn", t.attente);
       else if (courant && s.vue === "refused") chip = VR.chipc("err", t.refuseeT);
       else if (courant && s.vue === "expired") chip = VR.chipc("err", t.cExpire);
       else if (q.hub_link) {
@@ -218,7 +330,7 @@
       } else chip = VR.chipc("mut", t.pasReliee);
       if ((s.vue === "debut" || s.vue === "relie") && disponible(d, q) && (q.hub_link || q !== s.cible)) {
         act = '<a href="#" data-lien="' + esc(q.id) + '" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px">' +
-          esc(q.hub_link ? t.refaire : t.relierB) + "</a>";
+          esc(refuse ? t.reprendre : q.hub_link ? t.refaire : t.relierB) + "</a>";
       }
       return '<tr><td class="m">' + (i + 1) + "</td><td>" + esc(VR.libelle(d, q.id)) + '</td><td class="m">' + esc(baseDe(d, s, q)) + "</td><td>" + chip + '</td><td class="m">' + esc(quand) +
         "</td><td>" + act + "</td></tr>";
@@ -245,6 +357,18 @@
   }
   function contenu(lg, d, o) {
     var fr = lg === "fr", t = T[lg], s = etat(d), q = s.cible;
+    if (s.vue === "supprime") {
+      var absents = (s.flow.pipelines || []).filter(function (id) {
+        return !s.rx.some(function (x) { return x.id === id; });
+      });
+      var retrait = VR.panelHead("stop", t.erreur) +
+        '<p role="alert">' + esc(t.motifs.receiver_missing) + "</p>" +
+        (absents.length ? VR.kv(t.recepteur, absents.join(", ")) : "") +
+        (s.flow.automatic ? VR.p(t.arretSuppression, "margin:14px 0") : "") +
+        actions(VR.btn(t.abandonner, "x", envoi ? "off" : "sec", ' data-ra="annuler"'));
+      return VR.inks(VR.ph(t.h1, "", VR.chipc("err", t.erreur)) +
+        '<div class="g">' + VR.card("c12", retrait) + "</div>") + VR.zoneMessage();
+    }
     if (!q) return VigieVue.sansRecepteur(lg, t.h1);
     // Le raccourci ne démarre jamais une demande et ne masque pas un suivi en cours.
     if (viserRemplacement && s.vue === "relie" && q.hub_link && !envoi) {
@@ -256,17 +380,22 @@
     var nomRx = t.rx(s.n, VR.libelle(d, q.id));
     var chip, html = "", flow = s.flow || {};
     var url = flow.url || (confiance && confiance.url) || "";
+    var refuse = s.refus.some(function (x) { return x === q || (flow.pipelines || []).includes(x.id); });
+    var arret = flow.automatic ? VR.p(t.arret, "margin:14px 0;line-height:1.55") : "";
+    var abandon = flow.automatic ? t.abandonner : t.annuler;
     if (actif(s.vue)) {
-      var confirme = ["confirming", "confirmation_pending", "accepted"].includes(s.vue);
-      var attend = s.vue === "waiting";
-      var texte = confirme ? t.confirmation : attend ? (flow.message || t.attenteService) : t.recu;
+      var confirme = flow.saved === true || ["confirming", "confirmation_pending", "accepted"].includes(s.vue);
+      var attend = s.vue === "waiting" && !confirme;
+      var texte = attend ? motifService(t, flow, t.attenteService) : confirme ? t.confirmation : t.recu;
+      var suite = confirme && flow.message_code && flow.message_code !== "confirming" ? motifService(t, flow, "") : "";
+      if (suite) texte += " " + suite;
       var pv = preview(s, q.id);
       var ancien = flow.legacy === true && flow.code && s.vue === "pending";
       chip = VR.chipc("warn", confirme || attend ? t.enCours : t.cAttente);
       html = VR.card("c7", VR.panelHead("hub", t.enCours) + etape(texte) +
         (url ? VR.kv(t.hub, hubHote(url)) : "") + (attend ? "" : identite(t, flow)) +
         (ancien ? VR.p(t.ancien, "margin:12px 0") + code(t, flow.code, false) : "") +
-        (confirme ? "" : actions(VR.btn(t.annuler, "x", envoi ? "off" : "sec", ' data-ra="annuler"')))) +
+        (confirme ? "" : arret + actions(VR.btn(abandon, "x", envoi ? "off" : "sec", ' data-ra="annuler"')))) +
         VR.card("c5", VR.panelHead("clock", t.ou) + etapes(t, lg, [
           { s: attend ? "attente" : "fait", t: attend ? t.envoyer : t.e1 },
           { s: attend ? "" : confirme ? "fait" : "attente", t: t.e3 }, { s: confirme ? "attente" : "", t: t.e4 }
@@ -284,10 +413,10 @@
     } else if (s.vue === "ca_changed" || confiance) {
       chip = VR.chipc("err", t.erreur);
       html = VR.card("c12", VR.panelHead("stop", t.erreur) + '<p role="alert">' + esc(t.autorite) + "</p>" +
-        VR.kv(t.hub, hubHote(url)) + actions((url ? VR.btn(t.retablir, "retry", envoi ? "off" : "danger", ' data-ra="confiance"') : "") +
+        VR.kv(t.hub, hoteMemorise(url)) + arret + actions((url ? VR.btn(t.retablir, "retry", envoi ? "off" : "danger", ' data-ra="confiance"') : "") +
           VR.btn(t.abandonner, "x", envoi ? "off" : "sec", ' data-ra="annuler"')));
     } else if (s.vue === "debut") {
-      var hint = d.page.set.pairing_hint || {}, last = hubHote(hint.last || (hint.known || [])[0] || "");
+      var hint = d.page.set.pairing_hint || {}, last = hoteMemorise(hint.last || (hint.known || [])[0] || "");
       var etatEnvoi = envoi ? t.envoi : d.page.rgErreur ? t.inconnu : d.status && d.status.logged_in ? t.aucune : t.connexion;
       chip = VR.chipc("mut", q.hub_link ? t.reliee : t.cDebut(s.n));
       html = VR.card("c7", VR.panelHead("hub", s.rx.length > 1 ? nomRx : t.relier) + etape(etatEnvoi) +
@@ -301,30 +430,36 @@
       var mem = souvenir();
       var rappel = mem && mem.legacy === true && mem.code && li && li.legacy !== false && li.url === mem.url && mem.pipelines && mem.pipelines.includes(q.id);
       chip = VR.chipc("ok", n ? t.cRelies(n) : t.reliee);
-      html = VR.card("c7", VR.panelHead("check", t.relie(nomRx), dj ? jour(dj, lg) : "") +
-        etape(t.reliee + ".") + renommages(t, s) + identite(t, li || flow) +
-        (rappel ? VR.p(t.codeCompare(mem.code), "margin:12px 0") : "") +
+      html = VR.card("c7", (refuse ? VR.panelHead("stop", t.options(nomRx)) :
+        VR.panelHead("check", t.relie(nomRx), dj ? jour(dj, lg) : "") +
+        etape(t.reliee + ".") + renommages(t, s) + identite(t, li || flow)) +
+        (rappel && !refuse ? VR.p(t.codeCompare(mem.code), "margin:12px 0") : "") +
         VR.kv(t.hub, hubHote((li || {}).url || url) || "—") + VR.kv(t.baseL, baseDe(d, s, q)) +
         VR.kv(t.cle, li && li.token ? t.cleGardee : t.cleAucune) +
         VR.kv(t.empreinte, li && li.ca_sha256 ? li.ca_sha256.slice(0, 11) + "…" + li.ca_sha256.slice(-11) : t.aucuneAc) +
-        actions(VR.btn(t.refaire, "retry", "sec", ' data-ra="refaire"') + VR.btn(t.autreHub, "hub", "sec", ' data-ra="autre"'))) +
+        actions(VR.btn(refuse ? t.reprendre : t.refaire, "retry", refuse ? "pri" : "sec", ' data-ra="refaire"') + VR.btn(t.autreHub, "hub", "sec", ' data-ra="autre"'))) +
         VR.card("c5", VR.panelHead("user", t.peut, t.peutMeta) + (li ? VR.kv(t.d1, li.telemetry ? t.oui : t.non) + VR.kv(t.d2, li.reports ? t.oui : t.non) + VR.kv(t.d3, li.metadata ? t.oui : t.non) +
           VR.kv(t.d4, li.update ? t.oui : t.non) + VR.kv(t.d5, li.receiver_updates ? t.oui : t.non) : "") + VR.p(t.peutNote, "margin:12px 0 0;font-size:13px;color:var(--mut);line-height:1.5"));
     } else {
       var dec = flow.decision || {}, motif = dec.reason || flow.reason || dec.message || "";
       var refus = s.vue === "refused", expire = s.vue === "expired", annule = s.vue === "cancelled";
       var titre = refus ? t.parAdmin : expire ? t.cExpire : annule ? t.annulee : t.erreur;
-      var detail = refus ? (motif ? t.motif(motif) : t.sansMotif) : expire ? t.expTxt : annule ? "" : flow.message || t.verifier;
+      var detail = refus ? (motif ? t.motif(motif) : t.sansMotif) : expire ? t.expTxt : annule ? "" : motifService(t, flow, t.verifier);
       chip = VR.chipc("err", refus ? t.refuseeT : titre);
       html = VR.card("c12", VR.panelHead("stop", titre) + '<p role="alert" style="overflow-wrap:anywhere">' + esc(detail) + "</p>" +
-        champ(t, hubHote(url)) + (refus ? '<p><a class="repere-lien" href="reglages-station.html">' +
+        champ(t, hoteMemorise(url)) + (refus ? '<p><a class="repere-lien" href="reglages-station.html">' +
           (fr ? "Vérifier le nom de la station et du récepteur" : "Check the station and receiver names") + "</a></p>" : "") +
-        actions(VR.btn(t.relancer, "retry", envoi ? "off" : "pri", ' data-ra="relancer"') + VR.btn(t.abandonner, "x", envoi ? "off" : "sec", ' data-ra="annuler"')));
+        arret + actions(VR.btn(refuse || flow.automatic || flow.message_code === "key_invalid" ? t.reprendre : t.relancer, "retry", envoi ? "off" : "pri", ' data-ra="relancer"') + VR.btn(t.abandonner, "x", envoi ? "off" : "sec", ' data-ra="annuler"')));
+    }
+    var sous = t.sous;
+    if (refuse) {
+      sous = s.refus.map(function (x) { return t.rx(s.rx.indexOf(x) + 1, VR.libelle(d, x.id)); }).join(" • ");
+      chip = '<span data-acces-refuse>' + VR.chipc("err", t.acces) + "</span>";
     }
     var echec = echecDemande ? '<p class="p" role="alert">' +
       esc((fr ? "Demande non transmise à " : "Request not sent to ") + hubHote(echecDemande.url) + ". " +
-        (echecDemande.erreur.statut === 429 ? t.trop : VR.erreurTexte(lg, echecDemande.erreur))) + "</p>" : "";
-    var page = VR.ph(t.h1, t.sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
+        erreurLocale(lg, echecDemande.erreur)) + "</p>" : "";
+    var page = VR.ph(t.h1, sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
     return VR.inks(page) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d, s);
   }
 
@@ -343,10 +478,40 @@
     return h + "</div>";
   }
 
-  function suivre(s, d, o) {
+  function suspendre() {
     clearTimeout(suivi);
     rafraichir = null;
-    if (!s.flow || envoi || o.muet()) return;
+  }
+  // Une liaison peut être refusée juste après le redémarrage, ou la Station
+  // avoir repris la demande en arrière-plan. Ne redessiner que sur changement.
+  function surveillerAcces(s, o) {
+    var lecture = false;
+    function programmer() {
+      if (!document.hidden) suivi = setTimeout(verifier, s.aRevoir ? 3000 : 15000);
+    }
+    async function verifier() {
+      if (lecture || rafraichir !== verifier || document.hidden || envoi) return;
+      lecture = true;
+      var changement = false;
+      try {
+        var r = await Promise.all([o.api("/api/status"), s.refus.length ? o.api("/api/vigie/reglages") : null]);
+        changement = aRevoir(hubsDe(r[0])) !== s.aRevoir || (r[1] && r[1].pairing && r[1].pairing.flow);
+      } catch (_) { changement = true; }
+      lecture = false;
+      if (rafraichir !== verifier || document.hidden || envoi) return;
+      if (changement) o.rafraichir();
+      else programmer();
+    }
+    rafraichir = verifier;
+    programmer();
+  }
+  function suivre(s, d, o) {
+    suspendre();
+    if (envoi || o.muet()) return;
+    if (!s.flow) {
+      if (s.vue === "relie" && s.hubs.length) surveillerAcces(s, o);
+      return;
+    }
     if (s.vue === "pending") {
       var f = s.flow;
       memo(f.legacy === true && f.code && f.url ? { legacy: true, code: f.code, url: f.url, pipelines: f.pipelines } : null);
@@ -363,7 +528,7 @@
     var lg = o.langue(), t = T[lg], s = etat(d);
     redessiner = o.rendre;
     suivre(s, d, o);
-    if (!s.cible) return;
+    if (!s.cible && s.vue !== "supprime") return;
     var hote = main.querySelector('[data-k="ap:host"]');
     if (viserRemplacement) {
       viserRemplacement = false;
@@ -384,7 +549,7 @@
     }
     async function demarrer(host, ids, relancer, reset) {
       if (envoi || !ids.length || o.muet()) return;
-      var url = adresse(host);
+      var url = adresse(host, reset);
       if (!url) { VR.annoncer(o, host && host.trim() ? t.incorrecte : t.saisie, "err"); return; }
       var lies = ids.filter(function (id) {
         return liaison(s, id) || s.rx.some(function (q) { return q.id === id && q.hub_link; });
@@ -419,18 +584,9 @@
         if (message) message.scrollIntoView({ block: "center" });
       }
     }
-    on("relier", function () {
-      var ids = [s.cible.id];
-      main.querySelectorAll("[data-avec]").forEach(function (c) { if (c.checked) ids.push(c.dataset.avec); });
-      demarrer(hote.value, ids);
-    });
-    if (hote) hote.addEventListener("keydown", function (ev) {
-      if (ev.key !== "Enter" || ev.isComposing || ev.repeat) return;
-      var bouton = main.querySelector('[data-ra="relier"],[data-ra="relancer"]');
-      if (bouton) { ev.preventDefault(); bouton.click(); }
-    });
     on("annuler", async function () {
       if (envoi || o.muet()) return;
+      if (s.flow && s.flow.automatic && !window.confirm(s.vue === "supprime" ? t.arretSuppression : t.confirmerArret)) return;
       envoi = true;
       o.rendre();
       try {
@@ -441,9 +597,20 @@
         o.rendre();
       } catch (e) {
         envoi = false;
-        VR.annoncer(o, VR.erreurTexte(lg, e), "err");
+        VR.annoncer(o, erreurLocale(lg, e), "err");
         o.rafraichir();
       }
+    });
+    if (s.vue === "supprime") return;
+    on("relier", function () {
+      var ids = [s.cible.id];
+      main.querySelectorAll("[data-avec]").forEach(function (c) { if (c.checked) ids.push(c.dataset.avec); });
+      demarrer(hote.value, ids);
+    });
+    if (hote) hote.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Enter" || ev.isComposing || ev.repeat) return;
+      var bouton = main.querySelector('[data-ra="relier"],[data-ra="relancer"]');
+      if (bouton) { ev.preventDefault(); bouton.click(); }
     });
     on("relancer", function () { demarrer(hote.value, (s.flow && s.flow.pipelines) || [s.cible.id], true); });
     on("confiance", function () {
@@ -452,7 +619,7 @@
     });
     function refaire(q) {
       var l = liaison(s, q.id) || q.hub_link;
-      if (l && l.url) demarrer(l.url, [q.id]);
+      if (l && l.url) demarrer(hoteMemorise(l.url), [q.id]);
     }
     function choisir(q) {
       oublier();
@@ -473,13 +640,17 @@
       });
     });
     main.querySelectorAll('[data-form="liaison"] [role="switch"]').forEach(function (sw) {
-      VR.brancherSwitch(sw, function () { sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true"); });
+      VR.brancherSwitch(sw, function () {
+        if (!s.flow) suspendre();
+        sw.setAttribute("aria-checked", sw.getAttribute("aria-checked") === "true" ? "false" : "true");
+      });
     });
     on("liaison", function (b) {
       var sec = b.closest("section"), f = VR.lire(sec);
       VR.appliquer(o, lg, [{ op: "hub_set", pipeline: sec.getAttribute("data-pipeline"), url: sec.getAttribute("data-url"), telemetry: !!f.telemetry, receiver_updates: !!f.receiver_updates }]).catch(function () { /* affiché */ });
     });
     on("retirerLiaison", function (b) {
+      if (!s.flow) suspendre();
       if (b.getAttribute("data-confirme") !== "1") { b.setAttribute("data-confirme", "1"); b.lastChild.nodeValue = t.confirmer(t.retirer); return; }
       memo(null);
       VR.appliquer(o, lg, [{ op: "hub_remove", pipeline: b.closest("section").getAttribute("data-pipeline") }]).catch(function () { /* affiché */ });
@@ -493,19 +664,27 @@
     onglet: "reglages.html", sous: "reglages-appairage.html", titre: { fr: "Réglages", en: "Settings" }, intervalle: 0,
     charger: function (api) {
       var lire = function (c) { return api(c).catch(function (x) { if (x instanceof Vigie.Muet) { throw x; } return { erreur: x.message || x.code || String(x.statut || "?") }; }); };
-      return Promise.all([api("/api/settings"), lire("/api/vigie/reglages")]).then(function (r) {
-        var pg = { set: r[0], rg: r[1] && !r[1].erreur ? r[1] : null, rgErreur: r[1] && r[1].erreur ? r[1].erreur : null, poll: null };
+      function lecture(relireStatut) {
+        return Promise.all([api("/api/settings"), lire("/api/vigie/reglages"), relireStatut ? api("/api/status") : null]).then(function (r) {
+          return { set: r[0], rg: r[1] && !r[1].erreur ? r[1] : null, rgErreur: r[1] && r[1].erreur ? r[1].erreur : null, statut: r[2], poll: null };
+        });
+      }
+      return lecture(false).then(function (pg) {
         var flow = pg.rg && pg.rg.pairing && pg.rg.pairing.flow;
         if (!flow || !actif(flow.state || "pending") || envoi || document.hidden) return pg;
         return api("/api/pairing/poll", { methode: "POST", corps: {} }).then(function (p) {
           pg.poll = p; return pg;
         }, function (x) {
           if (x instanceof Vigie.Muet) throw x;
+          // Une autre page ou le service a pu terminer la demande entre
+          // les deux appels. Relire une fois, sans réinterroger la demande.
+          if (x.code === "no_pairing") return lecture(true);
           // La Station assure les reprises et respecte Retry-After. La page
           // ne réémet jamais une demande à la suite d’une erreur de lecture.
           var etape = x.code === "ca_changed" ? "ca_changed" :
             x.code === "pairing_busy" || x.statut === 429 || x.statut >= 500 ? "waiting" : "error";
-          pg.poll = { state: etape, message: x.message };
+          var motif = x.statut === 429 ? "rate_limit" : x.code === "pairing_busy" ? "busy" : x.statut >= 500 ? "retry" : x.code;
+          pg.poll = { state: etape, message: x.message, message_code: motif };
           return pg;
         });
       });

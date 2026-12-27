@@ -7,6 +7,8 @@ import http.client
 import http.server
 import json
 import os
+import pty
+import tty
 from pathlib import Path
 import runpy
 import secrets
@@ -39,6 +41,19 @@ def date(secondes):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + secondes))
 
 
+def materiel(numero):
+    # RTCM 1033 synthétique, modèle et numéro du récepteur.
+    charge = ((1033 << 12) | 1).to_bytes(3, "big") + b"\x00\x00\x00\x05UM980\x00"
+    charge += bytes([len(numero)]) + numero.encode("ascii")
+    trame = b"\xd3" + len(charge).to_bytes(2, "big") + charge
+    crc = 0
+    for octet in trame:
+        crc ^= octet << 16
+        for _ in range(8):
+            crc = (crc << 1) ^ (0x1864CFB if crc & 0x800000 else 0)
+    return trame + crc.to_bytes(3, "big")
+
+
 class Banc:
     def __init__(self, d, pile, nom):
         self.d, self.nom = d, nom
@@ -50,6 +65,13 @@ class Banc:
         self.annonce = "normale"
         self.attente = 0
         self.auth = False
+        self.numero = ""
+        self.dernier = 0
+        self.corps = []
+        self.retraits = 0
+        self.decoupe = ""
+        self.chaine = ["base"]
+        self.pile = pile
         self.proc = None
         self.cookie = ""
         self.ancien = False
@@ -82,6 +104,9 @@ class Banc:
                 try:
                     with sock:
                         while True:
+                            if self.numero and time.monotonic() - self.dernier >= 10:
+                                sock.sendall(materiel(self.numero))
+                                self.dernier = time.monotonic()
                             sock.sendall(outils["mesure"]())
                             time.sleep(.5)
                 except OSError:
@@ -109,7 +134,11 @@ class Banc:
                         return
                     rep = json.dumps(obj).encode()
                     self.send_response(statut)
-                    if banc.faute == "tronquee" and self.path.endswith("/confirm"):
+                    if banc.decoupe and self.path.endswith(banc.decoupe):
+                        banc.decoupe = ""
+                        self.send_header("Content-Length", str(len(rep)))
+                        rep = rep[:len(rep)//2]
+                    elif banc.faute == "tronquee" and self.path.endswith("/confirm"):
                         self.send_header("Content-Length", str(len(rep) + 10))
                     else:
                         self.send_header("Content-Length", str(len(rep)))
@@ -152,6 +181,9 @@ class Banc:
         assert req.headers["Host"] == self.url[8:]
         if req.path == "/api/v1/meta":
             return 200, {"api_version": "1.0", "hub_instance_id": "simulation"}
+        if req.path == "/api/v1/reports":
+            assert req.command == "POST" and req.headers.get("Authorization") == "Bearer " + self.jeton
+            return 200, {}
         if req.path.startswith("/api/v1/station/"):
             if self.auth:
                 assert req.headers.get("Authorization") == "Bearer " + self.jeton
@@ -162,8 +194,11 @@ class Banc:
         obj = json.loads(corps) if corps else {}
         if req.path == "/api/v1/pairing":
             self.ouvertures += 1
-            assert req.command == "POST" and obj["wait"] is True and obj["pipelines"] == ["base"]
-            assert obj["mountpoints"] == ["BASE"] or self.auth
+            self.corps.append(obj)
+            assert req.command == "POST" and obj["wait"] is True and obj["pipelines"] == self.chaine
+            # Après écriture, même sans accusé, le nom attribué a remplacé la proposition.
+            suffixe = "-2" if self.confirmations else ""
+            assert obj["mountpoints"] == [x.upper() + suffixe for x in self.chaine]
             self.pub = obj["station_pub"]
             self.pubs.append(self.pub)
             self.commit = obj["commit"]
@@ -196,6 +231,7 @@ class Banc:
                 return 409, {"error": "too_late"}
             return 200, dict(code=self.code, state=self.etat)
         if req.path == chemin + "/withdraw":
+            self.retraits += 1
             return 200, dict(state="cancelled")
         if req.path == chemin + "/confirm":
             assert corps == b"{}"
@@ -204,6 +240,10 @@ class Banc:
             assert (self.d / h["token_file"]).read_text().strip() == self.jeton
             assert h["url"] == self.url
             self.confirmations.append(self.id)
+            if self.faute == "inconnue":
+                return 404, {"error": "not_found"}
+            if self.faute == "accord_perdu":
+                return 409, {"error": "unavailable"}
             if self.faute == "perte":
                 return None, {}
             return 200, dict(state="done")
@@ -212,12 +252,17 @@ class Banc:
         if self.faute == "limite":
             self.faute = ""
             return 429, {"code": "too_many_requests"}
+        if self.faute == "renommage":
+            self.fichier.write_text(self.fichier.read_text().replace('"Banc"', '"Après"'))
         rep = dict(code=self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
         if self.etat == "accepted":
             base = dict(pipeline="base", mountpoint="BASE-2", token=self.jeton, source_user="banc", source_password=self.mot)
-            rep["hub"] = dict(mountpoint=base["mountpoint"], token=self.jeton, bases=[base], ca_pem=self.ca,
+            bases = [dict(base, pipeline=x, mountpoint=x.upper()+"-2") for x in self.chaine]
+            rep["hub"] = dict(mountpoint=base["mountpoint"], token=self.jeton, bases=bases, ca_pem=self.ca,
                               update_signing_key="ed25519:" + base64.b64encode(secrets.token_bytes(32)).decode(),
                               caster_port=self.sortie.getsockname()[1])
+        if self.etat == "expired":
+            rep["decided_at"] = date(self.temps - 3610)
         return 200, rep
 
     def avancer(self, secondes):
@@ -290,6 +335,262 @@ class Banc:
             assert valeur not in self.livre.read_bytes() and valeur not in (self.d / "journal").read_bytes()
 
 
+def port_absent(b, auxiliaire=False):
+    b.arret()
+    maitre, esclave = pty.openpty()
+    b.pile.callback(os.close, maitre)
+    b.pile.callback(os.close, esclave)
+    tty.setraw(esclave)
+    port = b.d / "port-usb"
+    port.symlink_to(os.ttyname(esclave))
+    cfg = b.fichier.read_text()
+    complement = ('[[pipeline.input]]\nkind = "tcp"\nrole = "ephemeris"\n'
+                  f'address = "{IP}:{b.entree.getsockname()[1]}"\n') if auxiliaire else ""
+    b.fichier.write_text(cfg[:cfg.index('kind = "tcp"')] + f'kind = "serial"\ndevice = "{port}"\nbaud = 115200\n'
+                         + complement + cfg[cfg.index("[[pipeline.output]]"):])
+    b.lancer()
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    port.unlink()
+    b.lancer()
+    time.sleep(3)
+    assert b.etape()["state"] == "waiting" and b.etape()["message_code"] == "receiver_absent"
+    assert b.ouvertures == 1
+    port.symlink_to(os.ttyname(esclave))
+    attendre(lambda: b.revelations == 2, "reprise au retour du port série", 25)
+    b.etat = "accepted"
+    b.avancer(4)
+    assert b.suivre()["state"] == "done" and len(b.confirmations) == 1
+
+
+def port_auxiliaire(b):
+    port_absent(b, True)
+
+
+def avec_numero(b):
+    b.numero = "BANC42"
+    attendre(lambda: b.dernier, "premier 1033")
+    time.sleep(.5)
+    assert b.debut()["state"] == "pending"
+    assert "BANC42" not in json.dumps(b.corps)
+    assert b.api("vigie/reglages")["pairing"]["previews"][0]["receivers"] == ["UM980"]
+    assert json.loads(b.livre.read_text())["request"]["hardware"]["base"]
+    b.etat = "accepted"
+    b.lancer()
+    attendre(lambda: b.gets == 1, "accord avant la deuxième trame 1033")
+    assert b.etape()["state"] == "waiting" and b.etape()["message_code"] == "serial_wait"
+    assert not b.confirmations
+
+
+def serie(b):
+    avec_numero(b)
+    attendre(lambda: b.confirmations, "même numéro reçu dix secondes après", 18)
+    assert b.corps[0]["receivers"] == ["UM980"] and b.corps[0]["version"]
+    assert b.gets == 2, "attendre le numéro localement entre les deux lectures de la remise"
+    assert b.ouvertures == 2 and b.confirmations == [b.id]
+
+
+def sans_numero(b):
+    avec_numero(b)
+    b.numero = ""
+    b.avancer(110)
+    assert b.suivre()["state"] == "waiting" and not b.confirmations
+    b.avancer(80)
+    attendre(lambda: b.confirmations, "délai de trois minutes dépassé")
+
+
+def autre_numero(b):
+    avec_numero(b)
+    b.numero = "AUTRE"
+    b.dernier = 0
+    attendre(lambda: b.retraits and b.etape()["state"] == "error", "récepteur remplacé")
+    assert b.etape()["message_code"] == "serial_changed" and not b.confirmations
+    assert b.retraits == 1 and "token_file" not in b.fichier.read_text()
+
+
+def renommage(b):
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    b.fichier.write_text(b.fichier.read_text().replace('"Banc"', '"Autre"'))
+    b.lancer()
+    time.sleep(2)
+    assert b.revelations == 2 and b.corps[-1]["name"] == "Autre"
+    b.etat = "accepted"
+    b.avancer(4)
+    assert b.suivre()["state"] == "done" and len(b.confirmations) == 1
+
+
+def renommage_en_attente(b):
+    assert b.debut()["state"] == "pending"
+    b.fichier.write_text(b.fichier.read_text().replace('"Banc"', '"Autre"'))
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "settings_changed"
+    b.avancer(4)
+    attendre(lambda: b.revelations == 2, "réouverture avec les nouveaux réglages")
+    assert b.corps[-1]["name"] == "Autre"
+    b.etat = "accepted"
+    b.avancer(4)
+    assert b.suivre()["state"] == "done" and 'Autre' in b.fichier.read_text()
+
+
+def chaine_supprimee(b):
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    b.fichier.write_text(b.fichier.read_text().replace('id = "base"', 'id = "autre"'))
+    b.lancer()
+    attendre(lambda: b.retraits == 1, "retrait de la demande sans chaîne")
+    assert b.etape()["message_code"] == "receiver_missing"
+    assert b.ouvertures == 1 and not b.confirmations
+
+
+def refus_apres_401(b):
+    b.etat = "accepted"
+    assert b.debut()["state"] == "done" and b.proc.wait(8) == 76
+    b.auth, b.etat = True, "pending"
+    b.lancer()
+    attendre(lambda: b.revelations == 2, "nouvelle demande après révocation", 35)
+    assert b.refus_jeton > 0 and b.etape()["automatic"]
+    b.etat = "refused"
+    b.avancer(5)
+    assert b.suivre()["state"] == "refused"
+    b.lancer()
+    b.avancer(3700)
+    time.sleep(2)
+    assert b.etape()["state"] == "refused" and b.ouvertures == 2
+    b.annuler()
+    assert json.loads(b.livre.read_text())["links"]["base"]["halt"] is True
+    b.avancer(3700)
+    time.sleep(2)
+    assert b.etape() is None and b.ouvertures == 2
+
+
+def pendant_accord(b):
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "renommage"
+    b.avancer(4)
+    assert b.suivre()["state"] == "error"
+    assert not b.confirmations and '"Après"' in b.fichier.read_text()
+    assert b.retraits == 1
+
+
+def decoupees(b):
+    for suffixe in ("/pairing", "/reveal", "suivi"):
+        if suffixe != "suivi":
+            b.decoupe = suffixe
+            rep = b.debut()
+        else:
+            assert b.debut()["state"] == "pending"
+            b.decoupe = b.id
+            b.avancer(4)
+            rep = b.suivre()
+        assert rep["state"] == "waiting" and rep["message_code"] == "interrupted", suffixe
+        b.avancer(35)
+        attendre(lambda: b.etape()["state"] == "pending", suffixe)
+        b.annuler()
+
+
+def remise_expiree(b):
+    assert b.debut()["state"] == "pending"
+    b.etat = "expired"
+    b.avancer(3700)
+    attendre(lambda: b.etape()["state"] != "pending", "échéance de remise")
+    assert b.etape()["state"] == "waiting"
+    b.etat = "pending"
+    b.avancer(4)
+    attendre(lambda: b.revelations == 2, "réouverture unique après expiration de la remise")
+    b.etat = "expired"
+    b.avancer(3700)
+    attendre(lambda: b.etape()["state"] == "expired", "pas de boucle de réouverture")
+    b.avancer(5000)
+    time.sleep(1.2)
+    assert b.ouvertures == 2
+
+
+def refus_confirmation(b):
+    b.etat, b.faute = "accepted", "accord_perdu"
+    rep = b.debut()
+    assert rep["saved"] and rep["state"] == "error"
+    assert b.proc.wait(8) == 76
+    b.lancer()
+    assert b.etape()["message_code"] == "confirmation_failed"
+    assert b.api("settings")["pipelines"][0]["hub_link"]
+    b.annuler()
+    assert b.etape() is None
+
+
+def stockage_interrompu(b):
+    assert b.debut()["state"] == "pending"
+    b.etat = "accepted"
+    secrets = b.d / "secrets"
+    garde = b.d / "garde"
+    if secrets.exists():
+        secrets.rename(garde)
+    secrets.write_text("bloqué")
+    b.avancer(4)
+    rep = b.suivre()
+    assert rep["state"] == "waiting" and rep["message_code"] == "storage"
+    assert not b.confirmations and "token_file" not in b.fichier.read_text()
+    secrets.unlink()
+    if garde.exists():
+        garde.rename(secrets)
+    b.avancer(35)
+    attendre(lambda: b.confirmations == [b.id], "reprise de l’écriture")
+    assert b.ouvertures == 1 and b.proc.wait(8) == 76
+
+
+def confirmation_inconnue(b):
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "inconnue"
+    b.avancer(305)
+    assert b.proc.wait(10) == 76
+    requete = json.loads(b.livre.read_text())["request"]
+    assert not requete["stopped"] and not requete["id"]
+    b.etat, b.faute = "pending", ""
+    b.lancer()
+    attendre(lambda: b.revelations == 2, "réouverture après identifiant de confirmation inconnu")
+    assert len(b.confirmations) == 1 and b.etape()["state"] == "pending"
+    assert b.pubs[0] == b.pubs[1] and b.corps[1]["mountpoints"] == ["BASE-2"]
+    b.etat = "accepted"
+    b.avancer(4)
+    assert b.suivre()["state"] == "done" and b.confirmations == b.ids
+
+
+def cle_indisponible(b):
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    b.cle.chmod(0o644)
+    b.lancer()
+    assert b.etape()["message_code"] == "key_invalid"
+    assert b.ouvertures == 1
+    b.annuler()
+    b.cle.chmod(0o600)
+    assert b.debut()["state"] == "pending" and b.revelations == 2
+    b.arret()
+    b.cle.rename(b.d / "absente")
+    b.lancer()
+    assert b.etape()["message_code"] == "key_invalid" and not b.cle.exists()
+    b.annuler()
+    (b.d / "absente").rename(b.cle)
+    assert b.debut()["state"] == "pending" and b.revelations == 3
+
+
+def groupe(b):
+    b.arret()
+    b.chaine.append("mat")
+    config = b.fichier.read_text()
+    b.fichier.write_text(config + config[config.index("[[pipeline]]"):].replace('"base"', '"mat"').replace("archives", "archives2"))
+    b.lancer()
+    b.etat = "accepted"
+    assert b.debut(pipelines=b.chaine)["state"] == "done"
+    assert b.proc.wait(8) == 76
+    b.auth = True
+    b.lancer()
+    attendre(lambda: b.refus_jeton >= 2, "deux accès refusés", 35)
+    attendre(lambda: len(b.confirmations) == 2, "réparation groupée", 20)
+    assert b.ouvertures == 2 and b.corps[1]["pipelines"] == b.chaine
+    assert b.proc.wait(8) == 76
+
+
 def attente(b):
     demande = b.debut()
     assert demande["state"] == "pending" and demande["verified"] and "code" not in demande
@@ -341,7 +642,13 @@ def autorite(b):
     n = b.ouvertures
     assert b.debut()["state"] == "ca_changed" and b.ouvertures == n
     b.annuler()
-    assert b.debut(reset_trust=True)["state"] == "pending" and b.ouvertures == n+1
+    b.attente = 1
+    assert b.debut(reset_trust=True)["state"] == "waiting" and b.ouvertures == n+1
+    b.lancer()
+    b.avancer(66)
+    attendre(lambda: b.etape()["state"] == "pending", "réinitialisation conservée")
+    assert b.ouvertures == n+2
+    assert not json.loads(b.livre.read_text())["request"]["reset_trust"]
     b.annuler()
 
 
@@ -389,6 +696,38 @@ def changements(b):
     b.lancer()
     assert b.debut(statut=500)["code"] == "pairing_key"
     b.cle.chmod(0o600)
+
+
+def reglage_illisible(b):
+    assert b.debut()["state"] == "pending"
+    cfg = b.fichier.read_text()
+    b.fichier.write_text("en cours [")
+    b.avancer(4)
+    rep = b.suivre()
+    assert rep["state"] == "waiting" and rep["message_code"] == "settings_unreadable"
+    b.fichier.write_text(cfg)
+    b.avancer(305)
+    attendre(lambda: b.etape()["state"] == "pending", "retour des réglages")
+    assert b.ouvertures == 1
+    b.annuler()
+
+
+def confirmation_horloge(b):
+    b.etat, b.faute = "accepted", "perte"
+    assert b.debut()["state"] == "confirming"
+    b.arret()
+    b.faute = ""
+    b.env["ST_HORLOGE_ETAT"] = "non"
+    b.avancer(31)
+    b.lancer()
+    attendre(lambda: b.etape()["message_code"] == "clock", "réglages écrits, confirmation en attente de l’heure")
+    rep = b.etape()
+    assert rep["state"] == "confirming" and rep["saved"]
+    assert b.api("pairing/cancel", {}, 409)["code"] == "already_saved"
+    b.env["ST_HORLOGE_ETAT"] = "synchro"
+    b.lancer()
+    attendre(lambda: b.etape() is None, "confirmation après synchronisation")
+    assert b.confirmations == [b.id, b.id] and b.ouvertures == 1
 
 
 def confirmation(b):
@@ -446,11 +785,16 @@ def coupure(b):
 
 
 def horloge(b):
+    b.avancer(7200)
     b.env["ST_HORLOGE_ETAT"] = "non"
     b.lancer()
     assert b.debut()["state"] == "waiting" and not b.ouvertures and not b.annonces
+    assert json.loads(b.livre.read_text())["request"]["blocked"] == 0
+    inode = b.livre.stat().st_ino
+    time.sleep(4)
+    assert b.livre.stat().st_ino == inode
     b.env["ST_HORLOGE_ETAT"] = "synchro"
-    b.avancer(5)
+    b.avancer(-7200)
     b.lancer()
     attendre(lambda: b.revelations == 1, "horloge synchronisée")
 
@@ -459,7 +803,11 @@ if __name__ == "__main__":
     assert {nom for _, nom in socket.if_nameindex()} == {"lo"}, "Lancer make essai-appairage-durable"
     os.umask(0o077)
     erreurs = []
-    for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge):
+    for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge,
+                port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
+                remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
+                renommage_en_attente, refus_apres_401, confirmation_inconnue, stockage_interrompu,
+                reglage_illisible, confirmation_horloge):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:
             continue
         with tempfile.TemporaryDirectory() as dossier, contextlib.ExitStack() as ressources:

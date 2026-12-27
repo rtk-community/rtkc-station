@@ -22,6 +22,7 @@
 #include "station/st_serde.h"
 #include "station/st_uiauth.h"
 #include "station/st_url.h"
+#include "../../station/src/st_liaison_sortie.h"
 #include "../../station/src/st_util.h"
 
 void st_sha256_hex(const void *p, size_t n, char out[65])
@@ -678,8 +679,8 @@ void st_hub_paired_free(st_hub_paired *p)
     *p = (st_hub_paired){0};
 }
 
-int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np, bool replace,
-                          const char *expected, const st_pair_binding *b, st_hub_paired *out)
+static int paired_change(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np, bool replace,
+                         const char *expected, const st_pair_binding *b, st_hub_paired *out, bool local)
 {
     *out = (st_hub_paired){0};
     size_t nl = b->n_bases;
@@ -745,7 +746,13 @@ int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *cons
                 strcmp(o->mountpoint, l->mountpoint) == 0)
                 same = true;
         }
-        if (simple && !same && n >= 3) {
+        if (simple && !same && n >= ST_MAX_STATION_OUTPUTS && local && replace) {
+            int found = st_previous_caster(cfg, p, b->caster_port, l->mountpoint, nullptr);
+            if (found == -2) goto oom;
+            if (found < 0) goto invalid;
+            same = found != 0;
+        }
+        if (simple && !same && n >= ST_MAX_STATION_OUTPUTS) {
             fprintf(stderr, "%s : sortie vers le caster du hub non ajoutée (trois casters déjà)\n", ids[i]);
             continue;
         }
@@ -754,18 +761,14 @@ int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *cons
                              st_strdup(l->source_user), st_strdup(l->source_password)};
         if (!c->pipeline || !c->host || !c->mountpoint || !c->user || !c->password) goto oom;
     }
-    if (nl == 0) {
-        free(host);
-        free(ids);
-        st_hub_paired_free(out);
-        return 0;
-    }
+    if (nl == 0) goto invalid;
     out->pipeline = st_strdup(ids[0]);
     out->url = st_strdup(b->url);
     out->token = st_strdup(b->bases[0].token);
     out->ca_pem = st_strdup(b->ca_pem);
     out->signing_key = st_strdup(b->update_signing_key);
     out->replace = replace;
+    out->local_identity = local;
     out->expected_config = st_strdup(expected);
     if (!out->pipeline || !out->url || !out->token || !out->ca_pem || !out->signing_key || !out->expected_config)
         goto oom;
@@ -778,11 +781,28 @@ int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *cons
     free(host);
     free(ids);
     return 1;
+invalid:
+    free(host);
+    free(ids);
+    st_hub_paired_free(out);
+    return 0;
 oom:
     free(host);
     free(ids);
     st_hub_paired_free(out);
     return -2;
+}
+
+int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np, bool replace,
+                          const char *expected, const st_pair_binding *b, st_hub_paired *out)
+{
+    return paired_change(cfg, edition_mode, pipelines, np, replace, expected, b, out, false);
+}
+
+int st_pair_paired_local(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np, bool replace,
+                         const char *expected, const st_pair_binding *b, st_hub_paired *out)
+{
+    return paired_change(cfg, edition_mode, pipelines, np, replace, expected, b, out, true);
 }
 
 /* ---- enrollment.rs ----------------------------------------------------------------------- */

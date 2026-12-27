@@ -28,8 +28,12 @@ static bool pairing_action(ctx_t *c, st_resp *out)
 }
 
 /* Un récepteur sans entrée disponible ne peut pas commencer ou terminer une liaison. */
-static bool unplugged(const sj *snap, const char *id)
+static bool unplugged(const st_config *cfg, const sj *snap, const char *id)
 {
+    size_t index = 0;
+    while (index < cfg->n_pipelines && strcmp(cfg->pipelines[index].id, id)) index++;
+    if (index == cfg->n_pipelines) return true;
+    const st_pipeline *pl = &cfg->pipelines[index];
     const sj *ps = sj_get(snap, "pipelines");
     for (size_t i = 0; ps && i < sj_len(ps); i++) {
         const sj *p = sj_at(ps, i);
@@ -39,6 +43,8 @@ static bool unplugged(const sj *snap, const char *id)
         const sj *ins = sj_get(p, "inputs");
         if (!ins || ins->kind != SJ_ARR) return false;
         for (size_t k = 0; k < ins->a.n; k++) {
+            /* Les éphémérides seules ne rendent pas le récepteur disponible. */
+            if (k >= pl->n_inputs || st_input_role_of(&pl->inputs[k]) != ST_ROLE_RECEIVER) continue;
             const sj *st = sj_get(ins->a.v[k], "state");
             bool absent = sj_as_str(st, &s, &n) && n == 6 && !memcmp(s, "absent", 6);
             bool disabled = sj_as_str(st, &s, &n) && n == 8 && !memcmp(s, "disabled", 8);
@@ -54,10 +60,12 @@ struct st_pairing_flow {
     st_later *reply;
     char *pipelines[16];
     size_t np;
-    bool replace, installed, automatic, restart, stopped;
+    bool replace, installed, automatic, restart, stopped, reset_trust, reopened, accepted;
+    int64_t serial_until;
     char expected[65];
+    char *name;
     sj *extra, *decision, *receipts, *hardware;
-    char state[20], message[300];
+    char state[20], message[300], message_code[32];
     int64_t next, blocked, last;
     st_pair_op step;
 };
@@ -67,6 +75,7 @@ static void flow_free(st_pairing_flow *f)
     if (!f) return;
     st_pair_clear(&f->session);
     for (size_t j = 0; j < f->np; j++) free(f->pipelines[j]);
+    free(f->name);
     sj_free(f->decision);
     sj_free(f->extra);
     sj_free(f->hardware);
@@ -119,12 +128,14 @@ static bool pair_save(st_api *a)
     if (f && (!v || !sj_set(v, "url", sj_str(f->session.origin)) || !sj_set(v, "pipelines", pair_ids(f)) ||
               !sj_set(v, "expected", sj_str(f->expected)) || !sj_set(v, "replace", sj_bool(f->replace)) ||
               !sj_set(v, "automatic", sj_bool(f->automatic)) || !sj_set(v, "blocked", sj_i64(f->blocked)) ||
+              !sj_set(v, "reset_trust", sj_bool(f->reset_trust)) || !sj_set(v, "reopened", sj_bool(f->reopened)) ||
+              !sj_set(v, "message_code", sj_str(f->message_code)) ||
               !sj_set(v, "state", sj_str(f->state)) || !sj_set(v, "stopped", sj_bool(f->stopped)) ||
               !sj_set(v, "message", sj_str(f->message)) ||
               (f->decision && !sj_set(v, "decision", sj_clone(f->decision))) ||
               (f->hardware && !sj_set(v, "hardware", sj_clone(f->hardware))) ||
-              (f->receipts && (!sj_set(v, "receipts", sj_clone(f->receipts)) ||
-                               !sj_set(v, "id", sj_str(f->session.id)))))) {
+              !sj_set(v, "id", sj_str(f->session.id)) ||
+              (f->receipts && !sj_set(v, "receipts", sj_clone(f->receipts))))) {
         sj_free(v);
         return false;
     }
@@ -146,6 +157,7 @@ static sj *pair_view(const st_pairing_flow *f)
     if (v && sj_set(v, "state", sj_str(f->state)) && sj_set(v, "url", sj_str(s->origin)) &&
         sj_set(v, "pipelines", pair_ids(f)) && sj_set(v, "verified", sj_bool(s->verified)) &&
         sj_set(v, "legacy", sj_bool(s->legacy)) && sj_set(v, "poll_s", sj_u64(3)) &&
+        sj_set(v, "message_code", sj_str(f->message_code)) && sj_set(v, "automatic", sj_bool(f->automatic)) &&
         sj_set(v, "message", sj_str(f->message)) && sj_set(v, "saved", sj_bool(f->installed)) &&
         (!f->restart || sj_set(v, "restart_in_s", sj_u64(2))) &&
         (!s->legacy || strcmp(f->state, "pending") || sj_set(v, "code", sj_str(s->code))) &&
@@ -167,56 +179,159 @@ static void pair_reply(st_pairing_flow *f)
     later_finish(l, &out);
 }
 
-static void pair_status(st_pairing_flow *f, const char *state, const char *why)
+static void pair_status(st_pairing_flow *f, const char *state, const char *code, const char *why)
 {
     snprintf(f->state, sizeof f->state, "%s", state);
+    snprintf(f->message_code, sizeof f->message_code, "%s", code ? code : "");
     snprintf(f->message, sizeof f->message, "%s", why ? why : "");
 }
 
-static void pair_stop(st_api *a, const char *state, const char *why)
+static void pair_stop(st_api *a, const char *state, const char *code, const char *why)
 {
     st_pairing_flow *f = a->flow;
     f->stopped = true;
-    pair_status(f, state, why);
-    if (!pair_save(a)) pair_status(f, "error", "Impossible d’enregistrer l’arrêt de la demande.");
+    pair_status(f, state, code, why);
+    if (!pair_save(a)) pair_status(f, "error", "storage", "Impossible d’enregistrer l’arrêt de la demande.");
+    /* L’écriture détient le verrou de réglage jusqu’à la sortie 76, même si le hub
+     * refuse ensuite la confirmation. Le refus reste lisible après la relance. */
+    if (f->restart) restart_later(a, "liaison enregistrée, confirmation refusée");
     pair_reply(a->flow);
 }
 
-static bool pair_unchanged(st_api *a, st_pairing_flow *f)
+static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *why);
+
+/* Une décision locale définitive retire la demande encore ouverte. Un accord déjà
+ * émis ne peut être retiré. Le refus local reste alors affiché, sans nouvelle écriture. */
+static void pair_abort(st_api *a, const char *code, const char *why)
 {
-    size_t n;
+    st_pairing_flow *f = a->flow;
+    if (f->installed || !f->session.id[0] || st_now_ms() < f->blocked) {
+        pair_stop(a, "error", code, why);
+        return;
+    }
+    f->stopped = true;
+    pair_status(f, "error", code, why);
+    if (!pair_save(a)) pair_status(f, "error", "storage", "Impossible d’enregistrer l’arrêt de la demande.");
+    f->step = ST_WITHDRAW;
+    a->pairing_busy = true;
+    st_pair_request(&f->session, ST_WITHDRAW, pair_result, a);
+}
+
+static void pair_wait(st_pairing_flow *f, const char *code, const char *why)
+{
+    f->last = st_now_ms();
+    f->next = f->last + (f->step == ST_POLL && !f->accepted ? 300000 : 3000);
+    pair_status(f, "waiting", code, why);
+    pair_reply(f);
+}
+
+/* Jusqu’à l’accord, reconstruire les propositions sur les réglages actuels.
+ * À partir de l’accord, seule leur empreinte exacte est admise. La réécriture
+ * la vérifie une dernière fois sous le verrou du fichier. */
+static bool pair_ready(st_api *a, bool accepted)
+{
+    st_pairing_flow *f = a->flow;
+    size_t n = 0;
     char *text = st_read_small(a->config_path, 64u << 20, &n), fp[65];
     st_config cfg;
     bool ok = text && ge_utf8_valid(text, n) && st_config_parse(text, n, &cfg);
     free(text);
-    if (!ok) return false;
-    ok = st_config_fingerprint(&cfg, fp) && !strcmp(fp, f->expected);
+    if (!ok) {
+        pair_wait(f, "settings_unreadable", "Réglages momentanément illisibles.");
+        return false;
+    }
+    ok = st_config_fingerprint(&cfg, fp);
+    for (size_t j = 0; j < f->np; j++) {
+        size_t k = 0;
+        while (k < cfg.n_pipelines && strcmp(cfg.pipelines[k].id, f->pipelines[j])) k++;
+        if (k == cfg.n_pipelines) {
+            st_config_free(&cfg);
+            pair_abort(a, "receiver_missing", "Ce récepteur ne figure plus dans les réglages de la Station.");
+            return false;
+        }
+    }
+    bool changed = ok && strcmp(f->expected, fp);
+    if (accepted && changed) {
+        st_config_free(&cfg);
+        pair_abort(a, "settings_conflict", "Réglages modifiés après l’accord. Vérifiez-les avant de recommencer.");
+        return false;
+    }
+    bool opening = f->step == ST_OPEN;
+    if (ok && !accepted && (opening || changed)) {
+        free(f->name);
+        f->name = st_strdup(cfg.name ? cfg.name : "");
+        sj_free(f->extra);
+        f->extra = st_pair_proposals(&cfg, f->pipelines, f->np, true);
+        ok = f->name && f->extra;
+        if (ok) memcpy(f->expected, fp, sizeof fp);
+    }
     st_config_free(&cfg);
+    if (!ok) {
+        pair_wait(f, "settings_unreadable", "Réglages momentanément illisibles.");
+        return false;
+    }
+    if (changed && !opening) {
+        f->step = ST_OPEN;
+        pair_wait(f, "settings_changed", "Réglages modifiés. Nouvelle demande avec les réglages actuels.");
+        return false;
+    }
     sj *snap = st_shared_snapshot(a->shared, st_now_ms());
-    for (size_t j = 0; ok && j < f->np; j++) ok = snap && !unplugged(snap, f->pipelines[j]);
-    sj_free(snap);
-    if (!ok) return false;
-    /* Les récepteurs qui émettent le 1033 permettent de repérer un échange sur le même port.
-     * Leur numéro ne sort pas de la Station. Les autres restent identifiés par la chaîne. */
+    bool absent = !snap, missing_serial = false;
     size_t count = 0;
     const st_pipeline_status *pipes = st_shared_pipelines(a->shared, &count);
+    sj *models = sj_get_mut(f->extra, "receivers");
     for (size_t j = 0; j < f->np; j++) {
         const char *id = f->pipelines[j];
         size_t k = 0;
         while (k < count && strcmp(pipes[k].id, id)) k++;
-        if (k == count) return false;
+        if (k == count || unplugged(a->cfg, snap, id)) {
+            absent = true;
+            continue;
+        }
         const st_rcv_announced *rx = &pipes[k].announced;
+        if (opening && rx->has && rx->receiver[0] && sj_at(models, j)) {
+            sj *model = sj_str(rx->receiver);
+            if (model) {
+                sj_free(models->a.v[j]);
+                models->a.v[j] = model;
+            }
+        }
         const char *prior = pair_text(f->hardware, id);
         if (!rx->has || !rx->receiver_serial[0]) {
-            if (*prior && f->step == ST_POLL) return false;
+            if (*prior) missing_serial = true;
             continue;
         }
         char digest[65];
         st_sha256_hex(rx->receiver_serial, strlen(rx->receiver_serial), digest);
-        if (*prior && strcmp(prior, digest)) return false;
+        if (*prior && strcmp(prior, digest)) {
+            sj_free(snap);
+            pair_abort(a, "serial_changed", "Le numéro de série du récepteur a changé.");
+            return false;
+        }
         if (!*prior) {
             if (!f->hardware) f->hardware = sj_obj();
-            if (!sj_set(f->hardware, id, sj_str(digest))) return false;
+            if (!f->hardware || !sj_set(f->hardware, id, sj_str(digest)) || (!opening && !pair_save(a))) ok = false;
+        }
+    }
+    sj_free(snap);
+    if (!ok) {
+        pair_wait(f, "storage", "Enregistrement de la demande en attente.");
+        return false;
+    }
+    if (absent) {
+        f->serial_until = 0;
+        pair_wait(f, "receiver_absent", "Récepteur débranché, la demande reprendra à son retour.");
+        return false;
+    }
+    if (accepted && st_write_permit_taken()) {
+        pair_wait(f, "writing", "La Station termine un autre enregistrement.");
+        return false;
+    }
+    if (accepted && missing_serial) {
+        if (!f->serial_until) f->serial_until = st_now_ms() + 180000;
+        if (st_now_ms() < f->serial_until) {
+            pair_wait(f, "serial_wait", "La Station attend le numéro de série du récepteur.");
+            return false;
         }
     }
     return true;
@@ -265,18 +380,18 @@ static bool pair_installed(st_api *a, const st_pairing_flow *f)
 
 /* L'intention de confirmer précède l'écriture. Si le courant tombe dans cet intervalle,
  * les empreintes des jetons réellement référencés par station.toml départagent les deux cas. */
-static bool pair_install(st_api *a, const st_pair_binding *b)
+/* 1 après écriture, 0 pour une remise invalide, -1 si l’écriture doit attendre. */
+static int pair_install(st_api *a, const st_pair_binding *b)
 {
     st_pairing_flow *f = a->flow;
-    if (b->n_bases != f->np || !pair_unchanged(a, f)) return false;
+    if (b->n_bases != f->np) return false;
     st_hub_paired hp;
-    if (st_pair_paired_change(a->cfg, edition_mode_of(a), f->pipelines, f->np, f->replace, f->expected, b, &hp) != 1)
+    if (st_pair_paired_local(a->cfg, edition_mode_of(a), f->pipelines, f->np, f->replace, f->expected, b, &hp) != 1)
         return false;
     if (!f->session.legacy && hp.n_casters != f->np) {
         st_hub_paired_free(&hp);
         return false;
     }
-    hp.local_identity = true;
     f->receipts = sj_obj();
     bool ok = f->receipts != nullptr;
     for (size_t j = 0; ok && j < b->n_bases; j++) {
@@ -295,6 +410,7 @@ static bool pair_install(st_api *a, const st_pair_binding *b)
         else sj_free(v);
     }
     ge_ds backup = {0}, what = {0}, er = {0};
+    bool valid = ok;
     ok = ok && pair_save(a) && st_write_permit_acquire();
     if (ok) {
         ok = st_settings_rewrite_paired(a->config_path, edition_mode_of(a), &hp, &backup, &what, &er) == 0;
@@ -307,7 +423,10 @@ static bool pair_install(st_api *a, const st_pair_binding *b)
     ge_ds_free(&what);
     ge_ds_free(&er);
     st_hub_paired_free(&hp);
-    return ok;
+    if (ok) return 1;
+    sj_free(f->receipts);
+    f->receipts = nullptr;
+    return valid ? -1 : 0;
 }
 
 static void pair_run(st_api *a);
@@ -318,7 +437,7 @@ static void pair_forget(st_api *a)
     a->flow = nullptr;
     if (!pair_save(a)) {
         a->flow = f;
-        pair_stop(a, "error", "Impossible d’enregistrer la fin de la demande.");
+        pair_stop(a, "error", "storage", "Impossible d’enregistrer la fin de la demande.");
         return;
     }
     pair_reply(f);
@@ -332,12 +451,12 @@ static void pair_done(st_api *a)
     for (size_t j = 0; j < f->np; j++) {
         const char *id = f->pipelines[j];
         if (!sj_set(links, id, sj_clone(sj_get(f->receipts, id)))) {
-            pair_stop(a, "error", "Impossible d’enregistrer les noms attribués.");
+            pair_stop(a, "error", "storage", "Impossible d’enregistrer les noms attribués.");
             return;
         }
     }
     if (f->restart) restart_later(a, "liaison au hub enregistrée");
-    pair_status(f, "done", "Reliée.");
+    pair_status(f, "done", "", "Reliée.");
     pair_forget(a);
 }
 
@@ -352,35 +471,57 @@ static void pair_follow(st_api *a, const sj *v)
     st_pair_session *s = &f->session;
     if (st_pair_read_reply(!s->legacy, v, s->code, s->ca, s->origin, &state, &decision, &accepted, &b, &why)) {
         if (why && !strcmp(why, "AC modifiée"))
-            pair_stop(a, "ca_changed", "Autorité du hub modifiée. Vérifiez-la auprès de l’exploitant.");
-        else pair_stop(a, "error", "La réponse du hub ne correspond pas à la demande.");
+            pair_stop(a, "ca_changed", "identity", "Autorité du hub modifiée. Vérifiez-la auprès de l’exploitant.");
+        else pair_stop(a, "error", "bad_reply", "La réponse du hub ne correspond pas à la demande.");
         return;
     }
     sj_free(f->decision);
     f->decision = decision;
+    f->accepted = accepted;
     if (accepted) {
         uint64_t port;
         const sj *h = sj_get(v, "hub");
         bool complete = s->legacy || (sj_len(sj_get(h, "bases")) == f->np &&
                                       sj_as_u64(sj_get(h, "caster_port"), &port) && port > 0 && port <= 65535);
-        bool ok = f->installed || (complete && pair_install(a, &b));
+        if (!f->installed && !pair_ready(a, true)) {
+            st_pair_binding_free(&b);
+            free(state);
+            return;
+        }
+        int result = f->installed ? 1 : complete ? pair_install(a, &b) : 0;
         st_pair_binding_free(&b);
-        if (!ok) pair_stop(a, "error", "Liaison non enregistrée. Vérifiez les récepteurs et les réglages.");
+        if (result < 0) {
+            f->blocked = st_now_ms() + 30000;
+            pair_wait(f, "storage", "Écriture impossible. Vérifiez le stockage. La Station va réessayer.");
+        } else if (!result) pair_stop(a, "error", "bad_reply", "Liaison non enregistrée. Vérifiez les récepteurs et les réglages.");
         else {
-            pair_status(f, "confirming", "Réglages enregistrés. Confirmation en cours.");
+            pair_status(f, "confirming", "confirming", "Réglages enregistrés. Confirmation en cours.");
             f->step = ST_CONFIRM;
             pair_run(a);
         }
     } else if (!strcmp(state, "pending")) {
+        if (!pair_ready(a, false)) {
+            free(state);
+            return;
+        }
         if (!s->legacy) s->expires = st_now_ms() + 7LL * 86400000;
         f->last = st_now_ms();
         f->next = f->last + 300000;
-        pair_status(f, "pending", "");
+        pair_status(f, "pending", "", "");
         pair_reply(a->flow);
     } else if (!strcmp(state, "done") && f->installed) pair_done(a);
-    else if (!strcmp(state, "refused")) pair_stop(a, state, "Demande refusée par l’administrateur du hub.");
-    else if (!strcmp(state, "expired")) pair_stop(a, state, "Demande expirée.");
-    else pair_stop(a, "cancelled", "Demande terminée.");
+    else if (!strcmp(state, "refused")) pair_stop(a, state, "refused", "Demande refusée par l’administrateur du hub.");
+    else if (!strcmp(state, "expired")) {
+        /* Une remise expire en une heure, bien avant l’attente de sept jours.
+         * Une décision automatique peut être dépourvue de decided_by. */
+        if (!s->legacy && !f->installed && !f->reopened &&
+            (*pair_text(v, "decided_at") || (s->expires > st_now_ms() && st_now_ms() - f->last >= 3600000))) {
+            f->reopened = true;
+            f->step = ST_OPEN;
+            if (!pair_save(a)) pair_stop(a, "error", "storage", "Reprise impossible à enregistrer.");
+            else pair_wait(f, "reopening", "Remise expirée. Renouvellement de la demande.");
+        } else pair_stop(a, state, "expired", "Demande expirée.");
+    } else pair_stop(a, "cancelled", "cancelled", "Demande terminée.");
     free(state);
 }
 
@@ -395,23 +536,43 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         pair_reply(f);
         return;
     }
+    if (f->step == ST_WITHDRAW && f->stopped) {
+        if (rc != ST_PAIR_OK && rc != ST_PAIR_READ) fprintf(stderr, "Retrait de la demande non transmis au hub.\n");
+        pair_reply(f);
+        return;
+    }
     if (f->step == ST_WITHDRAW && rc != ST_PAIR_READ) {
         if (rc != ST_PAIR_OK) fprintf(stderr, "Annulation non transmise au hub.\n");
-        pair_status(f, "cancelled", "Demande annulée.");
+        pair_status(f, "cancelled", "cancelled", "Demande annulée.");
         pair_forget(a);
+        return;
+    }
+    if (rc == ST_PAIR_CLOCK || (rc == ST_PAIR_LATER && st_horloge_etat_noyau() != ST_HORLOGE_SYNCHRO)) {
+        /* Ne fixer aucune échéance à partir d’une horloge fausse, ni réécrire
+         * le fichier à chaque passage du minuteur. */
+        f->next = 0;
+        pair_status(f, f->installed ? "confirming" : "waiting", "clock",
+                    "En attente de la synchronisation de l’heure de la Station.");
+        if (f->restart) {
+            f->stopped = true;
+            restart_later(a, "liaison enregistrée, horloge en attente");
+        }
+        pair_reply(f);
         return;
     }
     if (rc == ST_PAIR_LATER) {
         int64_t delay = s->retry > (uint64_t)((INT64_MAX - now) / 1000) ? INT64_MAX - now : (int64_t)s->retry * 1000;
         f->next = f->blocked = now + delay;
-        pair_status(f, f->installed ? "confirming" : "waiting", why);
-        if (!pair_save(a)) pair_stop(a, "error", "Reprise impossible à enregistrer.");
+        pair_status(f, f->installed ? "confirming" : "waiting", s->problem, why);
+        if (!pair_save(a)) pair_stop(a, "error", "storage", "Reprise impossible à enregistrer.");
         else pair_reply(a->flow);
         if (f->restart) restart_later(a, "liaison au hub enregistrée");
         return;
     }
     if (rc == ST_PAIR_STOP || rc == ST_PAIR_CA) {
-        pair_stop(a, rc == ST_PAIR_CA ? "ca_changed" : "error", why);
+        if (rc == ST_PAIR_CA) pair_stop(a, "ca_changed", "identity", why);
+        else if (f->installed) pair_stop(a, "error", "confirmation_failed", "Confirmation refusée par le hub.");
+        else pair_stop(a, "error", s->problem, why);
         return;
     }
     if (rc == ST_PAIR_REOPEN) {
@@ -419,9 +580,12 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
             /* Remise perdue. Repartir du fichier effectivement écrit. */
             if (f->restart) {
                 f->session.id[0] = 0;
-                if (!pair_save(a)) pair_stop(a, "error", "Reprise impossible à enregistrer.");
+                if (!pair_save(a)) pair_stop(a, "error", "storage", "Reprise impossible à enregistrer.");
                 else {
-                    pair_reply(a->flow);
+                    /* L’identifiant vide ordonne une nouvelle ouverture au démarrage.
+                     * D’ici là le minuteur ne doit plus envoyer de confirmation. */
+                    f->stopped = true;
+                    pair_reply(f);
                     restart_later(a, "liaison au hub enregistrée");
                 }
                 return;
@@ -431,13 +595,13 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
             sj_free(f->receipts);
             f->receipts = nullptr;
             if (!st_config_fingerprint(a->cfg, f->expected)) {
-                pair_stop(a, "error", "Réglages illisibles.");
+                pair_stop(a, "error", "settings_unreadable", "Réglages illisibles.");
                 return;
             }
         }
         f->step = ST_OPEN;
         f->next = now + 3000;
-        pair_status(f, "waiting", "Renouvellement de la demande.");
+        pair_status(f, "waiting", "reopening", "Renouvellement de la demande.");
         pair_reply(a->flow);
         return;
     }
@@ -450,12 +614,13 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
     }
     switch (f->step) {
     case ST_OPEN: {
+        f->reset_trust = false;
         sj *t = sj_obj();
         bool ok = t && sj_set(t, "ca", sj_str(s->ca)) && sj_set(t, "verified", sj_bool(s->verified));
         if (ok) ok = sj_set(sj_get_mut(a->pair_book, "trust"), s->origin, t);
         else sj_free(t);
         if (!ok || !pair_save(a)) {
-            pair_stop(a, "error", "Impossible de mémoriser l’autorité du hub.");
+            pair_stop(a, "error", "storage", "Impossible de mémoriser l’autorité du hub.");
             return;
         }
         f->step = ST_REVEAL;
@@ -466,7 +631,7 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         f->step = ST_POLL;
         f->last = now;
         f->next = now + 300000;
-        pair_status(f, "pending", "");
+        pair_status(f, "pending", "", "");
         if (!strcmp(pair_text(v, "state"), "accepted")) pair_run(a);
         else pair_reply(a->flow);
         break;
@@ -480,30 +645,36 @@ static void pair_run(st_api *a)
 {
     st_pairing_flow *f = a->flow;
     if (!f || f->session.closing || f->stopped || a->pairing_busy || st_now_ms() < f->blocked) return;
-    if (f->step == ST_POLL && f->session.expires && st_now_ms() >= f->session.expires) {
-        pair_stop(a, "expired", "Demande expirée.");
+    if (f->step != ST_WITHDRAW && st_horloge_etat_noyau() != ST_HORLOGE_SYNCHRO) {
+        pair_result(a, ST_PAIR_CLOCK, nullptr, "En attente de la synchronisation de l’heure de la Station.");
         return;
     }
+    if (f->step == ST_POLL && !f->installed && f->session.expires && st_now_ms() >= f->session.expires) {
+        pair_stop(a, "expired", "expired", "Demande expirée.");
+        return;
+    }
+    /* Après l’accord, attendre le matériel localement. Ne redemander les
+     * secrets au hub qu’une fois prêt à les écrire. */
+    if (f->step == ST_POLL && f->accepted && !f->installed && !pair_ready(a, true)) return;
     if (f->step == ST_OPEN) {
-        if (!pair_unchanged(a, f)) {
-            pair_stop(a, "error", "Les récepteurs ou les réglages ont changé. Recommencez la liaison.");
-            return;
-        }
-        if (f->automatic && st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) {
+        f->accepted = false;
+        f->serial_until = 0;
+        if (!pair_ready(a, false)) return;
+        if (f->automatic) {
             int64_t now = st_now_ms(), due = pair_time(a->pair_book, "renew_after");
             if (now < due) {
                 f->next = due;
-                pair_status(f, "waiting", "Renouvellement différé. Une demande par heure au maximum.");
+                pair_status(f, "waiting", "renewal_delay", "Renouvellement différé. Une demande par heure au maximum.");
                 pair_reply(f);
                 return;
             }
             if (!sj_set(a->pair_book, "renew_after", sj_i64(now + 3600000)) || !pair_save(a)) {
-                pair_stop(a, "error", "Impossible d’enregistrer le délai de renouvellement.");
+                pair_stop(a, "error", "storage", "Impossible d’enregistrer le délai de renouvellement.");
                 return;
             }
         }
         a->pairing_busy = true;
-        st_pair_open(&f->session, a->cfg->name ? a->cfg->name : "", f->extra, pair_result, a);
+        st_pair_open(&f->session, f->name, f->extra, pair_result, a);
     } else {
         a->pairing_busy = true;
         st_pair_request(&f->session, f->step, pair_result, a);
@@ -544,9 +715,8 @@ static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool re
     bool ok = f->np && st_pair_init(&f->session, a->base, a->dir, url, ca, pair_bool(pin, "verified"), create);
     ge_ds_free(&old);
     if (!ok) return false;
-    f->extra = st_pair_proposals(a->cfg, f->pipelines, f->np, true);
-    pair_status(f, "waiting", "Connexion au hub…");
-    return f->extra != nullptr;
+    pair_status(f, "waiting", "opening", "Connexion au hub…");
+    return true;
 }
 
 static bool pair_add(st_pairing_flow *f, const char *p, size_t n)
@@ -584,7 +754,7 @@ static void pair_recover(st_api *a)
     const char *url = pair_text(q, "url"), *expected = pair_text(q, "expected");
     ge_ds norm = {0};
     bool ok = f && strlen(expected) == 64 && pair_list(f, sj_get(q, "pipelines")) &&
-              st_pair_address(url, &norm) && !strcmp(norm.s, url) && pair_prepare(a, f, url, false, false);
+              st_pair_address(url, &norm) && !strcmp(norm.s, url);
     ge_ds_free(&norm);
     if (!ok) {
         flow_free(f);
@@ -596,25 +766,35 @@ static void pair_recover(st_api *a)
     memcpy(f->expected, expected, 65);
     f->replace = pair_bool(q, "replace");
     f->automatic = pair_bool(q, "automatic");
+    f->reset_trust = pair_bool(q, "reset_trust");
+    f->reopened = pair_bool(q, "reopened");
+    if (!pair_prepare(a, f, url, f->reset_trust, false)) {
+        /* La disparition de la clé ne rend pas les autres reçus illisibles.
+         * Garder le diagnostic jusqu’à l’abandon ou au prochain clic explicite. */
+        f->session.origin = st_strdup(url);
+        pair_stop(a, "error", "key_invalid", "Clé absente ou illisible. Les liaisons existantes sont conservées.");
+        return;
+    }
+    const char *id = pair_text(q, "id");
+    if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
+        strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id))
+        memcpy(f->session.id, id, strlen(id) + 1);
     f->blocked = pair_time(q, "blocked");
     f->next = f->blocked;
     if (sj_get(q, "decision")) f->decision = sj_clone(sj_get(q, "decision"));
     if (sj_get(q, "hardware")) f->hardware = sj_clone(sj_get(q, "hardware"));
     if (pair_bool(q, "stopped")) {
         f->stopped = true;
-        pair_status(f, pair_text(q, "state"), pair_text(q, "message"));
+        pair_status(f, pair_text(q, "state"), pair_text(q, "message_code"), pair_text(q, "message"));
         return;
     }
     if (sj_get(q, "receipts")) {
         f->receipts = sj_clone(sj_get(q, "receipts"));
         if (pair_installed(a, f)) {
-            const char *id = pair_text(q, "id");
-            if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
-                strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id)) {
-                memcpy(f->session.id, id, strlen(id) + 1);
+            if (f->session.id[0]) {
                 f->installed = true;
                 f->step = ST_CONFIRM;
-                pair_status(f, "confirming", "Réglages enregistrés. Confirmation en cours.");
+                pair_status(f, "confirming", "confirming", "Réglages enregistrés. Confirmation en cours.");
                 return;
             }
             f->replace = true;
@@ -623,7 +803,7 @@ static void pair_recover(st_api *a)
         sj_free(f->receipts);
         f->receipts = nullptr;
     }
-    /* Avant l'écriture, ne jamais réutiliser l'identifiant ni l'aléa d'une ouverture. */
+    /* L’ancien identifiant ne sert qu’à un éventuel retrait. ST_OPEN en crée un nouveau. */
     f->step = ST_OPEN;
 }
 
@@ -632,24 +812,38 @@ static void pair_renew(st_api *a, int64_t now)
     if (!a->cfg->n_hub || st_write_permit_taken() || now < pair_time(a->pair_book, "renew_after")) return;
     const sj *links = sj_get(a->pair_book, "links");
     if (!links || links->kind != SJ_OBJ || !links->o.n) return;
+    const char *url = nullptr;
+    st_pairing_flow *f = nullptr;
     for (size_t j = 0; j < a->cfg->n_hub; j++) {
         const st_hub_config *h = &a->cfg->hub[j];
         const char *id = pair_pipeline(a->cfg, h);
         const sj *link = sj_get(links, id);
         st_hub_link *client = st_shared_hub_link(a->shared, j);
-        if (!link || pair_bool(link, "halt") || !client || !st_hub_link_401(client) ||
-            !pair_matches(a, h, link) || !sj_get(sj_get(a->pair_book, "trust"), h->url)) continue;
-        st_pairing_flow *f = calloc(1, sizeof *f);
-        if (!f || !pair_add(f, id, strlen(id)) || !pair_prepare(a, f, h->url, false, false) ||
-            !st_config_fingerprint(a->cfg, f->expected)) {
+        if (!link || pair_bool(link, "halt") || !st_hub_link_401(client) ||
+            !h->url || (url && strcmp(url, h->url)) || !pair_matches(a, h, link) ||
+            !sj_get(sj_get(a->pair_book, "trust"), h->url)) continue;
+        /* Laisser arriver les réponses simultanées des autres chaînes du même hub. */
+        if (!a->pair_collect_at) a->pair_collect_at = now + 3000;
+        if (now < a->pair_collect_at) return;
+        if (!f) f = calloc(1, sizeof *f);
+        if (!f || !pair_add(f, id, strlen(id))) {
             flow_free(f);
             return;
         }
-        f->replace = f->automatic = true;
-        a->flow = f;
-        if (!pair_save(a)) pair_stop(a, "error", "Impossible d’enregistrer le renouvellement.");
+        url = h->url;
+    }
+    a->pair_collect_at = 0;
+    if (!f) return;
+    if (!st_config_fingerprint(a->cfg, f->expected)) {
+        flow_free(f);
         return;
     }
+    f->replace = f->automatic = true;
+    a->flow = f;
+    if (!pair_prepare(a, f, url, false, false)) {
+        f->session.origin = st_strdup(url);
+        pair_stop(a, "error", "key_invalid", "Clé absente ou illisible. Les liaisons existantes sont conservées.");
+    } else if (!pair_save(a)) pair_stop(a, "error", "storage", "Impossible d’enregistrer le renouvellement.");
 }
 
 static void pair_tick(evutil_socket_t fd, short events, void *arg)
@@ -659,7 +853,7 @@ static void pair_tick(evutil_socket_t fd, short events, void *arg)
     st_api *a = arg;
     if (a->pairing_busy || !a->pair_book) return;
     int64_t now = st_now_ms();
-    if (!a->flow) pair_renew(a, now);
+    if (!a->flow && st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) pair_renew(a, now);
     if (a->flow && now >= a->flow->next) pair_run(a);
 }
 
@@ -714,19 +908,17 @@ static void pair_begin(ctx_t *c, st_resp *out, const sj *v, const sf_value *b)
         sj *snap = st_shared_snapshot(a->shared, st_now_ms());
         bool linked = false, missing = !snap;
         for (size_t j = 0; j < f->np; j++) {
-            bool found = false;
-            for (size_t k = 0; k < a->cfg->n_pipelines; k++)
-                found |= !strcmp(f->pipelines[j], a->cfg->pipelines[k].id);
-            missing |= !found || unplugged(snap, f->pipelines[j]);
+            missing |= unplugged(a->cfg, snap, f->pipelines[j]);
             for (size_t k = 0; k < a->cfg->n_hub; k++)
                 linked |= !strcmp(f->pipelines[j], pair_pipeline(a->cfg, &a->cfg->hub[k]));
         }
         sj_free(snap);
         f->replace = b[2].b;
+        f->reset_trust = b[3].b;
         if (missing) err(out, 422, "pipeline_invalid", "récepteur absent ou inconnu", false);
         else if (linked && !f->replace)
             err(out, 409, "replace_confirmation_required", "confirmez le remplacement de la liaison", false);
-        else if (!st_config_fingerprint(a->cfg, f->expected) || !pair_unchanged(a, f))
+        else if (!st_config_fingerprint(a->cfg, f->expected))
             err(out, 422, "config_invalid", "vérifiez les réglages et les récepteurs", false);
         else if (!pair_prepare(a, f, url.s, b[3].b, true))
             err(out, 500, "pairing_key", "clé ou autorité indisponible", false);
@@ -734,7 +926,7 @@ static void pair_begin(ctx_t *c, st_resp *out, const sj *v, const sf_value *b)
             a->flow = f;
             f = nullptr;
             st_pair_remember(a->dir, url.s);
-            if (!pair_save(a)) pair_stop(a, "error", "Impossible de conserver la demande.");
+            if (!pair_save(a)) pair_stop(a, "error", "storage", "Impossible de conserver la demande.");
             else pair_run(a);
         }
     }
@@ -790,12 +982,12 @@ static void pairing_cancel(ctx_t *c, st_resp *out)
     else if (f->installed && !f->stopped)
         err(out, 409, "already_saved", "liaison enregistrée, confirmation en attente", true);
     else if ((f->reply = later_new(c, out))) {
-        if (f->automatic) {
-            sj *link = sj_get_mut(sj_get_mut(a->pair_book, "links"), f->pipelines[0]);
+        for (size_t j = 0; f->automatic && j < f->np; j++) {
+            sj *link = sj_get_mut(sj_get_mut(a->pair_book, "links"), f->pipelines[j]);
             if (link) (void)sj_set(link, "halt", sj_bool(true));
         }
         if (f->stopped || !f->session.id[0] || st_now_ms() < f->blocked) {
-            pair_status(f, "cancelled", "Demande annulée.");
+            pair_status(f, "cancelled", "cancelled", "Demande annulée.");
             pair_forget(a);
         } else {
             f->step = ST_WITHDRAW;

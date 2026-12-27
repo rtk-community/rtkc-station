@@ -4,7 +4,7 @@
 ## À venir
 
 - Dans Système → Machine, on peut lire et télécharger le rapport technique même sans récepteur. Il signale les sous-tensions et les limites thermiques et indique « RIEN VU » quand le disque ou l’horloge va bien. « Signaler un problème » reconnaît les Raspberry Pi 32 ou 64 bits et prépare le formulaire public sans joindre le rapport.
-- Dans Appairage, saisissez l’adresse du hub et cliquez sur « Relier ». La demande attend la réponse de l’administrateur même page fermée et reprend après un redémarrage. La Station mémorise l’autorité du hub et garde son identité hors des sauvegardes. Seuls les anciens hubs demandent encore un code.
+- Dans Appairage, saisissez l’adresse du hub et cliquez sur « Relier ». La demande attend la réponse de l’administrateur même page fermée et reprend après un redémarrage. La Station mémorise l’autorité du hub et garde son identité hors des sauvegardes. Seuls les anciens hubs demandent encore un code. La Station attend le retour du récepteur et reprend les échanges interrompus. La page indique les accès refusés par le hub.
 
 - Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
 - Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
