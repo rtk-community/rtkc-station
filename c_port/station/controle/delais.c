@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "station/st_route.h"
 #include "station/st_monitor_run.h"
+#include "station/st_system.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@ int main(void)
         assert(raised==(j==2));
     }
     st_mon_state_free(monitor);
+    st_log_clear(); /* journal en mémoire (global) rendu */
 
     st_station_rewrite rewrite = {.has_ecef = true, .ecef = {4e6, 1e6, 5e6}, .inject_every_s = 1};
     st_processor *p = st_processor_new(&rewrite, nullptr, 0, nullptr, 0);

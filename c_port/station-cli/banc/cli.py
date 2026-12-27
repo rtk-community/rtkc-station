@@ -1340,11 +1340,15 @@ class Faux:
     muet, bruit avant les réponses, sortie émise une seconde après la dernière commande (puis
     liaison fermée)."""
 
-    def __init__(self, c, pty=False, port=0):
+    def __init__(self, c, pty=False, port=0, retenu=False):
         self.c, self.values, self.n_set, self.n_cmd, self.recu = c, dict(c.get('values', {})), 0, 0, []
         self.unknown = set(c.get('unknown', ()))
         self.derniere, self.fini = None, False
         self.connexions = 0
+        # retenu : le pseudo-terminal existe, mais ne parle qu'au départ donné (Station prête).
+        self.depart = threading.Event()
+        if not retenu:
+            self.depart.set()
         if pty:
             import tty
             self.maitre, esclave = os.openpty()
@@ -1418,6 +1422,7 @@ class Faux:
                 os.write(self.maitre, b)
             except OSError:
                 pass
+        self.depart.wait()
         while True:
             # Avant l'ouverture par la station, la lecture du maître rend EIO : attendre.
             d = rd(0.05)
@@ -1565,6 +1570,7 @@ class Faux:
 
     def fin(self):
         self.fini = True
+        self.depart.set()
         self.fil.join(5)
         try:
             self.l.close()
@@ -1950,7 +1956,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         hote = {'Host': f'127.0.0.1:{lport}'}
         if not service and programme_c(qui):
             if conduite:
-                f = Faux(conduite, pty)
+                f = Faux(conduite, pty, retenu=pty)
             maintien = Maintenance(actions, f, pty, d, lport)
             e['STATION_CONFIG'] = f'{d}/etc/station.toml'
             p = subprocess.Popen(binaire(qui), cwd=d, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1960,6 +1966,8 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
                     with JUGE.controles('accueil sans assistant'):
                         verrou_maintenance(maintien)
                 entrees = maintien.entetes(None)
+                if f:
+                    f.depart.set()
             except Exception:
                 if p.poll() is None:
                     p.terminate()

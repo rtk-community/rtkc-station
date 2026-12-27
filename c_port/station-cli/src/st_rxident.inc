@@ -58,22 +58,25 @@ typedef struct {
  * avant de leur livrer la réponse, y compris si elle arrive par fragments. */
 static bool rxid_fin(rxid_liaison *l, const uint8_t *b, size_t n)
 {
+    if (!l->mosaic) {
+        /* Une trame binaire peut précéder la réponse sans fin de ligne. */
+        const char *p = sm_memmem((const char *)b, n, "#VERSIONA,", 10);
+        const char *fin = p ? memchr(p, '\n', (size_t)((const char *)b + n - p)) : nullptr;
+        if (!fin) return false;
+        ge_sv version = ge_sv_trim(ge_sv_of(p, (size_t)(fin - p)));
+        rxid_psn(l->identity, version);
+        if (ge_sv_starts_with(version, "#VERSIONA,COM1,")) l->port = "uart1";
+        if (ge_sv_starts_with(version, "#VERSIONA,COM2,")) l->port = "uart2";
+        if (ge_sv_starts_with(version, "#VERSIONA,COM3,")) l->port = "usb";
+        return true;
+    }
     ge_lines it;
     ge_sv ligne;
     bool liste = false;
     ge_lines_init(&it, (const char *)b, n);
     while (ge_lines_next(&it, &ligne)) {
         ligne = ge_sv_trim(ligne);
-        if (!l->mosaic) {
-            if (!ge_sv_starts_with(ligne, "#VERSIONA,")) continue;
-            if (ligne.p + ligne.n == (const char *)b + n) return false;
-            rxid_psn(l->identity, ligne);
-            if (ge_sv_starts_with(ligne, "#VERSIONA,COM1,")) l->port = "uart1";
-            if (ge_sv_starts_with(ligne, "#VERSIONA,COM2,")) l->port = "uart2";
-            if (ge_sv_starts_with(ligne, "#VERSIONA,COM3,")) l->port = "usb";
-            return true;
-        }
-        if (ge_sv_starts_with(ligne, "$R: lif")) liste = true;
+        if (sm_memmem(ligne.p, ligne.n, "$R: lif", 7)) liste = true;
         if (!liste || !ligne.n || ligne.p[ligne.n - 1] != '>') continue;
         if (ge_sv_eq(ligne, "USB1>")) l->port = "usb";
         if (ge_sv_eq(ligne, "USB2>")) l->port = "usb2";

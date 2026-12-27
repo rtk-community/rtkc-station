@@ -3,7 +3,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright-core");
-const port = Number(process.argv[2]);
+const port = Number(process.argv[2]), parcours = process.argv[3] || "neuve";
 assert(Number.isInteger(port) && port > 0 && port < 65536);
 (async () => {
   const nav = await chromium.launch({ executablePath: process.env.CSP_CHROME || undefined });
@@ -19,14 +19,33 @@ assert(Number.isInteger(port) && port > 0 && port < 65536);
   });
   try {
     await p.goto("http://127.0.0.1:" + port + "/vigie/accueil.html");
-    const b = p.locator("[data-utiliser]:visible");
+    const restauree = parcours === "restaurée";
+    const b = p.locator((restauree ? "[data-remplacer]" : "[data-utiliser]") + ":visible");
     await b.waitFor({ timeout: 75000 });
-    assert.equal(await b.innerText(), "Régler le récepteur");
+    assert.equal(await b.innerText(), restauree ? "Utiliser et régler ce récepteur pour base" : "Régler le récepteur");
+    if (parcours !== "neuve") {
+      assert.match(await p.locator("body").innerText(), /Appareil branché, aucune donnée\. Si c'est votre récepteur :/);
+    }
     assert.deepEqual(posts, []);
     assert.match(await p.locator("body").innerText(), /y compris une position fixe/);
     await b.click();
     assert.equal(await p.locator("#reglage-choix:visible").count(), 0);
     const message = p.locator(".reglage-rx:visible");
+    if (parcours !== "neuve") {
+      await message.filter({ hasText: /déjà des mesures|Réessayer|Ouvrir la maintenance/i }).waitFor({ timeout: 155000 });
+      assert.match(await message.innerText(), /envoie déjà des mesures\. Aucun réglage nécessaire/);
+      assert.deepEqual(posts.slice(0, 4), [
+        [restauree ? "/api/vigie/settings/apply" : "/api/settings/apply", 202], ["/api/maintenance/open", 200],
+        ["/api/setup/receiver/configure", 409], ["/api/settings/apply", 202]
+      ]);
+      // Rien ne reste à régler et aucun autre récepteur n'est proposé.
+      await p.goto("about:blank");
+      await p.goto("http://127.0.0.1:" + port + "/vigie/accueil.html");
+      await p.locator("h1:visible").first().waitFor();
+      await p.waitForTimeout(4000);
+      assert.equal(await p.locator("[data-utiliser],[data-remplacer],[data-reglage]").count(), 0);
+      return;
+    }
     await message.filter({ hasText: /Récepteur réglé|Réessayer|Ouvrir la maintenance/i }).waitFor({ timeout: 155000 });
     assert.match(await message.innerText(), /Récepteur réglé.*[1-9]\d* satellite/);
     await p.locator('[data-reglage="retour"]:visible').waitFor();

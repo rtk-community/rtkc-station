@@ -9,13 +9,11 @@
 
 ### Comment contribuer
 
-L'ouverture aux contributions extérieures n'est pas encore décidée (proposition : issues ouvertes
-pour signaler un problème, demandes de fusion extérieures fermées). Tant que ce n'est pas décidé,
-ne proposez rien.
-
-Si c'est ouvert, les règles seront :
+Les contributions extérieures sont ouvertes. Proposez vos demandes de fusion (PR) en brouillon.
+Règles :
 
 - une demande de fusion = un seul sujet ;
+- la description a trois parties : **Ce qui change**, **Vérifications**, **Pas encore vérifié** ;
 - chaque correction ou fonction a son essai ; un essai existant n'est jamais retiré, sauté ni
   affaibli ; tout passe avant la demande (gcc-14 et clang-18 sans avertissement, essais, ASan et
   UBSan, valgrind, libFuzzer sur chaque nouvelle entrée lue) ;
@@ -26,7 +24,10 @@ Si c'est ouvert, les règles seront :
   caster qui n'est pas à vous ;
 - votre contribution est publiée sous la même licence que le projet :
   AGPL-3.0-or-later ;
-- n'envoyez que du code que vous avez le droit de publier.
+- n'envoyez que du code écrit par vous ou de licence compatible, que vous avez le droit de publier ;
+  citez tout autre projet lu pour le sujet ;
+- une remarque de sécurité se signale en privé, selon [SECURITY.md](SECURITY.md), jamais dans une
+  issue ou une PR.
 
 ## English
 
@@ -34,12 +35,10 @@ Si c'est ouvert, les règles seront :
 
 ### How to contribute
 
-Opening to outside contributions is not decided yet (proposal: issues open to report a problem,
-outside pull requests closed). Until this is decided, please do not submit anything.
-
-If it is opened, the rules will be:
+Outside contributions are open. Please submit your pull requests (PRs) as drafts. Rules:
 
 - one pull request = one topic;
+- the description has three parts: **What changes**, **Checks**, **Not checked yet**;
 - each fix or feature has its test; an existing test is never removed, skipped or weakened;
   everything passes before the request (gcc-14 and clang-18 with no warning, tests, ASan and UBSan,
   valgrind, libFuzzer on each new input read);
@@ -49,4 +48,7 @@ If it is opened, the rules will be:
 - tests on 127.0.0.1 or documentation addresses only; never connect to a caster that is not yours;
 - your contribution is published under the same license as the project:
   AGPL-3.0-or-later;
-- only send code you are allowed to publish.
+- only send code you wrote yourself or code under a compatible license, which you are allowed to
+  publish; name any other project you read for the topic;
+- report a security concern privately, as described in [SECURITY.md](SECURITY.md), never in an issue
+  or a PR.
