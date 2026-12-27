@@ -84,6 +84,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 	$(MAKE) -s BUILD=$(SCBUILD) essai-secours-rinex
+	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
 
 # Verdict « position de la base » (propre au C, constat A7) : six vraies Stations, dans un espace
 # réseau sans sortie. Jouée par la CI avec test-station-chaines.

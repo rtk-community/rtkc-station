@@ -8,6 +8,8 @@ Depuis c_port, sur une machine de banc.
 | make endurance-30j | 30 jours simulés | Minuits, semaines, remise à l’heure, silence, reconnexion, base lente |
 | make endurance-temps-reel | 30 jours à cadence réelle | Même scénario, réveil sur horloge monotone |
 
+Le premier passage fixe `failover_after_s` à 90 secondes pour garder l’entrée active entre deux mesures espacées d’une minute. Les deux bancs simulés rejouent ensuite le scénario en omettant ce réglage et vérifient que le défaut vaut 10 secondes. À 10 secondes, l’entrée peut être inactive entre deux mesures mais doit être active à chaque arrivée. Les deux passages exigent toutes les trames et toutes les fins d’époque. Les mesures de ressources sont cumulées sur le processus. Le banc en temps réel garde un seul passage à 90 secondes de délai.
+
 Le banc s’arrête à la première trame ou fin d’époque manquante. Les sept familles MSM sont présentées chaque minute de réception. Le rapport journalier cumule les trames brutes, les trames émises, les époques fermées, le maximum de mémoire résidente Linux en Kio et le temps processeur du banc. Le maximum ne redescend jamais. Une hausse ne suffit pas à démontrer une fuite. Le test utilise une cellule synthétique, sans réseau ni disque de données. Le mode à cadence réelle ne mesure pas les entrées et sorties du service. Ne pas extrapoler ses chiffres au boîtier complet.
 
 ## Essai avant publication

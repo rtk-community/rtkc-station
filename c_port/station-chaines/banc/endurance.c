@@ -13,7 +13,7 @@
 
 static_assert(SECONDS > 0 && SECONDS <= 366 * 86400);
 static const char config[] =
-    "[[pipeline]]\nid=\"banc\"\nfailover_after_s=90\n"
+    "[[pipeline]]\nid=\"banc\"\n%s"
     "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n";
 
 typedef struct {
@@ -89,17 +89,20 @@ static bool wait_second(struct timespec *t)
     return !rc;
 }
 
-int main(void)
+static int exercise(bool defaults)
 {
     struct timespec start;
     if (clock_gettime(CLOCK_MONOTONIC, &start)) return 1;
     st_config cfg = {0};
-    if (!st_config_parse(config, sizeof config - 1, &cfg)) return 1;
+    char toml[sizeof config + 32];
+    int n = snprintf(toml, sizeof toml, config, defaults ? "" : "failover_after_s=90\n");
+    if (n < 0 || (size_t)n >= sizeof toml || !st_config_parse(toml, (size_t)n, &cfg)) return 1;
+    uint64_t delay = cfg.pipelines[0].failover_after_s;
     int64_t switches[256] = {0};
     st_pipeline_status ps = {.id = "banc", .switch_times_ms = switches};
     results res = {0};
     st_router *r = st_router_new(&cfg, &cfg.pipelines[0], &ps, emit, raw, &res);
-    bool ok = r != nullptr;
+    bool ok = r != nullptr && delay == (defaults ? 10u : 90u);
     uint64_t frames = 0, epochs = 0;
     for (int s = 0; ok && s < SECONDS; s++) {
         if (PACED && !wait_second(&start)) { ok = false; break; }
@@ -109,7 +112,8 @@ int main(void)
         int64_t now = 1790000000000LL + mono - (phase >= 300 && phase < 360 ? 120000 : 0);
         /* Silence de deux minutes, nouvelle connexion, puis une mesure par
          * minute pendant trente minutes. Les autres heures sont à 1 Hz. */
-        if (phase < 600 || phase >= 2520 || (phase >= 720 && !(phase % 60))) {
+        bool arrival = phase < 600 || phase >= 2520 || (phase >= 720 && !(phase % 60));
+        if (arrival) {
             unsigned k = s % 60 ? 1 : GC_N_CONSTELLATIONS;
             ok = send_epoch(r, now, mono, (uint64_t)(s + 86400 - 720) / 86400 + 1, k);
             frames += k;
@@ -117,13 +121,16 @@ int main(void)
         }
         ok = ok && st_router_tick_mono(r, now + 500, mono + 500) && !res.bad &&
              frames == res.raw && frames == res.sent && epochs == res.closed &&
-             (phase < 720 || phase >= 2520 || ps.has_active_input);
+             /* À 10 s la sélection peut expirer entre deux mesures à la minute.
+              * À 90 s elle doit tenir pendant toute la phase lente. */
+             (defaults ? (!arrival || ps.has_active_input) :
+                         (phase < 720 || phase >= 2520 || ps.has_active_input));
         if (!ok || phase == 86399 || s + 1 == SECONDS) {
             struct rusage ru = {0};
             if (getrusage(RUSAGE_SELF, &ru)) ok = false;
-            printf("mode=%s seconds=%d frames=%" PRIu64 " raw=%" PRIu64 " sent=%" PRIu64
+            printf("mode=%s failover_after_s=%" PRIu64 " seconds=%d frames=%" PRIu64 " raw=%" PRIu64 " sent=%" PRIu64
                    " epochs=%" PRIu64 " closed=%" PRIu64 " systems=%x peak_kib=%ld cpu_s=%.3f\n",
-                   PACED ? "paced" : "simulated", s + 1, frames, res.raw, res.sent, epochs, res.closed, res.systems,
+                   PACED ? "paced" : "simulated", delay, s + 1, frames, res.raw, res.sent, epochs, res.closed, res.systems,
                    ru.ru_maxrss, (double)clock() / CLOCKS_PER_SEC);
             fflush(stdout);
         }
@@ -131,4 +138,10 @@ int main(void)
     st_router_free(r);
     st_config_free(&cfg);
     return ok && res.systems == (1u << GC_N_CONSTELLATIONS) - 1 ? 0 : 1;
+}
+
+int main(void)
+{
+    if (exercise(false)) return 1;
+    return PACED ? 0 : exercise(true);
 }
