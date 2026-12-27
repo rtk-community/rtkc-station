@@ -369,8 +369,12 @@ static void http_done(void *ctx, st_http_result *r)
     bool tg = strcmp(what, "telegram") == 0;
     if (r->kind == ST_HTTP_STATUS) {
         ge_ds t = {0}, x = {0};
-        st_http_body_excerpt(&x, r);
-        st_ds_printf(&t, "%s : HTTP %d %s", what, r->status, x.s ? x.s : "");
+        /* Un service peut répéter le chemin privé ou la requête dans sa réponse d’erreur. */
+        st_ds_printf(&t, "%s : HTTP %d", what, r->status);
+        if (tg) {
+            st_http_body_excerpt(&x, r);
+            st_ds_printf(&t, " %s", x.s ? x.s : "");
+        }
         add_err(t.s ? t.s : "");
         ge_ds_free(&t);
         ge_ds_free(&x);

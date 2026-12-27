@@ -728,12 +728,27 @@ ADRESSES = {
 
 
 def sans_adresses(point, notify, rust, c, cmp):
-    """Retirer de l'attendu Rust le seul segment « for url (…) » du bon canal.
-    Le C reste intact, y compris les réglages, causes d'erreur, statuts et corps HTTP."""
+    """Écarter du seul attendu Rust les URL et les corps HTTP après contrôle exact.
+    Les canaux, statuts et erreurs du C sont comparés sans modification."""
     adresses = dict(re.findall(r'^(ntfy|webhook) = "([^"]+)"', notify, re.M))
     compte = {canal: 0 for canal in ADRESSES[point]}
 
+    # Le banc connaît les réponses synthétiques exactes dans leur ordre d'émission.
+    long = LONG.decode()[:160]
+    corps = [
+        ('ntfy', 500, 'non !'), ('ntfy', 404, long), ('webhook', 502, 'morceaux'),
+        ('ntfy', 503, ''), ('webhook', 500, 'non !'), ('ntfy', 429, ''),
+        ('ntfy', 502, 'morceaux'), ('webhook', 418, 'théière'), ('ntfy', 302, 'ici'),
+        ('ntfy', 500, ''), ('ntfy', 418, 'théière'), ('webhook', 404, long),
+        ('ntfy', 400, 'bad'), ('ntfy', 500, '\ufffd\ufffd\ufffd(ab'), ('ntfy', 500, 'z'), ('webhook', 503, ''),
+    ] if point == 'principal : journal' else []
+    recus = []
+
     def erreur(texte):
+        statut = re.fullmatch(r'((?:ntfy|webhook) : HTTP [0-9]{3}) (.*)', texte, re.S)
+        if statut:
+            recus.append(texte)
+            return statut[1]
         for canal in compte:
             adresse = re.sub(r'\{\w+\}', '<port>', adresses[canal])
             debut = f'{canal}: error sending request'
@@ -747,6 +762,8 @@ def sans_adresses(point, notify, rust, c, cmp):
     else:
         attendu = [dict(ligne, errors=[erreur(e) for e in ligne['errors']]) for ligne in rust]
     cmp(point + ' : adresses dans les erreurs Rust', ADRESSES[point], compte)
+    if corps or recus:
+        cmp(point + ' : réponses HTTP du Rust', [f'{canal} : HTTP {code} {texte}' for canal, code, texte in corps], recus)
     return attendu, c
 
 
