@@ -3,9 +3,6 @@
 
 ## À venir
 
-- Dans Système → Machine, on peut lire et télécharger un rapport technique même sans récepteur. « Signaler un problème » prépare le formulaire public de la Station sans y joindre le rapport.
-- Dans Appairage, saisissez l’adresse du hub et cliquez sur « Relier ». La demande attend la réponse de l’administrateur même page fermée et reprend après un redémarrage. La Station mémorise l’autorité du hub et garde son identité hors des sauvegardes. Seuls les anciens hubs demandent encore un code.
-- Si une notification ntfy ou webhook échoue, le journal et le dernier échec indiquent le canal et la cause sans recopier l’adresse de destination.
 - Si une notification ntfy ou webhook échoue, le journal et le dernier échec indiquent le canal et la cause. En cas de refus HTTP, ils gardent uniquement le canal et le statut, même si le serveur répète une adresse privée.
 - Les contrôles automatiques jouent les deux essais de réglage des récepteurs simulés. L’essai RINEX avec une base de secours fixe lui-même l’état de son horloge, y compris au changement de semaine GPS.
 - Dans Système → Machine, on peut lire et télécharger le rapport technique même sans récepteur. Il signale les sous-tensions et les limites thermiques et indique « RIEN VU » quand le disque ou l’horloge va bien. « Signaler un problème » reconnaît les Raspberry Pi 32 ou 64 bits et prépare le formulaire public sans joindre le rapport.
