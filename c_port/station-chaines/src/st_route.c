@@ -707,7 +707,8 @@ static bool process(st_router *r, st_processor *pr, const uint8_t *f, size_t n, 
     bool ok = st_sky_push(&r->sky, f, n, now);
     st_out_frame o = {0};
     int k = st_processor_process(pr, f, n, now, &r->pst, &o);
-    if (r->filter_msm) {
+    /* Une éphéméride ou une référence peut passer devant le MSM retenu. */
+    if (r->filter_msm && gc_msm_kind(gc_frame_msg_type(f, n), nullptr, nullptr) == GC_OK) {
         st_fin_key key = st_fin_read(f, n);
         if (r->tail.frame) {
             bool same = r->tail_source == pr && now >= r->tail_at && now - r->tail_at < ST_FIN_MS &&
@@ -987,7 +988,7 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
     st_processor *pr = current_proc(r);
     st_out_frame outs[3] = {0};
     size_t no = st_processor_tick(pr, now, &r->pst, outs);
-    if (no) ok = flush_tail(r, false) && ok;
+    if (r->tail.frame && (now < r->tail_at || now - r->tail_at >= ST_FIN_MS)) ok = flush_tail(r, false) && ok;
     r->emetteur = pr;
     for (size_t i = 0; i < no; i++) ok = emit_one(r, &outs[i], now) && ok;
     if (r->has_complete) {

@@ -9,7 +9,7 @@ enum { ST_FIN_MS = 180 };
 typedef struct {
     uint16_t station;
     int64_t epoch;
-    bool valid, more;
+    bool valid, more, day_unknown;
 } st_fin_key;
 
 bool st_fin_filter(const uint16_t *drop, size_t nd, const uint16_t *keep, size_t nk);

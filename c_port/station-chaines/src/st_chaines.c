@@ -244,9 +244,9 @@ static void deliver(bsub *s, bframe *f)
         st_fin_key key = st_fin_read(f->p, f->n);
         uint16_t t = gc_frame_msg_type(f->p, f->n);
         bool pass = st_filter_passes(filter->drop, filter->nd, filter->keep, filter->nk, t);
-        if (s->tail) {
-            bool same = s->tail->voisine == f->voisine && f->t - s->tail->t < ST_FIN_MS &&
-                        st_fin_same(s->tail_key, key);
+        bool related = s->tail && s->tail->voisine == f->voisine && f->t - s->tail->t < ST_FIN_MS;
+        if (s->tail && (!related || gc_msm_kind(t, nullptr, nullptr) == GC_OK)) {
+            bool same = related && st_fin_same(s->tail_key, key);
             if (!same || pass || !key.more) release_tail(s, same && !pass && !key.more);
         }
         if (!pass) {
