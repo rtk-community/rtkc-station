@@ -19,8 +19,7 @@ SRBUILD   ?= $(ST16BUILD)/reseau
 # L'appairage (station-appairage/src : protocole, session, inscription, relais) est compilé dans la
 # même bibliothèque : l'API l'appelle et il appelle le client du hub.
 SRSRCS    := $(wildcard station-reseau/src/*.c) $(wildcard station-appairage/src/*.c)
-SROBJS    := $(patsubst station-appairage/src/%.c,$(BUILD)/srobj/%.o,$(patsubst station-reseau/src/%.c,$(BUILD)/srobj/%.o,$(SRSRCS))) $(BUILD)/srobj/st_ui_data.o \
-             $(BUILD)/srobj/st_vigie_ui.o
+SROBJS    := $(patsubst station-appairage/src/%.c,$(BUILD)/srobj/%.o,$(patsubst station-reseau/src/%.c,$(BUILD)/srobj/%.o,$(SRSRCS))) $(BUILD)/srobj/st_vigie_ui.o
 # Interface web : fichiers de l'ancienne interface (SRUI_DIR, station/station.mk) et la charte,
 # engendrés en C ; bibliotheques.json tiré de la ligne de liens et de bibliotheques-c.tsv.
 SRUI_SRC  := $(wildcard $(SRUI_DIR)/*) $(ST16RUST)/crates/charte/charte.css $(wildcard $(ST16RUST)/crates/charte/polices/*) \
@@ -76,10 +75,6 @@ $(SRUI_C): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
 	@mkdir -p $(dir $@)
 	$(ST_GEN_UI) $@
 
-$(BUILD)/srobj/st_ui_data.o: $(SRUI_C) include/station/st_ui.h
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
-
 # Interface Vigie de la Station C (décision du propriétaire du 15/12/2026 : l'interface est celle des
 # programmes C23) : tout ce qui est dans station-reseau/vigie/ (pages .html, scripts .js, feuilles
 # .css), la liste des pages faites (pages.js, écrite ici) et les polices de c_port/vigie/polices,
@@ -100,7 +95,6 @@ SRVIGIE_LICENCES := OFL-BricolageGrotesque.txt OFL-IBMPlex.txt
 # soit produite avant elles, à SRUI_SRC, dont dépendent leurs fichiers d'interface).
 SRVIGIE_GEN  := $(SRBUILD)/gen/vigie
 SRVIGIE_PAGES := $(SRVIGIE_GEN)/pages.js
-SRVIGIE_C    := $(SRVIGIE_GEN)/st_vigie_ui.c
 srvirgule    := ,
 SRVIGIE_FICHIERS = $(foreach f,$(SRVIGIE_HTML),'$(f):text/html; charset=utf-8:$(SRVIGIE_DIR)/$(f)') \
                    $(foreach f,$(SRVIGIE_JS),'$(f):text/javascript; charset=utf-8:$(SRVIGIE_DIR)/$(f)') \
@@ -129,10 +123,18 @@ $(SRVIGIE_GEN)/embarquer: vigie/embarquer.c
 
 # Table produite : écrite à côté puis renommée, jamais laissée à moitié ; elle inclut l'en-tête de
 # la Station (déclarations, type vg_fichier) et se compile avec les seuls -Iinclude.
-$(SRVIGIE_C): $(SRVIGIE_GEN)/embarquer $(SRVIGIE_DEPS) station-reseau/reseau.mk
+$(SRVIGIE_GEN)/vigie_brut.c: $(SRVIGIE_GEN)/embarquer $(SRVIGIE_DEPS) station-reseau/reseau.mk
 	@mkdir -p $(dir $@)
 	$(SRVIGIE_GEN)/embarquer st_vigie_ui $(SRVIGIE_FICHIERS) | sed '2s|^#include "vigie_fichiers.h"$$|#include "station/st_vigie_ui.h"|' > $@.tmp
 	grep -q '^#include "station/st_vigie_ui.h"$$' $@.tmp
+	mv $@.tmp $@
+
+# La table comprimée est propre à BUILD (versions des bibliothèques liées).
+SRVIGIE_C := $(BUILD)/gen/ressources.c
+$(SRVIGIE_C): $(SRVIGIE_GEN)/vigie_brut.c $(SRUI_C) station-reseau/tools/compacter.c include/station/st_ui.h include/station/st_vigie_ui.h
+	$(CC_HOTE) $(WARN) -O2 -Iinclude -I$(BUILD)/gen -I$(SRVIGIE_GEN) station-reseau/tools/compacter.c -lz -lcrypto -o $(BUILD)/gen/compacter
+	$(BUILD)/gen/compacter > $@.tmp
+	grep -q '^const st_web_file st_web_files' $@.tmp
 	mv $@.tmp $@
 
 $(BUILD)/srobj/st_vigie_ui.o: $(SRVIGIE_C) include/station/st_vigie_ui.h vigie/vigie_fichiers.h
@@ -279,8 +281,9 @@ $(SRLIB): $(SROBJS)
 	@rm -f $@
 	ar rcs $@ $^
 
-$(SRTEST): $(SRTOBJS) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(SRTOBJS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) $(LDLIBS) -o $@
+# Le test des représentations appelle directement le routeur HTTP complet.
+$(SRTEST): $(SRTOBJS) $(SRLIB) $(SRBIN_LIBS) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(SRTOBJS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) $(LDLIBS) -o $@
 
 station-reseau: $(SRLIB) $(SRTEST) $(SRBIN) $(SRBINM)
 
@@ -381,7 +384,14 @@ SRFUZZ_UI     := $(SRBUILD)/fuzz/st_ui_data.c
 $(SRFUZZ_UI): station-reseau/gen_ui.py station-reseau/ui_unique.py $(SRUI_SRC)
 	@mkdir -p $(dir $@)
 	$(ST_GEN_UI) $@
-fuzz-station-reseau: $(SRFUZZ_UI)
+.PHONY: fuzz-ressources
+fuzz-ressources: $(SRVIGIE_C)
+	@mkdir -p $(SRBUILD)/fuzz/corpus-ressources
+	clang $(FUZZ_FLAGS) station-reseau/fuzz/fz_ressources.c station-reseau/src/st_ui.c $(SRVIGIE_C) -lz -o $(SRBUILD)/fuzz/fz_ressources
+	$(SRBUILD)/fuzz/fz_ressources -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -print_final_stats=1 \
+	    $(SRBUILD)/fuzz/corpus-ressources station-reseau/fuzz/graines/ressources
+
+fuzz-station-reseau: $(SRFUZZ_UI) fuzz-ressources
 	@mkdir -p $(SRBUILD)/fuzz
 	@set -e; k=0; for c in $(SRFUZZ_CIBLES); do \
 	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-reseau/fuzz/fz_reseau.c $(sort $(SRSRCS) $(SRXSRCS)) $(SRFUZZ_UI) $(STSRCS) $(ESRCS) $(SRCS) $(SRLIBS) -lm -o $(SRBUILD)/fuzz/fz_$$c; \
