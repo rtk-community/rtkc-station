@@ -100,7 +100,8 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
     assert.equal(await hote.count(), 1, 'formulaire de remplacement disponible');
     await dansVue('[data-k="ap:host"]');
     assert.equal(await hote.inputValue(), '', 'nouvelle adresse à saisir');
-    assert(await main.locator('[data-k="ap:port"]').isVisible());
+    assert.equal(await main.locator('[data-k="ap:port"]').count(), 0, 'le port éventuel fait partie de l’adresse');
+    assert(await main.locator('[data-ra="relier"]').isVisible(), 'le formulaire permet de relier avec la seule adresse');
     assert.deepEqual(erreurs, [], 'aucune écriture ou erreur de script');
     console.log('ok    autre hub sans nouvel appairage');
   } finally { await nav.close(); }

@@ -2,6 +2,13 @@
  "_lisez_moi": "Écarts voulus de la Station C, déclarés pour les bancs figés (tools/banc_gel.py, c_port/docs/station-sortie-du-rust.md, étape 4). Ce fichier est À PART des références figées du Rust (station/gel-bancs) : il ne décrit que ce que les bancs jugent autrement que « même valeur que le Rust », n'entre pas dans les SHA-256 du LISEZ-MOI.md et se lit à chaque passage figé (geler et gel). Chaque entrée dit le banc, le genre de mise de côté, son nom (celui que le banc donne), sa raison et sa source. Le banc écrit chaque entrée qu'il applique, jamais en silence ; une mise de côté sans entrée, ou une entrée que le rejeu du C ne sert jamais, est un défaut. Une entrée se retire dès que le C n'a plus l'écart ; on n'y met jamais un défaut du C. Genres : « propre au C » (partie du banc jouée sur le C seul : pas jouée au gel, jugée en direct au rejeu, les deux places du C doivent être d'accord), « fait du Rust » (point qui ne dit quelque chose que du Rust, comme « route absente du Rust » : jugé sur la référence seule), « jugé en direct » (point que le banc côte à côte comparait déjà au corps du C), « masque » (motif tiré à chaque passage, remplacé aux deux temps et aux deux places), « clé propre à la machine » et « rapport propre à la machine » (valeurs de la machine du banc).",
  "declarations": [
   {
+   "bancs": ["appairage"],
+   "genre": "écart voulu",
+   "nom": "liaison en un clic",
+   "raison": "Contrat 20. Le C suit l’adresse saisie sans découverte, conserve sa clé et la démarche, ajoute wait, pipelines et la version et confirme les réglages durables. Les états incluent un code traduit dans la page et indiquent les reprises automatiques. Le banc vérifie séparément les parcours attendus et compare les données communes.",
+   "source": "station-appairage/banc/apply.py"
+  },
+  {
    "bancs": ["api"],
    "genre": "propre au C",
    "nom": "vigie_c",
@@ -370,6 +377,13 @@
    "nom": "nom du produit, agent HTTP et lien Vigie",
    "raison": "programme unique (décision du 17/12/2026 : tout renommer ; lien Vigie du 16/12/2026) : agent HTTP « RTKCStation/0.1.0 » des requêtes sortantes (ntfy, webhook), nom « RTKC Station » dans le titre des alertes, l'objet (RFC 2047) et le corps (quoted-printable) du courriel, lien du courriel « mot de passe oublié » vers /vigie/connexion.html ; au rejeu, l'outil recu_ecarts du banc (agent_http, nom_produit, lien_vigie) est appliqué à chaque requête ou courriel du relevé du Rust de la référence et au C, avec les mêmes contrôles qu'en Rust contre C (Rust : ancienne forme exacte ; C : nouvelle exacte, jamais l'ancienne ; autant de fois ; lignes de 78 et 76 caractères au plus), jugés en direct ; le reste de la conversation et des en-têtes est comparé à la référence octet pour octet, le courriel décodé",
    "source": "station-reseau/banc/alertes.py, recu_ecarts ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["alertes"],
+   "genre": "écart voulu",
+   "nom": "adresses absentes des erreurs d’envoi",
+   "raison": "Les adresses ntfy et webhook peuvent contenir un secret. Le journal et le dernier échec omettent l’adresse et le corps de la réponse qui peut la répéter. Le banc vérifie les réponses Rust exactes, les canaux, les statuts et les réglages.",
+   "source": "station-reseau/banc/alertes.py, sans_adresses et station-reseau/banc/alertes_fiables.py, adresses"
   },
   {
    "bancs": ["alertes"],

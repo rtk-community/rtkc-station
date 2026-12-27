@@ -2,6 +2,7 @@
 commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
+# Contrats 13, 20 et 21 synchronisés depuis dc812b686a769f154638c9f2d610bfe948bc1ebe
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1197,15 +1198,15 @@ c32d692dfb47ae09824a7b221e22c2aea0aa657872c80cb7dc6be73c1ead0240  docs/contrat-a
 3a69b14214db49c46f56aa735af60ff9d1573833e570a9980245e10384d37091  docs/contrat-api/10-conseils-flux.md
 7c8969223dd316ddcda6ae4d4711d445a5bfbf9ec89c0a97836ee177706eb951  docs/contrat-api/11-evenements.md
 e6f425af7c0613c10beaf3612d1492cad33ae0462af1870e0f898df9278e683b  docs/contrat-api/12-metadonnees-station.md
-12a9ecee6bb02cf98ad84db80368628ee4e40db7e7e7abf24cef80f4d631ae26  docs/contrat-api/13-transport.md
+8ff806f5680721506a4d844f8a072b89728c7fc6e26e3faccd0bab2e2b27106b  docs/contrat-api/13-transport.md
 c704f34b7027d361faf8c42667e9b993518d080266e2581209e53b75db6e1283  docs/contrat-api/14-notification-entrante.md
 f0fa4ea3bf4474b3007e0996527c7373735aee531fa94c5aff03daf63b1f0a17  docs/contrat-api/15-rapports-erreur.md
 6183b7104b23b8596462f663f85bba48dbb640b509d13c1ccc27e7e84d2d6955  docs/contrat-api/16-decipede.md
 850e9bd15e9b101c47fdbb9c119a9f14d933fdc49f642a2a12504b1fb0f188c5  docs/contrat-api/17-mises-a-jour.md
 9c3c3924d3b9a0f82fe75b828664f0af38efb43030fa4f934eacf86bc4e33f90  docs/contrat-api/18-firmware-recepteurs.md
 7801ca0141be28c53b691332571d2525c15bf7dd16c85506471e41e0931018f7  docs/contrat-api/19-agents-reseau.md
-4bb58f8873e74bba80f84224c9353a3a395529041aefe6dec5a63b5e78d271f5  docs/contrat-api/20-appairage.md
-5158eb8ed788bb7f884ee17c7f23e42806ed7c0dee45c15f2880b701fd1b1102  docs/contrat-api/21-appairage-en-lot.md
+a91282842c7e609d5cb4ca91bd67642b093e24c2bc279aaaaf4f8d08d2198e9b  docs/contrat-api/20-appairage.md
+e3037ed09ee61ecf9739ebafc8689c3a0334d80dcf609acd46341660d76d4468  docs/contrat-api/21-appairage-en-lot.md
 39fd3599674dde331880a59838e8044c2a384da199a37bdfb88f90184536186e  docs/contrat-api/22-etat-moteur-reseau.md
 947fdf21b17661787d7eb847adabaac4e4b034344114b3d24ef973ab962282cc  docs/contrat-api/23-demande-moyenne.md
 ec7c3bf9c35d2d3a2b0c6d94d5efcfe5e0472ac1330fb75ead57179543022376  docs/contrat-api/RACCORDEMENT-RTKBASE.md

@@ -1,31 +1,47 @@
-# 20 — Appairage d'une Station avec le hub (comparaison de code)
+# 20 — Relier une Station au Hub
 
-**Objet.** Demande du propriétaire (8/11, 7 h 00) : relier une Station au hub « comme un
-appairage Wi-Fi », sans terminal ni fichier à éditer. La Station demande ; l'administrateur du hub
-est prévenu, compare un code affiché des deux côtés et accepte ; la Station est prévenue à son
-tour et s'enregistre seule. Une demande sans réponse expire au bout de 10 minutes ; la Station
-propose alors de la relancer. Ce contrat remplace, pour le premier raccordement, le copier-coller
-du bloc `[hub]` (qui reste possible).
+## Liaison avec attente prolongée
+
+Les sections 20.1 à 20.7 décrivent le service disponible. Les notes d’intégration datées en fin de document sont historiques.
+
+### Premier contact
+
+1. Garder l’hôte saisi. Employer le port externe indiqué par l’exploitant dans `hôte:port`, sinon 8443. `pairing_port` indique le port interne et ne remplace jamais ce choix, même si `HUB_TLS_PORT` diffère. Ignorer l’hôte de `pairing_url` et ne suivre aucune redirection vers une autre adresse.
+2. Pour un nom DNS, consulter `https://<nom>/.well-known/rtkc-hub` sur 443 avec la validation du système. Retenir `ca_fingerprint_sha256` d’une annonce vérifiée pour `service=rtkc-hub`. Une IP, une annonce indisponible ou un ancien Hub sans ce champ donnent un premier contact « Identité du hub non vérifiée ». Une empreinte annoncée mais mal formée ou différente impose l’arrêt.
+3. Seulement si aucune autorité n’est mémorisée, ouvrir une connexion TLS provisoire au service Stations pour le seul POST initial (§ 20.3). Conserver le certificat serveur de cette connexion. L’autorité ne figure pas nécessairement dans la chaîne TLS. Ne transmettre ni jeton ni secret de publication.
+4. Lire `ca_pem` du 201. Valider le certificat serveur avec cette autorité, ses dates de validité et le nom DNS ou l’IP saisis. Calculer le SHA-256 du certificat d’autorité décodé en DER, en hexadécimal minuscule. Pour les comparaisons, décoder les 32 octets des empreintes reçues en acceptant aussi la notation hexadécimale en majuscules séparée par des deux-points. Le résultat doit correspondre au champ du 201 et, si elle existe, à l’empreinte de l’annonce vérifiée. Seule cette dernière concordance justifie « Identité du hub vérifiée ». Arrêter avant la révélation en cas d’échec.
+5. Mémoriser l’autorité et vérifier toutes les connexions suivantes avec elle, y compris les ouvertures après redémarrage. Révéler seulement après ces vérifications. Si l’autorité change, arrêter. Après confirmation indépendante de la nouvelle identité auprès de l’exploitant, l’utilisateur doit explicitement réinitialiser la confiance et relancer la liaison. Aucune reprise automatique en premier contact.
+
+La Station garde sa clé privée Ed25519 dans un fichier de mode 0600. Elle doit disposer d’une heure UTC fiable avant de valider TLS et de signer. Si l’horloge est incorrecte, attendre sa synchronisation et l’indiquer à l’utilisateur.
+
+### Échanges avec la Station
+
+1. Ouvrir `POST /api/v1/pairing` selon le § 20.3 en ajoutant `"wait":true` et `"pipelines":["R1"]`, même pour un seul récepteur. Les identifiants de récepteurs sont stables, distincts et ordonnés comme les noms proposés. Un redémarrage conserve la clé et l’adresse puis ouvre une nouvelle demande. L’ouverture seule ne remplace jamais une demande.
+2. Lire `expires_at` et `reveal_before` dans le 201. Révéler le nonce dans les deux minutes par le POST signé. Une révélation validée remplace la précédente demande en attente de cette clé. La réponse contient toujours le code pour les anciens clients. Une demande peut être acceptée dès cette étape.
+3. Interroger le GET signé du § 20.3 toutes les trois secondes sur la page, toutes les cinq minutes en arrière-plan. Avec `wait`, chaque interrogation signée d’une demande encore en attente repousse son expiration à sept jours. Sans le champ, la durée de dix minutes reste inchangée. Après acceptation, la remise est possible pendant une heure. Une Station absente plus longtemps redemande avec sa clé. Ne jamais prolonger une demande expirée ou refusée.
+4. En cas de 429 attendre `Retry-After` secondes avant de recommencer. Une demande refusée interrompt la reprise automatique. Si un accès auparavant confirmé expire, espacer les demandes automatiques d’au moins une heure, avec l’autorité déjà mémorisée.
+5. Pour `accepted`, lire les noms réellement attribués et les données de publication dans `hub.bases`. Vérifier que les récepteurs et réglages n’ont pas changé. Enregistrer durablement les réglages, puis envoyer le POST signé de confirmation. La liaison confirmée conserve le couple clé publique et récepteur. Une nouvelle confirmation de ce couple remplace le jeton précédent. Une copie de la clé représente la même Station.
+6. L’envoi des corrections à la base liée commence même si aucune position n’avait été déclarée. Le Hub utilise la position RTCM du flux pour décider du passage en service.
+
+### Décision dans le Hub
+
+La liste affiche la demande et les récepteurs proposés. Pour une nouvelle base, envoyer au POST d’acceptation du § 20.5 un nom ou une liste de noms, avec `"create":true`. Le code est facultatif. En cas de collision, attribuer le premier suffixe libre en commençant par `-2`, sans distinction de casse et archives comprises. Les noms des services, en particulier NEAR et NEAR4, sont réservés. Pour rattacher une nouvelle clé à une base existante, choisir explicitement la base et transmettre `"replace_existing":true`, ou le code correct d’une ancienne Station. Le remplacement renouvelle la publication et révoque les anciens accès. Aucune base suspendue ou archivée ni clé refusée n’est réactivée automatiquement.
+
+Les demandes non révélées sont limitées à dix, dont trois par adresse. La file révélée contient au plus cent demandes, dont trois par adresse. La validation automatique est désactivée à l’installation. Une fois choisie, ses plafonds sont dix par jour et trois par adresse. Les demandes différées sont réexaminées au plus une fois toutes les dix minutes. Les inscriptions et les créations automatiques partagent dix places d’observation. Un accord humain ne consomme aucune de ces places et reste possible quand les dix sont occupées. Les exclusions et la zone configurées continuent à s’appliquer.
+
+Pour une base créée par un clic sur « Accepter », la première position cohérente permet la mise en service sans seconde action. Une base acceptée automatiquement ou inscrite par `/api/v1/register` exige « Mettre en service ». Dans les deux cas, prendre la plus récente des observations RTCM 1005 ou 1006 reçues pendant l’attente, de moins de deux minutes. Refuser les coordonnées non valides et les écarts supérieurs à 5 km avec la déclaration. La référence est alors cette dernière position et les coordonnées manquantes sont complétées. Les autres règles de validation restent applicables.
+
+Pendant l’attente, la base est contrôlée, sans diffusion aux rovers, sans présence dans NEAR, le conseil ou les pages publiques. La liste NTRIP du caster peut afficher son nom de montage avec la mention « Observation » et des coordonnées neutres. « Refuser » archive la base et révoque ses accès. Après mise en service, « Suspendre » utilise la quarantaine. La mise en service retire la marque d’observation. Un retour ultérieur en validation ne la rétablit pas. Les bases déjà en validation avant cette évolution gardent leur fonctionnement.
+
+La révocation par un opérateur ou l’annulation de la validation automatique retire aussi la reprise par clé pour cette base. L’expiration naturelle du jeton conserve la reprise. Un nouvel accord humain avec `create: true` peut attribuer un nom libre à une clé écartée, sans remettre en service l’ancienne base.
+
+### Compatibilité
+
+Le code reste disponible pour le parcours rc.2 et les anciens Hubs. Un client récent doit tenir compte de la date d’échéance renvoyée par un Hub ancien. Les installations déjà liées conservent leur jeton. L’enregistrement d’une clé pour les installations antérieures, avant expiration de leur jeton, relève d’une opération distincte.
 
 ## 20.1 Principes
 
-- **Rien sans l'administrateur.** Aucun jeton n'est émis tant qu'un opérateur du hub n'a pas
-  accepté la demande en choisissant la base. Refus, expiration ou annulation : rien n'est émis.
-- **Même code des deux côtés.** Le code `XXXX-XXXX` (40 bits, base 32 de Crockford) est calculé
-  par chacun à partir de l'empreinte de l'AC du hub, de la clé de la Station et de deux aléas.
-  S'il est identique sur la page de la Station et sur celle du hub, la Station parle au bon hub
-  et le hub à la bonne Station : une machine intercalée produirait deux codes différents.
-- **Engagement avant révélation.** La Station s'engage sur son aléa (empreinte) avant de recevoir
-  celui du hub, puis le révèle : un intercalé ne peut pas chercher des aléas qui donnent le même
-  code des deux côtés (même schéma que la comparaison numérique Bluetooth).
-- **Clé éphémère.** La Station tire une paire Ed25519 pour chaque demande et la jette ensuite ; le
-  hub ne rend le jeton qu'à des requêtes signées par cette clé.
-- **Ce que la Station reçoit.** URL, base, jeton `st1.…`, certificat de l'AC du hub et clé de
-  publication (contrats 17 et 18). La clé de publication arrive ici par un canal authentifié par
-  le code comparé par un humain ; la Station ne la lit toujours jamais sur `/meta`.
-- **Bornes.** 10 demandes en attente au plus sur le hub, 3 par adresse ; 10 minutes de validité ;
-  révélation dans les 2 minutes ; jeton gardé en clair sur le hub au plus jusqu'à la confirmation
-  de la Station ou l'expiration (puis effacé : seule son empreinte reste, comme pour tout jeton).
+L’ouverture engage la Station sur son aléa. La révélation signée établit la demande. La remise attend l’accord, la reprise d’une liaison connue ou la validation automatique choisie par l’exploitant. Les anciens clients calculent encore le code ci-dessous. Le Hub ne publie ce code ni dans la liste des demandes ni dans ses alertes.
 
 ## 20.2 Code
 
@@ -41,46 +57,46 @@ Affiché en deux groupes de 4 : `K7Q2-9XMP`. Alphabet de Crockford (`0-9`, `A-Z`
 
 ## 20.3 Échanges (HTTPS des stations, port 8443)
 
-Au premier contact, la Station ne connaît pas l'AC du hub : elle accepte le certificat présenté,
-garde sa chaîne, puis vérifie qu'elle est signée par l'AC rendue en 1 ; elle prend l'empreinte de
-**cette** AC pour le code. Ensuite elle n'utilise plus que cette AC (`ca_file`).
+Appliquer dans l’ordre les contrôles du premier contact ci-dessus.
 
 **1. Demande** — `POST /api/v1/pairing` (public) :
 
 ```json
 { "station_pub": "ed25519:…", "commit": "<hex SHA-256 de station_nonce décodé>",
   "name": "basegnss", "edition": "master", "version": "0.1.0",
-  "mountpoints": ["EXA", "EXA2"],
+  "wait": true, "pipelines": ["R1", "R2"], "mountpoints": ["EXA", "EXA2"],
   "lat": 44.6123, "lon": 4.4712, "receivers": ["UM980", "mosaic-X5"] }
 ```
 
 `lat`, `lon` (11/11, facultatifs) : position approchée de la Station (degrés WGS84), arrondie par le
 hub au centième (≈ 1 km) ; montrée à l'administrateur et utilisée par la zone autorisée de la
-validation automatique (§ 20.5 bis). `receivers` (facultatif, 4 au plus) : modèles des récepteurs
+validation automatique (§ 20.5 bis). `receivers` (facultatif, 16 au plus) : modèles des récepteurs
 branchés. Le premier élément de `mountpoints` est le **nom de base proposé**.
 
+`mountpoints` propose un nom par récepteur, dans l’ordre de `pipelines`, ou aucun. Un nom comporte de 1 à
+100 caractères parmi les lettres sans accent, les chiffres et `_-.`. Ce n’est qu’une suggestion. Avec
+`wait: true`, un nom qui ne respecte pas cette règle est ignoré : la demande reste valable, le rang des
+autres noms est conservé et l’opérateur choisit le nom manquant. Sans `wait`, le nom est retiré et la
+demande échoue en `400 invalid_pipelines` s’il reste moins de noms que de récepteurs.
+
 → `201` `{ "id": "pr1.<12>", "hub_nonce": "<base64>", "ca_pem": "…",
-"ca_fingerprint_sha256": "…", "expires_at": "…", "reveal_before": "…" }` ;
+"ca_fingerprint_sha256": "…", "expires_at": "…", "reveal_before": "…", "poll_s": 3 }` ;
 `429 too_many_requests` au-delà des bornes ; `503 tls_disabled` sans HTTPS des stations.
 
 **2. Révélation** — `POST /api/v1/pairing/{id}/reveal` (signée, § 20.4) :
 `{ "station_nonce": "<base64>" }` → `200` `{ "code": "K7Q2-9XMP", "state": "pending", "message": "…" }`
 — ou, si la validation automatique l'a acceptée sur-le-champ (§ 20.5 bis), `{ "code": …,
 "state": "accepted", "decided_by": "auto", "message": "validée automatiquement" }`. Le
-hub vérifie l'engagement, calcule le code, et seulement alors **prévient les administrateurs**
-(alerte `pairing:<id>`, niveau avertissement depuis le 11/11 : envoyée par courriel, Telegram ou
-webhook s'ils sont configurés, avec le nom, l'adresse et le code). La Station
-recalcule le code de son côté : s'il diffère, elle abandonne et le dit (« le hub contacté n'est
-pas celui que vous croyez »).
+hub vérifie l’engagement. En attente, il prévient l’administration avec une adresse abrégée. Recalculer le code selon le § 20.2 et interrompre la demande s’il diffère. Lire ensuite le GET, même après une révélation déjà acceptée. `poll_s` est l’intervalle de suivi en secondes sur la page (3 par défaut). Le suivi en arrière-plan avec `wait` utilise cinq minutes.
 
 **3. Suivi** — `GET /api/v1/pairing/{id}` (signée), toutes les 3 s :
 
 | `state` | Sens | Page de la Station |
 | --- | --- | --- |
-| `pending` | en attente de l'administrateur | « Demande envoyée, code K7Q2-9XMP : à valider sur le hub » |
+| `pending` | en attente de l'administrateur | « Demande envoyée, en attente » |
 | `accepted` | acceptée : `hub` présent | enregistre, confirme, redémarre |
 | `refused` | refusée | « Refusée par l'administrateur du hub » + Relancer |
-| `expired` | 10 min écoulées | « Sans réponse : demande expirée » + Relancer |
+| `expired` | échéance dépassée | « Sans réponse : demande expirée » + Relancer |
 | `cancelled` | annulée par la Station (point 5) | « Demande annulée » |
 | `done` | confirmée | « Reliée au hub » |
 
@@ -88,7 +104,7 @@ Champs ajoutés le 11/11 (toujours présents, `null` tant que rien n'est décid�
 
 | Champ | Valeurs |
 | --- | --- |
-| `decided_by` | `null`, `"admin"` (un administrateur a décidé, ou a annulé une validation automatique) ou `"auto"` (validation automatique) |
+| `decided_by` | `null` (y compris une reprise acceptée), `"admin"` (un administrateur a décidé, ou a annulé une validation automatique) ou `"auto"` (validation automatique) |
 | `reason` | motif d'un refus, saisi par l'administrateur (texte d'une ligne, 300 caractères au plus) ou `null` |
 | `decided_at` | date de la décision (`…Z`) ou `null` |
 | `message` | phrase prête à afficher : « en attente de validation par l'administrateur », « validée par l'administrateur », « validée automatiquement », « refusée : <motif> » (« refusée : sans motif donné » sans motif), « expirée : relancer la demande » |
@@ -97,11 +113,11 @@ Une validation automatique annulée par l'administrateur après coup rend `state
 `decided_by: "auto"`, `reason` (« validation automatique annulée par l'administrateur » par
 défaut) ; si la Station était déjà en `done`, son jeton est révoqué (401 sur l'API des stations).
 
-`hub` (seulement en `accepted`) : `{ "url": "https://<adresse contactée>:8443", "mountpoint":
-"EXA", "token": "st1.…", "scopes": [...], "ca_pem": "…", "update_signing_key": "ed25519:…" }`.
-L'URL est celle que la Station a contactée (le hub ne la devine pas).
+`hub` est présent seulement sur le GET en état `accepted`. L’objet contient `mountpoint`, `token`, `scopes`, `ca_pem`, `update_signing_key`, `caster_port` et `bases` (§ 20.5 ter). La Station construit elle-même son URL avec l’hôte et le port retenus au départ. Elle utilise `state` pour décider, même si `decided_by` est nul. Les libellés de la révélation ne déterminent pas le type de reprise.
 
-**4. Confirmation** — `POST /api/v1/pairing/{id}/confirm` (signée) après écriture de la
+Après redémarrage avant l’écriture durable, refaire une demande avec la même clé et les mêmes identifiants de récepteurs. Après écriture, si la confirmation reste à envoyer et que l’identifiant est conservé, rejouer `confirm` avec cet identifiant. Le résultat `done` est idempotent. Si l’identifiant a été perdu avant confirmation, redemander avec la même clé. Une Station déjà confirmée reprend ses accès existants, sans nouvelle demande au démarrage.
+
+**4. Confirmation** — `POST /api/v1/pairing/{id}/confirm` (signée, corps `{}`) après écriture de la
 configuration : le hub efface le jeton en clair et passe en `done`.
 
 **5. Annulation** — `POST /api/v1/pairing/{id}/withdraw` (signée, § 20.4, corps `{}`) : la Station
@@ -130,18 +146,35 @@ En-têtes `X-Pairing-Time: <secondes Unix>` (± 120 s) et `X-Pairing-Signature: 
 signature Ed25519 par la clé de la demande du texte
 `"rtkc-pairing-v1 " + méthode + " " + chemin + " " + temps + " " + SHA-256 hex du corps`.
 
+Signer les octets UTF-8 sans saut de ligne final, avec un espace entre les cinq termes. Méthode en majuscules, temps décimal identique à l’en-tête, empreinte hexadécimale minuscule calculée sur les octets exacts envoyés. Le chemin commence par `/api/v1/pairing/`, suivi de l’identifiant exact puis de `/reveal`, `/confirm` ou `/withdraw` pour les POST. Aucun suffixe sur le GET, aucun hôte, paramètre ni barre finale. Pour le GET sans corps, l’empreinte des zéro octet est `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. Le corps `{}` des POST a sa propre empreinte.
+
+### Réactions du client
+
+**Où lire le code d’erreur.** Prendre le champ `code` s’il existe, sinon le champ `error`. Les routes d’appairage rendent `{"error":"bad_state","message":"phrase à afficher"}`, sans champ `code`. Les refus communs à tout le Hub (`host_refused`, base de données indisponible) rendent `{"error":"phrase à afficher","code":"host_refused","retryable":false,…}`. Si le corps n’est pas du JSON ou si le code est inconnu, décider d’après le statut HTTP. Ne jamais décider d’après une phrase.
+
+| Réponse | Action |
+|---|---|
+| 409 `too_late` | La révélation arrive après `reveal_before`, avec ou sans `wait`. Ouvrir une nouvelle demande avec la même clé et un nouvel aléa, sans attendre l’utilisateur. |
+| 409 `bad_state` | Relire l’état par GET signé. Ne pas répéter une révélation déjà reçue. Respecter les états terminaux. |
+| 409 `ca_changed` | Arrêter et faire vérifier l’autorité. |
+| 409 `unavailable` | Arrêter la remise et demander à l’exploitant de vérifier l’état de la liaison. |
+| 409 `already_accepted` | L’annulation arrive après l’accord. Relire l’état par GET signé. |
+| 400 `invalid_key`, `invalid_commit`, `invalid_pipelines`, `invalid_body`, `invalid_nonce`, `commit_mismatch`, `invalid_proof` | Demande mal formée. Ne pas la répéter telle quelle. Signaler le défaut du logiciel. |
+| 400, 415 ou 422 avec un corps en texte brut | JSON illisible, type de contenu incorrect, champ absent ou de mauvais type. Même conduite. |
+| 401 `bad_signature` | Vérifier l’horloge (écart maximal 120 secondes), la clé, le chemin et les octets signés avant tout nouvel essai. |
+| 403 `host_refused` | Vérifier le nom avec l’exploitant et faire corriger la configuration du Hub. |
+| 403 `tls_required` | Employer HTTPS et le port des Stations. |
+| 404 `not_found` | Demande inconnue du Hub. Vérifier l’identifiant, puis ouvrir une nouvelle demande avec la même clé. |
+| 429 `too_many_requests` | Attendre le délai `Retry-After`. Si la révélation n’est alors plus possible, recommencer l’ouverture. |
+| 500 `internal` et autres 5xx | Panne passagère du Hub. Réessayer plus tard en espaçant les essais. Une confirmation se rejoue avec le même identifiant. |
+| 503 `key_unavailable` | Différer le GET et réessayer pendant la période de remise. |
+| 503 `tls_disabled` | Faire activer le service HTTPS des Stations sur le Hub. |
+
 ## 20.5 Côté hub (administrateurs)
 
-- `GET /api/v1/pairing` (opérateur) : demandes non closes (nom, édition, version, adresse, code,
-  points de montage proposés, échéance).
-- `POST /api/v1/pairing/{id}/accept` (opérateur, double authentification si exigée) :
-  `{ "mountpoint": "EXA", "scopes": [...], "code": "K7Q2-9XMP" }` (portées par défaut :
-  `status:read`, `telemetry:write`, `reference:declare`, `metadata:write`, `operations:read` ;
-  jamais `receiver:update` par défaut). Émet le jeton (journal de modération), lève l'alerte.
-  `code` (10/11, facultatif pour les clients d'avant) est le code que l'opérateur a lu **sur la
-  page de la Station** : le hub le compare à celui de la demande (casse, espaces et tiret
-  ignorés ; `O` lu pour `0`, `I` ou `L` pour `1` admis) et répond `409` sans rien émettre s'il
-  diffère. La page du hub fait cette comparaison dans le navigateur, puis envoie le code saisi.
+- `GET /api/v1/pairing` (opérateur) donne les demandes, leur échéance, les récepteurs et les noms proposés. Pour une demande en attente, `existing_bases` donne l’état de chaque nom de `proposed`, dans le même ordre : `null` si le nom est libre, sinon `{"mountpoint","state","available","linked"}`. `available` indique que la base peut être remplacée. `linked` indique la base déjà liée à la clé de ce récepteur, que le Hub retrouve sans remplacement.
+- `POST /api/v1/pairing/{id}/accept` (opérateur, double authentification selon le réglage) reçoit par exemple `{"mountpoint":"EXA","create":true}`. Le code est facultatif pour une nouvelle base. Pour un remplacement, envoyer `replace_existing: true` ou le code d’un ancien client. Un code fourni et incorrect donne 409. Les portées par défaut de `scopes` sont `status:read`, `telemetry:write`, `reference:declare`, `metadata:write`, `operations:read`.
+
 - `POST /api/v1/pairing/{id}/refuse` (opérateur) : refus, alerte levée. Corps facultatif
   `{ "reason": "…" }` (11/11) : le motif que la Station affiche.
 - `accept` accepte aussi `"create": true` (11/11) : si la base n'existe pas, elle est créée
@@ -152,7 +185,7 @@ signature Ed25519 par la clé de la demande du texte
 
 Désactivée par défaut. `GET /api/v1/pairing/auto` (opérateur) rend `{ "policy": {…},
 "auto_today": n, "can_edit": bool }` ; `PUT /api/v1/pairing/auto` (administrateur, journalisé)
-enregistre `{ "enabled": bool, "max_per_day": 1–50, "max_per_ip_per_day": 1–10,
+enregistre `{ "enabled": bool, "max_per_day": 1–10, "max_per_ip_per_day": 1–3,
 "zone": null | { "lat", "lon", "radius_km": 1–5000 }, "exclusions": ["203.0.113.", "essai", "EXA"] }`.
 À la révélation, une demande est acceptée sans humain si tous les critères tiennent : nom de base
 proposé valable et **libre** (une base existante ne se relie jamais automatiquement), aucune
@@ -162,34 +195,19 @@ annulée compte toujours). La base est créée « en validation », le jeton ém
 opérateur ; le journal de modération reçoit `pairing_auto_accepted`, et une alerte
 `pairing-auto:<id>` (avertissement) « validée automatiquement : … » prévient l'administrateur.
 Sinon la demande attend, et `GET /pairing` donne les critères manqués (`auto_checks.reasons`).
-`POST /api/v1/pairing/{id}/withdraw` (opérateur, `{ "reason": "…" }` facultatif) annule une
+`POST /api/v1/pairing/{id}/cancel` (opérateur, `{ "reason": "…" }` facultatif) annule une
 validation automatique : jeton révoqué, base créée pour l'occasion archivée si elle est encore en
 validation, journal `pairing_auto_cancelled`.
-- Interface : Bases › Appairages (onglets Demandes, Validation automatique, Invitations du parc),
-  une pastille avec le nombre de demandes sur « Bases » et « Appairages » dans le menu, et un
-  bandeau sur toutes les pages (Accueil compris) tant qu'une demande attend, mis à jour en direct ;
-  au moment d'accepter, le code lu sur la Station est saisi et comparé.
+- Vigie présente les demandes dans Bases › Appairages. Quand toutes les bases proposées par plusieurs récepteurs existent et sont disponibles, une seule case les remplace. Si une partie seulement existe, Vigie l’explique et n’envoie pas l’accord tant qu’un nom désigne une base existante. Le code est proposé uniquement pour remplacer une ancienne Station.
 
-## 20.5 ter Annonce, plusieurs récepteurs, identifiants de source (11/11)
+## 20.5 ter Annonce, plusieurs récepteurs, identifiants de source
 
-Demande du propriétaire : relier la Station sans connaître le port du hub, tous les récepteurs
-cochés d'une seule démarche, et rien à saisir ni à recopier chez l'administrateur.
-
-- **Annonce.** `GET /.well-known/rtkc-hub` (public, sur le back-office et sur l'HTTPS des
-  stations) → `{ "service": "rtkc-hub", "name": "Hub de RTK Community — <sous-titre>", "version",
-  "pairing_url": "https://<adresse>:<port>" | null, "pairing_port": 8443 | null }`. Rien de secret.
-  La Station cherche les hubs de son réseau local (voisins du /24, port 80 puis 8443, une seconde
-  au plus chacun, seulement à l'ouverture du formulaire, utilisateur connecté :
-  `GET /api/pairing/discover`) et déduit l'adresse d'appairage de ce qui est tapé (`192.0.2.8`,
-  `http://…`, nom, adresse copiée du navigateur) : annonce lue, puis adresse vérifiée (annonce ou
-  `GET /api/v1/station-ca` en HTTPS) avant toute demande ; un hub d'avant l'annonce est cherché sur
-  8443. Le certificat et le code restent vérifiés comme en 20.3 : l'annonce n'est qu'une adresse.
-- **Plusieurs récepteurs.** La demande porte `pipelines: ["id1", "id2", …]` (4 au plus), alignés
+- **Annonce.** `GET /.well-known/rtkc-hub` est public. Il rend `service`, `name`, `version`, `pairing_url` et `pairing_port` (tous deux potentiellement nuls), et `ca_fingerprint_sha256` si disponible. `pairing_url` et l’adresse affichée par Vigie portent le port publié (`HUB_TLS_PORT`), `pairing_port` le port interne. Appliquer les règles du premier contact.
+- **Plusieurs récepteurs.** La demande porte `pipelines: ["id1", "id2", …]` (16 au plus), alignés
   sur `mountpoints` (nom proposé pour chacun : le point de montage de son caster actuel). Un seul
   code. `accept` prend `mountpoints: [...]` (un nom par récepteur, pré-remplis, modifiables ;
-  `mountpoint` seul reste admis). La validation automatique exige que tous les noms soient libres.
-  L'annulation d'une validation automatique révoque tous les jetons et archive toutes les bases
-  créées.
+  `mountpoint` seul reste admis). Les identifiants `pipelines` sont distincts et comportent de 1 à 64 caractères ASCII parmi les lettres, chiffres et `_-.`. Si aucun nom n’est proposé, omettre `mountpoints` avec `wait: true`. Une création automatique utilise uniquement un nom libre.
+  L'annulation d'une validation automatique révoque tous les jetons et archive les bases créées encore en validation.
 - **Identifiants de source.** À l'acceptation, le hub génère pour chaque base locale un mot de
   passe de publication s'il n'en a pas. `hub` (en `accepted`) gagne `caster_port` et `bases:
   [{ "pipeline", "mountpoint", "token", "source_user", "source_password" }]`, remis par le canal
@@ -201,10 +219,6 @@ cochés d'une seule démarche, et rien à saisir ni à recopier chez l'administr
   (`update_signing_key`), mais une liaison nouvelle est écrite avec `update = false` : le hub ne
   met la Station à jour qu'après l'accord du propriétaire (Réglages › Station › Hub, réglage
   `hub_station_updates`).
-- **Code jamais montré au hub.** `GET /pairing` ne rend plus `code`, l'alerte aux
-  administrateurs ne le contient plus, et `accept` l'exige : l'administrateur tape celui qu'il lit
-  sur la Station (sinon il le recopierait et la comparaison ne prouverait rien). La validation
-  automatique ne demande rien.
 - La Station n'envoie que les récepteurs cochés et branchés (16 au plus), et rien d'autre dans
   `receivers` ; le hub donne l'état de la base (`base_state` : `validation`, `active`…) dans
   `GET /api/v1/station/generations`, que la Station affiche tel quel.
@@ -213,12 +227,7 @@ cochés d'une seule démarche, et rien à saisir ni à recopier chez l'administr
 
 ## 20.6 Côté Station (mission un agent)
 
-Page « Relier au hub » : adresse du hub, bouton **Demander l'appairage** ; affichage du code et de
-l'état ; à l'acceptation, écriture de `[hub]` (`url`, `ca_file = "hub-ca.pem"`, `token_file =
-"jeton"` en 0600, `update_signing_key`, `receiver_updates = false`) avec contrôle `--check` avant
-remplacement (fichier inchangé si refus), confirmation, redémarrage ; bouton **Relancer la
-demande** après refus ou expiration. Une Station déjà reliée demande confirmation avant de
-remplacer sa liaison.
+La Station propose une adresse et le bouton « Relier ». Elle demande confirmation avant de remplacer une liaison existante et conserve les fichiers privés en mode 0600. Elle ne confirme qu’après contrôle et écriture des réglages. Le parcours des anciens Hubs peut encore demander d’afficher un code.
 
 ## 20.7 Hors de ce contrat
 

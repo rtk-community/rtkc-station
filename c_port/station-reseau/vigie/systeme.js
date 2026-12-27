@@ -227,6 +227,98 @@
       dlg.addEventListener("keydown", function (ev) { if (ev.key === "Enter" && ev.target.tagName === "INPUT") { ev.preventDefault(); partir(); } });
     });
   }
+  var RAPPORT = {
+    fr: {
+      titre: "Rapport technique", lire: "Voir le rapport…", charger: "Préparation du rapport…",
+      aide: "Consultez les mesures de la machine et les compteurs de la Station, même sans récepteur.",
+      relire: "Le rapport reste ici. Relisez-le avant de le partager.",
+      fichier: "Télécharger", signaler: "Signaler un problème", ouvrir: "Ouvrir GitHub",
+      public: "Le formulaire est public. Seuls la version, le type de machine et les signes à vérifier sont préremplis. Le rapport n’est pas joint. Gardez les données privées et les failles de sécurité hors du formulaire.",
+      erreur: "Rapport indisponible. Fermez cette fenêtre et réessayez.",
+      occupe: "Un rapport est déjà en cours. Réessayez dans quelques instants."
+    },
+    en: {
+      titre: "Technical report", lire: "View report…", charger: "Preparing report…",
+      aide: "Read machine measurements and Station counters in French, even without a receiver.",
+      relire: "The report stays here. Review it before sharing.",
+      fichier: "Download", signaler: "Report a problem", ouvrir: "Open GitHub",
+      public: "The public form includes only the version, machine type and signs to check. The report is never attached. Do not include private data or security vulnerabilities.",
+      erreur: "Report unavailable. Close this window and try again.",
+      occupe: "A report is already being prepared. Please try again shortly."
+    }
+  };
+  function carteRapport(lg) {
+    var t = RAPPORT[lg];
+    return S.card("list", t.titre, "", '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' +
+      '<span style="flex:1 1 270px;color:var(--ink2);font-size:14px">' + esc(t.aide) + "</span>" +
+      S.btn(t.lire, null, "ghost", null, " data-rapport") + "</div>", "c12");
+  }
+  // Le lien ne reprend aucune ligne du rapport. Les valeurs sont des choix fermés du
+  // formulaire de la Station, des catégories fixes et le numéro de version compilé.
+  function lienProbleme(texte, pi) {
+    var u = new URL("https://github.com/rtk-community/rtkc-station/issues/new");
+    u.searchParams.set("template", "probleme.yml");
+    var version = /^version : (\d{1,5}\.\d{1,5}\.\d{1,5}(?:-rc\.\d{1,5})?)$/m.exec(texte);
+    if (version) { u.searchParams.set("version", version[1]); }
+    if (pi && /^Architecture : ARM 64 bits$/m.test(texte)) {
+      u.searchParams.set("machine", "Raspberry Pi (64 bits / 64-bit)");
+    } else if (pi && /^Architecture : ARM 32 bits$/m.test(texte)) {
+      u.searchParams.set("machine", "Raspberry Pi (32 bits / 32-bit)");
+    } else if (!pi && /^Architecture : x86_64$/m.test(texte)) {
+      u.searchParams.set("machine", "PC x86_64");
+    }
+    var lignes = texte.split("\n");
+    var signes = ["mémoire", "retards", "reconnexions", "redémarrages", "essais internes", "machine",
+      "disque", "horloge", "files", "tâches"].filter(function (s) {
+      return lignes.includes("[À SURVEILLER] " + s) || lignes.includes("[GRAVE] " + s);
+    });
+    if (signes.length) { u.searchParams.set("observe", "Signes à vérifier : " + signes.join(", ")); }
+    return u.href;
+  }
+  function lireRapport(o, p) {
+    var lg = o.langue(), t = RAPPORT[lg];
+    // L'architecture ARM seule n'identifie pas le boîtier. Son modèle reste dans la page.
+    var modele = (p.mon && p.mon.host && p.mon.host.model) || (p.diag && p.diag.host && p.diag.host.model) || "";
+    var pi = /^Raspberry Pi(?:\s|$)/i.test(modele.trim());
+    var html = S.fenetreHtml(t.titre, '<p role="status">' + esc(t.charger) + "</p><div data-lecture></div>", S.fermerBtn(lg));
+    S.ouvrir(o, html, function (dlg) {
+      var etat = dlg.querySelector('[role="status"]'), zone = dlg.querySelector("[data-lecture]");
+      fetch("/api/system/technical-report", { credentials: "same-origin", cache: "no-store", headers: { accept: "text/plain" } })
+        .then(function (r) {
+          if (!dlg.isConnected) { return; }
+          if (r.status === 401) { location.assign(o.connexion()); return; }
+          if (!r.ok) { etat.textContent = r.status === 409 ? t.occupe : t.erreur; return; }
+          return r.text();
+        }).then(function (texte) {
+          if (!dlg.isConnected || texte === undefined) { return; }
+          var fichier = new Blob([texte], { type: "text/plain;charset=utf-8" });
+          if (fichier.size > 65536 || !texte.startsWith("RAPPORT TECHNIQUE RTKC\n") || !texte.endsWith("\nFIN DU RAPPORT\n")) {
+            etat.textContent = t.erreur; return;
+          }
+          etat.textContent = t.relire;
+          zone.innerHTML = '<pre data-texte-rapport tabindex="0" style="overflow:auto;max-height:40vh;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:13px"></pre>' +
+            '<div style="display:flex;gap:10px;flex-wrap:wrap">' + S.btn(t.fichier, "down", "solid", "var(--ink)", " data-telecharger-rapport") +
+            S.btn(t.signaler, null, "ghost", null, " data-signaler") + '</div><div data-formulaire></div>';
+          zone.querySelector("pre").textContent = texte;
+          zone.querySelector("[data-telecharger-rapport]").addEventListener("click", function () {
+            var lien = document.createElement("a");
+            lien.href = URL.createObjectURL(fichier);
+            lien.download = "rtkc-station-rapport.txt";
+            lien.click();
+            setTimeout(function () { URL.revokeObjectURL(lien.href); }, 1000);
+          });
+          zone.querySelector("[data-signaler]").addEventListener("click", function () {
+            var bloc = zone.querySelector("[data-formulaire]");
+            bloc.innerHTML = '<p style="margin:14px 0">' + esc(t.public) + "</p>" +
+              S.lienBtn(t.ouvrir, lienProbleme(texte, pi), null, "var(--ink)");
+            var ouvrir = bloc.querySelector("a");
+            ouvrir.target = "_blank";
+            ouvrir.rel = "noopener noreferrer";
+            ouvrir.focus();
+          });
+        }).catch(function () { etat.textContent = t.erreur; });
+    });
+  }
   // La carte n'existe qu'après la première lecture : l'ancre est rejointe à ce moment-là, une fois.
   var aRejoindre = location.hash === "#mots-de-passe";
   function rejoindre(racine) {
@@ -239,6 +331,8 @@
   window.addEventListener("hashchange", function () { aRejoindre = location.hash === "#mots-de-passe"; rejoindre(document); });
   function brancher(main, d, o) {
     VigieMateriel.brancher(main, d, o);
+    var rapport = main && main.querySelector("[data-rapport]");
+    if (rapport) { rapport.addEventListener("click", function () { lireRapport(o, d.page || {}); }); }
     var b = main && main.querySelector("#mdp-page");
     if (!b) { return; }
     b.addEventListener("click", function () {
@@ -260,7 +354,7 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], p = d.page || {};
-    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + motsDePasse(lg, p) + reseau(lg, p.diag) + boitier(lg, d) + "</div>";
+    var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + tuiles(lg, p.mon, p.hist) + motsDePasse(lg, p) + reseau(lg, p.diag) + boitier(lg, d) + carteRapport(lg) + "</div>";
     return S.inks(S.svgvars(html)) + VigieMateriel.contenu(lg, d, o, true);
   }
 

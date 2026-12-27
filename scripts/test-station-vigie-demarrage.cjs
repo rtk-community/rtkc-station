@@ -74,7 +74,14 @@ async function verifier(nav, lg, largeur) {
           reponse.code === "login_refused_mosaic" ? 403 : reponse.code ? 422 : 200;
         return r.fulfill({ status, json: reponse });
       }
-      if (route === "/api/pairing/start") return r.fulfill({ status: 422, json: { error: "Essai refusé" } });
+      if (route === "/api/pairing/poll" && s.demandeTerminee) {
+        s.etat.hubs[0].state = "ok";
+        s.api["/api/vigie/reglages"].pairing.flow = null;
+        return r.fulfill({ status: 404, json: { code: "no_pairing", error: "aucune demande" } });
+      }
+      if (route === "/api/pairing/poll") return r.fulfill({ json: s.api["/api/vigie/reglages"].pairing.flow });
+      if (route === "/api/pairing/cancel") return r.fulfill({ json: { state: "cancelled" } });
+      if (route === "/api/pairing/start") return r.fulfill({ status: 422, json: { code: "pipeline_invalid", error: "Essai refusé" } });
       erreurs.push(route);
       return r.abort();
     }
@@ -758,14 +765,126 @@ async function verifier(nav, lg, largeur) {
     assert.deepEqual(s.ecritures, []);
     s.recevoir();
     await ouvrir("reglages-appairage.html");
-    await principal.locator('[data-k="ap:host"]').fill("hub.example");
-    await principal.locator('[data-k="ap:port"]').fill("8888");
+    await principal.locator('[data-k="ap:host"]').fill("hub.example:8888");
+    assert.equal(await principal.locator('[data-k="ap:port"]').count(), 0);
     await principal.locator('[data-ra="relier"]').click();
     const alerte = principal.locator("p[role=alert]");
     await alerte.waitFor();
     await relire();
-    assert.match(await alerte.innerText(), /hub\.example:8888.*Essai refusé/);
+    assert.match(await alerte.innerText(), fr ? /hub\.example:8888.*Essai refusé/ : /hub\.example:8888.*selected receiver/);
+    if (!fr) assert.doesNotMatch(await alerte.innerText(), /Essai refusé/);
     assert.equal(s.ecritures.length, 1);
+    await verifierVue();
+    assert.deepEqual(s.ecritures[0], ["/api/pairing/start", {
+      url: "https://hub.example:8888", pipeline: "base", pipelines: ["base"], replace: false
+    }]);
+    // Les états relus viennent de la Station. Aucun appel direct au hub depuis la page.
+    s = simuler();
+    s.recevoir();
+    const flow = { state: "pending", legacy: false, verified: true, code: "K7Q2-9XMP", pipelines: ["base"],
+      url: "https://hub.example:8888", poll_s: 3 };
+    s.api["/api/vigie/reglages"] = { pairing: { flow } };
+    await ouvrir("reglages-appairage.html");
+    assert.match(await principal.innerText(), fr ? /Identité du hub vérifiée\./ : /Hub identity verified\./);
+    assert.match(await principal.innerText(), fr ? /Vous pouvez fermer cette page/ : /You can close this page/);
+    assert.doesNotMatch(await principal.innerHTML(), /K7Q2|9XMP|data-ra="chercher"|ap:port/);
+    assert.deepEqual(s.ecritures, [["/api/pairing/poll", {}]]);
+    await verifierVue();
+    flow.state = "waiting";
+    flow.message = "Synchronisation de l’horloge en cours.";
+    await relire();
+    assert.match(await principal.innerText(), fr ? /Synchronisation de l’horloge/ : /waiting to send the request/);
+    if (!fr) assert.doesNotMatch(await principal.innerText(), /Synchronisation de l’horloge/);
+    flow.message_code = "clock";
+    await relire();
+    assert.match(await principal.innerText(), fr ? /synchronisation de l’heure de la Station/ : /Station clock/);
+    assert.doesNotMatch(await principal.innerText(), /Demande reçue|Request received/);
+    flow.state = "confirming";
+    flow.message_code = "confirming";
+    await relire();
+    assert.match(await principal.innerText(), fr ? /attend la confirmation/ : /waiting for confirmation/);
+    assert.equal(await principal.locator('[data-ra="annuler"], [data-ra="relancer"]').count(), 0);
+    assert.deepEqual(s.ecritures, Array(4).fill(["/api/pairing/poll", {}]));
+    s.ecritures = [];
+    flow.state = "refused";
+    flow.decision = { reason: "<motif> & essai" };
+    await relire();
+    await relire();
+    assert.match(await principal.innerText(), /<motif> & essai/);
+    assert.equal(await principal.locator("motif").count(), 0);
+    assert(await principal.locator('[data-ra="relancer"]').isVisible());
+    assert.deepEqual(s.ecritures, [], "un refus met fin au suivi et à toute relance automatique");
+    flow.state = "ca_changed";
+    await relire();
+    assert.match(await principal.innerText(), fr ? /autorité du hub a changé/ : /certificate authority has changed/);
+    assert.equal(await principal.locator('[data-ra="relancer"], [data-ra="relier"]').count(), 0);
+    const reset = principal.locator('[data-ra="confiance"]');
+    const dialogues = [];
+    p.once("dialog", async dialogue => { dialogues.push(dialogue.message()); await dialogue.dismiss(); });
+    await reset.click();
+    assert.match(dialogues[0], /hub\.example:8888/);
+    assert.deepEqual(s.ecritures, [], "annuler ne change pas l’autorité");
+    await verifierVue();
+    p.once("dialog", async dialogue => { dialogues.push(dialogue.message()); await dialogue.accept(); });
+    const reponse = p.waitForResponse(r => r.url().endsWith("/api/pairing/start"));
+    await reset.click();
+    assert.equal((await reponse).status(), 422);
+    assert.equal(dialogues.length, 2);
+    assert.deepEqual(s.ecritures, [
+      ["/api/pairing/cancel", {}],
+      ["/api/pairing/start", { url: flow.url, pipeline: "base", pipelines: ["base"], replace: false, reset_trust: true }]
+    ]);
+    await verifierVue();
+    // Une ancienne URL enregistrée sans port reste sur 443. La réponse
+    // du hub l'emporte sur la présence d'une liaison dans les réglages.
+    s = simuler();
+    const rxHub = s.recevoir();
+    const ancienHub = { url: "https://hub.example", pipeline: "base" };
+    rxHub.hub_link = ancienHub;
+    s.etat.hubs = [{ ...ancienHub, state: "refused" }];
+    const appairage = { hubs: [ancienHub], flow: null };
+    s.api["/api/vigie/reglages"] = { pairing: appairage };
+    await ouvrir("reglages-appairage.html");
+    const acces = fr ? "Accès refusé par le hub" : "Access denied by the hub";
+    const reprendre = fr ? "Relier de nouveau" : "Link again";
+    assert.equal(await principal.locator(".ph.reponse-err [data-acces-refuse]").innerText(), acces);
+    assert.doesNotMatch(await principal.innerText(), /Reliée\.|Linked\./);
+    assert.equal((await principal.locator('[data-ra="refaire"]').innerText()).trim(), reprendre);
+    const ligne = principal.locator("tbody tr").first();
+    assert.match(await ligne.textContent(), new RegExp(acces));
+    await verifierVue();
+    p.once("dialog", async dialogue => { dialogues.push(dialogue.message()); await dialogue.accept(); });
+    const essai443 = p.waitForResponse(r => r.url().endsWith("/api/pairing/start"));
+    await principal.locator('[data-ra="refaire"]').click();
+    assert.equal((await essai443).status(), 422);
+    assert.match(dialogues.at(-1), /hub\.example:443/);
+    assert.deepEqual(s.ecritures, [["/api/pairing/start", {
+      url: "https://hub.example:443", pipeline: "base", pipelines: ["base"], replace: true
+    }]]);
+    s.ecritures = [];
+    appairage.flow = { ...flow, url: ancienHub.url, automatic: true, state: "refused", decision: { reason: "refus du banc" } };
+    await ouvrir("reglages-appairage.html");
+    assert.equal(await principal.locator(".ph.reponse-err [data-acces-refuse]").innerText(), acces);
+    assert.match(await principal.innerText(), /refus du banc/);
+    assert.match(await principal.innerText(), fr ? /reprise automatique/ : /automatic retries/);
+    assert.equal((await principal.locator('[data-ra="relancer"]').innerText()).trim(), reprendre);
+    assert.equal(await principal.locator('[data-k="ap:host"]').inputValue(), "hub.example:443");
+    p.once("dialog", async dialogue => { dialogues.push(dialogue.message()); await dialogue.dismiss(); });
+    await principal.locator('[data-ra="annuler"]').click();
+    assert.match(dialogues.at(-1), fr ? /reprise automatique/ : /automatic retries/);
+    assert.deepEqual(s.ecritures, []);
+    await verifierVue();
+    appairage.flow.state = "waiting";
+    appairage.flow.message_code = "receiver_absent";
+    await relire();
+    assert.match(await principal.innerText(), fr ? /Récepteur débranché, la demande reprendra à son retour/ : /Receiver disconnected/);
+    assert.deepEqual(s.ecritures, [["/api/pairing/poll", {}]]);
+    s.ecritures = [];
+    s.demandeTerminee = true;
+    await relire();
+    assert.match(await principal.innerText(), fr ? /Reliée\./ : /Linked\./);
+    assert.doesNotMatch(await principal.innerText(), /Accès refusé|Access denied|Liaison interrompue|Link interrupted/);
+    assert.deepEqual(s.ecritures, [["/api/pairing/poll", {}]], "no_pairing ne déclenche aucun deuxième envoi");
     await verifierVue();
     // Deux récepteurs diffusent sur trois. Le dernier relevé est affiché à l’heure de Paris.
     s = simuler();

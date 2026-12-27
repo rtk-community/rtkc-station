@@ -717,6 +717,65 @@ def recu_ecarts(nom, cle, k, x, y, brut, cmp):
     return x, y
 
 
+# Seuls ces quatre points de la référence contiennent des adresses de destination dans
+# des erreurs d'envoi. Le nombre d'occurrences et la destination de chaque canal sont vérifiés.
+ADRESSES = {
+    'principal : journal': {'ntfy': 5, 'webhook': 1},
+    'erreurs : état': {'webhook': 1},
+    'login-tls : état': {'ntfy': 1, 'webhook': 1},
+    'login-tls : journal': {'ntfy': 1, 'webhook': 1},
+}
+
+
+def sans_adresses(point, notify, rust, c, cmp):
+    """Écarter du seul attendu Rust les URL et les corps HTTP après contrôle exact.
+    Les canaux, statuts et erreurs du C sont comparés sans modification."""
+    adresses = dict(re.findall(r'^(ntfy|webhook) = "([^"]+)"', notify, re.M))
+    compte = {canal: 0 for canal in ADRESSES[point]}
+
+    # Le banc connaît les réponses synthétiques exactes dans leur ordre d'émission.
+    long = LONG.decode()[:160]
+    corps = [
+        ('ntfy', 500, 'non !'), ('ntfy', 404, long), ('webhook', 502, 'morceaux'),
+        ('ntfy', 503, ''), ('webhook', 500, 'non !'), ('ntfy', 429, ''),
+        ('ntfy', 502, 'morceaux'), ('webhook', 418, 'théière'), ('ntfy', 302, 'ici'),
+        ('ntfy', 500, ''), ('ntfy', 418, 'théière'), ('webhook', 404, long),
+        ('ntfy', 400, 'bad'), ('ntfy', 500, '\ufffd\ufffd\ufffd(ab'), ('ntfy', 500, 'z'), ('webhook', 503, ''),
+    ] if point == 'principal : journal' else []
+    recus = []
+
+    def erreur(texte):
+        statut = re.fullmatch(r'((?:ntfy|webhook) : HTTP [0-9]{3}) (.*)', texte, re.S)
+        if statut:
+            recus.append(texte)
+            return statut[1]
+        for canal in compte:
+            adresse = re.sub(r'\{\w+\}', '<port>', adresses[canal])
+            debut = f'{canal}: error sending request'
+            avec = f'{debut} for url ({adresse}):'
+            compte[canal] += texte.count(avec)
+            texte = texte.replace(avec, debut + ':')
+        return texte
+
+    if point.endswith(' : état'):
+        attendu = dict(rust, last_error=erreur(rust['last_error']))
+    else:
+        attendu = [dict(ligne, errors=[erreur(e) for e in ligne['errors']]) for ligne in rust]
+    cmp(point + ' : adresses dans les erreurs Rust', ADRESSES[point], compte)
+    if corps or recus:
+        cmp(point + ' : réponses HTTP du Rust', [f'{canal} : HTTP {code} {texte}' for canal, code, texte in corps], recus)
+    return attendu, c
+
+
+def comparer_envoi(point, notify, rust, c):
+    if point not in ADRESSES:
+        comparer(point, rust, c)
+        return
+    JUGE.ecart('adresses absentes des erreurs d’envoi',
+               lambda r, v, cmp: sans_adresses(point, notify, r, v, cmp),
+               point, rust, c, comparer)
+
+
 def scenario(nom, notify, fichiers, fabrique, n_essais, oubli=False, attente=60, apres=None):
     """fabrique() rend les faux serveurs d'une station ; chaque station a les siens."""
     paire = []
@@ -735,11 +794,12 @@ def scenario(nom, notify, fichiers, fabrique, n_essais, oubli=False, attente=60,
             time.sleep(3)
         if apres:
             apres(paire)
-        comparer(f'{nom} : état', masque_etat(paire[0], paire[0].etat()), masque_etat(paire[1], paire[1].etat()))
+        comparer_envoi(f'{nom} : état', notify, masque_etat(paire[0], paire[0].etat()),
+                       masque_etat(paire[1], paire[1].etat()))
     finally:
         for s in paire:
             s.arret()
-    comparer(f'{nom} : journal', journal(paire[0]), journal(paire[1]))
+    comparer_envoi(f'{nom} : journal', notify, journal(paire[0]), journal(paire[1]))
     for cle in paire[0].serveurs:
         a = [masque_octets(paire[0], x) for x in paire[0].serveurs[cle].recu]
         b = [masque_octets(paire[1], x) for x in paire[1].serveurs[cle].recu]

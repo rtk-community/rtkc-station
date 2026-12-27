@@ -7,6 +7,11 @@ base : position, antenne, récepteurs, casters, alertes, liaison au hub et leurs
 hors du boîtier, et refaites-le après un changement. N'y sont pas : les enregistrements, le mot de passe
 de la page et celui de la machine.
 
+Pour une [liaison en un clic](liaison-station.md), la clé privée, la demande en cours, le jeton et
+le mot de passe de publication restent sur le boîtier. Cette règle vaut aussi pour les sauvegardes
+chiffrées. Après une restauration sur un autre boîtier, ouvrez **Réglages › Appairage** et faites une
+nouvelle demande. Une liaison déjà présente sur le boîtier de destination garde sa propre identité.
+
 - **Avec les mots de passe** (réglage de départ) : ils y sont **en clair**. Gardez ce fichier pour vous.
 - **Sans** : pour demander de l'aide. Le fichier contient encore la position de la base et l'adresse de
   courriel des alertes. À la restauration, les mots de passe seront à ressaisir, sauf ceux que le même

@@ -85,7 +85,8 @@ typedef struct {
 /* `Change::HubPaired`. */
 typedef struct {
     char *pipeline, *url, *token, *ca_pem, *signing_key;
-    bool replace;
+    bool replace, local_identity;
+    bool *refused; /* facultatif : réglages refusés, une nouvelle tentative ne changerait rien */
     char *expected_config;
     char **more_id, **more_token;
     size_t n_more;
@@ -99,6 +100,10 @@ void st_hub_paired_free(st_hub_paired *p);
 [[nodiscard]] int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np,
                                         bool replace, const char *expected, const st_pair_binding *b,
                                         st_hub_paired *out);
+/* Liaison durable. Reprendre une sortie du même récepteur ne consomme aucune place. */
+[[nodiscard]] int st_pair_paired_local(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np,
+                                       bool replace, const char *expected, const st_pair_binding *b,
+                                       st_hub_paired *out);
 
 /* ---- enrollment.rs ----------------------------------------------------------------------- */
 typedef struct {
@@ -113,46 +118,49 @@ bool st_enroll_identifier(const char *s);
 /* Contrôles du reçu `claimed` : nullptr et *binding (copie de `hub`), ou le texte du refus. */
 const char *st_enroll_claim_check(const sj *r, const st_invitation *i, sj **binding);
 
+/* Le contrat 20 admet aussi les points et envoie toujours la liste des récepteurs.
+ * Les fonctions historiques restent les points de comparaison avec la référence Rust. */
+int st_pair_read_reply(bool durable, const sj *v, const char *code, const char *ca, const char *origin,
+                       char **state, sj **meta, bool *bound, st_pair_binding *b, const char **err);
+sj *st_pair_proposals(const st_config *cfg, char *const *ids, size_t n, bool durable);
+
 /* ---- Partie réseau (st_session.c, boucle libevent) ---------------------------------------- */
 struct event_base;
 #define ST_PAIR_DEFAULT_PORT 8443
-typedef struct {
-    char *name, *host, *url;
-} st_pair_found;
-void st_pair_found_free(st_pair_found *f);
 /* Nom montré pour un hub trouvé : `name` de son annonce (/.well-known/rtkc-hub), 120 caractères
  * au plus ; quand l'annonce n'en a pas (ou n'est pas un objet), « RTKC Hub » pour le programme unique,
  * « Hub de RTK Community » (texte du Rust) pour les éditions. Alloué, nullptr si la mémoire manque. */
 [[nodiscard]] char *st_pair_hub_name(const sj *ann);
-/* `resolve(input)` : f (emprunté le temps du rappel) ou err. */
-typedef void (*st_pair_resolve_cb)(void *arg, st_pair_found *f, const char *err);
-void st_pair_resolve(struct event_base *base, const char *input, st_pair_resolve_cb cb, void *arg);
-/* `discover()` : tableau des hubs trouvés (possédé). */
-typedef void (*st_pair_discover_cb)(void *arg, sj *found);
-void st_pair_discover(struct event_base *base, st_pair_discover_cb cb, void *arg);
-/* `remember(base, url)` */
-void st_pair_remember(const char *base, const char *url);
+/* Une seule opération à la fois sur la boucle. Le rappel peut libérer la session.
+ * L'AC reçue doit être enregistrée avant ST_REVEAL. Le JSON est emprunté. */
+typedef enum { ST_OPEN, ST_REVEAL, ST_POLL, ST_CONFIRM, ST_WITHDRAW } st_pair_op;
+typedef enum { ST_PAIR_OK, ST_PAIR_CLOCK, ST_PAIR_LATER, ST_PAIR_REOPEN, ST_PAIR_READ, ST_PAIR_CA, ST_PAIR_STOP } st_pair_result;
+/* Heure synchronisée, ou plausible après cinq minutes d’attente. */
+bool st_pair_clock_ok(void);
+typedef void (*st_pair_cb)(void *arg, st_pair_result result, const sj *body, const char *why);
+typedef struct {
+    struct event_base *base;
+    char *origin, *host, *ca, *opening;
+    char id[65], code[10], announced[65];
+    st_pair_key key;
+    uint8_t nonce[16];
+    bool verified, legacy, closing;
+    int64_t expires, reveal_before;
+    const char *problem;
+    uint64_t retry;
+    void *tls;
+    st_pair_op op;
+    st_pair_cb cb;
+    void *arg;
+} st_pair_session;
 
-typedef struct st_pair_session st_pair_session;
-/* `Session::start_with(address, name, extra)` : session (possédée) ou erreur (`{e}`), busy :
- * `HubBusy` (429). */
-typedef void (*st_pair_start_cb)(void *arg, st_pair_session *s, bool busy, const char *err);
-void st_pair_session_start(struct event_base *base, const char *address, const char *name, const sj *extra,
-                           st_pair_start_cb cb, void *arg);
-void st_pair_session_free(st_pair_session *s);
-const char *st_pair_session_code(const st_pair_session *s);
-bool st_pair_session_expired(const st_pair_session *s);
-/* Propre au C : temps restant de la demande (ms), 0 une fois expirée ; durée totale ST_PAIR_TTL_MS. */
-#define ST_PAIR_TTL_MS 600000u
-uint64_t st_pair_session_remaining_ms(const st_pair_session *s);
-/* `poll_meta()` : rc 0, état, décision et liaison (nullptr sauf « accepted »), tout possédé ;
- * rc -1 et err. */
-typedef void (*st_pair_poll_cb)(void *arg, int rc, char *state, sj *meta, st_pair_binding *b, const char *err);
-void st_pair_session_poll(st_pair_session *s, st_pair_poll_cb cb, void *arg);
-/* `cancel()` (5 s) et `confirm()` : err nullptr et l'état, ou err. */
-typedef void (*st_pair_done_cb)(void *arg, const char *err, const char *state);
-void st_pair_session_cancel(st_pair_session *s, st_pair_done_cb cb, void *arg);
-void st_pair_session_confirm(st_pair_session *s, st_pair_done_cb cb, void *arg);
+bool st_pair_address(const char *input, ge_ds *url);
+bool st_pair_init(st_pair_session *s, struct event_base *base, const char *dir, const char *url,
+                  const char *ca, bool verified, bool create);
+void st_pair_clear(st_pair_session *s);
+void st_pair_open(st_pair_session *s, const char *name, const sj *extra, st_pair_cb cb, void *arg);
+void st_pair_request(st_pair_session *s, st_pair_op op, st_pair_cb cb, void *arg);
+void st_pair_remember(const char *base, const char *url);
 
 /* ---- webrelay.rs (st_webrelay.c) --------------------------------------------------------- */
 struct sockaddr_in;

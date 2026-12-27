@@ -159,12 +159,13 @@ Source : `docs/station/INSTALLATION.md` § 2.
 
 ## 5. Relier la Station au hub
 
-1. Dans la Station : **Réglages › Station › Hub**, puis **Relier la station au hub** : adresse
-   du hub, récepteurs à suivre, **Lancer l'appairage**.
-2. La Station affiche un **code**.
-3. Sur le hub, un administrateur ouvre **Bases › Appairages › Demandes**, compare le code, puis
-   **Accepter**.
-4. La Station redémarre quelques secondes et affiche **Relié au hub**.
+1. Dans la Station, ouvrez **Réglages › Appairage**, saisissez l’adresse du hub, choisissez les
+   récepteurs, puis cliquez sur **Relier**.
+2. Sur le hub, un administrateur ouvre **Bases › Appairages › Demandes** et clique sur **Accepter**.
+3. La Station redémarre quelques secondes et affiche la liaison active.
+
+Il n’y a ni code ni mot de passe à recopier. Vous pouvez fermer la page pendant l’attente.
+Les cas particuliers sont décrits dans [Relier la Station à un hub](liaison-station.md).
 
 Pour une Station éloignée du hub, le hub fournit aussi un tunnel chiffré WireGuard (fiche de la
 base, « VPN »).

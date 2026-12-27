@@ -80,4 +80,8 @@ void st_shaper_free(st_shaper *s);
 /* `apply(frame)` : 1 et la trame (possédée, éventuellement une copie), 0 si filtrée, -1 mémoire. */
 [[nodiscard]] int st_shaper_apply(const st_shaper *s, const uint8_t *f, size_t n, uint8_t **out, size_t *on);
 
+/* Trame déjà sélectionnée. La déclaration empruntée peut être vide (PCO inconnu). */
+[[nodiscard]] int st_shaper_from(const st_shaper *s, const st_station_rewrite *source, const uint8_t *f, size_t n,
+                                  uint8_t **out, size_t *on);
+
 #endif

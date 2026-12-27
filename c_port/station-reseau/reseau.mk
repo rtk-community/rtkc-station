@@ -28,7 +28,8 @@ SRUI_SRC  := $(wildcard $(SRUI_DIR)/*) $(ST16RUST)/crates/charte/charte.css $(wi
 SRUI_C    := $(BUILD)/gen/st_ui_data.c
 SRBIN     := $(BUILD)/rtkc-station
 SRBINM    := $(BUILD)/rtkc-station-master
-SRTSRCS   := $(wildcard station-reseau/tests/*.c)
+# Le banc commun au Hub possède son propre main (rapport-technique-check).
+SRTSRCS   := $(filter-out station-reseau/tests/test_rapport_technique.c,$(wildcard station-reseau/tests/*.c))
 SRTOBJS   := $(patsubst station-reseau/tests/%.c,$(BUILD)/srtobj/%.o,$(SRTSRCS)) $(BUILD)/tobj/harness.o
 SRLIB     := $(BUILD)/libstation_reseau.a
 SRTEST    := $(BUILD)/test_station_reseau
@@ -162,6 +163,15 @@ essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
 	@test -n "$(MAQUETTES)" || { echo "MAQUETTES=dossier des maquettes de la Station"; exit 2; }
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES) --maquettes $(MAQUETTES)
+
+# Parcours « Relier » et accès local sans mot de passe, dans Chromium contre la vraie Station C et un faux
+# hub sur 127.0.0.1. Lancé par la CI avec le réglage des récepteurs simulés.
+.PHONY: essai-vigie-appairage
+essai-vigie-appairage: station-reseau $(BUILD)/faux_recepteur
+	node ../scripts/test-station-vigie-reglages.cjs --station $(BUILD)/rtkc-station \
+	  --faux $(BUILD)/faux_recepteur --page reglages-appairage.html
+	node ../scripts/test-station-vigie-acces-local.cjs --station $(BUILD)/rtkc-station \
+	  --faux $(BUILD)/faux_recepteur
 
 # Secours et complément entre récepteurs (pages « Avancé » et « Récepteur N ») dans Chromium, réponses de
 # la Station simulées (scripts/test-station-vigie-secours.cjs). Lancé par test-station-reseau.

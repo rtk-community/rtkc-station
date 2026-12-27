@@ -101,6 +101,12 @@ jobs:
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.modules.outputs.preuves) }}
+        # Bancs autonomes sur pseudo-terminaux, avec le même isolement et le
+        # même pilote Chromium. Leur durée ne s'ajoute pas à celle d'un module.
+        include:
+          - part:
+              nom: réglage des récepteurs simulés
+              cibles: test-reglage-recepteur test-reglage-accueil essai-vigie-appairage
     steps:
       - uses: actions/checkout@v7
       - name: Outils

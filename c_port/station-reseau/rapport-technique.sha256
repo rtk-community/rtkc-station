@@ -1,0 +1,3 @@
+c7864f2f4904f148aa51ee441c4af06170d3cc7f078731a60fb5865d0434a0b8  src/rapport_technique.h
+f0f12c1b56d117d2686268b0be40c5c93ed723567cb3f863f67550cfa15937af  src/rapport_technique.c
+bf1a20f997501b60e14514ec4328ad1f159c7871906ffdcd1429d440254fc007  tests/test_rapport_technique.c

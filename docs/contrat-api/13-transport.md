@@ -10,18 +10,25 @@ servir pour cela.
 | Élément | Règle |
 | --- | --- |
 | Schéma | `https://` uniquement ; `http://` accepté seulement sur la boucle locale (essais sur PC) |
-| Adresse | **numérique** et configurée localement sur la station (adresse du hub dans le tunnel, `10.88.0.1` par défaut, ou adresse du réseau local) ; jamais tirée d'une réponse du hub ; pas de nom DNS dans ce lot |
+| Adresse | IP ou nom DNS complet configuré sur la Station. Garder l’adresse saisie, sans suivre une autre destination annoncée par le hub. |
 | Redirections | aucune suivie ; le hub n'en émet pas sur `/api/v1/station/*` |
-| TLS | 1.2 au minimum, 1.3 de préférence ; vérification du certificat et de l'adresse (IP dans le `subjectAltName`) |
+| TLS | 1.2 au minimum, 1.3 de préférence ; vérification du certificat et de l'adresse (IP ou nom DNS dans le `subjectAltName`) |
 | Certificat du hub | délivré par une **autorité propre au hub** (« Hub de RTK Community - AC de station », ECDSA P-256, 10 ans), créée au premier démarrage du back-office ; certificat serveur ECDSA P-256 de 90 jours avec les adresses du hub en `subjectAltName` (`HUB_TLS_SANS`), `Authority Key Identifier` et `serverAuth` (profil accepté par la vérification stricte de Python 3.13), réémis 30 jours avant l'échéance ou si les adresses changent, rechargé sans redémarrage |
 | Confiance côté station | le certificat **racine** de l'AC du hub (public, sans secret) est remis hors bande au propriétaire de la station, par l'interface du hub (*Bases › Accès station*) avec son empreinte SHA-256 à comparer, et installé comme fichier d'AC du client ; la station ne fait confiance qu'à cette AC pour l'adresse du hub |
 | Port | 8443 (TLS), distinct de l'interface d'administration ; tout `/api/v1` y est servi (les routes de station et `/meta` en particulier) |
 | Refus | sur le port HTTP du hub, `/api/v1/station/*` répond `403 https_required` à toute adresse autre que la boucle locale |
 | Taille et délais | réponses ≤ 256 Kio (limite du client) ; délai de lecture 8 s, 35 s pour la lecture longue |
 
+Pour une liaison par nom, la Station compare l’empreinte SHA-256 du certificat racine
+avec `ca_fingerprint_sha256` de l’annonce HTTPS sur 443 validée par le système.
+La valeur annoncée est en hexadécimal majuscule, octets séparés par des deux-points.
+Le premier contact et les connexions suivantes suivent le [contrat 20](20-appairage.md).
+L’ajout d’un nom à `HUB_TLS_SANS` réémet seulement le certificat du serveur.
+Le nom doit être complet, sans joker, en ASCII ou en forme internationale A-label.
+
 ## Pourquoi une AC propre au hub
 
-Le hub est joint par une adresse numérique privée : aucune autorité publique ne délivre de
+Le hub peut être joint par une adresse numérique privée : aucune autorité publique ne délivre de
 certificat pour `10.88.0.1`. Un certificat auto-signé épinglé par empreinte fonctionnerait, mais
 chaque renouvellement obligerait à reconfigurer chaque station. Avec une AC propre, la station
 n'installe qu'une fois le certificat racine ; les certificats serveur se renouvellent sans
@@ -69,7 +76,9 @@ arrêté reste `network` / `retry` (« Hub momentanément injoignable »). Essai
 - Remise de l'AC : `GET /api/v1/station-ca` (opérateur) rend le certificat de l'AC, son empreinte
   SHA-256, les adresses et l'échéance du certificat serveur ; jamais de clé privée.
 - Docker : port 8443 publié (`HUB_TLS_PORT`), volume `data/tls`, `HUB_TLS_SANS` complété par
-  `deploy/update.sh` avec l'adresse locale du Pi.
+  `deploy/update.sh` avec l'adresse locale du Pi. Le premier nom hors boucle locale et tunnel est
+  l'adresse annoncée aux Stations. S'il a été choisi par l'administrateur, l'ordre est conservé et
+  les adresses manquantes sont ajoutées à la fin.
 
 ## Essais
 

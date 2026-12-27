@@ -1059,7 +1059,22 @@ static void reglages_vue(ctx_t *c, st_resp *out)
     }
     for (size_t i = 0; ok && i < cfg->n_pipelines; i++) {
         char *id = cfg->pipelines[i].id;
-        sj *x = st_pair_request_extra(cfg, &id, 1);
+        sj *x = st_pair_proposals(cfg, &id, 1, true);
+        /* Pendant la demande, montrer le modèle effectivement annoncé au hub. */
+        const st_pairing_flow *flow = a->flow;
+        for (size_t j = 0; x && flow && flow->extra && j < flow->np; j++) {
+            if (strcmp(flow->pipelines[j], id)) continue;
+            const sj *model = sj_at(sj_get(flow->extra, "receivers"), j);
+            sj *rx = sj_get_mut(x, "receivers");
+            if (model && sj_at(rx, 0)) {
+                sj *copy = sj_clone(model);
+                if (copy) {
+                    sj_free(rx->a.v[0]);
+                    rx->a.v[0] = copy;
+                }
+            }
+            break;
+        }
         if (!x || !sj_set(x, "pipeline", sj_str(id))) {
             sj_free(x);
             ok = false;
@@ -1071,7 +1086,12 @@ static void reglages_vue(ctx_t *c, st_resp *out)
         const st_hub_config *x = &cfg->hub[h];
         sj *e = sj_obj();
         const char *pl = x->pipeline ? x->pipeline : cfg->n_pipelines ? cfg->pipelines[0].id : "";
+        const sj *receipt = sj_get(sj_get(a->pair_book, "links"), pl);
+        if (!pair_matches(a, x, receipt)) receipt = nullptr;
         if (!e || !sj_set(e, "pipeline", sj_str(pl)) || !sj_set(e, "url", sj_str(x->url ? x->url : "")) ||
+            (receipt && (!sj_set(e, "verified", sj_bool(pair_bool(receipt, "verified"))) ||
+                         !sj_set(e, "proposed", sj_str(pair_text(receipt, "proposed"))) ||
+                         !sj_set(e, "mountpoint", sj_str(pair_text(receipt, "mountpoint"))))) ||
             !sj_set(e, "token", sj_bool(x->token_file != nullptr)) || !sj_set(e, "telemetry", sj_bool(x->telemetry)) ||
             !sj_set(e, "events", sj_bool(x->events)) || !sj_set(e, "reports", sj_bool(x->reports)) ||
             !sj_set(e, "metadata", sj_bool(x->metadata)) || !sj_set(e, "update", sj_bool(x->update)) ||
@@ -1083,23 +1103,7 @@ static void reglages_vue(ctx_t *c, st_resp *out)
             ok = sj_push(hubs, e);
         }
     }
-    sj *flow = sj_null();
-    const st_pairing_flow *f = a->flow;
-    if (ok && autorise(c) && f && !f->installed) {
-        sj_free(flow);
-        flow = sj_obj();
-        sj *ids = sj_arr();
-        bool io = ids != nullptr;
-        for (size_t i = 0; io && i < f->np; i++) io = sj_push(ids, sj_str(f->pipelines[i]));
-        if (!flow || !io) {
-            sj_free(ids);
-            ok = false;
-        } else
-            ok = sj_set(flow, "pipelines", ids);
-        ok = ok && sj_set(flow, "code", sj_str(st_pair_session_code(f->session))) &&
-             sj_set(flow, "remaining_ms", sj_u64(st_pair_session_remaining_ms(f->session))) &&
-             sj_set(flow, "ttl_ms", sj_u64(ST_PAIR_TTL_MS));
-    }
+    sj *flow = autorise(c) ? pair_view(a->flow) : sj_null();
     ok = ok && sj_set(p, "previews", prev) && (prev = nullptr, true) && sj_set(p, "hubs", hubs) && (hubs = nullptr, true) &&
          sj_set(p, "flow", flow) && (flow = nullptr, true) && sj_set(o, "technique", t) && (t = nullptr, true) &&
          sj_set(o, "pairing", p) && (p = nullptr, true);
