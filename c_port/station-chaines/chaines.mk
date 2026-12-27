@@ -55,6 +55,13 @@ $(SCLIB): $(SCOBJS)
 $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SCLIBS) $(LDLIBS) -o $@
 
+.PHONY: essai-archive-rtcm
+essai-archive-rtcm: station-chaines/banc/archive.c $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -Wl,--wrap=st_ad_append,--wrap=write $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive
+	$(BUILD)/essai-archive
+	$(CC) $(CFLAGS) $(LDFLAGS) -DTRANSIENT $^ -Wl,--wrap=st_ad_append,--wrap=write $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive-reprise
+	$(BUILD)/essai-archive-reprise
+
 station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)
 
 oracle-station-chaines:

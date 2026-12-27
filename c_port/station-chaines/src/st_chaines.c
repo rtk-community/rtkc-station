@@ -55,6 +55,7 @@
 #include "station/st_route.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
+#include "st_archive.h"
 #include "../../station/src/st_util.h"
 
 /* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
@@ -346,9 +347,10 @@ typedef struct out_rt {
     struct bufferevent *bev;
     /* fichiers */
     char *dir;
-    char cur_name[64], last_purge[40];
-    char hour[64], hour_file[72]; /* heure ouverte en dernier, et son fichier */
-    int ffd;
+    st_archive *archive;
+    struct event *archive_event;
+    uint64_t skipped;
+    int disk_error;
     /* RINEX */
     st_rinex_task *rt;
     const st_station_rewrite *voisine; /* sortie RINEX : base voisine des dernières mesures */
@@ -2391,27 +2393,29 @@ static void ser_open(out_rt *o)
 
 /* ---- fichiers horaires -------------------------------------------------------------------- */
 
-/* Fichier de l'heure `name` (« AAAAMMJJ/HH.rtcm3 »). Heure pas encore sûre et fichier déjà là : « HH-2 »
- * (puis -3…), pour ne pas mêler deux moments (écart voulu : le Rust ajoute au fichier trouvé). Le choix
- * tient toute l'heure. */
-static void pick_hour_file(out_rt *o, const char *name)
+static void files_sync(out_rt *o)
 {
-    if (!strcmp(o->hour, name)) return;
-    snprintf(o->hour, sizeof o->hour, "%s", name);
-    snprintf(o->hour_file, sizeof o->hour_file, "%s", name);
-    if (st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO) return;
-    for (int k = 2; k < 1000; k++) {
-        struct stat st;
-        ge_ds p = {0};
-        st_ds_printf(&p, "%s/%s", o->dir, o->hour_file);
-        bool taken = p.s && !p.oom && lstat(p.s, &st) == 0;
-        ge_ds_free(&p);
-        if (!taken) break;
-        snprintf(o->hour_file, sizeof o->hour_file, "%.*s-%d.rtcm3", (int)(strlen(name) - 6), name, k);
+    if (!o->archive) return;
+    st_archive_stats s = st_archive_read(o->archive);
+    o->st->frames_sent = s.frames;
+    o->st->bytes_sent = s.bytes;
+    o->st->lagged_frames = s.missed + o->skipped;
+    if (s.error) {
+        o->st->state = "error";
+        if (o->disk_error != s.error) out_set_err(o, strerror(s.error));
+    } else if (s.frames) {
+        o->st->state = "writing";
+        if (o->disk_error) out_set_err(o, nullptr);
     }
-    if (strcmp(o->hour_file, name))
-        fprintf(stderr, "WARN %s : heure pas encore sûre, %s existe déjà : suite dans %s\n", o->st->label, name,
-                o->hour_file);
+    o->disk_error = s.error;
+}
+
+static void files_ready(evutil_socket_t fd, short what, void *arg)
+{
+    (void)what;
+    uint64_t wake;
+    while (read(fd, &wake, sizeof wake) < 0 && errno == EINTR) {}
+    files_sync(arg);
 }
 
 static void files_cb(bsub *s, void *arg)
@@ -2420,72 +2424,13 @@ static void files_cb(bsub *s, void *arg)
     uint64_t lagged;
     bframe *f;
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
-        if (lagged) {
-            o->st->lagged_frames += lagged;
-            continue;
+        if (lagged) o->skipped += lagged;
+        else {
+            if (!st_archive_add(o->archive, f->p, f->n, time(nullptr))) o->skipped++;
+            bf_unref(f);
         }
-        time_t now = time(nullptr);
-        struct tm tm;
-        gmtime_r(&now, &tm);
-        char day[40], name[64];
-        snprintf(day, sizeof day, "%04d%02d%02d", tm.tm_year + 1900, (tm.tm_mon + 1) % 100, tm.tm_mday % 100);
-        snprintf(name, sizeof name, "%s/%02d.rtcm3", day, tm.tm_hour % 100);
-        if (o->ffd < 0 || strcmp(o->cur_name, name) != 0) {
-            if (o->ffd >= 0) close(o->ffd);
-            o->ffd = -1;
-            /* Place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge après, et
-             * jamais si l'ouverture échoue, disque plein par exemple). */
-            if (strcmp(o->last_purge, day) != 0) {
-                snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
-                st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
-            }
-            ge_ds path = {0};
-            pick_hour_file(o, name);
-            st_ds_printf(&path, "%s/%s", o->dir, o->hour_file);
-            int fd = st_ad_append(path.s ? path.s : "");
-            if (fd < 0) {
-                ge_ds m = {0};
-                st_ds_printf(&m, "%s: ", path.s ? path.s : "");
-                st_io_text(&m, -fd);
-                o->st->state = "error";
-                out_set_err(o, m.s);
-                ge_ds_free(&m);
-                ge_ds_free(&path);
-                o->cur_name[0] = 0;
-                bf_unref(f);
-                continue;
-            }
-            ge_ds_free(&path);
-            o->ffd = fd;
-            snprintf(o->cur_name, sizeof o->cur_name, "%s", name);
-            o->st->state = "writing";
-            out_set_err(o, nullptr);
-        }
-        size_t off = 0;
-        int werr = 0;
-        while (off < f->n) {
-            ssize_t w = write(o->ffd, f->p + off, f->n - off);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                werr = errno;
-                break;
-            }
-            off += (size_t)w;
-        }
-        if (werr) {
-            ge_ds m = {0};
-            st_io_text(&m, werr);
-            o->st->state = "error";
-            out_set_err(o, m.s);
-            ge_ds_free(&m);
-            close(o->ffd);
-            o->ffd = -1;
-            o->cur_name[0] = 0;
-        } else {
-            out_count(o, f->n);
-        }
-        bf_unref(f);
     }
+    files_sync(o);
 }
 
 /* ---- RINEX --------------------------------------------------------------------------------- */
@@ -2569,7 +2514,15 @@ static void out_start(out_rt *o)
         break;
     case ST_OUT_FILE:
         o->dir = abs_path(c->dir, o->o->dir);
-        if (o->dir) o->sub = bsub_new(c->base, &o->pr->btx, files_cb, o);
+        if (o->dir) o->archive = st_archive_new(o->dir, o->o->keep_days, o->st->label);
+        if (o->archive)
+            o->archive_event = event_new(c->base, st_archive_fd(o->archive), EV_READ | EV_PERSIST, files_ready, o);
+        if (o->archive_event && !event_add(o->archive_event, nullptr))
+            o->sub = bsub_new(c->base, &o->pr->btx, files_cb, o);
+        if (!o->sub) {
+            o->st->state = "error";
+            out_set_err(o, "archive RTCM indisponible");
+        }
         break;
     case ST_OUT_RINEX:
         o->dir = abs_path(c->dir, o->o->dir);
@@ -2585,6 +2538,7 @@ static void sync_cb(void *arg)
         pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
+            if (o->archive) files_sync(o);
             if (!o->rinex) continue;
             o->st->state = o->rst.state;
             o->st->last_error = o->rst.last_error;
@@ -2721,6 +2675,44 @@ fail:
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
  * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
+/* Écritures logiques de la sortie depuis le démarrage. La capacité est
+ * sondée au plus une fois par minute par le fil d'archive, jamais ici. */
+static bool archive_view(const st_chaines *c, sj *root)
+{
+    sj *list = nullptr;
+    uint64_t now = mono_ms() / 1000;
+    for (size_t i = 0; i < c->n; i++) {
+        const pipe_rt *pr = &c->pipes[i];
+        for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
+            const out_rt *o = &pr->outs[j];
+            if (!o->archive) continue;
+            if (!list) {
+                if (!sj_set(root, "archives", sj_arr())) return false;
+                list = sj_get_mut(root, "archives");
+            }
+            st_archive_stats s = st_archive_read(o->archive);
+            uint64_t elapsed = s.started && now > s.started ? now - s.started : 0;
+            uint64_t rate = elapsed ? s.accepted / elapsed : 0;
+            bool known = s.capacity_known && !s.error && now >= s.checked && now - s.checked <= 120;
+            sj *d = sj_obj();
+            if (!d || !sj_set(d, "pipeline", sj_str(pr->p->id)) || !sj_set(d, "index", sj_u64(j)) ||
+                !sj_set(d, "written_bytes", sj_u64(s.accepted)) || !sj_set(d, "write_calls", sj_u64(s.writes)) ||
+                !sj_set(d, "missing_frames", sj_u64(s.missed + o->skipped)) ||
+                !sj_set(d, "pending_frames", sj_u64(s.pending)) ||
+                !sj_set(d, "bytes_per_second", elapsed ? sj_u64(rate) : sj_null()) ||
+                !sj_set(d, "available_bytes", known ? sj_u64(s.available) : sj_null()) ||
+                !sj_set(d, "estimated_seconds", known && rate && elapsed >= 60 ?
+                        sj_u64(s.available / rate) : sj_null()) ||
+                !sj_set(d, "keep_days", sj_u64(o->o->keep_days))) {
+                sj_free(d);
+                return false;
+            }
+            if (!sj_push(list, d)) return false;
+        }
+    }
+    return true;
+}
+
 static sj *rtcm_cb(void *arg)
 {
     const st_chaines *c = arg;
@@ -2728,6 +2720,7 @@ static sj *rtcm_cb(void *arg)
     if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
         !sj_set(r, "outputs", sj_arr()))
         goto fail;
+    if (!archive_view(c, r)) goto fail;
     sj *outs = sj_get_mut(r, "outputs");
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];
@@ -2804,7 +2797,7 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         }
         for (size_t j = 0; j < p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
-            *o = (out_rt){.pr = pr, .idx = j, .o = &p->outputs[j], .st = st_shared_output_mut(shared, i, j), .ffd = -1, .fd = -1};
+            *o = (out_rt){.pr = pr, .idx = j, .o = &p->outputs[j], .st = st_shared_output_mut(shared, i, j), .fd = -1};
             o->timer = evtimer_new(base, src_timer, o);
             o->wtimer = evtimer_new(base, src_wtimeout, o);
             o->idle = evtimer_new(base, src_idle, o);
@@ -2860,6 +2853,10 @@ void st_chaines_stop(st_chaines *c)
         for (size_t j = 0; pr->ins && j < pr->p->n_inputs; j++) in_stop(&pr->ins[j]);
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
+            if (o->archive) {
+                if (o->sub) files_cb(o->sub, o);
+                st_archive_stop(o->archive);
+            }
             st_ntrip_open_cancel(o->open);
             o->open = nullptr;
             st_ntrip_conn_free(o->conn);
@@ -2885,7 +2882,8 @@ bool st_chaines_finished(const st_chaines *c)
 {
     for (size_t i = 0; c && i < c->n; i++)
         for (size_t j = 0; c->pipes[i].outs && j < c->pipes[i].p->n_outputs; j++)
-            if (c->pipes[i].outs[j].rt && !st_rinex_task_finished(c->pipes[i].outs[j].rt)) return false;
+            if (!st_archive_done(c->pipes[i].outs[j].archive) ||
+                (c->pipes[i].outs[j].rt && !st_rinex_task_finished(c->pipes[i].outs[j].rt))) return false;
     return true;
 }
 
@@ -2928,7 +2926,8 @@ void st_chaines_free(st_chaines *c)
             st_lc_attempts_free(&o->att);
             free(o->user);
             free(o->dir);
-            if (o->ffd >= 0) close(o->ffd);
+            if (o->archive_event) event_free(o->archive_event);
+            st_archive_free(o->archive);
             free(o->err);
             if (o->st) o->st->last_error = nullptr;
         }
