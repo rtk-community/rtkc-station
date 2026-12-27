@@ -117,6 +117,40 @@ static void rc_tick(evutil_socket_t fd, short what, void *arg)
 
 void c_vigie_reprise(void);
 
+static bool nouvelle_base(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n"
+        "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:8\"\nmountpoint=\"B\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    st_pipeline_status ps = {.id = "base"};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, sink, sink, nullptr);
+    bool ok = r != nullptr;
+    /* 1005 puis MSM de 7, de 8, retour à 7 sans position, puis reconnexion de 8. */
+    uint8_t f[64], pos[64], pl[22] = {0};
+    size_t n, pn = 0;
+    for (int i = 0; ok && i < 4; i++) {
+        uint8_t id = (uint8_t)(7 + i % 2);
+        int64_t now = 1000 + 1000 * i;
+        if (i < 2) {
+            pl[0] = 0x3e; pl[1] = 0xd0; pl[2] = id;
+            ok = gc_encode_frame(pl, 19, pos, sizeof pos, &pn) == GC_OK &&
+                 st_router_input(r, 0, 1, pos, pn, now);
+            if (i == 1) ok = ok && !st_router_reference(r, 0, now);
+        }
+        pl[0] = 0x43; pl[1] = 0x50; pl[2] = id;
+        ok = ok && gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+             st_router_input(r, 0, i == 3 ? 2 : 1, f, n, now + 1);
+        st_router_prime(r, now + 2);
+        const gc_frame *v = st_router_reference(r, 0, now + 2);
+        ok = ok && (i < 2 ? v && v->len == pn && !memcmp(v->raw, pos, pn) : !v);
+    }
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
 static void c_position_initiale(void)
 {
     static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.station]\n"
@@ -126,6 +160,7 @@ static void c_position_initiale(void)
     st_config cfg;
     st_mode_herite_set(false);
     bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("nouvelle base, conserver uniquement sa 1005", nouvelle_base());
     CHECK("références, configuration", ok);
     if (!ok) goto end;
     st_pipeline_status ps = {.id = "base"};
