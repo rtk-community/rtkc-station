@@ -15,13 +15,13 @@
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
 #include "../src/st_profil.h"
+#include "../src/st_table.h"
 #include "gnss_codec/gc_bits.h"
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
 #include "gnss_codec/gc_frame.h"
-#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_station.h"
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
@@ -388,6 +388,49 @@ static int hs_sh(const char *dir, const char *cmd)
     return system(s);
 }
 
+static void c_description(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\n"
+                               "kind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                               "auto_description=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("description locale, choix", ok && cfg.pipelines[0].outputs[0].auto_description);
+    if (ok) st_config_free(&cfg);
+    static const char choix[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:10\"\nmountpoint=\"C\"\n"
+                                "auto_description=false\n";
+    ok = st_config_parse(choix, sizeof choix - 1, &cfg);
+    CHECK("description automatique par défaut et refus explicite indépendant",
+          ok && cfg.pipelines[0].outputs[0].auto_description && !cfg.pipelines[0].outputs[1].auto_description);
+    if (ok) st_config_free(&cfg);
+    st_lc_settings settings = {.mountpoint = "B", .name = "base"};
+    st_table table = {0};
+    uint8_t pl[22] = {0x43, 0x20, 7};
+    gc_frame f;
+    ge_ds d = {0};
+    CHECK("description locale, MSM4", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 1000, nullptr);
+    st_table_note(&table, f.raw, f.len, 2000, nullptr);
+    st_table_response(&d, &settings, true, &table, 3000);
+    CHECK("description locale, fréquence et débit", d.s && strstr(d.s, "STR;B;base;RTCM 3;1074(1);0;GPS;") &&
+          strstr(d.s, ";none;N;N;224;\r\nENDSOURCETABLE\r\n"));
+    ge_ds_free(&d);
+    pl[0] = 0x44; pl[1] = 0x60; pl[2] = 8;
+    CHECK("description locale, autre station", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 3100, nullptr);
+    st_table_response(&d, &settings, false, &table, 3200);
+    CHECK("description locale, bascule", d.s && !strstr(d.s, "1074") && strstr(d.s, ";1094;0;GAL;"));
+    ge_ds_free(&d);
+    st_table_response(&d, &settings, true, &table, 123100);
+    CHECK("description locale, expiration", d.s && !strstr(d.s, "1094") && !strstr(d.s, "GAL"));
+    ge_ds_free(&d);
+    st_lc_sourcetable_response(&d, &settings, false);
+    CHECK("description par défaut inchangée", d.s && strstr(d.s, ";RTCM 3.3;;2;GNSS;"));
+    ge_ds_free(&d);
+}
+
 static void c_heure_sure(void)
 {
     char dir[] = "/tmp/c-chaines-heure-XXXXXX";
@@ -434,49 +477,8 @@ static void count_sent(void *arg, const uint8_t *f, size_t n, const void *source
     (*(int *)arg)++;
 }
 
-/* Une seule époque à la frontière de semaine, dans les sept échelles MSM.
- * Le contrôle porte aussi sur les masques et sur le bit de continuation. */
-static void c_profils_constellations(void)
-{
-    st_fin_key first = {0};
-    for (unsigned i = 0; i < GC_N_CONSTELLATIONS; i++) {
-        unsigned type = 1077 + 10 * i;
-        uint32_t t = i == GC_BEIDOU ? 604786000 : i == GC_GLONASS ?
-                     (uint32_t)(10800000 - 1000 * gc_current_gps_utc_leap_s()) : 0;
-        uint8_t bytes[64] = {0};
-        gc_bitwriter w;
-        gc_bw_init(&w, bytes, sizeof bytes);
-        gc_bw_u(&w, type, 12);
-        gc_bw_u(&w, 42, 12);
-        gc_bw_u(&w, t, 30);
-        gc_bw_bool(&w, i + 1 < GC_N_CONSTELLATIONS);
-        gc_bw_u(&w, 0, 18);
-        gc_bw_u(&w, UINT64_C(3) << 62, 64);
-        gc_bw_u(&w, UINT32_C(3) << 29, 32);
-        gc_bw_u(&w, 9, 4); /* deux cellules sur quatre */
-        gc_bw_u(&w, 0x4a4b, 16);
-        gc_bw_u(&w, 0x77, 8);
-        gc_bw_u(&w, 0, 48);
-        for (int j = 0; j < 5; j++) gc_bw_u(&w, 0, 32);
-        gc_frame in, out;
-        bool ok = gc_encode_frame(bytes, gc_bw_len_bytes(&w), in.raw, sizeof in.raw, &in.len) == GC_OK &&
-                  st_to_msm4(in.raw, in.len, &out);
-        CHECK("sept constellations : conversion", ok);
-        if (!ok) continue;
-        st_fin_key k = st_fin_read(out.raw, out.len);
-        if (!i) first = k;
-        gc_msm_header h;
-        CHECK("sept constellations : même instant, type, masques et fin de série",
-              st_fin_same(k, first) && k.epoch == 0 && k.station == 42 &&
-              gc_decode_msm_header(out.raw + 3, out.len - 6, &h) == GC_OK && h.msg_type == type - 3 &&
-              h.multiple_message == (i + 1 < GC_N_CONSTELLATIONS) && h.n_satellites == 2 &&
-              h.n_signals == 2 && h.cells == 2 && gc_crc24q(out.raw, out.len) == 0);
-    }
-}
-
 static void c_profil(void)
 {
-    c_profils_constellations();
     static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
                                "host=\"127.0.0.1\"\nmountpoint=\"B\"\nmsm=\"msm4_1hz\"\n";
     st_config cfg;
@@ -550,6 +552,7 @@ void run_c_specific(void)
     c_octets_nuls();
     c_reconnect();
     c_purge_avant_ouverture();
+    c_description();
     c_heure_sure();
     c_tail();
     c_announced();

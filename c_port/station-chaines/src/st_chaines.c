@@ -55,6 +55,7 @@
 #include "station/st_route.h"
 #include "st_fin.h"
 #include "st_profil.h"
+#include "st_table.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
 #include "../../station/src/st_util.h"
@@ -407,6 +408,7 @@ typedef struct out_rt {
     client *clients;
     size_t n_clients, pending;
     st_lc_settings lc;
+    st_table *table;
     ge_ds lc_user, lc_pw;
     st_lc_attempts att;
     /* série */
@@ -1199,6 +1201,23 @@ static void dispatch(void *arg, const uint8_t *f, size_t n, const void *source)
     if (o->o->kind == ST_OUT_NTRIP_CASTER && (o->o->msm_profile & 1) && st_to_msm4(f, n, &compact)) {
         f = compact.raw;
         n = compact.len;
+    }
+    if (o->table) {
+        /* Évaluer la copie sortante, y compris sans rover. Une copie de la
+         * porte évite de changer la décision appliquée aux connexions. */
+        st_osnma_gate gate = o->pr->og;
+        st_osnma_settings settings;
+        st_osnma_current(&settings);
+        const st_input_status *in = st_osnma_input_of(o->pr->ps);
+        uint8_t *copy = nullptr;
+        size_t len = 0;
+        int decision = ST_GATE_PASS;
+        if (settings.actif && settings.bloquer)
+            decision = st_osnma_gate_frame(&gate, f, n, in ? &in->osnma : nullptr, &settings,
+                                           st_now_ms(), &copy, &len);
+        if (decision != ST_GATE_DROPPED)
+            st_table_note(o->table, copy ? copy : f, copy ? len : n, mono_ms(), source);
+        free(copy);
     }
     bcast_send(&o->adapted, f, n, source);
 }
@@ -2038,7 +2057,7 @@ static void lc_head(struct bufferevent *bev, void *arg)
     /* comparaisons sur toute la longueur : un chemin à octet nul ne vaut jamais « /<point> » */
     if (!(rq.path_len == want.len && memcmp(rq.path, want.s, want.len) == 0)) {
         if ((rq.path_len == 1 && rq.path[0] == '/') || !rq.v2)
-            st_lc_sourcetable_response(&resp, &o->lc, rq.v2);
+            st_table_response(&resp, &o->lc, rq.v2, o->table, mono_ms());
         else
             st_lc_simple(&resp, true, "404 Not Found", "");
         lc_reply(k, resp.s, resp.len, 3);
@@ -2298,6 +2317,7 @@ static void server_start(out_rt *o)
         ge_ds_free(&e);
         const st_pipeline *p = o->pr->p;
         o->lc = (st_lc_settings){.mountpoint = out->mountpoint, .name = p->id};
+        if (out->auto_description) o->table = calloc(1, sizeof *o->table);
         if (s == 1) {
             o->lc.user = out->user;
             o->lc.password = o->lc_pw.s ? o->lc_pw.s : "";
@@ -3043,6 +3063,7 @@ void st_chaines_free(st_chaines *c)
             if (o->idle) event_free(o->idle);
             if (o->fr.ev) event_free(o->fr.ev);
             if (o->rate_timer) event_free(o->rate_timer);
+            free(o->table);
             free(o->rate);
             bcast_close(&o->adapted);
             if (o->has_shaper) st_shaper_free(&o->shaper);

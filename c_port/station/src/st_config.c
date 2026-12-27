@@ -326,6 +326,12 @@ static bool fo_antenna(void *obj, const st_tv *v, bool c)
 }
 static bool fo_tls(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_bool(v, &o->tls); }
 static bool fo_ca(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->ca_file); }
+static bool fo_auto_description(void *obj, const st_tv *v, bool c)
+{
+    (void)c;
+    OBJ(st_output);
+    return rd_bool(v, &o->auto_description);
+}
 static bool fo_listen(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->listen); }
 static bool fo_maxc(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_uint(v, c, UINT64_MAX, &o->max_clients); }
 static bool fo_device(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->device); }
@@ -368,6 +374,7 @@ static const fdef OUT_NTRIP[] = {{"enabled", fo_enabled, false}, {"host", fo_hos
                                  {"msm", fo_msm, false},
                                  {"antenna", fo_antenna, false},   {"tls", fo_tls, false},         {"ca_file", fo_ca, false}};
 static const fdef OUT_CASTER[] = {{"enabled", fo_enabled, false}, {"listen", fo_listen, true}, {"mountpoint", fo_mount, true},
+                                  {"auto_description", fo_auto_description, false},
                                   {"msm", fo_msm, false},
                                   {"user", fo_user, false},       {"max_clients", fo_maxc, false}};
 static const fdef OUT_SERIAL[] = {{"enabled", fo_enabled, false}, {"device", fo_device, true}, {"baud", fo_baud, false}};
@@ -429,6 +436,8 @@ static bool rd_output(const st_tv *v, st_output *o)
     int k;
     if (!rd_enum(tag, OUT_KINDS, 6, &k)) return false;
     o->kind = (st_output_kind)k;
+    /* La table du caster local suit le flux, sauf choix explicite. */
+    o->auto_description = o->kind == ST_OUT_NTRIP_CASTER;
     if (o->kind == ST_OUT_RINEX) o->rinex_version = st_strdup("4.02");
     bool ok;
     switch (o->kind) {
@@ -1063,6 +1072,10 @@ static void output_json(ge_ds *d, const st_output *o)
     case ST_OUT_NTRIP_CASTER:
         K("listen", false);
         js(d, o->listen);
+        if (!o->auto_description) {
+            K("auto_description", false);
+            jb(d, false);
+        }
         K("mountpoint", false);
         js(d, o->mountpoint);
         K("user", false);

@@ -68,6 +68,7 @@ typedef struct {
     bool tls;
     char *ca_file;
     char *listen; /* ntrip_caster, tcp_server */
+    bool auto_description; /* caster local seulement */
     uint64_t max_clients;
     char *device; /* serial */
     uint32_t baud;
