@@ -13,6 +13,7 @@
 #include <event2/event.h>
 
 #include "gc_test/harness.h"
+#include "../src/st_capture.h"
 #include "station/st_lcaster.h"
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
@@ -395,6 +396,59 @@ static void c_octets_nuls(void)
     st_lc_request_free(&rq);
 }
 
+static void wait_clip(st_capture *c)
+{
+    st_capture_tick(c, UINT64_MAX);
+    for (unsigned i = 0; i < 2000 && !st_capture_done(c); i++)
+        nanosleep(&(struct timespec){0, 1000000}, nullptr);
+    CHECK("capture terminée", st_capture_done(c));
+}
+
+static void c_capture(void)
+{
+    const char *target = st_capture_target("B=/mnt/archives/extraits", "B");
+    CHECK("une chaîne précise", target && !strcmp(target, "/mnt/archives/extraits"));
+    CHECK("capture inactive et chemins refusés",
+          !st_capture_target(nullptr, "B") && !st_capture_target("", "B") &&
+          !st_capture_target("BX=/volume/B", "B") && !st_capture_target("B=/volume/B", "BX") &&
+          !st_capture_target("=//", "") && !st_capture_target("B=relatif", "B") &&
+          !st_capture_target("B=", "B") && !st_capture_target("B=/", "B"));
+    CHECK("refus du stockage système", !st_capture_open("/") && !st_capture_open(nullptr));
+    char dir[] = "/dev/shm/rtcm-XXXXXX", path[128], moved[128];
+    CHECK("dossier en mémoire", mkdtemp(dir));
+    st_capture *c = st_capture_open(dir);
+    CHECK("volume de simulation", c);
+    if (!c) return;
+    for (unsigned i = 0; i < 140; i++) {
+        unsigned char b = (unsigned char)i;
+        st_capture_frame(c, i * 60000, 0, &b, 1);
+    }
+    CHECK("base lente régulière", st_capture_done(c));
+    st_capture_frame(c, 9000000, 0, "A", 1);
+    st_capture_frame(c, 9001000, 0, "B", 1);
+    wait_clip(c);
+    snprintf(path, sizeof path, "%s/incident-01.rtcm3", dir);
+    FILE *f = fopen(path, "rb");
+    CHECK("extrait reçu", f);
+    if (f) {
+        for (int i = 12; i < 140; i++) CHECK("ordre circulaire", fgetc(f) == i);
+        CHECK("après reprise", fgetc(f) == 'A' && fgetc(f) == 'B' && fgetc(f) == EOF);
+        fclose(f);
+    }
+    snprintf(moved, sizeof moved, "%s-alt", dir);
+    CHECK("retrait du dossier", !rename(dir, moved) && !mkdir(dir, 0700));
+    st_capture_frame(c, 9002000, 1, "C", 1);
+    wait_clip(c);
+    CHECK("aucun repli", access(path, F_OK) && !rmdir(dir) && !rename(moved, dir));
+    st_capture_frame(c, 9003000, 2, "D", 1);
+    wait_clip(c);
+    CHECK("premier extrait conservé", !unlink(path));
+    snprintf(path, sizeof path, "%s/incident-02.rtcm3", dir);
+    CHECK("reprise sur le volume initial", !unlink(path));
+    st_capture_free(c);
+    CHECK("aucun résidu", !rmdir(dir));
+}
+
 void run_c_specific(void)
 {
     c_rtcm_sortie();
@@ -402,6 +456,7 @@ void run_c_specific(void)
     c_octets_nuls();
     c_reconnect();
     c_purge_avant_ouverture();
+    c_capture();
     c_heure_sure();
     c_announced();
     st_lc_attempts a = {0};
