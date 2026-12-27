@@ -2,6 +2,7 @@
  * Rapport technique RTKC, format 1. Copie à l'identique de l'autre dépôt ; changer les deux.
  * Unités internes : secondes UTC, jours de 86400 s et Mo de 1048576 octets.
  */
+#define _POSIX_C_SOURCE 200809L /* gmtime_r */
 #include "rapport_technique.h"
 #include <math.h>
 #include <string.h>
