@@ -43,6 +43,7 @@ def certificats(d, nom):
     openssl("x509", "-req", "-in", "hub.csr", "-CA", "ac.pem", "-CAkey", "ac.key", "-CAcreateserial",
             "-days", "1", "-out", "hub.pem", "-extfile", "extension")
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(d / "hub.pem", d / "hub.key")
     return tls
 
