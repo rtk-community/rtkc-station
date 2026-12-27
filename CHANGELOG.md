@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Dans Système → Machine, on peut lire et télécharger un rapport technique même sans récepteur. « Signaler un problème » prépare le formulaire public de la Station sans y joindre le rapport.
 - Dans Appairage, saisissez l’adresse du hub et cliquez sur « Relier ». La demande attend la réponse de l’administrateur même page fermée et reprend après un redémarrage. La Station mémorise l’autorité du hub et garde son identité hors des sauvegardes. Seuls les anciens hubs demandent encore un code.
 
 - Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.

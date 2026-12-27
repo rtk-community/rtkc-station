@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# Rapport technique de la Station
+
+Dans **Système → Machine**, choisissez **Voir le rapport…**. Le rapport s’ouvre même sans
+récepteur. Il est rédigé en français. **Télécharger** enregistre le texte affiché, sans nouvelle
+lecture. Le fichier texte occupe au plus 64 Kio.
+
+Le rapport reste local. Relisez-le avant de le partager. Deux rapports d’une même machine
+peuvent se reconnaître. La Station omet les noms, les numéros de série, les adresses, la
+position, les courriels, les mots de passe, les jetons et les clés. Elle compte les erreurs sans
+en recopier les messages.
+
+**Signaler un problème** prépare un lien. Seul **Ouvrir GitHub** ouvre le formulaire public de
+la Station. Les champs préremplis se limitent à la version, une catégorie de machine et les
+signes à vérifier. Vérifiez la catégorie, notamment sur Raspberry Pi ou dans un conteneur.
+Le rapport n’est jamais joint. Vous décidez de publier ou non. Pour une faille de sécurité,
+suivez les [consignes de signalement privé](../../SECURITY.md).
+
+## Lire le bilan
+
+La Station reprend les dernières mesures disponibles en mémoire et les compteurs depuis son
+lancement. Un capteur absent ou un premier relevé encore attendu donne une valeur inconnue.
+Les signes **NON MESURÉ** et **PAS ASSEZ DE DONNÉES** signalent les limites du bilan.
+La Station ne relit aucun historique pour ce rapport. Elle ne déduit donc pas de tendance
+sur plusieurs jours et ne vérifie ni les sauvegardes ni l’état matériel du disque.
+
+| Signe | À surveiller | Grave |
+| --- | --- | --- |
+| Machine | Température dès 70 °C ou mémoire utilisée dès 80 % | Dès 80 °C, dès 92 % ou processeur actuellement bridé |
+| Disque | Espace utilisé dès 80 % | Dès 90 % |
+| Horloge | Dernière mesure non synchronisée | — |
+| Reconnexions | Au moins dix connexions sur une même entrée depuis le lancement, si la Station tourne depuis 24 h au plus | — |
+
+Au-delà de 24 h, la Station affiche toujours le compteur de connexions. Les dates ne sont pas
+connues, le nombre de connexions sur les dernières 24 h reste donc indéterminé.
+
+## Contrôles
+
+La lecture utilise la route GET /api/system/technical-report et les droits de gestion de la
+Station. La réponse ne doit pas être mise en cache. Si une génération est déjà en cours,
+la suivante reçoit le code 409.
+
+Depuis la racine du dépôt, « make -C c_port rapport-technique-check » contrôle les trois
+empreintes du manifeste commun au Hub et exécute son banc. « make -C c_port
+test-rapport-technique » ajoute les essais de la Station en mémoire, avec et sans récepteur,
+valeurs fictives, contrôle des droits et demandes simultanées. Le banc de la page Système
+vérifie la lecture, le téléchargement et la préparation du lien sans ouvrir GitHub.

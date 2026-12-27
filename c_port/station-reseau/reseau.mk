@@ -28,7 +28,8 @@ SRUI_SRC  := $(wildcard $(SRUI_DIR)/*) $(ST16RUST)/crates/charte/charte.css $(wi
 SRUI_C    := $(BUILD)/gen/st_ui_data.c
 SRBIN     := $(BUILD)/rtkc-station
 SRBINM    := $(BUILD)/rtkc-station-master
-SRTSRCS   := $(wildcard station-reseau/tests/*.c)
+# Le banc commun au Hub possède son propre main (rapport-technique-check).
+SRTSRCS   := $(filter-out station-reseau/tests/test_rapport_technique.c,$(wildcard station-reseau/tests/*.c))
 SRTOBJS   := $(patsubst station-reseau/tests/%.c,$(BUILD)/srtobj/%.o,$(SRTSRCS)) $(BUILD)/tobj/harness.o
 SRLIB     := $(BUILD)/libstation_reseau.a
 SRTEST    := $(BUILD)/test_station_reseau

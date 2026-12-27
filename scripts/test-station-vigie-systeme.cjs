@@ -106,6 +106,44 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       ok(box.includes(mon.host.kernel) && box.includes(String(mon.host.cpus)), 'le boîtier : noyau et processeurs (/api/monitor)');
       eq(await etiquette('Le boîtier'), null, 'le boîtier (données présentes) : aucune étiquette d\'état (contre-épreuve)');
       const reseauVide = !dg.network.interfaces.some((i) => i.name !== 'lo');
+      const urlRapport = base + '/api/system/technical-report';
+      let lectures = 0, externe = 0;
+      const constater = (r) => {
+        if (r.url() === urlRapport) lectures++;
+        if (r.url().startsWith('https://github.com/')) externe++;
+      };
+      ctx.on('request', constater);
+      const lireRapport = blocDe('Rapport technique').locator('[data-rapport]');
+      eq(await lireRapport.count(), 1, 'machine : rapport disponible');
+      const [reponse] = await Promise.all([pr.waitForResponse(urlRapport), lireRapport.click()]);
+      eq(reponse.status(), 200, 'rapport lu à la demande');
+      const texte = await reponse.text();
+      ok(texte.startsWith('RAPPORT TECHNIQUE RTKC\nformat : 1\nproduit : station\n') &&
+         texte.endsWith('\nFIN DU RAPPORT\n') && Buffer.byteLength(texte) <= 65536, 'rapport complet et borné');
+      eq(await dlg().locator('[data-texte-rapport]').textContent(), texte, 'lecture fidèle du rapport');
+      const [fichier] = await Promise.all([pr.waitForEvent('download'), dlg().locator('[data-telecharger-rapport]').click()]);
+      eq(fichier.suggestedFilename(), 'rtkc-station-rapport.txt', 'nom fixe du rapport');
+      eq(require('node:fs').readFileSync(await fichier.path(), 'utf8'), texte, 'même texte enregistré');
+      eq(await dlg().locator('a[href*="github.com"]').count(), 0, 'aucun lien de signalement avant le choix');
+      await dlg().getByRole('button', { name: 'Signaler un problème' }).click();
+      const ouvrirGithub = dlg().getByRole('link', { name: 'Ouvrir GitHub' });
+      const lien = new URL(await ouvrirGithub.getAttribute('href'));
+      eq(lien.origin + lien.pathname, 'https://github.com/rtk-community/rtkc-station/issues/new', 'formulaire de la Station');
+      eq(lien.searchParams.get('template'), 'probleme.yml', 'formulaire problème');
+      eq(lien.searchParams.get('version'), /^version : (.+)$/m.exec(texte)[1], 'version préremplie');
+      ok([...lien.searchParams.keys()].every(k => ['template', 'version', 'machine', 'observe'].includes(k)) &&
+         !decodeURIComponent(lien.href).includes('RAPPORT TECHNIQUE') && lien.href.length < 640, 'résumé limité sans rapport joint');
+      eq(await ouvrirGithub.getAttribute('rel'), 'noopener noreferrer', 'aucun référent transmis');
+      eq(externe, 0, 'aucun envoi vers GitHub');
+      eq(lectures, 1, 'une lecture pour consulter, télécharger et préparer le signalement');
+      ctx.off('request', constater);
+      await dlg().locator('[data-fermer]').last().click();
+      attendus.add(409);
+      await pr.route('**/api/system/technical-report', r => r.fulfill({ status: 409, body: '{"code":"report_busy"}' }));
+      await lireRapport.click();
+      await dlg().getByText(/rapport est déjà en cours/).waitFor();
+      await pr.keyboard.press('Escape');
+      await pr.unroute('**/api/system/technical-report');
       eq(await etiquette('Réseau'), reseauVide ? 'Vide' : null, reseauVide ? 'réseau : aucune interface, étiquette « Vide »' : 'réseau (interfaces présentes) : aucune étiquette d\'état (contre-épreuve)');
       await enPanne(['/api/monitor', '/api/diagnostics'], async () => {
         await blocDe('Le boîtier').locator('.etq').waitFor();
