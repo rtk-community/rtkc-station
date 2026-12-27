@@ -753,6 +753,19 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
         else {
             a->st = (st_station_rewrite){0};
         }
+        /* Sans position déclarée, les coordonnées reçues peuvent déjà
+         * intégrer le décalage. Une déclaration explicite reste prioritaire. */
+        if (ours && ours->has_pco && !a->st.has_pco && (a->st.has_ecef || a->st.has_llh)) {
+            if (ours->antenna && *ours->antenna && a->st.antenna &&
+                strcmp(ours->antenna, a->st.antenna) == 0) {
+                a->st.has_pco = true;
+                memcpy(a->st.antenna_pco_l1_neu_mm, ours->antenna_pco_l1_neu_mm,
+                       sizeof a->st.antenna_pco_l1_neu_mm);
+            } else {
+                fprintf(stderr, "WARN secours %s : antenne différente ou inconnue, "
+                                "décalage de la chaîne non repris\n", in->id);
+            }
+        }
         if (ours) a->st.station_id = ours->station_id;
         r->n_alt++;
     }
