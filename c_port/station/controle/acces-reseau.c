@@ -5,12 +5,17 @@
 #define getpeername banc_visiteur
 #define getifaddrs banc_interfaces
 #define freeifaddrs banc_liberer
+#define if_nametoindex banc_numero
 #include "../../station-reseau/src/st_cnx.c"
 #undef bufferevent_getfd
 #undef getsockname
 #undef getpeername
 #undef getifaddrs
 #undef freeifaddrs
+#undef if_nametoindex
+#include "station/st_maint.h"
+#include "station/st_sd.h"
+#include "station/st_settings.h"
 #include "station/st_json.h"
 #include "station/st_shared.h"
 #include <assert.h>
@@ -34,6 +39,9 @@ int banc_interfaces(struct ifaddrs **list)
     return 0;
 }
 
+/* Numéros fictifs : 2 pour le réseau local, 7 pour tout tunnel. */
+unsigned banc_numero(const char *nom) { return !strcmp(nom, "eth0") ? 2 : 7; }
+
 void banc_liberer(struct ifaddrs *list) { assert(list == reseaux); }
 
 static int adresse_fictive(const char *texte, struct sockaddr *sa, socklen_t *len)
@@ -41,12 +49,18 @@ static int adresse_fictive(const char *texte, struct sockaddr *sa, socklen_t *le
     if (!texte) return -1;
     struct sockaddr_in quatre = {.sin_family = AF_INET};
     struct sockaddr_in6 six = {.sin6_family = AF_INET6};
+    char nue[INET6_ADDRSTRLEN];
+    size_t n = strcspn(texte, "%"); /* « fe80::8%2 » : interface 2 */
+    assert(n < sizeof nue);
+    memcpy(nue, texte, n);
+    nue[n] = 0;
+    if (texte[n]) six.sin6_scope_id = (uint32_t)(texte[n + 1] - '0');
     if (inet_pton(AF_INET, texte, &quatre.sin_addr) == 1) {
         assert(*len >= sizeof quatre);
         memcpy(sa, &quatre, sizeof quatre);
         *len = sizeof quatre;
     } else {
-        assert(*len >= sizeof six && inet_pton(AF_INET6, texte, &six.sin6_addr) == 1);
+        assert(*len >= sizeof six && inet_pton(AF_INET6, nue, &six.sin6_addr) == 1);
         memcpy(sa, &six, sizeof six);
         *len = sizeof six;
     }
@@ -121,6 +135,22 @@ static void interfaces(void)
     assert(!passage(&t, "fd99::3", "fd12:0:0:1::15"));
     t.ifa_netmask = nullptr;
     assert(passage(&t, "fd12::2", "fd99::3"));
+    /* Toutes les interfaces partagent fe80::/64 : seul leur numéro les distingue. */
+    t.ifa_name = "tailscale0";
+    assert(inet_pton(AF_INET6, "fe80::5", &six.sin6_addr) == 1);
+    six.sin6_scope_id = 7;
+    assert(inet_pton(AF_INET6, "ffff:ffff:ffff:ffff::", &masque6.sin6_addr) == 1);
+    t.ifa_netmask = (struct sockaddr *)(void *)&masque6;
+    assert(!passage(&t, "fe80::1%2", "fe80::8%2"));
+    assert(passage(&t, "fe80::5%7", "fe80::8%7"));
+    assert(passage(&t, "fe80::1%7", "fe80::8%7"));
+    assert(passage(&t, "fe80::1", "fe80::8")); /* interface inconnue : se connecter */
+    struct sockaddr_in6 bout = {.sin6_family = AF_INET6, .sin6_scope_id = 7};
+    assert(inet_pton(AF_INET6, "fe80::8", &bout.sin6_addr) == 1);
+    t.ifa_flags = IFF_POINTOPOINT;
+    t.ifa_dstaddr = (struct sockaddr *)(void *)&bout;
+    assert(!passage(&t, "fe80::1%2", "fe80::8%2"));
+    assert(passage(&t, "fe80::5%7", "fe80::8%7"));
 }
 
 static size_t limite(cnx *c, const char *h, bool rejet)
@@ -150,6 +180,12 @@ static void protection(st_api *api)
     }
 }
 
+static const char *json(const void *ctx, const char *nom)
+{
+    (void)ctx;
+    return !strcmp(nom, "content-type") ? "application/json" : !strcmp(nom, "host") ? "127.0.0.1" : nullptr;
+}
+
 static void public(st_api *api, int n, char **routes)
 {
     size_t vues = 0;
@@ -170,6 +206,81 @@ static void public(st_api *api, int n, char **routes)
     }
     assert(n >= 50 && vues == 3);
     printf("%d routes GET sans identifiant témoin dans les réponses immédiates\n", n);
+}
+
+/* Récepteur simulé en cours de réglage, sans port ni commande. */
+static bool reglage;
+static bool en_reglage(void *arg)
+{
+    (void)arg;
+    return reglage;
+}
+
+typedef struct {
+    struct event_base *base;
+    st_maint *maint;
+    bool verrou; /* un autre réglage a pu commencer pendant l'attente */
+} fin_reglage;
+
+static void sortie(void *arg, int code, const char *cause) { st_sd_exit(arg, ".", code, cause); }
+
+static void finir(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    fin_reglage *f = arg;
+    f->verrou = st_maint_rx_try_lock(f->maint);
+    reglage = false;
+}
+
+static void demander(st_api *api)
+{
+    static const char corps[] = "{\"changes\":[{\"op\":\"station_name\",\"name\":\"Banc\"}]}";
+    st_req req = {.method = "POST", .path = "/api/vigie/settings/apply", .body = corps, .body_n = sizeof corps - 1,
+                  .peer_ip = "127.0.0.1", .header = json};
+    st_resp rep;
+    st_api_handle(api, &req, &rep);
+    if (rep.status != 202) fprintf(stderr, "%d %s\n", rep.status, rep.body.s ? rep.body.s : "");
+    assert(rep.status == 202);
+    st_resp_free(&rep);
+}
+
+/* La relance attend la fin du réglage. L'arrêt de la Station n'attend pas, et une relance encore en
+ * attente est libérée avec l'API (vu par ASan et valgrind). */
+static void relance(const st_config *cfg, const char *chemin, st_shared *partage)
+{
+    for (int cas = 0; cas < 3; ++cas) {
+        struct event_base *base = event_base_new();
+        assert(base);
+        st_api *api = st_api_new(base, cfg, chemin, ST_EDITION_STATION, partage);
+        st_maint *maint = st_maint_new(nullptr);
+        assert(api && maint);
+        st_api_set_exit(api, sortie, base);
+        st_sd_set_maint(st_api_sd(api), (st_sd_maint){.busy = en_reglage});
+        demander(api);
+        reglage = true;
+        fin_reglage f = {.base = base, .maint = maint};
+        const struct timeval fin = {3, 500000}, arret = {2, 500000};
+        uint64_t debut = st_mono_ns();
+        if (cas == 0) {
+            assert(!event_base_once(base, -1, EV_TIMEOUT, finir, &f, &fin));
+            event_base_dispatch(base);
+            assert(!reglage && !f.verrou && st_sd_exit_code() == 76);
+            assert(st_mono_ns() - debut >= 3400000000ull);
+            assert(st_maint_rx_try_lock(maint));
+        } else if (cas == 1) { /* arrêt pendant l'attente */
+            event_base_loopexit(base, &arret);
+            event_base_dispatch(base);
+            assert(reglage && st_firmware_closed());
+            st_sd_stop(base);
+            assert(!st_firmware_closed());
+        }
+        reglage = false;
+        st_maint_free(maint);
+        st_api_free(api);
+        event_base_free(base);
+        st_write_permit_release();
+    }
 }
 
 int main(int argc, char **argv)
@@ -222,9 +333,13 @@ int main(int argc, char **argv)
     assert(api);
     protection(api);
     st_api_free(api);
+    FILE *f = fopen(chemin, "w");
+    assert(f && fputs("version = 1\n[[pipeline]]\nid='banc'\n[[pipeline.input]]\nkind='serial'\ndevice='absent'\n", f) >= 0 && !fclose(f));
+    relance(&cfg, chemin, partage);
     st_shared_free(partage);
     st_config_free(&cfg);
     event_base_free(base);
     puts("Interfaces, hôte, origine et admission d'un seul envoi vérifiés sans corps de requête");
+    puts("Relance remise à la fin du réglage, puis libérée");
     return 0;
 }

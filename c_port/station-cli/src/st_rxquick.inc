@@ -9,7 +9,8 @@
 typedef struct {
     lk_t *l;
     rx_identity identity;
-    ge_ds bytes;
+    ge_ds bytes; /* reçus à la vitesse baud seulement */
+    uint32_t baud;
     bool observations;
 } rx_listen;
 
@@ -68,23 +69,90 @@ static void quick_result(rxjob *j, const char *model, const char *backup, int st
         sj_free(o);
 }
 
-/* En USB direct le débit du terminal ne sélectionne aucun débit physique.
- * Un adaptateur muet peut être écouté à plusieurs vitesses après accord.
- * Le service ne règle jamais le débit du récepteur. */
+/* L'Accueil enregistre la vitesse reconnue pour la chaîne et attend sa
+ * relance. Modèle inconnu si le récepteur envoyait déjà ses mesures. */
+static void quick_baud(rxjob *j, const char *model, uint32_t baud)
+{
+    quick_result(j, model, nullptr, 409, "baud_found", "vitesse du port reconnue", nullptr);
+    if (j->body && !sj_set(j->body, "baud", sj_u64(baud))) {
+        sj_free(j->body);
+        j->body = nullptr;
+    }
+}
+
+static const uint32_t RX_SPEEDS[] = {115200, 460800, 921600, 230400, 38400, 57600, 9600, 19200};
+#define N_RX_SPEEDS (sizeof RX_SPEEDS / sizeof *RX_SPEEDS)
+
+/* Changer la vitesse d'écoute du port, jamais celle du récepteur. Lire
+ * d'abord ce qui est arrivé à l'ancienne, pour n'attribuer aucune mesure
+ * à une vitesse qui n'est pas la sienne. */
+static bool listen_at(rx_listen *s, uint32_t baud)
+{
+    if (baud == s->baud) return true;
+    read_for(s->l, 0, 256 * 1024, &s->bytes);
+    if (!listening_ok(s) || st_serial_listen_baud(s->l->fd, baud)) return false;
+    (void)tcflush(s->l->fd, TCIFLUSH);
+    ge_ds_free(&s->bytes);
+    s->baud = baud;
+    return true;
+}
+
+/* Une trame à somme juste prouve la vitesse, un octet quelconque non. */
+static bool known_frames(const rx_listen *s)
+{
+    st_sniff a;
+    bool usable;
+    if (!s->bytes.len || !st_sniff_buf((const uint8_t *)s->bytes.s, s->bytes.len, &a)) return false;
+    a.nmea_sentences = st_hotplug_valid_nmea((const uint8_t *)s->bytes.s, s->bytes.len);
+    return st_hotplug_classify(&a, &usable) != nullptr;
+}
+
+/* Après accord, écouter chaque vitesse avant la moindre commande. S'arrêter
+ * à celle qui donne des trames et y laisser venir les mesures lentes. Deux
+ * secondes suffisent à des mesures envoyées chaque seconde.
+ * L'USB direct n'a pas de vitesse à chercher. */
+static bool quick_listen(rx_listen *s, bool native, bool *known)
+{
+    const uint32_t first = s->baud;
+    for (size_t i = 0; i <= (native ? 0 : N_RX_SPEEDS); i++) {
+        if (i && RX_SPEEDS[i - 1] == first) continue;
+        if (i && !listen_at(s, RX_SPEEDS[i - 1])) return false;
+        int64_t end = st_rx_now_ms() + 35000;
+        read_for(s->l, i ? 2000 : 3000, 256 * 1024, &s->bytes);
+        if (!listening_ok(s) || rx_stopping(s->l)) return false;
+        if (native ? !s->bytes.len : !known_frames(s)) continue;
+        *known = true;
+        while (st_rx_now_ms() < end) {
+            /* Conserver les fragments des décodeurs d'un bloc au suivant. */
+            if (s->bytes.len > 128 * 1024) {
+                memmove(s->bytes.s, s->bytes.s + s->bytes.len - 65536, 65536);
+                s->bytes.len = 65536;
+                s->bytes.s[s->bytes.len] = 0;
+            }
+            uint8_t bytes[8192];
+            ssize_t n = listen_read(s, bytes, sizeof bytes, end - st_rx_now_ms());
+            if (n == -2) break;
+            if (n <= 0 || !listening_ok(s)) return false;
+        }
+        break;
+    }
+    return true;
+}
+
+/* Interroger à la vitesse reconnue. Si le récepteur est resté muet, essayer
+ * chaque vitesse. Le service ne règle jamais le débit du récepteur. */
 static bool probe_model(rxjob *j, st_rxlink *io, rx_listen *s, const char **model,
                         const char **port, ge_ds *e)
 {
     const st_setup_input *in = &j->req.input;
     const char *label = strrchr(in->device, '/');
-    bool native = st_hotplug_native_label(label ? label + 1 : in->device);
-    uint32_t speeds[] = {s->bytes.len && !native ? in->baud : 115200,
-                         115200, 460800, 921600, 230400, 38400, 57600, 9600, 19200};
-    uint32_t current = in->baud;
-    for (size_t i = 0; i < (native ? 1 : sizeof speeds / sizeof *speeds); i++) {
-        uint32_t baud = speeds[i];
-        if (i && baud == speeds[0]) continue;
-        if (baud != current && st_serial_listen_baud(s->l->fd, baud)) return false;
-        current = baud;
+    bool native = st_hotplug_native_label(label ? label + 1 : in->device), known = false;
+    if (!quick_listen(s, native, &known)) return false;
+    const uint32_t first = known ? s->baud : 115200;
+    for (size_t i = 0; i <= (native || known ? 0 : N_RX_SPEEDS); i++) {
+        uint32_t baud = i ? RX_SPEEDS[i - 1] : first;
+        if (i && baud == first) continue;
+        if (!listen_at(s, baud)) return false;
         int result = st_rx_identify(io, model, e, port, &s->identity);
         if (!listening_ok(s) || result < 0) return false;
         if (result == 2) {
@@ -93,39 +161,12 @@ static bool probe_model(rxjob *j, st_rxlink *io, rx_listen *s, const char **mode
         }
         if (!result) continue;
         if (baud == in->baud) return true;
-        /* L'Accueil enregistre le débit reconnu pour la chaîne et attend
-         * sa relance. Aucun envoi de profil sur cette première ouverture. */
-        quick_result(j, *model, nullptr, 409, "baud_found", "vitesse du port reconnue", nullptr);
-        if (j->body && !sj_set(j->body, "baud", sj_u64(baud))) {
-            sj_free(j->body);
-            j->body = nullptr;
-        }
+        /* Aucun envoi de profil sur cette première ouverture. */
+        quick_baud(j, *model, baud);
         return false;
     }
     quick_result(j, nullptr, nullptr, 422, "no_response", "aucune réponse du récepteur", nullptr);
     return false;
-}
-
-/* Écoute passive étendue seulement sur un port qui fournit des octets.
- * Conserver les fragments des décodeurs d'un bloc au suivant. */
-static bool quick_listen(rx_listen *s)
-{
-    int64_t end = st_rx_now_ms() + 35000;
-    read_for(s->l, 3000, 256 * 1024, &s->bytes);
-    if (!listening_ok(s)) return false;
-    if (!s->bytes.len) return true;
-    while (st_rx_now_ms() < end) {
-        if (s->bytes.len > 128 * 1024) {
-            memmove(s->bytes.s, s->bytes.s + s->bytes.len - 65536, 65536);
-            s->bytes.len = 65536;
-            s->bytes.s[s->bytes.len] = 0;
-        }
-        uint8_t bytes[8192];
-        ssize_t n = listen_read(s, bytes, sizeof bytes, end - st_rx_now_ms());
-        if (n == -2) break;
-        if (n <= 0 || !listening_ok(s)) return false;
-    }
-    return true;
 }
 
 /* Unicore N4, Reference Commands §3.1, et mosaic-X5, Reference Guide,
@@ -156,8 +197,10 @@ static int current_mode(rx_listen *s, bool mosaic)
                 else if (ge_sv_starts_with(line, "PVTMode, Static,")) result = 1;
                 else result = 2;
             } else {
-                if (!ge_sv_starts_with(line, "#MODE,")) continue;
-                const char *m = memchr(line.p, ';', line.n);
+                /* Même précaution que pour VERSIONA. */
+                const char *m = sm_memmem(line.p, line.n, "#MODE,", 6);
+                if (!m) continue;
+                m = memchr(m, ';', (size_t)(line.p + line.n - m));
                 if (!m) { result = 2; break; }
                 ge_sv mode = ge_sv_of(m + 1, (size_t)(line.p + line.n - m - 1));
                 if (ge_sv_starts_with(mode, "MODE ROVER ") || ge_sv_starts_with(mode, "MODE BASE TIME,") ||
@@ -178,7 +221,6 @@ static bool quick_profile(rxjob *j, st_rxlink *io, rx_listen *s, const char **mo
 {
     st_rxreq *r = &j->req;
     const char *port = nullptr;
-    if (!quick_listen(s)) return false;
     if (!probe_model(j, io, s, model, &port, e)) return false;
     bool ubx = !strncmp(*model, "ublox_", 6);
     /* Un adaptateur USB-série ou le seul nom ttyACM ne désigne pas
