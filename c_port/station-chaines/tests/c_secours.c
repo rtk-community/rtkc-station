@@ -487,7 +487,7 @@ static void emitted(void *arg, const uint8_t *f, size_t n)
     b->sent[h.station_id - ID_A]++;
 }
 
-enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS };
+enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS, DEPART };
 
 static bool verifier_progression(enum situation cas)
 {
@@ -505,6 +505,7 @@ static bool verifier_progression(enum situation cas)
     for (int s = 0; ok && s <= 185; s++) {
         int a = cas == MINUTE ? s - s % 60 : (s < 5 ? s : 4);
         if (cas == RATTRAPAGE && s >= 65) a = s < 120 ? s - 60 : s;
+        if (cas == DEPART) a = 0;
         const int times[] = {a, cas == TROIS || cas == SANS_FRAIS ? s - 60 : s, s};
         for (size_t i = 0; i < (cas == TROIS ? 3u : 2u); i++) {
             uint8_t f[64];
@@ -516,12 +517,14 @@ static bool verifier_progression(enum situation cas)
             if (cas == MINUTE || cas == SANS_FRAIS) ok = ok && ps.has_active_input && !ps.active_input;
             if (cas == RATTRAPAGE && s >= 20 && s < 120) ok = ok && ps.active_input == 1;
             if (cas == TROIS && s >= 20) ok = ok && ps.active_input == 2;
+            if (cas == DEPART && s >= 95) ok = ok && ps.active_input == 1;
         }
         ok = ok && st_router_tick(r, b.now + 10) && ps.has_active_input && !b.bad;
         if ((cas == RATTRAPAGE || cas == TROIS) && s >= 20) ok = ok && b.age <= 20;
     }
     if (cas == TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 160;
     else if (cas == RATTRAPAGE) ok = ok && b.sent[1] >= 90 && b.sent[0] >= 50 && !ps.active_input;
+    else if (cas == DEPART) ok = ok && b.sent[1] >= 85;
     else ok = ok && b.sent[0] == 186 && !b.sent[1];
     st_router_free(r);
     st_config_free(&cfg);
@@ -545,6 +548,7 @@ void c_secours(void)
     CHECK("cadence inconnue puis minute, délai par défaut", verifier_progression(MINUTE));
     CHECK("reconnexion en retard puis mesures courantes", verifier_progression(RATTRAPAGE));
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
+    CHECK("principal figé depuis la connexion", verifier_progression(DEPART));
     CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
     CHECK("primaire figé reconnecté", sans_retour(false));
     CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
