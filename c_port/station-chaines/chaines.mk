@@ -57,7 +57,7 @@ $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 
 .PHONY: essai-archive-rtcm
 essai-archive-rtcm: station-chaines/banc/archive.c $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $^ -Wl,--wrap=st_ad_append $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -Wl,--wrap=st_ad_append,--wrap=write $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive
 	$(BUILD)/essai-archive
 
 station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)

@@ -2675,6 +2675,44 @@ fail:
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
  * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
+/* Écritures logiques de la sortie depuis le démarrage. La capacité est
+ * sondée au plus une fois par minute par le fil d'archive, jamais ici. */
+static bool archive_view(const st_chaines *c, sj *root)
+{
+    sj *list = nullptr;
+    uint64_t now = mono_ms() / 1000;
+    for (size_t i = 0; i < c->n; i++) {
+        const pipe_rt *pr = &c->pipes[i];
+        for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
+            const out_rt *o = &pr->outs[j];
+            if (!o->archive) continue;
+            if (!list) {
+                if (!sj_set(root, "archives", sj_arr())) return false;
+                list = sj_get_mut(root, "archives");
+            }
+            st_archive_stats s = st_archive_read(o->archive);
+            uint64_t elapsed = s.started && now > s.started ? now - s.started : 0;
+            uint64_t rate = elapsed ? s.accepted / elapsed : 0;
+            bool known = s.capacity_known && !s.error && now >= s.checked && now - s.checked <= 120;
+            sj *d = sj_obj();
+            if (!d || !sj_set(d, "pipeline", sj_str(pr->p->id)) || !sj_set(d, "index", sj_u64(j)) ||
+                !sj_set(d, "written_bytes", sj_u64(s.accepted)) || !sj_set(d, "write_calls", sj_u64(s.writes)) ||
+                !sj_set(d, "missing_frames", sj_u64(s.missed + o->skipped)) ||
+                !sj_set(d, "pending_frames", sj_u64(s.pending)) ||
+                !sj_set(d, "bytes_per_second", elapsed ? sj_u64(rate) : sj_null()) ||
+                !sj_set(d, "available_bytes", known ? sj_u64(s.available) : sj_null()) ||
+                !sj_set(d, "estimated_seconds", known && rate && elapsed >= 60 ?
+                        sj_u64(s.available / rate) : sj_null()) ||
+                !sj_set(d, "keep_days", sj_u64(o->o->keep_days))) {
+                sj_free(d);
+                return false;
+            }
+            if (!sj_push(list, d)) return false;
+        }
+    }
+    return true;
+}
+
 static sj *rtcm_cb(void *arg)
 {
     const st_chaines *c = arg;
@@ -2682,6 +2720,7 @@ static sj *rtcm_cb(void *arg)
     if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
         !sj_set(r, "outputs", sj_arr()))
         goto fail;
+    if (!archive_view(c, r)) goto fail;
     sj *outs = sj_get_mut(r, "outputs");
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];

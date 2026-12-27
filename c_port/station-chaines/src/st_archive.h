@@ -9,6 +9,8 @@ typedef struct st_archive st_archive;
 typedef struct {
     uint64_t frames, bytes, missed;
     size_t pending;
+    uint64_t writes, accepted, started, available, checked;
+    bool capacity_known;
     int error;
 } st_archive_stats;
 

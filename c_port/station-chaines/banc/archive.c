@@ -14,6 +14,14 @@
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static bool entered, release;
+static unsigned writes;
+ssize_t __real_write(int fd, const void *buf, size_t n);
+ssize_t __wrap_write(int fd, const void *buf, size_t n);
+ssize_t __wrap_write(int fd, const void *buf, size_t n)
+{
+    writes++;
+    return __real_write(fd, buf, n);
+}
 static int sink[2];
 int __wrap_st_ad_append(const char *path);
 int __wrap_st_ad_append(const char *path)
@@ -59,6 +67,8 @@ int main(void)
     st_archive_stats s = st_archive_read(a);
     assert(!s.pending && !s.error && s.missed == 3 && s.frames == 509 && s.bytes == 509);
     st_archive_free(a);
+    assert(writes < 20);
+    assert(s.writes == writes && s.accepted == 509); /* 509 octets répartis sur deux heures, plus le disque plein */
     close(sink[1]);
     unsigned char b;
     for (unsigned i = 3; i < 512; i++)
