@@ -57,6 +57,14 @@ $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 
 station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)
 
+# Exécution à partir de c_port, uniquement dans le banc isolé.
+.PHONY: banc-ressources
+DUREE ?= 120
+ARCHIVE ?= 0
+banc-ressources: station-chaines/banc/ressources.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DLENGTH=$(DUREE) $(if $(filter 1,$(ARCHIVE)),-DARCHIVE) $^ $(LDLIBS) -o $(BUILD)/ressources
+	unshare -rn python3 -I station-miseenroute/banc/sans-reseau $(BUILD)/ressources "$(AVANT)" "$(APRES)"
+
 oracle-station-chaines:
 	$(ST_RUST_GARDE)
 	cd oracle-station-chaines && CARGO_TARGET_DIR=$(SCORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
