@@ -323,16 +323,19 @@ bool st_pair_token_ok(const char *t, size_t n)
     return n >= 4 && memcmp(t, "st1.", 4) == 0 && n <= 4096 && !has_unicode_ws(t, n);
 }
 
-bool st_pair_mountpoint_ok(const char *m, size_t n)
+static bool mountpoint_valid(const char *m, size_t n, bool dots)
 {
     if (n == 0 || n > 100) return false;
     for (size_t i = 0; i < n; i++) {
         unsigned char c = (unsigned char)m[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-'))
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '_' || c == '-' || (dots && c == '.')))
             return false;
     }
     return true;
 }
+
+bool st_pair_mountpoint_ok(const char *m, size_t n) { return mountpoint_valid(m, n, false); }
 
 void st_pair_binding_free(st_pair_binding *b)
 {
@@ -359,7 +362,7 @@ void st_pair_binding_free(st_pair_binding *b)
 
 static bool eq_c(const char *p, size_t n, const char *s) { return n == strlen(s) && memcmp(p, s, n) == 0; }
 
-int st_pair_poll_reply(const sj *v, const char *code, const char *ca, const char *origin, char **state, sj **meta,
+int st_pair_read_reply(bool durable, const sj *v, const char *code, const char *ca, const char *origin, char **state, sj **meta,
                        bool *has_binding, st_pair_binding *b, const char **err)
 {
     static const char INC[] = "réponse d'appairage incomplète";
@@ -398,7 +401,7 @@ int st_pair_poll_reply(const sj *v, const char *code, const char *ca, const char
     else if (!str_of(h, "token", &tp, &tn)) why = INC;
     else if (!st_pair_token_ok(tp, tn)) why = "jeton invalide";
     else if (!str_of(h, "mountpoint", &mp, &mn)) why = INC;
-    else if (!st_pair_mountpoint_ok(mp, mn)) why = "point de montage invalide";
+    else if (!mountpoint_valid(mp, mn, durable)) why = "point de montage invalide";
     if (why) {
         free(st);
         sj_free(m);
@@ -414,7 +417,7 @@ int st_pair_poll_reply(const sj *v, const char *code, const char *ca, const char
         const char *xm, *xt;
         size_t xmn, xtn;
         if (!str_of(x, "mountpoint", &xm, &xmn)) why = INC;
-        else if (!st_pair_mountpoint_ok(xm, xmn)) why = "point de montage invalide";
+        else if (!mountpoint_valid(xm, xmn, durable)) why = "point de montage invalide";
         else if (!str_of(x, "token", &xt, &xtn)) why = INC;
         else if (!st_pair_token_ok(xt, xtn)) why = "jeton invalide";
         if (why) {
@@ -461,6 +464,12 @@ oom:
     free(st);
     sj_free(m);
     return -2;
+}
+
+int st_pair_poll_reply(const sj *v, const char *code, const char *ca, const char *origin, char **state, sj **meta,
+                       bool *bound, st_pair_binding *b, const char **err)
+{
+    return st_pair_read_reply(false, v, code, ca, origin, state, meta, bound, b, err);
 }
 
 void st_pair_explain(const char *all, const char **code, ge_ds *msg, bool *retry)
@@ -534,7 +543,7 @@ void st_pair_explain(const char *all, const char **code, ge_ds *msg, bool *retry
 }
 
 /* ---- Configuration -------------------------------------------------------------------------- */
-void st_pair_proposed_mountpoint(ge_ds *d, const st_pipeline *p)
+static void propose(ge_ds *d, const st_pipeline *p, bool durable)
 {
     const char *raw = nullptr;
     for (size_t i = 0; i < p->n_outputs && !raw; i++)
@@ -551,7 +560,7 @@ void st_pair_proposed_mountpoint(ge_ds *d, const st_pipeline *p)
         if (!l) l = 1;
         unsigned char c = (unsigned char)raw[i];
         bool keep = l == 1 && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                               c == '_' || c == '-');
+                               c == '_' || c == '-' || (durable && c == '.'));
         ge_ds_ch(d, keep ? (char)c : '-');
         i += l;
         k++;
@@ -560,6 +569,8 @@ void st_pair_proposed_mountpoint(ge_ds *d, const st_pipeline *p)
     ge_ds_free(&up);
 }
 
+void st_pair_proposed_mountpoint(ge_ds *d, const st_pipeline *p) { propose(d, p, false); }
+
 static const st_pipeline *find_pipe(const st_config *cfg, const char *id)
 {
     for (size_t i = 0; i < cfg->n_pipelines; i++)
@@ -567,7 +578,7 @@ static const st_pipeline *find_pipe(const st_config *cfg, const char *id)
     return nullptr;
 }
 
-sj *st_pair_request_extra(const st_config *cfg, char *const *ids, size_t n)
+sj *st_pair_proposals(const st_config *cfg, char *const *ids, size_t n, bool durable)
 {
     const st_pipeline *p = n ? find_pipe(cfg, ids[0]) : nullptr;
     double e[3];
@@ -590,7 +601,7 @@ sj *st_pair_request_extra(const st_config *cfg, char *const *ids, size_t n)
     }
     for (size_t i = 0; ok && i < n; i++) {
         const st_pipeline *q = find_pipe(cfg, ids[i]);
-        if (q) st_pair_proposed_mountpoint(&ms[i], q);
+        if (q) propose(&ms[i], q, durable);
         for (size_t j = 0; j < i; j++)
             if (ms[j].len == ms[i].len && (ms[i].len == 0 || memcmp(ms[j].s, ms[i].s, ms[i].len) == 0)) {
                 st_ds_printf(&ms[i], "-%zu", i + 1);
@@ -606,7 +617,7 @@ sj *st_pair_request_extra(const st_config *cfg, char *const *ids, size_t n)
     ok = ok && sj_set(v, "mountpoints", mounts);
     if (!ok) sj_free(mounts);
     mounts = nullptr;
-    if (ok && n > 1) {
+    if (ok && (durable || n > 1)) {
         sj *a = sj_arr();
         for (size_t i = 0; a && i < n; i++)
             if (!sj_push(a, sj_str(ids[i]))) {
@@ -620,6 +631,11 @@ sj *st_pair_request_extra(const st_config *cfg, char *const *ids, size_t n)
         return nullptr;
     }
     return v;
+}
+
+sj *st_pair_request_extra(const st_config *cfg, char *const *ids, size_t n)
+{
+    return st_pair_proposals(cfg, ids, n, false);
 }
 
 bool st_config_fingerprint(const st_config *cfg, char out[65])

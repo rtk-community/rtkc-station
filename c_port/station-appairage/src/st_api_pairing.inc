@@ -1,29 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Routes `/api/pairing/…` (lot A, tranche 2, appairage) : start, discover, poll, cancel,
- * restart. Une seule démarche à la fois (`PairingFlow`), tenue par l'API ; « occupée » pendant un
- * appel au hub (`try_lock` du Rust : 409 pairing_busy). Inclus par st_api.c après
- * st_api_apply.inc. */
-
-struct st_pairing_flow {
-    st_pair_session *session;
-    char **pipelines;
-    size_t np;
-    bool replace, installed;
-    char expected[65];
-    sj *decision;
-};
-
-static void flow_free(st_pairing_flow *f)
-{
-    if (!f) return;
-    st_pair_session_free(f->session);
-    for (size_t i = 0; i < f->np; i++) free(f->pipelines[i]);
-    free(f->pipelines);
-    sj_free(f->decision);
-    free(f);
-}
-
+/* Contrat 20. Une démarche par Station, indépendante de la connexion du navigateur.
+ * Les rappels et le minuteur tournent sur la même boucle libevent. */
 /* Corps `PairingAction` / `PairingStart` : champs connus seulement (`deny_unknown_fields`). */
 static bool known_fields(const sj *v, const char *const *ok, size_t n, st_resp *out)
 {
@@ -49,90 +27,7 @@ static bool pairing_action(ctx_t *c, st_resp *out)
     return ok && !need_login(c, out);
 }
 
-/* ---- start --------------------------------------------------------------------------------- */
-typedef struct {
-    st_api *a;
-    st_later *l;
-    char *url, *hub;
-    char **ids;
-    size_t n;
-    bool replace;
-    char expected[65];
-} pstart_t;
-
-static void pstart_free(pstart_t *p)
-{
-    free(p->url);
-    free(p->hub);
-    for (size_t i = 0; i < p->n; i++) free(p->ids[i]);
-    free(p->ids);
-    free(p);
-}
-
-static void pstart_end(pstart_t *p, st_resp *out)
-{
-    st_later *l = p->l;
-    pstart_free(p);
-    later_finish(l, out);
-}
-
-static void pstart_session(void *arg, st_pair_session *s, bool busy, const char *e)
-{
-    pstart_t *p = arg;
-    st_api *a = p->a;
-    a->pairing_busy = false;
-    st_resp out = {0};
-    if (!s) {
-        if (busy) {
-            err(&out, 429, "hub_busy", e, true);
-        } else {
-            fprintf(stderr, "appairage non ouvert (%s) : %s\n", p->url, e);
-            const char *code;
-            ge_ds msg = {0};
-            bool retry;
-            st_pair_explain(e, &code, &msg, &retry);
-            sj *o = sj_obj();
-            if (o && sj_set(o, "error", sj_str(msg.s ? msg.s : "")) && sj_set(o, "code", sj_str(code)) &&
-                sj_set(o, "retryable", sj_bool(retry)) && sj_set(o, "detail", sj_str(e)) &&
-                sj_set(o, "retry_after_s", sj_null()) && sj_set(o, "request_id", sj_null()))
-                json_resp(&out, 502, o);
-            else {
-                sj_free(o);
-                err(&out, 500, "internal", "mémoire épuisée", true);
-            }
-            ge_ds_free(&msg);
-        }
-        pstart_end(p, &out);
-        return;
-    }
-    st_pairing_flow *f = calloc(1, sizeof *f);
-    sj *o = sj_obj(), *ids = sj_arr();
-    bool ok = f && o && ids;
-    for (size_t i = 0; ok && i < p->n; i++) ok = sj_push(ids, sj_str(p->ids[i]));
-    if (ok) {
-        *f = (st_pairing_flow){s, p->ids, p->n, p->replace, false, {0}, nullptr};
-        memcpy(f->expected, p->expected, sizeof f->expected);
-        p->ids = nullptr;
-        p->n = 0;
-        a->flow = f;
-        ok = sj_set(o, "state", sj_str("pending")) && sj_set(o, "code", sj_str(st_pair_session_code(s))) &&
-             sj_set(o, "url", sj_str(p->url)) && sj_set(o, "hub", sj_str(p->hub)) && sj_set(o, "pipelines", ids);
-        ids = nullptr;
-    } else {
-        free(f);
-        st_pair_session_free(s);
-    }
-    sj_free(ids);
-    if (ok)
-        json_resp(&out, 200, o);
-    else {
-        sj_free(o);
-        err(&out, 500, "internal", "mémoire épuisée", true);
-    }
-    pstart_end(p, &out);
-}
-
-/* Récepteur débranché : toutes ses entrées absentes ou désactivées, au moins une absente. */
+/* Un récepteur sans entrée disponible ne peut pas commencer ou terminer une liaison. */
 static bool unplugged(const sj *snap, const char *id)
 {
     const sj *ps = sj_get(snap, "pipelines");
@@ -143,395 +38,779 @@ static bool unplugged(const sj *snap, const char *id)
         if (!(sj_as_str(sj_get(p, "id"), &s, &n) && n == strlen(id) && memcmp(s, id, n) == 0)) continue;
         const sj *ins = sj_get(p, "inputs");
         if (!ins || ins->kind != SJ_ARR) return false;
-        bool any = false, all = true;
         for (size_t k = 0; k < ins->a.n; k++) {
             const sj *st = sj_get(ins->a.v[k], "state");
-            bool absent = st && sj_as_str(st, &s, &n) && n == 6 && memcmp(s, "absent", 6) == 0;
-            bool disabled = st && sj_as_str(st, &s, &n) && n == 8 && memcmp(s, "disabled", 8) == 0;
-            any |= absent;
-            all &= absent || disabled;
+            bool absent = sj_as_str(st, &s, &n) && n == 6 && !memcmp(s, "absent", 6);
+            bool disabled = sj_as_str(st, &s, &n) && n == 8 && !memcmp(s, "disabled", 8);
+            if (!absent && !disabled) return false;
         }
-        return any && all;
+        return true;
     }
-    return false;
+    return true;
 }
 
-static void pstart_resolved(void *arg, st_pair_found *fnd, const char *e)
+struct st_pairing_flow {
+    st_pair_session session;
+    st_later *reply;
+    char *pipelines[16];
+    size_t np;
+    bool replace, installed, automatic, restart, stopped;
+    char expected[65];
+    sj *extra, *decision, *receipts, *hardware;
+    char state[20], message[300];
+    int64_t next, blocked, last;
+    st_pair_op step;
+};
+
+static void flow_free(st_pairing_flow *f)
 {
-    pstart_t *p = arg;
-    st_api *a = p->a;
+    if (!f) return;
+    st_pair_clear(&f->session);
+    for (size_t j = 0; j < f->np; j++) free(f->pipelines[j]);
+    sj_free(f->decision);
+    sj_free(f->extra);
+    sj_free(f->hardware);
+    sj_free(f->receipts);
+    free(f);
+}
+
+static const char *pair_text(const sj *v, const char *k)
+{
+    const char *p;
+    size_t n;
+    return sj_as_str(sj_get(v, k), &p, &n) && strlen(p) == n ? p : "";
+}
+
+static bool pair_bool(const sj *v, const char *k)
+{
+    bool b;
+    return sj_as_bool(sj_get(v, k), &b) && b;
+}
+
+static int64_t pair_time(const sj *v, const char *k)
+{
+    int64_t t;
+    return sj_as_i64(sj_get(v, k), &t) ? t : 0;
+}
+
+static const char *pair_pipeline(const st_config *cfg, const st_hub_config *h)
+{
+    return h->pipeline ? h->pipeline : cfg->n_pipelines ? cfg->pipelines[0].id : "";
+}
+
+static sj *pair_ids(const st_pairing_flow *f)
+{
+    sj *ids = sj_arr();
+    for (size_t j = 0; j < f->np; j++) {
+        if (!ids || !sj_push(ids, sj_str(f->pipelines[j]))) {
+            sj_free(ids);
+            return nullptr;
+        }
+    }
+    return ids;
+}
+
+/* Deux ensembles durables dans le même fichier privé. L'autorité reste mémorisée même après
+ * annulation. Aucun jeton ni aléa de demande ici. Les reçus identifient l'écriture exacte. */
+static bool pair_save(st_api *a)
+{
+    st_pairing_flow *f = a->flow;
+    sj *v = f ? sj_obj() : sj_null();
+    if (f && (!v || !sj_set(v, "url", sj_str(f->session.origin)) || !sj_set(v, "pipelines", pair_ids(f)) ||
+              !sj_set(v, "expected", sj_str(f->expected)) || !sj_set(v, "replace", sj_bool(f->replace)) ||
+              !sj_set(v, "automatic", sj_bool(f->automatic)) || !sj_set(v, "blocked", sj_i64(f->blocked)) ||
+              !sj_set(v, "state", sj_str(f->state)) || !sj_set(v, "stopped", sj_bool(f->stopped)) ||
+              !sj_set(v, "message", sj_str(f->message)) ||
+              (f->decision && !sj_set(v, "decision", sj_clone(f->decision))) ||
+              (f->hardware && !sj_set(v, "hardware", sj_clone(f->hardware))) ||
+              (f->receipts && (!sj_set(v, "receipts", sj_clone(f->receipts)) ||
+                               !sj_set(v, "id", sj_str(f->session.id)))))) {
+        sj_free(v);
+        return false;
+    }
+    if (!sj_set(a->pair_book, "request", v)) return false;
+    ge_ds path = {0}, data = {0};
+    st_ds_printf(&path, "%s/.station-liaison.json", a->dir);
+    sj_write(&data, a->pair_book);
+    bool ok = !path.oom && !data.oom && data.len <= 1024 * 1024 && st_cf_publish(path.s, data.s, data.len, true) == 0;
+    ge_ds_free(&data);
+    ge_ds_free(&path);
+    return ok;
+}
+
+static sj *pair_view(const st_pairing_flow *f)
+{
+    if (!f) return sj_null();
+    sj *v = sj_obj();
+    const st_pair_session *s = &f->session;
+    if (v && sj_set(v, "state", sj_str(f->state)) && sj_set(v, "url", sj_str(s->origin)) &&
+        sj_set(v, "pipelines", pair_ids(f)) && sj_set(v, "verified", sj_bool(s->verified)) &&
+        sj_set(v, "legacy", sj_bool(s->legacy)) && sj_set(v, "poll_s", sj_u64(3)) &&
+        sj_set(v, "message", sj_str(f->message)) && sj_set(v, "saved", sj_bool(f->installed)) &&
+        (!f->restart || sj_set(v, "restart_in_s", sj_u64(2))) &&
+        (!s->legacy || strcmp(f->state, "pending") || sj_set(v, "code", sj_str(s->code))) &&
+        (!f->decision || sj_set(v, "decision", sj_clone(f->decision)))) return v;
+    sj_free(v);
+    return nullptr;
+}
+
+static void pair_reply(st_pairing_flow *f)
+{
+    if (!f->reply) return;
     st_resp out = {0};
-    if (!fnd) {
-        bool invalid = strstr(e, "illisible") || strstr(e, "identifiant");
-        err(&out, invalid ? 422 : 502, invalid ? "hub_address_invalid" : "hub_not_found", e, !invalid);
-        pstart_end(p, &out);
-        return;
-    }
-    free(p->url);
-    p->url = st_strdup(fnd->url);
-    p->hub = st_strdup(fnd->name);
-    if (!p->url || !p->hub) {
-        err(&out, 500, "internal", "mémoire épuisée", true);
-        pstart_end(p, &out);
-        return;
-    }
-    if (a->pairing_busy) {
-        err(&out, 409, "pairing_busy", "appairage en cours", true);
-        pstart_end(p, &out);
-        return;
-    }
-    if (a->flow) {
-        err(&out, 409, "pairing_exists", "annulez la demande précédente", false);
-        pstart_end(p, &out);
-        return;
-    }
-    size_t n = 0;
-    char *text = st_read_small(a->config_path, 64u << 20, &n);
+    sj *v = pair_view(f);
+    if (v) json_resp(&out, 200, v);
+    else err(&out, 500, "internal", "mémoire épuisée", true);
+    hdr(&out, "cache-control", "no-store");
+    st_later *l = f->reply;
+    f->reply = nullptr;
+    later_finish(l, &out);
+}
+
+static void pair_status(st_pairing_flow *f, const char *state, const char *why)
+{
+    snprintf(f->state, sizeof f->state, "%s", state);
+    snprintf(f->message, sizeof f->message, "%s", why ? why : "");
+}
+
+static void pair_stop(st_api *a, const char *state, const char *why)
+{
+    st_pairing_flow *f = a->flow;
+    f->stopped = true;
+    pair_status(f, state, why);
+    if (!pair_save(a)) pair_status(f, "error", "Impossible d’enregistrer l’arrêt de la demande.");
+    pair_reply(a->flow);
+}
+
+static bool pair_unchanged(st_api *a, st_pairing_flow *f)
+{
+    size_t n;
+    char *text = st_read_small(a->config_path, 64u << 20, &n), fp[65];
     st_config cfg;
-    if (!text || !ge_utf8_valid(text, n) || !st_config_parse(text, n, &cfg)) {
-        free(text);
-        err(&out, 422, "config_invalid", "configuration illisible", false);
-        pstart_end(p, &out);
-        return;
-    }
+    bool ok = text && ge_utf8_valid(text, n) && st_config_parse(text, n, &cfg);
     free(text);
+    if (!ok) return false;
+    ok = st_config_fingerprint(&cfg, fp) && !strcmp(fp, f->expected);
+    st_config_free(&cfg);
     sj *snap = st_shared_snapshot(a->shared, st_now_ms());
-    size_t k = 0;
-    for (size_t i = 0; i < p->n; i++) {
-        if (snap && unplugged(snap, p->ids[i]))
-            free(p->ids[i]);
-        else
-            p->ids[k++] = p->ids[i];
-    }
-    p->n = k;
+    for (size_t j = 0; ok && j < f->np; j++) ok = snap && !unplugged(snap, f->pipelines[j]);
     sj_free(snap);
-    const char *first = cfg.n_pipelines ? cfg.pipelines[0].id : "";
-    bool unknown = false, linked = false;
-    for (size_t i = 0; i < p->n; i++) {
-        bool found = false;
-        for (size_t j = 0; j < cfg.n_pipelines; j++) found |= strcmp(cfg.pipelines[j].id, p->ids[i]) == 0;
-        unknown |= !found;
-        for (size_t j = 0; j < cfg.n_hub; j++)
-            linked |= strcmp(cfg.hub[j].pipeline ? cfg.hub[j].pipeline : first, p->ids[i]) == 0;
+    if (!ok) return false;
+    /* Les récepteurs qui émettent le 1033 permettent de repérer un échange sur le même port.
+     * Leur numéro ne sort pas de la Station. Les autres restent identifiés par la chaîne. */
+    size_t count = 0;
+    const st_pipeline_status *pipes = st_shared_pipelines(a->shared, &count);
+    for (size_t j = 0; j < f->np; j++) {
+        const char *id = f->pipelines[j];
+        size_t k = 0;
+        while (k < count && strcmp(pipes[k].id, id)) k++;
+        if (k == count) return false;
+        const st_rcv_announced *rx = &pipes[k].announced;
+        const char *prior = pair_text(f->hardware, id);
+        if (!rx->has || !rx->receiver_serial[0]) {
+            if (*prior && f->step == ST_POLL) return false;
+            continue;
+        }
+        char digest[65];
+        st_sha256_hex(rx->receiver_serial, strlen(rx->receiver_serial), digest);
+        if (*prior && strcmp(prior, digest)) return false;
+        if (!*prior) {
+            if (!f->hardware) f->hardware = sj_obj();
+            if (!sj_set(f->hardware, id, sj_str(digest))) return false;
+        }
     }
-    if (p->n == 0 || p->n > 16) {
-        err(&out, 422, "pipeline_invalid", "cocher au moins un récepteur branché", false);
-    } else if (unknown) {
-        err(&out, 422, "pipeline_invalid", "chaîne inconnue", false);
-    } else if (!p->replace && linked) {
-        err(&out, 409, "replace_confirmation_required", "confirmez le remplacement de la liaison", false);
-    } else if (!st_config_fingerprint(&cfg, p->expected)) {
-        err(&out, 422, "config_invalid", "configuration invalide", false);
+    return true;
+}
+
+static bool pair_read_file(const char *dir, const char *file, ge_ds *out)
+{
+    if (!file) return false;
+    ge_ds p = {0};
+    if (*file != '/') st_ds_printf(&p, "%s/", dir);
+    ge_ds_cat(&p, file);
+    bool ok = !p.oom && !st_cf_read_secret(p.s, 64 * 1024, out) && out->len;
+    ge_ds_free(&p);
+    return ok;
+}
+
+static bool pair_matches(st_api *a, const st_hub_config *h, const sj *receipt)
+{
+    if (!h || !receipt || !h->url || strcmp(pair_text(receipt, "url"), h->url)) return false;
+    ge_ds token = {0};
+    bool ok = pair_read_file(a->dir, h->token_file, &token);
+    if (ok) {
+        char fp[65];
+        ge_sv t = ge_sv_trim(ge_sv_of(token.s, token.len));
+        st_sha256_hex(t.p, t.n, fp);
+        ok = !strcmp(fp, pair_text(receipt, "digest"));
     }
-    if (out.status) {
-        st_config_free(&cfg);
-        pstart_end(p, &out);
+    st_secret_free(&token);
+    return ok;
+}
+
+static bool pair_installed(st_api *a, const st_pairing_flow *f)
+{
+    if (!f->receipts || f->receipts->kind != SJ_OBJ || f->receipts->o.n != f->np) return false;
+    for (size_t j = 0; j < f->np; j++) {
+        bool ok = false;
+        for (size_t k = 0; !ok && k < a->cfg->n_hub; k++) {
+            const st_hub_config *h = &a->cfg->hub[k];
+            if (!strcmp(pair_pipeline(a->cfg, h), f->pipelines[j]))
+                ok = pair_matches(a, h, sj_get(f->receipts, f->pipelines[j]));
+        }
+        if (!ok) return false;
+    }
+    return true;
+}
+
+/* L'intention de confirmer précède l'écriture. Si le courant tombe dans cet intervalle,
+ * les empreintes des jetons réellement référencés par station.toml départagent les deux cas. */
+static bool pair_install(st_api *a, const st_pair_binding *b)
+{
+    st_pairing_flow *f = a->flow;
+    if (b->n_bases != f->np || !pair_unchanged(a, f)) return false;
+    st_hub_paired hp;
+    if (st_pair_paired_change(a->cfg, edition_mode_of(a), f->pipelines, f->np, f->replace, f->expected, b, &hp) != 1)
+        return false;
+    if (!f->session.legacy && hp.n_casters != f->np) {
+        st_hub_paired_free(&hp);
+        return false;
+    }
+    hp.local_identity = true;
+    f->receipts = sj_obj();
+    bool ok = f->receipts != nullptr;
+    for (size_t j = 0; ok && j < b->n_bases; j++) {
+        const st_pair_base *l = &b->bases[j];
+        const char *id = l->pipeline ? l->pipeline : f->pipelines[0];
+        size_t k = 0;
+        while (k < f->np && strcmp(id, f->pipelines[k])) k++;
+        char fp[65];
+        st_sha256_hex(l->token, strlen(l->token), fp);
+        sj *v = sj_obj();
+        ok = k < f->np && (l->pipeline || f->session.legacy) && v &&
+             sj_set(v, "url", sj_str(f->session.origin)) && sj_set(v, "digest", sj_str(fp)) &&
+             sj_set(v, "mountpoint", sj_str(l->mountpoint)) && sj_set(v, "verified", sj_bool(f->session.verified)) &&
+             sj_set(v, "proposed", sj_clone(sj_at(sj_get(f->extra, "mountpoints"), k)));
+        if (ok) ok = sj_set(f->receipts, id, v);
+        else sj_free(v);
+    }
+    ge_ds backup = {0}, what = {0}, er = {0};
+    ok = ok && pair_save(a) && st_write_permit_acquire();
+    if (ok) {
+        ok = st_settings_rewrite_paired(a->config_path, edition_mode_of(a), &hp, &backup, &what, &er) == 0;
+        if (ok) {
+            f->installed = f->restart = true;
+            st_settings_journal_at(a->dir, what.s ? what.s : "", backup.s ? backup.s : "", -1);
+        } else st_write_permit_release();
+    }
+    ge_ds_free(&backup);
+    ge_ds_free(&what);
+    ge_ds_free(&er);
+    st_hub_paired_free(&hp);
+    return ok;
+}
+
+static void pair_run(st_api *a);
+
+static void pair_forget(st_api *a)
+{
+    st_pairing_flow *f = a->flow;
+    a->flow = nullptr;
+    if (!pair_save(a)) {
+        a->flow = f;
+        pair_stop(a, "error", "Impossible d’enregistrer la fin de la demande.");
         return;
     }
-    sj *extra = st_pair_request_extra(&cfg, p->ids, p->n);
-    st_config_free(&cfg);
-    st_pair_remember(a->dir, p->url);
-    a->pairing_busy = true;
-    st_pair_session_start(a->base, p->url, a->cfg->name ? a->cfg->name : "", extra, pstart_session, p);
-    sj_free(extra);
+    pair_reply(f);
+    flow_free(f);
+}
+
+static void pair_done(st_api *a)
+{
+    st_pairing_flow *f = a->flow;
+    sj *links = sj_get_mut(a->pair_book, "links");
+    for (size_t j = 0; j < f->np; j++) {
+        const char *id = f->pipelines[j];
+        if (!sj_set(links, id, sj_clone(sj_get(f->receipts, id)))) {
+            pair_stop(a, "error", "Impossible d’enregistrer les noms attribués.");
+            return;
+        }
+    }
+    if (f->restart) restart_later(a, "liaison au hub enregistrée");
+    pair_status(f, "done", "Reliée.");
+    pair_forget(a);
+}
+
+static void pair_follow(st_api *a, const sj *v)
+{
+    st_pairing_flow *f = a->flow;
+    char *state = nullptr;
+    sj *decision = nullptr;
+    bool accepted = false;
+    const char *why = nullptr;
+    st_pair_binding b;
+    st_pair_session *s = &f->session;
+    if (st_pair_read_reply(!s->legacy, v, s->code, s->ca, s->origin, &state, &decision, &accepted, &b, &why)) {
+        if (why && !strcmp(why, "AC modifiée"))
+            pair_stop(a, "ca_changed", "Autorité du hub modifiée. Vérifiez-la auprès de l’exploitant.");
+        else pair_stop(a, "error", "La réponse du hub ne correspond pas à la demande.");
+        return;
+    }
+    sj_free(f->decision);
+    f->decision = decision;
+    if (accepted) {
+        uint64_t port;
+        const sj *h = sj_get(v, "hub");
+        bool complete = s->legacy || (sj_len(sj_get(h, "bases")) == f->np &&
+                                      sj_as_u64(sj_get(h, "caster_port"), &port) && port > 0 && port <= 65535);
+        bool ok = f->installed || (complete && pair_install(a, &b));
+        st_pair_binding_free(&b);
+        if (!ok) pair_stop(a, "error", "Liaison non enregistrée. Vérifiez les récepteurs et les réglages.");
+        else {
+            pair_status(f, "confirming", "Réglages enregistrés. Confirmation en cours.");
+            f->step = ST_CONFIRM;
+            pair_run(a);
+        }
+    } else if (!strcmp(state, "pending")) {
+        if (!s->legacy) s->expires = st_now_ms() + 7LL * 86400000;
+        f->last = st_now_ms();
+        f->next = f->last + 300000;
+        pair_status(f, "pending", "");
+        pair_reply(a->flow);
+    } else if (!strcmp(state, "done") && f->installed) pair_done(a);
+    else if (!strcmp(state, "refused")) pair_stop(a, state, "Demande refusée par l’administrateur du hub.");
+    else if (!strcmp(state, "expired")) pair_stop(a, state, "Demande expirée.");
+    else pair_stop(a, "cancelled", "Demande terminée.");
+    free(state);
+}
+
+static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *why)
+{
+    st_api *a = arg;
+    a->pairing_busy = false;
+    st_pairing_flow *f = a->flow;
+    st_pair_session *s = &f->session;
+    int64_t now = st_now_ms();
+    if (s->closing) {
+        pair_reply(f);
+        return;
+    }
+    if (f->step == ST_WITHDRAW && rc != ST_PAIR_READ) {
+        if (rc != ST_PAIR_OK) fprintf(stderr, "Annulation non transmise au hub.\n");
+        pair_status(f, "cancelled", "Demande annulée.");
+        pair_forget(a);
+        return;
+    }
+    if (rc == ST_PAIR_LATER) {
+        int64_t delay = s->retry > (uint64_t)((INT64_MAX - now) / 1000) ? INT64_MAX - now : (int64_t)s->retry * 1000;
+        f->next = f->blocked = now + delay;
+        pair_status(f, f->installed ? "confirming" : "waiting", why);
+        if (!pair_save(a)) pair_stop(a, "error", "Reprise impossible à enregistrer.");
+        else pair_reply(a->flow);
+        if (f->restart) restart_later(a, "liaison au hub enregistrée");
+        return;
+    }
+    if (rc == ST_PAIR_STOP || rc == ST_PAIR_CA) {
+        pair_stop(a, rc == ST_PAIR_CA ? "ca_changed" : "error", why);
+        return;
+    }
+    if (rc == ST_PAIR_REOPEN) {
+        if (f->installed) {
+            /* Remise perdue. Repartir du fichier effectivement écrit. */
+            if (f->restart) {
+                f->session.id[0] = 0;
+                if (!pair_save(a)) pair_stop(a, "error", "Reprise impossible à enregistrer.");
+                else {
+                    pair_reply(a->flow);
+                    restart_later(a, "liaison au hub enregistrée");
+                }
+                return;
+            }
+            f->replace = true;
+            f->installed = false;
+            sj_free(f->receipts);
+            f->receipts = nullptr;
+            if (!st_config_fingerprint(a->cfg, f->expected)) {
+                pair_stop(a, "error", "Réglages illisibles.");
+                return;
+            }
+        }
+        f->step = ST_OPEN;
+        f->next = now + 3000;
+        pair_status(f, "waiting", "Renouvellement de la demande.");
+        pair_reply(a->flow);
+        return;
+    }
+    if (rc == ST_PAIR_READ) {
+        f->step = ST_POLL;
+        f->next = now + 3000;
+        f->last = now;
+        pair_reply(f);
+        return;
+    }
+    switch (f->step) {
+    case ST_OPEN: {
+        sj *t = sj_obj();
+        bool ok = t && sj_set(t, "ca", sj_str(s->ca)) && sj_set(t, "verified", sj_bool(s->verified));
+        if (ok) ok = sj_set(sj_get_mut(a->pair_book, "trust"), s->origin, t);
+        else sj_free(t);
+        if (!ok || !pair_save(a)) {
+            pair_stop(a, "error", "Impossible de mémoriser l’autorité du hub.");
+            return;
+        }
+        f->step = ST_REVEAL;
+        pair_run(a);
+        break;
+    }
+    case ST_REVEAL:
+        f->step = ST_POLL;
+        f->last = now;
+        f->next = now + 300000;
+        pair_status(f, "pending", "");
+        if (!strcmp(pair_text(v, "state"), "accepted")) pair_run(a);
+        else pair_reply(a->flow);
+        break;
+    case ST_POLL: pair_follow(a, v); break;
+    case ST_CONFIRM: pair_done(a); break;
+    case ST_WITHDRAW: break;
+    }
+}
+
+static void pair_run(st_api *a)
+{
+    st_pairing_flow *f = a->flow;
+    if (!f || f->session.closing || f->stopped || a->pairing_busy || st_now_ms() < f->blocked) return;
+    if (f->step == ST_POLL && f->session.expires && st_now_ms() >= f->session.expires) {
+        pair_stop(a, "expired", "Demande expirée.");
+        return;
+    }
+    if (f->step == ST_OPEN) {
+        if (!pair_unchanged(a, f)) {
+            pair_stop(a, "error", "Les récepteurs ou les réglages ont changé. Recommencez la liaison.");
+            return;
+        }
+        if (f->automatic && st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) {
+            int64_t now = st_now_ms(), due = pair_time(a->pair_book, "renew_after");
+            if (now < due) {
+                f->next = due;
+                pair_status(f, "waiting", "Renouvellement différé. Une demande par heure au maximum.");
+                pair_reply(f);
+                return;
+            }
+            if (!sj_set(a->pair_book, "renew_after", sj_i64(now + 3600000)) || !pair_save(a)) {
+                pair_stop(a, "error", "Impossible d’enregistrer le délai de renouvellement.");
+                return;
+            }
+        }
+        a->pairing_busy = true;
+        st_pair_open(&f->session, a->cfg->name ? a->cfg->name : "", f->extra, pair_result, a);
+    } else {
+        a->pairing_busy = true;
+        st_pair_request(&f->session, f->step, pair_result, a);
+    }
+}
+
+/* Les anciennes URL sans port utilisaient le port HTTPS 443. */
+static bool pair_same_origin(const char *old, const char *url)
+{
+    ge_ds from = {0}, to = {0}, why = {0};
+    bool tls;
+    bool same = old && !st_hub_check_url(old, strlen(old), &tls, &from, &why) &&
+                !st_hub_check_url(url, strlen(url), &tls, &to, &why) &&
+                from.s && to.s && !strcmp(from.s, to.s);
+    ge_ds_free(&from);
+    ge_ds_free(&to);
+    ge_ds_free(&why);
+    return same;
+}
+
+static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool reset, bool create)
+{
+    const sj *pin = reset ? nullptr : sj_get(sj_get(a->pair_book, "trust"), url);
+    ge_ds old = {0};
+    const char *ca = pin ? pair_text(pin, "ca") : nullptr;
+    if (!reset && !pin) {
+        for (size_t j = 0; j < a->cfg->n_hub; j++) {
+            const st_hub_config *h = &a->cfg->hub[j];
+            if (!pair_same_origin(h->url, url) || !h->ca_file) continue;
+            if (!pair_read_file(a->dir, h->ca_file, &old)) {
+                ge_ds_free(&old);
+                return false;
+            }
+            ca = old.s;
+            break;
+        }
+    }
+    bool ok = f->np && st_pair_init(&f->session, a->base, a->dir, url, ca, pair_bool(pin, "verified"), create);
+    ge_ds_free(&old);
+    if (!ok) return false;
+    f->extra = st_pair_proposals(a->cfg, f->pipelines, f->np, true);
+    pair_status(f, "waiting", "Connexion au hub…");
+    return f->extra != nullptr;
+}
+
+static bool pair_add(st_pairing_flow *f, const char *p, size_t n)
+{
+    ge_sv id = ge_sv_trim(ge_sv_of(p, n));
+    if (!id.n || id.n > 64) return false;
+    for (size_t j = 0; j < f->np; j++)
+        if (strlen(f->pipelines[j]) == id.n && !memcmp(f->pipelines[j], id.p, id.n)) return true;
+    if (f->np == 16) return false;
+    char *copy = st_strndup(id.p, id.n);
+    if (!copy || strspn(copy, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") != id.n) {
+        free(copy);
+        return false;
+    }
+    f->pipelines[f->np++] = copy;
+    return true;
+}
+
+static bool pair_list(st_pairing_flow *f, const sj *ids)
+{
+    if (!ids || ids->kind != SJ_ARR || sj_len(ids) > 16) return false;
+    for (size_t j = 0; j < sj_len(ids); j++) {
+        const char *p;
+        size_t n;
+        if (!sj_as_str(sj_at(ids, j), &p, &n) || !pair_add(f, p, n)) return false;
+    }
+    return true;
+}
+
+static void pair_recover(st_api *a)
+{
+    const sj *q = sj_get(a->pair_book, "request");
+    if (!q || q->kind != SJ_OBJ) return;
+    st_pairing_flow *f = calloc(1, sizeof *f);
+    const char *url = pair_text(q, "url"), *expected = pair_text(q, "expected");
+    ge_ds norm = {0};
+    bool ok = f && strlen(expected) == 64 && pair_list(f, sj_get(q, "pipelines")) &&
+              st_pair_address(url, &norm) && !strcmp(norm.s, url) && pair_prepare(a, f, url, false, false);
+    ge_ds_free(&norm);
+    if (!ok) {
+        flow_free(f);
+        sj_free(a->pair_book);
+        a->pair_book = nullptr;
+        return;
+    }
+    a->flow = f;
+    memcpy(f->expected, expected, 65);
+    f->replace = pair_bool(q, "replace");
+    f->automatic = pair_bool(q, "automatic");
+    f->blocked = pair_time(q, "blocked");
+    f->next = f->blocked;
+    if (sj_get(q, "decision")) f->decision = sj_clone(sj_get(q, "decision"));
+    if (sj_get(q, "hardware")) f->hardware = sj_clone(sj_get(q, "hardware"));
+    if (pair_bool(q, "stopped")) {
+        f->stopped = true;
+        pair_status(f, pair_text(q, "state"), pair_text(q, "message"));
+        return;
+    }
+    if (sj_get(q, "receipts")) {
+        f->receipts = sj_clone(sj_get(q, "receipts"));
+        if (pair_installed(a, f)) {
+            const char *id = pair_text(q, "id");
+            if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
+                strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id)) {
+                memcpy(f->session.id, id, strlen(id) + 1);
+                f->installed = true;
+                f->step = ST_CONFIRM;
+                pair_status(f, "confirming", "Réglages enregistrés. Confirmation en cours.");
+                return;
+            }
+            f->replace = true;
+            if (!st_config_fingerprint(a->cfg, f->expected)) f->expected[0] = 0;
+        }
+        sj_free(f->receipts);
+        f->receipts = nullptr;
+    }
+    /* Avant l'écriture, ne jamais réutiliser l'identifiant ni l'aléa d'une ouverture. */
+    f->step = ST_OPEN;
+}
+
+static void pair_renew(st_api *a, int64_t now)
+{
+    if (!a->cfg->n_hub || st_write_permit_taken() || now < pair_time(a->pair_book, "renew_after")) return;
+    const sj *links = sj_get(a->pair_book, "links");
+    if (!links || links->kind != SJ_OBJ || !links->o.n) return;
+    for (size_t j = 0; j < a->cfg->n_hub; j++) {
+        const st_hub_config *h = &a->cfg->hub[j];
+        const char *id = pair_pipeline(a->cfg, h);
+        const sj *link = sj_get(links, id);
+        st_hub_link *client = st_shared_hub_link(a->shared, j);
+        if (!link || pair_bool(link, "halt") || !client || !st_hub_link_401(client) ||
+            !pair_matches(a, h, link) || !sj_get(sj_get(a->pair_book, "trust"), h->url)) continue;
+        st_pairing_flow *f = calloc(1, sizeof *f);
+        if (!f || !pair_add(f, id, strlen(id)) || !pair_prepare(a, f, h->url, false, false) ||
+            !st_config_fingerprint(a->cfg, f->expected)) {
+            flow_free(f);
+            return;
+        }
+        f->replace = f->automatic = true;
+        a->flow = f;
+        if (!pair_save(a)) pair_stop(a, "error", "Impossible d’enregistrer le renouvellement.");
+        return;
+    }
+}
+
+static void pair_tick(evutil_socket_t fd, short events, void *arg)
+{
+    (void)fd;
+    (void)events;
+    st_api *a = arg;
+    if (a->pairing_busy || !a->pair_book) return;
+    int64_t now = st_now_ms();
+    if (!a->flow) pair_renew(a, now);
+    if (a->flow && now >= a->flow->next) pair_run(a);
+}
+
+static void pair_boot(st_api *a)
+{
+    if (!a->base) return;
+    ge_ds path = {0}, data = {0};
+    st_ds_printf(&path, "%s/.station-liaison.json", a->dir);
+    int rc = path.oom ? -ENOMEM : st_cf_read_secret(path.s, 1024 * 1024, &data);
+    if (!rc) a->pair_book = sj_parse(data.s, data.len);
+    else if (rc == -ENOENT) {
+        a->pair_book = sj_obj();
+        if (!sj_set(a->pair_book, "trust", sj_obj()) || !sj_set(a->pair_book, "links", sj_obj())) {
+            sj_free(a->pair_book);
+            a->pair_book = nullptr;
+        }
+    }
+    ge_ds_free(&path);
+    ge_ds_free(&data);
+    const sj *trust = sj_get(a->pair_book, "trust"), *links = sj_get(a->pair_book, "links");
+    if (!trust || trust->kind != SJ_OBJ || !links || links->kind != SJ_OBJ) {
+        sj_free(a->pair_book);
+        a->pair_book = nullptr;
+    } else pair_recover(a);
+    if (!a->pair_book) {
+        fprintf(stderr, "Liaison suspendue. Fichier de confiance illisible.\n");
+        return;
+    }
+    a->pair_timer = event_new(a->base, -1, EV_PERSIST, pair_tick, a);
+    struct timeval interval = {1, 0};
+    if (a->pair_timer && event_add(a->pair_timer, &interval)) {
+        event_free(a->pair_timer);
+        a->pair_timer = nullptr;
+    }
+}
+
+static void pair_begin(ctx_t *c, st_resp *out, const sj *v, const sf_value *b)
+{
+    st_api *a = c->a;
+    const sj *pl = sj_get(v, "pipelines");
+    ge_ds url = {0};
+    st_pairing_flow *f = calloc(1, sizeof *f);
+    if (!f) err(out, 500, "internal", "mémoire épuisée", true);
+    else if (a->pairing_busy) err(out, 409, "pairing_busy", "appairage en cours", true);
+    else if (a->flow) err(out, 409, "pairing_exists", "annulez la demande précédente", false);
+    else if (!a->pair_book || !a->pair_timer) err(out, 503, "unavailable", "liaison indisponible", false);
+    else if (strlen(b[0].s) != b[0].sn || !st_pair_address(b[0].s, &url))
+        err(out, 422, "hub_address_invalid", "adresse du hub illisible", false);
+    else if ((pl && !pair_list(f, pl)) || (b[1].s && b[1].sn && !pair_add(f, b[1].s, b[1].sn)) || !f->np)
+        err(out, 422, "pipeline_invalid", "cocher au moins un récepteur branché", false);
+    else {
+        sj *snap = st_shared_snapshot(a->shared, st_now_ms());
+        bool linked = false, missing = !snap;
+        for (size_t j = 0; j < f->np; j++) {
+            bool found = false;
+            for (size_t k = 0; k < a->cfg->n_pipelines; k++)
+                found |= !strcmp(f->pipelines[j], a->cfg->pipelines[k].id);
+            missing |= !found || unplugged(snap, f->pipelines[j]);
+            for (size_t k = 0; k < a->cfg->n_hub; k++)
+                linked |= !strcmp(f->pipelines[j], pair_pipeline(a->cfg, &a->cfg->hub[k]));
+        }
+        sj_free(snap);
+        f->replace = b[2].b;
+        if (missing) err(out, 422, "pipeline_invalid", "récepteur absent ou inconnu", false);
+        else if (linked && !f->replace)
+            err(out, 409, "replace_confirmation_required", "confirmez le remplacement de la liaison", false);
+        else if (!st_config_fingerprint(a->cfg, f->expected) || !pair_unchanged(a, f))
+            err(out, 422, "config_invalid", "vérifiez les réglages et les récepteurs", false);
+        else if (!pair_prepare(a, f, url.s, b[3].b, true))
+            err(out, 500, "pairing_key", "clé ou autorité indisponible", false);
+        else if ((f->reply = later_new(c, out))) {
+            a->flow = f;
+            f = nullptr;
+            st_pair_remember(a->dir, url.s);
+            if (!pair_save(a)) pair_stop(a, "error", "Impossible de conserver la demande.");
+            else pair_run(a);
+        }
+    }
+    flow_free(f);
+    ge_ds_free(&url);
 }
 
 static void pairing_start(ctx_t *c, st_resp *out)
 {
-    static const sf_field F[] = {{"url", SF_STRING, false}, {"pipeline", SF_STRING, true}, {"replace", SF_BOOL, true}};
-    sf_value b[3];
+    static const sf_field F[] = {{"url", SF_STRING, false}, {"pipeline", SF_STRING, true},
+                                 {"replace", SF_BOOL, true}, {"reset_trust", SF_BOOL, true}};
+    sf_value b[4];
     sj *v;
-    if (!json_value(c, "PairingStart", F, 3, b, &v, out)) return;
-    static const char *const OK[] = {"url", "pipeline", "pipelines", "code", "replace"};
+    if (!json_value(c, "PairingStart", F, 4, b, &v, out)) return;
+    static const char *const OK[] = {"url", "pipeline", "pipelines", "code", "replace", "reset_trust"};
     const sj *pl = sj_get(v, "pipelines");
     bool pl_ok = !pl || pl->kind == SJ_ARR;
-    for (size_t i = 0; pl_ok && pl && i < pl->a.n; i++) pl_ok = pl->a.v[i]->kind == SJ_STR;
-    st_api *a = c->a;
-    if (!known_fields(v, OK, 5, out)) {
-    } else if (!pl_ok) {
-        data_refused(out, "pipelines: invalid type");
-    } else if (need_login(c, out)) {
-    } else if (ge_sv_trim(ge_sv_of(b[0].s, b[0].sn)).n == 0) {
-        err(out, 422, "hub_address_missing",
-            "adresse du hub manquante : l'indiquer, par exemple 192.0.2.8 ou hub.exemple.fr", false);
-    } else if (!a->base) {
-        err(out, 503, "unavailable", "boucle absente", true);
-    } else {
-        pstart_t *p = calloc(1, sizeof *p);
-        size_t cap = (pl ? pl->a.n : 0) + 1;
-        if (p) p->ids = calloc(cap, sizeof *p->ids);
-        st_later *l = p && p->ids ? later_new(c, out) : nullptr;
-        if (!l) {
-            if (p) free(p->ids);
-            free(p);
-            if (!out->deferred) err(out, 500, "internal", "mémoire épuisée", true);
-        } else {
-            p->a = a;
-            p->l = l;
-            p->url = st_strndup(b[0].s, b[0].sn);
-            p->replace = b[2].b;
-            for (size_t i = 0; i < cap; i++) {
-                const char *s;
-                size_t n;
-                if (i + 1 < cap) {
-                    (void)sj_as_str(pl->a.v[i], &s, &n);
-                } else {
-                    s = b[1].s ? b[1].s : "";
-                    n = b[1].s ? b[1].sn : 0;
-                }
-                ge_sv t = ge_sv_trim(ge_sv_of(s, n));
-                bool dup = t.n == 0;
-                for (size_t j = 0; !dup && j < p->n; j++) dup = strlen(p->ids[j]) == t.n && memcmp(p->ids[j], t.p, t.n) == 0;
-                if (!dup) p->ids[p->n++] = st_strndup(t.p, t.n);
-            }
-            st_pair_resolve(a->base, p->url ? p->url : "", pstart_resolved, p);
-        }
+    for (size_t j = 0; pl_ok && pl && j < pl->a.n; j++) pl_ok = pl->a.v[j]->kind == SJ_STR;
+    if (!pl_ok) data_refused(out, "pipelines: invalid type");
+    else if (known_fields(v, OK, 6, out) && !need_login(c, out)) {
+        if (!ge_sv_trim(ge_sv_of(b[0].s, b[0].sn)).n)
+            err(out, 422, "hub_address_missing", "adresse du hub manquante", false);
+        else pair_begin(c, out, v, b);
     }
     sj_free(v);
-    st_serde_values_free(b, 3);
-}
-
-/* ---- discover ------------------------------------------------------------------------------- */
-typedef struct {
-    st_api *a;
-    st_later *l;
-} pdisc_t;
-
-static void pdisc_done(void *arg, sj *found)
-{
-    pdisc_t *d = arg;
-    st_resp out = {0};
-    sj *v = st_pair_hint(d->a->dir, d->a->cfg);
-    if (v && found && sj_set(v, "found", found)) {
-        json_resp(&out, 200, v);
-        hdr(&out, "cache-control", "no-store");
-    } else {
-        sj_free(v);
-        sj_free(found);
-        err(&out, 500, "internal", "mémoire épuisée", true);
-    }
-    st_later *l = d->l;
-    free(d);
-    later_finish(l, &out);
-}
-
-static void pairing_discover(ctx_t *c, st_resp *out)
-{
-    if (need_login(c, out)) return;
-    if (!c->a->base) {
-        err(out, 503, "unavailable", "boucle absente", true);
-        return;
-    }
-    pdisc_t *d = calloc(1, sizeof *d);
-    st_later *l = d ? later_new(c, out) : nullptr;
-    if (!l) {
-        free(d);
-        return;
-    }
-    *d = (pdisc_t){c->a, l};
-    st_pair_discover(c->a->base, pdisc_done, d);
-}
-
-/* ---- poll ---------------------------------------------------------------------------------- */
-typedef struct {
-    st_api *a;
-    st_later *l;
-} ppoll_t;
-
-static void ppoll_end(ppoll_t *p, st_resp *out)
-{
-    p->a->pairing_busy = false;
-    st_later *l = p->l;
-    free(p);
-    later_finish(l, out);
-}
-
-static void ppoll_confirmed(void *arg, const char *e, const char *state)
-{
-    (void)state;
-    ppoll_t *p = arg;
-    st_api *a = p->a;
-    st_resp out = {0};
-    if (e) {
-        sj *o = sj_obj();
-        if (o && sj_set(o, "state", sj_str("confirmation_pending")) && sj_set(o, "saved", sj_bool(true)))
-            json_resp(&out, 202, o);
-        else
-            sj_free(o);
-        ppoll_end(p, &out);
-        return;
-    }
-    st_pairing_flow *f = a->flow;
-    sj *decision = f->decision ? f->decision : sj_null();
-    f->decision = nullptr;
-    flow_free(f);
-    a->flow = nullptr;
-    restart_later(a, "liaison au hub enregistrée");
-    sj *o = sj_obj();
-    if (o && sj_set(o, "state", sj_str("done")) && sj_set(o, "saved", sj_bool(true)) &&
-        sj_set(o, "restart_in_s", sj_u64(2)) && sj_set(o, "decision", decision))
-        json_resp(&out, 200, o);
-    else
-        sj_free(o);
-    ppoll_end(p, &out);
-}
-
-static void ppoll_polled(void *arg, int rc, char *state, sj *meta, st_pair_binding *b, const char *e)
-{
-    ppoll_t *p = arg;
-    st_api *a = p->a;
-    st_pairing_flow *f = a->flow;
-    st_resp out = {0};
-    if (rc) {
-        fprintf(stderr, "suivi de l'appairage : %s\n", e);
-        ge_ds m = {0};
-        st_ds_printf(&m, "suivi indisponible ou demande expirée : %s", e);
-        err(&out, 502, "pairing_poll_failed", m.s ? m.s : "", true);
-        ge_ds_free(&m);
-        ppoll_end(p, &out);
-        return;
-    }
-    if (!b) {
-        sj *o = sj_obj();
-        if (o && sj_set(o, "state", sj_str(state)) && sj_set(o, "code", sj_str(st_pair_session_code(f->session))) &&
-            sj_set(o, "decision", meta))
-            json_resp(&out, 200, o);
-        else {
-            sj_free(o);
-            err(&out, 500, "internal", "mémoire épuisée", true);
-        }
-        free(state);
-        ppoll_end(p, &out);
-        return;
-    }
-    free(state);
-    sj_free(f->decision);
-    f->decision = meta;
-    if (write_permit(&out, "write_busy", "écriture en cours")) {
-        st_hub_paired hp;
-        int r = st_pair_paired_change(a->cfg, edition_mode_of(a), f->pipelines, f->np, f->replace, f->expected, b, &hp);
-        if (r != 1) {
-            st_write_permit_release();
-            err(&out, 422, "pairing_install_refused",
-                "liaison non enregistrée : le hub a rendu des récepteurs inattendus", false);
-        } else {
-            ge_ds backup = {0}, what = {0}, er = {0};
-            if (st_settings_rewrite_paired(a->config_path, edition_mode_of(a), &hp, &backup, &what, &er) != 0) {
-                st_write_permit_release();
-                fprintf(stderr, "liaison appairée non enregistrée : %s\n", er.s ? er.s : "");
-                err(&out, 422, "pairing_install_refused", "liaison non enregistrée : vérifier la configuration", false);
-            } else {
-                f->installed = true;
-                st_settings_journal_at(a->dir, what.s ? what.s : "", backup.s ? backup.s : "", -1);
-            }
-            ge_ds_free(&backup);
-            ge_ds_free(&what);
-            ge_ds_free(&er);
-            st_hub_paired_free(&hp);
-        }
-    }
-    st_pair_binding_free(b);
-    free(b);
-    if (out.status) {
-        ppoll_end(p, &out);
-        return;
-    }
-    st_pair_session_confirm(f->session, ppoll_confirmed, p);
+    st_serde_values_free(b, 4);
 }
 
 static void pairing_poll(ctx_t *c, st_resp *out)
 {
     if (!pairing_action(c, out)) return;
     st_api *a = c->a;
-    if (a->pairing_busy) {
-        err(out, 409, "pairing_busy", "appairage en cours", true);
-        return;
-    }
     st_pairing_flow *f = a->flow;
-    if (!f) {
-        err(out, 404, "no_pairing", "aucune demande", false);
-        return;
+    int64_t now = st_now_ms();
+    if (!f) err(out, 404, "no_pairing", "aucune demande", false);
+    else if (!f->stopped && !a->pairing_busy && now >= f->blocked &&
+             (now >= f->next || (f->step == ST_POLL && now - f->last >= 3000))) {
+        f->reply = later_new(c, out);
+        if (f->reply) pair_run(a);
+    } else {
+        json_resp(out, 200, pair_view(f));
+        hdr(out, "cache-control", "no-store");
     }
-    if (!f->installed && st_pair_session_expired(f->session)) {
-        sj *o = sj_obj();
-        if (o && sj_set(o, "state", sj_str("expired")))
-            json_resp(out, 200, o);
-        else
-            sj_free(o);
-        return;
-    }
-    ppoll_t *p = calloc(1, sizeof *p);
-    st_later *l = p ? later_new(c, out) : nullptr;
-    if (!l) {
-        free(p);
-        return;
-    }
-    *p = (ppoll_t){a, l};
-    a->pairing_busy = true;
-    if (!f->installed)
-        st_pair_session_poll(f->session, ppoll_polled, p);
-    else
-        st_pair_session_confirm(f->session, ppoll_confirmed, p);
-}
-
-/* ---- cancel, restart ----------------------------------------------------------------------- */
-typedef struct {
-    st_api *a;
-    st_later *l;
-    st_pairing_flow *f;
-} pcancel_t;
-
-static void pcancel_done(void *arg, const char *e, const char *state)
-{
-    (void)state;
-    pcancel_t *p = arg;
-    if (e) fprintf(stderr, "annulation de l'appairage non transmise au hub : %s\n", e);
-    p->a->pairing_busy = false;
-    flow_free(p->f);
-    st_resp out = {0};
-    sj *o = sj_obj();
-    if (o && sj_set(o, "state", sj_str("cancelled")))
-        json_resp(&out, 200, o);
-    else
-        sj_free(o);
-    st_later *l = p->l;
-    free(p);
-    later_finish(l, &out);
 }
 
 static void pairing_cancel(ctx_t *c, st_resp *out)
 {
     if (!pairing_action(c, out)) return;
     st_api *a = c->a;
-    if (a->pairing_busy) {
-        err(out, 409, "pairing_busy", "appairage en cours", true);
-        return;
-    }
-    if (a->flow && a->flow->installed) {
-        err(out, 409, "already_saved", "liaison enregistrée : confirmation en attente", true);
-        return;
-    }
     st_pairing_flow *f = a->flow;
-    a->flow = nullptr;
-    if (!f || !a->base) {
-        flow_free(f);
-        sj *o = sj_obj();
-        if (o && sj_set(o, "state", sj_str("cancelled")))
-            json_resp(out, 200, o);
-        else
-            sj_free(o);
-        return;
+    if (!f) json_resp(out, 200, sj_parse("{\"state\":\"cancelled\"}", 21));
+    else if (a->pairing_busy) err(out, 409, "pairing_busy", "appairage en cours", true);
+    else if (f->installed && !f->stopped)
+        err(out, 409, "already_saved", "liaison enregistrée, confirmation en attente", true);
+    else if ((f->reply = later_new(c, out))) {
+        if (f->automatic) {
+            sj *link = sj_get_mut(sj_get_mut(a->pair_book, "links"), f->pipelines[0]);
+            if (link) (void)sj_set(link, "halt", sj_bool(true));
+        }
+        if (f->stopped || !f->session.id[0] || st_now_ms() < f->blocked) {
+            pair_status(f, "cancelled", "Demande annulée.");
+            pair_forget(a);
+        } else {
+            f->step = ST_WITHDRAW;
+            pair_run(a);
+        }
     }
-    pcancel_t *p = calloc(1, sizeof *p);
-    st_later *l = p ? later_new(c, out) : nullptr;
-    if (!l) {
-        free(p);
-        flow_free(f);
-        return;
-    }
-    *p = (pcancel_t){a, l, f};
-    a->pairing_busy = true;
-    st_pair_session_cancel(f->session, pcancel_done, p);
+}
+
+static void pairing_discover(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    /* Compatibilité de route, aucune recherche sur le réseau. */
+    sj *v = st_pair_hint(c->a->dir, c->a->cfg);
+    if (v && sj_set(v, "found", sj_arr())) json_resp(out, 200, v);
+    else sj_free(v);
 }
 
 static void pairing_restart(ctx_t *c, st_resp *out)

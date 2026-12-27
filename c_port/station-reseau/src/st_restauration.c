@@ -150,6 +150,19 @@ static const char *nom_de(const char *p)
     return s ? s + 1 : p;
 }
 
+/* La clé et les deux secrets de la liaison en un clic restent attachés à leur boîtier.
+ * Les anciens « pairing-… », « caster-… » et les certificats publics restent portables. */
+static bool identite_locale(const char *ref)
+{
+    if (!ref) return false;
+    const char *nom = nom_de(ref);
+    if (!strcmp(nom, ".station-ed25519") || !strcmp(nom, ".station-liaison.json")) return true;
+    size_t dir = (size_t)(nom - ref), n = strlen(nom);
+    if (dir < 8 || memcmp(nom - 8, "secrets/", 8) || (dir > 8 && nom[-9] != '/')) return false;
+    return !strncmp(nom, "liaison-source-", 15) ||
+           (n > 14 && !strncmp(nom, "liaison-", 8) && !strcmp(nom + n - 6, "-token"));
+}
+
 /* Fichier du boîtier désigné par sa propre configuration : 0, ou -errno (-EILSEQ : pas de l'UTF-8). */
 static int lire_boitier(const char *base, const char *ref, ge_ds *out)
 {
@@ -533,7 +546,8 @@ static void exporter_secret(export *x, char **fichier, char **env, const char *q
 {
     const char *cle = *fichier ? *fichier : env ? *env : nullptr;
     if (!cle) return;
-    if (!x->avec) {
+    /* Une sauvegarde de réglages ne duplique pas la Station, même avec les mots de passe. */
+    if (!x->avec || identite_locale(*fichier)) {
         renommer(x, fichier, env);
         return;
     }
@@ -550,6 +564,10 @@ static void exporter_secret(export *x, char **fichier, char **env, const char *q
 static void exporter_ca(export *x, char **ca_file, const char *ou)
 {
     if (!*ca_file) return;
+    if (identite_locale(*ca_file)) {
+        renommer(x, ca_file, nullptr);
+        return;
+    }
     ge_ds t = {0}, c = {0};
     int r = lire_boitier(x->base, *ca_file, &t);
     if (!r) certificats(t.s ? t.s : "", t.len, &c);
@@ -662,12 +680,16 @@ bool st_resto_export(const char *config_path, bool avec, int64_t now_ms, ge_ds *
         refus(e, "secret_illisible", nullptr);
         goto out;
     }
-    if (avec) {
+    /* S'il y a eu un renommage, recopier le texte initial rétablirait les références locales. */
+    if (avec && identite_locale(c->api_password_file)) renommer(&x, &c->api_password_file, nullptr);
+    if (avec && !x.n) {
         ge_ds_catn(&toml, t.s ? t.s : "", t.len);
     } else {
-        free(c->api_user);
-        free(c->api_password_file);
-        c->api_user = c->api_password_file = nullptr;
+        if (!avec) {
+            free(c->api_user);
+            free(c->api_password_file);
+            c->api_user = c->api_password_file = nullptr;
+        }
         if (!st_config_toml_pretty(c, &toml)) x.bon = false;
     }
     st_vigie_settings vs;
@@ -766,6 +788,7 @@ static bool valeur_fichier(const fichier *f, const char *liste, const char *path
 
 static bool secret_fichier(const fichier *f, const char *path, const char **p, size_t *n)
 {
+    if (identite_locale(path)) return false;
     if (!f->rtkbase) return valeur_fichier(f, "secrets", path, p, n);
     if (strncmp(path, "secrets/", 8)) return false;
     for (size_t i = 0; i < f->imp.n_secrets; i++)
@@ -1271,6 +1294,8 @@ static bool preparer_secrets(prep *p, st_resto_refus *e)
         enumerer(&p->b.s, &p->b.cfg, nullptr, false, ca_boitier, &p->b);
         for (size_t i = 0; i < p->b.s.n; i++) {
             secret *s = &p->b.s.v[i];
+            if (identite_locale(s->fichier) &&
+                (s->quoi != S_SORTIE || strncmp(nom_de(s->fichier), "liaison-source-", 15))) continue;
             if (!secret_boitier(p->b.base.s, s->fichier, s->env, &s->val)) s->or = DU_BOITIER;
         }
     }
@@ -1289,13 +1314,24 @@ static bool preparer_secrets(prep *p, st_resto_refus *e)
         size_t qn;
         if (!saisie(p->choix, s->id, &q, &qn, e)) return false;
         if (!v && q) v = q, n = qn, s->or = DE_LA_SAISIE;
+        const char *publication_locale = nullptr;
         for (size_t j = 0; !v && s->dest.len && j < p->b.s.n; j++) {
             const secret *b = &p->b.s.v[j];
             if (b->or != DU_BOITIER || !b->val.len || b->dest.len != s->dest.len || memcmp(b->dest.s, s->dest.s, s->dest.len))
                 continue;
+            /* Même destination, même boîtier : garder sa référence. Une copie sous un nom
+             * générique rendrait le mot de passe transmissible au prochain export. */
+            if (identite_locale(b->fichier)) {
+                publication_locale = b->fichier;
+                s->or = DU_BOITIER;
+                break;
+            }
             v = b->val.s, n = b->val.len, s->or = DU_BOITIER;
         }
-        if (v)
+        if (publication_locale) {
+            if (!s->tab || !te_txt(s->tab, s->cle, publication_locale)) p->bon = false;
+            else if (s->cle_env) st_te_remove(s->tab, s->cle_env);
+        } else if (v)
             poser_secret(p, s->tab, s->cle, s->cle_env, v, n);
         else
             champ_vide(p, s);

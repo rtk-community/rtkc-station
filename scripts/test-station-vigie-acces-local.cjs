@@ -9,20 +9,20 @@ const { setTimeout: attendre } = require('node:timers/promises');
 const { FauxHub, Station, ouvrir, aller, navigateur, saisir } = require('./test-station-vigie-reglages.cjs');
 
 async function appairage(nav, st) {
-  const hub = new FauxHub(st.dir);
+  const hub = new FauxHub(st.dir, { ancien: true });
   await hub.ecouter();
   try {
     const page = await ouvrir(nav, st);
     const bloc = await aller(page, st, 'reglages-appairage.html');
     assert.equal((await st.lire('/api/login')).has_session, false);
     assert.deepEqual(await page.ctx.cookies(), []);
-    await saisir(bloc, '[data-k="ap:host"]', '127.0.0.1');
-    await saisir(bloc, '[data-k="ap:port"]', String(hub.port));
+    await saisir(bloc, '[data-k="ap:host"]', '127.0.0.1:' + hub.port);
+    assert.equal(await bloc.locator('[data-k="ap:port"]').count(), 0);
     const debut = page.waitForResponse(r => r.url().endsWith('/api/pairing/start'));
     await bloc.locator('[data-ra="relier"]').click();
     assert.ok((await debut).ok());
     const flux = (await st.lire('/api/vigie/reglages')).pairing.flow;
-    assert.ok(flux && flux.code === hub.code, 'demande accessible en local sans cookie');
+    assert.ok(flux && flux.legacy === true && flux.code === hub.code, 'demande accessible en local sans cookie');
     const distant = await fetch(st.url + '/api/vigie/reglages', { headers: { Forwarded: 'for=192.0.2.1' } });
     assert.equal(distant.status, 200);
     assert.equal((await distant.json()).pairing.flow, null);

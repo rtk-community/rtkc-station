@@ -53,6 +53,9 @@ void st_hub_link_set_rotation(st_hub_link *l, const char *config_path, st_mode e
 [[nodiscard]] sj *st_hub_link_status(const st_hub_link *l);
 /* État et dernière erreur (voyant de `snapshot`). */
 const char *st_hub_link_status_state(const st_hub_link *l, const char **last_error);
+/* Réponse 401 reçue avec le jeton de cette liaison depuis le dernier succès.
+ * Lire cet état ne le consomme pas. Une erreur réseau ou un 403 ne le modifie pas. */
+bool st_hub_link_401(st_hub_link *l);
 /* Vue de la liaison pour les agents (`agents::collect`) : reliée (`state == "ok"`), contexte du
  * réseau (`resources["fleet_context"]` sans `unavailable`, emprunté, nullptr si absent) et verdict
  * du contrôle de position (`resources["position_check"]["verdict"]`, emprunté, nullptr si

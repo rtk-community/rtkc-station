@@ -715,7 +715,9 @@ static bool unchanged_filter(const st_te_doc *doc, const char *pipeline, const s
            same_types(st_te_get(out, "drop_types"), drop) && same_types(st_te_get(out, "keep_types"), keep);
 }
 
-static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
+static void uuid_simple(char out[34]);
+
+static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
     int ret = -1;
     char *host = nullptr, *mp = nullptr, *user = nullptr, *name = nullptr, *ant = nullptr;
@@ -787,12 +789,18 @@ static int caster_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
             }
         }
     }
-    ge_ds_cat(&rel, "secrets/caster-");
+    ge_ds_cat(&rel, local_identity ? "secrets/liaison-source-" : "secrets/caster-");
     st_settings_slug(&rel, pipeline);
     ge_ds_ch(&rel, '-');
     st_settings_slug(&rel, host);
     ge_ds_ch(&rel, '-');
     st_settings_slug(&rel, mp);
+    if (local_identity) {
+        /* La configuration précédente reste utilisable jusqu’au remplacement atomique. */
+        char suffix[34];
+        uuid_simple(suffix);
+        ge_ds_cat(&rel, suffix);
+    }
     if (rel.oom) OOM();
     st_te *t = pipeline_mut(doc, pipeline, err);
     if (!t) FAIL();
@@ -2515,7 +2523,7 @@ out:
 static int apply_change(st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
     switch (c->op) {
-    case ST_CH_CASTER_SET: return caster_set(doc, c, cur, a, err);
+    case ST_CH_CASTER_SET: return caster_set(false, doc, c, cur, a, err);
     case ST_CH_CASTER_REMOVE: return caster_remove(doc, c, a, err);
     case ST_CH_RECEIVER_ADD: return receiver_add(doc, c, cur, a, err);
     case ST_CH_RECEIVER_REMOVE: return receiver_remove(doc, c, a, err);
@@ -2839,7 +2847,8 @@ static int paired_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_
             size_t rn = strlen(ap.rel[i]);
             bool is_ca = rn > 4 && strcmp(ap.rel[i] + rn - 4, ".pem") == 0;
             ge_ds rel = {0};
-            st_ds_printf(&rel, "secrets/pairing-%s-%s", unique + 1, is_ca ? "ca.pem" : "token");
+            st_ds_printf(&rel, "secrets/%s-%s-%s", p->local_identity ? "liaison" : "pairing",
+                         unique + 1, is_ca ? "ca.pem" : "token");
             ok = !rel.oom && ins_str(link, is_ca ? "ca_file" : "token_file", rel.s) && add_secret(a, rel.s, ap.val[i]);
             ge_ds_free(&rel);
         }
@@ -2873,7 +2882,7 @@ static int paired_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_
         cs.f[7] = (st_fval){.has = true, .s = c->password};
         cs.f[8] = (st_fval){.has = true, .s = (char *)st_prov_texte("Hub de RTK Community", "RTKC Hub")};
         st_applied ap = {0};
-        ret = caster_set(doc, &cs, cur, &ap, err);
+        ret = caster_set(p->local_identity, doc, &cs, cur, &ap, err);
         for (size_t i = 0; !ret && i < ap.n; i++)
             if (!add_secret(a, ap.rel[i], ap.val[i])) ret = -2;
         st_applied_free(&ap);

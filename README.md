@@ -49,7 +49,8 @@ de `station.toml` est acceptée et sans effet.
   Station ne reçoit pas le récepteur dans les 60 secondes.
 - **Sauvegarde chiffrée** (`age`) de sa configuration et de ses mots de passe, éteinte par défaut
   ([`docs/guides/sauvegarde-station.md`](docs/guides/sauvegarde-station.md)).
-- Se relie à un hub par un code d'appairage ou un fichier d'invitation ; les **mises à jour**
+- Pour [relier la Station au hub](docs/guides/liaison-station.md), saisissez son adresse puis cliquez
+  sur **Relier**. Les invitations par fichier restent disponibles. Les **mises à jour**
   venues du hub sont signées (Ed25519), éteintes tant que vous ne les autorisez pas, et la Station
   revient d'elle-même à l'ancienne version si la nouvelle démarre mal.
 - Page web en français ou en anglais.

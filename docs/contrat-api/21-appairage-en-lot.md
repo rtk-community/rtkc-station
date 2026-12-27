@@ -71,6 +71,10 @@ enregistrement durable côté Station. Il efface le jeton de livraison en clair
 et accepte une répétition de confirmation. La tâche périodique efface aussi
 les reçus expirés. Elle ne révoque pas automatiquement un accès potentiellement
 déjà installé : cet accès reste visible par son identifiant pour l’opérateur.
+
+Une nouvelle invitation pour la même Station remplace une invitation réclamée
+mais non confirmée dont le reçu est terminé. Tant que ce reçu est valable,
+la création répond 409. L'ancien accès n'est pas révoqué.
 Une panne de base de données peut retarder cet effacement ; aucune garantie
 d’effacement en temps réel ou après restauration de sauvegarde n’est donnée.
 
@@ -225,6 +229,10 @@ Station on a new installation and block startup on failure; they are not enabled
 by default. Six attempts and a 300-second systemd timeout bound each activation.
 No receiver or stream is started by enrollment. Service templates still need
 platform validation; local tests do not qualify deployment hardware.
+
+La liaison individuelle du [contrat 20](20-appairage.md) conserve la même autorité.
+Elle ne consomme aucune invitation. Les lots restent associés à leurs Stations et à
+leurs bases respectives, avec une activation individuelle à usage unique.
 
 ## Nom DNS commun pour les sites Hub (0125)
 

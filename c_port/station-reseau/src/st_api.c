@@ -33,6 +33,7 @@
 #include "gnss_codec/gc_rs.h"
 #include "station/st_advice.h"
 #include "station/st_appairage.h"
+#include "station/st_url.h"
 #include "station/st_capacity.h"
 #include "station/st_correction.h"
 #include "station/st_declare.h"
@@ -127,6 +128,8 @@ struct st_api {
     struct event *restart_ev;  /* relance demandée, dans 2 s ; libérée avec l'API */
     const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
+    sj *pair_book;
+    struct event *pair_timer;
     bool pairing_busy;         /* appel au hub de la démarche en cours (`try_lock` refusé) */
     st_vigie *vigie;           /* données Vigie propres au C (st_vigie.h) */
     st_horloge_veille vigie_horloge; /* sauts de l'heure entre deux relevés Vigie */
@@ -3751,6 +3754,7 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     if (!a->antennes) goto fail;
     st_declared_hosts(getenv("STATION_ALLOWED_HOSTS") ? getenv("STATION_ALLOWED_HOSTS") : "", &a->declared,
                       &a->n_declared);
+    pair_boot(a);
     return a;
 fail:
     st_api_free(a);
@@ -3907,6 +3911,11 @@ uint64_t st_api_max_age_ms(const st_api *a)
 void st_api_close(st_api *a)
 {
     if (!a) return;
+    if (a->pair_timer) {
+        event_free(a->pair_timer);
+        a->pair_timer = nullptr;
+    }
+    if (a->flow) a->flow->session.closing = true;
     st_webrelay_close();
     if (a->http) evhttp_free(a->http);
     a->http = nullptr;
@@ -3919,8 +3928,9 @@ void st_api_close(st_api *a)
 void st_api_free(st_api *a)
 {
     if (!a) return;
-    flow_free(a->flow);
     st_api_close(a);
+    sj_free(a->pair_book);
+    flow_free(a->flow);
     while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
         st_qc *j = a->qc;
         a->qc = j->next;
