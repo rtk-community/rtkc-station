@@ -391,23 +391,37 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       ok((await fr.locator('dialog[open]').innerText()).includes('bidon.tar.gz'), 'le fichier est identifié avant envoi');
       await fr.locator('dialog[open] [data-oui]').click();
       await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
-      eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + (await fr.locator('.app > .voile .res p').innerText()).trim() + ' »)');
+      const motif = (await fr.locator('.app > .voile .res p').innerText()).trim();
+      eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + motif + ' »)');
+      ok(motif && !motif.includes('session terminée'), 'envoi d\'un fichier bidon : le motif vient de l\'examen du fichier');
       await fr.locator('.app > .voile [data-fermer]').first().click();
-      // Même envoi, session terminée entre-temps : refusé dès les en-têtes (413), et la page dit quoi faire.
-      const biscuits = await ctx.cookies();
-      if (biscuits.length) {
+      // Même envoi, session terminée entre-temps. En local, l'accès direct est libre par défaut : le fichier est
+      // examiné comme avant. Avec « Demander un mot de passe aussi sur le réseau local », l'envoi est refusé dès
+      // les en-têtes (413), et la page dit quoi faire.
+      for (const exige of [false, true]) {
+        eq((await rq.post(base + '/api/login/local', { data: { required: exige } })).status(), 200, 'mot de passe exigé en local : ' + (exige ? 'oui' : 'non'));
+        const biscuits = await ctx.cookies();
+        ok(biscuits.length > 0, 'envoi, session terminée : une session est ouverte avant');
         await ouvrir();
         await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
         await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
-        attendus.add(413);
+        if (exige) attendus.add(401).add(413);
         await main.locator('[data-envoyer]').click();
         await ctx.clearCookies();
-        await fr.locator('dialog[open] [data-oui]').click();
+        const [reponse] = await Promise.all([
+          pr.waitForResponse((r) => r.request().method() === 'POST' && r.url().startsWith(base)),
+          fr.locator('dialog[open] [data-oui]').click()]);
         await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
-        ok((await fr.locator('.app > .voile .res p').innerText()).includes('session terminée'), 'envoi, session terminée : refusé, la raison est dite');
+        const dit = (await fr.locator('.app > .voile .res p').innerText()).trim();
+        eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi sans session : refusé (HTTP ' + reponse.status() + ')');
+        if (exige) {
+          eq(reponse.status(), 413, 'envoi, session terminée, mot de passe exigé : refusé dès les en-têtes');
+          ok(dit.includes('session terminée'), 'envoi, session terminée : refusé, la raison est dite');
+        } else eq(dit, motif, 'envoi sans session, accès direct en local : même examen, même motif');
         await ctx.addCookies(biscuits);
         await fr.locator('.app > .voile [data-fermer]').first().click();
-      } else ok(false, 'envoi, session terminée : aucune session dans cet essai');
+      }
+      eq((await rq.post(base + '/api/login/local', { data: { required: false } })).status(), 200, 'accès direct en local rétabli');
       const os = await lire('/api/system/os');
       if (!os.available) ok(await main.locator('[data-os]').first().isDisabled(), 'système d\'exploitation : service absent, boutons éteints');
     }

@@ -3,6 +3,14 @@
 
 ## À venir
 
+- Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
+- État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
+- Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.
+- Les pages, les scripts et les polices de l’interface sont compressés à la construction et les fichiers identiques n’y sont qu’une fois. Un navigateur qui ne lit pas ce format reçoit les fichiers d’origine.
+- Quand un récepteur se fige pendant une époque déjà commencée, la Station finit cette époque avant de passer au secours. Pendant le délai de retour, elle reste sur un secours à jour au lieu de passer par un secours en retard.
+- Deux récepteurs d’une même chaîne ne peuvent plus partir sous le même identifiant de station quand leurs numéros d’origine se suivent.
+- À la bascule, la première époque complète du nouveau récepteur est transmise. Elle était perdue jusqu’ici. Une époque prise en cours de route reste écartée.
+- Les essais des pages Accueil, Mises à jour et premier démarrage suivent les pages actuelles et passent dans la CI avec toutes les autres pages Vigie. Les styles du rapport de position rejoignent la feuille commune, sans changement à l’écran.
 - Si une notification ntfy ou webhook échoue, le journal et le dernier échec indiquent le canal et la cause. En cas de refus HTTP, ils gardent uniquement le canal et le statut, même si le serveur répète une adresse privée.
 - Les contrôles automatiques jouent les deux essais de réglage des récepteurs simulés. L’essai RINEX avec une base de secours fixe lui-même l’état de son horloge, y compris au changement de semaine GPS.
 - Dans Système → Machine, on peut lire et télécharger le rapport technique même sans récepteur. Il signale les sous-tensions et les limites thermiques et indique « RIEN VU » quand le disque ou l’horloge va bien. « Signaler un problème » reconnaît les Raspberry Pi 32 ou 64 bits et prépare le formulaire public sans joindre le rapport.
