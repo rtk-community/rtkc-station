@@ -2792,9 +2792,15 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
         if (!p->enabled) continue; /* chaîne suspendue : montrée, rien n'est lu ni envoyé */
-        const char *selected = getenv("RTKC_CAPTURE_PIPELINE");
-        if (selected && !strcmp(selected, p->id)) {
-            pr->capture = st_capture_open(getenv("RTKC_CAPTURE_DIR"));
+        const char *spec = getenv("RTKC_CAPTURE");
+        const char *dir = st_capture_target(spec, p->id);
+        /* Une directive explicite, même vide, remplace l’ancien couple. */
+        if (!spec) {
+            const char *legacy = getenv("RTKC_CAPTURE_PIPELINE");
+            if (legacy && *legacy && !strcmp(legacy, p->id)) dir = getenv("RTKC_CAPTURE_DIR");
+        }
+        if (dir && *dir) {
+            pr->capture = st_capture_open(dir);
             if (!pr->capture) fprintf(stderr, "WARN capture RTCM : volume dédié indisponible\n");
         }
         pr->raw = raw_tx(c, p->id);

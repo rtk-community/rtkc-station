@@ -406,6 +406,13 @@ static void wait_clip(st_capture *c)
 
 static void c_capture(void)
 {
+    const char *target = st_capture_target("B=/mnt/archives/extraits", "B");
+    CHECK("une chaîne précise", target && !strcmp(target, "/mnt/archives/extraits"));
+    CHECK("capture inactive et chemins refusés",
+          !st_capture_target(nullptr, "B") && !st_capture_target("", "B") &&
+          !st_capture_target("BX=/volume/B", "B") && !st_capture_target("B=/volume/B", "BX") &&
+          !st_capture_target("=//", "") && !st_capture_target("B=relatif", "B") &&
+          !st_capture_target("B=", "B") && !st_capture_target("B=/", "B"));
     CHECK("refus du stockage système", !st_capture_open("/") && !st_capture_open(nullptr));
     char dir[] = "/dev/shm/rtcm-XXXXXX", path[128], moved[128];
     CHECK("dossier en mémoire", mkdtemp(dir));

@@ -1,6 +1,8 @@
 # Extraits RTCM sur interruption
 
-Option désactivée par défaut. Pour une seule chaîne, définir dans l'environnement du service RTKC_CAPTURE_PIPELINE avec son identifiant et RTKC_CAPTURE_DIR avec le chemin absolu d'un répertoire privé existant, directement sous la racine d'un volume monté distinct de celui du système. Un exemple de chemin est /mnt/archives/incidents avec le volume monté sur /mnt/archives. Le système de fichiers doit accepter les liens physiques. Préparer les droits de ce dossier pour le service. Un extrait RTCM peut contenir la position de la base.
+Option désactivée par défaut. Pour une seule chaîne, définir par exemple `RTKC_CAPTURE=base=/mnt/archives/incidents` dans l’environnement du service. Le texte avant le signe égal doit être l’identifiant exact, suivi du chemin absolu d’un répertoire privé existant, directement sous la racine d'un volume monté distinct de celui du système. Un exemple de chemin est /mnt/archives/incidents avec le volume monté sur /mnt/archives. Le système de fichiers doit accepter les liens physiques. Préparer les droits de ce dossier pour le service. Un extrait RTCM peut contenir la position de la base.
+
+Une valeur vide désactive la capture. L’ancienne paire `RTKC_CAPTURE_PIPELINE` et `RTKC_CAPTURE_DIR` est lue uniquement si `RTKC_CAPTURE` est absente. La périodicité et les plafonds restent inchangés.
 
 Le dossier reste ouvert. Chaque publication vérifie aussi son identité. En cas de démontage, la capture est suspendue et une alerte est journalisée. Après remplacement du volume, redémarrer le service pour désigner le nouveau support. Cette protection concerne exclusivement les extraits. Les autres sorties conservent leurs chemins configurés.
 

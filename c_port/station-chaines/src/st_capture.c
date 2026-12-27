@@ -48,6 +48,16 @@ static bool dedicated(int fd)
            parent.st_dev != grand.st_dev;
 }
 
+/* Une seule chaîne exacte. Le chemin reste soumis à la validation du volume. */
+const char *st_capture_target(const char *spec, const char *id)
+{
+    if (!spec || !id || !*id) return nullptr;
+    const char *sep = strchr(spec, '=');
+    if (!sep || sep[1] != '/' || !sep[2]) return nullptr;
+    size_t n = (size_t)(sep - spec);
+    return strlen(id) == n && !memcmp(spec, id, n) ? sep + 1 : nullptr;
+}
+
 st_capture *st_capture_open(const char *dir)
 {
     if (!dir || dir[0] != '/') return nullptr;
