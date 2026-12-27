@@ -2245,6 +2245,8 @@ static void agents_report(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
+#include "st_api_rapport.inc"
+
 static void system_info(ctx_t *c, st_resp *out)
 {
     st_api *a = c->a;
@@ -3295,6 +3297,7 @@ static const route_t ROUTES[] = {
     /* Enregistrements (page Vigie), propre au C. */
     {"/api/records/push/retry", nullptr, records_push_retry, nullptr, "POST"},
     {"/api/system", system_info, nullptr, nullptr, "GET,HEAD"},
+    {"/api/system/technical-report", rapport_technique, nullptr, nullptr, "GET,HEAD"},
     {"/api/system/storage", nullptr, storage_action, nullptr, "POST"},
     {"/api/system/logs", system_logs, nullptr, nullptr, "GET,HEAD"},
     {"/api/system/logs.txt", system_logs_txt, nullptr, nullptr, "GET,HEAD"},
