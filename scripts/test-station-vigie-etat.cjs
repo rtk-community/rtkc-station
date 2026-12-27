@@ -397,6 +397,14 @@ function rover(port, mp) {
           o.freshness = fresh;
           r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
         };
+        // L'entrée continue de recevoir pendant le blocage de la sortie.
+        // La durée de la file (7,4 s) reste indépendante du dernier envoi.
+        let ageEcrit = null;
+        const etat = await (await fetch(base + '/api/status')).json();
+        const chaine = etat.pipelines[0];
+        const rang = chaine.outputs.findIndex(x => x.kind === 'ntrip_caster');
+        await pl.route('**/api/vigie/rtcm', r => r.fulfill({ json: { known: true, outputs: [],
+          corrections: [{chain: chaine.id, index: rang, correction_age_ms: ageEcrit}] } }));
         await pl.route('**/api/status', marquer);
         await pl.goto(base + '/vigie/etat-liaisons.html');
         const lf = pl.locator('[data-lang="fr"]');
@@ -407,6 +415,15 @@ function rover(port, mp) {
         const tout = await lf.locator('main').innerText();
         ok(tout.includes('Données en attente depuis 7,4 s (au plus 10 s)') && tout.includes('trames écartées car trop vieilles : 3') &&
           tout.includes('coupures pour retard : 1'), 'liaisons (retard) : détail de la sortie');
+        const ageLigne = () => pl.locator('[data-lang="fr"] main section.p.c7 tbody tr')
+          .filter({ hasText: 'En retard' }).first().locator('td').nth(3).innerText();
+        ok((await ageLigne()).includes('Jamais envoyé'), 'aucune correction écrite malgré l’entrée active');
+        for (const ms of [3200, 11500]) {
+          ageEcrit = ms;
+          await pl.reload();
+          const age = await ageLigne();
+          ok(age.includes(ms === 3200 ? '3,2 s' : '11,5 s'), 'sortie bloquée, le temps depuis la dernière écriture augmente');
+        }
         // Sans retard (`late` faux) : rien ne change, « Diffuse ».
         fresh.late = false;
         await pl.reload();
@@ -421,6 +438,7 @@ function rover(port, mp) {
         await lf.locator('[data-act=en]').first().click();
         const le = pl.locator('[data-lang="en"]');
         await pl.waitForFunction(() => /\bLate\b/.test((document.querySelector('[data-lang="en"] main section.p.c7') || {}).innerText || ''), null, { timeout: 20000 });
+        ok((await le.locator('main section.p.c7').innerText()).includes('11.5 s'), 'last local write, blocked output');
         ok((await le.locator('main').innerText()).includes('Data waiting for 7.4 s (at most 10 s)'), 'liaisons (retard) : anglais, « Late » et détail');
         if (!(await le.locator('[data-act=fr]').first().isVisible())) await le.locator('[data-act=menu]').first().click();
         await le.locator('[data-act=fr]').first().click();
