@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include "c_pairs.h"
+#include <errno.h>
 
 /* Deux époques, dont la seconde contient une 1230 entre les deux MSM. */
 static bool replay(struct event_base *base, peer *in, peer *raw, peer *filtered)
@@ -24,10 +25,15 @@ static bool replay(struct event_base *base, peer *in, peer *raw, peer *filtered)
         if (gc_encode_frame(pl, sizeof pl, input + n, sizeof input - n, &len) != GC_OK) return false;
         n += len;
     }
+    /* La première époque ouvre les deux sessions. Intercaler la 1230 en
+     * régime établi pour la distinguer des références de démarrage. */
     if (n != sizeof input || !connected(base, in, false) ||
-        send(in->fd, input, n, MSG_NOSIGNAL) != (ssize_t)n ||
+        send(in->fd, input, 56, MSG_NOSIGNAL) != 56 ||
         !connected(base, raw, true) || !connected(base, filtered, true) ||
-        !read_bytes(base, raw, copy, sizeof copy) || !read_bytes(base, filtered, out, sizeof out)) return false;
+        !read_bytes(base, raw, copy, 56) || !read_bytes(base, filtered, out, 28) ||
+        send(in->fd, input + 56, n - 56, MSG_NOSIGNAL) != (ssize_t)(n - 56) ||
+        !read_bytes(base, raw, copy + 56, sizeof copy - 56) ||
+        !read_bytes(base, filtered, out + 28, sizeof out - 28)) return false;
     if (!memcmp(input, copy, n)) c_ok();
     else c_fail("NTRIP sans filtre", "trames identiques à l'octet");
     if (!memcmp(out + 28, input + 84, 10)) c_ok();
@@ -39,7 +45,8 @@ static bool replay(struct event_base *base, peer *in, peer *raw, peer *filtered)
     }
     /* Dépasser le délai de retenue afin de détecter un doublon tardif. */
     for (int i = 0; i < 200; i++) pump(base);
-    return recv(raw->fd, copy, 1, MSG_DONTWAIT) < 0 && recv(filtered->fd, out, 1, MSG_DONTWAIT) < 0;
+    return recv(raw->fd, copy, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN &&
+           recv(filtered->fd, out, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN;
 }
 
 void c_fin_ntrip(void);
