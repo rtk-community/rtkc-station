@@ -160,12 +160,12 @@
         esc((q.inputs || []).map(function (x) { return x.label; }).join(", ")) + (q.enabled === false ? " · " + t.suspendu : "") + "</div></div>" +
         ('<a href="' + lien + '" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px">' + esc(t.ouvrir) + "</a>") + "</div>";
     }).join("");
-    // Comme st_config_receivers, compter une seule fois chaque chaîne physique.
-    var nombre = (set.pipelines || []).filter(function (p) {
-      return (p.inputs || []).some(function (x) {
+    // Comme st_config_receivers : chaque récepteur branché compte, même en secours dans une chaîne.
+    var nombre = (set.pipelines || []).reduce(function (n, p) {
+      return n + (p.inputs || []).filter(function (x) {
         return x.kind !== "ntrip" && x.kind !== "chain" && x.role !== "ephemeris";
-      });
-    }).length;
+      }).length;
+    }, 0);
     h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(nombre, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
     var libres = (set.ports || []).filter(function (p) { return !p.used; });
     // Le lien de l’Accueil désigne un port. Relire sa disponibilité et sa

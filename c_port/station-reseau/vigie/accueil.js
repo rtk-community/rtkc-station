@@ -598,7 +598,7 @@
     return (Array.isArray(vg.detectes) ? vg.detectes : []).filter(function (x) {
       if (!x || typeof x.path !== "string" || !x.path || x.state === "same_device") return false;
       // Deux interfaces USB du même appareil silencieux ne font qu’un choix.
-      var m = !x.observations && x.reason === "nothing" && /\/(usb-.+_[^/]+)-if\d{2}(?:-port\d+)?$/.exec(x.path);
+      var m = !x.observations && (x.reason === "nothing" || x.state === "not_gnss") && /\/(usb-.+_[^/]+)-if\d{2}(?:-port\d+)?$/.exec(x.path);
       if (!m) return true;
       if (series.has(m[1])) return false;
       series.add(m[1]); return true;
@@ -614,23 +614,29 @@
         var c = serie(vg, st, s, p.id, k);
         if (!c || c.mesures) return;
         appareils(vg).forEach(function (x) {
-          // Hors première installation, « reason » peut manquer. L’état
-          // to_configure distingue le GNSS reconnu d’un port simplement muet.
-          if (x.state === "to_configure" && typeof x.observations === "boolean" &&
-              x.path !== c.path && Number.isInteger(x.baud) && x.baud > 0) {
-            choix.push({ pipeline: c.pipeline, index: k, avant: c.path, device: x.path, baud: x.baud, regler: !x.observations });
+          // Un port non reconnu peut être un récepteur à une autre vitesse.
+          // Elle est cherchée après l’accord, à partir de 115200 si elle manque.
+          var muet = x.state === "not_gnss", baud = muet ? x.baud || 115200 : x.baud;
+          if ((muet || x.state === "to_configure") && typeof x.observations === "boolean" &&
+              x.path !== c.path && Number.isInteger(baud) && baud > 0) {
+            choix.push({ pipeline: c.pipeline, index: k, avant: c.path, device: x.path, baud: baud, regler: !x.observations });
           }
         });
       });
     });
     return choix;
   }
+  function sansDonnee(lg) {
+    return lg === "fr" ? "Appareil branché, aucune donnée. Si c'est votre récepteur :" :
+      "Device connected, no data. If this is your receiver:";
+  }
   function proposer(lg, vg, choix) {
     var fr = lg === "fr";
     return appareils(vg).filter(function (x) {
-      return x.state === "to_configure" && (x.observations === true || choix.some(function (c) { return c.device === x.path; }));
-    }).map(function (x) {
-      var texte = fr ? "Nouveau récepteur trouvé sur " + x.path + ". Il n'est pas utilisé." :
+      return (x.state === "to_configure" && x.observations === true) || choix.some(function (c) { return c.device === x.path; });
+    }).map(function (x, _, liste) {
+      var texte = x.state === "not_gnss" ? (liste.length > 1 ? x.path.split("/").pop() + " · " : "") + sansDonnee(lg) :
+        fr ? "Nouveau récepteur trouvé sur " + x.path + ". Il n'est pas utilisé." :
         "New receiver found on " + x.path + ". It is not in use.";
       var utiliser = choix.map(function (e, k) {
         if (e.device !== x.path) return "";
@@ -794,8 +800,7 @@
         (fr ? "Régler le récepteur" : "Configure receiver");
       var chaine = liste.length > 1 ? esc(x.path.split("/").pop()) + " · " : "";
       var ligne = quel ? esc(x.path) : !regler ? esc(VigieVue.detection(lg, x)) : chaine +
-        (x.reason === "nothing" ? (fr ? "Appareil branché, aucune donnée. Si c'est votre récepteur :" :
-          "Device connected, no data. If this is your receiver:") :
+        (x.reason === "nothing" ? sansDonnee(lg) :
           (fr ? "Récepteur trouvé, il reste à le régler" : "Receiver found, ready to configure"));
       if (quel || regler) ligne += '<button type="button" data-utiliser="' + i + '" aria-label="' +
         esc(libelle + " · " + x.path) + '"' + (regler ? ' title="' + esc(VigieVue.detection(lg, x)) + '"' : '') +
@@ -971,15 +976,16 @@
       }
       if (c.abandon) return;
       if (!retour && !c.enregistrer && reponse && reponse.code === "baud_found") {
-        // Une seule reprise, après confirmation du débit par le récepteur et
-        // relecture de l’entrée de la Station. Aucune commande de vitesse.
+        // Une seule reprise, après confirmation du débit par le récepteur ou
+        // par ses mesures (modèle alors inconnu), et relecture de l’entrée de
+        // la Station. Aucune commande de vitesse.
         if (c.corrige || !Number.isInteger(reponse.baud) || reponse.baud <= 0 ||
-            reponse.baud === c.baud || !reponse.model) { echecRx(c); return; }
+            reponse.baud === c.baud) { echecRx(c); return; }
         cible = await verifierEntree(c, o);
         if (!cible) return;
         if (cible.mesures) { c.etape = "deja"; return; }
         c.corrige = true;
-        c.modele = reponse.model;
+        c.modele = reponse.model || c.modele;
         await relancerAvec(c, o, { op: "input_baud", pipeline: c.pipeline, index: c.index, baud: reponse.baud });
         return;
       }

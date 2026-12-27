@@ -1401,7 +1401,7 @@ systemctl enable --now rtkc-station-os.path 2>/dev/null || warn "mise à jour du
 # --- version sans prise en charge de zéro chaîne : début ---
 # Avant tout lancement, y compris enable --now. Une version ancienne (rc.2) ne
 # peut pas lire la configuration initiale : la conserver à côté sous le compte du service.
-if [ "$IMAGE" = 0 ] && [ -f "$ETC/station.toml" ]; then
+if [ "${IMAGE:-0}" = 0 ] && [ -f "$ETC/station.toml" ]; then
   runuser -u rtkc -- sh -eu -c '
     cfg="$1"
     [ ! -L "$cfg" ] && [ -f "$cfg" ] || exit 0

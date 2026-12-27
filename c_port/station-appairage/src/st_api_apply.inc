@@ -80,33 +80,22 @@ static void later_attach(st_later *l, struct evhttp_request *req)
 }
 
 /* ---- Sortie 76 dans 2 s (`tokio::spawn(sleep(2 s) ; lifecycle::exit(76, cause))`) ---------- */
-typedef struct {
-    st_api *a;
-    char *cause;
-} exit_t;
-
 static void exit_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    exit_t *x = arg;
-    if (x->a->exit_fn) x->a->exit_fn(x->a->exit_arg, ST_EXIT_RESTART, x->cause);
-    free(x->cause);
-    free(x);
+    st_api *a = arg;
+    if (a->exit_fn) a->exit_fn(a->exit_arg, ST_EXIT_RESTART, a->restart_cause);
 }
 
 static void restart_later(st_api *a, const char *cause)
 {
     if (!a->base) return;
-    exit_t *x = calloc(1, sizeof *x);
-    if (!x) return;
-    x->a = a;
-    x->cause = st_strdup(cause);
+    if (!a->restart_ev) a->restart_ev = evtimer_new(a->base, exit_cb, a);
+    if (!a->restart_ev || evtimer_pending(a->restart_ev, nullptr)) return; /* déjà demandée : elle garde son heure */
+    a->restart_cause = cause;
     struct timeval tv = {2, 0};
-    if (!x->cause || event_base_once(a->base, -1, EV_TIMEOUT, exit_cb, x, &tv) != 0) {
-        free(x->cause);
-        free(x);
-    }
+    (void)evtimer_add(a->restart_ev, &tv);
 }
 
 void st_api_set_exit(st_api *a, st_api_exit_fn fn, void *arg)

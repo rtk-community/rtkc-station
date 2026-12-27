@@ -1375,8 +1375,9 @@ void st_config_tagline(ge_ds *d, const st_config *c)
     ge_ds_cat(d, ST_DEFAULT_TAGLINE);
 }
 
-/* Une chaîne compte au plus une fois. Les relais, copies et sources
- * d'éphémérides ne consomment aucun emplacement de récepteur. */
+/* Récepteurs physiques : deux entrées série d'une même chaîne comptent pour deux.
+ * Les entrées NTRIP, les copies d'une autre chaîne et les sources d'éphémérides ne
+ * prennent aucune place. */
 size_t st_config_receivers(const st_config *c)
 {
     size_t n = 0;
@@ -1384,9 +1385,7 @@ size_t st_config_receivers(const st_config *c)
         const st_pipeline *p = &c->pipelines[i];
         for (size_t j = 0; j < p->n_inputs; j++) {
             const st_input *x = &p->inputs[j];
-            if (x->kind == ST_IN_CHAIN || x->kind == ST_IN_NTRIP || st_input_role_of(x) != ST_ROLE_RECEIVER) continue;
-            n++;
-            break;
+            if (x->kind != ST_IN_CHAIN && x->kind != ST_IN_NTRIP && st_input_role_of(x) == ST_ROLE_RECEIVER) n++;
         }
     }
     return n;

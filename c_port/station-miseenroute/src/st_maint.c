@@ -408,7 +408,8 @@ bool st_maint_setup_allowed(st_maint *m, bool serial, const char *dev)
 
 bool st_maint_rx_try_lock(st_maint *m)
 {
-    if (m->rx_busy) return false;
+    /* Une relance attend la fin du réglage précédent : aucun autre ne la repousse. */
+    if (m->rx_busy || st_firmware_closed()) return false;
     m->rx_busy = true;
     return true;
 }

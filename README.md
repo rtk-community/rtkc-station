@@ -166,8 +166,8 @@ recommandée par l'IGS :
 
 ## Contribuer
 
-Pour signaler un problème, ouvrez une issue. L'ouverture aux demandes de fusion (pull requests)
-extérieures n'est pas encore décidée : voir [`CONTRIBUTING.md`](CONTRIBUTING.md). Dans une issue,
+Pour signaler un problème, ouvrez une issue. Les demandes de fusion (pull requests) extérieures sont
+ouvertes, en brouillon : voir [`CONTRIBUTING.md`](CONTRIBUTING.md). Dans une issue,
 donnez la version, le récepteur, ce que vous avez fait, ce que vous avez vu et ce que vous
 attendiez ; ne mettez jamais de mot de passe, de clé ou de jeton. Le logiciel est fourni tel quel,
 sans garantie ni support garanti, dans les termes de la licence.

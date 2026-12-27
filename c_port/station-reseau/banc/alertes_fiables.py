@@ -303,7 +303,8 @@ def redemarrage():
         # Un envoi raté après la panne : le sien, ou celui d'une autre alerte de la machine (charge, horloge)
         # qui passe avant elle dans la file.
         return f'échec raised {ENTREE}' in j or '[alertes] échec ' in j.partition('récepteur muet depuis')[2]
-    controle('redémarrage : panne pas encore remise', attendre(rate, 60) and not w.recu, str(w.recu))
+    # 130 s : cette autre alerte double l'attente du canal (10, 20, 40, 80 s) avant l'essai suivant.
+    controle('redémarrage : panne pas encore remise', attendre(rate, 130) and not w.recu, str(w.recu))
     s.arreter()
     w.ouvrir()
     rx.parle = True
