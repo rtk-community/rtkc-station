@@ -267,12 +267,41 @@ static bool slow_primary(bool replay)
     return ok;
 }
 
+/* Une seule fin par époque. Après la bascule, reconnecter le primaire
+ * figé ou espacer ses répétitions au-delà du délai de secours. */
+static bool sans_retour(bool irregular)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    bool ok = true;
+    for (int s = 0; ok && s <= 57; s++) {
+        int64_t now = T0 + s * 1000;
+        for (size_t i = 0; i < 2; i++) {
+            if (!i && irregular && s >= 16 && s < 40 && s != 23 && s != 29 && s != 30 && s != 38) continue;
+            uint8_t f[64];
+            int epoch = i || s < 5 || s >= 40 ? s : 4;
+            uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + epoch * 1000);
+            size_t n = msm(GPS, i ? ID_V : ID_A, tow, false, f, sizeof f);
+            uint64_t session = !i && !irregular && s >= 16 ? 2 : 1;
+            ok = ok && n && st_router_input(b.r, i, session, f, n, now);
+            if (s >= 15 && s < 40) ok = ok && b.ps.has_active_input && b.ps.active_input == 1;
+        }
+        ok = ok && st_router_tick(b.r, now);
+        if (s >= 15 && s < 40) ok = ok && b.ps.has_active_input && b.ps.active_input == 1;
+    }
+    ok = ok && b.ps.has_active_input && b.ps.active_input == 0;
+    fermer(&b);
+    return ok;
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
     c_autre_antenne();
     c_secours_direct();
     c_meme_antenne();
+    CHECK("primaire figé reconnecté", sans_retour(false));
+    CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
     CHECK("secours frais malgré un flux figé", scenario(0, true, true));
     CHECK("deux flux figés, garder le principal", scenario(0, false, false));
     CHECK("époques espacées", scenario(4, true, false));

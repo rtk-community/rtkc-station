@@ -74,13 +74,15 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
         return;
     }
     if (h.multiple_message) return;
-    if (!v->valid || v->connection != connection || mono < v->observed ||
-        mono - v->observed >= s->failover_ms) {
+    /* Une nouvelle connexion ou un silence ne fait pas avancer la mesure. */
+    if (!v->valid || (!v->frozen && (v->connection != connection || mono < v->observed ||
+                                     mono - v->observed >= s->failover_ms))) {
         *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
                            .advanced = mono, .observed = mono};
         return;
     }
     v->observed = mono;
+    v->connection = connection;
     int64_t gap = mono - v->advanced;
     if (epoch > v->epoch) {
         if (v->frozen) s->alive_since[i] = mono;
