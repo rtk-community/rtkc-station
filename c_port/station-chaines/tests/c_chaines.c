@@ -14,6 +14,8 @@
 
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
+#include "../src/st_imu.h"
+#include <fcntl.h>
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
@@ -218,6 +220,45 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
+static void c_imu(void)
+{
+    char dir[] = "/tmp/c-imu-XXXXXX", path[128];
+    CHECK("refus hors tube", !st_imu_open("/dev/null", true) && !st_imu_open(nullptr, false));
+    if (!mkdtemp(dir)) { CHECK("dossier IMU", false); return; }
+    snprintf(path, sizeof path, "%s/mesures", dir);
+    CHECK("tube IMU", !mkfifo(path, 0600));
+    st_imu *s = st_imu_open(path, true);
+    int w = open(path, O_WRONLY | O_NONBLOCK);
+    CHECK("connexion IMU", s && w >= 0);
+    if (s && w >= 0) {
+        for (unsigned i = 1; i <= 5; i++) {
+            CHECK("simulation IMU", write(w, "0 0 1000\n", 9) == 9);
+            st_imu_poll(s, i * 1000);
+        }
+        CHECK("référence stable", s->baseline == 5 && !s->alarm);
+        st_imu_feed(s, "0 0 ", 4, 6000);
+        st_imu_feed(s, "2200\n0 0 2200\n", 14, 6000);
+        CHECK("choc unique", s->shocks == 1 && !s->alarm);
+        const char tilt[] = "174 0 985\n";
+        for (unsigned i = 0; i < 80; i++) st_imu_feed(s, tilt, sizeof tilt - 1, 7000);
+        CHECK("rafale sans alerte", !s->alarm);
+        for (unsigned i = 8; i <= 17; i++) st_imu_feed(s, tilt, sizeof tilt - 1, i * 1000);
+        CHECK("inclinaison durable", s->angle > 9 && s->angle < 11 && s->alarm);
+        CHECK("capteur absent", !st_imu_fresh(s, 21000));
+        st_imu_feed(s, "0 0 1000\n", 9, 22000);
+        CHECK("retour au repos", !s->alarm && st_imu_fresh(s, 22000));
+        char bad[100] = {0};
+        bad[99] = '\n';
+        st_imu_feed(s, bad, sizeof bad, 23000);
+        st_imu_feed(s, "32001 0 0\n", 10, 23000);
+        CHECK("entrées invalides", s->rejected == 2);
+    }
+    if (w >= 0) close(w);
+    st_imu_free(s);
+    unlink(path);
+    rmdir(dir);
+}
+
 static void c_purge_avant_ouverture(void)
 {
     char dir[] = "/tmp/c-chaines-purge-XXXXXX";
@@ -400,6 +441,7 @@ void run_c_specific(void)
     c_rtcm_sortie();
     c_secours();
     c_octets_nuls();
+    c_imu();
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
