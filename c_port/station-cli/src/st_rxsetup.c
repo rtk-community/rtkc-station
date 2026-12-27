@@ -25,6 +25,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -41,6 +42,7 @@
 #include "station/st_rinex_run.h"
 #include "station/st_system.h"
 #include "../../station/src/st_util.h"
+#include "../../station-miseenroute/src/sm_util.h"
 
 /* ---- sniff ------------------------------------------------------------------------------- */
 static bool is_from(const char *f, const char *w) { return f && !strcmp(f, w); }
@@ -1451,6 +1453,7 @@ static void run_apply(rxjob *j)
     }
     if (quick) {
         listen.l = &l;
+        listen.baud = r->input.baud;
         st_rxlink_ms_init(&io, &listen, listen_read, listen_write);
         if (!quick_profile(j, &io.link, &listen, &model, &e)) {
             if (j->body) goto out;
@@ -1673,7 +1676,9 @@ oom:
     ge_ds_cat(&e, "mémoire épuisée");
 fail:
     if (quick && r->save_only) pending_clear(dir.s, &r->input);
-    if (quick && listen.observations)
+    if (quick && listen.observations && listen.baud != r->input.baud)
+        quick_baud(j, model, listen.baud);
+    else if (quick && listen.observations)
         quick_result(j, model, nullptr, 200, nullptr, nullptr, nullptr);
     else if (quick)
         quick_result(j, model, backup_name, 502, "receiver", "liaison interrompue", nullptr);

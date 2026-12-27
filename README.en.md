@@ -83,7 +83,7 @@ A ready-to-flash Debian 13 image for Raspberry Pi and Orange Pi Zero 3 is being 
 
 - License: **GNU Affero General Public License, version 3 or later** (AGPL-3.0-or-later), see
   [`LICENSE`](LICENSE); third-party components in [`THIRD_PARTY.md`](THIRD_PARTY.md).
-- Contributing: report problems in the issues; whether outside pull requests are accepted is not
-  decided yet, see [`CONTRIBUTING.md`](CONTRIBUTING.md). Never put a password, key or token in an
+- Contributing: report problems in the issues; outside pull requests are open, as drafts, see
+  [`CONTRIBUTING.md`](CONTRIBUTING.md). Never put a password, key or token in an
   issue. No warranty and no guaranteed support.
 - Security: never report a vulnerability in a public issue, see [`SECURITY.md`](SECURITY.md).

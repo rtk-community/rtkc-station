@@ -73,7 +73,16 @@ const st_last_restart *st_sd_recent_unexpected(int64_t started_ms, int64_t now)
 int st_sd_exit_code(void) { return LIFE.exit_code; }
 
 /* Propre au C : sortie demandée pendant l'écriture du firmware d'un récepteur (st_firmware_writing).
- * Elle attend la fin de l'écriture, regardée chaque seconde ; la page et les flux continuent. */
+ * Elle attend la fin de l'écriture, regardée chaque seconde ; la page et les flux continuent. Une
+ * relance, d'où qu'elle vienne, attend aussi la fin d'un réglage de récepteur ; un arrêt demandé par
+ * un signal, non. */
+static st_sd_maint MAINT; /* celle de l'API en service (st_sd_set_maint) */
+
+static bool occupe(bool stop)
+{
+    return st_firmware_writing() || (!stop && MAINT.busy && MAINT.busy(MAINT.ctx));
+}
+
 static struct {
     struct event_base *base;
     char *state_dir, *cause; /* cause nulle : rien n'est noté */
@@ -106,21 +115,25 @@ static void wait_cb(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     (void)arg;
-    if (st_firmware_writing() && wait_arm(WAIT.base)) return;
+    if (!WAIT.armed) return; /* un arrêt est passé avant */
+    if (occupe(WAIT.stop) && wait_arm(WAIT.base)) return;
     if (WAIT.cause) st_lifecycle_note_exit(WAIT.state_dir ? WAIT.state_dir : "", st_now_ms(), WAIT.cause);
     LIFE.exit_code = WAIT.code;
     event_base_loopbreak(WAIT.base);
     wait_clear();
 }
 
-/* Vrai si la sortie est remise à la fin de l'écriture. */
-static bool wait_firmware(struct event_base *base, const char *state_dir, int code, const char *cause, bool stop)
+/* Vrai si la sortie est remise à la fin de l'écriture ou du réglage. */
+static bool wait_receiver(struct event_base *base, const char *state_dir, int code, const char *cause, bool stop)
 {
-    if (!st_firmware_writing()) return false;
+    if (!occupe(stop)) {
+        if (WAIT.armed) wait_clear();
+        return false;
+    }
     if (WAIT.armed && (WAIT.stop || !stop)) return true; /* déjà demandée */
     st_log("warn", "station_core::lifecycle",
-           "%s demandé pendant l'écriture du firmware d'un récepteur : attente de la fin de l'écriture",
-           stop ? "arrêt" : "redémarrage");
+           "%s demandé pendant %s : attente de sa fin", stop ? "arrêt" : "redémarrage",
+           st_firmware_writing() ? "l'écriture du firmware d'un récepteur" : "le réglage d'un récepteur");
     bool armed = WAIT.armed;
     wait_clear();
     WAIT.base = base;
@@ -130,14 +143,14 @@ static bool wait_firmware(struct event_base *base, const char *state_dir, int co
     WAIT.cause = cause ? st_strdup(cause) : nullptr;
     WAIT.armed = armed || wait_arm(base);
     if (!WAIT.armed) wait_clear();
-    /* Aucune autre écriture ne commence avant la sortie : elle la repousserait encore. */
+    /* Aucune autre écriture, aucun autre réglage ne commence avant la sortie : elle la repousserait encore. */
     st_firmware_close(WAIT.armed);
     return WAIT.armed;
 }
 
 void st_sd_exit(struct event_base *base, const char *state_dir, int code, const char *cause)
 {
-    if (wait_firmware(base, state_dir, code, cause, false)) return;
+    if (wait_receiver(base, state_dir, code, cause, false)) return;
     st_lifecycle_note_exit(state_dir, st_now_ms(), cause);
     LIFE.exit_code = code;
     event_base_loopbreak(base);
@@ -145,13 +158,13 @@ void st_sd_exit(struct event_base *base, const char *state_dir, int code, const 
 
 void st_sd_stop(struct event_base *base)
 {
-    if (wait_firmware(base, nullptr, 0, nullptr, true)) return;
+    if (wait_receiver(base, nullptr, 0, nullptr, true)) return;
     event_base_loopbreak(base);
 }
 
 void st_sd_exit_now(struct event_base *base, int code)
 {
-    if (wait_firmware(base, nullptr, code, nullptr, false)) return;
+    if (wait_receiver(base, nullptr, code, nullptr, false)) return;
     LIFE.exit_code = code;
     event_base_loopbreak(base);
 }
@@ -212,7 +225,11 @@ int st_sd_backup_now(st_sd *s, ge_ds *err)
 bool st_sd_backup_busy(const st_sd *s) { return s && st_backup_loop_busy(s->backup); }
 
 /* ---- Maintenance ------------------------------------------------------------------------ */
-void st_sd_set_maint(st_sd *s, st_sd_maint m) { s->maint = m; }
+void st_sd_set_maint(st_sd *s, st_sd_maint m)
+{
+    s->maint = m;
+    MAINT = m;
+}
 
 sj *st_sd_maint_status(st_sd *s)
 {
@@ -391,6 +408,7 @@ void st_sd_free(st_sd *s)
     free(s->pt);
     st_pilier_free(s->pilier);
     if (s->restart_ev) event_free(s->restart_ev);
+    MAINT = (st_sd_maint){0};
     st_backup_loop_stop(s->backup);
     st_agents_stop(s->agents);
     st_diag_stop(s->diag);
