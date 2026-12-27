@@ -6,6 +6,7 @@
  * voisine à 5 km (GPS seul), en secours de A : chaîne à part, ou seconde entrée directe de A. */
 #define _POSIX_C_SOURCE 200809L
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -130,6 +131,89 @@ static bool secondes(banc_t *b, int de, int a_, bool a, bool v)
     return ok;
 }
 
+/* Vérifier la 1005 réellement émise par le routeur, une fois passée
+ * par la sortie à antenne nulle, et la déclaration restée en configuration. */
+typedef struct {
+    st_router *r;
+    st_shaper sh;
+    double x;
+    unsigned sent;
+} pco_test;
+
+static void point(void *arg, const uint8_t *f, size_t n)
+{
+    pco_test *b = arg;
+    if (gc_frame_msg_type(f, n) != 1005) return;
+    uint8_t *out = nullptr;
+    size_t len;
+    gc_station_position got;
+    const st_station_rewrite *source = st_router_voisine(b->r);
+    if (source && st_shaper_from(&b->sh, source, f, n, &out, &len) == 1 && len >= 6 &&
+        !gc_crc24q(out, len) && gc_decode_1005(out + 3, len - 6, &got) == GC_OK) {
+        b->x = got.x;
+        b->sent++;
+    }
+    free(out);
+}
+
+static bool secours_pco(const char *declaration, double expected, bool explicit_pco)
+{
+    char toml[1024];
+    int len = snprintf(toml, sizeof toml,
+        "[[pipeline]]\nid=\"A\"\n[pipeline.station]\nstation_id=100\nantenna=\"TYPE-A\"\n"
+        "antenna_pco_l1_neu_mm=[0.0,0.0,120.0]\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"chain\"\nid=\"V\"\n"
+        "[[pipeline]]\nid=\"V\"\n[pipeline.station]\nstation_id=300\n%s\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n", declaration);
+    st_config cfg;
+    if (len < 0 || (size_t)len >= sizeof toml || !st_config_parse(toml, (size_t)len, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    pco_test b = {0};
+    b.r = st_router_new(&cfg, cfg.pipelines, &ps, point, rien, &b);
+    uint8_t f[64], pl[32];
+    size_t n = msm(GPS, ID_V, 100000000, false, f, sizeof f), pn;
+    gc_station_position pos = {.msg_type = 1005, .station_id = ID_V, .x = 6378137};
+    bool ok = b.r && st_shaper_init(&b.sh, nullptr, 0, nullptr, 0, true, &cfg.pipelines[0].station) &&
+              n && st_router_input(b.r, 1, 1, f, n, T0) && ps.has_active_input && ps.active_input == 1 &&
+              gc_encode_1005(&pos, pl, sizeof pl, &pn) == GC_OK &&
+              gc_encode_frame(pl, pn, f, sizeof f, &n) == GC_OK &&
+              st_router_input(b.r, 1, 1, f, n, T0 + 1) && b.sent == 1 &&
+              fabs(b.x - pos.x - expected / 1000.) < 0.0001 &&
+              cfg.pipelines[1].station.has_pco == explicit_pco;
+    st_shaper_free(&b.sh);
+    st_router_free(b.r);
+    st_config_free(&cfg);
+    return ok;
+}
+
+static void c_decalage(void)
+{
+    st_station_rewrite a = {.has_pco = true, .antenna_pco_l1_neu_mm = {0, 0, 20}};
+    st_station_rewrite v = {.has_pco = true, .antenna_pco_l1_neu_mm = {0, 0, 120}};
+    st_station_rewrite inconnue = {0};
+    st_shaper sh;
+    bool ok = st_shaper_init(&sh, nullptr, 0, nullptr, 0, true, &a);
+    CHECK("centre de phase : préparation", ok);
+    if (!ok) return;
+    const st_station_rewrite *source[] = {nullptr, &v, &inconnue, nullptr};
+    const double mm[] = {20, 120, 0, 20};
+    for (int k = 0; k < 4; k++) {
+        uint8_t pl[32], f[64], *out = nullptr;
+        size_t pn, n, len;
+        gc_station_position pos = {.msg_type = 1005, .x = 6378137, .station_id = 41}, got;
+        CHECK("centre de phase de la trame",
+              gc_encode_1005(&pos, pl, sizeof pl, &pn) == GC_OK &&
+              gc_encode_frame(pl, pn, f, sizeof f, &n) == GC_OK &&
+              st_shaper_from(&sh, source[k], f, n, &out, &len) == 1 && len >= 6 &&
+              gc_decode_1005(out + 3, len - 6, &got) == GC_OK && got.station_id == 41 &&
+              fabs(got.x - pos.x - mm[k] / 1000.) < 0.0001);
+        free(out);
+    }
+    st_shaper_free(&sh);
+}
+
 /* Un secours par une autre antenne arrête le complément ; il reprend au retour de A. */
 static void c_autre_antenne(void)
 {
@@ -219,6 +303,14 @@ void c_secours(void)
     st_mode_herite_set(false);
     c_autre_antenne();
     c_secours_direct();
+    c_decalage();
+    CHECK("secours déclaré de même antenne, 120 mm",
+          secours_pco("antenna=\"TYPE-A\"\necef=[6378137.0,0.0,0.0]", 120, false));
+    CHECK("secours sans position, aucune seconde correction", secours_pco("antenna=\"TYPE-A\"", 0, false));
+    CHECK("secours de type différent", secours_pco("antenna=\"TYPE-B\"\necef=[6378137.0,0.0,0.0]", 0, false));
+    CHECK("antenne du secours inconnue", secours_pco("ecef=[6378137.0,0.0,0.0]", 0, false));
+    CHECK("décalage explicite conservé", secours_pco("antenna=\"TYPE-A\"\necef=[6378137.0,0.0,0.0]\n"
+          "antenna_pco_l1_neu_mm=[0.0,0.0,35.0]", 35, true));
     c_meme_antenne();
     c_depart_sur_secours();
     st_mode_herite_set(true);
