@@ -1,0 +1,805 @@
+#!/usr/bin/env python3
+"""Pare-feu du hub et de la Station (nftables), généré depuis la configuration réelle.
+
+Principe : tout ce qui entre est refusé, sauf ce dont le service a besoin ; tout ce qui sort
+reste permis (crtk.net, mises à jour, NTP, DNS). Une seule table nftables, un seul fichier
+généré et commenté : /etc/rtkc/pare-feu.nft (voir « Renommage rtkc » plus bas).
+
+    rtkc-pare-feu etat                            ce qui est ouvert, et pourquoi
+    rtkc-pare-feu appliquer                       applique, avec retour automatique en 2 min
+                                                  si personne ne confirme (anti-blocage)
+    rtkc-pare-feu confirmer                       garde les règles (et au démarrage)
+    rtkc-pare-feu couper                          retire tout (dépannage)
+    rtkc-pare-feu generer                         écrit les règles sur la sortie, sans rien appliquer
+    rtkc-pare-feu surveiller                      lit le journal du noyau : balayages et ports
+                                                  pièges, alerte (hub) ou Diagnostics (Station)
+    rtkc-pare-feu installer                       copie l'outil et pose les services systemd
+
+Renommage rtkc (docs/renommage-rtkc.md, décision du propriétaire du 17/12/2026), avec les anciens
+noms acceptés pendant la transition ; rien n'est déplacé automatiquement :
+  - commande rtkc-pare-feu ; l'ancien nom rtkc-pare-feu est un lien posé par « installer » ;
+  - règles /etc/rtkc/pare-feu.nft ; l'ancien fichier /etc/rtkc/pare-feu.nft reste lu et écrit
+    tant que le nouveau n'existe pas (même règle pour l'état de la surveillance, /var/lib/rtkc) ;
+  - services rtkc-pare-feu*, posés par « installer » avec Alias= de l'ancien nom rtkc-pare-feu*
+    (les anciens fichiers d'unité sont retirés, l'état activé ou non est gardé) ; tant qu'« installer »
+    n'a pas été relancé, les anciennes unités restent celles qu'on pilote ;
+  - préfixes du journal du noyau rtkc-piege, rtkc-balayage… ; les anciens (rtkc-…) restent lus ;
+  - la table nftables « inet rtkc » garde son nom (règles en service).
+
+Options : --hub DOSSIER (dossier du hub, avec .env ; défaut /opt/rtkc-hub, sinon l'ancien dossier
+s'il existe, ou le dossier parent de ce script) ou --station FICHIER (station.toml ; défaut
+/etc/rtkc-station/station.toml, sinon l'ancien chemin s'il existe). Sans option : détection.
+
+Docker contourne le pare-feu de la machine pour les ports qu'il publie : le hub filtre aussi les
+connexions vers les conteneurs dans une chaîne « publies » accrochée avant celles de Docker
+(même rôle que DOCKER-USER, mais dans notre table : un redémarrage de Docker ne l'efface pas).
+"""
+import argparse
+import datetime
+import ipaddress
+import json
+import os
+import pathlib
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+def chemin_choisi(nouveau, ancien):
+    """Renommage rtkc : le nouveau chemin s'il existe, sinon l'ancien s'il existe, sinon le nouveau
+    (installation neuve). Rien n'est déplacé."""
+    nouveau, ancien = pathlib.Path(nouveau), pathlib.Path(ancien)
+    if nouveau.exists() or not ancien.exists():
+        return nouveau
+    return ancien
+
+
+# Table nftables en service sur les machines : gardée sous son nom (renommage rtkc, § 1.2).
+TABLE = "rtkc"
+REGLES = chemin_choisi("/etc/rtkc/pare-feu.nft", "/etc/rtkc/pare-feu.nft")
+ETAT_SURVEILLANCE = chemin_choisi("/var/lib/rtkc/pare-feu-surveillance.json",
+                                  "/var/lib/rtkc/pare-feu-surveillance.json")
+CONFIG_STATION = chemin_choisi("/etc/rtkc-station/station.toml", "/etc/rtkc-station/station.toml")
+DOSSIER_HUB = chemin_choisi("/opt/rtkc-hub", "/opt/rtkc-hub")
+RETOUR_S = 120
+# Préfixes des lignes du journal du noyau (règles générées) ; PREFIXE_ANCIEN : règles, unités et
+# table d'avant le renommage. PREFIXE_ANCIEN est un nom protégé de la marque (tools/marque/proteges.tsv) :
+# la copie publiée le garde, et reprend donc l'ancien pare-feu d'une machine de l'ancien hub (sans
+# lui, la marque le rendait égal au nouveau et l'ancien pare-feu restait activé à côté du nouveau :
+# défaut vu en service le 20/12/2026). Les anciens noms se construisent avec lui.
+PREFIXE = "rtkc"
+PREFIXE_ANCIEN = "millipede"
+UNITE_RETOUR = "rtkc-pare-feu-retour"
+ANCIENNE_UNITE_RETOUR = f"{PREFIXE_ANCIEN}-pare-feu-retour"
+DOSSIER_UNITES = pathlib.Path("/etc/systemd/system")
+
+
+def unite_pare_feu(dossier=None):
+    """Nom de base des services du pare-feu installés : « rtkc-pare-feu » si son unité est posée,
+    sinon « rtkc-pare-feu » si l'ancienne l'est (« installer » pas encore relancé), sinon
+    « rtkc-pare-feu »."""
+    dossier = pathlib.Path(dossier or DOSSIER_UNITES)
+    if not (dossier / "rtkc-pare-feu.service").exists() and (dossier / f"{PREFIXE_ANCIEN}-pare-feu.service").exists():
+        return f"{PREFIXE_ANCIEN}-pare-feu"
+    return "rtkc-pare-feu"
+RFC1918 = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+LAN6 = ["fe80::/10", "fc00::/7"]
+PIEGES = [23, 445, 3389, 5900]
+# Balayage : connexions nouvelles vers des ports fermés, au-delà de ce rythme par adresse.
+BALAYAGE_PAR_MINUTE = 10
+BALAYAGE_RAFALE = 5
+BLOCAGE = "1h"
+
+
+# --- Lecture de la configuration ---------------------------------------------------------------
+
+def lire_env(path):
+    """Fichier .env : CLE=valeur (sans interprétation du shell)."""
+    env = {}
+    try:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return env
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def ports_ssh():
+    """Ports de SSH : configuration de sshd, ports écoutés, session en cours. 22 par défaut."""
+    ports = set()
+    try:
+        out = subprocess.run(["sshd", "-T"], capture_output=True, text=True, timeout=10).stdout
+        ports |= {int(l.split()[1]) for l in out.splitlines() if l.startswith("port ")}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    session = os.environ.get("SSH_CONNECTION", "").split()
+    if len(session) == 4 and session[3].isdigit():
+        ports.add(int(session[3]))
+    return sorted(ports or {22})
+
+
+def client_ssh():
+    """Adresse de la session SSH en cours : toujours admise sur SSH (anti-blocage)."""
+    session = os.environ.get("SSH_CONNECTION", "").split()
+    if session:
+        try:
+            return str(ipaddress.ip_address(session[0]))
+        except ValueError:
+            return None
+    return None
+
+
+def ports_ecoutes():
+    """Ports TCP déjà écoutés sur la machine (un port piège en service n'est jamais posé)."""
+    try:
+        out = subprocess.run(["ss", "-Hltn"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    found = set()
+    for line in out.splitlines():
+        cols = line.split()
+        if len(cols) >= 4:
+            m = re.search(r":(\d+)$", cols[3])
+            if m:
+                found.add(int(m.group(1)))
+    return found
+
+
+def port_de(listen, defaut=None):
+    m = re.search(r":(\d+)$", str(listen or ""))
+    return int(m.group(1)) if m else defaut
+
+
+def reseaux(valeur, defaut):
+    nets4, nets6 = [], []
+    for item in (valeur or ",".join(defaut)).split(","):
+        item = item.strip()
+        if not item:
+            continue
+        net = ipaddress.ip_network(item, strict=False)
+        (nets4 if net.version == 4 else nets6).append(str(net))
+    return nets4, nets6
+
+
+def oui(v, defaut=False):
+    if v is None or v == "":
+        return defaut
+    return str(v).strip().lower() in ("1", "on", "oui", "yes", "true")
+
+
+# --- Modèle : ce qui est ouvert, et pourquoi ---------------------------------------------------
+
+class Modele:
+    def __init__(self, role):
+        self.role = role
+        self.lan4, self.lan6 = list(RFC1918), list(LAN6)
+        self.ouvertures = []  # (proto, [ports], source, raison)
+        self.publies = []  # hub : ports publiés par Docker (ports, source, raison)
+        self.pieges = []
+        self.connus = []  # appareils du réseau local qui sondent sans danger : pas d'alerte de balayage
+        self.wg_iface = None
+        self.tunnel_hub = None
+        self.ssh_client = None
+
+    def ouvrir(self, proto, ports, source, raison):
+        ports = sorted({int(p) for p in ports if p})
+        if ports:
+            self.ouvertures.append((proto, ports, source, raison))
+
+    def publier(self, ports, source, raison):
+        ports = sorted({int(p) for p in ports if p})
+        if ports:
+            self.publies.append((ports, source, raison))
+
+
+def modele_hub(env, ssh=(22,), ecoutes=(), client=None):
+    m = Modele("hub")
+    m.lan4, m.lan6 = reseaux(env.get("PARE_FEU_LAN") or env.get("HUB_ADMIN_NETWORKS"), RFC1918 + LAN6)
+    if not m.lan6:
+        m.lan6 = list(LAN6)
+    wg = oui(env.get("WG_ENABLE"), True)
+    if wg:
+        m.wg_iface = "wghub"
+    m.ssh_client = client
+    ssh_source = "partout" if oui(env.get("PARE_FEU_SSH_PARTOUT")) else "lan"
+    m.ouvrir("tcp", ssh, ssh_source, "SSH : administration de la machine" + (" (serveur loué : de partout)" if ssh_source == "partout" else ""))
+    m.ouvrir("udp", [5353], "lan", "noms en .local (mDNS)")
+    if wg:
+        m.ouvrir("udp", [int(env.get("WG_PORT") or 51820)], "partout", "WireGuard : stations distantes (c'est son rôle ; ne répond pas à un inconnu)")
+    admin = int(env.get("HUB_HTTP_PORT") or 80)
+    tls = int(env.get("HUB_TLS_PORT") or 8443)
+    caster = int(env.get("CASTER_PORT_PUBLIC") or 2101)
+    public = "public" in [p.strip() for p in (env.get("COMPOSE_PROFILES") or "").split(",")]
+    m.publier([admin], "lan", "administration du hub (réseau local seulement, jamais le tunnel)")
+    m.publier([tls], "lan", "HTTPS des stations du réseau local")
+    if wg:
+        m.publier([tls], "tunnel", "HTTPS des stations par le tunnel WireGuard")
+        m.publier([caster], "tunnel", "caster NTRIP : bases par le tunnel")
+    if oui(env.get("PARE_FEU_CASTER_INTERNET")):
+        m.publier([caster], "partout", "caster NTRIP ouvert à internet (choix de l'installation)")
+    else:
+        m.publier([caster], "lan", "caster NTRIP : rovers et bases du réseau local")
+    if public:
+        m.publier([80, 443], "partout", "frontal public : NTRIP en TLS, API des rovers, certificat (profil public)")
+    # Les mêmes ports en entrée de la machine (relais docker-proxy, sans Docker).
+    for ports, source, raison in m.publies:
+        m.ouvrir("tcp", ports, source, raison)
+    if oui(env.get("PARE_FEU_PIEGES"), True):
+        m.pieges = [p for p in PIEGES if p not in set(ecoutes) | {admin, tls, caster}]
+    m.connus = appareils_connus(env.get("PARE_FEU_APPAREILS_CONNUS"), m)
+    return m
+
+
+def modele_station(cfg, ssh=(22,), ecoutes=(), client=None):
+    m = Modele("station")
+    fw = cfg.get("pare_feu", {}) if isinstance(cfg.get("pare_feu"), dict) else {}
+    m.lan4, m.lan6 = reseaux(",".join(fw.get("lan", [])) if fw.get("lan") else None, RFC1918 + LAN6)
+    if not m.lan6:
+        m.lan6 = list(LAN6)
+    m.ssh_client = client
+    m.tunnel_hub = fw.get("tunnel_hub", "10.88.0.1")
+    m.ouvrir("tcp", ssh, "lan", "SSH : administration de la machine")
+    m.ouvrir("udp", [5353], "lan", "noms en .local (mDNS)")
+    api = port_de(cfg.get("api", {}).get("listen"), 8080)
+    m.ouvrir("tcp", [api], "lan", "interface de la station")
+    m.ouvrir("tcp", [api], "tunnel", "interface de la station lue par le hub (tunnel)")
+    m.ouvrir("tcp", [8091], "lan", "relais vers la page du récepteur (ouvert à la demande, 30 min)")
+    for p in cfg.get("pipeline", []) or []:
+        for o in p.get("output", []) or []:
+            if o.get("enabled", True) is False:
+                continue
+            if o.get("kind") in ("tcp_server", "ntrip_caster"):
+                port = port_de(o.get("listen"))
+                what = "caster local" if o["kind"] == "ntrip_caster" else "serveur TCP"
+                m.ouvrir("tcp", [port], "lan", f"sortie locale ({what}) de la chaîne {p.get('id', '?')}")
+    snmp = cfg.get("snmp")
+    if isinstance(snmp, dict):
+        m.ouvrir("udp", [port_de(snmp.get("listen"), 1161)], "lan", "SNMP (supervision)")
+    if oui(fw.get("pieges"), False):
+        m.pieges = [p for p in PIEGES if p not in set(ecoutes)]
+    connus = fw.get("appareils_connus", [])
+    m.connus = appareils_connus(",".join(connus) if isinstance(connus, list) else connus, m)
+    return m
+
+
+def appareils_connus(texte, m):
+    """Adresses du réseau local déclarées sans danger (« 192.168.1.123, … »). Une adresse hors du
+    réseau local est refusée : elle échapperait sinon au blocage des balayages venus d'internet."""
+    out = []
+    for item in (texte or "").replace(";", ",").split(","):
+        item = item.strip()
+        if not item:
+            continue
+        ip = ipaddress.ip_address(item)
+        lan = m.lan4 if ip.version == 4 else m.lan6
+        if not any(ip in ipaddress.ip_network(n, strict=False) for n in lan):
+            raise ValueError(f"appareil connu {ip} hors du réseau local déclaré : refusé")
+        if str(ip) not in out:
+            out.append(str(ip))
+    return out
+
+
+# --- Règles nftables ---------------------------------------------------------------------------
+
+def _set(nets):
+    return ", ".join(nets) if nets else ""
+
+
+def _source(m, source, famille):
+    """Condition sur la source, ou None si la règle ne s'applique pas à cette famille."""
+    if source == "partout":
+        return ""
+    if source == "lan":
+        cond = f'ip saddr @lan4 ' if famille == 4 else 'ip6 saddr @lan6 '
+        if m.wg_iface:
+            cond = f'iifname != "{m.wg_iface}" ' + cond
+        return cond
+    if source == "tunnel":
+        if famille == 6:
+            return None
+        if m.wg_iface:
+            return f'iifname "{m.wg_iface}" '
+        if m.tunnel_hub:
+            return f"ip saddr {m.tunnel_hub} "
+        return None
+    raise ValueError(source)
+
+
+def regles(m):
+    p = []
+    w = p.append
+    w(f"# Pare-feu RTKC ({m.role}) — généré par rtkc-pare-feu le {datetime.datetime.now():%Y-%m-%d %H:%M}.")
+    w("# Ne pas modifier à la main : régénéré quand la configuration change. « rtkc-pare-feu etat »")
+    w("# dit ce qui est ouvert et pourquoi ; « rtkc-pare-feu couper » retire tout (dépannage).")
+    w("# Tout ce qui sort reste permis (aucune chaîne « output »).")
+    w(f"table inet {TABLE}")
+    w(f"delete table inet {TABLE}")
+    w(f"table inet {TABLE} {{")
+    w("  # Réseau local déclaré (le tunnel WireGuard n'en fait jamais partie).")
+    w(f"  set lan4 {{ type ipv4_addr; flags interval; elements = {{ {_set(m.lan4)} }} }}" if m.lan4 else "  set lan4 { type ipv4_addr; flags interval; }")
+    w(f"  set lan6 {{ type ipv6_addr; flags interval; elements = {{ {_set(m.lan6)} }} }}")
+    w(f"  # Adresses qui ont balayé des ports : bloquées {BLOCAGE} (jamais celles du réseau local).")
+    w(f"  set bloques4 {{ type ipv4_addr; flags dynamic, timeout; timeout {BLOCAGE}; size 65536; }}")
+    w(f"  set bloques6 {{ type ipv6_addr; flags dynamic, timeout; timeout {BLOCAGE}; size 65536; }}")
+    w("  # Compteurs de détection de balayage, par adresse source.")
+    for s in ("balayage4", "balayagelan4"):
+        w(f"  set {s} {{ type ipv4_addr; flags dynamic, timeout; timeout 2m; size 65536; }}")
+    for s in ("balayage6", "balayagelan6"):
+        w(f"  set {s} {{ type ipv6_addr; flags dynamic, timeout; timeout 2m; size 65536; }}")
+    w("")
+    w("  chain entree {")
+    w("    type filter hook input priority filter - 5; policy drop;")
+    w("    ct state established,related accept")
+    w("    ct state invalid drop")
+    w('    iif "lo" accept')
+    w("    ip saddr @bloques4 drop")
+    w("    ip6 saddr @bloques6 drop")
+    w("    # ICMP utile : erreurs (indispensables, surtout en IPv6) et ping limité.")
+    w("    ip protocol icmp icmp type { destination-unreachable, time-exceeded, parameter-problem } accept")
+    w("    ip protocol icmp icmp type echo-request limit rate 5/second accept")
+    w("    ip6 nexthdr ipv6-icmp icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, parameter-problem, nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, mld-listener-query, mld-listener-report, mld2-listener-report } accept")
+    w("    ip6 nexthdr ipv6-icmp icmpv6 type echo-request limit rate 5/second accept")
+    if m.role == "hub":
+        w("    # Conteneurs du hub vers la machine (réseaux Docker).")
+        w('    iifname { "docker0", "br-*" } accept')
+    w("    # Adresse automatique (DHCP, DHCPv6).")
+    w("    udp sport 67 udp dport 68 accept")
+    w("    udp sport 547 udp dport 546 accept")
+    if m.ssh_client:
+        fam = "ip" if ipaddress.ip_address(m.ssh_client).version == 4 else "ip6"
+        ports = ", ".join(str(x) for x in next((o[1] for o in m.ouvertures if "SSH" in o[3]), [22]))
+        w(f"    # Session SSH en cours au moment de la génération : jamais coupée (anti-blocage).")
+        w(f"    {fam} saddr {m.ssh_client} tcp dport {{ {ports} }} accept")
+    for proto, ports, source, raison in m.ouvertures:
+        w(f"    # {raison}")
+        for fam in (4, 6):
+            cond = _source(m, source, fam)
+            if cond is None:
+                continue
+            if source == "partout" and fam == 6:
+                continue  # une seule règle sans condition de famille
+            w(f"    {cond}{proto} dport {{ {', '.join(map(str, ports))} }} accept")
+    if m.pieges:
+        ports = ", ".join(map(str, m.pieges))
+        w("    # Ports pièges : aucun service n'y répond ; toute tentative depuis le réseau local est")
+        w("    # signalée (« appareil suspect »). Journal limité en débit.")
+        w(f'    ip saddr @lan4 tcp dport {{ {ports} }} limit rate 10/minute log prefix "{PREFIXE}-piege " level warn')
+        w(f"    ip saddr @lan4 tcp dport {{ {ports} }} drop")
+    w("    # Messages diffusés à tout le réseau (découverte UniFi 10001, Plex 32412/32414, LLMNR 5355,")
+    w("    # SSDP 1900…) : ils ne visent pas cette machine. Refusés sans compter comme un balayage.")
+    w("    meta pkttype { broadcast, multicast } drop")
+    for fam, ip in ((4, "ip"), (6, "ip6")):
+        connus = [a for a in m.connus if ipaddress.ip_address(a).version == fam]
+        if connus:
+            w("    # Appareils connus du réseau local (déclarés sans danger) : refusés sans alerte de balayage.")
+            w(f"    {ip} saddr {{ {', '.join(connus)} }} drop")
+    w(f"    # Balayage : plus de {BALAYAGE_PAR_MINUTE} connexions nouvelles par minute vers des ports fermés.")
+    w(f"    # Hors réseau local : blocage {BLOCAGE}. Réseau local : signalé seulement.")
+    for fam, ip, lan in ((4, "ip", "@lan4"), (6, "ip6", "@lan6")):
+        w(f"    {ip} saddr != {lan} ct state new update @balayage{fam} {{ {ip} saddr limit rate over {BALAYAGE_PAR_MINUTE}/minute burst {BALAYAGE_RAFALE} packets }} add @bloques{fam} {{ {ip} saddr }} log prefix \"{PREFIXE}-balayage \" level warn")
+        w(f"    {ip} saddr {lan} ct state new update @balayagelan{fam} {{ {ip} saddr limit rate over {BALAYAGE_PAR_MINUTE}/minute burst {BALAYAGE_RAFALE} packets }} limit rate 6/minute log prefix \"{PREFIXE}-balayage-lan \" level warn")
+    w(f'    limit rate 6/minute log prefix "{PREFIXE}-refus " level info')
+    w("  }")
+    if m.role == "hub":
+        w("")
+        w("  # Ports publiés par Docker : connexions nouvelles vers un conteneur, filtrées avant les")
+        w("  # chaînes de Docker (même rôle que DOCKER-USER). « ct original proto-dst » : port demandé")
+        w("  # par le client, avant la traduction d'adresse de Docker.")
+        w("  chain publies {")
+        w("    type filter hook forward priority filter - 5; policy accept;")
+        w("    ct state established,related accept")
+        w("    ct status dnat ip saddr @bloques4 drop")
+        for ports, source, raison in m.publies:
+            cond = _source(m, source, 4)
+            if cond is None:
+                continue
+            w(f"    # {raison}")
+            w(f"    ct status dnat {cond}meta l4proto tcp ct original proto-dst {{ {', '.join(map(str, ports))} }} accept")
+        w(f'    ct status dnat ct state new limit rate 6/minute log prefix "{PREFIXE}-refus-docker " level info')
+        w("    ct status dnat ct state new drop")
+        w("  }")
+    w("}")
+    return "\n".join(p) + "\n"
+
+
+def explication(m):
+    noms = {"lan": "réseau local", "tunnel": "tunnel WireGuard", "partout": "partout"}
+    lignes = [f"Pare-feu RTK Community ({m.role}) : tout ce qui entre est refusé, sauf :"]
+    for proto, ports, source, raison in m.ouvertures:
+        lignes.append(f"  - {proto.upper()} {', '.join(map(str, ports))} depuis {noms[source]} : {raison}")
+    if m.ssh_client:
+        lignes.append(f"  - SSH depuis {m.ssh_client} : votre session au moment de la génération")
+    lignes.append("  - ICMP utile (erreurs, ping limité), réponses aux connexions déjà établies, DHCP")
+    if m.pieges:
+        lignes.append(f"Ports pièges (réseau local, alerte « appareil suspect ») : {', '.join(map(str, m.pieges))}")
+    lignes.append(f"Balayage de ports : au-delà de {BALAYAGE_PAR_MINUTE} essais par minute, adresse bloquée {BLOCAGE} (réseau local : alerte seulement).")
+    if m.connus:
+        lignes.append("Appareils connus (refusés sans alerte de balayage) : " + ", ".join(m.connus))
+    lignes.append("Réseau local déclaré : " + ", ".join(m.lan4 + m.lan6))
+    lignes.append("Tout ce qui sort reste permis.")
+    return "\n".join(lignes)
+
+
+# --- Détection et chargement -------------------------------------------------------------------
+
+def detecter(args):
+    if args.station or (not args.hub and CONFIG_STATION.exists()):
+        import tomllib
+        path = pathlib.Path(args.station or CONFIG_STATION)
+        # Avant l'assistant, pas encore de station.toml : interface seule (8080) et SSH.
+        cfg = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return modele_station(cfg, ports_ssh(), ports_ecoutes(), client_ssh()), path
+    hub = pathlib.Path(args.hub or os.environ.get("HUB_DIR") or DOSSIER_HUB)
+    if not (hub / ".env").exists():
+        here = pathlib.Path(__file__).resolve().parent.parent.parent
+        if (here / ".env").exists():
+            hub = here
+    env = lire_env(hub / ".env")
+    if not env:
+        sys.exit(f"configuration introuvable : {hub}/.env (--hub DOSSIER ou --station FICHIER)")
+    return modele_hub(env, ports_ssh(), ports_ecoutes(), client_ssh()), hub / ".env"
+
+
+def nft(*a, entree=None):
+    return subprocess.run(["nft", *a], input=entree, capture_output=True, text=True)
+
+
+def ecrire_et_verifier(texte):
+    REGLES.parent.mkdir(parents=True, exist_ok=True)
+    tmp = REGLES.with_suffix(".nft.nouveau")
+    tmp.write_text(texte, encoding="utf-8")
+    r = nft("-c", "-f", str(tmp))
+    if r.returncode != 0:
+        tmp.unlink(missing_ok=True)
+        sys.exit("règles refusées par nft, rien n'a changé :\n" + r.stderr)
+    tmp.replace(REGLES)
+
+
+def systemctl(*a):
+    return subprocess.run(["systemctl", *a], capture_output=True, text=True)
+
+
+def cmd_appliquer(args):
+    m, _ = detecter(args)
+    ecrire_et_verifier(regles(m))
+    if args.automatique:
+        # Régénération après un changement de configuration : règles vérifiées, SSH toujours
+        # inclus ; appliquées seulement si le pare-feu est déjà gardé.
+        if systemctl("is-enabled", f"{unite_pare_feu()}.service").returncode == 0:
+            r = nft("-f", str(REGLES))
+            print("pare-feu régénéré" if r.returncode == 0 else "échec : " + r.stderr)
+        return
+    systemctl("stop", f"{UNITE_RETOUR}.timer", f"{ANCIENNE_UNITE_RETOUR}.timer")
+    systemctl("reset-failed", f"{UNITE_RETOUR}.timer", f"{UNITE_RETOUR}.service")
+    r = subprocess.run(["systemd-run", "--quiet", f"--unit={UNITE_RETOUR}", f"--on-active={RETOUR_S}",
+                        "/usr/sbin/nft", "delete", "table", "inet", TABLE], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("minuteur de retour impossible (systemd-run) : règles non appliquées, par prudence")
+    r = nft("-f", str(REGLES))
+    if r.returncode != 0:
+        systemctl("stop", f"{UNITE_RETOUR}.timer")
+        sys.exit("règles refusées : " + r.stderr)
+    print(explication(m))
+    print()
+    print(f"Règles appliquées. Retour automatique dans {RETOUR_S // 60} minutes si rien n'est confirmé.")
+    print("Ouvrez MAINTENANT une nouvelle session SSH (et la page d'administration) sans fermer celle-ci.")
+    if sys.stdin.isatty():
+        try:
+            import select
+            print("Tout fonctionne ? [o/N] ", end="", flush=True)
+            ready, _, _ = select.select([sys.stdin], [], [], RETOUR_S - 10)
+            rep = sys.stdin.readline().strip().lower() if ready else ""
+        except (OSError, ValueError):
+            rep = ""
+        if rep in ("o", "oui", "y", "yes"):
+            cmd_confirmer(args)
+        else:
+            systemctl("start", f"{UNITE_RETOUR}.service")
+            print("Pas de confirmation : règles retirées. Rien n'a changé.")
+    else:
+        print("Pour garder : rtkc-pare-feu confirmer (avant la fin du délai).")
+
+
+def cmd_confirmer(_args):
+    systemctl("stop", f"{UNITE_RETOUR}.timer", f"{ANCIENNE_UNITE_RETOUR}.timer")
+    u = unite_pare_feu()
+    systemctl("enable", f"{u}.service")
+    systemctl("enable", "--now", f"{u}-config.path", f"{u}-surveiller.timer")
+    retirer_ancienne_table()
+    print("Pare-feu gardé (et rétabli à chaque démarrage).")
+
+
+def retirer_ancienne_table():
+    """Outil renommé (table « rtkc ») sur une machine de l'ancien pare-feu : l'ancienne table
+    (« inet <ancien préfixe> ») reste chargée jusqu'au redémarrage après la reprise des unités. Une
+    fois le nouveau pare-feu gardé, elle est retirée (elle ne fait que refuser en plus). Dans le
+    dépôt, les deux tables ont le même nom : rien à faire."""
+    if TABLE != PREFIXE_ANCIEN and nft("list", "table", "inet", PREFIXE_ANCIEN).returncode == 0:
+        r = nft("delete", "table", "inet", PREFIXE_ANCIEN)
+        print(f"ancienne table inet {PREFIXE_ANCIEN} retirée" if r.returncode == 0
+              else f"ancienne table inet {PREFIXE_ANCIEN} non retirée : {r.stderr.strip()}")
+
+
+def cmd_couper(_args):
+    systemctl("stop", f"{UNITE_RETOUR}.timer", f"{ANCIENNE_UNITE_RETOUR}.timer")
+    systemctl("disable", f"{unite_pare_feu()}.service")
+    nft("delete", "table", "inet", TABLE)
+    print("Pare-feu retiré : tout ce qui entre est de nouveau accepté par la machine. Pour le remettre : rtkc-pare-feu appliquer")
+
+
+def cmd_etat(args):
+    m, src = detecter(args)
+    print(explication(m))
+    print(f"(d'après {src})")
+    r = nft("list", "table", "inet", TABLE)
+    if r.returncode != 0:
+        print("\nÉtat : AUCUN pare-feu RTKC chargé en ce moment.")
+        return
+    print("\nÉtat : pare-feu chargé" + (" et gardé au démarrage." if systemctl("is-enabled", f"{unite_pare_feu()}.service").returncode == 0 else ", mais pas encore confirmé."))
+    for fam in ("4", "6"):
+        b = nft("list", "set", "inet", TABLE, f"bloques{fam}")
+        elems = re.findall(r"([0-9a-f:.]+) timeout", b.stdout)
+        if elems:
+            print(f"Adresses bloquées (balayage) : {', '.join(elems)}")
+
+
+# --- Surveillance : journal du noyau → alertes -------------------------------------------------
+
+# Préfixes des règles générées (rtkc-…) et de celles d'avant le renommage (rtkc-…).
+LIGNE = re.compile(rf"(?:{PREFIXE}|{PREFIXE_ANCIEN})-(piege|balayage|balayage-lan) .*?SRC=([0-9a-fA-F:.]+) .*?DPT=(\d+)")
+
+
+def analyser(lignes):
+    """Regroupe les lignes du journal : {(type, source): {ports}}."""
+    vus = {}
+    for l in lignes:
+        mm = LIGNE.search(l)
+        if not mm:
+            continue
+        kind = {"piege": "piege"}.get(mm.group(1), "balayage")
+        bloque = mm.group(1) == "balayage"
+        key = (kind, mm.group(2), bloque)
+        vus.setdefault(key, set()).add(int(mm.group(3)))
+    return vus
+
+
+# Lancé par « ajouter_au_journal » avec les droits du compte qui tient le dossier : fichier ordinaire
+# seulement, aucun lien suivi. Un journal laissé à root par une version d'avant est repris au compte.
+AJOUT = """\
+import os, stat, sys
+chemin, ligne = sys.argv[1], sys.stdin.buffer.read()
+def ouvrir(chemin, options, mode):
+    f = os.open(chemin, options | os.O_NOFOLLOW | os.O_NONBLOCK, 0o640)
+    s = os.fstat(f)
+    if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1:
+        raise OSError("pas un fichier ordinaire : " + chemin)
+    return os.fdopen(f, mode)
+try:
+    with ouvrir(chemin, os.O_WRONLY | os.O_APPEND | os.O_CREAT, "ab") as f:
+        f.write(ligne)
+except PermissionError:
+    with ouvrir(chemin, os.O_RDONLY, "rb") as f:
+        ligne = f.read() + ligne
+    if os.path.lexists(chemin + ".tmp"):
+        os.unlink(chemin + ".tmp")
+    with ouvrir(chemin + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, "wb") as f:
+        f.write(ligne)
+    os.replace(chemin + ".tmp", chemin)
+"""
+
+
+def ajouter_au_journal(journal, ligne):
+    """Ajoute une ligne au journal de la Station. Son dossier est au compte de la Station : root n'y
+    écrit jamais lui-même, l'ajout se fait avec les seuls droits de ce compte."""
+    droits = {}
+    if os.geteuid() == 0:
+        compte = pwd.getpwuid(journal.parent.stat().st_uid)
+        droits = {"user": compte.pw_uid, "group": compte.pw_gid, "extra_groups": []}
+    r = subprocess.run([sys.executable, "-I", "-c", AJOUT, str(journal.absolute())], input=ligne.encode(),
+                       capture_output=True, timeout=30, cwd="/", **droits)
+    if r.returncode != 0:
+        raise OSError((r.stderr.decode(errors="replace").strip().splitlines() or ["échec"])[-1])
+
+
+def cmd_surveiller(args):
+    try:
+        out = subprocess.run(["journalctl", "-k", "--since", "-2min", "-o", "cat", "--no-pager"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return
+    vus = analyser(out.splitlines())
+    if not vus:
+        return
+    deja = {}
+    try:
+        deja = json.loads(ETAT_SURVEILLANCE.read_text())
+    except (OSError, ValueError):
+        pass
+    now = time.time()
+    deja = {k: t for k, t in deja.items() if now - t < 3600}
+    m, src = detecter(args)
+    for (kind, ip, bloque), ports in vus.items():
+        cle = f"{kind}:{ip}"
+        if cle in deja:
+            continue
+        deja[cle] = now
+        at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        p = ",".join(map(str, sorted(ports)))
+        if m.role == "hub":
+            env = lire_env(src)
+            body = json.dumps({"kind": kind, "src": ip, "ports": p, "at": at, "blocked": bloque}).encode()
+            port = (env.get("HUB_HTTP_BIND") or f"127.0.0.1:{env.get('HUB_HTTP_PORT') or 80}").rsplit(":", 1)[-1]
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/host/security-event", data=body,
+                                         headers={"content-type": "application/json", "x-host-token": env.get("HOST_AGENT_TOKEN", "")})
+            try:
+                urllib.request.urlopen(req, timeout=10).read()
+            except OSError as e:
+                print(f"alerte non transmise au hub : {e}", file=sys.stderr)
+        else:
+            titre = "Appareil suspect sur le réseau local" if kind == "piege" else "Balayage de ports"
+            entree = {
+                "id": f"securite-{int(now * 1000)}", "at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "subject": "securite", "from": None, "level": "warn" if kind == "balayage" else "crit",
+                "title": titre, "reason": f"{ip} a tenté le(s) port(s) {p} ({at})" + (" ; adresse bloquée une heure" if bloque else ""),
+                "cause": "un appareil de votre réseau est peut-être compromis" if kind == "piege" or not bloque else "un robot d'internet qui cherche des services ouverts",
+                "todo": "identifiez l'appareil à cette adresse (liste des appareils de la box) et isolez-le s'il n'est pas à vous" if kind == "piege" or not bloque else "rien si l'adresse est bloquée ; vérifiez qu'aucun port n'est redirigé vers la station sur la box",
+                "link": None,
+            }
+            try:
+                ajouter_au_journal(src.parent / "journal-etats.jsonl", json.dumps(entree, ensure_ascii=False) + "\n")
+            except (OSError, KeyError, subprocess.SubprocessError) as e:
+                print(f"Diagnostics non écrit : {e}", file=sys.stderr)
+    ETAT_SURVEILLANCE.parent.mkdir(parents=True, exist_ok=True)
+    ETAT_SURVEILLANCE.write_text(json.dumps(deja))
+
+
+# --- Installation ------------------------------------------------------------------------------
+
+UNITES = {
+    "rtkc-pare-feu.service": """[Unit]
+Description=RTKC : pare-feu (nftables, généré depuis la configuration)
+After=network-pre.target
+Before=network.target docker.service
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f {regles}
+ExecStop=/usr/sbin/nft delete table inet rtkc
+[Install]
+WantedBy=multi-user.target
+Alias=rtkc-pare-feu.service
+""",
+    "rtkc-pare-feu-config.path": """[Unit]
+Description=RTKC : régénère le pare-feu quand la configuration change
+[Path]
+PathChanged={config}
+[Install]
+WantedBy=multi-user.target
+Alias=rtkc-pare-feu-config.path
+""",
+    "rtkc-pare-feu-config.service": """[Unit]
+Description=RTKC : régénération du pare-feu
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rtkc-pare-feu {option} appliquer --automatique
+""",
+    "rtkc-pare-feu-surveiller.service": """[Unit]
+Description=RTKC : balayages et ports pièges (journal du noyau)
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rtkc-pare-feu {option} surveiller
+""",
+    "rtkc-pare-feu-surveiller.timer": """[Unit]
+Description=RTKC : surveillance du pare-feu chaque minute
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target
+Alias=rtkc-pare-feu-surveiller.timer
+""",
+}
+# Anciennes unités (d'avant le renommage), retirées par « installer » au profit des nouvelles, dans
+# le dépôt comme dans l'outil renommé (copie publiée, paquet rtkc-station : PREFIXE_ANCIEN y reste).
+# Dans l'outil renommé, les lignes « Alias= » deviennent l'alias de soi-même (retirées à la pose) et
+# l'outil n'est jamais remplacé par un lien vers lui-même (« Too many levels of symbolic links »).
+ANCIENNES_UNITES = {nom: a for nom in UNITES if (a := nom.replace("rtkc-", f"{PREFIXE_ANCIEN}-", 1)) != nom}
+ANCIEN_SERVICE = f"{PREFIXE_ANCIEN}-pare-feu.service"
+# Unités activées quand le pare-feu est gardé (cmd_confirmer).
+UNITES_ACTIVEES = ("rtkc-pare-feu.service", "rtkc-pare-feu-config.path", "rtkc-pare-feu-surveiller.timer")
+
+
+def poser_unites(src, option, dossier=None, ctl=None, reprise=True):
+    """Pose les unités rtkc-pare-feu* (avec Alias= de l'ancien nom). Une installation d'avant le
+    renommage (fichiers rtkc-pare-feu*) est reprise : l'état activé ou non est relevé, les
+    anciennes unités sont désactivées et leurs fichiers retirés, puis les nouvelles sont activées
+    s'il l'était. Rend vrai si le pare-feu était gardé par les anciennes unités."""
+    dossier = pathlib.Path(dossier or DOSSIER_UNITES)
+    ctl = ctl or systemctl
+    # reprise=False (« installer --sans-reprise », voie A de la Station) : les anciennes unités restent
+    # telles quelles, l'ancien pare-feu reste gardé tant que le nouveau n'est pas confirmé ; celui qui
+    # appelle les retire lui-même ensuite.
+    anciennes = [a for a in ANCIENNES_UNITES.values()
+                 if reprise and (dossier / a).is_file() and not (dossier / a).is_symlink()]
+    gardee = bool(anciennes) and ctl("is-enabled", ANCIEN_SERVICE).returncode == 0
+    if anciennes:
+        ctl("disable", *[a for a in anciennes if a.endswith((".path", ".timer")) or a == ANCIEN_SERVICE])
+        for a in anciennes:
+            (dossier / a).unlink()
+    for nom, texte in UNITES.items():
+        texte = "".join(ligne for ligne in texte.splitlines(keepends=True) if ligne.strip() != f"Alias={nom}")
+        (dossier / nom).write_text(texte.format(config=src, option=option, regles=REGLES), encoding="utf-8")
+    ctl("daemon-reload")
+    if gardee:
+        ctl("enable", "rtkc-pare-feu.service")
+        ctl("enable", "--now", "rtkc-pare-feu-config.path", "rtkc-pare-feu-surveiller.timer")
+    return gardee
+
+
+def poser_outil(dossier="/usr/local/sbin"):
+    """Renommage rtkc (docs/renommage-rtkc.md) : l'outil est posé sous son nouveau nom
+    rtkc-pare-feu ; l'ancien nom rtkc-pare-feu devient un lien vers lui (commandes, scripts et
+    services déjà en place continuent de marcher). Rend le chemin de l'outil."""
+    dossier = pathlib.Path(dossier)
+    outil, ancien = dossier / "rtkc-pare-feu", dossier / "rtkc-pare-feu"
+    source = pathlib.Path(__file__).resolve()
+    if not (outil.exists() and source == outil.resolve()):
+        tmp = dossier / ".rtkc-pare-feu.tmp"
+        shutil.copy2(source, tmp)
+        os.chmod(tmp, 0o755)
+        os.replace(tmp, outil)
+    if ancien != outil and not (ancien.is_symlink() and os.readlink(ancien) == outil.name):
+        lien = dossier / ".rtkc-pare-feu.lien"
+        if lien.is_symlink() or lien.exists():
+            lien.unlink()
+        lien.symlink_to(outil.name)
+        os.replace(lien, ancien)
+    return outil
+
+
+def cmd_installer(args):
+    _, src = detecter(args)
+    option = f"--station {src}" if args.station or src.name == "station.toml" else f"--hub {src.parent}"
+    if shutil.which("nft") is None:
+        subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", "nftables"], check=False)
+    poser_outil()
+    if poser_unites(src, option, reprise=not args.sans_reprise):
+        print("services repris sous leur nouveau nom (rtkc-pare-feu*), toujours gardés au démarrage")
+    print("outil installé : /usr/local/sbin/rtkc-pare-feu (ancien nom rtkc-pare-feu : lien)")
+    if args.sans_appliquer:
+        print("pare-feu NON appliqué (installation sans terminal) : sudo rtkc-pare-feu appliquer")
+        return
+    cmd_appliquer(args)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Pare-feu RTKC (nftables)")
+    ap.add_argument("--hub")
+    ap.add_argument("--station")
+    ap.add_argument("commande", choices=["etat", "appliquer", "confirmer", "couper", "generer", "surveiller", "installer"])
+    ap.add_argument("--automatique", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--sans-appliquer", action="store_true", help="installer : poser l'outil sans appliquer")
+    ap.add_argument("--sans-reprise", action="store_true",
+                    help="installer : ne pas reprendre les anciennes unités (l'ancien pare-feu reste gardé)")
+    args = ap.parse_args(argv)
+    if args.commande == "generer":
+        m, _ = detecter(args)
+        sys.stdout.write(regles(m))
+        return
+    if os.geteuid() != 0 and args.commande not in ("etat",):
+        sys.exit("à lancer avec sudo")
+    {"etat": cmd_etat, "appliquer": cmd_appliquer, "confirmer": cmd_confirmer, "couper": cmd_couper,
+     "surveiller": cmd_surveiller, "installer": cmd_installer}[args.commande](args)
+
+
+if __name__ == "__main__":
+    main()

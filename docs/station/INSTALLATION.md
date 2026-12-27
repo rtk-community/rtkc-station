@@ -158,10 +158,10 @@ SHA-256 du paquet. Signature absente ou fausse : il s'arrête, rien n'est instal
 manque, le script le dit. `bash install.sh --verifier <archive>` fait cette vérification seule,
 sans rien installer, sur un paquet déjà téléchargé
 ([marche à suivre](../publication.md#5-vérifier-un-paquet-téléchargé)). Sauf avec `--sans-pare-feu`, il
-télécharge aussi l'outil du pare-feu de la machine, à une révision figée du dépôt du hub (jamais sa
-branche `main`), et vérifie son empreinte SHA-256, écrite dans le script, avant de le lancer ; une
-empreinte fausse ou un téléchargement impossible arrêtent l'installation avant qu'elle ne touche au
-système.
+pose aussi le pare-feu de la machine. Son outil est livré dans le paquet signé et n'est jamais
+téléchargé à part : avec `--binary`, l'installation se fait donc sans Internet, en gardant
+`rtkc-pare-feu` à côté du script, qui vérifie son empreinte SHA-256. Un outil absent ou différent
+arrête l'installation avant qu'elle ne touche au système.
 Il crée le compte système `rtkc` (groupe `dialout`, rien d'autre), les dossiers
 `/etc/rtkc-station` (configuration, mots de passe en `secrets/`, mode 0600) et
 `/var/lib/rtkc-station`, et le service `rtkc-station` durci (système de fichiers en

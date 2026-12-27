@@ -40,8 +40,8 @@ vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi 
 Le script télécharge le programme, un fichier statique, et vérifie son empreinte SHA-256. Il
 crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
 `/var/lib/rtkc-station`, et un service systemd durci. Il pose aussi un pare-feu de la machine : son
-outil est pris à une révision figée du dépôt du hub, et son empreinte SHA-256, écrite dans le script,
-est vérifiée avant de le lancer ; sinon l'installation s'arrête avant de toucher au système.
+outil est livré dans le paquet signé, jamais téléchargé à part. S'il manque ou s'il est différent,
+l'installation s'arrête avant de toucher au système.
 
 | Option | Effet |
 | --- | --- |
@@ -125,9 +125,9 @@ and also require it on your local network.
 
 The script downloads the program, a static file, and checks its SHA-256 hash. It creates the
 `rtkc` system account, the `/etc/rtkc-station` and `/var/lib/rtkc-station` folders,
-and a hardened systemd service. It also sets up a firewall on the machine: its tool is taken at a
-fixed revision of the hub repository, and its SHA-256 hash, written in the script, is checked before
-it runs; otherwise the installation stops before changing anything on the system.
+and a hardened systemd service. It also sets up a firewall on the machine: its tool ships in
+the signed package and is never downloaded separately. If it is missing or different, the
+installation stops before touching the system.
 
 | Option | Effect |
 | --- | --- |

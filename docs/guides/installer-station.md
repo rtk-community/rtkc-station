@@ -68,8 +68,7 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    trouve rien (voir « Adresse de téléchargement », plus bas).
 
    Le script télécharge le paquet publié pour votre machine, dont il vérifie la signature et
-   l'empreinte, puis l'outil du pare-feu, dont il vérifie l'empreinte (sauf avec
-   `--sans-pare-feu`). Il crée un compte système `rtkc` sans privilège, les dossiers
+   l'empreinte. Ce paquet contient aussi l'outil du pare-feu. Il crée un compte système `rtkc` sans privilège, les dossiers
    `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par

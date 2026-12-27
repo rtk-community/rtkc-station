@@ -2,10 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # RTKC Station, image système : essai de tout ce qui ne demande ni Debian arm64 ni vraie carte.
 #
-#   sudo essai-local.sh <paquet rtkc-station-c-….tar.gz de cette machine> <rtkc-pare-feu>
+#   sudo essai-local.sh <paquet rtkc-station-c-….tar.gz de cette machine>
 #
-# <rtkc-pare-feu> : l'outil du pare-feu (deploy/pare-feu du dépôt du hub), à la révision écrite dans
-# deploy/station/install.sh ; son empreinte est vérifiée ici. Aucun téléchargement.
+# L'outil du pare-feu est celui du dépôt (deploy/pare-feu). Aucun téléchargement.
 #
 # Rien n'est écrit dans la machine d'essai : tout va dans des couches jetables (overlayfs) posées
 # sur « / ». Étapes : lecture de rtkc-station.txt ; installation par install.sh --image, réglages,
@@ -16,11 +15,9 @@ set -uo pipefail
 ICI="$(cd "$(dirname "$0")" && pwd)"
 DEPOT="$(cd "$ICI/../../.." && pwd)"
 PAQUET="$(readlink -f "${1:?paquet de la Station pour cette machine}")"
-PARE_FEU="$(readlink -f "${2:?outil rtkc-pare-feu}")"
 # shellcheck source=deploy/station/image/commun.sh
 . "$ICI/commun.sh"
 [ "$(id -u)" = 0 ] || mourir "root nécessaire (overlayfs, chroot)"
-echo "$(sed -n 's/^FW_SHA256=//p' "$DEPOT/deploy/station/install.sh")  $PARE_FEU" | sha256sum -c --quiet || mourir "outil du pare-feu inattendu"
 T="$(mktemp -d)"
 
 ECHECS=0; CONTROLES=0
@@ -79,11 +76,11 @@ done
 rm -f "$R"/etc/systemd/system/*.wants/{ssh.s*,apt-daily*,getty*} "$R/etc/ssh/sshd_config.d/"*
 
 monter_chroot "$R"
-( set -e; installer_station "$R" "$PAQUET" "$DEPOT/deploy/station/install.sh" "$PARE_FEU" ) > "$T/installation.log" 2>&1
+( set -e; installer_station "$R" "$PAQUET" "$DEPOT/deploy/station/install.sh" ) > "$T/installation.log" 2>&1
 rc=$?
 si '[ $rc = 0 ] && grep -q "Image système : Station installée et activée" "$T/installation.log"' "install.sh --image dans l'arborescence"
 si '! grep -qi "téléchargement" "$T/installation.log"' "install.sh --image : aucun téléchargement de la Station"
-( set -e; installer_station "$R" "$PAQUET" "$DEPOT/deploy/station/install.sh" "$PARE_FEU" ) > "$T/seconde.log" 2>&1
+( set -e; installer_station "$R" "$PAQUET" "$DEPOT/deploy/station/install.sh" ) > "$T/seconde.log" 2>&1
 rc=$?
 si '[ $rc != 0 ] && grep -q "déjà installée" "$T/seconde.log"' "install.sh --image refusé sur une Station déjà installée"
 rm -rf "$R/tmp/rtkc-paquet"

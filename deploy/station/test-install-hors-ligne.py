@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Installation complète de la Station sans réseau, pare-feu compris, puis alertes du pare-feu.
+
+Le vrai install.sh, avec les fichiers d'un paquet et --binary, est lancé en root dans un système
+jetable : couche en mémoire posée sur « / » (overlayfs), espace réseau privé sans sortie, comptes et
+unités écrits dans la couche. Rien n'est installé sur la machine d'essai. Seuls systemctl (il note ce
+qu'on lui demande), journalctl et curl (il note chaque appel) sont remplacés. Tout est effacé à la fin.
+
+À lancer en root (sinon l'essai échoue, il n'est pas sauté) :
+    sudo python3 -I deploy/station/test-install-hors-ligne.py <rtkc-station>"""
+import hashlib
+import json
+import os
+import pathlib
+import pwd
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+DEDANS = "RTKC_ESSAI_HORS_LIGNE"
+PAQUET = pathlib.Path("/tmp/paquet")
+ETC = pathlib.Path("/etc/rtkc-station")
+OUTIL = pathlib.Path("/usr/local/sbin/rtkc-pare-feu")
+FAUX = {
+    "systemctl": r"""#!/bin/bash
+S=/tmp/services; c=$1; shift; echo "$c $*" >> /tmp/appels
+for u in "$@"; do case "$u" in -*) continue ;; esac; u=${u%.service}
+  case "$c" in
+    is-*) [ -e "$S/$u" ] || exit 1 ;;
+    enable) : > "$S/$u" ;;
+    disable) rm -f -- "$S/$u" ;;
+  esac
+done
+exit 0
+""",
+    "journalctl": "#!/bin/sh\ncat /tmp/journal-noyau 2>/dev/null\nexit 0\n",
+    "curl": "#!/bin/sh\necho \"$*\" >> /tmp/telechargements\nexit 7\n",
+}
+
+
+def monter(*a):
+    subprocess.run(["mount", *a], check=True)
+
+
+def preparer():
+    """Dans les espaces privés : le système jetable, puis la suite de l'essai dedans (chroot)."""
+    t = pathlib.Path(sys.argv[2])
+    programme, depot = pathlib.Path(sys.argv[1]).resolve(), pathlib.Path(__file__).resolve().parents[2]
+    subprocess.run(["mount", "--make-rprivate", "/"], check=True)
+    monter("-t", "tmpfs", "tmpfs", str(t))
+    for d in ("haut", "travail", "racine"):
+        (t / d).mkdir()
+    t.chmod(0o755)
+    r = t / "racine"
+    monter("-t", "overlay", "overlay", "-o", f"lowerdir=/,upperdir={t}/haut,workdir={t}/travail", str(r))
+    monter("--rbind", "/dev", str(r / "dev"))
+    monter("-t", "proc", "proc", str(r / "proc"))
+    for d in ("tmp", "run", "etc/rtkc", "etc/rtkc-station", "var/lib/rtkc", "var/lib/rtkc-station", "usr/local"):
+        (r / d).mkdir(parents=True, exist_ok=True)
+        monter("-t", "tmpfs", "tmpfs", str(r / d))
+        (r / d).chmod(0o1777 if d == "tmp" else 0o755)
+    for d in ("run/systemd/system", "usr/local/bin", "usr/local/sbin", "etc/systemd/system", "tmp/services", "tmp/paquet"):
+        (r / d).mkdir(parents=True, exist_ok=True)
+    p = r / "tmp/paquet"
+    for f in ("deploy/station/install.sh", "deploy/station/station-launcher.sh", "deploy/station/rtkc-station.service",
+              "deploy/pare-feu/rtkc-pare-feu"):
+        shutil.copy2(depot / f, p)
+    shutil.copy2(programme, p / "rtkc-station")
+    shutil.copy2(__file__, r / "tmp/essai.py")
+    for nom, texte in FAUX.items():
+        (r / "usr/local/bin" / nom).write_text(texte)
+        (r / "usr/local/bin" / nom).chmod(0o755)
+    env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/root",
+           DEDANS: "installe"}
+    sys.exit(subprocess.run(["chroot", str(r), "python3", "-I", "/tmp/essai.py"], env=env).returncode)
+
+
+def installer(*options):
+    return subprocess.run(["bash", str(PAQUET / "install.sh"), "--binary", str(PAQUET / "rtkc-station"), "--yes", *options],
+                          cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+
+
+class HorsLigne(unittest.TestCase):
+    """Ordre des essais : refus d'abord (rien n'est posé), puis installation, puis surveillance."""
+
+    @classmethod
+    def setUpClass(cls):
+        for ip in ("192.0.2.1", "1.1.1.1"):
+            with socket.socket() as s:
+                s.settimeout(2)
+                assert s.connect_ex((ip, 443)) != 0, "réseau joignable : essai refusé"
+
+    def rien_telecharge(self):
+        self.assertFalse(pathlib.Path("/tmp/telechargements").exists(), "aucun téléchargement")
+
+    def test_1_outil_absent_ou_different(self):
+        outil, garde = PAQUET / "rtkc-pare-feu", pathlib.Path("/tmp/garde")
+        shutil.move(outil, garde)
+        self.addCleanup(shutil.move, garde, outil)
+        for texte, dit in ((None, "outil du pare-feu introuvable"), ("#!/bin/sh\n", "outil du pare-feu refusé")):
+            if texte:
+                outil.write_text(texte)
+            p = installer()
+            self.assertNotEqual(p.returncode, 0, p.stdout)
+            self.assertIn(dit, p.stderr)
+            self.assertFalse(pathlib.Path("/usr/local/bin/rtkc-station").exists() or OUTIL.exists() or list(ETC.iterdir()))
+            self.assertRaises(KeyError, pwd.getpwnam, "rtkc")
+        self.rien_telecharge()
+
+    def test_2_installation_complete(self):
+        p = installer()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.rien_telecharge()
+        self.assertIn("en service", p.stdout)
+        attendu = hashlib.sha256((PAQUET / "rtkc-pare-feu").read_bytes()).hexdigest()
+        self.assertEqual(hashlib.sha256(OUTIL.read_bytes()).hexdigest(), attendu, "outil du paquet posé")
+        s = OUTIL.stat()
+        self.assertEqual((s.st_uid, stat.S_IMODE(s.st_mode)), (0, 0o755))
+        for u in ("rtkc-station.service", "rtkc-pare-feu.service", "rtkc-pare-feu-surveiller.timer"):
+            self.assertTrue((pathlib.Path("/etc/systemd/system") / u).is_file(), u)
+        self.assertEqual(ETC.stat().st_uid, pwd.getpwnam("rtkc").pw_uid)
+        appels = pathlib.Path("/tmp/appels").read_text().splitlines()
+        self.assertIn("restart rtkc-station", appels)
+
+    def test_3_station_en_marche(self):
+        """Le service posé démarre sous son compte et répond ; il crée ses réglages."""
+        unite = pathlib.Path("/etc/systemd/system/rtkc-station.service").read_text()
+        lancement = next(l for l in unite.splitlines() if l.startswith("ExecStart=")).split("=", 1)[1].split()
+        with open("/tmp/station.log", "wb") as journal:
+            p = subprocess.Popen(["runuser", "-u", "rtkc", "--", "env", f"STATION_CONFIG={ETC}/station.toml", "STATION_LISTEN=127.0.0.1:8080",
+                                  "STATION_BASE_DIR=/var/lib/rtkc-station", *lancement], cwd="/", stdout=journal, stderr=journal)
+        try:
+            fin = time.monotonic() + 60
+            while True:
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=5) as rep:
+                        self.assertEqual(rep.status, 200)
+                    break
+                except OSError:
+                    self.assertTrue(p.poll() is None and time.monotonic() < fin, pathlib.Path("/tmp/station.log").read_text())
+                    time.sleep(.1)
+        finally:
+            p.terminate()
+            p.wait(timeout=60)
+        self.assertTrue((ETC / "station.toml").is_file())
+
+    def test_4_mise_a_jour_garde_le_pare_feu(self):
+        """Pare-feu déjà gardé : règles renouvelées sans question ni réseau, réglages inchangés."""
+        subprocess.run(["systemctl", "enable", "rtkc-pare-feu.service"], check=True)
+        reglages = (ETC / "station.toml").read_bytes()
+        p = installer()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("déjà en service, gardé", p.stdout)
+        self.assertNotIn("non renouvelé", p.stderr)
+        self.assertEqual((ETC / "station.toml").read_bytes(), reglages)
+        chargees = subprocess.run(["nft", "list", "table", "inet", "rtkc"], capture_output=True, text=True)
+        self.assertIn("policy drop", chargees.stdout, chargees.stderr)
+        self.rien_telecharge()
+
+    def test_5_alertes_du_pare_feu(self):
+        """L'alerte va dans le journal de la Station, au compte de la Station, jamais ailleurs."""
+        journal, ailleurs = ETC / "journal-etats.jsonl", pathlib.Path("/tmp/ailleurs")
+        journal.unlink(missing_ok=True)
+        pathlib.Path("/tmp/journal-noyau").write_text(
+            "rtkc-balayage-lan IN=eth0 OUT= SRC=192.0.2.70 DST=192.0.2.7 PROTO=TCP SPT=1 DPT=21 SYN\n")
+
+        def surveiller():
+            # État neuf à chaque passage : une adresse déjà signalée se tait pendant une heure.
+            pathlib.Path("/var/lib/rtkc/pare-feu-surveillance.json").unlink(missing_ok=True)
+            p = subprocess.run([str(OUTIL), "--station", str(ETC / "station.toml"), "surveiller"], capture_output=True,
+                               text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+
+        for existe in (True, False):
+            if existe:
+                ailleurs.write_text("autre\n")
+            journal.symlink_to(ailleurs)
+            surveiller()
+            self.assertEqual(ailleurs.read_text() if ailleurs.exists() else None, "autre\n" if existe else None)
+            journal.unlink()
+            ailleurs.unlink(missing_ok=True)
+        surveiller()
+        self.assertIn("192.0.2.70", json.loads(journal.read_text())["reason"])
+        self.assertEqual(journal.stat().st_uid, pwd.getpwnam("rtkc").pw_uid)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    if os.geteuid() != 0:
+        sys.exit("à lancer avec sudo : système jetable (montages, comptes)")
+    shutil.which("nft") or sys.exit("nft absent (paquet nftables)")
+    with tempfile.TemporaryDirectory() as t:
+        env = {**os.environ, DEDANS: "prepare"}
+        sys.exit(subprocess.run(["unshare", "--mount", "--net", "--pid", "--fork", sys.executable, "-I", __file__, sys.argv[1], t],
+                                env=env).returncode)
+
+
+if os.environ.get(DEDANS) == "prepare":
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    preparer()
+elif os.environ.get(DEDANS) == "installe":
+    unittest.main(verbosity=2, failfast=True)
+else:
+    main()

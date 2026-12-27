@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Contrats 13, 20 et 21 synchronisés depuis dc812b686a769f154638c9f2d610bfe948bc1ebe
+# Outil du pare-feu (deploy/pare-feu) synchronisé depuis 4c36a84da01cc82ec07ab19b81228428de9a0744
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1160,6 +1161,7 @@ d3c38e55c78f5b0f28009fddba4834ec503278936a5986032424c9bd2d23aa46  c_port/vigie/p
 cf1c15278b01ec5ad80f158ab816c6f72aad8f02243a36ad3a88ea4f0327b0a8  c_port/vigie/polices/README.md
 34f93c8533c8682b51adad0dcb4b9442b993a5f2023cac9a1275254762ddab07  c_port/vigie/vigie_fichiers.h
 5e06e2c96d839bbc4464f930600b23650cc575a789c1d7bdaef476232e1f8716  deny.toml
+bebed7a1fb78243c732d402fbb9d118b797666e9916b970ab9db210b74264564  deploy/pare-feu/rtkc-pare-feu
 5c0579504f181c392fd1be6b63850e92c5cb8a74fb8231e167dd036ec617a989  deploy/station/conteneur/README.md
 6b7ffa3205a841b040bb501cdd4d0132bdcc0f83034e1f67e335b67b8416e383  deploy/station/conteneur/start-station.sh
 5c60404c4c59f992588bab942cd59c21b38e9fdfa0b1cb4c435f0fc0a0334629  deploy/station/conteneur/station.env.example

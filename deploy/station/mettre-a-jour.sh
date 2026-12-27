@@ -31,9 +31,9 @@
 # démarrer (code 78 en boucle ; constat du 11/11 avant la mise à jour du poste d’essai).
 #
 # Options (aucune par défaut) :
-#   --sans-pare-feu   transmis à install.sh : le pare-feu de la machine n'est ni téléchargé, ni
-#                     posé, ni régénéré pendant la mise à jour (sans l'option, install.sh le pose
-#                     comme à une installation : outil téléchargé, règles appliquées, question
+#   --sans-pare-feu   transmis à install.sh : le pare-feu de la machine n'est ni posé,
+#                     ni régénéré pendant la mise à jour (sans l'option, install.sh le pose comme à
+#                     une installation : outil livré dans le paquet, règles appliquées, question
 #                     « Tout fonctionne ? » au terminal, retour en 2 min sans réponse).
 #   --sans-reprise    transmis à install.sh. Pour une Station installée à côté d'une ancienne
 #                     installation (dossiers ou service à l'ancien nom encore présents, ancienne

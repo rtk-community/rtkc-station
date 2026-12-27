@@ -61,7 +61,8 @@
 #                              neuve, sans question ; services activés mais jamais démarrés ici,
 #                              pare-feu posé sans être appliqué
 #
-# Ce que fait le script, sans rien télécharger d'autre que la station elle-même :
+# Ce que fait le script, sans rien télécharger d'autre que la station elle-même (rien du tout avec
+# --binary) :
 #   1. vérifications : root, systemd, architecture, heure synchronisée ;
 #   2. binaire statique (musl) de la version publiée : signature Ed25519 de SHA256SUMS vérifiée
 #      avec la clé de publication écrite dans ce script (CLE_PUBLICATION), puis empreinte SHA-256
@@ -982,29 +983,41 @@ fi
 say "$("$TMP/$BIN" --version)"
 
 # --- outil du pare-feu : début (deploy/station/test-pare-feu-empreinte.py) ---
-# Outil du pare-feu de la machine (deploy/pare-feu du dépôt du hub), lancé en root à l'étape 5 bis :
-# pris à une révision figée, jamais à la branche main, et son empreinte SHA-256, écrite ici, est
-# vérifiée avant toute exécution. Téléchargé et vérifié dès maintenant : une empreinte fausse ou un
-# téléchargement impossible arrête l'installation avant qu'elle ne touche au système (rien n'est
-# exécuté). Copie à côté de ce script (arbre du dépôt du hub) : prise telle quelle, elle vient de la
-# même source que ce script. Relever la révision : nouvelle révision et nouvelle empreinte ensemble.
-FW_REV=acef5ee9d8d6a52323c67777b4a75afa8d135691
-FW_SHA256=d533e3525c38c1e343447819a7b3c085ba7082d03af176d30fc1d392b07c7630
-FW_URL="https://github.com/rtk-community/rtkc-hub/raw/$FW_REV/deploy/pare-feu/rtkc-pare-feu"
+# Outil du pare-feu de la machine, lancé en root à l'étape 5 bis. Il est livré avec la Station et
+# n'est jamais téléchargé à part : c'est la copie deploy/pare-feu/rtkc-pare-feu, prise au dépôt du hub.
+#   - version publiée installée en ligne : celui du paquet dont la signature vient d'être vérifiée ;
+#   - sinon (--binary, --from-source) : à côté du programme donné, à côté de ce script, ou dans l'arbre
+#     des sources, avec l'empreinte SHA-256 écrite ici.
+# Contrôlé dès maintenant : un outil absent ou différent arrête l'installation avant qu'elle ne touche
+# au système (rien n'est exécuté). Nouvelle copie de l'outil : FW_SHA256 ici et sa ligne dans EXPORT
+# changent avec elle (docs/publication.md, « Outil du pare-feu »).
+FW_SHA256=bebed7a1fb78243c732d402fbb9d118b797666e9916b970ab9db210b74264564
+FW_EN_PLACE=/usr/local/sbin/rtkc-pare-feu
 pare_feu_empreinte_ok() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$FW_SHA256" ]; }
 FW_TOOL=""
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
-  FW_TOOL="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo .)/../pare-feu/rtkc-pare-feu"
-  if [ ! -f "$FW_TOOL" ]; then
-    FW_TOOL="$TMP/rtkc-pare-feu"
-    command -v curl >/dev/null || die "curl requis pour l'outil du pare-feu (ou --sans-pare-feu)"
-    say "Téléchargement de l'outil du pare-feu (révision ${FW_REV:0:12})"
-    fetch "$FW_URL" "$FW_TOOL" \
-      || die "outil du pare-feu introuvable ($FW_URL) : rien n'est installé ; réessayez, ou --sans-pare-feu"
-    if ! pare_feu_empreinte_ok "$FW_TOOL"; then
-      rm -f -- "$FW_TOOL"
-      die "outil du pare-feu refusé : empreinte SHA-256 différente de celle attendue ($FW_SHA256) ; rien n'est exécuté ni installé"
-    fi
+  if [ -n "${PAQUET_VERIFIE:-}" ]; then
+    if [ -f "$PAQUET_VERIFIE/rtkc-pare-feu" ]; then FW_TOOL="$PAQUET_VERIFIE/rtkc-pare-feu"; fi
+  else
+    ici="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo .)"
+    for f in ${BINARY:+"$(dirname -- "$BINARY")/rtkc-pare-feu"} "$ici/rtkc-pare-feu" \
+             "$ici/../pare-feu/rtkc-pare-feu" "$TMP/src/deploy/pare-feu/rtkc-pare-feu"; do
+      [ -f "$f" ] || continue
+      # Copie privée d'abord : ce qui est contrôlé est ce qui sera lancé.
+      FW_TOOL="$TMP/rtkc-pare-feu"
+      cp -- "$f" "$FW_TOOL" || die "outil du pare-feu illisible ($f) : rien n'est installé"
+      if ! pare_feu_empreinte_ok "$FW_TOOL"; then
+        rm -f -- "$FW_TOOL"
+        die "outil du pare-feu refusé ($f) : empreinte SHA-256 différente de celle attendue ($FW_SHA256) ; rien n'est exécuté ni installé. Prendre install.sh et rtkc-pare-feu dans le même paquet"
+      fi
+      break
+    done
+  fi
+  if [ -z "$FW_TOOL" ]; then
+    # Paquet d'avant cette livraison : un pare-feu déjà posé reste comme il est.
+    [ -x "$FW_EN_PLACE" ] \
+      || die "outil du pare-feu introuvable : rien n'est installé. Il est dans le paquet de la Station (fichier rtkc-pare-feu, à garder à côté de install.sh), sauf dans les versions 1.0.0-rc.1 et 1.0.0-rc.2, qui s'installent avec l'install.sh de leur propre paquet ; ou --sans-pare-feu"
+    warn "ce paquet ne contient pas l'outil du pare-feu : celui de la machine reste comme il est"
   fi
 fi
 # --- outil du pare-feu : fin ---
@@ -1431,7 +1444,7 @@ ancienne_station_terminer
 # --- 5 bis. Pare-feu de la machine (nftables, deploy/pare-feu) ----------------------------------
 # Généré depuis station.toml (interface, sorties locales, SNMP) et régénéré quand il change.
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
-  # Outil pris et vérifié à l'étape 2 (révision figée, empreinte SHA-256).
+  # Outil pris et vérifié à l'étape 2 (paquet signé ou empreinte SHA-256).
   if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
     if systemctl is-enabled --quiet rtkc-pare-feu.service 2>/dev/null; then
       # Déjà gardé (mise à jour, image système) : outil et règles renouvelés, SSH toujours compris,
@@ -1449,8 +1462,8 @@ if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstal
       python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer \
         || { [ "${IMAGE:-0}" = 0 ] || die "--image : outil du pare-feu non installé"; warn "outil du pare-feu non installé"; }
     fi
-  else
-    warn "pare-feu non posé (python3 ou l'outil manquent)"
+  elif [ -n "$FW_TOOL" ]; then
+    warn "pare-feu non posé (python3 manque)"
   fi
 fi
 

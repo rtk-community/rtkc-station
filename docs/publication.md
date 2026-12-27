@@ -402,9 +402,9 @@ Avec `--binary`, le script ne vérifie plus rien : il installe le programme que 
 C'est la seule dérogation, faite pour un programme construit sur place ou sorti d'un paquet que
 vous venez de vérifier.
 
-Sauf avec `--sans-pare-feu`, `install.sh` télécharge aussi l'outil du pare-feu depuis le dépôt
-`rtkc-hub` (révision et empreinte SHA-256 fixées dans le script) : il faut `curl` et un accès à
-Internet. Sans Internet, ajoutez `--sans-pare-feu` et réglez le pare-feu vous-même.
+Aucun accès à Internet n'est nécessaire : l'outil du pare-feu (`rtkc-pare-feu`) est dans le paquet.
+Gardez-le à côté de `install.sh`, qui vérifie son empreinte SHA-256 avant de le lancer. Les paquets
+1.0.0-rc.1 et 1.0.0-rc.2 ne le contiennent pas : l'`install.sh` qu'ils contiennent le télécharge.
 
 Sur une Station déjà en service, utilisez `bash mettre-a-jour.sh` à la place de la dernière ligne :
 il contrôle la configuration avant tout changement et prépare le retour arrière. Laissez
@@ -647,6 +647,20 @@ dans une conversation ou un journal, compte GitHub compromis, doute sérieux) :
 
 Une copie ancienne d'`install.sh` gardée sur une machine continue d'accepter l'ancienne clé :
 c'est pour cela qu'il faut l'annoncer, et toujours reprendre le script dans le dépôt.
+
+## Outil du pare-feu
+
+`deploy/pare-feu/rtkc-pare-feu` est une copie de l'outil du dépôt `rtkc-hub`. Il se corrige dans le
+hub, puis la copie se refait ici, avec quatre changements ensemble :
+
+1. le fichier : `git -C <hub> show <commit>:deploy/pare-feu/rtkc-pare-feu > deploy/pare-feu/rtkc-pare-feu` ;
+2. son empreinte (`sha256sum`) dans `FW_SHA256`, en tête du bloc « outil du pare-feu » de
+   `deploy/station/install.sh` ;
+3. la même empreinte sur sa ligne de `EXPORT` ;
+4. le commit du hub dans le commentaire « Outil du pare-feu » de `EXPORT`.
+
+La tâche `socle` de la CI et `deploy/station/test-pare-feu-empreinte.py` refusent une copie qui ne
+correspond pas. `construire.sh` met l'outil dans le paquet, donc sous la signature.
 
 ## Manifeste de mise à jour en ligne
 

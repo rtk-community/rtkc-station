@@ -66,8 +66,8 @@ systeme_de_base() {
 
 # --- 2. Station -------------------------------------------------------------------------------
 # $2 : archive déjà vérifiée ; $3 : install.sh du dépôt (celui du paquet publié peut ne pas encore
-# connaître --image). Tout le reste (programme, lanceur, service) vient du paquet. $4, pour l'essai
-# local : outil du pare-feu déjà téléchargé ; sinon install.sh le prend et vérifie son empreinte.
+# connaître --image). Tout le reste (programme, lanceur, service) vient du paquet, sauf l'outil du
+# pare-feu : celui du dépôt, dont install.sh vérifie l'empreinte.
 installer_station() {
   local r="$1" paquet="$2" script="$3" t d
   t="$r/tmp/rtkc-paquet"
@@ -79,7 +79,7 @@ installer_station() {
     mourir "paquet de la Station illisible : $paquet"
   fi
   install -m 0755 "$script" "$t/$d/install.sh"
-  if [ -n "${4:-}" ]; then install -D -m 0755 "$4" "$t/pare-feu/rtkc-pare-feu"; fi
+  install -m 0755 "$(dirname "$script")/../pare-feu/rtkc-pare-feu" "$t/$d/rtkc-pare-feu"
   dans "$r" bash "/tmp/rtkc-paquet/$d/install.sh" --image --binary "/tmp/rtkc-paquet/$d/rtkc-station"
   install -d -m 0755 "$r/usr/share/doc/rtkc-station-image"
   if [ -d "$t/$d/licences" ]; then cp -r "$t/$d/licences" "$r/usr/share/doc/rtkc-station-image/"; fi

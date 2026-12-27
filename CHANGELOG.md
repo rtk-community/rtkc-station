@@ -3,6 +3,7 @@
 
 ## À venir
 
+- L’outil du pare-feu est livré dans le paquet signé de la Station. L’installation avec `--binary` se fait sans Internet, pare-feu compris. Les alertes du pare-feu s’écrivent avec les seuls droits du compte de la Station.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
 - Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.
