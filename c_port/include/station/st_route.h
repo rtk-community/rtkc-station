@@ -146,8 +146,8 @@ typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
  *      part déjà avec la position et l'identifiant de cette entrée (le Rust l'envoie avec ceux de la
  *      chaîne).
  * `st_mode_herite_set(true)` (essais de parité seulement) rend le comportement du Rust ; l'essai de
- * parité rejoue chaque cas dans les deux comportements et n'admet de différence que dans ces deux
- * situations (h_chaines.c). */
+ * parité conserve la double comparaison historique ci-dessus. Il compare aussi chaque sortie
+ * du C courant au modèle des décisions supplémentaires (h_chaines.c). */
 typedef struct st_router st_router;
 /* Chaîne `p` de la configuration `cfg` (empruntées). `ps` : état de la chaîne (st_shared), mis à
  * jour par le routeur ; `emit` : trame traitée vers les sorties (`btx`) ; `raw` : trame brute du

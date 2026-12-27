@@ -3,6 +3,9 @@
 /* Port de station-core/src/pipeline.rs (Processor) et du Shaper d'output.rs (lot A,
  * tranche 2). Voir st_pipeline.h. */
 #include "station/st_pipeline.h"
+#ifdef ST_REPLAY_IDS
+#include "../../station-chaines/tests/route_ids.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -105,6 +108,10 @@ static bool station_id_of(const uint8_t *payload, size_t n, uint16_t *id)
 static uint16_t distinct_id(const st_processor *p, uint16_t preferred)
 {
     if (!p->ids || p->input >= p->n_ids) return preferred;
+#ifdef ST_REPLAY_IDS
+    if (route_pass == ROUTE_PREVIOUS) return preferred;
+    if (route_pass == ROUTE_MODEL) return model_id(p->ids, p->n_ids, p->input, preferred);
+#endif
     st_station_id_slot *own = &p->ids[p->input];
     if (own->used && own->preferred == preferred) return own->assigned;
     uint16_t id = preferred;
