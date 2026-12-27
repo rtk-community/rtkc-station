@@ -3,6 +3,9 @@
 
 ## À venir
 
+- Si une notification ntfy ou webhook échoue, le journal et le dernier échec indiquent le canal et la cause sans recopier l’adresse de destination.
+- Les contrôles automatiques jouent les deux essais de réglage des récepteurs simulés. L’essai RINEX avec une base de secours fixe lui-même l’état de son horloge, y compris au changement de semaine GPS.
+
 - Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
 - Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
 - Le numéro de série et le mode d’un récepteur Unicore sont lus même si une trame binaire précède la réponse. L’enregistrement proposé après une interruption n’est plus refusé à tort.

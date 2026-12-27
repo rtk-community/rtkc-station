@@ -380,8 +380,12 @@ static void http_done(void *ctx, st_http_result *r)
             ge_ds_cat(&t, "telegram : ");
             st_http_error_text(&t, r, false);
         } else {
+            /* Le chemin ou la requête peut contenir un secret. Conserver la cause
+             * de l'échec, sans l'adresse ntfy ou webhook ni modification de la réponse. */
+            st_http_result sans_url = *r;
+            sans_url.url = nullptr;
             st_ds_printf(&t, "%s: ", what);
-            st_http_error_text(&t, r, true);
+            st_http_error_text(&t, &sans_url, true);
         }
         add_err(t.s ? t.s : "");
         ge_ds_free(&t);

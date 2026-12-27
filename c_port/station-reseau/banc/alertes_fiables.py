@@ -3,6 +3,7 @@
 canaux (webhook, ntfy, courriel), tout sur 127.0.0.1. Propre au C : le Rust perd ces alertes (écart voulu,
 include/station/st_alertes.h).
 
+  adresses     le message d’échec conserve la cause, sans les adresses de destination ;
   silence      deuxième panne pendant le silence entre deux envois : reçue à la fin du silence ;
   reseau       webhook injoignable quand la panne commence : reçue une fois à son retour, sans doublon sur
                le canal qui marchait ;
@@ -12,7 +13,7 @@ include/station/st_alertes.h).
   refus        webhook qui prend le message et répond 500 : pas une copie toutes les dix secondes ;
   motdepasse   réinitialisation du mot de passe juste après une rafale d'échecs : les deux alertes.
 
-Usage : python3 -I banc/alertes_fiables.py [--court] <rtkc-station C>. Code 0 si tout est conforme."""
+Usage : python3 -I banc/alertes_fiables.py [--court | --adresses] <rtkc-station C>. Code 0 si tout est conforme."""
 import http.client
 import json
 import os
@@ -260,6 +261,41 @@ def attendre(cond, delai):
 ENTREE = 'input:base'
 
 
+def adresses():
+    # Deux ports réservés mais sans écoute. Les deux adresses sont configurées
+    # et doivent rester dans les réglages, jamais dans les erreurs ni le journal.
+    with reserver() as n, reserver() as w:
+        ntfy = f'http://127.0.0.1:{n.getsockname()[1]}/sujet-prive'
+        webhook = f'http://127.0.0.1:{w.getsockname()[1]}/appel?cle=lien-prive'
+        s = Station('adresses', Recepteur(), f'ntfy = "{ntfy}"\nwebhook = "{webhook}"\nmin_level = "critical"')
+        try:
+            st, _, _ = s.requete('POST', '/api/notify/test', {})
+            controle('adresses, essai accepté', st == 202, st)
+
+            def etat():
+                st, _, b = s.requete('GET', '/api/settings')
+                if st != 200:
+                    raise RuntimeError(f'lecture des réglages refusée ({st})')
+                return json.loads(b)['notify']
+
+            controle('adresses, échec des deux envois', attendre(lambda: etat()['failed'] == 1, 15))
+            v = etat()
+            controle('adresses, destinations conservées dans les réglages',
+                     (v['channels']['ntfy'], v['channels']['webhook']) == (ntfy, webhook))
+            cause = 'error sending request: client error (Connect): tcp connect error: Connection refused (os error 111)'
+            erreurs = [f'{canal}: {cause}' for canal in ('ntfy', 'webhook')]
+            controle('adresses, cause exacte dans le dernier échec', v['last_error'] == ' ; '.join(erreurs))
+        finally:
+            s.arreter()
+        with open(os.path.join(s.dir, 'notifications.jsonl'), encoding='utf-8') as journal:
+            tests = [e for e in map(json.loads, journal) if e['event'] == 'test']
+        controle('adresses, causes exactes dans le journal', len(tests) == 1 and tests[0]['errors'] == erreurs)
+        for nom in ('notifications.jsonl', 'journal'):
+            with open(os.path.join(s.dir, nom), encoding='utf-8', errors='replace') as journal:
+                texte = journal.read()
+            controle(f'adresses absentes de {nom}', 'sujet-prive' not in texte and 'lien-prive' not in texte)
+
+
 def silence():
     rx, w = Recepteur(), Canal()
     s = Station('silence', rx, f'webhook = "http://127.0.0.1:{w.port}/x"\nquiet_s = 100')
@@ -379,8 +415,8 @@ def lancer(f):
 
 try:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    fils = [threading.Thread(target=lancer, args=(f,), daemon=True)
-            for f in (silence, reseau, redemarrage, arret, refus, motdepasse)]
+    cas = (adresses,) if '--adresses' in sys.argv else (silence, reseau, redemarrage, arret, refus, motdepasse, adresses)
+    fils = [threading.Thread(target=lancer, args=(f,), daemon=True) for f in cas]
     for f in fils:
         f.start()
     for f in fils:

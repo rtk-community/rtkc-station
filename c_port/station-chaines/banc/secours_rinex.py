@@ -92,7 +92,10 @@ def main():
         os.chmod(chemin, 0o600)
         recepteur = lancer([os.path.abspath(o.faux_recepteur), 'rtcm', '11', str(pp)])
         with open(os.path.join(dossier, 'journal'), 'wb') as j:
-            station = lancer([os.path.abspath(o.station), '--config', chemin], cwd=dossier, stderr=j)
+            # Le banc vérifie les trois en-têtes RINEX. L'attente de l'heure en début
+            # de semaine GPS ne doit pas dépendre de la synchronisation de l'hôte.
+            station = lancer([os.path.abspath(o.station), '--config', chemin], cwd=dossier, stderr=j,
+                             env=dict(os.environ, ST_HORLOGE_ETAT='synchro'))
 
         def tampon(n):
             t = glob.glob(os.path.join(dossier, 'rinex', '*', f'.spool-*{"-" + str(n) if n > 1 else ""}.rtcm'))

@@ -717,6 +717,48 @@ def recu_ecarts(nom, cle, k, x, y, brut, cmp):
     return x, y
 
 
+# Seuls ces quatre points de la référence contiennent des adresses de destination dans
+# des erreurs d'envoi. Le nombre d'occurrences et la destination de chaque canal sont vérifiés.
+ADRESSES = {
+    'principal : journal': {'ntfy': 5, 'webhook': 1},
+    'erreurs : état': {'webhook': 1},
+    'login-tls : état': {'ntfy': 1, 'webhook': 1},
+    'login-tls : journal': {'ntfy': 1, 'webhook': 1},
+}
+
+
+def sans_adresses(point, notify, rust, c, cmp):
+    """Retirer de l'attendu Rust le seul segment « for url (…) » du bon canal.
+    Le C reste intact, y compris les réglages, causes d'erreur, statuts et corps HTTP."""
+    adresses = dict(re.findall(r'^(ntfy|webhook) = "([^"]+)"', notify, re.M))
+    compte = {canal: 0 for canal in ADRESSES[point]}
+
+    def erreur(texte):
+        for canal in compte:
+            adresse = re.sub(r'\{\w+\}', '<port>', adresses[canal])
+            debut = f'{canal}: error sending request'
+            avec = f'{debut} for url ({adresse}):'
+            compte[canal] += texte.count(avec)
+            texte = texte.replace(avec, debut + ':')
+        return texte
+
+    if point.endswith(' : état'):
+        attendu = dict(rust, last_error=erreur(rust['last_error']))
+    else:
+        attendu = [dict(ligne, errors=[erreur(e) for e in ligne['errors']]) for ligne in rust]
+    cmp(point + ' : adresses dans les erreurs Rust', ADRESSES[point], compte)
+    return attendu, c
+
+
+def comparer_envoi(point, notify, rust, c):
+    if point not in ADRESSES:
+        comparer(point, rust, c)
+        return
+    JUGE.ecart('adresses absentes des erreurs d’envoi',
+               lambda r, v, cmp: sans_adresses(point, notify, r, v, cmp),
+               point, rust, c, comparer)
+
+
 def scenario(nom, notify, fichiers, fabrique, n_essais, oubli=False, attente=60, apres=None):
     """fabrique() rend les faux serveurs d'une station ; chaque station a les siens."""
     paire = []
@@ -735,11 +777,12 @@ def scenario(nom, notify, fichiers, fabrique, n_essais, oubli=False, attente=60,
             time.sleep(3)
         if apres:
             apres(paire)
-        comparer(f'{nom} : état', masque_etat(paire[0], paire[0].etat()), masque_etat(paire[1], paire[1].etat()))
+        comparer_envoi(f'{nom} : état', notify, masque_etat(paire[0], paire[0].etat()),
+                       masque_etat(paire[1], paire[1].etat()))
     finally:
         for s in paire:
             s.arret()
-    comparer(f'{nom} : journal', journal(paire[0]), journal(paire[1]))
+    comparer_envoi(f'{nom} : journal', notify, journal(paire[0]), journal(paire[1]))
     for cle in paire[0].serveurs:
         a = [masque_octets(paire[0], x) for x in paire[0].serveurs[cle].recu]
         b = [masque_octets(paire[1], x) for x in paire[1].serveurs[cle].recu]
