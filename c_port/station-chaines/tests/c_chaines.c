@@ -258,6 +258,76 @@ static void c_announced(void)
     st_config_free(&cfg);
 }
 
+typedef struct {
+    uint16_t ids[3];
+    unsigned flags;
+    size_t input;
+    bool bad;
+} id_trace;
+
+static void check_id(void *arg, const uint8_t *f, size_t n)
+{
+    id_trace *v = arg;
+    if (n < 9 || gc_crc24q(f, n)) {
+        v->bad = true;
+        return;
+    }
+    unsigned flag = gc_frame_msg_type(f, n) == 1005 ? 1u : 2u;
+    uint16_t id = (uint16_t)(((f[4] & 15u) << 8) | f[5]);
+    if (v->ids[v->input] != UINT16_MAX && v->ids[v->input] != id) v->bad = true;
+    v->ids[v->input] = id;
+    v->flags |= flag;
+}
+
+/* Deux ou trois entrées directes sans identifiant imposé. Laisser expirer
+ * la sélection entre les passages pour vérifier aussi le retour de chacune. */
+static bool distinct_ids(uint16_t first, uint16_t second, uint16_t third)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "base", .switch_times_ms = sw};
+    id_trace v = {.ids = {UINT16_MAX, UINT16_MAX, UINT16_MAX}};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, check_id, sink, &v);
+    uint16_t ids[] = {first, second, third};
+    bool ok = r != nullptr;
+    for (int step = 0; ok && step < 6; step++) {
+        v.input = (size_t)step % 3;
+        v.flags = 0;
+        int64_t now = 1000 + step * 20000;
+        uint16_t id = ids[v.input];
+        uint8_t f[64], pl[32] = {0x43, (uint8_t)(0x50 | (id >> 8)), (uint8_t)id};
+        size_t n, pn;
+        gc_station_position pos = {.msg_type = 1005, .station_id = id, .x = 6378137, .y = 500 * (double)v.input};
+        ok = st_router_tick(r, now - 1) &&
+             gc_encode_frame(pl, 22, f, sizeof f, &n) == GC_OK &&
+             st_router_input(r, v.input, 1, f, n, now) &&
+             gc_encode_1005(&pos, pl, sizeof pl, &pn) == GC_OK &&
+             gc_encode_frame(pl, pn, f, sizeof f, &n) == GC_OK &&
+             st_router_input(r, v.input, 1, f, n, now + 1) &&
+             v.flags == 3 && !v.bad;
+    }
+    ok = ok && v.ids[0] == first && v.ids[0] != v.ids[1] && v.ids[0] != v.ids[2] &&
+         v.ids[1] != v.ids[2];
+    if (first == 8 && second == 10) ok = ok && v.ids[1] == 11 && v.ids[2] == 14;
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
+static void c_identifiants(void)
+{
+    st_mode_herite_set(false);
+    CHECK("identifiants distincts malgré 8, 7, 6", distinct_ids(8, 7, 6));
+    CHECK("identifiants sur douze bits", distinct_ids(0, 4095, 4094));
+    CHECK("pas de collision, numérotation inchangée", distinct_ids(8, 10, 12));
+    st_mode_herite_set(true);
+}
+
 /* Relance des sources NTRIP (`POST /api/outputs/reconnect`) : un fichier rejoué en boucle
  * alimente une source NTRIP vers un port fermé ; elle passe en attente (`retry`), la relance
  * remet l'attente à zéro. */
@@ -722,6 +792,7 @@ void run_c_specific(void)
     c_interleaved();
     c_fin_ntrip();
     c_announced();
+    c_identifiants();
     st_lc_attempts a = {0};
     uint8_t ip[16] = {0};
     int ok = 0;

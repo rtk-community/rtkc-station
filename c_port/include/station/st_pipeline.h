@@ -53,6 +53,13 @@ void st_processor_free(st_processor *p);
 bool st_processor_observations_recent(const st_processor *p, int64_t now);
 void st_processor_set_input(st_processor *p, size_t k);
 
+/* Une case par récepteur, partagée entre les traitements d'une même chaîne. */
+typedef struct {
+    uint16_t preferred, assigned;
+    bool used;
+} st_station_id_slot;
+void st_processor_share_ids(st_processor *p, st_station_id_slot *slots, size_t count);
+
 typedef struct {
     uint8_t *frame; /* possédé */
     size_t len;

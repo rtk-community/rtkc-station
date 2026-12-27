@@ -3,6 +3,9 @@
 /* Port de station-core/src/pipeline.rs (Processor) et du Shaper d'output.rs (lot A,
  * tranche 2). Voir st_pipeline.h. */
 #include "station/st_pipeline.h"
+#ifdef ST_REPLAY_IDS
+#include "../../station-chaines/tests/route_ids.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -23,6 +26,8 @@ struct st_processor {
     uint16_t *drop, *keep;
     size_t nd, nk;
     uint16_t input;
+    st_station_id_slot *ids; /* empruntés au routeur */
+    size_t n_ids;
     int64_t last_receiver_pos_ms, last_receiver_1033_ms, last_receiver_1230_ms, last_obs_ms;
     int64_t last_inject_pos_ms, last_inject_1033_ms, last_inject_1230_ms;
     bool has_seen;
@@ -68,6 +73,12 @@ bool st_processor_observations_recent(const st_processor *p, int64_t now) { retu
 
 void st_processor_set_input(st_processor *p, size_t k) { p->input = (uint16_t)(k & 0x0fff); }
 
+void st_processor_share_ids(st_processor *p, st_station_id_slot *slots, size_t count)
+{
+    p->ids = slots;
+    p->n_ids = count;
+}
+
 static bool passes(const st_processor *p, uint16_t t) { return st_filter_passes(p->drop, p->nd, p->keep, p->nk, t); }
 
 static bool carries_station_id(uint16_t t)
@@ -90,17 +101,39 @@ static bool station_id_of(const uint8_t *payload, size_t n, uint16_t *id)
     return true;
 }
 
+/* Le rang seul ne suffit pas : 8 sur la première entrée et 7 sur la
+ * deuxième donneraient tous deux 8. La première attribution reste stable
+ * au fil des bascules. Une recherche n'est nécessaire qu'à l'arrivée
+ * d'une nouvelle origine ou après un changement de son identifiant. */
+static uint16_t distinct_id(const st_processor *p, uint16_t preferred)
+{
+    if (!p->ids || p->input >= p->n_ids) return preferred;
+#ifdef ST_REPLAY_IDS
+    if (route_pass == ROUTE_PREVIOUS) return preferred;
+    if (route_pass == ROUTE_MODEL) return model_id(p->ids, p->n_ids, p->input, preferred);
+#endif
+    st_station_id_slot *own = &p->ids[p->input];
+    if (own->used && own->preferred == preferred) return own->assigned;
+    uint16_t id = preferred;
+    for (size_t step = 0; step < p->n_ids; step++) {
+        size_t i = 0;
+        for (; i < p->n_ids; i++) {
+            const st_station_id_slot *v = &p->ids[i];
+            if (v != own && v->used && v->assigned == id) break;
+        }
+        if (i == p->n_ids) break;
+        id = (uint16_t)((id + 1u) & 0x0fff);
+    }
+    *own = (st_station_id_slot){.preferred = preferred, .assigned = id, .used = true};
+    return id;
+}
+
 static bool target_station_id_for(const st_processor *p, bool has_received, uint16_t received, uint16_t *out)
 {
-    if (p->rewrite) {
-        *out = (uint16_t)((p->rewrite->station_id + p->input) & 0x0fff);
-        return true;
-    }
-    if (p->input > 0 && has_received) {
-        *out = (uint16_t)((received + p->input) & 0x0fff);
-        return true;
-    }
-    return false;
+    if (!p->rewrite && !has_received) return false;
+    uint16_t base = p->rewrite ? p->rewrite->station_id : received;
+    *out = distinct_id(p, (uint16_t)((base + p->input) & 0x0fff));
+    return p->rewrite || p->input > 0 || *out != received;
 }
 
 static bool target_station_id(const st_processor *p, uint16_t *out)

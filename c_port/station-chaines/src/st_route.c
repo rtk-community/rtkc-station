@@ -696,6 +696,7 @@ struct st_router {
     bool *is_chain;
     ptrdiff_t *rank; /* -1 : complément */
     size_t n_receivers;
+    st_station_id_slot *ids;
     alt_proc *alt;
     size_t n_alt;
     const st_processor *emetteur; /* traitement de la trame émise en ce moment */
@@ -1052,6 +1053,15 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
             st_processor_new(&r->alt[k].st, p->drop_types, p->n_drop, p->keep_types, p->n_keep);
         if (!r->alt[k].proc) goto fail;
     }
+    /* Avec un identifiant imposé par la chaîne, les rangs donnent déjà
+     * des numéros distincts. Aucune table sur une chaîne à une entrée. */
+    if (!r->herite && !p->has_station && r->n_receivers > 1 && r->n_receivers <= 4096) {
+        r->ids = calloc(r->n_receivers, sizeof *r->ids);
+        if (!r->ids) goto fail;
+        st_processor_share_ids(r->proc, r->ids, r->n_receivers);
+        for (size_t k = 0; k < r->n_alt; k++)
+            st_processor_share_ids(r->alt[k].proc, r->ids, r->n_receivers);
+    }
     /* `failover_after_s.max(1) as i64 * 1000`, replié comme le Rust optimisé. */
     uint64_t fo = (p->failover_after_s > 1 ? p->failover_after_s : 1) * 1000u;
     if (!st_selector_init(&r->sel, r->n_receivers, (int64_t)fo)) goto fail;
@@ -1079,6 +1089,7 @@ void st_router_free(st_router *r)
     free(r->is_chain);
     free(r->early);
     free(r->rank);
+    free(r->ids);
     st_sky_free(&r->sky);
     st_completer_free(&r->comp);
     st_selector_free(&r->sel);
