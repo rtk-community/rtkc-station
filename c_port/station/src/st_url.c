@@ -275,9 +275,13 @@ static void map_normalize(const uint32_t *in, size_t n, cpv *out)
 
 static void normalize_validate(const uint32_t *in, size_t n, cpv *out)
 {
+    /* La construction compare les deux tableaux de données en entier.
+     * Garder les intervalles NV : ils diffèrent de ceux du mappage. */
+    static_assert(sizeof IDNA_MAP_EXPL == sizeof IDNA_NV_EXPL);
+    static_assert(sizeof IDNA_MAP_DATA == sizeof IDNA_NV_DATA);
     cpv t = {0};
     for (size_t i = 0; i < n; i++)
-        map_with(IDNA_NV_RANGES, NELEM(IDNA_NV_RANGES), IDNA_NV_EXPL, NELEM(IDNA_NV_EXPL), IDNA_NV_DATA, in[i], &t);
+        map_with(IDNA_NV_RANGES, NELEM(IDNA_NV_RANGES), IDNA_MAP_EXPL, NELEM(IDNA_MAP_EXPL), IDNA_MAP_DATA, in[i], &t);
     out->oom |= t.oom;
     nfc(t.v, t.n, out);
     cp_free(&t);
