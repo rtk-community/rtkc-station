@@ -82,6 +82,7 @@ test-station-chaines: corpus-station-chaines
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
+	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 	$(MAKE) -s BUILD=$(SCBUILD) essai-secours-rinex
 
@@ -147,6 +148,20 @@ valgrind-station-chaines: corpus-station-chaines station-rust-reseau jeux-statio
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --log-file=$$d/vg-%p.log; \
 	  if grep -l . $$d/vg-*.log >/dev/null 2>&1; then cat $$d/vg-*.log; exit 1; fi
+
+# Banc déporté. Aucune liaison avec le démon.
+.PHONY: temoin-rtk essai-temoin-rtk fuzz-temoin-rtk
+temoin-rtk: $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) station-chaines/banc/temoin.c $< $(LDLIBS) -o $(BUILD)/temoin-rtk
+
+essai-temoin-rtk: $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DTEST_TEMOIN station-chaines/banc/temoin.c $< $(LDLIBS) -o $(BUILD)/test_temoin
+	$(STRUN) $(BUILD)/test_temoin
+
+fuzz-temoin-rtk: $(LIB)
+	clang $(FUZZ_FLAGS) -DFUZZ_TEMOIN station-chaines/banc/temoin.c $< $(LDLIBS) -o $(BUILD)/fz_temoin
+	mkdir -p $(BUILD)/graines-temoin
+	$(BUILD)/fz_temoin -max_total_time=$(FUZZ_SECONDS) -max_len=512 $(BUILD)/graines-temoin station-chaines/banc/gga
 
 # libFuzzer (clang, ASan + UBSan) : une cible par entrée lue, numérotée dans
 # station-chaines/fuzz/fz_chaines.c ; graines versionnées dans station-chaines/fuzz/graines/<cible>.
