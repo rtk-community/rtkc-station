@@ -92,6 +92,17 @@ essai-position-base: station-chaines $(BUILD)/faux_recepteur
 	  python3 -I station-chaines/banc/position_base.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
 
+SCGUARD := station-chaines/superviseur
+.PHONY: essai-superviseur fuzz-superviseur
+essai-superviseur: $(SCGUARD)/veille.c $(SCGUARD)/essai.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $(BUILD)/essai-superviseur
+	$(BUILD)/essai-superviseur
+
+fuzz-superviseur:
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(SCGUARD)/veille.c $(SCGUARD)/fuzz.c -o $(BUILD)/fz-superviseur
+	$(BUILD)/fz-superviseur -runs=200000 -max_len=4096 -print_final_stats=1
+
 # Âge des corrections sur la sortie série (propre au C). Jouée par la CI avec test-station-chaines,
 # et sous ASan avec asan-station-chaines.
 $(BUILD)/ecriture_courte.so: station-chaines/banc/ecriture_courte.c
