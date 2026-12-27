@@ -82,6 +82,7 @@ test-station-chaines: corpus-station-chaines
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
+	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 	$(MAKE) -s BUILD=$(SCBUILD) essai-secours-rinex
 

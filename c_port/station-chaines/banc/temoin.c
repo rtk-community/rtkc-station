@@ -11,7 +11,7 @@
 typedef struct {
     gc_llh ref;
     uint64_t span, seen, fixed, floating, first, heights, ages, rejected;
-    unsigned last;
+    unsigned last, consecutive;
     double h2, v2, worst_h, worst_v, max_age;
 } point;
 
@@ -84,9 +84,17 @@ static bool observe(point *p, const char *s, size_t n)
     return true;
 }
 
-static void feed(point *p, st_rover_gga *buf, uint8_t c)
+enum { REJECT_LIMIT = 5 };
+
+static bool feed(point *p, st_rover_gga *buf, uint8_t c)
 {
-    if (st_rover_gga_feed(buf, &c, 1) && !observe(p, buf->last, buf->last_n)) p->rejected++;
+    if (!st_rover_gga_feed(buf, &c, 1)) return true;
+    if (observe(p, buf->last, buf->last_n)) {
+        p->consecutive = 0;
+        return true;
+    }
+    p->rejected++;
+    return ++p->consecutive < REJECT_LIMIT;
 }
 
 #if defined(FUZZ_TEMOIN)
@@ -95,21 +103,22 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
     point p = {0};
     st_rover_gga buf = {0};
     (void)reference(&p, (const char *)data, n);
-    for (size_t i = 0; i < n; i++) feed(&p, &buf, data[i]);
+    for (size_t i = 0; i < n; i++) if (!feed(&p, &buf, data[i])) return 0;
     feed(&p, &buf, '\n');
     return 0;
 }
 #elif defined(TEST_TEMOIN)
 #include <assert.h>
 
-static void sentence(point *p, const char *s)
+static bool sentence(point *p, const char *s)
 {
     unsigned x = 0;
     for (size_t i = 0; s[i]; i++) x ^= (unsigned char)s[i];
     char line[128];
     snprintf(line, sizeof line, "$%s*%02X\r\n", s, x);
     st_rover_gga b = {0};
-    for (size_t i = 0; line[i]; i++) feed(p, &b, (uint8_t)line[i]);
+    for (size_t i = 0; line[i]; i++) if (!feed(p, &b, (uint8_t)line[i])) return false;
+    return true;
 }
 
 int main(void)
@@ -129,6 +138,14 @@ int main(void)
     assert(p.rejected == 3 && p.worst_h > 1.11 && p.worst_h < 1.12 && p.heights == 1);
     assert(p.ages == 1 && fabs(p.max_age - 2.1) < 1e-6 && p.span == 6);
     assert(!observe(&p, "$GNGGA,000003,,,,,0*zz", 22));
+    assert(p.consecutive == 0);
+    assert(sentence(&p, "GNGGA,010000,,,,,0,,,,,,,,"));
+    assert(sentence(&p, "GNGGA,000003,,,,,0,,,,,,,,"));
+    assert(sentence(&p, "GNGGA,000004,,,,,0,,,,,,,,"));
+    assert(sentence(&p, "GNGGA,000005,,,,,0,,,,,,,,"));
+    assert(sentence(&p, "GNGGA,000006,,,,,0,,,,,,,,"));
+    assert(!sentence(&p, "GNGGA,000007,,,,,0,,,,,,,,"));
+    assert(p.consecutive == 5 && p.rejected == 8);
     return 0;
 }
 #else
@@ -168,14 +185,18 @@ int main(void)
     st_rover_gga buf = {0};
     uint64_t next = 3600;
     for (int ch; (ch = getchar()) != EOF;) {
-        feed(&p, &buf, (uint8_t)ch);
+        if (!feed(&p, &buf, (uint8_t)ch)) goto rejected;
         if (p.span >= next) {
             report(&p);
             next += 3600;
         }
     }
-    feed(&p, &buf, '\n');
+    if (!feed(&p, &buf, '\n')) goto rejected;
     report(&p);
     return ferror(stdin) || ferror(stdout) || !p.seen ? 1 : 0;
+rejected:
+    fprintf(stderr, "Arrêt après %u relevés GGA rejetés de suite. "
+                    "Vérifier les heures et le format avant de reprendre la mesure.\n", p.consecutive);
+    return 1;
 }
 #endif

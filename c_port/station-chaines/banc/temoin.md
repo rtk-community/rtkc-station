@@ -10,4 +10,6 @@ La sortie JSON cumulée paraît chaque heure de mesure et en fin de fichier. Ell
 
 Les erreurs quadratiques moyennes et les maxima sont en mètres sur les FIX. La verticale exige altitude et séparation du géoïde en mètres. L’âge maximal des corrections ne porte que sur les âges renseignés. Une grandeur indisponible vaut null. Les phrases hors GGA ou trop longues sont ignorées. Les doubles, retours en arrière et phrases GGA mal formées sont écartés. Comme GGA ne porte aucune date, utiliser un enregistrement distinct après une longue interruption, en particulier dès 12 heures.
 
+Après cinq rejets consécutifs, le banc affiche une erreur et sort avec le code 1, sans bilan final. Vérifier les heures et le format des GGA avant de recommencer. Une heure en avance peut provoquer le rejet de tous les relevés suivants et fausser un bilan horaire déjà affiché. Tout relevé accepté remet le compteur de rejets consécutifs à zéro.
+
 Les essais « make essai-temoin-rtk » et « make fuzz-temoin-rtk » s’exécutent sur le banc. Aucun enregistrement de terrain dans le dépôt.
