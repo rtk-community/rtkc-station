@@ -29,7 +29,7 @@ typedef struct {
 } comps;
 
 /* Raison du dernier -EINVAL de lecture (texte de l'erreur Rust), pour st_cf_read_secret_err. */
-static const char *g_why;
+static thread_local const char *g_why;
 
 static void comps_free(comps *p)
 {
