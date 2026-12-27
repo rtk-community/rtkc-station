@@ -3,9 +3,6 @@
 /* Cœur des chaînes : choix de l'entrée, complément, boucle `route` (lot A, tranche 2). Voir
  * st_route.h. */
 #include "station/st_route.h"
-#ifdef ST_REPLAY_BOUNDARY
-#include "../tests/route_boundary.h"
-#endif
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -17,6 +14,10 @@
 #include "gnss_codec/gc_msm.h"
 #include "gnss_codec/gc_station.h"
 #include "gnss_codec/gc_time.h"
+
+#ifdef ST_REPLAY_BOUNDARY
+#include "../tests/route_boundary.h"
+#endif
 
 #define NEVER (INT64_MIN / 2)
 #define EPOCH_WAIT_MAX_MS 3000
