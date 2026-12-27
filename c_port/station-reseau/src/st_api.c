@@ -129,6 +129,7 @@ struct st_api {
     const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
     sj *pair_book;
+    char *pair_dir; /* dossier des réglages, toujours absolu */
     int64_t pair_collect_at;
     struct event *pair_timer;
     bool pairing_busy;         /* appel au hub de la démarche en cours (`try_lock` refusé) */
@@ -3934,6 +3935,7 @@ void st_api_free(st_api *a)
     if (!a) return;
     st_api_close(a);
     sj_free(a->pair_book);
+    free(a->pair_dir);
     flow_free(a->flow);
     while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
         st_qc *j = a->qc;

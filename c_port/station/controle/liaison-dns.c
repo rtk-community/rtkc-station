@@ -68,6 +68,13 @@ int clock_gettime(clockid_t id, struct timespec *ts)
     if (!symbole) return -1;
     memcpy(&reel, &symbole, sizeof reel);
     int rc = reel(id, ts);
+    /* ST_BANC_MONOTONE raccourcit une attente, sans changer la date. */
+    const char *plus = getenv("ST_BANC_MONOTONE");
+    if (!rc && id == CLOCK_MONOTONIC && plus) {
+        static time_t debut;
+        if (!debut) debut = ts->tv_sec;
+        if (ts->tv_sec - debut >= 4) ts->tv_sec += strtol(plus, nullptr, 10);
+    }
     const char *path = getenv("ST_BANC_AVANCE");
     if (!rc && id == CLOCK_REALTIME && path) {
         int saved = errno;

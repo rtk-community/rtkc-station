@@ -164,6 +164,15 @@ essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES) --maquettes $(MAQUETTES)
 
+# Parcours « Relier » et accès local sans mot de passe, dans Chromium contre la vraie Station C et un faux
+# hub sur 127.0.0.1. Lancé par la CI avec le réglage des récepteurs simulés.
+.PHONY: essai-vigie-appairage
+essai-vigie-appairage: station-reseau $(BUILD)/faux_recepteur
+	node ../scripts/test-station-vigie-reglages.cjs --station $(BUILD)/rtkc-station \
+	  --faux $(BUILD)/faux_recepteur --page reglages-appairage.html
+	node ../scripts/test-station-vigie-acces-local.cjs --station $(BUILD)/rtkc-station \
+	  --faux $(BUILD)/faux_recepteur
+
 # Secours et complément entre récepteurs (pages « Avancé » et « Récepteur N ») dans Chromium, réponses de
 # la Station simulées (scripts/test-station-vigie-secours.cjs). Lancé par test-station-reseau.
 .PHONY: essai-vigie-secours

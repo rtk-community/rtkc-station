@@ -135,6 +135,8 @@ struct event_base;
  * L'AC reçue doit être enregistrée avant ST_REVEAL. Le JSON est emprunté. */
 typedef enum { ST_OPEN, ST_REVEAL, ST_POLL, ST_CONFIRM, ST_WITHDRAW } st_pair_op;
 typedef enum { ST_PAIR_OK, ST_PAIR_CLOCK, ST_PAIR_LATER, ST_PAIR_REOPEN, ST_PAIR_READ, ST_PAIR_CA, ST_PAIR_STOP } st_pair_result;
+/* Heure synchronisée, ou plausible après cinq minutes d’attente. */
+bool st_pair_clock_ok(void);
 typedef void (*st_pair_cb)(void *arg, st_pair_result result, const sj *body, const char *why);
 typedef struct {
     struct event_base *base;

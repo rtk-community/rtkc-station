@@ -141,7 +141,7 @@ static bool pair_save(st_api *a)
     }
     if (!sj_set(a->pair_book, "request", v)) return false;
     ge_ds path = {0}, data = {0};
-    st_ds_printf(&path, "%s/.station-liaison.json", a->dir);
+    st_ds_printf(&path, "%s/.station-liaison.json", a->pair_dir);
     sj_write(&data, a->pair_book);
     bool ok = !path.oom && !data.oom && data.len <= 1024 * 1024 && st_cf_publish(path.s, data.s, data.len, true) == 0;
     ge_ds_free(&data);
@@ -560,7 +560,7 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         pair_forget(a);
         return;
     }
-    if (rc == ST_PAIR_CLOCK || (rc == ST_PAIR_LATER && st_horloge_etat_noyau() != ST_HORLOGE_SYNCHRO)) {
+    if (rc == ST_PAIR_CLOCK || (rc == ST_PAIR_LATER && !st_pair_clock_ok())) {
         /* Ne fixer aucune échéance à partir d’une horloge fausse, ni réécrire
          * le fichier à chaque passage du minuteur. */
         f->next = 0;
@@ -658,7 +658,7 @@ static void pair_run(st_api *a)
 {
     st_pairing_flow *f = a->flow;
     if (!f || f->session.closing || f->stopped || a->pairing_busy || st_now_ms() < f->blocked) return;
-    if (f->step != ST_WITHDRAW && st_horloge_etat_noyau() != ST_HORLOGE_SYNCHRO) {
+    if (f->step != ST_WITHDRAW && !st_pair_clock_ok()) {
         pair_result(a, ST_PAIR_CLOCK, nullptr, "En attente de la synchronisation de l’heure de la Station.");
         return;
     }
@@ -731,7 +731,7 @@ static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool re
             break;
         }
     }
-    bool ok = f->np && st_pair_init(&f->session, a->base, a->dir, url, ca, pair_bool(pin, "verified"), create);
+    bool ok = f->np && st_pair_init(&f->session, a->base, a->pair_dir, url, ca, pair_bool(pin, "verified"), create);
     ge_ds_free(&old);
     if (!ok) return false;
     pair_status(f, "waiting", "opening", "Connexion au hub…");
@@ -872,15 +872,22 @@ static void pair_tick(evutil_socket_t fd, short events, void *arg)
     st_api *a = arg;
     if (a->pairing_busy || !a->pair_book) return;
     int64_t now = st_now_ms();
-    if (!a->flow && st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) pair_renew(a, now);
+    if (!a->flow && st_pair_clock_ok()) pair_renew(a, now);
     if (a->flow && now >= a->flow->next) pair_run(a);
 }
 
 static void pair_boot(st_api *a)
 {
     if (!a->base) return;
+    /* Avec « --config station.toml » le dossier est relatif, et les fichiers privés refusent
+     * un chemin sans dossier parent. */
+    a->pair_dir = *a->dir == '/' ? st_strdup(a->dir) : realpath(a->dir, nullptr);
+    if (!a->pair_dir) {
+        fprintf(stderr, "Liaison suspendue. Dossier des réglages illisible.\n");
+        return;
+    }
     ge_ds path = {0}, data = {0};
-    st_ds_printf(&path, "%s/.station-liaison.json", a->dir);
+    st_ds_printf(&path, "%s/.station-liaison.json", a->pair_dir);
     int rc = path.oom ? -ENOMEM : st_cf_read_secret(path.s, 1024 * 1024, &data);
     if (!rc) a->pair_book = sj_parse(data.s, data.len);
     else if (rc == -ENOENT) {

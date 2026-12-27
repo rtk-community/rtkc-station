@@ -252,6 +252,8 @@ class Banc:
             return 200, dict(state="done")
         assert req.path == chemin and req.command == "GET"
         self.gets += 1
+        if self.faute == "signature":
+            return 401, {"error": "bad_signature"}
         if self.faute == "limite":
             self.faute = ""
             return 429, {"code": "too_many_requests"}
@@ -848,6 +850,38 @@ def horloge(b):
     attendre(lambda: b.revelations == 1, "horloge synchronisée")
 
 
+def heure_sans_serveur(b):
+    """Réseau local sans serveur de temps, heure juste : la liaison se fait après cinq minutes."""
+    b.env["ST_HORLOGE_ETAT"] = "non"
+    b.lancer()
+    assert b.debut()["message_code"] == "clock" and not b.ouvertures
+    b.env["ST_BANC_MONOTONE"] = "301"
+    b.lancer()
+    attendre(lambda: b.revelations == 1, "essai avec une heure plausible", 20)
+    # Le hub juge l'heure trop décalée : attendre encore, sans abandonner ni insister.
+    b.faute = "signature"
+    b.avancer(305)
+    attendre(lambda: b.etape()["message_code"] == "clock", "refus de l'heure")
+    n = b.gets
+    time.sleep(3)
+    assert b.gets == n and not json.loads(b.livre.read_text())["request"]["stopped"]
+
+
+def heure_inconnue(b):
+    b.env["ST_HORLOGE_ETAT"] = "inconnu"
+    b.lancer()
+    assert b.debut()["state"] == "pending" and b.ouvertures == 1
+
+
+def chemin_relatif(b):
+    b.arret()
+    b.fichier = Path("station.toml")
+    b.proc = None
+    b.lancer()
+    assert b.debut()["state"] == "pending" and b.livre.exists() and b.cle.exists()
+    b.fichier = b.d / "station.toml"
+
+
 if __name__ == "__main__":
     assert {nom for _, nom in socket.if_nameindex()} == {"lo"}, "Lancer make essai-appairage-durable"
     os.umask(0o077)
@@ -856,7 +890,8 @@ if __name__ == "__main__":
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
                 renommage_en_attente, refus_apres_401, confirmation_inconnue, stockage_interrompu,
-                reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue):
+                reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
+                heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:
             continue
         with tempfile.TemporaryDirectory() as dossier, contextlib.ExitStack() as ressources:

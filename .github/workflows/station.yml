@@ -106,7 +106,7 @@ jobs:
         include:
           - part:
               nom: réglage des récepteurs simulés
-              cibles: test-reglage-recepteur test-reglage-accueil
+              cibles: test-reglage-recepteur test-reglage-accueil essai-vigie-appairage
     steps:
       - uses: actions/checkout@v7
       - name: Outils

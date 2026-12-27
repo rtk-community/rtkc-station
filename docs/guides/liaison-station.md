@@ -52,7 +52,9 @@ Dans les deux cas, la Station mémorise l’autorité pour les connexions suivan
 
 Si l’autorité change, la liaison s’arrête. Consultez l’exploitant par un autre
 moyen avant de réinitialiser la confiance. Si l’heure de la Station est incorrecte,
-la demande attend que la Station se synchronise et reprend automatiquement.
+la demande attend que la Station se synchronise et reprend automatiquement. Sur un
+réseau sans serveur de temps, elle essaie quand même après cinq minutes si la date
+paraît juste. Le hub refuse une heure décalée de plus de deux minutes.
 
 La clé privée est propre au boîtier. Si elle manque ou devient illisible, la
 demande s’arrête et les liaisons enregistrées restent en place. Vérifiez les

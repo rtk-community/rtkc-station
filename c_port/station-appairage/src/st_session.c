@@ -290,9 +290,36 @@ static const char *check_open(st_pair_session *s, const st_http_result *r, const
     return nullptr;
 }
 
+/* Une horloge que le noyau ne dit pas synchronisée peut être juste : pile d'horloge, heure réglée
+ * à la main, réseau local sans serveur de temps. Attendre cinq minutes, puis essayer si la date est
+ * plausible. Le hub garde le dernier mot : il refuse une signature décalée de plus de deux minutes,
+ * et ce refus relance l'attente au lieu d'abandonner la demande. */
+#define CLOCK_WAIT_MS 300000
+#define CLOCK_OLDEST_MS 1796083200000LL /* 1er décembre 2026 */
+static int64_t clock_after;
+
+bool st_pair_clock_ok(void)
+{
+    st_horloge_etat e = st_horloge_etat_noyau();
+    if (e == ST_HORLOGE_SYNCHRO) {
+        clock_after = 0;
+        return true;
+    }
+    int64_t now = st_mono_ms();
+    if (!clock_after) clock_after = e == ST_HORLOGE_INCONNUE ? now : now + CLOCK_WAIT_MS;
+    return now >= clock_after && st_now_ms() >= CLOCK_OLDEST_MS;
+}
+
+static const char clock_text[] = "En attente de la synchronisation de l’heure de la Station.";
+
 static st_pair_result failure(st_pair_session *s, const st_http_result *r, const sj *v, const char **why)
 {
     const char *k = v && sj_get(v, "code") ? "code" : "error";
+    if ((r->status == 401 || r->cert == 3 || r->cert == 4) && st_horloge_etat_noyau() != ST_HORLOGE_SYNCHRO) {
+        clock_after = st_mono_ms() + CLOCK_WAIT_MS;
+        *why = clock_text;
+        return ST_PAIR_CLOCK;
+    }
     if (r->cert) {
         s->problem = "identity";
         *why = "Certificat du hub refusé. Faites vérifier son identité par l’exploitant.";
@@ -366,8 +393,8 @@ static void received(void *arg, st_http_result *r)
 
 static bool clock_ready(st_pair_session *s)
 {
-    if (st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) return true;
-    s->cb(s->arg, ST_PAIR_CLOCK, nullptr, "En attente de la synchronisation de l’heure de la Station.");
+    if (st_pair_clock_ok()) return true;
+    s->cb(s->arg, ST_PAIR_CLOCK, nullptr, clock_text);
     return false;
 }
 

@@ -25,7 +25,7 @@
       arret: "Abandonner arrête la reprise automatique. Pour reprendre, choisissez « Relier de nouveau ».",
       confirmerArret: "Arrêter la reprise automatique ? Vous devrez choisir « Relier de nouveau » pour la reprendre.",
       motifs: {
-        clock: "En attente de la synchronisation de l’heure de la Station.",
+        clock: "En attente de la synchronisation de l’heure de la Station. Sans serveur de temps sur votre réseau, la Station essaie quand même après cinq minutes si sa date paraît juste.",
         receiver_absent: "Récepteur débranché, la demande reprendra à son retour.",
         serial_wait: "La Station attend le numéro de série du récepteur.",
         serial_changed: "Le numéro de série du récepteur a changé. Vérifiez le récepteur avant de le relier.",
@@ -96,7 +96,7 @@
       arret: "Cancelling stops automatic retries. To resume, choose “Link again”.",
       confirmerArret: "Stop automatic retries? You will need to choose “Link again” to resume.",
       motifs: {
-        clock: "Waiting for the Station clock to synchronise.",
+        clock: "Waiting for the Station clock to synchronise. If your network has no time server, the Station tries anyway after five minutes when its date looks right.",
         receiver_absent: "Receiver disconnected. The request will resume when it reconnects.",
         serial_wait: "Waiting for the receiver’s serial number.",
         serial_changed: "The receiver’s serial number has changed. Check the receiver before linking it.",
