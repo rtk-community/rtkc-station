@@ -86,6 +86,7 @@ typedef struct {
 typedef struct {
     char *pipeline, *url, *token, *ca_pem, *signing_key;
     bool replace, local_identity;
+    bool *refused; /* facultatif : réglages refusés, une nouvelle tentative ne changerait rien */
     char *expected_config;
     char **more_id, **more_token;
     size_t n_more;

@@ -84,6 +84,32 @@ static void limit(const st_config *cfg, char *url, char *host)
     st_mode_herite_set(false);
 }
 
+/* La sortie de la liaison porte un nom, un filtre et un chiffrement choisis par l'utilisateur.
+ * same : l'adresse du hub ne change pas. moved : l'utilisateur a déjà mis la nouvelle adresse
+ * à la main, l'ancienne liaison ne la désigne plus. */
+static void renamed(bool same, bool moved)
+{
+    FILE *f = fopen("station.toml", "w");
+    assert(f);
+    assert(fprintf(f, "version=1\n[station]\n[api]\nlisten='127.0.0.1:22790'\n"
+                      "[[pipeline]]\nid='base'\n[[pipeline.input]]\nkind='tcp'\naddress='127.0.0.1:23001'\n"
+                      "[[pipeline.output]]\nkind='ntrip'\nname='Mon hub'\nhost='%s'\nport=2101\nmountpoint='BASE'\n"
+                      "user='ancien'\npassword_file='secrets/caster-base-ancien'\nversion=2\ntls=true\ndrop_types=[1019]\n"
+                      "[[hub]]\npipeline='base'\nurl='https://127.0.0.1:8443'\nca_file='secrets/a.pem'\n"
+                      "token_file='secrets/a'\n", moved ? "hub.test" : "127.0.0.1") > 0);
+    assert(!fclose(f));
+    char *host = same ? "127.0.0.1" : "hub.test";
+    pair(same ? "https://127.0.0.1:8443" : "https://hub.test", host, "BASE", true, true, false);
+    st_config after;
+    load(&after);
+    assert(after.n_hub == 1 && after.pipelines[0].n_outputs == 1);
+    const st_output *o = after.pipelines[0].outputs;
+    assert(!strcmp(o->host, host) && !strcmp(o->user, "nouveau") && !strcmp(o->name, "Mon hub"));
+    assert(o->tls && o->n_drop == 1 && o->drop_types[0] == 1019);
+    assert(!strncmp(o->secret.password_file, "secrets/liaison-source-", 23));
+    st_config_free(&after);
+}
+
 static void check(bool legacy, bool to_dns, bool rename, bool conflict)
 {
     char *ip = "127.0.0.1", *dns = "hub.test";
@@ -147,6 +173,9 @@ int main(void)
     check(true, false, false, false);
     check(true, true, true, false);
     check(false, true, false, true);
+    renamed(true, false);
+    renamed(false, false);
+    renamed(false, true);
     puts("Liaison NTRIP, changement d’adresse, plafond, migration et conflit vérifiés.");
     return 0;
 }

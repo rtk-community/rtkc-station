@@ -251,6 +251,13 @@ static bool pair_ready(st_api *a, bool accepted)
         }
     }
     bool changed = ok && strcmp(f->expected, fp);
+    /* Un réglage en cours d'enregistrement ou une relance prévue : la demande repartira
+     * au démarrage avec les nouveaux réglages, le hub la reconnaît à sa clé. */
+    if (accepted && st_write_permit_taken()) {
+        st_config_free(&cfg);
+        pair_wait(f, "writing", "La Station termine un autre enregistrement.");
+        return false;
+    }
     if (accepted && changed) {
         st_config_free(&cfg);
         pair_abort(a, "settings_conflict", "Réglages modifiés après l’accord. Vérifiez-les avant de recommencer.");
@@ -323,10 +330,6 @@ static bool pair_ready(st_api *a, bool accepted)
         pair_wait(f, "receiver_absent", "Récepteur débranché, la demande reprendra à son retour.");
         return false;
     }
-    if (accepted && st_write_permit_taken()) {
-        pair_wait(f, "writing", "La Station termine un autre enregistrement.");
-        return false;
-    }
     if (accepted && missing_serial) {
         if (!f->serial_until) f->serial_until = st_now_ms() + 180000;
         if (st_now_ms() < f->serial_until) {
@@ -380,7 +383,8 @@ static bool pair_installed(st_api *a, const st_pairing_flow *f)
 
 /* L'intention de confirmer précède l'écriture. Si le courant tombe dans cet intervalle,
  * les empreintes des jetons réellement référencés par station.toml départagent les deux cas. */
-/* 1 après écriture, 0 pour une remise invalide, -1 si l’écriture doit attendre. */
+/* 1 après écriture, 0 pour une remise invalide, -1 si l’écriture doit attendre,
+ * -2 si les réglages actuels l’interdisent. */
 static int pair_install(st_api *a, const st_pair_binding *b)
 {
     st_pairing_flow *f = a->flow;
@@ -410,7 +414,8 @@ static int pair_install(st_api *a, const st_pair_binding *b)
         else sj_free(v);
     }
     ge_ds backup = {0}, what = {0}, er = {0};
-    bool valid = ok;
+    bool valid = ok, refused = false;
+    hp.refused = &refused;
     ok = ok && pair_save(a) && st_write_permit_acquire();
     if (ok) {
         ok = st_settings_rewrite_paired(a->config_path, edition_mode_of(a), &hp, &backup, &what, &er) == 0;
@@ -426,7 +431,7 @@ static int pair_install(st_api *a, const st_pair_binding *b)
     if (ok) return 1;
     sj_free(f->receipts);
     f->receipts = nullptr;
-    return valid ? -1 : 0;
+    return refused ? -2 : valid ? -1 : 0;
 }
 
 static void pair_run(st_api *a);
@@ -490,7 +495,10 @@ static void pair_follow(st_api *a, const sj *v)
         }
         int result = f->installed ? 1 : complete ? pair_install(a, &b) : 0;
         st_pair_binding_free(&b);
-        if (result < 0) {
+        if (result == -2)
+            pair_stop(a, "error", "output_conflict",
+                      "Une autre sortie de la Station utilise déjà cette adresse. Retirez-la dans les réglages, puis recommencez.");
+        else if (result < 0) {
             f->blocked = st_now_ms() + 30000;
             pair_wait(f, "storage", "Écriture impossible. Vérifiez le stockage. La Station va réessayer.");
         } else if (!result) pair_stop(a, "error", "bad_reply", "Liaison non enregistrée. Vérifiez les récepteurs et les réglages.");
@@ -511,7 +519,12 @@ static void pair_follow(st_api *a, const sj *v)
         pair_reply(a->flow);
     } else if (!strcmp(state, "done") && f->installed) pair_done(a);
     else if (!strcmp(state, "refused")) pair_stop(a, state, "refused", "Demande refusée par l’administrateur du hub.");
-    else if (!strcmp(state, "expired")) {
+    else if (!strcmp(state, "expired") && f->installed && !s->legacy && !f->reopened) {
+        /* Réglages écrits mais confirmation arrivée trop tard. La liaison sert déjà :
+         * rouvrir une fois avec la même clé, au lieu d'annoncer un échec. */
+        f->reopened = true;
+        pair_result(a, ST_PAIR_REOPEN, nullptr, nullptr);
+    } else if (!strcmp(state, "expired")) {
         /* Une remise expire en une heure, bien avant l’attente de sept jours.
          * Une décision automatique peut être dépourvue de decided_by. */
         if (!s->legacy && !f->installed && !f->reopened &&
@@ -650,8 +663,14 @@ static void pair_run(st_api *a)
         return;
     }
     if (f->step == ST_POLL && !f->installed && f->session.expires && st_now_ms() >= f->session.expires) {
-        pair_stop(a, "expired", "expired", "Demande expirée.");
-        return;
+        if (f->session.legacy) {
+            pair_stop(a, "expired", "expired", "Demande expirée.");
+            return;
+        }
+        /* Sept jours sans réponse, hub arrêté ou récepteur débranché : ce n'est
+         * pas un refus. Présenter de nouveau la demande avec la même clé. */
+        f->step = ST_OPEN;
+        f->accepted = false;
     }
     /* Après l’accord, attendre le matériel localement. Ne redemander les
      * secrets au hub qu’une fois prêt à les écrire. */

@@ -183,7 +183,8 @@ class Banc:
             return 200, {"api_version": "1.0", "hub_instance_id": "simulation"}
         if req.path == "/api/v1/reports":
             assert req.command == "POST" and req.headers.get("Authorization") == "Bearer " + self.jeton
-            return 200, {}
+            # Comme le vrai hub, un jeton refusé l'est aussi pour les rapports.
+            return (401, {"code": "unauthorized"}) if self.auth else (200, {})
         if req.path.startswith("/api/v1/station/"):
             if self.auth:
                 assert req.headers.get("Authorization") == "Bearer " + self.jeton
@@ -242,6 +243,8 @@ class Banc:
             self.confirmations.append(self.id)
             if self.faute == "inconnue":
                 return 404, {"error": "not_found"}
+            if self.faute == "echue":
+                return 409, {"error": "bad_state"}
             if self.faute == "accord_perdu":
                 return 409, {"error": "unavailable"}
             if self.faute == "perte":
@@ -254,6 +257,9 @@ class Banc:
             return 429, {"code": "too_many_requests"}
         if self.faute == "renommage":
             self.fichier.write_text(self.fichier.read_text().replace('"Banc"', '"Après"'))
+        if self.faute == "echue":
+            self.faute, self.etat = "", "pending"
+            return 200, dict(code=self.code, state="expired", decided_at=date(self.temps - 3610))
         rep = dict(code=self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
         if self.etat == "accepted":
             base = dict(pipeline="base", mountpoint="BASE-2", token=self.jeton, source_user="banc", source_password=self.mot)
@@ -504,6 +510,49 @@ def remise_expiree(b):
     b.avancer(5000)
     time.sleep(1.2)
     assert b.ouvertures == 2
+
+
+def confirmation_expiree(b):
+    b.etat, b.faute = "accepted", "perte"
+    assert b.debut()["state"] == "confirming"
+    b.arret()
+    b.faute = "echue"
+    b.avancer(31)
+    b.lancer()
+    attendre(lambda: b.revelations == 2, "réouverture après une confirmation trop tardive", 20)
+    b.etat = "accepted"
+    b.avancer(305)
+    attendre(lambda: len(b.confirmations) == 3, "nouvelle confirmation", 20)
+    assert b.ouvertures == 2 and b.pubs[0] == b.pubs[1]
+
+
+def sortie_en_conflit(b):
+    """Une sortie d'un autre récepteur occupe déjà la place : arrêt clair, base jamais coupée."""
+    b.arret()
+    config = b.fichier.read_text()
+    autre = config[config.index("[[pipeline]]"):].replace('"base"', '"mat"').replace("archives", "archives2")
+    b.fichier.write_text(config + autre + '[[pipeline.output]]\nkind = "ntrip"\nhost = "hub.test"\n'
+                         f'port = {b.sortie.getsockname()[1]}\nmountpoint = "BASE-2"\nuser = "tiers"\n'
+                         'password_file = "secrets/tiers"\nenabled = false\n')
+    b.lancer()
+    avant = b.fichier.read_text()
+    b.etat = "accepted"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"], rep["saved"]) == ("error", "output_conflict", False), rep
+    b.avancer(120)
+    time.sleep(2)
+    assert b.fichier.read_text() == avant and not b.confirmations and b.ouvertures == 1
+
+
+def attente_longue(b):
+    """Récepteur débranché plus de sept jours : la demande est présentée de nouveau, jamais abandonnée."""
+    assert b.debut()["state"] == "pending"
+    for nb in range(1, 9):
+        b.avancer(86400)
+        time.sleep(1.3)
+    b.avancer(8 * 86400)
+    attendre(lambda: b.revelations == 2, "nouvelle présentation après sept jours", 20)
+    assert b.etape()["state"] == "pending" and b.pubs[0] == b.pubs[1]
 
 
 def refus_confirmation(b):
@@ -807,7 +856,7 @@ if __name__ == "__main__":
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
                 renommage_en_attente, refus_apres_401, confirmation_inconnue, stockage_interrompu,
-                reglage_illisible, confirmation_horloge):
+                reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:
             continue
         with tempfile.TemporaryDirectory() as dossier, contextlib.ExitStack() as ressources:

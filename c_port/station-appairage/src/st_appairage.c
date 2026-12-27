@@ -747,7 +747,7 @@ static int paired_change(const st_config *cfg, st_mode edition_mode, char *const
                 same = true;
         }
         if (simple && !same && n >= ST_MAX_STATION_OUTPUTS && local && replace) {
-            int found = st_previous_caster(cfg, p, b->caster_port, l->mountpoint, nullptr);
+            int found = st_previous_caster(cfg, p, host, b->caster_port, l->mountpoint, nullptr);
             if (found == -2) goto oom;
             if (found < 0) goto invalid;
             same = found != 0;
