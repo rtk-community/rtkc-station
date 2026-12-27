@@ -28,6 +28,7 @@
 #include "gnss_codec/gc_rs.h"
 #include "station/st_json.h"
 #include "station/st_files.h"
+#include "station/st_priorite.h"
 #include "station/st_storage_lease.h"
 #include "station/st_valid.h"
 #include "../../station/src/st_util.h"
@@ -1009,6 +1010,7 @@ typedef struct {
 #define UNSENT_MAX 1024 /* au-delà, les plus anciennes notées sont recalculées */
 
 struct st_rinex_task {
+    bool pressure, deferred;
     struct event_base *base;
     st_rinex_settings cfg;
     st_station_rewrite st;
@@ -2021,6 +2023,8 @@ static void job_closed(st_rinex_task *t, job *j, int fd, int64_t start, const st
 
 /* ---- Boucle -------------------------------------------------------------------------------- */
 /* Tour sans passe de reprise : dépôt en panne, essais espacés (voir space_passes). */
+void st_rinex_task_pressure(st_rinex_task *t, bool busy) { t->pressure = busy; }
+
 static bool skip_pass(st_rinex_task *t)
 {
     if (!t->skip_ticks) return false;
@@ -2034,6 +2038,19 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
     (void)what;
     st_rinex_task *t = p;
     if (t->phase != PH_LOOP || t->closing) return;
+    /* Seul le tour périodique peut patienter une fois. Le bouton de reprise,
+     * les clôtures et les changements de période restent prioritaires. */
+    uint32_t ms = tick_ms(t);
+    if ((what & EV_TIMEOUT) && st_defer_flush(t->pressure, t->deferred, ms)) {
+        if (!event_add(t->tick, &(struct timeval){3, 0})) {
+            t->deferred = true;
+            return;
+        }
+    }
+    if (t->deferred) {
+        t->deferred = false;
+        event_add(t->tick, &(struct timeval){ms / 1000, (ms % 1000) * 1000});
+    }
     if (t->sure && t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
     if (t->has_current && t->spool >= 0) {
         if (t->spool_failed || t->busy) return;
@@ -2818,7 +2835,7 @@ static void drain_frames(st_rinex_task *t)
     uint8_t b[ST_ATTENTE_TRAME_MAX];
     size_t n;
     bool antenna;
-    for (int k = 0; k < 256 && !t->busy && !drain_stuck(t); k++) {
+    for (unsigned k = 0; k < st_drain_limit(t->pressure && !t->closing) && !t->busy && !drain_stuck(t); k++) {
         uint64_t at = t->attente.rd;
         if (!st_attente_next(&t->attente, b, &n, &ms, &antenna)) break;
         st_station_rewrite m;
@@ -2944,7 +2961,10 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
         drain(t);
         if (t->sure && t->attente.fd >= 0) {
             bool stuck = drain_stuck(t);
-            if (!t->busy && !stuck) event_active(t->pump, EV_TIMEOUT, 0); /* sinon rappelé par job_end */
+            if (!t->busy && !stuck) {
+                if (!t->pressure || t->closing || event_add(t->pump, &(struct timeval){0, 2000}))
+                    event_active(t->pump, EV_TIMEOUT, 0);
+            }
             /* Disque plein : repris à une trame reçue ou au tour suivant ; à l'arrêt, l'attente reste. */
             if (t->busy || !stuck || !t->closing) return;
         }

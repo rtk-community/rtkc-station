@@ -55,7 +55,27 @@ $(SCLIB): $(SCOBJS)
 $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SCLIBS) $(LDLIBS) -o $@
 
+.PHONY: essai-reprise-rinex
+essai-reprise-rinex: station-chaines/banc/reprise.c $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-reprise-rinex
+	$(BUILD)/essai-reprise-rinex
+
+.PHONY: essai-archive-rtcm
+essai-archive-rtcm: station-chaines/banc/archive.c $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ -Wl,--wrap=st_ad_append,--wrap=write $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive
+	$(BUILD)/essai-archive
+	$(CC) $(CFLAGS) $(LDFLAGS) -DTRANSIENT $^ -Wl,--wrap=st_ad_append,--wrap=write $(SCLIBS) $(LDLIBS) -o $(BUILD)/essai-archive-reprise
+	$(BUILD)/essai-archive-reprise
+
 station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)
+
+# Exécution à partir de c_port, uniquement dans le banc isolé.
+.PHONY: banc-ressources
+DUREE ?= 120
+ARCHIVE ?= 0
+banc-ressources: station-chaines/banc/ressources.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DLENGTH=$(DUREE) $(if $(filter 1,$(ARCHIVE)),-DARCHIVE) $^ $(LDLIBS) -o $(BUILD)/ressources
+	unshare -rn python3 -I station-miseenroute/banc/sans-reseau $(BUILD)/ressources "$(AVANT)" "$(APRES)"
 
 oracle-station-chaines:
 	$(ST_RUST_GARDE)
