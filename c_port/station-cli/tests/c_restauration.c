@@ -376,6 +376,9 @@ static void sans_secret(void)
             C_CHECK(strstr(g, v), "avec mots de passe : chaque secret y est");
         }
         C_CHECK(strstr(g, "CANARIvariable1") && strstr(g, "CANARIvariable2"), "variables d'environnement comprises");
+        sj *export = sj_parse(g, strlen(g));
+        C_CHECK(export && vaut(export, "station_toml", COMPLET), "hors liaison : texte d'origine conservé à l'octet près");
+        st_resto_json_efface(export);
         C_CHECK(!strstr(g, "CANARIpage") && !strstr(g, "CANARIempreinteapi") && !strstr(g, "CANARIclefprivee"),
                 "jamais le mot de passe de la page ni une clé privée");
     }
@@ -634,6 +637,91 @@ static void hub_du_boitier(void)
     }
 #undef AUTRE_HUB
 }
+
+/* Le fichier d'une Station liée peut servir à deux autres boîtiers sans les identifier à sa place. */
+#define PUBLICATION "secrets/liaison-source-base-h-exemple-net-m"
+#define JETON_LOCAL "secrets/liaison-base-token"
+static const char LIEE[] = SIMPLE SORTIE "password_file = \"" PUBLICATION "\"\n"
+    "[hub]\nurl = \"https://hub.exemple.net\"\ntoken_file = \"" JETON_LOCAL "\"\npipeline = \"base\"\n"
+    "ca_file = \"secrets/liaison-base-ca.pem\"\n"
+    "[notify]\nntfy = \"https://ntfy.exemple.net/topic\"\nntfy_token_file = \"secrets/ordinaire\"\n"
+    "telegram_chat_id = \"123\"\ntelegram_token_file = \".station-ed25519\"\n";
+
+static void restaurer_sans_identite(const char *f, const char *locale)
+{
+    char *d = dossier(nullptr);
+    ecrire(d, ".station-ed25519", locale);
+    sj *o = apercu(d, true, nullptr, f, nullptr);
+    C_CHECK(o && trouver(o, "non_repris", "nr_hub", nullptr, nullptr) &&
+                !trouver(o, "repris", "hub_fichier", nullptr, nullptr), "liaison : le hub n'est pas proposé");
+    sj_free(o);
+    C_CHECK(!strcmp(appliquer(d, true, nullptr, f, "{\"envoyer\":true}", true), ""), "liaison : restauration complète");
+    char *cle = lire(d, ".station-ed25519"), *toml = lire(d, "station.toml");
+    C_CHECK(cle && !strcmp(cle, locale), "liaison : la clé locale du boîtier reste intacte");
+    st_config c;
+    bool lu = toml && st_config_parse(toml, strlen(toml), &c);
+    C_CHECK(lu && !c.n_hub && c.n_pipelines == 1 && c.pipelines[0].n_outputs == 1 &&
+                !c.pipelines[0].outputs[0].enabled, "liaison : ni jeton de hub ni publication active du fichier");
+    if (lu) st_config_free(&c);
+    ge_ds fichiers = {0};
+    photo(d, nullptr, &fichiers);
+    C_CHECK(fichiers.s && !strstr(fichiers.s, "TEMOIN_LIAISON") && !strstr(fichiers.s, "TEMOIN_CLE"),
+            "liaison : aucune copie des identifiants de la Station d'origine");
+    ge_ds_free(&fichiers);
+    free(cle);
+    free(toml);
+    effacer(d);
+}
+
+static void identite_locale(void)
+{
+    char *a = dossier(LIEE);
+    ecrire(a, ".station-ed25519", "TEMOIN_CLE_000000000000000000000");
+    ecrire(a, PUBLICATION, "TEMOIN_LIAISON_MDP");
+    ecrire(a, JETON_LOCAL, "TEMOIN_LIAISON_JETON");
+    ecrire(a, "secrets/liaison-base-ca.pem", PEM);
+    ecrire(a, "secrets/ordinaire", "TEMOIN_ORDINAIRE");
+    char *avec = exporter(a, true, nullptr), *sans = exporter(a, false, nullptr);
+    C_CHECK(avec && sans && !strstr(avec, "TEMOIN_LIAISON") && !strstr(avec, "TEMOIN_CLE") &&
+                !strstr(avec, PUBLICATION) && !strstr(avec, JETON_LOCAL) && !strstr(avec, ".station-ed25519") &&
+                !strstr(sans, "TEMOIN_"),
+            "liaison : aucune clé, aucun jeton ni référence de publication dans les deux exports");
+    C_CHECK(avec && strstr(avec, "TEMOIN_ORDINAIRE") && strstr(avec, "TUlJQkNlcnRpZmljYXQ="),
+            "liaison : le secret ordinaire et le certificat public restent exportés");
+    if (avec) {
+        restaurer_sans_identite(avec, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        restaurer_sans_identite(avec, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+    }
+    free(avec);
+    free(sans);
+    effacer(a);
+    /* Une sauvegarde antérieure ne doit pas non plus remettre la liaison sous un nom générique. */
+    char *ancien = json_de(LIEE, 2,
+        ",\"secrets\":[{\"path\":\"" PUBLICATION "\",\"value\":\"TEMOIN_LIAISON_MDP\"},"
+        "{\"path\":\"" JETON_LOCAL "\",\"value\":\"TEMOIN_LIAISON_JETON\"}],"
+        "\"ca\":[{\"path\":\"secrets/liaison-base-ca.pem\",\"value\":\"-----BEGIN CERTIFICATE-----\\n"
+        "TUlJQkNlcnRpZmljYXQ=\\n-----END CERTIFICATE-----\\n\"}]");
+    restaurer_sans_identite(ancien, "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC");
+    free(ancien);
+    /* Si le destinataire possède sa propre liaison, elle ne devient pas exportable après restauration. */
+    char *b = dossier(LIEE);
+    ecrire(b, PUBLICATION, "TEMOIN_LIAISON_LOCALE");
+    ecrire(b, JETON_LOCAL, "TEMOIN_LIAISON_LOCALE_HUB");
+    ecrire(b, "secrets/liaison-base-ca.pem", PEM);
+    char *copie = exporter(b, true, nullptr);
+    C_CHECK(copie && !strcmp(appliquer(b, false, nullptr, copie, "{\"envoyer\":true}", true), ""),
+            "liaison : restauration sur place");
+    char *apres = exporter(b, true, nullptr);
+    C_CHECK(apres && !strstr(apres, "TEMOIN_LIAISON"), "liaison : la restauration préserve le caractère local");
+    char *t = lire(b, "station.toml");
+    C_CHECK(t && strstr(t, PUBLICATION) && strstr(t, JETON_LOCAL), "liaison : références locales conservées sur place");
+    free(t);
+    free(copie);
+    free(apres);
+    effacer(b);
+}
+#undef PUBLICATION
+#undef JETON_LOCAL
 
 /* ---- 9 : réponses ------------------------------------------------------------------------------------- */
 static void reponses(void)
@@ -1020,6 +1108,7 @@ void c_restauration(void)
     refus_chemins();
     boitier();
     hub_du_boitier();
+    identite_locale();
     reponses();
     coupures();
     disque();

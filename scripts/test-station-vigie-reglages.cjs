@@ -129,7 +129,8 @@ function codeAppairage(fp, pub, sn, hn) {
   return c.slice(0, 4) + '-' + c.slice(4);
 }
 class FauxHub {
-  constructor(dir) {
+  constructor(dir, { ancien = false } = {}) {
+    this.ancien = ancien;
     const run = (...a) => execFileSync('openssl', a, { stdio: 'ignore' });
     run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/ac.key`, '-out', `${dir}/ac.pem`, '-days', '2', '-subj', '/CN=AC du banc');
     run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${dir}/hub.key`, '-out', `${dir}/hub.csr`, '-subj', '/CN=127.0.0.1');
@@ -140,9 +141,15 @@ class FauxHub {
     this.fp = crypto.createHash('sha256').update(der).digest('hex');
     this.empreinte = this.fp.match(/../g).join(':').toUpperCase();
     this.etat = 'pending'; this.motif = null; this.recu = []; this.n = 0;
+    // La sortie NTRIP de test ne peut rencontrer aucun autre service local.
+    this.caster = net.createServer(s => s.destroy());
     this.srv = https.createServer({ cert: fs.readFileSync(`${dir}/hub.pem`), key: fs.readFileSync(`${dir}/hub.key`) }, (q, r) => this.repondre(q, r));
   }
-  ecouter() { return new Promise((ok) => this.srv.listen(0, '127.0.0.1', () => { this.port = this.srv.address().port; ok(); })); }
+  async ecouter() {
+    await new Promise(ok => this.caster.listen(0, '127.0.0.1', ok));
+    await new Promise(ok => this.srv.listen(0, '127.0.0.1', ok));
+    this.port = this.srv.address().port;
+  }
   repondre(q, r) {
     let corps = '';
     q.on('data', (x) => { corps += x; });
@@ -150,25 +157,36 @@ class FauxHub {
       const j = (code, v) => { r.writeHead(code, { 'content-type': 'application/json' }); r.end(JSON.stringify(v)); };
       const v = corps ? JSON.parse(corps) : null;
       this.recu.push([q.method, q.url, v]);
-      if (q.url === '/.well-known/rtkc-hub') return j(200, { service: 'rtkc-hub', name: 'Hub du banc', pairing_port: this.port, pairing_url: `https://127.0.0.1:${this.port}` });
+      if (q.url === '/.well-known/rtkc-hub') {
+        // Un port interne différent ne doit jamais détourner l'adresse saisie.
+        const port = this.ancien ? this.port : 1;
+        return j(200, { service: 'rtkc-hub', name: 'Hub du banc', pairing_port: port, pairing_url: 'https://127.0.0.1:' + port });
+      }
       if (q.url === '/api/v1/station-ca') return j(200, { ca_pem: this.ca });
       if (q.url === '/api/v1/pairing' && q.method === 'POST') {
         this.n++;
         // « pr1. » : version du protocole d'appairage.
-        this.id = 'pr1.banc' + this.n; this.pub = v.station_pub; this.commit = v.commit; this.demande = v;
-        return j(201, { id: this.id, ca_pem: this.ca, hub_nonce: HUB_NONCE, ca_fingerprint_sha256: this.empreinte });
+        this.id = 'pr1.banc' + String(this.n).padStart(8, '0');
+        this.pub = v.station_pub; this.commit = v.commit; this.demande = v;
+        const date = s => new Date(Date.now() + s * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+        return j(201, { id: this.id, ca_pem: this.ca, hub_nonce: HUB_NONCE, ca_fingerprint_sha256: this.empreinte,
+          expires_at: date(this.ancien ? 600 : 7 * 86400), reveal_before: date(120), ...(this.ancien ? {} : { poll_s: 3 }) });
       }
       if (q.url === `/api/v1/pairing/${this.id}/reveal`) {
         this.code = codeAppairage(this.fp, this.pub, v.station_nonce, HUB_NONCE);
-        return j(200, { code: this.code, state: 'pending' });
+        return j(200, { code: this.code, state: this.immediat ? 'accepted' : 'pending' });
       }
       if (q.url === `/api/v1/pairing/${this.id}` && q.method === 'GET') {
         const rep = { state: this.etat, code: this.code, decided_by: 'admin' };
         if (this.motif) rep.reason = this.motif;
         if (this.etat === 'accepted') {
-          const pl = (this.demande.pipelines && this.demande.pipelines[0]) || this.demande.pipeline || 'toit';
-          rep.hub = { ca_pem: this.ca, update_signing_key: 'ed25519:' + 'A'.repeat(43) + '=', token: 'st1.banc.jeton', mountpoint: 'BANC0', caster_port: 2102,
-            bases: [{ pipeline: pl, mountpoint: 'BANC0', token: 'st1.banc.jeton', source_user: 'src', source_password: 'secret-src' }] };
+          const ids = this.demande.pipelines || [this.demande.pipeline || 'toit'];
+          const bases = ids.map((pipeline, i) => ({
+            pipeline, mountpoint: this.ancien ? 'BANC0' : pipeline.toUpperCase() + (i === 0 ? '-2' : ''),
+            token: 'st1.banc.' + i, source_user: 'src' + i, source_password: 'publication-du-banc-' + i
+          }));
+          rep.hub = { ca_pem: this.ca, update_signing_key: 'ed25519:' + 'A'.repeat(43) + '=', token: bases[0].token,
+            mountpoint: bases[0].mountpoint, caster_port: this.caster.address().port, bases };
         }
         return j(200, rep);
       }
@@ -177,7 +195,7 @@ class FauxHub {
       return j(404, { code: 'not_found', error: 'x' });
     });
   }
-  fermer() { this.srv.close(); }
+  fermer() { this.srv.close(); this.caster.close(); }
 }
 
 // ---- Navigateur
@@ -796,8 +814,106 @@ async function pageAvance(nav, st, a) {
   await pr.ctx.close();
 }
 
-async function pageAppairage(nav, st) {
+// Parcours du Hub actuel, avant les contrôles de compatibilité avec l’ancien.
+async function accordImmediat(nav, a) {
+  const st = new Station(a.station, a.faux, { chaines: ['toit'] });
   const hub = new FauxHub(st.dir);
+  hub.immediat = true;
+  hub.etat = 'accepted';
+  await hub.ecouter();
+  try {
+    await st.lancer();
+    await st.connexion();
+    const pr = await ouvrir(nav, st);
+    const b = await aller(pr, st, 'reglages-appairage.html');
+    const pid = st.proc.pid;
+    await saisir(b, '[data-k="ap:host"]', '127.0.0.1:' + hub.port);
+    await b.locator('[data-ra="relier"]').click();
+    await st.relance(pid);
+    await b.getByText('Reliée.', { exact: true }).waitFor({ timeout: 8000 });
+    await b.getByText("Le nom TOIT était pris : votre base s'appelle TOIT-2.", { exact: true }).waitFor({ timeout: 8000 });
+    eq(hub.recu.filter(x => x[0] === 'GET' && x[1].endsWith(hub.id)).length, 1, 'Accord à la révélation suivi de la lecture signée');
+    eq(hub.recu.filter(x => x[1].endsWith('/confirm')).length, 1, 'Accord immédiat confirmé sans recharger la page');
+    await sansFaute(pr, 'Appairage immédiat');
+    await pr.ctx.close();
+  } finally { hub.fermer(); st.arreter(); st.nettoyer(); }
+}
+
+async function pageLiaison(nav, a, chaines) {
+  const st = new Station(a.station, a.faux, { chaines });
+  const hub = new FauxHub(st.dir);
+  await hub.ecouter();
+  try {
+    await st.lancer();
+    await st.connexion();
+    const pr = await ouvrir(nav, st, { largeur: 390 });
+    const commencees = [];
+    pr.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/pairing/')) commencees.push(new URL(r.url()).pathname); });
+    let b = await aller(pr, st, 'reglages-appairage.html');
+    const page = b.locator('main');
+    const adresse = '127.0.0.1:' + hub.port;
+    const url = 'https://' + adresse;
+    eq(await page.locator('input:not([type=checkbox]), select, textarea').count(), 1, 'Une seule case à remplir');
+    eq(await page.locator('[data-k="ap:port"], [data-ra="chercher"]').count(), 0, 'Ni port séparé ni recherche locale');
+    eq((await page.locator('[data-ra="relier"]').innerText()).trim(), 'Relier', 'Bouton Relier');
+    eq(commencees, [], 'Aucune démarche avant le clic');
+    const sansCode = async () => {
+      const t = await page.innerText();
+      ok(!/code|mot de passe|tunnel|WireGuard|10 min|expire dans|réseau local/i.test(t), 'Aucun code, mot de passe, compte à rebours ou recherche sur le réseau');
+      if (hub.code) ok(!(await page.innerHTML()).includes(hub.code), 'Aucun code du hub actuel dans le balisage');
+      eq(await page.locator('[aria-label^="Code à comparer"]').count(), 0, 'Pas de code à lire');
+      ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Aucun débordement à 390 px');
+    };
+    await sansCode();
+    await saisir(b, '[data-k="ap:host"]', adresse);
+    eq(await page.locator('[data-avec]').count(), chaines.length - 1, 'Choix des autres récepteurs disponibles');
+    for (const id of chaines.slice(1)) await page.locator('[data-avec="' + id + '"]').check();
+    const rep = pr.waitForResponse(r => r.url().endsWith('/api/pairing/start'));
+    await page.locator('[data-ra="relier"]').click();
+    const r = await rep;
+    eq(r.request().postDataJSON(), { url, pipeline: chaines[0], pipelines: chaines, replace: false }, 'Adresse complète et seuls récepteurs choisis');
+    ok(r.ok(), 'Démarche acceptée par la Station');
+    const attente = 'Demande reçue, en attente. Vous pouvez fermer cette page.';
+    await page.getByText(attente, { exact: true }).waitFor({ timeout: 15000 });
+    ok(hub.code && hub.demande.wait === true, 'Révélation reçue, attente prolongée demandée');
+    eq(hub.demande.pipelines, chaines, 'Liste ordonnée même avec un seul récepteur');
+    eq(hub.demande.mountpoints, chaines.map(id => id.toUpperCase()), 'Un nom proposé par récepteur');
+    await sansCode();
+    ok((await page.innerText()).includes("Identité du hub non vérifiée : c'est une première connexion. Elle est maintenant mémorisée."), 'Premier contact par adresse IP signalé');
+    b = await aller(pr, st, 'reglages-appairage.html');
+    await b.getByText(attente, { exact: true }).waitFor();
+    eq(hub.n, 1, 'Rouvrir la page reprend la démarche en cours');
+    eq(commencees.filter(x => x.endsWith('/discover')).length, 0, 'Aucune recherche locale');
+    const pid = st.proc.pid;
+    hub.etat = 'accepted';
+    await st.relance(pid);
+    eq(hub.recu.filter(x => x[1].endsWith('/confirm')).length, 1, 'Une confirmation pour tous les récepteurs');
+    const rg = await st.lire('/api/vigie/reglages'), set = await st.lire('/api/settings');
+    eq(rg.pairing.hubs.length, chaines.length, 'Nombre de liaisons enregistrées');
+    for (const [k, id] of chaines.entries()) {
+      const l = rg.pairing.hubs.find(x => x.pipeline === id);
+      eq(l.url, url, 'L’adresse et le port n’ont pas changé');
+      eq(l.ca_sha256, hub.empreinte, 'Autorité mémorisée');
+      eq(l.verified, false, 'Une IP ne donne pas une identité vérifiée');
+      const q = set.pipelines.find(x => x.id === id);
+      ok(q.hub_link && q.outputs.some(x => x.kind === 'ntrip' && x.mountpoint === (k ? 'MAT' : 'TOIT-2') &&
+        x.host === '127.0.0.1' && x.port === hub.caster.address().port), 'Sortie du hub enregistrée avec le nom attribué');
+    }
+    await aller(pr, st, 'reglages-appairage.html');
+    await page.getByText('Reliée.', { exact: true }).waitFor();
+    ok((await page.innerText()).includes("Le nom TOIT était pris : votre base s'appelle TOIT-2."), 'Le changement de nom reste visible après redémarrage');
+    await sansCode();
+    const refus = new Promise(resolve => pr.once('dialog', async d => { const texte = d.message(); await d.dismiss(); resolve(texte); }));
+    await page.locator('[data-ra="refaire"]').click();
+    ok((await refus).includes(adresse), 'Réappairage de la même base soumis à confirmation');
+    eq(commencees.filter(x => x.endsWith('/start')).length, 1, 'Refuser le remplacement ne déclenche aucune autre demande');
+    await sansFaute(pr, 'Appairage sans code');
+    await pr.ctx.close();
+  } finally { hub.fermer(); st.arreter(); st.nettoyer(); }
+}
+
+async function pageAppairage(nav, st) {
+  const hub = new FauxHub(st.dir, { ancien: true });
   await hub.ecouter();
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-appairage.html');
@@ -805,8 +921,8 @@ async function pageAppairage(nav, st) {
   ok((await b.locator('main').innerText()).includes('Aucune demande envoyée'), 'Appairage : aucune demande au départ');
   ok(!(await b.locator('main ol').innerText()).includes('Demande envoyée'), 'Appairage : la première étape est encore à venir');
   eq(await b.locator('main [role=img][aria-label*="position approchée"]').count(), 0, 'Appairage : aucun faux interrupteur de position');
-  await saisir(b, '[data-k="ap:host"]', '127.0.0.1');
-  await saisir(b, '[data-k="ap:port"]', String(hub.port));
+  await saisir(b, '[data-k="ap:host"]', '127.0.0.1:' + hub.port);
+  eq(await b.locator('[data-k="ap:port"]').count(), 0, 'Ancien hub : adresse et port dans le même champ');
   const refus = await retenir(pr, '**/api/pairing/start', b.locator('[data-ra="relier"]'));
   ok((await b.locator('main').innerText()).includes('Envoi de la demande'), 'Appairage : réponse en attente');
   refus({ status: 422, json: { error: 'refus du banc' } });
@@ -844,8 +960,8 @@ async function pageAppairage(nav, st) {
   // Nouvelle demande acceptée → liaison enregistrée, relance, page « reliée ».
   hub.etat = 'pending'; hub.motif = null;
   b = await aller(pr, st, 'reglages-appairage.html');
-  await saisir(b, '[data-k="ap:host"]', '127.0.0.1');
-  await saisir(b, '[data-k="ap:port"]', String(hub.port));
+  await saisir(b, '[data-k="ap:host"]', '127.0.0.1:' + hub.port);
+  eq(await b.locator('[data-k="ap:port"]').count(), 0, 'Ancien hub : adresse et port dans le même champ');
   await b.locator('[data-ra="relier"]').click();
   await b.locator('[aria-label^="Code à comparer"]').first().waitFor({ timeout: 15000 }).catch(async (e) => {
     console.error('page : ' + (await b.locator('main').innerText()).slice(0, 400) + ' ; ' + (await b.locator('main [role=status]').first().innerText()) + ' ; réponses ' + JSON.stringify(pr.reponses) + ' ; hub ' + JSON.stringify(hub.recu.slice(-5).map((x) => [x[0], x[1]])) + fs.readFileSync(path.join(st.dir, 'station.log'), 'utf8').slice(-800));
@@ -870,7 +986,7 @@ async function pageAppairage(nav, st) {
     await p2.route('**/api/vigie/reglages', async (x) => {
       const r = await x.fetch();
       const j = await r.json();
-      j.pairing.flow = { code: hub.code, pipelines: [set.pipelines[0].id], remaining_ms: 400000, ttl_ms: 600000 };
+      j.pairing.flow = { legacy: true, code: hub.code, pipelines: [set.pipelines[0].id], remaining_ms: 400000, ttl_ms: 600000 };
       await x.fulfill({ response: r, json: j });
     });
     let polls = 0;
@@ -961,6 +1077,11 @@ if (require.main === module) (async () => {
   const a = args();
   const nav = await navigateur();
   try {
+    if (a.page === 'reglages-appairage.html') {
+      await accordImmediat(nav, a);
+      await pageLiaison(nav, a, ['toit']);
+      await pageLiaison(nav, a, ['toit', 'mat']);
+    }
     {
       const st = new Station(a.station, a.faux, { chaines: ['toit', 'mat'] });
       try {

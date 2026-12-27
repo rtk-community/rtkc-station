@@ -162,6 +162,19 @@ bool st_backup_recipients(char *const *list, size_t n, uint8_t (**pks)[32], ge_d
 }
 
 /* ---- collect ----------------------------------------------------------------------------- */
+/* Une archive age est réutilisable sur plusieurs boîtiers. L'identité de la Station,
+ * sa demande en cours et les identifiants de sa liaison en un clic ne le sont pas.
+ * Les autorités publiques et les anciens fichiers pairing-… et caster-… restent portables. */
+static bool liaison_locale(const char *path)
+{
+    const char *nom = strrchr(path, '/');
+    nom = nom ? nom + 1 : path;
+    if (!strcmp(nom, ".station-ed25519") || !strcmp(nom, ".station-liaison.json")) return true;
+    size_t dir = (size_t)(nom - path);
+    return dir >= 8 && (dir == 8 || nom[-9] == '/') && !memcmp(nom - 8, "secrets/", 8) &&
+           !strncmp(nom, "liaison-", 8) && !ends_with(nom, "-ca.pem");
+}
+
 static bool keep_file(const char *name)
 {
     return ends_with(name, ".toml") || strstr(name, ".toml.") || ends_with(name, ".jsonl") || ends_with(name, ".json") ||
@@ -279,7 +292,12 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         struct stat st;
         /* pris au premier niveau, ou n'importe quoi sous secrets/ et receiver/ */
         bool dir_ok = depth > 0 || !strcmp(nm.s, "secrets") || !strcmp(nm.s, "receiver");
-        if (lstat(path.s, &st) != 0) {
+        if (r.oom || path.oom || nm.oom) {
+            ge_ds_cat(err, "mémoire épuisée");
+            ok = false;
+        } else if (liaison_locale(r.s)) {
+            /* Exclusion volontaire, pas une sauvegarde incomplète. */
+        } else if (lstat(path.s, &st) != 0) {
             int no = errno;
             if (dir_ok || keep_file(nm.s)) ok = add_unread(c, r.s, no);
         } else if (S_ISLNK(st.st_mode)) {
@@ -475,7 +493,16 @@ bool st_backup_collect_named(const char *config_dir, const char *state_dir, cons
             ds_vide(&r);
             ge_ds_cat(&r, named[k]);
         }
-        bool seen = false;
+        /* Un fichier nommé peut être un lien. Le nom dans l'archive et la destination
+         * réelle sont tous deux à contrôler avant d'ajouter le fichier à la collecte. */
+        char cible[PATH_MAX];
+        if (r.oom || p.oom) {
+            ge_ds_free(&r);
+            ge_ds_free(&p);
+            ge_ds_cat(err, "mémoire épuisée");
+            return false;
+        }
+        bool seen = liaison_locale(r.s) || (!e && realpath(p.s, cible) && liaison_locale(cible));
         for (size_t j = 0; j < c->nf && !seen; j++) seen = !strcmp(c->files[j].rel, r.s);
         for (size_t j = 0; j < c->ns && !seen; j++)
             seen = !strcmp(c->skipped[j].rel, r.s) && !skip_by_kind(c->skipped[j].why);
@@ -1088,7 +1115,7 @@ bool st_backup_list(const char *file, const char *identity, sj **out, ge_ds *err
 
 static int mkdir_all(const char *p) { return sd_create_dir_all(p); }
 
-/* `unpack_in(to)` d'une entrée : 1 (déballée), 0 (chemin refusé), -1 (erreur). */
+/* Une entrée : 2 (identité locale à vérifier sans l'écrire), 1 (déballée), 0 (chemin refusé), -1 (erreur). */
 static int unpack_in(const char *to, const char *canon_to, const tar_entry *e, ge_ds *err)
 {
     /* composants : « / » de tête, « . » et vides ignorés ; « .. » refusé */
@@ -1118,6 +1145,15 @@ static int unpack_in(const char *to, const char *canon_to, const tar_entry *e, g
     if (!nc) {
         ge_ds_free(&dst);
         return 1;
+    }
+    if (dst.oom) {
+        ge_ds_free(&dst);
+        ge_ds_cat(err, "mémoire épuisée");
+        return -1;
+    }
+    if ((e->type == '0' || e->type == 0 || e->type == '7') && liaison_locale(dst.s + strlen(to) + 1)) {
+        ge_ds_free(&dst);
+        return 2;
     }
     char *slash = strrchr(dst.s, '/');
     *slash = 0;
@@ -1220,6 +1256,7 @@ bool st_backup_restore(const char *file, const char *identity, const char *to, s
     char canon_to[PATH_MAX];
     bool ok = realpath(to, canon_to) != nullptr;
     if (!ok) io_err(err, errno);
+    sj *omis = nullptr;
     size_t off = 0;
     tar_entry e = {0};
     while (ok) {
@@ -1230,6 +1267,17 @@ bool st_backup_restore(const char *file, const char *identity, const char *to, s
             break;
         }
         int u = unpack_in(to, canon_to, &e, err);
+        if (u == 2) {
+            /* Une archive antérieure peut contenir ces fichiers. Conserver seulement
+             * les empreintes, pour vérifier aussi ces entrées contre le manifeste. */
+            ge_ds h = {0};
+            sha256_hex(&h, e.data, (size_t)e.size);
+            if (!omis) omis = sj_obj();
+            ok = omis && !h.oom && h.len == 64 && sj_set(omis, e.path.s, sj_strn(h.s, h.len));
+            ge_ds_free(&h);
+            if (!ok) ge_ds_cat(err, "mémoire épuisée");
+            continue;
+        }
         if (u == 0) {
             ge_ds p = {0};
             sd_lossy(&p, e.path.s ? e.path.s : "", e.path.len);
@@ -1241,7 +1289,10 @@ bool st_backup_restore(const char *file, const char *identity, const char *to, s
     ge_ds_free(&e.path);
     if (tar.s) OPENSSL_cleanse(tar.s, tar.len);
     ge_ds_free(&tar);
-    if (!ok) return false;
+    if (!ok) {
+        sj_free(omis);
+        return false;
+    }
     /* manifeste puis chaque fichier */
     ge_ds mp = {0};
     sd_join(&mp, to, ST_BACKUP_MANIFEST);
@@ -1250,6 +1301,7 @@ bool st_backup_restore(const char *file, const char *identity, const char *to, s
     uint8_t *mb = slurp(mp.s, &mn, &x);
     ge_ds_free(&mp);
     if (!mb) {
+        sj_free(omis);
         ge_ds_cat(err, "manifeste absent: ");
         io_err(err, x);
         return false;
@@ -1257,39 +1309,49 @@ bool st_backup_restore(const char *file, const char *identity, const char *to, s
     sj *m = sj_parse((const char *)mb, mn);
     free(mb);
     if (!m) {
+        sj_free(omis);
         ge_ds_cat(err, "manifeste illisible (JSON)");
         return false;
     }
     const sj *files = sj_get(m, "files");
     size_t nf = files && files->kind == SJ_ARR ? sj_len(files) : 0;
+    size_t ecartes = 0;
     for (size_t k = 0; ok && k < nf; k++) {
         const sj *f = sj_at(files, k);
         const char *rel = "", *want = nullptr;
         size_t rn = 0, wn = 0;
         (void)sj_as_str(sj_get(f, "path"), &rel, &rn);
         bool has_sha = sj_as_str(sj_get(f, "sha256"), &want, &wn);
-        ge_ds fp = {0};
-        sd_join(&fp, to, rel);
-        size_t bn;
-        uint8_t *b = slurp(fp.s, &bn, &x);
-        ge_ds_free(&fp);
-        if (!b) {
-            st_ds_printf(err, "%s absent: ", rel);
-            io_err(err, x);
-            ok = false;
-            break;
-        }
         ge_ds h = {0};
-        sha256_hex(&h, b, bn);
-        free(b);
-        if (!has_sha || wn != h.len || memcmp(want, h.s, h.len)) {
+        const char *empreinte;
+        size_t len;
+        if (omis && sj_as_str(sj_get(omis, rel), &empreinte, &len)) {
+            ge_ds_catn(&h, empreinte, len);
+            ++ecartes;
+        } else {
+            ge_ds fp = {0};
+            sd_join(&fp, to, rel);
+            size_t bn;
+            uint8_t *b = slurp(fp.s, &bn, &x);
+            ge_ds_free(&fp);
+            if (!b) {
+                st_ds_printf(err, "%s absent: ", rel);
+                io_err(err, x);
+                ok = false;
+                break;
+            }
+            sha256_hex(&h, b, bn);
+            free(b);
+        }
+        if (!has_sha || h.oom || wn != h.len || memcmp(want, h.s, h.len)) {
             st_ds_printf(err, "%s : SHA-256 différent du manifeste", rel);
             ok = false;
         }
         ge_ds_free(&h);
     }
+    sj_free(omis);
     sj_free(m);
-    if (ok) *nout = nf;
+    if (ok) *nout = nf - ecartes;
     return ok;
 }
 

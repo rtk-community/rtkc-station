@@ -211,6 +211,7 @@ metadata = false
 def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['RUST_LOG'] = 'warn'
+    env['ST_HORLOGE_ETAT'] = 'synchro'  # horloge fiable pour les échanges TLS signés du banc
     log = open(os.path.join(dossier, 'station.log'), 'w')
     p = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(dossier, 'station.toml')], env=env, stdout=log,
                          stderr=log, cwd=dossier)
@@ -238,14 +239,15 @@ SESSION = re.compile(rb'"id":"[0-9a-f]{12}"')
 
 
 class Station:
-    def __init__(self, nom, binaire, prefixe, extra, faux, fichiers):
+    def __init__(self, nom, binaire, prefixe, extra, faux, fichiers, *, chaine_active=False):
         self.dir = os.path.join(RACINE, nom)
         os.makedirs(os.path.join(self.dir, 'secrets'), mode=0o700)
         self.port = port_libre()
         self.faux = faux
         hp = faux.port if faux else 9
         with open(os.path.join(self.dir, 'station.toml'), 'w') as f:
-            f.write(BASE.format(port=self.port, extra=extra.format(h=hp, ac=PKI['ac'])))
+            modele = BASE.replace('enabled = false', 'enabled = true', 1) if chaine_active else BASE
+            f.write(modele.format(port=self.port, extra=extra.format(h=hp, ac=PKI['ac'])))
         fichiers = dict({'secrets/caster': 'motdepasse\n', 'secrets/hub': 'st1.banc.secret\n'}, **fichiers)
         for chemin, contenu in fichiers.items():
             p = os.path.join(self.dir, chemin)
@@ -359,6 +361,10 @@ def corps_reponse(st, b, statut, ctype):
 # exactement le nouveau (jamais l'ancien), autant de fois ; le Rust est alors récrit avec le texte du C,
 # et tout est comparé tel quel.
 NOMS = [(b'user-agent: RtkcStation/0.1.0', b'user-agent: RTKCStation/0.1.0'),
+        # Orthographes antérieures conservées dans le relevé Rust gelé.
+        (b'user-agent: MillipedeStation/0.1.0', b'user-agent: RTKCStation/0.1.0'),
+        ('correction du hub appliquée par Millipède Station (', 'correction du hub appliquée par RTKC Station ('),
+        ('\nname = "Millipède Hub"\n', '\nname = "RTKC Hub"\n'),
         ('aucun Hub de RTK Community ne répond', 'aucun RTKC Hub ne répond'),
         ('pas comme un Hub de RTK Community.', 'pas comme un RTKC Hub.'),
         ("ce n'est pas un Hub de RTK Community (ou", "ce n'est pas un RTKC Hub (ou"),
@@ -670,12 +676,13 @@ class HubAppairage:
             return jrep(200, {'ca_pem': self.ca})
         self.note(tete, methode, chemin, corps)
         if chemin == '/api/v1/pairing' and methode == 'POST':
-            if 'ouverture' in c:
-                return c['ouverture']
             v = json.loads(corps)
             self.pub = v.get('station_pub')
             self.commit = v.get('commit')
+            if 'ouverture' in c:
+                return c['ouverture']
             return jrep(201, {'id': 'pr1.banc', 'ca_pem': self.ca, 'hub_nonce': HUB_NONCE,
+                              'expires_at': maintenant(7 * 86400), 'reveal_before': maintenant(120), 'poll_s': 3,
                               'ca_fingerprint_sha256': c.get('empreinte', ':'.join(self.fp[i:i + 2].upper()
                                                                                     for i in range(0, 64, 2)))})
         if chemin == '/api/v1/pairing/pr1.banc/reveal':
@@ -705,36 +712,316 @@ class HubAppairage:
 CODE = re.compile(rb'"code":"[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}"')
 
 
+# Contrat 20. Ne pas modifier le relevé Rust : l'ouverture durable remplace
+# la découverte, la réponse est l'état de la démarche, y compris pour un arrêt.
+LIAISON = 'liaison en un clic'
+URL_HUB = 'https://127.0.0.1:<port>'
+URL_ABSENTE = 'https://127.0.0.1:1'
+DECISION = {'decided_at': None, 'decided_by': 'admin', 'message': None, 'reason': 'base connue'}
+INDISPONIBLE = 'Hub injoignable. La Station réessaiera automatiquement.'
+DEMANDE_VIDE = 'cocher au moins un récepteur branché'
+
+
+def erreur(statut, code, texte, reprise=False, detail=None):
+    v = dict(code=code, error=texte, retryable=reprise, request_id=None, retry_after_s=None)
+    if detail:
+        v['detail'] = detail
+    return statut, 'application/json', v
+
+
+def etat_liaison(etat, message='', decision=False, url=URL_HUB):
+    sauve = etat in ('confirming', 'done')
+    v = dict(state=etat, message=message, url=url, pipelines=['base'], poll_s=3, legacy=False, verified=False, saved=sauve)
+    if sauve:
+        v['restart_in_s'] = 2
+    if decision:
+        v['decision'] = DECISION
+    return 200, 'application/json', v
+
+
+# (Réponse exacte à l'ouverture du Rust, état attendu aux trois lectures du C).
+REFUS_HUB = {
+    'appairage-occupe': (
+        erreur(429, 'hub_busy', "trop de demandes en attente sur le hub : attendre quelques minutes ou les faire refuser par l'opérateur", True),
+        etat_liaison('waiting', 'Trop de demandes en attente sur le hub. Attendez ou faites-les refuser par l’opérateur.')),
+    'appairage-ferme': (
+        erreur(502, 'hub_refused', "Le hub n'accepte pas de demande d'appairage pour l'instant : demander à son administrateur d'ouvrir l'appairage des stations.",
+               True, 'appairage refusé (HTTP 403)'),
+        etat_liaison('error', 'Vérifiez le nom du hub et le port HTTPS des Stations avec l’exploitant.')),
+    'appairage-illisible': (
+        erreur(502, 'hub_not_found', "Un serveur répond à cette adresse, mais pas comme un Hub de RTK Community. Vérifier l'adresse et le port.",
+               False, "réponse d'appairage illisible"),
+        etat_liaison('error', 'Réponse d’appairage illisible.')),
+    'appairage-empreinte': (
+        erreur(502, 'hub_certificate', "Le hub a répondu, mais son certificat ne correspond pas à l'adresse saisie. Utiliser l'adresse exacte indiquée par le hub (le nom ou l'adresse IP de son certificat).",
+               True, "empreinte de l'AC incohérente"),
+        etat_liaison('error', 'L’empreinte de l’autorité du hub ne correspond pas.')),
+    'appairage-code': (
+        erreur(502, 'hub_code_mismatch', "Le code renvoyé par le hub n'est pas celui de cette station : demande abandonnée par sécurité. Réessayer ; si cela se répète, un appareil s'intercale peut-être entre la station et le hub.",
+               True, 'le code du hub ne correspond pas à cette Station'),
+        etat_liaison('error', 'La réponse du hub ne correspond pas à cette Station.')),
+}
+REFUS_LOCAL = {
+    0: (erreur(422, 'hub_address_missing', "adresse du hub manquante : l'indiquer, par exemple 192.0.2.8 ou hub.exemple.fr"),
+        erreur(422, 'hub_address_missing', 'adresse du hub manquante')),
+    1: (erreur(422, 'hub_address_invalid', "pas d'identifiant ni de mot de passe dans l'adresse du hub"),
+        erreur(422, 'hub_address_invalid', 'adresse du hub illisible')),
+    2: (erreur(422, 'hub_address_invalid', "adresse « ftp://hub » illisible : indiquer l'adresse IP ou le nom du hub"),
+        erreur(422, 'hub_address_invalid', 'adresse du hub illisible')),
+    # Le C exige un récepteur avant d'ouvrir la connexion. La même adresse
+    # absente, avec récepteur, est contrôlée en plus dans verifier_absent().
+    3: (erreur(502, 'hub_not_found', "aucun Hub de RTK Community ne répond à « https://127.0.0.1:1 » : vérifier l'adresse (IP ou nom du hub), que le hub est allumé et que la station peut le joindre (même réseau ou tunnel)", True),
+        erreur(422, 'pipeline_invalid', DEMANDE_VIDE)),
+    4: (erreur(422, 'pipeline_invalid', 'chaîne inconnue'),
+        erreur(422, 'pipeline_invalid', 'récepteur absent ou inconnu')),
+}
+APRES_ACCORD = {
+    'appairage-liaison': (
+        erreur(502, 'pairing_poll_failed', 'suivi indisponible ou demande expirée : jeton invalide', True),
+        etat_liaison('error', 'La réponse du hub ne correspond pas à la demande.', True)),
+    'appairage-bases': (
+        erreur(422, 'pairing_install_refused', 'liaison non enregistrée : le hub a rendu des récepteurs inattendus'),
+        etat_liaison('error', 'Liaison non enregistrée. Vérifiez les récepteurs et les réglages.', True)),
+    'appairage-confirmation': (
+        (202, 'application/json', {'state': 'confirmation_pending', 'saved': True}),
+        etat_liaison('confirming', INDISPONIBLE, True)),
+}
+
+
+def ecart_reponse(nom, i):
+    """Les réponses non listées gardent la comparaison entière d'origine."""
+    if nom == 'appairage-refus':
+        return REFUS_LOCAL.get(i)
+    if nom in REFUS_HUB:
+        ancien, nouveau = REFUS_HUB[nom]
+        return (ancien if i == 0 else erreur(404, 'no_pairing', 'aucune demande')), nouveau
+    ouverture = int(nom == 'appairage-remplacement')
+    if i == ouverture:
+        return ((200, 'application/json', dict(code='<code>', hub='Hub du banc', pipelines=['base'], state='pending', url=URL_HUB)),
+                etat_liaison('pending'))
+    if i == ouverture + (2 if nom == 'appairage-annule' else 1):
+        return ((200, 'application/json', dict(code='<code>', state='pending', decision=DECISION)),
+                etat_liaison('pending', decision=True))
+    if nom == 'appairage-annule' and i == 3:
+        return (200, 'application/json', {'state': 'cancelled'}), etat_liaison('cancelled', 'Demande annulée.', True)
+    if nom == 'appairage-confirmation' and i == 3:
+        return (erreur(409, 'already_saved', 'liaison enregistrée : confirmation en attente', True),
+                erreur(409, 'already_saved', 'liaison enregistrée, confirmation en attente', True))
+    if i == 2 and nom in APRES_ACCORD:
+        return APRES_ACCORD[nom]
+    if i == ouverture + 2 and nom in ('appairage', 'appairage-remplacement'):
+        return ((200, 'application/json', dict(state='done', saved=True, restart_in_s=2, decision=DECISION)),
+                etat_liaison('done', 'Reliée.', True))
+    return None
+
+
+def comparer_liaison(point, rust, c, attendus):
+    if attendus is None:
+        comparer(point, rust, c)
+        return
+
+    def verifier(r, obtenu, cmp):
+        cmp(point + ' (ancienne procédure)', attendus[0], r)
+        return attendus[1], obtenu
+    JUGE.ecart(LIAISON, verifier, point, rust, c, comparer)
+
+
+def requetes_liaison(nom, rust, c):
+    """Le C retire les seules lectures d'annonce sur IP et ajoute deux
+    champs au POST. Conserver en-têtes, engagements, signatures et ordre."""
+    point = nom + ' : requêtes reçues par le hub'
+
+    def verifier(r, obtenu, cmp):
+        annonces = [i for i, x in enumerate(r) if x == ['GET', '/.well-known/rtkc-hub']]
+        attendu = [0, 1, 5, 6] if nom == 'appairage-annule' else [0, 1, 2, 3] if nom in (
+            'appairage-remplacement', 'appairage-refus') else [0, 1]
+        cmp(point + ' (annonces du Rust)', attendu, annonces)
+        suite = [x for i, x in enumerate(r) if i not in annonces]
+        if nom != 'appairage-refus':
+            ouverture = suite[0]
+            cmp(point + ' (ouverture du Rust)', ['POST', '/api/v1/pairing'], ouverture[:2])
+            cmp(point + ' (sans attente ni liste)', False, 'wait' in ouverture[3] or 'pipelines' in ouverture[3])
+            suite[0] = [*ouverture[:3], dict(ouverture[3], wait=True, pipelines=['base']), *ouverture[4:]]
+        return suite, obtenu
+    JUGE.ecart(LIAISON, verifier, point, rust, c, comparer)
+
+
+def verifier_desactive(nom, binaire, prefixe, hub):
+    """La chaîne inactive du scénario Rust ne doit plus lancer de demande.
+    Le faux hub du scénario permet aussi de vérifier l'absence de requête."""
+    st = Station(nom + '-inactif', binaire, prefixe, '', None, {})
+    try:
+        st.connexion()
+        avant = st.fichiers()
+        corps = json.dumps(dict(url=f'https://127.0.0.1:{hub.port}', pipelines=['base'])).encode()
+        rep = st.http('POST', '/api/pairing/start', corps)
+        comparer('chaîne désactivée refusée', REFUS_LOCAL[4][1], (rep[0], rep[1], json.loads(rep[2])))
+        rep = st.http('POST', '/api/pairing/poll', b'{}')
+        comparer('aucune attente sur une chaîne désactivée', erreur(404, 'no_pairing', 'aucune demande'),
+                 (rep[0], rep[1], json.loads(rep[2])))
+        comparer('aucune écriture sur une chaîne désactivée', True, avant == st.fichiers())
+    finally:
+        st.fin(False)
+
+
+def verifier_absent(st):
+    """Le service mémorise l'adresse correcte avant de contacter le hub,
+    même injoignable. L'abandon doit rendre la main sans nouvel envoi."""
+    rep = st.http('POST', '/api/pairing/start', json.dumps(dict(url=URL_ABSENTE, pipelines=['base'])).encode())
+    comparer('hub absent, récepteur indiqué', etat_liaison('waiting', INDISPONIBLE, url=URL_ABSENTE),
+             (rep[0], rep[1], json.loads(rep[2])))
+    rep = st.http('POST', '/api/pairing/cancel', b'{}')
+    comparer('abandon du hub absent', etat_liaison('cancelled', 'Demande annulée.', url=URL_ABSENTE),
+             (rep[0], rep[1], json.loads(rep[2])))
+
+
+def verifier_identite(nom, st, hub, debut):
+    """Vérifier sur disque sans jamais produire de relevé de clé privée."""
+    import base64
+    import hashlib
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    def prive(rel):
+        chemin = os.path.join(st.dir, rel)
+        meta = os.lstat(chemin)
+        comparer(f'{nom} : fichier privé {rel}', (True, 0o600, os.geteuid(), 1),
+                 (stat.S_ISREG(meta.st_mode), stat.S_IMODE(meta.st_mode), meta.st_uid, meta.st_nlink))
+        with open(chemin, 'rb') as fichier:
+            return fichier.read()
+
+    for rel in ('.station-ed25519', '.station-liaison.json'):
+        if not os.path.isfile(os.path.join(st.dir, rel)):
+            comparer(f'{nom} : fichier privé {rel} présent', True, False)
+            return
+    seed = prive('.station-ed25519')
+    comparer(nom + ' : taille de la clé', 32, len(seed))
+    cle = Ed25519PrivateKey.from_private_bytes(seed)
+    pub = cle.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if nom != 'appairage-refus':
+        comparer(nom + ' : clé publique de la demande', True, 'ed25519:' + base64.b64encode(pub).decode() == hub.pub)
+    brut = prive('.station-liaison.json')
+    with open(os.path.join(st.dir, 'station.log'), 'rb') as f:
+        journal = f.read()
+    comparer(nom + ' : aucun secret dans le livre ou le journal', False,
+             any(x in (brut + journal) for x in (seed, seed.hex().encode(), base64.b64encode(seed), b'st1.banc.jeton', b'secret-src')))
+    livre = json.loads(brut)
+    origine = f'https://127.0.0.1:{hub.port}'
+    confiance = nom not in ('appairage-refus', 'appairage-occupe', 'appairage-ferme', 'appairage-empreinte', 'appairage-illisible')
+    recu = {'base': dict(url=origine, digest=hashlib.sha256(b'st1.banc.jeton').hexdigest(),
+                         mountpoint='BANC0', proposed='BANC0', verified=False)}
+    attendu = dict(trust={origine: dict(ca=hub.ca, verified=False)} if confiance else {},
+                   links=recu if nom in ('appairage', 'appairage-remplacement') else {}, request=None)
+    if nom in REFUS_HUB or nom in APRES_ACCORD:
+        # L'arrêt et le délai éventuel survivent à la fermeture de la page.
+        etat = (REFUS_HUB if nom in REFUS_HUB else APRES_ACCORD)[nom][1][2]
+        demande = livre.get('request') or {}
+        empreinte = demande.get('expected', '')
+        comparer(nom + ' : réglages identifiés', True, bool(re.fullmatch('[a-f0-9]{64}', empreinte)))
+        delai = {'appairage-occupe': 300, 'appairage-confirmation': 30}.get(nom)
+        bloque = demande.get('blocked') if delai else 0
+        if delai:
+            comparer(nom + ' : échéance de la prochaine tentative', True,
+                     isinstance(bloque, int) and debut <= bloque / 1000 - delai <= time.time())
+        q = dict(url=origine, pipelines=['base'], expected=empreinte, replace=False, automatic=False,
+                 blocked=bloque, state=etat['state'], stopped=etat['state'] == 'error', message=etat['message'])
+        if nom in APRES_ACCORD:
+            q['decision'] = DECISION
+        if nom == 'appairage-confirmation':
+            q.update(id='pr1.banc', receipts=recu)
+        attendu['request'] = q
+    comparer(nom + ' : confiance, demande et reçus privés exacts', True, livre == attendu)
+
+
+def fichiers_liaison(nom, st, contenu, installe):
+    """Le C refuse les chaînes désactivées. Son entrée fichier est donc
+    activée, toujours sur /dev/null. Contrôler cette seule différence dans
+    la configuration et sa copie avant comparaison, puis les trois nouveaux
+    noms privés. Le juge d'origine compare encore chaque octet et mode."""
+    actif = b'[[pipeline]]\nid = "base"\nenabled = true\n'
+    inactif = actif.replace(b'true', b'false')
+    for rel in (['station.toml', '<copie>'] if installe else ['station.toml']):
+        v = contenu.get(rel, [])
+        comparer(f'{nom} : chaîne active dans {rel}', [1], [brut.count(actif) for _, brut in v])
+        contenu[rel] = [(mode, brut.replace(actif, inactif, 1)) for mode, brut in v]
+    if not installe:
+        return contenu
+    repertoire = os.path.join(st.dir, 'secrets')
+    noms_reels = sorted(x for x in os.listdir(repertoire) if x.startswith('liaison-'))
+    source = 'base-127_0_0_1-banc0'
+    ca = next((x for x in noms_reels if re.fullmatch(r'liaison-[0-9a-f]{32}-ca\.pem', x)), '')
+    token = ca.removesuffix('ca.pem') + 'token'
+    prefixe = 'liaison-source-' + source
+    publication = next((x for x in noms_reels if re.fullmatch(re.escape(prefixe) + '-[0-9a-f]{32}', x)), '')
+    comparer(nom + ' : suffixes privés', True, bool(ca and publication))
+    comparer(nom + ' : noms privés', sorted([ca, token, publication]), noms_reels)
+    with open(os.path.join(st.dir, 'station.toml'), 'rb') as f:
+        config = f.read()
+    for cle, rel in [('ca_file', ca), ('token_file', token), ('password_file', publication)]:
+        comparer(f'{nom} : référence {cle}', 1, config.count(f'{cle} = "secrets/{rel}"'.encode()))
+    chemins = {'secrets/liaison-<hex>-ca.pem': 'secrets/pairing-<hex>-ca.pem',
+               'secrets/liaison-<hex>-token': 'secrets/pairing-<hex>-token',
+               'secrets/' + prefixe + '-<hex>': 'secrets/caster-' + source}
+    for nouveau, ancien in chemins.items():
+        comparer(nom + ' : nouveau nom ' + nouveau, (True, False), (nouveau in contenu, ancien in contenu))
+        if nouveau in contenu:
+            contenu[ancien] = contenu.pop(nouveau)
+        contenu['station.toml'] = remplacer_n(contenu['station.toml'], nouveau, ancien)
+    return contenu
+
+
 def scenario_appairage(nom, conduite, requetes, extra='', sortie=False):
     if SEULS and nom not in SEULS:
         return
     print(f'— scénario {nom}')
     res = {}
     for qui, binaire, prefixe in (('rust', RUST, []), ('c', CBIN, PREFIXE)):
+        actuel = not JUGE.geler and (qui == 'c' or JUGE.rejeu)
         hub = HubAppairage(conduite)
-        st = Station(f'{nom}-{qui}', binaire, prefixe, extra, None, {})
+        if actuel and nom == 'appairage-refus':
+            with JUGE.controles(LIAISON):
+                verifier_desactive(f'{nom}-{qui}', binaire, prefixe, hub)
+        debut = time.time()
+        st = Station(f'{nom}-{qui}', binaire, prefixe, extra, None, {}, chaine_active=actuel)
         st.ports.append(str(hub.port))
         st.connexion()
         rep = []
+        suivi = False
         for methode, chemin, corps in requetes:
             corps = corps.replace(b'HUBPORT', str(hub.port).encode()) if corps else corps
+            # Le premier GET signé et le suivant sont espacés de 3 secondes.
+            # Après écriture, les dernières lectures locales précèdent la relance.
+            if actuel and suivi and chemin == '/api/pairing/poll':
+                time.sleep(3.1)
             s_, ct, b = st.http(methode, chemin, corps)
-            b = CODE.sub(b'"code":"<code>"', b)
+            if actuel and s_ == 200:
+                suivi = json.loads(b).get('state') in ('pending', 'waiting')
+            if not actuel:
+                b = CODE.sub(b'"code":"<code>"', b)
             rep.append((s_, ct, corps_reponse(st, b, s_, ct)))
+        if actuel and nom == 'appairage-refus':
+            with JUGE.controles(LIAISON):
+                verifier_absent(st)
         code = st.fin(sortie)
         recu = json.loads(st.masquer(json.dumps(hub.recu, ensure_ascii=False)).decode())
-        res[qui] = (rep, recu, code, st.fichiers(), st.lire('hub-derniere-adresse.txt'))
+        fichiers = st.fichiers()
+        if actuel:
+            with JUGE.controles(LIAISON):
+                verifier_identite(nom, st, hub, debut)
+                fichiers = fichiers_liaison(nom, st, fichiers, sortie)
+        res[qui] = (rep, recu, code, fichiers, st.lire('hub-derniere-adresse.txt'))
         hub.l.close()
     (r1, q1, c1, f1, d1), (r2, q2, c2, f2, d2) = res['rust'], res['c']
-    r1, q1, f1, cmp_n = comparer_noms(nom, r1, r2, q1, q2, f1, f2)
     for i, (a, b) in enumerate(zip(r1, r2)):
-        cmp_n(f'{nom} : réponse {i} ({requetes[i][1]})', a, b)
-    cmp_n(f'{nom} : requêtes reçues par le hub', q1, q2)
+        comparer_liaison(f'{nom} : réponse {i} ({requetes[i][1]})', a, b, ecart_reponse(nom, i))
+    requetes_liaison(nom, q1, q2)
     comparer(f'{nom} : sortie', c1, c2)
     comparer(f'{nom} : fichiers', sorted(f1), sorted(f2))
+    _, _, f1, cmp_n = comparer_noms(nom, [], [], [], [], f1, f2)
     for k in sorted(set(f1) & set(f2)):
         cmp_n(f'{nom} : fichier {k}', f1[k], f2[k])
-    comparer(f'{nom} : dernière adresse', d1, d2)
+    adresses = ('2', URL_ABSENTE.encode()) if nom == 'appairage-refus' else ((URL_HUB + '\n').encode(), URL_HUB.encode())
+    comparer_liaison(f'{nom} : dernière adresse', d1, d2, adresses)
 
 
 def appairages():

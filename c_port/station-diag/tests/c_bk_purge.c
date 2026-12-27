@@ -453,6 +453,104 @@ static void c_nommes(void)
     st_config_free(&cfg);
 }
 
+/* Deux restaurations de la même archive ne doivent pas cloner la liaison d'une Station. */
+static const char *const LOCAUX[] = {".station-ed25519", ".station-liaison.json",
+                                     "secrets/liaison-base-token", "secrets/liaison-source-base-h-m"};
+static const char *const COMMUNS[] = {"station.toml", "secrets/liaison-base-ca.pem", "secrets/pairing-base-token",
+                                     "secrets/caster-base-h-m"};
+
+static bool collecte_contient(const st_bk_collected *c, const char *nom)
+{
+    for (size_t i = 0; i < c->nf; ++i)
+        if (!strcmp(c->files[i].rel, nom)) return true;
+    return false;
+}
+
+static void restaurer_liaison(const char *archive, const char *dossier, size_t attendus)
+{
+    ge_ds e = {0};
+    size_t n = 0;
+    bool ok = st_backup_restore(archive, ch("../%s.cle", strrchr(D, '/') + 1), ch("%s", dossier), &n, &e);
+    C_CHECK(ok && n == attendus, "archive chiffrée : restauration et décompte des fichiers effectivement posés");
+    ge_ds_free(&e);
+    for (size_t i = 0; i < sizeof LOCAUX / sizeof *LOCAUX; ++i)
+        C_CHECK(!la(ch("%s/%s", dossier, LOCAUX[i])), "archive chiffrée : aucun identifiant de liaison restauré");
+    C_CHECK(!la(ch("%s/etat/.station-liaison.json", dossier)), "archive chiffrée : aucune demande en attente");
+    for (size_t i = 0; i < sizeof COMMUNS / sizeof *COMMUNS; ++i)
+        C_CHECK(la(ch("%s/%s", dossier, COMMUNS[i])), "archive chiffrée : réglages, autorité et anciens secrets conservés");
+}
+
+static void c_liaison(void)
+{
+    vide();
+    for (size_t i = 0; i < sizeof LOCAUX / sizeof *LOCAUX; ++i)
+        texte(ch("conf/%s", LOCAUX[i]), "TEMOIN_NON_TRANSFERABLE");
+    texte(ch("etat/.station-liaison.json"), "TEMOIN_NON_TRANSFERABLE");
+    for (size_t i = 1; i < sizeof COMMUNS / sizeof *COMMUNS; ++i)
+        texte(ch("conf/%s", COMMUNS[i]), "TEMOIN_A_GARDER");
+    static const char toml[] =
+        "[[pipeline]]\nid='base'\n[[pipeline.input]]\nkind='tcp'\naddress='127.0.0.1:9'\n"
+        "[[pipeline.output]]\nkind='ntrip'\nhost='h'\nmountpoint='M'\n"
+        "password_file='./secrets/liaison-source-base-h-m'\n"
+        "[hub]\nurl='https://127.0.0.1'\ntoken_file='secrets/liaison-base-token'\n"
+        "ca_file='secrets/liaison-base-ca.pem'\n";
+    texte(ch("conf/station.toml"), toml);
+    ge_ds e = {0};
+    st_bk_collected c = {0};
+    bool ok = st_backup_collect(ch("conf"), ch("etat"), nullptr, 0, &c, &e);
+    C_CHECK(ok && !c.ns && !collecte_contient(&c, ".station-liaison.json") &&
+                !collecte_contient(&c, "etat/.station-liaison.json") && !collecte_contient(&c, LOCAUX[2]) &&
+                !collecte_contient(&c, LOCAUX[3]), "archive chiffrée : la collecte du dossier exclut la liaison");
+    st_config cfg = {0};
+    const char **v = nullptr;
+    size_t n = 0;
+    ok = ok && st_config_parse(toml, strlen(toml), &cfg) &&
+         st_backup_config_files(&cfg, ch("conf/station.toml"), &v, &n) &&
+         st_backup_collect_named(ch("conf"), ch("etat"), v, n, &c, &e);
+    free(v);
+    st_config_free(&cfg);
+    C_CHECK(symlink("secrets/liaison-base-token", ch("conf/alias")) == 0, "archive chiffrée : lien fictif créé");
+    const char *autres[] = {ch("conf/.station-ed25519"), ".station-liaison.json", "alias"};
+    ok = ok && st_backup_collect_named(ch("conf"), ch("etat"), autres, 3, &c, &e);
+    C_CHECK(ok && !c.ns, "archive chiffrée : références de configuration vérifiées sans fausse alerte");
+    C_CHECK(!collecte_contient(&c, "alias"), "archive chiffrée : une référence indirecte garde l'identifiant local");
+    for (size_t i = 0; i < sizeof LOCAUX / sizeof *LOCAUX; ++i)
+        C_CHECK(!collecte_contient(&c, LOCAUX[i]), "archive chiffrée : une référence ne réintroduit pas un secret local");
+    uint8_t (*pks)[32] = nullptr;
+    ge_ds archive = {0};
+    ok = ok && st_backup_recipients(RECIPS, 1, &pks, &e) &&
+         st_backup_write_archive(&c, (const uint8_t(*)[32])pks, 1, "Base", 1766241120, &n, &archive, &e);
+    C_CHECK(ok && n == c.nf, "archive chiffrée : écriture avec le manifeste ordinaire");
+    if (ok) {
+        char chemin[512];
+        snprintf(chemin, sizeof chemin, "%s", ch("usb/essai" EXT));
+        pose(chemin, archive.s, archive.len);
+        restaurer_liaison(chemin, "premiere", n);
+        restaurer_liaison(chemin, "seconde", n);
+    }
+    st_bk_collected_free(&c);
+    ge_ds_free(&archive);
+    /* Archive antérieure : sa liste est construite explicitement, sans passer par la collecte actuelle. */
+    st_bk_file fichiers[8];
+    for (size_t i = 0; i < 8; ++i) {
+        const char *rel = i < 4 ? LOCAUX[i] : COMMUNS[i - 4];
+        fichiers[i] = (st_bk_file){.path = (char *)ch("conf/%s", rel), .rel = (char *)rel};
+    }
+    st_bk_collected ancien = {.files = fichiers, .nf = 8};
+    archive = (ge_ds){0};
+    ok = pks && st_backup_write_archive(&ancien, (const uint8_t(*)[32])pks, 1, "Base", 1766241120, &n, &archive, &e);
+    C_CHECK(ok && n == 8, "archive chiffrée antérieure : tous les fichiers témoins sont présents");
+    if (ok) {
+        char chemin[512];
+        snprintf(chemin, sizeof chemin, "%s", ch("usb/ancienne" EXT));
+        pose(chemin, archive.s, archive.len);
+        restaurer_liaison(chemin, "ancienne", 4);
+    }
+    ge_ds_free(&archive);
+    ge_ds_free(&e);
+    free(pks);
+}
+
 /* Un fichier illisible n'arrête plus la sauvegarde ; il est dit. */
 static void c_illisible(void)
 {
@@ -700,6 +798,7 @@ void c_bk_purge(void)
         c_identifiant();
         c_dossier();
         c_nommes();
+        c_liaison();
         c_illisible();
         c_muets();
         c_restes();

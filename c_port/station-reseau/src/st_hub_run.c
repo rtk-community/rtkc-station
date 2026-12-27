@@ -234,7 +234,7 @@ struct st_hub_client {
     struct event_base *base;
     char *origin, *token;
     void *tls_ctx;
-    bool halted;
+    bool halted, token_refused;
 };
 
 typedef struct {
@@ -448,6 +448,11 @@ const char *st_hub_link_status_state(const st_hub_link *l, const char **last_err
     return l->state;
 }
 
+bool st_hub_link_401(st_hub_link *l)
+{
+    return l && l->client && l->client->token_refused;
+}
+
 void st_hub_link_agents_view(st_hub_link *l, bool *linked, const sj **fleet, const char **verdict, size_t *verdict_n)
 {
     *linked = l->state && !strcmp(l->state, "ok");
@@ -473,6 +478,15 @@ static st_call_error *err_new(bool has_http, uint16_t http, const char *code, co
     }
     *e = (st_call_error){has_http, http, st_strdup(code), st_strdup(msg), retryable, has_ra, ra, body ? body : sj_null()};
     return e;
+}
+
+/* Tous les appels authentifiés du client permanent partagent ce jeton,
+ * y compris les événements et les téléchargements. Un 2xx illisible ne
+ * suffit pas à annuler un refus déjà reçu. */
+static void token_result(st_hub_client *client, const st_http_result *r, int status)
+{
+    if (r->kind == ST_HTTP_STATUS && r->status == 401) client->token_refused = true;
+    else if (status >= 200 && status < 300) client->token_refused = false;
 }
 
 static void call_done(void *ctx, st_http_result *r)
@@ -575,6 +589,8 @@ static void call_done(void *ctx, st_http_result *r)
             }
         }
     }
+    /* La route de découverte est publique, elle ne vérifie pas le jeton. */
+    if (strcmp(pd->path, "/api/v1/meta")) token_result(l, r, status);
     st_hub_call_cb cb = pd->cb;
     void *arg = pd->arg;
     free(pd->method);
@@ -2131,6 +2147,7 @@ static void mj_get_done(void *ctx, st_http_result *r)
             }
         }
     }
+    token_result(l->client, r, status);
     mj_bytes_cb cb = g->cb;
     void *cctx = g->ctx;
     free(g->path);
