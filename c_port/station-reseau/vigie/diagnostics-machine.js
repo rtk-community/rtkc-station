@@ -6,7 +6,7 @@
 // /api/diagnostics/run. Fonctions sans dessin, après <!-- vigie:ajouts --> : appareils USB,
 // disques, journal du noyau par catégorie, démarrages.
 /* global Vigie, VigieDiag */
-(function () {
+var VigieMateriel = (function () {
   "use strict";
   var V = VigieDiag, esc = V.esc;
   var T = {
@@ -35,9 +35,11 @@
   }
   function stockage(c) { return /disk/.test(String(c.key || "")); }
 
-  function contenu(lg, d, o) {
+  function contenu(lg, d, o, integre) {
     var x = T[lg], t = V.TXT[lg], r = V.rapport(d);
     var head = V.pageHead(x.titre, x.intro, V.btn(t.relancer, "retry", " data-relancer"));
+    if (integre) head = '<div id="materiel" class="rubrique" tabindex="-1"><div><h2>' +
+      esc(x.titre) + '</h2><p>' + esc(x.intro) + '</p></div>' + V.btn(t.relancer, "retry", " data-relancer") + "</div>";
     var corps;
     if (!r) { corps = '<div class="c12">' + V.carte("materiel", "inconnu", lg, o) + "</div>"; }
     else if (!r.at_utc || !r.host || !Array.isArray(r.host.checks)) { corps = '<div class="c12">' + V.carte("materiel", "vide", lg, o) + "</div>"; }
@@ -77,6 +79,7 @@
 
   function brancher(main, d, o) { if (main) { V.brancherRelance(main, o); } }
 
-  Vigie.page({ onglet: "diagnostics.html", sous: "diagnostics-machine.html", titre: { fr: "Diagnostics", en: "Diagnostics" }, intervalle: 10000,
+  if (!document.querySelector('script[src="systeme.js"]')) Vigie.page({ onglet: "diagnostics.html", sous: "diagnostics-machine.html", titre: { fr: "Diagnostics", en: "Diagnostics" }, intervalle: 10000,
     charger: charger, contenu: contenu, brancher: brancher });
+  return { contenu: contenu, brancher: brancher };
 })();

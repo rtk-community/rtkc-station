@@ -232,6 +232,14 @@ def masque(v):
     return v
 
 
+def refus_maintenance_vide(r, c, cmp):
+    """Le champ facultatif quick porte MaintOpen à trois champs. Le refus reste un 422."""
+    avant = (b'Failed to deserialize the JSON body into the target type: invalid length 0, '
+             b'expected struct MaintOpen with 2 elements at line 1 column 2')
+    cmp('ouverture avec [] : texte exact du Rust', ('octets', avant), r)
+    return ('octets', avant.replace(b'2 elements', b'3 elements')), c
+
+
 class Paire:
     def __init__(self, pr, pc):
         self.pr, self.pc = pr, pc
@@ -273,7 +281,11 @@ class Paire:
             e.pop('content-length', None)
             e.pop('set-cookie', None)
         comparer(f'{nom} : en-têtes', er, ec)
-        comparer(f'{nom} : corps', self.forme(br), self.forme(bc))
+        if methode == 'POST' and chemin == '/api/maintenance/open' and corps == b'[]':
+            JUGE.ecart('champ quick de MaintOpen', refus_maintenance_vide,
+                       f'{nom} : corps', self.forme(br), self.forme(bc), comparer)
+        else:
+            comparer(f'{nom} : corps', self.forme(br), self.forme(bc))
         return br, bc
 
 

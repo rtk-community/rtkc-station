@@ -5,6 +5,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_version.h"
 #include "station/st_hub_run.h"
+#include "station/st_horloge.h"
 
 #include <errno.h>
 #include <math.h>
@@ -21,6 +22,8 @@
 #include "gnss_codec/gc_rs.h"
 #include "station/st_agents.h"
 #include "station/st_hub.h"
+#include "station/st_hub_avis.h"
+#include "station/st_notify.h"
 #include "station/st_monitor.h"
 #include "station/st_netc.h"
 #include "station/st_osnma.h"
@@ -275,6 +278,7 @@ struct st_hub_link {
     int64_t next_due[9];
     bool due_set[9];
     int64_t next_telemetry;
+    st_horloge_veille clock;
     uint32_t attempts;
     bool have_meta;
     int64_t rotate_retry_ms; /* rotation de clé remise pendant l'écriture d'un firmware ; 0 : aucune */
@@ -712,6 +716,11 @@ static void relance_fin(st_hub_link *l, bool ok)
 bool st_hub_link_relancer(st_hub_link *l, int64_t now)
 {
     if (!l || l->stopping || !l->tick) return false;
+    if (!strcmp(l->metadata_state, "refused")) {
+        l->metadata_state = "pending";
+        free(l->metadata_sent);
+        l->metadata_sent = nullptr;
+    }
     l->rl.asked = true;
     l->rl.done = false;
     l->rl.asked_ms = now;
@@ -1332,12 +1341,25 @@ static sj *telemetry_body(st_hub_link *l, const char *sample)
     return o;
 }
 
+/* Les dates transmises au hub restent en UTC. Les délais internes suivent le temps écoulé. */
+static void link_clock(st_hub_link *l, int64_t now, int64_t mono)
+{
+    int64_t jump = st_horloge_saut(&l->clock, now, mono, ST_HORLOGE_SEUIL_MS);
+    if (!jump) return;
+    if (l->has_next_try) l->next_try_ms += jump;
+    if (l->rotate_retry_ms) l->rotate_retry_ms += jump;
+    if (l->next_telemetry) l->next_telemetry += jump;
+    for (int k = 0; k < NCAD; k++)
+        if (l->due_set[k]) l->next_due[k] += jump;
+}
+
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     st_hub_link *l = arg;
     int64_t now = now_ms();
+    link_clock(l, now, st_mono_ms());
     if (l->resync) {
         l->resync = false;
         memset(l->due_set, 0, sizeof l->due_set);
@@ -1472,16 +1494,18 @@ static void ev_soon(st_hub_link *l)
 }
 
 /* `persist_cursor` : vrai si enregistré ; sinon état d'erreur et attente de 5 s. */
-static bool persist(st_hub_link *l, st_hub_cursor *next)
+static bool persist(st_hub_link *l, st_hub_cursor *next,sj *list)
 {
-    if (st_hub_save_cursor(l->cursor_path, next) != 0) {
+    if (!list||st_hub_save_events(l->cursor_path, next,list) != 0) {
+        sj_free(list);
         fprintf(stderr, "hub : curseur non enregistré, progression suspendue\n");
         l->events_state = "error";
-        l->resync = true;
+        /* L'attente ne concerne que les événements. La télémétrie garde ses échéances. */
         st_hub_cursor_free(next);
         ev_sleep(l, 5000);
         return false;
     }
+    sj_free(l->events);l->events=list;
     st_hub_cursor_free(&l->cur);
     l->cur = *next;
     *next = (st_hub_cursor){0};
@@ -1511,10 +1535,9 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
             fprintf(stderr, "hub : nouvelle instance, événements relus depuis le début\n");
             st_hub_cursor cand = {inst, 0};
             sj_free(v);
-            if (!persist(l, &cand)) return;
+            if (!persist(l, &cand,sj_arr())) return;
             l->resync = true;
-            sj_free(l->events);
-            l->events = sj_arr();
+
             l->event_cursor = 0;
             ev_soon(l);
             return;
@@ -1523,10 +1546,22 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
         size_t ne = evs && evs->kind == SJ_ARR ? evs->a.n : 0;
         bool same_inst = (!l->cur.hub_instance_id && !inst) ||
                          (l->cur.hub_instance_id && inst && strcmp(l->cur.hub_instance_id, inst) == 0);
+        int64_t previous=l->cur.after;
         if (next != l->cur.after || !same_inst || ne) {
             st_hub_cursor cand = {inst, next};
             inst = nullptr;
-            if (!persist(l, &cand)) {
+            sj *list=sj_clone(l->events);
+            int64_t seen=previous;
+            for(size_t j=0;list&&j<ne;j++){
+                const sj *ev=sj_at(evs,j);int64_t seq=st_avis_num(ev,"seq");
+                if(seq<=seen||seq>next)continue;
+                seen=seq;
+                if(!sj_push(list,sj_clone(ev))){sj_free(list);list=nullptr;break;}
+                if(sj_len(list)>EVENTS_KEPT){
+                    sj_free(list->a.v[0]);memmove(list->a.v,list->a.v+1,EVENTS_KEPT*sizeof *list->a.v);list->a.n--;
+                }
+            }
+            if (!persist(l, &cand,list)) {
                 sj_free(v);
                 return;
             }
@@ -1543,14 +1578,13 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
                 for (size_t k = 0; k < 6; k++)
                     if (n == strlen(R[k]) && memcmp(p, R[k], n) == 0) l->resync = true;
             }
-            (void)sj_push(l->events, sj_clone(ev));
-        }
-        size_t tot = sj_len(l->events);
-        if (tot > EVENTS_KEPT) {
-            size_t drop = tot - EVENTS_KEPT;
-            for (size_t i = 0; i < drop; i++) sj_free(l->events->a.v[i]);
-            memmove(l->events->a.v, l->events->a.v + drop, EVENTS_KEPT * sizeof *l->events->a.v);
-            l->events->a.n = EVENTS_KEPT;
+            int64_t seq=st_avis_num(ev,"seq");
+            if(seq>previous&&seq<=next&&st_avis_notify(ev,now_ms())&&!strcmp(st_avis_str(ev,"type"),"operator_message")){
+                const char *level=st_avis_str(ev,"severity");
+                if(strcmp(level,"critical")&&strcmp(level,"warning"))level="info";
+                st_notify_publish("message","hub.operator",level,st_avis_str(ev,"message"));
+                previous=seq;
+            }
         }
         sj_free(v);
         ev_soon(l);
@@ -1570,7 +1604,7 @@ static void got_events(st_hub_link *l, int status, sj *v, st_call_error *e)
         fprintf(stderr, "hub : événements %s (%s) : resynchronisation\n", e->code, e->message);
         st_call_error_free(e);
         free(e);
-        if (!persist(l, &rs)) return;
+        if (!persist(l, &rs,rs.after<l->cur.after?sj_arr():sj_clone(l->events))) return;
         l->resync = true;
         l->events_state = "resync";
         l->event_cursor = l->cur.after;
@@ -1844,7 +1878,7 @@ bool st_hub_link_start(st_hub_link *l, struct event_base *base, const char *base
         else
             ge_ds_cat(&cp, "hub-events.json");
         l->cursor_path = st_ds_take(&cp);
-        if (!st_hub_load_cursor(l->cursor_path, &l->cur)) l->cur = (st_hub_cursor){0};
+        if (!st_hub_load_events(l->cursor_path, &l->cur,&l->events)) l->cur = (st_hub_cursor){0};
         if (!l->cur.hub_instance_id) l->cur.after = 0;
         l->event_cursor = l->cur.after;
         l->ev_timer = evtimer_new(base, ev_timer_cb, l);
@@ -1884,7 +1918,9 @@ bool st_hub_link_start(st_hub_link *l, struct event_base *base, const char *base
         l->receiver_update = sj_parse("{\"state\":\"disabled\"}", 20);
     }
     l->telemetry_on = cfg->telemetry;
-    l->next_telemetry = now_ms() + 15000;
+    int64_t origin = now_ms();
+    link_clock(l, origin, st_mono_ms());
+    l->next_telemetry = origin + 15000;
     l->tick = evtimer_new(base, tick_cb, l);
     if (!l->tick) return false;
     arm_tick(l);

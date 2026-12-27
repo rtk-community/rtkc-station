@@ -1375,14 +1375,19 @@ void st_config_tagline(ge_ds *d, const st_config *c)
     ge_ds_cat(d, ST_DEFAULT_TAGLINE);
 }
 
+/* Récepteurs physiques : deux entrées série d'une même chaîne comptent pour deux.
+ * Les entrées NTRIP, les copies d'une autre chaîne et les sources d'éphémérides ne
+ * prennent aucune place. */
 size_t st_config_receivers(const st_config *c)
 {
     size_t n = 0;
-    for (size_t i = 0; c && i < c->n_pipelines; i++)
-        for (size_t j = 0; j < c->pipelines[i].n_inputs; j++) {
-            const st_input *x = &c->pipelines[i].inputs[j];
-            if (x->kind != ST_IN_CHAIN && st_input_role_of(x) == ST_ROLE_RECEIVER) n++;
+    for (size_t i = 0; c && i < c->n_pipelines; i++) {
+        const st_pipeline *p = &c->pipelines[i];
+        for (size_t j = 0; j < p->n_inputs; j++) {
+            const st_input *x = &p->inputs[j];
+            if (x->kind != ST_IN_CHAIN && x->kind != ST_IN_NTRIP && st_input_role_of(x) == ST_ROLE_RECEIVER) n++;
         }
+    }
     return n;
 }
 

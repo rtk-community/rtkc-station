@@ -61,6 +61,12 @@ def environ(d, env, qui='R'):
     e = {k.encode(): v.encode() for k, v in os.environ.items()
          if not k.startswith(('RUST_', 'STATION_', 'SCL_', 'RTKC_', 'RTKC_'))}
     e[b'HOME'] = d.encode()
+    ports = d + '.ports'
+    for nom in ('dev/serial/by-id', 'dev/serial/by-path', 'sys/class/tty'):
+        os.makedirs(f'{ports}/{nom}', exist_ok=True)
+    for cle, nom in (('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'),
+                     ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'), ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')):
+        e[cle.encode()] = f'{ports}/{nom}'.encode()
     # Programme réellement lancé à cette place : au gel (BANC_GEL=geler), le Rust tient aussi la
     # place C ; au rejeu (BANC_GEL=gel), la Station C tient aussi la place Rust.
     if (qui == 'C' and not JUGE.geler) or (qui == 'R' and not JUGE.rust_place_r):
@@ -100,6 +106,16 @@ def lancer(qui, d, env, args):
     return p.returncode, p.stdout.decode(errors='replace'), p.stderr.decode(errors='replace').replace(d, '<d>')
 
 
+def aide_argument(r, c, cmp):
+    """L’aide du C oriente vers la page Station. Garder le code, stdout et le reste de stderr."""
+    avant = "  --add-receiver  assistant d'ajout d'un récepteur (la configuration existante est complétée)"
+    apres = "  --add-receiver  Ajoutez le récepteur dans Réglages › Station"
+    cmp('apres-erreur-argument : unique ligne de transition', (1, 0, 0, 1),
+        (r[2].splitlines().count(avant), r[2].splitlines().count(apres),
+         c[2].splitlines().count(avant), c[2].splitlines().count(apres)))
+    return (r[0], r[1], r[2].replace(avant, apres, 1)), c
+
+
 def cas(nom, env, prep=None, args=('--version',)):
     res = []
     for qui in ('R', 'C'):
@@ -113,7 +129,10 @@ def cas(nom, env, prep=None, args=('--version',)):
         comparer(f'{nom} [copie publiée : --version, Rust « {NOM_RUST} », C « {NOM_C} »]', (True, True),
                  (r[1].startswith(NOM_RUST + ' '), c[1].startswith(NOM_C + ' ')))
         res[0] = (r[0], r[1].replace(NOM_RUST + ' ', NOM_C + ' ', 1), r[2])
-    comparer(f'{nom}', res[0], res[1])
+    if nom == 'apres-erreur-argument':
+        JUGE.ecart('ajout dans Réglages', aide_argument, nom, res[0], res[1], comparer)
+    else:
+        comparer(nom, res[0], res[1])
 
 
 def tenu_ex(p):

@@ -176,7 +176,9 @@ class Reprise(unittest.TestCase):
                   + "grep -qx rtkc \"$R/passwd\" || echo rtkc >> \"$R/passwd\"\n"
                   + "install -d -m 0750 \"$ETC\" \"$VAR\"\ninstall -d \"$R/usr/local/bin\"\n"
                   # install -m (GNU) remplace un lien au lieu d'écrire au travers.
-                  + "rm -f \"$R/usr/local/bin/$BIN\"; echo 'programme rtkc' > \"$R/usr/local/bin/$BIN\"\n"
+                  + "rm -f \"$R/usr/local/bin/$BIN\"; printf '#!/bin/sh\\n# programme rtkc\\nexit 0\\n' > \"$R/usr/local/bin/$BIN\"\n"
+                  # Comme le vrai programme : exécutable, et --check accepte la configuration reprise.
+                  + "chmod 0755 \"$R/usr/local/bin/$BIN\"\n"
                   + racine(service))
         if repond:
             (self.r / "repond").write_text("")

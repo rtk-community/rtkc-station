@@ -82,6 +82,8 @@ typedef struct {
      * (heure remise à l'heure par chrony après une coupure de courant). */
     bool has_last_frame_mono;
     int64_t last_frame_mono_ms;
+    /* Dernière ouverture de cette entrée seulement, y compris en secours. */
+    bool serial_data, serial_observations;
 } st_input_status;
 
 typedef struct {
@@ -162,6 +164,8 @@ typedef struct {
     const st_sat_view *sky;
     size_t n_sky;
     const char *sky_position;
+    bool has_msm_station_id;
+    uint16_t msm_station_id;
     bool has_autonomous;
     st_auto_view autonomous_position;
     const char *antenna_group;

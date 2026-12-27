@@ -7,7 +7,6 @@
 #define _XOPEN_SOURCE 700
 #include "cli_int.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -366,8 +365,48 @@ void st_rxreport_free(st_rxreport *r)
 
 #define RXBUF 4096
 
-int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, const uint16_t *expected,
-                size_t ne, int64_t ack_ms, int64_t verify_ms, st_rxreport *rep, int *err)
+/* Un accusé, une position, une éphéméride ou une époque vide ne prouvent pas
+ * que la station pourra exploiter des mesures. Réutiliser ses décodeurs. */
+static size_t observed_sats(const ge_epoch_obs *e)
+{
+    size_t n = 0;
+    for (size_t j = 0; j < e->n_sats; j++) {
+        const ge_sat_obs *s = &e->sats[j];
+        for (size_t k = 0; k < s->n_signals; k++)
+            if (s->signals[k].has_code || s->signals[k].has_phase) {
+                n++;
+                break;
+            }
+    }
+    return n;
+}
+
+static size_t observed_msm(const gc_frame *f, uint16_t type)
+{
+    if (type != 1077 && type != 1087 && type != 1097 && type != 1127) return 0;
+    size_t off, len, n = 0;
+    gc_frame_payload(f->raw, f->len, &off, &len);
+    ge_msm_block b = {0};
+    ge_epoch now = ge_epoch_from_unix_utc((double)time(nullptr), nullptr);
+    if (ge_msm_from_rtcm(f->raw + off, len, now, nullptr, 0, &b) == GC_OK)
+        n = observed_sats(&b.e);
+    ge_msm_block_free(&b);
+    return n;
+}
+
+static size_t observed_rawx(const uint8_t *p, size_t len)
+{
+    ge_epoch_obs ep = {0};
+    ge_lock_map lock = {0};
+    size_t n = 0;
+    if (ge_ubx_parse_rawx(p, len, 0, &lock, &ep) == GC_OK) n = observed_sats(&ep);
+    ge_epoch_obs_free(&ep);
+    ge_lock_map_free(&lock);
+    return n;
+}
+
+static int apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, const uint16_t *expected,
+                 size_t ne, int64_t ack_ms, int64_t verify_ms, bool checked, st_rxreport *rep, int *err)
 {
     *rep = (st_rxreport){0};
     *err = 0;
@@ -479,7 +518,10 @@ int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, co
             gc_frame f;
             while (gc_framer_next_frame(&fr, &f) == GC_OK) {
                 rep->frames++;
-                rep->types[gc_frame_msg_type(f.raw, f.len)]++;
+                uint16_t type = gc_frame_msg_type(f.raw, f.len);
+                rep->types[type]++;
+                if (checked && m != ST_RX_UBLOX_RAW && !rep->satellites)
+                    rep->satellites = observed_msm(&f, type);
             }
             if (m == ST_RX_UBLOX_RAW) {
                 if (ge_ubx_deframer_push(&ubx, buf, (size_t)k) != GC_OK) {
@@ -490,11 +532,15 @@ int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, co
                 uint8_t cls, id, *p;
                 size_t pn;
                 while (ge_ubx_deframer_next(&ubx, &cls, &id, &p, &pn) == GC_OK) {
+                    if (cls == GE_UBX_RXM && id == GE_UBX_RAWX) {
+                        rep->rawx++;
+                        if (checked && !rep->satellites) rep->satellites = observed_rawx(p, pn);
+                    }
                     free(p);
-                    if (cls == GE_UBX_RXM && id == GE_UBX_RAWX) rep->rawx++;
                     if (cls == GE_UBX_RXM && id == GE_UBX_SFRBX) rep->sfrbx++;
                 }
             }
+            if (checked && rep->satellites) break;
         }
         gc_framer_free(&fr);
         ge_ubx_deframer_free(&ubx);
@@ -506,62 +552,19 @@ int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, co
         rep->seconds = now_s() - t0;
         for (size_t i = 0; i < ne && rep->n_missing < 64; i++)
             if (!rep->types[expected[i]]) rep->missing[rep->n_missing++] = expected[i];
-        rep->ok = m == ST_RX_UBLOX_RAW ? rep->rawx > 0 : rep->n_missing == 0 && rep->frames > 0;
+        rep->ok = checked ? rep->satellites > 0 : m == ST_RX_UBLOX_RAW ? rep->rawx > 0 : rep->n_missing == 0 && rep->frames > 0;
     }
     free(buf);
     return 0;
 }
 
-/* ---- holders ----------------------------------------------------------------------------- */
-void st_rx_holders(const char *device, ge_ds *who)
+int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, const uint16_t *expected,
+                size_t ne, int64_t ack_ms, int64_t verify_ms, st_rxreport *rep, int *err)
 {
-    char target[PATH_MAX];
-    if (!realpath(device, target)) return;
-    DIR *d = opendir("/proc");
-    if (!d) return;
-    pid_t me = getpid();
-    struct dirent *de;
-    size_t count = 0;
-    while ((de = readdir(d))) {
-        char *end;
-        errno = 0;
-        unsigned long pid = strtoul(de->d_name, &end, 10);
-        if (!de->d_name[0] || *end || errno || pid > UINT32_MAX || de->d_name[0] == '+' || de->d_name[0] == '-' ||
-            (de->d_name[0] == '0' && de->d_name[1]))
-            continue;
-        if ((pid_t)pid == me) continue;
-        char fdp[64];
-        snprintf(fdp, sizeof fdp, "/proc/%lu/fd", pid);
-        DIR *fds = opendir(fdp);
-        if (!fds) continue;
-        bool held = false;
-        struct dirent *fe;
-        while (!held && (fe = readdir(fds))) {
-            char lp[128], l[PATH_MAX + 1];
-            if (snprintf(lp, sizeof lp, "%s/%s", fdp, fe->d_name) >= (int)sizeof lp) continue;
-            ssize_t k = readlink(lp, l, PATH_MAX);
-            if (k < 0) continue;
-            l[k] = 0;
-            held = !strcmp(l, target);
-        }
-        closedir(fds);
-        if (!held) continue;
-        char cp[64];
-        snprintf(cp, sizeof cp, "/proc/%lu/comm", pid);
-        ge_ds name = {0};
-        FILE *f = fopen(cp, "r");
-        if (f) {
-            char tmp[256];
-            size_t k = fread(tmp, 1, sizeof tmp, f);
-            fclose(f);
-            if (ge_utf8_valid(tmp, k)) {
-                ge_sv t = ge_sv_trim(ge_sv_of(tmp, k));
-                ge_ds_catn(&name, t.p, t.n);
-            }
-        }
-        if (count++) ge_ds_cat(who, ", ");
-        st_ds_printf(who, "%.*s (%lu)", (int)name.len, name.s ? name.s : "", pid);
-        ge_ds_free(&name);
-    }
-    closedir(d);
+    return apply(io, m, cmds, n, expected, ne, ack_ms, verify_ms, false, rep, err);
+}
+
+int st_rx_apply_checked(st_rxlink *io, st_rx_model m, const st_rxcmds *cmds, st_rxreport *rep, int *err)
+{
+    return apply(io, m, cmds->v, cmds->n, nullptr, 0, 1500, 60000, true, rep, err);
 }

@@ -92,10 +92,16 @@ jobs:
         id: version
         env:
           REFERENCE: ${{ github.ref }}
+          DEPOT: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -eu
           python3 -I tools/version_publication.py --essai
           python3 -I tools/version_publication.py "$REFERENCE" > "$RUNNER_TEMP/version.txt"
+          python3 -I tools/test_notes_publication.py
+          if grep -qx 'publier=true' "$RUNNER_TEMP/version.txt"; then
+            ETIQUETTE="$(sed -n 's/^etiquette=//p' "$RUNNER_TEMP/version.txt")"
+            python3 -I tools/notes_publication.py "$DEPOT" "$ETIQUETTE" > "$RUNNER_TEMP/corps.md"
+          fi
           cat "$RUNNER_TEMP/version.txt"
           cat "$RUNNER_TEMP/version.txt" >> "$GITHUB_OUTPUT"
       # Textes de licence des bibliothèques liées, complets et intacts dans le dépôt.
@@ -107,12 +113,14 @@ jobs:
       - name: Clé de publication et vérification à l'installation
         env:
           PUBLIER: ${{ steps.version.outputs.publier }}
+          CIBLE: ${{ steps.version.outputs.version }}
         run: |
           set -eu
           openssl version
           python3 -I tools/signature_publication.py --essai
+          python3 -I tools/test_manifestes.py
           if [ "$PUBLIER" = true ]; then
-            if ! python3 -I tools/signature_publication.py depot --exiger; then
+            if ! python3 -I tools/signature_publication.py depot --exiger --version "$CIBLE"; then
               echo "::error::clé de publication absente ou incohérente : aucune version n'est créée (docs/publication.md § 2)"
               exit 1
             fi
@@ -374,7 +382,7 @@ jobs:
           export PATH=/usr/bin:/bin
           unset BASH_ENV ENV LD_PRELOAD LD_LIBRARY_PATH PYTHONPATH PYTHONSTARTUP PYTHONHOME OPENSSL_CONF OPENSSL_MODULES
           test -x /usr/bin/python3 && test -x /usr/bin/openssl
-          if ! /usr/bin/python3 -I tools/signature_publication.py depot --exiger; then
+          if ! /usr/bin/python3 -I tools/signature_publication.py depot --exiger --version "$VERSION"; then
             echo "::error::clé de publication absente ou incohérente dans le dépôt : rien n'est signé, rien n'est créé"
             exit 1
           fi
@@ -395,6 +403,9 @@ jobs:
             echo "::error::signature impossible (clé privée illisible, ou qui n'est pas celle de deploy/station/cle-publication.pub) : rien n'est créé"
             exit 1
           fi
+          /usr/bin/python3 -I tools/signature_publication.py manifestes --cle-privee "$dossier/cle.pem" \
+            --cle-publique deploy/station/cle-publication.pub --dossier "$RUNNER_TEMP/version" \
+            --version "$VERSION" --notes "docs/notes-de-version/$VERSION.json"
           rm -rf -- "$dossier"
       # La signature est relue sans la clé privée, comme le fera une installation : par l'outil
       # avec la clé publique du dépôt, puis par install.sh avec la clé qu'il porte, pour chacun
@@ -407,7 +418,7 @@ jobs:
           for paquet in "$RUNNER_TEMP/version"/rtkc-station-c-*.tar.gz; do
             bash deploy/station/install.sh --verifier "$paquet"
           done
-          test "$(ls -1 "$RUNNER_TEMP/version" | wc -l)" = 5
+          test "$(ls -1 "$RUNNER_TEMP/version" | wc -l)" = 8
       - name: Notes de la version
         env:
           DEPOT: ${{ github.server_url }}/${{ github.repository }}
@@ -415,8 +426,7 @@ jobs:
           set -eu
           # Les liens des notes sont relatifs au dépôt : sur la page de la version, ils doivent
           # pointer vers les fichiers de l'étiquette (docs/notes-de-version/ est à deux niveaux).
-          sed -e "s#](\.\./\.\./#]($DEPOT/blob/$ETIQUETTE/#g" -e "s#](\.\./#]($DEPOT/blob/$ETIQUETTE/docs/#g" \
-            "docs/notes-de-version/$VERSION.md" > "$RUNNER_TEMP/corps.md"
+          python3 -I tools/notes_publication.py "$DEPOT" "$ETIQUETTE" > "$RUNNER_TEMP/corps.md"
           if grep -nE '\]\((\.|[^)#:]*\))' "$RUNNER_TEMP/corps.md"; then
             echo "::error::lien relatif non converti dans les notes (lignes ci-dessus)"
             exit 1
@@ -461,6 +471,7 @@ jobs:
             "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-aarch64-unknown-linux-musl.tar.gz" \
             "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-armv7-unknown-linux-musleabihf.tar.gz" \
             "$RUNNER_TEMP/version/rtkc-station-c-$VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            "$RUNNER_TEMP/version"/rtkc-station-*-musl.manifest.json \
             "$RUNNER_TEMP/version/SHA256SUMS" \
             "$RUNNER_TEMP/version/SHA256SUMS.sig"
           echo "Brouillon créé pour $ETIQUETTE : à relire, puis à publier à la main dans GitHub." >> "$GITHUB_STEP_SUMMARY"

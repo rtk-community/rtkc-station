@@ -406,7 +406,7 @@ def releve(s, cible, attente, agents=False):
 
 
 def scenario(nom, hub, scripts, cible, fichiers=None, tls=False, attente=0.5, agents=False, attendu=None,
-             coupe_apres=0):
+             coupe_apres=0, deplace=False):
     paire = []
     for qui, binaire, prefixe in (('r', RUST, []), ('c', CBIN, PREFIXE)):
         paire.append(Station(f'{nom}-{qui}', binaire, prefixe, hub, FauxHub(scripts, tls, coupe_apres), fichiers or {},
@@ -425,14 +425,26 @@ def scenario(nom, hub, scripts, cible, fichiers=None, tls=False, attente=0.5, ag
                 s.arret()
     (er, xr, ar), (ec, xc, ac) = res
     if agents:
-        comparer(f'{nom} : agents', masque_agents(paire[0], ar), masque_agents(paire[1], ac))
-        # ce qui doit se voir des deux côtés : résumé dans la télémétrie, contexte du réseau lu,
-        # verdict « moved » du hub devenu constat de l'agent position
+        x, y = masque_agents(paire[0], ar), masque_agents(paire[1], ac)
+        if deplace:
+            JUGE.ecart('verdict de position du hub', lambda r, c, cmp: (sans_constat_deplace(f'{nom} : agents', r, c, cmp), c),
+                       f'{nom} : agents', x, y, comparer)
+        else:
+            comparer(f'{nom} : agents', x, y)
+        # ce qui doit se voir des deux côtés : résumé dans la télémétrie, contexte du réseau lu ; verdict
+        # « moved » du hub devenu constat de l'agent position dans le Rust seulement (`deplace`)
         for st, a in zip(paire, (ar, ac)):
             t = [json.loads(x.partition(b'\r\n\r\n')[2]) for x in st.faux.recu.get('/api/v1/station/telemetry', [])]
             vu = (bool(t) and 'agents' in t[0], a['fleet'] is not None,
                   any(f['agent'] == 'position' for f in a['findings']))
-            comparer(f'{nom} : attendu ({st.dir[-1]})', attendu, vu)
+            p = f'{nom} : attendu ({st.dir[-1]})'
+            if deplace and not JUGE.geler and (JUGE.rejeu or st is paire[1]):
+                # place tenue par le C : tout pareil, sauf le constat de position, absent
+                sans = lambda r: tuple(r[:2]) + (False,)
+                JUGE.ecart('verdict de position du hub', lambda r, c, cmp: (sans(r), c), p,
+                           sans(attendu) if JUGE.rejeu else attendu, vu, comparer)
+            else:
+                comparer(p, attendu, vu)
     comparer(f'{nom} : état', [masque_etat(paire[0], h) for h in er], [masque_etat(paire[1], h) for h in ec])
     # Ordre entre la boucle principale et la lecture des événements : par chemin ; les nouveaux essais
     # d'une même requête (reculs tirés au hasard) ne comptent qu'une fois.
@@ -460,13 +472,24 @@ def scenario(nom, hub, scripts, cible, fichiers=None, tls=False, attente=0.5, ag
         for k, (x, y) in enumerate(zip(a, b)):
             # écart voulu de l'agent HTTP (au rejeu figé : jugé contre le relevé du Rust de la référence)
             p = f'{nom} : {cle} n° {k}'
-            JUGE.ecart('agent HTTP', lambda r, c, cmp, p=p: (r, agent_http(p, r, c, cmp)), p, x, y, comparer)
+            tel = deplace and cle == '/api/v1/station/telemetry'
+
+            def ramener(r, c, cmp, p=p, tel=tel):
+                c = agent_http(p, r, c, cmp)
+                return (telemetrie_deplace(p, r, c, cmp) if tel else r), c
+            if tel:
+                JUGE.declarer('écart voulu', 'verdict de position du hub')
+            JUGE.ecart('agent HTTP', ramener, p, x, y, comparer)
     for f in ('hub-events.json',):
         lu = []
         for s in paire:
             p = os.path.join(s.dir, f)
             lu.append(open(p, 'rb').read() if os.path.exists(p) else None)
-        comparer(f'{nom} : {f}', lu[0], lu[1])
+        if lu == [None, None]:
+            comparer(f'{nom} : {f}', None, None)
+            continue
+        JUGE.ecart('événements gardés', lambda r, c, cmp: (avec_evenements(r, ec[0]['events']), c), f'{nom} : {f}',
+                   lu[0], lu[1], comparer)
 
 
 
@@ -504,6 +527,111 @@ def essai_agent_http():
             comparer(f'essai agent_http : {nom}', attendu, all(vus) and bool(vus) and y == r)
 
 
+CONSTAT_HUB = {'agent': 'position', 'chain': None, 'class': 'position.hub_moved', 'level': 'critical',
+               'text': 'le contrôle de position du hub conclut à une antenne déplacée'}
+CLE_HUB = 'diag.position_hub'
+ETATS = {'critical': 'alert', 'warning': 'watch'}
+
+
+def sans_constat_deplace(nom, r, c, cmp=None):
+    """Écart voulu (commit 4d3cdd0) : le verdict « moved » du hub est dit par les avis du hub, qui
+    vérifient l'âge et les mesures ; le moteur des agents du C n'en fait plus ni constat ni diagnostic.
+    r, c : /api/agents. Vérifié : le constat exact, un diagnostic et un événement levé dans le Rust,
+    aucune trace dans le C ; ils sont retirés du relevé du Rust, le nombre et l'état de l'agent
+    position et du coordinateur sont recalculés sur ce qui reste ; tout le reste est comparé tel quel."""
+    cmp = cmp or comparer
+    r = json.loads(json.dumps(r))
+    diag = [d for d in r['diagnoses'] if d['key'] == CLE_HUB]
+    evs = [e for e in r['events'] if e['key'] == CLE_HUB]
+    trace = json.dumps(c, ensure_ascii=False)
+    cmp(f'{nom} : verdict de position du hub (Rust, constat et diagnostic ; C, rien)',
+        (1, [('critical', ['position'], ['[position] ' + CONSTAT_HUB['text']])], ['raised'], 0, 0),
+        (r['findings'].count(CONSTAT_HUB), [(d['level'], d['agents'], d['evidence']) for d in diag],
+         [e['event'] for e in evs], trace.count('position.hub_moved'), trace.count(CLE_HUB)))
+    r['findings'] = [f for f in r['findings'] if f != CONSTAT_HUB]
+    r['diagnoses'] = [d for d in r['diagnoses'] if d['key'] != CLE_HUB]
+    r['events'] = [e for e in r['events'] if e['key'] != CLE_HUB]
+    for a in r['agents']:
+        if a['id'] not in ('position', 'coordinateur'):
+            continue
+        reste = [f['level'] for f in r['findings'] if f['agent'] == a['id']] if a['id'] == 'position' else \
+                [d['level'] for d in r['diagnoses']]
+        a['findings'] = len(reste)
+        a['state'] = next((ETATS[n] for n in ('critical', 'warning') if n in reste), 'info' if reste else 'ok')
+    return r
+
+
+def telemetrie_deplace(nom, r, c, cmp=None):
+    """Le même écart dans le résumé des agents de la télémétrie : r, c = (en-tête, corps) masqués."""
+    cmp = cmp or comparer
+    v = json.loads(r[1])
+    d = v['agents']['diagnoses']
+    cmp(f'{nom} : verdict de position du hub (Rust, un diagnostic ; C, aucun)', ([('critical', ['position'])], 0),
+        ([(x['level'], x['agents']) for x in d if x['class'] == CLE_HUB], c[1].count(CLE_HUB.encode())))
+    v['agents']['diagnoses'] = [x for x in d if x['class'] != CLE_HUB]
+    return r[0], json.dumps(v, sort_keys=True, ensure_ascii=False).encode()
+
+
+def avec_evenements(r, evs):
+    """Écart voulu (commit 4d3cdd0) : le C garde les derniers événements avec le curseur, pour les avis
+    du hub après un redémarrage. r : fichier du Rust ; rend le fichier attendu du C, octet pour octet :
+    le même, avec les événements de /api/status (comparés à ceux du Rust dans l'état) à la fin."""
+    if r is None:
+        return None
+    return r[:-1] + b',"events":' + json.dumps(evs, ensure_ascii=False, separators=(',', ':')).encode() + b'}'
+
+
+def essai_deplace():
+    """Contre-épreuves de sans_constat_deplace et telemetrie_deplace sur des valeurs fabriquées."""
+    horl = {'agent': 'materiel', 'chain': None, 'class': 'materiel.clock', 'level': 'warning', 'text': 'h'}
+
+    def releve_de(hub, niveau='critical'):
+        d = [{'key': CLE_HUB, 'level': niveau, 'agents': ['position'],
+              'evidence': ['[position] ' + CONSTAT_HUB['text']]}] if hub else []
+        return {'agents': [{'id': 'position', 'findings': int(hub), 'state': 'alert' if hub else 'ok'},
+                           {'id': 'coordinateur', 'findings': 1 + int(hub), 'state': 'alert' if hub else 'watch'}],
+                'findings': [horl] + ([CONSTAT_HUB] if hub else []),
+                'diagnoses': d + [{'key': 'diag.clock', 'level': 'warning', 'agents': ['materiel'], 'evidence': []}],
+                'events': ([{'key': CLE_HUB, 'event': 'raised'}] if hub else []) + [{'key': 'diag.clock', 'event': 'raised'}]}
+
+    def ecart(f, r, c):
+        vus = []
+        return f('essai', r, c, lambda _n, a, b: vus.append(a != b)) != c or any(vus)
+    autre = releve_de(False)
+    autre['agents'][1]['state'] = 'alert'
+    moins = releve_de(False)
+    moins['findings'] = []
+
+    def tel(*classes):
+        return b'POST', json.dumps({'agents': {'diagnoses': [{'class': k, 'level': n, 'agents': [a]} for k, n, a in classes]}},
+                                   sort_keys=True).encode()
+    hub, clock = (CLE_HUB, 'critical', 'position'), ('diag.clock', 'warning', 'materiel')
+    with JUGE.auto_essai('verdict de position du hub'):
+        comparer('essai verdict : vrai couple ; C qui garde le constat, autre état, autre constat perdu, Rust sans '
+                 'constat, Rust à un autre niveau', (False,) + (True,) * 5,
+                 tuple(ecart(sans_constat_deplace, r, c) for r, c in (
+                     (releve_de(True), releve_de(False)), (releve_de(True), releve_de(True)), (releve_de(True), autre),
+                     (releve_de(True), moins), (releve_de(False), releve_de(False)),
+                     (releve_de(True, 'warning'), releve_de(False)))))
+        comparer('essai verdict, télémétrie : vrai couple ; C qui le garde, C qui perd aussi un autre, Rust sans lui',
+                 (False, True, True, True),
+                 tuple(ecart(telemetrie_deplace, r, c) for r, c in (
+                     (tel(hub, clock), tel(clock)), (tel(hub, clock), tel(hub, clock)), (tel(hub, clock), tel()),
+                     (tel(clock), tel(clock)))))
+
+
+def essai_evenements():
+    """Contre-épreuves de avec_evenements : ancien fichier, événement manquant, autre curseur."""
+    r, evs = b'{"hub_instance_id":"h","after":2}', [{'seq': 1, 'type': 'é'}, {'seq': 2, 'type': 'x'}]
+    bon = '{"hub_instance_id":"h","after":2,"events":[{"seq":1,"type":"é"},{"seq":2,"type":"x"}]}'.encode()
+    with JUGE.auto_essai('événements gardés'):
+        comparer('essai événements gardés : vrai ; ancien fichier, un manquant, autre curseur',
+                 (True, False, False, False),
+                 tuple(avec_evenements(r, evs) == c for c in (
+                     bon, r, bon.replace(b'{"seq":2,"type":"x"}', b'').replace(b',]', b']'),
+                     bon.replace(b'"after":2', b'"after":3'))))
+
+
 def essai_port_entier():
     """Le port d'essai n'est remplacé que s'il est un nombre entier à lui seul : jamais un morceau
     d'un nombre plus long (port 44073 tiré dans la CI de #315, au milieu de 18446744073709551615 dans
@@ -516,6 +644,8 @@ def essai_port_entier():
 def main():
     essai_port_entier()
     essai_agent_http()
+    essai_deplace()
+    essai_evenements()
     os.makedirs(RACINE)
     try:
         pki()
@@ -540,7 +670,7 @@ token_file = "secrets/hub"
 telemetry = true
 update = false
 reports = false
-''', agents, 8, agents=True, attendu=(True, True, True))
+''', agents, 8, agents=True, attendu=(True, True, True), deplace=True)
         for nom, corps in (('agents-flotte-fausse', {'reporting': 5, 'events': [{'family': 'f', 'count': 1.5,
                                                                                     'total': 2}]}),
                            ('agents-flotte-indisponible', {'unavailable': True, 'reporting': 5})):

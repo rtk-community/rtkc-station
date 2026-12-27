@@ -45,7 +45,7 @@
     fr: {
       titre: "Enregistrements", titreRx: function (k) { return "Enregistrements du récepteur " + k; },
       fichiersDe: function (n, sortes) { return "Fichiers " + sortes + " de" + (n > 1 ? "s " + n + " récepteurs" : " " + (n ? "1 récepteur" : "aucun récepteur")) + "."; },
-      rxDe: function (lab, mp) { return lab + (mp ? ", point de montage " + mp : ", sans point de montage") + "."; },
+      rxDe: function (lab, mp) { return lab + (mp ? ", point de montage " + mp : "") + "."; },
       parHeure: "Une heure par fichier.", parJour: "Un jour par fichier.", periodesMixtes: "Une heure ou un jour par fichier.",
       partent: "Les fichiers RINEX partent ensuite vers le dépôt de sauvegarde.",
       restent: "Aucun dépôt de sauvegarde réglé : les fichiers restent sur le boîtier.",
@@ -78,12 +78,13 @@
       refus: function (e) { return "Refusé : " + e; },
       // états sans donnée (dessin enregistrements-etats-vides.html)
       vide: "Vide", coupe: "Désactivé", inconnuEtq: "Inconnu", rienEncore: "Rien encore enregistré", donneeInconnue: "Donnée inconnue",
+      quotidienVide: "Les fichiers enregistrés apparaîtront ici à la fin de la journée (minuit UTC).",
       videFichiers: "Les fichiers enregistrés apparaîtront ici à la fin de la première heure d'enregistrement.",
       videDepot: "Les envois vers le dépôt apparaîtront ici au premier envoi.",
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
       activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
-      aideDepot: "Les fichiers restent sur la Station. Le dépôt rclone correspond au champ push de chaque sortie RINEX dans station.toml.",
+      aideDepot: "Les fichiers restent sur la Station. Réglez le dépôt ci-dessous pour y envoyer une copie de vos fichiers RINEX.",
       configurer: "Configurer le dépôt", transfert: "Transfert des fichiers RINEX",
       aideTransfert: "Installez et configurez rclone sur la Station au préalable. Ce formulaire ne vérifie ni la présence de rclone ni l’accès au dépôt. Indiquez le nom du dépôt puis le dossier, par exemple archives:rinex. Ne saisissez aucun mot de passe, lien ou jeton.",
       choisirRinex: "Choisissez d’abord le format RINEX dans les réglages du récepteur. Modifier un enregistrement RTCM existant remplacera cette sortie.",
@@ -142,7 +143,7 @@
     en: {
       titre: "Recordings", titreRx: function (k) { return "Receiver " + k + " recordings"; },
       fichiersDe: function (n, sortes) { return sortes + " files from " + (n === 1 ? "1 receiver" : n ? n + " receivers" : "no receiver") + "."; },
-      rxDe: function (lab, mp) { return lab + (mp ? ", mountpoint " + mp : ", no mountpoint") + "."; },
+      rxDe: function (lab, mp) { return lab + (mp ? ", mountpoint " + mp : "") + "."; },
       parHeure: "One hour per file.", parJour: "One day per file.", periodesMixtes: "One hour or one day per file.",
       partent: "RINEX files are then uploaded to backup storage.",
       restent: "No backup storage set: files stay on the unit.",
@@ -174,12 +175,13 @@
       relance: function (n) { return n ? "New try started." : "No RINEX output with storage running: nothing to retry."; },
       refus: function (e) { return "Refused: " + e; },
       vide: "Empty", coupe: "Turned off", inconnuEtq: "Unknown", rienEncore: "Nothing recorded yet", donneeInconnue: "Data unknown",
+      quotidienVide: "Recorded files will appear here at the end of the day (midnight UTC).",
       videFichiers: "The recorded files will appear here at the end of the first recording hour.",
       videDepot: "The uploads to the repository will appear here at the first upload.",
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
       activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
-      aideDepot: "Files stay on the Station. The rclone destination is the push field of each RINEX output in station.toml.",
+      aideDepot: "Files stay on the Station. Set up the repository below to send it a copy of your RINEX files.",
       configurer: "Configure destination", transfert: "RINEX file transfer",
       aideTransfert: "Install and configure rclone on the Station first. This form does not check whether rclone is installed or whether the remote is accessible. Enter the remote name and folder, for example archives:rinex. Never enter a password, link or token.",
       choisirRinex: "First select RINEX in the receiver settings. Changing an existing RTCM recording will replace that output.",
@@ -321,7 +323,7 @@
   }
 
   // ---- données
-  var etat = { cherche: "", periode: 0, open: {}, sel: {}, qc: {}, msg: null, busy: false, journee: null, relance: null, place: null };
+  var etat = { cherche: "", periode: 1, open: {}, sel: {}, qc: {}, msg: null, busy: false, journee: null, relance: null, place: null };
   var viserJours = location.hash === "#enr-jours", viserDepot = location.hash === "#depot", outils, observerJours;
   window.addEventListener("hashchange", function () {
     viserJours = location.hash === "#enr-jours";
@@ -403,6 +405,7 @@
   // ---- page
   function contenu(lg, d, o) {
     var x = analyser(lg, d, o);
+    if (!x.rxs.length && d.status && Array.isArray(d.status.pipelines)) return VigieVue.sansRecepteur(lg, T[lg].titre);
     var html = entete(lg, x) + '<div class="g">' + stockage(lg, x) + tuiles(lg, x) + tableau(lg, x) + depot(lg, x) + "</div>";
     html += "\n<!-- vigie:ajouts -->\n" + reglagesDepot(lg, x) + ajouts(lg, x);
     return inks(html);
@@ -493,12 +496,15 @@
       var cible = x.dans.find(function (r) { return r.reglage; });
       var k = cible && cible.reglage;
       var lien = (k > 1 ? "reglages-r" + k : "reglages") + ".html";
-      // La vue globale ouvre toujours les réglages. Pour une chaîne précise, viser son enregistrement.
       return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.coupeFichiers, t.coupeTexte],
-        k ? va(lien + (RX ? "#enregistrement" : ""), "sliders", t.activerRx(k)) : "");
+        k ? va(lien + "#enregistrement", "sliders", t.activerRx(k)) : "");
     }
     if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
-    if (!x.files.length) { return etatVide(lg, "c8", "disk", t.fichiers, "vide", [null, t.videFichiers]); }
+    if (!x.files.length) {
+      var periodes = periodesDe(x);
+      return etatVide(lg, "c8", "disk", t.fichiers, "vide", [null,
+        periodes.length === 1 && periodes[0] === "daily" ? t.quotidienVide : t.videFichiers]);
+    }
     var liste = filtrer(x), montres = liste.slice(0, LIGNES_MAX);
     var auj = x.files.filter(function (f) { return f.day === x.aujourdhui; }).length;
     var etq = { envoye: ["ok", t.envoye], attente: ["mut", t.enAttente], echec: ["err", t.echoue], aucun: ["mut", t.pasEnvoi], pasEnvoye: ["mut", t.pasEnvoye], inconnu: ["mut", t.inconnu] };
@@ -796,7 +802,7 @@
   function erreur(e) { return e instanceof Vigie.Muet ? T[langue()].injoignable : (e && e.message ? String(e.message) : "?"); }
 
   function brancher(main, d, o) {
-    if (!main) { return; }
+    if (!main || main.querySelector("[data-sans-recepteur]")) { return; }
     outils = o;
     if (viserDepot) {
       viserDepot = false;

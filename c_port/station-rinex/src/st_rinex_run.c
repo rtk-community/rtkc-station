@@ -1023,6 +1023,7 @@ struct st_rinex_task {
     ge_feeder feeder;
     bool has_current;
     int64_t current;
+    uint64_t current_epochs; /* depuis la reprise de la période par ce service */
     int spool;
     /* Propre au C (parties d'une période, st_rinex.h) : partie ouverte, numéro de station du flux. */
     unsigned part;
@@ -2330,6 +2331,15 @@ static void watch_id(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at)
     t->dated |= !glo;
 }
 
+uint64_t st_rinex_task_open_day(const st_rinex_task *t, int64_t *start)
+{
+    if (!t || !t->has_current || t->spool < 0 || t->spool_failed || t->cfg.period != ST_RINEX_DAILY ||
+        t->cfg.interval_s != 30.0 || t->cfg.version != 3.04)
+        return 0;
+    *start = t->current;
+    return t->current_epochs;
+}
+
 /* Corps de la boucle pour une trame datée `at` ; `seen` : sa réception, pour l'écart entre deux
  * changements de numéro (une trame peut avoir attendu dans la file la fin de la reprise). */
 static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, int64_t seen)
@@ -2383,9 +2393,11 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
                 t->spool = fd;
             ge_ds_free(&err);
         } else if (t->current != key) {
+            if (!has_new || new_key != key) t->current_epochs = 0;
             has_new = true;
             new_key = key;
         }
+        t->current_epochs++;
         t->status->frames_sent++;
     }
     for (size_t k = 0; k < ne; k++) ge_epoch_obs_free(&eps[k]);

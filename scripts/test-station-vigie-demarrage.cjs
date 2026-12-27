@@ -1,0 +1,832 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// node scripts/test-station-vigie-demarrage.cjs
+// Fichiers embarqués, toutes les réponses en mémoire. Aucun serveur ni matériel.
+"use strict";
+const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+const ui = path.resolve(__dirname, "../c_port/station-reseau/vigie");
+const pages = fs.readdirSync(ui).filter(f => f.endsWith(".html"));
+const origine = "http://127.0.0.1:9";
+const instant = Date.parse("2026-12-26T14:00:00Z");
+function simuler() {
+  const etat = { now_ms: instant, pipelines: [], logged_in: true, health: "ok" };
+  const vigie = { pipelines: [], max_receivers: 4, receivers: 0, demarrage: { masque: false }, detectes: [] };
+  const reglages = { pipelines: [], ports: [], station: {} }, position = { pipelines: [] };
+  const api = {
+    "/api/vigie": vigie, "/api/status": etat, "/api/settings": reglages, "/api/position": position,
+    "/api/agents": { diagnoses: [] }, "/api/login": { logged_in: true, configured: false },
+    "/api/maintenance": { open: false }, "/api/vigie/24h": { points: [] }, "/api/vigie/rtcm": { outputs: [] }
+  };
+  function recevoir() {
+    const rx = { id: "base", inputs: [{ kind: "serial", state: "receiving", device: "/dev/ttyUSB0" }],
+      outputs: [{ kind: "rinex", index: 0 }], sky: [{ sat: "G03", sys: "G", cnr: { L1: 43 } }] };
+    etat.pipelines = [rx];
+    vigie.pipelines = [{ id: "base", label: "Ma station", receiver: { model: "UM980" } }];
+    vigie.receivers = 1;
+    reglages.pipelines = [rx];
+    position.pipelines = [{ id: "base", declared: false }];
+    return rx;
+  }
+  return { api, etat, vigie, reglages, position, recevoir, ecritures: [], controles: [] };
+}
+async function verifier(nav, lg, largeur) {
+  const p = await nav.newPage({ viewport: { width: largeur, height: 844 }, locale: lg, timezoneId: "Europe/Paris" });
+  p.setDefaultTimeout(5000);
+  const erreurs = [], fr = lg === "fr";
+  let s = simuler(), vue;
+  p.on("pageerror", e => erreurs.push(e.message));
+  await p.clock.setFixedTime(new Date(instant));
+  await p.addInitScript(l => {
+    localStorage.setItem("rtkc.lang", l);
+    localStorage.setItem("rtkc.animations", "off");
+  }, lg);
+  await p.route("**/*", r => {
+    const req = r.request(), url = new URL(req.url()), route = url.pathname;
+    if (url.origin !== origine) { erreurs.push(req.url()); return r.abort(); }
+    if (route.startsWith("/api/")) {
+      if (req.method() === "GET") {
+        if (s.coupure && route === "/api/status") return r.abort();
+        if (route === "/api/records/check") s.controles.push(Object.fromEntries(url.searchParams));
+        return r.fulfill({ json: s.api[route] || {} });
+      }
+      s.ecritures.push([route, req.postDataJSON()]);
+      if (req.method() !== "POST") { erreurs.push(req.method()); return r.abort(); }
+      if (route === "/api/vigie/demarrage/masquer") {
+        s.vigie.demarrage.masque = true;
+        return r.fulfill({ json: { masque: true } });
+      }
+      if (route === "/api/settings/apply" || route === "/api/vigie/settings/apply") {
+        return r.fulfill({ status: 202, json: { applied: true, restart_in_s: 2 } });
+      }
+      if (route === "/api/maintenance/open") {
+        const { pipeline, input } = req.postDataJSON();
+        const q = s.reglages.pipelines.find(x => x.id === pipeline);
+        return r.fulfill({ json: { token: "maintenance-simulee", pipeline, input_index: input, input: s.ouverture || q.inputs[input] } });
+      }
+      if (route === "/api/maintenance/close") return r.fulfill({ json: { closed: true } });
+      if (route === "/api/setup/receiver/configure" || route === "/api/setup/receiver/restore") {
+        if (req.headers()["x-setup-code"] !== "maintenance-simulee") erreurs.push("code de maintenance absent");
+        const reponse = s.commandes && s.commandes.shift();
+        if (!reponse) { erreurs.push("commande non attendue"); return r.abort(); }
+        if (reponse.coupure) return r.abort();
+        if (reponse.code === "receiver_changed") s.vigie.receiver_pending = [];
+        const status = ["baud_found", "receiver_changed"].includes(reponse.code) ? 409 :
+          reponse.code === "login_refused_mosaic" ? 403 : reponse.code ? 422 : 200;
+        return r.fulfill({ status, json: reponse });
+      }
+      if (route === "/api/pairing/start") return r.fulfill({ status: 422, json: { error: "Essai refusé" } });
+      erreurs.push(route);
+      return r.abort();
+    }
+    const nom = path.basename(route);
+    if (nom === "pages.js") return r.fulfill({ contentType: "text/javascript", body: "var VIGIE_PAGES=" + JSON.stringify(pages) });
+    const fichier = path.join(route.includes("/polices/") ? path.resolve(ui, "../../vigie/polices") : ui, nom);
+    if (!fs.existsSync(fichier)) return r.fulfill({ status: 404, body: "" });
+    if (nom === "presentation.js") {
+      const crochet = "const inscrire=Vigie.page;Vigie.page=function(def){const f=def.contenu;" +
+        "def.contenu=function(l,d,o){window.relire=o.rafraichir;return f.apply(this,arguments)};return inscrire(def)};";
+      return r.fulfill({ contentType: "text/javascript", body: fs.readFileSync(fichier, "utf8") + "\n" + crochet });
+    }
+    return r.fulfill({ path: fichier });
+  });
+  const principal = p.locator('[data-lang="' + lg + '"] main');
+  const accueil = principal.locator("[data-debut]"), liste = principal.locator(".demarrage");
+  const ouvrir = async nom => {
+    vue = nom;
+    await p.goto(origine + "/vigie/" + nom);
+    await principal.locator("h1").first().waitFor();
+  };
+  const relire = () => p.evaluate(() => window.relire());
+  const verifierVue = async () => {
+    assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "débordement " + vue);
+    assert.deepEqual(erreurs, []);
+  };
+  const neutre = async () => {
+    assert(await accueil.isVisible(), "bandeau de démarrage");
+    assert.equal(await principal.locator(".reponse-err,[data-relancer],[data-rappel-mdp],input[type=password]").count(), 0);
+    assert.equal(await principal.evaluate(main => {
+      const rouge = document.createElement("span");
+      rouge.style.color = "var(--err)";
+      main.append(rouge);
+      const couleur = getComputedStyle(rouge).color;
+      rouge.remove();
+      return Array.from(main.querySelectorAll("*")).some(x => x.getClientRects().length &&
+        [getComputedStyle(x).backgroundColor, getComputedStyle(x).color].includes(couleur));
+    }), false, "aucun rouge");
+    assert.doesNotMatch(await principal.innerText(), /\b(?:admin|nmea_only|to_configure|no_observations|same_device)\b/i);
+    await verifierVue();
+  };
+  try {
+    // Port silencieux, même en USB natif. Aucun essai avant l’accord et aucune vitesse à deviner.
+    s.vigie.detectes = [{ path: "/dev/serial/by-id/usb-u-blox_F9P_123456-if00", state: "not_gnss",
+      observations: false, reason: "nothing", baud: null }];
+    await ouvrir("accueil.html");
+    assert.deepEqual(s.ecritures, []);
+    await principal.locator("[data-utiliser]").click();
+    assert.equal(await principal.locator("#reglage-choix").count(), 0, "aucune question de vitesse sur un port muet");
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [["/api/settings/apply", { change: {
+      op: "receiver_add", input: { kind: "serial", device: s.vigie.detectes[0].path, baud: 115200 }, rinex: true
+    } }]]);
+    s = simuler();
+    await ouvrir("accueil.html");
+    assert.equal(await p.locator('[data-lang="' + lg + '"] .tabs a').count(), 6, "tous les menus");
+    assert.equal(await accueil.locator("h1").innerText(), fr ? "Station prête. Branchez un récepteur." : "Station ready. Plug in a receiver.");
+    assert.equal(await liste.locator("h2").innerText(), fr ? "Pour commencer" : "Getting started");
+    assert.equal(await liste.locator("dt").count(), 3);
+    assert(await liste.locator('a[href^="systeme-sauvegardes.html"]').isVisible());
+    assert.equal(await principal.locator("[data-rx],[data-detail-rx],.g").count(), 0);
+    assert.doesNotMatch(await principal.innerText(), /(?:Récepteur|Receiver) 1\b/);
+    await neutre();
+    // L’état est relu sur la page en cours, sans action ni commande.
+    const a = { path: "/dev/ttyAMA0", state: "probing", observations: false };
+    const b = { path: "/dev/serial/by-id/port-2", state: "to_configure", observations: true, baud: 57600 };
+    s.vigie.detectes = [a];
+    await relire();
+    assert.match(await liste.innerText(), fr ? /Écoute de \/dev\/ttyAMA0/ : /Listening on \/dev\/ttyAMA0/);
+    // Le redémarrage peut ne jamais avoir livré l’état bref « added ».
+    s.coupure = true;
+    await relire();
+    assert.match(await principal.innerText(), fr ? /La Station redémarre/ : /Station is restarting/);
+    assert.doesNotMatch(await principal.innerText(), /Wi-Fi|injoignable|unreachable/i);
+    s.coupure = false;
+    const utiliser = liste.locator("[data-utiliser]");
+    for (const [motif, message, choix] of [
+      ["busy", fr ? /autre programme/ : /another program/, false],
+      ["denied", fr ? /Relancez l'installation/ : /Run the installer/, false],
+      ["nothing", fr ? /aucune donnée reconnue/ : /no recognised data/, true],
+      ["no_observations", fr ? /pas de mesures/ : /no satellite measurements/, true],
+      ["nmea_only", fr ? /que sa position/ : /only sends its position/, true]
+    ]) {
+      a.reason = motif;
+      a.state = choix ? "to_configure" : "error";
+      await relire();
+      assert.match(choix ? await utiliser.getAttribute("title") : await liste.innerText(), message);
+      if (choix) {
+        if (motif === "nothing") {
+          assert.doesNotMatch(await principal.innerText(), /Récepteur trouvé|Receiver found/);
+          assert.match(await liste.innerText(), fr ? /Si c'est votre récepteur/ : /If this is your receiver/);
+        } else assert.match(await liste.innerText(), fr ? /Récepteur trouvé, il reste à le régler/ : /Receiver found, ready to configure/);
+        assert.equal(await utiliser.innerText(), fr ? "Régler le récepteur" : "Configure receiver");
+        assert.doesNotMatch(await principal.innerText(), /Branchez|Plug in/);
+      }
+      assert.equal(await utiliser.count(), Number(choix));
+      await neutre();
+    }
+    assert.deepEqual(s.ecritures, []);
+    a.state = "added";
+    a.reason = null;
+    await relire();
+    assert.match(await principal.innerText(), fr ? /redémarre/ : /restarting/);
+    assert.deepEqual(s.ecritures, []);
+    s.vigie.detectes = [];
+    const rx = s.recevoir();
+    await relire();
+    assert.match(await accueil.innerText(), fr ? /Récepteur reçu\. Rien n'est envoyé/ : /Receiver connected\. Nothing is being sent/);
+    assert(await liste.locator('a[href="etat-ciel.html"]').isVisible());
+    assert(await liste.locator('a[href="reglages.html#position"]').isVisible());
+    assert(await liste.locator('a[href="reglages.html#ajouter"]').isVisible());
+    assert(await liste.locator('a[href="reglages-appairage.html"]').isVisible());
+    assert.match(await liste.innerText(), fr ? /Rien n'est envoyé tant/ : /Nothing is sent until/);
+    await neutre();
+    const jour = { name: "BASE00FRA_R_20263600000_01D_30S_MO.rnx.gz", size: 34567, epochs: 420, expected_epochs: 2880, complete: false };
+    const clos = { name: "BASE00FRA_R_20263590000_01D_30S_MO.rnx.gz", size: 84567, epochs: 2735, expected_epochs: 2880, complete: false };
+    const captation = { pipeline: "base", kind: "rinex", index: 0, days: [{ day: "20261226", files: [jour] }] };
+    s.api["/api/records"] = { recordings: [captation] };
+    const pret = liste.locator("a[download]");
+    assert.doesNotMatch(await liste.innerText(), /1 satellites/);
+    // Période encore ouverte, sans fichier journalier. Les époques d’un autre récepteur ne comptent pas.
+    captation.days[0].files = [];
+    s.vigie.recording_days = [
+      { pipeline: "autre", index: 0, start_ms: instant - 3600000, epochs: 120 },
+      { pipeline: "base", index: 0, start_ms: instant - 12600000, epochs: 420 }
+    ];
+    await relire();
+    assert.match(await liste.innerText(), fr ? /3,5 h sur 24 depuis le dernier démarrage du service/ :
+      /3\.5 of 24 h since the last service restart/);
+    assert.doesNotMatch(await liste.innerText(), /Fichier complet attendu|Full file expected/);
+    // À 23 h 58, les mesures prises avant la relance restent dans le tampon mais pas dans le compteur.
+    s.etat.now_ms = Date.parse("2026-12-26T23:58:00Z");
+    s.etat.uptime_s = 16;
+    s.vigie.recording_days[1].epochs = 1;
+    await relire();
+    assert.match(await liste.innerText(), fr ? /moins de 0,1 h sur 24/ : /less than 0\.1 of 24 h/);
+    assert.equal(await pret.count(), 0);
+    assert.deepEqual(s.controles, []);
+    assert.doesNotMatch(await liste.innerText(), /28 décembre|28 December|Fichier complet attendu|Full file expected/);
+    s.etat.now_ms = instant;
+    delete s.etat.uptime_s;
+    delete s.vigie.recording_days;
+    captation.days[0].files = [jour];
+    await relire();
+    assert.match(await liste.innerText(), fr ? /3,5 h sur 24/ : /3\.5 of 24 h/, "420 époques à 30 s, indépendamment de l’heure");
+    Object.assign(jour, { epochs: 2880, complete: true });
+    await relire();
+    assert.equal(await pret.count(), 0, "jour UTC non terminé");
+    captation.days.push({ day: "20261225", files: [clos] });
+    await relire();
+    assert.equal(await pret.count(), 0);
+    assert.match(await liste.innerText(), fr ? /n’est pas complète.*22,8 h/ : /incomplete.*22\.8 h/);
+    assert.doesNotMatch(await liste.innerText(), /coupures|gaps/);
+    Object.assign(clos, { epochs: 2736, complete: true });
+    await relire();
+    await pret.waitFor();
+    assert.deepEqual(await pret.evaluate(x => Object.fromEntries(new URL(x.href).searchParams)), {
+      pipeline: "base", index: "0", path: "20261225/" + clos.name
+    });
+    assert.match(await liste.innerText(), fr ? /Coller le rapport/ : /Paste the report/);
+    const ign = liste.locator('a[href="https://rgp.ign.fr/SERVICES/calcul_online.php"]');
+    assert.equal(await ign.getAttribute("target"), "_blank");
+    assert.equal(await ign.getAttribute("rel"), "noopener noreferrer");
+    assert.deepEqual(s.ecritures, []);
+    assert.deepEqual(s.controles, [], "époques fournies par l’inventaire");
+    delete jour.epochs;
+    delete clos.epochs;
+    delete clos.complete;
+    s.api["/api/records/check"] = { epochs: 2735, interval_s: 30, conform: true };
+    await relire();
+    await relire();
+    assert.equal(await pret.count(), 0, "sous 95 %");
+    assert.deepEqual(s.controles, [{ pipeline: "base", index: "0", path: "20261225/" + clos.name }]);
+    clos.size++;
+    s.api["/api/records/check"].epochs = 2736;
+    await relire();
+    assert.equal(await pret.count(), 1, "95 % exactement");
+    assert.equal(s.controles.length, 2, "fichier modifié");
+    captation.days = [];
+    await verifierVue();
+    rx.inputs[0].state = "absent";
+    await relire();
+    assert.match(await accueil.innerText(), /UM980/);
+    assert.equal(await liste.locator("dt").first().locator("svg").count(), 0);
+    assert.doesNotMatch(await principal.innerText(), /point de montage sans|mountpoint no mountpoint/);
+    await neutre();
+    rx.inputs[0].state = "receiving";
+    rx.outputs.push({ kind: "ntrip", label: "caster.example:2101/BASE", state: "error", index: 1 });
+    await relire();
+    assert.equal(await accueil.count(), 0);
+    assert(await principal.locator(".reponse-err [data-relancer]").isVisible(), "une vraie panne est signalée");
+    assert.match(await liste.innerText(), /caster\.example:2101 \/ BASE/);
+    assert.doesNotMatch(await liste.innerText(), /Rien n'est envoyé tant|Nothing is sent until/);
+    rx.outputs[1].state = "connected";
+    await relire();
+    assert.doesNotMatch(await liste.innerText(), /Rien n'est envoyé tant|Nothing is sent until/);
+    const avertissement = principal.locator("section.reponse-warn");
+    assert.match(await avertissement.innerText(), fr ? /position de la base manque/i : /base position is missing/i);
+    assert.equal(await avertissement.locator('a[href="reglages.html#position"]').count(), 1);
+    for (const type of ["1005", "1006"]) {
+      rx.types = { [type]: { count: 1 } };
+      await relire();
+      assert.match(await avertissement.innerText(), fr ? /Position approximative.*plusieurs mètres/ : /Approximate position.*several metres/);
+      assert.doesNotMatch(await avertissement.innerText(), /les rovers reçoivent|rovers are getting/);
+      assert.equal(await principal.locator("section.reponse-ok").count(), 0);
+    }
+    s.position.pipelines[0].declared = true;
+    await relire();
+    assert.equal(await principal.locator("section.reponse-ok").count(), 1);
+    rx.outputs[1].state = "error";
+    await relire();
+    assert.equal(await liste.count(), 0, "liste complète");
+    assert.deepEqual(s.ecritures, [], "la page n’enregistre rien d’elle-même");
+    rx.outputs.pop();
+    await relire();
+    await liste.locator("[data-masquer-debut]").click();
+    await liste.waitFor({ state: "detached" });
+    assert.deepEqual(s.ecritures, [["/api/vigie/demarrage/masquer", {}]]);
+    await neutre();
+    s.vigie.demarrage = null;
+    await relire();
+    assert.equal(await accueil.count() + await liste.count(), 0, "station déjà réglée");
+    // Station déjà réglée : seule une proposition utilisable, sans ajout.
+    s.vigie.detectes = [b, { path: "/dev/ttyUSB0", state: "to_configure", observations: false },
+      { path: "/dev/ttyUSB1", state: "same_device", observations: true }];
+    s.reglages.ports = [{ path: "/dev/ttyUSB0", label: "Autre port" }, { path: b.path, label: "Port choisi" }];
+    s.reglages.devices = { devices: [{ label: "Test", detection: b }] };
+    await relire();
+    const ajouter = principal.locator(".proposition a");
+    assert.equal(await ajouter.count(), 1);
+    assert.equal(s.ecritures.length, 1, "seul le masquage précédent a été demandé");
+    await ajouter.click();
+    const ajout = principal.locator("#ajout-recepteur");
+    await ajout.locator('[data-f="device"]').waitFor();
+    assert.equal(await ajout.locator('[data-f="device"]').inputValue(), b.path);
+    assert.equal(await ajout.locator('[data-f="baud"]').inputValue(), "57600");
+    assert.equal(await ajout.evaluate(x => x === document.activeElement), true);
+    for (const resume of await principal.locator("details.pli > summary").all()) {
+      if (!await resume.evaluate(x => x.parentElement.open)) await resume.click();
+    }
+    assert.doesNotMatch(await principal.innerText(), /to_configure|same_device/);
+    await verifierVue();
+    s = simuler();
+    // Le premier ajout à la main demande lui aussi le fichier quotidien.
+    s.reglages.ports = [{ path: a.path, label: "Port choisi" }];
+    await ouvrir("reglages-station.html#ajout-recepteur");
+    const premierAjout = p.waitForResponse(r => r.url().endsWith("/api/settings/apply"));
+    await ajout.locator('[data-ra="rxAjout"]').click();
+    await premierAjout;
+    assert.equal(s.ecritures[0][1].change.rinex, true);
+    assert.equal(s.ecritures[0][1].change.input.device, a.path);
+    s = simuler();
+    a.state = "to_configure";
+    a.reason = b.reason = "several";
+    a.observations = true;
+    a.baud = 115200;
+    s.vigie.detectes = [a, b];
+    await ouvrir("accueil.html");
+    assert.equal(await utiliser.count(), 2);
+    assert.deepEqual(s.ecritures, []);
+    await utiliser.nth(1).click();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [["/api/settings/apply", {
+      change: { op: "receiver_add", input: { kind: "serial", device: b.path, baud: 57600 }, rinex: true }
+    }]]);
+    const panneau = principal.locator(".reglage-rx"), messageRx = panneau.locator("p");
+    const debutRx = panneau.locator('[data-reglage="commencer"]'), continuer = panneau.locator('[data-reglage="continuer"]');
+    const retour = panneau.locator('[data-reglage="retour"]');
+    const voie = { kind: "serial", device: a.path, baud: 57600 };
+    const chemins = () => s.ecritures.map(x => x[0]);
+    const ajoutRx = "/api/settings/apply", ouverture = "/api/maintenance/open", fermeture = "/api/maintenance/close";
+    const configurer = "/api/setup/receiver/configure", restaurer = "/api/setup/receiver/restore";
+    const okRx = { completed: true, persist: true, verification: { ok: true } };
+    const double = bouton => bouton.evaluate(x => { x.click(); x.click(); });
+    function installer() {
+      const base = s.recevoir();
+      base.inputs = [{ state: "silent" }];
+      base.sky = [];
+      base.obs = { satellites: {}, latency_ms: null };
+      s.reglages.pipelines = [{ id: "base", inputs: [{ ...voie }], outputs: [{ kind: "rinex" }] }];
+      s.vigie.detectes = [];
+      return base;
+    }
+    function detecter(baud, reason) {
+      s = simuler();
+      s.vigie.detectes = [{ path: a.path, state: reason === "nothing" ? "not_gnss" : "to_configure", reason, observations: false, baud }];
+    }
+    // Débit inconnu. Modifier la Station uniquement après identification du débit réel.
+    const rapide = { pipeline: "base", input: 0, quick: true };
+    const initiale = { ...voie, baud: 115200 };
+    detecter(null, "nmea_only");
+    await ouvrir("accueil.html");
+    assert.deepEqual(s.ecritures, []);
+    assert.match(await liste.innerText(), fr ? /y compris une position fixe/ : /including a fixed position/);
+    await double(utiliser);
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [[ajoutRx, { change: { op: "receiver_add", input: initiale, rinex: true } }]]);
+    await relire();
+    assert.equal(s.ecritures.length, 1, "aucun second ajout avant la relance");
+    s.commandes = [{ code: "baud_found", baud: voie.baud, model: "unicore_um980" }, { code: "unknown_model" }];
+    installer();
+    s.reglages.pipelines[0].inputs[0] = initiale;
+    await relire();
+    await principal.locator("[data-relance]").waitFor();
+    await relire();
+    assert.deepEqual(s.ecritures.slice(1), [[ouverture, rapide], [configurer, { input: initiale, confirm: true }],
+      [ajoutRx, { change: { op: "input_baud", pipeline: "base", index: 0, baud: voie.baud } }]]);
+    s.coupure = true;
+    await relire();
+    assert.match(await principal.locator("[data-relance]").innerText(), fr ? /Réglage en cours/ : /Configuring receiver/);
+    assert.deepEqual(chemins(), [ajoutRx, ouverture, configurer, ajoutRx]);
+    s.coupure = false;
+    s.reglages.pipelines[0].inputs[0] = voie;
+    await relire();
+    await panneau.locator("[role=alert]").waitFor();
+    assert.match(await messageRx.innerText(), fr ? /non pris en charge/ : /not supported/);
+    assert.deepEqual(chemins(), [ajoutRx, ouverture, configurer, ajoutRx, ouverture, configurer]);
+    await relire();
+    assert.equal(s.ecritures.length, 6, "aucune reprise automatique après une erreur");
+    await panneau.locator('a[href="systeme-entretien.html?recepteur=base#mopen"]').click();
+    await p.waitForURL("**/systeme-entretien.html?recepteur=base#mopen");
+    await principal.locator("#mopen").waitFor();
+    assert.equal(await principal.locator("#mpipe").inputValue(), "base");
+    assert(await principal.locator("#mopen").evaluate(x => x === document.activeElement));
+    assert.equal(s.ecritures.length, 6, "aucune commande depuis le lien d’entretien");
+    await verifierVue();
+
+    // Débit connu et aucun message : un seul clic jusqu’à la vérification, malgré la relance.
+    detecter(voie.baud, "nothing");
+    await ouvrir("accueil.html");
+    assert.deepEqual(s.ecritures, []);
+    await double(utiliser);
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [[ajoutRx, { change: { op: "receiver_add", input: voie, rinex: true } }]]);
+    const baseInstallee = installer();
+    s.vigie.demarrage.masque = true;
+    s.commandes = [{ ...okRx, model: "ublox_f9p", backup: "avant", satellites: 1 }, { completed: true, conform: true }];
+    await relire();
+    await retour.waitFor();
+    assert.equal(await messageRx.innerText(), fr ? "Récepteur réglé : 1 satellite" : "Receiver configured: 1 satellite");
+    assert.doesNotMatch(await accueil.innerText(), /panne|faulty/);
+    assert.match(await accueil.innerText(), fr ? /Récepteur réglé/ : /Receiver configured/);
+    assert.deepEqual(s.ecritures, [
+      [ajoutRx, { change: { op: "receiver_add", input: voie, rinex: true } }],
+      [ouverture, rapide], [configurer, { input: voie, confirm: true }]
+    ]);
+    baseInstallee.inputs[0].state = "receiving";
+    baseInstallee.sky = [{ sat: "G03", cnr: { L1: 41 } }, { sat: "E19", cnr: { E1: 39 } }];
+    await relire();
+    assert.equal(await messageRx.innerText(), fr ? "Récepteur réglé : 2 satellites" : "Receiver configured: 2 satellites");
+    assert.equal(await liste.count(), 0, "résultat visible même après masquage de la liste");
+    await verifierVue();
+    baseInstallee.inputs[0].state = "silent";
+    baseInstallee.sky = [];
+    await double(retour);
+    await messageRx.filter({ hasText: fr ? /rétablis/ : /restored/ }).waitFor();
+    assert.deepEqual(s.ecritures.slice(3), [[ouverture, rapide],
+      [restaurer, { input: voie, backup: "avant", confirm: true, persist: true }], [fermeture, { token: "maintenance-simulee" }]]);
+    await relire();
+    assert.doesNotMatch(await accueil.innerText(), /câble|cable|faulty/);
+    assert.equal(s.ecritures.length, 6, "aucune répétition");
+
+    // Une arrivée de mesures entre l’ajout et la relance interdit même l’ouverture de la maintenance.
+    detecter(voie.baud, "no_observations");
+    await ouvrir("accueil.html");
+    await utiliser.click();
+    await principal.locator("[data-relance]").waitFor();
+    const actif = installer();
+    actif.obs.satellites = { GPS: 6 };
+    await relire();
+    await messageRx.filter({ hasText: fr ? /déjà des mesures/ : /already sending/ }).waitFor();
+    assert.deepEqual(chemins(), [ajoutRx]);
+    await p.reload();
+    await principal.locator("h1").first().waitFor();
+    assert.equal(await debutRx.count(), 0, "aucune proposition sur un récepteur déjà réglé");
+    assert.deepEqual(chemins(), [ajoutRx]);
+
+    // Une coupure après envoi ne fait pas perdre l’enregistrement en attente.
+    s.vigie.receiver_pending = [{ pipeline: "base", index: 0, model: "unicore_um980", baud: voie.baud }];
+    await p.reload();
+    const sauvegarder = panneau.locator('[data-reglage="enregistrer"]');
+    await sauvegarder.waitFor();
+    assert.equal(await debutRx.count(), 0);
+    assert.deepEqual(chemins(), [ajoutRx]);
+    s.commandes = [{ completed: true, persist: true, satellites: 6 }];
+    await double(sauvegarder);
+    await messageRx.filter({ hasText: /6 satellites/ }).waitFor();
+    assert.deepEqual(s.ecritures.slice(1), [[ouverture, rapide], [configurer, { input: voie, confirm: true, save_only: true }]]);
+    s.vigie.receiver_pending = [];
+    await p.reload();
+    await principal.locator("h1").first().waitFor();
+    assert.equal(await sauvegarder.count() + await debutRx.count(), 0);
+    assert.deepEqual(chemins(), [ajoutRx, ouverture, configurer]);
+
+    // Même chemin et même débit, mais le service n’a pas confirmé le récepteur ou ses réglages.
+    s = simuler();
+    const autreAppareil = installer();
+    autreAppareil.obs.satellites = { GPS: 7 };
+    s.vigie.receiver_pending = [{ pipeline: "base", index: 0, model: "ublox_f9p", baud: voie.baud }];
+    s.commandes = [{ code: "receiver_changed" }];
+    await ouvrir("accueil.html");
+    await double(sauvegarder);
+    await panneau.locator("[role=alert]").waitFor();
+    assert.match(await messageRx.innerText(), fr ? /Récepteur ou réglages non confirmés.*Rien n’a été enregistré/ :
+      /Receiver or settings not verified.*Nothing was saved/);
+    await relire();
+    assert.equal(await panneau.locator("button").count(), 0, "aucun nouvel essai ni retour aux réglages de l’ancien appareil");
+    assert.deepEqual(s.ecritures, [[ouverture, rapide], [configurer, { input: voie, confirm: true, save_only: true }]]);
+    await p.reload();
+    await principal.locator("h1").first().waitFor();
+    assert.equal(await sauvegarder.count() + await debutRx.count() + await retour.count(), 0);
+    assert.deepEqual(chemins(), [ouverture, configurer]);
+
+    // Une entrée de secours qui ne fournit pas de mesures reste réglable,
+    // même si le premier récepteur de cette chaîne en produit.
+    s = simuler();
+    const primaire = installer();
+    primaire.inputs = [{ state: "receiving", bytes: 8900 }, { state: "connecting", bytes: 1200 }];
+    primaire.active_input = 0;
+    primaire.types = { "1077": { count: 25 } };
+    s.reglages.pipelines[0].inputs.push({ ...voie, device: "/dev/serial/by-id/usb-secours-if00" });
+    s.vigie.receiver_inputs = [true, false].map((observations, index) => ({ pipeline: "base", index, data: true, observations }));
+    await ouvrir("accueil.html");
+    assert.equal(await debutRx.count(), 1);
+    assert.deepEqual(chemins(), []);
+
+    // Deux ports silencieux du même mosaic, et un autre appareil. Aucun envoi sans accord.
+    s = simuler();
+    s.vigie.detectes = ["Septentrio_mosaic_3081234-if02", "Septentrio_mosaic_3081234-if04", "Sonoff_Zigbee_24982-if00"].map(id =>
+      ({ path: "/dev/serial/by-id/usb-" + id, state: "not_gnss", reason: "nothing", baud: null, observations: false }));
+    await ouvrir("accueil.html");
+    assert.equal(await utiliser.count(), 2);
+    assert.doesNotMatch(await principal.innerText(), /Récepteur trouvé|Receiver found/);
+    assert.deepEqual(chemins(), []);
+    await verifierVue();
+
+    // Station déjà réglée ou en diffusion, et vérification de la cible après ouverture.
+    s = simuler();
+    const sansMesures = installer();
+    sansMesures.outputs.push({ kind: "ntrip", state: "connected" });
+    await ouvrir("accueil.html");
+    assert.equal(await debutRx.count(), 1);
+    sansMesures.outputs.pop();
+    s.vigie.demarrage = null;
+    await relire();
+    assert.equal(await debutRx.count(), 1);
+    sansMesures.inputs[0].state = "maintenance";
+    await relire();
+    assert.equal(await debutRx.count(), 0);
+    assert.match(await principal.innerText(), fr ? /Réglage en cours/ : /Configuring receiver/);
+    assert.doesNotMatch(await principal.innerText(), /câble|cable|faulty/);
+    sansMesures.inputs[0].state = "absent";
+    s.vigie.demarrage = { masque: true };
+    await relire();
+    assert.equal(await debutRx.count(), 0, "une entrée absente ne peut pas être réglée");
+    assert.deepEqual(s.ecritures, []);
+    assert.doesNotMatch(await principal.innerText(), fr ? /Récepteur trouvé/ : /Receiver found/);
+    assert.match(await accueil.innerText(), fr ? /câble/ : /cable/);
+    // La vérification de cible reste testée sur un appareil présent et silencieux.
+    sansMesures.inputs[0].state = "silent";
+    await relire();
+    assert.equal(await debutRx.count(), 1);
+    s.ouverture = { ...voie, device: "/dev/autre" };
+    await debutRx.click();
+    await panneau.locator("[role=alert]").waitFor();
+    assert.deepEqual(chemins(), [ouverture, fermeture]);
+
+    // Une identification qui change à nouveau ne peut pas boucler.
+    s = simuler();
+    installer();
+    s.commandes = [{ code: "baud_found", baud: 115200, model: "unicore_um980" }, { code: "baud_found", baud: 38400, model: "unicore_um980" }];
+    await ouvrir("accueil.html");
+    await debutRx.click();
+    await principal.locator("[data-relance]").waitFor();
+    s.reglages.pipelines[0].inputs[0] = initiale;
+    await relire();
+    await panneau.locator("[role=alert]").waitFor();
+    assert.deepEqual(chemins(), [ouverture, configurer, ajoutRx, ouverture, configurer]);
+
+    // Port absent après restauration. Le premier choix remplace l’entrée sans toucher aux autres réglages.
+    s = simuler();
+    const restauree = installer();
+    s.vigie.demarrage = null;
+    restauree.inputs[0].state = "absent";
+    s.vigie.detectes = [b];
+    await ouvrir("accueil.html");
+    assert.deepEqual(chemins(), []);
+    const remplacer = principal.locator("[data-remplacer]");
+    assert.match(await remplacer.innerText(), fr ? /Utiliser ce récepteur pour base/ : /Use this receiver for base/);
+    assert.equal(await debutRx.count(), 0);
+    assert.equal(await principal.locator('.proposition a[href*="#ajout-recepteur"]').count(), 0,
+      "un remplacement ne crée pas de deuxième récepteur");
+    await double(remplacer);
+    await principal.locator("[data-action-station][role=status]").filter({ hasText: /redémarre|restarting/ }).waitFor();
+    assert.deepEqual(s.ecritures, [["/api/vigie/settings/apply", { changes: [
+      { op: "input_set", pipeline: "base", index: 0, device: b.path },
+      { op: "input_baud", pipeline: "base", index: 0, baud: b.baud }
+    ] }]]);
+    // Le port de remplacement ne fournit que du NMEA. Hors première installation il n’a pas de « reason ».
+    const nouveau = { kind: "serial", device: b.path, baud: 115200 };
+    for (const mesuresAuRetour of [false, true]) {
+      s = simuler();
+      const ancienne = installer();
+      ancienne.inputs[0].state = "absent";
+      s.vigie.demarrage = null;
+      s.vigie.detectes = [{ state: "to_configure", path: nouveau.device, format: "nmea", baud: nouveau.baud, observations: false }];
+      await ouvrir("accueil.html");
+      assert.deepEqual(chemins(), []);
+      assert.equal(await debutRx.count(), 0);
+      assert.equal(await remplacer.count(), 1);
+      assert.equal(await principal.locator(".proposition button,.proposition a").count(), 1);
+      assert.match(await remplacer.innerText(), fr ? /régler.*base/i : /configure.*base/i);
+      assert.match(await principal.locator(".proposition").innerText(), fr ? /y compris une position fixe/ : /including a fixed position/);
+      await verifierVue();
+      await double(remplacer);
+      await principal.locator("[data-relance]").waitFor();
+      const adopter = ["/api/vigie/settings/apply", { changes: [
+        { op: "input_set", pipeline: "base", index: 0, device: nouveau.device },
+        { op: "input_baud", pipeline: "base", index: 0, baud: nouveau.baud }
+      ] }];
+      await relire();
+      assert.deepEqual(s.ecritures, [adopter], "aucune commande sur le port absent");
+      s.coupure = true;
+      await relire();
+      s.coupure = false;
+      s.vigie.detectes = [];
+      s.reglages.pipelines[0].inputs[0] = nouveau;
+      ancienne.inputs[0] = { state: "connecting", bytes: 580 };
+      s.vigie.receiver_inputs = [{ pipeline: "base", index: 0, data: true, observations: mesuresAuRetour }];
+      s.commandes = [{ ...okRx, model: "ublox_f9p", satellites: 8 }];
+      await relire();
+      await messageRx.filter({ hasText: mesuresAuRetour ? (fr ? /déjà des mesures/ : /already sending/) : /8 satellites/ }).waitFor();
+      await relire();
+      assert.deepEqual(s.ecritures, mesuresAuRetour ? [adopter] : [adopter, [ouverture, rapide],
+        [configurer, { input: nouveau, confirm: true }]]);
+    }
+    // Port remplacé mais non reconnu, hors première installation donc sans « reason ». Aucune vitesse
+    // connue : 115200. Les mesures trouvées à une autre vitesse suffisent, sans modèle.
+    s = simuler();
+    const perdue = installer();
+    perdue.inputs[0].state = "absent";
+    s.vigie.demarrage = null;
+    s.vigie.detectes = ["02", "04"].map(n => ({ state: "not_gnss", format: null, baud: null, observations: false,
+      path: "/dev/serial/by-id/usb-1a86_USB_Serial-if" + n }));
+    await ouvrir("accueil.html");
+    assert.deepEqual(chemins(), []);
+    await remplacer.first().waitFor();
+    assert.equal(await remplacer.count(), 1, "deux interfaces d’un même appareil ne font qu’un choix");
+    assert.match(await principal.locator(".proposition").innerText(), fr ?
+      /Appareil branché, aucune donnée\. Si c'est votre récepteur :\s+Utiliser et régler ce récepteur pour base/ :
+      /Device connected, no data\. If this is your receiver:\s+Use and configure this receiver for base/);
+    await verifierVue();
+    await double(remplacer);
+    await principal.locator("[data-relance]").waitFor();
+    const branche = { kind: "serial", device: s.vigie.detectes[0].path, baud: 115200 };
+    const adopte = ["/api/vigie/settings/apply", { changes: [
+      { op: "input_set", pipeline: "base", index: 0, device: branche.device },
+      { op: "input_baud", pipeline: "base", index: 0, baud: 115200 }] }];
+    s.vigie.detectes = [];
+    s.reglages.pipelines[0].inputs[0] = branche;
+    perdue.inputs[0] = { state: "silent", bytes: 0 };
+    s.commandes = [{ code: "baud_found", baud: 460800, model: null }];
+    await relire();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(s.ecritures, [adopte, [ouverture, rapide], [configurer, { input: branche, confirm: true }],
+      [ajoutRx, { change: { op: "input_baud", pipeline: "base", index: 0, baud: 460800 } }]]);
+    s.reglages.pipelines[0].inputs[0] = { ...branche, baud: 460800 };
+    perdue.inputs[0] = { state: "receiving", bytes: 5800 };
+    perdue.obs.satellites = { GPS: 6 };
+    await relire();
+    await messageRx.filter({ hasText: fr ? /déjà des mesures/ : /already sending/ }).waitFor();
+    assert.equal(s.ecritures.length, 4, "aucune commande à un récepteur qui envoie ses mesures");
+    // Le port de la chaîne est là : un autre appareil muet ne concerne plus l’Accueil.
+    s = simuler();
+    s.recevoir();
+    s.vigie.demarrage = null;
+    s.vigie.detectes = [{ state: "not_gnss", path: branche.device, baud: 9600, observations: false }];
+    await ouvrir("accueil.html");
+    assert.equal(await remplacer.count(), 0);
+    // Sortie coupée par réglage. Elle seule peut être rallumée par son bouton.
+    s = simuler();
+    const eteinte = s.recevoir();
+    eteinte.outputs.push({ kind: "ntrip", state: "disabled", enabled: false, index: 1 });
+    await ouvrir("accueil.html");
+    assert.equal(await principal.locator(".reponse-err,[data-relancer]").count(), 0);
+    assert.match(await principal.innerText(), fr ? /coupé dans les réglages/ : /turned off in settings/);
+    await neutre();
+    await double(principal.locator("[data-rallumer]"));
+    await principal.locator("[data-action-station][role=status]").filter({ hasText: /redémarre|restarting/ }).waitFor();
+    assert.deepEqual(s.ecritures, [[ajoutRx, { change: { op: "output_enable", pipeline: "base", index: 1, enabled: true } }]]);
+    // Un port puis un compte sont demandés uniquement à la réponse du mosaic.
+    s = simuler();
+    installer();
+    s.commandes = [{ code: "port_required", model: "septentrio_mosaic" }, { unauthorized: true }, { code: "login_refused_mosaic" }, { ...okRx, model: "septentrio_mosaic", satellites: 12 }];
+    await ouvrir("accueil.html");
+    assert.equal(await panneau.locator("input,select").count(), 0);
+    await double(debutRx);
+    await panneau.locator("select").waitFor();
+    assert.equal(await panneau.locator("input").count(), 0);
+    await panneau.locator("select").selectOption("usb2");
+    await relire();
+    assert.equal(await panneau.locator("select").inputValue(), "usb2");
+    await continuer.click();
+    await panneau.locator("#reglage-user").fill("operateur-test");
+    await panneau.locator("#reglage-mdp").fill("mot-factice");
+    await relire();
+    assert.equal(await panneau.locator("#reglage-user").inputValue(), "operateur-test");
+    assert.equal(await panneau.locator("#reglage-mdp").inputValue(), "mot-factice");
+    await verifierVue();
+    await continuer.click();
+    await messageRx.filter({ hasText: fr ? /mot de passe refusé/ : /password rejected/ }).waitFor();
+    assert.equal(await panneau.locator("#reglage-user").inputValue(), "");
+    assert.equal(await panneau.locator("#reglage-mdp").inputValue(), "");
+    await panneau.locator("#reglage-user").fill("operateur-test");
+    await panneau.locator("#reglage-mdp").fill("corrige-factice");
+    await continuer.click();
+    await messageRx.filter({ hasText: /12 satellites/ }).waitFor();
+    assert.doesNotMatch(await messageRx.innerText(), /pas disponible|cannot be restored/);
+    assert.deepEqual(chemins(), Array(4).fill([ouverture, configurer]).flat());
+    assert.deepEqual(s.ecritures[3][1], { input: voie, confirm: true, port: "usb2" });
+    assert.deepEqual(s.ecritures[5][1], { input: voie, confirm: true, port: "usb2", login: { user: "operateur-test", password: "mot-factice" } });
+    assert.deepEqual(s.ecritures[7][1], { input: voie, confirm: true, port: "usb2", login: { user: "operateur-test", password: "corrige-factice" } });
+    assert.doesNotMatch(await p.evaluate(() => JSON.stringify([localStorage, sessionStorage]) + document.body.innerHTML), /mot-factice|operateur-test|corrige-factice/);
+    // Unicore utilise la valeur de port « usb » pour COM3, y compris sur l’UM982.
+    for (const model of ["unicore_um980", "unicore_um982"]) {
+      s = simuler();
+      installer();
+      s.commandes = [{ code: "port_required", model }, { ...okRx, model, satellites: 7 }];
+      await ouvrir("accueil.html");
+      await debutRx.click();
+      await panneau.locator("select").selectOption({ label: "COM3" });
+      await continuer.click();
+      await messageRx.filter({ hasText: /7 satellites/ }).waitFor();
+      assert.deepEqual(s.ecritures[3], [configurer, { input: voie, confirm: true, port: "usb" }]);
+      assert.deepEqual(chemins(), [ouverture, configurer, ouverture, configurer]);
+      await verifierVue();
+    }
+    for (const incident of [{ code: "no_measurements", backup: "avant" }, { code: "command_refused" }, { code: "receiver" },
+      { code: "no_response" }, { code: "unknown_mode" }, { code: "slow_link" }, { code: "fixed_position" }, { code: "backup_failed" }, { code: "bad_profile" }, { code: "save_failed" }, { coupure: true }, { completed: true, persist: false }]) {
+      s = simuler();
+      installer();
+      s.commandes = [incident];
+      await ouvrir("accueil.html");
+      await debutRx.click();
+      await panneau.locator("[role=alert]").waitFor();
+      assert.equal(await panneau.locator("a").count(), 1);
+      assert.equal(await panneau.locator("button").count(), 1);
+      const retry = panneau.locator('[data-reglage="reessayer"]');
+      assert.equal(await retry.innerText(), fr ? "Réessayer" : "Retry");
+      if (incident.code === "no_measurements") assert.match(await messageRx.innerText(), fr ? /antenne/ : /antenna/);
+      if (incident.code === "slow_link") assert.match(await messageRx.innerText(), fr ? /trop lente.*USB/ : /too slow.*USB/);
+      if (incident.code === "fixed_position") assert.match(await messageRx.innerText(), fr ? /position fixe/i : /fixed position/i);
+      if (incident.code === "no_response") assert.match(await messageRx.innerText(), fr ? /alimentation/ : /power/);
+      if (incident.code === "unknown_mode") {
+        assert.equal(await messageRx.innerText(), fr ? "Mode du récepteur non reconnu. Aucun réglage envoyé." :
+          "Receiver mode not recognised. No settings sent.");
+        assert.equal(await panneau.locator('a[href="systeme-entretien.html?recepteur=base#mopen"]').count(), 1);
+      }
+      await relire();
+      assert.deepEqual(chemins(), [ouverture, configurer], "fermeture assurée par le service, sans relance automatique");
+      assert.doesNotMatch(await messageRx.innerText(), /Récepteur réglé|Receiver configured/);
+      if (incident.code === "no_response" || incident.code === "no_measurements") {
+        s.commandes.push({ ...okRx, satellites: 9 });
+        await double(retry);
+        await messageRx.filter({ hasText: /9 satellites/ }).waitFor();
+        assert.deepEqual(chemins(), [ouverture, configurer, ouverture, configurer]);
+      }
+    }
+    await verifierVue();
+    s = simuler();
+    for (const nom of ["etat-ciel", "etat-position", "reglages", "systeme-entretien", "reglages-appairage"]) {
+      await ouvrir(nom + ".html");
+      const vide = principal.locator("[data-sans-recepteur]");
+      assert.match(await vide.innerText(), fr ? /Aucun récepteur pour l'instant/ : /No receiver yet/);
+      assert(await vide.locator('a[href="reglages-station.html#ajout-recepteur"]').isVisible());
+      assert.equal(await principal.locator('[data-ra="relier"]:enabled,#mopen').count(), 0);
+      await verifierVue();
+    }
+    await ouvrir("etat-liaisons.html");
+    assert(await principal.locator(".etape-liaison").first().evaluate(x => x.firstElementChild.style.color === "var(--mut)"));
+    assert.deepEqual(s.ecritures, []);
+    s.recevoir();
+    await ouvrir("reglages-appairage.html");
+    await principal.locator('[data-k="ap:host"]').fill("hub.example");
+    await principal.locator('[data-k="ap:port"]').fill("8888");
+    await principal.locator('[data-ra="relier"]').click();
+    const alerte = principal.locator("p[role=alert]");
+    await alerte.waitFor();
+    await relire();
+    assert.match(await alerte.innerText(), /hub\.example:8888.*Essai refusé/);
+    assert.equal(s.ecritures.length, 1);
+    await verifierVue();
+    // Deux récepteurs diffusent sur trois. Le dernier relevé est affiché à l’heure de Paris.
+    s = simuler();
+    s.vigie.demarrage = null;
+    s.etat.pipelines = ["un", "deux", "sgc3-um980"].map(id => ({
+      id, inputs: [{ state: "receiving" }], outputs: [{ kind: "ntrip", state: "connected" }]
+    }));
+    s.vigie.pipelines = [{ id: "sgc3-um980", mountpoint: "SGC2" }, { id: "un" }, { id: "deux" }];
+    const arret = s.etat.pipelines[2];
+    const entree = arret.inputs[0];
+    Object.assign(entree, { state: "silent", label: "série /dev/ttyUSB0 à 115200 bauds",
+      last_frame_ms: Date.parse("2026-12-26T07:15:00Z"), state_since_ms: Date.parse("2026-12-26T07:16:00Z") });
+    await ouvrir("accueil.html");
+    const phrase = principal.locator("section.reponse h1 + p");
+    assert.equal(await phrase.innerText(), fr ?
+      "sgc3-um980 (SGC2) ne donne plus rien depuis 8 h 15 : vérifiez son câble USB." :
+      "sgc3-um980 (SGC2) has sent no data since 08:15 — check its USB cable.");
+    assert.equal(await principal.locator("section.reponse .kpi").first().innerText(), "2");
+    await verifierVue();
+    entree.last_frame_ms = null;
+    await relire();
+    assert.doesNotMatch(await phrase.innerText(), /depuis|since/);
+    // La donnée sans mesure n’est pas une panne de câble, même sur une ancienne installation avec caster.
+    s.reglages.pipelines = [{ id: arret.id, inputs: [{ ...voie, kind: "tcp" }] }];
+    entree.bytes = 7208;
+    entree.state = "connecting";
+    await relire();
+    assert.equal(await debutRx.count(), 0, "pas de réglage sur une entrée réseau");
+    s.reglages.pipelines[0].inputs[0] = voie;
+    await relire();
+    assert.equal(await debutRx.count(), 1);
+    assert.match(await phrase.innerText(), fr ? /SGC2.*n’envoie pas de mesures/ : /SGC2.*not sending observations/);
+    assert.doesNotMatch(await principal.innerText(), /câble|cable/);
+    assert.deepEqual(chemins(), []);
+    arret.types = { "1077": { count: 1 } };
+    await relire();
+    assert.equal(await debutRx.count(), 0);
+    delete arret.types;
+    entree.bytes = 0;
+    entree.state = "silent";
+    entree.state_since_ms = null;
+    entree.label = "TCP 127.0.0.1:9";
+    await relire();
+    assert.equal(await phrase.innerText(), fr ?
+      "sgc3-um980 (SGC2) ne donne plus rien : vérifiez sa connexion." :
+      "sgc3-um980 (SGC2) has sent no data — check its connection.");
+    entree.state = "receiving";
+    arret.outputs[0].state = "error";
+    await relire();
+    assert.match(await phrase.innerText(), fr ? /vérifiez ses sorties/ : /check its outputs/);
+    arret.outputs[0].state = "connected";
+    await relire();
+    assert.match(await phrase.innerText(), fr ? /Les 3 récepteurs envoient/ : /All 3 receivers are sending/);
+    assert.deepEqual(s.ecritures, []);
+    console.log("ok    " + lg + " " + largeur + " px · diffusion partielle, démarrage, choix, RINEX, débranchement, masquage, pages vides et message du hub");
+  } catch (e) { throw Error([lg, largeur, vue, erreurs, e.stack].join(" · ")); }
+  finally { await p.close(); }
+}
+(async () => {
+  const nav = await chromium.launch({ executablePath: process.env.CSP_CHROME || undefined });
+  try {
+    for (const lg of ["fr", "en"]) for (const largeur of [390, 1440]) await verifier(nav, lg, largeur);
+  } finally { await nav.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

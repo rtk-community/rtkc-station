@@ -347,8 +347,9 @@ def scenario_envois(base):
     p = paire('envois')
     bon = faux(base, 'Station de RTK Community 9.9.9\n'.encode())
     O = {'Content-Type': 'application/octet-stream'}
-    appel(p, 'envoi sans connexion', 'POST', '/api/update/upload', bon, dict(O, **{'x-update-manifest': manifeste(bon)}),
-          cookie=False)
+    # Le refus sans session reste exigé lorsque la requête est relayée.
+    appel(p, 'envoi sans connexion', 'POST', '/api/update/upload', bon,
+          dict(O, **{'x-update-manifest': manifeste(bon), 'Forwarded': 'for=127.0.0.1'}), cookie=False)
     for s in p:
         comparer('connexion', s.connecter(), 200)
     appel(p, 'envoi sans manifeste', 'POST', '/api/update/upload', bon, O)

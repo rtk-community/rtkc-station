@@ -32,6 +32,7 @@ for (let i = 0; i < 288; i++) {
   try {
     const ctx = await nav.newContext({ locale: 'fr-FR', timezoneId: 'UTC', serviceWorkers: 'block' });
     const page = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(page);
     page.setDefaultTimeout(5000);
     page.on('pageerror', e => erreurs.push(e.message));
     await page.clock.setFixedTime(new Date(fin));

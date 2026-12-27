@@ -27,11 +27,14 @@ gère pas cette sortie. Sur cette carte, tout se fait par le réseau.
    démarrage prend quelques minutes.
 3. Depuis un ordinateur du même réseau, ouvrir **<http://rtkc-station.local:8080>**. Si le nom ne
    répond pas, prendre l'adresse donnée par la box, ou par l'écran d'un Raspberry Pi.
-4. Le mot de passe de la page est **`admin`** (accepté depuis le réseau local seulement). Suivre
-   l'assistant, ou reprendre un fichier de réglages.
-5. **Changer ce mot de passe** : Système › Machine, carte « Mots de passe ».
+4. L'Accueil s'ouvre sans mot de passe sur le réseau local de confiance, même si le récepteur
+   est absent. Consultez « Pour commencer » pour suivre la détection ou reprendre un fichier.
+5. Pour accéder à la page à distance, choisissez d'abord un mot de passe dans
+   Système › Machine. Vous pouvez aussi l'exiger en local.
 
-**Faire cette première visite sans attendre, sur un réseau de confiance.**
+Avec cette image, branchez le récepteur **en USB**. Un port série réservé à la console
+peut servir au démarrage de la carte. La Station écarte les consoles déclarées par le
+noyau. Si seul systemd ouvre un terminal sur le port, la liste du noyau peut l'omettre.
 
 ## Compte Linux d'origine
 
@@ -96,11 +99,13 @@ Pour **chaque** modèle, avant toute publication :
 - [ ] la carte démarre depuis la microSD, à froid, dix fois de suite ;
 - [ ] Ethernet : adresse reçue, débit normal, câble débranché puis rebranché ;
 - [ ] `rtkc-station.local` répond depuis Windows, macOS, Linux et un téléphone ;
-- [ ] page ouverte avec `admin` ; connexion `basegnss` par SSH ; sur Raspberry Pi, l'écran HDMI montre
-      l'adresse et `admin`, et la connexion marche au clavier USB ;
+- [ ] Accueil ouvert sans mot de passe en local, avec et sans récepteur, connexion `basegnss` par SSH
+- [ ] sur Raspberry Pi, l'écran HDMI indique l'adresse de la page et la connexion marche au clavier USB
 - [ ] mise à jour de la Station avec `install.sh` : aucune question sur le pare-feu, qui reste chargé ;
 - [ ] un vrai récepteur est vu sur **chaque** prise USB, puis débranché et rebranché ;
-- [ ] assistant complet, mot de passe, une heure de corrections vers un caster d'essai ;
+- [ ] détection du premier récepteur, enregistrement et choix de la position vérifiés
+- [ ] accès distant refusé avant le choix du mot de passe, option de protection locale vérifiée
+- [ ] une heure de corrections vers un caster d'essai après configuration explicite
 - [ ] `rtkc-station.txt` avec clé : SSH marche, fichier effacé ;
 - [ ] redémarrage et arrêt depuis la page ; coupure de courant en marche ;
 - [ ] `apt full-upgrade` avec un nouveau noyau, puis redémarrage ;

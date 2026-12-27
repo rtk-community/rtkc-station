@@ -26,7 +26,12 @@ MJHDRS     := $(SMHDRS) $(wildcard station-majour/src/*.h station-majour/tests/*
 MJORACLE   := $(MJCARGO)/release/station-majour-oracle
 MJRUST     := $(MJCARGO)/release/rtkc-station
 # Le corpus passe par un tube (environ 290 Mo, jamais écrit sur disque).
-MJCORPUS   = $(MJORACLE) |
+MJCONTROLES := test-station-majour normes-station-majour asan-station-majour valgrind-station-majour
+$(MJCONTROLES): private SHELL := /bin/bash
+$(MJCONTROLES): private .SHELLFLAGS := -o pipefail -c
+MJCORPUS   = $(MJORACLE) | LC_ALL=C awk -F '\t' 'NR==FNR { if ($$1=="*") total=$$2; else n[$$1]=$$2; next } \
+  { print; n[$$1]--; vus++ } END { if (!total || vus!=total) { print "corpus de mise à jour incomplet" > "/dev/stderr"; exit 1 } \
+  for (k in n) if (n[k]) { print "nombre de cas inattendu pour " k > "/dev/stderr"; exit 1 } }' station/gel-oracles/station-majour.sommes.tsv - |
 MJTMP      := /tmp/essai-0
 # Créé s'il manque (machine neuve) : le corpus et les essais y prennent leurs dossiers temporaires.
 $(MJTMP):
@@ -108,21 +113,13 @@ asan-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 		LDFLAGS="-fsanitize=address,undefined" station-majour
 	TMPDIR=$(MJTMP) $(MJCORPUS) TMPDIR=$(MJTMP) $(STRUN) $(MJBUILD)/asan/test_station_majour -q /dev/stdin
 	@set -e; d=$(CURDIR)/$(MJBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+	  export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
+	    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1; \
 	  $(MJBANC) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
 	  $(MJBANC2) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/asan/banc_firmware; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC4) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC5) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
-	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
-	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(MJBANC6) $(CURDIR)/$(MJBUILD)/asan/rtkc-station $(CURDIR)/$(MJBUILD)/asan/faux_recepteur; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
@@ -178,3 +175,39 @@ asan-station: asan-station-majour
 valgrind-station: valgrind-station-majour
 test-station: test-station-majour
 endif
+
+# Clé publique de publication distincte de la clé de chaque hub.
+$(BUILD)/cle_publication.h: ../deploy/station/cle-publication.pub
+	@mkdir -p $(dir $@)
+	@grep -Eq '^ed25519:[A-Za-z0-9+/]{43}=$$' $<
+	@printf '#define ST_PUBLICATION "%s"\n' "$$(cat $<)" > $@
+
+$(BUILD)/mjobj/st_enligne.o: $(BUILD)/cle_publication.h
+$(BUILD)/mjobj/st_enligne.o: CFLAGS += -I$(BUILD)
+
+.PHONY: test-enligne
+test-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/rtkc-station
+	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST station-majour/tests/g_enligne.c -Wl,--wrap=st_http_request,--wrap=st_mu_install,--wrap=statvfs $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_enligne
+	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST -DST_REAL_INSTALL station-majour/tests/g_enligne.c -Wl,--wrap=st_http_request,--wrap=st_upd_identity,--wrap=statvfs $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_lanceur
+	ST_RUN="$(ST_RUN)" python3 -I ../tools/test_manifestes.py $(abspath $(BUILD)/test_enligne) $(abspath $(BUILD)/test_lanceur) $(abspath $(BUILD)/rtkc-station)
+
+.PHONY: test-version-enligne
+test-version-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/rtkc-station
+	$(CC) $(CFLAGS) $(LDFLAGS) -DST_ONLINE_TEST station-majour/tests/version_enligne.c $(SOURCE_VERSION_TEST) $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/test_version_enligne
+	$(BUILD)/rtkc-station --version | $(ST_RUN) $(BUILD)/test_version_enligne
+
+.PHONY: fuzz-enligne
+fuzz-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/cle_publication.h
+	clang-18 $(CFLAGS) -I$(BUILD) -fsanitize=fuzzer,address,undefined station-majour/fuzz/fz_enligne.c station-majour/src/st_enligne.c $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/fz_enligne
+	$(BUILD)/fz_enligne -max_total_time=$(FUZZ_SECONDS)
+
+ST_ONLINE_TESTS := test-enligne test-version-enligne
+test-station-c test-station-majour: $(ST_ONLINE_TESTS)
+fuzz-station-majour: fuzz-enligne
+.PHONY: station-enligne-asan station-enligne-vg
+asan-station-majour: station-enligne-asan
+station-enligne-asan:
+	$(MAKE) BUILD=$(BUILD)/enligne-asan OPT="$(ST_SAN)" LDFLAGS="-fsanitize=address,undefined" $(ST_ONLINE_TESTS)
+valgrind-station-majour: station-enligne-vg
+station-enligne-vg:
+	$(MAKE) BUILD=$(BUILD)/enligne-vg ST_RUN="$(ST_VG)" $(ST_ONLINE_TESTS)

@@ -185,24 +185,28 @@
     var t = T[lg], pg = d.page, hist = F.parId(pg.hist && pg.hist.chains), types = {};
     rs.forEach(function (r) { Object.keys(r.p.types || {}).forEach(function (ty) { types[ty] = 1; }); });
     var liste = Object.keys(types).sort(function (a, b) { return Number(a) - Number(b); });
+    var diffuse = rs.some(function (r) {
+      return F.diffusions(r.p).some(function (x) { return F.ACTIVES[x.state] && x.bytes_sent > 0; });
+    });
+    var titre = diffuse ? t.rtcm : lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver";
     if (!liste.length) {
       var sans = rs.length && rs.every(function (r) { return !F.diffusions(r.p).length; });
-      return sans ? F.bloc(lg, "off", "cast", t.rtcm, F.vide(lg, "off", { reglage: F.T[lg].diffusion, ou: F.T[lg].rx1, href: "reglages.html" }), "c5")
-        : F.bloc(lg, "vide", "cast", t.rtcm, F.vide(lg, "vide", { quand: t.rtcmVide }), "c5");
+      return sans ? F.bloc(lg, "off", "cast", titre, F.vide(lg, "off", { reglage: F.T[lg].diffusion, ou: F.T[lg].rx1, href: "reglages.html" }), "c5")
+        : F.bloc(lg, "vide", "cast", titre, F.vide(lg, "vide", { quand: diffuse ? t.rtcmVide : lg === "fr" ? "Les messages apparaîtront dès leur réception." : "Messages appear as soon as they are received." }), "c5");
     }
     // Messages envoyés, mais leur compteur par seconde (/api/flux/history) n'a pas pu être lu : « inconnu ».
-    if (!pg.hist) { return F.bloc(lg, "inconnu", "cast", t.rtcm, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }), "c5"); }
+    if (!pg.hist) { return F.bloc(lg, "inconnu", "cast", titre, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }), "c5"); }
     var taux = {};
     rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); });
     var rows = liste.map(function (ty) {
       return '<tr><td class="m">' + esc(ty) + "</td><td>" + esc(F.nomMessage(lg, ty)) + "</td>" + rs.map(function (r) {
         var v = r.p.types && r.p.types[ty] ? taux[r.id][ty] : undefined;
-        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : F.T[lg].nonEnvoye)
+        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : diffuse ? F.T[lg].nonEnvoye : "—")
           : Vigie.nombre(v, lg, v >= 0.95 || v === 0 ? 0 : 1) + " " + F.T[lg].hz;
         return '<td class="m">' + esc(txt) + "</td>";
       }).join("") + "</tr>";
     });
-    return F.card("cast", t.rtcm, t.rtcmMeta, F.tbl([t.type, t.contenu].concat(rs.map(function (r) { return String(r.k + 1); })), rows, 520), "c5");
+    return F.card("cast", titre, t.rtcmMeta, F.tbl([t.type, t.contenu].concat(rs.map(function (r) { return String(r.k + 1); })), rows, 520), "c5");
   }
 
   // ---- ajouts (fonctions de l'ancien écran)

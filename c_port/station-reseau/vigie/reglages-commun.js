@@ -8,8 +8,8 @@
 //
 // Écritures : POST /api/vigie/settings/apply (plusieurs changements, une seule écriture et un seul
 // redémarrage, barre « Enregistrer ») et POST /api/settings/apply (un changement) ; la Station garde
-// une copie de station.toml, note le changement au journal et redémarre en 2 s ; la coquille montre
-// alors la Station injoignable puis relit tout. Les changements en cours de saisie restent dans la
+// une copie de station.toml, note le changement au journal et démarre la relance annoncée.
+// La coquille attend le retour du service. Les changements en cours de saisie restent dans la
 // page (brouillon) tant qu'ils ne sont pas enregistrés ou annulés.
 /* global Vigie */
 var VR = (function () {
@@ -122,10 +122,25 @@ var VR = (function () {
     return lg === "fr" ? s.replace(".", ",") : s;
   }
   function lireNombre(s) {
-    var t = String(s === null || s === undefined ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
+    var t = String(s === null || s === undefined ? "" : s).trim().replace(",", ".");
     if (t === "" || !/^[-+]?\d*\.?\d+(e[-+]?\d+)?$/i.test(t)) { return null; }
     var n = Number(t);
     return isFinite(n) ? n : null;
+  }
+  function dateJournal(date, lg) {
+    var ms = Date.parse(date);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB") : "—";
+  }
+  function changement(texte, lg) {
+    // L'ajout automatique consigne aussi le protocole et le port dans le journal technique.
+    if (/^premier récepteur détecté [(][^)]*[)] : chaîne base ajoutée/.test(texte)) {
+      return lg === "fr" ? "Premier récepteur ajouté automatiquement" : "First receiver added automatically";
+    }
+    return String(texte || "").replace(/^chaîne ([^ ]+) ajoutée/, "Récepteur $1 ajouté")
+      .replace(/^chaîne ([^ ]+) (retirée|suspendue|reprise)/, function (_, id, etat) {
+        return "Récepteur " + id + " " + ({ retirée: "retiré", suspendue: "suspendu", reprise: "réactivé" })[etat];
+      }).replace(/^chaîne ([^ ]+) : /, "Récepteur $1 · ").replace(/ de la chaîne /g, " du récepteur ")
+      .replace(/ à la chaîne /g, " au récepteur ").replace(/ dans la chaîne /g, " sur le récepteur ");
   }
   function libelle(d, id) {
     var l = d.vigie && d.vigie.pipelines ? d.vigie.pipelines.filter(function (x) { return x.id === id; })[0] : null;
@@ -212,25 +227,34 @@ var VR = (function () {
     fr: {
       envoi: "Envoi à la station…",
       nonConfirme: "Enregistrement non confirmé par la station.",
-      fait: function (w) { return "Enregistré : " + w + ". La station redémarre (2 s) et la page se recharge."; },
-      faitSans: function (w) { return "Enregistré : " + w + "."; },
+      fait: function (w) { return this.faitSans(w) + " La Station redémarre, environ 10 s."; },
+      faitSans: function (w) { return w ? "Enregistré : " + w + "." : "Enregistré."; },
       refus: function (e) { return "Refusé par la station : " + e; },
       connexion: "Connectez-vous (bouton du compte, en haut à droite) pour changer les réglages.",
-      motDePasse: "Choisissez d'abord le mot de passe de la station (page de connexion).",
+      motDePasse: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
       injoignable: "La station ne répond pas : rien n'a été changé."
     },
     en: {
       envoi: "Sending to the station…",
       nonConfirme: "Save not confirmed by the station.",
-      fait: function (w) { return "Saved: " + w + ". The station restarts (2 s) and the page reloads."; },
-      faitSans: function (w) { return "Saved: " + w + "."; },
+      fait: function (w) { return this.faitSans(w) + " The Station is restarting. Allow about 10 seconds."; },
+      faitSans: function (w) { return w ? "Saved: " + w + "." : "Saved."; },
       refus: function (e) { return "Refused by the station: " + e; },
       connexion: "Sign in (account button, top right) to change settings.",
-      motDePasse: "First choose the station password (sign-in page).",
+      motDePasse: "Remote access: choose a password on the local network first",
       injoignable: "The station does not answer: nothing was changed."
     }
   };
   var message = { texte: "", kind: "", carte: "" };
+  // Un nouveau brouillon rend caduque la confirmation de la barre commune.
+  // Garder les refus, les opérations en cours et les retours des formulaires.
+  function effacerSucces(main) {
+    if (message.carte || message.kind !== "ok") return;
+    message = { texte: "", kind: "", carte: "" };
+    // En cours de frappe, aucun nouveau rendu ne doit déplacer le curseur.
+    var zone = main && main.querySelector("[data-retour-reglage]");
+    if (zone) { zone.textContent = ""; zone.removeAttribute("data-redemarrage"); }
+  }
   function erreurTexte(lg, e) {
     if (e && e.statut === 401) { return e.code === "login_setup_required" ? TXT[lg].motDePasse : TXT[lg].connexion; }
     if (e && e.statut) { return TXT[lg].refus(e.message || e.code || String(e.statut)); }
@@ -239,18 +263,35 @@ var VR = (function () {
   // Le message va dans la zone de la carte `o.carte` (outils rendus par `pour`), amenée à l'écran ; sinon
   // dans la zone commune de la page.
   function pour(o, carte) { return Object.assign({}, o, { carte: carte }); }
-  function annoncer(o, texte, kind) {
-    message = { texte: texte, kind: kind || "", carte: o.carte || "" };
+  function annoncer(o, texte, kind, apresReprise) {
+    message = { texte: texte, kind: kind || "", carte: o.carte || "", relance: o.relance, reprise: apresReprise };
     o.rendre();
-    var z = texte && o.carte && document.querySelector('[data-lang]:not([hidden]) [data-message="' + o.carte + '"]');
-    if (z) { z.scrollIntoView({ block: "nearest" }); }
+    var zone = o.carte ? '[data-message="' + o.carte + '"]' : '[data-retour-reglage]';
+    var z = texte && texte !== TXT[o.langue()].envoi && document.querySelector('[data-lang]:not([hidden]) main ' + zone);
+    montrerAnnonce(z);
+  }
+  function montrerAnnonce(z) {
+    if (z) {
+      if (typeof VigieVue !== "undefined") VigieVue.montrer(z);
+      var rect = z.getBoundingClientRect();
+      if (rect.top < 96 || rect.bottom > window.innerHeight - 80) z.scrollIntoView({ block: "center", behavior: "instant" });
+    }
+  }
+  // Après la reprise, une sortie ajoutée au-dessus de la barre peut décaler
+  // la confirmation. La montrer une seule fois, une fois la page à jour.
+  function montrerReprise(main, o) {
+    if (message.carte || !message.reprise || !message.relance || message.relance() || o.muet()) return;
+    message.texte = message.reprise;
+    message.reprise = null;
+    montrerAnnonce(main.querySelector(".save [data-retour-reglage]"));
   }
   // Zone de message (role=status) : commune (partie ajoutée de chaque page) ou celle d'une carte.
   function zoneMessage(carte) {
-    var at = '<p role="status"' + (carte ? ' data-message="' + carte + '"' : "") + ' style="margin:';
+    var attente = message.reprise && message.relance && message.relance();
+    var at = '<p role="status"' + (attente && message.carte === (carte || "") ? " data-redemarrage" : "") + (carte ? ' data-message="' + carte + '"' : " data-retour-reglage") + ' style="margin:';
     if (!message.texte || message.carte !== (carte || "")) { return at + '0"></p>'; }
     var col = message.kind === "err" ? "var(--errt)" : message.kind === "ok" ? "var(--okt)" : "var(--ink2)";
-    return at + (carte ? "14px 0 0;scroll-margin:96px" : "0") + ";font-size:14px;line-height:1.55;color:" + col + '">' + esc(message.texte) + "</p>";
+    return at + (carte ? "14px 0 0;scroll-margin:96px" : "0") + ";font-size:14px;line-height:1.55;overflow-wrap:anywhere;color:" + col + '">' + esc(message.reprise && !attente ? message.reprise : message.texte) + "</p>";
   }
   // Le rappel renvoie false si une saisie plus récente ne doit pas recevoir le message de succès.
   function appliquer(o, lg, changes, apres, libelleSortie) {
@@ -263,9 +304,9 @@ var VR = (function () {
         annoncer(o, TXT[lg].nonConfirme, "err");
         throw new Error(TXT[lg].nonConfirme);
       }
-      var quoi = libelleSortie || r.what || "";
+      var quoi = libelleSortie || changement(r.what, lg);
       if (apres && apres(r) === false) { annoncer(o, "", ""); }
-      else { annoncer(o, r.restart_in_s ? TXT[lg].fait(quoi) : TXT[lg].faitSans(quoi), "ok"); }
+      else { annoncer(o, r.restart_in_s ? TXT[lg].fait(quoi) : TXT[lg].faitSans(quoi), "ok", r.restart_in_s && TXT[lg].faitSans(quoi)); }
       if (r.restart_in_s) { setTimeout(function () { o.rafraichir(); }, 2500); } else { o.rafraichir(); }
       return r;
     }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
@@ -274,7 +315,7 @@ var VR = (function () {
     annoncer(o, TXT[lg].envoi, "");
     return o.api(chemin, { methode: "POST", corps: corps }).then(function (r) {
       if (apres) { apres(r); }
-      if (r && r.restart_in_s) { annoncer(o, TXT[lg].fait(r.what || ""), "ok"); setTimeout(function () { o.rafraichir(); }, 2500); }
+      if (r && r.restart_in_s) { annoncer(o, TXT[lg].fait(r.what || ""), "ok", TXT[lg].faitSans(r.what)); setTimeout(function () { o.rafraichir(); }, 2500); }
       return r;
     }, function (e) { annoncer(o, erreurTexte(lg, e), "err"); throw e; });
   }
@@ -334,9 +375,9 @@ var VR = (function () {
 
   return {
     MONO: MONO, DISP: DISP, ICON: ICON, a: a, ico: ico, inks: inks, chipc: chipc, panelHead: panelHead, card: card, btn: btn, kv: kv,
-    voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, recepteurs: recepteurs,
+    voisines: voisines, parNtrip: parNtrip, ordreSecours: ordreSecours, sw: sw, fd: fd, ph: ph, swRow: swRow, p: p, num: num, lireNombre: lireNombre, libelle: libelle, dateJournal: dateJournal, changement: changement, recepteurs: recepteurs,
     brouillon: brouillon, val: val, modifie: modifie, oublier: oublier, compter: compter, ranger: ranger, brancherChamps: brancherChamps, brancherSwitch: brancherSwitch,
-    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, pour: pour, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
+    appliquer: appliquer, ecrire: ecrire, annoncer: annoncer, montrerReprise: montrerReprise, effacerSucces: effacerSucces, pour: pour, erreurTexte: erreurTexte, zoneMessage: zoneMessage, formulaire: formulaire,
     lire: lire, vide: vide, txt: txt, esc: esc, VIDES: VIDES, etatHub: etatHub, blocVide: blocVide
   };
 })();

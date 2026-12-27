@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Interface Vigie de la Station C : « Restaurer mes réglages », le même code pour Système › Sauvegardes et pour
-// l'assistant d'une Station neuve. Choisir un fichier, vérifier, confirmer :
+// Interface Vigie de la Station C : « Restaurer mes réglages », dans Système › Sauvegardes dès
+// la première ouverture. Choisir un fichier, vérifier, confirmer :
 //   POST /api/vigie/restauration/apercu    {file_b64}                 → ce qui sera repris, rien n'est écrit ;
 //   POST /api/vigie/restauration/appliquer {file_b64, apercu, choix}  → la Station écrit, puis redémarre.
 // La Station répond par des codes : tous les textes sont ici. Le fichier et les mots de passe saisis ne
@@ -124,7 +124,7 @@ var VigieResto = (function () {
     login_locked: ["Trop d'essais. Attendez un peu, puis réessayez.", "Too many attempts. Wait a little, then try again."],
     origine_locale: ["Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.", "You can sign in from the Station's local network only. Sign in from there, then change the page password."],
     login_required: ["Connectez-vous d'abord.", "Log in first."],
-    login_setup_required: ["Choisissez d'abord le mot de passe de cette page.", "First choose the password of this page."],
+    login_setup_required: ["Accès à distance : choisissez d'abord un mot de passe depuis le réseau local", "Remote access: choose a password on the local network first"],
     origin_refused: ["Demande refusée. Ouvrez la page par l'adresse de la Station, puis recommencez.", "Request refused. Open the page at the Station's address, then try again."],
     restart_pending: ["Un changement vient d'être enregistré. Attendez le redémarrage, puis recommencez.", "A change has just been saved. Wait for the restart, then try again."],
     // Réponse perdue pendant l'application : la page ne sait pas si la Station a écrit.
@@ -176,7 +176,9 @@ var VigieResto = (function () {
       case "position_xyz": return [a("position_xyz", lg) + nom, [x.x, x.y, x.z].map(function (v) { return virgule(v, lg); }).join(" · ")];
       case "position_rx": return [a("position", lg) + nom, a("position_rx", lg)];
       case "hauteur": case "h_antenne": return [a(x.code, lg), virgule(x.m, lg) + " m"];
-      case "recepteur": return [a("recepteur", lg), [x.nom, x.vitesse || x.adresse].filter(Boolean).join(" · ")];
+      case "recepteur":
+        var port = x.vitesse ? (lg === "fr" ? "port série, " + x.vitesse + " bauds" : "serial port, " + x.vitesse + " baud") : x.adresse;
+        return [a("recepteur", lg), [x.nom, port].filter(Boolean).join(" · ")];
       case "caster": return [a("caster", lg), x.host + " · " + x.mountpoint];
       case "enreg": return [a("enreg", lg), x.sorte + (x.version ? " " + x.version : "")];
       case "mdps_fichier": case "mdps_boitier": return [a("mdps", lg), a(x.code, lg)];
@@ -198,7 +200,7 @@ var VigieResto = (function () {
     adresse_alerte: function (x, lg) { return a("adresse_alerte", lg, x); }
   };
 
-  // o = {rendre() : redessine la page, langue(), fenetre : options de SM.connexion, neuf : Station neuve}.
+  // o = {rendre() : redessine la page, langue(), fenetre : options de SM.connexion}.
   function creer(o) {
     var V = null, occupe = false; // V : aperçu montré {b64, a, ports, secrets, casters, erreurs}
     var outils = { rafraichir: function () { return null; } };
@@ -241,7 +243,7 @@ var VigieResto = (function () {
     function refuser(e, autre) {
       var lg = o.langue(), b = S.fermerBtn(lg, !autre);
       if (autre || (e && e.code === "apercu_perime")) { b += S.btn(f("autre", lg), "", "ghost", null, " data-autre"); }
-      if (e && e.code === "fichier_plus_recent" && !o.neuf) { b += S.lienBtn(f("maj", lg), "systeme-maj.html", "down", "var(--ink)"); }
+      if (e && e.code === "fichier_plus_recent") { b += S.lienBtn(f("maj", lg), "systeme-maj.html", "down", "var(--ink)"); }
       S.ouvrir(outils, S.resultatHtml("err", f(e && e.code === "sans_reponse" ? "doute_t" : "refus_t", lg), refus(e, lg), b), function (dlg) {
         var x = dlg.querySelector("[data-autre]");
         if (x) { x.addEventListener("click", function () { S.fermer(outils); ouvrirChoix(); }); }

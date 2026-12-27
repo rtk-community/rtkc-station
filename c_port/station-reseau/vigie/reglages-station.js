@@ -10,7 +10,7 @@
 // s'interrompt ; code court, commune et pays sont dans vigie.json (sans redémarrage). Partie ajoutée
 // (fonctions de l'ancien écran) : récepteurs et ajout d'un récepteur, appareils branchés, liste des
 // antennes de l'IGS, autres canaux d'alerte, lecture protégée, copies de station.toml et retour à une copie.
-/* global Vigie, VR */
+/* global VigieVue, Vigie, VR */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -45,7 +45,7 @@
       ident: "Identifiant du récepteur (libre)", sid: "Identifiant de station RTCM (0 à 4095)", antenne: "Antenne (code IGS)",
       rxNote: "Le récepteur est lu tel quel (rien ne lui est envoyé) ; ses casters s'ajoutent ensuite sur sa page.",
       rxLimite: function (n) { return "La limite de " + n + " récepteurs est atteinte."; },
-      rxAjouter: "Ajouter le récepteur", auto: "Un récepteur branché en USB n'est jamais ajouté tout seul : ajoutez-le ici.",
+      rxAjouter: "Ajouter le récepteur", auto: "Le premier récepteur est détecté automatiquement sur une Station neuve. Ajoutez les suivants ici.",
       app: "Appareils branchés", appMeta: function (n, m) { return n + " appareil(s)" + (m ? " · " + m + " absent(s)" : ""); },
       appAucun: "Aucun appareil série USB branché.", appUtilise: function (w) { return "récepteur " + w; }, appLibre: "libre", appAbsent: "débranché : il reprend seul dès qu'il est rebranché",
       igs: "Liste des antennes de l'IGS", igsTel: "Autoriser le téléchargement de la liste (igs20.atx)", igsNote: function (v) { return v.fichier ? "Liste " + (v.fichier.edition || "") + " téléchargée le " + new Date(v.fichier.telecharge_le).toLocaleString("fr-FR") + " depuis " + v.adresse + "." : "Liste non téléchargée : aucun contact extérieur tant que le téléchargement est éteint. Source : " + (v.source || "IGS") + "."; },
@@ -55,7 +55,9 @@
       exp: "Expéditeur (facultatif)", resolu: "Prévenir aussi quand c'est résolu", garde: "inchangé si vide", canauxEnr: "Enregistrer les alertes", canauxRetirer: "Retirer toutes les alertes",
       canauxNote: "Au moins un canal. Les jetons et le mot de passe SMTP vont dans secrets/ (0600), jamais dans station.toml.",
       lectureQ: "Ouvrir la lecture au réseau local ?", lectureOui: "Autoriser la lecture",
-      lecture: "Lecture des pages réservée aux personnes connectées", lectureTxt: "Sans protection, tout le réseau local peut lire les pages. Les modifications exigent toujours une connexion.",
+      lecture: "Lecture des pages réservée aux personnes connectées",
+      lectureAvant: "Choisissez d’abord un mot de passe dans Système › Machine.",
+      lectureTxt: "Par défaut, tout le réseau local peut modifier les réglages et télécharger les sauvegardes. Avant tout accès par Docker ou un relais qui masque l’adresse du visiteur, exigez le mot de passe en local dans Système › Machine.",
       copies: "Copies de station.toml", copiesMeta: function (n) { return n + " copie(s)"; }, comparer: "Comparer", revenir: "Revenir à cette copie", aucuneCopie: "Aucune copie : chaque changement en garde une.",
       diff: function (n) { return "Différences avec « " + n + " » (− dans la copie, + aujourd'hui) :"; }, confirmer: function (x) { return "Confirmer : " + x + " ?"; }
     },
@@ -86,7 +88,7 @@
       ident: "Receiver ID (free)", sid: "RTCM station ID (0 to 4095)", antenne: "Antenna (IGS code)",
       rxNote: "The receiver is read as is (nothing is sent to it); its casters are added on its own page.",
       rxLimite: function (n) { return "The limit of " + n + " receivers has been reached."; },
-      rxAjouter: "Add the receiver", auto: "A receiver plugged in over USB is never added by itself: add it here.",
+      rxAjouter: "Add the receiver", auto: "A new Station detects the first receiver automatically. Add further receivers here.",
       app: "Plugged-in devices", appMeta: function (n, m) { return n + " device(s)" + (m ? " · " + m + " missing" : ""); },
       appAucun: "No USB serial device plugged in.", appUtilise: function (w) { return "receiver " + w; }, appLibre: "free", appAbsent: "unplugged: it resumes by itself once plugged back",
       igs: "IGS antenna list", igsTel: "Allow downloading the list (igs20.atx)", igsNote: function (v) { return v.fichier ? "List " + (v.fichier.edition || "") + " downloaded on " + new Date(v.fichier.telecharge_le).toLocaleString("en-GB") + " from " + v.adresse + "." : "List not downloaded: no outside contact while the download is off. Source: " + (v.source || "IGS") + "."; },
@@ -96,7 +98,9 @@
       exp: "Sender (optional)", resolu: "Also notify when resolved", garde: "unchanged if empty", canauxEnr: "Save alerts", canauxRetirer: "Remove all alerts",
       canauxNote: "At least one channel. Tokens and the SMTP password go to secrets/ (0600), never into station.toml.",
       lectureQ: "Allow the local network to read these pages?", lectureOui: "Allow access",
-      lecture: "Pages readable by signed-in people only", lectureTxt: "Without protection, anyone on the local network can read the pages. Changes still require signing in.",
+      lecture: "Pages readable by signed-in people only",
+      lectureAvant: "Choose a password first in System › Machine.",
+      lectureTxt: "By default, anyone on the local network can change settings and download backups. Before allowing access through Docker or a proxy that hides the visitor’s address, require a local password in System › Machine.",
       copies: "Copies of station.toml", copiesMeta: function (n) { return n + " cop(ies)"; }, comparer: "Compare", revenir: "Go back to this copy", aucuneCopie: "No copy: each change keeps one.",
       diff: function (n) { return "Differences with “" + n + "” (− in the copy, + today):"; }, confirmer: function (x) { return "Confirm: " + x + "?"; }
     }
@@ -156,14 +160,32 @@
         esc((q.inputs || []).map(function (x) { return x.label; }).join(", ")) + (q.enabled === false ? " · " + t.suspendu : "") + "</div></div>" +
         ('<a href="' + lien + '" style="color:var(--ink);text-decoration:underline;text-underline-offset:3px">' + esc(t.ouvrir) + "</a>") + "</div>";
     }).join("");
-    h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(rx.length, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
+    // Comme st_config_receivers : chaque récepteur branché compte, même en secours dans une chaîne.
+    var nombre = (set.pipelines || []).reduce(function (n, p) {
+      return n + (p.inputs || []).filter(function (x) {
+        return x.kind !== "ntrip" && x.kind !== "chain" && x.role !== "ephemeris";
+      }).length;
+    }, 0);
+    h += VR.card("c12", VR.panelHead("chip", t.rx, t.rxMeta(nombre, max)) + lignes + VR.p(t.auto, "margin:12px 0 0;font-size:13px;color:var(--mut)"));
     var libres = (set.ports || []).filter(function (p) { return !p.used; });
+    // Le lien de l’Accueil désigne un port. Relire sa disponibilité et sa
+    // vitesse sur la Station, sans jamais prendre une vitesse dans l’adresse.
+    var propose = new URLSearchParams(location.search).get("port");
+    var detecte = propose && ((d.vigie || {}).detectes || []).find(function (x) {
+      return x.path === propose && x.state === "to_configure" && x.observations === true &&
+        BAUDS.includes(x.baud) && libres.some(function (p) { return p.path === x.path; });
+    });
+    var appareil = detecte ? detecte.path : !propose && libres.length ? libres[0].path : "";
+    var vitesse = detecte ? detecte.baud : 115200;
+    var note = propose && !detecte ?
+      (lg === "fr" ? "Ce port n'est plus disponible. Vérifiez le branchement et choisissez un port."
+        : "This port is no longer available. Check the connection and choose a port.") : t.rxNote;
     var f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
     var ajout = ' id="ajout-recepteur" tabindex="-1" aria-label="' + esc(t.rxAjout) + '"';
-    h += rx.length >= max ? VR.card("c12", VR.panelHead("chip", t.rxAjout) + VR.p(t.rxLimite(max), "margin:0"), ajout)
-      : VR.formulaire({ titre: t.rxAjout, icone: "plus", note: t.rxNote, attrs: ajout + ' data-form="rx"', champs:
-      VR.fd({ label: t.port, ctl: "select", value: libres.length ? libres[0].path : "", options: libres.map(function (p) { return [p.path, p.label + (p.device ? " → " + p.device : "")]; }).concat([["", t.tcp]]), attrs: ' data-f="device"' }) +
-      VR.fd({ label: t.vitesse, ctl: "select", value: "115200", options: BAUDS.map(function (b) { return [String(b), String(b)]; }), attrs: ' data-f="baud"' }) +
+    h += nombre >= max ? VR.card("c12", VR.panelHead("chip", t.rxAjout) + VR.p(t.rxLimite(max), "margin:0"), ajout)
+      : VR.formulaire({ titre: t.rxAjout, icone: "plus", note: note, attrs: ajout + ' data-form="rx"', champs:
+      VR.fd({ label: t.port, ctl: "select", value: appareil, options: libres.map(function (p) { return [p.path, p.label + (p.device ? " → " + p.device : "")]; }).concat([["", t.tcp]]), attrs: ' data-f="device"' }) +
+      VR.fd({ label: t.vitesse, ctl: "select", value: String(vitesse), options: BAUDS.map(function (b) { return [String(b), String(b)]; }), attrs: ' data-f="baud"' }) +
       f("address", t.adresse, "", ' placeholder="recepteur.local:5015"') + f("id", t.ident, "", ' maxlength="32"') + f("station_id", t.sid, "", ' inputmode="numeric"') + f("antenna", t.antenne, ""),
       boutons: VR.btn(t.rxAjouter, "plus", "pri", ' data-ra="rxAjout"') });
     // appareils branchés
@@ -171,7 +193,7 @@
     var app = (dv.devices || []).map(function (x, i) {
       var u = x.usb || {}, used = (x.used_by || []).map(function (w) { return t.appUtilise(w.pipeline); }).join(", ");
       return '<tr><td>' + esc(x.model || [u.manufacturer, u.product].filter(Boolean).join(" ") || x.label || "") + '</td><td class="m">' + esc(x.tty || x.label || "") + "</td><td>" + esc(used || t.appLibre) +
-        (x.detection && x.detection.state && x.detection.state !== "same_device" ? " · " + esc(x.detection.state) : "") + "</td></tr>" + (i < 0 ? "" : "");
+        (x.detection && x.detection.state && x.detection.state !== "same_device" ? " · " + esc(VigieVue.detection(lg, x.detection)) : "") + "</td></tr>" + (i < 0 ? "" : "");
     }).concat((dv.missing || []).map(function (m) { return "<tr><td>" + esc(t.appUtilise(m.pipeline)) + '</td><td class="m">' + esc(m.device) + "</td><td>" + esc(t.appAbsent) + "</td></tr>"; })).join("");
     h += VR.card("c12", VR.panelHead("box", t.app, t.appMeta((dv.devices || []).length, (dv.missing || []).length)) +
       (app ? '<div class="tbl"><table style="min-width:560px"><tbody>' + app + "</tbody></table></div>" : VR.p(t.appAucun, "margin:0;font-size:14px;color:var(--mut)")));
@@ -187,13 +209,17 @@
     var mdp = function (key, label, has) { return VR.fd({ label: label, type: "password", value: "", attrs: ' data-f="' + key + '" autocomplete="off"' + (has ? ' placeholder="' + esc(t.garde) + '"' : "") }); };
     h += VR.formulaire({ titre: t.canaux, icone: "bell", note: t.canauxNote + " " + t.ensemble + " " + t.redemarre, attrs: ' data-form="canaux"', champs:
       mdp("ntfy_token", t.ntfyTok, c.ntfy_token) + f("webhook", t.webhook, c.webhook) + mdp("webhook_token", t.webhookTok, c.webhook_token) +
-      f("telegram_chat_id", t.tgId, c.telegram_chat_id) + mdp("telegram_token", t.tgTok, c.telegram_token) + f("email_smtp", t.smtp, c.email_smtp) +
-      f("email_user", t.smtpUser, c.email_user) + mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from),
+      f("telegram_chat_id", t.tgId, c.telegram_chat_id, c.telegram_chat_id_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
+      mdp("telegram_token", t.tgTok, c.telegram_token) + f("email_smtp", t.smtp, c.email_smtp) +
+      f("email_user", t.smtpUser, c.email_user, c.email_user_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
+      mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from),
       html: VR.swRow(t.resolu, "", VR.sw(c.resolved !== false, t.resolu, ' data-f="resolved"')) + VR.zoneMessage("canaux"),
       boutons: VR.btn(t.canauxEnr, "check", "pri", ' data-ra="canaux"') + (set.notify && set.notify.channels ? VR.btn(t.canauxRetirer, "x", "sec", ' data-ra="canauxRetirer"') : "") });
     // lecture protégée
     var prot = !!(set.login && set.login.read_protected);
-    h += VR.card("c12", VR.panelHead("user", t.acces) + VR.swRow(t.lecture, t.lectureTxt, VR.sw(prot, t.lecture, ' data-ra="lecture"')));
+    var verrou = !prot && (!d.page.login || !d.page.login.configured || d.page.login.origine || d.page.login.remote_blocked);
+    h += VR.card("c12", VR.panelHead("user", t.acces) + VR.swRow(t.lecture,
+      (verrou ? t.lectureAvant + " " : "") + t.lectureTxt, VR.sw(prot, t.lecture, ' data-ra="lecture"', verrou)));
     // copies
     var cp = set.copies || [];
     h += VR.card("c12", VR.panelHead("db", t.copies, t.copiesMeta(cp.length)) + (cp.length ? cp.slice(0, 20).map(function (x, i) {
@@ -216,6 +242,7 @@
     var cible = racine.querySelector(cibleDemandee);
     if (!cible) { return; }
     cibleDemandee = "";
+    VigieVue.montrer(cible);
     cible.focus({ preventScroll: true });
     cible.scrollIntoView({ block: "start" });
   }
@@ -224,6 +251,37 @@
     cibleDemandee = location.hash;
     rejoindre(document);
   });
+  // La réponse 202 ne dit rien du résultat des envois. Attendre un nouveau bilan d'essai.
+  var essaiEnCours = false;
+  async function essaiAlerte(o, oa, t, lg, bouton) {
+    if (essaiEnCours || bouton.disabled) { return; }
+    essaiEnCours = bouton.disabled = true;
+    var attente = lg === "fr" ? "Essai demandé. Résultat en attente." : "Test requested. Waiting for the result.";
+    var inconnu = lg === "fr" ? "Résultat de l’essai inconnu." : "Test result unknown.";
+    var accepte = false;
+    function dernier(r) { return r && r.notify && r.notify.last_sent; }
+    try {
+      var ancien = dernier(await o.api("/api/settings"));
+      var reponse = await o.api("/api/notify/test", { methode: "POST", corps: { action: "test" } });
+      if (!reponse || reponse.queued !== true) { VR.annoncer(oa, inconnu, "err"); return; }
+      accepte = true;
+      VR.annoncer(oa, attente, "");
+      for (var i = 0; i < 30; i++) {
+        var recu = dernier(await o.api("/api/settings"));
+        if (recu && recu.event === "test" && recu.at_utc && (!ancien || recu.at_utc !== ancien.at_utc)) {
+          if (recu.ok === true) { VR.annoncer(oa, t.essaiOk, "ok"); }
+          else if (recu.ok === false) {
+            VR.annoncer(oa, lg === "fr" ? "Au moins un canal n’a pas reçu l’essai." : "At least one test delivery failed.", "err");
+          } else { VR.annoncer(oa, inconnu, "err"); }
+          return;
+        }
+        await new Promise(function (suite) { setTimeout(suite, 1000); });
+      }
+      VR.annoncer(oa, inconnu, "err");
+    } catch (e) {
+      VR.annoncer(oa, accepte ? inconnu : t.essaiNon(VR.erreurTexte(lg, e)), "err");
+    } finally { essaiEnCours = bouton.disabled = false; }
+  }
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], set = d.page.set;
     rejoindre(main);
@@ -296,6 +354,11 @@
           if (v !== null || !/_token$|_password$/.test(k)) { ch[k] = v; } // jeton vide : inchangé
         });
       }
+      // Un champ masqué est vide à l'affichage. Le vider après saisie
+      // retire le compte, sans changer l'autre canal.
+      function intact(k) { return !saisi || !Object.prototype.hasOwnProperty.call(saisieCanaux, k); }
+      if (c.email_user_masked && intact("email_user") && ch.email_to) { ch.keep_email_user = true; }
+      if (c.telegram_chat_id_masked && intact("telegram_chat_id")) { ch.keep_telegram_chat_id = true; }
       return ch;
     };
     var alertesChangees = function () { return JSON.stringify(notif(true)) !== JSON.stringify(notif(false)); };
@@ -305,12 +368,14 @@
       var oa = VR.pour(o, carte), ch = notif(true);
       if (!alertesChangees()) { oublierAlertes(); VR.annoncer(oa, t.rien, "ok"); return; }
       if (ch.quiet_s === null) { VR.annoncer(oa, t.silenceFaux, "err"); return; }
-      if (!ch.ntfy && !ch.email_to && !ch.webhook && !ch.telegram_chat_id) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
+      if (!ch.ntfy && !ch.email_to && !ch.webhook && !ch.telegram_chat_id && !ch.keep_telegram_chat_id) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
       var soumis = Object.assign({}, VR.brouillon), soumisC = Object.assign({}, saisieCanaux);
       envoyer(function () {
         return VR.appliquer(oa, lg, [ch], function () {
           var c = Object.assign({}, canaux(d));
           Object.keys(ch).forEach(function (k) { if (/_token$|_password$/.test(k)) { c[k] = true; } else if (k !== "op") { c[k] = ch[k]; } });
+          c.email_user_masked = !!ch.keep_email_user;
+          c.telegram_chat_id_masked = !!ch.keep_telegram_chat_id;
           set.notify = Object.assign({}, set.notify, { channels: c });
           Object.keys(soumisC).forEach(function (k) { if (saisieCanaux[k] === soumisC[k]) { delete saisieCanaux[k]; } });
           return VR.ranger(soumis, "n:") && !Object.keys(saisieCanaux).length;
@@ -319,16 +384,18 @@
     };
     on("alertes", function () { enregistrerAlertes("alertes"); });
     on("canaux", function () { enregistrerAlertes("canaux"); });
-    on("essai", function () {
+    on("essai", function (bouton) {
       var oa = VR.pour(o, "alertes");
       if (alertesChangees()) { VR.annoncer(oa, t.essaiAvant, "err"); return; }
-      o.api("/api/notify/test", { methode: "POST", corps: {} }).then(function () { VR.annoncer(oa, t.essaiOk, "ok"); }, function (e) { VR.annoncer(oa, t.essaiNon(VR.erreurTexte(lg, e)), "err"); });
+      return essaiAlerte(o, oa, t, lg, bouton);
     });
     // partie ajoutée
     on("rxAjout", function (b) {
       var f = VR.lire(b.closest("section")), input = f.device ? { kind: "serial", device: f.device, baud: Number(f.baud) || 115200 } : { kind: "tcp", address: (f.address || "").trim() };
       var sid = VR.lireNombre(f.station_id);
-      VR.appliquer(o, lg, [{ op: "receiver_add", id: VR.txt(f.id), input: input, station_id: sid, antenna: VR.txt(f.antenna) }]).catch(function () { /* affiché */ });
+      var ajout = { op: "receiver_add", id: VR.txt(f.id), input: input, station_id: sid, antenna: VR.txt(f.antenna) };
+      if (Array.isArray(set.pipelines) && !set.pipelines.length) ajout.rinex = true;
+      VR.appliquer(o, lg, [ajout]).catch(function () { /* affiché */ });
     });
     var formIgs = main.querySelector('[data-form="igs"]');
     if (formIgs) {
@@ -372,8 +439,8 @@
     onglet: "reglages.html", sous: "reglages-station.html", titre: { fr: "Réglages", en: "Settings" }, intervalle: 0,
     charger: function (api) {
       var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
-      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/antennes")])
-        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], ant: r[3] }; });
+      return Promise.all([api("/api/settings"), lire("/api/vigie/settings"), lire("/api/vigie/reglages"), lire("/api/antennes"), lire("/api/login")])
+        .then(function (r) { return { set: r[0], vg: r[1], rg: r[2], ant: r[3], login: r[4] }; });
     },
     contenu: contenu, brancher: brancher
   });

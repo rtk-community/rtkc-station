@@ -495,6 +495,7 @@ static size_t sink_push(in_rt *r, const uint8_t *data, size_t n, st_frames *keep
     st_frames frames = {0};
     bool ok = st_sink_push(s, data, n, st_now_ms(), r->st, &frames);
     st_input_status *i = r->st;
+    if (n && r->in->kind == ST_IN_SERIAL) i->serial_data = true;
     if (frames.n) {
         i->has_last_frame_ms = true;
         i->last_frame_ms = st_now_ms();
@@ -526,7 +527,12 @@ static void in_close_session(in_rt *r)
     r->nopen = nullptr;
     st_ntrip_conn_free(r->nconn);
     r->nconn = nullptr;
-    if (r->bev) bufferevent_free(r->bev);
+    if (r->bev) {
+        /* Sur un pseudo-terminal, l'autre extrémité peut rester ouverte :
+         * rendre l'exclusivité avant de céder le port à la maintenance. */
+        if (r->in->kind == ST_IN_SERIAL) (void)ioctl(bufferevent_getfd(r->bev), TIOCNXCL);
+        bufferevent_free(r->bev);
+    }
     r->bev = nullptr;
     if (r->fd >= 0) close(r->fd);
     r->fd = -1;
@@ -622,12 +628,19 @@ static int open_serial(const char *dev, uint32_t baud)
     struct termios t;
     bool ok;
     speed_t sp = baud_of(baud, &ok);
-    if (ioctl(fd, TIOCEXCL) != 0 || tcgetattr(fd, &t) != 0) {
+    if (ioctl(fd, TIOCEXCL) != 0) {
         int e = errno;
         close(fd);
         return -e;
     }
+    if (tcgetattr(fd, &t) != 0) {
+        int e = errno;
+        (void)ioctl(fd, TIOCNXCL);
+        close(fd);
+        return -e;
+    }
     if (!ok) {
+        (void)ioctl(fd, TIOCNXCL);
         close(fd);
         return -EINVAL;
     }
@@ -640,6 +653,7 @@ static int open_serial(const char *dev, uint32_t baud)
     t.c_cc[VTIME] = 0;
     if (cfsetispeed(&t, sp) != 0 || cfsetospeed(&t, sp) != 0 || tcsetattr(fd, TCSANOW, &t) != 0) {
         int e = errno;
+        (void)ioctl(fd, TIOCNXCL);
         close(fd);
         return -e;
     }
@@ -803,6 +817,7 @@ static void in_connect(in_rt *r)
     in_new_sink(r);
     switch (in->kind) {
     case ST_IN_SERIAL: {
+        r->st->serial_data = r->st->serial_observations = false;
         int fd = open_serial(in->device, in->baud);
         if (fd < 0) {
             in_session_end(r, strerror(-fd));
@@ -810,6 +825,7 @@ static void in_connect(in_rt *r)
         }
         struct bufferevent *b = bufferevent_socket_new(c->base, fd, BEV_OPT_CLOSE_ON_FREE);
         if (!b) {
+            (void)ioctl(fd, TIOCNXCL);
             close(fd);
             in_session_end(r, "Cannot allocate memory");
             return;
@@ -1034,8 +1050,10 @@ static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f
     uint64_t sw = pr->ps->switches;
     uint16_t t = gc_frame_msg_type(f, n);
     bool rx = st_input_role_of(&pr->p->inputs[idx]) == ST_ROLE_RECEIVER;
+    if (pr->ins && pr->p->inputs[idx].kind == ST_IN_SERIAL && st_is_observation(t))
+        pr->ins[idx].st->serial_observations = true;
     if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
-    if (!st_router_input(pr->router, idx, conn, f, n, st_now_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (!st_router_input_mono(pr->router, idx, conn, f, n, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
     note_switch(pr, sw);
     pipe_deadline(pr);
@@ -1120,7 +1138,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
-    if (!st_router_tick(pr->router, st_now_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     note_switch(pr, sw);
     pipe_deadline(pr);
 }
@@ -2039,12 +2057,16 @@ static void on_accept_error(struct evconnlistener *l, void *arg)
     timer_in(o->timer, 500);
 }
 
+static void server_bind(out_rt *o);
+
 static void lis_resume(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     out_rt *o = arg;
+    if (o->pr->c->stopping) return;
     if (o->lis) evconnlistener_enable(o->lis);
+    else if (!o->res) server_bind(o);
 }
 
 /* `TcpListener::bind(listen)` : première adresse libre, SO_REUSEADDR ; fd ou -1 et le texte. */
@@ -2074,6 +2096,7 @@ static void server_err(out_rt *o, const char *e)
     st_ds_printf(&m, "écoute sur %s : %s", o->o->listen, e);
     out_set_err(o, m.s);
     ge_ds_free(&m);
+    if (!o->pr->c->stopping) timer_in(o->timer, 5000);
 }
 
 static void server_listen(out_rt *o, const st_addrs *a)
@@ -2088,9 +2111,10 @@ static void server_listen(out_rt *o, const st_addrs *a)
     o->lis = evconnlistener_new(o->pr->c->base, on_accept, o, LEV_OPT_CLOSE_ON_FREE, -1, fd);
     if (!o->lis) {
         close(fd);
-        o->st->state = "error";
+        server_err(o, "écoute indisponible");
         return;
     }
+    out_set_err(o, nullptr);
     evconnlistener_set_error_cb(o->lis, on_accept_error);
     o->st->state = "listening";
 }
@@ -2667,6 +2691,32 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         }
     }
     return true;
+}
+
+sj *st_chaines_recording_days(void *arg)
+{
+    const st_chaines *c = arg;
+    sj *days = sj_arr();
+    if (!days) return nullptr;
+    for (size_t i = 0; i < c->n; i++) {
+        const pipe_rt *pr = &c->pipes[i];
+        for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
+            int64_t start;
+            uint64_t epochs = st_rinex_task_open_day(pr->outs[j].rt, &start);
+            if (!epochs) continue;
+            sj *d = sj_obj();
+            if (!d || !sj_set(d, "pipeline", sj_str(pr->p->id)) || !sj_set(d, "index", sj_u64(j)) ||
+                !sj_set(d, "start_ms", sj_i64(start * 1000)) || !sj_set(d, "epochs", sj_u64(epochs))) {
+                sj_free(d);
+                goto fail;
+            }
+            if (!sj_push(days, d)) goto fail;
+        }
+    }
+    return days;
+fail:
+    sj_free(days);
+    return nullptr;
 }
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour

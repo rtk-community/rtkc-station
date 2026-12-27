@@ -84,7 +84,7 @@ async function navigation(nav, largeur, theme, nombre) {
   const format = largeur + ' px ' + theme + ' R1–R' + nombre;
   await page.goto(base + '/vigie/accueil.html');
   const pages = await page.evaluate(() => VIGIE_PAGES.filter(f =>
-    !['mise-en-route.html', 'connexion.html'].includes(f) && !f.endsWith('-etats-vides.html')));
+    f !== 'connexion.html' && !f.endsWith('-etats-vides.html')));
   assert.equal(new Set(pages).size, 37, '37 pages avec onglets');
   // Connexion est également accessible, mais dispose de son propre bouton sans onglets.
   for (const fichier of [...pages, 'connexion.html']) {
@@ -109,6 +109,7 @@ async function navigation(nav, largeur, theme, nombre) {
 
 async function verifier(nav, largeur, theme) {
   const { ctx, page, bloc, erreurs } = await simulation(nav, largeur, theme, 4);
+  await require("./vigie-ouvrir.cjs")(page);
   for (const fichier of ['accueil.html', 'reglages.html', 'etat-liaisons.html']) {
     await page.goto(base + '/vigie/' + fichier);
     await bloc.locator('.tabs').waitFor();

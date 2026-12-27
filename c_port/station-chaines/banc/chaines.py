@@ -27,6 +27,7 @@ import signal
 import socket
 import subprocess
 import sys
+import termios
 import threading
 import time
 import tty
@@ -1204,9 +1205,19 @@ class Branchement:
                      'usb-Septentrio_GNSS_3011-if02']
         for n in noms:
             m, s = pty.openpty()
-            tty.setraw(s)
-            ptys[n] = (m, s)
-            os.symlink(os.ttyname(s), os.path.join(byid, n))
+            # Le banc émet par le maître. Un esclave conservé ouvert simulerait un autre lecteur.
+            # Préparer le débit du relevé Rust, sans compter sur un changement par la Station.
+            ptys[n] = m
+            try:
+                tty.setraw(s)
+                mode = termios.tcgetattr(s)
+                mode[4] = mode[5] = termios.B115200
+                termios.tcsetattr(s, termios.TCSANOW, mode)
+                if termios.tcgetattr(s)[4:6] != [termios.B115200, termios.B115200]:
+                    raise RuntimeError(f'{n} : le pseudo-terminal ne conserve pas 115200 bauds')
+                os.symlink(os.ttyname(s), os.path.join(byid, n))
+            finally:
+                os.close(s)
         api = self.ports['api']
         auto = 'true' if self.auto else 'false'
         toml = ENTETE.replace('name = "Banc chaînes"\n', f'name = "Banc chaînes"\nauto_receivers = {auto}\n').format(api=api)
@@ -1230,12 +1241,12 @@ baud = 115200
         def emettre():
             while not fin.is_set():
                 for e in EPOQUES:
-                    try:
-                        os.write(ptys[noms[0]][0], e)
-                        if len(noms) > 1:
-                            os.write(ptys[noms[1]][0], NMEA)
-                    except OSError:
-                        pass
+                    for nom, donnees in zip(noms, (e, NMEA)):
+                        try:
+                            os.write(ptys[nom], donnees)
+                        except OSError:
+                            # La Station peut ne pas avoir encore ouvert cet esclave.
+                            pass
                     if fin.wait(0.2 * LENT):
                         return
 
@@ -1272,12 +1283,8 @@ baud = 115200
                 proc.kill()
         fin.set()
         t.join(5)
-        for m, s in ptys.values():
-            for fd in (m, s):
-                try:
-                    os.close(fd)
-                except OSError:
-                    pass
+        for m in ptys.values():
+            os.close(m)
         res['station.toml'] = open(os.path.join(d, 'station.toml')).read().replace(d, '<dossier>')
         res['_initial'] = initial
         j = os.path.join(d, 'reglages.jsonl')

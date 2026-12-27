@@ -18,6 +18,7 @@ typedef enum {
 } st_valid;
 
 /* `validate(edition)` : `edition_mode` = Mode de l'édition (Station → simple, Master → pro). */
+bool st_serial_conflict(const st_config *old, const st_config *cfg, ge_ds *err);
 [[nodiscard]] st_valid st_config_validate(const st_config *c, st_mode edition_mode, ge_ds *err);
 /* `validate_mode(mode)` (pub(crate) en Rust). */
 [[nodiscard]] st_valid st_config_validate_mode(const st_config *c, st_mode mode, ge_ds *err);

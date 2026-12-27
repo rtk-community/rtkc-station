@@ -1,8 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# RTKC Station, image système : adresse de la Station et mot de passe d'origine de sa page, écrits
-# au-dessus de l'écran de connexion. Revus toutes les 15 secondes, réaffichés seulement s'ils
-# changent. Le mot de passe d'origine n'est plus rappelé une fois la Station configurée.
+# RTKC Station, image système : adresse de la page au-dessus de l'écran de connexion.
+# Vérifiée toutes les 15 secondes, réaffichée uniquement en cas de changement.
 set -uo pipefail
 SORTIE=/run/issue.d/50-rtkc.issue
 
@@ -14,9 +13,6 @@ texte() {
     echo "Pas de réseau : branchez le câble Ethernet."
   else
     echo "Page web : http://$(cat /proc/sys/kernel/hostname).local:8080 ou http://$ip:8080"
-  fi
-  if [ ! -e /etc/rtkc-station/station.toml ]; then
-    echo "Mot de passe de la page, au premier accès : admin"
   fi
   echo
 }

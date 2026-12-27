@@ -12,6 +12,8 @@
 #include "station/st_cnx.h"
 
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -41,6 +43,8 @@ struct cnx {
     char *tete; /* en-têtes en cours de lecture */
     size_t n;
     size_t corps;  /* limite de corps de la requête en cours de lecture */
+    bool tunnel;   /* adresse locale de tunnel ou visiteur de son sous-réseau */
+    bool grand;    /* envoi admis, jusqu'à la fin de la réponse ou à la fermeture */
     bool lue;      /* en-têtes complets : on attend la fin de la requête */
     bool servie;   /* requête remise au programme, réponse pas encore partie en entier */
     bool coupee;   /* a débordé : fermée au prochain tour, rien n'est plus gardé */
@@ -134,6 +138,7 @@ static void complete(struct evhttp_request *req, void *arg)
     cnx *c = trouve(con);
     if (!c) return;
     c->servie = false;
+    c->grand = false;
     c->vu = st_mono_ns();
     if (!c->a_la_fin) return;
     void (*fn)(struct evhttp_connection *, void *) = c->fn;
@@ -163,9 +168,8 @@ static void ronde(evutil_socket_t fd, short what, void *arg)
 
 /* ---- Nombre de connexions ----------------------------------------------------------------- */
 /* Adresse sur 16 octets, IPv4 en ::ffff:a.b.c.d. */
-static bool adresse(struct evhttp_connection *con, uint8_t a[16])
+static bool adresse_de(const struct sockaddr *sa, uint8_t a[16])
 {
-    const struct sockaddr *sa = evhttp_connection_get_addr(con);
     memset(a, 0, 16);
     if (sa && sa->sa_family == AF_INET) {
         a[10] = a[11] = 0xff;
@@ -179,6 +183,11 @@ static bool adresse(struct evhttp_connection *con, uint8_t a[16])
     return false;
 }
 
+static bool adresse(struct evhttp_connection *con, uint8_t a[16])
+{
+    return adresse_de(evhttp_connection_get_addr(con), a);
+}
+
 static bool est_v4(const uint8_t a[16])
 {
     static const uint8_t P[12] = {[10] = 0xff, [11] = 0xff};
@@ -189,6 +198,69 @@ static bool est_machine(const uint8_t a[16])
 {
     static const uint8_t UN[16] = {[15] = 1};
     return memcmp(a, UN, sizeof UN) == 0 || (est_v4(a) && a[12] == 127);
+}
+
+/* Même en visant l'adresse Ethernet de la Station, un visiteur du
+ * sous-réseau d'un tunnel doit se connecter. Utiliser le masque réel,
+ * sans confondre les 12 octets de représentation d'IPv4 avec un masque. */
+static bool visiteur_tunnel(const struct ifaddrs *i, const uint8_t ip[16], const uint8_t visiteur[16])
+{
+    uint8_t masque[16], pair[16];
+    if ((i->ifa_flags & IFF_POINTOPOINT) && adresse_de(i->ifa_dstaddr, pair) &&
+        !memcmp(visiteur, pair, sizeof pair)) return true;
+    if (est_v4(ip) != est_v4(visiteur) || !i->ifa_netmask || i->ifa_netmask->sa_family != i->ifa_addr->sa_family ||
+        !adresse_de(i->ifa_netmask, masque)) return false;
+    for (size_t j = i->ifa_addr->sa_family == AF_INET ? 12 : 0; j < 16; ++j)
+        if ((visiteur[j] ^ ip[j]) & masque[j]) return false;
+    return true;
+}
+
+static bool lien_local(const uint8_t a[16]) { return a[0] == 0xfe && (a[1] & 0xc0) == 0x80; }
+
+/* `zone` : interface d'arrivée d'un visiteur en fe80::/10. Toutes les interfaces ont ce même
+ * sous-réseau, seul leur numéro les distingue ; inconnu (0), le visiteur doit se connecter. */
+static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], uint32_t zone, const struct ifaddrs *list)
+{
+    for (const struct ifaddrs *i = list; i; i = i->ifa_next) {
+        uint8_t ip[16];
+        const char *nom = i->ifa_name;
+        bool tunnel = (i->ifa_flags & IFF_POINTOPOINT) ||
+                      (nom && (!strncmp(nom, "wg", 2) || !strncmp(nom, "tun", 3) || !strncmp(nom, "tap", 3) ||
+                               !strncmp(nom, "tailscale", 9) || !strncmp(nom, "utun", 4)));
+        if (tunnel && lien_local(visiteur)) {
+            if (!zone || !nom || if_nametoindex(nom) == zone) return true;
+            continue;
+        }
+        if (tunnel && adresse_de(i->ifa_addr, ip) &&
+            (!memcmp(local, ip, sizeof ip) || visiteur_tunnel(i, ip, visiteur))) return true;
+    }
+    return false;
+}
+
+static bool par_tunnel(struct bufferevent *b)
+{
+    struct sockaddr_storage sa;
+    socklen_t len = sizeof sa;
+    uint8_t ip[16], visiteur[16];
+    evutil_socket_t fd = bufferevent_getfd(b);
+    if (getsockname(fd, (struct sockaddr *)(void *)&sa, &len) ||
+        !adresse_de((const struct sockaddr *)(const void *)&sa, ip)) return true;
+    len = sizeof sa;
+    if (getpeername(fd, (struct sockaddr *)(void *)&sa, &len) ||
+        !adresse_de((const struct sockaddr *)(const void *)&sa, visiteur)) return true;
+    if (est_machine(ip) && est_machine(visiteur)) return false;
+    uint32_t zone = sa.ss_family == AF_INET6 ? ((const struct sockaddr_in6 *)(const void *)&sa)->sin6_scope_id : 0;
+    struct ifaddrs *list = nullptr;
+    if (getifaddrs(&list)) return true; /* en cas de doute, exiger la connexion */
+    bool tunnel = point_tunnel(ip, visiteur, zone, list);
+    freeifaddrs(list);
+    return tunnel;
+}
+
+bool st_cnx_sur_tunnel(const struct evhttp_connection *con)
+{
+    const cnx *c = trouve(con);
+    return !c || c->tunnel;
 }
 
 bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16])
@@ -225,10 +297,12 @@ static bool rattache(cnx *c)
     }
     c->con = con;
     struct bufferevent *b = c->bev;
+    bool exces = trop(c);
+    if (!exces) c->tunnel = par_tunnel(b);
     c->bev = nullptr;
     evhttp_connection_set_closecb(c->con, fermee, c);
     bufferevent_decref(b);
-    if (!trop(c)) return true;
+    if (!exces) return true;
     if (une_par_minute(&c->g->refus_ns)) {
         char ip[ST_CNX_IP_MAX];
         st_cnx_ip(c->con, ip);
@@ -355,6 +429,21 @@ static void refuse(cnx *c)
     (void)send(bufferevent_getfd(b), R, sizeof R - 1, MSG_DONTWAIT | MSG_NOSIGNAL);
 }
 
+/* La boucle libevent décide en série. Un envoi en cours ne bloque pas
+ * les petites requêtes. La liste ne contient que les connexions vivantes. */
+static size_t limite_unique(void *arg, const st_req *r)
+{
+    cnx *c = arg;
+    if (c->servie) return ST_CNX_CORPS_MAX;
+    for (const cnx *p = c->g->l; p; p = p->next)
+        if (p->grand) return ST_CNX_CORPS_MAX;
+    st_req requete = *r;
+    requete.tunnel = c->tunnel;
+    size_t max = c->g->limite(c->g->arg, &requete);
+    if (max > ST_CNX_CORPS_MAX) c->grand = true;
+    return max;
+}
+
 static void arrivee(struct evbuffer *b, const struct evbuffer_cb_info *info, void *arg)
 {
     cnx *c = arg;
@@ -381,10 +470,13 @@ static void arrivee(struct evbuffer *b, const struct evbuffer_cb_info *info, voi
     char ip[ST_CNX_IP_MAX];
     st_cnx_ip(c->con, ip);
     bool refus;
-    c->corps = st_cnx_corps_de(c->tete, f, ip, c->g->limite, c->g->arg, &refus);
+    c->corps = st_cnx_corps_de(c->tete, f, ip, limite_unique, c, &refus);
     evhttp_connection_set_max_body_size(c->con, (ev_ssize_t)c->corps);
     tete_vide(c);
-    if (refus) refuse(c);
+    if (refus) {
+        c->grand = false;
+        refuse(c);
+    }
 }
 
 void st_cnx_requete(struct evhttp_request *req)

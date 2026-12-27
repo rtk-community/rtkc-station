@@ -36,8 +36,11 @@ changé de port ou si le conteneur est arrêté.
    (une autre machine), sans `STATION_RECEIVERS`.
 4. Copier `station.env.example` en `station.env`, mettre `STATION_DATA` (p. ex. `/srv/rtkc`)
    et `STATION_RECEIVERS` d'après `--list`.
-5. `sh start-station.sh` ; ouvrir `http://<pi>:8080` : sans `station.toml`, l'assistant de mise en
-   route démarre (mot de passe d'une Station neuve : `admin`, à changer ensuite dans Système › Machine).
+5. Lancer `sh start-station.sh` et ouvrir `http://<pi>:8080` sur un réseau de confiance.
+   Dans la version de développement, l’Accueil s’ouvre directement. Une Station neuve
+   écoute le port série partagé sous `/dev/ttyGNSS`. Dès que le récepteur fournit des
+   mesures, elle l’ajoute et démarre l’enregistrement quotidien. En TCP, choisir
+   **Ajouter à la main**. Voir [l’installation et le retour à une ancienne image](../../../docs/station/INSTALLATION.md#docker-et-retour-à-une-ancienne-version).
 6. Sortie NTRIP vers un **mountpoint d'essai** du hub (créé par l'exploitant), jamais vers un
    mountpoint en service.
 7. Essais utiles :
@@ -62,6 +65,14 @@ changé de port ou si le conteneur est arrêté.
 5. Un hub USB est nécessaire si une clé occupe le port USB du routeur.
 
 ## Sécurité du conteneur
+
+**Protéger l’accès local avant d’ouvrir le port aux visiteurs.** Dans la version de
+développement, tout appareil reconnu comme local peut modifier les réglages et télécharger
+la sauvegarde avec les mots de passe. Docker ou un relais silencieux peut remplacer
+l’adresse du visiteur par une adresse locale. Dans **Système › Machine › Mots de passe**,
+choisir un mot de passe et cocher **Demander un mot de passe aussi sur le réseau local**.
+Même avec un mot de passe déjà choisi, maintenir l’accès extérieur fermé pendant la mise
+à jour jusqu’à vérification de cette option. Conserver le port 8080 fermé sur Internet.
 
 Système de fichiers en lecture seule, aucune capacité Linux, pas d'élévation de droits ; seuls les
 ports série désignés, `config/` et `data/` sont partagés. Le conteneur reçoit le groupe propriétaire

@@ -60,6 +60,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
     ok(false, quoi);
   };
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   const fautes = [];
   let relance = false; // la Station redémarre exprès : les requêtes coupées pendant ce temps sont attendues
   const attendus = new Set(); // refus HTTP provoqués exprès par l'essai (le navigateur les note en console)
@@ -528,6 +529,7 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       }
       const dm = await main.locator('section.p.c4').innerText();
       ok(dm.includes('Programme') || dm.includes('Machine'), 'derniers démarrages : programme et machine');
+      eq((await rq.post(base + '/api/login/local', { data: { required: true } })).status(), 200, 'mot de passe exigé en local');
       // Appareils connectés : un second appareil (autre contexte) est déconnecté depuis la page.
       // L'autre appareil se reconnaît à son agent : la liste peut contenir d'autres connexions de l'essai
       // (ordre selon la dernière activité), et le premier bouton n'est pas forcément le sien.

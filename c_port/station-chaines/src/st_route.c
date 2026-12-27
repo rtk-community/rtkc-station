@@ -75,7 +75,10 @@ void st_selector_free(st_selector *s)
     s->last_obs = s->alive_since = nullptr;
 }
 
-static bool alive(const st_selector *s, size_t i, int64_t now) { return now - s->last_obs[i] < s->failover_ms; }
+static bool alive(const st_selector *s, size_t i, int64_t now) {
+    /* Une observation datée d'avant une remise à l'heure ne garde pas la priorité. */
+    return now >= s->last_obs[i] && now - s->last_obs[i] < s->failover_ms;
+}
 
 /* `desired(now)` : faux pour None. */
 static bool desired(const st_selector *s, int64_t now, size_t *out)
@@ -116,7 +119,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
 {
     *switched = false;
     if (st_is_observation(t)) {
-        if (!alive(s, idx, now)) s->alive_since[idx] = now;
+        if (!alive(s, idx, now) || s->alive_since[idx] > now) s->alive_since[idx] = now;
         s->last_obs[idx] = now;
     }
     size_t w = 0;
@@ -810,10 +813,16 @@ static void reset_source(st_router *r)
 {
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
+    r->ps->has_msm_station_id = false;
     if (r->has_complete) st_completer_reset_source(&r->comp);
 }
 
 bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n, int64_t now)
+{
+    return st_router_input_mono(r, idx, connection, raw, n, now, now);
+}
+
+bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const uint8_t *raw, size_t n, int64_t now, int64_t mono)
 {
     bool ok = true;
     uint16_t t = gc_frame_msg_type(raw, n);
@@ -837,7 +846,7 @@ bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
-    st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, now, &switched);
+    st_route_kind k = st_selector_on_frame(&r->sel, (size_t)r->rank[idx], t, end_of_epoch, mono, &switched);
     if (k == ST_ROUTE_EMIT) {
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
@@ -847,6 +856,7 @@ bool st_router_input(st_router *r, size_t idx, uint64_t connection, const uint8_
         }
         if (st_sky_begin_source(&r->sky, idx, connection)) {
             r->ps->has_autonomous = false;
+            r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
             st_eph_seen_clear(&r->eph);
             if (r->has_complete) st_completer_reset_source(&r->comp);
@@ -917,8 +927,13 @@ bool st_router_timeout(st_router *r, int64_t now)
 
 bool st_router_tick(st_router *r, int64_t now)
 {
+    return st_router_tick_mono(r, now, now);
+}
+
+bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
+{
     bool ok = true;
-    if (st_selector_on_tick(&r->sel, now)) st_pipeline_note_switch(r->ps, now);
+    if (st_selector_on_tick(&r->sel, mono)) st_pipeline_note_switch(r->ps, now);
     size_t in = 0;
     bool has_in = input_of(r, &in);
     if (has_in != r->ps->has_active_input || (has_in && in != r->ps->active_input)) {
@@ -980,6 +995,8 @@ bool st_router_tick(st_router *r, int64_t now)
         ok = false;
     }
     r->ps->sky_position = st_sky_position_source(&r->sky);
+    r->ps->has_msm_station_id = r->sky.has_msm_station_id && !st_sky_mixed_station_ids(&r->sky);
+    r->ps->msm_station_id = r->sky.msm_station_id;
     r->ps->has_autonomous = st_sky_autonomous_view(&r->sky, now, &r->ps->autonomous_position);
     sync(r);
     return ok;

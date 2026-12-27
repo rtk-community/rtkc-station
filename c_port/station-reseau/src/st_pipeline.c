@@ -64,7 +64,7 @@ void st_processor_free(st_processor *p)
     free(p);
 }
 
-bool st_processor_observations_recent(const st_processor *p, int64_t now) { return now - p->last_obs_ms <= 3000; }
+bool st_processor_observations_recent(const st_processor *p, int64_t now) { return now >= p->last_obs_ms && now - p->last_obs_ms <= 3000; }
 
 void st_processor_set_input(st_processor *p, size_t k) { p->input = (uint16_t)(k & 0x0fff); }
 
@@ -319,7 +319,15 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
 size_t st_processor_tick(st_processor *p, int64_t now, st_proc_status *st, st_out_frame out[3])
 {
     const st_station_rewrite *r = p->rewrite;
-    if (!r || now - p->last_obs_ms > 3000) return 0;
+    if (!r || !st_processor_observations_recent(p, now)) return 0;
+    /* Après un recul, attendre une observation de la nouvelle période, puis
+     * ne pas garder des dates futures qui bloqueraient le prochain envoi. */
+    if (p->last_inject_pos_ms > now) p->last_inject_pos_ms = NEVER;
+    if (p->last_inject_1033_ms > now) p->last_inject_1033_ms = NEVER;
+    if (p->last_inject_1230_ms > now) p->last_inject_1230_ms = NEVER;
+    if (p->last_receiver_pos_ms > now) p->last_receiver_pos_ms = NEVER;
+    if (p->last_receiver_1033_ms > now) p->last_receiver_1033_ms = NEVER;
+    if (p->last_receiver_1230_ms > now) p->last_receiver_1230_ms = NEVER;
     uint64_t every = r->inject_every_s ? r->inject_every_s : 1;
     int64_t period = (int64_t)(every * 1000u), quiet = period * 3 / 2;
     uint16_t id;

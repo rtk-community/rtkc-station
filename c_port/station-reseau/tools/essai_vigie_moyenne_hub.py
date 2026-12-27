@@ -97,6 +97,10 @@ class Station:
             texte += HUB.format(h=hub_port)
         (self.dir / 'station.toml').write_text(texte)
         env = dict(os.environ, STATION_BASE_DIR=str(self.dir), RUST_LOG='warn')
+        for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
+                         ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
+            (self.dir / nom).mkdir(parents=True, exist_ok=True)
+            env[cle] = str(self.dir / nom)
         self.log = open(self.dir / 'station.log', 'wb')
         self.proc = subprocess.Popen(ENVELOPPE + [binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir, env=env,
                                      stdout=self.log, stderr=subprocess.STDOUT)
@@ -114,6 +118,9 @@ class Station:
         s, h, _ = jrequete(self.url + '/api/login', 'POST', {'password': MOT_DE_PASSE})
         self.biscuit = {'cookie': (h.get('Set-Cookie') or h.get('set-cookie') or '').split(';')[0]}
         ok(s == 200 and self.biscuit['cookie'], 'Station : connexion, biscuit de session reçu')
+
+        s, _, _ = jrequete(self.url + '/api/login/local', 'POST', {'required': True}, self.biscuit)
+        ok(s == 200, 'Station : mot de passe local requis')
 
     def moyenne(self, corps=None, connecte=True):
         if corps is None:

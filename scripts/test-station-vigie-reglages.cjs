@@ -71,7 +71,7 @@ class Station {
     await this.attendre();
   }
   demarrer() {
-    const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
+    const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, env: require('./vigie-environnement.cjs')(this.dir), stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
     this.proc = p;
     p.on('exit', (code) => { if (!this.fin && code === 76) this.demarrer(); });
   }
@@ -187,9 +187,12 @@ async function navigateur() {
 async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
   const ctx = await nav.newContext({ viewport: { width: largeur, height: 900 }, locale: langue === 'fr' ? 'fr-FR' : 'en-GB', timezoneId: 'Europe/Paris', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
-  const [nom, val] = st.cookie.split('=');
-  await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
+  if (st.cookie) {
+    const [nom, val] = st.cookie.split('=');
+    await ctx.addCookies([{ name: nom, value: val, url: st.url }]);
+  }
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   pr.fautes = [];
   pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text()); });
   pr.on('pageerror', (e) => pr.fautes.push('erreur de script : ' + e.message));
@@ -232,7 +235,9 @@ async function affichage(nav, st, page) {
       eq((await b.locator('main h1').innerText()).trim(), TITRES[page][i], `${page} (${langue}, ${largeur} px) : titre`);
       const large = await pr.evaluate(() => document.documentElement.scrollWidth);
       ok(large <= largeur, `${page} (${langue}, ${largeur} px) : rien ne dépasse de l'écran (${large} px)`);
-      ok((await b.locator('main').innerHTML()).includes('<!-- vigie:ajouts -->'), `${page} (${langue}) : partie ajoutée après <!-- vigie:ajouts -->`);
+      // Données n'a plus de volet Message ajouté sous la page.
+      eq((await b.locator('main').innerHTML()).includes('<!-- vigie:ajouts -->'), page !== 'reglages-donnees.html',
+        page + ' (' + langue + ') : repère réservé aux parties ajoutées');
       // Interrupteurs au curseur de la maquette (pas de « main »).
       eq(await b.locator('[role=switch]').evaluateAll((l) => l.filter((e) => getComputedStyle(e).cursor === 'pointer').length), 0,
         `${page} (${langue}, ${largeur} px) : interrupteurs sans curseur « main », comme la maquette`);
@@ -257,7 +262,7 @@ async function retenir(pr, chemin, clic) {
 }
 
 async function brouillons(pr, b, k) {
-  const titre = b.locator('main div.ph'), message = b.locator('main [role=status]').first();
+  const titre = b.locator('main div.ph'), message = b.locator('main [role=status]:not(:empty)');
   const point = b.locator('[data-form="sortie"] [data-f="mountpoint"]');
   await b.locator('[data-edit]').first().click();
   await point.fill('ESSAI3');
@@ -303,6 +308,7 @@ async function premierEnregistrement(nav, st) {
     const pr = await ouvrir(nav, st, { largeur, langue });
     const set = await st.lire('/api/settings'), envois = [];
     const q = set.pipelines.filter(x => !x.derived)[rang];
+    q.station = { ...q.station, has_position: rang === 1 };
     q.outputs = q.outputs.filter(x => x.kind !== 'file' && x.kind !== 'rinex').map((x, index) => ({ ...x, index }));
     await pr.route('**/api/**', r => {
       const req = r.request(), chemin = new URL(req.url()).pathname;
@@ -330,8 +336,8 @@ async function premierEnregistrement(nav, st) {
     await sauver.click();
     await b.getByText(langue === 'fr' ? 'fichiers RINEX' : 'RINEX files', { exact: true }).waitFor();
     eq(envois, [['POST', '/api/settings/apply', { change: {
-      op: 'recording_set', pipeline: q.id, kind: 'rinex', version: '4.02', period: 'hourly',
-      interval_s: 1, keep_days: 30, gzip: true, hatanaka: false, marker: null, dir: null, push: null
+      op: 'recording_set', pipeline: q.id, kind: 'rinex', version: rang ? '4.02' : '3.04', period: rang ? 'hourly' : 'daily',
+      interval_s: rang ? 1 : 30, keep_days: 30, gzip: true, hatanaka: false, marker: null, dir: null, push: null
     } }]], page + ' : un seul ajout avec les valeurs proposées et le bon récepteur');
     eq(await preparer.count(), 0, page + ' : aucun ajout proposé pour un enregistrement existant');
     await sansFaute(pr, page + ' premier enregistrement');
@@ -378,7 +384,7 @@ async function messagesRtcm(nav, st) {
   ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'RTCM : pas de débordement à 390 px');
   await form.locator('[data-f="name"]').fill('Essai');
   eq(await enregistrer(2), [sorties[2].keep_types, sorties[2].drop_types], 'RTCM : ordre et doublons inchangés si on renomme');
-  ok((await b.locator('[role=status]').first().innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
+  ok((await b.locator('main .save [role=status]').innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');
   await modifier(2).click();
   await caseDe(1005).check();
   ok(!(await caseDe(1006).isChecked()) && await caseDe(4089).isChecked(), 'RTCM : aucune autre case ne change');
@@ -492,9 +498,15 @@ async function pageRecepteur(nav, st, page) {
 async function positionConfirmee(pr, st, page, id) {
   const lue = async () => { const p = (await st.lire('/api/position')).pipelines.find((x) => x.id === id); return [p.llh, p.frame, p.origin]; };
   const dlg = pr.locator('dialog.voile');
-  for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, 0,0000 m en hauteur/]]) {
+  for (const [lat, repere, attendu] of [['47,5', 'ITRF2020', /c'est la première/], ['47,50001', '', /Écart : 1,1118 m à l'horizontale, \+0,0000 m en hauteur/]]) {
     const b = await aller(pr, st, page), pid = st.proc.pid, avant = await lue();
     for (const [c, v] of [['lat', lat], ['lon', '-1,25'], ['h', '80,5'], ['frame', repere]]) await b.locator(`[data-form="position"] [data-f="${c}"]`).fill(v);
+    const identifiant = b.locator('[data-form="position"] [data-f="station_id"]');
+    if (await identifiant.count()) {
+      const q = (await st.lire('/api/settings')).pipelines.find(x => x.id === id);
+      eq(q.station.station_id, null, 'première position : identifiant exigé avant création de la table');
+      await identifiant.fill('12');
+    }
     await b.locator('[data-ra="position"]').click();
     await dlg.waitFor();
     ok(attendu.test(await dlg.innerText()), `${page} : confirmation de la position (${lat})`);
@@ -505,7 +517,52 @@ async function positionConfirmee(pr, st, page, id) {
   }
 }
 
+// Vue locale sans session. Les deux canaux masqués et leurs envois restent
+// dans le navigateur. Le banc reglages-demarrage.c vérifie la relecture du fichier.
+async function canauxMasques(nav, st) {
+  const local = { url: st.url };
+  const pr = await ouvrir(nav, local);
+  try {
+    const set = (await st.http('GET', '/api/settings', undefined, { session: false })).j;
+    const c = { telegram_chat_id_masked: true, telegram_token: true, email_user_masked: true, email_password: true,
+      email_to: 'a@essai.invalid', email_from: 'de@essai.invalid', email_smtp: 'smtp://127.0.0.1:9', quiet_s: 300, resolved: true, min_level: 'warning' };
+    set.notify = { channels: c };
+    await pr.route('**/api/settings', r => r.fulfill({ json: set }));
+    const envois = [];
+    await pr.route('**/api/settings/apply', r => {
+      const ch = r.request().postDataJSON().change;
+      envois.push(ch);
+      c.telegram_chat_id_masked = !!ch.keep_telegram_chat_id;
+      c.email_user_masked = !!ch.keep_email_user;
+      c.quiet_s = ch.quiet_s;
+      return r.fulfill({ json: { applied: true, what: 'alertes' } });
+    });
+    const soumettre = async (nom, valeur, vider) => {
+      const b = await aller(pr, local, 'reglages-station.html');
+      const el = b.locator(nom);
+      if (vider) eq(await el.inputValue(), '', 'Station : identifiant masqué sans session');
+      await el.fill(valeur);
+      if (vider) await el.fill('');
+      const avant = envois.length;
+      await b.locator('[data-ra="canaux"]').click();
+      await b.locator('[data-message="canaux"]').filter({ hasText: /Enregistré|Rien|Aucun/ }).waitFor();
+      eq(envois.length, avant + 1, 'Station : une modification envoyée depuis la vue locale');
+      return envois[avant];
+    };
+    const delai = await soumettre('[data-k="n:quiet_s"]', '45', false);
+    ok(delai.keep_telegram_chat_id && delai.keep_email_user, 'Station : champs masqués intacts après modification du délai');
+    const tg = await soumettre('[data-form="canaux"] [data-f="telegram_chat_id"]', '123456', true);
+    eq([tg.telegram_chat_id, tg.keep_telegram_chat_id, tg.keep_email_user], [null, undefined, true],
+      'Station : retrait de Telegram seul sans session');
+    const mail = await soumettre('[data-form="canaux"] [data-f="email_user"]', 'a@essai.invalid', true);
+    eq([mail.email_user, mail.keep_email_user, mail.email_to], [null, undefined, c.email_to],
+      'Station : retrait du compte SMTP seul sans session');
+    await sansFaute(pr, 'Alertes locales');
+  } finally { await pr.ctx.close(); }
+}
+
 async function pageStation(nav, st) {
+  await canauxMasques(nav, st);
   const pr = await ouvrir(nav, st);
   let b = await aller(pr, st, 'reglages-station.html');
   const set = await st.lire('/api/settings');
@@ -627,7 +684,7 @@ async function brouillonDonnees(pr, st, initial) {
   ok(bloque, 'Données : second envoi bloqué pendant le premier');
   ok(await duree.evaluate(champ => champ === document.activeElement), 'Données : la durée conserve le focus');
   ok((await message.innerText()).includes('restent à enregistrer'), 'Données : aucune annonce de succès pour la nouvelle saisie');
-  const compteur = b.locator('main .save > span');
+  const compteur = b.locator('main .save > div > span');
   eq(await compteur.innerText(), '2 changements à enregistrer.', 'Données : les deux saisies restent à enregistrer après relecture');
   await sauver.click();
   await message.filter({ hasText: 'Enregistré.' }).waitFor();
@@ -710,6 +767,7 @@ async function pageAvance(nav, st, a) {
   const ancien = await appliquer({ ...v1, version: 1 });
   ok(ancien.s >= 200 && ancien.s < 300, 'Sauvegardes : fichier de version 1 accepté (' + ancien.s + ')');
   await st.relance(pid);
+  eq((await st.http('POST', '/api/login/local', { required: true })).s, 200, 'Sauvegardes : mot de passe exigé aussi en local');
   // CSRF et session. Garde existante de la Station (st_origin_allowed) : Origin d'un autre site, ou requête
   // marquée « cross-site » par le navigateur, refusée ; sans Origin ni Sec-Fetch-Site (client hors navigateur)
   // la session reste exigée.
@@ -899,7 +957,7 @@ async function master(nav, a) {
   } finally { st.arreter(); st.nettoyer(); }
 }
 
-(async () => {
+if (require.main === module) (async () => {
   const a = args();
   const nav = await navigateur();
   try {
@@ -927,3 +985,5 @@ async function master(nav, a) {
     console.log(`${a.page} : ${n} vérifications, tout est bon`);
   } finally { await nav.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });
+
+module.exports = { FauxHub, Station, ouvrir, aller, navigateur, saisir };

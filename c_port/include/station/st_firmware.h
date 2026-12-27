@@ -79,6 +79,7 @@ typedef struct {
     st_fw_ident before;
     bool has_ready;
     uint64_t ready_ms;
+    bool command_started;
     uint64_t bytes_sent, send_ms;
     bool has_after;
     st_fw_ident after;

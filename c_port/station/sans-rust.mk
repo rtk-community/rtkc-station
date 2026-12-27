@@ -49,7 +49,7 @@ station-c-un: $(STC_CIBLES)
 	  echo "== $$t --c-seul"; \
 	  case $$t in \
 	    test_station_rinex) env TMPDIR=$(STC_TMP) $(SRXENV) $(STC_LANCE) $(BUILD)/$$t -q --c-seul ;; \
-	    test_station_diag) env TMPDIR=$(STC_TMP) $(SDENV) $(SDMESURE) $(STC_LANCE) $(BUILD)/$$t -q --c-seul ;; \
+	    test_station_diag) env TMPDIR=$(STC_TMP) SD_AGENTS_CAS=0 $(SDENV) $(SDMESURE) $(STC_LANCE) $(BUILD)/$$t -q --c-seul ;; \
 	    *) env TMPDIR=$(STC_TMP) $(STC_LANCE) $(BUILD)/$$t -q --c-seul ;; \
 	  esac; \
 	done

@@ -3,7 +3,7 @@
 //   --vigie DOSSIER --pages PAGES.JS : réponses de la Station simulées, aucun réseau. Chaque élément de
 //     l'aperçu, chaque bouton et ce qu'il envoie, chaque refus en français et en anglais, 1440 et 390 px,
 //     clair et sombre (essais 20, 21 et 24). Lancé par « make test-station-reseau ».
-//   --station URL --mdp MOT [--neuve] --fichiers DOSSIER : vraie Station sur 127.0.0.1, relancée quand elle
+//   --station URL [--neuve] --fichiers DOSSIER : vraie Station sur 127.0.0.1, relancée quand elle
 //     s'arrête (essais 19, 20 et 22). Lancé par c_port/station-reseau/tools/essai_vigie_restauration.py.
 // Données inventées. --captures DOSSIER : garde les images.
 'use strict';
@@ -14,8 +14,8 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
 
 const arg = (n) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : null; };
 const VIGIE = arg('vigie'), PAGES = arg('pages'), STATION = arg('station'), CAPTURES = arg('captures');
-if (!(VIGIE && PAGES) && !(STATION && new URL(STATION).hostname === '127.0.0.1' && arg('mdp') && arg('fichiers'))) {
-  console.error('usage : --vigie DOSSIER --pages PAGES.JS | --station http://127.0.0.1:PORT --mdp MOT --fichiers DOSSIER [--neuve]');
+if (!(VIGIE && PAGES) && !(STATION && new URL(STATION).hostname === '127.0.0.1' && arg('fichiers'))) {
+  console.error('usage : --vigie DOSSIER --pages PAGES.JS | --station http://127.0.0.1:PORT --fichiers DOSSIER [--neuve]');
   process.exit(2);
 }
 const BASE = STATION || 'http://127.0.0.1:9', R = '/api/vigie/restauration';
@@ -53,21 +53,22 @@ const SANS_POSITION = { ...RTKBASE, apercu: 'e4', envoi: 'sans', repris: [RTKBAS
 async function simuler(nav, { langue = 'fr', ecran = { width: 1440, height: 900 }, theme = 'dark', neuve = false, page } = {}, geste) {
   const ctx = await nav.newContext({ viewport: ecran, locale: langue, timezoneId: 'Europe/Paris' });
   const s = { apercu: COMPLET, refus: {}, envois: [], redemarre: false }, fautes = [];
-  const nom = page || (neuve ? 'mise-en-route.html' : 'systeme-sauvegardes.html');
+  const nom = page || 'systeme-sauvegardes.html';
   const quoi = nom + ' (' + langue + ', ' + ecran.width + ' px, ' + theme + ')';
   try {
     await ctx.addInitScript((x) => { localStorage.setItem('rtkc.lang', x[0]); localStorage.setItem('rtkc.theme', x[1]); }, [langue, theme]);
     const pr = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(pr);
     pr.setDefaultTimeout(5000);
     pr.on('pageerror', (e) => fautes.push(e.message));
     pr.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) fautes.push(m.text()); });
-    const lire = { '/api/login': { configured: true, logged_in: true, origine: false }, '/api/vigie': { pipelines: [{ id: 'base', label: 'Base' }], max_receivers: 4 },
+    const lire = { '/api/login': { configured: true, logged_in: true, origine: false }, '/api/vigie': { demarrage: { masque: false }, pipelines: neuve ? [] : [{ id: 'base', label: 'Base' }], max_receivers: 4 },
       '/api/settings': { station: { name: 'Essai' }, pipelines: [], journal: [], ports: [], copies: [{ name: 'station.toml.20261220-120000', size: 1234 }] },
-      '/api/backup': { configured: false }, [R]: { dernier_ms: null }, '/api/setup/ports': { ports: [] } };
+      '/api/backup': { configured: false }, [R]: { dernier_ms: null } };
     await ctx.route('**/*', async (r) => {
       const q = r.request(), u = new URL(q.url());
       if (u.origin !== BASE) return r.abort();
-      if (u.pathname === '/api/status') return r.fulfill({ json: neuve && !s.redemarre ? { setup: true } : { name: 'Essai', logged_in: true, uptime_s: s.redemarre ? 0 : 9999, pipelines: [] } });
+      if (u.pathname === '/api/status') return r.fulfill({ json: { name: 'Essai', logged_in: true, uptime_s: s.redemarre ? 0 : 9999, pipelines: [] } });
       if (u.pathname.startsWith('/api/')) {
         if (q.method() === 'GET') return r.fulfill({ json: lire[u.pathname] || {} });
         s.envois.push([u.pathname, q.postDataJSON()]);
@@ -103,7 +104,7 @@ async function boutons(nav) {
     await ouvrir(COMPLET);
     let t = await texte(main);
     for (const x of ['Vérifiez avant de restaurer', 'Fichier de la Station du 20 déc. 2026. Rien n\'a encore changé. Rien à compléter.', 'Base du Verger', '46,500000000° · 2,500000000°', '210,0000 m', '1,2500 m', 'RGF93 v2b', 'TRM57971.00 NONE',
-      'u-blox ZED-F9P · 115200', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
+      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
       'deux bases sous le même nom faussent les rovers', 'environ 20 s sans diffusion']) ok(t.includes(x), '20 aperçu Station : « ' + x + ' »');
     eq(await main.locator('section.p h2').allInnerTexts(), ['Repris', 'Non repris'], '20 rien à compléter : la carte disparaît');
     ok(await main.locator('section.p').first().evaluate((e) => e.classList.contains('c12')), '20 rien à compléter : « Repris » prend toute la largeur');
@@ -238,7 +239,7 @@ const REFUS = {
   origine_locale: ['Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.', 'You can sign in from the Station\'s local network only. Sign in from there, then change the page password.'],
   login_locked: ['Trop d\'essais. Attendez un peu, puis réessayez.', 'Too many attempts. Wait a little, then try again.'],
   login_required: ['Connectez-vous d\'abord.', 'Log in first.'],
-  login_setup_required: ['Choisissez d\'abord le mot de passe de cette page.', 'First choose the password of this page.'],
+  login_setup_required: ['Accès à distance : choisissez d\'abord un mot de passe depuis le réseau local', 'Remote access: choose a password on the local network first'],
   origin_refused: ['Demande refusée. Ouvrez la page par l\'adresse de la Station, puis recommencez.', 'Request refused. Open the page at the Station\'s address, then try again.'],
   restart_pending: ['Un changement vient d\'être enregistré. Attendez le redémarrage, puis recommencez.', 'A change has just been saved. Wait for the restart, then try again.'],
   code_inconnu_essai: ['La Station n\'a pas pu répondre. Rien n\'a changé.', 'The Station could not answer. Nothing has changed.'],
@@ -288,7 +289,7 @@ async function refus(nav) {
     s.refus[R + '/apercu'] = { code: 'fichier_plus_recent', version: '2.0', ici: '1.0' };
     await donner();
     await dlg.waitFor();
-    eq(await dlg.locator('a').count(), 0, '21 Station neuve : pas de lien vers une page qui n\'existe pas encore');
+    eq(await dlg.locator('a').getAttribute('href'), 'systeme-maj.html', '21 Station neuve : mises à jour accessibles dès le départ');
   });
 }
 
@@ -311,12 +312,11 @@ async function mises(nav) {
         if (CAPTURES) await pr.screenshot({ path: path.join(CAPTURES, nom + '-' + vue + '.png'), fullPage: true });
       };
       if (neuve) {
-        eq([await texte(main.locator('#neuf')), await texte(main.locator('#fichier'))], langue === 'fr' ?
-          ['Commencer à neuf Récepteur, position, puis caster : trois étapes.', 'J\'ai déjà un fichier de réglages Fichier de la Station ou settings.conf de RTKBase. Vous vérifiez avant de restaurer.'] :
-          ['Start from scratch Receiver, position, then caster: three steps.', 'I already have a settings file Station file or RTKBase settings.conf. You check before restoring.'], '24 ' + quoi + ' : deux départs');
+        ok(await main.locator('#garderFichier').isVisible(), '24 ' + quoi + ' : téléchargement proposé');
+        ok(await main.locator('#choisirFichier').isVisible(), '24 ' + quoi + ' : restauration proposée');
         ok(!/undefined/.test(await main.innerHTML()), '24 ' + quoi + ' : icônes présentes');
-        const [choix] = await Promise.all([pr.waitForEvent('filechooser'), main.locator('#fichier').click()]);
-        ok(choix, '24 ' + quoi + ' : le second départ ouvre directement le choix du fichier');
+        const [choix] = await Promise.all([pr.waitForEvent('filechooser'), main.locator('#choisirFichier').click()]);
+        ok(choix, '24 ' + quoi + ' : choix direct du fichier');
       } else {
         const inter = main.locator('#avecMdp');
         eq(await inter.getAttribute('aria-pressed'), 'true', '19 ' + quoi + ' : mots de passe inclus à l\'ouverture');
@@ -347,7 +347,7 @@ async function mises(nav) {
 
 // ---- 19, 20 et 22 contre la vraie Station
 async function reel(nav) {
-  const mdp = arg('mdp'), dossier = arg('fichiers'), neuve = process.argv.includes('--neuve');
+  const mdp = 'essai-de-restauration-2026', dossier = arg('fichiers'), neuve = process.argv.includes('--neuve');
   const etat = () => {
     const d = arg('dossier'), r = {};
     for (const nom of fs.readdirSync(d, { recursive: true }).sort()) {
@@ -358,7 +358,9 @@ async function reel(nav) {
   };
   const ctx = await nav.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).origin === BASE ? r.continue() : r.abort()));
-  const pr = await ctx.newPage(), fautes = [];
+  const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
+  const fautes = [];
   pr.setDefaultTimeout(30000);
   pr.on('pageerror', (e) => fautes.push(e.message));
   pr.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text())) fautes.push(m.text()); });
@@ -368,10 +370,10 @@ async function reel(nav) {
   if (neuve) {
     const nom = arg('neuve-fichier'), base = arg('nom');
     await pr.goto(BASE + '/');
-    await bloc.locator('#sm-dlg').waitFor();
-    ok((await texte(bloc.locator('#sm-dlg'))).includes('« admin »'), '22 ' + nom + ' : Station neuve, le mot de passe est dit');
-    await entrer();
-    const [choix] = await Promise.all([pr.waitForEvent('filechooser'), main.locator('#fichier').click()]);
+    await main.locator('.demarrage a[href^="systeme-sauvegardes.html"]').click();
+    await main.locator('#choisirFichier').waitFor();
+    eq(await bloc.locator('#sm-dlg').count(), 0, '22 ' + nom + ' : accès direct en local');
+    const [choix] = await Promise.all([pr.waitForEvent('filechooser'), main.locator('#choisirFichier').click()]);
     const avant = etat();
     await choix.setFiles(path.join(dossier, nom));
     await main.locator('.save').waitFor();
@@ -387,7 +389,11 @@ async function reel(nav) {
     await pr.goto(BASE + '/vigie/systeme-sauvegardes.html');
     await main.locator('#garderFichier').waitFor();
     eq(await main.locator('#avecMdp').getAttribute('aria-pressed'), 'true', '19 mots de passe inclus au départ');
-    // Sans session : la connexion est demandée, puis le fichier arrive.
+    // Avec le mot de passe demandé en local, le téléchargement nécessite une connexion.
+    eq((await ctx.request.post(BASE + '/api/login/setup', { data: { password: mdp } })).status(), 200, '19 connexion en local');
+    eq((await ctx.request.post(BASE + '/api/login/local', { data: { required: true } })).status(), 200, '19 mot de passe local requis');
+    eq((await ctx.request.post(BASE + '/api/logout', { data: {} })).status(), 200, '19 fin de session');
+    await pr.reload();
     const [avec] = await Promise.all([pr.waitForEvent('download'), main.locator('#garderFichier').click().then(entrer)]);
     ok(/\.json$/.test(avec.suggestedFilename()), '19 nom du fichier : ' + avec.suggestedFilename());
     await avec.saveAs(path.join(dossier, 'station.json'));

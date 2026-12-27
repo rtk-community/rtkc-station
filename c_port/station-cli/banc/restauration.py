@@ -4,13 +4,13 @@
 
   R2.  aucun export ne change secrets/ ni ne laisse un fichier de réglages, dossier temporaire compris ;
   R3.  chaque clé *_file et *_env de st_config.c est classée ;
-  R4.  accès : session, origine, méthode, no-store ; mêmes gardes pour l'assistant ;
+  R4.  accès : session, origine, méthode, no-store ; mêmes gardes dès le premier démarrage ;
   R9.  un mot de passe laissé vide : la Station démarre, cette sortie est éteinte, l'autre envoie, un nouvel
        export marche ; seule alerte ntfy et SNMP sans valeur : la Station démarre ;
   R10. sans envoyer : aucune connexion au caster ni au hub ; avec : connexions reçues ; sans réponse : 422 ;
   R11. coupure par SIGKILL juste après la réponse, réglages de la page repris au démarrage ;
-  R12. Station neuve : ui-password identique, « admin » ouvre la page, rappel présent ; autre mot de passe
-       gardé ; station.toml apparu entre-temps : jamais remplacé ;
+  R12. Station neuve : aucun mot de passe créé, accès direct sur le réseau local ; mot de passe choisi
+       gardé ; station.toml modifié entre-temps : jamais remplacé ;
   R13. deux restaurations de suite, puis retour à chacune des copies, avec tous les mots de passe ;
   R14. ttyS* sans matériel absent de la liste ;
   R15. RTKBase jusqu'au démarrage ; aucun avertissement de st_rtkbase.c sans code ;
@@ -177,7 +177,7 @@ class Recepteur:
 
 
 class Station:
-    """L'exécutable dans un dossier jetable, TMPDIR à lui ; assistant ou service selon ce qui s'y trouve."""
+    """L'exécutable dans un dossier jetable, TMPDIR et ports série fictifs à lui."""
 
     def __init__(self, racine, nom, config=None, secrets=None):
         self.d, self.tmp = os.path.join(racine, nom), os.path.join(racine, nom + '.tmp')
@@ -191,9 +191,18 @@ class Station:
             ecrire(f'{self.d}/secrets/{k}', v)
         self.p, self.ck = None, None
 
-    def lancer(self, mdp='admin', sys_dir=None):
+    def lancer(self, mdp=None, sys_dir=None, dev_dir=None):
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'RTKC_'))}
         e.update(STATION_LISTEN=f'127.0.0.1:{self.port}', HOME=self.d, TMPDIR=self.tmp, RUST_LOG='info', NOM_CASTER='CANARIvariable')
+        materiel = self.d + '.ports'
+        os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
+        for nom in ('by-id', 'by-path'):
+            os.makedirs(materiel + '/dev/serial/' + nom, exist_ok=True)
+        e.update(STATION_DEV_DIR=materiel + '/dev', STATION_SYS_DIR=materiel + '/sys',
+                 STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
+                 STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
+        if dev_dir:
+            e['STATION_DEV_DIR'] = dev_dir
         if sys_dir:
             e['STATION_SYS_DIR'] = sys_dir
         with open(f'{self.d}.log', 'ab') as f:
@@ -206,9 +215,15 @@ class Station:
             except OSError:
                 time.sleep(0.05)
         self.ck = None
-        st, j, t = self.req('POST', '/api/login', {'password': mdp})
-        self.ck = t.get('set-cookie', '').split(';')[0]
-        controle(f'connexion ({os.path.basename(self.d)})', st == 200, (st, j, self.journal()[-600:]))
+        if mdp is not None:
+            st, j, t = self.req('POST', '/api/login', {'password': mdp})
+            self.ck = t.get('set-cookie', '').split(';')[0]
+            controle(f'connexion ({os.path.basename(self.d)})', st == 200 and self.ck.startswith('rtkc_session='),
+                     (st, j, self.journal()[-600:]))
+        else:
+            st, j, t = self.req('GET', '/api/login')
+            controle(f'accès local sans cookie ({os.path.basename(self.d)})',
+                     st == 200 and j['local_access'] and j['logged_in'] and 'set-cookie' not in t, (st, j, self.journal()[-600:]))
         return self
 
     def journal(self):
@@ -225,6 +240,8 @@ class Station:
         if corps is not None:
             h.setdefault('Content-Type', 'application/json')
             corps = corps if isinstance(corps, bytes) else json.dumps(corps).encode()
+        if not session:
+            h['Forwarded'] = 'for=127.0.0.1'  # une demande relayée n'est jamais locale
         if session and self.ck:
             h['Cookie'] = self.ck
         c = http.client.HTTPConnection('127.0.0.1', self.port, timeout=60 * LENT)
@@ -302,8 +319,10 @@ def certificat(racine):
 
 
 def empreinte(racine):
-    """ui-password d'une Station neuve (« admin »), écrit par la Station elle-même."""
+    """Mot de passe choisi pour vérifier l'accès local sur une Station déjà réglée."""
     s = Station(racine, 'modele').lancer()
+    st, j, _ = s.req('POST', '/api/login/setup', {'password': 'motdepasse-du-banc'})
+    controle('mot de passe du modèle choisi', st == 200 and lire(s.pw), (st, j))
     s.fin()
     return lire(s.pw)
 
@@ -378,13 +397,17 @@ def en_service(racine, caster, hub):
 def neuves(racine, avec, sans, caster, hub):
     # R12, R10 (sans envoyer)
     s = Station(racine, 'neuve').lancer()
-    pw = lire(s.pw)
+    pw, initiale = lire(s.pw), lire(s.toml)
+    controle('R12 : configuration sans chaîne, aucun mot de passe', pw is None and initiale and b'pipeline' not in initiale)
+    vide, _ = s.export()
+    st, j = s.apercu(vide)
+    controle('R12 : restauration vide refusée dès le départ', st == 422 and 'aucun récepteur' in str(j), (st, j))
     for ch in ('/apercu', '/appliquer'):
-        controle('R4 : assistant sans session', s.req('POST', R + ch, {'file_b64': ''}, session=False)[0] == 401)
-        controle('R4 : assistant, autre origine', s.req('POST', R + ch, {'file_b64': ''}, Origin='http://piege.exemple.net')[0] == 403)
+        controle('R4 : Station neuve sans session', s.req('POST', R + ch, {'file_b64': ''}, session=False)[0] == 401)
+        controle('R4 : Station neuve, autre origine', s.req('POST', R + ch, {'file_b64': ''}, Origin='http://piege.exemple.net')[0] == 403)
     st, a = s.apercu(avec)
-    controle('R12 : aperçu', st == 200 and a['first_setup'] and not a['a_completer'] and a['envoi'] == 'choix', (st, a))
-    controle('R12 : rien d\'écrit avant le bouton', not os.path.exists(s.toml))
+    controle('R12 : aperçu', st == 200 and a['first_setup'] is False and not a['a_completer'] and a['envoi'] == 'choix', (st, a))
+    controle('R12 : rien d\'écrit avant le bouton', lire(s.toml) == initiale)
     n_c, n_h = len(caster.recu), len(hub.recu)
     st, j = s.appliquer(avec, envoyer=False)
     controle('R10 : sans envoyer', st == 200 and j['outputs_off'] and j['hub_off'], (st, j))
@@ -392,7 +415,9 @@ def neuves(racine, avec, sans, caster, hub):
     controle('R12 : ui-password identique', lire(s.pw) == pw)
     s.lancer()
     st, j, _ = s.req('GET', '/api/vigie/mots-de-passe')
-    controle('R12 : rappel du mot de passe', st == 200 and j['page']['origine'] is True, j)
+    controle('R12 : aucun rappel de mot de passe', st == 200 and j['page']['origine'] is False, j)
+    st, j = s.apercu(vide)
+    controle('R12 : restauration vide refusée sur une Station réglée', st == 422 and 'aucun récepteur' in str(j), (st, j))
     time.sleep(4 * LENT)
     controle('R10 : aucune connexion', (len(caster.recu), len(hub.recu)) == (n_c, n_h), (caster.recu[n_c:], hub.recu[n_h:]))
     # puis en service, avec envoi ; coupure franche juste après la réponse (R11)
@@ -414,10 +439,16 @@ def neuves(racine, avec, sans, caster, hub):
     controle('R13 : troisième restauration', st == 200, (st, j))
     s.arretee()
     copies = sorted(k for k in os.listdir(s.d) if k.startswith('station.toml.avant-'))
-    controle('R13 : deux copies', len(copies) == 2, copies)
+    neuves = [c for c in copies if lire(f'{s.d}/{c}') == initiale]
+    controle('R13 : état initial puis deux copies avec chaînes', (len(copies), len(neuves)) == (3, 1), copies)
     for c in copies:
         s.lancer()
+        avant = lire(s.toml)
         st, j, _ = s.req('POST', '/api/settings/apply', {'change': {'op': 'config_restore', 'name': c}})
+        if c in neuves:
+            controle('R13 : retour à zéro chaîne refusé', st == 422 and 'aucun récepteur' in str(j) and lire(s.toml) == avant, (st, j))
+            s.fin()
+            continue
         controle('R13 : copie remise', st == 202, (st, j))
         s.arretee()
         t = lire(s.toml).decode()
@@ -430,20 +461,20 @@ def neuves(racine, avec, sans, caster, hub):
                                  if isinstance(v, bytes) and not k.startswith('secrets') and not k.startswith('station.toml'))
     controle('R17 : aucun secret', 'CANARI' not in hors)
 
-    # Un autre mot de passe déjà là (station.toml perdu), et station.toml apparu entre-temps.
-    s = Station(racine, 'perdue', BASE, {'ui-password': pw}).lancer()
-    st, j, _ = s.req('POST', '/api/settings/apply', {'change': {'op': 'ui_password_set', 'password': 'motdepasse-du-banc', 'current': 'admin'}})
-    controle('R12 : mot de passe choisi', st in (200, 202), (st, j))
+    # Récepteur ajouté après l'aperçu : l'accord ne peut écraser cette nouvelle configuration.
+    s = Station(racine, 'perdue', BASE, {'ui-password': lire(f'{racine}/modele/secrets/ui-password')}).lancer('motdepasse-du-banc')
     s.fin()
     os.unlink(s.toml)
     pw = lire(s.pw)
     s.lancer('motdepasse-du-banc')
     st, a = s.apercu(avec)
-    ecrire(s.toml, '# posé entre-temps\n')
+    controle('R12 : aperçu avant ajout', st == 200, (st, a))
+    ecrire(s.toml, BASE + f'[api]\nlisten = "127.0.0.1:{s.port}"\n')
+    ajoutee = lire(s.toml)
     st, j, _ = s.req('POST', R + '/appliquer', {'file_b64': base64.b64encode(avec).decode(), 'apercu': a.get('apercu'), 'choix': {'envoyer': False}})
-    controle('R12 : station.toml apparu', st == 409 and j['code'] == 'existe' and lire(s.toml) == b'# pos\xc3\xa9 entre-temps\n', (st, j))
-    os.unlink(s.toml)
+    controle('R12 : ajout entre aperçu et accord', st == 409 and j['code'] == 'apercu_perime' and lire(s.toml) == ajoutee, (st, j))
     st, j = s.appliquer(avec, envoyer=False)
+    controle('R12 : nouveau consentement', st == 200, (st, j))
     s.arretee()
     s.lancer('motdepasse-du-banc')
     controle('R12 : autre mot de passe gardé', lire(s.pw) == pw)
@@ -511,15 +542,22 @@ def rtkbase(racine, caster):
 
 def ports(racine):
     """R14 : Linux crée toujours des ttyS ; ceux sans matériel ont le type 0."""
-    for typ, attendu in (('0', False), ('4', os.path.exists('/dev/ttyS0'))):
-        sysd = os.path.join(racine, 'sys' + typ)
+    for typ, attendu in (('0', False), ('4', True)):
+        sysd, dev = os.path.join(racine, 'sys' + typ), os.path.join(racine, 'dev' + typ)
         ecrire(f'{sysd}/class/tty/ttyS0/type', typ + '\n', 0o644)
-        s = Station(racine, 'ports' + typ).lancer(sys_dir=sysd)
-        st, j, _ = s.req('GET', '/api/setup/ports')
-        l = [p['path'] for p in (j if isinstance(j, list) else j.get('ports', []))]
-        controle(f'R14 : ttyS0 de type {typ}', st == 200 and ('/dev/ttyS0' in l) == attendu and
-                 not [p for p in l if p.startswith('/dev/ttyS') and p != '/dev/ttyS0'], (st, l))
-        s.fin()
+        ecrire(f'{sysd}/class/tty/console/active', 'tty1\n', 0o644)
+        os.mkdir(dev)
+        maitre, esclave = os.openpty()
+        try:
+            os.symlink(os.ttyname(esclave), f'{dev}/ttyS0')
+            s = Station(racine, 'ports' + typ).lancer(sys_dir=sysd, dev_dir=dev)
+            st, j, _ = s.req('GET', '/api/settings')
+            l = [p['path'] for p in (j if isinstance(j, list) else j.get('ports', []))]
+            controle(f'R14 : ttyS0 de type {typ}', st == 200 and l == ([f'{dev}/ttyS0'] if attendu else []), (st, l))
+            s.fin()
+        finally:
+            os.close(esclave)
+            os.close(maitre)
 
 
 def sources():

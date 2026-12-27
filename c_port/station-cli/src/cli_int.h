@@ -22,26 +22,12 @@ int cli_validate(const st_config *c, st_mode mode, st_err *e);
 
 /* `enrollment::run_with_attempts(config, invitation, edition, attempts)` : 0 ou -1 et err. */
 int st_cli_enroll(const char *config, const char *invitation, bool master, unsigned attempts, st_err *err);
-/* Signal d'arrêt reçu par l'assistant (0 : aucun) : relevé par st_cli_main après la libération. */
+/* Signal d'arrêt reçu par une doublure, relevé par st_cli_main après la libération. */
 extern int st_cli_term_signal;
-/* `setup::run` (add faux) ou `setup::run_add` : ne rend la main qu'en cas d'erreur (-1, err) ou
- * après l'enregistrement (0, sortie du programme). */
-int st_cli_setup(const char *config, const char *listen, bool master, bool add, st_err *err);
-/* L'assistant sans réseau : mot de passe et sessions (config et listen empruntés), puis une demande
- * jusqu'à sa réponse. Sert à st_cli_setup et aux essais. nullptr et err : rien n'a été écrit. */
-#include "station/st_api.h"
-typedef struct st_setup_app st_setup_app;
-[[nodiscard]] st_setup_app *st_setup_app_new(const char *config, const char *listen, bool master, bool add,
-                                             st_err *err);
-void st_setup_app_free(st_setup_app *a);
-void st_setup_app_handle(st_setup_app *a, const st_req *r, st_resp *out);
 
-/* Points d'entrée des essais et du fuzz : lecture d'une invitation et d'un journal de reprise
- * (0 lu, -1 refusé), requête à l'assistant (sans session : rien n'est écrit). */
+/* Lecture d'une invitation et d'un journal de reprise (0 lu, -1 refusé). */
 int st_cli_invitation_check(const char *t, size_t n);
 int st_cli_journal_check(const char *t, size_t n);
-int st_setup_request_check(bool add, const char *config, const char *method, const char *path, const char *ctype,
-                           const char *body, size_t n);
 
 /* ---- Récepteur (apply.rs, ubxcfg.rs) : st_rxapply.c, st_cli_rx.c ---------------------------- */
 #include <sys/types.h>
@@ -108,14 +94,15 @@ typedef struct {
     uint16_t missing[64];
     size_t n_missing;
     size_t rawx, sfrbx;
+    size_t satellites;
     bool ok;
 } st_rxreport;
 void st_rxreport_free(st_rxreport *r);
 /* `apply(link, model, cmds, expected, {ack_ms, verify_ms})` : 0, ou -1 et *err (errno). */
 int st_rx_apply(st_rxlink *io, st_rx_model m, const st_rxcmd *cmds, size_t n, const uint16_t *expected,
                 size_t ne, int64_t ack_ms, int64_t verify_ms, st_rxreport *rep, int *err);
-/* `holders(device)` : « nom (pid), … » ajouté à who (rien si personne). */
-void st_rx_holders(const char *device, ge_ds *who);
+/* Profil conseillé : arrêter la vérification à la première mesure décodée. */
+int st_rx_apply_checked(st_rxlink *io, st_rx_model m, const st_rxcmds *cmds, st_rxreport *rep, int *err);
 int64_t st_rx_now_ms(void);
 
 /* Commandes : code de sortie (0, 2, 3, 4, 5), ou -1 et err. */
@@ -137,7 +124,7 @@ int st_cli_sim_conversation(bool uni, int fd, const uint8_t *expected, size_t n)
 #include "station/st_ubxcfg.h"
 int st_cli_sim_next(st_ubx_sim *s, uint8_t *rx, size_t *rn, uint8_t **out, size_t *on, bool *valget, size_t *plen);
 
-/* Liaisons de l'assistant : port série (comme serialport 4.10 ; erreur : texte de nix), TCP avec
+/* Liaisons de maintenance : port série (comme serialport 4.10 ; erreur : texte de nix), TCP avec
  * délai (0, -1 et e, -2 délai dépassé ou arrêt demandé par cancel_fd lisible). */
 int st_rx_serial_open(const char *dev, uint32_t baud, int *fd, st_err *e);
 int st_rx_tcp_open(const char *target, int64_t timeout_ms, int cancel_fd, int *fd, st_err *e);
@@ -150,7 +137,7 @@ int st_rx_run_diff(st_rxlink *io, uint8_t *const *frames, const size_t *lens, si
                    st_err *e);
 struct event_base;
 
-/* ---- Récepteur depuis l'assistant (setup.rs : detect, survey, receiver) : st_rxsetup.c -------- */
+/* ---- Récepteur en maintenance (setup.rs : detect, survey, receiver) : st_rxsetup.c -------- */
 #include "station/st_hotplug.h"
 #include "station/st_setup.h"
 
@@ -191,14 +178,17 @@ typedef struct {
     char *model, *port, *backup;
     uint32_t rate_hz;
     bool persist, confirm;
+    bool save_only;
+    bool observed; /* renseigné par le service uniquement */
     bool has_uart_baud;
     uint32_t uart_baud;
     bool has_login, login_save;
     char *user, *password;
 } st_rxreq;
 void st_rxreq_free(st_rxreq *r);
+sj *st_rx_pending_list(const char *dir, const st_config *cfg);
 
-/* Opérations sur le récepteur d'un assistant (autonome ou maintenance de la station en service) :
+/* Opérations sur le récepteur en maintenance :
  * les attentes (lecture, envoi) tournent sur un fil ; done est appelé sur la boucle libevent avec
  * le statut HTTP et le corps JSON (pris). */
 typedef struct st_rxhost st_rxhost;
@@ -213,7 +203,7 @@ bool st_rxhost_busy(st_rxhost *h);
 void st_rxhost_survey_stop(st_rxhost *h);
 [[nodiscard]] bool st_rxhost_survey_start(st_rxhost *h, const st_setup_input *in, uint64_t seconds);
 void st_rxhost_survey_json(st_rxhost *h, ge_ds *out);
-/* `detect` ; `rx_preview` (op 0), `rx_apply` (1), `rx_restore` (2), garde déjà passée (code,
+/* `detect` ; `rx_preview` (op 0), `rx_apply` (1), `rx_restore` (2), `configure` (4), garde déjà passée (code,
  * port, confirmation, nom de sauvegarde). Faux : réponse immédiate dans *status, *body. Req pris. */
 [[nodiscard]] bool st_rxhost_detect(st_rxhost *h, st_setup_input *in, st_rxhost_done done, void *arg);
 [[nodiscard]] bool st_rxhost_receiver(st_rxhost *h, int op, st_rxreq *r, st_rxhost_done done, void *arg, int *status,

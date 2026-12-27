@@ -2,8 +2,8 @@
 // Interface Vigie de la Station C : onglet « Réglages », sous-onglet « Appairage ». Design : dessins
 // reglages-appairage.html (demande en attente), -debut (pas encore relié), -refuse (refusée), -relie
 // (reliée) ; générateur appairage.py. Une seule page : l'état affiché est celui de la Station.
-//   - Demande en cours : /api/vigie/reglages (pairing.flow : code, chaînes, temps restant ; avec une
-//     session) puis POST /api/pairing/poll toutes les 3 s (pending, refused, expired, done…).
+//   - Demande en cours : /api/vigie/reglages (pairing.flow : code, chaînes, temps restant,
+//     en accès local autorisé ou avec une session), puis POST /api/pairing/poll toutes les 3 s.
 //   - Ce que voit le hub : ce que la station envoie avec la demande (pairing.previews, calculé par
 //     la Station comme pour la vraie demande : position arrondie à 0,01°, récepteur, point de
 //     montage proposé), le nom et la version de la station. L'adresse vue par le hub n'est connue
@@ -16,7 +16,7 @@
 // /api/pairing/restart ; partie ajoutée : recherche du hub (GET /api/pairing/discover), options
 // d'une liaison (hub_set : télémétrie, mises à jour du récepteur), retrait (hub_remove), mises à
 // jour de la station par le hub (hub_station_updates).
-/* global Vigie, VR */
+/* global VigieVue, Vigie, VR */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -29,6 +29,7 @@
     viserRemplacement = location.hash === "#remplacement";
     if (viserRemplacement && redessiner) { redessiner(); }
   });
+  var echecDemande = null;
   var envoi = false; // le hub n'a pas encore confirmé la demande
   var T = {
     fr: {
@@ -43,7 +44,8 @@
       annuler: "Annuler la demande", ou: "Où en est la demande", ouEtait: "Où en était la demande", verifie: "vérifié toutes les 3 s",
       etapes: "Étapes de l'appairage", e1: "Demande envoyée", e2: "Code affiché des deux côtés", e3: "Accord de l'administrateur du hub", e4: "Réglages reçus, station relancée",
       fait: "fait :", enCoursE: "en cours :", aVenir: "à venir :", refuseE: "refusé :",
-      fermer: "Vous pouvez fermer cette page : la station garde la demande jusqu'à son expiration ; revenez ici pour la suivre.",
+      fermer: "Gardez cette page ouverte pour que la station reçoive la réponse du hub.",
+      remplacer: function (ids, url) { return "Remplacer la liaison de " + ids + " par celle de " + url + " ?"; },
       voit: "Ce que voit le hub", voitMeta: "envoyé avec la demande", station: "Station", base: "Base proposée", recepteur: "Récepteur", position: "Position approchée",
       logiciel: "Logiciel", adresseVue: "Adresse vue par le hub", inconnue: "inconnue (seul le hub la voit)", sansPos: "non envoyée (position non déclarée)",
       voitNote: "La position est arrondie à 0,01° (1 km environ). Aucun mot de passe n'est envoyé.",
@@ -88,7 +90,8 @@
       annuler: "Cancel the request", ou: "Request progress", ouEtait: "Where the request stood", verifie: "checked every 3 s",
       etapes: "Pairing steps", e1: "Request sent", e2: "Code shown on both sides", e3: "Hub administrator's approval", e4: "Settings received, station restarted",
       fait: "done:", enCoursE: "in progress:", aVenir: "to come:", refuseE: "refused:",
-      fermer: "You can close this page: the station keeps the request until it expires; come back here to follow it.",
+      fermer: "Keep this page open so the station can receive the hub’s reply.",
+      remplacer: function (ids, url) { return "Replace the link for " + ids + " with " + url + "?"; },
       voit: "What the hub sees", voitMeta: "sent with the request", station: "Station", base: "Proposed base", recepteur: "Receiver", position: "Approximate position",
       logiciel: "Software", adresseVue: "Address seen by the hub", inconnue: "unknown (only the hub sees it)", sansPos: "not sent (position not declared)",
       voitNote: "The position is rounded to 0.01° (about 1 km). No password is sent.",
@@ -209,6 +212,7 @@
 
   function contenu(lg, d, o) {
     var t = T[lg], s = etat(d), q = s.cible;
+    if (!q) { return VigieVue.sansRecepteur(lg, t.h1); }
     // L'index ouvre seulement le formulaire. Une demande en cours garde la priorité.
     if (viserRemplacement && !s.flow && !envoi) {
       var relie = q && q.hub_link ? q : s.rx.find(function (rx) { return rx.hub_link; });
@@ -251,8 +255,10 @@
         '<div style="padding:14px 16px;border-radius:12px;border:1px solid ' + VR.a("var(--err)", 40) + ";background:" + VR.a("var(--err)", 8) + ';margin-bottom:16px"><div style="font-weight:600;color:var(--errt);margin-bottom:4px">' +
         esc(s.vue === "refused" ? t.parAdmin : t.expTitre) + '</div><div style="font-size:14px;color:var(--ink);line-height:1.55">' + esc(s.vue === "refused" ? (motif ? t.motif(motif) : t.sansMotif) : t.expTxt) + "</div></div>" +
         VR.p(t.rienChange, "margin:0 0 14px;font-size:14px;color:var(--ink2);line-height:1.6") + '<div class="fg fg2">' +
-        VR.fd({ label: t.nomBase, value: (preview(s, q ? q.id : "").mountpoints || [])[0] || "", ro: true }) +
+        VR.fd({ label: t.nomBase, value: (preview(s, q ? q.id : "").mountpoints || [])[0] || "", ro: true, hint: t.nomBaseHint }) +
         VR.fd({ label: t.adresse, value: VR.val("ap:url", s.mem && s.mem.url ? hubHote(s.mem.url) : ""), k: "ap:url" }) + "</div>" +
+        (s.vue === "refused" ? '<p><a class="repere-lien" href="reglages-station.html">' +
+          (lg === "fr" ? "Vérifier le nom de la station et du récepteur" : "Check the station and receiver names") + "</a></p>" : "") +
         '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:18px">' + VR.btn(t.relancer, "retry", "pri", ' data-ra="relancer"') + VR.btn(t.abandonner, "x", "sec", ' data-ra="annuler"') + "</div>") +
         VR.card("c5", VR.panelHead("clock", t.ouEtait) + etapes(t, lg, [{ s: "fait", t: t.e1, h: hm(debut2, lg, true) }, { s: "fait", t: t.e2, h: hm(debut2, lg, true) }, { s: "refus", t: t.e3 }, { s: "", t: t.e4 }]) + code(t, flow.code, true));
     } else if (s.vue === "relie") {
@@ -282,7 +288,12 @@
         VR.card("c5", VR.panelHead("eye", t.comment) + etapes(t, lg, [{ s: envoi ? "attente" : "", t: t.envoyer }, { s: "", t: t.e2 }, { s: "", t: t.e3 }, { s: "", t: t.e4 }]) +
           VR.p(t.commentTxt, "margin:12px 0 0;font-size:13px;color:var(--mut);line-height:1.5"));
     }
-    var page = VR.ph(t.h1, t.sous, chip) + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
+    // La zone commune peut être dans un volet replié. Garder la tentative
+    // et la réponse visibles en tête de page jusqu'à la demande suivante.
+    var echec = echecDemande ? '<p class="p" role="alert">' +
+      esc((lg === "fr" ? "Demande non transmise à " : "Request not sent to ") + echecDemande.adresse + ". " +
+        VR.erreurTexte(lg, echecDemande.erreur)) + "</p>" : "";
+    var page = VR.ph(t.h1, t.sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
     return VR.inks(page) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d, s);
   }
 
@@ -321,6 +332,7 @@
   function brancher(main, d, o) {
     var lg = o.langue(), t = T[lg], s = etat(d);
     redessiner = o.rendre;
+    if (!s.cible) { return; }
     if (viserRemplacement) {
       viserRemplacement = false;
       var hote = main.querySelector('[data-k="ap:host"]');
@@ -352,21 +364,39 @@
     }
     if (poll && poll.state === "confirmation_pending" && dit !== "confirmation") { dit = "confirmation"; VR.annoncer(o, t.confirmation, ""); }
     if (!poll || poll.state !== "confirmation_pending") { dit = null; }
+    var remplacement = function (url, ids) {
+      var lies = ids.filter(function (id) {
+        return liaison(s, id) || s.rx.some(function (q) { return q.id === id && q.hub_link; });
+      });
+      if (!lies.length) { return false; }
+      return window.confirm(t.remplacer(lies.join(", "), url)) ? true : null;
+    };
     var demarrer = function (url, ids, remplacer) {
       if (envoi) { return; }
       envoi = true;
+      echecDemande = null;
       VR.ecrire(o, lg, "/api/pairing/start", { url: url, pipeline: ids[0], pipelines: ids, replace: !!remplacer }).then(function (r) {
         memo({ etat: "pending", url: url, pipelines: ids, code: r.code });
         versDebut = false;
         return o.rafraichir().then(function () { envoi = false; VR.annoncer(o, "", ""); });
-      }, function () { envoi = false; o.rendre(); });
+      }, function (e) {
+        envoi = false;
+        echecDemande = { adresse: hubHote(url).replace(/^.*@/, ""), erreur: e };
+        o.rendre();
+        var message = main.querySelector("p[role=alert]");
+        if (message) { message.scrollIntoView({ block: "center" }); }
+      });
     };
     on("relier", function (b) {
       var sec = b.closest("section"), host = (VR.val("ap:host", "") || (sec.querySelector('[data-k="ap:host"]') || {}).value || "").trim();
       var port = (VR.val("ap:port", "") || (sec.querySelector('[data-k="ap:port"]') || {}).value || "8443").trim();
       var ids = [s.cible.id];
       main.querySelectorAll("[data-avec]").forEach(function (c) { if (c.checked) { ids.push(c.getAttribute("data-avec")); } });
-      demarrer(host ? "https://" + host + (port ? ":" + port : "") : "", ids, false);
+      var url = host ? "https://" + host + (port ? ":" + port : "") : "";
+      if (envoi) { return; }
+      if (!url) { VR.annoncer(o, lg === "fr" ? "Indiquez l’adresse du hub." : "Enter the hub address.", "err"); return; }
+      var accord = remplacement(url, ids);
+      if (accord !== null) { demarrer(url, ids, accord); }
     });
     on("annuler", function () {
       VR.ecrire(o, lg, "/api/pairing/cancel", {}).then(function () { memo(null); o.rafraichir(); }, function () { o.rafraichir(); });
@@ -374,7 +404,11 @@
     on("relancer", function () {
       var m = souvenir() || {}, host = (VR.val("ap:url", "") || "").trim(), url = host ? "https://" + host : m.url || "";
       var ids = (s.flow && s.flow.pipelines) || [s.cible.id];
-      o.api("/api/pairing/cancel", { methode: "POST", corps: {} }).catch(function () { return null; }).then(function () { demarrer(url, ids, false); });
+      if (envoi) { return; }
+      if (!url) { VR.annoncer(o, lg === "fr" ? "Indiquez l’adresse du hub." : "Enter the hub address.", "err"); return; }
+      var accord = remplacement(url, ids);
+      if (accord === null) { return; }
+      o.api("/api/pairing/cancel", { methode: "POST", corps: {} }).catch(function () { return null; }).then(function () { demarrer(url, ids, accord); });
     });
     on("refaire", function () { var li = liaison(s, s.cible.id); demarrer(li ? "https://" + hubHote(li.url) : "", [s.cible.id], true); });
     on("autre", function () { memo(null); VR.brouillon["ap:rx"] = s.cible.id; VR.brouillon["ap:host"] = ""; versDebut = true; o.rendre(); });

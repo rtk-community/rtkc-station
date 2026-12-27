@@ -12,7 +12,7 @@
 #           firmware du Raspberry Pi est sauté ; réseau par une carte USB émulée).
 #
 # Attendu : page de la Station servie sur le port 8080, connexion avec les identifiants de la fiche
-# par SSH et au clavier sur l'écran (clavier français), page ouverte avec « admin »,
+# par SSH et au clavier sur l’écran (clavier français), Accueil ouvert sans connexion en local,
 # root et mauvais mot de passe refusés, nom rtkc-station.local annoncé, aucun service en échec, carte
 # agrandie, clés SSH et identifiant propres à la carte. Les journaux (console série, journal du
 # système) restent dans le dossier donné, même en cas d'échec.
@@ -84,13 +84,39 @@ qemu-system-aarch64 "${args[@]}" -display none -no-reboot \
   -serial "file:$J/console.txt" -monitor "unix:$T/moniteur,server,nowait" 2> "$J/qemu.txt" &
 QEMU_PID=$!
 
+# --- contrôles de la Station neuve : début ---
+accueil_local() {
+  local code
+  # La racine redirige vers l’Accueil. Le code final et le contenu doivent correspondre.
+  code="$(curl -sSL --noproxy '*' -m 20 -o "$J/page.html" -w '%{http_code}' http://127.0.0.1:18080/ 2>/dev/null)" || return 1
+  [ "$code" = 200 ] && grep -Fq 'src="accueil.js"' "$J/page.html"
+}
+lecture_locale() {
+  local code
+  code="$(curl -sS --noproxy '*' -m 60 -o /dev/null -w '%{http_code}' "http://127.0.0.1:18080/api/$1")" || return 1
+  [ "$code" = 200 ]
+}
+liste_visible() {
+  python3 -I -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    sys.exit(json.load(f).get("masque") is not False)' "$M/etc/rtkc-station/demarrage.json"
+}
+adresse_ecran() { grep -Fq "http://rtkc-station.local:8080" "$J/ecran.txt"; }
+interface_prete() { journal -o cat -u rtkc-station | grep -F "interface sur http://" >/dev/null; }
+# --- contrôles de la Station neuve : fin ---
+
 debut=$SECONDS; page=0
 while [ $((SECONDS - debut)) -lt "$DELAI" ] && kill -0 "$QEMU_PID" 2>/dev/null; do
-  if curl -fsSL --noproxy '*' -m 20 -o "$J/page.html" http://127.0.0.1:18080/ 2>/dev/null; then page=1; break; fi
+  if accueil_local; then page=1; break; fi
   sleep 5
 done
 echo "   page demandée pendant $((SECONDS - debut)) s"
-si '[ $page = 1 ] && grep -qi "<title>.*\(station\|mise en route\)" "$J/page.html"' "page de la Station servie sur le port 8080"
+si '[ $page = 1 ]' "Accueil de la Station servi sans connexion sur le port 8080"
+if [ "$page" = 1 ]; then
+  for route in status vigie settings; do
+    si 'lecture_locale "$route"' "/api/$route répond sans connexion en local"
+  done
+fi
 
 # Connexions avec les identifiants d'origine, dès ce premier démarrage.
 moniteur() { python3 -I -c 'import socket,sys,time
@@ -112,20 +138,17 @@ if [ $page = 1 ]; then
     qui="$(par_ssh "$COMPTE" "$MOT_DE_PASSE" 'id -un')"; [ -z "$qui" ] || break; sleep 10
   done
   si '[ "$qui" = "$COMPTE" ]' "SSH : $COMPTE se connecte avec le mot de passe de la fiche"
-  entree() { curl -s --noproxy '*' -m 60 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d "{\"password\":\"$1\"}" http://127.0.0.1:18080/api/login; }
-  si '[ "$(entree admin)" = 200 ]' "page : le mot de passe d'origine « admin » ouvre l'assistant"
-  si '[ "$(entree autre-mot-de-passe)" = 403 ]' "page : mauvais mot de passe refusé"
   si '[ "$(par_ssh "$COMPTE" "$MOT_DE_PASSE" "sudo -n true 2>/dev/null && echo libre; echo '"'$MOT_DE_PASSE'"' | sudo -S -p \"\" id -u")" = 0 ]' "sudo : permis, avec le mot de passe seulement"
   # L'écran se lit avant de s'y connecter : il n'est plus réaffiché une fois quelqu'un connecté, et
   # son texte est revu toutes les 15 s. Taille (« lignes colonnes »), puis texte de l'écran.
   for _ in $(seq 1 9); do
     par_ssh "$COMPTE" "$MOT_DE_PASSE" "echo '$MOT_DE_PASSE' | sudo -S -p '' sh -c 'stty -F /dev/tty1 size; cat /dev/vcs1'" \
       | { read -r _ colonnes; fold -w "${colonnes:-80}"; } > "$J/ecran.txt"
-    if grep -q "premier accès : admin" "$J/ecran.txt"; then break; fi
+    if adresse_ecran; then break; fi
     sleep 10
   done
-  si 'grep -q "premier accès : admin" "$J/ecran.txt"' "écran de connexion : mot de passe d'origine de la page affiché"
-  if ! grep -q "premier accès : admin" "$J/ecran.txt"; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
+  si 'adresse_ecran' "écran de connexion : adresse de la page affichée"
+  if ! adresse_ecran; then echo "   écran lu :"; sed 's/[[:space:]]*$//; /^$/d; s/^/   | /' "$J/ecran.txt"; fi
   # Au clavier : « basegnss », Entrée, « basegnss! », Entrée. Sur un clavier français, « a » est à la
   # place du « q » américain, « ! » à celle du « / ».
   # Le clavier USB émulé peut perdre une touche : trois essais, chacun avec les bons identifiants, et
@@ -171,7 +194,8 @@ echecs="$(awk '/systemd-logind.*Power key pressed/ { arret = 1 }
 si '[ -z "$echecs" ]' "aucun service en échec${echecs:+ :
 $echecs}"
 si 'journal -o cat UNIT=rtkc-pare-feu.service | grep -q "^Finished"' "pare-feu chargé"
-si 'journal -o cat -u rtkc-station | grep -q "assistant sur http"' "assistant de la Station prêt"
+si 'interface_prete' "interface de la Station prête"
+si 'liste_visible' "liste « Pour commencer » visible au premier démarrage"
 si '[ "$(df --output=size -BM "$M" | tail -n 1 | tr -dc 0-9)" -gt 6500 ]' "carte agrandie au premier démarrage"
 si '[ -s "$M/etc/ssh/ssh_host_ed25519_key" ] && [ -s "$M/etc/machine-id" ]' "clés SSH et identifiant tirés par cette carte"
 si 'python3 -I -c "import sys; sys.exit(b\"\x0crtkc-station\x05local\" not in open(sys.argv[1], \"rb\").read())" "$T/reseau.pcap"' "nom rtkc-station.local annoncé sur le réseau"

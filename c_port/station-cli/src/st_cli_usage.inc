@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* USAGE de crates/station/src/lib.rs, ligne par ligne (texte tel quel, `{bin}` remplacé à
- * l'écriture). */
+/* Aide d'origine de crates/station/src/lib.rs, sauf la ligne de --add-receiver.
+ * Le nom du programme est inséré à l'écriture. */
 static const char *const USAGE_LINES[] = {
     "usage : {bin} [--config <station.toml>] [--check | --add-receiver | --print-profile <récepteur> [--port <port>] [--persist] | --apply-profile <récepteur> [--device <chemin> | --tcp <hôte:port>] [--baud <débit>] [--port <port>] [--persist] [--yes] [--force] | --diff-profile <récepteur> [--device <chemin> | --tcp <hôte:port>] [--baud <débit>] [--port <port>] | --restore-profile <ubx-config-avant-….json> [--device <chemin> | --tcp <hôte:port>] [--baud <débit>] [--persist] [--yes] [--force] | --simulate-ublox <adresse:port> | --upgrade-firmware <fichier.suf|.pkg> [--device <chemin> | --tcp <hôte:port>] [--baud <débit>] [--expect-version <version>] [--yes] [--force] | --simulate-septentrio <adresse:port> <fichier.suf> [<version avant> <version après>] | --simulate-unicore <adresse:port> <fichier.pkg> [<version avant> <version après>] | --import-rtkbase <settings.conf> [--device [<identité>=]<chemin>]… [--enabled <services>] [--rtcm-ready <identités>] [--replace] [--force] | --reset-password | --backup-now | --backup-keygen <clé.txt> | --list-backup <archive> --identity <clé.txt> | --restore-backup <archive> --identity <clé.txt> [--to <dossier>] | --septentrio-login <fichier|->]",
     "  --config        fichier de configuration (défaut : $STATION_CONFIG, sinon /etc/rtkc-station/station.toml)",
     "  --enroll-invitation fichier.json : appairage automatique initial hors service, invitation privée et AC épinglée ; relancer la même commande pour reprendre",
     "  --enroll-attempts N : avec --enroll-invitation, 1 à 6 tentatives des seules erreurs temporaires (défaut 1)",
     "  --check         vérifie la configuration pour cette édition et s'arrête",
-    "  --add-receiver  assistant d'ajout d'un récepteur (la configuration existante est complétée)",
+    "  --add-receiver  Ajoutez le récepteur dans Réglages › Station",
     "  --print-profile ublox_x20p | ublox_brut | unicore_um980 | unicore_um982 | septentrio_mosaic :",
     "                  affiche, sans rien envoyer, les commandes de mise en base du récepteur pour la",
     "                  première chaîne (position déclarée, MSM7, 1 Hz) ; ublox_brut : u-blox (ZED-F9P",

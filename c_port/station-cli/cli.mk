@@ -40,13 +40,14 @@ SCLBANC     = sh -c '$(SCLSANS) python3 -I station-cli/banc/cli.py $(SCLRUST) "$
               $(SCLSANS) python3 -I station-cli/banc/firmware.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/baux.py $(SCLRUST) "$$@" && \
               $(SCLSANS) python3 -I station-cli/banc/mots_de_passe.py "$$1/rtkc-station" && \
+              $(SCLSANS) python3 -I station-cli/banc/essai_caster.py "$$1/rtkc-station" && \
               $(SCLSANS) python3 -I station-cli/banc/restauration.py "$$1/rtkc-station" && \
               $(SCLSANS) sh station-cli/banc/noms_rtkc.sh "$$@"' banc
 
 $(SRLIB): $(SCLOBJS)
-# L'assistant est inclus dans l'API (station-reseau/src/st_api.c).
-$(BUILD)/srobj/st_api.o: station-cli/src/st_api_setup.inc station-cli/src/cli_int.h include/station/st_cli.h
-# L'API (st_api.c) inclut l'assistant, qui appelle l'exécutable (station-cli) et le client NTRIP
+# La maintenance est incluse dans l'API (station-reseau/src/st_api.c).
+$(BUILD)/srobj/st_api.o: station-cli/src/st_api_rx.inc station-cli/src/cli_int.h include/station/st_cli.h
+# L'API (st_api.c) inclut la maintenance, qui appelle l'exécutable (station-cli) et le client NTRIP
 # (station-chaines) : les cibles de fuzz qui compilent st_api.c reçoivent aussi ces sources ; celles
 # qui l'écartent écartent aussi station-cli/src.
 SRSRCS     += $(SCLSRCS) $(SCSRCS)
@@ -81,6 +82,13 @@ corpus-station-cli: $(SCLCORPUS)
 station-rust-cli:
 	$(ST_RUST_GARDE)
 	cd $(ST16RUST) && CARGO_TARGET_DIR=$(SCLCARGO) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked -p rtkc-station
+
+.PHONY: test-reglage-recepteur test-reglage-accueil
+test-reglage-accueil: $(BUILD)/rtkc-station
+	$(SCLSANS) python3 -I station-cli/banc/reglage_accueil.py $(abspath $(BUILD)/rtkc-station)
+
+test-reglage-recepteur: $(BUILD)/rtkc-station
+	$(SCLSANS) python3 -I station-cli/banc/reglage_auto.py $(abspath $(BUILD)/rtkc-station)
 
 banc-station-cli: station-rust-cli
 	$(MAKE) -s BUILD=$(SCLBUILD) station-cli

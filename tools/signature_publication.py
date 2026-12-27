@@ -7,7 +7,7 @@
     python3 -I tools/signature_publication.py verifier --cle-publique <fichier> \
         --fichier SHA256SUMS --signature SHA256SUMS.sig
     python3 -I tools/signature_publication.py cle-publique --cle-privee <fichier>
-    python3 -I tools/signature_publication.py depot [--exiger] [racine]
+    python3 -I tools/signature_publication.py depot [--exiger] [--version VERSION] [racine]
     python3 -I tools/signature_publication.py --essai
 
 Ce qui est signé : le fichier SHA256SUMS d'une version, qui porte l'empreinte de chaque paquet.
@@ -46,6 +46,9 @@ Sous-commandes :
 Aucune bibliothèque hors de la distribution standard de Python ; openssl 3 en ligne de commande.
 """
 import argparse
+import hashlib
+import json
+import tarfile
 import base64
 import os
 import re
@@ -260,7 +263,7 @@ def ecritures_hors_bloc(texte, nom_script):
     return defauts
 
 
-def depot(racine, exiger=False):
+def depot(racine, exiger=False, version=None):
     """Liste des défauts de cohérence (vide : tout va bien) et clé du dépôt (None : absente)."""
     racine = Path(racine)
     defauts, cle = [], None
@@ -305,6 +308,8 @@ def depot(racine, exiger=False):
                     numero = (racine / NUMERO_DEPOT).read_text(encoding="utf-8").strip()
                 except OSError:
                     numero = None
+                if version is not None and (rang(version) is None or r > rang(version)):
+                    defauts.append(f"{nom} : la version minimale dépasse la version à publier ({version})")
                 if numero is not None and (rang(numero) is None or r > rang(numero)):
                     defauts.append(f"{nom} : VERSION_MINIMALE=\"{minimales[0]}\" dépasse {NUMERO_DEPOT} ({numero}) : "
                                    "la version en préparation serait refusée")
@@ -469,9 +474,9 @@ def essai():
                 (faux / PAGE).write_text("# Publier\n\nClé publique en service : " + (pub if page is None else page) + "\n"
                                          if (pub or page) else "# Publier\n\nClé publique en service : aucune.\n")
 
-            def attendre(nom, attendu, exiger=False):
+            def attendre(nom, attendu, exiger=False, version=None):
                 def f():
-                    defauts, _ = depot(faux, exiger)
+                    defauts, _ = depot(faux, exiger, version) if version else depot(faux, exiger)
                     if defauts:
                         raise Refus(" | ".join(defauts))
                 cas("dépôt : " + nom, attendu, f)
@@ -561,6 +566,8 @@ def essai():
             poser([texte_pub] * 3, texte_pub, minimales=("1.0.1-rc.1",) * 3)
             attendre("version minimale candidate au-delà du numéro du dépôt", "dépasse")
             poser([texte_pub] * 3, texte_pub, minimales=("1.0.0",) * 3)
+            attendre("candidate antérieure à la version minimale", "dépasse", version="1.0.0-rc.2")
+            attendre("version finale au seuil", None, version="1.0.0")
             t = (faux / SCRIPTS[1]).read_text()
             (faux / SCRIPTS[1]).write_text(t.replace('VERSION_MINIMALE="1.0.0"\n', ""))
             attendre("ligne de version minimale absente", "une seule ligne VERSION_MINIMALE")
@@ -582,11 +589,64 @@ def essai():
     return 1 if fautes else 0
 
 
+def manifestes(a):
+    """Le texte et les empreintes signés sont les seules données proposées à la Station."""
+    try:
+        meta = json.loads(Path(a.notes).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refus("gravité et résumés de la version absents ou illisibles") from e
+    if not isinstance(meta, dict) or meta.get("severity") not in ("normal", "security", "serious"):
+        raise Refus("gravité absente ou invalide (normal, security ou serious)")
+    for lang in ("fr", "en"):
+        lines = meta.get(lang)
+        if not isinstance(lines, list) or not 1 <= len(lines) <= 3 or not all(
+                isinstance(s, str) and s.strip() and s.isprintable() for s in lines):
+            raise Refus(f"résumé {lang} attendu sur une à trois lignes")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?", a.version):
+        raise Refus("version invalide")
+    dest = Path(a.dossier)
+    for cpu in ("aarch64", "armv7", "x86_64"):
+        arch = cpu + "-musl"
+        base = f"rtkc-station-c-{a.version}-{cpu}-unknown-linux-musl"+("eabihf" if cpu == "armv7" else "")
+        archive = dest / (base + ".tar.gz")
+        if not 0 < archive.stat().st_size <= 128*1024**2:
+            raise Refus("taille du paquet invalide")
+        with tarfile.open(archive, "r|gz") as t:
+            programme = None
+            for member in t:
+                if member.name != base+"/rtkc-station":
+                    continue
+                if programme is not None or not member.isfile() or not 0 < member.size <= 128*1024**2:
+                    raise Refus("programme dupliqué ou invalide")
+                programme = t.extractfile(member).read()
+            if not programme:
+                raise Refus("programme absent")
+        m = dict(edition="station", arch=arch, version=a.version, severity=meta["severity"],
+                 notes={k: meta[k] for k in ("fr", "en")}, size=len(programme),
+                 sha256=hashlib.sha256(programme).hexdigest(), archive_size=archive.stat().st_size,
+                 archive_sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+
+        def compact(value):
+            return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+
+        with tempfile.TemporaryDirectory() as temp:
+            data, sig = Path(temp)/"data", Path(temp)/"signature"
+            data.write_bytes(compact(m))
+            signer(a.cle_privee, data, sig, a.cle_publique)
+            body = compact({"manifest": m, "signature": sig.read_text().strip()})
+        if len(body) > 6000:
+            raise Refus("manifeste supérieur à 6 000 octets")
+        (dest / f"rtkc-station-{arch}.manifest.json").write_bytes(body)
+
+
 def main():
     if sys.argv[1:] == ["--essai"]:
         return essai()
     ap = argparse.ArgumentParser(description="Signature des paquets publiés de la Station (voir l'en-tête du fichier).")
     sp = ap.add_subparsers(dest="commande", required=True)
+    ma = sp.add_parser("manifestes")
+    for option in ("cle-privee", "cle-publique", "notes", "dossier", "version"):
+        ma.add_argument("--"+option, required=True)
     s = sp.add_parser("signer")
     s.add_argument("--cle-privee", required=True)
     s.add_argument("--fichier", required=True)
@@ -600,10 +660,13 @@ def main():
     c.add_argument("--cle-privee", required=True)
     dp = sp.add_parser("depot")
     dp.add_argument("--exiger", action="store_true")
+    dp.add_argument("--version", help="numéro exact du paquet, suffixe de candidate compris")
     dp.add_argument("racine", nargs="?", default=str(Path(__file__).resolve().parent.parent))
     a = ap.parse_args()
     try:
-        if a.commande == "signer":
+        if a.commande == "manifestes":
+            manifestes(a)
+        elif a.commande == "signer":
             publique = signer(a.cle_privee, a.fichier, a.sortie, a.cle_publique)
             print(f"signé : {a.sortie} (clé publique {publique})")
         elif a.commande == "verifier":
@@ -613,7 +676,7 @@ def main():
         elif a.commande == "cle-publique":
             print(publique_de(a.cle_privee))
         else:
-            defauts, cle = depot(a.racine, a.exiger)
+            defauts, cle = depot(a.racine, a.exiger, a.version)
             for x in defauts:
                 print(f"clé de publication : {x}")
             if defauts:

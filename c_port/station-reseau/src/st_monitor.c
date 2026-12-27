@@ -450,6 +450,14 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
                 level = "critical";
                 ge_ds_cat(&m, " : ");
                 ge_ds_cat(&m, o->last_error ? o->last_error : "erreur");
+            } else if (streq(o->state, "connecting") && !k.oom && was(active, k.s, k.len)) {
+                /* Le début de la tentative ne vaut pas rétablissement de la liaison. */
+                for (size_t a = 0; a < active->n; a++) {
+                    if (strcmp(active->v[a].key, k.s)) continue;
+                    level = streq(active->v[a].level, "critical") ? "critical" : "warning";
+                    break;
+                }
+                ge_ds_cat(&m, " : liaison coupée, reconnexion en cours");
             } else if (streq(o->state, "retry") || streq(o->state, "conflict")) {
                 level = "warning";
                 ge_ds_cat(&m, " : liaison coupée, nouvel essai");

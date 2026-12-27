@@ -15,6 +15,7 @@
 /* global Vigie, VR */
 (function () {
   "use strict";
+  var cleEnCours = false, cleSaisie;
   var zeroArme = false; // remise à zéro : premier clic fait, en attente de confirmation
   var esc = VR.esc;
   var croiseOuvert = false, croiseChoix = []; // récepteurs cochés, gardés si la Station refuse
@@ -38,8 +39,10 @@
       technique: "Technique", journal: "Niveau du journal", fuseau: "Fuseau horaire", ntp: "Serveur de temps", inconnu: "inconnu",
       defaut: function (v) { return v + " (par défaut)"; },
       zero: "Remise à zéro", zeroTxt: "Efface tous les réglages de ce boîtier. Les fichiers enregistrés sont gardés. La station devra être réinscrite auprès du hub.",
+      cle: "Clé publique des mises à jour manuelles", cleNote: "Copiez la clé publique vérifiée auprès de l’éditeur. Sans clé, les mises à jour manuelles restent bloquées. Cette clé ne configure pas la confiance d’un hub.",
+      cleErreur: "Clé publique de publication invalide.", cleEnr: "Enregistrer la clé",
       zeroB: "Remettre les réglages d'usine", zeroConfirmer: "Confirmer la remise à zéro", zeroAvant: "Cliquez encore pour confirmer : réglages d'usine (nom « Ma base », premier récepteur seul), mot de passe de la page et liaison au hub effacés.",
-      zeroOk: "Réglages d'usine écrits : la station redémarre. Choisissez un nouveau mot de passe à la connexion.",
+      zeroOk: "Réglages d'usine écrits. La station redémarre.",
       // partie ajoutée
       plus: "Autres réglages avancés",
       techNote: function (t) { return "Valeurs de la machine, lues par la station : journal " + (t.log_source === "RUST_LOG" ? "réglé par la variable RUST_LOG du service" : "au niveau par défaut") + " ; fuseau " + (t.timezone_source ? "lu dans " + t.timezone_source : "inconnu") + " ; serveurs de temps " + (t.ntp_source ? "lus dans " + t.ntp_source : "introuvables dans la configuration de chrony, timesyncd ou ntpd") + ". Ils se changent sur la machine (service, timedatectl)."; },
@@ -111,8 +114,10 @@
       technique: "Technical", journal: "Log level", fuseau: "Time zone", ntp: "Time server", inconnu: "unknown",
       defaut: function (v) { return v + " (default)"; },
       zero: "Factory reset", zeroTxt: "Erases all settings of this unit. Recorded files are kept. The station will have to be registered with the hub again.",
+      cle: "Public key for manual updates", cleNote: "Copy the public key verified with the publisher. Without a key, manual updates stay blocked. This key does not establish trust in a hub.",
+      cleErreur: "Invalid publishing public key.", cleEnr: "Save key",
       zeroB: "Restore factory settings", zeroConfirmer: "Confirm the factory reset", zeroAvant: "Click again to confirm: factory settings (name “Ma base”, first receiver only), page password and hub link erased.",
-      zeroOk: "Factory settings written: the station restarts. Choose a new password when signing in.",
+      zeroOk: "Factory settings saved. The station is restarting.",
       plus: "Other advanced settings",
       techNote: function (t) { return "Machine values, read by the station: log " + (t.log_source === "RUST_LOG" ? "set by the service's RUST_LOG variable" : "at the default level") + "; time zone " + (t.timezone_source ? "read from " + t.timezone_source : "unknown") + "; time servers " + (t.ntp_source ? "read from " + t.ntp_source : "not found in the chrony, timesyncd or ntpd configuration") + ". They are changed on the machine (service, timedatectl)."; },
       voisine: "Add a neighbouring base", vId: "Neighbouring base ID", vHote: "Caster", vPort: "Port", vMp: "Neighbouring base mountpoint", vUser: "User", vMdp: "Password", vTls: "TLS",
@@ -341,6 +346,10 @@
   function ajouts(t, lg, d, e, tech, o) {
     var set = d.page.set, f = function (key, label, value, extra) { return VR.fd({ label: label, value: value || "", attrs: ' data-f="' + key + '"' + (extra || "") }); };
     var h = '<div class="g">' + VR.card("c12", VR.panelHead("sliders", t.plus) + (croiseOuvert || (chainesOuvert && !e.liens.length) ? "" : VR.zoneMessage()) + VR.p(t.techNote(tech), "margin:8px 0 0;font-size:13px;color:var(--mut);line-height:1.5")) + ssrPanneau(t, d, o);
+    h += VR.formulaire({ titre: t.cle, icone: "sliders", note: t.cleNote, attrs: ' data-form="cle"',
+      html: VR.fd({ id: "releaseKey", label: t.cle, value: cleSaisie === undefined ? (set.station || {}).update_signing_key || "" : cleSaisie,
+        attrs: ' autocomplete="off" spellcheck="false"' }) + VR.zoneMessage("cle"),
+      boutons: VR.btn(t.cleEnr, "check", "sec", ' data-ra="cle"' + (cleEnCours ? " disabled" : "")) });
     h += VR.formulaire({ titre: t.voisine, icone: "hub", note: t.vNote, attrs: ' data-form="voisine"', champs:
       f("id", t.vId, "", ' maxlength="32"') + f("host", t.vHote, "") + f("port", t.vPort, "2101", ' inputmode="numeric"') + f("mountpoint", t.vMp, "") + f("user", t.vUser, "") +
       VR.fd({ label: t.vMdp, type: "password", value: "", attrs: ' data-f="password" autocomplete="new-password"' }) +
@@ -356,9 +365,9 @@
       VR.fd({ label: t.expSrc, ctl: "select", value: e.rx.length ? e.rx[0].id : "", options: e.rx.map(function (q) { return [q.id, VR.libelle(d, q.id)]; }), attrs: ' data-f="source"' }) +
       f("id", t.expId, "", ' maxlength="32"'), boutons: VR.btn(t.expEnr, "plus", "sec", ' data-ra="exp"' + (e.rx.length ? "" : " disabled")) });
     var j = set.journal || [];
-    h += VR.card("c12", VR.panelHead("clock", t.journalT, String(j.length)) + (j.length ? j.slice(0, 30).map(function (x, i) {
+    h += VR.card("c12", VR.panelHead("clock", t.journalT, String(j.length)) + (j.length ? j.slice(-30).reverse().map(function (x, i) {
       return '<div style="display:flex;gap:12px;align-items:baseline;padding:10px 0;border-top:' + (i ? "1px solid var(--line)" : "0") + '"><span style="font-family:' + VR.MONO + ';font-size:12px;color:var(--mut);flex:0 0 150px">' +
-        esc(new Date(x.at_utc).toLocaleString(lg === "fr" ? "fr-FR" : "en-GB")) + '</span><span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(x.what) + "</span></div>";
+        esc(VR.dateJournal(x.at_utc, lg)) + '</span><span style="font-size:13.500px;line-height:1.5;color:var(--ink2)">' + esc(VR.changement(x.what, lg)) + "</span></div>";
     }).join("") : VR.p(t.journalVide, "margin:0;font-size:14px;color:var(--mut)")));
     return h + "</div>";
   }
@@ -373,13 +382,13 @@
     redessiner = o.rendre;
     var viser;
     if (cible === "#ssr") {
-      var detail = main.querySelector("[data-ssr-panneau] details");
-      if (detail) { detail.open = true; viser = detail.querySelector("summary"); }
+      var detail = main.querySelector("[data-ssr-panneau] details:not(.pli)");
+      if (detail) { VigieVue.montrer(detail); viser = detail.querySelector("summary"); }
     } else if (cible === "#secours") {
       viser = main.querySelector('[data-form="chaines-choix"] select') || main.querySelector('[data-ra="chaines"]');
     }
     cible = "";
-    if (viser) { viser.focus({ preventScroll: true }); viser.scrollIntoView({ block: "center" }); }
+    if (viser) { VigieVue.montrer(viser); viser.focus({ preventScroll: true }); viser.scrollIntoView({ block: "center" }); }
     var lg = o.langue(), t = T[lg], e = etat(d);
     var on = function (act, fn) { main.querySelectorAll('[data-ra="' + act + '"]').forEach(function (b) { b.addEventListener("click", function () { fn(b); }); }); };
     var sw = function (act, fn) { main.querySelectorAll('[role="switch"][data-ra="' + act + '"]').forEach(function (s) { VR.brancherSwitch(s, fn); }); };
@@ -459,6 +468,20 @@
       ssrNote = niv;
       o.api("/api/settings/ssr-state", { methode: "POST", corps: { in_service: niv === "good", level: niv, title: t.ssrEtats[S0.e.key], reason: S0.e.phrase || "", cause: S0.e.phrase || "", todo: S0.e.todo || "" } }).catch(function () { /* journal seulement */ });
     }
+    var champCle = main.querySelector("#releaseKey");
+    champCle.addEventListener("input", function () { cleSaisie = champCle.value; });
+    on("cle", function () {
+      if (cleEnCours) return;
+      var cle = champCle.value.trim(), op = VR.pour(o, "cle");
+      // Même format que st_public_key_valid : base64 canonique de 32 octets.
+      if (!/^ed25519:[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(cle)) { VR.annoncer(op, t.cleErreur, "err"); return; }
+      cleEnCours = true;
+      VR.appliquer(op, lg, [{ op: "update_signing_key", key: cle }], function () {
+        cleEnCours = false;
+        if (cleSaisie !== undefined && cleSaisie.trim() !== cle) return false;
+        cleSaisie = cle;
+      }).catch(function () { cleEnCours = false; o.rendre(); });
+    });
     on("zero", function (b) {
       // Premier clic : la page est redessinée avec le bouton « Confirmer » (l'état est gardé ici).
       if (!zeroArme) { zeroArme = true; VR.annoncer(o, t.zeroAvant, "err"); return; }

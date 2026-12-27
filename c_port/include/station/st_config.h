@@ -169,8 +169,7 @@ void st_config_json(ge_ds *d, const st_config *c);
 /* `StationInfo::tagline` (texte taillé, ou ST_DEFAULT_TAGLINE). */
 void st_config_tagline(ge_ds *d, const st_config *c);
 st_mode st_config_mode(const st_config *c, st_mode edition_mode);
-/* Propre au C (programme unique) : nombre de récepteurs de toutes les chaînes (entrées de rôle
- * « récepteur » autres que `chain`, qui reprend le récepteur d'une autre chaîne). */
+/* Récepteurs physiques : chaque entrée de rôle récepteur, hors NTRIP et hors `chain`. */
 size_t st_config_receivers(const st_config *c);
 /* Propre au C (programme unique) : mode de l'édition d'origine. Master : pro ; Station : simple,
  * ou ST_MODE_AUTO quand le programme unique l'a demandé (st_mode_auto_set, une fois au

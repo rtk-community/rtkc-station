@@ -33,6 +33,7 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
       return r.fulfill({ json: donnees[url.pathname] || {} });
     });
     const page = await ctx.newPage();
+    // Aucune ouverture automatique dans cet essai de liens directs.
     page.on('pageerror', e => erreurs.push(e.message));
     const main = page.locator('[data-lang="fr"] main');
     const ouvrir = async href => {
@@ -43,11 +44,20 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
       const rect = await main.locator(sel).boundingBox();
       assert(rect && rect.y >= -1 && rect.y < 844, sel + ' visible dès l’arrivée');
     };
+    for (const [pageCible, id] of [['systeme-maj', 'programme'], ['systeme', 'materiel']]) {
+      await ouvrir(pageCible + '.html#' + id);
+      await dansVue('#' + id);
+      assert(await main.locator('#' + id).evaluate(el => el === document.activeElement), id + ' focalisé');
+      await page.evaluate(() => { scrollTo(0, 0); window.dispatchEvent(new Event('hashchange')); });
+      await dansVue('#' + id);
+    }
     await ouvrir('reglages-avance.html#ssr');
-    assert.equal(await main.locator('[data-ssr-panneau] details[open]').count(), 1, 'SSR déplié');
-    await dansVue('[data-ssr-panneau] summary');
-    await main.locator('[data-ssr-panneau] summary').click();
-    assert.equal(await main.locator('[data-ssr-panneau] details[open]').count(), 0, 'SSR refermable');
+    const ssr = '[data-ssr-panneau] details:not(.pli)';
+    assert.equal(await main.locator(ssr + '[open]').count(), 1, 'détail SSR déplié');
+    assert(await main.locator(ssr + ' > summary').evaluate(el => document.activeElement === el), 'détail SSR focalisé');
+    await dansVue(ssr + ' > summary');
+    await main.locator(ssr + ' > summary').click();
+    assert.equal(await main.locator(ssr + '[open]').count(), 0, 'SSR refermable');
     console.log('ok    SSR régional');
     for (const nom of ['detail', 'qualite']) {
       await ouvrir('flux-' + nom + '.html#r3');
@@ -63,6 +73,10 @@ try { ({ chromium } = require('playwright')); } catch { ({ chromium } = require(
       await page.goto(base + '/vigie/systeme-entretien.html#' + outil + '-r2');
       await page.waitForFunction(() => document.querySelector('#mpipe').value === 'essai2');
       await dansVue('#apercu-' + outil);
+      assert(await main.locator('#apercu-' + outil).evaluate(x =>
+        x === document.activeElement && !x.querySelector('details.pli:not([open])') &&
+        Array.from(x.querySelectorAll('p')).some(p => p.getClientRects().length)),
+        'corps de l’outil visible dès l’arrivée, ' + outil);
       assert.equal(await main.locator('#fwgo,#sgo,#mdetect,#mclose').count(), 0, 'aucune action de maintenance en aperçu');
     }
     assert.equal(await main.locator('#mopen').count(), 1, 'ouverture explicite requise');

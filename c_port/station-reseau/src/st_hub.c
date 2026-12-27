@@ -412,7 +412,8 @@ static bool cursor_from(const sj *v, st_hub_cursor *c)
     return true;
 }
 
-bool st_hub_load_cursor(const char *path, st_hub_cursor *out)
+bool st_hub_load_cursor(const char *path, st_hub_cursor *out){return st_hub_load_events(path,out,nullptr);}
+bool st_hub_load_events(const char *path, st_hub_cursor *out,sj **events)
 {
     *out = (st_hub_cursor){0};
     int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -422,35 +423,39 @@ bool st_hub_load_cursor(const char *path, st_hub_cursor *out)
         close(fd);
         return false;
     }
-    char b[1025];
-    size_t n = 0;
-    for (;;) {
-        ssize_t r = read(fd, b + n, sizeof b - n);
-        if (r < 0 && errno == EINTR) continue;
-        if (r < 0) {
-            close(fd);
-            return false;
-        }
-        if (r == 0) break;
-        n += (size_t)r;
-        if (n == sizeof b) break;
+    off_t limit=events?2097152:1024;
+    if(st.st_size<=0||st.st_size>limit){close(fd);return false;}
+    size_t size=(size_t)st.st_size,n=0;
+    char *b=malloc(size);
+    while(b&&n<size){
+        ssize_t r=read(fd,b+n,size-n);
+        if(r<0&&errno==EINTR)continue;
+        if(r<=0)break;
+        n+=(size_t)r;
     }
     close(fd);
-    if (n > 1024) return false;
-    sj *v = sj_parse_multi(b, n);
+    sj *v=n==size?sj_parse_multi(b,n):nullptr;
+    free(b);
     if (!v) return false;
     st_hub_cursor c = {0};
     bool ok = cursor_from(v, &c);
-    sj_free(v);
+    const sj *list=sj_get(v,"events");
+    if(events&&list&&(list->kind!=SJ_ARR||sj_len(list)>30))ok=false;
     if (!ok) {
-        st_hub_cursor_free(&c);
+        sj_free(v);st_hub_cursor_free(&c);
         return false;
     }
     size_t il = c.hub_instance_id ? strlen(c.hub_instance_id) : 0;
     if (c.after < 0 || !c.hub_instance_id || il == 0 || il > 128) {
-        st_hub_cursor_free(&c);
+        sj_free(v);st_hub_cursor_free(&c);
         return false;
     }
+    if(events&&list){
+        sj *copy=sj_clone(list);
+        if(!copy){sj_free(v);st_hub_cursor_free(&c);return false;}
+        sj_free(*events);*events=copy;
+    }
+    sj_free(v);
     *out = c;
     return true;
 }
@@ -468,10 +473,15 @@ void st_hub_cursor_json(ge_ds *d, const st_hub_cursor *c)
     st_ds_printf(d, ",\"after\":%lld}", (long long)c->after);
 }
 
-int st_hub_save_cursor(const char *path, const st_hub_cursor *c)
+int st_hub_save_cursor(const char *path, const st_hub_cursor *c){return st_hub_save_events(path,c,nullptr);}
+int st_hub_save_events(const char *path,const st_hub_cursor *c,const sj *events)
 {
     ge_ds bytes = {0}, tmp = {0};
     st_hub_cursor_json(&bytes, c);
+    if(events&&bytes.len&&!bytes.oom){
+        bytes.len--;ge_ds_cat(&bytes,",\"events\":");sj_write(&bytes,events);ge_ds_ch(&bytes,'}');
+    }
+    if(bytes.oom||bytes.len>2097152){ge_ds_free(&bytes);return -1;}
     /* path.with_extension("<uuid>.tmp") */
     uint8_t r[16];
     if (RAND_bytes(r, 16) != 1) {

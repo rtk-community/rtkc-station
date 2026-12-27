@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
-/* Routes du récepteur de l'assistant (station-core/src/setup.rs : `detect`, `survey_start`,
- * `survey_get`, `survey_stop`, `rx_preview`, `rx_apply`, `rx_restore`), servies par l'assistant
- * autonome et par la maintenance de la station en service (`setup::Maintenance::router`). Inclus
- * à la fin de station-reseau/src/st_api.c, après l'assistant (st_api_setup.inc : corps JSON,
- * extracteurs) ; le travail sur le récepteur est dans st_rxsetup.c. Lot A, tranche 2, point 7. */
+/* Routes du récepteur en maintenance. Inclus à la fin de station-reseau/src/st_api.c
+ * après st_api_caster.inc, qui contient les extracteurs JSON communs.
+ * Le travail sur le récepteur reste dans st_rxsetup.c. */
 
-/* Garde : session de l'assistant (ou jeton de la maintenance) puis port permis. */
+/* Garde : jeton de maintenance puis port permis. */
 typedef struct {
     st_rxhost *h;
     bool (*check)(void *g, const st_req *r, st_resp *out);
@@ -54,14 +52,23 @@ static bool input_of(const sj *o, const char *key, st_setup_input *i, bool *bad)
     return input_body(sj_get(o, key), i, bad);
 }
 
-static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
+static bool rxreq_of(const sj *o, int op, st_rxreq *r, bool *bad)
 {
+    bool restore = op == 2;
     *r = (st_rxreq){.rate_hz = 1};
     if (!input_of(o, "input", &r->input, bad)) return false;
     bool has;
     uint64_t u = 0;
     if (restore) {
         if (!jstr(o, "backup", true, false, &r->backup, bad)) return false;
+    } else if (op == 4) {
+        if (!jbool(o, "save_only", &r->save_only, bad)) return false;
+        if (r->input.tcp || !r->input.has_baud || !r->input.baud || sj_count_key(o, "model") ||
+            sj_count_key(o, "uart_baud") || sj_count_key(o, "rate_hz") || sj_count_key(o, "persist")) {
+            *bad = true;
+            return false;
+        }
+        if (sj_count_key(o, "port") && !jstr(o, "port", true, false, &r->port, bad)) return false;
     } else {
         if (!jstr(o, "model", true, false, &r->model, bad)) return false;
         if (!jstr(o, "port", true, false, &r->port, bad)) return false;
@@ -86,6 +93,10 @@ static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
         if (!jstr(l, "user", true, false, &r->user, bad)) return false;
         if (!jstr(l, "password", true, false, &r->password, bad)) return false;
         if (!jbool(l, "save", &r->login_save, bad)) return false;
+        if (op == 4 && r->login_save) {
+            *bad = true;
+            return false;
+        }
         r->has_login = true;
     }
     return true;
@@ -94,7 +105,7 @@ static bool rxreq_of(const sj *o, bool restore, st_rxreq *r, bool *bad)
 /* ---- Réponses différées ------------------------------------------------------------------------ */
 typedef struct {
     st_rxhost *h;
-    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection */
+    int op; /* 0 aperçu, 1 envoi, 2 retour arrière, 3 détection, 4 réglage conseillé */
     st_setup_input in;
     st_rxreq req;
 } rx_pending;
@@ -111,6 +122,26 @@ static void rx_reply(st_later *l, int status, sj *body)
 
 static void rx_done(void *arg, int status, sj *body) { rx_reply(arg, status, body); }
 
+/* La requête différée vit jusqu'au dernier accusé, y compris si le
+ * navigateur est parti. Le fil du récepteur a déjà rendu le verrou. */
+static void configure_done(void *arg, int status, sj *body)
+{
+    if (status > 0) {
+        ge_ds e = {0};
+        (void)st_maint_close(st_later_api(arg)->maint, "réglage terminé", &e);
+        ge_ds_free(&e);
+    }
+    rx_reply(arg, status, body);
+}
+
+static void rx_pending_free(void *arg)
+{
+    rx_pending *p = arg;
+    st_setup_input_free(&p->in);
+    st_rxreq_free(&p->req);
+    free(p);
+}
+
 static void rx_later(st_later *l, void *arg)
 {
     rx_pending *p = arg;
@@ -119,21 +150,10 @@ static void rx_later(st_later *l, void *arg)
     } else {
         int st;
         sj *b;
-        if (!st_rxhost_receiver(p->h, p->op, &p->req, rx_done, l, &st, &b)) rx_reply(l, st, b);
+        st_rxhost_done done = p->op == 4 ? configure_done : rx_done;
+        if (!st_rxhost_receiver(p->h, p->op, &p->req, done, l, &st, &b)) rx_reply(l, st, b);
     }
-    st_setup_input_free(&p->in);
-    st_rxreq_free(&p->req);
-    free(p);
-}
-
-static void rx_pending_free(st_resp *out)
-{
-    rx_pending *p = out->later_arg;
-    st_setup_input_free(&p->in);
-    st_rxreq_free(&p->req);
-    free(p);
-    out->later = nullptr;
-    out->later_arg = nullptr;
+    rx_pending_free(p);
 }
 
 static bool rx_defer(st_resp *out, rx_pending *p)
@@ -144,6 +164,7 @@ static bool rx_defer(st_resp *out, rx_pending *p)
     }
     out->later = rx_later;
     out->later_arg = p;
+    out->later_free = rx_pending_free;
     return true;
 }
 
@@ -182,7 +203,7 @@ static void rx_route_receiver(const rx_gate *g, int op, const st_req *r, st_resp
     if (!v) return;
     st_rxreq q;
     bool bad = false;
-    rxreq_of(v, op == 2, &q, &bad);
+    if (!rxreq_of(v, op, &q, &bad)) bad = true;
     sj_free(v);
     if (bad) {
         st_rxreq_free(&q);
@@ -193,6 +214,7 @@ static void rx_route_receiver(const rx_gate *g, int op, const st_req *r, st_resp
         st_rxreq_free(&q);
         return;
     }
+    if (op == 4) q.observed = ((st_api *)g->g)->maintenance_observed;
     rx_pending *p = calloc(1, sizeof *p);
     if (p) {
         p->h = g->h;
@@ -251,29 +273,6 @@ static void rx_route_survey(const rx_gate *g, const st_req *r, st_resp *out)
     st_rxhost_survey_json(g->h, &out->body);
 }
 
-/* ---- Assistant autonome ------------------------------------------------------------------------- */
-static bool setup_gate_check(void *g, const st_req *r, st_resp *out) { return setup_check(g, r, out); }
-
-static bool gate_any(void *g, const st_setup_input *in, st_resp *out)
-{
-    (void)g;
-    (void)in;
-    (void)out;
-    return true;
-}
-
-static void setup_rx_route(setup_app *a, const char *p, const st_req *r, st_resp *out)
-{
-    rx_gate g = {a->rx, setup_gate_check, gate_any, a};
-    if (!strcmp(p, "/api/setup/detect"))
-        rx_route_detect(&g, r, out);
-    else if (!strcmp(p, "/api/setup/survey"))
-        rx_route_survey(&g, r, out);
-    else
-        rx_route_receiver(&g, !strcmp(p, "/api/setup/receiver/preview") ? 0 : !strcmp(p, "/api/setup/receiver/apply") ? 1 : 2,
-                          r, out);
-}
-
 /* ---- Station en service (setup::Maintenance) ---------------------------------------------------- */
 static bool maint_gate_check(void *g, const st_req *r, st_resp *out)
 {
@@ -288,6 +287,13 @@ static bool maint_gate_allowed(void *g, const st_setup_input *in, st_resp *out)
 {
     if (st_maint_setup_allowed(((st_api *)g)->maint, !in->tcp, in->tcp ? in->address : in->device)) return true;
     err(out, 403, "port_not_in_maintenance", "ce port n'est pas celui du récepteur en maintenance", false);
+    return false;
+}
+
+static bool configure_allowed(void *g, const st_setup_input *in, st_resp *out)
+{
+    if (st_maint_configure_target(((st_api *)g)->maint, in->device, in->baud)) return true;
+    err(out, 403, "port_not_in_maintenance", "le port ou la vitesse a changé", false);
     return false;
 }
 
@@ -309,6 +315,14 @@ static void rx_preview_route(ctx_t *c, st_resp *out)
 {
     rx_gate g = maint_gate(c);
     rx_route_receiver(&g, 0, c->r, out);
+}
+
+static void rx_configure_route(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    rx_gate g = maint_gate(c);
+    g.allowed = configure_allowed;
+    rx_route_receiver(&g, 4, c->r, out);
 }
 
 static void rx_apply_route(ctx_t *c, st_resp *out)

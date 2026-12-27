@@ -5,7 +5,7 @@
    "bancs": ["api"],
    "genre": "propre au C",
    "nom": "vigie_c",
-   "raison": "routes propres à la Station C, que le Rust n'a pas (404) : historiques du pilier, du hub et des flux, réglages Vigie, envois des enregistrements, sauvegardes, page Vigie, relancer la liaison, faire de la place, journal des accès ; vérifiées sur le C seul (statut, clés, refus sans connexion ou réglage invalide)",
+   "raison": "routes et champs propres à la Station C (recherche et installation en ligne, nom de version du programme unique, hub_notices, hub_read, événements gardés avec le curseur, diagnostics du hub par chaîne), que le Rust n'a pas (404) : historiques du pilier, du hub et des flux, réglages Vigie, envois des enregistrements, sauvegardes, page Vigie (entrées série, réglages en attente et journées ouvertes), relancer la liaison, faire de la place, journal des accès ; vérifiées sur le C seul (statut, clés, refus sans connexion ou réglage invalide)",
    "source": "CHANGELOG.md (Station C, propre au C) ; commits 29db6fa9e, 67119f0d5, 8ff20d128, ad2a4543a, dc49f0cfe"
   },
   {
@@ -37,6 +37,13 @@
    "source": "commit ad2a4543a"
   },
   {
+   "bancs": ["oracle station-diag"],
+   "genre": "écart voulu",
+   "nom": "moteur des agents (sd_ag_engine)",
+   "raison": "deux écarts avec le Rust. Une sortie seule et coupée, sans nouvelle du hub, donne « Caster injoignable » avec le texte du constat, au lieu d'un « Constat » ; Internet n'est pas dit en marche. Le verdict « moved » du hub ne donne plus ni constat ni diagnostic dans le moteur : les avis du hub, qui vérifient l'âge et les mesures, le remplacent. L'essai refait la réponse du Rust à partir de celle du C avec ces deux règles et la compare en entier, contrôle la réponse de production, et compte les cas (4 et 11 sur 48)",
+   "source": "station-diag/tests/h_agents.c ; commits 90d7d7f et 4d3cdd0"
+  },
+  {
    "bancs": ["api"],
    "genre": "fait du Rust",
    "nom": "records/purge absente du Rust",
@@ -56,6 +63,13 @@
    "nom": "corps de /ui/bibliotheques.json",
    "raison": "le Rust liste ses crates (Cargo.lock), la Station C les bibliothèques C qu'elle lie ; statut et en-têtes restent jugés contre le Rust, le corps du C est vérifié pour lui-même (nom, version, licence) et relu contre l'exécutable par make test-station-c",
    "source": "c_port/docs/station-sortie-du-rust.md, étape 1 ; commit affcb4acc"
+  },
+  {
+   "bancs": ["chaines"],
+   "genre": "écart voulu",
+   "nom": "premier récepteur",
+   "raison": "Si aucune chaîne n’est déclarée et que auto_receivers est actif, le C ajoute le seul récepteur utilisable et une sortie RINEX quotidienne. Le Rust ne démarre pas en service dans cet état. Sur une Station réglée, le banc de branchement reste inchangé.",
+   "source": "station/controle/detection.c et station/controle/detection-service.py"
   },
   {
    "bancs": ["chaines"],
@@ -183,6 +197,27 @@
    "source": "station-majour/banc/majour.py et rxjob.py, essai_agent_http ; lot Station Vigie (#406)"
   },
   {
+   "bancs": ["majour-rxjob"],
+   "genre": "écart voulu",
+   "nom": "coupure pendant l'envoi",
+   "raison": "scénarios sept-coupure et sept-coupure-milieu seulement : la liaison tombe pendant l'envoi du fichier (sept-coupure : 5 000 octets, tous arrivés ; sept-coupure-milieu : 16 Mio, coupés dès que 1 000 octets au moins sont lus) ; le Rust rapporte « rien n'a été envoyé », état refused, ce qui est faux ; le C rapporte « mise à jour interrompue après au moins N octets (cause), vérifier le récepteur », état failed. Au rejeu, l'outil coupure du banc vérifie les deux phrases et les deux états, une fois chacun dans l'état, le rapport au hub et le résultat gardé, avec N égal aux octets du fichier reçus par le faux récepteur (sept-coupure) ; pour sept-coupure-milieu, où N change à chaque passage, l'outil au_milieu exige le même N aux trois endroits, au moins égal aux octets lus par le faux récepteur et strictement inférieur à la taille du fichier, puis N est nommé « <n> » ; contrôles jugés en direct ; tout le reste est comparé à la référence",
+   "source": "station-majour/banc/rxjob.py, coupure et au_milieu ; station-majour/src/st_rxjob.c, interrupted_result ; commit 7f4a39e"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "auto-essai",
+   "nom": "coupure",
+   "raison": "contre-épreuves de l'outil coupure sur des états fabriqués par le banc, sans Station (vrai couple ramené ; ancien texte, autre nombre d'octets, autre cause, autre état, autre champ, Rust au nouveau texte : en écart) et de l'outil au_milieu (vrai relevé accepté ; fichier entier annoncé, moins que lu, rien lu, autre nombre au hub, ancien texte, autre cause, autre état : en écart) ; jugées en direct",
+   "source": "station-majour/banc/rxjob.py, essai_coupure"
+  },
+  {
+   "bancs": ["majour-rxjob"],
+   "genre": "pas encore dans la référence",
+   "nom": "sept-coupure-milieu",
+   "raison": "scénario ajouté après le gel : la référence n'a pas de relevé du Rust. Joué en Rust contre C par banc-station-majour ; au rejeu, joué par la Station C aux deux places et jugé en direct (les deux places d'accord, phrase, cause, état failed et bornes du nombre d'octets vérifiés à chaque place) ; à retirer au prochain gel, qui l'écrira",
+   "source": "station-majour/banc/rxjob.py, main et au_milieu"
+  },
+  {
    "bancs": ["chaines"],
    "genre": "auto-essai",
    "nom": "meme_heure",
@@ -209,6 +244,34 @@
    "nom": "agent_http",
    "raison": "contre-épreuves de l'outil agent_http sur des requêtes fabriquées par le banc, sans Station (vrai couple ramené ; C avec l'ancien agent, sans agent, qui change un autre en-tête, avec deux agents : en écart) ; ne dépendent pas du Rust, jugées en direct",
    "source": "station-reseau/banc/hub.py, essai_agent_http ; lot Station Vigie (#406)"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "écart voulu",
+   "nom": "verdict de position du hub",
+   "raison": "le verdict « moved » du hub est dit par les avis du hub, qui vérifient l'âge et les mesures ; le moteur des agents du C n'en fait plus ni constat (position.hub_moved) ni diagnostic (diag.position_hub). L'outil vérifie le constat, le diagnostic et l'événement exacts dans le Rust et leur absence dans le C, les retire du relevé du Rust (/api/agents, télémétrie), recalcule le nombre et l'état de l'agent position et du coordinateur, et compare tout le reste",
+   "source": "station-reseau/banc/hub.py, sans_constat_deplace et telemetrie_deplace ; station-diag/src/st_hub_avis.c ; commit 4d3cdd0"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "auto-essai",
+   "nom": "verdict de position du hub",
+   "raison": "contre-épreuves des outils sans_constat_deplace et telemetrie_deplace sur des valeurs fabriquées par le banc, sans Station ; jugées en direct",
+   "source": "station-reseau/banc/hub.py, essai_deplace"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "écart voulu",
+   "nom": "événements gardés",
+   "raison": "hub-events.json : le C garde les derniers événements du hub avec le curseur, pour retrouver ses avis après un redémarrage ; le fichier du Rust complété par la liste de /api/status est comparé à celui du C octet pour octet",
+   "source": "station-reseau/banc/hub.py, avec_evenements ; station-reseau/src/st_hub.c, st_hub_save_events ; commit 4d3cdd0"
+  },
+  {
+   "bancs": ["hub"],
+   "genre": "auto-essai",
+   "nom": "événements gardés",
+   "raison": "contre-épreuves de l'outil avec_evenements (ancien fichier, événement manquant, autre curseur : en écart), sans Station ; jugées en direct",
+   "source": "station-reseau/banc/hub.py, essai_evenements"
   },
   {
    "bancs": ["api"],
@@ -330,25 +393,32 @@
    "source": "station-cli/banc/cli.py, nom_servi et servi ; lot Station Vigie (#406)"
   },
   {
-   "bancs": ["cli"],
+   "bancs": ["cli", "cli-baux"],
    "genre": "écart voulu",
-   "nom": "page Vigie de l'assistant",
-   "raison": "programme unique (17/12/2026) : « / » de l'assistant de mise en route mène à la page Vigie (302 vers /vigie/mise-en-route.html, no-store), le Rust sert son ancienne page (200, HTML) ; au rejeu, l'outil page_assistant du banc vérifie la réponse du Rust gardée dans la référence et celle du C, contrôle jugé en direct ; vérifiée, la réponse est jugée sur le relevé du Rust, comme en Rust contre C où le C est ramené au Rust",
-   "source": "station-cli/banc/cli.py, page_assistant ; lot Station Vigie (#406)"
+   "nom": "ajout dans Réglages",
+   "raison": "Le C renvoie vers Réglages sans écriture pour --add-receiver (code 2). La variable du conteneur ne bloque plus le démarrage. L’annonce de l’assistant du Rust reste contrôlée.",
+   "source": "station-cli/banc/cli.py et station-cli/banc/baux.py, aide_argument"
   },
   {
-   "bancs": ["cli"],
+   "bancs": ["miseenroute"],
    "genre": "écart voulu",
-   "nom": "accès à l'assistant",
-   "raison": "plus de code de mise en route dans la Station C : une Station neuve a le mot de passe « admin », accepté depuis le réseau local seulement, et l'assistant a la connexion habituelle de la page ; le Rust tire un code, l'écrit dans le journal et le demande dans X-Setup-Code. Les outils acces_reponse, acces_journal, acces_erreurs et acces_fichiers du banc vérifient les deux formes (Rust : la phrase du code une fois ; C : jamais, une ligne par session ouverte, 401 login_required à une route réservée sans session, 404 à /api/setup/login avec une session, ui-password et sessions.json en 0600), jugées en direct ; toutes les réponses avec un accès, le reste du journal et les autres fichiers sont comparés à la référence. La limite des essais, propre au C, est vérifiée par station-cli/banc/mots_de_passe.py",
-   "source": "station-cli/banc/cli.py, acces_* ; CHANGELOG.md (Station C, mot de passe d'origine)"
+   "nom": "champ quick de MaintOpen",
+   "raison": "Le champ facultatif quick de l’ouverture de maintenance porte le nombre de champs de deux à trois. Pour le corps [] uniquement, vérifier les deux messages exacts. Comparer le statut et les en-têtes comme avant.",
+   "source": "station-miseenroute/banc/miseenroute.py, refus_maintenance_vide"
   },
   {
-   "bancs": ["cli-firmware"],
+   "bancs": ["cli-firmware", "cli"],
    "genre": "écart voulu",
-   "nom": "mot de passe d'origine",
-   "raison": "l'assistant de mise en route de la Station C écrit l'empreinte du mot de passe d'origine d'une Station neuve (secrets/ui-password, 0600) ; le Rust, qui tire un code, n'écrit rien ; l'outil origine du banc vérifie les deux, jugés en direct, puis compare le reste des fichiers à la référence",
-   "source": "station-cli/banc/firmware.py, origine ; CHANGELOG.md (Station C, mot de passe d'origine)"
+   "nom": "accueil sans assistant",
+   "raison": "Sur une Station neuve, la version C publie une marque de démarrage et un fichier sans chaîne avec auto_receivers actif. Elle présente la page Accueil et ne crée aucun mot de passe. Le Rust conserve son assistant.",
+   "source": "station-cli/banc/cli.py et firmware.py"
+  },
+  {
+   "bancs": ["api", "appairage"],
+   "genre": "écart voulu",
+   "nom": "accès local",
+   "raison": "En C, sans relais ni protection locale, un appareil local a les mêmes droits de gestion qu’une session, sans créer de cookie. Le banc compare les refus relayés et vérifie séparément les droits et les champs de la page. X-Forwarded-Proto seul signale aussi un relais, même si la connexion réussit.",
+   "source": "station-reseau/banc/api.py et station/controle/acces-local.py"
   },
   {
    "bancs": ["cli"],

@@ -1,7 +1,7 @@
 """Banc des commandes de firmware de l'exécutable (lot A, tranche 2, point 7) : doublures
 --simulate-septentrio et --simulate-unicore (firmware.rs, firmware_unicore.rs : `Simulator`),
 --upgrade-firmware (lib.rs : `upgrade_firmware`) et --launcher-guard (update.rs :
-`launcher_guard`) et le chien de garde de l'assistant de mise en route (setup.rs :
+`launcher_guard`) et le chien de garde au premier démarrage (Rust, setup.rs :
 `WatchdogKeepalive::start`). Exécutables Rust et C lancés chacun dans son dossier, avec les mêmes arguments,
 la même entrée et les mêmes fichiers ; chacun parle à sa propre doublure sur 127.0.0.1. Sont
 comparés : code de sortie, sorties, octets reçus de la doublure, fichiers écrits (journal
@@ -57,6 +57,13 @@ def binaire(qui):
 def environ(d):
     e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'SCL_', 'RTKC_'))}
     e['HOME'] = d
+    materiel = d + '.ports'
+    os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
+    for nom in ('by-id', 'by-path'):
+        os.makedirs(materiel + '/dev/serial/' + nom, exist_ok=True)
+    e.update(STATION_DEV_DIR=materiel + '/dev', STATION_SYS_DIR=materiel + '/sys',
+             STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
+             STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
     return e
 
 
@@ -429,7 +436,7 @@ def gardiens():
     gardien('lg-base-relative', None, args=('script.sh', 'b', '--x', ''), base='base')
 
 
-# ---- Chien de garde de l'assistant (setup.rs : `WatchdogKeepalive::start`) ---------------------------
+# ---- Chien de garde au premier démarrage (setup.rs : `WatchdogKeepalive::start`) ---------------------------
 def battement(nom, avec_socket=True, abstrait=False):
     if SEULS and nom not in SEULS:
         return
@@ -442,6 +449,8 @@ def battement(nom, avec_socket=True, abstrait=False):
         e.pop('WATCHDOG_USEC', None)
         port = port_libre()
         e['STATION_LISTEN'] = f'127.0.0.1:{port}'
+        e['STATION_BASE_DIR'] = d + '.etat'
+        os.makedirs(e['STATION_BASE_DIR'])
         s = None
         if avec_socket:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -468,18 +477,37 @@ def battement(nom, avec_socket=True, abstrait=False):
             s.close()
             if not abstrait:
                 os.remove(f'{d}/notify')
-        res[qui] = (p.returncode, recu, arbre(d))
-    for i, what in enumerate(('code', 'datagrammes')):
-        comparer(f'{nom} [{what}]', res['R'][i], res['C'][i])
-    JUGE.ecart('mot de passe d\'origine', lambda r, c, cmp: origine(nom, r, c, cmp), f'{nom} [fichiers]', res['R'][2], res['C'][2], comparer)
+        fichiers = arbre(d)
+        if (qui == 'C' and not JUGE.geler) or (qui == 'R' and not JUGE.rust_place_r):
+            # Vérifier les octets et les droits avant de comparer les autres fichiers à la référence.
+            with JUGE.controles('accueil sans assistant'):
+                for nom_fichier, attendu in (
+                        ('demarrage.json', b'{"masque":false}\n'),
+                        ('s.toml', f'version = 1\n[station]\nauto_receivers = true\n[api]\nlisten = "127.0.0.1:{port}"\n'.encode())):
+                    with open(os.path.join(d, nom_fichier), 'rb') as f:
+                        comparer(f'{nom} [{nom_fichier}]', (0o600, attendu),
+                                 (os.fstat(f.fileno()).st_mode & 0o777, f.read()))
+        res[qui] = (p.returncode, recu, fichiers)
+    for i, what in enumerate(('code', 'datagrammes', 'fichiers')):
+        JUGE.ecart('accueil sans assistant', lambda r, c, cmp, w=what: demarrage(nom, w, r, c, cmp, avec_socket),
+                   f'{nom} [{what}]', res['R'][i], res['C'][i], comparer)
 
 
-def origine(nom, r, c, cmp):
-    """Écart voulu : l'assistant du C d'une Station neuve écrit l'empreinte du mot de passe d'origine
-    (0600), le Rust n'écrit rien ; ce fichier vérifié et retiré, le reste est comparé."""
-    propre = [x[:2] for x in c if x[0] == 'secrets/ui-password']
-    cmp(f'{nom} [ui-password du C seulement, en 0600]', ([], [('secrets/ui-password', '0o600')]), ([x for x in r if x[0] == 'secrets/ui-password'], propre))
-    return r, [x for x in c if x[0] != 'secrets/ui-password']
+def demarrage(nom, what, r, c, cmp, avec_socket):
+    """Le service normal termine proprement et notifie aussi l'état et la disponibilité."""
+    if what == 'code':
+        cmp(f'{nom} [arrêt du premier service]', (-15, 0), (r, c))
+        return 0, c
+    if what == 'datagrammes':
+        if not avec_socket:
+            return r, c
+        statuts = [d for d in c if d.startswith(b'STATUS=')]
+        cmp(f'{nom} [prêt et état du service]', (1, 1, True),
+            (c.count(b'READY=1'), len(statuts), all(d.startswith('STATUS=0 chaîne(s), '.encode()) for d in statuts)))
+        cmp(f'{nom} [code communiqué au gestionnaire]', [b'EXIT_STATUS=0'],
+            [d for d in c if d.startswith(b'EXIT_STATUS=')])
+        return r, [d for d in c if d not in (b'READY=1', b'EXIT_STATUS=0') and not d.startswith(b'STATUS=')]
+    return r, [x for x in c if x[0] not in ('demarrage.json', 's.toml')]
 
 
 def battements():

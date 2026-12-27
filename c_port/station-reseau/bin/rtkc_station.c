@@ -171,6 +171,10 @@ static int serve(const char *path)
         free(dir);
         return v == ST_VALID_TRANCHE2 ? 2 : 1;
     }
+    ge_ds conflict = {0};
+    if (st_serial_conflict(nullptr, &cfg, &conflict) && conflict.s)
+        fprintf(stderr, "WARN %s\n", conflict.s);
+    ge_ds_free(&conflict);
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
     if (pending_receiver_job(upd, dir, &cfg)) {
@@ -240,9 +244,8 @@ static int serve(const char *path)
                 sj_free(pend);
         }
         /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
-        /* 16/12/2026 : jamais d'ajout automatique ; le récepteur détecté est seulement proposé, son
-         * rôle se choisit à la main dans Réglages (écart voulu avec le Rust, qui l'ajoute). */
-        hot = st_hotplug_start(base, path, st_edition_mode(g_master), false, on_restart, &restart);
+        hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
+        if (chaines) st_api_set_recording_days(api, st_chaines_recording_days, chaines);
         if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
         if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
         /* Maintenance du récepteur : pause et reprise des entrées (`InputCtl`). */

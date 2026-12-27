@@ -65,11 +65,13 @@ station-rust-miseenroute:
 	$(ST_RUST_GARDE)
 	cd $(ST16RUST) && CARGO_TARGET_DIR=$(SMCARGO) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked -p rtkc-station
 
-SMBANC = $(SMSANS) python3 -I station-miseenroute/banc/miseenroute.py $(SMRUST)
+# Le banc compare les deux Stations avec la même exigence de connexion locale.
+SMPROTECTION = python3 -I $(CURDIR)/station/controle/protection-locale.py
+SMBANC = SM_CHEMIN="$$PATH" $(SMSANS) python3 -I station-miseenroute/banc/miseenroute.py $(SMRUST)
 
 banc-station-miseenroute: station-rust-miseenroute
 	$(MAKE) -s BUILD=$(SMBUILD) station-miseenroute
-	$(SMBANC) $(CURDIR)/$(SMBUILD)/rtkc-station $(SMBANC_PREFIXE)
+	$(SMBANC) $(CURDIR)/$(SMBUILD)/rtkc-station $(SMPROTECTION) $(SMBANC_PREFIXE)
 
 test-station-miseenroute: corpus-station-miseenroute
 	$(MAKE) -s BUILD=$(SMBUILD) station-miseenroute
@@ -81,7 +83,7 @@ normes-station-miseenroute: corpus-station-miseenroute station-rust-miseenroute
 	  echo "== station (tranche 2, points 4 et 5) : $$cc -std=c23"; \
 	  $(MAKE) -s CC=$$cc BUILD=$(SMBUILD)/normes-$$cc station-miseenroute; \
 	  $(SMBUILD)/normes-$$cc/test_station_miseenroute -q $(SMCORPUS); \
-	  $(SMBANC) $(CURDIR)/$(SMBUILD)/normes-$$cc/rtkc-station; \
+	  $(SMBANC) $(CURDIR)/$(SMBUILD)/normes-$$cc/rtkc-station $(SMPROTECTION); \
 	done
 
 asan-station-miseenroute: corpus-station-miseenroute station-rust-miseenroute
@@ -91,7 +93,7 @@ asan-station-miseenroute: corpus-station-miseenroute station-rust-miseenroute
 	@set -e; d=$(CURDIR)/$(SMBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
 	  ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-	  $(SMBANC) $(CURDIR)/$(SMBUILD)/asan/rtkc-station; \
+	  $(SMBANC) $(CURDIR)/$(SMBUILD)/asan/rtkc-station $(SMPROTECTION); \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # valgrind : au plus SMVG_N cas de chaque fonction, puis le banc HTTP avec l'exécutable C sous
@@ -104,7 +106,7 @@ valgrind-station-miseenroute: corpus-station-miseenroute station-rust-miseenrout
 	valgrind -q --error-exitcode=99 --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all \
 		$(SMBUILD)/vg/test_station_miseenroute -q $(SMBUILD)/corpus-station-miseenroute-vg.txt
 	@set -e; d=$(CURDIR)/$(SMBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
-	  $(SMBANC) $(CURDIR)/$(SMBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	  $(SMBANC) $(CURDIR)/$(SMBUILD)/vg/rtkc-station $(SMPROTECTION) valgrind -q --leak-check=full \
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
 	    --log-file=$$d/vg-%p.log; \

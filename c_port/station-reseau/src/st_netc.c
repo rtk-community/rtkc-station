@@ -232,9 +232,12 @@ typedef struct {
     void *ctx;
     st_http_result r;
     SSL_CTX *ctx_own;   /* racines données (nullptr : magasin du système) */
-    unsigned timeout_s;
+    unsigned timeout_s, idle_s;
     int64_t fin_ms;     /* échéance du délai total (horloge monotone) */
     size_t limit;       /* 0 : début du corps des réponses refusées ; sinon corps entier borné */
+    size_t streamed;
+    bool (*sink)(void *,const uint8_t *,size_t);
+    void *sink_arg;
     /* corps */
     int framing; /* 0 fin de connexion, 1 longueur, 2 morceaux, 3 aucun */
     uint64_t remain;
@@ -305,6 +308,7 @@ static void h_total_cb(evutil_socket_t fd, short what, void *arg)
     (void)fd;
     (void)what;
     hcall *c = arg;
+    c->r.timed_out = true;
     if (c->st == H_BODY) {
         c->r.body_ok = false;
         h_finish(c);
@@ -642,6 +646,22 @@ header:
 
 static void keep(hcall *c, const uint8_t *p, size_t n)
 {
+    if (n && c->idle_s) {
+        int64_t left = c->fin_ms - mono_ms();
+        if (left > (int64_t)c->idle_s * 1000) {
+            struct timeval tv = {(time_t)c->idle_s, 0};
+            event_add(c->total, &tv);
+        } else {
+            if (left < 0) left = 0;
+            struct timeval tv = {(time_t)(left/1000), (suseconds_t)(left%1000)*1000};
+            event_add(c->total, &tv);
+        }
+    }
+    if(c->sink&&c->r.status==200){
+        if(c->r.too_large||n>c->limit-c->streamed||!c->sink(c->sink_arg,p,n))c->r.too_large=true;
+        else c->streamed+=n;
+        return;
+    }
     if (c->limit) {
         if (n > c->limit - (c->r.body.len < c->limit ? c->r.body.len : c->limit)) {
             c->r.too_large = true;
@@ -776,6 +796,7 @@ static void h_read(struct bufferevent *bev, void *arg)
             h_finish(c);
             return;
         }
+        if(c->sink&&c->r.status!=200){h_finish(c);return;}
         if (c->limit && c->r.has_content_length && c->r.content_length > c->limit) {
             c->r.too_large = true;
             h_finish(c);
@@ -817,8 +838,10 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
     c->cb = cb;
     c->ctx = ctx;
     c->ctx_own = rq->tls_ctx;
+    c->idle_s = rq->idle_s;
     c->timeout_s = rq->timeout_s ? rq->timeout_s : TOTAL_TIMEOUT_S;
     c->limit = rq->limit;
+    c->sink=rq->sink;c->sink_arg=rq->sink_arg;
     c->defer = event_new(base, -1, 0, h_defer_cb, c);
     c->total = evtimer_new(base, h_total_cb, c);
     c->conn_t = evtimer_new(base, h_conn_timeout, c);
@@ -875,7 +898,7 @@ bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb 
         h_free(c);
         return false;
     }
-    struct timeval tv = {(time_t)c->timeout_s, 0};
+    struct timeval tv = {(time_t)(c->idle_s && c->idle_s < c->timeout_s ? c->idle_s : c->timeout_s), 0};
     event_add(c->total, &tv);
     c->fin_ms = mono_ms() + (int64_t)c->timeout_s * 1000;
     c->res = st_resolve_start(base, c->host, c->port, CONNECT_TIMEOUT_S, h_resolu, c);

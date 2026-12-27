@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Interface Vigie de la Station C : composants communs des trois pages SANS DESSIN (assistant de
-// mise en route, fenêtre du mot de passe, entretien et micrologiciel des récepteurs).
+// Interface Vigie de la Station C : composants communs des pages SANS DESSIN (fenêtre du mot de passe, entretien et micrologiciel des récepteurs).
 //
 // Règle (16/12/2026) : ces pages n'ont pas de dessin ; elles sont composées SEULEMENT avec les
 // composants, classes et gabarits des dessins de la Station, feuille vigie.css sans aucune
@@ -50,7 +49,6 @@ var SM = (function () {
     warn: '<path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/>',
     err: '<path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.800V8.2z"/><path d="m9 9 6 6M15 9l-6 6"/>',
     fermer: '<path d="M6 6l12 12M18 6 6 18"/>',
-    // premier écran de l'assistant
     plus: '<path d="M12 5v14M5 12h14"/>',
     enregistrer: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
     fleche: '<path d="M5 12h14M13.500 6.500 19 12l-5.500 5.500"/>'
@@ -274,6 +272,7 @@ var SM = (function () {
     this.statut = statut; this.code = corps && corps.code; this.corps = corps;
     this.message = (corps && corps.error) || (statut === 413 ? TXT[langue()].tropGros : "HTTP " + statut);
   }
+  var etatAutonome = null;
   function brut(chemin, o) {
     o = o || {};
     var h = { accept: "application/json" };
@@ -282,20 +281,24 @@ var SM = (function () {
     return fetch(chemin, { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: h,
       body: o.brut !== undefined ? o.brut : o.corps !== undefined ? JSON.stringify(o.corps) : undefined })
       .then(function (r) {
+        if (etatAutonome) etatAutonome(true);
         return r.text().then(function (t) {
           var j = null;
           try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
           if (!r.ok) { throw new Refus(r.status, j); }
           return j;
         });
-      }, function () { throw new Refus(0, { error: TXT[langue()].injoignable }); });
+      }, function () {
+        if (etatAutonome) etatAutonome(false);
+        throw new Refus(0, { error: TXT[langue()].injoignable });
+      });
   }
   // Une écriture refusée faute de connexion (401 login_required, login_setup_required) ouvre la
   // fenêtre du mot de passe, puis est renvoyée une fois connecté (comme l'ancien écran).
   function api(chemin, o) {
     return brut(chemin, o).catch(function (e) {
       if (e.statut === 401 && (e.code === "login_required" || e.code === "login_setup_required") && document.body) {
-        return connexion(e.code === "login_setup_required" ? "setup" : "login", o && o.fenetre).then(function (ok) {
+        return connexion("login", o && o.fenetre).then(function (ok) {
           if (!ok) { throw e; }
           return brut(chemin, o);
         });
@@ -309,15 +312,14 @@ var SM = (function () {
     fr: {
       injoignable: "station injoignable",
       tropGros: "envoi refusé : fichier trop volumineux, ou session terminée (rechargez la page et connectez-vous de nouveau)",
-      setupT: "Choisir le mot de passe de la station",
-      setupX: "Première visite : choisissez le mot de passe qui protégera les changements (8 caractères au moins). Il sera demandé une fois par appareil, jusqu'à « Se déconnecter ».",
       loginT: "Se connecter à la station",
       loginX: "Mot de passe de la station : il n'est demandé qu'une fois sur cet appareil, jusqu'à « Se déconnecter » (en haut à droite).",
+      setupT: "Choisir un mot de passe",
+      setupX: "Ce mot de passe permettra de vous connecter à la station.",
       resetT: "Nouveau mot de passe de la station",
       resetX: "Lien à usage unique, valable 30 minutes. Tous les appareils connectés seront déconnectés.",
-      neuve: "Station neuve : le mot de passe est « admin ». Vous pourrez le changer dans Système.",
       codes: {
-        origine_locale: "Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.",
+        origine_locale: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
         login_locked: "Trop d'essais. Attendez un peu, puis réessayez."
       },
       mdp: "Mot de passe", mdpStation: "Mot de passe de la station", mdp2: "Mot de passe, encore",
@@ -334,15 +336,14 @@ var SM = (function () {
     en: {
       injoignable: "station unreachable",
       tropGros: "upload refused: file too large, or session ended (reload the page and sign in again)",
-      setupT: "Choose the station password",
-      setupX: "First visit: choose the password that will protect changes (at least 8 characters). It is asked once per device, until \"Sign out\".",
       loginT: "Sign in to the station",
       loginX: "Station password: it is only asked once on this device, until \"Sign out\" (top right).",
+      setupT: "Choose a password",
+      setupX: "Use this password to sign in to the station.",
       resetT: "New station password",
       resetX: "Single-use link, valid for 30 minutes. All signed-in devices will be signed out.",
-      neuve: "New station: the password is “admin”. You can change it in System.",
       codes: {
-        origine_locale: "You can sign in from the Station's local network only. Sign in from there, then change the page password.",
+        origine_locale: "Remote access: choose a password on the local network first",
         login_locked: "Too many attempts. Wait a little, then try again."
       },
       mdp: "Password", mdpStation: "Station password", mdp2: "Password, again",
@@ -358,10 +359,9 @@ var SM = (function () {
     }
   };
 
-  // ---- Fenêtre du mot de passe : création à la première visite, connexion, nouveau mot de passe
-  // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login, /api/login/setup,
-  // /api/login/forgot, /api/login/reset (session, limites d'essais et hachage de la Station).
-  // `fixe` (assistant de mise en route) : rien à voir sans se connecter, ni « Annuler » ni aide.
+  // ---- Fenêtre du mot de passe : connexion, nouveau mot de passe
+  // par le lien reçu par courriel. Routes : GET /api/login, POST /api/login,
+  // /api/login/setup, /api/login/forgot, /api/login/reset (session et hachage de la Station).
   var enCours = null;
   function connexion(genre, o) {
     if (enCours) { return enCours; }
@@ -384,13 +384,13 @@ var SM = (function () {
       }
       function corps() {
         var g = etat.genre, h = "";
-        if (g === "setup" || g === "reset") {
-          h += champs(champ({ id: "sm-mdp1", label: g === "reset" ? x.mdpNouveau : x.mdp, type: "password", hint: x.huit,
+        if (g === "reset" || g === "setup") {
+          h += champs(champ({ id: "sm-mdp1", label: x.mdpNouveau, type: "password", hint: x.huit,
             attrs: { autocomplete: "new-password", minlength: "8", required: true } }) +
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
         } else {
           h += champs(champ({ id: "sm-mdp1", label: x.mdpStation, type: "password", attrs: { autocomplete: "current-password", required: true } }), 0, { style: "margin-top:16px" });
-          if (!o.fixe) { h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>"; }
+          h += '<div style="margin-top:16px">' + bouton(x.oublie, { id: "sm-oubli", attrs: { "aria-expanded": etat.oubli ? "true" : "false", "aria-controls": "sm-oubli-z" } }) + "</div>";
           if (etat.oubli) {
             var l = etat.login;
             h += '<div id="sm-oubli-z" style="display:flex;flex-direction:column;gap:12px">' + "<p>" + esc(x.machine) + "</p>" +
@@ -403,10 +403,10 @@ var SM = (function () {
       }
       function dessiner() {
         var g = etat.genre;
-        var titre = g === "setup" ? x.setupT : g === "reset" ? x.resetT : x.loginT;
-        var t = g === "setup" ? x.setupX : g === "reset" ? x.resetX : etat.login && etat.login.origine ? x.neuve : x.loginX;
-        var b = (g === "reset" || o.fixe ? "" : bouton(g === "setup" ? x.plusTard : x.annuler, { id: "sm-plus-tard" })) +
-          bouton(g === "setup" ? x.enregistrer : g === "reset" ? x.remplacer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
+        var titre = g === "reset" ? x.resetT : g === "setup" ? x.setupT : x.loginT;
+        var t = g === "reset" ? x.resetX : g === "setup" ? x.setupX : x.loginX;
+        var b = (g === "reset" ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
+          bouton(g === "reset" ? x.remplacer : g === "setup" ? x.enregistrer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
         var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
         var vals = {};
         ["sm-mdp1", "sm-mdp2"].forEach(function (i) { var e = document.getElementById(i); if (e) { vals[i] = e.value; } });
@@ -418,9 +418,9 @@ var SM = (function () {
       }
       function envoyer() {
         var g = etat.genre, p1 = document.getElementById("sm-mdp1").value, e2 = document.getElementById("sm-mdp2");
-        if ((g === "setup" || g === "reset") && e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
+        if (e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
         etat.occupe = true; etat.msg = ""; dessiner();
-        var chemin = g === "setup" ? "/api/login/setup" : g === "reset" ? "/api/login/reset" : "/api/login";
+        var chemin = g === "reset" ? "/api/login/reset" : g === "setup" ? "/api/login/setup" : "/api/login";
         var c = g === "reset" ? { token: o.jeton, password: p1 } : { password: p1 };
         brut(chemin, { methode: "POST", corps: c }).then(function () {
           if (g === "reset") { history.replaceState(null, "", location.pathname + location.search); }
@@ -428,7 +428,6 @@ var SM = (function () {
         }, function (e) {
           etat.occupe = false; etat.msg = x.codes[e.code] || e.message; etat.msgGenre = "err";
           if (e.code === "login_exists") { etat.genre = "login"; }
-          if (e.code === "login_setup_required") { etat.genre = "setup"; }
           dessiner();
         });
       }
@@ -449,17 +448,22 @@ var SM = (function () {
         }
       }
       function clavier(ev) {
-        if (ev.key === "Escape" && etat.genre !== "reset" && !o.fixe) { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
+        if (ev.key === "Escape" && etat.genre !== "reset") { ev.stopPropagation(); ev.preventDefault(); fin(false); return; }
         var v = document.getElementById("sm-dlg");
         if (v) { piege(ev, v); }
       }
       document.addEventListener("keydown", clavier, true);
-      brut("/api/login").then(function (l) { etat.login = l; }, function () { etat.login = null; }).then(dessiner);
+      brut("/api/login").then(function (l) { etat.login = l; }, function () { etat.login = null; }).then(function () {
+        if (etat.login && etat.login.remote_blocked && genre !== "reset") {
+          fin(false); location.assign("connexion.html"); return;
+        }
+        dessiner();
+      });
     });
     return enCours;
   }
 
-  // ---- Coquille des pages autonomes (sans onglets : assistant de mise en route, fenêtre du mot de
+  // ---- Coquille des pages autonomes (sans onglets : fenêtre du mot de
   // passe) : en-tête du dessin (marque, nom, heure, bouton « Affichage ») et panneau « Affichage »
   // tirés de gabarits.js ; contenu écrit dans le bloc de la langue affichée ; réécrit au changement de
   // langue.
@@ -477,7 +481,42 @@ var SM = (function () {
     return null;
   }
   function autonome(def) {
-    var G = VIGIE_GABARITS;
+    var G = VIGIE_GABARITS, dernierReleve, attente = false, prochain;
+    // Vérifier uniquement la lecture de l'état. Ne jamais répéter une écriture.
+    function verifier() {
+      clearTimeout(prochain);
+      brut("/api/status").catch(function () {});
+    }
+    function signaler() {
+      var main = document.querySelector("[data-lang]:not([hidden]) main");
+      if (!main || typeof VigieVue === "undefined") return;
+      var ancien = main.querySelector(".coupure");
+      if (ancien) ancien.remove();
+      main.classList.toggle("valeurs-anciennes", attente);
+      if (!attente) return;
+      var lg = langue(), avis = document.createElement("div");
+      avis.className = "coupure";
+      avis.innerHTML = VigieVue.horsLigne(lg);
+      if (dernierReleve) {
+        var ligne = document.createElement("p");
+        ligne.className = "stalebar";
+        ligne.textContent = (lg === "fr" ? "Dernières valeurs reçues à " : "Last values received at ") +
+          dernierReleve.toLocaleTimeString(lg === "fr" ? "fr-FR" : "en-GB");
+        avis.append(ligne);
+      }
+      avis.querySelector("button").addEventListener("click", verifier);
+      main.prepend(avis);
+    }
+    etatAutonome = function (ok) {
+      if (ok) dernierReleve = new Date();
+      clearTimeout(prochain);
+      if (!ok) prochain = setTimeout(verifier, 2000);
+      if (attente === !ok) return;
+      attente = !ok;
+      signaler();
+    };
+    window.addEventListener("offline", function () { etatAutonome(false); });
+    window.addEventListener("online", verifier);
     function rendre() {
       var lg = langue(), vis = blocVisible();
       if (!vis) { return; }
@@ -487,7 +526,12 @@ var SM = (function () {
         var e = G[lg].entete.replace(/\{\{([A-Z_]+)\}\}/g, function (m, k) {
           return { NOM: esc(def.nom(lg)), CODE: "", HEURE: esc(horloge(new Date(), lg)), ALERTES_ARIA: "", PASTILLE: "" }[k] || "";
         });
-        app.innerHTML = e + G[lg].menu + '\n<main class="main wrap">\n' + def.contenu(lg) + "\n</main>";
+        var contenu = def.contenu(lg);
+        if (typeof VigieVue !== "undefined") {
+          app.classList.add("station", "autonome");
+          contenu = VigieVue.ranger(location.pathname.split("/").pop(), lg, contenu, {}, false);
+        }
+        app.innerHTML = e + G[lg].menu + '\n<main class="main wrap">\n' + contenu + "\n</main>";
         // Page autonome : ni alertes ni compte (la Station n'est pas encore en service, ou pas connecté) ;
         // le code court est vide.
         var b = app.querySelectorAll(".bar > div:last-child > button");
@@ -498,6 +542,7 @@ var SM = (function () {
       });
       document.title = def.titre[lg];
       if (def.brancher) { def.brancher(vis.querySelector("main"), lg); }
+      signaler();
       var el = actif && vis.querySelector("#" + CSS.escape(actif));
       if (el) { el.focus(); }
       document.dispatchEvent(new CustomEvent("vigie:rendu"));
@@ -513,14 +558,8 @@ var SM = (function () {
     return { rendre: rendre };
   }
 
-  // ---- « Configurer mon récepteur » : commun à l'assistant de mise en route (setup.html) et à
-  // l'entretien des récepteurs (receiver.js) de l'ancien écran. Aperçu d'abord (rien n'est
-  // envoyé), puis case de confirmation, envoi commande par commande (chacune accusée), retour aux
-  // réglages d'avant. Routes : POST /api/setup/receiver/preview, /apply, /restore (en-tête
-  // X-Setup-Code : code de l'assistant, ou jeton de la maintenance) ; entretien : POST
-  // /api/settings/apply (op input_baud). o = { appel(chemin, corps), entree() : l'entrée du récepteur,
-  // assistant : vrai dans l'assistant, rendre() : redessine la page, relancer() (assistant : écouter de
-  // nouveau), vitesse(baud) (nouvelle vitesse reçue), enregistrerVitesse(baud) (entretien) }.
+  // Maintenance du récepteur déclaré. Le jeton de maintenance reste obligatoire.
+  // L'aperçu précède toujours la confirmation, l'envoi et la possibilité de restauration.
   var TRX = {
     fr: {
       titre: "Configurer mon récepteur",
@@ -590,13 +629,9 @@ var SM = (function () {
     }
   };
   function configRx(o) {
-    var C = { modele: "ublox_brut", port: "usb", grave: false, vitesse: !!o.assistant, utilisateur: "", mdp: "", garder: false, ok: false,
+    var C = { modele: "ublox_brut", port: "usb", grave: false, vitesse: false, utilisateur: "", mdp: "", garder: false, ok: false,
       apercu: null, msg: null, apres: false, backup: null, persisted: false, newBaud: null, occupe: false };
-    function vitesseVisible() {
-      var e = o.entree() || {};
-      if (!o.assistant) { return e.kind === "serial"; }
-      return C.modele.indexOf("ublox") === 0 && (C.port === "uart1" || C.port === "uart2") && e.kind === "serial" && e.baud && e.baud < 115200;
-    }
+    function vitesseVisible() { return (o.entree() || {}).kind === "serial"; }
     function reset() { C.apercu = null; C.ok = false; C.apres = false; C.msg = null; }
     function req(confirm) {
       var b = { input: o.entree(), model: C.modele, port: C.port, rate_hz: 1, persist: C.grave, confirm: confirm };
@@ -641,8 +676,7 @@ var SM = (function () {
       h += '<div id="rx-msg" role="status">' + (C.msg ? message(C.msg[0], C.msg[1], esc(C.msg[2] || ""), C.msg[3] || "") : "") + "</div>";
       if (C.apres) {
         h += boutons((C.backup ? bouton(t.restaurer, { id: "rx-restaurer", icone: "relancer", desactive: C.occupe }) : "") +
-          (o.assistant ? bouton(t.reecouter, { id: "rx-reecouter", icone: "antenne" }) : "") +
-          (!o.assistant && C.newBaud ? bouton(t.enregistrerVitesse, { id: "rx-enr-vitesse", genre: "principal" }) : ""));
+          (C.newBaud ? bouton(t.enregistrerVitesse, { id: "rx-enr-vitesse", genre: "principal" }) : ""));
       }
       return pile(h);
     }
@@ -681,9 +715,8 @@ var SM = (function () {
               " " + (r.persist ? t.grave : t.pasGrave);
           } else {
             genre = "warn"; titre = t.incomplet;
-            x = (v && v.missing && v.missing.length ? t.absents(v.missing.join(" ")) : t.aucune) + (o.assistant ? " " + t.leve : "");
+            x = (v && v.missing && v.missing.length ? t.absents(v.missing.join(" ")) : t.aucune);
           }
-          if (o.assistant && r.login_saved) { x += " " + t.loginGarde; }
           if (r.new_baud) {
             x += " " + t.nouvelleVitesse(r.new_baud);
             C.newBaud = r.new_baud;
@@ -701,7 +734,7 @@ var SM = (function () {
         if (!oui) { return; }
         C.occupe = true; C.msg = ["info", t.retourEnCours, ""]; o.rendre();
         o.appel("/api/setup/receiver/restore", { input: o.entree(), backup: C.backup, persist: !!C.persisted, confirm: true }).then(function (r) {
-          var garde = o.assistant && r.baud_kept ? " " + t.debitGarde : "";
+          var garde = r.baud_kept ? " " + t.debitGarde : "";
           C.msg = r.already ? ["ok", t.dejaAvant, garde] : r.conform ? ["ok", t.retabli, garde] : ["err", t.retourIncomplet, garde];
         }, function (e) { C.msg = ["err", e.message, ""]; }).then(function () { C.occupe = false; o.rendre(); });
       });
@@ -722,7 +755,6 @@ var SM = (function () {
       if ($("rx-ok")) { $("rx-ok").addEventListener("click", function () { C.ok = !C.ok; o.rendre(); }); }
       if ($("rx-envoyer")) { $("rx-envoyer").addEventListener("click", envoyer); }
       if ($("rx-restaurer")) { $("rx-restaurer").addEventListener("click", function () { restaurer(main); }); }
-      if ($("rx-reecouter")) { $("rx-reecouter").addEventListener("click", function () { if (o.relancer) { o.relancer(); } }); }
       if ($("rx-enr-vitesse")) { $("rx-enr-vitesse").addEventListener("click", function () { o.enregistrerVitesse(C.newBaud); }); }
     }
     return { html: html, brancher: brancher, etat: C, titre: function (lg) { return TRX[lg].titre; },

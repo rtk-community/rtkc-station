@@ -98,30 +98,20 @@ var Vigie = (function () {
   // Mot de passe d'origine encore en service : rappel de l'accueil (avec le lien) et de la carte
   // « Mots de passe ». Ni alerte, ni pastille, ni courriel ; rien n'est bloqué. `m` : réponse de
   // GET /api/vigie/mots-de-passe (visiteur connecté), ou null.
-  var RAPPEL = {
-    fr: { t: "Mot de passe d'origine encore en service", x: "Il est connu de tous. Pensez à le changer. En attendant, la base fonctionne normalement.", lien: "Changer les mots de passe" },
-    en: { t: "Original password still in use", x: "Everyone knows it. Remember to change it. In the meantime, the base works normally.", lien: "Change the passwords" }
-  };
-  function rappelMotsDePasse(lg, m, lien) {
-    if (!m || !((m.page && m.page.origine === true) || (m.ssh && m.ssh.origine === true))) { return ""; }
-    var t = RAPPEL[lg];
-    return '<div data-rappel-mdp style="display:flex;gap:14px;padding:16px;border-radius:12px;background:color-mix(in srgb,var(--warn) 8%,transparent);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)">' +
-      '<span style="color:var(--warnt);display:flex;padding-top:1px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--warn)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 3.5 22 20H2z"/><path d="M12 10v4.5M12 17.2v.3"/></svg></span>' +
-      '<div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px"><h3 style="margin:0;font-size:15.500px;font-weight:600">' + esc(t.t) +
-      '</h3><p style="margin:0;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.x) + "</p>" +
-      (lien ? '<div><a href="systeme.html#mots-de-passe" style="display:inline-flex;align-items:center;min-height:44px;color:var(--ink);font-weight:600;font-size:14px">' + esc(t.lien) + "</a></div>" : "") + "</div></div>";
-  }
   // Demande la session : lue seulement pour un visiteur connecté (sinon null, sans quitter la page).
   function lireMotsDePasse(statut) {
     return statut.then(function (s) { return s && s.logged_in ? lire("/api/vigie/mots-de-passe") : null; });
   }
 
   // ---- appels à la Station
-  var etat = { donnees: null, recu: null, muet: false, def: null, minuterie: 0 };
+  var etat = { donnees: null, recu: null, redemarrage: null, muet: false, def: null, minuterie: 0 };
   function Muet(statut) { this.statut = statut; }
+  function relance() { return !!etat.redemarrage && Date.now() < etat.redemarrage.fin; }
+
   function api(chemin, o) {
     o = o || {};
     var init = { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } };
+    if (o.codeMaintenance && chemin.indexOf("/api/setup/receiver/") === 0) init.headers["X-Setup-Code"] = o.codeMaintenance;
     if (o.corps !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(o.corps); }
     return fetch(chemin, init).then(function (r) {
       return r.text().then(function (t) {
@@ -138,6 +128,10 @@ var Vigie = (function () {
           var err = new Error((j && j.error) || ("HTTP " + r.status));
           err.statut = r.status; err.code = j && j.code; err.corps = j;
           throw err;
+        }
+        // restart_in_s indique le délai AVANT l’arrêt. La remise en service demande encore quelques secondes.
+        if (init.method === "POST" && j && j.applied !== false && Number(j.restart_in_s) > 0) {
+          etat.redemarrage = { fin: Date.now() + 30000, apres: Date.now() + 1000 * Number(j.restart_in_s), coupure: false };
         }
         return j;
       });
@@ -159,7 +153,10 @@ var Vigie = (function () {
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
     var l = d && d.agents && Array.isArray(d.agents.diagnoses) ? d.agents.diagnoses : [];
-    return l.filter(function (x) { return !(x && x.level === "info"); });
+    var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
+      return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
+    }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [], hubNotice: true }; });
+    return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }
   // liste des alertes lue ou non. Illisible (/api/agents en erreur) : aucune pastille, et un titre
@@ -199,10 +196,13 @@ var Vigie = (function () {
         return ["enregistrements-r" + (k + 1) + ".html", nom];
       }));
     }
-    return s.liens;
+    return s.liens.filter(function (l) {
+      return l[0] !== "systeme-programme.html" && l[0] !== "diagnostics-machine.html";
+    });
   }
   function sousOnglets(lg, onglet, actif) {
     var t = G[lg], s = t.sous[onglet];
+    if (actif === "systeme-programme.html") actif = "systeme-maj.html";
     if (!s) { return ""; }
     return t.sous_debut + s.aria + '"' + t.sous_style + ">" + liens(lg, onglet).map(function (l) {
       var on = l[0] === actif;
@@ -257,6 +257,11 @@ var Vigie = (function () {
     g.onglets.forEach(function (onglet) {
       var page = onglet[0], items = g.sous[page].liens.filter(function (l) {
         return !/^(?:reglages|enregistrements)-r\d\.html$/.test(l[0]) && l[0] !== "reglages.html";
+      });
+      items = items.map(function (l) {
+        if (l[0] === "systeme-programme.html") return ["systeme-maj.html#programme", l[1]];
+        if (l[0] === "diagnostics-machine.html") return ["systeme.html#materiel", l[1]];
+        return l;
       });
       if (page === "reglages.html") {
         if (!materiel.length) { items.unshift(["reglages.html", onglet[1]]); }
@@ -375,9 +380,10 @@ var Vigie = (function () {
     var t = G[lg], d = etat.donnees || {}, al = alertes(d);
     var nom = d.status && typeof d.status.name === "string" && d.status.name ? d.status.name : "—";
     var code = d.vigie && typeof d.vigie.code === "string" && d.vigie.code ? d.vigie.code : "—";
+    var jaune = ((d.status || {}).hub_notices || []).some(function (x) { return x.kind === "update" && x.level === "update"; });
     var pastille = al.length ? remplir(t.pastille, { N: esc(nombre(al.length, lg)), FOND: al.some(critique) ? "err" : "warn" }) : "";
     return remplir(t.entete, { NOM: esc(nom), CODE: esc(code), HEURE: esc(horloge(new Date(), lg)),
-      ALERTES_ARIA: esc(alertesConnues(d) ? TXT[lg].alertes(al.length) : TXT[lg].alertesInconnues), PASTILLE: pastille });
+      ALERTES_ARIA: esc(alertesConnues(d) ? TXT[lg].alertes(al.length) : TXT[lg].alertesInconnues), PASTILLE: pastille || (jaune ? '<span class="point-maj" aria-hidden="true"></span>' : "") });
   }
   // Zone « dernières valeurs reçues » (dessin accueil-injoignable.html) : pour une page qui n'a pas
   // son propre état injoignable.
@@ -394,7 +400,7 @@ var Vigie = (function () {
   }
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
     heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
-    critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, recu: function () { return etat.recu; },
+    critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, relance: relance, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 
   // Compteurs lus par les essais (Vigie.rendus) : rendus faits, relectures sans rendu (balisage
@@ -412,11 +418,21 @@ var Vigie = (function () {
     if (!d || !vis) { return; }
     if (!etat.donnees) { patienter(); return; }
     var actif = document.activeElement && document.activeElement.id, pareil = false, n0 = rendus.total;
+    if (typeof VigieVue !== "undefined") VigieVue.retenir();
     document.querySelectorAll("[data-lang] > .app").forEach(function (app) {
       if (app.parentNode !== vis) { if (app.firstChild) { app.innerHTML = ""; } app.vigieHtml = null; return; }
       var contenu = d.contenu(lg, etat.donnees, outils);
+      if (typeof VigieVue !== "undefined") {
+        app.classList.add("station");
+        contenu = VigieVue.ranger(d.sous, lg, contenu, etat.donnees, etat.muet && !relance());
+      }
       // État injoignable : la page le dessine elle-même (accueil), sinon la zone commune.
-      if (etat.muet && !d.injoignable) { contenu = perime(lg, contenu); }
+      if (etat.muet && !d.injoignable) {
+        if (!relance()) { contenu = (typeof VigieVue !== "undefined" ? VigieVue.horsLigne(lg) : "") + perime(lg, contenu); }
+        else if (!contenu.includes("data-redemarrage")) {
+          contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
+        }
+      }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
@@ -439,10 +455,12 @@ var Vigie = (function () {
     // avant les nouveaux, comme si la page était neuve (sinon un bouton gardé aurait deux écouteurs).
     brancherTout(vis, function () {
       brancher(vis, lg);
+      if (typeof VigieVue !== "undefined") VigieVue.brancher(vis.querySelector("main"), outils);
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });
     var el = actif && vis.querySelector("#" + CSS.escape(actif));
-    if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); }
+    // Une arrivée sur un raccourci a pu déplacer volontairement le focus.
+    if (el && document.activeElement === document.body) { el.focus({ preventScroll: true }); }
     document.dispatchEvent(new CustomEvent("vigie:rendu"));
   }
 
@@ -586,7 +604,7 @@ var Vigie = (function () {
       x.compte + '</span><button type="button" class="x" aria-label="' + x.fermer + '">' +
       '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>' +
       '<p style="margin:0;font-size:13px;color:var(--mut)">' + (dedans ? x.connecte : x.pasConnecte) + "</p>" +
-      (dedans ? '<button type="button" data-sortir style="' + b + '">' + x.sortir + "</button>"
+      (dedans && st.has_session === false ? "" : dedans ? '<button type="button" data-sortir style="' + b + '">' + x.sortir + "</button>"
         : '<a href="' + esc(connexion()) + '" style="' + b + ';text-decoration:none">' + x.entrer + "</a>") + "</div>";
     bouton.closest("header").appendChild(div);
     bouton.setAttribute("aria-expanded", "true");
@@ -632,7 +650,33 @@ var Vigie = (function () {
     var d = m.querySelectorAll("dialog[open], [role=dialog], [role=alertdialog]");
     for (var i = 0; i < d.length; i++) { if (!d[i].closest("[hidden]") && d[i].getClientRects().length > 0) { return true; } }
     var a = document.activeElement;
-    return !!(a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
+    if (a && m.contains(a) && a.tagName === "SELECT") {
+      // Un choix terminé garde le focus. Seule la liste dépliée retient le rendu.
+      try { return a.matches(":open"); } catch (_) {
+        if (a.vigieChoix === undefined) {
+          var agir = function () { a.vigieChoix = Date.now(); };
+          agir();
+          ["pointerdown", "keydown", "input", "focus"].forEach(function (type) { a.addEventListener(type, agir); });
+        }
+        return Date.now() - a.vigieChoix < 30000;
+      }
+    }
+    return !!(a && m.contains(a) && /^(INPUT|TEXTAREA)$/.test(a.tagName) && a.type !== "radio" && a.type !== "checkbox");
+  }
+  function relireCloche() {
+    var m = blocVisible(), lg = langue(), sel = ".bar > div:last-child > button";
+    var bouton = m && m.querySelectorAll(sel)[1];
+    if (!bouton) { return; }
+    var tmp = document.createElement("template");
+    tmp.innerHTML = entete(lg);
+    var futur = tmp.content.querySelectorAll(sel)[1];
+    if (!futur) { return; }
+    bouton.innerHTML = futur.innerHTML;
+    bouton.setAttribute("aria-label", futur.getAttribute("aria-label"));
+    if (alertesConnues(etat.donnees)) { bouton.removeAttribute("title"); }
+    else { bouton.title = TXT[lg].alertesPourquoi; }
+    var app = bouton.closest(".app");
+    if (app) { app.vigieHtml = null; }
   }
   // Les six liens fixes fonctionnent avant la première réponse. Aucun compte, nom,
   // récepteur ou état supposé. L'index attend la liste des récepteurs et des sorties.
@@ -660,16 +704,20 @@ var Vigie = (function () {
     if (periodique === true && document.hidden && etat.donnees) { etat.enAttente = true; return Promise.resolve(); }
     etat.enAttente = false;
     // Partager les lectures d’identité et d’état avec la page pour ce tour uniquement.
+    var debut = Date.now(), reprise = etat.redemarrage;
     var statut = lire("/api/status"), identite = lire("/api/vigie");
     return Promise.all([statut, identite, lire("/api/agents"), d.charger(api, outils, identite, statut)])
       .then(function (r) {
         etat.donnees = { status: r[0], vigie: r[1], agents: r[2], page: r[3] };
+        // Une lecture déjà en vol au clic ne vaut pas confirmation de reprise.
+        if (reprise && reprise === etat.redemarrage && (reprise.coupure || debut >= reprise.apres)) etat.redemarrage = null;
         etat.recu = new Date(); etat.muet = false;
-        if (occupe()) { etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
+        if (occupe()) { relireCloche(); etat.minuterie = setTimeout(relire, Math.min(d.intervalle || 5000, 5000)); return; }
         rendre(periodique === true);
         if (d.intervalle) { etat.minuterie = setTimeout(relire, d.intervalle); }
       }, function (e) {
         if (!(e instanceof Muet)) { throw e; }
+        if (relance()) etat.redemarrage.coupure = true;
         etat.muet = true;
         rendre(periodique === true);
         etat.minuterie = setTimeout(relire, RELANCE_MS);
@@ -697,6 +745,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, rappelMotsDePasse: rappelMotsDePasse, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

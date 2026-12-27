@@ -98,3 +98,5 @@ include station-cli/cli.mk
 include station-majour/majour.mk
 include station-antennes/antennes.mk
 include station-osnma/osnma.mk
+
+include $(sort $(wildcard station/controle/*.mk))

@@ -220,6 +220,7 @@ class Station:
         h = self.entetes(json_type)
         if not connecte:
             h.pop('Cookie', None)
+            h['Forwarded'] = 'for=127.0.0.1'
         return requete(self.port, 'POST', '/api/osnma/settings', corps, h)
 
     def journal(self):

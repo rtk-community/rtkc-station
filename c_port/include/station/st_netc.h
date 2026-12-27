@@ -40,6 +40,7 @@ typedef struct {
     int status;
     ge_ds body;    /* corps : 1 024 premiers octets (limit 0), ou entier */
     bool body_ok;  /* corps lu jusqu'au bout */
+    bool timed_out;
     bool too_large; /* corps au-delà de la borne (limit) */
     bool has_content_length;
     uint64_t content_length;
@@ -63,9 +64,12 @@ typedef struct {
     bool has_body;
     const char *body;
     size_t n;
+    unsigned idle_s;      /* absence de progression du corps, 0 sans limite */
     unsigned timeout_s;   /* délai total (0 : 20 s) */
     void *tls_ctx;        /* racines données (st_netc_ca_new), nullptr : magasin du système */
     size_t limit;         /* 0 : début du corps des réponses refusées ; sinon corps entier, borné */
+    bool (*sink)(void *,const uint8_t *,size_t); /* corps 200 vers le fichier de données */
+    void *sink_arg;
     bool no_user_agent;   /* aucun en-tête user-agent (client reqwest sans `user_agent`) */
 } st_http_req;
 

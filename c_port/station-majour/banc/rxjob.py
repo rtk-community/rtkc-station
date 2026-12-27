@@ -86,6 +86,9 @@ SUF = bytes((i * 7 + 3) % 251 for i in range(5000))
 ENTETE = bytearray(0xC0)
 ENTETE[:4] = b'\xa5\xa4\xa3\xa2'
 ENTETE[0x9C:0x9C + 5] = b'UM980'
+# Coupure au milieu de l'envoi : bien plus que ce que la liaison garde en attente (tampon d'émission TCP :
+# 4 Mio au plus), pour que la Station ne puisse jamais avoir tout remis à la liaison avant la coupure.
+GROS = bytes(range(256)) * 65536  # 16 Mio
 PKG = bytes(ENTETE) + bytes((i * 13) % 251 for i in range(3000))
 RX = '/api/v1/station/receiver-update'
 
@@ -173,6 +176,7 @@ def arbre(racine, subs):
 
 class Station:
     def __init__(self, nom, binaire, prefixe, hub, rx, cle, fichiers):
+        self.nom = nom[:-2]  # scénario, sans la place (« -r », « -c »)
         self.dir = os.path.join(RACINE, nom)
         self.binaire = binaire
         self.prefixe = prefixe
@@ -209,7 +213,8 @@ class Station:
                 'recu': self.recus(),
                 'receiver': arbre(rdir, self.subs) if os.path.lexists(rdir) else None,
                 'journal': masquer(open(j, 'rb').read(), self.subs) if os.path.exists(j) else None,
-                'recepteur': F['releve'](self.rx.rec)}  # « T@ » répétés comptés en un
+                'recepteur': F['releve'](self.rx.rec),  # « T@ » répétés comptés en un
+                'fichier_recu': getattr(self.rx.servi, 'fichier_recu', None)}  # octets du fichier arrivés (coupure)
 
     def vie(self, duree, attendu=None):
         """Une vie de la station : jusqu'à sa sortie ou `duree` secondes ; relevé. Si `attendu` est
@@ -249,7 +254,7 @@ class Station:
                 pass
             r = attendu()
             try:
-                if r is not None and self.releve(etat) == synchro(r):
+                if r is not None and sans_nombre(self.releve(etat), self.nom) == synchro(r, self.nom):
                     arrive = True
                     break
             except OSError:  # fichier de receiver/ renommé pendant la lecture : relevé suivant
@@ -279,7 +284,7 @@ class Station:
         return out
 
 
-def synchro(r):
+def synchro(r, nom):
     """Relevé de la Station Rust tel que la Station C doit l'atteindre pour arrêter la prolongation
     de sa vie : sans le code de sortie, et avec l'écart voulu de l'agent HTTP déjà ramené (requêtes
     du Rust récrites avec l'agent du C, comme à la comparaison finale de `scenario`). Sans cette
@@ -287,9 +292,15 @@ def synchro(r):
     faux hub : la prolongation allait toujours jusqu'à PROLONGATION (300 s) et le C, laissé en vie
     bien après l'instant du relevé du Rust, passait à l'état suivant (téléchargement abandonné,
     interrogation suivante du hub) : faux écarts sous valgrind (attente, trop-long, inventaire).
-    Ce n'est qu'un critère d'arrêt : la comparaison finale vérifie toujours l'agent HTTP lui-même."""
+    De même pour la coupure pendant l'envoi (scénarios sept-coupure et sept-coupure-milieu).
+    Ce n'est qu'un critère d'arrêt : la comparaison finale vérifie toujours ces écarts eux-mêmes."""
     out = {k: v for k, v in r.items() if k != 'code'}
     out['recu'] = agent_http('synchro', r['recu'], [], lambda *_: None)
+    out = sans_nombre(out, nom)
+    if nom in (COUPURE, MILIEU):
+        for champ in COUPURE_CHAMPS:
+            out[champ] = coupure('synchro', out[champ], None, r['fichier_recu'] if nom == COUPURE else '<n>',
+                                 lambda *_: None)
     return out
 
 
@@ -330,10 +341,28 @@ def scenario(nom, vies, scripts=None, fabrique=None, cle=None, fichiers=None, cl
     for f in fils:
         f.join()
     for v, (a, b) in enumerate(zip(res[0], res[1])):
+        if nom == MILIEU and not JUGE.geler:
+            # nombre d'octets annoncé par la Station C (aux deux places au rejeu), puis nommé « <n> »
+            with JUGE.controles("coupure pendant l'envoi"):
+                for place, x in (('Rust', a), ('C', b)) if JUGE.rejeu else (('C', b),):
+                    au_milieu(f'{nom} (vie {v + 1}), place {place}', x, len(GROS), comparer)
+            a, b = sans_nombre(a, nom), sans_nombre(b, nom)
         for champ in ('code', 'etat', 'recu', 'receiver', 'journal', 'recepteur'):
-            if champ == 'recu':
-                # écart voulu de l'agent HTTP (au rejeu figé : jugé contre le relevé du Rust de la référence)
-                JUGE.ecart('agent HTTP', lambda r, c, cmp, v=v: (agent_http(f'{nom} (vie {v + 1})', r, c, cmp), c),
+            coupe = nom in (COUPURE, MILIEU) and champ in COUPURE_CHAMPS
+
+            def ramener(r, c, cmp, qui=f'{nom} (vie {v + 1})', champ=champ, coupe=coupe,
+                        n=b['fichier_recu'] if nom == COUPURE else '<n>'):
+                if champ == 'recu':
+                    r = agent_http(qui, r, c, cmp)
+                if coupe:
+                    r = coupure(f'{qui} : {champ}', r, c, n, cmp)
+                return r, c
+
+            if coupe:
+                JUGE.declarer('écart voulu', "coupure pendant l'envoi")
+            if champ == 'recu' or coupe:
+                # écarts voulus (au rejeu figé : jugés contre le relevé du Rust de la référence)
+                JUGE.ecart('agent HTTP' if champ == 'recu' else "coupure pendant l'envoi", ramener,
                            f'{nom} (vie {v + 1}) : {champ}', a[champ], b[champ], comparer)
             else:
                 comparer(f'{nom} (vie {v + 1}) : {champ}', a[champ], b[champ])
@@ -411,9 +440,114 @@ def essai_agent_http():
                  (essai(req(AGENT_C)), essai(r), essai(req('\r\n')), essai(req(AGENT_C, '!'))))
 
 
+COUPURE, COUPURE_CHAMPS = 'sept-coupure', ('etat', 'recu', 'receiver')
+COUPURE_CAUSE = 'Connection reset by peer (os error 104)'
+# Même coupure, mais vraiment au milieu du fichier (GROS) : le nombre d'octets annoncé change d'un
+# passage à l'autre ; il est jugé par ses bornes (`au_milieu`), puis nommé « <n> ».
+MILIEU = 'sept-coupure-milieu'
+ANNONCE = re.compile(r'après au moins (\d+) octets')
+
+
+def textes(v):
+    """Tous les textes d'un relevé."""
+    return [v] if isinstance(v, str) else [t for x in v for t in textes(x)] if isinstance(v, (list, tuple)) else []
+
+
+def phrases(n):
+    """Raison rapportée à la coupure : par le Rust, par le C (`n` octets)."""
+    return (f"liaison avec le récepteur : {COUPURE_CAUSE} ; rien n'a été envoyé",
+            f'mise à jour interrompue après au moins {n} octets ({COUPURE_CAUSE}), vérifier le récepteur')
+
+
+def compte_coupure(v, n):
+    """(phrase du Rust, état refused, phrase du C avec `n` octets, état failed) : nombre de fois."""
+    t = '\n'.join(textes(v))
+    dit_r, dit_c = phrases(n)
+    return (t.count(dit_r), len(re.findall('"state": ?"refused"', t)), t.count(dit_c),
+            len(re.findall('"state": ?"failed"', t)))
+
+
+def sans_nombre(releve, nom):
+    """Scénario sept-coupure-milieu : nombre annoncé remplacé par « <n> », octets lus par le faux récepteur
+    ôtés (l'un et l'autre dépendent du passage). Autres scénarios : relevé rendu tel quel."""
+    if nom != MILIEU:
+        return releve
+
+    def f(v):
+        if isinstance(v, str):
+            return ANNONCE.sub('après au moins <n> octets', v)
+        return type(v)(f(x) for x in v) if isinstance(v, (list, tuple)) else v
+    return dict({k: f(v) for k, v in releve.items()}, fichier_recu=None)
+
+
+def au_milieu(nom, releve, taille, cmp):
+    """Relevé d'une Station C coupée au milieu de l'envoi : la même phrase (nombre, cause) et l'état failed
+    une fois dans l'état, le rapport au hub et le résultat gardé, jamais la phrase ni l'état du Rust ;
+    octets lus par le faux récepteur <= nombre annoncé < taille du fichier."""
+    lus = releve['fichier_recu']
+    vus = ANNONCE.findall('\n'.join(textes(releve['etat'])))
+    n = int(vus[0]) if vus else -1
+    cmp(f'{nom} : coupure au milieu (lus {lus}, annoncés {n}, fichier {taille})',
+        (True, True, [(0, 0, 1, 1)] * len(COUPURE_CHAMPS)),
+        (lus is not None and 1000 <= lus <= n, n < taille, [compte_coupure(releve[c], n) for c in COUPURE_CHAMPS]))
+
+
+def coupure(nom, r, c, n, cmp=None):
+    """Écart voulu des scénarios sept-coupure et sept-coupure-milieu : la liaison tombe pendant l'envoi du fichier. Le Rust
+    dit « rien n'a été envoyé », état refused ; le C dit que la mise à jour est interrompue après au
+    moins `n` octets, avec la cause, et demande de vérifier le récepteur, état failed. `n` : octets du
+    fichier que le faux récepteur a vraiment reçus (sept-coupure), ou « <n> » une fois le nombre jugé par
+    `au_milieu` (sept-coupure-milieu). Vérifié (chaque phrase et chaque état une fois, à
+    sa place seulement), puis le relevé du Rust est récrit avec ceux du C ; le reste est comparé tel
+    quel."""
+    cmp = cmp or comparer
+    dit_r, dit_c = phrases(n)
+
+    def recrire(v):
+        if isinstance(v, str):
+            return re.sub('("state": ?)"refused"', r'\1"failed"', v.replace(dit_r, dit_c))
+        return type(v)(recrire(x) for x in v) if isinstance(v, (list, tuple)) else v
+
+    cmp(f'{nom} : coupure (Rust « rien envoyé », refused ; C interrompue après {n} octets, failed)',
+        ((1, 1, 0, 0), (0, 0, 1, 1)), (compte_coupure(r, n), compte_coupure(c, n)))
+    return recrire(r)
+
+
+def essai_coupure():
+    """Vrai couple ramené à l'égalité ; contre-épreuves en écart : C qui dit encore « rien envoyé »,
+    autre nombre d'octets, autre cause, autre état, autre champ changé, Rust qui dit déjà le texte du C."""
+    def etat(raison, state, x=''):
+        return json.dumps({'reason': raison, 'state': state, 'x': x}, ensure_ascii=False)
+    ancien, neuf = phrases(5000)
+    r, bon = etat(ancien, 'refused'), etat(neuf, 'failed')
+
+    def essai(r, c, n=5000):
+        vus = []
+        return coupure('essai', r, c, n, lambda _n, a, b: vus.append(a != b)) != c or any(vus)
+    with JUGE.auto_essai('coupure'):
+        comparer("essai coupure : vrai couple ; ancien texte, octets, cause, état, autre champ, Rust nouveau",
+                 (False,) + (True,) * 7,
+                 (essai(r, bon), essai(r, r), essai(r, bon, 1000), essai(r, bon.replace('5000', '4096')),
+                  essai(r, bon.replace('reset by peer', 'refused')), essai(r, etat(neuf, 'refused')),
+                  essai(r, etat(neuf, 'failed', '!')), essai(bon, bon)))
+
+        def milieu(n=8192, lus=4096, rapport=None, raison=None, state='failed'):
+            e = etat(raison or phrases(n)[1], state)
+            vus = []
+            au_milieu('essai', {'etat': e, 'recu': [('/r', rapport or e)], 'receiver': [e], 'fichier_recu': lus}, 9000,
+                      lambda _n, a, b: vus.append(a != b))
+            return any(vus)
+        comparer("essai au_milieu : vrai relevé, tout ce qui est lu ; fichier entier annoncé, moins que lu, rien lu, "
+                 "autre nombre au hub, ancien texte, autre cause, autre état", (False, False) + (True,) * 7,
+                 (milieu(), milieu(4096), milieu(9000), milieu(4095), milieu(lus=None), milieu(rapport=etat(phrases(8191)[1], 'failed')),
+                  milieu(raison=ancien), milieu(raison=phrases(8192)[1].replace('reset by peer', 'refused')),
+                  milieu(state='refused')))
+
+
 def main():
     essai_port_entier()
     essai_agent_http()
+    essai_coupure()
     # banc figé (tools/banc_gel.py) : la preuve du hub dans job.json est signée par le faux hub sur
     # ses dates (heure du passage) ; sa signature change donc à chaque passage
     JUGE.masque_motif(r'"signature": "ed25519:[A-Za-z0-9+/]+=*"', '"signature": "ed25519:<signature du passage>"')
@@ -480,9 +614,9 @@ def main():
         ('tache-illisible', [(20, RIEN)], {R7: OK}, None, None, {'receiver/job.json': '{"receiver_update_id":"x"}'}),
         ('sept-tache', [(45, RIEN)], {R7: OK}, sept, None,
          {'receiver/job.json': '@JOB', 'receiver/7-mosaic-x5-4.15.0.suf': SUF}),
-        # Coupure franche pendant l'envoi : 1 000 octets partis, rapporté « refused … rien n'a été
-        # envoyé » (défaut du Rust, reproduit).
-        ('sept-coupure', [(30, RIEN)], {R7: OK}, lambda: Sept({'upgrade': 'closemid'}, SUF), None,
+        # Coupure franche pendant l'envoi : le fichier est arrivé, le récepteur en a lu 1 000 octets. Le
+        # Rust rapporte « refused … rien n'a été envoyé » (défaut) ; le C dit ce qui est parti (`coupure`).
+        ('sept-coupure', [(30, RIEN)], {R7: OK}, lambda: Sept({'upgrade': 'closemid', 'jusquau_bout': True}, SUF), None,
          {'receiver/job.json': '@JOB', 'receiver/7-mosaic-x5-4.15.0.suf': SUF}),
     ]
     fils = []
@@ -492,6 +626,11 @@ def main():
         f.start()
     for f in fils:
         f.join()
+    # Coupure franche au milieu de l'envoi : le récepteur lit au moins 1 000 octets d'un fichier de 16 Mio et
+    # coupe sans attendre la suite. Le C doit annoncer au moins ce qui a été lu et moins que le fichier.
+    # Après les autres : partie pas encore dans la référence figée, jugée en direct au rejeu.
+    JUGE.hors_reference(MILIEU, lancer, MILIEU, [(30, RIEN)], {R7: OK}, lambda: Sept({'upgrade': 'closemid'}, GROS), None,
+                        {'receiver/job.json': '@JOB', 'receiver/7-mosaic-x5-4.15.0.suf': GROS}, GROS)
     COMPTE['ecarts'] += JUGE.fin(COMPTE['ecarts'])
     print(f'banc récepteur (receiver_job) : {COMPTE["comparaisons"]} comparaisons, {COMPTE["ecarts"]} écarts')
     if COMPTE['ecarts'] == 0:
@@ -499,9 +638,9 @@ def main():
     sys.exit(1 if COMPTE['ecarts'] else 0)
 
 
-def lancer(nom, vies, scripts, fab, cle, fichiers):
+def lancer(nom, vies, scripts, fab, cle, fichiers, contenu=SUF):
     """Tâches écrites à la main : `@JOB…` rempli par station (dossier, ports du faux hub et du faux
-    récepteur connus une fois ceux-ci ouverts)."""
+    récepteur connus une fois ceux-ci ouverts), pour le fichier `contenu`."""
     if fichiers and any(isinstance(v, str) and v.startswith('@JOB') for v in fichiers.values()):
         modeles = {k: v for k, v in fichiers.items() if isinstance(v, str) and v.startswith('@JOB')}
         base = {k: v for k, v in fichiers.items() if k not in modeles}
@@ -510,7 +649,7 @@ def lancer(nom, vies, scripts, fab, cle, fichiers):
             def __init__(self, nom_, binaire, prefixe, hub, rx, cle_, fich):
                 f = dict(fich)
                 for k, v in modeles.items():
-                    j = job(SUF, fin=-1800 if v == '@JOBPASSE' else 3600,
+                    j = job(contenu, fin=-1800 if v == '@JOBPASSE' else 3600,
                             cible='tcp:127.0.0.1:1' if v == '@JOBFERME' else f'tcp:127.0.0.1:{rx.port}')
                     f[k] = json.dumps(j, indent=2).replace('@HUB', str(hub.port))
                 super().__init__(nom_, binaire, prefixe, hub, rx, cle_, f)

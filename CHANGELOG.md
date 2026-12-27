@@ -3,9 +3,54 @@
 
 ## À venir
 
+- Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
+- Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
+- Le numéro de série et le mode d’un récepteur Unicore sont lus même si une trame binaire précède la réponse. L’enregistrement proposé après une interruption n’est plus refusé à tort.
+- Avant un enregistrement différé, la Station vérifie le modèle, l’identité et les mesures du récepteur. Sur u-blox, elle relit aussi les réglages temporaires. Un profil confirmé dans Entretien retire la proposition de l’Accueil.
+- La Station reconnaît les deux écritures du mode temporaire Unicore. Elle signale un mode inconnu sans envoyer de profil. Pendant le réglage, elle refuse la restauration, la remise à zéro et la relance après appairage.
+- La limite de quatre porte sur les récepteurs branchés, y compris deux récepteurs dans une même chaîne. Une Station qui en a déjà davantage démarre comme avant et garde ses réglages.
+- Une relance attend la fin du réglage en cours d’un récepteur, qu’elle vienne de la page, de l’appairage ou du hub. L’arrêt de la Station libère une relance encore en attente.
+- En IPv6, un visiteur du réseau local arrivé par une adresse de lien (`fe80::`) n’est plus pris pour un visiteur du tunnel.
+- L’écoute commence à la vitesse du port. La Station essaie les autres vitesses seulement si le port est muet et libre. L’installation neuve repère aussi RTKBase activé au démarrage.
+- Après restauration, l’Accueil propose de remplacer l’ancien récepteur absent même si le nouveau n’envoie que des phrases NMEA. Une entrée NTRIP de secours laisse la place au quatrième récepteur.
+- L’Accueil attend la clôture du fichier de 24 h pour le déclarer prêt et tient compte des sorties configurées. La confirmation OSNMA reste visible. Une nouvelle modification efface la confirmation précédente.
+- En local, on peut retirer séparément Telegram et le compte SMTP sans ouvrir de session. La préférence d’accès local fonctionne aussi avec le chemin relatif `station.toml`. Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
+- Les essais d’installation vérifient le premier démarrage de l’image. Les bancs de comparaison suivent les évolutions de l’aide, de la maintenance et de la Vigie, et libèrent les ports simulés avant détection.
+
+- L’Accueil suit la journée RINEX en cours et distingue une position manquante ou approximative, un envoi coupé et un récepteur à régler. Le service reprend la lecture après le réglage, même si la page est fermée, et garde la trace des réglages qui restent à enregistrer.
+
+- La mise à jour ouvre par défaut les modifications sur le réseau local. Docker ou un relais silencieux peut faire passer des visiteurs distants pour des utilisateurs locaux. Fermez cet accès avant la mise à jour. Avant de le rouvrir, activez « Demander un mot de passe aussi sur le réseau local », même si vous avez déjà choisi un mot de passe. Activez aussi la protection de la lecture pour réserver les pages aux personnes connectées.
+
+- Sur l’Accueil, régler après un clic un récepteur sans mesures, vérifier ses observations avant l’enregistrement et nommer le récepteur arrêté quand les autres diffusent.
+
+- Dans Réglages, coller un rapport de calcul, confirmer l’identifiant de station, essayer un caster sur demande et saisir la clé publique des mises à jour. L’ancien assistant est retiré et son adresse mène à l’Accueil.
+
+- Sur une Station sans chaîne et en détection automatique, écoute en lecture seule du premier récepteur, choix si plusieurs conviennent et enregistrement local en RINEX 3.04. L’Accueil propose les jours UTC terminés qui ont au moins 95 % des époques attendues.
+
+- La Station ouvre l’Accueil complet dès le premier démarrage, même sans récepteur. L’accès direct sur le réseau local est libre par défaut et la protection par mot de passe se règle dans Système. La lecture protégée et l’accès à distance restent contrôlés.
+
+- Vigie ouvre les détails visés par les raccourcis et affiche tous les sous-onglets sur téléphone.
+
+- Vigie. Le même affichage s’étend aux pages de détail, à la connexion et à la mise en route. La page Machine rassemble les réglages et le diagnostic matériel.
+
+- Vigie garde les volets ouverts après une coupure et distingue les messages des alertes. Les confirmations de position indiquent les directions en toutes lettres.
+
+- Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.
+
+- La lecture des rapports refuse les angles ambigus et demande les hauteurs incertaines. Une copie de mise à jour interrompue peut aussi reprendre depuis le hub.
+
+- Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
+
+- Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.
+- Accueil. La Station signale les quarantaines, les écarts de position et les messages du hub. Elle vérifie les mesures et empêche de répéter une correction déjà envoyée.
 - Sauvegardes. Système › Sauvegardes a deux nouveaux boutons. « Télécharger mes réglages » donne un seul fichier avec toute la base, mots de passe compris (en clair, la page le dit) ou sans ; le fichier sans mots de passe contient encore la position et l'adresse de courriel des alertes, et la page le dit aussi. « Choisir mon fichier » restaure ce fichier ou un `settings.conf` de RTKBase : la Station le reconnaît, montre ce qu'elle reprend, ce qu'il reste à compléter et ce qu'elle ne reprend pas, et n'écrit rien avant « Restaurer et envoyer » ou « Restaurer sans envoyer ». Une Station neuve le propose dès le premier écran (« J'ai déjà un fichier de réglages »). Un mot de passe du boîtier n'est repris que pour le même destinataire ; un champ laissé vide arrête cet envoi seulement ; une coupure de courant laisse les anciens réglages ou les nouveaux, jamais un mélange. Le mot de passe de la page et la clé des mises à jour du boîtier restent. « Réglages en fichier » quitte Réglages › Avancé, et les routes `/api/vigie/settings/export` et `/import` sont retirées ; les fichiers qu'elles ont faits sont toujours acceptés. Essayé sur PC avec de faux casters et un faux récepteur, pas sur un vrai boîtier.
 - Mots de passe. Une Station neuve a le mot de passe `admin` : plus de code à chercher dans le journal pour ouvrir l'assistant de mise en route, qui commence par « Commencer à neuf ». `admin` n'est accepté que depuis le réseau local (une demande venue d'ailleurs, ou d'un relais qui s'annonce, est refusée), et l'assistant contrôle maintenant l'adresse, le nom et la page d'origine de chaque demande comme la Station en service ; il s'ouvre donc par l'adresse IP ou un nom en `.local`, et non par un nom comme `station.lan`. Tant que `admin` est en service, l'Accueil et Système › Machine le rappellent, sans rien bloquer. Le mot de passe se change dans la nouvelle carte « Mots de passe » de Système › Machine (avant : Réglages › Station ; l'ancien lien y mène). Une Station déjà installée garde son mot de passe. `--reset-password` marche aussi avant la fin de l'assistant. Un `station.toml` présent mais illisible arrête la Station avec un message, au lieu d'ouvrir l'assistant. Changez le mot de passe avant de rendre la page accessible par Internet : la Station ne voit pas un relais qui ne s'annonce pas
 - Image système. Une recette construit une image Debian 13 à copier sur une carte microSD, avec la Station déjà installée, pour Raspberry Pi 3B à 5 et Orange Pi Zero 3 : réseau par câble, compte Linux d'origine `basegnss` (mot de passe `basegnss!`, public, à changer avec `passwd`), SSH depuis le réseau local seulement, page ouverte avec le mot de passe `admin`, correctifs de Debian automatiques sans redémarrage ([guide](docs/images.md)). Rien n'est publié. Démarrage essayé dans un émulateur seulement, sur aucune vraie carte
+- Fichiers RINEX. La position de l'en-tête désigne maintenant le repère au sol : elle est plus basse qu'avant de la hauteur d'antenne réglée, et une série de fichiers montrera ce changement à la date de la mise à jour. Sans hauteur d'antenne, rien ne change. Le nom d'un fichier donne aussi son pas dans la bonne unité
+- Liaison au hub. Une déclaration de position refusée affiche le motif du hub et peut être refaite ; « Relancer » marche après un refus, les délais ne dépendent plus d'un changement d'heure, et remplacer une liaison demande une confirmation. Après un retour à une ancienne version, une déclaration refusée peut bloquer la correction de position suivante
+- Diffusion. Le choix entre récepteur principal et récepteur de secours ne change plus quand l'heure du boîtier recule. L'alerte d'une sortie coupée reste ouverte pendant la nouvelle tentative et se ferme au vrai retour. Le caster local réessaie toutes les cinq secondes si son port est occupé, et un refus de mot de passe est reconnu sans confondre un nom de base avec un code d'erreur
+- Réglages. Un port série déjà pris par un récepteur actif est refusé au moment où on le choisit, le dernier récepteur actif ne peut plus être retiré, et un nombre coupé par une espace est refusé. Changer d'antenne efface les anciens décalages. Une liste ouverte n'est plus refermée par la mise à jour de la page
+- Entretien et diagnostic. Le suivi d'une mesure de position reprend après une erreur ; l'envoi d'un fichier au récepteur dit ce qui a été transmis avant une coupure ; l'essai d'une alerte attend son vrai résultat ; le diagnostic n'annonce plus un accès Internet quand toutes les sorties sont coupées
 - Pare-feu. Une mise à jour de la Station au terminal garde le pare-feu déjà en service : l'outil et les règles sont renouvelés sans question. Avant, répondre « Entrée » ou ne pas répondre en deux minutes retirait un pare-feu pourtant déjà gardé. La question reste à la première pose
 
 ## 1.0.0-rc.2 — 25 décembre 2026

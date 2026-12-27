@@ -5,7 +5,7 @@
  *
  * - Corps : petite limite pour toutes les routes. Une connexion reçoit une limite plus grande pour une
  *   seule requête, quand ses en-têtes sont là et que l'appelant l'admet (route d'envoi de fichier et
- *   session ouverte). Un en-tête illisible ici garde la petite limite.
+ *   droit vérifié). Un seul envoi de cette taille à la fois. Un en-tête illisible garde la petite limite.
  * - En-têtes : ST_CNX_ENTETES_MAX au plus.
  * - Tampon d'entrée : ce qui arrive en avance (pendant une réponse, ou au-delà du corps admis) est gardé
  *   jusqu'à ST_CNX_AVANCE ; au-delà, la connexion est fermée.
@@ -69,6 +69,9 @@ void st_cnx_fin(struct evhttp_connection *con, void (*fn)(struct evhttp_connecti
  * pour les essais. Jamais sous ST_CNX_CORPS_MAX. *refus : le corps annoncé la dépasse et le client attend
  * un accord pour l'envoyer. */
 size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn limite, void *arg, bool *refus);
+/* Rappel du service, aussi utilisé pour les essais sans corps ni connexion. */
+size_t st_api_corps_admis(void *api, const st_req *r);
+bool st_cnx_sur_tunnel(const struct evhttp_connection *con);
 /* Une connexion de plus venant de a est-elle de trop, avec les n de l déjà ouvertes (adresses IPv6, IPv4 en
  * ::ffff:a.b.c.d) ? À part pour les essais. */
 bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16]);

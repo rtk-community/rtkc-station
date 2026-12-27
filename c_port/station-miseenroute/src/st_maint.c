@@ -384,6 +384,19 @@ static bool same_path(const char *x, const char *y)
     return r;
 }
 
+bool st_maint_quick_deadline(st_maint *m, sj *opening)
+{
+    if (!m->open) return false;
+    m->deadline_ms = mono_ms() + 30000;
+    return sj_set(opening, "expires_in_s", sj_u64(30));
+}
+
+bool st_maint_configure_target(const st_maint *m, const char *device, uint32_t baud)
+{
+    return m->open && m->has_only && m->only.serial && m->only.has_baud && m->only.baud == baud &&
+           device && !strcmp(m->only.dev, device);
+}
+
 bool st_maint_setup_allowed(st_maint *m, bool serial, const char *dev)
 {
     if (!m->has_only) return true;
@@ -395,7 +408,8 @@ bool st_maint_setup_allowed(st_maint *m, bool serial, const char *dev)
 
 bool st_maint_rx_try_lock(st_maint *m)
 {
-    if (m->rx_busy) return false;
+    /* Une relance attend la fin du réglage précédent : aucun autre ne la repousse. */
+    if (m->rx_busy || st_firmware_closed()) return false;
     m->rx_busy = true;
     return true;
 }

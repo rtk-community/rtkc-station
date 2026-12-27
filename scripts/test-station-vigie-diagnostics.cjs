@@ -42,6 +42,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
   const ctx = await navig.newContext({ viewport: { width: 1440, height: 900 }, locale: 'fr-FR', timezoneId: 'Europe/Paris', acceptDownloads: true });
   await ctx.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
   const pr = await ctx.newPage();
+  await require("./vigie-ouvrir.cjs")(pr);
   // Lectures de l'API avec les cookies de la page (session après le mot de passe).
   const lire = async (c) => { const r = await pr.request.get(base + c); return r.ok() ? r.json() : null; };
   const fautes = [];
@@ -84,6 +85,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     const ag = await lire('/api/agents');
     for (const x of ag.agents) ok(txtBilan.includes(x.name), 'bilan, ajouts : agent « ' + x.name + ' »');
 
+    await require('./vigie-proteger.cjs')(ctx, base, MDP);
     // ---- « Relancer le bilan » sans mot de passe : refusé, la page le dit.
     await fr.locator('main [data-relancer]').click();
     await fr.locator('main [data-relancer] + span[role=alert]').waitFor({ timeout: 10000 });
@@ -180,11 +182,11 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     ok(/\.(txt|log)$/.test(tele.suggestedFilename()), 'journaux : téléchargement du journal (' + tele.suggestedFilename() + ')');
     eq(await fr.locator('main .ph a').first().getAttribute('href'), 'diagnostics-acces.html', 'journaux : lien vers le journal des accès');
 
-    // ---- Journal des accès : sans mot de passe choisi, puis réglage coupé, puis activé.
+    // ---- Journal des accès : sans session, puis réglage coupé, puis activé.
     await ouvrir('diagnostics-acces.html');
     ok((await fr.locator('main').innerText()).includes('Désactivé : journal des accès'), 'accès : réglage coupé par défaut (RGPD), la page le dit');
-    let s = await pr.request.post(base + '/api/login/setup', { data: { password: MDP } });
-    ok(s.ok(), 'mot de passe de la Station d\'essai choisi');
+    let s = await pr.request.post(base + '/api/login', { data: { password: MDP } });
+    ok(s.ok(), 'connexion à la Station d’essai');
     s = await pr.request.post(base + '/api/vigie/settings', { data: { journal_acces: true } });
     ok(s.ok(), 'accès : réglage activé (Station d\'essai)');
     const refus = await pr.request.post(base + '/api/login', { data: { password: 'pas-le-bon' } });
@@ -202,6 +204,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     const ctx2 = await navig.newContext({ locale: 'fr-FR' });
     await ctx2.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
     const p2 = await ctx2.newPage();
+    await require("./vigie-ouvrir.cjs")(p2);
     await p2.goto(base + '/vigie/diagnostics-acces.html');
     await p2.locator('[data-lang="fr"] main a.va').waitFor();
     eq((await p2.locator('[data-lang="fr"] main a.va').innerText()).trim(), 'Se connecter', 'accès sans session : mot de passe demandé, aucune adresse montrée');

@@ -204,6 +204,14 @@ static st_api *api_fz(void)
         (void)!write(fd, L, sizeof L - 1);
         close(fd);
     }
+    /* L'entrée HTTP générale ne déclenche jamais une action d'administration. */
+    snprintf(path, sizeof path, "%s/acces-local.json", base);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+    if (fd < 0) return nullptr;
+    static const char politique[] = "{\"required\":true}\n";
+    ssize_t ecrit = write(fd, politique, sizeof politique - 1);
+    close(fd);
+    if (ecrit != (ssize_t)(sizeof politique - 1)) return nullptr;
     static const char T[] = "[api]\nlisten = \"127.0.0.1:1\"\n[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\n"
                             "kind = \"tcp\"\naddress = \"127.0.0.1:9\"\n";
     if (!st_config_parse(T, sizeof T - 1, &cfg)) return nullptr;

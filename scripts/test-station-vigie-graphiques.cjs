@@ -37,6 +37,7 @@ function points(id) {
   try {
     const ctx = await nav.newContext({ viewport: { width: 390, height: 844 }, locale: 'fr-FR', serviceWorkers: 'block' });
     const p = await ctx.newPage();
+    await require("./vigie-ouvrir.cjs")(p);
     p.setDefaultTimeout(7500);
     p.on('pageerror', e => erreurs.push(e.message));
     let essais, lent, ancien = false, ordreInverse = false, ponderee = false;

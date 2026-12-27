@@ -80,33 +80,22 @@ static void later_attach(st_later *l, struct evhttp_request *req)
 }
 
 /* ---- Sortie 76 dans 2 s (`tokio::spawn(sleep(2 s) ; lifecycle::exit(76, cause))`) ---------- */
-typedef struct {
-    st_api *a;
-    char *cause;
-} exit_t;
-
 static void exit_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    exit_t *x = arg;
-    if (x->a->exit_fn) x->a->exit_fn(x->a->exit_arg, ST_EXIT_RESTART, x->cause);
-    free(x->cause);
-    free(x);
+    st_api *a = arg;
+    if (a->exit_fn) a->exit_fn(a->exit_arg, ST_EXIT_RESTART, a->restart_cause);
 }
 
 static void restart_later(st_api *a, const char *cause)
 {
     if (!a->base) return;
-    exit_t *x = calloc(1, sizeof *x);
-    if (!x) return;
-    x->a = a;
-    x->cause = st_strdup(cause);
+    if (!a->restart_ev) a->restart_ev = evtimer_new(a->base, exit_cb, a);
+    if (!a->restart_ev || evtimer_pending(a->restart_ev, nullptr)) return; /* déjà demandée : elle garde son heure */
+    a->restart_cause = cause;
     struct timeval tv = {2, 0};
-    if (!x->cause || event_base_once(a->base, -1, EV_TIMEOUT, exit_cb, x, &tv) != 0) {
-        free(x->cause);
-        free(x);
-    }
+    (void)evtimer_add(a->restart_ev, &tv);
 }
 
 void st_api_set_exit(st_api *a, st_api_exit_fn fn, void *arg)
@@ -163,6 +152,17 @@ static const char *base_of(const char *p)
 
 static st_mode edition_mode_of(const st_api *a) { return st_edition_mode(a->edition == ST_EDITION_MASTER); }
 
+/* Même garde pour un changement seul et pour l'enregistrement groupé.
+ * La présence de [api] user ne garantit pas qu'un mot de passe ait été choisi. */
+static bool lecture_refusee(const st_api *a, st_resp *out, const st_change *ch)
+{
+    if (ch->op != ST_CH_UI_READ_PROTECT) return false;
+    const st_fval *en = st_change_field(ch, "enabled");
+    if (!en || !en->b || (st_login_configured(a->login) && !st_login_origine(a->login))) return false;
+    err(out, 422, "password_required", "choisissez d'abord un mot de passe dans Système", false);
+    return true;
+}
+
 /* ---- POST /api/settings/apply --------------------------------------------------------------- */
 static void settings_apply(ctx_t *c, st_resp *out)
 {
@@ -183,7 +183,11 @@ static void settings_apply(ctx_t *c, st_resp *out)
     }
     sj_free(v);
     st_api *a = c->a;
-    if (need_login(c, out)) goto out;
+    if (need_login(c, out) || lecture_refusee(a, out, &ch)) goto out;
+    if (st_sd_maint_busy(a->sd)) {
+        err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
+        goto out;
+    }
     if (ch.op == ST_CH_MODEL) {
         const st_fval *m = st_change_field(&ch, "model");
         if (m && m->s && strcmp(m->s, "ssr") == 0) {
@@ -534,7 +538,10 @@ static void corr_declared(void *arg, int rc, sj *decl, const char *e)
     corr_t *x = arg;
     st_api *a = x->a;
     if (rc) {
-        corr_err(x, 502, "correction_pending", rc == -2 ? "mémoire épuisée" : e ? e : "", false);
+        if (rc == ST_DECLARE_REFUSED)
+            corr_err(x, 409, "correction_refused", e, false);
+        else
+            corr_err(x, 502, "correction_pending", rc == -2 ? "mémoire épuisée" : e ? e : "", false);
         return;
     }
     ge_ds er = {0};
@@ -595,6 +602,7 @@ static void corr_declared(void *arg, int rc, sj *decl, const char *e)
     sj_free(decl);
 }
 
+#include "station/st_hub_avis.h"
 static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
 {
     corr_t *x = arg;
@@ -636,6 +644,23 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
     }
     if (!has_ref || ref < 0) {
         corr_err(x, 502, "hub_generation", "génération de référence absente ou invalide", false);
+        goto done;
+    }
+    sj *log=st_read_journal(a->dir,ST_CORRECTION_JOURNAL,1024);
+    sj *snap=st_shared_snapshot(a->shared,now);
+    const sj *hubs=sj_get(snap,"hubs"),*gens=nullptr;
+    for(size_t j=0;j<sj_len(hubs);j++){
+        const sj *h=sj_at(hubs,j);
+        if(!strcmp(st_avis_str(h,"pipeline"),x->pid)&&!strcmp(st_avis_str(h,"url"),x->hub_url))
+            gens=sj_get(sj_get(sj_get(h,"resources"),"generations"),"body");
+    }
+    bool blocked=!log||st_avis_blocked(pc,log,x->pid,x->pipe->station.frame,gens,now);
+    sj_free(log);sj_free(snap);
+    if(blocked){
+        if(st_avis_different_frame(pc,x->pipe->station.frame))
+            corr_err(x,409,"frame_mismatch","Les repères du hub et de la Station sont différents.",false);
+        else
+            corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
     x->ref_gen = ref;

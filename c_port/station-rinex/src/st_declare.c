@@ -213,6 +213,18 @@ static void post_done(void *p, st_hub_reply *r)
     declare_t *d = p;
     if (!r->ok) {
         ge_ds err = {0};
+        /* Uniquement la réponse du POST. Une recherche infructueuse ne prouve rien. */
+        if (r->has_http && (r->http == 403 || r->http == 412)) {
+            if (!st_ijournal_refused(d->j, &err)) {
+                st_ds_printf(&err, "déclaration refusée par le hub (HTTP %u", (unsigned)r->http);
+                if (r->code && *r->code) st_ds_printf(&err, ", %.128s", r->code);
+                ge_ds_ch(&err, ')');
+                declare_end(d, ST_DECLARE_REFUSED, nullptr, err.s ? err.s : "déclaration refusée par le hub");
+                ge_ds_free(&err);
+                return;
+            }
+            ge_ds_free(&err);
+        }
         st_ds_printf(&err, "déclaration incertaine : intention conservée, aucune relance automatique (%s)",
                      r->code ? r->code : "");
         declare_end(d, err.oom ? -2 : -1, nullptr, err.s ? err.s : "");
@@ -239,7 +251,7 @@ void st_ijournal_declare(st_ijournal *j, st_hub_client *c, const st_intent *prop
     d->cb = cb;
     d->arg = arg;
     ge_ds err = {0};
-    if (j->has_record && j->record.phase != ST_PH_APPLIED) {
+    if (j->has_record && j->record.phase != ST_PH_APPLIED && j->record.phase != ST_PH_REFUSED) {
         const st_intent *a = &j->record.intent;
         if (!st_intent_check_resume(a, proposed, now, &err)) {
             declare_end(d, err.oom ? -2 : -1, nullptr, err.s ? err.s : "");

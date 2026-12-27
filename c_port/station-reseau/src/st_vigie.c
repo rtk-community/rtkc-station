@@ -347,6 +347,7 @@ void st_vigie_settings_default(st_vigie_settings *s)
 {
     *s = (st_vigie_settings){.historiques = true,
                              .duree_jours = ST_HISTO_KEEP_DAYS,
+                             .update_check_daily = true,
                              .maj_creneau = -1,
                              .maj_accord_minute = -1,
                              .age_max_s = ST_VIGIE_AGE_MAX_DEFAUT};
@@ -527,6 +528,24 @@ bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err)
             if (!patch_code(&n, m->v, err)) return false;
             continue;
         }
+        if(!strcmp(m->k,"update_check_daily")){
+            if(!sj_as_bool(m->v,&n.update_check_daily))return false;
+            continue;
+        }
+        if(!strcmp(m->k,"hub_read")){
+            if(m->v->kind!=SJ_OBJ||m->v->o.n>16)return false;
+            for(size_t j=0;j<m->v->o.n;j++){
+                const sj_member *item=&m->v->o.m[j];int64_t seq;
+                if(!item->kn||item->kn>=sizeof n.read_hub[0].instance||strlen(item->k)!=item->kn||!sj_as_i64(item->v,&seq)||seq<0)return false;
+                size_t k=0;
+                while(k<n.n_read_hub&&strcmp(n.read_hub[k].instance,item->k))k++;
+                if(k>=16)return false;
+                if(k==n.n_read_hub)n.n_read_hub++;
+                memcpy(n.read_hub[k].instance,item->k,item->kn+1);
+                if(seq>n.read_hub[k].seq)n.read_hub[k].seq=seq;
+            }
+            continue;
+        }
         if (!strcmp(m->k, "labels")) {
             if (!patch_labels(&n, m->v, err)) return false;
             continue;
@@ -603,7 +622,9 @@ sj *st_vigie_settings_json(const st_vigie_settings *s)
         }
     }
     /* sj_set prend la valeur même en cas d'échec : l'accord passe en premier. */
-    if (!sj_set(o, "maj_accord", acc ? acc : sj_null()) ||
+    sj *read_hub=sj_obj();
+    for(size_t j=0;j<s->n_read_hub;j++)sj_set(read_hub,s->read_hub[j].instance,sj_i64(s->read_hub[j].seq));
+    if (!sj_set(o,"update_check_daily",sj_bool(s->update_check_daily))||!sj_set(o,"hub_read",read_hub)||!sj_set(o, "maj_accord", acc ? acc : sj_null()) ||
         !sj_set(o, "maj_canal", s->maj_canal[0] ? sj_str(s->maj_canal) : sj_null()) ||
         !sj_set(o, "maj_auto", sj_str(s->maj_auto)) ||
         !sj_set(o, "maj_creneau", s->maj_creneau >= 0 ? sj_str(cr) : sj_null()) ||
