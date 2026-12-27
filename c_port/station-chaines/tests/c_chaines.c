@@ -15,6 +15,7 @@
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
 #include "station/st_ntrip.h"
+#include "station/st_priorite.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
@@ -399,6 +400,17 @@ void run_c_specific(void)
 {
     c_rtcm_sortie();
     c_secours();
+    st_priority pressure = {0};
+    CHECK("pas de retard au repos", !st_priority_tick(&pressure, 1000, false));
+    CHECK("boucle en retard", st_priority_tick(&pressure, 2100, false));
+    CHECK("réduction du travail de fond", st_replay_limit(true) < 64 && st_drain_limit(true) < 256);
+    CHECK("un seul report", st_defer_flush(true, false, 60000) && !st_defer_flush(true, true, 60000));
+    CHECK("intervalle court intact", !st_defer_flush(true, false, 1000));
+    CHECK("sortie en retard", st_priority_tick(&pressure, 3100, true));
+    for (unsigned i = 1; i < 5; i++)
+        CHECK("reprise progressive", st_priority_tick(&pressure, 3100 + i * 1000, false));
+    CHECK("retour au régime nominal", !st_priority_tick(&pressure, 8100, false) &&
+          st_drain_limit(false) == 256 && st_replay_limit(false) == 64);
     c_octets_nuls();
     c_reconnect();
     c_purge_avant_ouverture();

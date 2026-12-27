@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include "station/st_files.h"
 #include "station/st_horloge.h"
@@ -64,9 +65,9 @@ static void pick_hour_file(st_archive *o, const char *name)
 }
 
 
-static int append(st_archive *o, const packet *f)
+static int append(st_archive *o, time_t now, const unsigned char *data, size_t n,
+                  size_t *written, unsigned *calls)
 {
-    time_t now = f->at;
     struct tm tm;
     if (!gmtime_r(&now, &tm)) return EOVERFLOW;
     char day[40], name[64];
@@ -88,8 +89,9 @@ static int append(st_archive *o, const packet *f)
         o->ffd = fd;
         snprintf(o->cur_name, sizeof o->cur_name, "%s", name);
     }
-    for (size_t off = 0; off < f->n;) {
-        ssize_t w = write(o->ffd, f->data + off, f->n - off);
+    while (*written < n) {
+        (*calls)++;
+        ssize_t w = write(o->ffd, data + *written, n - *written);
         if (w < 0 && errno == EINTR) continue;
         if (w <= 0) {
             int e = w ? errno : EIO;
@@ -97,7 +99,7 @@ static int append(st_archive *o, const packet *f)
             o->ffd = -1;
             return e;
         }
-        off += (size_t)w;
+        *written += (size_t)w;
     }
     return 0;
 }
@@ -120,22 +122,76 @@ static void *writer(void *arg)
         while (!a->head && !a->stop) pthread_cond_wait(&a->wake, &a->lock);
         if (!a->head) break;
         packet *f = a->head;
-        a->head = f->next;
+        /* Sans temporisation, regrouper uniquement des trames déjà en file
+         * pour la même seconde UTC. Réessayer à l'unité après erreur. */
+        unsigned char block[8192];
+        packet *last = f;
+        size_t n = f->n, count = 1;
+        while (!a->stats.error && a->stats.frames && last->next && last->next->at == f->at &&
+               n < sizeof block && last->next->n <= sizeof block - n) {
+            last = last->next;
+            n += last->n;
+            count++;
+        }
+        a->head = last->next;
+        last->next = nullptr;
         if (!a->head) a->tail = nullptr;
         pthread_mutex_unlock(&a->lock);
-        size_t n = f->n;
-        int e = append(a, f);
-        free(f);
+        if (count > 1) {
+            size_t pos = 0;
+            for (packet *q = f; q; q = q->next) {
+                memcpy(block + pos, q->data, q->n);
+                pos += q->n;
+            }
+        }
+        size_t written = 0, complete = 0, bytes = 0;
+        unsigned calls = 0;
+        int e = append(a, f->at, count > 1 ? block : f->data, n, &written, &calls);
+        /* Une erreur de bloc ne doit pas sacrifier les trames intactes.
+         * Reprendre celles-ci en tête, à l'unité au premier nouvel essai.
+         * Une trame déjà commencée ne peut pas être rejouée sans doublon. */
+        size_t used = 0, consumed = 0;
+        while (f) {
+            if (e && count > 1 && bytes == written) break;
+            packet *next = f->next;
+            used += f->n;
+            consumed++;
+            if (f->n <= written - bytes) {
+                complete++;
+                bytes += f->n;
+            }
+            free(f);
+            f = next;
+            if (complete != consumed) break;
+        }
+        struct timespec ts = {0};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t now = (uint64_t)ts.tv_sec;
+        bool probe = !e && (!a->stats.checked || now - a->stats.checked >= 60);
+        struct statvfs space;
+        bool known = probe && !fstatvfs(a->ffd, &space) && space.f_frsize &&
+                     space.f_bavail <= UINT64_MAX / space.f_frsize;
         pthread_mutex_lock(&a->lock);
-        a->queued -= n;
-        a->stats.pending--;
+        if (probe) {
+            a->stats.checked = now;
+            a->stats.capacity_known = known;
+            if (known) a->stats.available = (uint64_t)space.f_bavail * space.f_frsize;
+        }
+        if (!a->stats.started) a->stats.started = now;
+        a->stats.writes += calls;
+        a->stats.accepted += written;
+        if (f) {
+            last->next = a->head;
+            if (!a->head) a->tail = last;
+            a->head = f;
+        }
+        a->queued -= used;
+        a->stats.pending -= consumed;
         bool change = e != a->stats.error || (!e && !a->stats.frames);
         a->stats.error = e;
-        if (e) a->stats.missed++;
-        else {
-            a->stats.frames++;
-            a->stats.bytes += n;
-        }
+        a->stats.missed += consumed - complete;
+        a->stats.frames += complete;
+        a->stats.bytes += bytes;
         if (change) {
             while (eventfd_write(a->notify, 1) < 0 && errno == EINTR) {}
         }
