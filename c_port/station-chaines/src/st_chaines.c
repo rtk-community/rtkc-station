@@ -42,6 +42,7 @@
 #include "station/st_backoff.h"
 #include "station/st_etats.h"
 #include "station/st_files.h"
+#include "st_imu.h"
 #include "station/st_horloge.h"
 #include "station/st_hub_run.h"
 #include "station/st_lcaster.h"
@@ -388,6 +389,7 @@ struct pipe_rt {
     st_rtcm_types produced;
     st_rtcm_chain seen; /* pour le verdict « position de la base » seulement (lecture) */
     st_osnma_gate og; /* blocage OSNMA en option (propre au C) : état de la chaîne */
+    st_imu *imu;
     bcast *raw;
     struct event *tick, *deadline;
     in_rt *ins;
@@ -1139,6 +1141,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
     if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (pr->imu) st_imu_poll(pr->imu, mono_ms());
     note_switch(pr, sw);
     pipe_deadline(pr);
 }
@@ -2721,6 +2724,30 @@ fail:
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
  * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
+static sj *imu_view(const pipe_rt *pr)
+{
+    const st_imu *s = pr->imu;
+    sj *o = sj_obj();
+    uint64_t now = mono_ms();
+    bool fresh = st_imu_fresh(s, now);
+    bool angle = fresh && s->stable_ms && now >= s->stable_ms && now - s->stable_ms <= 3000;
+    const st_auto_view *v = &pr->ps->autonomous_position;
+    int64_t wall = st_now_ms();
+    bool check = s->antenna && fresh && s->alarm && pr->ps->has_autonomous &&
+                 v->n_solutions >= 60 && v->last_solution_ms > 0 && wall >= v->last_solution_ms && wall - v->last_solution_ms < 30000;
+    if (!o || !sj_set(o, "pipeline", sj_str(pr->p->id)) ||
+        !sj_set(o, "location", sj_str(s->antenna ? "antenna" : "case")) ||
+        !sj_set(o, "fresh", sj_bool(fresh)) || !sj_set(o, "samples", sj_u64(s->samples)) ||
+        !sj_set(o, "rejected", sj_u64(s->rejected)) || !sj_set(o, "shocks", sj_u64(s->shocks)) ||
+        !sj_set(o, "angle_deg", angle ? sj_f64(s->angle) : sj_null()) ||
+        !sj_set(o, "tilt", angle ? sj_bool(s->alarm) : sj_null()) ||
+        !sj_set(o, "gnss_warning", check ? sj_bool(st_auto_view_warning(v)) : sj_null())) {
+        sj_free(o);
+        return nullptr;
+    }
+    return o;
+}
+
 static sj *rtcm_cb(void *arg)
 {
     const st_chaines *c = arg;
@@ -2728,6 +2755,8 @@ static sj *rtcm_cb(void *arg)
     if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
         !sj_set(r, "outputs", sj_arr()))
         goto fail;
+    for (size_t i = 0; i < c->n; i++)
+        if (c->pipes[i].imu && !sj_set(r, "imu", imu_view(&c->pipes[i]))) goto fail;
     sj *outs = sj_get_mut(r, "outputs");
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];
@@ -2780,6 +2809,12 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         pr->p = &cfg->pipelines[i];
         pr->ps = st_shared_pipeline_mut(shared, i);
         pr->btx.cap = BTX_CAP;
+        const char *imu_id = getenv("RTKC_IMU_PIPELINE");
+        if (pr->p->enabled && imu_id && !strcmp(imu_id, pr->p->id)) {
+            const char *where = getenv("RTKC_IMU_POSITION");
+            pr->imu = st_imu_open(getenv("RTKC_IMU_FIFO"), where && !strcmp(where, "antenna"));
+            if (!pr->imu) fprintf(stderr, "WARN IMU : tube de mesures indisponible\n");
+        }
     }
     st_shared_set_sync(shared, sync_cb, c);
     st_shared_set_extra(shared, extra_cb, c);
@@ -2935,6 +2970,7 @@ void st_chaines_free(st_chaines *c)
         for (size_t k = 0; k < pr->n_comp; k++) bsub_free(pr->comp[k]);
         free(pr->comp);
         bsub_free(pr->sq_sub);
+        st_imu_free(pr->imu);
         st_sigqual_task_free(pr->sq);
         free(pr->ins);
         free(pr->outs);
