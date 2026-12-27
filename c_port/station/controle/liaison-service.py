@@ -58,6 +58,13 @@ def parcours(nom, d, pile):
         def log_message(self, *args):
             pass
 
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path != "/api/v1/reports" or self.headers.get("Authorization") != "Bearer " + jeton:
+                self.send_error(403)
+                return
+            self.do_GET()
+
         def do_GET(self):
             demandes.append((self.path, self.headers["Host"], self.headers["Authorization"] == "Bearer " + jeton))
             reponse = {"api_version": "1.0", "hub_instance_id": "simulation"} if self.path == "/api/v1/meta" else {}
@@ -102,10 +109,20 @@ def parcours(nom, d, pile):
         entree = pile.enter_context(recepteur.accept()[0])
         trame = mesure()
         entree.sendall(trame)
-        source = pile.enter_context(sortie.accept()[0])
-        source.settimeout(8)
-        f = pile.enter_context(source.makefile("rb"))
-        assert f.readline(4096) == b"POST /ESSAI HTTP/1.1\r\n"
+        fin = time.monotonic() + 15
+        while True:
+            sortie.settimeout(max(.1, fin - time.monotonic()))
+            source = pile.enter_context(sortie.accept()[0])
+            source.settimeout(8)
+            f = pile.enter_context(source.makefile("rb"))
+            try:
+                ligne = f.readline(4096)
+            except ConnectionResetError:
+                ligne = b""
+            if ligne:
+                break
+            assert time.monotonic() < fin, "aucune donnée de publication"
+        assert ligne == b"POST /ESSAI HTTP/1.1\r\n"
         entetes = http.client.parse_headers(f)
         assert entetes["Host"] == nom and entetes["Ntrip-Version"] == "Ntrip/2.0"
         assert entetes["Authorization"] == "Basic " + base64.b64encode(f"base:{mot}".encode()).decode()

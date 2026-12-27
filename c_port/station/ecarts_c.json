@@ -5,7 +5,7 @@
    "bancs": ["appairage"],
    "genre": "écart voulu",
    "nom": "liaison en un clic",
-   "raison": "Contrat 20. Le C suit l’adresse saisie sans découverte, conserve sa clé et la démarche, ajoute wait et pipelines et confirme les réglages durables. Le banc vérifie séparément les parcours attendus et compare les données communes.",
+   "raison": "Contrat 20. Le C suit l’adresse saisie sans découverte, conserve sa clé et la démarche, ajoute wait, pipelines et la version et confirme les réglages durables. Les états incluent un code traduit dans la page et indiquent les reprises automatiques. Le banc vérifie séparément les parcours attendus et compare les données communes.",
    "source": "station-appairage/banc/apply.py"
   },
   {

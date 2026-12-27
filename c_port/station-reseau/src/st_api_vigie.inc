@@ -1060,6 +1060,21 @@ static void reglages_vue(ctx_t *c, st_resp *out)
     for (size_t i = 0; ok && i < cfg->n_pipelines; i++) {
         char *id = cfg->pipelines[i].id;
         sj *x = st_pair_proposals(cfg, &id, 1, true);
+        /* Pendant la demande, montrer le modèle effectivement annoncé au hub. */
+        const st_pairing_flow *flow = a->flow;
+        for (size_t j = 0; x && flow && flow->extra && j < flow->np; j++) {
+            if (strcmp(flow->pipelines[j], id)) continue;
+            const sj *model = sj_at(sj_get(flow->extra, "receivers"), j);
+            sj *rx = sj_get_mut(x, "receivers");
+            if (model && sj_at(rx, 0)) {
+                sj *copy = sj_clone(model);
+                if (copy) {
+                    sj_free(rx->a.v[0]);
+                    rx->a.v[0] = copy;
+                }
+            }
+            break;
+        }
         if (!x || !sj_set(x, "pipeline", sj_str(id))) {
             sj_free(x);
             ok = false;

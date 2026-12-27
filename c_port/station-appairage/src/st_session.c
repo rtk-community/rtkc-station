@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_provenance.h"
 #include "station/st_appairage.h"
+#include "station/st_version.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -293,10 +294,12 @@ static st_pair_result failure(st_pair_session *s, const st_http_result *r, const
 {
     const char *k = v && sj_get(v, "code") ? "code" : "error";
     if (r->cert) {
+        s->problem = "identity";
         *why = "Certificat du hub refusé. Faites vérifier son identité par l’exploitant.";
         return r->cert == 1 ? ST_PAIR_CA : ST_PAIR_STOP;
     }
     if (r->status == 429) {
+        s->problem = "rate_limit";
         *why = "Trop de demandes en attente sur le hub. Attendez ou faites-les refuser par l’opérateur.";
         s->retry = r->has_retry_after && !r->retry_after_bad ? r->retry_after : 300;
         if (!s->retry) s->retry = 1;
@@ -314,14 +317,17 @@ static st_pair_result failure(st_pair_session *s, const st_http_result *r, const
     }
     if (r->status == 404 && s->op != ST_OPEN) return ST_PAIR_REOPEN;
     if (r->status == 503 && same_field(v, k, "tls_disabled")) {
+        s->problem = "https";
         *why = "Demandez à l’exploitant d’activer le service HTTPS des Stations.";
         return ST_PAIR_STOP;
     }
     if (r->kind == ST_HTTP_REQUEST || r->status >= 500) {
+        s->problem = "retry";
         *why = "Hub injoignable. La Station réessaiera automatiquement.";
         s->retry = 30;
         return ST_PAIR_LATER;
     }
+    s->problem = r->status == 401 ? "signature" : r->status == 403 ? "https" : "bad_reply";
     *why = r->status == 401 ? "Signature refusée. Vérifiez l’heure et la clé de la Station."
          : r->status == 403 ? "Vérifiez le nom du hub et le port HTTPS des Stations avec l’exploitant."
          : "Demande ou réponse d’appairage invalide. Vérifiez la version du logiciel.";
@@ -334,9 +340,10 @@ static void received(void *arg, st_http_result *r)
     sj *v = r->body_ok && !r->too_large && r->body.len <= MAX_BODY ? sj_parse(r->body.s, r->body.len) : nullptr;
     const char *why = nullptr;
     st_pair_result result = ST_PAIR_OK;
-    if (s->op == ST_CONFIRM && r->status == 200 && !r->body_ok) {
+    if ((r->status == 200 || r->status == 201) && !r->body_ok && !r->too_large && !r->cert) {
         s->retry = 30;
-        why = "Confirmation interrompue. La Station va réessayer.";
+        s->problem = "interrupted";
+        why = "Échange interrompu. La Station va réessayer.";
         result = ST_PAIR_LATER;
     } else if (r->kind != ST_HTTP_OK || r->status != (s->op == ST_OPEN ? 201 : 200))
         result = failure(s, r, v, &why);
@@ -344,6 +351,7 @@ static void received(void *arg, st_http_result *r)
         why = "Réponse d’appairage illisible.";
     else if (s->op == ST_OPEN) {
         why = check_open(s, r, v);
+        if (why) s->problem = "identity";
         if (why && s->ca) result = ST_PAIR_CA;
     } else if (s->op == ST_REVEAL &&
                (!same_field(v, "code", s->code) ||
@@ -359,8 +367,7 @@ static void received(void *arg, st_http_result *r)
 static bool clock_ready(st_pair_session *s)
 {
     if (st_horloge_etat_noyau() == ST_HORLOGE_SYNCHRO) return true;
-    s->retry = 3;
-    s->cb(s->arg, ST_PAIR_LATER, nullptr, "En attente de la synchronisation de l’heure de la Station.");
+    s->cb(s->arg, ST_PAIR_CLOCK, nullptr, "En attente de la synchronisation de l’heure de la Station.");
     return false;
 }
 
@@ -389,7 +396,10 @@ static void announced(void *arg, st_http_result *r)
     sj_free(v);
     if (s->closing || (r->chain.s && !strcmp(r->chain.s, "abandon")))
         s->cb(s->arg, ST_PAIR_LATER, nullptr, "Fermeture de la Station.");
-    else if (bad) s->cb(s->arg, ST_PAIR_STOP, nullptr, "L’empreinte annoncée par le hub est mal formée.");
+    else if (bad) {
+        s->problem = "identity";
+        s->cb(s->arg, ST_PAIR_STOP, nullptr, "L’empreinte annoncée par le hub est mal formée.");
+    }
     else open_post(s);
 }
 
@@ -398,6 +408,7 @@ void st_pair_open(st_pair_session *s, const char *name, const sj *extra, st_pair
     s->cb = cb;
     s->arg = arg;
     s->op = ST_OPEN;
+    s->problem = "bad_reply";
     s->retry = 0;
     s->announced[0] = 0;
     s->id[0] = 0;
@@ -410,7 +421,7 @@ void st_pair_open(st_pair_session *s, const char *name, const sj *extra, st_pair
     ge_sv nm = ge_sv_take_chars(ge_sv_cstr(name), 64);
     ok = ok && sj_set(body, "station_pub", sj_str(pub.s)) && sj_set(body, "commit", sj_str(commit)) &&
          sj_set(body, "name", sj_strn(nm.p, nm.n)) && sj_set(body, "wait", sj_bool(true)) &&
-         sj_get(body, "pipelines") && sj_len(sj_get(body, "pipelines"));
+         sj_set(body, "version", sj_str(ST_VERSION)) && sj_get(body, "pipelines") && sj_len(sj_get(body, "pipelines"));
     if (ok) sj_write(&js, body);
     sj_free(body);
     ge_ds_free(&pub);
@@ -438,6 +449,7 @@ void st_pair_request(st_pair_session *s, st_pair_op op, st_pair_cb cb, void *arg
     s->cb = cb;
     s->arg = arg;
     s->op = op;
+    s->problem = "bad_reply";
     s->retry = 0;
     if (!clock_ready(s)) return;
     if (op == ST_REVEAL && st_now_ms() >= s->reveal_before) {
