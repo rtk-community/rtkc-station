@@ -59,7 +59,7 @@ typedef struct st_progress {
     int64_t epoch, advanced, interval, observed, age;
     uint64_t connection;
     unsigned repeats, resumed;
-    bool valid, progressing, frozen;
+    bool valid, progressing, frozen, recovering, emitting;
 } st_progress;
 
 static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t *p, size_t n,
@@ -82,8 +82,14 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     if (h.multiple_message) return;
     /* Une nouvelle connexion ou un silence ne fait pas avancer la mesure. */
     bool newer = v->connection != connection && epoch > v->epoch;
-    if (!v->valid || (!v->frozen && (newer || mono < v->observed ||
-                                     mono - v->observed >= s->failover_ms))) {
+    bool silent = mono < v->observed || mono - v->observed >= s->failover_ms;
+    /* Pendant le délai de retour, une coupure efface la preuve de reprise. */
+    if (v->recovering && (silent || v->connection != connection)) {
+        v->frozen = true;
+        v->recovering = false;
+        v->resumed = 0;
+    }
+    if (!v->valid || (!v->frozen && (newer || silent))) {
         *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
                            .advanced = mono, .observed = mono};
         return;
@@ -92,12 +98,20 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     v->connection = connection;
     int64_t gap = mono - v->advanced;
     if (epoch > v->epoch) {
+        if (v->recovering && (age >= 5000 || gap >= s->failover_ms)) {
+            v->frozen = true;
+            v->recovering = false;
+            v->resumed = 0;
+        } else if (v->recovering && mono - s->alive_since[i] >= s->failover_ms) {
+            v->recovering = false;
+        }
         if (v->frozen) {
             /* Une époque isolée ne prouve pas la reprise, une file en retard
              * qui défile à vitesse normale non plus. */
             v->resumed = age >= 5000 ? 0 : gap < s->failover_ms ? v->resumed + 1 : 1;
             if (v->resumed >= 3) {
                 v->frozen = false;
+                v->recovering = true;
                 s->alive_since[i] = mono;
             }
         } else if (gap > v->interval) v->interval = gap;
@@ -115,6 +129,7 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
         if (v->repeats >= 3 && gap >= (v->interval ? 5000 : 90000) && gap >= s->failover_ms &&
             gap / 4 >= v->interval && age >= 5000) {
             v->frozen = true;
+            v->recovering = false;
             v->resumed = 0;
         }
     }
@@ -183,7 +198,10 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
      * égale et la sélection habituelle en l'absence de mesure fraîche. */
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
     for (size_t i = 0; i < s->n; i++) {
-        if (!require_fresh && s->progress[i].frozen) require_fresh = has_fresh(s, now);
+        /* Pendant le délai de retour du principal, ne pas intercaler
+         * un secours mieux classé dont les observations restent en retard. */
+        if (!require_fresh && (s->progress[i].frozen || s->progress[i].recovering))
+            require_fresh = has_fresh(s, now);
         if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;
@@ -206,6 +224,7 @@ static bool switch_to(st_selector *s, bool has, size_t to, int64_t now)
     s->has_pending = false;
     if (has == s->has_active && (!has || to == s->active)) return false;
     bool had = s->has_active;
+    if (had) s->progress[s->active].emitting = false;
     s->has_await = had && has;
     if (s->has_await) s->await_since = now;
     s->has_active = has;
@@ -225,6 +244,14 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
     bool hw = desired(s, now, &w);
     bool same = hw == s->has_active && (!hw || w == s->active);
     if (!same) {
+        /* Le gel se constate sur la fin du MSM. Si les premières trames
+         * sont déjà parties, finir sous le même identifiant avant la relève,
+         * comme pour une bascule en attente. Ne pas rejouer une trame seule. */
+        if (hw && s->has_active && s->active == idx && s->progress[idx].frozen &&
+            s->progress[idx].emitting && end_of_epoch && st_is_observation(t)) {
+            *switched = switch_to(s, true, w, now);
+            return ST_ROUTE_EMIT;
+        }
         bool active_alive = s->has_active && alive(s, s->active, now);
         if (active_alive && hw && s->has_pending && s->pending == w) {
             if (now - s->pending_since > EPOCH_WAIT_MAX_MS) *switched = switch_to(s, hw, w, now);
@@ -243,6 +270,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
         if (end_of_epoch || now - s->await_since > EPOCH_WAIT_MAX_MS) s->has_await = false;
         if (end_of_epoch || s->has_await) return ST_ROUTE_STANDBY;
     }
+    if (st_is_observation(t)) s->progress[idx].emitting = !end_of_epoch;
     if (end_of_epoch && st_is_observation(t) && s->has_pending) *switched |= switch_to(s, true, s->pending, now);
     return ST_ROUTE_EMIT;
 }
