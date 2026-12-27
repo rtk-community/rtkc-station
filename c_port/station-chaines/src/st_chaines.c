@@ -123,6 +123,7 @@ struct bsub {
     struct event *release;
     bframe *tail;
     st_fin_key tail_key;
+    uint64_t tail_until, tail_wait; /* échéance, attente propre à la chaîne */
     bsub *prev, *next;
     bcast *ch;
     bframe **q;
@@ -244,10 +245,15 @@ static void deliver(bsub *s, bframe *f)
         st_fin_key key = st_fin_read(f->p, f->n);
         uint16_t t = gc_frame_msg_type(f->p, f->n);
         bool pass = st_filter_passes(filter->drop, filter->nd, filter->keep, filter->nk, t);
-        bool related = s->tail && s->tail->voisine == f->voisine && f->t - s->tail->t < ST_FIN_MS;
+        bool related = s->tail && s->tail->voisine == f->voisine && f->t < s->tail_until;
         if (s->tail && (!related || gc_msm_kind(t, nullptr, nullptr) == GC_OK)) {
             bool same = related && st_fin_same(s->tail_key, key);
             if (!same || pass || !key.more) release_tail(s, same && !pass && !key.more);
+            else {
+                uint64_t most = s->tail->t + ST_FIN_MAX_MS;
+                s->tail_until = f->t + s->tail_wait < most ? f->t + s->tail_wait : most;
+                timer_in(s->release, s->tail_until - f->t);
+            }
         }
         if (!pass) {
             bf_unref(f);
@@ -256,7 +262,8 @@ static void deliver(bsub *s, bframe *f)
         if (key.more) {
             s->tail = f;
             s->tail_key = key;
-            timer_in(s->release, ST_FIN_MS);
+            s->tail_until = f->t + s->tail_wait;
+            timer_in(s->release, s->tail_wait);
             return;
         }
     }
@@ -1750,6 +1757,7 @@ static void src_wait(out_rt *o)
     const st_shaper *sh = &o->shaper;
     if (o->sub && !st_mode_herite() && st_fin_filter(sh->drop, sh->nd, sh->keep, sh->nk)) {
         o->sub->release = evtimer_new(o->pr->c->base, release_cb, o->sub);
+        o->sub->tail_wait = ST_FIN_MS + (o->pr->p->has_complete ? ST_COMPLETE_HOLD_MS : 0);
         if (o->sub->release) o->sub->filter = sh;
     }
 }

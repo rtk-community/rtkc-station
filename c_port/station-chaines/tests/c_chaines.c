@@ -170,6 +170,57 @@ end:
     st_mode_herite_set(true);
 }
 
+/* Sur une liaison lente, la fin de l'époque arrive plus de 180 ms après la trame gardée ; un complément en
+ * retard peut aussi la retenir. L'attente totale reste bornée. */
+static void c_tail_slow(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.filter]\ndrop_types=[1097,1127]\n"
+                               "[pipeline.complete]\nfrom=[\"B\"]\n"
+                               "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:9\"\n"
+                               "[[pipeline]]\nid=\"B\"\n[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10\"\n";
+    st_mode_herite_set(false);
+    for (int complete = 0; complete < 2; complete++) {
+        st_config cfg;
+        st_pipeline_status ps = {.id = "base"};
+        receipt v = {0};
+        bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+        CHECK("fin MSM lente, configuration", ok);
+        if (!ok) break;
+        cfg.pipelines[0].has_complete = complete;
+        st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, inspect, sink, &v);
+        CHECK("fin MSM lente, routeur", r);
+        const int64_t t0 = 1790000000000LL;
+        for (int j = 0; r && j < 6; j++) {
+            int64_t now = t0 + j * 1000, d;
+            unsigned tow = (unsigned)gc_gps_tow_ms(now), late = complete ? 10 : 150;
+            v = (receipt){0};
+            ok = msm(r, 1077, tow, true, now) && (complete || msm(r, 1097, tow, true, now + late)) &&
+                 !v.count && st_router_deadline(r, &d) && d >= now + late + 180 &&
+                 st_router_timeout(r, now + 200) && !v.count &&
+                 msm(r, 1127, tow - 14000, false, now + (complete ? 10 : 260)) &&
+                 st_router_timeout(r, now + 320);
+            CHECK("fin MSM lente, époque refermée", ok && v.count == 1 && v.last == 1077 && v.closed && v.valid);
+            uint8_t pl[22] = {0x43, 0xf0, 8, (uint8_t)(tow >> 22), (uint8_t)(tow >> 14), (uint8_t)(tow >> 6),
+                              (uint8_t)((tow & 0x3f) << 2)}, f[28];
+            size_t n;
+            if (complete)
+                CHECK("fin MSM lente, complément", gc_encode_frame(pl, sizeof pl, f, sizeof f, &n) == GC_OK &&
+                      st_router_other(r, f, n, now + 350));
+        }
+        if (r && !complete) {
+            int64_t now = t0 + 10000;
+            unsigned tow = (unsigned)gc_gps_tow_ms(now);
+            v = (receipt){0};
+            ok = msm(r, 1077, tow, true, now);
+            for (int k = 1; k < 5; k++) ok = ok && msm(r, 1097, tow, true, now + k * 120) && !v.count;
+            CHECK("fin MSM lente, attente bornée", ok && st_router_timeout(r, now + 500) && v.count == 1 && !v.closed);
+        }
+        if (r) st_router_free(r);
+        st_config_free(&cfg);
+    }
+    st_mode_herite_set(true);
+}
+
 /* Propre au C (données Vigie) : matériel annoncé dans le 1033 du récepteur, lu avant réécriture. */
 static void c_announced(void)
 {
@@ -632,6 +683,7 @@ void run_c_specific(void)
     c_purge_avant_ouverture();
     c_heure_sure();
     c_tail();
+    c_tail_slow();
     c_interleaved();
     c_fin_ntrip();
     c_announced();

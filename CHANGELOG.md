@@ -3,6 +3,13 @@
 
 ## À venir
 
+- Quand un récepteur répète une ancienne mesure sans s’arrêter, la Station passe sur le secours et y reste jusqu’à une vraie reprise. Le retour demande au moins trois époques nouvelles, puis le délai de secours habituel.
+- Un filtre qui retire les derniers messages MSM ne laisse plus l’époque ouverte pour le rover. La Station marque la dernière trame gardée comme fin d’époque, y compris sur une liaison lente. Elle attend une demi-seconde au plus.
+- Une nouvelle connexion à un caster reçoit d’abord la position et la description de l’antenne, puis les mesures. Une position plus ancienne ne repart jamais après une plus récente.
+- Pendant un secours, le décalage d’antenne appliqué est celui de la base qui a mesuré. La Station le signale dans son journal si cette base ne déclare pas sa position ou son antenne.
+- Un caster qui répond par sa liste de flux au lieu d’accepter l’envoi est signalé comme un refus.
+- Pour les essais, un programme compare un rover à un point connu et un autre simule 30 jours de fonctionnement. Ils ne sont pas installés avec la Station.
+
 - Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
 - Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
 - Le numéro de série et le mode d’un récepteur Unicore sont lus même si une trame binaire précède la réponse. L’enregistrement proposé après une interruption n’est plus refusé à tort.

@@ -5,7 +5,8 @@
 #include "gnss_codec/gc_msm.h"
 
 /* Une seule trame en attente par filtre. L'identité est celle d'avant réécriture. */
-enum { ST_FIN_MS = 180 };
+/* Attente après la dernière trame de l'époque, et attente totale. */
+enum { ST_FIN_MS = 180, ST_FIN_MAX_MS = 500 };
 typedef struct {
     uint16_t station;
     int64_t epoch;

@@ -94,6 +94,11 @@ static bool feed(point *p, st_rover_gga *buf, uint8_t c)
         return true;
     }
     p->rejected++;
+    /* Au démarrage, un rover sans solution peut ne pas encore connaître l'heure. */
+    const char *f;
+    size_t len;
+    if (st_gga_field(buf->last, buf->last_n, 1, &f, &len) && !len &&
+        st_gga_field(buf->last, buf->last_n, 6, &f, &len) && len == 1 && *f == '0') return true;
     return ++p->consecutive < REJECT_LIMIT;
 }
 
@@ -139,6 +144,9 @@ int main(void)
     assert(p.ages == 1 && fabs(p.max_age - 2.1) < 1e-6 && p.span == 6);
     assert(!observe(&p, "$GNGGA,000003,,,,,0*zz", 22));
     assert(p.consecutive == 0);
+    for (int i = 0; i < 30; i++) assert(sentence(&p, "GNGGA,,,,,,0,00,99.99,,,,,,"));
+    assert(p.consecutive == 0 && p.rejected == 33);
+    p.rejected = 3;
     assert(sentence(&p, "GNGGA,010000,,,,,0,,,,,,,,"));
     assert(sentence(&p, "GNGGA,000003,,,,,0,,,,,,,,"));
     assert(sentence(&p, "GNGGA,000004,,,,,0,,,,,,,,"));

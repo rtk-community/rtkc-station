@@ -58,7 +58,7 @@ bool st_closes_epoch(const uint8_t *payload, size_t n)
 typedef struct st_progress {
     int64_t epoch, advanced, interval, observed;
     uint64_t connection;
-    unsigned repeats;
+    unsigned repeats, resumed;
     bool valid, progressing, frozen;
 } st_progress;
 
@@ -68,15 +68,21 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     st_progress *v = &s->progress[i];
     gc_msm_header h;
     int64_t age, epoch;
-    if (gc_decode_msm_header(p, n, &h) != GC_OK ||
-        gc_latency_ms(&h.epoch, wall, &age) != GC_OK || age < -1000 ||
-        ckd_sub(&epoch, wall, age)) {
+    if (gc_decode_msm_header(p, n, &h) != GC_OK) {
         *v = (st_progress){0};
+        return;
+    }
+    if (gc_latency_ms(&h.epoch, wall, &age) != GC_OK || age < -1000 ||
+        ckd_sub(&epoch, wall, age)) {
+        /* L'heure GPS se replie : une mesure figée paraît future au bout d'une
+         * demi-semaine. Elle n'a pas avancé pour autant. */
+        if (!v->frozen) *v = (st_progress){0};
         return;
     }
     if (h.multiple_message) return;
     /* Une nouvelle connexion ou un silence ne fait pas avancer la mesure. */
-    if (!v->valid || (!v->frozen && (v->connection != connection || mono < v->observed ||
+    bool newer = v->connection != connection && epoch > v->epoch;
+    if (!v->valid || (!v->frozen && (newer || mono < v->observed ||
                                      mono - v->observed >= s->failover_ms))) {
         *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
                            .advanced = mono, .observed = mono};
@@ -86,19 +92,27 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     v->connection = connection;
     int64_t gap = mono - v->advanced;
     if (epoch > v->epoch) {
-        if (v->frozen) s->alive_since[i] = mono;
-        if (!v->frozen && gap > v->interval) v->interval = gap;
-        v->progressing = age <= 2000;
+        if (v->frozen) {
+            /* Une époque isolée ne prouve pas la reprise. */
+            v->resumed = gap < s->failover_ms ? v->resumed + 1 : 1;
+            if (v->resumed >= 3) {
+                v->frozen = false;
+                s->alive_since[i] = mono;
+            }
+        } else if (gap > v->interval) v->interval = gap;
+        v->progressing = age < 5000;
         v->advanced = mono;
         v->epoch = epoch;
-        v->frozen = false;
         v->repeats = 0;
     } else {
         /* Nécessite des fins d'époque répétées. Ne pas traiter les fragments
          * d'une même mesure ou un simple silence comme un blocage. */
         if (v->repeats < 3) v->repeats++;
         if (v->repeats >= 3 && gap >= 5000 && gap >= s->failover_ms &&
-            gap / 4 >= v->interval && age >= 5000) v->frozen = true;
+            gap / 4 >= v->interval && age >= 5000) {
+            v->frozen = true;
+            v->resumed = 0;
+        }
     }
 }
 
@@ -130,6 +144,11 @@ void st_selector_free(st_selector *s)
 
 static bool alive(const st_selector *s, size_t i, int64_t now) {
     if (s->progress[i].frozen) {
+        /* Une fois sur le secours, ne pas revenir vers une mesure figée tant
+         * qu'il fournit des mesures, même en retard. */
+        size_t a = s->active;
+        if (s->has_active && a != i && !s->progress[a].frozen && now >= s->last_obs[a] &&
+            now - s->last_obs[a] < s->failover_ms) return false;
         for (size_t j = 0; j < s->n; j++) {
             const st_progress *other = &s->progress[j];
             if (other->progressing && !other->frozen && now >= other->advanced &&
@@ -636,7 +655,7 @@ struct st_router {
     st_out_frame tail;
     st_fin_key tail_key;
     const st_processor *tail_source;
-    int64_t tail_at;
+    int64_t tail_at, tail_seen; /* trame retenue, dernière trame de la même époque */
     bool has_complete;
     bool herite; /* comportement de l'oracle Rust (essais de parité seulement) */
     st_completer comp;
@@ -671,7 +690,7 @@ static bool input_of(const st_router *r, size_t *out)
 }
 
 /* Traitement (position, identifiant) des trames de l'entrée `i`. */
-static st_processor *proc_of(st_router *r, size_t i)
+static st_processor *proc_of(const st_router *r, size_t i)
 {
     for (size_t k = 0; k < r->n_alt; k++)
         if (r->alt[k].input == i) return r->alt[k].proc;
@@ -688,7 +707,7 @@ static st_processor *current_proc(st_router *r)
  * chaîne diffuse le secours d'une autre antenne, ses mesures ne vont pas avec : complément à l'arrêt.
  * Un secours lu directement (seconde entrée qui n'est pas une chaîne) ne déclare pas son antenne : il
  * est tenu pour une autre. */
-static bool completes(st_router *r)
+static bool completes(const st_router *r)
 {
     size_t i;
     if (!r->has_complete) return false;
@@ -784,6 +803,19 @@ static bool emit_one(st_router *r, st_out_frame *o, int64_t now)
     return ok;
 }
 
+/* Le complément peut retenir la dernière trame de l'époque. */
+static int64_t tail_until(const st_router *r)
+{
+    int64_t last = r->tail_seen + ST_FIN_MS + (completes(r) ? ST_COMPLETE_HOLD_MS : 0);
+    int64_t most = r->tail_at + ST_FIN_MAX_MS;
+    return last < most ? last : most;
+}
+
+static bool tail_due(const st_router *r, int64_t now)
+{
+    return r->tail.frame && (now < r->tail_at || now >= tail_until(r));
+}
+
 static bool flush_tail(st_router *r, bool close_epoch)
 {
     if (!r->tail.frame) return true;
@@ -843,14 +875,16 @@ static bool process(st_router *r, st_processor *pr, const uint8_t *f, size_t n, 
     if (r->filter_msm && gc_msm_kind(gc_frame_msg_type(f, n), nullptr, nullptr) == GC_OK) {
         st_fin_key key = st_fin_read(f, n);
         if (r->tail.frame) {
-            bool same = r->tail_source == pr && now >= r->tail_at && now - r->tail_at < ST_FIN_MS &&
-                        st_fin_same(r->tail_key, key);
-            if (same && k == 0 && key.more) return ok;
+            bool same = r->tail_source == pr && !tail_due(r, now) && st_fin_same(r->tail_key, key);
+            if (same && k == 0 && key.more) {
+                r->tail_seen = now;
+                return ok;
+            }
             ok = flush_tail(r, same && k == 0 && !key.more) && ok;
         }
         if (k == 1 && key.more) {
             r->tail = o;
-            r->tail_at = now;
+            r->tail_at = r->tail_seen = now;
             r->tail_source = pr;
             r->tail_key = key;
             return ok;
@@ -950,6 +984,9 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
                                 "décalage de la chaîne non repris\n", in->id);
             }
         }
+        else if (theirs && ours && ours->has_pco && !a->st.has_pco)
+            fprintf(stderr, "WARN secours %s : position non déclarée, décalage d'antenne de la chaîne non repris\n",
+                    in->id);
         if (ours) a->st.station_id = ours->station_id;
         r->n_alt++;
     }
@@ -1074,7 +1111,8 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (early && first_obs) {
             for (size_t j = 0; j < ST_REFERENCES; j++) {
                 reference *v = early + j;
-                if (recent_ref(v, now) && v->connection == connection && station_of(v->frame.raw) == station_of(raw)) {
+                /* Une référence plus récente est peut-être déjà partie. */
+                if (!r->refs[j].frame.len && recent_ref(v, now) && v->connection == connection && station_of(v->frame.raw) == station_of(raw)) {
                     if (!r->is_chain[idx]) {
                         r->raw(r->arg, v->frame.raw, v->frame.len);
                         note_announced(r, v->frame.raw, v->frame.len, now);
@@ -1137,9 +1175,8 @@ bool st_router_other(st_router *r, const uint8_t *raw, size_t n, int64_t now)
 bool st_router_deadline(const st_router *r, int64_t *d)
 {
     bool set = r->has_complete && st_completer_deadline(&r->comp, d);
-    int64_t until;
-    if (r->tail.frame && !ckd_add(&until, r->tail_at, ST_FIN_MS) && (!set || until < *d)) {
-        *d = until;
+    if (r->tail.frame && (!set || tail_until(r) < *d)) {
+        *d = tail_until(r);
         return true;
     }
     return set;
@@ -1148,7 +1185,7 @@ bool st_router_deadline(const st_router *r, int64_t *d)
 bool st_router_timeout(st_router *r, int64_t now)
 {
     bool ok = true;
-    if (r->tail.frame && (now < r->tail_at || now - r->tail_at >= ST_FIN_MS)) ok = flush_tail(r, false);
+    if (tail_due(r, now)) ok = flush_tail(r, false);
     st_frames fs = {0};
     if (r->has_complete) ok = st_completer_on_timeout(&r->comp, now, &fs) && ok;
     st_processor *pr = current_proc(r);
@@ -1176,7 +1213,7 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
     st_processor *pr = current_proc(r);
     st_out_frame outs[3] = {0};
     size_t no = st_processor_tick(pr, now, &r->pst, outs);
-    if (r->tail.frame && (now < r->tail_at || now - r->tail_at >= ST_FIN_MS)) ok = flush_tail(r, false) && ok;
+    if (tail_due(r, now)) ok = flush_tail(r, false) && ok;
     r->emetteur = pr;
     for (size_t i = 0; i < no; i++) ok = emit_one(r, &outs[i], now) && ok;
     if (r->has_complete) {
