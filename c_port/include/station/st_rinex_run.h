@@ -178,6 +178,7 @@ uint64_t st_rinex_task_open_day(const st_rinex_task *t, int64_t *start);
  * position de cette base, vides s'ils ne sont pas déclarés. Déclaration recopiée. 0 ou -2 (mémoire). */
 [[nodiscard]] int st_rinex_task_station(st_rinex_task *t, const st_station_rewrite *voisine);
 /* `RecvError::Lagged(n)`. */
+void st_rinex_task_pressure(st_rinex_task *t, bool busy);
 void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis
  * `done`. */
