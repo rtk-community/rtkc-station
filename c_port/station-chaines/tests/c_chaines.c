@@ -398,18 +398,19 @@ static void c_octets_nuls(void)
 }
 
 typedef struct {
-    bool called, connected, table;
+    bool called, connected;
+    st_ntrip_error error;
 } verdict;
 
 static void result(void *arg, st_ntrip_conn *c, st_ntrip_err *err)
 {
     verdict *v = arg;
-    *v = (verdict){true, c != nullptr, !c && err->kind == ST_NTRIP_MOUNTPOINT_NOT_FOUND};
+    *v = (verdict){true, c != nullptr, c ? ST_NTRIP_OTHER : err->kind};
     if (c) st_ntrip_conn_free(c);
 }
 
 /* Réponse du faux caster, en deux fragments. Ne jamais confirmer une liste de flux. */
-static bool response(st_ntrip_mode mode, const char *reply, bool ok)
+static bool response_as(st_ntrip_mode mode, const char *reply, bool ok, st_ntrip_error expected)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0), peer = -1;
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
@@ -442,11 +443,22 @@ done:
     if (peer >= 0) close(peer);
     if (fd >= 0) close(fd);
     if (base) event_base_free(base);
-    return v.called && v.connected == ok && v.table == !ok;
+    return v.called && v.connected == ok && v.error == expected;
+}
+
+static bool response(st_ntrip_mode mode, const char *reply, bool ok)
+{
+    return response_as(mode, reply, ok, ok ? ST_NTRIP_OTHER : ST_NTRIP_MOUNTPOINT_NOT_FOUND);
 }
 
 static void c_table(void)
 {
+    CHECK("POST, refus 401 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_UNAUTHORIZED));
+    CHECK("POST, conflit 409 prioritaire", response_as(ST_NTRIP_SOURCE_V2,
+          "HTTP/1.1 409 Conflict\r\nContent-Type: gnss/sourcetable\r\n\r\n", false, ST_NTRIP_CONFLICT));
+    CHECK("client, réponse de table inchangée", response(ST_NTRIP_CLIENT_V2,
+          "HTTP/1.1 401 Unauthorized\r\nContent-Type: gnss/sourcetable\r\n\r\n", false));
     CHECK("SOURCE, liste seule", response(ST_NTRIP_SOURCE_V1, "SOURCETABLE 200 OK\r\n", false));
     CHECK("POST, liste HTTP", response(ST_NTRIP_SOURCE_V2,
           "HTTP/1.1 200 OK\r\nContent-Type: GNSS/SourceTable; charset=utf-8\r\n\r\n", false));

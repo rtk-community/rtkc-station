@@ -445,7 +445,7 @@ static void head_done(st_ntrip_open *o)
 {
     event_del(o->timer);
     bool client = o->mode == ST_NTRIP_CLIENT_V1 || o->mode == ST_NTRIP_CLIENT_V2;
-    if (o->sourcetable) {
+    if (o->sourcetable && (client || o->status == 200)) {
         err_set(&o->err, ST_NTRIP_MOUNTPOINT_NOT_FOUND,
                 "mountpoint inconnu ou inactif : le caster a renvoyé sa sourcetable");
         open_fail(o);
