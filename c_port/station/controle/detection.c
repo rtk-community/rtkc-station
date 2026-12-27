@@ -277,7 +277,9 @@ static void lecteur_invisible(struct event_base *base, int a)
         assert(write(attendu[1], "x", 1) == 1);
         char c;
         assert(read(fin[0], &c, 1) == 0);
-        _exit(0);
+        /* Sous valgrind, _exit compterait la mémoire héritée du parent comme perdue ici. */
+        execl("/bin/true", "true", (char *)nullptr);
+        _exit(1);
     }
     close(lecteur);
     close(attendu[1]);

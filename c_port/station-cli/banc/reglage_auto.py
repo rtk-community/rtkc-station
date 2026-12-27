@@ -60,9 +60,11 @@ ECHANGES = {'echange-modele': ('f9p', 'x20p'), 'echange-serie': ('f9p', 'f9p'),
             'echange-x20p': ('x20p', 'x20p'),
             'echange-um': ('um980', 'um982'), 'echange-serie-um': ('um980', 'um980'),
             'echange-mosaic': ('mosaic', 'mosaic')}
+# Port de la chaîne à 9600, récepteur à 115200 qui envoie déjà ses mesures.
+VITESSES = {'vitesse-mosaic': 'mosaic', 'vitesse-f9p': 'f9p', 'vitesse-um980': 'um980'}
 SANS_SERIE = {'sans-serie-ubx': 'f9p', 'sans-serie-um': 'um980', 'sans-serie-mosaic': 'mosaic'}
 REPRISES = {**{k: v[0] for k, v in ECHANGES.items()}, 'arret': 'um980', 'arret-ubx': 'f9p',
-            'arret-mosaic': 'mosaic', 'arret-x20p': 'x20p',
+            'arret-mosaic': 'mosaic', 'arret-x20p': 'x20p', 'arret-colle': 'um980',
             'cles-modifiees': 'f9p', 'cles-incompletes': 'f9p',
             'serie-absente': 'f9p', 'serie-tronquee': 'f9p', 'serie-absente-um': 'um980',
             'serie-absente-mosaic': 'mosaic',
@@ -107,6 +109,10 @@ class Recepteur(Banc.Faux):
     def __init__(self, modele, cas):
         self.modele, self.cas = modele, cas
         self.entretien = False
+        # Un récepteur n'est lisible, et ne comprend, qu'à sa propre vitesse.
+        # Ailleurs la ligne porte des octets sans suite, ou rien.
+        self.vitesse = 115200 if cas.startswith('vitesse-') else None
+        self.colle = Banc.rtcm(1005) if cas.startswith('colle') else b''
         self.cles_lues = set()
         self.numero = '' if cas in SANS_SERIE else '3081234'
         self.port = 'COM2' if modele == 'um982' else 'COM1'
@@ -135,7 +141,16 @@ class Recepteur(Banc.Faux):
         super().__init__(conduite, pty=True)
         verifier(self.chemin.startswith('/dev/pts/'), 'seul un pseudo-terminal est admis')
 
+    def ligne(self):
+        # TCGETS2 du pseudo-terminal, y compris les débits BOTHER du port CLI.
+        etat = fcntl.ioctl(self.maitre, 0x802c542a, bytes(44))
+        return int.from_bytes(etat[-4:], sys.byteorder)
+
     def ecrire(self, data):
+        if self.vitesse and self.ligne() != self.vitesse:
+            if self.cas == 'vitesse-f9p':
+                return
+            data = bytes(0x80 | octet for octet in data[::12])
         verifier(os.write(self.maitre, data) == len(data), 'réponse incomplète du simulateur')
 
     def ubx_reglage(self, trame):
@@ -197,6 +212,8 @@ class Recepteur(Banc.Faux):
         return 'réglage'
 
     def commande(self, data):
+        if self.vitesse and self.ligne() != self.vitesse:
+            return
         if data == UNIQID:
             verifier(self.ublox and self.trace[-1] in ('MON-VER', 'mesures'), 'identifiant demandé hors u-blox')
             self.trace.append('SEC-UNIQID')
@@ -210,7 +227,7 @@ class Recepteur(Banc.Faux):
         if data == b'MODE\r\n':
             verifier(self.modele.startswith('um'), 'mode demandé hors Unicore')
             self.trace.append('mode')
-            self.ecrire(f'#MODE,81,GPS,FINE,2230,547967000,0,0,18,518;MODE {self.mode},*1B\r\n'.encode())
+            self.ecrire(self.colle + f'#MODE,81,GPS,FINE,2230,547967000,0,0,18,518;MODE {self.mode},*1B\r\n'.encode())
             return
         if data == b'getPVTMode\r\n':
             self.trace.append('mode')
@@ -220,12 +237,10 @@ class Recepteur(Banc.Faux):
         if data in (VERSION, LIF, IDENTITE):
             self.trace.append({VERSION: 'VERSIONA', LIF: 'lif', IDENTITE: 'MON-VER'}[data])
             if self.cas in ('debit', 'uart9', 'uart38', 'usb38'):
-                # TCGETS2 du pseudo-terminal, y compris les débits BOTHER du port CLI.
-                etat = fcntl.ioctl(self.maitre, 0x802c542a, bytes(44))
-                if int.from_bytes(etat[-4:], sys.byteorder) != (460800 if self.cas == 'debit' else debit(self.cas)):
+                if self.ligne() != (460800 if self.cas == 'debit' else debit(self.cas)):
                     return
             if data == self.identification and self.cas != 'muet':
-                version = reponse_version(self.modele, self.numero, self.port)
+                version = self.colle + reponse_version(self.modele, self.numero, self.port)
                 if self.cas == 'tardif':
                     self.trace.append('mesures')
                     self.ecrire(Banc.msm7(int(time.time())) + version)
@@ -302,14 +317,14 @@ class Recepteur(Banc.Faux):
                     if 'mesures' not in self.trace:
                         self.trace.append('mesures')
                     continue
-                if self.cas in ('deja', 'sans-clic') or (self.cas == 'lent' and not self.suspendre.is_set()) or (
+                if self.cas in ('deja', 'sans-clic', *VITESSES) or (self.cas == 'lent' and not self.suspendre.is_set()) or (
                         regle and self.cas not in REPRISES and self.cas not in ('sans-mesures', 'mode-reessayer', 'refus')):
                     vide = self.cas == 'rawx-vide'
                     self.ecrire(mesures_brutes(vide) if self.ublox else Banc.msm7(int(time.time())) + self.autres)
                     marque = 'époque vide' if vide else 'mesures'
                     if marque not in self.trace:
                         self.trace.append(marque)
-                elif self.cas in ('nmea', 'sans-mesures', 'dix', 'trente', 'uart9', 'uart38', 'usb38'):
+                elif self.cas in ('nmea', 'sans-mesures', 'dix', 'trente', 'uart9', 'uart38', 'usb38', 'vitesse-nmea'):
                     self.ecrire(self.nmea)
         except Exception as exc:
             self.erreur = exc
@@ -572,6 +587,14 @@ def epreuve(proc, port, rx, autre, dossier):
     elif cas == 'debit':
         erreur(rep, 'baud_found', 409)
         verifier(v['baud'] == 460800 and 'réglage' not in rx.trace and rx.trace[0] == 'VERSIONA', rx.trace)
+    elif cas in VITESSES:
+        erreur(rep, 'baud_found', 409)
+        verifier(v['baud'] == 115200 and v['model'] is None and not v['completed'] and not v['persist'], v)
+        rx.silence()
+    elif cas == 'vitesse-nmea':
+        erreur(rep, 'baud_found', 409)
+        verifier(v['baud'] == 115200 and v['model'] == MODELES['um980'] and rx.trace == ['VERSIONA'], (v, rx.trace))
+        verifier(b''.join(rx.recu) == VERSION, 'commande envoyée à une autre vitesse')
     elif cas == 'tardif':
         verifier(st == 200 and v.get('already') is True and not v.get('persist'), (st, v.get('code')))
         verifier(rx.trace == ['VERSIONA', 'mesures'], rx.trace)
@@ -641,6 +664,8 @@ def epreuve(proc, port, rx, autre, dossier):
 
 
 def debit(cas):
+    if cas.startswith('vitesse-'):
+        return 9600
     return {'uart9': 9600, 'uart38': 38400, 'usb38': 38400}.get(cas, 115200)
 
 
@@ -693,6 +718,8 @@ def apres_relance(port, rx, cas):
     if cas == 'serie-tronquee':
         rx.tronquer = True
     avant = rx.values.copy()
+    if cas == 'arret-colle':
+        rx.colle = Banc.msm7(int(time.time()))
     rx.cas = 'deja'
     if cas.startswith('entretien-'):
         rx.entretien = True
@@ -798,6 +825,7 @@ CAS = {**{k: k for k in MODELES}, 'garde': 'um980', 'sans-clic': 'um980', 'deja'
        'muet': 'muet', 'inconnu': 'inconnu', 'port': 'x20p', 'refus': 'f9p', 'debranche': 'um980',
        **REPRISES, 'double': 'um982', 'sans-mesures': 'um980', 'rawx-vide': 'f9p', 'utilisateur': 'mosaic', 'reprise-mosaic': 'mosaic',
        'mode-inconnu': 'um982', 'mode-espace': 'um980', 'mode-virgule': 'um980', 'mode-reessayer': 'um980',
+       **VITESSES, 'vitesse-nmea': 'um980', 'colle': 'um980', 'colle-mosaic': 'mosaic',
        'debit': 'um980', 'dix': 'um980', 'trente': 'um980', 'quatorze': 'um980',
        'uart115': 'f9p', 'ferme': 'um980', 'avant-envoi': 'um980', 'uart9': 'f9p', 'uart38': 'x20p', 'usb38': 'f9p', 'fixe': 'um980', 'fixe-mosaic': 'mosaic', 'retour': 'x20p', 'tardif': 'um980', 'lent': 'um980', 'lecture-partielle': 'f9p', 'sauvegarde-refusee': 'x20p'}
 
