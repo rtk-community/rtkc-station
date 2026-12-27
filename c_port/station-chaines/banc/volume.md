@@ -9,3 +9,5 @@ Dans la réponse de GET /api/vigie/rtcm, le tableau archives apparaît lorsqu'au
 - estimated_seconds divise la place disponible par le débit moyen de cette sortie après au moins une minute de mesure. Cette estimation suppose un débit stable et ignore les purges et les autres producteurs. keep_days reste la consigne de conservation.
 
 Des trames déjà en file pour la même seconde peuvent être écrites ensemble par blocs de 8 Kio. Aucun délai ajouté. Le nombre d'appels système et le volume physique écrit par une carte flash sont deux mesures distinctes.
+
+Si une écriture groupée échoue, les trames dont aucun octet n’a été écrit repassent en tête de file. Le premier nouvel essai porte sur une seule trame. Une trame partiellement écrite est comptée comme manquante.

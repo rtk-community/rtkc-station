@@ -147,15 +147,22 @@ static void *writer(void *arg)
         size_t written = 0, complete = 0, bytes = 0;
         unsigned calls = 0;
         int e = append(a, f->at, count > 1 ? block : f->data, n, &written, &calls);
-        bool partial = false;
+        /* Une erreur de bloc ne doit pas sacrifier les trames intactes.
+         * Reprendre celles-ci en tête, à l'unité au premier nouvel essai.
+         * Une trame déjà commencée ne peut pas être rejouée sans doublon. */
+        size_t used = 0, consumed = 0;
         while (f) {
+            if (e && count > 1 && bytes == written) break;
             packet *next = f->next;
-            if (!partial && f->n <= written - bytes) {
+            used += f->n;
+            consumed++;
+            if (f->n <= written - bytes) {
                 complete++;
                 bytes += f->n;
-            } else partial = true;
+            }
             free(f);
             f = next;
+            if (complete != consumed) break;
         }
         struct timespec ts = {0};
         clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -173,11 +180,16 @@ static void *writer(void *arg)
         if (!a->stats.started) a->stats.started = now;
         a->stats.writes += calls;
         a->stats.accepted += written;
-        a->queued -= n;
-        a->stats.pending -= count;
+        if (f) {
+            last->next = a->head;
+            if (!a->head) a->tail = last;
+            a->head = f;
+        }
+        a->queued -= used;
+        a->stats.pending -= consumed;
         bool change = e != a->stats.error || (!e && !a->stats.frames);
         a->stats.error = e;
-        a->stats.missed += count - complete;
+        a->stats.missed += consumed - complete;
         a->stats.frames += complete;
         a->stats.bytes += bytes;
         if (change) {
