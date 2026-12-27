@@ -297,7 +297,7 @@ static bool sans_retour(bool irregular)
 /* L'entrée choisie et les observations effectivement sorties doivent concorder.
  * Les identifiants reçus sont identiques, le routeur ajoute le rang de l'entrée. */
 typedef struct {
-    unsigned sent[3];
+    unsigned sent[3], closed[3];
     int64_t now, age;
     bool bad;
 } progression;
@@ -313,6 +313,44 @@ static void emitted(void *arg, const uint8_t *f, size_t n)
         return;
     }
     b->sent[h.station_id - ID_A]++;
+    if (!h.multiple_message) b->closed[h.station_id - ID_A]++;
+}
+
+/* La fin qui établit le gel ne doit pas abandonner les fragments déjà
+ * partis sous l'identifiant du principal. Une trame seule n'est pas engagée. */
+static bool cloture_gel(bool multiple)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r != nullptr;
+    for (int s = 0; ok && s <= 16; s++) {
+        int64_t now = T0 + s * 1000;
+        uint32_t tow = (uint32_t)gc_gps_tow_ms(s < 5 ? now : T0 + 4000);
+        const uint16_t types[] = {1077, 1097, 1127};
+        uint8_t f[64];
+        for (size_t j = multiple ? 0 : 2; j < 3; j++) {
+            uint32_t stamp = j == 2 ? (tow + 604800000u - 14000u) % 604800000u : tow;
+            size_t n = msm(types[j], ID_A, stamp, j != 2, f, sizeof f);
+            b.now = now + (int64_t)j;
+            ok = ok && n && st_router_input(r, 0, 1, f, n, b.now);
+        }
+        b.now = now + 10;
+        size_t n = msm(1077, ID_A, (uint32_t)gc_gps_tow_ms(now), false, f, sizeof f);
+        ok = ok && n && st_router_input(r, 1, 1, f, n, b.now) && !b.bad &&
+             b.sent[0] == b.closed[0] * (multiple ? 3u : 1u);
+    }
+    ok = ok && ps.has_active_input && ps.active_input == 1 && b.closed[1] > 0 &&
+         b.closed[0] == (multiple ? 15u : 14u);
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
 }
 
 enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS };
@@ -366,6 +404,8 @@ void c_secours(void)
     CHECK("reconnexion en retard puis mesures courantes", verifier_progression(RATTRAPAGE));
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
     CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
+    CHECK("fermer le MSM commencé avant le gel", cloture_gel(true));
+    CHECK("ne pas commencer un MSM figé à la bascule", cloture_gel(false));
     CHECK("primaire figé reconnecté", sans_retour(false));
     CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
     CHECK("secours frais malgré un flux figé", scenario(0, true, true));

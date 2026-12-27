@@ -58,7 +58,7 @@ typedef struct st_progress {
     int64_t epoch, advanced, interval, observed, age;
     uint64_t connection;
     unsigned repeats;
-    bool valid, progressing, frozen;
+    bool valid, progressing, frozen, emitting;
 } st_progress;
 
 static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t *p, size_t n,
@@ -192,6 +192,7 @@ static bool switch_to(st_selector *s, bool has, size_t to, int64_t now)
     s->has_pending = false;
     if (has == s->has_active && (!has || to == s->active)) return false;
     bool had = s->has_active;
+    if (had) s->progress[s->active].emitting = false;
     s->has_await = had && has;
     if (s->has_await) s->await_since = now;
     s->has_active = has;
@@ -211,6 +212,14 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
     bool hw = desired(s, now, &w);
     bool same = hw == s->has_active && (!hw || w == s->active);
     if (!same) {
+        /* Le gel se constate sur la fin du MSM. Si les premières trames
+         * sont déjà parties, finir sous le même identifiant avant la relève,
+         * comme pour une bascule en attente. Ne pas rejouer une trame seule. */
+        if (hw && s->has_active && s->active == idx && s->progress[idx].frozen &&
+            s->progress[idx].emitting && end_of_epoch && st_is_observation(t)) {
+            *switched = switch_to(s, true, w, now);
+            return ST_ROUTE_EMIT;
+        }
         bool active_alive = s->has_active && alive(s, s->active, now);
         if (active_alive && hw && s->has_pending && s->pending == w) {
             if (now - s->pending_since > EPOCH_WAIT_MAX_MS) *switched = switch_to(s, hw, w, now);
@@ -229,6 +238,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
         if (end_of_epoch || now - s->await_since > EPOCH_WAIT_MAX_MS) s->has_await = false;
         if (end_of_epoch || s->has_await) return ST_ROUTE_STANDBY;
     }
+    if (st_is_observation(t)) s->progress[idx].emitting = !end_of_epoch;
     if (end_of_epoch && st_is_observation(t) && s->has_pending) *switched |= switch_to(s, true, s->pending, now);
     return ST_ROUTE_EMIT;
 }
