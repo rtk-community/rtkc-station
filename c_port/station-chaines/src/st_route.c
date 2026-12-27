@@ -58,7 +58,7 @@ typedef struct st_progress {
     int64_t epoch, advanced, interval, observed, age;
     uint64_t connection;
     unsigned repeats;
-    bool valid, progressing, frozen, emitting;
+    bool valid, progressing, frozen, recovering, emitting;
 } st_progress;
 
 static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t *p, size_t n,
@@ -75,8 +75,13 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     }
     if (h.multiple_message) return;
     /* Une nouvelle connexion ou un silence ne fait pas avancer la mesure. */
-    if (!v->valid || (!v->frozen && (v->connection != connection || mono < v->observed ||
-                                     mono - v->observed >= s->failover_ms))) {
+    bool restart = !v->valid || v->connection != connection || mono < v->observed ||
+                   mono - v->observed >= s->failover_ms;
+    if (v->recovering && restart) {
+        v->frozen = true;
+        v->progressing = v->recovering = false;
+    }
+    if (!v->valid || (!v->frozen && restart)) {
         *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
                            .advanced = mono, .observed = mono};
         return;
@@ -87,10 +92,18 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     if (epoch > v->epoch) {
         /* Une file en retard peut défiler à vitesse normale. Après un gel,
          * attendre deux avancées fraîches puis le délai de retour habituel. */
-        if (v->frozen) {
+        if (v->recovering) {
+            if (age > 2000 || gap >= s->failover_ms) {
+                v->frozen = true;
+                v->recovering = false;
+            } else if (mono - s->alive_since[i] >= s->failover_ms) {
+                v->recovering = false;
+            }
+        } else if (v->frozen) {
             if (v->progressing && age <= 2000 && gap > 0 && gap < s->failover_ms) {
                 s->alive_since[i] = mono;
                 v->frozen = false;
+                v->recovering = true;
             }
         } else if (gap > v->interval) {
             v->interval = gap;
@@ -108,6 +121,7 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
         if (v->interval > 0 && v->repeats >= 3 && gap >= 5000 && gap >= s->failover_ms &&
             gap / 4 >= v->interval && age >= 5000) {
             v->frozen = true;
+            v->recovering = false;
             v->progressing = false;
         }
     }
@@ -169,7 +183,10 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
      * égale et la sélection habituelle en l'absence de mesure fraîche. */
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
     for (size_t i = 0; i < s->n; i++) {
-        if (!require_fresh && s->progress[i].frozen) require_fresh = has_fresh(s, now);
+        /* Pendant le délai de retour du principal, ne pas intercaler
+         * un secours mieux classé dont les observations restent en retard. */
+        if (!require_fresh && (s->progress[i].frozen || s->progress[i].recovering))
+            require_fresh = has_fresh(s, now);
         if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;

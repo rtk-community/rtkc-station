@@ -353,7 +353,7 @@ static bool cloture_gel(bool multiple)
     return ok;
 }
 
-enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS };
+enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS, RETOUR_TROIS };
 
 static bool verifier_progression(enum situation cas)
 {
@@ -370,23 +370,27 @@ static bool verifier_progression(enum situation cas)
     bool ok = r && cfg.pipelines->failover_after_s == 10;
     for (int s = 0; ok && s <= 185; s++) {
         int a = cas == MINUTE ? s - s % 60 : (s < 5 ? s : 4);
-        if (cas == RATTRAPAGE && s >= 65) a = s < 120 ? s - 60 : s;
-        const int times[] = {a, cas == TROIS || cas == SANS_FRAIS ? s - 60 : s, s};
-        for (size_t i = 0; i < (cas == TROIS ? 3u : 2u); i++) {
+        bool retour = cas == RATTRAPAGE || cas == RETOUR_TROIS;
+        bool trois = cas == TROIS || cas == RETOUR_TROIS;
+        if (retour && s >= 65) a = s < 120 ? s - 60 : s;
+        const int times[] = {a, trois || cas == SANS_FRAIS ? s - 60 : s, s};
+        for (size_t i = 0; i < (trois ? 3u : 2u); i++) {
             uint8_t f[64];
             uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + times[i] * 1000);
             size_t n = msm(GPS, ID_A, tow, false, f, sizeof f);
             b.now = T0 + s * 1000 + (int64_t)i * 10;
-            uint64_t session = cas == RATTRAPAGE && !i && s >= 65 ? 2 : 1;
+            uint64_t session = retour && !i && s >= 65 ? 2 : 1;
             ok = ok && n && st_router_input(r, i, session, f, n, b.now);
             if (cas == MINUTE || cas == SANS_FRAIS) ok = ok && ps.has_active_input && !ps.active_input;
             if (cas == RATTRAPAGE && s >= 20 && s < 120) ok = ok && ps.active_input == 1;
             if (cas == TROIS && s >= 20) ok = ok && ps.active_input == 2;
+            if (cas == RETOUR_TROIS && s >= 20 && s < 131) ok = ok && ps.active_input == 2;
         }
         ok = ok && st_router_tick(r, b.now + 10) && ps.has_active_input && !b.bad;
-        if ((cas == RATTRAPAGE || cas == TROIS) && s >= 20) ok = ok && b.age <= 20;
+        if ((retour || trois) && s >= 20) ok = ok && b.age <= 20;
     }
     if (cas == TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 160;
+    else if (cas == RETOUR_TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 100 && !ps.active_input;
     else if (cas == RATTRAPAGE) ok = ok && b.sent[1] >= 90 && b.sent[0] >= 50 && !ps.active_input;
     else ok = ok && b.sent[0] == 186 && !b.sent[1];
     st_router_free(r);
@@ -403,6 +407,7 @@ void c_secours(void)
     CHECK("cadence inconnue puis minute, délai par défaut", verifier_progression(MINUTE));
     CHECK("reconnexion en retard puis mesures courantes", verifier_progression(RATTRAPAGE));
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
+    CHECK("pas de détour par le secours en retard au retour", verifier_progression(RETOUR_TROIS));
     CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
     CHECK("fermer le MSM commencé avant le gel", cloture_gel(true));
     CHECK("ne pas commencer un MSM figé à la bascule", cloture_gel(false));
