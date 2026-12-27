@@ -129,6 +129,7 @@ struct st_api {
     const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
     sj *pair_book;
+    int64_t pair_collect_at;
     struct event *pair_timer;
     bool pairing_busy;         /* appel au hub de la démarche en cours (`try_lock` refusé) */
     st_vigie *vigie;           /* données Vigie propres au C (st_vigie.h) */

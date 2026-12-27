@@ -99,6 +99,10 @@ void st_hub_paired_free(st_hub_paired *p);
 [[nodiscard]] int st_pair_paired_change(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np,
                                         bool replace, const char *expected, const st_pair_binding *b,
                                         st_hub_paired *out);
+/* Liaison durable. Reprendre une sortie du même récepteur ne consomme aucune place. */
+[[nodiscard]] int st_pair_paired_local(const st_config *cfg, st_mode edition_mode, char *const *pipelines, size_t np,
+                                       bool replace, const char *expected, const st_pair_binding *b,
+                                       st_hub_paired *out);
 
 /* ---- enrollment.rs ----------------------------------------------------------------------- */
 typedef struct {
@@ -129,7 +133,7 @@ struct event_base;
 /* Une seule opération à la fois sur la boucle. Le rappel peut libérer la session.
  * L'AC reçue doit être enregistrée avant ST_REVEAL. Le JSON est emprunté. */
 typedef enum { ST_OPEN, ST_REVEAL, ST_POLL, ST_CONFIRM, ST_WITHDRAW } st_pair_op;
-typedef enum { ST_PAIR_OK, ST_PAIR_LATER, ST_PAIR_REOPEN, ST_PAIR_READ, ST_PAIR_CA, ST_PAIR_STOP } st_pair_result;
+typedef enum { ST_PAIR_OK, ST_PAIR_CLOCK, ST_PAIR_LATER, ST_PAIR_REOPEN, ST_PAIR_READ, ST_PAIR_CA, ST_PAIR_STOP } st_pair_result;
 typedef void (*st_pair_cb)(void *arg, st_pair_result result, const sj *body, const char *why);
 typedef struct {
     struct event_base *base;
@@ -139,6 +143,7 @@ typedef struct {
     uint8_t nonce[16];
     bool verified, legacy, closing;
     int64_t expires, reveal_before;
+    const char *problem;
     uint64_t retry;
     void *tls;
     st_pair_op op;

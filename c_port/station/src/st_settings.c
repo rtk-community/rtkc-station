@@ -28,6 +28,7 @@
 #include "station/st_toml.h"
 #include "station/st_url.h"
 #include "station/st_valid.h"
+#include "st_liaison_sortie.h"
 #include "st_util.h"
 
 /* ---- serde : Change ----------------------------------------------------------------------- */
@@ -2865,12 +2866,24 @@ static int paired_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_
         const st_pipeline *pl = cfg_pipeline(cur, c->pipeline);
         if (!pl) continue;
         st_change cs = {.op = ST_CH_CASTER_SET};
-        for (size_t j = 0; j < pl->n_outputs; j++) {
-            const st_output *o = &pl->outputs[j];
-            if (o->kind == ST_OUT_NTRIP && o->host && strcmp(o->host, c->host) == 0 && o->port == c->port &&
-                o->mountpoint && strcmp(o->mountpoint, c->mountpoint) == 0) {
-                cs.f[1] = (st_fval){.has = true, .u = j};
+        if (p->local_identity && p->replace) {
+            size_t idx;
+            int found = st_previous_caster(cur, pl, c->port, c->mountpoint, &idx);
+            if (found < 0) {
+                ret = found == -2 ? -2 : ferr(err, "sortie de l’ancienne liaison de %s incertaine", pl->id);
                 break;
+            }
+            if (found) cs.f[1] = (st_fval){.has = true, .u = idx};
+            /* Si la nouvelle destination est déjà occupée par un tiers, caster_set
+             * refuse tout le changement au lieu de prendre sa sortie. */
+        } else {
+            for (size_t j = 0; j < pl->n_outputs; j++) {
+                const st_output *o = &pl->outputs[j];
+                if (o->kind == ST_OUT_NTRIP && o->host && strcmp(o->host, c->host) == 0 && o->port == c->port &&
+                    o->mountpoint && strcmp(o->mountpoint, c->mountpoint) == 0) {
+                    cs.f[1] = (st_fval){.has = true, .u = j};
+                    break;
+                }
             }
         }
         cs.f[0].s = c->pipeline;

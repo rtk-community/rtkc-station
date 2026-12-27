@@ -95,7 +95,7 @@ var VigieVue = (function () {
         pli(x, i, !!x.querySelector('[aria-invalid="true"],[role="alert"]:not(:empty)'));
       });
     } else if (nom === "reglages-appairage.html") {
-      var statut = doc.querySelector("[data-ra=relancer]") ? "err" :
+      var statut = doc.querySelector("[data-ra=relancer], [data-acces-refuse]") ? "err" :
         doc.querySelector("[data-ra=annuler]") ? "warn" : doc.querySelector("[data-ra=autre]") ? "ok" : "info";
       reponse(entete, muet ? "neutre" : statut);
       cartes.slice(2).forEach(function (x, i) { pli(x, i, false); });

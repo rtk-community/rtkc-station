@@ -2,6 +2,7 @@
 /* Requêtes en mémoire dans un dossier jetable. Aucun port, aucun service. */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_api.h"
+#include "station/st_monitor_run.h"
 #include "station/st_shared.h"
 #include "station/st_version.h"
 #include <assert.h>
@@ -14,6 +15,56 @@
 
 static const st_req lecture = {.method = "GET", .path = "/api/system/technical-report",
                                .peer_ip = "127.0.0.1", .body = ""};
+
+/* Aucun capteur lu. Seul l'hôte du dernier relevé est remplacé pendant l'essai des mesures. */
+static const st_mon_host *simule;
+extern typeof(st_mon_view) __real_st_mon_view;
+void __wrap_st_mon_view(const st_mon_state *s, const st_mon_host **h, const st_mon_pipe **p, size_t *n,
+                        const st_mon_alerts **a)
+{
+    __real_st_mon_view(s, h, p, n, a);
+    if (simule) *h = simule;
+}
+
+static void mesures(st_api *api)
+{
+    st_mon_host h = {.model = "Raspberry Pi TEMOIN", .temp_c = {true, 45}, .mem_used_pct = {true, 36},
+                     .disk_used_pct = {true, 52}, .has_clock_synced = true, .clock_synced = true,
+                     .has_throttled = true, .power_measured = true};
+    simule = &h;
+    const uint32_t bits[] = {0, 0x1, 0x2, 0x4, 0x8, 0xf, 0xf0000};
+    st_resp r;
+    for (size_t i = 0; i < sizeof bits / sizeof *bits; ++i) {
+        h.throttled = bits[i];
+        st_api_handle(api, &lecture, &r);
+        const char *s = r.body.s;
+        assert(r.status == 200 && s && !strstr(s, "TEMOIN"));
+        assert(strstr(s, "[RIEN VU] disque\n"));
+        assert(strstr(s, "[RIEN VU] horloge\n"));
+        assert(strstr(s, bits[i] & 15 ? "[GRAVE] machine\n" : "[RIEN VU] machine\n"));
+        assert(strstr(s, bits[i] & 1 ? "Sous-tension : oui\n" : "Sous-tension : non\n"));
+        assert(strstr(s, bits[i] & 6 ? "Processeur bridé : oui\n" : "Processeur bridé : non\n"));
+        assert(strstr(s, bits[i] & 8 ? "Limite thermique atteinte : oui\n" : "Limite thermique atteinte : non\n"));
+        st_resp_free(&r);
+    }
+    h.clock_synced = false;
+    h.disk_used_pct.v = 80;
+    h.has_throttled = false;
+    const char *alarmes[] = {"under_voltage"};
+    h.power = alarmes;
+    h.n_power = 1;
+    st_api_handle(api, &lecture, &r);
+    assert(r.status == 200 && strstr(r.body.s, "[À SURVEILLER] disque\n") && strstr(r.body.s, "[À SURVEILLER] horloge\n"));
+    assert(strstr(r.body.s, "[GRAVE] machine\n") && strstr(r.body.s, "Sous-tension : oui\n"));
+    assert(strstr(r.body.s, "Limite thermique atteinte : inconnu\n"));
+    st_resp_free(&r);
+    h.disk_used_pct.v = 90;
+    h.has_clock_synced = false;
+    st_api_handle(api, &lecture, &r);
+    assert(r.status == 200 && strstr(r.body.s, "[GRAVE] disque\n") && strstr(r.body.s, "[NON MESURÉ] horloge\n"));
+    st_resp_free(&r);
+    simule = nullptr;
+}
 
 static bool entete(const st_resp *r, const char *nom, const char *valeur)
 {
@@ -37,6 +88,9 @@ static void contenu(const st_resp *r, bool equipe)
     /* Avant le premier relevé, ne pas prêter de mesures à la machine. */
     assert(strstr(s, "\nTempérature (°C) : inconnu\n"));
     assert(strstr(s, "\nProcesseur bridé : inconnu\n"));
+    assert(strstr(s, "\nSous-tension : inconnu\n"));
+    assert(strstr(s, "\nLimite thermique atteinte : inconnu\n"));
+    assert(strstr(s, "[NON MESURÉ] disque\n") && strstr(s, "[NON MESURÉ] horloge\n"));
     assert(strstr(s, "\nMémoire utilisée (%) : inconnu\n"));
     assert(strstr(s, "\nEspace utilisé (%) : inconnu\n"));
     assert(strstr(s, "\nSynchronisation à la dernière mesure : inconnu\n"));
@@ -155,6 +209,7 @@ static void essai(struct event_base *base, const char *dossier, const char *chem
     st_api_handle(api, &lecture, &r);
     contenu(&r, equipe);
     st_resp_free(&r);
+    mesures(api);
     st_api_free(api);
     st_shared_free(partage);
     st_config_free(&cfg);

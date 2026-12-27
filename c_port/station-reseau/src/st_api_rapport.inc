@@ -66,17 +66,21 @@ static void rapport_ecrire(FILE *f, st_api *a)
     const double temp = rapport_mesure(h->temp_c, 150);
     const double mem = rapport_mesure(h->mem_used_pct, 100);
     const double disque = rapport_mesure(h->disk_used_pct, 100);
-    const bool bride = h->has_throttled && (h->throttled & 0x06u);
+    /* Les bits hauts décrivent des événements passés. La surveillance peut aussi
+     * relever une sous-tension par le capteur d'alimentation sans mot de bridage. */
+    const uint32_t actuel = h->has_throttled ? h->throttled & 0x0fu : 0;
+    const bool bride = (actuel & 0x06u) != 0, limite = (actuel & 0x08u) != 0;
+    bool sous_tension = (actuel & 0x01u) != 0;
+    for (size_t i = 0; i < h->n_power && !sous_tension; ++i)
+        sous_tension = !strcmp(h->power[i], "under_voltage");
     rt_niveau machine = rt_seuil(temp, 70, 80), ram = rt_seuil(mem, 80, 92);
     if (ram > machine) machine = ram;
-    if (bride) machine = RT_GRAVE;
+    if (bride || limite || sous_tension) machine = RT_GRAVE;
     if (machine == RT_RAS && (!isfinite(mem) || !isfinite(temp) || !h->has_throttled)) machine = RT_COURT;
     /* Les compteurs repartent de zéro avec le processus. Après 24 h on ne peut plus
      * attribuer dix connexions à la dernière journée sans connaître leurs dates. */
     rt_niveau connexions = b.entrees ? RT_COURT : RT_ABSENT;
     if (duree <= 86400 && b.connexions >= 10) connexions = RT_VEILLE;
-    rt_niveau stockage = rt_seuil(disque, 80, 90);
-    if (stockage == RT_RAS) stockage = RT_COURT;
 
     rt_debut(f, true, ST_VERSION, (time_t)(fin / 1000));
     rt_texte(f, "dernières mesures et compteurs depuis le lancement de la Station (");
@@ -89,8 +93,8 @@ static void rapport_ecrire(FILE *f, st_api *a)
     rt_signe_ecrire(f, RT_REDEM, RT_ABSENT);
     rt_signe_ecrire(f, RT_PROBE, RT_ABSENT);
     rt_signe_ecrire(f, RT_HOTE, machine);
-    rt_signe_ecrire(f, RT_DISK, stockage);
-    rt_signe_ecrire(f, RT_NTP, !h->has_clock_synced ? RT_ABSENT : h->clock_synced ? RT_COURT : RT_VEILLE);
+    rt_signe_ecrire(f, RT_DISK, rt_seuil(disque, 80, 90));
+    rt_signe_ecrire(f, RT_NTP, !h->has_clock_synced ? RT_ABSENT : h->clock_synced ? RT_RAS : RT_VEILLE);
     rt_signe_ecrire(f, RT_FILE, RT_ABSENT);
     rt_signe_ecrire(f, RT_TACHE, RT_ABSENT);
 
@@ -112,6 +116,10 @@ static void rapport_ecrire(FILE *f, st_api *a)
     rt_nombre(f, temp, 0, 150, 1);
     rt_texte(f, "\nProcesseur bridé : ");
     fputs(!h->has_throttled ? "inconnu\n" : bride ? "oui\n" : "non\n", f);
+    rt_texte(f, "Sous-tension : ");
+    fputs(sous_tension ? "oui\n" : (h->power_measured || h->has_throttled) ? "non\n" : "inconnu\n", f);
+    rt_texte(f, "Limite thermique atteinte : ");
+    fputs(!h->has_throttled ? "inconnu\n" : limite ? "oui\n" : "non\n", f);
     rt_texte(f, "Mémoire utilisée (%) : ");
     rt_nombre(f, mem, 0, 100, 1);
     rt_texte(f, "\n");

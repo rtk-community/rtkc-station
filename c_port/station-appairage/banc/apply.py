@@ -729,9 +729,12 @@ def erreur(statut, code, texte, reprise=False, detail=None):
     return statut, 'application/json', v
 
 
-def etat_liaison(etat, message='', decision=False, url=URL_HUB):
+def etat_liaison(etat, message='', decision=False, url=URL_HUB, code=None):
     sauve = etat in ('confirming', 'done')
-    v = dict(state=etat, message=message, url=url, pipelines=['base'], poll_s=3, legacy=False, verified=False, saved=sauve)
+    if code is None:
+        code = {'cancelled': 'cancelled', 'error': 'bad_reply', 'waiting': 'retry', 'confirming': 'retry'}.get(etat, '')
+    v = dict(state=etat, message=message, message_code=code, automatic=False,
+             url=url, pipelines=['base'], poll_s=3, legacy=False, verified=False, saved=sauve)
     if sauve:
         v['restart_in_s'] = 2
     if decision:
@@ -743,11 +746,11 @@ def etat_liaison(etat, message='', decision=False, url=URL_HUB):
 REFUS_HUB = {
     'appairage-occupe': (
         erreur(429, 'hub_busy', "trop de demandes en attente sur le hub : attendre quelques minutes ou les faire refuser par l'opérateur", True),
-        etat_liaison('waiting', 'Trop de demandes en attente sur le hub. Attendez ou faites-les refuser par l’opérateur.')),
+        etat_liaison('waiting', 'Trop de demandes en attente sur le hub. Attendez ou faites-les refuser par l’opérateur.', code='rate_limit')),
     'appairage-ferme': (
         erreur(502, 'hub_refused', "Le hub n'accepte pas de demande d'appairage pour l'instant : demander à son administrateur d'ouvrir l'appairage des stations.",
                True, 'appairage refusé (HTTP 403)'),
-        etat_liaison('error', 'Vérifiez le nom du hub et le port HTTPS des Stations avec l’exploitant.')),
+        etat_liaison('error', 'Vérifiez le nom du hub et le port HTTPS des Stations avec l’exploitant.', code='https')),
     'appairage-illisible': (
         erreur(502, 'hub_not_found', "Un serveur répond à cette adresse, mais pas comme un Hub de RTK Community. Vérifier l'adresse et le port.",
                False, "réponse d'appairage illisible"),
@@ -755,7 +758,7 @@ REFUS_HUB = {
     'appairage-empreinte': (
         erreur(502, 'hub_certificate', "Le hub a répondu, mais son certificat ne correspond pas à l'adresse saisie. Utiliser l'adresse exacte indiquée par le hub (le nom ou l'adresse IP de son certificat).",
                True, "empreinte de l'AC incohérente"),
-        etat_liaison('error', 'L’empreinte de l’autorité du hub ne correspond pas.')),
+        etat_liaison('error', 'L’empreinte de l’autorité du hub ne correspond pas.', code='identity')),
     'appairage-code': (
         erreur(502, 'hub_code_mismatch', "Le code renvoyé par le hub n'est pas celui de cette station : demande abandonnée par sécurité. Réessayer ; si cela se répète, un appareil s'intercale peut-être entre la station et le hub.",
                True, 'le code du hub ne correspond pas à cette Station'),
@@ -828,7 +831,7 @@ def comparer_liaison(point, rust, c, attendus):
 
 def requetes_liaison(nom, rust, c):
     """Le C retire les seules lectures d'annonce sur IP et ajoute deux
-    champs au POST. Conserver en-têtes, engagements, signatures et ordre."""
+    champs et la version au POST. Conserver en-têtes, engagements, signatures et ordre."""
     point = nom + ' : requêtes reçues par le hub'
 
     def verifier(r, obtenu, cmp):
@@ -841,7 +844,8 @@ def requetes_liaison(nom, rust, c):
             ouverture = suite[0]
             cmp(point + ' (ouverture du Rust)', ['POST', '/api/v1/pairing'], ouverture[:2])
             cmp(point + ' (sans attente ni liste)', False, 'wait' in ouverture[3] or 'pipelines' in ouverture[3])
-            suite[0] = [*ouverture[:3], dict(ouverture[3], wait=True, pipelines=['base']), *ouverture[4:]]
+            version = subprocess.check_output([CBIN, '--version'], text=True).strip().split()[-1]
+            suite[0] = [*ouverture[:3], dict(ouverture[3], wait=True, pipelines=['base'], version=version), *ouverture[4:]]
         return suite, obtenu
     JUGE.ecart(LIAISON, verifier, point, rust, c, comparer)
 
@@ -924,7 +928,8 @@ def verifier_identite(nom, st, hub, debut):
             comparer(nom + ' : échéance de la prochaine tentative', True,
                      isinstance(bloque, int) and debut <= bloque / 1000 - delai <= time.time())
         q = dict(url=origine, pipelines=['base'], expected=empreinte, replace=False, automatic=False,
-                 blocked=bloque, state=etat['state'], stopped=etat['state'] == 'error', message=etat['message'])
+                 blocked=bloque, state=etat['state'], stopped=etat['state'] == 'error', message=etat['message'],
+                 reset_trust=False, reopened=False, message_code=etat['message_code'], id='pr1.banc' if confiance else '')
         if nom in APRES_ACCORD:
             q['decision'] = DECISION
         if nom == 'appairage-confirmation':
