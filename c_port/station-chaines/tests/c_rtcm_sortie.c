@@ -633,8 +633,10 @@ static void position(void)
     CHECK("position : chaîne éteinte", pos_is(&v, false, "chain_off", 1005));
 }
 
+void c_age_sortie(void);
 void c_rtcm_sortie(void)
 {
+    c_age_sortie();
     rhythm();
     rhythm_replay();
     position();

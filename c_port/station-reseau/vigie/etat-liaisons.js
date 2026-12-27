@@ -46,7 +46,9 @@
       boitier: "Ce boîtier", hub: "Hub", aucunHub: "aucun hub", relie: "relié", injoignable: "injoignable", attente: "en attente",
       casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
-      cols: ["Récepteur", "Caster", "Point de montage", "Âge des corrections", "Rovers", "État"],
+      cols: ["Récepteur", "Caster", "Point de montage", "Dernière écriture", "Rovers", "État"],
+      jamais: "Jamais envoyé", attente: "En attente ",
+      precisionAge: "Temps depuis la dernière observation RTCM écrite par la Station, depuis son démarrage. Sur un serveur, il suffit d’une écriture vers un client. Ce délai ne confirme pas la réception par le caster ou le rover.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
         refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"] },
@@ -125,7 +127,9 @@
       boitier: "This box", hub: "Hub", aucunHub: "no hub", relie: "linked", injoignable: "unreachable", attente: "waiting",
       casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
-      cols: ["Receiver", "Caster", "Mountpoint", "Correction age", "Rovers", "Status"],
+      cols: ["Receiver", "Caster", "Mountpoint", "Last write", "Rovers", "Status"],
+      jamais: "Never sent", attente: "Queued ",
+      precisionAge: "Time since the Station last wrote an RTCM observation during this run. For a server, a write to any client counts. This does not confirm receipt by the caster or rover.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
         refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"] },
@@ -245,26 +249,31 @@
     }).join("") + "</tr>";
   }
 
-  function sorties(lg, chs, info, st, o) {
-    var t = T[lg], now = E.nb(st.now_ms) || Date.now(), rows = [], act = 0;
+  function sorties(lg, chs, info, rtcm, o) {
+    var t = T[lg], rows = [], act = 0;
+    var ages = rtcm && rtcm.known && Array.isArray(rtcm.corrections) ? rtcm.corrections : [];
     chs.forEach(function (p, k) {
-      var e = E.entreeActive(p), age = e && E.nb(e.last_frame_ms) !== null ? Math.max(0, now - e.last_frame_ms) / 1000 : null;
-      (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
+      (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x, index) {
         var fr = x.freshness && x.freshness.late && E.ACTIVES[x.state] ? x.freshness : null;
         var etat = fr ? ["warn", t.enRetard] : t.etats[x.state] || ["warn", String(x.state || "")];
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
-        var diffuse = E.DIFFUSION[x.kind] && E.ACTIVES[x.state];
+        var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
+        var age = mesure && E.nb(mesure.correction_age_ms);
+        var ecrit = mesure && mesure.correction_age_ms === null ? t.jamais :
+          age != null && age >= 0 ? Vigie.nombre(age / 1000, lg, 1) + " s" : "—";
+        var file = fr && E.nb(fr.pending_age_ms) !== null ?
+          "<br><small>" + esc(t.attente + Vigie.nombre(fr.pending_age_ms / 1000, lg, 1) + " s") + "</small>" : "";
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
-          esc(fr ? Vigie.nombre((E.nb(fr.pending_age_ms) || 0) / 1000, lg, 1) + " s" : diffuse && age !== null ? Vigie.nombre(age, lg, 1) + " s" : "—"),
-          esc(cl), E.chipc(etat[0], etat[1])
+          esc(ecrit), esc(cl), E.chipc(etat[0], etat[1]) + file
         ], [1, 2, 3, 4]));
       });
     });
     if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
-    return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680), "c7 tableau-liaisons");
+    return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680) +
+      '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>", "c7 tableau-liaisons");
   }
 
   function rovers(lg, chs, pg, o) {
@@ -520,7 +529,7 @@
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, chs = E.chaines(d, o), info = E.infos(d, o);
     var html = E.pageHead(t.titre, t.intro, E.btn(t.relancer, "retry", "ghost", null, " data-relancer")) + "\n" +
-      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, st, o) + rovers(lg, chs, pg, o) + suiviRtcm(lg, d) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
+      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, pg.rtcm, o) + rovers(lg, chs, pg, o) + suiviRtcm(lg, d) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
       ajouts(lg, chs, info, st, pg);
     return E.finir(html);
   }
