@@ -177,6 +177,16 @@ static void c_permanence(void)
     C_CHECK(d.s && strstr(d.s, "A&lt;&amp;") && strstr(d.s, "position à confirmer") && strstr(d.s, "flux relu"),
             "permanence : position de la session précédente et relecture courante");
     ge_ds_free(&d);
+    permanence_live(&d, &p, r, 100, 120091);
+    C_CHECK(d.s && !strstr(d.s, "flux relu") && strstr(d.s, "non confirmée"), "relecture périmée");
+    ge_ds_free(&d);
+    const char *incident = "{\"integrity\":[{\"chain\":\"A<&\",\"offset_duration_ms\":5000}],"
+        "\"outputs\":[{\"chain\":\"A<&\",\"index\":0,\"rover_check\":{\"state\":\"different\",\"checked_ms\":90}}]}";
+    sj *bad = sj_parse(incident, strlen(incident));
+    permanence_live(&d, &p, bad, 100, 100);
+    C_CHECK(d.s && strstr(d.s, "flux différent") && strstr(d.s, "5.0 s entre observations"), "durée et diagnostic");
+    ge_ds_free(&d);
+    sj_free(bad);
     o.state = "retry";
     permanence_live(&d, &p, r, 100, 100);
     C_CHECK(d.s && strstr(d.s, "sans connexion") && !strstr(d.s, "flux relu"), "permanence : réessai");
@@ -342,6 +352,43 @@ static void dispo_run(st_vigie *v, st_input_status *in, st_pipeline_status *p, i
         if (!(t >= cut_from && t < cut_to)) in->bytes += 1000;
         st_vigie_sample(v, t, nullptr, p, 1, nullptr);
     }
+}
+
+static void c_vigie_continuite(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    st_vigie *v = st_vigie_new(d);
+    st_input_status in = {.state = "receiving"};
+    st_output_status os[2] = {{.kind = "ntrip"}, {.kind = "file"}};
+    st_pipeline_status p = {.id = "test", .inputs = &in, .n_inputs = 1, .outputs = os, .n_outputs = 2};
+    const int64_t start = 20800LL * DAY;
+    for (int i = 0; v && i <= 360; i++) {
+        in.bytes += 100;
+        os[1].bytes_sent += 100;
+        if (i <= 120) os[0].bytes_sent += 100;
+        st_vigie_sample(v, start + i * ST_VIGIE_STEP_MS, nullptr, &p, 1, nullptr);
+    }
+    st_vigie_free(v);
+    v = st_vigie_new(d);
+    if (v) {
+        for (int i = 366; i <= 370; i++) {
+            if (i == 368) os[0].bytes_sent = 0;
+            else os[0].bytes_sent++;
+            st_vigie_sample(v, start + i * ST_VIGIE_STEP_MS, nullptr, &p, 1, nullptr);
+        }
+        sj *r = st_vigie_dispo(v, 30, start + 370 * ST_VIGIE_STEP_MS);
+        const sj *a = sj_get(sj_at(sj_get(r, "chains"), 0), "continuity");
+        uint64_t x;
+        C_CHECK(sj_as_u64(sj_get(a, "input_steps"), &x) && x == 360, "continuité : entrées");
+        C_CHECK(sj_as_u64(sj_get(a, "sent_steps"), &x) && x == 123, "continuité : NTRIP seul");
+        C_CHECK(sj_as_u64(sj_get(a, "observed_steps"), &x) && x == 363, "continuité : redémarrage et compteur remis à zéro");
+        C_CHECK(sj_as_u64(sj_get(a, "unknown_steps"), &x) && x == 29*8640 + 7, "continuité : jours absents et interruption");
+        sj_free(r);
+        st_vigie_free(v);
+    } else c_fail("continuité", "vigie");
+    rm_rf(d);
+    free(d);
 }
 
 static void c_vigie_dispo(void)
@@ -2265,6 +2312,7 @@ void run_c_vigie(void)
     c_vigie_24h();
     c_vigie_24h_remplacement();
     c_vigie_dispo();
+    c_vigie_continuite();
     c_vigie_dispo_bornes();
     c_vigie_hub();
     c_histo_fichiers();

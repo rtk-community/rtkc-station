@@ -62,6 +62,10 @@ static inline void permanence_live(ge_ds *d, const st_pipeline_status *p, const 
         ge_ds_cat(d, "<p>Incohérence de temps observée. Comparer les époques des constellations.</p>");
     if (permanence_count(diag, "itrf_changes") || permanence_count(diag, "offset_confirmations"))
         ge_ds_cat(d, "<p>Référence annoncée modifiée. Contrôler les coordonnées et le repère.</p>");
+    int64_t duration;
+    if (sj_as_i64(sj_get(diag, "offset_duration_ms"), &duration) && duration >= 0)
+        st_ds_printf(d, "<p>Écart annoncé supérieur à 5 cm sur %.1f s entre observations. "
+                     "Un déplacement physique reste à vérifier.</p>", (double)duration / 1000);
     ge_ds_cat(d, "<h3>Diffusion</h3>");
     size_t n = 0;
     for (size_t j = 0; j < p->n_outputs; j++) {
@@ -88,9 +92,17 @@ static inline void permanence_live(ge_ds *d, const st_pipeline_status *p, const 
             ge_ds_cat(d, "position écrite sur la connexion");
         else ge_ds_cat(d, "position à confirmer. Vérifier les messages 1005 ou 1006");
         const sj *check = sj_get(out, "rover_check");
-        if (permanence_eq(check, "state", "ok") && sj_as_i64(sj_get(check, "checked_ms"), &at) &&
-            at > 0 && at <= now && o->has_connected_since_ms && at >= o->connected_since_ms)
+        bool fresh = sj_as_i64(sj_get(check, "checked_ms"), &at) && at > 0 && at <= now &&
+                     o->has_connected_since_ms && at >= o->connected_since_ms && now - at <= 120000;
+        if (fresh && permanence_eq(check, "state", "ok"))
             st_ds_printf(d, " · flux relu il y a %lld s", (long long)((now - at) / 1000));
+        else if (!check) ge_ds_cat(d, " · relecture locale non activée");
+        else if (fresh && permanence_eq(check, "state", "different"))
+            ge_ds_cat(d, " · flux différent. Vérifier le point de montage et le profil de sortie.");
+        else if (fresh && permanence_eq(check, "state", "auth_required"))
+            ge_ds_cat(d, " · relecture anonyme refusée. Vérifier le témoin du Hub.");
+        else if (fresh && (permanence_eq(check, "state", "one_epoch") || permanence_eq(check, "state", "stale")))
+            ge_ds_cat(d, " · progression non confirmée. Comparer les époques à la source.");
         else ge_ds_cat(d, " · relecture non confirmée");
         ge_ds_cat(d, "</p>");
     }

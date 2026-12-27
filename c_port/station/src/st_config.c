@@ -314,6 +314,12 @@ static bool fo_antenna(void *obj, const st_tv *v, bool c)
     o->antenna = (st_antenna_profile)k;
     return true;
 }
+static bool fo_rover(void *obj, const st_tv *v, bool c)
+{
+    (void)c;
+    OBJ(st_output);
+    return rd_bool(v, &o->rover_check);
+}
 static bool fo_tls(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_bool(v, &o->tls); }
 static bool fo_ca(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->ca_file); }
 static bool fo_listen(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->listen); }
@@ -353,6 +359,7 @@ static bool fo_marker(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_outpu
 static bool fo_push(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->push); }
 
 static const fdef OUT_NTRIP[] = {{"enabled", fo_enabled, false}, {"host", fo_host, true},      {"port", fo_port, false},
+                                 {"rover_check", fo_rover, false},
                                  {"mountpoint", fo_mount, true},   {"version", fo_version, false}, {"user", fo_user, false},
                                  {"name", fo_name, false},         {"drop_types", fo_drop, false}, {"keep_types", fo_keep, false},
                                  {"antenna", fo_antenna, false},   {"tls", fo_tls, false},         {"ca_file", fo_ca, false}};
@@ -1019,6 +1026,10 @@ static void output_json(ge_ds *d, const st_output *o)
     case ST_OUT_NTRIP:
         K("host", false);
         js(d, o->host);
+        if (o->rover_check) {
+            K("rover_check", false);
+            jb(d, true);
+        }
         K("port", false);
         ju(d, o->port);
         K("mountpoint", false);

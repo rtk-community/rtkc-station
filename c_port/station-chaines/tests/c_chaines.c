@@ -18,10 +18,57 @@
 #include "station/st_route.h"
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
+#include "../src/st_rover.h"
+#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_frame.h"
 #include "gnss_codec/gc_station.h"
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
+
+#include "../src/st_integrity.h"
+#include "gnss_codec/gc_time.h"
+
+static void check_integrity(void)
+{
+    st_integrity v = {0};
+    gc_msm_header h = {.constellation = GC_GPS, .epoch.tow = 604799000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 0;
+    h.multiple_message = true;
+    st_integrity_msm(&v, &h);
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_BDS_TOW, .tow = 604786000};
+    h.constellation = GC_BEIDOU;
+    st_integrity_msm(&v, &h);
+    h.constellation = GC_GLONASS;
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_GLONASS, .tod_ms = 10800000 - gc_current_gps_utc_leap_s()*1000};
+    st_integrity_msm(&v, &h);
+    CHECK("semaine, minuit et échelles de temps", !v.backwards && !v.mixed && v.msm == 4);
+    h.multiple_message = false;
+    h.constellation = GC_GALILEO;
+    h.epoch = (gc_msm_epoch){.tow = 1000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 500;
+    st_integrity_msm(&v, &h);
+    CHECK("écart entre constellations et retour de temps", v.mixed == 1 && v.backwards == 1);
+    h.station_id++;
+    h.epoch.tow = 0;
+    st_integrity_msm(&v, &h);
+    CHECK("nouvel identifiant", v.backwards == 1);
+    gc_station_position p = {.x = 4000000};
+    st_integrity_position(&v, &p, 0);
+    p.x += 0.1;
+    st_integrity_position(&v, &p, 1000);
+    CHECK("attendre une confirmation", !v.changes);
+    p.itrf_year++;
+    st_integrity_position(&v, &p, 6000);
+    CHECK("durée bornée par les observations", v.confirmed && v.last_offset_ms - v.first_offset_ms == 5000);
+    CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
+    st_integrity_position(&v, &p, 5000);
+    CHECK("horloge en recul, nouvelle série", !v.confirmed);
+    p.station_id++;
+    st_integrity_position(&v, &p, 7000);
+    CHECK("autre base", v.changes == 1 && !v.displaced);
+}
 
 void c_rtcm_sortie(void);
 void c_secours(void);
@@ -81,6 +128,19 @@ static void c_announced(void)
         n = frame_1033("U-BLOX ZED-F9P", "HPG 1.32", f, sizeof f);
         (void)st_router_input(r, 0, 1, f, n, 2000);
         CHECK("annonce : remplacée", !strcmp(ps.announced.receiver, "U-BLOX ZED-F9P") && ps.announced.at_ms == 2000);
+        uint8_t ref[19] = {0x3e, 0xd0, 7};
+        CHECK("intégrité : référence reçue", gc_encode_frame(ref, sizeof ref, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 2100));
+        sj *diag = st_integrity_json(r);
+        uint64_t refs;
+        CHECK("intégrité : référence comptée une seule fois",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 1);
+        sj_free(diag);
+        CHECK("intégrité : nouvelle session", st_router_input(r, 0, 2, m, mn, 2200));
+        diag = st_integrity_json(r);
+        CHECK("intégrité : ancienne référence oubliée",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 0);
+        sj_free(diag);
     }
     st_router_free(r);
     st_config_free(&cfg);
@@ -216,6 +276,38 @@ static void put_text(const char *path, const char *s, size_t n)
     FILE *f = fopen(path, "wb");
     if (f) fwrite(s, 1, n, f);
     if (f) fclose(f);
+}
+
+static void c_rover(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"A\"\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"B\"\n"
+                               "rover_check=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("rover actif sur la seule sortie choisie", ok && !cfg.pipelines[0].outputs[0].rover_check &&
+          cfg.pipelines[0].outputs[1].rover_check);
+    if (ok) st_config_free(&cfg);
+    st_sample a = {0}, b = {0};
+    st_rover rover = {.active = &a};
+    st_rover_start(&rover, &b, nullptr, nullptr, nullptr, false, 1);
+    CHECK("rover unique", rover.active == &a && !b.state);
+    for (int i = 0; i < 2; i++) {
+        int64_t now = 1790000000000LL + i * 1000;
+        uint32_t t = (uint32_t)gc_gps_tow_ms(now);
+        uint8_t pl[30] = {0x43, 0x20, 7, (uint8_t)(t >> 22), (uint8_t)(t >> 14),
+                          (uint8_t)(t >> 6), (uint8_t)(t << 2), [9] = 64, [17] = 64, [21] = 64};
+        gc_frame f;
+        CHECK("rover, trame", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+        CHECK("rover, trame étrangère", !st_rover_observe(&rover, f.raw, f.len, now));
+        st_sample_sent(&a, f.raw, f.len);
+        CHECK("rover, trop ancienne", !st_rover_observe(&rover, f.raw, f.len, now + 8000));
+        CHECK("rover, fragment", !st_rover_observe(&rover, f.raw, 4, now));
+        CHECK("rover, progrès confirmé", st_rover_observe(&rover, f.raw + 4, f.len - 4, now) == (i == 1));
+        if (!i) CHECK("rover, répétition", !st_rover_observe(&rover, f.raw, f.len, now + 1));
+    }
+    st_rover_stop(&rover);
 }
 
 static void c_purge_avant_ouverture(void)
@@ -401,6 +493,7 @@ void run_c_specific(void)
     c_secours();
     c_octets_nuls();
     c_reconnect();
+    c_rover();
     c_purge_avant_ouverture();
     c_heure_sure();
     c_announced();
@@ -431,4 +524,5 @@ void run_c_specific(void)
     CHECK("tic sans entrée", !st_selector_on_tick(&s, 5));
     (void)sw;
     st_selector_free(&s);
+    check_integrity();
 }
