@@ -1651,9 +1651,6 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
     }
     o->conn = c;
     o->since = mono_ms();
-    /* Garder le décompte historique, effacer la preuve d'écriture. */
-    for (size_t i = 0; i < o->rtcm.n; i++)
-        if (o->rtcm.stats[i].result == ST_RTCM_WRITTEN) o->rtcm.stats[i].result = ST_RTCM_FAILED;
     o->st->state = "connected";
     o->st->has_connected_since_ms = true;
     o->st->connected_since_ms = st_now_ms();

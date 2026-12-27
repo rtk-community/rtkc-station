@@ -115,6 +115,8 @@ static void rc_tick(evutil_socket_t fd, short what, void *arg)
     if (t->waited || t->step > 200) event_base_loopbreak(t->base);
 }
 
+void c_vigie_reprise(void);
+
 static void c_position_initiale(void)
 {
     static const char toml[] = "[[pipeline]]\nid=\"base\"\n[pipeline.station]\n"
@@ -435,6 +437,7 @@ void run_c_specific(void)
     c_secours();
     c_octets_nuls();
     c_position_initiale();
+    c_vigie_reprise();
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
