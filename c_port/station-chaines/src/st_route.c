@@ -16,6 +16,10 @@
 #include "gnss_codec/gc_station.h"
 #include "gnss_codec/gc_time.h"
 
+#ifdef ST_REPLAY_BOUNDARY
+#include "../tests/route_boundary.h"
+#endif
+
 #define NEVER (INT64_MIN / 2)
 #define EPOCH_WAIT_MAX_MS 3000
 #define EPH_REPEAT_MS 25000
@@ -219,6 +223,14 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
     return false;
 }
 
+/* Une fin observée sur la même entrée en veille prouve que le MSM
+ * suivant commence une époque. Une reconnexion retire cette preuve. */
+typedef struct st_boundary {
+    uint64_t connection;
+    uint16_t station;
+    bool closed, starts;
+} st_boundary;
+
 static bool switch_to(st_selector *s, bool has, size_t to, int64_t now)
 {
     s->has_pending = false;
@@ -266,6 +278,8 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
         s->has_pending = false;
     }
     if (!s->has_active || s->active != idx) return ST_ROUTE_STANDBY;
+    if (s->has_await && s->boundaries && st_is_observation(t) && s->boundaries[idx].starts)
+        s->has_await = false;
     if (s->has_await && st_is_observation(t)) {
         if (end_of_epoch || now - s->await_since > EPOCH_WAIT_MAX_MS) s->has_await = false;
         if (end_of_epoch || s->has_await) return ST_ROUTE_STANDBY;
@@ -1065,6 +1079,13 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
     /* `failover_after_s.max(1) as i64 * 1000`, replié comme le Rust optimisé. */
     uint64_t fo = (p->failover_after_s > 1 ? p->failover_after_s : 1) * 1000u;
     if (!st_selector_init(&r->sel, r->n_receivers, (int64_t)fo)) goto fail;
+    if (!r->herite && r->n_receivers > 1) {
+        r->sel.boundaries = calloc(r->n_receivers, sizeof *r->sel.boundaries);
+        if (!r->sel.boundaries) goto fail;
+#ifdef ST_REPLAY_BOUNDARY
+        if (route_pass == ROUTE_MODEL) model_begin(r->n_receivers);
+#endif
+    }
     r->has_complete = p->has_complete;
     st_completer_init(&r->comp);
     if (p->has_complete) {
@@ -1092,6 +1113,7 @@ void st_router_free(st_router *r)
     free(r->ids);
     st_sky_free(&r->sky);
     st_completer_free(&r->comp);
+    free(r->sel.boundaries);
     st_selector_free(&r->sel);
     st_eph_seen_free(&r->eph);
     if (r->ps) {
@@ -1148,7 +1170,30 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     const uint8_t *pl;
     size_t pn;
     payload_of(raw, n, &pl, &pn);
-    bool end_of_epoch = st_closes_epoch(pl, pn);
+    bool end_of_epoch;
+#ifdef ST_REPLAY_BOUNDARY
+    if (r->sel.boundaries && route_pass != ROUTE_CURRENT) {
+        st_boundary *b = &r->sel.boundaries[r->rank[idx]];
+        b->starts = route_pass == ROUTE_MODEL &&
+                    model_start((size_t)r->rank[idx], connection, pl, pn, t);
+        end_of_epoch = st_closes_epoch(pl, pn);
+    } else
+#endif
+    if (r->sel.boundaries && st_is_observation(t)) {
+        st_boundary *b = &r->sel.boundaries[r->rank[idx]];
+        gc_msm_header h;
+        if (gc_decode_msm_header(pl, pn, &h) == GC_OK) {
+            b->starts = b->closed && b->connection == connection && b->station == h.station_id;
+            b->connection = connection;
+            b->station = h.station_id;
+            b->closed = end_of_epoch = !h.multiple_message;
+        } else {
+            *b = (st_boundary){0};
+            end_of_epoch = st_closes_epoch(pl, pn);
+        }
+    } else {
+        end_of_epoch = st_closes_epoch(pl, pn);
+    }
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
@@ -1161,6 +1206,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
              * elle vient de rendre cette entrée active. */
+            if (switched && r->sel.active == (size_t)r->rank[idx]) reset_source(r);
             pr = proc_of(r, idx);
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
@@ -1206,7 +1252,10 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         r->ps->standby_frames++;
     }
     if (had != r->sel.has_active || (had && before != r->sel.active)) {
-        if (had) reset_source(r);
+        /* Si la trame appartient déjà à la nouvelle source, la remise à
+         * zéro a précédé son traitement. Ne pas effacer sa première époque. */
+        if (had && (r->herite || k != ST_ROUTE_EMIT || r->sel.active != (size_t)r->rank[idx]))
+            reset_source(r);
         if (switched) st_pipeline_note_switch(r->ps, now);
         set_inputs(r);
     }

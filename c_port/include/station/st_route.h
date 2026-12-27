@@ -37,6 +37,7 @@ typedef struct {
     bool has_active, has_pending, has_await;
     size_t active, pending;
     int64_t pending_since, await_since;
+    struct st_boundary *boundaries; /* facultatif, suivi par entrée dans le routeur */
 } st_selector;
 [[nodiscard]] bool st_selector_init(st_selector *s, size_t n, int64_t failover_ms);
 void st_selector_free(st_selector *s);
