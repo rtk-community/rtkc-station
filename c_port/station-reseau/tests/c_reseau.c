@@ -280,6 +280,7 @@ static void c_police(void)
             "aucune autre police");
 }
 
+void run_c_compression(void);
 void run_c_vigie(void);
 void run_c_cnx(void);
 void run_c_resolve(void);
@@ -294,6 +295,7 @@ void run_c_specific(void)
     c_smtp_lent();
     c_smtp_parti();
     c_police();
+    run_c_compression();
     run_c_cnx();
     run_c_resolve();
 }

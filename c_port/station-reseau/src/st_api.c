@@ -164,12 +164,14 @@ const char *st_http_reason(int s)
     case 201: return "Created";
     case 202: return "Accepted";
     case 204: return "No Content";
+    case 304: return "Not Modified";
     case 308: return "Permanent Redirect";
     case 400: return "Bad Request";
     case 401: return "Unauthorized";
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 406: return "Not Acceptable";
     case 409: return "Conflict";
     case 413: return "Payload Too Large";
     case 415: return "Unsupported Media Type";
@@ -738,6 +740,65 @@ static void logout(ctx_t *c, st_resp *out)
 }
 
 /* ---- Pages, configuration, journal ------------------------------------------------------- */
+/* Les champs HTTP de type liste peuvent arriver en plusieurs lignes. */
+static const char *asset_field(const st_req *r, const char *name, ge_ds *joined)
+{
+    if (r->header != st_cnx_entete) return hv(r, name);
+    const struct evkeyvalq *h = r->hctx;
+    const char *first = nullptr;
+    for (const struct evkeyval *k = h->tqh_first; k; k = k->next.tqe_next) {
+        if (!ge_sv_eq_ignore_ascii_case(ge_sv_cstr(k->key), ge_sv_cstr(name))) continue;
+        if (!first) {
+            first = k->value;
+            continue;
+        }
+        if (!joined->s) ge_ds_cat(joined, first);
+        ge_ds_cat(joined, ",");
+        ge_ds_cat(joined, k->value);
+    }
+    return joined->s ? joined->s : first;
+}
+
+/* La variante décide de l'étiquette, y compris pour HEAD et 304.
+ * Aucun travail de compression dans la boucle réseau. */
+static void serve_asset(const st_req *r, st_resp *out, const st_web_file *file)
+{
+    hdr(out, "vary", "Accept-Encoding");
+    ge_ds codes = {0}, tags = {0};
+    int encoding = st_web_encoding(asset_field(r, "accept-encoding", &codes));
+    if (codes.oom) encoding = -1;
+    ge_ds_free(&codes);
+    if (encoding < 0) {
+        out->status = 406;
+        return;
+    }
+    const char *tag = encoding ? file->gzip_etag : file->etag;
+    hdr(out, "etag", tag);
+    if (encoding) hdr(out, "content-encoding", "gzip");
+    bool cached = st_web_matches(asset_field(r, "if-none-match", &tags), tag) && !tags.oom;
+    ge_ds_free(&tags);
+    if (cached) {
+        out->status = 304;
+        return;
+    }
+    if (!strcmp(r->method, "HEAD")) {
+        out->web_head_size = encoding ? file->size : file->original;
+        return;
+    }
+    if (encoding) {
+        ge_ds_catn(&out->body, (const char *)file->gzip, file->size);
+        if (!out->body.oom) return;
+    } else {
+        unsigned char *data = st_web_decode(file);
+        if (data) {
+            out->body = (ge_ds){.s = (char *)data, .len = file->original, .cap = file->original + 1};
+            return;
+        }
+    }
+    st_resp_free(out);
+    text_resp(out, 500, "resource unavailable");
+}
+
 static void ui(ctx_t *c, st_resp *out)
 {
     /* Programme unique : l'ancienne page (station.html du Rust) n'est plus servie ; la racine mène à
@@ -750,12 +811,12 @@ static void ui(ctx_t *c, st_resp *out)
         hdr(out, "cache-control", "no-store");
         return;
     }
-    const st_ui_file *f = st_ui_find(c->a->edition == ST_EDITION_MASTER && !st_prov_unique() ? "station-master.html" : "station.html");
+    const st_web_file *f = st_web_find(c->a->edition == ST_EDITION_MASTER ? "station-master.html" : "station.html", false);
     out->status = 200;
     hdr(out, "content-type", "text/html; charset=utf-8");
     hdr(out, "cache-control", "no-store");
     hdr(out, "x-content-type-options", "nosniff");
-    if (f) ge_ds_catn(&out->body, (const char *)f->data, f->len);
+    if (f) serve_asset(c->r, out, f);
 }
 
 /* Décodage pourcentage d'un segment de chemin (`Path<String>` d'axum) : faux si le résultat
@@ -793,14 +854,13 @@ static char *pct_decode(const char *s, size_t n, bool *nul)
 
 static void ui_script(ctx_t *c, st_resp *out, const char *name)
 {
-    (void)c;
     static const char *const OK[] = {"common.js", "i18n-en.js", "settings.js", "hubx.js",  "monitor.js",
                                      "agents.js", "tabs.js",    "receiver.js", "system.js", "diag.js",
                                      "records.js", "flux.js",   "webui.js",    "position.js",
                                      "bibliotheques.json", "charte.css"};
-    const st_ui_file *f = nullptr;
+    const st_web_file *f = nullptr;
     for (size_t i = 0; i < sizeof OK / sizeof OK[0] && !f; i++)
-        if (strcmp(name, OK[i]) == 0) f = st_ui_find(name);
+        if (strcmp(name, OK[i]) == 0) f = st_web_find(name, false);
     if (!f) {
         text_resp(out, 404, "");
         return;
@@ -813,27 +873,28 @@ static void ui_script(ctx_t *c, st_resp *out, const char *name)
     hdr(out, "content-type", kind);
     hdr(out, "cache-control", "max-age=300");
     hdr(out, "x-content-type-options", "nosniff");
-    ge_ds_catn(&out->body, (const char *)f->data, f->len);
+    serve_asset(c->r, out, f);
 }
 
 /* GET /polices/{nom} : police des titres de la charte commune (crates/charte/polices) et sa licence,
  * Station C SEULEMENT (la Station Rust répond 404 ; la page garde la police du système). Gardée un
  * an par le navigateur : le fichier ne change pas, une nouvelle version prendra un autre nom. */
-static bool police(const char *p, st_resp *out)
+static bool police(const st_req *r, st_resp *out)
 {
+    const char *p = r->path;
     static const struct {
         const char *path, *name, *kind;
     } P[] = {{"/polices/BricolageGrotesque-variable.ttf", "polices/BricolageGrotesque-variable.ttf", "font/ttf"},
              {"/polices/OFL-BricolageGrotesque.txt", "polices/OFL-BricolageGrotesque.txt", "text/plain; charset=utf-8"}};
     for (size_t i = 0; i < sizeof P / sizeof P[0]; i++) {
         if (strcmp(p, P[i].path) != 0) continue;
-        const st_ui_file *f = st_ui_find(P[i].name);
+        const st_web_file *f = st_web_find(P[i].name, false);
         if (!f) return false;
         out->status = 200;
         hdr(out, "content-type", P[i].kind);
         hdr(out, "cache-control", "public, max-age=31536000");
         hdr(out, "x-content-type-options", "nosniff");
-        ge_ds_catn(&out->body, (const char *)f->data, f->len);
+        serve_asset(r, out, f);
         return true;
     }
     return false;
@@ -866,12 +927,12 @@ static bool vigie_ui(const st_req *r, st_resp *out)
         hdr(out, "cache-control", "no-store");
         return true;
     }
-    const vg_fichier *f = vg_cherche(st_vigie_ui, st_vigie_ui_n, p + 7, strlen(p + 7));
+    const st_web_file *f = st_web_find(p + 7, true);
     if (!f) {
         not_found(out);
         return true;
     }
-    bool page = strncmp(f->mime, "text/html", 9) == 0, police = strncmp(f->nom, "polices/", 8) == 0;
+    bool page = strncmp(f->mime, "text/html", 9) == 0, police = strncmp(f->name, "polices/", 8) == 0;
     out->status = 200;
     hdr(out, "content-type", f->mime);
     hdr(out, "cache-control", page ? "no-cache" : police ? "public, max-age=31536000" : "public, max-age=300");
@@ -881,7 +942,7 @@ static bool vigie_ui(const st_req *r, st_resp *out)
         hdr(out, "referrer-policy", "no-referrer");
         hdr(out, "x-frame-options", "DENY");
     }
-    ge_ds_catn(&out->body, (const char *)f->octets, f->taille);
+    serve_asset(r, out, f);
     return true;
 }
 
@@ -3365,7 +3426,7 @@ static void dispatch(ctx_t *c, st_resp *out)
         free(name);
         return;
     }
-    if ((strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0) && police(p, out)) return;
+    if ((strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0) && police(r, out)) return;
     /* Les anciens favoris mènent à l’accueil. */
     if ((strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0) && strcmp(p, "/vigie/mise-en-route.html") == 0) {
         out->status = 302;
@@ -3680,10 +3741,10 @@ static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
     st_resp out = *outp;
     struct evkeyvalq *oh = evhttp_request_get_output_headers(req);
     for (size_t i = 0; i < out.nh; i++) evhttp_add_header(oh, out.h[i].name, out.h[i].value);
-    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !out.fd_plus1) {
+    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !out.fd_plus1 && out.status != 304) {
         /* hyper annonce la longueur du corps qu'aurait eu GET */
         char n[32];
-        snprintf(n, sizeof n, "%zu", out.body.len);
+        snprintf(n, sizeof n, "%zu", out.web_head_size ? out.web_head_size : out.body.len);
         evhttp_add_header(oh, "Content-Length", n);
     }
     struct evbuffer *b = evbuffer_new();

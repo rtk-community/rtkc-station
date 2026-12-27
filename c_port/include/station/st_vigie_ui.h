@@ -10,7 +10,18 @@
 
 #include "../../vigie/vigie_fichiers.h"
 
-extern const vg_fichier st_vigie_ui[];
-extern const size_t st_vigie_ui_n;
+typedef struct {
+    const char *name, *mime; /* mime nul pour les routes historiques */
+    const unsigned char *gzip;
+    size_t size, original;
+    const char *etag, *gzip_etag;
+} st_web_file;
+
+extern const st_web_file st_web_files[];
+extern const unsigned char st_web_licenses[];
+const st_web_file *st_web_find(const char *name, bool vigie);
+unsigned char *st_web_decode(const st_web_file *file);
+int st_web_encoding(const char *value);
+bool st_web_matches(const char *value, const char *tag);
 
 #endif
