@@ -255,12 +255,18 @@
   }
   // Le lien ne reprend aucune ligne du rapport. Les valeurs sont des choix fermés du
   // formulaire de la Station, des catégories fixes et le numéro de version compilé.
-  function lienProbleme(texte) {
+  function lienProbleme(texte, pi) {
     var u = new URL("https://github.com/rtk-community/rtkc-station/issues/new");
     u.searchParams.set("template", "probleme.yml");
     var version = /^version : (\d{1,5}\.\d{1,5}\.\d{1,5}(?:-rc\.\d{1,5})?)$/m.exec(texte);
     if (version) { u.searchParams.set("version", version[1]); }
-    u.searchParams.set("machine", /^Architecture : x86_64$/m.test(texte) ? "PC x86_64" : "Autre / Other");
+    if (pi && /^Architecture : ARM 64 bits$/m.test(texte)) {
+      u.searchParams.set("machine", "Raspberry Pi (64 bits / 64-bit)");
+    } else if (pi && /^Architecture : ARM 32 bits$/m.test(texte)) {
+      u.searchParams.set("machine", "Raspberry Pi (32 bits / 32-bit)");
+    } else if (!pi && /^Architecture : x86_64$/m.test(texte)) {
+      u.searchParams.set("machine", "PC x86_64");
+    }
     var lignes = texte.split("\n");
     var signes = ["mémoire", "retards", "reconnexions", "redémarrages", "essais internes", "machine",
       "disque", "horloge", "files", "tâches"].filter(function (s) {
@@ -269,8 +275,11 @@
     if (signes.length) { u.searchParams.set("observe", "Signes à vérifier : " + signes.join(", ")); }
     return u.href;
   }
-  function lireRapport(o) {
+  function lireRapport(o, p) {
     var lg = o.langue(), t = RAPPORT[lg];
+    // L'architecture ARM seule n'identifie pas le boîtier. Son modèle reste dans la page.
+    var modele = (p.mon && p.mon.host && p.mon.host.model) || (p.diag && p.diag.host && p.diag.host.model) || "";
+    var pi = /^Raspberry Pi(?:\s|$)/i.test(modele.trim());
     var html = S.fenetreHtml(t.titre, '<p role="status">' + esc(t.charger) + "</p><div data-lecture></div>", S.fermerBtn(lg));
     S.ouvrir(o, html, function (dlg) {
       var etat = dlg.querySelector('[role="status"]'), zone = dlg.querySelector("[data-lecture]");
@@ -300,9 +309,11 @@
           });
           zone.querySelector("[data-signaler]").addEventListener("click", function () {
             var bloc = zone.querySelector("[data-formulaire]");
-            bloc.innerHTML = '<p style="margin:14px 0">' + esc(t.public) + '</p><a class="va" target="_blank" rel="noopener noreferrer">' + esc(t.ouvrir) + "</a>";
+            bloc.innerHTML = '<p style="margin:14px 0">' + esc(t.public) + "</p>" +
+              S.lienBtn(t.ouvrir, lienProbleme(texte, pi), null, "var(--ink)");
             var ouvrir = bloc.querySelector("a");
-            ouvrir.href = lienProbleme(texte);
+            ouvrir.target = "_blank";
+            ouvrir.rel = "noopener noreferrer";
             ouvrir.focus();
           });
         }).catch(function () { etat.textContent = t.erreur; });
@@ -321,7 +332,7 @@
   function brancher(main, d, o) {
     VigieMateriel.brancher(main, d, o);
     var rapport = main && main.querySelector("[data-rapport]");
-    if (rapport) { rapport.addEventListener("click", function () { lireRapport(o); }); }
+    if (rapport) { rapport.addEventListener("click", function () { lireRapport(o, d.page || {}); }); }
     var b = main && main.querySelector("#mdp-page");
     if (!b) { return; }
     b.addEventListener("click", function () {

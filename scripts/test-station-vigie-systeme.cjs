@@ -134,10 +134,44 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       ok([...lien.searchParams.keys()].every(k => ['template', 'version', 'machine', 'observe'].includes(k)) &&
          !decodeURIComponent(lien.href).includes('RAPPORT TECHNIQUE') && lien.href.length < 640, 'résumé limité sans rapport joint');
       eq(await ouvrirGithub.getAttribute('rel'), 'noopener noreferrer', 'aucun référent transmis');
+      eq(await ouvrirGithub.getAttribute('target'), '_blank', 'formulaire dans un autre onglet');
+      const aspectBouton = await ouvrirGithub.evaluate((a) => {
+        const style = getComputedStyle(a);
+        return a.getBoundingClientRect().height >= 44 && parseFloat(style.paddingLeft) > 0 &&
+          parseFloat(style.borderRadius) > 0 && parseFloat(style.borderTopWidth) > 0;
+      });
       eq(externe, 0, 'aucun envoi vers GitHub');
       eq(lectures, 1, 'une lecture pour consulter, télécharger et préparer le signalement');
-      ctx.off('request', constater);
       await dlg().locator('[data-fermer]').last().click();
+      // Même architecture ARM sur plusieurs boîtiers. Le modèle brut reste dans la page.
+      for (const [modele, bilan, architecture, categorie] of [
+        ['Raspberry Pi 5 Model B TEMOIN', '', 'ARM 64 bits', 'Raspberry Pi (64 bits / 64-bit)'],
+        ['', 'Raspberry Pi Zero 2 W TEMOIN', 'ARM 32 bits', 'Raspberry Pi (32 bits / 32-bit)'],
+        ['Orange Pi TEMOIN', '', 'ARM 64 bits', null],
+        ['', '', 'ARM 32 bits', null],
+        ['Raspberry Pi 4 TEMOIN', '', 'autre', null],
+        ['', '', 'x86_64', 'PC x86_64']
+      ]) {
+        const rapport = texte.replace(/^Architecture : .+$/m, 'Architecture : ' + architecture);
+        await pr.route('**/api/monitor', r => r.fulfill({ json: { ...mon, host: { ...mon.host, model: modele } } }));
+        await pr.route('**/api/diagnostics', r => r.fulfill({ json: { ...dg, host: { ...dg.host, model: bilan } } }));
+        await pr.route('**/api/system/technical-report', r => r.fulfill({ contentType: 'text/plain; charset=utf-8', body: rapport }));
+        try {
+          await ouvrir();
+          await lireRapport.click();
+          await dlg().getByRole('button', { name: 'Signaler un problème' }).click();
+          const dest = new URL(await ouvrirGithub.getAttribute('href'));
+          eq(dest.searchParams.get('machine'), categorie, 'machine du formulaire selon le modèle et l’architecture ' + architecture);
+          ok(!dest.href.includes('TEMOIN'), 'aucun modèle brut transmis au formulaire');
+          await dlg().locator('[data-fermer]').last().click();
+        } finally {
+          for (const chemin of ['monitor', 'diagnostics', 'system/technical-report']) await pr.unroute('**/api/' + chemin);
+        }
+      }
+      ok(aspectBouton, 'Ouvrir GitHub : bouton arrondi avec bordure, espacement et hauteur de 44 pixels au moins');
+      eq(externe, 0, 'préremplissage des différents modèles sans requête vers GitHub');
+      ctx.off('request', constater);
+      await ouvrir();
       attendus.add(409);
       await pr.route('**/api/system/technical-report', r => r.fulfill({ status: 409, body: '{"code":"report_busy"}' }));
       await lireRapport.click();
