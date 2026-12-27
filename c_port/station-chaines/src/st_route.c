@@ -3,6 +3,9 @@
 /* Cœur des chaînes : choix de l'entrée, complément, boucle `route` (lot A, tranche 2). Voir
  * st_route.h. */
 #include "station/st_route.h"
+#ifdef ST_REPLAY_BOUNDARY
+#include "../tests/route_boundary.h"
+#endif
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -778,6 +781,9 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
     if (!r->herite && r->n_receivers > 1) {
         r->sel.boundaries = calloc(r->n_receivers, sizeof *r->sel.boundaries);
         if (!r->sel.boundaries) goto fail;
+#ifdef ST_REPLAY_BOUNDARY
+        if (route_pass == ROUTE_MODEL) model_begin(r->n_receivers);
+#endif
     }
     r->has_complete = p->has_complete;
     st_completer_init(&r->comp);
@@ -858,6 +864,14 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     size_t pn;
     payload_of(raw, n, &pl, &pn);
     bool end_of_epoch;
+#ifdef ST_REPLAY_BOUNDARY
+    if (r->sel.boundaries && route_pass != ROUTE_CURRENT) {
+        st_boundary *b = &r->sel.boundaries[r->rank[idx]];
+        b->starts = route_pass == ROUTE_MODEL &&
+                    model_start((size_t)r->rank[idx], connection, pl, pn, t);
+        end_of_epoch = st_closes_epoch(pl, pn);
+    } else
+#endif
     if (r->sel.boundaries && st_is_observation(t)) {
         st_boundary *b = &r->sel.boundaries[r->rank[idx]];
         gc_msm_header h;

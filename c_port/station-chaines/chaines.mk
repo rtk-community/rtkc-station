@@ -31,6 +31,7 @@ SCLIB      := $(BUILD)/libstation_chaines.a
 SCTEST     := $(BUILD)/test_station_chaines
 SCHDRS     := $(SRHDRS) $(wildcard station-chaines/src/*.h station-chaines/tests/*.h)
 SCLIBS     := $(SRLIBS) -lpthread
+SCTOBJS += $(BUILD)/sctobj/rejeu_route.o
 SCORACLE_DIR ?= $(ST16CARGO)
 SCORACLE   := $(SCORACLE_DIR)/release/station-chaines-oracle
 SCCORPUS   := $(SCBUILD)/corpus-station-chaines.txt
@@ -47,6 +48,11 @@ $(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
 $(BUILD)/sctobj/%.o: station-chaines/tests/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Le banc compare les deux décisions de début d'époque au même flux.
+$(BUILD)/sctobj/rejeu_route.o: station-chaines/src/st_route.c $(SCHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DST_REPLAY_BOUNDARY -c $< -o $@
 
 $(SCLIB): $(SCOBJS)
 	@rm -f $@
