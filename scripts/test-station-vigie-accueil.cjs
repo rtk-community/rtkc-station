@@ -143,10 +143,26 @@ async function verifierDebits(navig, base, fautes) {
     eq((await fr.locator('header .nm').innerText()).trim(), st.name, 'en-tête : nom de la Station (réglage [station] name)');
     eq((await fr.locator('header .code').textContent()).trim(), vg.code || '—', 'en-tête : code court (/api/vigie)');
 
-    // Bandeau : tout diffuse (entrée qui reçoit, sortie « caster local » qui écoute).
+    // Bandeau : tout diffuse (entrée qui reçoit, sortie « caster local » qui écoute), mais la Station d'essai ne
+    // déclare aucune position : la page demande de la régler, avec le lien, au lieu d'annoncer que tout va bien.
+    const bandeau = fr.locator('main section.p').first();
+    const titreBandeau = async () => (await bandeau.locator('h1').innerText()).trim();
+    const position = await lire('/api/position');
+    ok(position.pipelines.length === chs.length && position.pipelines.every((p) => p.declared === false), 'Station d\'essai : aucune position déclarée (/api/position)');
+    eq(await titreBandeau(), 'Position à régler', 'bandeau : position non déclarée signalée');
+    eq(await bandeau.locator('a.repere-lien[href$="#position"]').first().getAttribute('href'), 'reglages.html#position', 'bandeau : lien vers le réglage de la position');
+    // Même Station, positions déclarées (seule réponse remplacée) : le bandeau dit que la Station diffuse.
     // (Les agents de la machine d'essai peuvent signaler l'horloge ou la charge : « À surveiller ».)
-    const h1 = (await fr.locator('main section.p').first().locator('h1').innerText()).trim();
+    const declarees = (r) => r.fulfill({ json: { ...position, pipelines: position.pipelines.map((p) => ({ ...p, declared: true })) } });
+    await pr.route('**/api/position', declarees);
+    await pr.reload();
+    await fr.locator('main h1').waitFor();
+    const h1 = await titreBandeau();
     ok(ag0.diagnoses.length ? h1.startsWith('La station diffuse, ') : h1 === 'La station diffuse.', 'bandeau : la station diffuse (« ' + h1 + ' »)');
+    await pr.unroute('**/api/position', declarees);
+    await pr.reload();
+    await fr.locator('main h1').waitFor();
+    eq(await titreBandeau(), 'Position à régler', 'bandeau : vraie réponse de la Station de nouveau lue');
     const kpis = fr.locator('main section.p').first().locator('.kpi');
     eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs qui diffusent');
     const sousKpi = await fr.locator('main section.p').first().locator('.c5 > div').nth(0).innerText();
@@ -271,7 +287,9 @@ async function verifierDebits(navig, base, fautes) {
         const pipelines = Array.from({ length: total }, (_, k) => ({ id: 'essai' + k }));
         if (chemin === '/api/status') return r.fulfill({ json: { ...st, pipelines: pipelines.map((x) => ({ ...chs[0], ...x })) } });
         if (chemin === '/api/vigie') return r.fulfill({ json: { ...vg, pipelines } });
-        if (chemin === '/api/settings') return r.fulfill({ json: { station: {}, pipelines } });
+        // Comme la vraie réponse, chaque chaîne porte ses entrées : la page compte les récepteurs branchés.
+        if (chemin === '/api/settings') return r.fulfill({ json: { station: {}, pipelines: pipelines.map((x, k) => ({ ...x,
+          inputs: [{ index: 0, kind: 'tcp', role: 'receiver', label: '127.0.0.1:' + (10 + k), address: '127.0.0.1:' + (10 + k) }] })) } });
         if (['/api/login', '/api/vigie/settings', '/api/vigie/reglages', '/api/antennes'].includes(chemin)) return r.fulfill({ json: {} });
         return r.fallback();
       });
@@ -315,6 +333,7 @@ async function verifierDebits(navig, base, fautes) {
       await fm.locator('[data-act=en]').first().click();
       const em = pm.locator('[data-lang="en"]');
       await pm.waitForFunction(() => /Latitude/.test((document.querySelector('[data-lang="en"] main section.p.c3') || {}).innerText || ''), null, { timeout: 20000 });
+      ok((await em.locator('main h1').first().innerText()).trim().startsWith('The station is broadcasting'), 'anglais : bandeau, position déclarée');
       const te = await em.locator('main section.p.c3').innerText();
       ok((te.match(/hidden \(sign in\)/g) || []).length === 3 && !/unknown/.test(te), 'position masquée : anglais « hidden (sign in) »');
       // Choix de langue gardé par le navigateur : remis en français.
@@ -330,7 +349,7 @@ async function verifierDebits(navig, base, fautes) {
     await fr.locator('[data-act=en]').first().click();
     const en = pr.locator('[data-lang="en"]');
     await en.locator('main h1').waitFor();
-    ok((await en.locator('main h1').innerText()).trim().startsWith('The station is broadcasting'), 'anglais : bandeau');
+    eq((await en.locator('main h1').first().innerText()).trim(), 'Set the base position', 'anglais : bandeau, position non déclarée signalée');
     if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
     await en.locator('[data-act=fr]').first().click();
     if (await fr.locator('[data-act=fr]').first().isVisible()) await fr.locator('[data-act=menu]').first().click();

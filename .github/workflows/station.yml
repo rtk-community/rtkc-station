@@ -128,6 +128,11 @@ jobs:
           - part:
               nom: réglage des récepteurs simulés
               cibles: test-reglage-recepteur test-reglage-accueil essai-vigie-appairage
+          # Toutes les pages Vigie contre la vraie Station C et de faux récepteurs (Accueil, Réglages,
+          # Système, premier démarrage…) : elles n'étaient jouées qu'à la main.
+          - part:
+              nom: pages Vigie (Station et récepteurs simulés)
+              cibles: essai-vigie-station
     steps:
       - uses: actions/checkout@v7
       - name: Outils
