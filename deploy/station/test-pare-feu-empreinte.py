@@ -53,7 +53,7 @@ class PareFeu(unittest.TestCase):
         # Le bloc est placé avant la pose du programme (rien n'est touché si l'outil est refusé).
         self.assertLess(TEXTE.index(DEBUT), TEXTE.index('install -m 0755 "$TMP/$BIN" "/usr/local/bin/$BIN"'))
 
-    def jouer(self, contenu, ou="station", attendu=None, signe=False, en_place=False, no_fw=0):
+    def jouer(self, contenu, ou="station", attendu=None, signe=False, en_place=False, no_fw=0, version="1.0.0-rc.2"):
         """contenu : faux outil, posé dans le dossier `ou` (None : nulle part)."""
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
@@ -73,7 +73,7 @@ class PareFeu(unittest.TestCase):
             b = b.replace(avant, apres)
         script = ('set -euo pipefail\nR="$1"\nTMP="$R/tmp"\nNO_FW="$2"\nACTION=install\nBINARY="$3"\nPAQUET_VERIFIE="$4"\n'
                   'say() { echo "SAY $*"; }\nwarn() { echo "WARN $*"; }\ndie() { echo "DIE $*" >&2; exit 1; }\n'
-                  'fetch() { echo "RÉSEAU $*" >&2; exit 9; }\ncurl() { fetch "$@"; }\nVERSION=1.0.0-rc.2\n'
+                  'fetch() { echo "RÉSEAU $*" >&2; exit 9; }\ncurl() { fetch "$@"; }\nVERSION=' + version + '\n'
                   + (COMMANDES.group(0) if COMMANDES else "") + b + 'echo "OUTIL=$FW_TOOL"\n')
         p = subprocess.run(["bash", "-c", script, "essai", str(r), str(no_fw), str(r / "programme/rtkc-station") if ou == "programme" else "",
                             str(r / "tmp/signe") if signe else ""], capture_output=True, text=True, timeout=30)
@@ -123,6 +123,11 @@ class PareFeu(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("WARN ce paquet ne contient pas l'outil du pare-feu", p.stdout)
             self.assertIn("OUTIL=\n", p.stdout)
+
+    def test_commande_de_chaque_version(self):
+        for demandee, donnee in (("1.0.0-rc.1", "1.0.0-rc.2"), ("1.0.0-rc.2", "1.0.0-rc.2"), ("0.9.9", "0.9.9")):
+            p, _ = self.jouer("x", None, signe=True, version=demandee)
+            self.assertIn(f"/raw/v{donnee}/deploy/station/install.sh\n  sudo bash install.sh --version {donnee}\n", p.stderr)
 
     def test_sans_pare_feu(self):
         for ou in ("station", None):

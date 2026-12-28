@@ -103,8 +103,10 @@ RTKBASE_UNITS="str2str_tcp str2str_ntrip_A str2str_ntrip_B str2str_ntrip_C str2s
 say()  { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!!  %s\033[0m\n' "$*" >&2; }
 die()  { printf '\033[1;31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
-# Chaque version s'installe avec son propre script : commandes à copier pour la version $1.
+# Chaque version s'installe avec son propre script : commandes à copier pour la version $1. Celui de la
+# 1.0.0-rc.1 n'installe pas en ligne : la 1.0.0-rc.2 est donnée à sa place.
 commandes_version() {
+  if [ "$1" = 1.0.0-rc.1 ]; then set -- 1.0.0-rc.2; fi
   printf '  curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v%s/deploy/station/install.sh\n  sudo bash install.sh --version %s' "$1" "$1"
 }
 
@@ -1021,7 +1023,7 @@ if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstal
     # Paquet d'avant cette livraison : un pare-feu déjà posé reste comme il est.
     if [ ! -x "$FW_EN_PLACE" ]; then
       [ -z "${PAQUET_VERIFIE:-}" ] \
-        || die "outil du pare-feu introuvable : rien n'est installé. La version $VERSION s'installe avec son propre script. Copiez ces deux lignes, avec vos autres options s'il y en a (--sans-pare-feu pour vous passer du pare-feu) :
+        || die "outil du pare-feu introuvable : rien n'est installé. La version $VERSION ne contient pas cet outil. Chaque version s'installe avec son propre script (la 1.0.0-rc.1 est remplacée par la 1.0.0-rc.2). Copiez ces deux lignes, avec vos autres options s'il y en a (--sans-pare-feu pour vous passer du pare-feu) :
 $(commandes_version "$VERSION")"
       die "outil du pare-feu introuvable : rien n'est installé. Gardez le fichier rtkc-pare-feu du paquet à côté de install.sh. Les paquets 1.0.0-rc.1 et 1.0.0-rc.2 ne l'ont pas : dans le dossier du paquet, lancez « sudo bash install.sh --binary ./rtkc-station » ; ou --sans-pare-feu"
     fi
