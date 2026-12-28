@@ -37,6 +37,8 @@ baud = 115200
 # Une seconde [[pipeline.input]] sert d'entrée de secours (bascule après
 # `failover_after_s` sans observations ; identifiant de station + 1 pendant le secours, pour que
 # les rovers repartent proprement ; retour en fin d'époque après la même durée de vie continue).
+# Sans [pipeline.station], si deux récepteurs annoncent des numéros qui se gênent, le premier entendu
+# après le démarrage garde le sien. Réglez station_id pour que le principal ait toujours le même.
 
 # Ce que la base déclare d'elle-même (facultatif). Sans position, celle du récepteur passe telle quelle.
 [pipeline.station]
