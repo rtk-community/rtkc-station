@@ -171,7 +171,7 @@
       sansInternet: "Sans Internet", sansInternetFaits: "Ni le hub ni le caster ne répondent. Les mesures restent gardées sur le boîtier.",
       installeeLe: "Installée le", microRx: function (k) { return "Micrologiciel récepteur " + k; },
       serie: "Numéro de série", serieAbsente: "non disponible (aucun numéro lisible)", nonAnnonce: "non annoncé",
-      injoignable: "Station injoignable",
+      pageMuette: "Station injoignable",
       dernierRelevé: function (h, d) { return "dernier relevé reçu à " + h + ", il y a " + d; },
       h1Muet: "Cette page ne reçoit plus rien de la station.",
       subMuet: "La station diffuse peut-être encore : c’est le lien entre cet écran et le boîtier qui est coupé. Les valeurs plus bas sont les dernières reçues, elles ne bougent plus.",
@@ -284,7 +284,7 @@
       sansInternet: "No Internet", sansInternetFaits: "Neither the hub nor the caster answers. Measurements stay stored on the unit.",
       installeeLe: "Installed on", microRx: function (k) { return "Receiver " + k + " firmware"; },
       serie: "Serial number", serieAbsente: "not available (no readable number)", nonAnnonce: "not announced",
-      injoignable: "Station unreachable",
+      pageMuette: "Station unreachable",
       dernierRelevé: function (h, d) { return "last reading received at " + h + ", " + d + " ago"; },
       h1Muet: "This page no longer hears from the station.",
       subMuet: "The station may still be broadcasting: it is the link between this screen and the unit that is cut. The values below are the last ones received; they no longer change.",
@@ -1882,7 +1882,7 @@
     var t = T[lg], h = heureSeconde(rel), il = duree((Date.now() - rel.getTime()) / 1000, lg);
     return '<section class="p" role="alert" style="border-color:var(--ink2)">\n<div class="g" style="align-items:start">\n' +
       '<div class="c7" style="display:flex;flex-direction:column;gap:14px;min-width:0">\n' +
-      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + chipc("mut", t.injoignable) + '<span style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(t.dernierRelevé(h, il)) + "</span></div>\n" +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' + chipc("mut", t.pageMuette) + '<span style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(t.dernierRelevé(h, il)) + "</span></div>\n" +
       '<h1 class="h1" style="margin:0;font-family:' + DISP + ';font-weight:600;line-height:1.04;letter-spacing:-.025em;text-wrap:balance">' + esc(t.h1Muet) + "</h1>\n" +
       '<p style="margin:0;font-size:16px;line-height:1.55;color:var(--ink2);max-width:56ch">' + esc(t.subMuet) + "</p>\n" +
       '<div style="display:flex;gap:10px 14px;flex-wrap:wrap;align-items:center;margin-top:6px">' + btn(t.reessayer, "retry", "solid", "var(--ink)", " data-reessayer") + '<span role="status" style="font-size:13px;color:var(--mut)">' + esc(t.essaiAuto) + "</span></div>\n</div>\n" +

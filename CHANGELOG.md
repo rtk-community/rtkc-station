@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Sur l’Accueil, un hub en panne est indiqué « Injoignable » dans Liaisons, et non plus « Station injoignable ».
 - Pour régler la position, l’Accueil ne renvoie plus vers le calcul en ligne de l’IGN, fermé au 28 décembre 2026. Si la Station est reliée à un hub qui le permet, il propose d’abord de lui demander une nouvelle moyenne, avec l’accord de l’opérateur du hub. Sinon, il invite à faire calculer le fichier de 24 h par un service de calcul et à coller son rapport. Un lien vers le site de l’IGN permet de voir si son service est ouvert.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.

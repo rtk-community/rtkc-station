@@ -726,6 +726,16 @@ async function verifier(nav, lg, largeur) {
     s.vigie.detectes = [{ state: "not_gnss", path: branche.device, baud: 9600, observations: false }];
     await ouvrir("accueil.html");
     assert.equal(await remplacer.count(), 0);
+    // Le hub en panne est nommé dans Liaisons, sans mettre en cause la Station.
+    s.etat.hub = { state: "error", url: "https://hub.example", last_error: null };
+    await relire();
+    const pastilleHub = principal.getByText(fr ? "Injoignable" : "Unreachable", { exact: true });
+    assert.equal(await pastilleHub.count(), 1, "hub en panne");
+    assert.equal(await principal.getByText(/Station injoignable|Station unreachable/).count(), 0);
+    s.coupure = true;
+    await relire();
+    await principal.getByText(fr ? "Station injoignable" : "Station unreachable", { exact: true }).first().waitFor();
+    s.coupure = false;
     // Sortie coupée par réglage. Elle seule peut être rallumée par son bouton.
     s = simuler();
     const eteinte = s.recevoir();
