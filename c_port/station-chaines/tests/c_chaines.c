@@ -319,12 +319,64 @@ static bool distinct_ids(uint16_t first, uint16_t second, uint16_t third)
     return ok;
 }
 
+/* Le premier récepteur entendu garde son numéro, même si c'est le secours : le principal en prend un
+ * autre, sans collision, et chacun garde le sien au fil des bascules. `position` : numéro des 1005 du
+ * principal, différent de celui de ses MSM chez certains récepteurs. */
+typedef struct { uint16_t msm[2], pos[2]; size_t input; bool bad; } id_ordre;
+static void noter_ordre(void *arg, const uint8_t *f, size_t n)
+{
+    id_ordre *v = arg;
+    uint16_t t = gc_frame_msg_type(f, n), id = (uint16_t)((f[4] & 15) << 8 | f[5]);
+    uint16_t *own = t == 1005 ? &v->pos[v->input] : &v->msm[v->input];
+    if (*own != UINT16_MAX && *own != id) v->bad = true;
+    *own = id;
+}
+
+static bool ordre_ids(bool secours_dabord, uint16_t position, uint16_t principal, uint16_t secours)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "base", .switch_times_ms = sw};
+    id_ordre v = {{UINT16_MAX, UINT16_MAX}, {UINT16_MAX, UINT16_MAX}, 0, false};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, noter_ordre, sink, &v);
+    bool ok = r != nullptr;
+    for (int step = 0; ok && step < 8; step++) {
+        v.input = (size_t)((step + secours_dabord) % 2);
+        int64_t now = 1000 + step * 20000;
+        uint16_t id = v.input ? 7 : 8;
+        ok = st_router_tick(r, now - 1);
+        /* Deux époques, chacune suivie de la position : la dernière trame avant la coupure est une 1005. */
+        for (int j = 0; ok && j < 2; j++) {
+            uint8_t f[64], pl[32] = {0x43, 0x50, (uint8_t)id};
+            size_t n, pn;
+            gc_station_position pos = {.msg_type = 1005, .station_id = v.input ? id : position, .x = 6378137};
+            ok = gc_encode_frame(pl, 22, f, sizeof f, &n) == GC_OK &&
+                 st_router_input(r, v.input, 1, f, n, now + j * 1000) &&
+                 gc_encode_1005(&pos, pl, sizeof pl, &pn) == GC_OK &&
+                 gc_encode_frame(pl, pn, f, sizeof f, &n) == GC_OK &&
+                 st_router_input(r, v.input, 1, f, n, now + j * 1000 + 1);
+        }
+    }
+    ok = ok && !v.bad && v.msm[0] == principal && v.msm[1] == secours && v.pos[1] == secours;
+    if (!ok) fprintf(stderr, "numéros : principal %u, secours %u\n", v.msm[0], v.msm[1]);
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
 static void c_identifiants(void)
 {
     st_mode_herite_set(false);
     CHECK("identifiants distincts malgré 8, 7, 6", distinct_ids(8, 7, 6));
     CHECK("identifiants sur douze bits", distinct_ids(0, 4095, 4094));
     CHECK("pas de collision, numérotation inchangée", distinct_ids(8, 10, 12));
+    CHECK("principal entendu d'abord : il garde 8", ordre_ids(false, 8, 8, 9));
+    CHECK("secours entendu d'abord : il garde 8", ordre_ids(true, 8, 9, 8));
+    CHECK("position du principal sous un autre numéro : pas de collision", ordre_ids(false, 0, 8, 9));
     st_mode_herite_set(true);
 }
 

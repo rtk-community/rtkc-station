@@ -104,16 +104,21 @@ static bool station_id_of(const uint8_t *payload, size_t n, uint16_t *id)
 /* Le rang seul ne suffit pas : 8 sur la première entrée et 7 sur la
  * deuxième donneraient tous deux 8. La première attribution reste stable
  * au fil des bascules. Une recherche n'est nécessaire qu'à l'arrivée
- * d'une nouvelle origine ou après un changement de son identifiant. */
-static uint16_t distinct_id(const st_processor *p, uint16_t preferred)
+ * d'une nouvelle origine ou après un changement de son identifiant.
+ * Certains récepteurs annoncent leur position sous un autre numéro que leurs
+ * observations : elle ne doit pas libérer celui des observations. */
+static uint16_t distinct_id(const st_processor *p, uint16_t preferred, bool obs)
 {
     if (!p->ids || p->input >= p->n_ids) return preferred;
 #ifdef ST_REPLAY_IDS
     if (route_pass == ROUTE_PREVIOUS) return preferred;
-    if (route_pass == ROUTE_MODEL) return model_id(p->ids, p->n_ids, p->input, preferred);
+    if (route_pass == ROUTE_MODEL) return model_id(p->ids, p->n_ids, p->input, preferred, obs);
 #endif
     st_station_id_slot *own = &p->ids[p->input];
-    if (own->used && own->preferred == preferred) return own->assigned;
+    if (own->used && own->preferred == preferred) {
+        own->obs |= obs;
+        return own->assigned;
+    }
     uint16_t id = preferred;
     for (size_t step = 0; step < p->n_ids; step++) {
         size_t i = 0;
@@ -124,21 +129,22 @@ static uint16_t distinct_id(const st_processor *p, uint16_t preferred)
         if (i == p->n_ids) break;
         id = (uint16_t)((id + 1u) & 0x0fff);
     }
-    *own = (st_station_id_slot){.preferred = preferred, .assigned = id, .used = true};
+    if (obs || !own->obs)
+        *own = (st_station_id_slot){.preferred = preferred, .assigned = id, .used = true, .obs = obs};
     return id;
 }
 
-static bool target_station_id_for(const st_processor *p, bool has_received, uint16_t received, uint16_t *out)
+static bool target_station_id_for(const st_processor *p, bool has_received, uint16_t received, bool obs, uint16_t *out)
 {
     if (!p->rewrite && !has_received) return false;
     uint16_t base = p->rewrite ? p->rewrite->station_id : received;
-    *out = distinct_id(p, (uint16_t)((base + p->input) & 0x0fff));
+    *out = distinct_id(p, (uint16_t)((base + p->input) & 0x0fff), obs);
     return p->rewrite || p->input > 0 || *out != received;
 }
 
 static bool target_station_id(const st_processor *p, uint16_t *out)
 {
-    return target_station_id_for(p, p->has_seen, p->seen_station_id, out);
+    return target_station_id_for(p, p->has_seen, p->seen_station_id, true, out);
 }
 
 /* ---- Résumé des observations (`update_obs`) ---------------------------------------------- */
@@ -266,7 +272,8 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
     const uint8_t *payload = raw + off;
     uint16_t t = gc_frame_msg_type(raw, n);
     gc_msm_header h;
-    if (gc_decode_msm_header(payload, plen, &h) == GC_OK) {
+    bool obs = gc_decode_msm_header(payload, plen, &h) == GC_OK;
+    if (obs) {
         p->last_obs_ms = now;
         p->has_seen = true;
         p->seen_station_id = h.station_id;
@@ -330,7 +337,7 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
     if (carries_station_id(t)) {
         uint16_t cur = 0, id;
         bool has = station_id_of(buf, bn, &cur);
-        if (target_station_id_for(p, has, cur, &id) && (!has || cur != id)) {
+        if (target_station_id_for(p, has, cur, obs, &id) && (!has || cur != id)) {
             set_station_id(buf, bn, id);
             changed = true;
         }
