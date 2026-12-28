@@ -239,6 +239,15 @@ essai-saut-horloge-retard: $(BUILD)/rtkc-station-horloge $(BUILD)/faux_recepteur
 	    --station $(BUILD)/rtkc-station-horloge --faux-recepteur $(BUILD)/faux_recepteur; \
 	  test -s "$$temoin" || { echo "retard du contrôle du pilier non provoqué"; exit 1; }
 
+# Retour à une version publiée : elle et la Station de ce dépôt se relaient dans le même dossier, sur
+# 127.0.0.1, dans un espace réseau sans sortie ; aucun réglage de la page ne doit se perdre.
+# ANCIEN=<rtkc-station du paquet publié 1.0.0-rc.2>
+.PHONY: essai-retour-version
+essai-retour-version: station-reseau
+	@test -x "$(ANCIEN)" || { echo "ANCIEN=<rtkc-station du paquet publié 1.0.0-rc.2>"; exit 2; }
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-reseau/tools/essai_retour_version.py --station $(BUILD)/rtkc-station --publiee "$(ANCIEN)"
+
 # Parcours minimal récepteur → Station → caster → client (lot ST1, docs/mission/reproduire.md) : la
 # vraie Station C, un faux récepteur, un relais qui date les trames, un faux caster NTRIP, un rover
 # et un client TCP, dans un espace réseau sans sortie (unshare -rn). PARCOURS_SCENARIO=s1|lent,
