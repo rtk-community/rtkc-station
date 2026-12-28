@@ -34,6 +34,21 @@ VERROU = threading.Lock()
 
 
 PORTS = [20000 + (os.getpid() * 97) % 10000]
+# Un programme lancé pendant que port_libre tient un port le garde ouvert jusqu'à son exec : la station
+# à qui ce port est rendu ne pouvait alors pas l'ouvrir (« Address already in use », machine chargée).
+LANCEMENT = threading.Lock()
+
+
+def compter_fils_perdus(compte, verrou):
+    """Un scénario arrêté par une erreur compte comme un écart : ses comparaisons n'ont pas eu lieu."""
+    def perdu(a):
+        if a.thread is not None and not a.thread.daemon:
+            with verrou:
+                compte['ecarts'] += 1
+                print(f'ÉCART scénario arrêté : {a.exc_type.__name__} {a.exc_value}')
+        if a.exc_type is not SystemExit:
+            sys.__excepthook__(a.exc_type, a.exc_value, a.exc_traceback)
+    threading.excepthook = perdu
 
 
 def port_libre():
@@ -43,14 +58,12 @@ def port_libre():
         with VERROU:
             PORTS[0] += 1
             p = PORTS[0]
-        s = socket.socket()
-        try:
-            s.bind(('127.0.0.1', p))
-            return p
-        except OSError:
-            continue
-        finally:
-            s.close()
+        with LANCEMENT, socket.socket() as s:
+            try:
+                s.bind(('127.0.0.1', p))
+                return p
+            except OSError:
+                continue
 
 
 def charger_gel():
@@ -286,8 +299,9 @@ class Station:
         env['RUST_LOG'] = 'warn'
         env['STATION_BASE_DIR'] = self.dir
         self.log = open(os.path.join(self.dir, 'station.log'), 'w')
-        self.proc = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(self.dir, 'station.toml')], env=env,
-                                     stdout=self.log, stderr=self.log, cwd=self.dir)
+        with LANCEMENT:
+            self.proc = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(self.dir, 'station.toml')], env=env,
+                                         stdout=self.log, stderr=self.log, cwd=self.dir)
         fin = time.time() + 60
         while time.time() < fin:
             try:
@@ -411,6 +425,7 @@ def essai_port_entier():
 
 
 def main():
+    compter_fils_perdus(COMPTE, VERROU)
     essai_port_entier()
     essai_agent_http()
     os.makedirs(RACINE)
