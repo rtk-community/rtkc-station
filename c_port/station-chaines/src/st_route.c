@@ -180,6 +180,13 @@ static bool has_fresh(const st_selector *s, int64_t now)
     return false;
 }
 
+/* Des époques arrivent encore de cette entrée, figées ou non. */
+static bool speaking(const st_selector *s, size_t i, int64_t now)
+{
+    const st_progress *v = &s->progress[i];
+    return now >= v->observed && now - v->observed < s->failover_ms;
+}
+
 static bool alive(const st_selector *s, size_t i, int64_t now) {
     if (s->progress[i].frozen) {
         /* Une fois sur le secours, ne pas revenir vers une mesure figée tant
@@ -203,8 +210,10 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
     for (size_t i = 0; i < s->n; i++) {
         /* Pendant le délai de retour du principal, ne pas intercaler
-         * un secours mieux classé dont les observations restent en retard. */
-        if (!require_fresh && (s->progress[i].frozen || s->progress[i].recovering))
+         * un secours mieux classé dont les observations restent en retard.
+         * S'il se tait, plus de retour en cours : la sélection habituelle
+         * évite l'aller-retour avec un secours lent mais sain. */
+        if (!require_fresh && (s->progress[i].frozen || (s->progress[i].recovering && speaking(s, i, now))))
             require_fresh = has_fresh(s, now);
         if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
