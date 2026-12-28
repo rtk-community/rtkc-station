@@ -63,36 +63,94 @@ static const sj *gen(const sj *gens, int64_t ref) {
   }
   return nullptr;
 }
-/* Les familles acceptées par le hub, ponctuation et casse indifférentes. */
-static const char *family(const char *s) {
-  char k[64];
+/* Repères : noms du hub, noms écrits par l'import d'un rapport et formes courtes saisies à la main,
+ * ponctuation et casse indifférentes. WGS84 est à part : un fichier RTKLIB l'écrit quel que soit le
+ * repère réel. */
+enum { INCONNU, WGS84, ITRF2020, ITRF2014, ITRF2008, ETRF2000, ETRF2014, ETRF2020, NAD83, GDA2020 };
+static const struct {
+  const char *name;
+  int family;
+} FRAMES[] = {
+    {"ITRF2020", ITRF2020}, {"ITRF20", ITRF2020},   {"IGS20", ITRF2020},
+    {"IGB20", ITRF2020},    {"ITRF", ITRF2020},     {"ITRF2014", ITRF2014},
+    {"ITRF14", ITRF2014},   {"IGS14", ITRF2014},    {"IGB14", ITRF2014},
+    {"ITRF2008", ITRF2008}, {"ITRF08", ITRF2008},   {"IGS08", ITRF2008},
+    {"IGB08", ITRF2008},    {"ETRF2000", ETRF2000}, {"ETRS89", ETRF2000},
+    {"RGF93", ETRF2000},    {"RGF93V1", ETRF2000},  {"RGF93V2", ETRF2000},
+    {"RGF93V2B", ETRF2000}, {"ETRF2014", ETRF2014}, {"ETRF2020", ETRF2020},
+    {"NAD83", NAD83},       {"GDA2020", GDA2020},   {"WGS84", WGS84},
+};
+static int family(const char *s, size_t n, char k[64]) {
   size_t len = 0;
-  for (const char *p = s; *p; ++p) {
-    char c = *p;
+  bool strange = false;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
     if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
     if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-      if (len + 1 >= sizeof k) return s;
-      k[len++] = c;
+      if (len < 63) k[len++] = c;
+      else strange = true;
+    } else if ((unsigned char)c >= 128) {
+      strange = true;
     }
   }
   k[len] = '\0';
-  if (!strcmp(k,"ITRF2020") || !strcmp(k,"IGS20") || !strcmp(k,"ITRF") ||
-      !strcmp(k,"WGS84")) return "ITRF2020";
-  if (!strcmp(k,"ETRF2000") || !strcmp(k,"ETRS89") || !strcmp(k,"RGF93") ||
-      !strcmp(k,"RGF93V2") || !strcmp(k,"RGF93V2B")) return "ETRF2000";
-  return s;
+  for (size_t i = 0; !strange && i < sizeof FRAMES / sizeof *FRAMES; i++)
+    if (!strcmp(k, FRAMES[i].name)) return FRAMES[i].family;
+  return INCONNU;
+}
+/* Le nom, puis celui que donne la parenthèse finale : « ITRF2020 (IGS20) ». Une parenthèse qui ne nomme
+ * pas de repère (« R14 », une époque) ne compte pas. */
+static size_t families(const char *s, int f[2]) {
+  static const char *const MARKS[] = {"TRF", "TRS", "IGS", "IGB", "RGF", "WGS", "NAD", "GDA"};
+  char k[64];
+  size_t n = strcspn(s, "(");
+  f[0] = family(s, n, k);
+  if (!s[n]) return 1;
+  f[1] = family(s + n, strlen(s + n), k);
+  if (f[1] != INCONNU) return 2;
+  for (size_t i = 0; i < sizeof MARKS / sizeof *MARKS; i++)
+    if (strstr(k, MARKS[i])) return 2;
+  return 1;
+}
+typedef enum { SAME, MISSING, DOUBTFUL, DIFFERENT } relation;
+static relation compare(int a, int b) {
+  if (a == INCONNU || b == INCONNU) return DOUBTFUL;
+  if ((a == WGS84 || a == ITRF2020) && (b == WGS84 || b == ITRF2020))
+    return a == WGS84 || b == WGS84 ? MISSING : SAME;
+  return a == b ? SAME : DIFFERENT;
+}
+static relation frames(const sj *pc, const char *frame) {
+  const char *hub = st_avis_hub_frame(pc);
+  if (!*hub || !frame || !*frame) return MISSING;
+  int a[2], b[2];
+  size_t n = families(hub, a), m = families(frame, b);
+  if (a[0] == INCONNU && !strcmp(hub, frame)) return SAME;
+  relation r = compare(a[0], b[0]);
+  for (size_t i = 0; i < n; i++)
+    for (size_t j = 0; j < m; j++)
+      if (compare(a[i], b[j]) != r) return DOUBTFUL;
+  return r;
 }
 const char *st_avis_hub_frame(const sj *pc) {
   const char *rf = st_avis_str(sj_get(pc,"reference"), "ref_frame");
   return *rf ? rf : st_avis_str(pc, "ref_frame");
 }
+bool st_avis_large(const sj *pc) {
+  double d[3];
+  return vector(sj_get(pc, "suggested_delta_enu_m"), d) && norm(d) > 0.30;
+}
 bool st_avis_frame_unknown(const sj *pc, const char *frame) {
-  return is(pc, "suggested_delta_basis", "hub_reference") &&
-         (!*st_avis_hub_frame(pc) || !frame || !*frame);
+  double d[3];
+  const sj *delta = sj_get(pc, "suggested_delta_enu_m");
+  if (sj_is_null(delta) && !*st_avis_str(pc, "suggested_delta_basis"))
+    return false;
+  relation r = frames(pc, frame);
+  return r == DOUBTFUL ||
+         (r == MISSING && (!is(pc, "suggested_delta_basis", "network") ||
+                           (!sj_is_null(delta) && !vector(delta, d)) || st_avis_large(pc)));
 }
 bool st_avis_different_frame(const sj *pc, const char *frame) {
-  const char *rf = st_avis_hub_frame(pc);
-  return *rf && frame && *frame && strcmp(family(frame), family(rf));
+  return frames(pc, frame) == DIFFERENT;
 }
 bool st_avis_notify(const sj *event, int64_t now) {
   return recent(event_date(event, now), now, 86400);
@@ -328,7 +386,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
     if (pending)
       sj_set(o, "sent_at", sj_i64(date(last(log, p->id), "at_utc", now)));
     sj_set(o, "enu", sj_clone(delta));
-    sj_set(o, "large", sj_bool(norm(d) > 0.30));
+    sj_set(o, "large", sj_bool(st_avis_large(pc)));
     double xyz[3], nw[3];
     bool ecef;
     ge_ds err = {0};

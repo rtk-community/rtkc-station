@@ -370,7 +370,8 @@
       pc.suggested_delta_enu_m.every(function (v) { return E.nb(v) !== null; }) ? pc.suggested_delta_enu_m : null;
     var notice = (st.hub_notices || []).find(function (x) { return x.chain === id && x.kind === "corrected"; });
     if (pc && (h.alignment_blocked || pc.suggested_delta_basis === "network+hub_reference" || (notice && !notice.align))) { return null; }
-    return d ? { delta: d, base: pc.suggested_delta_basis, repere: notice && notice.frame_check ? { hub: notice.ref_frame } : null } : null;
+    return d ? { delta: d, base: pc.suggested_delta_basis, grand: !!(h.alignment_large || (notice && notice.large)),
+      repere: h.alignment_frame_check || (notice && notice.frame_check ? { hub: notice.ref_frame } : null) } : null;
   }
   // Correction appliquée depuis moins de 30 min (journal corrections.jsonl de la Station).
   function recente(st, id) {
@@ -454,7 +455,7 @@
     if (fen === "verifier") { return AvisStation.suite(lg, d, id); }
     if (fen === "correction" || fen === "corr-attente") {
       var q = "<p>" + esc(t.corrQuestion(t.corrM(corr.delta), corr.chaine)) + "</p><p>" + esc(t.corrAide) + "</p>";
-      if (Math.hypot.apply(null, corr.delta) > 0.30) { q += "<p>" + esc(AvisStation.tx("avis", lg)("corr_grand")) + "</p>"; }
+      if (corr.grand) { q += "<p>" + esc(AvisStation.tx("avis", lg)("corr_grand")) + "</p>"; }
       if (corr.repere) {
         q += "<p>" + esc(t.corrRepere(corr.repere.hub, corr.repere.station)) + '</p><label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px"><input type="checkbox" data-corr-repere' +
           (corr.verifie ? " checked" : "") + (fen === "corr-attente" ? " disabled" : "") + "><span>" + esc(t.corrRepereOui) + "</span></label>";
@@ -592,7 +593,7 @@
         var id = bc.getAttribute("data-corriger"), sug = suggestion(d.status || {}, id);
         if (!sug) { o.rafraichir(); return; }
         var decl = ((((d.page || {}).position || {}).pipelines || []).find(function (x) { return x.id === id; }) || {}).frame;
-        corr = { chaine: id, delta: sug.delta, ok: false, texte: "", repere: sug.repere && { hub: sug.repere.hub, station: decl }, verifie: false };
+        corr = { chaine: id, delta: sug.delta, grand: sug.grand, ok: false, texte: "", repere: sug.repere && { hub: sug.repere.hub, station: decl }, verifie: false };
         fen = "correction";
         montrer(main, d, o);
       });

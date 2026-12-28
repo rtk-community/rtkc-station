@@ -100,11 +100,77 @@ static void reperes(const char *contrat)
     sj_free(pc);
 }
 
+/* Quand la vérification est demandée, selon l'origine et la taille de l'écart. */
+static void questions(void)
+{
+    sj *pc = json("{\"reference\":{},\"suggested_delta_basis\":\"network\",\"suggested_delta_enu_m\":[0.1,-0.2,0.05]}");
+    controle(!st_avis_large(pc) && !st_avis_frame_unknown(pc, "ITRF2020"), "petit écart entre voisines : aucune question");
+    controle(!st_avis_frame_unknown(pc, "WGS84"), "petit écart entre voisines, WGS84 : aucune question");
+    sj_set(pc, "suggested_delta_enu_m", json("[0.55,0.5,0.27]"));
+    controle(st_avis_large(pc) && st_avis_frame_unknown(pc, "ITRF2020"), "grand écart entre voisines : à vérifier");
+    sj_set(sj_get_mut(pc, "reference"), "ref_frame", sj_str("ITRF2020"));
+    controle(!st_avis_frame_unknown(pc, "ITRF2020"), "grand écart, même repère : aucune question");
+    controle(st_avis_frame_unknown(pc, nullptr), "grand écart, repère de la Station absent : à vérifier");
+    sj_set(pc, "reference", sj_obj());
+    sj_set(pc, "suggested_delta_enu_m", json("[0.1,0,0]"));
+    sj_set(pc, "suggested_delta_basis", sj_null());
+    controle(st_avis_frame_unknown(pc, "RGF93"), "origine de l'écart absente : à vérifier");
+    sj_set(pc, "suggested_delta_basis", sj_str("ppp"));
+    controle(st_avis_frame_unknown(pc, "RGF93"), "origine de l'écart inconnue : à vérifier");
+    sj_set(pc, "suggested_delta_basis", sj_i64(1));
+    controle(st_avis_frame_unknown(pc, "RGF93"), "origine de l'écart illisible : à vérifier");
+    sj_free(pc);
+}
+
+/* Chaque nom que l'import d'un rapport écrit ou que l'on saisit, devant les deux repères du hub :
+ * « = » même repère, « ! » différent, « ? » à vérifier. */
+static void noms(void)
+{
+    static const struct {
+        const char *nom, *itrf, *etrf;
+    } N[] = {
+        {"ITRF2020", "=", "!"},          {"ITRF2020 (IGS20)", "=", "!"},   {"ITRF20", "=", "!"},
+        {"IGS20", "=", "!"},             {"IGb20", "=", "!"},              {"itrf 2020", "=", "!"},
+        {"ITRF2020 (R1)", "=", "!"},     {"ITRF2020 (2025.8)", "=", "!"},  {"ITRF", "=", "!"},
+        {"RGF93", "!", "="},             {"RGF93 v1", "!", "="},           {"RGF93 v2", "!", "="},
+        {"RGF93 v2b", "!", "="},         {"RGF93 (v2b)", "!", "="},        {"RGF93 v2b (ETRF2000)", "!", "="},
+        {"RGF93 v2b (ETRS89)", "!", "="}, {"ETRF2000", "!", "="},          {"ETRF2000 (R14)", "!", "="},
+        {"ETRF2000 (R05)", "!", "="},    {"ETRS89", "!", "="},             {"ETRS89 (ETRF2000)", "!", "="},
+        {"ITRF2014", "!", "!"},          {"ITRF2014 (IGb14)", "!", "!"},   {"IGS14", "!", "!"},
+        {"ITRF2008", "!", "!"},          {"IGS08", "!", "!"},              {"ETRF2014", "!", "!"},
+        {"ETRF2020", "!", "!"},          {"NAD83", "!", "!"},              {"NAD_83(2011)", "!", "!"},
+        {"GDA2020", "!", "!"},           {"WGS84", "?", "!"},              {"WGS 84", "?", "!"},
+        /* noms qui se contredisent ou que la Station ne connaît pas */
+        {"ETRS89 (ETRF2014)", "!", "?"}, {"RGF93 (ITRF2020)", "?", "?"},   {"ITRF2020 (ETRF2000)", "?", "?"},
+        {"ITRF2020 (ETRF2000 2019.0)", "?", "?"}, {"WGS84 (ITRF2020)", "?", "!"}, {"WGS84 (ETRF2000)", "?", "?"},
+        {"ITRF2020 ETRF2000", "?", "?"}, {"ITRF2020 époque 2025", "?", "?"}, {"Lambert 93", "?", "?"},
+        {"(ITRF2020)", "?", "?"},        {" ", "?", "?"},
+        {"ITRF2020 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "?", "?"},
+    };
+    for (size_t i = 0; i < 2 * sizeof N / sizeof *N; i++) {
+        const char *nom = N[i / 2].nom, *hub = i % 2 ? "ETRF2000" : "ITRF2020", *v = i % 2 ? N[i / 2].etrf : N[i / 2].itrf;
+        /* petit écart entre voisines : seul WGS84, repère non précisé, passe alors sans question */
+        for (int k = 0; k < 2; k++) {
+            sj *pc = json(k ? "{\"suggested_delta_basis\":\"hub_reference\",\"suggested_delta_enu_m\":[0.1,0,0]}"
+                            : "{\"suggested_delta_basis\":\"network\",\"suggested_delta_enu_m\":[0.1,0,0]}");
+            sj_set(pc, "ref_frame", sj_str(hub));
+            bool d = st_avis_different_frame(pc, nom), q = st_avis_frame_unknown(pc, nom);
+            bool muet = !k && (!strcmp(nom, "WGS84") || !strcmp(nom, "WGS 84"));
+            char t[256];
+            snprintf(t, sizeof t, "hub %s, Station « %s » : %s%s", hub, nom, v, k ? "" : " (petit écart entre voisines)");
+            controle(d == (*v == '!') && q == (*v == '?' && !muet), t);
+            sj_free(pc);
+        }
+    }
+}
+
 int main(int n, char **v)
 {
     if (n != 2) return 2;
     evenements(v[1]);
     reperes(v[1]);
+    questions();
+    noms();
     printf("contrat du hub : %d échec(s)\n", echecs);
     return echecs ? 1 : 0;
 }

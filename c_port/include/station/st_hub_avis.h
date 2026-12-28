@@ -6,7 +6,10 @@ const char *st_avis_str(const sj *o, const char *k);
 int64_t st_avis_num(const sj *o, const char *k);
 /* Repère de la référence du hub, vide si le hub ne l'envoie pas. */
 const char *st_avis_hub_frame(const sj *pc);
-/* L'écart vient d'une position retenue par le hub et l'un des deux repères n'est pas connu. */
+/* Écart proposé de plus de 30 cm : l'ordre de grandeur d'une différence de repère. */
+bool st_avis_large(const sj *pc);
+/* Les repères sont à vérifier par l'utilisateur : l'un des deux n'est pas indiqué (sauf petit écart mesuré
+ * entre stations voisines), ou leurs noms ne permettent pas de dire si c'est le même. */
 bool st_avis_frame_unknown(const sj *pc, const char *frame);
 bool st_avis_different_frame(const sj *pc, const char *frame);
 bool st_avis_notify(const sj *event, int64_t now);

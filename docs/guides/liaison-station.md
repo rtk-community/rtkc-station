@@ -45,11 +45,20 @@ avec les réglages écrits. Vérifiez la liaison avec l’administrateur du hub.
 
 ## Appliquer une position proposée par le hub
 
-Le hub peut proposer une correction de la position déclarée. La Station la refuse si le
-repère du hub et le sien sont différents. Si l’un des deux n’est pas indiqué, la page le
-dit et demande de confirmer après vérification auprès de l’administrateur du hub. Entre
+Le hub peut proposer une correction de la position déclarée. Si le hub indique son repère
+et qu’il diffère de celui de la Station, elle la refuse. Si l’un des deux repères manque, ou
+si leurs noms ne permettent pas de conclure, la page le dit et demande de confirmer après
+vérification auprès de l’administrateur du hub. Quand un repère manque, un écart de 30 cm au
+plus, mesuré avec les stations voisines, s’applique sans cette question. Entre
 ITRF2020 et RGF93, l’écart approche un mètre en Europe. Indiquez le repère de votre
 position dans **Réglages › Récepteur › Position**.
+
+## Recevoir les messages de l’opérateur du hub
+
+Ils s’affichent sur la page. Ils partent aussi par vos alertes (courriel, ntfy, etc.), selon
+**Réglages › Station › Alertes envoyées › Niveau envoyé**. D’origine, ce niveau est « Alertes et
+pannes » : un message d’information, le cas ordinaire au hub, s’affiche mais ne part pas. Il part
+seulement si vous avez choisi « Tout ».
 
 ## Vérifier l’identité
 

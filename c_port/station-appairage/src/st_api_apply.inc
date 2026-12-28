@@ -666,7 +666,7 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
     }
     if (!x->frame_checked && st_avis_frame_unknown(pc, x->pipe->station.frame)) {
         corr_err(x, 409, "frame_unconfirmed",
-                 "Le repère du hub ou celui de la Station n'est pas indiqué. Vérifiez que c'est le même, puis confirmez.", false);
+                 "Le hub et la Station n'indiquent pas clairement le même repère. Vérifiez que c'est le même, puis confirmez.", false);
         goto done;
     }
     x->ref_gen = ref;

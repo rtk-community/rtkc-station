@@ -188,6 +188,7 @@ static void poser(etat *c, note *n)
 static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
 {
     if (c->vol) {
+        if (c->suite && !n->suivie && c->suite->rang > n->rang) return;
         lacher(&c->suite);
         n->ref++;
         c->suite = n;
@@ -212,6 +213,11 @@ static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
             poser(c, n);
         else
             c->annonce = FIN;
+        return;
+    }
+    /* Une note sans fin ne prend pas la place d'une note plus grave qui attend : elle y est comptée. */
+    if (!n->suivie && c->p && c->p->rang > n->rang) {
+        if (!c->p->suivie && n->rang >= rang_min(a)) c->autres++;
         return;
     }
     bool suit = strcmp(n->event, "changed") == 0 && n->suivie && (c->annonce == PANNE || partait);
@@ -425,7 +431,7 @@ bool st_al_choisir(st_alertes *a, uint64_t now, st_al_envoi *out, uint64_t *reve
     ge_ds m = {0};
     ge_ds_cat(&m, n->message);
     if (b->finie) ge_ds_cat(&m, " (terminé avant l'envoi)");
-    if (b->autres) st_ds_printf(&m, " (et %u autre(s) du même type avant, non envoyée(s))", b->autres);
+    if (b->autres) st_ds_printf(&m, " (et %u autre(s) du même type, non envoyée(s))", b->autres);
     *out = (st_al_envoi){.event = st_strdup(n->event), .key = st_strdup(best->key), .level = st_strdup(n->level),
                          .message = st_ds_take(&m), .at_utc = st_strdup(n->at_utc), .entree = best,
                          .tard = n->ancienne || now - n->t > ST_AL_TARD_MS};
