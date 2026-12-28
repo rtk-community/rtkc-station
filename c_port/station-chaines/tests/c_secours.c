@@ -604,6 +604,46 @@ static bool verifier_progression(enum situation cas)
     return ok;
 }
 
+/* Principal figé de 60 à 120 s, six époques nouvelles, puis plus rien (câble débranché). Le premier
+ * secours donne une époque toutes les `pas` secondes, le second chaque seconde. Rend le nombre de
+ * bascules de l'heure, et dans `tard` celles d'après la dixième minute. */
+static int retour_muet(int pas, int *tard)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=30\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return -1;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r != nullptr;
+    int bascules = 0;
+    *tard = 0;
+    size_t avant = 0;
+    for (int s = 0; ok && s < 3600; s++) {
+        for (size_t i = 0; ok && i < 3; i++) {
+            if ((!i && s >= 126) || (i == 1 && s % pas)) continue;
+            uint8_t f[64];
+            int epoque = !i && s >= 60 && s < 120 ? 60 : s;
+            size_t n = msm(GPS, ID_A, (uint32_t)gc_gps_tow_ms(T0 + epoque * 1000LL), false, f, sizeof f);
+            b.now = T0 + s * 1000LL + (int64_t)i * 10;
+            ok = n && st_router_input(r, i, 1, f, n, b.now) && ps.has_active_input;
+            if (ps.active_input != avant) {
+                bascules++;
+                if (s >= 600) ++*tard;
+            }
+            avant = ps.active_input;
+        }
+        ok = ok && st_router_tick(r, T0 + s * 1000LL + 100) && !b.bad;
+    }
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok ? bascules : -1;
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
@@ -623,6 +663,12 @@ void c_secours(void)
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
     CHECK("principal figé depuis la connexion", verifier_progression(DEPART));
     CHECK("pas de détour par le secours en retard au retour", verifier_progression(RETOUR_TROIS));
+    int tard = -1, bascules = retour_muet(10, &tard);
+    CHECK("principal muet pendant le retour, secours à 10 s : pas d'aller-retour",
+          bascules > 0 && bascules <= 14 && !tard);
+    bascules = retour_muet(15, &tard);
+    CHECK("principal muet pendant le retour, secours à 15 s : pas d'aller-retour",
+          bascules > 0 && bascules <= 10 && !tard);
     CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
     CHECK("fermer le MSM commencé avant le gel", cloture_gel(true));
     CHECK("ne pas commencer un MSM figé à la bascule", cloture_gel(false));
