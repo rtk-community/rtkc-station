@@ -117,6 +117,8 @@ bool st_completer_deadline(const st_completer *c, int64_t *d);
  * recopiée. */
 [[nodiscard]] bool st_completer_own(st_completer *c, const uint8_t *raw, size_t n, int64_t now, st_frames *out);
 [[nodiscard]] bool st_completer_other(st_completer *c, const uint8_t *raw, size_t n, int64_t now, st_frames *out);
+/* Libère tout de suite la trame de fin d'époque retenue, s'il y en a une. */
+[[nodiscard]] bool st_completer_flush(st_completer *c, st_frames *out);
 [[nodiscard]] bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out);
 
 /* ---- Sink (input.rs) ---------------------------------------------------------------------- */
@@ -147,6 +149,8 @@ typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
  *   2. Quand aucune entrée n'était active, la première trame d'une entrée prise sur une autre chaîne
  *      part déjà avec la position et l'identifiant de cette entrée (le Rust l'envoie avec ceux de la
  *      chaîne).
+ *   3. À une bascule, la fin d'époque que le complément retenait part avant la nouvelle entrée, avec la
+ *      position et l'identifiant de l'ancienne (le Rust l'efface).
  * `st_mode_herite_set(true)` (essais de parité seulement) rend le comportement du Rust ; l'essai de
  * parité conserve la double comparaison historique ci-dessus. Il compare aussi chaque sortie
  * du C courant au modèle des décisions supplémentaires (h_chaines.c). */
