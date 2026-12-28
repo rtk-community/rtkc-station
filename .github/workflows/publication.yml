@@ -206,7 +206,8 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -q
-          sudo apt-get install -y -q clang-18 lld-18 lld llvm-18 make file binutils qemu-user-static
+          sudo apt-get install -y -q clang-18 lld-18 lld llvm-18 make file binutils qemu-user-static \
+            libssl-dev zlib1g-dev
           docker --version
           clang-18 --version | head -n 1
       - name: Construction (c_port/station-paquet/construire.sh)

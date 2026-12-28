@@ -154,9 +154,14 @@ class Licences(unittest.TestCase):
             # « Decipede » n'est pas une bibliothèque : son texte n'en couvre aucune.
             self.ecrire_programme(APROPOS.replace('[["', '[["Decipede","1","BSD-3-Clause"],["', 1))
 
+        def sans_entetes():
+            # zlib1g-dev ou libssl-dev absent de la machine qui construit : l'outil des pages en a besoin.
+            (self.t / "bin/clang-18").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+
         # Un texte ou une version en défaut arrête avant de compiler (make jamais lancé) ; une
         # bibliothèque sans texte ne se voit que dans le programme construit.
-        for quoi, message, compile_ in ((absent, "openssl.txt absent", False),
+        for quoi, message, compile_ in ((sans_entetes, "installer zlib1g-dev et libssl-dev", False),
+                                        (absent, "openssl.txt absent", False),
                                         (version, "en version 3.9.9", False),
                                         (introuvable, "introuvable", False),
                                         (nouvelle, "Jansson : bibliothèque liée sans texte", True),
