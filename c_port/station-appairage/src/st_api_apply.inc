@@ -489,6 +489,7 @@ typedef struct {
     st_intent intent;
     bool is_ecef;
     double nw[3];
+    bool frame_checked; /* l'utilisateur confirme que les deux repères sont les mêmes */
     int64_t ref_gen;
     char *mountpoint;
 } corr_t;
@@ -663,6 +664,11 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
             corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
+    if (!x->frame_checked && st_avis_frame_unknown(pc, x->pipe->station.frame)) {
+        corr_err(x, 409, "frame_unconfirmed",
+                 "Le repère du hub ou celui de la Station n'est pas indiqué. Vérifiez que c'est le même, puis confirmez.", false);
+        goto done;
+    }
     x->ref_gen = ref;
     if (!st_correction_shifted(&x->pipe->station, x->delta, &x->is_ecef, x->nw, &er)) {
         corr_err(x, 409, "no_declared_position", er.s ? er.s : "", false);
@@ -817,6 +823,7 @@ static void correction_apply(ctx_t *c, st_resp *out)
                     while (un && h->url[un - 1] == '/') un--;
                     x->hub_url = st_strndup(h->url, un);
                     memcpy(x->delta, d, sizeof d);
+                    x->frame_checked = sj_as_bool(sj_get(v, "frame_checked"), &x->frame_checked) && x->frame_checked;
                     x->pipe = pipe;
                     if (st_hub_call(cl, "GET", "/api/v1/station/position-check", nullptr, nullptr, 0, 15, corr_got, x) != 0)
                         corr_got(x, -2, nullptr, nullptr);

@@ -25,6 +25,13 @@ static int64_t date(const sj *o, const char *k, int64_t now) {
   return st_parse_rfc3339(s, strlen(s), &ms, &off) && ms > 0 && ms <= now ? ms
                                                                           : 0;
 }
+/* Date d'un événement : « at_utc » (contrat 11), « at » en repli. Une horloge du hub en avance de dix
+ * minutes au plus ne fait pas perdre l'événement. */
+static int64_t event_date(const sj *e, int64_t now) {
+  const char *k = *st_avis_str(e, "at_utc") ? "at_utc" : "at";
+  int64_t ms = date(e, k, now + 600000);
+  return ms > now ? now : ms;
+}
 static bool recent(int64_t at, int64_t now, int64_t seconds) {
   return at > 0 && at <= now && seconds > 0 && (now - at) / 1000 < seconds;
 }
@@ -75,13 +82,20 @@ static const char *family(const char *s) {
       !strcmp(k,"RGF93V2") || !strcmp(k,"RGF93V2B")) return "ETRF2000";
   return s;
 }
-bool st_avis_different_frame(const sj *pc, const char *frame) {
+const char *st_avis_hub_frame(const sj *pc) {
   const char *rf = st_avis_str(sj_get(pc,"reference"), "ref_frame");
-  if (!*rf) rf = st_avis_str(pc, "ref_frame");
+  return *rf ? rf : st_avis_str(pc, "ref_frame");
+}
+bool st_avis_frame_unknown(const sj *pc, const char *frame) {
+  return is(pc, "suggested_delta_basis", "hub_reference") &&
+         (!*st_avis_hub_frame(pc) || !frame || !*frame);
+}
+bool st_avis_different_frame(const sj *pc, const char *frame) {
+  const char *rf = st_avis_hub_frame(pc);
   return *rf && frame && *frame && strcmp(family(frame), family(rf));
 }
 bool st_avis_notify(const sj *event, int64_t now) {
-  return recent(date(event,"at",now), now, 86400);
+  return recent(event_date(event, now), now, 86400);
 }
 bool st_avis_read_key(char key[512], const sj *hub, const char *id) {
   const char *instance = st_avis_str(hub, "hub_instance_id");
@@ -219,7 +233,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
                   r == 3   ? "critical"
                   : r == 7 ? "warning"
                            : "info",
-                  r, date(e, "at", now));
+                  r, event_date(e, now));
       char key[512];
       if (st_avis_read_key(key, hub, p->id)) sj_set(o,"read_key",sj_str(key));
       sj_set(o, "seq", sj_i64(st_avis_num(e, "seq")));
@@ -241,7 +255,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
   if (quarantine) {
     bool live = fresh(st, now, 30);
     sj *o = add(out, hub, p, "quarantine", live ? "critical" : "unknown",
-                live ? 1 : 11, date(q, "at", now));
+                live ? 1 : 11, event_date(q, now));
     sj_set(o, "mountpoint", sj_str(st_avis_str(sj_get(st,"body"),"mountpoint")));
     sj_set(o, "reason", sj_str(reason));
     sj_set(o, "fetched_ms", sj_i64(st_avis_num(st, "fetched_ms")));
@@ -273,7 +287,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
                 rank == 2   ? "critical"
                 : rank == 5 ? "warning"
                             : "unknown",
-                rank, since ? since : date(ver, "at", now));
+                rank, since ? since : event_date(ver, now));
     sj_set(o, "neighbours", sj_u64(valid ? n : 0));
     sj_set(o, "measured_at", sj_i64(at));
     if (at)
@@ -287,7 +301,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
       vector(delta, d) && norm(d) > 0) {
     int64_t when = date(g, "started_at_utc", now);
     if (!when)
-      when = date(cor, "at", now);
+      when = event_date(cor, now);
     const char *src = st_avis_str(ref, "source");
     if (!*src)
       src = st_avis_str(sj_get(cor, "data"), "source");
@@ -307,7 +321,7 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
                    strcmp(src, "rtcm1005")));
     sj_set(o, "source", sj_str(src));
     sj_set(o, "by", sj_str(st_avis_str(sj_get(cor, "data"), "by")));
-    sj_set(o, "ref_frame", sj_str(st_avis_str(ref, "ref_frame")));
+    sj_set(o, "ref_frame", sj_str(st_avis_hub_frame(pc)));
     if (blocked || !ok || norm(d)>5)
       sj_set(o, "block_reason", sj_str(st_avis_different_frame(pc,p->station.frame)
              ? "frame" : "pending"));
@@ -321,6 +335,8 @@ void st_hub_avis(sj *out, const sj *hub, const st_pipeline *p, int64_t now,
     bool declared =
         p->has_station && st_station_position_ecef(&p->station, xyz);
     sj_set(o, "declared", sj_bool(declared));
+    if (st_avis_frame_unknown(pc, p->station.frame))
+      sj_set(o, "frame_check", sj_bool(true));
     sj_set(o, "align", sj_bool(ok && declared && !blocked && norm(d) <= 5));
     if (precise && declared && !mixed &&
         st_correction_shifted(&p->station, d, &ecef, nw, &err)) {

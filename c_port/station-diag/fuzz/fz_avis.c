@@ -6,6 +6,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t n) {
   sj *h = sj_parse((const char *)bytes, n), *out = sj_arr();
   st_pipeline p = {.id = "r2"};
   st_hub_avis(out, h, &p, 1767226200000, 0, nullptr, 0, true);
+  const sj *pc = sj_get(sj_get(sj_get(h, "resources"), "position_check"), "body");
+  if (!st_avis_different_frame(pc, "RGF93")) (void)st_avis_frame_unknown(pc, "RGF93");
+  (void)st_avis_notify(sj_at(sj_get(h, "events"), 0), 1767226200000);
   sj_free(out);
   sj_free(h);
   return 0;

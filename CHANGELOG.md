@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub.
+- Avant d’appliquer une position proposée par le hub, la Station refuse deux repères différents. Si l’un des repères n’est pas indiqué, la page montre ce qui est connu et demande de vérifier.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
 - Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.

@@ -43,6 +43,14 @@ si le délai de remise a expiré, la Station rouvre la demande une fois avec sa 
 Si le hub refuse la confirmation après l’enregistrement, la Station redémarre
 avec les réglages écrits. Vérifiez la liaison avec l’administrateur du hub.
 
+## Appliquer une position proposée par le hub
+
+Le hub peut proposer une correction de la position déclarée. La Station la refuse si le
+repère du hub et le sien sont différents. Si l’un des deux n’est pas indiqué, la page le
+dit et demande de confirmer après vérification auprès de l’administrateur du hub. Entre
+ITRF2020 et RGF93, l’écart approche un mètre en Europe. Indiquez le repère de votre
+position dans **Réglages › Récepteur › Position**.
+
 ## Vérifier l’identité
 
 Avec un nom DNS, la Station vérifie l’annonce HTTPS du hub sur le port 443 et la

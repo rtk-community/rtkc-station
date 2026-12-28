@@ -112,6 +112,8 @@
       corrSansDecl: "Ce récepteur n'a pas de coordonnée déclarée dans station.toml : corrigez-la dans le récepteur.",
       corrM: function (d) { return "est " + fm(d[0], "fr") + " m, nord " + fm(d[1], "fr") + " m, haut " + fm(d[2], "fr") + " m"; },
       corrBase: { network: "d'après les lignes de base avec les stations voisines", hub_reference: "d'après la référence que le hub a retenue pour votre base (adoption PPP ou correction réseau)", "network+hub_reference": "d'après le réseau et la référence retenue par le hub" },
+      corrRepere: function (hub, station) { return "Repère du hub : " + (hub || "non indiqué") + ". Repère de la Station : " + (station || "non indiqué") + ". S'ils diffèrent, la base se décalerait, jusqu'à près d'un mètre en Europe entre ITRF2020 et RGF93."; },
+      corrRepereOui: "J'ai vérifié que le hub et la Station utilisent le même repère",
       corrFaite: function (q, d) { return "Correction appliquée le " + q + " (" + d + ")."; },
       corrFaiteSuite: function (b) { return "Le hub la prend en compte à son prochain contrôle ; l'ancienne configuration est gardée dans " + (b || "une copie") + "."; },
       corrEnCours: "Déclaration au hub et réécriture de la configuration…",
@@ -188,6 +190,8 @@
       corrSansDecl: "This receiver has no declared coordinate in station.toml: correct it in the receiver.",
       corrM: function (d) { return "east " + fm(d[0], "en") + " m, north " + fm(d[1], "en") + " m, up " + fm(d[2], "en") + " m"; },
       corrBase: { network: "from the baselines with the neighbouring stations", hub_reference: "from the reference the hub kept for your base (PPP adoption or network correction)", "network+hub_reference": "from the network and the reference kept by the hub" },
+      corrRepere: function (hub, station) { return "Hub reference frame: " + (hub || "not given") + ". Station reference frame: " + (station || "not given") + ". If they differ, the base would shift, by nearly one metre in Europe between ITRF2020 and RGF93."; },
+      corrRepereOui: "I have checked that the hub and the Station use the same reference frame",
       corrFaite: function (q, d) { return "Correction applied on " + q + " (" + d + ")."; },
       corrFaiteSuite: function (b) { return "The hub takes it into account at its next check; the previous configuration is kept in " + (b || "a copy") + "."; },
       corrEnCours: "Declaring to the hub and rewriting the configuration…",
@@ -366,7 +370,7 @@
       pc.suggested_delta_enu_m.every(function (v) { return E.nb(v) !== null; }) ? pc.suggested_delta_enu_m : null;
     var notice = (st.hub_notices || []).find(function (x) { return x.chain === id && x.kind === "corrected"; });
     if (pc && (h.alignment_blocked || pc.suggested_delta_basis === "network+hub_reference" || (notice && !notice.align))) { return null; }
-    return d ? { delta: d, base: pc.suggested_delta_basis } : null;
+    return d ? { delta: d, base: pc.suggested_delta_basis, repere: notice && notice.frame_check ? { hub: notice.ref_frame } : null } : null;
   }
   // Correction appliquée depuis moins de 30 min (journal corrections.jsonl de la Station).
   function recente(st, id) {
@@ -451,8 +455,12 @@
     if (fen === "correction" || fen === "corr-attente") {
       var q = "<p>" + esc(t.corrQuestion(t.corrM(corr.delta), corr.chaine)) + "</p><p>" + esc(t.corrAide) + "</p>";
       if (Math.hypot.apply(null, corr.delta) > 0.30) { q += "<p>" + esc(AvisStation.tx("avis", lg)("corr_grand")) + "</p>"; }
+      if (corr.repere) {
+        q += "<p>" + esc(t.corrRepere(corr.repere.hub, corr.repere.station)) + '</p><label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:14px"><input type="checkbox" data-corr-repere' +
+          (corr.verifie ? " checked" : "") + (fen === "corr-attente" ? " disabled" : "") + "><span>" + esc(t.corrRepereOui) + "</span></label>";
+      }
       var oui = fen === "corr-attente" ? E.btn(t.corrEnCours, "retry", "solid", "var(--ink)", " data-corr-oui disabled")
-        : E.btn(t.corrBouton, "check", "solid", "var(--ink)", " data-corr-oui");
+        : E.btn(t.corrBouton, "check", "solid", "var(--ink)", " data-corr-oui" + (corr.repere && !corr.verifie ? " disabled" : ""));
       return E.fenetre(t.corrTitre, q, E.btn(t.annuler, null, "ghost", null, " data-fermer") + oui);
     }
     if (fen === "corr-resultat") {
@@ -499,12 +507,14 @@
     var ask = v.querySelector("[data-ask]");
     if (ask) { ask.focus(); ask.onclick = function () { fen = "moyenne"; saisie.motif = "antenna_moved"; montrer(main, d, o); }; }
     var oui = v.querySelector("[data-corr-oui]");
+    var rep = v.querySelector("[data-corr-repere]");
+    if (rep && fen === "correction") { rep.addEventListener("change", function () { corr.verifie = rep.checked; oui.disabled = !rep.checked; }); }
     if (oui && fen === "correction") {
       oui.addEventListener("click", function () {
         fen = "corr-attente";
         montrer(main, d, o);
         var lg = o.langue(), t = T[lg];
-        o.api("/api/correction/apply", { methode: "POST", corps: { pipeline: corr.chaine, delta_enu_m: corr.delta } }).then(function (r) {
+        o.api("/api/correction/apply", { methode: "POST", corps: corr.repere ? { pipeline: corr.chaine, delta_enu_m: corr.delta, frame_checked: true } : { pipeline: corr.chaine, delta_enu_m: corr.delta } }).then(function (r) {
           corr.ok = true; corr.texte = t.corrOk(r && r.declaration_id);
         }, function (e) {
           corr.ok = false;
@@ -538,7 +548,7 @@
         });
       });
     }
-    var focus = v.querySelector("#moy-motif:not([disabled]), [data-confirmer]:not([disabled]), [data-corr-oui]:not([disabled]), [data-fermer]");
+    var focus = v.querySelector("#moy-motif:not([disabled]), [data-confirmer]:not([disabled]), [data-corr-oui]:not([disabled]), [data-corr-repere], [data-fermer]");
     if (focus) { focus.focus(); }
   }
 
@@ -581,7 +591,8 @@
       bc.addEventListener("click", function () {
         var id = bc.getAttribute("data-corriger"), sug = suggestion(d.status || {}, id);
         if (!sug) { o.rafraichir(); return; }
-        corr = { chaine: id, delta: sug.delta, ok: false, texte: "" };
+        var decl = ((((d.page || {}).position || {}).pipelines || []).find(function (x) { return x.id === id; }) || {}).frame;
+        corr = { chaine: id, delta: sug.delta, ok: false, texte: "", repere: sug.repere && { hub: sug.repere.hub, station: decl }, verifie: false };
         fen = "correction";
         montrer(main, d, o);
       });
