@@ -9,6 +9,7 @@
  * Le service (chargement par `mode::load`, API locale sur libevent) ; les arguments, les
  * commandes hors service et l'assistant de mise en route sont dans station-cli (st_cli_main). */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +35,7 @@
 #include "station/st_hub.h"
 #include "station/st_hub_run.h"
 #include "station/st_restauration.h"
+#include "station/st_secours.h"
 #include "station/st_netc.h"
 #include "station/st_notify.h"
 #include "station/st_manualupd.h"
@@ -146,6 +148,40 @@ static sj *flux_report(void *arg, uint64_t hours)
     return st_fluxhist_report(arg, st_now_ms(), hours, signal_of, nullptr);
 }
 
+/* Une mise à jour attend sa confirmation (st_update.h). */
+static bool version_a_l_essai(const char *upd)
+{
+    sj *pend = nullptr, *rb = nullptr;
+    st_upd_start_state(upd, nullptr, &pend, &rb);
+    bool oui = pend != nullptr;
+    sj_free(pend);
+    sj_free(rb);
+    return oui;
+}
+
+/* station.toml corrigé à la main, ou refus qui tenait à l'heure : relance avec lui. */
+typedef struct {
+    const char *path, *upd;
+    restart_t *r;
+    struct event *ev;
+} reparation_t;
+
+static void relire_configuration(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    const reparation_t *p = arg;
+    if (st_secours_repare(p->path, p->upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE))
+        st_sd_exit(p->r->base, p->r->state_dir, ST_EXIT_RESTART, "station.toml de nouveau accepté");
+}
+
+static void garder_configuration(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_secours_retenir(((const reparation_t *)arg)->path);
+}
+
 static int serve(const char *path)
 {
     char *dir = nullptr;
@@ -161,23 +197,29 @@ static int serve(const char *path)
     if (g_master && (g_source == ST_PROV_NOM || g_source == ST_PROV_SERVICE))
         st_log("info", "station_core", "ancienne installation Master reconnue (%s) : réglages et fonctions gardés",
                st_prov_source_text(g_source));
-    st_valid v = st_mode_load(path, upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE /* provenance seulement */, &cfg, &e);
-    if (v != ST_VALID_OK) {
-        if (v == ST_VALID_TRANCHE2)
-            fprintf(stderr, "Error: validation de la section [hub] (historique de clés) pas encore portée en C\n");
-        else
-            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+    st_secours_mode secours;
+    bool pret = st_secours_charger(path, upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE /* provenance seulement */, &cfg, &secours, &e);
+    if (secours != ST_SECOURS_NON) fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+    /* Une nouvelle version à l'essai qui refuse les réglages rend la main : le lanceur remet la précédente. */
+    if (!pret || (secours != ST_SECOURS_NON && version_a_l_essai(upd))) {
+        if (pret) st_config_free(&cfg);
+        st_secours_clear();
         ge_ds_free(&e);
         free(dir);
-        return v == ST_VALID_TRANCHE2 ? 2 : 1;
+        return 1;
     }
+    if (secours == ST_SECOURS_BONNE)
+        fprintf(stderr, "WARN démarrage avec la dernière configuration bonne ; ouvrez la page pour réparer\n");
+    else if (secours == ST_SECOURS_REPARATION)
+        fprintf(stderr, "WARN aucune configuration utilisable : la page seule s'ouvre, pour réparer\n");
+    e.len = 0;
     ge_ds conflict = {0};
     if (st_serial_conflict(nullptr, &cfg, &conflict) && conflict.s)
         fprintf(stderr, "WARN %s\n", conflict.s);
     ge_ds_free(&conflict);
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
-    if (pending_receiver_job(upd, dir, &cfg)) {
+    if (secours == ST_SECOURS_NON && pending_receiver_job(upd, dir, &cfg)) {
         st_log("warn", "station_core", "arrêt demandé avant l'ouverture des entrées : la Station s'arrête");
         st_config_free(&cfg);
         ge_ds_free(&e);
@@ -244,7 +286,7 @@ static int serve(const char *path)
                 sj_free(pend);
         }
         /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
-        hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
+        if (secours == ST_SECOURS_NON) hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
         if (chaines) st_api_set_recording_days(api, st_chaines_recording_days, chaines);
         if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
         if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
@@ -308,8 +350,26 @@ static int serve(const char *path)
                 fprintf(stderr, "hub : mémoire épuisée\n");
         }
         if (links) st_shared_set_hub_links(shared, links, cfg.n_hub);
-        if (st_api_listen(api, cfg.listen ? cfg.listen : "0.0.0.0:8080", &e) == 0) {
+        const char *listen = cfg.listen ? cfg.listen : "0.0.0.0:8080";
+        bool ouverte = st_api_listen(api, listen, &e) == 0;
+        int cause = errno;
+        if (ouverte) {
             st_log("info", "station_core", "%s %s : interface sur http://%s", edition_name(), VERSION, cfg.listen);
+        } else {
+            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+        }
+        if (!ouverte && !version_a_l_essai(upd)) {
+            st_api_listen_secours(api, listen, strerror(cause), cause == EADDRINUSE);
+            ouverte = true;
+        }
+        reparation_t rep = {path, upd, &restart, nullptr};
+        /* Configuration refusée : relue toutes les 30 s. Acceptée : gardée après une minute de marche. */
+        struct timeval tv = {secours != ST_SECOURS_NON ? 30 : 60, 0};
+        rep.ev = secours != ST_SECOURS_NON ? event_new(base, -1, EV_PERSIST, relire_configuration, &rep)
+                 : ouverte                 ? evtimer_new(base, garder_configuration, &rep)
+                                           : nullptr;
+        if (rep.ev) (void)event_add(rep.ev, &tv);
+        if (ouverte) {
             /* Agent SNMP en lecture seule (facultatif) : une erreur est journalisée, le service continue. */
             st_snmp_agent *snmp = nullptr;
             if (cfg.has_snmp) {
@@ -325,9 +385,8 @@ static int serve(const char *path)
             st_snmp_agent_free(snmp);
             /* `lifecycle::exit(code, …)` demandé (détection à chaud ou relance depuis la page) : son code. */
             rc = st_sd_exit_code();
-        } else {
-            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
         }
+        if (rep.ev) event_free(rep.ev);
     }
     if (si) event_free(si);
     if (st) event_free(st);
@@ -355,6 +414,7 @@ static int serve(const char *path)
     if (base) event_base_free(base);
     st_netc_cleanup();
     st_config_free(&cfg);
+    st_secours_clear();
     ge_ds_free(&e);
     free(dir);
     return rc;

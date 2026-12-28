@@ -398,6 +398,71 @@ var Vigie = (function () {
     for (var i = 0; i < b.length; i++) { if (!b[i].hidden) { return b[i]; } }
     return null;
   }
+  // ---- Configuration refusée ou page ouverte ailleurs (/api/status, « rescue ») : dit en tête de chaque
+  // page, avec les copies à remettre pour une personne autorisée.
+  var SECOURS = {
+    fr: { aria: "Réglages à réparer", bonne: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". La diffusion continue."; },
+      reparation: "Aucune configuration utilisable. Rien n'est diffusé tant que les réglages ne sont pas réparés.",
+      raisons: { syntaxe: "écriture incorrecte", reglage: "réglage inconnu ou valeur inattendue", valeurs: "réglages refusés", illisible: "fichier illisible (droits, lien ou carte abîmée)", absent: "fichier absent" },
+      titre: function (f, l) { return f + (l ? ", ligne " + l : ""); },
+      faire: "Remettez une copie ci-dessous, ou corrigez le fichier : la Station le relit toutes les 30 secondes. Le fichier refusé est gardé à côté.",
+      derniere: "Dernière configuration bonne", copie: "Copie", du: " du ", recepteurs: function (n) { return n + (n > 1 ? " récepteurs" : " récepteur"); },
+      remettre: "Remettre", question: "Remettre cette configuration ?", detail: function (q) { return "La configuration du " + q + " remplace le fichier refusé, puis la Station redémarre."; },
+      aucune: "Aucune copie utilisable n'est gardée. Corrigez le fichier sur la machine, ou restaurez une sauvegarde.", connexion: "Se connecter pour réparer",
+      page: function (a, o, c) { return "La page ne peut pas s'ouvrir sur " + a + " (" + c + "). Elle est ouverte sur " + o + " en attendant et la diffusion continue. Libérez ce port ou changez l'adresse de la page."; },
+      echec: "La configuration n'a pas été remise." },
+    en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
+      reparation: "No usable configuration. Nothing is broadcast until the settings are repaired.",
+      raisons: { syntaxe: "incorrect syntax", reglage: "unknown setting or unexpected value", valeurs: "settings refused", illisible: "unreadable file (permissions, link or damaged card)", absent: "missing file" },
+      titre: function (f, l) { return f + (l ? ", line " + l : ""); },
+      faire: "Put back a copy below, or correct the file: the Station reads it again every 30 seconds. The refused file is kept next to it.",
+      derniere: "Last good configuration", copie: "Copy", du: " from ", recepteurs: function (n) { return n + (n === 1 ? " receiver" : " receivers"); },
+      remettre: "Put back", question: "Put this configuration back?", detail: function (q) { return "The configuration from " + q + " replaces the refused file, then the Station restarts."; },
+      aucune: "No usable copy is kept. Correct the file on the machine, or restore a backup.", connexion: "Sign in to repair",
+      page: function (a, o, c) { return "The page cannot open on " + a + " (" + c + "). Meanwhile it is open on " + o + " and broadcasting continues. Free that port or change the page address."; },
+      echec: "The configuration was not put back." }
+  };
+  function quand(iso, lg) {
+    var t = Date.parse(iso);
+    return isNaN(t) ? "—" : new Date(t).toLocaleString(lg === "en" ? "en-GB" : "fr-FR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  function secours(lg) {
+    var st = (etat.donnees && etat.donnees.status) || {}, x = st.rescue, t = SECOURS[lg], h = "";
+    if (!x || typeof x !== "object") { return ""; }
+    var p = function (s, id) { return '<p style="margin:0;font-size:14px;line-height:1.55"' + (id ? " " + id : "") + ">" + esc(s) + "</p>"; };
+    var c = x.config, b = "min-height:44px;padding:0 18px;border-radius:10px;font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
+    if (c) {
+      h += '<h2 style="margin:0;font-size:17px">' + esc(t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") + (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "")) + "</h2>" +
+        (c.detail ? p(c.detail) : "") + p(c.mode === "derniere_bonne" ? t.bonne(quand(c.date_utc, lg)) : t.reparation);
+      var l = Array.isArray(c.copies) ? c.copies : [];
+      if (!st.logged_in) { h += '<div><a href="' + esc(connexion()) + '">' + esc(t.connexion) + "</a></div>"; }
+      else if (!l.length) { h += p(t.aucune); }
+      else {
+        h += p(t.faire) + '<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px">' + l.map(function (y) {
+          var nom = (y.name === "derniere-bonne" ? t.derniere : t.copie) + t.du + quand(y.date_utc, lg);
+          return '<li style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px"><span>' + esc(nom + " · " + t.recepteurs(y.pipelines)) +
+            '</span><button type="button" style="' + b + '" data-remettre="' + esc(y.name) + '" data-date="' + esc(y.date_utc) + '" aria-label="' + esc(t.remettre + " : " + nom) + '">' + esc(t.remettre) + "</button></li>";
+        }).join("") + "</ul>" + '<p role="alert" data-remettre-echec style="margin:0;font-size:14px" hidden></p>';
+      }
+    }
+    if (x.page && x.page.open) { h += p(t.page(x.page.asked, x.page.open, x.page.cause || "—"), "data-page-ailleurs"); }
+    return h && '<section data-secours aria-label="' + esc(t.aria) + '" style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding:18px;border-radius:12px;overflow-wrap:anywhere;' +
+      'background:color-mix(in srgb,var(--err) 8%,transparent);border:1px solid color-mix(in srgb,var(--err) 40%,transparent)">' + h + "</section>\n";
+  }
+  function brancherSecours(main, lg) {
+    main.querySelectorAll("[data-remettre]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = SECOURS[lg];
+        confirmer(main, t.question, t.detail(quand(b.getAttribute("data-date"), lg)), t.remettre, function () {
+          api("/api/rescue", { methode: "POST", corps: { copy: b.getAttribute("data-remettre") } }).then(function () { charger(); }, function (e) {
+            var m = main.querySelector("[data-remettre-echec]");
+            if (m) { m.hidden = false; m.textContent = t.echec + (e && e.message ? " " + e.message : ""); }
+          });
+        });
+      });
+    });
+  }
+
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
     heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
     critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, relance: relance, recu: function () { return etat.recu; },
@@ -434,7 +499,7 @@ var Vigie = (function () {
         }
       }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
-        '<main class="main wrap">\n' + contenu + "\n</main>";
+        '<main class="main wrap">\n' + secours(lg) + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
       accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;
@@ -455,6 +520,7 @@ var Vigie = (function () {
     // avant les nouveaux, comme si la page était neuve (sinon un bouton gardé aurait deux écouteurs).
     brancherTout(vis, function () {
       brancher(vis, lg);
+      brancherSecours(vis.querySelector("main"), lg);
       if (typeof VigieVue !== "undefined") VigieVue.brancher(vis.querySelector("main"), outils);
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });

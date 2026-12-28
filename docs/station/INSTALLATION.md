@@ -310,7 +310,28 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
   dimanche, vers 0 h UTC), les éphémérides ne disent pas la semaine avec certitude : un démarrage à ce moment peut
   attendre jusqu'à 6 heures environ, avec la sortie en erreur, puis tout est publié à la bonne date.
 
-## 4. Mettre à jour, désinstaller
+## 4. Si les réglages sont refusés
+
+Après une minute de marche, la Station garde une copie de `station.toml`, sa dernière configuration bonne. Si
+le fichier est ensuite refusé, absent ou illisible, elle démarre avec cette copie et continue de diffuser.
+Un encadré en tête de chaque page donne la raison, avec le numéro de la ligne quand il est connu, et propose
+les copies encore valables :
+
+- **Remettre** remplace le fichier refusé par la copie choisie et redémarre la Station. Le fichier refusé est
+  gardé à côté, sous le nom `station.toml.refusee-<date>` ;
+- vous pouvez aussi corriger le fichier sur la machine. La Station le relit toutes les 30 secondes et
+  redémarre dès qu'il est accepté.
+
+Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
+canaux choisis. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre. Si l'adresse de la page est
+elle aussi illisible, la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`.
+
+Si le port de la page est déjà pris, la page s'ouvre sur le premier port libre parmi les neuf suivants (par
+exemple 8081) et revient à sa place dès que possible. Si l'adresse demandée n'existe pas sur la machine, la
+page attend qu'elle revienne. La diffusion continue dans les deux cas. `sudo journalctl -u rtkc-station`
+donne l'adresse et la raison.
+
+## 5. Mettre à jour, désinstaller
 
 - Mise à jour : relancer `sudo bash install.sh` (avec `--version X.Y.Z-rc.N` tant qu'il n'y a pas
   de version définitive), **sans `--replace-rtkbase`** même si la station a
@@ -319,7 +340,7 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 
-## 5. Publication des binaires (mainteneurs)
+## 6. Publication des binaires (mainteneurs)
 
 La marche à suivre est dans [`docs/publication.md`](../publication.md). En bref : une étiquette
 `vX.Y.Z` (ou `vX.Y.Z-rc.N` pour une version candidate) lance le flux
@@ -339,7 +360,7 @@ version plus ancienne. Ce téléchargement n'a pas encore été essayé contre u
 publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`) ou par
 `--from-source`.
 
-## 6. Notes de migration d'une installation particulière
+## 7. Notes de migration d'une installation particulière
 
 Les notes qui suivent la migration d'une installation particulière décrivent un réseau, pas le
 logiciel : elles restent dans le dépôt du hub, dossier `docs/station/`.

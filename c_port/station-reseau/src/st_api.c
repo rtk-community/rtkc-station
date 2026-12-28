@@ -60,6 +60,7 @@
 #include "../../station-diag/src/sd_diag_int.h"
 #include "../../station-diag/src/sd_util.h"
 #include "station/st_sd.h"
+#include "station/st_secours.h"
 #include "station/st_maint.h"
 #include "station/st_manualupd.h"
 #include "station/st_update.h"
@@ -100,6 +101,9 @@ struct st_api {
     st_qc *qc;          /* contrôles RINEX : le premier tourne, les autres attendent */
     struct event *mon_timer;
     char *config_path, *dir;
+    char *demandee; /* adresse de la page réessayée (st_api_listen_secours) */
+    struct event *reouverture;
+    struct evhttp_bound_socket *provisoire;
     st_edition edition;
     st_login *login;
     bool local_password;
@@ -1139,6 +1143,8 @@ static void status(ctx_t *c, st_resp *out)
         sj_free(prefs);sj_free(refs);sj_free(view);
     }
     if(ok)st_online_notice(c->a->online,s);
+    sj *secours = ok ? st_secours_json(autorise(c)) : nullptr;
+    if (secours) ok = sj_set(s, "rescue", secours);
     sj *cap = ok ? st_shared_capacity(c->a->shared, s, st_mono_ns()) : nullptr;
     if (ok && cap && sj_set(s, "capacity", cap)) {
         json_resp(out, 200, s);
@@ -3275,7 +3281,38 @@ static void antennes_reglages(ctx_t *c, st_resp *out);
 static void antennes_maj(ctx_t *c, st_resp *out);
 
 #define NP not_ported
+/* POST /api/rescue {"copy": nom} : remettre une copie valable à la place du fichier refusé, puis relancer. */
+static void rescue_post(ctx_t *c, st_resp *out)
+{
+    static const sf_field F[] = {{"copy", SF_STRING, false}};
+    sf_value b[1];
+    if (!json_extract(c->r, "RescueRequest", F, 1, b, out)) return;
+    st_api *a = c->a;
+    ge_ds e = {0};
+    const char *base = st_sd_state_dir(a->sd);
+    char *copie = st_strndup(b[0].s, b[0].sn);
+    if (need_login(c, out)) {
+        /* réponse déjà donnée */
+    } else if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+        /* réponse déjà donnée */
+    } else if (!copie || !st_secours_remettre(a->config_path, base, edition_mode_of(a), copie, &e)) {
+        st_write_permit_release();
+        err(out, 409, "rescue_refused", e.s ? e.s : "mémoire épuisée", false);
+    } else {
+        restart_later(a, "configuration remise depuis une copie");
+        sj *o = sj_obj();
+        if (o && sj_set(o, "restored", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
+            json_resp(out, 202, o);
+        else
+            sj_free(o);
+    }
+    free(copie);
+    ge_ds_free(&e);
+    st_serde_values_free(b, 1);
+}
+
 static const route_t ROUTES[] = {
+    {"/api/rescue", nullptr, rescue_post, nullptr, "POST"},
     {"/api/vigie/demarrage/masquer", nullptr, masquer_demarrage, nullptr, "POST"},
     {"/api/vigie", vigie_identity, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/access", vigie_access, nullptr, nullptr, "GET,HEAD"},
@@ -3864,6 +3901,13 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     st_mon_cond *pc = nullptr;
     size_t npc = 0;
     if (!st_sd_pilier_conditions(a->sd, clocks.wall_ms, &pc, &npc)) npc = 0;
+    /* Configuration refusée, page ouverte ailleurs (st_secours.h) : parmi les conditions aussi. */
+    st_secours_cond sc[2];
+    size_t nsc = st_secours_conditions(sc);
+    st_mon_cond *plus = nsc ? realloc(pc, (npc + nsc) * sizeof *pc) : nullptr;
+    if (plus) pc = plus;
+    for (size_t k = 0; plus && k < nsc; k++)
+        pc[npc++] = (st_mon_cond){.key = st_strdup(sc[k].key), .level = sc[k].level, .message = st_strdup(sc[k].message)};
     st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;
@@ -3905,6 +3949,29 @@ static void vigie_tick(evutil_socket_t fd, short what, void *arg)
     etat_references_releve(a, now); /* Vigie, groupe « état » : une fois, au premier relevé */
 }
 
+static bool adresse_ecoute(const char *listen, char host[256], unsigned long *port, ge_ds *err)
+{
+    const char *colon = strrchr(listen, ':');
+    if (!colon || (size_t)(colon - listen) >= 256) {
+        st_ds_printf(err, "écoute de l'API locale sur %s: adresse illisible", listen);
+        return false;
+    }
+    size_t hn = (size_t)(colon - listen);
+    memcpy(host, listen, hn);
+    host[hn] = 0;
+    if (hn >= 2 && host[0] == '[' && host[hn - 1] == ']') {
+        memmove(host, host + 1, hn - 2);
+        host[hn - 2] = 0;
+    }
+    char *end;
+    *port = strtoul(colon + 1, &end, 10);
+    if (*end || *port > 65535) {
+        st_ds_printf(err, "écoute de l'API locale sur %s: port illisible", listen);
+        return false;
+    }
+    return true;
+}
+
 int st_api_listen(st_api *a, const char *listen, ge_ds *err)
 {
     /* Surveillance : un relevé tout de suite (base des débits), puis toutes les 10 s. */
@@ -3923,24 +3990,8 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
         return -1;
     }
     char host[256];
-    const char *colon = strrchr(listen, ':');
-    if (!colon || (size_t)(colon - listen) >= sizeof host) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: adresse illisible", listen);
-        return -1;
-    }
-    size_t hn = (size_t)(colon - listen);
-    memcpy(host, listen, hn);
-    host[hn] = 0;
-    if (hn >= 2 && host[0] == '[' && host[hn - 1] == ']') {
-        memmove(host, host + 1, hn - 2);
-        host[hn - 2] = 0;
-    }
-    char *end;
-    unsigned long port = strtoul(colon + 1, &end, 10);
-    if (*end || port > 65535) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: port illisible", listen);
-        return -1;
-    }
+    unsigned long port;
+    if (!adresse_ecoute(listen, host, &port, err)) return -1;
     a->http = evhttp_new(a->base);
     if (!a->http) {
         ge_ds_cat(err, "evhttp_new");
@@ -3957,11 +4008,54 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
     evhttp_set_gencb(a->http, on_request, a);
     struct evhttp_bound_socket *s = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port);
     if (!s) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: %s", listen, strerror(errno));
+        int e = errno;
+        st_ds_printf(err, "écoute de l'API locale sur %s: %s", listen, strerror(e));
+        errno = e;
         return -1;
     }
     st_cnxs_ecoute(a->cnx, s);
     return 0;
+}
+
+static void reouvrir(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_api *a = arg;
+    char host[256];
+    unsigned long port;
+    ge_ds e = {0};
+    struct evhttp_bound_socket *s = nullptr;
+    if (adresse_ecoute(a->demandee, host, &port, &e)) s = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port);
+    ge_ds_free(&e);
+    if (!s) return;
+    st_cnxs_ecoute(a->cnx, s);
+    if (a->provisoire) evhttp_del_accept_socket(a->http, a->provisoire);
+    a->provisoire = nullptr;
+    evtimer_del(a->reouverture);
+    st_secours_page(nullptr, nullptr, nullptr);
+    st_log("info", "station_core", "interface de nouveau sur http://%s", a->demandee);
+}
+
+void st_api_listen_secours(st_api *a, const char *listen, const char *cause, bool occupe)
+{
+    char host[256], ouverte[300];
+    unsigned long port;
+    ge_ds e = {0};
+    if (!a->http || !a->cnx) return;
+    a->demandee = st_strdup(listen);
+    a->reouverture = event_new(a->base, -1, EV_PERSIST, reouvrir, a);
+    struct timeval tv = {10, 0};
+    if (!a->demandee || !a->reouverture || event_add(a->reouverture, &tv)) return;
+    if (occupe && adresse_ecoute(listen, host, &port, &e))
+        for (unsigned long k = port + 1; k <= port + 9 && k <= 65535 && !a->provisoire; k++) {
+            a->provisoire = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)k);
+            if (a->provisoire) snprintf(ouverte, sizeof ouverte, strchr(host, ':') ? "[%s]:%lu" : "%s:%lu", host, k);
+        }
+    ge_ds_free(&e);
+    if (a->provisoire) st_cnxs_ecoute(a->cnx, a->provisoire);
+    st_secours_page(listen, a->provisoire ? ouverte : nullptr, cause);
+    if (a->provisoire) fprintf(stderr, "WARN interface sur http://%s en attendant que %s se libère\n", ouverte, listen);
 }
 
 const st_mon_state *st_api_monitor(const st_api *a) { return a->mon; }
@@ -4023,6 +4117,8 @@ void st_api_free(st_api *a)
     for (size_t i = 0; i < a->n_declared; i++) free(a->declared[i]);
     free(a->declared);
     free(a->config_path);
+    free(a->demandee);
+    if (a->reouverture) event_free(a->reouverture);
     free(a->dir);
     free(a);
 }

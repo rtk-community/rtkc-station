@@ -30,6 +30,9 @@ typedef struct st_shared st_shared;
                                  st_edition edition, st_shared *shared);
 /* Écoute sur `listen` (« hôte:port », IPv4 ou [IPv6]) : 0, ou -1 et err. */
 [[nodiscard]] int st_api_listen(st_api *a, const char *listen, ge_ds *err);
+/* Page qui n'a pas pu s'ouvrir (échec de st_api_listen) : la diffusion continue, l'adresse demandée est
+ * réessayée toutes les dix secondes. Port déjà pris : la page s'ouvre en attendant sur l'un des neuf suivants. */
+void st_api_listen_secours(st_api *a, const char *listen, const char *cause, bool occupe);
 /* Arrêt du programme (propre au C) : la page n'écoute plus et ses connexions sont fermées ; l'API
  * reste utilisable par les tâches qui finissent, jusqu'à st_api_free. */
 void st_api_close(st_api *a);

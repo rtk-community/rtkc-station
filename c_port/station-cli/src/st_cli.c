@@ -38,6 +38,7 @@
 #include "station/st_receivers.h"
 #include "station/st_rtkbase.h"
 #include "station/st_rxlogin.h"
+#include "station/st_secours.h"
 #include "station/st_valid.h"
 #include "station/st_system.h"
 #include "station/st_snmp.h"
@@ -1324,6 +1325,7 @@ out:
 static int initialiser_si_absente(const char *config, st_err *e)
 {
     struct stat sb;
+    if (st_secours_existe(config)) return 0; /* fichier perdu ou abîmé : serve démarre avec sa copie */
     if (stat(config, &sb) == 0) {
         if (S_ISREG(sb.st_mode)) return 0; /* lecture et validation dans serve */
         st_err_set(e, "%s : la configuration doit être un fichier ordinaire", config);
