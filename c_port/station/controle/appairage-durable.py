@@ -930,6 +930,26 @@ def abandon(b):
     oubliee("not_withdrawn", n + 1)
 
 
+def port_des_stations(b):
+    """Adresse d'un service sans HTTPS ou sans réponse : le message parle aussi du port."""
+    class Page(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    page = b.pile.enter_context(http.server.ThreadingHTTPServer((IP, 0), Page))
+    threading.Thread(target=page.serve_forever, daemon=True).start()
+    b.pile.callback(page.shutdown)
+    for port in (page.server_port, 1):
+        rep = b.debut(url=f"{IP}:{port}")
+        assert (rep["state"], rep["message_code"]) == ("waiting", "unreachable"), rep
+        assert "Hub injoignable" in rep["message"] and "port HTTPS des Stations" in rep["message"], rep
+        b.annuler()
+    # Une panne après l'accord ne met pas l'adresse en cause.
+    b.etat, b.faute = "accepted", "perte"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("confirming", "retry"), rep
+
+
 def horloge(b):
     b.avancer(7200)
     b.env["ST_HORLOGE_ETAT"] = "non"
@@ -984,7 +1004,7 @@ if __name__ == "__main__":
     for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge,
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
-                renommage_en_attente, refus_apres_401, messages_reponse, abandon, confirmation_inconnue, stockage_interrompu,
+                renommage_en_attente, refus_apres_401, messages_reponse, abandon, port_des_stations, confirmation_inconnue, stockage_interrompu,
                 reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
                 heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:

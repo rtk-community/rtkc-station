@@ -957,6 +957,14 @@ async function pageAppairage(nav, st) {
   await pr.setViewportSize({ width: 1440, height: 900 });
   await b.locator('[data-ra="annuler"]').first().click();
   await pr.waitForTimeout(800);
+  // Port d'un service sans HTTPS (celui de la Station) : le message parle aussi du port.
+  b = await aller(pr, st, 'reglages-appairage.html');
+  await saisir(b, '[data-k="ap:host"]', new URL(st.url).host);
+  await b.locator('[data-ra="relier"]').click();
+  await b.getByText(/^Hub injoignable\..*port HTTPS des Stations\.$/).waitFor({ timeout: 15000 });
+  ok(true, 'Appairage : hub injoignable, vérifier aussi le port HTTPS des Stations');
+  await b.locator('[data-ra="annuler"]').first().click();
+  await b.locator('[data-ra="relier"]').waitFor({ timeout: 8000 });
   // Réponse pour une autre demande : message sur l'identité, puis abandon annoncé sans échange avec le hub.
   hub.etat = 'pending'; hub.motif = null; hub.autreDemande = true;
   b = await aller(pr, st, 'reglages-appairage.html');

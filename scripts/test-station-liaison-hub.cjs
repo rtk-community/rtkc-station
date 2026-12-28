@@ -208,6 +208,7 @@ test("Attente et erreur localisées sans traduire le motif de l'administrateur",
   for (const [state, message_code, mots] of [
     ["waiting", "receiver_absent", /receiver.*disconnected/i],
     ["waiting", "clock", /clock/i],
+    ["waiting", "unreachable", /unreachable.*HTTPS port for Stations/i],
     ["waiting", "serial_wait", /serial number/i],
     ["waiting", "interrupted", /interrupted/i],
     ["error", "confirmation_failed", /rejected the confirmation.*administrator/i],
@@ -222,6 +223,9 @@ test("Attente et erreur localisées sans traduire le motif de l'administrateur",
   }
   const p = vue({ flow: { ...auto, state: "waiting", message_code: "receiver_absent" } });
   contient(p.html(), "Récepteur débranché, la demande reprendra à son retour.");
+  const port = vue({ flow: { ...auto, state: "waiting", message_code: "unreachable" } });
+  contient(port.html(), "Hub injoignable");
+  contient(port.html(), "le port HTTPS des Stations");
   const q = vue({ lg: "en", flow: auto });
   contient(q.html(), "refus du banc");
   const erreur = vue({ flow: { state: "error", message_code: "settings_conflict", url: ancien, pipelines: ["A"] } });

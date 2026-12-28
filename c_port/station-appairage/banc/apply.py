@@ -719,6 +719,7 @@ URL_HUB = 'https://127.0.0.1:<port>'
 URL_ABSENTE = 'https://127.0.0.1:1'
 DECISION = {'decided_at': None, 'decided_by': 'admin', 'message': None, 'reason': 'base connue'}
 INDISPONIBLE = 'Hub injoignable. La Station réessaiera automatiquement.'
+INJOIGNABLE = INDISPONIBLE + ' Vérifiez aussi l’adresse et le port HTTPS des Stations.'
 DEMANDE_VIDE = 'cocher au moins un récepteur branché'
 
 
@@ -872,7 +873,7 @@ def verifier_absent(st):
     """Le service mémorise l'adresse correcte avant de contacter le hub,
     même injoignable. L'abandon doit rendre la main sans nouvel envoi."""
     rep = st.http('POST', '/api/pairing/start', json.dumps(dict(url=URL_ABSENTE, pipelines=['base'])).encode())
-    comparer('hub absent, récepteur indiqué', etat_liaison('waiting', INDISPONIBLE, url=URL_ABSENTE),
+    comparer('hub absent, récepteur indiqué', etat_liaison('waiting', INJOIGNABLE, url=URL_ABSENTE, code='unreachable'),
              (rep[0], rep[1], json.loads(rep[2])))
     rep = st.http('POST', '/api/pairing/cancel', b'{}')
     comparer('abandon du hub absent', etat_liaison('cancelled', 'Demande annulée.', url=URL_ABSENTE),

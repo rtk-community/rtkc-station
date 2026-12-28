@@ -22,6 +22,10 @@ la diffusion après son redémarrage, même si la position n’est pas encore d�
 
 ## Quand la liaison attend
 
+Si la page indique que le hub est injoignable, vérifiez aussi l’adresse et le port.
+La Station se relie au port HTTPS des Stations, différent de celui de la page
+d’administration du hub.
+
 Si un récepteur est débranché, la demande reprend à son retour. Si la Station
 connaît déjà son numéro de série, elle attend jusqu’à trois minutes après l’accord
 pour le relire dans une trame RTCM 1033. Un numéro différent arrête la liaison.

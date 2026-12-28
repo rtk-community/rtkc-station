@@ -349,8 +349,11 @@ static st_pair_result failure(st_pair_session *s, const st_http_result *r, const
         return ST_PAIR_STOP;
     }
     if (r->kind == ST_HTTP_REQUEST || r->status >= 500) {
-        s->problem = "retry";
-        *why = "Hub injoignable. La Station réessaiera automatiquement.";
+        /* Au premier contact, l’adresse saisie peut mener au port d’un autre service. */
+        bool address = s->op == ST_OPEN && r->kind == ST_HTTP_REQUEST;
+        s->problem = address ? "unreachable" : "retry";
+        *why = address ? "Hub injoignable. La Station réessaiera automatiquement. Vérifiez aussi l’adresse et le port HTTPS des Stations."
+             : "Hub injoignable. La Station réessaiera automatiquement.";
         s->retry = 30;
         return ST_PAIR_LATER;
     }
