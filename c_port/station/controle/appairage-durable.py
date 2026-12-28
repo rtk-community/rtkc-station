@@ -230,6 +230,10 @@ class Banc:
             if self.faute == "retard":
                 self.faute = ""
                 return 409, {"error": "too_late"}
+            if self.faute == "autre_demande":
+                return 200, dict(code="0000-0000", state=self.etat)
+            if self.faute == "illisible":
+                return 200, dict(state=self.etat)
             return 200, dict(code=self.code, state=self.etat)
         if req.path == chemin + "/withdraw":
             self.retraits += 1
@@ -262,7 +266,7 @@ class Banc:
         if self.faute == "echue":
             self.faute, self.etat = "", "pending"
             return 200, dict(code=self.code, state="expired", decided_at=date(self.temps - 3610))
-        rep = dict(code=self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
+        rep = dict(code="0000-0000" if self.faute == "autre_suivi" else self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
         if self.etat == "accepted":
             base = dict(pipeline="base", mountpoint="BASE-2", token=self.jeton, source_user="banc", source_password=self.mot)
             bases = [dict(base, pipeline=x, mountpoint=x.upper()+"-2") for x in self.chaine]
@@ -835,6 +839,25 @@ def coupure(b):
     assert b.confirmations == [b.id] and b.ouvertures == 1
 
 
+def messages_reponse(b):
+    """Une réponse pour une autre demande et une réponse illisible n'ont pas le même message."""
+    b.faute = "autre_demande"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("error", "identity"), rep
+    b.annuler()
+    b.faute = "illisible"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("error", "bad_reply"), rep
+    b.annuler()
+    b.faute = ""
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "autre_suivi"
+    b.avancer(4)
+    rep = b.suivre()
+    assert (rep["state"], rep["message_code"]) == ("error", "identity"), rep
+    assert not b.confirmations
+
+
 def horloge(b):
     b.avancer(7200)
     b.env["ST_HORLOGE_ETAT"] = "non"
@@ -889,7 +912,7 @@ if __name__ == "__main__":
     for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge,
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
-                renommage_en_attente, refus_apres_401, confirmation_inconnue, stockage_interrompu,
+                renommage_en_attente, refus_apres_401, messages_reponse, confirmation_inconnue, stockage_interrompu,
                 reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
                 heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:

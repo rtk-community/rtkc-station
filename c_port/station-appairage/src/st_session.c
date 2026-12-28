@@ -380,10 +380,13 @@ static void received(void *arg, st_http_result *r)
         why = check_open(s, r, v);
         if (why) s->problem = "identity";
         if (why && s->ca) result = ST_PAIR_CA;
-    } else if (s->op == ST_REVEAL &&
-               (!same_field(v, "code", s->code) ||
-                !(same_field(v, "state", "pending") || same_field(v, "state", "accepted"))))
+    } else if (s->op == ST_REVEAL && !same_field(v, "code", s->code)) {
+        const char *p;
+        size_t n;
         why = "La réponse du hub ne correspond pas à cette Station.";
+        if (text_of(v, "code", &p, &n)) s->problem = "identity";
+    } else if (s->op == ST_REVEAL && !same_field(v, "state", "pending") && !same_field(v, "state", "accepted"))
+        why = "Réponse d’appairage illisible.";
     else if (s->op == ST_CONFIRM && !same_field(v, "state", "done"))
         why = "Confirmation non acquittée.";
     if (why && result == ST_PAIR_OK) result = ST_PAIR_STOP;

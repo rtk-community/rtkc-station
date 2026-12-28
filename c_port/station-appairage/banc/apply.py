@@ -762,7 +762,7 @@ REFUS_HUB = {
     'appairage-code': (
         erreur(502, 'hub_code_mismatch', "Le code renvoyé par le hub n'est pas celui de cette station : demande abandonnée par sécurité. Réessayer ; si cela se répète, un appareil s'intercale peut-être entre la station et le hub.",
                True, 'le code du hub ne correspond pas à cette Station'),
-        etat_liaison('error', 'La réponse du hub ne correspond pas à cette Station.')),
+        etat_liaison('error', 'La réponse du hub ne correspond pas à cette Station.', code='identity')),
 }
 REFUS_LOCAL = {
     0: (erreur(422, 'hub_address_missing', "adresse du hub manquante : l'indiquer, par exemple 192.0.2.8 ou hub.exemple.fr"),

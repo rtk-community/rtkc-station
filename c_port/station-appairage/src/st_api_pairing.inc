@@ -477,7 +477,10 @@ static void pair_follow(st_api *a, const sj *v)
     if (st_pair_read_reply(!s->legacy, v, s->code, s->ca, s->origin, &state, &decision, &accepted, &b, &why)) {
         if (why && !strcmp(why, "AC modifiée"))
             pair_stop(a, "ca_changed", "identity", "Autorité du hub modifiée. Vérifiez-la auprès de l’exploitant.");
-        else pair_stop(a, "error", "bad_reply", "La réponse du hub ne correspond pas à la demande.");
+        else {
+            bool other = why && !strcmp(why, "code d'appairage modifié");
+            pair_stop(a, "error", other ? "identity" : "bad_reply", "La réponse du hub ne correspond pas à la demande.");
+        }
         return;
     }
     sj_free(f->decision);
