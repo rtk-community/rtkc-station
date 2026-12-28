@@ -60,7 +60,7 @@ struct st_pairing_flow {
     st_later *reply;
     char *pipelines[16];
     size_t np;
-    bool replace, installed, automatic, restart, stopped, reset_trust, reopened, accepted;
+    bool replace, installed, automatic, restart, stopped, reset_trust, reopened, accepted, dropped;
     int64_t serial_until;
     char expected[65];
     char *name;
@@ -449,6 +449,25 @@ static void pair_forget(st_api *a)
     flow_free(f);
 }
 
+/* La Station oublie toujours la demande. Dire si le hub la garde. */
+static void pair_drop(st_api *a, st_pair_result rc)
+{
+    st_pairing_flow *f = a->flow;
+    if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN) /* retirée, déjà close ou inconnue du hub */
+        pair_status(f, "cancelled", "cancelled", "Demande annulée.");
+    else if (rc == ST_PAIR_READ)
+        pair_status(f, "cancelled", "already_accepted",
+                    "Demande oubliée par la Station. Le hub l’avait déjà acceptée. "
+                    "Demandez à son administrateur de vérifier la liaison.");
+    else {
+        fprintf(stderr, "Demande oubliée par la Station, non retirée du hub.\n");
+        pair_status(f, "cancelled", "not_withdrawn",
+                    "Demande oubliée par la Station, mais pas retirée du hub. Demandez à son administrateur "
+                    "de la refuser, sinon elle expirera dans sept jours au plus.");
+    }
+    pair_forget(a);
+}
+
 static void pair_done(st_api *a)
 {
     st_pairing_flow *f = a->flow;
@@ -552,15 +571,19 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         pair_reply(f);
         return;
     }
-    if (f->step == ST_WITHDRAW && f->stopped) {
-        if (rc != ST_PAIR_OK && rc != ST_PAIR_READ) fprintf(stderr, "Retrait de la demande non transmis au hub.\n");
+    if (f->step == ST_WITHDRAW && f->stopped && !f->dropped) {
+        if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN) {
+            /* Le hub n’a plus cette demande, l’abandon n’aura rien à lui retirer. */
+            s->id[0] = 0;
+            (void)pair_save(a);
+        } else if (rc != ST_PAIR_READ) fprintf(stderr, "Retrait de la demande non transmis au hub.\n");
         pair_reply(f);
         return;
     }
-    if (f->step == ST_WITHDRAW && rc != ST_PAIR_READ) {
-        if (rc != ST_PAIR_OK) fprintf(stderr, "Annulation non transmise au hub.\n");
-        pair_status(f, "cancelled", "cancelled", "Demande annulée.");
-        pair_forget(a);
+    /* Accord reçu pendant l’annulation d’une demande suivie : reprendre la lecture. Une demande
+     * déjà arrêtée est oubliée dans tous les cas. */
+    if (f->step == ST_WITHDRAW && (rc != ST_PAIR_READ || f->stopped)) {
+        pair_drop(a, rc);
         return;
     }
     if (rc == ST_PAIR_CLOCK || (rc == ST_PAIR_LATER && !st_pair_clock_ok())) {
@@ -768,6 +791,14 @@ static bool pair_list(st_pairing_flow *f, const sj *ids)
     return true;
 }
 
+static void pair_recover_id(st_pairing_flow *f, const sj *q)
+{
+    const char *id = pair_text(q, "id");
+    if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
+        strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id))
+        memcpy(f->session.id, id, strlen(id) + 1);
+}
+
 static void pair_recover(st_api *a)
 {
     const sj *q = sj_get(a->pair_book, "request");
@@ -794,13 +825,11 @@ static void pair_recover(st_api *a)
         /* La disparition de la clé ne rend pas les autres reçus illisibles.
          * Garder le diagnostic jusqu’à l’abandon ou au prochain clic explicite. */
         f->session.origin = st_strdup(url);
+        pair_recover_id(f, q);
         pair_stop(a, "error", "key_invalid", "Clé absente ou illisible. Les liaisons existantes sont conservées.");
         return;
     }
-    const char *id = pair_text(q, "id");
-    if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
-        strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id))
-        memcpy(f->session.id, id, strlen(id) + 1);
+    pair_recover_id(f, q);
     f->blocked = pair_time(q, "blocked");
     f->next = f->blocked;
     if (sj_get(q, "decision")) f->decision = sj_clone(sj_get(q, "decision"));
@@ -1001,6 +1030,13 @@ static void pairing_poll(ctx_t *c, st_resp *out)
     }
 }
 
+/* Rien à retirer : demande jamais numérotée, close par le hub, ou liaison déjà écrite. */
+static bool pair_closed(const st_pairing_flow *f)
+{
+    return !f->session.id[0] || f->installed || !strcmp(f->message_code, "confirmation_failed") ||
+           (f->stopped && (!strcmp(f->state, "refused") || !strcmp(f->state, "expired") || !strcmp(f->state, "cancelled")));
+}
+
 static void pairing_cancel(ctx_t *c, st_resp *out)
 {
     if (!pairing_action(c, out)) return;
@@ -1015,12 +1051,14 @@ static void pairing_cancel(ctx_t *c, st_resp *out)
             sj *link = sj_get_mut(sj_get_mut(a->pair_book, "links"), f->pipelines[j]);
             if (link) (void)sj_set(link, "halt", sj_bool(true));
         }
-        if (f->stopped || !f->session.id[0] || st_now_ms() < f->blocked) {
-            pair_status(f, "cancelled", "cancelled", "Demande annulée.");
-            pair_forget(a);
-        } else {
+        if (pair_closed(f)) pair_drop(a, ST_PAIR_OK);
+        else if (!strcmp(f->message_code, "identity") || st_now_ms() < f->blocked) pair_drop(a, ST_PAIR_STOP);
+        else {
+            /* Un seul envoi, cinq secondes au plus, même après un arrêt. */
+            f->dropped = f->stopped;
+            a->pairing_busy = true;
             f->step = ST_WITHDRAW;
-            pair_run(a);
+            st_pair_request(&f->session, ST_WITHDRAW, pair_result, a);
         }
     }
 }

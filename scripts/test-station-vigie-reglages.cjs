@@ -174,7 +174,7 @@ class FauxHub {
       }
       if (q.url === `/api/v1/pairing/${this.id}/reveal`) {
         this.code = codeAppairage(this.fp, this.pub, v.station_nonce, HUB_NONCE);
-        return j(200, { code: this.code, state: this.immediat ? 'accepted' : 'pending' });
+        return j(200, { code: this.autreDemande ? '0000-0000' : this.code, state: this.immediat ? 'accepted' : 'pending' });
       }
       if (q.url === `/api/v1/pairing/${this.id}` && q.method === 'GET') {
         const rep = { state: this.etat, code: this.code, decided_by: 'admin' };
@@ -957,6 +957,18 @@ async function pageAppairage(nav, st) {
   await pr.setViewportSize({ width: 1440, height: 900 });
   await b.locator('[data-ra="annuler"]').first().click();
   await pr.waitForTimeout(800);
+  // Réponse pour une autre demande : message sur l'identité, puis abandon annoncé sans échange avec le hub.
+  hub.etat = 'pending'; hub.motif = null; hub.autreDemande = true;
+  b = await aller(pr, st, 'reglages-appairage.html');
+  await saisir(b, '[data-k="ap:host"]', '127.0.0.1:' + hub.port);
+  await b.locator('[data-ra="relier"]').click();
+  await b.getByText('Vérifiez l’identité du hub auprès de l’exploitant.', { exact: true }).waitFor({ timeout: 15000 });
+  await b.locator('[data-ra="annuler"]').first().click();
+  const reste = b.locator('[data-retour-reglage]').getByText(/pas retirée du hub/);
+  await reste.waitFor({ timeout: 8000 });
+  ok(await reste.isVisible(), 'Appairage : la page dit que la demande reste sur le hub');
+  ok(!hub.recu.some((x) => x[1] === `/api/v1/pairing/${hub.id}/withdraw`), 'Appairage : aucun échange avec un hub à vérifier');
+  hub.autreDemande = false;
   // Nouvelle demande acceptée → liaison enregistrée, relance, page « reliée ».
   hub.etat = 'pending'; hub.motif = null;
   b = await aller(pr, st, 'reglages-appairage.html');

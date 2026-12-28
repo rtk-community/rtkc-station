@@ -38,6 +38,12 @@ regroupe les accès à renouveler sur le même hub. Elle fait au plus une demand
 automatique par heure. **Abandonner** arrête cette reprise après confirmation.
 Choisissez **Relier de nouveau** pour la reprendre vous-même.
 
+Quand vous abandonnez une demande, la Station demande aussi au hub de la retirer.
+Elle n’attend pas plus de cinq secondes et oublie la demande dans tous les cas. Si
+la demande reste sur le hub, la page le dit : l’administrateur du hub peut la
+refuser, sinon elle expire dans sept jours au plus. La Station ne contacte pas
+un hub dont l’identité reste à vérifier.
+
 Une réponse interrompue est retentée. Après une coupure de plus d’une heure,
 si le délai de remise a expiré, la Station rouvre la demande une fois avec sa clé.
 Si le hub refuse la confirmation après l’enregistrement, la Station redémarre

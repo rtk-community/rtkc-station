@@ -71,7 +71,7 @@ const test = require("node:test");
 const commun = fs.readFileSync(path.join(dir, "reglages-commun.js"), "utf8");
 const ancien = "https://hub.example";
 const liaison = (id, url = ancien) => ({ pipeline: id, url });
-function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false } = {}) {
+function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false, retrait = {} } = {}) {
   const d = {
     page: {
       set: { pipelines: ids.map(id => ({ id, hub_link: liaison(id) })) },
@@ -85,7 +85,7 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
   let prochaine = 0, relectures = 0;
   let statut = d.status;
   const ctx = vm.createContext({
-    location: { hash: "" }, document: { hidden: false, addEventListener() {} },
+    location: { hash: "" }, document: { hidden: false, addEventListener() {}, querySelector: () => null },
     window: { addEventListener() {}, confirm(t) { dialogues.push(t); return accord; } },
     VigieVue: { sansRecepteur: () => '<div data-sans-recepteur></div>' },
     Vigie: { esc: x => String(x).replaceAll("&", "&amp;").replaceAll("<", "&lt;"), Muet: class {}, page: p => { def = p; } },
@@ -101,7 +101,7 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
         return route === "/api/status" ? statut : d.page.rg;
       }
       envois.push([route, JSON.parse(JSON.stringify(options.corps))]);
-      return {};
+      return route.endsWith("/cancel") ? retrait : {};
     } };
   const html = () => def.contenu(lg, d, o);
   const rendu = html();
@@ -119,7 +119,7 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
     }
   };
   def.brancher(main, d, o);
-  return { html, d, def, envois, dialogues, clic: k => actions[k](), lectures, relectures: () => relectures,
+  return { html, d, def, champ, envois, dialogues, clic: k => actions[k](), lectures, relectures: () => relectures,
     attente: () => minuteries.size, async suivant(hubs) {
       statut = { ...statut, hubs };
       assert.equal(minuteries.size, 1);
@@ -276,6 +276,40 @@ test("Récepteur supprimé, abandon seul même si une autre chaîne subsiste", a
     p.clic("annuler");
     assert.match(p.dialogues[0], lg === "fr" ? /reprise automatique/ : /automatic retries/);
     assert.deepEqual(p.envois, []);
+  }
+});
+test("Abandon, la page dit si la demande reste sur le hub", async () => {
+  for (const lg of ["fr", "en"]) {
+    for (const [message_code, mots] of [
+      ["cancelled", null],
+      ["not_withdrawn", lg === "fr" ? /pas retirée du hub.*sept jours/ : /still on the hub.*seven days/],
+      ["already_accepted", lg === "fr" ? /déjà acceptée.*administrateur/ : /already accepted.*administrator/]
+    ]) {
+      for (const ids of [["A"], []]) {
+        const flow = { state: "error", message_code: ids.length ? "bad_reply" : "receiver_missing", url: ancien, pipelines: ["A"] };
+        const p = vue({ ids, lg, flow, retrait: { state: "cancelled", message: "Message français", message_code } });
+        p.clic("annuler");
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(p.envois, [["/api/pairing/cancel", {}]]);
+        p.d.page.rg.pairing.flow = null;
+        const zone = p.html().match(/<p role="status" data-retour-reglage[^>]*>([^<]*)<\/p>/);
+        assert.ok(zone, "zone de message présente");
+        if (mots) assert.match(zone[1], mots);
+        else assert.equal(zone[1], "");
+        if (lg === "en") assert.ok(!p.html().includes("Message français"));
+      }
+    }
+  }
+});
+test("Relance, rappel de l’ancienne demande seulement si l’adresse change", async () => {
+  for (const [adresse, rappel] of [["hub.example:443", false], ["autre.example", true]]) {
+    const flow = { state: "error", message_code: "bad_reply", url: ancien, pipelines: ["A"] };
+    const p = vue({ accord: true, flow, retrait: { state: "cancelled", message_code: "not_withdrawn" } });
+    p.champ.value = adresse;
+    p.clic("relancer");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(p.envois.map(x => x[0]), ["/api/pairing/cancel", "/api/pairing/start"]);
+    assert.equal(/pas retirée du hub/.test(p.html()), rappel);
   }
 });
 test("no_pairing relit une seule fois les liaisons sans relancer la demande", async () => {

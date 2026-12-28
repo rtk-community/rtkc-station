@@ -49,7 +49,9 @@
         renewal_delay: "La Station attend avant de renouveler la demande. Elle peut faire une demande par heure.",
         reopening: "La Station renouvelle la demande.",
         confirmation_failed: "Confirmation refusée par le hub. Vérifiez la liaison avec son administrateur.",
-        refused: "Demande refusée par l’administrateur du hub.", cancelled: "Demande annulée."
+        refused: "Demande refusée par l’administrateur du hub.", cancelled: "Demande annulée.",
+        not_withdrawn: "Demande oubliée par la Station, mais pas retirée du hub. Demandez à son administrateur de la refuser, sinon elle expirera dans sept jours au plus.",
+        already_accepted: "Demande oubliée par la Station. Le hub l’avait déjà acceptée. Demandez à son administrateur de vérifier la liaison."
       },
       h1: "Appairage avec le hub", sous: "La Station envoie la demande. L’administrateur du hub clique sur « Accepter ».",
       cAttente: "En attente de l'administrateur", cDebut: function (n) { return "Récepteur " + n + " pas encore relié"; },
@@ -120,7 +122,9 @@
         renewal_delay: "The Station is waiting to renew the request. It can send one request per hour.",
         reopening: "The Station is renewing the request.",
         confirmation_failed: "The hub rejected the confirmation. Check the link with its administrator.",
-        refused: "The hub administrator refused the request.", cancelled: "Request cancelled."
+        refused: "The hub administrator refused the request.", cancelled: "Request cancelled.",
+        not_withdrawn: "The Station has dropped the request, but it is still on the hub. Ask the hub administrator to refuse it. Otherwise it will expire within seven days.",
+        already_accepted: "The Station has dropped the request. The hub had already accepted it. Ask the hub administrator to check the link."
       },
       h1: "Pairing with the hub", sous: "The station sends a request. The hub administrator clicks “Accept”.",
       cAttente: "Waiting for the administrator", cDebut: function (n) { return "Receiver " + n + " not linked yet"; },
@@ -198,6 +202,11 @@
     // Les versions antérieures et les erreurs locales peuvent encore fournir
     // un texte en français seulement. Ne pas le recopier dans la page anglaise.
     return t === T.fr && f.message || defaut;
+  }
+  // Une demande oubliée ici peut rester sur le hub. Le dire après l’abandon.
+  function resteAuHub(t, r) {
+    var cle = r && r.message_code;
+    return cle === "not_withdrawn" || cle === "already_accepted" ? t.motifs[cle] : "";
   }
   function erreurLocale(lg, e) {
     var t = T[lg];
@@ -371,7 +380,7 @@
       return VR.inks(VR.ph(t.h1, "", VR.chipc("err", t.erreur)) +
         '<div class="g">' + VR.card("c12", retrait) + "</div>") + VR.zoneMessage();
     }
-    if (!q) return VigieVue.sansRecepteur(lg, t.h1);
+    if (!q) return VigieVue.sansRecepteur(lg, t.h1) + VR.zoneMessage();
     // Le raccourci ne démarre jamais une demande et ne masque pas un suivi en cours.
     if (viserRemplacement && s.vue === "relie" && q.hub_link && !envoi) {
       versDebut = true;
@@ -564,7 +573,11 @@
       echecDemande = null;
       VR.annoncer(o, "", "");
       try {
-        if (relancer && s.flow && s.flow.state !== "done") await poster("cancel", {});
+        // Sur le même hub, la nouvelle demande prend la place de l’ancienne.
+        if (relancer && s.flow && s.flow.state !== "done") {
+          var retrait = resteAuHub(t, await poster("cancel", {}));
+          if (retrait && adresse(s.flow.url, true) !== url) VR.annoncer(o, retrait, "");
+        }
         var reponse = await poster("start", corps);
         oublier();
         // L’accord peut arriver dès la révélation. Le processus qui le renvoie
@@ -592,11 +605,11 @@
       envoi = true;
       o.rendre();
       try {
-        if (s.flow && s.flow.state !== "done") await poster("cancel", {});
+        var reste = s.flow && s.flow.state !== "done" ? resteAuHub(t, await poster("cancel", {})) : "";
         oublier();
         await o.rafraichir();
         envoi = false;
-        o.rendre();
+        VR.annoncer(o, reste, "");
       } catch (e) {
         envoi = false;
         VR.annoncer(o, erreurLocale(lg, e), "err");

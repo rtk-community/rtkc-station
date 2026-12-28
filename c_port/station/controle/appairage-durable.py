@@ -237,6 +237,11 @@ class Banc:
             return 200, dict(code=self.code, state=self.etat)
         if req.path == chemin + "/withdraw":
             self.retraits += 1
+            if self.faute == "lent":
+                time.sleep(8)
+                return None, {}
+            if self.faute == "deja_accepte":
+                return 409, {"error": "already_accepted"}
             return 200, dict(state="cancelled")
         if req.path == chemin + "/confirm":
             assert corps == b"{}"
@@ -858,6 +863,73 @@ def messages_reponse(b):
     assert not b.confirmations
 
 
+def abandon(b):
+    """Après un arrêt, l'abandon retire la demande du hub, ou dit qu'elle y reste."""
+    def arretee(faute="illisible"):
+        b.faute = faute
+        assert b.debut()["state"] == "error"
+        b.faute = ""
+        return b.retraits
+
+    def oubliee(code, retraits, limite=2):
+        debut = time.monotonic()
+        rep = b.api("pairing/cancel", {})
+        assert time.monotonic() - debut < limite, "réponse trop lente"
+        assert (rep["state"], rep["message_code"]) == ("cancelled", code), rep
+        assert b.retraits == retraits and b.etape() is None
+        assert json.loads(b.livre.read_text())["request"] is None
+        gets = b.gets
+        time.sleep(1.2)
+        assert b.gets == gets and not b.confirmations
+
+    n = arretee()
+    oubliee("cancelled", n + 1)
+    # Même retrait après un redémarrage de la Station.
+    n = arretee()
+    b.lancer()
+    oubliee("cancelled", n + 1)
+    n = arretee()
+    b.faute = "lent"
+    oubliee("not_withdrawn", n + 1, 7)
+    n = arretee()
+    b.faute = "deja_accepte"
+    oubliee("already_accepted", n + 1)
+    # Identité à vérifier : aucun échange, mais l'utilisateur est prévenu.
+    n = arretee("autre_demande")
+    oubliee("not_withdrawn", n)
+    # Clé illisible : retrait impossible à signer.
+    b.faute = ""
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    b.cle.chmod(0o644)
+    b.lancer()
+    n = b.retraits
+    oubliee("not_withdrawn", n)
+    b.cle.chmod(0o600)
+    # Demande déjà refusée : plus rien à retirer.
+    assert b.debut()["state"] == "pending"
+    b.etat = "refused"
+    b.avancer(4)
+    assert b.suivre()["state"] == "refused"
+    oubliee("cancelled", n)
+    # Réglages changés pendant l'accord : déjà retirée à l'arrêt.
+    b.etat = "pending"
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "renommage"
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "settings_conflict"
+    b.faute = ""
+    assert b.retraits == n + 1
+    oubliee("cancelled", n + 1)
+    # Hub qui demande de patienter : le délai est respecté.
+    b.etat = "pending"
+    assert b.debut()["state"] == "pending"
+    b.faute = "limite"
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "rate_limit"
+    oubliee("not_withdrawn", n + 1)
+
+
 def horloge(b):
     b.avancer(7200)
     b.env["ST_HORLOGE_ETAT"] = "non"
@@ -912,7 +984,7 @@ if __name__ == "__main__":
     for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge,
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
-                renommage_en_attente, refus_apres_401, messages_reponse, confirmation_inconnue, stockage_interrompu,
+                renommage_en_attente, refus_apres_401, messages_reponse, abandon, confirmation_inconnue, stockage_interrompu,
                 reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
                 heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:
