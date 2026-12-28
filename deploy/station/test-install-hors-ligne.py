@@ -5,15 +5,19 @@
 Le vrai install.sh, avec les fichiers d'un paquet et --binary, est lancé en root dans un système
 jetable : couche en mémoire posée sur « / » (overlayfs), espace réseau privé sans sortie, comptes et
 unités écrits dans la couche. Rien n'est installé sur la machine d'essai. Seuls systemctl (il note ce
-qu'on lui demande), journalctl et curl (il note chaque appel) sont remplacés. Tout est effacé à la fin.
+qu'on lui demande), journalctl et curl (il note chaque appel et ne rend que les fichiers d'un dossier)
+sont remplacés. Un paquet publié sans l'outil du pare-feu, signé par une clé jetable, est aussi demandé
+en ligne : refusé, machine inchangée. Tout est effacé à la fin.
 
 À lancer en root (sinon l'essai échoue, il n'est pas sauté) :
     sudo python3 -I deploy/station/test-install-hors-ligne.py <rtkc-station>"""
+import base64
 import hashlib
 import json
 import os
 import pathlib
 import pwd
+import re
 import shutil
 import socket
 import stat
@@ -42,7 +46,12 @@ exit 0
 """,
     "apt-get": "#!/bin/sh\nexit 100\n",
     "journalctl": "#!/bin/sh\ncat /tmp/journal-noyau 2>/dev/null\nexit 0\n",
-    "curl": "#!/bin/sh\necho \"$*\" >> /tmp/telechargements\nexit 7\n",
+    # « curl … -o <fichier> <adresse> » : rend /tmp/publie/<nom> s'il existe.
+    "curl": """#!/bin/bash
+echo "$*" >> /tmp/telechargements
+while [ $# -gt 1 ]; do [ "$1" != -o ] || s=$2; shift; done
+[ -f "/tmp/publie/${1##*/}" ] && cp -- "/tmp/publie/${1##*/}" "$s" || exit 7
+""",
 }
 
 
@@ -83,6 +92,42 @@ def preparer():
     sys.exit(subprocess.run(["chroot", str(r), "python3", "-I", "/tmp/essai.py"], env=env).returncode)
 
 
+def etat():
+    """Tout ce qu'une installation peut toucher : chemin, droits, propriétaire, taille, date."""
+    vu = {}
+    for d in ("/etc", "/run", "/usr/local", "/var"):
+        for racine, dossiers, fichiers in os.walk(d):
+            for p in [racine] + [os.path.join(racine, n) for n in dossiers + fichiers]:
+                s = os.lstat(p)
+                vu[p] = (s.st_mode, s.st_uid, s.st_gid, s.st_size, s.st_mtime_ns)
+    return vu
+
+
+def publier(version):
+    """Paquet publié sans l'outil du pare-feu, signé par une clé jetable ; install.sh qui porte cette clé."""
+    d, cle = pathlib.Path("/tmp/publie"), "/tmp/cle.pem"
+    machine = {"aarch64": "aarch64-unknown-linux-musl", "x86_64": "x86_64-unknown-linux-musl"}.get(
+        os.uname().machine, "armv7-unknown-linux-musleabihf")
+    nom = f"rtkc-station-c-{version}-{machine}"
+    (d / nom).mkdir(parents=True)
+    for f in ("rtkc-station", "station-launcher.sh", "install.sh", "rtkc-station.service"):
+        shutil.copy2(PAQUET / f, d / nom)
+    subprocess.run(["tar", "-czf", f"{nom}.tar.gz", nom], cwd=d, check=True)
+    shutil.rmtree(d / nom)
+    (d / "SHA256SUMS").write_text(f"{hashlib.sha256((d / f'{nom}.tar.gz').read_bytes()).hexdigest()}  {nom}.tar.gz\n")
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", cle], check=True, capture_output=True)
+    subprocess.run(["openssl", "pkeyutl", "-sign", "-inkey", cle, "-rawin", "-in", d / "SHA256SUMS", "-out", "/tmp/sig"], check=True)
+    publique = subprocess.run(["openssl", "pkey", "-in", cle, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout[-32:]
+    (d / "SHA256SUMS.sig").write_text("ed25519:" + base64.b64encode(pathlib.Path("/tmp/sig").read_bytes()).decode() + "\n")
+    texte, n = re.subn(r'(?m)^CLE_PUBLICATION=.*$', f'CLE_PUBLICATION="ed25519:{base64.b64encode(publique).decode()}"',
+                       (PAQUET / "install.sh").read_text())
+    assert n == 1
+    script = pathlib.Path("/tmp/seul/install.sh")   # seul, comme après « curl -O »
+    script.parent.mkdir()
+    script.write_text(texte)
+    return script, nom
+
+
 def installer(*options):
     return subprocess.run(["bash", str(PAQUET / "install.sh"), "--binary", str(PAQUET / "rtkc-station"), "--yes", *options],
                           cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
@@ -101,7 +146,12 @@ class HorsLigne(unittest.TestCase):
     def rien_telecharge(self):
         self.assertFalse(pathlib.Path("/tmp/telechargements").exists(), "aucun téléchargement")
 
+    def inchangee(self, avant):
+        apres = etat()
+        self.assertEqual({c for c in avant.keys() | apres.keys() if avant.get(c) != apres.get(c)}, set(), "machine changée")
+
     def test_1_outil_absent_ou_different(self):
+        avant = etat()
         outil, garde = PAQUET / "rtkc-pare-feu", pathlib.Path("/tmp/garde")
         shutil.move(outil, garde)
         self.addCleanup(shutil.move, garde, outil)
@@ -113,7 +163,27 @@ class HorsLigne(unittest.TestCase):
             self.assertIn(dit, p.stderr)
             self.assertFalse(pathlib.Path("/usr/local/bin/rtkc-station").exists() or OUTIL.exists() or list(ETC.iterdir()))
             self.assertRaises(KeyError, pwd.getpwnam, "rtkc")
+            self.inchangee(avant)
         self.rien_telecharge()
+
+    def test_1_paquet_publie_sans_outil(self):
+        """Version d'avant la livraison de l'outil : la bonne adresse est donnée, la machine ne change pas."""
+        script, nom = publier("1.0.0-rc.2")
+        avant = etat()
+        p = subprocess.run(["bash", str(script), "--version", "1.0.0-rc.2", "--yes"], cwd="/", stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=300)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn("signature de publication vérifiée", p.stdout, p.stderr)
+        self.assertIn("Chaque version s'installe avec son propre script", p.stderr)
+        self.assertIn("/raw/v1.0.0-rc.2/deploy/station/install.sh", p.stderr)
+        self.inchangee(avant)
+        self.assertRaises(KeyError, pwd.getpwnam, "rtkc")
+        appels = pathlib.Path("/tmp/appels").read_text().splitlines()
+        self.assertEqual([a for a in appels if not a.startswith("is-")], [], "aucun service touché")
+        telechargements = pathlib.Path("/tmp/telechargements")
+        self.assertEqual([t.split("/")[-1] for t in telechargements.read_text().splitlines()],
+                         [f"{nom}.tar.gz", "SHA256SUMS", "SHA256SUMS.sig"])
+        telechargements.unlink()
 
     def test_2_installation_complete(self):
         p = installer()

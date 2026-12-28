@@ -827,7 +827,6 @@ done
 if [ -d "$STATE_DIR" ]; then
   trusted_parent "$STATE_DIR"
 fi
-install -d -m 0700 -o root -g root "$STATE_DIR"
 if [ -e "$STATE" ] || [ -L "$STATE" ]; then
   [ ! -L "$STATE" ] && [ -f "$STATE" ] && [ "$(stat -c %h -- "$STATE")" = 1 ] \
     && [ "$(stat -c %u -- "$STATE")" = 0 ] || die "relevé de services non sûr"
@@ -1023,7 +1022,7 @@ if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstal
     # Paquet d'avant cette livraison : un pare-feu déjà posé reste comme il est.
     if [ ! -x "$FW_EN_PLACE" ]; then
       [ -z "${PAQUET_VERIFIE:-}" ] \
-        || die "outil du pare-feu introuvable : rien n'est installé. La version $VERSION ne contient pas cet outil. Chaque version s'installe avec son propre script (la 1.0.0-rc.1 est remplacée par la 1.0.0-rc.2). Copiez ces deux lignes, avec vos autres options s'il y en a (--sans-pare-feu pour vous passer du pare-feu) :
+        || die "outil du pare-feu introuvable : rien n'est installé et rien n'a changé. La version $VERSION ne contient pas cet outil. Chaque version s'installe avec son propre script (la 1.0.0-rc.1 est remplacée par la 1.0.0-rc.2). Copiez ces deux lignes, avec vos autres options s'il y en a (--sans-pare-feu pour vous passer du pare-feu) :
 $(commandes_version "$VERSION")"
       die "outil du pare-feu introuvable : rien n'est installé. Gardez le fichier rtkc-pare-feu du paquet à côté de install.sh. Les paquets 1.0.0-rc.1 et 1.0.0-rc.2 ne l'ont pas : dans le dossier du paquet, lancez « sudo bash install.sh --binary ./rtkc-station » ; ou --sans-pare-feu"
     fi
@@ -1031,7 +1030,9 @@ $(commandes_version "$VERSION")"
   fi
 fi
 # --- outil du pare-feu : fin ---
+# Premier changement sur la machine : tout refus ci-dessus la laisse comme elle était.
 ancienne_station_reprendre
+install -d -m 0700 -o root -g root "$STATE_DIR"
 
 # --- 3. Compte, dossiers, binaire ---------------------------------------------------------------
 if ! id rtkc >/dev/null 2>&1; then
