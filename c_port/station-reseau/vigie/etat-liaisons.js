@@ -47,7 +47,7 @@
       casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
       cols: ["Récepteur", "Caster", "Point de montage", "Dernière écriture", "Rovers", "État"],
-      jamais: "Jamais envoyé", attente: "En attente ",
+      jamais: "Jamais envoyé", fileDepuis: "En attente ",
       precisionAge: "Temps depuis la dernière observation RTCM écrite par la Station, depuis son démarrage. Sur un serveur, il suffit d’une écriture vers un client. Ce délai ne confirme pas la réception par le caster ou le rover.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
@@ -128,7 +128,7 @@
       casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
       cols: ["Receiver", "Caster", "Mountpoint", "Last write", "Rovers", "Status"],
-      jamais: "Never sent", attente: "Queued ",
+      jamais: "Never sent", fileDepuis: "Queued ",
       precisionAge: "Time since the Station last wrote an RTCM observation during this run. For a server, a write to any client counts. This does not confirm receipt by the caster or rover.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
@@ -263,7 +263,7 @@
         var ecrit = mesure && mesure.correction_age_ms === null ? t.jamais :
           age != null && age >= 0 ? Vigie.nombre(age / 1000, lg, 1) + " s" : "—";
         var file = fr && E.nb(fr.pending_age_ms) !== null ?
-          "<br><small>" + esc(t.attente + Vigie.nombre(fr.pending_age_ms / 1000, lg, 1) + " s") + "</small>" : "";
+          "<br><small>" + esc(t.fileDepuis + Vigie.nombre(fr.pending_age_ms / 1000, lg, 1) + " s") + "</small>" : "";
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),

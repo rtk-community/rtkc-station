@@ -266,6 +266,33 @@ function rover(port, mp) {
       await ph.waitForFunction(() => !document.querySelector('[data-lang="fr"] .dlg[role=dialog]'));
       ok(true, 'relance : « Fermer » ferme la fenêtre');
       await ph.close();
+      // Hub en cours de connexion et sortie en retard (réponses complétées) : deux textes distincts, dans les
+      // deux langues.
+      {
+        const pc = await ctx.newPage();
+        await require("./vigie-ouvrir.cjs")(pc);
+        pc.on('pageerror', (e) => fautes.push('liaisons (hub en attente) : erreur de script : ' + e.message));
+        await pc.route('**/api/status', async (r) => {
+          const v = await (await fetch(base + '/api/status')).json();
+          v.hub = { state: 'connecting', url: 'https://127.0.0.1:9', metadata_revision: null, last_error: null, next_try_ms: null };
+          v.pipelines[0].outputs = v.pipelines[0].outputs.map((x) => ({ ...x, state: 'connected', freshness: { late: true, pending_age_ms: 3000, max_age_ms: 5000 } }));
+          r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+        });
+        await pc.goto(base + '/vigie/etat-liaisons.html');
+        for (const [lg, hub, file] of [['fr', 'en attente', 'En attente 3,0 s'], ['en', 'waiting', 'Queued 3.0 s']]) {
+          const vue = pc.locator('[data-lang="' + lg + '"]');
+          if (lg === 'en') {
+            await pc.locator('[data-lang="fr"] [data-act=menu]').first().click();
+            await pc.locator('[data-lang="fr"] [data-act=en]').first().click();
+          }
+          await vue.locator('main h1').waitFor();
+          const etape = vue.locator('main .etape-liaison').filter({ has: pc.getByText('Hub', { exact: true }) });
+          eq(await etape.locator('> div').last().textContent(), hub, 'liaisons, ' + lg + ' : étape « Hub » en cours de connexion');
+          eq((await vue.locator('main .tableau-liaisons tbody small').first().textContent()).trim(), file, 'liaisons, ' + lg + ' : attente de la sortie en retard');
+        }
+        await pc.locator('[data-lang="en"] [data-act=fr]').first().click();
+        await pc.close();
+      }
       // L'état global de la sortie ne prouve aucune écriture de message.
       {
         const pf = await ctx.newPage();
