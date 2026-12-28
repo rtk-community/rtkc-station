@@ -272,7 +272,7 @@ paquet_publie() {
 # --- signature de publication : fin ---
 
 ARCHIVE=""; EDITION=""; VERSION=""; BINARY=""; FROM_SOURCE=0; DEVICE=""; DEVICES=(); RTCM_READY=""; LISTEN="0.0.0.0:8080"
-YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0; IMAGE=0
+YES=0; FORCE=0; ACTION=install; PURGE=0; ANT_IGS=""; ANT_ADRESSE=""; LISTEN_DONNE=0; SANS_REPRISE=0; IMAGE=0; NO_FW=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --edition) EDITION="${2:?}"; shift ;;

@@ -130,7 +130,8 @@ def publier(version):
 
 def installer(*options):
     return subprocess.run(["bash", str(PAQUET / "install.sh"), "--binary", str(PAQUET / "rtkc-station"), "--yes", *options],
-                          cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+                          cwd="/", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "NO_FW": "1"})   # seule l'option --sans-pare-feu retire le pare-feu
 
 
 class HorsLigne(unittest.TestCase):
