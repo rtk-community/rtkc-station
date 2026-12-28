@@ -410,6 +410,7 @@ var Vigie = (function () {
       remettre: "Remettre", question: "Remettre cette configuration ?", detail: function (q) { return "La configuration du " + q + " remplace le fichier refusé, puis la Station redémarre."; },
       aucune: "Aucune copie utilisable n'est gardée. Corrigez le fichier sur la machine, ou restaurez une sauvegarde.", connexion: "Se connecter pour réparer",
       page: function (a, o, c) { return "La page ne peut pas s'ouvrir sur " + a + " (" + c + "). Elle est ouverte sur " + o + " en attendant et la diffusion continue. Libérez ce port ou changez l'adresse de la page."; },
+      causes: { port_pris: "un autre programme utilise déjà ce port", adresse_absente: "cette adresse n'existe pas sur la machine", autre: "raison dans le journal de la Station" },
       echec: "La configuration n'a pas été remise." },
     en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
       reparation: "No usable configuration. Nothing is broadcast until the settings are repaired.",
@@ -420,6 +421,7 @@ var Vigie = (function () {
       remettre: "Put back", question: "Put this configuration back?", detail: function (q) { return "The configuration from " + q + " replaces the refused file, then the Station restarts."; },
       aucune: "No usable copy is kept. Correct the file on the machine, or restore a backup.", connexion: "Sign in to repair",
       page: function (a, o, c) { return "The page cannot open on " + a + " (" + c + "). Meanwhile it is open on " + o + " and broadcasting continues. Free that port or change the page address."; },
+      causes: { port_pris: "another program already uses this port", adresse_absente: "this address does not exist on the machine", autre: "reason in the Station log" },
       echec: "The configuration was not put back." }
   };
   function quand(iso, lg) {
@@ -445,7 +447,7 @@ var Vigie = (function () {
         }).join("") + "</ul>" + '<p role="alert" data-remettre-echec style="margin:0;font-size:14px" hidden></p>';
       }
     }
-    if (x.page && x.page.open) { h += p(t.page(x.page.asked, x.page.open, x.page.cause || "—"), "data-page-ailleurs"); }
+    if (x.page && x.page.open) { h += p(t.page(x.page.asked, x.page.open, t.causes[x.page.cause] || t.causes.autre), "data-page-ailleurs"); }
     return h && '<section data-secours aria-label="' + esc(t.aria) + '" style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding:18px;border-radius:12px;overflow-wrap:anywhere;' +
       'background:color-mix(in srgb,var(--err) 8%,transparent);border:1px solid color-mix(in srgb,var(--err) 40%,transparent)">' + h + "</section>\n";
   }

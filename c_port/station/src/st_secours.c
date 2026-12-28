@@ -17,6 +17,7 @@
 #include "station/st_settings.h"
 #include "station/st_etats.h"
 #include "station/st_toml.h"
+#include "station/st_uiauth.h"
 #include "station/st_valid.h"
 #include "st_util.h"
 
@@ -255,13 +256,31 @@ static api_lue table_api(const ge_ds *t, st_config *out)
     return r;
 }
 
+/* Une adresse reprise d'une copie ne doit rien ouvrir de plus que la configuration perdue : elle reste sur la
+ * machine, ou la page demande un mot de passe pour lire comme pour changer. */
+static bool adresse_sure(const char *path, const st_config *c)
+{
+    ge_ds p = {0};
+    struct stat st;
+    if (!strncmp(c->listen, "127.", 4) || !strncmp(c->listen, "[::1]:", 6)) return true;
+    if (!c->api_user) return false;
+    const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
+    if (f[0] != '/') ge_ds_catn(&p, path, (size_t)(nom_de(path) - path));
+    ge_ds_cat(&p, f);
+    bool sure = !p.oom && lstat(p.s, &st) == 0;
+    ge_ds_free(&p);
+    return sure;
+}
+
 static bool page_seule(const char *path, const ge_ds *t, bool lu, st_config *out)
 {
     static const char LOCAL[] = "[api]\nlisten = \"127.0.0.1:8080\"\n";
     api_lue r = lu ? table_api(t, out) : API_ILLISIBLE;
     if (r == API_LUE) return true;
-    if (r == API_ABSENTE) return st_config_parse("", 0, out);
-    /* Adresse et mot de passe de la page illisibles : ceux de la copie valable la plus récente. */
+    /* Un fichier entier sans table [api] : l'adresse d'origine est bien son réglage. */
+    if (r == API_ABSENTE && ge_sv_trim(ge_sv_of(t->s ? t->s : "", t->len)).n && toml_ok(t->s, t->len))
+        return st_config_parse("", 0, out);
+    /* Fichier perdu, vide, coupé ou illisible : l'adresse de la copie valable la plus récente, si elle est sûre. */
     for (size_t i = 0; i < sj_len(S.copies); i++) {
         const char *n;
         size_t k;
@@ -271,11 +290,13 @@ static bool page_seule(const char *path, const ge_ds *t, bool lu, st_config *out
         if (p.s && !p.oom && lisible(p.s, &ct)) r = table_api(&ct, out);
         ge_ds_free(&p);
         ge_ds_free(&ct);
-        if (r == API_LUE) return true;
-        if (r == API_ABSENTE) return st_config_parse("", 0, out);
+        if (r != API_LUE) continue;
+        if (adresse_sure(path, out)) return true;
+        st_config_free(out);
+        break;
     }
-    /* Sans copie : la page ne s'ouvre que sur la machine si ses réglages sont là sans pouvoir être lus. */
-    return st_config_parse(LOCAL, lu ? sizeof LOCAL - 1 : 0, out);
+    /* Sinon la page ne s'ouvre que sur la machine : ses réglages ont pu être plus stricts. */
+    return st_config_parse(LOCAL, sizeof LOCAL - 1, out);
 }
 
 /* ---- démarrage ---------------------------------------------------------------------------- */
@@ -381,7 +402,12 @@ bool st_secours_remettre(const char *path, const char *base, st_mode m, const ch
     strftime(quand, sizeof quand, "%Y%m%dT%H%M%SZ", &tm);
     st_ds_printf(&vieux, "%s.refusee-%s-%u", path, quand, (unsigned)getpid());
     int r = vieux.oom ? -ENOMEM : linkat(AT_FDCWD, path, AT_FDCWD, vieux.s, 0) == 0 || errno == ENOENT ? 0 : -errno;
+    /* Fichier d'un autre compte, ou carte sans liens : il change de nom. Un arrêt avant la suite laisse un
+     * fichier absent, cas prévu au démarrage. */
+    bool deplace = r && r != -ENOMEM && r != -EEXIST && renameat(AT_FDCWD, path, AT_FDCWD, vieux.s) == 0;
+    if (deplace) r = 0;
     if (!r) r = st_cf_publish(path, t.s ? t.s : "", t.len, true);
+    if (r && deplace) (void)renameat(AT_FDCWD, vieux.s, AT_FDCWD, path);
     if (r) st_ds_printf(err, "écriture impossible : %s", strerror(-r));
     ok = r == 0;
 fin:
@@ -450,7 +476,11 @@ size_t st_secours_conditions(st_secours_cond out[2])
     }
     if (S.demandee) {
         ge_ds *d = &S.texte[1];
-        st_ds_printf(d, "la page ne peut pas s'ouvrir sur %s (%s)", S.demandee, S.cause ? S.cause : "raison inconnue");
+        const char *c = S.cause ? S.cause : "";
+        st_ds_printf(d, "la page ne peut pas s'ouvrir sur %s (%s)", S.demandee,
+                     !strcmp(c, "port_pris")        ? "un autre programme utilise déjà ce port"
+                     : !strcmp(c, "adresse_absente") ? "cette adresse n'existe pas sur la machine"
+                                                     : "raison dans le journal de la Station");
         if (S.ouverte) st_ds_printf(d, " ; elle est ouverte sur %s", S.ouverte);
         ge_ds_cat(d, " ; la diffusion continue");
         if (!d->oom) out[n++] = (st_secours_cond){"page", "warning", d->s};

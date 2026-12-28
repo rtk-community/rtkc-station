@@ -46,8 +46,30 @@ def recepteur(ecoute):
         threading.Thread(target=envoyer, args=(c,), daemon=True).start()
 
 
-def api(route, corps=None, sur=None):
-    h = http.client.HTTPConnection("127.0.0.1", sur or port, timeout=30)
+def caster(ecoute, sources):
+    """Accepte chaque source NTRIP, la compte et jette ce qu'elle envoie."""
+    def source(c):
+        with c:
+            try:
+                debut = c.recv(4096)
+                if not debut.startswith((b"SOURCE", b"POST")):
+                    return  # simple essai de liaison
+                sources.append(c.getpeername())
+                c.sendall(b"ICY 200 OK\r\n\r\n" if debut.startswith(b"SOURCE") else b"HTTP/1.1 200 OK\r\n\r\n")
+                while c.recv(4096):
+                    pass
+            except OSError:
+                pass
+    while True:
+        try:
+            c, _ = ecoute.accept()
+        except OSError:
+            return
+        threading.Thread(target=source, args=(c,), daemon=True).start()
+
+
+def api(route, corps=None, sur=None, hote="127.0.0.1"):
+    h = http.client.HTTPConnection(hote, sur or port, timeout=30)
     try:
         h.request("GET" if corps is None else "POST", "/api/" + route, None if corps is None else json.dumps(corps),
                   {"content-type": "application/json", "origin": f"http://127.0.0.1:{sur or port}"})
@@ -242,9 +264,71 @@ update_key_history = '{historique}'
     with station() as p:
         s = attendre(lambda: api("status", sur=port + 1)[1], 90, "page sur le port suivant", p)
         assert s["rescue"] == {"page": {"asked": f"127.0.0.1:{port}", "open": f"127.0.0.1:{port + 1}",
-                                       "cause": "Address already in use"}}, s["rescue"]
+                                       "cause": "port_pris"}}, s["rescue"]
         diffuse(p, port + 1)
+        a = attendre(lambda: [a for a in api("monitor", sur=port + 1)[1]["alerts"] if a["key"] == "page"], 20, "alerte", p)
+        assert "un autre programme utilise déjà ce port" in a[0]["message"], a
         occupe.close()
         attendre(lambda: "rescue" not in api("status")[1], 30, "adresse demandée reprise", p)
     print("Port pris : diffusion gardée, page ouverte à côté, puis à sa place.")
+
+    # Une seule Station par configuration.
+    sources, ecoute = [], socket.create_server(("127.0.0.1", 0))
+    threading.Thread(target=caster, args=(ecoute, sources), daemon=True).start()
+    cfg.write_text(texte + f"""[[pipeline.output]]
+kind = "ntrip"
+host = "127.0.0.1"
+port = {ecoute.getsockname()[1]}
+mountpoint = "ESSAI"
+password_env = "PATH"
+""")
+    with station() as p:
+        attendre(lambda: api("status")[1]["pipelines"][0]["outputs"][1]["state"] == "connected", 90, "caster", p)
+        for chemin in (cfg, Path("station.toml")):
+            q = subprocess.run([*prefixe, programme, "-c", chemin], cwd=rep, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=60, env=dict(PATH=os.environ["PATH"], HOME=str(rep), STATION_BASE_DIR=str(rep / "autre")))
+            assert q.returncode == 1 and "déjà en marche" in q.stdout.decode(), (q.returncode, q.stdout.decode()[-3000:])
+        assert len(sources) == 1, sources
+        diffuse(p)
+        p.kill()  # comme une coupure : la suivante démarre tout de suite
+        p.wait()
+        with station() as p2:
+            attendre(lambda: len(sources) == 2, 90, "caster", p2)
+        p.returncode = 0
+    ecoute.close()
+    print("Deuxième programme sur la même configuration : refusé, une seule source.")
+
+    # Réglages de la page impossibles à lire : elle reste sur la machine.
+    def sur_la_machine(quoi):
+        with station() as p:
+            s = attendre(lambda: api("status", sur=8080)[1], 90, "page sur la machine", p)
+            assert s["rescue"]["config"]["mode"] == "reparation" and s["pipelines"] == [], (quoi, s)
+            for adresse in (port, 8080):
+                try:
+                    api("status", sur=adresse, hote="127.0.0.2")
+                except ConnectionRefusedError:
+                    continue
+                raise AssertionError((quoi, adresse, "la page répond hors de 127.0.0.1"))
+
+    bonne.unlink()
+    ancienne.unlink(missing_ok=True)
+    for f in rep.glob("station.toml.*"):
+        f.unlink()
+    ouvert = texte.replace(f"127.0.0.1:{port}", f"0.0.0.0:{port}")
+    for quoi, contenu in (("fichier illisible", ouvert.encode() + b"# \xff\n"), ("fichier vide", b""),
+                          ("fichier coupé", b"version = 1\n[stat")):
+        cfg.write_bytes(contenu)
+        sur_la_machine(quoi)
+    ancienne.write_text(ouvert)
+    ancienne.chmod(0o600)
+    sur_la_machine("copie dont la page n'a pas de mot de passe")
+    # Copie dont la page demande un mot de passe : son adresse est reprise, avec ce mot de passe.
+    ancienne.write_text(ouvert.replace("[api]\n", '[api]\nuser = "essai"\n'))
+    (rep / "secrets").mkdir(mode=0o700, exist_ok=True)
+    (rep / "secrets/ui-password").write_text("faux\n")
+    (rep / "secrets/ui-password").chmod(0o600)
+    with station() as p:
+        attendre(lambda: api("vigie", hote="127.0.0.2"), 90, "page ouverte", p)
+        assert api("settings", hote="127.0.0.2")[0] == 401
+    print("Adresse de la page illisible : page sur la machine, ou protégée par le mot de passe de la copie.")
     rx.close()

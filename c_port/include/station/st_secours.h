@@ -3,7 +3,8 @@
 /* Démarrage quand station.toml est refusé (propre au C). La Station garde à côté de lui la dernière
  * configuration avec laquelle elle a marché une minute (« .station.toml.derniere-bonne », 0600) :
  *   - elle existe et reste valable : la Station tourne avec elle et continue de diffuser ;
- *   - sinon : aucune chaîne, la page seule s'ouvre et propose les copies valables.
+ *   - sinon : aucune chaîne, la page seule s'ouvre et propose les copies valables. Elle garde l'adresse et le
+ *     mot de passe du fichier refusé ; s'ils ne peuvent pas être lus, elle reste sur la machine.
  * Dans les deux cas, station.toml n'est jamais réécrit sans une demande faite dans la page. */
 #ifndef ST_SECOURS_H
 #define ST_SECOURS_H
@@ -27,7 +28,7 @@ bool st_secours_repare(const char *path, const char *base, st_mode edition_mode)
 [[nodiscard]] bool st_secours_remettre(const char *path, const char *base, st_mode edition_mode, const char *copie, ge_ds *err);
 
 /* Page ouverte ailleurs que demandé : `ouverte` nullptr si elle ne l'est nulle part ; `demandee` nullptr
- * quand tout est rentré dans l'ordre. */
+ * quand tout est rentré dans l'ordre. `cause` : port_pris, adresse_absente ou autre (traduit par la page). */
 void st_secours_page(const char *demandee, const char *ouverte, const char *cause);
 
 /* Pour /api/status : nullptr quand il n'y a rien à dire. `detail` : visiteur autorisé (raison, copies). */

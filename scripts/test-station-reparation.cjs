@@ -9,7 +9,7 @@ const etats={
  "normal":null,
  "derniere-bonne":{config},
  "reparation":{config:{...config,mode:"reparation",reason:"syntaxe",date_utc:null,key:null,copies:[]}},
- "page-ailleurs":{page:{asked:"0.0.0.0:8080",open:"0.0.0.0:8081",cause:"Address already in use"}}
+ "page-ailleurs":{page:{asked:"0.0.0.0:8080",open:"0.0.0.0:8081",cause:"port_pris"}}
 };
 run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
  if(etats[nom])api["/api/status"].rescue=etats[nom];
@@ -19,7 +19,8 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
   assert(await bloc.evaluate(e=>!e.previousElementSibling));
   const texte=(await bloc.innerText()).replace(/\u00a0/g," ");
   const dit=(f,e)=>assert(texte.includes(fr?f:e),texte);
-  if(nom==="page-ailleurs"){dit("ouverte sur 0.0.0.0:8081","open on 0.0.0.0:8081");return;}
+  if(nom==="page-ailleurs"){dit("ouverte sur 0.0.0.0:8081","open on 0.0.0.0:8081");
+   dit("(un autre programme utilise déjà ce port)","(another program already uses this port)");return;}
   if(nom==="reparation"){dit("station.toml, ligne 12 : écriture incorrecte","station.toml, line 12: incorrect syntax");dit("Rien n'est diffusé","Nothing is broadcast");
    dit("Aucune copie utilisable","No usable copy");return;}
   dit("réglage inconnu ou valeur inattendue (<b>)","unknown setting or unexpected value (<b>)");

@@ -323,13 +323,19 @@ les copies encore valables :
   redémarre dès qu'il est accepté.
 
 Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
-canaux choisis. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre. Si l'adresse de la page est
-elle aussi illisible, la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`.
+canaux choisis. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre, avec l'adresse et le mot de
+passe du fichier refusé. S'ils ne peuvent pas être lus (fichier vide, coupé ou illisible), la page ne s'ouvre
+que sur la machine, à `http://127.0.0.1:8080`, sauf si une copie encore valable la protège par un mot de passe
+(réglage `user`). Depuis un autre ordinateur : `ssh -L 8080:127.0.0.1:8080 compte@station`, puis
+`http://127.0.0.1:8080`.
 
 Si le port de la page est déjà pris, la page s'ouvre sur le premier port libre parmi les neuf suivants (par
 exemple 8081) et revient à sa place dès que possible. Si l'adresse demandée n'existe pas sur la machine, la
 page attend qu'elle revienne. La diffusion continue dans les deux cas. `sudo journalctl -u rtkc-station`
 donne l'adresse et la raison.
+
+Une seule Station tourne par fichier de réglages. Un deuxième programme lancé avec le même fichier s'arrête et
+le dit, sans rien diffuser.
 
 ## 5. Mettre à jour, désinstaller
 

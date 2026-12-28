@@ -4,6 +4,12 @@
 test-mode-secours: $(BUILD)/rtkc-station
 	$(SCLSANS) python3 -I station/controle/mode-secours.py "$<" "$(ST_RUN)"
 
+# Remise d'une copie quand le fichier refusé appartient à un autre compte.
+.PHONY: test-remise-copie
+test-remise-copie: $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) station/controle/remise-copie.c $^ $(STLIBS) $(LDLIBS) -o $(BUILD)/test_remise_copie
+	$(ST_RUN) $(BUILD)/test_remise_copie
+
 .PHONY: fuzz-secours
 fuzz-station-socle: fuzz-secours
 fuzz-secours: $(STLIB) $(ELIB) $(LIB)

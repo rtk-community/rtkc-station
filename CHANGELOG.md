@@ -3,7 +3,7 @@
 
 ## À venir
 
-- Si `station.toml` est refusé au démarrage, la Station continue de diffuser avec sa dernière configuration bonne. La page indique la ligne en cause et permet de remettre une copie. Sans copie utilisable, elle s’ouvre seule pour réparer. Si le port de la page est déjà pris, la page s’ouvre sur un port voisin et la diffusion continue. Une horloge en retard après une coupure de courant ne fait plus refuser une configuration déjà acceptée.
+- Si `station.toml` est refusé au démarrage, la Station continue de diffuser avec sa dernière configuration bonne. La page indique la ligne en cause et permet de remettre une copie. Sans copie utilisable, elle s’ouvre seule pour réparer, et reste sur la machine si ses réglages ne peuvent pas être lus. Si le port de la page est déjà pris, la page s’ouvre sur un port voisin et la diffusion continue. Un deuxième programme lancé avec le même fichier de réglages s’arrête en le disant. Une horloge en retard après une coupure de courant ne fait plus refuser une configuration déjà acceptée.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
 - Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.

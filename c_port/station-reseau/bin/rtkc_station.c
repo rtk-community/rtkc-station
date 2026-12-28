@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <event2/event.h>
 
@@ -43,6 +44,7 @@
 #include "station/st_update.h"
 #include "station/st_rxjob.h"
 #include "station/st_system.h"
+#include "station/st_unique.h"
 #include "station/st_valid.h"
 #include "station/st_vigie.h"
 #include "../../station/src/st_util.h"
@@ -182,7 +184,14 @@ static void garder_configuration(evutil_socket_t fd, short what, void *arg)
     st_secours_retenir(((const reparation_t *)arg)->path);
 }
 
-static int serve(const char *path)
+static void garde_lisible(evutil_socket_t fd, short what, void *arg)
+{
+    (void)what;
+    (void)arg;
+    st_unique_repondre((int)fd);
+}
+
+static int servir(const char *path, int garde)
 {
     char *dir = nullptr;
     const char *slash = strrchr(path, '/');
@@ -249,6 +258,8 @@ static int serve(const char *path)
     st_fluxhist_task *flux_task = nullptr;
     st_etats_task *etats_task = nullptr;
     st_mu_confirm *confirm = nullptr;
+    struct event *seule = base && garde >= 0 ? event_new(base, garde, EV_READ | EV_PERSIST, garde_lisible, nullptr) : nullptr;
+    if (seule) (void)event_add(seule, nullptr);
     if (api && si && st && !event_add(si, nullptr) && !event_add(st, nullptr)) {
         /* Moteur des chaînes (`start`), puis, comme `run` de lib.rs : journal des changements
          * d'état (`etats::run`), qualité du signal par chaîne (`sigqual::run`, lancé par le
@@ -359,7 +370,12 @@ static int serve(const char *path)
             fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
         }
         if (!ouverte && !version_a_l_essai(upd)) {
-            st_api_listen_secours(api, listen, strerror(cause), cause == EADDRINUSE);
+            fprintf(stderr, "WARN page fermée sur %s : %s\n", listen, strerror(cause));
+            st_api_listen_secours(api, listen,
+                                  cause == EADDRINUSE      ? "port_pris"
+                                  : cause == EADDRNOTAVAIL ? "adresse_absente"
+                                                           : "autre",
+                                  cause == EADDRINUSE);
             ouverte = true;
         }
         reparation_t rep = {path, upd, &restart, nullptr};
@@ -388,6 +404,7 @@ static int serve(const char *path)
         }
         if (rep.ev) event_free(rep.ev);
     }
+    if (seule) event_free(seule);
     if (si) event_free(si);
     if (st) event_free(st);
     /* La page se ferme d'abord : l'arrêt des chaînes fait encore tourner la boucle, et une demande
@@ -417,6 +434,20 @@ static int serve(const char *path)
     st_secours_clear();
     ge_ds_free(&e);
     free(dir);
+    return rc;
+}
+
+/* Une seule Station par configuration : une deuxième enverrait les mêmes données aux mêmes casters. */
+static int serve(const char *path)
+{
+    bool deja;
+    int garde = st_unique_prendre(path, &deja);
+    if (deja) {
+        fprintf(stderr, "Error: une Station est déjà en marche avec %s ; arrêtez-la d'abord (sudo systemctl stop rtkc-station)\n", path);
+        return 1;
+    }
+    int rc = servir(path, garde);
+    if (garde >= 0) close(garde);
     return rc;
 }
 
