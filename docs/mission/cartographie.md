@@ -172,9 +172,8 @@ NTRIP chacune avec une ancienne clé `mode = "simple"`, qui est ignorée ; `rtkc
   `deploy/station/test-*.py` et bancs `station-majour/banc/` du dépôt).
 - **Installation** : `install.sh` télécharge un paquet depuis les « Releases » du dépôt et vérifie
   son SHA-256. **Aucune Release n'existe** : l'installation en ligne échoue aujourd'hui ; seules
-  `--binary` ou `--from-source` fonctionnent. `install.sh` télécharge aussi l'outil de pare-feu
-  depuis la branche `main` du dépôt du hub, **sans version ni empreinte fixée** (lu dans le code,
-  ligne 1038).
+  `--binary` ou `--from-source` fonctionnent. L'outil du pare-feu est livré dans le
+  paquet signé (copie `deploy/pare-feu`, empreinte vérifiée) ; `install.sh` ne le télécharge pas.
 - **Bibliothèques** : libevent 2.1, OpenSSL 3, jansson, zlib ; musl en statique pour le paquet.
 - **Construction et preuves** : gcc-14, clang-18, valgrind, Python 3 (`python3-cryptography`),
   Rust 1.100.1 (référence et oracles seulement), libfaketime (banc des chaînes sous valgrind).

@@ -7,13 +7,14 @@ Zero et Zero W, en `armv6l`), PC, serveur, Debian, Ubuntu, Raspberry Pi OS, Armb
 ## 1. Installation neuve
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
 Il n'y a pas encore de version définitive : sans `--version`, le script ne trouve rien. La
-commande donne donc le numéro de la version candidate publiée.
+commande donne donc le numéro de la version candidate publiée. Il est aussi dans l'adresse du script :
+chaque version s'installe avec le sien.
 
 Ouvrez `http://<adresse de la machine>:8080` sur le même réseau, avec l'adresse IP
 ou un nom en `.local`. Avec la **1.0.0-rc.2** installée ci-dessus, l'assistant demande
@@ -160,8 +161,10 @@ sans rien installer, sur un paquet déjà téléchargé
 ([marche à suivre](../publication.md#5-vérifier-un-paquet-téléchargé)). Sauf avec `--sans-pare-feu`, il
 pose aussi le pare-feu de la machine. Son outil est livré dans le paquet signé et n'est jamais
 téléchargé à part : avec `--binary`, l'installation se fait donc sans Internet, en gardant
-`rtkc-pare-feu` à côté du script, qui vérifie son empreinte SHA-256. Un outil absent ou différent
-arrête l'installation avant qu'elle ne touche au système.
+`rtkc-pare-feu` à côté du script, qui vérifie son empreinte SHA-256. `nftables` et
+`python3` doivent déjà être sur la machine : sans `nftables`, la Station s'installe, mais le script prévient que le pare-feu n'est pas posé. Un outil absent ou différent
+arrête l'installation avant qu'elle ne touche au système. La 1.0.0-rc.2 télécharge encore cet outil et
+vérifie son empreinte.
 Il crée le compte système `rtkc` (groupe `dialout`, rien d'autre), les dossiers
 `/etc/rtkc-station` (configuration, mots de passe en `secrets/`, mode 0600) et
 `/var/lib/rtkc-station`, et le service `rtkc-station` durci (système de fichiers en
@@ -312,10 +315,12 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
 
 ## 4. Mettre à jour, désinstaller
 
-- Mise à jour : relancer `sudo bash install.sh` (avec `--version X.Y.Z-rc.N` tant qu'il n'y a pas
-  de version définitive), **sans `--replace-rtkbase`** même si la station a
+- Mise à jour : reprendre l'`install.sh` de la nouvelle version (§ 1) et le lancer (avec
+  `--version X.Y.Z-rc.N` tant qu'il n'y a pas de version définitive), **sans `--replace-rtkbase`** même si la station a
   remplacé RTKBase ; la configuration et le retour à RTKBase sont gardés. Redonner les options
   propres à la machine (`--sans-pare-feu`, `--from-source`…).
+- Le bouton de mise à jour de la page change seulement le programme, pas l'outil du pare-feu. Si votre
+  Station a un pare-feu, lancez une fois l'`install.sh` ou le `mettre-a-jour.sh` de la nouvelle version.
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 

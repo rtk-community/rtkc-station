@@ -268,6 +268,9 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.2
      qu'elle s'installe depuis le paquet téléchargé (`--binary`) ou en ligne en donnant son
      numéro (`--version X.Y.Z-rc.N`), et que l'installation en ligne sans numéro ne propose que
      les versions définitives ;
+   - si la version apporte un nouvel outil du pare-feu, dans ses notes : « Le bouton de la page ne met
+     pas à jour l'outil du pare-feu. Si votre Station a un pare-feu, lancez une fois `install.sh` ou
+     `mettre-a-jour.sh`. » ;
    - `c_port/station/VERSION`, seulement si le numéro change.
 2. **Vérifier que les essais sont verts** sur le commit de `main` qu'on va étiqueter (flux
    « Station » dans l'onglet « Actions »). Le flux de publication ne rejoue pas ces essais.
@@ -314,6 +317,12 @@ python3 -I tools/version_publication.py refs/tags/v1.0.0-rc.2
    paquet a été essayé sur une machine, corriger dans le brouillon la phrase des notes qui dit
    que les paquets n'ont été installés nulle part : dire sur quelle machine et ce qui a été vu.
 7. **Publier** : bouton « Publish release ». C'est le seul geste qui rend la version publique.
+8. **Mettre à jour les commandes d'installation**, juste après la publication et pas avant : dans
+   `README.md`, `README.en.md`, `INSTALL.md`, `docs/station/INSTALLATION.md` et
+   `docs/guides/installer-station.md`, remplacer le numéro partout, d'abord aux deux endroits : l'adresse du script
+   (`.../raw/vX.Y.Z/deploy/station/install.sh`) et `--version X.Y.Z`. Chaque version s'installe avec
+   le script de son étiquette ; `deploy/station/test-install-version.py` vérifie que les deux
+   numéros sont les mêmes.
 
 En cas d'échec d'une tâche : la relancer (« Re-run jobs »), ou lancer le flux à la main sur
 l'étiquette. Si un brouillon existe déjà pour cette étiquette, le flux refuse de l'écraser : le
@@ -402,7 +411,8 @@ Avec `--binary`, le script ne vérifie plus rien : il installe le programme que 
 C'est la seule dérogation, faite pour un programme construit sur place ou sorti d'un paquet que
 vous venez de vérifier.
 
-Aucun accès à Internet n'est nécessaire : l'outil du pare-feu (`rtkc-pare-feu`) est dans le paquet.
+Aucun accès à Internet n'est nécessaire si `nftables` et `python3` sont déjà sur la machine : l'outil
+du pare-feu (`rtkc-pare-feu`) est dans le paquet.
 Gardez-le à côté de `install.sh`, qui vérifie son empreinte SHA-256 avant de le lancer. Les paquets
 1.0.0-rc.1 et 1.0.0-rc.2 ne le contiennent pas : l'`install.sh` qu'ils contiennent le télécharge.
 
@@ -483,7 +493,8 @@ façon ; pas sur un Raspberry Pi.
 
 **Installation en ligne.** Le script télécharge sous le nom d'étiquette du flux, `vX.Y.Z` :
 `sudo bash install.sh` prend la dernière version définitive publiée,
-`sudo bash install.sh --version 1.0.0-rc.2` une version précise, candidate comprise. Il vérifie la
+`sudo bash install.sh --version X.Y.Z` une version précise, candidate comprise, avec l'`install.sh` de
+son étiquette. Il vérifie la
 signature avant d'installer. Limites : paragraphe 7.
 
 ## 6. Retour arrière

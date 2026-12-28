@@ -59,17 +59,19 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    puis lancez-le :
 
    ```bash
-   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+   curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
    less install.sh
    sudo bash install.sh --version 1.0.0-rc.2
    ```
 
-   Le numéro est à donner tant qu'il n'y a pas de version définitive : sans lui, le script ne
-   trouve rien (voir « Adresse de téléchargement », plus bas).
+   Le numéro est dans l'adresse du script et après `--version` : chaque version s'installe avec
+   son script. Tant qu'il n'y a pas de version définitive, le script ne trouve rien sans lui
+   (voir « Adresse de téléchargement », plus bas).
 
    Le script télécharge le paquet publié pour votre machine, dont il vérifie la signature et
-   l'empreinte. Ce paquet contient aussi l'outil du pare-feu. Il crée un compte système `rtkc` sans privilège, les dossiers
-   `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
+   l'empreinte. L'outil du pare-feu est dans ce paquet (la 1.0.0-rc.2 le télécharge
+   encore, puis vérifie son empreinte). Il crée un compte système `rtkc` sans
+   privilège, les dossiers `/etc/rtkc-station` et `/var/lib/rtkc-station`, et le service `rtkc-station`.
 
 5. **Répondez à la question** sur la liste des antennes de l'IGS (réponse par
    défaut : **non** ; voir [Antennes de l'IGS](fonction-antennes-igs.md)).

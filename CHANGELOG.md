@@ -3,7 +3,7 @@
 
 ## À venir
 
-- L’outil du pare-feu est livré dans le paquet signé de la Station. L’installation avec `--binary` se fait sans Internet, pare-feu compris. Les alertes du pare-feu s’écrivent avec les seuls droits du compte de la Station.
+- L’outil du pare-feu est livré dans le paquet signé de la Station. L’installation avec `--binary` se fait sans Internet, pare-feu compris si `nftables` et `python3` sont déjà sur la machine ; sans `nftables`, le script dit que le pare-feu n’est pas posé et comment le poser. Les alertes du pare-feu s’écrivent avec les seuls droits du compte de la Station. Le bouton de la page ne met pas à jour l’outil du pare-feu : si votre Station a un pare-feu, lancez une fois `install.sh` ou `mettre-a-jour.sh`. Les commandes d’installation prennent le script de la version à installer.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
 - Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.

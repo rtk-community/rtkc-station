@@ -40,6 +40,7 @@ for u in "$@"; do case "$u" in -*) continue ;; esac; u=${u%.service}
 done
 exit 0
 """,
+    "apt-get": "#!/bin/sh\nexit 100\n",
     "journalctl": "#!/bin/sh\ncat /tmp/journal-noyau 2>/dev/null\nexit 0\n",
     "curl": "#!/bin/sh\necho \"$*\" >> /tmp/telechargements\nexit 7\n",
 }
@@ -189,6 +190,24 @@ class HorsLigne(unittest.TestCase):
         surveiller()
         self.assertIn("192.0.2.70", json.loads(journal.read_text())["reason"])
         self.assertEqual(journal.stat().st_uid, pwd.getpwnam("rtkc").pw_uid)
+
+    def test_6_sans_nftables(self):
+        """nftables absent et pas de réseau : la Station s'installe, le script dit comment poser le pare-feu."""
+        nft = pathlib.Path(shutil.which("nft"))
+        cache = nft.with_name("nft-mis-de-cote")
+        nft.rename(cache)
+        self.addCleanup(cache.rename, nft)
+        for garde in ("enable", "disable"):
+            subprocess.run(["systemctl", garde, "rtkc-pare-feu.service"], check=True)
+            OUTIL.unlink(missing_ok=True)
+            p = installer()
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("en service", p.stdout)
+            self.assertIn("pare-feu non posé, car nftables manque", p.stderr)
+            self.assertIn("sudo apt install nftables", p.stderr)
+            self.assertNotIn("Traceback", p.stderr)
+            self.assertTrue(OUTIL.is_file(), "outil prêt pour plus tard")
+        self.rien_telecharge()
 
 
 def main():

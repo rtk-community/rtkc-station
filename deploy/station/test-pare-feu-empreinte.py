@@ -29,6 +29,9 @@ TRACE = "#!/bin/sh\ntouch \"$0.execute\"\n"
 DEBUT, FIN = "# --- outil du pare-feu : début", "# --- outil du pare-feu : fin ---\n"
 
 
+COMMANDES = re.search(r"^commandes_version\(\) \{\n.*?^\}\n", TEXTE, re.S | re.M)
+
+
 def bloc():
     i = TEXTE.index(DEBUT)
     return TEXTE[i:TEXTE.index(FIN, i) + len(FIN)]
@@ -70,7 +73,8 @@ class PareFeu(unittest.TestCase):
             b = b.replace(avant, apres)
         script = ('set -euo pipefail\nR="$1"\nTMP="$R/tmp"\nNO_FW="$2"\nACTION=install\nBINARY="$3"\nPAQUET_VERIFIE="$4"\n'
                   'say() { echo "SAY $*"; }\nwarn() { echo "WARN $*"; }\ndie() { echo "DIE $*" >&2; exit 1; }\n'
-                  'fetch() { echo "RÉSEAU $*" >&2; exit 9; }\ncurl() { fetch "$@"; }\n' + b + 'echo "OUTIL=$FW_TOOL"\n')
+                  'fetch() { echo "RÉSEAU $*" >&2; exit 9; }\ncurl() { fetch "$@"; }\nVERSION=1.0.0-rc.2\n'
+                  + (COMMANDES.group(0) if COMMANDES else "") + b + 'echo "OUTIL=$FW_TOOL"\n')
         p = subprocess.run(["bash", "-c", script, "essai", str(r), str(no_fw), str(r / "programme/rtkc-station") if ou == "programme" else "",
                             str(r / "tmp/signe") if signe else ""], capture_output=True, text=True, timeout=30)
         self.assertNotIn("RÉSEAU", p.stderr)
@@ -110,6 +114,10 @@ class PareFeu(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("outil du pare-feu introuvable : rien n'est installé", p.stderr)
             self.assertIn("--sans-pare-feu", p.stderr)
+            # La commande complète à copier, avec le script de la version demandée.
+            for ligne in (("curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh",
+                           "sudo bash install.sh --version 1.0.0-rc.2") if signe else ("sudo bash install.sh --binary ./rtkc-station",)):
+                self.assertIn(ligne, p.stderr)
             # Retour à une version d'avant : le pare-feu déjà posé reste comme il est.
             p, _ = self.jouer("x", None, signe=signe, en_place=True)
             self.assertEqual(p.returncode, 0, p.stderr)
@@ -122,8 +130,9 @@ class PareFeu(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("OUTIL=\n", p.stdout)
 
-    def poser(self, garde, yes=0):
-        """Vrai bloc 5 bis, faux outil et faux systemctl, terminal présent : appels faits à l'outil."""
+    def poser(self, garde, yes=0, nft=True, apt=True):
+        """Vrai bloc 5 bis, faux outil et faux systemctl, terminal présent : appels faits à l'outil.
+        nft : nftables présent ; apt : apt-get présent."""
         i = TEXTE.index("# --- 5 bis. Pare-feu de la machine")
         b = TEXTE[i:TEXTE.index('if [ "${IMAGE:-0}" = 1 ]; then\n  say "Image système', i)]
         self.assertIn("/dev/tty", b)
@@ -131,11 +140,16 @@ class PareFeu(unittest.TestCase):
         script = ('set -euo pipefail\nACTION=install\nETC=/etc/x\nFW_TOOL="$3"\nYES="$2"\n'
                   'say() { :; }\nwarn() { echo "WARN $*"; }\n'
                   'systemctl() { [ "$1" = is-enabled ] && [ "$GARDE" = 1 ]; }\n'
-                  'python3() { shift 3; echo "OUTIL $*" >&2; }\nGARDE="$1"\n' + b)
-        p = subprocess.run(["bash", "-c", script, "essai", str(int(garde)), str(yes), __file__],
+                  'python3() { shift 3; echo "OUTIL $*" >&2; }\nGARDE="$1"\nNFT="$4"\nAPT="$5"\n'
+                  'command() { case "$*" in "-v nft") [ "$NFT" = 1 ] ;; "-v apt-get") [ "$APT" = 1 ] ;; *) builtin command "$@" ;; esac; }\n' + b)
+        p = subprocess.run(["bash", "-c", script, "essai", str(int(garde)), str(yes), __file__,
+                            str(int(nft)), str(int(apt))],
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertNotIn("WARN", p.stdout)
+        if nft:
+            self.assertNotIn("WARN", p.stdout)
+        else:
+            self.assertRegex(p.stdout, r"WARN pare-feu non posé, car nftables manque : installez nftables.*, puis ")
         return p.stderr.splitlines()
 
     def test_mise_a_jour_garde_le_pare_feu(self):
@@ -147,6 +161,13 @@ class PareFeu(unittest.TestCase):
     def test_premiere_pose_demande_confirmation(self):
         self.assertEqual(self.poser(garde=False), ["OUTIL installer"])
         self.assertEqual(self.poser(garde=False, yes=1), ["OUTIL installer --sans-appliquer"])
+
+    def test_sans_nftables(self):
+        """nftables absent : outil posé si possible, aucune règle demandée, la suite à faire est dite."""
+        for garde in (True, False):
+            for yes in (0, 1):
+                self.assertEqual(self.poser(garde, yes, nft=False), ["OUTIL installer --sans-appliquer"])
+                self.assertEqual(self.poser(garde, yes, nft=False, apt=False), [])
 
 
 if __name__ == "__main__":

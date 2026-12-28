@@ -103,6 +103,10 @@ RTKBASE_UNITS="str2str_tcp str2str_ntrip_A str2str_ntrip_B str2str_ntrip_C str2s
 say()  { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!!  %s\033[0m\n' "$*" >&2; }
 die()  { printf '\033[1;31mxx  %s\033[0m\n' "$*" >&2; exit 1; }
+# Chaque version s'installe avec son propre script : commandes à copier pour la version $1.
+commandes_version() {
+  printf '  curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v%s/deploy/station/install.sh\n  sudo bash install.sh --version %s' "$1" "$1"
+}
 
 # --- signature de publication : début ---
 # Clé publique de publication (Ed25519) : la ligne de deploy/station/cle-publication.pub du dépôt.
@@ -1015,8 +1019,12 @@ if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstal
   fi
   if [ -z "$FW_TOOL" ]; then
     # Paquet d'avant cette livraison : un pare-feu déjà posé reste comme il est.
-    [ -x "$FW_EN_PLACE" ] \
-      || die "outil du pare-feu introuvable : rien n'est installé. Il est dans le paquet de la Station (fichier rtkc-pare-feu, à garder à côté de install.sh), sauf dans les versions 1.0.0-rc.1 et 1.0.0-rc.2, qui s'installent avec l'install.sh de leur propre paquet ; ou --sans-pare-feu"
+    if [ ! -x "$FW_EN_PLACE" ]; then
+      [ -z "${PAQUET_VERIFIE:-}" ] \
+        || die "outil du pare-feu introuvable : rien n'est installé. La version $VERSION s'installe avec son propre script. Copiez ces deux lignes, avec vos autres options s'il y en a (--sans-pare-feu pour vous passer du pare-feu) :
+$(commandes_version "$VERSION")"
+      die "outil du pare-feu introuvable : rien n'est installé. Gardez le fichier rtkc-pare-feu du paquet à côté de install.sh. Les paquets 1.0.0-rc.1 et 1.0.0-rc.2 ne l'ont pas : dans le dossier du paquet, lancez « sudo bash install.sh --binary ./rtkc-station » ; ou --sans-pare-feu"
+    fi
     warn "ce paquet ne contient pas l'outil du pare-feu : celui de la machine reste comme il est"
   fi
 fi
@@ -1446,7 +1454,21 @@ ancienne_station_terminer
 if [ "${NO_FW:-0}" = 0 ] && [ "$ACTION" != rollback ] && [ "$ACTION" != uninstall ]; then
   # Outil pris et vérifié à l'étape 2 (paquet signé ou empreinte SHA-256).
   if [ -n "$FW_TOOL" ] && [ -f "$FW_TOOL" ] && command -v python3 >/dev/null 2>&1; then
-    if systemctl is-enabled --quiet rtkc-pare-feu.service 2>/dev/null; then
+    if ! command -v nft >/dev/null 2>&1; then
+      # Sans nftables, aucune règle ne se pose : l'outil le demande à apt, puis on vérifie.
+      say "Pare-feu de la machine : installation de nftables"
+      fw_suite="installez nftables, puis relancez cette commande"
+      if command -v apt-get >/dev/null 2>&1; then
+        if python3 "$FW_TOOL" --station "$ETC/station.toml" installer --sans-appliquer >/dev/null; then
+          fw_suite="installez nftables (sudo apt install nftables), puis : sudo rtkc-pare-feu appliquer"
+        elif [ "${IMAGE:-0}" = 1 ]; then
+          die "--image : outil du pare-feu non installé"
+        fi
+      fi
+    fi
+    if ! command -v nft >/dev/null 2>&1; then
+      warn "pare-feu non posé, car nftables manque : $fw_suite"
+    elif systemctl is-enabled --quiet rtkc-pare-feu.service 2>/dev/null; then
       # Déjà gardé (mise à jour, image système) : outil et règles renouvelés, SSH toujours compris,
       # sans question. Une question laissée sans réponse retirerait le pare-feu en service.
       say "Pare-feu de la machine : déjà en service, gardé"

@@ -16,12 +16,13 @@ OS, Armbian, Fedora). Sans systemd : une image de conteneur est prévue
 ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
 less install.sh            # le lire avant de le lancer
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-La première ligne prend `install.sh` dans le dépôt, branche `main` : le script n'est pas parmi les fichiers à télécharger d'une version. Il télécharge
+La première ligne prend `install.sh` dans le dépôt, à l'étiquette de la version installée : chaque
+version a son script. Il n'est pas parmi les fichiers à télécharger d'une version. Il télécharge
 ensuite le programme depuis la page des publications (« Releases ») de ce dépôt,
 <https://github.com/rtk-community/rtkc-station/releases> (autre source possible : variable
 `RTKC_RELEASES_URL`). Il n'y a pas encore de version définitive : sans `--version`, le script ne
@@ -40,8 +41,9 @@ vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi 
 Le script télécharge le programme, un fichier statique, et vérifie son empreinte SHA-256. Il
 crée le compte système `rtkc`, les dossiers `/etc/rtkc-station` et
 `/var/lib/rtkc-station`, et un service systemd durci. Il pose aussi un pare-feu de la machine : son
-outil est livré dans le paquet signé, jamais téléchargé à part. S'il manque ou s'il est différent,
-l'installation s'arrête avant de toucher au système.
+outil est livré dans le paquet signé, jamais téléchargé à part (la 1.0.0-rc.2, elle, le télécharge
+encore et vérifie son empreinte). S'il manque ou s'il est différent, l'installation s'arrête avant
+de toucher au système.
 
 | Option | Effet |
 | --- | --- |
@@ -54,10 +56,11 @@ l'installation s'arrête avant de toucher au système.
 | `--rollback` | revenir au logiciel de base remplacé |
 | `--uninstall`, `--uninstall --purge` | désinstaller (configuration gardée, ou tout effacé) |
 
-Mise à jour d'une Station seule : relancer la même commande avec le nouveau numéro
-(`sudo bash install.sh --version 1.0.0-rc.2`), sans `--replace-rtkbase` ; la configuration est
+Mise à jour d'une Station seule : relancer les commandes ci-dessus avec le nouveau numéro aux deux
+endroits (adresse du script et `--version`), sans `--replace-rtkbase` ; la configuration est
 gardée. Redonner les options propres à la machine (`--sans-pare-feu`). Station installée à côté
-d'une ancienne installation : ajouter aussi `--sans-reprise`.
+d'une ancienne installation : ajouter aussi `--sans-reprise`. Le bouton de la page ne met pas à jour
+l'outil du pare-feu : si votre Station a un pare-feu, passez une fois par ces commandes.
 Détails : [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md).
 
 **Carte microSD prête à l'emploi** (Raspberry Pi, Orange Pi Zero 3) : [`docs/images.md`](docs/images.md),
@@ -102,12 +105,13 @@ For any Linux machine with systemd (Raspberry Pi 64 or 32 bit, except Pi 1, Zero
 OS, Armbian, Fedora). Without systemd: a container image is provided ([`deploy/station/conteneur/`](deploy/station/conteneur/)).
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
 less install.sh            # read it before running it
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
-The first line takes `install.sh` from the repository, `main` branch: the script is not among the downloadable files of a release. It then downloads the
+The first line takes `install.sh` from the repository, at the tag of the version being installed: each version
+has its own script. It is not among the downloadable files of a release. It then downloads the
 program from the releases page of this repository,
 <https://github.com/rtk-community/rtkc-station/releases> (another source can be set with the
 `RTKC_RELEASES_URL` variable). There is no final release yet: without `--version` the script finds
@@ -126,8 +130,8 @@ and also require it on your local network.
 The script downloads the program, a static file, and checks its SHA-256 hash. It creates the
 `rtkc` system account, the `/etc/rtkc-station` and `/var/lib/rtkc-station` folders,
 and a hardened systemd service. It also sets up a firewall on the machine: its tool ships in
-the signed package and is never downloaded separately. If it is missing or different, the
-installation stops before touching the system.
+the signed package and is never downloaded separately (1.0.0-rc.2 still downloads it and checks its
+hash). If it is missing or different, the installation stops before touching the system.
 
 | Option | Effect |
 | --- | --- |
@@ -140,10 +144,11 @@ installation stops before touching the system.
 | `--rollback` | go back to the base station software that was replaced |
 | `--uninstall`, `--uninstall --purge` | uninstall (configuration kept, or everything erased) |
 
-Updating a standalone Station: run the same command again with the new number
-(`sudo bash install.sh --version 1.0.0-rc.2`), without `--replace-rtkbase`; the configuration is
+Updating a standalone Station: run the commands above again with the new number in both places (script
+address and `--version`), without `--replace-rtkbase`; the configuration is
 kept. Give the options specific to the machine again (`--sans-pare-feu`). If the Station was
-installed next to an older installation, also add `--sans-reprise`.
+installed next to an older installation, also add `--sans-reprise`. The update button on the page does
+not update the firewall tool: if your Station has a firewall, run these commands once.
 Details: [`docs/station/INSTALLATION.md`](docs/station/INSTALLATION.md) (in French).
 
 **Libraries.** The package is built against libc (musl), libevent 2.1, OpenSSL 3 and zlib,
