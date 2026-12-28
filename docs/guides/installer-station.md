@@ -97,6 +97,9 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 
    Sur l’Accueil, ouvrez **Je connais déjà la position** pour saisir vos coordonnées ou lire
    un rapport de calcul. Sinon, suivez l’enregistrement du premier fichier quotidien.
+   Une fois complet, faites-le calculer par un service de calcul et collez son rapport. Si la
+   Station est reliée à un hub qui le permet, vous pouvez d’abord lui demander une moyenne de
+   24 h, avec l’accord de son opérateur.
    Vérifiez la position avant de choisir **Régler un caster**. Une position approximative
    transmise par le récepteur peut décaler les rovers de plusieurs mètres.
 

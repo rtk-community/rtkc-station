@@ -27,7 +27,7 @@ function simuler() {
     position.pipelines = [{ id: "base", declared: false }];
     return rx;
   }
-  return { api, etat, vigie, reglages, position, recevoir, ecritures: [], controles: [] };
+  return { api, etat, vigie, reglages, position, recevoir, ecritures: [], controles: [], moyennes: 0 };
 }
 async function verifier(nav, lg, largeur) {
   const p = await nav.newPage({ viewport: { width: largeur, height: 844 }, locale: lg, timezoneId: "Europe/Paris" });
@@ -46,6 +46,7 @@ async function verifier(nav, lg, largeur) {
     if (route.startsWith("/api/")) {
       if (req.method() === "GET") {
         if (s.coupure && route === "/api/status") return r.abort();
+        if (route === "/api/vigie/hub/moyenne") s.moyennes++;
         if (route === "/api/records/check") s.controles.push(Object.fromEntries(url.searchParams));
         return r.fulfill({ json: s.api[route] || {} });
       }
@@ -209,6 +210,8 @@ async function verifier(nav, lg, largeur) {
       { pipeline: "base", index: 0, start_ms: instant - 12600000, epochs: 420 }
     ];
     await relire();
+    assert.match(await liste.innerText(), fr ? /Enregistrement en cours pour le calcul de la position : 3,5 h/ :
+      /Recording for the position computation: 3\.5 of 24 h/);
     assert.match(await liste.innerText(), fr ? /3,5 h sur 24 depuis le dernier démarrage du service/ :
       /3\.5 of 24 h since the last service restart/);
     assert.doesNotMatch(await liste.innerText(), /Fichier complet attendu|Full file expected/);
@@ -242,9 +245,71 @@ async function verifier(nav, lg, largeur) {
       pipeline: "base", index: "0", path: "20261225/" + clos.name
     });
     assert.match(await liste.innerText(), fr ? /Coller le rapport/ : /Paste the report/);
-    const ign = liste.locator('a[href="https://rgp.ign.fr/SERVICES/calcul_online.php"]');
+    assert.match(await liste.innerText(), fr ?
+      /Fichier de 24\u00a0h prêt\. Faites-le calculer par un service de calcul, puis collez ici son rapport\./ :
+      /24-hour file ready\. Have it processed by a computation service, then paste its report here\./);
+    assert.equal(await liste.locator('a[href="reglages.html#position"]').innerText(), fr ? "Coller le rapport" : "Paste the report");
+    const ign = liste.locator('a[href="https://rgp.ign.fr/"]');
+    assert.equal(await ign.innerText(), fr ? "Voir si le calcul de l’IGN est ouvert" : "See if the IGN service (France) is open");
     assert.equal(await ign.getAttribute("target"), "_blank");
     assert.equal(await ign.getAttribute("rel"), "noopener noreferrer");
+    assert.equal(await liste.locator('a[href*="calcul_online"]').count(), 0, "aucun lien vers la page fermée");
+    // Sans hub : seulement le fichier. Avec un hub qui sait calculer la moyenne : le hub d’abord.
+    const versHub = liste.locator('a[href="etat-position.html#moyenne-r1"]');
+    const voirDemande = liste.locator('a[href="etat-position.html#r1"]');
+    assert.equal(await versHub.count(), 0, "sans hub");
+    assert.equal(s.moyennes, 0, "sans hub, aucune lecture");
+    const lien = { pipeline: "autre", state: "ok", linked: true, known: true, busy: false, request: null, error: null, http: null };
+    s.etat.hubs = [{ pipeline: "base", state: "ok" }];
+    s.api["/api/vigie/hub/moyenne"] = { links: [lien] };
+    const minute = async () => {
+      await p.clock.setFixedTime(new Date(await p.evaluate(() => Date.now()) + 61000));
+      await relire();
+    };
+    await relire();
+    assert.equal(await versHub.count(), 0, "hub d’un autre récepteur");
+    lien.pipeline = "base";
+    for (const [cas, champs] of [
+      ["liaison coupée", { linked: false }],
+      ["hub pas encore interrogé", { linked: true, known: false, busy: true }],
+      ["hub sans cette fonction", { error: "introuvable", http: 404 }],
+      ["accès non accordé par le hub", { known: true, busy: false, error: "portée absente", http: 403 }]
+    ]) {
+      Object.assign(lien, champs);
+      await minute();
+      assert.equal(await versHub.count(), 0, cas);
+      assert.equal(await pret.count(), 1, cas);
+    }
+    // Une réponse du hub vaut une minute.
+    const lectures = s.moyennes;
+    await relire();
+    await relire();
+    assert.equal(s.moyennes, lectures, "hub relu une fois par minute au plus");
+    Object.assign(lien, { error: null, http: null });
+    await minute();
+    assert.equal(s.moyennes, lectures + 1);
+    assert.equal(await versHub.innerText(), fr ? "Demander une nouvelle moyenne au hub" : "Ask the hub for a new average");
+    assert.match(await liste.innerText(), fr ? /Son opérateur doit donner son accord/ : /Its operator must approve/);
+    assert.equal(await versHub.evaluate((x, autre) => !!(x.compareDocumentPosition(document.querySelector(autre)) &
+      Node.DOCUMENT_POSITION_FOLLOWING), '[data-lang="' + lg + '"] main .demarrage a[download]'), true, "le hub avant le fichier");
+    assert.equal(await ign.count() + await pret.count(), 2, "le fichier reste proposé");
+    await verifierVue();
+    for (const [etat, texte, demander] of [
+      ["pending", fr ? /attend l’accord de son opérateur/ : /waiting for the hub operator’s approval/, 0],
+      ["accepted", fr ? /acceptée par l’opérateur du hub/ : /accepted by the hub operator/, 0],
+      ["refused", fr ? /a refusé la dernière demande/ : /refused the last request/, 1]
+    ]) {
+      lien.request = { state: etat };
+      await minute();
+      assert.match(await liste.innerText(), texte);
+      assert.equal(await versHub.count(), demander, etat);
+      assert.equal(await voirDemande.count(), 1, etat);
+      await verifierVue();
+    }
+    delete s.etat.hubs;
+    await relire();
+    assert.equal(await versHub.count() + await voirDemande.count(), 0, "hub retiré");
+    await p.clock.setFixedTime(new Date(instant));
     assert.deepEqual(s.ecritures, []);
     assert.deepEqual(s.controles, [], "époques fournies par l’inventaire");
     delete jour.epochs;

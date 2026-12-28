@@ -9,6 +9,7 @@
 // qu'elle ne sait pas s'écrit « inconnu » ou « non disponible », avec la raison (D7). Sources :
 //   /api/status (chaînes, entrées, sorties, ciel, débit), /api/vigie (identité, mode, matériel),
 //   /api/agents (alertes), /api/vigie/24h (dernières 24 heures par 5 min, disponibilité),
+//   /api/vigie/hub/moyenne (demande de moyenne au hub, tant que la position reste à régler),
 //   /api/position, /api/pilier et /api/pilier/history (contrôle de position), /api/hub/history
 //   (temps de réponse du hub), /api/journal/etats (journal récent), /api/update (logiciel),
 //   /api/monitor (le boîtier).
@@ -539,11 +540,34 @@
     return jour;
   }
 
+  // Demande de moyenne au hub (contrat 23, page État › Position). Lue seulement tant que « Pour
+  // commencer » attend une position. Une réponse vaut une minute : la Station interroge le hub à
+  // chaque lecture, même un hub qui ne connaît pas cette demande.
+  var moyenne = null;
+  function releverMoyenne(lire, vg, st, pos) {
+    var rx = premierRecepteurDe(st, vg);
+    var p = rx && ((pos || {}).pipelines || []).find(function (x) { return x.id === rx.id; });
+    if (!vg || !p || p.declared || !vg.demarrage || vg.demarrage.masque !== false ||
+      !(st.hub || (st.hubs || []).length)) { moyenne = null; return null; }
+    if (moyenne && moyenne.id === rx.id && Date.now() - moyenne.lu < 60000) return moyenne.lien;
+    return lire("/api/vigie/hub/moyenne").then(function (r) {
+      var l = (r && Array.isArray(r.links) ? r.links : []).find(function (x) { return x.pipeline === rx.id; }) || null;
+      moyenne = l && l.linked && (l.known || l.error) ? { id: rx.id, lu: Date.now(), lien: l } : null;
+      return l;
+    });
+  }
+  function premierRecepteurDe(st, vg) {
+    return ((st || {}).pipelines || []).find(function (p) {
+      return !p.derived && !((vg || {}).pipelines || []).some(function (x) { return x.id === p.id && x.derived; });
+    });
+  }
+
   // ---- page
   function charger(api, outils, identite, statut) {
     var lire = function (c) { return api(c).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }); };
     var pos = lire("/api/position");
     var jour = Promise.all([identite, statut, pos]).then(function (r) { return releverJour(lire, r[0], r[1], r[2]); });
+    var demande = Promise.all([identite, statut, pos]).then(function (r) { return releverMoyenne(lire, r[0], r[1], r[2]); });
     var entree = Promise.all([identite, statut]).then(function (r) {
       var vg = r[0], st = r[1];
       if (!vg || !st || !(st.pipelines || []).some(function (p) {
@@ -556,9 +580,9 @@
       });
     });
     return Promise.all([lire("/api/vigie/24h"), pos, lire("/api/pilier"), lire("/api/pilier/history"),
-      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour, entree])
+      lire("/api/hub/history"), lire("/api/journal/etats"), lire("/api/update"), lire("/api/monitor"), lire("/api/vigie/rtcm"), jour, entree, demande])
       .then(function (r) {
-        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9], entrees: r[10].entrees, cible: r[10].cible, remplacements: r[10].remplacements };
+        return { j24: r[0], position: r[1], pilier: r[2], pilierH: r[3], hubH: r[4], journal: r[5], update: r[6], monitor: r[7], rtcm: r[8], jour: r[9], entrees: r[10].entrees, cible: r[10].cible, remplacements: r[10].remplacements, moyenne: r[11] };
       });
   }
 
@@ -1081,6 +1105,24 @@
     return (fr ? "Récepteur reçu : " : "Receiver connected: ") + n + (n === 1 ? " satellite. " : " satellites. ") +
       lienDebut("etat-ciel.html", fr ? "Voir le ciel" : "View the sky");
   }
+  // La phrase sur sa ligne, les liens dessous : sur téléphone, une phrase ne finit pas au milieu des liens.
+  function dit(texte) { return '<span class="dit">' + esc(texte) + "</span>"; }
+  // Le hub relié calcule la position s'il connaît la demande de moyenne et si son opérateur
+  // l'accepte. Rien n'est proposé avant qu'il ait répondu, ni s'il refuse cet accès à la Station.
+  function positionHub(lg, l, rang) {
+    if (!l || !l.linked || !l.known || [401, 403, 404, 405, 501].indexOf(l.http) >= 0) return "";
+    var fr = lg === "fr", etat = l.request && l.request.state, page = "etat-position.html#";
+    var voir = lienDebut(page + "r" + rang, fr ? "Voir la demande" : "View the request");
+    if (etat === "pending") return dit(fr ? "Moyenne demandée au hub. Elle attend l’accord de son opérateur." :
+      "Average requested from the hub. It is waiting for the hub operator’s approval.") + voir;
+    if (etat === "accepted") return dit(fr ? "Moyenne acceptée par l’opérateur du hub. Demandez-lui la position calculée après 24 h." :
+      "Average accepted by the hub operator. Ask them for the computed position after 24 h.") + voir;
+    return dit((etat === "refused" ? (fr ? "L’opérateur du hub a refusé la dernière demande. " : "The hub operator refused the last request. ") : "") +
+      (fr ? "Votre hub peut calculer la position sur 24 h. Son opérateur doit donner son accord, puis vous communiquer le résultat." :
+        "Your hub can compute the position over 24 h. Its operator must approve, then give you the result.")) +
+      lienDebut(page + "moyenne-r" + rang, fr ? "Demander une nouvelle moyenne au hub" : "Ask the hub for a new average") +
+      (etat === "refused" ? voir : "");
+  }
   function positionDebut(lg, pg) {
     var fr = lg === "fr", jour = pg.jour, texte = "";
     var lien = lienDebut("reglages.html#position", fr ? "Je connais déjà la position" : "I already know the position");
@@ -1094,12 +1136,12 @@
       return f && attendu(f) && Number.isInteger(f.epochs) && f.epochs >= 0 && f.epochs <= 2880;
     }
     if (compte(c) && c.complete !== false && c.epochs * 100 >= 95 * 2880) {
-      return (fr ? "Fichier de 24 h prêt. Envoyez-le à l'IGN, puis collez ici son rapport." :
-        "24-hour file ready. Send it to a computation service (IGN in France), then paste its report here.") + " " +
+      return dit(fr ? "Fichier de 24 h prêt. Faites-le calculer par un service de calcul, puis collez ici son rapport." :
+        "24-hour file ready. Have it processed by a computation service, then paste its report here.") +
         '<a class="repere-lien" download href="/api/records/file?' + esc(jour.clos.param) + '">' +
         (fr ? "Télécharger le fichier" : "Download the file") + "</a> " +
-        '<a class="repere-lien" href="https://rgp.ign.fr/SERVICES/calcul_online.php" target="_blank" rel="noopener noreferrer">' +
-        (fr ? "Ouvrir le calcul en ligne de l’IGN" : "Open the IGN online computation service") + '</a> ' +
+        '<a class="repere-lien" href="https://rgp.ign.fr/" target="_blank" rel="noopener noreferrer">' +
+        (fr ? "Voir si le calcul de l’IGN est ouvert" : "See if the IGN service (France) is open") + '</a> ' +
         lienDebut("reglages.html#position", fr ? "Coller le rapport" : "Paste the report");
     }
     // Le compteur de la période ouverte repart au redémarrage du service.
@@ -1115,7 +1157,7 @@
     if (compte(a)) {
       var heures = (Math.floor(a.epochs / 12) / 10).toLocaleString(langue);
       if (a.epochs && a.epochs < 12) heures = fr ? "moins de 0,1" : "less than 0.1";
-      texte += fr ? "Enregistrement en cours pour le calcul de l’IGN : " + heures + " h sur 24" :
+      texte += fr ? "Enregistrement en cours pour le calcul de la position : " + heures + " h sur 24" :
         "Recording for the position computation: " + heures + " of 24 h";
       if (jour.actuel.ouvert) texte += fr ? " depuis le dernier démarrage du service" : " since the last service restart";
       texte += ". ";
@@ -1141,6 +1183,8 @@
     var pos = rx && pg.position && (pg.position.pipelines || []).find(function (x) { return x.id === rx.id; });
     var sortie = diffusions(rx).find(function (x) { return x.kind === "ntrip" || x.kind === "ntrip_caster"; });
     if (rx && pos && pos.declared && sortie) return "";
+    var rang = (d.status.pipelines || []).indexOf(rx) + 1;
+    var hub = rx && rang <= 4 ? positionHub(lg, pg.moyenne, rang) : "";
     function ligne(nom, contenu, fait) {
       return '<div><dt>' + (fait ? ico("check", 18, "var(--ok)") : "") + esc(nom) + '</dt><dd>' + contenu + '</dd></div>';
     }
@@ -1155,7 +1199,7 @@
       ligne(fr ? "Récepteur" : "Receiver", nom && !suivi(lg, rx) ? esc(nom) : premierRecepteur(lg, rx, d.vigie), !!rx && recoit(rx) && !reglage) +
       ligne("Position", !rx ? (attente ? (fr ? "En attente du récepteur." : "Waiting for the receiver.") :
         (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.")) :
-        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg, pg), pos && pos.declared) +
+        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : hub ? "<p>" + hub + "</p><p>" + positionDebut(lg, pg) + "</p>" : positionDebut(lg, pg), pos && pos.declared) +
       ligne("Caster", casterDebut(lg, sortie, rx), sortie) + '</dl><footer>' +
       lienDebut("systeme-sauvegardes.html#choisirFichier", fr ? "J'ai déjà un fichier de réglages" : "I already have a settings file") +
       '<button type="button" data-masquer-debut' + (masquage ? " disabled" : "") + '>' + (fr ? "Masquer" : "Hide") + '</button></footer>' +
@@ -1183,7 +1227,7 @@
 
     var demarrage = vg.demarrage && typeof vg.demarrage.masque === "boolean" &&
       Array.isArray(st.pipelines) && Array.isArray(vg.pipelines);
-    var premier = chs.find(function (p) { return !p.derived && !info(p).derived; });
+    var premier = premierRecepteurDe({ pipelines: chs }, vg);
     if (reglageRx && reglageRx.transition && reglageRx.releve !== o.recu() &&
         recoit(cherche(chs, reglageRx.pipeline))) reglageRx.transition = 0;
     // Le service peut avoir redémarré entre les relevés « écoute » et « ajouté ».
