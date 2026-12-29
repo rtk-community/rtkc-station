@@ -152,7 +152,7 @@ def main():
     def epoques(f):
         with gzip.open(f, 'rt', encoding='ascii') as x:
             return [datetime.datetime.strptime(m.group(1), '%Y %m %d %H %M %S').replace(tzinfo=datetime.timezone.utc)
-                    .timestamp() for m in re.finditer(r'^> (\d{4} \d\d \d\d \d\d \d\d ?\d\d)\.', x.read(), re.M)]
+                    .timestamp() for m in re.finditer(r'^> (\d{4} \d\d \d\d \d\d \d\d [ \d]\d)\.', x.read(), re.M)]
 
     def somme(f):
         with open(f, 'rb') as x:
