@@ -9,6 +9,7 @@
 /* Commune aux deux formes de réponse différée : `later_new` (appairage, appels au hub) et
  * `st_resp.later` / `st_later_reply` (points 4 et 5, station-reseau/src/st_api.c). */
 struct st_later {
+    bool visiteur; /* demande sans session (st_resp) */
     st_api *a;
     struct evhttp_request *req; /* st_later_reply : nullptr si la connexion est fermée entre-temps */
     struct evhttp_connection *con;

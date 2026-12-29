@@ -3496,6 +3496,7 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
     if (!c.session && strncmp(r->path, "/api/", 5) == 0) {
         effacer_alertes(a->cfg, &out->body);
         effacer_depots(a->cfg, &out->body);
+        out->visiteur = true;
     }
     free(c.session);
 }
@@ -3589,6 +3590,10 @@ void st_later_reply(st_later *l, st_resp *out)
     if (l->watch) event_free(l->watch);
     if (l->req) {
         if (l->con) st_cnx_fermeture(l->con, nullptr, nullptr);
+        if (l->visiteur) {
+            effacer_alertes(l->a->cfg, &out->body);
+            effacer_depots(l->a->cfg, &out->body);
+        }
         send_out(l->a, l->req, l->con, out);
     }
     st_resp_free(out);
@@ -3642,6 +3647,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         st_later *l = calloc(1, sizeof *l);
         void (*fn)(st_later *, void *) = out.later;
         void *arg = out.later_arg;
+        const bool visiteur = out.visiteur;
         if (l) out.later = nullptr; /* la route garde `arg` : st_resp_free ne le libère pas */
         st_resp_free(&out);
         if (!l) {
@@ -3651,6 +3657,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         l->a = a;
         l->req = req;
         l->con = con;
+        l->visiteur = visiteur;
         if (con) st_cnx_fermeture(con, later_gone, l);
         fn(l, arg);
         return;
