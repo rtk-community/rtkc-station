@@ -9,8 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
+#include "station/st_rinex.h"
 #include "station/st_serde.h"
 
 static int errors;
@@ -83,6 +85,19 @@ static void ecrire(const char *dir, const char *jour, const char *nom, size_t n)
     fclose(f);
 }
 
+/* Fichier RINEX publié ce jour par l'enregistrement de la chaîne « nord ». */
+static void publier(const char *dir, const char *jour, size_t n)
+{
+    struct tm tm = {.tm_year = atoi(jour) / 10000 - 1900, .tm_mon = atoi(jour) / 100 % 100 - 1, .tm_mday = atoi(jour) % 100};
+    char nom[128];
+    ge_ds obs = {0}, nav = {0};
+    st_rinex_file_names("NORD00FRA", (int64_t)timegm(&tm), ST_RINEX_DAILY, 30, &obs, &nav);
+    snprintf(nom, sizeof nom, "%s.gz", obs.s ? obs.s : "");
+    ge_ds_free(&obs);
+    ge_ds_free(&nav);
+    ecrire(dir, jour, nom, n);
+}
+
 /* Efface un fichier, ou un dossier et son contenu ; sans effet s'il n'existe pas. */
 static void vider(const char *chemin)
 {
@@ -151,7 +166,7 @@ static void choix(st_config *cfg, const char *ici)
         ecrire("a1", jour, "00.rtcm3", 4);
     }
     ecrire("a2", "20261201", ".spool-1796083200.rtcm", 4);
-    ecrire("a2", "20261202", "x.rnx.gz", 4);
+    publier("a2", "20261202", 4);
     CHECK(ST_PLACE_REGLAGE_ORIGINE.choix == ST_PLACE_CHOIX_ORIGINE && ST_PLACE_REGLAGE_ORIGINE.seuil == 95);
     st_place *p = st_place_new(cfg, ici, &o);
     if (!p) abort();
@@ -266,8 +281,8 @@ static void arret(st_config *cfg, const char *ici)
     vider("a1");
     vider("a2");
     ecrire("a1", "20261201", "00.rtcm3", 20);
-    ecrire("a2", "20261203", "x.rnx.gz", 20);
-    ecrire("a2", "20261204", "x.rnx.gz", 20);
+    publier("a2", "20261203", 20);
+    publier("a2", "20261204", 20);
     st_place *p = st_place_new(cfg, ici, &o);
     if (!p) abort();
     size_t n = passe(p, MIDI, 0, 95, true);
@@ -279,7 +294,7 @@ static void arret(st_config *cfg, const char *ici)
     /* Tout est arrêté : ni effacement, ni avertissement, ni pause, même disque plein. */
     st_place_arret(p, "nord", 1, true);
     st_place_arret(p, "sud", 0, true);
-    ecrire("a2", "20261205", "x.rnx.gz", 20);
+    publier("a2", "20261205", 20);
     d.autres[0] = 960;
     n = passe(p, MIDI, 25 * H, 95, true) + passe(p, MIDI, 60 * H, 95, true);
     st_place_lire(p, &e);
@@ -305,6 +320,83 @@ static void arret(st_config *cfg, const char *ici)
     st_place_free(p);
 }
 
+/* Station neuve sur le disque de `d`, avertie depuis 24 heures ; jours effacés. */
+static size_t averti(const st_config *cfg, const char *ici, disques *d, st_place_etat *e)
+{
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = d});
+    if (!p) abort();
+    size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+    st_place_lire(p, e);
+    st_place_free(p);
+    return n;
+}
+
+/* Seul ce que la Station a écrit s'efface : un jour qui porte autre chose reste entier, et ne compte pas. */
+static void autres_fichiers(const st_config *cfg, const char *ici)
+{
+    /* Tout ce qu'elle écrit dans un jour. */
+    static const char *const SIENS[] = {
+        "00.rtcm3", "23.rtcm3", "07-2.rtcm3", "07-999.rtcm3", "heure-inconnue-0.rtcm3",
+        "heure-inconnue-0a1b2c3d-1111-4222-8333-0123456789ab.rtcm3", ".station-0a1b2c3d-1111-4222-8333-0123456789ab.tmp",
+        ".spool-1796083200.rtcm", ".spool-1796083200.meta", ".spool-1796086800-2.rtcm", ".spool-1796086800-2.meta",
+        "NORD00FRA_R_20263350000_01D_30S_MO.rnx", "NORD00FRA_R_20263350000_01D_30S_MO.crx.gz",
+        "NORD00FRA_R_20263350000_01D-2_01S_MO.crx", "NORD00FRA_R_20263350000_01D_MN.rnx.gz",
+        "NORD00FRA_R_20263351300_01H_00U_MO.rnx.gz", "NORD00FRA_R_20263351300_01H-3_MN.rnx"};
+    /* Le reste. */
+    static const char *const AUTRES[] = {
+        "notes.txt", "photo.jpg", "24.rtcm3", "7.rtcm3", "00.rtcm3.bak", "00-1.rtcm3", "00-02.rtcm3", "00-1000.rtcm3", "00-.rtcm3",
+        "copie-00.rtcm3", "00.RTCM3", "x.rnx.gz", ".cache", "heure-inconnue-.rtcm3", "heure-inconnue-mardi.rtcm3", ".station-a.tmp",
+        ".station-0a1b2c3d-1111-4222-8333-0123456789ax.tmp", ".spool-1796083201.rtcm", ".spool-1796169600.rtcm", ".spool-1796083200",
+        ".spool-1796083200.txt", ".spool-1796083200-1.rtcm", ".spool-01796083200.rtcm",
+        "BRST00FRA_R_20263350000_01D_30S_MO.crx.gz" /* autre station */, "NORD00FRA_R_20263360000_01D_30S_MO.rnx" /* autre jour */,
+        "NORD00FRA_R_20263350100_01D_30S_MO.rnx", "NORD00FRA_R_20263352400_01H_30S_MO.rnx", "NORD00FRA_R_20263350030_01H_30S_MO.rnx",
+        "NORD00FRA_R_20263350000_01D_30S_MO.rnx.gz.old", "NORD00FRA_R_20263350000_01D_30S_MO.csv", "NORD00FRA_R_20263350000_01D_30S_MN.rnx",
+        "NORD00FRA_R_20263350000_01D_3 S_MO.rnx", "NORD00FRA_S_20263350000_01D_30S_MO.rnx", "NORD00FRA_R_20263350000_01D.rnx"};
+    disques d = {.taille = 1000, .autres = {915, 0}};
+    st_place_etat e;
+    char p[256];
+    struct stat st;
+    for (size_t k = 0; k < sizeof SIENS / sizeof *SIENS + sizeof AUTRES / sizeof *AUTRES; k++) {
+        bool sien = k < sizeof SIENS / sizeof *SIENS;
+        const char *nom = sien ? SIENS[k] : AUTRES[k - sizeof SIENS / sizeof *SIENS];
+        vider("a1");
+        vider("a2");
+        ecrire("a2", "20261201", "00.rtcm3", 20);
+        ecrire("a2", "20261201", nom, 20);
+        d.autres[0] = 950;
+        size_t n = averti(cfg, ici, &d, &e);
+        snprintf(p, sizeof p, "a2/20261201/%s", nom);
+        bool la_encore = lstat(p, &st) == 0 && la("a2", "20261201/00.rtcm3");
+        if (sien ? n != 1 || la("a2", "20261201") : n != 0 || !la_encore || e.prevu.jours) {
+            fprintf(stderr, "place : « %s » %s\n", nom, sien ? "gardé" : "effacé");
+            errors++;
+        }
+    }
+    /* Dossiers au nom de 8 chiffres qui ne sont pas une date, jour avec un sous-dossier, un lien ou rien. */
+    vider("a1");
+    vider("a2");
+    ecrire("a1", "12345678", "00.rtcm3", 20);
+    (void)mkdir("a1/12345678/photos", 0755);
+    ecrire("a1/12345678", "photos", "b", 20);
+    ecrire("a1", "20261301", "00.rtcm3", 20);
+    ecrire("a1", "20261001", "00.rtcm3", 20);
+    ecrire("a1/20261001", "perso", "d", 20);
+    ecrire("a1", "20261002", "00.rtcm3", 20);
+    CHECK(symlink("../12345678", "a1/20261002/01.rtcm3") == 0);
+    ecrire("a1", "20261003", "notes.txt", 20);
+    CHECK(symlink("20261003", "a1/20261004") == 0 && mkdir("a1/20261005", 0755) == 0);
+    ecrire("a1", "20261202", "00.rtcm3", 20);
+    d.autres[0] = 780; /* 96 % */
+    size_t n = averti(cfg, ici, &d, &e);
+    CHECK(la("a1", "12345678/00.rtcm3") && la("a1", "12345678/photos/b") && la("a1", "20261301/00.rtcm3"));
+    CHECK(la("a1", "20261001/perso/d") && la("a1", "20261001/00.rtcm3") && la("a1", "20261002/00.rtcm3"));
+    CHECK(lstat("a1/20261002/01.rtcm3", &st) == 0 && la("a1", "20261003/notes.txt") && lstat("a1/20261004", &st) == 0 &&
+          la("a1", "20261005"));
+    CHECK(n == 1 && !la("a1", "20261202") && e.etrangers == 3);
+    vider("a1");
+    vider("a2");
+}
+
 int main(void)
 {
     char ici[400];
@@ -325,7 +417,7 @@ int main(void)
     ecrire("a1", "20261203", "00.rtcm3", 20);
     ecrire("a1", "20261226", "00.rtcm3", 20);
     ecrire("a1", "20261227", "00.rtcm3", 20);
-    ecrire("a2", "20261202", "x.rnx.gz", 20);
+    publier("a2", "20261202", 20);
     ecrire("a2", "notes", "gardees.txt", 5);
     ecrire("b1", "20261101", "00.rtcm3", 20);
     st_place *p = st_place_new(&cfg, ici, &o);
@@ -476,6 +568,7 @@ int main(void)
     choix(&cfg, ici);
     s1[1].push = nullptr;
     arret(&cfg, ici);
+    autres_fichiers(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

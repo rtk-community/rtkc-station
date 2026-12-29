@@ -32,6 +32,9 @@ int st_ad_read_child(int parent, const char *name);
 typedef int (*st_ad_writer)(int fd, void *ctx);
 int st_ad_publish(const char *path, st_ad_writer write, void *ctx, uint64_t *size);
 int st_ad_remove_flat_day(int parent, const char *name, size_t max_files);
+/* De même, si `ok` accepte le nom de chaque fichier : un seul refus, et rien n'est effacé (-EPERM). */
+int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, bool (*ok)(void *arg, const char *name),
+                             void *arg);
 
 /* ---- config_file.rs ---------------------------------------------------------------------- */
 /* `read_secret(path, limit)` / `read_external(path)` : texte possédé dans out. */

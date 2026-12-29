@@ -156,21 +156,6 @@ void st_utf8_lossy(ge_ds *d, const void *pv, size_t n)
     }
 }
 
-bool st_ymd8_valid(const char *s, size_t n)
-{
-    if (n != 8) return false;
-    for (size_t k = 0; k < 8; k++)
-        if (s[k] < '0' || s[k] > '9') return false;
-    int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
-    int m = (s[4] - '0') * 10 + (s[5] - '0');
-    int dd = (s[6] - '0') * 10 + (s[7] - '0');
-    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    if (m < 1 || m > 12 || dd < 1) return false;
-    int lim = mdays[m - 1];
-    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) lim = 29;
-    return dd <= lim;
-}
-
 /* « AAAA-MM-JJTHH:MM:SSZ » (`to_rfc3339_opts(Secs, true)`) d'un instant en ms. */
 static void rfc3339_secs(ge_ds *d, int64_t ms)
 {

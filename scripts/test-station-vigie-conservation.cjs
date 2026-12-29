@@ -324,8 +324,8 @@ async function partiel(nav) {
 // Choix « effacer les jours les plus anciens » déjà fait : seuil lu et enregistré, confirmé s'il fait effacer tout de suite, état dit en clair.
 async function placeLibre(nav) {
   for (const [lg, textes] of Object.entries({
-    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés' },
-    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept' } })) {
+    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent' },
+    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay' } })) {
     const s = station();
     s.seuil = 95; s.plein = 'effacer';
     s.place = { etat: 'proche', pct: 91.4, seuil: 95, jours_effaces: 0, dernier_jour: null };
@@ -343,10 +343,11 @@ async function placeLibre(nav) {
     await resultat(bloc);
     eq(s.envois, [['/api/vigie/settings', { enregistrements_max_pct: 80 }]], lg + ', place libre : seuil seul envoyé');
     // Disque pris surtout par d'autres fichiers : les anciens jours restent, et c'est dit.
-    s.place = { etat: 'rempli', pct: 95.8, seuil: 80, jours_effaces: 0, dernier_jour: null };
+    s.place = { etat: 'rempli', pct: 95.8, seuil: 80, jours_effaces: 0, jours_laisses: 2, dernier_jour: null };
     await bloc.page().reload();
     await main.locator('#seuilPlace').waitFor();
     ok((await main.innerText()).includes(textes.gardes), lg + ', place libre : anciens jours gardés, dit');
+    ok((await main.innerText()).includes(textes.laisses), lg + ', place libre : jours avec d\'autres fichiers gardés, dit');
     s.place = { etat: 'pause', pct: 99, seuil: 80, jours_effaces: 3, dernier_jour: '20261201' };
     await bloc.page().reload();
     await main.locator('#seuilPlace').waitFor();

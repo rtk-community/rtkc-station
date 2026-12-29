@@ -203,6 +203,11 @@ bool st_rinex_same_station(const st_station_rewrite *a, const st_station_rewrite
 [[nodiscard]] bool st_rinex_antenna_text(const st_station_rewrite *s, bool voisine, ge_ds *d);
 [[nodiscard]] bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m, bool *voisine);
 void st_rinex_antenna_free(st_station_rewrite *m);
+/* Format chrono "%Y%m%d" accepté par `NaiveDate::parse_from_str` : 8 chiffres, date valide. */
+bool st_ymd8_valid(const char *s, size_t n);
+/* `nom` est-il un fichier que la Station écrit dans le dossier du jour `day` (« AAAAMMJJ ») ? RTCM brut, RINEX de la
+ * station `marker` daté de ce jour, tampon et son antenne, mesures d'heure inconnue, temporaire. Dans le doute : faux. */
+bool st_rinex_day_file_ours(const char *nom, const char *day, const char *marker);
 /* Écrit l'antenne déclarée de `c` à côté du tampon de la partie c->part. */
 void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start);
 /* Efface le tampon `name` du dossier `dirfd` et son fichier d'antenne : 0 ou -errno. */

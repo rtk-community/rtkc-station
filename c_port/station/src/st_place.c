@@ -5,6 +5,7 @@
 #include "station/st_place.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -14,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "station/st_records.h"
+#include "station/st_files.h"
 #include "station/st_rinex.h"
 #include "st_util.h"
 
@@ -49,6 +50,7 @@ struct st_place {
 typedef struct {
     size_t i; /* dossier */
     char day[9];
+    const char *marker; /* de la sortie, emprunté */
     uint64_t octets;
     bool attente; /* fichiers jamais envoyés au dépôt */
 } candidat;
@@ -163,14 +165,6 @@ static int cmp_candidat(const void *a, const void *b)
     return c ? c : x->i < y->i ? -1 : x->i > y->i;
 }
 
-static bool nom_de_jour(const char *n)
-{
-    if (strlen(n) != 8) return false;
-    for (int k = 0; k < 8; k++)
-        if (n[k] < '0' || n[k] > '9') return false;
-    return true;
-}
-
 void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char jours[2][9], bool tout)
 {
     for (size_t i = 0; i < p->n; i++) {
@@ -197,24 +191,44 @@ static bool arrete(st_place *p, size_t i)
     return r;
 }
 
-/* Place qu'un jour effacé rendrait, comptée au plus juste (fichier creux : ce qu'il occupe). */
-static uint64_t poids(int parent, const char *day)
+/* Fichiers d'un jour, au plus (comme la durée de conservation). */
+#define JOUR_FICHIERS 4096
+
+static bool nom_a_nous(void *arg, const char *nom)
 {
-    int fd = openat(parent, day, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const candidat *c = arg;
+    return st_rinex_day_file_ours(nom, c->day, c->marker);
+}
+
+/* Jour effaçable : une vraie date, un dossier plat, et rien que des fichiers écrits par la Station. `octets` : place
+ * qu'il rendrait, comptée au plus juste (fichier creux : ce qu'il occupe). */
+typedef enum { JOUR_A_NOUS, JOUR_VIDE, JOUR_ETRANGER } jour_genre;
+static jour_genre jour_lire(int parent, candidat *c)
+{
+    c->octets = 0;
+    int fd = st_ad_child(parent, c->day);
     DIR *r = fd >= 0 ? fdopendir(fd) : nullptr;
-    if (!r) {
-        if (fd >= 0) close(fd);
-        return 0;
+    struct stat dehors, dedans;
+    if (!r || fstat(parent, &dehors) != 0 || fstat(fd, &dedans) != 0 || dedans.st_dev != dehors.st_dev) {
+        if (r) closedir(r);
+        else if (fd >= 0) close(fd);
+        return JOUR_ETRANGER;
     }
-    uint64_t t = 0;
-    for (struct dirent *e; (e = readdir(r));) {
+    bool ok = true;
+    size_t n = 0;
+    const struct dirent *e;
+    while (ok && (errno = 0, e = readdir(r))) {
         struct stat st;
-        if (fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) || st.st_nlink > 1) continue;
-        uint64_t n = (uint64_t)st.st_size, b = (uint64_t)st.st_blocks * 512;
-        t += n < b ? n : b;
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        ok = n++ < JOUR_FICHIERS && fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode) &&
+             nom_a_nous(c, e->d_name);
+        if (!ok || st.st_nlink > 1) continue;
+        uint64_t t = (uint64_t)st.st_size, b = (uint64_t)st.st_blocks * 512;
+        c->octets += t < b ? t : b;
     }
+    ok = ok && !errno;
     closedir(r);
-    return t;
+    return !ok ? JOUR_ETRANGER : c->octets ? JOUR_A_NOUS : JOUR_VIDE;
 }
 
 /* Durée d'avertissement gardée d'un démarrage à l'autre : la taille d'un petit fichier, un octet par heure.
@@ -255,8 +269,10 @@ static size_t jamais_envoyes(const dossier *d, int fd, const char *day, ge_ds *n
     return st_rinex_day_unsent(&r, fd, day, noms);
 }
 
-/* Jours du dossier `i` strictement avant `limite`, ajoutés à la liste. */
-static bool lister(const dossier *d, size_t i, const char *limite, bool heure_sure, candidat **v, size_t *n)
+/* Jours du dossier `i` strictement avant `limite`, ajoutés à la liste ; *etrangers : ceux laissés pour un fichier qui
+ * n'est pas de la Station. */
+static bool lister(const dossier *d, size_t i, const char *limite, bool heure_sure, candidat **v, size_t *n,
+                   uint64_t *etrangers)
 {
     if (d->occupe) return true;
     int fd = open(d->dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -270,7 +286,7 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
     char recents[2][9] = {"", ""}; /* les deux plus récents, [0] le plus récent */
     for (struct dirent *e; ok && (e = readdir(r));) {
         struct stat st;
-        if (!nom_de_jour(e->d_name) || fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+        if (!st_ymd8_valid(e->d_name, strlen(e->d_name)) || fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
             continue;
         if (strcmp(e->d_name, recents[0]) > 0) {
             memcpy(recents[1], recents[0], 9);
@@ -280,18 +296,21 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
         }
         if (strcmp(e->d_name, limite) >= 0 || !strcmp(e->d_name, d->occupes[0]) || !strcmp(e->d_name, d->occupes[1]))
             continue;
+        candidat x = {.i = i, .marker = d->marker};
+        memcpy(x.day, e->d_name, 9);
+        jour_genre g = jour_lire(fd, &x);
+        *etrangers += g == JOUR_ETRANGER;
+        if (g != JOUR_A_NOUS) continue;
         candidat *w = realloc(*v, (*n + 1) * sizeof *w);
         if (!w) {
             ok = false;
             break;
         }
         *v = w;
-        w[*n].i = i;
-        w[*n].octets = poids(fd, e->d_name);
         ge_ds noms = {0};
-        w[*n].attente = jamais_envoyes(d, fd, e->d_name, &noms) != 0;
+        x.attente = jamais_envoyes(d, fd, e->d_name, &noms) != 0;
         ge_ds_free(&noms);
-        memcpy(w[(*n)++].day, e->d_name, 9);
+        w[(*n)++] = x;
     }
     closedir(r);
     if (!heure_sure) {
@@ -304,22 +323,21 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
 }
 
 /* Un jour effacé, ajouté au compte rendu ; faux si rien n'a été libéré. */
-static bool effacer(st_place *p, const candidat *c, st_place_jour **out, size_t *n)
+static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
 {
     if (arrete(p, c->i)) return false;
     const dossier *d = &p->v[c->i];
     int fd = open(d->dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
-    ge_ds noms = {0}, err = {0};
+    ge_ds noms = {0};
     size_t a = jamais_envoyes(d, fd, c->day, &noms);
-    uint64_t octets = 0;
-    bool ok = st_records_delete(fd, c->day, &octets, &err) == ST_REC_OK;
+    /* Relu juste avant : son contenu a pu changer depuis la liste. */
+    bool ok = jour_lire(fd, c) == JOUR_A_NOUS && st_ad_remove_flat_day_if(fd, c->day, JOUR_FICHIERS, nom_a_nous, c) == 0;
     close(fd);
-    ge_ds_free(&err);
     st_place_jour *v = ok ? realloc(*out, (*n + 1) * sizeof *v) : nullptr;
     if (v) {
         *out = v;
-        v[*n] = (st_place_jour){.pipeline = st_strdup(d->pipeline), .index = d->index, .octets = octets,
+        v[*n] = (st_place_jour){.pipeline = st_strdup(d->pipeline), .index = d->index, .octets = c->octets,
                                 .attente = a && noms.s ? st_strdup(noms.s) : nullptr};
         memcpy(v[(*n)++].day, c->day, 9);
     }
@@ -409,7 +427,8 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             candidat *c = nullptr;
             size_t nc = 0;
             for (size_t k = i; k < p->n; k++)
-                if (p->v[k].lu && p->v[k].m.disque == m.disque && !lister(&p->v[k], k, limite, heure_sure, &c, &nc)) break;
+                if (p->v[k].lu && p->v[k].m.disque == m.disque && !lister(&p->v[k], k, limite, heure_sure, &c, &nc, &e.etrangers))
+                    break;
             if (nc) qsort(c, nc, sizeof *c, cmp_candidat);
             uint64_t octets = 0;
             for (size_t k = 0; k < nc; k++) octets += c[k].octets;

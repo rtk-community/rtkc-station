@@ -33,8 +33,6 @@ typedef void (*st_bg_fn)(void *ctx);
 /* ---- Textes ------------------------------------------------------------------------------- */
 /* `String::from_utf8_lossy` (U+FFFD par sous-partie maximale, comme Utf8Chunks). */
 void st_utf8_lossy(ge_ds *d, const void *p, size_t n);
-/* Format chrono "%Y%m%d" accepté par `NaiveDate::parse_from_str` : 8 chiffres, date valide. */
-bool st_ymd8_valid(const char *s, size_t n);
 
 /* ---- rclone (`backup::rclone_with`) ------------------------------------------------------- */
 #define ST_RCLONE_STDOUT_MAX (1024u * 1024u)

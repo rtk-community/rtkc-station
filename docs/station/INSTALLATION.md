@@ -322,6 +322,9 @@ Avec « Effacer les jours les plus anciens » :
   d'envoi ou de reprise.
 - L'effacement commence au plus tôt 24 heures de marche après ce choix et après l'avertissement (5 points avant le
   seuil) : copiez avant ce que vous voulez garder.
+- Seuls les fichiers écrits par la Station s'effacent. Un jour où vous avez rangé un autre fichier, un sous-dossier ou
+  un lien reste entier, et la page le compte à part. Un enregistrement dont vous avez changé le nom de station
+  (`marker`) garde aussi ses anciens jours RINEX.
 - Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
   et la page vous demande de libérer de la place. À partir de 97 %, seul le strict nécessaire est effacé pour
   redescendre dessous, si cela suffit.

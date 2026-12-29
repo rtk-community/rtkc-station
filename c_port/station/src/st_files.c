@@ -257,6 +257,12 @@ out:
 
 int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
 {
+    return st_ad_remove_flat_day_if(parent, name, max_files, nullptr, nullptr);
+}
+
+int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, bool (*ok)(void *arg, const char *name),
+                             void *arg)
+{
     int day = st_ad_child(parent, name);
     if (day < 0) return day;
     int dup_fd = dup(day);
@@ -271,7 +277,11 @@ int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
     size_t n = 0;
     int r = 0;
     struct dirent *ent;
-    while ((ent = readdir(d)) != nullptr) {
+    while (errno = 0, (ent = readdir(d)) != nullptr || errno) {
+        if (!ent) { /* liste incomplète : rien n'est effacé */
+            r = -errno;
+            break;
+        }
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
         if (n == max_files) {
             r = -EFBIG;
@@ -284,6 +294,10 @@ int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
         }
         if (!S_ISREG(st.st_mode)) {
             r = -EINVAL;
+            break;
+        }
+        if (ok && !ok(arg, ent->d_name)) {
+            r = -EPERM;
             break;
         }
         char **nv = realloc(names, (n + 1) * sizeof *nv);

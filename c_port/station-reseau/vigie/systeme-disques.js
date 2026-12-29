@@ -66,7 +66,7 @@
       seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
       plein: "Que faire", pleinChoix: { pause: "Mettre les enregistrements en pause", effacer: "Effacer les jours les plus anciens" },
       pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand le disque est presque plein et reprennent seuls quand la place revient. La diffusion continue. Seuls les jours plus vieux que la durée de conservation sont effacés.",
-      seuilTexte: function (s) { return "Quand le disque des enregistrements est rempli à " + s + " %, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. La journée en cours et la veille restent toujours. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
+      seuilTexte: function (s) { return "Quand le disque des enregistrements est rempli à " + s + " %, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. Un jour où vous avez rangé un autre fichier reste entier, la journée en cours et la veille aussi. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
       pauseFait: "Aucun jour ne sera effacé pour faire de la place. Les enregistrements se mettront en pause si le disque est presque plein.",
       effacerFait: function (s) { return "Les jours les plus anciens seront effacés quand le disque sera rempli à " + s + " %, au plus tôt dans 24 heures."; },
       pleinRefus: "Choix non enregistré", effacerOui: "Effacer les jours anciens", effacerInconnu: "L'état du disque n'est pas encore connu. Réessayez dans une minute.",
@@ -74,6 +74,7 @@
       effacerAttente: function (n) { return n + " de ces jours " + (n > 1 ? "ont" : "a") + " des fichiers jamais envoyés au dépôt : ils partiront en dernier."; },
       effacerRien: function (e) { return "Disque rempli à " + e.p + " % : aucun jour à effacer maintenant."; },
       effacerTrop: function (e) { return "Disque rempli à " + e.p + " %, surtout par d'autres fichiers ou par des enregistrements arrêtés : effacer les anciens jours ne suffirait pas, ils restent pour l'instant."; },
+      laisses: function (n) { return n + " ancien" + (n > 1 ? "s jours restent : ils contiennent" : " jour reste : il contient") + " des fichiers que la Station n'a pas écrits."; },
       effacerSuite: function (s) { return "Ensuite, à chaque fois que le disque sera rempli à " + s + " %, les jours les plus anciens seront effacés, même plus récents que la durée de conservation. La journée en cours et la veille restent toujours."; },
       prevu: function (n, x) { return "Environ " + n + " jour" + (n > 1 ? "s" : "") + " de fichiers (" + x + ")."; },
       seuilMal: "Entre 50 et 95 %.", seuilFait: function (s) { return "Les plus anciens enregistrements seront effacés quand le disque sera rempli à " + s + " %."; },
@@ -137,7 +138,7 @@
       seuil: "When the card is almost full", seuilChamp: "Delete from (% of the disk used)",
       plein: "What to do", pleinChoix: { pause: "Pause the recordings", effacer: "Delete the oldest days" },
       pauseTexte: "No day is deleted to make room. The recordings pause when the disk is almost full and resume on their own when there is space again. Streaming continues. Only days older than the retention period are deleted.",
-      seuilTexte: function (s) { return "When the recordings disk is " + s + "% full, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. Today and yesterday always stay. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
+      seuilTexte: function (s) { return "When the recordings disk is " + s + "% full, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. A day where you stored another file stays whole, and so do today and yesterday. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
       pauseFait: "No day will be deleted to make room. The recordings will pause if the disk is almost full.",
       effacerFait: function (s) { return "The oldest days will be deleted when the disk is " + s + "% full, in 24 hours at the earliest."; },
       pleinRefus: "Choice not saved", effacerOui: "Delete old days", effacerInconnu: "The state of the disk is not known yet. Try again in a minute.",
@@ -145,6 +146,7 @@
       effacerAttente: function (n) { return n + " of these days " + (n > 1 ? "have" : "has") + " files never uploaded to the repository: they will go last."; },
       effacerRien: function (e) { return "Disk " + e.p + "% full: no day to delete now."; },
       effacerTrop: function (e) { return "Disk " + e.p + "% full, mostly with other files or stopped recordings: deleting the old days would not be enough, so they stay for now."; },
+      laisses: function (n) { return n + " old day" + (n > 1 ? "s stay: they contain" : " stays: it contains") + " files the Station did not write."; },
       effacerSuite: function (s) { return "After that, each time the disk is " + s + "% full, the oldest days will be deleted, even if they are more recent than the retention period. Today and yesterday always stay."; },
       prevu: function (n, x) { return "About " + n + " day" + (n > 1 ? "s" : "") + " of files (" + x + ")."; },
       seuilMal: "Between 50 and 95%.", seuilFait: function (s) { return "The oldest recordings will be deleted when the disk is " + s + "% full."; },
@@ -278,7 +280,7 @@
     var ligne = function (x, c) { return '<p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:var(' + c + ')">' + esc(x) + "</p>"; };
     return S.card("disk", t.seuil, "", ligne(efface ? t.seuilTexte(s) : t.pauseTexte, "--ink2") +
       (f ? ligne(f({ p: Math.round(nb(e.pct) || 0) }) + (efface && e.etat === "proche" && e.prevu ? " " + t.prevu(e.prevu.jours, S.taille(e.prevu.octets, lg)) : "") +
-        (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
+        (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
       S.field(t.plein, choix, { id: "pleinChoix", kind: "select", opts: ["pause", "effacer"].map(function (k) { return [k, t.pleinChoix[k]]; }), attr: ' data-avant="' + esc(choix) + '" style="padding-right:38px"' }) +
       (efface ? S.field(t.seuilChamp, String(s), { id: "seuilPlace", attr: ' inputmode="numeric" data-avant="' + s + '"' + (e ? ' data-pct="' + esc(String(e.pct)) + '"' : "") }) : "") +
@@ -306,6 +308,7 @@
         x.n = q.jours; x.t = S.taille(q.octets, lg); x.a = jourIso(q.premier); x.b = jourIso(q.dernier);
         dit = [t.effacerPerdu(x)].concat(q.jamais_envoyes ? [t.effacerAttente(q.jamais_envoyes)] : []);
       } else { dit = [e.pct >= s ? t.effacerTrop(x) : t.effacerRien(x)]; }
+      if (nb(e.jours_laisses) > 0) { dit.push(t.laisses(e.jours_laisses)); }
       dit.push(t.effacerSuite(s));
       S.ouvrir(o, S.fenetreHtml(t.pleinChoix.effacer, dit.map(function (y) { return "<p>" + esc(y) + "</p>"; }).join(""), S.annulerBtn(lg) + S.btn(t.effacerOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
         var ok = dl.querySelector("[data-ok]");

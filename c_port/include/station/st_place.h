@@ -17,6 +17,9 @@
  *   - Rien n'est effacé pour rien : si les anciens jours ne suffisent pas pour repasser sous le seuil (la
  *     place est prise par d'autres fichiers), ils restent. À partir de ST_PLACE_URGENCE, le strict
  *     nécessaire est effacé pour redescendre dessous, si cela suffit.
+ *   - Seul ce que la Station a écrit s'efface : un jour est un dossier plat, au nom d'une vraie date, dont chaque
+ *     fichier porte un nom à elle (st_rinex_day_file_ours). Un seul autre fichier, un sous-dossier ou un lien : le jour
+ *     reste entier et ne compte pas.
  *   - Un enregistrement arrêté ou suspendu (st_place_arret) garde tous ses jours et ne compte pour rien ici :
  *     ni effacement, ni avertissement, ni pause.
  *   - Le jour UTC en cours, la veille et les jours sur lesquels une sortie RINEX travaille (reprise, envoi)
@@ -127,6 +130,7 @@ typedef struct {
     uint64_t jours; /* jours (dates) effacés faute de place depuis le démarrage */
     char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */
     st_place_choix choix;
+    uint64_t etrangers; /* anciens jours laissés entiers : ils portent un fichier que la Station n'a pas écrit */
     /* Ce que le choix « effacer » ferait perdre maintenant (fait ou non), tous disques réunis. */
     struct {
         uint64_t jours, octets, attente; /* `jours` : dates ; `attente` : celles avec des fichiers jamais envoyés au dépôt */

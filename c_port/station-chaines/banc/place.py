@@ -181,7 +181,7 @@ def main():
         r.wait(15)
         minuit = aujourdhui.replace(hour=0, minute=0, second=0, microsecond=0) - datetime.timedelta(21)
         attente = ranger('rinex', 21, f'.spool-{int(minuit.timestamp())}.rtcm', mesures)
-        ranger('rinex', 21, 'complement', b'\0' * 2 * MO)
+        ranger('rinex', 21, '01.rtcm3', b'\0' * 2 * MO)
 
         def perimer():
             """Jours au-delà de la durée de conservation (90 jours), dans chaque enregistrement."""
@@ -349,13 +349,16 @@ def main():
         with open(chemin, 'w', encoding='utf-8') as f:
             f.write(t.replace('dir = "rtcm"', 'dir = "rtcm"\nenabled = false'))
         os.unlink(os.path.join(dossier, 'dernier'))
-        ancien = ranger('rinex', 5, 'complement', b'\0' * 4 * MO)
+        ancien = ranger('rinex', 5, '01.rtcm3', b'\0' * 4 * MO)
+        a_moi = ranger('rinex', 6, 'notes.txt', b'\0' * 1024)
+        ranger('rinex', 6, '01.rtcm3', b'\0' * MO)
         averti()
         remplir('dernier', MO // 2)
         station = lancer()
         attendre('jour de l\'enregistrement en marche effacé', lambda: not os.path.exists(ancien), 30)
         time.sleep(12)
         controle(os.path.isdir(garde) and etat()['jours_effaces'] == 1, 'enregistrement arrêté : aucun de ses jours effacé')
+        controle(sorted(os.listdir(a_moi)) == ['01.rtcm3', 'notes.txt'], 'jour avec un fichier ajouté par son propriétaire : entier')
         station.send_signal(signal.SIGTERM)
         controle(station.wait(60) == 0, 'arrêt propre')
     finally:
