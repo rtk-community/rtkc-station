@@ -45,37 +45,40 @@ static void io_text(ge_ds *d, int e)
 }
 
 /* ==== Fil de fond =========================================================================== */
-typedef struct {
+typedef struct bg {
     struct event_base *base;
     st_bg_fn work, done;
     void *ctx;
     int pipe[2];
     pthread_t th;
-    bool threaded;
+    bool threaded, mesurable;
     struct event *ev;
+    clockid_t horloge;   /* temps de processeur du fil */
+    int64_t cpu, depuis; /* au dernier relevé, et depuis quand il ne bouge plus */
+    struct bg *suivant;
 } bg_t;
 
 static atomic_int bg_actifs; /* fils de fond pas encore finis, tout le programme */
 int st_bg_actifs(void) { return atomic_load(&bg_actifs); }
 
-/* Dernier fil de fond lancé par ce fil-ci : temps de processeur au dernier relevé, et depuis quand il ne bouge plus. */
-static thread_local struct {
-    const void *b;
-    clockid_t horloge;
-    int64_t cpu, depuis;
-} bg_suivi;
+/* Fils de fond lancés par ce fil-ci et pas encore rendus. */
+static thread_local bg_t *bg_liste;
 
-bool st_bg_fige(int64_t ms)
+int64_t st_bg_avance(void)
 {
-    struct timespec c;
     const int64_t mono = st_mono_ms();
-    if (!bg_suivi.b || clock_gettime(bg_suivi.horloge, &c) != 0) return false;
-    const int64_t cpu = (int64_t)c.tv_sec * 1000000000 + c.tv_nsec;
-    if (cpu != bg_suivi.cpu) {
-        bg_suivi.cpu = cpu;
-        bg_suivi.depuis = mono;
+    int64_t r = mono;
+    for (bg_t *b = bg_liste; b; b = b->suivant) {
+        struct timespec c;
+        if (!b->mesurable || clock_gettime(b->horloge, &c) != 0) continue;
+        const int64_t cpu = (int64_t)c.tv_sec * 1000000000 + c.tv_nsec;
+        if (cpu != b->cpu) {
+            b->cpu = cpu;
+            b->depuis = mono;
+        }
+        if (b->depuis < r) r = b->depuis;
     }
-    return mono - bg_suivi.depuis >= ms;
+    return r;
 }
 
 static void *bg_main(void *p)
@@ -95,7 +98,11 @@ static void bg_ready(evutil_socket_t fd, short what, void *p)
     (void)fd;
     (void)what;
     bg_t *b = p;
-    if (bg_suivi.b == b) bg_suivi.b = nullptr;
+    for (bg_t **q = &bg_liste; *q; q = &(*q)->suivant)
+        if (*q == b) {
+            *q = b->suivant;
+            break;
+        }
     if (b->threaded) {
         pthread_join(b->th, nullptr);
         close(b->pipe[0]);
@@ -120,9 +127,11 @@ int st_bg_run(struct event_base *base, st_bg_fn work, st_bg_fn done, void *ctx)
             atomic_fetch_add(&bg_actifs, 1);
             if (pthread_create(&b->th, nullptr, bg_main, b) == 0) {
                 b->threaded = true;
-                bg_suivi.b = pthread_getcpuclockid(b->th, &bg_suivi.horloge) == 0 ? b : nullptr;
-                bg_suivi.cpu = -1;
-                bg_suivi.depuis = st_mono_ms();
+                b->mesurable = pthread_getcpuclockid(b->th, &b->horloge) == 0;
+                b->cpu = -1;
+                b->depuis = st_mono_ms();
+                b->suivant = bg_liste;
+                bg_liste = b;
                 return 0;
             }
             atomic_fetch_sub(&bg_actifs, 1);

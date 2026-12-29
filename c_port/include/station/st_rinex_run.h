@@ -29,9 +29,9 @@ typedef void (*st_bg_fn)(void *ctx);
 /* `work(ctx)` dans un fil, puis `done(ctx)` dans la boucle. Si le fil ne peut être créé, `work`
  * est appelé sur place et `done` au tour suivant. 0, ou -2 (mémoire). */
 [[nodiscard]] int st_bg_run(struct event_base *base, st_bg_fn work, st_bg_fn done, void *ctx);
-/* Le dernier fil lancé par le fil appelant n'a-t-il rien calculé depuis `ms` ? Il attend alors un disque qui ne répond
- * pas. À appeler régulièrement. */
-bool st_bg_fige(int64_t ms);
+/* Heure (st_mono_ms) depuis laquelle un des fils lancés par le fil appelant n'avance plus : il attend un disque ; maintenant
+ * si tous avancent. À appeler régulièrement. */
+int64_t st_bg_avance(void);
 /* Fils de fond encore en cours, dans tout le programme. */
 int st_bg_actifs(void);
 

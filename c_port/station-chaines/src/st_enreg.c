@@ -366,10 +366,10 @@ static void marche(st_enreg *e, const entree *x)
     }
 }
 
-/* Signe de vie : la boucle tourne, et le fil de calcul de la tâche RINEX avance. */
+/* Signe de vie : la boucle tourne, et les fils de calcul de la tâche RINEX avancent. */
 static void vivant(st_enreg *e)
 {
-    if (!st_bg_fige(ST_ENREG_MUET_MS)) atomic_store(&e->vie, st_mono_ms());
+    atomic_store(&e->vie, st_bg_avance());
 }
 
 /* Traite la file, au plus `max` entrées ; faux si elle doit attendre (place, fin de l'arrêt) ou est vide. */
@@ -476,7 +476,6 @@ static void publier(st_enreg *e)
     }
     pthread_mutex_lock(&e->v);
     x.perdues = e->perdues;
-    x.arrete = x.arrete && e->faites == e->demandes;
     const st_enreg_etat *p = &e->pub;
     const bool change = x.arrete != p->arrete || autre(x.etat, p->etat) || autre(x.erreur, p->erreur) || autre(x.stopping, p->stopping) ||
                         autre(x.rinex.state, p->rinex.state) || autre(x.rinex.last_error, p->rinex.last_error);

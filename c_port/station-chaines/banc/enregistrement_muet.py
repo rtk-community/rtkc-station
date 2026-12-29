@@ -272,7 +272,7 @@ class Muet(arret_cas.Cas):
         self.station()
         debut = time.time() + 2
         self.dit()
-        self.attendre('l\'autre disque enregistre', lambda: len(self.brut('autre')) > 5, 30)
+        self.attendre('l\'autre disque enregistre', lambda: len(self.brut('autre')) > 5, 24)
         time.sleep(max(0, self.blocages[0][0] + BLOCAGE - time.time()))
         self.verifier(os.path.isdir(vieux), 'place pas encore connue : aucun jour effacé')
         self.debloquer()
@@ -497,7 +497,7 @@ class Muet(arret_cas.Cas):
                     ('/api/records/delete', {'pipeline': 'base', 'index': 0, 'path': '20260101'}),
                     ('/api/records/purge', {'older_than_days': 30, 'preview': True}),
                     ('/api/records/purge', {'older_than_days': 30, 'confirm': True})]
-        for tour, borne in ((1, 13), (2, 1)):  # quatre fils à la fois : deux attentes de 5 s au plus
+        for tour, borne in ((1, 15), (2, 1)):  # quatre fils à la fois : deux attentes de 7 s au plus
             vues = [None] * len(demandes)
             def une(k):
                 vues[k] = self.demander(*demandes[k])
@@ -521,6 +521,22 @@ class Muet(arret_cas.Cas):
         v = self.demander(fichier)
         with open(os.path.join(self.d, self.publies()[0]), 'rb') as f:
             self.verifier(v[2] == f.read(), 'téléchargement identique au fichier')
+        # Fichier raccourci pendant son envoi : connexion fermée, jamais un fichier dit complet.
+        os.makedirs(os.path.dirname(gros), exist_ok=True)
+        with open(gros, 'wb') as f:
+            f.truncate(200 << 20)
+        with socket.create_connection((HOTE, self.api)) as c:
+            c.sendall(b'GET /api/records/file?pipeline=base&index=0&path=20260101/gros.rnx.gz HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n')
+            n = len(c.recv(65536))
+            os.truncate(gros, 100 << 20)
+            c.settimeout(20)
+            try:
+                while d := c.recv(1 << 20):
+                    n += len(d)
+                fini = True
+            except (TimeoutError, OSError) as e:
+                fini = not isinstance(e, TimeoutError)
+        self.verifier(fini and n < 200 << 20, f'fichier raccourci pendant l\'envoi : connexion fermée ({n} octets)')
         self.tranquille()
         self.eteindre()
 
