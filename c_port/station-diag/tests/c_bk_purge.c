@@ -25,6 +25,7 @@
 #include <event2/event.h>
 
 #include "station/st_backup.h"
+#include "station/st_place.h"
 
 void c_bk_purge(void);
 
@@ -831,7 +832,12 @@ void c_bk_purge(void)
     const char *rclone = getenv("ST_FAUX_RCLONE_SAUVEGARDE"), *tmp = getenv("TMPDIR");
     C_CHECK(rclone != nullptr, "purge : faux rclone donné (ST_FAUX_RCLONE_SAUVEGARDE)");
     if (!rclone) return;
-    snprintf(D, sizeof D, "%s/c-diag-purge-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    /* Disque de l'essai plein exprès (essai_mesure_fixe.py) : les sauvegardes y seraient refusées, à raison. Elles se jouent
+     * alors sur le petit disque de mesure-fixe.sh. */
+    const char *petit = getenv("SD_STOCKAGE_DOSSIER");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    if (petit && !st_place_laisse(tmp, tmp, 1000000)) tmp = petit;
+    snprintf(D, sizeof D, "%s/c-diag-purge-XXXXXX", tmp);
     if (!mkdtemp(D)) {
         C_CHECK(false, "purge : dossier d'essai créé");
         return;

@@ -333,7 +333,10 @@ def main():
         station = lancer()
         attendre('Station prête', lambda: lire('/api/vigie/settings'), 30)
         vu = json.loads(poster('/api/vigie/restauration/apercu', {'file_b64': fichier}))
-        controle({'code': 'place_effacer', 'seuil': 60} in vu['repris'], 'reprise d\'un fichier : « effacer » et son seuil annoncés')
+        sous = attendre('place connue', lambda: etat()['effacer_sous'], 30)
+        vu = json.loads(poster('/api/vigie/restauration/apercu', {'file_b64': fichier}))
+        controle([x for x in vu['repris'] if x['code'] == 'place_effacer'] == [{'code': 'place_effacer', 'seuil': 60, 'sous': sous}],
+                 'reprise d\'un fichier : « effacer », son seuil et la place libre annoncés')
         poster('/api/vigie/restauration/appliquer', {'file_b64': fichier, 'apercu': vu['apercu'], 'choix': {'envoyer': True}})
         station.wait(60)
         station = lancer()
