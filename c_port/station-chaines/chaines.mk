@@ -44,7 +44,7 @@ SCRUST_DIR ?= $(SRRUST_DIR)
 SCBANC     = python3 -I station-chaines/banc/chaines.py $(SCRUST_DIR)/release/rtkc-station
 
 .PHONY: station-chaines oracle-station-chaines corpus-station-chaines test-station-chaines banc-station-chaines jeux-station-chaines \
-        essai-position-base essai-serie-age essai-secours-rinex essai-place essai-reserve normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
+        essai-position-base essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-place essai-reserve normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
 
 $(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
@@ -101,6 +101,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 	$(MAKE) -s BUILD=$(SCBUILD) essai-secours-rinex
+	$(MAKE) -s BUILD=$(SCBUILD) essai-arret-enregistrement
 	$(MAKE) -s BUILD=$(SCBUILD) essai-place
 	$(MAKE) -s BUILD=$(SCBUILD) essai-reserve
 	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
@@ -129,6 +130,16 @@ essai-serie-age: station-chaines $(BUILD)/ecriture_courte.so
 essai-secours-rinex: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/secours_rinex.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur
+
+# Enregistrement arrêté puis repris depuis la page, diffusion en marche (propre au C). Jouée par la CI avec
+# test-station-chaines, et sous ASan avec asan-station-chaines.
+essai-arret-enregistrement: station-chaines $(BUILD)/faux_recepteur
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/arret_enregistrement.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur
+	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/arret_cas.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
 
 # Disque des enregistrements qui se remplit (propre au C), sur un petit disque en mémoire. Jouée par la CI avec
@@ -164,7 +175,7 @@ asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-ch
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(SCBANC) $(CURDIR)/$(SCBUILD)/asan/rtkc-station; \
 	  $(MAKE) -s BUILD=$(SCBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
-	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age essai-secours-rinex essai-place essai-reserve essai-temoin-rtk essai-endurance; \
+	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-place essai-reserve essai-temoin-rtk essai-endurance; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # Hors du programme installé. Essai court, 30 jours d'horloge simulée ou
