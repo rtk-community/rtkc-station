@@ -278,9 +278,9 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `secrecy` | 0.10.3 | Apache-2.0 OR MIT | `e891af8454733087…` | référence, oracles : 9 |
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only | `2ab42ca02749e120…` | référence, oracles : 9 |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | `8a7852d02fc84898…` | référence, oracles : 9 |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | `4148590afebada38…` | référence, oracles : 9 |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | `67dca2c9c51e58a4…` | référence, oracles : 9 |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | `e7a5d71263a5a7d4…` | référence, oracles : 9 |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `8437a8b4601ee770…` | référence, oracles : 9 |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 | `10d1b8f4d9b0d838…` | référence, oracles : 9 |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | `b0ae7ca74a3d1f19…` | référence, oracles : 9 |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `debc07d7854b58df…` | référence, oracles : 9 |
 | `serde_path_to_error` | 0.1.20 | MIT OR Apache-2.0 | `10a9ff822e371bb5…` | référence, oracles : 9 |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | `9c187e0a369471c5…` | référence, oracles : 9 |
