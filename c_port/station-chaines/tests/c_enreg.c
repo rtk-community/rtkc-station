@@ -118,6 +118,23 @@ void c_enreg(void)
     for (int k = 0; k < 200 && en_lire(dir, &entieres) != gardees + 3; k++) usleep(20000);
     CHECK("enregistrement à part, reprise : la suite s'écrit, le vieux jour part",
           en_lire(dir, &entieres) == gardees + 3 && entieres && stat(vieux, &st) != 0);
+    /* Arrêt, reprise, arrêt : la première fois ne compte pas pour la seconde. */
+    const uint64_t passe = gardees + 3;
+    bool tot = false;
+    for (uint32_t k = 0; k < 50; k++) {
+        st_enreg_marche(e, false, 0);
+        st_enreg_attendre(e, 5000);
+        st_enreg_marche(e, true, 1);
+        for (int j = 0; j < 200; j++) st_enreg_trame(e, m, en_trame(m, trop + 10 + 200 * k + (uint32_t)j, false), nullptr, t);
+        st_enreg_marche(e, false, 0);
+        st_enreg_lire(e, &s);
+        tot = tot || (s.arrete && s.trames < passe + 200 * (k + 1));
+        st_enreg_attendre(e, 5000);
+        st_enreg_marche(e, true, 1);
+    }
+    st_enreg_attendre(e, 5000);
+    st_enreg_lire(e, &s);
+    CHECK("enregistrement à part, arrêts répétés : jamais dit fait avant d'avoir tout écrit", !tot && s.trames == passe + 50 * 200);
     CHECK("enregistrement à part : le disque répond", !st_enreg_muet(e));
     st_enreg_finir(e);
     for (int k = 0; k < 500 && !st_enreg_fini(e); k++) usleep(10000);

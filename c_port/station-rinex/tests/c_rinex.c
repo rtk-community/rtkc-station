@@ -2675,6 +2675,33 @@ static void c_arret_disque_parti(void)
     cl_stop(&e);
 }
 
+/* La même chose, un dossier vide à la place du disque : la Station n'y écrit rien, et ne dit pas l'arrêt fini. */
+static void c_arret_disque_absent(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "ar-absent", nullptr, ST_HORLOGE_SYNCHRO), "arrêt, disque absent : tâche démarrée");
+    if (!e.t) return;
+    pa_end(&e, true);
+    ar_place = true;
+    e.c.place = ar_place_fn;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    char parti[700];
+    snprintf(parti, sizeof parti, "%s-parti", e.dir);
+    C_CHECK(rename(e.dir, parti) == 0 && mkdir(e.dir, 0755) == 0, "arrêt, disque absent : dossier vide");
+    ar_place = false;
+    st_rinex_task_stop(e.t);
+    for (int k = 0; k < 200; k++) cl_turn(e.b);
+    const char *s = st_rinex_task_stopping(e.t);
+    C_CHECK(s && !strcmp(s, "unreadable") && !st_rinex_task_finished(e.t), "arrêt, disque absent : dit");
+    ar_place = true;
+    C_CHECK(rmdir(e.dir) == 0 && rename(parti, e.dir) == 0, "arrêt, disque absent : revenu");
+    C_CHECK(st_rinex_task_retry_now(e.t), "arrêt, disque absent : nouvel essai");
+    for (int k = 0; k < 5000 && !st_rinex_task_finished(e.t); k++) cl_turn(e.b);
+    C_CHECK(st_rinex_task_finished(e.t) && pa_epochs(&e, PA_OBS) == 7, "arrêt, disque absent : fichier complet au retour");
+    cl_stop(&e);
+}
+
 /* Dépôt en panne, deux parties de la même heure : chacune est renvoyée telle quelle. */
 static void c_parties_en_panne(void)
 {
@@ -3269,6 +3296,7 @@ static void c_parties(void)
     c_arret_sans_heure();
     c_arret_sans_place();
     c_arret_disque_parti();
+    c_arret_disque_absent();
     c_partie_sans_attente();
     c_partie_jamais_envoyee();
     c_attente_limite();
