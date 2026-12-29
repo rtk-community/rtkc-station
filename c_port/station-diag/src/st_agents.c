@@ -1805,7 +1805,17 @@ static int cmp_active(const st_ag_diag *a, const st_ag_diag *b)
     return 0;
 }
 
-static bool hysteresis(st_ag_engine *e,const sj *unknown, int64_t t, st_ag_diag *diags, size_t nd, st_ag_step *out)
+/* Un diagnostic annoncé pour une chaîne qui ne diffuse plus rien : rien ne prouve qu'il est réglé. */
+static bool chaine_muette(const st_ag_obs *o, const hyst *h)
+{
+    if (!h->raised || !h->has_last || !st_ag_notified(h->last.class_)) return false;
+    for (size_t k = 0; k < h->last.n_chains; k++)
+        for (size_t c = 0; c < o->n_chains; c++)
+            if (o->chains[c].muette && !strcmp(o->chains[c].id, h->last.chains[k])) return true;
+    return false;
+}
+
+static bool hysteresis(st_ag_engine *e, const st_ag_obs *o, int64_t t, st_ag_diag *diags, size_t nd, st_ag_step *out)
 {
     char *at = utc_of(t);
     sj *events = sj_arr();
@@ -1838,7 +1848,7 @@ static bool hysteresis(st_ag_engine *e,const sj *unknown, int64_t t, st_ag_diag 
     /* clés absentes de ce pas */
     for (size_t k = 0; ok && k < e->nh;) {
         hyst *h = &e->h[k];
-        if (h->mark == e->steps || sj_get(unknown,h->key)) {
+        if (h->mark == e->steps || sj_get(o->hub.unknown, h->key) || chaine_muette(o, h)) {
             k++;
             continue;
         }
@@ -1894,7 +1904,7 @@ bool st_ag_engine_step(st_ag_engine *e, const st_ag_obs *o, st_ag_step *out)
     st_ag_diag *d = nullptr;
     size_t nd = 0;
     bool ok = f.ok && e->ok && st_ag_coordinate(o, f.v, f.n, &d, &nd);
-    if (ok) ok = hysteresis(e,o->hub.unknown, o->t_ms, d, nd, out);
+    if (ok) ok = hysteresis(e, o, o->t_ms, d, nd, out);
     st_ag_diags_free(d, nd);
     out->findings = f.v;
     out->n_findings = f.n;

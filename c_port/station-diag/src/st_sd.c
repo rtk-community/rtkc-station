@@ -519,7 +519,8 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
                            .has_offset = p->obs.has_receiver_offset_m,
                            .receiver_offset_m = p->obs.receiver_offset_m,
                            .has_auto = p->has_autonomous,
-                           .autonomous = p->autonomous_position};
+                           .autonomous = p->autonomous_position,
+                           .muette = m && st_mon_pipe_muette(m)};
         if (inp && inp->has_last_frame_ms) {
             c->has_age = true;
             c->last_frame_age_s = (double)(now - inp->last_frame_ms) / 1000.0;

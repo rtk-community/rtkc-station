@@ -64,6 +64,7 @@ typedef struct {
     st_auto_view autonomous;
     const st_ag_out *outputs;
     size_t n_outputs;
+    bool muette; /* propre au C : chaîne en service qui ne diffuse plus rien (st_mon_pipe_muette) */
 } st_ag_chain;
 
 typedef struct {

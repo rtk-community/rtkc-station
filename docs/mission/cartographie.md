@@ -168,7 +168,7 @@ NTRIP chacune avec une ancienne clé `mode = "simple"`, qui est ignorée ; `rtkc
 
 - **Mise à jour** : proposée par le hub ou déposée dans la page (`/api/update/upload`) ;
   signature exigée ; installation à côté (`bin/current` / `bin/previous`) ; confirmation après
-  redémarrage, sinon retour arrière par le lanceur (lu dans le code ; essais
+  redémarrage si la base diffuse comme avant (`st_diffusion.c`), sinon retour arrière par le lanceur (lu dans le code ; essais
   `deploy/station/test-*.py` et bancs `station-majour/banc/` du dépôt).
 - **Installation** : `install.sh` télécharge un paquet depuis les « Releases » du dépôt et vérifie
   son SHA-256. **Aucune Release n'existe** : l'installation en ligne échoue aujourd'hui ; seules

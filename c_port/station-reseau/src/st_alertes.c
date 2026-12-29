@@ -346,15 +346,43 @@ bool st_al_note(st_alertes *a, const st_note *s, bool suivie, uint64_t now, bool
     return ok;
 }
 
+/* La clé nomme cette chaîne : « sujet:chaîne[:suite] », ou « agents:sujet@chaîne[,chaîne…][:suite] ». */
+static bool de_chaine(const char *key, const char *chaine)
+{
+    const char *c = strchr(key, ':');
+    if (!c) return false;
+    const char *arobase = strncmp(key, "agents:", 7) == 0 ? strchr(c + 1, '@') : nullptr;
+    size_t l = strlen(chaine);
+    for (const char *p = (arobase ? arobase : c) + 1;; p++) {
+        size_t n = strcspn(p, arobase ? ",:" : ":");
+        if (n == l && memcmp(p, chaine, l) == 0) return true;
+        p += n;
+        if (*p != ',') return false;
+    }
+}
+
+/* Temps laissé à une alerte d'avant le redémarrage pour être constatée à nouveau. Les diagnostics des
+ * agents (clé « agents:classe@chaînes », st_agents.c) demandent des mesures sur 20 min, 2 h ou 6 h. */
+static uint64_t delai_reprise(const char *key)
+{
+    static const struct {
+        const char *classe;
+        uint64_t minutes;
+    } T[] = {{"diag.disk", 420},          {"diag.memory", 420},       {"diag.unplugged", 420},
+             {"diag.antenna", 180},       {"diag.sky", 180},          {"diag.interference", 180},
+             {"diag.constellation", 180}, {"diag.receiver_rf", 180},  {"diag.latency", 180},
+             {"diag.receiver_flapping", 180}, {"", 30}};
+    if (strncmp(key, "agents:", 7) != 0) return ST_AL_REPRISE_MS;
+    size_t i = 0;
+    while (strncmp(key + 7, T[i].classe, strlen(T[i].classe)) != 0) i++;
+    return T[i].minutes * 60000u;
+}
+
 void st_al_inconnue(st_alertes *a, const char *chaine, uint64_t now)
 {
-    size_t l = strlen(chaine);
-    for (size_t i = 0; i < a->n; i++) {
-        entree *e = a->v[i];
-        const char *c = e->reprise ? strchr(e->key, ':') : nullptr;
-        if (c && strncmp(c + 1, chaine, l) == 0 && (c[1 + l] == 0 || c[1 + l] == ':'))
-            e->reprise = now + ST_AL_REPRISE_MS;
-    }
+    for (size_t i = 0; i < a->n; i++)
+        if (a->v[i]->reprise && de_chaine(a->v[i]->key, chaine))
+            a->v[i]->reprise = now + delai_reprise(a->v[i]->key);
 }
 
 /* Pannes d'avant le redémarrage que plus rien ne constate : résolues, pour qui les a apprises. */
@@ -653,23 +681,6 @@ static void lire_etat(st_alertes *a, etat *c, const sj *o, const char *dest, uin
     if (s) arrivee(a, c, s, now);
     lacher(&s);
     if (!meme && c->p && (c->p->fin || c->finie)) vider(c);
-}
-
-/* Temps laissé à une alerte d'avant le redémarrage pour être constatée à nouveau. Les diagnostics des
- * agents (clé « agents:classe@chaînes », st_agents.c) demandent des mesures sur 20 min, 2 h ou 6 h. */
-static uint64_t delai_reprise(const char *key)
-{
-    static const struct {
-        const char *classe;
-        uint64_t minutes;
-    } T[] = {{"diag.disk", 420},          {"diag.memory", 420},       {"diag.unplugged", 420},
-             {"diag.antenna", 180},       {"diag.sky", 180},          {"diag.interference", 180},
-             {"diag.constellation", 180}, {"diag.receiver_rf", 180},  {"diag.latency", 180},
-             {"diag.receiver_flapping", 180}, {"", 30}};
-    if (strncmp(key, "agents:", 7) != 0) return ST_AL_REPRISE_MS;
-    size_t i = 0;
-    while (strncmp(key + 7, T[i].classe, strlen(T[i].classe)) != 0) i++;
-    return T[i].minutes * 60000u;
 }
 
 /* Les canaux d'une même note la partagent à nouveau : un seul envoi, une seule ligne de journal. */

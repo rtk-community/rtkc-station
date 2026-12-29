@@ -39,9 +39,10 @@ void mj_hub_get_bytes(st_hub_link *l, const char *path, uint64_t from, uint64_t 
 /* ---- fournis par station-majour ----------------------------------------------------------- */
 typedef struct st_upd_run st_upd_run;
 typedef struct st_shared st_shared;
-/* `update::run(client, upd_dir, shared, st, edition, min_uptime_s, pinned_key)`. */
+/* `update::run(client, upd_dir, shared, st, edition, min_uptime_s, pinned_key)`. `config_dir` (propre au
+ * C) : une mise à jour n'est confirmée que si la base diffuse comme avant (st_diffusion.h). */
 [[nodiscard]] st_upd_run *st_upd_run_start(st_hub_link *l, struct event_base *base, const char *upd_dir,
-                                           st_shared *shared, bool master, uint64_t min_uptime_s,
+                                           const char *config_dir, st_shared *shared, bool master, uint64_t min_uptime_s,
                                            const char *pinned_key);
 void st_upd_run_free(st_upd_run *r);
 /* `receiver_job::run(client, state_dir, st, pipeline, hub_url, target, baud, pinned_key)`. */

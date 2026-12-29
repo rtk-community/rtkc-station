@@ -20,7 +20,8 @@ editions ("Station" and "Station Master") keep all their settings and features.
 
 It also offers local outputs (local NTRIP caster, TCP server, serial port), RINEX and RTCM
 recording, takeover of an RTKBase installation with rollback, encrypted backups (off by
-default), and signed updates from a hub (off until you allow them).
+default), and signed updates from a hub (off until you allow them). If a new version starts badly
+or the base no longer broadcasts as before, the Station goes back to the previous version by itself.
 
 ## Receivers
 
