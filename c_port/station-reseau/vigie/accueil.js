@@ -153,7 +153,7 @@
       alertesInconnues: "inconnu", alertesInconnuesTitre: "Alertes inconnues",
       alertesInconnuesPourquoi: "La Station n'a pas donné la liste de ses alertes (/api/agents sans réponse lisible) : rien ne dit qu'il n'y en a pas.",
       derniereClose: function (h) { return " Dernier retour à la normale : " + h + "."; },
-      depuis: function (h, d) { return "depuis " + h + " · " + d; }, voirDetail: "Voir le détail", voirCiel: "Voir le ciel en détail", tester: "Tester la liaison",
+      depuis: function (h, d) { return "depuis " + h + " · " + d; }, voirDetail: "Voir le détail", voirDisques: "Disques et données", voirCiel: "Voir le ciel en détail", tester: "Tester la liaison",
       testReseau: function (b, n, p) { return "Réseau : " + b + " vérification" + (b > 1 ? "s" : "") + " bonne" + (b > 1 ? "s" : "") + " sur " + n + "." + (p ? " À voir : " + p + "." : ""); },
       testEchec: function (e) { return "Test impossible : " + e; },
       journal: "Journal récent", journalVide: "Aucun changement d'état noté.",
@@ -266,7 +266,7 @@
       alertesInconnues: "unknown", alertesInconnuesTitre: "Alerts unknown",
       alertesInconnuesPourquoi: "The Station did not give its list of alerts (/api/agents without a readable answer): nothing says there are none.",
       derniereClose: function (h) { return " Last return to normal: " + h + "."; },
-      depuis: function (h, d) { return "since " + h + " · " + d; }, voirDetail: "See details", voirCiel: "See the sky in detail", tester: "Test the link",
+      depuis: function (h, d) { return "since " + h + " · " + d; }, voirDetail: "See details", voirDisques: "Disks and data", voirCiel: "See the sky in detail", tester: "Test the link",
       testReseau: function (b, n, p) { return "Network: " + b + " of " + n + " checks passed." + (p ? " To look at: " + p + "." : ""); },
       testEchec: function (e) { return "Test impossible: " + e; },
       journal: "Recent log", journalVide: "No state change logged.",
@@ -1780,6 +1780,7 @@
   var LIAISON = { "diag.internet": 1, "diag.casters": 1, "diag.push": 1, "diag.latency": 1 };
   var dernierTest = null;
   function bouton(t, cls) {
+    if (/^place\./.test(cls)) { return btn(t.voirDisques, "arrow", "ghost", null, ' data-aller="systeme-disques.html"'); }
     if (CIEL[cls]) { return btn(t.voirCiel, "antenna", "ghost", null, ' data-aller="etat-ciel.html"'); }
     if (LIAISON[cls]) { return btn(t.tester, "retry", "ghost", null, " data-tester"); }
     return btn(t.voirDetail, "arrow", "ghost", null, ' data-aller="diagnostics.html"');
@@ -1809,7 +1810,7 @@
         var dep = Date.parse(x.since_utc || ""), kind = x.level === "critical" || x.level === "error" ? "err" : "warn";
         var since = isFinite(dep) ? t.depuis(heureMinute(new Date(dep)), duree((Date.now() - dep) / 1000, lg)) : "";
         var texte = [x.cause].concat(Array.isArray(x.actions) ? x.actions : []).filter(function (s) { return s; }).map(function (s) { return String(s).replace(/\.?$/, "."); }).join(" ");
-        var actions = panne && kind === "err" ? btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") + btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"')
+        var actions = panne && kind === "err" && !/^place\./.test(String(x["class"] || "")) ? btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") + btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"')
           : bouton(t, String(x["class"] || x.family || ""));
         return alertCard(kind, String(x.title || ""), texte, since, actions);
       }).join("");

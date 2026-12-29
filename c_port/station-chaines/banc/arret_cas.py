@@ -399,6 +399,19 @@ class Cas:
                 self.s.wait(15)
             subprocess.run(['umount', '-l', rinex], check=False)
 
+    def cas_place_reprise(self):
+        """Arrêt de plus d'un passage de la place, puis reprise : les mesures repartent aussitôt."""
+        self.recepteur()
+        self.reglages(False)
+        self.station()
+        self.attendre('enregistrement commencé', lambda: self.tampons() and len(self.r.epoques) > 8)
+        t = self.ferme(self.regler(False))
+        time.sleep(12)
+        t2 = self.regler(True)
+        self.attendre('mesures suivantes', lambda: time.time() > t2 + 8)
+        t3 = self.ferme(self.regler(False))
+        self.complet([(self.debut(), t), (t2 + 0.5, t3)], 'reprise après un long arrêt : complet')
+
     def gros_jour(self, mesures):
         """Tampon d'un jour entier d'avant-hier (--taille époques, une par seconde), fait des trames 1077 de `mesures`
         remises à l'heure de ce jour."""

@@ -281,6 +281,7 @@ jobs:
           python3 deploy/station/test_unites_station.py
           python3 deploy/station/test-review-install.py
           python3 deploy/station/test-install-umask.py
+          python3 -I deploy/station/test-station-os.py
           python3 deploy/station/test-install-lien.py
           python3 deploy/station/test-install-sans-edition.py
           python3 deploy/station/test-install-code.py

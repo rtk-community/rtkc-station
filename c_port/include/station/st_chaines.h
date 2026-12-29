@@ -20,6 +20,7 @@
 #include <event2/event.h>
 
 #include "station/st_config.h"
+#include "station/st_place.h"
 #include "station/st_shared.h"
 
 typedef struct st_chaines st_chaines;
@@ -43,6 +44,9 @@ typedef struct {
      * nullptr, ou valeur hors bornes : ST_CHAINES_MAX_AGE_MS */
     uint64_t (*max_age_ms)(void *arg);
     void *max_age_arg;
+    /* place des enregistrements (st_place.h), relue à chaque passage ; nullptr : réglages d'origine */
+    st_place_reglage (*place)(void *arg);
+    void *place_arg;
 } st_chaines_opts;
 
 /* Vrai si `ms` est un âge maximal accepté (ST_CHAINES_MAX_AGE_MIN_MS à ST_CHAINES_MAX_AGE_MAX_MS). */

@@ -32,6 +32,14 @@ int st_ad_read_child(int parent, const char *name);
 typedef int (*st_ad_writer)(int fd, void *ctx);
 int st_ad_publish(const char *path, st_ad_writer write, void *ctx, uint64_t *size);
 int st_ad_remove_flat_day(int parent, const char *name, size_t max_files);
+/* De même, si `ok` accepte le nom de chaque fichier : un seul refus, et rien n'est effacé (-EPERM). */
+typedef struct {
+    size_t fichiers;
+    uint64_t octets; /* place qu'ils occupaient */
+} st_ad_partis;
+/* `partis` (nullable) : ce qui est vraiment parti, même si la fonction échoue en route. */
+int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, bool (*ok)(void *arg, const char *name),
+                             void *arg, st_ad_partis *partis);
 
 /* ---- config_file.rs ---------------------------------------------------------------------- */
 /* `read_secret(path, limit)` / `read_external(path)` : texte possédé dans out. */

@@ -375,6 +375,102 @@ static bool recovery_part(const char *name, const char *day, int64_t now, st_rin
     return st_rinex_recovery_start(base, day, now, period, start);
 }
 
+bool st_ymd8_valid(const char *s, size_t n)
+{
+    if (n != 8) return false;
+    for (size_t k = 0; k < 8; k++)
+        if (s[k] < '0' || s[k] > '9') return false;
+    int y = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0');
+    int m = (s[4] - '0') * 10 + (s[5] - '0');
+    int dd = (s[6] - '0') * 10 + (s[7] - '0');
+    static const int mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (m < 1 || m > 12 || dd < 1) return false;
+    int lim = mdays[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) lim = 29;
+    return dd <= lim;
+}
+
+/* « -<n> », n de 2 à `max` sans zéro devant : avance *s et rend vrai ; rien de tel : vrai sans avancer. */
+static bool suite_n(const char **s, unsigned max)
+{
+    if (**s != '-') return true;
+    const char *p = *s + 1;
+    unsigned k = 0;
+    size_t i = 0;
+    for (; i < 4 && p[i] >= '0' && p[i] <= '9'; i++) k = 10 * k + (unsigned)(p[i] - '0');
+    if (p[0] == '0' || k < 2 || k > max) return false;
+    *s = p + i;
+    return true;
+}
+
+/* Deux chiffres, `max` au plus ; -1 sinon. */
+static int deux(const char *s, int max)
+{
+    if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9') return -1;
+    int v = 10 * (s[0] - '0') + s[1] - '0';
+    return v <= max ? v : -1;
+}
+
+/* Identifiant de 36 caractères (8-4-4-4-12, chiffres hexadécimaux minuscules) au début de `s` ? */
+static bool uuid_ici(const char *s)
+{
+    for (size_t k = 0; k < 36; k++)
+        if (k == 8 || k == 13 || k == 18 || k == 23 ? s[k] != '-' : !s[k] || !strchr("0123456789abcdef", s[k])) return false;
+    return true;
+}
+
+static const char *apres(const char *s, const char *debut)
+{
+    size_t n = strlen(debut);
+    return strncmp(s, debut, n) ? nullptr : s + n;
+}
+
+/* « <marker>_R_<AAAAJJJHHMM>_01D_30S_MO.rnx.gz » et ses variantes (part_names), le jour `day`. */
+static bool nom_rinex(const char *nom, const char *day, const char *marker)
+{
+    static const int avant[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    const char *s = marker[0] ? apres(nom, marker) : nullptr;
+    int y = deux(day, 99) * 100 + deux(day + 2, 99), m = deux(day + 4, 12);
+    char date[32];
+    if (m < 1) return false;
+    snprintf(date, sizeof date, "_R_%04d%03d", y, avant[m - 1] + deux(day + 6, 31) + (m > 2 && leap(y)));
+    if (!s || !(s = apres(s, date))) return false;
+    int h = deux(s, 23);
+    if (h < 0 || !(s = apres(s + 2, "00_01")) || (*s != 'H' && (*s != 'D' || h))) return false;
+    s++;
+    if (!suite_n(&s, ST_RINEX_PARTS_MAX)) return false;
+    const char *f = apres(s, "_MN.rnx");
+    if (!f && *s == '_' && deux(s + 1, 99) >= 0 && s[3] && strchr("SMHU", s[3]) && (s[3] != 'U' || !deux(s + 1, 99))) {
+        f = apres(s + 4, "_MO.rnx");
+        if (!f) f = apres(s + 4, "_MO.crx");
+    }
+    return f && (!*f || !strcmp(f, ".gz"));
+}
+
+bool st_rinex_day_file_ours(const char *nom, const char *day, const char *marker)
+{
+    if (!st_ymd8_valid(day, strlen(day))) return false;
+    const char *s;
+    if (deux(nom, 23) >= 0) { /* st_chaines.c, pick_hour_file */
+        s = nom + 2;
+        return suite_n(&s, 999) && !strcmp(s, ".rtcm3");
+    }
+    if ((s = apres(nom, "heure-inconnue-"))) /* st_attente_put_aside */
+        return !strcmp(s, "0.rtcm3") || (uuid_ici(s) && !strcmp(s + 36, ".rtcm3"));
+    if ((s = apres(nom, ".station-"))) return uuid_ici(s) && !strcmp(s + 36, ".tmp"); /* st_ad_publish */
+    if (!strncmp(nom, ".spool-", 7)) {
+        char tampon[64];
+        size_t n = strlen(nom);
+        bool meta = n > 5 && !strcmp(nom + n - 5, ".meta");
+        int64_t debut;
+        unsigned partie;
+        if (n >= sizeof tampon) return false;
+        snprintf(tampon, sizeof tampon, "%.*s%s", (int)(meta ? n - 5 : n), nom, meta ? ".rtcm" : "");
+        return recovery_part(tampon, day, INT64_MAX, ST_RINEX_HOURLY, &debut, &partie);
+    }
+    return nom_rinex(nom, day, marker);
+}
+
 /* ---- Types d'observation, en-tête ------------------------------------------------------- */
 static bool gs_set(ge_string *g, const char *s)
 {
@@ -502,7 +598,23 @@ typedef struct {
     char buf[8192];
     size_t n;
     ge_ds *err;
+    const st_rinex_settings *c;
+    uint64_t depuis; /* octets écrits depuis la dernière question sur la place */
 } fd_sink;
+
+/* Place demandée au plus tous les PLACE_PAS octets : le fichier s'arrête avant de toucher à la réserve. */
+#define PLACE_PAS ((uint64_t)256 * 1024)
+static bool place_ok(const st_rinex_settings *c, uint64_t octets)
+{
+    return !c || !c->place || c->place(c->place_arg, octets);
+}
+
+uint64_t st_rinex_taille_prevue(const st_rinex_settings *c, uint64_t len)
+{
+    uint64_t t = c->hatanaka ? (c->gzip ? len / 2 : len * 2) : c->gzip ? len + len / 2 : len * 5;
+    if (c->interval_s > 1.0) t = (uint64_t)((double)t / c->interval_s);
+    return t + 65536;
+}
 
 static int fd_write_all(int fd, const char *p, size_t n, ge_ds *err)
 {
@@ -520,6 +632,11 @@ static int fd_write_all(int fd, const char *p, size_t n, ge_ds *err)
 
 static int fd_flush(fd_sink *s)
 {
+    s->depuis += s->n;
+    if (s->depuis >= PLACE_PAS) {
+        s->depuis = 0;
+        if (!place_ok(s->c, PLACE_PAS)) return iomsg(s->err, ST_RINEX_SANS_PLACE);
+    }
     int r = fd_write_all(s->fd, s->buf, s->n, s->err);
     s->n = 0;
     return r;
@@ -1131,7 +1248,7 @@ static int publish_writer(int fd, void *ctx)
 {
     emit_ctx *x = ctx;
     st_rinex_timing_enter(x->tm, ST_RXP_ECRITURE);
-    fd_sink fs = {.base = {fd_sink_write}, .fd = fd, .err = x->err};
+    fd_sink fs = {.base = {fd_sink_write}, .fd = fd, .err = x->err, .c = x->c};
     gz_sink gz = {0};
     crx_sink cx = {0};
     sink *top = &fs.base;
@@ -1178,6 +1295,7 @@ typedef struct {
     const char *p;
     size_t n;
     bool gzip;
+    const st_rinex_settings *c;
     ge_ds *err;
     int code;
     st_rinex_timing *tm;
@@ -1187,7 +1305,7 @@ static int put_writer(int fd, void *ctx)
 {
     put_ctx *x = ctx;
     st_rinex_timing_enter(x->tm, ST_RXP_ECRITURE);
-    fd_sink fs = {.base = {fd_sink_write}, .fd = fd, .err = x->err};
+    fd_sink fs = {.base = {fd_sink_write}, .fd = fd, .err = x->err, .c = x->c};
     int r;
     if (x->gzip) {
         gz_sink gz;
@@ -1214,7 +1332,7 @@ static int publish_code(int r, int code, ge_ds *err)
     return ioerr(err, r);
 }
 
-static int put(const char *path, const char *text, size_t n, bool gzip, uint64_t *size, st_rinex_timing *tm,
+static int put(const st_rinex_settings *c, const char *path, const char *text, size_t n, bool gzip, uint64_t *size, st_rinex_timing *tm,
                ge_ds *err)
 {
     ge_ds fp = {0};
@@ -1224,7 +1342,11 @@ static int put(const char *path, const char *text, size_t n, bool gzip, uint64_t
         ge_ds_free(&fp);
         return -2;
     }
-    put_ctx x = {text, n, gzip, err, 0, tm};
+    if (!place_ok(c, (uint64_t)n + 4096)) {
+        ge_ds_free(&fp);
+        return iomsg(err, ST_RINEX_SANS_PLACE);
+    }
+    put_ctx x = {text, n, gzip, c, err, 0, tm};
     st_rinex_timing_enter(tm, ST_RXP_PUBLICATION);
     int r = st_ad_publish(fp.s, put_writer, &x, size);
     ge_ds_free(&fp);
@@ -1246,7 +1368,16 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
     ge_string navtext = {0};
     bool seen = false, no_obs = false;
     snapshot first = {sp->fd, sp->len, &seen, &no_obs};
-    int r = replay(c, &first, start, live, false, pass1_fn, &p, &nav, digest, err);
+    day_dir(c, start, &dir);
+    st_rinex_obs_file_name(c, start, &obs);
+    if (c->gzip) ge_ds_cat(&obs, ".gz");
+    ds_join_name(&fp, dir.s ? dir.s : "", obs.s ? obs.s : "");
+    int r;
+    if (!fp.oom && sp->len && !place_ok(c, st_rinex_taille_prevue(c, sp->len))) {
+        r = iomsg(err, ST_RINEX_SANS_PLACE);
+        goto out;
+    }
+    r = replay(c, &first, start, live, false, pass1_fn, &p, &nav, digest, err);
     out->empty = !r && !p.has_first && (seen || !sp->len || (c->part > 1 && no_obs));
     if (r || !p.has_first) goto out;
     if (ge_nav_store_merge(&nav, live) != GC_OK) {
@@ -1274,11 +1405,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
             r = -2;
             goto out;
         }
-    day_dir(c, start, &dir);
     part_names(c->marker, start, c->period, c->interval_s, c->part, nullptr, &navn);
-    st_rinex_obs_file_name(c, start, &obs);
-    if (c->gzip) ge_ds_cat(&obs, ".gz");
-    ds_join_name(&fp, dir.s ? dir.s : "", obs.s ? obs.s : "");
     if (dir.oom || obs.oom || navn.oom || fp.oom) {
         r = -2;
         goto out;
@@ -1300,7 +1427,7 @@ static int write_snapshot(const st_rinex_settings *c, const snapshot *sp, int64_
         }
         ds_join_name(&np, dir.s ? dir.s : "", navn.s ? navn.s : "");
         uint64_t sz = 0;
-        r = put(np.s ? np.s : "", navtext.s ? navtext.s : "", navtext.len, c->gzip, &sz, tm, err);
+        r = put(c, np.s ? np.s : "", navtext.s ? navtext.s : "", navtext.len, c->gzip, &sz, tm, err);
         if (r) goto out;
         total += sz;
     }
@@ -1393,7 +1520,7 @@ int st_rinex_write_period(const st_rinex_settings *c, const ge_nav_store *nav, i
         goto out;
     }
     uint64_t total = 0, sz = 0;
-    r = put(op.s, body->s ? body->s : "", body->len, c->gzip, &sz, nullptr, err);
+    r = put(c, op.s, body->s ? body->s : "", body->len, c->gzip, &sz, nullptr, err);
     if (r) goto out;
     total += sz;
     if (ge_nav_store_len(nav) != 0) {
@@ -1402,7 +1529,7 @@ int st_rinex_write_period(const st_rinex_settings *c, const ge_nav_store *nav, i
             goto out;
         }
         ds_join_name(&np, dir.s ? dir.s : "", navn.s ? navn.s : "");
-        r = put(np.s ? np.s : "", navtext.s ? navtext.s : "", navtext.len, c->gzip, &sz, nullptr, err);
+        r = put(c, np.s ? np.s : "", navtext.s ? navtext.s : "", navtext.len, c->gzip, &sz, nullptr, err);
         if (r) goto out;
         total += sz;
     }

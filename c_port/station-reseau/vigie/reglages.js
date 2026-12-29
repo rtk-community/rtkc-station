@@ -59,12 +59,12 @@
       racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer", racTexte: function (a, b, susp, depot) {
         return "Cet enregistrement garde aujourd’hui " + a + " jours. Ses fichiers de plus de " + b + " jours seront supprimés du boîtier" +
           (susp ? " à sa reprise (il est suspendu)" : "") + ", sans retour possible." +
-          (depot ? " Les jours pas encore envoyés au dépôt sont gardés tant que la place le permet." : ""); },
+          (depot ? " Les jours pas encore envoyés au dépôt sont gardés, sauf si vous avez choisi d’effacer les plus anciens quand la place manque." : ""); },
       repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer", repriseDetail: function (nom, j, n, depot) {
         return nom + ". La règle des " + j + " jours gardés s’applique de nouveau : " + (n === null ? "les fichiers plus vieux seront supprimés" : n > 1 ? n + " jours de fichiers plus vieux seront supprimés" : "1 jour de fichiers plus vieux sera supprimé") +
-          " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé tant que la place le permet." : ""); },
+          " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé, sauf si vous avez choisi d’effacer les jours les plus anciens quand la place manque." : ""); },
       ailleurs: "Cet enregistrement a été remplacé entre-temps. Rien n’a été envoyé : relisez ses réglages, puis recommencez.",
-      jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps, tant qu’il y a de la place.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
+      jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
       ecart: "Écart qui déclenche une alerte (mm)", ecartHint: "Écart d'alerte fixé par la station : 30 mm d'un coup (alerte critique) ; 15 mm en plan ou 25 mm en hauteur sur 10 min (avertissement).",
       enregistrer: "Enregistrer les changements", aucun: "Rien à enregistrer", annuler: "Annuler les changements", envoyer: "Enregistrer",
@@ -151,12 +151,12 @@
       racTitre: "Shorten the period?", racOui: "Shorten and delete", racTexte: function (a, b, susp, depot) {
         return "This recording is kept " + a + " days today. Its files older than " + b + " days will be deleted from the box" +
           (susp ? " when it resumes (it is suspended)" : "") + " and cannot be recovered." +
-          (depot ? " Days not yet uploaded are kept while there is room." : ""); },
+          (depot ? " Days not yet uploaded are kept, unless you chose to delete the oldest ones when space runs out." : ""); },
       repriseQ: "Resume recording?", repriseOui: "Resume and delete", repriseDetail: function (nom, j, n, depot) {
         return nom + ". The " + j + "-day retention applies again: " + (n === null ? "older files" : n + " older day" + (n > 1 ? "s" : "") + " of files") + " will be deleted from the unit." +
-          (depot ? " Files not yet uploaded are kept while there is room." : ""); },
+          (depot ? " Files not yet uploaded are kept, unless you chose to delete the oldest days when space runs out." : ""); },
       ailleurs: "This recording was replaced in the meantime. Nothing was sent: check its settings, then try again.",
-      jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer while there is room.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
+      jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
       ecart: "Offset that triggers an alert (mm)", ecartHint: "Alert offset set by the station: 30 mm at once (critical alert); 15 mm horizontally or 25 mm vertically over 10 min (warning).",
       enregistrer: "Save changes", aucun: "Nothing to save", annuler: "Discard changes", envoyer: "Save",

@@ -33,8 +33,6 @@ typedef void (*st_bg_fn)(void *ctx);
 /* ---- Textes ------------------------------------------------------------------------------- */
 /* `String::from_utf8_lossy` (U+FFFD par sous-partie maximale, comme Utf8Chunks). */
 void st_utf8_lossy(ge_ds *d, const void *p, size_t n);
-/* Format chrono "%Y%m%d" accepté par `NaiveDate::parse_from_str` : 8 chiffres, date valide. */
-bool st_ymd8_valid(const char *s, size_t n);
 
 /* ---- rclone (`backup::rclone_with`) ------------------------------------------------------- */
 #define ST_RCLONE_STDOUT_MAX (1024u * 1024u)
@@ -198,6 +196,15 @@ const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */
 bool st_rinex_task_idle(const st_rinex_task *t);
 bool st_rinex_task_finished(const st_rinex_task *t);
+/* Jours (« AAAAMMJJ », vide : aucun) que la tâche de fond clôt, reprend ou envoie : à ne pas effacer
+ * maintenant. Rend vrai pendant l'inventaire du dossier : tous ses jours sont alors à laisser. */
+bool st_rinex_task_busy_days(const st_rinex_task *t, char jours[2][9]);
+/* Place que cette sortie devra encore prendre pour publier ce qu'elle a reçu : période en cours, attente, fichiers remis
+ * faute de place (st_place_engager). */
+uint64_t st_rinex_task_a_publier(const st_rinex_task *t);
+/* Enregistrement en pause, faute de place (st_place.h) : à appeler à chaque trame laissée de côté. Les jours
+ * plus vieux que keep_days sont toujours effacés, une fois par jour, sans attendre la reprise. */
+void st_rinex_task_paused(st_rinex_task *t, const uint8_t *p, size_t n);
 /* Libère une tâche finie (ou jamais démarrée) ; une tâche en cours est d'abord fermée de force
  * (processus rclone tués, fils attendus). */
 void st_rinex_task_free(st_rinex_task *t);

@@ -2341,6 +2341,10 @@ static void system_info(ctx_t *c, st_resp *out)
     if (sp) {
         for (size_t k = 0; k < np; k++) sp[k] = (st_storage_path){paths[k].label, paths[k].path};
         inv = st_storage_collect("/sys", "/proc/self/mountinfo", "/", sp, np);
+        /* Déplacement des données proposé seulement là où son contrôleur est installé. */
+        const char *ctl = getenv("HOST_MAINTENANCE_SOCKET");
+        struct stat cs;
+        if (inv && ctl && lstat(ctl, &cs) == 0 && S_ISSOCK(cs.st_mode)) (void)sj_set(inv, "migration_available", sj_bool(true));
         if (!inv) {
             /* `unwrap_or_else` d'une tâche en échec */
             inv = sj_obj();
@@ -3236,6 +3240,7 @@ static void flux_constellations(ctx_t *c, st_resp *out);
 static void flux_skymap(ctx_t *c, st_resp *out);
 static void vigie_24h(ctx_t *c, st_resp *out);
 static void vigie_identity(ctx_t *c, st_resp *out);
+static void vigie_place_carte(ctx_t *c, st_resp *out);
 static void masquer_demarrage(ctx_t *c, st_resp *out);
 static void records_push(ctx_t *c, st_resp *out);
 static void outputs_reconnect(ctx_t *c, st_resp *out);
@@ -3292,6 +3297,7 @@ static const route_t ROUTES[] = {
     {"/api/osnma/settings", osnma_settings_get, osnma_settings_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/24h", vigie_24h, nullptr, nullptr, "GET,HEAD"},
     /* Groupe reglages. */
+    {"/api/vigie/place/carte", nullptr, vigie_place_carte, nullptr, "POST"},
     {"/api/vigie/settings/apply", nullptr, reglages_many, nullptr, "POST"},
     {"/api/vigie/restauration", restauration_get, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/restauration/export", nullptr, restauration_export, nullptr, "POST"},
@@ -3872,6 +3878,35 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     st_mon_cond *pc = nullptr;
     size_t npc = 0;
     if (!st_sd_pilier_conditions(a->sd, clocks.wall_ms, &pc, &npc)) npc = 0;
+    /* Place des enregistrements : avertissement avant tout effacement, puis ce qui est fait. */
+    st_place_etat place;
+    bool grave;
+    st_place_lire(st_shared_place(a->shared), &place);
+    char *texte = st_place_alerte(&place, &grave);
+    st_mon_cond *v = texte ? realloc(pc, (npc + 1) * sizeof *v) : nullptr;
+    if (v) {
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements"), .level = grave ? "critical" : "warning"};
+        if (v[npc].key) {
+            v[npc++].message = texte;
+            texte = nullptr;
+        }
+    }
+    free(texte);
+    /* Deux jours ou moins : une seconde alerte, à part, pour qu'elle soit envoyée elle aussi. */
+    if (place.alerter && place.niveau == ST_PLACE_PROCHE && (v = realloc(pc, (npc + 1) * sizeof *v))) {
+        ge_ds m = {0};
+        st_ds_printf(&m, "enregistrements : il reste %u jour(s) au débit mesuré avant %s", (unsigned)place.restants,
+                     place.choix == ST_PLACE_EFFACER ? "d'effacer les jours les plus anciens" : "la mise en pause");
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements-deux-jours"), .level = "warning", .message = st_ds_take(&m)};
+        if (v[npc].key && v[npc].message) {
+            npc++;
+        } else {
+            free(v[npc].key);
+            free(v[npc].message);
+        }
+    }
     st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;
@@ -3980,6 +4015,11 @@ uint64_t st_api_max_age_ms(const st_api *a)
 {
     uint64_t s = a && a->vigie ? st_vigie_get_settings(a->vigie)->age_max_s : ST_VIGIE_AGE_MAX_DEFAUT;
     return s * 1000u;
+}
+
+st_place_reglage st_api_place(const st_api *a)
+{
+    return a && a->vigie ? st_vigie_place(a->vigie) : ST_PLACE_REGLAGE_ORIGINE;
 }
 
 void st_api_close(st_api *a)

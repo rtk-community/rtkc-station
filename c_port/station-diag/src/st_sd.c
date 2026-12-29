@@ -558,6 +558,9 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
     }
     o->chains = cs;
     o->n_chains = cs ? np : 0;
+    st_place_etat *place = s->shared && st_shared_place(s->shared) ? keep(k, calloc(1, sizeof *place)) : nullptr;
+    if (place) st_place_lire(st_shared_place(s->shared), place);
+    if (place && place->connu && place->niveau != ST_PLACE_BIEN) o->place = place;
     /* Première liaison au hub (`shared.hub.first()`) : reliée si son état est `ok`, contexte du
      * réseau lu comme `FleetContext` (refusé : aucun), verdict du contrôle de position. Liaison
      * pas encore en marche : configurée, pas reliée. */

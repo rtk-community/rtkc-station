@@ -101,6 +101,7 @@ static bool input_resume(void *arg, const char *p, size_t i) { return st_chaines
 static size_t outputs_reconnect(void *arg) { return st_chaines_reconnect_now(arg); }
 /* Âge maximal des données des sorties réseau : réglage `age_max_s` de vigie.json (constat N1). */
 static uint64_t max_age_of(void *arg) { return st_api_max_age_ms(arg); }
+static st_place_reglage place_of(void *arg) { return st_api_place(arg); }
 static_assert(ST_VIGIE_AGE_MAX_DEFAUT * 1000u == ST_CHAINES_MAX_AGE_MS && ST_VIGIE_AGE_MAX_MIN * 1000u == ST_CHAINES_MAX_AGE_MIN_MS &&
                   ST_VIGIE_AGE_MAX_MAX * 1000u == ST_CHAINES_MAX_AGE_MAX_MS,
               "bornes de l'âge maximal : vigie.json et moteur des chaînes");
@@ -235,7 +236,8 @@ static int serve(const char *path)
         /* Moteur des chaînes (`start`), puis, comme `run` de lib.rs : journal des changements
          * d'état (`etats::run`), qualité du signal par chaîne (`sigqual::run`, lancé par le
          * moteur), historique des flux (`fluxhist::run`). */
-        st_chaines_opts co = {.sigqual = true, .max_age_ms = max_age_of, .max_age_arg = api};
+        st_chaines_opts co = {.sigqual = true, .max_age_ms = max_age_of, .max_age_arg = api,
+                             .place = place_of, .place_arg = api};
         chaines = st_chaines_start(base, &cfg, dir, shared, &co);
         if (!chaines) fprintf(stderr, "chaînes : mémoire épuisée ; aucune chaîne ne tourne\n");
         /* Contrôle de position de l'antenne par la station (`pilier::run`) : trames brutes de la

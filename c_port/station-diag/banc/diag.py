@@ -1082,6 +1082,8 @@ MESURES = [
     (re.compile(r'le plus lent en \d+ ms'), 'le plus lent en <ms> ms'),
     (re.compile(r'en marche depuis (\d+ j \d+ h|\d+ h \d+ min|\d+ min|\d+ s)'), 'en marche depuis <durée>'),
     (re.compile(r'\d+ % utilisée'), '<n> % utilisée'),
+    # Écart voulu : le C ne renvoie plus à un outil de déplacement qui n'est pas installé (h_diag.c).
+    (re.compile(r'/etc/fstab \(avec nofail\) ou utiliser Déplacement SSD'), '/etc/fstab (avec nofail)'),
     (re.compile(r'-?\d+ °C'), '<n> °C'),
     (re.compile(r'\d+ % occupé'), '<n> % occupé'),
     (re.compile(r'erreur maximale \d+ ms'), 'erreur maximale <ms> ms'),

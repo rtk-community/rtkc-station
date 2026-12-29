@@ -350,8 +350,23 @@ void st_vigie_settings_default(st_vigie_settings *s)
                              .update_check_daily = true,
                              .maj_creneau = -1,
                              .maj_accord_minute = -1,
-                             .age_max_s = ST_VIGIE_AGE_MAX_DEFAUT};
+                             .age_max_s = ST_VIGIE_AGE_MAX_DEFAUT,
+                             .enregistrements_plein = ST_PLACE_CHOIX_ORIGINE,
+                             .enregistrements_max_pct = ST_PLACE_SEUIL_DEFAUT};
     memcpy(s->maj_auto, "jamais", sizeof "jamais");
+}
+
+void st_vigie_place_dater(st_vigie_settings *s, int64_t now_ms)
+{
+    uint64_t t = now_ms > 0 ? (uint64_t)now_ms : 0;
+    s->enregistrements_choisi_ms = t > s->enregistrements_choisi_ms ? t : s->enregistrements_choisi_ms + 1;
+}
+
+void st_vigie_place_origine(st_vigie_settings *s)
+{
+    s->enregistrements_plein = ST_PLACE_CHOIX_ORIGINE;
+    s->enregistrements_plein_choisi = false;
+    s->enregistrements_max_pct = ST_PLACE_SEUIL_DEFAUT;
 }
 
 static bool patch_maj(st_vigie_settings *n, const sj_member *m, ge_ds *err); /* groupe « systeme » */
@@ -455,6 +470,41 @@ static bool patch_age_max(st_vigie_settings *n, const sj *v, ge_ds *err)
         return false;
     }
     n->age_max_s = (uint32_t)d;
+    return true;
+}
+
+static bool patch_seuil(st_vigie_settings *n, const sj *v, ge_ds *err)
+{
+    uint64_t d;
+    if (!sj_as_u64(v, &d) || d < ST_PLACE_SEUIL_MIN || d > ST_PLACE_SEUIL_MAX) {
+        st_ds_printf(err, "réglage enregistrements_max_pct : entre %u et %u %%", ST_PLACE_SEUIL_MIN, ST_PLACE_SEUIL_MAX);
+        return false;
+    }
+    n->enregistrements_max_pct = (uint32_t)d;
+    return true;
+}
+
+/* Écrite par la Station seule, relue de vigie-ajouts.json ; st_vigie_apply et la reprise d'un fichier la refont. */
+static bool patch_choisi(st_vigie_settings *n, const sj *v, ge_ds *err)
+{
+    uint64_t d;
+    if (!sj_as_u64(v, &d) || d > INT64_MAX) {
+        ge_ds_cat(err, "réglage enregistrements_choisi_ms : date attendue");
+        return false;
+    }
+    n->enregistrements_choisi_ms = d;
+    return true;
+}
+
+static bool patch_plein(st_vigie_settings *n, const sj *v, ge_ds *err)
+{
+    const char *c;
+    size_t cn;
+    if (!sj_as_str(v, &c, &cn) || strlen(c) != cn || !st_place_choix_de(c, &n->enregistrements_plein)) {
+        ge_ds_cat(err, "réglage enregistrements_plein : « pause » ou « effacer »");
+        return false;
+    }
+    n->enregistrements_plein_choisi = true;
     return true;
 }
 
@@ -562,6 +612,18 @@ bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err)
             if (!patch_duree(&n, m->v, err)) return false;
             continue;
         }
+        if (!strcmp(m->k, "enregistrements_max_pct")) {
+            if (!patch_seuil(&n, m->v, err)) return false;
+            continue;
+        }
+        if (!strcmp(m->k, "enregistrements_choisi_ms")) {
+            if (!patch_choisi(&n, m->v, err)) return false;
+            continue;
+        }
+        if (!strcmp(m->k, "enregistrements_plein")) {
+            if (!patch_plein(&n, m->v, err)) return false;
+            continue;
+        }
         if (!strcmp(m->k, "age_max_s")) {
             if (!patch_age_max(&n, m->v, err)) return false;
             continue;
@@ -628,10 +690,20 @@ sj *st_vigie_settings_json(const st_vigie_settings *s)
         !sj_set(o, "maj_canal", s->maj_canal[0] ? sj_str(s->maj_canal) : sj_null()) ||
         !sj_set(o, "maj_auto", sj_str(s->maj_auto)) ||
         !sj_set(o, "maj_creneau", s->maj_creneau >= 0 ? sj_str(cr) : sj_null()) ||
-        !sj_set(o, "journaux_jours", sj_u64(s->journaux_jours)) || !sj_set(o, "age_max_s", sj_u64(s->age_max_s))) {
+        !sj_set(o, "journaux_jours", sj_u64(s->journaux_jours)) || !sj_set(o, "age_max_s", sj_u64(s->age_max_s)) ||
+        !sj_set(o, "enregistrements_plein", sj_str(st_place_choix_nom(s->enregistrements_plein))) ||
+        !sj_set(o, "enregistrements_max_pct", sj_u64(s->enregistrements_max_pct))) {
         sj_free(o);
         return nullptr;
     }
+    return o;
+}
+
+sj *st_vigie_settings_export(const st_vigie_settings *s)
+{
+    sj *o = st_vigie_settings_json(s);
+    if (o && !s->enregistrements_plein_choisi) (void)sj_remove(o, "enregistrements_plein");
+    if (o && s->enregistrements_max_pct == ST_PLACE_SEUIL_DEFAUT) (void)sj_remove(o, "enregistrements_max_pct");
     return o;
 }
 
@@ -644,7 +716,8 @@ static const char *const CLES_RC2[] = {"code",           "labels",        "commu
                                        "maj_creneau",    "maj_accord",    "journaux_jours",
                                        "age_max_s",      "recepteurs_experimentaux"};
 /* Clés ajoutées depuis la 1.0.0-rc.2. */
-static const char *const CLES_AJOUTS[] = {"update_check_daily", "hub_read"};
+static const char *const CLES_AJOUTS[] = {"update_check_daily", "hub_read", "enregistrements_plein", "enregistrements_max_pct",
+                                          "enregistrements_choisi_ms"};
 
 static bool cle_dans(const char *const *l, size_t n, const sj_member *m)
 {
@@ -810,9 +883,10 @@ bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
     static const char TA[] = "." ST_VIGIE_AJOUTS ".tmp", TP[] = "." ST_VIGIE_FILE ".tmp";
     int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (d < 0) return false;
-    sj *tout = st_vigie_settings_json(s), *principal = sj_obj(), *connus = sj_obj(), *inconnues = sj_obj();
+    sj *tout = st_vigie_settings_export(s), *principal = sj_obj(), *connus = sj_obj(), *inconnues = sj_obj();
     ge_ds ta = {0}, tp = {0}, notes = {0};
     bool ok = tout && principal && connus && inconnues;
+    if (ok && s->enregistrements_choisi_ms) ok = sj_set(tout, "enregistrements_choisi_ms", sj_u64(s->enregistrements_choisi_ms));
     /* Les fichiers en place sont relus : leurs clés inconnues sont reprises, et un fichier qui n'est
      * pas compris en entier est mis de côté. */
     st_vigie_settings ici;
@@ -936,6 +1010,7 @@ typedef struct {
 struct st_vigie {
     char *dir;
     st_vigie_settings s;
+    uint32_t place_tour; /* choix « effacer » faits depuis le démarrage (st_place_reglage) */
     int64_t purge_day; /* jour (UTC, depuis 1970) de la dernière purge ; INT64_MIN : jamais */
     ec_acc *ec;
     size_t n_ec;
@@ -1622,15 +1697,25 @@ void st_vigie_free(st_vigie *v)
 
 const st_vigie_settings *st_vigie_get_settings(const st_vigie *v) { return &v->s; }
 
+st_place_reglage st_vigie_place(const st_vigie *v)
+{
+    return (st_place_reglage){.choix = v->s.enregistrements_plein, .seuil = v->s.enregistrements_max_pct, .tour = v->place_tour,
+                              .choisi = v->s.enregistrements_choisi_ms};
+}
+
 bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
 {
     st_vigie_settings n = v->s;
     if (!st_vigie_settings_patch(&n, patch, err)) return false;
+    n.enregistrements_choisi_ms = v->s.enregistrements_choisi_ms;
+    if (n.enregistrements_plein != v->s.enregistrements_plein || n.enregistrements_max_pct != v->s.enregistrements_max_pct)
+        st_vigie_place_dater(&n, now_ms);
     if (!st_vigie_settings_save(v->dir, &n)) {
         ge_ds_cat(err, "écriture de " ST_VIGIE_FILE " impossible");
         return false;
     }
     bool was = v->s.historiques, acc_was = v->s.journal_acces;
+    v->place_tour += n.enregistrements_plein == ST_PLACE_EFFACER && v->s.enregistrements_plein != ST_PLACE_EFFACER;
     v->s = n;
     ge_ds why = {0};
     if (sj_count_key(patch, "code")) st_ds_printf(&why, "%scode = %s", why.len ? ", " : "", n.code[0] ? n.code : "(aucun)");
@@ -1644,6 +1729,12 @@ bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
     }
     if (sj_get(patch, "age_max_s"))
         st_ds_printf(&why, "%sâge maximal des données = %u s", why.len ? ", " : "", (unsigned)n.age_max_s);
+    if (sj_get(patch, "enregistrements_plein"))
+        st_ds_printf(&why, "%sdisque presque plein : %s", why.len ? ", " : "",
+                     n.enregistrements_plein == ST_PLACE_EFFACER ? "jours les plus anciens effacés" : "enregistrements en pause, rien d'effacé");
+    if (sj_get(patch, "enregistrements_max_pct"))
+        st_ds_printf(&why, "%sseuil d'effacement des enregistrements = %u %%", why.len ? ", " : "",
+                     (unsigned)n.enregistrements_max_pct);
     for (size_t k = 0; k < sizeof BOOL_KEYS / sizeof BOOL_KEYS[0]; k++) {
         if (!sj_get(patch, BOOL_KEYS[k].key)) continue;
         st_ds_printf(&why, "%s%s = %s", why.len ? ", " : "", BOOL_KEYS[k].key,
