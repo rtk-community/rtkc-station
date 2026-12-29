@@ -296,6 +296,8 @@ jobs:
           # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
           # (clés jetables créées par l'essai).
           python3 -I deploy/station/test-signature-paquet.py
+          # Second calcul facultatif (PRIDE PPP-AR) : installation, refus et retrait avec un faux dépôt local.
+          sudo python3 -I deploy/station/test-rtkc-pride.py
           # Mot de passe oublié : la commande lancée par sudo, dossier des secrets au compte du
           # service (vrais numéros de compte, dossier jetable, faux systemctl).
           sudo python3 -I c_port/station-cli/banc/mot_de_passe_sudo.py "$C/rtkc-station" "$R/rtkc-station"
