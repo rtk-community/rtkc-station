@@ -27,6 +27,7 @@ import time
 import urllib.error
 import urllib.request
 
+sys.dont_write_bytecode = True  # aucun fichier laissé à côté du banc
 ICI = os.path.dirname(os.path.abspath(__file__))
 _s = importlib.util.spec_from_file_location('arret_cas', os.path.join(ICI, 'arret_cas.py'))
 arret_cas = importlib.util.module_from_spec(_s)
