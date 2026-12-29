@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -54,6 +55,29 @@ typedef struct {
     struct event *ev;
 } bg_t;
 
+static atomic_int bg_actifs; /* fils de fond pas encore finis, tout le programme */
+int st_bg_actifs(void) { return atomic_load(&bg_actifs); }
+
+/* Dernier fil de fond lancé par ce fil-ci : temps de processeur au dernier relevé, et depuis quand il ne bouge plus. */
+static thread_local struct {
+    const void *b;
+    clockid_t horloge;
+    int64_t cpu, depuis;
+} bg_suivi;
+
+bool st_bg_fige(int64_t ms)
+{
+    struct timespec c;
+    const int64_t mono = st_mono_ms();
+    if (!bg_suivi.b || clock_gettime(bg_suivi.horloge, &c) != 0) return false;
+    const int64_t cpu = (int64_t)c.tv_sec * 1000000000 + c.tv_nsec;
+    if (cpu != bg_suivi.cpu) {
+        bg_suivi.cpu = cpu;
+        bg_suivi.depuis = mono;
+    }
+    return mono - bg_suivi.depuis >= ms;
+}
+
 static void *bg_main(void *p)
 {
     bg_t *b = p;
@@ -62,6 +86,7 @@ static void *bg_main(void *p)
     ssize_t w;
     do w = write(b->pipe[1], &c, 1);
     while (w < 0 && errno == EINTR);
+    atomic_fetch_sub(&bg_actifs, 1);
     return nullptr;
 }
 
@@ -70,6 +95,7 @@ static void bg_ready(evutil_socket_t fd, short what, void *p)
     (void)fd;
     (void)what;
     bg_t *b = p;
+    if (bg_suivi.b == b) bg_suivi.b = nullptr;
     if (b->threaded) {
         pthread_join(b->th, nullptr);
         close(b->pipe[0]);
@@ -91,10 +117,15 @@ int st_bg_run(struct event_base *base, st_bg_fn work, st_bg_fn done, void *ctx)
         for (int k = 0; k < 2; k++) (void)fcntl(b->pipe[k], F_SETFD, FD_CLOEXEC);
         b->ev = event_new(base, b->pipe[0], EV_READ, bg_ready, b);
         if (b->ev && event_add(b->ev, nullptr) == 0) {
+            atomic_fetch_add(&bg_actifs, 1);
             if (pthread_create(&b->th, nullptr, bg_main, b) == 0) {
                 b->threaded = true;
+                bg_suivi.b = pthread_getcpuclockid(b->th, &bg_suivi.horloge) == 0 ? b : nullptr;
+                bg_suivi.cpu = -1;
+                bg_suivi.depuis = st_mono_ms();
                 return 0;
             }
+            atomic_fetch_sub(&bg_actifs, 1);
             event_del(b->ev);
         }
         if (b->ev) event_free(b->ev);
@@ -1074,6 +1105,8 @@ struct st_rinex_task {
     unsigned failed_passes, skip_ticks;
     bool (*low_space)(void *, const char *);
     void *low_space_arg;
+    bool (*effacer)(void *);
+    void *effacer_arg;
     int64_t cursor;
     struct event *tick, *pump;
     qframe *q;
@@ -1906,6 +1939,7 @@ static bool erase_unsent(st_rinex_task *t, const char *day)
 
 static void purge_now(st_rinex_task *t, const int64_t *closed)
 {
+    if (t->effacer && !t->effacer(t->effacer_arg)) return; /* la purge reste due */
     keep_t k = {.t = t};
     if (t->has_current) day_name(t->current, k.current);
     if (closed) day_name(*closed, k.closed);
@@ -1931,7 +1965,7 @@ static void purge_now(st_rinex_task *t, const int64_t *closed)
  * pendant. Même limite que si la purge avait tourné au changement de jour (heure relevée alors). */
 static void purge_if_due(st_rinex_task *t)
 {
-    if (!t->purge_due || t->listing) return;
+    if (!t->purge_due || t->listing || (t->effacer && !t->effacer(t->effacer_arg))) return;
     t->purge_due = t->busy != nullptr;
     purge_now(t, nullptr);
 }
@@ -3212,7 +3246,7 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
                          .done = o->done, .done_arg = o->done_arg, .spool = -1, .prev_valid = true, .cursor = -1,
                          .part = 1, .from = 1, .heure = o->heure, .heure_arg = o->heure_arg, .attente = {.fd = -1},
                          .mono = o->mono, .mono_arg = o->mono_arg, .low_space = o->low_space,
-                         .low_space_arg = o->low_space_arg};
+                         .low_space_arg = o->low_space_arg, .effacer = o->effacer, .effacer_arg = o->effacer_arg};
     bool ok = true;
     t->label = dup_field(o->label, &ok);
     t->cfg = *o->cfg;
@@ -3262,15 +3296,19 @@ static bool enqueue(st_rinex_task *t, qframe f)
         t->qh = 0;
         t->qcap = nc;
     }
-    f.at_ms = now_ms(t);
-    f.mono_ms = st_mono_ms();
+    if (!f.mono_ms) {
+        f.at_ms = now_ms(t);
+        f.mono_ms = st_mono_ms();
+    }
     t->q[(t->qh + t->qn) % t->qcap] = f;
     t->qn++;
     if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0);
     return true;
 }
 
-int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
+int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n) { return st_rinex_task_frame_at(t, p, n, 0, 0); }
+
+int st_rinex_task_frame_at(st_rinex_task *t, const uint8_t *p, size_t n, int64_t at_ms, int64_t mono_ms)
 {
     if (attend_heure(t)) { /* ses éphémérides peuvent confirmer l'heure ; rien n'est enregistré */
         check_clock(t, p, n);
@@ -3280,7 +3318,7 @@ int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
     uint8_t *c = malloc(n ? n : 1);
     if (!c) return -2;
     if (n) memcpy(c, p, n);
-    if (enqueue(t, (qframe){.p = c, .n = n})) return 0;
+    if (enqueue(t, (qframe){.p = c, .n = n, .at_ms = at_ms, .mono_ms = mono_ms})) return 0;
     free(c);
     return -2;
 }
@@ -3349,6 +3387,11 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n)
  * en tampon (envoi en échec, tampon gardé), part tout de suite au lieu d'attendre le prochain tour
  * (`flush_ms` : 1 min en horaire, 1 h en journalier) ; le tour suivant repart de maintenant. Une
  * reprise déjà en cours finit d'abord (le tour la saute, comme un tour ordinaire). */
+bool st_rinex_task_can_retry(const st_rinex_task *t)
+{
+    return t && (t->attend_place || (t->phase == PH_LOOP && !t->closing));
+}
+
 bool st_rinex_task_retry_now(st_rinex_task *t)
 {
     if (t && t->attend_place) {
