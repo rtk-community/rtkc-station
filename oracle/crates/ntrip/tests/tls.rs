@@ -17,17 +17,17 @@ fn pki() -> (String, tokio_rustls::TlsAcceptor) {
     let p = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
     let issuer = Issuer::from_ca_cert_pem(&ca_cert.pem(), &ca_key).unwrap();
     let cert = p.signed_by(&key, &issuer).unwrap();
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![CertificateDer::from(cert.der().to_vec())],
-        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
-    )
-    .unwrap();
+    #[expect(deprecated, reason = "même moteur que le client essayé (ring)")]
+    let fournisseur = rustls::crypto::ring::default_provider();
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(fournisseur))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert.der().to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        )
+        .unwrap();
     (
         ca_cert.pem(),
         tokio_rustls::TlsAcceptor::from(Arc::new(cfg)),
