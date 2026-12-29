@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later
+ * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+/* Place des enregistrements (sorties `file` et `rinex`), propre au C. La durée de conservation ne suffit pas sur
+ * une petite carte. Quand le disque des enregistrements est presque plein, l'administrateur a deux choix
+ * (réglage `enregistrements_plein` de vigie-ajouts.json) :
+ *   - « pause » : aucun jour n'est effacé pour faire de la place. À ST_PLACE_GARDE_PCT et moins de
+ *     ST_PLACE_PAUSE_OCTETS libres, les enregistrements de ce disque sont en pause ; ils reprennent seuls. La
+ *     place gardée suffit à la Station, à ses réglages, à ses journaux et à une mise à jour.
+ *   - « effacer » : au seuil (`enregistrements_max_pct`, 95 % d'origine), les jours les plus anciens sont
+ *     effacés, toutes sorties de ce disque réunies, jusqu'à repasser dessous. Les jours jamais envoyés au dépôt
+ *     partent en dernier.
+ * Dans les deux cas les jours au-delà de `keep_days` sont effacés par leur sortie, comme toujours, et la
+ * diffusion ne dépend jamais de la pause. Avec « effacer » :
+ *   - Un avertissement précède toujours : rien n'est effacé avant qu'il ait duré ST_PLACE_DELAI_MS de marche. Sa
+ *     durée est gardée dans chaque dossier d'enregistrement (ST_PLACE_MARQUE, un octet par heure) : un
+ *     redémarrage ne la remet pas à zéro ; faire ce choix ou baisser le seuil, si.
+ *   - Rien n'est effacé pour rien : si les anciens jours ne suffisent pas pour repasser sous le seuil (la
+ *     place est prise par d'autres fichiers), ils restent. À partir de ST_PLACE_URGENCE, le strict
+ *     nécessaire est effacé pour redescendre dessous, si cela suffit.
+ *   - Un enregistrement arrêté ou suspendu (st_place_arret) garde tous ses jours et ne compte pour rien ici :
+ *     ni effacement, ni avertissement, ni pause.
+ *   - Le jour UTC en cours, la veille et les jours sur lesquels une sortie RINEX travaille (reprise, envoi)
+ *     ne sont pas effacés.
+ *   - Si le disque est quand même presque plein, les enregistrements de ce disque sont en pause jusqu'à ce
+ *     que la place revienne.
+ * Les passages se suivent (jamais deux à la fois), dans un fil de travail ; st_place_pause et
+ * st_place_lire se lisent de partout. */
+#ifndef ST_PLACE_H
+#define ST_PLACE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "c_port/compat.h"
+#include "station/st_config.h"
+
+/* Que faire quand le disque des enregistrements est presque plein ? */
+typedef enum { ST_PLACE_PAUSER, ST_PLACE_EFFACER } st_place_choix;
+/* CHOIX D'ORIGINE, à cet endroit seulement : ce que fait une Station, neuve ou mise à jour, tant que personne
+ * n'a choisi, ou si le réglage est absent, illisible ou inconnu. Pour l'inverser : ST_PLACE_EFFACER (puis
+ * CHANGELOG.md et docs/station/INSTALLATION.md). */
+#define ST_PLACE_CHOIX_ORIGINE ST_PLACE_PAUSER
+
+#define ST_PLACE_SEUIL_MIN 50u
+#define ST_PLACE_SEUIL_MAX 95u
+#define ST_PLACE_SEUIL_DEFAUT 95u
+#define ST_PLACE_AVANCE 5u
+#define ST_PLACE_URGENCE 97u
+#define ST_PLACE_DELAI_MS 86400000LL
+#define ST_PLACE_MARQUE ".avertissement-place"
+/* Pause : disque rempli à ce niveau et moins de ST_PLACE_PAUSE_OCTETS libres. ST_PLACE_GARDE_PCT avec le choix
+ * « pause » ; ST_PLACE_PAUSE_PCT avec « effacer », où elle ne sert que si effacer n'a pas suffi. */
+#define ST_PLACE_GARDE_PCT 95u
+#define ST_PLACE_PAUSE_PCT 98u
+#define ST_PLACE_PAUSE_OCTETS (512ull * 1000 * 1000)
+#define ST_PLACE_PASSE_S 10
+
+typedef struct st_place st_place;
+
+/* Réglages en vigueur. `tour` change chaque fois que le choix « effacer » est fait : l'avertissement repart. */
+typedef struct {
+    st_place_choix choix;
+    uint32_t seuil;
+    uint32_t tour;
+} st_place_reglage;
+#define ST_PLACE_REGLAGE_ORIGINE ((st_place_reglage){.choix = ST_PLACE_CHOIX_ORIGINE, .seuil = ST_PLACE_SEUIL_DEFAUT})
+/* « pause », « effacer » ; st_place_choix_de : faux si le texte n'est ni l'un ni l'autre. */
+const char *st_place_choix_nom(st_place_choix c);
+bool st_place_choix_de(const char *s, st_place_choix *c);
+
+/* Remplissage du disque qui porte `dir` ; faux s'il ne se lit pas. `disque` : numéro du disque. */
+typedef struct {
+    uint64_t disque;
+    double pct;     /* place prise, comme `df` (réserve de root comptée comme prise) */
+    uint64_t libre; /* octets */
+    uint64_t taille; /* octets, réserve de root non comptée */
+} st_place_mesure;
+typedef bool (*st_place_mesurer_fn)(void *arg, const char *dir, st_place_mesure *m);
+typedef struct {
+    st_place_mesurer_fn mesurer; /* nullptr : statvfs */
+    void *arg;
+} st_place_opts;
+
+/* Un jour effacé, dans l'ordre. */
+typedef struct {
+    char *pipeline;
+    size_t index;
+    char day[9];
+    uint64_t octets;
+    char *attente; /* noms jamais envoyés au dépôt ; nullptr : aucun */
+} st_place_jour;
+
+/* Dossiers d'enregistrement de `cfg` (chemins relatifs à `base`) ; rien n'est gardé de `cfg`. */
+[[nodiscard]] st_place *st_place_new(const st_config *cfg, const char *base, const st_place_opts *o);
+void st_place_free(st_place *p);
+/* Un passage. `mono_ms` : horloge monotone. `heure_sure` faux : les deux jours les plus récents de chaque
+ * dossier sont gardés en plus. Rend les jours effacés (tableau possédé, *n ; nullptr et 0 : aucun). */
+st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, const st_place_reglage *r,
+                              bool heure_sure, size_t *n);
+void st_place_jours_free(st_place_jour *v, size_t n);
+/* Nombre de dates : un même jour de deux enregistrements ne compte qu'une fois. */
+size_t st_place_dates(const st_place_jour *v, size_t n);
+/* Entre deux passages : jours (« AAAAMMJJ », vide : aucun) sur lesquels cette sortie travaille ; `tout` :
+ * elle relit tout son dossier. Laissés de côté au passage suivant. */
+void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char jours[2][9], bool tout);
+/* Enregistrement arrêté par quelqu'un, ou repris. À tout moment, même pendant un passage : ses jours restent dès
+ * cet appel. Au départ, d'après la configuration. */
+void st_place_arret(st_place *p, const char *pipeline, size_t index, bool arrete);
+/* Enregistrement en pause, faute de place ? Faux pour un enregistrement arrêté. */
+bool st_place_pause(const st_place *p, const char *pipeline, size_t index);
+
+/* État du disque d'enregistrement le plus rempli (dernier passage). */
+typedef enum {
+    ST_PLACE_BIEN,
+    ST_PLACE_PROCHE,  /* avertissement : bientôt en pause, ou des jours bientôt effacés, selon le choix */
+    ST_PLACE_EFFACE,  /* des jours viennent d'être effacés */
+    ST_PLACE_REMPLI,  /* au-dessus du seuil, effacer les anciens jours ne suffirait pas : rien n'est effacé */
+    ST_PLACE_EN_PAUSE
+} st_place_niveau;
+/* « bien », « proche », « efface », « rempli », « pause ». */
+const char *st_place_niveau_nom(st_place_niveau n);
+typedef struct {
+    bool connu;
+    st_place_niveau niveau;
+    double pct;
+    uint32_t seuil;
+    uint64_t jours; /* jours (dates) effacés faute de place depuis le démarrage */
+    char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */
+    st_place_choix choix;
+    /* Ce que le choix « effacer » ferait perdre maintenant (fait ou non), tous disques réunis. */
+    struct {
+        uint64_t jours, octets, attente; /* `jours` : dates ; `attente` : celles avec des fichiers jamais envoyés au dépôt */
+        char premier[9], dernier[9];
+    } prevu;
+} st_place_etat;
+void st_place_lire(const st_place *p, st_place_etat *e);
+/* Alerte à montrer (texte possédé), nullptr si tout va bien ; *grave : enregistrements en pause. */
+[[nodiscard]] char *st_place_alerte(const st_place_etat *e, bool *grave);
+
+#endif

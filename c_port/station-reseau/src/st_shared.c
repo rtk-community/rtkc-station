@@ -43,6 +43,7 @@ struct st_shared {
     void *extra_arg;
     sj *(*rtcm)(void *);
     void *rtcm_arg;
+    const st_place *place;
 };
 
 static sj *take(sj **x)
@@ -166,6 +167,10 @@ void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg)
     s->rtcm = fn;
     s->rtcm_arg = arg;
 }
+
+void st_shared_set_place(st_shared *s, const st_place *p) { s->place = p; }
+
+const st_place *st_shared_place(const st_shared *s) { return s->place; }
 
 sj *st_shared_rtcm(const st_shared *s)
 {

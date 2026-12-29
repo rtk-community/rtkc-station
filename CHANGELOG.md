@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Les enregistrements ne remplissent plus la carte. Quand elle est presque pleine, ils se mettent en pause et reprennent seuls quand la place revient ; aucun jour n’est effacé avant sa durée de conservation. La diffusion continue, une alerte le dit et la Station redémarre normalement. Dans Système › Disques et données, vous pouvez choisir à la place d’effacer les jours les plus anciens : la page dit d’abord ce qui sera perdu, l’effacement commence au plus tôt 24 heures après, les jours jamais envoyés au dépôt partent en dernier, et la journée en cours et la veille restent.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique. La CI vérifie maintenant cette construction pour chaque PR sortie du brouillon.
 - État → Liaisons indique depuis combien de temps chaque sortie, sauf RINEX, a écrit sa dernière observation RTCM. Un changement d’heure ne fausse pas cette durée. Au-delà d’une minute, cette durée et le délai avant le prochain essai se lisent en minutes, puis en heures.
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».

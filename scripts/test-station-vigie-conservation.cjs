@@ -37,11 +37,11 @@ function station() {
     { id: 'banc', inputs: entree(2), station: {}, outputs: [rinex(0, 'r-banc', 60, { enabled: false })] }] };
   s.lire = (chemin) => {
     const noms = { toit: 'Toit nord', mat: 'Mât sud', banc: 'Banc' };
-    if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id] })), max_receivers: 4 };
+    if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id] })), max_receivers: 4, place: s.place };
     if (chemin === '/api/status') return { name: 'Essai', pipelines: s.pipelines.map((q) => ({ id: q.id, outputs: [] })) };
     if (chemin === '/api/login') return { configured: true, logged_in: true };
     if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: [], ports: [] };
-    if (chemin === '/api/vigie/settings') return { journaux_jours: s.journaux };
+    if (chemin === '/api/vigie/settings') return { journaux_jours: s.journaux, enregistrements_max_pct: s.seuil, enregistrements_plein: s.plein };
     if (chemin === '/api/records') {
       const d = [1, 30, 80].map((j) => ({ day: jour(j), size: 2000000, files: [] }));
       return { partial: false, recordings: s.pipelines.flatMap((q) => q.outputs.map((o) => ({ pipeline: q.id, index: o.index,
@@ -54,7 +54,12 @@ function station() {
     s.envois.push([chemin, corps]);
     const c = corps.change;
     if (c && c.pipeline === s.refuser) return null;
-    if (chemin === '/api/vigie/settings') { s.journaux = corps.journaux_jours; return {}; }
+    if (chemin === '/api/vigie/settings') {
+      if (s.refuserPlein) return null;
+      if (corps.enregistrements_plein) s.plein = corps.enregistrements_plein;
+      else if (corps.enregistrements_max_pct) s.seuil = corps.enregistrements_max_pct; else s.journaux = corps.journaux_jours;
+      return {};
+    }
     s.pipelines.find((q) => q.id === c.pipeline).outputs.find((o) => o.index === c.index).keep_days = c.keep_days;
     s.coupures = 1; // la Station redémarre : une lecture d'état refusée, puis elle revient
     return { applied: true, what: 'essai', restart_in_s: 1 };
@@ -316,6 +321,122 @@ async function partiel(nav) {
   await ctx.close();
 }
 
+// Choix « effacer les jours les plus anciens » déjà fait : seuil lu et enregistré, confirmé s'il fait effacer tout de suite, état dit en clair.
+async function placeLibre(nav) {
+  for (const [lg, textes] of Object.entries({
+    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés' },
+    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept' } })) {
+    const s = station();
+    s.seuil = 95; s.plein = 'effacer';
+    s.place = { etat: 'proche', pct: 91.4, seuil: 95, jours_effaces: 0, dernier_jour: null };
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg);
+    const c = main.locator('#seuilPlace'), b = main.locator('[data-seuil]'), q = bloc.locator(FEN);
+    eq(await c.inputValue(), '95', lg + ', place libre : seuil lu');
+    const texte = await main.innerText();
+    ok(texte.includes(textes.proche) && texte.includes('91'), lg + ', place libre : avertissement avant tout effacement');
+    await c.fill('40'); await b.click();
+    ok((await resultat(bloc)).includes(textes.faux) && !s.envois.length, lg + ', place libre : valeur hors bornes refusée');
+    await c.fill('80'); await b.click();
+    await q.locator('[data-ok]').waitFor();
+    ok((await q.innerText()).includes(textes.avis) && !s.envois.length, lg + ', place libre : baisse confirmée avant envoi');
+    await q.locator('[data-ok]').click();
+    await resultat(bloc);
+    eq(s.envois, [['/api/vigie/settings', { enregistrements_max_pct: 80 }]], lg + ', place libre : seuil seul envoyé');
+    // Disque pris surtout par d'autres fichiers : les anciens jours restent, et c'est dit.
+    s.place = { etat: 'rempli', pct: 95.8, seuil: 80, jours_effaces: 0, dernier_jour: null };
+    await bloc.page().reload();
+    await main.locator('#seuilPlace').waitFor();
+    ok((await main.innerText()).includes(textes.gardes), lg + ', place libre : anciens jours gardés, dit');
+    s.place = { etat: 'pause', pct: 99, seuil: 80, jours_effaces: 3, dernier_jour: '20261201' };
+    await bloc.page().reload();
+    await main.locator('#seuilPlace').waitFor();
+    const apres = await main.innerText();
+    ok(apres.includes(textes.pause) && apres.includes(textes.jours) && apres.includes('2026-12-01'), lg + ', place libre : pause dite, diffusion maintenue');
+    await ctx.close();
+  }
+}
+
+// Carte presque pleine : les deux choix, le passage de l'un à l'autre, la confirmation avec ce qui serait perdu
+// maintenant, et le message de pause.
+async function cartePleine(nav) {
+  const textes = {
+    fr: { titre: 'Quand la carte est presque pleine', choix: ['Mettre les enregistrements en pause', 'Effacer les jours les plus anciens'],
+      pause: 'Aucun jour n\'est effacé pour faire de la place', enPause: 'ils reprendront seuls', diffuse: 'La diffusion continue', perdu: ['12 jours de fichiers (1,2 Go)',
+        'du 2026-09-01 au 2026-09-12', 'sans retour possible', '24 heures', '2 de ces jours ont des fichiers jamais envoyés au dépôt', 'La journée en cours et la veille restent'],
+      fait: 'au plus tôt dans 24 heures', rien: 'aucun jour à effacer maintenant', trop: 'ils restent pour l\'instant', retour: 'Aucun jour ne sera effacé', inconnu: 'pas encore connu',
+      refus: 'Choix non enregistré', change: 'Aucun changement' },
+    en: { titre: 'When the card is almost full', choix: ['Pause the recordings', 'Delete the oldest days'],
+      pause: 'No day is deleted to make room', enPause: 'they will resume on their own', diffuse: 'Streaming continues', perdu: ['12 days of files (1.2 GB)', 'from 2026-09-01 to 2026-09-12',
+        'cannot be recovered', '24-hour', '2 of these days have files never uploaded to the repository', 'Today and yesterday always stay'],
+      fait: 'in 24 hours at the earliest', rien: 'no day to delete now', trop: 'they stay for now', retour: 'No day will be deleted', inconnu: 'not known yet',
+      refus: 'Choice not saved', change: 'No change' } };
+  const prevu = { jours: 12, octets: 1200000000, premier: '20260901', dernier: '20260912', jamais_envoyes: 2 };
+  for (const [lg, t] of Object.entries(textes)) {
+    const s = station();
+    s.seuil = 95; s.plein = 'pause';
+    s.place = { etat: 'pause', choix: 'pause', pct: 96.2, seuil: 95, jours_effaces: 0, dernier_jour: null, prevu: null };
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg);
+    const c = main.locator('#pleinChoix'), b = main.locator('[data-seuil]'), q = bloc.locator(FEN);
+    // Fermer une fenêtre relit la page, et la liste reprend le choix de la Station : la suite attend cette relecture.
+    const fermer = async (f) => {
+      const b = f.locator('[data-fermer]');
+      await b.waitFor();
+      const texte = await f.innerText(), avant = await bloc.page().evaluate(() => Vigie.rendus.faits + Vigie.rendus.sautes);
+      await b.click();
+      await bloc.page().waitForFunction((n) => Vigie.rendus.faits + Vigie.rendus.sautes > n, avant);
+      return texte;
+    };
+    const issue = () => fermer(q.filter({ has: bloc.page().locator('.res') }));
+    await c.waitFor();
+    eq(await c.locator('option').allInnerTexts(), t.choix, lg + ', carte pleine : deux choix');
+    eq([await c.inputValue(), await main.locator('#seuilPlace').count()], ['pause', 0], lg + ', carte pleine : choix de la Station montré, seuil caché');
+    const dit = await main.innerText();
+    ok([t.titre, t.pause, t.enPause, t.diffuse].every((x) => dit.includes(x)), lg + ', carte pleine : pause dite, rien d\'effacé, diffusion maintenue');
+    await b.click();
+    ok((await issue()).includes(t.change) && !s.envois.length, lg + ', carte pleine : rien de changé, rien envoyé');
+    // Confirmation d'après l'état relu au clic, et non celui de l'affichage.
+    s.place.prevu = prevu;
+    await c.selectOption('effacer'); await b.click();
+    await q.locator('[data-ok]').waitFor();
+    const avis = await q.innerText();
+    eq(t.perdu.filter((x) => !avis.includes(x)), [], lg + ', carte pleine : jours, taille et délai annoncés');
+    await fermer(q);
+    await q.waitFor({ state: 'detached' });
+    eq(s.envois, [], lg + ', carte pleine : annulé, rien envoyé');
+    for (const [pct, quoi] of [[40, 'rien'], [97, 'trop']]) {
+      s.place = { ...s.place, pct, prevu: null };
+      await c.selectOption('effacer'); await b.click();
+      await q.locator('[data-ok]').waitFor();
+      ok((await q.innerText()).includes(t[quoi]), lg + ', carte pleine : ' + (quoi === 'rien' ? 'rien à effacer maintenant, dit' : 'jours anciens insuffisants, dit'));
+      await fermer(q);
+      await q.waitFor({ state: 'detached' });
+    }
+    const place = s.place;
+    s.place = null;
+    await c.selectOption('effacer'); await b.click();
+    ok((await issue()).includes(t.inconnu) && !s.envois.length, lg + ', carte pleine : état inconnu, rien envoyé');
+    s.place = { ...place, prevu };
+    s.refuserPlein = true;
+    await c.selectOption('effacer'); await b.click();
+    await q.locator('[data-ok]').click();
+    ok((await issue()).includes(t.refus) && s.plein === 'pause', lg + ', carte pleine : refus de la Station dit');
+    s.refuserPlein = false; s.envois = [];
+    await c.selectOption('effacer'); await b.click();
+    await q.locator('[data-ok]').click();
+    ok((await issue()).includes(t.fait), lg + ', carte pleine : « effacer » enregistré');
+    eq(s.envois, [['/api/vigie/settings', { enregistrements_plein: 'effacer' }]], lg + ', carte pleine : choix seul envoyé');
+    await main.locator('#seuilPlace').waitFor();
+    eq(await c.inputValue(), 'effacer', lg + ', carte pleine : la page montre le nouveau choix et son seuil');
+    // Retour à la pause : rien à perdre, aucune question.
+    s.envois = [];
+    await c.selectOption('pause'); await b.click();
+    ok((await issue()).includes(t.retour), lg + ', carte pleine : retour à la pause');
+    eq(s.envois, [['/api/vigie/settings', { enregistrements_plein: 'pause' }]], lg + ', carte pleine : pause envoyée sans question');
+    await main.locator('#seuilPlace').waitFor({ state: 'detached' });
+    await ctx.close();
+  }
+}
+
 async function unSeul(nav) {
   const s = station();
   s.pipelines = [s.pipelines[0]];
@@ -394,7 +515,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, cartePleine, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }

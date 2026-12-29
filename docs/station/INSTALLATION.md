@@ -300,6 +300,39 @@ empêché de les ranger : libérer de la place avant de redémarrer la machine. 
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
 
+**Carte presque pleine.** Les jours plus vieux que la durée de conservation sont effacés chaque jour. Si le disque
+des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
+donne deux choix :
+
+- **Mettre les enregistrements en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
+  effacé pour faire de la place. Un avertissement s'affiche dès 90 %. À partir de 95 %, s'il reste moins de 512 Mo, les
+  enregistrements se mettent en pause ; cette place reste à la Station, à ses journaux et à ses mises à jour. La page
+  et les alertes le disent. Ils reprennent seuls quand la place revient ; le temps de la pause manque dans les
+  fichiers.
+- **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, les jours les plus anciens sont effacés,
+  même plus récents que la durée de conservation, jusqu'à repasser dessous. La page montre d'abord ce qui sera perdu
+  (jours et taille) et demande une confirmation.
+
+La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein.
+
+Avec « Effacer les jours les plus anciens » :
+
+- Tous les enregistrements en marche du même disque comptent ensemble. Un enregistrement arrêté ou suspendu garde tous
+  ses jours. Les jours jamais envoyés au dépôt partent en dernier, et le journal les nomme. La journée en cours et la veille restent toujours, ainsi qu'un jour en cours
+  d'envoi ou de reprise.
+- L'effacement commence au plus tôt 24 heures de marche après ce choix et après l'avertissement (5 points avant le
+  seuil) : copiez avant ce que vous voulez garder.
+- Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
+  et la page vous demande de libérer de la place. À partir de 97 %, seul le strict nécessaire est effacé pour
+  redescendre dessous, si cela suffit.
+- Le seuil se règle au même endroit, de 50 à 95 %. Après une baisse, les 24 heures d'avertissement repartent du début.
+- Si le disque est quand même presque plein (98 %, moins de 512 Mo libres), les enregistrements se mettent en pause et
+  reprennent seuls.
+
+Ces réglages sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
+elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
+suivante.
+
 **Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
 pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
 n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'un des deux :

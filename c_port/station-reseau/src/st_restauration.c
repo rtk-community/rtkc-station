@@ -701,7 +701,7 @@ bool st_resto_export(const char *config_path, bool avec, int64_t now_ms, ge_ds *
     mettre(&x.bon, o, "station_version", sj_str(ST_VERSION));
     mettre(&x.bon, o, "exported_at", sj_str(at.s ? at.s : ""));
     mettre(&x.bon, o, "station_toml", sj_strn(toml.s ? toml.s : "", toml.len));
-    if (st_vigie_settings_load(x.base, &vs, &ign)) mettre(&x.bon, o, "vigie", st_vigie_settings_json(&vs));
+    if (st_vigie_settings_load(x.base, &vs, &ign)) mettre(&x.bon, o, "vigie", st_vigie_settings_export(&vs));
     if (st_osnma_settings_load(x.base, &os, &ign)) mettre(&x.bon, o, "osnma", st_osnma_settings_json(&os));
     ge_ds_free(&ign);
     mettre(&x.bon, o, "missing", manque);
@@ -2020,6 +2020,7 @@ void st_resto_reprise(const char *config_path)
         st_osnma_settings os;
         (void)st_vigie_settings_load(base.s, &vs, &e); /* `vs` porte tout ce qui est lisible */
         if (!st_osnma_settings_load(base.s, &os, &e)) st_osnma_settings_default(&os);
+        if (v) st_vigie_place_origine(&vs);
         if (v && st_vigie_settings_patch(&vs, v, &e)) fait = st_vigie_settings_save(base.s, &vs) && fait;
         etape();
         if (q && st_osnma_settings_patch(&os, q, &e)) fait = st_osnma_settings_save(base.s, &os) && fait;

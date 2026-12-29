@@ -1744,7 +1744,8 @@ static void final_step(st_rinex_task *t);
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
  * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand le disque
  * est rempli à 97 % (seuil de l'alerte « disque plein »), les plus anciens sont effacés un par un, et le
- * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés.
+ * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés ici :
+ * la place de tous les enregistrements d'un disque est tenue par st_place.c.
  * Un dépôt qui ne répond pas peut tenir un envoi une demi-heure : la purge n'attend pas la fin de la
  * passe, elle laisse seulement de côté les jours sur lesquels la tâche de fond travaille. */
 static bool low_space_default(void *arg, const char *dir)
@@ -1776,6 +1777,25 @@ static void day_name(int64_t start, char out[16])
     out[0] = 0;
     if (d.s && !d.oom && d.len < 16) memcpy(out, d.s, d.len + 1);
     ge_ds_free(&d);
+}
+
+/* Jours de la tâche de fond (clôture, reprise, envoi). */
+static void busy_days(const st_rinex_task *t, char job[16], char recovered[16])
+{
+    job[0] = recovered[0] = 0;
+    if (t->busy) day_name(t->busy->start, job);
+    if (t->recovering) day_name(t->recovered, recovered);
+}
+
+bool st_rinex_task_busy_days(const st_rinex_task *t, char jours[2][9])
+{
+    char j[2][16];
+    busy_days(t, j[0], j[1]);
+    for (int k = 0; k < 2; k++) {
+        bool ok = strlen(j[k]) == 8;
+        memcpy(jours[k], ok ? j[k] : "\0\0\0\0\0\0\0\0", 9);
+    }
+    return t->listing;
 }
 
 static bool keep_day(void *arg, int parent, const char *day)
@@ -1827,8 +1847,7 @@ static void purge_now(st_rinex_task *t, const int64_t *closed)
     keep_t k = {.t = t};
     if (t->has_current) day_name(t->current, k.current);
     if (closed) day_name(*closed, k.closed);
-    if (t->busy) day_name(t->busy->start, k.job);
-    if (t->recovering) day_name(t->recovered, k.recovered);
+    busy_days(t, k.job, k.recovered);
     purge_days(t->cfg.dir, t->cfg.keep_days, t->purge_s, 16384, 32, 4096, keep_day, &k);
     if (k.n) qsort(k.days, k.n, sizeof *k.days, cmp_day);
     size_t gone = 0;
@@ -3044,6 +3063,24 @@ int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
     if (enqueue(t, (qframe){.p = c, .n = n})) return 0;
     free(c);
     return -2;
+}
+
+void st_rinex_task_paused(st_rinex_task *t, const uint8_t *p, size_t n)
+{
+    if (t->phase != PH_LOOP || t->closing) return;
+    if (!t->sure) check_clock(t, p, n);
+    if (!t->sure || !minute_passed(t)) return;
+    int64_t s = now_s(t);
+    ge_ds day = {0};
+    st_rinex_day_of(s, &day);
+    bool neuf = !day.oom && day.len < sizeof t->last_purge && strcmp(t->last_purge, day.s) != 0;
+    if (neuf) memcpy(t->last_purge, day.s, day.len + 1);
+    ge_ds_free(&day);
+    if (neuf || (t->kept_days && low_space(t))) {
+        t->purge_due = true;
+        t->purge_s = s;
+    }
+    purge_if_due(t);
 }
 
 int st_rinex_task_station(st_rinex_task *t, const st_station_rewrite *voisine)

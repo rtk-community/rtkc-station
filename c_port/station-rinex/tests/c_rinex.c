@@ -271,6 +271,7 @@ static void cl_frames_free(cl_frames *v)
 }
 
 /* Trames RTCM (MSM7 du monde simulé) des époques `from` .. `to` (s Unix, pas de 1 s). */
+static int pa_count(const char *dir, const char *motif);
 static uint16_t cl_id; /* numéro de station des trames */
 static void cl_epochs(ge_sim_world *w, int64_t from, int64_t to, cl_frames *out)
 {
@@ -1064,6 +1065,36 @@ static void c_purge_jamais_envoye(void)
     ge_ds_free(&n1);
     ge_ds_free(&n2);
     ge_ds_free(&n3);
+    cl_stop(&e);
+}
+
+/* Enregistrement en pause, faute de place (st_place.h) : la durée de conservation est toujours suivie, au
+ * démarrage puis à chaque jour, et le reste n'est pas touché. */
+static void c_pause_conservation(void)
+{
+    cl_keep = 1;
+    cl_env e;
+    bool ok = cl_start(&e, "cl-pause", nullptr, false, nullptr);
+    cl_keep = 3650;
+    C_CHECK(ok, "pause : tâche démarrée");
+    if (!e.t) return;
+    put(e.dir, "20261110", "a.rnx");
+    put(e.dir, "20261201", "b.rnx");
+    put(e.dir, "20261202", "c.rnx");
+    cl_frames v = {0};
+    cl_epochs(&e.w, CL_H1, CL_H1, &v);
+    if (v.count) st_rinex_task_paused(e.t, v.f[0], v.n[0]);
+    C_CHECK(v.count && !there("%s/%s", e.dir, "20261110"), "pause : jour au-delà de la durée effacé");
+    C_CHECK(there("%s/%s", e.dir, "20261201") && there("%s/%s", e.dir, "20261202"), "pause : les autres jours restent");
+    C_CHECK(!pa_count(e.dir, ".spool-"), "pause : rien d'enregistré");
+    /* Même jour : rien de plus ; le lendemain, le jour suivant part à son tour. */
+    cl_task_ms += 3600 * 1000;
+    if (v.count) st_rinex_task_paused(e.t, v.f[0], v.n[0]);
+    C_CHECK(there("%s/%s", e.dir, "20261201"), "pause : jour encore dans la durée gardé");
+    cl_task_ms += 86400 * 1000;
+    if (v.count) st_rinex_task_paused(e.t, v.f[0], v.n[0]);
+    C_CHECK(!there("%s/%s", e.dir, "20261201") && there("%s/%s", e.dir, "20261202"), "pause au changement de jour : durée suivie");
+    cl_frames_free(&v);
     cl_stop(&e);
 }
 
@@ -3084,6 +3115,7 @@ static void c_cloture(void)
     c_purge_pendant_envoi();
     c_reprise_jour_efface();
     c_effacement_impossible();
+    c_pause_conservation();
     c_jour_jamais_envoye();
     c_ouverture_coupee();
     c_parties();

@@ -312,6 +312,7 @@ static void aller_retour(void)
     char *a = dossier_complet(), *b = dossier(nullptr);
     /* Préférences de la page et OSNMA, différentes de celles d'origine. */
     ecrire(a, ST_VIGIE_FILE, "{\"commune\":\"Exemple\",\"age_max_s\":33}\n");
+    ecrire(a, ST_VIGIE_AJOUTS, "{\"enregistrements_plein\":\"effacer\",\"enregistrements_max_pct\":80}\n");
     ecrire(a, ST_OSNMA_FILE, "{\"actif\":true,\"delai_s\":777}\n");
     ge_ds p1 = {0}, p2 = {0};
     photo(a, nullptr, &p1);
@@ -346,6 +347,11 @@ static void aller_retour(void)
     C_CHECK(st_vigie_settings_load(b, &vs, &e) && vs.age_max_s == 33 && !strcmp(vs.commune, "Exemple") &&
                 st_osnma_settings_load(b, &os, &e) && os.actif && os.delai_s == 777,
             "préférences de la page et OSNMA reprises");
+    C_CHECK(vs.enregistrements_plein == ST_PLACE_EFFACER && vs.enregistrements_max_pct == 80, "place des enregistrements reprise");
+    char *vj = lire(b, ST_VIGIE_FILE), *pj = lire(b, ST_VIGIE_AJOUTS);
+    C_CHECK(vj && pj && !strstr(vj, "enregistrements_"), "place des enregistrements : hors de vigie.json");
+    free(vj);
+    free(pj);
     ge_ds_free(&e);
     char *at = lire(b, ST_RESTO_ATTENTE);
     C_CHECK(!at, "fichier d'attente effacé");
@@ -853,6 +859,7 @@ static void coupures(void)
 {
     char *a = dossier_complet();
     ecrire(a, ST_VIGIE_FILE, "{\"commune\":\"Apres\",\"age_max_s\":33}\n");
+    ecrire(a, ST_VIGIE_AJOUTS, "{\"enregistrements_plein\":\"effacer\"}\n");
     ecrire(a, ST_OSNMA_FILE, "{\"actif\":true,\"delai_s\":777}\n");
     char *f = exporter(a, true, nullptr);
     for (int neuf = 0; f && neuf < 2; neuf++) {

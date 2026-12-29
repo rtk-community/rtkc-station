@@ -15,6 +15,7 @@
 #include "station/st_api.h"
 #include "station/st_config.h"
 #include "station/st_json.h"
+#include "station/st_place.h"
 #include "station/st_state.h"
 
 typedef struct st_shared st_shared;
@@ -62,5 +63,9 @@ void st_shared_set_extra(st_shared *s, st_shared_extra_fn fn, void *arg);
  * hors du relevé partagé avec le hub. Le résultat appartient à l'appelant. */
 void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg);
 [[nodiscard]] sj *st_shared_rtcm(const st_shared *s);
+/* Place des enregistrements (st_place.h), donnée par le moteur des chaînes et retirée à son arrêt ;
+ * empruntée, nullptr : aucune. */
+void st_shared_set_place(st_shared *s, const st_place *p);
+const st_place *st_shared_place(const st_shared *s);
 
 #endif

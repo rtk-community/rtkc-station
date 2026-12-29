@@ -3864,6 +3864,21 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     st_mon_cond *pc = nullptr;
     size_t npc = 0;
     if (!st_sd_pilier_conditions(a->sd, clocks.wall_ms, &pc, &npc)) npc = 0;
+    /* Place des enregistrements : avertissement avant tout effacement, puis ce qui est fait. */
+    st_place_etat place;
+    bool grave;
+    st_place_lire(st_shared_place(a->shared), &place);
+    char *texte = st_place_alerte(&place, &grave);
+    st_mon_cond *v = texte ? realloc(pc, (npc + 1) * sizeof *v) : nullptr;
+    if (v) {
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements"), .level = grave ? "critical" : "warning"};
+        if (v[npc].key) {
+            v[npc++].message = texte;
+            texte = nullptr;
+        }
+    }
+    free(texte);
     st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;
@@ -3972,6 +3987,11 @@ uint64_t st_api_max_age_ms(const st_api *a)
 {
     uint64_t s = a && a->vigie ? st_vigie_get_settings(a->vigie)->age_max_s : ST_VIGIE_AGE_MAX_DEFAUT;
     return s * 1000u;
+}
+
+st_place_reglage st_api_place(const st_api *a)
+{
+    return a && a->vigie ? st_vigie_place(a->vigie) : ST_PLACE_REGLAGE_ORIGINE;
 }
 
 void st_api_close(st_api *a)

@@ -27,6 +27,7 @@
 #include "station/st_config.h"
 #include "station/st_hub_run.h"
 #include "station/st_json.h"
+#include "station/st_place.h"
 #include "station/st_rover_gga.h"
 #include "station/st_state.h"
 
@@ -124,6 +125,12 @@ typedef struct {
      * pour une sortie série (trames écartées, port jamais refermé).
      * ST_VIGIE_AGE_MAX_MIN à ST_VIGIE_AGE_MAX_MAX ; pris en compte tout de suite. */
     uint32_t age_max_s;
+    /* Place des enregistrements (st_place.h) : que faire quand leur disque est presque plein (« pause » ou
+     * « effacer »), et le remplissage, en %, à partir duquel « effacer » agit (ST_PLACE_SEUIL_MIN à
+     * ST_PLACE_SEUIL_MAX). Gardés dans `vigie-ajouts.json`, seulement si quelqu'un les a changés. */
+    st_place_choix enregistrements_plein;
+    bool enregistrements_plein_choisi; /* choix fait par quelqu'un, même si c'est celui d'origine */
+    uint32_t enregistrements_max_pct;
 } st_vigie_settings;
 
 /* Libellé de la chaîne (emprunté), nullptr si aucun. */
@@ -139,6 +146,11 @@ void st_vigie_settings_default(st_vigie_settings *s);
  * rien n'est changé dans ce cas. */
 [[nodiscard]] bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err);
 [[nodiscard]] sj *st_vigie_settings_json(const st_vigie_settings *s);
+/* Ce qui s'écrit, dans les fichiers de la Station ou dans un fichier gardé ailleurs : sans la place des
+ * enregistrements si personne n'y a touché. Au retour d'un fichier gardé ailleurs, st_vigie_place_origine
+ * d'abord : une valeur absente est celle d'origine. */
+[[nodiscard]] sj *st_vigie_settings_export(const st_vigie_settings *s);
+void st_vigie_place_origine(st_vigie_settings *s);
 /* Écriture atomique de chaque fichier (fichier temporaire puis renommage, 0644). `vigie.json` ne reçoit que
  * les clés que la 1.0.0-rc.2 sait lire ; les autres, et les clés inconnues déjà sur le disque, vont dans
  * `vigie-ajouts.json`. Un fichier en place illisible, même en partie, est d'abord gardé sous
@@ -156,6 +168,8 @@ typedef struct st_vigie st_vigie;
 /* Écrit ce qui est complet, puis libère. */
 void st_vigie_free(st_vigie *v);
 const st_vigie_settings *st_vigie_get_settings(const st_vigie *v);
+/* Place des enregistrements en vigueur, pour st_place_passe. */
+st_place_reglage st_vigie_place(const st_vigie *v);
 /* Change les réglages (patch JSON) ; enregistre `vigie.json`, note le changement au journal des
  * états, efface les historiques quand `historiques` passe à faux. Faux et *err si refusé. */
 [[nodiscard]] bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err);
@@ -207,7 +221,8 @@ void st_vigie_clock_step(st_vigie *v, int64_t saut_ms);
  * visibles seulement ; nullptr si absent. */
 [[nodiscard]] char *st_vigie_read_serial(const char *path);
 /* `GET /api/vigie` : code court (réglage, sinon premier point de montage), nombre de récepteurs et
- * maximum, libellé, point de montage et matériel annoncé (1033) de chaque chaîne, numéro de série. */
+ * maximum, libellé, point de montage et matériel annoncé (1033) de chaque chaîne, numéro de série.
+ * Le serveur ajoute `place` : état du disque des enregistrements au dernier passage (st_place.h). */
 [[nodiscard]] sj *st_vigie_identity(const st_vigie *v, const st_config *cfg, const st_pipeline_status *ps, size_t np,
                                     const char *serial);
 

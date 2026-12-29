@@ -54,6 +54,17 @@ INSTALLED="${1:?binaire installé attendu}"; shift
 MAX_ATTEMPTS="${STATION_UPDATE_MAX_ATTEMPTS:-3}"
 MAX_AGE_S="${STATION_UPDATE_MAX_AGE_S:-900}"
 log() { printf 'station-launcher: %s\n' "$*" >&2; }
+# Disque plein : moins de 64 Kio libres pour ce compte, et un petit fichier ne s'écrit pas. Toute autre
+# erreur d'écriture arrête le lanceur, comme avant.
+disque_plein() {
+  local libre tmp r=0
+  libre=$(df --output=avail -B1 -- "$BIN/." 2>/dev/null | tail -n 1 | tr -d ' ') || return 1
+  [[ "$libre" =~ ^[0-9]{1,18}$ ]] && [ "$libre" -lt 65536 ] || return 1
+  tmp=$(mktemp "$BIN/.launcher.XXXXXXXX") || return 0
+  { printf '%8192s' '' > "$tmp"; } 2>/dev/null && r=1
+  rm -f -- "$tmp"
+  return "$r"
+}
 for directory in "$BIN/system"; do
   if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
     log "dossier du lanceur non ordinaire"; exit 78
@@ -211,6 +222,30 @@ rollback() { # raison
   sync -- "$history" "$HISTORY" "$BIN" || exit 78
 }
 
+# Disque plein : aucun marqueur ne peut s'écrire, et la diffusion ne doit pas s'arrêter pour cela. Rien
+# n'est changé. Une mise à jour en attente est essayée si la place revient avant MAX_AGE_S ; après, elle est
+# abandonnée, et le compte rendu dit qu'elle n'a jamais été lancée.
+if disque_plein; then
+  if [ -f "$BIN/pending.json" ]; then
+    # Sans compteur de démarrages, la nouvelle version ne pourrait pas être jugée : celle d'avant sert.
+    avant=""
+    if [ -L "$BIN/previous" ]; then avant=$(retained_target "$(readlink "$BIN/previous")") || avant=""; fi
+    if [ -z "$avant" ] || [ ! -x "$avant" ]; then avant="$INSTALLED"; fi
+    log "disque plein : mise à jour suspendue, version précédente lancée"
+    run_selected "$avant" "$@"
+  fi
+  empreinte=$(read_metadata "$BIN/installed.sha256") || empreinte=""
+  actuelle=$(sha256sum "$INSTALLED" | cut -d' ' -f1) || actuelle=""
+  if [ ! -L "$BIN/current" ] || { [ -n "$empreinte" ] && [ "$actuelle" != "$empreinte" ]; }; then
+    log "disque plein : programme installé lancé, sans noter son empreinte"
+    run_selected "$INSTALLED" "$@"
+  fi
+  courant=$(retained_target "$(readlink "$BIN/current")") || courant=""
+  if [ -z "$courant" ] || [ ! -x "$courant" ]; then courant="$INSTALLED"; fi
+  log "disque plein : rien n'est noté"
+  run_selected "$courant" "$@"
+fi
+
 # Binaire installé changé par l'opérateur : il prime sur une version poussée par le hub.
 if [ -r "$INSTALLED" ] && command -v sha256sum >/dev/null 2>&1; then
   inst_sha=$(sha256sum "$INSTALLED" | cut -d' ' -f1) || {
@@ -255,6 +290,8 @@ if [ -f "$BIN/pending.json" ]; then
   fi
   if [ "$attempts" -gt "$MAX_ATTEMPTS" ]; then
     rollback "$attempts démarrages sans confirmation"
+  elif [ "$age" -gt "$MAX_AGE_S" ] && [ "$attempts" -eq 1 ]; then
+    rollback "nouvelle version jamais lancée en $age s (disque plein ou machine arrêtée)"
   elif [ "$age" -gt "$MAX_AGE_S" ]; then
     rollback "pas de confirmation en $age s"
   else

@@ -2454,6 +2454,157 @@ static void c_age_max(void)
     free(d);
 }
 
+/* Remplissage du disque à partir duquel les plus anciens enregistrements sont effacés (st_place.h) : 95 % sans
+ * réglage, 50 à 95 %, gardé hors de vigie.json seulement s'il a été changé. */
+static void c_place_seuil(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    ge_ds e = {0}, f = {0};
+    st_vigie_settings s, r;
+    sj *vide = sj_parse("{\"age_max_s\":20}", strlen("{\"age_max_s\":20}"));
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && s.enregistrements_max_pct == ST_PLACE_SEUIL_DEFAUT, "place : 95 % d'origine");
+    /* réglages d'une Station existante, sans cette clé : tous gardés */
+    C_CHECK(vide && st_vigie_settings_patch(&s, vide, &e) && s.age_max_s == 20 && s.enregistrements_max_pct == 95,
+            "place : réglages existants gardés");
+    sj_free(vide);
+    st_ds_printf(&f, "%s/" ST_VIGIE_FILE, d);
+    char lu[4096] = "";
+    C_CHECK(st_vigie_settings_save(d, &s), "place : enregistrement");
+    FILE *h = f.s ? fopen(f.s, "r") : nullptr;
+    size_t n = h ? fread(lu, 1, sizeof lu - 1, h) : 0;
+    if (h) fclose(h);
+    C_CHECK(n && strstr(lu, "age_max_s") && !strstr(lu, "enregistrements_max_pct"), "place : valeur d'origine non écrite");
+    static const char *const refus[] = {"{\"enregistrements_max_pct\":49}", "{\"enregistrements_max_pct\":96}",
+                                        "{\"enregistrements_max_pct\":\"80\"}", "{\"enregistrements_max_pct\":null}"};
+    for (size_t k = 0; k < sizeof refus / sizeof refus[0]; k++) {
+        sj *pt = sj_parse(refus[k], strlen(refus[k]));
+        st_vigie_settings t = s;
+        e.len = 0;
+        C_CHECK(pt && !st_vigie_settings_patch(&t, pt, &e) && e.len && t.enregistrements_max_pct == 95, "place : valeur refusée");
+        sj_free(pt);
+    }
+    sj *pt = sj_parse("{\"enregistrements_max_pct\":80}", strlen("{\"enregistrements_max_pct\":80}"));
+    C_CHECK(pt && st_vigie_settings_patch(&s, pt, &e) && st_vigie_settings_save(d, &s) && st_vigie_settings_load(d, &r, &e) &&
+                r.enregistrements_max_pct == 80 && r.age_max_s == 20,
+            "place : 80 % relus");
+    sj_free(pt);
+    ge_ds_free(&e);
+    ge_ds_free(&f);
+    rm_rf(d);
+    free(d);
+}
+
+/* Que faire quand le disque des enregistrements est presque plein : choix d'origine sans réglage, ou si le fichier
+ * est abîmé ; vigie.json reste celui que la 1.0.0-rc.2 sait relire, quoi qu'on ait choisi. */
+static bool regle(st_vigie_settings *s, const char *t)
+{
+    ge_ds e = {0};
+    sj *v = sj_parse(t, strlen(t));
+    bool ok = v && st_vigie_settings_patch(s, v, &e);
+    sj_free(v);
+    ge_ds_free(&e);
+    return ok;
+}
+
+static bool lit(const char *d, const char *nom, const char *mot)
+{
+    char *t = get_text(d, nom);
+    bool ok = t && strstr(t, mot);
+    free(t);
+    return ok;
+}
+
+static void c_place_choix(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    ge_ds e = {0};
+    st_vigie_settings s, r;
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && s.enregistrements_plein == ST_PLACE_CHOIX_ORIGINE && !e.len, "carte pleine : choix d'origine");
+    C_CHECK(!regle(&s, "{\"enregistrements_plein\":\"tout\"}") && !regle(&s, "{\"enregistrements_plein\":true}") &&
+                !regle(&s, "{\"enregistrements_plein\":null}") && s.enregistrements_plein == ST_PLACE_CHOIX_ORIGINE,
+            "carte pleine : valeur refusée, rien changé");
+    C_CHECK(regle(&s, "{\"commune\":\"Essai\",\"age_max_s\":20}") && st_vigie_settings_save(d, &s) && !lit(d, ST_VIGIE_AJOUTS, "enregistrements"),
+            "carte pleine : rien de choisi, rien d'écrit");
+    char *avant = get_text(d, ST_VIGIE_FILE);
+    /* Les deux réglages changés : vigie.json reste le même, à l'octet près. */
+    C_CHECK(regle(&s, "{\"enregistrements_plein\":\"effacer\",\"enregistrements_max_pct\":80}") && st_vigie_settings_save(d, &s),
+            "carte pleine : « effacer » enregistré");
+    char *apres = get_text(d, ST_VIGIE_FILE);
+    C_CHECK(avant && apres && !strcmp(avant, apres) && !strstr(apres, "enregistrements"), "carte pleine : vigie.json inchangé");
+    free(apres);
+    sj *rc2 = relire(d, ST_VIGIE_FILE);
+    C_CHECK(lu_par_rc2(rc2), "carte pleine : vigie.json lisible par la 1.0.0-rc.2, les deux réglages changés");
+    sj_free(rc2);
+    C_CHECK(lit(d, ST_VIGIE_AJOUTS, "enregistrements_plein") && lit(d, ST_VIGIE_AJOUTS, "enregistrements_max_pct"),
+            "carte pleine : les deux réglages sont dans vigie-ajouts.json");
+    C_CHECK(st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_EFFACER && r.enregistrements_max_pct == 80 &&
+                r.age_max_s == 20 && !strcmp(r.commune, "Essai") && !e.len,
+            "carte pleine : « effacer » relu");
+    /* Version plus ancienne, qui réécrit vigie.json seul, puis retour à celle-ci : le choix est toujours là. */
+    put_text(d, ST_VIGIE_FILE, "{\"commune\":\"Autre\"}");
+    C_CHECK(st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_EFFACER && !strcmp(r.commune, "Autre"),
+            "carte pleine : choix gardé après un aller et retour de version");
+    /* Clés posées dans vigie.json : passées dans vigie-ajouts.json dès le démarrage. */
+    poser(d, ST_VIGIE_FILE, "{\"commune\":\"Autre\",\"enregistrements_plein\":\"pause\",\"enregistrements_max_pct\":70}");
+    st_vigie_free(st_vigie_new(d));
+    rc2 = relire(d, ST_VIGIE_FILE);
+    C_CHECK(lu_par_rc2(rc2) && st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_PAUSER &&
+                r.enregistrements_max_pct == 70 && !strcmp(r.commune, "Autre"),
+            "carte pleine : clés retirées de vigie.json au démarrage");
+    sj_free(rc2);
+    /* Fichier abîmé, valeur inconnue : choix d'origine, les autres réglages restent, et c'est dit. */
+    static const char *const MAL[] = {"", "{", "[]", "\"effacer\"", "{\"enregistrements_plein\":\"vider\"}", "{\"enregistrements_plein\":1}",
+                                      "{\"enregistrements_plein\":null}", "{\"enregistrements_plein\":\"Effacer\"}"};
+    for (size_t k = 0; k < sizeof MAL / sizeof MAL[0]; k++) {
+        poser(d, ST_VIGIE_AJOUTS, MAL[k]);
+        e.len = 0;
+        C_CHECK(st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_CHOIX_ORIGINE && !r.enregistrements_plein_choisi &&
+                    r.enregistrements_max_pct == 95 && !strcmp(r.commune, "Autre") && e.len,
+                "carte pleine : fichier abîmé, choix d'origine");
+    }
+    poser(d, ST_VIGIE_AJOUTS, "{\"enregistrements_plein\":\"effacer\",\"enregistrements_max_pct\":20}");
+    e.len = 0;
+    C_CHECK(st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_EFFACER && r.enregistrements_max_pct == 95 && e.len,
+            "carte pleine : seuil refusé, seuil d'origine");
+    /* vigie.json abîmé : le choix, dans son fichier, reste. */
+    put_text(d, ST_VIGIE_FILE, "{");
+    C_CHECK(!st_vigie_settings_load(d, &r, &e) && r.enregistrements_plein == ST_PLACE_EFFACER && r.age_max_s == 10, "carte pleine : vigie.json abîmé, choix gardé");
+    /* Choix d'origine fait exprès : écrit, il tient même si l'origine change un jour. */
+    C_CHECK(regle(&r, "{\"enregistrements_plein\":\"pause\"}") && st_vigie_settings_save(d, &r) && lit(d, ST_VIGIE_AJOUTS, "\"pause\"") &&
+                st_vigie_settings_load(d, &s, &e) && s.enregistrements_plein == ST_PLACE_PAUSER && s.enregistrements_plein_choisi,
+            "carte pleine : « pause » choisi exprès");
+    /* Fichier de réglages gardé ailleurs : rien de plus si personne n'a choisi. */
+    st_vigie_settings_default(&s);
+    sj *x = st_vigie_settings_export(&s), *y = st_vigie_settings_export(&r);
+    C_CHECK(x && y && !sj_get(x, "enregistrements_plein") && !sj_get(x, "enregistrements_max_pct") && sj_get(y, "enregistrements_plein") &&
+                !sj_get(y, "enregistrements_max_pct"),
+            "carte pleine : export");
+    sj_free(x);
+    sj_free(y);
+    /* Chaque passage à « effacer » se compte : l'avertissement repart. */
+    put_text(d, ST_VIGIE_FILE, "{}");
+    st_vigie *v = st_vigie_new(d);
+    if (v) {
+        const char *const T[] = {"{\"enregistrements_plein\":\"effacer\"}", "{\"enregistrements_plein\":\"effacer\"}",
+                                 "{\"enregistrements_plein\":\"pause\"}", "{\"enregistrements_plein\":\"effacer\"}"};
+        const uint32_t tours[] = {1, 1, 1, 2};
+        for (size_t k = 0; k < 4; k++) {
+            sj *pt = sj_parse(T[k], strlen(T[k]));
+            C_CHECK(pt && st_vigie_apply(v, pt, 1796000000000LL, &e) && st_vigie_place(v).tour == tours[k] &&
+                        st_vigie_place(v).choix == (k == 2 ? ST_PLACE_PAUSER : ST_PLACE_EFFACER),
+                    "carte pleine : choix en vigueur");
+            sj_free(pt);
+        }
+        st_vigie_free(v);
+    }
+    free(avant);
+    ge_ds_free(&e);
+    rm_rf(d);
+    free(d);
+}
+
 /* Cinq minutes par point. La configuration et le ciel sont fictifs. */
 static bool signal_state(st_vigie *v, const st_config *cfg, const char *state, double ref, double cn0)
 {
@@ -2539,6 +2690,8 @@ void run_c_vigie(void)
 {
     c_signal_watch();
     c_age_max();
+    c_place_seuil();
+    c_place_choix();
     c_rx_experimentaux();
     c_reglages_lieu_duree();
     c_reglages_changements();

@@ -17,7 +17,7 @@ static void vigie_settings_get(ctx_t *c, st_resp *out)
 }
 
 /* `POST /api/vigie/settings` (corps JSON partiel, p. ex. `{"historiques":false}`) : connexion
- * demandée ; enregistré dans vigie.json, noté au journal des états ; rend les réglages. */
+ * demandée ; enregistré dans vigie.json (et vigie-ajouts.json), noté au journal des états ; rend les réglages. */
 static void vigie_settings_post(ctx_t *c, st_resp *out)
 {
     if (need_login(c, out)) return;
@@ -220,6 +220,30 @@ static sj *serial_inputs(const st_config *cfg, const st_pipeline_status *ps, siz
     return list;
 }
 
+/* Place des enregistrements au dernier passage (st_place.h) ; `null` avant le premier, ou sans
+ * enregistrement. */
+static sj *place_json(const st_api *a)
+{
+    st_place_etat e;
+    st_place_lire(st_shared_place(a->shared), &e);
+    if (!e.connu) return sj_null();
+    /* `prevu` : ce que le choix « effacer » ferait perdre maintenant ; `null` : rien. */
+    sj *p = e.prevu.jours ? sj_obj() : sj_null();
+    if (e.prevu.jours && !(sj_set(p, "jours", sj_u64(e.prevu.jours)) && sj_set(p, "octets", sj_u64(e.prevu.octets)) &&
+                           sj_set(p, "premier", sj_str(e.prevu.premier)) && sj_set(p, "dernier", sj_str(e.prevu.dernier)) &&
+                           sj_set(p, "jamais_envoyes", sj_u64(e.prevu.attente)))) {
+        sj_free(p);
+        return nullptr;
+    }
+    sj *o = sj_obj();
+    if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
+        sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
+        sj_set(o, "dernier_jour", e.dernier[0] ? sj_str(e.dernier) : sj_null()))
+        return o;
+    sj_free(o);
+    return nullptr;
+}
+
 static void vigie_identity(ctx_t *c, st_resp *out)
 {
     const char *sp = getenv("STATION_SERIAL_PATH");
@@ -231,7 +255,7 @@ static void vigie_identity(ctx_t *c, st_resp *out)
     if (o) {
         sj *etat = etat_demarrage(c->a->dir);
         st_api *a = c->a;
-        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) ||
+        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) || !sj_set(o, "place", place_json(a)) ||
             !sj_set(o, "recording_days", a->recording_days ? a->recording_days(a->recording_arg) : sj_arr()) ||
             !sj_set(o, "receiver_inputs", serial_inputs(a->cfg, ps, np)) ||
             !sj_set(o, "receiver_pending", st_rx_pending_list(a->dir, a->cfg)) ||

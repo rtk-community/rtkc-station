@@ -1108,6 +1108,8 @@ def vigie_c(p, o):
                                                   'maj_canal', 'maj_auto', 'maj_creneau', 'maj_accord', 'journaux_jours',
                                                   # âge maximal des données des sorties réseau
                                                   'age_max_s',
+                                                  # place gardée libre pour les enregistrements
+                                                  'enregistrements_max_pct', 'enregistrements_plein',
                                                   # messages du hub déjà lus (avis.js), recherche quotidienne
                                                   # des versions publiées (enligne.js)
                                                   'hub_read', 'update_check_daily'}),
@@ -1118,7 +1120,7 @@ def vigie_c(p, o):
                          ('/api/vigie/24h', {'points', 'hours', 'step_s', 'keep_days', 'enabled', 'chain'}),
                          ('/api/vigie', {'code', 'code_source', 'receivers', 'max_receivers', 'pipelines', 'host',
                                          'installed_ms', 'demarrage', 'detectes', 'receiver_inputs',
-                                         'receiver_pending', 'recording_days'}),
+                                         'receiver_pending', 'recording_days', 'place'}),
                          ('/api/vigie/hub/relance', {'links'}),
                          # demande de nouvelle moyenne au hub (document 23, propre au C)
                          ('/api/vigie/hub/moyenne', {'links'}),
@@ -1145,6 +1147,9 @@ def vigie_c(p, o):
                      json.dumps(entrees, sort_keys=True))
             comparer('Vigie : réglages à enregistrer', v['receiver_pending'], [])
             comparer('Vigie : journées en cours', v['recording_days'], [])
+            if v['place'] is not None:
+                comparer('Vigie : place des enregistrements', set(v['place']),
+                         {'etat', 'pct', 'seuil', 'jours_effaces', 'dernier_jour', 'choix', 'prevu'})
         if 'points' in v:
             comparer(f'{chemin} : aucun point pendant le banc (C)', v['points'], [])
             comparer(f'{chemin} : heures bornées (C)', v['hours'], 24 if 'hours' not in chemin else 182 * 24)

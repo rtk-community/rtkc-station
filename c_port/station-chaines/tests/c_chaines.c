@@ -742,6 +742,34 @@ static void c_heure_sure(void)
     CHECK("heure sûre : dossier effacé", hs_sh("/tmp", cmd) == 0);
 }
 
+/* Arrêt pendant un passage de la place des enregistrements : le passage finit, rien ne reste dans la boucle. */
+static void c_arret_place(void)
+{
+    char dir[] = "/tmp/c-chaines-place-XXXXXX";
+    if (!mkdtemp(dir)) return;
+    char toml[512];
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s/absent.rtcm3\"\n"
+             "[[pipeline.output]]\nkind = \"file\"\ndir = \"%s/brut\"\n", dir, dir);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("arrêt et place : configuration", ok);
+    if (!ok) return;
+    struct event_base *b = event_base_new();
+    st_shared *sh = b ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    st_chaines *ch = sh ? st_chaines_start(b, &cfg, dir, sh, &co) : nullptr;
+    CHECK("arrêt et place : chaînes lancées", ch != nullptr);
+    if (ch) event_base_loop(b, EVLOOP_NONBLOCK); /* un tour : le passage part dans son fil */
+    CHECK("arrêt et place : passage en cours", ch && !st_chaines_finished(ch));
+    st_chaines_free(ch);
+    CHECK("arrêt et place : passage fini", b && event_base_get_num_events(b, EVENT_BASE_COUNT_ADDED) == 0);
+    st_shared_free(sh);
+    if (b) event_base_free(b);
+    st_config_free(&cfg);
+    CHECK("arrêt et place : dossier effacé", hs_sh(dir, "rm -rf \"$PWD\"") == 0);
+}
+
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
  * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
  * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
@@ -841,6 +869,7 @@ void run_c_specific(void)
     c_reconnect();
     c_purge_avant_ouverture();
     c_heure_sure();
+    c_arret_place();
     c_tail();
     c_tail_slow();
     c_interleaved();
