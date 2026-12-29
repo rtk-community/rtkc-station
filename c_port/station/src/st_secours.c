@@ -816,6 +816,21 @@ void st_secours_page(const char *demandee, const char *ouverte, const char *caus
 /* ---- ce que la Station en dit ------------------------------------------------------------- */
 static sj *texte(const char *s) { return s ? sj_str(s) : sj_null(); }
 
+/* Chaînes en quarantaine ; les positions sont pour un visiteur autorisé. */
+static sj *quarantaine_json(bool detail)
+{
+    if (detail && S.quarantaine) return sj_clone(S.quarantaine);
+    sj *l = sj_arr();
+    for (size_t k = 0; l && k < sj_len(S.quarantaine); k++) {
+        sj *o = sj_obj();
+        if (o && sj_set(o, "pipeline", sj_clone(sj_get(sj_at(S.quarantaine, k), "pipeline"))) && sj_push(l, o)) continue;
+        sj_free(o);
+        sj_free(l);
+        return nullptr;
+    }
+    return l;
+}
+
 sj *st_secours_json(bool detail)
 {
     if (S.mode == ST_SECOURS_NON && !S.demandee) return nullptr;
@@ -826,8 +841,7 @@ sj *st_secours_json(bool detail)
         ok = c && sj_set(c, "mode", sj_str(S.mode == ST_SECOURS_BONNE ? "derniere_bonne" : "reparation")) &&
              sj_set(c, "reason", sj_str(S.code)) && sj_set(c, "file", texte(S.fichier)) &&
              sj_set(c, "position_unread", sj_bool(S.doute)) &&
-             sj_set(c, "quarantine", detail && S.quarantaine ? sj_clone(S.quarantaine) : sj_arr()) &&
-             sj_set(c, "quarantined", sj_u64(sj_len(S.quarantaine))) &&
+             sj_set(c, "quarantine", quarantaine_json(detail)) &&
              sj_set(c, "line", S.ligne ? sj_u64(S.ligne) : sj_null()) && sj_set(c, "date_utc", texte(S.date)) &&
              sj_set(c, "key", texte(detail ? S.cle : nullptr)) && sj_set(c, "detail", texte(detail ? S.detail : nullptr)) &&
              sj_set(c, "copies", detail && S.copies ? sj_clone(S.copies) : sj_arr());

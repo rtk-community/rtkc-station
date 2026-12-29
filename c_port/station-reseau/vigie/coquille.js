@@ -418,7 +418,7 @@ var Vigie = (function () {
     fr: { aria: "Réglages à réparer", bonne: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". La diffusion continue."; },
       position: "Attention : la position de l'antenne ne se lit pas dans le fichier refusé. La Station diffuse celle de cette ancienne configuration. Si l'antenne a bougé, réparez les réglages avant de vous servir des corrections.",
       autres: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". Les récepteurs qui ne sont pas en quarantaine continuent de diffuser."; },
-      quarantaine: function (n) { return n + " est en quarantaine : aucune correction ne sort."; },
+      quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " sont" : " est") + " en quarantaine : aucune correction ne sort."; }, cause: "Cause : ",
       qPosition: function (m) { return "Le fichier refusé donne une autre position, à " + m + " de celle qui était diffusée."; }, qAntenne: "Le fichier refusé donne une autre antenne ou une autre hauteur d'antenne.",
       qAvant: "Position diffusée avant", qFichier: "Position dans le fichier refusé", qHauteur: "hauteur d'antenne", qSuite: "Sa diffusion reprend quand le fichier est corrigé et accepté. Si l'antenne n'a pas bougé, confirmez l'ancienne position.",
       verifier: "La diffusion reprend avec la position de cette copie : vérifiez que l'antenne y est bien.",
@@ -434,13 +434,13 @@ var Vigie = (function () {
       causes: { port_pris: "un autre programme utilise déjà ce port", adresse_absente: "cette adresse n'existe pas sur la machine", autre: "raison dans le journal de la Station" },
       echec: "La configuration n'a pas été remise." },
     en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
-      position: "Warning: the antenna position cannot be read in the refused file. The Station is broadcasting the one from this older configuration. If the antenna has moved, repair the settings before using the corrections.",
+      position: "Warning: the antenna position cannot be read in the refused file. The Station is broadcasting the one from this previous configuration. If the antenna has moved, repair the settings before using the corrections.",
       autres: function (q) { return "The Station is running with its last good configuration, from " + q + ". Receivers that are not in quarantine keep broadcasting."; },
-      quarantaine: function (n) { return n + " is in quarantine: no corrections are sent."; },
+      quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " are" : " is") + " in quarantine: no corrections are sent."; }, cause: "Cause: ",
       qPosition: function (m) { return "The refused file gives another position, " + m + " away from the one that was broadcast."; }, qAntenne: "The refused file gives another antenna or another antenna height.",
-      qAvant: "Position broadcast before", qFichier: "Position in the refused file", qHauteur: "antenna height", qSuite: "Broadcasting resumes once the file is corrected and accepted. If the antenna has not moved, confirm the older position.",
+      qAvant: "Position broadcast before", qFichier: "Position in the refused file", qHauteur: "antenna height", qSuite: "Broadcasting resumes once the file is corrected and accepted. If the antenna has not moved, confirm the previous position.",
       verifier: "Broadcasting resumes with the position in this copy: check that the antenna is really there.",
-      garder: "Keep the older position", garderQ: "The antenna has not moved?", garderDetail: function (n) { return n + " broadcasts again with the older position, and the Station restarts. If the antenna has moved, all corrections will be wrong."; }, garderEchec: "The confirmation was not saved.",
+      garder: "Keep the previous position", garderQ: "The antenna has not moved?", garderDetail: function (n) { return n + " broadcasts again with the previous position, and the Station restarts. If the antenna has moved, all corrections will be wrong."; }, garderEchec: "The confirmation was not saved.",
       reparation: "No usable configuration. Nothing is broadcast until the settings are repaired.",
       raisons: { syntaxe: "incorrect syntax", reglage: "unknown setting or unexpected value", valeurs: "settings refused", illisible: "unreadable file (permissions, link or damaged card)", absent: "missing file" },
       titre: function (f, l) { return f + (l ? ", line " + l : ""); },
@@ -465,11 +465,16 @@ var Vigie = (function () {
     if (typeof o.antenna_height_m === "number") { x.push(t.qHauteur + " " + nombre(o.antenna_height_m, lg, 3) + " m"); }
     return x.length ? x.join(" · ") : "—";
   }
-  function quarantaine(y, st, t, lg, style) {
-    var c = chaines(etat.donnees).filter(function (z) { return z.id === y.pipeline; })[0], nom = (c && c.label) || y.pipeline, m = y.distance_m;
+  function nomDe(y) {
+    var c = chaines(etat.donnees).filter(function (z) { return z.id === y.pipeline; })[0];
+    return (c && c.label) || y.pipeline;
+  }
+  function quarantaine(y, st, t, lg, style, plusieurs) {
+    if (!y.old) { return ""; } // lecture protégée : les positions demandent une connexion
+    var nom = nomDe(y), m = y.distance_m;
     var ligne = function (q, o) { return '<div><dt style="font-size:13px;color:var(--ink2)">' + esc(q) + '</dt><dd style="margin:0;font-size:14px;line-height:1.55">' + esc(lieu(o, t, lg)) + "</dd></div>"; };
     return '<div data-quarantaine="' + esc(y.pipeline) + '" style="display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--err) 40%,transparent)">' +
-      '<h3 style="margin:0;font-size:15px">' + esc(t.quarantaine(nom)) + '</h3><p style="margin:0;font-size:14px;line-height:1.55">' +
+      (plusieurs ? '<h3 style="margin:0;font-size:15px">' + esc(nom) + "</h3>" : "") + '<p style="margin:0;font-size:14px;line-height:1.55">' +
       esc(typeof m === "number" && m > 0.01 ? t.qPosition(m < 1000 ? nombre(m, lg, 2) + " m" : nombre(m / 1000, lg, 1) + " km") : t.qAntenne) + "</p>" +
       '<dl style="margin:0;display:flex;flex-direction:column;gap:6px">' + ligne(t.qAvant, y.old) + ligne(t.qFichier, y["new"]) + "</dl>" +
       '<p style="margin:0;font-size:14px;line-height:1.55">' + esc(t.qSuite) + "</p>" + (st.logged_in ? '<div><button type="button" style="' + style + '" data-garder="' + esc(y.pipeline) +
@@ -481,9 +486,12 @@ var Vigie = (function () {
     var p = function (s, id) { return '<p style="margin:0;font-size:14px;line-height:1.55"' + (id ? " " + id : "") + ">" + esc(s) + "</p>"; };
     var c = x.config, b = "min-height:44px;padding:0 18px;border-radius:10px;font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
     if (c) {
-      h += '<h2 style="margin:0;font-size:17px">' + esc(t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") + (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "")) + "</h2>" +
-        (c.detail ? p(c.detail) : "") + p(c.mode !== "derniere_bonne" ? t.reparation : (c.quarantined ? t.autres : t.bonne)(quand(c.date_utc, lg))) +
-        (Array.isArray(c.quarantine) ? c.quarantine : []).map(function (y) { return quarantaine(y, st, t, lg, b); }).join("") + (c.position_unread === true ? p(t.position) : "");
+      // Une chaîne en quarantaine passe en titre ; le fichier refusé vient dessous, comme cause.
+      var q = Array.isArray(c.quarantine) ? c.quarantine : [], refus = t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") +
+        (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "");
+      h += '<h2 style="margin:0;font-size:17px">' + esc(q.length ? t.quarantaine(q.map(nomDe)) : refus) + "</h2>" + (q.length ? p(t.cause + refus) : "") +
+        (c.detail ? p(c.detail) : "") + p(c.mode !== "derniere_bonne" ? t.reparation : (q.length ? t.autres : t.bonne)(quand(c.date_utc, lg))) +
+        q.map(function (y) { return quarantaine(y, st, t, lg, b, q.length > 1); }).join("") + (c.position_unread === true ? p(t.position) : "");
       var l = Array.isArray(c.copies) ? c.copies : [];
       if (!st.logged_in) { h += '<div><a href="' + esc(connexion()) + '">' + esc(t.connexion) + "</a></div>"; }
       else if (!l.length) { h += p(t.aucune); }

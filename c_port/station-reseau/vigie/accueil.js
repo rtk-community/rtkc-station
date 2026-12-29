@@ -1191,7 +1191,8 @@
     nbChaines = chs.length;
     choix = selection();
     var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
-    var coupees = sortiesCoupees(st);
+    // En quarantaine, les sorties sont arrêtées par la Station : elles ne se rallument pas d'ici.
+    var coupees = chs.some(function (p) { return enQuarantaine(d, p.id); }) ? [] : sortiesCoupees(st);
     var etats = chs.map(function (p) { return coupees.length || maintenance(p) ? "mut" : etatChaine(p, al); });
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
@@ -1315,6 +1316,17 @@
     return nom + " has sent no data" + depuis + " — check its " + (usb ? "USB cable." : "connection.");
   }
 
+  // Chaînes en quarantaine : le fichier refusé donne une autre position (/api/status, « rescue »). Rien à faire sur les sorties.
+  function enQuarantaine(d, id) {
+    var c = ((d.status || {}).rescue || {}).config;
+    return !!c && Array.isArray(c.quarantine) && c.quarantine.some(function (x) { return x.pipeline === id; });
+  }
+  function texteQuarantaine(lg, d, l) {
+    var noms = l.map(function (p) { return (cherche((d.vigie || {}).pipelines, p.id) || {}).label || p.id; }).join(", "), un = l.length === 1;
+    return lg === "fr" ? noms + (un ? " est" : " sont") + " en quarantaine : la position de l’antenne est à confirmer, en haut de cette page." :
+      noms + (un ? " is" : " are") + " in quarantine: the antenna position needs confirming, at the top of this page.";
+  }
+
   function positionARegler(lg, d, chs, etats) {
     var position = d.page && d.page.position;
     if (!position || !Array.isArray(position.pipelines)) return null;
@@ -1359,13 +1371,18 @@
     var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
     if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
       (lg === "fr" ? "Le hub ne sert plus cette base." : "The hub no longer serves this base."); }
+    var quar = chs.filter(function (p) { return enQuarantaine(d, p.id); });
+    var autres = chs.filter(function (p, k) { return etats[k] === "err" && quar.indexOf(p) < 0; }).length;
+    if (quar.length) { sub = texteQuarantaine(lg, d, quar) + (autres && nDiff ? " " + t.subPartiel(nDiff, n) : ""); }
     var actions = "";
     if (avertirPosition) {
       h1 = lg === "fr" ? "Position à régler" : "Set the base position";
       sub = avertirPosition.texte + (q || nDiff < n ? " " + sub : "");
       actions = avertirPosition.lien;
     }
-    if (etat === "panne") {
+    if (etat === "panne" && quar.length && !autres) {
+      actions = "";
+    } else if (etat === "panne") {
       actions = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.relancer, "retry", "solid", "var(--err)", " data-relancer") +
         btn(t.diagReseau, "flux", "ghost", null, ' data-aller="diagnostics-reseau.html"') + "</div>";
     } else if (etat === "alerte") {
@@ -1752,6 +1769,7 @@
     var dif = diffusions(p), n3;
     if (dif.length && dif.every(function (x) { return x.state === "disabled"; })) {
       n3 = node("cast", t.sorties, "", chipc("mut", t.etatsSortie.disabled || t.arrete),
+        enQuarantaine(d, p.id) ? texteQuarantaine(lg, d, [p]) :
         lg === "fr" ? "Envoi coupé dans les réglages." : "Broadcasting turned off in settings.", "var(--ink2)", true);
     } else if (!dif.length) { n3 = node("cast", t.sorties, "", chipc("mut", t.sansSortie), t.sansDiffusion, "var(--ink2)", true); }
     else {
