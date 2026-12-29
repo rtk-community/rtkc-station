@@ -101,6 +101,7 @@ def main():
     a.add_argument('--faux-recepteur', required=True)
     a.add_argument('--ext4', type=int, metavar='MIO', help='disque ext4 en boucle de cette taille, et Station lancée par un compte sans '
                    'privilège : demande le vrai root, avec « unshare -nm »')
+    a.add_argument('--partie', choices=('place', 'disque'), help='une seule des deux parties')
     o = a.parse_args()
     dossier, procs, ecarts = tempfile.mkdtemp(prefix='reserve-'), [], []
     image, compte = dossier + '.img', None
@@ -211,112 +212,116 @@ def main():
             a, t = octets(ou), time.monotonic()
             time.sleep(5)
             return (octets(ou) - a) / (time.monotonic() - t) * 10
-        for quoi, brut, rinex in (('RTCM brut seul', 24, 0), ('RINEX seul', 0, 24), ('RTCM brut et RINEX', 16, 8)):
-            configurer(brut, rinex)
-            shutil.rmtree(os.path.join(dossier, 'e'), ignore_errors=True)
-            for nom in ('machine', 'place'):
-                if os.path.exists(os.path.join(dossier, nom)):
-                    os.unlink(os.path.join(dossier, nom))
+        if o.partie != 'disque':
+            for quoi, brut, rinex in (('RTCM brut seul', 24, 0), ('RINEX seul', 0, 24), ('RTCM brut et RINEX', 16, 8)):
+                configurer(brut, rinex)
+                shutil.rmtree(os.path.join(dossier, 'e'), ignore_errors=True)
+                for nom in ('machine', 'place'):
+                    if os.path.exists(os.path.join(dossier, nom)):
+                        os.unlink(os.path.join(dossier, nom))
+                suivi.oublier()
+                station = lancer()
+                controle(bool(attendre(lambda: suivi.vu and octets() > 0, 60)), f'{quoi} : diffusion et enregistrement')
+                marge = debit()
+                lester('place', libre(dossier) - max(8 * MO, int(0.4 * reserve)))  # à rendre plus tard
+                lester('machine', reserve + MO)
+                suivi.relever()
+                controle(bool(attendre(en_pause, 150)), f'{quoi} : réserve atteinte, en pause')
+                avant = octets()
+                time.sleep(15)
+                bas, silence = suivi.relever()
+                controle(bas >= reserve - marge, f'{quoi} : réserve entière, à 10 s de débit près ({bas} libres au plus bas, réserve {reserve}, '
+                         f'{marge:.0f} en 10 s)')
+                controle(silence < 3, f'{quoi} : diffusion sans trou ({silence:.1f} s au plus)')
+                controle(octets() == avant, f'{quoi} : pendant la pause, rien de plus n\'est enregistré')
+                if quoi != 'RTCM brut et RINEX':
+                    station.send_signal(signal.SIGTERM)
+                    controle(station.wait(60) == 0, f'{quoi} : arrêt propre pendant la pause')
+            controle(regler({'commune': 'Disque plein'}) == 200, 'pendant la pause, un réglage s\'enregistre')
+            with open(os.path.join(dossier, 'journal-etats.jsonl'), encoding='utf-8') as f:
+                controle('Disque plein' in f.read(), 'pendant la pause, le journal s\'écrit')
+            # Un autre programme prend tout le reste : un jour s'efface toujours depuis la page.
+            ancien = os.path.join(dossier, 'e', 'brut0', '20260101')
+            os.makedirs(ancien)
+            with open(os.path.join(ancien, '00.rtcm3'), 'wb') as f:
+                f.write(b'\0' * 4096)
+            if compte:
+                for x in (ancien, os.path.join(ancien, '00.rtcm3')):
+                    os.chown(x, compte, compte)
+            lester('comble', 0)
+            controle(regler({'pipeline': 'base', 'index': 1, 'path': '20260101'}, '/api/records/delete') == 200 and not os.path.exists(ancien),
+                     'disque à 0 octet : un jour s\'efface depuis la page')
+            station.send_signal(signal.SIGKILL)
+            station.wait(15)
+            avant = octets()
             suivi.oublier()
             station = lancer()
-            controle(bool(attendre(lambda: suivi.vu and octets() > 0, 60)), f'{quoi} : diffusion et enregistrement')
-            marge = debit()
-            lester('place', libre(dossier) - max(8 * MO, int(0.4 * reserve)))  # à rendre plus tard
-            lester('machine', reserve + MO)
+            controle(bool(attendre(lambda: suivi.vu, 40)), 'redémarrage disque plein : diffusion')
+            controle(bool(attendre(en_pause, 30)) and lire('/api/vigie/settings')['commune'] == 'Disque plein',
+                     'redémarrage disque plein : réglages gardés, enregistrements en pause')
+            time.sleep(12)
+            silence = suivi.relever()[1]
+            controle(octets() == avant and silence < 3, f'redémarrage disque plein : rien de plus n\'est enregistré, diffusion sans trou ({silence:.1f} s)')
+            os.unlink(os.path.join(dossier, 'comble'))
+            time.sleep(12)
             suivi.relever()
-            controle(bool(attendre(en_pause, 150)), f'{quoi} : réserve atteinte, en pause')
+            os.unlink(os.path.join(dossier, 'place'))
             avant = octets()
-            time.sleep(15)
+            controle(bool(attendre(lambda: en_marche() and octets() > avant, 40)), 'place revenue : les enregistrements reprennent seuls')
+            lester('suite', reserve + MO)
+            controle(bool(attendre(en_pause, 150)), 'disque rempli de nouveau : en pause')
             bas, silence = suivi.relever()
-            controle(bas >= reserve - marge, f'{quoi} : réserve entière, à 10 s de débit près ({bas} libres au plus bas, réserve {reserve}, '
-                     f'{marge:.0f} en 10 s)')
-            controle(silence < 3, f'{quoi} : diffusion sans trou ({silence:.1f} s au plus)')
-            controle(octets() == avant, f'{quoi} : pendant la pause, rien de plus n\'est enregistré')
-            if quoi != 'RTCM brut et RINEX':
-                station.send_signal(signal.SIGTERM)
-                controle(station.wait(60) == 0, f'{quoi} : arrêt propre pendant la pause')
-        controle(regler({'commune': 'Disque plein'}) == 200, 'pendant la pause, un réglage s\'enregistre')
-        with open(os.path.join(dossier, 'journal-etats.jsonl'), encoding='utf-8') as f:
-            controle('Disque plein' in f.read(), 'pendant la pause, le journal s\'écrit')
-        # Un autre programme prend tout le reste : un jour s'efface toujours depuis la page.
-        ancien = os.path.join(dossier, 'e', 'brut0', '20260101')
-        os.makedirs(ancien)
-        with open(os.path.join(ancien, '00.rtcm3'), 'wb') as f:
-            f.write(b'\0' * 4096)
-        if compte:
-            for x in (ancien, os.path.join(ancien, '00.rtcm3')):
+            controle(bas >= reserve - marge and silence < 3, f'réserve gardée, diffusion sans trou ({bas}, {silence:.1f} s)')
+            station.send_signal(signal.SIGTERM)
+            controle(station.wait(60) == 0, 'arrêt propre pendant la pause')
+
+        if o.partie != 'place':
+            # ---- Second disque : « externe », monté sur « usb ».
+            for nom in ('machine', 'suite'):
+                if os.path.exists(os.path.join(dossier, nom)):
+                    os.unlink(os.path.join(dossier, nom))
+            externe, usb = os.path.join(dossier, 'externe'), os.path.join(dossier, 'usb')
+            os.mkdir(externe)
+            os.mkdir(usb)
+            subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={DISQUE}', 'tmpfs', externe], check=True)
+
+            def brancher():
+                subprocess.run(['mount', '--bind', externe, usb], check=True)
+
+            def debrancher():
+                subprocess.run(['umount', '-l', usb], check=True)
+            brancher()
+            configurer(8, 4, 'usb/e')
+            for x in (externe, usb) if compte else ():
                 os.chown(x, compte, compte)
-        lester('comble', 0)
-        controle(regler({'pipeline': 'base', 'index': 1, 'path': '20260101'}, '/api/records/delete') == 200 and not os.path.exists(ancien),
-                 'disque à 0 octet : un jour s\'efface depuis la page')
-        station.send_signal(signal.SIGKILL)
-        station.wait(15)
-        avant = octets()
-        suivi.oublier()
-        station = lancer()
-        controle(bool(attendre(lambda: suivi.vu, 40)), 'redémarrage disque plein : diffusion')
-        controle(bool(attendre(en_pause, 30)) and lire('/api/vigie/settings')['commune'] == 'Disque plein',
-                 'redémarrage disque plein : réglages gardés, enregistrements en pause')
-        time.sleep(12)
-        silence = suivi.relever()[1]
-        controle(octets() == avant and silence < 3, f'redémarrage disque plein : rien de plus n\'est enregistré, diffusion sans trou ({silence:.1f} s)')
-        os.unlink(os.path.join(dossier, 'comble'))
-        time.sleep(12)
-        suivi.relever()
-        os.unlink(os.path.join(dossier, 'place'))
-        avant = octets()
-        controle(bool(attendre(lambda: en_marche() and octets() > avant, 40)), 'place revenue : les enregistrements reprennent seuls')
-        lester('suite', reserve + MO)
-        controle(bool(attendre(en_pause, 150)), 'disque rempli de nouveau : en pause')
-        bas, silence = suivi.relever()
-        controle(bas >= reserve - marge and silence < 3, f'réserve gardée, diffusion sans trou ({bas}, {silence:.1f} s)')
-        station.send_signal(signal.SIGTERM)
-        controle(station.wait(60) == 0, 'arrêt propre pendant la pause')
-
-        # ---- Second disque : « externe », monté sur « usb ».
-        os.unlink(os.path.join(dossier, 'machine'))
-        externe, usb = os.path.join(dossier, 'externe'), os.path.join(dossier, 'usb')
-        os.mkdir(externe)
-        os.mkdir(usb)
-        subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={DISQUE}', 'tmpfs', externe], check=True)
-
-        def brancher():
-            subprocess.run(['mount', '--bind', externe, usb], check=True)
-
-        def debrancher():
-            subprocess.run(['umount', '-l', usb], check=True)
-        brancher()
-        configurer(8, 4, 'usb/e')
-        for x in (externe, usb) if compte else ():
-            os.chown(x, compte, compte)
-        suivi.oublier()
-        station = lancer()
-        controle(bool(attendre(lambda: suivi.vu and en_marche() and octets('externe') > 20 * 1000, 60)), 'second disque : enregistrements en marche')
-        time.sleep(12)
-        suivi.relever()
-        debrancher()
-        controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'second disque démonté : RTCM brut et RINEX en pause, motif clair')
-        time.sleep(15)
-        controle(not os.listdir(usb), f'rien n\'est écrit à sa place sur la carte ({octets("usb")} octets)')
-        controle(suivi.relever()[1] < 3, 'second disque démonté : diffusion sans trou')
-        place = (lire('/api/vigie').get('place') or {})
-        controle(place.get('etat') == 'absent' and '/usb/e/' in (place.get('disque_absent') or ''), 'la page nomme le dossier dont le disque manque')
-        station.send_signal(signal.SIGKILL)
-        station.wait(15)
-        suivi.oublier()
-        station = lancer()
-        controle(bool(attendre(lambda: suivi.vu and en_pause(ABSENT), 40)), 'redémarrage sans le second disque : diffusion, enregistrements en pause')
-        time.sleep(15)
-        controle(not os.listdir(usb), 'redémarrage sans lui : toujours rien à sa place')
-        avant = octets('externe')
-        brancher()
-        controle(bool(attendre(lambda: en_marche() and octets('externe') > avant, 40)), 'second disque revenu : les enregistrements reprennent seuls')
-        debrancher()
-        controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'démonté de nouveau : en pause')
-        controle(regler({'confirm': True}, '/api/vigie/place/carte') == 200 and bool(attendre(lambda: en_marche() and octets('usb') > 0, 40)),
-                 'accord donné : enregistrement sur la carte')
-        station.send_signal(signal.SIGTERM)
-        controle(station.wait(60) == 0, 'arrêt propre')
+            suivi.oublier()
+            station = lancer()
+            controle(bool(attendre(lambda: suivi.vu and en_marche() and octets('externe') > 20 * 1000, 60)), 'second disque : enregistrements en marche')
+            time.sleep(12)
+            suivi.relever()
+            debrancher()
+            controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'second disque démonté : RTCM brut et RINEX en pause, motif clair')
+            time.sleep(15)
+            controle(not os.listdir(usb), f'rien n\'est écrit à sa place sur la carte ({octets("usb")} octets)')
+            controle(suivi.relever()[1] < 3, 'second disque démonté : diffusion sans trou')
+            place = (lire('/api/vigie').get('place') or {})
+            controle(place.get('etat') == 'absent' and '/usb/e/' in (place.get('disque_absent') or ''), 'la page nomme le dossier dont le disque manque')
+            station.send_signal(signal.SIGKILL)
+            station.wait(15)
+            suivi.oublier()
+            station = lancer()
+            controle(bool(attendre(lambda: suivi.vu and en_pause(ABSENT), 40)), 'redémarrage sans le second disque : diffusion, enregistrements en pause')
+            time.sleep(15)
+            controle(not os.listdir(usb), 'redémarrage sans lui : toujours rien à sa place')
+            avant = octets('externe')
+            brancher()
+            controle(bool(attendre(lambda: en_marche() and octets('externe') > avant, 40)), 'second disque revenu : les enregistrements reprennent seuls')
+            debrancher()
+            controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'démonté de nouveau : en pause')
+            controle(regler({'confirm': True}, '/api/vigie/place/carte') == 200 and bool(attendre(lambda: en_marche() and octets('usb') > 0, 40)),
+                     'accord donné : enregistrement sur la carte')
+            station.send_signal(signal.SIGTERM)
+            controle(station.wait(60) == 0, 'arrêt propre')
         suivi.fini = True
         suivi.join(5)
     finally:

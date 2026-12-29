@@ -2132,6 +2132,26 @@ static void c_attente_reserve(void)
     cl_stop(&e);
 }
 
+/* Dossier parti avec son disque, puis enregistrement accepté ailleurs sous le même chemin : le tampon ouvert n'est plus là,
+ * un autre s'ouvre à la place. */
+static void c_tampon_disparu(void)
+{
+    cl_env e;
+    C_CHECK(pa_start(&e, "cr-disparu", nullptr, ST_HORLOGE_SYNCHRO), "tampon disparu : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 12);
+    char autre[700];
+    snprintf(autre, sizeof autre, "%s/parti", e.racine);
+    C_CHECK(rename(e.dir, autre) == 0, "tampon disparu : disque parti");
+    srx_mkdir_p(e.dir);
+    (void)st_rinex_task_retry_now(e.t);
+    cl_feed(&e, CL_H1 + 13, CL_H1 + 20);
+    C_CHECK(pa_left(&e, ".spool-") == 1, "tampon disparu : un autre s'ouvre tout de suite");
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) >= 7 && pa_whole(&e, PA_OBS), "tampon disparu : la suite est publiée");
+    cl_stop(&e);
+}
+
 /* Écritures refusées en nombre : une ligne au journal, puis une par minute, avec le nombre de trames perdues. */
 static int64_t jb_ns;
 static int64_t jb_mono(void *arg)
@@ -3010,6 +3030,7 @@ static void c_parties(void)
     c_attente_ecriture_coupee();
     c_attente_reserve();
     c_journal_borne();
+    c_tampon_disparu();
     c_reouverture_partie();
     c_attente_purge();
     c_attente_purge_envoi();

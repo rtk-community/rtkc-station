@@ -2262,12 +2262,30 @@ static bool minute_passed(st_rinex_task *t)
     return true;
 }
 
+/* Le tampon ouvert est-il encore celui de son chemin ? Non si son disque est parti : ce qui s'y écrit serait perdu. */
+static bool spool_there(const st_rinex_task *t)
+{
+    st_rinex_settings c = t->cfg;
+    ge_ds p = {0};
+    struct stat a, b;
+    c.part = t->part;
+    st_rinex_spool_path(&c, t->current, &p);
+    bool ok = p.oom || !p.s || fstat(t->spool, &a) != 0 || (lstat(p.s, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino);
+    ge_ds_free(&p);
+    return ok;
+}
+
 /* Une fois par minute au plus, à la fin d'une époque (propre au C) : un jour gardé car jamais envoyé
  * est effacé si la place manque ; un tampon qui n'a pas pu être ouvert est rouvert, après une purge, et
  * l'enregistrement reprend à cette époque au lieu d'attendre la période suivante. */
 static void minute_check(st_rinex_task *t)
 {
     if (!minute_passed(t)) return;
+    if (t->has_current && t->spool >= 0 && !spool_there(t)) {
+        close(t->spool);
+        t->spool = -1;
+        t->spool_failed = false;
+    }
     bool reopen = t->has_current && t->spool < 0;
     if (reopen || (t->kept_days && low_space(t))) {
         t->purge_due = true;
@@ -3185,6 +3203,7 @@ bool st_rinex_task_retry_now(st_rinex_task *t)
     /* Passe complète, sans l'attente posée par les échecs précédents. */
     t->skip_ticks = t->failed_passes = 0;
     t->cursor = -1;
+    t->check_ms = 0; /* tampon contrôlé dès l'époque suivante */
     event_active(t->tick, 0, 0);
     return true;
 }
