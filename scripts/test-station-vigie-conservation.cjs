@@ -460,18 +460,22 @@ async function cartePleine(nav) {
     fr: { titre: 'Quand la carte est presque pleine', choix: ['Mettre les enregistrements en pause', 'Effacer les jours les plus anciens'],
       pause: 'Aucun jour n\'est effacé pour faire de la place', enPause: 'ils reprendront seuls', diffuse: 'La diffusion continue', perdu: ['12 jours de fichiers (1,2 Go)',
         'du 2026-09-01 au 2026-09-12', 'sans retour possible', '24 heures', '2 de ces jours ont des fichiers jamais envoyés au dépôt', 'La journée en cours et la veille restent'],
+      sous: 'rempli à 95 %, ou dès qu\'il restera moins de 1,5 Go libres', sousCarte: 'rempli à 95 %, ou dès qu\'il reste moins de 1,5 Go libres', sousInconnu: '1,5 à 3 Go, selon la carte',
+      sousSeuil: 'rempli à 90 %, ou dès qu\'il restera moins de 1,5 Go libres', sousBaisse: 'À 90 %, ou dès qu\'il restera moins de 1,5 Go libres',
       fait: 'au plus tôt dans 24 heures', rien: 'aucun jour à effacer maintenant', trop: 'ils restent pour l\'instant', retour: 'Aucun jour ne sera effacé', inconnu: 'pas encore connu',
       refus: 'Choix non enregistré', change: 'Aucun changement' },
     en: { titre: 'When the card is almost full', choix: ['Pause the recordings', 'Delete the oldest days'],
       pause: 'No day is deleted to make room', enPause: 'they will resume on their own', diffuse: 'Streaming continues', perdu: ['12 days of files (1.2 GB)', 'from 2026-09-01 to 2026-09-12',
         'cannot be recovered', '24-hour', '2 of these days have files never uploaded to the repository', 'Today and yesterday always stay'],
+      sous: '95% full, or as soon as less than 1.5 GB is free', sousCarte: '95% full, or as soon as less than 1.5 GB is free', sousInconnu: '1.5 to 3 GB, depending on the card',
+      sousSeuil: '90% full, or as soon as less than 1.5 GB is free', sousBaisse: 'At 90%, or as soon as less than 1.5 GB is free',
       fait: 'in 24 hours at the earliest', rien: 'no day to delete now', trop: 'they stay for now', retour: 'No day will be deleted', inconnu: 'not known yet',
       refus: 'Choice not saved', change: 'No change' } };
   const prevu = { jours: 12, octets: 1200000000, premier: '20260901', dernier: '20260912', jamais_envoyes: 2 };
   for (const [lg, t] of Object.entries(textes)) {
     const s = station();
     s.seuil = 95; s.plein = 'pause';
-    s.place = { etat: 'pause', choix: 'pause', pct: 96.2, seuil: 95, jours_effaces: 0, dernier_jour: null, prevu: null };
+    s.place = { etat: 'pause', choix: 'pause', pct: 96.2, seuil: 95, reserve: 1e9, effacer_sous: 1.5e9, jours_effaces: 0, dernier_jour: null, prevu: null };
     const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg);
     const c = main.locator('#pleinChoix'), b = main.locator('[data-seuil]'), q = bloc.locator(FEN);
     // Fermer une fenêtre relit la page, et la liste reprend le choix de la Station : la suite attend cette relecture.
@@ -497,6 +501,7 @@ async function cartePleine(nav) {
     await q.locator('[data-ok]').waitFor();
     const avis = await q.innerText();
     eq(t.perdu.filter((x) => !avis.includes(x)), [], lg + ', carte pleine : jours, taille et délai annoncés');
+    ok(avis.includes(t.sous), lg + ', carte pleine : vraie règle dans la fenêtre d\'accord, seuil et place libre');
     await fermer(q);
     await q.waitFor({ state: 'detached' });
     eq(s.envois, [], lg + ', carte pleine : annulé, rien envoyé');
@@ -520,10 +525,22 @@ async function cartePleine(nav) {
     s.refuserPlein = false; s.envois = [];
     await c.selectOption('effacer'); await b.click();
     await q.locator('[data-ok]').click();
-    ok((await issue()).includes(t.fait), lg + ', carte pleine : « effacer » enregistré');
+    const succes = await issue();
+    ok(succes.includes(t.fait) && succes.includes(t.sous), lg + ', carte pleine : « effacer » enregistré, avec la vraie règle');
     eq(s.envois, [['/api/vigie/settings', { enregistrements_plein: 'effacer' }]], lg + ', carte pleine : choix seul envoyé');
     await main.locator('#seuilPlace').waitFor();
     eq(await c.inputValue(), 'effacer', lg + ', carte pleine : la page montre le nouveau choix et son seuil');
+    ok((await main.innerText()).includes(t.sousCarte), lg + ', carte pleine : vraie règle sur la carte');
+    // Seuil baissé : même règle dans la question et dans le message.
+    await main.locator('#seuilPlace').fill('90'); await b.click();
+    await q.locator('[data-ok]').waitFor();
+    ok((await q.innerText()).includes(t.sousBaisse), lg + ', seuil baissé : vraie règle dans la question');
+    await q.locator('[data-ok]').click();
+    ok((await issue()).includes(t.sousSeuil), lg + ', seuil baissé : vraie règle dans le message');
+    s.place = { ...s.place, effacer_sous: undefined };
+    await bloc.page().reload(); await main.locator('#seuilPlace').waitFor();
+    ok((await main.innerText()).includes(t.sousInconnu), lg + ', place pas encore connue : la règle reste vraie');
+    s.seuil = 95;
     // Retour à la pause : rien à perdre, aucune question.
     s.envois = [];
     await c.selectOption('pause'); await b.click();

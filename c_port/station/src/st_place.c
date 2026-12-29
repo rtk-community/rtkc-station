@@ -1284,6 +1284,15 @@ const char *st_place_niveau_nom(st_place_niveau n)
     return (unsigned)n < sizeof N / sizeof N[0] ? N[n] : N[0];
 }
 
+/* « 1,5 Go », « 750 Mo ». */
+static void taille_dire(ge_ds *d, uint64_t o)
+{
+    const uint64_t mo = (o + 500000) / 1000000, dixiemes = (o + 50000000) / 100000000;
+    if (mo < 1000) st_ds_printf(d, "%llu Mo", (unsigned long long)mo);
+    else if (dixiemes % 10) st_ds_printf(d, "%llu,%llu Go", (unsigned long long)(dixiemes / 10), (unsigned long long)(dixiemes % 10));
+    else st_ds_printf(d, "%llu Go", (unsigned long long)(dixiemes / 10));
+}
+
 char *st_place_alerte(const st_place_etat *e, bool *grave)
 {
     *grave = false;
@@ -1315,8 +1324,10 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
     } else if (e->niveau == ST_PLACE_EFFACE) {
         ge_ds_cat(&d, "disque des enregistrements presque plein : les jours les plus anciens sont effacés");
     } else {
-        st_ds_printf(&d, "disque des enregistrements bientôt plein (seuil : %u %%) : les jours les plus anciens seront effacés",
-                     (unsigned)e->seuil);
+        st_ds_printf(&d, "disque des enregistrements bientôt plein : les jours les plus anciens seront effacés à %u %%, ou dès qu'il "
+                         "restera moins de ", (unsigned)e->seuil);
+        taille_dire(&d, st_place_effacement(e->reserve) + e->engage);
+        ge_ds_cat(&d, " libres");
     }
     if (e->choix == ST_PLACE_EFFACER && e->lien && e->niveau != ST_PLACE_ABSENT)
         ge_ds_cat(&d, ". Un dossier d'enregistrement est un lien, ou ne s'ouvre pas : rien n'y est effacé");

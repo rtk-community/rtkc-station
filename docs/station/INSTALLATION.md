@@ -311,10 +311,10 @@ donne deux choix :
   quand la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers. Un fichier
   RINEX qui ne tient pas est remis à plus tard : ses mesures restent dans leur tampon, et il se fait seul ensuite. Sur un
   disque réservé aux enregistrements, la réserve est de 5 %, 512 Mo au plus.
-- **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, les jours les plus anciens sont effacés,
-  même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur une petite carte, c'est plus tôt : dès
-  qu'il reste moins d'une fois et demie la réserve. La page montre d'abord ce qui sera perdu (jours et taille) et demande
-  une confirmation.
+- **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, **ou dès qu'il reste moins d'une fois et demie la
+  réserve** (1,5 Go sur une carte de 8 ou 16 Go, 2,4 Go sur 32 Go, 3 Go à partir de 64 Go), les jours les plus anciens
+  sont effacés, même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur 16 Go, cela commence donc
+  vers 91 %. La page donne le chiffre de votre disque, montre d'abord ce qui sera perdu (jours et taille) et demande une confirmation.
 
 La page montre aussi la place libre, le débit mesuré par jour et le nombre de jours que ce disque peut garder. Elle le dit
 quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par jour pendant 30 jours font 20 Go. Un

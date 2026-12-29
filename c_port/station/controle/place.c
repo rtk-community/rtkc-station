@@ -1052,6 +1052,23 @@ static void par_dossier(st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* L'alerte dit la vraie règle : le seuil, ou la place libre, atteinte plus tôt sur une petite carte. */
+static void regle(void)
+{
+    static const struct {
+        uint64_t reserve, engage;
+        const char *dit;
+    } C[] = {{1000000000, 0, "moins de 1,5 Go libres"}, {1600000000, 0, "moins de 2,4 Go libres"}, {2000000000, 0, "moins de 3 Go libres"},
+             {500000000, 0, "moins de 750 Mo libres"}, {1000000000, 200000000, "moins de 1,7 Go libres"}};
+    for (size_t k = 0; k < sizeof C / sizeof C[0]; k++) {
+        bool grave;
+        char *t = st_place_alerte(&(st_place_etat){.connu = true, .niveau = ST_PLACE_PROCHE, .choix = ST_PLACE_EFFACER, .seuil = 95,
+                                                   .reserve = C[k].reserve, .engage = C[k].engage}, &grave);
+        CHECK(t && !grave && strstr(t, "à 95 %, ou dès qu'il restera") && strstr(t, C[k].dit));
+        free(t);
+    }
+}
+
 /* Jours effacés dont la place ne revient pas, ou pas tout de suite : jamais plus de jours que prévu, puis presque aucun. */
 static void gains(const st_config *cfg, const char *ici)
 {
@@ -1457,6 +1474,7 @@ int main(void)
     jours(&cfg, ici);
     meme_dossier(&cfg, ici);
     par_dossier(&cfg, ici);
+    regle();
     gains(&cfg, ici);
     montages(&cfg, ici);
 
