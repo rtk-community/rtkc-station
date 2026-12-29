@@ -28,6 +28,7 @@
 
 #define CREDIT ((uint64_t)4 << 20) /* place demandée d'un coup quand le fil mesure lui-même */
 #define CREDIT_MS 10000
+#define PILE ((size_t)8 << 20) /* celle de la boucle principale ; musl n'en donne que 128 Kio à un fil */
 
 typedef enum { TRAME, ARRET, REPRISE } genre;
 
@@ -719,7 +720,13 @@ st_enreg *st_enreg_new(const st_enreg_opts *o)
     sigset_t tous, avant;
     sigfillset(&tous);
     pthread_sigmask(SIG_SETMASK, &tous, &avant);
-    ok = ok && pthread_create(&e->th, nullptr, fil, e) == 0;
+    pthread_attr_t at;
+    if (ok && pthread_attr_init(&at) == 0) {
+        ok = pthread_attr_setstacksize(&at, PILE) == 0 && pthread_create(&e->th, &at, fil, e) == 0;
+        pthread_attr_destroy(&at);
+    } else {
+        ok = false;
+    }
     pthread_sigmask(SIG_SETMASK, &avant, nullptr);
     if (ok) return e;
     liberer(e);
