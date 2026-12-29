@@ -13,7 +13,7 @@
 #                                 lente ne livre jamais de vieilles corrections (pseudo-terminaux)
 #   make essai-secours-rinex      vraie Station C seule, en 1 min : chaque fichier RINEX porte l'antenne et
 #                                 la position de la base qui l'a mesuré, secours compris
-#   make essai-place              vraie Station C seule, en 4 min : disque des enregistrements qui se remplit,
+#   make essai-place              vraie Station C seule, en 5 min : disque des enregistrements qui se remplit,
 #                                 pause ou anciens jours effacés selon le choix, diffusion jamais arrêtée
 #   make essai-reserve            vraie Station C seule, en 9 min : place gardée pour le système et la Station,
 #                                 jamais prise par les enregistrements

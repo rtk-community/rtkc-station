@@ -197,6 +197,8 @@ def main():
         def partis(dossiers):
             return not any(os.path.exists(p) for p in dossiers)
         perimes = perimer()
+        # Au-delà de cette durée, mais jamais envoyé au dépôt : gardé, et jamais effacé faute de place sans le choix.
+        garde = ranger('rinex', 98, f'.spool-{int((minuit - datetime.timedelta(77)).timestamp())}.rtcm', mesures)
         recepteur()
 
         def restent():
@@ -253,12 +255,16 @@ def main():
         controle(True, 'pause dans la cloche et à l\'Accueil : un seul constat, nommé')
         attendre('jours au-delà de la durée de conservation effacés', lambda: partis(perimes), 30)
         controle(True, 'pause : la durée de conservation est toujours suivie')
+        controle(os.path.isdir(garde), 'pause : un jour périmé jamais envoyé au dépôt est gardé')
         for nom, reste, quoi in (('tiers-2', int(DISQUE * 0.025), '97,5 %'), ('tiers-3', 0, 'disque rempli jusqu\'au dernier octet')):
             remplir(nom, reste)
             attendre(quoi, lambda: etat()['pct'] >= 97.4, 25)
             avant = taille()
             controle(diffuse(12), f'{quoi} : la diffusion continue')
             controle(tous() and not etat()['jours_effaces'] and taille() == avant, f'{quoi} : aucun jour effacé, enregistrements en pause')
+        time.sleep(65)  # la purge d'une sortie RINEX passe chaque minute
+        controle(os.path.isdir(garde), 'disque plein, choix « pause » : le jour jamais envoyé au dépôt est toujours là')
+        shutil.rmtree(garde, ignore_errors=True)
         station.send_signal(signal.SIGTERM)
         controle(station.wait(60) == 0, 'arrêt propre pendant la pause')
         station = lancer()
