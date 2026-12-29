@@ -261,6 +261,21 @@ async function fermeture(nav, lg) {
   }
 }
 
+// Menu au téléphone : chaque mot entier, sur une seule ligne.
+async function menu(nav, lg) {
+  for (const largeur of [360, 390]) {
+    const { ctx, pr } = await ouvrir(nav, station(), 'enregistrements.html', lg, largeur);
+    const mots = await pr.locator('[data-lang="' + lg + '"] .tabs a').evaluateAll((l) => l.map((a) => {
+      const r = document.createRange(), b = a.getBoundingClientRect(), s = a.querySelector('span');
+      r.selectNodeContents(s);
+      const c = [...r.getClientRects()];
+      return [s.textContent, new Set(c.map((x) => Math.round(x.top))).size, c.every((x) => x.left >= b.left && x.right <= b.right)];
+    }));
+    eq(mots.filter((m) => m[1] !== 1 || !m[2]), [], lg + ' menu à ' + largeur + ' px : chaque mot entier');
+    await ctx.close();
+  }
+}
+
 async function accueil(nav, lg) {
   const fr = lg === 'fr', port = '/dev/serial/by-id/usb-u-blox_F9P-if00';
   const vide = () => {
@@ -306,7 +321,7 @@ async function accueil(nav, lg) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
-    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, accueil]) {
+    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, menu, accueil]) {
       try { await f(nav, lg); } catch (e) { echecs++; console.log('ÉCHEC ' + lg + ' ' + f.name + ' : ' + String(e.stack).split('\n').slice(0, 9).join('\n')); }
     }
   } finally { await nav.close(); }
