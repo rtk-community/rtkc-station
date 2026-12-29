@@ -373,6 +373,8 @@ path = "/dev/null"
 def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['RUST_LOG'] = 'warn'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     env.pop('STATION_ALLOWED_HOSTS', None)
     log = open(os.path.join(dossier, 'station.log'), 'w')
     p = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(dossier, 'station.toml')], env=env, stdout=log,
@@ -424,7 +426,10 @@ class Station:
                 os.chmod(p, 0o600)
         self.ports = sorted({str(v) for v in subst.values()} | {str(self.port)}, key=len, reverse=True)
         self.proc = lancer(binaire, self.dir, self.port, prefixe)
-        s, h, _ = requete(self.port, 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}')
+        # Une adresse ntfy ou de webhook déjà réglée est à retaper (la Station Rust ignore ce champ).
+        adresse = re.search(r'^(?:ntfy|webhook) = "([^"]+)"', notify.format(**subst), re.M)
+        choix = {'password': 'motdepasse-long', **({'proof': adresse[1]} if adresse else {})}
+        s, h, _ = requete(self.port, 'POST', '/api/login/setup', json.dumps(choix).encode())
         self.cookie = [v for k, v in h if k.lower() == 'set-cookie'][0].split(';')[0]
 
     def etat(self):

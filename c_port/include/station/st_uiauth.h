@@ -57,6 +57,14 @@ bool st_login_origine(const st_login *l);
 /* `create` / `change` : vrai et la ligne, ou faux et err (`{:#}`). */
 [[nodiscard]] bool st_login_create(st_login *l, const char *pw, size_t pn, ge_ds *line, ge_ds *err);
 [[nodiscard]] bool st_login_change(st_login *l, const char *pw, size_t pn, ge_ds *line, ge_ds *err);
+/* Accès local, propre au C : `acces-local.json`, à côté de station.toml, dit si le mot de passe est aussi
+ * demandé depuis le réseau local. Les versions sans ce fichier le demandaient toujours : un mot de passe
+ * choisi sans lui reste demandé en local (st_api.c). Le premier mot de passe choisi avec cette version
+ * écrit donc que l'accès local reste libre, sans remplacer un choix enregistré. */
+int st_acces_local_chemin(ge_ds *chemin, const char *dir);
+void st_acces_local_libre(const char *dir);
+/* Le fichier du mot de passe est-il absent, ou celui d'origine ? */
+bool st_login_premier_choix(const char *file);
 st_verdict st_login_check_at(st_login *l, const char *pw, size_t pn, uint64_t now_ns);
 st_verdict st_login_check(st_login *l, const char *pw, size_t pn);
 /* `check_basic(header)` (header nullptr : None). */

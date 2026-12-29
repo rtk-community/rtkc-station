@@ -118,7 +118,8 @@
   // Le fichier arrive en mémoire puis va au navigateur ; la session est demandée d'abord (elle seule ouvre la fenêtre).
   function garderFichier(o) {
     var avec = avecMdp;
-    SM.api("/api/vigie/restauration").then(function () {
+    Vigie.session().then(function (ok) {
+      if (!ok) { throw new SM.Refus(401, { code: "login_required" }); }
       return fetch("/api/vigie/restauration/export", { method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "content-type": "application/json" }, body: JSON.stringify({ passwords: avec }) });
     }).then(function (r) {
@@ -200,6 +201,9 @@
   }
 
   function telecharger(nom) {
+    Vigie.session().then(function (ok) { if (ok) { prendre(nom); } }, function () { /* Station injoignable : dite par la page */ });
+  }
+  function prendre(nom) {
     var a = document.createElement("a");
     a.href = "/api/vigie/sauvegarde?name=" + encodeURIComponent(nom);
     a.setAttribute("download", nom);

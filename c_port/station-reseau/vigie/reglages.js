@@ -331,7 +331,7 @@
     return l.map(function (o, i) {
       var on = String(VR.val(k + "out" + o.index, o.enabled !== false)) === "true", titre = t.enregMesures + (l.length > 1 ? " · " + nom(o) : "");
       var fin = o.enabled === false && t.ferme[(statutSortie(d, q, o.index) || {}).stopping]; // arrêt pas encore fini
-      var off = t.enregOff(o.keep_days, !!o.push, o.kind === "rinex");
+      var off = t.enregOff(o.keep_days, !!(o.push || o.push_masked), o.kind === "rinex");
       return VR.swRow(titre, on ? (o.enabled !== false && (statutSortie(d, q, o.index) || {}).disk_silent ? t.enregMuet : t.enregOn) : fin ? fin + off.replace(/^[^.]*[.]/, "") : off, VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
     }).join("") + (l.length > 1 ? VR.p(t.enregPremier(nom(l[0])), "margin:0 0 14px;font-size:13.5px;color:var(--ink2)") : "");
   }
@@ -418,6 +418,7 @@
         keep_days: Number(VR.lireNombre(has("keep_days") ? b[k + "keep_days"] : j0)), gzip: r.gzip !== false, hatanaka: !!r.hatanaka,
         marker: r.marker || null, dir: r.dir || null, push: fmt === "rtcm" ? null : (r.push || null) };
       if (rec) { rc.index = rec.index; }
+      if (r.push_masked && fmt !== "rtcm") { rc.keep_push = true; } // dépôt masqué sans session : la Station garde le sien
       c.push(rc);
     }
     // contrôle de la position
@@ -966,7 +967,7 @@
         var reprise = rc && c.some(function (x) { return x.op === "output_enable" && x.enabled && x.index === rc.index; });
         if (rc && actuel && rc.keep_days < actuel.keep_days && !reprise) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, function () { avantReprise(frais); });
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!(rc.push || rc.keep_push)), t.racOui, function () { avantReprise(frais); });
         } else { avantReprise(frais); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
       // Reprise : la règle des jours gardés s'applique de nouveau, dit et confirmé avant s'il y a de quoi supprimer.
@@ -983,7 +984,7 @@
             var s = (r && !r.partial && r.recordings || []).filter(function (y) { return y.pipeline === rx.id && y.index === x.index && !y.unavailable; })[0];
             var j = rc && rc.index === x.index ? rc.keep_days : x.keep_days, limite = new Date(Date.now() - j * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
             var vieux = s ? (s.days || []).filter(function (y) { return y.day < limite; }).length : null; // null : liste incomplète ou illisible
-            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + (memeFormat(enregistrements(rx), x) ? " · " + x.dir : ""), j, vieux, !!x.push)); }
+            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + (memeFormat(enregistrements(rx), x) ? " · " + x.dir : ""), j, vieux, !!(x.push || x.push_masked))); }
           });
           if (textes.length) { Vigie.confirmer(main, t.repriseQ, textes.join(" "), t.repriseOui, partir); } else { partir(); }
         }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });

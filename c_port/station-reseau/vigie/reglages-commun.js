@@ -262,6 +262,7 @@ var VR = (function () {
     if (zone) { zone.textContent = ""; zone.removeAttribute("data-redemarrage"); }
   }
   function erreurTexte(lg, e) {
+    if (e && e.statut === 401 && (e.code === "session_required" || e.renonce)) { return e.message; }
     if (e && e.statut === 401) { return e.code === "login_setup_required" ? TXT[lg].motDePasse : TXT[lg].connexion; }
     if (e && e.statut) { return TXT[lg].refus(e.message || e.code || String(e.statut)); }
     return TXT[lg].injoignable;

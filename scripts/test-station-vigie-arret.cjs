@@ -115,8 +115,11 @@ async function enregistrements(nav, lg) {
   eq(await sw.nth(0).getAttribute('aria-checked'), 'true', lg + ' refus : toujours en marche');
   s.refus = { statut: 401, json: { code: 'login_required', error: 'x' } };
   await sw.nth(0).click(); await dlg.locator('[data-oui]').click();
-  await main.locator('#enr-marche [role=alert]', { hasText: fr ? 'Connectez-vous' : 'Sign in' }).waitFor();
-  ok(true, lg + ' sans droit : connexion demandée');
+  await pr.locator('#sm-dlg #sm-mdp1').waitFor(); // la fenêtre du mot de passe, puis « Échap » : rien n'a changé
+  await pr.keyboard.press('Escape');
+  await pr.locator('#sm-dlg').waitFor({ state: 'detached' });
+  // Deux envois : les deux refus ci-dessus ; fermer la fenêtre n'en ajoute pas.
+  eq([s.envois.length, await sw.nth(0).getAttribute('aria-checked')], [2, 'true'], lg + ' sans droit : connexion demandée, enregistrement toujours en marche');
   s.refus = null; s.envois = [];
   // Arrêt au clavier, puis reprise.
   s.attend = 'file';

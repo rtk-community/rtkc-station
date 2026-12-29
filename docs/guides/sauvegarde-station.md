@@ -17,11 +17,9 @@ nouvelle demande. Une liaison déjà présente sur le boîtier de destination ga
   courriel des alertes. À la restauration, les mots de passe seront à ressaisir, sauf ceux que le même
   boîtier a encore pour le même destinataire.
 
-**Protégez la sauvegarde.** Dans la version de développement, tout appareil qui accède
-directement au réseau local peut par défaut télécharger ce fichier avec ses mots de passe.
-La page utilise HTTP. Téléchargez le fichier sur un réseau de confiance. Avant tout accès
-par Docker ou un relais qui masque l’adresse du visiteur, choisissez un mot de passe dans
-**Système › Machine**, puis cochez **Demander un mot de passe aussi sur le réseau local**.
+**Protégez la sauvegarde.** Télécharger ce fichier, avec ou sans mots de passe, ou restaurer un
+fichier, demande le mot de passe de la page. S’il n’existe pas encore, la page propose de le
+choisir à ce moment-là. La page utilise HTTP. Téléchargez le fichier sur un réseau de confiance.
 
 **Restaurer.** Sur une Station en service, ouvrez **Système › Sauvegardes › Choisir mon fichier**.
 Sur une Station neuve, choisissez **J’ai déjà un fichier de réglages** sur l’Accueil.
@@ -35,8 +33,13 @@ reste à compléter et ce qu'elle ne reprend pas. Rien n'est écrit avant le der
   rovers. Les envois se rallument ensuite dans Réglages, et la liaison au hub est à refaire.
 
 Un champ de mot de passe laissé vide n'empêche rien : cet envoi reste arrêté, le reste est restauré. Le
-mot de passe de la page et la clé des mises à jour du boîtier ne sont jamais remplacés. Sur une Station en
-service, une copie des réglages d'avant est gardée sur le boîtier.
+mot de passe de la page et la clé des mises à jour envoyées depuis la page ne sont jamais remplacés. Sur
+une Station en service, une copie des réglages d'avant est gardée sur le boîtier.
+
+**Mises à jour par le hub.** Si le fichier donne à un hub le droit d'installer des mises à jour, l'aperçu
+montre ce hub, ce qu'il pourrait installer et sa clé. Ce droit reste coupé tant que vous ne cochez pas
+« Autoriser ces mises à jour ». Cochez-le pour remplacer un boîtier par sa propre sauvegarde ; laissez-le
+coupé pour un fichier reçu de quelqu'un d'autre.
 
 La suite de ce guide décrit la sauvegarde chiffrée **automatique**, facultative.
 

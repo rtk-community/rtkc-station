@@ -604,7 +604,7 @@
     function demander(liste, rec) {
       var l = liste.filter(function (c) { return c.jours < c.avant; }).map(function (c) {
         return t.passe(c.nom, c.avant, c.jours) + ", " + perdus(rec, c.sortie, c.jours, lg) +
-          (c.rinex && c.sortie.o.push ? " ; " + t.racDepot : "") + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
+          (c.rinex && (c.sortie.o.push || c.sortie.o.push_masked) ? " ; " + t.racDepot : "") + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
       });
       if (jv && (!jav || jv < jav)) { l.push(t.racJournaux(jv)); }
       var long_ = tropLong(d, liste), trop = long_ === null ? "" : "<p>" + esc(t.trop(long_)) + "</p>";
@@ -635,6 +635,7 @@
         var c = liste[k], out = c.sortie.o;
         var ch = { op: "recording_set", pipeline: c.pipeline, index: c.index, kind: c.rinex ? "rinex" : "rtcm", keep_days: c.jours };
         ["version", "period", "interval_s", "gzip", "hatanaka", "marker", "dir", "push"].forEach(function (n) { if (out[n] !== undefined && out[n] !== null) { ch[n] = out[n]; } });
+        if (out.push_masked) { ch.keep_push = true; } // dépôt masqué sans session : la Station garde le sien
         attente(t.enCours(k + 1, liste.length));
         o.api("/api/settings/apply", { methode: "POST", corps: { change: ch } }).then(function () {
           accepte(c.id, String(c.jours));

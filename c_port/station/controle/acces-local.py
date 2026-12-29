@@ -127,8 +127,22 @@ def service():
                 raise AssertionError(("arrêt", p.returncode))
 
 
-def date_evenement(titre):
-    etats = appel("/api/journal/etats", 200)["entries"]
+def session(creer=False):
+    """Mot de passe choisi depuis la page, ou connexion : les gestes protégés le demandent."""
+    h = http.client.HTTPConnection("127.0.0.1", port, timeout=40)
+    try:
+        h.request("POST", "/api/login/setup" if creer else "/api/login", '{"password":"essai-local-2026"}',
+                  {"Content-Type": "application/json"})
+        r = h.getresponse()
+        assert r.status == 200, (r.status, r.read()[:200])
+        r.read()
+        return {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+    finally:
+        h.close()
+
+
+def date_evenement(titre, **entetes):
+    etats = appel("/api/journal/etats", 200, **entetes)["entries"]
     dates = [e["at_utc"] for e in etats if e["title"] == titre]
     assert dates and datetime.fromisoformat(dates[-1]).utcoffset() == timedelta(0), dates
 
@@ -145,21 +159,29 @@ def anciennes(n):
     cfg.write_text(texte)
     route = "/api/vigie/restauration/"
     with service() as p:
-        fichier = appel(route + "export", 200, '{"passwords":false}', brut=True)
+        # Le mot de passe choisi avec la première configuration sert encore à la seconde.
+        neuf = not appel("/api/login", 200)["configured"]
+        assert appel(route + "export", 401, '{"passwords":false}')["code"] == ("session_required" if neuf else "login_required")
+        entrer = session(creer=neuf)
+        fichier = appel(route + "export", 200, '{"passwords":false}', brut=True, **entrer)
         d = {"file_b64": base64.b64encode(fichier).decode()}
-        d["apercu"] = appel(route + "apercu", 200, json.dumps(d))["apercu"]
+        d["apercu"] = appel(route + "apercu", 200, json.dumps(d), **entrer)["apercu"]
         d["choix"] = {"envoyer": False}
-        assert appel(route + "appliquer", 200, json.dumps(d))["ok"]
+        assert appel(route + "appliquer", 401, json.dumps(d))["code"] == "login_required"
+        assert cfg.read_text() == texte
+        assert appel(route + "appliquer", 200, json.dumps(d), **entrer)["ok"]
         assert p.wait(timeout=60) == 76
     avant = tomllib.loads(texte)["pipeline"]
     apres = tomllib.loads(cfg.read_text())["pipeline"]
     assert [r["id"] for r in apres] == [r["id"] for r in avant]
     with service() as p:
-        date_evenement("Réglages téléchargés")
-        date_evenement("Réglages restaurés")
+        entrer = session()
+        date_evenement("Réglages téléchargés", **entrer)
+        date_evenement("Réglages restaurés", **entrer)
         if n == 5:
-            appel("/api/vigie/reset", 202, '{"confirm":true}')
-            date_evenement("Réglages remis à zéro depuis la page")
+            appel("/api/vigie/reset", 401, '{"confirm":true}')
+            appel("/api/vigie/reset", 202, '{"confirm":true}', **entrer)
+            date_evenement("Réglages remis à zéro depuis la page", **entrer)
             assert p.wait(timeout=60) == 76
     print(n, "récepteurs, sauvegarde relue et restaurée, dates du journal vérifiées", flush=True)
 

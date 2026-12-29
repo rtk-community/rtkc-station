@@ -120,10 +120,11 @@ static void suite(const cible *c)
         "%s : accès local direct sans session", c->nom);
     DIT(demander(c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &RIEN, code, nullptr) == 422,
         "%s : aucun verrou local avec le mot de passe d'origine", c->nom);
-    DIT(entrer(c, "admin", LOCAL, &RIEN, code, cookie) == 200 && cookie[0], "%s : « admin » depuis le réseau local", c->nom);
-    entetes ck = {.cookie = cookie}, ba = {.basic = "Basic YWRtaW46YWRtaW4="};
-    DIT(session(c, &ck, true) && demander(c, "GET", c->reserve, nullptr, LOCAL, &ck, code, nullptr) == 200, "%s : cookie local reconnu", c->nom);
-    DIT(session(c, &ba, true) && demander(c, "GET", c->reserve, nullptr, LOCAL, &ba, code, nullptr) == 200, "%s : Basic local reconnu", c->nom);
+    /* « admin » est connu de tous : il n'ouvre aucune session, même en local ; il faut choisir un mot de passe. */
+    DIT(entrer(c, "admin", LOCAL, &RIEN, code, cookie) == 409 && !cookie[0] && !strcmp(code, "login_setup_required"),
+        "%s : « admin » n'ouvre pas de session depuis le réseau local", c->nom);
+    entetes ba = {.basic = "Basic YWRtaW46YWRtaW4="};
+    DIT(session(c, &ba, false), "%s : Basic « admin » sans session", c->nom);
     /* Pair public, seul ou avec un en-tête qui prétend le contraire (10.88/16 : réseau des conteneurs). */
     static const char *const LOIN[] = {"203.0.113.7", "2001:db8::7", "10.88.0.1", "0.0.0.0", ""};
     for (size_t k = 0; k < sizeof LOIN / sizeof *LOIN; k++)
@@ -145,11 +146,8 @@ static void suite(const cible *c)
         tous = entrer(c, "faux", ip, &RIEN, code, nullptr) == 403 && !strcmp(code, "origine_locale") && tous;
     }
     DIT(tous, "%s : vingt échecs distants, tous « origine_locale »", c->nom);
-    DIT(entrer(c, "admin", LOCAL, &RIEN, code, cookie) == 200, "%s : connexion locale après vingt échecs distants", c->nom);
-    /* Échecs locaux : la limite habituelle. */
-    int st = 0;
-    for (int k = 0; k < 12 && st != 429; k++) st = entrer(c, "faux", LOCAL, &RIEN, code, nullptr);
-    DIT(st == 429 && !strcmp(code, "login_locked"), "%s : échecs locaux, attente", c->nom);
+    DIT(entrer(c, "admin", LOCAL, &RIEN, code, cookie) == 409 && !strcmp(code, "login_setup_required"),
+        "%s : vingt échecs distants ne bloquent pas le réseau local", c->nom);
 #undef DIT
 }
 
@@ -163,6 +161,18 @@ static void apres_changement(const cible *c)
     C_CHECK(demander(c, "GET", c->reserve, nullptr, PUBLIC, &ck, code, nullptr) == 200, "mot de passe changé : cookie distant");
     C_CHECK(entrer(c, "admin", PUBLIC, &RIEN, code, nullptr) == 403 && !strcmp(code, "login_refused"),
             "mot de passe changé : « admin » n'est plus qu'un mauvais mot de passe");
+    entetes ba = {.basic = "Basic YWRtaW46YWRtaW4="};
+    C_CHECK(session(c, &ck, true) && session(c, &ba, false), "mot de passe changé : cookie reconnu en local, Basic « admin » non");
+    /* Échecs distants, puis connexion locale ; échecs locaux : la limite habituelle. */
+    for (int k = 0; k < 20; k++) {
+        char ip[32];
+        snprintf(ip, sizeof ip, "203.0.113.%d", 20 + k % 4);
+        (void)entrer(c, "faux", ip, &RIEN, code, nullptr);
+    }
+    C_CHECK(entrer(c, CHOISI, LOCAL, &RIEN, code, cookie) == 200 && cookie[0], "connexion locale après vingt échecs distants");
+    int st = 0;
+    for (int k = 0; k < 12 && st != 429; k++) st = entrer(c, "faux", LOCAL, &RIEN, code, nullptr);
+    C_CHECK(st == 429 && !strcmp(code, "login_locked"), "échecs locaux, attente");
 }
 
 static void retirer(const char *d)
@@ -209,11 +219,14 @@ static void verifier(const char *d, const char *toml, enum scenario cas)
     }
     if (c.api && (cas == ANCIENNE_VIDE || cas == ANCIENNE_REGLEE)) suite(&c);
     if (c.api && cas == ANCIENNE_REGLEE) {
-        /* Changé depuis une autre adresse locale (la première attend). */
-        C_CHECK(entrer(&c, "admin", "192.168.1.21", &rien, code, cookie) == 200, "connexion avant le changement");
-        C_CHECK(demander(&c, "POST", "/api/settings/apply",
-                         "{\"change\":{\"op\":\"ui_password_set\",\"password\":\"" CHOISI "\",\"current\":\"admin\"}}",
-                         "192.168.1.21", &(entetes){.cookie = cookie}, code, nullptr) == 200, "changement du mot de passe");
+        /* Choisi depuis le réseau local seulement ; une seule fois. */
+        static const char NEUF[] = "{\"password\":\"" CHOISI "\"}";
+        C_CHECK(demander(&c, "POST", "/api/login/setup", NEUF, PUBLIC, &rien, code, nullptr) == 403 &&
+                !strcmp(code, "login_setup_local_only"), "premier mot de passe refusé à distance");
+        C_CHECK(demander(&c, "POST", "/api/login/setup", NEUF, "192.168.1.21", &rien, code, cookie) == 200 && cookie[0],
+                "premier mot de passe choisi à la place d'« admin »");
+        C_CHECK(demander(&c, "POST", "/api/login/setup", NEUF, LOCAL, &rien, code, nullptr) == 409 &&
+                !strcmp(code, "login_exists"), "premier mot de passe : plus de second choix");
         apres_changement(&c);
     }
     if (c.api && cas == APRES_CHOIX) {
@@ -221,7 +234,10 @@ static void verifier(const char *d, const char *toml, enum scenario cas)
                 "mise à jour : libre localement même avec un mot de passe choisi");
         C_CHECK(demander(&c, "GET", c.reserve, nullptr, PUBLIC, &rien, code, nullptr) == 401,
                 "mise à jour : accès distant toujours réservé");
-        C_CHECK(demander(&c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &rien, code, nullptr) == 200,
+        C_CHECK(demander(&c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &rien, code, nullptr) == 401,
+                "option locale : refusée sans session dès qu'un mot de passe existe");
+        C_CHECK(entrer(&c, CHOISI, LOCAL, &rien, code, cookie) == 200 && cookie[0] &&
+                demander(&c, "POST", "/api/login/local", "{\"required\":true}", LOCAL, &(entetes){.cookie = cookie}, code, nullptr) == 200,
                 "option locale activée avec un mot de passe choisi");
     }
     if (c.api && cas == OPTION_ACTIVE) {

@@ -102,15 +102,16 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    Vérifiez la position avant de choisir **Régler un caster**. Une position approximative
    transmise par le récepteur peut décaler les rovers de plusieurs mètres.
 
-9. **Protégez la page avant tout accès extérieur.** Dans la version de développement, tout
-   appareil du réseau local peut par défaut changer les réglages et télécharger la sauvegarde
-   avec les mots de passe des casters. Dans **Système › Machine › Mots de passe**, choisissez
+9. **Protégez la page avant tout accès extérieur.** Dans la version de développement, un
+   appareil du réseau local fait les réglages courants tant qu’aucun mot de passe n’est choisi. Le mot de
+   passe est demandé, ou choisi, au moment d’un geste protégé : mises à jour, réglage ou firmware d’un récepteur, sauvegarde
+   avec les mots de passe, restauration, remise à zéro, liaison à un hub. Dans **Système › Machine › Mots de passe**, choisissez
    un mot de passe, puis cochez **Demander un mot de passe aussi sur le réseau local**.
-   Le seul choix du mot de passe laisse l’accès local libre.
+   Une fois le mot de passe choisi, tout changement demande de se connecter ; regarder reste libre sur le
+   réseau local si la case n’est pas cochée.
 
-   Docker ou un relais silencieux peut donner au visiteur une adresse locale. Avant une mise
-   à jour, fermez cet accès jusqu’à ce que vous ayez activé et vérifié la protection locale.
-   Utilisez un réseau de confiance pour la sauvegarde, car la page utilise HTTP. Gardez
+   Depuis un autre réseau, à travers un relais ou avec Docker, la connexion est nécessaire
+   ([détails](../station/INSTALLATION.md#accès-à-la-page)). Utilisez un réseau de confiance pour la sauvegarde, car la page utilise HTTP. Gardez
    le port 8080 fermé sur Internet.
 
 10. **Gardez vos réglages** : Système › Sauvegardes, « Télécharger mes réglages »
@@ -118,7 +119,8 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
 
 **Récepteur neuf, version de développement.** Si le récepteur envoie seulement sa
 position (NMEA), utilisez **Régler le récepteur** sur l’Accueil. La Station écoute sans
-envoyer de commande avant votre clic. Lisez d’abord l’avertissement si le récepteur est
+envoyer de commande avant votre clic. Au clic, la page demande le mot de passe, ou propose
+de le choisir. Lisez d’abord l’avertissement si le récepteur est
 déjà réglé sur une position fixe. Laissez la page ouverte et vérifiez le retour des
 mesures. Pour un modèle inconnu, ouvrez **Système › Entretien**.
 [Voir les précautions par modèle](../station/INSTALLATION.md#régler-le-récepteur-depuis-laccueil).
@@ -191,7 +193,11 @@ Source : `docs/manuel/fr/manuel.md` § 2 (Pare-feu), `deploy/pare-feu/rtkc-pare-
   `--uninstall --purge` (tout effacé, après confirmation).
 - Mot de passe de la Station oublié : `sudo rtkc-station --reset-password`. La commande demande le
   nouveau mot de passe (réponse vide : elle en tire un et l'affiche une fois), l'enregistre sous le
-  compte du service et relance la Station ; tous les appareils sont déconnectés.
+  compte du service et relance la Station ; tous les appareils sont déconnectés. En conteneur :
+  `docker exec -it <conteneur> rtkc-station --reset-password`, puis `docker restart <conteneur>`. Si le courriel des
+  alertes est réglé, la page de connexion peut aussi envoyer un lien valable 30 minutes. Il porte
+  l’adresse de la Station sur son réseau ; ailleurs, ajoutez la fin de l’adresse donnée dans le
+  courriel à votre adresse habituelle.
 
 Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
 
@@ -210,8 +216,8 @@ Source : `docs/station/INSTALLATION.md` § 4, `docs/manuel/fr/manuel.md` § 12.
   30 minutes.
 - **SNMP** : seulement s'il est réglé.
 - **Protection du réseau local dans la version de développement**. L’option **Demander un mot de
-  passe aussi sur le réseau local** se règle dans **Système › Machine**. Un accès local libre
-  autorise aussi les modifications et le téléchargement des mots de passe dans la sauvegarde.
+  passe aussi sur le réseau local** se règle dans **Système › Machine**. Sans elle, un appareil du
+  réseau local peut regarder ; tout changement demande le mot de passe dès qu’il est choisi.
 
 Source : `deploy/station/install.sh`, `docs/exploitation/station-unique.md`,
 `docs/exploitation.md` (Firmware des récepteurs), `docs/manuel/fr/manuel.md` § 14.

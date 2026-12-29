@@ -113,7 +113,8 @@ def main():
     def station():
         with open(journal, 'ab') as j:
             p = lancer([os.path.abspath(o.station), '--config', chemin], cwd=dossier, stderr=j,
-                       env=dict(os.environ, ST_HORLOGE_ETAT='synchro', STATION_RCLONE='/absent/rclone'))
+                       env=dict(os.environ, ST_HORLOGE_ETAT='synchro', STATION_RCLONE='/absent/rclone',
+                                STATION_LOCAL_NETWORKS='127.0.0.0/8'))
         attendre('la Station répond', lambda: lire('/api/status'))
         return p
 
@@ -265,6 +266,17 @@ def main():
         sortie = attendre('envoi en échec après l\'arrêt', lambda: [
             x for x in [lire('/api/status')['pipelines'][0]['outputs'][1]] if x.get('last_failure')])[0]
         verifier(sortie['state'] == 'disabled' and sortie['last_error'] is None, 'arrêté : aucune erreur signalée')
+
+        # Mot de passe de la page choisi : sans connexion, l'arrêt est refusé et l'enregistrement continue.
+        ecrire('/api/settings/apply', {'change': marche(1, True)})
+        attendre('enregistrement en marche', lambda: etat(1) not in (None, 'disabled') and tampons())
+        code, _ = ecrire('/api/login/setup', {'password': 'motdepasse-long'})
+        verifier(code in (200, 204), 'mot de passe de la page créé')
+        code, _ = ecrire('/api/settings/apply', {'change': marche(1, False)})
+        avant = sum(os.path.getsize(x) for x in tampons())
+        verifier(code == 401 and etat(1) not in (None, 'disabled') and
+                 attendre('mesures toujours écrites', lambda: sum(os.path.getsize(x) for x in tampons()) > avant, 20),
+                 'sans connexion : arrêt refusé, l\'enregistrement continue')
         rover.finir = True
     finally:
         for p in procs:

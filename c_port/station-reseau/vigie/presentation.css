@@ -14,6 +14,8 @@
 .station :is(.tabs,.subs) a.on {font-weight:bold}
 .station .tabs a.on {color:var(--ink);box-shadow:inset 0 -3px var(--G)}
 .station .subs a.on {background:var(--ink);color:var(--bg)}
+.sans-mdp {margin-top:14px;font-size:14px;line-height:1.55;color:var(--ink)}
+.sans-mdp a {color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .station .main a:not(.ib,.rxc):is([href="#alertes"],[href*="mots-de-passe"],.repere-lien), .station .avis a:not(.ab) {
   text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px
 }

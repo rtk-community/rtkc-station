@@ -101,6 +101,7 @@
       choisirRinex: "Choisissez d’abord le format RINEX dans les réglages du récepteur. Modifier un enregistrement RTCM existant remplacera cette sortie.",
       reglerRinex: "Régler l’enregistrement", sansRinex: "Aucune sortie RINEX disponible.", configIllisible: "Réglages indisponibles. Rechargez la page.",
       validerDepot: "Enregistrer le dépôt", retirerDepot: "Désactiver l’envoi", arretDepot: "L’enregistrement local est conservé.",
+      depotMasque: "Un dépôt est réglé. Connectez-vous pour voir son nom ; une nouvelle adresse le remplace.",
       accesDepot: "Connectez-vous pour modifier le dépôt.", memeDepot: "Cette destination est déjà enregistrée.",
       horsFormatDepot: "Une destination est déjà enregistrée. Ce champ ne peut pas afficher son format. Enregistrer une nouvelle destination remplacera l’ancienne.",
       invalideDepot: "Utilisez nom:dossier, avec un nom rclone simple et des dossiers séparés par des barres obliques.",
@@ -209,6 +210,7 @@
       choisirRinex: "First select RINEX in the receiver settings. Changing an existing RTCM recording will replace that output.",
       reglerRinex: "Recording settings", sansRinex: "No RINEX output available.", configIllisible: "Settings unavailable. Reload the page.",
       validerDepot: "Save destination", retirerDepot: "Disable upload", arretDepot: "Local recording will continue.",
+      depotMasque: "A destination is set. Sign in to see its name; a new address replaces it.",
       accesDepot: "Sign in to edit the destination.", memeDepot: "This destination is already saved.",
       horsFormatDepot: "A destination is already saved. This field cannot display its format. Saving a new destination will replace the previous one.",
       invalideDepot: "Use name:folder with a simple rclone remote name and folders separated by slashes.",
@@ -522,11 +524,11 @@
       }
       function basculer() {
         if (etat.bascule) { return; }
-        if (on) { Vigie.confirmer(main, t.arretQ, t.arretDetail(nomEnr(lg, x, s), !!r.push), t.arretOui, envoyer); return; }
+        if (on) { Vigie.confirmer(main, t.arretQ, t.arretDetail(nomEnr(lg, x, s), !!(r.push || r.push_masked)), t.arretOui, envoyer); return; }
         // Reprise : la règle des jours gardés s'applique de nouveau, dit avant s'il y a de quoi supprimer.
         var limite = jourUtc(Date.now() - r.keep_days * 86400e3);
         var vieux = (s.days || []).filter(function (j) { return j.day < limite; }).length;
-        if (vieux) { Vigie.confirmer(main, t.repriseQ, t.repriseDetail(nomEnr(lg, x, s), r.keep_days, vieux, !!r.push), t.repriseOui, envoyer); } else { envoyer(); }
+        if (vieux) { Vigie.confirmer(main, t.repriseQ, t.repriseDetail(nomEnr(lg, x, s), r.keep_days, vieux, !!(r.push || r.push_masked)), t.repriseOui, envoyer); } else { envoyer(); }
       }
       el.addEventListener("click", basculer);
       el.addEventListener("keydown", function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); basculer(); } });
@@ -696,7 +698,7 @@
         var r = c.r, ed = depots[c.cle] || {}, id = "depot-" + n;
         // Pendant le redémarrage /api/config peut encore donner l'ancienne destination.
         // Distinguer le réglage accepté (null pour un retrait) d'une saisie non enregistrée.
-        if (ed.attendu !== undefined && (r.push || null) === ed.attendu) {
+        if (ed.attendu !== undefined && (r.push_masked ? ed.attendu !== null : (r.push || null) === ed.attendu)) {
           delete ed.attendu;
           ed.msg = null;
         }
@@ -709,14 +711,25 @@
         html += '<div data-depot="' + n + '" style="padding:14px 0;border-top:1px solid var(--line)">' +
           field(id, c.titre + " · " + t.destination + (r.enabled === false ? " · " + t.inactive : ""),
             '<input id="' + id + '" autocomplete="off" spellcheck="false" aria-describedby="' + aide + '" value="' + esc(valeur) + '"' + bloque + ">") +
+          (r.push_masked && !enAttente ? "<p>" + esc(t.depotMasque) + "</p>" : "") +
           (horsFormat ? '<p id="' + id + '-format" style="color:var(--ink2)">' + esc(t.horsFormatDepot) + "</p>" : "") +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">' +
           btn(t.validerDepot, "check", " data-valider-depot" + bloque) +
-          (push ? btn(t.retirerDepot, "off", " data-retirer-depot" + bloque) : "") +
+          (push || (r.push_masked && !enAttente) ? btn(t.retirerDepot, "off", " data-retirer-depot" + bloque) : "") +
           '<div data-message-depot>' + (msg ? statut(msg) : "") + "</div></div></div>";
       });
     }
     return html + "</section></div>";
+  }
+  // Même réglage qu'au début de la saisie ; un dépôt masqué d'un côté (sans session) ne se compare pas.
+  function memeSortie(u, v) {
+    if (u && v && (u.push_masked || v.push_masked) && (u.push || u.push_masked) && (v.push || v.push_masked)) {
+      u = Object.assign({}, u); v = Object.assign({}, v);
+      [u, v].forEach(function (s) { delete s.push; delete s.push_masked; });
+      var cles = function (s) { return Object.keys(s).sort().map(function (n) { return [n, s[n]]; }); };
+      return JSON.stringify(cles(u)) === JSON.stringify(cles(v));
+    }
+    return JSON.stringify(u) === JSON.stringify(v);
   }
   function brancherDepot(main, lg, x, o) {
     if (!x.cfg || !Array.isArray(x.cfg.pipeline)) { return; }
@@ -745,7 +758,7 @@
           // et conserver ses paramètres, y compris le cas d'une sortie désactivée.
           o.api("/api/config").then(function (cfg) {
             var actuel = reglageSortie(cfg, c.pipeline, c.index);
-            if (JSON.stringify(actuel) !== (ed.reference || JSON.stringify(r))) {
+            if (!memeSortie(actuel, ed.reference ? JSON.parse(ed.reference) : r)) {
               ecritureDepot = false; annoncer(t.modifieDepot, true); return;
             }
             if (!r.dir || !r.version || !r.period || !Number.isFinite(r.interval_s) || !Number.isInteger(r.keep_days) ||
