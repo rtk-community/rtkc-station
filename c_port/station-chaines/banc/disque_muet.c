@@ -21,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -152,6 +153,20 @@ PAR_NOM(int, rmdir, (const char *p), (p), p)
 PAR_NOM(int, unlink, (const char *p), (p), p)
 PAR_NOM(int, rename, (const char *p, const char *q), (p, q), p)
 PAR_NOM(char *, realpath, (const char *p, char *r), (p, r), p)
+/* Variantes vérifiées (_FORTIFY_SOURCE) et autres accès par nom ou par descripteur présents dans le programme. */
+PAR_NOM(char *, __realpath_chk, (const char *p, char *r, size_t m), (p, r, m), p)
+PAR_NOM(ssize_t, readlink, (const char *p, char *b, size_t n), (p, b, n), p)
+PAR_NOM(ssize_t, __readlink_chk, (const char *p, char *b, size_t n, size_t m), (p, b, n, m), p)
+PAR_NOM(int, chmod, (const char *p, mode_t m), (p, m), p)
+PAR_NOM(int, mkstemp, (char *p), (p), p)
+PAR_AT(ssize_t, readlinkat, (int d, const char *p, char *b, size_t n), (d, p, b, n), d, p)
+PAR_AT(ssize_t, __readlinkat_chk, (int d, const char *p, char *b, size_t n, size_t m), (d, p, b, n, m), d, p)
+PAR_AT(int, statx, (int d, const char *p, int f, unsigned k, struct statx *s), (d, p, f, k, s), d, p)
+PAR_AT(int, symlinkat, (const char *c, int d, const char *p), (c, d, p), d, p)
+PAR_FD(int, fchmod, (int fd, mode_t m), (fd, m), fd)
+PAR_FD(ssize_t, fgetxattr, (int fd, const char *n, void *b, size_t t), (fd, n, b, t), fd)
+PAR_FD(int, fsetxattr, (int fd, const char *n, const void *b, size_t t, int f), (fd, n, b, t, f), fd)
+PAR_FD(DIR *, fdopendir, (int fd), (fd), fd)
 PAR_AT(int, fstatat, (int d, const char *p, struct stat *s, int f), (d, p, s, f), d, p)
 PAR_AT(int, mkdirat, (int d, const char *p, mode_t m), (d, p, m), d, p)
 PAR_AT(int, unlinkat, (int d, const char *p, int f), (d, p, f), d, p)
