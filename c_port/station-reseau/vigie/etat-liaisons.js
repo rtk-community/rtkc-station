@@ -47,15 +47,16 @@
       casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
       cols: ["Récepteur", "Caster", "Point de montage", "Dernière écriture", "Rovers", "État"],
-      jamais: "Jamais envoyé", attente: "En attente ",
+      jamais: "Jamais envoyé", fileDepuis: "En attente ",
       precisionAge: "Temps depuis la dernière observation RTCM écrite par la Station, depuis son démarrage. Sur un serveur, il suffit d’une écriture vers un client. Ce délai ne confirme pas la réception par le caster ou le rover.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
-        refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"] },
+        refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"],
+        waiting_data: ["warn", "Attend le récepteur"], retry: ["warn", "Nouvel essai"], auth_refused: ["err", "Mot de passe refusé"], not_found: ["err", "Point de montage inconnu"] },
       // sortie reliée mais destination trop lente (`freshness` de /api/status, propre au C)
       enRetard: "En retard",
       retard: function (f) {
-        return " Données en attente depuis " + Vigie.nombre((f.pending_age_ms || 0) / 1000, "fr", 1) + " s (au plus " + Math.round((f.max_age_ms || 0) / 1000) +
+        return " Données en attente depuis " + age("fr", f.pending_age_ms || 0) + " (au plus " + Math.round((f.max_age_ms || 0) / 1000) +
           " s) ; trames écartées car trop vieilles : " + (f.stale_frames || 0) + " ; coupures pour retard : " + (f.late_cuts || 0) + ".";
       },
       roversT: "Rovers connectés", affiches: function (n) { return n + " affiché" + (n > 1 ? "s" : ""); },
@@ -87,17 +88,17 @@
       },
       errTitre: "La liaison n’a pas pu être relancée",
       errTxt: function (e, s) {
-        return (e ? "Le hub n’a pas répondu : " + e + "." : "Le hub n’a pas répondu.") + " La diffusion vers les rovers continue. La station réessaie seule" + (s !== null ? " dans " + s + " secondes" : "") +
+        return (e ? "Le hub n’a pas répondu : " + e + "." : "Le hub n’a pas répondu.") + " La diffusion vers les rovers continue. La station réessaie seule" + (s !== null ? " dans " + (s < 60 ? s + " secondes" : E.duree(s)) : "") +
           ". Vérifiez la connexion Internet du site, ou regardez le diagnostic du réseau.";
       },
       delai: "pas de réponse en 15 secondes", refus: function (e) { return "La relance a été refusée : " + e + "."; },
       voirDiag: "Voir le diagnostic du réseau",
       aucuneTitre: "Aucune relance demandée", aucuneTxt: "Aucune relance de la liaison au hub n'a été demandée depuis le démarrage de la Station.",
       // partie ajoutée
-      detailSorties: "Détail des sorties", nouvelEssai: function (s) { return " Nouvel essai dans " + s + " s."; },
+      detailSorties: "Détail des sorties", nouvelEssai: function (s) { return " Nouvel essai dans " + E.duree(s) + "."; },
       kinds: { ntrip: "Caster", ntrip_caster: "Caster de la station", tcp_server: "Serveur TCP", serial: "Port série", file: "Fichiers", rinex: "RINEX" },
       liaisonHub: "Liaison au hub", adresse: "Adresse", etat: "État", revision: "Révision des réglages", erreur: "Dernière erreur", prochain: "Prochain essai",
-      derniereRelance: "Dernière relance", aucune: "aucune", dans: function (s) { return "dans " + s + " s"; },
+      derniereRelance: "Dernière relance", aucune: "aucune", dans: function (s) { return "dans " + E.duree(s); },
       hubEtats: { ok: "relié", error: "injoignable", refused: "refusé", starting: "démarrage", disabled: "suspendu" },
       relOk: function (h) { return "réussie à " + h; }, relErr: function (h) { return "échouée à " + h; }, relAttente: "en cours",
       // conseils du hub sur le flux (ancienne page Rust : renderAdvice ; POST /api/advice/apply)
@@ -128,15 +129,16 @@
       casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
       cols: ["Receiver", "Caster", "Mountpoint", "Last write", "Rovers", "Status"],
-      jamais: "Never sent", attente: "Queued ",
+      jamais: "Never sent", fileDepuis: "Queued ",
       precisionAge: "Time since the Station last wrote an RTCM observation during this run. For a server, a write to any client counts. This does not confirm receipt by the caster or rover.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
-        refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"] },
+        refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"],
+        waiting_data: ["warn", "Waiting for the receiver"], retry: ["warn", "Retrying"], auth_refused: ["err", "Password refused"], not_found: ["err", "Unknown mountpoint"] },
       // output linked but destination too slow (`freshness` of /api/status, C only)
       enRetard: "Late",
       retard: function (f) {
-        return " Data waiting for " + Vigie.nombre((f.pending_age_ms || 0) / 1000, "en", 1) + " s (at most " + Math.round((f.max_age_ms || 0) / 1000) +
+        return " Data waiting for " + age("en", f.pending_age_ms || 0) + " (at most " + Math.round((f.max_age_ms || 0) / 1000) +
           " s); frames dropped as too old: " + (f.stale_frames || 0) + "; disconnections for lateness: " + (f.late_cuts || 0) + ".";
       },
       roversT: "Connected rovers", affiches: function (n) { return n + " shown"; },
@@ -167,16 +169,16 @@
       },
       errTitre: "The link could not be restarted",
       errTxt: function (e, s) {
-        return (e ? "The hub did not answer: " + e + "." : "The hub did not answer.") + " Broadcasting to rovers goes on. The station retries on its own" + (s !== null ? " in " + s + " seconds" : "") +
+        return (e ? "The hub did not answer: " + e + "." : "The hub did not answer.") + " Broadcasting to rovers goes on. The station retries on its own" + (s !== null ? " in " + (s < 60 ? s + " seconds" : E.duree(s)) : "") +
           ". Check the site Internet connection, or look at the network diagnosis.";
       },
       delai: "no answer within 15 seconds", refus: function (e) { return "The restart was refused: " + e + "."; },
       voirDiag: "See the network diagnosis",
       aucuneTitre: "No restart requested", aucuneTxt: "No restart of the hub link has been requested since the Station started.",
-      detailSorties: "Output details", nouvelEssai: function (s) { return " Next attempt in " + s + " s."; },
+      detailSorties: "Output details", nouvelEssai: function (s) { return " Next attempt in " + E.duree(s) + "."; },
       kinds: { ntrip: "Caster", ntrip_caster: "Station caster", tcp_server: "TCP server", serial: "Serial port", file: "Files", rinex: "RINEX" },
       liaisonHub: "Hub link", adresse: "Address", etat: "State", revision: "Settings revision", erreur: "Last error", prochain: "Next attempt",
-      derniereRelance: "Last restart", aucune: "none", dans: function (s) { return "in " + s + " s"; },
+      derniereRelance: "Last restart", aucune: "none", dans: function (s) { return "in " + E.duree(s); },
       hubEtats: { ok: "linked", error: "unreachable", refused: "refused", starting: "starting", disabled: "suspended" },
       relOk: function (h) { return "succeeded at " + h; }, relErr: function (h) { return "failed at " + h; }, relAttente: "in progress",
       conseils: "Hub advice on the stream", conseilsRx: function (r) { return "receiver " + r; },
@@ -201,6 +203,8 @@
   function hubDe(st) { var h = st.hub || (Array.isArray(st.hubs) ? st.hubs[0] : null); return h && h.state !== "disabled" ? h : (h || null); }
   function port(label) { var m = /:(\d+)/.exec(String(label || "")); return m ? m[1] : ""; }
   function hote(label) { var m = /^(?:[a-z]+:\/\/)?([^:/\s]+)/i.exec(String(label || "")); return m ? m[1] : String(label || ""); }
+  // Au dixième de seconde sous une minute, puis « 12 min » ou « 3 h 12 » : une longue coupure se lit d'un coup d'œil.
+  function age(lg, ms) { var s = ms / 1000; return s < 59.95 ? Vigie.nombre(s, lg, 1) + " s" : E.duree(Math.round(s)); }
   function pointMontage(o) { var m = /\/([^/\s]+)$/.exec(String(o.label || "")); return m ? m[1] : null; }
 
   function bloc(lg, cle, etat, cls, o, lien) {
@@ -259,11 +263,11 @@
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
-        var age = mesure && E.nb(mesure.correction_age_ms);
+        var ms = mesure && E.nb(mesure.correction_age_ms);
         var ecrit = mesure && mesure.correction_age_ms === null ? t.jamais :
-          age != null && age >= 0 ? Vigie.nombre(age / 1000, lg, 1) + " s" : "—";
+          ms != null && ms >= 0 ? age(lg, ms) : "—";
         var file = fr && E.nb(fr.pending_age_ms) !== null ?
-          "<br><small>" + esc(t.attente + Vigie.nombre(fr.pending_age_ms / 1000, lg, 1) + " s") + "</small>" : "";
+          "<br><small>" + esc(t.fileDepuis + age(lg, fr.pending_age_ms)) + "</small>" : "";
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),

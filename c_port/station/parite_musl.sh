@@ -48,7 +48,7 @@ for a in x86_64 aarch64 armv7; do
   [ -z "${LANCE[$a]}" ] || command -v "${LANCE[$a]}" >/dev/null || { echo "${LANCE[$a]} absent"; exit 2; }
   echo "== test_station pour $a"
   make -s -C "$ICI" -j"$(nproc)" BUILD="$T/$a" CC="clang-18 --target=${TRIPLE[$a]} --sysroot=${RAC[$a]}" \
-    LDFLAGS="-static -fuse-ld=lld" "$T/$a/test_station"
+    CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" "$T/$a/test_station"
   ARCHS+=("$a")
 done
 

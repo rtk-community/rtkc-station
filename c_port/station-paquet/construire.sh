@@ -38,7 +38,9 @@
 # liées et du code réécrit d'après un autre projet sont dans licences/ : la construction s'arrête si une version posée par apk n'est pas
 # celle du texte gardé dans le dépôt, ou si un texte manque (tools/licences_paquet.py).
 #
-# Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings.
+# Prérequis : docker, clang-18, ld.lld (lld-18), llvm-strip-18, python3, make, sha256sum, strings, et les
+# en-têtes de zlib et d'OpenSSL de la machine qui construit (zlib1g-dev, libssl-dev) : l'outil qui
+# compresse les pages (station-reseau/tools/compacter.c) tourne sur elle.
 # Variables : ALPINE_IMAGE, ALPINE_MIROIR, RACINE (racine Alpine déjà posée, réutilisée),
 # CONSTRUCTION_DIR (dossier de compilation), CONSTRUIRE_CONTROLE_SEUL=1 (contrôle de la version
 # seulement, rien n'est construit).
@@ -91,6 +93,10 @@ PAQUETS="musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-stat
 for outil in docker clang-18 ld.lld llvm-strip-18 python3 make sha256sum strings; do
   command -v "$outil" >/dev/null || { echo "outil absent : $outil" >&2; exit 1; }
 done
+clang-18 -x c -fsyntax-only - >/dev/null <<'C' || { echo "en-têtes absents : installer zlib1g-dev et libssl-dev" >&2; exit 1; }
+#include <zlib.h>
+#include <openssl/evp.h>
+C
 
 # 1. Racine Alpine de l'architecture visée (apk --arch, sans exécuter de programme visé).
 if [ ! -f "$RACINE/usr/lib/libevent_core.a" ]; then
@@ -110,7 +116,7 @@ python3 -I "$DEPOT/tools/licences_paquet.py" racine "$RACINE/.paquets" >&2
 # 2. Compilation (cibles de c_port/Makefile, dossier propre).
 B="$TRAVAIL/build"
 CC="clang-18 --target=$TRIPLE --sysroot=$RACINE"
-# Outils de construction (vigie/embarquer) : compilés pour la machine qui construit.
+# Outils de construction (vigie/embarquer, station-reseau/tools/compacter) : compilés pour la machine qui construit.
 make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" ST_VERSION="$ANNONCE" \
   "$B/rtkc-station"
 

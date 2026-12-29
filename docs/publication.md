@@ -514,6 +514,19 @@ sudo bash <dossier de la copie>/retour-arriere.sh
 
 Ajoutez `--config` pour remettre aussi le fichier `station.toml` d'avant la mise à jour.
 
+Les réglages de la page restent dans les deux cas, et la 1.0.0-rc.2 les relit. Ceux qu'elle ne connaît pas
+attendent la mise à jour suivante dans `vigie-ajouts.json`. Le détail est dans
+[Une seule Station](exploitation/station-unique.md), paragraphe 5. Avant de publier, l'essai se joue avec le
+programme du paquet publié :
+
+```sh
+make -C c_port essai-retour-version ANCIEN=<dossier du paquet 1.0.0-rc.2>/rtkc-station
+```
+
+Un réglage ajouté à la page après la 1.0.0-rc.2 va dans `vigie-ajouts.json`, jamais dans `vigie.json` : la
+1.0.0-rc.2 refuse le fichier entier pour une seule clé inconnue. La liste des clés est au début de la
+lecture des réglages, dans `c_port/station-reseau/src/st_vigie.c`.
+
 ## 7. Limites connues
 
 - **La première version candidate, 1.0.0-rc.1, est la première à passer par ce flux.** La clé
