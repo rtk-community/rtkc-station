@@ -1082,6 +1082,13 @@ void st_hub_link_set_rotation(st_hub_link *l, const char *config_path, st_mode e
     l->exit_arg = arg;
 }
 
+void st_hub_link_set_fingerprint(st_hub_link *l, const char *fingerprint)
+{
+    if (!l || !l->config_path) return; /* pas de rotation */
+    free(l->fingerprint);
+    l->fingerprint = fingerprint ? st_strdup(fingerprint) : nullptr;
+}
+
 static void got_resource(st_hub_link *l, int status, sj *v, st_call_error *e)
 {
     (void)status;

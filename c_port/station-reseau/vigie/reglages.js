@@ -18,6 +18,7 @@
   var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
   var essaiCaster = false;
   var envoi = false;
+  var suivi = null; // relecture pendant la fermeture d'un fichier
   function destination() { return /^#(?:(messages|sortie)-(\d+)|ajouter|enregistrement|position)$/.exec(location.hash); }
   var cible = destination();
   var redessiner;
@@ -47,12 +48,21 @@
       local: function (m) { return "caster local · point de montage " + m; }, tcpServeur: "TCP, réseau local", serieSortie: function (b) { return "port série, " + b + " bauds"; },
       rovers: function (n) { return n + (n > 1 ? " rovers" : " rover"); }, etat: { connected: "reliée", listening: "en écoute", writing: "écrit", connecting: "connexion…", retrying: "nouvel essai", error: "erreur", disabled: "coupée", idle: "en attente" },
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
+      enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous", enregUnArrete: function (n) { return n + " arrêté par vous"; },
+      enregOn: "En marche. Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
+      enregOff: function (j, depot, rinex) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + (rinex ? " et la suite ira dans un nouveau fichier." : " et la suite de l’heure ira dans le même fichier."); },
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là." },
+      enregPremier: function (n) { return "Les réglages ci-dessous sont ceux de " + n + "."; },
+      pretVif: "Seul l’enregistrement change : la diffusion continue, sans redémarrage.", enregStop: "l’enregistrement des mesures est arrêté, la diffusion continue", enregReprise: "l’enregistrement des mesures a repris",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
       decoupage: "Découpage", horaire: "toutes les heures", quotidien: "tous les jours", pas: "Pas", tout: "toutes les mesures",
       racTitre: "Raccourcir la durée ?", racOui: "Raccourcir et supprimer", racTexte: function (a, b, susp, depot) {
         return "Cet enregistrement garde aujourd’hui " + a + " jours. Ses fichiers de plus de " + b + " jours seront supprimés du boîtier" +
           (susp ? " à sa reprise (il est suspendu)" : "") + ", sans retour possible." +
           (depot ? " Les jours pas encore envoyés au dépôt sont gardés tant que la place le permet." : ""); },
+      repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer", repriseDetail: function (nom, j, n, depot) {
+        return nom + ". La règle des " + j + " jours gardés s’applique de nouveau : " + (n === null ? "les fichiers plus vieux seront supprimés" : n > 1 ? n + " jours de fichiers plus vieux seront supprimés" : "1 jour de fichiers plus vieux sera supprimé") +
+          " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé tant que la place le permet." : ""); },
       ailleurs: "Cet enregistrement a été remplacé entre-temps. Rien n’a été envoyé : relisez ses réglages, puis recommencez.",
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps, tant qu’il y a de la place.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
@@ -130,12 +140,21 @@
       local: function (m) { return "local caster · mountpoint " + m; }, tcpServeur: "TCP, local network", serieSortie: function (b) { return "serial port, " + b + " baud"; },
       rovers: function (n) { return n + (n === 1 ? " rover" : " rovers"); }, etat: { connected: "linked", listening: "listening", writing: "writing", connecting: "connecting…", retrying: "retrying", error: "error", disabled: "off", idle: "pending" },
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
+      enregMesures: "Record measurements", enregArrete: "stopped by you", enregUnArrete: function (n) { return n + " stopped by you"; },
+      enregOn: "On. Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
+      enregOff: function (j, depot, rinex) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + (rinex ? " and recording continues in a new file." : " and the rest of the hour goes into the same file."); },
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then." },
+      enregPremier: function (n) { return "The settings below are those of " + n + "."; },
+      pretVif: "Only the recording changes: broadcasting continues, with no restart.", enregStop: "measurement recording is stopped, broadcasting continues", enregReprise: "measurement recording has resumed",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
       decoupage: "Split", horaire: "hourly", quotidien: "daily", pas: "Interval", tout: "every epoch",
       racTitre: "Shorten the period?", racOui: "Shorten and delete", racTexte: function (a, b, susp, depot) {
         return "This recording is kept " + a + " days today. Its files older than " + b + " days will be deleted from the box" +
           (susp ? " when it resumes (it is suspended)" : "") + " and cannot be recovered." +
           (depot ? " Days not yet uploaded are kept while there is room." : ""); },
+      repriseQ: "Resume recording?", repriseOui: "Resume and delete", repriseDetail: function (nom, j, n, depot) {
+        return nom + ". The " + j + "-day retention applies again: " + (n === null ? "older files" : n + " older day" + (n > 1 ? "s" : "") + " of files") + " will be deleted from the unit." +
+          (depot ? " Files not yet uploaded are kept while there is room." : ""); },
       ailleurs: "This recording was replaced in the meantime. Nothing was sent: check its settings, then try again.",
       jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer while there is room.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
@@ -205,7 +224,12 @@
     return s && s.outputs ? s.outputs[i] : null;
   }
   function diffusion(o) { return o.kind === "ntrip" || o.kind === "ntrip_caster" || o.kind === "tcp_server" || o.kind === "serial"; }
-  function enregistrement(q) { return (q.outputs || []).filter(function (o) { return o.kind === "rinex" || o.kind === "file"; })[0] || null; }
+  function enregistrements(q) { return (q.outputs || []).filter(function (o) { return o.kind === "rinex" || o.kind === "file"; }); }
+  function enregistrement(q) { return enregistrements(q)[0] || null; }
+  // Rien d'autre que l'arrêt ou la reprise d'enregistrements : la Station l'applique sans redémarrer.
+  function sansRelance(q, c) {
+    return c.length > 0 && c.every(function (x) { return x.op === "output_enable" && enregistrements(q).some(function (o) { return o.index === x.index; }); });
+  }
   function nomSortie(o) {
     return o.kind === "ntrip" ? o.mountpoint + " · R" + (rang + 1) : o.kind === "serial" ? o.device : o.listen || o.label;
   }
@@ -286,11 +310,32 @@
       jours: String(r.keep_days || 30)
     };
   }
-  function champsEnreg(t, lg, q, k, rec, err) {
+  // Carte repliée : les enregistrements en marche, puis ceux arrêtés par l'utilisateur.
+  function resumeEnreg(t, q) {
+    var l = enregistrements(q), marche = [], arret = [];
+    l.forEach(function (o) {
+      var arrete = o.enabled === false, m = arrete ? t.enregUnArrete((o.kind === "rinex" ? "RINEX" : t.rtcmBrut) +
+        (l.filter(function (x) { return x.kind === o.kind; }).length > 1 ? " (" + o.dir + ")" : "")) : o.kind === "rinex" ? t.rinexF : t.rtcmF;
+      if (!arrete && marche.indexOf(m) < 0) { marche.push(m); }
+      if (arrete) { arret.push(m); }
+    });
+    return marche.length ? marche.concat(arret).join(" · ") : t.enregArrete;
+  }
+  // Un interrupteur par enregistrement (RINEX, RTCM brut), comme les autres sorties.
+  function interrupteursEnreg(t, q, k, d) {
+    var l = enregistrements(q), nom = function (o) { return (o.kind === "rinex" ? "RINEX" : t.rtcmBrut) + " · " + o.dir; };
+    return l.map(function (o, i) {
+      var on = String(VR.val(k + "out" + o.index, o.enabled !== false)) === "true", titre = t.enregMesures + (l.length > 1 ? " · " + nom(o) : "");
+      var fin = o.enabled === false && t.ferme[(statutSortie(d, q, o.index) || {}).stopping]; // arrêt pas encore fini
+      var off = t.enregOff(o.keep_days, !!o.push, o.kind === "rinex");
+      return VR.swRow(titre, on ? t.enregOn : fin ? fin + off.replace(/^[^.]*[.]/, "") : off, VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
+    }).join("") + (l.length > 1 ? VR.p(t.enregPremier(nom(l[0])), "margin:0 0 14px;font-size:13.5px;color:var(--ink2)") : "");
+  }
+  function champsEnreg(t, lg, q, k, rec, err, d) {
     var def = valeursEnreg(q, rec), fmt0 = def.format, per0 = def.periode, int0 = def.pas;
     var j0 = def.jours, jv = VR.val(k + "keep_days", j0);
     var perOpts = [["hourly", t.horaire], ["daily", t.quotidien]];
-    return '<div class="fg fg2">' + [
+    return interrupteursEnreg(t, q, k, d) + '<div class="fg fg2">' + [
       VR.fd({ label: t.format, ctl: "select", value: VR.val(k + "format", fmt0), options: [["3.04", "RINEX 3.04"], ["3.05", "RINEX 3.05"], ["4.02", "RINEX 4.02"], ["rtcm", t.rtcmBrut]], k: k + "format", mod: VR.modifie(k + "format", fmt0) }),
       VR.fd({ label: t.decoupage, ctl: "select", value: VR.val(k + "period", per0), options: perOpts, k: k + "period", mod: VR.modifie(k + "period", per0) }),
       VR.fd({ label: t.pas, ctl: "select", value: VR.val(k + "interval_s", int0), options: avecValeur([["1", "1 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"], ["0", t.tout]], VR.val(k + "interval_s", int0), " s"), k: k + "interval_s", mod: VR.modifie(k + "interval_s", int0) }),
@@ -703,7 +748,7 @@
     var creation = !rec && ["nouvelEnreg", "format", "period", "interval_s", "keep_days"].some(function (cle) {
       return Object.prototype.hasOwnProperty.call(VR.brouillon, k + cle);
     });
-    var etatEnreg = rec ? (rec.kind === "rinex" ? t.rinexF : t.rtcmF) : (creation ? t.enregBrouillon : t.aucunEnreg);
+    var etatEnreg = rec ? resumeEnreg(t, q) : (creation ? t.enregBrouillon : t.aucunEnreg);
     var refs = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; }).map(function (r) { return [r.id, VR.libelle(d, r.id)]; });
     (d.page.set.pipelines || []).forEach(function (r) { if (r.derived && r.id !== q.id) { refs.push([r.id, r.id]); } });
     if (q.monitor && !refs.some(function (r) { return r[0] === q.monitor; })) { refs.push([q.monitor, q.monitor]); }
@@ -712,7 +757,7 @@
     var liste = d.page.set.journal || [], journal = liste[liste.length - 1];
     var saveBar = n
       ? '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '">' + VR.ico("warn", 20, "var(--warn)", 2) + '\n<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.nChg(n)) +
-        '</div><div style="font-size:13px;color:var(--ink2)">' + esc(nb.length ? t.corriger(v.lab[nb[0]]) : t.pret) + "</div>" + VR.zoneMessage() + "</div>\n" +
+        '</div><div style="font-size:13px;color:var(--ink2)">' + esc(nb.length ? t.corriger(v.lab[nb[0]]) : sansRelance(q, changements(lg, d, q)) ? t.pretVif : t.pret) + "</div>" + VR.zoneMessage() + "</div>\n" +
         VR.btn(t.annuler, "", "sec", ' data-ra="annuler"') + (nb.length ? VR.btn(t.envoyer, "check", "off") : VR.btn(t.envoyer, "check", "pri", ' data-ra="enregistrer"')) + "</div>"
       : '<div class="save" role="region" aria-label="' + esc(t.enregistrer) + '" style="border-color:var(--line);box-shadow:none">' + VR.ico("check", 20, "var(--ok)", 2) +
         '<div style="flex:1 1 220px"><div style="font-weight:600">' + esc(t.aucun) + '</div><div style="font-size:13px;color:var(--ink2)">' +
@@ -729,7 +774,7 @@
       VR.card("c7", VR.panelHead("cast", t.sorties, t.nSorties(diff.length, actives)) +
         (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0) + "<!-- sortie-" + x.index + " -->"; }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
         (ouvert === "add" ? "" : '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div>") + "<!-- ajout-sortie -->") +
-      VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err) +
+      VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err, d) +
         (!rec && !creation ? '<div style="margin-top:12px">' + VR.btn(t.preparerEnreg, "plus", "sec", ' data-ra="preparerEnreg"') + "</div>" : ""), ' id="enregistrement" tabindex="-1"') +
       VR.card("c12", VR.panelHead("pin", t.controle) + '<div class="fg fg2">' +
         VR.fd({ label: t.controleDepuis, ctl: "select", value: mon, options: [["", t.pasControle]].concat(refs), k: k + "monitor", mod: VR.modifie(k + "monitor", q.monitor || "") }) +
@@ -759,6 +804,9 @@
     var lg = o.langue(), t = T[lg], q = rxDe(d);
     if (!q) { return; }
     var k = q.id + ":";
+    // Fichier en cours qui se ferme : page relue jusqu'à la fin, sauf pendant une saisie.
+    clearTimeout(suivi);
+    if (!VR.compter(k) && enregistrements(q).some(function (x) { return (statutSortie(d, q, x.index) || {}).stopping === "file"; })) { suivi = setTimeout(o.rafraichir, 3000); }
     var edition = main.querySelector('[data-form="sortie"]');
     if (edition && edition.closest("details")) edition.closest("details").open = true;
     // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les
@@ -852,9 +900,9 @@
         el.setAttribute("aria-disabled", "true");
       });
     }
-    main.querySelectorAll("[data-sortie]").forEach(function (el) {
+    main.querySelectorAll("[data-sortie], [data-enreg]").forEach(function (el) {
       VR.brancherSwitch(el, function () {
-        var i = el.getAttribute("data-sortie"), x = (q.outputs || []).filter(function (y) { return String(y.index) === i; })[0];
+        var i = el.getAttribute("data-sortie") || el.getAttribute("data-enreg"), x = (q.outputs || []).filter(function (y) { return String(y.index) === i; })[0];
         var cur = String(VR.val(k + "out" + i, x.enabled !== false)) === "true";
         if (String(!cur) === String(x.enabled !== false)) { delete VR.brouillon[k + "out" + i]; } else { VR.brouillon[k + "out" + i] = String(!cur); }
         o.rendre();
@@ -889,7 +937,7 @@
       var c = changements(lg, d, q), soumis = Object.assign({}, VR.brouillon);
       if (!c.length) { VR.oublier(k); o.rendre(); return; }
       var rec = enregistrement(q), rc = c.filter(function (x) { return x.op === "recording_set"; })[0];
-      if (!rc) { partir(); return; }
+      if (!rc) { avantReprise(q); return; }
       // recording_set remplace tout l'enregistrement et cette page ne se relit pas seule : les réglages sont relus
       // avant l'envoi, et seuls les champs saisis ici s'y ajoutent. Si l'enregistrement n'est plus le même, rien ne part.
       envoi = true;
@@ -911,18 +959,38 @@
         rc = c.filter(function (x) { return x.op === "recording_set"; })[0];
         if (!c.length) { VR.oublier(k); o.rafraichir(); return; }
         // Une durée raccourcie fait supprimer des fichiers : dit et confirmé avant tout envoi.
-        if (rc && actuel && rc.keep_days < actuel.keep_days) {
+        var reprise = rc && c.some(function (x) { return x.op === "output_enable" && x.enabled && x.index === rc.index; });
+        if (rc && actuel && rc.keep_days < actuel.keep_days && !reprise) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, partir);
-        } else { partir(); }
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, function () { avantReprise(frais); });
+        } else { avantReprise(frais); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+      // Reprise : la règle des jours gardés s'applique de nouveau, dit et confirmé avant s'il y a de quoi supprimer.
+      function avantReprise(rx) {
+        var repris = enregistrements(rx).filter(function (x) { return c.some(function (y) { return y.op === "output_enable" && y.enabled && y.index === x.index; }); });
+        if (!repris.length) { partir(); return; }
+        envoi = true;
+        o.rendre();
+        o.api("/api/records").catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }).then(function (r) {
+          envoi = false;
+          o.rendre();
+          var textes = [];
+          repris.forEach(function (x) {
+            var s = (r && !r.partial && r.recordings || []).filter(function (y) { return y.pipeline === rx.id && y.index === x.index && !y.unavailable; })[0];
+            var j = rc && rc.index === x.index ? rc.keep_days : x.keep_days, limite = new Date(Date.now() - j * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
+            var vieux = s ? (s.days || []).filter(function (y) { return y.day < limite; }).length : null; // null : liste incomplète ou illisible
+            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + " · " + x.dir, j, vieux, !!x.push)); }
+          });
+          if (textes.length) { Vigie.confirmer(main, t.repriseQ, textes.join(" "), t.repriseOui, partir); } else { partir(); }
+        }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+      }
       function partir() {
         sauver(c, function () {
           Object.keys(soumis).forEach(function (cle) {
             if (cle.indexOf(k) === 0 && soumis[cle] === VR.brouillon[cle]) { delete VR.brouillon[cle]; }
           });
           return VR.compter(k) === 0;
-        });
+        }, !sansRelance(q, c) ? undefined : c.some(function (x) { return x.enabled; }) ? t.enregReprise : t.enregStop);
       }
     });
     on("type", function () {

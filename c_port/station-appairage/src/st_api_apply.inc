@@ -163,6 +163,46 @@ static bool lecture_refusee(const st_api *a, st_resp *out, const st_change *ch)
     return true;
 }
 
+static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause,
+                          const char *relance, bool vif);
+
+/* ---- Enregistrement arrêté ou repris sans relance (propre au C) ----------------------------- */
+/* Vrai si ces changements ne font qu'arrêter ou reprendre des enregistrements et que station.toml est bien
+ * la configuration en service (un fichier retouché à la main attend une relance) : à voir avant d'écrire. */
+static bool sans_relance(const st_api *a, const st_change *cs, size_t n)
+{
+    if (!a->recording || !n) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (cs[i].op != ST_CH_OUTPUT_ENABLE) return false;
+        const st_fval *p = st_change_field(&cs[i], "pipeline"), *x = st_change_field(&cs[i], "index");
+        const st_pipeline *q = nullptr;
+        for (size_t k = 0; p && p->s && k < a->cfg->n_pipelines && !q; k++)
+            if (!strcmp(a->cfg->pipelines[k].id, p->s)) q = &a->cfg->pipelines[k];
+        if (!q || !x || x->u >= q->n_outputs) return false;
+        st_output_kind kind = q->outputs[x->u].kind;
+        if (kind != ST_OUT_RINEX && kind != ST_OUT_FILE) return false;
+    }
+    size_t len = 0;
+    char *text = st_read_small(a->config_path, 64u << 20, &len), ici[65], la[65];
+    st_config cfg;
+    bool ok = text && ge_utf8_valid(text, len) && st_config_parse(text, len, &cfg);
+    free(text);
+    if (!ok) return false;
+    ok = st_config_fingerprint(&cfg, la) && st_config_fingerprint(a->cfg, ici) && !strcmp(ici, la);
+    st_config_free(&cfg);
+    return ok;
+}
+
+/* station.toml écrit : les enregistrements suivent, tout le reste continue. Faux : relance à faire. */
+static bool appliquer_enregistrements(const st_api *a, const st_change *cs, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!a->recording(a->recording_set_arg, st_change_field(&cs[i], "pipeline")->s,
+                          (size_t)st_change_field(&cs[i], "index")->u, st_change_field(&cs[i], "enabled")->b))
+            return false;
+    return true;
+}
+
 /* ---- POST /api/settings/apply --------------------------------------------------------------- */
 static void settings_apply(ctx_t *c, st_resp *out)
 {
@@ -248,28 +288,15 @@ static void settings_apply(ctx_t *c, st_resp *out)
     if (!write_permit(out, "restart_pending",
                       "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
         goto out;
+    bool vif = sans_relance(a, &ch, 1);
     ge_ds backup = {0}, what = {0}, e = {0};
     int r = st_settings_rewrite(a->config_path, edition_mode_of(a), &ch, &backup, &what, &e);
     if (r) {
         st_write_permit_release();
         err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
     } else {
-        st_settings_journal_at(a->dir, what.s ? what.s : "", backup.s ? backup.s : "", -1);
-        fprintf(stderr, "réglage appliqué : %s ; copie %s ; relance dans 2 s\n", what.s ? what.s : "",
-                backup.s ? backup.s : "");
-        ge_ds m = {0};
-        st_ds_printf(&m, "réglage appliqué depuis la page : %s ; redémarrage", what.s ? what.s : "");
-        st_notify_publish("settings", "settings", "info", m.s ? m.s : "");
-        ge_ds_free(&m);
-        restart_later(a, "changement de réglage");
-        sj *o = sj_obj();
-        if (o && sj_set(o, "applied", sj_bool(true)) && sj_set(o, "what", sj_str(what.s ? what.s : "")) &&
-            sj_set(o, "backup", sj_str(base_of(backup.s ? backup.s : ""))) && sj_set(o, "restart_in_s", sj_u64(2)))
-            json_resp(out, 202, o);
-        else {
-            sj_free(o);
-            err(out, 500, "internal", "mémoire épuisée", true);
-        }
+        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglage appliqué",
+                      "changement de réglage", vif && appliquer_enregistrements(a, &ch, 1));
     }
     ge_ds_free(&backup);
     ge_ds_free(&what);

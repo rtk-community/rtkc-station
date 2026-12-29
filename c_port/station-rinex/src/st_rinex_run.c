@@ -1001,7 +1001,7 @@ struct st_rinex_task {
     st_rinex_status *status;
     st_rinex_clock clock;
     void *clock_arg;
-    uint32_t flush_ms, rclone_timeout_ms;
+    uint32_t flush_ms, rclone_timeout_ms, debut_ms;
     void (*done)(void *);
     void *done_arg;
 
@@ -1080,6 +1080,12 @@ struct st_rinex_task {
     size_t qh, qn, qcap;
     phase_t phase;
     bool closing;
+    bool arret, suite; /* arrêt par l'utilisateur ; la liste des tampons n'est pas épuisée */
+    unsigned passe;    /* arrêt : 0, fermeture ; 1, publication des tampons restés ; 2, envois au dépôt */
+    bool manque;       /* arrêt : un fichier de la passe a été remis, faute de place */
+    bool attend_place; /* arrêt : tout est refait quand elle revient (arret_refaire) */
+    bool a_envoyer;    /* un envoi au dépôt a été remis à la dernière passe (deliver_later) */
+    job *debut;        /* reprise du démarrage qui finit en tâche de fond (init_envoi) */
     bool abandon; /* arrêt du programme : rien n est publié, le tampon reste pour la reprise */
     size_t pending; /* opérations asynchrones en cours (reprises, publications, envois) */
     /* Envoi rclone en cours (un seul à la fois) et la livraison qui l'attend. */
@@ -1385,6 +1391,25 @@ static void deliver_stopped(deliver_t *d)
     deliver_finish(d, &r);
 }
 
+/* Arrêt par l'utilisateur : un dépôt qui ne répond pas ne retient pas la fermeture du fichier en cours. Tout est
+ * d'abord publié sur place ; le tampon reste, et l'envoi suit à la dernière passe. */
+static void deliver_later(deliver_t *d)
+{
+    st_rinex_task *t = d->t;
+    t->a_envoyer = true;
+    unsent_note(d);
+    ge_ds l = {0}, p = {0};
+    rfc3339_secs(&p, d->start * 1000);
+    st_ds_printf(&l, "[rinex] %s : période %s publiée sur place, envoi au dépôt remis après l'arrêt de l'enregistrement",
+                 task_label(t), p.s ? p.s : "");
+    if (l.s && !l.oom) log_line("info", l.s);
+    ge_ds_free(&l);
+    ge_ds_free(&p);
+    st_rinex_result r;
+    result_ok(&r, d->pub.bytes);
+    deliver_finish(d, &r);
+}
+
 static void deliver_pushed(void *arg, int rc, char **errs, size_t n)
 {
     deliver_t *d = arg;
@@ -1430,6 +1455,10 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
         deliver_retained(d);
         return;
     }
+    if (t->arret && (t->abandon || t->passe < 2)) {
+        deliver_later(d);
+        return;
+    }
     if (t->abandon) {
         st_rinex_timing_enter(tm, ST_RXP_ENVOI);
         deliver_stopped(d);
@@ -1442,6 +1471,8 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
     st_rinex_published_files(&c, start, pub->navigation, &day, files, &nf);
     const char *fv[2] = {files[0].s ? files[0].s : "", files[1].s ? files[1].s : ""};
     st_rinex_timing_enter(tm, ST_RXP_ENVOI);
+    if (t->phase == PH_INIT && !event_pending(t->tick, EV_TIMEOUT, nullptr))
+        event_add(t->tick, &(struct timeval){t->debut_ms / 1000, (suseconds_t)(t->debut_ms % 1000) * 1000}); /* init_envoi */
     t->pending++;
     t->sending = d;
     st_push *p = st_push_files(t->base, rclone_bin(t), t->cfg.push, day.s ? day.s : "", fv, nf, t->cfg.dir,
@@ -1637,7 +1668,8 @@ static bool spool_gone(const st_rinex_candidate *c)
 static void recover_next(recover_t *r)
 {
     while (r->i < r->n && spool_gone(&r->c[r->i])) r->i++;
-    r->t->recovering = r->i < r->n && !r->t->abandon; /* arrêt : les périodes restantes attendent le démarrage */
+    /* Arrêt : les périodes restantes attendent le démarrage, ou que le fichier en cours soit fermé. */
+    r->t->recovering = r->i < r->n && !r->t->abandon && !(r->t->arret && !r->t->passe);
     if (r->t->recovering) r->t->recovered = r->c[r->i].start;
     if (!r->t->recovering) {
         recover_end(r);
@@ -1685,6 +1717,7 @@ static void inventory_done(void *p)
     }
     if (r->partial) report_msg(t, f, "inventaire de reprise partiel : budget atteint");
     t->cursor = r->n ? r->c[r->n - 1].start : -1;
+    t->suite = r->partial && r->n;
     r->successful = !r->partial;
     r->i = 0;
     recover_next(r);
@@ -1740,6 +1773,7 @@ struct job {
 };
 
 static void final_step(st_rinex_task *t);
+static void finish_task(st_rinex_task *t);
 
 /* ---- Purge (propre au C : jours jamais envoyés, place) ------------------------------------- */
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
@@ -1898,8 +1932,7 @@ static void job_end(job *j)
     free(j);
     purge_if_due(t);
     if (final) {
-        t->phase = PH_DONE;
-        if (t->done) t->done(t->done_arg);
+        finish_task(t);
         return;
     }
     if (t->phase == PH_FINAL && !t->busy) final_step(t);
@@ -1957,7 +1990,7 @@ static void tick_recovered(void *arg, bool ok)
 {
     job *j = arg;
     j->recovered = ok;
-    if (j->t->abandon) { /* arrêt : pas de réécriture, le tampon suffit à la reprise */
+    if (j->t->abandon || j->t->arret) { /* arrêt : pas de réécriture, le tampon suffit à la reprise */
         job_end(j);
         return;
     }
@@ -2031,6 +2064,7 @@ static void closed_done(void *p)
         ge_ds sp = {0};
         struct stat st;
         st_rinex_spool_path(&j->cfg, j->start, &sp);
+        if (sans_place(&r)) j->t->manque = j->t->arret;
         if (sans_place(&r) && sp.s && !sp.oom && stat(sp.s, &st) == 0)
             j->t->remis += st_rinex_taille_prevue(&j->cfg, (uint64_t)st.st_size);
         ge_ds_free(&sp);
@@ -2066,11 +2100,15 @@ static bool skip_pass(st_rinex_task *t)
     return true;
 }
 
+static void init_envoi(st_rinex_task *t);
+static void arret_refaire(st_rinex_task *t);
 static void tick_cb(evutil_socket_t fd, short what, void *p)
 {
     (void)fd;
     (void)what;
     st_rinex_task *t = p;
+    if (t->phase == PH_INIT) init_envoi(t);
+    if (t->attend_place) arret_refaire(t);
     if (t->phase != PH_LOOP || t->closing) return;
     if (t->sure && t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
     if (t->has_current && t->spool >= 0) {
@@ -2958,8 +2996,54 @@ static void drain(st_rinex_task *t)
     t->draining = false;
 }
 
+#define ARRET_PLACE_S 10 /* un passage de la place (ST_PLACE_PASSE_S) */
+
+/* Arrêt par l'utilisateur : les tampons restés sur le disque sont publiés aussi, période en cours comprise
+ * (récepteur muet depuis le démarrage : cette tâche ne l'a pas ouvert), jusqu'au bout de la liste. */
+static void arret_passe(void *arg, bool ok)
+{
+    (void)ok;
+    st_rinex_task *t = arg;
+    t->manque = !t->abandon && (t->manque || (t->passe == 1 && t->remis));
+    if (!t->suite) { /* passe finie */
+        t->cursor = -1;
+        if (t->manque && t->passe == 1) { /* la place manque : le fichier n'est pas fermé, tout est refait quand elle revient */
+            t->manque = false;
+            t->attend_place = true;
+            event_add(t->tick, &(struct timeval){ARRET_PLACE_S, 0});
+            return;
+        }
+        t->passe++;
+    }
+    if (t->abandon || t->passe > (t->a_envoyer ? 2 : 1)) {
+        finish_task(t);
+        return;
+    }
+    t->suite = false;
+    recover(t, INT64_MAX, arret_passe, t);
+}
+
+/* Nouvel essai des fichiers remis à l'arrêt, faute de place. */
+static void arret_refaire(st_rinex_task *t)
+{
+    if (!t->abandon && t->cfg.place && !t->cfg.place(t->cfg.place_arg, t->remis)) return; /* tour suivant */
+    t->attend_place = false;
+    event_del(t->tick);
+    if (t->abandon) {
+        finish_task(t);
+        return;
+    }
+    t->suite = false;
+    recover(t, INT64_MAX, arret_passe, t);
+}
+
 static void finish_task(st_rinex_task *t)
 {
+    if (t->arret && !t->passe && !t->abandon) {
+        t->suite = false;
+        arret_passe(t, true);
+        return;
+    }
     t->phase = PH_DONE;
     if (t->done) t->done(t->done_arg);
 }
@@ -3008,6 +3092,12 @@ static void final_step(st_rinex_task *t)
     finish_task(t);
 }
 
+/* Enregistrement arrêté alors que des trames attendent encore l'heure sûre. */
+static bool attend_heure(const st_rinex_task *t)
+{
+    return t->arret && !t->abandon && t->phase == PH_LOOP && !t->sure && t->attente.fd >= 0;
+}
+
 static void pump_cb(evutil_socket_t fd, short what, void *p)
 {
     (void)fd;
@@ -3028,12 +3118,18 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
         return;
     }
     if (!t->abandon) {
+        if (t->arret && !t->sure) check_clock(t, nullptr, 0);
+        if (attend_heure(t)) { /* arrêt : les trames gardées seront datées, puis publiées */
+            event_add(t->pump, &(struct timeval){1, 0});
+            return;
+        }
         drain(t);
         if (t->sure && t->attente.fd >= 0) {
             bool stuck = drain_stuck(t);
             if (!t->busy && !stuck) event_active(t->pump, EV_TIMEOUT, 0); /* sinon rappelé par job_end */
-            /* Disque plein : repris à une trame reçue ou au tour suivant ; à l'arrêt, l'attente reste. */
-            if (t->busy || !stuck || !t->closing) return;
+            if (stuck && t->arret) event_add(t->pump, &(struct timeval){ARRET_PLACE_S, 0});
+            /* Disque plein : repris à une trame reçue ou au tour suivant ; à la fin du flux, l'attente reste. */
+            if (t->busy || !stuck || !t->closing || t->arret) return;
         }
     }
     if (t->closing) {
@@ -3043,11 +3139,8 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
     }
 }
 
-static void init_recovered(void *arg, bool ok)
+static void init_loop(st_rinex_task *t)
 {
-    (void)ok;
-    st_rinex_task *t = arg;
-    t->pending--;
     uint32_t ms = tick_ms(t);
     struct timeval tv = {(time_t)(ms / 1000), (suseconds_t)(ms % 1000) * 1000};
     event_add(t->tick, &tv);
@@ -3056,12 +3149,36 @@ static void init_recovered(void *arg, bool ok)
     event_active(t->pump, EV_TIMEOUT, 0);
 }
 
+/* Propre au C : la reprise du démarrage envoie depuis `debut_ms`. Un dépôt peut la tenir une demi-heure par fichier :
+ * la boucle commence sans l'attendre, et les trames reçues vont sur le disque ; la reprise finit comme celle d'un tour
+ * ordinaire. */
+static void init_envoi(st_rinex_task *t)
+{
+    t->debut = job_new(t, JOB_RECOVER);
+    if (!t->debut) return; /* mémoire : la boucle attend, comme avant */
+    t->busy = t->debut;
+    init_loop(t);
+}
+
+static void init_recovered(void *arg, bool ok)
+{
+    (void)ok;
+    st_rinex_task *t = arg;
+    t->pending--;
+    if (t->debut)
+        job_end(t->debut);
+    else
+        init_loop(t);
+    t->debut = nullptr;
+}
+
 st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
 {
     st_rinex_task *t = calloc(1, sizeof *t);
     if (!t) return nullptr;
     *t = (st_rinex_task){.base = o->base, .status = o->status, .clock = o->clock ? o->clock : real_clock_ms,
                          .clock_arg = o->clock_arg, .flush_ms = o->flush_ms, .rclone_timeout_ms = o->rclone_timeout_ms,
+                         .debut_ms = o->debut_ms ? o->debut_ms : 30000,
                          .done = o->done, .done_arg = o->done_arg, .spool = -1, .prev_valid = true, .cursor = -1,
                          .part = 1, .from = 1, .heure = o->heure, .heure_arg = o->heure_arg, .attente = {.fd = -1},
                          .mono = o->mono, .mono_arg = o->mono_arg, .low_space = o->low_space,
@@ -3095,6 +3212,7 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
         return nullptr;
     }
     if (t->heure && st_attente_resume(&t->attente, t->cfg.dir)) t->wait_since = st_mono_ms();
+    if (o->finition) st_rinex_task_stop(t);
     int64_t np = st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
     t->pending++;
     recover(t, np, init_recovered, t);
@@ -3124,6 +3242,10 @@ static bool enqueue(st_rinex_task *t, qframe f)
 
 int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
 {
+    if (attend_heure(t)) { /* ses éphémérides peuvent confirmer l'heure ; rien n'est enregistré */
+        check_clock(t, p, n);
+        if (t->sure) event_active(t->pump, EV_TIMEOUT, 0);
+    }
     if (t->closing || t->phase == PH_DONE) return 0;
     uint8_t *c = malloc(n ? n : 1);
     if (!c) return -2;
@@ -3199,6 +3321,10 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n)
  * reprise déjà en cours finit d'abord (le tour la saute, comme un tour ordinaire). */
 bool st_rinex_task_retry_now(st_rinex_task *t)
 {
+    if (t && t->attend_place) {
+        event_active(t->tick, 0, 0);
+        return true;
+    }
     if (!t || t->phase != PH_LOOP || t->closing || !t->tick) return false;
     /* Passe complète, sans l'attente posée par les échecs précédents. */
     t->skip_ticks = t->failed_passes = 0;
@@ -3215,6 +3341,36 @@ void st_rinex_task_close(st_rinex_task *t)
     if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0);
 }
 
+/* Envoi en cours coupé (rclone tué) : l'arrêt et la relance ne l'attendent pas. */
+static void couper_envoi(st_rinex_task *t)
+{
+    if (!t->push) return;
+    deliver_t *d = t->sending;
+    st_push_cancel(t->push);
+    t->push = nullptr;
+    t->sending = nullptr;
+    t->pending--;
+    if (t->arret)
+        deliver_later(d);
+    else
+        deliver_stopped(d);
+}
+
+void st_rinex_task_stop(st_rinex_task *t)
+{
+    if (!t || t->closing || t->phase == PH_DONE) return;
+    t->arret = true;
+    st_rinex_task_close(t);
+    couper_envoi(t);
+}
+
+const char *st_rinex_task_stopping(const st_rinex_task *t)
+{
+    if (!t->arret || t->phase == PH_DONE || t->passe > 1) return nullptr;
+    if (t->attend_place || (t->phase == PH_LOOP && t->sure && t->attente.fd >= 0 && drain_stuck(t))) return "space";
+    return attend_heure(t) ? "clock" : "file";
+}
+
 bool st_rinex_task_idle(const st_rinex_task *t)
 {
     return t->phase == PH_DONE || (!t->pending && !t->qn && !(t->sure && t->attente.fd >= 0 && !drain_stuck(t)));
@@ -3222,19 +3378,19 @@ bool st_rinex_task_idle(const st_rinex_task *t)
 
 bool st_rinex_task_finished(const st_rinex_task *t) { return t->phase == PH_DONE; }
 
+void st_rinex_task_hurry(st_rinex_task *t)
+{
+    if (!t || t->phase == PH_DONE) return;
+    t->abandon = true;
+    st_rinex_task_close(t);
+    if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0); /* ni l'heure sûre */
+    couper_envoi(t);
+    if (t->attend_place) arret_refaire(t); /* ni la place */
+}
+
 void st_rinex_task_abandon(st_rinex_task *t)
 {
-    if (!t) return;
-    t->abandon = true;
-    /* L'envoi en cours est coupé (rclone tué) : l'arrêt et la relance ne l'attendent pas. */
-    if (t->push) {
-        deliver_t *d = t->sending;
-        st_push_cancel(t->push);
-        t->push = nullptr;
-        t->sending = nullptr;
-        t->pending--;
-        deliver_stopped(d);
-    }
+    st_rinex_task_hurry(t);
     st_rinex_task_free(t);
 }
 
@@ -3242,6 +3398,7 @@ void st_rinex_task_free(st_rinex_task *t)
 {
     if (!t) return;
     if (t->phase != PH_DONE) {
+        if (t->arret) st_rinex_task_hurry(t);
         st_rinex_task_close(t);
         t->done = nullptr;
         while (t->phase != PH_DONE)

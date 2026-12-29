@@ -74,6 +74,12 @@ void st_api_set_reconnect(st_api *a, st_api_reconnect_fn fn, void *arg);
  * nombre de sorties RINEX relancées. Sans lui : 501. */
 void st_api_set_push_retry(st_api *a, st_api_reconnect_fn fn, void *arg);
 
+/* Propre au C : enregistrement (RINEX ou RTCM brut) arrêté ou repris dans la configuration en service et le
+ * moteur des chaînes, sans relancer la Station. station.toml est déjà écrit. Sans lui, ou faux : la Station
+ * est relancée comme pour tout réglage. */
+typedef bool (*st_api_recording_fn)(void *arg, const char *pipeline, size_t idx, bool enabled);
+void st_api_set_recording(st_api *a, st_api_recording_fn fn, void *arg);
+
 /* Vigie, groupe « état » (propre au C, `GET /api/vigie/rovers`) : rovers servis par les casters
  * locaux, fournis par l'exécutable (st_chaines_rovers). Sans elle : aucun rover connu. */
 struct st_chaines_rover; /* station/st_chaines.h */

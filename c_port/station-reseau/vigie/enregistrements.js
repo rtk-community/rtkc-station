@@ -84,6 +84,17 @@
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
       activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
+      marche: "Enregistrer les mesures", enMarche: "En marche", arrete: "Arrêté par vous", rxSuspendu: "Récepteur suspendu : rien n’est enregistré",
+      marcheNote: "Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
+      arreteNote: "Aucun fichier n’est effacé pendant l’arrêt. Format, jours gardés et dépôt restent réglés.",
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là." },
+      arreteTitre: "Arrêté par vous : enregistrement des mesures", attenteReprise: "à la reprise de l’enregistrement",
+      arretQ: "Arrêter l’enregistrement ?", arretOui: "Arrêter", repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer",
+      arretDetail: function (n, depot) { return n + ". Le fichier en cours est fermé et gardé" + (depot ? ", puis envoyé au dépôt" : "") + ". La diffusion des corrections continue, sans redémarrage. Vous pourrez reprendre quand vous voulez, avec les mêmes réglages."; },
+      repriseDetail: function (n, j, k, depot) { return n + ". La règle des " + j + " jours gardés s’applique de nouveau : " + (k > 1 ? k + " jours de fichiers plus vieux seront supprimés" : "1 jour de fichiers plus vieux sera supprimé") + " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé tant que la place le permet." : ""); },
+      arretFait: "Enregistrement arrêté. La diffusion continue.", repriseFaite: "Enregistrement repris. La suite de la période va dans un nouveau fichier.", repriseRtcm: "Enregistrement repris. La suite de l’heure va dans le même fichier.",
+      basculeRelance: "Réglage enregistré. La Station redémarre, environ 10 s.", basculeEnvoi: "Envoi à la Station…",
+      accesMarche: "Connectez-vous pour arrêter ou reprendre l’enregistrement.",
       aideDepot: "Les fichiers restent sur la Station. Réglez le dépôt ci-dessous pour y envoyer une copie de vos fichiers RINEX.",
       configurer: "Configurer le dépôt", transfert: "Transfert des fichiers RINEX",
       aideTransfert: "Installez et configurez rclone sur la Station au préalable. Ce formulaire ne vérifie ni la présence de rclone ni l’accès au dépôt. Indiquez le nom du dépôt puis le dossier, par exemple archives:rinex. Ne saisissez aucun mot de passe, lien ou jeton.",
@@ -181,6 +192,17 @@
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
       activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
+      marche: "Record measurements", enMarche: "On", arrete: "Stopped by you", rxSuspendu: "Receiver suspended: nothing is recorded",
+      marcheNote: "Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
+      arreteNote: "No file is deleted while stopped. Format, days kept and upload settings are unchanged.",
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then." },
+      arreteTitre: "Stopped by you: measurement recording", attenteReprise: "when recording resumes",
+      arretQ: "Stop recording?", arretOui: "Stop", repriseQ: "Resume recording?", repriseOui: "Resume and delete",
+      arretDetail: function (n, depot) { return n + ". The current file is closed and kept" + (depot ? ", then uploaded" : "") + ". Corrections keep being broadcast, with no restart. You can resume whenever you like, with the same settings."; },
+      repriseDetail: function (n, j, k, depot) { return n + ". The " + j + "-day retention applies again: " + k + " older day" + (k > 1 ? "s" : "") + " of files will be deleted from the unit." + (depot ? " Files not yet uploaded are kept while there is room." : ""); },
+      arretFait: "Recording stopped. Broadcasting continues.", repriseFaite: "Recording resumed. The rest of the period goes into a new file.", repriseRtcm: "Recording resumed. The rest of the hour goes into the same file.",
+      basculeRelance: "Setting saved. The Station is restarting. Allow about 10 seconds.", basculeEnvoi: "Sending to the Station…",
+      accesMarche: "Sign in to stop or resume recording.",
       aideDepot: "Files stay on the Station. Set up the repository below to send it a copy of your RINEX files.",
       configurer: "Configure destination", transfert: "RINEX file transfer",
       aideTransfert: "Install and configure rclone on the Station first. This form does not check whether rclone is installed or whether the remote is accessible. Enter the remote name and folder, for example archives:rinex. Never enter a password, link or token.",
@@ -360,6 +382,15 @@
     return null;
   }
 
+  // Enregistrement arrêté par l'utilisateur, ou récepteur suspendu ; faux si les réglages ne sont pas lus.
+  function arretee(x, s) { var r = reglageSortie(x.cfg, s.pipeline, s.index); return !!r && r.enabled === false; }
+  // Arrêt pas encore fini : « file », le fichier en cours se ferme ; « clock », ses mesures attendent l'heure sûre.
+  function fermeture(x, s) {
+    var p = x.chaines.filter(function (y) { return y.id === s.pipeline; })[0], e = p && p.outputs && p.outputs[s.index];
+    return arretee(x, s) && e && T.fr.ferme[e.stopping] ? e.stopping : null;
+  }
+  function toutArrete(x) { return x.outs.length > 0 && x.outs.every(function (s) { return arretee(x, s); }); }
+
   // Analyse : sorties de la page, fichiers, état d'envoi de chaque fichier.
   function analyser(lg, d, o) {
     var pg = d.page || {}, rxs = recepteurs(d, o);
@@ -399,6 +430,7 @@
     files.sort(function (u, v) { return (v.debut || 0) - (u.debut || 0) || (u.rx ? u.rx.k : 9) - (v.rx ? v.rx.k : 9) || (u.name < v.name ? -1 : 1); });
     var pushs = push.filter(function (p) { return p.push && dans.some(function (r) { return r.id === p.pipeline; }); });
     return { rxs: rxs, dans: dans, outs: outs, toutes: toutes, rec: rec, recErr: recErr, files: files, aujourdhui: aujourdhui, cfg: cfg,
+      chaines: d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : [],
       pushs: pushs, pushErr: pushErr, monitor: pg.monitor && pg.monitor.v, partial: !!(rec && rec.partial) };
   }
 
@@ -406,7 +438,7 @@
   function contenu(lg, d, o) {
     var x = analyser(lg, d, o);
     if (!x.rxs.length && d.status && Array.isArray(d.status.pipelines)) return VigieVue.sansRecepteur(lg, T[lg].titre);
-    var html = entete(lg, x) + '<div class="g">' + stockage(lg, x) + tuiles(lg, x) + tableau(lg, x) + depot(lg, x) + "</div>";
+    var html = entete(lg, x) + '<div class="g">' + marche(lg, x) + stockage(lg, x) + tuiles(lg, x) + tableau(lg, x) + depot(lg, x) + "</div>";
     html += "\n<!-- vigie:ajouts -->\n" + reglagesDepot(lg, x) + ajouts(lg, x);
     return inks(html);
   }
@@ -420,7 +452,7 @@
     var t = T[lg], sortes = {}, txt;
     x.outs.forEach(function (s) { sortes[s.kind === "rinex" ? t.rinex : t.rtcm] = 1; });
     var ps = periodesDe(x), per = ps.length > 1 ? t.periodesMixtes : ps[0] === "daily" ? t.parJour : t.parHeure;
-    var suite = (x.outs.length ? per + " " : "") + (x.pushs.length ? t.partent : t.restent);
+    var suite = toutArrete(x) ? t.arrete + "." : (x.outs.length ? per + " " : "") + (x.pushs.length ? t.partent : t.restent);
     if (RX) {
       var r = x.dans[0];
       txt = r ? t.rxDe(nomRx(lg, r), r.mp) + " " + (x.outs.length ? suite : t.aucunEnr) : t.absent(RX, x.rxs.length);
@@ -434,6 +466,65 @@
     var ph = '<div class="ph"><div><h1>' + esc(titre) + "</h1><p>" + esc(txt) + '</p></div><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
       btn(t.journee, "down", ' data-journee' + (auj.length && !etat.journee ? "" : " disabled")) + "</div></div>";
     return ph;
+  }
+
+  // Un interrupteur par enregistrement : un récepteur peut en avoir plusieurs (RINEX, RTCM brut).
+  function nomEnr(lg, x, s) {
+    var rx = x.rxs.filter(function (r) { return r.id === s.pipeline; })[0];
+    var freres = x.outs.filter(function (y) { return y.pipeline === s.pipeline && y.kind === s.kind; });
+    return nomRx(lg, rx) + " · " + (s.kind === "rinex" ? T[lg].rinex : T[lg].rtcm) + (freres.length > 1 ? " · " + s.dir : "");
+  }
+  function marche(lg, x) {
+    var t = T[lg], ps = x.cfg && Array.isArray(x.cfg.pipeline) ? x.cfg.pipeline : [];
+    var lignes = x.outs.map(function (s, i) {
+      if (!reglageSortie(x.cfg, s.pipeline, s.index)) { return ""; }
+      var on = !arretee(x, s), fin = fermeture(x, s), nom = nomEnr(lg, x, s), m = etat.marche && etat.marche.cle === s.pipeline + "|" + s.index ? etat.marche : null;
+      var susp = ps.some(function (p) { return p.id === s.pipeline && p.enabled === false; });
+      return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14.5px;overflow-wrap:anywhere">' + esc(nom) +
+        '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
+        '<span role="switch" tabindex="0" class="interrupteur" data-marche="' + i + '" aria-checked="' + on + '" aria-label="' + esc(t.marche + " · " + nom) + '"' +
+        (etat.bascule ? ' aria-disabled="true"' : "") + "><span></span></span></div>";
+    }).join("");
+    return lignes && '<section class="p c12" id="enr-marche">' + panelHead("disk", t.marche, "") +
+      '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.marcheNote) + "</p>" + lignes + "</section>";
+  }
+  function brancherMarche(main, lg, x, o) {
+    var t = T[lg];
+    clearTimeout(etat.suivi);
+    if (x.outs.some(function (s) { return fermeture(x, s) === "file"; })) { etat.suivi = setTimeout(o.rafraichir, 3000); }
+    main.querySelectorAll("[data-marche]").forEach(function (el) {
+      var s = x.outs[Number(el.getAttribute("data-marche"))], r = reglageSortie(x.cfg, s.pipeline, s.index), on = r.enabled !== false;
+      function dire(text, err) {
+        etat.marche = { cle: s.pipeline + "|" + s.index, text: text, err: err };
+        o.rendre();
+        var b = document.querySelector('[data-lang]:not([hidden]) main [data-marche="' + el.getAttribute("data-marche") + '"]');
+        if (b) { b.focus({ preventScroll: true }); }
+      }
+      function envoyer() {
+        etat.bascule = true;
+        dire(t.basculeEnvoi);
+        o.api("/api/config").then(function (cfg) {
+          var a = reglageSortie(cfg, s.pipeline, s.index);
+          if (!a || a.kind !== r.kind || a.dir !== r.dir || (a.enabled !== false) !== on) { throw new Error(t.modifieDepot); }
+          return o.api("/api/settings/apply", { methode: "POST", corps: { change: { op: "output_enable", pipeline: s.pipeline, index: s.index, enabled: !on } } });
+        }).then(function (rep) {
+          if (!rep || rep.applied !== true) { throw new Error(t.nonConfirmeDepot); }
+          etat.bascule = false;
+          dire(rep.restart_in_s ? t.basculeRelance : on ? t.arretFait : s.kind === "rinex" ? t.repriseFaite : t.repriseRtcm);
+          setTimeout(o.rafraichir, rep.restart_in_s ? 2500 : 0);
+        }).catch(function (e) { etat.bascule = false; dire(e && e.statut === 401 ? t.accesMarche : t.refus(erreur(e)), true); });
+      }
+      function basculer() {
+        if (etat.bascule) { return; }
+        if (on) { Vigie.confirmer(main, t.arretQ, t.arretDetail(nomEnr(lg, x, s), !!r.push), t.arretOui, envoyer); return; }
+        // Reprise : la règle des jours gardés s'applique de nouveau, dit avant s'il y a de quoi supprimer.
+        var limite = jourUtc(Date.now() - r.keep_days * 86400e3);
+        var vieux = (s.days || []).filter(function (j) { return j.day < limite; }).length;
+        if (vieux) { Vigie.confirmer(main, t.repriseQ, t.repriseDetail(nomEnr(lg, x, s), r.keep_days, vieux, !!r.push), t.repriseOui, envoyer); } else { envoyer(); }
+      }
+      el.addEventListener("click", basculer);
+      el.addEventListener("keydown", function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); basculer(); } });
+    });
   }
 
   function stockage(lg, x) {
@@ -475,7 +566,7 @@
     x.pushs.forEach(function (p) { var r = reglageSortie(x.cfg, p.pipeline, p.index); perP[(r && r.period) || "hourly"] = 1; });
     return tile(t.fichiersAuj, Vigie.nombre(auj.length, lg), null, sub1) +
       tile(t.envoyes, avecPush ? Vigie.nombre(envoyes, lg) : "—", null, !avecPush ? t.sansDepot : dernier !== null ? t.dernierA(quand(dernier, lg)) : t.aucunEnvoi) +
-      tile(t.attente, avecPush ? Vigie.nombre(attente.length, lg) : "—", null, !avecPush ? t.sansDepot : attente.length ? t.essaiChaque(perP.daily && !perP.hourly ? "daily" : "hourly") : t.rienAttente) +
+      tile(t.attente, avecPush ? Vigie.nombre(attente.length, lg) : "—", null, !avecPush ? t.sansDepot : attente.length ? x.pushs.every(function (p) { return arretee(x, p); }) ? t.attenteReprise : t.essaiChaque(perP.daily && !perP.hourly ? "daily" : "hourly") : t.rienAttente) +
       tile(t.echec, avecPush ? Vigie.nombre(echecs, lg) : "—", echecs ? "var(--err)" : null, !avecPush ? t.sansDepot : echecs ? t.aReessayer : t.aucun);
   }
 
@@ -500,6 +591,7 @@
         k ? va(lien + "#enregistrement", "sliders", t.activerRx(k)) : "");
     }
     if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
+    if (!x.files.length && toutArrete(x)) { return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.arreteTitre, t.coupeTexte]); }
     if (!x.files.length) {
       var periodes = periodesDe(x);
       return etatVide(lg, "c8", "disk", t.fichiers, "vide", [null,
@@ -830,6 +922,7 @@
     }
     var lg = langue(), t = T[lg], x = analyser(lg, d, o);
     brancherDepot(main, lg, x, o);
+    brancherMarche(main, lg, x, o);
     main.querySelectorAll("[data-recharger]").forEach(function (el) { el.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
     var ch = main.querySelector("#enr-cherche");
     if (ch) {

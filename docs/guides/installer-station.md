@@ -93,7 +93,9 @@ Source : `docs/station/INSTALLATION.md` § 3, `docs/exploitation/station-unique.
    ([guide](sauvegarde-station.md)). Pour une installation sans sauvegarde, branchez un
    récepteur libre. Dès que le premier récepteur série fournit des mesures, la Station
    l’ajoute, redémarre et prépare un fichier RINEX 3.04 par jour, avec une mesure toutes
-   les 30 secondes. Pour une entrée TCP, utilisez **Ajouter à la main**.
+   les 30 secondes (environ 5 à 10 Mo par jour). Pour ne pas enregistrer, décochez **Enregistrer
+   les mesures** avant de choisir le récepteur, ou arrêtez l’enregistrement ensuite dans
+   **Réglages → Enregistrement**. Pour une entrée TCP, utilisez **Ajouter à la main**.
 
    Sur l’Accueil, ouvrez **Je connais déjà la position** pour saisir vos coordonnées ou lire
    un rapport de calcul. Sinon, suivez l’enregistrement du premier fichier quotidien.

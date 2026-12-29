@@ -109,6 +109,29 @@ static size_t records_push_retry(void *arg) { return st_chaines_push_retry_now(a
 /* Vigie, groupe « état » : rovers des casters locaux (page État › Liaisons). */
 static size_t rovers_of(void *arg, st_chaines_rover_fn fn, void *fnarg) { return st_chaines_rovers(arg, fn, fnarg); }
 
+/* Enregistrement arrêté ou repris depuis la page : configuration en service et moteur des chaînes, puis
+ * empreinte attendue par la rotation de clé de chaque liaison. */
+typedef struct {
+    st_config *cfg;
+    st_chaines *chaines;
+    st_hub_link ***links;
+} recording_t;
+static bool recording_apply(void *arg, const char *pipeline, size_t idx, bool enabled)
+{
+    recording_t *r = arg;
+    st_output *o = nullptr;
+    for (size_t i = 0; i < r->cfg->n_pipelines && !o; i++)
+        if (!strcmp(r->cfg->pipelines[i].id, pipeline) && idx < r->cfg->pipelines[i].n_outputs)
+            o = &r->cfg->pipelines[i].outputs[idx];
+    if (!o) return false;
+    o->enabled = enabled;
+    if (!st_chaines_recording_apply(r->chaines, pipeline, idx)) return false;
+    char fp[65];
+    bool ok = st_config_fingerprint(r->cfg, fp);
+    for (size_t i = 0; ok && *r->links && i < r->cfg->n_hub; i++) st_hub_link_set_fingerprint((*r->links)[i], fp);
+    return true;
+}
+
 /* `lifecycle::exit(code, cause)` demandé par la liaison au hub, l'API ou la confirmation d'une
  * mise à jour manuelle : cause notée, fin de la boucle, code rendu par st_sd_exit_code. */
 static void on_exit_req(void *arg, int code, const char *cause)
@@ -203,6 +226,7 @@ static int serve(const char *path)
     struct event *si = base ? evsignal_new(base, SIGINT, on_signal, base) : nullptr;
     struct event *st = base ? evsignal_new(base, SIGTERM, on_signal, base) : nullptr;
     st_chaines *chaines = nullptr;
+    recording_t recording = {0};
     pilier_feed *feeds = nullptr;
     st_fluxhist *flux = nullptr;
     st_fluxhist_task *flux_task = nullptr;
@@ -255,6 +279,8 @@ static int serve(const char *path)
         if (chaines) st_api_set_reconnect(api, outputs_reconnect, chaines);
         /* Enregistrements : renvoi des périodes RINEX en échec (« Réessayer »). */
         if (chaines) st_api_set_push_retry(api, records_push_retry, chaines);
+        recording = (recording_t){&cfg, chaines, &links};
+        if (chaines) st_api_set_recording(api, recording_apply, &recording);
         if (chaines) st_api_set_rovers(api, rovers_of, chaines);
         /* Alertes envoyées (ntfy, webhook, Telegram, courriel) : la file est active avant le
          * premier relevé de la surveillance. */
