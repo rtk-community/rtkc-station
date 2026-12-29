@@ -247,6 +247,10 @@ def main():
                  f'RTCM brut et RINEX : même état, même motif ({pauses()})')
         a = attendre('alerte de pause', lambda: [x for x in alertes() if x['level'] == 'critical'], 25)
         controle('aucun jour n\'est effacé' in a[0]['message'], 'pause signalée, sans effacement')
+        def constats():
+            return [(x['class'], x['level'], x['title']) for x in lire('/api/agents')['diagnoses'] if x['family'] in ('place', 'diag.records')]
+        attendre('constat de la pause', lambda: constats() == [('place.pause', 'critical', 'Enregistrements en pause : disque presque plein')], 90)
+        controle(True, 'pause dans la cloche et à l\'Accueil : un seul constat, nommé')
         attendre('jours au-delà de la durée de conservation effacés', lambda: partis(perimes), 30)
         controle(True, 'pause : la durée de conservation est toujours suivie')
         for nom, reste, quoi in (('tiers-2', int(DISQUE * 0.025), '97,5 %'), ('tiers-3', 0, 'disque rempli jusqu\'au dernier octet')):
@@ -292,6 +296,7 @@ def main():
         station = lancer()
         attendre('premier passage', lambda: etat()['etat'] in ('proche', 'pause'), 30)
         controle(bool(attendre('avertissement', alertes, 25)), 'disque déjà rempli : avertissement')
+        attendre('avertissement dans la cloche', lambda: any(x[0].startswith('place.') for x in constats()), 90)
         attendre('durée de conservation avec « effacer »', lambda: partis(perimes), 30)
         time.sleep(12)  # un second passage au moins
         controle(tous(), 'rien d\'effacé avant la fin de l\'avertissement')

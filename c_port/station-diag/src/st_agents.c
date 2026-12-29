@@ -131,7 +131,8 @@ bool st_ag_notified(const char *c)
                                     "diag.records"};
     for (size_t k = 0; k < sizeof N / sizeof N[0]; k++)
         if (!strcmp(N[k], c)) return false;
-    return true;
+    /* Place des enregistrements : la surveillance (st_place_alerte) l'envoie déjà. */
+    return strncmp(c, "place.", 6) != 0;
 }
 
 const char *st_ag_band_name(const char *b)
@@ -1001,6 +1002,28 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
         {"archives.write_error", "diag.records", "Enregistrement arrêté", "dossier absent, disque plein ou droits", 0.8,
          {"Vérifier le disque et les droits du dossier d'enregistrement"}, 1},
     };
+    /* Place des enregistrements (propre au C). La clé ne change pas avec l'état : un seul constat, qui se met à jour. La page
+     * traduit ces titres d'après la classe (coquille.js). */
+    PICK(!strcmp(x->class_, "archives.place"));
+    for (size_t k = 0; k < ni && o->place; k++) {
+        const st_place_etat *e = o->place;
+        const bool pause = e->niveau == ST_PLACE_EN_PAUSE, efface = e->choix == ST_PLACE_EFFACER;
+        const char *cl = e->niveau == ST_PLACE_ABSENT ? "place.absent" : pause ? "place.pause" : e->niveau == ST_PLACE_REMPLI ? "place.rempli"
+                         : e->niveau == ST_PLACE_EFFACE ? "place.efface" : efface ? "place.bientot_efface" : "place.bientot_pause";
+        const char *titre = e->niveau == ST_PLACE_ABSENT ? "Enregistrements en pause : disque absent"
+                            : pause ? "Enregistrements en pause : disque presque plein"
+                            : e->niveau == ST_PLACE_REMPLI ? "Disque des enregistrements rempli"
+                            : e->niveau == ST_PLACE_EFFACE ? "Jours les plus anciens effacés"
+                            : efface ? "Jours les plus anciens bientôt effacés" : "Enregistrements bientôt en pause";
+        static const char *const A[] = {"Voir Système › Disques et données"};
+        st_ag_diag d = mk(cl, nochain, 0, f[ix[k]].level, 0.95, st_strdup(titre), st_strdup(f[ix[k]].text), f, &ix[k], 1, A, NA(A));
+        free(d.key);
+        free(d.family);
+        d.key = st_strdup("place");
+        d.family = st_strdup("place");
+        dpush(&dv, d);
+        used[ix[k]] = true;
+    }
     for (size_t i = 0; i < nf; i++) {
         if (used[i]) continue;
         const st_ag_finding *x = &f[i];
@@ -1706,6 +1729,10 @@ static void agent_position(st_ag_engine *e, const st_ag_obs *o, fvec *out)
 
 static void agent_records(const st_ag_obs *o, fvec *out)
 {
+    /* Place des enregistrements (propre au C) : un seul constat pour toutes les sorties, avertissement compris. */
+    bool grave;
+    char *place = o->place ? st_place_alerte(o->place, &grave) : nullptr;
+    if (place) fpush(out, "archives", st_strdup("archives.place"), nullptr, grave ? "critical" : "warning", place);
     for (size_t c = 0; c < o->n_chains; c++) {
         const st_ag_chain *ch = &o->chains[c];
         if (ch->suspended || streq(ch->input_state, "absent")) continue;
@@ -1719,6 +1746,8 @@ static void agent_records(const st_ag_obs *o, fvec *out)
                 fpush(out, "archives", st_strdup("archives.push_failed"), ch->id, "warning",
                       fmt("%s : %s", s->label, t.s ? t.s : ""));
                 ge_ds_free(&t);
+            } else if (o->place && !strncmp(err, ST_PLACE_MOTIF, strlen(ST_PLACE_MOTIF))) {
+                /* En pause : dit par le constat de la place. */
             } else if (!strcmp(s->state, "error")) {
                 char *tail = err[0] ? fmt(" (%s)", err) : st_strdup("");
                 fpush(out, "archives", st_strdup("archives.write_error"), ch->id, "critical",

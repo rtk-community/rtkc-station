@@ -323,6 +323,23 @@ async function partiel(nav) {
 }
 
 // Choix « effacer les jours les plus anciens » déjà fait : seuil lu et enregistré, confirmé s'il fait effacer tout de suite, état dit en clair.
+// Place des enregistrements dans la cloche, à l'Accueil et dans Diagnostics, avec le chemin vers la page des disques.
+async function clocheEtAccueil(nav) {
+  const dit = { fr: ['Enregistrements en pause : disque presque plein', 'Disques et données', 'Alertes : 1 en cours'], en: ['Recordings paused: disk almost full', 'Disks and data', 'Alerts: 1 active'] };
+  for (const [lg, t] of Object.entries(dit)) {
+    const s = station(), lire = s.lire;
+    s.lire = (chemin) => (chemin === '/api/agents' ? { running: true, step_s: 30, agents: [], events: [], diagnoses: [{ class: 'place.pause', key: 'place', family: 'place', level: 'critical',
+      title: 'Enregistrements en pause : disque presque plein', cause: 'la diffusion continue', actions: ['Voir Système › Disques et données'], chains: [], evidence: [], agents: ['archives'], scope: 'local' }] } : lire(chemin));
+    for (const nom of ['accueil.html', 'diagnostics.html']) {
+      const { ctx, bloc, main } = await ouvrir(nav, s, nom, lg);
+      await main.getByText(t[0]).first().waitFor();
+      ok(await main.getByText(t[1], { exact: true }).count() > 0, lg + ', ' + nom + ' : place des enregistrements, avec un lien vers les disques');
+      eq(await bloc.locator('.bar > div:last-child > button').nth(1).getAttribute('aria-label'), t[2], lg + ', ' + nom + ' : comptée dans la cloche');
+      await ctx.close();
+    }
+  }
+}
+
 async function dureeLongue(nav) {
   for (const [lg, dit] of Object.entries({ fr: ['garde 9 jours au plus', 'Enregistrer quand même'], en: ['holds 9 days at most', 'Save anyway'] })) {
     const s = station();
@@ -558,7 +575,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, clocheEtAccueil, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }
