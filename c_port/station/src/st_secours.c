@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "gnss_codec/gc_geo.h"
 #include "station/st_files.h"
 #include "station/st_settings.h"
 #include "station/st_etats.h"
@@ -31,7 +33,8 @@ static struct {
     sj *copies;
     char *demandee, *ouverte, *cause;
     ge_ds texte[2];
-    bool locale, position; /* position : le fichier refusé en donne une autre, ou elle ne s'y lit pas */
+    bool locale, doute; /* doute : la position ne se lit pas, ou plus, dans le fichier refusé */
+    sj *quarantaine;    /* chaînes qui ne diffusent plus (evaluer) */
 } S;
 
 void st_secours_clear(void)
@@ -41,6 +44,7 @@ void st_secours_clear(void)
     free(S.fichier);
     free(S.date);
     sj_free(S.copies);
+    sj_free(S.quarantaine);
     free(S.demandee);
     free(S.ouverte);
     free(S.cause);
@@ -64,6 +68,14 @@ static void chemin(ge_ds *d, const char *path, const char *copie)
         st_ds_printf(d, ".%s." BONNE, n);
     else
         ge_ds_cat(d, copie);
+}
+
+/* « .station.toml.<suffixe> », à côté de `path`. */
+static void chemin_de(ge_ds *d, const char *path, const char *suffixe)
+{
+    const char *n = nom_de(path);
+    ge_ds_catn(d, path, (size_t)(n - path));
+    st_ds_printf(d, ".%s.%s", n, suffixe);
 }
 
 static bool lisible(const char *path, ge_ds *t)
@@ -329,75 +341,282 @@ static void acces_strict(const ge_ds *t, st_config *out)
     st_config_free(&a);
 }
 
-/* ---- position ----------------------------------------------------------------------------- */
-/* Position et antenne écrites dans le texte, dans l'ordre, sans espaces ni commentaires ; les nombres sous une seule
- * forme. Lues sans l'aide du TOML : le fichier est refusé. */
-static bool mot(char c)
+/* ---- position et quarantaine -------------------------------------------------------------- */
+/* Une antenne ailleurs que ce qui est diffusé fausse toutes les corrections : la chaîne se tait. Sous un centimètre,
+ * c'est une autre façon d'écrire la même position (arrondi, ECEF ou géographique) ou un calcul affiné. */
+#define ECART_M 0.01
+#define QUARANTAINE "quarantaine"
+
+typedef struct {
+    bool vue, douteux; /* chaîne trouvée ; un de ces réglages est écrit mais ne se lit pas */
+    bool pos, haut, pco;
+    double ecef[3], h, p[3];
+    char ant[64]; /* espaces réduits ; vide : aucune */
+} lieu;
+
+typedef enum { MEME, DOUTE, AUTRE } ecart;
+
+static void lieu_lire(lieu *l, const st_station_rewrite *s)
 {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+';
+    if (s->has_ecef || (s->has_llh && !l->pos)) l->pos = st_station_position_ecef(s, l->ecef);
+    if (s->has_antenna_height) l->haut = true, l->h = s->antenna_height_m;
+    if (s->has_pco) l->pco = true, memcpy(l->p, s->antenna_pco_l1_neu_mm, sizeof l->p);
+    size_t n = 0;
+    for (const char *a = s->antenna ? s->antenna : ""; *a && n + 1 < sizeof l->ant; a++)
+        if (*a != ' ' || (n && l->ant[n - 1] != ' ')) l->ant[n++] = *a;
+    if (n && l->ant[n - 1] == ' ') n--;
+    if (n) l->ant[n] = 0;
 }
 
-static void positions(const ge_ds *t, ge_ds *d)
+static double distance(const lieu *a, const lieu *b)
+{
+    return gc_ecef_distance((gc_ecef){a->ecef[0], a->ecef[1], a->ecef[2]}, (gc_ecef){b->ecef[0], b->ecef[1], b->ecef[2]});
+}
+
+/* `a` : ce qui est diffusé ; `b` : ce que dit le fichier refusé. */
+static ecart comparer(const lieu *a, const lieu *b)
+{
+    bool doute = b->douteux || a->pos != b->pos || (a->haut && !b->haut && fabs(a->h) > ECART_M) || (!a->ant[0]) != (!b->ant[0]) ||
+                 a->pco != b->pco;
+    /* écrit pour qu'une valeur qui n'est pas un nombre compte comme différente */
+    if (a->pos && b->pos && !(distance(a, b) <= ECART_M)) return AUTRE;
+    if (b->haut && !(fabs(b->h - (a->haut ? a->h : 0)) <= ECART_M)) return AUTRE;
+    if (a->ant[0] && b->ant[0] && strcmp(a->ant, b->ant) != 0) return AUTRE;
+    for (int k = 0; a->pco && b->pco && k < 3; k++)
+        if (!(fabs(a->p[k] - b->p[k]) <= ECART_M * 1000)) return AUTRE;
+    return doute ? DOUTE : MEME;
+}
+
+/* Réglage de position `cle = valeur` lu seul. */
+static void lieu_cle(lieu *l, const char *s, size_t n)
+{
+    ge_ds d = {0};
+    st_config c;
+    ge_ds_cat(&d, "[[pipeline]]\nid = \"a\"\n[[pipeline.input]]\nkind = \"tcp\"\naddress = \"127.0.0.1:1\"\n[pipeline.station]\n");
+    ge_ds_catn(&d, s, n);
+    ge_ds_cat(&d, "\n");
+    if (!d.oom && st_config_parse(d.s, d.len, &c)) {
+        lieu_lire(l, &c.pipelines[0].station);
+        st_config_free(&c);
+    } else {
+        l->douteux = true;
+    }
+    ge_ds_free(&d);
+}
+
+static bool debute(const char *a, const char *e, const char *mot)
+{
+    const size_t n = strlen(mot);
+    return (size_t)(e - a) >= n && !strncmp(a, mot, n);
+}
+
+/* Position de la chaîne `id` dans un texte que le TOML refuse : ligne par ligne, chaque réglage à part. Un titre abîmé ou
+ * inconnu ferme la chaîne : la suite est peut-être à une autre. */
+static void lieu_texte(const ge_ds *t, const char *id, lieu *l)
 {
     static const char *const CLES[] = {"ecef", "llh", "antenna", "antenna_height_m", "antenna_pco_l1_neu_mm"};
-    const char *l = t->s ? t->s : "", *fin = l + t->len;
-    while (l < fin) {
-        while (l < fin && (*l == ' ' || *l == '\t')) l++;
-        const char *a = l;
-        while (l < fin && mot(*l)) l++;
-        bool voulue = false;
-        for (size_t i = 0; i < sizeof CLES / sizeof *CLES; i++)
-            voulue |= strlen(CLES[i]) == (size_t)(l - a) && !strncmp(CLES[i], a, (size_t)(l - a));
-        if (voulue) ge_ds_catn(d, a, (size_t)(l - a));
-        /* valeur : jusqu'au bout de la ligne, ou du crochet ouvert */
-        for (int ouverts = 0; l < fin && (*l != '\n' || (voulue && ouverts > 0));) {
-            if (*l == '#') {
-                while (l < fin && *l != '\n') l++;
-                continue;
-            }
-            if (voulue && mot(*l)) {
-                char b[64], *q;
-                const char *m = l;
-                while (l < fin && mot(*l)) l++;
-                const size_t n = (size_t)(l - m);
-                if (n < sizeof b) {
-                    memcpy(b, m, n);
-                    b[n] = 0;
-                    const double x = strtod(b, &q);
-                    if (!*q)
-                        st_ds_printf(d, " %.6f", x);
-                    else
-                        st_ds_printf(d, " %s", b);
-                    continue;
-                }
-                ge_ds_catn(d, m, n);
-                continue;
-            }
-            ouverts += (*l == '[') - (*l == ']');
-            l++;
+    enum { DEHORS, CHAINE, STATION, AUTRE_TABLE } table = DEHORS;
+    bool ici = false;
+    const char *a = t->s ? t->s : "", *fin = a + t->len;
+    while (a < fin) {
+        if (*a == ' ' || *a == '\t') {
+            a++;
+            continue;
         }
-        if (voulue) ge_ds_cat(d, "\n");
-        if (l < fin) l++;
+        const char *f = memchr(a, '\n', (size_t)(fin - a)), *e = f ? f : fin, *k = a;
+        if (a < e && *a == '[') {
+            const bool vrai = toml_ok(a, (size_t)(e - a));
+            if (vrai && debute(a, e, "[[pipeline]]"))
+                table = CHAINE, ici = false;
+            else if (vrai && table != DEHORS && debute(a, e, "[pipeline.station]"))
+                table = STATION;
+            else if (vrai && table != DEHORS && (debute(a, e, "[pipeline.") || debute(a, e, "[[pipeline.")))
+                table = AUTRE_TABLE;
+            else
+                table = DEHORS, ici = false;
+        }
+        while (k < e && ((*k >= 'a' && *k <= 'z') || (*k >= '0' && *k <= '9') || *k == '_')) k++;
+        const size_t n = (size_t)(k - a);
+        if (table == CHAINE && n == 2 && !strncmp(a, "id", 2)) {
+            st_tv *v = st_toml_parse(a, (size_t)(e - a));
+            const st_tv *x = v ? st_tv_get(v, "id") : nullptr;
+            ici = x && x->kind == ST_TV_STR && x->sn == strlen(id) && !memcmp(x->s, id, x->sn);
+            l->vue |= ici;
+            st_tv_free(v);
+        }
+        for (size_t i = 0; table == STATION && ici && i < sizeof CLES / sizeof *CLES; i++) {
+            if (strlen(CLES[i]) != n || strncmp(CLES[i], a, n) != 0) continue;
+            /* un tableau peut tenir sur plusieurs lignes, jusqu'au titre suivant */
+            while (e < fin && !toml_ok(a, (size_t)(e - a))) {
+                const char *s = e + 1;
+                while (s < fin && (*s == ' ' || *s == '\t')) s++;
+                const char *g = memchr(e + 1, '\n', (size_t)(fin - e - 1));
+                if ((s < fin && *s == '[') || memchr(e + 1, '=', (size_t)((g ? g : fin) - e - 1))) break;
+                e = g ? g : fin;
+            }
+            lieu_cle(l, a, (size_t)(e - a));
+        }
+        a = e < fin ? e + 1 : fin;
     }
 }
 
-/* La Station diffuse avec la copie `bonne` : le fichier refusé donne-t-il une autre position ? Vrai aussi quand il décrit
- * un récepteur sans position lisible alors que la copie en a une. */
-static bool position_autre(const ge_ds *refuse, const char *bonne)
+static void lieu_chaine(const ge_ds *t, bool lu, const char *id, lieu *l)
 {
-    ge_ds t = {0}, a = {0}, b = {0};
-    bool autre = false;
-    if (lisible(bonne, &t)) {
-        positions(refuse, &a);
-        positions(&t, &b);
-        const bool pareil = a.len == b.len && (!a.len || !memcmp(a.s, b.s, a.len));
-        const char *p = refuse->s;
-        autre = a.oom || b.oom || (!pareil && (a.len || (p && strstr(p, "[pipeline"))));
+    st_config c;
+    if (!lu) return;
+    if (!st_config_parse(t->s ? t->s : "", t->len, &c)) {
+        lieu_texte(t, id, l);
+        return;
     }
+    for (size_t k = 0; k < c.n_pipelines && !l->vue; k++) {
+        if (strcmp(c.pipelines[k].id, id) != 0) continue;
+        l->vue = true;
+        if (c.pipelines[k].has_station) lieu_lire(l, &c.pipelines[k].station);
+    }
+    st_config_free(&c);
+}
+
+static sj *lieu_json(const lieu *l)
+{
+    sj *o = sj_obj(), *e = l->pos ? sj_arr() : sj_null(), *g = l->pos ? sj_arr() : sj_null();
+    bool ok = o && e && g;
+    if (ok && l->pos) {
+        const gc_llh p = gc_ecef_to_llh((gc_ecef){l->ecef[0], l->ecef[1], l->ecef[2]});
+        const double v[3] = {p.lat, p.lon, p.h};
+        for (int k = 0; ok && k < 3; k++) ok = sj_push(e, sj_f64(l->ecef[k])) && sj_push(g, sj_f64(v[k]));
+    }
+    ok = ok && sj_set(o, "ecef", e);
+    if (ok) e = nullptr;
+    ok = ok && sj_set(o, "llh", g);
+    if (ok) g = nullptr;
+    ok = ok && sj_set(o, "antenna_height_m", l->haut ? sj_f64(l->h) : sj_null()) && sj_set(o, "antenna", l->ant[0] ? sj_str(l->ant) : sj_null());
+    if (ok) return o;
+    sj_free(o);
+    sj_free(e);
+    sj_free(g);
+    return nullptr;
+}
+
+static void lieu_relire(const sj *o, lieu *l)
+{
+    const char *s;
+    size_t n;
+    const sj *e = sj_get(o, "ecef");
+    l->pos = sj_len(e) == 3;
+    for (size_t k = 0; l->pos && k < 3; k++) l->pos = sj_as_f64(sj_at(e, k), &l->ecef[k]);
+    l->haut = sj_as_f64(sj_get(o, "antenna_height_m"), &l->h);
+    if (sj_as_str(sj_get(o, "antenna"), &s, &n) && n < sizeof l->ant) {
+        memcpy(l->ant, s, n);
+        l->ant[n] = 0;
+    }
+}
+
+/* Marque gardée à côté de station.toml : une quarantaine tient après un redémarrage, même si le fichier change encore. */
+static sj *marque_lire(const char *path)
+{
+    ge_ds p = {0}, t = {0};
+    chemin_de(&p, path, QUARANTAINE);
+    sj *o = !p.oom && lisible(p.s, &t) ? sj_parse(t.s, t.len) : nullptr;
+    ge_ds_free(&p);
     ge_ds_free(&t);
-    ge_ds_free(&a);
-    ge_ds_free(&b);
-    return autre;
+    if (o && o->kind != SJ_ARR) {
+        sj_free(o);
+        o = nullptr;
+    }
+    return o ? o : sj_arr();
+}
+
+static bool marque_ecrire(const char *path, const sj *m)
+{
+    ge_ds p = {0}, t = {0}, deja = {0};
+    chemin_de(&p, path, QUARANTAINE);
+    int r = 0;
+    if (!sj_len(m)) {
+        if (p.oom || (unlink(p.s) != 0 && errno != ENOENT)) r = p.oom ? -ENOMEM : -errno;
+    } else {
+        sj_write(&t, m);
+        if (p.oom || t.oom)
+            r = -ENOMEM;
+        else if (!(st_cf_read_external(p.s, &deja) == 0 && deja.len == t.len && !memcmp(deja.s, t.s, t.len)))
+            r = st_cf_publish(p.s, t.s, t.len, true);
+    }
+    if (r) fprintf(stderr, "WARN état de quarantaine non gardé : %s\n", strerror(-r));
+    ge_ds_free(&p);
+    ge_ds_free(&t);
+    ge_ds_free(&deja);
+    return !r;
+}
+
+static const sj *trouver(const sj *l, const char *id)
+{
+    const char *s;
+    size_t n;
+    for (size_t k = 0; k < sj_len(l); k++)
+        if (sj_as_str(sj_get(sj_at(l, k), "pipeline"), &s, &n) && n == strlen(id) && !memcmp(s, id, n)) return sj_at(l, k);
+    return nullptr;
+}
+
+static bool confirmee(const sj *m)
+{
+    bool oui;
+    return sj_as_bool(sj_get(m, "confirmed"), &oui) && oui;
+}
+
+/* Chaînes de `c` à taire d'après le fichier refusé et la marque. *liste : celles-là, pour la page ; *neuve : la marque à
+ * garder ; *doute : une position ne se lit pas dans le fichier refusé. Mémoire épuisée : faux. */
+static bool evaluer(const char *path, const ge_ds *t, bool lu, const st_config *c, sj **liste, sj **neuve, bool *doute)
+{
+    sj *m = marque_lire(path);
+    *liste = sj_arr();
+    *neuve = sj_arr();
+    *doute = false;
+    bool ok = m && *liste && *neuve;
+    for (size_t k = 0; ok && k < c->n_pipelines; k++) {
+        const st_pipeline *p = &c->pipelines[k];
+        if (!p->enabled) continue;
+        lieu ancien = {0}, nouveau = {0}, garde = {0};
+        if (p->has_station) lieu_lire(&ancien, &p->station);
+        lieu_chaine(t, lu, p->id, &nouveau);
+        const sj *x = trouver(m, p->id);
+        if (x) lieu_relire(sj_get(x, "new"), &garde);
+        const ecart r = comparer(&ancien, &nouveau);
+        bool taire = r == AUTRE && !(x && confirmee(x) && comparer(&garde, &nouveau) != AUTRE);
+        const lieu *autre = &nouveau;
+        if (!taire && x) {
+            taire = !confirmee(x); /* reste en quarantaine quoi que dise maintenant un fichier toujours refusé */
+            autre = &garde;
+        }
+        if (!taire && r == DOUTE) *doute = true;
+        if (!taire && !x) continue;
+        for (int page = 0; ok && page < 2; page++) {
+            if (page && !taire) break;
+            sj *o = sj_obj();
+            ok = o && sj_set(o, "pipeline", sj_str(p->id)) && sj_set(o, "new", lieu_json(autre));
+            if (ok && !page) ok = sj_set(o, "confirmed", sj_bool(!taire)) && sj_push(*neuve, o);
+            if (ok && page)
+                ok = sj_set(o, "old", lieu_json(&ancien)) &&
+                     sj_set(o, "distance_m", ancien.pos && autre->pos ? sj_f64(distance(&ancien, autre)) : sj_null()) && sj_push(*liste, o);
+            if (!ok) sj_free(o);
+        }
+    }
+    sj_free(m);
+    if (ok) return true;
+    sj_free(*liste);
+    sj_free(*neuve);
+    *liste = *neuve = nullptr;
+    return false;
+}
+
+/* Rien ne sort de la chaîne, vers un caster, une sortie locale ou une autre chaîne. Ses enregistrements continuent. */
+static void taire(st_config *c, const sj *liste)
+{
+    for (size_t k = 0; k < c->n_pipelines; k++) {
+        st_pipeline *p = &c->pipelines[k];
+        if (!trouver(liste, p->id)) continue;
+        p->quarantaine = true;
+        for (size_t j = 0; j < p->n_outputs; j++)
+            if (p->outputs[j].kind != ST_OUT_FILE && p->outputs[j].kind != ST_OUT_RINEX) p->outputs[j].enabled = false;
+    }
 }
 
 /* ---- démarrage ---------------------------------------------------------------------------- */
@@ -411,7 +630,12 @@ bool st_secours_charger(const char *path, const char *base, st_mode m, st_config
     if (!b.oom && stat(b.s, &st) == 0) st_config_valid_since((int64_t)st.st_mtim.tv_sec);
     ge_ds_free(&b);
     *mode = ST_SECOURS_NON;
-    if (st_mode_load(path, base, m, out, err) == ST_VALID_OK) return true;
+    if (st_mode_load(path, base, m, out, err) == ST_VALID_OK) {
+        sj *vide = sj_arr();
+        if (vide) (void)marque_ecrire(path, vide); /* fichier corrigé : plus de quarantaine */
+        sj_free(vide);
+        return true;
+    }
     ge_ds t = {0};
     bool lu = lisible(path, &t);
     expliquer(path, &t, lu, err->s ? err->s : "");
@@ -420,13 +644,16 @@ bool st_secours_charger(const char *path, const char *base, st_mode m, st_config
     if (charger_copie(path, base, m, BONNE, out)) {
         *mode = ST_SECOURS_BONNE;
         S.date = date_de(path, BONNE);
-        if (lu) {
-            acces_strict(&t, out);
-            ge_ds p = {0};
-            chemin(&p, path, BONNE);
-            S.position = p.oom || position_autre(&t, p.s);
-            ge_ds_free(&p);
+        if (lu) acces_strict(&t, out);
+        sj *marque = nullptr;
+        ok = evaluer(path, &t, lu, out, &S.quarantaine, &marque, &S.doute);
+        if (ok) {
+            (void)marque_ecrire(path, marque);
+            taire(out, S.quarantaine);
+        } else {
+            st_config_free(out);
         }
+        sj_free(marque);
     } else {
         *mode = ST_SECOURS_REPARATION;
         ok = page_seule(path, &t, lu, out);
@@ -487,6 +714,50 @@ bool st_secours_repare(const char *path, const char *base, st_mode m)
     bool ok = S.mode != ST_SECOURS_NON && st_mode_load(path, base, m, &c, &e) == ST_VALID_OK;
     if (ok) st_config_free(&c);
     ge_ds_free(&e);
+    return ok;
+}
+
+bool st_secours_position_change(const char *path)
+{
+    if (S.mode != ST_SECOURS_BONNE) return false;
+    ge_ds t = {0}, p = {0}, b = {0};
+    sj *l = nullptr, *marque = nullptr;
+    st_config c;
+    bool doute, change = false;
+    chemin(&p, path, BONNE);
+    const bool lu = lisible(path, &t);
+    if (!p.oom && lisible(p.s, &b) && st_config_parse(b.s, b.len, &c)) {
+        if (evaluer(path, &t, lu, &c, &l, &marque, &doute))
+            for (size_t k = 0; k < c.n_pipelines; k++) change |= trouver(l, c.pipelines[k].id) && !trouver(S.quarantaine, c.pipelines[k].id);
+        st_config_free(&c);
+    }
+    sj_free(l);
+    sj_free(marque);
+    ge_ds_free(&t);
+    ge_ds_free(&p);
+    ge_ds_free(&b);
+    return change;
+}
+
+bool st_secours_confirmer(const char *path, const char *id, ge_ds *err)
+{
+    if (!trouver(S.quarantaine, id)) {
+        ge_ds_cat(err, "cette chaîne n'est pas en quarantaine");
+        return false;
+    }
+    sj *m = marque_lire(path), *n = sj_arr();
+    bool ok = m && n, vue = false;
+    for (size_t k = 0; ok && k < sj_len(m); k++) {
+        sj *o = sj_clone(sj_at(m, k));
+        const bool elle = sj_at(m, k) == trouver(m, id);
+        ok = o && (!elle || sj_set(o, "confirmed", sj_bool(true))) && sj_push(n, o);
+        if (!ok) sj_free(o);
+        vue |= elle;
+    }
+    ok = ok && vue && marque_ecrire(path, n);
+    if (!ok) ge_ds_cat(err, "la confirmation n'a pas pu être gardée");
+    sj_free(m);
+    sj_free(n);
     return ok;
 }
 
@@ -554,7 +825,9 @@ sj *st_secours_json(bool detail)
         sj *c = sj_obj();
         ok = c && sj_set(c, "mode", sj_str(S.mode == ST_SECOURS_BONNE ? "derniere_bonne" : "reparation")) &&
              sj_set(c, "reason", sj_str(S.code)) && sj_set(c, "file", texte(S.fichier)) &&
-             sj_set(c, "position_differs", sj_bool(S.position)) &&
+             sj_set(c, "position_unread", sj_bool(S.doute)) &&
+             sj_set(c, "quarantine", detail && S.quarantaine ? sj_clone(S.quarantaine) : sj_arr()) &&
+             sj_set(c, "quarantined", sj_u64(sj_len(S.quarantaine))) &&
              sj_set(c, "line", S.ligne ? sj_u64(S.ligne) : sj_null()) && sj_set(c, "date_utc", texte(S.date)) &&
              sj_set(c, "key", texte(detail ? S.cle : nullptr)) && sj_set(c, "detail", texte(detail ? S.detail : nullptr)) &&
              sj_set(c, "copies", detail && S.copies ? sj_clone(S.copies) : sj_arr());
@@ -587,11 +860,23 @@ size_t st_secours_conditions(st_secours_cond out[2])
         phrase(d);
         ge_ds_cat(d, S.mode == ST_SECOURS_BONNE ? " ; la Station tourne avec sa dernière configuration bonne"
                                                 : " ; rien n'est diffusé, la page permet de remettre une copie");
-        if (S.position)
-            ge_ds_cat(d, ". Attention : la position diffusée est celle de cette ancienne configuration ; le fichier refusé en donne "
-                         "une autre, ou elle ne s'y lit pas");
-        if (!d->oom)
-            out[n++] = (st_secours_cond){"config", S.mode == ST_SECOURS_BONNE && !S.position ? "warning" : "critical", d->s};
+        for (size_t k = 0; k < sj_len(S.quarantaine); k++) {
+            const sj *o = sj_at(S.quarantaine, k);
+            const char *id;
+            size_t ni;
+            double m;
+            if (!sj_as_str(sj_get(o, "pipeline"), &id, &ni)) continue;
+            st_ds_printf(d, ". Chaîne %.*s en quarantaine, aucune correction ne sort : le fichier refusé donne une autre ", (int)ni, id);
+            if (sj_as_f64(sj_get(o, "distance_m"), &m) && m > ECART_M)
+                st_ds_printf(d, "position, à %.2f m", m);
+            else
+                ge_ds_cat(d, "antenne ou une autre hauteur");
+        }
+        if (S.doute)
+            ge_ds_cat(d, ". Attention : la position de l'antenne ne se lit pas dans le fichier refusé ; celle de cette ancienne "
+                         "configuration est diffusée");
+        const bool grave = S.mode != ST_SECOURS_BONNE || S.doute || sj_len(S.quarantaine);
+        if (!d->oom) out[n++] = (st_secours_cond){"config", grave ? "critical" : "warning", d->s};
     }
     if (S.demandee) {
         ge_ds *d = &S.texte[1];

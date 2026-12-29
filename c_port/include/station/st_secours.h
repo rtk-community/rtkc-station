@@ -5,7 +5,9 @@
  *   - elle existe et reste valable : la Station tourne avec elle et continue de diffuser ;
  *   - sinon : aucune chaîne, la page seule s'ouvre et propose les copies valables. Elle garde l'adresse et le
  *     mot de passe du fichier refusé ; s'ils ne peuvent pas être lus, elle reste sur la machine.
- * Si le fichier refusé donne une autre position que la configuration qui tourne, la page le dit et l'alerte est critique.
+ * Si le fichier refusé donne une autre position, hauteur ou antenne que la configuration qui tourne, la chaîne concernée ne
+ * diffuse plus (quarantaine, « .station.toml.quarantaine »), jusqu'à ce que le fichier soit accepté ou qu'une personne
+ * confirme l'ancienne position. Si la position ne s'y lit pas, la diffusion continue avec une alerte critique.
  * Dans les deux cas, station.toml n'est jamais réécrit sans une demande faite dans la page. */
 #ifndef ST_SECOURS_H
 #define ST_SECOURS_H
@@ -27,6 +29,10 @@ void st_secours_retenir(const char *path);
 bool st_secours_existe(const char *path);
 /* La configuration en place est de nouveau acceptée. */
 bool st_secours_repare(const char *path, const char *base, st_mode edition_mode);
+/* Le fichier, toujours refusé, donne maintenant une autre position : une chaîne de plus est à taire (relance). */
+bool st_secours_position_change(const char *path);
+/* L'ancienne position de cette chaîne est la bonne : elle diffuse de nouveau au prochain démarrage. */
+[[nodiscard]] bool st_secours_confirmer(const char *path, const char *pipeline, ge_ds *err);
 /* Remet une copie valable à la place de station.toml, gardé sous « station.toml.refusee-<date> ». */
 [[nodiscard]] bool st_secours_remettre(const char *path, const char *base, st_mode edition_mode, const char *copie, ge_ds *err);
 

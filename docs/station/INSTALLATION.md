@@ -435,9 +435,13 @@ les copies encore valables :
 Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
 canaux choisis ; sans copie utilisable, par ceux du fichier refusé quand ils peuvent être lus.
 
-**Antenne déplacée** : si le fichier refusé donne une autre position ou une autre antenne que la copie, ou si elles ne
-s'y lisent pas, la Station diffuse encore l'ancienne position. L'encadré le dit et l'alerte devient critique. Réparez
-les réglages avant de vous servir des corrections.
+**Antenne déplacée** : si le fichier refusé donne une autre position, une autre antenne ou une autre hauteur que la
+copie, à plus d'un centimètre près, le récepteur concerné passe en quarantaine. Aucune correction ne sort, ni vers les
+casters, ni vers les sorties locales, ni vers un autre récepteur qui s'en sert. Ses enregistrements et les autres
+récepteurs continuent. L'encadré montre les deux positions et une alerte critique part. La quarantaine tient après un
+redémarrage. Elle se termine quand le fichier est corrigé et accepté, quand une copie est remise, ou quand vous
+confirmez dans la page que l'antenne n'a pas bougé (« Garder l'ancienne position »). Si la position ne se lit pas dans le
+fichier refusé, la diffusion continue avec une alerte critique.
 
 Si le fichier refusé réserve la page à la machine ou lui met un mot de passe, la page en tient
 compte tout de suite. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre, avec l'adresse et le mot de

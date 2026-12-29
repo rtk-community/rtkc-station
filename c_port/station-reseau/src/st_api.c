@@ -3324,8 +3324,38 @@ static void rescue_post(ctx_t *c, st_resp *out)
     st_serde_values_free(b, 1);
 }
 
+/* POST /api/rescue/position {"pipeline": id} : l'ancienne position de cette chaîne est la bonne ; fin de sa quarantaine. */
+static void rescue_position(ctx_t *c, st_resp *out)
+{
+    static const sf_field F[] = {{"pipeline", SF_STRING, false}};
+    sf_value b[1];
+    if (!json_extract(c->r, "RescuePosition", F, 1, b, out)) return;
+    st_api *a = c->a;
+    ge_ds e = {0};
+    char *id = st_strndup(b[0].s, b[0].sn);
+    if (need_login(c, out)) {
+        /* réponse déjà donnée */
+    } else if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+        /* réponse déjà donnée */
+    } else if (!id || !st_secours_confirmer(a->config_path, id, &e)) {
+        st_write_permit_release();
+        err(out, 409, "rescue_refused", e.s ? e.s : "mémoire épuisée", false);
+    } else {
+        restart_later(a, "ancienne position confirmée depuis la page");
+        sj *o = sj_obj();
+        if (o && sj_set(o, "confirmed", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
+            json_resp(out, 202, o);
+        else
+            sj_free(o);
+    }
+    free(id);
+    ge_ds_free(&e);
+    st_serde_values_free(b, 1);
+}
+
 static const route_t ROUTES[] = {
     {"/api/rescue", nullptr, rescue_post, nullptr, "POST"},
+    {"/api/rescue/position", nullptr, rescue_position, nullptr, "POST"},
     {"/api/vigie/demarrage/masquer", nullptr, masquer_demarrage, nullptr, "POST"},
     {"/api/vigie", vigie_identity, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/access", vigie_access, nullptr, nullptr, "GET,HEAD"},

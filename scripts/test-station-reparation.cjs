@@ -5,15 +5,21 @@ const assert=require("node:assert/strict");
 const {run}=require("./test-station-vigie-avertissements.cjs");
 const copies=[{name:"derniere-bonne",date_utc:"2026-12-05T10:00:00Z",pipelines:2},{name:"station.toml.avant-reglage-x",date_utc:"2026-12-01T10:00:00Z",pipelines:1}];
 const config={mode:"derniere_bonne",reason:"reglage",file:"station.toml",line:12,date_utc:"2026-12-05T10:00:00Z",key:"<b>",detail:null,copies};
+let n=0;
 const etats={
  "normal":null,
  "derniere-bonne":{config},
- "antenne-deplacee":{config:{...config,position_differs:true}},
+ "position-illisible":{config:{...config,position_unread:true}},
+ "antenne-deplacee":{config:{...config,line:5,key:"port",quarantined:1,quarantine:[{pipeline:"toit",distance_m:900,
+  old:{ecef:[4201000,168000,4780000],llh:[47.21836412,-.61294785,87.412],antenna:"TRM59800.00 NONE",antenna_height_m:null},
+  "new":{ecef:[4201900,168000,4780000],llh:[47.22645123,-.61301422,88.034],antenna:"TRM59800.00 NONE",antenna_height_m:1.5}}]}},
  "reparation":{config:{...config,mode:"reparation",reason:"syntaxe",date_utc:null,key:null,copies:[]}},
  "page-ailleurs":{page:{asked:"0.0.0.0:8080",open:"0.0.0.0:8081",cause:"port_pris"}}
 };
 run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
  if(etats[nom])api["/api/status"].rescue=etats[nom];
+ // Comme la Station : les sorties d'une chaîne en quarantaine sont arrêtées.
+ if(nom==="antenne-deplacee")for(const o of api["/api/status"].pipelines.find(x=>x.id==="toit").outputs)if(!["file","rinex"].includes(o.kind))Object.assign(o,{state:"disabled",clients:0});
  return async(p,scope,posts)=>{
   const fr=lg==="fr",bloc=scope.locator("main > [data-secours]");
   if(nom==="normal"){assert.equal(await bloc.count(),0);return;}
@@ -24,9 +30,27 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
    dit("(un autre programme utilise déjà ce port)","(another program already uses this port)");return;}
   if(nom==="reparation"){dit("station.toml, ligne 12 : écriture incorrecte","station.toml, line 12: incorrect syntax");dit("Rien n'est diffusé","Nothing is broadcast");
    dit("Aucune copie utilisable","No usable copy");return;}
+  assert.equal(texte.includes(fr?"ne se lit pas dans le fichier":"cannot be read in the refused file"),nom==="position-illisible");
+  const q=bloc.locator("[data-quarantaine]");
+  assert.equal(await q.count(),nom==="antenne-deplacee"?1:0);
+  if(nom==="antenne-deplacee"){
+   dit("est en quarantaine : aucune correction ne sort","is in quarantine: no corrections are sent");
+   dit("à 900,00 m de celle qui était diffusée","900.00 m away from the one that was broadcast");
+   dit("47,21836412°, -0,61294785°, 87,412 m","47.21836412°, -0.61294785°, 87.412 m");
+   dit("47,22645123°","47.22645123°");dit("hauteur d'antenne 1,500 m","antenna height 1.500 m");
+   assert(!texte.includes(fr?"La diffusion continue":"Broadcasting continues"));
+   assert(await bloc.evaluate(e=>e.scrollWidth<=e.clientWidth));
+   if(process.env.CAPTURES)await p.screenshot({path:`${process.env.CAPTURES}/quarantaine-${lg}-${p.viewportSize().width}-${n=(n||0)+1}.png`});
+   await q.locator("[data-garder]").click();
+   await scope.locator("dialog [data-non]").click();assert.deepEqual(posts,[]);
+   await q.locator("[data-garder]").click();
+   if(process.env.CAPTURES)await p.screenshot({path:`${process.env.CAPTURES}/confirmer-${lg}-${p.viewportSize().width}-${n}.png`});
+   await Promise.all([p.waitForResponse(r=>r.url().endsWith("/api/rescue/position")),scope.locator("dialog [data-oui]").click()]);
+   assert.deepEqual(posts,[["/api/rescue/position",{pipeline:"toit"}]]);
+   return;
+  }
   dit("réglage inconnu ou valeur inattendue (<b>)","unknown setting or unexpected value (<b>)");
   dit("La diffusion continue","Broadcasting continues");
-  assert.equal(texte.includes(fr?"la position diffusée est celle":"the broadcast position is the one"),nom==="antenne-deplacee");
   assert.equal(await bloc.locator("[data-remettre]").count(),2);
   await bloc.locator("[data-remettre]").nth(1).click();
   await scope.locator("dialog [data-non]").click();assert.deepEqual(posts,[]);

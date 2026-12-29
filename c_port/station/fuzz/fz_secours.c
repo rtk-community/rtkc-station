@@ -14,8 +14,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
     ge_ds d = {0};
     phrase(&d);
     ge_ds_free(&d);
-    positions(&t, &d);
-    ge_ds_free(&d);
+    lieu l = {0};
+    lieu_texte(&t, "base", &l);
+    sj_free(lieu_json(&l));
     if (table_api(&t, &c)) st_config_free(&c);
     if (st_config_parse("", 0, &c)) {
         acces_strict(&t, &c);

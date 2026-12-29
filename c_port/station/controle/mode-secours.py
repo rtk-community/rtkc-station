@@ -177,29 +177,134 @@ listen = "127.0.0.1:{sortie_tcp}"
         assert bonne.read_text() == texte and (cfg.read_text() == contenu if contenu is not None else not cfg.exists())
         print(f"{nom} : diffusion gardée, cause affichée, fichier intact.")
 
-    # Antenne déplacée dans un fichier refusé : la position diffusée est l'ancienne, et c'est une alerte critique.
-    def place(x):
-        return texte.replace("[[pipeline.output]]", f"[pipeline.station]\necef = [{x}, 168000.0, 4780000.0]\n[[pipeline.output]]", 1)
+    # Antenne déplacée dans un fichier refusé : la chaîne concernée, et elle seule, ne diffuse plus.
+    marque = rep / ".station.toml.quarantaine"
+    sortie_b, sortie_c = 28102, 28103
+    X = 4201000.0, 168000.0, 4780000.0
+
+    def deux(a, b="ecef = [4202000.0, 168000.0, 4779000.0]", ant="", fin=""):
+        chaine = lambda i, o, st, plus="": (
+            f'[[pipeline]]\nid = "{i}"\n[[pipeline.input]]\nkind = "tcp"\naddress = "127.0.0.1:{rx.getsockname()[1]}"\n'
+            f'[pipeline.station]\n{st}\n[[pipeline.output]]\nkind = "tcp_server"\nlisten = "127.0.0.1:{o}"\n{plus}')
+        return (texte.split("[[pipeline]]")[0] + chaine("base", sortie_tcp, a + ("\n" + ant if ant else ""),
+                                                        '[[pipeline.output]]\nkind = "file"\ndir = "brut"\n')
+                + chaine("autre", sortie_b, b) +
+                f'[[pipeline]]\nid = "suite"\n[[pipeline.input]]\nkind = "chain"\nid = "base"\n[[pipeline.output]]\n'
+                f'kind = "tcp_server"\nlisten = "127.0.0.1:{sortie_c}"\n' + fin)
+
+    def ecef(x=X[0]):
+        return f"ecef = [{x}, {X[1]}, {X[2]}]"
+
+    def recoit(o, delai=8):
+        try:
+            with socket.create_connection(("127.0.0.1", o), timeout=delai) as s:
+                s.settimeout(delai)
+                return s.recv(1) == b"\xd3"
+        except OSError:
+            return False
 
     def alerte(p):
         return attendre(lambda: [a for a in api("monitor")[1]["alerts"] if a["key"] == "config"], 20, "alerte", p)[0]
 
-    faute = ("[api]\n", "[api]\nport = 1\n")
-    bonne.write_text(place("4201000.0"))
-    for nom, contenu, autre in (
-            ("antenne déplacée", place("4201900.0").replace(*faute), True),
-            ("antenne déplacée, écriture incorrecte", place("4201900.0").replace('name = "Essai"', 'name = "Essai'), True),
-            ("position effacée", texte.replace(*faute), True),
-            ("même position, autre forme", place(" 4201000.00 ,").replace(", ,", ",").replace(*faute), False)):
+    def etat(p, quoi, taire=False, doute=False):
+        c = prete(p)["rescue"]["config"]
+        assert c["mode"] == "derniere_bonne" and [q["pipeline"] for q in c["quarantine"]] == (["base"] if taire else []), (quoi, c)
+        assert c["position_unread"] is doute, (quoi, c)
+        a = alerte(p)
+        assert a["level"] == ("critical" if taire or doute else "warning") and ("en quarantaine" in a["message"]) is taire, (quoi, a)
+        attendre(lambda: recoit(sortie_b), 40, "autre chaîne", p)
+        if not taire:
+            attendre(lambda: recoit(sortie_tcp) and recoit(sortie_c), 40, "chaîne", p)
+        else:
+            assert not recoit(sortie_tcp) and not recoit(sortie_c), (quoi, "la chaîne diffuse encore")
+        return c
+
+    def refuse(contenu):
+        return contenu.replace("[api]\n", "[api]\nport = 1\n", 1)
+
+    saine = deux(ecef())
+    bonne.write_text(saine)
+    for quoi, contenu, taire, doute in (
+            ("même position", refuse(saine), False, False),
+            ("arrondi", refuse(deux(ecef(X[0] + .009))), False, False),
+            ("deux centimètres", refuse(deux(ecef(X[0] + .02))), True, False),
+            ("antenne déplacée", refuse(deux(ecef(X[0] + 900))), True, False),
+            ("antenne déplacée, écriture incorrecte", deux(ecef(X[0] + 900)).replace('name = "Essai"', 'name = "Essai'), True, False),
+            ("antenne déplacée, valeur refusée", deux(ecef(X[0] + 900)).replace("version = 1", "version = 2"), True, False),
+            ("sur plusieurs lignes", refuse(deux(f"ecef = [\n  {X[0] + 900}, # x\n  {X[1]},\n  {X[2]},\n]")), True, False),
+            ("autre hauteur", refuse(deux(ecef(), ant="antenna_height_m = 1.5")), True, False),
+            ("position illisible", refuse(deux("ecef = [42x, 1.0, 2.0]")), False, True),
+            ("position effacée", refuse(deux("")), False, True),
+            ("titre de chaîne abîmé", saine.replace('[[pipeline]]\nid = "autre"', '[[pipeline]\nid = "autre"'), False, True),
+            ("fichier absent", None, False, True)):
+        marque.unlink(missing_ok=True)
+        if contenu is None:
+            cfg.unlink()
+        else:
+            cfg.write_text(contenu)
+        with station() as p:
+            c = etat(p, quoi, taire, doute)
+            if quoi == "antenne déplacée":
+                q = c["quarantine"][0]
+                assert abs(q["distance_m"] - 900) < .001 and q["old"]["ecef"][0] == X[0] and q["new"]["ecef"][0] == X[0] + 900, q
+                taille = lambda: sum(f.stat().st_size for f in rep.glob("brut/**/*") if f.is_file())
+                avant = taille()
+                attendre(lambda: taille() > avant, 30, "enregistrement gardé", p)
+        assert marque.exists() is taire, quoi
+        print(f"{quoi} : {'quarantaine' if taire else 'diffusion gardée'}.")
+
+    # La même position en géographique, calculée par la Station elle-même.
+    cfg.write_text(refuse(deux(ecef(X[0] + 900))))
+    with station() as p:
+        llh = prete(p)["rescue"]["config"]["quarantine"][0]["old"]["llh"]
+    marque.unlink()
+    cfg.write_text(refuse(deux(f"llh = [{llh[0]:.9f}, {llh[1]:.9f}, {llh[2]:.4f}]")))
+    with station() as p:
+        etat(p, "géographique")
+
+    # Une autre antenne ; les mêmes noms avec des espaces différents ne comptent pas.
+    ant = lambda n: f'antenna = "{n}"'
+    bonne.write_text(deux(ecef(), ant=ant("TRM59800.00     NONE")))
+    for quoi, nom, taire in (("autre antenne", "LEIAR25.R4      NONE", True), ("même antenne", "TRM59800.00 NONE", False)):
+        marque.unlink(missing_ok=True)
+        cfg.write_text(refuse(deux(ecef(), ant=ant(nom))))
+        with station() as p:
+            etat(p, quoi, taire)
+    bonne.write_text(saine)
+
+    # Elle tient après un redémarrage, même si le fichier change ; elle se lève par une confirmation.
+    marque.unlink(missing_ok=True)
+    cfg.write_text(refuse(deux(ecef(X[0] + 900))))
+    with station() as p:
+        etat(p, "quarantaine", True)
+    for contenu in (refuse(deux(ecef(X[0] + 900))), "[station\n", refuse(saine)):
         cfg.write_text(contenu)
         with station() as p:
-            c = prete(p)["rescue"]["config"]
-            assert c["mode"] == "derniere_bonne" and c["position_differs"] is autre, (nom, c)
-            a = alerte(p)
-            assert a["level"] == ("critical" if autre else "warning") and ("position diffusée" in a["message"]) is autre, (nom, a)
+            etat(p, "après un redémarrage", True, contenu == "[station\n")  # position de l'autre chaîne illisible
+    cfg.write_text(refuse(deux(ecef(X[0] + 900))))
+    with station(76) as p:
+        prete(p)
+        assert api("rescue/position", {"pipeline": "autre"})[0] == 409
+        assert api("rescue/position", {"pipeline": "base"}) == (202, {"confirmed": True, "restart_in_s": 2})
+    with station() as p:
+        etat(p, "confirmée")
+    # Une nouvelle position dans le fichier, toujours refusé : de nouveau en quarantaine, sans aide.
+    with station(76) as p:
+        prete(p)
+        cfg.write_text(refuse(deux(ecef(X[0] + 500))))
+    with station() as p:
+        etat(p, "nouvelle position", True)
+    # Fichier accepté : plus de quarantaine, la nouvelle position sort.
+    with station(76) as p:
+        prete(p)
+        cfg.write_text(deux(ecef(X[0] + 500)))
+    with station() as p:
+        assert "rescue" not in prete(p)
+        attendre(lambda: recoit(sortie_tcp) and recoit(sortie_c), 40, "chaîne", p)
+    assert not marque.exists()
     bonne.write_text(texte)
     cfg.write_text(texte)
-    print("Antenne déplacée dans un fichier refusé : alerte critique, dite dans la page.")
+    print("Quarantaine : gardée après un redémarrage, levée par une confirmation ou un fichier accepté.")
 
     # Réparation depuis la page.
     cfg.write_text("[station\n")

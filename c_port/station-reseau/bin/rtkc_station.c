@@ -199,6 +199,8 @@ static void relire_configuration(evutil_socket_t fd, short what, void *arg)
     const reparation_t *p = arg;
     if (st_secours_repare(p->path, p->upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE))
         st_sd_exit(p->r->base, p->r->state_dir, ST_EXIT_RESTART, "station.toml de nouveau accepté");
+    else if (st_secours_position_change(p->path))
+        st_sd_exit(p->r->base, p->r->state_dir, ST_EXIT_RESTART, "station.toml refusé donne maintenant une autre position d'antenne");
 }
 
 static void garder_configuration(evutil_socket_t fd, short what, void *arg)
