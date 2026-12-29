@@ -5,6 +5,7 @@
  *   - elle existe et reste valable : la Station tourne avec elle et continue de diffuser ;
  *   - sinon : aucune chaîne, la page seule s'ouvre et propose les copies valables. Elle garde l'adresse et le
  *     mot de passe du fichier refusé ; s'ils ne peuvent pas être lus, elle reste sur la machine.
+ * Si le fichier refusé donne une autre position que la configuration qui tourne, la page le dit et l'alerte est critique.
  * Dans les deux cas, station.toml n'est jamais réécrit sans une demande faite dans la page. */
 #ifndef ST_SECOURS_H
 #define ST_SECOURS_H

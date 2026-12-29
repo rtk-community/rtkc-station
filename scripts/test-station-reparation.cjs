@@ -8,6 +8,7 @@ const config={mode:"derniere_bonne",reason:"reglage",file:"station.toml",line:12
 const etats={
  "normal":null,
  "derniere-bonne":{config},
+ "antenne-deplacee":{config:{...config,position_differs:true}},
  "reparation":{config:{...config,mode:"reparation",reason:"syntaxe",date_utc:null,key:null,copies:[]}},
  "page-ailleurs":{page:{asked:"0.0.0.0:8080",open:"0.0.0.0:8081",cause:"port_pris"}}
 };
@@ -25,6 +26,7 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
    dit("Aucune copie utilisable","No usable copy");return;}
   dit("réglage inconnu ou valeur inattendue (<b>)","unknown setting or unexpected value (<b>)");
   dit("La diffusion continue","Broadcasting continues");
+  assert.equal(texte.includes(fr?"la position diffusée est celle":"the broadcast position is the one"),nom==="antenne-deplacee");
   assert.equal(await bloc.locator("[data-remettre]").count(),2);
   await bloc.locator("[data-remettre]").nth(1).click();
   await scope.locator("dialog [data-non]").click();assert.deepEqual(posts,[]);

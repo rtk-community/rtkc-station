@@ -177,6 +177,30 @@ listen = "127.0.0.1:{sortie_tcp}"
         assert bonne.read_text() == texte and (cfg.read_text() == contenu if contenu is not None else not cfg.exists())
         print(f"{nom} : diffusion gardée, cause affichée, fichier intact.")
 
+    # Antenne déplacée dans un fichier refusé : la position diffusée est l'ancienne, et c'est une alerte critique.
+    def place(x):
+        return texte.replace("[[pipeline.output]]", f"[pipeline.station]\necef = [{x}, 168000.0, 4780000.0]\n[[pipeline.output]]", 1)
+
+    def alerte(p):
+        return attendre(lambda: [a for a in api("monitor")[1]["alerts"] if a["key"] == "config"], 20, "alerte", p)[0]
+
+    faute = ("[api]\n", "[api]\nport = 1\n")
+    bonne.write_text(place("4201000.0"))
+    for nom, contenu, autre in (
+            ("antenne déplacée", place("4201900.0").replace(*faute), True),
+            ("antenne déplacée, écriture incorrecte", place("4201900.0").replace('name = "Essai"', 'name = "Essai'), True),
+            ("position effacée", texte.replace(*faute), True),
+            ("même position, autre forme", place(" 4201000.00 ,").replace(", ,", ",").replace(*faute), False)):
+        cfg.write_text(contenu)
+        with station() as p:
+            c = prete(p)["rescue"]["config"]
+            assert c["mode"] == "derniere_bonne" and c["position_differs"] is autre, (nom, c)
+            a = alerte(p)
+            assert a["level"] == ("critical" if autre else "warning") and ("position diffusée" in a["message"]) is autre, (nom, a)
+    bonne.write_text(texte)
+    cfg.write_text(texte)
+    print("Antenne déplacée dans un fichier refusé : alerte critique, dite dans la page.")
+
     # Réparation depuis la page.
     cfg.write_text("[station\n")
     with station(76) as p:
@@ -210,6 +234,35 @@ listen = "127.0.0.1:{sortie_tcp}"
         assert not bonne.exists()
         assert api("rescue", {"copy": ancienne.name})[0] == 202
     assert cfg.read_text() == texte
+    ancienne.unlink()
+    recus, hook = [], socket.create_server(("127.0.0.1", 0))
+
+    def recevoir():
+        while True:
+            try:
+                c, _ = hook.accept()
+            except OSError:
+                return
+            with c:
+                c.settimeout(5)
+                b = b""
+                try:
+                    while b"\r\n\r\n" not in b or len(b.split(b"\r\n\r\n", 1)[1]) < int(
+                            b.lower().split(b"content-length:", 1)[1].split(b"\r\n", 1)[0]):
+                        b += c.recv(65536)
+                    c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except (OSError, IndexError):
+                    pass
+                recus.append(b.decode(errors="replace"))
+    threading.Thread(target=recevoir, daemon=True).start()
+    cfg.write_text(texte.replace("version = 1", "version = 2") +
+                   f'[notify]\nwebhook = "http://127.0.0.1:{hook.getsockname()[1]}/avis"\nquiet_s = 0\n')
+    with station() as p:
+        assert prete(p)["rescue"]["config"]["mode"] == "reparation"
+        attendre(lambda: any("rien n'est diffus" in x for x in recus), 90, "alerte reçue", p)
+    hook.close()
+    cfg.write_text(texte)
+    print("Page de réparation : l'alerte part par les canaux du fichier refusé.")
     print("Sans copie automatique : page de réparation, puis ancienne copie remise.")
 
     # Une version à l'essai rend la main au lanceur au lieu de tourner avec une autre configuration.
@@ -344,6 +397,19 @@ password_env = "PATH"
     secret.parent.mkdir(mode=0o700, exist_ok=True)
     secret.write_text("faux\n")
     secret.chmod(0o600)
+    # Table [api] perdue, abîmée ou sans adresse, avec ou sans mot de passe : jamais l'adresse d'origine.
+    ligne = f'listen = "0.0.0.0:{port}"\n'
+    for quoi, contenu in (("titre effacé", protege.replace("[api]\n", "")),
+                          ("titre effacé, sans mot de passe", ouvert.replace("[api]\n", "")),
+                          ("titre en commentaire", protege.replace("[api]", "# [api]")),
+                          ("table en commentaire", protege.replace("[api]", "# [api]").replace("user =", "# user =").replace(
+                              "listen = \"0.0.0.0", "# listen = \"0.0.0.0", 1).replace("version = 1", "version = 2")),
+                          ("autre titre", protege.replace("[api]", "[snmp]")),
+                          ("table absente", ouvert.replace("[api]\n" + ligne, "").replace("version = 1", "version = 2")),
+                          ("adresse effacée", protege.replace(ligne, "", 1).replace("version = 1", "version = 2")),
+                          ("compte effacé, mot de passe présent", ouvert.replace("version = 1", "version = 2"))):
+        cfg.write_text(contenu)
+        sur_la_machine(quoi)
     # Une copie ancienne ne dit pas à qui la page pouvait s'ouvrir.
     cfg.unlink()
     for contenu in (ouvert, protege):

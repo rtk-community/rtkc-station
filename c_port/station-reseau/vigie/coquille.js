@@ -402,6 +402,7 @@ var Vigie = (function () {
   // page, avec les copies à remettre pour une personne autorisée.
   var SECOURS = {
     fr: { aria: "Réglages à réparer", bonne: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". La diffusion continue."; },
+      position: "Attention : la position diffusée est celle de cette ancienne configuration. Le fichier refusé en donne une autre, ou elle ne s'y lit pas. Si l'antenne a bougé, réparez les réglages avant de vous servir des corrections.",
       reparation: "Aucune configuration utilisable. Rien n'est diffusé tant que les réglages ne sont pas réparés.",
       raisons: { syntaxe: "écriture incorrecte", reglage: "réglage inconnu ou valeur inattendue", valeurs: "réglages refusés", illisible: "fichier illisible (droits, lien ou carte abîmée)", absent: "fichier absent" },
       titre: function (f, l) { return f + (l ? ", ligne " + l : ""); },
@@ -413,6 +414,7 @@ var Vigie = (function () {
       causes: { port_pris: "un autre programme utilise déjà ce port", adresse_absente: "cette adresse n'existe pas sur la machine", autre: "raison dans le journal de la Station" },
       echec: "La configuration n'a pas été remise." },
     en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
+      position: "Warning: the broadcast position is the one from this older configuration. The refused file gives another one, or it cannot be read there. If the antenna has moved, repair the settings before using the corrections.",
       reparation: "No usable configuration. Nothing is broadcast until the settings are repaired.",
       raisons: { syntaxe: "incorrect syntax", reglage: "unknown setting or unexpected value", valeurs: "settings refused", illisible: "unreadable file (permissions, link or damaged card)", absent: "missing file" },
       titre: function (f, l) { return f + (l ? ", line " + l : ""); },
@@ -435,7 +437,7 @@ var Vigie = (function () {
     var c = x.config, b = "min-height:44px;padding:0 18px;border-radius:10px;font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
     if (c) {
       h += '<h2 style="margin:0;font-size:17px">' + esc(t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") + (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "")) + "</h2>" +
-        (c.detail ? p(c.detail) : "") + p(c.mode === "derniere_bonne" ? t.bonne(quand(c.date_utc, lg)) : t.reparation);
+        (c.detail ? p(c.detail) : "") + p(c.mode === "derniere_bonne" ? t.bonne(quand(c.date_utc, lg)) : t.reparation) + (c.position_differs === true ? p(t.position) : "");
       var l = Array.isArray(c.copies) ? c.copies : [];
       if (!st.logged_in) { h += '<div><a href="' + esc(connexion()) + '">' + esc(t.connexion) + "</a></div>"; }
       else if (!l.length) { h += p(t.aucune); }

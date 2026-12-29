@@ -323,10 +323,16 @@ les copies encore valables :
   redémarre dès qu'il est accepté.
 
 Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
-canaux choisis. Si le fichier refusé réserve la page à la machine ou lui met un mot de passe, la page en tient
+canaux choisis ; sans copie utilisable, par ceux du fichier refusé quand ils peuvent être lus.
+
+**Antenne déplacée** : si le fichier refusé donne une autre position ou une autre antenne que la copie, ou si elles ne
+s'y lisent pas, la Station diffuse encore l'ancienne position. L'encadré le dit et l'alerte devient critique. Réparez
+les réglages avant de vous servir des corrections.
+
+Si le fichier refusé réserve la page à la machine ou lui met un mot de passe, la page en tient
 compte tout de suite. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre, avec l'adresse et le mot de
-passe du fichier refusé. S'ils ne peuvent pas être lus (fichier absent, vide, coupé ou illisible, ou fichier du
-mot de passe disparu), la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`, et le journal le dit.
+passe du fichier refusé. S'ils ne peuvent pas être lus (fichier absent, vide, coupé ou illisible, table `[api]` ou son
+adresse absente, réglage ou fichier du mot de passe disparu), la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`, et le journal le dit.
 Depuis un autre ordinateur : `ssh -L 8080:127.0.0.1:8080 compte@station`, puis `http://127.0.0.1:8080`.
 
 Si le port de la page est déjà pris, la page s'ouvre sur le premier port libre parmi les neuf suivants (par

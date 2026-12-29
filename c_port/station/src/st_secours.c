@@ -31,7 +31,7 @@ static struct {
     sj *copies;
     char *demandee, *ouverte, *cause;
     ge_ds texte[2];
-    bool locale;
+    bool locale, position; /* position : le fichier refusé en donne une autre, ou elle ne s'y lit pas */
 } S;
 
 void st_secours_clear(void)
@@ -217,60 +217,76 @@ static void inventaire(const char *path, const char *base, st_mode m)
 }
 
 /* ---- page seule --------------------------------------------------------------------------- */
-/* Table [api] du texte : adresse de la page et mot de passe. API_ABSENTE seulement si le reste du fichier est
- * reconnu : un nom de table abîmé a pu être le sien. */
-typedef enum { API_ABSENTE, API_LUE, API_ILLISIBLE } api_lue;
-
-static bool sans_api(const char *s, size_t n)
+/* Lignes de la table `[nom]` du texte. Faux si le titre qui la ferme est abîmé : il a pu être un réglage. */
+static bool table_texte(const ge_ds *t, const char *nom, ge_ds *d)
 {
-    static const char *const TABLES[] = {"mode", "version", "station", "pipeline", "hub", "backup", "notify", "snmp"};
-    st_tv *t = st_toml_parse(s, n);
-    size_t connues = 0;
-    for (size_t i = 0; t && i < sizeof TABLES / sizeof *TABLES; i++) connues += st_tv_get(t, TABLES[i]) != nullptr;
-    bool sans = t && t->nk && connues == t->nk;
-    st_tv_free(t);
-    return sans;
-}
-
-static api_lue table_api(const ge_ds *t, st_config *out)
-{
-    ge_ds d = {0};
     const char *l = t->s ? t->s : "", *fin = l + t->len;
-    if (sans_api(l, t->len)) return API_ABSENTE;
+    const size_t k = strlen(nom);
     bool dedans = false, entiere = true;
     while (l < fin) {
         const char *f = memchr(l, '\n', (size_t)(fin - l));
         const char *e = f ? f + 1 : fin, *a = l;
         while (a < e && (*a == ' ' || *a == '\t')) a++;
         if (a < e && *a == '[') {
-            /* la ligne qui ferme la table doit être un vrai titre, pas un réglage abîmé */
             if (dedans) entiere &= toml_ok(a, (size_t)(e - a));
-            dedans = e - a >= 5 && !strncmp(a, "[api]", 5);
+            dedans = (size_t)(e - a) >= k && !strncmp(a, nom, k);
         }
-        if (dedans) ge_ds_catn(&d, l, (size_t)(e - l));
+        if (dedans) ge_ds_catn(d, l, (size_t)(e - l));
         l = e;
     }
-    api_lue r = API_ILLISIBLE;
-    if (entiere && d.len && !d.oom && st_config_parse(d.s, d.len, out)) {
-        if (st_rust_socket_addr_ok(out->listen, strlen(out->listen)))
-            r = API_LUE;
-        else
-            st_config_free(out);
-    }
-    ge_ds_free(&d);
-    return r;
+    return entiere && d->len && !d->oom;
 }
 
-/* Un mot de passe est réglé mais son fichier a disparu. */
+/* Table [api] du fichier refusé : vrai si elle se lit et donne elle-même l'adresse de la page. Perdue, abîmée ou sans
+ * adresse, elle ne dit pas à qui la page peut s'ouvrir. */
+static bool table_api(const ge_ds *t, st_config *out)
+{
+    ge_ds d = {0};
+    bool ok = false;
+    if (table_texte(t, "[api]", &d)) {
+        st_tv *v = st_toml_parse(d.s, d.len);
+        const st_tv *a = v ? st_tv_get(v, "api") : nullptr;
+        ok = a && st_tv_get(a, "listen") && st_config_parse(d.s, d.len, out);
+        st_tv_free(v);
+        if (ok && !st_rust_socket_addr_ok(out->listen, strlen(out->listen))) {
+            st_config_free(out);
+            ok = false;
+        }
+    }
+    ge_ds_free(&d);
+    return ok;
+}
+
+/* Page seule : les alertes gardent leurs canaux quand la table [notify] du fichier refusé se lit et se valide seule. */
+static void table_notify(const ge_ds *t, st_config *out)
+{
+    ge_ds d = {0}, e = {0};
+    st_config c;
+    if (table_texte(t, "[notify]", &d) && st_config_parse(d.s, d.len, &c)) {
+        if (c.has_notify && st_notify_validate(&c.notify, &e)) {
+            const st_notify_config v = out->notify;
+            const bool avait = out->has_notify;
+            out->notify = c.notify;
+            out->has_notify = true;
+            c.notify = v;
+            c.has_notify = avait;
+        }
+        st_config_free(&c);
+    }
+    ge_ds_free(&d);
+    ge_ds_free(&e);
+}
+
+/* Un mot de passe est réglé mais son fichier a disparu, ou ce fichier existe et le réglage a disparu. */
 static bool secret_perdu(const char *path, const st_config *c)
 {
     ge_ds p = {0};
     struct stat st;
-    if (!c->api_user && !c->api_password_file) return false;
+    const bool regle = c->api_user || c->api_password_file;
     const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
     if (f[0] != '/') ge_ds_catn(&p, path, (size_t)(nom_de(path) - path));
     ge_ds_cat(&p, f);
-    bool perdu = p.oom || lstat(p.s, &st) != 0;
+    bool perdu = p.oom || (lstat(p.s, &st) == 0) != regle;
     ge_ds_free(&p);
     return perdu;
 }
@@ -279,12 +295,10 @@ static bool secret_perdu(const char *path, const st_config *c)
 static bool page_seule(const char *path, const ge_ds *t, bool lu, st_config *out)
 {
     static const char LOCAL[] = "[api]\nlisten = \"127.0.0.1:8080\"\n";
-    api_lue r = lu ? table_api(t, out) : API_ILLISIBLE;
-    if (r == API_LUE) {
+    if (lu && table_api(t, out)) {
         if (!secret_perdu(path, out)) return true;
         st_config_free(out);
     }
-    if (r == API_ABSENTE) return st_config_parse("", 0, out); /* l'adresse d'origine est bien son réglage */
     S.locale = true;
     return st_config_parse(LOCAL, sizeof LOCAL - 1, out);
 }
@@ -300,7 +314,7 @@ static int portee(const char *listen)
 static void acces_strict(const ge_ds *t, st_config *out)
 {
     st_config a;
-    if (table_api(t, &a) != API_LUE) return;
+    if (!table_api(t, &a)) return;
     if ((a.api_user && !out->api_user) || portee(a.listen) < portee(out->listen)) {
         st_config v = *out;
         out->listen = a.listen;
@@ -313,6 +327,77 @@ static void acces_strict(const ge_ds *t, st_config *out)
     out->admin_without_code &= a.admin_without_code;
     out->local_without_code &= a.local_without_code;
     st_config_free(&a);
+}
+
+/* ---- position ----------------------------------------------------------------------------- */
+/* Position et antenne écrites dans le texte, dans l'ordre, sans espaces ni commentaires ; les nombres sous une seule
+ * forme. Lues sans l'aide du TOML : le fichier est refusé. */
+static bool mot(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.' || c == '+';
+}
+
+static void positions(const ge_ds *t, ge_ds *d)
+{
+    static const char *const CLES[] = {"ecef", "llh", "antenna", "antenna_height_m", "antenna_pco_l1_neu_mm"};
+    const char *l = t->s ? t->s : "", *fin = l + t->len;
+    while (l < fin) {
+        while (l < fin && (*l == ' ' || *l == '\t')) l++;
+        const char *a = l;
+        while (l < fin && mot(*l)) l++;
+        bool voulue = false;
+        for (size_t i = 0; i < sizeof CLES / sizeof *CLES; i++)
+            voulue |= strlen(CLES[i]) == (size_t)(l - a) && !strncmp(CLES[i], a, (size_t)(l - a));
+        if (voulue) ge_ds_catn(d, a, (size_t)(l - a));
+        /* valeur : jusqu'au bout de la ligne, ou du crochet ouvert */
+        for (int ouverts = 0; l < fin && (*l != '\n' || (voulue && ouverts > 0));) {
+            if (*l == '#') {
+                while (l < fin && *l != '\n') l++;
+                continue;
+            }
+            if (voulue && mot(*l)) {
+                char b[64], *q;
+                const char *m = l;
+                while (l < fin && mot(*l)) l++;
+                const size_t n = (size_t)(l - m);
+                if (n < sizeof b) {
+                    memcpy(b, m, n);
+                    b[n] = 0;
+                    const double x = strtod(b, &q);
+                    if (!*q)
+                        st_ds_printf(d, " %.6f", x);
+                    else
+                        st_ds_printf(d, " %s", b);
+                    continue;
+                }
+                ge_ds_catn(d, m, n);
+                continue;
+            }
+            ouverts += (*l == '[') - (*l == ']');
+            l++;
+        }
+        if (voulue) ge_ds_cat(d, "\n");
+        if (l < fin) l++;
+    }
+}
+
+/* La Station diffuse avec la copie `bonne` : le fichier refusé donne-t-il une autre position ? Vrai aussi quand il décrit
+ * un récepteur sans position lisible alors que la copie en a une. */
+static bool position_autre(const ge_ds *refuse, const char *bonne)
+{
+    ge_ds t = {0}, a = {0}, b = {0};
+    bool autre = false;
+    if (lisible(bonne, &t)) {
+        positions(refuse, &a);
+        positions(&t, &b);
+        const bool pareil = a.len == b.len && (!a.len || !memcmp(a.s, b.s, a.len));
+        const char *p = refuse->s;
+        autre = a.oom || b.oom || (!pareil && (a.len || (p && strstr(p, "[pipeline"))));
+    }
+    ge_ds_free(&t);
+    ge_ds_free(&a);
+    ge_ds_free(&b);
+    return autre;
 }
 
 /* ---- démarrage ---------------------------------------------------------------------------- */
@@ -335,10 +420,17 @@ bool st_secours_charger(const char *path, const char *base, st_mode m, st_config
     if (charger_copie(path, base, m, BONNE, out)) {
         *mode = ST_SECOURS_BONNE;
         S.date = date_de(path, BONNE);
-        if (lu) acces_strict(&t, out);
+        if (lu) {
+            acces_strict(&t, out);
+            ge_ds p = {0};
+            chemin(&p, path, BONNE);
+            S.position = p.oom || position_autre(&t, p.s);
+            ge_ds_free(&p);
+        }
     } else {
         *mode = ST_SECOURS_REPARATION;
         ok = page_seule(path, &t, lu, out);
+        if (ok && lu) table_notify(&t, out);
     }
     S.mode = *mode;
     ge_ds_free(&t);
@@ -462,6 +554,7 @@ sj *st_secours_json(bool detail)
         sj *c = sj_obj();
         ok = c && sj_set(c, "mode", sj_str(S.mode == ST_SECOURS_BONNE ? "derniere_bonne" : "reparation")) &&
              sj_set(c, "reason", sj_str(S.code)) && sj_set(c, "file", texte(S.fichier)) &&
+             sj_set(c, "position_differs", sj_bool(S.position)) &&
              sj_set(c, "line", S.ligne ? sj_u64(S.ligne) : sj_null()) && sj_set(c, "date_utc", texte(S.date)) &&
              sj_set(c, "key", texte(detail ? S.cle : nullptr)) && sj_set(c, "detail", texte(detail ? S.detail : nullptr)) &&
              sj_set(c, "copies", detail && S.copies ? sj_clone(S.copies) : sj_arr());
@@ -494,8 +587,11 @@ size_t st_secours_conditions(st_secours_cond out[2])
         phrase(d);
         ge_ds_cat(d, S.mode == ST_SECOURS_BONNE ? " ; la Station tourne avec sa dernière configuration bonne"
                                                 : " ; rien n'est diffusé, la page permet de remettre une copie");
+        if (S.position)
+            ge_ds_cat(d, ". Attention : la position diffusée est celle de cette ancienne configuration ; le fichier refusé en donne "
+                         "une autre, ou elle ne s'y lit pas");
         if (!d->oom)
-            out[n++] = (st_secours_cond){"config", S.mode == ST_SECOURS_BONNE ? "warning" : "critical", d->s};
+            out[n++] = (st_secours_cond){"config", S.mode == ST_SECOURS_BONNE && !S.position ? "warning" : "critical", d->s};
     }
     if (S.demandee) {
         ge_ds *d = &S.texte[1];
