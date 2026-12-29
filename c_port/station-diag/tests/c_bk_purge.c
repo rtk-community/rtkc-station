@@ -4,19 +4,22 @@
  * la purge ne touche que les archives de cette Station, l'archive contient tout ce qu'elle annonce
  * ou dit ce qui manque, un dépôt en panne n'use pas l'historique local, rien ne reste derrière un
  * échec. Dossiers jetables, faux rclone (ST_FAUX_RCLONE_SAUVEGARDE) : aucun réseau. */
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #include "sd_th.h"
 
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <sys/file.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -773,6 +776,44 @@ static void c_panne(void)
     event_base_free(w.b);
 }
 
+/* Place gardée pour le système et la Station : une archive qui l'entamerait n'est pas écrite, et c'est dit. Petit disque en
+ * mémoire, dans un espace de montage à l'essai. */
+static void c_reserve(void)
+{
+    vide();
+    fflush(stdout);
+    const pid_t f = fork();
+    if (f == 0) {
+        char m[64];
+        const unsigned u = getuid(), g = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) _exit(77);
+        static const char *const F[] = {"/proc/self/setgroups", "/proc/self/uid_map", "/proc/self/gid_map"};
+        for (int k = 0; k < 3; k++) {
+            snprintf(m, sizeof m, k ? "0 %u 1" : "deny", k == 1 ? u : g);
+            const int fd = open(F[k], O_WRONLY | O_CLOEXEC);
+            if (fd < 0 || write(fd, m, strlen(m)) < 0) _exit(77);
+            close(fd);
+        }
+        if (mount("tmpfs", ch("usb"), "tmpfs", 0, "size=40m") != 0) _exit(77);
+        const st_backup_config cfg = regle(ch("usb"), nullptr, 3);
+        /* 40 Mio : 2 Mo gardés ; il en reste 1. */
+        const int plein = open(ch("usb/plein"), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        int r = plein < 0 || posix_fallocate(plein, 0, (40 << 20) - 1000000) != 0;
+        close(plein);
+        jouer(&cfg, "Base", nullptr, 0);
+        r |= (R.ok || !strstr(R.error, "pas assez de place") || combien(ch("usb"), "rtkc-station", nullptr, 0)) << 1;
+        r |= (unlink(ch("usb/plein")) != 0) << 2;
+        jouer(&cfg, "Base", nullptr, 0);
+        r |= (!R.ok || combien(ch("usb"), EXT, nullptr, 0) != 1) << 3;
+        fflush(stdout);
+        _exit(r);
+    }
+    int r = 0;
+    C_CHECK(f > 0 && waitpid(f, &r, 0) == f && WIFEXITED(r), "sauvegarde et réserve : essai joué");
+    if (WEXITSTATUS(r) == 77) puts("sauvegarde et réserve : pas essayé (espace de montage refusé ici)");
+    else C_CHECK(WEXITSTATUS(r) == 0, "sauvegarde refusée quand elle entamerait la réserve, faite quand la place revient");
+}
+
 void c_bk_purge(void)
 {
     const char *rclone = getenv("ST_FAUX_RCLONE_SAUVEGARDE"), *tmp = getenv("TMPDIR");
@@ -803,6 +844,7 @@ void c_bk_purge(void)
         c_muets();
         c_restes();
         c_panne();
+        c_reserve();
     }
     unsetenv("STATION_RCLONE");
     unsetenv("FAUX_RCLONE_DIR");
