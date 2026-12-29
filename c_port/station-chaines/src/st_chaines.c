@@ -431,6 +431,10 @@ typedef struct out_rt {
     st_rinex_status rst;
     st_rinex_settings rs;
     char *marker;
+    /* Trames reçues pendant `presse`, pour la tâche suivante : bornées en octets, les pertes comptées. */
+    bframe **garde;
+    size_t garde_n, garde_cap, garde_octets;
+    uint64_t garde_perdues;
     bool rinex, arret, presse; /* arret : arrêt demandé à la tâche ; presse : écourté par une reprise */
     uint64_t tour; /* enregistrement repris : passage de la place à attendre (place_attendue) */
     bool en_pause; /* RINEX : en pause faute de place au dernier passage (st_place.h) */
@@ -2685,33 +2689,88 @@ static bool rinex_place(void *arg, uint64_t octets)
     return st_place_peut(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx, octets);
 }
 
+#define GARDE_MAX (16u << 20) /* plusieurs minutes d'un flux chargé */
+
+/* La file de diffusion est courte : ce qu'elle a passe ici, sans attendre la fin de la tâche qui s'arrête. */
+static void garde_prendre(out_rt *o, bsub *s)
+{
+    uint64_t lagged;
+    bframe *f;
+    while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
+        o->garde_perdues += lagged;
+        if (lagged) continue;
+        const size_t poids = f->n + sizeof *f + sizeof(bframe *);
+        if (o->garde_n == o->garde_cap) {
+            size_t cap = o->garde_cap ? 2 * o->garde_cap : 256;
+            bframe **v = realloc(o->garde, cap * sizeof *v);
+            if (v) {
+                o->garde = v;
+                o->garde_cap = cap;
+            }
+        }
+        if (o->garde_n == o->garde_cap || o->garde_octets + poids > GARDE_MAX) {
+            o->garde_perdues++;
+            bf_unref(f);
+            continue;
+        }
+        o->garde[o->garde_n++] = f;
+        o->garde_octets += poids;
+    }
+}
+
+static void rinex_trame(out_rt *o, const bframe *f)
+{
+    if (!place_prendre(o, f->n)) {
+        /* Durée de conservation toujours suivie ; le fichier du jour garde ses mesures et reprend dès que la place
+         * revient. */
+        const char *motif = st_place_motif(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
+        if (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT)) st_rinex_task_paused(o->rt, f->p, f->n);
+        return;
+    }
+    /* Aux mesures seulement : un message d'attente émis entre deux bascules ne coupe rien. */
+    bool ok = true;
+    if (f->voisine != o->voisine && st_is_observation(gc_frame_msg_type(f->p, f->n))) {
+        ok = st_rinex_task_station(o->rt, f->voisine) == 0;
+        if (ok) o->voisine = f->voisine;
+    }
+    if (st_rinex_task_frame(o->rt, f->p, f->n) != 0 || !ok) fprintf(stderr, "WARN rinex : mémoire épuisée\n");
+}
+
+/* Trames gardées données à la tâche en cours, dans l'ordre, ou rendues s'il n'y en a pas. */
+static void garde_rendre(out_rt *o)
+{
+    if (o->rt && o->garde_perdues) {
+        fprintf(stderr, "WARN %s : %llu trames perdues pendant la fin de l'arrêt précédent\n", o->st->label,
+                (unsigned long long)o->garde_perdues);
+        st_rinex_task_lagged(o->rt, o->garde_perdues);
+    }
+    for (size_t k = 0; k < o->garde_n; k++) {
+        if (o->rt) rinex_trame(o, o->garde[k]);
+        bf_unref(o->garde[k]);
+    }
+    free(o->garde);
+    o->garde = nullptr;
+    o->garde_n = o->garde_cap = o->garde_octets = 0;
+    o->garde_perdues = 0;
+}
+
 static void rinex_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
     uint64_t lagged;
     bframe *f;
-    if (o->presse || !o->rt) return; /* reprise : ces trames sont pour la tâche suivante (rinex_fini) */
+    if (o->presse) { /* reprise : ces trames sont pour la tâche suivante (rinex_fini) */
+        garde_prendre(o, s);
+        return;
+    }
+    if (!o->rt) return;
     if (place_attendue(o)) return; /* rappelé par place_done */
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
         if (lagged) {
             st_rinex_task_lagged(o->rt, lagged);
             continue;
         }
-        if (!place_prendre(o, f->n)) {
-            /* Durée de conservation toujours suivie ; le fichier du jour garde ses mesures et reprend dès que la
-             * place revient. */
-            const char *motif = st_place_motif(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
-            if (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT)) st_rinex_task_paused(o->rt, f->p, f->n);
-            bf_unref(f);
-            continue;
-        }
-        /* Aux mesures seulement : un message d'attente émis entre deux bascules ne coupe rien. */
-        bool ok = true;
-        if (f->voisine != o->voisine && st_is_observation(gc_frame_msg_type(f->p, f->n))) {
-            ok = st_rinex_task_station(o->rt, f->voisine) == 0;
-            if (ok) o->voisine = f->voisine;
-        }
-        if (st_rinex_task_frame(o->rt, f->p, f->n) != 0 || !ok) fprintf(stderr, "WARN rinex : mémoire épuisée\n");
+        rinex_trame(o, f);
         bf_unref(f);
     }
 }
@@ -2868,6 +2927,7 @@ static void rinex_fini(evutil_socket_t fd, short what, void *arg)
         return;
     }
     rinex_start(o, false);
+    garde_rendre(o);
     if (o->sub) rinex_cb(o->sub, o);
     if (o->rt && !st_output_enabled(o->o)) { /* arrêté de nouveau entre-temps */
         st_rinex_task_stop(o->rt);
@@ -3391,6 +3451,14 @@ void st_chaines_free(st_chaines *c)
         }
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
+            if (o->presse) { /* reprise pas encore commencée : ce qu'elle a reçu va dans son tampon */
+                if (o->sub) garde_prendre(o, o->sub);
+                st_rinex_task_abandon(o->rt);
+                o->rt = nullptr;
+                o->presse = false;
+                if (o->garde_n) rinex_start(o, false);
+            }
+            garde_rendre(o);
             bsub_free(o->sub);
             st_rinex_task_abandon(o->rt);
             if (o->rinex) o->st->last_error = nullptr;

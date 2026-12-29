@@ -1082,8 +1082,11 @@ struct st_rinex_task {
     bool closing;
     bool arret, suite; /* arrêt par l'utilisateur ; la liste des tampons n'est pas épuisée */
     unsigned passe;    /* arrêt : 0, fermeture ; 1, publication des tampons restés ; 2, envois au dépôt */
-    bool manque;       /* arrêt : un fichier de la passe a été remis, faute de place */
-    bool attend_place; /* arrêt : tout est refait quand elle revient (arret_refaire) */
+    bool manque;       /* arrêt : un fichier n'a pas pu s'écrire, faute de place (manque_place) */
+    bool attend_place; /* arrêt : rien n'est fini tant que ce fichier n'est pas publié (arret_refaire) */
+    uint64_t libre;    /* place libre à ce moment-là, et heure (horloge monotone) */
+    int64_t libre_ms;
+    bool refus;        /* la réserve du disque l'a refusé (ST_RINEX_SANS_PLACE) */
     bool a_envoyer;    /* un envoi au dépôt a été remis à la dernière passe (deliver_later) */
     job *debut;        /* reprise du démarrage qui finit en tâche de fond (init_envoi) */
     bool abandon; /* arrêt du programme : rien n est publié, le tampon reste pour la reprise */
@@ -1576,10 +1579,25 @@ static bool day_deleted(st_rinex_task *t, const st_rinex_candidate *c)
 /* Écriture remise, faute de place : pas la peine de recommencer à chaque tour. */
 static bool sans_place(const st_rinex_result *r) { return r->rc && r->err.s && strstr(r->err.s, ST_RINEX_SANS_PLACE); }
 
+/* Écriture arrêtée faute de place : réserve du disque, disque plein, ou quota atteint. */
+static bool manque_place(const st_rinex_result *r)
+{
+    return sans_place(r) || (r->rc && r->err.s && (strstr(r->err.s, "(os error 28)") || strstr(r->err.s, "(os error 122)")));
+}
+
+/* À l'arrêt, un fichier que la place empêche de publier garde son tampon, et l'arrêt n'est pas fini. */
+static void manque_note(st_rinex_task *t, const st_rinex_result *r)
+{
+    if (!t->arret || t->passe > 1 || !manque_place(r)) return;
+    t->manque = true;
+    t->refus = sans_place(r);
+}
+
 static void recover_delivered(void *arg, st_rinex_result *res)
 {
     recover_t *r = arg;
     bool ok = res->rc == 0;
+    manque_note(r->t, res);
     if (sans_place(res)) {
         const st_rinex_candidate *cand = &r->c[r->i];
         struct stat st;
@@ -2064,10 +2082,10 @@ static void closed_done(void *p)
         ge_ds sp = {0};
         struct stat st;
         st_rinex_spool_path(&j->cfg, j->start, &sp);
-        if (sans_place(&r)) j->t->manque = j->t->arret;
         if (sans_place(&r) && sp.s && !sp.oom && stat(sp.s, &st) == 0)
             j->t->remis += st_rinex_taille_prevue(&j->cfg, (uint64_t)st.st_size);
         ge_ds_free(&sp);
+        manque_note(j->t, &r);
         job_report(j, &r);
         note_closure(j->t, &j->tm, job_origin(j), j->start, j->started_at_ms, &r);
         ge_ds_free(&r.err);
@@ -2996,7 +3014,14 @@ static void drain(st_rinex_task *t)
     t->draining = false;
 }
 
-#define ARRET_PLACE_S 10 /* un passage de la place (ST_PLACE_PASSE_S) */
+#define ARRET_PLACE_S 10
+#define ARRET_PLACE_MAX_MS 600000
+
+static uint64_t place_libre(const st_rinex_task *t)
+{
+    struct statvfs v;
+    return statvfs(t->cfg.dir, &v) == 0 ? (uint64_t)v.f_bavail * (uint64_t)v.f_frsize : 0;
+}
 
 /* Arrêt par l'utilisateur : les tampons restés sur le disque sont publiés aussi, période en cours comprise
  * (récepteur muet depuis le démarrage : cette tâche ne l'a pas ouvert), jusqu'au bout de la liste. */
@@ -3004,16 +3029,18 @@ static void arret_passe(void *arg, bool ok)
 {
     (void)ok;
     st_rinex_task *t = arg;
-    t->manque = !t->abandon && (t->manque || (t->passe == 1 && t->remis));
     if (!t->suite) { /* passe finie */
         t->cursor = -1;
-        if (t->manque && t->passe == 1) { /* la place manque : le fichier n'est pas fermé, tout est refait quand elle revient */
+        if (t->manque && t->passe == 1 && !t->abandon) {
             t->manque = false;
             t->attend_place = true;
+            t->libre = place_libre(t);
+            t->libre_ms = st_mono_ms();
             event_add(t->tick, &(struct timeval){ARRET_PLACE_S, 0});
             return;
         }
         t->passe++;
+        t->manque = false;
     }
     if (t->abandon || t->passe > (t->a_envoyer ? 2 : 1)) {
         finish_task(t);
@@ -3023,10 +3050,13 @@ static void arret_passe(void *arg, bool ok)
     recover(t, INT64_MAX, arret_passe, t);
 }
 
-/* Nouvel essai des fichiers remis à l'arrêt, faute de place. */
+/* Arrêt retenu faute de place : tout est refait quand le disque a rendu de la place, et de temps en temps. */
 static void arret_refaire(st_rinex_task *t)
 {
-    if (!t->abandon && t->cfg.place && !t->cfg.place(t->cfg.place_arg, t->remis)) return; /* tour suivant */
+    if (!t->abandon && (t->refus ? t->cfg.place && !t->cfg.place(t->cfg.place_arg, t->remis)
+                                 : place_libre(t) < t->libre + 65536 && st_mono_ms() - t->libre_ms < ARRET_PLACE_MAX_MS))
+        return;
+    t->refus = false;
     t->attend_place = false;
     event_del(t->tick);
     if (t->abandon) {
@@ -3322,6 +3352,7 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n)
 bool st_rinex_task_retry_now(st_rinex_task *t)
 {
     if (t && t->attend_place) {
+        t->libre = 0; /* demandé : sans attendre que la place change */
         event_active(t->tick, 0, 0);
         return true;
     }

@@ -189,9 +189,9 @@ void st_rinex_task_close(st_rinex_task *t);
 /* Propre au C, enregistrement arrêté par l'utilisateur : le fichier en cours, puis tous les tampons restés sur le
  * disque, sont d'abord publiés sur place (un envoi en cours est coupé), puis envoyés au dépôt. */
 void st_rinex_task_stop(st_rinex_task *t);
-/* Arrêt demandé, fichier en cours pas encore fermé : "file", "space" s'il manque de la place pour le publier (refait dès qu'elle revient), ou "clock" si ses trames attendent l'heure sûre (la
- * tâche l'attend, et lit encore les éphémérides du flux par st_rinex_task_frame). nullptr : aucun arrêt, ou fichier
- * fermé et publié. */
+/* Arrêt demandé, fichier en cours pas encore fermé : "file" ; "space" s'il manque de la place pour le publier (nouvel
+ * essai dès qu'elle revient) ; "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
+ * éphémérides du flux par st_rinex_task_frame). nullptr : aucun arrêt, ou fichier fermé et publié. */
 const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */
 bool st_rinex_task_idle(const st_rinex_task *t);

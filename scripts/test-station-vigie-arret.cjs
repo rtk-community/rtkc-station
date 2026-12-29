@@ -118,8 +118,17 @@ async function enregistrements(nav, lg) {
   ok(true, lg + ' sans droit : connexion demandée');
   s.refus = null; s.envois = [];
   // Arrêt au clavier, puis reprise.
+  s.attend = 'file';
   await sw.nth(0).focus(); await pr.keyboard.press('Space'); await dlg.locator('[data-oui]').click();
-  await main.locator('#enr-marche [role=status]', { hasText: fr ? 'La diffusion continue' : 'Broadcasting continues' }).waitFor();
+  // Fichier en cours pas encore fermé : arrêt demandé, puis « arrêté » une fois l'état fini.
+  const message = main.locator('#enr-marche [role=status]');
+  s.attend = 'file';
+  await message.filter({ hasText: fr ? 'Arrêt demandé. La diffusion continue.' : 'Stop requested. Broadcasting continues.' }).waitFor();
+  await ligne(0).filter({ hasText: fr ? 'Arrêt en cours' : 'Stopping' }).waitFor();
+  ok(!/Enregistrement arrêté|Recording stopped/.test(await message.innerText()), lg + ' arrêt : pas dit fini avant l\'heure');
+  s.attend = null;
+  await message.filter({ hasText: fr ? 'Enregistrement arrêté. La diffusion continue.' : 'Recording stopped. Broadcasting continues.' }).waitFor();
+  ok(true, lg + ' arrêt fini : dit');
   eq(s.envois, [['/api/settings/apply', { change: { op: 'output_enable', pipeline: 'toit', index: 1, enabled: false } }]], lg + ' arrêt : ce seul changement');
   await pr.waitForFunction((l) => document.querySelector('[data-lang="' + l + '"] #enr-marche [role=switch]').getAttribute('aria-checked') === 'false', lg);
   ok(arrete.test(await ligne(0).innerText()) && !arrete.test(await ligne(1).innerText()) && !arrete.test(await ligne(2).innerText()), lg + ' arrêt : lui seul est dit arrêté');
@@ -181,6 +190,10 @@ async function reglages(nav, lg) {
   eq(await sw.count(), 2, lg + ' réglages : un interrupteur par enregistrement');
   ok((await main.locator('.save').innerText()).includes(fr ? 'Enregistrement RINEX du récepteur toit arrêté' : 'RINEX recording of receiver toit stopped'), lg + ' réglages : arrêt lisible dans le journal');
   ok((fr ? /diffusion des corrections continue, sans redémarrage/ : /Corrections keep being broadcast, with no restart/).test(await bloc.innerText()), lg + ' réglages : effet dit avant le clic');
+  // Dossier nommé seulement s'il faut distinguer deux enregistrements du même format.
+  const titres = () => sw.evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')));
+  eq(await titres(), fr ? ['Enregistrer les mesures · RINEX', 'Enregistrer les mesures · RTCM brut'] : ['Record measurements · RINEX', 'Record measurements · Raw RTCM'], lg + ' réglages : formats seuls');
+  ok((fr ? /redémarrage de la Station, nécessaire pour la plupart des réglages/ : /needed for most settings/).test(await main.locator('.ph').first().innerText()), lg + ' réglages : redémarrage pour la plupart des réglages');
   // Carte : les enregistrements en marche, puis ceux arrêtés.
   const marche = async () => (await bloc.locator('h2').first().locator('..').innerText()).replace(/\s+/g, ' ');
   ok((await marche()).includes(fr ? 'fichiers RINEX · fichiers RTCM' : 'RINEX files · RTCM files'), lg + ' réglages : les deux en marche (' + await marche() + ')');
@@ -198,10 +211,15 @@ async function reglages(nav, lg) {
   ok((await main.locator('.save').innerText()).includes(fr ? 'redémarre une fois' : 'restarts once'), lg + ' réglages : redémarrage annoncé avec un autre changement');
   await jours.fill('30'); await jours.press('Tab');
   await main.locator('[data-ra="enregistrer"]').click();
-  await main.locator('.save', { hasText: fr ? 'mesures est arrêté, la diffusion continue' : 'recording is stopped, broadcasting continues' }).waitFor();
+  await main.locator('.save', { hasText: fr ? 'arrêt de l’enregistrement demandé, la diffusion continue' : 'stop of the recording requested, broadcasting continues' }).waitFor();
   eq(s.envois, [['/api/settings/apply', { change: { op: 'output_enable', pipeline: 'toit', index: 1, enabled: false } }]], lg + ' réglages : ce seul changement');
   eq([s.sortie('toit', 0).enabled, s.sortie('toit', 2).enabled], [true, true], lg + ' réglages : caster et RTCM brut intacts');
   await ctx.close();
+  s.pipelines[0].outputs.push({ ...s.sortie('toit', 1), index: 3, dir: 'rinex-bis', enabled: true });
+  const deux = await ouvrir(nav, s, 'reglages.html', lg);
+  eq((await deux.main.locator('#enregistrement [role=switch]').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label').split(' · ').slice(1).join(' · ')))), ['RINEX · rinex-toit', fr ? 'RTCM brut' : 'Raw RTCM', 'RINEX · rinex-bis'], lg + ' réglages : dossier dit pour deux RINEX');
+  await deux.ctx.close();
+  s.pipelines[0].outputs.pop();
   // RINEX arrêté, RTCM brut en marche : la carte nomme celui qui enregistre.
   let v = await ouvrir(nav, s, 'reglages.html', lg);
   const carte = (await v.main.locator('#enregistrement h2').first().locator('..').innerText()).replace(/\s+/g, ' ');
@@ -245,20 +263,36 @@ async function fermeture(nav, lg) {
   for (const attend of ['file', 'clock', 'space']) {
     const s = station();
     s.attend = attend; s.sortie('toit', 1).enabled = false;
-    const dit = attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
+    const dit = attend === 'space' ? (fr ? /Arrêté par vous\. Plus de place : les dernières mesures sont gardées, mais pas encore publiées/ : /Stopped by you\. No room left: the latest measurements are kept, but not published yet/) : attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
       : (fr ? /Arrêté par vous\. Les dernières mesures attendent.*heure.*Laissez la Station allumée/ : /Stopped by you\. The latest measurements are waiting.*time.*Leave the Station on/);
-    const place = fr ? /Arrêté par vous\. La place manque pour publier.*dès que la place revient/ : /Stopped by you\. There is not enough room to publish.*as soon as there is room/;
     let v = await ouvrir(nav, s, 'enregistrements.html', lg);
     const ligne = await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText();
-    ok((attend === 'space' ? place : dit).test(ligne) && !PANNE.test(ligne), lg + ' enregistrements, ' + attend + ' : dit (' + ligne + ')');
+    ok(dit.test(ligne) && !PANNE.test(ligne), lg + ' enregistrements, ' + attend + ' : dit (' + ligne + ')');
     await v.ctx.close();
     v = await ouvrir(nav, s, 'reglages.html', lg);
-    ok((attend === 'space' ? place : dit).test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, ' + attend + ' : dit');
+    ok(dit.test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, ' + attend + ' : dit');
+    const entete = await v.main.locator('#enregistrement h2').first().locator('..').innerText();
+    eq((fr ? /RINEX : arrêt en cours/ : /RINEX: stopping/).test(entete), attend === 'file', lg + ' réglages, ' + attend + ' : carte d\'accord avec la ligne (' + entete.replace(/\s+/g, ' ') + ')');
     await v.ctx.close();
     v = await ouvrir(nav, s, 'etat-liaisons.html', lg);
     const t = await v.main.innerText();
     eq((t.match(fr ? /Arrêt en cours/g : /Stopping/g) || []).length, 2, lg + ' liaisons, ' + attend + ' : « arrêt en cours », tableau et détail');
     await v.ctx.close();
+  }
+}
+
+// Menu au téléphone : chaque mot entier, sur une seule ligne.
+async function menu(nav, lg) {
+  for (const largeur of [360, 390]) {
+    const { ctx, pr } = await ouvrir(nav, station(), 'enregistrements.html', lg, largeur);
+    const mots = await pr.locator('[data-lang="' + lg + '"] .tabs a').evaluateAll((l) => l.map((a) => {
+      const r = document.createRange(), b = a.getBoundingClientRect(), s = a.querySelector('span');
+      r.selectNodeContents(s);
+      const c = [...r.getClientRects()];
+      return [s.textContent, new Set(c.map((x) => Math.round(x.top))).size, c.every((x) => x.left >= b.left && x.right <= b.right)];
+    }));
+    eq(mots.filter((m) => m[1] !== 1 || !m[2]), [], lg + ' menu à ' + largeur + ' px : chaque mot entier');
+    await ctx.close();
   }
 }
 
@@ -307,7 +341,7 @@ async function accueil(nav, lg) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
-    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, accueil]) {
+    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, menu, accueil]) {
       try { await f(nav, lg); } catch (e) { echecs++; console.log('ÉCHEC ' + lg + ' ' + f.name + ' : ' + String(e.stack).split('\n').slice(0, 9).join('\n')); }
     }
   } finally { await nav.close(); }

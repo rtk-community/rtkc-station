@@ -63,6 +63,7 @@ class Relais(threading.Thread):
         super().__init__(daemon=True)
         self.amont, self.decale, self.ephemerides, self.muet, self.epoques = amont, decale, ephemerides, False, []
         self.eph = {}
+        self.remplir = 0  # éphémérides répétées à chaque époque, pour un flux chargé
         self.ecoute = socket.create_server((HOTE, 0))
         self.port = self.ecoute.getsockname()[1]
         self.client = None
@@ -108,6 +109,9 @@ class Relais(threading.Thread):
         g = f[:6] + ((ms << 10) | (mot & 0x1FF)).to_bytes(5, 'big') + f[11:-3]
         if self.envoyer(g + crc24q(g).to_bytes(3, 'big')):
             self.epoques.append((time.time(), ms))
+            if self.remplir and self.eph:
+                e = next(iter(self.eph.values()))
+                self.envoyer(e * self.remplir)
         if self.ephemerides:
             for e in self.eph.values():
                 self.envoyer(e)
@@ -174,6 +178,7 @@ class Cas:
             self.ecarts.append(quoi)
 
     def attendre(self, quoi, condition, delai=40):
+        delai *= self.o.lent if delai <= 40 else 1
         fin = time.monotonic() + delai
         while time.monotonic() < fin:
             v = condition()
@@ -221,13 +226,13 @@ class Cas:
                     vues.append(int(t.timestamp() - 315964800) % 604800 * 1000)
         return vues
 
-    def complet(self, parties, quoi, fichiers=None):
+    def complet(self, parties, quoi, fichiers=None, mini=5):
         """Toutes les époques transmises pendant les `parties` (début, fin), la dernière exceptée, et aucune en double."""
         ici, attendues = self.heures(fichiers), []
         for a, b in parties:
             attendues += [ms for t, ms in self.r.epoques if a <= t < b][:-1]
         absentes = [x for x in attendues if x not in ici]
-        self.verifier(len(attendues) >= 5 and not absentes and len(set(ici)) == len(ici),
+        self.verifier(len(attendues) >= mini and not absentes and len(set(ici)) == len(ici),
                       f'{quoi} : {len(ici)} époques, {len(absentes)} absente(s) sur {len(attendues)}'
                       + (f' : {absentes[:5]}' if absentes else ''))
 
@@ -354,27 +359,44 @@ class Cas:
         self.verifier(len(absentes) <= 2, f'gestes rapprochés : {len(absentes)} époque(s) coupée(s), aucune autre perte')
 
     def cas_place(self):
-        """Arrêt quand le disque n'a plus que sa réserve : dit, mesures gardées, puis publiées quand la place revient."""
+        """Disque plein à l'arrêt : dit, mesures gardées, puis publiées quand la place revient, même après une relance."""
         rinex, gros = os.path.join(self.d, 'rinex'), os.path.join(self.d, 'rinex', 'autre')
         os.mkdir(rinex)
         subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=40m', 'tmpfs', rinex], check=True)
+
+        def remplir():
+            f = os.open(gros, os.O_WRONLY | os.O_CREAT, 0o644)
+            try:
+                while os.write(f, b'x' * 65536):
+                    pass
+            except OSError:
+                os.close(f)
+
+        def retenu(quoi):
+            self.attendre('manque de place dit', lambda: self.sortie().get('stopping') == 'space')
+            time.sleep(12)
+            self.verifier(self.sortie()['state'] != 'disabled' and self.sortie().get('stopping') == 'space' and
+                          self.tampons() and not self.publies(), quoi + ' : pas dit fermé, mesures gardées')
         try:
             self.recepteur()
             self.reglages(False)
             self.station()
             self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
-            fs = os.statvfs(rinex)
-            with open(gros, 'wb') as f:
-                f.write(b'x' * (fs.f_bavail * fs.f_frsize - 500000))
+            fin = time.time()
+            remplir()
             t = self.regler(False)
-            self.attendre('manque de place dit', lambda: self.sortie().get('stopping') == 'space')
-            self.verifier(self.sortie()['state'] != 'disabled' and self.tampons() and not self.publies(),
-                          'arrêt sans place : pas dit fermé, mesures gardées')
+            retenu('arrêt disque plein')
+            self.s.send_signal(signal.SIGTERM)
+            self.verifier(self.s.wait(15) == 0, 'la Station s\'éteint sans attendre la place')
+            self.station()
+            retenu('relancée, disque toujours plein')
             os.unlink(gros)
             self.ferme(t, 30)
-            self.complet([(self.debut(), t)], 'place revenue : fichier publié, complet')
+            self.complet([(self.debut(), fin)], 'place revenue : fichier publié, complet')
         finally:
-            self.finir_station()
+            if self.s and self.s.poll() is None:
+                self.s.terminate()
+                self.s.wait(15)
             subprocess.run(['umount', '-l', rinex], check=False)
 
     def cas_place_reprise(self):
@@ -390,30 +412,86 @@ class Cas:
         t3 = self.ferme(self.regler(False))
         self.complet([(self.debut(), t), (t2 + 0.5, t3)], 'reprise après un long arrêt : complet')
 
-    def cas_reprise_pendant_calcul(self):
-        """Reprise alors que l'arrêt calcule encore un gros fichier en attente : les mesures reçues sont pour la suite."""
+    def gros_jour(self, mesures):
+        """Tampon d'un jour entier d'avant-hier (--taille époques, une par seconde), fait des trames 1077 de `mesures`
+        remises à l'heure de ce jour."""
+        trames, k = [], 0
+        while k + 6 <= len(mesures):
+            n = ((mesures[k + 1] & 3) << 8) + mesures[k + 2] + 6
+            f = mesures[k:k + n]
+            if len(f) == n and (f[3] << 4) + (f[4] >> 4) == 1077:
+                trames.append(f)
+            k += n
+        debut = int(time.time()) // 86400 * 86400 - 2 * 86400
+        jour = time.strftime('%Y%m%d', time.gmtime(debut))
+        tow = (debut + 18 - 315964800) % 604800 * 1000
+        # Le contrôle est linéaire : l'effet de chaque bit de l'heure est calculé une fois par longueur de trame.
+        effets = {}
+        os.makedirs(os.path.join(self.d, 'rinex', jour))
+        with open(os.path.join(self.d, 'rinex', jour, f'.spool-{debut}.rtcm'), 'wb') as sortie:
+            for e in range(self.o.taille):
+                f = trames[e % len(trames)]
+                if len(f) not in effets:
+                    effets[len(f)] = [crc24q((1 << (10 + b)).to_bytes(5, 'big') + bytes(len(f) - 14)) for b in range(30)]
+                mot = int.from_bytes(f[6:11], 'big')
+                neuf = ((tow + e * 1000) % SEMAINE) << 10 | (mot & 0x3FF)
+                crc = int.from_bytes(f[-3:], 'big')
+                for b in range(30):
+                    if (mot ^ neuf) >> (10 + b) & 1:
+                        crc ^= effets[len(f)][b]
+                sortie.write(f[:6] + neuf.to_bytes(5, 'big') + f[11:-3] + crc.to_bytes(3, 'big'))
+        return jour, tow
+
+    def reprise_pendant_calcul(self):
+        """Arrêt, puis reprise alors que le calcul d'un gros fichier en attente commence. Rend l'heure de la reprise."""
         self.recepteur()
         self.reglages(False)
+        with open(self.toml, encoding='utf-8') as f:
+            t = f.read().replace('"hourly"', '"daily"')
+        with open(self.toml, 'w', encoding='utf-8') as f:
+            f.write(t)
         self.station()
         self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
-        t = self.regler(False)
-        self.ferme(t)
-        self.regler(True)
-        self.attendre('suite commencée', lambda: self.tampons(4000))
         with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
             mesures = f.read()
-        ancien = int(time.time()) // 3600 * 3600 - 86400 * 2
-        jour = os.path.join(self.d, 'rinex', time.strftime('%Y%m%d', time.gmtime(ancien)))
-        os.mkdir(jour)
-        with open(os.path.join(jour, f'.spool-{ancien}.rtcm'), 'wb') as f:
-            f.write(mesures * (150000000 // len(mesures)))
+        self.jour, self.tow = self.gros_jour(mesures)
+        self.r.remplir = 1500  # plus que la file de diffusion en deux secondes
         self.regler(False)
-        time.sleep(0.3)
-        t = self.regler(True)
-        self.attendre('suite reprise', lambda: self.r.epoques[-1][0] > t + 12)
-        t2 = self.ferme(self.regler(False), 120)
+        time.sleep(0.4)
+        return self.regler(True)
+
+    def gros_complet(self):
+        gros = [f for f in self.publies() if self.jour in f]
+        ici = self.heures(gros)
+        self.verifier(len(gros) == 1 and ici == [(self.tow + e * 1000) % SEMAINE for e in range(self.o.taille)],
+                      f'gros fichier publié et complet : {len(ici)} époques')
+
+    def cas_reprise_pendant_calcul(self):
+        """Les mesures reçues pendant ce calcul sont pour la suite, même au-delà de la file de diffusion."""
+        t = self.reprise_pendant_calcul()
+        self.attendre('gros fichier publié', lambda: [f for f in self.publies() if self.jour in f], self.o.lent * 60)
+        duree = time.time() - t
+        self.r.remplir = 0
+        time.sleep(6)
+        t2 = self.ferme(self.regler(False), self.o.lent * 60)
+        print(f'calcul du gros fichier après la reprise : {duree:.1f} s')
+        self.gros_complet()
+        self.verifier(self.sortie()['lagged_frames'] == 0, f'aucune trame perdue ({self.sortie()["lagged_frames"]})')
         self.complet([(t + 0.5, t2)], 'reprise pendant un calcul : aucune mesure perdue', [
-            f for f in self.publies() if jour not in os.path.join(self.d, f)])
+            f for f in self.publies() if self.jour not in f])
+
+    def cas_reprise_calcul_sigterm(self):
+        """La Station s'éteint pendant ce calcul : ce que la reprise a reçu est gardé."""
+        t = self.reprise_pendant_calcul()
+        time.sleep(2.6)
+        fin = time.time()
+        self.s.send_signal(signal.SIGTERM)
+        self.verifier(self.s.wait(self.o.lent * 60) == 0, 'la Station s\'éteint')
+        self.station()
+        self.ferme(self.regler(False), self.o.lent * 60)
+        self.gros_complet()
+        self.complet([(t + 0.2, fin)], 'éteinte pendant un calcul : mesures de la reprise gardées', [
+            f for f in self.publies() if self.jour not in f], 1)
 
     def cas_depot_sigterm(self):
         self.changement_d_heure()
@@ -474,11 +552,6 @@ class Cas:
         self.ferme(t3)
         self.complet([(self.debut(), t), (t2 + 1, t3)], 'arrêt, reprise puis arrêt avant l\'heure sûre : tout est publié')
 
-    def finir_station(self):
-        if self.s and self.s.poll() is None:
-            self.s.terminate()
-            self.s.wait(15)
-
     def finir(self):
         for p in self.procs:
             if p.poll() is None:
@@ -512,12 +585,15 @@ def main():
     a.add_argument('--station', required=True)
     a.add_argument('--faux-recepteur', required=True)
     a.add_argument('--cas')
+    a.add_argument('--taille', type=int, default=86400, help='époques du gros fichier')
+    a.add_argument('--lent', type=int, default=1, help='délais multipliés (valgrind)')
     o = a.parse_args()
     if o.cas:
         return 1 if jouer(o, o.cas) else 0
     noms = [n[4:] for n in dir(Cas) if n.startswith('cas_')]
     fils = [subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), '--station', o.station,
-                              '--faux-recepteur', o.faux_recepteur, '--cas', n], stdout=subprocess.PIPE) for n in noms]
+                              '--faux-recepteur', o.faux_recepteur, '--cas', n,
+                              '--taille', str(o.taille), '--lent', str(o.lent)], stdout=subprocess.PIPE) for n in noms]
     rouges = 0
     for n, f in zip(noms, fils):
         sys.stdout.write(f.communicate()[0].decode('utf-8', 'replace'))
