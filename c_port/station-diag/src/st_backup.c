@@ -2081,8 +2081,8 @@ static void preparer(void *arg)
         avis_add(r, "identifiant des sauvegardes illisible, remplacé : les archives qui portent l'ancien ne "
                     "seront plus effacées, à retirer à la main");
     struct stat vieille;
-    if (r->resend.file && ((r->renvoi_max_s && mono_s() - r->resend.mono_s >= r->renvoi_max_s) ||
-                           lstat(r->resend.file, &vieille) != 0 || !S_ISREG(vieille.st_mode)))
+    if (r->resend.file && (mono_s() - r->resend.mono_s >= r->renvoi_max_s || lstat(r->resend.file, &vieille) != 0 ||
+                           !S_ISREG(vieille.st_mode)))
         reprise_free(&r->resend);
     if (r->resend.file) {
         /* même archive que l'essai précédent : aucune copie locale de plus, aucune place prise */
