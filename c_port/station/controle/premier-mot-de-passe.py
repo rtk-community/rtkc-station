@@ -8,6 +8,7 @@ import base64
 import json
 import re
 import runpy
+import shutil
 import subprocess
 import tempfile
 import time
@@ -192,7 +193,8 @@ def entete_seul(racine):
 
 def machine(d):
     """rtkc-station --reset-password sans terminal : la commande tire un mot de passe et l'affiche."""
-    p = subprocess.run([*O["prefixe"], O["programme"], "--reset-password", "-c", d / "station.toml"], cwd=d, capture_output=True, text=True,
+    prefixe = [shutil.which(x) or x if not i else x for i, x in enumerate(O["prefixe"])]  # le PATH est vidé ci-dessous
+    p = subprocess.run([*prefixe, O["programme"], "--reset-password", "-c", d / "station.toml"], cwd=d, capture_output=True, text=True,
                        stdin=subprocess.DEVNULL, env={"PATH": "/nonexistent", "HOME": str(d)})
     assert p.returncode == 0, p.stderr[-2000:]
     assert "docker restart" in p.stdout, p.stdout
