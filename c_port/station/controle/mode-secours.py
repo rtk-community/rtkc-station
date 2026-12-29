@@ -3,6 +3,7 @@
 répare. Récepteur simulé, tout sur 127.0.0.1. Lancer par test-mode-secours (réseau isolé)."""
 from base64 import b64encode
 from contextlib import contextmanager
+import hashlib
 import http.client
 import json
 import os
@@ -68,11 +69,31 @@ def caster(ecoute, sources):
         threading.Thread(target=source, args=(c,), daemon=True).start()
 
 
+def empreinte(mdp):
+    sel = bytes(range(16))
+    return f"pbkdf2-sha256$100000${b64encode(sel).decode()}${b64encode(hashlib.pbkdf2_hmac('sha256', mdp.encode(), sel, 100000)).decode()}\n"
+
+
+temoin = ""  # session ouverte (cookie)
+
+
+def connexion(mdp, sur=None):
+    global temoin
+    h = http.client.HTTPConnection("127.0.0.1", sur or port, timeout=30)
+    h.request("POST", "/api/login", json.dumps({"password": mdp}),
+              {"content-type": "application/json", "origin": f"http://127.0.0.1:{sur or port}"})
+    r = h.getresponse()
+    r.read()
+    h.close()
+    temoin = (r.getheader("set-cookie") or "").split(";")[0]
+    assert r.status == 200 and temoin, (r.status, journal.read_text(errors="replace")[-2000:])
+
+
 def api(route, corps=None, sur=None, hote="127.0.0.1"):
     h = http.client.HTTPConnection(hote, sur or port, timeout=30)
     try:
         h.request("GET" if corps is None else "POST", "/api/" + route, None if corps is None else json.dumps(corps),
-                  {"content-type": "application/json", "origin": f"http://127.0.0.1:{sur or port}"})
+                  {"content-type": "application/json", "origin": f"http://127.0.0.1:{sur or port}"} | ({"cookie": temoin} if temoin else {}))
         r = h.getresponse()
         return r.status, json.loads(r.read())
     finally:
@@ -372,7 +393,6 @@ listen = "127.0.0.1:{sortie_tcp}"
 
     # Une version à l'essai rend la main au lanceur au lieu de tourner avec une autre configuration.
     if not prefixe:
-        import hashlib
         (base / "bin").mkdir(mode=0o700)
         essai = base / "bin/pending.json"
         essai.write_text(json.dumps({"version": "9.9.9", "update_id": 1, "attempts": 1,
@@ -482,9 +502,15 @@ password_env = "PATH"
     print("Deuxième programme sur la même configuration : refusé, une seule source.")
 
     # Réglages de la page impossibles à lire : elle reste sur la machine.
-    def sur_la_machine(quoi):
+    def sur_la_machine(quoi, mdp=None):
+        global temoin
+        temoin = ""
         with station() as p:
             s = attendre(lambda: api("status", sur=8080)[1], 90, "page sur la machine", p)
+            if mdp:  # le mot de passe trouvé à sa place reste demandé, même sur la machine
+                assert "rescue" not in s and api("rescue", {"copy": "derniere-bonne"}, sur=8080)[0] == 401, (quoi, s)
+                connexion(mdp, 8080)
+                s = api("status", sur=8080)[1]
             assert s["rescue"]["config"]["mode"] == "reparation" and s["pipelines"] == [], (quoi, s)
             for adresse in (port, 8080):
                 try:
@@ -512,7 +538,7 @@ password_env = "PATH"
         cfg.write_text(contenu)
         sur_la_machine(quoi)
     secret.parent.mkdir(mode=0o700, exist_ok=True)
-    secret.write_text("faux\n")
+    secret.write_text(empreinte("essai-local-1"))
     secret.chmod(0o600)
     # Table [api] perdue, abîmée ou sans adresse, avec ou sans mot de passe : jamais l'adresse d'origine.
     ligne = f'listen = "0.0.0.0:{port}"\n'
@@ -526,13 +552,14 @@ password_env = "PATH"
                           ("adresse effacée", protege.replace(ligne, "", 1).replace("version = 1", "version = 2")),
                           ("compte effacé, mot de passe présent", ouvert.replace("version = 1", "version = 2"))):
         cfg.write_text(contenu)
-        sur_la_machine(quoi)
+        sur_la_machine(quoi, "essai-local-1")
     # Une copie ancienne ne dit pas à qui la page pouvait s'ouvrir.
     cfg.unlink()
     for contenu in (ouvert, protege):
         ancienne.write_text(contenu)
         ancienne.chmod(0o600)
-        sur_la_machine("fichier absent, copie ancienne")
+        sur_la_machine("fichier absent, copie ancienne", "essai-local-1")
+    temoin = ""
 
     def protegee(quoi):
         with station() as p:
@@ -550,7 +577,9 @@ password_env = "PATH"
     protegee("démarrage avec la dernière configuration bonne")
     cfg.write_text(texte.replace("version = 1", "version = 2"))
     with station() as p:
-        assert prete(p)["rescue"]["config"]["mode"] == "derniere_bonne"
+        prete(p)
+        connexion("essai-local-1")
+        assert api("status")[1]["rescue"]["config"]["mode"] == "derniere_bonne"
         try:
             api("status", hote="127.0.0.2")
         except ConnectionRefusedError:
