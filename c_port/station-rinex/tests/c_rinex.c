@@ -317,6 +317,7 @@ static void cl_logger(const char *level, const char *msg)
 
 /* Place accordée par l'essai aux gros fichiers. */
 static bool (*cl_place)(void *arg, uint64_t octets);
+static void (*cl_jours)(void *arg);
 
 typedef struct {
     char racine[512], dir[600], depot[600];
@@ -365,7 +366,7 @@ static bool cl_start(cl_env *e, const char *nom, const char *push, bool step, co
     setenv("FAUX_RCLONE_DIR", e->depot, 1);
     e->b = event_base_new();
     e->c = (st_rinex_settings){.dir = e->dir, .version = 3.04, .period = ST_RINEX_HOURLY, .interval_s = 1,
-                               .keep_days = cl_keep, .marker = "BASE00FRA", .push = push, .place = cl_place};
+                               .keep_days = cl_keep, .marker = "BASE00FRA", .push = push, .place = cl_place, .jours = cl_jours};
     e->st = (st_rinex_status){.state = "waiting_data"};
     ge_sim_config sc;
     ge_sim_config_default(&sc);
@@ -1117,15 +1118,30 @@ static void pl_regle(int refus)
     atomic_store(&pl_refus, refus);
 }
 
+/* Jours occupés, dits par la tâche dès qu'ils changent (st_place_occupe). */
+static const st_rinex_task *pl_tache;
+static unsigned pl_vus;
+static char pl_jours[2][9];
+static void pl_dire(void *arg)
+{
+    (void)arg;
+    if (!pl_tache) return;
+    (void)st_rinex_task_busy_days(pl_tache, pl_jours);
+    pl_vus += !strcmp(pl_jours[0], "20261202") || !strcmp(pl_jours[1], "20261202");
+}
+
 static void c_fichier_remis(void)
 {
+    cl_jours = pl_dire;
     cl_place = pl_place;
     pl_regle(1);
     cl_env e;
     bool ok = cl_start(&e, "cl-remis", nullptr, false, nullptr);
     cl_place = nullptr;
+    cl_jours = nullptr;
     C_CHECK(ok, "fichier remis : tâche démarrée");
     if (!e.t) return;
+    pl_tache = e.t;
     cl_feed(&e, CL_H1 - 120, CL_H1 - 1);
     cl_feed(&e, CL_H1, CL_H1 + 3);
     C_CHECK(pa_count(e.dir, ".spool-") == 2 && !pa_count(e.dir, ".rnx") && !pa_count(e.dir, ".station-"),
@@ -1144,6 +1160,8 @@ static void c_fichier_remis(void)
     cl_spin(&e, 60);
     C_CHECK(pa_count(e.dir, ".spool-") == 1 && pa_count(e.dir, "1400_01H_01S_MO.rnx") == 1 && !strcmp(e.st.state, "writing") && !e.st.last_error,
             "place revenue : fichier publié, tampon effacé");
+    C_CHECK(pl_vus >= 1 && !pl_jours[0][0] && !pl_jours[1][0], "jours occupés : dits au début du travail, puis rendus");
+    pl_tache = nullptr;
     /* Pause qui dure plus que la période : le tampon est fermé et publié, sa place est rendue. */
     cl_frames v = {0};
     cl_epochs(&e.w, CL_H1 + 4, CL_H1 + 4, &v);
