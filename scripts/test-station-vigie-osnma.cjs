@@ -70,6 +70,10 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     // ---- Réglages : connexion obligatoire.
     await fr.locator('main [role=switch]').nth(0).click();
     await fr.locator('main [data-ra=enregistrer]').click();
+    // La fenêtre du mot de passe s'ouvre ; refermée sans rien saisir, la page dit le refus.
+    await pr.locator('#sm-dlg #sm-mdp1').waitFor();
+    await pr.keyboard.press('Escape');
+    await pr.locator('#sm-dlg').waitFor({ state: 'detached' });
     await fr.locator('main [role=status]').filter({ hasText: /Connectez-vous|mot de passe de la station/ }).waitFor();
     ok(true, 'enregistrer sans connexion : refusé, la page demande le mot de passe de la Station');
     await fin();

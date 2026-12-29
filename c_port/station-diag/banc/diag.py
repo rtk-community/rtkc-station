@@ -780,6 +780,11 @@ def purge_sauvegarde(nom, cle, keep):
                 cmp(f'{titre}, purge impossible', 'purge du dépôt impossible : rclone lsf : lsf impossible',
                     fc.pop('error', None))
                 c = fc if cle == 'état après' else c[:-1] + [fc]
+            if nom == 'echec-depot' and cle == 'état après':
+                # /api/status est lu ici sans session : la page ne dit pas le nom du dépôt.
+                erreur = fc.get('error') or ''
+                cmp(f'{titre}, nom du dépôt masqué', (1, 0), (erreur.count('•••'), erreur.count('depot:')))
+                c = dict(fc, error=erreur.replace('•••', 'depot:chemin/', 1))
             return r, ramener(c)
         envoyee = nom != 'echec-depot'
         if cle == 'rclone':

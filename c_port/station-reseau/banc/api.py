@@ -511,6 +511,22 @@ def refus_sans_session(nom, quoi, r, c, cmp):
     return c, c
 
 
+COMMANDE_MACHINE = (', ou sur la machine : sudo rtkc-station --reset-password '
+                    '(avec Docker : docker exec, puis docker restart)')
+
+
+def creation_locale(nom, quoi, r, c, cmp):
+    """Même refus que le Rust ; la Station C ajoute la commande de la machine, contrôlée ici."""
+    if quoi == 'en-têtes':
+        r, c = dict(r), dict(c)
+        longueurs = [int(e.pop('content-length')[0]) for e in (r, c)]
+        cmp(f'{nom} : longueur, commande ajoutée', len(COMMANDE_MACHINE), longueurs[1] - longueurs[0])
+        return r, c
+    texte = c[1].get('error', '') if c[0] == 'json' else ''
+    cmp(f'{nom} : commande de la machine donnée', True, texte.endswith(COMMANDE_MACHINE))
+    return r, (c[0], dict(c[1], error=texte.removesuffix(COMMANDE_MACHINE))) if c[0] == 'json' else c
+
+
 def acces_local(nom, ui, brut, entetes, ancien, relais):
     """Vérifier les nouvelles clés de la Station C avant de comparer tout le reste au Rust.
     Le chemin de la liste des ports est celui du banc et jamais celui de la machine."""
@@ -630,6 +646,9 @@ class Paire:
             # La Station C refuse avant de lire le corps, réponse jamais gardée en cache ; le Rust lit d'abord.
             outils.update({q: ('refus sans session', lambda r, c, cmp, q=q: refus_sans_session(nom, q, r, c, cmp))
                            for q in ('statut', 'en-têtes', 'corps')})
+        if nom == 'setup relayé':
+            outils.update({q: ('création locale', lambda r, c, cmp, q=q: creation_locale(nom, q, r, c, cmp))
+                           for q in ('en-têtes', 'corps')})
         if sr == sc == 200 and methode == 'GET' and ui == '/api/records/check':
             fichier, brut = chemin.rsplit('/', 1)[-1], bc
             outils['corps'] = ('contrôle RINEX', lambda r, c, cmp: controle_rinex(nom, fichier, r, c, cmp))
