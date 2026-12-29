@@ -591,10 +591,12 @@ static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *
     st_ds_printf(&m, "%s depuis la page : %s%s", cause, what, vif ? "" : " ; redémarrage");
     st_notify_publish("settings", "settings", "info", m.s ? m.s : "");
     ge_ds_free(&m);
-    if (vif)
+    if (vif) {
+        st_secours_retenir(a->config_path); /* sans relance, rien d'autre ne mettrait à jour la dernière configuration bonne */
         st_write_permit_release();
-    else
+    } else {
         restart_later(a, relance);
+    }
     sj *o = sj_obj();
     if (o && sj_set(o, "applied", sj_bool(true)) && sj_set(o, "what", sj_str(what)) &&
         sj_set(o, "backup", sj_str(base_of(backup))) && sj_set(o, "restart_in_s", sj_u64(vif ? 0 : 2))) {

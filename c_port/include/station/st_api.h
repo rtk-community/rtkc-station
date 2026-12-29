@@ -31,6 +31,9 @@ typedef struct st_shared st_shared;
                                  st_edition edition, st_shared *shared);
 /* Écoute sur `listen` (« hôte:port », IPv4 ou [IPv6]) : 0, ou -1 et err. */
 [[nodiscard]] int st_api_listen(st_api *a, const char *listen, ge_ds *err);
+/* Page qui n'a pas pu s'ouvrir (échec de st_api_listen) : la diffusion continue, l'adresse demandée est
+ * réessayée toutes les dix secondes. Port déjà pris : la page s'ouvre en attendant sur l'un des neuf suivants. `cause` : voir st_secours_page. */
+void st_api_listen_secours(st_api *a, const char *listen, const char *cause, bool occupe);
 /* Arrêt du programme (propre au C) : la page n'écoute plus et ses connexions sont fermées ; l'API
  * reste utilisable par les tâches qui finissent, jusqu'à st_api_free. */
 void st_api_close(st_api *a);
@@ -118,6 +121,7 @@ typedef struct {
     /* Libère `later_arg` si la réponse est abandonnée sans que `later` soit appelée
      * (st_resp_free) ; le serveur remet `later` à nullptr avant de la libérer. */
     void (*later_free)(void *arg);
+    bool visiteur; /* demande sans session : les adresses privées s'effacent aussi d'une réponse faite plus tard */
     /* Réponse différée (appel au hub en cours) : envoyée plus tard par la couche HTTP. */
     struct st_later *deferred;
 } st_resp;

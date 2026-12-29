@@ -22,6 +22,9 @@ bool st_serial_conflict(const st_config *old, const st_config *cfg, ge_ds *err);
 [[nodiscard]] st_valid st_config_validate(const st_config *c, st_mode edition_mode, ge_ds *err);
 /* `validate_mode(mode)` (pub(crate) en Rust). */
 [[nodiscard]] st_valid st_config_validate_mode(const st_config *c, st_mode mode, ge_ds *err);
+/* Propre au C : instant déjà vécu par cette Station (secondes Unix). Une horloge repartie plus tôt compte
+ * comme cet instant pour les dates de l'historique des clés. */
+void st_config_valid_since(int64_t unix_s);
 bool st_rust_socket_addr_ok(const char *s, size_t n);
 /* `NotifyConfig::validate`, `BackupConfig::validate` (destinataires age en Bech32),
  * `backup::check_remote` (avec son message), `SnmpConfig::validate` (OID) : vrai, ou faux et err. */
