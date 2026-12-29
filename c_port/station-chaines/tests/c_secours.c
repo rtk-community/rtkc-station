@@ -607,17 +607,20 @@ static bool verifier_progression(enum situation cas)
 /* Principal figé à partir de 60 s. REPRISE : à 120 s, six époques nouvelles, puis plus rien (câble
  * débranché). ISOLEE : de même, avec une seule époque nouvelle à 300 s. DEBRANCHE : plus rien dès 120 s.
  * REPETE : la même époque est répétée jusqu'au bout. Le premier secours donne une époque toutes les
- * `pas` secondes, le second chaque seconde. Rend le nombre de bascules de l'heure, et dans `tard` celles
- * d'après la dixième minute ; la Station doit finir sur le premier secours, lent mais sain. */
+ * `pas` secondes, le second chaque seconde ; le délai de secours est de `delai` secondes. Rend le nombre de
+ * bascules de l'heure, et dans `tard` celles d'après la dixième minute ; la Station doit finir sur le
+ * premier secours, lent mais sain. */
 enum arret { REPRISE, ISOLEE, DEBRANCHE, REPETE };
-static int retour_muet(enum arret cas, int pas, int *tard)
+static int retour_muet(enum arret cas, int pas, int delai, int *tard)
 {
-    static const char toml[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=30\n"
+    static const char modele[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=%d\n"
         "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
         "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
         "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    char toml[sizeof modele + 16];
+    int lu = snprintf(toml, sizeof toml, modele, delai);
     st_config cfg;
-    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return -1;
+    if (lu < 0 || (size_t)lu >= sizeof toml || !st_config_parse(toml, (size_t)lu, &cfg)) return -1;
     int64_t sw[256];
     st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
     progression b = {0};
@@ -786,21 +789,26 @@ void c_secours(void)
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
     CHECK("principal figé depuis la connexion", verifier_progression(DEPART));
     CHECK("pas de détour par le secours en retard au retour", verifier_progression(RETOUR_TROIS));
-    int tard = -1, bascules = retour_muet(REPRISE, 10, &tard);
+    int tard = -1, bascules = retour_muet(REPRISE, 10, 30, &tard);
     CHECK("principal muet pendant le retour, secours à 10 s : pas d'aller-retour",
           bascules > 0 && bascules <= 14 && !tard);
-    bascules = retour_muet(REPRISE, 15, &tard);
+    bascules = retour_muet(REPRISE, 15, 30, &tard);
     CHECK("principal muet pendant le retour, secours à 15 s : pas d'aller-retour",
           bascules > 0 && bascules <= 10 && !tard);
     static const int cadences[] = {7, 10, 15, 20};
     for (size_t k = 0; k < sizeof cadences / sizeof *cadences; k++) {
         int pas = cadences[k];
-        bascules = retour_muet(ISOLEE, pas, &tard);
+        bascules = retour_muet(ISOLEE, pas, 30, &tard);
         CHECK("une époque isolée après le silence : pas d'aller-retour", bascules > 0 && !tard);
-        bascules = retour_muet(DEBRANCHE, pas, &tard);
+        bascules = retour_muet(DEBRANCHE, pas, 30, &tard);
         CHECK("principal figé puis débranché : pas d'aller-retour", bascules > 0 && !tard);
-        bascules = retour_muet(REPETE, pas, &tard);
+        bascules = retour_muet(REPETE, pas, 30, &tard);
         CHECK("principal figé jusqu'au bout : pas d'aller-retour", bascules > 0 && !tard);
+    }
+    static const enum arret cas[] = {ISOLEE, DEBRANCHE, REPETE};
+    for (size_t k = 0; k < sizeof cas / sizeof *cas; k++) {
+        bascules = retour_muet(cas[k], 7, 10, &tard);
+        CHECK("secours toutes les 7 s, délai d'origine : pas d'aller-retour", bascules > 0 && !tard);
     }
     CHECK("principal figé, premier secours en retard : le second prend la relève", secours_en_retard(false));
     CHECK("principal débranché, premier secours en retard : le second prend la relève", secours_en_retard(true));
