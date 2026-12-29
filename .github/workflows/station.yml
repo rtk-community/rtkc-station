@@ -4,7 +4,7 @@
 # bit près avec la Station Rust de référence, bancs sur 127.0.0.1, ASan, valgrind, fuzz, essais
 # de la référence Rust et de l'installation, licences, secrets, contrôles de publication.
 # Aucune connexion extérieure pendant les essais ; aucun secret utilisé ; droits en lecture seule.
-# Un brouillon ne lance que les contrôles courts (socle, secrets, publication, musl) : minutes d'Actions comptées.
+# Un brouillon ne lance que les contrôles courts (socle, secrets, publication) : minutes d'Actions comptées.
 name: Station
 
 on:
@@ -94,6 +94,7 @@ jobs:
   # le construit donc ici aussi, pour une seule architecture. Rien n'est publié ni gardé.
   musl:
     name: programme statique (musl, x86_64)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
