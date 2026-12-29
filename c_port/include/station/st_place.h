@@ -65,6 +65,10 @@ typedef enum { ST_PLACE_PAUSER, ST_PLACE_EFFACER } st_place_choix;
 #define ST_PLACE_RESERVE_AUTRE 512000000ull
 #define ST_PLACE_RESERVE_FICHIERS 10000u /* fichiers encore possibles sur le disque, 1 % au plus */
 #define ST_PLACE_PASSE_S 10
+/* Prévenir en jours restants : à ST_PLACE_JOURS_AVERTIR, puis à ST_PLACE_JOURS_ALERTER. */
+#define ST_PLACE_JOURS_AVERTIR 7u
+#define ST_PLACE_JOURS_ALERTER 2u
+#define ST_PLACE_JOURS_MAX 3650u /* au-delà, ou durée de conservation qui suffit : aucune limite en vue */
 
 /* Réserve d'un disque de `taille` octets ; `systeme` : celui du système. Place à retrouver pour reprendre après une pause ;
  * place à garder en effaçant les jours les plus anciens : un peu plus, pour que la pause n'arrive pas avant. */
@@ -181,6 +185,14 @@ typedef struct {
     uint64_t engage;         /* place promise aux fichiers RINEX à finir, en plus de la réserve */
     uint32_t seuil;
     uint64_t jours; /* jours (dates) effacés faute de place depuis le démarrage */
+    /* Débit mesuré sur les jours complets des sept derniers jours ; faux : pas encore de jour complet, ou heure pas sûre. */
+    bool debit_connu;
+    uint64_t par_jour;  /* octets par jour, tous enregistrements en marche de ce disque */
+    uint32_t restants;  /* jours avant la réserve (ou avant d'effacer), ce que la durée de conservation libère compris */
+    uint32_t possibles; /* jours que ce disque peut garder en tout, réserve à part */
+    uint32_t demandes;  /* plus longue durée de conservation réglée sur ce disque */
+    bool alerter;       /* `restants` au plus à ST_PLACE_JOURS_ALERTER */
+    int64_t depuis;     /* début de la pause (ms Unix) ; 0 : pas en pause, ou heure pas sûre */
     char absent[256]; /* dossier dont le disque est absent ; vide : aucun */
     char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */
     st_place_choix choix;
@@ -192,6 +204,8 @@ typedef struct {
     } prevu;
 } st_place_etat;
 void st_place_lire(const st_place *p, st_place_etat *e);
+/* Débit mesuré d'un enregistrement, et place qu'il occupe ; faux : inconnu. */
+bool st_place_debit(const st_place *p, const char *pipeline, size_t index, uint64_t *par_jour, uint64_t *octets);
 /* Alerte à montrer (texte possédé), nullptr si tout va bien ; *grave : enregistrements en pause. */
 [[nodiscard]] char *st_place_alerte(const st_place_etat *e, bool *grave);
 

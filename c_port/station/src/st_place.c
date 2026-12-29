@@ -31,6 +31,12 @@ typedef struct {
     bool note, note_systeme; /* disque noté pour ce dossier (ST_PLACE_DISQUES) */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
+    uint32_t garder;    /* keep_days */
+    bool debit_connu;   /* par_jour mesuré */
+    uint64_t par_jour, octets;
+    uint32_t *jours;    /* âge (jours) et taille de chaque jour déjà là, au dernier relevé */
+    uint64_t *tailles;
+    size_t n_jours;
     uint64_t marge;  /* octets que les enregistrements peuvent encore prendre avant le passage suivant */
     /* passage en cours */
     bool lu, traite;
@@ -49,6 +55,8 @@ struct st_place {
     st_place_opts o;
     sj *notes;  /* ST_PLACE_DISQUES */
     bool notes_neuves, accepte;
+    int64_t releve;  /* dernier relevé des débits (horloge monotone) ; INT64_MIN : jamais */
+    bool peu, tres_peu; /* moins de sept jours, moins de deux jours restants : déjà dit */
     char *base; /* dossier d'état de la Station */
     dossier *v;
     size_t n;
@@ -237,6 +245,7 @@ st_place *st_place_new(const st_config *cfg, const char *base, const st_place_op
         return nullptr;
     }
     if (o) p->o = *o;
+    p->releve = INT64_MIN;
     p->base = st_strdup(base);
     if (!p->base) goto fail;
     for (size_t i = 0; i < cfg->n_pipelines; i++) {
@@ -259,6 +268,7 @@ st_place *st_place_new(const st_config *cfg, const char *base, const st_place_op
                 st_marker_from(&m, q->id ? q->id : "", q->id ? strlen(q->id) : 0);
             v[p->n] = (dossier){.pipeline = st_strdup(q->id ? q->id : ""), .dir = st_ds_take(&d), .marker = st_ds_take(&m),
                                 .index = j, .averti = -1, .arret = !q->enabled || !st_output_enabled(s),
+                                .garder = s->keep_days,
                                 .envoi = s->kind == ST_OUT_RINEX && s->push && s->push[0],
                                 .r = {.period = s->period, .interval_s = s->interval_s, .gzip = s->gzip,
                                       .hatanaka = s->hatanaka}};
@@ -279,6 +289,8 @@ void st_place_free(st_place *p)
         free(p->v[i].pipeline);
         free(p->v[i].dir);
         free(p->v[i].marker);
+        free(p->v[i].jours);
+        free(p->v[i].tailles);
     }
     free(p->v);
     free(p->base);
@@ -575,6 +587,120 @@ static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
     return ok;
 }
 
+/* ---- Débit et jours restants ----------------------------------------------------------------- */
+/* Jour UTC (depuis 1970) d'un nom « AAAAMMJJ » valide. */
+static int64_t jour_de(const char *day)
+{
+    struct tm tm = {.tm_year = (day[0] - '0') * 1000 + (day[1] - '0') * 100 + (day[2] - '0') * 10 + day[3] - '0' - 1900,
+                    .tm_mon = (day[4] - '0') * 10 + day[5] - '0' - 1,
+                    .tm_mday = (day[6] - '0') * 10 + day[7] - '0'};
+    return (int64_t)timegm(&tm) / 86400;
+}
+
+static uint64_t jour_taille(int parent, const char *day)
+{
+    int fd = st_ad_child(parent, day);
+    DIR *r = fd >= 0 ? fdopendir(fd) : nullptr;
+    if (!r) {
+        if (fd >= 0) close(fd);
+        return 0;
+    }
+    uint64_t t = 0;
+    for (const struct dirent *e; (e = readdir(r));) {
+        struct stat st;
+        if (fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode)) t += (uint64_t)st.st_size;
+    }
+    closedir(r);
+    return t;
+}
+
+/* Jours de ce dossier, et débit : moyenne des jours complets parmi les sept derniers. Le jour en cours et le tout premier,
+ * commencé en route, ne comptent pas. */
+static void debit_relever(st_place *p, dossier *d, int64_t auj)
+{
+    uint32_t *j = nullptr;
+    uint64_t *v = nullptr, somme = 0, total = 0;
+    size_t n = 0, pleins = 0;
+    int64_t premier = INT64_MAX;
+    int fd = st_ad_open(d->dir), l = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+    DIR *r = l >= 0 ? fdopendir(l) : nullptr;
+    if (!r && l >= 0) close(l);
+    for (const struct dirent *e; r && n < 4096 && (e = readdir(r));) {
+        if (!st_ymd8_valid(e->d_name, strlen(e->d_name))) continue;
+        int64_t age = auj - jour_de(e->d_name);
+        if (age < 0 || age > 40000) continue;
+        uint64_t o = jour_taille(fd, e->d_name);
+        uint32_t *nj = realloc(j, (n + 1) * sizeof *j);
+        if (nj) j = nj;
+        uint64_t *nv = realloc(v, (n + 1) * sizeof *v);
+        if (nv) v = nv;
+        if (!nj || !nv) break;
+        if (!o) continue;
+        j[n] = (uint32_t)age;
+        v[n++] = o;
+        total += o;
+        if (auj - age < premier) premier = auj - age;
+    }
+    if (r) closedir(r);
+    if (fd >= 0) close(fd);
+    for (size_t k = 0; k < n; k++)
+        if (j[k] >= 1 && j[k] <= 7 && auj - (int64_t)j[k] != premier) somme += v[k], pleins++;
+    free(d->jours);
+    free(d->tailles);
+    d->jours = j;
+    d->tailles = v;
+    d->n_jours = n;
+    pthread_mutex_lock(&p->verrou);
+    d->debit_connu = pleins != 0;
+    d->par_jour = pleins ? somme / pleins : 0;
+    d->octets = total;
+    pthread_mutex_unlock(&p->verrou);
+}
+
+/* Jours avant que `libre` octets soient pris, au débit mesuré, en comptant ce que la durée de conservation efface chaque
+ * jour. */
+static uint32_t jours_restants(const st_place *p, uint64_t disque, uint64_t libre)
+{
+    double reste = (double)libre;
+    for (uint32_t k = 1; k <= ST_PLACE_JOURS_MAX; k++) {
+        bool stable = true;
+        for (size_t i = 0; i < p->n; i++) {
+            const dossier *d = &p->v[i];
+            if (!d->lu || d->m.disque != disque) continue;
+            reste -= (double)d->par_jour;
+            /* La purge du jour k efface le jour qui dépasse la durée ; d'abord ceux déjà là, puis ceux d'ici là. */
+            if (k > d->garder) {
+                reste += (double)d->par_jour;
+            } else {
+                stable = false;
+                for (size_t a = 0; a < d->n_jours; a++)
+                    if (d->jours[a] + k == d->garder + 1) reste += (double)d->tailles[a];
+            }
+        }
+        if (reste < 0) return k - 1;
+        if (stable) return ST_PLACE_JOURS_MAX;
+    }
+    return ST_PLACE_JOURS_MAX;
+}
+
+bool st_place_debit(const st_place *p, const char *pipeline, size_t index, uint64_t *par_jour, uint64_t *octets)
+{
+    bool r = false;
+    *par_jour = *octets = 0;
+    if (!p) return false;
+    pthread_mutex_t *v = (pthread_mutex_t *)&p->verrou;
+    pthread_mutex_lock(v);
+    for (size_t i = 0; i < p->n; i++) {
+        const dossier *d = &p->v[i];
+        if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
+        r = d->debit_connu;
+        *par_jour = d->par_jour;
+        *octets = d->octets;
+    }
+    pthread_mutex_unlock(v);
+    return r;
+}
+
 /* Ce qu'effacer doit atteindre : disque rempli à moins de `pct` et au moins `libre` octets. */
 typedef struct {
     double pct;
@@ -621,8 +747,8 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
      * était sûre, a sauté : elle dit quels jours sont anciens. */
     const st_place_reglage neuf = {.choix = e.choix, .seuil = seuil, .tour = r->tour, .choisi = r->choisi};
     const int64_t saut = now_ms - p->avant_now;
-    const bool heure = p->avant_sure && (saut < -MARQUE_ECART_MS || saut - (mono_ms - p->avant_mono) > MARQUE_ECART_MS);
-    const bool repart = p->avant.seuil && (heure || !memes(&neuf, &p->avant));
+    const bool saute = p->avant_sure && (saut < -MARQUE_ECART_MS || saut - (mono_ms - p->avant_mono) > MARQUE_ECART_MS);
+    const bool repart = p->avant.seuil && (saute || !memes(&neuf, &p->avant));
     pthread_mutex_lock(&p->verrou);
     p->avant = neuf;
     pthread_mutex_unlock(&p->verrou);
@@ -676,6 +802,12 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         d->proche = d->averti > 0;
         d->vu = d->marque = mono_ms;
     }
+    /* Débits : une fois par heure, et dès que l'heure devient sûre. */
+    const bool relever = heure_sure && (p->releve == INT64_MIN || mono_ms - p->releve >= HEURE_MS || mono_ms < p->releve);
+    if (relever) p->releve = mono_ms;
+    for (size_t i = 0; relever && i < p->n; i++)
+        if (p->v[i].lu && !p->v[i].m.manquant) debit_relever(p, &p->v[i], now_ms / 86400000);
+    bool peu = false, tres_peu = false;
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
         if (d->traite || !d->lu) continue;
@@ -702,7 +834,31 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         const uint64_t reserve = reserve_de(p, &m), reprise = st_place_reprise(reserve) + engage,
                        loin = st_place_effacement(reserve) + engage;
         const double avant = (double)seuil - (double)ST_PLACE_AVANCE;
-        proche = m.libre < engage + (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
+        /* Jours restants, si chaque enregistrement en marche qui a déjà des fichiers a un jour complet. */
+        uint64_t par_jour = 0, deja = 0;
+        uint32_t demandes = 0;
+        bool connu = true;
+        for (size_t k = i; k < p->n; k++) {
+            const dossier *x = &p->v[k];
+            if (!x->lu || x->m.disque != m.disque) continue;
+            connu = connu && (x->debit_connu || !x->n_jours);
+            par_jour += x->par_jour;
+            deja += x->octets;
+            if (x->par_jour && x->garder > demandes) demandes = x->garder;
+        }
+        connu = connu && par_jour && p->releve != INT64_MIN;
+        const uint64_t bas = effacer_oui ? loin : reserve + engage;
+        uint64_t avant_bas = m.libre > bas ? m.libre - bas : 0;
+        if (effacer_oui) { /* le seuil réglé peut arriver plus tôt */
+            const double s = ((double)seuil - m.pct) / 100.0 * (double)m.taille;
+            if (s < (double)avant_bas) avant_bas = s > 0 ? (uint64_t)s : 0;
+        }
+        const uint32_t restants = connu ? jours_restants(p, m.disque, avant_bas) : ST_PLACE_JOURS_MAX;
+        const bool court = connu && restants <= (p->peu ? ST_PLACE_JOURS_AVERTIR + 1 : ST_PLACE_JOURS_AVERTIR);
+        const bool tres_court = connu && restants <= (p->tres_peu ? ST_PLACE_JOURS_ALERTER + 1 : ST_PLACE_JOURS_ALERTER);
+        peu = peu || court;
+        tres_peu = tres_peu || tres_court;
+        proche = court || m.libre < engage + (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
                  (effacer_oui && m.pct >= (proche ? avant - 2.0 : avant));
         if (!proche || !effacer_oui) averti = 0;
         if (averti > ST_PLACE_DELAI_MS) averti = ST_PLACE_DELAI_MS;
@@ -740,6 +896,13 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             e.libre = m.libre;
             e.reserve = reserve;
             e.engage = engage;
+            e.debit_connu = connu;
+            e.par_jour = par_jour;
+            e.restants = restants;
+            e.demandes = demandes;
+            const uint64_t place = m.libre + deja > reserve ? m.libre + deja - reserve : 0;
+            e.possibles = connu && place / par_jour < ST_PLACE_JOURS_MAX ? (uint32_t)(place / par_jour) : ST_PLACE_JOURS_MAX;
+            e.alerter = tres_court;
         }
         e.connu = true;
         /* Un fichier prend des blocs entiers : la marge en tient compte. */
@@ -763,8 +926,12 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             pthread_mutex_unlock(&p->verrou);
         }
     }
+    p->peu = peu;
+    p->tres_peu = tres_peu;
     if (p->notes_neuves) notes_ecrire(p);
     pthread_mutex_lock(&p->verrou);
+    const bool pause = e.niveau == ST_PLACE_EN_PAUSE || e.niveau == ST_PLACE_ABSENT;
+    e.depuis = !pause || !heure_sure ? 0 : p->etat.depuis && !saute ? p->etat.depuis : now_ms;
     e.jours = p->etat.jours + st_place_dates(out, *n);
     memcpy(e.dernier, *n ? out[*n - 1].day : p->etat.dernier, 9);
     p->etat = e;
@@ -898,5 +1065,7 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
         st_ds_printf(&d, "disque des enregistrements bientôt plein (seuil : %u %%) : les jours les plus anciens seront effacés",
                      (unsigned)e->seuil);
     }
+    if (e->debit_connu && e->restants < ST_PLACE_JOURS_MAX && e->niveau == ST_PLACE_PROCHE)
+        st_ds_printf(&d, ". Au débit mesuré, il reste %u jour(s) avant cela", (unsigned)e->restants);
     return st_ds_take(&d);
 }

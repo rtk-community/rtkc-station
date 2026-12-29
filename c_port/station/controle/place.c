@@ -782,6 +782,87 @@ static void disque(const st_config *cfg, const char *ici)
     vider(ST_PLACE_DISQUES);
 }
 
+/* Jours restants, au débit des jours complets, avec ce que la durée de conservation efface. */
+static void jours(st_config *cfg, const char *ici)
+{
+    disques d = {.taille = 100000};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 1000};
+    st_place_etat e;
+    bool grave;
+    char jour[9];
+    st_output *s1 = cfg->pipelines[0].outputs;
+    s1[0].keep_days = s1[1].keep_days = 30;
+    vider("a1");
+    vider("a2");
+    /* Premier jour, commencé en route : débit inconnu, aucun nombre. */
+    ecrire("a1", "20261226", "10.rtcm3", 3);
+    ecrire("a1", "20261227", "00.rtcm3", 7);
+    d.autres[0] = 98000;
+    st_place *p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    size_t n = pauser(p, MIDI, 0);
+    st_place_lire(p, &e);
+    CHECK(!n && !e.debit_connu && e.niveau == ST_PLACE_PROCHE); /* proche par la place seule */
+    st_place_free(p);
+    /* 100 octets par jour complet ; le jour en cours et le premier ne comptent pas. */
+    for (unsigned k = 20; k <= 27; k++) {
+        snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+        ecrire("a1", jour, "00.rtcm3", k == 20 ? 1 : k == 27 ? 40 : 100);
+    }
+    vider("a1/20261226/10.rtcm3");
+    const struct {
+        uint64_t avant; /* octets avant la réserve */
+        uint32_t jours, garder;
+        bool proche, alerter;
+    } C[] = {{5000, 50, 60, false, false}, {5000, ST_PLACE_JOURS_MAX, 30, false, false}, {850, 8, 60, true, false}, {720, 7, 60, true, false},
+             {720, 9, 7, true, false} /* la purge rend déjà un jour sur neuf */, {290, 2, 60, true, true}, {90, 0, 60, true, true}};
+    for (size_t k = 0; k < sizeof C / sizeof *C; k++) {
+        s1[0].keep_days = C[k].garder;
+        d.autres[0] = 0;
+        const uint64_t ici_octets = contenu("a1");
+        d.autres[0] = d.taille - o.reserve - C[k].avant - ici_octets;
+        p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        n = pauser(p, MIDI, 0);
+        st_place_lire(p, &e);
+        uint64_t debit, octets;
+        bool su = st_place_debit(p, "nord", 0, &debit, &octets);
+        if (n || !e.debit_connu || e.par_jour != 100 || !su || debit != 100 || octets != ici_octets || (C[k].garder != 7 && e.restants != C[k].jours) ||
+            e.alerter != C[k].alerter) {
+            fprintf(stderr, "place : %llu octets avant la réserve, %u jours gardés : %u jours restants, %llu par jour\n",
+                    (unsigned long long)C[k].avant, (unsigned)C[k].garder, (unsigned)e.restants, (unsigned long long)e.par_jour);
+            errors++;
+        }
+        char *t = st_place_alerte(&e, &grave);
+        if (C[k].jours <= 7) CHECK(e.niveau == ST_PLACE_PROCHE && t && strstr(t, "jour(s) avant cela") && !grave);
+        free(t);
+        st_place_free(p);
+    }
+    /* Durée réglée trop longue pour ce disque : dite par le nombre de jours possibles. */
+    s1[0].keep_days = 60;
+    d.autres[0] = 100000 - 1000 - 2000 - contenu("a1");
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    st_place_lire(p, &e);
+    CHECK(!n && e.possibles == (2000 + contenu("a1")) / 100 && e.demandes == 60 && e.possibles < e.demandes);
+    /* Pas d'aller et retour autour de sept jours ; heure pas sûre : aucun nombre. */
+    d.autres[0] = 100000 - 1000 - 710 - contenu("a1");
+    n = pauser(p, MIDI, 1);
+    st_place_lire(p, &e);
+    CHECK(!n && e.restants == 7 && e.niveau == ST_PLACE_PROCHE);
+    st_place_free(p);
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    st_place_jour *v = st_place_passe(p, MIDI, 0, &ST_PLACE_REGLAGE_ORIGINE, false, &n);
+    st_place_jours_free(v, n);
+    st_place_lire(p, &e);
+    CHECK(!n && !e.debit_connu);
+    st_place_free(p);
+    vider("a1");
+    s1[0].keep_days = s1[1].keep_days = 0;
+}
+
 int main(void)
 {
     char ici[400];
@@ -958,6 +1039,7 @@ int main(void)
     nouveau_delai(&cfg, ici);
     reserve(&cfg, ici);
     disque(&cfg, ici);
+    jours(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

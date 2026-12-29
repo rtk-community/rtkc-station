@@ -323,10 +323,28 @@ async function partiel(nav) {
 }
 
 // Choix « effacer les jours les plus anciens » déjà fait : seuil lu et enregistré, confirmé s'il fait effacer tout de suite, état dit en clair.
+async function dureeLongue(nav) {
+  for (const [lg, dit] of Object.entries({ fr: ['garde 9 jours au plus', 'Enregistrer quand même'], en: ['holds 9 days at most', 'Save anyway'] })) {
+    const s = station();
+    const sorties = s.pipelines.flatMap((q) => q.outputs.map((x) => ({ pipeline: q.id, index: x.index, par_jour: q.id === 'toit' && x.kind === 'rinex' ? 675e6 : 0, octets: 1e9 })));
+    s.place = { etat: 'bien', choix: 'pause', pct: 60, seuil: 95, libre: 6.5e9 - 1e9 * sorties.length, reserve: 0, jours_effaces: 0, dernier_jour: null, par_jour: 675e6, jours_restants: null, jours_possibles: 9, jours_demandes: 7, sorties };
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg), q = bloc.locator(FEN);
+    await champ(main, 'toit', 0).fill('70');
+    await main.locator('[data-enregistrer]').click();
+    await q.locator('[data-ok]').waitFor();
+    const texte = await q.innerText();
+    eq(dit.filter((x) => !texte.includes(x)), [], lg + ', durée trop longue pour le disque : dite avant l\'envoi');
+    eq(s.envois, [], lg + ', durée trop longue : rien envoyé sans accord');
+    await ctx.close();
+  }
+}
+
 async function placeLibre(nav) {
   for (const [lg, textes] of Object.entries({
-    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', absent: 'Rien n\'est écrit à sa place' },
-    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay', absent: 'Nothing is written in its place' } })) {
+    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', absent: 'Rien n\'est écrit à sa place', inconnu: 'Débit pas encore mesuré', depuis: 'En pause depuis le 20 déc. 2026',
+      debit: ['675 Mo par jour', '20 jours d\'enregistrements au plus', 'Il reste 5 jours avant d\'effacer', '(200 jours) ne tient pas'] },
+    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay', absent: 'Nothing is written in its place', inconnu: 'Rate not measured yet', depuis: 'Paused since 20 Dec 2026',
+      debit: ['675 MB per day', '20 days of recordings at most', '5 days left before the oldest days are deleted', '(200 days) does not fit'] } })) {
     const s = station();
     s.seuil = 95; s.plein = 'effacer';
     s.place = { etat: 'proche', pct: 91.4, seuil: 95, jours_effaces: 0, dernier_jour: null };
@@ -349,6 +367,17 @@ async function placeLibre(nav) {
     await main.locator('#seuilPlace').waitFor();
     ok((await main.innerText()).includes(textes.gardes), lg + ', place libre : anciens jours gardés, dit');
     ok((await main.innerText()).includes(textes.laisses), lg + ', place libre : jours avec d\'autres fichiers gardés, dit');
+    // Débit mesuré, jours possibles et jours restants, durée qui ne tient pas, début de la pause.
+    s.place = { etat: 'proche', pct: 82, seuil: 80, jours_effaces: 0, dernier_jour: null, libre: 5e9, reserve: 1e9, par_jour: 675e6, jours_restants: 5, jours_possibles: 20, jours_demandes: 200, pause_depuis_ms: null };
+    await bloc.page().reload();
+    await main.locator('#seuilPlace').waitFor();
+    const debit = await main.innerText();
+    eq(textes.debit.filter((x) => !debit.includes(x)), [], lg + ', jours restants : débit, jours possibles et restants, durée trop longue');
+    s.place = { ...s.place, etat: 'pause', par_jour: null, jours_restants: null, jours_possibles: null, jours_demandes: 0, pause_depuis_ms: Date.UTC(2026, 11, 20, 12) };
+    await bloc.page().reload();
+    await main.locator('#seuilPlace').waitFor();
+    const depuis = await main.innerText();
+    ok(depuis.includes(textes.inconnu) && depuis.includes(textes.depuis), lg + ', jours restants : débit inconnu dit sans nombre, début de la pause');
     // Disque d'enregistrement absent : dit, et la carte seulement après confirmation.
     s.envois = [];
     s.place = { etat: 'absent', pct: 40, seuil: 80, jours_effaces: 0, dernier_jour: null, disque_absent: '/mnt/usb/rtk' };
@@ -529,7 +558,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, cartePleine, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }

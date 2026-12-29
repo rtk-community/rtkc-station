@@ -316,6 +316,11 @@ donne deux choix :
   qu'il reste moins d'une fois et demie la réserve. La page montre d'abord ce qui sera perdu (jours et taille) et demande
   une confirmation.
 
+La page montre aussi la place libre, le débit mesuré par jour et le nombre de jours que ce disque peut garder. Elle le dit
+quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par jour pendant 30 jours font 20 Go. Un
+avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte critique à la pause. Sans jour complet
+d'enregistrement, aucun nombre n'est donné.
+
 La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
 choix, un seul effacement automatique existe en plus de la durée de conservation : les mesures d'un ancien démarrage
 impossibles à dater, au-delà de 512 Mio (voir ci-dessus).

@@ -3881,6 +3881,20 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
         }
     }
     free(texte);
+    /* Deux jours ou moins : une seconde alerte, à part, pour qu'elle soit envoyée elle aussi. */
+    if (place.alerter && place.niveau == ST_PLACE_PROCHE && (v = realloc(pc, (npc + 1) * sizeof *v))) {
+        ge_ds m = {0};
+        st_ds_printf(&m, "enregistrements : il reste %u jour(s) au débit mesuré avant %s", (unsigned)place.restants,
+                     place.choix == ST_PLACE_EFFACER ? "d'effacer les jours les plus anciens" : "la mise en pause");
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements-deux-jours"), .level = "warning", .message = st_ds_take(&m)};
+        if (v[npc].key && v[npc].message) {
+            npc++;
+        } else {
+            free(v[npc].key);
+            free(v[npc].message);
+        }
+    }
     st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;

@@ -1149,7 +1149,8 @@ def vigie_c(p, o):
             comparer('Vigie : journées en cours', v['recording_days'], [])
             if v['place'] is not None:
                 comparer('Vigie : place des enregistrements', set(v['place']),
-                         {'etat', 'pct', 'libre', 'reserve', 'a_publier', 'seuil', 'jours_effaces', 'jours_laisses', 'disque_absent', 'dernier_jour', 'choix', 'prevu'})
+                         {'etat', 'pct', 'libre', 'reserve', 'a_publier', 'seuil', 'jours_effaces', 'jours_laisses', 'disque_absent', 'par_jour', 'jours_restants', 'jours_possibles', 'jours_demandes', 'pause_depuis_ms', 'sorties',
+                          'dernier_jour', 'choix', 'prevu'})
         if 'points' in v:
             comparer(f'{chemin} : aucun point pendant le banc (C)', v['points'], [])
             comparer(f'{chemin} : heures bornées (C)', v['hours'], 24 if 'hours' not in chemin else 182 * 24)

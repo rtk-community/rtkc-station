@@ -220,6 +220,28 @@ static sj *serial_inputs(const st_config *cfg, const st_pipeline_status *ps, siz
     return list;
 }
 
+/* Débit mesuré de chaque enregistrement (octets par jour complet), et place qu'il occupe ; `par_jour` null : inconnu. */
+static sj *place_sorties(const st_api *a)
+{
+    sj *l = sj_arr();
+    for (size_t i = 0; l && i < a->cfg->n_pipelines; i++)
+        for (size_t j = 0; j < a->cfg->pipelines[i].n_outputs; j++) {
+            const st_pipeline *q = &a->cfg->pipelines[i];
+            const st_output *s = &q->outputs[j];
+            if (s->kind != ST_OUT_FILE && s->kind != ST_OUT_RINEX) continue;
+            uint64_t d, n;
+            bool connu = st_place_debit(st_shared_place(a->shared), q->id ? q->id : "", j, &d, &n);
+            sj *o = sj_obj();
+            if (!o || !sj_set(o, "pipeline", sj_str(q->id ? q->id : "")) || !sj_set(o, "index", sj_u64(j)) ||
+                !sj_set(o, "par_jour", connu ? sj_u64(d) : sj_null()) || !sj_set(o, "octets", sj_u64(n)) || !sj_push(l, o)) {
+                sj_free(o);
+                sj_free(l);
+                return nullptr;
+            }
+        }
+    return l;
+}
+
 /* Place des enregistrements au dernier passage (st_place.h) ; `null` avant le premier, ou sans
  * enregistrement. */
 static sj *place_json(const st_api *a)
@@ -239,6 +261,10 @@ static sj *place_json(const st_api *a)
     if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
         sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
         sj_set(o, "jours_laisses", sj_u64(e.etrangers)) &&
+        sj_set(o, "par_jour", e.debit_connu ? sj_u64(e.par_jour) : sj_null()) &&
+        sj_set(o, "jours_restants", e.debit_connu && e.restants < ST_PLACE_JOURS_MAX ? sj_u64(e.restants) : sj_null()) &&
+        sj_set(o, "jours_possibles", e.debit_connu ? sj_u64(e.possibles) : sj_null()) && sj_set(o, "sorties", place_sorties(a)) &&
+        sj_set(o, "jours_demandes", sj_u64(e.demandes)) && sj_set(o, "pause_depuis_ms", e.depuis ? sj_i64(e.depuis) : sj_null()) &&
         sj_set(o, "disque_absent", e.absent[0] ? sj_str(e.absent) : sj_null()) &&
         sj_set(o, "dernier_jour", e.dernier[0] ? sj_str(e.dernier) : sj_null()))
         return o;
