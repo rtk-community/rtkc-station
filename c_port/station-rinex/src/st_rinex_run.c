@@ -4,8 +4,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_rinex_run.h"
 
-#include "station/st_place.h"
-
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1038,6 +1036,10 @@ struct st_rinex_task {
     bool wait_noted; /* déclaration `live` inscrite dans l'attente par cette tâche */
     /* Relecture de l'attente : aucune trame lue n'est perdue si le disque est plein. */
     bool draining;
+    bool sans_place;     /* relecture de l'attente arrêtée à la réserve du disque */
+    uint64_t perdues;    /* trames que le tampon n'a pas prises, depuis son ouverture */
+    int64_t perdues_ms;  /* dernière ligne de journal qui le dit (horloge monotone) ; 0 : aucune */
+    uint64_t remis;      /* taille prévue des fichiers remis, faute de place */
     size_t owed; /* trames lues, les dernières de l'époque (epoch_frame), que le tampon n'a pas prises */
     uint64_t drain_prev, drain_at; /* places dans l'attente : première trame de l'époque d'avant, de l'époque */
     bool drain_next;               /* l'époque est finie : la trame suivante en ouvre une autre */
@@ -1462,6 +1464,7 @@ typedef struct {
     st_rinex_candidate *c;
     size_t n, i;
     bool partial, successful;
+    uint64_t remis; /* taille prévue des fichiers remis pendant cette passe */
     int prc;
     ge_ds perr;
     st_rinex_published pub;
@@ -1497,6 +1500,7 @@ static void space_passes(st_rinex_task *t)
 static void recover_end(recover_t *r)
 {
     space_passes(r->t);
+    r->t->remis = r->remis;
     st_rinex_candidates_free(r->c, r->n);
     ge_ds_free(&r->ierr);
     bool ok = r->successful;
@@ -1538,10 +1542,20 @@ static bool day_deleted(st_rinex_task *t, const st_rinex_candidate *c)
     return true;
 }
 
+/* Écriture remise, faute de place : pas la peine de recommencer à chaque tour. */
+static bool sans_place(const st_rinex_result *r) { return r->rc && r->err.s && strstr(r->err.s, ST_RINEX_SANS_PLACE); }
+
 static void recover_delivered(void *arg, st_rinex_result *res)
 {
     recover_t *r = arg;
     bool ok = res->rc == 0;
+    if (sans_place(res)) {
+        const st_rinex_candidate *cand = &r->c[r->i];
+        struct stat st;
+        r->t->pass_failed = true;
+        if (fstatat(cand->directory, cand->name, &st, AT_SYMLINK_NOFOLLOW) == 0)
+            r->remis += st_rinex_taille_prevue(&r->cfg, (uint64_t)st.st_size);
+    }
     if (!ok && day_deleted(r->t, &r->c[r->i])) {
         r->i++;
         recover_next(r);
@@ -1729,10 +1743,11 @@ static void final_step(st_rinex_task *t);
 
 /* ---- Purge (propre au C : jours jamais envoyés, place) ------------------------------------- */
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
- * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand la réserve
- * du disque (st_place.h) est proche, les plus anciens sont effacés un par un, et le
+ * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand le disque
+ * est rempli à 97 % (seuil de l'alerte « disque plein »), les plus anciens sont effacés un par un, et le
  * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés ici :
- * la place de tous les enregistrements d'un disque est tenue par st_place.c.
+ * la place de tous les enregistrements d'un disque est tenue par st_place.c. Dans la Station, même ces jours-là ne partent,
+ * faute de place, qu'avec le choix de l'administrateur : son `low_space` rend toujours faux.
  * Un dépôt qui ne répond pas peut tenir un envoi une demi-heure : la purge n'attend pas la fin de la
  * passe, elle laisse seulement de côté les jours sur lesquels la tâche de fond travaille. */
 static bool low_space_default(void *arg, const char *dir)
@@ -1740,9 +1755,8 @@ static bool low_space_default(void *arg, const char *dir)
     (void)arg;
     struct statvfs v;
     if (statvfs(dir, &v) != 0) return false;
-    /* Même réserve que st_place.c : la place est faite avant que les enregistrements se mettent en pause. */
-    uint64_t all = (uint64_t)(v.f_blocks - v.f_bfree + v.f_bavail) * (uint64_t)v.f_frsize;
-    return all && (uint64_t)v.f_bavail * (uint64_t)v.f_frsize < st_place_reprise(st_place_reserve(all));
+    double used = (double)v.f_blocks - (double)v.f_bfree, all = used + (double)v.f_bavail;
+    return all > 0.0 && used >= 0.97 * all;
 }
 
 static bool low_space(const st_rinex_task *t)
@@ -1773,6 +1787,14 @@ static void busy_days(const st_rinex_task *t, char job[16], char recovered[16])
     job[0] = recovered[0] = 0;
     if (t->busy) day_name(t->busy->start, job);
     if (t->recovering) day_name(t->recovered, recovered);
+}
+
+uint64_t st_rinex_task_a_publier(const st_rinex_task *t)
+{
+    struct stat st;
+    uint64_t tampon = t->spool >= 0 && fstat(t->spool, &st) == 0 ? (uint64_t)st.st_size : 0;
+    uint64_t attente = t->attente.fd >= 0 && t->attente.len > t->attente.rd ? t->attente.len - t->attente.rd : 0;
+    return (tampon || attente ? st_rinex_taille_prevue(&t->cfg, tampon + attente) + attente : 0) + t->remis;
 }
 
 bool st_rinex_task_busy_days(const st_rinex_task *t, char jours[2][9])
@@ -1922,7 +1944,10 @@ static void tick_write_done(void *p)
         st_rinex_result r = {.rc = j->rc, .bytes = j->bytes, .err = j->err};
         j->err = (ge_ds){0};
         job_report(j, &r);
-        if (r.rc) note_failure(j->t, ctx_of("tick", ST_RXP_ECRITURE, true, j->start), &r, true);
+        /* Remise faute de place : dite une fois au journal, pas à chaque tour. */
+        const char *dite = j->t->status->last_failure.message;
+        bool encore = sans_place(&r) && dite && strstr(dite, ST_RINEX_SANS_PLACE);
+        if (r.rc) note_failure(j->t, ctx_of("tick", ST_RXP_ECRITURE, true, j->start), &r, !encore);
         ge_ds_free(&r.err);
     }
     job_end(j);
@@ -2003,6 +2028,12 @@ static void closed_done(void *p)
         st_rinex_held_free(&j->held);
         st_rinex_result r = {.rc = j->rc, .err = j->err};
         j->err = (ge_ds){0};
+        ge_ds sp = {0};
+        struct stat st;
+        st_rinex_spool_path(&j->cfg, j->start, &sp);
+        if (sans_place(&r) && sp.s && !sp.oom && stat(sp.s, &st) == 0)
+            j->t->remis += st_rinex_taille_prevue(&j->cfg, (uint64_t)st.st_size);
+        ge_ds_free(&sp);
         job_report(j, &r);
         note_closure(j->t, &j->tm, job_origin(j), j->start, j->started_at_ms, &r);
         ge_ds_free(&r.err);
@@ -2094,6 +2125,7 @@ static int open_spool(st_rinex_task *t, int64_t key, unsigned from, bool again, 
     }
     int r = st_rinex_open_part(&t->cfg, key, t->has_id ? &t->id : nullptr, from, seed, n, fd, &t->part, err);
     free(all);
+    if (!r) t->perdues = 0;
     if (!r && t->part > 1) {
         ge_ds l = {0}, p = {0};
         rfc3339_secs(&p, key * 1000);
@@ -2158,6 +2190,26 @@ static void spool_write(st_rinex_task *t, const uint8_t *b, size_t n)
     bool sized = t->draining && fstat(t->spool, &st) == 0;
     int e = write_all(t->spool, b, n);
     if (!e) return;
+    /* Une trame perdue par ligne en ferait des milliers : une ligne, puis une par minute, avec leur nombre. */
+    int64_t mono = mono_now(t) / 1000000 + 1;
+    t->perdues++;
+    if (t->perdues_ms && mono - t->perdues_ms < 60000) {
+        if (sized && epoch_back(t, (uint64_t)st.st_size, 1)) {
+            t->wait_told = true;
+        } else if (!t->spool_failed) {
+            t->spool_failed = true;
+            t->revision++;
+        }
+        return;
+    }
+    if (t->perdues > 1 && t->perdues_ms) {
+        ge_ds l = {0};
+        st_ds_printf(&l, "[rinex] %s : écriture en échec, %llu trames perdues depuis la première erreur", task_label(t),
+                     (unsigned long long)t->perdues);
+        if (l.s && !l.oom) log_line("warn", l.s);
+        ge_ds_free(&l);
+    }
+    t->perdues_ms = mono;
     fctx f = ctx_of("stream", ST_RXP_TAMPON, t->has_current, t->current);
     if (sized && epoch_back(t, (uint64_t)st.st_size, 1)) {
         t->wait_told = true; /* trame relue de l'attente : elle sera écrite plus tard */
@@ -2604,8 +2656,8 @@ static int note_waiting(st_rinex_task *t, int64_t mono)
     return r;
 }
 
-/* Relecture arrêtée : le tampon n'a pas pu être ouvert, ou écrit (disque plein). */
-static bool drain_stuck(const st_rinex_task *t) { return t->owed || (t->has_current && t->spool < 0); }
+/* Relecture arrêtée : le tampon n'a pas pu être ouvert, ou écrit (disque plein), ou la réserve du disque est atteinte. */
+static bool drain_stuck(const st_rinex_task *t) { return t->sans_place || t->owed || (t->has_current && t->spool < 0); }
 
 static void hold(st_rinex_task *t, const uint8_t *b, size_t n, int64_t mono)
 {
@@ -2873,6 +2925,10 @@ static void drain_frames(st_rinex_task *t)
 static void drain(st_rinex_task *t)
 {
     if (!t->sure || t->attente.fd < 0) return;
+    /* La relecture écrit une seconde fois ce que l'attente garde déjà : place demandée à chaque tour. Refusée : l'attente
+     * reste entière, et la relecture reprend à la même trame. */
+    t->sans_place = t->cfg.place && !t->cfg.place(t->cfg.place_arg, (uint64_t)256 * 2048);
+    if (t->sans_place) return;
     t->draining = true;
     drain_frames(t);
     t->draining = false;
@@ -3053,11 +3109,37 @@ int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
     return -2;
 }
 
+/* Période finie pendant une pause : son tampon est fermé, et la reprise le publie dès que la place le permet. Elle
+ * rend alors la place du tampon ; attendre la trame suivante laisserait le disque plein. */
+static void close_paused(st_rinex_task *t)
+{
+    if (!t->has_current || t->busy || t->attente.fd >= 0 ||
+        t->current >= st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period))
+        return;
+    if (t->spool >= 0 && !drop_foreign(t, t->current)) {
+        ge_ds err = {0};
+        int r = st_rinex_finish_spool(t->spool, !t->spool_failed, &err);
+        if (r) report_err(t, ctx_of("stream", ST_RXP_TAMPON, true, t->current), r, &err);
+        ge_ds_free(&err);
+    }
+    if (t->spool >= 0) close(t->spool);
+    t->spool = -1;
+    t->spool_failed = false;
+    t->has_current = false;
+    t->current_epochs = 0;
+    t->mixed = t->own = t->dated = t->next = false;
+    t->owed = 0;
+    t->revision++;
+    forget_frames(t);
+    (void)st_rinex_task_retry_now(t);
+}
+
 void st_rinex_task_paused(st_rinex_task *t, const uint8_t *p, size_t n)
 {
     if (t->phase != PH_LOOP || t->closing) return;
     if (!t->sure) check_clock(t, p, n);
     if (!t->sure || !minute_passed(t)) return;
+    close_paused(t);
     int64_t s = now_s(t);
     ge_ds day = {0};
     st_rinex_day_of(s, &day);

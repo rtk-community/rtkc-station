@@ -305,16 +305,20 @@ des enregistrements se remplit quand même, **Système › Disques et données �
 donne deux choix :
 
 - **Mettre les enregistrements en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
-  effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de 2 Go libres, ou moins
-  de 10 % sur un disque de moins de 20 Go. Cette réserve reste au système, à la diffusion, aux réglages, aux journaux et
-  aux mises à jour. Un avertissement s'affiche avant, au double de la réserve. Les enregistrements reprennent seuls quand
-  la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers.
+  effacé pour faire de la place. Les enregistrements se mettent en pause quand la **réserve** est atteinte : 5 % du disque
+  du système, 1 Go au moins, 2 Go au plus (1 Go sur une carte de 16 Go, 1,6 Go sur 32 Go, 2 Go sur 64 Go). Cette place
+  reste au système, à la diffusion, aux réglages, aux journaux et aux mises à jour. Les enregistrements reprennent seuls
+  quand la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers. Un fichier
+  RINEX qui ne tient pas est remis à plus tard : ses mesures restent dans leur tampon, et il se fait seul ensuite. Sur un
+  disque réservé aux enregistrements, la réserve est de 5 %, 512 Mo au plus.
 - **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, les jours les plus anciens sont effacés,
-  même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur un petit disque, c'est plus tôt : avant
-  que la réserve soit touchée. La page montre d'abord ce qui sera perdu
-  (jours et taille) et demande une confirmation.
+  même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur une petite carte, c'est plus tôt : dès
+  qu'il reste moins d'une fois et demie la réserve. La page montre d'abord ce qui sera perdu (jours et taille) et demande
+  une confirmation.
 
-La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein.
+La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
+choix, un seul effacement automatique existe en plus de la durée de conservation : les mesures d'un ancien démarrage
+impossibles à dater, au-delà de 512 Mio (voir ci-dessus).
 
 Avec « Effacer les jours les plus anciens » :
 

@@ -39,7 +39,17 @@ typedef struct {
     const st_station_rewrite *station; /* nullptr : aucune */
     bool voisine; /* propre au C : `station` est celle d'une base voisine, prise en secours */
     unsigned part;                     /* partie de la période (propre au C, voir plus bas) ; 0 ou 1 : première */
+    /* Propre au C : `octets` de plus dans `dir`, sans toucher à la réserve du disque (st_place_peut) ? Demandé avant chaque
+     * fichier publié, avec sa taille prévue (st_rinex_taille_prevue), puis pendant son écriture. Faux : l'écriture est
+     * remise, rien n'est publié et le tampon reste. nullptr : jamais refusé. */
+    bool (*place)(void *arg, uint64_t octets);
+    void *place_arg;
 } st_rinex_settings;
+/* Texte de l'erreur quand `place` refuse. */
+/* Taille prévue du fichier d'observations d'un tampon de `len` octets : 5 fois en texte, 1,5 avec gzip, 2 en Hatanaka,
+ * 0,5 avec les deux (mesuré : 3,85, 1 et 0,32), divisée par le pas. */
+uint64_t st_rinex_taille_prevue(const st_rinex_settings *c, uint64_t len);
+#define ST_RINEX_SANS_PLACE "place insuffisante : fichier remis à plus tard, mesures gardées"
 
 /* ---- Parties d'une période (écart voulu avec le Rust) --------------------------------------- *
  * Le Rust n'a qu'un tampon et qu'un fichier par période : il remplace le fichier déjà publié, ne

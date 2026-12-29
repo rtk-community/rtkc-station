@@ -157,7 +157,7 @@ typedef struct {
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
-    /* Place insuffisante sur le disque de `dir` ? (nullptr : la réserve de st_place.h est proche, comme
+    /* Place insuffisante sur le disque de `dir` ? (nullptr : rempli à 97 % ou plus, comme l'alerte
      * « disque plein »). Propre au C, voir « Purge » de st_rinex_run.c. */
     bool (*low_space)(void *arg, const char *dir);
     void *low_space_arg;
@@ -186,6 +186,9 @@ bool st_rinex_task_finished(const st_rinex_task *t);
 /* Jours (« AAAAMMJJ », vide : aucun) que la tâche de fond clôt, reprend ou envoie : à ne pas effacer
  * maintenant. Rend vrai pendant l'inventaire du dossier : tous ses jours sont alors à laisser. */
 bool st_rinex_task_busy_days(const st_rinex_task *t, char jours[2][9]);
+/* Place que cette sortie devra encore prendre pour publier ce qu'elle a reçu : période en cours, attente, fichiers remis
+ * faute de place (st_place_engager). */
+uint64_t st_rinex_task_a_publier(const st_rinex_task *t);
 /* Enregistrement en pause, faute de place (st_place.h) : à appeler à chaque trame laissée de côté. Les jours
  * plus vieux que keep_days sont toujours effacés, une fois par jour, sans attendre la reprise. */
 void st_rinex_task_paused(st_rinex_task *t, const uint8_t *p, size_t n);

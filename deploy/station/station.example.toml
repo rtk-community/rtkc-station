@@ -89,8 +89,8 @@ password_file = "secrets/source"
 # interval_s = 1
 # keep_days = 30              # jours gardés ; avec push, voir ci-dessous
 # push = "rgp:depot/MABA"     # envoi de chaque fichier fermé (dépôt rclone, identifiants dans rclone.conf)
-#   Avec push, un jour jamais envoyé est gardé après keep_days, tant que la place gardée pour
-#   le système (2 Go, 10 % d'un petit disque) est loin ; ensuite les plus anciens sont effacés et nommés au journal.
+#   Avec push, un jour jamais envoyé est gardé après keep_days. Il n'est effacé, faute de place, qu'avec le choix
+#   « Effacer les jours les plus anciens », et le journal le nomme.
 #   Disque presque plein avant keep_days : enregistrements en pause, ou plus anciens jours effacés, selon le
 #   choix fait dans Système › Disques et données.
 

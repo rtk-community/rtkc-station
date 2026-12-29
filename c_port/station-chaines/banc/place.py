@@ -229,13 +229,16 @@ def main():
 
         # ---- Aucun choix fait : pause. Même un avertissement fini depuis longtemps ne fait rien effacer.
         averti(vieux=True)
-        remplir('tiers-1', int(DISQUE * 0.038))
+        remplir('tiers-0', 11 * MO)  # un peu plus que la réserve
         station = lancer()
+        attendre('disque bientôt plein', lambda: etat()['etat'] == 'proche', 30)
+        e = etat()
+        controle(e['prevu'] and e['prevu']['jours'] > 0, 'ce que « effacer » ferait perdre est annoncé')
+        remplir('tiers-1', int(DISQUE * 0.038))
         attendre('pause à 96 %', lambda: etat()['etat'] == 'pause', 30)
         e = etat()
         controle(e['choix'] == 'pause' and 95 <= e['pct'] < 97, f'mise à jour, disque à 96 % : enregistrements en pause ({e["pct"]:.1f} %)')
         controle(lire('/api/vigie/settings')['enregistrements_plein'] == 'pause', 'choix d\'origine : pause')
-        controle(e['prevu'] and e['prevu']['jours'] > 0, 'ce que « effacer » ferait perdre est annoncé')
         def pauses():
             """État et motif des enregistrements dans /api/status."""
             return [(s['state'], s['last_error']) for s in lire('/api/status')['pipelines'][0]['outputs'] if s['label'].startswith(('fichiers', 'rinex'))]
@@ -258,7 +261,7 @@ def main():
         controle(bool(attendre('diffusion après redémarrage', diffuse, 40)), 'redémarrage pendant la pause : diffusion')
         time.sleep(12)
         controle(tous(), 'redémarrage pendant la pause : aucun jour effacé')
-        for nom in ('tiers-1', 'tiers-2', 'tiers-3'):
+        for nom in ('tiers-0', 'tiers-1', 'tiers-2', 'tiers-3'):
             os.unlink(os.path.join(dossier, nom))
         attendre('fin de la pause', lambda: etat()['etat'] == 'bien', 25)
         avant = taille()
@@ -298,7 +301,7 @@ def main():
         # Avertissement de 24 heures donné, puis seuil baissé et Station relancée aussitôt : 24 heures nouvelles. De
         # même après la reprise, par la page, d'un fichier de réglages gardé avec « effacer ».
         os.unlink(os.path.join(dossier, 'autre'))
-        remplir('autre', int(DISQUE * 0.14))
+        remplir('autre', int(DISQUE * 0.34))
         averti()
         station = lancer()
         attendre('Station prête', lambda: lire('/api/vigie/settings'), 30)
@@ -350,7 +353,8 @@ def main():
             shutil.rmtree(p)
         for p in gros:
             os.rename(os.path.join(dossier, 'cote-' + os.path.basename(p)), p)
-        remplir('autre-suite', MO // 2)
+        os.unlink(os.path.join(dossier, 'autre'))
+        remplir('autre-suite', 9 * MO)  # sous la réserve (9,6 Mio) : trois jours de 2 Mio rendent assez de place
         averti()
         station = lancer()
         attendre('anciens jours effacés', lambda: len(restent()) < 4 and etat()['jours_effaces'], 30)
@@ -365,7 +369,7 @@ def main():
 
         # Moins que la réserve, et les derniers anciens jours suffisent à s'en éloigner ; puis plus rien à effacer.
         pleins = ['plein0']
-        remplir('plein0', 3 * MO)
+        remplir('plein0', 11 * MO)
         attendre('derniers anciens jours effacés', lambda: not restent() and not os.path.exists(attente), 40)
         pleins.append('plein1')
         remplir('plein1', 0)
@@ -384,7 +388,7 @@ def main():
         station = lancer()
         controle(bool(attendre('diffusion après redémarrage, disque plein', diffuse, 40)), 'redémarrage disque plein : diffusion')
 
-        for nom in ['autre', 'autre-suite', *pleins]:
+        for nom in ['autre-suite', *pleins]:
             os.unlink(os.path.join(dossier, nom))
 
         attendre('fin de la pause', lambda: etat()['etat'] == 'bien', 25)
@@ -415,7 +419,7 @@ def main():
         a_moi = ranger('rinex', 6, 'notes.txt', b'\0' * 1024)
         ranger('rinex', 6, '01.rtcm3', b'\0' * MO)
         averti()
-        remplir('dernier', MO // 2)
+        remplir('dernier', 8 * MO)
         station = lancer()
         attendre('jour de l\'enregistrement en marche effacé', lambda: not os.path.exists(ancien), 30)
         time.sleep(12)

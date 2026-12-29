@@ -315,6 +315,9 @@ static void cl_logger(const char *level, const char *msg)
     st_ds_printf(&cl_log, "%s|%s\n", level, msg);
 }
 
+/* Place accordée par l'essai aux gros fichiers. */
+static bool (*cl_place)(void *arg, uint64_t octets);
+
 typedef struct {
     char racine[512], dir[600], depot[600];
     struct event_base *b;
@@ -362,7 +365,7 @@ static bool cl_start(cl_env *e, const char *nom, const char *push, bool step, co
     setenv("FAUX_RCLONE_DIR", e->depot, 1);
     e->b = event_base_new();
     e->c = (st_rinex_settings){.dir = e->dir, .version = 3.04, .period = ST_RINEX_HOURLY, .interval_s = 1,
-                               .keep_days = cl_keep, .marker = "BASE00FRA", .push = push};
+                               .keep_days = cl_keep, .marker = "BASE00FRA", .push = push, .place = cl_place};
     e->st = (st_rinex_status){.state = "waiting_data"};
     ge_sim_config sc;
     ge_sim_config_default(&sc);
@@ -1094,6 +1097,62 @@ static void c_pause_conservation(void)
     cl_task_ms += 86400 * 1000;
     if (v.count) st_rinex_task_paused(e.t, v.f[0], v.n[0]);
     C_CHECK(!there("%s/%s", e.dir, "20261201") && there("%s/%s", e.dir, "20261202"), "pause au changement de jour : durée suivie");
+    cl_frames_free(&v);
+    cl_stop(&e);
+}
+
+/* Place insuffisante pour un gros fichier : remis, rien de perdu, puis fait. */
+static _Atomic int pl_appels, pl_refus; /* pl_refus : numéro de l'appel à partir duquel la place manque ; 0 : jamais */
+static bool pl_place(void *arg, uint64_t octets)
+{
+    (void)arg;
+    int k = atomic_fetch_add(&pl_appels, 1) + 1, r = atomic_load(&pl_refus);
+    return octets && (!r || k < r);
+}
+
+static void pl_regle(int refus)
+{
+    atomic_store(&pl_appels, 0);
+    atomic_store(&pl_refus, refus);
+}
+
+static void c_fichier_remis(void)
+{
+    cl_place = pl_place;
+    pl_regle(1);
+    cl_env e;
+    bool ok = cl_start(&e, "cl-remis", nullptr, false, nullptr);
+    cl_place = nullptr;
+    C_CHECK(ok, "fichier remis : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 - 120, CL_H1 - 1);
+    cl_feed(&e, CL_H1, CL_H1 + 3);
+    C_CHECK(pa_count(e.dir, ".spool-") == 2 && !pa_count(e.dir, ".rnx") && !pa_count(e.dir, ".station-"),
+            "place insuffisante à la clôture : tampon gardé, rien de publié");
+    C_CHECK(!strcmp(e.st.state, "error") && e.st.last_error && strstr(e.st.last_error, ST_RINEX_SANS_PLACE) && !e.st.last_closure.ok,
+            "place insuffisante : dite dans l'état");
+    /* Elle manque au milieu du fichier. */
+    pl_regle(2);
+    C_CHECK(st_rinex_task_retry_now(e.t), "fichier remis : nouvel essai");
+    cl_spin(&e, 60);
+    C_CHECK(atomic_load(&pl_appels) >= 2 && pa_count(e.dir, ".spool-") == 2 && !pa_count(e.dir, ".rnx") && !pa_count(e.dir, ".station-"),
+            "place épuisée pendant l'écriture : aucun morceau laissé, tampon gardé");
+    /* La place revient. */
+    pl_regle(0);
+    C_CHECK(st_rinex_task_retry_now(e.t), "place revenue : nouvel essai");
+    cl_spin(&e, 60);
+    C_CHECK(pa_count(e.dir, ".spool-") == 1 && pa_count(e.dir, "1400_01H_01S_MO.rnx") == 1 && !strcmp(e.st.state, "writing") && !e.st.last_error,
+            "place revenue : fichier publié, tampon effacé");
+    /* Pause qui dure plus que la période : le tampon est fermé et publié, sa place est rendue. */
+    cl_frames v = {0};
+    cl_epochs(&e.w, CL_H1 + 4, CL_H1 + 4, &v);
+    cl_task_ms += 3600 * 1000;
+    if (v.count) st_rinex_task_paused(e.t, v.f[0], v.n[0]);
+    cl_spin(&e, 60);
+    C_CHECK(!pa_count(e.dir, ".spool-") && pa_count(e.dir, "1500_01H_01S_MO.rnx") == 1, "période finie pendant la pause : fichier publié");
+    /* Puis l'enregistrement reprend dans l'heure du moment. */
+    cl_feed(&e, CL_H1 + 3605, CL_H1 + 3610);
+    C_CHECK(pa_count(e.dir, ".spool-") == 1, "reprise après la pause");
     cl_frames_free(&v);
     cl_stop(&e);
 }
@@ -2043,6 +2102,74 @@ static void c_attente_disque_plein(void)
     cl_stop(&e);
 }
 
+/* La relecture de l'attente laisse la réserve du disque entière : elle s'arrête, puis reprend seule là où elle en était. */
+static void c_attente_reserve(void)
+{
+    cl_env e;
+    cl_place = pl_place;
+    pl_regle(1);
+    bool ok = pa_start(&e, "cr-reserve", nullptr, ST_HORLOGE_NON_SYNCHRO);
+    cl_place = nullptr;
+    C_CHECK(ok, "attente et réserve : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 29);
+    pa_etat = ST_HORLOGE_SYNCHRO;
+    cl_feed(&e, CL_H1 + 30, CL_H1 + 31);
+    C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, ".spool-") == 0, "relecture à la réserve : rien n'est écrit, l'attente reste");
+    C_CHECK(st_rinex_task_a_publier(e.t) > 65536, "relecture à la réserve : place encore à prendre annoncée");
+    /* Deux tours, puis la réserve de nouveau. */
+    pl_regle(2);
+    (void)st_rinex_task_retry_now(e.t);
+    cl_spin(&e, 60);
+    pl_regle(0);
+    (void)st_rinex_task_retry_now(e.t);
+    cl_spin(&e, 60);
+    C_CHECK(pa_left(&e, ".attente-") == 0 && pa_left(&e, ".spool-") == 1, "place revenue : relecture finie, sans trame nouvelle");
+    cl_feed(&e, CL_H1 + 32, CL_H1 + 34);
+    pa_end(&e, false);
+    C_CHECK(pa_epochs(&e, PA_OBS) == 25 && pa_whole(&e, PA_OBS), "relecture à la réserve : aucune époque perdue, coupée ni en double");
+    cl_stop(&e);
+}
+
+/* Écritures refusées en nombre : une ligne au journal, puis une par minute, avec le nombre de trames perdues. */
+static int64_t jb_ns;
+static int64_t jb_mono(void *arg)
+{
+    (void)arg;
+    return jb_ns;
+}
+
+static size_t jb_lignes(void) { return cl_log.s ? count(cl_log.s, "warn|") : 0; }
+
+static void c_journal_borne(void)
+{
+    cl_env e;
+    st_rinex_mono avant = cl_mono;
+    cl_mono = jb_mono;
+    jb_ns = 5000000000LL;
+    bool ok = pa_start(&e, "cr-journal", nullptr, ST_HORLOGE_SYNCHRO);
+    cl_mono = avant;
+    C_CHECK(ok, "journal borné : tâche démarrée");
+    if (!e.t) return;
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 12);
+    ge_ds_free(&cl_log);
+    pa_limit(300);
+    cl_frames v = {0};
+    cl_epochs(&e.w, CL_H1 + 13, CL_H1 + 13, &v);
+    for (int k = 0; v.count && k < 1000; k++) (void)st_rinex_task_frame(e.t, v.f[v.count - 1], v.n[v.count - 1]);
+    cl_spin(&e, 20);
+    size_t un = jb_lignes();
+    jb_ns += 61000000000LL;
+    for (int k = 0; v.count && k < 1000; k++) (void)st_rinex_task_frame(e.t, v.f[v.count - 1], v.n[v.count - 1]);
+    cl_spin(&e, 20);
+    size_t deux = jb_lignes();
+    pa_limit(0);
+    if (un != 1 || deux > 3) fprintf(stderr, "lignes au journal : %zu, puis %zu\n", un, deux);
+    C_CHECK(un == 1 && deux > 1 && deux <= 3 && strstr(cl_log.s, "1001 trames perdues"), "écritures refusées : deux lignes par minute au plus, trames comptées");
+    cl_frames_free(&v);
+    cl_stop(&e);
+}
+
 /* Disque plein au milieu de la relecture : le tampon reste coupé à une fin de trame, la suite attend. */
 static void c_attente_ecriture_coupee(void)
 {
@@ -2880,6 +3007,8 @@ static void c_parties(void)
     c_purge_pendant_cloture();
     c_attente_disque_plein();
     c_attente_ecriture_coupee();
+    c_attente_reserve();
+    c_journal_borne();
     c_reouverture_partie();
     c_attente_purge();
     c_attente_purge_envoi();
@@ -3116,6 +3245,7 @@ static void c_cloture(void)
     c_reprise_jour_efface();
     c_effacement_impossible();
     c_pause_conservation();
+    c_fichier_remis();
     c_jour_jamais_envoye();
     c_ouverture_coupee();
     c_parties();

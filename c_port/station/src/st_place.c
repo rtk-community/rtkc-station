@@ -27,7 +27,8 @@ typedef struct {
     st_rinex_settings r;
     bool pause, arret;
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
-    uint64_t marge; /* octets que les enregistrements peuvent encore prendre avant le passage suivant */
+    uint64_t engage; /* st_place_engager */
+    uint64_t marge;  /* octets que les enregistrements peuvent encore prendre avant le passage suivant */
     /* passage en cours */
     bool lu, traite;
     st_place_mesure m;
@@ -43,6 +44,7 @@ typedef struct {
 
 struct st_place {
     st_place_opts o;
+    char *base; /* dossier d'état de la Station */
     dossier *v;
     size_t n;
     pthread_mutex_t verrou; /* `pause` de chaque dossier et `etat` */
@@ -98,21 +100,24 @@ static bool mesurer_statvfs(void *arg, const char *dir, st_place_mesure *m)
     uint64_t id = v.f_fsid ? (uint64_t)v.f_fsid : (uint64_t)v.f_blocks * (uint64_t)v.f_frsize;
     *m = (st_place_mesure){(uint64_t)st.st_dev, used / all * 100.0, (uint64_t)v.f_bavail * (uint64_t)v.f_frsize,
                            (uint64_t)all * (uint64_t)v.f_frsize, id, (uint64_t)v.f_files,
-                           (uint64_t)v.f_favail, manquant};
+                           (uint64_t)v.f_favail, manquant, false};
     return true;
 }
 
-uint64_t st_place_reserve(uint64_t taille)
+uint64_t st_place_reserve(uint64_t taille, bool systeme)
 {
-    const uint64_t part = taille / ST_PLACE_RESERVE_PART;
-    return part < ST_PLACE_RESERVE_OCTETS ? part : ST_PLACE_RESERVE_OCTETS;
+    const uint64_t part = taille / 20;
+    if (!systeme) return part < ST_PLACE_RESERVE_AUTRE ? part : ST_PLACE_RESERVE_AUTRE;
+    const uint64_t r = part < ST_PLACE_RESERVE_MIN ? ST_PLACE_RESERVE_MIN : part > ST_PLACE_RESERVE_MAX ? ST_PLACE_RESERVE_MAX : part;
+    return r < taille / 5 ? r : taille / 5;
 }
 
 uint64_t st_place_reprise(uint64_t reserve) { return reserve + reserve / 4; }
+uint64_t st_place_effacement(uint64_t reserve) { return reserve + reserve / 2; }
 
 static uint64_t reserve_de(const st_place *p, const st_place_mesure *m)
 {
-    return p->o.reserve ? p->o.reserve : st_place_reserve(m->taille);
+    return p->o.reserve ? p->o.reserve : st_place_reserve(m->taille, m->systeme);
 }
 
 /* Un disque peut manquer de fichiers avant de manquer de place. */
@@ -124,7 +129,12 @@ static bool manque_fichiers(const st_place_mesure *m, bool pause)
 
 static bool mesurer(const st_place *p, const char *dir, st_place_mesure *m)
 {
-    return (p->o.mesurer ? p->o.mesurer : mesurer_statvfs)(p->o.arg, dir, m);
+    if (p->o.mesurer) return p->o.mesurer(p->o.arg, dir, m);
+    struct stat st;
+    if (!mesurer_statvfs(nullptr, dir, m)) return false;
+    m->systeme = (stat(p->base, &st) == 0 && (uint64_t)st.st_dev == m->disque) ||
+                 (stat("/", &st) == 0 && (uint64_t)st.st_dev == m->disque);
+    return true;
 }
 
 st_place *st_place_new(const st_config *cfg, const char *base, const st_place_opts *o)
@@ -136,6 +146,8 @@ st_place *st_place_new(const st_config *cfg, const char *base, const st_place_op
         return nullptr;
     }
     if (o) p->o = *o;
+    p->base = st_strdup(base);
+    if (!p->base) goto fail;
     for (size_t i = 0; i < cfg->n_pipelines; i++) {
         const st_pipeline *q = &cfg->pipelines[i];
         for (size_t j = 0; j < q->n_outputs; j++) {
@@ -178,6 +190,7 @@ void st_place_free(st_place *p)
         free(p->v[i].marker);
     }
     free(p->v);
+    free(p->base);
     pthread_mutex_destroy(&p->verrou);
     free(p);
 }
@@ -566,14 +579,24 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             proche = proche || p->v[k].proche;
             pause = pause || p->v[k].pause;
         }
-        const uint64_t reserve = reserve_de(p, &m), reprise = st_place_reprise(reserve);
+        /* `engage` : place promise aux fichiers RINEX à finir, en plus de la réserve. */
+        uint64_t blocs = 0, engage = 0;
+        pthread_mutex_lock(&p->verrou);
+        for (size_t k = i; k < p->n; k++) {
+            if (!p->v[k].lu || p->v[k].m.disque != m.disque) continue;
+            blocs += 8192;
+            engage += p->v[k].engage;
+        }
+        pthread_mutex_unlock(&p->verrou);
+        const uint64_t reserve = reserve_de(p, &m), reprise = st_place_reprise(reserve) + engage,
+                       loin = st_place_effacement(reserve) + engage;
         const double avant = (double)seuil - (double)ST_PLACE_AVANCE;
-        proche = m.libre < (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
+        proche = m.libre < engage + (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
                  (effacer_oui && m.pct >= (proche ? avant - 2.0 : avant));
         if (!proche || !effacer_oui) averti = 0;
         if (averti > ST_PLACE_DELAI_MS) averti = ST_PLACE_DELAI_MS;
         size_t avant_n = *n;
-        const but voulu = {(double)seuil, reprise}, strict = {1000.0, reprise};
+        const but voulu = {(double)seuil, loin}, strict = {1000.0, loin};
         const but *cible = nullptr; /* nullptr : rien à effacer, ou les anciens jours ne suffiraient pas */
         if (!atteint(&m, 0, &voulu)) {
             candidat *c = nullptr;
@@ -596,7 +619,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             free(c);
         }
         /* Reprise un peu plus haut que la pause, pour ne pas alterner. */
-        pause = m.libre < (pause ? reprise : reserve) || manque_fichiers(&m, pause);
+        pause = m.libre < (pause ? reprise : reserve + engage) || manque_fichiers(&m, pause);
         st_place_niveau niveau = pause ? ST_PLACE_EN_PAUSE : *n > avant_n ? ST_PLACE_EFFACE
                                  : effacer_oui && !atteint(&m, 0, &voulu) && (!cible || averti >= ST_PLACE_DELAI_MS) ? ST_PLACE_REMPLI
                                  : proche ? ST_PLACE_PROCHE : ST_PLACE_BIEN;
@@ -605,12 +628,11 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             e.pct = m.pct;
             e.libre = m.libre;
             e.reserve = reserve;
+            e.engage = engage;
         }
         e.connu = true;
-        /* Un fichier prend des blocs entiers : la marge en tient compte, sans compter pour rien sur un petit disque. */
-        uint64_t blocs = 0;
-        for (size_t k = i; k < p->n; k++) blocs += p->v[k].lu && p->v[k].m.disque == d->m.disque ? 8192 : 0;
-        if (blocs > reserve / 50) blocs = reserve / 50;
+        /* Un fichier prend des blocs entiers : la marge en tient compte. */
+        const uint64_t garde = reserve + engage + (blocs < reserve / 50 ? blocs : reserve / 50);
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != d->m.disque) continue;
             if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
@@ -626,7 +648,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             pthread_mutex_lock(&p->verrou);
             p->v[k].pause = pause;
             p->v[k].vu_une_fois = true;
-            p->v[k].marge = m.libre > reserve + blocs ? m.libre - reserve - blocs : 0;
+            p->v[k].marge = m.libre > garde ? m.libre - garde : 0;
             pthread_mutex_unlock(&p->verrou);
         }
     }
@@ -658,6 +680,30 @@ bool st_place_prendre(st_place *p, const char *pipeline, size_t index, uint64_t 
     }
     pthread_mutex_unlock(&p->verrou);
     return ok;
+}
+
+void st_place_engager(st_place *p, const char *pipeline, size_t index, uint64_t octets)
+{
+    pthread_mutex_lock(&p->verrou);
+    for (size_t i = 0; i < p->n; i++) {
+        dossier *d = &p->v[i];
+        if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
+        d->engage = octets;
+    }
+    pthread_mutex_unlock(&p->verrou);
+}
+
+bool st_place_peut(const st_place *p, const char *pipeline, size_t index, uint64_t octets)
+{
+    for (size_t i = 0; p && i < p->n; i++) {
+        const dossier *d = &p->v[i];
+        st_place_mesure m;
+        if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
+        if (!mesurer(p, d->dir, &m)) return true; /* l'écriture dira pourquoi elle échoue */
+        const uint64_t reserve = reserve_de(p, &m);
+        return m.libre >= reserve && m.libre - reserve >= octets && !manque_fichiers(&m, false);
+    }
+    return true;
 }
 
 bool st_place_pause(const st_place *p, const char *pipeline, size_t index)
@@ -707,10 +753,9 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
                      "la place",
                      e->pct, (unsigned)e->seuil);
     } else if (e->niveau == ST_PLACE_EFFACE) {
-        st_ds_printf(&d, "disque des enregistrements rempli à %u %% : les jours les plus anciens sont effacés",
-                     (unsigned)e->seuil);
+        ge_ds_cat(&d, "disque des enregistrements presque plein : les jours les plus anciens sont effacés");
     } else {
-        st_ds_printf(&d, "disque des enregistrements bientôt rempli : à %u %%, les jours les plus anciens seront effacés",
+        st_ds_printf(&d, "disque des enregistrements bientôt plein (seuil : %u %%) : les jours les plus anciens seront effacés",
                      (unsigned)e->seuil);
     }
     return st_ds_take(&d);

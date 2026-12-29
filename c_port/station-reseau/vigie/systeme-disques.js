@@ -65,8 +65,9 @@
       ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
       seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
       plein: "Que faire", pleinChoix: { pause: "Mettre les enregistrements en pause", effacer: "Effacer les jours les plus anciens" },
-      reserve: "2 Go (10 % d'un petit disque)", libre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
-      pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de {r}, place gardée pour le système et la Station, et reprennent seuls quand la place revient. La diffusion continue. Seuls les jours plus vieux que la durée de conservation sont effacés.",
+      reserve: "1 à 2 Go selon la carte", libre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
+      aPublier: function (x) { return "Il faut aussi " + x + " pour finir les fichiers RINEX déjà commencés."; },
+      pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de {r}, place gardée pour le système et la Station, et reprennent seuls quand la place revient. La diffusion continue. Seuls sont effacés les jours plus vieux que la durée de conservation et, au-delà de 512 Mio, les mesures d'un ancien démarrage impossibles à dater.",
       seuilTexte: function (s) { return "Quand le disque des enregistrements est rempli à " + s + " %, ou avant que la place gardée pour le système et la Station ({r}) soit touchée, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. Un jour où vous avez rangé un autre fichier reste entier, la journée en cours et la veille aussi. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
       pauseFait: "Aucun jour ne sera effacé pour faire de la place. Les enregistrements se mettront en pause si le disque est presque plein.",
       effacerFait: function (s) { return "Les jours les plus anciens seront effacés quand le disque sera rempli à " + s + " %, au plus tôt dans 24 heures."; },
@@ -138,8 +139,9 @@
       ssdConfTitre: "Move the data?", ssdConf: function (f, b) { return "Writes pause during the copy: " + f + " files, " + b + ". The original data is kept."; }, ssdGo: "Move",
       seuil: "When the card is almost full", seuilChamp: "Delete from (% of the disk used)",
       plein: "What to do", pleinChoix: { pause: "Pause the recordings", effacer: "Delete the oldest days" },
-      reserve: "2 GB (10% of a small disk)", libre: function (l, r) { return l + " left; " + r + " are kept for the system and the Station."; },
-      pauseTexte: "No day is deleted to make room. The recordings pause when less than {r} is left, space kept for the system and the Station, and resume on their own when there is space again. Streaming continues. Only days older than the retention period are deleted.",
+      reserve: "1 to 2 GB depending on the card", libre: function (l, r) { return l + " left; " + r + " are kept for the system and the Station."; },
+      aPublier: function (x) { return x + " more are needed to finish the RINEX files already started."; },
+      pauseTexte: "No day is deleted to make room. The recordings pause when less than {r} is left, space kept for the system and the Station, and resume on their own when there is space again. Streaming continues. The only things deleted are days older than the retention period and, beyond 512 MiB, measurements from an earlier startup that cannot be dated.",
       seuilTexte: function (s) { return "When the recordings disk is " + s + "% full, or before the space kept for the system and the Station ({r}) is used, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. A day where you stored another file stays whole, and so do today and yesterday. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
       pauseFait: "No day will be deleted to make room. The recordings will pause if the disk is almost full.",
       effacerFait: function (s) { return "The oldest days will be deleted when the disk is " + s + "% full, in 24 hours at the earliest."; },
@@ -283,6 +285,7 @@
     return S.card("disk", t.seuil, "", ligne((efface ? t.seuilTexte(s) : t.pauseTexte).replace("{r}", e && nb(e.reserve) ? S.taille(e.reserve, lg) : t.reserve), "--ink2") +
       (f ? ligne(f({ p: Math.round(nb(e.pct) || 0) }) + (efface && e.etat === "proche" && e.prevu ? " " + t.prevu(e.prevu.jours, S.taille(e.prevu.octets, lg)) : "") +
         (nb(e.libre) !== null && nb(e.reserve) ? " " + t.libre(S.taille(e.libre, lg), S.taille(e.reserve, lg)) : "") +
+        (e.etat === "pause" && nb(e.a_publier) > 0 && nb(e.libre) >= nb(e.reserve) ? " " + t.aPublier(S.taille(e.a_publier, lg)) : "") +
         (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
       S.field(t.plein, choix, { id: "pleinChoix", kind: "select", opts: ["pause", "effacer"].map(function (k) { return [k, t.pleinChoix[k]]; }), attr: ' data-avant="' + esc(choix) + '" style="padding-right:38px"' }) +

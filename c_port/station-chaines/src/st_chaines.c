@@ -432,6 +432,7 @@ typedef struct out_rt {
     st_rinex_settings rs;
     char *marker;
     bool rinex;
+    bool en_pause; /* RINEX : en pause faute de place au dernier passage (st_place.h) */
 } out_rt;
 
 struct client {
@@ -2655,6 +2656,13 @@ static void files_cb(bsub *s, void *arg)
 
 /* ---- RINEX --------------------------------------------------------------------------------- */
 
+/* Place d'un gros fichier RINEX, demandée par le fil qui l'écrit. */
+static bool rinex_place(void *arg, uint64_t octets)
+{
+    const out_rt *o = arg;
+    return st_place_peut(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx, octets);
+}
+
 static void rinex_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
@@ -2748,6 +2756,14 @@ static void place_done(void *arg)
                 if (o->sub && (o->o->kind == ST_OUT_FILE || o->o->kind == ST_OUT_RINEX)) event_active(o->sub->ev, EV_TIMEOUT, 0);
             }
         c->place_connue = true;
+        /* Place revenue : les fichiers remis se font tout de suite. */
+        for (size_t i = 0; !c->stopping && i < c->n; i++)
+            for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++) {
+                out_rt *o = &c->pipes[i].outs[k];
+                bool pause = o->rinex && st_place_pause(c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
+                if (o->rinex && o->en_pause && !pause) (void)st_rinex_task_retry_now(o->rt);
+                o->en_pause = pause;
+            }
     } else {
         st_place_free(j->place);
     }
@@ -2780,6 +2796,7 @@ static void place_cb(evutil_socket_t fd, short what, void *arg)
             char jours[2][9];
             if (!s->rt) continue;
             bool tout = st_rinex_task_busy_days(s->rt, jours);
+            st_place_engager(c->place, c->pipes[i].p->id ? c->pipes[i].p->id : "", s->idx, st_rinex_task_a_publier(s->rt));
             st_place_occupe(c->place, c->pipes[i].p->id ? c->pipes[i].p->id : "", s->idx, jours, tout);
         }
     c->place_job = j;
@@ -2793,6 +2810,15 @@ static st_horloge_etat kernel_clock(void *arg)
 {
     (void)arg;
     return st_horloge_etat_noyau();
+}
+
+/* Un jour jamais envoyé au dépôt ne part, faute de place, qu'avec le choix de l'administrateur : st_place.c s'en charge,
+ * après 24 heures d'avertissement. La tâche RINEX n'efface donc rien d'elle-même pour faire de la place. */
+static bool jamais(void *arg, const char *dir)
+{
+    (void)arg;
+    (void)dir;
+    return false;
 }
 
 static void rinex_start(out_rt *o)
@@ -2817,11 +2843,13 @@ static void rinex_start(out_rt *o)
                                 .hatanaka = out->hatanaka,
                                 .push = out->push,
                                 .marker = o->marker ? o->marker : "",
-                                .station = p->has_station ? &p->station : nullptr};
+                                .station = p->has_station ? &p->station : nullptr,
+                                .place = rinex_place,
+                                .place_arg = o};
     o->rst.state = o->st->state;
     st_rinex_task_opts opts = {
         .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label,
-        .heure = kernel_clock};
+        .heure = kernel_clock, .low_space = jamais};
     o->rt = st_rinex_task_start(&opts);
     if (!o->rt) {
         o->st->state = "error";
@@ -3213,10 +3241,6 @@ void st_chaines_free(st_chaines *c)
         if (event_base_loop(c->base, EVLOOP_NONBLOCK) < 0) break;
         if (c->place_job) nanosleep(&(struct timespec){0, 1000000}, nullptr);
     }
-    if (c->place_job)
-        c->place_job->c = nullptr; /* le passage libère `place` */
-    else
-        st_place_free(c->place);
     for (size_t i = 0; c->pipes && i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->ins && j < pr->p->n_inputs; j++) {
@@ -3269,6 +3293,11 @@ void st_chaines_free(st_chaines *c)
         free(c->raws[i]);
     }
     free(c->raws);
+    /* Après les tâches RINEX : leurs fils demandent la place jusqu'au bout. */
+    if (c->place_job)
+        c->place_job->c = nullptr; /* le passage libère `place` */
+    else
+        st_place_free(c->place);
     free(c->pipes);
     free(c->dir);
     free(c);
