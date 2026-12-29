@@ -350,7 +350,9 @@ que ce disque est absent ou pas monté, rien n'est écrit à sa place sur la car
 la page et les alertes nomment le dossier, et la diffusion continue. Ils reprennent seuls au retour du disque. Un autre
 disque externe monté au même endroit s'utilise sans question. Pour enregistrer désormais sur la carte :
 **Système › Disques et données › Enregistrer sur le disque du système**. La Station retient le disque de chaque dossier dans
-`enregistrements-disques.json`. À la première mise en marche, elle se fie aux montages prévus dans `/etc/fstab`.
+`enregistrements-disques.json`. Elle regarde aussi les montages prévus dans `/etc/fstab` : celui qui n'est pas fait met les
+enregistrements en pause, même si la carte servait avant, sauf si vous avez choisi la carte par ce bouton. Ce choix s'oublie
+au retour du disque.
 
 Pour installer un tel disque, une seule marche à suivre : le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
 remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-station` et `/var/lib/rtkc-station`.

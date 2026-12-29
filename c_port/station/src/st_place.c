@@ -30,7 +30,7 @@ typedef struct {
     bool pause, arret, disque_absent;
     bool identifie, lien;    /* dossier trouvé (numéros dev et ino) ; c'est un lien, ou il ne s'ouvre pas */
     uint64_t dev, ino;
-    bool note, note_systeme; /* disque noté pour ce dossier (ST_PLACE_DISQUES) */
+    bool note, note_systeme, note_acceptee; /* disque noté pour ce dossier (ST_PLACE_DISQUES) ; celui du système, accepté */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
     uint32_t garder;    /* keep_days */
@@ -101,7 +101,7 @@ static bool mesurer_statvfs(void *arg, const char *dir, st_place_mesure *m)
     /* Dossier pas encore créé : le disque où il le sera. */
     bool manquant = false;
     while (stat(ou, &st) != 0) {
-        if (errno != ENOENT) return false;
+        if (errno != ENOENT && errno != EACCES) return false; /* EACCES : point de montage vide et fermé au service */
         manquant = true;
         char *s = strrchr(ou, '/');
         if (!s) return false;
@@ -150,7 +150,14 @@ static void notes_lire(st_place *p)
     }
     for (size_t i = 0; i < p->n; i++) {
         const sj *o = sj_get(p->notes, p->v[i].dir);
-        p->v[i].note = o && sj_as_bool(sj_get(o, "systeme"), &p->v[i].note_systeme);
+        bool sys = false, acc = false;
+        const bool lue = o && sj_as_bool(sj_get(o, "systeme"), &sys);
+        if (!sj_as_bool(sj_get(o, "accepte"), &acc)) acc = false;
+        pthread_mutex_lock(&p->verrou);
+        p->v[i].note = lue;
+        p->v[i].note_systeme = sys;
+        p->v[i].note_acceptee = sys && acc;
+        pthread_mutex_unlock(&p->verrou);
     }
 }
 
@@ -166,17 +173,20 @@ static void notes_ecrire(st_place *p)
     ge_ds_free(&t);
 }
 
-static void noter(st_place *p, dossier *d)
+static void noter(st_place *p, dossier *d, bool accepte)
 {
     char id[24];
     const char *deja = "";
     size_t n = 0;
     snprintf(id, sizeof id, "%llx", (unsigned long long)d->m.identite);
     const sj *o = sj_get(p->notes, d->dir);
-    if (d->note && d->note_systeme == d->m.systeme && sj_as_str(sj_get(o, "disque"), &deja, &n) && n == strlen(id) && !memcmp(deja, id, n))
+    /* Le disque revenu, l'acceptation s'oublie. */
+    const bool acceptee = d->m.systeme && (accepte || d->note_acceptee);
+    if (d->note && d->note_systeme == d->m.systeme && d->note_acceptee == acceptee && sj_as_str(sj_get(o, "disque"), &deja, &n) && n == strlen(id) && !memcmp(deja, id, n))
         return;
     sj *x = sj_obj();
-    if (x && sj_set(x, "disque", sj_str(id)) && sj_set(x, "systeme", sj_bool(d->m.systeme))) {
+    if (x && sj_set(x, "disque", sj_str(id)) && sj_set(x, "systeme", sj_bool(d->m.systeme)) &&
+        (!acceptee || sj_set(x, "accepte", sj_bool(true)))) {
         if (sj_set(p->notes, d->dir, x)) p->notes_neuves = true;
     } else {
         sj_free(x);
@@ -184,34 +194,101 @@ static void noter(st_place *p, dossier *d)
     pthread_mutex_lock(&p->verrou);
     d->note = true;
     d->note_systeme = d->m.systeme;
+    d->note_acceptee = acceptee;
     pthread_mutex_unlock(&p->verrou);
 }
 
-static bool monte(const char *table, const char *dir, bool prefixe, char point[4096])
+/* ---- Montages --------------------------------------------------------------------------------- */
+static FILE *table(const char *essai, const char *vraie) { return setmntent(essai ? essai : vraie, "r"); }
+
+/* `dir` est-il ce point de montage, ou dessous ? *n : longueur du point. */
+static bool dessous(const char *dir, const struct mntent *e, size_t *n)
 {
-    FILE *f = setmntent(table, "r");
-    if (!f) return false;
-    struct mntent e;
-    char b[8192];
-    bool oui = false;
-    while (!oui && getmntent_r(f, &e, b, sizeof b)) {
-        size_t n = strlen(e.mnt_dir);
-        while (n > 1 && e.mnt_dir[n - 1] == '/') n--;
-        if (n < 2 || n >= 4096 || e.mnt_dir[0] != '/') continue;
-        oui = prefixe ? !strncmp(dir, e.mnt_dir, n) && (dir[n] == '/' || !dir[n]) : strlen(dir) == n && !memcmp(dir, e.mnt_dir, n);
-        if (oui && point) snprintf(point, 4096, "%.*s", (int)n, e.mnt_dir);
+    *n = strlen(e->mnt_dir);
+    while (*n > 1 && e->mnt_dir[*n - 1] == '/') --*n;
+    return e->mnt_dir[0] == '/' && !strncmp(dir, e->mnt_dir, *n) && (*n == 1 || dir[*n] == '/' || !dir[*n]);
+}
+
+/* Chemin sans lien de `dir`, même pas encore créé ; possédé. */
+static char *chemin_reel(const char *dir)
+{
+    char *debut = st_strdup(dir);
+    for (size_t n = debut ? strlen(debut) : 0; n; n--) {
+        if (dir[n] && dir[n] != '/') continue;
+        debut[n] = 0;
+        char *r = realpath(debut, nullptr);
+        if (!r) continue;
+        ge_ds d = {0};
+        ge_ds_cat(&d, r);
+        ge_ds_cat(&d, dir + n);
+        free(r);
+        free(debut);
+        return st_ds_take(&d);
     }
-    endmntent(f);
+    free(debut);
+    return st_strdup(dir);
+}
+
+/* Périphérique (« /dev/… ») qui porte `dir` ; faux : aucun, ou pas un vrai périphérique. */
+static bool peripherique(const st_place *p, const char *dir, char nom[256])
+{
+    char *reel = chemin_reel(dir), b[8192];
+    FILE *f = reel ? table(p->o.montages, "/proc/self/mounts") : nullptr;
+    struct mntent e;
+    size_t n, mieux = 0;
+    nom[0] = 0;
+    while (f && getmntent_r(f, &e, b, sizeof b)) {
+        if (!dessous(reel, &e, &n) || n < mieux) continue;
+        mieux = n;
+        snprintf(nom, 256, "%s", !strncmp(e.mnt_fsname, "/dev/", 5) ? e.mnt_fsname : "");
+    }
+    if (f) endmntent(f);
+    free(reel);
+    return nom[0] != 0;
+}
+
+static bool est_monte(const st_place *p, const char *point)
+{
+    char *reel = chemin_reel(point), b[8192];
+    FILE *f = reel ? table(p->o.montages, "/proc/self/mounts") : nullptr;
+    struct mntent e;
+    size_t n;
+    bool oui = !f; /* pas de quoi juger */
+    while (!oui && getmntent_r(f, &e, b, sizeof b)) oui = dessous(reel, &e, &n) && !reel[n];
+    if (f) endmntent(f);
+    free(reel);
+    return oui;
+}
+
+/* Un montage prévu dans fstab pour `dir` manque-t-il ? Montage lié : aussi quand sa source est sous un montage qui manque ;
+ * il réussit alors, mais mène à un dossier du disque du système. */
+static bool montage_manque(const st_place *p, const char *dir, int niveau)
+{
+    char *reel = chemin_reel(dir), b[8192];
+    FILE *f = reel ? table(p->o.fstab, "/etc/fstab") : nullptr;
+    struct mntent e;
+    size_t n;
+    bool oui = false;
+    while (f && !oui && getmntent_r(f, &e, b, sizeof b)) {
+        if (!(dessous(dir, &e, &n) || dessous(reel, &e, &n)) || n < 2) continue;
+        oui = !est_monte(p, e.mnt_dir) || (niveau < 4 && (hasmntopt(&e, "bind") || hasmntopt(&e, "rbind")) &&
+                                          montage_manque(p, e.mnt_fsname, niveau + 1));
+    }
+    if (f) endmntent(f);
+    free(reel);
     return oui;
 }
 
 /* Le disque de ce dossier manque-t-il ? Rien n'est jamais écrit à sa place sur celui du système. */
-static bool disque_absent(const st_place *p, const dossier *d, const st_place_mesure *m)
+typedef struct {
+    bool lue, systeme, acceptee;
+} note_disque;
+
+static bool disque_absent(const st_place *p, const char *dir, note_disque n, const st_place_mesure *m)
 {
-    if (!m->systeme) return false;
-    if (d->note) return !d->note_systeme;
-    char point[4096];
-    return monte(p->o.fstab ? p->o.fstab : "/etc/fstab", d->dir, true, point) && !monte("/proc/self/mounts", point, false, nullptr);
+    if (!m->systeme || n.acceptee) return false;
+    /* Noté sur le disque du système, ou jamais noté : un montage a pu être prévu depuis. */
+    return (n.lue && !n.systeme) || montage_manque(p, dir, 0);
 }
 
 void st_place_accepter(st_place *p)
@@ -233,8 +310,17 @@ static bool mesurer(const st_place *p, const char *dir, st_place_mesure *m)
     if (p->o.mesurer) return p->o.mesurer(p->o.arg, dir, m);
     struct stat st;
     if (!mesurer_statvfs(nullptr, dir, m)) return false;
-    m->systeme = (stat(p->base, &st) == 0 && (uint64_t)st.st_dev == m->disque) ||
-                 (stat("/", &st) == 0 && (uint64_t)st.st_dev == m->disque);
+    const char *const A[] = {p->base, "/"};
+    for (size_t k = 0; k < 2 && !m->systeme; k++) {
+        if (stat(A[k], &st) != 0) continue;
+        m->systeme = (uint64_t)st.st_dev == m->disque;
+        /* Sous-volume du même disque : autre numéro, même périphérique. Il ne compte pas à part. */
+        char ici[256], autre[256];
+        if (!m->systeme && peripherique(p, dir, ici) && peripherique(p, A[k], autre) && !strcmp(ici, autre)) {
+            m->systeme = true;
+            m->disque = (uint64_t)st.st_dev;
+        }
+    }
     return true;
 }
 
@@ -825,8 +911,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         d->traite = false;
         d->lu = mesurer(p, d->dir, &d->m);
         identifier(d);
-        const bool lisible = d->lu, manque = d->lu && disque_absent(p, d, &d->m) && !accepte;
-        if (d->lu && !manque) noter(p, d);
+        const bool lisible = d->lu, sans = d->lu && disque_absent(p, d->dir, (note_disque){d->note, d->note_systeme, d->note_acceptee}, &d->m);
+        const bool manque = sans && !accepte;
+        if (d->lu && !manque) noter(p, d, sans);
         if (manque) d->lu = false;
         d->absent = !d->lu || d->m.manquant;
         const bool change = repart || revenu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
@@ -1040,10 +1127,10 @@ static const dossier *mesurer_un(const st_place *p, const char *pipeline, size_t
         if (!mesurer(p, d->dir, m)) return nullptr;
         pthread_mutex_t *v = (pthread_mutex_t *)&p->verrou;
         pthread_mutex_lock(v);
-        const dossier copie = *d;
+        const note_disque copie = {d->note, d->note_systeme, d->note_acceptee};
         const bool accepte = p->accepte;
         pthread_mutex_unlock(v);
-        *absent = !accepte && disque_absent(p, &copie, m);
+        *absent = !accepte && disque_absent(p, d->dir, copie, m);
         return d;
     }
     return nullptr;

@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,6 +36,9 @@ typedef struct {
     uint64_t identite;
     uint64_t fichiers_libres; /* sur 100000 ; 0 : sans limite */
     bool absent, manquant, externe; /* externe : un autre disque que celui du système */
+    unsigned retenu;    /* % des octets effacés dont la place ne revient pas */
+    bool mange;         /* un autre programme prend aussitôt la place rendue */
+    uint64_t vu_max[2], vu[2];
     st_place *change; /* choix changé en « pause » pendant le passage */
 } disques;
 
@@ -56,12 +60,12 @@ static uint64_t contenu(const char *dir)
 
 static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
 {
-    const disques *d = arg;
+    disques *d = arg;
     const char *n = strrchr(dir, '/') + 1;
     int k = n[0] == 'b';
     if (d->absent) return false;
     if (d->change) st_place_vouloir(d->change, &(st_place_reglage){.choix = ST_PLACE_PAUSER, .seuil = 95});
-    uint64_t pris = d->autres[k];
+    uint64_t pris = 0;
     char racine[512];
     snprintf(racine, sizeof racine, "%.*s", (int)(n - dir), dir);
     DIR *r = opendir(racine);
@@ -73,6 +77,10 @@ static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
         pris += contenu(p);
     }
     closedir(r);
+    if (pris > d->vu_max[k]) d->vu_max[k] = pris;
+    if (d->mange && pris < d->vu[k]) d->autres[k] += d->vu[k] - pris;
+    d->vu[k] = pris;
+    pris += (d->vu_max[k] - pris) * d->retenu / 100 + d->autres[k];
     *m = (st_place_mesure){(uint64_t)k + 1, (double)pris * 100.0 / (double)d->taille, pris < d->taille ? d->taille - pris : 0,
                            d->taille, d->identite + (uint64_t)k, d->fichiers_libres ? 100000 : 0,
                            d->fichiers_libres, d->manquant, !d->externe};
@@ -913,6 +921,117 @@ static void meme_dossier(st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* Montages prévus : dossier déjà noté sur la carte, montage lié, et dossier d'un autre volume du même disque. */
+static void table(const char *nom, const char *texte)
+{
+    FILE *f = fopen(nom, "w");
+    if (!f) abort();
+    fputs(texte, f);
+    fclose(f);
+}
+
+static void montages(const st_config *cfg, const char *ici)
+{
+    disques d = {.taille = 1000000, .identite = 9};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .fstab = "tables/fstab", .montages = "tables/montages"};
+    st_place_etat e;
+    char prevu[1200], fait[1600];
+    vider("a1");
+    vider("a2");
+    vider(ST_PLACE_DISQUES);
+    (void)mkdir("tables", 0755);
+    table("tables/fstab", "UUID=1 / ext4 defaults 0 1\n");
+    table("tables/montages", "/dev/carte / ext4 rw 0 0\n");
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    st_place *p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    size_t n = pauser(p, MIDI, 0);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && la(".", ST_PLACE_DISQUES));
+    /* Le montage est prévu ensuite, et son disque manque : en marche, puis au démarrage. */
+    snprintf(prevu, sizeof prevu, "UUID=1 / ext4 defaults 0 1\nUUID=3 %s/a1 ext4 nofail 0 2\n", ici);
+    table("tables/fstab", prevu);
+    CHECK(st_place_absent(p, "nord", 0) && !st_place_peut(p, "nord", 0, 1));
+    st_place_free(p);
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    CHECK(!n && st_place_pause(p, "nord", 0) && !st_place_pause(p, "nord", 1) && !st_place_prendre(p, "nord", 0, 1));
+    /* La carte acceptée : gardé d'un démarrage à l'autre. */
+    st_place_accepter(p);
+    n = pauser(p, MIDI, 1);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && !st_place_absent(p, "nord", 0));
+    st_place_free(p);
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0) + pauser(p, MIDI, 1);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && st_place_peut(p, "nord", 0, 1));
+    /* Le disque revenu, l'accord s'oublie. */
+    d.externe = true;
+    n = pauser(p, MIDI, 2);
+    d.externe = false;
+    n += pauser(p, MIDI, 3);
+    CHECK(!n && st_place_pause(p, "nord", 0));
+    st_place_free(p);
+    /* Montage lié, rien de noté : point monté, mais sa source est sous un montage qui manque. */
+    for (int cas = 0; cas < 4; cas++) {
+        vider(ST_PLACE_DISQUES);
+        char ligne[1400];
+        snprintf(ligne, sizeof ligne, "UUID=3 /mnt/ssd ext4 nofail 0 2\n/mnt/ssd/a/enr %s/a1 none %s,nofail 0 0\n", ici, cas == 3 ? "rbind" : "bind");
+        table("tables/fstab", ligne);
+        snprintf(fait, sizeof fait, "/dev/carte / ext4 rw 0 0\n%s", cas == 1 ? "/dev/ssd /mnt/ssd ext4 rw 0 0\n" : "");
+        if (cas) snprintf(fait + strlen(fait), sizeof fait - strlen(fait), "/dev/%s %s/a1 ext4 rw 0 0\n", cas == 1 ? "ssd" : "carte", ici);
+        table("tables/montages", fait);
+        p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        n = pauser(p, MIDI, 0);
+        CHECK(!n && st_place_pause(p, "nord", 0) == (cas != 1) && !st_place_pause(p, "nord", 1));
+        st_place_free(p);
+    }
+    /* Dossier atteint par un lien : comparé à son vrai chemin. */
+    char vrai[1000], lie[1000];
+    snprintf(vrai, sizeof vrai, "%s/tables", ici);
+    snprintf(lie, sizeof lie, "%s/a9", ici);
+    vider(ST_PLACE_DISQUES);
+    CHECK(symlink(vrai, lie) == 0);
+    snprintf(prevu, sizeof prevu, "UUID=3 %s/b2 ext4 nofail 0 2\n", vrai);
+    table("tables/fstab", prevu);
+    st_output s = sortie(ST_OUT_FILE, "a9/b2");
+    st_pipeline q = {.id = (char[]){"nord"}, .enabled = true, .outputs = &s, .n_outputs = 1};
+    st_config c = {.pipelines = &q, .n_pipelines = 1};
+    p = st_place_new(&c, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    CHECK(!n && st_place_pause(p, "nord", 0));
+    st_place_free(p);
+    (void)unlink(lie);
+
+    /* Autre volume du même disque : son numéro diffère, sa réserve est celle du disque du système. */
+    struct stat a, b;
+    char autre[] = "/dev/shm/place-XXXXXX";
+    if (stat(".", &a) == 0 && stat("/dev/shm", &b) == 0 && a.st_dev != b.st_dev && mkdtemp(autre)) {
+        for (int meme = 0; meme < 2; meme++) {
+            vider(ST_PLACE_DISQUES);
+            table("tables/fstab", "");
+            snprintf(fait, sizeof fait, "/dev/carte / btrfs rw 0 0\n/dev/%s /dev/shm btrfs rw 0 0\n", meme ? "carte" : "autre");
+            table("tables/montages", fait);
+            s = sortie(ST_OUT_FILE, autre);
+            struct statvfs v;
+            CHECK(statvfs(autre, &v) == 0);
+            const uint64_t taille = (uint64_t)(v.f_blocks - v.f_bfree + v.f_bavail) * v.f_frsize;
+            p = st_place_new(&c, ici, &(st_place_opts){.fstab = "tables/fstab", .montages = "tables/montages"});
+            if (!p) abort();
+            n = pauser(p, MIDI, 0);
+            st_place_lire(p, &e);
+            CHECK(!n && e.connu && e.reserve == st_place_reserve(taille, meme == 1));
+            st_place_free(p);
+        }
+        (void)rmdir(autre);
+    }
+    vider(ST_PLACE_DISQUES);
+    vider("tables");
+    vider("a1");
+}
+
 int main(void)
 {
     char ici[400];
@@ -1091,6 +1210,7 @@ int main(void)
     disque(&cfg, ici);
     jours(&cfg, ici);
     meme_dossier(&cfg, ici);
+    montages(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

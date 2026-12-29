@@ -30,7 +30,7 @@
  * DISQUE ABSENT : un enregistrement réglé sur un autre disque que celui du système ne s'écrit jamais à sa place. Le
  * disque de chaque dossier est noté (ST_PLACE_DISQUES, dans le dossier d'état). Dossier revenu sur le disque du système :
  * enregistrement en pause, jusqu'au retour du disque, ou jusqu'à ce que l'administrateur l'accepte
- * (st_place_accepter). Jamais noté : un montage prévu dans fstab et pas fait donne la même pause. Un dossier choisi sur
+ * (st_place_accepter). Noté ou non, un montage prévu dans fstab et pas fait donne la même pause. Un dossier choisi sur
  * le disque du système, un dossier neuf et un autre disque externe s'utilisent sans question.
  * Les passages se suivent (jamais deux à la fois), dans un fil de travail ; st_place_pause et
  * st_place_lire se lisent de partout. */
@@ -113,7 +113,8 @@ typedef struct {
     st_place_mesurer_fn mesurer; /* nullptr : statvfs */
     void *arg;
     uint64_t reserve; /* 0 : st_place_reserve */
-    const char *fstab; /* nullptr : /etc/fstab */
+    const char *fstab;    /* nullptr : /etc/fstab */
+    const char *montages; /* nullptr : /proc/self/mounts */
 } st_place_opts;
 
 /* Un jour effacé, dans l'ordre. */
