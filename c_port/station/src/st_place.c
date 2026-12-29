@@ -30,6 +30,8 @@ typedef struct {
     bool pause, arret, disque_absent;
     bool identifie, lien;    /* dossier trouvé (numéros dev et ino) ; c'est un lien, ou il ne s'ouvre pas */
     uint64_t dev, ino;
+    uint64_t disque; /* mesuré au dernier passage : pour les autres fils, qui ne lisent jamais `m` ni `lu` */
+    bool mesure;
     bool note, note_systeme, note_acceptee; /* disque noté pour ce dossier (ST_PLACE_DISQUES) ; celui du système, accepté */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
@@ -919,6 +921,8 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         const bool change = repart || revenu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
         pthread_mutex_lock(&p->verrou);
         d->illisible = !lisible;
+        d->disque = d->m.disque;
+        d->mesure = d->lu && !d->arret;
         if (d->disque_absent || !lisible) d->pause = false;
         d->disque_absent = manque;
         if (manque) d->pause = true;
@@ -966,7 +970,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             int64_t a = p->v[k].averti + (mono_ms > p->v[k].vu ? mono_ms - p->v[k].vu : 0);
             if (p->v[k].proche && a > averti) averti = a;
             proche = proche || p->v[k].proche;
+            pthread_mutex_lock(&p->verrou);
             pause = pause || p->v[k].pause;
+            pthread_mutex_unlock(&p->verrou);
         }
         /* `engage` : place promise aux fichiers RINEX à finir, en plus de la réserve. */
         uint64_t blocs = 0, engage = 0;
@@ -1096,8 +1102,8 @@ bool st_place_prendre(st_place *p, const char *pipeline, size_t index, uint64_t 
         if (d->illisible) break;
         ok = d->vu_une_fois && !d->arret && !d->pause && octets <= d->marge;
         /* Une seule marge par disque ; épuisée avant le passage suivant : pause. */
-        for (size_t k = 0; d->lu && k < p->n; k++) {
-            if (p->v[k].m.disque != d->m.disque) continue;
+        for (size_t k = 0; d->mesure && k < p->n; k++) {
+            if (!p->v[k].mesure || p->v[k].disque != d->disque) continue;
             if (ok) p->v[k].marge -= octets < p->v[k].marge ? octets : p->v[k].marge;
             else if (d->vu_une_fois && !d->arret && !p->v[k].arret) p->v[k].pause = true;
         }
