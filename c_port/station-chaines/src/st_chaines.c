@@ -2775,6 +2775,7 @@ static void rinex_cb(bsub *s, void *arg)
     }
     if (!o->rt) return;
     if (place_attendue(o)) return; /* rappelé par place_done */
+    if (o->garde_n || o->garde_perdues) garde_rendre(o);
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
         if (lagged) {
             st_rinex_task_lagged(o->rt, lagged);
@@ -2939,9 +2940,11 @@ static void rinex_fini(evutil_socket_t fd, short what, void *arg)
         return;
     }
     rinex_start(o, false);
-    garde_rendre(o);
+    if (!o->rt) garde_rendre(o);
+    const bool stop = o->rt && !st_output_enabled(o->o); /* arrêté de nouveau entre-temps */
+    o->arret = stop && place_attendue(o); /* trames reçues avant la mesure de la place : à la tâche */
     if (o->sub) rinex_cb(o->sub, o);
-    if (o->rt && !st_output_enabled(o->o)) { /* arrêté de nouveau entre-temps */
+    if (stop) {
         st_rinex_task_stop(o->rt);
         o->arret = true;
     }
@@ -3472,6 +3475,7 @@ void st_chaines_free(st_chaines *c)
                 o->presse = false;
                 if (o->garde_n) rinex_start(o, false);
             }
+            if (o->garde_n) o->arret = true; /* place peut-être pas encore mesurée : à la tâche, comme à l'arrêt */
             garde_rendre(o);
             bsub_free(o->sub);
             st_rinex_task_abandon(o->rt);
