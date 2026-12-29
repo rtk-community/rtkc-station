@@ -457,7 +457,7 @@ async function placeLibre(nav) {
 // maintenant, et le message de pause.
 async function cartePleine(nav) {
   const textes = {
-    fr: { titre: 'Quand la carte est presque pleine', choix: ['Mettre les enregistrements en pause', 'Effacer les jours les plus anciens'],
+    fr: { titre: 'Quand la carte est presque pleine', choix: ['Mettre en pause', 'Effacer les plus anciens'],
       pause: 'Aucun jour n\'est effacé pour faire de la place', enPause: 'ils reprendront seuls', diffuse: 'La diffusion continue', perdu: ['12 jours de fichiers (1,2 Go)',
         'du 2026-09-01 au 2026-09-12', 'sans retour possible', '24 heures', '2 de ces jours ont des fichiers jamais envoyés au dépôt', 'La journée en cours et la veille restent'],
       sous: 'rempli à 95 %, ou dès qu\'il restera moins de 1,5 Go libres', sousCarte: 'rempli à 95 %, ou dès qu\'il reste moins de 1,5 Go libres', sousInconnu: '1,5 à 3 Go, selon la carte',

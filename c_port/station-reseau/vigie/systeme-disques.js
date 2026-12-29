@@ -57,14 +57,14 @@
       pFaiteTexte: function (j, k, l) { return j + " jour" + (j > 1 ? "s" : "") + " de fichiers supprimé" + (j > 1 ? "s" : "") + " du boîtier." + (k ? " " + k + " jour" + (k > 1 ? "s" : "") + " gardé" + (k > 1 ? "s" : "") + " : leurs fichiers partiront au dépôt à la prochaine connexion." : "") + (l ? " " + l : ""); },
       pLibre: function (f, t) { return "Disque des données : " + f + " libres sur " + t + "."; },
       pEchec: "Rien n’a été supprimé", pPartiel: "Une partie seulement a été supprimée", pDiag: "Voir le diagnostic",
-      ssdTitre: "Déplacement vers un SSD", ssdMeta: "copie vérifiée avant bascule",
-      ssdTexte: "Pour enregistrer sur un autre disque : montez-le sur /var/lib/rtkc-station/enregistrements (guide d'installation). Rien n'est copié ni déplacé tout seul.",
+      ssdTitre: "Enregistrer sur un autre disque",
+      ssdTexte: "Montez le disque (SSD, clé, disque USB) sur /var/lib/rtkc-station/enregistrements (guide d'installation). Rien n'est copié ni déplacé tout seul.",
       ssdLire: "Lire les destinations SSD", ssdAucune: "Aucune destination SSD proposée.", ssdIndispo: "Contrôleur de stockage indisponible ou connexion refusée.",
       ssdDonnees: "Données", ssdCible: "Destination", ssdApercu: "Préparer le déplacement", ssdFait: "Déplacement vérifié ; original conservé.",
       ssdIncertain: "Résultat incertain : consulter l’état sans répéter.", ssdRefus: "Préparation refusée ou contrôleur indisponible.",
       ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
       seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
-      plein: "Que faire", pleinChoix: { pause: "Mettre les enregistrements en pause", effacer: "Effacer les jours les plus anciens" },
+      plein: "Que faire", pleinChoix: { pause: "Mettre en pause", effacer: "Effacer les plus anciens" },
       reserve: "1 à 2 Go selon la carte", sousInconnu: "1,5 à 3 Go, selon la carte,", libre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
       debit: function (x) { return "Débit mesuré : " + x + " par jour."; }, debitInconnu: "Débit pas encore mesuré : il faut un jour complet d'enregistrement.",
       possibles: function (n) { return "Avec ce disque : " + n + " jour" + (n > 1 ? "s" : "") + " d'enregistrements au plus."; },
@@ -147,8 +147,8 @@
       pFaiteTexte: function (j, k, l) { return j + " day" + (j > 1 ? "s" : "") + " of files deleted from the box." + (k ? " " + k + " day" + (k > 1 ? "s" : "") + " kept: their files will go to the repository at the next connection." : "") + (l ? " " + l : ""); },
       pLibre: function (f, t) { return "Data disk: " + f + " free of " + t + "."; },
       pEchec: "Nothing was deleted", pPartiel: "Only part was deleted", pDiag: "See the diagnosis",
-      ssdTitre: "Move to an SSD", ssdMeta: "copy checked before switching",
-      ssdTexte: "To record on another disk: mount it on /var/lib/rtkc-station/enregistrements (installation guide). Nothing is copied or moved on its own.",
+      ssdTitre: "Record on another disk",
+      ssdTexte: "Mount the disk (SSD, USB stick or drive) on /var/lib/rtkc-station/enregistrements (installation guide). Nothing is copied or moved on its own.",
       ssdLire: "Read the SSD targets", ssdAucune: "No SSD target offered.", ssdIndispo: "Storage controller unavailable or connection refused.",
       ssdDonnees: "Data", ssdCible: "Target", ssdApercu: "Prepare the move", ssdFait: "Move checked; original kept.",
       ssdIncertain: "Uncertain result: check the state without repeating.", ssdRefus: "Preparation refused or controller unavailable.",
@@ -416,9 +416,9 @@
     var al = (st.placements || []).filter(function (x) { return x.sd_with_ssd_available; }).map(function (x) {
       return '<p role="alert" style="margin:0 0 12px;font-size:14px;color:var(--warnt)">' + esc(t.ssdAlerte(x.data)) + "</p>";
     }).join("");
-    return S.card("disk", t.ssdTitre, t.ssdMeta, al + '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.ssdTexte) + "</p>" +
+    return S.card("disk", t.ssdTitre, "", al + '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.ssdTexte) + '</p><div id="ssd" tabindex="-1"></div>' + (st.migration_available !== true ? "" :
       '<div data-ssd style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' + S.btn(t.ssdLire, "search", "ghost", null, " data-ssd-lire") + "</div>" +
-      '<p role="status" data-ssd-res style="margin:12px 0 0;font-size:13px;color:var(--ink2)"></p>', "c12");
+      '<p role="status" data-ssd-res style="margin:12px 0 0;font-size:13px;color:var(--ink2)"></p>'), "c12");
   }
 
   function volumes(lg, p) {
@@ -720,6 +720,7 @@
     if (location.hash === "#place") { dejaOuverte = true; place(derniers.o, derniers.d); }
     if (location.hash === "#ssd") {
       var lire = derniers.main.querySelector("[data-ssd-lire]");
+      if (!lire) { VigieVue.montrer(derniers.main.querySelector("#ssd")); }
       if (lire) {
         dejaOuverte = true;
         VigieVue.montrer(lire);
