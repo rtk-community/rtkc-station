@@ -304,14 +304,14 @@ le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
 des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
 donne deux choix :
 
-- **Mettre les enregistrements en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
+- **Mettre en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
   effacé pour faire de la place. Les enregistrements se mettent en pause quand la **réserve** est atteinte : 5 % du disque
   du système, 1 Go au moins, 2 Go au plus (1 Go sur une carte de 16 Go, 1,6 Go sur 32 Go, 2 Go sur 64 Go). Cette place
   reste au système, à la diffusion, aux réglages, aux journaux et aux mises à jour. Les enregistrements reprennent seuls
   quand la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers. Un fichier
   RINEX qui ne tient pas est remis à plus tard : ses mesures restent dans leur tampon, et il se fait seul ensuite. Sur un
   disque réservé aux enregistrements, la réserve est de 5 %, 512 Mo au plus.
-- **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, **ou dès qu'il reste moins d'une fois et demie la
+- **Effacer les plus anciens** : quand le disque est rempli à 95 %, **ou dès qu'il reste moins d'une fois et demie la
   réserve** (1,5 Go sur une carte de 8 ou 16 Go, 2,4 Go sur 32 Go, 3 Go à partir de 64 Go), les jours les plus anciens
   sont effacés, même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur 16 Go, cela commence donc
   vers 91 %. La page donne le chiffre de votre disque, montre d'abord ce qui sera perdu (jours et taille) et demande une confirmation.
@@ -321,11 +321,19 @@ quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par 
 avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte critique à la pause. Sans jour complet
 d'enregistrement, aucun nombre n'est donné.
 
-La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
+Limite connue : si le disque des enregistrements se bloque sans rendre d'erreur (il ne répond plus du tout), la diffusion
+et la page attendent avec lui. Un disque plein ou absent n'est pas concerné.
+
+Les sauvegardes chiffrées respectent aussi la réserve : une archive qui l'entamerait n'est pas écrite, et l'état des
+sauvegardes le dit. Le contrôle de la place avant une mise à jour du système, et le nouveau programme de lancement, sont
+posés par `install.sh` : relancez-le une fois (`sudo bash install.sh`). Une mise à jour depuis la page ne remplace que le
+programme.
+
+La diffusion continue dans tous les autres cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
 choix, un seul effacement automatique existe en plus de la durée de conservation : les mesures d'un ancien démarrage
 impossibles à dater, au-delà de 512 Mio (voir ci-dessus).
 
-Avec « Effacer les jours les plus anciens » :
+Avec « Effacer les plus anciens » :
 
 - Tous les enregistrements en marche du même disque comptent ensemble. Un enregistrement arrêté ou suspendu garde tous
   ses jours. Les jours jamais envoyés au dépôt partent en dernier, et le journal les nomme. La journée en cours et la veille restent toujours, ainsi qu'un jour en cours
@@ -377,6 +385,9 @@ Si le disque est déjà monté ailleurs, par exemple sur `/mnt/ssd`, un montage 
 Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
 elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
 suivante.
+
+Tant que l'heure n'est pas sûre, la durée de conservation n'efface aucun fichier RTCM brut ; elle s'applique dès que l'heure
+le devient.
 
 **Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
 pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
