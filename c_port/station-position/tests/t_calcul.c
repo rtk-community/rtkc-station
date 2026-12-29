@@ -298,6 +298,7 @@ static void t_normale(const char *reference)
     size_t na;
     char *apres = st_read_small(ch("resultat.json"), ST_CALC_RESULTAT_MAX, &na);
     VERIFIE(apres && nr == na && !memcmp(avant, apres, na));
+    memcpy(ep + 33, compte, 3);
     pj_ecrire(g_dir, "mesures.rnx", obs, ns);
     free(obs);
     free(avant);
