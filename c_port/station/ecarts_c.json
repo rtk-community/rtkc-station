@@ -442,6 +442,13 @@
    "source": "station-cli/banc/cli.py, place_mdp"
   },
   {
+   "bancs": ["api", "cli"],
+   "genre": "écart voulu",
+   "nom": "premier mot de passe",
+   "raison": "le premier mot de passe choisi écrit acces-local.json, qui dit que l'accès local reste libre ; sans ce fichier, un mot de passe vient d'une version qui le demandait toujours et reste demandé en local. L'outil acces_local du banc vérifie le contenu et les droits du fichier, puis compare tous les autres",
+   "source": "station-cli/banc/cli.py, acces_local ; station-reseau/banc/api.py, premier_mot_de_passe ; station/controle/protection-conservee.py"
+  },
+  {
    "bancs": ["cli"],
    "genre": "auto-essai",
    "nom": "nom_servi",
@@ -503,6 +510,20 @@
    "nom": "fichier_servi",
    "raison": "contre-épreuves de l'outil fichier_servi sur des en-têtes fabriqués par le banc, sans Station ; jugées en direct",
    "source": "station-diag/banc/diag.py, essai_fichier_servi"
+  },
+  {
+   "bancs": ["api"],
+   "genre": "écart voulu",
+   "nom": "refus sans session",
+   "raison": "mot de passe choisi : la Station C refuse toute écriture sans session avant de lire le corps, avec une réponse jamais gardée en cache ; le Rust lit d'abord le corps. Le banc vérifie le statut, l'en-tête et le motif",
+   "source": "station-reseau/banc/api.py, refus_sans_session"
+  },
+  {
+   "bancs": ["cli"],
+   "genre": "écart voulu",
+   "nom": "relance dans un conteneur",
+   "raison": "--reset-password ajoute une seule ligne, à la fin : la commande de relance avec Docker ; tout le reste de la sortie est comparé",
+   "source": "station-cli/banc/cli.py, relance_conteneur"
   }
  ]
 }

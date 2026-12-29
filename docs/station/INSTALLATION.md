@@ -64,6 +64,7 @@ des mesures, elle conserve ses réglages. Sinon, vérifiez d’abord si le réce
 utilise une position fixe. Le réglage automatique peut la remplacer, notamment sur
 les UM980, UM982 et mosaic. Pour la conserver, utilisez **Système › Entretien**.
 Si vous souhaitez remplacer les réglages, cliquez sur **Régler le récepteur**.
+La page demande alors le mot de passe, ou propose de le choisir s’il n’existe pas encore.
 Gardez l’Accueil ouvert. Si la Station redémarre pour ajouter le récepteur,
 le réglage reprend sur cette page sans second clic.
 
@@ -107,21 +108,43 @@ Vérifiez d’abord son câble. Ce parcours a été essayé sur simulateur uniqu
 
 ### Accès à la page
 
-Utilisez un réseau local de confiance. Par défaut, les appareils qui s'y connectent
-directement peuvent modifier les réglages et télécharger la sauvegarde, y compris après
-une mise à jour. La protection de lecture explicite (`[api] user`) reste active.
+Utilisez un réseau local de confiance. Tant qu'aucun mot de passe n'est choisi, les appareils qui
+s'y connectent directement lisent les pages et font les réglages courants. La clé et
+l'envoi des mises à jour, l'entretien, le réglage et le firmware d'un récepteur, le téléchargement des
+réglages avec les mots de passe, la restauration, la remise à zéro et la liaison à un hub
+demandent toujours le mot de passe ; la page propose de le choisir la première fois. Dès qu'il
+existe, tout changement le demande, même en local ; regarder reste libre.
+La protection de lecture explicite (`[api] user`) reste active.
+Dès qu'un mot de passe existe, un visiteur qui n'est ni connecté ni en accès local libre ne lit
+que la page de connexion, `/health` et un état minimal (`/api/status`).
 Si vous arrivez du sous-réseau d’un tunnel, la Station demande une connexion,
 même si vous ouvrez son adresse locale.
-Dans **Système › Machine**, choisissez un mot de passe pour vous connecter à distance.
+Dans **Système › Machine**, choisissez un mot de passe : il permet de se connecter à distance et
+devient nécessaire pour tout changement, même en local. Regarder les pages reste libre.
+Si la Station contient déjà des mots de passe enregistrés (caster, hub, alertes…), la page demande
+d'en retaper un, au choix, avant de choisir le premier ; la commande de la machine, plus bas, reste
+toujours possible.
 Vous pouvez ensuite cocher « Demander un mot de passe aussi sur le réseau local ».
+Une Station en 1.0.0-rc.1 ou 1.0.0-rc.2 dont le mot de passe avait été choisi le demande encore
+après la mise à jour : la case est déjà cochée. Décochez-la si vous préférez l'accès local libre ;
+votre choix reste aux mises à jour suivantes. Sans mot de passe choisi, l'accès local devient libre,
+comme sur une Station neuve : choisissez-en un dans **Système › Machine**, puis cochez la case si
+vous voulez qu'il soit aussi demandé en local.
 Les identifiants SSH restent ceux de la machine.
 
 La page utilise HTTP. Gardez les sauvegardes contenant des mots de passe sur un réseau
-de confiance. Docker ou un relais silencieux peut remplacer l’adresse du visiteur
-par une adresse locale. Ce visiteur peut alors administrer la Station et télécharger
-les mots de passe, même si vous avez déjà choisi un mot de passe pour la page.
-Fermez cet accès avant une mise à jour et vérifiez que la protection locale est active
-avant de le rouvrir.
+de confiance. L'accès libre est réservé aux appareils du même réseau que la Station, vus
+directement. Une fois le mot de passe choisi, la machine elle-même et le routeur doivent se
+connecter, car un relais peut prendre leur adresse. En IPv6, le routeur n'est reconnu qu'à
+l'adresse que donnent les routes de la machine, le plus souvent `fe80::…`. Depuis un autre réseau ou en conteneur,
+la connexion est toujours nécessaire pour changer un réglage. Le premier mot de passe se
+choisit alors sur la machine : `sudo rtkc-station --reset-password`, ou dans le conteneur
+`docker exec -it <conteneur> rtkc-station --reset-password`, puis `docker restart <conteneur>`.
+
+Pour traiter un autre de vos réseaux comme le réseau local, déclarez-le dans l'environnement
+du service : `STATION_LOCAL_NETWORKS=192.168.2.0/24` (plusieurs réseaux privés séparés par des
+virgules). La Station ne reconnaît pas un relais muet placé sur un autre appareil du même
+réseau : cochez alors « Demander un mot de passe aussi sur le réseau local ».
 
 ### Docker et retour à une ancienne version
 

@@ -176,6 +176,8 @@ class Recepteur:
             c.close()
 
 
+MDP = 'motdepasse-du-banc'
+
 class Station:
     """L'exécutable dans un dossier jetable, TMPDIR et ports série fictifs à lui."""
 
@@ -189,11 +191,15 @@ class Station:
             ecrire(self.toml, config + f'[api]\nlisten = "127.0.0.1:{self.port}"\n')
         for k, v in (secrets or {}).items():
             ecrire(f'{self.d}/secrets/{k}', v)
+        if 'ui-password' in (secrets or {}):  # accès local libre enregistré avec ce mot de passe
+            ecrire(f'{self.d}/acces-local.json', '{"required":false}\n')
         self.p, self.ck = None, None
 
     def lancer(self, mdp=None, sys_dir=None, dev_dir=None):
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'RTKC_'))}
         e.update(STATION_LISTEN=f'127.0.0.1:{self.port}', HOME=self.d, TMPDIR=self.tmp, RUST_LOG='info', NOM_CASTER='CANARIvariable')
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        e['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         materiel = self.d + '.ports'
         os.makedirs(materiel + '/sys/class/tty', exist_ok=True)
         for nom in ('by-id', 'by-path'):
@@ -258,7 +264,19 @@ class Station:
         finally:
             c.close()
 
+    def identifier(self):
+        """Un geste protégé demande une session, même en local : refusé d'abord, puis connexion ou premier choix."""
+        if self.ck:
+            return
+        st, j, _ = self.req('POST', R + '/export', {'passwords': True})
+        controle('geste protégé sans cookie', st == 401 and j['code'] == 'session_required', (st, j))
+        _, j, _ = self.req('GET', '/api/login')
+        st, j, t = self.req('POST', '/api/login' if j['configured'] else '/api/login/setup', {'password': MDP})
+        self.ck = t.get('set-cookie', '').split(';')[0]
+        controle(f'session ouverte ({os.path.basename(self.d)})', st == 200 and self.ck.startswith('rtkc_session='), (st, j))
+
     def export(self, avec=True):
+        self.identifier()
         st, b, t = self.req('POST', R + '/export', {'passwords': avec}, brut=True)
         controle('export', st == 200 and t.get('cache-control') == 'no-store', (st, b))
         return b, t
@@ -268,9 +286,14 @@ class Station:
 
     def appliquer(self, f, **choix):
         st, a = self.apercu(f)
+        if not self.ck and st == 401:  # mot de passe choisi : l'aperçu demande déjà la session
+            controle('aperçu sans cookie', a['code'] == 'session_required', a)
+            self.identifier()
+            st, a = self.apercu(f)
         controle('aperçu', st == 200, (st, a))
         if st != 200:
             return st, a
+        self.identifier()
         return self.req('POST', R + '/appliquer', {'file_b64': base64.b64encode(f).decode(), 'apercu': a['apercu'], 'choix': choix})[:2]
 
     def arretee(self):
@@ -321,7 +344,7 @@ def certificat(racine):
 def empreinte(racine):
     """Mot de passe choisi pour vérifier l'accès local sur une Station déjà réglée."""
     s = Station(racine, 'modele').lancer()
-    st, j, _ = s.req('POST', '/api/login/setup', {'password': 'motdepasse-du-banc'})
+    st, j, _ = s.req('POST', '/api/login/setup', {'password': MDP})
     controle('mot de passe du modèle choisi', st == 200 and lire(s.pw), (st, j))
     s.fin()
     return lire(s.pw)
@@ -344,12 +367,14 @@ def en_service(racine, caster, hub):
         controle(f'R4 : {ch}, autre origine', st == 403 and j['code'] == 'origin_refused', (st, j))
         controle(f'R4 : GET {ch}', s.req('GET', ch)[0] == 405)
     controle('R4 : date sans session', s.req('GET', R, session=False)[0] == 401)
+    s.identifier()
     for mauvais in ({}, {'passwords': 1}, {'passwords': 'oui'}, {'passwords': True, 'x': 1}):
         st, j, _ = s.req('POST', R + '/export', mauvais)
         controle(f'R4 : export {mauvais}', st == 400, (st, j))
     st, j, t = s.req('GET', R)
     controle('jamais téléchargé', (st, j) == (200, {'dernier_ms': None}) and t.get('cache-control') == 'no-store', (st, j, t))
     # R2
+    s.identifier()
     avant, avant_secrets = arbre(s.d), arbre(s.d + '/secrets')
     avec, t = s.export()
     nom = t.get('content-disposition', '')
@@ -400,6 +425,8 @@ def neuves(racine, avec, sans, caster, hub):
     pw, initiale = lire(s.pw), lire(s.toml)
     controle('R12 : configuration sans chaîne, aucun mot de passe', pw is None and initiale and b'pipeline' not in initiale)
     vide, _ = s.export()
+    pw = lire(s.pw)
+    controle('R12 : mot de passe choisi pour le premier geste protégé', bool(pw))
     st, j = s.apercu(vide)
     controle('R12 : restauration vide refusée dès le départ', st == 422 and 'aucun récepteur' in str(j), (st, j))
     for ch in ('/apercu', '/appliquer'):
@@ -416,6 +443,9 @@ def neuves(racine, avec, sans, caster, hub):
     s.lancer()
     st, j, _ = s.req('GET', '/api/vigie/mots-de-passe')
     controle('R12 : aucun rappel de mot de passe', st == 200 and j['page']['origine'] is False, j)
+    st, j = s.apercu(vide)
+    controle('R12 : aperçu sans session refusé', st == 401 and j['code'] == 'session_required', (st, j))
+    s.identifier()
     st, j = s.apercu(vide)
     controle('R12 : restauration vide refusée sur une Station réglée', st == 422 and 'aucun récepteur' in str(j), (st, j))
     time.sleep(4 * LENT)
@@ -444,6 +474,7 @@ def neuves(racine, avec, sans, caster, hub):
     for c in copies:
         s.lancer()
         avant = lire(s.toml)
+        s.identifier()
         st, j, _ = s.req('POST', '/api/settings/apply', {'change': {'op': 'config_restore', 'name': c}})
         if c in neuves:
             controle('R13 : retour à zéro chaîne refusé', st == 422 and 'aucun récepteur' in str(j) and lire(s.toml) == avant, (st, j))
@@ -462,11 +493,11 @@ def neuves(racine, avec, sans, caster, hub):
     controle('R17 : aucun secret', 'CANARI' not in hors)
 
     # Récepteur ajouté après l'aperçu : l'accord ne peut écraser cette nouvelle configuration.
-    s = Station(racine, 'perdue', BASE, {'ui-password': lire(f'{racine}/modele/secrets/ui-password')}).lancer('motdepasse-du-banc')
+    s = Station(racine, 'perdue', BASE, {'ui-password': lire(f'{racine}/modele/secrets/ui-password')}).lancer(MDP)
     s.fin()
     os.unlink(s.toml)
     pw = lire(s.pw)
-    s.lancer('motdepasse-du-banc')
+    s.lancer(MDP)
     st, a = s.apercu(avec)
     controle('R12 : aperçu avant ajout', st == 200, (st, a))
     ecrire(s.toml, BASE + f'[api]\nlisten = "127.0.0.1:{s.port}"\n')
@@ -476,7 +507,7 @@ def neuves(racine, avec, sans, caster, hub):
     st, j = s.appliquer(avec, envoyer=False)
     controle('R12 : nouveau consentement', st == 200, (st, j))
     s.arretee()
-    s.lancer('motdepasse-du-banc')
+    s.lancer(MDP)
     controle('R12 : autre mot de passe gardé', lire(s.pw) == pw)
     s.fin()
 

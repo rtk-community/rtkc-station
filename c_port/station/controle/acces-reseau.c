@@ -79,6 +79,97 @@ int banc_visiteur(int fd, struct sockaddr *sa, socklen_t *len)
     return adresse_fictive(visiteur, sa, len);
 }
 
+static st_passage venu(struct ifaddrs *list, const char *distant)
+{
+    reseaux = list;
+    visiteur = distant;
+    st_passage p = provenance(nullptr);
+    reseaux = nullptr;
+    return p;
+}
+
+/* Provenance d'une adresse privée : réseau d'une interface, machine, routeur, autre réseau, conteneur. */
+static void provenances(void)
+{
+    static const char *const absent[] = {"marque-absente", "marque-absente"};
+    memcpy(marques_conteneur, absent, sizeof absent);
+    assert(!unsetenv("KUBERNETES_SERVICE_HOST"));
+    table_routes = "routes-fictives";
+    FILE *f = fopen(table_routes, "w");
+    uint32_t brut;
+    assert(f && inet_pton(AF_INET, "192.168.1.254", &brut) == 1);
+    assert(fprintf(f, "Iface\tDestination\tGateway \tFlags\neth0\t00000000\t%08X\t0003\t0\n"
+                      "eth0\t0001A8C0\t00000000\t0001\t0\n", (unsigned)brut) > 0 && !fclose(f));
+    table_routes6 = "routes-fictives-6";
+    f = fopen(table_routes6, "w");
+    static const char NUL32[] = "00000000000000000000000000000000";
+    assert(f && fprintf(f, "%s 00 %s 00 fe8000000000000000000000000000fe 00000400 00000001 00000000 00000003     eth0\n"
+                           "20010db8000000000000000000000000 20 %s 00 fd1200000000000000000000000000fe 00000400 00000001 00000000 00000003     eth0\n"
+                           "fd120000000000000000000000000000 40 %s 00 %s 00000100 00000001 00000000 00000001     eth0\n",
+                        NUL32, NUL32, NUL32, NUL32, NUL32) > 0 && !fclose(f));
+    struct sockaddr_in ip = {.sin_family = AF_INET}, masque = {.sin_family = AF_INET};
+    struct sockaddr_in6 six = {.sin6_family = AF_INET6}, masque6 = {.sin6_family = AF_INET6};
+    assert(inet_pton(AF_INET, "192.168.1.10", &ip.sin_addr) == 1 && inet_pton(AF_INET, "255.255.255.0", &masque.sin_addr) == 1);
+    assert(inet_pton(AF_INET6, "fd12::10", &six.sin6_addr) == 1 && inet_pton(AF_INET6, "ffff:ffff:ffff:ffff::", &masque6.sin6_addr) == 1);
+    struct ifaddrs s = {.ifa_name = "eth0", .ifa_addr = (struct sockaddr *)(void *)&six, .ifa_netmask = (struct sockaddr *)(void *)&masque6};
+    struct ifaddrs i = {.ifa_name = "eth0", .ifa_addr = (struct sockaddr *)(void *)&ip,
+                        .ifa_netmask = (struct sockaddr *)(void *)&masque, .ifa_next = &s};
+    assert(venu(&i, "192.168.1.20") == ST_PASSAGE_DIRECT);
+    assert(venu(&i, "::ffff:192.168.1.20") == ST_PASSAGE_DIRECT);
+    assert(venu(&i, "fd12::20") == ST_PASSAGE_DIRECT);
+    assert(venu(&i, "fe80::20%2") == ST_PASSAGE_DIRECT);
+    assert(venu(&i, "127.0.0.1") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "::1") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "192.168.1.10") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "fd12::10") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "192.168.1.254") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "fe80::fe%2") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "fd12::fe") == ST_PASSAGE_PARTAGE);
+    assert(venu(&i, "192.168.2.20") == ST_PASSAGE_INCERTAIN);
+    assert(venu(&i, "10.0.0.8") == ST_PASSAGE_INCERTAIN);
+    assert(venu(&i, "fd13::20") == ST_PASSAGE_INCERTAIN);
+    assert(venu(&i, nullptr) == ST_PASSAGE_INCERTAIN);
+    static const char *const internes[] = {"docker0", "br-0123456789ab", "podman0", "virbr0", "veth12"};
+    for (size_t k = 0; k < sizeof internes / sizeof *internes; k++) {
+        i.ifa_name = (char *)internes[k];
+        assert(venu(&i, "192.168.1.20") == ST_PASSAGE_INCERTAIN);
+    }
+    i.ifa_name = "br-lan"; /* vrai réseau local d'un routeur */
+    assert(venu(&i, "192.168.1.20") == ST_PASSAGE_DIRECT);
+    /* Réseaux déclarés : valeurs lues une à une, les autres ignorées. */
+    assert(st_cnx_reseaux("192.168.2.0/24,fd13::/64 10.9.9.9") == 3);
+    assert(venu(&i, "192.168.2.20") == ST_PASSAGE_DIRECT && venu(&i, "192.168.3.20") == ST_PASSAGE_INCERTAIN);
+    assert(venu(&i, "fd13::20") == ST_PASSAGE_DIRECT && venu(&i, "fd13:0:0:1::20") == ST_PASSAGE_INCERTAIN);
+    assert(venu(&i, "10.9.9.9") == ST_PASSAGE_DIRECT && venu(&i, "10.9.9.8") == ST_PASSAGE_INCERTAIN);
+    assert(!st_cnx_reseaux("192.168.2.0/33, 192.168.2.0/, 192.168.2/24, /24, fd00::/129, 1.2.3.4/-1, nom"));
+    assert(!st_cnx_reseaux(nullptr));
+    /* Adresses données dans un lien : celles des réseaux de la machine, IPv4 d'abord. */
+    char ips[3][ST_CNX_IP_MAX];
+    i.ifa_flags = s.ifa_flags = IFF_UP;
+    i.ifa_name = "eth0";
+    reseaux = &i;
+    assert(st_cnx_adresses(ips, 3) == 2 && !strcmp(ips[0], "192.168.1.10") && !strcmp(ips[1], "fd12::10"));
+    assert(st_cnx_adresses(ips, 1) == 1 && !strcmp(ips[0], "192.168.1.10"));
+    i.ifa_name = "docker0";
+    s.ifa_name = "wg0";
+    assert(!st_cnx_adresses(ips, 3));
+    i.ifa_flags = 0;
+    i.ifa_name = "eth0";
+    assert(!st_cnx_adresses(ips, 3)); /* interface éteinte */
+    reseaux = nullptr;
+    s.ifa_name = "eth0";
+    table_routes = "routes-absentes";
+    assert(venu(&i, "192.168.1.20") == ST_PASSAGE_PARTAGE); /* table illisible : dans le doute */
+    assert(venu(&i, "fd12::20") == ST_PASSAGE_DIRECT);
+    table_routes6 = "routes-absentes";
+    assert(venu(&i, "fd12::20") == ST_PASSAGE_PARTAGE && venu(&i, "fe80::20%2") == ST_PASSAGE_PARTAGE);
+    table_routes6 = "routes-fictives-6";
+    table_routes = "routes-fictives";
+    marques_conteneur[1] = "routes-fictives";
+    assert(venu(&i, "192.168.1.20") == ST_PASSAGE_INCERTAIN && venu(&i, "127.0.0.1") == ST_PASSAGE_INCERTAIN);
+    marques_conteneur[1] = "marque-absente";
+}
+
 static bool passage(struct ifaddrs *list, const char *local, const char *distant)
 {
     reseaux = list;
@@ -186,6 +277,24 @@ static const char *json(const void *ctx, const char *nom)
     return !strcmp(nom, "content-type") ? "application/json" : !strcmp(nom, "host") ? "127.0.0.1" : nullptr;
 }
 
+/* Choix du mot de passe, puis en-têtes d'une demande de cette session. */
+static void ouvrir_session(st_api *api, char *h, size_t cap)
+{
+    static const char corps[] = "{\"password\":\"essai-local-2026\"}";
+    st_req req = {.method = "POST", .path = "/api/login/setup", .body = corps, .body_n = sizeof corps - 1,
+                  .peer_ip = "127.0.0.1", .header = json};
+    st_resp rep;
+    st_api_handle(api, &req, &rep);
+    assert(rep.status == 200);
+    const char *c = nullptr;
+    for (size_t i = 0; i < rep.nh; i++)
+        if (!strcmp(rep.h[i].name, "set-cookie")) c = rep.h[i].value;
+    assert(c);
+    int n = snprintf(h, cap, "Host: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nCookie: %.*s\r\n", (int)strcspn(c, ";"), c);
+    assert(n > 0 && (size_t)n < cap);
+    st_resp_free(&rep);
+}
+
 static void public(st_api *api, int n, char **routes)
 {
     size_t vues = 0;
@@ -233,12 +342,23 @@ static void finir(evutil_socket_t fd, short what, void *arg)
     reglage = false;
 }
 
-static void demander(st_api *api)
+static const char *avec_session(const void *cookie, const char *nom)
+{
+    return !strcmp(nom, "cookie") ? cookie : json(nullptr, nom);
+}
+
+/* Mot de passe choisi plus haut : le changement demande une session, le même passe avec elle. */
+static void demander(st_api *api, const char *session)
 {
     static const char corps[] = "{\"changes\":[{\"op\":\"station_name\",\"name\":\"Banc\"}]}";
     st_req req = {.method = "POST", .path = "/api/vigie/settings/apply", .body = corps, .body_n = sizeof corps - 1,
                   .peer_ip = "127.0.0.1", .header = json};
     st_resp rep;
+    st_api_handle(api, &req, &rep);
+    assert(rep.status == 401);
+    st_resp_free(&rep);
+    req.header = avec_session;
+    req.hctx = session;
     st_api_handle(api, &req, &rep);
     if (rep.status != 202) fprintf(stderr, "%d %s\n", rep.status, rep.body.s ? rep.body.s : "");
     assert(rep.status == 202);
@@ -247,7 +367,7 @@ static void demander(st_api *api)
 
 /* La relance attend la fin du réglage. L'arrêt de la Station n'attend pas, et une relance encore en
  * attente est libérée avec l'API (vu par ASan et valgrind). */
-static void relance(const st_config *cfg, const char *chemin, st_shared *partage)
+static void relance(const st_config *cfg, const char *chemin, st_shared *partage, const char *session)
 {
     for (int cas = 0; cas < 3; ++cas) {
         struct event_base *base = event_base_new();
@@ -257,7 +377,7 @@ static void relance(const st_config *cfg, const char *chemin, st_shared *partage
         assert(api && maint);
         st_api_set_exit(api, sortie, base);
         st_sd_set_maint(st_api_sd(api), (st_sd_maint){.busy = en_reglage});
-        demander(api);
+        demander(api, session);
         reglage = true;
         fin_reglage f = {.base = base, .maint = maint};
         const struct timeval fin = {3, 500000}, arret = {2, 500000};
@@ -286,6 +406,7 @@ static void relance(const st_config *cfg, const char *chemin, st_shared *partage
 int main(int argc, char **argv)
 {
     interfaces();
+    provenances();
     assert(!setenv("STATION_DEV_DIR", "ports-fictifs", 1));
     assert(!setenv("STATION_SERIAL_BY_ID", "ports-fictifs", 1));
     assert(!setenv("STATION_SERIAL_BY_PATH", "ports-fictifs", 1));
@@ -314,13 +435,15 @@ int main(int argc, char **argv)
     st_cnxs groupe = {.limite = st_api_corps_admis, .arg = api};
     cnx a = {.g = &groupe}, b = {.g = &groupe, .next = &a};
     groupe.l = &b;
-    const char *local = "Host: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n";
+    limite(&a, "Host: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n", true); /* en local aussi, une session */
+    char local[256];
+    ouvrir_session(api, local, sizeof local);
     limite(&a, "Host: 127.0.0.1\r\nOrigin: http://exemple.invalid\r\n", true);
     limite(&a, "Host: exemple.invalid\r\n", true);
     limite(&a, "Host: 127.0.0.1\r\nSec-Fetch-Site: cross-site\r\n", true);
     limite(&a, "Host: 127.0.0.1\r\nVia: banc\r\n", true);
     a.tunnel = true;
-    limite(&a, local, true);
+    limite(&a, "Host: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n", true);
     a.tunnel = false;
     a.corps = limite(&a, local, false);
     limite(&b, local, true);
@@ -335,7 +458,10 @@ int main(int argc, char **argv)
     st_api_free(api);
     FILE *f = fopen(chemin, "w");
     assert(f && fputs("version = 1\n[[pipeline]]\nid='banc'\n[[pipeline.input]]\nkind='serial'\ndevice='absent'\n", f) >= 0 && !fclose(f));
-    relance(&cfg, chemin, partage);
+    const char *cookie = strstr(local, "Cookie: ");
+    assert(cookie);
+    local[strlen(local) - 2] = 0;
+    relance(&cfg, chemin, partage, cookie + strlen("Cookie: "));
     st_shared_free(partage);
     st_config_free(&cfg);
     event_base_free(base);

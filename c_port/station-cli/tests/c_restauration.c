@@ -1137,6 +1137,72 @@ static void rtkbase(void)
     effacer(d);
 }
 
+/* Droit de mise à jour d'un hub venu du fichier : annoncé, et coupé tant qu'il n'est pas coché. */
+static void hub_du_fichier(void)
+{
+#define DEUX_CHAINES SIMPLE "[[pipeline]]\nid = \"deux\"\n[[pipeline.input]]\nkind = \"tcp\"\naddress = \"127.0.0.1:10\"\n"
+#define LIAISON(ch) "[[hub]]\nurl = \"https://hub.exemple.net\"\ntoken_file = \"secrets/jeton-" ch "\"\nca_file = \"secrets/ac\"\npipeline = \"" ch "\"\nupdate_signing_key = \"" CLE2 "\"\n"
+    ge_ds plus = {0};
+    sj *ac = sj_str(PEM);
+    ge_ds_cat(&plus, ",\"secrets\":[{\"path\":\"secrets/jeton-base\",\"value\":\"jeton-un\"},{\"path\":\"secrets/jeton-deux\","
+                     "\"value\":\"jeton-deux\"}],\"ca\":[{\"path\":\"secrets/ac\",\"value\":");
+    sj_write(&plus, ac);
+    ge_ds_cat(&plus, "}]");
+    sj_free(ac);
+    char *f = json_de(DEUX_CHAINES LIAISON("base") "update = true\nreceiver_updates = true\n" LIAISON("deux") "update = true\nreceiver_updates = true\n", 2, plus.s);
+    char *d = dossier(SIMPLE);
+    sj *o = apercu(d, false, nullptr, f, nullptr);
+    const sj *l = sj_get(o, "hub_maj"), *x = sj_at(l, 0);
+    bool prog = false, rec = false;
+    C_CHECK(o && sj_len(l) == 1 && vaut(x, "host", "hub.exemple.net") && vaut(x, "cle", CLE2) && sj_as_bool(sj_get(x, "programme"), &prog) &&
+                prog && sj_as_bool(sj_get(x, "recepteur"), &rec) && rec,
+            "hub du fichier : l'aperçu dit le hub, ses droits et sa clé, une fois");
+    C_CHECK(!trouver(o, "non_repris", "nr_cle", nullptr, nullptr), "hub du fichier : rien d'annoncé comme gardé du boîtier");
+    sj_free(o);
+    /* Sans réponse, comme décoché : la liaison est reprise, sans aucun droit ni clé. */
+    static const char *const CHOIX[] = {"{\"envoyer\":true}", "{\"envoyer\":true,\"hub_maj\":false}", "{\"envoyer\":true,\"hub_maj\":true}"};
+    for (int i = 0; i < 3; i++) {
+        char *dd = dossier(SIMPLE);
+        C_CHECK(!strcmp(appliquer(dd, false, nullptr, f, CHOIX[i], true), ""), "hub du fichier : appliqué");
+        char *t = lire(dd, "station.toml");
+        st_config c;
+        bool lu = t && st_config_parse(t, strlen(t), &c);
+        C_CHECK(lu && c.n_hub == 2, "hub du fichier : liaisons reprises");
+        for (size_t k = 0; lu && k < c.n_hub; k++) {
+            const st_hub_config *h = &c.hub[k];
+            C_CHECK(!strcmp(h->url, "https://hub.exemple.net") && h->token_file, "hub du fichier : adresse et jeton");
+            C_CHECK(i == 2 ? h->update && h->receiver_updates && h->update_signing_key && !strcmp(h->update_signing_key, CLE2)
+                           : !h->update && !h->receiver_updates && !h->update_signing_key && !h->update_key_history,
+                    i == 2 ? "hub du fichier : droit coché, gardé" : "hub du fichier : droit non coché, coupé avec sa clé");
+        }
+        if (lu) st_config_free(&c);
+        free(t);
+        effacer(dd);
+    }
+    C_CHECK(!strcmp(appliquer(d, false, nullptr, f, "{\"envoyer\":true,\"hub_maj\":1}", true), "choix_inconnu"), "hub du fichier : réponse illisible refusée");
+    free(f);
+    /* Clé sans droit : rien à cocher ; un droit coché que l'aperçu n'a pas montré est refusé. */
+    f = json_de(SIMPLE LIAISON("base") "update = false\n", 2, plus.s);
+    o = apercu(d, false, nullptr, f, nullptr);
+    C_CHECK(o && !sj_len(sj_get(o, "hub_maj")), "hub du fichier sans droit : rien à cocher");
+    const sj *nc = trouver(o, "non_repris", "nr_cle", nullptr, nullptr);
+    C_CHECK(nc && sj_get(nc, "hub") && !sj_get(nc, "page"), "hub du fichier sans droit : clé annoncée comme non reprise");
+    sj_free(o);
+    char *ds = dossier(SIMPLE);
+    C_CHECK(!strcmp(appliquer(ds, false, nullptr, f, "{\"envoyer\":true}", true), ""), "hub du fichier sans droit : appliqué");
+    char *ts = lire(ds, "station.toml");
+    C_CHECK(ts && strstr(ts, "hub.exemple.net") && !strstr(ts, "update_signing_key"), "hub du fichier sans droit : liaison reprise sans la clé");
+    free(ts);
+    effacer(ds);
+    C_CHECK(!strcmp(appliquer(d, false, nullptr, f, "{\"envoyer\":true,\"hub_maj\":true}", true), "choix_inconnu"),
+            "hub du fichier sans droit : droit jamais ajouté");
+    free(f);
+    ge_ds_free(&plus);
+    effacer(d);
+#undef LIAISON
+#undef DEUX_CHAINES
+}
+
 void c_restauration(void)
 {
     const char *t = getenv("TMPDIR");
@@ -1149,6 +1215,7 @@ void c_restauration(void)
     refus_chemins();
     boitier();
     hub_du_boitier();
+    hub_du_fichier();
     identite_locale();
     reponses();
     coupures();

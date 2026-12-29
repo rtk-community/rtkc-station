@@ -119,6 +119,8 @@ class Station:
             f.write(CONFIG.format(port=self.port, rx=rx.port))
         env = dict(os.environ)
         env['RUST_LOG'] = 'warn'
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         env['STATION_BASE_DIR'] = self.dir
         for k in ('STATION_ALLOWED_HOSTS', 'NOTIFY_SOCKET', 'WATCHDOG_USEC'):
             env.pop(k, None)
@@ -171,7 +173,8 @@ class Station:
             return b[:300]
 
     def ouvrir(self):
-        self.requete('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}',
+        # Le jeton du hub du banc, quand il y en a un, est à retaper ; ignoré sinon.
+        self.requete('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc","proof":"st1.banc.secret"}',
                      {'Content-Type': 'application/json'})
         st, _, b = self.requete('POST', '/api/maintenance/open', b'{"pipeline":"base"}',
                                 {'Content-Type': 'application/json'})

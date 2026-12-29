@@ -115,6 +115,15 @@ typedef struct {
     struct st_later *deferred;
 } st_resp;
 
+/* Ce que dit l'adresse d'un visiteur. L'accès local libre n'est donné qu'à un appareil du réseau de la
+ * Station, vu directement. */
+typedef enum {
+    ST_PASSAGE_DIRECT,   /* appareil du réseau d'une interface de la machine, ou réseau déclaré */
+    ST_PASSAGE_PARTAGE,  /* adresse de la machine ou de son routeur : d'autres visiteurs peuvent la prendre.
+                          * Libre tant qu'aucun mot de passe n'est choisi, connexion demandée ensuite. */
+    ST_PASSAGE_INCERTAIN /* autre réseau, conteneur : jamais traité comme local */
+} st_passage;
+
 typedef struct {
     const char *method; /* « GET », « POST »… */
     const char *path;   /* chemin brut (non décodé), sans la requête */
@@ -126,6 +135,7 @@ typedef struct {
     const char *(*header)(const void *ctx, const char *name);
     const void *hctx;
     bool tunnel; /* interface locale de la connexion, jamais fournie par un en-tête */
+    st_passage passage; /* calculé sur la connexion (st_cnx_passage) */
 } st_req;
 
 

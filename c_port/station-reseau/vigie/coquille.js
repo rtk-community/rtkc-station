@@ -18,9 +18,10 @@
 // au changement de langue (menu « Affichage »), il passe dans l'autre bloc. Station injoignable
 // (aucune réponse, ou 502/503/504 sans réponse JSON de la Station) : les dernières valeurs restent,
 // dans la zone « dernières valeurs reçues » du dessin, et un nouvel essai part toutes les 2
-// secondes (dessin accueil-injoignable.html). Lecture protégée par mot de passe (401) : la page
-// Vigie de connexion (connexion.html?retour=<page>), qui le demande.
-/* global VIGIE_GABARITS, VIGIE_PAGES */
+// secondes (dessin accueil-injoignable.html). Lecture protégée par mot de passe (401) : à l'ouverture,
+// la page Vigie de connexion (connexion.html?retour=<page>) ; ensuite, la fenêtre du mot de passe
+// s'ouvre sur la page en place, sans rien perdre de ce qui y est saisi.
+/* global SM, VIGIE_GABARITS, VIGIE_PAGES */
 var Vigie = (function () {
   "use strict";
   var G = VIGIE_GABARITS;
@@ -50,6 +51,12 @@ var Vigie = (function () {
       connecte: "Connecté avec le mot de passe de la Station", pasConnecte: "Pas connecté",
       sortir: "Se déconnecter", entrer: "Se connecter", fermer: "Fermer", compte: "Compte",
       alertesInconnues: "Alertes : inconnues",
+      sansMdp: "Aucun mot de passe n'est choisi : toute personne de votre réseau peut changer les réglages.", choisirMdp: "Choisir le mot de passe",
+      preuveL: "Un mot de passe déjà enregistré dans cette station",
+      preuveX: "Cette station contient déjà des mots de passe. Pour confirmer qu'elle est à vous, retapez l'un d'eux, au choix : ",
+      preuveMachine: "Cette station contient déjà des mots de passe qui ne peuvent pas être retapés ici. Choisissez celui de la station sur la machine.",
+      preuves: { source: "source", caster: "caster", local_caster: "caster de la station", ntfy: "adresse ntfy", ntfy_token: "jeton ntfy", webhook: "adresse du webhook",
+        webhook_token: "jeton du webhook", telegram: "jeton du robot Telegram", email: "mot de passe du courriel", snmp: "communauté SNMP", hub: "jeton du hub", old: "mot de passe d'un ancien réglage" },
       alertesPourquoi: "Alertes inconnues : la Station n'a pas donné la liste de ses alertes (/api/agents sans réponse lisible)."
     },
     en: {
@@ -60,6 +67,12 @@ var Vigie = (function () {
       connecte: "Signed in with the Station password", pasConnecte: "Not signed in",
       sortir: "Sign out", entrer: "Sign in", fermer: "Close", compte: "Account",
       alertesInconnues: "Alerts: unknown",
+      sansMdp: "No password has been chosen: anyone on your network can change the settings.", choisirMdp: "Choose the password",
+      preuveL: "A password already saved in this station",
+      preuveX: "This station already holds passwords. To confirm that it is yours, retype any one of them: ",
+      preuveMachine: "This station already holds passwords that cannot be retyped here. Choose the station password on the machine.",
+      preuves: { source: "source", caster: "caster", local_caster: "station caster", ntfy: "ntfy address", ntfy_token: "ntfy token", webhook: "webhook address",
+        webhook_token: "webhook token", telegram: "Telegram bot token", email: "email password", snmp: "SNMP community", hub: "hub token", old: "password from an earlier setting" },
       alertesPourquoi: "Alerts unknown: the Station did not give its list of alerts (/api/agents without a readable answer)."
     }
   };
@@ -108,7 +121,56 @@ var Vigie = (function () {
   function Muet(statut) { this.statut = statut; }
   function relance() { return !!etat.redemarrage && Date.now() < etat.redemarrage.fin; }
 
+  // Geste protégé : la fenêtre du mot de passe (composants.js), chargée au premier besoin.
+  var composants = null;
+  function identifier(geste) {
+    if (typeof SM !== "undefined") { return SM.connexion("login", { geste: geste }); }
+    composants = composants || new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "composants.js";
+      s.onload = resolve;
+      s.onerror = function () { composants = null; s.remove(); reject(new Muet(0)); };
+      document.head.appendChild(s);
+    });
+    return composants.then(function () { return SM.connexion("login", { geste: geste }); });
+  }
+  // Vrai si cet appareil a une session, au besoin après la fenêtre du mot de passe.
+  function session() {
+    return api("/api/login").then(function (l) { return !!(l && l.has_session) || identifier(true); });
+  }
+
+  // Session terminée pendant que la page est ouverte. Fenêtre fermée sans se connecter : la page reste
+  // telle quelle, ses relectures attendent, et la fenêtre ne revient qu'au prochain bouton utilisé.
+  var renonce = false, lectures = [];
+  function plusTard(chemin, o) {
+    return new Promise(function (resolve) { lectures.push(function () { resolve(api(chemin, o)); }); });
+  }
+  document.addEventListener("vigie:connecte", function () {
+    var l = lectures;
+    lectures = []; renonce = false;
+    l.forEach(function (f) { f(); });
+  });
+  document.addEventListener("click", function (ev) {
+    if (renonce && ev.target.closest && ev.target.closest("button,a,[role=button],[role=switch]") && !ev.target.closest("#sm-connexion")) { renonce = false; }
+  }, true);
+  var SANS_SESSION = { session_required: true, login_required: true, login_setup_required: true };
   function api(chemin, o) {
+    return appeler(chemin, o).catch(function (e) {
+      if (!e || e.statut !== 401 || !SANS_SESSION[e.code]) { throw e; }
+      var lecture = !o || !o.methode || o.methode === "GET";
+      if (lecture && renonce) { return plusTard(chemin, o); }
+      return identifier(!lecture).then(function (ok) {
+        if (ok) { return appeler(chemin, o); }
+        renonce = true;
+        if (lecture) { return plusTard(chemin, o); }
+        e.message = langue() === "fr" ? "Rien n'a changé : cette action demande le mot de passe de la station." :
+          "Nothing has changed: this action requires the station password.";
+        e.renonce = true;
+        throw e;
+      });
+    });
+  }
+  function appeler(chemin, o) {
     o = o || {};
     var init = { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } };
     if (o.codeMaintenance && chemin.indexOf("/api/setup/receiver/") === 0) init.headers["X-Setup-Code"] = o.codeMaintenance;
@@ -118,9 +180,9 @@ var Vigie = (function () {
         var j = null;
         try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
         if ((r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) && !(j && typeof j.code === "string")) { throw new Muet(r.status); }
-        // Lecture protégée (réglage [api] user) sans session : la page Vigie de connexion demande le
+        // Lecture protégée sans session, rien d'affiché encore : la page Vigie de connexion demande le
         // mot de passe, puis ramène à cette page.
-        if (r.status === 401 && (!o.methode || o.methode === "GET")) {
+        if (r.status === 401 && !etat.donnees && (!o.methode || o.methode === "GET")) {
           location.assign(connexion());
           return new Promise(function () { /* la page s'en va */ });
         }
@@ -427,6 +489,26 @@ var Vigie = (function () {
   // que les icônes) ne sont redessinés par les relectures périodiques qu'au plus une fois par minute ;
   // un rendu demandé (clic, choix du récepteur, langue) les redessine tout de suite. Seul le premier
   // rendu, et celui d'un bloc de langue qui devient visible, écrit tout.
+  // Rappel de toutes les pages tant qu'aucun mot de passe n'est choisi.
+  function sansMotDePasse(lg) {
+    if (!(etat.donnees.status || {}).password_missing) { return ""; }
+    return '<p class="wrap sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
+  }
+  // Premier mot de passe d'une Station qui a déjà des secrets : `l`, réponse de GET /api/login. Rend null, ou
+  // {texte, saisie} : ceux qu'on peut retaper, et s'il y en a.
+  function preuves(l, lg) {
+    var p = l && Array.isArray(l.setup_proof) ? l.setup_proof : [], x = TXT[lg];
+    if (!p.length) { return null; }
+    var noms = [];
+    p.forEach(function (s) {
+      var n = s.typeable && x.preuves[s.kind];
+      if (!n) { return; }
+      n += s.host ? " " + s.host : "";
+      n += s.mountpoint ? " (" + s.mountpoint + ")" : "";
+      if (noms.indexOf(n) === -1) { noms.push(n); }
+    });
+    return { saisie: noms.length > 0, texte: noms.length ? x.preuveX + noms.join(" ; ").replace(/ ; /g, lg === "fr" ? " ; " : "; ") + "." : x.preuveMachine };
+  }
   function rendre(periodique) {
     var d = etat.def, lg = langue(), vis = blocVisible();
     if (!d || !vis) { return; }
@@ -447,7 +529,7 @@ var Vigie = (function () {
           contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
         }
       }
-      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
+      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sansMotDePasse(lg) +
         '<main class="main wrap">\n' + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
@@ -609,7 +691,7 @@ var Vigie = (function () {
   function compte(bouton, lg) {
     var vieux = document.getElementById("compte-panneau");
     if (vieux) { vieux.parentNode.remove(); bouton.setAttribute("aria-expanded", "false"); return; }
-    var x = TXT[lg], st = etat.donnees && etat.donnees.status, dedans = !!(st && st.logged_in);
+    var x = TXT[lg], st = etat.donnees && etat.donnees.status, dedans = !!(st && st.logged_in && (st.has_session !== false || st.password_missing || !st.login_configured));
     var b = "display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;" +
       "font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
     var div = document.createElement("div");
@@ -630,7 +712,9 @@ var Vigie = (function () {
     if (sortir) {
       sortir.addEventListener("click", function () {
         fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" })
-          .finally(function () { charger(); });
+          .then(function () { return fetch("/api/status", { credentials: "same-origin", cache: "no-store" }); })
+          // Lecture protégée : rien de ce qui était affiché ne reste à l'écran.
+          .then(function (r) { if (r.status === 401) { location.reload(); } else { charger(); } }, function () { charger(); });
         fermer();
       });
     }
@@ -759,6 +843,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, session: session, preuves: preuves, preuveLibelle: function (lg) { return TXT[lg].preuveL; }, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

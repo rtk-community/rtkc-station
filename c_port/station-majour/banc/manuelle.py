@@ -227,6 +227,8 @@ class Station:
             os.chmod(p, 0o600)
         env = dict(os.environ)
         env['RUST_LOG'] = 'warn'
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         env['STATION_BASE_DIR'] = self.dir
         for k in ('STATION_ALLOWED_HOSTS', 'NOTIFY_SOCKET', 'WATCHDOG_USEC'):
             env.pop(k, None)

@@ -112,6 +112,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 #endif
 
 #if FZ_CIBLE == 2
+#include "station/st_cnx.h"
 /* Tours annoncés par une ligne `pbkdf2-sha256$N$…` (pour borner le temps de calcul). */
 static unsigned long tours(const uint8_t *d, size_t n)
 {
@@ -138,6 +139,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     char *t;
     if (st_sess_cookie_token(s, size, &t)) free(t);
+    /* STATION_LOCAL_NETWORKS */
+    char *reseaux = strndup(s, size);
+    if (reseaux) {
+        uint8_t a[16] = {0};
+        memcpy(a, data, size < sizeof a ? size : sizeof a);
+        if (st_cnx_reseaux(reseaux) > ST_CNX_RESEAUX_MAX) abort();
+        (void)st_cnx_declare(a);
+        free(reseaux);
+    }
     if (tours(data, size) <= 1000) {
         (void)st_verify_hash(s, size, "motdepasse", 10, &e);
         ge_ds_free(&e);

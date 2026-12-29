@@ -277,6 +277,13 @@ def aide_ajout(r, c, cmp):
     return r.replace(avant, apres), c
 
 
+def relance_conteneur(r, c, cmp):
+    """Le C ajoute une seule ligne, à la fin : la commande de relance avec Docker. Tout le reste est comparé."""
+    ligne = "dans un conteneur : docker restart <conteneur>, depuis l'hôte\n"
+    cmp('ligne pour un conteneur', (0, 1, True), (r.count(ligne), c.count(ligne), c.endswith(ligne)))
+    return r, c.removesuffix(ligne)
+
+
 def adresse_refusee(r, c, cmp):
     cmp('adresse refusée par le Rust', True, 'invalid socket address' in r)
     return "Error: STATION_LISTEN : adresse d'écoute invalide, IP et port attendus\n", c
@@ -622,10 +629,12 @@ def acces_du_journal(p, port, choisir):
 def acces_action(entrees, code):
     """En-têtes d'une action : « bon », « minuscules » (code du Rust tapé autrement), un faux code, rien."""
     if code == 'minuscules' and 'X-Setup-Code' in entrees:
-        return {'X-Setup-Code': entrees['X-Setup-Code'].lower().replace('-', ' ')}
+        return {**entrees, 'X-Setup-Code': entrees['X-Setup-Code'].lower().replace('-', ' ')}
     if code in ('bon', 'minuscules'):
         return entrees
-    return {'X-Setup-Code': code} if code else {}
+    # Faux code : la session reste présentée, c'est le code seul qui est refusé (le Rust ignore ce cookie).
+    session = {k: v for k, v in entrees.items() if k == 'Cookie'}
+    return {'X-Setup-Code': code, **session} if code else {}
 
 
 def acces_change(a):
@@ -740,6 +749,8 @@ def ports_fictifs(e, d):
              STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
              STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
     e['STATION_BASE_DIR'] = d + '.etat'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    e['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     os.makedirs(e['STATION_BASE_DIR'], exist_ok=True)
 
 
@@ -785,7 +796,10 @@ def eprouver_ajout(nom, port, d, existante, master):
                         [ajout, dict(position, lat=91)], [ajout, dict(sortie, host=' ')],
                         [{'op': 'update_signing_key', 'key': 'ed25519:abc'}]):
         st, _, t = requete(port, 'POST', chemin, {'changes': changements})
-        comparer(f'{nom} [refus du changement]', (422, 'settings_refused'), (st, json.loads(t).get('code')))
+        # Clé des mises à jour : geste protégé, une session est demandée avant tout examen.
+        cle = any(c.get('op') == 'update_signing_key' for c in changements)
+        comparer(f'{nom} [refus du changement]', (401, 'session_required') if cle else (422, 'settings_refused'),
+                 (st, json.loads(t).get('code')))
     for malforme in (b'{', b'[1]', b'{}'):
         st, _, t = requete(port, 'POST', chemin, malforme, {'Content-Type': 'application/json'})
         comparer(f'{nom} [corps refusé {malforme}]', (422, 'settings_refused'), (st, json.loads(t).get('code')))
@@ -1859,7 +1873,7 @@ class Maintenance:
     def __init__(self, actions, faux, pty, d, port):
         self.port = port
         self.cibles = []
-        self.active, self.jeton = None, None
+        self.active, self.jeton, self.session = None, None, {}
         for action in actions:
             for a in action.get('ensemble', [action]):
                 cible = self.cible(a.get('corps'))
@@ -1890,17 +1904,36 @@ class Maintenance:
             cible = self.cibles[0]
         if cible is not None and cible != self.active:
             if self.jeton:
-                st, _, t = requete(self.port, 'POST', '/api/maintenance/close', {'token': self.jeton})
+                st, _, t = requete(self.port, 'POST', '/api/maintenance/close', {'token': self.jeton}, self.session)
                 if st != 200:
                     raise RuntimeError(f'fermeture de maintenance : {st} {t}')
             chaine, indice = self.emplacement(self.cibles.index(cible))
+            if not self.session:
+                self.session = session_ouverte(self.port)
             st, _, t = requete(self.port, 'POST', '/api/maintenance/open',
-                               {'pipeline': chaine, 'input': indice})
+                               {'pipeline': chaine, 'input': indice}, self.session)
             if st != 200:
                 raise RuntimeError(f'ouverture de maintenance : {st} {t}')
             self.jeton = json.loads(t)['token']
             self.active = cible
-        return {'X-Setup-Code': self.jeton}
+        return {'X-Setup-Code': self.jeton, **self.session}
+
+
+def session_ouverte(port):
+    """L'entretien demande une session, même en local : refus d'abord, puis premier choix du mot de passe."""
+    st, _, t = requete(port, 'POST', '/api/maintenance/open', {'pipeline': 'base'})
+    if (st, json.loads(t).get('code')) != (401, 'session_required'):
+        raise RuntimeError(f'entretien ouvert sans session : {st} {t}')
+    c = http.client.HTTPConnection('127.0.0.1', port, timeout=30)
+    try:
+        c.request('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}', {'Content-Type': 'application/json'})
+        r = c.getresponse()
+        r.read()
+        if r.status != 200:
+            raise RuntimeError(f'mot de passe non choisi : {r.status}')
+        return {'Cookie': r.getheader('Set-Cookie').split(';')[0]}
+    finally:
+        c.close()
 
 
 def verrou_maintenance(maintien):
@@ -2013,7 +2046,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
             except (ValueError, KeyError):
                 code = 'AAAAA-AAAAA'
             c.close()
-            entrees = {'X-Setup-Code': code}
+            entrees = {'X-Setup-Code': code, 'Cookie': f'rtkc_session={cookie.group(1) if cookie else ""}'}
             if conduite:
                 f = Faux(conduite, pty, port=rxp)
         else:
@@ -2030,7 +2063,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
                 c = http.client.HTTPConnection('127.0.0.1', lport, timeout=30)
                 c.request('POST', '/api/maintenance/close', body=json.dumps({'token': code}).encode(),
                           headers=dict(hote, Origin=f'http://127.0.0.1:{lport}',
-                                       **{'Content-Type': 'application/json'}))
+                                       **{'Content-Type': 'application/json', 'Cookie': entrees.get('Cookie', '')}))
                 r = c.getresponse()
                 x = ('fermeture', r.status, masquer_api(r.read().decode(errors='replace')))
                 c.close()
@@ -2077,7 +2110,8 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         if service:
             c = http.client.HTTPConnection('127.0.0.1', lport, timeout=30)
             c.request('POST', '/api/maintenance/close', body=json.dumps({'token': code}).encode(),
-                      headers=dict(hote, Origin=f'http://127.0.0.1:{lport}', **{'Content-Type': 'application/json'}))
+                      headers=dict(hote, Origin=f'http://127.0.0.1:{lport}',
+                                   **{'Content-Type': 'application/json', 'Cookie': entrees.get('Cookie', '')}))
             r = c.getresponse()
             sorties.append(('fermeture', r.status, masquer_api(r.read().decode(errors='replace'))))
             c.close()
@@ -2423,6 +2457,13 @@ def place_mdp(nom, r, c, cmp):
     return r.replace(vieux, neuf), c
 
 
+def acces_local(nom, r, c, cmp):
+    """Écart voulu : le premier mot de passe choisi écrit que l'accès local reste libre (acces-local.json)."""
+    cmp(f'{nom} [accès local gardé]', [('acces-local.json', 'f', '0o600', '{"required":false}\n')],
+        [x for x in c if x[0] == 'acces-local.json'])
+    return r, [x for x in c if x[0] != 'acces-local.json']
+
+
 def mot_de_passe(nom, prep, saisies=None, systemctl=0, config='s.toml'):
     """saisies : lignes tapées sur un pseudo-terminal après chaque invite (None : entrée standard
     vide, pas de terminal). Le faux systemctl est seul dans PATH (jamais le vrai)."""
@@ -2495,9 +2536,18 @@ def mot_de_passe(nom, prep, saisies=None, systemctl=0, config='s.toml'):
         res[qui] = (rc, masquer(o), masquer(er), logs, ecran, fichiers)
     cmp_n = servi(nom, res)
     for i, what in enumerate(('code', 'sortie', 'erreurs', 'journal', 'écran', 'fichiers')):
+        if what == 'sortie' and nom in ('pw-tire-systemctl-1', 'pw-sans-systemctl'):
+            JUGE.ecart('relance dans un conteneur',
+                       lambda r, c, cmp: place_mdp(nom, *relance_conteneur(r, c, cmp), cmp), f'{nom} [{what}]',
+                       res['R'][i], res['C'][i], comparer)
+            continue
         if what == 'sortie':
             JUGE.ecart('place du mot de passe', lambda r, c, cmp: place_mdp(nom, r, c, cmp), f'{nom} [{what}]', res['R'][i],
                        res['C'][i], comparer)
+            continue
+        if what == 'fichiers' and nom in ('pw-etats', 'pw-fichier', 'pw-absolu'):
+            JUGE.ecart('premier mot de passe', lambda r, c, cmp: acces_local(nom, r, c, cmp), f'{nom} [{what}]',
+                       res['R'][i], res['C'][i], comparer)
             continue
         cmp_n(f'{nom} [{what}]', res['R'][i], res['C'][i])
 

@@ -66,13 +66,13 @@ changé de port ou si le conteneur est arrêté.
 
 ## Sécurité du conteneur
 
-**Protéger l’accès local avant d’ouvrir le port aux visiteurs.** Dans la version de
-développement, tout appareil reconnu comme local peut modifier les réglages et télécharger
-la sauvegarde avec les mots de passe. Docker ou un relais silencieux peut remplacer
-l’adresse du visiteur par une adresse locale. Dans **Système › Machine › Mots de passe**,
-choisir un mot de passe et cocher **Demander un mot de passe aussi sur le réseau local**.
-Même avec un mot de passe déjà choisi, maintenir l’accès extérieur fermé pendant la mise
-à jour jusqu’à vérification de cette option. Conserver le port 8080 fermé sur Internet.
+**Choisir le mot de passe de la page.** Docker peut remplacer l’adresse du visiteur par la
+sienne : dans un conteneur, la Station ne prend donc personne pour un appareil du réseau local, et
+tout changement demande une connexion. Choisir le premier mot de passe avec
+`docker exec -it <conteneur> rtkc-station --reset-password`, puis relancer le conteneur
+(`docker restart <conteneur>`). Pour garder l’accès libre d’un réseau
+de confiance, le déclarer dans `station.env` (`STATION_LOCAL_NETWORKS=192.168.1.0/24`) ou avec `docker run -e`, seulement si le port
+n’est ouvert à personne d’autre. Conserver le port 8080 fermé sur Internet.
 
 Système de fichiers en lecture seule, aucune capacité Linux, pas d'élévation de droits ; seuls les
 ports série désignés, `config/` et `data/` sont partagés. Le conteneur reçoit le groupe propriétaire

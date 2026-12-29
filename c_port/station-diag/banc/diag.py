@@ -132,6 +132,8 @@ def lancer(binaire, dossier, port, prefixe, env_extra=None):
     env = dict(os.environ)
     env['STATION_CONFIG'] = os.path.join(dossier, 'station.toml')
     env['RUST_LOG'] = 'warn'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     env.pop('STATION_ALLOWED_HOSTS', None)
     env.pop('NOTIFY_SOCKET', None)
     env.pop('WATCHDOG_USEC', None)

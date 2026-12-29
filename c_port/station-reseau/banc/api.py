@@ -146,6 +146,11 @@ def port_udp_libre():
 DATE_PREPARATION = int(time.time())
 
 
+SECRET_CASTER = 'motdepasse-du-caster'
+PREUVE = [{'kind': 'caster', 'host': '127.0.0.1', 'mountpoint': 'BANC', 'typeable': True}]
+MDP_CHOISI = set()
+
+
 def preparer(nom, port, port2, lecture_protegee, snmp=0):
     d = os.path.join(RACINE, nom)
     os.makedirs(os.path.join(d, 'secrets'), mode=0o700)
@@ -160,7 +165,7 @@ def preparer(nom, port, port2, lecture_protegee, snmp=0):
     with open(os.path.join(d, 'station.toml.avant-reglage-20261101-100000'), 'w') as f:
         f.write(cfg.replace('name = "Banc"', 'name = "Ancien nom"').replace('[[pipeline]]\nid = "secours"', '# copie\n[[pipeline]]\nid = "secours"'))
     with open(os.path.join(d, 'secrets/caster'), 'w') as f:
-        f.write('motdepasse-du-caster\n')
+        f.write(SECRET_CASTER + '\n')
     os.chmod(os.path.join(d, 'secrets/caster'), 0o600)
     with open(os.path.join(d, 'journal-etats.jsonl'), 'w') as f:
         for e in JOURNAL:
@@ -211,6 +216,8 @@ def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['STATION_CONFIG'] = os.path.join(dossier, 'station.toml')
     env['RUST_LOG'] = 'warn'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     materiel = materiel_sans_ttys()
     env.update(STATION_SYS_DIR=materiel + '/sys', STATION_DEV_DIR=materiel + '/dev',
                STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id', STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
@@ -491,6 +498,18 @@ def essai_port_libre():
     comparer('port_libre : jamais deux fois le même port', [5000, 5001], obtenus)
 
 
+def refus_sans_session(nom, quoi, r, c, cmp):
+    """Refus de la Station C contrôlé pour lui-même, puis rendu aux deux places."""
+    if quoi == 'statut':
+        cmp(f'{nom} : refus (C)', 401, c)
+        cmp(f'{nom} : refusé aussi par le Rust', True, r in (401, 422))
+    elif quoi == 'en-têtes':
+        cmp(f'{nom} : refus jamais gardé en cache (C)', ['no-store'], c.get('cache-control'))
+    else:
+        cmp(f'{nom} : motif du refus (C)', 'login_required', c[1].get('code') if c[0] == 'json' else c)
+    return c, c
+
+
 def acces_local(nom, ui, brut, entetes, ancien, relais):
     """Vérifier les nouvelles clés de la Station C avant de comparer tout le reste au Rust.
     Le chemin de la liste des ports est celui du banc et jamais celui de la machine."""
@@ -499,6 +518,14 @@ def acces_local(nom, ui, brut, entetes, ancien, relais):
         libre = not relais and not v.get('read_protected', False)
         comparer(f'{nom} : accès local', v.pop('local_access', None), libre)
         comparer(f'{nom} : session réelle', v.pop('has_session', None), ancien['logged_in'])
+        if ui == '/api/status':
+            comparer(f'{nom} : rappel sans mot de passe', v.pop('password_missing', None),
+                     True if libre and not MDP_CHOISI else None)
+        else:
+            # Premier mot de passe : la liste dit quel secret retaper, jamais sa valeur.
+            if v['configured']:
+                MDP_CHOISI.add(nom)
+            comparer(f'{nom} : secret à retaper', v.pop('setup_proof', None), PREUVE if v['setup_allowed'] else None)
         if ui in ('/api/login', '/api/login/setup'):
             comparer(f'{nom} : règles de connexion', (v.pop('local_password', None), v.pop('remote_blocked', None)),
                      (v['read_protected'], relais and not v['configured']))
@@ -598,6 +625,10 @@ class Paire:
             # nom servi (edition_name) : vérifié et ramené sur le corps lu (forme_json), longueur non
             # comparée (/api/status, plus bas)
             outils['corps'] = ('nom servi', lambda r, c, cmp: nom_servi(nom, r, c, cmp))
+        if methode == 'POST' and 'sans session' in nom and ui != '/api/logout':
+            # La Station C refuse avant de lire le corps, réponse jamais gardée en cache ; le Rust lit d'abord.
+            outils.update({q: ('refus sans session', lambda r, c, cmp, q=q: refus_sans_session(nom, q, r, c, cmp))
+                           for q in ('statut', 'en-têtes', 'corps')})
         if sr == sc == 200 and methode == 'GET' and ui == '/api/records/check':
             fichier, brut = chemin.rsplit('/', 1)[-1], bc
             outils['corps'] = ('contrôle RINEX', lambda r, c, cmp: controle_rinex(nom, fichier, r, c, cmp))
@@ -1009,7 +1040,7 @@ def scenario(p):
             dict(o, **{'Content-Type': 'text/json'}))
     p.appel('en-tête invalide', 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}',
             dict(o, **{'User-Agent': 'banc\x01/1.0'}))
-    p.appel('setup', 'POST', '/api/login/setup', b'{"password":"motdepasse-long","x":[1]}',
+    p.appel('setup', 'POST', '/api/login/setup', b'{"password":"motdepasse-long","proof":"%s","x":[1]}'.replace(b'%s', SECRET_CASTER.encode()),
             dict(o, **{'User-Agent': 'banc/1.0 (é\xa0)'.encode('latin-1').decode('latin-1')}), garder=True)
     p.appel('setup encore', 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}', o)
     p.appel('login état connecté', 'GET', '/api/login', cookie=True)
@@ -1241,10 +1272,8 @@ def vigie_c(p, o):
     _, _, bc = requete(p.pc, 'GET', '/api/vigie/rovers')
     v = json.loads(bc)
     comparer('vigie/rovers : connus, aucun rover pendant le banc (C)', (v['known'], v['rovers']), (True, []))
-    _, _, bc = requete(p.pc, 'GET', '/api/vigie/references', None, entetes(p.pc, False, None))
-    v = json.loads(bc)
-    comparer('vigie/references : rien de relevé pendant le banc, sans coordonnées hors connexion (C)',
-             [(e['t'], e['current'], e['llh']) for e in v['entries']], [(None, True, None)] * len(v['entries']))
+    sc, _, bc = requete(p.pc, 'GET', '/api/vigie/references', None, entetes(p.pc, False, None))
+    comparer('vigie/references hors connexion : ni relevé ni coordonnées (C)', (sc, json.loads(bc)['code']), (401, 'login_required'))
     _, _, bc = requete(p.pc, 'GET', '/api/vigie/references', None, entetes(p.pc, True, p.jc))
     v = json.loads(bc)
     direct, _, brut = requete(p.pc, 'GET', '/api/vigie/references')
@@ -1346,18 +1375,21 @@ def vigie_c(p, o):
                         entetes(p.pc, True, p.jc))
     comparer('vigie/sauvegarde copie téléchargée (C)', (sc, h.get('content-type'), h.get('content-disposition'), b'# copie' in bc),
              (200, ['text/plain; charset=utf-8'], ['attachment; filename="station.toml.avant-reglage-20261101-100000"'], True))
-    # Accès local sans cookie : mêmes réponses que la session sur ces opérations sans effet.
+    # Accès local sans cookie, mot de passe choisi : regarder reste libre, changer demande une session.
     local = {k: v.replace('{port}', str(p.pc)) for k, v in o.items()}
     for m, route, corps, attendu in [
             ('GET', '/api/vigie/access', None, 200),
-            ('GET', '/api/vigie/sauvegarde?name=station.toml.avant-reglage-20261101-100000', None, 200),
-            ('POST', '/api/vigie/settings', b'{"inconnu":1}', 422),
-            ('POST', '/api/outputs/reconnect', b'', 200),
-            ('POST', '/api/records/push/retry', b'', 200),
-            ('POST', '/api/records/purge', b'{"older_than_days":0,"confirm":true}', 422),
-            ('POST', '/api/vigie/sauvegarde', b'{"why":"a\\nb"}', 422)]:
+            ('GET', '/api/vigie/sauvegarde?name=station.toml.avant-reglage-20261101-100000', None, 401),  # session
+            ('POST', '/api/vigie/settings', b'{"inconnu":1}', 401),
+            ('POST', '/api/outputs/reconnect', b'', 401),
+            ('POST', '/api/records/push/retry', b'', 401),
+            ('POST', '/api/records/purge', b'{"older_than_days":0,"confirm":true}', 401),
+            ('POST', '/api/vigie/sauvegarde', b'{"why":"a\\nb"}', 401)]:
         sc, _, bc = requete(p.pc, m, route, corps, local)
         comparer(f'{route} : accès local sans cookie', sc, attendu)
+        if m == 'POST':    # avec la session : la demande arrive jusqu'à sa route
+            sc, _, _ = requete(p.pc, m, route, corps, entetes(p.pc, True, p.jc))
+            comparer(f'{route} : session', sc, 200 if corps == b'' else 422)
         sc, _, _ = requete(p.pc, m, route, corps, dict(local, Forwarded='for=127.0.0.1'))
         comparer(f'{route} : refus si demande relayée', sc, 401)
     # jour UTC en cours : jamais supprimé par « Supprimer » (écart voulu : le Rust l'efface, même pendant
@@ -1634,6 +1666,13 @@ def tout_pro_c():
             proc.kill()
 
 
+def premier_mot_de_passe(r, c, cmp):
+    """Écart voulu : le premier mot de passe choisi écrit que l'accès local reste libre (acces-local.json)."""
+    c = dict(c)
+    cmp('premier mot de passe : accès local gardé', c.pop('acces-local.json', None), ('0o600', b'{"required":false}\n'))
+    return r, c
+
+
 def main():
     essai_port_entier()
     essai_snmp_nom()
@@ -1653,6 +1692,7 @@ def main():
             prs = lancer(RUST, dr, pr, [])
             pcs = lancer(CBIN, dc, pc, PREFIXE)
             try:
+                MDP_CHOISI.clear()
                 p = Paire(pr, pc, (dr, pr, pr2, sr), (dc, pc, pc2, sc))
                 if not protegee:
                     for port in (pr, pc):
@@ -1673,7 +1713,11 @@ def main():
                         proc.wait(timeout=20)
                     except subprocess.TimeoutExpired:
                         proc.kill()
-            comparer(f'fichiers (lecture protégée : {protegee})', fichiers(dr), fichiers(dc))
+            nom = f'fichiers (lecture protégée : {protegee})'
+            if protegee:
+                comparer(nom, fichiers(dr), fichiers(dc))
+            else:
+                JUGE.ecart('premier mot de passe', premier_mot_de_passe, nom, fichiers(dr), fichiers(dc), comparer)
         JUGE.propre_au_c(tout_pro_c)
         COMPTE['ecarts'] += JUGE.fin(COMPTE['ecarts'])
         print(f"banc API : {COMPTE['comparaisons']} comparaisons, {COMPTE['ecarts']} écarts")
