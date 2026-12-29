@@ -3,7 +3,7 @@
 
 ## À venir
 
-- L’enregistrement des mesures s’arrête et se reprend avec un interrupteur, dans Réglages → Enregistrement et dans Enregistrements. La diffusion des corrections continue sans coupure ni redémarrage. Le fichier en cours est fermé et complet, les fichiers gardés ne bougent pas. À la reprise, la suite va dans un nouveau fichier et la règle des jours gardés s’applique de nouveau. Les pages indiquent « Arrêté par vous », sans alerte. À l’ajout d’un récepteur depuis l’Accueil, une case permet de ne pas enregistrer.
+- L’enregistrement des mesures s’arrête et se reprend avec un interrupteur, dans Réglages → Enregistrement et dans Enregistrements. La diffusion des corrections continue sans coupure ni redémarrage. Le fichier en cours est fermé et complet, les fichiers gardés ne bougent pas. À la reprise, la suite va dans un nouveau fichier RINEX, ou dans le même fichier de l’heure pour le RTCM brut, et la règle des jours gardés s’applique de nouveau. Les pages indiquent « Arrêté par vous », sans alerte. À l’ajout d’un récepteur depuis l’Accueil, une case permet de ne pas enregistrer.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique. La CI vérifie maintenant cette construction pour chaque PR sortie du brouillon.
 - État → Liaisons indique depuis combien de temps chaque sortie, sauf RINEX, a écrit sa dernière observation RTCM. Un changement d’heure ne fausse pas cette durée. Au-delà d’une minute, cette durée et le délai avant le prochain essai se lisent en minutes, puis en heures.
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».

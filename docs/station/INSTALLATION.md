@@ -290,8 +290,9 @@ reprise ne coupent la diffusion des corrections, et la Station ne redémarre pas
 - **Arrêt** : le fichier en cours est fermé, complet jusqu'à l'arrêt, et envoyé au dépôt s'il y en a un. Aucun fichier
   n'est effacé pendant l'arrêt, même plus vieux que les jours gardés. Les envois en échec attendent la reprise ou le
   prochain démarrage. Format, jours gardés et dépôt restent réglés, et le choix tient après un redémarrage.
-- **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). La règle des jours
-  gardés s'applique de nouveau : les fichiers trop vieux sont supprimés.
+- **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). Pour le RTCM brut, la
+  suite de l'heure s'ajoute au même fichier. La règle des jours gardés s'applique de nouveau : les fichiers trop vieux
+  sont supprimés, et la page dit avant combien de jours sont concernés.
 
 Si `station.toml` a été modifié à la main sans redémarrer la Station, l'arrêt ou la reprise la redémarre pour tout
 appliquer ; la page le dit alors. Dans ce fichier, un enregistrement arrêté porte `enabled = false`.

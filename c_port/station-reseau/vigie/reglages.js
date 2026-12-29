@@ -49,7 +49,7 @@
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
       enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous",
       enregOn: "En marche. Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
-      enregOff: function (j, depot) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + " et la suite ira dans un nouveau fichier."; },
+      enregOff: function (j, depot, rinex) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + (rinex ? " et la suite ira dans un nouveau fichier." : " et la suite de l’heure ira dans le même fichier."); },
       enregPremier: function (n) { return "Les réglages ci-dessous sont ceux de " + n + "."; },
       pretVif: "Seul l’enregistrement change : la diffusion continue, sans redémarrage.", enregStop: "l’enregistrement des mesures est arrêté, la diffusion continue", enregReprise: "l’enregistrement des mesures a repris",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
@@ -137,7 +137,7 @@
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
       enregMesures: "Record measurements", enregArrete: "stopped by you",
       enregOn: "On. Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
-      enregOff: function (j, depot) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + " and recording continues in a new file."; },
+      enregOff: function (j, depot, rinex) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + (rinex ? " and recording continues in a new file." : " and the rest of the hour goes into the same file."); },
       enregPremier: function (n) { return "The settings below are those of " + n + "."; },
       pretVif: "Only the recording changes: broadcasting continues, with no restart.", enregStop: "measurement recording is stopped, broadcasting continues", enregReprise: "measurement recording has resumed",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
@@ -306,7 +306,7 @@
     var l = enregistrements(q), nom = function (o) { return (o.kind === "rinex" ? "RINEX" : t.rtcmBrut) + " · " + o.dir; };
     return l.map(function (o, i) {
       var on = String(VR.val(k + "out" + o.index, o.enabled !== false)) === "true", titre = t.enregMesures + (l.length > 1 ? " · " + nom(o) : "");
-      return VR.swRow(titre, on ? t.enregOn : t.enregOff(o.keep_days, !!o.push), VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
+      return VR.swRow(titre, on ? t.enregOn : t.enregOff(o.keep_days, !!o.push, o.kind === "rinex"), VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
     }).join("") + (l.length > 1 ? VR.p(t.enregPremier(nom(l[0])), "margin:0 0 14px;font-size:13.5px;color:var(--ink2)") : "");
   }
   function champsEnreg(t, lg, q, k, rec, err) {
