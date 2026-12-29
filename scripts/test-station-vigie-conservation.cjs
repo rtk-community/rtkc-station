@@ -39,7 +39,7 @@ function station() {
     const noms = { toit: 'Toit nord', mat: 'Mât sud', banc: 'Banc' };
     if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id] })), max_receivers: 4, place: s.place };
     if (chemin === '/api/status') return { name: 'Essai', pipelines: s.pipelines.map((q) => ({ id: q.id, outputs: [] })) };
-    if (chemin === '/api/system' && s.disques) return { state_dir: '/var/lib/rtkc-station', storage: { available: true, placements: [], disks: s.disques } };
+    if (chemin === '/api/system' && s.disques) return { state_dir: '/var/lib/rtkc-station', storage: { available: true, migration_available: !!s.deplacement, placements: [], disks: s.disques } };
     if (chemin === '/api/login') return { configured: true, logged_in: true };
     if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: [], ports: [] };
     if (chemin === '/api/vigie/settings') return { journaux_jours: s.journaux, enregistrements_max_pct: s.seuil, enregistrements_plein: s.plein };
@@ -381,6 +381,31 @@ async function dureeLongue(nav) {
   }
 }
 
+// Sur un téléphone, les deux choix se lisent en entier. Déplacement vers un SSD : bouton seulement avec son contrôleur.
+async function telephoneEtSsd(nav) {
+  for (const lg of ['fr', 'en']) {
+    const s = station();
+    s.seuil = 95; s.plein = 'pause'; s.disques = [];
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg), pr = bloc.page();
+    await main.locator('#pleinChoix').waitFor();
+    eq(await main.locator('[data-ssd-lire]').count(), 0, lg + ', sans contrôleur : pas de bouton de déplacement');
+    ok(!/copie vérifiée|copy checked/.test(await main.innerText()), lg + ', aucune copie promise');
+    await pr.setViewportSize({ width: 390, height: 844 });
+    const coupes = await main.locator('#pleinChoix').evaluate((x) => {
+      const c = getComputedStyle(x), g = document.createElement('canvas').getContext('2d');
+      g.font = c.fontWeight + ' ' + c.fontSize + ' ' + c.fontFamily;
+      const place = x.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight);
+      return [...x.options].filter((o) => g.measureText(o.textContent).width > place).map((o) => o.textContent);
+    });
+    eq(coupes, [], lg + ', 390 px : choix lisibles en entier');
+    s.deplacement = true;
+    await pr.reload();
+    await main.locator('[data-ssd-lire]').waitFor();
+    ok(true, lg + ', contrôleur installé : bouton proposé');
+    await ctx.close();
+  }
+}
+
 async function placeLibre(nav) {
   for (const [lg, textes] of Object.entries({
     fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', lien: 'est un lien, ou ne s\'ouvre pas', gain: { attendu: 'pas encore revenue', nul: 'ne rend pas de place' }, ailleurs: 'surtout par d\'autres fichiers', absent: 'Rien n\'est écrit à sa place', inconnu: 'Débit pas encore mesuré', depuis: 'En pause depuis le 20 déc. 2026',
@@ -629,7 +654,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, clocheEtAccueil, secondDisque, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, telephoneEtSsd, dureeLongue, cartePleine, clocheEtAccueil, secondDisque, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }
