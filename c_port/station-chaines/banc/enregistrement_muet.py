@@ -336,15 +336,27 @@ class Muet(arret_cas.Cas):
         self.ferme(self.regler(False))
         self.complet([(self.debut(), fin - 1)], 'relancée : tout ce qui était écrit avant le blocage')
 
-    def cas_sigterm_page(self):
-        """Extinction pendant qu'une demande de la page est retenue, enregistrements déjà arrêtés."""
-        self.commencer()
+    def tout_arreter(self):
         for k in (0, 2, 3):
             self.demander('/api/settings/apply', {'change': {'op': 'output_enable', 'pipeline': 'base', 'index': k, 'enabled': False}})
         self.attendre('arrêtés', lambda: all(self.sortir(k)['state'] == 'disabled' for k in (0, 2, 3)))
         time.sleep(12)
+
+    def cas_sigterm_page(self):
+        """Extinction pendant qu'une demande de la page est retenue, enregistrements déjà arrêtés."""
+        self.commencer()
+        self.tout_arreter()
         self.bloquer()
         threading.Thread(target=self.demander, args=('/api/records',), daemon=True).start()
+        time.sleep(1)
+        self.eteindre(10)
+
+    def cas_sigterm_diagnostic(self):
+        """Même chose, avec un diagnostic en cours."""
+        self.commencer()
+        self.tout_arreter()
+        self.bloquer()
+        self.verifier(self.demander('/api/diagnostics/run', {})[0] == 202, 'diagnostic demandé pendant le blocage')
         time.sleep(1)
         self.eteindre(10)
 
@@ -441,13 +453,20 @@ class Muet(arret_cas.Cas):
             with open(os.path.join(sys_block, 'sdz', n), 'w', encoding='ascii') as f:
                 f.write(v + '\n')
         subprocess.run(['mount', '--bind', sys_block, '/sys/block'], check=True)
+        sbin = os.path.join(self.d, 'sbin')  # smartctl attend aussi un disque qui ne répond plus
+        os.mkdir(sbin)
+        with open(os.path.join(sbin, 'smartctl'), 'w', encoding='ascii') as f:
+            f.write(f'#!/bin/sh\necho 1 >> {self.d}/smartctl\n[ ! -e {self.liste} ] || exec sleep 30\necho "{{}}"\n')
+        os.chmod(f.name, 0o755)
+        subprocess.run(['mount', '--bind', sbin, '/usr/sbin'], check=True)
         self.commencer(heure_dans=14, mini=4)
         self.attendre('heure fermée publiée', self.publies)
 
         def place():
             vols = [v for k in self.lire('/api/system')['storage']['disks'] for v in k['volumes']]
             return [v['total_bytes'] for v in vols if v['mount'].endswith('/rinex')]
-        self.verifier(place() and place()[0], f'place du disque mesurée ({place()})')
+        self.verifier(place() and place()[0] and self.fichiers('smartctl'), f'place et état du disque lus ({place()})')
+        os.unlink(os.path.join(self.d, 'smartctl'))
         gros = os.path.join(self.ici[0], '20260101', 'gros.rnx.gz')
         os.mkdir(os.path.dirname(gros))
         with open(gros, 'wb') as f:
@@ -489,6 +508,7 @@ class Muet(arret_cas.Cas):
         for r in ('/api/system', '/api/diagnostics', '/api/monitor', '/api/config', '/api/settings', '/api/backup'):
             v = self.demander(r)
             self.verifier(v[0] == 200 and v[1] < 8, f'pendant le blocage : {r} {v[0]} en {v[1]:.1f} s')
+        self.verifier(not self.fichiers('smartctl'), 'disque muet : état pas demandé')
         self.attendre('téléchargement coupé', lambda: fin, 20)
         self.verifier(fin[0][0] < 200 << 20, f'téléchargement coupé, pas dit complet ({fin[0][0]} octets, {fin[0][1]:.0f} s)')
         self.debloquer()
@@ -527,7 +547,7 @@ def main():
         return 1 if jouer(o, o.cas) else 0
     noms = [n[4:] for n in Muet.__dict__ if n.startswith('cas_')]
     rouges, commun = 0, sys.argv[1:]
-    for lot in (noms[:6], noms[6:]):  # par moitiés : quatre cœurs
+    for lot in (noms[:7], noms[7:]):  # par moitiés : quatre cœurs
         fils = [subprocess.Popen([sys.executable, '-I', os.path.abspath(__file__), *commun, '--cas', n],
                                  stdout=subprocess.PIPE) for n in lot]
         for f in fils:

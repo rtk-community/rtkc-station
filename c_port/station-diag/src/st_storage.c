@@ -229,6 +229,14 @@ static pthread_mutex_t mesures_v = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mesures_c = PTHREAD_COND_INITIALIZER;
 static mesure *mesures;
 
+/* Sous le verrou : une mesure de ce chemin est-elle retenue ? */
+static bool mesure_retenue(const char *path, size_t n)
+{
+    const mesure *q = mesures;
+    while (q && !(q->abandonnee && strlen(q->chemin) == n && !memcmp(q->chemin, path, n))) q = q->suivante;
+    return q != nullptr;
+}
+
 /* Sous le verrou. */
 static void mesure_free(mesure *m)
 {
@@ -261,9 +269,7 @@ static bool mesurer(const char *path, struct statvfs *s)
     t.tv_sec += CAPACITE_MS / 1000;
     const size_t n = strlen(path) + 1;
     pthread_mutex_lock(&mesures_v);
-    const mesure *q = mesures;
-    while (q && !(q->abandonnee && !strcmp(q->chemin, path))) q = q->suivante;
-    mesure *m = q ? nullptr : calloc(1, sizeof *m + n);
+    mesure *m = mesure_retenue(path, n - 1) ? nullptr : calloc(1, sizeof *m + n);
     if (m) {
         memcpy(m->chemin, path, n);
         m->suivante = mesures;
@@ -569,8 +575,18 @@ void st_storage_enrich_smart(sj *report, bool native, const char *smartctl)
         const char *kd = "";
         size_t kn;
         (void)sj_as_str(sj_get(disk, "kind"), &kd, &kn);
-        if (!strcmp(kd, "SD") || !strcmp(kd, "eMMC")) {
-            (void)sj_set(disk, "smart_reason", sj_str("unsupported"));
+        /* Un disque qui ne répond plus retiendrait aussi smartctl. */
+        bool muet = false;
+        const sj *vols = sj_get(disk, "volumes");
+        for (size_t v = 0; !muet && vols && v < sj_len(vols); v++) {
+            const char *m;
+            size_t mn;
+            pthread_mutex_lock(&mesures_v);
+            muet = sj_as_str(sj_get(sj_at(vols, v), "mount"), &m, &mn) && mesure_retenue(m, mn);
+            pthread_mutex_unlock(&mesures_v);
+        }
+        if (muet || !strcmp(kd, "SD") || !strcmp(kd, "eMMC")) {
+            (void)sj_set(disk, "smart_reason", sj_str(muet ? "unavailable" : "unsupported"));
             continue;
         }
         const char *dev = "";
