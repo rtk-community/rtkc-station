@@ -257,12 +257,13 @@ out:
 
 int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
 {
-    return st_ad_remove_flat_day_if(parent, name, max_files, nullptr, nullptr);
+    return st_ad_remove_flat_day_if(parent, name, max_files, nullptr, nullptr, nullptr);
 }
 
 int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, bool (*ok)(void *arg, const char *name),
-                             void *arg)
+                             void *arg, st_ad_partis *partis)
 {
+    if (partis) *partis = (st_ad_partis){0};
     int day = st_ad_child(parent, name);
     if (day < 0) return day;
     int dup_fd = dup(day);
@@ -310,8 +311,17 @@ int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, boo
         n++;
     }
     closedir(d);
-    for (size_t k = 0; !r && k < n; k++)
-        if (unlinkat(day, names[k], 0) != 0) r = -errno;
+    for (size_t k = 0; !r && k < n; k++) {
+        struct stat st;
+        const bool su = partis && fstatat(day, names[k], &st, AT_SYMLINK_NOFOLLOW) == 0;
+        if (unlinkat(day, names[k], 0) != 0) {
+            r = -errno;
+        } else if (partis) {
+            const uint64_t t = su && st.st_nlink == 1 ? (uint64_t)st.st_size : 0, b = su ? (uint64_t)st.st_blocks * 512 : 0;
+            partis->fichiers++;
+            partis->octets += t < b ? t : b;
+        }
+    }
     for (size_t k = 0; k < n; k++) free(names[k]);
     free(names);
     close(day);

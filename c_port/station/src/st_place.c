@@ -303,6 +303,19 @@ static bool disque_absent(const st_place *p, const char *dir, note_disque n, con
     return (n.lue && !n.systeme) || montage_manque(p, dir, 0);
 }
 
+static bool mesurer(const st_place *p, const char *dir, st_place_mesure *m);
+
+bool st_place_laisse(const char *base, const char *dir, uint64_t octets)
+{
+    char *b = st_strdup(base);
+    const st_place p = {.base = b};
+    st_place_mesure m;
+    /* Pas mesurable : l'écriture dira elle-même pourquoi elle échoue. */
+    const bool ok = !b || !mesurer(&p, dir, &m) || (m.libre >= octets && m.libre - octets >= st_place_reserve(m.taille, m.systeme));
+    free(b);
+    return ok;
+}
+
 void st_place_accepter(st_place *p)
 {
     pthread_mutex_lock(&p->verrou);
@@ -376,6 +389,7 @@ st_place *st_place_new(const st_config *cfg, const char *base, const st_place_op
             if (!x->pipeline || !x->dir || !x->marker) goto fail;
         }
     }
+    notes_lire(p); /* avant toute écriture : un disque absent se reconnaît dès le premier contrôle */
     return p;
 fail:
     st_place_free(p);
@@ -413,7 +427,8 @@ size_t st_place_dates(const st_place_jour *v, size_t n)
     size_t r = 0;
     for (size_t i = 0; i < n; i++) {
         size_t k = 0;
-        while (k < i && strcmp(v[k].day, v[i].day) != 0) k++;
+        if (v[i].partiel) continue;
+        while (k < i && (v[k].partiel || strcmp(v[k].day, v[i].day) != 0)) k++;
         r += k == i;
     }
     return r;
@@ -429,12 +444,14 @@ static int cmp_candidat(const void *a, const void *b)
 
 void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char jours[2][9], bool tout)
 {
+    pthread_mutex_lock(&p->verrou);
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
         if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
         memcpy(d->occupes, jours, sizeof d->occupes);
         d->occupe = tout;
     }
+    pthread_mutex_unlock(&p->verrou);
 }
 
 void st_place_arret(st_place *p, const char *pipeline, size_t index, bool arrete)
@@ -471,9 +488,11 @@ static bool premiere(const st_place *p, size_t i)
 /* Rien ne s'efface dans un dossier dont une sortie est arrêtée, relit tout, ou y passe par un lien. */
 static bool intouchable(st_place *p, size_t i)
 {
-    for (size_t k = 0; k < p->n; k++)
-        if (meme_dossier(p, i, k) && (arrete(p, k) || p->v[k].occupe || p->v[k].lien)) return true;
-    return false;
+    bool r = false;
+    pthread_mutex_lock(&p->verrou);
+    for (size_t k = 0; k < p->n && !r; k++) r = meme_dossier(p, i, k) && (p->v[k].arret || p->v[k].occupe || p->v[k].lien);
+    pthread_mutex_unlock(&p->verrou);
+    return r;
 }
 
 /* Ses jours ne sont pas annoncés tant qu'une sortie de ce dossier est arrêtée, ou y passe par un lien. */
@@ -508,6 +527,30 @@ static bool nom_a_nous(void *arg, const char *nom)
     return false;
 }
 
+/* `fd`, ouvert sous `parent`, est-il un montage à lui, même du même disque ? Vrai aussi quand rien ne permet de le dire. */
+#ifndef STATX_ATTR_MOUNT_ROOT
+#define STATX_ATTR_MOUNT_ROOT 0x2000
+#endif
+static long montage_de(int fd)
+{
+    char p[64], l[128];
+    snprintf(p, sizeof p, "/proc/self/fdinfo/%d", fd);
+    FILE *f = fopen(p, "re");
+    long id = -1;
+    while (f && id < 0 && fgets(l, sizeof l, f)) (void)sscanf(l, "mnt_id: %ld", &id);
+    if (f) fclose(f);
+    return id;
+}
+static bool est_montage(int parent, int fd)
+{
+    struct statx x;
+    if (statx(fd, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &x) == 0 && (x.stx_attributes_mask & STATX_ATTR_MOUNT_ROOT))
+        return x.stx_attributes & STATX_ATTR_MOUNT_ROOT;
+    /* Noyau plus ancien : même montage que le dossier au-dessus ? */
+    const long a = montage_de(parent), b = montage_de(fd);
+    return a < 0 || b < 0 || a != b;
+}
+
 /* Jour effaçable : une vraie date, un dossier plat, et rien que des fichiers écrits par la Station. `octets` : place
  * qu'il rendrait, comptée au plus juste (fichier creux : ce qu'il occupe). */
 typedef enum { JOUR_A_NOUS, JOUR_VIDE, JOUR_ETRANGER } jour_genre;
@@ -517,7 +560,8 @@ static jour_genre jour_lire(int parent, candidat *c)
     int fd = st_ad_child(parent, c->day);
     DIR *r = fd >= 0 ? fdopendir(fd) : nullptr;
     struct stat dehors, dedans;
-    if (!r || fstat(parent, &dehors) != 0 || fstat(fd, &dedans) != 0 || dedans.st_dev != dehors.st_dev) {
+    if (!r || fstat(parent, &dehors) != 0 || fstat(fd, &dedans) != 0 || dedans.st_dev != dehors.st_dev ||
+        est_montage(parent, fd)) {
         if (r) closedir(r);
         else if (fd >= 0) close(fd);
         return JOUR_ETRANGER;
@@ -639,11 +683,14 @@ static size_t jamais_envoyes(const st_place *p, size_t i, int fd, const char *da
 }
 
 /* Une sortie travaille-t-elle sur ce jour ? */
-static bool jour_occupe(const st_place *p, size_t i, const char *day)
+static bool jour_occupe(st_place *p, size_t i, const char *day)
 {
-    for (size_t k = 0; k < p->n; k++)
-        if (meme_dossier(p, i, k) && (!strcmp(day, p->v[k].occupes[0]) || !strcmp(day, p->v[k].occupes[1]))) return true;
-    return false;
+    bool r = false;
+    pthread_mutex_lock(&p->verrou);
+    for (size_t k = 0; k < p->n && !r; k++)
+        r = meme_dossier(p, i, k) && (!strcmp(day, p->v[k].occupes[0]) || !strcmp(day, p->v[k].occupes[1]));
+    pthread_mutex_unlock(&p->verrou);
+    return r;
 }
 
 /* Jours du dossier `i` strictement avant `limite`, ajoutés à la liste ; *etrangers : ceux laissés pour un fichier qui
@@ -722,10 +769,12 @@ static bool toujours_voulu(st_place *p)
     return r;
 }
 
-/* Un jour effacé, ajouté au compte rendu ; faux si rien n'a été libéré. */
+/* Un jour effacé, ajouté au compte rendu ; faux si rien n'a été libéré. Interrompu en route : le jour est noté « en partie »,
+ * avec ce qui est vraiment parti (c->octets). */
 static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
 {
-    if (intouchable(p, c->i) || !toujours_voulu(p)) return false;
+    /* La sortie a pu commencer à le reprendre ou à l'envoyer depuis la liste. */
+    if (intouchable(p, c->i) || jour_occupe(p, c->i, c->day) || !toujours_voulu(p)) return false;
     const dossier *d = &p->v[c->i];
     int fd = st_ad_open(d->dir);
     struct stat ici;
@@ -736,12 +785,18 @@ static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
     ge_ds noms = {0};
     size_t a = jamais_envoyes(p, c->i, fd, c->day, &noms);
     /* Relu juste avant : son contenu a pu changer depuis la liste. */
-    bool ok = jour_lire(fd, c) == JOUR_A_NOUS && st_ad_remove_flat_day_if(fd, c->day, JOUR_FICHIERS, nom_a_nous, c) == 0;
+    st_ad_partis partis = {0};
+    bool entier = false, ok = jour_lire(fd, c) == JOUR_A_NOUS;
+    if (ok) {
+        entier = st_ad_remove_flat_day_if(fd, c->day, JOUR_FICHIERS, nom_a_nous, c, &partis) == 0;
+        if (!entier) c->octets = partis.octets;
+        ok = entier || partis.fichiers;
+    }
     close(fd);
     st_place_jour *v = ok ? realloc(*out, (*n + 1) * sizeof *v) : nullptr;
     if (v) {
         *out = v;
-        v[*n] = (st_place_jour){.pipeline = st_strdup(d->pipeline), .index = d->index, .octets = c->octets,
+        v[*n] = (st_place_jour){.pipeline = st_strdup(d->pipeline), .index = d->index, .octets = c->octets, .partiel = !entier,
                                 .attente = a && noms.s ? st_strdup(noms.s) : nullptr};
         memcpy(v[(*n)++].day, c->day, 9);
     }
@@ -1175,7 +1230,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     const bool pause = e.niveau == ST_PLACE_EN_PAUSE || e.niveau == ST_PLACE_ABSENT;
     e.depuis = !pause || !heure_sure ? 0 : p->etat.depuis && !saute ? p->etat.depuis : now_ms;
     e.jours = p->etat.jours + st_place_dates(out, *n);
-    memcpy(e.dernier, *n ? out[*n - 1].day : p->etat.dernier, 9);
+    memcpy(e.dernier, p->etat.dernier, 9);
+    for (size_t k = 0; k < *n; k++)
+        if (!out[k].partiel) memcpy(e.dernier, out[k].day, 9);
     p->etat = e;
     pthread_mutex_unlock(&p->verrou);
     return out;

@@ -2674,6 +2674,16 @@ static bool rinex_place(void *arg, uint64_t octets)
     return st_place_peut(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx, octets);
 }
 
+/* Jours que la tâche commence ou finit de reprendre, de clore ou d'envoyer : le passage en cours ne les efface plus. */
+static void rinex_jours(void *arg)
+{
+    const out_rt *o = arg;
+    char jours[2][9];
+    if (!o->rt || !o->pr->c->place) return;
+    const bool tout = st_rinex_task_busy_days(o->rt, jours);
+    st_place_occupe(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx, jours, tout);
+}
+
 static void rinex_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
@@ -2727,22 +2737,24 @@ static void place_work(void *arg)
 static void place_dire(const st_chaines *c, const st_place_jour *v, size_t n, int64_t now)
 {
     uint64_t octets = 0;
-    size_t attente = 0;
+    size_t attente = 0, partiels = 0;
     const char *premier = n ? v[0].day : "", *dernier = premier;
     ge_ds noms = {0}; /* jours jamais envoyés, les dix premiers */
     for (size_t k = 0; k < n; k++) {
         octets += v[k].octets;
+        partiels += v[k].partiel;
         if (strcmp(v[k].day, premier) < 0) premier = v[k].day;
         if (strcmp(v[k].day, dernier) > 0) dernier = v[k].day;
         if (v[k].attente && attente++ < 10) st_ds_printf(&noms, "%s%s", noms.len ? ", " : "", v[k].day);
-        fprintf(stderr, "WARN enregistrements : place insuffisante, jour %s de la chaîne %s effacé (%llu octets)%s%s\n",
-                v[k].day, v[k].pipeline ? v[k].pipeline : "?", (unsigned long long)v[k].octets,
+        fprintf(stderr, "WARN enregistrements : place insuffisante, jour %s de la chaîne %s effacé%s (%llu octets)%s%s\n",
+                v[k].day, v[k].pipeline ? v[k].pipeline : "?", v[k].partiel ? " en partie, le reste ne s'efface pas" : "", (unsigned long long)v[k].octets,
                 v[k].attente ? " ; jamais envoyé(s) au dépôt : " : "", v[k].attente ? v[k].attente : "");
     }
     if (!n) return;
     ge_ds why = {0}, at = {0};
     st_ds_printf(&why, "%zu jour(s) effacé(s), du %s au %s, %llu Mo libérés", st_place_dates(v, n), premier, dernier,
                  (unsigned long long)(octets / 1000000));
+    if (partiels) st_ds_printf(&why, " ; %zu jour(s) effacé(s) en partie seulement : un fichier ne s'efface pas", partiels);
     if (attente) st_ds_printf(&why, " ; %zu avec des fichiers jamais envoyés au dépôt : %s%s", attente,
                               noms.s ? noms.s : "", attente > 10 ? "…" : "");
     st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
@@ -2857,7 +2869,8 @@ static void rinex_start(out_rt *o)
                                 .marker = o->marker ? o->marker : "",
                                 .station = p->has_station ? &p->station : nullptr,
                                 .place = rinex_place,
-                                .place_arg = o};
+                                .place_arg = o,
+                                .jours = rinex_jours};
     o->rst.state = o->st->state;
     st_rinex_task_opts opts = {
         .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label,
@@ -3164,6 +3177,10 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
             }
         }
     }
+    /* Avant les sorties : une reprise RINEX demande la place, et si son disque est là, dès son démarrage. */
+    c->place = st_place_new(cfg, c->dir, nullptr);
+    c->place_ev = event_new(base, -1, EV_PERSIST, place_cb, c);
+    if (!c->place || !c->place_ev) goto fail;
     /* Tâches lancées dans l'ordre de `start_pipeline` : entrées, sorties, route ; puis sigqual. */
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
@@ -3175,9 +3192,6 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         event_add(pr->tick, &one);
         event_active(pr->tick, EV_TIMEOUT, 0);
     }
-    c->place = st_place_new(cfg, c->dir, nullptr);
-    c->place_ev = event_new(base, -1, EV_PERSIST, place_cb, c);
-    if (!c->place || !c->place_ev) goto fail;
     struct timeval passage = {ST_PLACE_PASSE_S, 0};
     event_add(c->place_ev, &passage);
     event_active(c->place_ev, EV_TIMEOUT, 0);

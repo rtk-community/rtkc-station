@@ -126,6 +126,7 @@ typedef struct {
     size_t index;
     char day[9];
     uint64_t octets;
+    bool partiel;  /* effacement interrompu : `octets` sont ceux qui sont partis, le reste du jour est toujours là */
     char *attente; /* noms jamais envoyés au dépôt ; nullptr : aucun */
 } st_place_jour;
 
@@ -137,10 +138,10 @@ void st_place_free(st_place *p);
 st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, const st_place_reglage *r,
                               bool heure_sure, size_t *n);
 void st_place_jours_free(st_place_jour *v, size_t n);
-/* Nombre de dates : un même jour de deux enregistrements ne compte qu'une fois. */
+/* Nombre de dates effacées en entier : un même jour de deux enregistrements ne compte qu'une fois. */
 size_t st_place_dates(const st_place_jour *v, size_t n);
-/* Entre deux passages : jours (« AAAAMMJJ », vide : aucun) sur lesquels cette sortie travaille ; `tout` :
- * elle relit tout son dossier. Laissés de côté au passage suivant. */
+/* À tout moment, même pendant un passage : jours (« AAAAMMJJ », vide : aucun) sur lesquels cette sortie travaille ; `tout` :
+ * elle relit tout son dossier. Laissés de côté dès cet appel. */
 void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char jours[2][9], bool tout);
 /* Enregistrement arrêté par quelqu'un, ou repris. À tout moment, même pendant un passage : ses jours restent dès
  * cet appel. Au départ, d'après la configuration. */
@@ -166,6 +167,9 @@ bool st_place_prendre(st_place *p, const char *pipeline, size_t index, uint64_t 
  * écriture : place libre mesurée maintenant, moins `octets`, au moins égale à la réserve ? Refusé : remis à plus tard,
  * rien n'est perdu. Mesure le disque : dans un fil, ou là où ce fichier s'ouvre de toute façon. */
 bool st_place_peut(const st_place *p, const char *pipeline, size_t index, uint64_t octets);
+/* La même règle pour une grosse écriture qui n'est pas un enregistrement (sauvegarde) : `octets` de plus dans `dir`
+ * laissent-ils la réserve entière ? `base` : dossier d'état. Pas mesurable : vrai. */
+bool st_place_laisse(const char *base, const char *dir, uint64_t octets);
 /* Place que cet enregistrement devra encore prendre pour publier ce qu'il a déjà reçu : retirée de la marge du disque, pour
  * que la clôture d'une période puisse toujours se faire, et rendre alors la place de son tampon. */
 void st_place_engager(st_place *p, const char *pipeline, size_t index, uint64_t octets);

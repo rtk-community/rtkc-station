@@ -1453,6 +1453,12 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
 }
 
 /* ---- recover ------------------------------------------------------------------------------- */
+/* Propre au C : les jours occupés viennent de changer. */
+static void jours_dire(const st_rinex_task *t)
+{
+    if (t->cfg.jours) t->cfg.jours(t->cfg.place_arg);
+}
+
 typedef void (*bool_cb)(void *arg, bool ok);
 
 typedef struct {
@@ -1639,6 +1645,7 @@ static void recover_next(recover_t *r)
     while (r->i < r->n && spool_gone(&r->c[r->i])) r->i++;
     r->t->recovering = r->i < r->n && !r->t->abandon; /* arrêt : les périodes restantes attendent le démarrage */
     if (r->t->recovering) r->t->recovered = r->c[r->i].start;
+    jours_dire(r->t);
     if (!r->t->recovering) {
         recover_end(r);
         return;
@@ -1673,6 +1680,7 @@ static void inventory_done(void *p)
     int64_t now = mono_now(t);
     r->inv_ns = now > r->inv_t0 ? now - r->inv_t0 : 0;
     t->listing = false;
+    jours_dire(t);
     purge_if_due(t); /* demandée pendant l'inventaire */
     fctx f = ctx_of("recovery", ST_RXP_REPRISE, false, 0);
     if (r->irc) {
@@ -1706,8 +1714,10 @@ static void recover(st_rinex_task *t, int64_t now_period, bool_cb cb, void *arg)
     t->pass_sent = t->pass_failed = false;
     t->pending++;
     t->listing = true;
+    jours_dire(t);
     if (st_bg_run(t->base, inventory_work, inventory_done, r)) {
         t->listing = false;
+        jours_dire(t);
         t->pending--;
         free(r);
         cb(arg, false);
@@ -1894,6 +1904,7 @@ static void job_end(job *j)
     st_rinex_held_free(&j->held);
     bool final = j->kind == JOB_FINAL;
     if (t->busy == j) t->busy = nullptr;
+    jours_dire(t);
     t->pending--;
     free(j);
     purge_if_due(t);
@@ -2086,6 +2097,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
             return;
         }
         t->busy = j;
+        jours_dire(t);
         if (skip_pass(t))
             tick_recovered(j, false);
         else
@@ -2094,6 +2106,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
         job *j = job_new(t, JOB_RECOVER);
         if (!j) return;
         t->busy = j;
+        jours_dire(t);
         int64_t cutoff = st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
         recover(t, cutoff, recover_only_done, j);
     }
@@ -2342,6 +2355,7 @@ static void cut_part(st_rinex_task *t, const st_station_rewrite *was)
         j->cut = true;
         j->cfg.station = was;
         t->busy = j;
+        jours_dire(t);
         job_closed(t, j, fd, t->current, &tm, at_ms);
     }
     t->spool_failed = false;
@@ -2564,6 +2578,7 @@ static void process(st_rinex_task *t, const uint8_t *b, size_t n, int64_t at, in
             j->ticket = t->revision;
             j->cfg.part = closed_part;
             t->busy = j;
+            jours_dire(t);
             job_closed(t, j, closed_fd, closed, &tm, at_ms);
         }
     }
@@ -3000,6 +3015,7 @@ static void final_step(st_rinex_task *t)
         job *j = job_new(t, JOB_FINAL);
         if (j) {
             t->busy = j;
+            jours_dire(t);
             job_closed(t, j, fd, t->current, &tm, at_ms);
             return;
         }
