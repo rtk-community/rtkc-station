@@ -123,6 +123,23 @@ void c_enreg(void)
     for (int k = 0; k < 500 && !st_enreg_fini(e); k++) usleep(10000);
     CHECK("enregistrement à part : fin", st_enreg_fini(e));
     if (st_enreg_fini(e)) st_enreg_free(e);
+    /* Lancé par une reprise : le passage déjà fini ne connaissait pas ce dossier, ses trames attendent le suivant. */
+    st_enreg_opts o2 = o;
+    o2.tour = 2;
+    e = st_enreg_new(&o2);
+    CHECK("enregistrement à part, lancé par une reprise", e != nullptr);
+    if (e) {
+        st_enreg_place(e, 1, false);
+        st_enreg_trame(e, m, en_trame(m, trop + 3, false), nullptr, t);
+        usleep(300000);
+        st_enreg_lire(e, &s);
+        CHECK("enregistrement à part, lancé par une reprise : la trame attend", !s.trames && !strcmp(s.etat, "waiting_data"));
+        st_enreg_place(e, 2, false);
+        for (int k = 0; k < 200 && !s.trames; k++, st_enreg_lire(e, &s)) usleep(20000);
+        CHECK("enregistrement à part, lancé par une reprise : puis s'écrit", s.trames == 1);
+        st_enreg_finir(e);
+        st_enreg_free(e);
+    }
     st_enreg_etat_free(&s);
     st_place_free(place);
     event_base_free(base);

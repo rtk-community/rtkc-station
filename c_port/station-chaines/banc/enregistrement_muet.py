@@ -266,14 +266,18 @@ class Muet(arret_cas.Cas):
     def cas_demarrage(self):
         """Dès le démarrage : la place des autres disques se mesure quand même."""
         self.preparer()
+        vieux = os.path.join(self.d, 'autre', '20200101')
+        os.mkdir(vieux)
         self.bloquer()
         self.station()
         debut = time.time() + 2
         self.dit()
         self.attendre('l\'autre disque enregistre', lambda: len(self.brut('autre')) > 5, 30)
         time.sleep(max(0, self.blocages[0][0] + BLOCAGE - time.time()))
+        self.verifier(os.path.isdir(vieux), 'place pas encore connue : aucun jour effacé')
         self.debloquer()
         self.revenu()
+        self.attendre('place connue : le vieux jour part', lambda: not os.path.isdir(vieux))
         time.sleep(3)
         t = self.regler(False)
         self.ferme(t)
@@ -503,7 +507,7 @@ class Muet(arret_cas.Cas):
             for x in fils:
                 x.join()
             for (r, _), v in zip(demandes, vues):
-                self.verifier(v[0] == 503 and b'disk_silent' in v[2] and v[1] < borne,
+                self.verifier(v[0] == 503 and b'disk_silent' in v[2] and v[1] < borne * self.o.lent,
                               f'demande {tour} pendant le blocage : {r.split("?")[0]} {v[0]} en {v[1]:.1f} s')
         for r in ('/api/system', '/api/diagnostics', '/api/monitor', '/api/config', '/api/settings', '/api/backup'):
             v = self.demander(r)
