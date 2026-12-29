@@ -11,7 +11,7 @@ const instant = Date.parse("2026-12-26T14:00:00Z");
 function simuler() {
   const etat = { now_ms: instant, pipelines: [], logged_in: true, health: "ok" };
   const vigie = { pipelines: [], max_receivers: 4, receivers: 0, demarrage: { masque: false }, detectes: [] };
-  const reglages = { pipelines: [], ports: [], station: {} }, position = { pipelines: [] };
+  const reglages = { pipelines: [], ports: [], station: {} }, position = { precise: true, pipelines: [] };
   const api = {
     "/api/vigie": vigie, "/api/status": etat, "/api/settings": reglages, "/api/position": position,
     "/api/agents": { diagnoses: [] }, "/api/login": { logged_in: true, configured: false },
@@ -256,7 +256,7 @@ async function verifier(nav, lg, largeur) {
     assert.equal(await liste.locator('a[href*="calcul_online"]').count(), 0, "aucun lien vers la page fermée");
     // Sans hub : seulement le fichier. Avec un hub qui sait calculer la moyenne : le hub d’abord.
     const versHub = liste.locator('a[href="etat-position.html#moyenne-r1"]');
-    const voirDemande = liste.locator('a[href="etat-position.html#r1"]');
+    const voirDemande = liste.locator('a[href="etat-position.html#demande-r1"]');
     assert.equal(await versHub.count(), 0, "sans hub");
     assert.equal(s.moyennes, 0, "sans hub, aucune lecture");
     const lien = { pipeline: "autre", state: "ok", linked: true, known: true, busy: false, request: null, error: null, http: null };
@@ -306,6 +306,81 @@ async function verifier(nav, lg, largeur) {
       assert.equal(await voirDemande.count(), 1, etat);
       await verifierVue();
     }
+    // Pendant que la Station relit le hub, elle rend l’état d’avant : il est remplacé au relevé suivant.
+    Object.assign(lien, { request: { state: "accepted" }, busy: true });
+    await minute();
+    Object.assign(lien, { request: { state: "refused" }, busy: false });
+    const avant = s.moyennes;
+    await relire();
+    assert.match(await liste.innerText(), fr ? /a refusé la dernière demande/ : /refused the last request/, "état à jour au relevé suivant");
+    await relire();
+    await relire();
+    assert.equal(s.moyennes, avant + 1, "état à jour gardé une minute");
+    // Moyenne acceptée : sa date, puis une nouvelle demande possible une fois les 24 h passées.
+    const accepteeIlYA = async heures => {
+      const le = await p.evaluate(() => Date.now()) + 61000 - heures * 3600000;
+      lien.request = { state: "accepted", decided_at_utc: new Date(le).toISOString() };
+      await minute();
+      const jourDit = new Date(le).toLocaleDateString(fr ? "fr-FR" : "en-GB",
+        { timeZone: "Europe/Paris", day: "numeric", month: "short", year: "numeric" });
+      assert((await liste.innerText()).includes((fr ? "acceptée par l’opérateur du hub le " : "accepted by the hub operator on ") + jourDit));
+    };
+    await accepteeIlYA(23);
+    assert.match(await liste.innerText(), fr ? /la position calculée après 24\u00a0h/ : /the computed position after 24\u00a0h/);
+    assert.equal(await versHub.count(), 0, "levé en cours");
+    await accepteeIlYA(25);
+    assert.doesNotMatch(await liste.innerText(), /après 24|after 24/);
+    assert.equal(await versHub.count(), 1, "levé terminé");
+    await verifierVue();
+    // Sans connexion : le lien mène d’abord à la connexion, puis revient à la demande.
+    s.position.precise = false;
+    lien.request = { state: "refused", refusal_reason: null };
+    await minute();
+    assert.equal(await versHub.count(), 0, "visiteur");
+    const entrer = liste.locator('a[href="connexion.html?retour=etat-position.html%23moyenne-r1"]');
+    assert.equal(await entrer.innerText(), fr ? "Se connecter pour demander une moyenne au hub" : "Sign in to ask the hub for an average");
+    await verifierVue();
+    // « Voir la demande » ouvre le bon volet et y mène, sans autre geste.
+    const demande = principal.locator("#demande-r1"), fenetre = p.locator(".voile [role=dialog]");
+    const voirLa = async () => {
+      await voirDemande.click();
+      vue = "etat-position.html#demande-r1";
+      await demande.waitFor();
+      assert.match(await demande.innerText(), fr ? /Refusée par l'opérateur du hub/ : /Refused by the hub operator/);
+      assert.equal(await demande.evaluate(x => {
+        const c = x.getBoundingClientRect();
+        return x.querySelector("details").open && c.top >= 0 && c.top < innerHeight;
+      }), true, "volet ouvert et visible");
+      assert.equal(await fenetre.count(), 0);
+      await verifierVue();
+    };
+    await voirLa();
+    assert.match(await demande.innerText(), fr ? /affiché une fois connecté/ : /shown once signed in/);
+    await p.goto(origine + "/vigie/etat-position.html#moyenne-r1");
+    await p.reload();
+    await fenetre.waitFor();
+    assert.equal(await fenetre.locator('a[href="connexion.html?retour=etat-position.html%23moyenne-r1"]').count(), 1, "lien de connexion");
+    s.position.precise = true;
+    lien.request.refusal_reason = "Mât à vérifier d’abord";
+    await ouvrir("accueil.html");
+    await voirLa();
+    assert.match(await demande.innerText(), /Mât à vérifier d’abord/);
+    // Première position : l’antenne n’est pas annoncée comme déplacée.
+    await ouvrir("accueil.html");
+    await versHub.click();
+    vue = "etat-position.html#moyenne-r1";
+    await fenetre.waitFor();
+    assert.equal(await fenetre.locator("#moy-motif").inputValue(), "other");
+    assert.match(await fenetre.innerText(), fr ? /pour calculer la position de l'antenne/ : /to compute the position of the antenna/);
+    assert.doesNotMatch(await fenetre.locator("p").allInnerTexts().then(x => x.join(" ")), /déplacée|moved/);
+    await verifierVue();
+    s.position.pipelines[0].declared = true;
+    await p.reload();
+    await fenetre.waitFor();
+    assert.equal(await fenetre.locator("#moy-motif").inputValue(), "antenna_moved");
+    assert.match(await fenetre.innerText(), fr ? /modifiée ou déplacée/ : /changed or moved/);
+    s.position.pipelines[0].declared = false;
+    await ouvrir("accueil.html");
     delete s.etat.hubs;
     await relire();
     assert.equal(await versHub.count() + await voirDemande.count(), 0, "hub retiré");

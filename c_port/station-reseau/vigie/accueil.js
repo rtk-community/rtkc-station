@@ -541,8 +541,9 @@
   }
 
   // Demande de moyenne au hub (contrat 23, page État › Position). Lue seulement tant que « Pour
-  // commencer » attend une position. Une réponse vaut une minute : la Station interroge le hub à
-  // chaque lecture, même un hub qui ne connaît pas cette demande.
+  // commencer » attend une position. Une réponse vaut une minute. Pendant que la Station relit le hub
+  // (busy), sa réponse est l'état d'avant : elle est relue au relevé suivant. La Station, elle,
+  // n'interroge le hub qu'une fois toutes les 20 s au plus.
   var moyenne = null;
   function releverMoyenne(lire, vg, st, pos) {
     var rx = premierRecepteurDe(st, vg);
@@ -552,7 +553,7 @@
     if (moyenne && moyenne.id === rx.id && Date.now() - moyenne.lu < 60000) return moyenne.lien;
     return lire("/api/vigie/hub/moyenne").then(function (r) {
       var l = (r && Array.isArray(r.links) ? r.links : []).find(function (x) { return x.pipeline === rx.id; }) || null;
-      moyenne = l && l.linked && (l.known || l.error) ? { id: rx.id, lu: Date.now(), lien: l } : null;
+      moyenne = l && l.linked && !l.busy && (l.known || l.error) ? { id: rx.id, lu: Date.now(), lien: l } : null;
       return l;
     });
   }
@@ -1108,20 +1109,30 @@
   // La phrase sur sa ligne, les liens dessous : sur téléphone, une phrase ne finit pas au milieu des liens.
   function dit(texte) { return '<span class="dit">' + esc(texte) + "</span>"; }
   // Le hub relié calcule la position s'il connaît la demande de moyenne et si son opérateur
-  // l'accepte. Rien n'est proposé avant qu'il ait répondu, ni s'il refuse cet accès à la Station.
-  function positionHub(lg, l, rang) {
+  // l'accepte. Rien n'est proposé avant qu'il ait répondu, ni s'il refuse cet accès à la Station
+  // (la Station garde ce refus jusqu'à un envoi réussi).
+  function positionHub(lg, l, rang, connecte) {
     if (!l || !l.linked || !l.known || [401, 403, 404, 405, 501].indexOf(l.http) >= 0) return "";
     var fr = lg === "fr", etat = l.request && l.request.state, page = "etat-position.html#";
-    var voir = lienDebut(page + "r" + rang, fr ? "Voir la demande" : "View the request");
+    var voir = lienDebut(page + "demande-r" + rang, fr ? "Voir la demande" : "View the request");
+    var cible = page + "moyenne-r" + rang;
+    var demander = connecte ? lienDebut(cible, fr ? "Demander une nouvelle moyenne au hub" : "Ask the hub for a new average") :
+      lienDebut("connexion.html?retour=" + encodeURIComponent(cible), fr ? "Se connecter pour demander une moyenne au hub" : "Sign in to ask the hub for an average");
     if (etat === "pending") return dit(fr ? "Moyenne demandée au hub. Elle attend l’accord de son opérateur." :
       "Average requested from the hub. It is waiting for the hub operator’s approval.") + voir;
-    if (etat === "accepted") return dit(fr ? "Moyenne acceptée par l’opérateur du hub. Demandez-lui la position calculée après 24 h." :
-      "Average accepted by the hub operator. Ask them for the computed position after 24 h.") + voir;
+    if (etat === "accepted") {
+      var decidee = Date.parse(l.request.decided_at_utc), le = Number.isFinite(decidee) ? date(decidee, lg) : "";
+      var finie = le && Date.now() - decidee >= 86400000;
+      return dit((fr ? "Moyenne acceptée par l’opérateur du hub" + (le ? " le " + le : "") + ". " :
+        "Average accepted by the hub operator" + (le ? " on " + le : "") + ". ") +
+        (finie ? (fr ? "Demandez-lui la position calculée." : "Ask them for the computed position.") :
+          (fr ? "Demandez-lui la position calculée après 24 h." : "Ask them for the computed position after 24 h."))) +
+        voir + (finie ? demander : "");
+    }
     return dit((etat === "refused" ? (fr ? "L’opérateur du hub a refusé la dernière demande. " : "The hub operator refused the last request. ") : "") +
       (fr ? "Votre hub peut calculer la position sur 24 h. Son opérateur doit donner son accord, puis vous communiquer le résultat." :
         "Your hub can compute the position over 24 h. Its operator must approve, then give you the result.")) +
-      lienDebut(page + "moyenne-r" + rang, fr ? "Demander une nouvelle moyenne au hub" : "Ask the hub for a new average") +
-      (etat === "refused" ? voir : "");
+      demander + (etat === "refused" ? voir : "");
   }
   function positionDebut(lg, pg) {
     var fr = lg === "fr", jour = pg.jour, texte = "";
@@ -1184,7 +1195,7 @@
     var sortie = diffusions(rx).find(function (x) { return x.kind === "ntrip" || x.kind === "ntrip_caster"; });
     if (rx && pos && pos.declared && sortie) return "";
     var rang = (d.status.pipelines || []).indexOf(rx) + 1;
-    var hub = rx && rang <= 4 ? positionHub(lg, pg.moyenne, rang) : "";
+    var hub = rx && rang <= 4 ? positionHub(lg, pg.moyenne, rang, !!(pg.position && pg.position.precise)) : "";
     function ligne(nom, contenu, fait) {
       return '<div><dt>' + (fait ? ico("check", 18, "var(--ok)") : "") + esc(nom) + '</dt><dd>' + contenu + '</dd></div>';
     }

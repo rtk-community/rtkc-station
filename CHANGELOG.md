@@ -3,6 +3,9 @@
 
 ## À venir
 
+- « Voir la demande », sur l’Accueil, ouvre la demande de moyenne dans État → Position, avec le motif d’un éventuel refus. Sans connexion, la page dit que ce motif s’affiche une fois connecté.
+- L’Accueil montre l’état à jour de la demande de moyenne au relevé suivant, sans attendre une minute. Il donne la date de l’accord et propose une nouvelle demande une fois les 24 h passées. Sans connexion, il propose d’abord de se connecter.
+- Pour une première position, la demande de moyenne au hub propose « Autre motif » et n’annonce plus une antenne déplacée.
 - Quand le hub n’accorde pas à la Station le droit de demander une moyenne, ce refus reste affiché jusqu’à un envoi réussi. Un hub sans cette fonction est relu toutes les 20 secondes au plus.
 - Sur l’Accueil, un hub en panne est indiqué « Injoignable » dans Liaisons, et non plus « Station injoignable ».
 - Pour régler la position, l’Accueil ne renvoie plus vers le calcul en ligne de l’IGN, fermé au 28 décembre 2026. Si la Station est reliée à un hub qui le permet, il propose d’abord de lui demander une nouvelle moyenne, avec l’accord de l’opérateur du hub. Sinon, il invite à faire calculer le fichier de 24 h par un service de calcul et à coller son rapport. Un lien vers le site de l’IGN permet de voir si son service est ouvert.
