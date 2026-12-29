@@ -146,7 +146,8 @@ def port_udp_libre():
 DATE_PREPARATION = int(time.time())
 
 
-SECRET_CASTER = 'motdepasse-du-caster'
+# Valeur inventée pour le banc : ce n'est le mot de passe de rien.
+TEXTE_FICTIF_CASTER = 'motdepasse-du-caster'
 PREUVE = [{'kind': 'caster', 'host': '127.0.0.1', 'mountpoint': 'BANC', 'typeable': True}]
 MDP_CHOISI = set()
 
@@ -165,7 +166,7 @@ def preparer(nom, port, port2, lecture_protegee, snmp=0):
     with open(os.path.join(d, 'station.toml.avant-reglage-20261101-100000'), 'w') as f:
         f.write(cfg.replace('name = "Banc"', 'name = "Ancien nom"').replace('[[pipeline]]\nid = "secours"', '# copie\n[[pipeline]]\nid = "secours"'))
     with open(os.path.join(d, 'secrets/caster'), 'w') as f:
-        f.write(SECRET_CASTER + '\n')
+        f.write(TEXTE_FICTIF_CASTER + '\n')
     os.chmod(os.path.join(d, 'secrets/caster'), 0o600)
     with open(os.path.join(d, 'journal-etats.jsonl'), 'w') as f:
         for e in JOURNAL:
@@ -1040,7 +1041,7 @@ def scenario(p):
             dict(o, **{'Content-Type': 'text/json'}))
     p.appel('en-tête invalide', 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}',
             dict(o, **{'User-Agent': 'banc\x01/1.0'}))
-    p.appel('setup', 'POST', '/api/login/setup', b'{"password":"motdepasse-long","proof":"%s","x":[1]}'.replace(b'%s', SECRET_CASTER.encode()),
+    p.appel('setup', 'POST', '/api/login/setup', b'{"password":"motdepasse-long","proof":"%s","x":[1]}'.replace(b'%s', TEXTE_FICTIF_CASTER.encode()),
             dict(o, **{'User-Agent': 'banc/1.0 (é\xa0)'.encode('latin-1').decode('latin-1')}), garder=True)
     p.appel('setup encore', 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}', o)
     p.appel('login état connecté', 'GET', '/api/login', cookie=True)
