@@ -15,6 +15,7 @@ gardée. Le disque plein, les enregistrements se mettent en pause ; la place rev
 
 Code de sortie : 0 si tout est conforme, 1 sinon. Durée : quatre minutes environ."""
 import argparse
+import base64
 import datetime
 import json
 import os
@@ -79,6 +80,12 @@ def main():
                 return r.status, r.headers
         except urllib.error.HTTPError as e:
             return e.code, e.headers
+
+    def poster(chemin, corps):
+        q = urllib.request.Request(f'http://{HOTE}:{api}{chemin}', json.dumps(corps).encode(),
+                                   {'Content-Type': 'application/json', 'Origin': f'http://{HOTE}:{api}', **session})
+        with SANS_PROXY.open(q, timeout=10) as r:
+            return r.read()
 
     def etat():
         return lire('/api/vigie')['place']
@@ -203,13 +210,25 @@ def main():
                 t += sum(os.path.getsize(os.path.join(racine, n)) for n in noms)
             return t
 
-        def averti():
+        def averti(vieux=False):
+            """Avertissement donné depuis 24 heures de marche pour le choix en vigueur, comme la Station le note
+            (st_place.c) ; `vieux` : noté par une version qui ne disait pas pour quel choix."""
+            tete = ''
+            if not vieux:
+                with open(os.path.join(dossier, 'vigie-ajouts.json'), encoding='utf-8') as f:
+                    v = json.load(f)
+                tete = (f"2 {v['enregistrements_plein']} {v.get('enregistrements_max_pct', 95)} {v['enregistrements_choisi_ms']} "
+                        f'{os.statvfs(dossier).f_fsid:x} ')
             for d in ('rtcm', 'rinex'):
-                with open(os.path.join(dossier, d, '.avertissement-place'), 'wb') as f:
-                    f.write(b'.' * 24)
+                nom = os.path.join(dossier, d, '.avertissement-place')
+                if os.path.exists(nom):
+                    os.unlink(nom)
+                ligne = f'{tete}{os.stat(os.path.join(dossier, d)).st_ino:x}\n' if tete else ''
+                with open(nom, 'w', encoding='ascii') as f:
+                    f.write(ligne + '.' * 24)
 
         # ---- Aucun choix fait : pause. Même un avertissement fini depuis longtemps ne fait rien effacer.
-        averti()
+        averti(vieux=True)
         remplir('tiers-1', int(DISQUE * 0.038))
         station = lancer()
         attendre('pause à 96 %', lambda: etat()['etat'] == 'pause', 30)
@@ -267,6 +286,45 @@ def main():
         controle(tous(), 'rien d\'effacé avant la fin de l\'avertissement')
         station.send_signal(signal.SIGTERM)
         controle(station.wait(60) == 0, 'arrêt propre pendant l\'avertissement')
+
+        # Avertissement de 24 heures donné, puis seuil baissé et Station relancée aussitôt : 24 heures nouvelles. De
+        # même après la reprise, par la page, d'un fichier de réglages gardé avec « effacer ».
+        os.unlink(os.path.join(dossier, 'autre'))
+        remplir('autre', int(DISQUE * 0.08))
+        averti()
+        station = lancer()
+        attendre('Station prête', lambda: lire('/api/vigie/settings'), 30)
+        c, _ = ecrire('/api/vigie/settings', {'enregistrements_max_pct': 60})
+        station.kill()
+        station.wait(15)
+        station = lancer()
+        attendre('seuil baissé en vigueur', lambda: etat()['seuil'] == 60, 30)
+        time.sleep(12)
+        controle(c == 200 and tous() and not etat()['jours_effaces'], 'seuil baissé puis redémarrage : rien d\'effacé')
+        fichier = base64.b64encode(poster('/api/vigie/restauration/export', {'passwords': False})).decode()
+        c, _ = ecrire('/api/vigie/settings', {'enregistrements_max_pct': 95})
+        station.send_signal(signal.SIGTERM)
+        station.wait(60)
+        averti()
+        with open(chemin, encoding='utf-8') as f:
+            configuration = f.read()
+        station = lancer()
+        attendre('Station prête', lambda: lire('/api/vigie/settings'), 30)
+        vu = json.loads(poster('/api/vigie/restauration/apercu', {'file_b64': fichier}))
+        controle({'code': 'place_effacer', 'seuil': 60} in vu['repris'], 'reprise d\'un fichier : « effacer » et son seuil annoncés')
+        poster('/api/vigie/restauration/appliquer', {'file_b64': fichier, 'apercu': vu['apercu'], 'choix': {'envoyer': True}})
+        station.wait(60)
+        station = lancer()
+        attendre('réglages repris en vigueur', lambda: etat()['seuil'] == 60, 30)
+        time.sleep(12)
+        controle(tous() and not etat()['jours_effaces'], 'fichier de réglages repris : rien d\'effacé')
+        c, _ = ecrire('/api/vigie/settings', {'enregistrements_max_pct': 95})
+        station.send_signal(signal.SIGTERM)
+        controle(c == 200 and station.wait(60) == 0, 'arrêt propre')
+        with open(chemin, 'w', encoding='utf-8') as f:
+            f.write(configuration)
+        os.unlink(os.path.join(dossier, 'autre'))
+        remplir('autre', MO // 2)
 
         # Place prise par d'autres fichiers : les petits jours ne suffiraient pas, ils restent.
         gros = [os.path.join(dossier, ('rtcm', 'rinex')[k % 2], j) for k, j in enumerate(jours)] + [attente]

@@ -328,6 +328,9 @@ static void aller_retour(void)
                 vaut(trouver(v, "repris", "h_antenne", nullptr, nullptr), "m", "1.2500") && vaut(xy, "x", "4397000.123456"),
             "aperçu : valeurs du fichier, sans arrondi");
     C_CHECK(vaut(trouver(v, "repris", "hub_fichier", nullptr, nullptr), "host", "hub.exemple.net"), "aperçu : le hub du fichier est nommé");
+    uint64_t pct = 0;
+    C_CHECK(sj_as_u64(sj_get(trouver(v, "repris", "place_effacer", nullptr, nullptr), "seuil"), &pct) && pct == 80,
+            "aperçu : effacement des anciens jours et son seuil annoncés");
     sj_free(v);
     C_CHECK(!strcmp(appliquer(b, true, PORTS_A, f, "{\"envoyer\":true}", true), ""), "application sur un dossier vide");
     char *sa = sens(a), *sb = sens(b);
@@ -350,6 +353,11 @@ static void aller_retour(void)
     C_CHECK(vs.enregistrements_plein == ST_PLACE_EFFACER && vs.enregistrements_max_pct == 80, "place des enregistrements reprise");
     char *vj = lire(b, ST_VIGIE_FILE), *pj = lire(b, ST_VIGIE_AJOUTS);
     C_CHECK(vj && pj && !strstr(vj, "enregistrements_"), "place des enregistrements : hors de vigie.json");
+    /* Même fichier repris une seconde fois : choisi de nouveau, l'avertissement repart. */
+    uint64_t date = vs.enregistrements_choisi_ms;
+    C_CHECK(date && !strcmp(appliquer(b, false, PORTS_A, f, "{\"envoyer\":true}", true), "") && st_vigie_settings_load(b, &vs, &e) &&
+                vs.enregistrements_choisi_ms > date,
+            "place des enregistrements : chaque reprise est un nouveau choix");
     free(vj);
     free(pj);
     ge_ds_free(&e);

@@ -2752,11 +2752,13 @@ static void place_cb(evutil_socket_t fd, short what, void *arg)
             const st_pipeline *p = c->pipes[i].p;
             st_place_arret(c->place, p->id ? p->id : "", k, !p->enabled || !st_output_enabled(&p->outputs[k]));
         }
+    const st_place_reglage r = c->opts.place ? c->opts.place(c->opts.place_arg) : ST_PLACE_REGLAGE_ORIGINE;
+    st_place_vouloir(c->place, &r);
     if (c->place_job) return;
     place_job *j = calloc(1, sizeof *j);
     if (!j) return;
     *j = (place_job){.c = c, .place = c->place, .now = st_now_ms(), .mono = (int64_t)mono_ms(),
-                     .r = c->opts.place ? c->opts.place(c->opts.place_arg) : ST_PLACE_REGLAGE_ORIGINE,
+                     .r = r,
                      .heure_sure = st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO};
     for (size_t i = 0; i < c->n; i++)
         for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++) {

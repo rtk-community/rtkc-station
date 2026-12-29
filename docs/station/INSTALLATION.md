@@ -328,7 +328,10 @@ Avec « Effacer les jours les plus anciens » :
 - Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
   et la page vous demande de libérer de la place. À partir de 97 %, seul le strict nécessaire est effacé pour
   redescendre dessous, si cela suffit.
-- Le seuil se règle au même endroit, de 50 à 95 %. Après une baisse, les 24 heures d'avertissement repartent du début.
+- Le seuil se règle au même endroit, de 50 à 95 %.
+- Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
+  change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
+  quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
 - Si le disque est quand même presque plein (98 %, moins de 512 Mo libres), les enregistrements se mettent en pause et
   reprennent seuls.
 

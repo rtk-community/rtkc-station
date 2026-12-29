@@ -2599,6 +2599,29 @@ static void c_place_choix(void)
         }
         st_vigie_free(v);
     }
+    /* La date de chaque changement se garde avec le choix : l'avertissement repart, même après un redémarrage. */
+    if ((v = st_vigie_new(d))) {
+        const char *const T[] = {"{\"commune\":\"Ici\"}", "{\"enregistrements_plein\":\"pause\"}", "{\"enregistrements_plein\":\"effacer\"}",
+                                 "{\"enregistrements_max_pct\":80}", "{\"enregistrements_max_pct\":80,\"enregistrements_choisi_ms\":5}",
+                                 "{\"enregistrements_max_pct\":90}"};
+        const bool change[] = {false, true, true, true, false, true};
+        uint64_t avant_ms = st_vigie_place(v).choisi;
+        for (size_t k = 0; k < sizeof T / sizeof *T; k++) {
+            sj *pt = sj_parse(T[k], strlen(T[k]));
+            C_CHECK(pt && st_vigie_apply(v, pt, 1796000000000LL, &e), "carte pleine : réglage enregistré");
+            sj_free(pt);
+            uint64_t ms = st_vigie_place(v).choisi;
+            C_CHECK(change[k] ? ms > avant_ms : ms == avant_ms, "carte pleine : date du choix, neuve s'il a changé");
+            C_CHECK(st_vigie_settings_load(d, &r, &e) && r.enregistrements_choisi_ms == ms, "carte pleine : date du choix gardée");
+            avant_ms = ms;
+        }
+        sj *o = st_vigie_settings_export(st_vigie_get_settings(v)), *j = st_vigie_settings_json(st_vigie_get_settings(v));
+        C_CHECK(o && j && !sj_get(o, "enregistrements_choisi_ms") && !sj_get(j, "enregistrements_choisi_ms"),
+                "carte pleine : date du choix ni exportée ni montrée");
+        sj_free(o);
+        sj_free(j);
+        st_vigie_free(v);
+    }
     free(avant);
     ge_ds_free(&e);
     rm_rf(d);

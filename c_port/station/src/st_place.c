@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -32,6 +33,8 @@ typedef struct {
     bool proche;
     int64_t averti; /* durée de l'avertissement (ms de marche), ST_PLACE_DELAI_MS au plus ; -1 : pas encore lue */
     int64_t vu;     /* dernier passage (horloge monotone) */
+    int64_t note;   /* dernière écriture de la marque (horloge monotone) */
+    bool absent;    /* illisible au dernier passage : à son retour, l'avertissement repart */
     char occupes[2][9]; /* st_place_occupe */
     bool occupe;
 } dossier;
@@ -43,6 +46,9 @@ struct st_place {
     pthread_mutex_t verrou; /* `pause` de chaque dossier et `etat` */
     st_place_etat etat;
     st_place_reglage avant; /* du passage précédent ; seuil 0 : aucun */
+    int64_t avant_now, avant_mono;
+    bool avant_sure;
+    st_place_reglage voulu; /* st_place_vouloir ; seuil 0 : jamais dit */
 };
 
 #define HEURE_MS 3600000LL
@@ -72,8 +78,10 @@ static bool mesurer_statvfs(void *arg, const char *dir, st_place_mesure *m)
     if (stat(dir, &st) != 0 || statvfs(dir, &v) != 0) return false;
     double used = (double)v.f_blocks - (double)v.f_bfree, all = used + (double)v.f_bavail;
     if (!(all > 0.0)) return false;
+    /* Un numéro propre au système de fichiers, pas au branchement ; à défaut, sa taille. */
+    uint64_t id = v.f_fsid ? (uint64_t)v.f_fsid : (uint64_t)v.f_blocks * (uint64_t)v.f_frsize;
     *m = (st_place_mesure){(uint64_t)st.st_dev, used / all * 100.0, (uint64_t)v.f_bavail * (uint64_t)v.f_frsize,
-                           (uint64_t)all * (uint64_t)v.f_frsize};
+                           (uint64_t)all * (uint64_t)v.f_frsize, id};
     return true;
 }
 
@@ -231,30 +239,86 @@ static jour_genre jour_lire(int parent, candidat *c)
     return !ok ? JOUR_ETRANGER : c->octets ? JOUR_A_NOUS : JOUR_VIDE;
 }
 
-/* Durée d'avertissement gardée d'un démarrage à l'autre : la taille d'un petit fichier, un octet par heure.
- * Rien à relire de son contenu, et un octet de plus s'écrit même sur un disque plein. */
-static int64_t marque_lire(const char *dir)
+/* Avertissement gardé d'un démarrage à l'autre, dans chaque dossier d'enregistrement : une ligne qui dit pour quel
+ * choix, quel seuil et quel disque il a été donné (`tete`), puis un point par heure. Un point de plus s'écrit même sur
+ * un disque plein. Sa date est celle du dernier passage. Tout écart, et il ne vaut plus rien. */
+#define MARQUE_TETE 128
+#define MARQUE_ECART_MS HEURE_MS /* écart d'heure toléré */
+
+static void marque_tete(char t[MARQUE_TETE], const st_place *p, const dossier *d, const struct stat *dir)
 {
-    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    struct stat st;
-    bool ok = fd >= 0 && fstatat(fd, ST_PLACE_MARQUE, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode);
-    if (fd >= 0) close(fd);
-    if (!ok) return 0;
-    return st.st_size < ST_PLACE_DELAI_MS / HEURE_MS ? (int64_t)st.st_size * HEURE_MS : ST_PLACE_DELAI_MS;
+    snprintf(t, MARQUE_TETE, "2 %s %u %llu %llx %llx\n", st_place_choix_nom(p->avant.choix), (unsigned)p->avant.seuil,
+             (unsigned long long)p->avant.choisi, (unsigned long long)d->m.identite, (unsigned long long)dir->st_ino);
 }
 
-static void marque_ecrire(const char *dir, int64_t averti)
+/* Heures notées dans la marque ouverte `f` ; -1 : illisible, ou pour un autre choix, un autre seuil, un autre disque. */
+static int marque_heures(int f, const char *tete)
 {
-    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    char b[MARQUE_TETE + 64];
+    struct stat st;
+    if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) return -1;
+    ssize_t n = pread(f, b, sizeof b, 0);
+    size_t t = strlen(tete);
+    if (n < (ssize_t)t || n == (ssize_t)sizeof b || memcmp(b, tete, t)) return -1;
+    for (size_t k = t; k < (size_t)n; k++)
+        if (b[k] != '.') return -1;
+    return (int)((size_t)n - t);
+}
+
+static int64_t marque_lire(const st_place *p, const dossier *d, int64_t now_ms)
+{
+    int fd = st_ad_open(d->dir), f = fd < 0 ? -1 : openat(fd, ST_PLACE_MARQUE, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    struct stat dir, st;
+    char tete[MARQUE_TETE];
+    int64_t h = 0;
+    if (f >= 0 && fstat(fd, &dir) == 0 && fstat(f, &st) == 0) {
+        marque_tete(tete, p, d, &dir);
+        h = marque_heures(f, tete);
+        /* Station arrêtée plus d'un jour, disque resté débranché ou heure changée. */
+        int64_t age = now_ms - (int64_t)st.st_mtim.tv_sec * 1000;
+        if (h < 0 || age < -MARQUE_ECART_MS || age > ST_PLACE_DELAI_MS) h = 0;
+    }
+    if (f >= 0) close(f);
+    if (fd >= 0) close(fd);
+    return h * HEURE_MS < ST_PLACE_DELAI_MS ? h * HEURE_MS : ST_PLACE_DELAI_MS;
+}
+
+static void marque_effacer(const dossier *d)
+{
+    int fd = st_ad_open(d->dir);
     if (fd < 0) return;
-    if (averti <= 0) {
-        (void)unlinkat(fd, ST_PLACE_MARQUE, 0);
-    } else {
-        int f = openat(fd, ST_PLACE_MARQUE, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
+    (void)unlinkat(fd, ST_PLACE_MARQUE, 0);
+    close(fd);
+}
+
+static void marque_ecrire(const st_place *p, const dossier *d, int64_t averti, int64_t now_ms)
+{
+    if (averti < HEURE_MS) {
+        marque_effacer(d);
+        return;
+    }
+    int fd = st_ad_open(d->dir);
+    struct stat dir;
+    if (fd < 0 || fstat(fd, &dir) != 0) {
+        if (fd >= 0) close(fd);
+        return;
+    }
+    char tete[MARQUE_TETE];
+    marque_tete(tete, p, d, &dir);
+    for (int essai = 0; essai < 2; essai++) {
+        int f = openat(fd, ST_PLACE_MARQUE, O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
         struct stat st;
-        if (f >= 0 && fstat(f, &st) == 0 && S_ISREG(st.st_mode))
-            for (int64_t k = st.st_size; k < averti / HEURE_MS && write(f, ".", 1) == 1;) k++;
+        bool ok = f >= 0;
+        if (ok && fstat(f, &st) == 0 && st.st_size == 0) ok = write(f, tete, strlen(tete)) == (ssize_t)strlen(tete);
+        int64_t h = ok ? marque_heures(f, tete) : -1;
+        ok = h >= 0;
+        for (; ok && h < averti / HEURE_MS; h++) ok = write(f, ".", 1) == 1;
+        const struct timespec t[2] = {{.tv_nsec = UTIME_OMIT}, {.tv_sec = (time_t)(now_ms / 1000)}};
+        ok = ok && futimens(f, t) == 0;
         if (f >= 0) close(f);
+        if (ok || h >= 0) break;
+        /* Marque d'un autre choix ou abîmée : refaite, une fois. */
+        if (unlinkat(fd, ST_PLACE_MARQUE, 0) != 0) break;
     }
     close(fd);
 }
@@ -322,10 +386,34 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
     return ok;
 }
 
+static bool memes(const st_place_reglage *a, const st_place_reglage *b)
+{
+    return a->choix == b->choix && a->seuil == b->seuil && a->tour == b->tour && a->choisi == b->choisi;
+}
+
+static uint32_t seuil_borne(uint32_t s) { return s < ST_PLACE_SEUIL_MIN || s > ST_PLACE_SEUIL_MAX ? ST_PLACE_SEUIL_DEFAUT : s; }
+
+void st_place_vouloir(st_place *p, const st_place_reglage *r)
+{
+    pthread_mutex_lock(&p->verrou);
+    p->voulu = *r;
+    p->voulu.seuil = seuil_borne(r->seuil);
+    pthread_mutex_unlock(&p->verrou);
+}
+
+/* Le passage en cours a-t-il encore les réglages en vigueur ? */
+static bool toujours_voulu(st_place *p)
+{
+    pthread_mutex_lock(&p->verrou);
+    bool r = !p->voulu.seuil || memes(&p->voulu, &p->avant);
+    pthread_mutex_unlock(&p->verrou);
+    return r;
+}
+
 /* Un jour effacé, ajouté au compte rendu ; faux si rien n'a été libéré. */
 static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
 {
-    if (arrete(p, c->i)) return false;
+    if (arrete(p, c->i) || !toujours_voulu(p)) return false;
     const dossier *d = &p->v[c->i];
     int fd = open(d->dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return false;
@@ -369,40 +457,49 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     *n = 0;
     st_place_jour *out = nullptr;
     const bool effacer_oui = r->choix == ST_PLACE_EFFACER;
-    uint32_t seuil = r->seuil;
-    if (seuil < ST_PLACE_SEUIL_MIN || seuil > ST_PLACE_SEUIL_MAX) seuil = ST_PLACE_SEUIL_DEFAUT;
+    const uint32_t seuil = seuil_borne(r->seuil);
     /* La veille à 0 h UTC : ce jour et les suivants ne sont pas des candidats. */
     char limite[9] = "";
     time_t veille = (time_t)(now_ms / 1000 - 86400);
     struct tm tm;
     if (!gmtime_r(&veille, &tm) || strftime(limite, sizeof limite, "%Y%m%d", &tm) != 8) limite[0] = 0;
     st_place_etat e = {.seuil = seuil, .choix = effacer_oui ? ST_PLACE_EFFACER : ST_PLACE_PAUSER};
-    /* « Effacer » choisi, ou seuil baissé : ce qui était annoncé change, l'avertissement repart du début. */
-    const bool repart = p->avant.seuil && (seuil < p->avant.seuil || r->tour != p->avant.tour || e.choix != p->avant.choix);
+    /* Choix ou seuil changé : ce qui était annoncé change, l'avertissement repart du début. De même si l'heure, qui
+     * était sûre, a sauté : elle dit quels jours sont anciens. */
+    const st_place_reglage neuf = {.choix = e.choix, .seuil = seuil, .tour = r->tour, .choisi = r->choisi};
+    const int64_t saut = now_ms - p->avant_now;
+    const bool heure = p->avant_sure && (saut < -MARQUE_ECART_MS || saut - (mono_ms - p->avant_mono) > MARQUE_ECART_MS);
+    const bool repart = p->avant.seuil && (heure || !memes(&neuf, &p->avant));
+    pthread_mutex_lock(&p->verrou);
+    p->avant = neuf;
+    pthread_mutex_unlock(&p->verrou);
+    p->avant_now = now_ms;
+    p->avant_mono = mono_ms;
+    p->avant_sure = heure_sure;
     for (size_t i = 0; i < p->n; i++) {
-        p->v[i].traite = p->v[i].lu = false;
+        dossier *d = &p->v[i];
+        const uint64_t identite = d->m.identite;
+        const bool connu = d->averti >= 0, revenu = d->absent;
+        d->traite = false;
+        d->lu = mesurer(p, d->dir, &d->m);
+        d->absent = !d->lu;
+        const bool perdu = repart || !effacer_oui || revenu || (connu && identite != d->m.identite);
         if (arrete(p, i)) {
             /* Hors du compte. À la reprise, seul l'avertissement déjà noté dans son dossier vaut encore. */
-            if (repart || !effacer_oui) marque_ecrire(p->v[i].dir, 0);
-            p->v[i].averti = -1;
-            p->v[i].proche = false;
+            if (d->lu && perdu) marque_effacer(d);
+            d->averti = -1;
+            d->proche = d->lu = false;
             pthread_mutex_lock(&p->verrou);
-            p->v[i].pause = false;
+            d->pause = false;
             pthread_mutex_unlock(&p->verrou);
             continue;
         }
-        p->v[i].lu = mesurer(p, p->v[i].dir, &p->v[i].m);
-        if (!p->v[i].lu || p->v[i].averti >= 0) continue;
-        p->v[i].averti = marque_lire(p->v[i].dir);
-        p->v[i].proche = p->v[i].averti > 0;
-        p->v[i].vu = mono_ms;
+        if (!d->lu || (connu && !perdu)) continue;
+        if (perdu) marque_effacer(d);
+        d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
+        d->proche = d->averti > 0;
+        d->vu = d->note = mono_ms;
     }
-    for (size_t i = 0; repart && i < p->n; i++) {
-        if (p->v[i].averti > 0) marque_ecrire(p->v[i].dir, 0);
-        p->v[i].averti = p->v[i].averti > 0 ? 0 : p->v[i].averti;
-        p->v[i].vu = mono_ms;
-    }
-    p->avant = (st_place_reglage){.choix = e.choix, .seuil = seuil, .tour = r->tour};
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
         if (d->traite || !d->lu) continue;
@@ -460,8 +557,11 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         pthread_mutex_lock(&p->verrou);
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != d->m.disque) continue;
-            if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche))
-                marque_ecrire(p->v[k].dir, averti);
+            if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
+                (averti >= HEURE_MS && mono_ms - p->v[k].note >= HEURE_MS)) {
+                marque_ecrire(p, &p->v[k], averti, now_ms);
+                p->v[k].note = mono_ms;
+            }
             p->v[k].proche = proche;
             p->v[k].averti = averti;
             p->v[k].vu = mono_ms;

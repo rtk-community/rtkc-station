@@ -131,6 +131,9 @@ typedef struct {
     st_place_choix enregistrements_plein;
     bool enregistrements_plein_choisi; /* choix fait par quelqu'un, même si c'est celui d'origine */
     uint32_t enregistrements_max_pct;
+    /* Date (ms) du dernier changement des deux, reprise d'un fichier de réglages comprise ; 0 : jamais.
+     * L'avertissement avant effacement ne vaut que pour cette date. Écrite avec eux, jamais montrée ni exportée. */
+    uint64_t enregistrements_choisi_ms;
 } st_vigie_settings;
 
 /* Libellé de la chaîne (emprunté), nullptr si aucun. */
@@ -151,6 +154,8 @@ void st_vigie_settings_default(st_vigie_settings *s);
  * d'abord : une valeur absente est celle d'origine. */
 [[nodiscard]] sj *st_vigie_settings_export(const st_vigie_settings *s);
 void st_vigie_place_origine(st_vigie_settings *s);
+/* Choix ou seuil posé maintenant : nouvelle date, jamais une date déjà donnée. */
+void st_vigie_place_dater(st_vigie_settings *s, int64_t now_ms);
 /* Écriture atomique de chaque fichier (fichier temporaire puis renommage, 0644). `vigie.json` ne reçoit que
  * les clés que la 1.0.0-rc.2 sait lire ; les autres, et les clés inconnues déjà sur le disque, vont dans
  * `vigie-ajouts.json`. Un fichier en place illisible, même en partie, est d'abord gardé sous

@@ -356,6 +356,12 @@ void st_vigie_settings_default(st_vigie_settings *s)
     memcpy(s->maj_auto, "jamais", sizeof "jamais");
 }
 
+void st_vigie_place_dater(st_vigie_settings *s, int64_t now_ms)
+{
+    uint64_t t = now_ms > 0 ? (uint64_t)now_ms : 0;
+    s->enregistrements_choisi_ms = t > s->enregistrements_choisi_ms ? t : s->enregistrements_choisi_ms + 1;
+}
+
 void st_vigie_place_origine(st_vigie_settings *s)
 {
     s->enregistrements_plein = ST_PLACE_CHOIX_ORIGINE;
@@ -475,6 +481,18 @@ static bool patch_seuil(st_vigie_settings *n, const sj *v, ge_ds *err)
         return false;
     }
     n->enregistrements_max_pct = (uint32_t)d;
+    return true;
+}
+
+/* Écrite par la Station seule, relue de vigie-ajouts.json ; st_vigie_apply et la reprise d'un fichier la refont. */
+static bool patch_choisi(st_vigie_settings *n, const sj *v, ge_ds *err)
+{
+    uint64_t d;
+    if (!sj_as_u64(v, &d) || d > INT64_MAX) {
+        ge_ds_cat(err, "réglage enregistrements_choisi_ms : date attendue");
+        return false;
+    }
+    n->enregistrements_choisi_ms = d;
     return true;
 }
 
@@ -598,6 +616,10 @@ bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err)
             if (!patch_seuil(&n, m->v, err)) return false;
             continue;
         }
+        if (!strcmp(m->k, "enregistrements_choisi_ms")) {
+            if (!patch_choisi(&n, m->v, err)) return false;
+            continue;
+        }
         if (!strcmp(m->k, "enregistrements_plein")) {
             if (!patch_plein(&n, m->v, err)) return false;
             continue;
@@ -694,7 +716,8 @@ static const char *const CLES_RC2[] = {"code",           "labels",        "commu
                                        "maj_creneau",    "maj_accord",    "journaux_jours",
                                        "age_max_s",      "recepteurs_experimentaux"};
 /* Clés ajoutées depuis la 1.0.0-rc.2. */
-static const char *const CLES_AJOUTS[] = {"update_check_daily", "hub_read", "enregistrements_plein", "enregistrements_max_pct"};
+static const char *const CLES_AJOUTS[] = {"update_check_daily", "hub_read", "enregistrements_plein", "enregistrements_max_pct",
+                                          "enregistrements_choisi_ms"};
 
 static bool cle_dans(const char *const *l, size_t n, const sj_member *m)
 {
@@ -863,6 +886,7 @@ bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
     sj *tout = st_vigie_settings_export(s), *principal = sj_obj(), *connus = sj_obj(), *inconnues = sj_obj();
     ge_ds ta = {0}, tp = {0}, notes = {0};
     bool ok = tout && principal && connus && inconnues;
+    if (ok && s->enregistrements_choisi_ms) ok = sj_set(tout, "enregistrements_choisi_ms", sj_u64(s->enregistrements_choisi_ms));
     /* Les fichiers en place sont relus : leurs clés inconnues sont reprises, et un fichier qui n'est
      * pas compris en entier est mis de côté. */
     st_vigie_settings ici;
@@ -1675,13 +1699,17 @@ const st_vigie_settings *st_vigie_get_settings(const st_vigie *v) { return &v->s
 
 st_place_reglage st_vigie_place(const st_vigie *v)
 {
-    return (st_place_reglage){.choix = v->s.enregistrements_plein, .seuil = v->s.enregistrements_max_pct, .tour = v->place_tour};
+    return (st_place_reglage){.choix = v->s.enregistrements_plein, .seuil = v->s.enregistrements_max_pct, .tour = v->place_tour,
+                              .choisi = v->s.enregistrements_choisi_ms};
 }
 
 bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
 {
     st_vigie_settings n = v->s;
     if (!st_vigie_settings_patch(&n, patch, err)) return false;
+    n.enregistrements_choisi_ms = v->s.enregistrements_choisi_ms;
+    if (n.enregistrements_plein != v->s.enregistrements_plein || n.enregistrements_max_pct != v->s.enregistrements_max_pct)
+        st_vigie_place_dater(&n, now_ms);
     if (!st_vigie_settings_save(v->dir, &n)) {
         ge_ds_cat(err, "écriture de " ST_VIGIE_FILE " impossible");
         return false;

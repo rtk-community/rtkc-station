@@ -60,11 +60,14 @@ typedef enum { ST_PLACE_PAUSER, ST_PLACE_EFFACER } st_place_choix;
 
 typedef struct st_place st_place;
 
-/* Réglages en vigueur. `tour` change chaque fois que le choix « effacer » est fait : l'avertissement repart. */
+/* Réglages en vigueur. L'avertissement ne vaut que pour eux : le moindre changement le fait repartir. `tour` change
+ * chaque fois que le choix « effacer » est fait ; `choisi` : date (ms) du dernier changement, reprise d'un fichier de
+ * réglages comprise, gardée avec les réglages. */
 typedef struct {
     st_place_choix choix;
     uint32_t seuil;
     uint32_t tour;
+    uint64_t choisi;
 } st_place_reglage;
 #define ST_PLACE_REGLAGE_ORIGINE ((st_place_reglage){.choix = ST_PLACE_CHOIX_ORIGINE, .seuil = ST_PLACE_SEUIL_DEFAUT})
 /* « pause », « effacer » ; st_place_choix_de : faux si le texte n'est ni l'un ni l'autre. */
@@ -77,6 +80,7 @@ typedef struct {
     double pct;     /* place prise, comme `df` (réserve de root comptée comme prise) */
     uint64_t libre; /* octets */
     uint64_t taille; /* octets, réserve de root non comptée */
+    uint64_t identite; /* reconnaît le système de fichiers, d'un branchement ou d'un démarrage à l'autre */
 } st_place_mesure;
 typedef bool (*st_place_mesurer_fn)(void *arg, const char *dir, st_place_mesure *m);
 typedef struct {
@@ -109,6 +113,8 @@ void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char
 /* Enregistrement arrêté par quelqu'un, ou repris. À tout moment, même pendant un passage : ses jours restent dès
  * cet appel. Au départ, d'après la configuration. */
 void st_place_arret(st_place *p, const char *pipeline, size_t index, bool arrete);
+/* Réglages en vigueur, à tout moment : un passage commencé avec d'autres n'efface plus rien dès cet appel. */
+void st_place_vouloir(st_place *p, const st_place_reglage *r);
 /* Enregistrement en pause, faute de place ? Faux pour un enregistrement arrêté. */
 bool st_place_pause(const st_place *p, const char *pipeline, size_t index);
 

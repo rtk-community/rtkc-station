@@ -32,6 +32,9 @@ static int errors;
  * enregistrements. */
 typedef struct {
     uint64_t taille, autres[2];
+    uint64_t identite;
+    bool absent;
+    st_place *change; /* choix changé en « pause » pendant le passage */
 } disques;
 
 static uint64_t contenu(const char *dir)
@@ -55,6 +58,8 @@ static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
     const disques *d = arg;
     const char *n = strrchr(dir, '/') + 1;
     int k = n[0] == 'b';
+    if (d->absent) return false;
+    if (d->change) st_place_vouloir(d->change, &(st_place_reglage){.choix = ST_PLACE_PAUSER, .seuil = 95});
     uint64_t pris = d->autres[k];
     char racine[512];
     snprintf(racine, sizeof racine, "%.*s", (int)(n - dir), dir);
@@ -68,7 +73,7 @@ static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
     }
     closedir(r);
     *m = (st_place_mesure){(uint64_t)k + 1, (double)pris * 100.0 / (double)d->taille, pris < d->taille ? d->taille - pris : 0,
-                           d->taille};
+                           d->taille, d->identite + (uint64_t)k};
     return true;
 }
 
@@ -397,6 +402,195 @@ static void autres_fichiers(const st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* L'avertissement de 24 heures vaut pour un choix, un seuil et un disque : au moindre changement, 24 heures nouvelles. */
+typedef struct {
+    st_place *p;
+    disques d;
+    const st_config *cfg;
+    const char *ici;
+} essai;
+
+static void relancer(essai *x)
+{
+    st_place_free(x->p);
+    x->p = st_place_new(x->cfg, x->ici, &(st_place_opts){.mesurer = mesurer, .arg = &x->d});
+    if (!x->p) abort();
+}
+
+static size_t tour(essai *x, int64_t now, int64_t mono, st_place_reglage r)
+{
+    size_t n;
+    st_place_jour *v = st_place_passe(x->p, now, mono, &r, true, &n);
+    st_place_jours_free(v, n);
+    return n;
+}
+
+/* Jours a1 du 1er et du 2 décembre, averti 24 heures à 92 %, puis disque à 95,5 %. Station encore en marche. */
+static const st_place_reglage CHOIX = {.choix = ST_PLACE_EFFACER, .seuil = 95, .choisi = 1700000000000};
+static void annonce(essai *x, const st_config *cfg, const char *ici)
+{
+    *x = (essai){.d = {.taille = 1000, .autres = {880, 0}, .identite = 77}, .cfg = cfg, .ici = ici};
+    vider("a1");
+    vider("a2");
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    ecrire("a1", "20261202", "00.rtcm3", 20);
+    relancer(x);
+    size_t n = tour(x, MIDI, 0, CHOIX) + tour(x, MIDI + JOUR_MS, JOUR_MS, CHOIX);
+    CHECK(!n && la("a1", ST_PLACE_MARQUE));
+    x->d.autres[0] = 915;
+}
+
+static const int64_t H24 = ST_PLACE_DELAI_MS, LA = MIDI + JOUR_MS;
+
+/* Rien maintenant ni avant 24 heures ; ensuite le plus ancien jour seulement. `mono` : de ce passage. */
+static void attend(essai *x, const char *quoi, int64_t now, int64_t mono, st_place_reglage r)
+{
+    size_t a = tour(x, now, mono, r), b = tour(x, now + 1000, mono + 1000, r) + tour(x, now + H24 - 1000, mono + H24 - 1000, r);
+    bool tous = la("a1", "20261201") && la("a1", "20261202");
+    size_t c = tour(x, now + H24, mono + H24, r);
+    if (a || b || !tous || c != 1 || la("a1", "20261201") || !la("a1", "20261202")) {
+        fprintf(stderr, "place : %s : %zu effacé(s) tout de suite, %zu avant 24 heures, %zu après\n", quoi, a, b, c);
+        errors++;
+    }
+    st_place_free(x->p);
+    x->p = nullptr;
+}
+
+static void marquer(const char *mode, const char *texte)
+{
+    FILE *f = fopen("a1/" ST_PLACE_MARQUE, mode);
+    if (!f) abort();
+    fputs(texte, f);
+    fclose(f);
+}
+
+static void nouveau_delai(const st_config *cfg, const char *ici)
+{
+    essai x;
+    annonce(&x, cfg, ici);
+    size_t n = tour(&x, LA, H24, CHOIX);
+    CHECK(n == 1); /* averti : effacé */
+    st_place_free(x.p);
+    /* Redémarrage sans rien changer : le délai déjà passé compte. */
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    n = tour(&x, LA, 5, CHOIX);
+    CHECK(n == 1);
+    st_place_free(x.p);
+    /* Seuil changé, dans un sens ou dans l'autre, puis redémarrage avant le passage suivant. */
+    st_place_reglage r = CHOIX;
+    r.seuil = 94;
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    attend(&x, "seuil baissé puis redémarrage", LA, 5, r);
+    r.seuil = 90;
+    annonce(&x, cfg, ici);
+    vider("a1/" ST_PLACE_MARQUE);
+    x.d.autres[0] = 830; /* 87 %, averti à 85 */
+    relancer(&x);
+    n = tour(&x, MIDI, 0, r) + tour(&x, LA, H24, r);
+    CHECK(!n && la("a1", ST_PLACE_MARQUE));
+    x.d.autres[0] = 915;
+    relancer(&x);
+    attend(&x, "seuil monté puis redémarrage", LA, 5, CHOIX);
+    /* Même choix et même seuil, mais choisis de nouveau : fichier de réglages repris, ou aller et retour. */
+    r = CHOIX;
+    r.choisi++;
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    attend(&x, "réglages repris d'un fichier", LA, 5, r);
+    annonce(&x, cfg, ici);
+    attend(&x, "choix refait en marche", LA, H24 + 5, r);
+    /* Disque absent, puis rebranché avec sa marque. */
+    annonce(&x, cfg, ici);
+    x.d.absent = true;
+    n = tour(&x, LA, H24 + 10, CHOIX);
+    x.d.absent = false;
+    attend(&x, "disque débranché puis rebranché", LA, H24 + 20, CHOIX);
+    CHECK(!n);
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    x.d.absent = true;
+    n = tour(&x, LA, 5, CHOIX);
+    x.d.absent = false;
+    attend(&x, "disque branché après le démarrage", LA, 20, CHOIX);
+    CHECK(!n);
+    /* Le même, débranché pendant que son enregistrement était arrêté. */
+    annonce(&x, cfg, ici);
+    st_place_arret(x.p, "nord", 0, true);
+    st_place_arret(x.p, "nord", 1, true);
+    st_place_arret(x.p, "sud", 0, true);
+    x.d.absent = true;
+    n = tour(&x, LA, H24 + 10, CHOIX);
+    x.d.absent = false;
+    n += tour(&x, LA, H24 + 20, CHOIX);
+    st_place_arret(x.p, "nord", 0, false);
+    attend(&x, "disque débranché pendant l'arrêt de l'enregistrement", LA, H24 + 30, CHOIX);
+    CHECK(!n);
+    /* Autre disque à la même place, en marche ou pendant un arrêt, même avec une copie de la marque. */
+    annonce(&x, cfg, ici);
+    x.d.identite = 88;
+    attend(&x, "disque remplacé en marche", LA, H24 + 10, CHOIX);
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    x.d.identite = 88;
+    attend(&x, "disque remplacé puis redémarrage", LA, 5, CHOIX);
+    /* Dossier recopié sur le même disque. */
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    CHECK(rename("a1", "c9") == 0);
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    ecrire("a1", "20261202", "00.rtcm3", 20);
+    CHECK(rename("c9/" ST_PLACE_MARQUE, "a1/" ST_PLACE_MARQUE) == 0);
+    vider("c9");
+    attend(&x, "marque venue d'un autre dossier", LA, 5, CHOIX);
+    /* Marque d'avant ces données, abîmée, d'une autre forme, ou qui est un lien. */
+    static const char *const MAUVAISES[] = {"........................", "", "2", "\n", "2 effacer 95\n........................",
+                                            "2 effacer 95 1700000000000 4d 0\n........................", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"};
+    for (size_t k = 0; k < sizeof MAUVAISES / sizeof *MAUVAISES; k++) {
+        annonce(&x, cfg, ici);
+        relancer(&x);
+        marquer("w", MAUVAISES[k]);
+        attend(&x, "marque illisible", LA, 5, CHOIX);
+    }
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    marquer("a", "x");
+    attend(&x, "marque abîmée", LA, 5, CHOIX);
+    annonce(&x, cfg, ici);
+    relancer(&x);
+    CHECK(rename("a1/" ST_PLACE_MARQUE, "marque") == 0 && symlink("../marque", "a1/" ST_PLACE_MARQUE) == 0);
+    attend(&x, "marque qui est un lien", LA, 5, CHOIX);
+    vider("marque");
+    /* Heure avancée ou reculée, en marche ou pendant un arrêt. */
+    static const int64_t ECARTS[] = {3 * JOUR_MS, -3 * JOUR_MS, 31 * 3600000LL, -2 * 3600000LL};
+    for (size_t k = 0; k < sizeof ECARTS / sizeof *ECARTS; k++) {
+        annonce(&x, cfg, ici);
+        attend(&x, "heure changée en marche", LA + ECARTS[k], H24 + 10, CHOIX);
+        annonce(&x, cfg, ici);
+        relancer(&x);
+        attend(&x, "heure changée, ou Station arrêtée plus d'un jour", LA + ECARTS[k], 5, CHOIX);
+    }
+    /* Averti depuis longtemps, sans atteindre le seuil : la marque reste bonne après un redémarrage. */
+    annonce(&x, cfg, ici);
+    x.d.autres[0] = 880;
+    n = 0;
+    for (int64_t h = 1; h <= 100; h++) n += tour(&x, LA + h * 3600000, H24 + h * 3600000, CHOIX);
+    x.d.autres[0] = 915;
+    relancer(&x);
+    n += tour(&x, LA + 101 * 3600000, 5, CHOIX);
+    CHECK(n == 1);
+    st_place_free(x.p);
+    /* « Pause » choisi pendant un passage : il n'efface plus rien. */
+    annonce(&x, cfg, ici);
+    x.d.change = x.p;
+    n = tour(&x, LA, H24, CHOIX);
+    CHECK(!n && la("a1", "20261201"));
+    st_place_free(x.p);
+    vider("a1");
+    vider("a2");
+}
+
 int main(void)
 {
     char ici[400];
@@ -569,6 +763,7 @@ int main(void)
     s1[1].push = nullptr;
     arret(&cfg, ici);
     autres_fichiers(&cfg, ici);
+    nouveau_delai(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;
