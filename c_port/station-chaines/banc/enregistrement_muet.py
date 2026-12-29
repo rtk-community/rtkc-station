@@ -365,6 +365,46 @@ class Muet(arret_cas.Cas):
         time.sleep(1)
         self.eteindre(10)
 
+    def cas_sauvegarde(self):
+        """La sauvegarde programmée part vers un disque qui ne répond plus : elle attend, seule."""
+        copies = os.path.join(self.d, 'copies')
+        os.mkdir(copies)
+        self.preparer()
+        with open(self.toml, 'a', encoding='utf-8') as f:
+            f.write(f'[backup]\ndir = "{copies}"\nrecipients = ["age1t7rxyev2z3rw82stdlrrepyc39nvn86l5078zqkf5uasdy86jp6svpy7pa"]\nevery_h = 24\n')
+        self.ici = [copies]
+        os.environ['STATION_BACKUP_DELAY_S'] = '6'
+        self.station()
+        os.environ.pop('STATION_BACKUP_DELAY_S')
+        self.attendre('enregistrement commencé', lambda: self.tampons() and len(self.r.epoques) > 2)
+        self.bloquer()
+        def etat():
+            return json.dumps(self.lire('/api/status')['backup'], ensure_ascii=False)
+        self.attendre('blocage dit', lambda: 'ne répond plus' in etat(), 90)
+        self.verifier(not os.listdir(copies), 'aucune copie pendant le blocage')
+        self.debloquer()
+        self.attendre('sauvegarde faite au retour du disque', lambda: [x for x in os.listdir(copies) if x.endswith('.age')], 20)
+        self.attendre('réussite dite', lambda: 'ne répond plus' not in etat(), 20)
+        self.verifier(not self.sortir(0)['lagged_frames'] and self.sortir(0)['state'] == 'writing', 'enregistrement jamais gêné')
+        self.tranquille()
+        self.eteindre()
+
+    def cas_sigterm_sauvegarde(self):
+        """Extinction pendant que la sauvegarde attend son disque."""
+        copies = os.path.join(self.d, 'copies')
+        os.mkdir(copies)
+        self.preparer()
+        with open(self.toml, 'a', encoding='utf-8') as f:
+            f.write(f'[backup]\ndir = "{copies}"\nrecipients = ["age1t7rxyev2z3rw82stdlrrepyc39nvn86l5078zqkf5uasdy86jp6svpy7pa"]\nevery_h = 24\n')
+        self.ici = [copies]
+        self.bloquer()
+        os.environ['STATION_BACKUP_DELAY_S'] = '2'
+        self.station()
+        os.environ.pop('STATION_BACKUP_DELAY_S')
+        self.attendre('enregistrement commencé', lambda: self.tampons() and len(self.r.epoques) > 8)
+        self.tranquille()
+        self.eteindre(10)
+
     def cas_tuee(self):
         """kill -9 pendant le blocage."""
         self.commencer(mini=15)

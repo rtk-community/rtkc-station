@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <event2/event.h>
@@ -379,7 +380,13 @@ static int serve(const char *path)
     st_etats_task_free(etats_task);
     /* Un disque d'enregistrement ne répond plus : son fil est encore là, et se sert de tout ce qui suit. Tout ce qui devait
      * s'écrire ailleurs l'est déjà, et les connexions sont fermées. */
-    if (!st_chaines_free(chaines) || st_bg_actifs() || st_api_bloquee(api)) {
+    const bool chaines_finies = st_chaines_free(chaines);
+    /* Une sauvegarde qui avance se finit. */
+    for (int k = 0; k < 300 && st_bg_actifs(); k++) {
+        if (event_base_loop(base, EVLOOP_NONBLOCK) < 0) break;
+        nanosleep(&(struct timespec){0, 10000000}, nullptr);
+    }
+    if (!chaines_finies || st_bg_actifs() || st_api_bloquee(api)) {
         st_log("warn", "station_core", "arrêt sans attendre une tâche de fond bloquée (disque qui ne répond plus ?)");
         fflush(nullptr);
         _exit(rc);

@@ -376,8 +376,8 @@ Limites connues :
 
 - cela vaut pour un disque réservé aux enregistrements. Si c'est le disque du système qui se bloque, les réglages et les
   journaux de la Station attendent avec lui ;
-- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) arrête encore la diffusion et la
-  page pendant qu'elle attend. Choisissez un autre disque que celui des enregistrements, ou un dépôt ;
+- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) attend son retour, sans gêner la
+  diffusion ni la page. L'état des sauvegardes le dit au bout d'une minute ;
 - quand la Station s'arrête pendant le blocage, les mesures encore en mémoire sont perdues. Celles déjà écrites sont
   publiées au démarrage suivant ;
 - selon la panne, Linux lui-même peut empêcher un programme bloqué de se terminer. L'arrêt ou le redémarrage du service
