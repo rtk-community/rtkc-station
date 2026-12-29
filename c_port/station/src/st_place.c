@@ -54,7 +54,9 @@ typedef struct {
     st_place_mesure m;
     /* disque : gardé d'un passage à l'autre, recopié entre dossiers du même disque */
     bool proche;
-    int64_t averti; /* durée de l'avertissement (ms de marche), ST_PLACE_DELAI_MS au plus ; -1 : pas encore lue */
+    int64_t averti; /* durée de SON avertissement (ms de marche), ST_PLACE_DELAI_MS au plus ; -1 : pas encore lue */
+    bool suspendu;  /* arrêté par quelqu'un au dernier passage : à la reprise, 24 heures nouvelles */
+    int64_t neuf;   /* celle de ce passage */
     int64_t vu;     /* dernier passage (horloge monotone) */
     int64_t marque; /* dernière écriture de la marque (horloge monotone) */
     bool absent;    /* illisible au dernier passage : à son retour, l'avertissement repart */
@@ -474,6 +476,14 @@ static bool intouchable(st_place *p, size_t i)
     return false;
 }
 
+/* Ses jours ne sont pas annoncés tant qu'une sortie de ce dossier est arrêtée, ou y passe par un lien. */
+static bool jamais_annonces(st_place *p, size_t i)
+{
+    for (size_t k = 0; k < p->n; k++)
+        if (meme_dossier(p, i, k) && (arrete(p, k) || p->v[k].lien)) return true;
+    return false;
+}
+
 static void identifier(dossier *d)
 {
     struct stat st, ouvert;
@@ -887,6 +897,44 @@ static void prevoir(st_place_etat *e, const st_place_mesure *m, const but *cible
     }
 }
 
+/* Ce que ces jours permettent d'atteindre : le seuil réglé, sinon le strict nécessaire ; nullptr : ni l'un ni l'autre. */
+static const but *choisir(const st_place_mesure *m, const candidat *c, size_t n, const but *voulu, const but *strict)
+{
+    uint64_t octets = 0;
+    for (size_t k = 0; k < n; k++) octets += c[k].octets;
+    if (n && atteint(m, octets, voulu)) return voulu;
+    return n && !atteint(m, 0, strict) && atteint(m, octets, strict) ? strict : nullptr;
+}
+
+/* Avertissement du dossier `i` ; partagé entre plusieurs sorties, le plus court. */
+static int64_t averti_de(const st_place *p, size_t i)
+{
+    int64_t a = INT64_MAX;
+    for (size_t k = 0; k < p->n; k++)
+        if (p->v[k].lu && meme_dossier(p, i, k) && p->v[k].neuf < a) a = p->v[k].neuf;
+    return a == INT64_MAX ? 0 : a;
+}
+
+/* Rien à effacer pour l'instant, mais un dossier attend ses 24 heures : le prochain jour à partir est annoncé dès maintenant. */
+static void prochain(st_place *p, size_t i, const st_place_mesure *m, const char *limite, bool heure_sure, st_place_etat *e)
+{
+    bool prets = false, attend = false;
+    for (size_t k = i; k < p->n; k++) {
+        if (!p->v[k].lu || p->v[k].m.disque != m->disque || intouchable(p, k)) continue;
+        if (averti_de(p, k) >= ST_PLACE_DELAI_MS) prets = true;
+        else attend = true;
+    }
+    if (!prets || !attend) return;
+    candidat *c = nullptr;
+    size_t n = 0;
+    uint64_t etrangers = 0;
+    for (size_t k = i; k < p->n; k++)
+        if (p->v[k].lu && p->v[k].m.disque == m->disque && !lister(p, k, limite, heure_sure, &c, &n, &etrangers)) break;
+    if (n) qsort(c, n, sizeof *c, cmp_candidat);
+    if (n) prevoir(e, m, &(but){1000.0, m->libre + 1}, c, n);
+    free(c);
+}
+
 st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, const st_place_reglage *r,
                               bool heure_sure, size_t *n)
 {
@@ -930,7 +978,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         if (d->lu && !manque) noter(p, d, sans);
         if (manque) d->lu = false;
         d->absent = !d->lu || d->m.manquant;
-        const bool change = repart || revenu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
+        const bool change = repart || revenu || d->suspendu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
         pthread_mutex_lock(&p->verrou);
         d->illisible = !lisible;
         d->disque = d->m.disque;
@@ -940,8 +988,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         if (manque) d->pause = true;
         pthread_mutex_unlock(&p->verrou);
         if (arrete(p, i)) {
-            /* Hors du compte. À la reprise, seul l'avertissement déjà noté dans son dossier vaut encore. */
-            if (d->lu && perdu) marque_effacer(d);
+            /* Hors du compte. Ses jours ne sont plus annoncés : à la reprise, l'avertissement repart du début. */
+            if (d->lu && !d->suspendu) marque_effacer(d);
+            d->suspendu = true;
             d->averti = -1;
             d->proche = d->lu = false;
             pthread_mutex_lock(&p->verrou);
@@ -962,6 +1011,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         if (!d->lu || (connu && !change)) continue;
         if (perdu) marque_effacer(d);
         d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
+        d->suspendu = false;
         d->proche = d->averti > 0;
         d->vu = d->marque = mono_ms;
     }
@@ -975,13 +1025,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         dossier *d = &p->v[i];
         if (d->traite || !d->lu) continue;
         st_place_mesure m = d->m;
-        /* Même disque : même avertissement, le plus long compte. */
         bool proche = false, pause = false;
-        int64_t averti = 0;
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != m.disque) continue;
-            int64_t a = p->v[k].averti + (mono_ms > p->v[k].vu ? mono_ms - p->v[k].vu : 0);
-            if (p->v[k].proche && a > averti) averti = a;
             proche = proche || p->v[k].proche;
             pthread_mutex_lock(&p->verrou);
             pause = pause || p->v[k].pause;
@@ -1025,8 +1071,13 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         tres_peu = tres_peu || tres_court;
         proche = court || m.libre < engage + (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
                  (effacer_oui && m.pct >= (proche ? avant - 2.0 : avant));
-        if (!proche || !effacer_oui) averti = 0;
-        if (averti > ST_PLACE_DELAI_MS) averti = ST_PLACE_DELAI_MS;
+        /* Chaque dossier a son avertissement : un dossier repris, ajouté ou revenu ne profite pas de celui des autres. */
+        for (size_t k = i; k < p->n; k++) {
+            dossier *x = &p->v[k];
+            if (!x->lu || x->m.disque != m.disque) continue;
+            const int64_t a = x->averti + (mono_ms > x->vu ? mono_ms - x->vu : 0);
+            x->neuf = !proche || !effacer_oui || !x->proche || jamais_annonces(p, k) ? 0 : a > ST_PLACE_DELAI_MS ? ST_PLACE_DELAI_MS : a;
+        }
         size_t avant_n = *n;
         gain g = d->g;
         for (size_t k = i + 1; k < p->n && !g.attente && !g.nul; k++)
@@ -1034,7 +1085,8 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         if (g.attente && m.libre >= g.avant + g.attendu / 2) g = (gain){0}; /* elle est revenue, plus tard */
         if (g.attente && g.essai && mono_ms - g.date >= GAIN_ATTENTE_MS) g = (gain){.nul = true};
         const but voulu = {(double)seuil, loin}, strict = {1000.0, loin};
-        const but *cible = nullptr; /* nullptr : rien à effacer, ou les anciens jours ne suffiraient pas */
+        /* nullptr : rien à effacer, ou les anciens jours ne suffiraient pas. `tous` : dossiers pas encore avertis compris. */
+        const but *cible = nullptr, *tous = nullptr;
         if (!atteint(&m, 0, &voulu)) {
             candidat *c = nullptr;
             size_t nc = 0;
@@ -1042,35 +1094,38 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
                 if (p->v[k].lu && p->v[k].m.disque == m.disque && !lister(p, k, limite, heure_sure, &c, &nc, &e.etrangers))
                     break;
             if (nc) qsort(c, nc, sizeof *c, cmp_candidat);
-            uint64_t octets = 0;
-            for (size_t k = 0; k < nc; k++) octets += c[k].octets;
-            if (nc && atteint(&m, octets, &voulu))
-                cible = &voulu;
-            else if (nc && !atteint(&m, 0, &strict) && atteint(&m, octets, &strict))
-                cible = &strict;
-            if (cible && (!effacer_oui || averti < ST_PLACE_DELAI_MS)) {
-                prevoir(&e, &m, cible, c, nc);
-            } else if (cible && !g.nul && (!g.attente || mono_ms - g.date >= GAIN_ATTENTE_MS)) {
+            tous = choisir(&m, c, nc, &voulu, &strict);
+            /* Effaçables : les jours des dossiers avertis depuis 24 heures, et eux seuls. */
+            size_t na = 0;
+            candidat *prets = nc && effacer_oui ? malloc(nc * sizeof *prets) : nullptr;
+            for (size_t k = 0; prets && k < nc; k++)
+                if (averti_de(p, c[k].i) >= ST_PLACE_DELAI_MS) prets[na++] = c[k];
+            cible = choisir(&m, prets, na, &voulu, &strict);
+            if (tous && (!cible || na < nc)) prevoir(&e, &m, tous, c, nc);
+            if (cible && !g.nul && (!g.attente || mono_ms - g.date >= GAIN_ATTENTE_MS)) {
                 /* Pas plus de jours que prévu d'après leur taille, que la place revienne tout de suite ou non ; sans gain
                  * depuis une heure, un seul. */
                 const st_place_mesure debut = m;
                 const bool essai = g.attente;
                 uint64_t rendu = 0;
-                for (size_t k = 0; k < nc && !(essai && rendu) && !atteint(&debut, rendu, cible) && !atteint(&m, 0, cible); k++) {
-                    if (!effacer(p, &c[k], &out, n)) continue;
-                    rendu += c[k].octets;
+                for (size_t k = 0; k < na && !(essai && rendu) && !atteint(&debut, rendu, cible) && !atteint(&m, 0, cible); k++) {
+                    if (!effacer(p, &prets[k], &out, n)) continue;
+                    rendu += prets[k].octets;
                     if (!mesurer(p, d->dir, &m)) break;
                 }
                 g = (gain){0};
                 if (rendu && m.libre < debut.libre + rendu / 2)
                     g = (gain){.attente = true, .essai = essai, .avant = debut.libre, .attendu = rendu, .date = mono_ms};
             }
+            free(prets);
             free(c);
+        } else if (effacer_oui && proche) {
+            prochain(p, i, &m, limite, heure_sure, &e);
         }
         /* Reprise un peu plus haut que la pause, pour ne pas alterner. */
         pause = m.libre < (pause ? reprise : reserve + engage) || manque_fichiers(&m, pause);
         st_place_niveau niveau = pause ? ST_PLACE_EN_PAUSE : *n > avant_n ? ST_PLACE_EFFACE
-                                 : effacer_oui && !atteint(&m, 0, &voulu) && (!cible || averti >= ST_PLACE_DELAI_MS) ? ST_PLACE_REMPLI
+                                 : effacer_oui && !atteint(&m, 0, &voulu) && (!tous || cible || g.attente || g.nul) ? ST_PLACE_REMPLI
                                  : proche ? ST_PLACE_PROCHE : ST_PLACE_BIEN;
         if (!e.connu || niveau > e.niveau || (niveau == e.niveau && m.pct > e.pct)) {
             e.niveau = niveau;
@@ -1095,13 +1150,13 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             /* Place qui ne revient pas : la marque s'en va. Après un redémarrage, rien ne s'efface avant 24 heures nouvelles. */
             if (g.attente || g.nul) {
                 if (!p->v[k].g.attente && !p->v[k].g.nul) marque_effacer(&p->v[k]);
-            } else if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
-                (averti >= HEURE_MS && mono_ms - p->v[k].marque >= HEURE_MS)) {
-                marque_ecrire(p, &p->v[k], averti, now_ms);
+            } else if (p->v[k].neuf / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
+                (p->v[k].neuf >= HEURE_MS && mono_ms - p->v[k].marque >= HEURE_MS)) {
+                marque_ecrire(p, &p->v[k], p->v[k].neuf, now_ms);
                 p->v[k].marque = mono_ms;
             }
             p->v[k].proche = proche;
-            p->v[k].averti = averti;
+            p->v[k].averti = p->v[k].neuf;
             p->v[k].vu = mono_ms;
             p->v[k].traite = true;
             p->v[k].g = g;

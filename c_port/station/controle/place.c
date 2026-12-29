@@ -976,6 +976,82 @@ static void meme_dossier(st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* L'avertissement est celui de chaque dossier : repris ou ajouté, il a ses propres 24 heures. D'ici là ses jours sont
+ * annoncés, mais seuls les autres dossiers s'effacent, et les siens ne comptent pas pour dire que cela suffit. */
+static void par_dossier(st_config *cfg, const char *ici)
+{
+    static const int64_t H = ST_PLACE_DELAI_MS / 24, D = 24 * H;
+    for (int ajoute = 0; ajoute < 2; ajoute++) {
+        disques d = {.taille = 1000, .autres = {870, 0}};
+        st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 2};
+        st_output *b = &cfg->pipelines[0].outputs[1];
+        st_place_etat e;
+        char jour[9];
+        vider("a1");
+        vider("a2");
+        for (unsigned k = 11; k <= 17; k++) {
+            snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+            ecrire("a1", jour, "00.rtcm3", 10);
+        }
+        ecrire("a2", "20260901", "00.rtcm3", 10);
+        ecrire("a2", "20260902", "00.rtcm3", 10);
+        if (ajoute) vider("a2"), d.autres[0] += 20;
+        b->enabled = false;
+        st_place *p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        /* A en marche et averti : à 96 %, deux de ses jours partent. */
+        size_t n = passe(p, MIDI, 0, 95, true);
+        CHECK(!n);
+        n = passe(p, MIDI, D, 95, true);
+        CHECK(n == 2 && !la("a1", "20261212") && la("a1", "20261213"));
+        /* B entre, avec des jours plus vieux : annoncés tout de suite. */
+        b->enabled = true;
+        if (ajoute) {
+            ecrire("a2", "20260901", "00.rtcm3", 10);
+            ecrire("a2", "20260902", "00.rtcm3", 10);
+            d.autres[0] -= 20;
+            st_place_free(p);
+            p = st_place_new(cfg, ici, &o);
+            if (!p) abort();
+        } else {
+            st_place_arret(p, "nord", 1, false);
+        }
+        n = passe(p, MIDI, D + 10000, 95, true);
+        st_place_lire(p, &e);
+        CHECK(!n && e.niveau == ST_PLACE_PROCHE && e.prevu.jours == 1 && !strcmp(e.prevu.premier, "20260901"));
+        /* Il manque de la place : A en donne, B non. */
+        d.autres[0] += 20;
+        n = passe(p, MIDI, D + 20000, 95, true);
+        CHECK(n == 2 && la("a2", "20260901") && !la("a1", "20261214") && la("a1", "20261215"));
+        /* A n'y suffit plus : rien ne part, et c'est annoncé avec les jours de B. */
+        d.autres[0] += 40;
+        n = passe(p, MIDI, D + 30000, 95, true) + passe(p, MIDI, 2 * D, 95, true);
+        st_place_lire(p, &e);
+        CHECK(!n && la("a2", "20260901") && la("a1", "20261215") && e.niveau == ST_PLACE_PROCHE && e.prevu.jours == 4);
+        /* Ses 24 heures passées, le plus ancien d'abord. */
+        n = passe(p, MIDI, 2 * D + 10000, 95, true);
+        CHECK(n == 4 && !la("a2", "20260901") && !la("a2", "20260902") && !la("a1", "20261216") && la("a1", "20261217"));
+        st_place_free(p);
+        /* Suspendu, puis repris : l'avertissement d'avant ne vaut plus, même encore noté dans son dossier. */
+        vider("a1/20261217");
+        ecrire("a2", "20260903", "00.rtcm3", 10);
+        d.autres[0] += 10;
+        CHECK(la("a2", ST_PLACE_MARQUE));
+        p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        st_place_arret(p, "nord", 1, true);
+        n = passe(p, MIDI, 0, 95, true);
+        st_place_arret(p, "nord", 1, false);
+        n += passe(p, MIDI, 10000, 95, true) + passe(p, MIDI, D, 95, true);
+        CHECK(!n && la("a2", "20260903"));
+        n = passe(p, MIDI, D + 10000, 95, true);
+        CHECK(n == 1 && !la("a2", "20260903"));
+        st_place_free(p);
+    }
+    vider("a1");
+    vider("a2");
+}
+
 /* Jours effacés dont la place ne revient pas, ou pas tout de suite : jamais plus de jours que prévu, puis presque aucun. */
 static void gains(const st_config *cfg, const char *ici)
 {
@@ -1380,6 +1456,7 @@ int main(void)
     disque(&cfg, ici);
     jours(&cfg, ici);
     meme_dossier(&cfg, ici);
+    par_dossier(&cfg, ici);
     gains(&cfg, ici);
     montages(&cfg, ici);
 

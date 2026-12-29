@@ -17,6 +17,9 @@
  *   - Un avertissement précède toujours : rien n'est effacé avant qu'il ait duré ST_PLACE_DELAI_MS de marche. Sa
  *     durée est gardée dans chaque dossier d'enregistrement (ST_PLACE_MARQUE, un octet par heure) : un
  *     redémarrage ne la remet pas à zéro ; faire ce choix ou baisser le seuil, si.
+ *   - Cet avertissement est celui de chaque dossier. Repris après un arrêt, ajouté ou revenu, un dossier entre tout de suite
+ *     dans ce qui est annoncé, mais ses jours ne partent, et ne comptent pour dire que cela suffit, qu'après ses propres
+ *     ST_PLACE_DELAI_MS.
  *   - Rien n'est effacé pour rien : si les anciens jours ne suffisent pas pour repasser sous le seuil (la
  *     place est prise par d'autres fichiers), ils restent. Quand la réserve est proche, le strict nécessaire est
  *     effacé pour s'en éloigner, si cela suffit.

@@ -344,6 +344,8 @@ Avec « Effacer les jours les plus anciens » :
 - Deux enregistrements dans le même dossier comptent une fois. Si l'un est arrêté, rien n'y est effacé. Rien non plus
   dans un dossier qui est un lien : la page le dit.
 - Le seuil se règle au même endroit, de 50 à 95 %.
+- Chaque enregistrement a ses propres 24 heures. S'il est suspendu puis repris, ou ajouté avec d'anciens jours, ses jours
+  sont annoncés tout de suite, mais rien n'y est effacé avant 24 heures ; d'ici là, seuls les autres donnent de la place.
 - Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
   change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
   quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
