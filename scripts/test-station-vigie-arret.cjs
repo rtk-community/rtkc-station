@@ -242,17 +242,18 @@ async function reglages(nav, lg) {
 // Arrêt pas encore fini : aucune page ne dit le fichier fermé, ni l'enregistrement en marche.
 async function fermeture(nav, lg) {
   const fr = lg === 'fr';
-  for (const attend of ['file', 'clock']) {
+  for (const attend of ['file', 'clock', 'space']) {
     const s = station();
     s.attend = attend; s.sortie('toit', 1).enabled = false;
     const dit = attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
       : (fr ? /Arrêté par vous\. Les dernières mesures attendent.*heure.*Laissez la Station allumée/ : /Stopped by you\. The latest measurements are waiting.*time.*Leave the Station on/);
+    const place = fr ? /Arrêté par vous\. La place manque pour publier.*dès que la place revient/ : /Stopped by you\. There is not enough room to publish.*as soon as there is room/;
     let v = await ouvrir(nav, s, 'enregistrements.html', lg);
     const ligne = await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText();
-    ok(dit.test(ligne) && !PANNE.test(ligne), lg + ' enregistrements, ' + attend + ' : dit (' + ligne + ')');
+    ok((attend === 'space' ? place : dit).test(ligne) && !PANNE.test(ligne), lg + ' enregistrements, ' + attend + ' : dit (' + ligne + ')');
     await v.ctx.close();
     v = await ouvrir(nav, s, 'reglages.html', lg);
-    ok(dit.test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, ' + attend + ' : dit');
+    ok((attend === 'space' ? place : dit).test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, ' + attend + ' : dit');
     await v.ctx.close();
     v = await ouvrir(nav, s, 'etat-liaisons.html', lg);
     const t = await v.main.innerText();
