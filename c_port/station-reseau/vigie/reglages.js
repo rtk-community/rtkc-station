@@ -47,7 +47,7 @@
       local: function (m) { return "caster local · point de montage " + m; }, tcpServeur: "TCP, réseau local", serieSortie: function (b) { return "port série, " + b + " bauds"; },
       rovers: function (n) { return n + (n > 1 ? " rovers" : " rover"); }, etat: { connected: "reliée", listening: "en écoute", writing: "écrit", connecting: "connexion…", retrying: "nouvel essai", error: "erreur", disabled: "coupée", idle: "en attente" },
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
-      enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous",
+      enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous", enregUnArrete: function (n) { return n + " arrêté par vous"; },
       enregOn: "En marche. Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
       enregOff: function (j, depot, rinex) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + (rinex ? " et la suite ira dans un nouveau fichier." : " et la suite de l’heure ira dans le même fichier."); },
       enregPremier: function (n) { return "Les réglages ci-dessous sont ceux de " + n + "."; },
@@ -135,7 +135,7 @@
       local: function (m) { return "local caster · mountpoint " + m; }, tcpServeur: "TCP, local network", serieSortie: function (b) { return "serial port, " + b + " baud"; },
       rovers: function (n) { return n + (n === 1 ? " rover" : " rovers"); }, etat: { connected: "linked", listening: "listening", writing: "writing", connecting: "connecting…", retrying: "retrying", error: "error", disabled: "off", idle: "pending" },
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
-      enregMesures: "Record measurements", enregArrete: "stopped by you",
+      enregMesures: "Record measurements", enregArrete: "stopped by you", enregUnArrete: function (n) { return n + " stopped by you"; },
       enregOn: "On. Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
       enregOff: function (j, depot, rinex) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + (rinex ? " and recording continues in a new file." : " and the rest of the hour goes into the same file."); },
       enregPremier: function (n) { return "The settings below are those of " + n + "."; },
@@ -300,6 +300,17 @@
       pas: String(r.interval_s == null ? (rapport ? 30 : 1) : r.interval_s),
       jours: String(r.keep_days || 30)
     };
+  }
+  // Carte repliée : les enregistrements en marche, puis ceux arrêtés par l'utilisateur.
+  function resumeEnreg(t, q) {
+    var l = enregistrements(q), marche = [], arret = [];
+    l.forEach(function (o) {
+      var arrete = o.enabled === false, m = arrete ? t.enregUnArrete((o.kind === "rinex" ? "RINEX" : t.rtcmBrut) +
+        (l.filter(function (x) { return x.kind === o.kind; }).length > 1 ? " (" + o.dir + ")" : "")) : o.kind === "rinex" ? t.rinexF : t.rtcmF;
+      if (!arrete && marche.indexOf(m) < 0) { marche.push(m); }
+      if (arrete) { arret.push(m); }
+    });
+    return marche.length ? marche.concat(arret).join(" · ") : t.enregArrete;
   }
   // Un interrupteur par enregistrement (RINEX, RTCM brut), comme les autres sorties.
   function interrupteursEnreg(t, q, k) {
@@ -726,7 +737,7 @@
     var creation = !rec && ["nouvelEnreg", "format", "period", "interval_s", "keep_days"].some(function (cle) {
       return Object.prototype.hasOwnProperty.call(VR.brouillon, k + cle);
     });
-    var etatEnreg = rec ? enregistrements(q).every(function (x) { return x.enabled === false; }) ? t.enregArrete : (rec.kind === "rinex" ? t.rinexF : t.rtcmF) : (creation ? t.enregBrouillon : t.aucunEnreg);
+    var etatEnreg = rec ? resumeEnreg(t, q) : (creation ? t.enregBrouillon : t.aucunEnreg);
     var refs = VR.recepteurs(d.page.set).filter(function (r) { return r.id !== q.id; }).map(function (r) { return [r.id, VR.libelle(d, r.id)]; });
     (d.page.set.pipelines || []).forEach(function (r) { if (r.derived && r.id !== q.id) { refs.push([r.id, r.id]); } });
     if (q.monitor && !refs.some(function (r) { return r[0] === q.monitor; })) { refs.push([q.monitor, q.monitor]); }
