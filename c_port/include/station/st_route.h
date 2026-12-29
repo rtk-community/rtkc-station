@@ -151,6 +151,9 @@ typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
  *      chaîne).
  *   3. À une bascule, la fin d'époque que le complément retenait part avant la nouvelle entrée, avec la
  *      position et l'identifiant de l'ancienne (le Rust l'efface).
+ *   4. Sans identifiant imposé par la chaîne, les mesures de deux récepteurs ne partent jamais sous le
+ *      même : le premier entendu prend le sien (numéro annoncé + rang), l'autre le suivant s'il est
+ *      pris (le Rust ajoute seulement le rang : 8 et 7 donnent deux fois 8).
  * `st_mode_herite_set(true)` (essais de parité seulement) rend le comportement du Rust ; l'essai de
  * parité conserve la double comparaison historique ci-dessus. Il compare aussi chaque sortie
  * du C courant au modèle des décisions supplémentaires (h_chaines.c). */

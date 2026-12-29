@@ -319,9 +319,9 @@ static bool distinct_ids(uint16_t first, uint16_t second, uint16_t third)
     return ok;
 }
 
-/* Le premier récepteur entendu garde son numéro, même si c'est le secours : le principal en prend un
- * autre, sans collision, et chacun garde le sien au fil des bascules. `position` : numéro des 1005 du
- * principal, différent de celui de ses MSM chez certains récepteurs. */
+/* Le premier récepteur entendu prend son numéro habituel (annoncé + rang), même si c'est le secours : le
+ * principal en prend alors un autre, sans collision, et chacun garde le sien au fil des bascules.
+ * `position` : numéro des 1005 du principal, différent de celui de ses MSM chez certains récepteurs. */
 typedef struct { uint16_t msm[2], pos[2]; size_t input; bool bad; } id_ordre;
 static void noter_ordre(void *arg, const uint8_t *f, size_t n)
 {
@@ -332,7 +332,8 @@ static void noter_ordre(void *arg, const uint8_t *f, size_t n)
     *own = id;
 }
 
-static bool ordre_ids(bool secours_dabord, uint16_t position, uint16_t principal, uint16_t secours)
+/* `type` : 1077, ou 1004 (observations d'un récepteur RTCM 3.0). */
+static bool ordre_ids(unsigned type, bool secours_dabord, uint16_t position, uint16_t principal, uint16_t secours)
 {
     static const char toml[] = "[[pipeline]]\nid=\"base\"\n"
         "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
@@ -351,7 +352,7 @@ static bool ordre_ids(bool secours_dabord, uint16_t position, uint16_t principal
         ok = st_router_tick(r, now - 1);
         /* Deux époques, chacune suivie de la position : la dernière trame avant la coupure est une 1005. */
         for (int j = 0; ok && j < 2; j++) {
-            uint8_t f[64], pl[32] = {0x43, 0x50, (uint8_t)id};
+            uint8_t f[64], pl[32] = {(uint8_t)(type >> 4), (uint8_t)(type << 4), (uint8_t)id};
             size_t n, pn;
             gc_station_position pos = {.msg_type = 1005, .station_id = v.input ? id : position, .x = 6378137};
             ok = gc_encode_frame(pl, 22, f, sizeof f, &n) == GC_OK &&
@@ -374,9 +375,10 @@ static void c_identifiants(void)
     CHECK("identifiants distincts malgré 8, 7, 6", distinct_ids(8, 7, 6));
     CHECK("identifiants sur douze bits", distinct_ids(0, 4095, 4094));
     CHECK("pas de collision, numérotation inchangée", distinct_ids(8, 10, 12));
-    CHECK("principal entendu d'abord : il garde 8", ordre_ids(false, 8, 8, 9));
-    CHECK("secours entendu d'abord : il garde 8", ordre_ids(true, 8, 9, 8));
-    CHECK("position du principal sous un autre numéro : pas de collision", ordre_ids(false, 0, 8, 9));
+    CHECK("principal entendu d'abord : il garde 8", ordre_ids(1077, false, 8, 8, 9));
+    CHECK("secours entendu d'abord : il part sous 8 (7 + 1), le principal sous 9", ordre_ids(1077, true, 8, 9, 8));
+    CHECK("position du principal sous un autre numéro : pas de collision", ordre_ids(1077, false, 0, 8, 9));
+    CHECK("observations 1004, position sous un autre numéro : pas de collision", ordre_ids(1004, false, 0, 8, 9));
     st_mode_herite_set(true);
 }
 
