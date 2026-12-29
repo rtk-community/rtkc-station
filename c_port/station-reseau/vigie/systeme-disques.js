@@ -24,10 +24,10 @@
       h1: "Disques et données", intro: "Où sont rangées les données et combien de temps elles restent.",
       disques: "Disques", cols: ["Disque", "Nom", "Taille", "Rôle", "Santé", "État"],
       carte: "Carte mémoire", emmc: "Mémoire intégrée", usb: "Disque USB", ssd: "SSD", disque: "Disque",
-      systeme: "système", donnees: "données", nonMonte: "non monté",
+      systeme: "système", donnees: "données", enregistrements: "enregistrements", nonMonte: "non monté",
       sante: { passed: "bon état", failed: "défaut signalé", warning: "à surveiller", unknown: "inconnue" },
       bon: "Bon", plein: "Plein", presque: "Presque plein", defaut: "Défaut", horsLigne: "Non monté", lecture: "Lecture seule",
-      volume: function (t) { return "Disque des données, " + t; }, utilises: function (u, t) { return u + " utilisés sur " + t; },
+      volume: function (t) { return "Disque des données, " + t; }, volumeEnr: function (t, m) { return "Disque des enregistrements, " + t + " (" + m + ")"; }, utilises: function (u, t) { return u + " utilisés sur " + t; },
       rinex: "Fichiers RINEX", rtcm: "RTCM brut", autres: "Autres fichiers", libre: "Libre",
       volumeInconnu: "Le volume des données ne se lit pas.",
       conservation: "Durée de conservation", fRinex: "Fichiers RINEX (jours)", fRtcm: "RTCM brut (jours)", fJournaux: "Journaux (jours)",
@@ -114,10 +114,10 @@
       h1: "Disks and data", intro: "Where the data is stored and how long it stays.",
       disques: "Disks", cols: ["Disk", "Name", "Size", "Role", "Health", "State"],
       carte: "Memory card", emmc: "Built-in memory", usb: "USB disk", ssd: "SSD", disque: "Disk",
-      systeme: "system", donnees: "data", nonMonte: "not mounted",
+      systeme: "system", donnees: "data", enregistrements: "recordings", nonMonte: "not mounted",
       sante: { passed: "good", failed: "fault reported", warning: "to watch", unknown: "unknown" },
       bon: "Good", plein: "Full", presque: "Almost full", defaut: "Fault", horsLigne: "Not mounted", lecture: "Read-only",
-      volume: function (t) { return "Data disk, " + t; }, utilises: function (u, t) { return u + " used of " + t; },
+      volume: function (t) { return "Data disk, " + t; }, volumeEnr: function (t, m) { return "Recordings disk, " + t + " (" + m + ")"; }, utilises: function (u, t) { return u + " used of " + t; },
       rinex: "RINEX files", rtcm: "Raw RTCM", autres: "Other files", libre: "Free",
       volumeInconnu: "The data volume cannot be read.",
       conservation: "Retention period", fRinex: "RINEX files (days)", fRtcm: "Raw RTCM (days)", fJournaux: "Logs (days)",
@@ -226,9 +226,10 @@
     });
     return out;
   }
-  // Volume des données : celui dont le point de montage contient le dossier d'état, le plus long.
-  function volumeDonnees(p) {
+  // Volume d'un dossier : celui dont le point de montage le contient, le plus long. Sans dossier : celui des données.
+  function volumeDonnees(p, dossier) {
     var st = stock(p), dir = (p.sys && p.sys.state_dir) || "", best = null, disk = null;
+    if (dossier) { dir = dossier.charAt(0) === "/" ? dossier : dir.replace(/\/$/, "") + "/" + dossier; }
     (st && Array.isArray(st.disks) ? st.disks : []).forEach(function (d) {
       (d.volumes || []).forEach(function (v) {
         var m = String(v.mount || "");
@@ -243,13 +244,14 @@
     var t = T[lg], st = stock(p), e = S.etatBloc("disques", p);
     if (e !== "donnees") { return S.bloc("disques", e, lg, "systeme-disques.html"); }
     var ds = st.disks;
-    var u = usbs(p), vd = volumeDonnees(p);
+    var u = usbs(p), vd = volumeDonnees(p), enr = releves(p).map(function (r) { return volumeDonnees(p, r.dir); });
     var rows = ds.map(function (d) {
       var dev = String(d.device || ""), vols = Array.isArray(d.volumes) ? d.volumes : [];
       var nom = d.kind === "SD" ? t.carte : d.kind === "eMMC" ? t.emmc : u[dev] ? t.usb : d.kind === "SSD" ? t.ssd : t.disque;
       var roles = [];
       vols.forEach(function (v) { if (v.mount === "/") { roles.push(t.systeme); } });
       if (vd && vd.d === d) { roles.push(t.donnees); }
+      if ((!vd || vd.d !== d) && enr.some(function (x) { return x && x.d === d; })) { roles.push(t.enregistrements); }
       var role = roles.length ? roles.join(", ") : vols.length ? vols.map(function (v) { return v.mount; }).slice(0, 2).join(", ") : t.nonMonte;
       var sante = t.sante[d.smart] || t.sante.unknown;
       // Un volume en lecture seule (image du système, par exemple) est plein par nature : il ne compte pas.
@@ -261,18 +263,30 @@
     return S.card("disk", t.disques, "", S.tbl(t.cols, rows, 600), "c7");
   }
 
+  function releves(p) { return p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []; }
+  // Même volume, monté à un ou deux endroits.
+  function memeVolume(a, b) { return a === b || (a && b && a.d === b.d && a.v.total_bytes === b.v.total_bytes && a.v.free_bytes === b.v.free_bytes); }
+  // Le volume des données, puis chaque autre volume où des enregistrements s'écrivent, avec ses fichiers à lui.
   function usage(lg, p) {
     var t = T[lg], vd = volumeDonnees(p);
     if (!vd || nb(vd.v.total_bytes) === null) { return S.carteVide({ lg: lg, icone: "chip", titre: t.volume("—"), etat: "inconnu", texte: t.volumeInconnu, cls: "c5" }); }
-    var tot = vd.v.total_bytes, libre = nb(vd.v.free_bytes) || 0, util = Math.max(0, tot - libre);
-    var rinex = 0, rtcm = 0;
-    (p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []).forEach(function (r) { if (r.kind === "rinex") { rinex += nb(r.size) || 0; } else { rtcm += nb(r.size) || 0; } });
-    var autres = Math.max(0, util - rinex - rtcm);
-    var seg = [[t.rinex, rinex, "var(--G)"], [t.rtcm, rtcm, "var(--E)"], [t.autres, autres, "var(--B)"], [t.libre, libre, "var(--line)"]];
-    var bar = seg.map(function (s) { return '<div style="width:' + Math.round(s[1] / tot * 100) + "%;background:" + s[2] + '"></div>'; }).join("");
-    var lst = seg.map(function (s) { return S.kv(s[0], S.taille(s[1], lg)); }).join("");
-    return S.card("chip", t.volume(S.taille(tot, lg)), "", '<div role="img" aria-label="' + esc(t.utilises(S.taille(util, lg), S.taille(tot, lg))) +
-      '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst, "c5");
+    var vols = [{ x: vd, rinex: 0, rtcm: 0 }];
+    releves(p).forEach(function (r) {
+      var x = r.dir ? volumeDonnees(p, String(r.dir)) : vd, v;
+      if (!x || nb(x.v.total_bytes) === null) { x = vd; }
+      v = vols.filter(function (y) { return memeVolume(y.x, x); })[0];
+      if (!v) { v = { x: x, rinex: 0, rtcm: 0 }; vols.push(v); }
+      v[r.kind === "rinex" ? "rinex" : "rtcm"] += nb(r.size) || 0;
+    });
+    return S.card("chip", t.volume(S.taille(vd.v.total_bytes, lg)), "", vols.map(function (v, k) {
+      var tot = v.x.v.total_bytes, libre = nb(v.x.v.free_bytes) || 0, util = Math.max(0, tot - libre);
+      var seg = [[t.rinex, v.rinex, "var(--G)"], [t.rtcm, v.rtcm, "var(--E)"], [t.autres, Math.max(0, util - v.rinex - v.rtcm), "var(--B)"], [t.libre, libre, "var(--line)"]];
+      var bar = seg.map(function (s) { return '<div style="width:' + (tot ? Math.round(s[1] / tot * 100) : 0) + "%;background:" + s[2] + '"></div>'; }).join("");
+      var lst = seg.map(function (s) { return S.kv(s[0], S.taille(s[1], lg)); }).join("");
+      return (k ? '<p style="margin:16px 0 8px;font-weight:600">' + esc(t.volumeEnr(S.taille(tot, lg), v.x.v.mount)) + "</p>" : "") +
+        '<div role="img" aria-label="' + esc(t.utilises(S.taille(util, lg), S.taille(tot, lg))) +
+        '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst;
+    }).join(""), "c5");
   }
 
   // Un champ par enregistrement du genre, avec sa propre durée. Le nom du récepteur est écrit dès qu'il y en a

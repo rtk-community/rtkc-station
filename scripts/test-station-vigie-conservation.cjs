@@ -39,6 +39,7 @@ function station() {
     const noms = { toit: 'Toit nord', mat: 'Mât sud', banc: 'Banc' };
     if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id] })), max_receivers: 4, place: s.place };
     if (chemin === '/api/status') return { name: 'Essai', pipelines: s.pipelines.map((q) => ({ id: q.id, outputs: [] })) };
+    if (chemin === '/api/system' && s.disques) return { state_dir: '/var/lib/rtkc-station', storage: { available: true, placements: [], disks: s.disques } };
     if (chemin === '/api/login') return { configured: true, logged_in: true };
     if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: [], ports: [] };
     if (chemin === '/api/vigie/settings') return { journaux_jours: s.journaux, enregistrements_max_pct: s.seuil, enregistrements_plein: s.plein };
@@ -96,6 +97,30 @@ async function ouvrir(nav, s, page, langue) {
   const bloc = pr.locator('[data-lang="' + langue + '"]');
   await bloc.locator('main').waitFor();
   return { ctx, bloc, main: bloc.locator('main') };
+}
+
+// Enregistrements montés sur un second disque, au milieu du dossier des données : chaque disque avec ses chiffres.
+async function secondDisque(nav) {
+  const vol = (mount, total, free) => ({ mount, total_bytes: total * 1e9, free_bytes: free * 1e9, used_pct: 10, alert: 'ok', writable: true });
+  for (const [lg, texte, role] of [['fr', 'Disque des enregistrements', 'enregistrements'], ['en', 'Recordings disk', 'recordings']]) {
+    const s = station(), base = '/var/lib/rtkc-station', nu = s.pipelines;
+    const carte = { device: '/dev/mmcblk0', kind: 'SD', size_bytes: 32e9, smart: 'unknown', volumes: [vol('/', 31, 20)] };
+    const ssd = { device: '/dev/sda', kind: 'SSD', size_bytes: 256e9, smart: 'unknown', volumes: [vol('/mnt/ssd', 250, 240), vol(base + '/enregistrements', 250, 240)] };
+    s.disques = [carte, ssd];
+    s.pipelines = nu.map((q) => ({ ...q, outputs: q.outputs.map((o) => ({ ...o, dir: 'enregistrements/' + o.dir })) }));
+    const { ctx, bloc, main } = await ouvrir(nav, s, 'systeme-disques.html', lg);
+    await main.getByText(texte).waitFor();
+    const blocs = await main.locator('[role=img].draw').evaluateAll((l) => l.map((x) => x.getAttribute('aria-label')));
+    ok(blocs.length === 2 && /11 (Go|GB).*31 (Go|GB)/.test(blocs[0]) && /10 (Go|GB).*250 (Go|GB)/.test(blocs[1]), lg + ', second disque : place de chacun (' + blocs.join(' ; ') + ')');
+    eq(await main.locator('tr', { hasText: 'sda' }).locator('td').nth(3).innerText(), role, lg + ', second disque : rôle');
+    const largeurs = await main.locator('[role=img].draw').evaluateAll((l) => l.map((x) => [...x.children].map((y) => y.style.width)));
+    ok(largeurs[0][0] === '0%' && largeurs[0][1] === '0%', lg + ', second disque : ses fichiers ne sont pas comptés sur la carte');
+    s.disques = [carte];
+    await bloc.page().reload();
+    await main.locator('[role=img].draw').first().waitFor();
+    eq(await main.locator('[role=img].draw').count(), 1, lg + ', un seul disque : un seul bloc');
+    await ctx.close();
+  }
 }
 
 const FEN = '.voile';
@@ -587,7 +612,7 @@ async function recepteur(nav) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME, args: ['--no-sandbox'] } : {});
   try {
-    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, clocheEtAccueil, unSeul, recepteur, recepteurPerime]) {
+    for (const f of [disques, lenteur, relectureLente, lectures, suspendu, listeChangee, partiel, placeLibre, dureeLongue, cartePleine, clocheEtAccueil, secondDisque, unSeul, recepteur, recepteurPerime]) {
       // Une page qui ne répond plus à l'essai compte pour un échec ; les essais suivants passent quand même.
       try { await f(nav); } catch (e) { n++; echecs++; console.log('ÉCHEC ' + f.name + ' : ' + String(e.message).split('\n')[0]); }
     }
