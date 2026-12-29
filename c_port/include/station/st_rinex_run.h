@@ -154,6 +154,9 @@ typedef struct {
     void *heure_arg;
     uint32_t flush_ms;   /* 0 : 60 s (horaire) ou 1 h (quotidien), comme `flush_s` */
     uint32_t rclone_timeout_ms; /* 0 : 30 min */
+    /* Propre au C : au démarrage, durée au-delà de laquelle les trames reçues n'attendent plus les envois de la reprise
+     * pour aller sur le disque (0 : 30 s). */
+    uint32_t debut_ms;
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */
     void *done_arg;
     /* Enregistrement arrêté par l'utilisateur, propre au C : publier ce qui reste en tampon, période en

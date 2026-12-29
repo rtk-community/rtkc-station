@@ -1016,7 +1016,7 @@ struct st_rinex_task {
     st_rinex_status *status;
     st_rinex_clock clock;
     void *clock_arg;
-    uint32_t flush_ms, rclone_timeout_ms;
+    uint32_t flush_ms, rclone_timeout_ms, debut_ms;
     void (*done)(void *);
     void *done_arg;
 
@@ -1263,7 +1263,6 @@ static bool nav_clone(ge_nav_store *d, const ge_nav_store *s)
     return true;
 }
 
-static void init_envoi(st_rinex_task *t);
 
 /* ---- deliver_closed ------------------------------------------------------------------------ */
 typedef void (*result_cb)(void *arg, st_rinex_result *r);
@@ -1482,7 +1481,8 @@ static void deliver_closed(st_rinex_task *t, int64_t start, unsigned part, const
     st_rinex_published_files(&c, start, pub->navigation, &day, files, &nf);
     const char *fv[2] = {files[0].s ? files[0].s : "", files[1].s ? files[1].s : ""};
     st_rinex_timing_enter(tm, ST_RXP_ENVOI);
-    if (t->phase == PH_INIT && !t->debut) init_envoi(t);
+    if (t->phase == PH_INIT && !event_pending(t->tick, EV_TIMEOUT, nullptr))
+        event_add(t->tick, &(struct timeval){t->debut_ms / 1000, (suseconds_t)(t->debut_ms % 1000) * 1000}); /* init_envoi */
     t->pending++;
     t->sending = d;
     st_push *p = st_push_files(t->base, rclone_bin(t), t->cfg.push, day.s ? day.s : "", fv, nf, t->cfg.dir,
@@ -2060,11 +2060,13 @@ static bool skip_pass(st_rinex_task *t)
     return true;
 }
 
+static void init_envoi(st_rinex_task *t);
 static void tick_cb(evutil_socket_t fd, short what, void *p)
 {
     (void)fd;
     (void)what;
     st_rinex_task *t = p;
+    if (t->phase == PH_INIT) init_envoi(t);
     if (t->phase != PH_LOOP || t->closing) return;
     if (t->sure && t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
     if (t->has_current && t->spool >= 0) {
@@ -3032,8 +3034,9 @@ static void init_loop(st_rinex_task *t)
     event_active(t->pump, EV_TIMEOUT, 0);
 }
 
-/* Propre au C : premier envoi de la reprise du démarrage. Un dépôt peut le tenir une demi-heure : la boucle commence
- * sans l'attendre, et les trames reçues vont sur le disque ; la reprise finit comme celle d'un tour ordinaire. */
+/* Propre au C : la reprise du démarrage envoie depuis `debut_ms`. Un dépôt peut la tenir une demi-heure par fichier :
+ * la boucle commence sans l'attendre, et les trames reçues vont sur le disque ; la reprise finit comme celle d'un tour
+ * ordinaire. */
 static void init_envoi(st_rinex_task *t)
 {
     t->debut = job_new(t, JOB_RECOVER);
@@ -3060,6 +3063,7 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
     if (!t) return nullptr;
     *t = (st_rinex_task){.base = o->base, .status = o->status, .clock = o->clock ? o->clock : real_clock_ms,
                          .clock_arg = o->clock_arg, .flush_ms = o->flush_ms, .rclone_timeout_ms = o->rclone_timeout_ms,
+                         .debut_ms = o->debut_ms ? o->debut_ms : 30000,
                          .done = o->done, .done_arg = o->done_arg, .spool = -1, .prev_valid = true, .cursor = -1,
                          .part = 1, .from = 1, .heure = o->heure, .heure_arg = o->heure_arg, .attente = {.fd = -1},
                          .mono = o->mono, .mono_arg = o->mono_arg, .low_space = o->low_space,

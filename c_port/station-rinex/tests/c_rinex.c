@@ -2361,10 +2361,10 @@ static void c_arret_depot_muet(void)
     snprintf(porte, sizeof porte, "%s/porte", e.racine);
     cl_task_ms = (CL_H1 + 3605) * 1000;
     st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = porte,
-                            .label = "base/rinex"};
+                            .label = "base/rinex", .debut_ms = 300};
     e.t = st_rinex_task_start(&o);
     cl_feed_libre(&e, CL_H1 + 3600, CL_H1 + 3606);
-    for (int k = 0; k < 1500 && pa_left(&e, ".spool-") < 3; k++) cl_turn(e.b);
+    for (int k = 0; k < 5000 && pa_left(&e, ".spool-") < 3; k++) cl_turn(e.b);
     C_CHECK(pa_left(&e, ".spool-") == 3 && !st_rinex_task_idle(e.t), "démarrage, dépôt muet : trames sur le disque");
     st_rinex_task_stop(e.t);
     for (int k = 0; k < 5000 && st_rinex_task_stopping(e.t); k++) cl_turn(e.b);

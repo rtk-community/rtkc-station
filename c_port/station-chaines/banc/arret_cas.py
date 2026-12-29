@@ -326,7 +326,7 @@ class Cas:
         self.complet([(self.debut(), fin1 - 1), (deb2, t)], 'arrêt : heures complètes sur place')
         self.regler(True)
         deb3 = time.time() + 2
-        time.sleep(9)
+        time.sleep(36)  # au-delà de 30 s, un envoi tenu n'est plus attendu pour écrire
         fin3 = time.time()
         self.coupure()
         self.muet(False)
