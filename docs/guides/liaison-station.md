@@ -22,9 +22,9 @@ la diffusion après son redémarrage, même si la position n’est pas encore d�
 
 ## Quand la liaison attend
 
-Si la page indique que le hub est injoignable, vérifiez aussi l’adresse et le port.
-La Station se relie au port HTTPS des Stations, différent de celui de la page
-d’administration du hub.
+Si le hub est injoignable et n’a encore jamais répondu à cette adresse, vérifiez
+aussi l’adresse et le port. La Station se relie au port HTTPS des Stations, différent
+de celui de la page d’administration du hub.
 
 Si un récepteur est débranché, la demande reprend à son retour. Si la Station
 connaît déjà son numéro de série, elle attend jusqu’à trois minutes après l’accord
@@ -43,10 +43,17 @@ automatique par heure. **Abandonner** arrête cette reprise après confirmation.
 Choisissez **Relier de nouveau** pour la reprendre vous-même.
 
 Quand vous abandonnez une demande, la Station demande aussi au hub de la retirer.
-Elle n’attend pas plus de cinq secondes et oublie la demande dans tous les cas. Si
-la demande reste sur le hub, la page le dit : l’administrateur du hub peut la
-refuser, sinon elle expire dans sept jours au plus. La Station ne contacte pas
-un hub dont l’identité reste à vérifier.
+La page n’attend pas plus de cinq secondes. Elle annonce une demande annulée
+seulement si le hub ne la garde pas. Si le hub n’a pas confirmé le retrait, la page
+le dit et garde un rappel. La Station réessaie page fermée et après un redémarrage,
+jusqu’à la réponse du hub ou pendant sept jours, le temps que la demande expire.
+L’administrateur du hub peut aussi la refuser. Une nouvelle demande au même hub la
+remplace. La Station ne contacte pas un hub dont l’identité reste à vérifier.
+
+Si le hub avait accepté la demande juste avant votre clic, la liaison se termine et
+la page le dit. Retirez-la ensuite dans les réglages si vous n’en voulez plus. Si la
+Station ne peut plus terminer cette liaison, elle l’oublie et la page vous invite à
+la faire vérifier par l’administrateur du hub.
 
 Une réponse interrompue est retentée. Après une coupure de plus d’une heure,
 si le délai de remise a expiré, la Station rouvre la demande une fois avec sa clé.

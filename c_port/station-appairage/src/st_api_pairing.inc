@@ -60,8 +60,8 @@ struct st_pairing_flow {
     st_later *reply;
     char *pipelines[16];
     size_t np;
-    bool replace, installed, automatic, restart, stopped, reset_trust, reopened, accepted, dropped;
-    int64_t serial_until;
+    bool replace, installed, automatic, restart, stopped, reset_trust, reopened, accepted, dropped, live;
+    int64_t serial_until, withdraw_by;
     char expected[65];
     char *name;
     sj *extra, *decision, *receipts, *hardware;
@@ -69,6 +69,18 @@ struct st_pairing_flow {
     int64_t next, blocked, last;
     st_pair_op step;
 };
+
+/* Retrait en arrière-plan, hors de la démarche affichée. */
+struct st_pair_retire {
+    st_pair_session session;
+};
+
+static void pair_retire_free(struct st_pair_retire *p)
+{
+    if (!p) return;
+    st_pair_clear(&p->session);
+    free(p);
+}
 
 static void flow_free(st_pairing_flow *f)
 {
@@ -119,8 +131,9 @@ static sj *pair_ids(const st_pairing_flow *f)
     return ids;
 }
 
-/* Deux ensembles durables dans le même fichier privé. L'autorité reste mémorisée même après
- * annulation. Aucun jeton ni aléa de demande ici. Les reçus identifient l'écriture exacte. */
+/* Ensembles durables dans le même fichier privé. L'autorité reste mémorisée même après
+ * annulation. « withdrawals », absent sans demande à retirer, est ignoré et conservé par les
+ * versions qui ne le connaissent pas. Aucun jeton ni aléa de demande ici. Les reçus identifient l'écriture exacte. */
 static bool pair_save(st_api *a)
 {
     st_pairing_flow *f = a->flow;
@@ -146,6 +159,131 @@ static bool pair_save(st_api *a)
     bool ok = !path.oom && !data.oom && data.len <= 1024 * 1024 && st_cf_publish(path.s, data.s, data.len, true) == 0;
     ge_ds_free(&data);
     ge_ds_free(&path);
+    return ok;
+}
+
+#define PAIR_KEPT "withdrawals"
+#define PAIR_KEPT_MAX 16
+#define PAIR_DAY_MS 86400000LL
+
+static bool pair_id_ok(const char *id)
+{
+    return !strncmp(id, "pr1.", 4) && strlen(id) < sizeof((st_pair_session *)nullptr)->id &&
+           strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id);
+}
+
+static void pair_kept_drop(sj *list, size_t j)
+{
+    sj_free(list->a.v[j]);
+    memmove(list->a.v + j, list->a.v + j + 1, (list->a.n - j - 1) * sizeof *list->a.v);
+    list->a.n--;
+}
+
+/* Demandes que le hub peut encore garder. Une demande n'en sort que si le hub confirme son
+ * retrait, si une nouvelle la remplace ou après sept jours. Dernière de cette adresse, ou
+ * celle de cet identifiant. */
+static sj *pair_kept(st_api *a, const char *url, const char *id)
+{
+    sj *list = sj_get_mut(a->pair_book, PAIR_KEPT);
+    for (size_t j = sj_len(list); j--;) {
+        sj *e = list->a.v[j];
+        if (!strcmp(pair_text(e, "url"), url) && (!id || !strcmp(pair_text(e, "id"), id))) return e;
+    }
+    return nullptr;
+}
+
+/* Retire l'entrée « id », ou toutes celles de l'adresse. */
+static bool pair_kept_forget(st_api *a, const char *url, const char *id)
+{
+    sj *list = sj_get_mut(a->pair_book, PAIR_KEPT);
+    bool found = false;
+    for (size_t j = sj_len(list); j--;) {
+        const sj *e = list->a.v[j];
+        if (strcmp(pair_text(e, "url"), url) || (id && strcmp(pair_text(e, "id"), id))) continue;
+        pair_kept_drop(list, j);
+        found = true;
+    }
+    if (list && !sj_len(list)) (void)sj_remove(a->pair_book, PAIR_KEPT);
+    return found;
+}
+
+static bool pair_keep(st_api *a, const st_pair_session *s)
+{
+    const char *url = s->origin, *id = s->id;
+    int64_t life = s->legacy ? 600000 : 7 * PAIR_DAY_MS; /* durée d’une demande au hub */
+    if (pair_kept(a, url, id)) return true;
+    sj *list = sj_get_mut(a->pair_book, PAIR_KEPT);
+    if (!list) {
+        if (!sj_set(a->pair_book, PAIR_KEPT, sj_arr())) return false;
+        list = sj_get_mut(a->pair_book, PAIR_KEPT);
+    }
+    /* La plus ancienne a été présentée à l'administrateur, les suivantes peut-être pas. */
+    if (sj_len(list) >= PAIR_KEPT_MAX) pair_kept_drop(list, 1);
+    sj *e = sj_obj();
+    if (e && sj_set(e, "url", sj_str(url)) && sj_set(e, "id", sj_str(id)) && sj_set(e, "next", sj_i64(0)) &&
+        sj_set(e, "until", sj_i64(st_pair_clock_ok() ? st_now_ms() + life : 0)) &&
+        sj_set(e, "message_code", sj_str("not_withdrawn"))) return sj_push(list, e);
+    sj_free(e);
+    return false;
+}
+
+/* Encore à retirer : ni acceptée par le hub, ni suspendue par un doute sur son identité. */
+static bool pair_kept_due(const sj *e)
+{
+    return !strcmp(pair_text(e, "message_code"), "not_withdrawn") && !pair_bool(e, "hold");
+}
+
+/* Range la réponse du hub à un retrait. Sans réponse, prochain essai dans cinq minutes au moins. */
+static void pair_kept_answer(st_api *a, const st_pair_session *s, st_pair_result rc)
+{
+    sj *e = pair_kept(a, s->origin, s->id);
+    int64_t now = st_now_ms();
+    if (!e) return;
+    if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN) /* retirée, déjà close ou inconnue du hub */
+        (void)pair_kept_forget(a, s->origin, s->id);
+    else if (rc == ST_PAIR_READ) {
+        (void)sj_set(e, "message_code", sj_str("already_accepted"));
+        (void)sj_set(e, "until", sj_i64(now + PAIR_DAY_MS));
+    } else if (rc == ST_PAIR_CA || (rc == ST_PAIR_STOP && !strcmp(s->problem, "identity")))
+        (void)sj_set(e, "hold", sj_bool(true));
+    else {
+        uint64_t wait = rc == ST_PAIR_STOP ? 3600 : s->retry < 300 ? 300 : s->retry > 86400 ? 86400 : s->retry;
+        (void)sj_set(e, "next", sj_i64(now + (int64_t)wait * 1000));
+    }
+}
+
+/* État à annoncer pour cette adresse, ou pour toutes : le moins favorable, vide si tout est retiré. */
+static const char *pair_kept_code(const st_api *a, const char *url)
+{
+    const sj *list = sj_get(a->pair_book, PAIR_KEPT);
+    const char *code = "";
+    for (size_t j = 0; j < sj_len(list); j++) {
+        const sj *e = sj_at(list, j);
+        if (url && strcmp(pair_text(e, "url"), url)) continue;
+        code = pair_text(e, "message_code");
+        if (!strcmp(code, "not_withdrawn")) break;
+    }
+    return code;
+}
+
+/* Pendant une demande au même hub, la page montre seulement cette demande. */
+static bool pair_kept_view(const st_api *a, sj *out)
+{
+    const sj *list = sj_get(a->pair_book, PAIR_KEPT);
+    sj *v = sj_arr();
+    bool ok = v != nullptr;
+    for (size_t j = 0; ok && j < sj_len(list); j++) {
+        const char *url = pair_text(sj_at(list, j), "url");
+        bool seen = a->flow && !strcmp(a->flow->session.origin, url);
+        for (size_t k = 0; k < j && !seen; k++) seen = !strcmp(pair_text(sj_at(list, k), "url"), url);
+        if (seen) continue;
+        sj *e = sj_obj();
+        ok = e && sj_set(e, "url", sj_str(url)) && sj_set(e, "message_code", sj_str(pair_kept_code(a, url)));
+        if (ok) ok = sj_push(v, e);
+        else sj_free(e);
+    }
+    if (ok && sj_len(v)) return sj_set(out, PAIR_KEPT, v);
+    sj_free(v);
     return ok;
 }
 
@@ -449,23 +587,48 @@ static void pair_forget(st_api *a)
     flow_free(f);
 }
 
-/* La Station oublie toujours la demande. Dire si le hub la garde. */
-static void pair_drop(st_api *a, st_pair_result rc)
+static const char *pair_kept_text(const char *code)
+{
+    return !strcmp(code, "not_withdrawn")
+               ? "Demande oubliée par la Station, mais le hub n’a pas confirmé son retrait. La Station "
+                 "réessaiera, sauf si l’identité du hub reste à vérifier. L’administrateur du hub peut aussi "
+                 "la refuser, sinon elle expirera dans sept jours au plus."
+           : !strcmp(code, "already_accepted")
+               ? "Demande oubliée par la Station. Le hub l’avait déjà acceptée. "
+                 "Demandez à son administrateur de vérifier la liaison."
+               : "Demande annulée.";
+}
+
+/* La Station oublie la démarche, et garde seulement ce que le hub n’a pas confirmé. */
+static void pair_drop(st_api *a)
 {
     st_pairing_flow *f = a->flow;
-    if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN) /* retirée, déjà close ou inconnue du hub */
-        pair_status(f, "cancelled", "cancelled", "Demande annulée.");
-    else if (rc == ST_PAIR_READ)
-        pair_status(f, "cancelled", "already_accepted",
-                    "Demande oubliée par la Station. Le hub l’avait déjà acceptée. "
-                    "Demandez à son administrateur de vérifier la liaison.");
-    else {
-        fprintf(stderr, "Demande oubliée par la Station, non retirée du hub.\n");
-        pair_status(f, "cancelled", "not_withdrawn",
-                    "Demande oubliée par la Station, mais pas retirée du hub. Demandez à son administrateur "
-                    "de la refuser, sinon elle expirera dans sept jours au plus.");
-    }
+    const char *code = pair_kept_code(a, f->session.origin);
+    if (!strcmp(code, "not_withdrawn")) fprintf(stderr, "Demande oubliée par la Station, retrait non confirmé par le hub.\n");
+    pair_status(f, "cancelled", *code ? code : "cancelled", pair_kept_text(code));
     pair_forget(a);
+}
+
+/* Retire les demandes de cette adresse, la plus récente d’abord, cinq secondes au plus en tout. */
+static void pair_withdraw(st_api *a)
+{
+    st_pairing_flow *f = a->flow;
+    const sj *list = sj_get(a->pair_book, PAIR_KEPT), *e = nullptr;
+    for (size_t j = sj_len(list); j-- && !e;) {
+        const sj *x = sj_at(list, j);
+        if (pair_kept_due(x) && !strcmp(pair_text(x, "url"), f->session.origin)) e = x;
+    }
+    int64_t left = f->withdraw_by - st_mono_ms();
+    if (!e || left < 500) {
+        pair_drop(a);
+        return;
+    }
+    f->live = f->live && !strcmp(f->session.id, pair_text(e, "id"));
+    snprintf(f->session.id, sizeof f->session.id, "%s", pair_text(e, "id"));
+    f->session.wait_s = (unsigned)((left + 999) / 1000);
+    f->step = ST_WITHDRAW;
+    a->pairing_busy = true;
+    st_pair_request(&f->session, ST_WITHDRAW, pair_result, a);
 }
 
 static void pair_done(st_api *a)
@@ -482,6 +645,14 @@ static void pair_done(st_api *a)
     if (f->restart) restart_later(a, "liaison au hub enregistrée");
     pair_status(f, "done", "", "Reliée.");
     pair_forget(a);
+}
+
+/* Présentée au hub, la demande y remplace celles de la même clé. Les anciens hubs, eux, les
+ * gardent dix minutes. */
+static void pair_replaced(st_api *a)
+{
+    const st_pair_session *s = &a->flow->session;
+    if (!s->legacy && pair_kept_forget(a, s->origin, nullptr)) (void)pair_save(a);
 }
 
 static void pair_follow(st_api *a, const sj *v)
@@ -505,6 +676,7 @@ static void pair_follow(st_api *a, const sj *v)
     sj_free(f->decision);
     f->decision = decision;
     f->accepted = accepted;
+    if (accepted || !strcmp(state, "pending")) pair_replaced(a);
     if (accepted) {
         uint64_t port;
         const sj *h = sj_get(v, "hub");
@@ -545,6 +717,7 @@ static void pair_follow(st_api *a, const sj *v)
         /* Réglages écrits mais confirmation arrivée trop tard. La liaison sert déjà :
          * rouvrir une fois avec la même clé, au lieu d'annoncer un échec. */
         f->reopened = true;
+        s->id[0] = 0;
         pair_result(a, ST_PAIR_REOPEN, nullptr, nullptr);
     } else if (!strcmp(state, "expired")) {
         /* Une remise expire en une heure, bien avant l’attente de sept jours.
@@ -553,6 +726,7 @@ static void pair_follow(st_api *a, const sj *v)
             (*pair_text(v, "decided_at") || (s->expires > st_now_ms() && st_now_ms() - f->last >= 3600000))) {
             f->reopened = true;
             f->step = ST_OPEN;
+            s->id[0] = 0;
             if (!pair_save(a)) pair_stop(a, "error", "storage", "Reprise impossible à enregistrer.");
             else pair_wait(f, "reopening", "Remise expirée. Renouvellement de la demande.");
         } else pair_stop(a, state, "expired", "Demande expirée.");
@@ -580,11 +754,19 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         pair_reply(f);
         return;
     }
-    /* Accord reçu pendant l’annulation d’une demande suivie : reprendre la lecture. Une demande
-     * déjà arrêtée est oubliée dans tous les cas. */
-    if (f->step == ST_WITHDRAW && (rc != ST_PAIR_READ || f->stopped)) {
-        pair_drop(a, rc);
-        return;
+    if (f->step == ST_WITHDRAW) {
+        if (rc != ST_PAIR_READ || !f->live) {
+            pair_kept_answer(a, s, rc);
+            /* Après un échange sans réponse, ne pas faire attendre la page pour les suivantes. */
+            if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN || rc == ST_PAIR_READ) pair_withdraw(a);
+            else pair_drop(a);
+            return;
+        }
+        /* Accord reçu avant l’annulation d’une demande suivie : la liaison se termine. Le dire. */
+        (void)pair_kept_forget(a, s->origin, s->id);
+        pair_status(f, "pending", "accepted_first",
+                    "Le hub avait déjà accepté la demande. La liaison se termine. "
+                    "Vous pourrez ensuite la retirer dans les réglages.");
     }
     if (rc == ST_PAIR_CLOCK || (rc == ST_PAIR_LATER && !st_pair_clock_ok())) {
         /* Ne fixer aucune échéance à partir d’une horloge fausse, ni réécrire
@@ -667,6 +849,7 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         break;
     }
     case ST_REVEAL:
+        pair_replaced(a);
         f->step = ST_POLL;
         f->last = now;
         f->next = now + 300000;
@@ -718,6 +901,11 @@ static void pair_run(st_api *a)
                 return;
             }
         }
+        /* L’ancienne demande attend au hub jusqu’à la présentation de la nouvelle. */
+        if (f->session.id[0] && !pair_keep(a, &f->session)) {
+            pair_wait(f, "storage", "Enregistrement de la demande en attente.");
+            return;
+        }
         a->pairing_busy = true;
         st_pair_open(&f->session, f->name, f->extra, pair_result, a);
     } else {
@@ -740,7 +928,7 @@ static bool pair_same_origin(const char *old, const char *url)
     return same;
 }
 
-static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool reset, bool create)
+static bool pair_session(st_api *a, st_pair_session *s, const char *url, bool reset, bool create)
 {
     const sj *pin = reset ? nullptr : sj_get(sj_get(a->pair_book, "trust"), url);
     ge_ds old = {0};
@@ -757,9 +945,14 @@ static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool re
             break;
         }
     }
-    bool ok = f->np && st_pair_init(&f->session, a->base, a->pair_dir, url, ca, pair_bool(pin, "verified"), create);
+    bool ok = st_pair_init(s, a->base, a->pair_dir, url, ca, pair_bool(pin, "verified"), create);
     ge_ds_free(&old);
-    if (!ok) return false;
+    return ok;
+}
+
+static bool pair_prepare(st_api *a, st_pairing_flow *f, const char *url, bool reset, bool create)
+{
+    if (!f->np || !pair_session(a, &f->session, url, reset, create)) return false;
     pair_status(f, "waiting", "opening", "Connexion au hub…");
     return true;
 }
@@ -794,9 +987,7 @@ static bool pair_list(st_pairing_flow *f, const sj *ids)
 static void pair_recover_id(st_pairing_flow *f, const sj *q)
 {
     const char *id = pair_text(q, "id");
-    if (!strncmp(id, "pr1.", 4) && strlen(id) < sizeof f->session.id &&
-        strspn(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_.") == strlen(id))
-        memcpy(f->session.id, id, strlen(id) + 1);
+    if (pair_id_ok(id)) memcpy(f->session.id, id, strlen(id) + 1);
 }
 
 static void pair_recover(st_api *a)
@@ -854,7 +1045,7 @@ static void pair_recover(st_api *a)
         sj_free(f->receipts);
         f->receipts = nullptr;
     }
-    /* L’ancien identifiant ne sert qu’à un éventuel retrait. ST_OPEN en crée un nouveau. */
+    /* L’ancien identifiant ne sert qu’à un éventuel retrait. ST_OPEN le range et en crée un nouveau. */
     f->step = ST_OPEN;
 }
 
@@ -897,13 +1088,70 @@ static void pair_renew(st_api *a, int64_t now)
     } else if (!pair_save(a)) pair_stop(a, "error", "storage", "Impossible d’enregistrer le renouvellement.");
 }
 
+static void pair_retired(void *arg, st_pair_result rc, const sj *v, const char *why)
+{
+    (void)v;
+    (void)why;
+    st_api *a = arg;
+    struct st_pair_retire *p = a->pair_retire;
+    a->pair_retire = nullptr;
+    if (!p->session.closing) {
+        pair_kept_answer(a, &p->session, rc);
+        /* Un nouvel essai se compte en mémoire : ne pas réécrire le fichier à chaque échec. */
+        if (rc != ST_PAIR_LATER && rc != ST_PAIR_CLOCK) (void)pair_save(a);
+        if (rc == ST_PAIR_OK || rc == ST_PAIR_REOPEN) fprintf(stderr, "Demande abandonnée, retrait confirmé par le hub.\n");
+    }
+    pair_retire_free(p);
+}
+
+/* Reprend les retraits que le hub n’a pas confirmés, un à la fois et page fermée. */
+static void pair_retire_tick(st_api *a, int64_t now)
+{
+    sj *list = sj_get_mut(a->pair_book, PAIR_KEPT), *due = nullptr;
+    if (!sj_len(list) || a->pair_retire || !st_pair_clock_ok()) return;
+    bool changed = false;
+    const st_pairing_flow *f = a->flow;
+    for (size_t j = 0; j < sj_len(list);) {
+        sj *e = list->a.v[j];
+        int64_t until = pair_time(e, "until"), next = pair_time(e, "next");
+        if (until > 0 && now >= until) {
+            pair_kept_drop(list, j);
+            changed = true;
+            continue;
+        }
+        /* Abandon noté avec une horloge fausse : compter depuis l’heure juste. */
+        if (until <= 0 || until > now + 7 * PAIR_DAY_MS) changed |= sj_set(e, "until", sj_i64(now + 7 * PAIR_DAY_MS));
+        if (next > now + PAIR_DAY_MS) (void)sj_set(e, "next", sj_i64(now + PAIR_DAY_MS));
+        /* Une demande active au même hub remplacera l’ancienne, ou son abandon la retirera. */
+        bool held = f && !strcmp(f->session.origin, pair_text(e, "url")) &&
+                    (!f->stopped || a->pairing_busy || !strcmp(f->message_code, "identity"));
+        if (!due && !held && pair_kept_due(e) && next <= now) due = e;
+        j++;
+    }
+    if (!sj_len(list)) (void)sj_remove(a->pair_book, PAIR_KEPT);
+    if (changed) (void)pair_save(a);
+    if (!due) return;
+    struct st_pair_retire *p = calloc(1, sizeof *p);
+    if (!p || !pair_session(a, &p->session, pair_text(due, "url"), false, false)) {
+        /* Clé ou autorité illisible, peut-être pour un moment. */
+        pair_retire_free(p);
+        (void)sj_set(due, "next", sj_i64(now + 3600000));
+        return;
+    }
+    snprintf(p->session.id, sizeof p->session.id, "%s", pair_text(due, "id"));
+    a->pair_retire = p;
+    st_pair_request(&p->session, ST_WITHDRAW, pair_retired, a);
+}
+
 static void pair_tick(evutil_socket_t fd, short events, void *arg)
 {
     (void)fd;
     (void)events;
     st_api *a = arg;
-    if (a->pairing_busy || !a->pair_book) return;
+    if (!a->pair_book) return;
     int64_t now = st_now_ms();
+    pair_retire_tick(a, now);
+    if (a->pairing_busy) return;
     if (!a->flow && st_pair_clock_ok()) pair_renew(a, now);
     if (a->flow && now >= a->flow->next) pair_run(a);
 }
@@ -935,7 +1183,13 @@ static void pair_boot(st_api *a)
     if (!trust || trust->kind != SJ_OBJ || !links || links->kind != SJ_OBJ) {
         sj_free(a->pair_book);
         a->pair_book = nullptr;
-    } else pair_recover(a);
+    } else {
+        sj *list = sj_get_mut(a->pair_book, PAIR_KEPT);
+        for (size_t j = list && list->kind == SJ_ARR ? list->a.n : 0; j--;)
+            if (!pair_id_ok(pair_text(list->a.v[j], "id")) || !*pair_text(list->a.v[j], "url")) pair_kept_drop(list, j);
+        if (list && (list->kind != SJ_ARR || !list->a.n)) (void)sj_remove(a->pair_book, PAIR_KEPT);
+        pair_recover(a);
+    }
     if (!a->pair_book) {
         fprintf(stderr, "Liaison suspendue. Fichier de confiance illisible.\n");
         return;
@@ -1042,7 +1296,17 @@ static void pairing_cancel(ctx_t *c, st_resp *out)
     if (!pairing_action(c, out)) return;
     st_api *a = c->a;
     st_pairing_flow *f = a->flow;
-    if (!f) json_resp(out, 200, sj_parse("{\"state\":\"cancelled\"}", 21));
+    if (!f) {
+        /* Aucune démarche ici, mais une demande déjà abandonnée peut rester au hub. */
+        sj *v = sj_parse("{\"state\":\"cancelled\"}", 21);
+        const char *code = pair_kept_code(a, nullptr);
+        if (v && *code && (!sj_set(v, "message_code", sj_str(code)) || !sj_set(v, "message", sj_str(pair_kept_text(code))))) {
+            sj_free(v);
+            v = nullptr;
+        }
+        if (v) json_resp(out, 200, v);
+        else err(out, 500, "internal", "mémoire épuisée", true);
+    }
     else if (a->pairing_busy) err(out, 409, "pairing_busy", "appairage en cours", true);
     else if (f->installed && !f->stopped)
         err(out, 409, "already_saved", "liaison enregistrée, confirmation en attente", true);
@@ -1051,14 +1315,29 @@ static void pairing_cancel(ctx_t *c, st_resp *out)
             sj *link = sj_get_mut(sj_get_mut(a->pair_book, "links"), f->pipelines[j]);
             if (link) (void)sj_set(link, "halt", sj_bool(true));
         }
-        if (pair_closed(f)) pair_drop(a, ST_PAIR_OK);
-        else if (!strcmp(f->message_code, "identity") || st_now_ms() < f->blocked) pair_drop(a, ST_PAIR_STOP);
+        st_pair_session *s = &f->session;
+        bool closed = pair_closed(f), identity = !strcmp(f->message_code, "identity");
+        f->live = !f->stopped && s->code[0];
+        if (!closed && !pair_keep(a, s)) {
+            pair_stop(a, "error", "storage", "Impossible d’enregistrer l’arrêt de la demande.");
+            return;
+        }
+        if (closed) (void)pair_kept_forget(a, s->origin, s->id);
+        f->dropped = true;
+        sj *list = sj_get_mut(a->pair_book, PAIR_KEPT);
+        bool wait = st_now_ms() < f->blocked;
+        for (size_t j = 0; (identity || wait) && j < sj_len(list); j++) {
+            sj *e = list->a.v[j];
+            if (strcmp(pair_text(e, "url"), s->origin)) continue;
+            /* Aucun échange tant que l’identité est en doute, ni avant le délai donné par le hub. */
+            if (identity) (void)sj_set(e, "hold", sj_bool(true));
+            else (void)sj_set(e, "next", sj_i64(f->blocked));
+        }
+        if (identity || wait) pair_drop(a);
         else {
-            /* Un seul envoi, cinq secondes au plus, même après un arrêt. */
-            f->dropped = f->stopped;
-            a->pairing_busy = true;
-            f->step = ST_WITHDRAW;
-            st_pair_request(&f->session, ST_WITHDRAW, pair_result, a);
+            /* Cinq secondes au plus, même après un arrêt. */
+            f->withdraw_by = st_mono_ms() + 5000;
+            pair_withdraw(a);
         }
     }
 }

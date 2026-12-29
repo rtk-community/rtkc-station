@@ -4,8 +4,8 @@
 ## À venir
 
 - Dans Appairage, un message plus juste quand la réponse du hub ne correspond pas à la demande de la Station : la page invite à vérifier l’identité du hub auprès de l’exploitant. Une réponse illisible garde son propre message.
-- « Abandonner » retire aussi du hub une demande arrêtée. Si le hub ne répond pas, la Station oublie quand même la demande et la page indique qu’elle reste sur le hub.
-- Quand le hub est injoignable au premier contact, la page conseille aussi de vérifier l’adresse et le port HTTPS des Stations.
+- « Abandonner » retire aussi du hub une demande arrêtée. La page annonce une demande annulée seulement si le hub ne la garde pas, même après un redémarrage de la Station. Si le hub ne répond pas, la page le dit et la Station réessaie, page fermée, pendant sept jours au plus. Si le hub avait déjà accepté la demande, la page indique que la liaison se termine.
+- Quand le hub est injoignable et n’a encore jamais répondu à cette adresse, la page conseille aussi de vérifier l’adresse et le port HTTPS des Stations.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique, et la CI la vérifie maintenant à chaque PR.
 - État → Liaisons indique depuis quand chaque sortie a écrit sa dernière observation RTCM, en français et en anglais. Un changement d’heure ne fausse pas cette durée.
 - Le programme contient une seule copie des deux tables de noms de domaine internationaux quand elles sont identiques. La construction s’arrête si elles diffèrent.

@@ -129,6 +129,7 @@ struct st_api {
     const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
     sj *pair_book;
+    struct st_pair_retire *pair_retire; /* retrait en cours d'une demande abandonnée */
     char *pair_dir; /* dossier des réglages, toujours absolu */
     int64_t pair_collect_at;
     struct event *pair_timer;
@@ -3982,6 +3983,7 @@ void st_api_close(st_api *a)
         a->pair_timer = nullptr;
     }
     if (a->flow) a->flow->session.closing = true;
+    if (a->pair_retire) a->pair_retire->session.closing = true;
     st_webrelay_close();
     if (a->http) evhttp_free(a->http);
     a->http = nullptr;
@@ -3998,6 +4000,7 @@ void st_api_free(st_api *a)
     sj_free(a->pair_book);
     free(a->pair_dir);
     flow_free(a->flow);
+    pair_retire_free(a->pair_retire);
     while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
         st_qc *j = a->qc;
         a->qc = j->next;

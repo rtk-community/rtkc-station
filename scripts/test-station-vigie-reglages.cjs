@@ -972,9 +972,11 @@ async function pageAppairage(nav, st) {
   await b.locator('[data-ra="relier"]').click();
   await b.getByText('Vérifiez l’identité du hub auprès de l’exploitant.', { exact: true }).waitFor({ timeout: 15000 });
   await b.locator('[data-ra="annuler"]').first().click();
-  const reste = b.locator('[data-retour-reglage]').getByText(/pas retirée du hub/);
+  const reste = b.locator('[data-retour-reglage]').getByText(/pas confirmé son retrait/);
   await reste.waitFor({ timeout: 8000 });
-  ok(await reste.isVisible(), 'Appairage : la page dit que la demande reste sur le hub');
+  ok(await reste.isVisible(), 'Appairage : la page dit que le retrait n’est pas confirmé');
+  b = await aller(pr, st, 'reglages-appairage.html');
+  ok(/Demande abandonnée/.test(await b.locator('[data-demande-restee]').innerText()), 'Appairage : rappel gardé après un rechargement');
   ok(!hub.recu.some((x) => x[1] === `/api/v1/pairing/${hub.id}/withdraw`), 'Appairage : aucun échange avec un hub à vérifier');
   hub.autreDemande = false;
   // Nouvelle demande acceptée → liaison enregistrée, relance, page « reliée ».

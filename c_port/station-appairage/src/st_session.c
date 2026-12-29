@@ -349,8 +349,8 @@ static st_pair_result failure(st_pair_session *s, const st_http_result *r, const
         return ST_PAIR_STOP;
     }
     if (r->kind == ST_HTTP_REQUEST || r->status >= 500) {
-        /* Au premier contact, l’adresse saisie peut mener au port d’un autre service. */
-        bool address = s->op == ST_OPEN && r->kind == ST_HTTP_REQUEST;
+        /* Tant qu’aucun hub n’a répondu à cette adresse, elle peut mener au port d’un autre service. */
+        bool address = s->op == ST_OPEN && !s->ca && r->kind == ST_HTTP_REQUEST;
         s->problem = address ? "unreachable" : "retry";
         *why = address ? "Hub injoignable. La Station réessaiera automatiquement. Vérifiez aussi l’adresse et le port HTTPS des Stations."
              : "Hub injoignable. La Station réessaiera automatiquement.";
@@ -393,6 +393,8 @@ static void received(void *arg, st_http_result *r)
     else if (s->op == ST_CONFIRM && !same_field(v, "state", "done"))
         why = "Confirmation non acquittée.";
     if (why && result == ST_PAIR_OK) result = ST_PAIR_STOP;
+    /* Le hub ne connaît pas cette demande ou ne l’a jamais présentée : rien à y retirer. */
+    if (result == ST_PAIR_REOPEN && s->op != ST_WITHDRAW) s->id[0] = 0;
     s->cb(s->arg, result, v, why);
     sj_free(v);
 }
@@ -507,7 +509,7 @@ void st_pair_request(st_pair_session *s, st_pair_op op, st_pair_cb cb, void *arg
               st_pair_sign(&s->key, method, path.s, t, body.s ? body.s : "", body.len, &msg, &sig);
     st_kv h[] = {{"x-pairing-time", tv}, {"x-pairing-signature", sig.s}, {"content-type", "application/json"}};
     st_http_req rq = {.method = method, .url = url.s, .h = h, .nh = 3, .accept_any = true, .has_body = body.len > 0,
-                      .body = body.s ? body.s : "", .n = body.len, .timeout_s = op == ST_WITHDRAW ? 5 : 10,
+                      .body = body.s ? body.s : "", .n = body.len, .timeout_s = op != ST_WITHDRAW ? 10 : s->wait_s ? s->wait_s : 5,
                       .tls_ctx = s->tls, .limit = MAX_BODY, .no_user_agent = true};
     ok = ok && st_http_request(s->base, &rq, received, s);
     ge_ds_free(&path);
