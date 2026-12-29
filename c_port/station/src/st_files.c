@@ -257,6 +257,13 @@ out:
 
 int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
 {
+    return st_ad_remove_flat_day_if(parent, name, max_files, nullptr, nullptr, nullptr);
+}
+
+int st_ad_remove_flat_day_if(int parent, const char *name, size_t max_files, bool (*ok)(void *arg, const char *name),
+                             void *arg, st_ad_partis *partis)
+{
+    if (partis) *partis = (st_ad_partis){0};
     int day = st_ad_child(parent, name);
     if (day < 0) return day;
     int dup_fd = dup(day);
@@ -271,7 +278,11 @@ int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
     size_t n = 0;
     int r = 0;
     struct dirent *ent;
-    while ((ent = readdir(d)) != nullptr) {
+    while (errno = 0, (ent = readdir(d)) != nullptr || errno) {
+        if (!ent) { /* liste incomplète : rien n'est effacé */
+            r = -errno;
+            break;
+        }
         if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) continue;
         if (n == max_files) {
             r = -EFBIG;
@@ -286,6 +297,10 @@ int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
             r = -EINVAL;
             break;
         }
+        if (ok && !ok(arg, ent->d_name)) {
+            r = -EPERM;
+            break;
+        }
         char **nv = realloc(names, (n + 1) * sizeof *nv);
         if (!nv || !(nv[n] = st_strdup(ent->d_name))) {
             if (nv) names = nv;
@@ -296,8 +311,17 @@ int st_ad_remove_flat_day(int parent, const char *name, size_t max_files)
         n++;
     }
     closedir(d);
-    for (size_t k = 0; !r && k < n; k++)
-        if (unlinkat(day, names[k], 0) != 0) r = -errno;
+    for (size_t k = 0; !r && k < n; k++) {
+        struct stat st;
+        const bool su = partis && fstatat(day, names[k], &st, AT_SYMLINK_NOFOLLOW) == 0;
+        if (unlinkat(day, names[k], 0) != 0) {
+            r = -errno;
+        } else if (partis) {
+            const uint64_t t = su && st.st_nlink == 1 ? (uint64_t)st.st_size : 0, b = su ? (uint64_t)st.st_blocks * 512 : 0;
+            partis->fichiers++;
+            partis->octets += t < b ? t : b;
+        }
+    }
     for (size_t k = 0; k < n; k++) free(names[k]);
     free(names);
     close(day);

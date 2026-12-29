@@ -17,7 +17,7 @@ static void vigie_settings_get(ctx_t *c, st_resp *out)
 }
 
 /* `POST /api/vigie/settings` (corps JSON partiel, p. ex. `{"historiques":false}`) : connexion
- * demandée ; enregistré dans vigie.json, noté au journal des états ; rend les réglages. */
+ * demandée ; enregistré dans vigie.json (et vigie-ajouts.json), noté au journal des états ; rend les réglages. */
 static void vigie_settings_post(ctx_t *c, st_resp *out)
 {
     if (need_login(c, out)) return;
@@ -220,6 +220,58 @@ static sj *serial_inputs(const st_config *cfg, const st_pipeline_status *ps, siz
     return list;
 }
 
+/* Débit mesuré de chaque enregistrement (octets par jour complet), et place qu'il occupe ; `par_jour` null : inconnu. */
+static sj *place_sorties(const st_api *a)
+{
+    sj *l = sj_arr();
+    for (size_t i = 0; l && i < a->cfg->n_pipelines; i++)
+        for (size_t j = 0; j < a->cfg->pipelines[i].n_outputs; j++) {
+            const st_pipeline *q = &a->cfg->pipelines[i];
+            const st_output *s = &q->outputs[j];
+            if (s->kind != ST_OUT_FILE && s->kind != ST_OUT_RINEX) continue;
+            uint64_t d, n;
+            bool connu = st_place_debit(st_shared_place(a->shared), q->id ? q->id : "", j, &d, &n);
+            sj *o = sj_obj();
+            if (!o || !sj_set(o, "pipeline", sj_str(q->id ? q->id : "")) || !sj_set(o, "index", sj_u64(j)) ||
+                !sj_set(o, "par_jour", connu ? sj_u64(d) : sj_null()) || !sj_set(o, "octets", sj_u64(n)) || !sj_push(l, o)) {
+                sj_free(o);
+                sj_free(l);
+                return nullptr;
+            }
+        }
+    return l;
+}
+
+/* Place des enregistrements au dernier passage (st_place.h) ; `null` avant le premier, ou sans
+ * enregistrement. */
+static sj *place_json(const st_api *a)
+{
+    st_place_etat e;
+    st_place_lire(st_shared_place(a->shared), &e);
+    if (!e.connu) return sj_null();
+    /* `prevu` : ce que le choix « effacer » ferait perdre maintenant ; `null` : rien. */
+    sj *p = e.prevu.jours ? sj_obj() : sj_null();
+    if (e.prevu.jours && !(sj_set(p, "jours", sj_u64(e.prevu.jours)) && sj_set(p, "octets", sj_u64(e.prevu.octets)) &&
+                           sj_set(p, "premier", sj_str(e.prevu.premier)) && sj_set(p, "dernier", sj_str(e.prevu.dernier)) &&
+                           sj_set(p, "jamais_envoyes", sj_u64(e.prevu.attente)))) {
+        sj_free(p);
+        return nullptr;
+    }
+    sj *o = sj_obj();
+    if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
+        sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "effacer_sous", sj_u64(st_place_effacement(e.reserve) + e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
+        sj_set(o, "jours_laisses", sj_u64(e.etrangers)) && sj_set(o, "dossier_lien", sj_bool(e.lien)) && sj_set(o, "gain", sj_str(st_place_gain_nom(e.gain))) &&
+        sj_set(o, "par_jour", e.debit_connu ? sj_u64(e.par_jour) : sj_null()) &&
+        sj_set(o, "jours_restants", e.debit_connu && e.restants < ST_PLACE_JOURS_MAX ? sj_u64(e.restants) : sj_null()) &&
+        sj_set(o, "jours_possibles", e.debit_connu ? sj_u64(e.possibles) : sj_null()) && sj_set(o, "sorties", place_sorties(a)) &&
+        sj_set(o, "jours_demandes", sj_u64(e.demandes)) && sj_set(o, "pause_depuis_ms", e.depuis ? sj_i64(e.depuis) : sj_null()) &&
+        sj_set(o, "disque_absent", e.absent[0] ? sj_str(e.absent) : sj_null()) &&
+        sj_set(o, "dernier_jour", e.dernier[0] ? sj_str(e.dernier) : sj_null()))
+        return o;
+    sj_free(o);
+    return nullptr;
+}
+
 static void vigie_identity(ctx_t *c, st_resp *out)
 {
     const char *sp = getenv("STATION_SERIAL_PATH");
@@ -231,7 +283,7 @@ static void vigie_identity(ctx_t *c, st_resp *out)
     if (o) {
         sj *etat = etat_demarrage(c->a->dir);
         st_api *a = c->a;
-        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) ||
+        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) || !sj_set(o, "place", place_json(a)) ||
             !sj_set(o, "recording_days", a->recording_days ? a->recording_days(a->recording_arg) : sj_arr()) ||
             !sj_set(o, "receiver_inputs", serial_inputs(a->cfg, ps, np)) ||
             !sj_set(o, "receiver_pending", st_rx_pending_list(a->dir, a->cfg)) ||
@@ -714,6 +766,32 @@ static void journal_reglages(const char *dir, const char *level, const char *tit
     ge_ds_free(&at);
 }
 
+/* `POST /api/vigie/place/carte` {"confirm": true} : disque d'enregistrement absent, enregistrer désormais sur celui du
+ * système. Sans effet si aucun disque ne manque. Rend `place`. */
+static void vigie_place_carte(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    sj *b = json_content_type(c->r) && c->r->body_n <= 4096 ? sj_parse(c->r->body, c->r->body_n) : nullptr;
+    bool oui = false;
+    if (!b || !sj_as_bool(sj_get(b, "confirm"), &oui) || !oui) {
+        sj_free(b);
+        err(out, 422, "corps", "corps attendu : {\"confirm\": true}", false);
+        return;
+    }
+    sj_free(b);
+    st_place *p = st_shared_place(c->a->shared);
+    st_place_etat e;
+    st_place_lire(p, &e);
+    if (e.absent[0]) {
+        ge_ds q = {0};
+        st_place_accepter(p);
+        st_ds_printf(&q, "enregistrements de « %s » acceptés sur le disque du système", e.absent);
+        journal_reglages(c->a->dir, "info", "Disque d'enregistrement changé", q.s ? q.s : "", st_now_ms());
+        ge_ds_free(&q);
+    }
+    json_resp(out, 200, place_json(c->a));
+}
+
 /* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */
 static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir)
 {
@@ -826,7 +904,11 @@ static void restauration_export(ctx_t *c, st_resp *out)
 
 static void restauration_apercu(ctx_t *c, st_resp *out)
 {
-    if (resto_session(c, out)) resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path});
+    st_place_etat e;
+    st_place_lire(st_shared_place(c->a->shared), &e);
+    if (resto_session(c, out))
+        resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path,
+                                             .effacer_sous = e.connu ? st_place_effacement(e.reserve) + e.engage : 0});
 }
 
 static void restauration_appliquer(ctx_t *c, st_resp *out)

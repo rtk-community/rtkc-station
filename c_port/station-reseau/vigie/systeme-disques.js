@@ -11,7 +11,9 @@
 // /api/vigie/settings journaux_jours, purge tout de suite puis chaque jour ; vide : sans limite de durée) ; les journaux
 // du système (journald) se règlent sur la machine. Adresse « systeme-disques.html#place » : la page s'ouvre sur la
 // fenêtre « Faire de la place ». Fonction de l'ancien écran (system.js) après <!-- vigie:ajouts --> : déplacement vers un
-// SSD.
+// SSD. « Quand la carte est presque pleine » : pause des enregistrements ou jours les plus anciens effacés (POST
+// /api/vigie/settings enregistrements_plein). « Effacer » se confirme avec ce qui serait perdu maintenant (`prevu` de
+// /api/vigie, relu au clic) ; son seuil (enregistrements_max_pct) se confirme quand il baisse sous le remplissage actuel.
 /* global Vigie, VigieSys */
 (function () {
   "use strict";
@@ -22,10 +24,10 @@
       h1: "Disques et données", intro: "Où sont rangées les données et combien de temps elles restent.",
       disques: "Disques", cols: ["Disque", "Nom", "Taille", "Rôle", "Santé", "État"],
       carte: "Carte mémoire", emmc: "Mémoire intégrée", usb: "Disque USB", ssd: "SSD", disque: "Disque",
-      systeme: "système", donnees: "données", nonMonte: "non monté",
+      systeme: "système", donnees: "données", enregistrements: "enregistrements", nonMonte: "non monté",
       sante: { passed: "bon état", failed: "défaut signalé", warning: "à surveiller", unknown: "inconnue" },
       bon: "Bon", plein: "Plein", presque: "Presque plein", defaut: "Défaut", horsLigne: "Non monté", lecture: "Lecture seule",
-      volume: function (t) { return "Disque des données, " + t; }, utilises: function (u, t) { return u + " utilisés sur " + t; },
+      volume: function (t) { return "Disque des données, " + t; }, volumeEnr: function (t, m) { return "Disque des enregistrements, " + t + " (" + m + ")"; }, utilises: function (u, t) { return u + " utilisés sur " + t; },
       rinex: "Fichiers RINEX", rtcm: "RTCM brut", autres: "Autres fichiers", libre: "Libre",
       volumeInconnu: "Le volume des données ne se lit pas.",
       conservation: "Durée de conservation", fRinex: "Fichiers RINEX (jours)", fRtcm: "RTCM brut (jours)", fJournaux: "Journaux (jours)",
@@ -55,12 +57,55 @@
       pFaiteTexte: function (j, k, l) { return j + " jour" + (j > 1 ? "s" : "") + " de fichiers supprimé" + (j > 1 ? "s" : "") + " du boîtier." + (k ? " " + k + " jour" + (k > 1 ? "s" : "") + " gardé" + (k > 1 ? "s" : "") + " : leurs fichiers partiront au dépôt à la prochaine connexion." : "") + (l ? " " + l : ""); },
       pLibre: function (f, t) { return "Disque des données : " + f + " libres sur " + t + "."; },
       pEchec: "Rien n’a été supprimé", pPartiel: "Une partie seulement a été supprimée", pDiag: "Voir le diagnostic",
-      ssdTitre: "Déplacement vers un SSD", ssdMeta: "copie vérifiée avant bascule",
-      ssdTexte: "Copie vérifiée des données vers un SSD branché, puis bascule ; les données d'origine sont gardées. Demande le contrôleur de stockage installé avec la Station.",
+      ssdTitre: "Enregistrer sur un autre disque",
+      ssdTexte: "Montez le disque (SSD, clé, disque USB) sur /var/lib/rtkc-station/enregistrements (guide d'installation). Rien n'est copié ni déplacé tout seul.",
       ssdLire: "Lire les destinations SSD", ssdAucune: "Aucune destination SSD proposée.", ssdIndispo: "Contrôleur de stockage indisponible ou connexion refusée.",
       ssdDonnees: "Données", ssdCible: "Destination", ssdApercu: "Préparer le déplacement", ssdFait: "Déplacement vérifié ; original conservé.",
       ssdIncertain: "Résultat incertain : consulter l’état sans répéter.", ssdRefus: "Préparation refusée ou contrôleur indisponible.",
       ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
+      seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
+      plein: "Que faire", pleinChoix: { pause: "Mettre en pause", effacer: "Effacer les plus anciens" },
+      reserve: "1 à 2 Go selon la carte", sousInconnu: "1,5 à 3 Go, selon la carte,", libre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
+      debit: function (x) { return "Débit mesuré : " + x + " par jour."; }, debitInconnu: "Débit pas encore mesuré : il faut un jour complet d'enregistrement.",
+      possibles: function (n) { return "Avec ce disque : " + n + " jour" + (n > 1 ? "s" : "") + " d'enregistrements au plus."; },
+      restants: function (n, efface) { return (n ? "Il reste " + n + " jour" + (n > 1 ? "s" : "") : "Il reste moins d'un jour") + (efface ? " avant d'effacer les jours les plus anciens." : " avant la mise en pause."); },
+      courte: function (n, m) { return "La durée de conservation réglée (" + n + " jours) ne tient pas sur ce disque : " + m + " jour" + (m > 1 ? "s" : "") + " au plus. Réduisez-la, ou prenez un disque plus grand."; },
+      depuis: function (x) { return "En pause depuis le " + x + "."; },
+      tropTitre: "Durée trop longue pour ce disque", tropOui: "Enregistrer quand même",
+      trop: function (n) { return "Au débit mesuré, ce disque garde " + n + " jour" + (n > 1 ? "s" : "") + " au plus avec ces durées. Ensuite, les enregistrements se mettront en pause, ou les jours les plus anciens seront effacés, selon votre choix."; },
+      aPublier: function (x) { return "Il faut aussi " + x + " pour finir les fichiers RINEX déjà commencés."; },
+      pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de {r}, place gardée pour le système et la Station, et reprennent seuls quand la place revient. La diffusion continue. Seuls sont effacés les jours plus vieux que la durée de conservation et, au-delà de 512 Mio, les mesures d'un ancien démarrage impossibles à dater.",
+      seuilTexte: function (s, x) { return "Quand le disque des enregistrements est rempli à " + s + " %, ou dès qu'il reste moins de " + x + " libres, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. Un jour où vous avez rangé un autre fichier reste entier, la journée en cours et la veille aussi. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
+      pauseFait: "Aucun jour ne sera effacé pour faire de la place. Les enregistrements se mettront en pause si le disque est presque plein.",
+      effacerFait: function (s, x) { return "Les jours les plus anciens seront effacés quand le disque sera rempli à " + s + " %, ou dès qu'il restera moins de " + x + " libres, au plus tôt dans 24 heures."; },
+      pleinRefus: "Choix non enregistré", effacerOui: "Effacer les jours anciens", effacerInconnu: "L'état du disque n'est pas encore connu. Réessayez dans une minute.",
+      effacerPerdu: function (e) { return "Disque rempli à " + e.p + " %. D'après son état maintenant, " + e.n + " jour" + (e.n > 1 ? "s" : "") + " de fichiers (" + e.t + ") " + (e.n > 1 ? "seront effacés" : "sera effacé") + " du boîtier, " + (e.a === e.b ? "le " + e.a : "du " + e.a + " au " + e.b) + ", sans retour possible, après 24 heures d'avertissement."; },
+      effacerAttente: function (n) { return n + " de ces jours " + (n > 1 ? "ont" : "a") + " des fichiers jamais envoyés au dépôt : ils partiront en dernier."; },
+      effacerRien: function (e) { return "Disque rempli à " + e.p + " % : aucun jour à effacer maintenant."; },
+      effacerTrop: function (e) { return "Disque rempli à " + e.p + " %, surtout par d'autres fichiers ou par des enregistrements arrêtés : effacer les anciens jours ne suffirait pas, ils restent pour l'instant."; },
+      absent: function (x) { return "Enregistrements en pause : le disque de « " + x + " » est absent. Rien n'est écrit à sa place. La diffusion continue. Rebranchez-le : ils reprendront seuls."; },
+      carteBouton: "Enregistrer sur le disque du système", carteTitre: "Enregistrer sur le disque du système ?",
+      carteTexte: function (x) { return "Le disque de « " + x + " » n'est plus là. Les prochains enregistrements iront sur le disque du système (la carte), dans la limite de la place gardée. Les anciens restent sur le disque débranché."; },
+      carteOui: "Enregistrer ici", carteFait: "Les enregistrements reprennent sur le disque du système dans quelques secondes.",
+      lien: "Un dossier d'enregistrement est un lien, ou ne s'ouvre pas : la Station n'y efface rien. Réglez plutôt le vrai chemin, ou libérez de la place.",
+      remplirLien: function (p) { return "Disque rempli à " + p + " % : effacer ce qui peut l'être ne suffirait pas."; },
+      gain: { attendu: "La place des jours effacés n'est pas encore revenue : rien de plus n'est effacé pour l'instant.",
+        nul: "Effacer ne rend pas de place sur ce disque : plus aucun jour n'est effacé. Libérez de la place autrement, ou refaites votre choix." },
+      rempliSeul: function (p) { return "Disque rempli à " + p + " %."; },
+      laisses: function (n) { return n + " ancien" + (n > 1 ? "s jours restent : ils contiennent" : " jour reste : il contient") + " des fichiers que la Station n'a pas écrits."; },
+      effacerSuite: function (s, x) { return "Ensuite, à chaque fois que le disque sera rempli à " + s + " %, ou dès qu'il restera moins de " + x + " libres, les jours les plus anciens seront effacés, même plus récents que la durée de conservation. La journée en cours et la veille restent toujours."; },
+      prevu: function (n, x) { return "Environ " + n + " jour" + (n > 1 ? "s" : "") + " de fichiers (" + x + ")."; },
+      seuilMal: "Entre 50 et 95 %.", seuilFait: function (s, x) { return "Les plus anciens enregistrements seront effacés quand le disque sera rempli à " + s + " %, ou dès qu'il restera moins de " + x + " libres."; },
+      seuilOui: "Baisser le seuil", seuilConf: function (s, p, x) { return "Le disque est rempli à " + p + " %. À " + s + " %, ou dès qu'il restera moins de " + x + " libres, les jours les plus anciens seront effacés du boîtier, sans retour possible, après 24 heures d'avertissement. Si cela ne suffit pas pour repasser sous " + s + " %, ils sont gardés."; },
+      seuilEtat: { bien: function (e) { return "Disque rempli à " + e.p + " % : rien à effacer."; },
+        proche: function (e) { return "Disque rempli à " + e.p + " % : les jours les plus anciens seront bientôt effacés. Copiez ce que vous voulez garder."; },
+        efface: function (e) { return "Des jours anciens viennent d'être effacés. Disque rempli à " + e.p + " %."; },
+        rempli: function (e) { return "Disque rempli à " + e.p + " %, surtout par d'autres fichiers ou par des enregistrements arrêtés : effacer les anciens jours ne suffirait pas, ils sont gardés. Libérez de la place ou montez le seuil."; },
+        pause: function () { return "Enregistrements en pause : le disque est presque plein. La diffusion continue. Libérez de la place."; } },
+      pauseEtat: { bien: function (e) { return "Disque rempli à " + e.p + " % : il reste de la place."; },
+        proche: function (e) { return "Disque rempli à " + e.p + " % : les enregistrements se mettront bientôt en pause. Aucun jour n'est effacé pour faire de la place. Libérez de la place."; },
+        pause: function () { return "Enregistrements en pause : le disque est presque plein. La diffusion continue. Aucun jour n'est effacé pour faire de la place. Libérez de la place : ils reprendront seuls."; } },
+      seuilJours: function (n, j) { return n + " jour" + (n > 1 ? "s effacés" : " effacé") + " faute de place depuis le démarrage, le dernier : " + j + "."; },
       volumes: "Volumes", vCols: ["Point de montage", "Libre", "Taille", "Écriture", "Alerte"], oui: "oui", non: "lecture seule",
       alerte: { critical: "remplissage critique", warning: "presque plein" }, aucuneAlerte: "—",
       ssdAlerte: function (d) { return d + " : données sur carte SD alors qu'un SSD est disponible."; }
@@ -69,10 +114,10 @@
       h1: "Disks and data", intro: "Where the data is stored and how long it stays.",
       disques: "Disks", cols: ["Disk", "Name", "Size", "Role", "Health", "State"],
       carte: "Memory card", emmc: "Built-in memory", usb: "USB disk", ssd: "SSD", disque: "Disk",
-      systeme: "system", donnees: "data", nonMonte: "not mounted",
+      systeme: "system", donnees: "data", enregistrements: "recordings", nonMonte: "not mounted",
       sante: { passed: "good", failed: "fault reported", warning: "to watch", unknown: "unknown" },
       bon: "Good", plein: "Full", presque: "Almost full", defaut: "Fault", horsLigne: "Not mounted", lecture: "Read-only",
-      volume: function (t) { return "Data disk, " + t; }, utilises: function (u, t) { return u + " used of " + t; },
+      volume: function (t) { return "Data disk, " + t; }, volumeEnr: function (t, m) { return "Recordings disk, " + t + " (" + m + ")"; }, utilises: function (u, t) { return u + " used of " + t; },
       rinex: "RINEX files", rtcm: "Raw RTCM", autres: "Other files", libre: "Free",
       volumeInconnu: "The data volume cannot be read.",
       conservation: "Retention period", fRinex: "RINEX files (days)", fRtcm: "Raw RTCM (days)", fJournaux: "Logs (days)",
@@ -102,12 +147,55 @@
       pFaiteTexte: function (j, k, l) { return j + " day" + (j > 1 ? "s" : "") + " of files deleted from the box." + (k ? " " + k + " day" + (k > 1 ? "s" : "") + " kept: their files will go to the repository at the next connection." : "") + (l ? " " + l : ""); },
       pLibre: function (f, t) { return "Data disk: " + f + " free of " + t + "."; },
       pEchec: "Nothing was deleted", pPartiel: "Only part was deleted", pDiag: "See the diagnosis",
-      ssdTitre: "Move to an SSD", ssdMeta: "copy checked before switching",
-      ssdTexte: "Checked copy of the data to a connected SSD, then switch; the original data is kept. Needs the storage controller installed with the Station.",
+      ssdTitre: "Record on another disk",
+      ssdTexte: "Mount the disk (SSD, USB stick or drive) on /var/lib/rtkc-station/enregistrements (installation guide). Nothing is copied or moved on its own.",
       ssdLire: "Read the SSD targets", ssdAucune: "No SSD target offered.", ssdIndispo: "Storage controller unavailable or connection refused.",
       ssdDonnees: "Data", ssdCible: "Target", ssdApercu: "Prepare the move", ssdFait: "Move checked; original kept.",
       ssdIncertain: "Uncertain result: check the state without repeating.", ssdRefus: "Preparation refused or controller unavailable.",
       ssdConfTitre: "Move the data?", ssdConf: function (f, b) { return "Writes pause during the copy: " + f + " files, " + b + ". The original data is kept."; }, ssdGo: "Move",
+      seuil: "When the card is almost full", seuilChamp: "Delete from (% of the disk used)",
+      plein: "What to do", pleinChoix: { pause: "Pause the recordings", effacer: "Delete the oldest days" },
+      reserve: "1 to 2 GB depending on the card", sousInconnu: "1.5 to 3 GB, depending on the card,", libre: function (l, r) { return l + " left; " + r + " are kept for the system and the Station."; },
+      debit: function (x) { return "Measured rate: " + x + " per day."; }, debitInconnu: "Rate not measured yet: one full day of recording is needed.",
+      possibles: function (n) { return "With this disk: " + n + " day" + (n > 1 ? "s" : "") + " of recordings at most."; },
+      restants: function (n, efface) { return (n ? n + " day" + (n > 1 ? "s" : "") + " left" : "Less than a day left") + (efface ? " before the oldest days are deleted." : " before the pause."); },
+      courte: function (n, m) { return "The retention period set (" + n + " days) does not fit on this disk: " + m + " day" + (m > 1 ? "s" : "") + " at most. Shorten it, or use a larger disk."; },
+      depuis: function (x) { return "Paused since " + x + "."; },
+      tropTitre: "Too long for this disk", tropOui: "Save anyway",
+      trop: function (n) { return "At the measured rate, this disk holds " + n + " day" + (n > 1 ? "s" : "") + " at most with these periods. After that, the recordings will pause, or the oldest days will be deleted, depending on your choice."; },
+      aPublier: function (x) { return x + " more are needed to finish the RINEX files already started."; },
+      pauseTexte: "No day is deleted to make room. The recordings pause when less than {r} is left, space kept for the system and the Station, and resume on their own when there is space again. Streaming continues. The only things deleted are days older than the retention period and, beyond 512 MiB, measurements from an earlier startup that cannot be dated.",
+      seuilTexte: function (s, x) { return "When the recordings disk is " + s + "% full, or as soon as less than " + x + " is free, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. A day where you stored another file stays whole, and so do today and yesterday. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
+      pauseFait: "No day will be deleted to make room. The recordings will pause if the disk is almost full.",
+      effacerFait: function (s, x) { return "The oldest days will be deleted when the disk is " + s + "% full, or as soon as less than " + x + " is free, in 24 hours at the earliest."; },
+      pleinRefus: "Choice not saved", effacerOui: "Delete old days", effacerInconnu: "The state of the disk is not known yet. Try again in a minute.",
+      effacerPerdu: function (e) { return "Disk " + e.p + "% full. As it stands now, " + e.n + " day" + (e.n > 1 ? "s" : "") + " of files (" + e.t + ") will be deleted from the box, " + (e.a === e.b ? "dated " + e.a : "from " + e.a + " to " + e.b) + ", after a 24-hour warning. They cannot be recovered."; },
+      effacerAttente: function (n) { return n + " of these days " + (n > 1 ? "have" : "has") + " files never uploaded to the repository: they will go last."; },
+      effacerRien: function (e) { return "Disk " + e.p + "% full: no day to delete now."; },
+      effacerTrop: function (e) { return "Disk " + e.p + "% full, mostly with other files or stopped recordings: deleting the old days would not be enough, so they stay for now."; },
+      absent: function (x) { return "Recordings paused: the disk of “" + x + "” is missing. Nothing is written in its place. Streaming continues. Reconnect it: they will resume on their own."; },
+      carteBouton: "Record on the system disk", carteTitre: "Record on the system disk?",
+      carteTexte: function (x) { return "The disk of “" + x + "” is no longer there. The next recordings will go to the system disk (the card), within the space kept free. The old ones stay on the disconnected disk."; },
+      carteOui: "Record here", carteFait: "Recordings resume on the system disk in a few seconds.",
+      lien: "A recording folder is a link, or cannot be opened: the Station deletes nothing in it. Set the real path instead, or free up space.",
+      remplirLien: function (p) { return "Disk " + p + "% full: deleting what can be deleted would not be enough."; },
+      gain: { attendu: "The space of the deleted days has not come back yet: nothing more is deleted for now.",
+        nul: "Deleting does not free space on this disk: no more days are deleted. Free up space another way, or make your choice again." },
+      rempliSeul: function (p) { return "Disk " + p + "% full."; },
+      laisses: function (n) { return n + " old day" + (n > 1 ? "s stay: they contain" : " stays: it contains") + " files the Station did not write."; },
+      effacerSuite: function (s, x) { return "After that, each time the disk is " + s + "% full, or as soon as less than " + x + " is free, the oldest days will be deleted, even if they are more recent than the retention period. Today and yesterday always stay."; },
+      prevu: function (n, x) { return "About " + n + " day" + (n > 1 ? "s" : "") + " of files (" + x + ")."; },
+      seuilMal: "Between 50 and 95%.", seuilFait: function (s, x) { return "The oldest recordings will be deleted when the disk is " + s + "% full, or as soon as less than " + x + " is free."; },
+      seuilOui: "Lower the limit", seuilConf: function (s, p, x) { return "The disk is " + p + "% full. At " + s + "%, or as soon as less than " + x + " is free, the oldest days will be deleted from the box after a 24-hour warning and cannot be recovered. If that is not enough to get below " + s + "%, they are kept."; },
+      seuilEtat: { bien: function (e) { return "Disk " + e.p + "% full: nothing to delete."; },
+        proche: function (e) { return "Disk " + e.p + "% full: the oldest days will be deleted soon. Copy what you want to keep."; },
+        efface: function (e) { return "Old days have just been deleted. Disk " + e.p + "% full."; },
+        rempli: function (e) { return "Disk " + e.p + "% full, mostly with other files or stopped recordings: deleting the old days would not be enough, so they are kept. Free up space or raise the limit."; },
+        pause: function () { return "Recordings paused: the disk is almost full. Streaming continues. Free up space."; } },
+      pauseEtat: { bien: function (e) { return "Disk " + e.p + "% full: there is space left."; },
+        proche: function (e) { return "Disk " + e.p + "% full: the recordings will pause soon. No day is deleted to make room. Free up space."; },
+        pause: function () { return "Recordings paused: the disk is almost full. Streaming continues. No day is deleted to make room. Free up space: they will resume on their own."; } },
+      seuilJours: function (n, j) { return n + " day" + (n > 1 ? "s" : "") + " deleted for lack of space since startup, the last one: " + j + "."; },
       volumes: "Volumes", vCols: ["Mount point", "Free", "Size", "Writing", "Alert"], oui: "yes", non: "read-only",
       alerte: { critical: "critical filling", warning: "almost full" }, aucuneAlerte: "—",
       ssdAlerte: function (d) { return d + ": data on an SD card while an SSD is available."; }
@@ -138,9 +226,10 @@
     });
     return out;
   }
-  // Volume des données : celui dont le point de montage contient le dossier d'état, le plus long.
-  function volumeDonnees(p) {
+  // Volume d'un dossier : celui dont le point de montage le contient, le plus long. Sans dossier : celui des données.
+  function volumeDonnees(p, dossier) {
     var st = stock(p), dir = (p.sys && p.sys.state_dir) || "", best = null, disk = null;
+    if (dossier) { dir = dossier.charAt(0) === "/" ? dossier : dir.replace(/\/$/, "") + "/" + dossier; }
     (st && Array.isArray(st.disks) ? st.disks : []).forEach(function (d) {
       (d.volumes || []).forEach(function (v) {
         var m = String(v.mount || "");
@@ -155,13 +244,14 @@
     var t = T[lg], st = stock(p), e = S.etatBloc("disques", p);
     if (e !== "donnees") { return S.bloc("disques", e, lg, "systeme-disques.html"); }
     var ds = st.disks;
-    var u = usbs(p), vd = volumeDonnees(p);
+    var u = usbs(p), vd = volumeDonnees(p), enr = releves(p).map(function (r) { return volumeDonnees(p, r.dir); });
     var rows = ds.map(function (d) {
       var dev = String(d.device || ""), vols = Array.isArray(d.volumes) ? d.volumes : [];
       var nom = d.kind === "SD" ? t.carte : d.kind === "eMMC" ? t.emmc : u[dev] ? t.usb : d.kind === "SSD" ? t.ssd : t.disque;
       var roles = [];
       vols.forEach(function (v) { if (v.mount === "/") { roles.push(t.systeme); } });
       if (vd && vd.d === d) { roles.push(t.donnees); }
+      if ((!vd || vd.d !== d) && enr.some(function (x) { return x && x.d === d; })) { roles.push(t.enregistrements); }
       var role = roles.length ? roles.join(", ") : vols.length ? vols.map(function (v) { return v.mount; }).slice(0, 2).join(", ") : t.nonMonte;
       var sante = t.sante[d.smart] || t.sante.unknown;
       // Un volume en lecture seule (image du système, par exemple) est plein par nature : il ne compte pas.
@@ -173,18 +263,30 @@
     return S.card("disk", t.disques, "", S.tbl(t.cols, rows, 600), "c7");
   }
 
+  function releves(p) { return p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []; }
+  // Même volume, monté à un ou deux endroits.
+  function memeVolume(a, b) { return a === b || (a && b && a.d === b.d && a.v.total_bytes === b.v.total_bytes && a.v.free_bytes === b.v.free_bytes); }
+  // Le volume des données, puis chaque autre volume où des enregistrements s'écrivent, avec ses fichiers à lui.
   function usage(lg, p) {
     var t = T[lg], vd = volumeDonnees(p);
     if (!vd || nb(vd.v.total_bytes) === null) { return S.carteVide({ lg: lg, icone: "chip", titre: t.volume("—"), etat: "inconnu", texte: t.volumeInconnu, cls: "c5" }); }
-    var tot = vd.v.total_bytes, libre = nb(vd.v.free_bytes) || 0, util = Math.max(0, tot - libre);
-    var rinex = 0, rtcm = 0;
-    (p.rec && Array.isArray(p.rec.recordings) ? p.rec.recordings : []).forEach(function (r) { if (r.kind === "rinex") { rinex += nb(r.size) || 0; } else { rtcm += nb(r.size) || 0; } });
-    var autres = Math.max(0, util - rinex - rtcm);
-    var seg = [[t.rinex, rinex, "var(--G)"], [t.rtcm, rtcm, "var(--E)"], [t.autres, autres, "var(--B)"], [t.libre, libre, "var(--line)"]];
-    var bar = seg.map(function (s) { return '<div style="width:' + Math.round(s[1] / tot * 100) + "%;background:" + s[2] + '"></div>'; }).join("");
-    var lst = seg.map(function (s) { return S.kv(s[0], S.taille(s[1], lg)); }).join("");
-    return S.card("chip", t.volume(S.taille(tot, lg)), "", '<div role="img" aria-label="' + esc(t.utilises(S.taille(util, lg), S.taille(tot, lg))) +
-      '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst, "c5");
+    var vols = [{ x: vd, rinex: 0, rtcm: 0 }];
+    releves(p).forEach(function (r) {
+      var x = r.dir ? volumeDonnees(p, String(r.dir)) : vd, v;
+      if (!x || nb(x.v.total_bytes) === null) { x = vd; }
+      v = vols.filter(function (y) { return memeVolume(y.x, x); })[0];
+      if (!v) { v = { x: x, rinex: 0, rtcm: 0 }; vols.push(v); }
+      v[r.kind === "rinex" ? "rinex" : "rtcm"] += nb(r.size) || 0;
+    });
+    return S.card("chip", t.volume(S.taille(vd.v.total_bytes, lg)), "", vols.map(function (v, k) {
+      var tot = v.x.v.total_bytes, libre = nb(v.x.v.free_bytes) || 0, util = Math.max(0, tot - libre);
+      var seg = [[t.rinex, v.rinex, "var(--G)"], [t.rtcm, v.rtcm, "var(--E)"], [t.autres, Math.max(0, util - v.rinex - v.rtcm), "var(--B)"], [t.libre, libre, "var(--line)"]];
+      var bar = seg.map(function (s) { return '<div style="width:' + (tot ? Math.round(s[1] / tot * 100) : 0) + "%;background:" + s[2] + '"></div>'; }).join("");
+      var lst = seg.map(function (s) { return S.kv(s[0], S.taille(s[1], lg)); }).join("");
+      return (k ? '<p style="margin:16px 0 8px;font-weight:600">' + esc(t.volumeEnr(S.taille(tot, lg), v.x.v.mount)) + "</p>" : "") +
+        '<div role="img" aria-label="' + esc(t.utilises(S.taille(util, lg), S.taille(tot, lg))) +
+        '" class="draw" style="display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--p2);margin-bottom:12px">' + bar + "</div>" + lst;
+    }).join(""), "c5");
   }
 
   // Un champ par enregistrement du genre, avec sa propre durée. Le nom du récepteur est écrit dès qu'il y en a
@@ -217,14 +319,106 @@
       '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">' + S.btn(t.enregistrer, "check", "ghost", null, " data-enregistrer") + S.btn(t.fairePlace, "stop", "ghost", null, " data-place") + "</div>", "c12");
   }
 
+  function jourIso(x) { return String(x || "").replace(/^(\d{4})(\d\d)(\d\d)$/, "$1-$2-$3"); }
+  var placeVue = null; // état de la place, au dernier affichage
+  // Place libre sous laquelle l'effacement commence, même loin du seuil : donnée par la Station (`effacer_sous`).
+  function sous(lg, e) { return e && nb(e.effacer_sous) ? S.taille(e.effacer_sous, lg) : T[lg].sousInconnu; }
+  // Carte presque pleine (st_place.h) : réglages de /api/vigie/settings, état du dernier passage dans /api/vigie
+  // (`place`). Aucun choix d'origine ici : la page montre celui que la Station applique.
+  function cartePleine(lg, d) {
+    var t = T[lg], p = d.page || {}, s = p.vg ? nb(p.vg.enregistrements_max_pct) : null, choix = p.vg && p.vg.enregistrements_plein;
+    if (s === null || !t.pleinChoix[choix]) { return ""; }
+    placeVue = d.vigie && d.vigie.place;
+    var efface = choix === "effacer", e = d.vigie && d.vigie.place, absent = e && e.disque_absent ? String(e.disque_absent) : "", sansGain = efface && e && t.gain[e.gain] || "";
+    var f = e && (absent ? function () { return t.absent(absent); } : sansGain && e.etat === "rempli" ? function (x) { return t.rempliSeul(x.p); } : e.dossier_lien && e.etat === "rempli" ? function (x) { return t.remplirLien(x.p); } : (efface ? t.seuilEtat : t.pauseEtat)[e.etat]), grave = e && (absent || e.etat === "pause" || e.etat === "rempli");
+    var j = e ? jourIso(e.dernier_jour) : "";
+    var ligne = function (x, c) { return '<p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:var(' + c + ')">' + esc(x) + "</p>"; };
+    return S.card("disk", t.seuil, "", ligne((efface ? t.seuilTexte(s, sous(lg, e)) : t.pauseTexte).replace("{r}", e && nb(e.reserve) ? S.taille(e.reserve, lg) : t.reserve), "--ink2") +
+      (f ? ligne(f({ p: Math.round(nb(e.pct) || 0) }) + (efface && e.etat === "proche" && e.prevu ? " " + t.prevu(e.prevu.jours, S.taille(e.prevu.octets, lg)) : "") +
+        (nb(e.libre) !== null && nb(e.reserve) ? " " + t.libre(S.taille(e.libre, lg), S.taille(e.reserve, lg)) : "") +
+        (nb(e.pause_depuis_ms) ? " " + t.depuis(S.date(e.pause_depuis_ms, lg) + ", " + new Date(e.pause_depuis_ms).toLocaleTimeString(lg === "en" ? "en-GB" : "fr-FR", { hour: "2-digit", minute: "2-digit" })) : "") +
+        (e.etat === "pause" && nb(e.a_publier) > 0 && nb(e.libre) >= nb(e.reserve) ? " " + t.aPublier(S.taille(e.a_publier, lg)) : "") +
+        (sansGain ? " " + sansGain : "") + (efface && e.dossier_lien ? " " + t.lien : "") + (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
+      (e && e.par_jour !== undefined ? ligne((nb(e.par_jour) === null ? t.debitInconnu : t.debit(S.taille(e.par_jour, lg)) + (nb(e.jours_possibles) !== null && e.jours_possibles < 3650 ? " " + t.possibles(e.jours_possibles) : "") +
+        (nb(e.jours_restants) !== null && e.etat !== "pause" ? " " + t.restants(e.jours_restants, efface) : "")), nb(e.jours_restants) !== null && e.jours_restants <= 7 ? "--warnt" : "--ink2") : "") +
+      (e && nb(e.jours_possibles) !== null && nb(e.jours_demandes) > e.jours_possibles ? ligne(t.courte(e.jours_demandes, e.jours_possibles), "--warnt") : "") +
+      (absent ? '<p style="margin:0 0 12px">' + S.btn(t.carteBouton, "disk", "ghost", null, ' data-carte="' + esc(absent) + '"') + "</p>" : "") +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
+      S.field(t.plein, choix, { id: "pleinChoix", kind: "select", opts: ["pause", "effacer"].map(function (k) { return [k, t.pleinChoix[k]]; }), attr: ' data-avant="' + esc(choix) + '" style="padding-right:38px"' }) +
+      (efface ? S.field(t.seuilChamp, String(s), { id: "seuilPlace", attr: ' inputmode="numeric" data-avant="' + s + '"' + (e ? ' data-pct="' + esc(String(e.pct)) + '"' : "") }) : "") +
+      S.btn(t.enregistrer, "check", "ghost", null, " data-seuil") + "</div>", "c12");
+  }
+  function enregistrerPlein(o, main) {
+    var lg = o.langue(), t = T[lg], c = main.querySelector("#pleinChoix"), choix = c.value, avant = c.getAttribute("data-avant");
+    var rate = function (x) { S.ouvrir(o, S.resultatHtml("err", t.pleinRefus, x, S.fermerBtn(lg, true))); };
+    if (choix === avant) {
+      if (choix === "effacer") { enregistrerSeuil(o, main); } else { S.ouvrir(o, S.resultatHtml("ok", t.seuil, t.rienChange, S.fermerBtn(lg, true))); }
+      return;
+    }
+    function envoyer(fait) {
+      o.api("/api/vigie/settings", { methode: "POST", corps: { enregistrements_plein: choix } }).then(function () {
+        S.ouvrir(o, S.resultatHtml("ok", t.seuil, fait, S.fermerBtn(lg, true))); // relue à la fermeture
+      }, function (e) { rate(S.message(e)); });
+    }
+    if (choix === "pause") { envoyer(t.pauseFait); return; }
+    // Ce qui sera perdu, d'après l'état du moment : relu au clic, jamais celui de l'affichage.
+    o.api("/api/vigie").then(function (v) {
+      var e = v && v.place, s = e ? nb(e.seuil) : null;
+      if (s === null || nb(e.pct) === null) { rate(t.effacerInconnu); return; }
+      var x = { p: Math.round(e.pct) }, q = e.prevu, dit;
+      if (q) {
+        x.n = q.jours; x.t = S.taille(q.octets, lg); x.a = jourIso(q.premier); x.b = jourIso(q.dernier);
+        dit = [t.effacerPerdu(x)].concat(q.jamais_envoyes ? [t.effacerAttente(q.jamais_envoyes)] : []);
+      } else { dit = [e.pct >= s ? (e.dossier_lien ? t.remplirLien(x.p) : t.effacerTrop(x)) : t.effacerRien(x)]; }
+      if (e.dossier_lien) { dit.push(t.lien); }
+      if (nb(e.jours_laisses) > 0) { dit.push(t.laisses(e.jours_laisses)); }
+      dit.push(t.effacerSuite(s, sous(lg, e)));
+      S.ouvrir(o, S.fenetreHtml(t.pleinChoix.effacer, dit.map(function (y) { return "<p>" + esc(y) + "</p>"; }).join(""), S.annulerBtn(lg) + S.btn(t.effacerOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
+        var ok = dl.querySelector("[data-ok]");
+        ok.addEventListener("click", function () { ok.disabled = true; envoyer(t.effacerFait(s, sous(lg, e))); });
+      });
+    }, function (e) { rate(S.message(e)); });
+  }
+  // Disque d'enregistrement absent : sur demande, enregistrer désormais sur celui du système.
+  function accepterCarte(o, dossier) {
+    var lg = o.langue(), t = T[lg];
+    S.ouvrir(o, S.fenetreHtml(t.carteTitre, "<p>" + esc(t.carteTexte(dossier)) + "</p>", S.annulerBtn(lg) + S.btn(t.carteOui, "check", "solid", null, " data-ok")), function (dl) {
+      var ok = dl.querySelector("[data-ok]");
+      ok.addEventListener("click", function () {
+        ok.disabled = true;
+        o.api("/api/vigie/place/carte", { methode: "POST", corps: { confirm: true } }).then(function () {
+          S.ouvrir(o, S.resultatHtml("ok", t.seuil, t.carteFait, S.fermerBtn(lg, true)));
+        }, function (e) { S.ouvrir(o, S.resultatHtml("err", t.pleinRefus, S.message(e), S.fermerBtn(lg, true))); });
+      });
+    });
+  }
+  function enregistrerSeuil(o, main) {
+    var lg = o.langue(), t = T[lg], c = main.querySelector("#seuilPlace"), txt = String(c.value).trim();
+    var s = /^\d{1,3}$/.test(txt) ? Number(txt) : NaN, avant = Number(c.getAttribute("data-avant")), pct = Number(c.getAttribute("data-pct"));
+    if (!(s >= 50 && s <= 95)) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, t.seuilMal, S.fermerBtn(lg, true))); return; }
+    if (s === avant) { S.ouvrir(o, S.resultatHtml("ok", t.seuil, t.rienChange, S.fermerBtn(lg, true))); return; }
+    function envoyer() {
+      o.api("/api/vigie/settings", { methode: "POST", corps: { enregistrements_max_pct: s } }).then(function () {
+        c.defaultValue = String(s);
+        S.ouvrir(o, S.resultatHtml("ok", t.seuil, t.seuilFait(s, sous(lg, placeVue)), S.fermerBtn(lg, true)));
+        o.rafraichir();
+      }, function (e) { S.ouvrir(o, S.resultatHtml("err", t.refusEnr, S.message(e), S.fermerBtn(lg, true))); });
+    }
+    if (!(s < avant && pct >= s)) { envoyer(); return; }
+    S.ouvrir(o, S.fenetreHtml(t.seuil, "<p>" + esc(t.seuilConf(s, Math.round(pct), sous(lg, placeVue))) + "</p>", S.annulerBtn(lg) + S.btn(t.seuilOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
+      var ok = dl.querySelector("[data-ok]");
+      ok.addEventListener("click", function () { ok.disabled = true; envoyer(); });
+    });
+  }
+
   function ssd(lg, p) {
     var t = T[lg], st = stock(p) || {};
     var al = (st.placements || []).filter(function (x) { return x.sd_with_ssd_available; }).map(function (x) {
       return '<p role="alert" style="margin:0 0 12px;font-size:14px;color:var(--warnt)">' + esc(t.ssdAlerte(x.data)) + "</p>";
     }).join("");
-    return S.card("disk", t.ssdTitre, t.ssdMeta, al + '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.ssdTexte) + "</p>" +
+    return S.card("disk", t.ssdTitre, "", al + '<p style="margin:0 0 14px;font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.ssdTexte) + '</p><div id="ssd" tabindex="-1"></div>' + (st.migration_available !== true ? "" :
       '<div data-ssd style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' + S.btn(t.ssdLire, "search", "ghost", null, " data-ssd-lire") + "</div>" +
-      '<p role="status" data-ssd-res style="margin:12px 0 0;font-size:13px;color:var(--ink2)"></p>', "c12");
+      '<p role="status" data-ssd-res style="margin:12px 0 0;font-size:13px;color:var(--ink2)"></p>'), "c12");
   }
 
   function volumes(lg, p) {
@@ -241,7 +435,7 @@
   function contenu(lg, d) {
     var t = T[lg], p = d.page || {};
     var html = S.pageHead(t.h1, t.intro, "") + '<div class="g">' + disques(lg, p) + usage(lg, p) + conservation(lg, d) + "</div>" +
-      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + volumes(lg, p) + ssd(lg, p) + "</div>";
+      "\n<!-- vigie:ajouts -->\n" + '<div class="g" style="margin-top:16px">' + cartePleine(lg, d) + volumes(lg, p) + ssd(lg, p) + "</div>";
     return S.inks(S.svgvars(html));
   }
 
@@ -350,6 +544,21 @@
     if (f) { f.defaultValue = valeur; }
   }
   var envoi = false; // un seul enregistrement à la fois, de la relecture au retour de la Station
+  // Durées allongées qui ne tiennent pas sur le disque des enregistrements, au débit mesuré par la Station : nombre de jours
+  // possibles ; null si elles tiennent, si rien ne s'allonge ou si le débit n'est pas connu.
+  function tropLong(d, liste) {
+    var e = d.vigie && d.vigie.place, x = e && Array.isArray(e.sorties) ? e.sorties : [];
+    if (!liste.some(function (c) { return c.jours > c.avant; }) || !e || nb(e.par_jour) === null || !e.par_jour) { return null; }
+    var place = nb(e.libre) - nb(e.reserve), besoin = 0, debit = 0, garder = {};
+    sorties(d.page || {}).forEach(function (y) { garder[y.pipeline + "/" + y.o.index] = nb(y.o.keep_days); });
+    liste.forEach(function (c) { garder[c.pipeline + "/" + c.index] = c.jours; });
+    x.forEach(function (y) {
+      var j = garder[y.pipeline + "/" + y.index];
+      place += nb(y.octets) || 0;
+      if (nb(y.par_jour) && j) { besoin += y.par_jour * j; debit += y.par_jour; }
+    });
+    return debit && besoin > place ? Math.max(0, Math.floor(place / debit)) : null;
+  }
   function enregistrer(o, d, main) {
     if (envoi) { return; }
     var lg = o.langue(), t = T[lg], p = d.page || {};
@@ -398,10 +607,11 @@
           (c.rinex && c.sortie.o.push ? " ; " + t.racDepot : "") + (c.sortie.suspendu ? " ; " + t.racSuspendu : "");
       });
       if (jv && (!jav || jv < jav)) { l.push(t.racJournaux(jv)); }
-      if (!l.length) { envoyer(liste); return; }
+      var long_ = tropLong(d, liste), trop = long_ === null ? "" : "<p>" + esc(t.trop(long_)) + "</p>";
+      if (!l.length && !trop) { envoyer(liste); return; }
       envoi = false;
-      var corps = "<p>" + esc(t.racTexte) + "</p><ul>" + l.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
-      S.ouvrir(o, S.fenetreHtml(t.racTitre, corps, S.annulerBtn(lg) + S.btn(t.racOui, "trash", "solid", "var(--err)", " data-ok")), function (dl) {
+      var corps = l.length ? "<p>" + esc(t.racTexte) + "</p><ul>" + l.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" + trop : trop;
+      S.ouvrir(o, S.fenetreHtml(l.length ? t.racTitre : t.tropTitre, corps, S.annulerBtn(lg) + (l.length ? S.btn(t.racOui, "trash", "solid", "var(--err)", " data-ok") : S.btn(t.tropOui, "check", "solid", null, " data-ok"))), function (dl) {
         var ok = dl.querySelector("[data-ok]");
         ok.addEventListener("click", function () { ok.disabled = true; envoyer(liste); });
       });
@@ -489,6 +699,10 @@
     if (pl) { pl.addEventListener("click", function () { place(o, d); }); }
     var en = main.querySelector("[data-enregistrer]");
     if (en) { en.addEventListener("click", function () { enregistrer(o, d, main); }); }
+    var ca = main.querySelector("[data-carte]");
+    if (ca) { ca.addEventListener("click", function () { accepterCarte(o, ca.getAttribute("data-carte")); }); }
+    var se = main.querySelector("[data-seuil]");
+    if (se) { se.addEventListener("click", function () { enregistrerPlein(o, main); }); }
     // Champ passé à un autre récepteur par une relecture : une valeur tapée pour l'ancien ne le suit pas.
     main.querySelectorAll("[data-rinex]").forEach(function (f) {
       if (f.vigieDe && f.vigieDe !== f.id) { f.value = f.defaultValue; }
@@ -506,6 +720,7 @@
     if (location.hash === "#place") { dejaOuverte = true; place(derniers.o, derniers.d); }
     if (location.hash === "#ssd") {
       var lire = derniers.main.querySelector("[data-ssd-lire]");
+      if (!lire) { VigieVue.montrer(derniers.main.querySelector("#ssd")); }
       if (lire) {
         dejaOuverte = true;
         VigieVue.montrer(lire);

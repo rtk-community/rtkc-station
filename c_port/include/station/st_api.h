@@ -18,6 +18,7 @@
 
 #include "c_port/compat.h"
 #include "station/st_config.h"
+#include "station/st_place.h"
 
 typedef enum { ST_EDITION_STATION = 0, ST_EDITION_MASTER = 1 } st_edition;
 
@@ -42,6 +43,8 @@ struct st_sd *st_api_sd(st_api *a);
 /* Âge maximal des données des sorties réseau en vigueur (réglage `age_max_s` de vigie.json, propre
  * au C), en millisecondes. */
 uint64_t st_api_max_age_ms(const st_api *a);
+/* Place des enregistrements (st_place.h) : choix et seuil en vigueur. */
+st_place_reglage st_api_place(const st_api *a);
 /* `/api/flux/history` et `/api/flux/report` : `fluxhist::history(minutes, points)` et
  * `fluxhist::report(hours)` fournis par l'exécutable (sans eux : 501 not_ported). Objets possédés. */
 typedef struct sj sj;

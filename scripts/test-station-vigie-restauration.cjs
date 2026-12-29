@@ -35,7 +35,7 @@ const F64 = FICHIER.buffer.toString('base64');
 const COMPLET = { kind: 'station', first_setup: false, file: { date_ms: Date.UTC(2026, 11, 20, 12), station_version: '1.0.0' }, apercu: 'e1', envoi: 'choix', ports: [], a_completer: [],
   repris: [{ code: 'base', nom: 'Base du Verger' }, { code: 'position', id: 'base', lat: '46.500000000', lon: '2.500000000' }, { code: 'hauteur', m: '210.0000' }, { code: 'h_antenne', m: '1.2500' },
     { code: 'repere', nom: 'RGF93 v2b' }, { code: 'antenne', nom: 'TRM57971.00 NONE' }, { code: 'recepteur', nom: 'u-blox ZED-F9P', vitesse: 115200 }, { code: 'caster', host: 'caster.exemple.net', mountpoint: 'VERGER1' },
-    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier', host: 'hub.exemple.net' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
+    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'place_effacer', seuil: 80, sous: 1.5e9 }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier', host: 'hub.exemple.net' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
   non_repris: [{ code: 'nr_page' }, { code: 'nr_cle' }] };
 const PORTS = [{ path: '/dev/serial/by-id/essai-a', label: 'u-blox · USB', sur: true }, { path: '/dev/ttyAMA0', label: 'ttyAMA0', sur: false }];
 const SANS = { ...COMPLET, apercu: 'e2', ports: PORTS,
@@ -104,7 +104,7 @@ async function boutons(nav) {
     await ouvrir(COMPLET);
     let t = await texte(main);
     for (const x of ['Vérifiez avant de restaurer', 'Fichier de la Station du 20 déc. 2026. Rien n\'a encore changé. Rien à compléter.', 'Base du Verger', '46,500000000° · 2,500000000°', '210,0000 m', '1,2500 m', 'RGF93 v2b', 'TRM57971.00 NONE',
-      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
+      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'Carte presque pleine les jours les plus anciens seront effacés à 80 %, ou dès qu\'il restera moins de 1,5 Go libres, après 24 heures d\'avertissement', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
       'deux bases sous le même nom faussent les rovers', 'environ 20 s sans diffusion']) ok(t.includes(x), '20 aperçu Station : « ' + x + ' »');
     eq(await main.locator('section.p h2').allInnerTexts(), ['Repris', 'Non repris'], '20 rien à compléter : la carte disparaît');
     ok(await main.locator('section.p').first().evaluate((e) => e.classList.contains('c12')), '20 rien à compléter : « Repris » prend toute la largeur');

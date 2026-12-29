@@ -1348,16 +1348,39 @@ state "running $a $(date +%s)"
 logger -t rtkc-station "système : $a demandé depuis la page"
 export DEBIAN_FRONTEND=noninteractive LANG=C LC_ALL=C
 APT=(apt-get -q -o APT::Status-Fd=3 -o DPkg::Lock::Timeout=600)
+# Place gardée après la mise à jour du système : 300 Mo. Rien n'est commencé s'il en resterait moins.
+RESTE_MIN=300000000
+octets() { awk -v n="${1//,/}" -v u="$2" 'BEGIN { k = u == "GB" ? 1e9 : u == "MB" ? 1e6 : u == "kB" ? 1e3 : 1; printf "%.0f", n * k }'; }
+place() {
+  local libre texte a prendre=0 garder=0
+  libre="$(df --output=avail -B1 / 2>/dev/null | tail -n 1 | tr -d ' ')"
+  [[ "$libre" =~ ^[0-9]+$ ]] || return 0
+  if [ "$1" = upgrade ]; then
+    # Annonce d'apt, sans rien faire : « Need to get 26.5 MB/40 MB of archives. After this operation, 18.2 MB of additional… »
+    texte="$(apt-get -q --assume-no upgrade --with-new-pkgs 2>/dev/null | tr '\n' ' ')"
+    a='Need to get ([0-9.,]+) ([kMG]?B)'; [[ "$texte" =~ $a ]] && prendre="$(octets "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")"
+    a='After this operation, ([0-9.,]+) ([kMG]?B) of additional'; [[ "$texte" =~ $a ]] && garder="$(octets "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")"
+  fi
+  echo "place : $libre octets libres, $((prendre + garder)) nécessaires, $RESTE_MIN gardés" >> "$D/log"
+  [ $((libre - prendre - garder)) -ge "$RESTE_MIN" ]
+}
+manque() { state "failed $a $(date +%s) place"; logger -t rtkc-station "système : place insuffisante, rien n'est mis à jour"; exit 1; }
+# Archives des mises à jour passées : elles ne servent plus.
+apt-get clean >>"$D/log" 2>&1
+place refresh || manque
 echo "phase:update" >> "$D/progress"
 if ! "${APT[@]}" update 3>>"$D/progress" >>"$D/log" 2>&1; then
   state "failed $a $(date +%s) update"; logger -t rtkc-station "système : apt-get update en échec"; exit 1
 fi
 if [ "$a" = upgrade ]; then
+  place upgrade || manque
   echo "phase:upgrade" >> "$D/progress"
   if ! "${APT[@]}" -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
        upgrade --with-new-pkgs 3>>"$D/progress" >>"$D/log" 2>&1; then
+    apt-get clean >>"$D/log" 2>&1
     state "failed $a $(date +%s) upgrade"; logger -t rtkc-station "système : apt-get upgrade en échec"; exit 1
   fi
+  apt-get clean >>"$D/log" 2>&1
 fi
 # Redémarrage nécessaire : drapeau Debian, ou noyau plus récent de la même variante.
 rb=0

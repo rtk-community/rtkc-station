@@ -25,6 +25,7 @@
 #include <zlib.h>
 
 #include "station/st_age.h"
+#include "station/st_place.h"
 #include "station/st_rinex_run.h"
 #include "station/st_system.h"
 #include "sd_util.h"
@@ -2139,6 +2140,12 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
         }
         if (ok) ok = st_backup_write_archive(&c, (const uint8_t(*)[32])pks, cfg->n_recipients, r->station,
                                              now_ms() / 1000, &nfiles, &out, &m);
+        /* Propre au C : la place gardée pour le système et la Station n'est pas pour les sauvegardes. */
+        if (ok && !st_place_laisse(r->state_dir, dir.s, out.len)) {
+            st_ds_printf(&m, "pas assez de place : l'archive (%llu Ko) entamerait la place gardée pour le système et la Station",
+                         (unsigned long long)((out.len + 999) / 1000));
+            ok = false;
+        }
         size_t off = 0;
         while (ok && off < out.len) {
             ssize_t w = write(fd, out.s + off, out.len - off);

@@ -29,6 +29,9 @@ var VigieResto = (function () {
     recepteur: ["Récepteur", "Receiver"],
     caster: ["Caster", "Caster"],
     enreg: ["Enregistrements", "Recordings"],
+    place_effacer: ["Carte presque pleine", "Card almost full"],
+    place_effacer_x: ["les jours les plus anciens seront effacés à {seuil} %, ou dès qu'il restera moins de {place} libres, après 24 heures d'avertissement", "the oldest days will be deleted at {seuil}%, or as soon as less than {place} is free, after a 24-hour warning"],
+    place_inconnue: ["1,5 à 3 Go, selon la carte,", "1.5 to 3 GB, depending on the card,"],
     alertes: ["Alertes", "Alerts"],
     mdps: ["Mots de passe", "Passwords"],
     hub: ["Liaison au hub", "Hub link"],
@@ -181,6 +184,7 @@ var VigieResto = (function () {
         return [a("recepteur", lg), [x.nom, port].filter(Boolean).join(" · ")];
       case "caster": return [a("caster", lg), x.host + " · " + x.mountpoint];
       case "enreg": return [a("enreg", lg), x.sorte + (x.version ? " " + x.version : "")];
+      case "place_effacer": return [a("place_effacer", lg), a("place_effacer_x", lg, { seuil: x.seuil, place: x.sous ? S.taille(x.sous, lg) : a("place_inconnue", lg) })];
       case "mdps_fichier": case "mdps_boitier": return [a("mdps", lg), a(x.code, lg)];
       case "hub_fichier": case "hub_boitier": return [a("hub", lg), a(x.code, lg) + (x.host ? " · " + x.host : "")];
       case "auto": return [a("auto", lg), a("auto_x", lg, { destination: x.destination }) + (x.cle_differente ? " · " + a("auto_cle", lg) : "")];

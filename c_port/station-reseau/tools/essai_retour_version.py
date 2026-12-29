@@ -33,7 +33,7 @@ import urllib.request
 from pathlib import Path
 
 MOT_DE_PASSE = 'essai-retour-1234'
-AJOUTES = {'hub_read', 'update_check_daily'}
+AJOUTES = {'hub_read', 'update_check_daily', 'enregistrements_plein', 'enregistrements_max_pct'}
 ECHECS = []
 
 
@@ -144,7 +144,8 @@ def main():
             session = s.cookie
 
         print('-- 2. nouvelle version')
-        ajoutes = {'update_check_daily': False, 'hub_read': {'hub-essai': 7}}
+        ajoutes = {'update_check_daily': False, 'hub_read': {'hub-essai': 7}, 'enregistrements_plein': 'effacer',
+                   'enregistrements_max_pct': 80}
         with Station(d, o.station, session) as s:
             e = ecarts(s.reglages(), voulu)
             ok(not e, 'les réglages de la version publiée sont gardés', e)
