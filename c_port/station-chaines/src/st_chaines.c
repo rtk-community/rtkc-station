@@ -2598,8 +2598,8 @@ static void files_cb(bsub *s, void *arg)
         }
         /* Durée de conservation : place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge
          * après, et jamais si l'ouverture échoue, disque plein par exemple), et même pendant une pause. Disque absent :
-         * le dossier à sa place n'est pas touché. */
-        if (strcmp(o->last_purge, day) != 0 && (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT))) {
+         * le dossier à sa place n'est pas touché. Heure pas sûre : rien n'est effacé d'après elle, la purge reste due. */
+        if (strcmp(o->last_purge, day) != 0 && st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO && (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT))) {
             snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
             st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
         }
@@ -2759,7 +2759,7 @@ static void place_dire(const st_chaines *c, const st_place_jour *v, size_t n, in
                               noms.s ? noms.s : "", attente > 10 ? "…" : "");
     st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
     st_etats_record_event_at(c->dir, "Station", "warn", "Anciens enregistrements effacés pour garder de la place",
-                             why.s ? why.s : "", "le disque a atteint le seuil choisi, avec le choix « Effacer les jours les plus anciens »",
+                             why.s ? why.s : "", "le disque a atteint le seuil choisi, avec le choix « Effacer les plus anciens »",
                              "Système › Disques et données : mise en pause, durée de conservation, ou disque plus grand", now,
                              at.s ? at.s : "");
     ge_ds_free(&why);

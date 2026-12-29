@@ -567,6 +567,8 @@ typedef struct {
     struct event_base *base;
     st_shared *sh;
     int step;
+    const char *vieux; /* heure pas sûre au départ : elle le devient au 20e pas, le vieux jour doit être encore là */
+    bool garde;
 } fp_t;
 
 static void fp_tick(evutil_socket_t fd, short what, void *arg)
@@ -575,6 +577,15 @@ static void fp_tick(evutil_socket_t fd, short what, void *arg)
     (void)what;
     fp_t *t = arg;
     const st_output_status *os = st_shared_output_mut(t->sh, 0, 0);
+    if (t->vieux) {
+        struct stat sb;
+        if (++t->step == 20) {
+            t->garde = stat(t->vieux, &sb) == 0 && os && os->state && !strcmp(os->state, "error");
+            setenv("ST_HORLOGE_ETAT", "synchro", 1);
+        }
+        if (t->step > 200 || (t->step > 20 && stat(t->vieux, &sb) != 0)) event_base_loopbreak(t->base);
+        return;
+    }
     if (++t->step > 200 || (os && os->state && !strcmp(os->state, "error"))) event_base_loopbreak(t->base);
 }
 
@@ -585,8 +596,9 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
-static void c_purge_avant_ouverture(void)
+static void c_purge_avant_ouverture(bool sure)
 {
+    setenv("ST_HORLOGE_ETAT", sure ? "synchro" : "non", 1);
     char dir[] = "/tmp/c-chaines-purge-XXXXXX";
     if (!mkdtemp(dir)) return;
     static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
@@ -620,7 +632,7 @@ static void c_purge_avant_ouverture(void)
     bool ok = st_config_parse(toml, strlen(toml), &cfg);
     CHECK("purge RTCM : configuration", ok);
     if (!ok) return;
-    fp_t t = {.base = event_base_new()};
+    fp_t t = {.base = event_base_new(), .vieux = sure ? nullptr : vieux};
     t.sh = t.base ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
     st_chaines_opts co = {0};
     st_chaines *ch = t.sh ? st_chaines_start(t.base, &cfg, dir, t.sh, &co) : nullptr;
@@ -632,6 +644,8 @@ static void c_purge_avant_ouverture(void)
     CHECK("purge RTCM : fichier du jour impossible à ouvrir", os && os->state && !strcmp(os->state, "error"));
     struct stat sb;
     CHECK("purge RTCM : vieux jour purgé avant l'ouverture", stat(vieux, &sb) != 0);
+    CHECK("purge RTCM : heure pas sûre, rien d'effacé ; dès qu'elle l'est, la purge due se fait", sure || t.garde);
+    unsetenv("ST_HORLOGE_ETAT");
     if (tick) event_free(tick);
     if (ch) {
         st_chaines_stop(ch);
@@ -867,7 +881,8 @@ void run_c_specific(void)
     c_position_initiale();
     c_vigie_reprise();
     c_reconnect();
-    c_purge_avant_ouverture();
+    c_purge_avant_ouverture(true);
+    c_purge_avant_ouverture(false);
     c_heure_sure();
     c_arret_place();
     c_tail();
