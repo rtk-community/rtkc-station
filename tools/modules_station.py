@@ -19,7 +19,7 @@ CONTROLES = ('normes', 'test', 'asan', 'valgrind')
 # Parts de durées voisines (mesures de la CI du 22/12/2026 : 28 à 34 min pour normes).
 PARTS = (('cli', 'antennes', 'osnma'),
          ('socle', 'reseau', 'rinex', 'miseenroute'),
-         ('chaines', 'diag', 'appairage', 'majour'))
+         ('chaines', 'diag', 'appairage', 'majour', 'pride'))
 
 
 def prerequis(cible):

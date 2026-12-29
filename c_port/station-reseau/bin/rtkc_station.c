@@ -45,6 +45,7 @@
 #include "station/st_vigie.h"
 #include "../../station/src/st_util.h"
 
+#include "station/st_pride.h"
 #include "station/st_provenance.h"
 
 /* Édition d'origine de cette Station (lue par provenance(), au démarrage). */
@@ -386,6 +387,9 @@ int main(int argc, char **argv)
      * bornée de la synchronisation de l'heure avant le démarrage du service, puis sortie. Vue avant
      * les arguments de station-cli : le reste de la ligne de commande est celui du Rust. */
     if (argc == 3 && strcmp(argv[1], "--attendre-heure") == 0) return st_horloge_commande(argv[2]);
+    /* `--second-calcul ...` (C seulement, station-pride/README.md) : processus à part, sans réglages ni réseau,
+     * lancé par le service facultatif rtkc-pride ou à la main. */
+    if (argc >= 3 && strcmp(argv[1], "--second-calcul") == 0) return st_pride_commande(argc - 2, argv + 2);
     st_secret_set_warn(secret_warn);
     /* Une seule Station, tout est pro d'origine : plus de mode simple/pro (st_edition_mode). */
     /* Mises à jour signées : une ancienne Master accepte aussi le programme publié en « station ». */

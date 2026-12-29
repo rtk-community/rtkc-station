@@ -1,0 +1,393 @@
+     1.4            M                                       ANTEX VERSION / SYST
+A                                                           PCV TYPE / REFANT
+                                                            END OF HEADER
+                                                            START OF ANTENNA
+BLOCK IIF           G01                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G02                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G03                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G04                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G05                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G06                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G07                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G08                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G09                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G10                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G11                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G12                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G13                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G14                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G15                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G16                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G17                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G18                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G19                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G20                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G21                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G22                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G23                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+BLOCK IIF           G24                                     TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10    994.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32   1000.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22    995.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+TRM57971.00     NONE                                        TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32     64.24                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10     58.27                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32     64.24                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22     59.66                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+LEIAR25.R4      NONE                                        TYPE / SERIAL NO
+   G01                                                      START OF FREQUENCY
+      0.77      0.32     60.00                              NORTH / EAST / UP
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+     -0.12      1.10     54.03                              NORTH / EAST / UP
+   G02                                                      END OF FREQUENCY
+   E01                                                      START OF FREQUENCY
+      0.77      0.32     60.00                              NORTH / EAST / UP
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      0.08      0.22     55.42                              NORTH / EAST / UP
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
