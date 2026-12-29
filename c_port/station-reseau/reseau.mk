@@ -67,6 +67,10 @@ $(BUILD)/srobj/%.o: station-appairage/src/%.c $(SRHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# gmtime_r : musl ne la déclare qu'à la demande. Le fichier reste la copie exacte de celui du hub
+# (rapport-technique.sha256) ; la demande se fait donc ici, pour lui seul.
+$(BUILD)/srobj/rapport_technique.o: CFLAGS += -D_POSIX_C_SOURCE=200809L
+
 $(BUILD)/srtobj/%.o: station-reseau/tests/%.c $(SRHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
