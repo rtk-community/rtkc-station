@@ -1028,6 +1028,15 @@ static void gains(const st_config *cfg, const char *ici)
             st_place_lire(p, &e);
             CHECK(n == 2 && (e.gain == ST_PLACE_GAIN_NORMAL) == (cas == PLUS_TARD) && (e.niveau != ST_PLACE_REMPLI) == (cas == PLUS_TARD));
         }
+        if (cas == JAMAIS) {
+            /* Station relancée pendant l'attente : elle ne recommence pas à effacer, l'avertissement repart du début. */
+            CHECK(!la("a1", ST_PLACE_MARQUE) && !la("a2", ST_PLACE_MARQUE));
+            st_place *q = st_place_new(cfg, ici, &o);
+            if (!q) abort();
+            size_t nq = passe(q, MIDI, 0, 95, true) + passe(q, MIDI, 10000, 95, true) + passe(q, MIDI, 24 * H - 1, 95, true);
+            CHECK(!nq && la("a1", "20261203"));
+            st_place_free(q);
+        }
         if (cas == JAMAIS || cas == AUTRE) {
             /* Une heure plus tard : un seul jour ; toujours rien : plus aucun, même des jours après. */
             n = passe(p, MIDI, 25 * H, 95, true) + passe(p, MIDI, 25 * H + 10000, 95, true) + passe(p, MIDI, 26 * H - 1, 95, true);

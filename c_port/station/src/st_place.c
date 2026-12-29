@@ -1092,7 +1092,10 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         const uint64_t garde = reserve + engage + (blocs < reserve / 50 ? blocs : reserve / 50);
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != d->m.disque) continue;
-            if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
+            /* Place qui ne revient pas : la marque s'en va. Après un redémarrage, rien ne s'efface avant 24 heures nouvelles. */
+            if (g.attente || g.nul) {
+                if (!p->v[k].g.attente && !p->v[k].g.nul) marque_effacer(&p->v[k]);
+            } else if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
                 (averti >= HEURE_MS && mono_ms - p->v[k].marque >= HEURE_MS)) {
                 marque_ecrire(p, &p->v[k], averti, now_ms);
                 p->v[k].marque = mono_ms;
