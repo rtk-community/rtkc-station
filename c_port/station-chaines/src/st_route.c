@@ -180,6 +180,22 @@ static bool has_fresh(const st_selector *s, int64_t now)
     return false;
 }
 
+/* Des époques arrivent encore de cette entrée, figées ou non. */
+static bool speaking(const st_selector *s, size_t i, int64_t now)
+{
+    const st_progress *v = &s->progress[i];
+    return now >= v->observed && now - v->observed < s->failover_ms;
+}
+
+/* L'entrée active est figée mais son époque est déjà partie en partie : la
+ * laisser finir, comme pour une bascule en attente et dans la même limite. */
+static bool finishing(const st_selector *s, int64_t now)
+{
+    if (!s->has_active || !s->progress[s->active].frozen || !s->progress[s->active].emitting) return false;
+    int64_t last = s->last_obs[s->active];
+    return now >= last && now - last < s->failover_ms && now - last <= EPOCH_WAIT_MAX_MS;
+}
+
 static bool alive(const st_selector *s, size_t i, int64_t now) {
     if (s->progress[i].frozen) {
         /* Une fois sur le secours, ne pas revenir vers une mesure figée tant
@@ -201,12 +217,20 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
      * qui en apportent la preuve sont candidats. Garder l'ordre à fraîcheur
      * égale et la sélection habituelle en l'absence de mesure fraîche. */
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
+    /* Cette preuve se demande pour prendre une entrée, pas pour la garder : un
+     * secours lent mais sain serait quitté puis repris à chacune de ses époques
+     * tant que le principal reste figé, débranché ou non. Un secours dont les
+     * mesures arrivent en retard cède, lui, sa place à un secours à jour. */
+    bool keep = active_alive && s->progress[s->active].progressing && !s->progress[s->active].frozen &&
+                !s->progress[s->active].recovering;
     for (size_t i = 0; i < s->n; i++) {
         /* Pendant le délai de retour du principal, ne pas intercaler
-         * un secours mieux classé dont les observations restent en retard. */
-        if (!require_fresh && (s->progress[i].frozen || s->progress[i].recovering))
+         * un secours mieux classé dont les observations restent en retard.
+         * S'il se tait, plus de retour en cours : la sélection habituelle
+         * évite l'aller-retour avec un secours lent mais sain. */
+        if (!require_fresh && (s->progress[i].frozen || (s->progress[i].recovering && speaking(s, i, now))))
             require_fresh = has_fresh(s, now);
-        if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
+        if (!(keep && s->active == i) && (require_fresh ? !fresh(s, i, now) : !alive(s, i, now))) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;
             return true;
@@ -264,7 +288,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
             *switched = switch_to(s, true, w, now);
             return ST_ROUTE_EMIT;
         }
-        bool active_alive = s->has_active && alive(s, s->active, now);
+        bool active_alive = s->has_active && (alive(s, s->active, now) || finishing(s, now));
         if (active_alive && hw && s->has_pending && s->pending == w) {
             if (now - s->pending_since > EPOCH_WAIT_MAX_MS) *switched = switch_to(s, hw, w, now);
         } else if (active_alive && hw) {
@@ -291,7 +315,7 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
 
 bool st_selector_on_tick(st_selector *s, int64_t now)
 {
-    bool active_alive = s->has_active && alive(s, s->active, now);
+    bool active_alive = s->has_active && (alive(s, s->active, now) || finishing(s, now));
     if (active_alive) {
         if (s->has_pending && now - s->pending_since > EPOCH_WAIT_MAX_MS) return switch_to(s, true, s->pending, now);
         return false;
@@ -632,14 +656,19 @@ bool st_completer_other(st_completer *c, const uint8_t *raw, size_t n, int64_t n
     return true;
 }
 
-bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out)
+bool st_completer_flush(st_completer *c, st_frames *out)
 {
-    int64_t d;
-    if (!st_completer_deadline(c, &d) || now < d) return true;
+    if (!c->has_held) return true;
     c->has_held = false;
     uint8_t *hp = c->held_p;
     c->held_p = nullptr;
     return release(c, c->held_e, hp, c->held_n, out);
+}
+
+bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out)
+{
+    int64_t d;
+    return !st_completer_deadline(c, &d) || now < d || st_completer_flush(c, out);
 }
 
 /* ---- route ------------------------------------------------------------------------------- */
@@ -1134,8 +1163,23 @@ void st_router_free(st_router *r)
 
 bool st_router_has_complete(const st_router *r) { return r->has_complete; }
 
-static void reset_source(st_router *r)
+/* À appeler avant `set_inputs` : l'état porte encore l'entrée quittée. */
+static void reset_source(st_router *r, int64_t now)
 {
+    /* Le complément peut retenir la fin de l'époque de l'entrée quittée. Elle
+     * part avec la position et l'identifiant de cette entrée. */
+    bool finir = !r->herite && r->has_complete && r->comp.has_held;
+#ifdef ST_REPLAY_BOUNDARY
+    /* Première comparaison du banc : décisions d'avant, comme pour les débuts d'époque. */
+    finir = finir && route_pass != ROUTE_PREVIOUS;
+#endif
+    if (finir) {
+        st_processor *old = r->ps->has_active_input ? proc_of(r, r->ps->active_input) : r->proc;
+        st_frames fs = {0};
+        (void)st_completer_flush(&r->comp, &fs);
+        for (size_t i = 0; i < fs.n; i++) (void)process(r, old, fs.v[i].p, fs.v[i].n, now);
+        st_frames_free(&fs);
+    }
     (void)flush_tail(r, false);
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
@@ -1206,7 +1250,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
              * elle vient de rendre cette entrée active. */
-            if (switched && r->sel.active == (size_t)r->rank[idx]) reset_source(r);
+            if (switched && r->sel.active == (size_t)r->rank[idx]) reset_source(r, now);
             pr = proc_of(r, idx);
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
@@ -1255,7 +1299,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         /* Si la trame appartient déjà à la nouvelle source, la remise à
          * zéro a précédé son traitement. Ne pas effacer sa première époque. */
         if (had && (r->herite || k != ST_ROUTE_EMIT || r->sel.active != (size_t)r->rank[idx]))
-            reset_source(r);
+            reset_source(r, now);
         if (switched) st_pipeline_note_switch(r->ps, now);
         set_inputs(r);
     }
@@ -1323,7 +1367,7 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
     size_t in = 0;
     bool has_in = input_of(r, &in);
     if (has_in != r->ps->has_active_input || (has_in && in != r->ps->active_input)) {
-        reset_source(r);
+        reset_source(r, now);
         set_inputs(r);
     }
     st_processor *pr = current_proc(r);

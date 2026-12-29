@@ -11,6 +11,11 @@ s'affiche « inconnu » ou « non disponible », avec la raison).
   (liste des pages faites, écrite à la construction) sont **embarqués dans le programme** par
   `vigie/embarquer.c` (règles en fin de `station-reseau/reseau.mk`). Après une modification, il faut
   reconstruire la Station : rien n'est lu sur le disque à l'exécution.
+- `station-reseau/tools/compacter.c` reprend ensuite cette table et celle de l'ancienne interface : il
+  compresse chaque fichier en gzip, ne garde qu'une copie des fichiers identiques et calcule deux
+  étiquettes `ETag`, une par forme servie. Selon `Accept-Encoding`, la Station envoie la forme gzip, ou
+  décompresse le fichier et envoie l'original (`src/st_ui.c`). L'outil tourne sur la machine qui
+  construit : il lui faut `zlib1g-dev` et `libssl-dev`.
 - `st_api.c` (`vigie_ui`) sert `/vigie/<fichier>` en GET et HEAD, sans session ; `/vigie` et `/vigie/`
   redirigent vers `accueil.html`. Politique `ST_CSP_VIGIE` : aucun `<script>` ni `<style>` en ligne,
   aucun `on…=`, rien d'extérieur, aucune image `data:`.

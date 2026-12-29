@@ -67,6 +67,10 @@ $(BUILD)/srobj/%.o: station-appairage/src/%.c $(SRHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# gmtime_r : musl ne la déclare qu'à la demande. Le fichier reste la copie exacte de celui du hub
+# (rapport-technique.sha256) ; la demande se fait donc ici, pour lui seul.
+$(BUILD)/srobj/rapport_technique.o: CFLAGS += -D_POSIX_C_SOURCE=200809L
+
 $(BUILD)/srtobj/%.o: station-reseau/tests/%.c $(SRHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -234,6 +238,15 @@ essai-saut-horloge-retard: $(BUILD)/rtkc-station-horloge $(BUILD)/faux_recepteur
 	  ST_ESSAI_RETARD="$$temoin" python3 -I station-reseau/tools/essai_saut_horloge.py \
 	    --station $(BUILD)/rtkc-station-horloge --faux-recepteur $(BUILD)/faux_recepteur; \
 	  test -s "$$temoin" || { echo "retard du contrôle du pilier non provoqué"; exit 1; }
+
+# Retour à une version publiée : elle et la Station de ce dépôt se relaient dans le même dossier, sur
+# 127.0.0.1, dans un espace réseau sans sortie ; aucun réglage de la page ne doit se perdre.
+# ANCIEN=<rtkc-station du paquet publié 1.0.0-rc.2>
+.PHONY: essai-retour-version
+essai-retour-version: station-reseau
+	@test -x "$(ANCIEN)" || { echo "ANCIEN=<rtkc-station du paquet publié 1.0.0-rc.2>"; exit 2; }
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-reseau/tools/essai_retour_version.py --station $(BUILD)/rtkc-station --publiee "$(ANCIEN)"
 
 # Parcours minimal récepteur → Station → caster → client (lot ST1, docs/mission/reproduire.md) : la
 # vraie Station C, un faux récepteur, un relais qui date les trames, un faux caster NTRIP, un rover

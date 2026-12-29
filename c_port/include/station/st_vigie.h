@@ -5,7 +5,9 @@
  *
  * - Réglages propres au C : fichier `vigie.json` du dossier de la configuration, jamais
  *   `station.toml` (le Rust le lit avec `deny_unknown_fields` : une clé de plus l'empêcherait de
- *   redémarrer après un retour arrière). Lus par `GET /api/vigie/settings`, changés par
+ *   redémarrer après un retour arrière). Les réglages ajoutés depuis la 1.0.0-rc.2 vont dans
+ *   `vigie-ajouts.json`, à côté : cette version refuse tout `vigie.json` qui porte une clé
+ *   qu'elle ne connaît pas. Lus par `GET /api/vigie/settings`, changés par
  *   `POST /api/vigie/settings` (mot de passe de la Station), chaque changement noté au journal
  *   des états.
  * - Historiques gardés 182 jours : dossier `historiques/` du dossier de la configuration, un
@@ -58,6 +60,8 @@ typedef bool (*st_histo_keep_fn)(const sj *line, void *arg);
 
 /* ---- Réglages propres au C (`vigie.json`) ---------------------------------------------------- */
 #define ST_VIGIE_FILE "vigie.json"
+/* Réglages ajoutés depuis la 1.0.0-rc.2, et clés inconnues trouvées dans l'un ou l'autre fichier. */
+#define ST_VIGIE_AJOUTS "vigie-ajouts.json"
 
 #define ST_VIGIE_CODE_MAX 9
 #define ST_VIGIE_ID_MAX 63
@@ -126,13 +130,19 @@ typedef struct {
 const char *st_vigie_label(const st_vigie_settings *s, const char *chain);
 
 void st_vigie_settings_default(st_vigie_settings *s);
-/* Lecture de `<dir>/vigie.json` : défauts pour un fichier absent ; faux (et *err) si illisible. */
+/* Lecture de `<dir>/vigie.json` et de `<dir>/vigie-ajouts.json` : défauts pour un fichier absent. Une clé
+ * inconnue ou une valeur refusée est ignorée et notée dans *err, les autres réglages sont gardés. Faux
+ * si `vigie.json` lui-même est illisible : `s` porte alors les ajouts lisibles et, pour le reste, les
+ * défauts. */
 [[nodiscard]] bool st_vigie_settings_load(const char *dir, st_vigie_settings *s, ge_ds *err);
 /* Applique un objet JSON partiel (`{"historiques": false}`) : faux et *err (clé inconnue, type) ;
  * rien n'est changé dans ce cas. */
 [[nodiscard]] bool st_vigie_settings_patch(st_vigie_settings *s, const sj *patch, ge_ds *err);
 [[nodiscard]] sj *st_vigie_settings_json(const st_vigie_settings *s);
-/* Écriture atomique (fichier temporaire puis renommage, 0644). */
+/* Écriture atomique de chaque fichier (fichier temporaire puis renommage, 0644). `vigie.json` ne reçoit que
+ * les clés que la 1.0.0-rc.2 sait lire ; les autres, et les clés inconnues déjà sur le disque, vont dans
+ * `vigie-ajouts.json`. Un fichier en place illisible, même en partie, est d'abord gardé sous
+ * `…-mis-de-cote-<date>.json` ; si c'est impossible, rien n'est écrit et la réponse est faux. */
 [[nodiscard]] bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s);
 
 /* ---- Collecteur ------------------------------------------------------------------------------- */
