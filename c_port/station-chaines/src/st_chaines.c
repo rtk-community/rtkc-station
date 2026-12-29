@@ -2598,7 +2598,7 @@ static void enreg_maj(out_rt *o)
 {
     if (!o->enr) return;
     /* Jamais libérés : l'erreur d'un enregistrement est à sa copie. */
-    static char plein[] = ST_PLACE_MOTIF_PLEIN, absent[] = ST_PLACE_MOTIF_ABSENT, muet[] = ST_ENREG_MOTIF_MUET;
+    static char plein[] = ST_PLACE_MOTIF_PLEIN, absent[] = ST_PLACE_MOTIF_ABSENT, muet[] = ST_PLACE_MUET;
     const bool rinex = o->o->kind == ST_OUT_RINEX, on = st_output_enabled(o->o);
     st_enreg_lire(o->enr, &o->vu);
     enreg_muet(o);

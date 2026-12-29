@@ -379,7 +379,7 @@ static int serve(const char *path)
     st_etats_task_free(etats_task);
     /* Un disque d'enregistrement ne répond plus : son fil est encore là, et se sert de tout ce qui suit. Tout ce qui devait
      * s'écrire ailleurs l'est déjà, et les connexions sont fermées. */
-    if (!st_chaines_free(chaines) || st_bg_actifs()) {
+    if (!st_chaines_free(chaines) || st_bg_actifs() || st_api_bloquee(api)) {
         st_log("warn", "station_core", "arrêt sans attendre une tâche de fond bloquée (disque qui ne répond plus ?)");
         fflush(nullptr);
         _exit(rc);

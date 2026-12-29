@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -215,10 +216,77 @@ static char *resolve_under(const char *p, const char *root)
     return st_ds_take(&o);
 }
 
+/* Un disque qui ne répond plus retient statvfs sans rendre d'erreur : la mesure se fait dans un fil, attendu CAPACITE_MS
+ * au plus. Tant que ce fil reste retenu, ce disque n'est pas mesuré de nouveau : sa place est inconnue. */
+#define CAPACITE_MS 1000
+typedef struct mesure {
+    struct mesure *suivante;
+    bool finie, abandonnee, ok;
+    struct statvfs s;
+    char chemin[];
+} mesure;
+static pthread_mutex_t mesures_v = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mesures_c = PTHREAD_COND_INITIALIZER;
+static mesure *mesures;
+
+/* Sous le verrou. */
+static void mesure_free(mesure *m)
+{
+    for (mesure **p = &mesures; *p; p = &(*p)->suivante)
+        if (*p == m) {
+            *p = m->suivante;
+            break;
+        }
+    free(m);
+}
+
+static void *mesure_fil(void *arg)
+{
+    mesure *m = arg;
+    const bool ok = statvfs(m->chemin, &m->s) == 0;
+    pthread_mutex_lock(&mesures_v);
+    m->ok = ok;
+    m->finie = true;
+    if (m->abandonnee) mesure_free(m);
+    pthread_cond_broadcast(&mesures_c);
+    pthread_mutex_unlock(&mesures_v);
+    return nullptr;
+}
+
+static bool mesurer(const char *path, struct statvfs *s)
+{
+    struct timespec t;
+    pthread_t th;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += CAPACITE_MS / 1000;
+    const size_t n = strlen(path) + 1;
+    pthread_mutex_lock(&mesures_v);
+    const mesure *q = mesures;
+    while (q && !(q->abandonnee && !strcmp(q->chemin, path))) q = q->suivante;
+    mesure *m = q ? nullptr : calloc(1, sizeof *m + n);
+    if (m) {
+        memcpy(m->chemin, path, n);
+        m->suivante = mesures;
+        mesures = m;
+        if (pthread_create(&th, nullptr, mesure_fil, m) == 0) {
+            pthread_detach(th);
+            while (!m->finie && pthread_cond_timedwait(&mesures_c, &mesures_v, &t) == 0) {}
+        } else {
+            m->finie = true;
+        }
+    }
+    const bool ok = m && m->finie && m->ok;
+    if (ok) *s = m->s;
+    if (m && m->finie) mesure_free(m);
+    else if (m) m->abandonnee = true;
+    pthread_mutex_unlock(&mesures_v);
+    return ok;
+}
+
 static bool capacity(const char *path, uint64_t *total, uint64_t *free_b)
 {
     struct statvfs s;
-    if (statvfs(path, &s) != 0) return false;
+    if (!mesurer(path, &s)) return false;
     uint64_t a, b;
     if (ckd_mul(&a, (uint64_t)s.f_blocks, (uint64_t)s.f_frsize) ||
         ckd_mul(&b, (uint64_t)s.f_bavail, (uint64_t)s.f_frsize))

@@ -200,7 +200,9 @@ void st_rinex_task_close(st_rinex_task *t);
  * disque, sont d'abord publiés sur place (un envoi en cours est coupé), puis envoyés au dépôt. */
 void st_rinex_task_stop(st_rinex_task *t);
 /* Arrêt demandé, fichier en cours pas encore fermé : "file" ; "space" s'il manque de la place pour le publier (nouvel
- * essai dès qu'elle revient) ; "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
+ * essai dès qu'elle revient) ; "error" si le disque refuse de l'écrire (lecture seule, erreur d'écriture), ses mesures
+ * restant sur le disque ; "unreadable" si ces mesures ne s'y lisent plus (nouvel essai chaque minute dans les deux cas) ;
+ * "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
  * éphémérides du flux par st_rinex_task_frame). nullptr : aucun arrêt, ou fichier fermé et publié. */
 const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */

@@ -125,7 +125,7 @@ var Vigie = (function () {
           return new Promise(function () { /* la page s'en va */ });
         }
         if (!r.ok) {
-          var err = new Error((j && j.error) || ("HTTP " + r.status));
+          var err = new Error(j && j.code === "disk_silent" && langue() === "en" ? "the recordings disk has stopped responding" : (j && j.error) || ("HTTP " + r.status));
           err.statut = r.status; err.code = j && j.code; err.corps = j;
           throw err;
         }
@@ -154,6 +154,7 @@ var Vigie = (function () {
   var PLACE_EN = {
     "place.pause": ["Recordings paused: disk almost full", "Streaming continues. The recordings will resume on their own when there is space again."],
     "place.absent": ["Recordings paused: disk missing", "Streaming continues, and nothing is written in its place. Reconnect the disk."],
+    "place.muet": ["Recordings disk not responding", "Broadcasting continues, and the measurements are waiting in memory. If the disk stays away for long, the newest measurements will be lost. Check the disk and its cable."],
     "place.bientot_pause": ["Recordings will pause soon", "The recordings disk is filling up. No day is deleted to make room. Free up space."],
     "place.bientot_efface": ["Oldest days will be deleted soon", "The recordings disk is filling up. Copy what you want to keep."],
     "place.efface": ["Oldest days deleted", "The recordings disk is almost full: the oldest days are being deleted, as you chose."],

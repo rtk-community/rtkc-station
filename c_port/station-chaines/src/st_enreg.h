@@ -23,7 +23,6 @@
 #define ST_ENREG_TRAMES 65536u
 #define ST_ENREG_MUET_MS 10000 /* sans signe de vie : le disque ne répond plus */
 #define ST_ENREG_PLACE_MS 15000
-#define ST_ENREG_MOTIF_MUET "disque des enregistrements qui ne répond plus : les mesures attendent en mémoire"
 
 typedef struct st_enreg st_enreg;
 typedef struct {

@@ -399,6 +399,48 @@ class Cas:
                 self.s.wait(15)
             subprocess.run(['umount', '-l', rinex], check=False)
 
+    def cas_lecture_seule(self):
+        """Disque passé en lecture seule, puis disque parti : l'état ne dit jamais le fichier publié."""
+        rinex, garde = os.path.join(self.d, 'rinex'), os.path.join(self.d, 'garde')
+
+        def mount(*a):
+            subprocess.run(a, check=True)
+
+        def retenu(motif):
+            self.attendre(f'« {motif} » dit', lambda: self.sortie().get('stopping') == motif)
+            time.sleep(4)
+            self.verifier(self.sortie()['state'] != 'disabled' and self.sortie().get('stopping') == motif and
+                          not self.publies(), f'« {motif} » : pas dit arrêté, fichier pas publié')
+
+        def reessayer():
+            r = urllib.request.Request(f'http://{HOTE}:{self.api}/api/records/push/retry', b'{}', {'Content-Type': 'application/json'})
+            with urllib.request.urlopen(r, timeout=10) as x:
+                self.verifier(json.load(x)['retried'] == 1, 'nouvel essai demandé')
+        os.mkdir(rinex)
+        os.mkdir(garde)
+        mount('mount', '-t', 'tmpfs', '-o', 'size=40m', 'tmpfs', garde)
+        mount('mount', '--bind', garde, rinex)
+        try:
+            self.recepteur()
+            self.reglages(True)
+            self.station()
+            self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+            mount('mount', '--bind', garde, rinex)
+            mount('mount', '-o', 'remount,bind,ro', rinex)
+            t = self.regler(False)
+            retenu('error')
+            self.verifier(len(self.tampons()) == 1, 'lecture seule : mesures gardées')
+            mount('umount', '-l', rinex)
+            reessayer()
+            self.ferme(t, 30)
+            self.complet([(self.debut(), t)], 'écriture revenue : fichier publié, complet')
+        finally:
+            if self.s and self.s.poll() is None:
+                self.s.terminate()
+                self.s.wait(15)
+            for x in (rinex, garde):
+                subprocess.run(['umount', '-l', x], check=False)
+
     def cas_place_reprise(self):
         """Arrêt de plus d'un passage de la place, puis reprise : les mesures repartent aussitôt."""
         self.recepteur()

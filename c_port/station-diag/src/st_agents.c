@@ -999,6 +999,9 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
          "dépôt rclone injoignable ou identifiants refusés", 0.7,
          {"Vérifier le dépôt avec « rclone lsd » sur la station", "Les fichiers restent en local jusqu'à leur purge"},
          2},
+        {"archives.silent", "place.muet", "Disque des enregistrements : il ne répond plus",
+         "la diffusion continue et les mesures attendent en mémoire ; si le disque tarde trop, les plus récentes seront perdues", 0.95,
+         {"Vérifier le disque et son câble", "Voir Système › Disques et données"}, 2},
         {"archives.write_error", "diag.records", "Enregistrement arrêté", "dossier absent, disque plein ou droits", 0.8,
          {"Vérifier le disque et les droits du dossier d'enregistrement"}, 1},
     };
@@ -1748,6 +1751,8 @@ static void agent_records(const st_ag_obs *o, fvec *out)
                 ge_ds_free(&t);
             } else if (o->place && !strncmp(err, ST_PLACE_MOTIF, strlen(ST_PLACE_MOTIF))) {
                 /* En pause : dit par le constat de la place. */
+            } else if (!strcmp(err, ST_PLACE_MUET)) {
+                fpush(out, "archives", st_strdup("archives.silent"), ch->id, "critical", fmt("%s : %s", s->label, err));
             } else if (!strcmp(s->state, "error")) {
                 char *tail = err[0] ? fmt(" (%s)", err) : st_strdup("");
                 fpush(out, "archives", st_strdup("archives.write_error"), ch->id, "critical",

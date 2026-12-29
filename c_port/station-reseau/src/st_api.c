@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <unistd.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -87,7 +88,7 @@
 #include "../../station-cli/src/cli_int.h"
 
 typedef struct st_pairing_flow st_pairing_flow;
-typedef struct st_qc st_qc;
+typedef struct st_disque st_disque;
 
 struct st_api {
     struct event_base *base;
@@ -97,7 +98,7 @@ struct st_api {
     st_shared *shared;
     st_mon_state *mon;
     unsigned downloads; /* téléchargements en cours (4 au plus) */
-    st_qc *qc;          /* contrôles RINEX : le premier tourne, les autres attendent */
+    st_disque *disques; /* demandes de la page sur le disque des enregistrements (st_api_records.inc) */
     struct event *mon_timer;
     char *config_path, *dir;
     st_edition edition;
@@ -237,6 +238,8 @@ static void err(st_resp *r, int status, const char *code, const char *msg, bool 
     sj_free(o);
     r->status = 500;
 }
+
+static void io_error(ge_ds *d, int e) { st_ds_printf(d, "%s (os error %d)", strerror(e), e); }
 
 static void text_resp(st_resp *r, int status, const char *t)
 {
@@ -1408,385 +1411,6 @@ static void flux_report(ctx_t *c, st_resp *out)
     free(h);
     json_resp(out, 200, c->a->flux_report(c->a->flux_arg, hours));
     hdr(out, "cache-control", "no-store");
-}
-
-/* ---- Enregistrements -------------------------------------------------------------------- */
-static void records_list(ctx_t *c, st_resp *out)
-{
-    sj *v = st_records_list(c->a->cfg, c->a->dir);
-    if (!v) {
-        err(out, 500, "list_failed", "liste des archives indisponible", true);
-        return;
-    }
-    json_resp(out, 200, v);
-    hdr(out, "cache-control", "no-store");
-}
-
-/* Paramètres communs : pipeline, index (usize, sinon usize::MAX), path. */
-static void rec_query(const st_req *r, char **pipeline, size_t *index, char **rel)
-{
-    *pipeline = query_get(r->query, "pipeline");
-    if (!*pipeline) *pipeline = st_strdup("");
-    char *i = query_get(r->query, "index");
-    uint64_t v;
-    *index = i && ge_parse_uint(ge_sv_cstr(i), SIZE_MAX, &v) ? (size_t)v : SIZE_MAX;
-    free(i);
-    *rel = query_get(r->query, "path");
-    if (!*rel) *rel = st_strdup("");
-}
-
-static void io_error(ge_ds *d, int e) { st_ds_printf(d, "%s (os error %d)", strerror(e), e); }
-
-/* Les erreurs système de st_records portent le texte de strerror seul : on y ajoute « (os error
- * N) » comme l'affichage de std::io::Error (même texte, même numéro). */
-static void rust_io_text(ge_ds *e)
-{
-    if (!e->s) return;
-    for (int k = 1; k < 134; k++) {
-        char t[256]; /* strerror_r (XSI) : aucun tampon alloué par la libc pour un code inconnu */
-        if (strerror_r(k, t, sizeof t) != 0) continue;
-        size_t n = strlen(t);
-        if (e->len >= n && strcmp(e->s + e->len - n, t) == 0 && (e->len == n || e->s[e->len - n - 2] == ':')) {
-            st_ds_printf(e, " (os error %d)", k);
-            return;
-        }
-    }
-}
-
-static void records_file(ctx_t *c, st_resp *out)
-{
-    char *pipeline, *rel;
-    size_t index;
-    rec_query(c->r, &pipeline, &index, &rel);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    if (!pipeline || !rel || !strchr(rel, '/')) {
-        err(out, 400, "bad_path", "chemin AAAAMMJJ/fichier attendu", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, pipeline, index, rel, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (c->a->downloads >= 4) {
-        err(out, 429, "download_busy", "quatre téléchargements déjà en cours : réessayez après leur fin", true);
-    } else {
-        int fd = openat(rec.parent, rec.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        struct stat sb;
-        if (fd < 0) {
-            ge_ds m = {0};
-            io_error(&m, errno);
-            err(out, 404, "not_found", m.s, false);
-            ge_ds_free(&m);
-        } else if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode)) {
-            close(fd);
-            err(out, 404, "not_found", "fichier d'enregistrement non ordinaire", false);
-        } else {
-            const char *base = strrchr(rec.name, '/');
-            base = base ? base + 1 : rec.name;
-            char len[32];
-            snprintf(len, sizeof len, "%llu", (unsigned long long)sb.st_size);
-            ge_ds disp = {0};
-            st_ds_printf(&disp, "attachment; filename=\"%s\"", base);
-            out->status = 200;
-            hdr(out, "content-type", "application/octet-stream");
-            hdr(out, "content-length", len);
-            hdr(out, "content-disposition", disp.s ? disp.s : "");
-            hdr(out, "cache-control", "no-store");
-            ge_ds_free(&disp);
-            out->fd_plus1 = fd + 1;
-            out->fd_len = (uint64_t)sb.st_size;
-            out->slot = true;
-        }
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(pipeline);
-    free(rel);
-}
-
-/* JSON de `ObsReport` (ordre des champs de la structure, comme `Json(rep)`). */
-static void gs(ge_ds *d, const ge_string *s)
-{
-    sj *v = sj_strn(s->s ? s->s : "", s->len);
-    sj_write(d, v);
-    sj_free(v);
-}
-
-static void obs_report_json(ge_ds *d, const ge_obs_report *r)
-{
-    ge_ds_cat(d, "{\"version\":");
-    gs(d, &r->version);
-    ge_ds_cat(d, ",\"marker\":");
-    gs(d, &r->marker);
-    ge_ds_cat(d, ",\"receiver\":");
-    gs(d, &r->receiver);
-    ge_ds_cat(d, ",\"antenna\":");
-    gs(d, &r->antenna);
-    st_ds_printf(d, ",\"epochs\":%zu,\"first\":", r->epochs);
-    if (r->has_first)
-        gs(d, &r->first);
-    else
-        ge_ds_cat(d, "null");
-    ge_ds_cat(d, ",\"last\":");
-    if (r->has_last)
-        gs(d, &r->last);
-    else
-        ge_ds_cat(d, "null");
-    ge_ds_cat(d, ",\"interval_s\":");
-    sj *f = r->has_interval ? sj_f64(r->interval_s) : sj_null();
-    sj_write(d, f);
-    sj_free(f);
-    st_ds_printf(d, ",\"gaps\":%zu,\"missing_epochs\":%zu,\"systems\":[", r->gaps, r->missing_epochs);
-    for (size_t i = 0; i < r->n_systems; i++) {
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_ch(d, '"');
-        ge_ds_cp(d, r->obs_types[i].sys);
-        ge_ds_ch(d, '"');
-    }
-    ge_ds_cat(d, "],\"obs_types\":{");
-    for (size_t i = 0; i < r->n_systems; i++) {
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_ch(d, '"');
-        ge_ds_cp(d, r->obs_types[i].sys);
-        ge_ds_cat(d, "\":[");
-        for (size_t j = 0; j < r->obs_types[i].n_types; j++) {
-            if (j) ge_ds_ch(d, ',');
-            gs(d, &r->obs_types[i].types[j]);
-        }
-        ge_ds_ch(d, ']');
-    }
-    st_ds_printf(d, "},\"errors\":%zu,\"warnings\":%zu,\"findings\":[", r->errors, r->warnings);
-    for (size_t i = 0; i < r->n_findings; i++) {
-        if (i) ge_ds_ch(d, ',');
-        st_ds_printf(d, "{\"level\":\"%s\",\"line\":%zu,\"message\":",
-                     r->findings[i].level == GE_LEVEL_ERROR ? "error" : "warning", r->findings[i].line);
-        gs(d, &r->findings[i].message);
-        ge_ds_ch(d, '}');
-    }
-    ge_ds_cat(d, "],\"sats\":[");
-    for (size_t i = 0; i < r->n_sats; i++) {
-        const ge_sat_report *s = &r->sats[i];
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_cat(d, "{\"sat\":");
-        gs(d, &s->sat);
-        st_ds_printf(d, ",\"epochs\":%zu,\"presence\":", s->epochs);
-        sj *p = sj_f64(s->presence);
-        sj_write(d, p);
-        sj_free(p);
-        ge_ds_cat(d, ",\"obs\":{");
-        for (size_t j = 0; j < s->n_obs; j++) {
-            if (j) ge_ds_ch(d, ',');
-            gs(d, &s->obs[j].type);
-            st_ds_printf(d, ":%zu", s->obs[j].count);
-        }
-        st_ds_printf(d, "},\"slips\":%zu}", s->slips);
-    }
-    st_ds_printf(d, "],\"conform\":%s}", r->conform ? "true" : "false");
-}
-
-/* Contrôle d'un fichier RINEX : dans un fil à part, un seul à la fois, les autres en file. Il peut
- * prendre plus d'une seconde et tenir des dizaines de Mo ; dans la boucle, il arrêterait les corrections. */
-#define QC_FILE_MAX 6u
-#define QC_PILE ((size_t)1 << 20)
-
-struct st_qc {
-    st_api *a;
-    st_later *l; /* nullptr : client parti */
-    st_record rec;
-    st_resp r;
-    pthread_t th;
-    bool lance;
-    int tube[2];
-    struct event *ev;
-    st_qc *next;
-};
-
-static void qc_free(void *arg)
-{
-    st_qc *j = arg;
-    if (j->ev) event_free(j->ev);
-    for (int k = 0; k < 2; k++)
-        if (j->tube[k] >= 0) close(j->tube[k]);
-    st_record_close(&j->rec);
-    st_resp_free(&j->r);
-    free(j);
-}
-
-static void *qc_fil(void *arg)
-{
-    st_qc *j = arg;
-    st_resp *out = &j->r;
-    ge_ds text = {0}, e = {0};
-    ge_obs_report rep = {0};
-    if (st_records_check_text(j->rec.parent, j->rec.name, &text, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 422, "unreadable", e.s ? e.s : "", false);
-    } else if (st_rinex_controle(j->rec.name, text.s ? text.s : "", text.len, &rep) != GC_OK) {
-        err(out, 500, "internal", "contrôle interrompu", false);
-    } else {
-        out->status = 200;
-        hdr(out, "content-type", "application/json");
-        obs_report_json(&out->body, &rep);
-        hdr(out, "cache-control", "no-store");
-        ge_obs_report_free(&rep);
-    }
-    ge_ds_free(&text);
-    ge_ds_free(&e);
-    ssize_t w;
-    do w = write(j->tube[1], "x", 1);
-    while (w < 0 && errno == EINTR);
-    return nullptr;
-}
-
-static void qc_suivant(st_api *a);
-
-static void qc_retire(st_qc *j)
-{
-    for (st_qc **p = &j->a->qc; *p; p = &(*p)->next)
-        if (*p == j) {
-            *p = j->next;
-            return;
-        }
-}
-
-static void qc_fin(evutil_socket_t fd, short what, void *arg)
-{
-    (void)fd;
-    (void)what;
-    st_qc *j = arg;
-    st_api *a = j->a;
-    pthread_join(j->th, nullptr);
-    qc_retire(j);
-    if (j->l) st_later_reply(j->l, &j->r);
-    qc_free(j);
-    qc_suivant(a);
-}
-
-static bool qc_lance(st_qc *j)
-{
-    if (pipe(j->tube) != 0) return false;
-    for (int k = 0; k < 2; k++) (void)fcntl(j->tube[k], F_SETFD, FD_CLOEXEC);
-    j->ev = event_new(j->a->base, j->tube[0], EV_READ, qc_fin, j);
-    if (!j->ev || event_add(j->ev, nullptr) != 0) return false;
-    pthread_attr_t at;
-    if (pthread_attr_init(&at) != 0) return false;
-    j->lance = pthread_attr_setstacksize(&at, QC_PILE) == 0 && pthread_create(&j->th, &at, qc_fil, j) == 0;
-    pthread_attr_destroy(&at);
-    return j->lance;
-}
-
-/* Lance le premier de la file s'il ne l'est pas. */
-static void qc_suivant(st_api *a)
-{
-    while (a->qc && !a->qc->lance && !qc_lance(a->qc)) {
-        st_qc *j = a->qc;
-        a->qc = j->next;
-        err(&j->r, 500, "internal", "contrôle interrompu", true);
-        if (j->l) st_later_reply(j->l, &j->r);
-        qc_free(j);
-    }
-}
-
-static void qc_parti(void *arg)
-{
-    st_qc *j = arg;
-    st_later *l = j->l;
-    j->l = nullptr;
-    st_resp r = {0};
-    st_later_reply(l, &r);
-    if (j->lance) return; /* le fil finit, son résultat est jeté */
-    qc_retire(j);
-    qc_free(j);
-}
-
-static void qc_later(st_later *l, void *arg)
-{
-    st_qc *j = arg;
-    st_api *a = j->a;
-    size_t n = 0;
-    st_qc **p = &a->qc;
-    for (; *p; p = &(*p)->next) n++;
-    if (n >= QC_FILE_MAX) {
-        err(&j->r, 429, "check_busy", "des contrôles de fichiers sont déjà en attente : réessayez après leur fin", true);
-        st_later_reply(l, &j->r);
-        qc_free(j);
-        return;
-    }
-    j->l = l;
-    *p = j;
-    st_later_on_gone(l, qc_parti, j);
-    qc_suivant(a);
-}
-
-static void records_check(ctx_t *c, st_resp *out)
-{
-    char *pipeline, *rel;
-    size_t index;
-    rec_query(c->r, &pipeline, &index, &rel);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    st_qc *j = nullptr;
-    if (!pipeline || !rel || !strchr(rel, '/')) {
-        err(out, 400, "bad_path", "chemin AAAAMMJJ/fichier attendu", false);
-    } else if (!strstr(rel, "_MO.")) {
-        err(out, 400, "not_observation", "contrôle prévu pour les fichiers d'observations (…_MO.rnx)", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, pipeline, index, rel, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (!(j = calloc(1, sizeof *j))) {
-        err(out, 500, "internal", "mémoire épuisée", true);
-    } else {
-        *j = (st_qc){.a = c->a, .rec = rec, .tube = {-1, -1}};
-        rec = (st_record){-1, nullptr};
-        out->later = qc_later;
-        out->later_arg = j;
-        out->later_free = qc_free;
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(pipeline);
-    free(rel);
-}
-
-static void records_delete(ctx_t *c, st_resp *out)
-{
-    static const sf_field F[] = {{"pipeline", SF_STRING, false}, {"index", SF_USIZE, false}, {"path", SF_STRING, false}};
-    sf_value b[3];
-    if (!json_extract(c->r, "RecordsDelete", F, 3, b, out)) return;
-    const char *pipeline = b[0].s, *rel = b[2].s;
-    size_t pn = b[0].sn, rn = b[2].sn;
-    uint64_t index = b[1].u;
-    if (need_login(c, out)) {
-        st_serde_values_free(b, 3);
-        return;
-    }
-    char *p = st_strndup(pipeline, pn), *r = st_strndup(rel, rn);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    uint64_t freed = 0;
-    if (!p || !r) {
-        err(out, 500, "internal", "mémoire épuisée", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, p, (size_t)index, r, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (st_records_in_progress(r, st_now_ms() / 1000)) {
-        err(out, 409, "recording_in_progress",
-            "enregistrement en cours : le jour (UTC) et le fichier en cours d'écriture ne se suppriment pas", false);
-    } else if (st_records_delete(rec.parent, rec.name, &freed, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 409, "delete_failed", e.s ? e.s : "", false);
-    } else {
-        fprintf(stderr, "enregistrement supprimé depuis la page : chaîne %s, %s (%llu octets)\n", p, r,
-                (unsigned long long)freed);
-        sj *o = sj_obj();
-        if (o && sj_set(o, "deleted", sj_str(r)) && sj_set(o, "bytes", sj_u64(freed)))
-            json_resp(out, 200, o);
-        else
-            sj_free(o);
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(p);
-    free(r);
-    st_serde_values_free(b, 3);
 }
 
 /* ---- Périphériques série (devices.rs, hotplug::present_in, model_hint) -------------------- */
@@ -3242,6 +2866,12 @@ static void vigie_24h(ctx_t *c, st_resp *out);
 static void vigie_identity(ctx_t *c, st_resp *out);
 static void vigie_place_carte(ctx_t *c, st_resp *out);
 static void masquer_demarrage(ctx_t *c, st_resp *out);
+/* Enregistrements : st_api_records.inc, et l'état des envois et la purge dans st_api_vigie.inc. */
+static void records_list(ctx_t *c, st_resp *out);
+static void records_file(ctx_t *c, st_resp *out);
+static void records_check(ctx_t *c, st_resp *out);
+static void records_delete(ctx_t *c, st_resp *out);
+static void disques_free(st_api *a);
 static void records_push(ctx_t *c, st_resp *out);
 static void outputs_reconnect(ctx_t *c, st_resp *out);
 static void backup_list(ctx_t *c, st_resp *out);
@@ -3595,13 +3225,6 @@ static bool headers_ok(struct evkeyvalq *h)
 }
 
 /* Fin d'un téléchargement : fichier envoyé en entier, ou connexion fermée avant (client parti). */
-static void download_done(struct evhttp_connection *con, void *arg)
-{
-    (void)con;
-    st_api *a = arg;
-    if (a->downloads) a->downloads--;
-}
-
 /* Réponse différée par `st_resp.later` (points 4 et 5) : la structure `st_later` est commune
  * avec les réponses différées de l'appairage (station-appairage/src/st_api_apply.inc). */
 
@@ -3752,10 +3375,11 @@ static void send_out(st_api *a, struct evhttp_request *req, struct evhttp_connec
 /* Envoi d'une réponse construite (directe ou différée). */
 static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
 {
+    (void)a;
     st_resp out = *outp;
     struct evkeyvalq *oh = evhttp_request_get_output_headers(req);
     for (size_t i = 0; i < out.nh; i++) evhttp_add_header(oh, out.h[i].name, out.h[i].value);
-    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !out.fd_plus1 && out.status != 304) {
+    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !evhttp_find_header(oh, "content-length") && out.status != 304) {
         /* hyper annonce la longueur du corps qu'aurait eu GET */
         char n[32];
         snprintf(n, sizeof n, "%zu", out.web_head_size ? out.web_head_size : out.body.len);
@@ -3763,18 +3387,8 @@ static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
     }
     struct evbuffer *b = evbuffer_new();
     if (b && out.body.len) evbuffer_add(b, out.body.s, out.body.len);
-    if (out.slot) {
-        struct evhttp_connection *con = evhttp_request_get_connection(req);
-        a->downloads++;
-        st_cnx_fin(con, download_done, a);
-    }
-    if (b && out.fd_plus1 && evhttp_request_get_command(req) != EVHTTP_REQ_HEAD) {
-        /* le tampon prend le descripteur (fermé après l'envoi) */
-        if (evbuffer_add_file(b, out.fd_plus1 - 1, 0, (ev_off_t)out.fd_len) == 0) out.fd_plus1 = 0;
-    }
     evhttp_send_reply(req, out.status, st_http_reason(out.status), b);
     if (b) evbuffer_free(b);
-    outp->fd_plus1 = out.fd_plus1;
 }
 
 /* Dossier de station.toml (possédé). */
@@ -4046,12 +3660,7 @@ void st_api_free(st_api *a)
     sj_free(a->pair_book);
     free(a->pair_dir);
     flow_free(a->flow);
-    while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
-        st_qc *j = a->qc;
-        a->qc = j->next;
-        if (j->lance) pthread_join(j->th, nullptr);
-        qc_free(j);
-    }
+    disques_free(a);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a->rx);
     if (a->mon_timer) event_free(a->mon_timer);
@@ -4079,6 +3688,7 @@ void st_api_free(st_api *a)
  * et envoi que l'API de la station en service. */
 #include "st_api_caster.inc"
 #include "../../station-cli/src/st_api_rx.inc"
+#include "st_api_records.inc"
 #include "st_api_vigie.inc"
 #include "../../station-antennes/src/st_api_antennes.inc"
 #include "../../station-osnma/src/st_api_osnma.inc"

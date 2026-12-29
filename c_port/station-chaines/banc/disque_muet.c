@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Disque qui ne répond plus, pour les essais (LD_PRELOAD) : tant que le fichier DISQUE_MUET existe, chaque accès à l'un
  * des dossiers qu'il nomme (un par ligne) attend, sans erreur, comme un disque débranché ou un disque réseau perdu.
+ * L'essai tient ce fichier sous verrou (flock) : l'attente se fait dans le noyau, sans temps de processeur.
  * DISQUE_PRINCIPAL : fichier où s'inscrivent les accès faits par le fil principal à un dossier de DISQUE_DOSSIERS
  * (séparés par « : »), bloqué ou non. */
 #define _GNU_SOURCE
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/sendfile.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -81,8 +83,11 @@ static void acces(const char *quoi, int dir, const char *nom)
         syscall(SYS_write, fd, l, n);
         syscall(SYS_close, fd);
     }
-    for (char b[4096]; muet && lire_fichier(muet, b, sizeof b) >= 0 && dans(b, '\n', p);)
-        syscall(SYS_nanosleep, &(struct timespec){0, 20000000}, nullptr);
+    for (char b[4096]; muet && lire_fichier(muet, b, sizeof b) >= 0 && dans(b, '\n', p);) {
+        long fd = syscall(SYS_openat, AT_FDCWD, muet, O_RDONLY | O_CLOEXEC);
+        syscall(SYS_flock, fd, LOCK_SH);
+        syscall(SYS_close, fd);
+    }
     errno = garde;
 }
 
