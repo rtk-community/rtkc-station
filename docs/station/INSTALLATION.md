@@ -350,6 +350,17 @@ disque externe monté au même endroit s'utilise sans question. Pour enregistrer
 **Système › Disques et données › Enregistrer sur le disque du système**. La Station retient le disque de chaque dossier dans
 `enregistrements-disques.json`. À la première mise en marche, elle se fie aux montages prévus dans `/etc/fstab`.
 
+Pour installer un tel disque, une seule marche à suivre : le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
+remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-station` et `/var/lib/rtkc-station`.
+
+```bash
+sudo mkdir -p /var/lib/rtkc-station/enregistrements
+echo 'UUID=<identifiant du disque> /var/lib/rtkc-station/enregistrements ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mount /var/lib/rtkc-station/enregistrements
+sudo chown rtkc:rtkc /var/lib/rtkc-station/enregistrements
+sudo systemctl restart rtkc-station
+```
+
 Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
 elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
 suivante.

@@ -663,9 +663,8 @@ bool st_dg_storage_checks(const sj *inv, const st_dg_mount *m, size_t nm, const 
             for (size_t q = 0; q < nm; q++)
                 if (!strcmp(m[q].mount, mp)) {
                     if (m[q].rw_super && !m[q].rw_here) {
-                        char *x = sd_fmt("%s est en lecture seule pour la Station : le service n'a le droit d'écrire que "
-                                         "dans /etc/rtkc-station et /var/lib/rtkc-station (ReadWritePaths du "
-                                         "service systemd)",
+                        char *x = sd_fmt("%s est en lecture seule pour la Station : elle n'écrit que dans /etc/rtkc-station et "
+                                         "/var/lib/rtkc-station",
                                          mp);
                         T(x && sd_sv_push(&why, &nwhy, x));
                         free(x);
@@ -708,13 +707,8 @@ bool st_dg_storage_checks(const sj *inv, const st_dg_mount *m, size_t nm, const 
                     st_dg_set(&c.cause, x.s ? st_ds_take(&x) : nullptr);
                     ge_ds_free(&x);
                 }
-                T(st_dg_check_add(&c, "Système › Disques et données › Déplacement SSD : copie vérifiée puis bascule "
-                                      "(demande le contrôleur de stockage)"));
-                char *x = sd_fmt("Sinon, à la main : un dossier sur %s appartenant à rtkc, ajouté à ReadWritePaths "
-                                 "du service, puis un chemin absolu dans Réglages › Enregistrements",
-                                 mp);
-                T(x && st_dg_check_add(&c, x));
-                free(x);
+                T(st_dg_check_add(&c, "Pour enregistrer sur ce disque : le monter sur /var/lib/rtkc-station/enregistrements, avec "
+                                      "une ligne dans /etc/fstab et l'option nofail, puis donner ce dossier au compte rtkc"));
                 cpush(&cv, &c);
             }
             sd_sv_free(why, nwhy);
