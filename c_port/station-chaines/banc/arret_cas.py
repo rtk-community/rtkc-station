@@ -123,7 +123,6 @@ class Cas:
         with open(os.path.join(self.d, 'rclone'), 'w', encoding='utf-8') as f:
             f.write(RCLONE)
         os.chmod(f.name, 0o755)
-        self.tot = None
 
     # Mise en place.
     def lancer(self, cmd, **k):
@@ -331,10 +330,9 @@ class Cas:
         self.coupure()
         self.muet(False)
         self.station()
-        t = self.regler(False)
-        self.ferme(t)
+        self.ferme(self.regler(False))
         self.tout_envoye()
-        self.complet([(self.debut(), fin1 - 1), (deb2, t - 14), (deb3, fin3 - 1)], 'reprise puis coupure : rien n\'est perdu')
+        self.complet([(self.debut(), fin1 - 1), (deb2, t), (deb3, fin3 - 1)], 'reprise puis coupure : rien n\'est perdu')
 
     def cas_depot_reprise(self):
         """Arrêt puis reprise aussitôt, deux fois : aucune mesure ne manque."""
