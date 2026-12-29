@@ -151,7 +151,9 @@ bool st_pride_second_lire(const char *t, size_t n, st_pride_second *s)
         const sj *a = sj_get(o, "ecef_m");
         double r2 = 0;
         long mjd;
-        ok = champ(o, "jour", jour, sizeof jour) && sscanf(jour, "%4d-%2u-%2u", &s->annee, &s->mois, &s->jour) == 3 &&
+        ok = champ(o, "jour", jour, sizeof jour) && strlen(jour) == 10 && jour[4] == '-' && jour[7] == '-' &&
+             strspn(jour, "0123456789") == 4 && strspn(jour + 5, "0123456789") == 2 && strspn(jour + 8, "0123456789") == 2 &&
+             sscanf(jour, "%4d-%2u-%2u", &s->annee, &s->mois, &s->jour) == 3 &&
              st_pride_mjd(s->annee, s->mois, s->jour, &mjd) && champ(o, "antenne", s->antenne, sizeof s->antenne) &&
              sj_as_f64(sj_get(o, "hauteur_m"), &s->hauteur_m) && s->hauteur_m >= 0 && s->hauteur_m <= 20 &&
              sj_as_f64(sj_get(o, "debut_mjd"), &s->debut_mjd) && sj_as_f64(sj_get(o, "fin_mjd"), &s->fin_mjd) &&
@@ -179,7 +181,7 @@ st_pride_etat st_pride_relire(const char *sortie, const char *id, st_pride_secon
     int e = errno;
     close(d);
     if (fd < 0) return e == ENOENT ? ST_PRIDE_ATTENTE : ST_PRIDE_ILLISIBLE;
-    static char t[16385];
+    char t[16385];
     struct stat st;
     ssize_t n = -1;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) n = read(fd, t, sizeof t);

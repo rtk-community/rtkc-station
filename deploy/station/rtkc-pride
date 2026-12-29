@@ -129,7 +129,13 @@ prendre() {
 /table/orography_ell_1x1
 /table/sat_parameters
 LISTE
-  sans_droit git -C "$s" fetch -q --depth 1 --no-tags --filter=blob:none origin "$COMMIT" || die "téléchargement impossible depuis $DEPOT"
+  # Sans le filtre, Git avertit puis télécharge tout. Vérifier l’annonce avant toute demande d’objet.
+  local annonce
+  annonce="$(sans_droit env GIT_TRACE_PACKET=1 git -C "$s" -c protocol.version=2 ls-remote origin HEAD 2>&1)" ||
+    die "téléchargement impossible depuis $DEPOT"
+  grep -Eq '< fetch=([^ ]+ )*filter( |$)' <<<"$annonce" ||
+    die "filtre indisponible : téléchargement refusé pour exclure src/otl"
+  sans_droit git -C "$s" -c protocol.version=2 fetch -q --depth 1 --no-tags --filter=blob:none origin "$COMMIT" || die "téléchargement impossible depuis $DEPOT"
   sans_droit git -C "$s" checkout -q --detach "$COMMIT" || die "téléchargement incomplet"
   [ "$(sans_droit git -C "$s" rev-parse HEAD)" = "$COMMIT" ] || die "commit différent de celui attendu : refusé"
   # Plus aucun téléchargement tardif : le lien avec le serveur est coupé avant les contrôles.

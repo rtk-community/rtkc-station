@@ -396,6 +396,8 @@ class Banc:
                 if os.path.exists(pret):
                     break
                 time.sleep(0.1)
+            self.verifier(not os.path.exists(os.path.join(self.sortie, "resultat.json")),
+                          f"{nom} : la réponse précédente ne peut pas resservir")
             self.verifier(self.vivants("9872") == 2, f"{nom} : calcul en cours")
             d = self.commande(e)
             d.communicate(timeout=60)

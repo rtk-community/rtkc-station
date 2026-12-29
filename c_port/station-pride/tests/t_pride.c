@@ -265,6 +265,9 @@ static void essai_echange(const char *base)
     if (o) sj_write(&j, o);
     sj_free(o);
     CHECK(j.s && st_pride_second_lire(j.s, j.len, &r) && !r.err && r.ecef_m[0] == XYZ[0] && !r.gps_seul && !r.sans_maree && r.jour == 6, "résultat relu");
+    char *date = j.s ? strstr(j.s, "2026-12-06") : nullptr;
+    if (date) memcpy(date, "2026-12-6x", 10);
+    CHECK(date && !st_pride_second_lire(j.s, j.len, &r) && r.err, "date de résultat tronquée avec reste");
     ge_ds_free(&j);
 }
 

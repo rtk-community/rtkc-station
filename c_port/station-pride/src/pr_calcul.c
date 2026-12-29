@@ -467,15 +467,18 @@ static bool reponse(int sortie, const st_pride_resultat *r)
 {
     sj *o = st_pride_resultat_json(r);
     ge_ds t = {0};
-    if (o) sj_write_pretty(&t, o);
+    if (!o) return false;
+    sj_write_pretty(&t, o);
     sj_free(o);
     ge_ds_ch(&t, '\n');
     (void)unlinkat(sortie, "resultat.tmp", 0);
-    int fd = t.oom || !o ? -1 : openat(sortie, "resultat.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0640);
+    int fd = t.oom ? -1 : openat(sortie, "resultat.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0640);
     bool ok = fd >= 0 && write(fd, t.s, t.len) == (ssize_t)t.len && fsync(fd) == 0;
     if (fd >= 0 && close(fd) != 0) ok = false;
     ge_ds_free(&t);
-    return ok && renameat(sortie, "resultat.tmp", sortie, "resultat.json") == 0;
+    if (ok && renameat(sortie, "resultat.tmp", sortie, "resultat.json") == 0) return true;
+    (void)unlinkat(sortie, "resultat.tmp", 0);
+    return false;
 }
 
 void st_pride_calculer(const char *moteur, const char *entree, const char *sortie, st_pride_resultat *r)
@@ -488,6 +491,13 @@ void st_pride_calculer(const char *moteur, const char *entree, const char *sorti
     }
     if (flock(s, LOCK_EX | LOCK_NB) != 0) {
         r->err = ST_PRIDE_OCCUPE; /* sans toucher à la réponse de l'autre calcul */
+        close(s);
+        return;
+    }
+    /* Après le verrou seulement : même en cas d’arrêt brutal ou de manque de place,
+     * le lecteur ne doit pas prendre l’ancienne réponse pour le nouveau calcul. */
+    if (unlinkat(s, "resultat.json", 0) != 0 && errno != ENOENT) {
+        r->err = ST_PRIDE_PANNE;
         close(s);
         return;
     }

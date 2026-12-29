@@ -143,6 +143,19 @@ class Essai(unittest.TestCase):
         self.assertFalse([p for p in restes if "pride" in p], restes)
         self.assertEqual((self.racine / "etc/rtkc-station/station.toml").read_text(encoding="utf-8"), "garde = 1\n")
 
+    def test_32_bits(self):
+        self.faux("uname", "echo armv7l")
+        self.refuse("64 bits", "installer", "--oui")
+        self.rien()
+
+    def test_telechargement_interrompu(self):
+        d = self.installe()
+        avant = (d / "EMPREINTES").read_bytes()
+        self.depot.rename(self.base / "depot-interrompu")
+        self.refuse("téléchargement impossible", "installer", "--oui")
+        self.assertEqual((d / "EMPREINTES").read_bytes(), avant)
+        self.assertEqual([p.name for p in (self.racine / "opt").iterdir()], ["pride-pppar"])
+
     def test_sans_accord(self):
         self.refuse("abandon", "installer")
         self.rien()
@@ -164,7 +177,7 @@ class Essai(unittest.TestCase):
     def test_fichiers_interdits(self):
         # Un serveur qui ignore le filtre enverrait tout : l'installation s'arrête.
         git(self.depot, "config", "uploadpack.allowFilter", "false")
-        self.refuse("src/otl a été téléchargé", "installer", "--oui")
+        self.refuse("filtre indisponible.*src/otl", "installer", "--oui")
         self.rien()
 
     def test_sources_changees(self):
