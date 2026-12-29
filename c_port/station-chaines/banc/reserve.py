@@ -17,7 +17,11 @@ Puis les enregistrements sont réglés sur un second disque, démonté en marche
 même après un redémarrage ; la diffusion continue ; il revient, ils reprennent seuls ; et l'accord donné par la page
 suffit pour enregistrer sur la carte.
 
-Code de sortie : 0 si tout est conforme, 1 sinon. Durée : sept minutes environ."""
+Enfin les enregistrements sont déplacés sur un second disque par un montage lié, avec un /etc/fstab propre à l'essai et une
+Station dans son propre espace de montage, comme un service : disque absent à la première mise en marche, montage lié
+réussi vers un dossier vide de la carte, disque monté ensuite, perdu en marche, puis remonté.
+
+Code de sortie : 0 si tout est conforme, 1 sinon. Durée : neuf minutes environ."""
 import argparse
 import json
 import os
@@ -101,7 +105,7 @@ def main():
     a.add_argument('--faux-recepteur', required=True)
     a.add_argument('--ext4', type=int, metavar='MIO', help='disque ext4 en boucle de cette taille, et Station lancée par un compte sans '
                    'privilège : demande le vrai root, avec « unshare -nm »')
-    a.add_argument('--partie', choices=('place', 'disque'), help='une seule des deux parties')
+    a.add_argument('--partie', choices=('place', 'disque', 'lie'), help='une seule des trois parties')
     o = a.parse_args()
     dossier, procs, ecarts = tempfile.mkdtemp(prefix='reserve-'), [], []
     image, compte = dossier + '.img', None
@@ -212,7 +216,7 @@ def main():
             a, t = octets(ou), time.monotonic()
             time.sleep(5)
             return (octets(ou) - a) / (time.monotonic() - t) * 10
-        if o.partie != 'disque':
+        if o.partie in (None, 'place'):
             for quoi, brut, rinex in (('RTCM brut seul', 24, 0), ('RINEX seul', 0, 24), ('RTCM brut et RINEX', 16, 8)):
                 configurer(brut, rinex)
                 shutil.rmtree(os.path.join(dossier, 'e'), ignore_errors=True)
@@ -275,7 +279,7 @@ def main():
             station.send_signal(signal.SIGTERM)
             controle(station.wait(60) == 0, 'arrêt propre pendant la pause')
 
-        if o.partie != 'place':
+        if o.partie in (None, 'disque'):
             # ---- Second disque : « externe », monté sur « usb ».
             for nom in ('machine', 'suite'):
                 if os.path.exists(os.path.join(dossier, nom)):
@@ -322,6 +326,111 @@ def main():
                      'accord donné : enregistrement sur la carte')
             station.send_signal(signal.SIGTERM)
             controle(station.wait(60) == 0, 'arrêt propre')
+            subprocess.run(['umount', '-l', externe], check=True)
+
+        if o.partie in (None, 'lie'):
+            # ---- Montage lié : « ssd » porte le second disque, dont un dossier est monté sur « lie » (enregistrements).
+            for nom in ('machine', 'suite', 'enregistrements-disques.json'):
+                if os.path.exists(os.path.join(dossier, nom)):
+                    os.unlink(os.path.join(dossier, nom))
+            second, ssd, lie = (os.path.join(dossier, x) for x in ('second', 'ssd', 'lie'))
+            source, table = os.path.join(ssd, 'st', 'enregistrements'), os.path.join(dossier, 'fstab')
+            for x in (second, ssd, lie):
+                os.mkdir(x)
+            os.chmod(lie, 0o755 if compte else 0o555)  # interdit au service : à root, ou sans droit d'écriture
+            subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={2 * DISQUE}', 'tmpfs', second], check=True)
+            v = os.statvfs(second)
+            attendue = (v.f_blocks - v.f_bfree + v.f_bavail) * v.f_frsize // 20
+            # Trois jours déjà là, un million d'octets chacun : le débit se lit dès le départ.
+            for k in range(1, 4):
+                jour = os.path.join(second, 'st/enregistrements/brut0', time.strftime('%Y%m%d', time.gmtime(time.time() - k * 86400)))
+                os.makedirs(jour)
+                with open(os.path.join(jour, '00.rtcm3'), 'wb') as f:
+                    f.write(bytes(MO))
+            for r, dd, ff in os.walk(second) if compte else ():
+                for x in [r] + [os.path.join(r, y) for y in ff]:
+                    os.chown(x, compte, compte)
+            with open(table, 'w', encoding='utf-8') as f:
+                f.write(f'UUID=0 {ssd} tmpfs nofail 0 2\n{source} {lie} none bind,nofail,x-systemd.before=rtkc-station.service 0 0\n')
+            subprocess.run(['mount', '--bind', table, '/etc/fstab'], check=True)
+            subprocess.run(['mount', '--make-shared', dossier], check=True)
+
+            def service():
+                """Comme un service : son espace de montage suit celui de la machine, et il n'a aucun privilège."""
+                droits = ['--reuid', str(compte), '--regid', str(compte), '--clear-groups'] if compte else []
+                p = subprocess.Popen(['unshare', '-m', '--propagation', 'slave', 'sh', '-c', 'mount --rbind "$0" "$0" && cd "$0" && exec setpriv "$@"',
+                                      dossier, *droits, '--bounding-set', '-all', '--inh-caps', '-all', os.path.abspath(o.station),
+                                      '--config', chemin], stdout=subprocess.DEVNULL, stderr=journal,
+                                     env=dict(os.environ, ST_HORLOGE_ETAT='synchro'))
+                procs.append(p)
+                suivi.oublier()
+                return p
+
+            def monter(ici, la):
+                subprocess.run(['mount', '--bind', ici, la], check=True)
+
+            def demonter(*x):
+                for y in x:
+                    subprocess.run(['umount', '-l', y], check=True)
+            configurer(8, 4, 'lie')
+            station = service()
+            controle(bool(attendre(lambda: suivi.vu and en_pause(ABSENT), 40)), 'montage lié, disque absent à la première mise en marche : pause, motif clair')
+            time.sleep(15)
+            suivi.relever()
+            time.sleep(10)
+            controle(not os.listdir(lie) and station.poll() is None and suivi.relever()[1] < 3,
+                     'disque absent : rien sur la carte, diffusion sans trou, Station toujours en marche')
+            # Le dossier source existe aussi sur la carte : le montage lié réussit, et mène à la carte.
+            os.makedirs(source)
+            for x in (os.path.dirname(source), source) if compte else ():
+                os.chown(x, compte, compte)
+            monter(source, lie)
+            time.sleep(25)
+            controle(en_pause(ABSENT) and not os.listdir(source), 'montage lié vers un dossier vide de la carte : toujours en pause, rien d\'écrit')
+            station.send_signal(signal.SIGTERM)
+            controle(station.wait(60) == 0, 'arrêt propre, disque absent')
+            if os.path.exists(os.path.join(dossier, 'enregistrements-disques.json')):
+                os.unlink(os.path.join(dossier, 'enregistrements-disques.json'))
+            station = service()
+            controle(bool(attendre(lambda: suivi.vu and en_pause(ABSENT), 40)), 'même piège au démarrage, rien de noté : pause')
+            time.sleep(15)
+            controle(not os.listdir(source), 'même piège au démarrage : rien d\'écrit')
+            demonter(lie)
+            # Le disque arrive, monté par la machine pendant que la Station tourne.
+            avant = octets('second')
+            monter(second, ssd)
+            monter(source, lie)
+            controle(bool(attendre(lambda: en_marche() and octets('second') > avant + 20 * 1000, 60)), 'disque monté en marche : les enregistrements reprennent seuls, dessus')
+
+            def place():
+                p = lire('/api/vigie').get('place') or {}
+                return p if p.get('etat') == 'bien' and p.get('par_jour') else None
+            station.send_signal(signal.SIGTERM)
+            station.wait(60)
+            configurer(1, 0, 'lie')  # celui qui a déjà des jours complets
+            station = service()
+            p = attendre(place, 60) or {}
+            controle(abs(p.get('reserve', 0) - attendue) < 1000 and abs(p.get('libre', 0) - libre(second)) < 3 * MO, f'place et réserve du disque où l\'on écrit ({p})')
+            controle(p.get('par_jour') == MO and 60 <= (p.get('jours_possibles') or 0) <= 110, 'débit et jours possibles de ce disque')
+            station.send_signal(signal.SIGTERM)
+            station.wait(60)
+            configurer(8, 4, 'lie')
+            station = service()
+            controle(all(not n['systeme'] for n in json.load(open(os.path.join(dossier, 'enregistrements-disques.json'), encoding='utf-8')).values()),
+                     'noté sur un autre disque que celui du système')
+            controle(bool(attendre(en_marche, 40)), 'redémarrage avec le disque : enregistrements en marche')
+            time.sleep(12)
+            suivi.relever()
+            demonter(lie, ssd)
+            controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'disque perdu en marche : pause, motif clair')
+            time.sleep(12)
+            controle(not os.listdir(lie) and not os.listdir(source) and suivi.relever()[1] < 3, 'disque perdu : rien sur la carte, diffusion sans trou')
+            avant = octets('second')
+            monter(second, ssd)
+            monter(source, lie)
+            controle(bool(attendre(lambda: en_marche() and octets('second') > avant + 20 * 1000, 60)), 'disque remonté : reprise seule, dessus')
+            station.send_signal(signal.SIGTERM)
+            controle(station.wait(60) == 0, 'arrêt propre')
         suivi.fini = True
         suivi.join(5)
     finally:
@@ -336,7 +445,9 @@ def main():
         if ecarts or sys.exc_info()[0]:
             journal.seek(0)
             print(b''.join(journal.readlines()[-30:]).decode('utf-8', 'replace'))
-        for m in ('usb', 'externe', ''):
+        if o.partie in (None, 'lie'):
+            subprocess.run(['umount', '-l', '/etc/fstab'], check=False, stderr=subprocess.DEVNULL)
+        for m in ('lie', 'ssd', 'second', 'usb', 'externe', ''):
             if os.path.ismount(os.path.join(dossier, m)):
                 subprocess.run(['umount', '-l', os.path.join(dossier, m)], check=False)
         os.rmdir(dossier)

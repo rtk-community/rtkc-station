@@ -869,6 +869,22 @@ static void jours(st_config *cfg, const char *ici)
     st_place_free(p);
     vider("a1");
     s1[0].keep_days = s1[1].keep_days = 0;
+    /* Dossier déjà plein de sa durée de conservation : chaque jour rend la place du suivant. */
+    vider("a1");
+    s1[0].keep_days = 10;
+    for (unsigned k = 17; k <= 26; k++) {
+        snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+        ecrire("a1", jour, "00.rtcm3", 100);
+    }
+    d.autres[0] = 97500;
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    st_place_lire(p, &e);
+    CHECK(!n && e.debit_connu && e.par_jour == 100 && e.restants == ST_PLACE_JOURS_MAX);
+    st_place_free(p);
+    s1[0].keep_days = 30;
+    vider("a1");
 }
 
 /* Deux enregistrements dans le même dossier, sous un seul nom ou deux ; dossier qui est un lien. */
@@ -899,7 +915,34 @@ static void meme_dossier(st_config *cfg, const char *ici)
         st_place_free(p);
         s1[0].enabled = s1[1].enabled = true;
     }
+    /* Deux jours à effacer, dans un dossier partagé : lus une fois, pas deux. */
+    char partage[] = "a1";
+    s1[1].dir = partage;
+    vider("a1");
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    ecrire("a1", "20261202", "00.rtcm3", 20);
+    d.autres[0] = 940;
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 10});
+    if (!p) abort();
+    size_t n = passe(p, MIDI, 0, 95, true);
+    st_place_lire(p, &e);
+    CHECK(!n && e.prevu.jours == 2 && e.prevu.octets == 40 && !strcmp(e.prevu.dernier, "20261202"));
+    st_place_free(p);
     s1[1].dir = avant;
+    /* Heure pas sûre : les deux jours les plus récents restent. Fichier qui a un second nom : l'effacer ne rendrait rien. */
+    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 10});
+    if (!p) abort();
+    n = passe(p, MIDI, 0, 95, false) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, false);
+    CHECK(!n && la("a1", "20261201") && la("a1", "20261202"));
+    st_place_free(p);
+    vider("a1/" ST_PLACE_MARQUE);
+    CHECK(link("a1/20261201/00.rtcm3", "second-nom") == 0);
+    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 10});
+    if (!p) abort();
+    n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+    CHECK(!n && la("a1", "20261201"));
+    st_place_free(p);
+    (void)unlink("second-nom");
     /* Lien : rien n'est effacé, ni écrit derrière lui, et le motif est juste. */
     vider("a1");
     vider("a2");
@@ -907,15 +950,27 @@ static void meme_dossier(st_config *cfg, const char *ici)
     CHECK(symlink("a2", "a1") == 0);
     s1[1].enabled = false;
     d.autres[0] = 930;
-    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
+    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
     if (!p) abort();
-    size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, 2 * ST_PLACE_DELAI_MS, 95, true);
+    n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, 2 * ST_PLACE_DELAI_MS, 95, true);
     st_place_lire(p, &e);
     char *x = st_place_alerte(&e, &grave);
     CHECK(!n && la("a2", "20261201") && !la("a2", ST_PLACE_MARQUE) && e.lien && x && strstr(x, "lien"));
     free(x);
     st_place_free(p);
     s1[1].enabled = true;
+    /* Le même dossier, par son vrai chemin et par un lien : rien non plus. */
+    char *premier = s1[0].dir, vrai[] = "a2", lie[] = "a1";
+    d.autres[0] = 920; /* le disque simulé compte le dossier deux fois */
+    s1[0].dir = vrai;
+    s1[1].dir = lie;
+    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
+    if (!p) abort();
+    n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+    CHECK(!n && la("a2", "20261201"));
+    st_place_free(p);
+    s1[0].dir = premier;
+    s1[1].dir = avant;
     vider("a1");
     (void)unlink("a1");
     vider("a2");
@@ -960,7 +1015,15 @@ static void gains(const st_config *cfg, const char *ici)
             char *t = st_place_alerte(&e, &grave);
             CHECK(n == 2 && e.gain == ST_PLACE_GAIN_ATTENDU && e.niveau == ST_PLACE_REMPLI && t && strstr(t, "pas encore revenue"));
             free(t);
-            if (cas == PLUS_TARD) d.retenu = 0;
+            if (cas == PLUS_TARD) {
+                /* Elle revient, puis manque de nouveau : l'effacement suit son cours, sans attendre l'heure. */
+                d.retenu = 0;
+                n += passe(p, MIDI, 24 * H + 40000, 95, true);
+                CHECK(n == 2);
+                d.autres[0] += 20;
+                n = passe(p, MIDI, 24 * H + 50000, 95, true);
+                CHECK(n == 2 && !la("a1", "20261203") && !la("a2", "20261204"));
+            }
             for (int k = 4; k < 350; k += 5) n += passe(p, MIDI, 24 * H + k * 10000, 95, true);
             st_place_lire(p, &e);
             CHECK(n == 2 && (e.gain == ST_PLACE_GAIN_NORMAL) == (cas == PLUS_TARD) && (e.niveau != ST_PLACE_REMPLI) == (cas == PLUS_TARD));
@@ -998,6 +1061,23 @@ static void gains(const st_config *cfg, const char *ici)
         }
         st_place_free(p);
     }
+    /* Un enregistrement repris pendant l'attente ne la lève pas pour son disque. */
+    disques d = {.taille = 1000, .autres = {915, 0}, .retenu = 100};
+    for (int k = 0; k < 2; k++) vider(k ? "a2" : "a1");
+    for (unsigned k = 1; k <= 5; k++) {
+        char jour[9];
+        snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+        ecrire(k == 1 ? "a1" : "a2", jour, "00.rtcm3", 10);
+    }
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
+    if (!p) abort();
+    st_place_arret(p, "nord", 0, true);
+    size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, 24 * H, 95, true);
+    CHECK(n == 2 && la("a1", "20261201"));
+    st_place_arret(p, "nord", 0, false);
+    n = passe(p, MIDI, 24 * H + 10000, 95, true) + passe(p, MIDI, 24 * H + 20000, 95, true);
+    CHECK(!n && la("a1", "20261201"));
+    st_place_free(p);
     vider("a1");
     vider("a2");
 }

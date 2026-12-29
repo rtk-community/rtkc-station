@@ -357,7 +357,7 @@ disque externe monté au même endroit s'utilise sans question. Pour enregistrer
 enregistrements en pause, même si la carte servait avant, sauf si vous avez choisi la carte par ce bouton. Ce choix s'oublie
 au retour du disque.
 
-Pour installer un tel disque, une seule marche à suivre : le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
+Pour installer un tel disque, le plus simple est de le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
 remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-station` et `/var/lib/rtkc-station`.
 
 ```bash
@@ -367,6 +367,9 @@ sudo mount /var/lib/rtkc-station/enregistrements
 sudo chown rtkc:rtkc /var/lib/rtkc-station/enregistrements
 sudo systemctl restart rtkc-station
 ```
+
+Si le disque est déjà monté ailleurs, par exemple sur `/mnt/ssd`, un montage lié convient aussi, dans `/etc/fstab` :
+`/mnt/ssd/enregistrements /var/lib/rtkc-station/enregistrements none bind,nofail,x-systemd.before=rtkc-station.service 0 0`.
 
 Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
 elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour

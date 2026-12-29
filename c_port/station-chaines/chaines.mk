@@ -15,7 +15,7 @@
 #                                 la position de la base qui l'a mesuré, secours compris
 #   make essai-place              vraie Station C seule, en 4 min : disque des enregistrements qui se remplit,
 #                                 pause ou anciens jours effacés selon le choix, diffusion jamais arrêtée
-#   make essai-reserve            vraie Station C seule, en 2 min : place gardée pour le système et la Station,
+#   make essai-reserve            vraie Station C seule, en 9 min : place gardée pour le système et la Station,
 #                                 jamais prise par les enregistrements
 #   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
 #                                 faux casters, rovers, pty)
