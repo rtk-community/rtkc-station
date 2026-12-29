@@ -405,6 +405,11 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     for (const p of ['enregistrements.html', 'enregistrements-r1.html']) {
       await ouvrir(p);
       await pr.waitForTimeout(300);
+      if (p === 'enregistrements.html') {
+        const cmd = fr.locator('#aide-depot code');
+        eq(await cmd.innerText(), 'sudo -u rtkc -H rclone config', 'téléphone : commande à copier seule');
+        ok(await cmd.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 28), 'téléphone : commande entière sur une ligne');
+      }
       ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), 'téléphone (360 px), ' + p + ' : pas de défilement horizontal');
     }
 
