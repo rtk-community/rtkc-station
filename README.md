@@ -40,7 +40,7 @@ de `station.toml` est acceptée et sans effet.
   plusieurs casters.
 - Sert les rovers du site par des **sorties locales** : caster NTRIP local, serveur TCP, port
   série (pour une radio).
-- **Enregistre** les données en RINEX et en RTCM.
+- **Enregistre** les données en RINEX et en RTCM. L'enregistrement s'arrête et se reprend sans couper la diffusion.
 - **Compare** en continu plusieurs récepteurs branchés sur la même antenne et signale un
   récepteur lu deux fois, une bande affaiblie ou des satellites manquants
   ([`docs/guides/fonction-controle-croise.md`](docs/guides/fonction-controle-croise.md)).

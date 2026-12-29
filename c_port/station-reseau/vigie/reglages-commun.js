@@ -136,6 +136,12 @@ var VR = (function () {
     if (/^premier récepteur détecté [(][^)]*[)] : chaîne base ajoutée/.test(texte)) {
       return lg === "fr" ? "Premier récepteur ajouté automatiquement" : "First receiver added automatically";
     }
+    var enr = /^sortie (rinex|file) .* de la chaîne ([^ ]+) (suspendue|reprise)$/.exec(String(texte || ""));
+    if (enr) {
+      var arret = enr[3] === "suspendue", genre = enr[1] === "rinex" ? "RINEX" : lg === "fr" ? "RTCM brut" : "raw RTCM";
+      return lg === "fr" ? "Enregistrement " + genre + " du récepteur " + enr[2] + (arret ? " arrêté" : " repris") :
+        genre + " recording of receiver " + enr[2] + (arret ? " stopped" : " resumed");
+    }
     return String(texte || "").replace(/^chaîne ([^ ]+) ajoutée/, "Récepteur $1 ajouté")
       .replace(/^chaîne ([^ ]+) (retirée|suspendue|reprise)/, function (_, id, etat) {
         return "Récepteur " + id + " " + ({ retirée: "retiré", suspendue: "suspendu", reprise: "réactivé" })[etat];
