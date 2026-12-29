@@ -5,7 +5,7 @@ const assert=require("node:assert/strict");
 const {run}=require("./test-station-vigie-avertissements.cjs");
 const copies=[{name:"derniere-bonne",date_utc:"2026-12-05T10:00:00Z",pipelines:2},{name:"station.toml.avant-reglage-x",date_utc:"2026-12-01T10:00:00Z",pipelines:1}];
 const config={mode:"derniere_bonne",reason:"reglage",file:"station.toml",line:12,date_utc:"2026-12-05T10:00:00Z",key:"<b>",detail:null,copies};
-let n=0;
+let n=0,m=0;
 const etats={
  "normal":null,
  "derniere-bonne":{config},
@@ -13,7 +13,8 @@ const etats={
  "antenne-deplacee":{config:{...config,line:5,key:"port",quarantine:[{pipeline:"toit",distance_m:900,
   old:{ecef:[4201000,168000,4780000],llh:[47.21836412,-.61294785,87.412],antenna:"TRM59800.00 NONE",antenna_height_m:null},
   "new":{ecef:[4201900,168000,4780000],llh:[47.22645123,-.61301422,88.034],antenna:"TRM59800.00 NONE",antenna_height_m:1.5}}]}},
- "tout-en-quarantaine":{config:{...config,line:5,key:"port",quarantine:[{pipeline:"toit"},{pipeline:"sud"},{pipeline:"mer"}]}},
+ "tout-en-quarantaine":{config:{...config,line:5,key:"port",quarantine:[]}},
+ "tout-sans-connexion":{config:{...config,line:5,key:null,copies:[],quarantine:[]}},
  "reparation":{config:{...config,mode:"reparation",reason:"syntaxe",date_utc:null,key:null,copies:[]}},
  "page-ailleurs":{page:{asked:"0.0.0.0:8080",open:"0.0.0.0:8081",cause:"port_pris"}}
 };
@@ -21,7 +22,9 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
  if(etats[nom])api["/api/status"].rescue=etats[nom];
  // Comme la Station : les sorties d'une chaîne en quarantaine sont arrêtées.
  const tues=((etats[nom]||{}).config||{}).quarantine||[];
- if(nom==="tout-en-quarantaine")tues.splice(0,9,...api["/api/status"].pipelines.map(x=>({pipeline:x.id})));
+ const tout=nom.startsWith("tout-"),visiteur=nom==="tout-sans-connexion";
+ if(visiteur)api["/api/status"].logged_in=false;
+ if(tout)tues.splice(0,9,...api["/api/status"].pipelines.map((x,k)=>visiteur?{pipeline:x.id}:{...etats["antenne-deplacee"].config.quarantine[0],pipeline:x.id,distance_m:900+k}));
  for(const q of tues)for(const o of api["/api/status"].pipelines.find(x=>x.id===q.pipeline).outputs)if(!["file","rinex"].includes(o.kind))Object.assign(o,{state:"disabled",clients:0});
  return async(p,scope,posts)=>{
   const fr=lg==="fr",bloc=scope.locator("main > [data-secours]");
@@ -35,15 +38,26 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
    dit("Aucune copie utilisable","No usable copy");return;}
   assert.equal(texte.includes(fr?"ne se lit pas dans le fichier":"cannot be read in the refused file"),nom==="position-illisible");
   const q=bloc.locator("[data-quarantaine]"),titre=(await bloc.locator("h2").innerText()).replace(/\u00a0/g," ");
-  if(nom==="antenne-deplacee"||nom==="tout-en-quarantaine"){
+  if(nom==="antenne-deplacee"||tout){
    // La quarantaine en titre, le fichier refusé en cause ; la carte du dessous ne renvoie pas aux sorties.
    assert(titre.endsWith(fr?"en quarantaine : aucune correction ne sort.":"in quarantine: no corrections are sent."),titre);
    dit("Cause : station.toml, ligne 5 : réglage inconnu","Cause: station.toml, line 5: unknown setting");
    const carte=(await scope.locator("section.reponse").innerText()).replace(/\u00a0/g," ");
    assert(carte.includes(fr?"en quarantaine : la position de l’antenne est à confirmer":"in quarantine: the antenna position needs confirming"),carte);
    assert(!/vérifiez ses sorties|check its outputs|Relancer la liaison|Restart the link/.test(carte),carte);
-   if(nom==="tout-en-quarantaine"){assert(carte.includes(fr?"La station ne diffuse plus.":"The station is no longer broadcasting."),carte);
-    assert(!/La station diffuse|The station is broadcasting/.test(carte),carte);assert.equal(await q.count(),0);return;}
+   if(tout){
+    assert(carte.includes(fr?"La station ne diffuse plus.":"The station is no longer broadcasting."),carte);
+    assert(!/La station diffuse|The station is broadcasting/.test(carte),carte);
+    assert(new RegExp((fr?"Débit envoyé":"Data rate sent|Rate sent|Sent rate|Data sent")+"\\s+0([.,]0+)?\\s*kb/s").test(carte),carte);
+    dit("Aucun récepteur ne diffuse.","No receiver is broadcasting.");
+    assert(!texte.includes(fr?"continuent de diffuser":"keep broadcasting"),texte);
+    assert.equal(texte.includes(fr?"Connectez-vous pour voir les positions et confirmer.":"Sign in to see the positions and confirm."),visiteur);
+    const n=api["/api/status"].pipelines.length;
+    assert.equal(await q.count(),visiteur?0:n);assert.equal(await bloc.locator("[data-garder]").count(),visiteur?0:n);
+    assert(await bloc.evaluate(e=>e.scrollWidth<=e.clientWidth));
+    if(process.env.CAPTURES)await p.screenshot({path:`${process.env.CAPTURES}/${nom}-${lg}-${p.viewportSize().width}-${m=(m||0)+1}.png`,fullPage:true});
+    return;
+   }
   }else assert(titre.startsWith("station.toml"),titre);
   assert.equal(await q.count(),nom==="antenne-deplacee"?1:0);
   if(nom==="antenne-deplacee"){

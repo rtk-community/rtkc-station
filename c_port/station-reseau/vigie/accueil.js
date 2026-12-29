@@ -482,7 +482,10 @@
       premier: !debit, bps: complet && Number.isSafeInteger(total) ? total * 1000 / ms : null };
   }
   // Dernier point des 24 h uniquement au chargement, jamais pour combler une mesure invalide.
+  // Une chaîne en quarantaine n'envoie rien : ni le dernier point des 24 h, ni ce qu'écrivent ses enregistrements.
+  var muettes = [];
   function bpsChaine(id, pts) {
+    if (muettes.indexOf(id) >= 0) { return 0; }
     if (debit && !debit.premier) { return nb(debit.parBps[id]); }
     for (var k = pts.length - 1; k >= 0; k--) { if (pts[k].chain === id && nb(pts[k].out_bps) !== null) { return pts[k].out_bps; } }
     return null;
@@ -1192,7 +1195,8 @@
     choix = selection();
     var info = function (p) { return ids.filter(function (x) { return x.id === p.id; })[0] || {}; };
     // En quarantaine, les sorties sont arrêtées par la Station : elles ne se rallument pas d'ici.
-    var coupees = chs.some(function (p) { return enQuarantaine(d, p.id); }) ? [] : sortiesCoupees(st);
+    muettes = chs.map(function (p) { return p.id; }).filter(function (id) { return enQuarantaine(d, id); });
+    var coupees = muettes.length ? [] : sortiesCoupees(st);
     var etats = chs.map(function (p) { return coupees.length || maintenance(p) ? "mut" : etatChaine(p, al); });
     var nDiff = etats.filter(function (e) { return e === "ok" || e === "warn"; }).length;
     var sansDiffusion = chs.every(function (p) { return !diffusions(p).length; });
@@ -1397,7 +1401,7 @@
     var panne = etat === "panne";
     var dispo = dispo24(pts);
     var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
-    var bps = debit.premier ? sommeDernier(chs, pts) : debit.bps;
+    var bps = debit.premier || muettes.length ? sommeDernier(chs, pts) : debit.bps;
     var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
       kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +

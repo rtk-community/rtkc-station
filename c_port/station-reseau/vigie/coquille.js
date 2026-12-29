@@ -418,6 +418,7 @@ var Vigie = (function () {
     fr: { aria: "Réglages à réparer", bonne: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". La diffusion continue."; },
       position: "Attention : la position de l'antenne ne se lit pas dans le fichier refusé. La Station diffuse celle de cette ancienne configuration. Si l'antenne a bougé, réparez les réglages avant de vous servir des corrections.",
       autres: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". Les récepteurs qui ne sont pas en quarantaine continuent de diffuser."; },
+      aucun: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". Aucun récepteur ne diffuse."; }, voir: "Connectez-vous pour voir les positions et confirmer.",
       quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " sont" : " est") + " en quarantaine : aucune correction ne sort."; }, cause: "Cause : ",
       qPosition: function (m) { return "Le fichier refusé donne une autre position, à " + m + " de celle qui était diffusée."; }, qAntenne: "Le fichier refusé donne une autre antenne ou une autre hauteur d'antenne.",
       qAvant: "Position diffusée avant", qFichier: "Position dans le fichier refusé", qHauteur: "hauteur d'antenne", qSuite: "Sa diffusion reprend quand le fichier est corrigé et accepté. Si l'antenne n'a pas bougé, confirmez l'ancienne position.",
@@ -436,6 +437,7 @@ var Vigie = (function () {
     en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
       position: "Warning: the antenna position cannot be read in the refused file. The Station is broadcasting the one from this previous configuration. If the antenna has moved, repair the settings before using the corrections.",
       autres: function (q) { return "The Station is running with its last good configuration, from " + q + ". Receivers that are not in quarantine keep broadcasting."; },
+      aucun: function (q) { return "The Station is running with its last good configuration, from " + q + ". No receiver is broadcasting."; }, voir: "Sign in to see the positions and confirm.",
       quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " are" : " is") + " in quarantine: no corrections are sent."; }, cause: "Cause: ",
       qPosition: function (m) { return "The refused file gives another position, " + m + " away from the one that was broadcast."; }, qAntenne: "The refused file gives another antenna or another antenna height.",
       qAvant: "Position broadcast before", qFichier: "Position in the refused file", qHauteur: "antenna height", qSuite: "Broadcasting resumes once the file is corrected and accepted. If the antenna has not moved, confirm the previous position.",
@@ -489,8 +491,9 @@ var Vigie = (function () {
       // Une chaîne en quarantaine passe en titre ; le fichier refusé vient dessous, comme cause.
       var q = Array.isArray(c.quarantine) ? c.quarantine : [], refus = t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") +
         (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "");
+      var toutes = (st.pipelines || []).every(function (z) { return q.some(function (y) { return y.pipeline === z.id; }); });
       h += '<h2 style="margin:0;font-size:17px">' + esc(q.length ? t.quarantaine(q.map(nomDe)) : refus) + "</h2>" + (q.length ? p(t.cause + refus) : "") +
-        (c.detail ? p(c.detail) : "") + p(c.mode !== "derniere_bonne" ? t.reparation : (q.length ? t.autres : t.bonne)(quand(c.date_utc, lg))) +
+        (c.detail ? p(c.detail) : "") + p(c.mode !== "derniere_bonne" ? t.reparation : (!q.length ? t.bonne : toutes ? t.aucun : t.autres)(quand(c.date_utc, lg))) + (q.length && !st.logged_in ? p(t.voir) : "") +
         q.map(function (y) { return quarantaine(y, st, t, lg, b, q.length > 1); }).join("") + (c.position_unread === true ? p(t.position) : "");
       var l = Array.isArray(c.copies) ? c.copies : [];
       if (!st.logged_in) { h += '<div><a href="' + esc(connexion()) + '">' + esc(t.connexion) + "</a></div>"; }
