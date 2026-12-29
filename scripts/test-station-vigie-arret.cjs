@@ -242,10 +242,10 @@ async function reglages(nav, lg) {
 // Arrêt pas encore fini : aucune page ne dit le fichier fermé, ni l'enregistrement en marche.
 async function fermeture(nav, lg) {
   const fr = lg === 'fr';
-  for (const attend of ['file', 'clock']) {
+  for (const attend of ['file', 'clock', 'space']) {
     const s = station();
     s.attend = attend; s.sortie('toit', 1).enabled = false;
-    const dit = attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
+    const dit = attend === 'space' ? (fr ? /Arrêté par vous\. Plus de place : les dernières mesures sont gardées, mais pas encore publiées/ : /Stopped by you\. No room left: the latest measurements are kept, but not published yet/) : attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
       : (fr ? /Arrêté par vous\. Les dernières mesures attendent.*heure.*Laissez la Station allumée/ : /Stopped by you\. The latest measurements are waiting.*time.*Leave the Station on/);
     let v = await ouvrir(nav, s, 'enregistrements.html', lg);
     const ligne = await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText();

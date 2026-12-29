@@ -353,6 +353,47 @@ class Cas:
                     not any(g - 1.5 < a < g + 1.5 for g in (t, t2))]
         self.verifier(len(absentes) <= 2, f'gestes rapprochés : {len(absentes)} époque(s) coupée(s), aucune autre perte')
 
+    def cas_place(self):
+        """Disque plein à l'arrêt : dit, mesures gardées, puis publiées quand la place revient, même après une relance."""
+        rinex, gros = os.path.join(self.d, 'rinex'), os.path.join(self.d, 'rinex', 'autre')
+        os.mkdir(rinex)
+        subprocess.run(['mount', '-t', 'tmpfs', '-o', 'size=40m', 'tmpfs', rinex], check=True)
+
+        def remplir():
+            f = os.open(gros, os.O_WRONLY | os.O_CREAT, 0o644)
+            try:
+                while os.write(f, b'x' * 65536):
+                    pass
+            except OSError:
+                os.close(f)
+
+        def retenu(quoi):
+            self.attendre('manque de place dit', lambda: self.sortie().get('stopping') == 'space')
+            time.sleep(12)
+            self.verifier(self.sortie()['state'] != 'disabled' and self.sortie().get('stopping') == 'space' and
+                          self.tampons() and not self.publies(), quoi + ' : pas dit fermé, mesures gardées')
+        try:
+            self.recepteur()
+            self.reglages(False)
+            self.station()
+            self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+            fin = time.time()
+            remplir()
+            t = self.regler(False)
+            retenu('arrêt disque plein')
+            self.s.send_signal(signal.SIGTERM)
+            self.verifier(self.s.wait(15) == 0, 'la Station s\'éteint sans attendre la place')
+            self.station()
+            retenu('relancée, disque toujours plein')
+            os.unlink(gros)
+            self.ferme(t, 30)
+            self.complet([(self.debut(), fin)], 'place revenue : fichier publié, complet')
+        finally:
+            if self.s and self.s.poll() is None:
+                self.s.terminate()
+                self.s.wait(15)
+            subprocess.run(['umount', '-l', rinex], check=False)
+
     def cas_reprise_pendant_calcul(self):
         """Reprise alors que l'arrêt calcule encore un gros fichier en attente : les mesures reçues sont pour la suite."""
         self.recepteur()
