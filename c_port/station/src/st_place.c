@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mntent.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include "station/st_files.h"
+#include "station/st_json.h"
 #include "station/st_rinex.h"
 #include "st_util.h"
 
@@ -25,7 +27,8 @@ typedef struct {
     size_t index;
     bool envoi; /* sortie RINEX envoyée vers un dépôt : fichiers jamais envoyés nommés à l'effacement */
     st_rinex_settings r;
-    bool pause, arret;
+    bool pause, arret, disque_absent;
+    bool note, note_systeme; /* disque noté pour ce dossier (ST_PLACE_DISQUES) */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
     uint64_t marge;  /* octets que les enregistrements peuvent encore prendre avant le passage suivant */
@@ -36,7 +39,7 @@ typedef struct {
     bool proche;
     int64_t averti; /* durée de l'avertissement (ms de marche), ST_PLACE_DELAI_MS au plus ; -1 : pas encore lue */
     int64_t vu;     /* dernier passage (horloge monotone) */
-    int64_t note;   /* dernière écriture de la marque (horloge monotone) */
+    int64_t marque; /* dernière écriture de la marque (horloge monotone) */
     bool absent;    /* illisible au dernier passage : à son retour, l'avertissement repart */
     char occupes[2][9]; /* st_place_occupe */
     bool occupe;
@@ -44,6 +47,8 @@ typedef struct {
 
 struct st_place {
     st_place_opts o;
+    sj *notes;  /* ST_PLACE_DISQUES */
+    bool notes_neuves, accepte;
     char *base; /* dossier d'état de la Station */
     dossier *v;
     size_t n;
@@ -120,6 +125,92 @@ static uint64_t reserve_de(const st_place *p, const st_place_mesure *m)
     return p->o.reserve ? p->o.reserve : st_place_reserve(m->taille, m->systeme);
 }
 
+/* ---- Disque de chaque dossier ---------------------------------------------------------------- */
+/* Dossiers et leur disque : {"<dossier>": {"disque": "<identité>", "systeme": booléen}, …}. */
+static void notes_lire(st_place *p)
+{
+    ge_ds f = {0}, t = {0};
+    st_ds_printf(&f, "%s/" ST_PLACE_DISQUES, p->base);
+    if (!f.oom && st_cf_read_secret(f.s, 65536, &t) == 0) p->notes = sj_parse(t.s ? t.s : "", t.len);
+    ge_ds_free(&f);
+    ge_ds_free(&t);
+    if (!p->notes || p->notes->kind != SJ_OBJ || sj_len(p->notes) > 256) {
+        sj_free(p->notes);
+        p->notes = sj_obj();
+    }
+    for (size_t i = 0; i < p->n; i++) {
+        const sj *o = sj_get(p->notes, p->v[i].dir);
+        p->v[i].note = o && sj_as_bool(sj_get(o, "systeme"), &p->v[i].note_systeme);
+    }
+}
+
+static void notes_ecrire(st_place *p)
+{
+    ge_ds f = {0}, t = {0};
+    st_ds_printf(&f, "%s/" ST_PLACE_DISQUES, p->base);
+    sj_write(&t, p->notes);
+    ge_ds_ch(&t, '\n');
+    /* Pas écrit (disque plein) : nouvel essai au passage suivant. */
+    if (!f.oom && !t.oom && st_cf_publish(f.s, t.s, t.len, true) == 0) p->notes_neuves = false;
+    ge_ds_free(&f);
+    ge_ds_free(&t);
+}
+
+static void noter(st_place *p, dossier *d)
+{
+    char id[24];
+    const char *deja = "";
+    size_t n = 0;
+    snprintf(id, sizeof id, "%llx", (unsigned long long)d->m.identite);
+    const sj *o = sj_get(p->notes, d->dir);
+    if (d->note && d->note_systeme == d->m.systeme && sj_as_str(sj_get(o, "disque"), &deja, &n) && n == strlen(id) && !memcmp(deja, id, n))
+        return;
+    sj *x = sj_obj();
+    if (x && sj_set(x, "disque", sj_str(id)) && sj_set(x, "systeme", sj_bool(d->m.systeme))) {
+        if (sj_set(p->notes, d->dir, x)) p->notes_neuves = true;
+    } else {
+        sj_free(x);
+    }
+    pthread_mutex_lock(&p->verrou);
+    d->note = true;
+    d->note_systeme = d->m.systeme;
+    pthread_mutex_unlock(&p->verrou);
+}
+
+static bool monte(const char *table, const char *dir, bool prefixe, char point[4096])
+{
+    FILE *f = setmntent(table, "r");
+    if (!f) return false;
+    struct mntent e;
+    char b[8192];
+    bool oui = false;
+    while (!oui && getmntent_r(f, &e, b, sizeof b)) {
+        size_t n = strlen(e.mnt_dir);
+        while (n > 1 && e.mnt_dir[n - 1] == '/') n--;
+        if (n < 2 || n >= 4096 || e.mnt_dir[0] != '/') continue;
+        oui = prefixe ? !strncmp(dir, e.mnt_dir, n) && (dir[n] == '/' || !dir[n]) : strlen(dir) == n && !memcmp(dir, e.mnt_dir, n);
+        if (oui && point) snprintf(point, 4096, "%.*s", (int)n, e.mnt_dir);
+    }
+    endmntent(f);
+    return oui;
+}
+
+/* Le disque de ce dossier manque-t-il ? Rien n'est jamais écrit à sa place sur celui du système. */
+static bool disque_absent(const st_place *p, const dossier *d, const st_place_mesure *m)
+{
+    if (!m->systeme) return false;
+    if (d->note) return !d->note_systeme;
+    char point[4096];
+    return monte(p->o.fstab ? p->o.fstab : "/etc/fstab", d->dir, true, point) && !monte("/proc/self/mounts", point, false, nullptr);
+}
+
+void st_place_accepter(st_place *p)
+{
+    pthread_mutex_lock(&p->verrou);
+    p->accepte = true;
+    pthread_mutex_unlock(&p->verrou);
+}
+
 /* Un disque peut manquer de fichiers avant de manquer de place. */
 static bool manque_fichiers(const st_place_mesure *m, bool pause)
 {
@@ -191,6 +282,7 @@ void st_place_free(st_place *p)
     }
     free(p->v);
     free(p->base);
+    sj_free(p->notes);
     pthread_mutex_destroy(&p->verrou);
     free(p);
 }
@@ -537,17 +629,28 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     p->avant_now = now_ms;
     p->avant_mono = mono_ms;
     p->avant_sure = heure_sure;
+    if (!p->notes) notes_lire(p);
+    if (!p->notes) return out; /* mémoire épuisée */
+    pthread_mutex_lock(&p->verrou);
+    const bool accepte = p->accepte;
+    p->accepte = false;
+    pthread_mutex_unlock(&p->verrou);
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
         const uint64_t identite = d->m.identite;
         const bool connu = d->averti >= 0, revenu = d->absent;
         d->traite = false;
         d->lu = mesurer(p, d->dir, &d->m);
+        const bool lisible = d->lu, manque = d->lu && disque_absent(p, d, &d->m) && !accepte;
+        if (d->lu && !manque) noter(p, d);
+        if (manque) d->lu = false;
         d->absent = !d->lu || d->m.manquant;
         const bool change = repart || revenu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
         pthread_mutex_lock(&p->verrou);
-        d->illisible = !d->lu;
-        if (!d->lu) d->pause = false;
+        d->illisible = !lisible;
+        if (d->disque_absent || !lisible) d->pause = false;
+        d->disque_absent = manque;
+        if (manque) d->pause = true;
         pthread_mutex_unlock(&p->verrou);
         if (arrete(p, i)) {
             /* Hors du compte. À la reprise, seul l'avertissement déjà noté dans son dossier vaut encore. */
@@ -559,11 +662,19 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             pthread_mutex_unlock(&p->verrou);
             continue;
         }
+        if (manque && !e.absent[0]) {
+            snprintf(e.absent, sizeof e.absent, "%s", d->dir);
+            e.niveau = ST_PLACE_ABSENT;
+            e.connu = true;
+            e.pct = d->m.pct;
+            e.libre = d->m.libre;
+            e.reserve = reserve_de(p, &d->m);
+        }
         if (!d->lu || (connu && !change)) continue;
         if (perdu) marque_effacer(d);
         d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
         d->proche = d->averti > 0;
-        d->vu = d->note = mono_ms;
+        d->vu = d->marque = mono_ms;
     }
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
@@ -636,9 +747,9 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != d->m.disque) continue;
             if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
-                (averti >= HEURE_MS && mono_ms - p->v[k].note >= HEURE_MS)) {
+                (averti >= HEURE_MS && mono_ms - p->v[k].marque >= HEURE_MS)) {
                 marque_ecrire(p, &p->v[k], averti, now_ms);
-                p->v[k].note = mono_ms;
+                p->v[k].marque = mono_ms;
             }
             p->v[k].proche = proche;
             p->v[k].averti = averti;
@@ -652,6 +763,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             pthread_mutex_unlock(&p->verrou);
         }
     }
+    if (p->notes_neuves) notes_ecrire(p);
     pthread_mutex_lock(&p->verrou);
     e.jours = p->etat.jours + st_place_dates(out, *n);
     memcpy(e.dernier, *n ? out[*n - 1].day : p->etat.dernier, 9);
@@ -693,30 +805,54 @@ void st_place_engager(st_place *p, const char *pipeline, size_t index, uint64_t 
     pthread_mutex_unlock(&p->verrou);
 }
 
-bool st_place_peut(const st_place *p, const char *pipeline, size_t index, uint64_t octets)
+/* Dossier de cet enregistrement, mesuré maintenant ; nullptr : inconnu ou illisible. *absent : son disque manque. */
+static const dossier *mesurer_un(const st_place *p, const char *pipeline, size_t index, st_place_mesure *m, bool *absent)
 {
     for (size_t i = 0; p && i < p->n; i++) {
         const dossier *d = &p->v[i];
-        st_place_mesure m;
         if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
-        if (!mesurer(p, d->dir, &m)) return true; /* l'écriture dira pourquoi elle échoue */
-        const uint64_t reserve = reserve_de(p, &m);
-        return m.libre >= reserve && m.libre - reserve >= octets && !manque_fichiers(&m, false);
+        if (!mesurer(p, d->dir, m)) return nullptr;
+        pthread_mutex_t *v = (pthread_mutex_t *)&p->verrou;
+        pthread_mutex_lock(v);
+        const dossier copie = *d;
+        const bool accepte = p->accepte;
+        pthread_mutex_unlock(v);
+        *absent = !accepte && disque_absent(p, &copie, m);
+        return d;
     }
-    return true;
+    return nullptr;
 }
 
-bool st_place_pause(const st_place *p, const char *pipeline, size_t index)
+bool st_place_absent(const st_place *p, const char *pipeline, size_t index)
 {
-    if (!p) return false;
+    st_place_mesure m;
+    bool absent;
+    return mesurer_un(p, pipeline, index, &m, &absent) && absent;
+}
+
+bool st_place_peut(const st_place *p, const char *pipeline, size_t index, uint64_t octets)
+{
+    st_place_mesure m;
+    bool absent;
+    if (!mesurer_un(p, pipeline, index, &m, &absent)) return true; /* illisible : l'écriture dira pourquoi elle échoue */
+    const uint64_t reserve = reserve_de(p, &m);
+    return !absent && m.libre >= reserve && m.libre - reserve >= octets && !manque_fichiers(&m, false);
+}
+
+const char *st_place_motif(const st_place *p, const char *pipeline, size_t index)
+{
+    if (!p) return nullptr;
     pthread_mutex_t *v = (pthread_mutex_t *)&p->verrou;
-    bool r = false;
+    const char *r = nullptr;
     pthread_mutex_lock(v);
     for (size_t i = 0; i < p->n && !r; i++)
-        r = p->v[i].pause && !p->v[i].arret && p->v[i].index == index && !strcmp(p->v[i].pipeline, pipeline);
+        if (p->v[i].pause && !p->v[i].arret && p->v[i].index == index && !strcmp(p->v[i].pipeline, pipeline))
+            r = p->v[i].disque_absent ? ST_PLACE_MOTIF_ABSENT : ST_PLACE_MOTIF_PLEIN;
     pthread_mutex_unlock(v);
     return r;
 }
+
+bool st_place_pause(const st_place *p, const char *pipeline, size_t index) { return st_place_motif(p, pipeline, index) != nullptr; }
 
 void st_place_lire(const st_place *p, st_place_etat *e)
 {
@@ -730,7 +866,7 @@ void st_place_lire(const st_place *p, st_place_etat *e)
 
 const char *st_place_niveau_nom(st_place_niveau n)
 {
-    static const char *const N[] = {"bien", "proche", "efface", "rempli", "pause"};
+    static const char *const N[] = {"bien", "proche", "efface", "rempli", "pause", "absent"};
     return (unsigned)n < sizeof N / sizeof N[0] ? N[n] : N[0];
 }
 
@@ -739,7 +875,11 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
     *grave = false;
     ge_ds d = {0};
     if (!e->connu || e->niveau == ST_PLACE_BIEN) return nullptr;
-    if (e->niveau == ST_PLACE_EN_PAUSE) {
+    if (e->niveau == ST_PLACE_ABSENT) {
+        *grave = true;
+        st_ds_printf(&d, "enregistrements en pause : le disque de « %s » est absent, et rien n'est écrit à sa place ; la diffusion "
+                     "continue. Rebranchez-le, ou choisissez le disque du système dans Système › Disques et données", e->absent);
+    } else if (e->niveau == ST_PLACE_EN_PAUSE) {
         *grave = true;
         ge_ds_cat(&d, "enregistrements en pause : le disque est presque plein ; la diffusion continue. Libérez de la place");
         if (e->choix == ST_PLACE_PAUSER)

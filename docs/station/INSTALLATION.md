@@ -338,7 +338,14 @@ Avec « Effacer les jours les plus anciens » :
   change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
   quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
 
-Ces réglages sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
+**Disque externe.** Quand les enregistrements sont réglés sur un autre disque que celui du système (clé, disque USB, NAS) et
+que ce disque est absent ou pas monté, rien n'est écrit à sa place sur la carte : les enregistrements se mettent en pause,
+la page et les alertes nomment le dossier, et la diffusion continue. Ils reprennent seuls au retour du disque. Un autre
+disque externe monté au même endroit s'utilise sans question. Pour enregistrer désormais sur la carte :
+**Système › Disques et données › Enregistrer sur le disque du système**. La Station retient le disque de chaque dossier dans
+`enregistrements-disques.json`. À la première mise en marche, elle se fie aux montages prévus dans `/etc/fstab`.
+
+Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
 elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
 suivante.
 

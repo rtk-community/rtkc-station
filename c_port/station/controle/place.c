@@ -34,7 +34,7 @@ typedef struct {
     uint64_t taille, autres[2];
     uint64_t identite;
     uint64_t fichiers_libres; /* sur 100000 ; 0 : sans limite */
-    bool absent;
+    bool absent, manquant, externe; /* externe : un autre disque que celui du système */
     st_place *change; /* choix changé en « pause » pendant le passage */
 } disques;
 
@@ -75,7 +75,7 @@ static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
     closedir(r);
     *m = (st_place_mesure){(uint64_t)k + 1, (double)pris * 100.0 / (double)d->taille, pris < d->taille ? d->taille - pris : 0,
                            d->taille, d->identite + (uint64_t)k, d->fichiers_libres ? 100000 : 0,
-                           d->fichiers_libres, false, true};
+                           d->fichiers_libres, d->manquant, !d->externe};
     return true;
 }
 
@@ -703,6 +703,85 @@ static void reserve(const st_config *cfg, const char *ici)
     vider("a1");
 }
 
+/* Disque externe absent : rien ne s'écrit à sa place sur celui du système, jusqu'à son retour ou jusqu'à l'accord. */
+static void disque(const st_config *cfg, const char *ici)
+{
+    char fstab[600];
+    disques d = {.taille = 1000000, .identite = 5, .externe = true};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .fstab = "fstab-vide"};
+    st_place_etat e;
+    bool grave;
+    for (int k = 0; k < 2; k++) vider(k ? "a2" : "a1");
+    vider(ST_PLACE_DISQUES);
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    st_place *p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    size_t n = pauser(p, MIDI, 0);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && st_place_peut(p, "nord", 0, 1) && la(".", ST_PLACE_DISQUES));
+    /* Débranché : le même chemin est maintenant sur la carte. Vu dès l'ouverture d'un fichier, sans attendre le passage. */
+    d.externe = false;
+    d.identite = 77;
+    CHECK(st_place_absent(p, "nord", 0) && !st_place_peut(p, "nord", 0, 1));
+    n = passe(p, MIDI, 1, 95, true);
+    st_place_lire(p, &e);
+    char *t = st_place_alerte(&e, &grave);
+    const char *m = st_place_motif(p, "nord", 0);
+    CHECK(!n && e.niveau == ST_PLACE_ABSENT && !strcmp(st_place_niveau_nom(e.niveau), "absent") && strstr(e.absent, "/a1") && grave && t &&
+          strstr(t, "/a1") && m && !strcmp(m, ST_PLACE_MOTIF_ABSENT) && !st_place_prendre(p, "nord", 0, 1));
+    free(t);
+    /* Redémarrage sans lui, et dossier disparu : toujours en pause. */
+    st_place_free(p);
+    d.manquant = true;
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    CHECK(!n && st_place_pause(p, "nord", 0) && !st_place_prendre(p, "nord", 0, 1));
+    /* Il revient : reprise seule. Un autre disque externe à sa place sert aussi. */
+    d.manquant = false;
+    d.externe = true;
+    d.identite = 5;
+    n = pauser(p, MIDI, 1);
+    st_place_lire(p, &e);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && st_place_prendre(p, "nord", 0, 1) && e.niveau == ST_PLACE_BIEN && !e.absent[0]);
+    d.identite = 6;
+    n = pauser(p, MIDI, 2);
+    CHECK(!n && !st_place_pause(p, "nord", 0));
+    /* Accord donné : enregistrement sur la carte, gardé au démarrage suivant. */
+    d.externe = false;
+    n = pauser(p, MIDI, 3);
+    CHECK(!n && st_place_pause(p, "nord", 0));
+    st_place_accepter(p);
+    n = pauser(p, MIDI, 4);
+    CHECK(!n && !st_place_pause(p, "nord", 0) && st_place_prendre(p, "nord", 0, 1));
+    st_place_free(p);
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    CHECK(!n && !st_place_pause(p, "nord", 0));
+    st_place_free(p);
+    /* Installation neuve sur la carte : rien ne change. Notes perdues ou abîmées : les montages prévus le disent encore. */
+    for (int k = 0; k < 3; k++) {
+        vider(ST_PLACE_DISQUES);
+        FILE *f = fopen("fstab", "w");
+        if (!f) abort();
+        fprintf(f, "# montages\nUUID=1 / ext4 defaults 0 1\nUUID=2 none swap sw 0 0\nUUID=3 %s%s ext4 nofail 0 2\n", ici, k == 1 ? "/a1" : "/ailleurs");
+        fclose(f);
+        if (k == 2 && (f = fopen(ST_PLACE_DISQUES, "w"))) {
+            fputs("{\"", f);
+            fclose(f);
+        }
+        snprintf(fstab, sizeof fstab, "%s/fstab", ici);
+        o.fstab = fstab;
+        p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        n = pauser(p, MIDI, 0);
+        CHECK(!n && st_place_pause(p, "nord", 0) == (k == 1) && !st_place_pause(p, "nord", 1));
+        st_place_free(p);
+    }
+    vider("a1");
+    vider(ST_PLACE_DISQUES);
+}
+
 int main(void)
 {
     char ici[400];
@@ -878,6 +957,7 @@ int main(void)
     autres_fichiers(&cfg, ici);
     nouveau_delai(&cfg, ici);
     reserve(&cfg, ici);
+    disque(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

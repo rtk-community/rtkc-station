@@ -3228,6 +3228,7 @@ static void flux_constellations(ctx_t *c, st_resp *out);
 static void flux_skymap(ctx_t *c, st_resp *out);
 static void vigie_24h(ctx_t *c, st_resp *out);
 static void vigie_identity(ctx_t *c, st_resp *out);
+static void vigie_place_carte(ctx_t *c, st_resp *out);
 static void masquer_demarrage(ctx_t *c, st_resp *out);
 static void records_push(ctx_t *c, st_resp *out);
 static void outputs_reconnect(ctx_t *c, st_resp *out);
@@ -3284,6 +3285,7 @@ static const route_t ROUTES[] = {
     {"/api/osnma/settings", osnma_settings_get, osnma_settings_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/24h", vigie_24h, nullptr, nullptr, "GET,HEAD"},
     /* Groupe reglages. */
+    {"/api/vigie/place/carte", nullptr, vigie_place_carte, nullptr, "POST"},
     {"/api/vigie/settings/apply", nullptr, reglages_many, nullptr, "POST"},
     {"/api/vigie/restauration", restauration_get, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/restauration/export", nullptr, restauration_export, nullptr, "POST"},

@@ -2123,7 +2123,13 @@ static int open_spool(st_rinex_task *t, int64_t key, unsigned from, bool again, 
         seed = all;
         n += k;
     }
-    int r = st_rinex_open_part(&t->cfg, key, t->has_id ? &t->id : nullptr, from, seed, n, fd, &t->part, err);
+    /* Le disque a pu se remplir ou disparaître depuis le dernier passage de st_place.c. */
+    int r = 0;
+    if (t->cfg.place && !t->cfg.place(t->cfg.place_arg, 65536)) {
+        ge_ds_cat(err, ST_RINEX_SANS_PLACE);
+        r = -3;
+    }
+    if (!r) r = st_rinex_open_part(&t->cfg, key, t->has_id ? &t->id : nullptr, from, seed, n, fd, &t->part, err);
     free(all);
     if (!r) t->perdues = 0;
     if (!r && t->part > 1) {

@@ -27,6 +27,11 @@
  *     ni effacement, ni avertissement, ni pause.
  *   - Le jour UTC en cours, la veille et les jours sur lesquels une sortie RINEX travaille (reprise, envoi)
  *     ne sont pas effacés.
+ * DISQUE ABSENT : un enregistrement réglé sur un autre disque que celui du système ne s'écrit jamais à sa place. Le
+ * disque de chaque dossier est noté (ST_PLACE_DISQUES, dans le dossier d'état). Dossier revenu sur le disque du système :
+ * enregistrement en pause, jusqu'au retour du disque, ou jusqu'à ce que l'administrateur l'accepte
+ * (st_place_accepter). Jamais noté : un montage prévu dans fstab et pas fait donne la même pause. Un dossier choisi sur
+ * le disque du système, un dossier neuf et un autre disque externe s'utilisent sans question.
  * Les passages se suivent (jamais deux à la fois), dans un fil de travail ; st_place_pause et
  * st_place_lire se lisent de partout. */
 #ifndef ST_PLACE_H
@@ -51,6 +56,7 @@ typedef enum { ST_PLACE_PAUSER, ST_PLACE_EFFACER } st_place_choix;
 #define ST_PLACE_AVANCE 5u
 #define ST_PLACE_DELAI_MS 86400000LL
 #define ST_PLACE_MARQUE ".avertissement-place"
+#define ST_PLACE_DISQUES "enregistrements-disques.json"
 /* LA RÉSERVE, à cet endroit seulement. Disque du système (celui des réglages de la Station) : 5 %, 1 Go au moins, 2 Go au
  * plus, jamais plus de 20 % du disque. Ce minimum couvre réglages et journaux (200 Mo), une mise à jour de la Station
  * (20 Mo) et du système (500 Mo), et une marge. Disque réservé aux enregistrements : 5 %, 512 Mo au plus. */
@@ -69,6 +75,7 @@ uint64_t st_place_effacement(uint64_t reserve);
 /* Motif d'une sortie d'enregistrement en pause (`last_error`, état « error ») : le même pour toutes. */
 #define ST_PLACE_MOTIF "enregistrement en pause : "
 #define ST_PLACE_MOTIF_PLEIN ST_PLACE_MOTIF "disque presque plein"
+#define ST_PLACE_MOTIF_ABSENT ST_PLACE_MOTIF "disque absent, rien n'est écrit à sa place"
 
 typedef struct st_place st_place;
 
@@ -102,6 +109,7 @@ typedef struct {
     st_place_mesurer_fn mesurer; /* nullptr : statvfs */
     void *arg;
     uint64_t reserve; /* 0 : st_place_reserve */
+    const char *fstab; /* nullptr : /etc/fstab */
 } st_place_opts;
 
 /* Un jour effacé, dans l'ordre. */
@@ -131,8 +139,15 @@ void st_place_occupe(st_place *p, const char *pipeline, size_t index, const char
 void st_place_arret(st_place *p, const char *pipeline, size_t index, bool arrete);
 /* Réglages en vigueur, à tout moment : un passage commencé avec d'autres n'efface plus rien dès cet appel. */
 void st_place_vouloir(st_place *p, const st_place_reglage *r);
-/* Enregistrement en pause, faute de place ? Faux pour un enregistrement arrêté. */
+/* Enregistrement en pause, faute de place ou de disque ? Faux pour un enregistrement arrêté. */
 bool st_place_pause(const st_place *p, const char *pipeline, size_t index);
+/* Motif de cette pause (ST_PLACE_MOTIF_…) ; nullptr : pas en pause. */
+const char *st_place_motif(const st_place *p, const char *pipeline, size_t index);
+/* Le disque de cet enregistrement manque-t-il en ce moment ? Mesure le disque, comme st_place_peut. */
+bool st_place_absent(const st_place *p, const char *pipeline, size_t index);
+/* Enregistrer désormais sur le disque du système, pour chaque dossier dont le disque est absent en ce moment. Pris en
+ * compte au passage suivant. */
+void st_place_accepter(st_place *p);
 
 /* Avant d'écrire `octets` dans cet enregistrement, sans toucher au disque : faux s'il est en pause, arrêté ou pas
  * encore mesuré, ou si la réserve serait touchée ; il est alors en pause dès cet appel. Disque illisible : vrai, l'écriture
@@ -153,9 +168,10 @@ typedef enum {
     ST_PLACE_PROCHE,  /* avertissement : bientôt en pause, ou des jours bientôt effacés, selon le choix */
     ST_PLACE_EFFACE,  /* des jours viennent d'être effacés */
     ST_PLACE_REMPLI,  /* au-dessus du seuil, effacer les anciens jours ne suffirait pas : rien n'est effacé */
-    ST_PLACE_EN_PAUSE
+    ST_PLACE_EN_PAUSE,
+    ST_PLACE_ABSENT /* disque d'enregistrement absent : en pause, rien n'est écrit à sa place */
 } st_place_niveau;
-/* « bien », « proche », « efface », « rempli », « pause ». */
+/* « bien », « proche », « efface », « rempli », « pause », « absent ». */
 const char *st_place_niveau_nom(st_place_niveau n);
 typedef struct {
     bool connu;
@@ -165,6 +181,7 @@ typedef struct {
     uint64_t engage;         /* place promise aux fichiers RINEX à finir, en plus de la réserve */
     uint32_t seuil;
     uint64_t jours; /* jours (dates) effacés faute de place depuis le démarrage */
+    char absent[256]; /* dossier dont le disque est absent ; vide : aucun */
     char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */
     st_place_choix choix;
     uint64_t etrangers; /* anciens jours laissés entiers : ils portent un fichier que la Station n'a pas écrit */

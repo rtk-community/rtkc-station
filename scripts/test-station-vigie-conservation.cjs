@@ -54,6 +54,7 @@ function station() {
     s.envois.push([chemin, corps]);
     const c = corps.change;
     if (c && c.pipeline === s.refuser) return null;
+    if (chemin === '/api/vigie/place/carte') return {};
     if (chemin === '/api/vigie/settings') {
       if (s.refuserPlein) return null;
       if (corps.enregistrements_plein) s.plein = corps.enregistrements_plein;
@@ -324,8 +325,8 @@ async function partiel(nav) {
 // Choix « effacer les jours les plus anciens » déjà fait : seuil lu et enregistré, confirmé s'il fait effacer tout de suite, état dit en clair.
 async function placeLibre(nav) {
   for (const [lg, textes] of Object.entries({
-    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent' },
-    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay' } })) {
+    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', absent: 'Rien n\'est écrit à sa place' },
+    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay', absent: 'Nothing is written in its place' } })) {
     const s = station();
     s.seuil = 95; s.plein = 'effacer';
     s.place = { etat: 'proche', pct: 91.4, seuil: 95, jours_effaces: 0, dernier_jour: null };
@@ -348,6 +349,18 @@ async function placeLibre(nav) {
     await main.locator('#seuilPlace').waitFor();
     ok((await main.innerText()).includes(textes.gardes), lg + ', place libre : anciens jours gardés, dit');
     ok((await main.innerText()).includes(textes.laisses), lg + ', place libre : jours avec d\'autres fichiers gardés, dit');
+    // Disque d'enregistrement absent : dit, et la carte seulement après confirmation.
+    s.envois = [];
+    s.place = { etat: 'absent', pct: 40, seuil: 80, jours_effaces: 0, dernier_jour: null, disque_absent: '/mnt/usb/rtk' };
+    await bloc.page().reload();
+    await main.locator('[data-carte]').waitFor();
+    ok((await main.innerText()).includes(textes.absent) && (await main.innerText()).includes('/mnt/usb/rtk'), lg + ', disque absent : dit, avec son dossier');
+    await main.locator('[data-carte]').click();
+    await q.locator('[data-ok]').waitFor();
+    ok((await q.innerText()).includes('/mnt/usb/rtk') && !s.envois.length, lg + ', disque absent : confirmation avant tout envoi');
+    await q.locator('[data-ok]').click();
+    await resultat(bloc);
+    eq(s.envois, [['/api/vigie/place/carte', { confirm: true }]], lg + ', disque absent : accord envoyé');
     s.place = { etat: 'pause', pct: 99, seuil: 80, jours_effaces: 3, dernier_jour: '20261201' };
     await bloc.page().reload();
     await main.locator('#seuilPlace').waitFor();

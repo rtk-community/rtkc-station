@@ -65,7 +65,7 @@ void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg);
 [[nodiscard]] sj *st_shared_rtcm(const st_shared *s);
 /* Place des enregistrements (st_place.h), donnée par le moteur des chaînes et retirée à son arrêt ;
  * empruntée, nullptr : aucune. */
-void st_shared_set_place(st_shared *s, const st_place *p);
-const st_place *st_shared_place(const st_shared *s);
+void st_shared_set_place(st_shared *s, st_place *p);
+st_place *st_shared_place(const st_shared *s);
 
 #endif

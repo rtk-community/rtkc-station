@@ -2585,22 +2585,33 @@ static void files_cb(bsub *s, void *arg)
         gmtime_r(&now, &tm);
         char day[40], name[64];
         snprintf(day, sizeof day, "%04d%02d%02d", tm.tm_year + 1900, (tm.tm_mon + 1) % 100, tm.tm_mday % 100);
+        const char *id = o->pr->p->id ? o->pr->p->id : "";
+        const st_place *place = o->pr->c->place;
+        bool pris = place_prendre(o, f->n);
+        snprintf(name, sizeof name, "%s/%02d.rtcm3", day, tm.tm_hour % 100);
+        /* Nouveau fichier : le disque a pu disparaître depuis le dernier passage. */
+        const char *motif = pris ? nullptr : st_place_motif(place, id, o->idx);
+        if (pris && (o->ffd < 0 || strcmp(o->cur_name, name) != 0) && !st_place_peut(place, id, o->idx, f->n)) {
+            pris = false;
+            motif = st_place_motif(place, id, o->idx);
+            if (!motif) motif = st_place_absent(place, id, o->idx) ? ST_PLACE_MOTIF_ABSENT : ST_PLACE_MOTIF_PLEIN;
+        }
         /* Durée de conservation : place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge
-         * après, et jamais si l'ouverture échoue, disque plein par exemple), et même pendant une pause. */
-        if (strcmp(o->last_purge, day) != 0) {
+         * après, et jamais si l'ouverture échoue, disque plein par exemple), et même pendant une pause. Disque absent :
+         * le dossier à sa place n'est pas touché. */
+        if (strcmp(o->last_purge, day) != 0 && (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT))) {
             snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
             st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
         }
-        if (!place_prendre(o, f->n)) { /* réserve du disque : le fichier reprend dès que la place revient */
+        if (!pris) { /* réserve du disque, ou disque absent : le fichier reprend dès que possible */
             if (o->ffd >= 0) close(o->ffd);
             o->ffd = -1;
             o->cur_name[0] = 0;
             o->st->state = "error";
-            out_set_err(o, ST_PLACE_MOTIF_PLEIN);
+            out_set_err(o, motif ? motif : ST_PLACE_MOTIF_PLEIN);
             bf_unref(f);
             continue;
         }
-        snprintf(name, sizeof name, "%s/%02d.rtcm3", day, tm.tm_hour % 100);
         if (o->ffd < 0 || strcmp(o->cur_name, name) != 0) {
             if (o->ffd >= 0) close(o->ffd);
             o->ffd = -1;
@@ -2677,7 +2688,8 @@ static void rinex_cb(bsub *s, void *arg)
         if (!place_prendre(o, f->n)) {
             /* Durée de conservation toujours suivie ; le fichier du jour garde ses mesures et reprend dès que la
              * place revient. */
-            st_rinex_task_paused(o->rt, f->p, f->n);
+            const char *motif = st_place_motif(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
+            if (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT)) st_rinex_task_paused(o->rt, f->p, f->n);
             bf_unref(f);
             continue;
         }
@@ -2894,10 +2906,12 @@ static void sync_cb(void *arg)
             if (!o->rinex) continue;
             o->st->state = o->rst.state;
             o->st->last_error = o->rst.last_error;
-            if (st_place_pause(c->place, o->pr->p->id ? o->pr->p->id : "", o->idx)) {
-                static char motif[] = ST_PLACE_MOTIF_PLEIN; /* jamais libéré : l'erreur d'une sortie RINEX est à sa tâche */
+            const char *motif = st_place_motif(c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
+            if (motif) {
+                /* Jamais libéré : l'erreur d'une sortie RINEX est à sa tâche. */
+                static char plein[] = ST_PLACE_MOTIF_PLEIN, absent[] = ST_PLACE_MOTIF_ABSENT;
                 o->st->state = "error";
-                o->st->last_error = motif;
+                o->st->last_error = strcmp(motif, ST_PLACE_MOTIF_ABSENT) ? plein : absent;
             }
             o->st->bytes_sent = o->rst.bytes_sent;
             o->st->frames_sent = o->rst.frames_sent;

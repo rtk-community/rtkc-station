@@ -239,6 +239,7 @@ static sj *place_json(const st_api *a)
     if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
         sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
         sj_set(o, "jours_laisses", sj_u64(e.etrangers)) &&
+        sj_set(o, "disque_absent", e.absent[0] ? sj_str(e.absent) : sj_null()) &&
         sj_set(o, "dernier_jour", e.dernier[0] ? sj_str(e.dernier) : sj_null()))
         return o;
     sj_free(o);
@@ -737,6 +738,32 @@ static void journal_reglages(const char *dir, const char *level, const char *tit
     if (!at.oom && at.len)
         st_etats_record_event_at(dir, "Station", level, title, why, "demande faite depuis la page", "", now, at.s);
     ge_ds_free(&at);
+}
+
+/* `POST /api/vigie/place/carte` {"confirm": true} : disque d'enregistrement absent, enregistrer désormais sur celui du
+ * système. Sans effet si aucun disque ne manque. Rend `place`. */
+static void vigie_place_carte(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    sj *b = json_content_type(c->r) && c->r->body_n <= 4096 ? sj_parse(c->r->body, c->r->body_n) : nullptr;
+    bool oui = false;
+    if (!b || !sj_as_bool(sj_get(b, "confirm"), &oui) || !oui) {
+        sj_free(b);
+        err(out, 422, "corps", "corps attendu : {\"confirm\": true}", false);
+        return;
+    }
+    sj_free(b);
+    st_place *p = st_shared_place(c->a->shared);
+    st_place_etat e;
+    st_place_lire(p, &e);
+    if (e.absent[0]) {
+        ge_ds q = {0};
+        st_place_accepter(p);
+        st_ds_printf(&q, "enregistrements de « %s » acceptés sur le disque du système", e.absent);
+        journal_reglages(c->a->dir, "info", "Disque d'enregistrement changé", q.s ? q.s : "", st_now_ms());
+        ge_ds_free(&q);
+    }
+    json_resp(out, 200, place_json(c->a));
 }
 
 /* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */

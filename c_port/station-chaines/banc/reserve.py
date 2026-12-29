@@ -13,7 +13,11 @@ enregistrements RTCM brut, RINEX, puis les deux, le remplissent. La place libre 
   - la Station redémarre, même tuée, et les enregistrements restent en pause ;
   - la place revient : ils reprennent seuls, dans la réserve toujours intacte.
 
-Code de sortie : 0 si tout est conforme, 1 sinon. Durée : cinq minutes environ."""
+Puis les enregistrements sont réglés sur un second disque, démonté en marche : rien ne s'écrit à sa place sur la carte,
+même après un redémarrage ; la diffusion continue ; il revient, ils reprennent seuls ; et l'accord donné par la page
+suffit pour enregistrer sur la carte.
+
+Code de sortie : 0 si tout est conforme, 1 sinon. Durée : sept minutes environ."""
 import argparse
 import json
 import os
@@ -32,6 +36,7 @@ HOTE = '127.0.0.1'
 MO = 1000 * 1000
 DISQUE = 48 * (1 << 20)
 MOTIF = 'enregistrement en pause : disque presque plein'
+ABSENT = 'enregistrement en pause : disque absent, rien n\'est écrit à sa place'
 SANS_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -150,8 +155,8 @@ def main():
     def enregistrements():
         return [s for s in lire('/api/status')['pipelines'][0]['outputs'] if s['label'].startswith(('fichiers', 'rinex'))]
 
-    def en_pause():
-        return all(s['state'] == 'error' and s['last_error'] == MOTIF for s in enregistrements())
+    def en_pause(motif=MOTIF):
+        return all(s['state'] == 'error' and s['last_error'] == motif for s in enregistrements())
 
     def en_marche():
         return all(s['state'] == 'writing' for s in enregistrements())
@@ -267,6 +272,51 @@ def main():
         controle(bas >= reserve - marge and silence < 3, f'réserve gardée, diffusion sans trou ({bas}, {silence:.1f} s)')
         station.send_signal(signal.SIGTERM)
         controle(station.wait(60) == 0, 'arrêt propre pendant la pause')
+
+        # ---- Second disque : « externe », monté sur « usb ».
+        os.unlink(os.path.join(dossier, 'machine'))
+        externe, usb = os.path.join(dossier, 'externe'), os.path.join(dossier, 'usb')
+        os.mkdir(externe)
+        os.mkdir(usb)
+        subprocess.run(['mount', '-t', 'tmpfs', '-o', f'size={DISQUE}', 'tmpfs', externe], check=True)
+
+        def brancher():
+            subprocess.run(['mount', '--bind', externe, usb], check=True)
+
+        def debrancher():
+            subprocess.run(['umount', '-l', usb], check=True)
+        brancher()
+        configurer(8, 4, 'usb/e')
+        for x in (externe, usb) if compte else ():
+            os.chown(x, compte, compte)
+        suivi.oublier()
+        station = lancer()
+        controle(bool(attendre(lambda: suivi.vu and en_marche() and octets('externe') > 20 * 1000, 60)), 'second disque : enregistrements en marche')
+        time.sleep(12)
+        suivi.relever()
+        debrancher()
+        controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'second disque démonté : RTCM brut et RINEX en pause, motif clair')
+        time.sleep(15)
+        controle(not os.listdir(usb), f'rien n\'est écrit à sa place sur la carte ({octets("usb")} octets)')
+        controle(suivi.relever()[1] < 3, 'second disque démonté : diffusion sans trou')
+        place = (lire('/api/vigie').get('place') or {})
+        controle(place.get('etat') == 'absent' and '/usb/e/' in (place.get('disque_absent') or ''), 'la page nomme le dossier dont le disque manque')
+        station.send_signal(signal.SIGKILL)
+        station.wait(15)
+        suivi.oublier()
+        station = lancer()
+        controle(bool(attendre(lambda: suivi.vu and en_pause(ABSENT), 40)), 'redémarrage sans le second disque : diffusion, enregistrements en pause')
+        time.sleep(15)
+        controle(not os.listdir(usb), 'redémarrage sans lui : toujours rien à sa place')
+        avant = octets('externe')
+        brancher()
+        controle(bool(attendre(lambda: en_marche() and octets('externe') > avant, 40)), 'second disque revenu : les enregistrements reprennent seuls')
+        debrancher()
+        controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'démonté de nouveau : en pause')
+        controle(regler({'confirm': True}, '/api/vigie/place/carte') == 200 and bool(attendre(lambda: en_marche() and octets('usb') > 0, 40)),
+                 'accord donné : enregistrement sur la carte')
+        station.send_signal(signal.SIGTERM)
+        controle(station.wait(60) == 0, 'arrêt propre')
         suivi.fini = True
         suivi.join(5)
     finally:
@@ -281,7 +331,9 @@ def main():
         if ecarts or sys.exc_info()[0]:
             journal.seek(0)
             print(b''.join(journal.readlines()[-30:]).decode('utf-8', 'replace'))
-        subprocess.run(['umount', '-l', dossier], check=False)
+        for m in ('usb', 'externe', ''):
+            if os.path.ismount(os.path.join(dossier, m)):
+                subprocess.run(['umount', '-l', os.path.join(dossier, m)], check=False)
         os.rmdir(dossier)
         if o.ext4:
             os.unlink(image)

@@ -1106,6 +1106,7 @@ static _Atomic int pl_appels, pl_refus; /* pl_refus : numéro de l'appel à part
 static bool pl_place(void *arg, uint64_t octets)
 {
     (void)arg;
+    if (octets <= 65536) return true; /* ouverture d'un tampon */
     int k = atomic_fetch_add(&pl_appels, 1) + 1, r = atomic_load(&pl_refus);
     return octets && (!r || k < r);
 }
