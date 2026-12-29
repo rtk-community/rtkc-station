@@ -485,6 +485,13 @@ static bool h_storage(tr_t *in, sb_t *out)
     sj *disks = nullptr;
     if (ok) ok = st_dg_storage_checks(inv, m, nm, u, nu, d, nd, root, ks, nks, &c, &nc, &disks);
     if (ok) {
+        /* Écart voulu : le C ne renvoie plus à un outil de déplacement qui n'est pas installé ; tout le reste est comparé. */
+        for (size_t i = 0; i < nc; i++)
+            for (size_t k = 0; k < c[i].n_check; k++)
+                if (!strcmp(c[i].check[k], "Ajouter le montage dans /etc/fstab (avec nofail)")) {
+                    free(c[i].check[k]);
+                    c[i].check[k] = strdup("Ajouter le montage dans /etc/fstab (avec nofail) ou utiliser Déplacement SSD");
+                }
         out_json_free(out, st_dg_checks_json(c, nc));
         out_json_free(out, disks);
         st_dg_checks_free(c, nc);
