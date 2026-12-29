@@ -92,7 +92,7 @@
       arretQ: "Arrêter l’enregistrement ?", arretOui: "Arrêter", repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer",
       arretDetail: function (n, depot) { return n + ". Le fichier en cours est fermé et gardé" + (depot ? ", puis envoyé au dépôt" : "") + ". La diffusion des corrections continue, sans redémarrage. Vous pourrez reprendre quand vous voulez, avec les mêmes réglages."; },
       repriseDetail: function (n, j, k, depot) { return n + ". La règle des " + j + " jours gardés s’applique de nouveau : " + (k > 1 ? k + " jours de fichiers plus vieux seront supprimés" : "1 jour de fichiers plus vieux sera supprimé") + " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé tant que la place le permet." : ""); },
-      arretFait: "Enregistrement arrêté. La diffusion continue.", repriseFaite: "Enregistrement repris. La suite de la période va dans un nouveau fichier.", repriseRtcm: "Enregistrement repris. La suite de l’heure va dans le même fichier.",
+      arretDemande: "Arrêt demandé. La diffusion continue.", arretFait: "Enregistrement arrêté. La diffusion continue.", repriseFaite: "Enregistrement repris. La suite de la période va dans un nouveau fichier.", repriseRtcm: "Enregistrement repris. La suite de l’heure va dans le même fichier.",
       basculeRelance: "Réglage enregistré. La Station redémarre, environ 10 s.", basculeEnvoi: "Envoi à la Station…",
       accesMarche: "Connectez-vous pour arrêter ou reprendre l’enregistrement.",
       aideDepot: "Les fichiers restent sur la Station. Réglez le dépôt ci-dessous pour y envoyer une copie de vos fichiers RINEX.",
@@ -200,7 +200,7 @@
       arretQ: "Stop recording?", arretOui: "Stop", repriseQ: "Resume recording?", repriseOui: "Resume and delete",
       arretDetail: function (n, depot) { return n + ". The current file is closed and kept" + (depot ? ", then uploaded" : "") + ". Corrections keep being broadcast, with no restart. You can resume whenever you like, with the same settings."; },
       repriseDetail: function (n, j, k, depot) { return n + ". The " + j + "-day retention applies again: " + k + " older day" + (k > 1 ? "s" : "") + " of files will be deleted from the unit." + (depot ? " Files not yet uploaded are kept while there is room." : ""); },
-      arretFait: "Recording stopped. Broadcasting continues.", repriseFaite: "Recording resumed. The rest of the period goes into a new file.", repriseRtcm: "Recording resumed. The rest of the hour goes into the same file.",
+      arretDemande: "Stop requested. Broadcasting continues.", arretFait: "Recording stopped. Broadcasting continues.", repriseFaite: "Recording resumed. The rest of the period goes into a new file.", repriseRtcm: "Recording resumed. The rest of the hour goes into the same file.",
       basculeRelance: "Setting saved. The Station is restarting. Allow about 10 seconds.", basculeEnvoi: "Sending to the Station…",
       accesMarche: "Sign in to stop or resume recording.",
       aideDepot: "Files stay on the Station. Set up the repository below to send it a copy of your RINEX files.",
@@ -385,8 +385,12 @@
   // Enregistrement arrêté par l'utilisateur, ou récepteur suspendu ; faux si les réglages ne sont pas lus.
   function arretee(x, s) { var r = reglageSortie(x.cfg, s.pipeline, s.index); return !!r && r.enabled === false; }
   // Arrêt pas encore fini : « file », le fichier en cours se ferme ; « clock », ses mesures attendent l'heure sûre.
+  function etatSortie(x, s) {
+    var p = x.chaines.filter(function (y) { return y.id === s.pipeline; })[0];
+    return p && p.outputs && p.outputs[s.index];
+  }
   function fermeture(x, s) {
-    var p = x.chaines.filter(function (y) { return y.id === s.pipeline; })[0], e = p && p.outputs && p.outputs[s.index];
+    var e = etatSortie(x, s);
     return arretee(x, s) && e && T.fr.ferme[e.stopping] ? e.stopping : null;
   }
   function toutArrete(x) { return x.outs.length > 0 && x.outs.every(function (s) { return arretee(x, s); }); }
@@ -479,6 +483,8 @@
     var lignes = x.outs.map(function (s, i) {
       if (!reglageSortie(x.cfg, s.pipeline, s.index)) { return ""; }
       var on = !arretee(x, s), fin = fermeture(x, s), nom = nomEnr(lg, x, s), m = etat.marche && etat.marche.cle === s.pipeline + "|" + s.index ? etat.marche : null;
+      // « Arrêté » seulement une fois le fichier en cours fermé.
+      if (m && m.demande && !on && !fin && (etatSortie(x, s) || {}).state === "disabled") { m = { text: t.arretFait }; }
       var susp = ps.some(function (p) { return p.id === s.pipeline && p.enabled === false; });
       return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14.5px;overflow-wrap:anywhere">' + esc(nom) +
         '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
@@ -494,8 +500,8 @@
     if (x.outs.some(function (s) { return fermeture(x, s) === "file"; })) { etat.suivi = setTimeout(o.rafraichir, 3000); }
     main.querySelectorAll("[data-marche]").forEach(function (el) {
       var s = x.outs[Number(el.getAttribute("data-marche"))], r = reglageSortie(x.cfg, s.pipeline, s.index), on = r.enabled !== false;
-      function dire(text, err) {
-        etat.marche = { cle: s.pipeline + "|" + s.index, text: text, err: err };
+      function dire(text, err, demande) {
+        etat.marche = { cle: s.pipeline + "|" + s.index, text: text, err: err, demande: demande };
         o.rendre();
         var b = document.querySelector('[data-lang]:not([hidden]) main [data-marche="' + el.getAttribute("data-marche") + '"]');
         if (b) { b.focus({ preventScroll: true }); }
@@ -510,7 +516,7 @@
         }).then(function (rep) {
           if (!rep || rep.applied !== true) { throw new Error(t.nonConfirmeDepot); }
           etat.bascule = false;
-          dire(rep.restart_in_s ? t.basculeRelance : on ? t.arretFait : s.kind === "rinex" ? t.repriseFaite : t.repriseRtcm);
+          dire(rep.restart_in_s ? t.basculeRelance : on ? t.arretDemande : s.kind === "rinex" ? t.repriseFaite : t.repriseRtcm, false, on && !rep.restart_in_s);
           setTimeout(o.rafraichir, rep.restart_in_s ? 2500 : 0);
         }).catch(function (e) { etat.bascule = false; dire(e && e.statut === 401 ? t.accesMarche : t.refus(erreur(e)), true); });
       }
