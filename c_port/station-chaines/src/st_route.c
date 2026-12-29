@@ -217,6 +217,12 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
      * qui en apportent la preuve sont candidats. Garder l'ordre à fraîcheur
      * égale et la sélection habituelle en l'absence de mesure fraîche. */
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
+    /* Cette preuve se demande pour prendre une entrée, pas pour la garder : un
+     * secours lent mais sain serait quitté puis repris à chacune de ses époques
+     * tant que le principal reste figé, débranché ou non. Un secours dont les
+     * mesures arrivent en retard cède, lui, sa place à un secours à jour. */
+    bool keep = active_alive && s->progress[s->active].progressing && !s->progress[s->active].frozen &&
+                !s->progress[s->active].recovering;
     for (size_t i = 0; i < s->n; i++) {
         /* Pendant le délai de retour du principal, ne pas intercaler
          * un secours mieux classé dont les observations restent en retard.
@@ -224,7 +230,7 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
          * évite l'aller-retour avec un secours lent mais sain. */
         if (!require_fresh && (s->progress[i].frozen || (s->progress[i].recovering && speaking(s, i, now))))
             require_fresh = has_fresh(s, now);
-        if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
+        if (!(keep && s->active == i) && (require_fresh ? !fresh(s, i, now) : !alive(s, i, now))) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;
             return true;
