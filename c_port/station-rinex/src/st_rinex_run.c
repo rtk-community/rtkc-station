@@ -2976,6 +2976,12 @@ static void final_step(st_rinex_task *t)
     finish_task(t);
 }
 
+/* Enregistrement arrêté alors que des trames attendent encore l'heure sûre. */
+static bool attend_heure(const st_rinex_task *t)
+{
+    return t->arret && !t->abandon && t->phase == PH_LOOP && !t->sure && t->attente.fd >= 0;
+}
+
 static void pump_cb(evutil_socket_t fd, short what, void *p)
 {
     (void)fd;
@@ -2996,6 +3002,11 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
         return;
     }
     if (!t->abandon) {
+        if (t->arret && !t->sure) check_clock(t, nullptr, 0);
+        if (attend_heure(t)) { /* arrêt : les trames gardées seront datées, puis publiées */
+            event_add(t->pump, &(struct timeval){1, 0});
+            return;
+        }
         drain(t);
         if (t->sure && t->attente.fd >= 0) {
             bool stuck = drain_stuck(t);
@@ -3112,6 +3123,10 @@ static bool enqueue(st_rinex_task *t, qframe f)
 
 int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n)
 {
+    if (attend_heure(t)) { /* ses éphémérides peuvent confirmer l'heure ; rien n'est enregistré */
+        check_clock(t, p, n);
+        if (t->sure) event_active(t->pump, EV_TIMEOUT, 0);
+    }
     if (t->closing || t->phase == PH_DONE) return 0;
     uint8_t *c = malloc(n ? n : 1);
     if (!c) return -2;
@@ -3183,7 +3198,8 @@ void st_rinex_task_stop(st_rinex_task *t)
 
 const char *st_rinex_task_stopping(const st_rinex_task *t)
 {
-    return t->arret && t->phase != PH_DONE && t->passe < 2 ? "file" : nullptr;
+    if (!t->arret || t->phase == PH_DONE || t->passe > 1) return nullptr;
+    return attend_heure(t) ? "clock" : "file";
 }
 
 bool st_rinex_task_idle(const st_rinex_task *t)
@@ -3198,6 +3214,7 @@ void st_rinex_task_hurry(st_rinex_task *t)
     if (!t || t->phase == PH_DONE) return;
     t->abandon = true;
     st_rinex_task_close(t);
+    if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0); /* ni l'heure sûre */
     couper_envoi(t);
 }
 
@@ -3211,6 +3228,7 @@ void st_rinex_task_free(st_rinex_task *t)
 {
     if (!t) return;
     if (t->phase != PH_DONE) {
+        if (t->arret) t->abandon = true;
         st_rinex_task_close(t);
         t->done = nullptr;
         while (t->phase != PH_DONE)

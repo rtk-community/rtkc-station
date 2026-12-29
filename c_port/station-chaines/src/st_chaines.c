@@ -430,7 +430,7 @@ typedef struct out_rt {
     st_rinex_status rst;
     st_rinex_settings rs;
     char *marker;
-    bool rinex, presse; /* presse : arrêt écourté par une reprise, tampon pas encore publié */
+    bool rinex, arret, presse; /* arret : arrêt demandé à la tâche ; presse : écourté par une reprise */
 } out_rt;
 
 struct client {
@@ -2638,6 +2638,7 @@ static void rinex_cb(bsub *s, void *arg)
     out_rt *o = arg;
     uint64_t lagged;
     bframe *f;
+    if (o->presse || !o->rt) return; /* reprise : ces trames sont pour la tâche suivante (rinex_fini) */
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
         if (lagged) {
             st_rinex_task_lagged(o->rt, lagged);
@@ -2673,10 +2674,17 @@ static void rinex_fini(evutil_socket_t fd, short what, void *arg)
     o->rt = nullptr;
     bool presse = o->presse;
     o->presse = false;
-    if (st_output_enabled(o->o))
-        rinex_start(o, false);
-    else if (presse)
-        rinex_start(o, true);
+    if (!presse) {
+        bsub_free(o->sub);
+        o->sub = nullptr;
+        return;
+    }
+    rinex_start(o, false);
+    if (o->sub) rinex_cb(o->sub, o);
+    if (o->rt && !st_output_enabled(o->o)) { /* arrêté de nouveau entre-temps */
+        st_rinex_task_stop(o->rt);
+        o->arret = true;
+    }
 }
 
 /* Appelé au milieu de la tâche : elle n'est libérée qu'au tour de boucle suivant. */
@@ -2716,14 +2724,16 @@ static void rinex_start(out_rt *o, bool finition)
     event_assign(o->timer, c->base, -1, 0, rinex_fini, o);
     st_rinex_task_opts opts = {
         .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label,
-        .heure = finition ? nullptr : kernel_clock, .done = rinex_done, .done_arg = o, .finition = finition};
+        .heure = kernel_clock, .done = rinex_done, .done_arg = o, .finition = finition};
     o->rt = st_rinex_task_start(&opts);
     if (!o->rt) {
         if (!finition) o->st->state = "error";
         return;
     }
     o->rinex = true;
-    if (!finition) o->sub = bsub_new(c->base, &o->pr->btx, rinex_cb, o);
+    o->arret = finition;
+    /* Gardé pendant l'arrêt : l'heure peut encore être confirmée par les éphémérides du flux. */
+    if (!o->sub) o->sub = bsub_new(c->base, &o->pr->btx, rinex_cb, o);
 }
 
 /* ---- démarrage ----------------------------------------------------------------------------- */
@@ -2771,8 +2781,9 @@ bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx)
     if (!pr->outs) return false;
     out_rt *o = &pr->outs[idx];
     if (st_output_enabled(s)) {
-        if (o->sub) return true; /* déjà en marche */
+        if (s->kind == ST_OUT_RINEX ? o->rt && (o->presse || !o->arret) : o->sub != nullptr) return true; /* déjà en marche */
         o->st->state = "waiting_data";
+        if (o->rt && o->sub) rinex_cb(o->sub, o); /* reçues pendant l'arrêt : écartées */
         if (o->rt) { /* l'arrêt n'a pas fini : la reprise suit sa fin (rinex_fini) */
             o->presse = true;
             st_rinex_task_hurry(o->rt);
@@ -2781,17 +2792,17 @@ bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx)
         }
         return true;
     }
-    if (o->sub) {
-        /* Trames déjà reçues, encore en file : écrites d'abord. */
-        if (s->kind == ST_OUT_RINEX)
-            rinex_cb(o->sub, o);
-        else
-            files_cb(o->sub, o);
+    /* Trames déjà reçues, encore en file : écrites d'abord. */
+    if (s->kind == ST_OUT_RINEX) {
+        if (o->rt && !o->presse) { /* sinon l'arrêt suit la reprise (rinex_fini) */
+            if (o->sub) rinex_cb(o->sub, o);
+            st_rinex_task_stop(o->rt);
+            o->arret = true;
+        }
+    } else {
+        if (o->sub) files_cb(o->sub, o);
         bsub_free(o->sub);
         o->sub = nullptr;
-    }
-    if (o->rt) st_rinex_task_stop(o->rt);
-    if (s->kind == ST_OUT_FILE) {
         if (o->ffd >= 0) close(o->ffd);
         o->ffd = -1;
         o->cur_name[0] = 0;

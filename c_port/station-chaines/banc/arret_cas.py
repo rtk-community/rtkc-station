@@ -6,7 +6,7 @@
 
 Tout tourne sur 127.0.0.1, avec un faux rclone. Cas, joués ensemble : récepteur muet après un redémarrage ;
 dépôt qui ne répond plus au changement d'heure, au démarrage avec une heure en attente, pendant une reprise,
-à l'arrêt de la Station et après une coupure. À chaque fois : le fichier en cours est
+à l'arrêt de la Station et après une coupure ; heure pas encore sûre. À chaque fois : le fichier en cours est
 publié et complet jusqu'à l'arrêt, rien n'est perdu, et l'état ne dit « arrêté » qu'une fois le fichier fermé.
 
 Le changement d'heure ne s'attend pas : un relais décale l'heure des mesures reçues par la Station.
@@ -376,6 +376,43 @@ class Cas:
         self.verifier(self.sortie()['state'] == 'disabled', 'toujours arrêté')
         self.muet(False)
         self.tout_envoye()
+
+    def heure_pas_sure(self):
+        self.recepteur()
+        self.reglages(False)
+        self.station('non')
+        self.attendre('mesures en attente', lambda: self.fichiers('rinex/.attente-*') and len(self.r.epoques) > 12)
+        t = self.regler(False)
+        time.sleep(3)
+        s = self.sortie()
+        self.verifier(s['state'] != 'disabled' and s.get('stopping') == 'clock' and not self.publies(),
+                      f'arrêt : les mesures attendent l\'heure, et l\'état le dit ({s["state"]}, {s.get("stopping")})')
+        return t
+
+    def cas_heure_revenue(self):
+        t = self.heure_pas_sure()
+        self.r.ephemerides = True
+        self.ferme(t)
+        self.complet([(self.debut(), t)], 'heure devenue sûre : fichier publié, complet jusqu\'à l\'arrêt')
+        self.verifier(max(self.heures()) <= max(ms for a, ms in self.r.epoques if a < t + 1), 'rien d\'enregistré après l\'arrêt')
+        self.verifier(not self.fichiers('rinex/.attente-*') and not self.tampons(), 'plus rien en attente')
+
+    def cas_heure_relance(self):
+        t = self.heure_pas_sure()
+        self.s.send_signal(signal.SIGTERM)
+        self.verifier(self.s.wait(15) == 0, 'la Station s\'éteint sans attendre l\'heure')
+        self.station()
+        self.ferme(t)
+        self.complet([(self.debut(), t)], 'relancée avec une heure sûre : fichier publié, complet')
+
+    def cas_heure_reprise(self):
+        t = self.heure_pas_sure()
+        t2 = self.regler(True)
+        self.attendre('mesures suivantes', lambda: time.time() > t2 + 8)
+        t3 = self.regler(False)
+        self.r.ephemerides = True
+        self.ferme(t3)
+        self.complet([(self.debut(), t), (t2 + 1, t3)], 'arrêt, reprise puis arrêt avant l\'heure sûre : tout est publié')
 
     def finir(self):
         for p in self.procs:
