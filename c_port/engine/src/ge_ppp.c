@@ -1009,6 +1009,11 @@ int ge_ppp_process_with(ge_ppp *p, const ge_epoch_obs *obs, const ge_sat_provide
             double d3[3], d_pco = 0.0;
             if (ge_provider_sat_pco_delta(prov, q->sat, b->band, q->t_tx, d3) == GC_OK)
                 d_pco = g->e[0] * d3[0] + g->e[1] * d3[1] + g->e[2] * d3[2];
+            /* Variation du centre de phase du satellite, en plus du décalage fixe déjà dans `state.pos`
+             * (bande 1) et `d_pco` (écart des autres bandes). */
+            double pcv_sat;
+            if (ge_provider_sat_pcv(prov, q->sat, b->band, q->t_tx, q->state.pos, r_ant, &pcv_sat) == GC_OK)
+                d_pco += pcv_sat;
             double r_code =
                 cp_powi(p->cfg.sigma_code, 2) * w_el * code_fact * code_fact * infl * p->vf_code;
             double r_phase = cp_powi(p->cfg.sigma_phase, 2) * w_el * infl * p->vf_phase;

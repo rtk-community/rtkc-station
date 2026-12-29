@@ -404,9 +404,7 @@ static bool dec_1020(rd_t *r, ge_epoch now, ge_glo_eph *g)
     (void)gu(r, 1);
     (void)gu(r, 1);
     (void)gu(r, 2);
-    (void)gu(r, 5);
-    (void)gu(r, 6);
-    (void)gu(r, 1);
+    uint64_t hh = gu(r, 5), minute = gu(r, 6), demi = gu(r, 1);
     uint64_t eph_health = gu(r, 1);
     (void)gu(r, 1);
     uint16_t tb_min = (uint16_t)(gu(r, 7) * 15);
@@ -439,6 +437,7 @@ static bool dec_1020(rd_t *r, ge_epoch now, ge_glo_eph *g)
     g->sat = gc_sat_new(GC_GLONASS, (uint8_t)id);
     g->channel = (int8_t)((int)chan - 7);
     g->iode = (uint32_t)((tb_min / 15) & 0x7f);
+    if (hh < 24 && minute < 60) g->tk_slot = (uint16_t)(1 + 120 * hh + 2 * minute + demi);
     g->toe = ge_epoch_from_glonass_tod((double)tb_min * 60.0, now, nullptr);
     g->pos[0] = x * 1e3;
     g->pos[1] = y * 1e3;

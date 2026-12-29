@@ -25,10 +25,14 @@ import shlex
 import shutil
 import signal
 import socket
+import runpy
 import subprocess
 import sys
 import tempfile
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 CBIN = os.path.abspath(sys.argv[1])
 PREFIXE = sys.argv[2:] or shlex.split(os.environ.get('SCL_VALGRIND', ''))
@@ -55,12 +59,6 @@ def controle(nom, vrai, detail=''):
     if not vrai:
         COMPTE['echecs'] += 1
         print(f'ÉCHEC {nom} : {detail}', flush=True)
-
-
-def port_libre():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
 
 
 def lire(p):

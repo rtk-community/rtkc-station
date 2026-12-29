@@ -20,6 +20,7 @@
 #include "station/st_version.h"
 #include "station/st_api.h"
 #include "station/st_appairage.h"
+#include "station/st_calcul.h"
 #include "station/st_chaines.h"
 #include "station/st_cli.h"
 #include "station/st_correction.h"
@@ -390,6 +391,9 @@ int main(int argc, char **argv)
     /* `--second-calcul ...` (C seulement, station-pride/README.md) : processus à part, sans réglages ni réseau,
      * lancé par le service facultatif rtkc-pride ou à la main. */
     if (argc >= 3 && strcmp(argv[1], "--second-calcul") == 0) return st_pride_commande(argc - 2, argv + 2);
+    /* `--calculer-position DOSSIER` (C seulement, station-position/README.md) : processus à part, sans
+     * réglages ni réseau ; ses limites sont posées avant toute lecture. */
+    if (argc == 3 && strcmp(argv[1], "--calculer-position") == 0) return st_calc_commande(argv[2]);
     st_secret_set_warn(secret_warn);
     /* Une seule Station, tout est pro d'origine : plus de mode simple/pro (st_edition_mode). */
     /* Mises à jour signées : une ancienne Master accepte aussi le programme publié en « station ». */

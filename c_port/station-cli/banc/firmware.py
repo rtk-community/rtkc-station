@@ -17,10 +17,14 @@ import re
 import shlex
 import shutil
 import socket
+import runpy
 import stat
 import subprocess
 import sys
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 RUST = sys.argv[1]
 CDIR = sys.argv[2]
@@ -92,14 +96,6 @@ def arbre(d):
             else:
                 r.append((rel, oct(st.st_mode & 0o777), st.st_size))
     return r
-
-
-def port_libre():
-    t = socket.socket()
-    t.bind(('127.0.0.1', 0))
-    p = t.getsockname()[1]
-    t.close()
-    return p
 
 
 def connecter(port):

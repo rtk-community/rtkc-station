@@ -95,6 +95,7 @@ banc-station-cli: station-rust-cli
 	$(SCLBANC) $(CURDIR)/$(SCLBUILD) $(SCLBANC_PREFIXE)
 
 test-station-cli: corpus-station-cli
+	$(SCLSANS) python3 -I station-cli/banc/essai_ports.py
 	$(MAKE) -s BUILD=$(SCLBUILD) station-cli
 	$(SCLBUILD)/test_station_cli $(SCLCORPUS)
 	$(MAKE) -s banc-station-cli

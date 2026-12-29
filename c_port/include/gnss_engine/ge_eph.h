@@ -48,6 +48,7 @@ typedef struct {
     uint8_t ura_index;
     uint32_t health;
     bool healthy;
+    bool health_rinex; /* Santé Galileo déjà au format du fichier. */
 } ge_kepler_eph;
 
 typedef struct {
@@ -59,6 +60,7 @@ typedef struct {
     double taun, gamn, dtaun;
     uint32_t age_days;
     bool healthy;
+    uint16_t tk_slot; /* Trame RTCM 1020 : créneau de 30 s de la journée GLONASS + 1, 0 si absent. */
 } ge_glo_eph;
 
 /* `Ephemeris` : glonass faux → k, vrai → g. */
