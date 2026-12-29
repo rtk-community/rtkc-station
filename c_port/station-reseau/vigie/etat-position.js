@@ -118,6 +118,9 @@
       corrFaiteSuite: function (b) { return "Le hub la prend en compte à son prochain contrôle ; l'ancienne configuration est gardée dans " + (b || "une copie") + "."; },
       corrEnCours: "Déclaration au hub et réécriture de la configuration…",
       corrOk: function (n) { return "Correction appliquée (déclaration n° " + (n === null || n === undefined ? "?" : n) + "). La station redémarre…"; },
+      corrRefus: { frame_mismatch: "Les repères sont différents. Vérifiez ceux de la Station et du hub.",
+        correction_pending: "Une correction est déjà en cours. Attendez un nouveau contrôle du hub.",
+        delta_mismatch: "Le hub ne propose plus cet écart. Rechargez la page pour voir sa dernière mesure." },
       corrOkTitre: "Correction appliquée", corrErrTitre: "La correction n'a pas été appliquée",
       corrConnexion: "Connectez-vous (mot de passe de la Station) pour appliquer la correction.",
       relier: "Relier au hub (Réglages › Appairage)",
@@ -196,6 +199,9 @@
       corrFaiteSuite: function (b) { return "The hub takes it into account at its next check; the previous configuration is kept in " + (b || "a copy") + "."; },
       corrEnCours: "Declaring to the hub and rewriting the configuration…",
       corrOk: function (n) { return "Correction applied (declaration no. " + (n === null || n === undefined ? "?" : n) + "). The station restarts…"; },
+      corrRefus: { frame_mismatch: "The reference frames differ. Check the Station and hub settings.",
+        correction_pending: "A correction is already in progress. Wait for a new hub check.",
+        delta_mismatch: "The hub no longer suggests this offset. Reload the page to see its latest measurement." },
       corrOkTitre: "Correction applied", corrErrTitre: "The correction was not applied",
       corrConnexion: "Sign in (Station password) to apply the correction.",
       relier: "Link to the hub (Settings › Pairing)",
@@ -413,7 +419,12 @@
         var s = t.ecartHub(t.enu(mm.offset_enu_mm || [0, 0, 0])) + (E.nb(mm.sigma_u_mm) !== null ? t.sigma(Vigie.nombre(mm.sigma_u_mm, lg, 1)) : "");
         return E.kv(String(mm.label || mm.method || "") + (mm.status ? " (" + mm.status + ")" : ""), s);
       }).join("");
-      if (hub.suggested_delta_enu_mm && !suggestion(st, id) && !recente(st, id)) { hh += para(t.suggere(t.enu(hub.suggested_delta_enu_mm)), "var(--warnt)"); }
+      if (hub.suggested_delta_enu_mm && !suggestion(st, id) && !recente(st, id)) {
+        hh += para(t.suggere(t.enu(hub.suggested_delta_enu_mm)), "var(--warnt)");
+        // Sans bouton, dire pourquoi. Pour les autres origines, l'avis en tête de page le dit déjà.
+        var lien = hubDe(st, id), res = lien && lien.resources && lien.resources.position_check, base = res && res.body && res.body.suggested_delta_basis;
+        if (base === "network" && lien.alignment_blocked) { hh += para(t.corrRefus[lien.alignment_frame_differs ? "frame_mismatch" : "correction_pending"], "var(--mut)"); }
+      }
     }
     hh += blocCorrection(lg, st, id, pos);
     if (!hub && !hubDe(st, id)) { hh += '<div style="margin:4px 0 8px">' + E.lienBtn(t.relier, outils.adresse("reglages-appairage.html"), "hub", null) + "</div>"; }
@@ -519,10 +530,17 @@
           corr.ok = true; corr.texte = t.corrOk(r && r.declaration_id);
         }, function (e) {
           corr.ok = false;
-          corr.texte = e instanceof Vigie.Muet ? t.injoignable : e && e.statut === 401 ? t.corrConnexion : e && e.message ? String(e.message) : "";
-        }).then(function () {
-          fen = "corr-resultat";
-          history.replaceState(null, "", location.pathname + location.search + (choix ? "#r" + (choix + 1) : ""));
+          var c409 = e && e.statut === 409 ? e.code : "";
+          if (c409 === "frame_unconfirmed" && !corr.repere) {
+            // Repère devenu incertain depuis l'affichage : poser la question au lieu d'un refus.
+            corr.repere = { hub: (e.corps || {}).hub_frame, station: corr.declare };
+            corr.verifie = false;
+            return true;
+          }
+          corr.texte = t.corrRefus[c409] ? t.corrRefus[c409] : e instanceof Vigie.Muet ? t.injoignable : e && e.statut === 401 ? t.corrConnexion : e && e.message ? String(e.message) : "";
+        }).then(function (question) {
+          fen = question ? "correction" : "corr-resultat";
+          if (!question) history.replaceState(null, "", location.pathname + location.search + (choix ? "#r" + (choix + 1) : ""));
           montrer(main, d, o);
         });
       });
@@ -593,7 +611,7 @@
         var id = bc.getAttribute("data-corriger"), sug = suggestion(d.status || {}, id);
         if (!sug) { o.rafraichir(); return; }
         var decl = ((((d.page || {}).position || {}).pipelines || []).find(function (x) { return x.id === id; }) || {}).frame;
-        corr = { chaine: id, delta: sug.delta, grand: sug.grand, ok: false, texte: "", repere: sug.repere && { hub: sug.repere.hub, station: decl }, verifie: false };
+        corr = { chaine: id, delta: sug.delta, grand: sug.grand, ok: false, texte: "", declare: decl, repere: sug.repere && { hub: sug.repere.hub, station: decl }, verifie: false };
         fen = "correction";
         montrer(main, d, o);
       });

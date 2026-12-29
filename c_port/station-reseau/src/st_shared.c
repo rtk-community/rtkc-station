@@ -280,8 +280,10 @@ sj *st_shared_notices(const st_shared *s,sj *hubs,const sj *refs,const sj *read,
                 const sj *res=sj_get(h,"resources");
                 const sj *pc=sj_get(sj_get(res,"position_check"),"body");
                 const sj *gens=sj_get(sj_get(res,"generations"),"body");
-                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now))
+                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now)){
                     sj_set(hubs->a.v[i],"alignment_blocked",sj_bool(true));
+                    if(st_avis_different_frame(pc,p->station.frame))sj_set(hubs->a.v[i],"alignment_frame_differs",sj_bool(true));
+                }
                 if(st_avis_large(pc))sj_set(hubs->a.v[i],"alignment_large",sj_bool(true));
                 if(st_avis_frame_unknown(pc,p->station.frame)){
                     sj *f=sj_obj();

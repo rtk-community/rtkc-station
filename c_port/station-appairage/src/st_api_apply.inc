@@ -665,8 +665,20 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
         goto done;
     }
     if (!x->frame_checked && st_avis_frame_unknown(pc, x->pipe->station.frame)) {
-        corr_err(x, 409, "frame_unconfirmed",
-                 "Le hub et la Station n'indiquent pas clairement le même repère. Vérifiez que c'est le même, puis confirmez.", false);
+        /* La page peut dater d'avant ce contrôle du hub : lui donner le repère pour qu'elle pose la question. */
+        st_resp out = {0};
+        sj *o = sj_obj();
+        if (o && sj_set(o, "error", sj_str("Le hub et la Station n'indiquent pas clairement le même repère. "
+                                           "Vérifiez que c'est le même, puis confirmez.")) &&
+            sj_set(o, "code", sj_str("frame_unconfirmed")) && sj_set(o, "retryable", sj_bool(false)) &&
+            sj_set(o, "retry_after_s", sj_null()) && sj_set(o, "request_id", sj_null()) &&
+            sj_set(o, "hub_frame", sj_str(st_avis_hub_frame(pc)))) {
+            json_resp(&out, 409, o);
+        } else {
+            sj_free(o);
+            err(&out, 500, "internal", "mémoire épuisée", true);
+        }
+        corr_end(x, &out, true);
         goto done;
     }
     x->ref_gen = ref;
