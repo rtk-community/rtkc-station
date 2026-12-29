@@ -18,9 +18,11 @@ typedef enum { ST_SECOURS_NON = 0, ST_SECOURS_BONNE, ST_SECOURS_REPARATION } st_
  * mémoire manque. `out` est à libérer (st_config_free). */
 [[nodiscard]] bool st_secours_charger(const char *path, const char *base, st_mode edition_mode, st_config *out,
                                       st_secours_mode *mode, ge_ds *err);
+/* La page seule reste sur la machine : son adresse ou son mot de passe n'ont pas pu être lus. */
+bool st_secours_locale(void);
 /* La Station marche avec station.toml : il devient la dernière configuration bonne. */
 void st_secours_retenir(const char *path);
-/* Une dernière configuration bonne est gardée à côté de `path`. */
+/* Une copie est gardée à côté de `path` : la Station a déjà été réglée, ce n'est pas un premier démarrage. */
 bool st_secours_existe(const char *path);
 /* La configuration en place est de nouveau acceptée. */
 bool st_secours_repare(const char *path, const char *base, st_mode edition_mode);

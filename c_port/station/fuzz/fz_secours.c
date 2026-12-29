@@ -15,6 +15,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t n)
     phrase(&d);
     ge_ds_free(&d);
     if (table_api(&t, &c) == API_LUE) st_config_free(&c);
+    if (st_config_parse("", 0, &c)) {
+        acces_strict(&t, &c);
+        st_config_free(&c);
+    }
     st_secours_clear();
     ge_ds_free(&t);
     return 0;

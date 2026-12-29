@@ -31,6 +31,7 @@ static struct {
     sj *copies;
     char *demandee, *ouverte, *cause;
     ge_ds texte[2];
+    bool locale;
 } S;
 
 void st_secours_clear(void)
@@ -216,37 +217,41 @@ static void inventaire(const char *path, const char *base, st_mode m)
 }
 
 /* ---- page seule --------------------------------------------------------------------------- */
-/* Table [api] du texte : adresse de la page et mot de passe. */
+/* Table [api] du texte : adresse de la page et mot de passe. API_ABSENTE seulement si le reste du fichier est
+ * reconnu : un nom de table abîmé a pu être le sien. */
 typedef enum { API_ABSENTE, API_LUE, API_ILLISIBLE } api_lue;
 
-static bool contient(const char *a, const char *e, const char *mot)
+static bool sans_api(const char *s, size_t n)
 {
-    size_t k = strlen(mot);
-    for (; (size_t)(e - a) >= k; a++)
-        if (!memcmp(a, mot, k)) return true;
-    return false;
+    static const char *const TABLES[] = {"mode", "version", "station", "pipeline", "hub", "backup", "notify", "snmp"};
+    st_tv *t = st_toml_parse(s, n);
+    size_t connues = 0;
+    for (size_t i = 0; t && i < sizeof TABLES / sizeof *TABLES; i++) connues += st_tv_get(t, TABLES[i]) != nullptr;
+    bool sans = t && t->nk && connues == t->nk;
+    st_tv_free(t);
+    return sans;
 }
 
 static api_lue table_api(const ge_ds *t, st_config *out)
 {
     ge_ds d = {0};
     const char *l = t->s ? t->s : "", *fin = l + t->len;
-    bool dedans = false, vue = false;
+    if (sans_api(l, t->len)) return API_ABSENTE;
+    bool dedans = false, entiere = true;
     while (l < fin) {
         const char *f = memchr(l, '\n', (size_t)(fin - l));
         const char *e = f ? f + 1 : fin, *a = l;
         while (a < e && (*a == ' ' || *a == '\t')) a++;
         if (a < e && *a == '[') {
+            /* la ligne qui ferme la table doit être un vrai titre, pas un réglage abîmé */
+            if (dedans) entiere &= toml_ok(a, (size_t)(e - a));
             dedans = e - a >= 5 && !strncmp(a, "[api]", 5);
-            vue |= dedans || contient(a, e, "api");
-        } else if (!dedans && e - a > 3 && !strncmp(a, "api", 3) && strchr(" \t.=", a[3])) {
-            vue = true; /* « api.listen = … » ou « api = { … } » */
         }
         if (dedans) ge_ds_catn(&d, l, (size_t)(e - l));
         l = e;
     }
-    api_lue r = vue ? API_ILLISIBLE : API_ABSENTE;
-    if (d.len && !d.oom && st_config_parse(d.s, d.len, out)) {
+    api_lue r = API_ILLISIBLE;
+    if (entiere && d.len && !d.oom && st_config_parse(d.s, d.len, out)) {
         if (st_rust_socket_addr_ok(out->listen, strlen(out->listen)))
             r = API_LUE;
         else
@@ -256,47 +261,58 @@ static api_lue table_api(const ge_ds *t, st_config *out)
     return r;
 }
 
-/* Une adresse reprise d'une copie ne doit rien ouvrir de plus que la configuration perdue : elle reste sur la
- * machine, ou la page demande un mot de passe pour lire comme pour changer. */
-static bool adresse_sure(const char *path, const st_config *c)
+/* Un mot de passe est réglé mais son fichier a disparu. */
+static bool secret_perdu(const char *path, const st_config *c)
 {
     ge_ds p = {0};
     struct stat st;
-    if (!strncmp(c->listen, "127.", 4) || !strncmp(c->listen, "[::1]:", 6)) return true;
-    if (!c->api_user) return false;
+    if (!c->api_user && !c->api_password_file) return false;
     const char *f = c->api_password_file ? c->api_password_file : ST_UI_SECRET_FILE;
     if (f[0] != '/') ge_ds_catn(&p, path, (size_t)(nom_de(path) - path));
     ge_ds_cat(&p, f);
-    bool sure = !p.oom && lstat(p.s, &st) == 0;
+    bool perdu = p.oom || lstat(p.s, &st) != 0;
     ge_ds_free(&p);
-    return sure;
+    return perdu;
 }
 
+/* Une copie peut dater d'avant un réglage plus strict : elle ne dit pas à qui la page peut s'ouvrir. */
 static bool page_seule(const char *path, const ge_ds *t, bool lu, st_config *out)
 {
     static const char LOCAL[] = "[api]\nlisten = \"127.0.0.1:8080\"\n";
     api_lue r = lu ? table_api(t, out) : API_ILLISIBLE;
-    if (r == API_LUE) return true;
-    /* Un fichier entier sans table [api] : l'adresse d'origine est bien son réglage. */
-    if (r == API_ABSENTE && ge_sv_trim(ge_sv_of(t->s ? t->s : "", t->len)).n && toml_ok(t->s, t->len))
-        return st_config_parse("", 0, out);
-    /* Fichier perdu, vide, coupé ou illisible : l'adresse de la copie valable la plus récente, si elle est sûre. */
-    for (size_t i = 0; i < sj_len(S.copies); i++) {
-        const char *n;
-        size_t k;
-        ge_ds p = {0}, ct = {0};
-        r = API_ILLISIBLE;
-        if (sj_as_str(sj_get(sj_at(S.copies, i), "name"), &n, &k)) chemin(&p, path, n);
-        if (p.s && !p.oom && lisible(p.s, &ct)) r = table_api(&ct, out);
-        ge_ds_free(&p);
-        ge_ds_free(&ct);
-        if (r != API_LUE) continue;
-        if (adresse_sure(path, out)) return true;
+    if (r == API_LUE) {
+        if (!secret_perdu(path, out)) return true;
         st_config_free(out);
-        break;
     }
-    /* Sinon la page ne s'ouvre que sur la machine : ses réglages ont pu être plus stricts. */
+    if (r == API_ABSENTE) return st_config_parse("", 0, out); /* l'adresse d'origine est bien son réglage */
+    S.locale = true;
     return st_config_parse(LOCAL, sizeof LOCAL - 1, out);
+}
+
+/* À qui la page s'ouvre : 0 la machine, 1 une adresse, 2 toutes. */
+static int portee(const char *listen)
+{
+    if (!strncmp(listen, "127.", 4) || !strncmp(listen, "[::1]:", 6)) return 0;
+    return !strncmp(listen, "0.0.0.0:", 8) || !strncmp(listen, "[::]:", 5) ? 2 : 1;
+}
+
+/* Dernière bonne : l'accès à la page suit le fichier refusé quand il est plus strict. */
+static void acces_strict(const ge_ds *t, st_config *out)
+{
+    st_config a;
+    if (table_api(t, &a) != API_LUE) return;
+    if ((a.api_user && !out->api_user) || portee(a.listen) < portee(out->listen)) {
+        st_config v = *out;
+        out->listen = a.listen;
+        out->api_user = a.api_user;
+        out->api_password_file = a.api_password_file;
+        a.listen = v.listen;
+        a.api_user = v.api_user;
+        a.api_password_file = v.api_password_file;
+    }
+    out->admin_without_code &= a.admin_without_code;
+    out->local_without_code &= a.local_without_code;
+    st_config_free(&a);
 }
 
 /* ---- démarrage ---------------------------------------------------------------------------- */
@@ -319,6 +335,7 @@ bool st_secours_charger(const char *path, const char *base, st_mode m, st_config
     if (charger_copie(path, base, m, BONNE, out)) {
         *mode = ST_SECOURS_BONNE;
         S.date = date_de(path, BONNE);
+        if (lu) acces_strict(&t, out);
     } else {
         *mode = ST_SECOURS_REPARATION;
         ok = page_seule(path, &t, lu, out);
@@ -329,6 +346,8 @@ bool st_secours_charger(const char *path, const char *base, st_mode m, st_config
     phrase(err);
     return ok && !err->oom;
 }
+
+bool st_secours_locale(void) { return S.locale; }
 
 void st_secours_retenir(const char *path)
 {
@@ -362,6 +381,10 @@ bool st_secours_existe(const char *path)
     chemin(&p, path, BONNE);
     bool oui = !p.oom && lstat(p.s, &st) == 0 && S_ISREG(st.st_mode);
     ge_ds_free(&p);
+    if (oui) return true;
+    sj *l = st_settings_copies(path);
+    oui = sj_len(l) > 0;
+    sj_free(l);
     return oui;
 }
 

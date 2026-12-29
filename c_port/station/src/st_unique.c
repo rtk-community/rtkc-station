@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -36,41 +37,41 @@ static bool tenue(const struct sockaddr_un *a, socklen_t n, const struct stat *d
 int st_unique_prendre(const char *path, bool *deja)
 {
     *deja = false;
-    /* Le dossier et le nom : le fichier change à chaque réglage, et peut manquer. */
-    const char *nom = strrchr(path, '/');
+    /* Le dossier et le nom : le fichier change à chaque réglage, et peut manquer. Un lien compte pour sa cible. */
     ge_ds d = {0}, cle = {0};
+    char *vrai = realpath(path, nullptr);
+    if (vrai) path = vrai;
+    const char *nom = strrchr(path, '/');
     struct stat st;
     if (nom)
         ge_ds_catn(&d, path, (size_t)(nom - path) + 1);
     else
         ge_ds_cat(&d, ".");
-    if (d.oom || stat(d.s, &st) != 0) {
-        ge_ds_free(&d);
-        return -1;
-    }
+    int g = -1;
+    if (d.oom || stat(d.s, &st) != 0) goto fin;
     st_ds_printf(&cle, "%llx:%llx:%s", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino, nom ? nom + 1 : path);
-    ge_ds_free(&d);
     struct sockaddr_un a = {.sun_family = AF_UNIX}; /* premier octet nul : adresse sans fichier */
     char h[65] = {0};
     if (!cle.oom) st_digest_hex(cle.s, cle.len, h);
-    ge_ds_free(&cle);
     int k = snprintf(a.sun_path + 1, sizeof a.sun_path - 1, "rtkc-station-%.32s", h);
     socklen_t n = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + (size_t)k);
-    int g = h[0] ? prise() : -1;
-    if (g < 0) return -1;
-    for (int essai = 0;; essai++) {
-        *deja = false;
-        if (bind(g, (const struct sockaddr *)&a, n) == 0) {
-            if (listen(g, 16) == 0) return g;
-            break;
+    if (h[0]) g = prise();
+    for (int essai = 0; g >= 0; essai++) {
+        /* file longue : une Station qui démarre ne répond pas encore */
+        if (bind(g, (const struct sockaddr *)&a, n) == 0 && listen(g, SOMAXCONN) == 0) break;
+        if (errno != EADDRINUSE || essai == 25) {
+            *deja = errno == EADDRINUSE && tenue(&a, n, &st, path);
+            close(g);
+            g = -1;
+        } else {
+            (void)nanosleep(&(struct timespec){.tv_nsec = 200000000}, nullptr);
         }
-        if (errno != EADDRINUSE) break;
-        *deja = tenue(&a, n, &st, path);
-        if (essai == 25) break;
-        (void)nanosleep(&(struct timespec){.tv_nsec = 200000000}, nullptr);
     }
-    close(g);
-    return -1;
+fin:
+    ge_ds_free(&d);
+    ge_ds_free(&cle);
+    free(vrai);
+    return g;
 }
 
 void st_unique_repondre(int garde)

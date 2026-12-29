@@ -284,10 +284,23 @@ password_env = "PATH"
 """)
     with station() as p:
         attendre(lambda: api("status")[1]["pipelines"][0]["outputs"][1]["state"] == "connected", 90, "caster", p)
-        for chemin in (cfg, Path("station.toml")):
+        lien = rep / "lien.toml"
+        lien.symlink_to(cfg)
+        # Une Station occupée, avec des demandes en attente, reste reconnue.
+        garde = [x.split()[-1] for x in Path("/proc/self/net/unix").read_text().splitlines() if "@rtkc-station-" in x][0]
+        p.send_signal(signal.SIGSTOP)
+        attente = [socket.socket(socket.AF_UNIX) for _ in range(40)]
+        for x in attente:
+            x.setblocking(False)
+            x.connect_ex(garde.replace("@", "\0"))
+        for chemin in (cfg, Path("station.toml"), lien):
             q = subprocess.run([*prefixe, programme, "-c", chemin], cwd=rep, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                timeout=60, env=dict(PATH=os.environ["PATH"], HOME=str(rep), STATION_BASE_DIR=str(rep / "autre")))
             assert q.returncode == 1 and "déjà en marche" in q.stdout.decode(), (q.returncode, q.stdout.decode()[-3000:])
+        p.send_signal(signal.SIGCONT)
+        for x in attente:
+            x.close()
+        lien.unlink()
         assert len(sources) == 1, sources
         diffuse(p)
         p.kill()  # comme une coupure : la suivante démarre tout de suite
@@ -309,6 +322,7 @@ password_env = "PATH"
                 except ConnectionRefusedError:
                     continue
                 raise AssertionError((quoi, adresse, "la page répond hors de 127.0.0.1"))
+            assert "ssh -L 8080:127.0.0.1:8080" in journal.read_text(errors="replace"), (quoi, "marche à suivre absente du journal")
 
     bonne.unlink()
     ancienne.unlink(missing_ok=True)
@@ -319,16 +333,44 @@ password_env = "PATH"
                           ("fichier coupé", b"version = 1\n[stat")):
         cfg.write_bytes(contenu)
         sur_la_machine(quoi)
-    ancienne.write_text(ouvert)
-    ancienne.chmod(0o600)
-    sur_la_machine("copie dont la page n'a pas de mot de passe")
-    # Copie dont la page demande un mot de passe : son adresse est reprise, avec ce mot de passe.
-    ancienne.write_text(ouvert.replace("[api]\n", '[api]\nuser = "essai"\n'))
-    (rep / "secrets").mkdir(mode=0o700, exist_ok=True)
-    (rep / "secrets/ui-password").write_text("faux\n")
-    (rep / "secrets/ui-password").chmod(0o600)
+    protege = ouvert.replace("[api]\n", '[api]\nuser = "essai"\n')
+    secret = rep / "secrets/ui-password"
+    for quoi, contenu in (("titre abîmé", protege.replace("[api]", "[apj]")),
+                          ("réglage abîmé", protege.replace("user =", "[ser =").replace(f'listen = "0.0.0.0:{port}"\n', "").replace(
+                              "[api]\n", f'[api]\nlisten = "0.0.0.0:{port}"\n')),
+                          ("fichier du mot de passe absent", protege.replace("version = 1", "version = 2"))):
+        cfg.write_text(contenu)
+        sur_la_machine(quoi)
+    secret.parent.mkdir(mode=0o700, exist_ok=True)
+    secret.write_text("faux\n")
+    secret.chmod(0o600)
+    # Une copie ancienne ne dit pas à qui la page pouvait s'ouvrir.
+    cfg.unlink()
+    for contenu in (ouvert, protege):
+        ancienne.write_text(contenu)
+        ancienne.chmod(0o600)
+        sur_la_machine("fichier absent, copie ancienne")
+
+    def protegee(quoi):
+        with station() as p:
+            attendre(lambda: api("vigie", hote="127.0.0.2"), 90, "page ouverte", p)
+            assert api("settings", hote="127.0.0.2")[0] == 401
+            assert quoi in journal.read_text(errors="replace"), quoi
+
+    # Table lue dans un fichier refusé : adresse et mot de passe gardés, avec ou sans dernière bonne.
+    cfg.write_text(protege.replace("version = 1", "version = 2"))
+    protegee("aucune configuration utilisable")
+    bonne.write_text(ouvert)
+    bonne.chmod(0o600)
+    protegee("démarrage avec la dernière configuration bonne")
+    cfg.write_text(texte.replace("version = 1", "version = 2"))
     with station() as p:
-        attendre(lambda: api("vigie", hote="127.0.0.2"), 90, "page ouverte", p)
-        assert api("settings", hote="127.0.0.2")[0] == 401
-    print("Adresse de la page illisible : page sur la machine, ou protégée par le mot de passe de la copie.")
+        assert prete(p)["rescue"]["config"]["mode"] == "derniere_bonne"
+        try:
+            api("status", hote="127.0.0.2")
+        except ConnectionRefusedError:
+            pass
+        else:
+            raise AssertionError("la page répond hors de 127.0.0.1")
+    print("Page de réparation : jamais plus ouverte que le réglage, ni sans son mot de passe.")
     rx.close()

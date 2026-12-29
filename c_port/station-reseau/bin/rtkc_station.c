@@ -221,6 +221,10 @@ static int servir(const char *path, int garde)
         fprintf(stderr, "WARN démarrage avec la dernière configuration bonne ; ouvrez la page pour réparer\n");
     else if (secours == ST_SECOURS_REPARATION)
         fprintf(stderr, "WARN aucune configuration utilisable : la page seule s'ouvre, pour réparer\n");
+    if (st_secours_locale())
+        fprintf(stderr, "WARN l'adresse ou le mot de passe de la page n'ont pas pu être lus : elle ne s'ouvre que sur cette "
+                        "machine. Depuis un autre ordinateur : ssh -L 8080:127.0.0.1:8080 compte@station, puis "
+                        "http://127.0.0.1:8080. Ou corrigez %s, relu toutes les 30 secondes\n", path);
     e.len = 0;
     ge_ds conflict = {0};
     if (st_serial_conflict(nullptr, &cfg, &conflict) && conflict.s)
