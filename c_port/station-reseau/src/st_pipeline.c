@@ -3,6 +3,9 @@
 /* Port de station-core/src/pipeline.rs (Processor) et du Shaper d'output.rs (lot A,
  * tranche 2). Voir st_pipeline.h. */
 #include "station/st_pipeline.h"
+#ifdef ST_REPLAY_IDS
+#include "../../station-chaines/tests/route_ids.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -23,6 +26,8 @@ struct st_processor {
     uint16_t *drop, *keep;
     size_t nd, nk;
     uint16_t input;
+    st_station_id_slot *ids; /* empruntés au routeur */
+    size_t n_ids;
     int64_t last_receiver_pos_ms, last_receiver_1033_ms, last_receiver_1230_ms, last_obs_ms;
     int64_t last_inject_pos_ms, last_inject_1033_ms, last_inject_1230_ms;
     bool has_seen;
@@ -68,6 +73,12 @@ bool st_processor_observations_recent(const st_processor *p, int64_t now) { retu
 
 void st_processor_set_input(st_processor *p, size_t k) { p->input = (uint16_t)(k & 0x0fff); }
 
+void st_processor_share_ids(st_processor *p, st_station_id_slot *slots, size_t count)
+{
+    p->ids = slots;
+    p->n_ids = count;
+}
+
 static bool passes(const st_processor *p, uint16_t t) { return st_filter_passes(p->drop, p->nd, p->keep, p->nk, t); }
 
 static bool carries_station_id(uint16_t t)
@@ -90,22 +101,50 @@ static bool station_id_of(const uint8_t *payload, size_t n, uint16_t *id)
     return true;
 }
 
-static bool target_station_id_for(const st_processor *p, bool has_received, uint16_t received, uint16_t *out)
+/* Le rang seul ne suffit pas : 8 sur la première entrée et 7 sur la
+ * deuxième donneraient tous deux 8. La première attribution reste stable
+ * au fil des bascules. Une recherche n'est nécessaire qu'à l'arrivée
+ * d'une nouvelle origine ou après un changement de son identifiant.
+ * Certains récepteurs annoncent leur position sous un autre numéro que leurs
+ * observations : elle ne doit pas libérer celui des observations. */
+static uint16_t distinct_id(const st_processor *p, uint16_t preferred, bool obs)
 {
-    if (p->rewrite) {
-        *out = (uint16_t)((p->rewrite->station_id + p->input) & 0x0fff);
-        return true;
+    if (!p->ids || p->input >= p->n_ids) return preferred;
+#ifdef ST_REPLAY_IDS
+    if (route_pass == ROUTE_PREVIOUS) return preferred;
+    if (route_pass == ROUTE_MODEL) return model_id(p->ids, p->n_ids, p->input, preferred, obs);
+#endif
+    st_station_id_slot *own = &p->ids[p->input];
+    if (own->used && own->preferred == preferred) {
+        own->obs |= obs;
+        return own->assigned;
     }
-    if (p->input > 0 && has_received) {
-        *out = (uint16_t)((received + p->input) & 0x0fff);
-        return true;
+    uint16_t id = preferred;
+    for (size_t step = 0; step < p->n_ids; step++) {
+        size_t i = 0;
+        for (; i < p->n_ids; i++) {
+            const st_station_id_slot *v = &p->ids[i];
+            if (v != own && v->used && v->assigned == id) break;
+        }
+        if (i == p->n_ids) break;
+        id = (uint16_t)((id + 1u) & 0x0fff);
     }
-    return false;
+    if (obs || !own->obs)
+        *own = (st_station_id_slot){.preferred = preferred, .assigned = id, .used = true, .obs = obs};
+    return id;
+}
+
+static bool target_station_id_for(const st_processor *p, bool has_received, uint16_t received, bool obs, uint16_t *out)
+{
+    if (!p->rewrite && !has_received) return false;
+    uint16_t base = p->rewrite ? p->rewrite->station_id : received;
+    *out = distinct_id(p, (uint16_t)((base + p->input) & 0x0fff), obs);
+    return p->rewrite || p->input > 0 || *out != received;
 }
 
 static bool target_station_id(const st_processor *p, uint16_t *out)
 {
-    return target_station_id_for(p, p->has_seen, p->seen_station_id, out);
+    return target_station_id_for(p, p->has_seen, p->seen_station_id, true, out);
 }
 
 /* ---- Résumé des observations (`update_obs`) ---------------------------------------------- */
@@ -233,7 +272,8 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
     const uint8_t *payload = raw + off;
     uint16_t t = gc_frame_msg_type(raw, n);
     gc_msm_header h;
-    if (gc_decode_msm_header(payload, plen, &h) == GC_OK) {
+    bool obs = gc_decode_msm_header(payload, plen, &h) == GC_OK;
+    if (obs) {
         p->last_obs_ms = now;
         p->has_seen = true;
         p->seen_station_id = h.station_id;
@@ -297,7 +337,9 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
     if (carries_station_id(t)) {
         uint16_t cur = 0, id;
         bool has = station_id_of(buf, bn, &cur);
-        if (target_station_id_for(p, has, cur, &id) && (!has || cur != id)) {
+        /* Les observations d'un récepteur RTCM 3.0 (1001 à 1004, 1009 à 1012) fixent son numéro aussi. */
+        obs |= (t >= 1001 && t <= 1004) || (t >= 1009 && t <= 1012);
+        if (target_station_id_for(p, has, cur, obs, &id) && (!has || cur != id)) {
             set_station_id(buf, bn, id);
             changed = true;
         }

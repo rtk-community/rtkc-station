@@ -37,6 +37,7 @@ typedef struct {
     bool has_active, has_pending, has_await;
     size_t active, pending;
     int64_t pending_since, await_since;
+    struct st_boundary *boundaries; /* facultatif, suivi par entrée dans le routeur */
 } st_selector;
 [[nodiscard]] bool st_selector_init(st_selector *s, size_t n, int64_t failover_ms);
 void st_selector_free(st_selector *s);
@@ -116,6 +117,8 @@ bool st_completer_deadline(const st_completer *c, int64_t *d);
  * recopiée. */
 [[nodiscard]] bool st_completer_own(st_completer *c, const uint8_t *raw, size_t n, int64_t now, st_frames *out);
 [[nodiscard]] bool st_completer_other(st_completer *c, const uint8_t *raw, size_t n, int64_t now, st_frames *out);
+/* Libère tout de suite la trame de fin d'époque retenue, s'il y en a une. */
+[[nodiscard]] bool st_completer_flush(st_completer *c, st_frames *out);
 [[nodiscard]] bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out);
 
 /* ---- Sink (input.rs) ---------------------------------------------------------------------- */
@@ -146,9 +149,14 @@ typedef void (*st_route_out_fn)(void *arg, const uint8_t *frame, size_t n);
  *   2. Quand aucune entrée n'était active, la première trame d'une entrée prise sur une autre chaîne
  *      part déjà avec la position et l'identifiant de cette entrée (le Rust l'envoie avec ceux de la
  *      chaîne).
+ *   3. À une bascule, la fin d'époque que le complément retenait part avant la nouvelle entrée, avec la
+ *      position et l'identifiant de l'ancienne (le Rust l'efface).
+ *   4. Sans identifiant imposé par la chaîne, les mesures de deux récepteurs ne partent jamais sous le
+ *      même : le premier entendu prend le sien (numéro annoncé + rang), l'autre le suivant s'il est
+ *      pris (le Rust ajoute seulement le rang : 8 et 7 donnent deux fois 8).
  * `st_mode_herite_set(true)` (essais de parité seulement) rend le comportement du Rust ; l'essai de
- * parité rejoue chaque cas dans les deux comportements et n'admet de différence que dans ces deux
- * situations (h_chaines.c). */
+ * parité conserve la double comparaison historique ci-dessus. Il compare aussi chaque sortie
+ * du C courant au modèle des décisions supplémentaires (h_chaines.c). */
 typedef struct st_router st_router;
 /* Chaîne `p` de la configuration `cfg` (empruntées). `ps` : état de la chaîne (st_shared), mis à
  * jour par le routeur ; `emit` : trame traitée vers les sorties (`btx`) ; `raw` : trame brute du

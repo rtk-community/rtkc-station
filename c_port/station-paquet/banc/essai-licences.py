@@ -7,6 +7,8 @@
 Le vrai construire.sh fabrique un paquet, et l'étape « Contrôle du paquet » de publication.yml,
 extraite du flux, le relit. Seuls les outils lourds sont faux (docker, clang, make, file, strip) :
 rien n'est téléchargé ni compilé, le programme est un petit script. Dossier jetable.
+Les constructions pour une autre machine (statiques, musl) sont relues aussi : elles nomment le
+compilateur de celle qui construit, pour les outils compilés puis lancés en route.
 """
 import os
 import re
@@ -154,9 +156,14 @@ class Licences(unittest.TestCase):
             # « Decipede » n'est pas une bibliothèque : son texte n'en couvre aucune.
             self.ecrire_programme(APROPOS.replace('[["', '[["Decipede","1","BSD-3-Clause"],["', 1))
 
+        def sans_entetes():
+            # zlib1g-dev ou libssl-dev absent de la machine qui construit : l'outil des pages en a besoin.
+            (self.t / "bin/clang-18").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+
         # Un texte ou une version en défaut arrête avant de compiler (make jamais lancé) ; une
         # bibliothèque sans texte ne se voit que dans le programme construit.
-        for quoi, message, compile_ in ((absent, "openssl.txt absent", False),
+        for quoi, message, compile_ in ((sans_entetes, "installer zlib1g-dev et libssl-dev", False),
+                                        (absent, "openssl.txt absent", False),
                                         (version, "en version 3.9.9", False),
                                         (introuvable, "introuvable", False),
                                         (nouvelle, "Jansson : bibliothèque liée sans texte", True),
@@ -171,6 +178,19 @@ class Licences(unittest.TestCase):
                 self.assertFalse(self.archive().exists(), "aucune archive produite")
                 construit = self.t / "sortie/.construction-x86_64/build/rtkc-station"
                 self.assertEqual(construit.exists(), compile_, "programme compilé ou non")
+
+    def test_compilateur_de_la_machine(self):
+        """CC vise une autre machine : sans CC_HOTE, les outils lancés ici (tables, pages) ne se lient pas."""
+        vus = set()
+        for f in sorted((DEPOT / "c_port").glob("station*/**/*")):
+            if f.suffix not in (".mk", ".sh"):
+                continue
+            for appel in re.sub(r"\\\n\s*", " ", f.read_text(encoding="utf-8")).splitlines():
+                if re.match(r"\s*(\$\(MAKE\)|make) ", appel) and 'LDFLAGS="-static' in appel:
+                    vus.add(f.name)
+                    with self.subTest(f.name):
+                        self.assertIn(" CC_HOTE=clang-18 ", appel)
+        self.assertEqual(vus, {"construire.sh", "parite_musl.sh", "sans-rust.mk"})
 
     def test_textes_du_depot(self):
         p = self.lancer(sys.executable, "-I", str(DEPOT / "tools/licences_paquet.py"), "depot")

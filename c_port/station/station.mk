@@ -113,6 +113,21 @@ STRUN     := ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_e
         valgrind-station fuzz-station fuzz-station-socle test-station-socle normes-station-socle \
         asan-station-socle valgrind-station-socle
 
+# Les intervalles IDNA restent propres à chaque passe. Seuls les deux
+# tableaux vérifiés octet pour octet par le programme hôte sont partagés.
+$(BUILD)/gen/idna-identiques: station/controle/tables_idna.c station/src/st_idna_tables.h
+	@mkdir -p $(dir $@)
+	$(CC_HOTE) $(WARN) -O2 $< -o $@.tmp
+	$@.tmp
+	mv $@.tmp $@
+
+$(BUILD)/stobj/st_url.o: $(BUILD)/gen/idna-identiques
+
+.PHONY: essai-partage-idna
+essai-partage-idna: $(BUILD)/stobj/st_url.o
+	@nm $< | awk '/ [rR] IDNA_(MAP|NV)_(DATA|EXPL)$$/ { n++ } END { if (n != 2) exit 1 }'
+	@echo "IDNA : un seul exemplaire de chaque table commune"
+
 $(BUILD)/stobj/%.o: station/src/%.c $(STHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -141,6 +156,7 @@ $(STCORPUS): oracle-station
 corpus-station: $(STCORPUS)
 
 test-station-socle: corpus-station
+	$(MAKE) -s BUILD=$(STBUILD) essai-partage-idna
 	$(MAKE) -s BUILD=$(STBUILD) station
 	$(STBUILD)/test_station $(STCORPUS)
 

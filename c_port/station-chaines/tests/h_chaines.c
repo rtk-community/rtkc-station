@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "gc_test/harness.h"
+#include "route_replay.h"
 #include "station/st_hotplug.h"
 #include "station/st_lcaster.h"
 #include "station/st_route.h"
@@ -141,18 +142,40 @@ static bool pareils(const sb_t *a, size_t da, size_t fa, const sb_t *b, size_t d
     return fa - da == fb - db && (fa == da || memcmp(a->s + da, b->s + db, fa - da) == 0);
 }
 
-/* Le comportement hérité est comparé à l'oracle Rust sur tous les cas. Le comportement de production
- * est comparé au premier, octet pour octet : seuls peuvent différer les événements où joue l'écart
- * voulu sur les secours (st_route.h) et, s'il a joué, les compteurs de la fin. */
+enum route_pass route_pass;
+
+/* Conserver intégralement les deux comparaisons historiques (oracle Rust,
+ * puis écarts C préexistants). Vérifier en plus le chemin courant à chaque
+ * événement, y compris les compteurs finaux, avec une seconde implémentation
+ * des seules décisions nouvelles. Aucune exclusion selon la trace. */
+static bool compare_current(tr_t trace)
+{
+    tr_t copy = trace;
+    sb_t expected = {0}, actual = {0};
+    evt_t *a, *b;
+    size_t na, nb;
+    route_pass = ROUTE_MODEL;
+    bool ok = jouer_route(&copy, &expected, &a, &na);
+    route_pass = ROUTE_CURRENT;
+    ok = ok && jouer_route(&trace, &actual, &b, &nb) && na == nb &&
+         pareils(&expected, 0, expected.n, &actual, 0, actual.n);
+    for (size_t i = 0; ok && i < na; i++) ok = a[i].fin == b[i].fin;
+    free(expected.s);
+    free(actual.s);
+    return ok;
+}
+
 static bool h_route(tr_t *in, sb_t *out)
 {
-    tr_t copie = *in;
+    tr_t copie = *in, trace = *in;
     sb_t prod = {0};
     evt_t *v, *vp;
     size_t n, np, d = out->n, dp = 0;
     if (!jouer_route(in, out, &v, &n)) return false;
     st_mode_herite_set(false);
+    route_pass = ROUTE_PREVIOUS;
     bool ok = jouer_route(&copie, &prod, &vp, &np) && n == np;
+    bool current_ok = compare_current(trace);
     st_mode_herite_set(true);
     bool ecart = false;
     for (size_t k = 0; ok && k < n; k++) {
@@ -162,6 +185,7 @@ static bool h_route(tr_t *in, sb_t *out)
         dp = vp[k].fin;
     }
     if (!ok || (!ecart && !pareils(out, d, out->n, &prod, dp, prod.n))) sb_tok(out, "production-differente");
+    if (!current_ok) sb_tok(out, "rejeu-c-different");
     free(prod.s);
     return true;
 }

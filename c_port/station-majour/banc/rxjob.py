@@ -225,8 +225,9 @@ class Station:
         env['RUST_LOG'] = 'warn'
         env['STATION_BASE_DIR'] = self.dir
         log = open(os.path.join(self.dir, 'station.log'), 'a')
-        proc = subprocess.Popen(self.prefixe + [self.binaire, '--config', os.path.join(self.dir, 'station.toml')],
-                                env=env, stdout=log, stderr=log, cwd=self.dir)
+        with M['LANCEMENT']:
+            proc = subprocess.Popen(self.prefixe + [self.binaire, '--config', os.path.join(self.dir, 'station.toml')],
+                                    env=env, stdout=log, stderr=log, cwd=self.dir)
         # L'horloge du relevé part quand l'API répond (sous valgrind, le démarrage du C est lent ;
         # `run_pending` passe avant l'API dans les deux programmes).
         prete = time.time() + 120
@@ -545,6 +546,7 @@ def essai_coupure():
 
 
 def main():
+    M['compter_fils_perdus'](COMPTE, VERROU)
     essai_port_entier()
     essai_agent_http()
     essai_coupure()

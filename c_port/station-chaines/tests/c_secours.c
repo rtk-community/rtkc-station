@@ -282,6 +282,37 @@ static void c_meme_antenne(void)
     fermer(&b);
 }
 
+/* À la seconde 5 le principal a expiré. Sur le secours, la trame
+ * précédente fermait son époque ou en était seulement un fragment. */
+enum handoff { ONE, MULTIPLE, PARTIAL, RECONNECTED, TICK };
+static bool premiere_epoque(enum handoff mode)
+{
+    static banc_t b;
+    if (!ouvrir(&b, SECOURS_CHAINE, "")) return false;
+    uint8_t f[64];
+    size_t n = msm(GPS, ID_A, 100000000, false, f, sizeof f);
+    bool ok = n && st_router_input(b.r, 0, 1, f, n, T0);
+    n = msm(GPS, ID_V, mode == PARTIAL ? 100005000 : 100004000, mode == PARTIAL, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, 1, f, n, T0 + 4000);
+    if (mode == TICK) ok = ok && st_router_tick(b.r, T0 + 5000);
+    b.v = (vu_t){0};
+    uint64_t session = mode == RECONNECTED ? 2 : 1;
+    n = msm(GPS, ID_V, 100005000, mode == MULTIPLE, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 5001);
+    if (mode == MULTIPLE) {
+        n = msm(GPS, ID_V, 100005000, false, f, sizeof f);
+        ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 5002);
+    }
+    int expected = mode == PARTIAL || mode == RECONNECTED ? 0 : mode == MULTIPLE ? 2 : 1;
+    ok = ok && b.ps.has_active_input && b.ps.active_input == 1 && b.v.gps_v == expected &&
+         !b.v.gps_a && !b.v.faux;
+    n = msm(GPS, ID_V, 100006000, false, f, sizeof f);
+    ok = ok && n && st_router_input(b.r, 1, session, f, n, T0 + 6000) &&
+         b.v.gps_v == expected + 1 && !b.v.faux;
+    fermer(&b);
+    return ok;
+}
+
 /* Station démarrée sans A : la première trame de V part déjà sous l'identifiant du secours. */
 static void c_depart_sur_secours(void)
 {
@@ -469,7 +500,7 @@ static bool position_recente(void)
 /* L'entrée choisie et les observations effectivement sorties doivent concorder.
  * Les identifiants reçus sont identiques, le routeur ajoute le rang de l'entrée. */
 typedef struct {
-    unsigned sent[3];
+    unsigned sent[3], closed[3];
     int64_t now, age;
     bool bad;
 } progression;
@@ -485,9 +516,47 @@ static void emitted(void *arg, const uint8_t *f, size_t n)
         return;
     }
     b->sent[h.station_id - ID_A]++;
+    if (!h.multiple_message) b->closed[h.station_id - ID_A]++;
 }
 
-enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS, DEPART };
+/* La fin qui établit le gel ne doit pas abandonner les fragments déjà
+ * partis sous l'identifiant du principal. Une trame seule n'est pas engagée. */
+static bool cloture_gel(bool multiple)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r != nullptr;
+    for (int s = 0; ok && s <= 16; s++) {
+        int64_t now = T0 + s * 1000;
+        uint32_t tow = (uint32_t)gc_gps_tow_ms(s < 5 ? now : T0 + 4000);
+        const uint16_t types[] = {1077, 1097, 1127};
+        uint8_t f[64];
+        for (size_t j = multiple ? 0 : 2; j < 3; j++) {
+            uint32_t stamp = j == 2 ? (tow + 604800000u - 14000u) % 604800000u : tow;
+            size_t n = msm(types[j], ID_A, stamp, j != 2, f, sizeof f);
+            b.now = now + (int64_t)j;
+            ok = ok && n && st_router_input(r, 0, 1, f, n, b.now);
+        }
+        b.now = now + 10;
+        size_t n = msm(1077, ID_A, (uint32_t)gc_gps_tow_ms(now), false, f, sizeof f);
+        ok = ok && n && st_router_input(r, 1, 1, f, n, b.now) && !b.bad &&
+             b.sent[0] == b.closed[0] * (multiple ? 3u : 1u);
+    }
+    ok = ok && ps.has_active_input && ps.active_input == 1 && b.closed[1] > 0 &&
+         b.closed[0] == (multiple ? 15u : 14u);
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
+enum situation { MINUTE, RATTRAPAGE, TROIS, SANS_FRAIS, DEPART, RETOUR_TROIS };
 
 static bool verifier_progression(enum situation cas)
 {
@@ -504,28 +573,198 @@ static bool verifier_progression(enum situation cas)
     bool ok = r && cfg.pipelines->failover_after_s == 10;
     for (int s = 0; ok && s <= 185; s++) {
         int a = cas == MINUTE ? s - s % 60 : (s < 5 ? s : 4);
-        if (cas == RATTRAPAGE && s >= 65) a = s < 120 ? s - 60 : s;
+        bool retour = cas == RATTRAPAGE || cas == RETOUR_TROIS;
+        bool trois = cas == TROIS || cas == RETOUR_TROIS;
+        if (retour && s >= 65) a = s < 120 ? s - 60 : s;
         if (cas == DEPART) a = 0;
-        const int times[] = {a, cas == TROIS || cas == SANS_FRAIS ? s - 60 : s, s};
-        for (size_t i = 0; i < (cas == TROIS ? 3u : 2u); i++) {
+        const int times[] = {a, trois || cas == SANS_FRAIS ? s - 60 : s, s};
+        for (size_t i = 0; i < (trois ? 3u : 2u); i++) {
             uint8_t f[64];
             uint32_t tow = (uint32_t)gc_gps_tow_ms(T0 + times[i] * 1000);
             size_t n = msm(GPS, ID_A, tow, false, f, sizeof f);
             b.now = T0 + s * 1000 + (int64_t)i * 10;
-            uint64_t session = cas == RATTRAPAGE && !i && s >= 65 ? 2 : 1;
+            uint64_t session = retour && !i && s >= 65 ? 2 : 1;
             ok = ok && n && st_router_input(r, i, session, f, n, b.now);
             if (cas == MINUTE || cas == SANS_FRAIS) ok = ok && ps.has_active_input && !ps.active_input;
             if (cas == RATTRAPAGE && s >= 20 && s < 120) ok = ok && ps.active_input == 1;
             if (cas == TROIS && s >= 20) ok = ok && ps.active_input == 2;
             if (cas == DEPART && s >= 95) ok = ok && ps.active_input == 1;
+            if (cas == RETOUR_TROIS && s >= 20 && s < 131) ok = ok && ps.active_input == 2;
         }
         ok = ok && st_router_tick(r, b.now + 10) && ps.has_active_input && !b.bad;
-        if ((cas == RATTRAPAGE || cas == TROIS) && s >= 20) ok = ok && b.age <= 20;
+        if ((retour || trois) && s >= 20) ok = ok && b.age <= 20;
     }
     if (cas == TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 160;
+    else if (cas == RETOUR_TROIS) ok = ok && !b.sent[1] && b.sent[2] >= 100 && !ps.active_input;
     else if (cas == RATTRAPAGE) ok = ok && b.sent[1] >= 90 && b.sent[0] >= 50 && !ps.active_input;
     else if (cas == DEPART) ok = ok && b.sent[1] >= 85;
     else ok = ok && b.sent[0] == 186 && !b.sent[1];
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
+/* Principal figé à partir de 60 s. REPRISE : à 120 s, six époques nouvelles, puis plus rien (câble
+ * débranché). ISOLEE : de même, avec une seule époque nouvelle à 300 s. DEBRANCHE : plus rien dès 120 s.
+ * REPETE : la même époque est répétée jusqu'au bout. Le premier secours donne une époque toutes les
+ * `pas` secondes, le second chaque seconde ; le délai de secours est de `delai` secondes. Rend le nombre de
+ * bascules de l'heure, et dans `tard` celles d'après la dixième minute ; la Station doit finir sur le
+ * premier secours, lent mais sain. */
+enum arret { REPRISE, ISOLEE, DEBRANCHE, REPETE };
+static int retour_muet(enum arret cas, int pas, int delai, int *tard)
+{
+    static const char modele[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=%d\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    char toml[sizeof modele + 16];
+    int lu = snprintf(toml, sizeof toml, modele, delai);
+    st_config cfg;
+    if (lu < 0 || (size_t)lu >= sizeof toml || !st_config_parse(toml, (size_t)lu, &cfg)) return -1;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r != nullptr;
+    int bascules = 0;
+    *tard = 0;
+    size_t avant = 0;
+    for (int s = 0; ok && s < 3600; s++) {
+        for (size_t i = 0; ok && i < 3; i++) {
+            bool parle = cas == REPETE || s < (cas == DEBRANCHE ? 120 : 126) || (cas == ISOLEE && s == 300);
+            if ((!i && !parle) || (i == 1 && s % pas)) continue;
+            uint8_t f[64];
+            int epoque = !i && s >= 60 && (s < 120 || cas == REPETE) ? 60 : s;
+            size_t n = msm(GPS, ID_A, (uint32_t)gc_gps_tow_ms(T0 + epoque * 1000LL), false, f, sizeof f);
+            b.now = T0 + s * 1000LL + (int64_t)i * 10;
+            ok = n && st_router_input(r, i, 1, f, n, b.now) && ps.has_active_input;
+            if (ps.active_input != avant) {
+                bascules++;
+                if (s >= 600) ++*tard;
+            }
+            avant = ps.active_input;
+        }
+        ok = ok && st_router_tick(r, T0 + s * 1000LL + 100) && !b.bad;
+    }
+    ok = ok && ps.active_input == 1;
+    if (!ok || *tard) fprintf(stderr, "secours toutes les %d s, cas %d : %d bascule(s), %d tardive(s)\n", pas, (int)cas, bascules, *tard);
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok ? bascules : -1;
+}
+
+/* Principal figé à partir de 60 s (débranché à 120 s si `debranche`). Le premier secours, relevé d'abord,
+ * envoie à partir de 300 s des mesures vieilles de 8 s : le second, à jour, prend la relève et la garde. */
+static bool secours_en_retard(bool debranche)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"A\"\nfailover_after_s=30\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    st_config cfg;
+    if (!st_config_parse(toml, sizeof toml - 1, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    progression b = {0};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, emitted, rien, &b);
+    bool ok = r != nullptr;
+    for (int s = 0; ok && s < 900; s++) {
+        for (size_t i = 0; ok && i < 3; i++) {
+            if (!i && debranche && s >= 120) continue;
+            int epoque = !i && s >= 60 ? 60 : i == 1 && s >= 300 ? s - 8 : s;
+            uint8_t f[64];
+            size_t n = msm(GPS, ID_A, (uint32_t)gc_gps_tow_ms(T0 + epoque * 1000LL), false, f, sizeof f);
+            b.now = T0 + s * 1000LL + (int64_t)i * 10;
+            ok = n && st_router_input(r, i, 1, f, n, b.now) && ps.has_active_input;
+        }
+        ok = ok && st_router_tick(r, T0 + s * 1000LL + 100) && !b.bad;
+        if (s >= 120 && s < 300) ok = ok && ps.active_input == 1;
+        if (s >= 340) ok = ok && ps.active_input == 2;
+    }
+    if (!ok) fprintf(stderr, "secours en retard, principal débranché %d : entrée %zu\n", debranche, ps.active_input);
+    st_router_free(r);
+    st_config_free(&cfg);
+    return ok;
+}
+
+/* Une époque commencée sous un identifiant doit être fermée avant de passer à un autre. */
+typedef struct {
+    int id, trames[2], coupees;
+    bool ouverte;
+} suivi_epoque;
+
+static void suivre(void *arg, const uint8_t *f, size_t n)
+{
+    suivi_epoque *v = arg;
+    gc_msm_header h;
+    if (gc_decode_msm_header(f + 3, n - 6, &h) != GC_OK) return;
+    if (v->id != h.station_id && v->ouverte) v->coupees++;
+    v->id = h.station_id;
+    v->ouverte = h.multiple_message;
+    v->trames[h.station_id != ID_A]++;
+}
+
+/* GEL : l'entrée 0 se fige et la fin de son époque déclenche la relève. AUTRE : déjà figée sans
+ * secours, elle est relevée par une trame du secours arrivée au milieu de son époque. SANS_FIN :
+ * comme AUTRE, mais l'époque ne se ferme jamais. RETOUR : secours de même antenne, puis retour de A. */
+enum coupure { GEL, AUTRE, SANS_FIN, RETOUR };
+static bool epoque_fermee(enum coupure cas, bool complement)
+{
+    static const char modele[] = "[[pipeline]]\nid=\"A\"\n[pipeline.station]\nstation_id=100\nantenna_group=\"toit\"\n%s"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10241\"\n"
+        "[[pipeline.input]]\nkind=\"chain\"\nid=\"V\"\n"
+        "[[pipeline]]\nid=\"B\"\n[pipeline.station]\nstation_id=200\nantenna_group=\"toit\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10242\"\n"
+        "[[pipeline]]\nid=\"V\"\n[pipeline.station]\nstation_id=300\nantenna_group=\"toit\"\n"
+        "[[pipeline.input]]\nkind=\"tcp\"\naddress=\"127.0.0.1:10243\"\n";
+    char toml[1024];
+    int len = snprintf(toml, sizeof toml, modele, complement ? "[pipeline.complete]\nfrom=[\"B\"]\n" : "");
+    st_config cfg;
+    if (len < 0 || (size_t)len >= sizeof toml || !st_config_parse(toml, (size_t)len, &cfg)) return false;
+    int64_t sw[256];
+    st_pipeline_status ps = {.id = "A", .switch_times_ms = sw};
+    suivi_epoque v = {.id = ID_A};
+    st_router *r = st_router_new(&cfg, cfg.pipelines, &ps, suivre, rien, &v);
+    bool ok = r != nullptr;
+    int releve = -1;
+    for (int s = 0; ok && s < 60; s++) {
+        int64_t now = T0 + s * 1000LL;
+        bool a_parle = cas != RETOUR || s < 10 || s >= 30;
+        bool fige = cas != RETOUR && s >= 5;
+        bool v_parle = (cas != AUTRE && cas != SANS_FIN) || s >= 40;
+        uint32_t tow = (uint32_t)gc_gps_tow_ms(now), tow_a = fige ? (uint32_t)gc_gps_tow_ms(T0 + 4000) : tow;
+        uint8_t f[64];
+        size_t n;
+        for (int j = 0; ok && j < 2; j++) {
+            /* Entre les deux trames de A arrive celle du secours. */
+            if (j && v_parle && (cas == AUTRE || cas == SANS_FIN)) {
+                n = msm(1077, ID_V, tow, false, f, sizeof f);
+                ok = n && st_router_input(r, 1, 1, f, n, now + 5);
+            }
+            if (ok && a_parle) {
+                n = msm(j ? 1097 : 1077, ID_A, tow_a, !j || (cas == SANS_FIN && s >= 40), f, sizeof f);
+                ok = n && st_router_input(r, 0, 1, f, n, now + 10 * j);
+            }
+        }
+        if (ok && v_parle && cas != AUTRE && cas != SANS_FIN) {
+            for (int j = 0; ok && j < 2; j++) {
+                n = msm(j ? 1097 : 1077, ID_V, tow, !j, f, sizeof f);
+                ok = n && st_router_input(r, 1, 1, f, n, now + 20 + j);
+            }
+        }
+        if (ok && complement) {
+            n = msm(1127, ID_B, tow - 14000u, false, f, sizeof f);
+            ok = n && st_router_other(r, f, n, now + 60);
+        }
+        ok = ok && st_router_timeout(r, now + 500) && st_router_tick(r, now + 600) && ps.has_active_input;
+        if (releve < 0 && ps.active_input) releve = s;
+    }
+    bool fin = cas == RETOUR ? !ps.active_input : ps.active_input == 1;
+    /* La limite de trois secondes tient même quand l'époque du principal ne se ferme pas. */
+    if (cas == AUTRE) ok = ok && releve == 41;
+    if (cas == SANS_FIN) ok = ok && releve >= 40 && releve <= 45;
+    ok = ok && fin && v.trames[0] && v.trames[1] && v.coupees == (cas == SANS_FIN ? 1 : 0);
+    if (!ok) fprintf(stderr, "époque fermée : cas %d, relève à %d s, %d époque(s) coupée(s)\n", (int)cas, releve, v.coupees);
     st_router_free(r);
     st_config_free(&cfg);
     return ok;
@@ -549,7 +788,39 @@ void c_secours(void)
     CHECK("reconnexion en retard puis mesures courantes", verifier_progression(RATTRAPAGE));
     CHECK("seule la troisième entrée est fraîche", verifier_progression(TROIS));
     CHECK("principal figé depuis la connexion", verifier_progression(DEPART));
+    CHECK("pas de détour par le secours en retard au retour", verifier_progression(RETOUR_TROIS));
+    int tard = -1, bascules = retour_muet(REPRISE, 10, 30, &tard);
+    CHECK("principal muet pendant le retour, secours à 10 s : pas d'aller-retour",
+          bascules > 0 && bascules <= 14 && !tard);
+    bascules = retour_muet(REPRISE, 15, 30, &tard);
+    CHECK("principal muet pendant le retour, secours à 15 s : pas d'aller-retour",
+          bascules > 0 && bascules <= 10 && !tard);
+    static const int cadences[] = {7, 10, 15, 20};
+    for (size_t k = 0; k < sizeof cadences / sizeof *cadences; k++) {
+        int pas = cadences[k];
+        bascules = retour_muet(ISOLEE, pas, 30, &tard);
+        CHECK("une époque isolée après le silence : pas d'aller-retour", bascules > 0 && !tard);
+        bascules = retour_muet(DEBRANCHE, pas, 30, &tard);
+        CHECK("principal figé puis débranché : pas d'aller-retour", bascules > 0 && !tard);
+        bascules = retour_muet(REPETE, pas, 30, &tard);
+        CHECK("principal figé jusqu'au bout : pas d'aller-retour", bascules > 0 && !tard);
+    }
+    static const enum arret cas[] = {ISOLEE, DEBRANCHE, REPETE};
+    for (size_t k = 0; k < sizeof cas / sizeof *cas; k++) {
+        bascules = retour_muet(cas[k], 7, 10, &tard);
+        CHECK("secours toutes les 7 s, délai d'origine : pas d'aller-retour", bascules > 0 && !tard);
+    }
+    CHECK("principal figé, premier secours en retard : le second prend la relève", secours_en_retard(false));
+    CHECK("principal débranché, premier secours en retard : le second prend la relève", secours_en_retard(true));
+    for (int k = 0; k < 2; k++) {
+        CHECK("époque fermée avant la relève par gel", epoque_fermee(GEL, k));
+        CHECK("époque fermée quand le secours arrive au milieu", epoque_fermee(AUTRE, k));
+        CHECK("époque jamais fermée : relève au bout de trois secondes", epoque_fermee(SANS_FIN, k));
+        CHECK("époque du secours fermée avant le retour", epoque_fermee(RETOUR, k));
+    }
     CHECK("aucun secours frais, conserver le principal", verifier_progression(SANS_FRAIS));
+    CHECK("fermer le MSM commencé avant le gel", cloture_gel(true));
+    CHECK("ne pas commencer un MSM figé à la bascule", cloture_gel(false));
     CHECK("primaire figé reconnecté", sans_retour(false));
     CHECK("primaire figé aux arrivées irrégulières", sans_retour(true));
     CHECK("secours frais malgré un flux figé", scenario(0, true, true));
@@ -565,5 +836,10 @@ void c_secours(void)
     CHECK("principal figé reconnecté toutes les 8 s", principal_fige((fige){age_nul, date_figee, 900, 1, 8, 1}));
     CHECK("position corrigée pendant le retour", position_recente());
     c_depart_sur_secours();
+    CHECK("bascule sur une époque complète", premiere_epoque(ONE));
+    CHECK("bascule sur le début d'une époque à deux trames", premiere_epoque(MULTIPLE));
+    CHECK("bascule en cours d'époque, aucun fragment isolé", premiere_epoque(PARTIAL));
+    CHECK("bascule après changement de connexion", premiere_epoque(RECONNECTED));
+    CHECK("bascule par la minuterie", premiere_epoque(TICK));
     st_mode_herite_set(true);
 }

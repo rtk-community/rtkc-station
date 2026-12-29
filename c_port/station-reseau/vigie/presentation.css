@@ -167,6 +167,12 @@
 .station .rapport-position [role=alert] {color:var(--errt)}
 .station .rapport-position #pf-resultat {display:grid;gap:8px;overflow-wrap:anywhere}
 .station .rapport-position #pf-resultat span {min-width:0}
+.station .rapport-position #pf-resultat > div {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:4px 12px;
+  border-top:1px solid var(--line);padding:9px 0
+}
+.station .rapport-position #pf-resultat > div > span:first-child {font-size:13px;color:var(--mut);overflow-wrap:normal}
+.station .rapport-position #pf-resultat > div > span:last-child {font-size:13.5px}
 .station .protection-locale {display:flex;align-items:center;gap:10px;min-height:44px}
 
 .station .reglage-rx {display:flex;align-items:center;gap:12px;flex-wrap:wrap}

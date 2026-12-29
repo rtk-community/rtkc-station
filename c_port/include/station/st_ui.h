@@ -19,7 +19,7 @@ typedef struct {
 
 extern const st_ui_file ST_UI_FILES[];
 
-/* Fichier par son nom (nullptr si absent). */
+/* Vue valable jusqu’à la prochaine recherche sur ce fil (nullptr si absent). */
 const st_ui_file *st_ui_find(const char *name);
 
 #endif

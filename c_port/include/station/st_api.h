@@ -95,6 +95,7 @@ typedef struct {
     st_hdr *h;
     size_t nh;
     ge_ds body;
+    size_t web_head_size; /* HEAD statique : longueur de GET sans matérialiser son corps */
     /* Corps lu dans un fichier ouvert (téléchargement) : descripteur + 1 (0 : aucun), longueur.
      * `slot` : un créneau de téléchargement est tenu jusqu'à la fin de l'envoi. */
     int fd_plus1;

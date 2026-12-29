@@ -150,6 +150,313 @@ static void c_vigie_reglages(void)
     free(d);
 }
 
+/* ---- Fichiers de réglages : retour à la 1.0.0-rc.2, clé inconnue, fichier illisible ----------- */
+static void poser(const char *d, const char *nom, const char *t)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s/%s", d, nom);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    fwrite(t, 1, strlen(t), f);
+    fclose(f);
+}
+
+static sj *relire(const char *d, const char *nom)
+{
+    char p[512], b[4096];
+    snprintf(p, sizeof p, "%s/%s", d, nom);
+    FILE *f = fopen(p, "rb");
+    if (!f) return nullptr;
+    size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return sj_parse(b, n);
+}
+
+/* Les clés que la 1.0.0-rc.2 accepte dans vigie.json, recopiées de son code : pour une clé de plus, elle
+ * refuse le fichier entier et repart des valeurs d'origine. */
+static bool lu_par_rc2(const sj *v)
+{
+    static const char *const K[] = {"age_max_s",   "code",       "commune",       "duree_jours",    "historiques",
+                                    "journal_acces", "journaux_jours", "labels",  "maj_accord",     "maj_auto",
+                                    "maj_canal",   "maj_creneau", "pays",         "recepteurs_experimentaux"};
+    if (!v || v->kind != SJ_OBJ) return false;
+    for (size_t i = 0; i < v->o.n; i++) {
+        bool connu = false;
+        for (size_t k = 0; k < sizeof K / sizeof *K; k++) connu |= !strcmp(K[k], v->o.m[i].k);
+        if (!connu) return false;
+    }
+    return sj_len(v) == sizeof K / sizeof *K;
+}
+
+/* Fichiers mis de côté (`<debut>-mis-de-cote-…`) ; *premier : contenu de l'un d'eux. */
+static size_t mis_de_cote(const char *d, const char *debut, char *premier, size_t cap)
+{
+    char pre[64];
+    snprintf(pre, sizeof pre, "%s-mis-de-cote-", debut);
+    size_t n = 0;
+    DIR *x = opendir(d);
+    for (struct dirent *e; x && (e = readdir(x));) {
+        if (strncmp(e->d_name, pre, strlen(pre))) continue;
+        n++;
+        char p[800];
+        snprintf(p, sizeof p, "%s/%s", d, e->d_name);
+        FILE *f = fopen(p, "rb");
+        size_t k = f ? fread(premier, 1, cap - 1, f) : 0;
+        premier[k] = 0;
+        if (f) fclose(f);
+    }
+    if (x) closedir(x);
+    return n;
+}
+
+static bool lu_hub(const st_vigie_settings *s, const char *instance, int64_t seq)
+{
+    for (size_t k = 0; k < s->n_read_hub; k++)
+        if (!strcmp(s->read_hub[k].instance, instance)) return s->read_hub[k].seq == seq;
+    return false;
+}
+
+static bool changer(st_vigie *v, const char *t)
+{
+    sj *p = sj_parse(t, strlen(t));
+    ge_ds e = {0};
+    bool ok = p && st_vigie_apply(v, p, 1796000000000LL, &e);
+    ge_ds_free(&e);
+    sj_free(p);
+    return ok;
+}
+
+static void c_vigie_retour_rc2(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    /* Un réglage enregistré : vigie.json reste au format de la rc.2, le reste est à côté. */
+    st_vigie *v = st_vigie_new(d);
+    C_CHECK(v && changer(v, "{\"code\":\"ESSA\",\"duree_jours\":100,\"update_check_daily\":false,"
+                            "\"hub_read\":{\"hub-essai\":7}}"),
+            "retour rc.2 : réglages enregistrés");
+    st_vigie_free(v);
+    sj *p = relire(d, "vigie.json"), *a = relire(d, "vigie-ajouts.json");
+    C_CHECK(lu_par_rc2(p), "retour rc.2 : vigie.json ne porte que les clés de la rc.2, toutes présentes");
+    C_CHECK(a && sj_len(a) == 2 && sj_get(a, "update_check_daily") && sj_get(a, "hub_read"),
+            "retour rc.2 : les réglages ajoutés sont dans vigie-ajouts.json");
+    sj_free(a);
+    /* La rc.2 récrit vigie.json et ne connaît pas l'autre fichier : au retour, rien n'est perdu. */
+    if (p && sj_set(p, "duree_jours", sj_u64(60))) {
+        ge_ds t = {0};
+        sj_write(&t, p);
+        poser(d, "vigie.json", t.s ? t.s : "");
+        ge_ds_free(&t);
+    }
+    sj_free(p);
+    v = st_vigie_new(d);
+    const st_vigie_settings *s = v ? st_vigie_get_settings(v) : nullptr;
+    C_CHECK(s && s->duree_jours == 60 && !strcmp(s->code, "ESSA") && !s->update_check_daily && lu_hub(s, "hub-essai", 7),
+            "retour rc.2 : réglage changé par la rc.2 et réglages ajoutés relus ensemble");
+    st_vigie_free(v);
+    /* Tout réglage écrit est relu, et aucun n'est pris pour une clé inconnue. */
+    st_vigie_settings r;
+    ge_ds e = {0};
+    C_CHECK(st_vigie_settings_load(d, &r, &e) && e.len == 0, "retour rc.2 : aucune clé écrite n'est inconnue à la relecture");
+    ge_ds_free(&e);
+    rm_rf(d);
+    free(d);
+
+    /* vigie.json d'une version de développement, avec les deux clés : repris au démarrage, sans geste. */
+    d = tmpdir();
+    if (!d) return;
+    poser(d, "vigie.json", "{\"code\":\"DEV1\",\"duree_jours\":90,\"maj_auto\":\"toutes\",\"update_check_daily\":false,"
+                           "\"hub_read\":{\"a\":3,\"b\":9}}");
+    v = st_vigie_new(d);
+    s = v ? st_vigie_get_settings(v) : nullptr;
+    C_CHECK(s && !strcmp(s->code, "DEV1") && s->duree_jours == 90 && !strcmp(s->maj_auto, "toutes") && !s->update_check_daily &&
+                lu_hub(s, "a", 3) && lu_hub(s, "b", 9),
+            "version de développement : tous les réglages repris");
+    st_vigie_free(v);
+    p = relire(d, "vigie.json");
+    const char *c = nullptr;
+    size_t n;
+    C_CHECK(lu_par_rc2(p) && sj_as_str(sj_get(p, "code"), &c, &n) && !strcmp(c, "DEV1"),
+            "version de développement : vigie.json rangé dès le démarrage, relisible par la rc.2");
+    sj_free(p);
+    /* La version de développement revient puis s'en va : ses valeurs, plus récentes, l'emportent. */
+    poser(d, "vigie.json", "{\"code\":\"DEV2\",\"update_check_daily\":true,\"hub_read\":{\"a\":4}}");
+    v = st_vigie_new(d);
+    s = v ? st_vigie_get_settings(v) : nullptr;
+    C_CHECK(s && s->update_check_daily && lu_hub(s, "a", 4) && lu_hub(s, "b", 9) && !strcmp(s->code, "DEV2"),
+            "version de développement : vigie.json l'emporte sur vigie-ajouts.json");
+    st_vigie_free(v);
+    char x[256];
+    C_CHECK(mis_de_cote(d, "vigie", x, sizeof x) == 0, "version de développement : rien à mettre de côté");
+    rm_rf(d);
+    free(d);
+}
+
+static void c_vigie_cle_inconnue(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    poser(d, "vigie.json", "{\"code\":\"ESSA\",\"duree_jours\":100,\"reglage_futur\":{\"a\":[1,2]}}");
+    poser(d, "vigie-ajouts.json", "{\"update_check_daily\":false,\"autre_futur\":\"oui\"}");
+    st_vigie_settings s;
+    ge_ds e = {0};
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && !strcmp(s.code, "ESSA") && s.duree_jours == 100 && !s.update_check_daily,
+            "clé inconnue : les autres réglages sont gardés");
+    C_CHECK(e.s && strstr(e.s, "vigie.json : réglage inconnu « reglage_futur »") &&
+                strstr(e.s, "vigie-ajouts.json : réglage inconnu « autre_futur »"),
+            "clé inconnue : signalée avec son fichier");
+    ge_ds_free(&e);
+    st_vigie *v = st_vigie_new(d);
+    C_CHECK(v && changer(v, "{\"commune\":\"Essai\"}"), "clé inconnue : réglage enregistré");
+    C_CHECK(v && !changer(v, "{\"reglage_futur\":1}") && !changer(v, "{\"commune\":\"X\",\"autre_futur\":\"oui\"}") &&
+                !strcmp(st_vigie_get_settings(v)->commune, "Essai"),
+            "clé inconnue : toujours refusée par l'API, sans rien changer");
+    st_vigie_free(v);
+    sj *p = relire(d, "vigie.json"), *a = relire(d, "vigie-ajouts.json");
+    ge_ds t = {0};
+    if (a && sj_get(a, "reglage_futur")) sj_write(&t, sj_get(a, "reglage_futur"));
+    const char *c = nullptr;
+    size_t n;
+    C_CHECK(lu_par_rc2(p), "clé inconnue : vigie.json reste relisible par la rc.2");
+    C_CHECK(t.s && !strcmp(t.s, "{\"a\":[1,2]}") && sj_as_str(sj_get(a, "autre_futur"), &c, &n) && !strcmp(c, "oui"),
+            "clé inconnue : gardée telle quelle, d'où qu'elle vienne");
+    char x[256];
+    C_CHECK(mis_de_cote(d, "vigie", x, sizeof x) == 0, "clé inconnue : aucun fichier mis de côté, rien n'est perdu");
+    ge_ds_free(&t);
+    sj_free(p);
+    sj_free(a);
+
+    /* Le nom d'une clé inconnue ne coupe ni une ligne du journal, ni un caractère. */
+    char longue[256] = "{\"a\\nb\\u0000c\":1,\"";
+    for (int k = 0; k < 40; k++) strcat(longue, k ? "é" : "x");
+    strcat(longue, "\":2}");
+    poser(d, "vigie.json", longue);
+    ge_ds_free(&e);
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && e.s && strlen(e.s) == e.len && !strchr(e.s, '\n') && strstr(e.s, "« a?b?c »") &&
+                strstr(e.s, "éé »"),
+            "clé inconnue : nom net dans le journal");
+    ge_ds_free(&e);
+
+    /* Une valeur que ce programme refuse : ce réglage seul est écarté, et l'original reste à côté. */
+    const char *avant = "{\"code\":\"ESSA\",\"maj_auto\":\"demain\",\"age_max_s\":30}";
+    poser(d, "vigie.json", avant);
+    v = st_vigie_new(d);
+    const st_vigie_settings *g = v ? st_vigie_get_settings(v) : nullptr;
+    C_CHECK(g && !strcmp(g->code, "ESSA") && g->age_max_s == 30 && !strcmp(g->maj_auto, "jamais"),
+            "valeur refusée : seul ce réglage reprend sa valeur d'origine");
+    C_CHECK(mis_de_cote(d, "vigie", x, sizeof x) == 0, "valeur refusée : fichier laissé en place tant que rien n'est enregistré");
+    C_CHECK(v && changer(v, "{\"code\":\"NEUF\"}") && mis_de_cote(d, "vigie", x, sizeof x) == 1 && !strcmp(x, avant),
+            "valeur refusée : l'original est gardé à côté avant l'enregistrement");
+    st_vigie_free(v);
+
+    /* Trop de clés inconnues pour un seul fichier : elles restent dans les fichiers mis de côté. */
+    enum { GROS = 40000 };
+    char *gros = malloc(GROS + 64);
+    if (gros) {
+        for (int k = 0; k < 2; k++) {
+            int w = snprintf(gros, 32, "{\"long_%d\":\"", k);
+            memset(gros + w, 'x', GROS);
+            memcpy(gros + w + GROS, "\"}", 3);
+            poser(d, k ? "vigie-ajouts.json" : "vigie.json", gros);
+        }
+        st_vigie_settings z;
+        C_CHECK(st_vigie_settings_load(d, &z, &e) && st_vigie_settings_save(d, &z) &&
+                    mis_de_cote(d, "vigie-ajouts", x, sizeof x) == 1 && mis_de_cote(d, "vigie", x, sizeof x) == 2,
+                "clés inconnues trop longues : les deux fichiers gardés à côté");
+        ge_ds_free(&e);
+        C_CHECK(st_vigie_settings_load(d, &z, &e) && e.len == 0, "clés inconnues trop longues : fichiers écrits relisibles");
+        ge_ds_free(&e);
+        free(gros);
+    }
+    rm_rf(d);
+    free(d);
+}
+
+static void c_vigie_illisible(void)
+{
+    static const char *const MAUVAIS[] = {"{\"code\":\"ESSA\",", "[1,2]", ""};
+    for (size_t k = 0; k < sizeof MAUVAIS / sizeof *MAUVAIS; k++) {
+        char *d = tmpdir();
+        if (!d) return;
+        poser(d, "vigie.json", MAUVAIS[k]);
+        poser(d, "vigie-ajouts.json", "{\"update_check_daily\":false}");
+        st_vigie_settings s;
+        ge_ds e = {0};
+        C_CHECK(!st_vigie_settings_load(d, &s, &e) && e.len && !s.code[0] && s.duree_jours == 182 && !s.update_check_daily,
+                "illisible : signalé, valeurs d'origine, l'autre fichier reste lu");
+        ge_ds_free(&e);
+        st_vigie *v = st_vigie_new(d);
+        char x[256];
+        C_CHECK(v && mis_de_cote(d, "vigie", x, sizeof x) == 0 && exists(d, "vigie.json"),
+                "illisible : rien n'est touché au démarrage");
+        C_CHECK(v && changer(v, "{\"code\":\"NEUF\"}") && mis_de_cote(d, "vigie", x, sizeof x) == 1 && !strcmp(x, MAUVAIS[k]),
+                "illisible : gardé tel quel sous un autre nom avant l'enregistrement");
+        C_CHECK(v && changer(v, "{\"commune\":\"Essai\"}") && mis_de_cote(d, "vigie", x, sizeof x) == 1,
+                "illisible : mis de côté une seule fois");
+        st_vigie_free(v);
+        C_CHECK(st_vigie_settings_load(d, &s, &e) && e.len == 0 && !strcmp(s.code, "NEUF") && !s.update_check_daily,
+                "illisible : nouveau fichier relu");
+        ge_ds_free(&e);
+        rm_rf(d);
+        free(d);
+    }
+    /* Un lien n'est pas suivi : c'est lui qui est mis de côté, sa cible reste intacte. Le fichier voisin
+     * illisible est traité de même, et n'empêche pas de lire vigie.json. */
+    char *d = tmpdir();
+    if (!d) return;
+    char p[512], x[256];
+    poser(d, "cible", "{\"code\":\"CIBL\"}");
+    snprintf(p, sizeof p, "%s/vigie.json", d);
+    C_CHECK(symlink("cible", p) == 0, "illisible : lien posé");
+    st_vigie_settings s;
+    ge_ds e = {0};
+    C_CHECK(!st_vigie_settings_load(d, &s, &e) && !s.code[0], "illisible : lien non suivi");
+    ge_ds_free(&e);
+    C_CHECK(st_vigie_settings_save(d, &s) && mis_de_cote(d, "vigie", x, sizeof x) == 1 && !strcmp(x, "{\"code\":\"CIBL\"}"),
+            "illisible : lien gardé à côté, cible intacte");
+    poser(d, "vigie.json", "{\"code\":\"ESSA\"}");
+    poser(d, "vigie-ajouts.json", "pas du JSON");
+    C_CHECK(st_vigie_settings_load(d, &s, &e) && e.len && !strcmp(s.code, "ESSA") && s.update_check_daily,
+            "illisible : vigie-ajouts.json seul, vigie.json reste lu");
+    ge_ds_free(&e);
+    C_CHECK(st_vigie_settings_save(d, &s) && mis_de_cote(d, "vigie-ajouts", x, sizeof x) == 1 && !strcmp(x, "pas du JSON"),
+            "illisible : vigie-ajouts.json gardé à côté");
+    rm_rf(d);
+    free(d);
+
+    /* Aucun nom libre pour mettre le fichier de côté (tous pris pour les secondes qui viennent) : rien
+     * n'est écrit, et le fichier reste tel quel. */
+    d = tmpdir();
+    if (!d) return;
+    poser(d, "vigie.json", "{\"code\":");
+    time_t t0 = time(nullptr);
+    for (int k = 0; k < 20 * 999; k++) {
+        char quand[32], suite[16] = "";
+        struct tm tm;
+        time_t t = t0 + k / 999;
+        gmtime_r(&t, &tm);
+        strftime(quand, sizeof quand, "%Y%m%dT%H%M%SZ", &tm);
+        if (k % 999) snprintf(suite, sizeof suite, "-%d", k % 999 + 1);
+        snprintf(p, sizeof p, "%s/vigie-mis-de-cote-%s%s.json", d, quand, suite);
+        if (symlink("pris", p)) break;
+    }
+    st_vigie_settings_default(&s);
+    C_CHECK(!st_vigie_settings_save(d, &s), "illisible : aucun nom libre, enregistrement refusé");
+    sj *v = relire(d, "vigie-ajouts.json");
+    char b[64] = "";
+    snprintf(p, sizeof p, "%s/vigie.json", d);
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        b[fread(b, 1, sizeof b - 1, f)] = 0;
+        fclose(f);
+    }
+    C_CHECK(!strcmp(b, "{\"code\":") && !v && !exists(d, ".vigie.json.tmp") && !exists(d, ".vigie-ajouts.json.tmp"),
+            "illisible : aucun nom libre, fichier intact et rien d'autre écrit");
+    sj_free(v);
+    rm_rf(d);
+    free(d);
+}
+
 /* Contrôle de position avec une chaîne `base` (médiane, sigma, état). */
 static sj *pilier_json(double e)
 {
@@ -2244,6 +2551,9 @@ void run_c_vigie(void)
     c_vigie_hub();
     c_histo_fichiers();
     c_vigie_reglages();
+    c_vigie_retour_rc2();
+    c_vigie_cle_inconnue();
+    c_vigie_illisible();
     c_vigie_identite();
     c_vigie_envois();
     c_vigie_sauvegardes();

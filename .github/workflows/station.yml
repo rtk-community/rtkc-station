@@ -89,6 +89,29 @@ jobs:
           python3 -I tools/licences_paquet.py depot
           python3 -I c_port/station-paquet/banc/essai-licences.py
 
+  # Le programme publié est statique et lié à musl (publication.yml) ; tous les autres contrôles le
+  # construisent avec glibc, qui déclare des fonctions que musl ne déclare pas. Le script de publication
+  # le construit donc ici aussi, pour une seule architecture. Rien n'est publié ni gardé.
+  musl:
+    name: programme statique (musl, x86_64)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang-18 lld-18 lld llvm-18 make file binutils \
+            libssl-dev zlib1g-dev
+      - name: Construction (c_port/station-paquet/construire.sh)
+        run: |
+          set -eu
+          c_port/station-paquet/construire.sh x86_64 "$RUNNER_TEMP/sortie" essai
+          tar -xzf "$RUNNER_TEMP"/sortie/rtkc-station-c-essai-x86_64-unknown-linux-musl.tar.gz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/rtkc-station-c-essai-x86_64-unknown-linux-musl/rtkc-station" --version
+
   # normes, test, asan et valgrind : trois tâches par contrôle (tools/modules_station.py lit les
   # modules dans le Makefile et refuse d'en oublier un). En une seule tâche, normes prenait 95 min
   # et approchait la limite de 2 h.
@@ -107,6 +130,11 @@ jobs:
           - part:
               nom: réglage des récepteurs simulés
               cibles: test-reglage-recepteur test-reglage-accueil essai-vigie-appairage
+          # Toutes les pages Vigie contre la vraie Station C et de faux récepteurs (Accueil, Réglages,
+          # Système, premier démarrage…) : elles n'étaient jouées qu'à la main.
+          - part:
+              nom: pages Vigie (Station et récepteurs simulés)
+              cibles: essai-vigie-station
     steps:
       - uses: actions/checkout@v7
       - name: Outils

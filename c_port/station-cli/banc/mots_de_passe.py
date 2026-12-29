@@ -277,8 +277,12 @@ def neuve(racine):
         config.write(CONFIG)
     s.lancer()
     # Remise à zéro : réglages d'usine, mot de passe à choisir ; jamais « admin ».
+    st, j, _ = s.req('POST', '/api/vigie/settings', {'commune': 'Essai', 'update_check_daily': False}, ck=ck)
+    page = [f'{s.d}/vigie.json', f'{s.d}/vigie-ajouts.json']
+    controle('M8 : réglages de la page enregistrés', st == 200 and all(map(os.path.isfile, page)), (st, j))
     st, j, _ = s.req('POST', '/api/vigie/reset', {'confirm': True}, ck=ck)
     controle('M8 : remise à zéro', st == 202, (st, j))
+    controle('M8 : réglages de la page effacés', not any(map(os.path.exists, page)))
     s.fin(tuer=False)
     controle('M8 : aucun mot de passe après la remise à zéro', not os.path.exists(s.pw) and os.path.isfile(s.toml))
     s.lancer()

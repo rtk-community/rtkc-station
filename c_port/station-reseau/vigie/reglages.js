@@ -510,9 +510,7 @@
     return VR.num(Math.abs(x), lg, 9) + "° " + sens[i + (x < 0 ? 1 : 0)];
   }
   function ligneRapport(label, valeur) {
-    return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:4px 12px;border-top:1px solid var(--line);padding:9px 0">' +
-      '<span style="font-size:13px;color:var(--mut);overflow-wrap:normal">' + esc(label) +
-      '</span><span style="font-size:13.5px;font-family:' + VR.MONO + '">' + esc(valeur) + "</span></div>";
+    return '<div><span>' + esc(label) + '</span><span>' + esc(valeur) + '</span></div>';
   }
   function rapportHtml(lg) {
     var fr = lg === "fr", r = rapport.lu;

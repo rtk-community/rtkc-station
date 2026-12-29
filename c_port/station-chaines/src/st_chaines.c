@@ -401,6 +401,9 @@ typedef struct out_rt {
     bool writing;
     size_t cur;
     fresh fr;
+    uint16_t serial_type;
+    bool wrote_obs;
+    uint64_t last_obs_mono; /* dernier envoi local de la sortie, même après déconnexion */
     /* fraîcheur (propre au C) : trames écartées car trop vieilles, coupures pour retard (sources
      * NTRIP et, cumulés sur leurs clients, serveurs TCP et casters locaux ; sortie série : jamais
      * de coupure) */
@@ -440,6 +443,7 @@ struct client {
     bool lc, v2, permit, place, writing;
     size_t cur;
     fresh fr;
+    uint16_t pending_type;
     uint8_t ip[16];
     ge_ds head;
     char peer[64];
@@ -1253,6 +1257,16 @@ static void sq_cb(bsub *s, void *arg)
 
 static void client_free(client *k);
 
+/* Une référence ou une éphéméride ne rajeunit pas les observations.
+ * Un serveur peut avoir plusieurs clients : dernière écriture sur la sortie,
+ * pas une garantie pour chacun des rovers. Pas de date GPS ou murale. */
+static void observation_written(out_rt *o, uint16_t type)
+{
+    if (!st_is_observation(type) || (type >= 1071 && (type % 10 == 0 || type % 10 > 7))) return;
+    o->last_obs_mono = mono_ms();
+    o->wrote_obs = true;
+}
+
 static void out_count(out_rt *o, size_t n)
 {
     o->st->bytes_sent += n;
@@ -1572,6 +1586,7 @@ static void src_drained(void *arg)
     /* L'écrivain ne confie qu'une trame à la fois au tampon, en-tête NTRIP compris. */
     size_t left = evbuffer_get_length(bufferevent_get_output(st_ntrip_conn_bev(o->conn)));
     if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)mono_ms())) return;
+    observation_written(o, o->rtcm.current);
     fresh_handed(&o->fr);
     event_del(o->wtimer);
     out_count(o, o->cur);
@@ -1884,6 +1899,7 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
         client_free(k);
         return;
     }
+    observation_written(k->o, k->pending_type);
     fresh_handed(&k->fr);
     out_count(k->o, k->cur);
     cl_pump(k);
@@ -1977,6 +1993,7 @@ static void cl_pump(client *k)
         }
         k->cur = qn;
         size_t after = evbuffer_get_length(ob);
+        k->pending_type = after >= before && after - before >= qn ? gc_frame_msg_type(q, qn) : 0;
         fresh_write(&k->fr, f->t, after > before ? after - before : 0, qn, mono_ms(), max_age_of(o->pr->c));
         free(own);
         bf_unref(f);
@@ -2430,6 +2447,7 @@ static void ser_pump(out_rt *o)
         if (bufferevent_write(o->bev, q, qn) == 0) {
             o->cur = qn;
             o->writing = true;
+            o->serial_type = gc_frame_msg_type(q, qn);
             o->fr.cur_t = f->t;
         } else {
             o->st->lagged_frames++; /* mémoire épuisée : trame perdue */
@@ -2459,6 +2477,7 @@ static void ser_drained(struct bufferevent *bev, void *arg)
     out_rt *o = arg;
     if (!o->writing) return;
     o->writing = false;
+    observation_written(o, o->serial_type);
     out_count(o, o->cur);
     ser_pump(o);
 }
@@ -2605,6 +2624,7 @@ static void files_cb(bsub *s, void *arg)
             o->ffd = -1;
             o->cur_name[0] = 0;
         } else {
+            observation_written(o, gc_frame_msg_type(f->p, f->n));
             out_count(o, f->n);
         }
         bf_unref(f);
@@ -2842,6 +2862,18 @@ fail:
     return nullptr;
 }
 
+static bool correction_json(sj *list, const char *chain, size_t index, const out_rt *o, uint64_t now)
+{
+    sj *item = sj_obj();
+    bool known = o && o->wrote_obs && now >= o->last_obs_mono;
+    if (!item || !sj_set(item, "chain", sj_str(chain)) || !sj_set(item, "index", sj_u64(index)) ||
+        !sj_set(item, "correction_age_ms", known ? sj_u64(now - o->last_obs_mono) : sj_null())) {
+        sj_free(item);
+        return false;
+    }
+    return sj_push(list, item);
+}
+
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
  * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
 static sj *rtcm_cb(void *arg)
@@ -2849,14 +2881,19 @@ static sj *rtcm_cb(void *arg)
     const st_chaines *c = arg;
     sj *r = sj_obj();
     if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
-        !sj_set(r, "outputs", sj_arr()))
+        !sj_set(r, "outputs", sj_arr()) || !sj_set(r, "corrections", sj_arr()))
         goto fail;
+    uint64_t mono = mono_ms();
+    sj *ages = sj_get_mut(r, "corrections");
     sj *outs = sj_get_mut(r, "outputs");
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; j < pr->p->n_outputs; j++) {
-            if (pr->p->outputs[j].kind != ST_OUT_NTRIP) continue;
+            const st_output *spec = &pr->p->outputs[j];
+            if (spec->kind == ST_OUT_RINEX) continue;
             const out_rt *o = pr->outs ? &pr->outs[j] : nullptr;
+            if (!correction_json(ages, pr->p->id, j, o, mono)) goto fail;
+            if (spec->kind != ST_OUT_NTRIP) continue;
             st_rtcm_types pending = {0};
             out_pending(o, &pending);
             const st_rtcm_tx *tx = o ? &o->rtcm : &(const st_rtcm_tx){0};

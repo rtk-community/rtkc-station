@@ -16,6 +16,10 @@
 #include "gnss_codec/gc_station.h"
 #include "gnss_codec/gc_time.h"
 
+#ifdef ST_REPLAY_BOUNDARY
+#include "../tests/route_boundary.h"
+#endif
+
 #define NEVER (INT64_MIN / 2)
 #define EPOCH_WAIT_MAX_MS 3000
 #define EPH_REPEAT_MS 25000
@@ -59,7 +63,7 @@ typedef struct st_progress {
     int64_t epoch, advanced, interval, observed, age;
     uint64_t connection;
     unsigned repeats, resumed;
-    bool valid, progressing, frozen;
+    bool valid, progressing, frozen, recovering, emitting;
 } st_progress;
 
 static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t *p, size_t n,
@@ -82,8 +86,14 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     if (h.multiple_message) return;
     /* Une nouvelle connexion ou un silence ne fait pas avancer la mesure. */
     bool newer = v->connection != connection && epoch > v->epoch;
-    if (!v->valid || (!v->frozen && (newer || mono < v->observed ||
-                                     mono - v->observed >= s->failover_ms))) {
+    bool silent = mono < v->observed || mono - v->observed >= s->failover_ms;
+    /* Pendant le délai de retour, une coupure efface la preuve de reprise. */
+    if (v->recovering && (silent || v->connection != connection)) {
+        v->frozen = true;
+        v->recovering = false;
+        v->resumed = 0;
+    }
+    if (!v->valid || (!v->frozen && (newer || silent))) {
         *v = (st_progress){.valid = true, .connection = connection, .epoch = epoch,
                            .advanced = mono, .observed = mono};
         return;
@@ -92,12 +102,20 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
     v->connection = connection;
     int64_t gap = mono - v->advanced;
     if (epoch > v->epoch) {
+        if (v->recovering && (age >= 5000 || gap >= s->failover_ms)) {
+            v->frozen = true;
+            v->recovering = false;
+            v->resumed = 0;
+        } else if (v->recovering && mono - s->alive_since[i] >= s->failover_ms) {
+            v->recovering = false;
+        }
         if (v->frozen) {
             /* Une époque isolée ne prouve pas la reprise, une file en retard
              * qui défile à vitesse normale non plus. */
             v->resumed = age >= 5000 ? 0 : gap < s->failover_ms ? v->resumed + 1 : 1;
             if (v->resumed >= 3) {
                 v->frozen = false;
+                v->recovering = true;
                 s->alive_since[i] = mono;
             }
         } else if (gap > v->interval) v->interval = gap;
@@ -115,6 +133,7 @@ static void measure(st_selector *s, size_t i, uint64_t connection, const uint8_t
         if (v->repeats >= 3 && gap >= (v->interval ? 5000 : 90000) && gap >= s->failover_ms &&
             gap / 4 >= v->interval && age >= 5000) {
             v->frozen = true;
+            v->recovering = false;
             v->resumed = 0;
         }
     }
@@ -161,6 +180,22 @@ static bool has_fresh(const st_selector *s, int64_t now)
     return false;
 }
 
+/* Des époques arrivent encore de cette entrée, figées ou non. */
+static bool speaking(const st_selector *s, size_t i, int64_t now)
+{
+    const st_progress *v = &s->progress[i];
+    return now >= v->observed && now - v->observed < s->failover_ms;
+}
+
+/* L'entrée active est figée mais son époque est déjà partie en partie : la
+ * laisser finir, comme pour une bascule en attente et dans la même limite. */
+static bool finishing(const st_selector *s, int64_t now)
+{
+    if (!s->has_active || !s->progress[s->active].frozen || !s->progress[s->active].emitting) return false;
+    int64_t last = s->last_obs[s->active];
+    return now >= last && now - last < s->failover_ms && now - last <= EPOCH_WAIT_MAX_MS;
+}
+
 static bool alive(const st_selector *s, size_t i, int64_t now) {
     if (s->progress[i].frozen) {
         /* Une fois sur le secours, ne pas revenir vers une mesure figée tant
@@ -182,9 +217,20 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
      * qui en apportent la preuve sont candidats. Garder l'ordre à fraîcheur
      * égale et la sélection habituelle en l'absence de mesure fraîche. */
     bool require_fresh = s->has_active && s->progress[s->active].frozen && has_fresh(s, now);
+    /* Cette preuve se demande pour prendre une entrée, pas pour la garder : un
+     * secours lent mais sain serait quitté puis repris à chacune de ses époques
+     * tant que le principal reste figé, débranché ou non. Un secours dont les
+     * mesures arrivent en retard cède, lui, sa place à un secours à jour. */
+    bool keep = active_alive && s->progress[s->active].progressing && !s->progress[s->active].frozen &&
+                !s->progress[s->active].recovering;
     for (size_t i = 0; i < s->n; i++) {
-        if (!require_fresh && s->progress[i].frozen) require_fresh = has_fresh(s, now);
-        if (require_fresh ? !fresh(s, i, now) : !alive(s, i, now)) continue;
+        /* Pendant le délai de retour du principal, ne pas intercaler
+         * un secours mieux classé dont les observations restent en retard.
+         * S'il se tait, plus de retour en cours : la sélection habituelle
+         * évite l'aller-retour avec un secours lent mais sain. */
+        if (!require_fresh && (s->progress[i].frozen || (s->progress[i].recovering && speaking(s, i, now))))
+            require_fresh = has_fresh(s, now);
+        if (!(keep && s->active == i) && (require_fresh ? !fresh(s, i, now) : !alive(s, i, now))) continue;
         if ((s->has_active && s->active == i) || !active_alive) {
             *out = i;
             return true;
@@ -201,11 +247,20 @@ static bool desired(const st_selector *s, int64_t now, size_t *out)
     return false;
 }
 
+/* Une fin observée sur la même entrée en veille prouve que le MSM
+ * suivant commence une époque. Une reconnexion retire cette preuve. */
+typedef struct st_boundary {
+    uint64_t connection;
+    uint16_t station;
+    bool closed, starts;
+} st_boundary;
+
 static bool switch_to(st_selector *s, bool has, size_t to, int64_t now)
 {
     s->has_pending = false;
     if (has == s->has_active && (!has || to == s->active)) return false;
     bool had = s->has_active;
+    if (had) s->progress[s->active].emitting = false;
     s->has_await = had && has;
     if (s->has_await) s->await_since = now;
     s->has_active = has;
@@ -225,7 +280,15 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
     bool hw = desired(s, now, &w);
     bool same = hw == s->has_active && (!hw || w == s->active);
     if (!same) {
-        bool active_alive = s->has_active && alive(s, s->active, now);
+        /* Le gel se constate sur la fin du MSM. Si les premières trames
+         * sont déjà parties, finir sous le même identifiant avant la relève,
+         * comme pour une bascule en attente. Ne pas rejouer une trame seule. */
+        if (hw && s->has_active && s->active == idx && s->progress[idx].frozen &&
+            s->progress[idx].emitting && end_of_epoch && st_is_observation(t)) {
+            *switched = switch_to(s, true, w, now);
+            return ST_ROUTE_EMIT;
+        }
+        bool active_alive = s->has_active && (alive(s, s->active, now) || finishing(s, now));
         if (active_alive && hw && s->has_pending && s->pending == w) {
             if (now - s->pending_since > EPOCH_WAIT_MAX_MS) *switched = switch_to(s, hw, w, now);
         } else if (active_alive && hw) {
@@ -239,17 +302,20 @@ st_route_kind st_selector_on_frame(st_selector *s, size_t idx, uint16_t t, bool 
         s->has_pending = false;
     }
     if (!s->has_active || s->active != idx) return ST_ROUTE_STANDBY;
+    if (s->has_await && s->boundaries && st_is_observation(t) && s->boundaries[idx].starts)
+        s->has_await = false;
     if (s->has_await && st_is_observation(t)) {
         if (end_of_epoch || now - s->await_since > EPOCH_WAIT_MAX_MS) s->has_await = false;
         if (end_of_epoch || s->has_await) return ST_ROUTE_STANDBY;
     }
+    if (st_is_observation(t)) s->progress[idx].emitting = !end_of_epoch;
     if (end_of_epoch && st_is_observation(t) && s->has_pending) *switched |= switch_to(s, true, s->pending, now);
     return ST_ROUTE_EMIT;
 }
 
 bool st_selector_on_tick(st_selector *s, int64_t now)
 {
-    bool active_alive = s->has_active && alive(s, s->active, now);
+    bool active_alive = s->has_active && (alive(s, s->active, now) || finishing(s, now));
     if (active_alive) {
         if (s->has_pending && now - s->pending_since > EPOCH_WAIT_MAX_MS) return switch_to(s, true, s->pending, now);
         return false;
@@ -590,14 +656,19 @@ bool st_completer_other(st_completer *c, const uint8_t *raw, size_t n, int64_t n
     return true;
 }
 
-bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out)
+bool st_completer_flush(st_completer *c, st_frames *out)
 {
-    int64_t d;
-    if (!st_completer_deadline(c, &d) || now < d) return true;
+    if (!c->has_held) return true;
     c->has_held = false;
     uint8_t *hp = c->held_p;
     c->held_p = nullptr;
     return release(c, c->held_e, hp, c->held_n, out);
+}
+
+bool st_completer_on_timeout(st_completer *c, int64_t now, st_frames *out)
+{
+    int64_t d;
+    return !st_completer_deadline(c, &d) || now < d || st_completer_flush(c, out);
 }
 
 /* ---- route ------------------------------------------------------------------------------- */
@@ -668,6 +739,7 @@ struct st_router {
     bool *is_chain;
     ptrdiff_t *rank; /* -1 : complément */
     size_t n_receivers;
+    st_station_id_slot *ids;
     alt_proc *alt;
     size_t n_alt;
     const st_processor *emetteur; /* traitement de la trame émise en ce moment */
@@ -1024,9 +1096,25 @@ st_router *st_router_new(const st_config *cfg, const st_pipeline *p, st_pipeline
             st_processor_new(&r->alt[k].st, p->drop_types, p->n_drop, p->keep_types, p->n_keep);
         if (!r->alt[k].proc) goto fail;
     }
+    /* Avec un identifiant imposé par la chaîne, les rangs donnent déjà
+     * des numéros distincts. Aucune table sur une chaîne à une entrée. */
+    if (!r->herite && !p->has_station && r->n_receivers > 1 && r->n_receivers <= 4096) {
+        r->ids = calloc(r->n_receivers, sizeof *r->ids);
+        if (!r->ids) goto fail;
+        st_processor_share_ids(r->proc, r->ids, r->n_receivers);
+        for (size_t k = 0; k < r->n_alt; k++)
+            st_processor_share_ids(r->alt[k].proc, r->ids, r->n_receivers);
+    }
     /* `failover_after_s.max(1) as i64 * 1000`, replié comme le Rust optimisé. */
     uint64_t fo = (p->failover_after_s > 1 ? p->failover_after_s : 1) * 1000u;
     if (!st_selector_init(&r->sel, r->n_receivers, (int64_t)fo)) goto fail;
+    if (!r->herite && r->n_receivers > 1) {
+        r->sel.boundaries = calloc(r->n_receivers, sizeof *r->sel.boundaries);
+        if (!r->sel.boundaries) goto fail;
+#ifdef ST_REPLAY_BOUNDARY
+        if (route_pass == ROUTE_MODEL) model_begin(r->n_receivers);
+#endif
+    }
     r->has_complete = p->has_complete;
     st_completer_init(&r->comp);
     if (p->has_complete) {
@@ -1051,8 +1139,10 @@ void st_router_free(st_router *r)
     free(r->is_chain);
     free(r->early);
     free(r->rank);
+    free(r->ids);
     st_sky_free(&r->sky);
     st_completer_free(&r->comp);
+    free(r->sel.boundaries);
     st_selector_free(&r->sel);
     st_eph_seen_free(&r->eph);
     if (r->ps) {
@@ -1073,8 +1163,23 @@ void st_router_free(st_router *r)
 
 bool st_router_has_complete(const st_router *r) { return r->has_complete; }
 
-static void reset_source(st_router *r)
+/* À appeler avant `set_inputs` : l'état porte encore l'entrée quittée. */
+static void reset_source(st_router *r, int64_t now)
 {
+    /* Le complément peut retenir la fin de l'époque de l'entrée quittée. Elle
+     * part avec la position et l'identifiant de cette entrée. */
+    bool finir = !r->herite && r->has_complete && r->comp.has_held;
+#ifdef ST_REPLAY_BOUNDARY
+    /* Première comparaison du banc : décisions d'avant, comme pour les débuts d'époque. */
+    finir = finir && route_pass != ROUTE_PREVIOUS;
+#endif
+    if (finir) {
+        st_processor *old = r->ps->has_active_input ? proc_of(r, r->ps->active_input) : r->proc;
+        st_frames fs = {0};
+        (void)st_completer_flush(&r->comp, &fs);
+        for (size_t i = 0; i < fs.n; i++) (void)process(r, old, fs.v[i].p, fs.v[i].n, now);
+        st_frames_free(&fs);
+    }
     (void)flush_tail(r, false);
     st_sky_reset_source(&r->sky);
     r->ps->has_autonomous = false;
@@ -1109,7 +1214,30 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     const uint8_t *pl;
     size_t pn;
     payload_of(raw, n, &pl, &pn);
-    bool end_of_epoch = st_closes_epoch(pl, pn);
+    bool end_of_epoch;
+#ifdef ST_REPLAY_BOUNDARY
+    if (r->sel.boundaries && route_pass != ROUTE_CURRENT) {
+        st_boundary *b = &r->sel.boundaries[r->rank[idx]];
+        b->starts = route_pass == ROUTE_MODEL &&
+                    model_start((size_t)r->rank[idx], connection, pl, pn, t);
+        end_of_epoch = st_closes_epoch(pl, pn);
+    } else
+#endif
+    if (r->sel.boundaries && st_is_observation(t)) {
+        st_boundary *b = &r->sel.boundaries[r->rank[idx]];
+        gc_msm_header h;
+        if (gc_decode_msm_header(pl, pn, &h) == GC_OK) {
+            b->starts = b->closed && b->connection == connection && b->station == h.station_id;
+            b->connection = connection;
+            b->station = h.station_id;
+            b->closed = end_of_epoch = !h.multiple_message;
+        } else {
+            *b = (st_boundary){0};
+            end_of_epoch = st_closes_epoch(pl, pn);
+        }
+    } else {
+        end_of_epoch = st_closes_epoch(pl, pn);
+    }
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
@@ -1122,6 +1250,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (!r->herite) {
             /* La trame part avec la position et l'identifiant de l'entrée qui l'a donnée, même quand
              * elle vient de rendre cette entrée active. */
+            if (switched && r->sel.active == (size_t)r->rank[idx]) reset_source(r, now);
             pr = proc_of(r, idx);
             if (r->sel.has_active && r->sel.active == (size_t)r->rank[idx]) set_inputs(r);
         }
@@ -1167,7 +1296,10 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         r->ps->standby_frames++;
     }
     if (had != r->sel.has_active || (had && before != r->sel.active)) {
-        if (had) reset_source(r);
+        /* Si la trame appartient déjà à la nouvelle source, la remise à
+         * zéro a précédé son traitement. Ne pas effacer sa première époque. */
+        if (had && (r->herite || k != ST_ROUTE_EMIT || r->sel.active != (size_t)r->rank[idx]))
+            reset_source(r, now);
         if (switched) st_pipeline_note_switch(r->ps, now);
         set_inputs(r);
     }
@@ -1235,7 +1367,7 @@ bool st_router_tick_mono(st_router *r, int64_t now, int64_t mono)
     size_t in = 0;
     bool has_in = input_of(r, &in);
     if (has_in != r->ps->has_active_input || (has_in && in != r->ps->active_input)) {
-        reset_source(r);
+        reset_source(r, now);
         set_inputs(r);
     }
     st_processor *pr = current_proc(r);

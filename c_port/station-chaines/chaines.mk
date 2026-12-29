@@ -28,9 +28,11 @@ SCOBJS     := $(patsubst station-chaines/src/%.c,$(BUILD)/scobj/%.o,$(SCSRCS))
 SCTSRCS    := $(wildcard station-chaines/tests/*.c)
 SCTOBJS    := $(patsubst station-chaines/tests/%.c,$(BUILD)/sctobj/%.o,$(SCTSRCS)) $(BUILD)/tobj/harness.o
 SCLIB      := $(BUILD)/libstation_chaines.a
+SCTOBJS += $(BUILD)/sctobj/rejeu_ids.o
 SCTEST     := $(BUILD)/test_station_chaines
 SCHDRS     := $(SRHDRS) $(wildcard station-chaines/src/*.h station-chaines/tests/*.h)
 SCLIBS     := $(SRLIBS) -lpthread
+SCTOBJS += $(BUILD)/sctobj/rejeu_route.o
 SCORACLE_DIR ?= $(ST16CARGO)
 SCORACLE   := $(SCORACLE_DIR)/release/station-chaines-oracle
 SCCORPUS   := $(SCBUILD)/corpus-station-chaines.txt
@@ -48,9 +50,19 @@ $(BUILD)/sctobj/%.o: station-chaines/tests/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# Le banc compare les deux décisions de début d'époque au même flux.
+$(BUILD)/sctobj/rejeu_route.o: station-chaines/src/st_route.c $(SCHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DST_REPLAY_BOUNDARY -c $< -o $@
+
 $(SCLIB): $(SCOBJS)
 	@rm -f $@
 	ar rcs $@ $^
+
+# Le banc compare les deux attributions RTCM au même flux.
+$(BUILD)/sctobj/rejeu_ids.o: station-reseau/src/st_pipeline.c $(SCHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DST_REPLAY_IDS -c $< -o $@
 
 $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SCLIBS) $(LDLIBS) -o $@
