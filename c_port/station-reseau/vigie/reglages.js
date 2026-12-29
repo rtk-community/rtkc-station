@@ -512,6 +512,32 @@
   function ligneRapport(label, valeur) {
     return '<div><span>' + esc(label) + '</span><span>' + esc(valeur) + '</span></div>';
   }
+  // Phrases de la lecture du rapport (st_position_report.c), en français dans le programme. Une phrase
+  // inconnue ici reste telle quelle : mieux vaut un conseil en français qu'aucun conseil.
+  var CONSEILS_EN = [
+    [/^repère non indiqué : précisez-le \(RGF93 pour le réseau Centipède\)$/, "Frame not given: enter it (RGF93 for the Centipede network)."],
+    [/^repère ([^]*) : le réseau Centipède attend RGF93 \/ ETRS89\. La Station ne convertit pas : [^]*$/,
+      "Frame $1: the Centipede network expects RGF93 / ETRS89. The Station does not convert: have the position computed in that frame, otherwise the error can reach several decimetres."],
+    [/^époque des coordonnées non indiquée : à confirmer$/, "Epoch of the coordinates not given: please confirm it."],
+    [/^les coordonnées cartésiennes et géographiques du rapport diffèrent de ([\d.]+) m : [^]*$/,
+      "The Cartesian and geographic coordinates of the report differ by $1 m: check the frame and the ellipsoid."],
+    [/^hauteur d'antenne (-?[\d.]+) m avec une antenne inconnue : vérifiez la convention$/, "Antenna height of $1 m with an unknown antenna: check the convention."],
+    [/^aucune solution fixée : moyenne de solutions flottantes, à vérifier$/, "No fixed solution: average of float solutions, to be checked."],
+    [/^RTKLIB écrit « WGS84 » : [^]*$/, "RTKLIB writes “WGS84”: the actual frame is that of the reference base or of the products used."],
+    [/^Latitude et longitude conservées\. Seule la hauteur ellipsoïdale reste à préciser\.$/, "Latitude and longitude kept. Only the ellipsoidal height is still missing."],
+    [/^rapport d'un service non reconnu : confirmez le repère et l'époque$/, "Report from an unknown service: confirm the frame and the epoch."],
+    [/^Calcul fait avec l'antenne « ([^]*) » et une hauteur ARP nulle : [^]*$/,
+      "Computed with antenna “$1” and a zero ARP height: the position obtained is a mean phase centre, not the ARP. The Station declares it as is and adds no offset (ADVNULLANTENNA convention of the Centipede network)."],
+    [/^Calcul fait avec l'antenne calibrée « ([^]*) » et une hauteur ARP de (-?[\d.]+) m : [^]*$/,
+      "Computed with calibrated antenna “$1” and an ARP height of $2 m: the position in the report is that of the ground marker. The Station derives the ARP by adding this height (ellipsoidal height + $2 m)."],
+    [/^Calcul fait avec l'antenne calibrée « ([^]*) » sans hauteur : [^]*$/, "Computed with calibrated antenna “$1” without a height: the position is that of the ARP, declared as is."],
+    [/^Antenne et hauteur du calcul inconnues : [^]*$/,
+      "Antenna and height used in the computation unknown: the position is declared as is; check whether it refers to the ARP, a ground marker or a phase centre."]
+  ];
+  function conseilRapport(lg, texte) {
+    var c = lg === "en" && CONSEILS_EN.find(function (x) { return x[0].test(texte); });
+    return c ? String(texte).replace(c[0], c[1]) : texte;
+  }
   function rapportHtml(lg) {
     var fr = lg === "fr", r = rapport.lu;
     var h = '<div class="rapport-position"><label for="pf-text">' +
@@ -533,9 +559,9 @@
         r.sigma_neu_m.map(function (v) { return VR.num(v * 1000, lg, 1); }).join(" · ") + " mm");
       if (r.solutions) h += ligneRapport("Solutions", String(r.solutions));
       h += ligneRapport(fr ? "Antenne" : "Antenna", (r.antenna || "—") + (r.arp_height_m == null ? "" : " · ARP " + VR.num(r.arp_height_m, lg, 4) + " m"));
-      if (r.convention) h += '<p>' + esc(r.convention) + '</p>';
+      if (r.convention) h += '<p>' + esc(conseilRapport(lg, r.convention)) + '</p>';
       if (r.arp_llh && r.point === "marker") h += ligneRapport("ARP", llh(r.arp_llh));
-      h += (r.warnings || []).map(function (w) { return '<p>' + esc(w) + '</p>'; }).join("") + '</div>';
+      h += (r.warnings || []).map(function (w) { return '<p>' + esc(conseilRapport(lg, w)) + '</p>'; }).join("") + '</div>';
       h += '<div>' + VR.btn(fr ? "Annuler la reprise du rapport" : "Undo report import", "", "sec", ' id="pf-cancel"') + '</div>';
     }
     return h + '</div>';

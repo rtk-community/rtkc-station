@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Dans la page anglaise, les conseils et la convention d’antenne lus dans un rapport de position s’affichent en anglais. Ils restaient en français.
 - « Voir la demande », sur l’Accueil, ouvre la demande de moyenne dans État → Position, avec le motif d’un éventuel refus. Sans connexion, la page dit que ce motif s’affiche une fois connecté.
 - L’Accueil montre l’état à jour de la demande de moyenne au relevé suivant, sans attendre une minute. Il donne la date de l’accord et propose une nouvelle demande une fois les 24 h passées. Sans connexion, il propose d’abord de se connecter.
 - Pour une première position, la demande de moyenne au hub propose « Autre motif » et n’annonce plus une antenne déplacée.
