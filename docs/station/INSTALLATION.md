@@ -338,6 +338,9 @@ Avec « Effacer les jours les plus anciens » :
 - Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
   et la page vous demande de libérer de la place. Quand la réserve est proche, seul le strict nécessaire est effacé pour
   s'en éloigner, si cela suffit.
+- Un passage n'efface jamais plus de jours que leur taille ne le demande. Si la place ne revient pas (disque à instantanés,
+  disque réseau, fichier encore ouvert), la Station attend une heure, essaie un seul jour, puis n'efface plus rien jusqu'à un
+  nouveau choix ou un redémarrage : la page le dit, et la pause protège la réserve.
 - Deux enregistrements dans le même dossier comptent une fois. Si l'un est arrêté, rien n'y est effacé. Rien non plus
   dans un dossier qui est un lien : la page le dit.
 - Le seuil se règle au même endroit, de 50 à 95 %.

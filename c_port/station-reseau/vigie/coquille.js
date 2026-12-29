@@ -157,7 +157,7 @@ var Vigie = (function () {
     "place.bientot_pause": ["Recordings will pause soon", "The recordings disk is filling up. No day is deleted to make room. Free up space."],
     "place.bientot_efface": ["Oldest days will be deleted soon", "The recordings disk is filling up. Copy what you want to keep."],
     "place.efface": ["Oldest days deleted", "The recordings disk is almost full: the oldest days are being deleted, as you chose."],
-    "place.rempli": ["Recordings disk full", "Deleting the old days would not be enough, so they are kept. Free up space."]
+    "place.rempli": ["Recordings disk full", "Deleting the old days would not free enough space: the others are kept. Free up space."]
   };
   function constat(x) {
     var t = x && langue() === "en" ? PLACE_EN[x["class"]] : null;

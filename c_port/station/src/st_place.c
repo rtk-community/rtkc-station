@@ -22,6 +22,13 @@
 #include "station/st_rinex.h"
 #include "st_util.h"
 
+/* Jours effacés dont la place ne revient pas : attendue depuis `date`, puis un seul jour d'essai, puis plus rien. */
+typedef struct {
+    bool attente, essai, nul;
+    uint64_t avant, attendu;
+    int64_t date; /* horloge monotone */
+} gain;
+
 typedef struct {
     char *pipeline, *dir, *marker;
     size_t index;
@@ -51,6 +58,7 @@ typedef struct {
     int64_t vu;     /* dernier passage (horloge monotone) */
     int64_t marque; /* dernière écriture de la marque (horloge monotone) */
     bool absent;    /* illisible au dernier passage : à son retour, l'avertissement repart */
+    gain g;
     char occupes[2][9]; /* st_place_occupe */
     bool occupe;
 } dossier;
@@ -846,6 +854,10 @@ bool st_place_debit(const st_place *p, const char *pipeline, size_t index, uint6
     return r;
 }
 
+/* Place attendue après un effacement : une heure, puis un seul jour d'essai (disque à instantanés, fichier encore ouvert,
+ * disque réseau). */
+#define GAIN_ATTENTE_MS HEURE_MS
+
 /* Ce qu'effacer doit atteindre : disque rempli à moins de `pct` et au moins `libre` octets. */
 typedef struct {
     double pct;
@@ -893,7 +905,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     const st_place_reglage neuf = {.choix = e.choix, .seuil = seuil, .tour = r->tour, .choisi = r->choisi};
     const int64_t saut = now_ms - p->avant_now;
     const bool saute = p->avant_sure && (saut < -MARQUE_ECART_MS || saut - (mono_ms - p->avant_mono) > MARQUE_ECART_MS);
-    const bool repart = p->avant.seuil && (saute || !memes(&neuf, &p->avant));
+    const bool nouveau = p->avant.seuil && !memes(&neuf, &p->avant), repart = nouveau || (p->avant.seuil && saute);
     pthread_mutex_lock(&p->verrou);
     p->avant = neuf;
     pthread_mutex_unlock(&p->verrou);
@@ -946,6 +958,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             e.reserve = reserve_de(p, &d->m);
         }
         e.lien = e.lien || (d->lu && d->lien);
+        if (nouveau || (d->lu && change && !saute)) d->g = (gain){0};
         if (!d->lu || (connu && !change)) continue;
         if (perdu) marque_effacer(d);
         d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
@@ -1015,6 +1028,11 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         if (!proche || !effacer_oui) averti = 0;
         if (averti > ST_PLACE_DELAI_MS) averti = ST_PLACE_DELAI_MS;
         size_t avant_n = *n;
+        gain g = d->g;
+        for (size_t k = i + 1; k < p->n && !g.attente && !g.nul; k++)
+            if (p->v[k].lu && p->v[k].m.disque == m.disque) g = p->v[k].g;
+        if (g.attente && m.libre >= g.avant + g.attendu / 2) g = (gain){0}; /* elle est revenue, plus tard */
+        if (g.attente && g.essai && mono_ms - g.date >= GAIN_ATTENTE_MS) g = (gain){.nul = true};
         const but voulu = {(double)seuil, loin}, strict = {1000.0, loin};
         const but *cible = nullptr; /* nullptr : rien à effacer, ou les anciens jours ne suffiraient pas */
         if (!atteint(&m, 0, &voulu)) {
@@ -1030,11 +1048,23 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
                 cible = &voulu;
             else if (nc && !atteint(&m, 0, &strict) && atteint(&m, octets, &strict))
                 cible = &strict;
-            if (cible && (!effacer_oui || averti < ST_PLACE_DELAI_MS))
+            if (cible && (!effacer_oui || averti < ST_PLACE_DELAI_MS)) {
                 prevoir(&e, &m, cible, c, nc);
-            else
-                for (size_t k = 0; cible && k < nc && !atteint(&m, 0, cible); k++)
-                    if (effacer(p, &c[k], &out, n) && !mesurer(p, d->dir, &m)) break;
+            } else if (cible && !g.nul && (!g.attente || mono_ms - g.date >= GAIN_ATTENTE_MS)) {
+                /* Pas plus de jours que prévu d'après leur taille, que la place revienne tout de suite ou non ; sans gain
+                 * depuis une heure, un seul. */
+                const st_place_mesure debut = m;
+                const bool essai = g.attente;
+                uint64_t rendu = 0;
+                for (size_t k = 0; k < nc && !(essai && rendu) && !atteint(&debut, rendu, cible) && !atteint(&m, 0, cible); k++) {
+                    if (!effacer(p, &c[k], &out, n)) continue;
+                    rendu += c[k].octets;
+                    if (!mesurer(p, d->dir, &m)) break;
+                }
+                g = (gain){0};
+                if (rendu && m.libre < debut.libre + rendu / 2)
+                    g = (gain){.attente = true, .essai = essai, .avant = debut.libre, .attendu = rendu, .date = mono_ms};
+            }
             free(c);
         }
         /* Reprise un peu plus haut que la pause, pour ne pas alterner. */
@@ -1055,6 +1085,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             const uint64_t place = m.libre + deja > reserve ? m.libre + deja - reserve : 0;
             e.possibles = connu && place / par_jour < ST_PLACE_JOURS_MAX ? (uint32_t)(place / par_jour) : ST_PLACE_JOURS_MAX;
             e.alerter = tres_court;
+            e.gain = niveau != ST_PLACE_REMPLI && niveau != ST_PLACE_EN_PAUSE ? ST_PLACE_GAIN_NORMAL : g.nul ? ST_PLACE_GAIN_NUL : g.attente ? ST_PLACE_GAIN_ATTENDU : ST_PLACE_GAIN_NORMAL;
         }
         e.connu = true;
         /* Un fichier prend des blocs entiers : la marge en tient compte. */
@@ -1070,6 +1101,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             p->v[k].averti = averti;
             p->v[k].vu = mono_ms;
             p->v[k].traite = true;
+            p->v[k].g = g;
             /* Rien d'autre sous le verrou : la diffusion lit la pause, elle n'attend jamais le disque. */
             pthread_mutex_lock(&p->verrou);
             p->v[k].pause = pause;
@@ -1183,6 +1215,11 @@ void st_place_lire(const st_place *p, st_place_etat *e)
     pthread_mutex_unlock(v);
 }
 
+const char *st_place_gain_nom(st_place_gain g)
+{
+    return g == ST_PLACE_GAIN_ATTENDU ? "attendu" : g == ST_PLACE_GAIN_NUL ? "nul" : "normal";
+}
+
 const char *st_place_niveau_nom(st_place_niveau n)
 {
     static const char *const N[] = {"bien", "proche", "efface", "rempli", "pause", "absent"};
@@ -1207,7 +1244,9 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
         ge_ds_cat(&d, "disque des enregistrements bientôt plein : ils se mettront en pause, aucun jour n'est effacé pour faire "
                       "de la place. Libérez de la place");
     } else if (e->niveau == ST_PLACE_REMPLI) {
-        if (e->lien)
+        if (e->gain != ST_PLACE_GAIN_NORMAL)
+            st_ds_printf(&d, "disque des enregistrements rempli à %.0f %%. Libérez de la place", e->pct);
+        else if (e->lien)
             st_ds_printf(&d, "disque des enregistrements rempli à %.0f %% : effacer ce qui peut l'être ne suffirait pas à repasser sous "
                          "%u %%. Libérez de la place", e->pct, (unsigned)e->seuil);
         else
@@ -1223,6 +1262,10 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
     }
     if (e->choix == ST_PLACE_EFFACER && e->lien && e->niveau != ST_PLACE_ABSENT)
         ge_ds_cat(&d, ". Un dossier d'enregistrement est un lien, ou ne s'ouvre pas : rien n'y est effacé");
+    if (e->gain == ST_PLACE_GAIN_ATTENDU)
+        ge_ds_cat(&d, ". La place des jours effacés n'est pas encore revenue : rien de plus n'est effacé pour l'instant");
+    else if (e->gain == ST_PLACE_GAIN_NUL)
+        ge_ds_cat(&d, ". Effacer ne rend pas de place sur ce disque : plus aucun jour n'est effacé");
     if (e->debit_connu && e->restants < ST_PLACE_JOURS_MAX && e->niveau == ST_PLACE_PROCHE)
         st_ds_printf(&d, ". Au débit mesuré, il reste %u jour(s) avant cela", (unsigned)e->restants);
     return st_ds_take(&d);

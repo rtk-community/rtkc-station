@@ -178,9 +178,14 @@ typedef enum {
 } st_place_niveau;
 /* « bien », « proche », « efface », « rempli », « pause », « absent ». */
 const char *st_place_niveau_nom(st_place_niveau n);
+/* La place des jours effacés revient-elle ? Attendue : rien de plus n'est effacé pendant une heure, puis un seul jour ; nulle :
+ * plus rien jusqu'à un nouveau choix ou un redémarrage. */
+typedef enum { ST_PLACE_GAIN_NORMAL, ST_PLACE_GAIN_ATTENDU, ST_PLACE_GAIN_NUL } st_place_gain;
+const char *st_place_gain_nom(st_place_gain g); /* « normal », « attendu », « nul » */
 typedef struct {
     bool connu;
     st_place_niveau niveau;
+    st_place_gain gain;
     double pct;
     uint64_t libre, reserve; /* octets */
     uint64_t engage;         /* place promise aux fichiers RINEX à finir, en plus de la réserve */

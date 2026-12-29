@@ -921,6 +921,87 @@ static void meme_dossier(st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* Jours effacés dont la place ne revient pas, ou pas tout de suite : jamais plus de jours que prévu, puis presque aucun. */
+static void gains(const st_config *cfg, const char *ici)
+{
+    static const int64_t H = ST_PLACE_DELAI_MS / 24;
+    static const st_place_reglage R = {.choix = ST_PLACE_EFFACER, .seuil = 95};
+    enum { JAMAIS, PLUS_TARD, MOITIE, AUTRE, TOUT };
+    for (int cas = JAMAIS; cas <= TOUT; cas++) {
+        disques d = {.taille = 1000, .autres = {765, 0}, .mange = cas == AUTRE}; /* 200 octets en 20 jours : 96,5 % */
+        st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 20};
+        st_place_etat e;
+        bool grave;
+        char jour[9];
+        vider("a1");
+        vider("a2");
+        for (unsigned k = 1; k <= 20; k++) {
+            snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+            ecrire(k % 2 ? "a1" : "a2", jour, "00.rtcm3", 10);
+        }
+        st_place *p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        size_t n = passe(p, MIDI, 0, 95, true);
+        CHECK(!n);
+        if (cas < AUTRE) d.retenu = cas == MOITIE ? 50 : 100;
+        /* Deux jours suffiraient, d'après leur taille : pas un de plus, ni à ce passage ni aux suivants. */
+        n = passe(p, MIDI, 24 * H, 95, true);
+        CHECK(n == 2 && !la("a1", "20261201") && !la("a2", "20261202") && la("a1", "20261203"));
+        st_place_lire(p, &e);
+        CHECK(e.gain == ST_PLACE_GAIN_NORMAL || (cas != MOITIE && cas != TOUT));
+        for (int k = 1; k < 4; k++) n += passe(p, MIDI, 24 * H + k * 10000, 95, true);
+        st_place_lire(p, &e);
+        if (cas == MOITIE) {
+            /* Place rendue à moitié : le reste vient d'autres jours, comptés de même. */
+            CHECK(n == 4 && e.gain == ST_PLACE_GAIN_NORMAL && e.niveau != ST_PLACE_REMPLI);
+        } else if (cas == TOUT) {
+            CHECK(n == 2 && e.gain == ST_PLACE_GAIN_NORMAL && e.niveau != ST_PLACE_REMPLI);
+        } else {
+            char *t = st_place_alerte(&e, &grave);
+            CHECK(n == 2 && e.gain == ST_PLACE_GAIN_ATTENDU && e.niveau == ST_PLACE_REMPLI && t && strstr(t, "pas encore revenue"));
+            free(t);
+            if (cas == PLUS_TARD) d.retenu = 0;
+            for (int k = 4; k < 350; k += 5) n += passe(p, MIDI, 24 * H + k * 10000, 95, true);
+            st_place_lire(p, &e);
+            CHECK(n == 2 && (e.gain == ST_PLACE_GAIN_NORMAL) == (cas == PLUS_TARD) && (e.niveau != ST_PLACE_REMPLI) == (cas == PLUS_TARD));
+        }
+        if (cas == JAMAIS || cas == AUTRE) {
+            /* Une heure plus tard : un seul jour ; toujours rien : plus aucun, même des jours après. */
+            n = passe(p, MIDI, 25 * H, 95, true) + passe(p, MIDI, 25 * H + 10000, 95, true) + passe(p, MIDI, 26 * H - 1, 95, true);
+            CHECK(n == 1 && !la("a1", "20261203") && la("a2", "20261204"));
+            for (int h = 26; h < 80; h++) n += passe(p, MIDI, h * H, 95, true);
+            st_place_lire(p, &e);
+            char *t = st_place_alerte(&e, &grave);
+            CHECK(n == 1 && e.gain == ST_PLACE_GAIN_NUL && e.niveau == ST_PLACE_REMPLI && t && strstr(t, "Effacer ne rend pas de place sur ce disque"));
+            free(t);
+            /* La pause fait le reste. */
+            const uint64_t autres = d.autres[0];
+            d.autres[0] += 30;
+            n = passe(p, MIDI, 80 * H, 95, true);
+            st_place_lire(p, &e);
+            CHECK(!n && e.niveau == ST_PLACE_EN_PAUSE && e.gain == ST_PLACE_GAIN_NUL && st_place_pause(p, "nord", 0));
+            d.autres[0] = autres;
+            /* Choix refait, disque réparé : 24 heures d'avertissement, puis l'effacement reprend. */
+            d.retenu = 0;
+            d.mange = false;
+            d.autres[0] = 795;
+            st_place_reglage r = R;
+            r.tour = 1;
+            size_t nv;
+            st_place_jour *v = st_place_passe(p, MIDI, 81 * H, &r, true, &nv);
+            st_place_jours_free(v, nv);
+            CHECK(!nv);
+            v = st_place_passe(p, MIDI, 105 * H, &r, true, &nv);
+            st_place_lire(p, &e);
+            CHECK(nv == 2 && e.gain == ST_PLACE_GAIN_NORMAL);
+            st_place_jours_free(v, nv);
+        }
+        st_place_free(p);
+    }
+    vider("a1");
+    vider("a2");
+}
+
 /* Montages prévus : dossier déjà noté sur la carte, montage lié, et dossier d'un autre volume du même disque. */
 static void table(const char *nom, const char *texte)
 {
@@ -1210,6 +1291,7 @@ int main(void)
     disque(&cfg, ici);
     jours(&cfg, ici);
     meme_dossier(&cfg, ici);
+    gains(&cfg, ici);
     montages(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");

@@ -358,9 +358,9 @@ async function dureeLongue(nav) {
 
 async function placeLibre(nav) {
   for (const [lg, textes] of Object.entries({
-    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', lien: 'est un lien, ou ne s\'ouvre pas', ailleurs: 'surtout par d\'autres fichiers', absent: 'Rien n\'est écrit à sa place', inconnu: 'Débit pas encore mesuré', depuis: 'En pause depuis le 20 déc. 2026',
+    fr: { proche: 'seront bientôt effacés', faux: 'Entre 50 et 95', avis: 'sans retour possible', pause: 'La diffusion continue', jours: '3 jours effacés', gardes: 'ils sont gardés', laisses: '2 anciens jours restent', lien: 'est un lien, ou ne s\'ouvre pas', gain: { attendu: 'pas encore revenue', nul: 'ne rend pas de place' }, ailleurs: 'surtout par d\'autres fichiers', absent: 'Rien n\'est écrit à sa place', inconnu: 'Débit pas encore mesuré', depuis: 'En pause depuis le 20 déc. 2026',
       debit: ['675 Mo par jour', '20 jours d\'enregistrements au plus', 'Il reste 5 jours avant d\'effacer', '(200 jours) ne tient pas'] },
-    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay', lien: 'is a link, or cannot be opened', ailleurs: 'mostly with other files', absent: 'Nothing is written in its place', inconnu: 'Rate not measured yet', depuis: 'Paused since 20 Dec 2026',
+    en: { proche: 'will be deleted soon', faux: 'Between 50 and 95', avis: 'cannot be recovered', pause: 'Streaming continues', jours: '3 days deleted', gardes: 'so they are kept', laisses: '2 old days stay', gain: { attendu: 'has not come back yet', nul: 'does not free space' }, lien: 'is a link, or cannot be opened', ailleurs: 'mostly with other files', absent: 'Nothing is written in its place', inconnu: 'Rate not measured yet', depuis: 'Paused since 20 Dec 2026',
       debit: ['675 MB per day', '20 days of recordings at most', '5 days left before the oldest days are deleted', '(200 days) does not fit'] } })) {
     const s = station();
     s.seuil = 95; s.plein = 'effacer';
@@ -412,6 +412,13 @@ async function placeLibre(nav) {
     await main.locator('#seuilPlace').waitFor();
     const lien = await main.innerText();
     ok(lien.includes(textes.lien) && !lien.includes(textes.ailleurs), lg + ', place libre : dossier qui est un lien, vrai motif');
+    for (const g of ['attendu', 'nul']) {
+      s.place = { etat: 'rempli', pct: 95.8, seuil: 80, jours_effaces: 1, dernier_jour: '20261201', gain: g };
+      await bloc.page().reload();
+      await main.locator('#seuilPlace').waitFor();
+      const vu = await main.innerText();
+      ok(vu.includes(textes.gain[g]) && !vu.includes(textes.ailleurs), lg + ', place non rendue (' + g + ') : vrai motif');
+    }
     s.place = { etat: 'pause', pct: 99, seuil: 80, jours_effaces: 3, dernier_jour: '20261201' };
     await bloc.page().reload();
     await main.locator('#seuilPlace').waitFor();

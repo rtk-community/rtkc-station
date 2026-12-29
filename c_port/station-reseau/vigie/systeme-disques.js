@@ -89,6 +89,9 @@
       carteOui: "Enregistrer ici", carteFait: "Les enregistrements reprennent sur le disque du système dans quelques secondes.",
       lien: "Un dossier d'enregistrement est un lien, ou ne s'ouvre pas : la Station n'y efface rien. Réglez plutôt le vrai chemin, ou libérez de la place.",
       remplirLien: function (p) { return "Disque rempli à " + p + " % : effacer ce qui peut l'être ne suffirait pas."; },
+      gain: { attendu: "La place des jours effacés n'est pas encore revenue : rien de plus n'est effacé pour l'instant.",
+        nul: "Effacer ne rend pas de place sur ce disque : plus aucun jour n'est effacé. Libérez de la place autrement, ou refaites votre choix." },
+      rempliSeul: function (p) { return "Disque rempli à " + p + " %."; },
       laisses: function (n) { return n + " ancien" + (n > 1 ? "s jours restent : ils contiennent" : " jour reste : il contient") + " des fichiers que la Station n'a pas écrits."; },
       effacerSuite: function (s) { return "Ensuite, à chaque fois que le disque sera rempli à " + s + " %, les jours les plus anciens seront effacés, même plus récents que la durée de conservation. La journée en cours et la veille restent toujours."; },
       prevu: function (n, x) { return "Environ " + n + " jour" + (n > 1 ? "s" : "") + " de fichiers (" + x + ")."; },
@@ -176,6 +179,9 @@
       carteOui: "Record here", carteFait: "Recordings resume on the system disk in a few seconds.",
       lien: "A recording folder is a link, or cannot be opened: the Station deletes nothing in it. Set the real path instead, or free up space.",
       remplirLien: function (p) { return "Disk " + p + "% full: deleting what can be deleted would not be enough."; },
+      gain: { attendu: "The space of the deleted days has not come back yet: nothing more is deleted for now.",
+        nul: "Deleting does not free space on this disk: no more days are deleted. Free up space another way, or make your choice again." },
+      rempliSeul: function (p) { return "Disk " + p + "% full."; },
       laisses: function (n) { return n + " old day" + (n > 1 ? "s stay: they contain" : " stays: it contains") + " files the Station did not write."; },
       effacerSuite: function (s) { return "After that, each time the disk is " + s + "% full, the oldest days will be deleted, even if they are more recent than the retention period. Today and yesterday always stay."; },
       prevu: function (n, x) { return "About " + n + " day" + (n > 1 ? "s" : "") + " of files (" + x + ")."; },
@@ -305,8 +311,8 @@
   function cartePleine(lg, d) {
     var t = T[lg], p = d.page || {}, s = p.vg ? nb(p.vg.enregistrements_max_pct) : null, choix = p.vg && p.vg.enregistrements_plein;
     if (s === null || !t.pleinChoix[choix]) { return ""; }
-    var efface = choix === "effacer", e = d.vigie && d.vigie.place, absent = e && e.disque_absent ? String(e.disque_absent) : "";
-    var f = e && (absent ? function () { return t.absent(absent); } : e.dossier_lien && e.etat === "rempli" ? function (x) { return t.remplirLien(x.p); } : (efface ? t.seuilEtat : t.pauseEtat)[e.etat]), grave = e && (absent || e.etat === "pause" || e.etat === "rempli");
+    var efface = choix === "effacer", e = d.vigie && d.vigie.place, absent = e && e.disque_absent ? String(e.disque_absent) : "", sansGain = efface && e && t.gain[e.gain] || "";
+    var f = e && (absent ? function () { return t.absent(absent); } : sansGain && e.etat === "rempli" ? function (x) { return t.rempliSeul(x.p); } : e.dossier_lien && e.etat === "rempli" ? function (x) { return t.remplirLien(x.p); } : (efface ? t.seuilEtat : t.pauseEtat)[e.etat]), grave = e && (absent || e.etat === "pause" || e.etat === "rempli");
     var j = e ? jourIso(e.dernier_jour) : "";
     var ligne = function (x, c) { return '<p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:var(' + c + ')">' + esc(x) + "</p>"; };
     return S.card("disk", t.seuil, "", ligne((efface ? t.seuilTexte(s) : t.pauseTexte).replace("{r}", e && nb(e.reserve) ? S.taille(e.reserve, lg) : t.reserve), "--ink2") +
@@ -314,7 +320,7 @@
         (nb(e.libre) !== null && nb(e.reserve) ? " " + t.libre(S.taille(e.libre, lg), S.taille(e.reserve, lg)) : "") +
         (nb(e.pause_depuis_ms) ? " " + t.depuis(S.date(e.pause_depuis_ms, lg) + ", " + new Date(e.pause_depuis_ms).toLocaleTimeString(lg === "en" ? "en-GB" : "fr-FR", { hour: "2-digit", minute: "2-digit" })) : "") +
         (e.etat === "pause" && nb(e.a_publier) > 0 && nb(e.libre) >= nb(e.reserve) ? " " + t.aPublier(S.taille(e.a_publier, lg)) : "") +
-        (efface && e.dossier_lien ? " " + t.lien : "") + (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
+        (sansGain ? " " + sansGain : "") + (efface && e.dossier_lien ? " " + t.lien : "") + (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
       (e && e.par_jour !== undefined ? ligne((nb(e.par_jour) === null ? t.debitInconnu : t.debit(S.taille(e.par_jour, lg)) + (nb(e.jours_possibles) !== null && e.jours_possibles < 3650 ? " " + t.possibles(e.jours_possibles) : "") +
         (nb(e.jours_restants) !== null && e.etat !== "pause" ? " " + t.restants(e.jours_restants, efface) : "")), nb(e.jours_restants) !== null && e.jours_restants <= 7 ? "--warnt" : "--ink2") : "") +
       (e && nb(e.jours_possibles) !== null && nb(e.jours_demandes) > e.jours_possibles ? ligne(t.courte(e.jours_demandes, e.jours_possibles), "--warnt") : "") +
