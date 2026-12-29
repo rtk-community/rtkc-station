@@ -343,7 +343,7 @@ avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte
 d'enregistrement, aucun nombre n'est donné.
 
 Un disque des enregistrements peut aussi se bloquer sans rendre d'erreur : il ne répond plus du tout. La diffusion, la page
-et les enregistrements des autres disques continuent. La page le dit après 10 à 20 secondes, et une alerte part. Pendant ce
+et les enregistrements des autres disques continuent. La page le dit après une dizaine de secondes, et une alerte part. Pendant ce
 temps, les mesures attendent en mémoire, 8 Mo au plus par enregistrement : un quart d'heure à plus d'une heure selon le débit.
 Au retour du disque, elles sont écrites dans l'ordre. Au-delà, les plus récentes sont perdues ; le journal donne leur nombre.
 La liste et le téléchargement des fichiers répondent que ce disque ne répond plus. Une suppression déjà demandée peut encore
