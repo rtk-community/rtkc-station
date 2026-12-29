@@ -196,6 +196,7 @@ typedef struct {
     char absent[256]; /* dossier dont le disque est absent ; vide : aucun */
     char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */
     st_place_choix choix;
+    bool lien;          /* un dossier d'enregistrement est un lien, ou ne s'ouvre pas : rien n'y est effacé */
     uint64_t etrangers; /* anciens jours laissés entiers : ils portent un fichier que la Station n'a pas écrit */
     /* Ce que le choix « effacer » ferait perdre maintenant (fait ou non), tous disques réunis. */
     struct {

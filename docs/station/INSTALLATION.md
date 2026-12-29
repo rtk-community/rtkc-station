@@ -338,6 +338,8 @@ Avec « Effacer les jours les plus anciens » :
 - Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
   et la page vous demande de libérer de la place. Quand la réserve est proche, seul le strict nécessaire est effacé pour
   s'en éloigner, si cela suffit.
+- Deux enregistrements dans le même dossier comptent une fois. Si l'un est arrêté, rien n'y est effacé. Rien non plus
+  dans un dossier qui est un lien : la page le dit.
 - Le seuil se règle au même endroit, de 50 à 95 %.
 - Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
   change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à

@@ -863,6 +863,56 @@ static void jours(st_config *cfg, const char *ici)
     s1[0].keep_days = s1[1].keep_days = 0;
 }
 
+/* Deux enregistrements dans le même dossier, sous un seul nom ou deux ; dossier qui est un lien. */
+static void meme_dossier(st_config *cfg, const char *ici)
+{
+    disques d = {.taille = 1000};
+    st_place_etat e;
+    st_output *s1 = cfg->pipelines[0].outputs;
+    char *avant = s1[1].dir;
+    bool grave;
+    for (int cas = 0; cas < 4; cas++) {
+        vider("a1");
+        vider("a2");
+        ecrire("a1", "20261201", "00.rtcm3", 20);
+        ecrire("a1", "20261202", "00.rtcm3", 20);
+        char meme[] = "a1", autrement[] = "./a1";
+        s1[1].dir = cas == 1 ? autrement : meme;
+        s1[1].enabled = cas != 2;
+        cfg->pipelines[0].outputs[0].enabled = cas != 3;
+        d.autres[0] = 920; /* 96 % : un seul jour suffit */
+        st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
+        if (!p) abort();
+        size_t n = passe(p, MIDI, 0, 95, true);
+        st_place_lire(p, &e);
+        CHECK(!n && e.prevu.octets == (cas < 2 ? 20 : 0));
+        n = passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+        CHECK(cas < 2 ? n == 1 && !la("a1", "20261201") && la("a1", "20261202") : !n && la("a1", "20261201") && la("a1", "20261202"));
+        st_place_free(p);
+        s1[0].enabled = s1[1].enabled = true;
+    }
+    s1[1].dir = avant;
+    /* Lien : rien n'est effacé, ni écrit derrière lui, et le motif est juste. */
+    vider("a1");
+    vider("a2");
+    ecrire("a2", "20261201", "00.rtcm3", 20);
+    CHECK(symlink("a2", "a1") == 0);
+    s1[1].enabled = false;
+    d.autres[0] = 930;
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 20});
+    if (!p) abort();
+    size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, 2 * ST_PLACE_DELAI_MS, 95, true);
+    st_place_lire(p, &e);
+    char *x = st_place_alerte(&e, &grave);
+    CHECK(!n && la("a2", "20261201") && !la("a2", ST_PLACE_MARQUE) && e.lien && x && strstr(x, "lien"));
+    free(x);
+    st_place_free(p);
+    s1[1].enabled = true;
+    vider("a1");
+    (void)unlink("a1");
+    vider("a2");
+}
+
 int main(void)
 {
     char ici[400];
@@ -1040,6 +1090,7 @@ int main(void)
     reserve(&cfg, ici);
     disque(&cfg, ici);
     jours(&cfg, ici);
+    meme_dossier(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

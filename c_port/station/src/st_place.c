@@ -28,6 +28,8 @@ typedef struct {
     bool envoi; /* sortie RINEX envoyée vers un dépôt : fichiers jamais envoyés nommés à l'effacement */
     st_rinex_settings r;
     bool pause, arret, disque_absent;
+    bool identifie, lien;    /* dossier trouvé (numéros dev et ino) ; c'est un lien, ou il ne s'ouvre pas */
+    uint64_t dev, ino;
     bool note, note_systeme; /* disque noté pour ce dossier (ST_PLACE_DISQUES) */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
@@ -73,7 +75,7 @@ struct st_place {
 typedef struct {
     size_t i; /* dossier */
     char day[9];
-    const char *marker; /* de la sortie, emprunté */
+    const struct st_place *p; /* noms de station admis : ceux des sorties de ce dossier */
     uint64_t octets;
     bool attente; /* fichiers jamais envoyés au dépôt */
 } candidat;
@@ -353,13 +355,51 @@ static bool arrete(st_place *p, size_t i)
     return r;
 }
 
+/* Deux sorties peuvent écrire dans le même dossier, sous un seul nom ou deux : il compte une fois. */
+static bool meme_dossier(const st_place *p, size_t a, size_t b)
+{
+    const dossier *x = &p->v[a], *y = &p->v[b];
+    return a == b || (x->identifie && y->identifie && x->dev == y->dev && x->ino == y->ino);
+}
+
+/* Première sortie mesurée de ce dossier : c'est elle qui le lit. */
+static bool premiere(const st_place *p, size_t i)
+{
+    for (size_t k = 0; k < i; k++)
+        if (p->v[k].lu && meme_dossier(p, i, k)) return false;
+    return true;
+}
+
+/* Rien ne s'efface dans un dossier dont une sortie est arrêtée, relit tout, ou y passe par un lien. */
+static bool intouchable(st_place *p, size_t i)
+{
+    for (size_t k = 0; k < p->n; k++)
+        if (meme_dossier(p, i, k) && (arrete(p, k) || p->v[k].occupe || p->v[k].lien)) return true;
+    return false;
+}
+
+static void identifier(dossier *d)
+{
+    struct stat st, ouvert;
+    d->identifie = stat(d->dir, &st) == 0;
+    d->lien = false;
+    if (!d->identifie) return;
+    d->dev = (uint64_t)st.st_dev;
+    d->ino = (uint64_t)st.st_ino;
+    int fd = st_ad_open(d->dir);
+    d->lien = fd < 0 || fstat(fd, &ouvert) != 0 || ouvert.st_dev != st.st_dev || ouvert.st_ino != st.st_ino;
+    if (fd >= 0) close(fd);
+}
+
 /* Fichiers d'un jour, au plus (comme la durée de conservation). */
 #define JOUR_FICHIERS 4096
 
 static bool nom_a_nous(void *arg, const char *nom)
 {
     const candidat *c = arg;
-    return st_rinex_day_file_ours(nom, c->day, c->marker);
+    for (size_t k = 0; k < c->p->n; k++)
+        if (meme_dossier(c->p, c->i, k) && st_rinex_day_file_ours(nom, c->day, c->p->v[k].marker)) return true;
+    return false;
 }
 
 /* Jour effaçable : une vraie date, un dossier plat, et rien que des fichiers écrits par la Station. `octets` : place
@@ -478,22 +518,35 @@ static void marque_ecrire(const st_place *p, const dossier *d, int64_t averti, i
 }
 
 /* Fichiers de ce jour jamais envoyés au dépôt, ajoutés à `noms` ; leur nombre. */
-static size_t jamais_envoyes(const dossier *d, int fd, const char *day, ge_ds *noms)
+static size_t jamais_envoyes(const st_place *p, size_t i, int fd, const char *day, ge_ds *noms)
 {
-    if (!d->envoi) return 0;
-    st_rinex_settings r = d->r;
-    r.dir = d->dir;
-    r.marker = d->marker;
-    return st_rinex_day_unsent(&r, fd, day, noms);
+    size_t n = 0;
+    for (size_t k = 0; k < p->n && !n; k++) {
+        const dossier *d = &p->v[k];
+        if (!d->envoi || !meme_dossier(p, i, k)) continue;
+        st_rinex_settings r = d->r;
+        r.dir = d->dir;
+        r.marker = d->marker;
+        n = st_rinex_day_unsent(&r, fd, day, noms);
+    }
+    return n;
+}
+
+/* Une sortie travaille-t-elle sur ce jour ? */
+static bool jour_occupe(const st_place *p, size_t i, const char *day)
+{
+    for (size_t k = 0; k < p->n; k++)
+        if (meme_dossier(p, i, k) && (!strcmp(day, p->v[k].occupes[0]) || !strcmp(day, p->v[k].occupes[1]))) return true;
+    return false;
 }
 
 /* Jours du dossier `i` strictement avant `limite`, ajoutés à la liste ; *etrangers : ceux laissés pour un fichier qui
  * n'est pas de la Station. */
-static bool lister(const dossier *d, size_t i, const char *limite, bool heure_sure, candidat **v, size_t *n,
+static bool lister(st_place *p, size_t i, const char *limite, bool heure_sure, candidat **v, size_t *n,
                    uint64_t *etrangers)
 {
-    if (d->occupe) return true;
-    int fd = open(d->dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (!premiere(p, i) || intouchable(p, i)) return true;
+    int fd = st_ad_open(p->v[i].dir);
     DIR *r = fd >= 0 ? fdopendir(fd) : nullptr;
     if (!r) {
         if (fd >= 0) close(fd);
@@ -512,9 +565,8 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
         } else if (strcmp(e->d_name, recents[1]) > 0) {
             memcpy(recents[1], e->d_name, 9);
         }
-        if (strcmp(e->d_name, limite) >= 0 || !strcmp(e->d_name, d->occupes[0]) || !strcmp(e->d_name, d->occupes[1]))
-            continue;
-        candidat x = {.i = i, .marker = d->marker};
+        if (strcmp(e->d_name, limite) >= 0 || jour_occupe(p, i, e->d_name)) continue;
+        candidat x = {.i = i, .p = p};
         memcpy(x.day, e->d_name, 9);
         jour_genre g = jour_lire(fd, &x);
         *etrangers += g == JOUR_ETRANGER;
@@ -526,7 +578,7 @@ static bool lister(const dossier *d, size_t i, const char *limite, bool heure_su
         }
         *v = w;
         ge_ds noms = {0};
-        x.attente = jamais_envoyes(d, fd, e->d_name, &noms) != 0;
+        x.attente = jamais_envoyes(p, i, fd, e->d_name, &noms) != 0;
         ge_ds_free(&noms);
         w[(*n)++] = x;
     }
@@ -567,12 +619,16 @@ static bool toujours_voulu(st_place *p)
 /* Un jour effacé, ajouté au compte rendu ; faux si rien n'a été libéré. */
 static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
 {
-    if (arrete(p, c->i) || !toujours_voulu(p)) return false;
+    if (intouchable(p, c->i) || !toujours_voulu(p)) return false;
     const dossier *d = &p->v[c->i];
-    int fd = open(d->dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return false;
+    int fd = st_ad_open(d->dir);
+    struct stat ici;
+    if (fd < 0 || fstat(fd, &ici) != 0 || (uint64_t)ici.st_dev != d->dev || (uint64_t)ici.st_ino != d->ino) {
+        if (fd >= 0) close(fd);
+        return false; /* autre dossier depuis la liste */
+    }
     ge_ds noms = {0};
-    size_t a = jamais_envoyes(d, fd, c->day, &noms);
+    size_t a = jamais_envoyes(p, c->i, fd, c->day, &noms);
     /* Relu juste avant : son contenu a pu changer depuis la liste. */
     bool ok = jour_lire(fd, c) == JOUR_A_NOUS && st_ad_remove_flat_day_if(fd, c->day, JOUR_FICHIERS, nom_a_nous, c) == 0;
     close(fd);
@@ -616,13 +672,14 @@ static uint64_t jour_taille(int parent, const char *day)
 
 /* Jours de ce dossier, et débit : moyenne des jours complets parmi les sept derniers. Le jour en cours et le tout premier,
  * commencé en route, ne comptent pas. */
-static void debit_relever(st_place *p, dossier *d, int64_t auj)
+static void debit_relever(st_place *p, size_t i, int64_t auj)
 {
+    dossier *d = &p->v[i];
     uint32_t *j = nullptr;
     uint64_t *v = nullptr, somme = 0, total = 0;
     size_t n = 0, pleins = 0;
     int64_t premier = INT64_MAX;
-    int fd = st_ad_open(d->dir), l = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+    int fd = premiere(p, i) ? st_ad_open(d->dir) : -1, l = fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
     DIR *r = l >= 0 ? fdopendir(l) : nullptr;
     if (!r && l >= 0) close(l);
     for (const struct dirent *e; r && n < 4096 && (e = readdir(r));) {
@@ -767,6 +824,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         const bool connu = d->averti >= 0, revenu = d->absent;
         d->traite = false;
         d->lu = mesurer(p, d->dir, &d->m);
+        identifier(d);
         const bool lisible = d->lu, manque = d->lu && disque_absent(p, d, &d->m) && !accepte;
         if (d->lu && !manque) noter(p, d);
         if (manque) d->lu = false;
@@ -796,6 +854,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             e.libre = d->m.libre;
             e.reserve = reserve_de(p, &d->m);
         }
+        e.lien = e.lien || (d->lu && d->lien);
         if (!d->lu || (connu && !change)) continue;
         if (perdu) marque_effacer(d);
         d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
@@ -806,7 +865,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     const bool relever = heure_sure && (p->releve == INT64_MIN || mono_ms - p->releve >= HEURE_MS || mono_ms < p->releve);
     if (relever) p->releve = mono_ms;
     for (size_t i = 0; relever && i < p->n; i++)
-        if (p->v[i].lu && !p->v[i].m.manquant) debit_relever(p, &p->v[i], now_ms / 86400000);
+        if (p->v[i].lu && !p->v[i].m.manquant) debit_relever(p, i, now_ms / 86400000);
     bool peu = false, tres_peu = false;
     for (size_t i = 0; i < p->n; i++) {
         dossier *d = &p->v[i];
@@ -869,7 +928,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             candidat *c = nullptr;
             size_t nc = 0;
             for (size_t k = i; k < p->n; k++)
-                if (p->v[k].lu && p->v[k].m.disque == m.disque && !lister(&p->v[k], k, limite, heure_sure, &c, &nc, &e.etrangers))
+                if (p->v[k].lu && p->v[k].m.disque == m.disque && !lister(p, k, limite, heure_sure, &c, &nc, &e.etrangers))
                     break;
             if (nc) qsort(c, nc, sizeof *c, cmp_candidat);
             uint64_t octets = 0;
@@ -1055,7 +1114,11 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
         ge_ds_cat(&d, "disque des enregistrements bientôt plein : ils se mettront en pause, aucun jour n'est effacé pour faire "
                       "de la place. Libérez de la place");
     } else if (e->niveau == ST_PLACE_REMPLI) {
-        st_ds_printf(&d, "disque des enregistrements rempli à %.0f %%, surtout par d'autres fichiers ou par des enregistrements "
+        if (e->lien)
+            st_ds_printf(&d, "disque des enregistrements rempli à %.0f %% : effacer ce qui peut l'être ne suffirait pas à repasser sous "
+                         "%u %%. Libérez de la place", e->pct, (unsigned)e->seuil);
+        else
+            st_ds_printf(&d, "disque des enregistrements rempli à %.0f %%, surtout par d'autres fichiers ou par des enregistrements "
                      "arrêtés : effacer les anciens jours ne suffirait pas à repasser sous %u %%, ils sont gardés. Libérez de "
                      "la place",
                      e->pct, (unsigned)e->seuil);
@@ -1065,6 +1128,8 @@ char *st_place_alerte(const st_place_etat *e, bool *grave)
         st_ds_printf(&d, "disque des enregistrements bientôt plein (seuil : %u %%) : les jours les plus anciens seront effacés",
                      (unsigned)e->seuil);
     }
+    if (e->choix == ST_PLACE_EFFACER && e->lien && e->niveau != ST_PLACE_ABSENT)
+        ge_ds_cat(&d, ". Un dossier d'enregistrement est un lien, ou ne s'ouvre pas : rien n'y est effacé");
     if (e->debit_connu && e->restants < ST_PLACE_JOURS_MAX && e->niveau == ST_PLACE_PROCHE)
         st_ds_printf(&d, ". Au débit mesuré, il reste %u jour(s) avant cela", (unsigned)e->restants);
     return st_ds_take(&d);
