@@ -58,6 +58,9 @@
         return "Cet enregistrement garde aujourd’hui " + a + " jours. Ses fichiers de plus de " + b + " jours seront supprimés du boîtier" +
           (susp ? " à sa reprise (il est suspendu)" : "") + ", sans retour possible." +
           (depot ? " Les jours pas encore envoyés au dépôt sont gardés tant que la place le permet." : ""); },
+      repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer", repriseDetail: function (nom, j, n, depot) {
+        return nom + ". La règle des " + j + " jours gardés s’applique de nouveau : " + (n === null ? "les fichiers plus vieux seront supprimés" : n > 1 ? n + " jours de fichiers plus vieux seront supprimés" : "1 jour de fichiers plus vieux sera supprimé") +
+          " du boîtier." + (depot ? " Ce qui n’est pas encore envoyé au dépôt est gardé tant que la place le permet." : ""); },
       ailleurs: "Cet enregistrement a été remplacé entre-temps. Rien n’a été envoyé : relisez ses réglages, puis recommencez.",
       jours: "Jours gardés", joursHint: "De 1 à 3650 jours. Avec un dépôt, un jour jamais envoyé reste plus longtemps, tant qu’il y a de la place.", joursBad: function (v) { return v + " : de 1 à 3650 jours."; },
       controle: "Contrôle de la position", controleDepuis: "Contrôler la position de l'antenne depuis", pasControle: "ne pas contrôler",
@@ -146,6 +149,9 @@
         return "This recording is kept " + a + " days today. Its files older than " + b + " days will be deleted from the box" +
           (susp ? " when it resumes (it is suspended)" : "") + " and cannot be recovered." +
           (depot ? " Days not yet uploaded are kept while there is room." : ""); },
+      repriseQ: "Resume recording?", repriseOui: "Resume and delete", repriseDetail: function (nom, j, n, depot) {
+        return nom + ". The " + j + "-day retention applies again: " + (n === null ? "older files" : n + " older day" + (n > 1 ? "s" : "") + " of files") + " will be deleted from the unit." +
+          (depot ? " Files not yet uploaded are kept while there is room." : ""); },
       ailleurs: "This recording was replaced in the meantime. Nothing was sent: check its settings, then try again.",
       jours: "Days kept", joursHint: "1 to 3650 days. With a storage destination, a day never uploaded is kept longer while there is room.", joursBad: function (v) { return v + ": 1 to 3650 days."; },
       controle: "Position check", controleDepuis: "Check the antenna position against", pasControle: "do not check",
@@ -923,7 +929,7 @@
       var c = changements(lg, d, q), soumis = Object.assign({}, VR.brouillon);
       if (!c.length) { VR.oublier(k); o.rendre(); return; }
       var rec = enregistrement(q), rc = c.filter(function (x) { return x.op === "recording_set"; })[0];
-      if (!rc) { partir(); return; }
+      if (!rc) { avantReprise(q); return; }
       // recording_set remplace tout l'enregistrement et cette page ne se relit pas seule : les réglages sont relus
       // avant l'envoi, et seuls les champs saisis ici s'y ajoutent. Si l'enregistrement n'est plus le même, rien ne part.
       envoi = true;
@@ -945,11 +951,31 @@
         rc = c.filter(function (x) { return x.op === "recording_set"; })[0];
         if (!c.length) { VR.oublier(k); o.rafraichir(); return; }
         // Une durée raccourcie fait supprimer des fichiers : dit et confirmé avant tout envoi.
-        if (rc && actuel && rc.keep_days < actuel.keep_days) {
+        var reprise = rc && c.some(function (x) { return x.op === "output_enable" && x.enabled && x.index === rc.index; });
+        if (rc && actuel && rc.keep_days < actuel.keep_days && !reprise) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, partir);
-        } else { partir(); }
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, function () { avantReprise(frais); });
+        } else { avantReprise(frais); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+      // Reprise : la règle des jours gardés s'applique de nouveau, dit et confirmé avant s'il y a de quoi supprimer.
+      function avantReprise(rx) {
+        var repris = enregistrements(rx).filter(function (x) { return c.some(function (y) { return y.op === "output_enable" && y.enabled && y.index === x.index; }); });
+        if (!repris.length) { partir(); return; }
+        envoi = true;
+        o.rendre();
+        o.api("/api/records").catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; }).then(function (r) {
+          envoi = false;
+          o.rendre();
+          var textes = [];
+          repris.forEach(function (x) {
+            var s = (r && !r.partial && r.recordings || []).filter(function (y) { return y.pipeline === rx.id && y.index === x.index && !y.unavailable; })[0];
+            var j = rc && rc.index === x.index ? rc.keep_days : x.keep_days, limite = new Date(Date.now() - j * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
+            var vieux = s ? (s.days || []).filter(function (y) { return y.day < limite; }).length : null; // null : liste incomplète ou illisible
+            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + " · " + x.dir, j, vieux, !!x.push)); }
+          });
+          if (textes.length) { Vigie.confirmer(main, t.repriseQ, textes.join(" "), t.repriseOui, partir); } else { partir(); }
+        }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
+      }
       function partir() {
         sauver(c, function () {
           Object.keys(soumis).forEach(function (cle) {
