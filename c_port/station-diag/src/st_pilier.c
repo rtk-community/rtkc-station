@@ -159,6 +159,21 @@ void st_pilier_conds_free(st_pilier_cond *c, size_t n)
     free(c);
 }
 
+int st_pilier_ecart(const st_pilier *p, const char *id, int64_t now, double enu[3], const char **reference)
+{
+    for (size_t k = 0; k < p->n; k++) {
+        const entry_t *e = &p->e[k];
+        if (strcmp(e->id, id) != 0) continue;
+        const char *st = ge_track_state(&e->track, now);
+        const int r = !strcmp(st, "moved") ? 2 : !strcmp(st, "drift") ? 1 : 0;
+        *reference = e->reference;
+        if (r == 2 && e->track.has_jump) memcpy(enu, e->track.jump, sizeof e->track.jump);
+        else if (r == 1) (void)ge_track_median(&e->track, enu);
+        return r;
+    }
+    return 0;
+}
+
 bool st_pilier_conditions(const st_pilier *p, int64_t now, int64_t window_ms, st_pilier_cond **out, size_t *n)
 {
     *out = nullptr;

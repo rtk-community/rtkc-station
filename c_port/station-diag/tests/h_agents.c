@@ -685,6 +685,46 @@ void c_agents_place(void)
     st_ag_engine_free(e);
 }
 
+/* Contrôle de position et réglages refusés : dits à la cloche avec leur niveau, disparus quand tout est rentré dans l'ordre,
+ * et pas envoyés une seconde fois. */
+void c_agents_ecart(void);
+void c_agents_ecart(void)
+{
+    static const struct {
+        int ecart;
+        const char *config, *classe, *niveau, *texte;
+    } C[] = {{1, nullptr, "pilier.ecart", "warning", "écart de 18 mm à plat et 4 mm en hauteur, mesuré depuis voisine"},
+             {2, nullptr, "pilier.saut", "critical", "écart de 18 mm à plat et 4 mm en hauteur, mesuré depuis voisine"},
+             {0, "station.toml est refusé", "config.refusee", "critical", "station.toml est refusé"},
+             {0, nullptr, nullptr, nullptr, nullptr}};
+    st_ag_learned l = {0};
+    st_ag_engine *e = st_ag_engine_new(&l);
+    C_CHECK(e, "écart : moteur");
+    if (!e) return;
+    int64_t t = 1796000000000LL;
+    for (size_t k = 0; k < sizeof C / sizeof *C; k++) {
+        const st_ag_chain ch = {.id = "base", .input_state = "receiving", .ecart = C[k].ecart, .ecart_enu = {.018, .001, -.004}, .ecart_ref = "voisine"};
+        st_ag_step s = {0};
+        for (int i = 0; i < 12; i++, t += 30000) {
+            st_ag_step_free(&s);
+            st_ag_obs o = {.t_ms = t, .chains = &ch, .n_chains = 1, .config = C[k].config, .config_niveau = "critical"};
+            C_CHECK(st_ag_engine_step(e, &o, &s), "écart : pas");
+        }
+        const st_ag_diag *d = nullptr;
+        size_t n = 0;
+        for (size_t i = 0; i < s.n_active; i++)
+            if (!strncmp(s.active[i].class_, "pilier.", 7) || !strcmp(s.active[i].class_, "config.refusee")) d = &s.active[i], n++;
+        if (!C[k].classe)
+            C_CHECK(!n, "écart : plus rien une fois rentré dans l'ordre");
+        else
+            C_CHECK(n == 1 && !strcmp(d->class_, C[k].classe) && !strcmp(d->level, C[k].niveau) && !strcmp(d->cause, C[k].texte) &&
+                        d->since_utc && d->n_chains == (C[k].ecart ? 1u : 0u) && !st_ag_notified(d->class_),
+                    "écart : un seul constat, son niveau et son texte");
+        st_ag_step_free(&s);
+    }
+    st_ag_engine_free(e);
+}
+
 static bool h_engine(tr_t *in, sb_t *out)
 {
     size_t ln;
