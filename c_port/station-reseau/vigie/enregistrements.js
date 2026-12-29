@@ -84,10 +84,10 @@
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
       activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
-      marche: "Enregistrer les mesures", enMarche: "En marche", arrete: "Arrêté par vous", rxSuspendu: "Récepteur suspendu : rien n’est enregistré",
+      marche: "Enregistrer les mesures", enMarche: "En marche", muet: "Le disque des enregistrements ne répond plus : les mesures attendent en mémoire. La diffusion continue.", arrete: "Arrêté par vous", rxSuspendu: "Récepteur suspendu : rien n’est enregistré",
       marcheNote: "Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
       arreteNote: "Aucun fichier n’est effacé pendant l’arrêt. Format, jours gardés et dépôt restent réglés.",
-      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient." },
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient.", silent: "Arrêté par vous. Le disque des enregistrements ne répond plus : les dernières mesures attendent en mémoire et seront écrites dès son retour. Laissez la Station allumée jusque-là.", error: "Arrêté par vous. Le disque refuse l’écriture : le dernier fichier n’est pas publié. Ses mesures sont gardées sur le disque. Nouvel essai chaque minute.", unreadable: "Arrêté par vous. Le dernier fichier n’a pas pu être publié et ses mesures ne se lisent plus sur le disque. Vérifiez ce disque. Nouvel essai chaque minute." },
       arreteTitre: "Arrêté par vous : enregistrement des mesures", attenteReprise: "à la reprise de l’enregistrement",
       arretQ: "Arrêter l’enregistrement ?", arretOui: "Arrêter", repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer",
       arretDetail: function (n, depot) { return n + ". Le fichier en cours est fermé et gardé" + (depot ? ", puis envoyé au dépôt" : "") + ". La diffusion des corrections continue, sans redémarrage. Vous pourrez reprendre quand vous voulez, avec les mêmes réglages."; },
@@ -101,6 +101,7 @@
       choisirRinex: "Choisissez d’abord le format RINEX dans les réglages du récepteur. Modifier un enregistrement RTCM existant remplacera cette sortie.",
       reglerRinex: "Régler l’enregistrement", sansRinex: "Aucune sortie RINEX disponible.", configIllisible: "Réglages indisponibles. Rechargez la page.",
       validerDepot: "Enregistrer le dépôt", retirerDepot: "Désactiver l’envoi", arretDepot: "L’enregistrement local est conservé.",
+      depotMasque: "Un dépôt est réglé. Connectez-vous pour voir son nom ; une nouvelle adresse le remplace.",
       accesDepot: "Connectez-vous pour modifier le dépôt.", memeDepot: "Cette destination est déjà enregistrée.",
       horsFormatDepot: "Une destination est déjà enregistrée. Ce champ ne peut pas afficher son format. Enregistrer une nouvelle destination remplacera l’ancienne.",
       invalideDepot: "Utilisez nom:dossier, avec un nom rclone simple et des dossiers séparés par des barres obliques.",
@@ -192,10 +193,10 @@
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
       activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
-      marche: "Record measurements", enMarche: "On", arrete: "Stopped by you", rxSuspendu: "Receiver suspended: nothing is recorded",
+      marche: "Record measurements", enMarche: "On", muet: "The recordings disk has stopped responding: the measurements are waiting in memory. Broadcasting continues.", arrete: "Stopped by you", rxSuspendu: "Receiver suspended: nothing is recorded",
       marcheNote: "Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
       arreteNote: "No file is deleted while stopped. Format, days kept and upload settings are unchanged.",
-      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again." },
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again.", silent: "Stopped by you. The recordings disk has stopped responding: the latest measurements are waiting in memory and will be written as soon as it is back. Leave the Station on until then.", error: "Stopped by you. The disk refuses to be written: the last file is not published. Its measurements are kept on the disk. New attempt every minute.", unreadable: "Stopped by you. The last file could not be published and its measurements can no longer be read on the disk. Check that disk. New attempt every minute." },
       arreteTitre: "Stopped by you: measurement recording", attenteReprise: "when recording resumes",
       arretQ: "Stop recording?", arretOui: "Stop", repriseQ: "Resume recording?", repriseOui: "Resume and delete",
       arretDetail: function (n, depot) { return n + ". The current file is closed and kept" + (depot ? ", then uploaded" : "") + ". Corrections keep being broadcast, with no restart. You can resume whenever you like, with the same settings."; },
@@ -209,6 +210,7 @@
       choisirRinex: "First select RINEX in the receiver settings. Changing an existing RTCM recording will replace that output.",
       reglerRinex: "Recording settings", sansRinex: "No RINEX output available.", configIllisible: "Settings unavailable. Reload the page.",
       validerDepot: "Save destination", retirerDepot: "Disable upload", arretDepot: "Local recording will continue.",
+      depotMasque: "A destination is set. Sign in to see its name; a new address replaces it.",
       accesDepot: "Sign in to edit the destination.", memeDepot: "This destination is already saved.",
       horsFormatDepot: "A destination is already saved. This field cannot display its format. Saving a new destination will replace the previous one.",
       invalideDepot: "Use name:folder with a simple rclone remote name and folders separated by slashes.",
@@ -356,7 +358,7 @@
 
   function charger(api) {
     var lireErr = function (c) {
-      return api(c).then(function (v) { return { v: v }; }, function (e) { if (e instanceof Vigie.Muet) { throw e; } return { err: e && e.message ? String(e.message) : "?" }; });
+      return api(c).then(function (v) { return { v: v }; }, function (e) { if (e instanceof Vigie.Muet) { throw e; } return { err: e && e.message ? String(e.message) : "?", code: e && e.code }; });
     };
     return Promise.all([lireErr("/api/records"), lireErr("/api/records/push?limit=500"), lireErr("/api/config"), lireErr("/api/monitor")])
       .then(function (r) { return { records: r[0], push: r[1], config: r[2], monitor: r[3] }; });
@@ -433,7 +435,7 @@
     });
     files.sort(function (u, v) { return (v.debut || 0) - (u.debut || 0) || (u.rx ? u.rx.k : 9) - (v.rx ? v.rx.k : 9) || (u.name < v.name ? -1 : 1); });
     var pushs = push.filter(function (p) { return p.push && dans.some(function (r) { return r.id === p.pipeline; }); });
-    return { rxs: rxs, dans: dans, outs: outs, toutes: toutes, rec: rec, recErr: recErr, files: files, aujourdhui: aujourdhui, cfg: cfg,
+    return { rxs: rxs, dans: dans, outs: outs, toutes: toutes, rec: rec, recErr: recErr, recMuet: !!pg.records && pg.records.code === "disk_silent", files: files, aujourdhui: aujourdhui, cfg: cfg,
       chaines: d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : [],
       pushs: pushs, pushErr: pushErr, monitor: pg.monitor && pg.monitor.v, partial: !!(rec && rec.partial) };
   }
@@ -487,7 +489,7 @@
       if (m && m.demande && !on && !fin && (etatSortie(x, s) || {}).state === "disabled") { m = { text: t.arretFait }; }
       var susp = ps.some(function (p) { return p.id === s.pipeline && p.enabled === false; });
       return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14.5px;overflow-wrap:anywhere">' + esc(nom) +
-        '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
+        '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : (etatSortie(x, s) || {}).disk_silent ? t.muet : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
         '<span role="switch" tabindex="0" class="interrupteur" data-marche="' + i + '" aria-checked="' + on + '" aria-label="' + esc(t.marche + " · " + nom) + '"' +
         (etat.bascule ? ' aria-disabled="true"' : "") + "><span></span></span></div>";
     }).join("");
@@ -522,11 +524,11 @@
       }
       function basculer() {
         if (etat.bascule) { return; }
-        if (on) { Vigie.confirmer(main, t.arretQ, t.arretDetail(nomEnr(lg, x, s), !!r.push), t.arretOui, envoyer); return; }
+        if (on) { Vigie.confirmer(main, t.arretQ, t.arretDetail(nomEnr(lg, x, s), !!(r.push || r.push_masked)), t.arretOui, envoyer); return; }
         // Reprise : la règle des jours gardés s'applique de nouveau, dit avant s'il y a de quoi supprimer.
         var limite = jourUtc(Date.now() - r.keep_days * 86400e3);
         var vieux = (s.days || []).filter(function (j) { return j.day < limite; }).length;
-        if (vieux) { Vigie.confirmer(main, t.repriseQ, t.repriseDetail(nomEnr(lg, x, s), r.keep_days, vieux, !!r.push), t.repriseOui, envoyer); } else { envoyer(); }
+        if (vieux) { Vigie.confirmer(main, t.repriseQ, t.repriseDetail(nomEnr(lg, x, s), r.keep_days, vieux, !!(r.push || r.push_masked)), t.repriseOui, envoyer); } else { envoyer(); }
       }
       el.addEventListener("click", basculer);
       el.addEventListener("keydown", function (ev) { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); basculer(); } });
@@ -588,7 +590,7 @@
 
   function tableau(lg, x) {
     var t = T[lg];
-    if (!x.rec) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
+    if (!x.rec) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, x.recMuet ? t.muet : t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.outs.length) {
       var cible = x.dans.find(function (r) { return r.reglage; });
       var k = cible && cible.reglage;
@@ -596,7 +598,7 @@
       return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.coupeFichiers, t.coupeTexte],
         k ? va(lien + "#enregistrement", "sliders", t.activerRx(k)) : "");
     }
-    if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
+    if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, x.recMuet ? t.muet : t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.files.length && toutArrete(x)) { return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.arreteTitre, t.coupeTexte]); }
     if (!x.files.length) {
       var periodes = periodesDe(x);
@@ -696,7 +698,7 @@
         var r = c.r, ed = depots[c.cle] || {}, id = "depot-" + n;
         // Pendant le redémarrage /api/config peut encore donner l'ancienne destination.
         // Distinguer le réglage accepté (null pour un retrait) d'une saisie non enregistrée.
-        if (ed.attendu !== undefined && (r.push || null) === ed.attendu) {
+        if (ed.attendu !== undefined && (r.push_masked ? ed.attendu !== null : (r.push || null) === ed.attendu)) {
           delete ed.attendu;
           ed.msg = null;
         }
@@ -709,14 +711,25 @@
         html += '<div data-depot="' + n + '" style="padding:14px 0;border-top:1px solid var(--line)">' +
           field(id, c.titre + " · " + t.destination + (r.enabled === false ? " · " + t.inactive : ""),
             '<input id="' + id + '" autocomplete="off" spellcheck="false" aria-describedby="' + aide + '" value="' + esc(valeur) + '"' + bloque + ">") +
+          (r.push_masked && !enAttente ? "<p>" + esc(t.depotMasque) + "</p>" : "") +
           (horsFormat ? '<p id="' + id + '-format" style="color:var(--ink2)">' + esc(t.horsFormatDepot) + "</p>" : "") +
           '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">' +
           btn(t.validerDepot, "check", " data-valider-depot" + bloque) +
-          (push ? btn(t.retirerDepot, "off", " data-retirer-depot" + bloque) : "") +
+          (push || (r.push_masked && !enAttente) ? btn(t.retirerDepot, "off", " data-retirer-depot" + bloque) : "") +
           '<div data-message-depot>' + (msg ? statut(msg) : "") + "</div></div></div>";
       });
     }
     return html + "</section></div>";
+  }
+  // Même réglage qu'au début de la saisie ; un dépôt masqué d'un côté (sans session) ne se compare pas.
+  function memeSortie(u, v) {
+    if (u && v && (u.push_masked || v.push_masked) && (u.push || u.push_masked) && (v.push || v.push_masked)) {
+      u = Object.assign({}, u); v = Object.assign({}, v);
+      [u, v].forEach(function (s) { delete s.push; delete s.push_masked; });
+      var cles = function (s) { return Object.keys(s).sort().map(function (n) { return [n, s[n]]; }); };
+      return JSON.stringify(cles(u)) === JSON.stringify(cles(v));
+    }
+    return JSON.stringify(u) === JSON.stringify(v);
   }
   function brancherDepot(main, lg, x, o) {
     if (!x.cfg || !Array.isArray(x.cfg.pipeline)) { return; }
@@ -745,7 +758,7 @@
           // et conserver ses paramètres, y compris le cas d'une sortie désactivée.
           o.api("/api/config").then(function (cfg) {
             var actuel = reglageSortie(cfg, c.pipeline, c.index);
-            if (JSON.stringify(actuel) !== (ed.reference || JSON.stringify(r))) {
+            if (!memeSortie(actuel, ed.reference ? JSON.parse(ed.reference) : r)) {
               ecritureDepot = false; annoncer(t.modifieDepot, true); return;
             }
             if (!r.dir || !r.version || !r.period || !Number.isFinite(r.interval_s) || !Number.isInteger(r.keep_days) ||

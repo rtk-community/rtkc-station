@@ -538,6 +538,8 @@ password_env = "PATH"
         with station() as p:
             attendre(lambda: api("vigie", hote="127.0.0.2"), 90, "page ouverte", p)
             assert api("settings", hote="127.0.0.2")[0] == 401
+            for route, corps in (("rescue", {"copy": "derniere-bonne"}), ("rescue/position", {"pipeline": "base"})):
+                assert api(route, corps)[0] == 401, route
             assert quoi in journal.read_text(errors="replace"), quoi
 
     # Table lue dans un fichier refusé : adresse et mot de passe gardés, avec ou sans dernière bonne.

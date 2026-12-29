@@ -157,6 +157,10 @@ def essais(racine, c, rust):
     # Dossiers à créer, chemin choisi dans la configuration.
     s = Station(racine, 'sans-secrets', secrets=False)
     s.reussi('dossier absent', s.lancer(c))
+    choix = f'{s.etc}/acces-local.json'
+    verifier('dossier absent, accès local gardé, au compte du service',
+             os.path.exists(choix) and droits(choix) == (SERVICE, SERVICE, True, 0o600)
+             and json.loads(lire(choix)) == {'required': False})
     s = Station(racine, 'chemin', plus='[api]\npassword_file = "autre/pw"\n')
     s.reussi('password_file', s.lancer(c), pw=f'{s.etc}/autre/pw')
     verifier('password_file, ancien fichier gardé', lire(s.pw) == ANCIEN)

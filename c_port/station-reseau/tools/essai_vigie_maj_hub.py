@@ -209,6 +209,8 @@ class Station:
                          ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
             (self.dir / nom).mkdir(parents=True, exist_ok=True)
             env[cle] = str(self.dir / nom)
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         self.log = open(self.dir / 'station.log', 'wb')
         self.proc = subprocess.Popen([binaire, '--config', str(self.dir / 'station.toml')], cwd=self.dir, env=env,
                                      stdout=self.log, stderr=subprocess.STDOUT)
@@ -271,7 +273,10 @@ def attendre_etat(st, cond, delai=70):
 
 
 def connexion(st):
+    # Le jeton du hub existe déjà : le premier mot de passe demande un secret de la Station.
     s, h, _ = jrequete(st.url + '/api/login/setup', 'POST', {'password': MOT_DE_PASSE})
+    ok(s == 403, 'mot de passe d\'essai refusé sans secret retapé')
+    s, h, _ = jrequete(st.url + '/api/login/setup', 'POST', {'password': MOT_DE_PASSE, 'proof': 'st1.essai.local'})
     ok(s == 200, 'mot de passe d\'essai choisi')
     s, h, _ = jrequete(st.url + '/api/login', 'POST', {'password': MOT_DE_PASSE})
     biscuit = (h.get('Set-Cookie') or h.get('set-cookie') or '').split(';')[0]

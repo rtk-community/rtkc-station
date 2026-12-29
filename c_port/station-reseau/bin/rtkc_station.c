@@ -36,6 +36,7 @@
 #include "station/st_hub.h"
 #include "station/st_hub_run.h"
 #include "station/st_restauration.h"
+#include "station/st_rinex_run.h"
 #include "station/st_secours.h"
 #include "station/st_netc.h"
 #include "station/st_notify.h"
@@ -457,7 +458,13 @@ static int servir(const char *path, int garde)
     st_mu_confirm_free(confirm);
     st_fluxhist_task_free(flux_task);
     st_etats_task_free(etats_task);
-    st_chaines_free(chaines);
+    /* Un disque d'enregistrement ne répond plus : son fil est encore là, et se sert de tout ce qui suit. Tout ce qui devait
+     * s'écrire ailleurs l'est déjà, et les connexions sont fermées. */
+    if (!st_chaines_free(chaines) || st_bg_actifs() || st_api_bloquee(api)) {
+        st_log("warn", "station_core", "arrêt sans attendre une tâche de fond bloquée (disque qui ne répond plus ?)");
+        fflush(nullptr);
+        _exit(rc);
+    }
     free(feeds);
     st_api_free(api);
     st_fluxhist_free(flux);

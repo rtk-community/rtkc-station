@@ -17,6 +17,8 @@
 #                                 pause ou anciens jours effacés selon le choix, diffusion jamais arrêtée
 #   make essai-reserve            vraie Station C seule, en 9 min : place gardée pour le système et la Station,
 #                                 jamais prise par les enregistrements
+#   make essai-enregistrement-muet vraie Station C seule, en 3 min : disque des enregistrements qui ne répond
+#                                 plus, diffusion, page et autres disques jamais arrêtés
 #   make banc-station-chaines     banc : exécutables Rust et C sur 127.0.0.1 (faux récepteurs,
 #                                 faux casters, rovers, pty)
 #   make normes-station-chaines   gcc-14 et clang 18 en -std=c23 -Werror, corpus et banc
@@ -44,7 +46,7 @@ SCRUST_DIR ?= $(SRRUST_DIR)
 SCBANC     = python3 -I station-chaines/banc/chaines.py $(SCRUST_DIR)/release/rtkc-station
 
 .PHONY: station-chaines oracle-station-chaines corpus-station-chaines test-station-chaines banc-station-chaines jeux-station-chaines \
-        essai-position-base essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-place essai-reserve normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
+        essai-position-base essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-enregistrement-muet essai-place essai-reserve normes-station-chaines asan-station-chaines valgrind-station-chaines fuzz-station-chaines
 
 $(BUILD)/scobj/%.o: station-chaines/src/%.c $(SCHDRS)
 	@mkdir -p $(dir $@)
@@ -102,6 +104,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
 	$(MAKE) -s BUILD=$(SCBUILD) essai-secours-rinex
 	$(MAKE) -s BUILD=$(SCBUILD) essai-arret-enregistrement
+	$(MAKE) -s BUILD=$(SCBUILD) essai-enregistrement-muet
 	$(MAKE) -s BUILD=$(SCBUILD) essai-place
 	$(MAKE) -s BUILD=$(SCBUILD) essai-reserve
 	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
@@ -142,6 +145,17 @@ essai-arret-enregistrement: station-chaines $(BUILD)/faux_recepteur
 	  python3 -I station-chaines/banc/arret_cas.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
 
+# Disque des enregistrements qui ne répond plus (propre au C). Jouée par la CI avec test-station-chaines, et sous ASan
+# avec asan-station-chaines.
+$(BUILD)/disque_muet.so: station-chaines/banc/disque_muet.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu23 -Wall -Wextra -Werror -O2 -fPIC -shared $< -o $@ -ldl
+
+essai-enregistrement-muet: station-chaines $(BUILD)/faux_recepteur $(BUILD)/disque_muet.so
+	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/enregistrement_muet.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur --muet $(BUILD)/disque_muet.so
+
 # Disque des enregistrements qui se remplit (propre au C), sur un petit disque en mémoire. Jouée par la CI avec
 # test-station-chaines, et sous ASan avec asan-station-chaines.
 .PHONY: essai-place
@@ -175,7 +189,7 @@ asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-ch
 	  UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 	  $(SCBANC) $(CURDIR)/$(SCBUILD)/asan/rtkc-station; \
 	  $(MAKE) -s BUILD=$(SCBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
-	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-place essai-reserve essai-temoin-rtk essai-endurance; \
+	    LDFLAGS="-fsanitize=address,undefined" essai-serie-age essai-secours-rinex essai-arret-enregistrement essai-enregistrement-muet essai-place essai-reserve essai-temoin-rtk essai-endurance; \
 	  if ls $$d/asan* >/dev/null 2>&1; then cat $$d/asan*; exit 1; fi
 
 # Hors du programme installé. Essai court, 30 jours d'horloge simulée ou

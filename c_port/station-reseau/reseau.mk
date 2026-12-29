@@ -178,6 +178,8 @@ essai-vigie-appairage: station-reseau $(BUILD)/faux_recepteur
 	  --faux $(BUILD)/faux_recepteur --page reglages-appairage.html
 	node ../scripts/test-station-vigie-acces-local.cjs --station $(BUILD)/rtkc-station \
 	  --faux $(BUILD)/faux_recepteur
+	node ../scripts/test-station-vigie-session.cjs --station $(BUILD)/rtkc-station \
+	  --faux $(BUILD)/faux_recepteur
 
 # Secours et complément entre récepteurs (pages « Avancé » et « Récepteur N ») dans Chromium, réponses de
 # la Station simulées (scripts/test-station-vigie-secours.cjs). Lancé par test-station-reseau.

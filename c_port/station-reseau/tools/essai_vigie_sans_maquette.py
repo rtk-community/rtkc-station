@@ -90,6 +90,8 @@ def environ(d):
                      ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
         (d / nom).mkdir(parents=True, exist_ok=True)
         e[cle] = str(d / nom)
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    e['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     return e
 
 

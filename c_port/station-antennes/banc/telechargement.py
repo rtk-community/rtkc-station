@@ -233,6 +233,8 @@ class Station:
         env['SSL_CERT_FILE'] = self.ac  # magasin du système remplacé par l'AC du banc
         env.pop('SSL_CERT_DIR', None)
         env.pop('STATION_ALLOWED_HOSTS', None)
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         cfg = os.path.join(self.d, 'station.toml')
         self.log = open(os.path.join(self.d, 'station.log'), 'a')
         self.p = subprocess.Popen(PREFIXE + [CBIN, '--config', cfg], env=env, stdout=self.log, stderr=self.log, cwd=self.d)

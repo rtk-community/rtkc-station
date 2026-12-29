@@ -49,9 +49,10 @@
       rovers: function (n) { return n + (n > 1 ? " rovers" : " rover"); }, etat: { connected: "reliée", listening: "en écoute", writing: "écrit", connecting: "connexion…", retrying: "nouvel essai", error: "erreur", disabled: "coupée", idle: "en attente" },
       enreg: "Enregistrement", rinexF: "fichiers RINEX", rtcmF: "fichiers RTCM", aucunEnreg: "aucun enregistrement", format: "Format", rtcmBrut: "RTCM brut",
       enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous", enregUnArrete: function (n) { return n + " arrêté par vous"; }, enregFin: function (n) { return n + " : arrêt en cours"; },
+      enregMuet: "Le disque des enregistrements ne répond plus : les mesures attendent en mémoire. La diffusion continue.",
       enregOn: "En marche. Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
       enregOff: function (j, depot, rinex) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + (rinex ? " et la suite ira dans un nouveau fichier." : " et la suite de l’heure ira dans le même fichier."); },
-      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient." },
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient.", silent: "Arrêté par vous. Le disque des enregistrements ne répond plus : les dernières mesures attendent en mémoire et seront écrites dès son retour. Laissez la Station allumée jusque-là.", error: "Arrêté par vous. Le disque refuse l’écriture : le dernier fichier n’est pas publié. Ses mesures sont gardées sur le disque. Nouvel essai chaque minute.", unreadable: "Arrêté par vous. Le dernier fichier n’a pas pu être publié et ses mesures ne se lisent plus sur le disque. Vérifiez ce disque. Nouvel essai chaque minute." },
       enregPremier: function (n) { return "Les réglages ci-dessous sont ceux de " + n + "."; },
       pretVif: "Seul l’enregistrement change : la diffusion continue, sans redémarrage.", enregStop: "arrêt de l’enregistrement demandé, la diffusion continue", enregReprise: "l’enregistrement des mesures a repris",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
@@ -141,9 +142,10 @@
       rovers: function (n) { return n + (n === 1 ? " rover" : " rovers"); }, etat: { connected: "linked", listening: "listening", writing: "writing", connecting: "connecting…", retrying: "retrying", error: "error", disabled: "off", idle: "pending" },
       enreg: "Recording", rinexF: "RINEX files", rtcmF: "RTCM files", aucunEnreg: "no recording", format: "Format", rtcmBrut: "Raw RTCM",
       enregMesures: "Record measurements", enregArrete: "stopped by you", enregUnArrete: function (n) { return n + " stopped by you"; }, enregFin: function (n) { return n + ": stopping"; },
+      enregMuet: "The recordings disk has stopped responding: the measurements are waiting in memory. Broadcasting continues.",
       enregOn: "On. Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
       enregOff: function (j, depot, rinex) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + (rinex ? " and recording continues in a new file." : " and the rest of the hour goes into the same file."); },
-      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again." },
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again.", silent: "Stopped by you. The recordings disk has stopped responding: the latest measurements are waiting in memory and will be written as soon as it is back. Leave the Station on until then.", error: "Stopped by you. The disk refuses to be written: the last file is not published. Its measurements are kept on the disk. New attempt every minute.", unreadable: "Stopped by you. The last file could not be published and its measurements can no longer be read on the disk. Check that disk. New attempt every minute." },
       enregPremier: function (n) { return "The settings below are those of " + n + "."; },
       pretVif: "Only the recording changes: broadcasting continues, with no restart.", enregStop: "stop of the recording requested, broadcasting continues", enregReprise: "measurement recording has resumed",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
@@ -329,8 +331,8 @@
     return l.map(function (o, i) {
       var on = String(VR.val(k + "out" + o.index, o.enabled !== false)) === "true", titre = t.enregMesures + (l.length > 1 ? " · " + nom(o) : "");
       var fin = o.enabled === false && t.ferme[(statutSortie(d, q, o.index) || {}).stopping]; // arrêt pas encore fini
-      var off = t.enregOff(o.keep_days, !!o.push, o.kind === "rinex");
-      return VR.swRow(titre, on ? t.enregOn : fin ? fin + off.replace(/^[^.]*[.]/, "") : off, VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
+      var off = t.enregOff(o.keep_days, !!(o.push || o.push_masked), o.kind === "rinex");
+      return VR.swRow(titre, on ? (o.enabled !== false && (statutSortie(d, q, o.index) || {}).disk_silent ? t.enregMuet : t.enregOn) : fin ? fin + off.replace(/^[^.]*[.]/, "") : off, VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
     }).join("") + (l.length > 1 ? VR.p(t.enregPremier(nom(l[0])), "margin:0 0 14px;font-size:13.5px;color:var(--ink2)") : "");
   }
   function champsEnreg(t, lg, q, k, rec, err, d) {
@@ -416,6 +418,7 @@
         keep_days: Number(VR.lireNombre(has("keep_days") ? b[k + "keep_days"] : j0)), gzip: r.gzip !== false, hatanaka: !!r.hatanaka,
         marker: r.marker || null, dir: r.dir || null, push: fmt === "rtcm" ? null : (r.push || null) };
       if (rec) { rc.index = rec.index; }
+      if (r.push_masked && fmt !== "rtcm") { rc.keep_push = true; } // dépôt masqué sans session : la Station garde le sien
       c.push(rc);
     }
     // contrôle de la position
@@ -964,7 +967,7 @@
         var reprise = rc && c.some(function (x) { return x.op === "output_enable" && x.enabled && x.index === rc.index; });
         if (rc && actuel && rc.keep_days < actuel.keep_days && !reprise) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, function () { avantReprise(frais); });
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!(rc.push || rc.keep_push)), t.racOui, function () { avantReprise(frais); });
         } else { avantReprise(frais); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
       // Reprise : la règle des jours gardés s'applique de nouveau, dit et confirmé avant s'il y a de quoi supprimer.
@@ -981,7 +984,7 @@
             var s = (r && !r.partial && r.recordings || []).filter(function (y) { return y.pipeline === rx.id && y.index === x.index && !y.unavailable; })[0];
             var j = rc && rc.index === x.index ? rc.keep_days : x.keep_days, limite = new Date(Date.now() - j * 86400e3).toISOString().slice(0, 10).replace(/-/g, "");
             var vieux = s ? (s.days || []).filter(function (y) { return y.day < limite; }).length : null; // null : liste incomplète ou illisible
-            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + (memeFormat(enregistrements(rx), x) ? " · " + x.dir : ""), j, vieux, !!x.push)); }
+            if (vieux !== 0) { textes.push(t.repriseDetail((x.kind === "rinex" ? "RINEX" : t.rtcmBrut) + (memeFormat(enregistrements(rx), x) ? " · " + x.dir : ""), j, vieux, !!(x.push || x.push_masked))); }
           });
           if (textes.length) { Vigie.confirmer(main, t.repriseQ, textes.join(" "), t.repriseOui, partir); } else { partir(); }
         }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });

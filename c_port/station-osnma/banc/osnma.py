@@ -179,6 +179,8 @@ class Station:
                 f.write(brut)
         env = dict(os.environ, STATION_CONFIG=os.path.join(self.dossier, 'station.toml'), RUST_LOG='warn')
         env.pop('STATION_ALLOWED_HOSTS', None)
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         self.log = open(os.path.join(RACINE, nom + '.log'), 'w')
         self.proc = subprocess.Popen(PREFIXE + [BINAIRE, '--config', env['STATION_CONFIG']], env=env, stdout=self.log,
                                      stderr=self.log, cwd=self.dossier)

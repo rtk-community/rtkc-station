@@ -307,18 +307,23 @@ static void vigie_identity(ctx_t *c, st_resp *out)
 }
 
 /* `GET /api/records/push?limit=50` : état des envois RINEX (lecture de push.jsonl). */
+static void envois_travail(st_disque *j)
+{
+    sj *o = st_vigie_push_report(j->a->cfg, j->a->dir, (size_t)j->n);
+    if (!o) {
+        err(&j->r, 500, "internal", "mémoire épuisée", true);
+        return;
+    }
+    json_resp(&j->r, 200, o);
+    hdr(&j->r, "cache-control", "no-store");
+}
+
 static void records_push(ctx_t *c, st_resp *out)
 {
     uint64_t limit;
     if (!vigie_u64_param(c, out, "limit", 50, &limit)) return;
-    if (limit > ST_VIGIE_PUSH_LIMIT) limit = ST_VIGIE_PUSH_LIMIT;
-    sj *o = st_vigie_push_report(c->a->cfg, c->a->dir, (size_t)limit);
-    if (!o) {
-        err(out, 500, "internal", "mémoire épuisée", true);
-        return;
-    }
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
+    st_disque *j = disque_demande(c, out, envois_travail);
+    if (j) j->n = limit > ST_VIGIE_PUSH_LIMIT ? ST_VIGIE_PUSH_LIMIT : limit;
 }
 
 /* `POST /api/outputs/reconnect` (bouton « Relancer la liaison ») : les sources NTRIP qui attendent
@@ -391,7 +396,37 @@ static void backup_now(ctx_t *c, st_resp *out)
     }
 }
 
-static void records_purge_preview(ctx_t *c, st_resp *out, uint64_t days);
+static void purge_travail(st_disque *j)
+{
+    st_resp *out = &j->r;
+    ge_ds e = {0};
+    sj *o = j->apercu ? st_vigie_records_purge_preview(j->a->cfg, j->a->dir, j->n, st_now_ms(), &j->octets, &e)
+                      : st_vigie_records_purge(j->a->cfg, j->a->dir, j->n, st_now_ms(), &j->octets, &e);
+    if (!o) {
+        err(out, 422, "purge_refused", e.s ? e.s : j->apercu ? "aperçu refusé" : "purge refusée", false);
+        ge_ds_free(&e);
+        return;
+    }
+    ge_ds_free(&e);
+    j->jours = sj_len(sj_get(o, "deleted"));
+    json_resp(out, 200, o);
+    hdr(out, "cache-control", "no-store");
+}
+
+static void purge_note(st_disque *j)
+{
+    if (j->r.status != 200) return;
+    const int64_t now = st_now_ms();
+    ge_ds why = {0}, at = {0};
+    st_ds_printf(&why, "%zu jour(s) supprimé(s), %llu octets libérés (plus vieux que %llu jours)", j->jours,
+                 (unsigned long long)j->octets, (unsigned long long)j->n);
+    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
+    st_etats_record_event_at(j->a->dir, "Station", "good", "Enregistrements supprimés pour faire de la place",
+                             why.s ? why.s : "", "demande faite depuis la page", "", now, at.s ? at.s : "");
+    fprintf(stderr, "enregistrements : %s\n", why.s ? why.s : "");
+    ge_ds_free(&why);
+    ge_ds_free(&at);
+}
 
 /* `POST /api/records/purge` {"older_than_days": N, "confirm": true} (« Faire de la place ») : mot
  * de passe et confirmation ; chaque purge est notée au journal des états. */
@@ -410,7 +445,10 @@ static void records_purge(ctx_t *c, st_resp *out)
                 (preview || sj_as_bool(sj_get(b, "confirm"), &confirm));
     sj_free(b);
     if (good && preview) {
-        records_purge_preview(c, out, days); /* groupe « systeme » : aperçu, rien n'est supprimé */
+        /* Ce qui serait supprimé (jours, octets, fichiers) et gardé : rien n'est supprimé ni noté. */
+        st_disque *j = disque_demande(c, out, purge_travail);
+        if (j) j->n = days;
+        if (j) j->apercu = true;
         return;
     }
     if (!good) {
@@ -421,27 +459,11 @@ static void records_purge(ctx_t *c, st_resp *out)
         err(out, 422, "purge_unconfirmed", "confirmation requise (confirm: true)", false);
         return;
     }
-    ge_ds e = {0};
-    uint64_t freed = 0;
-    int64_t now = st_now_ms();
-    sj *o = st_vigie_records_purge(c->a->cfg, c->a->dir, days, now, &freed, &e);
-    if (!o) {
-        err(out, 422, "purge_refused", e.s ? e.s : "purge refusée", false);
-        ge_ds_free(&e);
-        return;
-    }
-    ge_ds_free(&e);
-    ge_ds why = {0}, at = {0};
-    st_ds_printf(&why, "%zu jour(s) supprimé(s), %llu octets libérés (plus vieux que %llu jours)",
-                 sj_len(sj_get(o, "deleted")), (unsigned long long)freed, (unsigned long long)days);
-    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
-    st_etats_record_event_at(c->a->dir, "Station", "good", "Enregistrements supprimés pour faire de la place",
-                             why.s ? why.s : "", "demande faite depuis la page", "", now, at.s ? at.s : "");
-    fprintf(stderr, "enregistrements : %s\n", why.s ? why.s : "");
-    ge_ds_free(&why);
-    ge_ds_free(&at);
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
+    st_disque *j = disque_demande(c, out, purge_travail);
+    if (!j) return;
+    j->n = days;
+    j->efface = true;
+    j->note = purge_note;
 }
 
 /* ---- Enregistrements (page Vigie Enregistrements) --------------------------------------------- */
@@ -619,6 +641,8 @@ static void reglages_many(ctx_t *c, st_resp *out)
     }
     sj_free(b);
     for (size_t i = 0; ok && i < k; ++i)
+        if (reglage_protege(c, &cs[i]) && need_session(c, out)) goto fini;
+    for (size_t i = 0; ok && i < k; ++i)
         if (lecture_refusee(c->a, out, &cs[i])) goto fini;
     if (!ok) {
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
@@ -629,7 +653,7 @@ static void reglages_many(ctx_t *c, st_resp *out)
         int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
         if (r) {
             st_write_permit_release();
-            err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+            reglage_refuse(out, r, &e);
         } else {
             reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués",
                           "réglages appliqués", vif && appliquer_enregistrements(c->a, cs, k));
@@ -827,7 +851,9 @@ static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char 
         st_write_permit_release();
         resto_refus(out, &e);
     } else {
-        const char *q = r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
+        const char *q = r.hub_maj ? r.mots_de_passe ? "réglages restaurés, avec mots de passe ; mises à jour par le hub autorisées"
+                                                     : "réglages restaurés, sans mots de passe ; mises à jour par le hub autorisées"
+                        : r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
         if (r.copie.len) st_settings_journal_at(dir, q, r.copie.s, -1);
         journal_reglages(dir, "info", "Réglages restaurés", q, st_now_ms());
         fprintf(stderr, "%s ; relance\n", q);
@@ -873,7 +899,11 @@ static void restauration_get(ctx_t *c, st_resp *out)
 /* `POST /api/vigie/restauration/export` {"passwords": booléen} : le fichier, composé en mémoire. */
 static void restauration_export(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    /* Même sans mots de passe, le fichier contient la position et l'adresse de courriel des alertes. */
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     sj *b = reglages_corps(c, out, 4096);
     bool avec = false, ok = b && sj_as_bool(sj_get(b, "passwords"), &avec) && b->o.n == 1;
     sj_free(b);
@@ -922,7 +952,10 @@ static void restauration_apercu(ctx_t *c, st_resp *out)
 
 static void restauration_appliquer(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     if (!resto_appliquer(c, out, (st_resto_lieu){.config_path = c->a->config_path}, c->a->dir)) return;
     st_notify_publish("settings", "settings", "info", "réglages restaurés depuis la page ; redémarrage");
     restart_later(c->a, "réglages restaurés");
@@ -958,7 +991,7 @@ static size_t reglages_secrets_effaces(const char *config_path)
  * gardés ; une copie de l'ancien station.toml reste dans la liste des copies. */
 static void reglages_reset(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out) || reglage_en_cours(c, out)) return;
+    if (need_session(c, out) || reglage_en_cours(c, out)) return;
     sj *b = reglages_corps(c, out, 4096);
     if (!b) return;
     bool confirm = false;
@@ -1200,7 +1233,7 @@ static void reglages_vue(ctx_t *c, st_resp *out)
             ok = sj_push(hubs, e);
         }
     }
-    sj *flow = autorise(c) ? pair_view(a->flow) : sj_null();
+    sj *flow = gere(c) ? pair_view(a->flow) : sj_null();
     ok = ok && sj_set(p, "previews", prev) && (prev = nullptr, true) && sj_set(p, "hubs", hubs) && (hubs = nullptr, true) &&
          sj_set(p, "flow", flow) && (flow = nullptr, true) && sj_set(o, "technique", t) && (t = nullptr, true) &&
          sj_set(o, "pairing", p) && (p = nullptr, true);
@@ -1289,7 +1322,7 @@ static int moyenne_commentaire(const char *p, size_t n)
  * relu auprès du hub (au plus toutes les 20 s), avec le commentaire et le motif du refus. */
 static void etat_hub_moyenne(ctx_t *c, st_resp *out)
 {
-    bool details = autorise(c);
+    bool details = gere(c);
     int64_t now = st_now_ms();
     sj *l = sj_arr(), *o = l ? sj_obj() : nullptr;
     bool ok = o != nullptr;
@@ -1528,23 +1561,6 @@ static void etat_references(ctx_t *c, st_resp *out)
 
 /* ==== Groupe « systeme » (pages Vigie Système : Sauvegardes, Mises à jour, Disques et données) ==== */
 
-/* `POST /api/records/purge` {"older_than_days": N, "preview": true} : ce que « Faire de la place »
- * supprimerait (jours, octets, fichiers) et ce qui serait gardé, sans rien supprimer ni noter. */
-static void records_purge_preview(ctx_t *c, st_resp *out, uint64_t days)
-{
-    ge_ds e = {0};
-    uint64_t bytes = 0;
-    sj *o = st_vigie_records_purge_preview(c->a->cfg, c->a->dir, days, st_now_ms(), &bytes, &e);
-    if (!o) {
-        err(out, 422, "purge_refused", e.s ? e.s : "aperçu refusé", false);
-        ge_ds_free(&e);
-        return;
-    }
-    ge_ds_free(&e);
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
-}
-
 /* `POST /api/vigie/sauvegarde` {"why": "…"} (bouton « Créer une sauvegarde ») : connexion demandée ;
  * copie des réglages gardée sur le boîtier ; lance aussi la sauvegarde chiffrée quand `[backup]`
  * est réglé (`backup` : started, running, not_configured ou le texte de l'échec). */
@@ -1639,7 +1655,7 @@ static int vigie_copie_lire(const char *config_path, const char *file, const cha
  * demandée (même contenu que /api/settings/copy-diff). */
 static void vigie_sauvegarde_get(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
+    if (need_session(c, out)) return;
     char *name = query_get(c->r->query, "name");
     const char *slash = strrchr(c->a->config_path, '/');
     const char *file = slash ? slash + 1 : c->a->config_path;

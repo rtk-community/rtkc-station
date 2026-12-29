@@ -84,7 +84,7 @@ def arbre(d):
 class Station:
     """L'exécutable dans un dossier jetable avec des ports série fictifs."""
 
-    def __init__(self, racine, nom, config=None, mdp=None):
+    def __init__(self, racine, nom, config=None, mdp=None, libre=True):
         self.d = os.path.join(racine, nom)
         self.toml, self.pw = f'{self.d}/station.toml', f'{self.d}/secrets/ui-password'
         os.makedirs(self.d)
@@ -96,6 +96,9 @@ class Station:
             with open(self.pw, 'wb') as f:
                 f.write(mdp)
             os.chmod(self.pw, 0o600)
+            if libre:  # accès local libre enregistré ; sans ce choix, le mot de passe est demandé
+                with open(f'{self.d}/acces-local.json', 'w', encoding='utf-8') as f:
+                    f.write('{"required":false}\n')
         self.p, self.journal = None, b''
 
     def lancer(self, *args, attendre=True):
@@ -109,6 +112,8 @@ class Station:
                  STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
                  STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
         e.update(STATION_LISTEN=f'127.0.0.1:{self.port}', HOME=self.d, RUST_LOG='info')
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        e['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         if attendre and os.path.isfile(self.toml):  # en service, l'adresse d'écoute est dans la configuration
             t = lire(self.toml).decode()
             ecoute = f'listen = "127.0.0.1:{self.port}"\n'
@@ -305,16 +310,23 @@ def identifiants(racine, empreinte):
             for entetes in ({}, {'Forwarded': 'for=127.0.0.1'}):
                 st, j, _ = s.req('GET', route, **entetes)
                 texte = json.dumps(j)
+                if entetes:  # visiteur relayé : rien sans connexion
+                    controle(f'{route} : connexion demandée', st == 401 and 'utilisateur-fictif' not in texte, st)
+                    continue
                 controle(f'{route} : identifiant masqué', st == 200 and 'user_masked' in texte and
                          'utilisateur-fictif' not in texte and 'secret-fictif' not in texte, st)
         _, _, ck = s.entrer(MDP)
         st, j, _ = s.req('GET', '/api/settings', ck=ck)
         controle('identifiant du caster visible après connexion', st == 200 and
                  j['pipelines'][0]['outputs'][0].get('user') == 'utilisateur-fictif' and 'secret-fictif' not in str(j))
-        st, j, _ = s.req('POST', '/api/settings/apply', {'change': {
-            'op': 'local_set', 'index': 0, 'pipeline': 'base', 'kind': 'ntrip_caster',
-            'listen': '127.0.0.1:0', 'mountpoint': 'BASE', 'max_clients': 2}})
-        controle('édition sans cookie : identifiant conservé', st == 202 and b'utilisateur-fictif' in lire(s.toml), st)
+        change = {'change': {'op': 'local_set', 'index': 0, 'pipeline': 'base', 'kind': 'ntrip_caster',
+                             'listen': '127.0.0.1:0', 'mountpoint': 'BASE', 'max_clients': 2}}
+        avant = lire(s.toml)
+        st, j, _ = s.req('POST', '/api/settings/apply', change)
+        controle('édition sans cookie : session demandée, rien de changé', st == 401 and j['code'] == 'session_required' and
+                 lire(s.toml) == avant, (st, j))
+        st, j, _ = s.req('POST', '/api/settings/apply', change, ck=ck)
+        controle('édition avec la session : identifiant conservé', st == 202 and b'utilisateur-fictif' in lire(s.toml), st)
     finally:
         s.fin()
 
@@ -328,6 +340,17 @@ def deja_reglee(racine, empreinte):
         controle(f'M2 : son mot de passe marche (démarrage {tour})', s.entrer(MDP)[0] == 200)
         controle('M2 : arrêt', s.fin() != 'arrêtée de force')
         controle(f'M2 : ui-password identique (démarrage {tour})', lire(s.pw) == empreinte)
+    # Venue d'une version qui demandait toujours le mot de passe : il reste demandé en local.
+    s = Station(racine, 'venue-de-rc2', CONFIG, empreinte, libre=False)
+    for tour in (1, 2):
+        s.lancer()
+        st, j, _ = s.req('GET', '/api/login')
+        controle(f'M2 : protection locale gardée (démarrage {tour})', st == 200 and j['local_password'] and
+                 not j['local_access'] and not j['logged_in'] and j['configured'], j)
+        controle(f'M2 : rien sans mot de passe (démarrage {tour})', s.req('GET', '/api/vigie/mots-de-passe')[0] == 401)
+        controle(f'M2 : son mot de passe marche toujours (démarrage {tour})', s.entrer(MDP)[0] == 200)
+        s.fin()
+        controle(f'M2 : ui-password gardé (démarrage {tour})', lire(s.pw) == empreinte)
     s = Station(racine, 'sans-mdp', CONFIG)
     for tour in (1, 2):
         s.lancer()

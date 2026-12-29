@@ -38,6 +38,9 @@ void st_api_listen_secours(st_api *a, const char *listen, const char *cause, boo
  * reste utilisable par les tâches qui finissent, jusqu'à st_api_free. */
 void st_api_close(st_api *a);
 void st_api_free(st_api *a);
+/* Une demande de la page est-elle encore retenue par un disque qui ne répond plus ? Attend une seconde au plus. Vrai :
+ * st_api_free attendrait sans fin. */
+bool st_api_bloquee(const st_api *a);
 /* État de la surveillance tenu par l'API (pour l'agent SNMP). */
 typedef struct st_mon_state st_mon_state;
 const st_mon_state *st_api_monitor(const st_api *a);
@@ -108,11 +111,9 @@ typedef struct {
     size_t nh;
     ge_ds body;
     size_t web_head_size; /* HEAD statique : longueur de GET sans matérialiser son corps */
-    /* Corps lu dans un fichier ouvert (téléchargement) : descripteur + 1 (0 : aucun), longueur.
-     * `slot` : un créneau de téléchargement est tenu jusqu'à la fin de l'envoi. */
+    /* Corps lu dans un fichier ouvert (téléchargement, st_api_records.inc) : descripteur + 1 (0 : aucun), longueur. */
     int fd_plus1;
     uint64_t fd_len;
-    bool slot;
     /* Réponse différée (points 4 et 5) : la route pose `later` ; le serveur l'appelle avec la
      * requête en attente, que l'opération de fond termine par st_later_reply. */
     void (*later)(st_later *l, void *arg);
@@ -123,6 +124,15 @@ typedef struct {
     /* Réponse différée (appel au hub en cours) : envoyée plus tard par la couche HTTP. */
     struct st_later *deferred;
 } st_resp;
+
+/* Ce que dit l'adresse d'un visiteur. L'accès local libre n'est donné qu'à un appareil du réseau de la
+ * Station, vu directement. */
+typedef enum {
+    ST_PASSAGE_DIRECT,   /* appareil du réseau d'une interface de la machine, ou réseau déclaré */
+    ST_PASSAGE_PARTAGE,  /* adresse de la machine ou de son routeur : d'autres visiteurs peuvent la prendre.
+                          * Libre tant qu'aucun mot de passe n'est choisi, connexion demandée ensuite. */
+    ST_PASSAGE_INCERTAIN /* autre réseau, conteneur : jamais traité comme local */
+} st_passage;
 
 typedef struct {
     const char *method; /* « GET », « POST »… */
@@ -135,6 +145,7 @@ typedef struct {
     const char *(*header)(const void *ctx, const char *name);
     const void *hctx;
     bool tunnel; /* interface locale de la connexion, jamais fournie par un en-tête */
+    st_passage passage; /* calculé sur la connexion (st_cnx_passage) */
 } st_req;
 
 

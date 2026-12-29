@@ -596,6 +596,7 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
+void c_enreg(void);
 static void c_purge_avant_ouverture(bool sure)
 {
     setenv("ST_HORLOGE_ETAT", sure ? "synchro" : "non", 1);
@@ -881,6 +882,7 @@ void run_c_specific(void)
     c_position_initiale();
     c_vigie_reprise();
     c_reconnect();
+    c_enreg();
     c_purge_avant_ouverture(true);
     c_purge_avant_ouverture(false);
     c_heure_sure();

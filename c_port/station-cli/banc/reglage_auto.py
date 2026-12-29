@@ -373,13 +373,35 @@ class Recepteur(Banc.Faux):
         verifier(v['ubx_rawx'] > 0 if self.ublox else v['types'].get('1077'), 'aucune observation vérifiée')
 
 
+SESSIONS = {}  # port de la Station : cookie, une fois le mot de passe choisi
+
+
 def requete(port, chemin, donnees=None, jeton=None, relais=False, texte_brut=False):
+    """Comme la page : un geste protégé, refusé sans session, reprend après le choix du mot de passe."""
+    st, rep = envoyer(port, chemin, donnees, jeton, relais, texte_brut)
+    if st != 401 or relais or port in SESSIONS or rep.get('code') != 'session_required':
+        return st, rep
+    connexion = http.client.HTTPConnection('127.0.0.1', port, timeout=145)
+    try:
+        connexion.request('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}', {'Content-Type': 'application/json'})
+        r = connexion.getresponse()
+        r.read()
+        verifier(r.status == 200, 'mot de passe non choisi')
+        SESSIONS[port] = r.getheader('Set-Cookie').split(';')[0]
+    finally:
+        connexion.close()
+    return envoyer(port, chemin, donnees, jeton, relais, texte_brut)
+
+
+def envoyer(port, chemin, donnees, jeton, relais, texte_brut):
     connexion = http.client.HTTPConnection('127.0.0.1', port, timeout=145)
     entetes = {'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json'}
     if jeton:
         entetes['X-Setup-Code'] = jeton
     if relais:
         entetes['Forwarded'] = 'for=127.0.0.1'
+    elif port in SESSIONS:
+        entetes['Cookie'] = SESSIONS[port]
     try:
         corps = None if donnees is None else json.dumps(donnees).encode()
         connexion.request('GET' if corps is None else 'POST', chemin, body=corps, headers=entetes)
@@ -514,7 +536,8 @@ def epreuve(proc, port, rx, autre, dossier):
     rx.silence()
     if cas == 'garde':
         erreur(requete(port, ROUTE, demande), 'setup_code', 403)
-        erreur(requete(port, ROUTE, demande, token, relais=True), 'login_setup_required', 401)
+        # Le mot de passe a été choisi à l'ouverture : la Station demande maintenant de se connecter.
+        erreur(requete(port, ROUTE, demande, token, relais=True), 'login_required', 401)
         erreur(requete(port, ROUTE, dict(demande, confirm=False), token), 'not_confirmed', 400)
         autre_debit = dict(entree, baud=9600)
         erreur(requete(port, ROUTE, dict(demande, input=autre_debit), token), 'port_not_in_maintenance', 403)
@@ -536,7 +559,8 @@ def epreuve(proc, port, rx, autre, dossier):
     if cas == 'ferme':
         connexion = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
         connexion.request('POST', ROUTE, json.dumps(demande), {
-            'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json', 'X-Setup-Code': token})
+            'Origin': f'http://127.0.0.1:{port}', 'Content-Type': 'application/json', 'X-Setup-Code': token,
+            'Cookie': SESSIONS[port]})
         time.sleep(1.5)
         connexion.close()
         fin = time.monotonic() + 22
@@ -792,6 +816,7 @@ def scenario(programme, cas, modele):
         with socket.socket() as s:
             s.bind(('127.0.0.1', 0))
             port = s.getsockname()[1]
+        SESSIONS.pop(port, None)  # port déjà pris par un cas précédent : autre Station, autre session
         cfg = dossier / 'station.toml'
         with cfg.open('x', encoding='utf-8') as f:
             actif = 'true' if cas in ('sans-clic', 'lent', 'ferme') else 'false'

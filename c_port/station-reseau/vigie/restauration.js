@@ -69,6 +69,19 @@ var VigieResto = (function () {
     nr_hub_x: ["à refaire dans Réglages › Appairage", "to be redone in Settings › Pairing"],
     nr_cle: ["Clé des mises à jour", "Update key"],
     nr_cle_x: ["celle de ce boîtier est gardée", "the one of this box is kept"],
+    nr_cle_hub: ["Clé des mises à jour par le hub", "Key for updates from the hub"],
+    nr_cle_page: ["Clé des mises à jour envoyées depuis la page", "Key for updates sent from the page"],
+    nr_cle_page_x: ["celle du fichier n'est pas reprise", "the one in the file is not included"],
+    maj_t: ["Mises à jour par le hub", "Updates by the hub"],
+    maj_x: ["Le fichier donne à ce hub le droit d'installer des mises à jour sur ce boîtier. Cochez seulement si c'est votre propre sauvegarde ou si vous faites confiance à ce hub.",
+      "The file gives this hub the right to install updates on this box. Select it only if this is your own backup or if you trust this hub."],
+    maj_hub: ["Hub", "Hub"],
+    maj_programme: ["programme de la Station", "Station program"],
+    maj_recepteur: ["firmware du récepteur", "receiver firmware"],
+    maj_cle: ["Clé de ce hub", "Key of this hub"],
+    maj_oui: ["Autoriser ces mises à jour", "Allow these updates"],
+    maj_non_x: ["Droit coupé : la liaison au hub est reprise sans lui. Un nouvel appairage le rendra possible.", "Right off: the hub link is included without it. Pairing again will make it possible."],
+    maj_oui_x: ["Le hub garde le droit écrit dans le fichier.", "The hub keeps the right written in the file."],
     nr_rclone: ["Envoi vers le dépôt (rclone)", "Upload to the storage (rclone)"],
     nr_rclone_x: ["son accès est à régler de nouveau", "its access must be set again"],
     nr_local: ["Caster local et serveur RTCM", "Local caster and RTCM server"],
@@ -127,6 +140,7 @@ var VigieResto = (function () {
     login_locked: ["Trop d'essais. Attendez un peu, puis réessayez.", "Too many attempts. Wait a little, then try again."],
     origine_locale: ["Connexion possible depuis le réseau local de la Station seulement. Connectez-vous de là, puis changez le mot de passe de la page.", "You can sign in from the Station's local network only. Sign in from there, then change the page password."],
     login_required: ["Connectez-vous d'abord.", "Log in first."],
+    session_required: ["Cette action demande le mot de passe de la Station.", "This action requires the Station password."],
     login_setup_required: ["Accès à distance : choisissez d'abord un mot de passe depuis le réseau local", "Remote access: choose a password on the local network first"],
     origin_refused: ["Demande refusée. Ouvrez la page par l'adresse de la Station, puis recommencez.", "Request refused. Open the page at the Station's address, then try again."],
     restart_pending: ["Un changement vient d'être enregistré. Attendez le redémarrage, puis recommencez.", "A change has just been saved. Wait for the restart, then try again."],
@@ -193,6 +207,8 @@ var VigieResto = (function () {
   }
   function nonRepris(x, lg) {
     if (!APERCU[x.code]) { return null; }
+    if (x.code === "nr_cle" && x.hub) { return [a("nr_cle_hub", lg), a("nr_cle_page_x", lg)]; }
+    if (x.code === "nr_cle" && x.page) { return [a("nr_cle_page", lg), a("nr_cle_page_x", lg)]; }
     var v = x.code === "nr_sept" && x.raison ? "nr_sept_" + x.raison : x.code + "_x";
     return [a(x.code, lg, x), a(v, lg, x)];
   }
@@ -234,7 +250,7 @@ var VigieResto = (function () {
         var b64 = String(l.result).replace(/^[^,]*,?/, "");
         envoyer("/apercu", { file_b64: b64 }).then(function (r) {
           occupe = false;
-          V = { b64: b64, a: r, ports: {}, secrets: {}, casters: {}, erreurs: {} };
+          V = { b64: b64, a: r, ports: {}, secrets: {}, casters: {}, erreurs: {}, maj: false };
           (r.a_completer || []).forEach(function (x) { if (x.code === "caster_choix") { V.casters[x.id] = !x.doublon; } });
           o.rendre(); window.scrollTo(0, 0);
           var h = document.querySelector("[data-lang]:not([hidden]) main h1");
@@ -288,6 +304,17 @@ var VigieResto = (function () {
       if (saisies) { h += '<div class="fg">' + saisies + "</div>" + note(a("mdp_vide", lg)); }
       return h ? S.card("sliders", a("completer", lg), "", pile(h), "c6") : "";
     }
+    // Droit de mise à jour d'un hub venu du fichier : coupé d'origine, à cocher.
+    function majHub(lg) {
+      var l = V.a.hub_maj || [];
+      if (!l.length) { return ""; }
+      var h = l.map(function (x) {
+        var quoi = [x.programme && a("maj_programme", lg), x.recepteur && a("maj_recepteur", lg)].filter(Boolean).join(", ");
+        return ligne(a("maj_hub", lg), x.host + " · " + quoi) + (x.cle ? ligne(a("maj_cle", lg), x.cle) : "");
+      }).join("");
+      return S.card("hub", a("maj_t", lg), "", pile(para(a("maj_x", lg)) + "<div>" + h + "</div>" +
+        bascule({ id: "restoMaj", icone: "down", titre: a("maj_oui", lg), petit: a(V.maj ? "maj_oui_x" : "maj_non_x", lg), actif: V.maj })), "c12");
+    }
     function pied(lg) {
       var e = V.a.envoi, noir = "var(--ink)", t = e === "choix" ? a("pied_deux", lg) : e === "sans" ? texte(REFUS, "position_manquante", lg) : "";
       var b = S.btn(a("annuler", lg), "", "ghost", null, ' id="restoAnnuler"');
@@ -305,7 +332,7 @@ var VigieResto = (function () {
       var faire = function (l, g) { return (l || []).map(function (x) { return g(x, lg, plusieurs); }).filter(Boolean).map(function (x) { return ligne(x[0], x[1]); }).join(""); };
       var non = faire(r.non_repris, nonRepris);
       return S.inks(S.svgvars(S.pageHead(a("h1", lg), intro + (comp ? "" : " " + a("rien_completer", lg)), "") +
-        '<div class="g">' + S.card("check", a("repris", lg), "", faire(r.repris, repris), comp ? "c6" : "c12") + comp + (non ? S.card("list", a("non_repris", lg), "", non, "c12") : "") + "</div>" + pied(lg)));
+        '<div class="g">' + S.card("check", a("repris", lg), "", faire(r.repris, repris), comp ? "c6" : "c12") + comp + majHub(lg) + (non ? S.card("list", a("non_repris", lg), "", non, "c12") : "") + "</div>" + pied(lg)));
     }
 
     function chercher() {
@@ -325,6 +352,7 @@ var VigieResto = (function () {
       var c = { ports: V.ports, secrets: {}, casters: V.casters };
       Object.keys(V.secrets).forEach(function (id) { if (V.secrets[id]) { c.secrets[id] = V.secrets[id]; } });
       if (envoi !== undefined) { c.envoyer = envoi; }
+      if (envoi && (V.a.hub_maj || []).length) { c.hub_maj = V.maj; }
       occupe = true;
       envoyer("/appliquer", { file_b64: V.b64, apercu: V.a.apercu, choix: c }).then(function (r) {
         occupe = false; oublier(); o.rendre();
@@ -371,6 +399,7 @@ var VigieResto = (function () {
       main.querySelectorAll("[data-caster]").forEach(function (x) {
         x.addEventListener("click", function () { var id = x.getAttribute("data-caster"); V.casters[id] = !V.casters[id]; x.setAttribute("aria-pressed", V.casters[id] ? "true" : "false"); });
       });
+      lie("restoMaj", function () { V.maj = !V.maj; o.rendre(); });
       lie("restoChercher", chercher);
       lie("restoAnnuler", function () { oublier(); o.rendre(); window.scrollTo(0, 0); });
       lie("restoSeul", function () { restaurer(); });

@@ -38,7 +38,9 @@
         enCours: "Changement en cours…", fait: "Mot de passe de la page web changé.", court: "8 caractères au moins.",
         differents: "Les deux mots de passe ne sont pas les mêmes.",
         choisir: "Choisir", choisirPage: "Choisir le mot de passe de la station", aucun: "Aucun mot de passe",
-        codes: { current_password_refused: "Mot de passe de la page faux.", login_locked: "Trop d'essais. Attendez un peu, puis réessayez." }
+        codes: { current_password_refused: "Mot de passe de la page faux.", login_locked: "Trop d'essais. Attendez un peu, puis réessayez.",
+          setup_proof_required: "Retapez un mot de passe déjà enregistré dans la station.", setup_proof_refused: "Ce n'est aucun des mots de passe enregistrés dans la station." },
+        parMachine: "Si vous n'en connaissez aucun, choisissez le mot de passe sur la machine : « sudo rtkc-station --reset-password », ou avec Docker « docker exec -it <conteneur> rtkc-station --reset-password », puis « docker restart <conteneur> »."
       }
     },
     en: {
@@ -67,7 +69,9 @@
         enCours: "Changing…", fait: "Web page password changed.", court: "At least 8 characters.",
         differents: "The two passwords are not the same.",
         choisir: "Choose", choisirPage: "Choose the station password", aucun: "No password",
-        codes: { current_password_refused: "Wrong page password.", login_locked: "Too many attempts. Wait a little, then try again." }
+        codes: { current_password_refused: "Wrong page password.", login_locked: "Too many attempts. Wait a little, then try again.",
+          setup_proof_required: "Retype a password already saved in the station.", setup_proof_refused: "This is none of the passwords saved in the station." },
+        parMachine: "If you do not know any of them, choose the password on the machine: \"sudo rtkc-station --reset-password\", or with Docker \"docker exec -it <container> rtkc-station --reset-password\", then \"docker restart <container>\"."
       }
     }
   };
@@ -194,10 +198,12 @@
       '<div role="status" id="mdp-fait" style="font-size:13px;color:var(--ink2)">' + (fait ? esc(t.fait) : "") + "</div>";
     return S.card("lock", t.titre, "", corps, "c12").replace("<section ", '<section id="mots-de-passe" ');
   }
-  function changerPage(o, creation) {
-    var lg = o.langue(), t = T[lg].mdp;
+  function changerPage(o, login) {
+    var creation = login.setup_allowed;
+    var lg = o.langue(), t = T[lg].mdp, pr = creation ? Vigie.preuves(login, lg) : null;
     var champ = function (id, label, auto) { return S.field(label, "", { id: id, attr: ' type="password" autocomplete="' + auto + '"' }); };
-    var html = S.fenetreHtml(t.fPage, "<p>" + esc(t.fPageX) + '</p><div class="fg" style="margin-top:16px">' + (creation ? "" : champ("mdp-actuel", t.actuel, "current-password")) +
+    var html = S.fenetreHtml(t.fPage, "<p>" + esc(t.fPageX) + "</p>" + (pr ? '<p id="mdp-preuve-x">' + esc(pr.texte + (pr.saisie ? " " + t.parMachine : "")) + "</p>" + (pr.saisie ? "" : "<p>" + esc(t.parMachine) + "</p>") : "") +
+      '<div class="fg" style="margin-top:16px">' + (pr && pr.saisie ? champ("mdp-preuve", Vigie.preuveLibelle(lg), "off") : "") + (creation ? "" : champ("mdp-actuel", t.actuel, "current-password")) +
       champ("mdp-nouveau", t.nouveau, "new-password") + champ("mdp-encore", t.encore, "new-password") + '</div><div role="alert" id="mdp-msg" style="margin-top:12px;font-size:14px;color:var(--err)"></div>',
       S.annulerBtn(lg) + S.btn(t.bouton, "check", "solid", "var(--ink)", " data-ok"));
     S.ouvrir(o, html, function (dlg) {
@@ -205,7 +211,7 @@
       var val = function (id) { return dlg.querySelector("#" + id).value; };
       var dire = function (texte, id) {
         msg.textContent = texte;
-        ["mdp-actuel", "mdp-nouveau", "mdp-encore"].forEach(function (k) { var el = dlg.querySelector("#" + k); if (el) { el.toggleAttribute("aria-invalid", k === id); } });
+        ["mdp-preuve", "mdp-actuel", "mdp-nouveau", "mdp-encore"].forEach(function (k) { var el = dlg.querySelector("#" + k); if (el) { el.toggleAttribute("aria-invalid", k === id); } });
         if (id) { dlg.querySelector("#" + id).focus(); }
       };
       var partir = function () {
@@ -215,12 +221,11 @@
         if (p !== val("mdp-encore")) { dire(t.differents, "mdp-encore"); return; }
         envoi = true; dire(t.enCours);
         o.api(creation ? "/api/login/setup" : "/api/settings/apply", { methode: "POST",
-          corps: creation ? { password: p } : { change: { op: "ui_password_set", password: p, current: val("mdp-actuel") } } }).then(function () {
+          corps: creation ? Object.assign({ password: p }, pr && pr.saisie ? { proof: val("mdp-preuve") } : {}) : { change: { op: "ui_password_set", password: p, current: val("mdp-actuel") } } }).then(function () {
           fait = true; S.fermer(o);
         }, function (e) {
           envoi = false;
-          if (e && e.code === "login_required") { location.assign(o.connexion()); return; }
-          dire((e && t.codes[e.code]) || S.message(e), e && e.code === "current_password_refused" ? "mdp-actuel" : null);
+          dire((e && t.codes[e.code]) || S.message(e), e && e.code === "current_password_refused" ? "mdp-actuel" : e && pr && pr.saisie && /^setup_proof_/.test(e.code) ? "mdp-preuve" : null);
         });
       };
       ok.addEventListener("click", partir);
@@ -286,7 +291,10 @@
       fetch("/api/system/technical-report", { credentials: "same-origin", cache: "no-store", headers: { accept: "text/plain" } })
         .then(function (r) {
           if (!dlg.isConnected) { return; }
-          if (r.status === 401) { location.assign(o.connexion()); return; }
+          if (r.status === 401) {
+            Vigie.session().then(function (ok) { S.fermer(o, false); if (ok) { lireRapport(o, p); } });
+            return;
+          }
           if (!r.ok) { etat.textContent = r.status === 409 ? t.occupe : t.erreur; return; }
           return r.text();
         }).then(function (texte) {
@@ -337,7 +345,7 @@
     if (!b) { return; }
     b.addEventListener("click", function () {
       var l = (d.page && d.page.login) || {};
-      if (l.logged_in) { fait = false; changerPage(o, l.setup_allowed); } else { location.assign("/vigie/connexion.html?retour=" + encodeURIComponent("systeme.html#mots-de-passe")); }
+      if (l.logged_in) { fait = false; changerPage(o, l); } else { location.assign("/vigie/connexion.html?retour=" + encodeURIComponent("systeme.html#mots-de-passe")); }
     });
     var local = main.querySelector("#mdp-local");
     local.addEventListener("change", function () {

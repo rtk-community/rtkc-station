@@ -972,7 +972,7 @@ static void pairing_start(ctx_t *c, st_resp *out)
     bool pl_ok = !pl || pl->kind == SJ_ARR;
     for (size_t j = 0; pl_ok && pl && j < pl->a.n; j++) pl_ok = pl->a.v[j]->kind == SJ_STR;
     if (!pl_ok) data_refused(out, "pipelines: invalid type");
-    else if (known_fields(v, OK, 6, out) && !need_login(c, out)) {
+    else if (known_fields(v, OK, 6, out) && !need_session(c, out)) {
         if (!ge_sv_trim(ge_sv_of(b[0].s, b[0].sn)).n)
             err(out, 422, "hub_address_missing", "adresse du hub manquante", false);
         else pair_begin(c, out, v, b);
@@ -1082,7 +1082,7 @@ static void webui_open(ctx_t *c, st_resp *out)
     bool ok = !mv || mv->kind == SJ_NULL || (mv->kind == SJ_U64 && sj_as_u64(mv, &minutes));
     if (!ok) {
         data_refused(out, "minutes: invalid type");
-    } else if (!need_login(c, out)) {
+    } else if (!need_session(c, out)) {
         if (!c->a->base) {
             err(out, 503, "unavailable", "boucle absente", true);
         } else {

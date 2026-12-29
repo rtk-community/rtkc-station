@@ -687,6 +687,7 @@
     actionStation = "envoi";
     o.rendre();
     try {
+      if (remplacer && cible.regler && !(await Vigie.session())) { actionStation = null; o.rendre(); return; }
       var r = await Promise.all([o.api("/api/vigie"), o.api("/api/status"), o.api("/api/settings")]);
       var p = cherche(r[2].pipelines, cible.pipeline);
       if (actionStation !== "envoi") return;
@@ -953,13 +954,23 @@
     }
     return e;
   }
+  // Régler un récepteur demande la session, avant toute autre étape. Renoncer laisse l'Accueil comme avant.
+  async function sessionRx(c, o, avant) {
+    var ok = await Vigie.session();
+    if (ok || c.abandon) return ok && !c.abandon;
+    if (!avant || avant === "relance") reglageRx = null;
+    else c.etape = avant;
+    return false;
+  }
   async function configurer(c, o, retour, login) {
+    var avant = c.etape;
     c.occupe = true;
     c.etape = retour ? "retour" : "envoi";
     c.retour = retour;
     o.rendre();
     var token, reponse, confie = false;
     try {
+      if (!(await sessionRx(c, o, avant))) return;
       var cible = await verifierEntree(c, o);
       if (!cible) return;
       if (!retour && c.enregistrer && !(cible.mesures && cible.attente)) { echecRx(c, "changed"); return; }
@@ -1019,9 +1030,11 @@
   }
 
   async function ajouter(c, o) {
+    var avant = c.etape;
     c.etape = "ajout";
     o.rendre();
     try {
+      if (c.regler && !(await sessionRx(c, o, avant))) return;
       var etat = await Promise.all([o.api("/api/vigie"), o.api("/api/status")]);
       var vg = etat[0], st = etat[1];
       var x = vg && appareils(vg).find(function (x) { return x.path === c.path; });
@@ -1905,7 +1918,6 @@
       var c = reglageRx;
       if (c && c.etape === "relance") {
         if (regler) {
-          c.etape = "envoi";
           Promise.resolve().then(function () { if (!c.abandon && reglageRx === c) configurer(c, o, false); });
         } else {
           reglageRx = null;

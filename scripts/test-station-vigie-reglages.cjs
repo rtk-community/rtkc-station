@@ -575,6 +575,17 @@ async function canauxMasques(nav, st) {
     const mail = await soumettre('[data-form="canaux"] [data-f="email_user"]', 'a@essai.invalid', true);
     eq([mail.email_user, mail.keep_email_user, mail.email_to], [null, undefined, c.email_to],
       'Station : retrait du compte SMTP seul sans session');
+    // Adresses masquées dans les deux cartes : gardées telles quelles, ou retirées une à une.
+    for (const k of ['email_to', 'email_from']) delete c[k];
+    Object.assign(c, { ntfy_masked: true, webhook_masked: true, email_to_masked: true, email_from_masked: true, email_user_masked: true });
+    const gardes = ch => ['ntfy', 'webhook', 'email_to', 'email_from', 'email_user'].filter(k => ch['keep_' + k]);
+    const silence = await soumettre('[data-k="n:quiet_s"]', '50', false);
+    eq([gardes(silence), silence.ntfy, silence.webhook, silence.email_to], [['ntfy', 'webhook', 'email_to', 'email_from', 'email_user'], null, null, null],
+      'Station : adresses masquées gardées après modification du délai');
+    const sujet = await soumettre('[data-k="n:ntfy"]', 'https://ntfy.invalid/x', true);
+    eq([gardes(sujet), sujet.ntfy], [['webhook', 'email_to', 'email_from', 'email_user'], null], 'Station : retrait du sujet ntfy seul sans session');
+    const crochet = await soumettre('[data-form="canaux"] [data-f="webhook"]', 'https://hook.invalid/x', false);
+    eq([crochet.webhook, crochet.keep_webhook, crochet.keep_email_to], ['https://hook.invalid/x', undefined, true], 'Station : nouveau webhook saisi sans session');
     await sansFaute(pr, 'Alertes locales');
   } finally { await pr.ctx.close(); }
 }

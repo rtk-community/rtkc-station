@@ -85,11 +85,24 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     const ag = await lire('/api/agents');
     for (const x of ag.agents) ok(txtBilan.includes(x.name), 'bilan, ajouts : agent « ' + x.name + ' »');
 
-    await require('./vigie-proteger.cjs')(ctx, base, MDP);
+    const proteger = require('./vigie-proteger.cjs');
     // ---- « Relancer le bilan » sans mot de passe : refusé, la page le dit.
+    const fin = await proteger.sansSession(pr, base, '**/api/diagnostics/run');
     await fr.locator('main [data-relancer]').click();
+    // La fenêtre du mot de passe s'ouvre d'abord ; refermée, le refus reste écrit.
+    await pr.locator('#sm-mdp1').waitFor({ timeout: 10000 });
+    ok(true, 'relancer sans mot de passe : la fenêtre du mot de passe s\'ouvre');
+    await pr.keyboard.press('Escape');
+    await pr.locator('#sm-mdp1').waitFor({ state: 'detached' });
     await fr.locator('main [data-relancer] + span[role=alert]').waitFor({ timeout: 10000 });
     ok(true, 'relancer sans mot de passe : refus affiché (' + (await fr.locator('main [data-relancer] + span[role=alert]').innerText()).trim() + ')');
+    await fin();
+    // ---- Accès protégé, sans session : la page mène à la connexion.
+    await proteger(ctx, base, MDP);
+    await pr.goto(base + '/vigie/diagnostics.html');
+    await pr.waitForURL('**/vigie/connexion.html?retour=diagnostics.html');
+    ok((await pr.request.get(base + '/api/diagnostics/report.txt')).status() === 401, 'sans session : rapport de diagnostic refusé');
+    ok((await pr.request.post(base + '/api/login', { data: { password: MDP } })).ok(), 'connexion à la Station d’essai');
 
     // ---- Récepteurs
     await ouvrir('diagnostics-recepteurs.html');
@@ -185,9 +198,7 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     // ---- Journal des accès : sans session, puis réglage coupé, puis activé.
     await ouvrir('diagnostics-acces.html');
     ok((await fr.locator('main').innerText()).includes('Désactivé : journal des accès'), 'accès : réglage coupé par défaut (RGPD), la page le dit');
-    let s = await pr.request.post(base + '/api/login', { data: { password: MDP } });
-    ok(s.ok(), 'connexion à la Station d’essai');
-    s = await pr.request.post(base + '/api/vigie/settings', { data: { journal_acces: true } });
+    let s = await pr.request.post(base + '/api/vigie/settings', { data: { journal_acces: true } });
     ok(s.ok(), 'accès : réglage activé (Station d\'essai)');
     const refus = await pr.request.post(base + '/api/login', { data: { password: 'pas-le-bon' } });
     eq((await refus.json()).code, 'login_refused', 'accès : mauvais mot de passe refusé (' + refus.status() + ')');
@@ -205,6 +216,12 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     await ctx2.route('**/*', (r) => (new URL(r.request().url()).hostname === '127.0.0.1' ? r.continue() : r.abort()));
     const p2 = await ctx2.newPage();
     await require("./vigie-ouvrir.cjs")(p2);
+    await p2.goto(base + '/vigie/diagnostics-acces.html');
+    await p2.waitForURL('**/vigie/connexion.html?retour=diagnostics-acces.html');
+    ok(!(await p2.locator('body').innerText()).includes('127.0.0.1'), 'accès sans session : la page mène à la connexion');
+    // Session perdue pendant que la page lit le journal : elle le dit.
+    ok((await ctx2.request.post(base + '/api/login', { data: { password: MDP } })).ok(), 'connexion du second navigateur');
+    await proteger.sansSession(p2, base, '**/api/vigie/access?*');
     await p2.goto(base + '/vigie/diagnostics-acces.html');
     await p2.locator('[data-lang="fr"] main a.va').waitFor();
     eq((await p2.locator('[data-lang="fr"] main a.va').innerText()).trim(), 'Se connecter', 'accès sans session : mot de passe demandé, aucune adresse montrée');
