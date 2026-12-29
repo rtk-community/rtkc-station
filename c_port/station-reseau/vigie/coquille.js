@@ -125,7 +125,7 @@ var Vigie = (function () {
           return new Promise(function () { /* la page s'en va */ });
         }
         if (!r.ok) {
-          var err = new Error(j && j.code === "disk_silent" && langue() === "en" ? "the recordings disk has stopped responding" : (j && j.error) || ("HTTP " + r.status));
+          var err = new Error(j && j.code === "disk_silent" && langue() === "en" ? "the recordings disk has stopped responding" + (/suppression/.test(j.error) ? ": the requested deletion may still take place once it is back" : "") : (j && j.error) || ("HTTP " + r.status));
           err.statut = r.status; err.code = j && j.code; err.corps = j;
           throw err;
         }

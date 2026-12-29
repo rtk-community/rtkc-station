@@ -165,9 +165,9 @@ class Muet(arret_cas.Cas):
         self.verifier(len(attendues) >= 5 and not absentes and len(set(ici)) == len(ici),
                       f'{quoi} : {len(ici)} époques, {len(absentes)} absente(s) sur {len(attendues)}')
 
-    def dit(self, k=0):
-        """Le blocage est dit : état, et liste des alertes."""
-        self.attendre('blocage dit', lambda: self.sortir(k).get('disk_silent') is True, 20)
+    def dit(self, k=0, delai=20):
+        """Le blocage est dit par l'état."""
+        self.attendre('blocage dit', lambda: self.sortir(k).get('disk_silent') is True, delai)
         s = self.sortir(k)
         self.verifier(s['state'] == 'error' and 'ne répond plus' in (s['last_error'] or ''),
                       f'blocage dit après {time.time() - self.blocages[-1][0]:.0f} s : {s["last_error"]}')
@@ -378,7 +378,7 @@ class Muet(arret_cas.Cas):
             return self.fichiers(f'rinex/{jour}/.*tmp*') + self.fichiers(f'rinex/{jour}/.*part*') + self.fichiers(f'rinex/{jour}/*_MO.rnx*')
         self.attendre('publication en cours', en_cours, 40)
         self.bloquer()
-        self.dit()
+        self.dit(delai=60)  # le calcul du fichier avance d'abord sans toucher au disque
         time.sleep(max(0, self.blocages[0][0] + BLOCAGE - time.time()))
         self.debloquer()
         self.revenu()
@@ -474,7 +474,7 @@ class Muet(arret_cas.Cas):
                     ('/api/records/delete', {'pipeline': 'base', 'index': 0, 'path': '20260101'}),
                     ('/api/records/purge', {'older_than_days': 30, 'preview': True}),
                     ('/api/records/purge', {'older_than_days': 30, 'confirm': True})]
-        for tour, borne in ((1, 8), (2, 1)):
+        for tour, borne in ((1, 13), (2, 1)):  # quatre fils à la fois : deux attentes de 5 s au plus
             vues = [None] * len(demandes)
             def une(k):
                 vues[k] = self.demander(*demandes[k])

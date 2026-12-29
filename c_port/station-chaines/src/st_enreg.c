@@ -47,8 +47,9 @@ struct st_enreg {
     bool rinex;
     pthread_t th;
     struct event_base *base;
-    int reveil[2];
+    int reveil[2], dit[2];
     struct event *lu, *tic, *fini_ev;
+    struct event *dit_ev; /* dans la boucle principale */
     _Atomic int64_t vie;
     atomic_bool fini;
 
@@ -82,6 +83,13 @@ struct st_enreg {
     const st_station_rewrite *voisine;
     bool presse; /* arrêt écourté par une reprise : la file attend la tâche suivante */
 };
+
+static void reveiller(int tube)
+{
+    ssize_t w;
+    do w = write(tube, "x", 1); /* plein : l'autre fil a déjà de quoi se réveiller */
+    while (w < 0 && errno == EINTR);
+}
 
 /* ---- Fil : place --------------------------------------------------------------------------- */
 
@@ -453,6 +461,8 @@ static void copier(st_enreg_etat *a, const st_enreg_etat *b)
     copie(&a->rinex.last_failure.message, b->rinex.last_failure.message);
 }
 
+static bool autre(const char *a, const char *b) { return a != b && (!a || !b || strcmp(a, b) != 0); }
+
 static void publier(st_enreg *e)
 {
     st_enreg_etat x = {.etat = e->etat, .erreur = e->erreur, .octets = e->n_octets, .trames = e->n_trames,
@@ -467,9 +477,13 @@ static void publier(st_enreg *e)
     pthread_mutex_lock(&e->v);
     x.perdues = e->perdues;
     x.arrete = x.arrete && e->faites == e->demandes;
+    const st_enreg_etat *p = &e->pub;
+    const bool change = x.arrete != p->arrete || autre(x.etat, p->etat) || autre(x.erreur, p->erreur) || autre(x.stopping, p->stopping) ||
+                        autre(x.rinex.state, p->rinex.state) || autre(x.rinex.last_error, p->rinex.last_error);
     copier(&e->pub, &x);
     pthread_cond_broadcast(&e->c);
     pthread_mutex_unlock(&e->v);
+    if (change) reveiller(e->dit[1]);
 }
 
 static void *fil(void *arg)
@@ -502,11 +516,13 @@ static void *fil(void *arg)
 
 /* ---- Boucle principale ---------------------------------------------------------------------- */
 
-static void reveiller(st_enreg *e)
+static void dit_cb(evutil_socket_t fd, short what, void *arg)
 {
-    ssize_t w;
-    do w = write(e->reveil[1], "x", 1); /* plein : le fil a déjà de quoi se réveiller */
-    while (w < 0 && errno == EINTR);
+    (void)what;
+    st_enreg *e = arg;
+    uint8_t b[64];
+    while (read((int)fd, b, sizeof b) == (ssize_t)sizeof b) {}
+    e->o.change(e->o.arg);
 }
 
 /* Sous le verrou. */
@@ -563,7 +579,7 @@ void st_enreg_trame(st_enreg *e, const uint8_t *p, size_t n, const st_station_re
     }
     const bool premier = ok && e->qn == 1;
     pthread_mutex_unlock(&e->v);
-    if (premier) reveiller(e);
+    if (premier) reveiller(e->reveil[1]);
 }
 
 void st_enreg_marche(st_enreg *e, bool oui, uint64_t tour)
@@ -574,7 +590,7 @@ void st_enreg_marche(st_enreg *e, bool oui, uint64_t tour)
         e->demandes++;
     }
     pthread_mutex_unlock(&e->v);
-    reveiller(e);
+    reveiller(e->reveil[1]);
 }
 
 void st_enreg_place(st_enreg *e, uint64_t tour, bool retard)
@@ -583,7 +599,7 @@ void st_enreg_place(st_enreg *e, uint64_t tour, bool retard)
     e->tour = tour;
     e->retard = retard;
     pthread_mutex_unlock(&e->v);
-    reveiller(e);
+    reveiller(e->reveil[1]);
 }
 
 void st_enreg_reessayer(st_enreg *e)
@@ -591,7 +607,7 @@ void st_enreg_reessayer(st_enreg *e)
     pthread_mutex_lock(&e->v);
     e->reessayer = true;
     pthread_mutex_unlock(&e->v);
-    reveiller(e);
+    reveiller(e->reveil[1]);
 }
 
 void st_enreg_lire(st_enreg *e, st_enreg_etat *x)
@@ -625,7 +641,7 @@ void st_enreg_finir(st_enreg *e)
     pthread_mutex_lock(&e->v);
     e->finir = true;
     pthread_mutex_unlock(&e->v);
-    reveiller(e);
+    reveiller(e->reveil[1]);
 }
 
 bool st_enreg_fini(const st_enreg *e) { return atomic_load(&e->fini); }
@@ -644,9 +660,12 @@ static void liberer(st_enreg *e)
     if (e->lu) event_free(e->lu);
     if (e->tic) event_free(e->tic);
     if (e->fini_ev) event_free(e->fini_ev);
+    if (e->dit_ev) event_free(e->dit_ev);
     if (e->base) event_base_free(e->base);
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < 2; k++) {
         if (e->reveil[k] >= 0) close(e->reveil[k]);
+        if (e->dit[k] >= 0) close(e->dit[k]);
+    }
     st_enreg_etat_free(&e->pub);
     st_rinex_status_free(&e->rst);
     free(e->erreur);
@@ -670,7 +689,7 @@ st_enreg *st_enreg_new(const st_enreg_opts *o)
     st_enreg *e = calloc(1, sizeof *e);
     if (!e) return nullptr;
     *e = (st_enreg){.o = *o, .id = o->chaine->id ? o->chaine->id : "", .rinex = o->sortie->kind == ST_OUT_RINEX,
-                    .reveil = {-1, -1}, .voulu = o->marche, .arrete = !o->marche, .requis = 1, .fd = -1,
+                    .reveil = {-1, -1}, .dit = {-1, -1}, .voulu = o->marche, .arrete = !o->marche, .requis = 1, .fd = -1,
                     .depuis = st_mono_ms(), .etat = "waiting_data"};
     e->rst.state = "waiting_data";
     atomic_init(&e->vie, e->depuis);
@@ -680,18 +699,21 @@ st_enreg *st_enreg_new(const st_enreg_opts *o)
     e->o.label = st_strdup(o->label ? o->label : "");
     e->o.dir = st_strdup(o->dir);
     e->o.rclone = o->rclone ? st_strdup(o->rclone) : nullptr;
-    bool ok = e->o.label && e->o.dir && (!o->rclone || e->o.rclone) && pipe(e->reveil) == 0;
+    bool ok = e->o.label && e->o.dir && (!o->rclone || e->o.rclone) && pipe(e->reveil) == 0 && pipe(e->dit) == 0;
     for (int k = 0; ok && k < 2; k++) {
         (void)fcntl(e->reveil[k], F_SETFD, FD_CLOEXEC);
         (void)fcntl(e->reveil[k], F_SETFL, O_NONBLOCK);
+        (void)fcntl(e->dit[k], F_SETFD, FD_CLOEXEC);
+        (void)fcntl(e->dit[k], F_SETFL, O_NONBLOCK);
     }
     e->base = ok ? event_base_new() : nullptr;
     if (e->base) {
         e->lu = event_new(e->base, e->reveil[0], EV_READ | EV_PERSIST, lu_cb, e);
         e->tic = event_new(e->base, -1, EV_PERSIST, tic_cb, e);
         e->fini_ev = event_new(e->base, -1, 0, fini_cb, e);
+        e->dit_ev = event_new(o->boucle, e->dit[0], EV_READ | EV_PERSIST, dit_cb, e);
     }
-    ok = e->lu && e->tic && e->fini_ev && event_add(e->lu, nullptr) == 0 && event_add(e->tic, &(struct timeval){1, 0}) == 0;
+    ok = e->lu && e->tic && e->fini_ev && e->dit_ev && event_add(e->dit_ev, nullptr) == 0 && event_add(e->lu, nullptr) == 0 && event_add(e->tic, &(struct timeval){1, 0}) == 0;
     if (ok) publier(e);
     /* Les signaux sont à la boucle principale. */
     sigset_t tous, avant;

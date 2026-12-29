@@ -24,6 +24,7 @@
 #define ST_ENREG_MUET_MS 10000 /* sans signe de vie : le disque ne répond plus */
 #define ST_ENREG_PLACE_MS 15000
 
+struct event_base;
 typedef struct st_enreg st_enreg;
 typedef struct {
     const st_output *sortie;   /* lue tant que le fil vit : `enabled` excepté */
@@ -32,6 +33,9 @@ typedef struct {
     const char *label, *dir, *rclone; /* recopiés */
     st_place *place;                  /* vit plus longtemps que le fil */
     bool marche;                      /* faux : arrêté, seuls les tampons restés sont publiés */
+    struct event_base *boucle;        /* `change(arg)` y est appelé dès que l'état dit autre chose */
+    void (*change)(void *arg);
+    void *arg;
 } st_enreg_opts;
 
 typedef struct {

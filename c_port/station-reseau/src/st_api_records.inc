@@ -17,6 +17,7 @@ struct st_disque {
     void (*travail)(st_disque *); /* dans le fil */
     void (*note)(st_disque *);    /* dans la boucle, une fois le travail fini, client parti ou non ; nullptr : rien */
     bool controle;                /* un seul à la fois : des dizaines de Mo en mémoire */
+    bool efface;                  /* supprime des fichiers */
     bool apercu, tete, complet;   /* purge : aperçu ; fichier : HEAD, quatre téléchargements déjà en cours */
     char *pipeline, *rel;
     size_t index;
@@ -113,7 +114,9 @@ static void disque_repond(st_disque *j, st_resp *r)
 static void disque_refus(st_disque *j)
 {
     st_resp r = {0};
-    err(&r, 503, "disk_silent", "le disque des enregistrements ne répond plus", true);
+    err(&r, 503, "disk_silent",
+        j->efface && j->lance ? "le disque des enregistrements ne répond plus : la suppression demandée peut encore se faire à son retour"
+                              : "le disque des enregistrements ne répond plus", true);
     disque_repond(j, &r);
 }
 
@@ -649,7 +652,8 @@ static void records_delete(ctx_t *c, st_resp *out)
     if (!need_login(c, out)) {
         char *p = st_strndup(b[0].s, b[0].sn), *r = st_strndup(b[2].s, b[2].sn);
         if (p && r) {
-            (void)disque_demande_de(c, out, supprime_travail, p, (size_t)b[1].u, r);
+            st_disque *j = disque_demande_de(c, out, supprime_travail, p, (size_t)b[1].u, r);
+            if (j) j->efface = true;
         } else {
             free(p);
             free(r);

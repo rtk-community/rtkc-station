@@ -462,6 +462,7 @@ static void records_purge(ctx_t *c, st_resp *out)
     st_disque *j = disque_demande(c, out, purge_travail);
     if (!j) return;
     j->n = days;
+    j->efface = true;
     j->note = purge_note;
 }
 

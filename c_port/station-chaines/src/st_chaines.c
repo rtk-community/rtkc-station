@@ -2623,12 +2623,15 @@ static void enreg_maj(out_rt *o)
     o->last_obs_mono = x->observe_ms;
 }
 
+static void enreg_change(void *arg) { enreg_maj(arg); }
+
 static void enreg_start(out_rt *o)
 {
     st_chaines *c = o->pr->c;
     if (!o->dir) o->dir = abs_path(c->dir, o->o->dir);
     const st_enreg_opts opts = {.sortie = o->o, .chaine = o->pr->p, .index = o->idx, .label = o->st->label, .dir = o->dir,
-                                .rclone = c->opts.rclone, .place = c->place, .marche = st_output_enabled(o->o)};
+                                .rclone = c->opts.rclone, .place = c->place, .marche = st_output_enabled(o->o),
+                                .boucle = c->base, .change = enreg_change, .arg = o};
     o->enr = o->dir ? st_enreg_new(&opts) : nullptr;
     if (!o->enr) {
         o->st->state = "error";
