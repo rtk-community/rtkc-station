@@ -9,7 +9,8 @@ faux_recepteur.c, flux RTCM simulé) et une sortie « caster local » par récep
    pour octet, avec son type, « nosniff », sa durée de garde et, pour les pages, la politique de
    sécurité Vigie ; /vigie et /vigie/ mènent à l'accueil ; tout autre nom → 404 ; écriture → 405 ;
    sans mot de passe (la page Vigie de connexion le demande quand il le faut) ; aucune page ne mène à
-   l'ancienne interface hors des pages en attente (tools/vigie_liens_anciens.py).
+   l'ancienne interface hors des pages en attente (tools/vigie_liens_anciens.py). Vraies requêtes HTTP sur
+   la compression : gzip, en-têtes répétés, 304, 406, longueur annoncée par HEAD.
 2. GET /api/vigie (max_receivers, installed_ms, plus de champ « mode ») et GET /api/vigie/24h ; POST
    /api/outputs/reconnect (bouton « Relancer la liaison »).
 3. La page Accueil dans Chromium (scripts/test-station-vigie-accueil.cjs), politique de sécurité en
@@ -27,6 +28,7 @@ Usage : essai_vigie_station.py --station BIN --faux-recepteur BIN [--maquettes D
 Lancé par « make essai-vigie-station » (et « make essai-vigie-station-maquettes MAQUETTES=… »).
 """
 import argparse
+import gzip
 import json
 import os
 import shutil
@@ -201,6 +203,59 @@ def fichiers_servis(st, gen_pages):
         ok(s == 405, f'{m} /vigie/accueil.html : refusé (405)')
 
 
+def brute(st, methode, chemin, *lignes):
+    """Une requête écrite telle quelle (un en-tête peut y figurer sur plusieurs lignes) ; rend le statut, les
+    en-têtes et tous les octets reçus après eux, jusqu'à la fermeture par la Station."""
+    texte = '\r\n'.join([f'{methode} {chemin} HTTP/1.1', f'Host: 127.0.0.1:{st.port}', 'Connection: close', *lignes, '', ''])
+    with socket.create_connection(('127.0.0.1', st.port), 20) as s:
+        s.sendall(texte.encode('ascii'))
+        recu = b''.join(iter(lambda: s.recv(65536), b''))
+    tete, corps = recu.split(b'\r\n\r\n', 1)
+    premiere, *reste = tete.decode('latin-1').split('\r\n')
+    return int(premiere.split()[1]), {k.lower(): v.strip() for k, v in (x.split(':', 1) for x in reste)}, corps
+
+
+def compression(st):
+    """Pages, scripts et polices : la forme compressée ou d'origine selon la demande, sur de vraies requêtes."""
+    for nom, source in (('accueil.html', ICI / 'vigie' / 'accueil.html'), ('coquille.js', ICI / 'vigie' / 'coquille.js'),
+                        (f'polices/{POLICES[1]}', CPORT / 'vigie' / 'polices' / POLICES[1])):
+        chemin, origine = f'/vigie/{nom}', source.read_bytes()
+
+        def demande(methode, *lignes):
+            s, h, b = brute(st, methode, chemin, *lignes)
+            ok(h.get('vary') == 'Accept-Encoding', f'{nom}, {methode} {list(lignes)} : Vary dit de quoi dépend la réponse')
+            return s, h, b
+
+        s, h, b = demande('GET')
+        etiquette = h.get('etag')
+        ok(s == 200 and b == origine and 'content-encoding' not in h and h.get('content-length') == str(len(origine)) and etiquette,
+           f'{nom} : sans Accept-Encoding, le fichier d\'origine')
+        s, h, gz = demande('GET', 'Accept-Encoding: gzip, deflate, br')
+        etiquette_gz = h.get('etag')
+        ok(s == 200 and h.get('content-encoding') == 'gzip' and len(gz) < len(origine) and gzip.decompress(gz) == origine and
+           h.get('content-length') == str(len(gz)), f'{nom} : gzip accepté, {len(gz)} octets au lieu de {len(origine)}, même contenu')
+        ok(etiquette_gz and etiquette_gz != etiquette, f'{nom} : une étiquette ETag par forme')
+        s, h, b = demande('GET', 'Accept-Encoding: br', 'Accept-Encoding: gzip')
+        ok(s == 200 and h.get('content-encoding') == 'gzip' and b == gz, f'{nom} : gzip sur la seconde ligne Accept-Encoding, compris')
+        s, h, b = demande('GET', 'Accept-Encoding: gzip;q=0', 'Accept-Encoding: br')
+        ok(s == 200 and 'content-encoding' not in h and b == origine, f'{nom} : gzip refusé, le fichier d\'origine')
+        for lignes in (('Accept-Encoding: gzip;q=0, identity;q=0',), ('Accept-Encoding: gzip;q=0', 'Accept-Encoding: identity;q=0')):
+            s, h, b = demande('GET', *lignes)
+            ok(s == 406 and b == b'' and 'content-encoding' not in h and 'etag' not in h, f'{nom} : aucune forme acceptée ({len(lignes)} ligne(s)), 406')
+        for methode in ('GET', 'HEAD'):
+            for quoi, code, etag in (('origine', 'identity', etiquette), ('gzip', 'gzip', etiquette_gz)):
+                s, h, b = demande(methode, f'Accept-Encoding: {code}', f'If-None-Match: {etag}')
+                ok(s == 304 and b == b'' and h.get('etag') == etag and 'content-length' not in h, f'{nom} : {methode}, déjà en mémoire ({quoi}), 304 sans corps')
+        s, h, b = demande('GET', 'Accept-Encoding: gzip', 'If-None-Match: "autre"', f'If-None-Match: {etiquette_gz}')
+        ok(s == 304 and b == b'', f'{nom} : étiquette sur la seconde ligne If-None-Match, 304')
+        s, h, b = demande('GET', 'Accept-Encoding: gzip', f'If-None-Match: {etiquette}')
+        ok(s == 200 and b == gz, f'{nom} : l\'étiquette de l\'autre forme ne donne pas de 304')
+        for quoi, code, taille in (('origine', 'identity', len(origine)), ('gzip', 'gzip', len(gz))):
+            s, h, b = demande('HEAD', f'Accept-Encoding: {code}')
+            ok(s == 200 and b == b'' and h.get('content-length') == str(taille) and h.get('content-encoding') == (code if code == 'gzip' else None),
+               f'{nom} : HEAD annonce la longueur de GET ({quoi}, {taille} octets), sans corps')
+
+
 def ancien_nom_du_hub(binaire):
     """Une Station existante garde tout (décision du 17/12/2026, « tout renommer, anciens noms acceptés ») :
     station.toml écrit avant le renommage, sortie du hub nommée « Hub de RTK Community » (écrite par l'ancien
@@ -369,6 +424,7 @@ def main():
         st = Station(o.station, o.faux_recepteur, ['toit', 'mat'])
         try:
             fichiers_servis(st, o.pages)
+            compression(st)
             api(st, 2)
             navigateur(st, lambda diagnostics=False: Station(o.station, o.faux_recepteur, ['toit', 'mat'], diagnostics=diagnostics),
                        lambda: Station(o.station, o.faux_recepteur, ['toit', 'mat'], muette=True))

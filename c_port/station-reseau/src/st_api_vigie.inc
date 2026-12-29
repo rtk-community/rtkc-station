@@ -863,8 +863,8 @@ static size_t reglages_secrets_effaces(const char *config_path)
 
 /* `POST /api/vigie/reset` {"confirm": true} : réglages d'usine (nom « Ma base », accès à la page
  * gardé, premier récepteur gardé), secrets effacés (mot de passe de la page, liaison au hub,
- * mots de passe des sorties), vigie.json effacé ; enregistrements et historiques gardés ; une copie
- * de l'ancien station.toml reste dans la liste des copies. */
+ * mots de passe des sorties), vigie.json et vigie-ajouts.json effacés ; enregistrements et historiques
+ * gardés ; une copie de l'ancien station.toml reste dans la liste des copies. */
 static void reglages_reset(ctx_t *c, st_resp *out)
 {
     if (need_login(c, out) || reglage_en_cours(c, out)) return;
@@ -893,6 +893,11 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         ge_ds_cat(&vp, ST_VIGIE_FILE);
         bool vj = !vp.oom && unlink(vp.s) == 0;
         vp.len -= strlen(ST_VIGIE_FILE);
+        ge_ds_cat(&vp, ST_VIGIE_AJOUTS);
+        if (!vp.oom) {
+            (void)unlink(vp.s);
+            vp.len -= strlen(ST_VIGIE_AJOUTS);
+        }
         ge_ds_cat(&vp, "acces-local.json");
         if (!vp.oom) {
             (void)unlink(vp.s);

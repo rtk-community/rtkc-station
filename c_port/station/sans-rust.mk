@@ -102,7 +102,7 @@ armv7-station-c:
 	@test -f "$(ARMV7_RACINE)/usr/lib/libevent_core.a" || { echo "ARMV7_RACINE : racine Alpine armv7 (station-paquet/construire.sh armv7)"; exit 1; }
 	@command -v qemu-arm >/dev/null || { echo "qemu-arm absent (paquet qemu-user)"; exit 1; }
 	$(MAKE) -s BUILD=$(STC_BUILD)/armv7 CC="clang-18 --target=armv7-alpine-linux-musleabihf --sysroot=$(abspath $(ARMV7_RACINE))" \
-	  LDFLAGS="-static -fuse-ld=lld" STC_LANCE=qemu-arm STC_PREFIXE=qemu-arm station-c-un
+	  CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" STC_LANCE=qemu-arm STC_PREFIXE=qemu-arm station-c-un
 
 ifeq ($(ST_RUST_LA),)
 normes-station: normes-station-c

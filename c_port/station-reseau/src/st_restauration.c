@@ -2018,7 +2018,7 @@ void st_resto_reprise(const char *config_path)
         const sj *v = sj_get(o, "vigie"), *q = sj_get(o, "osnma");
         st_vigie_settings vs;
         st_osnma_settings os;
-        if (!st_vigie_settings_load(base.s, &vs, &e)) st_vigie_settings_default(&vs);
+        (void)st_vigie_settings_load(base.s, &vs, &e); /* `vs` porte tout ce qui est lisible */
         if (!st_osnma_settings_load(base.s, &os, &e)) st_osnma_settings_default(&os);
         if (v && st_vigie_settings_patch(&vs, v, &e)) fait = st_vigie_settings_save(base.s, &vs) && fait;
         etape();

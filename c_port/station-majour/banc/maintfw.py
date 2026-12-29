@@ -99,7 +99,8 @@ def masquer(s, subs):
     for a, b in subs:
         if a.isdigit():
             # port entier seulement, jamais un morceau d'un nombre plus long (garde des chiffres des deux côtés)
-            s = re.sub(r'(?<![0-9])(?<![0-9]\.)' + a + r'(?![0-9])(?!\.[0-9])', b, s)
+            # ni d'un mot (empreinte SHA-256 du journal : « …c28380b… »)
+            s = re.sub(r'(?<![0-9A-Za-z_])(?<![0-9]\.)' + a + r'(?![0-9A-Za-z_])(?!\.[0-9])', b, s)
         else:
             s = s.replace(a, b)
     s = DATE.sub('<date>', s)
@@ -122,8 +123,9 @@ class Station:
         for k in ('STATION_ALLOWED_HOSTS', 'NOTIFY_SOCKET', 'WATCHDOG_USEC'):
             env.pop(k, None)
         self.log = open(os.path.join(self.dir, 'station.log'), 'w')
-        self.proc = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(self.dir, 'station.toml')], env=env,
-                                     stdout=self.log, stderr=self.log, cwd=self.dir)
+        with M['LANCEMENT']:
+            self.proc = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(self.dir, 'station.toml')], env=env,
+                                         stdout=self.log, stderr=self.log, cwd=self.dir)
         fin = time.time() + 60
         while time.time() < fin:
             try:
@@ -286,9 +288,13 @@ def essai_port_entier():
     d'un nombre plus long (port 44073 tiré dans la CI de #315, au milieu de 18446744073709551615 dans
     la réponse « sortie … inconnue » de la Station C : faux écart)."""
     comparer('masquer : port 44073 dans 18446744073709551615', 'sortie 18446744073709551615 inconnue, 127.0.0.1:<port>', masquer('sortie 18446744073709551615 inconnue, 127.0.0.1:44073', [('/tmp/sd-x', '<dir>'), ('44073', '<port>')]))
+    empreinte = '"sha256":"f969dfad9215ca9e81ed57a98c28380b8052aca65df0a0c4b2b84042727c60d5"'
+    comparer('masquer : port 28380 dans une empreinte SHA-256', empreinte + ',"device":"tcp:127.0.0.1:<port>"',
+             masquer(empreinte + ',"device":"tcp:127.0.0.1:28380"', [('28380', '<port>')]))
 
 
 def main():
+    M['compter_fils_perdus'](COMPTE, VERROU)
     essai_port_entier()
     os.makedirs(RACINE)
     sept = lambda: Sept({'new_firmware': '4.15.0'}, SUF)
