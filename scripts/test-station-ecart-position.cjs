@@ -32,6 +32,9 @@ run(Object.keys(cas).map(n=>[n,cas[n].avis||[]]),(api,nom,lg)=>{
    const alerte=scope.locator("section.p").filter({hasText:lg==="fr"?"Journal récent":"Recent log"});
    assert(!/Aucune alerte en cours|No active alerts/.test(await alerte.innerText()),nom);
   }
+  // La cloche compte l'écart et le saut.
+  const cloche=await scope.locator('header .bar > div:last-child > button').nth(1).innerText();
+  assert.equal(cloche.trim(),c.diag||c.avis?"1":"",nom+" : cloche « "+cloche+" »");
   assert.deepEqual(posts,[]);
  };
 }).catch(e=>{console.error(e);process.exitCode=1;});
