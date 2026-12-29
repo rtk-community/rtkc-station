@@ -196,7 +196,8 @@ def main():
         verifier(code == 200 and r['applied'] is True and r['restart_in_s'] == 0, f'arrêt appliqué sans redémarrage ({code})')
         f1 = attendre('fichier RINEX publié à l\'arrêt', lambda: rinex() and not tampons() and rinex(), 15)[0]
         verifier(complet(f1), 'fichier RINEX lisible, sans trou, complet jusqu\'à l\'arrêt')
-        verifier(etat(1) == 'disabled' and etat(2) == 'writing', 'RINEX arrêté, RTCM brut toujours en marche')
+        attendre('fichier fermé : enregistrement dit arrêté', lambda: etat(1) == 'disabled', 5)
+        verifier(etat(2) == 'writing', 'RINEX arrêté, RTCM brut toujours en marche')
         verifier((lire('/api/vigie') or {}).get('recording_days') == [], 'aucune journée en cours annoncée')
         brut = fichiers('brut/*/*.rtcm3')[0]
         code, r = ecrire('/api/vigie/settings/apply', {'changes': [marche(2, False)]})
@@ -243,7 +244,7 @@ def main():
         dernier = max(fichiers('rinex/*/*_MO.rnx.gz'), key=lambda f: epoques(f)[-1])
         verifier(complet(dernier, reprise), 'arrêt puis coupure : fichier complet jusqu\'à l\'arrêt')
         verifier(all(somme(f) == v for f, v in avant.items() if f != dernier), 'arrêt puis coupure : autres fichiers intacts')
-        verifier(etat(1) == 'disabled', 'toujours arrêté après le redémarrage')
+        attendre('toujours arrêté après le redémarrage', lambda: etat(1) == 'disabled', 5)
 
         # Un autre réglage de l'enregistrement ne le rallume pas.
         code, r = ecrire('/api/settings/apply', {'change': {
@@ -253,7 +254,8 @@ def main():
         verifier(s.wait(30) == 76, 'redémarrage demandé')
         s = station()
         reglage = lire('/api/settings')['pipelines'][0]['outputs'][1]
-        verifier(reglage['keep_days'] == 9 and reglage['enabled'] is False and etat(1) == 'disabled',
+        verifier(reglage['keep_days'] == 9 and reglage['enabled'] is False and
+                 attendre('enregistrement arrêté', lambda: etat(1) == 'disabled', 5),
                  'durée changée pendant l\'arrêt : l\'enregistrement reste arrêté')
 
         # Dépôt injoignable : une fois l'enregistrement arrêté, plus aucune erreur à signaler.

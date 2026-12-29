@@ -157,7 +157,7 @@ typedef struct {
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */
     void *done_arg;
     /* Enregistrement arrêté par l'utilisateur, propre au C : publier ce qui reste en tampon, période en
-     * cours comprise, puis finir. Aucune trame n'est prise, aucun jour n'est purgé. */
+     * cours comprise, puis finir (st_rinex_task_stop dès le départ). Aucune trame n'est prise. */
     bool finition;
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
@@ -185,6 +185,11 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis
  * `done`. */
 void st_rinex_task_close(st_rinex_task *t);
+/* Propre au C, enregistrement arrêté par l'utilisateur : comme st_rinex_task_close, puis tous les tampons
+ * restés sur le disque sont publiés, période en cours comprise. */
+void st_rinex_task_stop(st_rinex_task *t);
+/* Arrêt demandé, fichier en cours pas encore fermé : "file". nullptr : aucun arrêt, ou fichier fermé et publié. */
+const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */
 bool st_rinex_task_idle(const st_rinex_task *t);
 bool st_rinex_task_finished(const st_rinex_task *t);

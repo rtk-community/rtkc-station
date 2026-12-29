@@ -1091,7 +1091,8 @@ struct st_rinex_task {
     size_t qh, qn, qcap;
     phase_t phase;
     bool closing;
-    bool finition, suite; /* publier ce qui reste puis finir ; la liste des tampons n'est pas épuisée */
+    bool arret, suite; /* arrêt par l'utilisateur ; la liste des tampons n'est pas épuisée */
+    unsigned passe;    /* arrêt : 0, fermeture ; 1, publication des tampons restés */
     bool abandon; /* arrêt du programme : rien n est publié, le tampon reste pour la reprise */
     size_t pending; /* opérations asynchrones en cours (reprises, publications, envois) */
     /* Envoi rclone en cours (un seul à la fois) et la livraison qui l'attend. */
@@ -1741,6 +1742,7 @@ struct job {
 };
 
 static void final_step(st_rinex_task *t);
+static void finish_task(st_rinex_task *t);
 
 /* ---- Purge (propre au C : jours jamais envoyés, place) ------------------------------------- */
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
@@ -1871,8 +1873,7 @@ static void job_end(job *j)
     free(j);
     purge_if_due(t);
     if (final) {
-        t->phase = PH_DONE;
-        if (t->done) t->done(t->done_arg);
+        finish_task(t);
         return;
     }
     if (t->phase == PH_FINAL && !t->busy) final_step(t);
@@ -2873,8 +2874,31 @@ static void drain(st_rinex_task *t)
     t->draining = false;
 }
 
+/* Arrêt par l'utilisateur : les tampons restés sur le disque sont publiés aussi, période en cours comprise
+ * (récepteur muet depuis le démarrage : cette tâche ne l'a pas ouvert), jusqu'au bout de la liste. */
+static void arret_passe(void *arg, bool ok)
+{
+    (void)ok;
+    st_rinex_task *t = arg;
+    if (!t->suite) { /* passe finie */
+        t->passe++;
+        t->cursor = -1;
+    }
+    if (t->abandon || t->passe > 1) {
+        finish_task(t);
+        return;
+    }
+    t->suite = false;
+    recover(t, INT64_MAX, arret_passe, t);
+}
+
 static void finish_task(st_rinex_task *t)
 {
+    if (t->arret && !t->passe && !t->abandon) {
+        t->suite = false;
+        arret_passe(t, true);
+        return;
+    }
     t->phase = PH_DONE;
     if (t->done) t->done(t->done_arg);
 }
@@ -2962,11 +2986,6 @@ static void init_recovered(void *arg, bool ok)
 {
     (void)ok;
     st_rinex_task *t = arg;
-    if (t->finition && t->suite && !t->abandon) { /* une seule passe à l'arrêt : elle va jusqu'au bout */
-        t->suite = false;
-        recover(t, INT64_MAX, init_recovered, t);
-        return;
-    }
     t->pending--;
     uint32_t ms = tick_ms(t);
     struct timeval tv = {(time_t)(ms / 1000), (suseconds_t)(ms % 1000) * 1000};
@@ -3015,10 +3034,8 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
         return nullptr;
     }
     if (t->heure && st_attente_resume(&t->attente, t->cfg.dir)) t->wait_since = st_mono_ms();
-    /* Finition seule : la période en cours est publiée comme les précédentes, puis la tâche se ferme. */
-    t->closing = t->finition = o->finition;
-    int64_t np = o->finition ? INT64_MAX
-                             : st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
+    if (o->finition) st_rinex_task_stop(t);
+    int64_t np = st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
     t->pending++;
     recover(t, np, init_recovered, t);
     return t;
@@ -3091,6 +3108,18 @@ void st_rinex_task_close(st_rinex_task *t)
     if (t->closing || t->phase == PH_DONE) return;
     t->closing = true;
     if (t->phase == PH_LOOP) event_active(t->pump, EV_TIMEOUT, 0);
+}
+
+void st_rinex_task_stop(st_rinex_task *t)
+{
+    if (!t || t->closing || t->phase == PH_DONE) return;
+    t->arret = true;
+    st_rinex_task_close(t);
+}
+
+const char *st_rinex_task_stopping(const st_rinex_task *t)
+{
+    return t->arret && t->phase != PH_DONE ? "file" : nullptr;
 }
 
 bool st_rinex_task_idle(const st_rinex_task *t)

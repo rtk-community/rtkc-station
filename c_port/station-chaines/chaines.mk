@@ -132,6 +132,9 @@ essai-arret-enregistrement: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/arret_enregistrement.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station-chaines/banc/arret_cas.py --station $(BUILD)/rtkc-station \
+	  --faux-recepteur $(BUILD)/faux_recepteur
 
 normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
 	@set -e; for cc in $(NORMES_CC); do \

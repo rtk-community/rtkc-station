@@ -2751,6 +2751,13 @@ static void out_start(out_rt *o)
     }
 }
 
+/* Enregistrement RINEX arrêté dont le fichier en cours n'est pas encore fermé : ce qu'il attend. */
+static const char *out_stopping(const out_rt *o)
+{
+    if (!o->rt || st_output_enabled(o->o)) return nullptr;
+    return o->presse ? "file" : st_rinex_task_stopping(o->rt);
+}
+
 /* Enregistrement arrêté ou repris sans rien relancer d'autre : les entrées et les diffusions continuent. */
 bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx)
 {
@@ -2783,14 +2790,14 @@ bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx)
         bsub_free(o->sub);
         o->sub = nullptr;
     }
-    if (o->rt) st_rinex_task_close(o->rt);
+    if (o->rt) st_rinex_task_stop(o->rt);
     if (s->kind == ST_OUT_FILE) {
         if (o->ffd >= 0) close(o->ffd);
         o->ffd = -1;
         o->cur_name[0] = 0;
         out_set_err(o, nullptr);
     }
-    o->st->state = "disabled";
+    o->st->state = out_stopping(o) ? "writing" : "disabled";
     return true;
 }
 
@@ -2802,9 +2809,10 @@ static void sync_cb(void *arg)
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
             if (!o->rinex) continue;
-            /* Arrêté exprès : ni état ni erreur à signaler (un envoi en échec reste au journal et dans `last_failure`). */
+            /* Arrêté exprès : « disabled » une fois le fichier en cours fermé, « writing » jusque-là. Aucune erreur à
+             * signaler (un envoi en échec reste au journal et dans `last_failure`). */
             bool on = st_output_enabled(o->o);
-            o->st->state = on ? o->rst.state : "disabled";
+            o->st->state = on ? o->rst.state : out_stopping(o) ? "writing" : "disabled";
             o->st->last_error = on ? o->rst.last_error : nullptr;
             o->st->bytes_sent = o->rst.bytes_sent;
             o->st->frames_sent = o->rst.frames_sent;
@@ -2904,7 +2912,10 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             const out_rt *o = &pr->outs[j];
             if (o->st != os) continue;
-            if (o->rinex) return st_rinex_status_c_fields(&o->rst, json);
+            if (o->rinex) {
+                const char *s = out_stopping(o);
+                return st_rinex_status_c_fields(&o->rst, json) && (!s || sj_set(json, "stopping", sj_str(s)));
+            }
             return freshness_json(c, o, json) && position_json(pr, j, json);
         }
     }
