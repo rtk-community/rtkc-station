@@ -1,6 +1,6 @@
 # Station C : calcul de la position de la base (station-position/README.md ; propre au C, sans
 # équivalent Rust). Inclus par le Makefile de c_port ; dossier de compilation propre (SPBUILD).
-# Aussi : téléchargement des données précises (sp_produits.c), sans réseau extérieur dans les essais.
+# Aussi : suivi gardé sur la carte (sp_etat.c) et téléchargement des données précises (sp_produits.c), sans réseau extérieur dans les essais.
 # Le calcul et son jugement sont les sources communes au hub et à la Station (c_port/leve), copiées par
 # tools/socle_hub.py et jamais changées ici.
 #   make station-position          essais et banc leve_seul
@@ -9,7 +9,8 @@
 #   make normes-station-position   gcc-14 et clang 18 en -std=c23 -Werror, essais compris
 #   make asan-station-position     ASan + UBSan (fuites comprises)
 #   make valgrind-station-position valgrind
-#   make fuzz-station-position     libFuzzer (clang) : chaque fichier lu, mémoire libre, demande et résultat
+#   make fuzz-station-position     libFuzzer (clang) : chaque fichier lu, mémoire libre, demande et résultat,
+#                                  état gardé, en-têtes des serveurs
 # Les objets entrent dans libstation_reseau.a : le paquet statique (musl) les compile aussi.
 
 SPBUILD    ?= $(ST16BUILD)/position
@@ -26,7 +27,8 @@ SPTEST     := $(BUILD)/test_station_position
 SPCTEST    := $(BUILD)/test_station_position_calcul
 SPBANC     := $(BUILD)/leve-seul
 SPLIBS     := -ljansson $(STLIBS)
-# Téléchargements : le client HTTP de la Station face à un serveur HTTPS local.
+# Suivi du calcul, puis téléchargements : le client HTTP de la Station face à un serveur HTTPS local.
+SPTSUIVI   := $(BUILD)/test_station_suivi
 SPTPROD    := $(BUILD)/test_station_produits
 SPNETC     := $(addprefix $(BUILD)/srobj/,st_netc.o st_resolve.o st_uiauth.o st_mail.o st_monitor.o)
 SPNETLIBS  := -levent_extra -levent_openssl -levent_core -lssl
@@ -69,11 +71,14 @@ $(SPCTEST) $(SPBANC): $(BUILD)/%: $(SPSANSNET) $(SPCOBJS) $(STLIB) $(ELIB) $(LIB
 $(SPCTEST): private override LDFLAGS += -Wl,--wrap=mh_survey_post_direct
 $(SPCTEST): $(BUILD)/sptobj/t_calcul.o
 $(SPBANC): $(BUILD)/sptobj/leve_seul.o
+$(SPTSUIVI): $(BUILD)/sptobj/t_suivi.o $(SPSANSNET) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(STLIBS) $(LDLIBS) -o $@
+
 
 $(SPTPROD): $(BUILD)/sptobj/t_produits.o $(SPOBJS) $(SPNETC) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SPNETLIBS) $(STLIBS) $(LDLIBS) -o $@
 
-station-position: $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTPROD)
+station-position: $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
 
 # $(call SPESSAIS,dossier[,lanceur]) : les deux programmes d'essai.
 SPREF    := station-position/tests/ref/journee.json
@@ -83,6 +88,7 @@ SPESSAIS = $(SPLANCE) $(SPBUILD)/disque $(2) $(1)/test_station_position && \
 test-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD) station-position
 	$(call SPESSAIS,$(SPBUILD))
+	$(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_suivi
 	$(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_produits
 	$(MAKE) -s BUILD=$(SPBUILD) $(SPBUILD)/rtkc-station
 	sh station-position/banc/journee.sh $(SPBUILD) $(SPBUILD)/disque 60
@@ -91,7 +97,8 @@ normes-station-position:
 	@set -e; for cc in $(NORMES_CC); do \
 	  echo "== station (position) : $$cc -std=c23"; \
 	  $(MAKE) -s CC=$$cc BUILD=$(SPBUILD)/normes-$$cc station-position; \
-	  $(call SPESSAIS,$(SPBUILD)/normes-$$cc); \ \
+	  $(call SPESSAIS,$(SPBUILD)/normes-$$cc); \
+	  $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_suivi; \
 	  $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_produits; \
 	done
 
@@ -99,6 +106,7 @@ asan-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
 		LDFLAGS="-fsanitize=address,undefined" station-position
 	export $(STRUN); $(call SPESSAIS,$(SPBUILD)/asan)
+	$(STRUN) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_suivi
 	$(STRUN) $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_produits
 
 valgrind-station-position:
@@ -106,13 +114,15 @@ valgrind-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD)/vg OPT="-O1 -g" station-position
 	export ST_ESSAI_VALGRIND=1; $(call SPESSAIS,$(SPBUILD)/vg,valgrind -q --error-exitcode=99 --leak-check=full \
 		--show-leak-kinds=all --errors-for-leak-kinds=all --child-silent-after-fork=yes)
+	$(SPLANCE) $(SPBUILD)/disque valgrind -q --error-exitcode=99 --leak-check=full \
+		--show-leak-kinds=all --errors-for-leak-kinds=all $(SPBUILD)/vg/test_station_suivi
 	ST_ESSAI_VALGRIND=1 $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque valgrind -q --error-exitcode=99 --leak-check=full \
 		--show-leak-kinds=all --errors-for-leak-kinds=all --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 		$(SPBUILD)/vg/test_station_produits
 
 fuzz-station-position:
 	@mkdir -p $(SPBUILD)/fuzz
-	@set -e; k=0; for c in rinex antennes orbites horloges biais meminfo groupe demande resultat stat; do \
+	@set -e; k=0; for c in rinex antennes orbites horloges biais meminfo groupe demande resultat stat etat entetes; do \
 	  clang $(FUZZ_FLAGS) -DFZ_CIBLE=$$k station-position/fuzz/fz_position.c $(SPSRCS) $(SPNETC:$(BUILD)/srobj/%.o=station-reseau/src/%.c) \
 	    $(STSRCS) $(ESRCS) $(SRCS) $(SPNETLIBS) $(STLIBS) -lm -o $(SPBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SPBUILD)/fuzz/corpus-$$c; \
