@@ -48,6 +48,9 @@ typedef struct {
     uint64_t retry_after;   /* en-tête Retry-After (secondes) */
     char *content_range;    /* en-tête Content-Range, ou nullptr */
     char *location;         /* en-tête Location (redirection), ou nullptr */
+    char *last_modified;    /* en-tête Last-Modified, ou nullptr */
+    char *content_type;     /* en-tête Content-Type, ou nullptr */
+    char *retry_after_texte; /* Retry-After qui n'est pas un nombre de secondes (une date), ou nullptr */
     bool partie;            /* requête écrite sur la liaison : le serveur a pu la prendre, même sans réponse */
     int cert;               /* refus du certificat : 0 aucun, 1 autorité inconnue, 2 nom, 3 expiré,
                              * 4 pas encore valable, 5 autre */
@@ -71,6 +74,9 @@ typedef struct {
     bool (*sink)(void *,const uint8_t *,size_t); /* corps 200 vers le fichier de données */
     void *sink_arg;
     bool no_user_agent;   /* aucun en-tête user-agent (client reqwest sans `user_agent`) */
+    unsigned debit_max;   /* octets reçus par seconde au plus, TLS compris ; 0 : sans limite */
+    void **appel;         /* facultatif : reçoit la poignée de st_http_annuler, remise à nullptr avant le rappel ;
+                           * doit durer autant que l'appel */
 } st_http_req;
 
 typedef void (*st_http_cb)(void *ctx, st_http_result *r);
@@ -83,6 +89,9 @@ typedef void (*st_http_cb)(void *ctx, st_http_result *r);
 void st_http_result_free(st_http_result *r);
 /* Requête générale (POST des alertes, appels au hub). Mêmes règles que st_http_post. */
 [[nodiscard]] bool st_http_request(struct event_base *base, const st_http_req *rq, st_http_cb cb, void *ctx);
+/* Abandonne un seul appel (poignée de `appel`, nullptr admis) : la liaison est fermée, aucun rappel ne
+ * suivra. Jamais depuis `sink`. */
+void st_http_annuler(void *appel);
 /* Contexte TLS aux seules racines du PEM donné (`add_root_certificate`,
  * `tls_built_in_root_certs(false)`) ; *ncerts certificats lus. */
 [[nodiscard]] void *st_netc_ca_new(const char *pem, size_t n, size_t *ncerts);
