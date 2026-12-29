@@ -776,25 +776,34 @@ static void c_panne(void)
     event_base_free(w.b);
 }
 
+[[noreturn]] static void rendre(int t, char c)
+{
+    _exit(write(t, &c, 1) != 1);
+}
+
 /* Place gardée pour le système et la Station : une archive qui l'entamerait n'est pas écrite, et c'est dit. Petit disque en
  * mémoire, dans un espace de montage à l'essai. */
 static void c_reserve(void)
 {
     vide();
+    /* Le résultat passe par un tube : sous valgrind, le code de sortie d'un enfant dit autre chose. */
+    int t[2];
+    char dit = 'x';
+    C_CHECK(pipe(t) == 0, "sauvegarde et réserve : tube");
     fflush(stdout);
     const pid_t f = fork();
     if (f == 0) {
         char m[64];
         const unsigned u = getuid(), g = getgid();
-        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) _exit(77);
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) rendre(t[1], 'n');
         static const char *const F[] = {"/proc/self/setgroups", "/proc/self/uid_map", "/proc/self/gid_map"};
         for (int k = 0; k < 3; k++) {
             snprintf(m, sizeof m, k ? "0 %u 1" : "deny", k == 1 ? u : g);
             const int fd = open(F[k], O_WRONLY | O_CLOEXEC);
-            if (fd < 0 || write(fd, m, strlen(m)) < 0) _exit(77);
+            if (fd < 0 || write(fd, m, strlen(m)) < 0) rendre(t[1], 'n');
             close(fd);
         }
-        if (mount("tmpfs", ch("usb"), "tmpfs", 0, "size=40m") != 0) _exit(77);
+        if (mount("tmpfs", ch("usb"), "tmpfs", 0, "size=40m") != 0) rendre(t[1], 'n');
         const st_backup_config cfg = regle(ch("usb"), nullptr, 3);
         /* 40 Mio : 2 Mo gardés ; il en reste 1. */
         const int plein = open(ch("usb/plein"), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -806,12 +815,15 @@ static void c_reserve(void)
         jouer(&cfg, "Base", nullptr, 0);
         r |= (!R.ok || combien(ch("usb"), EXT, nullptr, 0) != 1) << 3;
         fflush(stdout);
-        _exit(r);
+        rendre(t[1], r ? 'x' : 'o');
     }
     int r = 0;
     C_CHECK(f > 0 && waitpid(f, &r, 0) == f && WIFEXITED(r), "sauvegarde et réserve : essai joué");
-    if (WEXITSTATUS(r) == 77) puts("sauvegarde et réserve : pas essayé (espace de montage refusé ici)");
-    else C_CHECK(WEXITSTATUS(r) == 0, "sauvegarde refusée quand elle entamerait la réserve, faite quand la place revient");
+    close(t[1]);
+    if (read(t[0], &dit, 1) != 1) dit = 'x';
+    close(t[0]);
+    if (dit == 'n') puts("sauvegarde et réserve : pas essayé (espace de montage refusé ici)");
+    else C_CHECK(dit == 'o', "sauvegarde refusée quand elle entamerait la réserve, faite quand la place revient");
 }
 
 void c_bk_purge(void)

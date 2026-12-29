@@ -1104,12 +1104,12 @@ static void interrompu(const st_config *cfg, const char *ici)
         vider("a1");
         vider("a2");
         for (int h = 0; h < 6; h++) {
-            char n[16];
+            char n[32];
             snprintf(n, sizeof n, "%02d.rtcm3", h);
             ecrire("a1", "20261201", n, 10);
         }
         for (int k = 2; k <= 6; k++) {
-            char j[9];
+            char j[24];
             snprintf(j, sizeof j, "202612%02d", k % 100);
             ecrire("a1", j, "00.rtcm3", 10);
         }
@@ -1147,15 +1147,24 @@ static void interrompu(const st_config *cfg, const char *ici)
     vider("a1");
 }
 
+[[noreturn]] static void rendre(int t, char c)
+{
+    _exit(write(t, &c, 1) != 1);
+}
+
 /* Jour qui est un montage du même disque : laissé entier, à sa source aussi. Dans un espace de montage à l'essai. */
 static void jour_monte(const st_config *cfg, const char *ici)
 {
+    /* Le résultat passe par un tube : sous valgrind, le code de sortie d'un enfant dit autre chose. */
+    int t[2];
+    char dit = 'x';
+    if (pipe(t) != 0) abort();
     fflush(stdout);
     const pid_t f = fork();
     if (f == 0) {
         char m[64];
         const unsigned u = getuid(), g = getgid();
-        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) _exit(77);
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) rendre(t[1], 'n');
         const struct {
             const char *f;
             unsigned v;
@@ -1163,7 +1172,7 @@ static void jour_monte(const st_config *cfg, const char *ici)
         for (size_t k = 0; k < 3; k++) {
             snprintf(m, sizeof m, k ? "0 %u 1" : "deny", I[k].v);
             const int fd = open(I[k].f, O_WRONLY | O_CLOEXEC);
-            if (fd < 0 || write(fd, m, strlen(m)) < 0) _exit(77);
+            if (fd < 0 || write(fd, m, strlen(m)) < 0) rendre(t[1], 'n');
             close(fd);
         }
         errors = 0;
@@ -1178,7 +1187,7 @@ static void jour_monte(const st_config *cfg, const char *ici)
             ecrire("a1", "20261201", "x", 0);
             vider("a1/20261201/x");
             ecrire("a1", "20261202", "00.rtcm3", 20);
-            if (mount("camp/20261201", "a1/20261201", nullptr, MS_BIND, nullptr) != 0) _exit(77);
+            if (mount("camp/20261201", "a1/20261201", "none", MS_BIND, nullptr) != 0) rendre(t[1], 'n');
             st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 2});
             if (!p) abort();
             size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
@@ -1192,12 +1201,15 @@ static void jour_monte(const st_config *cfg, const char *ici)
             (void)umount2("a1/20261201", MNT_DETACH);
         }
         fflush(stderr);
-        _exit(errors != 0);
+        rendre(t[1], errors ? 'x' : 'o');
     }
     int r = 0;
     if (f < 0 || waitpid(f, &r, 0) != f) abort();
-    if (WIFEXITED(r) && WEXITSTATUS(r) == 77) puts("place : jour monté pas essayé (espace de montage refusé ici)");
-    else CHECK(WIFEXITED(r) && WEXITSTATUS(r) == 0);
+    close(t[1]);
+    if (read(t[0], &dit, 1) != 1) dit = 'x';
+    close(t[0]);
+    if (dit == 'n') puts("place : jour monté pas essayé (espace de montage refusé ici)");
+    else CHECK(dit == 'o');
     vider("a1");
     vider("camp");
 }
