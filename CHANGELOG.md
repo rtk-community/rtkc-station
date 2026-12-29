@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Position. Une commande calcule et contrôle une journée de mesures sur la Station. Elle écrit un résultat à relire sans modifier la position de la base ni l’envoyer.
 - Les enregistrements ne remplissent plus la carte. Quand il ne reste que la place gardée pour le système et la Station (1 à 2 Go selon la carte), ils se mettent en pause et reprennent seuls quand la place revient ; aucun jour n’est effacé avant sa durée de conservation. La diffusion continue, une alerte le dit et la Station redémarre normalement. Dans Système › Disques et données, vous pouvez choisir à la place d’effacer les jours les plus anciens : la page dit d’abord ce qui sera perdu, l’effacement commence au plus tôt 24 heures après, les jours jamais envoyés au dépôt partent en dernier, et la journée en cours et la veille restent.
 - Quand le disque externe des enregistrements manque, rien ne s’écrit à sa place sur la carte : les enregistrements se mettent en pause, la page le dit et ils reprennent à son retour. Un montage prévu dans `/etc/fstab` et pas fait compte aussi. Un bouton permet d’enregistrer sur la carte.
 - Système › Disques et données montre le débit des enregistrements par jour et le nombre de jours que le disque peut garder. Un avertissement part à 7 jours restants, un second à 2 jours, et la page prévient si la durée de conservation choisie ne tient pas. Un second disque réservé aux enregistrements y a ses propres chiffres.

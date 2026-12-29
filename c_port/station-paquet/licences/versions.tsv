@@ -9,6 +9,7 @@ musl-memcpy-arm.txt	musl	musl-dev	1.2.5	BSD-2-Clause	c9a21f998114c9b8a514956ef21
 libevent.txt	libevent	libevent-static	2.1.13	BSD-3-Clause	ff02effc9b331edcdac387d198691bfa3e575e7d244ad10cb826aa51ef085670	LICENSE de libevent-2.1.13-stable.tar.gz (https://github.com/libevent/libevent)
 openssl.txt	OpenSSL	openssl-libs-static	3.5.10	Apache-2.0	7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a	LICENSE.txt de openssl-3.5.10.tar.gz (https://github.com/openssl/openssl)
 zlib.txt	zlib	zlib-static	1.4	Zlib	e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2	LICENSE, étiquette v1.4 (https://github.com/madler/zlib)
+jansson.txt	Jansson	jansson-static	2.14.1	MIT AND dtoa	150d90904cd8de73609bb177b42edd3867b07b4b7b786dbba319f30de39fcda2	LICENSE, étiquette v2.14.1 (https://github.com/akheron/jansson)
 libgcc-GPL-3.0.txt	libgcc	gcc	14.2.0	GPL-3.0-or-later WITH GCC-exception-3.1	8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903	COPYING3, étiquette releases/gcc-14.2.0 (https://github.com/gcc-mirror/gcc)
 libgcc-exception-3.1.txt	libgcc	gcc	14.2.0	GPL-3.0-or-later WITH GCC-exception-3.1	9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74	COPYING.RUNTIME, étiquette releases/gcc-14.2.0 (https://github.com/gcc-mirror/gcc)
 decipede.txt	Decipede	-	-	BSD-3-Clause	31d2141c2d1b027e245c46ddc88c6e664a08e29d9c58b226670d539b5b84921c	LICENSE, commit f2c67470474e8c55c319124a2a1ee397704991e8 (https://github.com/philippebourcier/decipede) ; code réécrit d'après ce projet, à un commit non noté

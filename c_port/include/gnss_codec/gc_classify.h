@@ -20,6 +20,27 @@ typedef enum {
     GC_FAMILY_OTHER
 } gc_family;
 
+/* Également utilisé par les lecteurs de tables qui ne lient pas le décodeur. */
+static inline bool gc_type_msm(unsigned t)
+{
+    return t >= 1071 && t <= 1137 && t % 10 >= 1 && t % 10 <= 7;
+}
+
+static inline bool gc_type_legacy_obs(unsigned t)
+{
+    return (t >= 1001 && t <= 1004) || (t >= 1009 && t <= 1012);
+}
+
+static inline bool gc_type_observation(unsigned t)
+{
+    return gc_type_legacy_obs(t) || gc_type_msm(t);
+}
+
+static inline bool gc_type_ssr_ou_igs(unsigned t)
+{
+    return (t >= 1057 && t <= 1068) || (t >= 1240 && t <= 1270) || t == 4076;
+}
+
 gc_family gc_family_of(uint16_t msg_type);
 /* Nom sérialisé (serde `snake_case`) : « msm », « legacy_obs »… */
 const char *gc_family_name(gc_family f);

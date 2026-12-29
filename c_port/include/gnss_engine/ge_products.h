@@ -151,7 +151,7 @@ typedef struct {
     size_t n, cap;
 } ge_antex_sat;
 
-typedef struct {
+typedef struct ge_antex {
     ge_antex_rcv *receivers; /* clés distinctes, ordre d'insertion */
     size_t n_receivers, cap_receivers;
     ge_antex_sat *sats;
@@ -177,6 +177,12 @@ typedef struct {
 void ge_strings_free(ge_strings *s);
 [[nodiscard]] int ge_antex_receiver_names(const ge_antex *a, ge_strings *out);
 const ge_antenna_model *ge_antex_satellite(const ge_antex *a, gc_sat sat, ge_epoch t);
+/* Variation du centre de phase de l'antenne de `sat` valable à `t` (voir ge_antenna_satellite_variation),
+ * à la fréquence dont le fournisseur précis applique le décalage fixe : celle de la bande, sinon la
+ * bande 1, sinon la première de la table (les satellites GPS IIR et IIF n'ont pas de L5 dans igs20.atx).
+ * GC_NONE : pas de table, satellite absent à cette date, ou entrée sans décalage. */
+[[nodiscard]] int ge_antex_satellite_variation(const ge_antex *a, gc_sat sat, uint8_t band, ge_epoch t,
+                                               const double sat_pos[3], const double rcv_pos[3], double *out);
 /* `antenna_key(name)` : type et radôme en majuscules (chaînes allouées). */
 [[nodiscard]] int ge_antenna_key(const char *name, size_t n, ge_string *type, ge_string *radome);
 /* `receiver_antenna(atx, header)` : copie du modèle (journal partagé) ; GC_NONE sans modèle. */

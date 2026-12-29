@@ -17,12 +17,16 @@ from pathlib import Path
 import re
 import select
 import socket
+import runpy
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 
 def definitions_cli():
@@ -813,9 +817,7 @@ def scenario(programme, cas, modele):
         if cas == 'garde':
             autre = Recepteur('um980', 'garde')
             ressources.callback(autre.fin)
-        with socket.socket() as s:
-            s.bind(('127.0.0.1', 0))
-            port = s.getsockname()[1]
+        port = port_libre()
         SESSIONS.pop(port, None)  # port déjà pris par un cas précédent : autre Station, autre session
         cfg = dossier / 'station.toml'
         with cfg.open('x', encoding='utf-8') as f:

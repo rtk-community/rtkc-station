@@ -23,6 +23,7 @@ import re
 import shlex
 import shutil
 import socket
+import runpy
 import ssl
 import stat
 import subprocess
@@ -30,6 +31,9 @@ import sys
 import threading
 import time
 import http.client
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 RUST = sys.argv[1]
 CDIR = sys.argv[2]
@@ -60,6 +64,7 @@ def comparer(nom, a, b):
     COMPTE['comparaisons'] += 1
     if a != b:
         COMPTE['ecarts'] += 1
+        _ports['diagnostic'](nom)
         print(f'ÉCART {nom}\n  Rust : {str(a)[:3000]}\n  C    : {str(b)[:3000]}')
 
 
@@ -495,7 +500,7 @@ class Caster:
     def __init__(self, rep):
         self.rep, self.recu = rep, []
         self.l = socket.socket()
-        self.l.bind(('127.0.0.1', 0))
+        self.l.bind(('127.0.0.1', port_libre()))
         self.l.listen(8)
         self.port = self.l.getsockname()[1]
         threading.Thread(target=self.boucle, daemon=True).start()
@@ -523,6 +528,10 @@ class Caster:
             c.close()
 
     def fin(self):
+        try:
+            self.l.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self.l.close()
 
 
@@ -966,10 +975,7 @@ def assistant(nom, prep, add, actions, master=False):
         os.makedirs(d)
         if prep:
             prep(d)
-        s = socket.socket()
-        s.bind(('127.0.0.1', 0))
-        port = s.getsockname()[1]
-        s.close()
+        port = port_libre()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_'))}
         ports_fictifs(e, d)
         e.update({'STATION_LISTEN': f'127.0.0.1:{port}', 'STATION_CONFIG': f'{d}/etc/station.toml', 'HOME': d})
@@ -1079,10 +1085,7 @@ def assistants():
                         'corps': {'host': '127.0.0.1', 'port': k.port, 'mountpoint': ' MP1 ', 'password': 'pw',
                                   'version': v, 'user': ['', 'u'][v - 1]}, **bon}])
         k.fin()
-    s = socket.socket()
-    s.bind(('127.0.0.1', 0))
-    ferme = s.getsockname()[1]
-    s.close()
+    ferme = port_libre()
     assistant('caster-refus', None, False, [{'m': 'POST', 'p': '/api/setup/test-caster',
                                              'corps': {'host': '127.0.0.1', 'port': ferme, 'mountpoint': 'M',
                                                        'password': 'p'}, **bon}])
@@ -1136,7 +1139,7 @@ class HubEnrol:
         self.recu, self.pub = [], None
         self.l = socket.socket()
         self.l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.l.bind(('127.0.0.1', port))
+        self.l.bind(('127.0.0.1', port or port_libre()))
         self.l.listen(16)
         self.port = self.l.getsockname()[1]
         self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1298,10 +1301,7 @@ def inscriptions():
     inscription('ins-config', ok, cfg='[station]\nname = "x"\n')
     inscription('ins-ac-vide', ok, inv=lambda p: invitation(p, ca_pem='pas un certificat'))
     inscription('ins-ac', ok, inv=lambda p: invitation(p, ca_pem='-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'))
-    s = socket.socket()
-    s.bind(('127.0.0.1', 0))
-    ferme = s.getsockname()[1]
-    s.close()
+    ferme = port_libre()
     inscription('ins-injoignable', ok, inv=lambda p: invitation(ferme))
     inscription('ins-journal-autre', ok,
                 prep=ecrire('etc/secrets/enrollment-inv-1.json',
@@ -1377,7 +1377,7 @@ class Faux:
         else:
             self.l = socket.socket()
             self.l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self.l.bind(('127.0.0.1', port))
+            self.l.bind(('127.0.0.1', port or port_libre()))
             self.l.listen(8)
             self.port = self.l.getsockname()[1]
             self.fil = threading.Thread(target=self.tcp, daemon=True)
@@ -1978,10 +1978,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
         os.makedirs(d)
         if prep:
             prep(d)
-        port = socket.socket()
-        port.bind(('127.0.0.1', 0))
-        lport = port.getsockname()[1]
-        port.close()
+        lport = port_libre()
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'SCL_'))}
         e['HOME'] = d
         ports_fictifs(e, d)
@@ -2010,10 +2007,7 @@ def rx_assistant(nom, conduite, actions, pty=False, prep=None, service=False):
                 raise
             code = None
         elif service:
-            s = socket.socket()
-            s.bind(('127.0.0.1', 0))
-            rxp = s.getsockname()[1]
-            s.close()
+            rxp = port_libre()
             os.makedirs(f'{d}/etc', exist_ok=True)
             with open(f'{d}/etc/station.toml', 'w') as h:
                 h.write(f'[station]\nname = "Banc récepteur"\n\n[api]\nlisten = "127.0.0.1:{lport}"\n\n'
@@ -2362,14 +2356,11 @@ def doublure(nom, conversation, adresse=None, occupe=False):
         g = None
         if occupe:
             g = socket.socket()
-            g.bind(('127.0.0.1', 0))
+            g.bind(('127.0.0.1', port_libre()))
             g.listen(1)
             port = g.getsockname()[1]
         else:
-            t = socket.socket()
-            t.bind(('127.0.0.1', 0))
-            port = t.getsockname()[1]
-            t.close()
+            port = port_libre()
         a = adresse or f'127.0.0.1:{port}'
         e = {k: v for k, v in os.environ.items() if not k.startswith(('RUST_', 'STATION_', 'SCL_'))}
         e['HOME'] = d

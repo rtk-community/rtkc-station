@@ -32,11 +32,15 @@ import shlex
 import shutil
 import signal
 import socket
+import runpy
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+
+_ports = runpy.run_path(os.path.join(os.path.dirname(__file__), "ports.py"))
+port_libre = _ports["port_libre"]
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 CBIN = os.path.abspath(sys.argv[1])
@@ -54,12 +58,6 @@ def controle(nom, vrai, detail=''):
     if not vrai:
         COMPTE['echecs'] += 1
         print(f'ÉCHEC {nom} : {detail}', flush=True)
-
-
-def port_libre():
-    with socket.socket() as s:
-        s.bind(('127.0.0.1', 0))
-        return s.getsockname()[1]
 
 
 def lire(p):
@@ -91,7 +89,7 @@ class Pair:
 
     def __init__(self, rep=None):
         self.recu, self.rep = [], rep
-        self.l = socket.create_server(('127.0.0.1', 0))
+        self.l = socket.create_server(('127.0.0.1', port_libre()))
         self.port = self.l.getsockname()[1]
         threading.Thread(target=self.boucle, daemon=True).start()
 
@@ -157,7 +155,7 @@ class Recepteur:
     """Faux récepteur TCP : une trame toutes les 0,3 s à chaque Station connectée."""
 
     def __init__(self):
-        self.l = socket.create_server(('127.0.0.1', 0))
+        self.l = socket.create_server(('127.0.0.1', port_libre()))
         self.port = self.l.getsockname()[1]
         threading.Thread(target=self.boucle, daemon=True).start()
 

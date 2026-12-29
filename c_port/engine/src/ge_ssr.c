@@ -1,4 +1,5 @@
 /* Corrections SSR : port de crates/gnss-engine/src/ssr.rs et provider.rs. */
+#include "gnss_engine/ge_products.h"
 #include "gnss_engine/ge_provider.h"
 #include "gnss_engine/ge_ssr.h"
 
@@ -641,6 +642,19 @@ int ge_provider_sat_pco_delta(const ge_sat_provider *p, gc_sat sat, uint8_t band
         if (!p->vt) return GC_ERR_NULL;
         return p->vt->sat_pco_delta ? p->vt->sat_pco_delta(p->ctx, sat, band, t_tx, out) : GC_NONE;
     }
+    return GC_NONE;
+}
+
+int ge_provider_sat_pcv(const ge_sat_provider *p, gc_sat sat, uint8_t band, ge_epoch t_tx, const double sat_pos[3],
+                        const double rcv_pos[3], double *out)
+{
+    if (!p || !sat_pos || !rcv_pos || !out) return GC_ERR_NULL;
+    if (p->kind == GE_PROVIDER_CUSTOM) {
+        if (!p->vt) return GC_ERR_NULL;
+        return p->vt->sat_pcv ? p->vt->sat_pcv(p->ctx, sat, band, t_tx, sat_pos, rcv_pos, out) : GC_NONE;
+    }
+    if (p->kind == GE_PROVIDER_SSR)
+        return ge_antex_satellite_variation(p->sat_antex, sat, band, t_tx, sat_pos, rcv_pos, out);
     return GC_NONE;
 }
 

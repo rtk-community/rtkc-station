@@ -1,0 +1,1 @@
+{"format":1,"id":"essai-1","jour":"2026-12-26","produits":"final","antenne":"ESSAI900.00","radome":"DOME","serie":"12345","hauteur_m":1.5,"antenne_confirmee":false,"voisine":false,"table_reprise":false,"autonome_ecef_m":null,"fichiers":{"mesures":"m.rnx.gz","orbites":"O.SP3","horloges":"C.CLK","biais":"B.BIA","antennes":"igs20.atx.gz"}}

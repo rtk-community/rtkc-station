@@ -22,8 +22,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Le socle GNSS et le contrat sont des copies du dépôt du hub (fichier EXPORT) : ils ne se
-  # modifient pas ici. Toute différence avec les empreintes de l'export fait échouer la CI.
+  # Le socle GNSS, le levé (c_port/leve, quand il est là) et le contrat sont des copies du dépôt du
+  # hub (fichier EXPORT) : ils ne se modifient pas ici. Toute différence avec les empreintes de
+  # l'export fait échouer la CI. Copie et contrôle à la main : tools/socle_hub.py.
   socle:
     name: socle et contrat identiques à l'export
     runs-on: ubuntu-24.04
@@ -33,13 +34,15 @@ jobs:
       - name: Empreintes du socle et du contrat
         run: |
           set -eu
-          motif='^[0-9a-f]{64}  (c_port/(src|engine/src|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/|c_port/tests/harness\.c$|docs/contrat-api/)'
+          motif='^[0-9a-f]{64}  (c_port/(src|engine/src|leve|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/|c_port/tests/harness\.c$|docs/contrat-api/)'
           grep -E "$motif" EXPORT > "$RUNNER_TEMP/attendu.txt"
           sha256sum -c --quiet "$RUNNER_TEMP/attendu.txt"
           find c_port/src c_port/engine/src c_port/include/c_port c_port/include/gnss_codec \
             c_port/include/gnss_engine c_port/include/gc_test c_port/include/ge_test \
-            c_port/tests/harness.c docs/contrat-api -type f | LC_ALL=C sort > "$RUNNER_TEMP/present.txt"
+            $([ ! -e c_port/leve ] || echo c_port/leve) c_port/tests/harness.c docs/contrat-api -type f | LC_ALL=C sort > "$RUNNER_TEMP/present.txt"
           cut -c67- "$RUNNER_TEMP/attendu.txt" | LC_ALL=C sort | diff - "$RUNNER_TEMP/present.txt"
+          python3 -I tools/socle_hub.py --essai
+          python3 -I tools/socle_hub.py verifier
 
   # Aucun secret dans Git, sur tout l'historique. gitleaks à version et empreinte fixées (les
   # mêmes que dans le dépôt du hub) ; faux secrets des essais déclarés par valeur dans .gitleaks.toml.

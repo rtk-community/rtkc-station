@@ -54,9 +54,7 @@ def parcours(nom, modele, cas, etiquette):
         cfg = base / "station.toml"
         rx = banc["Recepteur"](modele, cas)
         pile.callback(rx.fin)
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        port = banc["port_libre"]()
         env = dict(PATH=os.environ["PATH"], HOME=dossier, STATION_LISTEN=f"127.0.0.1:{port}",
                    ST_HORLOGE_ETAT="synchro")
         banc["Banc"].ports_fictifs(env, str(base))

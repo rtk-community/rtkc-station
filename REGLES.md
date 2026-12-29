@@ -9,7 +9,7 @@ développeur : comptes rendus courts, en français simple.
 | Partie | Rôle | Se modifie ici ? |
 | --- | --- | --- |
 | **Station C** (`c_port/station*`, `c_port/include/station`) | logiciel de la base GNSS, sur Raspberry Pi, en C23 | oui |
-| **Socle GNSS** (`c_port/src`, `c_port/engine/src`, `c_port/include/*`, `c_port/tests/harness.c`) | codecs et moteur communs avec le hub | **non** : copie du dépôt du hub ; on le corrige là-bas, puis on refait l'export |
+| **Socle GNSS** (`c_port/src`, `c_port/engine/src`, `c_port/include/*`, `c_port/tests/harness.c`) | codecs et moteur communs avec le hub | **non** : copie du dépôt du hub ; on le corrige là-bas, puis on le recopie (`tools/socle_hub.py copier`) |
 | **Contrat Station ↔ hub** (`docs/contrat-api`) | ce que la Station et le hub échangent | **non** : la source est au hub |
 | **Station Rust de référence** (`oracle/`, référence de test, jamais livrée), **oracles** (`c_port/oracle-station*`) | référence des preuves de parité | **figée** : aucune fonction nouvelle en Rust |
 | **Installation** (`deploy/station`) | installation, mise à jour, retour arrière | oui |

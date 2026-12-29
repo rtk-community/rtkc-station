@@ -44,7 +44,11 @@ static int bp_glo_channel(const void *ctx, gc_sat sat, int8_t *out)
     return ge_provider_glo_channel(&inner, sat, out);
 }
 
-static const ge_sat_provider_vt BASELINE_VT = {bp_sat_state, bp_code_bias, bp_phase_bias, nullptr, bp_glo_channel,
+/* Pas de variation des antennes de satellite : les deux récepteurs voient le satellite presque sous le
+ * même angle (0,3° d'écart au plus à 100 km) et la différence l'élimine, à 2 ou 3 mm près à cette distance
+ * pour un satellite bas, moins que l'erreur des orbites radiodiffusées. */
+static const ge_sat_provider_vt BASELINE_VT = {bp_sat_state, bp_code_bias,   bp_phase_bias,
+                                               nullptr,      nullptr,        bp_glo_channel,
                                                "ligne de base (radiodiffusé)"};
 
 ge_sat_provider ge_baseline_provider(const ge_nav_store *nav)
