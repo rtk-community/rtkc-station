@@ -149,6 +149,20 @@ var Vigie = (function () {
   function physiques(d) {
     return chaines(d).filter(function (p) { return !p.derived; });
   }
+  // Place des enregistrements (classes « place.… » de st_agents.c) : seuls constats que la Station donne en français et que la
+  // page traduit, d'après leur classe.
+  var PLACE_EN = {
+    "place.pause": ["Recordings paused: disk almost full", "Streaming continues. The recordings will resume on their own when there is space again."],
+    "place.absent": ["Recordings paused: disk missing", "Streaming continues, and nothing is written in its place. Reconnect the disk."],
+    "place.bientot_pause": ["Recordings will pause soon", "The recordings disk is filling up. No day is deleted to make room. Free up space."],
+    "place.bientot_efface": ["Oldest days will be deleted soon", "The recordings disk is filling up. Copy what you want to keep."],
+    "place.efface": ["Oldest days deleted", "The recordings disk is almost full: the oldest days are being deleted, as you chose."],
+    "place.rempli": ["Recordings disk full", "Deleting the old days would not free enough space: the others are kept. Free up space."]
+  };
+  function constat(x) {
+    var t = x && langue() === "en" ? PLACE_EN[x["class"]] : null;
+    return t ? Object.assign({}, x, { title: t[0], cause: t[1], actions: ["See System › Disks and data"] }) : x;
+  }
   // Alertes en cours : diagnostics des agents (rapprochés par le coordinateur) de niveau « warning »
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
@@ -156,7 +170,7 @@ var Vigie = (function () {
     var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
       return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
     }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [], hubNotice: true }; });
-    return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
+    return l.filter(function (x) { return !(x && x.level === "info"); }).map(constat).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }
   // liste des alertes lue ou non. Illisible (/api/agents en erreur) : aucune pastille, et un titre
@@ -282,7 +296,7 @@ var Vigie = (function () {
           ["systeme-sauvegardes.html#creer", fr ? "Préparer une sauvegarde" : "Prepare a backup"],
           ["systeme-sauvegardes.html#comparer", fr ? "Comparer et télécharger une copie" : "Compare and download a copy"],
           ["systeme-sauvegardes.html#chiffree", fr ? "Restaurer hors Station" : "Restore off station"],
-          ["systeme-disques.html#ssd", fr ? "Destinations de transfert SSD" : "SSD transfer targets"],
+          ["systeme-disques.html#ssd", fr ? "Enregistrer sur un autre disque (SSD, USB)" : "Record on another disk (SSD, USB)"],
           ["systeme-disques.html#place", fr ? "Faire de la place" : "Free up space"]);
       } else if (page === "accueil.html") {
         items.push(["etat-liaisons.html#echanges", fr ? "Échanges avec le hub" : "Hub exchanges"]);
@@ -468,7 +482,7 @@ var Vigie = (function () {
   }
 
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
-    heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
+    heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes, constat: constat,
     critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, relance: relance, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 

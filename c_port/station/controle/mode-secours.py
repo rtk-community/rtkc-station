@@ -312,6 +312,18 @@ update_key_history = '{historique}'
     cfg.write_text(texte)
     print("Horloge en retard : configuration déjà acceptée reprise telle quelle.")
 
+    # Enregistrement arrêté sans redémarrage : la dernière configuration bonne le garde arrêté.
+    cfg.write_text(texte + '[[pipeline.output]]\nkind = "rinex"\ndir = "rinex"\nversion = "3.04"\n')
+    bonne.write_text(cfg.read_text())
+    with station() as p:
+        prete(p)
+        code, r = api("settings/apply", {"change": {"op": "output_enable", "pipeline": "base", "index": 1, "enabled": False}})
+        assert code == 200 and r["restart_in_s"] == 0, (code, r)
+        assert "enabled = false" in cfg.read_text() and bonne.read_text() == cfg.read_text()
+    bonne.write_text(texte)
+    cfg.write_text(texte)
+    print("Enregistrement arrêté : la dernière configuration bonne suit.")
+
     # Port de la page déjà pris.
     occupe = socket.create_server(("127.0.0.1", port))
     with station() as p:

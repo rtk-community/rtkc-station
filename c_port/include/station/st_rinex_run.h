@@ -33,8 +33,6 @@ typedef void (*st_bg_fn)(void *ctx);
 /* ---- Textes ------------------------------------------------------------------------------- */
 /* `String::from_utf8_lossy` (U+FFFD par sous-partie maximale, comme Utf8Chunks). */
 void st_utf8_lossy(ge_ds *d, const void *p, size_t n);
-/* Format chrono "%Y%m%d" accepté par `NaiveDate::parse_from_str` : 8 chiffres, date valide. */
-bool st_ymd8_valid(const char *s, size_t n);
 
 /* ---- rclone (`backup::rclone_with`) ------------------------------------------------------- */
 #define ST_RCLONE_STDOUT_MAX (1024u * 1024u)
@@ -154,8 +152,14 @@ typedef struct {
     void *heure_arg;
     uint32_t flush_ms;   /* 0 : 60 s (horaire) ou 1 h (quotidien), comme `flush_s` */
     uint32_t rclone_timeout_ms; /* 0 : 30 min */
+    /* Propre au C : au démarrage, durée au-delà de laquelle les trames reçues n'attendent plus les envois de la reprise
+     * pour aller sur le disque (0 : 30 s). */
+    uint32_t debut_ms;
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */
     void *done_arg;
+    /* Enregistrement arrêté par l'utilisateur, propre au C : publier ce qui reste en tampon, période en
+     * cours comprise, puis finir (st_rinex_task_stop dès le départ). Aucune trame n'est prise. */
+    bool finition;
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
@@ -182,12 +186,32 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis
  * `done`. */
 void st_rinex_task_close(st_rinex_task *t);
+/* Propre au C, enregistrement arrêté par l'utilisateur : le fichier en cours, puis tous les tampons restés sur le
+ * disque, sont d'abord publiés sur place (un envoi en cours est coupé), puis envoyés au dépôt. */
+void st_rinex_task_stop(st_rinex_task *t);
+/* Arrêt demandé, fichier en cours pas encore fermé : "file" ; "space" s'il manque de la place pour le publier (nouvel
+ * essai dès qu'elle revient) ; "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
+ * éphémérides du flux par st_rinex_task_frame). nullptr : aucun arrêt, ou fichier fermé et publié. */
+const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */
 bool st_rinex_task_idle(const st_rinex_task *t);
 bool st_rinex_task_finished(const st_rinex_task *t);
+/* Jours (« AAAAMMJJ », vide : aucun) que la tâche de fond clôt, reprend ou envoie : à ne pas effacer
+ * maintenant. Rend vrai pendant l'inventaire du dossier : tous ses jours sont alors à laisser. */
+bool st_rinex_task_busy_days(const st_rinex_task *t, char jours[2][9]);
+/* Place que cette sortie devra encore prendre pour publier ce qu'elle a reçu : période en cours, attente, fichiers remis
+ * faute de place (st_place_engager). */
+uint64_t st_rinex_task_a_publier(const st_rinex_task *t);
+/* Enregistrement en pause, faute de place (st_place.h) : à appeler à chaque trame laissée de côté. Les jours
+ * plus vieux que keep_days sont toujours effacés, une fois par jour, sans attendre la reprise. */
+void st_rinex_task_paused(st_rinex_task *t, const uint8_t *p, size_t n);
 /* Libère une tâche finie (ou jamais démarrée) ; une tâche en cours est d'abord fermée de force
  * (processus rclone tués, fils attendus). */
 void st_rinex_task_free(st_rinex_task *t);
+/* Propre au C, enregistrement repris pendant que son arrêt finit : la tâche se ferme sans attendre l'envoi
+ * en cours (coupé) ni publier la période, dont le tampon reste pour la tâche suivante. `done` est appelé
+ * à la fin. */
+void st_rinex_task_hurry(st_rinex_task *t);
 /* Arrêt du programme (SIGTERM), comme le processus Rust tué : la période en cours n'est ni
  * écrite ni publiée, son tampon reste pour la reprise au démarrage suivant ; une publication déjà
  * lancée est attendue, un envoi rclone non : il est coupé, aucun autre ne part, et les tampons gardés

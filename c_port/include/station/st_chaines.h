@@ -20,6 +20,7 @@
 #include <event2/event.h>
 
 #include "station/st_config.h"
+#include "station/st_place.h"
 #include "station/st_shared.h"
 
 typedef struct st_chaines st_chaines;
@@ -43,6 +44,9 @@ typedef struct {
      * nullptr, ou valeur hors bornes : ST_CHAINES_MAX_AGE_MS */
     uint64_t (*max_age_ms)(void *arg);
     void *max_age_arg;
+    /* place des enregistrements (st_place.h), relue à chaque passage ; nullptr : réglages d'origine */
+    st_place_reglage (*place)(void *arg);
+    void *place_arg;
 } st_chaines_opts;
 
 /* Vrai si `ms` est un âge maximal accepté (ST_CHAINES_MAX_AGE_MIN_MS à ST_CHAINES_MAX_AGE_MAX_MS). */
@@ -60,6 +64,10 @@ void st_chaines_free(st_chaines *c);
 /* `InputCtl::find(pipeline, idx)` puis `pause` / `resume` / `paused`. Faux si inconnue. */
 bool st_chaines_input_pause(st_chaines *c, const char *pipeline, size_t idx);
 bool st_chaines_input_resume(st_chaines *c, const char *pipeline, size_t idx);
+/* Propre au C : enregistrement (RINEX ou RTCM brut) arrêté ou repris selon `enabled` de la configuration
+ * empruntée, que l'appelant vient de changer. Rien d'autre n'est relancé. À l'arrêt, le fichier en cours est
+ * publié ; à la reprise, la période déjà commencée se poursuit dans une nouvelle partie. Faux si inconnu. */
+bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx);
 /* Propre au C : sources NTRIP en attente relancées tout de suite (attente remise à zéro) ;
  * rend leur nombre. */
 size_t st_chaines_reconnect_now(st_chaines *c);

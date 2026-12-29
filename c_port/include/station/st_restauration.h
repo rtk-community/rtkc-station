@@ -46,6 +46,7 @@ typedef struct {
     const char *config_path;
     bool neuf;          /* assistant : pas encore de station.toml */
     const char *listen; /* assistant : écoute de la page */
+    uint64_t effacer_sous; /* place libre sous laquelle le choix « effacer » agit (st_place_effacement) ; 0 : inconnue */
     const sj *ports;    /* ports branchés : [{path, label, device}], ou nullptr */
 } st_resto_lieu;
 

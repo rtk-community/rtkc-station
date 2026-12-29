@@ -281,13 +281,34 @@ pendant l'écriture. `deploy/station/docker-compose.yml` (`stop_grace_period`) e
 garde son ancien délai jusqu'à ce qu'il soit recréé. Avec un autre fichier ou un `docker run` écrit à la
 main, donner ce délai soi-même.
 
+### Arrêter ou reprendre l'enregistrement
+
+L'interrupteur **Enregistrer les mesures** se trouve dans **Réglages → Récepteur → Enregistrement** et en haut de la
+page **Enregistrements**. Il y en a un par enregistrement : arrêter le RINEX n'arrête pas le RTCM brut. Ni l'arrêt ni la
+reprise ne coupent la diffusion des corrections, et la Station ne redémarre pas.
+
+- **Arrêt** : le fichier en cours est fermé, complet jusqu'à l'arrêt, et envoyé au dépôt s'il y en a un. Aucun fichier
+  n'est effacé pendant l'arrêt, même plus vieux que les jours gardés. Les envois en échec attendent la reprise ou le
+  prochain démarrage. Format, jours gardés et dépôt restent réglés, et le choix tient après un redémarrage.
+  Le fichier est d'abord fermé sur place : un dépôt qui ne répond plus ne le retient pas, son envoi suit. Tant que le
+  fichier n'est pas fermé, la page indique « Arrêt en cours ». Si l'heure de la Station n'est pas encore sûre, les
+  dernières mesures attendent, puis sont datées et publiées dès qu'elle l'est. Laisser la machine allumée jusque-là :
+  après un redémarrage de la machine, ces mesures sont gardées, mais ne peuvent plus être datées. Si la place manque,
+  les dernières mesures sont gardées, la page le dit, et le fichier est publié dès que la place revient.
+- **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). Pour le RTCM brut, la
+  suite de l'heure s'ajoute au même fichier. La règle des jours gardés s'applique de nouveau : les fichiers trop vieux
+  sont supprimés, et la page dit avant combien de jours sont concernés.
+
+Si `station.toml` a été modifié à la main sans redémarrer la Station, l'arrêt ou la reprise la redémarre pour tout
+appliquer ; la page le dit alors. Dans ce fichier, un enregistrement arrêté porte `enabled = false`.
+
 ### Fichiers enregistrés
 
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
 jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
 commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
 série, hauteur), quand une base voisine prend le relais ou le rend, ou quand la Station reprend une heure
-déjà publiée. Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
+déjà publiée (redémarrage, reprise après un arrêt). Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
 base ; ce qu'elle ne déclare pas reste vide. Déclarer une antenne pour la première
 fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
 convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
@@ -299,6 +320,95 @@ elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. C'est a
 empêché de les ranger : libérer de la place avant de redémarrer la machine. L'attente prend au plus
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
+
+**Carte presque pleine.** Les jours plus vieux que la durée de conservation sont effacés chaque jour. Si le disque
+des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
+donne deux choix :
+
+- **Mettre en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
+  effacé pour faire de la place. Les enregistrements se mettent en pause quand la **réserve** est atteinte : 5 % du disque
+  du système, 1 Go au moins, 2 Go au plus (1 Go sur une carte de 16 Go, 1,6 Go sur 32 Go, 2 Go sur 64 Go). Cette place
+  reste au système, à la diffusion, aux réglages, aux journaux et aux mises à jour. Les enregistrements reprennent seuls
+  quand la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers. Un fichier
+  RINEX qui ne tient pas est remis à plus tard : ses mesures restent dans leur tampon, et il se fait seul ensuite. Sur un
+  disque réservé aux enregistrements, la réserve est de 5 %, 512 Mo au plus.
+- **Effacer les plus anciens** : quand le disque est rempli à 95 %, **ou dès qu'il reste moins d'une fois et demie la
+  réserve** (1,5 Go sur une carte de 8 ou 16 Go, 2,4 Go sur 32 Go, 3 Go à partir de 64 Go), les jours les plus anciens
+  sont effacés, même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur 16 Go, cela commence donc
+  vers 91 %. La page donne le chiffre de votre disque, montre d'abord ce qui sera perdu (jours et taille) et demande une confirmation.
+
+La page montre aussi la place libre, le débit mesuré par jour et le nombre de jours que ce disque peut garder. Elle le dit
+quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par jour pendant 30 jours font 20 Go. Un
+avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte critique à la pause. Sans jour complet
+d'enregistrement, aucun nombre n'est donné.
+
+Limite connue : si le disque des enregistrements se bloque sans rendre d'erreur (il ne répond plus du tout), la diffusion
+et la page attendent avec lui. Un disque plein ou absent n'est pas concerné.
+
+Les sauvegardes chiffrées respectent aussi la réserve : une archive qui l'entamerait n'est pas écrite, et l'état des
+sauvegardes le dit. Le contrôle de la place avant une mise à jour du système, et le nouveau programme de lancement, sont
+posés par `install.sh` : relancez-le une fois (`sudo bash install.sh`). Une mise à jour depuis la page ne remplace que le
+programme.
+
+La diffusion continue dans tous les autres cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
+choix, un seul effacement automatique existe en plus de la durée de conservation : les mesures d'un ancien démarrage
+impossibles à dater, au-delà de 512 Mio (voir ci-dessus).
+
+Avec « Effacer les plus anciens » :
+
+- Tous les enregistrements en marche du même disque comptent ensemble. Un enregistrement arrêté ou suspendu garde tous
+  ses jours. Les jours jamais envoyés au dépôt partent en dernier, et le journal les nomme. La journée en cours et la veille restent toujours, ainsi qu'un jour en cours
+  d'envoi ou de reprise.
+- L'effacement commence au plus tôt 24 heures de marche après ce choix et après l'avertissement (5 points avant le
+  seuil) : copiez avant ce que vous voulez garder.
+- Seuls les fichiers écrits par la Station s'effacent. Un jour où vous avez rangé un autre fichier, un sous-dossier ou
+  un lien reste entier, et la page le compte à part. Un enregistrement dont vous avez changé le nom de station
+  (`marker`) garde aussi ses anciens jours RINEX.
+- Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
+  et la page vous demande de libérer de la place. Quand la réserve est proche, seul le strict nécessaire est effacé pour
+  s'en éloigner, si cela suffit.
+- Un passage n'efface jamais plus de jours que leur taille ne le demande. Si la place ne revient pas (disque à instantanés,
+  disque réseau, fichier encore ouvert), la Station attend une heure, essaie un seul jour, puis n'efface plus rien jusqu'à un
+  nouveau choix ou un redémarrage : la page le dit, et la pause protège la réserve.
+- Deux enregistrements dans le même dossier comptent une fois. Si l'un est arrêté, rien n'y est effacé. Rien non plus
+  dans un dossier qui est un lien : la page le dit.
+- Le seuil se règle au même endroit, de 50 à 95 %.
+- Chaque enregistrement a ses propres 24 heures. S'il est suspendu puis repris, ou ajouté avec d'anciens jours, ses jours
+  sont annoncés tout de suite, mais rien n'y est effacé avant 24 heures ; d'ici là, seuls les autres donnent de la place.
+- Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
+  change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
+  quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
+
+**Disque externe.** Quand les enregistrements sont réglés sur un autre disque que celui du système (clé, disque USB, NAS) et
+que ce disque est absent ou pas monté, rien n'est écrit à sa place sur la carte : les enregistrements se mettent en pause,
+la page et les alertes nomment le dossier, et la diffusion continue. Ils reprennent seuls au retour du disque. Un autre
+disque externe monté au même endroit s'utilise sans question. Pour enregistrer désormais sur la carte :
+**Système › Disques et données › Enregistrer sur le disque du système** (le dossier de la carte doit appartenir au compte
+`rtkc`). La Station retient le disque de chaque dossier dans
+`enregistrements-disques.json`. Elle regarde aussi les montages prévus dans `/etc/fstab` : celui qui n'est pas fait met les
+enregistrements en pause, même si la carte servait avant, sauf si vous avez choisi la carte par ce bouton. Ce choix s'oublie
+au retour du disque.
+
+Pour installer un tel disque, le plus simple est de le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
+remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-station` et `/var/lib/rtkc-station`.
+
+```bash
+sudo mkdir -p /var/lib/rtkc-station/enregistrements
+echo 'UUID=<identifiant du disque> /var/lib/rtkc-station/enregistrements ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mount /var/lib/rtkc-station/enregistrements
+sudo chown rtkc:rtkc /var/lib/rtkc-station/enregistrements
+sudo systemctl restart rtkc-station
+```
+
+Si le disque est déjà monté ailleurs, par exemple sur `/mnt/ssd`, un montage lié convient aussi, dans `/etc/fstab` :
+`/mnt/ssd/enregistrements /var/lib/rtkc-station/enregistrements none bind,nofail,x-systemd.before=rtkc-station.service 0 0`.
+
+Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
+elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
+suivante.
+
+Tant que l'heure n'est pas sûre, la durée de conservation n'efface aucun fichier RTCM brut ; elle s'applique dès que l'heure
+le devient.
 
 **Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
 pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
