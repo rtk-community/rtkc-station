@@ -408,6 +408,24 @@ class Muet(arret_cas.Cas):
         self.tranquille()
         self.eteindre(10)
 
+    def cas_exclusion(self):
+        """Sauvegarde pendant que le disque des enregistrements ne répond plus : faite, sans rien retenir."""
+        copies = os.path.join(self.d, 'copies')
+        self.preparer()
+        with open(self.toml, 'a', encoding='utf-8') as f:
+            f.write(f'[backup]\ndir = "{copies}"\nrecipients = ["age1t7rxyev2z3rw82stdlrrepyc39nvn86l5078zqkf5uasdy86jp6svpy7pa"]\n'
+                    'every_h = 24\n')
+        os.environ['STATION_BACKUP_DELAY_S'] = '8'
+        self.station()
+        os.environ.pop('STATION_BACKUP_DELAY_S')
+        self.attendre('enregistrement commencé', lambda: self.tampons() and len(self.r.epoques) > 2)
+        self.bloquer()
+        self.attendre('sauvegarde faite', lambda: os.path.isdir(copies) and [x for x in os.listdir(copies) if x.endswith('.age')], 40)
+        self.debloquer()
+        self.revenu()
+        self.tranquille()
+        self.eteindre()
+
     def cas_tuee(self):
         """kill -9 pendant le blocage."""
         self.commencer(mini=15)
