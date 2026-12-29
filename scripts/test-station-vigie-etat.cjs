@@ -293,6 +293,54 @@ function rover(port, mp) {
         await pc.locator('[data-lang="en"] [data-act=fr]').first().click();
         await pc.close();
       }
+      // Chaque état que la Station donne à une sortie a son texte, jamais le mot interne ; au-delà d'une minute,
+      // une durée se lit en minutes puis en heures, au-dessous en secondes. Réponses complétées, dans les deux
+      // langues.
+      {
+        const pe = await ctx.newPage();
+        await require("./vigie-ouvrir.cjs")(pe);
+        pe.on('pageerror', (e) => fautes.push('liaisons (états et durées) : erreur de script : ' + e.message));
+        const lentes = { late: true, pending_age_ms: 754000, max_age_ms: 10000, stale_frames: 0, late_cuts: 0 };
+        const cas = [ // état, complément, âge de la dernière écriture, prochain essai ; puis textes attendus
+          { state: 'waiting_data', age: null, fr: ['Jamais envoyé', 'Attend le récepteur'], en: ['Never sent', 'Waiting for the receiver'] },
+          { state: 'retry', age: 59900, essai: 40, fr: ['59,9 s', 'Nouvel essai'], en: ['59.9 s', 'Retrying'] },
+          { state: 'auth_refused', age: 60000, essai: 600, fr: ['1 min', 'Mot de passe refusé'], en: ['1 min', 'Password refused'] },
+          { state: 'not_found', age: 3723000, essai: 300, fr: ['1 h 02', 'Point de montage inconnu'], en: ['1 h 02', 'Unknown mountpoint'] },
+          { state: 'connected', age: 259201200, freshness: lentes, fr: ['72 h 00', 'En retardEn attente 12 min'], en: ['72 h 00', 'LateQueued 12 min'] }
+        ];
+        await pe.route('**/api/status', async (r) => {
+          const v = await (await fetch(base + '/api/status')).json();
+          const o = v.pipelines[0].outputs.find((x) => x.kind === 'ntrip_caster');
+          v.now_ms = Date.now();
+          v.pipelines = [{ ...v.pipelines[0], outputs: cas.map((c) => ({ ...o, state: c.state, last_error: null, freshness: c.freshness || null,
+            next_retry_ms: c.essai ? v.now_ms + c.essai * 1000 : null })) }];
+          r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
+        });
+        await pe.route('**/api/vigie/rtcm', (r) => r.fulfill({ json: { known: true, outputs: [],
+          corrections: cas.map((c, index) => ({ chain: chs[0].id, index, correction_age_ms: c.age })) } }));
+        await pe.goto(base + '/vigie/etat-liaisons.html');
+        for (const [lg, details] of [['fr', ['Nouvel essai dans 40 s.', 'Nouvel essai dans 10 min.', 'Nouvel essai dans 5 min.', 'Données en attente depuis 12 min (au plus 10 s)']],
+          ['en', ['Next attempt in 40 s.', 'Next attempt in 10 min.', 'Next attempt in 5 min.', 'Data waiting for 12 min (at most 10 s)']]]) {
+          const vue = pe.locator('[data-lang="' + lg + '"]');
+          if (lg === 'en') {
+            await pe.locator('[data-lang="fr"] [data-act=menu]').first().click();
+            await pe.locator('[data-lang="fr"] [data-act=en]').first().click();
+          }
+          await vue.locator('main h1').waitFor();
+          const lignes = vue.locator('main section.p.c7 tbody tr');
+          eq(await lignes.count(), cas.length, 'liaisons, ' + lg + ' : une ligne par état');
+          for (let i = 0; i < cas.length; i++) {
+            const valeur = async (k) => (await lignes.nth(i).locator('td').nth(k).locator('> span').last().textContent()).trim();
+            eq(await valeur(3), cas[i][lg][0], 'liaisons, ' + lg + ' : dernière écriture, sortie « ' + cas[i].state + ' »');
+            eq(await valeur(5), cas[i][lg][1], 'liaisons, ' + lg + ' : état « ' + cas[i].state + ' »');
+          }
+          const tout = (await vue.locator('main').innerText()).replace(/\s+/g, ' ');
+          for (const x of details) ok(tout.includes(x), 'liaisons, ' + lg + ' : détail « ' + x + ' »');
+          ok(!/waiting_data|auth_refused|not_found|— retry/.test(tout), 'liaisons, ' + lg + ' : aucun nom interne à l\'écran');
+        }
+        await pe.locator('[data-lang="en"] [data-act=fr]').first().click();
+        await pe.close();
+      }
       // L'état global de la sortie ne prouve aucune écriture de message.
       {
         const pf = await ctx.newPage();

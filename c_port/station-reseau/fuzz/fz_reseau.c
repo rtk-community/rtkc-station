@@ -12,7 +12,7 @@
  *   7 sr_smtp  : réponse d'un serveur SMTP, défi AUTH LOGIN
  *   8 sr_httpc : réponse d'un serveur HTTP aux envois d'alertes
  *   9 sr_hub   : réponses du hub (événements, curseur, échanges expurgés, Content-Range, chemins)
- *  10 sr_vigie : données Vigie propres au C (st_vigie.h) : vigie.json, lignes des historiques
+ *  10 sr_vigie : données Vigie propres au C (st_vigie.h) : vigie.json et vigie-ajouts.json, lignes des historiques
  *                (lecture, purge ; dont dernieres-24h.jsonl), état du contrôle de position remis au
  *                collecteur, journal des envois RINEX (push.jsonl) et des sauvegardes (backups.jsonl)
  *  11 sr_reglages : page Vigie « Réglages » (groupe reglages) : changements groupés de
@@ -25,6 +25,7 @@
  *                de RTKBase, archive age), aperçu puis application, restauration-en-cours.json au démarrage
  */
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -586,7 +587,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 #include "station/st_vigie.h"
 #include "station/st_rx_exp.h"
 
-/* Premier octet : 0 vigie.json (lecture, patch), 1 fichier d'historique (lecture, purge, ajout),
+/* Premier octet : 0 vigie.json et vigie-ajouts.json (lecture, patch, écriture),
+ * 1 fichier d'historique (lecture, purge, ajout),
  * 2 état du contrôle de position (`GET /api/pilier`) remis au collecteur sur 31 relevés,
  * 3 journaux des envois RINEX (push.jsonl) et des sauvegardes (backups.jsonl), historique de la
  * référence (references.jsonl) et phrases GGA des rovers. */
@@ -609,6 +611,20 @@ static void put(const char *dir, const char *rel, const uint8_t *d, size_t n)
     if (fd < 0) return;
     (void)!write(fd, d, n);
     close(fd);
+}
+
+/* Les deux fichiers de réglages et ce qui a été mis de côté : retirés, pour repartir d'un dossier net. */
+static void reglages_oter(const char *base)
+{
+    DIR *x = opendir(base);
+    if (!x) return;
+    for (struct dirent *e; (e = readdir(x));) {
+        if (strncmp(e->d_name, "vigie", 5)) continue;
+        char p[400];
+        snprintf(p, sizeof p, "%s/%s", base, e->d_name);
+        unlink(p);
+    }
+    closedir(x);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -653,11 +669,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         break;
     }
     case 0: {
-        put(b, ST_VIGIE_FILE, d, n);
-        st_vigie_settings s;
+        /* Octet suivant, si demandé : où l'entrée se partage entre les deux fichiers. */
+        size_t ici = (data[0] & 4) && n ? 1 + d[0] % n : n;
+        put(b, ST_VIGIE_FILE, d + (ici < n), ici - (ici < n));
+        if (ici < n) put(b, ST_VIGIE_AJOUTS, d + ici, n - ici);
+        st_vigie_settings s, lu;
         ge_ds e = {0};
         (void)st_vigie_settings_load(b, &s, &e);
         ge_ds_free(&e);
+        /* Ce qui est écrit se relit, à l'identique : jamais un fichier que le programme refuserait. */
+        if (!st_vigie_settings_save(b, &s) || !st_vigie_settings_load(b, &lu, &e)) abort();
+        ge_ds_free(&e);
+        sj *avant = st_vigie_settings_json(&s), *apres = st_vigie_settings_json(&lu);
+        ge_ds ta = {0}, tb = {0};
+        if (avant && apres) {
+            sj_write(&ta, avant);
+            sj_write(&tb, apres);
+            if (ta.len != tb.len || memcmp(ta.s, tb.s, ta.len)) abort();
+        }
+        ge_ds_free(&ta);
+        ge_ds_free(&tb);
+        sj_free(avant);
+        sj_free(apres);
+        reglages_oter(b);
         sj *v = sj_parse((const char *)d, n);
         if (v) {
             (void)st_vigie_settings_patch(&s, v, &e);

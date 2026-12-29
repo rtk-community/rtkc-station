@@ -337,6 +337,8 @@ int st_processor_process(st_processor *p, const uint8_t *raw, size_t n, int64_t 
     if (carries_station_id(t)) {
         uint16_t cur = 0, id;
         bool has = station_id_of(buf, bn, &cur);
+        /* Les observations d'un récepteur RTCM 3.0 (1001 à 1004, 1009 à 1012) fixent son numéro aussi. */
+        obs |= (t >= 1001 && t <= 1004) || (t >= 1009 && t <= 1012);
         if (target_station_id_for(p, has, cur, obs, &id) && (!has || cur != id)) {
             set_station_id(buf, bn, id);
             changed = true;

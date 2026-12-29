@@ -19,10 +19,12 @@
 #include <unistd.h>
 
 #include "gc_test/harness.h"
+#include "station/st_appairage.h"
 #include "station/st_cli.h"
 #include "station/st_config.h"
 #include "station/st_osnma.h"
 #include "station/st_restauration.h"
+#include "station/st_system.h"
 #include "station/st_uiauth.h"
 #include "station/st_vigie.h"
 #include "../../station/src/st_util.h"
@@ -794,8 +796,8 @@ static char *etat(const char *d)
     char *s = sens(d);
     ge_ds_cat(&o, s);
     free(s);
-    static const char *const F[] = {ST_VIGIE_FILE, ST_OSNMA_FILE, "secrets/septentrio-login"};
-    for (size_t i = 0; i < 3; i++) {
+    static const char *const F[] = {ST_VIGIE_FILE, ST_VIGIE_AJOUTS, ST_OSNMA_FILE, "secrets/septentrio-login"};
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
         char *t = lire(d, F[i]);
         st_ds_printf(&o, "\n%s=%s", F[i], t ? t : "(absent)");
         free(t);
@@ -843,6 +845,7 @@ static char *avant_coupure(bool neuf)
     char *d = dossier(neuf ? nullptr : SIMPLE SORTIE "password_file = \"secrets/vieux\"\n");
     if (!neuf) ecrire(d, "secrets/vieux", "vieux");
     ecrire(d, ST_VIGIE_FILE, "{\"commune\":\"Avant\"}\n");
+    ecrire(d, ST_VIGIE_AJOUTS, "{\"reglage_futur\":\"garde\"}\n");
     return d;
 }
 
@@ -858,6 +861,7 @@ static void coupures(void)
         char *nouvel = etat(d);
         effacer(d);
         C_CHECK(strcmp(vieil, nouvel) && strstr(nouvel, "Apres") && strstr(nouvel, "777"), "les deux états diffèrent");
+        C_CHECK(strstr(nouvel, "\"reglage_futur\": \"garde\""), "réglage inconnu gardé par la restauration");
         int vus[2] = {0};
         bool encore = true;
         for (int k = 1; encore && k < 60; k++) {
@@ -891,6 +895,26 @@ static void coupures(void)
     char *v = lire(d, ST_VIGIE_FILE), *w = lire(d, ST_RESTO_ATTENTE);
     C_CHECK(v && !strstr(v, "Piege") && !w, "attente d'une autre configuration ignorée");
     free(v);
+    free(w);
+    effacer(d);
+    /* vigie.json illisible au moment de la reprise : les réglages lisibles à côté restent. */
+    d = avant_coupure(false);
+    snprintf(t, sizeof t, "%s/station.toml", d);
+    ecrire(d, ST_VIGIE_FILE, "{\"commune\":");
+    ecrire(d, ST_VIGIE_AJOUTS, "{\"update_check_daily\":false}\n");
+    char *toml = lire(d, "station.toml"), h[65] = "", attente[200];
+    st_sha256_hex(toml ? toml : "", toml ? strlen(toml) : 0, h);
+    snprintf(attente, sizeof attente, "{\"station_sha256\":\"%s\",\"vigie\":{\"commune\":\"Apres\"}}", h);
+    ecrire(d, ST_RESTO_ATTENTE, attente);
+    st_resto_reprise(t);
+    st_vigie_settings vs;
+    ge_ds e = {0};
+    w = lire(d, ST_RESTO_ATTENTE);
+    C_CHECK(!w && st_vigie_settings_load(d, &vs, &e) && !e.len && !strcmp(vs.commune, "Apres") && !vs.update_check_daily,
+            "reprise avec vigie.json illisible : réglages lisibles gardés");
+    ge_ds_free(&e);
+    st_log_clear(); /* journal en mémoire (global) rendu */
+    free(toml);
     free(w);
     effacer(d);
     free(f);

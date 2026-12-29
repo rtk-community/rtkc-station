@@ -635,53 +635,217 @@ sj *st_vigie_settings_json(const st_vigie_settings *s)
     return o;
 }
 
-bool st_vigie_settings_load(const char *dir, st_vigie_settings *s, ge_ds *err)
+/* Clés que la 1.0.0-rc.2 sait lire. Liste figée : pour une seule clé de plus dans vigie.json, cette
+ * version refuse le fichier entier et repart des valeurs d'origine. Un réglage ajouté depuis va
+ * donc dans vigie-ajouts.json, qu'elle ne lit pas : ne rien ajouter ici. */
+static const char *const CLES_RC2[] = {"code",           "labels",        "commune",
+                                       "pays",           "duree_jours",   "historiques",
+                                       "journal_acces",  "maj_canal",     "maj_auto",
+                                       "maj_creneau",    "maj_accord",    "journaux_jours",
+                                       "age_max_s",      "recepteurs_experimentaux"};
+/* Clés ajoutées depuis la 1.0.0-rc.2. */
+static const char *const CLES_AJOUTS[] = {"update_check_daily", "hub_read"};
+
+static bool cle_dans(const char *const *l, size_t n, const sj_member *m)
 {
-    st_vigie_settings_default(s);
-    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (d < 0) return true;
+    for (size_t k = 0; k < n; k++)
+        if (strlen(l[k]) == m->kn && !memcmp(l[k], m->k, m->kn)) return true;
+    return false;
+}
+static bool cle_rc2(const sj_member *m) { return cle_dans(CLES_RC2, sizeof CLES_RC2 / sizeof *CLES_RC2, m); }
+static bool cle_connue(const sj_member *m)
+{
+    return cle_rc2(m) || cle_dans(CLES_AJOUTS, sizeof CLES_AJOUTS / sizeof *CLES_AJOUTS, m);
+}
+
+/* Ce qu'on a pu tirer d'un fichier de réglages. Partiel ou illisible : il est mis de côté avant d'être
+ * remplacé. */
+typedef enum { LU_ABSENT, LU_ENTIER, LU_PARTIEL, LU_ILLISIBLE } lecture;
+#define REGLAGES_MAX ((size_t)65536)
+
+static void note_debut(ge_ds *notes, const char *nom) { st_ds_printf(notes, "%s%s : ", notes->len ? " ; " : "", nom); }
+
+/* Nom d'une clé inconnue pour le journal : 64 octets au plus, sans couper un caractère, et « ? » pour un
+ * caractère de contrôle. */
+static void note_cle(ge_ds *notes, const sj_member *m)
+{
+    size_t n = m->kn;
+    if (n > 64)
+        for (n = 64; n && ((unsigned char)m->k[n] & 0xC0) == 0x80;) n--;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)m->k[i];
+        ge_ds_ch(notes, c < 0x20 || c == 0x7F ? '?' : m->k[i]);
+    }
+}
+
+/* Applique à `s` chaque réglage compris de `nom`. Une clé inconnue est notée et ajoutée à `inconnues`
+ * (facultatif) ; une valeur refusée est notée et le réglage garde la valeur qu'il avait. *hors_rc2
+ * (facultatif) : une clé que la 1.0.0-rc.2 refuserait s'y trouve. */
+static lecture lire_reglages(int d, const char *nom, st_vigie_settings *s, sj *inconnues, bool *hors_rc2, ge_ds *notes)
+{
     size_t n;
     bool absent;
-    char *b = read_at(d, ST_VIGIE_FILE, 65536, &n, &absent);
-    close(d);
+    char *b = read_at(d, nom, REGLAGES_MAX, &n, &absent);
     if (!b) {
-        if (absent) return true;
-        ge_ds_cat(err, ST_VIGIE_FILE " illisible (lien, trop gros ou droits)");
-        return false;
+        if (absent) return LU_ABSENT;
+        note_debut(notes, nom);
+        ge_ds_cat(notes, "illisible (lien, trop gros ou droits)");
+        return LU_ILLISIBLE;
     }
     sj *v = sj_parse(b, n);
     free(b);
-    if (!v) {
-        ge_ds_cat(err, ST_VIGIE_FILE " : JSON illisible");
-        return false;
+    if (!v || v->kind != SJ_OBJ) {
+        note_debut(notes, nom);
+        ge_ds_cat(notes, v ? "objet JSON attendu" : "JSON illisible");
+        sj_free(v);
+        return LU_ILLISIBLE;
     }
-    bool ok = st_vigie_settings_patch(s, v, err);
+    lecture r = LU_ENTIER;
+    for (size_t i = 0; i < v->o.n; i++) {
+        sj_member *m = &v->o.m[i];
+        if (hors_rc2 && !cle_rc2(m)) *hors_rc2 = true;
+        if (!cle_connue(m)) {
+            note_debut(notes, nom);
+            ge_ds_cat(notes, "réglage inconnu « ");
+            note_cle(notes, m);
+            ge_ds_cat(notes, " », ignoré et gardé dans " ST_VIGIE_AJOUTS);
+            if (inconnues && !sj_setn(inconnues, m->k, m->kn, sj_clone(m->v))) r = LU_PARTIEL;
+            continue;
+        }
+        /* Un réglage à la fois, par le même contrôle que l'API. */
+        const sj un = {.kind = SJ_OBJ, .o = {.m = m, .n = 1, .cap = 1}};
+        ge_ds e = {0};
+        if (!st_vigie_settings_patch(s, &un, &e)) {
+            note_debut(notes, nom);
+            if (e.len) ge_ds_catn(notes, e.s, e.len);
+            else st_ds_printf(notes, "réglage %s : valeur refusée", m->k);
+            ge_ds_cat(notes, " ; réglage ignoré");
+            r = LU_PARTIEL;
+        }
+        ge_ds_free(&e);
+    }
     sj_free(v);
-    if (!ok) st_vigie_settings_default(s);
+    return r;
+}
+
+typedef struct {
+    lecture ajouts, principal;
+    bool a_ranger; /* vigie.json porte une clé que la 1.0.0-rc.2 refuserait */
+} lectures;
+
+/* Les deux fichiers. vigie.json passe en dernier : une version de développement y écrivait aussi les
+ * réglages ajoutés, et cette version les en retire toujours ; s'ils y sont, ils sont plus récents. */
+static lectures lire_tout(int d, st_vigie_settings *s, sj *inconnues, ge_ds *notes)
+{
+    lectures l = {0};
+    st_vigie_settings_default(s);
+    l.ajouts = lire_reglages(d, ST_VIGIE_AJOUTS, s, inconnues, nullptr, notes);
+    l.principal = lire_reglages(d, ST_VIGIE_FILE, s, inconnues, &l.a_ranger, notes);
+    return l;
+}
+
+static lectures charger(const char *dir, st_vigie_settings *s, ge_ds *notes)
+{
+    lectures l = {0};
+    st_vigie_settings_default(s);
+    int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d < 0) return l;
+    l = lire_tout(d, s, nullptr, notes);
+    close(d);
+    return l;
+}
+
+bool st_vigie_settings_load(const char *dir, st_vigie_settings *s, ge_ds *err)
+{
+    return charger(dir, s, err).principal != LU_ILLISIBLE;
+}
+
+/* Avant de remplacer un fichier qui n'a pas été compris en entier : il reste sous un autre nom, jamais
+ * pris. Un lien physique d'abord, pour que `nom` ne manque à aucun moment ; à défaut un renommage. */
+static bool mettre_de_cote(int d, const char *nom, lecture l)
+{
+    if (l == LU_ABSENT || l == LU_ENTIER) return true;
+    char quand[32] = "", autre[128];
+    time_t t = time(nullptr);
+    struct tm tm;
+    if (gmtime_r(&t, &tm)) strftime(quand, sizeof quand, "%Y%m%dT%H%M%SZ", &tm);
+    int base = (int)(strlen(nom) - strlen(".json"));
+    for (int k = 1; k < 1000; k++) {
+        char suite[16] = "";
+        if (k > 1) snprintf(suite, sizeof suite, "-%d", k);
+        int w = snprintf(autre, sizeof autre, "%.*s-mis-de-cote-%s%s.json", base, nom, quand, suite);
+        if (w < 0 || (size_t)w >= sizeof autre) return false;
+        struct stat st;
+        if (fstatat(d, autre, &st, AT_SYMLINK_NOFOLLOW) == 0) continue;
+        if (linkat(d, nom, d, autre, 0) != 0) {
+            if (errno == EEXIST) continue;
+            if (renameat(d, nom, d, autre) != 0) return false;
+        }
+        st_log("warn", "station_core", "réglages de la page : %s n'était pas lisible en entier, gardé sous %s", nom, autre);
+        return true;
+    }
+    return false;
+}
+
+/* `o` indenté dans `t`. Faux : mémoire épuisée, ou trop long pour être relu. */
+static bool texte_reglages(ge_ds *t, const sj *o)
+{
+    ge_ds_free(t);
+    sj_write_pretty(t, o);
+    ge_ds_ch(t, '\n');
+    return t->s && !t->oom && t->len <= REGLAGES_MAX;
+}
+
+static bool ecrire_a_cote(int d, const char *tmp, const ge_ds *t)
+{
+    (void)unlinkat(d, tmp, 0);
+    int fd = openat(d, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    bool ok = fd >= 0 && write_all(fd, t->s, t->len) && fsync(fd) == 0;
+    if (fd >= 0) ok = close(fd) == 0 && ok;
     return ok;
 }
 
 bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
 {
-    sj *o = st_vigie_settings_json(s);
-    if (!o) return false;
-    ge_ds t = {0};
-    sj_write_pretty(&t, o);
-    ge_ds_ch(&t, '\n');
-    sj_free(o);
+    static const char TA[] = "." ST_VIGIE_AJOUTS ".tmp", TP[] = "." ST_VIGIE_FILE ".tmp";
     int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    bool ok = d >= 0 && t.s;
-    if (ok) {
-        const char *tmp = "." ST_VIGIE_FILE ".tmp";
-        (void)unlinkat(d, tmp, 0);
-        int fd = openat(d, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-        ok = fd >= 0 && write_all(fd, t.s, t.len) && fsync(fd) == 0;
-        if (fd >= 0) ok = close(fd) == 0 && ok;
-        ok = ok && renameat(d, tmp, d, ST_VIGIE_FILE) == 0;
-        if (!ok) (void)unlinkat(d, tmp, 0);
+    if (d < 0) return false;
+    sj *tout = st_vigie_settings_json(s), *principal = sj_obj(), *connus = sj_obj(), *inconnues = sj_obj();
+    ge_ds ta = {0}, tp = {0}, notes = {0};
+    bool ok = tout && principal && connus && inconnues;
+    /* Les fichiers en place sont relus : leurs clés inconnues sont reprises, et un fichier qui n'est
+     * pas compris en entier est mis de côté. */
+    st_vigie_settings ici;
+    lectures l = {0};
+    if (ok) l = lire_tout(d, &ici, inconnues, &notes);
+    for (size_t i = 0; ok && i < tout->o.n; i++) {
+        const sj_member *m = &tout->o.m[i];
+        ok = sj_setn(cle_rc2(m) ? principal : connus, m->k, m->kn, sj_clone(m->v));
+        if (ok && !cle_rc2(m)) ok = sj_setn(inconnues, m->k, m->kn, sj_clone(m->v));
     }
-    if (d >= 0) close(d);
-    ge_ds_free(&t);
+    ok = ok && texte_reglages(&tp, principal);
+    if (ok && !texte_reglages(&ta, inconnues)) {
+        /* Trop de clés inconnues pour un seul fichier : les fichiers qui les portent restent à côté. */
+        if (l.ajouts == LU_ENTIER) l.ajouts = LU_PARTIEL;
+        if (l.principal == LU_ENTIER) l.principal = LU_PARTIEL;
+        ok = texte_reglages(&ta, connus);
+    }
+    ok = ok && ecrire_a_cote(d, TA, &ta) && ecrire_a_cote(d, TP, &tp) && mettre_de_cote(d, ST_VIGIE_AJOUTS, l.ajouts) &&
+         mettre_de_cote(d, ST_VIGIE_FILE, l.principal);
+    /* Les ajouts d'abord : une coupure entre les deux ne perd aucun réglage retiré de vigie.json. */
+    ok = ok && renameat(d, TA, d, ST_VIGIE_AJOUTS) == 0 && renameat(d, TP, d, ST_VIGIE_FILE) == 0;
+    if (!ok) {
+        (void)unlinkat(d, TA, 0);
+        (void)unlinkat(d, TP, 0);
+    }
+    close(d);
+    ge_ds_free(&ta);
+    ge_ds_free(&tp);
+    ge_ds_free(&notes);
+    sj_free(tout);
+    sj_free(principal);
+    sj_free(connus);
+    sj_free(inconnues);
     return ok;
 }
 
@@ -820,14 +984,19 @@ st_vigie *st_vigie_new(const char *dir)
     v->acc_purge_day = INT64_MIN;
     v->dir = st_strdup(dir);
     v->purge_day = INT64_MIN;
-    ge_ds e = {0};
-    if (!st_vigie_settings_load(dir, &v->s, &e))
-        st_log("warn", "station_core", "réglages propres au C : %s ; valeurs par défaut", e.s ? e.s : "");
-    ge_ds_free(&e);
     if (!v->dir) {
         free(v);
         return nullptr;
     }
+    ge_ds e = {0};
+    lectures l = charger(dir, &v->s, &e);
+    if (e.len) st_log("warn", "station_core", "réglages de la page : %s", e.s);
+    ge_ds_free(&e);
+    /* vigie.json d'une version de développement : ses réglages ajoutés passent tout de suite dans leur
+     * fichier, sinon un retour à la 1.0.0-rc.2 perdrait tous les réglages de la page. */
+    if (l.a_ranger && !st_vigie_settings_save(dir, &v->s))
+        st_log("warn", "station_core", "réglages de la page : %s ne peut pas être récrit, la 1.0.0-rc.2 ne le lirait pas",
+               ST_VIGIE_FILE);
     return v;
 }
 
