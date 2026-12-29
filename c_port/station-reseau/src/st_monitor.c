@@ -3,6 +3,8 @@
 /* Port de station-core/src/monitor.rs, partie pure (lot A, tranche 2). Voir st_monitor.h. */
 #include "station/st_monitor.h"
 
+#include "station/st_place.h"
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -446,6 +448,8 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
             } else if (streq(o->state, "not_found")) {
                 level = "critical";
                 ge_ds_cat(&m, " : point de montage inconnu du caster");
+            } else if (streq(o->state, "error") && o->last_error && !strncmp(o->last_error, ST_PLACE_MOTIF, strlen(ST_PLACE_MOTIF))) {
+                /* Pause faute de place : une seule alerte, « enregistrements », pour toutes les sorties. */
             } else if (streq(o->state, "error")) {
                 level = "critical";
                 ge_ds_cat(&m, " : ");

@@ -33,6 +33,7 @@ static int errors;
 typedef struct {
     uint64_t taille, autres[2];
     uint64_t identite;
+    uint64_t fichiers_libres; /* sur 100000 ; 0 : sans limite */
     bool absent;
     st_place *change; /* choix changé en « pause » pendant le passage */
 } disques;
@@ -73,7 +74,8 @@ static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
     }
     closedir(r);
     *m = (st_place_mesure){(uint64_t)k + 1, (double)pris * 100.0 / (double)d->taille, pris < d->taille ? d->taille - pris : 0,
-                           d->taille, d->identite + (uint64_t)k};
+                           d->taille, d->identite + (uint64_t)k, d->fichiers_libres ? 100000 : 0,
+                           d->fichiers_libres, false};
     return true;
 }
 
@@ -160,7 +162,7 @@ static void choix(st_config *cfg, const char *ici)
 {
     static const int64_t H = ST_PLACE_DELAI_MS / 24;
     disques d = {.taille = 10000, .autres = {9482, 0}}; /* 95,7 % */
-    st_place_opts o = {.mesurer = mesurer, .arg = &d};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 500}; /* pause à 95 % */
     st_place_etat e;
     bool grave;
     char jour[9];
@@ -182,12 +184,26 @@ static void choix(st_config *cfg, const char *ici)
     st_place_lire(p, &e);
     CHECK(n == 0 && la("a1", "20261201") && la("a2", "20261201") && la("a2", "20261202") && !la("a1", ST_PLACE_MARQUE));
     CHECK(e.niveau == ST_PLACE_EN_PAUSE && e.choix == ST_PLACE_PAUSER);
-    CHECK(e.prevu.jours == 17 && e.prevu.octets == 72 && !e.prevu.attente && !strcmp(e.prevu.premier, "20261201") &&
-          !strcmp(e.prevu.dernier, "20261217"));
     char *t = st_place_alerte(&e, &grave);
     CHECK(t && grave && strstr(t, "la diffusion continue") && strstr(t, "aucun jour n'est effacé"));
     free(t);
+    CHECK(!e.prevu.jours && e.libre == 430 && e.reserve == 500); /* tous les jours n'y suffiraient pas */
+    /* Réserve plus petite : pas encore de pause, et ce que « effacer » ferait perdre. */
+    st_place_free(p);
+    o.reserve = 200;
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
+    st_place_lire(p, &e);
+    CHECK(!n && !st_place_pause(p, "nord", 0));
+    CHECK(e.prevu.jours == 17 && e.prevu.octets == 72 && !e.prevu.attente && !strcmp(e.prevu.premier, "20261201") &&
+          !strcmp(e.prevu.dernier, "20261217"));
     /* Reprise seule quand la place revient, sans alterner. */
+    st_place_free(p);
+    o.reserve = 500;
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    n = pauser(p, MIDI, 0);
     d.autres[0] = 9330;
     n = pauser(p, MIDI, 72 * H);
     CHECK(st_place_pause(p, "nord", 0) && !n);
@@ -198,15 +214,8 @@ static void choix(st_config *cfg, const char *ici)
     CHECK(!st_place_pause(p, "nord", 0) && !n && e.niveau == ST_PLACE_PROCHE && t && !grave && strstr(t, "se mettront en pause") &&
           !e.prevu.jours);
     free(t);
-    /* Grand disque : 97,5 % avec plus de 512 Mo libres, avertissement seulement. */
     st_place_free(p);
-    disques g = {.taille = 40000000000ull, .autres = {39000000000ull, 0}};
-    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &g});
-    if (!p) abort();
-    n = pauser(p, MIDI, 0) + pauser(p, MIDI, 30 * H);
-    st_place_lire(p, &e);
-    CHECK(!n && e.niveau == ST_PLACE_PROCHE && !st_place_pause(p, "nord", 0) && !e.prevu.jours);
-    st_place_free(p);
+    o.reserve = 200;
 
     /* « Effacer » choisi : l'avertissement part de ce choix, puis les jours jamais envoyés partent en dernier. */
     d.autres[0] = 9482;
@@ -281,7 +290,7 @@ static void arret(st_config *cfg, const char *ici)
 {
     static const int64_t H = ST_PLACE_DELAI_MS / 24;
     disques d = {.taille = 1000, .autres = {915, 0}};
-    st_place_opts o = {.mesurer = mesurer, .arg = &d};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 20};
     st_place_etat e;
     vider("a1");
     vider("a2");
@@ -328,7 +337,7 @@ static void arret(st_config *cfg, const char *ici)
 /* Station neuve sur le disque de `d`, avertie depuis 24 heures ; jours effacés. */
 static size_t averti(const st_config *cfg, const char *ici, disques *d, st_place_etat *e)
 {
-    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = d});
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = d, .reserve = 20});
     if (!p) abort();
     size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
     st_place_lire(p, e);
@@ -368,7 +377,7 @@ static void autres_fichiers(const st_config *cfg, const char *ici)
         vider("a2");
         ecrire("a2", "20261201", "00.rtcm3", 20);
         ecrire("a2", "20261201", nom, 20);
-        d.autres[0] = 950;
+        d.autres[0] = 945;
         size_t n = averti(cfg, ici, &d, &e);
         snprintf(p, sizeof p, "a2/20261201/%s", nom);
         bool la_encore = lstat(p, &st) == 0 && la("a2", "20261201/00.rtcm3");
@@ -413,7 +422,7 @@ typedef struct {
 static void relancer(essai *x)
 {
     st_place_free(x->p);
-    x->p = st_place_new(x->cfg, x->ici, &(st_place_opts){.mesurer = mesurer, .arg = &x->d});
+    x->p = st_place_new(x->cfg, x->ici, &(st_place_opts){.mesurer = mesurer, .arg = &x->d, .reserve = 20});
     if (!x->p) abort();
 }
 
@@ -591,6 +600,88 @@ static void nouveau_delai(const st_config *cfg, const char *ici)
     vider("a2");
 }
 
+/* Réserve : place que les enregistrements ne prennent jamais, quel que soit le remplissage. */
+static void reserve(const st_config *cfg, const char *ici)
+{
+    static const uint64_t GO = 1000000000ull;
+    static const struct {
+        uint64_t taille, reserve;
+    } R[] = {{0, 0}, {48000000, 4800000}, {8 * GO, 800000000}, {16 * GO, 1600000000}, {20 * GO, 2 * GO}, {32 * GO, 2 * GO}, {4000 * GO, 2 * GO}};
+    for (size_t k = 0; k < sizeof R / sizeof *R; k++) CHECK(st_place_reserve(R[k].taille) == R[k].reserve);
+    vider("a1");
+    vider("a2");
+    ecrire("a1", "20261201", "00.rtcm3", 20);
+    st_place_etat e;
+    for (size_t k = 1; k < sizeof R / sizeof *R; k++) {
+        const uint64_t t = R[k].taille, r = R[k].reserve;
+        const struct {
+            uint64_t libre;
+            bool pause, proche;
+        } P[] = {{t, false, false}, {r * 2 + r / 2, false, false}, {r * 2 - 1, false, true}, {r, false, true}, {r - 1, true, true},
+                 {r + r / 5, true, true}, {r + r / 4 - 1, true, true}, {r + r / 4, false, true}, {r, false, true}, {0, true, true},
+                 {r * 2 + r / 10, false, true}, {r * 3, false, false}};
+        disques d = {.taille = t};
+        st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d});
+        if (!p) abort();
+        CHECK(!st_place_prendre(p, "nord", 0, 1)); /* pas encore mesuré : rien ne s'écrit */
+        for (size_t i = 0; i < sizeof P / sizeof *P; i++) {
+            d.autres[0] = P[i].libre >= t ? 0 : t - P[i].libre - 20;
+            size_t n = pauser(p, MIDI, (int64_t)i);
+            st_place_lire(p, &e);
+            if (n || st_place_pause(p, "nord", 0) != P[i].pause || (e.niveau != ST_PLACE_BIEN) != P[i].proche) {
+                fprintf(stderr, "place : disque de %llu, %llu libres : %s\n", (unsigned long long)t, (unsigned long long)P[i].libre,
+                        st_place_niveau_nom(e.niveau));
+                errors++;
+            }
+        }
+        st_place_free(p);
+    }
+    /* Entre deux passages : chaque écriture se retire de la marge, commune aux enregistrements du disque. */
+    disques d = {.taille = 100000, .autres = {88800 - 20, 0}}; /* 11200 libres, réserve 10000, 200 pour les blocs */
+    st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d});
+    if (!p) abort();
+    size_t n = pauser(p, MIDI, 0);
+    CHECK(!n && st_place_prendre(p, "nord", 0, 600) && st_place_prendre(p, "nord", 1, 400) && !st_place_pause(p, "nord", 0));
+    CHECK(st_place_prendre(p, "sud", 0, 60000)); /* autre disque */
+    CHECK(!st_place_prendre(p, "nord", 1, 1) && st_place_pause(p, "nord", 0) && st_place_pause(p, "nord", 1) && !st_place_pause(p, "sud", 0));
+    CHECK(!st_place_prendre(p, "nord", 0, 0));
+    n = pauser(p, MIDI, 1); /* 11200 libres : sous la reprise */
+    CHECK(!n && st_place_pause(p, "nord", 0));
+    d.autres[0] = 87000;
+    n = pauser(p, MIDI, 2);
+    CHECK(!n && st_place_prendre(p, "nord", 0, 1));
+    /* Trop de fichiers sur le disque : pause aussi. */
+    d.fichiers_libres = 900;
+    n = pauser(p, MIDI, 3);
+    CHECK(!n && st_place_pause(p, "nord", 0));
+    d.fichiers_libres = 2000;
+    n = pauser(p, MIDI, 4);
+    CHECK(!n && !st_place_pause(p, "nord", 0));
+    st_place_free(p);
+    /* « Effacer » : rien avant 24 heures, pause en attendant ; puis assez de jours pour reprendre, pas plus. */
+    d = (disques){.taille = 1000};
+    vider("a1");
+    char jour[9];
+    for (unsigned k = 1; k <= 20; k++) {
+        snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+        ecrire("a1", jour, "00.rtcm3", 5);
+    }
+    d.autres[0] = 810; /* 90 libres, réserve 100 */
+    p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d});
+    if (!p) abort();
+    n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS - 1, 95, true);
+    st_place_lire(p, &e);
+    CHECK(!n && e.niveau == ST_PLACE_EN_PAUSE && e.prevu.jours == 7 && la("a1", "20261201"));
+    n = passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+    CHECK(n == 7 && !st_place_pause(p, "nord", 0) && la("a1", "20261208"));
+    /* Place prise par le reste : aucun jour effacé pour rien, pause. */
+    d.autres[0] = 930;
+    n = passe(p, MIDI, ST_PLACE_DELAI_MS + 1, 95, true);
+    CHECK(!n && st_place_pause(p, "nord", 0) && la("a1", "20261208"));
+    st_place_free(p);
+    vider("a1");
+}
+
 int main(void)
 {
     char ici[400];
@@ -600,7 +691,7 @@ int main(void)
     st_pipeline pp[] = {{.id = id1, .enabled = true, .outputs = s1, .n_outputs = 2}, {.id = id2, .enabled = true, .outputs = s2, .n_outputs = 1}};
     st_config cfg = {.pipelines = pp, .n_pipelines = 2};
     disques d = {.taille = 1000};
-    st_place_opts o = {.mesurer = mesurer, .arg = &d};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 20}; /* pause à 98 % */
     size_t n;
     bool grave;
     st_place_etat e;
@@ -703,6 +794,7 @@ int main(void)
     vider("a1");
     vider("a2");
     d = (disques){.taille = 10000, .autres = {9550, 0}};
+    o.reserve = 241; /* pause à 97,6 %, écartée en redescendant sous 97 % */
     char jour[9];
     for (unsigned k = 1; k <= 20; k++) {
         snprintf(jour, sizeof jour, "202612%02u", k % 100u);
@@ -764,6 +856,7 @@ int main(void)
     arret(&cfg, ici);
     autres_fichiers(&cfg, ici);
     nouveau_delai(&cfg, ici);
+    reserve(&cfg, ici);
 
     if (!errors) puts("place des enregistrements : tout est bon");
     return errors != 0;

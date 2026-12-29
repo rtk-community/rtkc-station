@@ -65,8 +65,9 @@
       ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
       seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
       plein: "Que faire", pleinChoix: { pause: "Mettre les enregistrements en pause", effacer: "Effacer les jours les plus anciens" },
-      pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand le disque est presque plein et reprennent seuls quand la place revient. La diffusion continue. Seuls les jours plus vieux que la durée de conservation sont effacés.",
-      seuilTexte: function (s) { return "Quand le disque des enregistrements est rempli à " + s + " %, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. Un jour où vous avez rangé un autre fichier reste entier, la journée en cours et la veille aussi. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
+      reserve: "2 Go (10 % d'un petit disque)", libre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
+      pauseTexte: "Aucun jour n'est effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de {r}, place gardée pour le système et la Station, et reprennent seuls quand la place revient. La diffusion continue. Seuls les jours plus vieux que la durée de conservation sont effacés.",
+      seuilTexte: function (s) { return "Quand le disque des enregistrements est rempli à " + s + " %, ou avant que la place gardée pour le système et la Station ({r}) soit touchée, les jours les plus anciens sont effacés, même plus récents que la durée de conservation, si cela suffit pour repasser dessous. Les jours jamais envoyés au dépôt partent en dernier. Un jour où vous avez rangé un autre fichier reste entier, la journée en cours et la veille aussi. Un avertissement s'affiche 5 points avant, et au moins 24 heures avant d'effacer."; },
       pauseFait: "Aucun jour ne sera effacé pour faire de la place. Les enregistrements se mettront en pause si le disque est presque plein.",
       effacerFait: function (s) { return "Les jours les plus anciens seront effacés quand le disque sera rempli à " + s + " %, au plus tôt dans 24 heures."; },
       pleinRefus: "Choix non enregistré", effacerOui: "Effacer les jours anciens", effacerInconnu: "L'état du disque n'est pas encore connu. Réessayez dans une minute.",
@@ -137,8 +138,9 @@
       ssdConfTitre: "Move the data?", ssdConf: function (f, b) { return "Writes pause during the copy: " + f + " files, " + b + ". The original data is kept."; }, ssdGo: "Move",
       seuil: "When the card is almost full", seuilChamp: "Delete from (% of the disk used)",
       plein: "What to do", pleinChoix: { pause: "Pause the recordings", effacer: "Delete the oldest days" },
-      pauseTexte: "No day is deleted to make room. The recordings pause when the disk is almost full and resume on their own when there is space again. Streaming continues. Only days older than the retention period are deleted.",
-      seuilTexte: function (s) { return "When the recordings disk is " + s + "% full, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. A day where you stored another file stays whole, and so do today and yesterday. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
+      reserve: "2 GB (10% of a small disk)", libre: function (l, r) { return l + " left; " + r + " are kept for the system and the Station."; },
+      pauseTexte: "No day is deleted to make room. The recordings pause when less than {r} is left, space kept for the system and the Station, and resume on their own when there is space again. Streaming continues. Only days older than the retention period are deleted.",
+      seuilTexte: function (s) { return "When the recordings disk is " + s + "% full, or before the space kept for the system and the Station ({r}) is used, the oldest days are deleted, even if they are more recent than the retention period, if that is enough to get back below it. Days never uploaded to the repository go last. A day where you stored another file stays whole, and so do today and yesterday. A warning appears 5 points before, and at least 24 hours before anything is deleted."; },
       pauseFait: "No day will be deleted to make room. The recordings will pause if the disk is almost full.",
       effacerFait: function (s) { return "The oldest days will be deleted when the disk is " + s + "% full, in 24 hours at the earliest."; },
       pleinRefus: "Choice not saved", effacerOui: "Delete old days", effacerInconnu: "The state of the disk is not known yet. Try again in a minute.",
@@ -278,8 +280,9 @@
     var efface = choix === "effacer", e = d.vigie && d.vigie.place, f = e && (efface ? t.seuilEtat : t.pauseEtat)[e.etat], grave = e && (e.etat === "pause" || e.etat === "rempli");
     var j = e ? jourIso(e.dernier_jour) : "";
     var ligne = function (x, c) { return '<p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:var(' + c + ')">' + esc(x) + "</p>"; };
-    return S.card("disk", t.seuil, "", ligne(efface ? t.seuilTexte(s) : t.pauseTexte, "--ink2") +
+    return S.card("disk", t.seuil, "", ligne((efface ? t.seuilTexte(s) : t.pauseTexte).replace("{r}", e && nb(e.reserve) ? S.taille(e.reserve, lg) : t.reserve), "--ink2") +
       (f ? ligne(f({ p: Math.round(nb(e.pct) || 0) }) + (efface && e.etat === "proche" && e.prevu ? " " + t.prevu(e.prevu.jours, S.taille(e.prevu.octets, lg)) : "") +
+        (nb(e.libre) !== null && nb(e.reserve) ? " " + t.libre(S.taille(e.libre, lg), S.taille(e.reserve, lg)) : "") +
         (efface && nb(e.jours_laisses) > 0 ? " " + t.laisses(e.jours_laisses) : "") + (j ? " " + t.seuilJours(e.jours_effaces, j) : ""), grave ? "--errt" : e.etat === "bien" ? "--ink2" : "--warnt") : "") +
       '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">' +
       S.field(t.plein, choix, { id: "pleinChoix", kind: "select", opts: ["pause", "effacer"].map(function (k) { return [k, t.pleinChoix[k]]; }), attr: ' data-avant="' + esc(choix) + '" style="padding-right:38px"' }) +

@@ -305,12 +305,13 @@ des enregistrements se remplit quand même, **Système › Disques et données �
 donne deux choix :
 
 - **Mettre les enregistrements en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
-  effacé pour faire de la place. Un avertissement s'affiche dès 90 %. À partir de 95 %, s'il reste moins de 512 Mo, les
-  enregistrements se mettent en pause ; cette place reste à la Station, à ses journaux et à ses mises à jour. La page
-  et les alertes le disent. Ils reprennent seuls quand la place revient ; le temps de la pause manque dans les
-  fichiers.
+  effacé pour faire de la place. Les enregistrements se mettent en pause quand il reste moins de 2 Go libres, ou moins
+  de 10 % sur un disque de moins de 20 Go. Cette réserve reste au système, à la diffusion, aux réglages, aux journaux et
+  aux mises à jour. Un avertissement s'affiche avant, au double de la réserve. Les enregistrements reprennent seuls quand
+  la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers.
 - **Effacer les jours les plus anciens** : quand le disque est rempli à 95 %, les jours les plus anciens sont effacés,
-  même plus récents que la durée de conservation, jusqu'à repasser dessous. La page montre d'abord ce qui sera perdu
+  même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur un petit disque, c'est plus tôt : avant
+  que la réserve soit touchée. La page montre d'abord ce qui sera perdu
   (jours et taille) et demande une confirmation.
 
 La diffusion continue dans tous les cas, et la Station redémarre normalement même avec un disque plein.
@@ -326,14 +327,12 @@ Avec « Effacer les jours les plus anciens » :
   un lien reste entier, et la page le compte à part. Un enregistrement dont vous avez changé le nom de station
   (`marker`) garde aussi ses anciens jours RINEX.
 - Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
-  et la page vous demande de libérer de la place. À partir de 97 %, seul le strict nécessaire est effacé pour
-  redescendre dessous, si cela suffit.
+  et la page vous demande de libérer de la place. Quand la réserve est proche, seul le strict nécessaire est effacé pour
+  s'en éloigner, si cela suffit.
 - Le seuil se règle au même endroit, de 50 à 95 %.
 - Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
   change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
   quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
-- Si le disque est quand même presque plein (98 %, moins de 512 Mo libres), les enregistrements se mettent en pause et
-  reprennent seuls.
 
 Ces réglages sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
 elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour

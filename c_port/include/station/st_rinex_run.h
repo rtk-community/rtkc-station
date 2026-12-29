@@ -157,7 +157,7 @@ typedef struct {
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
-    /* Place insuffisante sur le disque de `dir` ? (nullptr : rempli à 97 % ou plus, comme l'alerte
+    /* Place insuffisante sur le disque de `dir` ? (nullptr : la réserve de st_place.h est proche, comme
      * « disque plein »). Propre au C, voir « Purge » de st_rinex_run.c. */
     bool (*low_space)(void *arg, const char *dir);
     void *low_space_arg;

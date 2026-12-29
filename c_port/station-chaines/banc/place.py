@@ -236,6 +236,12 @@ def main():
         controle(e['choix'] == 'pause' and 95 <= e['pct'] < 97, f'mise à jour, disque à 96 % : enregistrements en pause ({e["pct"]:.1f} %)')
         controle(lire('/api/vigie/settings')['enregistrements_plein'] == 'pause', 'choix d\'origine : pause')
         controle(e['prevu'] and e['prevu']['jours'] > 0, 'ce que « effacer » ferait perdre est annoncé')
+        def pauses():
+            """État et motif des enregistrements dans /api/status."""
+            return [(s['state'], s['last_error']) for s in lire('/api/status')['pipelines'][0]['outputs'] if s['label'].startswith(('fichiers', 'rinex'))]
+        attendre('sorties en pause', lambda: [x[0] for x in pauses()] == ['error'] * 2, 20)
+        controle(set(pauses()) == {('error', 'enregistrement en pause : disque presque plein')},
+                 f'RTCM brut et RINEX : même état, même motif ({pauses()})')
         a = attendre('alerte de pause', lambda: [x for x in alertes() if x['level'] == 'critical'], 25)
         controle('aucun jour n\'est effacé' in a[0]['message'], 'pause signalée, sans effacement')
         attendre('jours au-delà de la durée de conservation effacés', lambda: partis(perimes), 30)
@@ -257,6 +263,8 @@ def main():
         attendre('fin de la pause', lambda: etat()['etat'] == 'bien', 25)
         avant = taille()
         controle(bool(attendre('reprise', lambda: taille() > avant, 25)), 'place revenue : les enregistrements reprennent seuls')
+        controle(bool(attendre('sorties reprises', lambda: [x[1] for x in pauses()][0] is None and not any('pause' in (x[1] or '') for x in pauses()), 25)),
+                 'place revenue : plus aucun motif de pause')
         controle(not alertes() or bool(attendre('fin de l\'alerte', lambda: not alertes(), 40)), 'place revenue : alerte finie')
 
         # ---- « Effacer » choisi par l'API, avec les mêmes droits que les réglages voisins.
@@ -290,7 +298,7 @@ def main():
         # Avertissement de 24 heures donné, puis seuil baissé et Station relancée aussitôt : 24 heures nouvelles. De
         # même après la reprise, par la page, d'un fichier de réglages gardé avec « effacer ».
         os.unlink(os.path.join(dossier, 'autre'))
-        remplir('autre', int(DISQUE * 0.08))
+        remplir('autre', int(DISQUE * 0.14))
         averti()
         station = lancer()
         attendre('Station prête', lambda: lire('/api/vigie/settings'), 30)
@@ -355,17 +363,13 @@ def main():
         with open(os.path.join(dossier, 'journal-etats.jsonl'), encoding='utf-8') as f:
             controle('Anciens enregistrements effacés' in f.read(), 'effacement noté au journal des états')
 
-        # Disque rempli jusqu'au dernier octet, et rempli de nouveau tant qu'un ancien jour lui rend de la place.
-        pleins = []
-
-        def en_pause():
-            v = os.statvfs(dossier)
-            if v.f_bavail * v.f_frsize > MO // 2:
-                pleins.append(f'plein{len(pleins)}')
-                remplir(pleins[-1], 0)
-            return etat()['etat'] == 'pause'
-        attendre('enregistrements en pause', en_pause, 60)
-        controle(not restent() and not os.path.exists(attente), 'tous les anciens jours effacés avant la pause')
+        # Moins que la réserve, et les derniers anciens jours suffisent à s'en éloigner ; puis plus rien à effacer.
+        pleins = ['plein0']
+        remplir('plein0', 3 * MO)
+        attendre('derniers anciens jours effacés', lambda: not restent() and not os.path.exists(attente), 40)
+        pleins.append('plein1')
+        remplir('plein1', 0)
+        attendre('enregistrements en pause', lambda: etat()['etat'] == 'pause', 40)
         controle(all(os.path.isdir(p) for p in veilles), 'la veille reste')
         journal.flush()
         with open(f'/proc/self/fd/{journal.fileno()}', encoding='utf-8', errors='replace') as f:
@@ -407,7 +411,7 @@ def main():
         with open(chemin, 'w', encoding='utf-8') as f:
             f.write(t.replace('dir = "rtcm"', 'dir = "rtcm"\nenabled = false'))
         os.unlink(os.path.join(dossier, 'dernier'))
-        ancien = ranger('rinex', 5, '01.rtcm3', b'\0' * 4 * MO)
+        ancien = ranger('rinex', 5, '01.rtcm3', b'\0' * 7 * MO)
         a_moi = ranger('rinex', 6, 'notes.txt', b'\0' * 1024)
         ranger('rinex', 6, '01.rtcm3', b'\0' * MO)
         averti()

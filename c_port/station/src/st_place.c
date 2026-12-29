@@ -26,6 +26,8 @@ typedef struct {
     bool envoi; /* sortie RINEX envoyée vers un dépôt : fichiers jamais envoyés nommés à l'effacement */
     st_rinex_settings r;
     bool pause, arret;
+    bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
+    uint64_t marge; /* octets que les enregistrements peuvent encore prendre avant le passage suivant */
     /* passage en cours */
     bool lu, traite;
     st_place_mesure m;
@@ -75,14 +77,49 @@ static bool mesurer_statvfs(void *arg, const char *dir, st_place_mesure *m)
     (void)arg;
     struct stat st;
     struct statvfs v;
-    if (stat(dir, &st) != 0 || statvfs(dir, &v) != 0) return false;
+    char ou[4096];
+    size_t l = strlen(dir);
+    if (l >= sizeof ou) return false;
+    memcpy(ou, dir, l + 1);
+    /* Dossier pas encore créé : le disque où il le sera. */
+    bool manquant = false;
+    while (stat(ou, &st) != 0) {
+        if (errno != ENOENT) return false;
+        manquant = true;
+        char *s = strrchr(ou, '/');
+        if (!s) return false;
+        s[s == ou] = 0;
+        if (s == ou && !strcmp(ou, "/") && stat(ou, &st) != 0) return false;
+    }
+    if (statvfs(ou, &v) != 0) return false;
     double used = (double)v.f_blocks - (double)v.f_bfree, all = used + (double)v.f_bavail;
     if (!(all > 0.0)) return false;
     /* Un numéro propre au système de fichiers, pas au branchement ; à défaut, sa taille. */
     uint64_t id = v.f_fsid ? (uint64_t)v.f_fsid : (uint64_t)v.f_blocks * (uint64_t)v.f_frsize;
     *m = (st_place_mesure){(uint64_t)st.st_dev, used / all * 100.0, (uint64_t)v.f_bavail * (uint64_t)v.f_frsize,
-                           (uint64_t)all * (uint64_t)v.f_frsize, id};
+                           (uint64_t)all * (uint64_t)v.f_frsize, id, (uint64_t)v.f_files,
+                           (uint64_t)v.f_favail, manquant};
     return true;
+}
+
+uint64_t st_place_reserve(uint64_t taille)
+{
+    const uint64_t part = taille / ST_PLACE_RESERVE_PART;
+    return part < ST_PLACE_RESERVE_OCTETS ? part : ST_PLACE_RESERVE_OCTETS;
+}
+
+uint64_t st_place_reprise(uint64_t reserve) { return reserve + reserve / 4; }
+
+static uint64_t reserve_de(const st_place *p, const st_place_mesure *m)
+{
+    return p->o.reserve ? p->o.reserve : st_place_reserve(m->taille);
+}
+
+/* Un disque peut manquer de fichiers avant de manquer de place. */
+static bool manque_fichiers(const st_place_mesure *m, bool pause)
+{
+    uint64_t r = m->fichiers / 100 < ST_PLACE_RESERVE_FICHIERS ? m->fichiers / 100 : ST_PLACE_RESERVE_FICHIERS;
+    return m->fichiers && m->fichiers_libres < (pause ? st_place_reprise(r) : r);
 }
 
 static bool mesurer(const st_place *p, const char *dir, st_place_mesure *m)
@@ -433,13 +470,24 @@ static bool effacer(st_place *p, candidat *c, st_place_jour **out, size_t *n)
     return ok;
 }
 
-/* Jours à effacer pour passer de `m` sous `cible`, ajoutés à l'état (effacés ou non, selon le choix). Liste
- * triée par cmp_candidat : une même date se suit, sauf entre jours envoyés et jamais envoyés. */
-static void prevoir(st_place_etat *e, const st_place_mesure *m, double cible, const candidat *c, size_t n)
+/* Ce qu'effacer doit atteindre : disque rempli à moins de `pct` et au moins `libre` octets. */
+typedef struct {
+    double pct;
+    uint64_t libre;
+} but;
+
+static bool atteint(const st_place_mesure *m, uint64_t rendu, const but *b)
 {
-    double pct = m->pct;
-    for (size_t k = 0; k < n && pct >= cible && cible > 0.0; k++) {
-        pct -= m->taille ? (double)c[k].octets * 100.0 / (double)m->taille : 0.0;
+    return m->pct - (m->taille ? (double)rendu * 100.0 / (double)m->taille : 0.0) < b->pct && m->libre + rendu >= b->libre;
+}
+
+/* Jours à effacer pour passer de `m` à `cible`, ajoutés à l'état (effacés ou non, selon le choix). Liste
+ * triée par cmp_candidat : une même date se suit, sauf entre jours envoyés et jamais envoyés. */
+static void prevoir(st_place_etat *e, const st_place_mesure *m, const but *cible, const candidat *c, size_t n)
+{
+    uint64_t rendu = 0;
+    for (size_t k = 0; k < n && !atteint(m, rendu, cible); k++) {
+        rendu += c[k].octets;
         e->prevu.octets += c[k].octets;
         bool neuf = !k || c[k].attente != c[k - 1].attente || strcmp(c[k].day, c[k - 1].day) != 0;
         if (!neuf) continue;
@@ -482,8 +530,12 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         const bool connu = d->averti >= 0, revenu = d->absent;
         d->traite = false;
         d->lu = mesurer(p, d->dir, &d->m);
-        d->absent = !d->lu;
-        const bool perdu = repart || !effacer_oui || revenu || (connu && identite != d->m.identite);
+        d->absent = !d->lu || d->m.manquant;
+        const bool change = repart || revenu || (connu && identite != d->m.identite), perdu = change || !effacer_oui;
+        pthread_mutex_lock(&p->verrou);
+        d->illisible = !d->lu;
+        if (!d->lu) d->pause = false;
+        pthread_mutex_unlock(&p->verrou);
         if (arrete(p, i)) {
             /* Hors du compte. À la reprise, seul l'avertissement déjà noté dans son dossier vaut encore. */
             if (d->lu && perdu) marque_effacer(d);
@@ -494,7 +546,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             pthread_mutex_unlock(&p->verrou);
             continue;
         }
-        if (!d->lu || (connu && !perdu)) continue;
+        if (!d->lu || (connu && !change)) continue;
         if (perdu) marque_effacer(d);
         d->averti = perdu ? 0 : marque_lire(p, d, now_ms);
         d->proche = d->averti > 0;
@@ -514,13 +566,16 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             proche = proche || p->v[k].proche;
             pause = pause || p->v[k].pause;
         }
-        double avant = (double)(effacer_oui ? seuil : ST_PLACE_GARDE_PCT) - (double)ST_PLACE_AVANCE;
-        proche = m.pct >= (proche ? avant - 2.0 : avant);
+        const uint64_t reserve = reserve_de(p, &m), reprise = st_place_reprise(reserve);
+        const double avant = (double)seuil - (double)ST_PLACE_AVANCE;
+        proche = m.libre < (proche ? reserve * 2 + reserve / 5 : reserve * 2) ||
+                 (effacer_oui && m.pct >= (proche ? avant - 2.0 : avant));
         if (!proche || !effacer_oui) averti = 0;
         if (averti > ST_PLACE_DELAI_MS) averti = ST_PLACE_DELAI_MS;
         size_t avant_n = *n;
-        double cible = 0.0; /* effacer jusqu'à repasser dessous ; 0 : rien à effacer */
-        if (m.pct >= (double)seuil) {
+        const but voulu = {(double)seuil, reprise}, strict = {1000.0, reprise};
+        const but *cible = nullptr; /* nullptr : rien à effacer, ou les anciens jours ne suffiraient pas */
+        if (!atteint(&m, 0, &voulu)) {
             candidat *c = nullptr;
             size_t nc = 0;
             for (size_t k = i; k < p->n; k++)
@@ -529,32 +584,33 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             if (nc) qsort(c, nc, sizeof *c, cmp_candidat);
             uint64_t octets = 0;
             for (size_t k = 0; k < nc; k++) octets += c[k].octets;
-            double au_mieux = m.pct - (m.taille ? (double)octets * 100.0 / (double)m.taille : 0.0);
-            if (nc && au_mieux < (double)seuil)
-                cible = (double)seuil;
-            else if (nc && m.pct >= (double)ST_PLACE_URGENCE && au_mieux < (double)ST_PLACE_URGENCE)
-                cible = (double)ST_PLACE_URGENCE;
-            if (!effacer_oui || averti < ST_PLACE_DELAI_MS)
+            if (nc && atteint(&m, octets, &voulu))
+                cible = &voulu;
+            else if (nc && !atteint(&m, 0, &strict) && atteint(&m, octets, &strict))
+                cible = &strict;
+            if (cible && (!effacer_oui || averti < ST_PLACE_DELAI_MS))
                 prevoir(&e, &m, cible, c, nc);
             else
-                for (size_t k = 0; k < nc && m.pct >= cible && cible > 0.0; k++)
+                for (size_t k = 0; cible && k < nc && !atteint(&m, 0, cible); k++)
                     if (effacer(p, &c[k], &out, n) && !mesurer(p, d->dir, &m)) break;
             free(c);
         }
-        /* Reprise un peu plus bas que la pause, pour ne pas alterner. */
-        double plein = (double)(effacer_oui ? ST_PLACE_PAUSE_PCT : ST_PLACE_GARDE_PCT);
-        pause = pause ? m.pct >= plein - 1.0 && m.libre < ST_PLACE_PAUSE_OCTETS / 4 * 5
-                      : m.pct >= plein && m.libre < ST_PLACE_PAUSE_OCTETS;
+        /* Reprise un peu plus haut que la pause, pour ne pas alterner. */
+        pause = m.libre < (pause ? reprise : reserve) || manque_fichiers(&m, pause);
         st_place_niveau niveau = pause ? ST_PLACE_EN_PAUSE : *n > avant_n ? ST_PLACE_EFFACE
-                                 : effacer_oui && m.pct >= (double)seuil &&
-                                   (!(cible > 0.0) || averti >= ST_PLACE_DELAI_MS) ? ST_PLACE_REMPLI
+                                 : effacer_oui && !atteint(&m, 0, &voulu) && (!cible || averti >= ST_PLACE_DELAI_MS) ? ST_PLACE_REMPLI
                                  : proche ? ST_PLACE_PROCHE : ST_PLACE_BIEN;
         if (!e.connu || niveau > e.niveau || (niveau == e.niveau && m.pct > e.pct)) {
             e.niveau = niveau;
             e.pct = m.pct;
+            e.libre = m.libre;
+            e.reserve = reserve;
         }
         e.connu = true;
-        pthread_mutex_lock(&p->verrou);
+        /* Un fichier prend des blocs entiers : la marge en tient compte, sans compter pour rien sur un petit disque. */
+        uint64_t blocs = 0;
+        for (size_t k = i; k < p->n; k++) blocs += p->v[k].lu && p->v[k].m.disque == d->m.disque ? 8192 : 0;
+        if (blocs > reserve / 50) blocs = reserve / 50;
         for (size_t k = i; k < p->n; k++) {
             if (!p->v[k].lu || p->v[k].m.disque != d->m.disque) continue;
             if (averti / HEURE_MS != p->v[k].averti / HEURE_MS || (!proche && p->v[k].proche) ||
@@ -565,10 +621,14 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             p->v[k].proche = proche;
             p->v[k].averti = averti;
             p->v[k].vu = mono_ms;
-            p->v[k].pause = pause;
             p->v[k].traite = true;
+            /* Rien d'autre sous le verrou : la diffusion lit la pause, elle n'attend jamais le disque. */
+            pthread_mutex_lock(&p->verrou);
+            p->v[k].pause = pause;
+            p->v[k].vu_une_fois = true;
+            p->v[k].marge = m.libre > reserve + blocs ? m.libre - reserve - blocs : 0;
+            pthread_mutex_unlock(&p->verrou);
         }
-        pthread_mutex_unlock(&p->verrou);
     }
     pthread_mutex_lock(&p->verrou);
     e.jours = p->etat.jours + st_place_dates(out, *n);
@@ -576,6 +636,28 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
     p->etat = e;
     pthread_mutex_unlock(&p->verrou);
     return out;
+}
+
+bool st_place_prendre(st_place *p, const char *pipeline, size_t index, uint64_t octets)
+{
+    if (!p) return true;
+    bool ok = true;
+    pthread_mutex_lock(&p->verrou);
+    for (size_t i = 0; i < p->n; i++) {
+        dossier *d = &p->v[i];
+        if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
+        if (d->illisible) break;
+        ok = d->vu_une_fois && !d->arret && !d->pause && octets <= d->marge;
+        /* Une seule marge par disque ; épuisée avant le passage suivant : pause. */
+        for (size_t k = 0; d->lu && k < p->n; k++) {
+            if (p->v[k].m.disque != d->m.disque) continue;
+            if (ok) p->v[k].marge -= octets < p->v[k].marge ? octets : p->v[k].marge;
+            else if (d->vu_une_fois && !d->arret && !p->v[k].arret) p->v[k].pause = true;
+        }
+        break;
+    }
+    pthread_mutex_unlock(&p->verrou);
+    return ok;
 }
 
 bool st_place_pause(const st_place *p, const char *pipeline, size_t index)

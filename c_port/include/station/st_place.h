@@ -3,20 +3,22 @@
 /* Place des enregistrements (sorties `file` et `rinex`), propre au C. La durée de conservation ne suffit pas sur
  * une petite carte. Quand le disque des enregistrements est presque plein, l'administrateur a deux choix
  * (réglage `enregistrements_plein` de vigie-ajouts.json) :
- *   - « pause » : aucun jour n'est effacé pour faire de la place. À ST_PLACE_GARDE_PCT et moins de
- *     ST_PLACE_PAUSE_OCTETS libres, les enregistrements de ce disque sont en pause ; ils reprennent seuls. La
- *     place gardée suffit à la Station, à ses réglages, à ses journaux et à une mise à jour.
- *   - « effacer » : au seuil (`enregistrements_max_pct`, 95 % d'origine), les jours les plus anciens sont
- *     effacés, toutes sorties de ce disque réunies, jusqu'à repasser dessous. Les jours jamais envoyés au dépôt
- *     partent en dernier.
+ *   - « pause » : aucun jour n'est effacé pour faire de la place.
+ *   - « effacer » : au seuil (`enregistrements_max_pct`, 95 % d'origine), ou un peu avant que la réserve soit
+ *     touchée, les jours les plus anciens sont effacés, toutes sorties de ce disque réunies, jusqu'à repasser
+ *     dessous. Les jours jamais envoyés au dépôt partent en dernier.
+ * RÉSERVE (st_place_reserve), dans les deux cas : place que les enregistrements ne prennent jamais, pour le système,
+ * la diffusion, les réglages, les journaux et une mise à jour. Dès qu'il reste moins, tous les enregistrements de ce
+ * disque sont en pause ; ils reprennent seuls un quart plus haut (st_place_reprise). Entre deux passages, chaque
+ * écriture se retire de la marge restante (st_place_prendre).
  * Dans les deux cas les jours au-delà de `keep_days` sont effacés par leur sortie, comme toujours, et la
  * diffusion ne dépend jamais de la pause. Avec « effacer » :
  *   - Un avertissement précède toujours : rien n'est effacé avant qu'il ait duré ST_PLACE_DELAI_MS de marche. Sa
  *     durée est gardée dans chaque dossier d'enregistrement (ST_PLACE_MARQUE, un octet par heure) : un
  *     redémarrage ne la remet pas à zéro ; faire ce choix ou baisser le seuil, si.
  *   - Rien n'est effacé pour rien : si les anciens jours ne suffisent pas pour repasser sous le seuil (la
- *     place est prise par d'autres fichiers), ils restent. À partir de ST_PLACE_URGENCE, le strict
- *     nécessaire est effacé pour redescendre dessous, si cela suffit.
+ *     place est prise par d'autres fichiers), ils restent. Quand la réserve est proche, le strict nécessaire est
+ *     effacé pour s'en éloigner, si cela suffit.
  *   - Seul ce que la Station a écrit s'efface : un jour est un dossier plat, au nom d'une vraie date, dont chaque
  *     fichier porte un nom à elle (st_rinex_day_file_ours). Un seul autre fichier, un sous-dossier ou un lien : le jour
  *     reste entier et ne compte pas.
@@ -24,8 +26,6 @@
  *     ni effacement, ni avertissement, ni pause.
  *   - Le jour UTC en cours, la veille et les jours sur lesquels une sortie RINEX travaille (reprise, envoi)
  *     ne sont pas effacés.
- *   - Si le disque est quand même presque plein, les enregistrements de ce disque sont en pause jusqu'à ce
- *     que la place revienne.
  * Les passages se suivent (jamais deux à la fois), dans un fil de travail ; st_place_pause et
  * st_place_lire se lisent de partout. */
 #ifndef ST_PLACE_H
@@ -48,15 +48,21 @@ typedef enum { ST_PLACE_PAUSER, ST_PLACE_EFFACER } st_place_choix;
 #define ST_PLACE_SEUIL_MAX 95u
 #define ST_PLACE_SEUIL_DEFAUT 95u
 #define ST_PLACE_AVANCE 5u
-#define ST_PLACE_URGENCE 97u
 #define ST_PLACE_DELAI_MS 86400000LL
 #define ST_PLACE_MARQUE ".avertissement-place"
-/* Pause : disque rempli à ce niveau et moins de ST_PLACE_PAUSE_OCTETS libres. ST_PLACE_GARDE_PCT avec le choix
- * « pause » ; ST_PLACE_PAUSE_PCT avec « effacer », où elle ne sert que si effacer n'a pas suffi. */
-#define ST_PLACE_GARDE_PCT 95u
-#define ST_PLACE_PAUSE_PCT 98u
-#define ST_PLACE_PAUSE_OCTETS (512ull * 1000 * 1000)
+/* LA RÉSERVE, à cet endroit seulement : 2 Go, ou un dixième d'un disque de moins de 20 Go. */
+#define ST_PLACE_RESERVE_OCTETS 2000000000ull
+#define ST_PLACE_RESERVE_PART 10u
+#define ST_PLACE_RESERVE_FICHIERS 10000u /* fichiers encore possibles sur le disque, 1 % au plus */
 #define ST_PLACE_PASSE_S 10
+
+/* Réserve d'un disque de `taille` octets, et place à retrouver pour reprendre après une pause. */
+uint64_t st_place_reserve(uint64_t taille);
+uint64_t st_place_reprise(uint64_t reserve);
+
+/* Motif d'une sortie d'enregistrement en pause (`last_error`, état « error ») : le même pour toutes. */
+#define ST_PLACE_MOTIF "enregistrement en pause : "
+#define ST_PLACE_MOTIF_PLEIN ST_PLACE_MOTIF "disque presque plein"
 
 typedef struct st_place st_place;
 
@@ -81,11 +87,14 @@ typedef struct {
     uint64_t libre; /* octets */
     uint64_t taille; /* octets, réserve de root non comptée */
     uint64_t identite; /* reconnaît le système de fichiers, d'un branchement ou d'un démarrage à l'autre */
+    uint64_t fichiers, fichiers_libres; /* nombre maximal de fichiers (0 : sans limite), et ce qu'il en reste */
+    bool manquant; /* le dossier n'existe pas encore : mesure du disque où il serait créé */
 } st_place_mesure;
 typedef bool (*st_place_mesurer_fn)(void *arg, const char *dir, st_place_mesure *m);
 typedef struct {
     st_place_mesurer_fn mesurer; /* nullptr : statvfs */
     void *arg;
+    uint64_t reserve; /* 0 : st_place_reserve */
 } st_place_opts;
 
 /* Un jour effacé, dans l'ordre. */
@@ -118,6 +127,11 @@ void st_place_vouloir(st_place *p, const st_place_reglage *r);
 /* Enregistrement en pause, faute de place ? Faux pour un enregistrement arrêté. */
 bool st_place_pause(const st_place *p, const char *pipeline, size_t index);
 
+/* Avant d'écrire `octets` dans cet enregistrement, sans toucher au disque : faux s'il est en pause, arrêté ou pas
+ * encore mesuré, ou si la réserve serait touchée ; il est alors en pause dès cet appel. Disque illisible : vrai, l'écriture
+ * dira pourquoi elle échoue. */
+bool st_place_prendre(st_place *p, const char *pipeline, size_t index, uint64_t octets);
+
 /* État du disque d'enregistrement le plus rempli (dernier passage). */
 typedef enum {
     ST_PLACE_BIEN,
@@ -132,6 +146,7 @@ typedef struct {
     bool connu;
     st_place_niveau niveau;
     double pct;
+    uint64_t libre, reserve; /* octets */
     uint32_t seuil;
     uint64_t jours; /* jours (dates) effacés faute de place depuis le démarrage */
     char dernier[9]; /* le dernier, « AAAAMMJJ » ; vide : aucun */

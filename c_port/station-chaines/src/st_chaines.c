@@ -491,6 +491,7 @@ struct st_chaines {
     st_place *place; /* place des enregistrements (st_place.h) */
     struct event *place_ev;
     struct place_job *place_job; /* passage en cours, dans un fil */
+    bool place_connue; /* premier passage fini : d'ici là, les trames des enregistrements attendent */
 };
 
 typedef struct rwatch {
@@ -2560,14 +2561,19 @@ static void pick_hour_file(out_rt *o, const char *name)
                 o->hour_file);
 }
 
-/* Enregistrement en pause, faute de place (st_place.h) ? */
-static bool place_pause(const out_rt *o) { return st_place_pause(o->pr->c->place, o->pr->p->id, o->idx); }
+/* Place retirée de la marge du disque pour `n` octets de cet enregistrement ; faux : en pause (st_place.h). */
+static bool place_prendre(const out_rt *o, size_t n)
+{
+    return st_place_prendre(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx, n);
+}
+
 
 static void files_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
     uint64_t lagged;
     bframe *f;
+    if (!o->pr->c->place_connue) return; /* rappelé par place_done */
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
         if (lagged) {
             o->st->lagged_frames += lagged;
@@ -2584,12 +2590,12 @@ static void files_cb(bsub *s, void *arg)
             snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
             st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
         }
-        if (place_pause(o)) { /* place réservée : le fichier reprend dès qu'elle revient */
+        if (!place_prendre(o, f->n)) { /* réserve du disque : le fichier reprend dès que la place revient */
             if (o->ffd >= 0) close(o->ffd);
             o->ffd = -1;
             o->cur_name[0] = 0;
             o->st->state = "error";
-            out_set_err(o, "enregistrement en pause : disque presque plein");
+            out_set_err(o, ST_PLACE_MOTIF_PLEIN);
             bf_unref(f);
             continue;
         }
@@ -2654,12 +2660,13 @@ static void rinex_cb(bsub *s, void *arg)
     out_rt *o = arg;
     uint64_t lagged;
     bframe *f;
+    if (!o->pr->c->place_connue) return; /* rappelé par place_done */
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
         if (lagged) {
             st_rinex_task_lagged(o->rt, lagged);
             continue;
         }
-        if (place_pause(o)) {
+        if (!place_prendre(o, f->n)) {
             /* Durée de conservation toujours suivie ; le fichier du jour garde ses mesures et reprend dès que la
              * place revient. */
             st_rinex_task_paused(o->rt, f->p, f->n);
@@ -2732,8 +2739,15 @@ static void place_done(void *arg)
 {
     place_job *j = arg;
     if (j->c) {
-        place_dire(j->c, j->jours, j->n, j->now);
-        j->c->place_job = nullptr;
+        st_chaines *c = j->c;
+        place_dire(c, j->jours, j->n, j->now);
+        c->place_job = nullptr;
+        for (size_t i = 0; !c->place_connue && !c->stopping && i < c->n; i++)
+            for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++) {
+                const out_rt *o = &c->pipes[i].outs[k];
+                if (o->sub && (o->o->kind == ST_OUT_FILE || o->o->kind == ST_OUT_RINEX)) event_active(o->sub->ev, EV_TIMEOUT, 0);
+            }
+        c->place_connue = true;
     } else {
         st_place_free(j->place);
     }
@@ -2852,6 +2866,11 @@ static void sync_cb(void *arg)
             if (!o->rinex) continue;
             o->st->state = o->rst.state;
             o->st->last_error = o->rst.last_error;
+            if (st_place_pause(c->place, o->pr->p->id ? o->pr->p->id : "", o->idx)) {
+                static char motif[] = ST_PLACE_MOTIF_PLEIN; /* jamais libéré : l'erreur d'une sortie RINEX est à sa tâche */
+                o->st->state = "error";
+                o->st->last_error = motif;
+            }
             o->st->bytes_sent = o->rst.bytes_sent;
             o->st->frames_sent = o->rst.frames_sent;
             o->st->lagged_frames = o->rst.lagged_frames;

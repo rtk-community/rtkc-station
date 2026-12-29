@@ -4,6 +4,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_rinex_run.h"
 
+#include "station/st_place.h"
+
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1727,8 +1729,8 @@ static void final_step(st_rinex_task *t);
 
 /* ---- Purge (propre au C : jours jamais envoyés, place) ------------------------------------- */
 /* Une sortie avec dépôt garde les jours plus vieux que keep_days dont un fichier publié n'a jamais été
- * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand le disque
- * est rempli à 97 % (seuil de l'alerte « disque plein »), les plus anciens sont effacés un par un, et le
+ * envoyé (écart voulu : le Rust les efface sans rien dire), tant que la place le permet. Quand la réserve
+ * du disque (st_place.h) est proche, les plus anciens sont effacés un par un, et le
  * journal nomme les fichiers perdus. Les jours de keep_days et le jour en cours ne sont jamais touchés ici :
  * la place de tous les enregistrements d'un disque est tenue par st_place.c.
  * Un dépôt qui ne répond pas peut tenir un envoi une demi-heure : la purge n'attend pas la fin de la
@@ -1738,8 +1740,9 @@ static bool low_space_default(void *arg, const char *dir)
     (void)arg;
     struct statvfs v;
     if (statvfs(dir, &v) != 0) return false;
-    double used = (double)v.f_blocks - (double)v.f_bfree, all = used + (double)v.f_bavail;
-    return all > 0.0 && used >= 0.97 * all;
+    /* Même réserve que st_place.c : la place est faite avant que les enregistrements se mettent en pause. */
+    uint64_t all = (uint64_t)(v.f_blocks - v.f_bfree + v.f_bavail) * (uint64_t)v.f_frsize;
+    return all && (uint64_t)v.f_bavail * (uint64_t)v.f_frsize < st_place_reprise(st_place_reserve(all));
 }
 
 static bool low_space(const st_rinex_task *t)
