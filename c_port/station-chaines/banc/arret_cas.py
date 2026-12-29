@@ -519,7 +519,12 @@ class Cas:
         with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
             mesures = f.read()
         self.jour, self.tow = self.gros_jour(mesures)
-        self.r.remplir = 1500  # plus que la file de diffusion en deux secondes
+        # Plus que la file de diffusion en deux secondes ; pendant huit secondes, pour que la file de l'enregistrement suffise
+        # même si une machine lente met une minute à calculer.
+        self.r.remplir = 1500
+        fin = threading.Timer(8, setattr, (self.r, 'remplir', 0))
+        fin.daemon = True
+        fin.start()
         self.regler(False)
         time.sleep(0.4)
         return self.regler(True)
