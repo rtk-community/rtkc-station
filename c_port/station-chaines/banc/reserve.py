@@ -294,10 +294,10 @@ def main():
 
             def debrancher():
                 subprocess.run(['umount', '-l', usb], check=True)
-            brancher()
-            configurer(8, 4, 'usb/e')
             for x in (externe, usb) if compte else ():
                 os.chown(x, compte, compte)
+            brancher()
+            configurer(8, 4, 'usb/e')
             suivi.oublier()
             station = lancer()
             controle(bool(attendre(lambda: suivi.vu and en_marche() and octets('externe') > 20 * 1000, 60)), 'second disque : enregistrements en marche')

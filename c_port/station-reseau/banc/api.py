@@ -903,6 +903,8 @@ def fichiers(d):
             if rel.endswith('.log') or rel.startswith('etat-programme') or rel.startswith('fluxhist') \
                     or rel.startswith('diag') or rel.startswith('agents') or rel.startswith('etats-'):
                 continue
+            if rel == 'enregistrements-disques.json':  # propre au C : disque de chaque dossier d'enregistrement (st_place.h)
+                continue
             with open(p, 'rb') as f:
                 b = f.read()
             mode = oct(os.stat(p).st_mode & 0o777)

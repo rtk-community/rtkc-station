@@ -352,7 +352,8 @@ Avec « Effacer les jours les plus anciens » :
 que ce disque est absent ou pas monté, rien n'est écrit à sa place sur la carte : les enregistrements se mettent en pause,
 la page et les alertes nomment le dossier, et la diffusion continue. Ils reprennent seuls au retour du disque. Un autre
 disque externe monté au même endroit s'utilise sans question. Pour enregistrer désormais sur la carte :
-**Système › Disques et données › Enregistrer sur le disque du système**. La Station retient le disque de chaque dossier dans
+**Système › Disques et données › Enregistrer sur le disque du système** (le dossier de la carte doit appartenir au compte
+`rtkc`). La Station retient le disque de chaque dossier dans
 `enregistrements-disques.json`. Elle regarde aussi les montages prévus dans `/etc/fstab` : celui qui n'est pas fait met les
 enregistrements en pause, même si la carte servait avant, sauf si vous avez choisi la carte par ce bouton. Ce choix s'oublie
 au retour du disque.
