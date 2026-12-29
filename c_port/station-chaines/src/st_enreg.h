@@ -33,6 +33,7 @@ typedef struct {
     const char *label, *dir, *rclone; /* recopiés */
     st_place *place;                  /* vit plus longtemps que le fil */
     bool marche;                      /* faux : arrêté, seuls les tampons restés sont publiés */
+    uint64_t tour;                    /* passage de la place à attendre avant la première trame ; 0 : le premier */
     struct event_base *boucle;        /* `change(arg)` y est appelé dès que l'état dit autre chose */
     void (*change)(void *arg);
     void *arg;

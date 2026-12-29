@@ -347,9 +347,9 @@ static void marche(st_enreg *e, const entree *x)
             dire(e, "disabled", nullptr);
         }
         pthread_mutex_lock(&e->v);
-        const bool reste = !e->voulu;
+        /* Ses jours sont gardés. Sous le verrou : une reprise demandée au même moment a le dernier mot. */
+        if (!e->voulu) st_place_arret(e->o.place, e->id, e->o.index, true);
         pthread_mutex_unlock(&e->v);
-        if (reste) st_place_arret(e->o.place, e->id, e->o.index, true); /* ses jours sont gardés */
         return;
     }
     e->requis = x->tour;
@@ -588,6 +588,7 @@ void st_enreg_marche(st_enreg *e, bool oui, uint64_t tour)
     if (e->voulu != oui && ajouter(e, (entree){.g = oui ? REPRISE : ARRET, .fin = true, .tour = tour})) {
         e->voulu = oui;
         e->demandes++;
+        if (oui) st_place_arret(e->o.place, e->id, e->o.index, false);
     }
     pthread_mutex_unlock(&e->v);
     reveiller(e->reveil[1]);
@@ -689,7 +690,7 @@ st_enreg *st_enreg_new(const st_enreg_opts *o)
     st_enreg *e = calloc(1, sizeof *e);
     if (!e) return nullptr;
     *e = (st_enreg){.o = *o, .id = o->chaine->id ? o->chaine->id : "", .rinex = o->sortie->kind == ST_OUT_RINEX,
-                    .reveil = {-1, -1}, .dit = {-1, -1}, .voulu = o->marche, .arrete = !o->marche, .requis = 1, .fd = -1,
+                    .reveil = {-1, -1}, .dit = {-1, -1}, .voulu = o->marche, .arrete = !o->marche, .requis = o->tour ? o->tour : 1, .fd = -1,
                     .depuis = st_mono_ms(), .etat = "waiting_data"};
     e->rst.state = "waiting_data";
     atomic_init(&e->vie, e->depuis);

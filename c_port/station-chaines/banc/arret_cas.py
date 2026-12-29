@@ -454,6 +454,28 @@ class Cas:
         t3 = self.ferme(self.regler(False))
         self.complet([(self.debut(), t), (t2 + 0.5, t3)], 'reprise après un long arrêt : complet')
 
+    def cas_reprise_place_lente(self):
+        """Sortie arrêtée au démarrage avec un gros tampon, reprise pendant sa publication."""
+        self.recepteur()
+        self.reglages(False)
+        self.station()
+        self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+        self.coupure()
+        with open(self.toml, encoding='utf-8') as f:
+            t = f.read()
+        with open(self.toml, 'w', encoding='utf-8') as f:
+            f.write(t.replace('kind = "rinex"', 'kind = "rinex"\nenabled = false').replace('"hourly"', '"daily"'))
+        with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
+            mesures = f.read()
+        jour, _ = self.gros_jour(mesures)
+        self.station()
+        time.sleep(1)
+        t = self.regler(True)
+        self.attendre('gros fichier publié', lambda: [f for f in self.publies() if jour in f], 60)
+        time.sleep(5)
+        t2 = self.ferme(self.regler(False), 60)
+        self.complet([(t + 1.5, t2)], 'reprise pendant la fermeture, au démarrage', [f for f in self.publies() if jour not in f])
+
     def gros_jour(self, mesures):
         """Tampon d'un jour entier d'avant-hier (--taille époques, une par seconde), fait des trames 1077 de `mesures`
         remises à l'heure de ce jour."""

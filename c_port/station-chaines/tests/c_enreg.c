@@ -107,7 +107,6 @@ void c_enreg(void)
     CHECK("enregistrement à part, place pas connue : aucun jour effacé", stat(vieux, &st) == 0);
     /* Arrêté : rien ne s'écrit. Reprise après le passage demandé : la durée de conservation s'applique. */
     st_enreg_trame(e, m, en_trame(m, trop + 1, false), nullptr, t);
-    st_place_arret(place, "base", 0, false);
     st_enreg_marche(e, true, 1);
     for (int j = 0; j < 3; j++) st_enreg_trame(e, m, en_trame(m, trop + 2, j < 2), nullptr, t);
     usleep(200000);
