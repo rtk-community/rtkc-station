@@ -230,7 +230,7 @@ static void lieu_new(lieu *x, const char *d, bool neuf, const char *const *ports
 {
     snprintf(x->toml, sizeof x->toml, "%s/station.toml", d);
     x->ports = ports_de(ports);
-    x->l = (st_resto_lieu){.config_path = x->toml, .neuf = neuf, .listen = neuf ? "127.0.0.1:8081" : nullptr, .ports = x->ports};
+    x->l = (st_resto_lieu){.config_path = x->toml, .neuf = neuf, .listen = neuf ? "127.0.0.1:8081" : nullptr, .effacer_sous = 1500000000, .ports = x->ports};
 }
 
 static char *exporter(const char *d, bool avec, char code[40])
@@ -331,6 +331,8 @@ static void aller_retour(void)
     uint64_t pct = 0;
     C_CHECK(sj_as_u64(sj_get(trouver(v, "repris", "place_effacer", nullptr, nullptr), "seuil"), &pct) && pct == 80,
             "aperçu : effacement des anciens jours et son seuil annoncés");
+    C_CHECK(sj_as_u64(sj_get(trouver(v, "repris", "place_effacer", nullptr, nullptr), "sous"), &pct) && pct == 1500000000,
+            "aperçu : et la place libre sous laquelle il commence sur ce boîtier");
     sj_free(v);
     C_CHECK(!strcmp(appliquer(b, true, PORTS_A, f, "{\"envoyer\":true}", true), ""), "application sur un dossier vide");
     char *sa = sens(a), *sb = sens(b);

@@ -129,6 +129,17 @@ static bool h_cond(tr_t *in, sb_t *out)
         st_mon_alerts_free(&act);
         return false;
     }
+    /* Écart voulu : disque à 97 % et plus, texte propre au C (st_monitor.c) ; tout le reste est comparé. */
+    for (size_t i = 0; i < nc; i++) {
+        static const char C[] = " % : libérez de la place";
+        char *q = !strcmp(c[i].key, "disk") ? strstr(c[i].message, C) : nullptr;
+        if (!q || strncmp(c[i].message, "disque rempli à ", sizeof "disque rempli à " - 1)) continue;
+        char m[128];
+        snprintf(m, sizeof m, "disque plein à %.*s %% : enregistrements et journaux vont échouer",
+                 (int)(q - c[i].message - (ptrdiff_t)(sizeof "disque rempli à " - 1)), c[i].message + sizeof "disque rempli à " - 1);
+        free(c[i].message);
+        c[i].message = strdup(m);
+    }
     sb_u(out, nc);
     for (size_t i = 0; i < nc; i++) {
         sb_xs(out, c[i].key);

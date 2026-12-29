@@ -2661,27 +2661,29 @@ static void place_work(void *arg)
 static void place_dire(const st_chaines *c, const st_place_jour *v, size_t n, int64_t now)
 {
     uint64_t octets = 0;
-    size_t attente = 0;
+    size_t attente = 0, partiels = 0;
     const char *premier = n ? v[0].day : "", *dernier = premier;
     ge_ds noms = {0}; /* jours jamais envoyés, les dix premiers */
     for (size_t k = 0; k < n; k++) {
         octets += v[k].octets;
+        partiels += v[k].partiel;
         if (strcmp(v[k].day, premier) < 0) premier = v[k].day;
         if (strcmp(v[k].day, dernier) > 0) dernier = v[k].day;
         if (v[k].attente && attente++ < 10) st_ds_printf(&noms, "%s%s", noms.len ? ", " : "", v[k].day);
-        fprintf(stderr, "WARN enregistrements : place insuffisante, jour %s de la chaîne %s effacé (%llu octets)%s%s\n",
-                v[k].day, v[k].pipeline ? v[k].pipeline : "?", (unsigned long long)v[k].octets,
+        fprintf(stderr, "WARN enregistrements : place insuffisante, jour %s de la chaîne %s effacé%s (%llu octets)%s%s\n",
+                v[k].day, v[k].pipeline ? v[k].pipeline : "?", v[k].partiel ? " en partie, le reste ne s'efface pas" : "", (unsigned long long)v[k].octets,
                 v[k].attente ? " ; jamais envoyé(s) au dépôt : " : "", v[k].attente ? v[k].attente : "");
     }
     if (!n) return;
     ge_ds why = {0}, at = {0};
     st_ds_printf(&why, "%zu jour(s) effacé(s), du %s au %s, %llu Mo libérés", st_place_dates(v, n), premier, dernier,
                  (unsigned long long)(octets / 1000000));
+    if (partiels) st_ds_printf(&why, " ; %zu jour(s) effacé(s) en partie seulement : un fichier ne s'efface pas", partiels);
     if (attente) st_ds_printf(&why, " ; %zu avec des fichiers jamais envoyés au dépôt : %s%s", attente,
                               noms.s ? noms.s : "", attente > 10 ? "…" : "");
     st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
     st_etats_record_event_at(c->dir, "Station", "warn", "Anciens enregistrements effacés pour garder de la place",
-                             why.s ? why.s : "", "le disque a atteint le seuil choisi, avec le choix « Effacer les jours les plus anciens »",
+                             why.s ? why.s : "", "le disque a atteint le seuil choisi, avec le choix « Effacer les plus anciens »",
                              "Système › Disques et données : mise en pause, durée de conservation, ou disque plus grand", now,
                              at.s ? at.s : "");
     ge_ds_free(&why);
@@ -2748,7 +2750,6 @@ static void place_cb(evutil_socket_t fd, short what, void *arg)
             if (!s->enr) continue;
             st_enreg_lire(s->enr, &s->vu);
             st_place_engager(c->place, c->pipes[i].p->id ? c->pipes[i].p->id : "", s->idx, s->vu.a_publier);
-            st_place_occupe(c->place, c->pipes[i].p->id ? c->pipes[i].p->id : "", s->idx, s->vu.jours, s->vu.tout);
         }
     c->place_job = j;
     if (st_bg_run(c->base, place_work, place_done, j) != 0) {

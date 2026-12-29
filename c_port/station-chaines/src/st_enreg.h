@@ -47,8 +47,6 @@ typedef struct {
     uint64_t observe_ms;
     uint64_t jour_epoques, a_publier; /* st_rinex_task_open_day, st_rinex_task_a_publier */
     int64_t jour_debut;
-    char jours[2][9]; /* st_rinex_task_busy_days */
-    bool tout;
 } st_enreg_etat;
 void st_enreg_etat_free(st_enreg_etat *x);
 

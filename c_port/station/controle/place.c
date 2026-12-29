@@ -1,15 +1,20 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* Place gardée libre pour les enregistrements : le disque est simulé (contenu réel des dossiers rapporté à
  * une capacité donnée), dans un dossier temporaire. */
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #include "station/st_place.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -39,6 +44,8 @@ typedef struct {
     unsigned retenu;    /* % des octets effacés dont la place ne revient pas */
     bool mange;         /* un autre programme prend aussitôt la place rendue */
     uint64_t vu_max[2], vu[2];
+    st_place *occupe;   /* la sortie « nord » 0 commence à travailler sur `occupe_jour` pendant le passage */
+    const char *occupe_jour;
     st_place *change; /* choix changé en « pause » pendant le passage */
 } disques;
 
@@ -58,12 +65,19 @@ static uint64_t contenu(const char *dir)
     return t;
 }
 
+static bool la(const char *dir, const char *jour);
+
 static bool mesurer(void *arg, const char *dir, st_place_mesure *m)
 {
     disques *d = arg;
     const char *n = strrchr(dir, '/') + 1;
     int k = n[0] == 'b';
     if (d->absent) return false;
+    if (d->occupe && la(dir, d->occupe_jour) && !la(dir, "20261201")) {
+        char j[2][9] = {"", ""};
+        memcpy(j[0], d->occupe_jour, 9);
+        st_place_occupe(d->occupe, "nord", 0, (const char(*)[9])j, false);
+    }
     if (d->change) st_place_vouloir(d->change, &(st_place_reglage){.choix = ST_PLACE_PAUSER, .seuil = 95});
     uint64_t pris = 0;
     char racine[512];
@@ -744,6 +758,13 @@ static void disque(const st_config *cfg, const char *ici)
     if (!p) abort();
     n = pauser(p, MIDI, 0);
     CHECK(!n && st_place_pause(p, "nord", 0) && !st_place_prendre(p, "nord", 0, 1));
+    st_place_free(p);
+    /* Démarrage sans lui : connu absent avant même le premier passage. */
+    p = st_place_new(cfg, ici, &o);
+    if (!p) abort();
+    CHECK(st_place_absent(p, "nord", 0) && !st_place_peut(p, "nord", 0, 1));
+    n = pauser(p, MIDI, 0);
+    CHECK(!n);
     /* Il revient : reprise seule. Un autre disque externe à sa place sert aussi. */
     d.manquant = false;
     d.externe = true;
@@ -974,6 +995,251 @@ static void meme_dossier(st_config *cfg, const char *ici)
     vider("a1");
     (void)unlink("a1");
     vider("a2");
+}
+
+/* L'avertissement est celui de chaque dossier : repris ou ajouté, il a ses propres 24 heures. D'ici là ses jours sont
+ * annoncés, mais seuls les autres dossiers s'effacent, et les siens ne comptent pas pour dire que cela suffit. */
+static void par_dossier(st_config *cfg, const char *ici)
+{
+    static const int64_t H = ST_PLACE_DELAI_MS / 24, D = 24 * H;
+    for (int ajoute = 0; ajoute < 2; ajoute++) {
+        disques d = {.taille = 1000, .autres = {870, 0}};
+        st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 2};
+        st_output *b = &cfg->pipelines[0].outputs[1];
+        st_place_etat e;
+        char jour[9];
+        vider("a1");
+        vider("a2");
+        for (unsigned k = 11; k <= 17; k++) {
+            snprintf(jour, sizeof jour, "202612%02u", k % 100u);
+            ecrire("a1", jour, "00.rtcm3", 10);
+        }
+        ecrire("a2", "20260901", "00.rtcm3", 10);
+        ecrire("a2", "20260902", "00.rtcm3", 10);
+        if (ajoute) vider("a2"), d.autres[0] += 20;
+        b->enabled = false;
+        st_place *p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        /* A en marche et averti : à 96 %, deux de ses jours partent. */
+        size_t n = passe(p, MIDI, 0, 95, true);
+        CHECK(!n);
+        n = passe(p, MIDI, D, 95, true);
+        CHECK(n == 2 && !la("a1", "20261212") && la("a1", "20261213"));
+        /* B entre, avec des jours plus vieux : annoncés tout de suite. */
+        b->enabled = true;
+        if (ajoute) {
+            ecrire("a2", "20260901", "00.rtcm3", 10);
+            ecrire("a2", "20260902", "00.rtcm3", 10);
+            d.autres[0] -= 20;
+            st_place_free(p);
+            p = st_place_new(cfg, ici, &o);
+            if (!p) abort();
+        } else {
+            st_place_arret(p, "nord", 1, false);
+        }
+        n = passe(p, MIDI, D + 10000, 95, true);
+        st_place_lire(p, &e);
+        CHECK(!n && e.niveau == ST_PLACE_PROCHE && e.prevu.jours == 1 && !strcmp(e.prevu.premier, "20260901"));
+        /* Il manque de la place : A en donne, B non. */
+        d.autres[0] += 20;
+        n = passe(p, MIDI, D + 20000, 95, true);
+        CHECK(n == 2 && la("a2", "20260901") && !la("a1", "20261214") && la("a1", "20261215"));
+        /* A n'y suffit plus : rien ne part, et c'est annoncé avec les jours de B. */
+        d.autres[0] += 40;
+        n = passe(p, MIDI, D + 30000, 95, true) + passe(p, MIDI, 2 * D, 95, true);
+        st_place_lire(p, &e);
+        CHECK(!n && la("a2", "20260901") && la("a1", "20261215") && e.niveau == ST_PLACE_PROCHE && e.prevu.jours == 4);
+        /* Ses 24 heures passées, le plus ancien d'abord. */
+        n = passe(p, MIDI, 2 * D + 10000, 95, true);
+        CHECK(n == 4 && !la("a2", "20260901") && !la("a2", "20260902") && !la("a1", "20261216") && la("a1", "20261217"));
+        st_place_free(p);
+        /* Suspendu, puis repris : l'avertissement d'avant ne vaut plus, même encore noté dans son dossier. */
+        vider("a1/20261217");
+        ecrire("a2", "20260903", "00.rtcm3", 10);
+        d.autres[0] += 10;
+        CHECK(la("a2", ST_PLACE_MARQUE));
+        p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        st_place_arret(p, "nord", 1, true);
+        n = passe(p, MIDI, 0, 95, true);
+        st_place_arret(p, "nord", 1, false);
+        n += passe(p, MIDI, 10000, 95, true) + passe(p, MIDI, D, 95, true);
+        CHECK(!n && la("a2", "20260903"));
+        n = passe(p, MIDI, D + 10000, 95, true);
+        CHECK(n == 1 && !la("a2", "20260903"));
+        st_place_free(p);
+    }
+    vider("a1");
+    vider("a2");
+}
+
+/* Fichier que le système refuse d'effacer, et noyau qui ne sait pas dire qu'un dossier est un montage. */
+int __real_unlinkat(int d, const char *n, int f);
+int __wrap_unlinkat(int d, const char *n, int f);
+int __real_statx(int d, const char *n, int f, unsigned m, struct statx *x);
+int __wrap_statx(int d, const char *n, int f, unsigned m, struct statx *x);
+static bool refuse, vieux_noyau;
+int __wrap_unlinkat(int d, const char *n, int f)
+{
+    static int vus;
+    if (!refuse || f) return __real_unlinkat(d, n, f);
+    if (++vus < 4) return __real_unlinkat(d, n, f); /* trois fichiers partent, puis plus aucun */
+    errno = EPERM;
+    return -1;
+}
+int __wrap_statx(int d, const char *n, int f, unsigned m, struct statx *x)
+{
+    if (!vieux_noyau) return __real_statx(d, n, f, m, x);
+    errno = ENOSYS;
+    return -1;
+}
+
+/* Effacement interrompu au milieu d'un jour ; jour repris par sa sortie pendant le passage. */
+static void interrompu(const st_config *cfg, const char *ici)
+{
+    disques d = {.taille = 1000, .autres = {850, 0}};
+    st_place_opts o = {.mesurer = mesurer, .arg = &d, .reserve = 2};
+    st_place_etat e;
+    for (int cas = 0; cas < 2; cas++) {
+        vider("a1");
+        vider("a2");
+        for (int h = 0; h < 6; h++) {
+            char n[32];
+            snprintf(n, sizeof n, "%02d.rtcm3", h);
+            ecrire("a1", "20261201", n, 10);
+        }
+        for (int k = 2; k <= 6; k++) {
+            char j[24];
+            snprintf(j, sizeof j, "202612%02d", k % 100);
+            ecrire("a1", j, "00.rtcm3", 10);
+        }
+        st_place *p = st_place_new(cfg, ici, &o);
+        if (!p) abort();
+        d.autres[0] = 850; /* 96 % */
+        size_t n = passe(p, MIDI, 0, 95, true);
+        CHECK(!n);
+        if (cas == 0) {
+            refuse = true;
+            const uint64_t avant = contenu("a1");
+            st_place_jour *v = effacer(p, MIDI, ST_PLACE_DELAI_MS, 95, true, &n);
+            refuse = false;
+            const uint64_t partis = avant - contenu("a1");
+            st_place_lire(p, &e);
+            uint64_t dits = 0;
+            for (size_t k = 0; k < n; k++) dits += v[k].octets;
+            /* Rien ne part sans être dit, et un jour entamé n'est pas compté comme effacé. */
+            CHECK(la("a1", "20261201") && dits == partis && st_place_dates(v, n) == 0 && !e.jours);
+            CHECK(partis == 30 && n == 1 && v[0].partiel && !strcmp(v[0].day, "20261201"));
+            /* Ces octets comptent : le jour suivant n'est pas pris en plus. */
+            CHECK(la("a1", "20261202"));
+            st_place_jours_free(v, n);
+        } else {
+            /* Deux jours nécessaires ; le second est repris par sa sortie juste après le départ du premier. */
+            d.autres[0] = 903;
+            d.occupe = p;
+            d.occupe_jour = "20261202";
+            n = passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+            CHECK(!la("a1", "20261201") && la("a1", "20261202") && !la("a1", "20261203") && n == 2);
+            d.occupe = nullptr;
+        }
+        st_place_free(p);
+    }
+    vider("a1");
+}
+
+[[noreturn]] static void rendre(int t, char c)
+{
+    _exit(write(t, &c, 1) != 1);
+}
+
+/* Jour qui est un montage du même disque : laissé entier, à sa source aussi. Dans un espace de montage à l'essai. */
+static void jour_monte(const st_config *cfg, const char *ici)
+{
+    /* Le résultat passe par un tube : sous valgrind, le code de sortie d'un enfant dit autre chose. */
+    int t[2];
+    char dit = 'x';
+    if (pipe(t) != 0) abort();
+    fflush(stdout);
+    const pid_t f = fork();
+    if (f == 0) {
+        char m[64];
+        const unsigned u = getuid(), g = getgid();
+        if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) rendre(t[1], 'n');
+        const struct {
+            const char *f;
+            unsigned v;
+        } I[] = {{"/proc/self/setgroups", 0}, {"/proc/self/uid_map", u}, {"/proc/self/gid_map", g}};
+        for (size_t k = 0; k < 3; k++) {
+            snprintf(m, sizeof m, k ? "0 %u 1" : "deny", I[k].v);
+            const int fd = open(I[k].f, O_WRONLY | O_CLOEXEC);
+            if (fd < 0 || write(fd, m, strlen(m)) < 0) rendre(t[1], 'n');
+            close(fd);
+        }
+        errors = 0;
+        for (int vieux = 0; vieux < 2; vieux++) {
+            vieux_noyau = vieux;
+            disques d = {.taille = 1000, .autres = {920, 0}};
+            st_place_etat e;
+            vider("a1");
+            vider("a2");
+            vider("camp");
+            ecrire("camp", "20261201", "00.rtcm3", 20);
+            ecrire("a1", "20261201", "x", 0);
+            vider("a1/20261201/x");
+            ecrire("a1", "20261202", "00.rtcm3", 20);
+            if (mount("camp/20261201", "a1/20261201", "none", MS_BIND, nullptr) != 0) rendre(t[1], 'n');
+            st_place *p = st_place_new(cfg, ici, &(st_place_opts){.mesurer = mesurer, .arg = &d, .reserve = 2});
+            if (!p) abort();
+            size_t n = passe(p, MIDI, 0, 95, true) + passe(p, MIDI, ST_PLACE_DELAI_MS, 95, true);
+            st_place_lire(p, &e);
+            CHECK(n == 1 && !la("a1", "20261202") && la("camp/20261201", "00.rtcm3") && la("a1/20261201", "00.rtcm3"));
+            d.autres[0] = 940;
+            n = passe(p, MIDI, ST_PLACE_DELAI_MS + 10000, 95, true);
+            st_place_lire(p, &e);
+            CHECK(!n && e.etrangers == 1 && la("camp/20261201", "00.rtcm3"));
+            st_place_free(p);
+            (void)umount2("a1/20261201", MNT_DETACH);
+        }
+        fflush(stderr);
+        rendre(t[1], errors ? 'x' : 'o');
+    }
+    int r = 0;
+    if (f < 0 || waitpid(f, &r, 0) != f) abort();
+    close(t[1]);
+    if (read(t[0], &dit, 1) != 1) dit = 'x';
+    close(t[0]);
+    if (dit == 'n') puts("place : jour monté pas essayé (espace de montage refusé ici)");
+    else CHECK(dit == 'o');
+    vider("a1");
+    vider("camp");
+}
+
+/* Autre grosse écriture : la même réserve, sur le vrai disque de l'essai. */
+static void autre_ecriture(void)
+{
+    struct statvfs v;
+    if (statvfs(".", &v) != 0) abort();
+    const uint64_t libre = (uint64_t)v.f_bavail * v.f_frsize, taille = (uint64_t)(v.f_blocks - v.f_bfree + v.f_bavail) * v.f_frsize,
+                   reserve = st_place_reserve(taille, true), marge = 200000000;
+    if (libre > reserve + 2 * marge) CHECK(st_place_laisse(".", ".", libre - reserve - marge));
+    CHECK(!st_place_laisse(".", ".", libre > reserve ? libre - reserve + marge : marge) && !st_place_laisse(".", ".", UINT64_MAX));
+}
+
+/* L'alerte dit la vraie règle : le seuil, ou la place libre, atteinte plus tôt sur une petite carte. */
+static void regle(void)
+{
+    static const struct {
+        uint64_t reserve, engage;
+        const char *dit;
+    } C[] = {{1000000000, 0, "moins de 1,5 Go libres"}, {1600000000, 0, "moins de 2,4 Go libres"}, {2000000000, 0, "moins de 3 Go libres"},
+             {500000000, 0, "moins de 750 Mo libres"}, {1000000000, 200000000, "moins de 1,7 Go libres"}};
+    for (size_t k = 0; k < sizeof C / sizeof C[0]; k++) {
+        bool grave;
+        char *t = st_place_alerte(&(st_place_etat){.connu = true, .niveau = ST_PLACE_PROCHE, .choix = ST_PLACE_EFFACER, .seuil = 95,
+                                                   .reserve = C[k].reserve, .engage = C[k].engage}, &grave);
+        CHECK(t && !grave && strstr(t, "à 95 %, ou dès qu'il restera") && strstr(t, C[k].dit));
+        free(t);
+    }
 }
 
 /* Jours effacés dont la place ne revient pas, ou pas tout de suite : jamais plus de jours que prévu, puis presque aucun. */
@@ -1380,6 +1646,11 @@ int main(void)
     disque(&cfg, ici);
     jours(&cfg, ici);
     meme_dossier(&cfg, ici);
+    par_dossier(&cfg, ici);
+    regle();
+    interrompu(&cfg, ici);
+    jour_monte(&cfg, ici);
+    autre_ecriture();
     gains(&cfg, ici);
     montages(&cfg, ici);
 

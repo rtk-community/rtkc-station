@@ -296,7 +296,7 @@ var Vigie = (function () {
           ["systeme-sauvegardes.html#creer", fr ? "Préparer une sauvegarde" : "Prepare a backup"],
           ["systeme-sauvegardes.html#comparer", fr ? "Comparer et télécharger une copie" : "Compare and download a copy"],
           ["systeme-sauvegardes.html#chiffree", fr ? "Restaurer hors Station" : "Restore off station"],
-          ["systeme-disques.html#ssd", fr ? "Destinations de transfert SSD" : "SSD transfer targets"],
+          ["systeme-disques.html#ssd", fr ? "Enregistrer sur un autre disque (SSD, USB)" : "Record on another disk (SSD, USB)"],
           ["systeme-disques.html#place", fr ? "Faire de la place" : "Free up space"]);
       } else if (page === "accueil.html") {
         items.push(["etat-liaisons.html#echanges", fr ? "Échanges avec le hub" : "Hub exchanges"]);

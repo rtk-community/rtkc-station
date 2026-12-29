@@ -44,6 +44,9 @@ typedef struct {
      * remise, rien n'est publié et le tampon reste. nullptr : jamais refusé. */
     bool (*place)(void *arg, uint64_t octets);
     void *place_arg;
+    /* Propre au C : les jours sur lesquels la tâche travaille viennent de changer (st_rinex_task_busy_days). nullable ;
+     * même `place_arg`. */
+    void (*jours)(void *arg);
 } st_rinex_settings;
 /* Texte de l'erreur quand `place` refuse. */
 /* Taille prévue du fichier d'observations d'un tampon de `len` octets : 5 fois en texte, 1,5 avec gzip, 2 en Hatanaka,

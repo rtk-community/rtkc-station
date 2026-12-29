@@ -2341,6 +2341,10 @@ static void system_info(ctx_t *c, st_resp *out)
     if (sp) {
         for (size_t k = 0; k < np; k++) sp[k] = (st_storage_path){paths[k].label, paths[k].path};
         inv = st_storage_collect("/sys", "/proc/self/mountinfo", "/", sp, np);
+        /* Déplacement des données proposé seulement là où son contrôleur est installé. */
+        const char *ctl = getenv("HOST_MAINTENANCE_SOCKET");
+        struct stat cs;
+        if (inv && ctl && lstat(ctl, &cs) == 0 && S_ISSOCK(cs.st_mode)) (void)sj_set(inv, "migration_available", sj_bool(true));
         if (!inv) {
             /* `unwrap_or_else` d'une tâche en échec */
             inv = sj_obj();

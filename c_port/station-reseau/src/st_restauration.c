@@ -1640,8 +1640,10 @@ static void repris(prep *p, sj *arr)
     ge_ds err = {0};
     st_vigie_settings_default(&vs);
     if (p->f.vigie && st_vigie_settings_patch(&vs, p->f.vigie, &err) && vs.enregistrements_plein == ST_PLACE_EFFACER &&
-        (o = partie(bon, arr, "place_effacer", nullptr)))
+        (o = partie(bon, arr, "place_effacer", nullptr))) {
         mettre(bon, o, "seuil", sj_u64(vs.enregistrements_max_pct));
+        if (p->l->effacer_sous) mettre(bon, o, "sous", sj_u64(p->l->effacer_sous));
+    }
     ge_ds_free(&err);
     bool f = false, b = false;
     for (size_t i = 0; i < p->s.n; i++) f |= p->s.v[i].or == DU_FICHIER, b |= p->s.v[i].or == DU_BOITIER;

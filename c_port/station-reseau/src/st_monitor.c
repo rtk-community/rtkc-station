@@ -345,9 +345,11 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
         float lim = was(active, "disk", 4) ? 88.0f : 90.0f;
         ge_ds m = {0};
         if (d >= 97.0f) {
-            ge_ds_cat(&m, "disque plein à ");
+            /* Écart voulu (le Rust annonce l'échec des enregistrements et des journaux) : la réserve les protège, et sur un grand
+             * disque il peut rester beaucoup de place (st_place.h). */
+            ge_ds_cat(&m, "disque rempli à ");
             ge_ds_fixed(&m, (double)d, 0, 0);
-            ge_ds_cat(&m, " % : enregistrements et journaux vont échouer");
+            ge_ds_cat(&m, " % : libérez de la place");
             ge_ds k = {0};
             ge_ds_cat(&k, "disk");
             push(&c, &k, "critical", &m);

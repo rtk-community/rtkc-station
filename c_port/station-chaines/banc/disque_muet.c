@@ -46,8 +46,13 @@ static bool dans(const char *liste, char sep, const char *p)
     return false;
 }
 
+/* Un programme fils ferme les fichiers hérités avant de se lancer : il n'attend rien. */
+static pid_t lance;
+__attribute__((constructor)) static void debut(void) { lance = getpid(); }
+
 static void acces(const char *quoi, int dir, const char *nom)
 {
+    if (getpid() != lance) return;
     int garde = errno;
     char p[PATH_MAX], lien[64];
     p[0] = 0;
@@ -62,7 +67,7 @@ static void acces(const char *quoi, int dir, const char *nom)
         snprintf(p + n, sizeof p - n, "%s%s", n ? "/" : "", nom);
     }
     const char *trace = getenv("DISQUE_PRINCIPAL"), *muet = getenv("DISQUE_MUET");
-    if (trace && syscall(SYS_gettid) == getpid() && dans(getenv("DISQUE_DOSSIERS"), ':', p)) {
+    if (trace && syscall(SYS_gettid) == lance && !strcmp(program_invocation_short_name, "rtkc-station") && dans(getenv("DISQUE_DOSSIERS"), ':', p)) {
         long fd = syscall(SYS_openat, AT_FDCWD, trace, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         char l[PATH_MAX + 512];
         void *pile[24];

@@ -756,7 +756,7 @@ bool st_dg_storage_checks(const sj *inv, const st_dg_mount *m, size_t nm, const 
             st_dg_set(&c.cause, st_strdup("aucune ligne dans /etc/fstab, système de fichiers non reconnu ou disque non "
                                           "formaté"));
             T(st_dg_check_add(&c, "Sur la machine : lsblk -f pour voir le système de fichiers"));
-            T(st_dg_check_add(&c, "Ajouter le montage dans /etc/fstab (avec nofail) ou utiliser Déplacement SSD"));
+            T(st_dg_check_add(&c, "Ajouter le montage dans /etc/fstab (avec nofail)"));
             cpush(&cv, &c);
         }
     }

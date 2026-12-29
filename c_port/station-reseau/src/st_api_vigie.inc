@@ -259,7 +259,7 @@ static sj *place_json(const st_api *a)
     }
     sj *o = sj_obj();
     if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
-        sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
+        sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "effacer_sous", sj_u64(st_place_effacement(e.reserve) + e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
         sj_set(o, "jours_laisses", sj_u64(e.etrangers)) && sj_set(o, "dossier_lien", sj_bool(e.lien)) && sj_set(o, "gain", sj_str(st_place_gain_nom(e.gain))) &&
         sj_set(o, "par_jour", e.debit_connu ? sj_u64(e.par_jour) : sj_null()) &&
         sj_set(o, "jours_restants", e.debit_connu && e.restants < ST_PLACE_JOURS_MAX ? sj_u64(e.restants) : sj_null()) &&
@@ -911,7 +911,11 @@ static void restauration_export(ctx_t *c, st_resp *out)
 
 static void restauration_apercu(ctx_t *c, st_resp *out)
 {
-    if (resto_session(c, out)) resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path});
+    st_place_etat e;
+    st_place_lire(st_shared_place(c->a->shared), &e);
+    if (resto_session(c, out))
+        resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path,
+                                             .effacer_sous = e.connu ? st_place_effacement(e.reserve) + e.engage : 0});
 }
 
 static void restauration_appliquer(ctx_t *c, st_resp *out)

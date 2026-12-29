@@ -45,6 +45,7 @@ static void *appels(void *arg)
         st_place_lire(p, &e);
         free(st_place_alerte(&e, &grave));
         st_place_engager(p, q, 0, k % 100);
+        if (k % 8 == 3) st_place_occupe(p, q, 0, (const char[2][9]){"20261201", ""}, k % 24 == 3);
         if (k % 16 == 0) st_place_arret(p, q, 0, k % 32 == 0);
         if (k % 16 == 1) st_place_vouloir(p, &(st_place_reglage){.choix = k % 32 == 1 ? ST_PLACE_EFFACER : ST_PLACE_PAUSER, .seuil = 95});
         if (k % 64 == 2) st_place_accepter(p);

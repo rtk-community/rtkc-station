@@ -101,6 +101,15 @@ static bool peut_ecrire(void *arg, uint64_t octets)
     return st_place_peut(e->o.place, e->id, e->o.index, octets);
 }
 
+/* Jours que la tâche commence ou finit de reprendre, de clore ou d'envoyer : le passage en cours ne les efface plus. */
+static void rinex_jours(void *arg)
+{
+    const st_enreg *e = arg;
+    char jours[2][9] = {0};
+    const bool tout = e->rt && st_rinex_task_busy_days(e->rt, jours);
+    if (e->rt) st_place_occupe(e->o.place, e->id, e->o.index, jours, tout);
+}
+
 typedef enum { PASSE, PAUSE, ATTENDRE } avis;
 static avis place_de(st_enreg *e, size_t n)
 {
@@ -204,8 +213,9 @@ static void rtcm_trame(st_enreg *e, const entree *x, avis a)
     if (!motif && (e->fd < 0 || strcmp(e->cur_name, name) != 0) && !peut_ecrire(e, x->n)) motif = motif_pause(e);
     /* Durée de conservation : place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge
      * après, et jamais si l'ouverture échoue, disque plein par exemple), et même pendant une pause. Disque absent :
-     * le dossier à sa place n'est pas touché. */
-    if (strcmp(e->last_purge, day) != 0 && (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT)) && place_sue(e)) {
+     * le dossier à sa place n'est pas touché. Heure pas sûre : rien n'est effacé d'après elle, la purge reste due. */
+    if (strcmp(e->last_purge, day) != 0 && (!motif || strcmp(motif, ST_PLACE_MOTIF_ABSENT)) && place_sue(e) &&
+        st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO) {
         snprintf(e->last_purge, sizeof e->last_purge, "%s", day);
         st_output_purge(e->o.dir, e->o.sortie->keep_days, (int64_t)time(nullptr));
     }
@@ -284,7 +294,8 @@ static void rinex_demarrer(st_enreg *e, bool finition)
                             .marker = m.s && !m.oom ? m.s : "",
                             .station = p->has_station ? &p->station : nullptr,
                             .place = peut_ecrire,
-                            .place_arg = e};
+                            .place_arg = e,
+                            .jours = rinex_jours};
     st_rinex_task_opts opts = {.base = e->base, .cfg = &rs, .rclone = e->o.rclone, .status = &e->rst,
                                .label = e->o.label, .heure = kernel_clock, .done = rinex_fini, .done_arg = e,
                                .finition = finition, .low_space = jamais, .effacer = peut_effacer, .effacer_arg = e};
@@ -451,7 +462,7 @@ static void publier(st_enreg *e)
         x.boucle = st_rinex_task_can_retry(e->rt);
         x.jour_epoques = st_rinex_task_open_day(e->rt, &x.jour_debut);
         x.a_publier = st_rinex_task_a_publier(e->rt);
-        x.tout = st_rinex_task_busy_days(e->rt, x.jours);
+        rinex_jours(e);
     }
     pthread_mutex_lock(&e->v);
     x.perdues = e->perdues;
