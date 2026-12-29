@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Un second calcul de la position, facultatif, peut vérifier celle de votre base avec PRIDE PPP-AR, un programme de l’université de Wuhan. Il n’est pas livré avec la Station : la commande `rtkc-pride` le prend dans son dépôt officiel et le construit sur votre machine, seulement si vous le demandez, et le retire de la même façon. Il ne décide de rien et rien n’est envoyé à ses auteurs. La page ne le propose pas encore. Non essayé sur un vrai Raspberry Pi.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique. La CI vérifie maintenant cette construction pour chaque PR sortie du brouillon.
 - État → Liaisons indique depuis combien de temps chaque sortie, sauf RINEX, a écrit sa dernière observation RTCM. Un changement d’heure ne fausse pas cette durée. Au-delà d’une minute, cette durée et le délai avant le prochain essai se lisent en minutes, puis en heures.
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».

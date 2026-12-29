@@ -90,3 +90,13 @@ leurs licences dans `/usr/share/doc/`. Les versions exactes sont dans `/etc/rtkc
 La clé du dépôt de paquets de Raspberry Pi vient de `pi-gen` (commit
 `ac7da68984dee90bee0e581a3dd2af067ec824bd`), empreinte SHA-256 vérifiée. **Publier une image**,
 c'est redistribuer tout ceci : les sources GPL doivent rester accessibles aux mêmes versions.
+
+## 6. Programme extérieur, jamais distribué (facultatif)
+
+Rien de ce programme n'est dans le dépôt, les paquets ou les images. À la demande de la personne qui administre la Station,
+`deploy/station/rtkc-pride` le prend chez son éditeur, le construit sur sa machine et l'installe dans
+`/opt/pride-pppar`. La Station le lance comme un programme à part ([guide](docs/guides/second-calcul-pride.md)).
+
+| Composant | Origine | Version | Licence | Remarques |
+| --- | --- | --- | --- | --- |
+| PRIDE PPP-AR (PrideLab, université de Wuhan) | https://github.com/PrideLab/pride-pppar | 3.3.0, commit `4eadc6900a7ae6f2cf2026879892399c939b0f64` | GPL-3.0 (`LICENSE.txt`, laissé dans le dossier) | quelques fichiers n'ont pas de licence écrite. Neuf fichiers de `src/otl/` interdisent la copie sans accord écrit : ce dossier n'est ni téléchargé ni construit |
