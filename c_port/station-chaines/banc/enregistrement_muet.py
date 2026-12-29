@@ -112,7 +112,10 @@ class Muet(arret_cas.Cas):
 
     def station(self, heure='synchro'):
         avant = dict(os.environ)
-        os.environ.update(LD_PRELOAD=os.path.abspath(self.o.muet), DISQUE_MUET=self.liste, DISQUE_PRINCIPAL=self.trace,
+        # Programme construit avec ASan : sa bibliothèque d'abord.
+        asan = [x.split()[2] for x in subprocess.run(['ldd', self.o.station], capture_output=True, text=True, check=True)
+                .stdout.splitlines() if 'libasan' in x]
+        os.environ.update(LD_PRELOAD=':'.join(asan + [os.path.abspath(self.o.muet)]), DISQUE_MUET=self.liste, DISQUE_PRINCIPAL=self.trace,
                           DISQUE_DOSSIERS=':'.join(self.ici))
         try:
             super().station(heure)

@@ -121,6 +121,7 @@ typedef struct {
     /* Libère `later_arg` si la réponse est abandonnée sans que `later` soit appelée
      * (st_resp_free) ; le serveur remet `later` à nullptr avant de la libérer. */
     void (*later_free)(void *arg);
+    bool visiteur; /* demande sans session : les adresses privées s'effacent aussi d'une réponse faite plus tard */
     /* Réponse différée (appel au hub en cours) : envoyée plus tard par la couche HTTP. */
     struct st_later *deferred;
 } st_resp;
