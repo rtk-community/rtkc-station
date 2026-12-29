@@ -2357,7 +2357,9 @@ static void c_arret_depot_muet(void)
     C_CHECK(pa_epochs(&e, H14) == 4 && pa_epochs(&e, PA_OBS) == 7, "arrêt, dépôt muet : deux heures complètes sur place");
     C_CHECK(pa_left(&e, ".spool-") == 2, "arrêt, dépôt muet : deux heures à envoyer");
     st_rinex_task_abandon(e.t);
-    /* Relance, dépôt toujours muet : l'heure suivante s'écrit quand même. */
+    /* Relance, dépôt toujours muet : l'heure suivante s'écrit quand même. À l'arrêt, elle passe avant celles qui attendent. */
+    snprintf(p, sizeof p, "%s/%s", e.dir, PA_OBS);
+    C_CHECK(unlink(p) == 0, "arrêt, dépôt muet : fichier à refaire");
     snprintf(porte, sizeof porte, "%s/porte", e.racine);
     cl_task_ms = (CL_H1 + 3605) * 1000;
     st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .rclone = porte,
@@ -2369,6 +2371,13 @@ static void c_arret_depot_muet(void)
     st_rinex_task_stop(e.t);
     for (int k = 0; k < 5000 && st_rinex_task_stopping(e.t); k++) cl_turn(e.b);
     C_CHECK(pa_epochs(&e, PA_SUIV) == 7, "démarrage, dépôt muet, arrêt : heure complète sur place");
+    struct stat avant = {0}, apres = {0};
+    bool la = stat(p, &avant) == 0;
+    snprintf(p, sizeof p, "%s/%s", e.dir, PA_SUIV);
+    la = la && stat(p, &apres) == 0;
+    C_CHECK(la && (apres.st_mtim.tv_sec < avant.st_mtim.tv_sec ||
+                   (apres.st_mtim.tv_sec == avant.st_mtim.tv_sec && apres.st_mtim.tv_nsec <= avant.st_mtim.tv_nsec)),
+            "arrêt : le fichier en cours est fermé avant les autres");
     gate(&e, false);
     for (int k = 0; k < 5000 && !st_rinex_task_finished(e.t); k++) cl_turn(e.b);
     C_CHECK(st_rinex_task_finished(e.t) && pa_left(&e, ".spool-") == 0, "arrêt : le dépôt répond, tout est envoyé");

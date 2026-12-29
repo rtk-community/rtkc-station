@@ -355,6 +355,31 @@ class Cas:
                     not any(g - 1.5 < a < g + 1.5 for g in (t, t2))]
         self.verifier(len(absentes) <= 2, f'gestes rapprochés : {len(absentes)} époque(s) coupée(s), aucune autre perte')
 
+    def cas_reprise_pendant_calcul(self):
+        """Reprise alors que l'arrêt calcule encore un gros fichier en attente : les mesures reçues sont pour la suite."""
+        self.recepteur()
+        self.reglages(False)
+        self.station()
+        self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+        t = self.regler(False)
+        self.ferme(t)
+        self.regler(True)
+        self.attendre('suite commencée', lambda: self.tampons(4000))
+        with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
+            mesures = f.read()
+        ancien = int(time.time()) // 3600 * 3600 - 86400 * 2
+        jour = os.path.join(self.d, 'rinex', time.strftime('%Y%m%d', time.gmtime(ancien)))
+        os.mkdir(jour)
+        with open(os.path.join(jour, f'.spool-{ancien}.rtcm'), 'wb') as f:
+            f.write(mesures * (150000000 // len(mesures)))
+        self.regler(False)
+        time.sleep(0.3)
+        t = self.regler(True)
+        self.attendre('suite reprise', lambda: self.r.epoques[-1][0] > t + 12)
+        t2 = self.ferme(self.regler(False), 120)
+        self.complet([(t + 0.5, t2)], 'reprise pendant un calcul : aucune mesure perdue', [
+            f for f in self.publies() if jour not in os.path.join(self.d, f)])
+
     def cas_depot_sigterm(self):
         self.changement_d_heure()
         t = self.regler(False)

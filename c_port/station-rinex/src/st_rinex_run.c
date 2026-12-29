@@ -1263,7 +1263,6 @@ static bool nav_clone(ge_nav_store *d, const ge_nav_store *s)
     return true;
 }
 
-
 /* ---- deliver_closed ------------------------------------------------------------------------ */
 typedef void (*result_cb)(void *arg, st_rinex_result *r);
 
