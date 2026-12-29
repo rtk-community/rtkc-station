@@ -185,8 +185,8 @@ void st_rinex_task_lagged(st_rinex_task *t, uint64_t n);
 /* Fin du flux (`RecvError::Closed`) : publication en cours attendue, dernière écriture, puis
  * `done`. */
 void st_rinex_task_close(st_rinex_task *t);
-/* Propre au C, enregistrement arrêté par l'utilisateur : comme st_rinex_task_close, puis tous les tampons
- * restés sur le disque sont publiés, période en cours comprise. */
+/* Propre au C, enregistrement arrêté par l'utilisateur : le fichier en cours, puis tous les tampons restés sur le
+ * disque, sont d'abord publiés sur place (un envoi en cours est coupé), puis envoyés au dépôt. */
 void st_rinex_task_stop(st_rinex_task *t);
 /* Arrêt demandé, fichier en cours pas encore fermé : "file". nullptr : aucun arrêt, ou fichier fermé et publié. */
 const char *st_rinex_task_stopping(const st_rinex_task *t);

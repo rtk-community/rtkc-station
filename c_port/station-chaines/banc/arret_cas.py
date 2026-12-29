@@ -4,7 +4,9 @@
 
     python3 -I arret_cas.py --station <rtkc-station> --faux-recepteur <faux_recepteur> [--cas NOM]
 
-Tout tourne sur 127.0.0.1, avec un faux rclone. Cas : récepteur muet après un redémarrage. À chaque fois : le fichier en cours est
+Tout tourne sur 127.0.0.1, avec un faux rclone. Cas, joués ensemble : récepteur muet après un redémarrage ;
+dépôt qui ne répond plus au changement d'heure, au démarrage avec une heure en attente, pendant une reprise,
+à l'arrêt de la Station et après une coupure. À chaque fois : le fichier en cours est
 publié et complet jusqu'à l'arrêt, rien n'est perdu, et l'état ne dit « arrêté » qu'une fois le fichier fermé.
 
 Le changement d'heure ne s'attend pas : un relais décale l'heure des mesures reçues par la Station.
@@ -32,7 +34,8 @@ SEMAINE = 604800000
 RCLONE = '''#!/bin/sh
 # copyto SOURCE DÉPÔT:CHEMIN … : ne répond pas tant que « $FAUX/muet » existe.
 echo "$3" >> "$FAUX/appels"
-while [ -e "$FAUX/muet" ]; do sleep 0.1; done
+while [ -e "$FAUX/muet" ] && [ -r "$2" ]; do sleep 0.1; done
+[ -r "$2" ] || exit 1  # la Station n'est plus là
 mkdir -p "$FAUX/depot/$(dirname "${3#*:}")" && cat "$2" > "$FAUX/depot/${3#*:}"
 '''
 
@@ -269,6 +272,17 @@ class Cas:
     def debut(self):
         return self.r.epoques[1][0]
 
+    def changement_d_heure(self):
+        """Dépôt muet, une heure se ferme et son envoi commence ; la suivante est en cours."""
+        self.recepteur(heure_dans=14)
+        self.reglages(True)
+        self.muet(True)
+        self.station()
+        self.attendre('envoi de l\'heure fermée, tenu par le dépôt', self.appels)
+        self.attendre('heure suivante en cours', lambda: len(self.tampons()) == 2 and
+                      9000 < (self.r.epoques[-1][1] - 18000) % 3600000 < 1800000)  # heure GPS : 18 s d'avance
+        self.verifier(len(self.tampons()) == 2, 'heure fermée gardée en tampon, heure suivante en cours')
+
     # Les cas.
     def cas_recepteur_muet(self):
         self.recepteur()
@@ -285,6 +299,83 @@ class Cas:
         self.ferme(self.regler(False))
         self.verifier(len(self.publies()) == 1 and not self.tampons(), 'fichier de l\'heure en cours publié')
         self.complet([(self.debut(), fin)], 'fichier complet')
+
+    def cas_depot_heure(self):
+        self.changement_d_heure()
+        t = self.ferme(self.regler(False))
+        x = {f: len(self.heures([f])) for f in self.publies()}
+        self.verifier(len(x) == 2, f'les deux heures sont publiées sur place, dépôt toujours muet ({x})')
+        self.complet([(self.debut(), t)], 'fichiers complets jusqu\'à l\'arrêt')
+        self.verifier(len(self.tampons()) == 2, 'les deux heures attendent leur envoi')
+        self.muet(False)
+        self.tout_envoye()
+        self.complet([(self.debut(), t)], 'fichiers toujours complets après l\'envoi')
+
+    def cas_depot_demarrage(self):
+        """Une heure en attente d'envoi au démarrage, dépôt muet : les mesures reçues vont quand même sur le disque."""
+        self.changement_d_heure()
+        fin1 = time.time()
+        self.coupure()
+        n = len(self.appels())
+        self.station()
+        deb2 = time.time() + 2
+        self.attendre('reprise de l\'envoi, toujours tenu', lambda: len(self.appels()) > n)
+        time.sleep(9)
+        t = self.regler(False)
+        self.ferme(t)
+        self.complet([(self.debut(), fin1 - 1), (deb2, t)], 'arrêt : heures complètes sur place')
+        self.regler(True)
+        deb3 = time.time() + 2
+        time.sleep(9)
+        fin3 = time.time()
+        self.coupure()
+        self.muet(False)
+        self.station()
+        t = self.regler(False)
+        self.ferme(t)
+        self.tout_envoye()
+        self.complet([(self.debut(), fin1 - 1), (deb2, t - 14), (deb3, fin3 - 1)], 'reprise puis coupure : rien n\'est perdu')
+
+    def cas_depot_reprise(self):
+        """Arrêt puis reprise aussitôt, deux fois : aucune mesure ne manque."""
+        self.changement_d_heure()
+        self.regler(False)
+        self.regler(True)
+        time.sleep(3)
+        t = self.regler(False)
+        self.ferme(t)
+        t2 = self.regler(True)
+        self.attendre('enregistrement reparti', lambda: self.sortie()['state'] == 'writing' and time.time() > t2 + 8)
+        self.muet(False)
+        t3 = self.ferme(self.regler(False))
+        self.tout_envoye()
+        # Chaque geste peut couper l'époque en cours.
+        ici = set(self.heures())
+        absentes = [ms for a, ms in self.r.epoques if self.debut() <= a < t3 - 1 and ms not in ici and
+                    not any(g - 1.5 < a < g + 1.5 for g in (t, t2))]
+        self.verifier(len(absentes) <= 2, f'gestes rapprochés : {len(absentes)} époque(s) coupée(s), aucune autre perte')
+
+    def cas_depot_sigterm(self):
+        self.changement_d_heure()
+        t = self.regler(False)
+        self.s.send_signal(signal.SIGTERM)
+        self.verifier(self.s.wait(15) == 0, 'la Station s\'éteint sans attendre le dépôt')
+        self.station()
+        self.ferme(t)
+        self.complet([(self.debut(), t)], 'fichiers complets sur place, dépôt toujours muet')
+        self.muet(False)
+        self.tout_envoye()
+
+    def cas_depot_coupure(self):
+        self.changement_d_heure()
+        t = self.regler(False)
+        self.coupure()
+        self.station()
+        self.ferme(t)
+        self.complet([(self.debut(), t)], 'fichiers complets sur place, dépôt toujours muet')
+        self.verifier(self.sortie()['state'] == 'disabled', 'toujours arrêté')
+        self.muet(False)
+        self.tout_envoye()
 
     def finir(self):
         for p in self.procs:
