@@ -741,7 +741,10 @@ def principal():
         pos, _, _ = api(ports['api'], '/api/position')
         vue = {'sans_session': [{k: p.get(k) for k in ('declared', 'llh', 'ecef')} for p in pos.get('pipelines', [])]}
         try:
-            _, _, h = api(ports['api'], '/api/login/setup', {'password': secrets.token_urlsafe(18)})
+            # Les destinations ont déjà un mot de passe : le premier de la page demande d'en retaper un.
+            with open(os.path.join(d, 'secrets', 's1')) as f:
+                preuve = f.read().strip()
+            _, _, h = api(ports['api'], '/api/login/setup', {'password': secrets.token_urlsafe(18), 'proof': preuve})
             ck = (h.get('set-cookie') or '').split(';')[0]
             pos2, _, _ = api(ports['api'], '/api/position', cookie=ck)
             vue['avec_session'] = [{k: p.get(k) for k in ('declared', 'llh', 'ecef')} for p in pos2.get('pipelines', [])]

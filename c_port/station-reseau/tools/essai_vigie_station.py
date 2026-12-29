@@ -94,6 +94,8 @@ def environnement(d):
                      ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
         (d / nom).mkdir(parents=True, exist_ok=True)
         env[cle] = str(d / nom)
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     return env
 
 
@@ -304,7 +306,16 @@ def ancien_nom_du_hub(binaire):
         ok(noms == ['Hub de RTK Community', 'RTKC Hub', 'Autre caster'],
            f'ancien station.toml : sorties relues telles quelles, ancien nom du hub gardé ({noms})')
         h = {'Content-Type': 'application/json', 'Origin': url}
-        c = http_cookie(url, '/api/login/setup', {'password': 'essai-ancien-1'}, h)
+        # Ses secrets existent déjà : le premier mot de passe demande d'en retaper un.
+        r = urllib.request.Request(url + '/api/login/setup', data=json.dumps({'password': 'essai-ancien-1'}).encode(),
+                                   method='POST', headers=h)
+        try:
+            with OUVRIR.open(r, timeout=20) as rep:
+                statut = rep.status
+        except urllib.error.HTTPError as e:
+            statut = e.code
+        ok(statut == 403, f'ancien station.toml : premier mot de passe refusé sans secret retapé ({statut})')
+        c = http_cookie(url, '/api/login/setup', {'password': 'essai-ancien-1', 'proof': 'essai'}, h)
         corps = json.dumps({'change': {'op': 'model', 'model': 'ssr', 'a': 'a', 'b': 'b'}}).encode()
         r = urllib.request.Request(url + '/api/settings/apply', data=corps, method='POST', headers={**h, 'Cookie': c})
         try:
@@ -443,6 +454,9 @@ def main():
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-acces-local.cjs'),
                            '--station', o.station, '--faux', o.faux_recepteur], cwd=RACINE).returncode == 0,
            'Appairage et protection de la lecture dans Chromium sans cookie initial')
+        ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-session.cjs'),
+                           '--station', o.station, '--faux', o.faux_recepteur], cwd=RACINE).returncode == 0,
+           'Session absente ou terminée pendant une saisie, premier mot de passe, dépôt masqué')
         ok(subprocess.run(['node', str(RACINE / 'scripts' / 'test-station-vigie-reglages.cjs'), '--station', o.station, '--faux', o.faux_recepteur, '--page', 'reglages-etats-vides.html'], cwd=RACINE).returncode == 0, 'reglages-etats-vides.html dans Chromium')
         st = Station(o.station, o.faux_recepteur, ['toit', 'mat'], protegee=True)
         try:

@@ -14,7 +14,7 @@ function simuler() {
   const reglages = { pipelines: [], ports: [], station: {} }, position = { pipelines: [] };
   const api = {
     "/api/vigie": vigie, "/api/status": etat, "/api/settings": reglages, "/api/position": position,
-    "/api/agents": { diagnoses: [] }, "/api/login": { logged_in: true, configured: false },
+    "/api/agents": { diagnoses: [] }, "/api/login": { logged_in: true, configured: true, has_session: true },
     "/api/maintenance": { open: false }, "/api/vigie/24h": { points: [] }, "/api/vigie/rtcm": { outputs: [] }
   };
   function recevoir() {
@@ -51,6 +51,14 @@ async function verifier(nav, lg, largeur) {
       }
       s.ecritures.push([route, req.postDataJSON()]);
       if (req.method() !== "POST") { erreurs.push(req.method()); return r.abort(); }
+      const login = s.api["/api/login"];
+      if (route === "/api/login/setup") {
+        login.configured = login.has_session = true;
+        return r.fulfill({ json: { ok: true } });
+      }
+      if (!login.has_session && (route === "/api/maintenance/open" || route.startsWith("/api/setup/receiver/"))) {
+        return r.fulfill({ status: 401, json: { code: "session_required", error: "mot de passe demandé" } });
+      }
       if (route === "/api/vigie/demarrage/masquer") {
         s.vigie.demarrage.masque = true;
         return r.fulfill({ json: { masque: true } });
@@ -443,6 +451,54 @@ async function verifier(nav, lg, largeur) {
     await relire();
     assert.doesNotMatch(await accueil.innerText(), /câble|cable|faulty/);
     assert.equal(s.ecritures.length, 6, "aucune répétition");
+
+    // Sans mot de passe choisi : la page le propose au clic, avant tout changement. Renoncer ne change rien.
+    detecter(voie.baud, "nothing");
+    s.api["/api/login"] = { logged_in: true, configured: false, has_session: false, setup_allowed: true };
+    await ouvrir("accueil.html");
+    const fenetre = p.locator("#sm-dlg");
+    assert.equal(await fenetre.count(), 0);
+    await double(utiliser);
+    await fenetre.waitFor();
+    assert.match(await fenetre.innerText(), fr ? /Choisir un mot de passe[\s\S]*Cette action est protégée/ :
+      /Choose a password[\s\S]*This action is protected/);
+    await p.locator("#sm-plus-tard").click();
+    await fenetre.waitFor({ state: "detached" });
+    assert.equal(await principal.locator("[role=alert],[data-relance]").count(), 0);
+    assert.equal(await utiliser.isEnabled(), true);
+    assert.deepEqual(s.ecritures, []);
+    const choisir = async () => {
+      await fenetre.waitFor();
+      await p.locator("#sm-mdp1").fill("exemple-local-2026");
+      await p.locator("#sm-mdp2").fill("exemple-local-2026");
+      await p.locator("#sm-go").click();
+      await fenetre.waitFor({ state: "detached" });
+    };
+    await utiliser.click();
+    await choisir();
+    await principal.locator("[data-relance]").waitFor();
+    assert.deepEqual(chemins(), ["/api/login/setup", ajoutRx]);
+    installer();
+    s.commandes = [{ ...okRx, model: "ublox_f9p", satellites: 5 }];
+    await relire();
+    await messageRx.filter({ hasText: /5 satellites/ }).waitFor();
+    assert.deepEqual(chemins(), ["/api/login/setup", ajoutRx, ouverture, configurer], "mot de passe demandé une seule fois");
+    // Récepteur déjà dans les réglages : même demande, avant la mise en pause de sa lecture.
+    s = simuler();
+    installer();
+    s.api["/api/login"] = { logged_in: true, configured: false, has_session: false, setup_allowed: true };
+    await ouvrir("accueil.html");
+    await debutRx.click();
+    await fenetre.waitFor();
+    await p.locator("#sm-plus-tard").click();
+    await debutRx.waitFor();
+    assert.deepEqual(s.ecritures, []);
+    s.commandes = [{ ...okRx, model: "ublox_f9p", satellites: 5 }];
+    await debutRx.click();
+    await choisir();
+    await messageRx.filter({ hasText: /5 satellites/ }).waitFor();
+    assert.deepEqual(chemins(), ["/api/login/setup", ouverture, configurer]);
+    await verifierVue();
 
     // Une arrivée de mesures entre l’ajout et la relance interdit même l’ouverture de la maintenance.
     detecter(voie.baud, "no_observations");

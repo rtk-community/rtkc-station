@@ -164,6 +164,15 @@ static bool lecture_refusee(const st_api *a, st_resp *out, const st_change *ch)
 }
 
 /* ---- POST /api/settings/apply --------------------------------------------------------------- */
+static void reglage_refuse(st_resp *out, int r, const ge_ds *e)
+{
+    const char *m = r == -2 ? "mémoire épuisée" : e->s ? e->s : "";
+    if (r == ST_SETTINGS_SESSION)
+        err(out, 401, "session_required", m, false);
+    else
+        err(out, 422, "settings_refused", m, false);
+}
+
 static void settings_apply(ctx_t *c, st_resp *out)
 {
     sj *v;
@@ -183,7 +192,7 @@ static void settings_apply(ctx_t *c, st_resp *out)
     }
     sj_free(v);
     st_api *a = c->a;
-    if (need_login(c, out) || lecture_refusee(a, out, &ch)) goto out;
+    if ((reglage_protege(c, &ch) ? need_session(c, out) : need_login(c, out)) || lecture_refusee(a, out, &ch)) goto out;
     if (st_sd_maint_busy(a->sd)) {
         err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
         goto out;
@@ -212,6 +221,10 @@ static void settings_apply(ctx_t *c, st_resp *out)
                 goto out;
             }
         }
+    }
+    if (ch.op == ST_CH_UI_PASSWORD_SET && !st_mode_herite() && sans_mot_de_passe(a)) {
+        err(out, 409, "login_setup_required", "aucun mot de passe n'est encore choisi : créez-le d'abord", false);
+        goto out;
     }
     if (ch.op == ST_CH_UI_PASSWORD_SET) {
         const st_fval *pw = st_change_field(&ch, "password"), *cur = st_change_field(&ch, "current");
@@ -252,7 +265,7 @@ static void settings_apply(ctx_t *c, st_resp *out)
     int r = st_settings_rewrite(a->config_path, edition_mode_of(a), &ch, &backup, &what, &e);
     if (r) {
         st_write_permit_release();
-        err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+        reglage_refuse(out, r, &e);
     } else {
         st_settings_journal_at(a->dir, what.s ? what.s : "", backup.s ? backup.s : "", -1);
         fprintf(stderr, "réglage appliqué : %s ; copie %s ; relance dans 2 s\n", what.s ? what.s : "",

@@ -75,11 +75,17 @@ typedef struct {
     uint32_t baud;
 } st_fval;
 
-#define ST_CH_MAXF 16
+#define ST_CH_MAXF 20
 typedef struct {
     st_change_op op;
     st_fval f[ST_CH_MAXF];
+    /* Posé par la page quand la demande n'a pas de session (Station sans mot de passe) : un mot de passe ou un
+     * jeton déjà enregistré ne suit pas une adresse changée, le courriel des alertes reste le même, et une
+     * Station qui a déjà des secrets n'en reçoit, n'en perd et n'en déplace aucun. */
+    bool sans_session;
 } st_change;
+/* Rendu dans ce cas par st_settings_apply et les st_settings_rewrite… : rien n'est écrit, *err dit quoi faire. */
+#define ST_SETTINGS_SESSION (-4)
 
 /* `serde_json::from_value::<Change>` : vrai et *out (st_change_free), faux si refusé. */
 [[nodiscard]] bool st_change_from_json(const sj *v, st_change *out);

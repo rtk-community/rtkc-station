@@ -21,6 +21,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -44,6 +45,7 @@ struct cnx {
     size_t n;
     size_t corps;  /* limite de corps de la requête en cours de lecture */
     bool tunnel;   /* adresse locale de tunnel ou visiteur de son sous-réseau */
+    st_passage passage; /* provenance d'un visiteur à l'adresse privée */
     bool grand;    /* envoi admis, jusqu'à la fin de la réponse ou à la fermeture */
     bool lue;      /* en-têtes complets : on attend la fin de la requête */
     bool servie;   /* requête remise au programme, réponse pas encore partie en entier */
@@ -203,7 +205,7 @@ static bool est_machine(const uint8_t a[16])
 /* Même en visant l'adresse Ethernet de la Station, un visiteur du
  * sous-réseau d'un tunnel doit se connecter. Utiliser le masque réel,
  * sans confondre les 12 octets de représentation d'IPv4 avec un masque. */
-static bool visiteur_tunnel(const struct ifaddrs *i, const uint8_t ip[16], const uint8_t visiteur[16])
+static bool sur_reseau(const struct ifaddrs *i, const uint8_t ip[16], const uint8_t visiteur[16])
 {
     uint8_t masque[16], pair[16];
     if ((i->ifa_flags & IFF_POINTOPOINT) && adresse_de(i->ifa_dstaddr, pair) &&
@@ -217,6 +219,14 @@ static bool visiteur_tunnel(const struct ifaddrs *i, const uint8_t ip[16], const
 
 static bool lien_local(const uint8_t a[16]) { return a[0] == 0xfe && (a[1] & 0xc0) == 0x80; }
 
+static bool commence(const char *s, const char *debut) { return !strncmp(s, debut, strlen(debut)); }
+
+static bool nom_tunnel(const char *nom)
+{
+    return commence(nom, "wg") || commence(nom, "tun") || commence(nom, "tap") || commence(nom, "tailscale") ||
+           commence(nom, "utun");
+}
+
 /* `zone` : interface d'arrivée d'un visiteur en fe80::/10. Toutes les interfaces ont ce même
  * sous-réseau, seul leur numéro les distingue ; inconnu (0), le visiteur doit se connecter. */
 static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], uint32_t zone, const struct ifaddrs *list)
@@ -225,14 +235,13 @@ static bool point_tunnel(const uint8_t local[16], const uint8_t visiteur[16], ui
         uint8_t ip[16];
         const char *nom = i->ifa_name;
         bool tunnel = (i->ifa_flags & IFF_POINTOPOINT) ||
-                      (nom && (!strncmp(nom, "wg", 2) || !strncmp(nom, "tun", 3) || !strncmp(nom, "tap", 3) ||
-                               !strncmp(nom, "tailscale", 9) || !strncmp(nom, "utun", 4)));
+                      (nom && nom_tunnel(nom));
         if (tunnel && lien_local(visiteur)) {
             if (!zone || !nom || if_nametoindex(nom) == zone) return true;
             continue;
         }
         if (tunnel && adresse_de(i->ifa_addr, ip) &&
-            (!memcmp(local, ip, sizeof ip) || visiteur_tunnel(i, ip, visiteur))) return true;
+            (!memcmp(local, ip, sizeof ip) || sur_reseau(i, ip, visiteur))) return true;
     }
     return false;
 }
@@ -257,10 +266,170 @@ static bool par_tunnel(struct bufferevent *b)
     return tunnel;
 }
 
+/* ---- Provenance d'un visiteur à l'adresse privée --------------------------------------------- */
+static struct {
+    uint8_t ip[16];
+    unsigned bits;
+} declares[ST_CNX_RESEAUX_MAX];
+static size_t n_declares;
+
+size_t st_cnx_reseaux(const char *texte)
+{
+    n_declares = 0;
+    for (const char *p = texte ? texte : ""; *p;) {
+        size_t n = strcspn(p, ", \t");
+        char t[INET6_ADDRSTRLEN + 5];
+        if (n && n < sizeof t) {
+            memcpy(t, p, n);
+            t[n] = 0;
+            char *barre = strchr(t, '/');
+            if (barre) *barre++ = 0;
+            uint8_t ip[16] = {[10] = 0xff, [11] = 0xff};
+            bool v4 = inet_pton(AF_INET, t, ip + 12) == 1;
+            bool ok = v4 || inet_pton(AF_INET6, t, ip) == 1;
+            unsigned max = v4 ? 32 : 128, bits = max;
+            if (ok && barre) {
+                bits = 0;
+                ok = *barre && strlen(barre) <= 3;
+                for (; ok && *barre; barre++) {
+                    ok = *barre >= '0' && *barre <= '9';
+                    bits = bits * 10 + (unsigned)(*barre - '0');
+                }
+            }
+            if (ok && bits <= max && n_declares < ST_CNX_RESEAUX_MAX) {
+                memcpy(declares[n_declares].ip, ip, sizeof ip);
+                declares[n_declares++].bits = bits + 128 - max;
+            } else {
+                st_log("warn", "station_core::api", "STATION_LOCAL_NETWORKS : une valeur est ignorée (réseau attendu, comme 192.168.2.0/24)");
+            }
+        } else if (n) {
+            st_log("warn", "station_core::api", "STATION_LOCAL_NETWORKS : une valeur est ignorée (réseau attendu, comme 192.168.2.0/24)");
+        }
+        p += n;
+        p += strspn(p, ", \t");
+    }
+    return n_declares;
+}
+
+static bool meme_reseau(const uint8_t a[16], const uint8_t b[16], unsigned bits)
+{
+    size_t entiers = bits / 8;
+    if (memcmp(a, b, entiers) != 0) return false;
+    unsigned reste = bits % 8;
+    return !reste || !((a[entiers] ^ b[entiers]) >> (8 - reste));
+}
+
+bool st_cnx_declare(const uint8_t a[16])
+{
+    for (size_t i = 0; i < n_declares; i++)
+        if (meme_reseau(a, declares[i].ip, declares[i].bits)) return true;
+    return false;
+}
+
+/* Réseaux internes de conteneurs et de machines virtuelles (« br- » suivi de 12 chiffres hexadécimaux
+ * pour Docker ; « br-lan » reste un vrai réseau local). */
+static bool interface_interne(const char *nom)
+{
+    static const char *const DEBUTS[] = {"docker", "podman", "cni", "flannel", "virbr", "lxcbr", "lxdbr",
+                                         "incusbr", "veth", "vmnet", "vboxnet", "zt"};
+    for (size_t i = 0; i < sizeof DEBUTS / sizeof *DEBUTS; i++)
+        if (commence(nom, DEBUTS[i])) return true;
+    return commence(nom, "br-") && strlen(nom) == 15 && strspn(nom + 3, "0123456789abcdef") == 12;
+}
+
+/* Dans un conteneur, l'adresse vue peut toujours être celle de la passerelle du conteneur. */
+static const char *marques_conteneur[] = {"/.dockerenv", "/run/.containerenv"};
+static bool conteneur(void)
+{
+    for (size_t i = 0; i < sizeof marques_conteneur / sizeof *marques_conteneur; i++)
+        if (access(marques_conteneur[i], F_OK) == 0) return true;
+    return getenv("KUBERNETES_SERVICE_HOST") != nullptr;
+}
+
+/* Routeur d'une route de la machine, par l'adresse que donne cette route : en IPv6 c'est presque
+ * toujours son adresse de lien (fe80::). Table illisible : dans le doute, vrai. */
+static const char *table_routes = "/proc/net/route";
+static const char *table_routes6 = "/proc/net/ipv6_route";
+static bool est_routeur(const uint8_t a[16])
+{
+    bool v4 = est_v4(a);
+    FILE *f = fopen(v4 ? table_routes : table_routes6, "re");
+    if (!f) return true;
+    char ligne[512], voulue[33] = "";
+    for (size_t i = 0; i < 16; i++) (void)snprintf(voulue + 2 * i, 3, "%02x", a[i]);
+    bool oui = false;
+    while (!oui && fgets(ligne, sizeof ligne, f)) {
+        if (!v4) { /* destination, longueur, source, longueur, puis passerelle en 32 chiffres */
+            char passerelle6[33];
+            oui = sscanf(ligne, "%*32s %*2s %*32s %*2s %32s", passerelle6) == 1 && !strcmp(passerelle6, voulue);
+            continue;
+        }
+        unsigned passerelle;
+        if (sscanf(ligne, "%*63s %*8x %8x", &passerelle) != 1 || !passerelle) continue;
+        uint32_t brut = passerelle; /* déjà dans l'ordre du réseau, écrite comme un nombre */
+        oui = memcmp(&brut, a + 12, sizeof brut) == 0;
+    }
+    fclose(f);
+    return oui;
+}
+
+size_t st_cnx_adresses(char (*ip)[ST_CNX_IP_MAX], size_t max)
+{
+    struct ifaddrs *list = nullptr;
+    if (conteneur() || getifaddrs(&list)) return 0;
+    size_t n = 0;
+    for (int famille = 0; famille < 2; famille++)
+        for (const struct ifaddrs *i = list; i && n < max; i = i->ifa_next) {
+            uint8_t a[16];
+            if (!i->ifa_name || !(i->ifa_flags & IFF_UP) || (i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)) ||
+                interface_interne(i->ifa_name) || nom_tunnel(i->ifa_name) || !adresse_de(i->ifa_addr, a) ||
+                est_v4(a) != (famille == 0) || est_machine(a) || lien_local(a)) continue;
+            if (inet_ntop(famille ? AF_INET6 : AF_INET, famille ? a : a + 12, ip[n], ST_CNX_IP_MAX)) n++;
+        }
+    freeifaddrs(list);
+    return n;
+}
+
+static st_passage passage_de(const uint8_t visiteur[16], const struct ifaddrs *list)
+{
+    if (st_cnx_declare(visiteur)) return ST_PASSAGE_DIRECT;
+    if (conteneur()) return ST_PASSAGE_INCERTAIN;
+    if (est_machine(visiteur)) return ST_PASSAGE_PARTAGE;
+    bool voisin = lien_local(visiteur);
+    for (const struct ifaddrs *i = list; i; i = i->ifa_next) {
+        uint8_t ip[16];
+        if (!adresse_de(i->ifa_addr, ip)) continue;
+        if (!memcmp(ip, visiteur, sizeof ip)) return ST_PASSAGE_PARTAGE;
+        if (!(i->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)) && i->ifa_name && !interface_interne(i->ifa_name) &&
+            sur_reseau(i, ip, visiteur)) voisin = true;
+    }
+    return !voisin ? ST_PASSAGE_INCERTAIN : est_routeur(visiteur) ? ST_PASSAGE_PARTAGE : ST_PASSAGE_DIRECT;
+}
+
+static st_passage provenance(struct bufferevent *b)
+{
+    struct sockaddr_storage sa;
+    socklen_t len = sizeof sa;
+    uint8_t visiteur[16];
+    if (getpeername(bufferevent_getfd(b), (struct sockaddr *)(void *)&sa, &len) ||
+        !adresse_de((const struct sockaddr *)(const void *)&sa, visiteur)) return ST_PASSAGE_INCERTAIN;
+    struct ifaddrs *list = nullptr;
+    if (getifaddrs(&list)) return ST_PASSAGE_INCERTAIN;
+    st_passage p = passage_de(visiteur, list);
+    freeifaddrs(list);
+    return p;
+}
+
 bool st_cnx_sur_tunnel(const struct evhttp_connection *con)
 {
     const cnx *c = trouve(con);
     return !c || c->tunnel;
+}
+
+st_passage st_cnx_passage(const struct evhttp_connection *con)
+{
+    const cnx *c = trouve(con);
+    return c ? c->passage : ST_PASSAGE_INCERTAIN;
 }
 
 bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16])
@@ -298,7 +467,10 @@ static bool rattache(cnx *c)
     c->con = con;
     struct bufferevent *b = c->bev;
     bool exces = trop(c);
-    if (!exces) c->tunnel = par_tunnel(b);
+    if (!exces) {
+        c->tunnel = par_tunnel(b);
+        c->passage = provenance(b);
+    }
     c->bev = nullptr;
     evhttp_connection_set_closecb(c->con, fermee, c);
     bufferevent_decref(b);

@@ -372,7 +372,10 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       await main.locator('[data-canal="stable"]').click();
       await pr.waitForFunction(() => (document.querySelector('[data-lang="fr"] [data-canal="stable"]') || {}).getAttribute && document.querySelector('[data-lang="fr"] [data-canal="stable"]').getAttribute('aria-pressed') === 'true');
       eq((await lire('/api/vigie/settings')).maj_canal, 'stable', 'réglages : canal Stable enregistré, bouton enfoncé');
+      // « enregistré » reste affiché depuis le réglage d'avant : attendre la réponse de la Station à celui-ci.
+      const creneauRecu = pr.waitForResponse((r) => r.url().endsWith('/api/vigie/settings') && r.request().method() === 'POST' && /maj_creneau/.test(r.request().postData() || ''));
       await main.locator('#majCreneau').selectOption('01:00');
+      eq((await creneauRecu).status(), 200, 'réglages : créneau accepté par la Station');
       await pr.waitForFunction(() => (document.querySelector('[data-lang="fr"] #majCreneau') || {}).value === '01:00' && /enregistré/.test(document.querySelector('[data-lang="fr"] [data-maj-reglage]').textContent));
       eq((await lire('/api/vigie/settings')).maj_creneau, '01:00', 'réglages : créneau 01:00 enregistré');
       ok((await lire('/api/settings')).journal.some((l) => /créneau = 01:00/.test(JSON.stringify(l))), 'réglages : notés au journal des réglages');
@@ -395,9 +398,10 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi d\'un fichier bidon : refusé par la Station (« ' + motif + ' »)');
       ok(motif && !motif.includes('session terminée'), 'envoi d\'un fichier bidon : le motif vient de l\'examen du fichier');
       await fr.locator('.app > .voile [data-fermer]').first().click();
-      // Même envoi, session terminée entre-temps. En local, l'accès direct est libre par défaut : le fichier est
-      // examiné comme avant. Avec « Demander un mot de passe aussi sur le réseau local », l'envoi est refusé dès
-      // les en-têtes (413), et la page dit quoi faire.
+      // Même envoi, session terminée entre-temps, accès local libre ou non : la page redemande le mot de passe,
+      // puis le fichier est examiné. Sans elle, la Station refuse l'envoi dès les en-têtes (413).
+      const sans = await fetch(base + '/api/update/upload?sha256=' + '0'.repeat(64), { method: 'POST', body: Buffer.alloc(1 << 20) });
+      eq(sans.status, 413, 'envoi sans session, accès direct en local : refusé dès les en-têtes');
       for (const exige of [false, true]) {
         eq((await rq.post(base + '/api/login/local', { data: { required: exige } })).status(), 200, 'mot de passe exigé en local : ' + (exige ? 'oui' : 'non'));
         const biscuits = await ctx.cookies();
@@ -405,23 +409,45 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
         await ouvrir();
         await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
         await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
-        if (exige) attendus.add(401).add(413);
+        attendus.add(401);
         await main.locator('[data-envoyer]').click();
         await ctx.clearCookies();
+        await fr.locator('dialog[open] [data-oui]').click();
+        const mdp = fr.locator('#sm-dlg');
+        await mdp.waitFor();
+        ok((await mdp.innerText()).includes('Cette action est protégée'), 'envoi, session terminée : la page demande le mot de passe');
+        await fr.locator('#sm-mdp1').fill(a['mot-de-passe']);
         const [reponse] = await Promise.all([
-          pr.waitForResponse((r) => r.request().method() === 'POST' && r.url().startsWith(base)),
-          fr.locator('dialog[open] [data-oui]').click()]);
+          pr.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/api/update/upload')),
+          fr.locator('#sm-go').click()]);
         await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
         const dit = (await fr.locator('.app > .voile .res p').innerText()).trim();
-        eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi sans session : refusé (HTTP ' + reponse.status() + ')');
-        if (exige) {
-          eq(reponse.status(), 413, 'envoi, session terminée, mot de passe exigé : refusé dès les en-têtes');
-          ok(dit.includes('session terminée'), 'envoi, session terminée : refusé, la raison est dite');
-        } else eq(dit, motif, 'envoi sans session, accès direct en local : même examen, même motif');
-        await ctx.addCookies(biscuits);
+        eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi après connexion : refusé (HTTP ' + reponse.status() + ')');
+        eq(dit, motif, 'envoi après connexion : même examen, même motif');
         await fr.locator('.app > .voile [data-fermer]').first().click();
       }
       eq((await rq.post(base + '/api/login/local', { data: { required: false } })).status(), 200, 'accès direct en local rétabli');
+      // Session perdue entre la demande du mot de passe et l'envoi : la page dit quoi faire.
+      const session = await ctx.cookies();
+      ok(session.length > 0, 'envoi, session perdue : une session est ouverte avant');
+      await ouvrir();
+      await main.locator('#majFichier').setInputFiles({ name: 'bidon.tar.gz', mimeType: 'application/gzip', buffer: Buffer.alloc(1 << 20, 'pas une archive ') });
+      await main.locator('#majManifeste').setInputFiles({ name: 'manifeste.json', mimeType: 'application/json', buffer: Buffer.from('{"bidon":1}') });
+      attendus.add(413);
+      await main.locator('[data-envoyer]').click();
+      await pr.route('**/api/login', async (r) => {
+        const etat = await (await r.fetch()).json();
+        await ctx.clearCookies();
+        await r.fulfill({ json: etat });
+      });
+      await fr.locator('dialog[open] [data-oui]').click();
+      await fr.locator('.app > .voile .res h2').waitFor({ timeout: 20000 });
+      eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Installation refusée', 'envoi, session perdue : refusé');
+      const raison = (await fr.locator('.app > .voile .res p').innerText()).trim();
+      ok(raison.includes('session terminée'), 'envoi, session perdue : la raison est dite (« ' + raison + ' »)');
+      await pr.unroute('**/api/login');
+      await ctx.addCookies(session);
+      await fr.locator('.app > .voile [data-fermer]').first().click();
       const os = await lire('/api/system/os');
       if (!os.available) ok(await main.locator('[data-os]').first().isDisabled(), 'système d\'exploitation : service absent, boutons éteints');
     }
@@ -652,6 +678,14 @@ const attendre = (ms) => new Promise((r) => setTimeout(r, ms));
       eq((await fr.locator('.app > .voile .res h2').innerText()).trim(), 'Appareils déconnectés', 'tous les appareils : déconnectés');
       eq((await lire('/api/login')).logged_in, false, 'tous les appareils : cet appareil n\'est plus connecté (/api/login)');
       await fr.locator('.app > .voile [data-fermer]').first().click();
+      // La page peut déjà mener d'elle-même à la connexion.
+      attendus.add(401);
+      for (let k = 0; k < 5 && !pr.url().endsWith('/vigie/connexion.html?retour=' + P + '.html'); k++) {
+        await pr.goto(base + '/vigie/' + P + '.html').catch(() => null);
+        await attendre(1000);
+      }
+      ok(pr.url().endsWith('/vigie/connexion.html?retour=' + P + '.html'), 'tous les appareils : la page demande de se connecter');
+      await connexion();
     }
 
     // Anglais (menu « Affichage »).

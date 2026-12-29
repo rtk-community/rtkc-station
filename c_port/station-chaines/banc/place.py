@@ -119,7 +119,8 @@ def main():
 
     def lancer():
         p = subprocess.Popen([os.path.abspath(o.station), '--config', chemin], cwd=dossier, stdout=subprocess.DEVNULL,
-                             stderr=journal, env=dict(os.environ, ST_HORLOGE_ETAT='synchro'))
+                             stderr=journal, env=dict(os.environ, ST_HORLOGE_ETAT='synchro',
+                                                  STATION_LOCAL_NETWORKS='127.0.0.0/8'))  # le banc tient lieu d'appareil local
         procs.append(p)
         return p
 

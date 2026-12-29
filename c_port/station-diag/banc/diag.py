@@ -132,6 +132,8 @@ def lancer(binaire, dossier, port, prefixe, env_extra=None):
     env = dict(os.environ)
     env['STATION_CONFIG'] = os.path.join(dossier, 'station.toml')
     env['RUST_LOG'] = 'warn'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     env.pop('STATION_ALLOWED_HOSTS', None)
     env.pop('NOTIFY_SOCKET', None)
     env.pop('WATCHDOG_USEC', None)
@@ -778,6 +780,11 @@ def purge_sauvegarde(nom, cle, keep):
                 cmp(f'{titre}, purge impossible', 'purge du dépôt impossible : rclone lsf : lsf impossible',
                     fc.pop('error', None))
                 c = fc if cle == 'état après' else c[:-1] + [fc]
+            if nom == 'echec-depot' and cle == 'état après':
+                # /api/status est lu ici sans session : la page ne dit pas le nom du dépôt.
+                erreur = fc.get('error') or ''
+                cmp(f'{titre}, nom du dépôt masqué', (1, 0), (erreur.count('•••'), erreur.count('depot:')))
+                c = dict(fc, error=erreur.replace('•••', 'depot:chemin/', 1))
             return r, ramener(c)
         envoyee = nom != 'echec-depot'
         if cle == 'rclone':

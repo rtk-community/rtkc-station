@@ -113,7 +113,7 @@ class Station:
             time.sleep(0.2)
         else:
             raise SystemExit('la Station ne répond pas : ' + (self.dir / 'station.log').read_text()[-2000:])
-        s, _, _ = jrequete(self.url + '/api/login/setup', 'POST', {'password': MOT_DE_PASSE})
+        s, _, _ = jrequete(self.url + '/api/login/setup', 'POST', {'password': MOT_DE_PASSE, **({'proof': jeton} if hub_port else {})})
         ok(s == 200, 'Station : mot de passe d\'essai choisi')
         s, h, _ = jrequete(self.url + '/api/login', 'POST', {'password': MOT_DE_PASSE})
         self.biscuit = {'cookie': (h.get('Set-Cookie') or h.get('set-cookie') or '').split(';')[0]}

@@ -613,6 +613,8 @@ static void reglages_many(ctx_t *c, st_resp *out)
     }
     sj_free(b);
     for (size_t i = 0; ok && i < k; ++i)
+        if (reglage_protege(c, &cs[i]) && need_session(c, out)) goto fini;
+    for (size_t i = 0; ok && i < k; ++i)
         if (lecture_refusee(c->a, out, &cs[i])) goto fini;
     if (!ok) {
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
@@ -622,7 +624,7 @@ static void reglages_many(ctx_t *c, st_resp *out)
         int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
         if (r) {
             st_write_permit_release();
-            err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+            reglage_refuse(out, r, &e);
         } else {
             reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués");
         }
@@ -818,7 +820,9 @@ static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char 
         st_write_permit_release();
         resto_refus(out, &e);
     } else {
-        const char *q = r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
+        const char *q = r.hub_maj ? r.mots_de_passe ? "réglages restaurés, avec mots de passe ; mises à jour par le hub autorisées"
+                                                     : "réglages restaurés, sans mots de passe ; mises à jour par le hub autorisées"
+                        : r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
         if (r.copie.len) st_settings_journal_at(dir, q, r.copie.s, -1);
         journal_reglages(dir, "info", "Réglages restaurés", q, st_now_ms());
         fprintf(stderr, "%s ; relance\n", q);
@@ -864,7 +868,11 @@ static void restauration_get(ctx_t *c, st_resp *out)
 /* `POST /api/vigie/restauration/export` {"passwords": booléen} : le fichier, composé en mémoire. */
 static void restauration_export(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    /* Même sans mots de passe, le fichier contient la position et l'adresse de courriel des alertes. */
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     sj *b = reglages_corps(c, out, 4096);
     bool avec = false, ok = b && sj_as_bool(sj_get(b, "passwords"), &avec) && b->o.n == 1;
     sj_free(b);
@@ -913,7 +921,10 @@ static void restauration_apercu(ctx_t *c, st_resp *out)
 
 static void restauration_appliquer(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     if (!resto_appliquer(c, out, (st_resto_lieu){.config_path = c->a->config_path}, c->a->dir)) return;
     st_notify_publish("settings", "settings", "info", "réglages restaurés depuis la page ; redémarrage");
     restart_later(c->a, "réglages restaurés");
@@ -949,7 +960,7 @@ static size_t reglages_secrets_effaces(const char *config_path)
  * gardés ; une copie de l'ancien station.toml reste dans la liste des copies. */
 static void reglages_reset(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out) || reglage_en_cours(c, out)) return;
+    if (need_session(c, out) || reglage_en_cours(c, out)) return;
     sj *b = reglages_corps(c, out, 4096);
     if (!b) return;
     bool confirm = false;
@@ -1190,7 +1201,7 @@ static void reglages_vue(ctx_t *c, st_resp *out)
             ok = sj_push(hubs, e);
         }
     }
-    sj *flow = autorise(c) ? pair_view(a->flow) : sj_null();
+    sj *flow = gere(c) ? pair_view(a->flow) : sj_null();
     ok = ok && sj_set(p, "previews", prev) && (prev = nullptr, true) && sj_set(p, "hubs", hubs) && (hubs = nullptr, true) &&
          sj_set(p, "flow", flow) && (flow = nullptr, true) && sj_set(o, "technique", t) && (t = nullptr, true) &&
          sj_set(o, "pairing", p) && (p = nullptr, true);
@@ -1279,7 +1290,7 @@ static int moyenne_commentaire(const char *p, size_t n)
  * relu auprès du hub (au plus toutes les 20 s), avec le commentaire et le motif du refus. */
 static void etat_hub_moyenne(ctx_t *c, st_resp *out)
 {
-    bool details = autorise(c);
+    bool details = gere(c);
     int64_t now = st_now_ms();
     sj *l = sj_arr(), *o = l ? sj_obj() : nullptr;
     bool ok = o != nullptr;
@@ -1629,7 +1640,7 @@ static int vigie_copie_lire(const char *config_path, const char *file, const cha
  * demandée (même contenu que /api/settings/copy-diff). */
 static void vigie_sauvegarde_get(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
+    if (need_session(c, out)) return;
     char *name = query_get(c->r->query, "name");
     const char *slash = strrchr(c->a->config_path, '/');
     const char *file = slash ? slash + 1 : c->a->config_path;

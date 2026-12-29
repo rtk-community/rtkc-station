@@ -369,6 +369,7 @@
         keep_days: Number(VR.lireNombre(has("keep_days") ? b[k + "keep_days"] : j0)), gzip: r.gzip !== false, hatanaka: !!r.hatanaka,
         marker: r.marker || null, dir: r.dir || null, push: fmt === "rtcm" ? null : (r.push || null) };
       if (rec) { rc.index = rec.index; }
+      if (r.push_masked && fmt !== "rtcm") { rc.keep_push = true; } // dépôt masqué sans session : la Station garde le sien
       c.push(rc);
     }
     // contrôle de la position
@@ -913,7 +914,7 @@
         // Une durée raccourcie fait supprimer des fichiers : dit et confirmé avant tout envoi.
         if (rc && actuel && rc.keep_days < actuel.keep_days) {
           var susp = frais.enabled === false || actuel.enabled === false;
-          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!rc.push), t.racOui, partir);
+          Vigie.confirmer(main, t.racTitre, t.racTexte(actuel.keep_days, rc.keep_days, susp, rc.kind === "rinex" && !!(rc.push || rc.keep_push)), t.racOui, partir);
         } else { partir(); }
       }).catch(function (e) { envoi = false; VR.annoncer(o, VR.erreurTexte(lg, e), "err"); });
       function partir() {

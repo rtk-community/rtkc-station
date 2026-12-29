@@ -184,7 +184,9 @@ static int reset_local(const char *f, const char *base, int access, const char *
     st_rs_join(&file, base, f);
     ge_ds_ch(&line, '\n');
     int r = access;
+    bool premier = !r && st_login_premier_choix(file.s);
     if (!r) r = st_cf_replace_secret(file.s, line.s, line.len);
+    if (!r && premier) st_acces_local_libre(base);
     wipe(&line);
     if (r < 0) {
         err_secret(e, r, file.s);
@@ -284,9 +286,11 @@ int st_cli_reset_password(const char *config, st_err *e)
     }
     if (try_restart())
         printf("service relancé : tous les appareils sont déconnectés\n");
-    else
+    else {
         printf("relancer le service (sudo systemctl restart rtkc-station) : tous les appareils seront "
                "déconnectés\n");
+        printf("dans un conteneur : docker restart <conteneur>, depuis l'hôte\n");
+    }
     rc = 0;
 out:
     wipe(&p);

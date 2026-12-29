@@ -283,6 +283,16 @@ static bool maint_gate_check(void *g, const st_req *r, st_resp *out)
     return false;
 }
 
+/* Envoi d'un profil, choisi ou conseillé, retour à un profil d'avant : le jeton, puis une session. */
+static bool maint_gate_session(void *g, const st_req *r, st_resp *out)
+{
+    if (!maint_gate_check(g, r, out)) return false;
+    ctx_t c = {.a = g, .r = r, .local = demande_locale(r), .session = mark_session(g, r)};
+    bool refus = need_session(&c, out);
+    free(c.session);
+    return !refus;
+}
+
 static bool maint_gate_allowed(void *g, const st_setup_input *in, st_resp *out)
 {
     if (st_maint_setup_allowed(((st_api *)g)->maint, !in->tcp, in->tcp ? in->address : in->device)) return true;
@@ -319,8 +329,8 @@ static void rx_preview_route(ctx_t *c, st_resp *out)
 
 static void rx_configure_route(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
     rx_gate g = maint_gate(c);
+    g.check = maint_gate_session;
     g.allowed = configure_allowed;
     rx_route_receiver(&g, 4, c->r, out);
 }
@@ -328,12 +338,14 @@ static void rx_configure_route(ctx_t *c, st_resp *out)
 static void rx_apply_route(ctx_t *c, st_resp *out)
 {
     rx_gate g = maint_gate(c);
+    g.check = maint_gate_session;
     rx_route_receiver(&g, 1, c->r, out);
 }
 
 static void rx_restore_route(ctx_t *c, st_resp *out)
 {
     rx_gate g = maint_gate(c);
+    g.check = maint_gate_session;
     rx_route_receiver(&g, 2, c->r, out);
 }
 

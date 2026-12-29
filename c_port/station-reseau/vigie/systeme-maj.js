@@ -336,19 +336,24 @@
         if (!m || m.size > MANIFESTE_MAX) { st.textContent = t.manqueManifeste; return; }
         Vigie.confirmer(main, t.fichierQ, t.fichierX(f.name, m.name), t.envoyer, function () {
           env.disabled = true;
-          st.textContent = t.envoi(f.name, S.taille(f.size, lg));
-          Promise.all([m.arrayBuffer(), f.arrayBuffer()]).then(function (b) {
-            return fetch("/api/update/upload?sha256=" + encodeURIComponent(sha), { method: "POST", credentials: "same-origin",
-              headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] });
-          }).then(function (r) {
-            return r.json().catch(function () { return {}; }).then(function (j) {
-              if (!r.ok) { throw new Error(j.error || (r.status === 413 ? t.tropGros : "HTTP " + r.status)); }
-              S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
-            });
+          // La session d'abord : un gros fichier n'est reçu que d'un appareil connecté.
+          Vigie.session().then(function (ok) {
+            if (!ok) { env.disabled = false; return null; }
+            st.textContent = t.envoi(f.name, S.taille(f.size, lg));
+            return Promise.all([m.arrayBuffer(), f.arrayBuffer()]).then(envoyer);
           }).catch(function (e) {
             S.ouvrir(o, S.resultatHtml("err", t.refus, S.message(e), S.fermerBtn(lg, true)));
           });
         });
+        function envoyer(b) {
+          return fetch("/api/update/upload?sha256=" + encodeURIComponent(sha), { method: "POST", credentials: "same-origin",
+            headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) {
+              if (!r.ok) { throw new Error(j.error || (r.status === 413 ? t.tropGros : "HTTP " + r.status)); }
+              S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
+            });
+          });
+        }
       });
     }
     main.querySelectorAll("[data-os]").forEach(function (b) {

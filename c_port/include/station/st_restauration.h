@@ -56,6 +56,7 @@ typedef struct {
 typedef struct {
     ge_ds copie; /* chemin de la copie de l'ancien station.toml (vide sur une Station neuve) */
     bool sorties_arretees, hub_non_remis, mots_de_passe;
+    bool hub_maj; /* le hub du fichier garde son droit de mise à jour, coché par l'utilisateur */
 } st_resto_bilan;
 /* Application : `apercu` est le jeton rendu par l'aperçu, `choix` les réponses de l'exploitant. Faux et *e :
  * rien n'a changé. L'appelant tient la porte des écritures et redémarre la Station. */
