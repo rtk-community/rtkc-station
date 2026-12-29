@@ -2269,6 +2269,70 @@ static ino_t pa_ino(const cl_env *e, const char *rel)
     return stat(p, &sb) == 0 ? sb.st_ino : 0;
 }
 
+static void ar_fini(void *arg) { ++*(int *)arg; }
+
+/* Enregistrement arrêté par l'utilisateur : la tâche « finition » publie le tampon de l'heure en cours sans
+ * prendre de trame ni purger, même derrière une longue file ; reprise pendant un envoi muet : la tâche finit
+ * tout de suite. */
+static void c_arret_enregistrement(void)
+{
+    cl_env e;
+    C_CHECK(gate_start(&e, "ar-fin"), "arrêt : dépôt prêt");
+    if (!e.t) return;
+    pa_end(&e, true);
+    e.c.push = nullptr;
+    pa_task(&e);
+    cl_feed(&e, CL_H1 + 10, CL_H1 + 16);
+    pa_end(&e, true);
+    C_CHECK(pa_left(&e, ".spool-") > 0 && pa_left(&e, "_MO.rnx") == 0, "arrêt : tampon de l'heure en cours laissé");
+    /* Quarante heures plus anciennes en attente : plus qu'une passe de reprise. */
+    char dst[1200], cp[2600], j[16];
+    for (int k = 1; k <= 40; k++) {
+        time_t h = (time_t)(CL_H1 - 86400 - k * 3600);
+        struct tm tm;
+        gmtime_r(&h, &tm);
+        strftime(j, sizeof j, "%Y%m%d", &tm);
+        snprintf(dst, sizeof dst, "%s/%s", e.dir, j);
+        (void)mkdir(dst, 0755);
+        snprintf(cp, sizeof cp, "%s/.spool-%lld.rtcm", dst, (long long)h);
+        C_CHECK(srx_write(cp, "x", 1), "arrêt : tampon plus ancien");
+    }
+    e.c.keep_days = 1;
+    int fini = 0;
+    st_rinex_task_opts o = {.base = e.b, .cfg = &e.c, .status = &e.st, .clock = cl_task_clock, .label = "base/rinex",
+                            .finition = true, .done = ar_fini, .done_arg = &fini};
+    e.t = st_rinex_task_start(&o);
+    C_CHECK(e.t && st_rinex_task_frame(e.t, (const uint8_t *)"x", 1) == 0, "arrêt : trame ignorée");
+    for (int k = 0; k < 5000 && !st_rinex_task_finished(e.t); k++) cl_turn(e.b);
+    C_CHECK(st_rinex_task_finished(e.t) && fini == 1, "arrêt : la tâche finit seule");
+    C_CHECK(pa_epochs(&e, PA_OBS) == 7, "arrêt : heure en cours publiée jusqu'à l'arrêt");
+    C_CHECK(there("%s/%s", e.dir, j), "arrêt : aucun jour purgé");
+    st_rinex_task_free(e.t);
+    /* Reprise : la suite de l'heure va dans la partie 2, la première ne change pas. */
+    ino_t i1 = pa_ino(&e, PA_OBS);
+    e.c.keep_days = 3650;
+    e.c.push = "depot:base";
+    char porte[700];
+    snprintf(porte, sizeof porte, "%s/porte", e.racine);
+    o.finition = false;
+    o.rclone = porte;
+    fini = 0;
+    e.t = st_rinex_task_start(&o);
+    cl_spin(&e, 0);
+    cl_feed(&e, CL_H1 + 20, CL_H1 + 24);
+    gate(&e, true);
+    st_rinex_task_close(e.t);
+    for (int k = 0; k < 5000 && !pa_ino(&e, PA_OBS2); k++) cl_turn(e.b);
+    for (int k = 0; k < 50; k++) cl_turn(e.b);
+    C_CHECK(!st_rinex_task_finished(e.t) && pa_epochs(&e, PA_OBS2) == 5, "arrêt : publié, envoi tenu par le dépôt");
+    st_rinex_task_hurry(e.t);
+    for (int k = 0; k < 5000 && !st_rinex_task_finished(e.t); k++) cl_turn(e.b);
+    C_CHECK(st_rinex_task_finished(e.t) && fini == 1, "reprise : l'envoi muet n'est pas attendu");
+    C_CHECK(pa_ino(&e, PA_OBS) == i1, "reprise : premier fichier intact");
+    gate(&e, false);
+    cl_stop(&e);
+}
+
 /* Dépôt en panne, deux parties de la même heure : chacune est renvoyée telle quelle. */
 static void c_parties_en_panne(void)
 {
@@ -2855,6 +2919,7 @@ static void c_parties(void)
     c_reprise_suppression();
     c_reprise_suppression_calcul();
     c_parties_en_panne();
+    c_arret_enregistrement();
     c_partie_sans_attente();
     c_partie_jamais_envoyee();
     c_attente_limite();

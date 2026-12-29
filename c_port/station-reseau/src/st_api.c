@@ -148,6 +148,8 @@ struct st_api {
     /* Enregistrements (page Vigie) : renvoi des périodes RINEX en échec, nullptr : absent. */
     st_api_reconnect_fn push_retry;
     void *push_retry_arg;
+    st_api_recording_fn recording; /* arrêt et reprise sans relance, nullptr : absent */
+    void *recording_set_arg;
     /* Vigie, groupe « état » (propre au C) : rovers des casters locaux, sel de leur identifiant
      * masqué, historique de la référence relevé une fois au démarrage */
     st_api_rovers_fn rovers;
@@ -2656,6 +2658,12 @@ void st_api_set_push_retry(st_api *a, st_api_reconnect_fn fn, void *arg)
 {
     a->push_retry = fn;
     a->push_retry_arg = arg;
+}
+
+void st_api_set_recording(st_api *a, st_api_recording_fn fn, void *arg)
+{
+    a->recording = fn;
+    a->recording_set_arg = arg;
 }
 
 /* Vigie, groupe « état » : rovers des casters locaux (moteur des chaînes). */

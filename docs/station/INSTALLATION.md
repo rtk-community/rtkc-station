@@ -281,13 +281,28 @@ pendant l'écriture. `deploy/station/docker-compose.yml` (`stop_grace_period`) e
 garde son ancien délai jusqu'à ce qu'il soit recréé. Avec un autre fichier ou un `docker run` écrit à la
 main, donner ce délai soi-même.
 
+### Arrêter ou reprendre l'enregistrement
+
+L'interrupteur **Enregistrer les mesures** se trouve dans **Réglages → Récepteur → Enregistrement** et en haut de la
+page **Enregistrements**. Il y en a un par enregistrement : arrêter le RINEX n'arrête pas le RTCM brut. Ni l'arrêt ni la
+reprise ne coupent la diffusion des corrections, et la Station ne redémarre pas.
+
+- **Arrêt** : le fichier en cours est fermé, complet jusqu'à l'arrêt, et envoyé au dépôt s'il y en a un. Aucun fichier
+  n'est effacé pendant l'arrêt, même plus vieux que les jours gardés. Les envois en échec attendent la reprise ou le
+  prochain démarrage. Format, jours gardés et dépôt restent réglés, et le choix tient après un redémarrage.
+- **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). La règle des jours
+  gardés s'applique de nouveau : les fichiers trop vieux sont supprimés.
+
+Si `station.toml` a été modifié à la main sans redémarrer la Station, l'arrêt ou la reprise la redémarre pour tout
+appliquer ; la page le dit alors. Dans ce fichier, un enregistrement arrêté porte `enabled = false`.
+
 ### Fichiers enregistrés
 
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
 jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
 commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
 série, hauteur), quand une base voisine prend le relais ou le rend, ou quand la Station reprend une heure
-déjà publiée. Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
+déjà publiée (redémarrage, reprise après un arrêt). Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
 base ; ce qu'elle ne déclare pas reste vide. Déclarer une antenne pour la première
 fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
 convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.

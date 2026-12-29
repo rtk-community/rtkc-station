@@ -66,6 +66,7 @@ journal (`sudo journalctl -u rtkc-station`).
 
 The development version opens Home even without a receiver. Plug in a USB receiver or
 restore a settings file. The Station can add the first receiver and record observations.
+Recording can be stopped and resumed under **Settings → Recording** without interrupting the corrections.
 You choose the position and where to send corrections. Direct access on a trusted local
 network is open by default. In System › Machine you can set a password for remote access
 and also require it on your local network.

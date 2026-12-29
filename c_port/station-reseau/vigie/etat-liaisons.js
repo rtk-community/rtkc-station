@@ -253,13 +253,18 @@
     }).join("") + "</tr>";
   }
 
+  // Un enregistrement coupé l'a été par l'utilisateur : ce n'est pas une panne.
+  function etatSortie(lg, x) {
+    if (x.state === "disabled" && (x.kind === "rinex" || x.kind === "file")) { return ["mut", lg === "fr" ? "Arrêté par vous" : "Stopped by you"]; }
+    return T[lg].etats[x.state] || ["warn", String(x.state || "")];
+  }
   function sorties(lg, chs, info, rtcm, o) {
     var t = T[lg], rows = [], act = 0;
     var ages = rtcm && rtcm.known && Array.isArray(rtcm.corrections) ? rtcm.corrections : [];
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x, index) {
         var fr = x.freshness && x.freshness.late && E.ACTIVES[x.state] ? x.freshness : null;
-        var etat = fr ? ["warn", t.enRetard] : t.etats[x.state] || ["warn", String(x.state || "")];
+        var etat = fr ? ["warn", t.enRetard] : etatSortie(lg, x);
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
@@ -398,7 +403,7 @@
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
         var fr = x.freshness && typeof x.freshness === "object" ? x.freshness : null;
-        var etat = fr && fr.late && E.ACTIVES[x.state] ? ["warn", t.enRetard] : t.etats[x.state] || ["warn", String(x.state || "")];
+        var etat = fr && fr.late && E.ACTIVES[x.state] ? ["warn", t.enRetard] : etatSortie(lg, x);
         var txt = (x.name ? x.name + " : " : "") + String(x.label || "") + " — " + etat[1] + (x.last_error ? ". " + x.last_error : "") + (fr ? "." + t.retard(fr) : "") +
           (E.nb(x.next_retry_ms) !== null && x.state !== "connected" ? t.nouvelEssai(Math.max(0, Math.round((x.next_retry_ms - now) / 1000))) : "");
         lignes.push(E.kvl((k + 1) + " · " + (t.kinds[x.kind] || x.kind), txt));

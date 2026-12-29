@@ -718,6 +718,7 @@
     o.rendre();
   }
   // L’accord reste en mémoire dans cet onglet seulement, jamais dans l’adresse ni le stockage du navigateur.
+  var enregMesures = true; // case de l'ajout d'un récepteur
   var reglageRx = null, relance = null, ecoute = false, perteEcoute = 0;
   function principal(x) {
     return x.state === "to_configure" && x.observations === true && x.reason === "several" && x.baud > 0;
@@ -807,6 +808,11 @@
         (reglageRx ? ' disabled' : '') + '>' + esc(libelle) + '</button>';
       return '<div class="port-detecte">' + ligne + (regler ? avertir(lg) : "") + '</div>';
     }).join("");
+    if (liste.some(function (x) { return principal(x) || aRegler(x); })) {
+      texte += '<label class="note-reglage" style="display:flex;align-items:flex-start;gap:10px;margin-top:12px;cursor:pointer"><input type="checkbox" data-mesures style="width:19px;height:19px;flex:none;margin:0"' +
+        (enregMesures ? " checked" : "") + (reglageRx ? " disabled" : "") + "><span>" + (fr ? "Enregistrer les mesures (RINEX, environ 5 à 10 Mo par jour, gardées 30 jours). Vous pourrez arrêter ou reprendre dans Réglages." :
+          "Record measurements (RINEX, about 5 to 10 MB a day, kept 30 days). You can stop or resume in Settings.") + "</span></label>";
+    }
     return texte;
   }
 
@@ -925,7 +931,11 @@
     relance = { regler: c.regler, debut: Date.now() };
   }
   async function relancerAvec(c, o, change) {
-    var r = await o.api("/api/settings/apply", { methode: "POST", corps: { change: change } });
+    // Mesures refusées à l'ajout : l'enregistrement est réglé comme d'habitude, mais arrêté. Il suffit de le reprendre.
+    var r = change.op === "receiver_add" && !c.noter ?
+      await o.api("/api/vigie/settings/apply", { methode: "POST", corps: { changes: [change,
+        { op: "output_enable", pipeline: c.pipeline, index: 0, enabled: false }] } }) :
+      await o.api("/api/settings/apply", { methode: "POST", corps: { change: change } });
     if (!r || r.applied !== true) { echecRx(c); return; }
     if (!c.abandon) {
       c.baud = change.baud || c.baud;
@@ -1033,10 +1043,12 @@
         var x = appareils(d.vigie)[Number(b.dataset.utiliser)];
         if (!x || reglageRx || relance || o.muet() || d.vigie.pipelines.length || d.status.pipelines.length) return;
         if (!aRegler(x) && !principal(x)) return;
-        var c = reglageRx = { pipeline: "base", index: 0, path: x.path, baud: x.baud || 115200, regler: aRegler(x), ajout: true };
+        var c = reglageRx = { pipeline: "base", index: 0, path: x.path, baud: x.baud || 115200, regler: aRegler(x), ajout: true, noter: enregMesures };
         ajouter(c, o);
       });
     });
+    var mesures = main.querySelector("[data-mesures]");
+    if (mesures) mesures.addEventListener("change", function () { enregMesures = mesures.checked; });
     var liste = main.querySelector("#reglage-choix");
     if (liste) liste.addEventListener("change", function () {
       if (reglageRx) reglageRx.choix = liste.value;
@@ -1081,9 +1093,17 @@
     return (fr ? "Récepteur reçu : " : "Receiver connected: ") + n + (n === 1 ? " satellite. " : " satellites. ") +
       lienDebut("etat-ciel.html", fr ? "Voir le ciel" : "View the sky");
   }
-  function positionDebut(lg, pg) {
-    var fr = lg === "fr", jour = pg.jour, texte = "";
+  // Enregistrement RINEX du récepteur : null sans enregistrement réglé, sinon arrêté par l'utilisateur ou non.
+  function rinexArrete(rx) {
+    var l = (rx && rx.outputs || []).filter(function (s) { return s.kind === "rinex"; });
+    return l.length ? l.every(function (s) { return s.state === "disabled"; }) : null;
+  }
+  function positionDebut(lg, pg, rx) {
+    var fr = lg === "fr", jour = pg.jour, texte = "", arrete = rinexArrete(rx);
     var lien = lienDebut("reglages.html#position", fr ? "Je connais déjà la position" : "I already know the position");
+    var arret = (fr ? "Enregistrement des mesures arrêté par vous. " : "Measurement recording stopped by you. ") +
+      lienDebut("reglages.html#enregistrement", fr ? "Le reprendre" : "Resume it") + " " + lien;
+    if (arrete && (!jour || !jour.clos)) return arret;
     if (!jour || (!jour.clos && !jour.actuel)) return lien;
     var langue = fr ? "fr-FR" : "en-GB";
     var a = jour.actuel && jour.actuel.f, c = jour.clos && jour.clos.f;
@@ -1102,6 +1122,7 @@
         (fr ? "Ouvrir le calcul en ligne de l’IGN" : "Open the IGN online computation service") + '</a> ' +
         lienDebut("reglages.html#position", fr ? "Coller le rapport" : "Paste the report");
     }
+    if (arrete) return arret;
     // Le compteur de la période ouverte repart au redémarrage du service.
     // Seul le fichier clos permet de confirmer qu’une journée est complète.
     if (compte(c) && c.epochs * 100 < 95 * 2880) {
@@ -1112,7 +1133,7 @@
       texte = fr ? "La journée du " + libelle + " n’est pas complète (" + dureeClose + " h). " :
         "The " + libelle + " file is incomplete (" + dureeClose + " h). ";
     }
-    if (compte(a)) {
+    if (compte(a) && arrete === false) {
       var heures = (Math.floor(a.epochs / 12) / 10).toLocaleString(langue);
       if (a.epochs && a.epochs < 12) heures = fr ? "moins de 0,1" : "less than 0.1";
       texte += fr ? "Enregistrement en cours pour le calcul de l’IGN : " + heures + " h sur 24" :
@@ -1155,7 +1176,7 @@
       ligne(fr ? "Récepteur" : "Receiver", nom && !suivi(lg, rx) ? esc(nom) : premierRecepteur(lg, rx, d.vigie), !!rx && recoit(rx) && !reglage) +
       ligne("Position", !rx ? (attente ? (fr ? "En attente du récepteur." : "Waiting for the receiver.") :
         (fr ? "Branchez d'abord un récepteur." : "Plug in a receiver first.")) :
-        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg, pg), pos && pos.declared) +
+        pos && pos.declared ? (fr ? "Position réglée." : "Position set.") : positionDebut(lg, pg, rx), pos && pos.declared) +
       ligne("Caster", casterDebut(lg, sortie, rx), sortie) + '</dl><footer>' +
       lienDebut("systeme-sauvegardes.html#choisirFichier", fr ? "J'ai déjà un fichier de réglages" : "I already have a settings file") +
       '<button type="button" data-masquer-debut' + (masquage ? " disabled" : "") + '>' + (fr ? "Masquer" : "Hide") + '</button></footer>' +

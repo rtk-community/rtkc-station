@@ -156,6 +156,9 @@ typedef struct {
     uint32_t rclone_timeout_ms; /* 0 : 30 min */
     void (*done)(void *arg);    /* fin de `run` (après la dernière publication) */
     void *done_arg;
+    /* Enregistrement arrêté par l'utilisateur, propre au C : publier ce qui reste en tampon, période en
+     * cours comprise, puis finir. Aucune trame n'est prise, aucun jour n'est purgé. */
+    bool finition;
     const char *label;  /* nom de la sortie dans le journal des clôtures (nullptr : dossier) */
     st_rinex_mono mono; /* durées des clôtures (nullptr : CLOCK_MONOTONIC) */
     void *mono_arg;
@@ -188,6 +191,10 @@ bool st_rinex_task_finished(const st_rinex_task *t);
 /* Libère une tâche finie (ou jamais démarrée) ; une tâche en cours est d'abord fermée de force
  * (processus rclone tués, fils attendus). */
 void st_rinex_task_free(st_rinex_task *t);
+/* Propre au C, enregistrement repris pendant que son arrêt finit : la tâche se ferme sans attendre l'envoi
+ * en cours (coupé) ni publier la période, dont le tampon reste pour la tâche suivante. `done` est appelé
+ * à la fin. */
+void st_rinex_task_hurry(st_rinex_task *t);
 /* Arrêt du programme (SIGTERM), comme le processus Rust tué : la période en cours n'est ni
  * écrite ni publiée, son tampon reste pour la reprise au démarrage suivant ; une publication déjà
  * lancée est attendue, un envoi rclone non : il est coupé, aucun autre ne part, et les tampons gardés

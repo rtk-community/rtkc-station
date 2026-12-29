@@ -1091,6 +1091,7 @@ struct st_rinex_task {
     size_t qh, qn, qcap;
     phase_t phase;
     bool closing;
+    bool finition, suite; /* publier ce qui reste puis finir ; la liste des tampons n'est pas épuisée */
     bool abandon; /* arrêt du programme : rien n est publié, le tampon reste pour la reprise */
     size_t pending; /* opérations asynchrones en cours (reprises, publications, envois) */
     /* Envoi rclone en cours (un seul à la fois) et la livraison qui l'attend. */
@@ -1684,6 +1685,7 @@ static void inventory_done(void *p)
     }
     if (r->partial) report_msg(t, f, "inventaire de reprise partiel : budget atteint");
     t->cursor = r->n ? r->c[r->n - 1].start : -1;
+    t->suite = r->partial && r->n;
     r->successful = !r->partial;
     r->i = 0;
     recover_next(r);
@@ -2960,6 +2962,11 @@ static void init_recovered(void *arg, bool ok)
 {
     (void)ok;
     st_rinex_task *t = arg;
+    if (t->finition && t->suite && !t->abandon) { /* une seule passe à l'arrêt : elle va jusqu'au bout */
+        t->suite = false;
+        recover(t, INT64_MAX, init_recovered, t);
+        return;
+    }
     t->pending--;
     uint32_t ms = tick_ms(t);
     struct timeval tv = {(time_t)(ms / 1000), (suseconds_t)(ms % 1000) * 1000};
@@ -3008,7 +3015,10 @@ st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o)
         return nullptr;
     }
     if (t->heure && st_attente_resume(&t->attente, t->cfg.dir)) t->wait_since = st_mono_ms();
-    int64_t np = st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
+    /* Finition seule : la période en cours est publiée comme les précédentes, puis la tâche se ferme. */
+    t->closing = t->finition = o->finition;
+    int64_t np = o->finition ? INT64_MAX
+                             : st_rinex_period_start(ge_epoch_from_unix_utc((double)now_s(t), nullptr), t->cfg.period);
     t->pending++;
     recover(t, np, init_recovered, t);
     return t;
@@ -3090,10 +3100,11 @@ bool st_rinex_task_idle(const st_rinex_task *t)
 
 bool st_rinex_task_finished(const st_rinex_task *t) { return t->phase == PH_DONE; }
 
-void st_rinex_task_abandon(st_rinex_task *t)
+void st_rinex_task_hurry(st_rinex_task *t)
 {
-    if (!t) return;
+    if (!t || t->phase == PH_DONE) return;
     t->abandon = true;
+    st_rinex_task_close(t);
     /* L'envoi en cours est coupé (rclone tué) : l'arrêt et la relance ne l'attendent pas. */
     if (t->push) {
         deliver_t *d = t->sending;
@@ -3103,6 +3114,11 @@ void st_rinex_task_abandon(st_rinex_task *t)
         t->pending--;
         deliver_stopped(d);
     }
+}
+
+void st_rinex_task_abandon(st_rinex_task *t)
+{
+    st_rinex_task_hurry(t);
     st_rinex_task_free(t);
 }
 

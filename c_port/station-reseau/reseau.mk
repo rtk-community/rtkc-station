@@ -189,6 +189,11 @@ essai-vigie-secours: $(SRVIGIE_PAGES)
 .PHONY: essai-vigie-conservation
 essai-vigie-conservation: $(SRVIGIE_PAGES)
 	node ../scripts/test-station-vigie-conservation.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
+# Arrêt et reprise des enregistrements, case de l'ajout d'un récepteur, dans Chromium, réponses de la Station
+# simulées (scripts/test-station-vigie-arret.cjs). Lancé par test-station-reseau.
+.PHONY: essai-vigie-arret
+essai-vigie-arret: $(SRVIGIE_PAGES)
+	node ../scripts/test-station-vigie-arret.cjs --vigie $(SRVIGIE_DIR) --pages $(SRVIGIE_PAGES)
 # Position confirmée, identité et alertes envoyées par leur bouton, dans Chromium, réponses de la Station
 # simulées (scripts/test-station-vigie-saisie.cjs). Lancé par test-station-reseau.
 .PHONY: essai-vigie-saisie
@@ -328,6 +333,7 @@ test-station-reseau: corpus-station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
 	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s essai-vigie-conservation
+	$(MAKE) -s essai-vigie-arret
 	$(MAKE) -s essai-vigie-saisie
 	$(MAKE) -s essai-vigie-affichage
 	$(MAKE) -s essai-vigie-restauration

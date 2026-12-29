@@ -504,23 +504,27 @@ static sj *reglages_corps(ctx_t *c, st_resp *out, size_t max)
     return b;
 }
 
-/* Écriture faite : journal, alerte « settings », relance dans 2 s, réponse 202 comme
- * /api/settings/apply. */
-static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause)
+/* Écriture faite : journal, alerte « settings », puis relance dans 2 s (réponse 202). `vif` : enregistrement
+ * arrêté ou repris, déjà appliqué ; rien n'est relancé (réponse 200, restart_in_s = 0) et la porte des
+ * écritures se rouvre. */
+static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause,
+                          const char *relance, bool vif)
 {
     st_api *a = c->a;
     st_settings_journal_at(a->dir, what, backup, -1);
-    fprintf(stderr, "%s : %s ; copie %s ; relance dans 2 s\n", cause, what, backup);
+    fprintf(stderr, "%s : %s ; copie %s ; %s\n", cause, what, backup, vif ? "sans relance" : "relance dans 2 s");
     ge_ds m = {0};
-    st_ds_printf(&m, "%s depuis la page : %s ; redémarrage", cause, what);
+    st_ds_printf(&m, "%s depuis la page : %s%s", cause, what, vif ? "" : " ; redémarrage");
     st_notify_publish("settings", "settings", "info", m.s ? m.s : "");
     ge_ds_free(&m);
-    restart_later(a, cause);
+    if (vif)
+        st_write_permit_release();
+    else
+        restart_later(a, relance);
     sj *o = sj_obj();
     if (o && sj_set(o, "applied", sj_bool(true)) && sj_set(o, "what", sj_str(what)) &&
-        sj_set(o, "backup", sj_str(base_of(backup))) && sj_set(o, "restart_in_s", sj_u64(2))) {
-        json_resp(out, 202, o);
-        hdr(out, "cache-control", "no-store");
+        sj_set(o, "backup", sj_str(base_of(backup))) && sj_set(o, "restart_in_s", sj_u64(vif ? 0 : 2))) {
+        json_resp(out, vif ? 200 : 202, o);
     } else {
         sj_free(o);
         err(out, 500, "internal", "mémoire épuisée", true);
@@ -567,12 +571,15 @@ static void reglages_many(ctx_t *c, st_resp *out)
     } else if (write_permit(out, "restart_pending",
                             "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
         ge_ds backup = {0}, what = {0};
+        bool vif = !kx && sans_relance(c->a, cs, k);
         int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
         if (r) {
             st_write_permit_release();
             err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
         } else {
-            reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués");
+            reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués",
+                          "réglages appliqués", vif && appliquer_enregistrements(c->a, cs, k));
+            hdr(out, "cache-control", "no-store");
         }
         ge_ds_free(&backup);
         ge_ds_free(&what);
@@ -908,7 +915,8 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         ge_ds_free(&vp);
         st_ds_printf(&what, " ; %zu secret(s) effacé(s)%s", ns, vj ? ", vigie.json effacé" : "");
         journal_reglages(c->a->dir, "warn", "Réglages remis à zéro depuis la page", what.s ? what.s : "", st_now_ms());
-        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "remise à zéro");
+        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "remise à zéro", "remise à zéro", false);
+        hdr(out, "cache-control", "no-store");
     }
     ge_ds_free(&backup);
     ge_ds_free(&what);
