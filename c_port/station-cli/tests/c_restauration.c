@@ -230,7 +230,7 @@ static void lieu_new(lieu *x, const char *d, bool neuf, const char *const *ports
 {
     snprintf(x->toml, sizeof x->toml, "%s/station.toml", d);
     x->ports = ports_de(ports);
-    x->l = (st_resto_lieu){.config_path = x->toml, .neuf = neuf, .listen = neuf ? "127.0.0.1:8081" : nullptr, .ports = x->ports};
+    x->l = (st_resto_lieu){.config_path = x->toml, .neuf = neuf, .listen = neuf ? "127.0.0.1:8081" : nullptr, .effacer_sous = 1500000000, .ports = x->ports};
 }
 
 static char *exporter(const char *d, bool avec, char code[40])
@@ -312,6 +312,7 @@ static void aller_retour(void)
     char *a = dossier_complet(), *b = dossier(nullptr);
     /* Préférences de la page et OSNMA, différentes de celles d'origine. */
     ecrire(a, ST_VIGIE_FILE, "{\"commune\":\"Exemple\",\"age_max_s\":33}\n");
+    ecrire(a, ST_VIGIE_AJOUTS, "{\"enregistrements_plein\":\"effacer\",\"enregistrements_max_pct\":80}\n");
     ecrire(a, ST_OSNMA_FILE, "{\"actif\":true,\"delai_s\":777}\n");
     ge_ds p1 = {0}, p2 = {0};
     photo(a, nullptr, &p1);
@@ -327,6 +328,11 @@ static void aller_retour(void)
                 vaut(trouver(v, "repris", "h_antenne", nullptr, nullptr), "m", "1.2500") && vaut(xy, "x", "4397000.123456"),
             "aperçu : valeurs du fichier, sans arrondi");
     C_CHECK(vaut(trouver(v, "repris", "hub_fichier", nullptr, nullptr), "host", "hub.exemple.net"), "aperçu : le hub du fichier est nommé");
+    uint64_t pct = 0;
+    C_CHECK(sj_as_u64(sj_get(trouver(v, "repris", "place_effacer", nullptr, nullptr), "seuil"), &pct) && pct == 80,
+            "aperçu : effacement des anciens jours et son seuil annoncés");
+    C_CHECK(sj_as_u64(sj_get(trouver(v, "repris", "place_effacer", nullptr, nullptr), "sous"), &pct) && pct == 1500000000,
+            "aperçu : et la place libre sous laquelle il commence sur ce boîtier");
     sj_free(v);
     C_CHECK(!strcmp(appliquer(b, true, PORTS_A, f, "{\"envoyer\":true}", true), ""), "application sur un dossier vide");
     char *sa = sens(a), *sb = sens(b);
@@ -346,6 +352,16 @@ static void aller_retour(void)
     C_CHECK(st_vigie_settings_load(b, &vs, &e) && vs.age_max_s == 33 && !strcmp(vs.commune, "Exemple") &&
                 st_osnma_settings_load(b, &os, &e) && os.actif && os.delai_s == 777,
             "préférences de la page et OSNMA reprises");
+    C_CHECK(vs.enregistrements_plein == ST_PLACE_EFFACER && vs.enregistrements_max_pct == 80, "place des enregistrements reprise");
+    char *vj = lire(b, ST_VIGIE_FILE), *pj = lire(b, ST_VIGIE_AJOUTS);
+    C_CHECK(vj && pj && !strstr(vj, "enregistrements_"), "place des enregistrements : hors de vigie.json");
+    /* Même fichier repris une seconde fois : choisi de nouveau, l'avertissement repart. */
+    uint64_t date = vs.enregistrements_choisi_ms;
+    C_CHECK(date && !strcmp(appliquer(b, false, PORTS_A, f, "{\"envoyer\":true}", true), "") && st_vigie_settings_load(b, &vs, &e) &&
+                vs.enregistrements_choisi_ms > date,
+            "place des enregistrements : chaque reprise est un nouveau choix");
+    free(vj);
+    free(pj);
     ge_ds_free(&e);
     char *at = lire(b, ST_RESTO_ATTENTE);
     C_CHECK(!at, "fichier d'attente effacé");
@@ -853,6 +869,7 @@ static void coupures(void)
 {
     char *a = dossier_complet();
     ecrire(a, ST_VIGIE_FILE, "{\"commune\":\"Apres\",\"age_max_s\":33}\n");
+    ecrire(a, ST_VIGIE_AJOUTS, "{\"enregistrements_plein\":\"effacer\"}\n");
     ecrire(a, ST_OSNMA_FILE, "{\"actif\":true,\"delai_s\":777}\n");
     char *f = exporter(a, true, nullptr);
     for (int neuf = 0; f && neuf < 2; neuf++) {

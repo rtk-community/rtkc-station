@@ -567,6 +567,8 @@ typedef struct {
     struct event_base *base;
     st_shared *sh;
     int step;
+    const char *vieux; /* heure pas sûre au départ : elle le devient au 20e pas, le vieux jour doit être encore là */
+    bool garde;
 } fp_t;
 
 static void fp_tick(evutil_socket_t fd, short what, void *arg)
@@ -575,6 +577,15 @@ static void fp_tick(evutil_socket_t fd, short what, void *arg)
     (void)what;
     fp_t *t = arg;
     const st_output_status *os = st_shared_output_mut(t->sh, 0, 0);
+    if (t->vieux) {
+        struct stat sb;
+        if (++t->step == 20) {
+            t->garde = stat(t->vieux, &sb) == 0 && os && os->state && !strcmp(os->state, "error");
+            setenv("ST_HORLOGE_ETAT", "synchro", 1);
+        }
+        if (t->step > 200 || (t->step > 20 && stat(t->vieux, &sb) != 0)) event_base_loopbreak(t->base);
+        return;
+    }
     if (++t->step > 200 || (os && os->state && !strcmp(os->state, "error"))) event_base_loopbreak(t->base);
 }
 
@@ -585,8 +596,9 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
-static void c_purge_avant_ouverture(void)
+static void c_purge_avant_ouverture(bool sure)
 {
+    setenv("ST_HORLOGE_ETAT", sure ? "synchro" : "non", 1);
     char dir[] = "/tmp/c-chaines-purge-XXXXXX";
     if (!mkdtemp(dir)) return;
     static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
@@ -620,7 +632,7 @@ static void c_purge_avant_ouverture(void)
     bool ok = st_config_parse(toml, strlen(toml), &cfg);
     CHECK("purge RTCM : configuration", ok);
     if (!ok) return;
-    fp_t t = {.base = event_base_new()};
+    fp_t t = {.base = event_base_new(), .vieux = sure ? nullptr : vieux};
     t.sh = t.base ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
     st_chaines_opts co = {0};
     st_chaines *ch = t.sh ? st_chaines_start(t.base, &cfg, dir, t.sh, &co) : nullptr;
@@ -632,6 +644,8 @@ static void c_purge_avant_ouverture(void)
     CHECK("purge RTCM : fichier du jour impossible à ouvrir", os && os->state && !strcmp(os->state, "error"));
     struct stat sb;
     CHECK("purge RTCM : vieux jour purgé avant l'ouverture", stat(vieux, &sb) != 0);
+    CHECK("purge RTCM : heure pas sûre, rien d'effacé ; dès qu'elle l'est, la purge due se fait", sure || t.garde);
+    unsetenv("ST_HORLOGE_ETAT");
     if (tick) event_free(tick);
     if (ch) {
         st_chaines_stop(ch);
@@ -742,6 +756,34 @@ static void c_heure_sure(void)
     CHECK("heure sûre : dossier effacé", hs_sh("/tmp", cmd) == 0);
 }
 
+/* Arrêt pendant un passage de la place des enregistrements : le passage finit, rien ne reste dans la boucle. */
+static void c_arret_place(void)
+{
+    char dir[] = "/tmp/c-chaines-place-XXXXXX";
+    if (!mkdtemp(dir)) return;
+    char toml[512];
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s/absent.rtcm3\"\n"
+             "[[pipeline.output]]\nkind = \"file\"\ndir = \"%s/brut\"\n", dir, dir);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("arrêt et place : configuration", ok);
+    if (!ok) return;
+    struct event_base *b = event_base_new();
+    st_shared *sh = b ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    st_chaines *ch = sh ? st_chaines_start(b, &cfg, dir, sh, &co) : nullptr;
+    CHECK("arrêt et place : chaînes lancées", ch != nullptr);
+    if (ch) event_base_loop(b, EVLOOP_NONBLOCK); /* un tour : le passage part dans son fil */
+    CHECK("arrêt et place : passage en cours", ch && !st_chaines_finished(ch));
+    st_chaines_free(ch);
+    CHECK("arrêt et place : passage fini", b && event_base_get_num_events(b, EVENT_BASE_COUNT_ADDED) == 0);
+    st_shared_free(sh);
+    if (b) event_base_free(b);
+    st_config_free(&cfg);
+    CHECK("arrêt et place : dossier effacé", hs_sh(dir, "rm -rf \"$PWD\"") == 0);
+}
+
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
  * localcaster_request) : un &str de Rust les garde ; le chemin et l'autorisation ne sont plus
  * coupés au premier octet nul, donc « GET /MP\0x » ne vaut pas « /MP » et une autorisation suivie
@@ -839,8 +881,10 @@ void run_c_specific(void)
     c_position_initiale();
     c_vigie_reprise();
     c_reconnect();
-    c_purge_avant_ouverture();
+    c_purge_avant_ouverture(true);
+    c_purge_avant_ouverture(false);
     c_heure_sure();
+    c_arret_place();
     c_tail();
     c_tail_slow();
     c_interleaved();

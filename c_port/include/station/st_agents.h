@@ -18,6 +18,7 @@
 
 #include "c_port/compat.h"
 #include "station/st_json.h"
+#include "station/st_place.h"
 #include "station/st_state.h"
 
 #define ST_AG_STEP_S 30
@@ -91,6 +92,7 @@ typedef struct {
     const st_ag_chain *chains;
     size_t n_chains;
     st_ag_hub hub;
+    const st_place_etat *place; /* propre au C : place des enregistrements ; nullptr : rien à dire */
 } st_ag_obs;
 
 /* ---- Fonctions pures --------------------------------------------------------------------- */
