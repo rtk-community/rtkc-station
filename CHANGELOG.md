@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Nouveau programme pour ordinateur, « Trouver ma Station » (Windows, macOS, Linux). Il cherche la Station sur le réseau local, donne son adresse et son port, l’ouvre et met un raccourci sur le bureau si on le demande. Page en français et en anglais, sans mot de passe. Pas encore publié, ni essayé sur un vrai Windows ou un vrai Mac.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique. La CI vérifie maintenant cette construction pour chaque PR sortie du brouillon.
 - État → Liaisons indique depuis combien de temps chaque sortie, sauf RINEX, a écrit sa dernière observation RTCM. Un changement d’heure ne fausse pas cette durée. Au-delà d’une minute, cette durée et le délai avant le prochain essai se lisent en minutes, puis en heures.
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».

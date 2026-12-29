@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Propriétés du fichier sous Windows, et manifeste : aucun droit d'administrateur demandé. */
+#pragma code_page(65001)
+1 24 "windows.manifest"
+1 VERSIONINFO
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040C04B0"
+    BEGIN
+      VALUE "CompanyName", "RTK Community"
+      VALUE "FileDescription", "Trouver ma Station"
+      VALUE "ProductName", "Trouver ma Station"
+      VALUE "LegalCopyright", "AGPL-3.0-or-later"
+      VALUE "OriginalFilename", "trouver-ma-station.exe"
+      VALUE "FileVersion", "1.0"
+      VALUE "ProductVersion", "1.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x040C, 1200
+  END
+END

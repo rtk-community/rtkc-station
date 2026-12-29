@@ -45,4 +45,7 @@ d'origine, ligne dans `THIRD_PARTY.md`) sont celles du `REGLES.md` de la racine,
 ## 6. Dérogations
 
 Un lot qui s'écarte de ces règles l'écrit dans son README, avec la raison, et l'écart est
-ajouté ici. Aucune dérogation à ce jour.
+ajouté ici.
+
+- `trouver-station/` (programme pour Windows, macOS et Linux) : sockets du système au lieu de libevent,
+  pas d'OpenSSL ; pas d'oracle Rust, la fonction est nouvelle. Raison dans son `LISEZMOI.md`.

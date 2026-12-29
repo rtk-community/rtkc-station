@@ -90,3 +90,17 @@ leurs licences dans `/usr/share/doc/`. Les versions exactes sont dans `/etc/rtkc
 La clé du dépôt de paquets de Raspberry Pi vient de `pi-gen` (commit
 `ac7da68984dee90bee0e581a3dd2af067ec824bd`), empreinte SHA-256 vérifiée. **Publier une image**,
 c'est redistribuer tout ceci : les sources GPL doivent rester accessibles aux mêmes versions.
+
+## 6. Programme « Trouver ma Station » (`c_port/trouver-station`)
+
+Programme à part, pour ordinateur, construit par Zig 0.14.1 (MIT, paquet PyPI `ziglang` aux empreintes
+fixées dans [`livraison/zig.txt`](c_port/trouver-station/livraison/zig.txt)). Zig lie ces morceaux dans
+les fichiers livrés. Leurs textes sont dans chaque programme, au lien « Licences et code source » de sa page.
+
+| Composant | Où | Version | Licence | Texte |
+|---|---|---|---|---|
+| compiler-rt de Zig et code de démarrage | les six programmes | 0.14.1 | MIT | [`zig.txt`](c_port/trouver-station/licences/zig.txt) |
+| musl | Linux | 1.2.5 | MIT | [`musl.txt`](c_port/station-paquet/licences/musl.txt) |
+| mingw-w64 (démarrage et bibliothèque C) | Windows | 13.0, copie fournie par Zig | ZPL-2.1, et parties BSD ou du domaine public | [`mingw-w64.txt`](c_port/trouver-station/licences/mingw-w64.txt) |
+
+Windows et macOS fournissent eux-mêmes leurs bibliothèques système : elles ne sont pas livrées.
