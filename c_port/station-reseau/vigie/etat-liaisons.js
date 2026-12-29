@@ -255,6 +255,7 @@
 
   // Un enregistrement coupé l'a été par l'utilisateur : ce n'est pas une panne.
   function etatSortie(lg, x) {
+    if (x.stopping) { return ["mut", lg === "fr" ? "Arrêt en cours" : "Stopping"]; }
     if (x.state === "disabled" && (x.kind === "rinex" || x.kind === "file")) { return ["mut", lg === "fr" ? "Arrêté par vous" : "Stopped by you"]; }
     return T[lg].etats[x.state] || ["warn", String(x.state || "")];
   }

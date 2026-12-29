@@ -18,6 +18,7 @@
   var saisieSortie = null; // propre au formulaire ouvert, jamais stockée dans le navigateur
   var essaiCaster = false;
   var envoi = false;
+  var suivi = null; // relecture pendant la fermeture d'un fichier
   function destination() { return /^#(?:(messages|sortie)-(\d+)|ajouter|enregistrement|position)$/.exec(location.hash); }
   var cible = destination();
   var redessiner;
@@ -50,6 +51,7 @@
       enregMesures: "Enregistrer les mesures", enregArrete: "arrêté par vous", enregUnArrete: function (n) { return n + " arrêté par vous"; },
       enregOn: "En marche. Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
       enregOff: function (j, depot, rinex) { return "Arrêté par vous. Aucun fichier n’est effacé, les réglages sont gardés. À la reprise, les fichiers de plus de " + j + " jours seront supprimés" + (depot ? " (sauf envoi en attente)" : "") + (rinex ? " et la suite ira dans un nouveau fichier." : " et la suite de l’heure ira dans le même fichier."); },
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là." },
       enregPremier: function (n) { return "Les réglages ci-dessous sont ceux de " + n + "."; },
       pretVif: "Seul l’enregistrement change : la diffusion continue, sans redémarrage.", enregStop: "l’enregistrement des mesures est arrêté, la diffusion continue", enregReprise: "l’enregistrement des mesures a repris",
       preparerEnreg: "Préparer l’enregistrement", enregBrouillon: "en attente de validation",
@@ -141,6 +143,7 @@
       enregMesures: "Record measurements", enregArrete: "stopped by you", enregUnArrete: function (n) { return n + " stopped by you"; },
       enregOn: "On. Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
       enregOff: function (j, depot, rinex) { return "Stopped by you. No file is deleted and the settings are kept. When resumed, files older than " + j + " days will be deleted" + (depot ? " (except pending uploads)" : "") + (rinex ? " and recording continues in a new file." : " and the rest of the hour goes into the same file."); },
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then." },
       enregPremier: function (n) { return "The settings below are those of " + n + "."; },
       pretVif: "Only the recording changes: broadcasting continues, with no restart.", enregStop: "measurement recording is stopped, broadcasting continues", enregReprise: "measurement recording has resumed",
       preparerEnreg: "Prepare recording", enregBrouillon: "pending confirmation",
@@ -319,18 +322,20 @@
     return marche.length ? marche.concat(arret).join(" · ") : t.enregArrete;
   }
   // Un interrupteur par enregistrement (RINEX, RTCM brut), comme les autres sorties.
-  function interrupteursEnreg(t, q, k) {
+  function interrupteursEnreg(t, q, k, d) {
     var l = enregistrements(q), nom = function (o) { return (o.kind === "rinex" ? "RINEX" : t.rtcmBrut) + " · " + o.dir; };
     return l.map(function (o, i) {
       var on = String(VR.val(k + "out" + o.index, o.enabled !== false)) === "true", titre = t.enregMesures + (l.length > 1 ? " · " + nom(o) : "");
-      return VR.swRow(titre, on ? t.enregOn : t.enregOff(o.keep_days, !!o.push, o.kind === "rinex"), VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
+      var fin = o.enabled === false && t.ferme[(statutSortie(d, q, o.index) || {}).stopping]; // arrêt pas encore fini
+      var off = t.enregOff(o.keep_days, !!o.push, o.kind === "rinex");
+      return VR.swRow(titre, on ? t.enregOn : fin ? fin + off.replace(/^[^.]*[.]/, "") : off, VR.sw(on, titre, ' data-enreg="' + o.index + '"')).replace("border-top:1px", "border-top:" + (i ? "1px" : "0"));
     }).join("") + (l.length > 1 ? VR.p(t.enregPremier(nom(l[0])), "margin:0 0 14px;font-size:13.5px;color:var(--ink2)") : "");
   }
-  function champsEnreg(t, lg, q, k, rec, err) {
+  function champsEnreg(t, lg, q, k, rec, err, d) {
     var def = valeursEnreg(q, rec), fmt0 = def.format, per0 = def.periode, int0 = def.pas;
     var j0 = def.jours, jv = VR.val(k + "keep_days", j0);
     var perOpts = [["hourly", t.horaire], ["daily", t.quotidien]];
-    return interrupteursEnreg(t, q, k) + '<div class="fg fg2">' + [
+    return interrupteursEnreg(t, q, k, d) + '<div class="fg fg2">' + [
       VR.fd({ label: t.format, ctl: "select", value: VR.val(k + "format", fmt0), options: [["3.04", "RINEX 3.04"], ["3.05", "RINEX 3.05"], ["4.02", "RINEX 4.02"], ["rtcm", t.rtcmBrut]], k: k + "format", mod: VR.modifie(k + "format", fmt0) }),
       VR.fd({ label: t.decoupage, ctl: "select", value: VR.val(k + "period", per0), options: perOpts, k: k + "period", mod: VR.modifie(k + "period", per0) }),
       VR.fd({ label: t.pas, ctl: "select", value: VR.val(k + "interval_s", int0), options: avecValeur([["1", "1 s"], ["5", "5 s"], ["15", "15 s"], ["30", "30 s"], ["0", t.tout]], VR.val(k + "interval_s", int0), " s"), k: k + "interval_s", mod: VR.modifie(k + "interval_s", int0) }),
@@ -769,7 +774,7 @@
       VR.card("c7", VR.panelHead("cast", t.sorties, t.nSorties(diff.length, actives)) +
         (diff.length ? diff.map(function (x, i) { return ligneSortie(t, d, q, x, i === 0) + "<!-- sortie-" + x.index + " -->"; }).join("") : VR.p(t.aucuneSortie, "margin:0;font-size:14px;color:var(--mut)")) +
         (ouvert === "add" ? "" : '<div style="margin-top:12px">' + VR.btn(t.ajouter, "plus", "sec", ' data-ra="ajouter"') + "</div>") + "<!-- ajout-sortie -->") +
-      VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err) +
+      VR.card("c5", VR.panelHead("db", t.enreg, etatEnreg) + champsEnreg(t, lg, q, k, rec, err, d) +
         (!rec && !creation ? '<div style="margin-top:12px">' + VR.btn(t.preparerEnreg, "plus", "sec", ' data-ra="preparerEnreg"') + "</div>" : ""), ' id="enregistrement" tabindex="-1"') +
       VR.card("c12", VR.panelHead("pin", t.controle) + '<div class="fg fg2">' +
         VR.fd({ label: t.controleDepuis, ctl: "select", value: mon, options: [["", t.pasControle]].concat(refs), k: k + "monitor", mod: VR.modifie(k + "monitor", q.monitor || "") }) +
@@ -799,6 +804,9 @@
     var lg = o.langue(), t = T[lg], q = rxDe(d);
     if (!q) { return; }
     var k = q.id + ":";
+    // Fichier en cours qui se ferme : page relue jusqu'à la fin, sauf pendant une saisie.
+    clearTimeout(suivi);
+    if (!VR.compter(k) && enregistrements(q).some(function (x) { return (statutSortie(d, q, x.index) || {}).stopping === "file"; })) { suivi = setTimeout(o.rafraichir, 3000); }
     var edition = main.querySelector('[data-form="sortie"]');
     if (edition && edition.closest("details")) edition.closest("details").open = true;
     // Antenne connue de la liste de l'IGS : son centre de phase L1 (nord, est, haut, mm) remplit les

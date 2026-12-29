@@ -290,6 +290,10 @@ reprise ne coupent la diffusion des corrections, et la Station ne redémarre pas
 - **Arrêt** : le fichier en cours est fermé, complet jusqu'à l'arrêt, et envoyé au dépôt s'il y en a un. Aucun fichier
   n'est effacé pendant l'arrêt, même plus vieux que les jours gardés. Les envois en échec attendent la reprise ou le
   prochain démarrage. Format, jours gardés et dépôt restent réglés, et le choix tient après un redémarrage.
+  Le fichier est d'abord fermé sur place : un dépôt qui ne répond plus ne le retient pas, son envoi suit. Tant que le
+  fichier n'est pas fermé, la page indique « Arrêt en cours ». Si l'heure de la Station n'est pas encore sûre, les
+  dernières mesures attendent, puis sont datées et publiées dès qu'elle l'est. Laisser la machine allumée jusque-là :
+  après un redémarrage de la machine, ces mesures sont gardées, mais ne peuvent plus être datées.
 - **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). Pour le RTCM brut, la
   suite de l'heure s'ajoute au même fichier. La règle des jours gardés s'applique de nouveau : les fichiers trop vieux
   sont supprimés, et la page dit avant combien de jours sont concernés.

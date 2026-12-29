@@ -1096,7 +1096,7 @@
   // Enregistrement RINEX du récepteur : null sans enregistrement réglé, sinon arrêté par l'utilisateur ou non.
   function rinexArrete(rx) {
     var l = (rx && rx.outputs || []).filter(function (s) { return s.kind === "rinex"; });
-    return l.length ? l.every(function (s) { return s.state === "disabled"; }) : null;
+    return l.length ? l.every(function (s) { return s.state === "disabled" || !!s.stopping; }) : null;
   }
   function positionDebut(lg, pg, rx) {
     var fr = lg === "fr", jour = pg.jour, texte = "", arrete = rinexArrete(rx);

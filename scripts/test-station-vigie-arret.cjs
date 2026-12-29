@@ -40,7 +40,7 @@ function station() {
     if (s.api && s.api[chemin]) return s.api[chemin];
     if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id], mountpoint: 'BASE' })), max_receivers: 4 };
     if (chemin === '/api/status') return { name: 'Essai', now_ms: Date.now(), health: 'ok', pipelines: s.pipelines.map((q) => ({ id: q.id, inputs: [{ kind: 'serial', state: 'receiving', bytes: 9, last_frame_ms: Date.now() }],
-      outputs: q.outputs.map((o) => ({ kind: o.kind, index: o.index, label: o.label, state: etat(o), bytes_sent: 1 })) })) };
+      outputs: q.outputs.map((o) => ({ kind: o.kind, index: o.index, label: o.label, state: s.attend && o.enabled === false ? 'writing' : etat(o), bytes_sent: 1, ...(s.attend && o.enabled === false ? { stopping: s.attend } : {}) })) })) };
     if (chemin === '/api/login') return { configured: true, logged_in: true };
     if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: s.journal || [], ports: [] };
     if (chemin === '/api/config') return { pipeline: s.pipelines.map((q) => ({ id: q.id, output: q.outputs })) };
@@ -129,6 +129,15 @@ async function enregistrements(nav, lg) {
   await sw.nth(0).click();
   await pr.waitForFunction((l) => document.querySelector('[data-lang="' + l + '"] #enr-marche [role=switch]').getAttribute('aria-checked') === 'true', lg);
   eq(s.envois, [['/api/settings/apply', { change: { op: 'output_enable', pipeline: 'toit', index: 1, enabled: true } }]], lg + ' reprise : ce seul changement');
+  await main.locator('#enr-marche [role=status]', { hasText: fr ? 'La suite de la période va dans un nouveau fichier.' : 'The rest of the period goes into a new file.' }).waitFor();
+  ok(true, lg + ' reprise RINEX : nouveau fichier annoncé');
+  // RTCM brut : la suite de l'heure s'ajoute au même fichier.
+  await sw.nth(1).click(); await dlg.locator('[data-oui]').click();
+  await pr.waitForFunction((l) => document.querySelectorAll('[data-lang="' + l + '"] #enr-marche [role=switch]')[1].getAttribute('aria-checked') === 'false', lg);
+  await sw.nth(1).click();
+  await main.locator('#enr-marche [role=status]', { hasText: fr ? 'Enregistrement repris' : 'Recording resumed' }).waitFor();
+  const repris = await main.locator('#enr-marche [role=status]').innerText();
+  ok((fr ? /La suite de l’heure va dans le même fichier/ : /The rest of the hour goes into the same file/).test(repris) && !/nouveau|new/.test(repris), lg + ' reprise RTCM brut : même fichier annoncé (' + repris + ')');
   await ctx.close();
 }
 
@@ -172,7 +181,16 @@ async function reglages(nav, lg) {
   eq(await sw.count(), 2, lg + ' réglages : un interrupteur par enregistrement');
   ok((await main.locator('.save').innerText()).includes(fr ? 'Enregistrement RINEX du récepteur toit arrêté' : 'RINEX recording of receiver toit stopped'), lg + ' réglages : arrêt lisible dans le journal');
   ok((fr ? /diffusion des corrections continue, sans redémarrage/ : /Corrections keep being broadcast, with no restart/).test(await bloc.innerText()), lg + ' réglages : effet dit avant le clic');
-  await sw.nth(0).click();
+  // Carte : les enregistrements en marche, puis ceux arrêtés.
+  const marche = async () => (await bloc.locator('h2').first().locator('..').innerText()).replace(/\s+/g, ' ');
+  ok((await marche()).includes(fr ? 'fichiers RINEX · fichiers RTCM' : 'RINEX files · RTCM files'), lg + ' réglages : les deux en marche (' + await marche() + ')');
+  // RTCM brut : la suite de l'heure s'ajoute au même fichier ; RINEX : nouveau fichier.
+  await sw.nth(1).click();
+  let texte = await bloc.innerText();
+  ok((fr ? /la suite de l’heure ira dans le même fichier/ : /the rest of the hour goes into the same file/).test(texte) && !/nouveau fichier|new file/.test(texte), lg + ' réglages : RTCM brut, même fichier annoncé');
+  await sw.nth(1).click(); await sw.nth(0).click();
+  texte = await bloc.innerText();
+  ok((fr ? /la suite ira dans un nouveau fichier/ : /continues in a new file/).test(texte) && !/même fichier|same file/.test(texte), lg + ' réglages : RINEX, nouveau fichier annoncé');
   ok((fr ? /Arrêté par vous/ : /Stopped by you/).test(await bloc.innerText()), lg + ' réglages : arrêté');
   ok((await main.locator('.save').innerText()).includes(fr ? 'sans redémarrage' : 'with no restart'), lg + ' réglages : pas de redémarrage annoncé');
   const jours = main.locator('[data-k="toit:keep_days"]');
@@ -184,6 +202,63 @@ async function reglages(nav, lg) {
   eq(s.envois, [['/api/settings/apply', { change: { op: 'output_enable', pipeline: 'toit', index: 1, enabled: false } }]], lg + ' réglages : ce seul changement');
   eq([s.sortie('toit', 0).enabled, s.sortie('toit', 2).enabled], [true, true], lg + ' réglages : caster et RTCM brut intacts');
   await ctx.close();
+  // RINEX arrêté, RTCM brut en marche : la carte nomme celui qui enregistre.
+  let v = await ouvrir(nav, s, 'reglages.html', lg);
+  const carte = (await v.main.locator('#enregistrement h2').first().locator('..').innerText()).replace(/\s+/g, ' ');
+  ok(carte.includes(fr ? 'fichiers RTCM · RINEX arrêté par vous' : 'RTCM files · RINEX stopped by you') && !/fichiers RINEX|RINEX files/.test(carte), lg + ' réglages : enregistrement en marche nommé (' + carte + ')');
+  // Reprise qui supprime de vieux fichiers : même confirmation que dans Enregistrements, avec le nombre de jours.
+  s.vieux = [40, 41]; s.envois = [];
+  const dlg = v.pr.locator('dialog[open]'), rendre = v.main.locator('[data-ra="enregistrer"]');
+  await v.main.locator('#enregistrement [role=switch]').nth(0).click();
+  await rendre.click();
+  ok((fr ? /30 jours gardés.*2 jours de fichiers plus vieux seront supprimés/ : /30-day retention.*2 older days of files will be deleted/).test(await dlg.innerText()), lg + ' réglages, reprise : suppression dite avant');
+  await dlg.locator('[data-non]').click();
+  eq(s.envois, [], lg + ' réglages, reprise annulée : rien ne part');
+  // Durée changée en même temps : le compte suit la nouvelle durée.
+  const duree = v.main.locator('[data-k="toit:keep_days"]');
+  await duree.fill('40'); await duree.press('Tab');
+  await rendre.click();
+  ok((fr ? /40 jours gardés.*1 jour de fichiers plus vieux sera supprimé/ : /40-day retention.*1 older day of files will be deleted/).test(await dlg.innerText()), lg + ' réglages, reprise et durée : compte juste');
+  await dlg.locator('[data-non]').click();
+  await duree.fill('30'); await duree.press('Tab');
+  // Liste des fichiers illisible : la suppression est dite, sans nombre.
+  s.api = { '/api/records': { partial: true, recordings: [] } };
+  await rendre.click();
+  ok((fr ? /fichiers plus vieux seront supprimés/ : /older files will be deleted/).test(await dlg.innerText()), lg + ' réglages, reprise : dite même sans la liste des fichiers');
+  await dlg.locator('[data-oui]').click();
+  await v.main.locator('.save', { hasText: fr ? 'mesures a repris' : 'recording has resumed' }).waitFor();
+  eq(s.envois, [['/api/settings/apply', { change: { op: 'output_enable', pipeline: 'toit', index: 1, enabled: true } }]], lg + ' réglages, reprise confirmée : ce seul changement');
+  await v.ctx.close();
+  // Rien à supprimer : aucune question.
+  s.api = null; s.vieux = []; s.envois = []; s.sortie('toit', 1).enabled = false;
+  v = await ouvrir(nav, s, 'reglages.html', lg);
+  await v.main.locator('#enregistrement [role=switch]').nth(0).click();
+  await v.main.locator('[data-ra="enregistrer"]').click();
+  await v.main.locator('.save', { hasText: fr ? 'mesures a repris' : 'recording has resumed' }).waitFor();
+  eq(s.envois.length, 1, lg + ' réglages, reprise sans vieux fichier : envoyée sans question');
+  await v.ctx.close();
+}
+
+// Arrêt pas encore fini : aucune page ne dit le fichier fermé, ni l'enregistrement en marche.
+async function fermeture(nav, lg) {
+  const fr = lg === 'fr';
+  for (const attend of ['file', 'clock']) {
+    const s = station();
+    s.attend = attend; s.sortie('toit', 1).enabled = false;
+    const dit = attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
+      : (fr ? /Arrêté par vous\. Les dernières mesures attendent.*heure.*Laissez la Station allumée/ : /Stopped by you\. The latest measurements are waiting.*time.*Leave the Station on/);
+    let v = await ouvrir(nav, s, 'enregistrements.html', lg);
+    const ligne = await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText();
+    ok(dit.test(ligne) && !PANNE.test(ligne), lg + ' enregistrements, ' + attend + ' : dit (' + ligne + ')');
+    await v.ctx.close();
+    v = await ouvrir(nav, s, 'reglages.html', lg);
+    ok(dit.test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, ' + attend + ' : dit');
+    await v.ctx.close();
+    v = await ouvrir(nav, s, 'etat-liaisons.html', lg);
+    const t = await v.main.innerText();
+    eq((t.match(fr ? /Arrêt en cours/g : /Stopping/g) || []).length, 2, lg + ' liaisons, ' + attend + ' : « arrêt en cours », tableau et détail');
+    await v.ctx.close();
+  }
 }
 
 async function accueil(nav, lg) {
@@ -215,20 +290,23 @@ async function accueil(nav, lg) {
   const f = (j, e) => ({ day: jour(j), files: [{ name: 'MAT00FRA_R_20263610000_01D_30S_MO.rnx.gz', size: 1, epochs: e, expected_epochs: 2880 }] });
   s.api = { '/api/vigie': { pipelines: [{ id: 'mat', label: 'Mât sud' }], max_receivers: 4, receivers: 1, demarrage: { masque: false }, detectes: [], recording_days: [] },
     '/api/position': { pipelines: [{ id: 'mat', declared: false }] }, '/api/records': { recordings: [{ pipeline: 'mat', kind: 'rinex', index: 1, days: [f(0, 400), f(1, 1200)] }] } };
-  const { ctx, main } = await ouvrir(nav, s, 'accueil.html', lg);
-  const debut = main.locator('.demarrage');
-  await debut.waitFor();
-  const t = await debut.innerText();
-  ok((fr ? /Enregistrement des mesures arrêté par vous/ : /Measurement recording stopped by you/).test(t), lg + ' accueil : arrêté par vous');
-  ok(!/Enregistrement en cours|Recording for|n’est pas complète|incomplete/.test(t), lg + ' accueil : ni « en cours », ni journée incomplète');
-  ok(!PANNE.test(await main.innerText()), lg + ' accueil : aucune alerte pour un arrêt voulu');
-  await ctx.close();
+  for (const attend of [null, 'clock']) {
+    s.attend = attend;
+    const { ctx, main } = await ouvrir(nav, s, 'accueil.html', lg);
+    const debut = main.locator('.demarrage');
+    await debut.waitFor();
+    const t = await debut.innerText();
+    ok((fr ? /Enregistrement des mesures arrêté par vous/ : /Measurement recording stopped by you/).test(t), lg + ' accueil' + (attend ? ', fermeture en cours' : '') + ' : arrêté par vous');
+    ok(!/Enregistrement en cours|Recording for|n’est pas complète|incomplete/.test(t), lg + ' accueil' + (attend ? ', fermeture en cours' : '') + ' : ni « en cours », ni journée incomplète');
+    ok(!PANNE.test(await main.innerText()), lg + ' accueil' + (attend ? ', fermeture en cours' : '') + ' : aucune alerte pour un arrêt voulu');
+    await ctx.close();
+  }
 }
 
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
-    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, accueil]) {
+    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, accueil]) {
       try { await f(nav, lg); } catch (e) { echecs++; console.log('ÉCHEC ' + lg + ' ' + f.name + ' : ' + String(e.stack).split('\n').slice(0, 9).join('\n')); }
     }
   } finally { await nav.close(); }
