@@ -49,10 +49,12 @@
 #include "station/st_osnma_bloc.h"
 #include "station/st_ntrip.h"
 #include "station/st_pipeline.h"
+#include "station/st_place.h"
 #include "station/st_resolve.h"
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
+#include "st_enreg.h"
 #include "st_fin.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
@@ -419,18 +421,14 @@ typedef struct out_rt {
     /* série */
     int fd;
     struct bufferevent *bev;
-    /* fichiers */
+    /* Enregistrement (fichiers RTCM ou RINEX) : tout son travail est dans son fil (st_enreg.h). */
     char *dir;
-    char cur_name[64], last_purge[40];
-    char hour[64], hour_file[72]; /* heure ouverte en dernier, et son fichier */
-    int ffd;
-    /* RINEX */
-    st_rinex_task *rt;
-    const st_station_rewrite *voisine; /* sortie RINEX : base voisine des dernières mesures */
-    st_rinex_status rst;
-    st_rinex_settings rs;
-    char *marker;
-    bool rinex;
+    st_enreg *enr;
+    st_enreg_etat vu; /* dernière copie de son état */
+    uint64_t perdues; /* trames perdues avant d'arriver à sa file */
+    uint64_t tour;    /* repris : passage de la place à attendre */
+    bool en_pause;    /* en pause faute de place au dernier passage (st_place.h) */
+    uint64_t muet_depuis, muet_perdues; /* disque qui ne répond plus : depuis quand, trames déjà perdues alors ; 0 : il répond */
 } out_rt;
 
 struct client {
@@ -487,6 +485,10 @@ struct st_chaines {
     bool stopping;
     struct rwatch **watch; /* abonnés extérieurs de `raw_tx` (st_chaines_raw_watch) */
     size_t n_watch;
+    st_place *place; /* place des enregistrements (st_place.h) */
+    struct event *place_ev;
+    struct place_job *place_job; /* passage en cours, dans un fil */
+    uint64_t place_tour; /* passages finis */
 };
 
 typedef struct rwatch {
@@ -1066,6 +1068,14 @@ static void follow_cb(bsub *s, void *arg)
     }
 }
 
+/* Canal d'une autre chaîne ; en quarantaine (st_secours.h), un canal où rien n'est jamais envoyé. */
+static const char *source_de(const st_chaines *c, const char *id)
+{
+    for (size_t i = 0; i < c->n; i++)
+        if (c->pipes[i].p->quarantaine && !strcmp(c->pipes[i].p->id, id)) return "";
+    return id;
+}
+
 static void in_start(in_rt *r)
 {
     st_chaines *c = r->pr->c;
@@ -1074,7 +1084,7 @@ static void in_start(in_rt *r)
     r->absent = false;
     if (r->in->kind == ST_IN_CHAIN) {
         r->phase = IN_FOLLOW;
-        bcast *ch = raw_tx(c, r->in->id);
+        bcast *ch = raw_tx(c, source_de(c, r->in->id));
         r->follow = ch ? bsub_new(c->base, ch, follow_cb, r) : nullptr;
         event_assign(r->timer, c->base, -1, 0, follow_timeout, r);
         in_set_state(r, "waiting_data", nullptr);
@@ -1208,6 +1218,7 @@ static void route_raw(void *arg, const uint8_t *f, size_t n)
     if (pr->raw) bcast_send(pr->raw, f, n, nullptr);
 }
 
+static void enreg_maj(out_rt *o);
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
@@ -1217,6 +1228,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
     note_switch(pr, sw);
     pipe_deadline(pr);
+    for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) enreg_maj(&pr->outs[j]);
 }
 
 static void deadline_cb(evutil_socket_t fd, short what, void *arg)
@@ -2531,169 +2543,230 @@ static void ser_open(out_rt *o)
     o->sub = bsub_new(o->pr->c->base, &o->pr->btx, ser_sub, o);
 }
 
-/* ---- fichiers horaires -------------------------------------------------------------------- */
+/* ---- enregistrements ----------------------------------------------------------------------- */
 
-/* Fichier de l'heure `name` (« AAAAMMJJ/HH.rtcm3 »). Heure pas encore sûre et fichier déjà là : « HH-2 »
- * (puis -3…), pour ne pas mêler deux moments (écart voulu : le Rust ajoute au fichier trouvé). Le choix
- * tient toute l'heure. */
-static void pick_hour_file(out_rt *o, const char *name)
+static bool enregistre(const out_rt *o) { return o->o->kind == ST_OUT_FILE || o->o->kind == ST_OUT_RINEX; }
+
+/* Arrêt demandé, pas encore fini : ce qu'il attend. */
+static const char *out_stopping(const out_rt *o)
 {
-    if (!strcmp(o->hour, name)) return;
-    snprintf(o->hour, sizeof o->hour, "%s", name);
-    snprintf(o->hour_file, sizeof o->hour_file, "%s", name);
-    if (st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO) return;
-    for (int k = 2; k < 1000; k++) {
-        struct stat st;
-        ge_ds p = {0};
-        st_ds_printf(&p, "%s/%s", o->dir, o->hour_file);
-        bool taken = p.s && !p.oom && lstat(p.s, &st) == 0;
-        ge_ds_free(&p);
-        if (!taken) break;
-        snprintf(o->hour_file, sizeof o->hour_file, "%.*s-%d.rtcm3", (int)(strlen(name) - 6), name, k);
-    }
-    if (strcmp(o->hour_file, name))
-        fprintf(stderr, "WARN %s : heure pas encore sûre, %s existe déjà : suite dans %s\n", o->st->label, name,
-                o->hour_file);
+    if (!o->enr || st_output_enabled(o->o)) return nullptr;
+    const char *s = o->vu.arrete ? o->vu.stopping : "file";
+    return s && o->muet_depuis ? "silent" : s;
 }
 
-static void files_cb(bsub *s, void *arg)
+static void enreg_prendre(out_rt *o, bsub *s, bool prendre)
 {
-    out_rt *o = arg;
     uint64_t lagged;
     bframe *f;
+    const int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
     while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
-        if (lagged) {
-            o->st->lagged_frames += lagged;
-            continue;
-        }
-        time_t now = time(nullptr);
-        struct tm tm;
-        gmtime_r(&now, &tm);
-        char day[40], name[64];
-        snprintf(day, sizeof day, "%04d%02d%02d", tm.tm_year + 1900, (tm.tm_mon + 1) % 100, tm.tm_mday % 100);
-        snprintf(name, sizeof name, "%s/%02d.rtcm3", day, tm.tm_hour % 100);
-        if (o->ffd < 0 || strcmp(o->cur_name, name) != 0) {
-            if (o->ffd >= 0) close(o->ffd);
-            o->ffd = -1;
-            /* Place faite avant d'ouvrir le nouveau fichier (écart voulu : le Rust purge après, et
-             * jamais si l'ouverture échoue, disque plein par exemple). */
-            if (strcmp(o->last_purge, day) != 0) {
-                snprintf(o->last_purge, sizeof o->last_purge, "%s", day);
-                st_output_purge(o->dir, o->o->keep_days, (int64_t)now);
-            }
-            ge_ds path = {0};
-            pick_hour_file(o, name);
-            st_ds_printf(&path, "%s/%s", o->dir, o->hour_file);
-            int fd = st_ad_append(path.s ? path.s : "");
-            if (fd < 0) {
-                ge_ds m = {0};
-                st_ds_printf(&m, "%s: ", path.s ? path.s : "");
-                st_io_text(&m, -fd);
-                o->st->state = "error";
-                out_set_err(o, m.s);
-                ge_ds_free(&m);
-                ge_ds_free(&path);
-                o->cur_name[0] = 0;
-                bf_unref(f);
-                continue;
-            }
-            ge_ds_free(&path);
-            o->ffd = fd;
-            snprintf(o->cur_name, sizeof o->cur_name, "%s", name);
-            o->st->state = "writing";
-            out_set_err(o, nullptr);
-        }
-        size_t off = 0;
-        int werr = 0;
-        while (off < f->n) {
-            ssize_t w = write(o->ffd, f->p + off, f->n - off);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                werr = errno;
-                break;
-            }
-            off += (size_t)w;
-        }
-        if (werr) {
-            ge_ds m = {0};
-            st_io_text(&m, werr);
-            o->st->state = "error";
-            out_set_err(o, m.s);
-            ge_ds_free(&m);
-            close(o->ffd);
-            o->ffd = -1;
-            o->cur_name[0] = 0;
-        } else {
-            observation_written(o, gc_frame_msg_type(f->p, f->n));
-            out_count(o, f->n);
-        }
+        o->perdues += lagged;
+        if (lagged) continue;
+        if (prendre) st_enreg_trame(o->enr, f->p, f->n, f->voisine, mur - (mono - (int64_t)f->t));
         bf_unref(f);
     }
 }
 
-/* ---- RINEX --------------------------------------------------------------------------------- */
-
-static void rinex_cb(bsub *s, void *arg)
+static void enreg_cb(bsub *s, void *arg)
 {
     out_rt *o = arg;
-    uint64_t lagged;
-    bframe *f;
-    while ((f = bsub_pop(s, &lagged)) != nullptr || lagged) {
-        if (lagged) {
-            st_rinex_task_lagged(o->rt, lagged);
-            continue;
-        }
-        /* Aux mesures seulement : un message d'attente émis entre deux bascules ne coupe rien. */
-        bool ok = true;
-        if (f->voisine != o->voisine && st_is_observation(gc_frame_msg_type(f->p, f->n))) {
-            ok = st_rinex_task_station(o->rt, f->voisine) == 0;
-            if (ok) o->voisine = f->voisine;
-        }
-        if (st_rinex_task_frame(o->rt, f->p, f->n) != 0 || !ok) fprintf(stderr, "WARN rinex : mémoire épuisée\n");
-        bf_unref(f);
-    }
+    /* Arrêté : le flux ne sert plus qu'à confirmer l'heure, par ses éphémérides. */
+    const char *attend = out_stopping(o);
+    enreg_prendre(o, s, st_output_enabled(o->o) || (attend && !strcmp(attend, "clock")));
 }
 
-static st_horloge_etat kernel_clock(void *arg)
+/* Disque qui ne répond plus, puis qui répond : au journal du service et à celui des états. */
+static void enreg_muet(out_rt *o)
 {
-    (void)arg;
-    return st_horloge_etat_noyau();
+    const bool muet = st_enreg_muet(o->enr);
+    if (muet == (o->muet_depuis != 0)) return;
+    const int64_t now = st_now_ms();
+    ge_ds quoi = {0}, at = {0};
+    if (muet) {
+        o->muet_depuis = mono_ms();
+        o->muet_perdues = o->vu.perdues;
+        st_ds_printf(&quoi, "%s : les mesures attendent en mémoire, la diffusion continue", o->st->label);
+    } else {
+        st_ds_printf(&quoi, "%s : %llu s sans réponse, %llu trames perdues", o->st->label,
+                     (unsigned long long)((mono_ms() - o->muet_depuis + ST_ENREG_MUET_MS) / 1000),
+                     (unsigned long long)(o->vu.perdues - o->muet_perdues));
+        o->muet_depuis = 0;
+    }
+    const char *titre = muet ? "Disque des enregistrements : il ne répond plus" : "Disque des enregistrements : il répond de nouveau";
+    fprintf(stderr, "WARN %s ; %s\n", titre, quoi.s ? quoi.s : "");
+    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
+    st_etats_record_event_at(o->pr->c->dir, "Station", muet ? "bad" : "good", titre, quoi.s ? quoi.s : "", "", "", now, at.s ? at.s : "");
+    ge_ds_free(&quoi);
+    ge_ds_free(&at);
 }
 
-static void rinex_start(out_rt *o)
+/* État de la sortie d'après la dernière copie publiée par son fil. */
+static void enreg_maj(out_rt *o)
+{
+    if (!o->enr) return;
+    /* Jamais libérés : l'erreur d'un enregistrement est à sa copie. */
+    static char plein[] = ST_PLACE_MOTIF_PLEIN, absent[] = ST_PLACE_MOTIF_ABSENT, muet[] = ST_PLACE_MUET;
+    const bool rinex = o->o->kind == ST_OUT_RINEX, on = st_output_enabled(o->o);
+    st_enreg_lire(o->enr, &o->vu);
+    enreg_muet(o);
+    const st_enreg_etat *x = &o->vu;
+    /* Arrêté exprès : « disabled » une fois le fichier en cours fermé, « writing » jusque-là. Aucune erreur à
+     * signaler (un envoi en échec reste au journal et dans `last_failure`). */
+    o->st->state = on ? (rinex ? x->rinex.state : x->etat) : out_stopping(o) ? "writing" : "disabled";
+    o->st->last_error = !on ? nullptr : rinex ? x->rinex.last_error : x->erreur;
+    const char *motif = on && rinex ? st_place_motif(o->pr->c->place, o->pr->p->id ? o->pr->p->id : "", o->idx) : nullptr;
+    if (motif) {
+        o->st->state = "error";
+        o->st->last_error = strcmp(motif, ST_PLACE_MOTIF_ABSENT) ? plein : absent;
+    }
+    if (on && o->muet_depuis) {
+        o->st->state = "error";
+        o->st->last_error = muet;
+    }
+    o->st->bytes_sent = rinex ? x->rinex.bytes_sent : x->octets;
+    o->st->frames_sent = rinex ? x->rinex.frames_sent : x->trames;
+    o->st->lagged_frames = o->perdues + x->perdues;
+    o->wrote_obs = x->observe;
+    o->last_obs_mono = x->observe_ms;
+}
+
+static void enreg_change(void *arg) { enreg_maj(arg); }
+
+static void enreg_start(out_rt *o)
 {
     st_chaines *c = o->pr->c;
-    const st_output *out = o->o;
-    const st_pipeline *p = o->pr->p;
-    double v = 4.02;
-    if (out->rinex_version && !ge_parse_f64(ge_sv_cstr(out->rinex_version), &v)) v = 4.02;
-    ge_ds m = {0};
-    if (out->marker)
-        ge_ds_cat(&m, out->marker);
-    else
-        st_marker_from(&m, p->id, strlen(p->id));
-    o->marker = st_ds_take(&m);
-    o->rs = (st_rinex_settings){.dir = o->dir,
-                                .version = v,
-                                .period = out->period,
-                                .interval_s = out->interval_s,
-                                .keep_days = out->keep_days,
-                                .gzip = out->gzip,
-                                .hatanaka = out->hatanaka,
-                                .push = out->push,
-                                .marker = o->marker ? o->marker : "",
-                                .station = p->has_station ? &p->station : nullptr};
-    o->rst.state = o->st->state;
-    st_rinex_task_opts opts = {
-        .base = c->base, .cfg = &o->rs, .rclone = c->opts.rclone, .status = &o->rst, .label = o->st->label,
-        .heure = kernel_clock};
-    o->rt = st_rinex_task_start(&opts);
-    if (!o->rt) {
+    if (!o->dir) o->dir = abs_path(c->dir, o->o->dir);
+    const st_enreg_opts opts = {.sortie = o->o, .chaine = o->pr->p, .index = o->idx, .label = o->st->label, .dir = o->dir,
+                                .rclone = c->opts.rclone, .place = c->place, .marche = st_output_enabled(o->o), .tour = o->tour,
+                                .boucle = c->base, .change = enreg_change, .arg = o};
+    o->enr = o->dir ? st_enreg_new(&opts) : nullptr;
+    if (!o->enr) {
         o->st->state = "error";
         return;
     }
-    o->rinex = true;
-    o->sub = bsub_new(c->base, &o->pr->btx, rinex_cb, o);
+    st_enreg_place(o->enr, c->place_tour, false);
+    if (!o->sub) o->sub = bsub_new(c->base, &o->pr->btx, enreg_cb, o);
+}
+
+/* ---- place des enregistrements ------------------------------------------------------------- */
+/* Un passage toutes les 10 s (st_place.h) dans un fil : un effacement lent ne retient jamais la diffusion.
+ * Chaînes libérées pendant un passage : `c` est vidé et le passage libère lui-même `place`. */
+typedef struct place_job {
+    st_chaines *c;
+    st_place *place;
+    int64_t now, mono;
+    st_place_reglage r;
+    bool heure_sure;
+    st_place_jour *jours;
+    size_t n;
+} place_job;
+
+static void place_work(void *arg)
+{
+    place_job *j = arg;
+    j->jours = st_place_passe(j->place, j->now, j->mono, &j->r, j->heure_sure, &j->n);
+}
+
+/* Jours effacés : journal du service, et une ligne au journal des états. */
+static void place_dire(const st_chaines *c, const st_place_jour *v, size_t n, int64_t now)
+{
+    uint64_t octets = 0;
+    size_t attente = 0, partiels = 0;
+    const char *premier = n ? v[0].day : "", *dernier = premier;
+    ge_ds noms = {0}; /* jours jamais envoyés, les dix premiers */
+    for (size_t k = 0; k < n; k++) {
+        octets += v[k].octets;
+        partiels += v[k].partiel;
+        if (strcmp(v[k].day, premier) < 0) premier = v[k].day;
+        if (strcmp(v[k].day, dernier) > 0) dernier = v[k].day;
+        if (v[k].attente && attente++ < 10) st_ds_printf(&noms, "%s%s", noms.len ? ", " : "", v[k].day);
+        fprintf(stderr, "WARN enregistrements : place insuffisante, jour %s de la chaîne %s effacé%s (%llu octets)%s%s\n",
+                v[k].day, v[k].pipeline ? v[k].pipeline : "?", v[k].partiel ? " en partie, le reste ne s'efface pas" : "", (unsigned long long)v[k].octets,
+                v[k].attente ? " ; jamais envoyé(s) au dépôt : " : "", v[k].attente ? v[k].attente : "");
+    }
+    if (!n) return;
+    ge_ds why = {0}, at = {0};
+    st_ds_printf(&why, "%zu jour(s) effacé(s), du %s au %s, %llu Mo libérés", st_place_dates(v, n), premier, dernier,
+                 (unsigned long long)(octets / 1000000));
+    if (partiels) st_ds_printf(&why, " ; %zu jour(s) effacé(s) en partie seulement : un fichier ne s'efface pas", partiels);
+    if (attente) st_ds_printf(&why, " ; %zu avec des fichiers jamais envoyés au dépôt : %s%s", attente,
+                              noms.s ? noms.s : "", attente > 10 ? "…" : "");
+    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
+    st_etats_record_event_at(c->dir, "Station", "warn", "Anciens enregistrements effacés pour garder de la place",
+                             why.s ? why.s : "", "le disque a atteint le seuil choisi, avec le choix « Effacer les plus anciens »",
+                             "Système › Disques et données : mise en pause, durée de conservation, ou disque plus grand", now,
+                             at.s ? at.s : "");
+    ge_ds_free(&why);
+    ge_ds_free(&at);
+    ge_ds_free(&noms);
+}
+
+static void place_done(void *arg)
+{
+    place_job *j = arg;
+    if (j->c) {
+        st_chaines *c = j->c;
+        place_dire(c, j->jours, j->n, j->now);
+        c->place_job = nullptr;
+        c->place_tour++;
+        for (size_t i = 0; !c->stopping && i < c->n; i++)
+            for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++) {
+                out_rt *o = &c->pipes[i].outs[k];
+                if (!o->enr) continue;
+                st_enreg_place(o->enr, c->place_tour, false);
+                if (o->tour > c->place_tour) event_active(c->place_ev, EV_TIMEOUT, 0); /* repris pendant ce passage */
+                /* Place revenue : les fichiers remis se font tout de suite. */
+                bool pause = st_place_pause(c->place, o->pr->p->id ? o->pr->p->id : "", o->idx);
+                if (o->en_pause && !pause) st_enreg_reessayer(o->enr);
+                o->en_pause = pause;
+            }
+    } else {
+        st_place_free(j->place);
+    }
+    st_place_jours_free(j->jours, j->n);
+    free(j);
+}
+
+#define PLACE_RETARD_MS 30000
+static void place_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_chaines *c = arg;
+    if (c->stopping) return;
+    for (size_t i = 0; i < c->n; i++)
+        for (size_t k = 0; k < c->pipes[i].p->n_outputs; k++) {
+            const st_pipeline *p = c->pipes[i].p;
+            /* Un enregistrement en marche dit lui-même quand son arrêt est fait : sa file passe avant. */
+            if (!c->pipes[i].outs || !c->pipes[i].outs[k].enr)
+                st_place_arret(c->place, p->id ? p->id : "", k, !p->enabled || !st_output_enabled(&p->outputs[k]));
+        }
+    const st_place_reglage r = c->opts.place ? c->opts.place(c->opts.place_arg) : ST_PLACE_REGLAGE_ORIGINE;
+    st_place_vouloir(c->place, &r);
+    if (c->place_job) { /* un disque le retient peut-être : les autres enregistrements mesurent alors le leur */
+        for (size_t i = 0; (int64_t)mono_ms() - c->place_job->mono >= PLACE_RETARD_MS && i < c->n; i++)
+            for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++)
+                if (c->pipes[i].outs[k].enr) st_enreg_place(c->pipes[i].outs[k].enr, c->place_tour, true);
+        return;
+    }
+    place_job *j = calloc(1, sizeof *j);
+    if (!j) return;
+    *j = (place_job){.c = c, .place = c->place, .now = st_now_ms(), .mono = (int64_t)mono_ms(),
+                     .r = r,
+                     .heure_sure = st_horloge_etat_noyau() != ST_HORLOGE_NON_SYNCHRO};
+    for (size_t i = 0; i < c->n; i++)
+        for (size_t k = 0; c->pipes[i].outs && k < c->pipes[i].p->n_outputs; k++) {
+            out_rt *s = &c->pipes[i].outs[k];
+            if (!s->enr) continue;
+            st_enreg_lire(s->enr, &s->vu);
+            st_place_engager(c->place, c->pipes[i].p->id ? c->pipes[i].p->id : "", s->idx, s->vu.a_publier);
+        }
+    c->place_job = j;
+    if (st_bg_run(c->base, place_work, place_done, j) != 0) {
+        c->place_job = nullptr;
+        free(j);
+    }
 }
 
 /* ---- démarrage ----------------------------------------------------------------------------- */
@@ -2711,14 +2784,39 @@ static void out_start(out_rt *o)
         ser_open(o);
         break;
     case ST_OUT_FILE:
-        o->dir = abs_path(c->dir, o->o->dir);
-        if (o->dir) o->sub = bsub_new(c->base, &o->pr->btx, files_cb, o);
-        break;
-    case ST_OUT_RINEX:
-        o->dir = abs_path(c->dir, o->o->dir);
-        if (o->dir) rinex_start(o);
-        break;
+    case ST_OUT_RINEX: enreg_start(o); break;
     }
+}
+
+/* Enregistrement arrêté ou repris sans rien relancer d'autre : les entrées et les diffusions continuent. */
+bool st_chaines_recording_apply(st_chaines *c, const char *pipeline, size_t idx)
+{
+    pipe_rt *pr = nullptr;
+    for (size_t i = 0; c && i < c->n && !pr; i++)
+        if (!strcmp(c->pipes[i].p->id, pipeline)) pr = &c->pipes[i];
+    if (!pr || c->stopping || idx >= pr->p->n_outputs) return false;
+    const st_output *s = &pr->p->outputs[idx];
+    if (s->kind != ST_OUT_RINEX && s->kind != ST_OUT_FILE) return false;
+    if (!pr->p->enabled) return true; /* récepteur suspendu : rien ne tourne */
+    if (!pr->outs) return false;
+    out_rt *o = &pr->outs[idx];
+    const bool on = st_output_enabled(s);
+    if (o->enr && o->sub) enreg_prendre(o, o->sub, !on); /* déjà reçues : écrites avant l'arrêt */
+    if (on) {
+        /* La place de ce dossier n'était plus suivie : mesurée avant la première trame. */
+        st_place_arret(c->place, pr->p->id ? pr->p->id : "", idx, false);
+        o->tour = c->place_tour + (c->place_job ? 2 : 1);
+        event_active(c->place_ev, EV_TIMEOUT, 0);
+    }
+    if (o->enr)
+        st_enreg_marche(o->enr, on, o->tour);
+    else if (on)
+        enreg_start(o);
+    if (!o->enr) return true;
+    /* Un fichier RTCM se ferme aussitôt, sauf si son disque ne répond plus. */
+    if (s->kind == ST_OUT_FILE) st_enreg_attendre(o->enr, 100);
+    enreg_maj(o);
+    return true;
 }
 
 static void sync_cb(void *arg)
@@ -2728,12 +2826,7 @@ static void sync_cb(void *arg)
         pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
-            if (!o->rinex) continue;
-            o->st->state = o->rst.state;
-            o->st->last_error = o->rst.last_error;
-            o->st->bytes_sent = o->rst.bytes_sent;
-            o->st->frames_sent = o->rst.frames_sent;
-            o->st->lagged_frames = o->rst.lagged_frames;
+            enreg_maj(o);
         }
     }
 }
@@ -2829,7 +2922,12 @@ static bool extra_cb(void *arg, const st_output_status *os, sj *json)
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             const out_rt *o = &pr->outs[j];
             if (o->st != os) continue;
-            if (o->rinex) return st_rinex_status_c_fields(&o->rst, json);
+            if (enregistre(o)) {
+                const char *s = out_stopping(o);
+                return (o->o->kind != ST_OUT_RINEX || st_rinex_status_c_fields(&o->vu.rinex, json)) &&
+                       (!s || sj_set(json, "stopping", sj_str(s))) &&
+                       (!o->muet_depuis || sj_set(json, "disk_silent", sj_bool(true)));
+            }
             return freshness_json(c, o, json) && position_json(pr, j, json);
         }
     }
@@ -2844,8 +2942,9 @@ sj *st_chaines_recording_days(void *arg)
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
-            int64_t start;
-            uint64_t epochs = st_rinex_task_open_day(pr->outs[j].rt, &start);
+            if (!st_output_enabled(pr->outs[j].o)) continue;
+            const int64_t start = pr->outs[j].vu.jour_debut;
+            const uint64_t epochs = pr->outs[j].vu.jour_epoques;
             if (!epochs) continue;
             sj *d = sj_obj();
             if (!d || !sj_set(d, "pipeline", sj_str(pr->p->id)) || !sj_set(d, "index", sj_u64(j)) ||
@@ -2941,6 +3040,9 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         pr->ps = st_shared_pipeline_mut(shared, i);
         pr->btx.cap = BTX_CAP;
     }
+    /* Avant les enregistrements : leurs fils demandent la place. */
+    c->place = st_place_new(cfg, c->dir, nullptr);
+    if (!c->place) goto fail;
     st_shared_set_sync(shared, sync_cb, c);
     st_shared_set_extra(shared, extra_cb, c);
     st_shared_set_rtcm(shared, rtcm_cb, c);
@@ -2964,7 +3066,7 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         }
         for (size_t j = 0; j < p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
-            *o = (out_rt){.pr = pr, .idx = j, .o = &p->outputs[j], .st = st_shared_output_mut(shared, i, j), .ffd = -1, .fd = -1};
+            *o = (out_rt){.pr = pr, .idx = j, .o = &p->outputs[j], .st = st_shared_output_mut(shared, i, j), .fd = -1};
             o->timer = evtimer_new(base, src_timer, o);
             o->wtimer = evtimer_new(base, src_wtimeout, o);
             o->idle = evtimer_new(base, src_idle, o);
@@ -2975,7 +3077,7 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
             pr->comp = calloc(p->n_complete_from + 1, sizeof *pr->comp);
             if (!pr->comp) goto fail;
             for (size_t k = 0; k < p->n_complete_from; k++) {
-                bcast *ch = raw_tx(c, p->complete_from[k]);
+                bcast *ch = raw_tx(c, source_de(c, p->complete_from[k]));
                 pr->comp[k] = ch ? bsub_new(base, ch, comp_cb, pr) : nullptr;
                 if (!pr->comp[k]) goto fail;
                 pr->n_comp++;
@@ -2988,11 +3090,17 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         if (!pr->p->enabled) continue;
         for (size_t j = 0; j < pr->p->n_inputs; j++) in_start(&pr->ins[j]);
         for (size_t j = 0; j < pr->p->n_outputs; j++)
-            if (st_output_enabled(&pr->p->outputs[j])) out_start(&pr->outs[j]);
+            if (st_output_enabled(&pr->p->outputs[j]) || pr->p->outputs[j].kind == ST_OUT_RINEX) out_start(&pr->outs[j]);
         struct timeval one = {1, 0};
         event_add(pr->tick, &one);
         event_active(pr->tick, EV_TIMEOUT, 0);
     }
+    c->place_ev = event_new(base, -1, EV_PERSIST, place_cb, c);
+    if (!c->place_ev) goto fail;
+    struct timeval passage = {ST_PLACE_PASSE_S, 0};
+    event_add(c->place_ev, &passage);
+    event_active(c->place_ev, EV_TIMEOUT, 0);
+    st_shared_set_place(shared, c->place);
     for (size_t i = 0; c->opts.sigqual && i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
@@ -3013,6 +3121,8 @@ void st_chaines_stop(st_chaines *c)
     if (!c || c->stopping) return;
     c->stopping = true;
     if (c->sh) st_shared_set_rtcm(c->sh, nullptr, nullptr);
+    if (c->sh) st_shared_set_place(c->sh, nullptr);
+    if (c->place_ev) event_del(c->place_ev);
     watch_free_all(c);
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
@@ -3020,6 +3130,10 @@ void st_chaines_stop(st_chaines *c)
         for (size_t j = 0; pr->ins && j < pr->p->n_inputs; j++) in_stop(&pr->ins[j]);
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
+            if (o->enr) {
+                if (o->sub) enreg_prendre(o, o->sub, st_output_enabled(o->o));
+                st_enreg_finir(o->enr);
+            }
             st_ntrip_open_cancel(o->open);
             o->open = nullptr;
             st_ntrip_conn_free(o->conn);
@@ -3041,21 +3155,47 @@ void st_chaines_stop(st_chaines *c)
     }
 }
 
-bool st_chaines_finished(const st_chaines *c)
+/* Fils des enregistrements tous finis ? `muets` : ceux qui restent attendent-ils tous un disque qui ne répond plus ? */
+static bool enregs_finis(const st_chaines *c, bool *muets)
 {
-    for (size_t i = 0; c && i < c->n; i++)
-        for (size_t j = 0; c->pipes[i].outs && j < c->pipes[i].p->n_outputs; j++)
-            if (c->pipes[i].outs[j].rt && !st_rinex_task_finished(c->pipes[i].outs[j].rt)) return false;
-    return true;
+    bool finis = true;
+    if (muets) *muets = true;
+    for (size_t i = 0; i < c->n; i++)
+        for (size_t j = 0; c->pipes[i].outs && j < c->pipes[i].p->n_outputs; j++) {
+            const st_enreg *e = c->pipes[i].outs[j].enr;
+            if (!e || st_enreg_fini(e)) continue;
+            finis = false;
+            if (muets && !st_enreg_muet(e)) *muets = false;
+        }
+    return finis;
 }
 
-void st_chaines_free(st_chaines *c)
+bool st_chaines_finished(const st_chaines *c)
 {
-    if (!c) return;
+    return !c || (!c->place_job && enregs_finis(c, nullptr));
+}
+
+bool st_chaines_free(st_chaines *c)
+{
+    if (!c) return true;
     st_chaines_stop(c);
+    /* Les enregistrements finissent d'écrire. Un disque qui ne répond plus ne retient pas l'arrêt : rien n'est alors libéré,
+     * son fil s'en sert encore. */
+    bool muets;
+    for (int k = 0; !enregs_finis(c, &muets); k++) {
+        if (muets && k >= 2000) return false;
+        if (event_base_loop(c->base, EVLOOP_NONBLOCK) < 0) break;
+        nanosleep(&(struct timespec){0, 1000000}, nullptr);
+    }
     if (c->sh) {
         st_shared_set_sync(c->sh, nullptr, nullptr);
         st_shared_set_extra(c->sh, nullptr, nullptr);
+    }
+    if (c->place_ev) event_free(c->place_ev);
+    /* Passage en cours : ce qu'il a effacé va au journal. 2 s au plus, un disque lent ne retient pas l'arrêt. */
+    for (int k = 0; c->place_job && k < 2000; k++) {
+        if (event_base_loop(c->base, EVLOOP_NONBLOCK) < 0) break;
+        if (c->place_job) nanosleep(&(struct timespec){0, 1000000}, nullptr);
     }
     for (size_t i = 0; c->pipes && i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
@@ -3071,10 +3211,9 @@ void st_chaines_free(st_chaines *c)
         for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
             bsub_free(o->sub);
-            st_rinex_task_abandon(o->rt);
-            if (o->rinex) o->st->last_error = nullptr;
-            st_rinex_status_free(&o->rst);
-            free(o->marker);
+            st_enreg_free(o->enr);
+            st_enreg_etat_free(&o->vu);
+            if (enregistre(o)) o->st->last_error = nullptr;
             if (o->timer) event_free(o->timer);
             if (o->wtimer) event_free(o->wtimer);
             if (o->idle) event_free(o->idle);
@@ -3088,7 +3227,6 @@ void st_chaines_free(st_chaines *c)
             st_lc_attempts_free(&o->att);
             free(o->user);
             free(o->dir);
-            if (o->ffd >= 0) close(o->ffd);
             free(o->err);
             if (o->st) o->st->last_error = nullptr;
         }
@@ -3109,9 +3247,15 @@ void st_chaines_free(st_chaines *c)
         free(c->raws[i]);
     }
     free(c->raws);
+    /* Après les tâches RINEX : leurs fils demandent la place jusqu'au bout. */
+    if (c->place_job)
+        c->place_job->c = nullptr; /* le passage libère `place` */
+    else
+        st_place_free(c->place);
     free(c->pipes);
     free(c->dir);
     free(c);
+    return true;
 }
 
 /* ---- InputCtl ------------------------------------------------------------------------------ */
@@ -3233,7 +3377,9 @@ size_t st_chaines_push_retry_now(st_chaines *c)
         if (!pr->p->enabled || !pr->outs) continue;
         for (size_t j = 0; j < pr->p->n_outputs; j++) {
             out_rt *o = &pr->outs[j];
-            if (o->rinex && o->rt && o->rs.push && st_rinex_task_retry_now(o->rt)) n++;
+            if (!o->enr || !o->vu.boucle || !o->o->push) continue;
+            st_enreg_reessayer(o->enr);
+            n++;
         }
     }
     return n;

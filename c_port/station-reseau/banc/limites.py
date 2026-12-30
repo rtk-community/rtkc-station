@@ -160,6 +160,8 @@ class Station:
                    STATION_SERIAL_BY_ID=materiel + '/dev/serial/by-id',
                    STATION_SERIAL_BY_PATH=materiel + '/dev/serial/by-path')
         env.pop('STATION_ADD_RECEIVER', None)
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         if ecoute:  # sans configuration, le premier démarrage écrit cette adresse
             env['STATION_LISTEN'] = ecoute
         poser = (lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (descripteurs,) * 2)) if descripteurs else None
@@ -193,11 +195,18 @@ class Station:
         finally:
             self.log.close()
 
+    lecteur = {}  # en-têtes des lectures : session, une fois ouverte
+
+    def cookie(self):
+        return ''.join(f'{k}: {v}\r\n' for k, v in self.lecteur.items())
+
     def requete(self, methode, chemin, corps=None, entetes=None, con=None, morceaux=False):
         c = con or http.client.HTTPConnection('127.0.0.1', self.port, timeout=300 if LENT else 60)
         h = {'Host': f'127.0.0.1:{self.port}'}
         if corps is not None:
             h['Content-Type'] = 'application/json'
+        elif chemin.startswith('/api/'):
+            h.update(self.lecteur)
         h.update(entetes or {})
         try:
             c.request(methode, chemin, body=corps, headers=h, encode_chunked=morceaux)
@@ -268,6 +277,8 @@ def corps_ordinaires(s, ck):
     controle('corps refusés : mémoire', LENT or pic < 20, f'{pic:.0f} Mo de plus')
     controle('corps refusés : page', a.max < ATTENTE_MAX, f'{a.max:.2f} s')
     st, _, b = s.requete('POST', '/api/settings/apply', petit)
+    controle('corps de 200 Kio sans session', st == 401, st)
+    st, _, b = s.requete('POST', '/api/settings/apply', petit, ck)
     controle('corps de 200 Kio lu', st == 422, st)
     # Envois annoncés à 120 Mo et jamais finis.
     avant, ouvertes = s.memoire('VmRSS'), []
@@ -444,9 +455,9 @@ def envois(s, ck):
     st, _, b = s.requete('POST', '/api/maintenance/open', b'{"pipeline":"base"}', ck)
     jeton = json.loads(b).get('token', '') if st == 200 else ''
     controle('maintenance ouverte', bool(jeton), f'{st} {b[:120]}')
-    st, _, b = s.requete('POST', fw, fichier, {**binaire, 'X-Setup-Code': jeton})
-    controle('firmware de 20 Mio, jeton : reçu', (st, code(b)) == (422, 'firmware_refused'), f'{st} {b[:120]}')
-    for nom, h in (('sans jeton', ck), ('jeton faux', {'X-Setup-Code': 'x' * len(jeton)})):
+    st, _, b = s.requete('POST', fw, fichier, {**binaire, **ck, 'X-Setup-Code': jeton})
+    controle('firmware de 20 Mio, session et jeton : reçu', (st, code(b)) == (422, 'firmware_refused'), f'{st} {b[:120]}')
+    for nom, h in (('sans jeton', ck), ('sans session', {'X-Setup-Code': jeton}), ('jeton faux', {**ck, 'X-Setup-Code': 'x' * len(jeton)})):
         st, _, b = s.requete('POST', fw, fichier, {**binaire, **h})
         controle(f'firmware de 20 Mio, {nom} : refusé', st == 413, f'{st} {b[:60]}')
     s.requete('POST', '/api/maintenance/close', json.dumps({'token': jeton}).encode(), ck)
@@ -479,7 +490,7 @@ def telechargements(s):
     vus = []
     for _ in range(8):
         c = s.connexion()
-        c.sendall(f'GET {ch} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n'.encode())
+        c.sendall(f'GET {ch} HTTP/1.1\r\nHost: 127.0.0.1\r\n{s.cookie()}\r\n'.encode())
         vus.append(c.recv(200)[9:12].decode())
         c.close()
         time.sleep(1 if LENT else 0.2)
@@ -488,7 +499,7 @@ def telechargements(s):
     ouverts = []
     for _ in range(4):
         c = s.connexion()
-        c.sendall(f'GET {ch} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n'.encode())
+        c.sendall(f'GET {ch} HTTP/1.1\r\nHost: 127.0.0.1\r\n{s.cookie()}\r\n'.encode())
         c.recv(200)
         ouverts.append(c)
     st, _, b = s.requete('GET', ch.replace(VIDE, COURT))
@@ -520,7 +531,7 @@ def controles_rinex(s):
             vus.append((st, code(b)))
     partis = [s.connexion() for _ in range(2)]
     for c in partis:
-        c.sendall(f'GET {ch}{LONG} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n'.encode())
+        c.sendall(f'GET {ch}{LONG} HTTP/1.1\r\nHost: 127.0.0.1\r\n{s.cookie()}\r\n'.encode())
     time.sleep(0.2)
     fils = [threading.Thread(target=un) for _ in range(20)]
     for f in fils:
@@ -637,14 +648,18 @@ def main():
             controle('mot de passe créé', st == 200 and 'rtkc_session=' in ck['Cookie'], st)
             # La limite d'envoi est choisie avant de lire le corps, à partir de la requête.
             maj = '/api/update/upload?sha256=' + '0' * 64
-            for relais, attendu in (({}, 422), ({'Forwarded': 'for=127.0.0.1'}, 413),
+            for relais, attendu in (({}, 413), (ck, 422), ({'Forwarded': 'for=127.0.0.1'}, 413),
                                     ({'X-Forwarded-For': '127.0.0.1'}, 413), ({'X-Real-IP': '127.0.0.1'}, 413)):
                 st, _, b = s.requete('POST', maj, bytes(2 << 20), {'Content-Type': 'application/octet-stream', **relais})
-                controle(f'envoi sans cookie, {relais or "local"}', st == attendu and
+                nom = 'avec session' if relais is ck else f'sans cookie, {relais or "local"}'
+                controle(f'envoi {nom}', st == attendu and
                          (attendu != 422 or code(b) == 'update_refused'), (st, b[:90]))
             # Les épreuves historiques distinguent encore sessions, mauvais mots de passe et refus.
             st, _, b = s.requete('POST', '/api/login/local', b'{"required":true}', ck)
             controle('accès local protégé demandé', st == 200, (st, b[:90]))
+            st = s.requete('GET', '/api/records')[0]
+            controle('lecture sans session, accès protégé', st == 401, st)
+            s.lecteur = ck  # les lectures ci-dessous viennent d'un visiteur connecté
             corps_ordinaires(s, ck)
             tampon_borne(s)
             envois(s, ck)
@@ -656,7 +671,7 @@ def main():
             entetes_et_mots_de_passe(s)
             c = s.connexion()
             c.sendall(f'GET /api/records/check?pipeline=base&index=0&path={JOUR}/{LONG} HTTP/1.1\r\n'
-                      'Host: 127.0.0.1\r\n\r\n'.encode())
+                      f'Host: 127.0.0.1\r\n{s.cookie()}\r\n'.encode())
             time.sleep(0.2)
         finally:
             r = s.arrete()

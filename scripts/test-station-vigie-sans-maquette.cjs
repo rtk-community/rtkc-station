@@ -421,7 +421,15 @@ function controleDansPage({ classes, styles }) {
     await matrice('cle-publique');
     const cle = 'ed25519:' + Buffer.alloc(32, 7).toString('base64');
     await $('#releaseKey').fill(cle);
-    await regler('[data-ra=cle]', p => p.id === 'base', 'clé publique');
+    // Geste protégé : la page fait choisir le mot de passe, puis enregistre la clé toute seule.
+    await $('[data-ra=cle]').click();
+    await $('#sm-dlg').waitFor();
+    ok(/Choisir un mot de passe/.test(await texte('#sm-dlg')), 'clé publique : premier mot de passe demandé');
+    eq(config(), toml, 'clé publique : rien d’écrit avant le choix du mot de passe');
+    // Le mot de passe du caster est déjà enregistré : la fenêtre demande de le retaper.
+    await $('#sm-preuve').fill(a['mdp-source']);
+    for (const id of ['#sm-mdp1', '#sm-mdp2']) await $(id).fill('essai-cle-publique-2026');
+    await regler('#sm-go', p => p.id === 'base', 'clé publique');
     await attendre(async () => {
       try { return (await api('/api/settings')).corps.station.update_signing_key === cle; } catch { return false; }
     }, 'clé publique relue');
@@ -621,7 +629,8 @@ function controleDansPage({ classes, styles }) {
     eq(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'accueil à 390 px');
     await pr.setViewportSize({ width: 1440, height: 900 });
     eq((await api('/api/vigie/settings', { methode: 'POST', corps: { commune: 'Saint-Essai' } })).statut, 200, 'enregistrement en local sans mot de passe');
-    eq((await api('/api/maintenance/open', { methode: 'POST', corps: { pipeline: 'ubx' } })).statut, 200, 'ouverture de la maintenance en local');
+    const entretien = await api('/api/maintenance/open', { methode: 'POST', corps: { pipeline: 'ubx' } });
+    eq([entretien.statut, entretien.corps.code], [401, 'session_required'], 'entretien : un mot de passe est demandé, même en local');
     await ouvrir('systeme.html#mots-de-passe', CARTE);
     eq(await $(CARTE + ' [data-rappel-mdp], #sm-dlg').count(), 0, 'aucun rappel dans Système');
     ok(!/ssh|admin/i.test(await texte(CARTE)), 'aucune ligne SSH ni mot de passe d’origine');

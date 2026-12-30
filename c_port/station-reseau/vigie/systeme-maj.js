@@ -71,7 +71,7 @@
       osListe: function (d) { return "Liste des paquets du " + d + "."; }, osAbsent: "Service système absent : relancez install.sh pour l'installer ; sinon, sur la machine : sudo apt update && sudo apt full-upgrade.",
       actualiser: "Actualiser la liste", mettreOs: "Mettre à jour le système", osEnCours: function (p, a, s) { return Math.round(p) + " % · " + (a === "upgrade" ? "mise à jour du système" : "actualisation de la liste") + (s ? " · " + s : ""); },
       osFait: function (a, d, r) { return (a === "upgrade" ? "Système mis à jour" : "Liste des paquets actualisée") + " le " + d + "." + (r ? " Redémarrez la machine pour en profiter (Arrêt et redémarrage)." : ""); },
-      osEchec: function (s, d) { return "Échec (" + s + ") le " + d + ". La Station continue ; réessayez plus tard."; },
+      osEchec: function (s, d) { if (s === "place") { return "Pas assez de place le " + d + " : rien n'a été mis à jour. Il doit rester 300 Mo après la mise à jour. Libérez de la place, puis réessayez."; } return "Échec (" + s + ") le " + d + ". La Station continue ; réessayez plus tard."; },
       osConfirm: { refresh: ["Actualiser la liste des paquets ?", "La Station continue de diffuser pendant ce temps."],
         upgrade: ["Mettre à jour le système d'exploitation ?", "De quelques minutes à une demi-heure ; ne coupez pas l'alimentation pendant ce temps. La Station continue de diffuser."] },
       osLance: "Demande envoyée", osProg: "Avancement de la mise à jour du système", nonDispo: "non disponible"
@@ -131,7 +131,7 @@
       osListe: function (d) { return "Package list of " + d + "."; }, osAbsent: "System service missing: run install.sh again to install it; otherwise, on the machine: sudo apt update && sudo apt full-upgrade.",
       actualiser: "Refresh the list", mettreOs: "Update the system", osEnCours: function (p, a, s) { return Math.round(p) + " % · " + (a === "upgrade" ? "system update" : "list refresh") + (s ? " · " + s : ""); },
       osFait: function (a, d, r) { return (a === "upgrade" ? "System updated" : "Package list refreshed") + " on " + d + "." + (r ? " Restart the machine to use it (Shutdown and restart)." : ""); },
-      osEchec: function (s, d) { return "Failed (" + s + ") on " + d + ". The Station goes on; try again later."; },
+      osEchec: function (s, d) { if (s === "place") { return "Not enough space on " + d + ": nothing was updated. 300 MB must remain after the update. Free up space, then try again."; } return "Failed (" + s + ") on " + d + ". The Station goes on; try again later."; },
       osConfirm: { refresh: ["Refresh the package list?", "The Station keeps broadcasting meanwhile."],
         upgrade: ["Update the operating system?", "From a few minutes to half an hour; do not cut the power meanwhile. The Station keeps broadcasting."] },
       osLance: "Request sent", osProg: "System update progress", nonDispo: "not available"
@@ -336,19 +336,24 @@
         if (!m || m.size > MANIFESTE_MAX) { st.textContent = t.manqueManifeste; return; }
         Vigie.confirmer(main, t.fichierQ, t.fichierX(f.name, m.name), t.envoyer, function () {
           env.disabled = true;
-          st.textContent = t.envoi(f.name, S.taille(f.size, lg));
-          Promise.all([m.arrayBuffer(), f.arrayBuffer()]).then(function (b) {
-            return fetch("/api/update/upload?sha256=" + encodeURIComponent(sha), { method: "POST", credentials: "same-origin",
-              headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] });
-          }).then(function (r) {
-            return r.json().catch(function () { return {}; }).then(function (j) {
-              if (!r.ok) { throw new Error(j.error || (r.status === 413 ? t.tropGros : "HTTP " + r.status)); }
-              S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
-            });
+          // La session d'abord : un gros fichier n'est reçu que d'un appareil connecté.
+          Vigie.session().then(function (ok) {
+            if (!ok) { env.disabled = false; return null; }
+            st.textContent = t.envoi(f.name, S.taille(f.size, lg));
+            return Promise.all([m.arrayBuffer(), f.arrayBuffer()]).then(envoyer);
           }).catch(function (e) {
             S.ouvrir(o, S.resultatHtml("err", t.refus, S.message(e), S.fermerBtn(lg, true)));
           });
         });
+        function envoyer(b) {
+          return fetch("/api/update/upload?sha256=" + encodeURIComponent(sha), { method: "POST", credentials: "same-origin",
+            headers: { "content-type": "application/octet-stream", "x-update-manifest": b64(b[0]) }, body: b[1] }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (j) {
+              if (!r.ok) { throw new Error(j.error || (r.status === 413 ? t.tropGros : "HTTP " + r.status)); }
+              S.ouvrir(o, S.resultatHtml("ok", t.installee, t.installeeTexte((j.installed && j.installed.version) || "?"), S.fermerBtn(lg, true)));
+            });
+          });
+        }
       });
     }
     main.querySelectorAll("[data-os]").forEach(function (b) {

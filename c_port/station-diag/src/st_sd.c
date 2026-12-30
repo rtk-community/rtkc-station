@@ -13,6 +13,7 @@
 #include "station/st_monitor_run.h"
 #include "station/st_shared.h"
 #include "station/st_pilier.h"
+#include "station/st_secours.h"
 #include "station/st_settings.h"
 #include "station/st_reports.h"
 #include "station/st_system.h"
@@ -520,6 +521,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
                            .receiver_offset_m = p->obs.receiver_offset_m,
                            .has_auto = p->has_autonomous,
                            .autonomous = p->autonomous_position};
+        if (s->pilier) c->ecart = st_pilier_ecart(s->pilier, p->id, now, c->ecart_enu, &c->ecart_ref);
         if (inp && inp->has_last_frame_ms) {
             c->has_age = true;
             c->last_frame_age_s = (double)(now - inp->last_frame_ms) / 1000.0;
@@ -558,6 +560,15 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
     }
     o->chains = cs;
     o->n_chains = cs ? np : 0;
+    st_place_etat *place = s->shared && st_shared_place(s->shared) ? keep(k, calloc(1, sizeof *place)) : nullptr;
+    if (place) st_place_lire(st_shared_place(s->shared), place);
+    if (place && place->connu && place->niveau != ST_PLACE_BIEN) o->place = place;
+    st_secours_cond sc[2];
+    for (size_t j = 0, n = st_secours_conditions(sc); j < n; j++) {
+        if (strcmp(sc[j].key, "config") != 0) continue;
+        o->config = keep(k, st_strdup(sc[j].message));
+        o->config_niveau = sc[j].level;
+    }
     /* Première liaison au hub (`shared.hub.first()`) : reliée si son état est `ok`, contexte du
      * réseau lu comme `FleetContext` (refusé : aucun), verdict du contrôle de position. Liaison
      * pas encore en marche : configurée, pas reliée. */

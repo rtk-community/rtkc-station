@@ -57,7 +57,7 @@
       lectureQ: "Ouvrir la lecture au réseau local ?", lectureOui: "Autoriser la lecture",
       lecture: "Lecture des pages réservée aux personnes connectées",
       lectureAvant: "Choisissez d’abord un mot de passe dans Système › Machine.",
-      lectureTxt: "Par défaut, tout le réseau local peut modifier les réglages et télécharger les sauvegardes. Avant tout accès par Docker ou un relais qui masque l’adresse du visiteur, exigez le mot de passe en local dans Système › Machine.",
+      lectureTxt: "Une fois le mot de passe choisi, le réseau local peut encore regarder les pages, sans les mots de passe ni les adresses privées ; tout changement demande de se connecter. Avant tout accès par Docker ou un relais qui masque l’adresse du visiteur, exigez aussi le mot de passe en local dans Système › Machine.",
       copies: "Copies de station.toml", copiesMeta: function (n) { return n + " copie(s)"; }, comparer: "Comparer", revenir: "Revenir à cette copie", aucuneCopie: "Aucune copie : chaque changement en garde une.",
       diff: function (n) { return "Différences avec « " + n + " » (− dans la copie, + aujourd'hui) :"; }, confirmer: function (x) { return "Confirmer : " + x + " ?"; }
     },
@@ -100,7 +100,7 @@
       lectureQ: "Allow the local network to read these pages?", lectureOui: "Allow access",
       lecture: "Pages readable by signed-in people only",
       lectureAvant: "Choose a password first in System › Machine.",
-      lectureTxt: "By default, anyone on the local network can change settings and download backups. Before allowing access through Docker or a proxy that hides the visitor’s address, require a local password in System › Machine.",
+      lectureTxt: "Once a password is chosen, the local network can still view the pages, without passwords or private addresses; any change requires signing in. Before allowing access through Docker or a proxy that hides the visitor’s address, also require a local password in System › Machine.",
       copies: "Copies of station.toml", copiesMeta: function (n) { return n + " cop(ies)"; }, comparer: "Compare", revenir: "Go back to this copy", aucuneCopie: "No copy: each change keeps one.",
       diff: function (n) { return "Differences with “" + n + "” (− in the copy, + today):"; }, confirmer: function (x) { return "Confirm: " + x + "?"; }
     }
@@ -111,6 +111,10 @@
   // les jetons et le mot de passe restent des propriétés des champs, jamais des attributs du balisage.
   var saisieCanaux = {};
 
+  // Adresse ou identifiant masqué sans session : champ vide, dont l'indication dit qu'il est gardé.
+  function masque(c, k, t) { return c[k + "_masked"] ? ' placeholder="' + esc(t.garde) + '"' : ""; }
+  var MASQUES = ["ntfy", "webhook", "telegram_chat_id", "email_to", "email_user", "email_from"];
+  var touches = {}; // champs masqués de la carte « Alertes » modifiés, même pour les vider
   function canaux(d) { return (d.page.set.notify && d.page.set.notify.channels) || {}; }
   function liaisons(d) { return (d.page.rg && d.page.rg.pairing && d.page.rg.pairing.hubs) || []; }
 
@@ -140,8 +144,8 @@
         '<div style="margin-top:14px"><a href="reglages-appairage.html" style="display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;font:600 14px \'IBM Plex Sans\',sans-serif;color:var(--ink);border:1px solid var(--line)">' +
         VR.ico("hub", 16, "currentColor", 2) + esc(t.appairage) + "</a></div>") +
       VR.card("c12", VR.panelHead("bell", t.alertes) + '<div class="fg fg2">' +
-        ch("n:ntfy", c.ntfy || "", { label: t.ntfy }) +
-        ch("n:email_to", c.email_to || "", { label: t.courriel }) +
+        ch("n:ntfy", c.ntfy || "", { label: t.ntfy, attrs: masque(c, "ntfy", t) }) +
+        ch("n:email_to", c.email_to || "", { label: t.courriel, attrs: masque(c, "email_to", t) }) +
         ch("n:min_level", c.min_level || "warning", { label: t.niveau, ctl: "select", options: [["info", t.nTout], ["warning", t.nAlertes], ["critical", t.nPannes]] }) +
         ch("n:quiet_s", c.quiet_s === undefined || c.quiet_s === null ? 300 : c.quiet_s, { label: t.silence, attrs: ' inputmode="numeric"' }) + "</div>" +
         pied("alertes", t.ensemble + " " + t.redemarre, VR.btn(t.enregistrer, "check", "pri", ' data-ra="alertes"') + VR.btn(t.essai, "bell", "sec", ' data-ra="essai"'))) +
@@ -208,11 +212,11 @@
     // autres canaux d'alerte
     var mdp = function (key, label, has) { return VR.fd({ label: label, type: "password", value: "", attrs: ' data-f="' + key + '" autocomplete="off"' + (has ? ' placeholder="' + esc(t.garde) + '"' : "") }); };
     h += VR.formulaire({ titre: t.canaux, icone: "bell", note: t.canauxNote + " " + t.ensemble + " " + t.redemarre, attrs: ' data-form="canaux"', champs:
-      mdp("ntfy_token", t.ntfyTok, c.ntfy_token) + f("webhook", t.webhook, c.webhook) + mdp("webhook_token", t.webhookTok, c.webhook_token) +
-      f("telegram_chat_id", t.tgId, c.telegram_chat_id, c.telegram_chat_id_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
+      mdp("ntfy_token", t.ntfyTok, c.ntfy_token) + f("webhook", t.webhook, c.webhook, masque(c, "webhook", t)) + mdp("webhook_token", t.webhookTok, c.webhook_token) +
+      f("telegram_chat_id", t.tgId, c.telegram_chat_id, masque(c, "telegram_chat_id", t)) +
       mdp("telegram_token", t.tgTok, c.telegram_token) + f("email_smtp", t.smtp, c.email_smtp) +
-      f("email_user", t.smtpUser, c.email_user, c.email_user_masked ? ' placeholder="' + esc(t.garde) + '"' : "") +
-      mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from),
+      f("email_user", t.smtpUser, c.email_user, masque(c, "email_user", t)) +
+      mdp("email_password", t.smtpMdp, c.email_password) + f("email_from", t.exp, c.email_from, masque(c, "email_from", t)),
       html: VR.swRow(t.resolu, "", VR.sw(c.resolved !== false, t.resolu, ' data-f="resolved"')) + VR.zoneMessage("canaux"),
       boutons: VR.btn(t.canauxEnr, "check", "pri", ' data-ra="canaux"') + (set.notify && set.notify.channels ? VR.btn(t.canauxRetirer, "x", "sec", ' data-ra="canauxRetirer"') : "") });
     // lecture protégée
@@ -356,26 +360,30 @@
       }
       // Un champ masqué est vide à l'affichage. Le vider après saisie
       // retire le compte, sans changer l'autre canal.
-      function intact(k) { return !saisi || !Object.prototype.hasOwnProperty.call(saisieCanaux, k); }
-      if (c.email_user_masked && intact("email_user") && ch.email_to) { ch.keep_email_user = true; }
-      if (c.telegram_chat_id_masked && intact("telegram_chat_id")) { ch.keep_telegram_chat_id = true; }
+      function intact(k) { return !saisi || !(touches[k] || Object.prototype.hasOwnProperty.call(saisieCanaux, k)); }
+      MASQUES.forEach(function (k) {
+        if (c[k + "_masked"] && intact(k) && !(/^email_(user|from)$/.test(k) && !ch.email_to && !ch.keep_email_to)) { ch["keep_" + k] = true; }
+      });
       return ch;
     };
+    main.querySelectorAll('[data-k="n:ntfy"], [data-k="n:email_to"]').forEach(function (el) {
+      el.addEventListener("input", function () { touches[el.getAttribute("data-k").slice(2)] = true; });
+    });
     var alertesChangees = function () { return JSON.stringify(notif(true)) !== JSON.stringify(notif(false)); };
-    var oublierAlertes = function () { VR.oublier("n:"); saisieCanaux = {}; };
+    var oublierAlertes = function () { VR.oublier("n:"); saisieCanaux = {}; touches = {}; };
     var enregistrerAlertes = function (carte) {
       if (envoi) { return; }
       var oa = VR.pour(o, carte), ch = notif(true);
       if (!alertesChangees()) { oublierAlertes(); VR.annoncer(oa, t.rien, "ok"); return; }
       if (ch.quiet_s === null) { VR.annoncer(oa, t.silenceFaux, "err"); return; }
-      if (!ch.ntfy && !ch.email_to && !ch.webhook && !ch.telegram_chat_id && !ch.keep_telegram_chat_id) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
+      if (!["ntfy", "email_to", "webhook", "telegram_chat_id"].some(function (k) { return ch[k] || ch["keep_" + k]; })) { VR.annoncer(oa, t.aucunCanal, "err"); return; }
       var soumis = Object.assign({}, VR.brouillon), soumisC = Object.assign({}, saisieCanaux);
       envoyer(function () {
         return VR.appliquer(oa, lg, [ch], function () {
           var c = Object.assign({}, canaux(d));
           Object.keys(ch).forEach(function (k) { if (/_token$|_password$/.test(k)) { c[k] = true; } else if (k !== "op") { c[k] = ch[k]; } });
-          c.email_user_masked = !!ch.keep_email_user;
-          c.telegram_chat_id_masked = !!ch.keep_telegram_chat_id;
+          MASQUES.forEach(function (k) { c[k + "_masked"] = !!ch["keep_" + k]; });
+          touches = {};
           set.notify = Object.assign({}, set.notify, { channels: c });
           Object.keys(soumisC).forEach(function (k) { if (saisieCanaux[k] === soumisC[k]) { delete saisieCanaux[k]; } });
           return VR.ranger(soumis, "n:") && !Object.keys(saisieCanaux).length;

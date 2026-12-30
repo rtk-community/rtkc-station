@@ -18,9 +18,10 @@
 // au changement de langue (menu « Affichage »), il passe dans l'autre bloc. Station injoignable
 // (aucune réponse, ou 502/503/504 sans réponse JSON de la Station) : les dernières valeurs restent,
 // dans la zone « dernières valeurs reçues » du dessin, et un nouvel essai part toutes les 2
-// secondes (dessin accueil-injoignable.html). Lecture protégée par mot de passe (401) : la page
-// Vigie de connexion (connexion.html?retour=<page>), qui le demande.
-/* global VIGIE_GABARITS, VIGIE_PAGES */
+// secondes (dessin accueil-injoignable.html). Lecture protégée par mot de passe (401) : à l'ouverture,
+// la page Vigie de connexion (connexion.html?retour=<page>) ; ensuite, la fenêtre du mot de passe
+// s'ouvre sur la page en place, sans rien perdre de ce qui y est saisi.
+/* global SM, VIGIE_GABARITS, VIGIE_PAGES */
 var Vigie = (function () {
   "use strict";
   var G = VIGIE_GABARITS;
@@ -50,6 +51,12 @@ var Vigie = (function () {
       connecte: "Connecté avec le mot de passe de la Station", pasConnecte: "Pas connecté",
       sortir: "Se déconnecter", entrer: "Se connecter", fermer: "Fermer", compte: "Compte",
       alertesInconnues: "Alertes : inconnues",
+      sansMdp: "Aucun mot de passe n'est choisi : toute personne de votre réseau peut changer les réglages.", choisirMdp: "Choisir le mot de passe",
+      preuveL: "Un mot de passe déjà enregistré dans cette station",
+      preuveX: "Cette station contient déjà des mots de passe. Pour confirmer qu'elle est à vous, retapez l'un d'eux, au choix : ",
+      preuveMachine: "Cette station contient déjà des mots de passe qui ne peuvent pas être retapés ici. Choisissez celui de la station sur la machine.",
+      preuves: { source: "source", caster: "caster", local_caster: "caster de la station", ntfy: "adresse ntfy", ntfy_token: "jeton ntfy", webhook: "adresse du webhook",
+        webhook_token: "jeton du webhook", telegram: "jeton du robot Telegram", email: "mot de passe du courriel", snmp: "communauté SNMP", hub: "jeton du hub", old: "mot de passe d'un ancien réglage" },
       alertesPourquoi: "Alertes inconnues : la Station n'a pas donné la liste de ses alertes (/api/agents sans réponse lisible)."
     },
     en: {
@@ -60,6 +67,12 @@ var Vigie = (function () {
       connecte: "Signed in with the Station password", pasConnecte: "Not signed in",
       sortir: "Sign out", entrer: "Sign in", fermer: "Close", compte: "Account",
       alertesInconnues: "Alerts: unknown",
+      sansMdp: "No password has been chosen: anyone on your network can change the settings.", choisirMdp: "Choose the password",
+      preuveL: "A password already saved in this station",
+      preuveX: "This station already holds passwords. To confirm that it is yours, retype any one of them: ",
+      preuveMachine: "This station already holds passwords that cannot be retyped here. Choose the station password on the machine.",
+      preuves: { source: "source", caster: "caster", local_caster: "station caster", ntfy: "ntfy address", ntfy_token: "ntfy token", webhook: "webhook address",
+        webhook_token: "webhook token", telegram: "Telegram bot token", email: "email password", snmp: "SNMP community", hub: "hub token", old: "password from an earlier setting" },
       alertesPourquoi: "Alerts unknown: the Station did not give its list of alerts (/api/agents without a readable answer)."
     }
   };
@@ -108,7 +121,56 @@ var Vigie = (function () {
   function Muet(statut) { this.statut = statut; }
   function relance() { return !!etat.redemarrage && Date.now() < etat.redemarrage.fin; }
 
+  // Geste protégé : la fenêtre du mot de passe (composants.js), chargée au premier besoin.
+  var composants = null;
+  function identifier(geste) {
+    if (typeof SM !== "undefined") { return SM.connexion("login", { geste: geste }); }
+    composants = composants || new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "composants.js";
+      s.onload = resolve;
+      s.onerror = function () { composants = null; s.remove(); reject(new Muet(0)); };
+      document.head.appendChild(s);
+    });
+    return composants.then(function () { return SM.connexion("login", { geste: geste }); });
+  }
+  // Vrai si cet appareil a une session, au besoin après la fenêtre du mot de passe.
+  function session() {
+    return api("/api/login").then(function (l) { return !!(l && l.has_session) || identifier(true); });
+  }
+
+  // Session terminée pendant que la page est ouverte. Fenêtre fermée sans se connecter : la page reste
+  // telle quelle, ses relectures attendent, et la fenêtre ne revient qu'au prochain bouton utilisé.
+  var renonce = false, lectures = [];
+  function plusTard(chemin, o) {
+    return new Promise(function (resolve) { lectures.push(function () { resolve(api(chemin, o)); }); });
+  }
+  document.addEventListener("vigie:connecte", function () {
+    var l = lectures;
+    lectures = []; renonce = false;
+    l.forEach(function (f) { f(); });
+  });
+  document.addEventListener("click", function (ev) {
+    if (renonce && ev.target.closest && ev.target.closest("button,a,[role=button],[role=switch]") && !ev.target.closest("#sm-connexion")) { renonce = false; }
+  }, true);
+  var SANS_SESSION = { session_required: true, login_required: true, login_setup_required: true };
   function api(chemin, o) {
+    return appeler(chemin, o).catch(function (e) {
+      if (!e || e.statut !== 401 || !SANS_SESSION[e.code]) { throw e; }
+      var lecture = !o || !o.methode || o.methode === "GET";
+      if (lecture && renonce) { return plusTard(chemin, o); }
+      return identifier(!lecture).then(function (ok) {
+        if (ok) { return appeler(chemin, o); }
+        renonce = true;
+        if (lecture) { return plusTard(chemin, o); }
+        e.message = langue() === "fr" ? "Rien n'a changé : cette action demande le mot de passe de la station." :
+          "Nothing has changed: this action requires the station password.";
+        e.renonce = true;
+        throw e;
+      });
+    });
+  }
+  function appeler(chemin, o) {
     o = o || {};
     var init = { method: o.methode || "GET", credentials: "same-origin", cache: "no-store", headers: { accept: "application/json" } };
     if (o.codeMaintenance && chemin.indexOf("/api/setup/receiver/") === 0) init.headers["X-Setup-Code"] = o.codeMaintenance;
@@ -118,14 +180,14 @@ var Vigie = (function () {
         var j = null;
         try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
         if ((r.status === 0 || r.status === 502 || r.status === 503 || r.status === 504) && !(j && typeof j.code === "string")) { throw new Muet(r.status); }
-        // Lecture protégée (réglage [api] user) sans session : la page Vigie de connexion demande le
+        // Lecture protégée sans session, rien d'affiché encore : la page Vigie de connexion demande le
         // mot de passe, puis ramène à cette page.
-        if (r.status === 401 && (!o.methode || o.methode === "GET")) {
+        if (r.status === 401 && !etat.donnees && (!o.methode || o.methode === "GET")) {
           location.assign(connexion());
           return new Promise(function () { /* la page s'en va */ });
         }
         if (!r.ok) {
-          var err = new Error((j && j.error) || ("HTTP " + r.status));
+          var err = new Error(j && j.code === "disk_silent" && langue() === "en" ? "the recordings disk has stopped responding" + (/suppression/.test(j.error) ? ": the requested deletion may still take place once it is back" : "") : (j && j.error) || ("HTTP " + r.status));
           err.statut = r.status; err.code = j && j.code; err.corps = j;
           throw err;
         }
@@ -149,6 +211,24 @@ var Vigie = (function () {
   function physiques(d) {
     return chaines(d).filter(function (p) { return !p.derived; });
   }
+  // Place des enregistrements (classes « place.… » de st_agents.c) : seuls constats que la Station donne en français et que la
+  // page traduit, d'après leur classe.
+  var PLACE_EN = {
+    "pilier.ecart": ["The measured position is drifting from the declared position", "Broadcasting continues.", "Check the antenna mount, then the declared position"],
+    "pilier.saut": ["The antenna has moved suddenly", "Broadcasting continues with the declared position.", "Check the antenna mount, then the declared position"],
+    "config.refusee": ["Settings refused", "The Station is not running with station.toml.", "See the box at the top of the page"],
+    "place.pause": ["Recordings paused: disk almost full", "Streaming continues. The recordings will resume on their own when there is space again."],
+    "place.absent": ["Recordings paused: disk missing", "Streaming continues, and nothing is written in its place. Reconnect the disk."],
+    "place.muet": ["Recordings disk not responding", "Broadcasting continues, and the measurements are waiting in memory. If the disk stays away for long, the newest measurements will be lost. Check the disk and its cable."],
+    "place.bientot_pause": ["Recordings will pause soon", "The recordings disk is filling up. No day is deleted to make room. Free up space."],
+    "place.bientot_efface": ["Oldest days will be deleted soon", "The recordings disk is filling up. Copy what you want to keep."],
+    "place.efface": ["Oldest days deleted", "The recordings disk is almost full: the oldest days are being deleted, as you chose."],
+    "place.rempli": ["Recordings disk full", "Deleting the old days would not free enough space: the others are kept. Free up space."]
+  };
+  function constat(x) {
+    var t = x && langue() === "en" ? PLACE_EN[x["class"]] : null;
+    return t ? Object.assign({}, x, { title: t[0], cause: t[1], actions: [t[2] || "See System › Disks and data"] }) : x;
+  }
   // Alertes en cours : diagnostics des agents (rapprochés par le coordinateur) de niveau « warning »
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
   function alertes(d) {
@@ -156,7 +236,7 @@ var Vigie = (function () {
     var messages = ((d && d.status || {}).hub_notices || []).filter(function (x) {
       return (x.kind === "message" || x.kind === "advice") && (x.level === "critical" || x.level === "warning");
     }).map(function (x) { return { title: x.message, level: x.level, chains: [x.chain], actions: [], hubNotice: true }; });
-    return l.filter(function (x) { return !(x && x.level === "info"); }).concat(messages);
+    return l.filter(function (x) { return !(x && x.level === "info"); }).map(constat).concat(messages);
   }
   function critique(a) { return a.level === "critical" || a.level === "error"; }
   // liste des alertes lue ou non. Illisible (/api/agents en erreur) : aucune pastille, et un titre
@@ -282,7 +362,7 @@ var Vigie = (function () {
           ["systeme-sauvegardes.html#creer", fr ? "Préparer une sauvegarde" : "Prepare a backup"],
           ["systeme-sauvegardes.html#comparer", fr ? "Comparer et télécharger une copie" : "Compare and download a copy"],
           ["systeme-sauvegardes.html#chiffree", fr ? "Restaurer hors Station" : "Restore off station"],
-          ["systeme-disques.html#ssd", fr ? "Destinations de transfert SSD" : "SSD transfer targets"],
+          ["systeme-disques.html#ssd", fr ? "Enregistrer sur un autre disque (SSD, USB)" : "Record on another disk (SSD, USB)"],
           ["systeme-disques.html#place", fr ? "Faire de la place" : "Free up space"]);
       } else if (page === "accueil.html") {
         items.push(["etat-liaisons.html#echanges", fr ? "Échanges avec le hub" : "Hub exchanges"]);
@@ -398,8 +478,131 @@ var Vigie = (function () {
     for (var i = 0; i < b.length; i++) { if (!b[i].hidden) { return b[i]; } }
     return null;
   }
+  // ---- Configuration refusée ou page ouverte ailleurs (/api/status, « rescue ») : dit en tête de chaque
+  // page, avec les copies à remettre pour une personne autorisée.
+  var SECOURS = {
+    fr: { aria: "Réglages à réparer", bonne: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". La diffusion continue."; },
+      position: "Attention : la position de l'antenne ne se lit pas dans le fichier refusé. La Station diffuse celle de cette ancienne configuration. Si l'antenne a bougé, réparez les réglages avant de vous servir des corrections.",
+      autres: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". Les récepteurs qui ne sont pas en quarantaine continuent de diffuser."; },
+      aucun: function (q) { return "La Station tourne avec sa dernière configuration bonne, du " + q + ". Aucun récepteur ne diffuse."; }, voir: "Connectez-vous pour voir les positions et confirmer.",
+      quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " sont" : " est") + " en quarantaine : aucune correction ne sort."; }, cause: "Cause : ",
+      qPosition: function (m) { return "Le fichier refusé donne une autre position, à " + m + " de celle qui était diffusée."; }, qAntenne: "Le fichier refusé donne une autre antenne ou une autre hauteur d'antenne.",
+      qAvant: "Position diffusée avant", qFichier: "Position dans le fichier refusé", qHauteur: "hauteur d'antenne", qSuite: "Sa diffusion reprend quand le fichier est corrigé et accepté. Si l'antenne n'a pas bougé, confirmez l'ancienne position.",
+      verifier: "La diffusion reprend avec la position de cette copie : vérifiez que l'antenne y est bien.",
+      garder: "Garder l'ancienne position", garderQ: "L'antenne n'a pas bougé ?", garderDetail: function (n) { return n + " diffuse de nouveau avec l'ancienne position, et la Station redémarre. Si l'antenne a bougé, toutes les corrections seront fausses."; }, garderEchec: "La confirmation n'a pas été enregistrée.",
+      reparation: "Aucune configuration utilisable. Rien n'est diffusé tant que les réglages ne sont pas réparés.",
+      raisons: { syntaxe: "écriture incorrecte", reglage: "réglage inconnu ou valeur inattendue", valeurs: "réglages refusés", illisible: "fichier illisible (droits, lien ou carte abîmée)", absent: "fichier absent" },
+      titre: function (f, l) { return f + (l ? ", ligne " + l : ""); },
+      faire: "Remettez une copie ci-dessous, ou corrigez le fichier : la Station le relit toutes les 30 secondes. Le fichier refusé est gardé à côté.",
+      derniere: "Dernière configuration bonne", copie: "Copie", du: " du ", recepteurs: function (n) { return n + (n > 1 ? " récepteurs" : " récepteur"); },
+      remettre: "Remettre", question: "Remettre cette configuration ?", detail: function (q) { return "La configuration du " + q + " remplace le fichier refusé, puis la Station redémarre."; },
+      aucune: "Aucune copie utilisable n'est gardée. Corrigez le fichier sur la machine, ou restaurez une sauvegarde.", connexion: "Se connecter pour réparer",
+      page: function (a, o, c) { return "La page ne peut pas s'ouvrir sur " + a + " (" + c + "). Elle est ouverte sur " + o + " en attendant et la diffusion continue. Libérez ce port ou changez l'adresse de la page."; },
+      causes: { port_pris: "un autre programme utilise déjà ce port", adresse_absente: "cette adresse n'existe pas sur la machine", autre: "raison dans le journal de la Station" },
+      echec: "La configuration n'a pas été remise." },
+    en: { aria: "Settings to repair", bonne: function (q) { return "The Station is running with its last good configuration, from " + q + ". Broadcasting continues."; },
+      position: "Warning: the antenna position cannot be read in the refused file. The Station is broadcasting the one from this previous configuration. If the antenna has moved, repair the settings before using the corrections.",
+      autres: function (q) { return "The Station is running with its last good configuration, from " + q + ". Receivers that are not in quarantine keep broadcasting."; },
+      aucun: function (q) { return "The Station is running with its last good configuration, from " + q + ". No receiver is broadcasting."; }, voir: "Sign in to see the positions and confirm.",
+      quarantaine: function (l) { return l.join(", ") + (l.length > 1 ? " are" : " is") + " in quarantine: no corrections are sent."; }, cause: "Cause: ",
+      qPosition: function (m) { return "The refused file gives another position, " + m + " away from the one that was broadcast."; }, qAntenne: "The refused file gives another antenna or another antenna height.",
+      qAvant: "Position broadcast before", qFichier: "Position in the refused file", qHauteur: "antenna height", qSuite: "Broadcasting resumes once the file is corrected and accepted. If the antenna has not moved, confirm the previous position.",
+      verifier: "Broadcasting resumes with the position in this copy: check that the antenna is really there.",
+      garder: "Keep the previous position", garderQ: "The antenna has not moved?", garderDetail: function (n) { return n + " broadcasts again with the previous position, and the Station restarts. If the antenna has moved, all corrections will be wrong."; }, garderEchec: "The confirmation was not saved.",
+      reparation: "No usable configuration. Nothing is broadcast until the settings are repaired.",
+      raisons: { syntaxe: "incorrect syntax", reglage: "unknown setting or unexpected value", valeurs: "settings refused", illisible: "unreadable file (permissions, link or damaged card)", absent: "missing file" },
+      titre: function (f, l) { return f + (l ? ", line " + l : ""); },
+      faire: "Put back a copy below, or correct the file: the Station reads it again every 30 seconds. The refused file is kept next to it.",
+      derniere: "Last good configuration", copie: "Copy", du: " from ", recepteurs: function (n) { return n + (n === 1 ? " receiver" : " receivers"); },
+      remettre: "Put back", question: "Put this configuration back?", detail: function (q) { return "The configuration from " + q + " replaces the refused file, then the Station restarts."; },
+      aucune: "No usable copy is kept. Correct the file on the machine, or restore a backup.", connexion: "Sign in to repair",
+      page: function (a, o, c) { return "The page cannot open on " + a + " (" + c + "). Meanwhile it is open on " + o + " and broadcasting continues. Free that port or change the page address."; },
+      causes: { port_pris: "another program already uses this port", adresse_absente: "this address does not exist on the machine", autre: "reason in the Station log" },
+      echec: "The configuration was not put back." }
+  };
+  function quand(iso, lg) {
+    var t = Date.parse(iso);
+    return isNaN(t) ? "—" : new Date(t).toLocaleString(lg === "en" ? "en-GB" : "fr-FR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  // Chaîne qui ne diffuse plus : l'ancienne et la nouvelle position, la raison, et la confirmation de l'ancienne.
+  function lieu(o, t, lg) {
+    if (!o || typeof o !== "object") { return "—"; }
+    var l = Array.isArray(o.llh) ? o.llh : null, x = [];
+    if (l) { x.push(nombre(l[0], lg, 8) + "°, " + nombre(l[1], lg, 8) + "°, " + nombre(l[2], lg, 3) + " m"); }
+    if (o.antenna) { x.push(o.antenna); }
+    if (typeof o.antenna_height_m === "number") { x.push(t.qHauteur + " " + nombre(o.antenna_height_m, lg, 3) + " m"); }
+    return x.length ? x.join(" · ") : "—";
+  }
+  function nomDe(y) {
+    var c = chaines(etat.donnees).filter(function (z) { return z.id === y.pipeline; })[0];
+    return (c && c.label) || y.pipeline;
+  }
+  function quarantaine(y, st, t, lg, style, plusieurs) {
+    if (!y.old) { return ""; } // lecture protégée : les positions demandent une connexion
+    var nom = nomDe(y), m = y.distance_m;
+    var ligne = function (q, o) { return '<div><dt style="font-size:13px;color:var(--ink2)">' + esc(q) + '</dt><dd style="margin:0;font-size:14px;line-height:1.55">' + esc(lieu(o, t, lg)) + "</dd></div>"; };
+    return '<div data-quarantaine="' + esc(y.pipeline) + '" style="display:flex;flex-direction:column;gap:8px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--err) 40%,transparent)">' +
+      (plusieurs ? '<h3 style="margin:0;font-size:15px">' + esc(nom) + "</h3>" : "") + '<p style="margin:0;font-size:14px;line-height:1.55">' +
+      esc(typeof m === "number" && m > 0.01 ? t.qPosition(m < 1000 ? nombre(m, lg, 2) + " m" : nombre(m / 1000, lg, 1) + " km") : t.qAntenne) + "</p>" +
+      '<dl style="margin:0;display:flex;flex-direction:column;gap:6px">' + ligne(t.qAvant, y.old) + ligne(t.qFichier, y["new"]) + "</dl>" +
+      '<p style="margin:0;font-size:14px;line-height:1.55">' + esc(t.qSuite) + "</p>" + (st.logged_in ? '<div><button type="button" style="' + style + '" data-garder="' + esc(y.pipeline) +
+      '" data-nom="' + esc(nom) + '">' + esc(t.garder) + '</button></div><p role="alert" data-garder-echec style="margin:0;font-size:14px" hidden></p>' : "") + "</div>";
+  }
+  function secours(lg) {
+    var st = (etat.donnees && etat.donnees.status) || {}, x = st.rescue, t = SECOURS[lg], h = "";
+    if (!x || typeof x !== "object") { return ""; }
+    var p = function (s, id) { return '<p style="margin:0;font-size:14px;line-height:1.55"' + (id ? " " + id : "") + ">" + esc(s) + "</p>"; };
+    var c = x.config, b = "min-height:44px;padding:0 18px;border-radius:10px;font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
+    if (c) {
+      // Une chaîne en quarantaine passe en titre ; le fichier refusé vient dessous, comme cause.
+      var q = Array.isArray(c.quarantine) ? c.quarantine : [], refus = t.titre(c.file || "station.toml", c.line) + (lg === "fr" ? " : " : ": ") +
+        (t.raisons[c.reason] || t.raisons.valeurs) + (c.key ? " (" + c.key + ")" : "");
+      var toutes = (st.pipelines || []).every(function (z) { return q.some(function (y) { return y.pipeline === z.id; }); });
+      h += '<h2 style="margin:0;font-size:17px">' + esc(q.length ? t.quarantaine(q.map(nomDe)) : refus) + "</h2>" + (q.length ? p(t.cause + refus) : "") +
+        (c.detail ? p(c.detail) : "") + p(c.mode !== "derniere_bonne" ? t.reparation : (!q.length ? t.bonne : toutes ? t.aucun : t.autres)(quand(c.date_utc, lg))) + (q.length && !st.logged_in ? p(t.voir) : "") +
+        q.map(function (y) { return quarantaine(y, st, t, lg, b, q.length > 1); }).join("") + (c.position_unread === true ? p(t.position) : "");
+      var l = Array.isArray(c.copies) ? c.copies : [];
+      if (!st.logged_in) { h += '<div><a href="' + esc(connexion()) + '">' + esc(t.connexion) + "</a></div>"; }
+      else if (!l.length) { h += p(t.aucune); }
+      else {
+        h += p(t.faire) + '<ul style="list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px">' + l.map(function (y) {
+          var nom = (y.name === "derniere-bonne" ? t.derniere : t.copie) + t.du + quand(y.date_utc, lg);
+          return '<li style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px"><span>' + esc(nom + " · " + t.recepteurs(y.pipelines)) +
+            '</span><button type="button" style="' + b + '" data-remettre="' + esc(y.name) + '" data-date="' + esc(y.date_utc) + '" aria-label="' + esc(t.remettre + " : " + nom) + '">' + esc(t.remettre) + "</button></li>";
+        }).join("") + "</ul>" + '<p role="alert" data-remettre-echec style="margin:0;font-size:14px" hidden></p>';
+      }
+    }
+    if (x.page && x.page.open) { h += p(t.page(x.page.asked, x.page.open, t.causes[x.page.cause] || t.causes.autre), "data-page-ailleurs"); }
+    return h && '<section data-secours aria-label="' + esc(t.aria) + '" style="display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding:18px;border-radius:12px;overflow-wrap:anywhere;' +
+      'background:color-mix(in srgb,var(--err) 8%,transparent);border:1px solid color-mix(in srgb,var(--err) 40%,transparent)">' + h + "</section>\n";
+  }
+  function brancherSecours(main, lg) {
+    main.querySelectorAll("[data-garder]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = SECOURS[lg];
+        confirmer(main, t.garderQ, t.garderDetail(b.getAttribute("data-nom")), t.garder, function () {
+          api("/api/rescue/position", { methode: "POST", corps: { pipeline: b.getAttribute("data-garder") } }).then(function () { charger(); }, function (e) {
+            var m = b.parentNode.nextElementSibling;
+            if (m) { m.hidden = false; m.textContent = t.garderEchec + (e && e.message ? " " + e.message : ""); }
+          });
+        });
+      });
+    });
+    main.querySelectorAll("[data-remettre]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var t = SECOURS[lg];
+        confirmer(main, t.question, t.detail(quand(b.getAttribute("data-date"), lg)) + (main.querySelector("[data-quarantaine]") ? " " + t.verifier : ""), t.remettre, function () {
+          api("/api/rescue", { methode: "POST", corps: { copy: b.getAttribute("data-remettre") } }).then(function () { charger(); }, function (e) {
+            var m = main.querySelector("[data-remettre-echec]");
+            if (m) { m.hidden = false; m.textContent = t.echec + (e && e.message ? " " + e.message : ""); }
+          });
+        });
+      });
+    });
+  }
+
   var outils = { esc: esc, nombre: nombre, api: api, langue: langue, horloge: horloge, heureMinute: heureMinute,
-    heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes,
+    heureSeconde: heureSeconde, adresse: adresse, connexion: connexion, chaines: chaines, alertes: alertes, constat: constat,
     critique: critique, alertesConnues: alertesConnues, muet: function () { return etat.muet; }, relance: relance, recu: function () { return etat.recu; },
     rafraichir: function () { return charger(); }, rendre: function () { rendre(); } };
 
@@ -413,6 +616,26 @@ var Vigie = (function () {
   // que les icônes) ne sont redessinés par les relectures périodiques qu'au plus une fois par minute ;
   // un rendu demandé (clic, choix du récepteur, langue) les redessine tout de suite. Seul le premier
   // rendu, et celui d'un bloc de langue qui devient visible, écrit tout.
+  // Rappel de toutes les pages tant qu'aucun mot de passe n'est choisi.
+  function sansMotDePasse(lg) {
+    if (!(etat.donnees.status || {}).password_missing) { return ""; }
+    return '<p class="wrap sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
+  }
+  // Premier mot de passe d'une Station qui a déjà des secrets : `l`, réponse de GET /api/login. Rend null, ou
+  // {texte, saisie} : ceux qu'on peut retaper, et s'il y en a.
+  function preuves(l, lg) {
+    var p = l && Array.isArray(l.setup_proof) ? l.setup_proof : [], x = TXT[lg];
+    if (!p.length) { return null; }
+    var noms = [];
+    p.forEach(function (s) {
+      var n = s.typeable && x.preuves[s.kind];
+      if (!n) { return; }
+      n += s.host ? " " + s.host : "";
+      n += s.mountpoint ? " (" + s.mountpoint + ")" : "";
+      if (noms.indexOf(n) === -1) { noms.push(n); }
+    });
+    return { saisie: noms.length > 0, texte: noms.length ? x.preuveX + noms.join(" ; ").replace(/ ; /g, lg === "fr" ? " ; " : "; ") + "." : x.preuveMachine };
+  }
   function rendre(periodique) {
     var d = etat.def, lg = langue(), vis = blocVisible();
     if (!d || !vis) { return; }
@@ -433,8 +656,8 @@ var Vigie = (function () {
           contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
         }
       }
-      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
-        '<main class="main wrap">\n' + contenu + "\n</main>";
+      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sansMotDePasse(lg) +
+        '<main class="main wrap">\n' + secours(lg) + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
       accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;
@@ -455,6 +678,7 @@ var Vigie = (function () {
     // avant les nouveaux, comme si la page était neuve (sinon un bouton gardé aurait deux écouteurs).
     brancherTout(vis, function () {
       brancher(vis, lg);
+      brancherSecours(vis.querySelector("main"), lg);
       if (typeof VigieVue !== "undefined") VigieVue.brancher(vis.querySelector("main"), outils);
       if (d.brancher && etat.donnees) { d.brancher(vis.querySelector("main"), etat.donnees, outils); }
     });
@@ -595,7 +819,7 @@ var Vigie = (function () {
   function compte(bouton, lg) {
     var vieux = document.getElementById("compte-panneau");
     if (vieux) { vieux.parentNode.remove(); bouton.setAttribute("aria-expanded", "false"); return; }
-    var x = TXT[lg], st = etat.donnees && etat.donnees.status, dedans = !!(st && st.logged_in);
+    var x = TXT[lg], st = etat.donnees && etat.donnees.status, dedans = !!(st && st.logged_in && (st.has_session !== false || st.password_missing || !st.login_configured));
     var b = "display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;" +
       "font:600 14px 'IBM Plex Sans',sans-serif;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line)";
     var div = document.createElement("div");
@@ -616,7 +840,9 @@ var Vigie = (function () {
     if (sortir) {
       sortir.addEventListener("click", function () {
         fetch("/api/logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" })
-          .finally(function () { charger(); });
+          .then(function () { return fetch("/api/status", { credentials: "same-origin", cache: "no-store" }); })
+          // Lecture protégée : rien de ce qui était affiché ne reste à l'écran.
+          .then(function (r) { if (r.status === 401) { location.reload(); } else { charger(); } }, function () { charger(); });
         fermer();
       });
     }
@@ -745,6 +971,6 @@ var Vigie = (function () {
     });
   }
 
-  return { page: page, api: api, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
+  return { page: page, api: api, session: session, preuves: preuves, preuveLibelle: function (lg) { return TXT[lg].preuveL; }, lireMotsDePasse: lireMotsDePasse, esc: esc, confirmer: confirmer, nombre: nombre, sortiesRtcm: sortiesRtcm, boutonFonctions: boutonFonctions, fonctions: fonctions,
     Muet: Muet, occupe: occupe, rendus: rendus, faite: function (n) { return !!FAITES[n]; } };
 })();

@@ -9,11 +9,14 @@
  * Le service (chargement par `mode::load`, API locale sur libevent) ; les arguments, les
  * commandes hors service et l'assistant de mise en route sont dans station-cli (st_cli_main). */
 #define _POSIX_C_SOURCE 200809L
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 #include <event2/event.h>
 
@@ -34,6 +37,8 @@
 #include "station/st_hub.h"
 #include "station/st_hub_run.h"
 #include "station/st_restauration.h"
+#include "station/st_rinex_run.h"
+#include "station/st_secours.h"
 #include "station/st_netc.h"
 #include "station/st_notify.h"
 #include "station/st_manualupd.h"
@@ -41,6 +46,7 @@
 #include "station/st_update.h"
 #include "station/st_rxjob.h"
 #include "station/st_system.h"
+#include "station/st_unique.h"
 #include "station/st_valid.h"
 #include "station/st_vigie.h"
 #include "../../station/src/st_util.h"
@@ -101,12 +107,36 @@ static bool input_resume(void *arg, const char *p, size_t i) { return st_chaines
 static size_t outputs_reconnect(void *arg) { return st_chaines_reconnect_now(arg); }
 /* Âge maximal des données des sorties réseau : réglage `age_max_s` de vigie.json (constat N1). */
 static uint64_t max_age_of(void *arg) { return st_api_max_age_ms(arg); }
+static st_place_reglage place_of(void *arg) { return st_api_place(arg); }
 static_assert(ST_VIGIE_AGE_MAX_DEFAUT * 1000u == ST_CHAINES_MAX_AGE_MS && ST_VIGIE_AGE_MAX_MIN * 1000u == ST_CHAINES_MAX_AGE_MIN_MS &&
                   ST_VIGIE_AGE_MAX_MAX * 1000u == ST_CHAINES_MAX_AGE_MAX_MS,
               "bornes de l'âge maximal : vigie.json et moteur des chaînes");
 static size_t records_push_retry(void *arg) { return st_chaines_push_retry_now(arg); }
 /* Vigie, groupe « état » : rovers des casters locaux (page État › Liaisons). */
 static size_t rovers_of(void *arg, st_chaines_rover_fn fn, void *fnarg) { return st_chaines_rovers(arg, fn, fnarg); }
+
+/* Enregistrement arrêté ou repris depuis la page : configuration en service et moteur des chaînes, puis
+ * empreinte attendue par la rotation de clé de chaque liaison. */
+typedef struct {
+    st_config *cfg;
+    st_chaines *chaines;
+    st_hub_link ***links;
+} recording_t;
+static bool recording_apply(void *arg, const char *pipeline, size_t idx, bool enabled)
+{
+    recording_t *r = arg;
+    st_output *o = nullptr;
+    for (size_t i = 0; i < r->cfg->n_pipelines && !o; i++)
+        if (!strcmp(r->cfg->pipelines[i].id, pipeline) && idx < r->cfg->pipelines[i].n_outputs)
+            o = &r->cfg->pipelines[i].outputs[idx];
+    if (!o) return false;
+    o->enabled = enabled;
+    if (!st_chaines_recording_apply(r->chaines, pipeline, idx)) return false;
+    char fp[65];
+    bool ok = st_config_fingerprint(r->cfg, fp);
+    for (size_t i = 0; ok && *r->links && i < r->cfg->n_hub; i++) st_hub_link_set_fingerprint((*r->links)[i], fp);
+    return true;
+}
 
 /* `lifecycle::exit(code, cause)` demandé par la liaison au hub, l'API ou la confirmation d'une
  * mise à jour manuelle : cause notée, fin de la boucle, code rendu par st_sd_exit_code. */
@@ -146,7 +176,50 @@ static sj *flux_report(void *arg, uint64_t hours)
     return st_fluxhist_report(arg, st_now_ms(), hours, signal_of, nullptr);
 }
 
-static int serve(const char *path)
+/* Une mise à jour attend sa confirmation (st_update.h). */
+static bool version_a_l_essai(const char *upd)
+{
+    sj *pend = nullptr, *rb = nullptr;
+    st_upd_start_state(upd, nullptr, &pend, &rb);
+    bool oui = pend != nullptr;
+    sj_free(pend);
+    sj_free(rb);
+    return oui;
+}
+
+/* station.toml corrigé à la main, ou refus qui tenait à l'heure : relance avec lui. */
+typedef struct {
+    const char *path, *upd;
+    restart_t *r;
+    struct event *ev;
+} reparation_t;
+
+static void relire_configuration(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    const reparation_t *p = arg;
+    if (st_secours_repare(p->path, p->upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE))
+        st_sd_exit(p->r->base, p->r->state_dir, ST_EXIT_RESTART, "station.toml de nouveau accepté");
+    else if (st_secours_position_change(p->path))
+        st_sd_exit(p->r->base, p->r->state_dir, ST_EXIT_RESTART, "station.toml refusé donne maintenant une autre position d'antenne");
+}
+
+static void garder_configuration(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_secours_retenir(((const reparation_t *)arg)->path);
+}
+
+static void garde_lisible(evutil_socket_t fd, short what, void *arg)
+{
+    (void)what;
+    (void)arg;
+    st_unique_repondre((int)fd);
+}
+
+static int servir(const char *path, int garde)
 {
     char *dir = nullptr;
     const char *slash = strrchr(path, '/');
@@ -161,23 +234,33 @@ static int serve(const char *path)
     if (g_master && (g_source == ST_PROV_NOM || g_source == ST_PROV_SERVICE))
         st_log("info", "station_core", "ancienne installation Master reconnue (%s) : réglages et fonctions gardés",
                st_prov_source_text(g_source));
-    st_valid v = st_mode_load(path, upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE /* provenance seulement */, &cfg, &e);
-    if (v != ST_VALID_OK) {
-        if (v == ST_VALID_TRANCHE2)
-            fprintf(stderr, "Error: validation de la section [hub] (historique de clés) pas encore portée en C\n");
-        else
-            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+    st_secours_mode secours;
+    bool pret = st_secours_charger(path, upd, g_master ? ST_MODE_PRO : ST_MODE_SIMPLE /* provenance seulement */, &cfg, &secours, &e);
+    if (secours != ST_SECOURS_NON) fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+    /* Une nouvelle version à l'essai qui refuse les réglages rend la main : le lanceur remet la précédente. */
+    if (!pret || (secours != ST_SECOURS_NON && version_a_l_essai(upd))) {
+        if (pret) st_config_free(&cfg);
+        st_secours_clear();
         ge_ds_free(&e);
         free(dir);
-        return v == ST_VALID_TRANCHE2 ? 2 : 1;
+        return 1;
     }
+    if (secours == ST_SECOURS_BONNE)
+        fprintf(stderr, "WARN démarrage avec la dernière configuration bonne ; ouvrez la page pour réparer\n");
+    else if (secours == ST_SECOURS_REPARATION)
+        fprintf(stderr, "WARN aucune configuration utilisable : la page seule s'ouvre, pour réparer\n");
+    if (st_secours_locale())
+        fprintf(stderr, "WARN l'adresse ou le mot de passe de la page n'ont pas pu être lus : elle ne s'ouvre que sur cette "
+                        "machine. Depuis un autre ordinateur : ssh -L 8080:127.0.0.1:8080 compte@station, puis "
+                        "http://127.0.0.1:8080. Ou corrigez %s, relu toutes les 30 secondes\n", path);
+    e.len = 0;
     ge_ds conflict = {0};
     if (st_serial_conflict(nullptr, &cfg, &conflict) && conflict.s)
         fprintf(stderr, "WARN %s\n", conflict.s);
     ge_ds_free(&conflict);
     /* Contrat 18 : une mise à jour du récepteur attend (ordre du hub) → avant d'ouvrir le port
      * (`receiver_job::run_pending`, station-majour/src/st_rxjob.c). */
-    if (pending_receiver_job(upd, dir, &cfg)) {
+    if (secours == ST_SECOURS_NON && pending_receiver_job(upd, dir, &cfg)) {
         st_log("warn", "station_core", "arrêt demandé avant l'ouverture des entrées : la Station s'arrête");
         st_config_free(&cfg);
         ge_ds_free(&e);
@@ -202,16 +285,20 @@ static int serve(const char *path)
     struct event *si = base ? evsignal_new(base, SIGINT, on_signal, base) : nullptr;
     struct event *st = base ? evsignal_new(base, SIGTERM, on_signal, base) : nullptr;
     st_chaines *chaines = nullptr;
+    recording_t recording = {0};
     pilier_feed *feeds = nullptr;
     st_fluxhist *flux = nullptr;
     st_fluxhist_task *flux_task = nullptr;
     st_etats_task *etats_task = nullptr;
     st_mu_confirm *confirm = nullptr;
+    struct event *seule = base && garde >= 0 ? event_new(base, garde, EV_READ | EV_PERSIST, garde_lisible, nullptr) : nullptr;
+    if (seule) (void)event_add(seule, nullptr);
     if (api && si && st && !event_add(si, nullptr) && !event_add(st, nullptr)) {
         /* Moteur des chaînes (`start`), puis, comme `run` de lib.rs : journal des changements
          * d'état (`etats::run`), qualité du signal par chaîne (`sigqual::run`, lancé par le
          * moteur), historique des flux (`fluxhist::run`). */
-        st_chaines_opts co = {.sigqual = true, .max_age_ms = max_age_of, .max_age_arg = api};
+        st_chaines_opts co = {.sigqual = true, .max_age_ms = max_age_of, .max_age_arg = api,
+                             .place = place_of, .place_arg = api};
         chaines = st_chaines_start(base, &cfg, dir, shared, &co);
         if (!chaines) fprintf(stderr, "chaînes : mémoire épuisée ; aucune chaîne ne tourne\n");
         /* Contrôle de position de l'antenne par la station (`pilier::run`) : trames brutes de la
@@ -244,7 +331,7 @@ static int serve(const char *path)
                 sj_free(pend);
         }
         /* Récepteurs branchés à chaud ou à froid (`hotplug::run`). */
-        hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
+        if (secours == ST_SECOURS_NON) hot = st_hotplug_start(base, path, st_edition_mode(g_master), on_restart, &restart);
         if (chaines) st_api_set_recording_days(api, st_chaines_recording_days, chaines);
         if (hot) st_api_set_detected(api, st_hotplug_detected, hot);
         if (flux) st_api_set_flux(api, flux_history, flux_report, flux);
@@ -253,6 +340,8 @@ static int serve(const char *path)
         if (chaines) st_api_set_reconnect(api, outputs_reconnect, chaines);
         /* Enregistrements : renvoi des périodes RINEX en échec (« Réessayer »). */
         if (chaines) st_api_set_push_retry(api, records_push_retry, chaines);
+        recording = (recording_t){&cfg, chaines, &links};
+        if (chaines) st_api_set_recording(api, recording_apply, &recording);
         if (chaines) st_api_set_rovers(api, rovers_of, chaines);
         /* Alertes envoyées (ntfy, webhook, Telegram, courriel) : la file est active avant le
          * premier relevé de la surveillance. */
@@ -308,8 +397,31 @@ static int serve(const char *path)
                 fprintf(stderr, "hub : mémoire épuisée\n");
         }
         if (links) st_shared_set_hub_links(shared, links, cfg.n_hub);
-        if (st_api_listen(api, cfg.listen ? cfg.listen : "0.0.0.0:8080", &e) == 0) {
+        const char *listen = cfg.listen ? cfg.listen : "0.0.0.0:8080";
+        bool ouverte = st_api_listen(api, listen, &e) == 0;
+        int cause = errno;
+        if (ouverte) {
             st_log("info", "station_core", "%s %s : interface sur http://%s", edition_name(), VERSION, cfg.listen);
+        } else {
+            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
+        }
+        if (!ouverte && !version_a_l_essai(upd)) {
+            fprintf(stderr, "WARN page fermée sur %s : %s\n", listen, strerror(cause));
+            st_api_listen_secours(api, listen,
+                                  cause == EADDRINUSE      ? "port_pris"
+                                  : cause == EADDRNOTAVAIL ? "adresse_absente"
+                                                           : "autre",
+                                  cause == EADDRINUSE);
+            ouverte = true;
+        }
+        reparation_t rep = {path, upd, &restart, nullptr};
+        /* Configuration refusée : relue toutes les 30 s. Acceptée : gardée après une minute de marche. */
+        struct timeval tv = {secours != ST_SECOURS_NON ? 30 : 60, 0};
+        rep.ev = secours != ST_SECOURS_NON ? event_new(base, -1, EV_PERSIST, relire_configuration, &rep)
+                 : ouverte                 ? evtimer_new(base, garder_configuration, &rep)
+                                           : nullptr;
+        if (rep.ev) (void)event_add(rep.ev, &tv);
+        if (ouverte) {
             /* Agent SNMP en lecture seule (facultatif) : une erreur est journalisée, le service continue. */
             st_snmp_agent *snmp = nullptr;
             if (cfg.has_snmp) {
@@ -325,10 +437,10 @@ static int serve(const char *path)
             st_snmp_agent_free(snmp);
             /* `lifecycle::exit(code, …)` demandé (détection à chaud ou relance depuis la page) : son code. */
             rc = st_sd_exit_code();
-        } else {
-            fprintf(stderr, "Error: %s\n", e.s ? e.s : "");
         }
+        if (rep.ev) event_free(rep.ev);
     }
+    if (seule) event_free(seule);
     if (si) event_free(si);
     if (st) event_free(st);
     /* La page se ferme d'abord : l'arrêt des chaînes fait encore tourner la boucle, et une demande
@@ -347,7 +459,19 @@ static int serve(const char *path)
     st_mu_confirm_free(confirm);
     st_fluxhist_task_free(flux_task);
     st_etats_task_free(etats_task);
-    st_chaines_free(chaines);
+    /* Un disque d'enregistrement ne répond plus : son fil est encore là, et se sert de tout ce qui suit. Tout ce qui devait
+     * s'écrire ailleurs l'est déjà, et les connexions sont fermées. */
+    const bool chaines_finies = st_chaines_free(chaines);
+    /* Une sauvegarde qui avance se finit. */
+    for (int k = 0; k < 300 && st_bg_actifs(); k++) {
+        if (event_base_loop(base, EVLOOP_NONBLOCK) < 0) break;
+        nanosleep(&(struct timespec){0, 10000000}, nullptr);
+    }
+    if (!chaines_finies || st_bg_actifs() || st_api_bloquee(api)) {
+        st_log("warn", "station_core", "arrêt sans attendre une tâche de fond bloquée (disque qui ne répond plus ?)");
+        fflush(nullptr);
+        _exit(rc);
+    }
     free(feeds);
     st_api_free(api);
     st_fluxhist_free(flux);
@@ -355,8 +479,23 @@ static int serve(const char *path)
     if (base) event_base_free(base);
     st_netc_cleanup();
     st_config_free(&cfg);
+    st_secours_clear();
     ge_ds_free(&e);
     free(dir);
+    return rc;
+}
+
+/* Une seule Station par configuration : une deuxième enverrait les mêmes données aux mêmes casters. */
+static int serve(const char *path)
+{
+    bool deja;
+    int garde = st_unique_prendre(path, &deja);
+    if (deja) {
+        fprintf(stderr, "Error: une Station est déjà en marche avec %s ; arrêtez-la d'abord (sudo systemctl stop rtkc-station)\n", path);
+        return 1;
+    }
+    int rc = servir(path, garde);
+    if (garde >= 0) close(garde);
     return rc;
 }
 

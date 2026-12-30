@@ -3,17 +3,20 @@
 /* Port de station-core/src/settings.rs et settings/apply.rs (voir st_settings.h). */
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_settings.h"
+#include "station/st_preuve.h"
 #include "station/st_u128.h"
 
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -134,8 +137,9 @@ static const vdesc VARIANTS[ST_CH__N] = {
                               {"hatanaka", FT_BOOL, D_DEF},
                               {"marker", FT_OSTR, D_DEF},
                               {"dir", FT_OSTR, D_DEF},
-                              {"push", FT_OSTR, D_DEF}},
-                             12},
+                              {"push", FT_OSTR, D_DEF},
+                              {"keep_push", FT_BOOL, D_DEF}},
+                             13},
     [ST_CH_NOTIFY_SET] = {"notify_set",
                           {{"ntfy", FT_OSTR, D_DEF},
                            {"ntfy_token", FT_OSTR, D_DEF},
@@ -152,8 +156,12 @@ static const vdesc VARIANTS[ST_CH__N] = {
                            {"quiet_s", FT_U64, D_QUIET},
                           {"resolved", FT_BOOL, D_YES},
                           {"keep_telegram_chat_id", FT_BOOL, D_DEF},
-                          {"keep_email_user", FT_BOOL, D_DEF}},
-                         16},
+                          {"keep_email_user", FT_BOOL, D_DEF},
+                          {"keep_ntfy", FT_BOOL, D_DEF},
+                          {"keep_webhook", FT_BOOL, D_DEF},
+                          {"keep_email_to", FT_BOOL, D_DEF},
+                          {"keep_email_from", FT_BOOL, D_DEF}},
+                         20},
     [ST_CH_NOTIFY_REMOVE] = {"notify_remove", {{0}}, 0},
     [ST_CH_UI_PASSWORD_SET] = {"ui_password_set", {{"password", FT_STR, D_REQ}, {"current", FT_STR, D_DEF}}, 2},
     [ST_CH_UI_READ_PROTECT] = {"ui_read_protect", {{"enabled", FT_BOOL, D_REQ}}, 1},
@@ -404,7 +412,7 @@ bool st_change_from_json(const sj *v, st_change *out)
      * changements positionnels, y compris les refus du mode hérité. */
     int fields = d->n;
     if (st_mode_herite() && (op == ST_CH_RECEIVER_ADD || op == ST_CH_POSITION_SET)) fields--;
-    if (st_mode_herite() && op == ST_CH_NOTIFY_SET) fields -= 2;
+    if (st_mode_herite() && op == ST_CH_NOTIFY_SET) fields -= 6;
     bool ok = true;
     if (v->kind == SJ_OBJ) {
         for (size_t i = 0; ok && i < v->o.n; i++) {
@@ -691,6 +699,22 @@ static bool contains_any(const char *s, const char *set)
     return false;
 }
 
+/* Texte d'une seule ligne, sans caractère de contrôle (C0, DEL, C1). Écart voulu avec le Rust : sans effet
+ * pendant les essais de comparaison. */
+static bool une_ligne(const char *s)
+{
+    if (!s || st_mode_herite()) return true;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p < 0x20 || *p == 0x7f || (*p == 0xc2 && p[1] >= 0x80 && p[1] < 0xa0)) return false;
+    return true;
+}
+
+static bool montage_ok(const char *mp)
+{
+    return *mp && !contains_any(mp, "/ ") && (st_mode_herite() || (!contains_any(mp, "?#") && une_ligne(mp)));
+}
+#define USER_ERR "utilisateur invalide : un caractère n'est pas permis"
+
 static bool same_types(const st_te *list, const st_fval *types)
 {
     if (!list) return !types->n;
@@ -717,6 +741,16 @@ static bool unchanged_filter(const st_te_doc *doc, const char *pipeline, const s
 }
 
 static void uuid_simple(char out[34]);
+
+/* Le mot de passe enregistré partirait-il ailleurs, ou en clair ? Lu dans le document courant : un changement
+ * groupé a pu déplacer la sortie. */
+static bool autre_caster(const st_te *o, const char *host, uint64_t port, bool tls)
+{
+    if (!st_te_get(o, "password_file") && !st_te_get(o, "password_env")) return false;
+    const st_te *p = st_te_get(o, "port"), *t = st_te_get(o, "tls");
+    uint64_t avant = p ? (p->kind == ST_TE_INT && p->i > 0 ? (uint64_t)p->i : 0) : 2101;
+    return !st_te_str_eq(st_te_get(o, "host"), host) || avant != port || (t && t->kind == ST_TE_BOOL && t->b && !tls);
+}
 
 static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
@@ -749,7 +783,7 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
         ge_ds_cat(err, HOST_ERR);
         FAIL();
     }
-    if (!*mp || contains_any(mp, "/ ")) {
+    if (!montage_ok(mp)) {
         ge_ds_cat(err, "point de montage invalide");
         FAIL();
     }
@@ -762,6 +796,10 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
         FAIL();
     }
     user = oclean(F("user"));
+    if (!une_ligne(user)) {
+        ge_ds_cat(err, USER_ERR);
+        FAIL();
+    }
     name = oclean(F("name"));
     const char *password = F("password")->has && *F("password")->s ? F("password")->s : nullptr;
     for (size_t i = 0; i < dt->n + kt->n; i++) {
@@ -818,6 +856,11 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
         if (!st_te_str_eq(st_te_get(o, "kind"), "ntrip")) {
             ret = ferr(err, "chaîne %s : la sortie %llu n'est pas un caster NTRIP", pipeline,
                        (unsigned long long)idx->u);
+            goto out;
+        }
+        if (c->sans_session && !password && autre_caster(o, host, port, F("tls")->b)) {
+            ge_ds_cat(err, "l'adresse de ce caster change : entrez le mot de passe de la station");
+            ret = ST_SETTINGS_SESSION;
             goto out;
         }
         if (!ins_str(o, "host", host) || !ins_int(o, "port", (int64_t)port) || !ins_str(o, "mountpoint", mp) ||
@@ -1372,7 +1415,7 @@ static int neighbor_add(st_te_doc *doc, const st_change *c, const st_config *cur
         ge_ds_cat(err, HOST_ERR);
         FAIL();
     }
-    if (!*mp || contains_any(mp, "/ ")) {
+    if (!montage_ok(mp)) {
         ge_ds_cat(err, "point de montage invalide");
         FAIL();
     }
@@ -1381,6 +1424,10 @@ static int neighbor_add(st_te_doc *doc, const st_change *c, const st_config *cur
         !ins_str(i, "mountpoint", mp))
         OOM();
     user = oclean(F("user"));
+    if (!une_ligne(user)) {
+        ge_ds_cat(err, USER_ERR);
+        FAIL();
+    }
     if (!set_or_remove(i, "user", user)) OOM();
     if (F("tls")->b && !st_te_insert(i, "tls", st_te_bool(true))) OOM();
     const st_fval *pw = F("password");
@@ -1504,6 +1551,16 @@ static int recording_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_d
     const st_fval *idx = F("index");
     char *push = oclean(F("push")), *dir = oclean(F("dir")), *marker = nullptr;
     st_te *o = nullptr;
+    /* Dépôt masqué à un visiteur sans session : le formulaire demande de garder celui en place. */
+    if (!push && F("keep_push")->b && idx->has) {
+        st_te *pipes = aot_of(doc->root, "pipeline"), *p = pipes ? st_te_pipeline(pipes, pipeline) : nullptr;
+        st_te *outs = p ? aot_of(p, "output") : nullptr;
+        const char *s;
+        size_t n;
+        if (outs && idx->u < outs->n && st_te_as_str(st_te_get(outs->el[idx->u], "push"), &s, &n) &&
+            !(push = st_strndup(s, n)))
+            OOM();
+    }
     if (push) {
         if (strcmp(kind, "rinex")) {
             ge_ds_cat(err, "envoi (push) : enregistrement RINEX seulement");
@@ -1534,7 +1591,7 @@ static int recording_set(st_te_doc *doc, const st_change *c, st_applied *a, ge_d
         dir = st_ds_take(&d);
         if (!dir) OOM();
     }
-    if (strstr(dir, "..")) {
+    if (strstr(dir, "..") || !une_ligne(dir)) {
         ge_ds_cat(err, "dossier d'enregistrement invalide");
         FAIL();
     }
@@ -1705,6 +1762,14 @@ static int local_set(st_te_doc *doc, const st_change *c, const st_config *cur, s
         }
         if (!mp) {
             ge_ds_cat(err, "point de montage requis");
+            FAIL();
+        }
+        if (!st_mode_herite() && !montage_ok(mp)) {
+            ge_ds_cat(err, "point de montage invalide");
+            FAIL();
+        }
+        if (!une_ligne(F("user")->has ? user : nullptr)) {
+            ge_ds_cat(err, USER_ERR);
             FAIL();
         }
         if (!ins_str(o, "kind", "ntrip_caster") || !ins_str(o, "listen", listen) || !ins_str(o, "mountpoint", mp))
@@ -2299,6 +2364,17 @@ static char *keep_tok(st_applied *a, char *given, const char *file, const char *
     return old ? st_strdup(old) : nullptr;
 }
 
+static bool garder(char **v, const st_fval *demande, const char *ancien)
+{
+    if (*v || !demande->b || !ancien) return true;
+    *v = st_strdup(ancien);
+    return *v != nullptr;
+}
+
+/* Même règle qu'oclean : un champ vide n'est pas une saisie. */
+static bool saisi(const st_fval *v) { return v->has && v->s && ge_sv_trim(ge_sv_cstr(v->s)).n; }
+static bool autre_adresse(const char *v, const char *avant) { return v && (!avant || strcmp(v, avant) != 0); }
+
 static int notify_set(st_te_doc *doc, const st_change *c, const st_config *cur, st_applied *a, ge_ds *err)
 {
     int ret = -1;
@@ -2310,6 +2386,11 @@ static int notify_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
     n.webhook = oclean(F("webhook"));
     n.telegram_chat_id = oclean(F("telegram_chat_id"));
     n.email_to = oclean(F("email_to"));
+    /* Les adresses et identifiants masqués ne sont pas renvoyés au navigateur. Les reprendre du fichier
+     * actuel si le formulaire les a laissés en place. */
+    if (!garder(&n.ntfy, F("keep_ntfy"), had->ntfy) || !garder(&n.webhook, F("keep_webhook"), had->webhook) ||
+        !garder(&n.telegram_chat_id, F("keep_telegram_chat_id"), had->telegram_chat_id) ||
+        !garder(&n.email_to, F("keep_email_to"), had->email_to)) OOM();
     char *smtp = oclean(F("email_smtp")), *user = oclean(F("email_user")), *from = oclean(F("email_from"));
     if (n.email_to) {
         n.email_smtp = smtp;
@@ -2320,15 +2401,15 @@ static int notify_set(st_te_doc *doc, const st_change *c, const st_config *cur, 
     free(smtp);
     free(user);
     free(from);
-    /* Les identifiants masqués ne sont pas renvoyés au navigateur. Les
-     * reprendre du fichier actuel si le formulaire les a laissés en place. */
-    if (!n.telegram_chat_id && F("keep_telegram_chat_id")->b && had->telegram_chat_id) {
-        n.telegram_chat_id = st_strdup(had->telegram_chat_id);
-        if (!n.telegram_chat_id) OOM();
-    }
-    if (n.email_to && !n.email_user && F("keep_email_user")->b && had->email_user) {
-        n.email_user = st_strdup(had->email_user);
-        if (!n.email_user) OOM();
+    if (n.email_to && (!garder(&n.email_user, F("keep_email_user"), had->email_user) ||
+                       !garder(&n.email_from, F("keep_email_from"), had->email_from))) OOM();
+    if (c->sans_session &&
+        (autre_adresse(n.email_to, had->email_to) || autre_adresse(n.email_smtp, had->email_smtp) ||
+         (had->ntfy_token_file && !saisi(F("ntfy_token")) && autre_adresse(n.ntfy, had->ntfy)) ||
+         (had->webhook_token_file && !saisi(F("webhook_token")) && autre_adresse(n.webhook, had->webhook)))) {
+        ge_ds_cat(err, "l'adresse des alertes change : entrez le mot de passe de la station");
+        ret = ST_SETTINGS_SESSION;
+        goto out;
     }
     n.min_level = clean(S("min_level"));
     n.quiet_s = F("quiet_s")->u;
@@ -2585,10 +2666,86 @@ static const char *base_name(const char *path)
     return s ? s + 1 : path;
 }
 
+/* Chemin sans « // » ni « /./ », sans « / » final, rendu absolu depuis `base`. */
+static char *chemin_net(const char *base, const char *p)
+{
+    ge_ds d = {0}, r = {0};
+    char cwd[PATH_MAX];
+    if (*p != '/') {
+        if (*base != '/') {
+            if (!getcwd(cwd, sizeof cwd)) return nullptr;
+            st_ds_printf(&d, "%s/", cwd);
+        }
+        st_ds_printf(&d, "%s/", base);
+    }
+    ge_ds_cat(&d, p);
+    for (const char *s = d.oom ? nullptr : d.s; s && *s;) {
+        size_t n = strcspn(s, "/");
+        if (n && !(n == 1 && *s == '.')) {
+            ge_ds_ch(&r, '/');
+            ge_ds_catn(&r, s, n);
+        }
+        s += n + strspn(s + n, "/");
+    }
+    if (d.oom) r.oom = true;
+    ge_ds_free(&d);
+    return st_ds_take(&r);
+}
+
+/* Dossier où la Station range ses réglages, ses secrets, ses programmes et ses historiques : aucun enregistrement
+ * n'y est fait, rangé par jour, compté ni effacé. */
+static bool dossier_interne(const char *racine, const char *base, const char *dir)
+{
+    static const char *const D[] = {"secrets", "receiver", "bin", "historiques", "etat", "history"};
+    char *r = chemin_net("/", racine), *p = chemin_net(base, dir);
+    bool interne = !r || !p; /* mémoire : refusé */
+    if (r && p) {
+        size_t n = strlen(r);
+        if (!strncmp(p, r, n) && (p[n] == '/' || !p[n])) {
+            const char *q = p[n] ? p + n + 1 : "";
+            size_t l = strcspn(q, "/");
+            interne = !l || *q == '.';
+            for (size_t i = 0; !interne && i < sizeof D / sizeof *D; i++) interne = strlen(D[i]) == l && !memcmp(q, D[i], l);
+        }
+    }
+    free(r);
+    free(p);
+    return interne;
+}
+
+static bool dossier_connu(const st_config *cur, const char *dir)
+{
+    for (size_t i = 0; i < cur->n_pipelines; i++)
+        for (size_t j = 0; j < cur->pipelines[i].n_outputs; j++) {
+            const char *d = cur->pipelines[i].outputs[j].dir;
+            if (d && !strcmp(d, dir)) return true;
+        }
+    return false;
+}
+
+/* Un dossier d'enregistrement nouveau désigne-t-il un dossier interne ? Ceux déjà en place restent. */
+static bool enregistre_dedans(const char *path, const st_config *cur, const st_config *cfg)
+{
+    const char *fin = strrchr(path, '/'), *env = getenv("STATION_BASE_DIR");
+    char *base = fin ? st_strndup(path, fin == path ? 1 : (size_t)(fin - path)) : st_strdup(".");
+    char *net = base ? chemin_net(base, ".") : nullptr;
+    bool dedans = false;
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; !dedans && j < cfg->pipelines[i].n_outputs; j++) {
+            const st_output *o = &cfg->pipelines[i].outputs[j];
+            if ((o->kind != ST_OUT_FILE && o->kind != ST_OUT_RINEX) || !o->dir || dossier_connu(cur, o->dir)) continue;
+            dedans = !net || dossier_interne(net, net, o->dir) || (env && *env == '/' && dossier_interne(env, net, o->dir));
+        }
+    free(net);
+    free(base);
+    return dedans;
+}
+
 typedef int (*applier_fn)(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 
 static int many_apply(st_te_doc *doc, const st_config *cur, st_applied *a, ge_ds *err, void *ctx);
 static bool many_adds_receiver(const void *ctx);
+static bool many_sans_session(const void *ctx);
 
 static int rewrite_with(const char *path, st_mode edition_mode, const st_change *c, applier_fn fn, void *ctx,
                         ge_ds *backup, ge_ds *what, ge_ds *err)
@@ -2664,6 +2821,29 @@ static int rewrite_with(const char *path, st_mode edition_mode, const st_change 
         ge_ds_cat(err, "Ce fichier ne contient aucun récepteur ; rien n'a été changé.");
         ret = ret_err(err);
         goto out;
+    }
+    if (!st_mode_herite() && ((c && c->op != ST_CH_CONFIG_RESTORE) || fn == many_apply) && enregistre_dedans(path, &cur, &cfg)) {
+        ge_ds_cat(err, "ce dossier est réservé à la Station : choisissez-en un autre pour les enregistrements");
+        ret = ret_err(err);
+        goto out;
+    }
+    /* Station sans mot de passe mais avec des secrets : un visiteur sans session n'en ajoute, n'en remplace et
+     * n'en déplace aucun. Le premier mot de passe demande d'en connaître un (st_preuve.h). */
+    if (!st_mode_herite() && (c ? c->sans_session : fn == many_apply && many_sans_session(ctx)) &&
+        (ap.n || !st_preuves_memes_acces(&cur, &cfg))) {
+        const char *fin = strrchr(path, '/');
+        char *base = fin ? st_strndup(path, fin == path ? 1 : (size_t)(fin - path)) : st_strdup(".");
+        st_preuves deja = {0};
+        if (base) st_preuves_lire(&deja, &cur, base);
+        bool requis = !base || st_preuves_requises(&deja);
+        st_preuves_free(&deja);
+        free(base);
+        if (requis) {
+            ge_ds_cat(err, "cette Station a déjà des mots de passe enregistrés : choisissez ou entrez le mot de passe de "
+                           "la station pour faire ce changement");
+            ret = ST_SETTINGS_SESSION;
+            goto out;
+        }
     }
     /* Un lot peut contenir plusieurs ajouts validés sur le même état initial.
      * La limite ne s'applique ni à une copie restaurée ni aux autres opérations. */
@@ -3645,6 +3825,14 @@ static bool many_adds_receiver(const void *ctx)
     const many_ctx *m = ctx;
     for (size_t i = 0; i < m->n; ++i)
         if (m->cs[i].op == ST_CH_RECEIVER_ADD) return true;
+    return false;
+}
+
+static bool many_sans_session(const void *ctx)
+{
+    const many_ctx *m = ctx;
+    for (size_t i = 0; i < m->n; i++)
+        if (m->cs[i].sans_session) return true;
     return false;
 }
 

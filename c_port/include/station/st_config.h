@@ -91,6 +91,7 @@ typedef struct {
 typedef struct {
     char *id;
     bool enabled;
+    bool quarantaine; /* posé par st_secours.c, jamais lu dans le fichier : rien ne sort vers une autre chaîne non plus */
     st_input *inputs;
     size_t n_inputs;
     uint64_t failover_after_s;

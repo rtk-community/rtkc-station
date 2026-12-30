@@ -184,8 +184,11 @@ static void rapport_technique(ctx_t *c, st_resp *out)
         if (fclose(f) != 0) ok = false;
         if (ok) ok = strlen(buf) == (size_t)n;
     }
-    if (ok) text_resp(out, 200, buf);
-    else err(out, 500, "report_failed", "Rapport indisponible.", true);
+    if (ok) {
+        text_resp(out, 200, buf);
+        effacer_alertes(c->a->cfg, &out->body); /* fait pour être transmis */
+        effacer_depots(c->a->cfg, &out->body);
+    } else err(out, 500, "report_failed", "Rapport indisponible.", true);
     free(buf);
     atomic_flag_clear(&en_cours);
 }

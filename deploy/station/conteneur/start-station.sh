@@ -14,6 +14,7 @@
 #   STATION_IMAGE     image à lancer (défaut : rtkc-station:latest)
 #   STATION_PORT      port de l'interface sur l'hôte (défaut : 8080)
 #   STATION_NAME      nom du conteneur (défaut : rtkc-station)
+#   STATION_LOCAL_NETWORKS  réseaux de confiance qui gardent l'accès libre à la page (défaut : aucun)
 #   SYSFS, DEVROOT    racines de sysfs et de /dev (défauts : /sys, /dev ; servent aux essais)
 #
 # Usage :
@@ -35,6 +36,7 @@ STATION_RECEIVERS=${STATION_RECEIVERS:-}
 STATION_IMAGE=${STATION_IMAGE:-rtkc-station:latest}
 STATION_PORT=${STATION_PORT:-8080}
 STATION_NAME=${STATION_NAME:-rtkc-station}
+STATION_LOCAL_NETWORKS=${STATION_LOCAL_NETWORKS:-}
 SYSFS=${SYSFS:-/sys}
 DEVROOT=${DEVROOT:-/dev}
 
@@ -134,6 +136,9 @@ create() {
         -v "$STATION_DATA/config:/etc/rtkc-station" \
         -v "$STATION_DATA/data:/var/lib/rtkc-station" \
         --label "rtkc.receivers=$mapping"
+    if [ -n "$STATION_LOCAL_NETWORKS" ]; then
+        set -- "$@" -e "STATION_LOCAL_NETWORKS=$STATION_LOCAL_NETWORKS"
+    fi
     for item in $mapping; do
         name=${item%%=*}
         dev=${item#*=}
@@ -144,7 +149,8 @@ create() {
     docker rm -f "$STATION_NAME" >/dev/null 2>&1 || true
     docker run -d "$@" "$STATION_IMAGE" >/dev/null
     say "conteneur $STATION_NAME lancé : $mapping"
-    say "interface : http://<adresse>:$STATION_PORT (premier démarrage : code dans « docker logs $STATION_NAME »)"
+    say "interface : http://<adresse>:$STATION_PORT"
+    say "premier mot de passe : docker exec -it $STATION_NAME rtkc-station --reset-password, puis docker restart $STATION_NAME"
 }
 
 case "${1:-}" in

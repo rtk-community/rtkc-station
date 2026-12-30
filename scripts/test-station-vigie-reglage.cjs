@@ -29,6 +29,14 @@ assert(Number.isInteger(port) && port > 0 && port < 65536);
     assert.deepEqual(posts, []);
     assert.match(await p.locator("body").innerText(), /y compris une position fixe/);
     await b.click();
+    // Station neuve : le mot de passe est choisi au clic, une seule fois, avant tout changement.
+    await p.locator("#sm-dlg").waitFor();
+    assert.deepEqual(posts, []);
+    await p.locator("#sm-mdp1").fill("exemple-local-2026");
+    await p.locator("#sm-mdp2").fill("exemple-local-2026");
+    await p.locator("#sm-go").click();
+    await p.locator("#sm-dlg").waitFor({ state: "detached" });
+    assert.deepEqual(posts.shift(), ["/api/login/setup", 200]);
     assert.equal(await p.locator("#reglage-choix:visible").count(), 0);
     const message = p.locator(".reglage-rx:visible");
     if (parcours !== "neuve") {

@@ -49,6 +49,8 @@ typedef void (*st_hub_exit_fn)(void *arg, int code, const char *cause);
  * configuration au démarrage (`config_fingerprint`). Sans cet appel, aucune rotation. */
 void st_hub_link_set_rotation(st_hub_link *l, const char *config_path, st_mode edition_mode, const char *fingerprint,
                               st_hub_exit_fn exit_fn, void *arg);
+/* Propre au C : empreinte à jour après un réglage appliqué sans relance (la rotation compare le fichier à elle). */
+void st_hub_link_set_fingerprint(st_hub_link *l, const char *fingerprint);
 /* `HubStatus` sérialisé (sans `pipeline`). */
 [[nodiscard]] sj *st_hub_link_status(const st_hub_link *l);
 /* État et dernière erreur (voyant de `snapshot`). */

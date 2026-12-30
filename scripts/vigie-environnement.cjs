@@ -3,7 +3,8 @@
 module.exports = function environnement(dossier) {
   const fs = require('node:fs'), path = require('node:path');
   // Une machine d’essai sans service de temps ne doit pas changer le résultat.
-  const env = { ST_HORLOGE_ETAT: 'synchro', ...process.env };
+  // Le navigateur d’essai, sur 127.0.0.1, tient lieu d’un appareil du réseau local.
+  const env = { ST_HORLOGE_ETAT: 'synchro', STATION_LOCAL_NETWORKS: '127.0.0.0/8', ...process.env };
   for (const [cle, nom] of Object.entries({
     STATION_DEV_DIR: 'dev', STATION_SYS_DIR: 'sys',
     STATION_SERIAL_BY_ID: 'dev/serial/by-id', STATION_SERIAL_BY_PATH: 'dev/serial/by-path'

@@ -5,10 +5,12 @@
 #include "station/st_uiauth.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -318,6 +320,7 @@ bool st_parse_basic(const char *h, size_t n, char **user, size_t *un, char **pas
 
 struct st_login {
     char *file;
+    char *base; /* dossier de station.toml ; nullptr : inconnu */
     char *stored; /* nullptr : aucun mot de passe */
     bool read_protected;
     bool origine; /* `stored` est l'empreinte du mot de passe d'origine */
@@ -368,6 +371,7 @@ void st_login_free(st_login *l)
 {
     if (!l) return;
     free(l->file);
+    free(l->base);
     if (l->stored) {
         OPENSSL_cleanse(l->stored, strlen(l->stored));
         free(l->stored);
@@ -410,6 +414,10 @@ st_login *st_login_from_config(const char *password_file, bool has_user, const c
     if (text.s) OPENSSL_cleanse(text.s, text.len);
     ge_ds_free(&text);
     ge_ds_free(&path);
+    if (l && !(l->base = st_strdup(base))) {
+        st_login_free(l);
+        l = nullptr;
+    }
     return l;
 }
 
@@ -417,6 +425,39 @@ bool st_login_configured(const st_login *l) { return l->stored != nullptr; }
 bool st_login_read_protected(const st_login *l) { return l->read_protected; }
 const char *st_login_line(const st_login *l) { return l->stored; }
 bool st_login_origine(const st_login *l) { return l->origine; }
+
+/* Avec -c station.toml le dossier vaut « . ». Un nom de fichier sans
+ * parent est refusé par st_cf_*. Conserver les mêmes contrôles pour
+ * la lecture et l'écriture de la préférence. */
+int st_acces_local_chemin(ge_ds *chemin, const char *dir)
+{
+    char cwd[PATH_MAX];
+    if (!dir[0] || !strcmp(dir, ".")) {
+        if (!getcwd(cwd, sizeof cwd)) return -errno;
+        dir = cwd;
+    }
+    st_ds_printf(chemin, "%s/acces-local.json", dir);
+    return chemin->oom ? -ENOMEM : 0;
+}
+
+void st_acces_local_libre(const char *dir)
+{
+    static const char corps[] = "{\"required\":false}\n";
+    ge_ds p = {0};
+    /* Un choix déjà enregistré reste (-EEXIST). Écriture impossible : le mot de passe sera demandé. */
+    if (!st_acces_local_chemin(&p, dir)) (void)st_cf_publish(p.s, corps, sizeof corps - 1, false);
+    ge_ds_free(&p);
+}
+
+bool st_login_premier_choix(const char *file)
+{
+    ge_ds t = {0};
+    int r = st_cf_read_secret(file, 1024, &t);
+    bool premier = r == -ENOENT || (!r && est_origine(t.s));
+    if (t.s) OPENSSL_cleanse(t.s, t.len);
+    ge_ds_free(&t);
+    return premier;
+}
 
 static bool set_line(st_login *l, ge_ds *line, bool create, ge_ds *err)
 {
@@ -434,6 +475,7 @@ static bool set_line(st_login *l, ge_ds *line, bool create, ge_ds *err)
         ge_ds_cat(err, "mémoire épuisée");
         return false;
     }
+    if (l->base && (!l->stored || l->origine)) st_acces_local_libre(l->base);
     free(l->stored);
     l->stored = n;
     l->n_admitted = 0;

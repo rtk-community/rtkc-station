@@ -241,6 +241,20 @@ int main(void)
     load(&cfg);
     CHECK(!cfg.notify.email_user && !cfg.notify.email_password_file && cfg.notify.email_to);
     st_config_free(&cfg);
+    /* Toutes les adresses masquées à la fois ; en retirer une ne touche pas aux autres. */
+    apply("{\"op\":\"notify_set\",\"ntfy\":\"https://ntfy.invalid/a\",\"webhook\":\"https://hook.invalid/b\",\"webhook_token\":\"essai\","
+          "\"email_to\":\"a@example.invalid\",\"email_from\":\"de@example.invalid\",\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
+    apply("{\"op\":\"notify_set\",\"quiet_s\":60,\"keep_ntfy\":true,\"keep_webhook\":true,\"keep_email_to\":true,"
+          "\"keep_email_from\":true,\"email_smtp\":\"smtps://127.0.0.1:465\"}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.notify.quiet_s == 60 && !strcmp(cfg.notify.ntfy, "https://ntfy.invalid/a") &&
+          !strcmp(cfg.notify.webhook, "https://hook.invalid/b") && cfg.notify.webhook_token_file &&
+          !strcmp(cfg.notify.email_to, "a@example.invalid") && !strcmp(cfg.notify.email_from, "de@example.invalid"));
+    st_config_free(&cfg);
+    apply("{\"op\":\"notify_set\",\"keep_ntfy\":true,\"webhook\":null}", nullptr, nullptr);
+    load(&cfg);
+    CHECK(cfg.notify.ntfy && !cfg.notify.webhook && !cfg.notify.webhook_token_file && !cfg.notify.email_to && !cfg.notify.email_from);
+    st_config_free(&cfg);
     printf("Réglages de démarrage : %zu contrôles OK\n", checks);
     return 0;
 }

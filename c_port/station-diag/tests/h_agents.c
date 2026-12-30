@@ -625,6 +625,106 @@ void c_agents_ecarts(void)
            ecarts_moteur.cas);
 }
 
+/* Place des enregistrements : un constat pour la cloche et l'Accueil, avant l'effacement et pendant la pause, RTCM brut et
+ * RINEX ensemble. */
+void c_agents_place(void);
+void c_agents_place(void)
+{
+    static const st_ag_out outs[] = {{.kind = "file", .label = "fichiers r", .state = "error", .last_error = ST_PLACE_MOTIF_PLEIN},
+                                     {.kind = "rinex", .label = "rinex r", .state = "error", .last_error = ST_PLACE_MOTIF_PLEIN}};
+    static const st_ag_chain chaine = {.id = "base", .input_state = "receiving", .outputs = outs, .n_outputs = 2};
+    static const struct {
+        st_place_niveau niveau;
+        st_place_choix choix;
+        const char *classe, *niveau_dit, *titre;
+    } C[] = {{ST_PLACE_PROCHE, ST_PLACE_EFFACER, "place.bientot_efface", "warning", "Jours les plus anciens bientôt effacés"},
+             {ST_PLACE_PROCHE, ST_PLACE_PAUSER, "place.bientot_pause", "warning", "Enregistrements bientôt en pause"},
+             {ST_PLACE_EN_PAUSE, ST_PLACE_PAUSER, "place.pause", "critical", "Enregistrements en pause : disque presque plein"},
+             {ST_PLACE_ABSENT, ST_PLACE_PAUSER, "place.absent", "critical", "Enregistrements en pause : disque absent"},
+             {ST_PLACE_EFFACE, ST_PLACE_EFFACER, "place.efface", "warning", "Jours les plus anciens effacés"},
+             {ST_PLACE_REMPLI, ST_PLACE_EFFACER, "place.rempli", "warning", "Disque des enregistrements rempli"}};
+    st_ag_learned l = {0};
+    st_ag_engine *e = st_ag_engine_new(&l);
+    C_CHECK(e, "place : moteur");
+    if (!e) return;
+    for (size_t k = 0; k < sizeof C / sizeof *C; k++) {
+        st_place_etat p = {.connu = true, .niveau = C[k].niveau, .choix = C[k].choix, .seuil = 95, .absent = "/mnt/usb"};
+        st_ag_step s = {0};
+        for (int i = 0; i < 2; i++) {
+            st_ag_step_free(&s);
+            st_ag_obs o = {.t_ms = 1796000000000LL + (int64_t)(2 * k + (size_t)i) * 30000, .chains = &chaine, .n_chains = 1, .place = &p};
+            C_CHECK(st_ag_engine_step(e, &o, &s), "place : pas");
+        }
+        size_t n = 0;
+        const st_ag_diag *d = nullptr;
+        for (size_t i = 0; i < s.n_active; i++) {
+            if (!strncmp(s.active[i].class_, "place.", 6)) d = &s.active[i];
+            n += !strcmp(s.active[i].family, "place") || !strcmp(s.active[i].class_, "diag.records");
+        }
+        C_CHECK(n == 1 && d && !strcmp(d->class_, C[k].classe) && !strcmp(d->level, C[k].niveau_dit) && !strcmp(d->title, C[k].titre) &&
+                    d->n_actions == 1 && !st_ag_notified(d->class_),
+                "place : un seul constat, son titre et son niveau");
+        st_ag_step_free(&s);
+    }
+    /* Disque qui ne répond plus : son propre constat, pas « Enregistrement arrêté ». */
+    static const st_ag_out m[] = {{.kind = "rinex", .label = "rinex r", .state = "error", .last_error = ST_PLACE_MUET}};
+    static const st_ag_chain muette = {.id = "base", .input_state = "receiving", .outputs = m, .n_outputs = 1};
+    st_ag_step s = {0};
+    for (int i = 0; i < 2; i++) {
+        st_ag_step_free(&s);
+        st_ag_obs o = {.t_ms = 1796000900000LL + (int64_t)i * 30000, .chains = &muette, .n_chains = 1};
+        C_CHECK(st_ag_engine_step(e, &o, &s), "disque muet : pas");
+    }
+    bool vu = false, arrete = false;
+    for (size_t i = 0; i < s.n_active; i++) {
+        vu |= !strcmp(s.active[i].class_, "place.muet") && !strcmp(s.active[i].level, "critical");
+        arrete |= !strcmp(s.active[i].class_, "diag.records");
+    }
+    C_CHECK(vu && !arrete && !st_ag_notified("place.muet"), "disque muet : dit une fois, comme tel");
+    st_ag_step_free(&s);
+    st_ag_engine_free(e);
+}
+
+/* Contrôle de position et réglages refusés : dits à la cloche avec leur niveau, disparus quand tout est rentré dans l'ordre,
+ * et pas envoyés une seconde fois. */
+void c_agents_ecart(void);
+void c_agents_ecart(void)
+{
+    static const struct {
+        int ecart;
+        const char *config, *classe, *niveau, *texte;
+    } C[] = {{1, nullptr, "pilier.ecart", "warning", "écart de 18 mm à plat et 4 mm en hauteur, mesuré depuis voisine"},
+             {2, nullptr, "pilier.saut", "critical", "écart de 18 mm à plat et 4 mm en hauteur, mesuré depuis voisine"},
+             {0, "station.toml est refusé", "config.refusee", "critical", "station.toml est refusé"},
+             {0, nullptr, nullptr, nullptr, nullptr}};
+    st_ag_learned l = {0};
+    st_ag_engine *e = st_ag_engine_new(&l);
+    C_CHECK(e, "écart : moteur");
+    if (!e) return;
+    int64_t t = 1796000000000LL;
+    for (size_t k = 0; k < sizeof C / sizeof *C; k++) {
+        const st_ag_chain ch = {.id = "base", .input_state = "receiving", .ecart = C[k].ecart, .ecart_enu = {.018, .001, -.004}, .ecart_ref = "voisine"};
+        st_ag_step s = {0};
+        for (int i = 0; i < 12; i++, t += 30000) {
+            st_ag_step_free(&s);
+            st_ag_obs o = {.t_ms = t, .chains = &ch, .n_chains = 1, .config = C[k].config, .config_niveau = "critical"};
+            C_CHECK(st_ag_engine_step(e, &o, &s), "écart : pas");
+        }
+        const st_ag_diag *d = nullptr;
+        size_t n = 0;
+        for (size_t i = 0; i < s.n_active; i++)
+            if (!strncmp(s.active[i].class_, "pilier.", 7) || !strcmp(s.active[i].class_, "config.refusee")) d = &s.active[i], n++;
+        if (!C[k].classe)
+            C_CHECK(!n, "écart : plus rien une fois rentré dans l'ordre");
+        else
+            C_CHECK(n == 1 && !strcmp(d->class_, C[k].classe) && !strcmp(d->level, C[k].niveau) && !strcmp(d->cause, C[k].texte) &&
+                        d->since_utc && d->n_chains == (C[k].ecart ? 1u : 0u) && !st_ag_notified(d->class_),
+                    "écart : un seul constat, son niveau et son texte");
+        st_ag_step_free(&s);
+    }
+    st_ag_engine_free(e);
+}
+
 static bool h_engine(tr_t *in, sb_t *out)
 {
     size_t ln;

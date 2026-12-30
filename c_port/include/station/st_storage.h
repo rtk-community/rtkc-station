@@ -7,6 +7,7 @@
 #ifndef ST_STORAGE_H
 #define ST_STORAGE_H
 
+#include <time.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -30,6 +31,11 @@ const char *st_storage_kind(const char *dir);
 void st_storage_unescape(ge_ds *d, const char *s, size_t n);
 /* `enrich_smart(report, native)` : smartctl (`smartctl` : chemin du programme, nullptr =
  * /usr/sbin/smartctl), 8 s en tout, 2 s par disque. */
+/* realpath qui n'attend pas un disque muet : 1 fait (dans `reel`, PATH_MAX octets), 0 refusé, -1 pas de réponse.
+ * `fin` : échéance commune à plusieurs demandes, donnée par st_storage_echeance. */
+void st_storage_echeance(struct timespec *fin);
+int st_storage_realpath(const char *path, char *reel, const struct timespec *fin);
+
 void st_storage_enrich_smart(sj *report, bool native, const char *smartctl);
 
 /* ---- storage_control.rs ------------------------------------------------------------------ */

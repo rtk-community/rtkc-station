@@ -35,7 +35,7 @@ const F64 = FICHIER.buffer.toString('base64');
 const COMPLET = { kind: 'station', first_setup: false, file: { date_ms: Date.UTC(2026, 11, 20, 12), station_version: '1.0.0' }, apercu: 'e1', envoi: 'choix', ports: [], a_completer: [],
   repris: [{ code: 'base', nom: 'Base du Verger' }, { code: 'position', id: 'base', lat: '46.500000000', lon: '2.500000000' }, { code: 'hauteur', m: '210.0000' }, { code: 'h_antenne', m: '1.2500' },
     { code: 'repere', nom: 'RGF93 v2b' }, { code: 'antenne', nom: 'TRM57971.00 NONE' }, { code: 'recepteur', nom: 'u-blox ZED-F9P', vitesse: 115200 }, { code: 'caster', host: 'caster.exemple.net', mountpoint: 'VERGER1' },
-    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier', host: 'hub.exemple.net' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
+    { code: 'enreg', sorte: 'RINEX', version: '3.04' }, { code: 'place_effacer', seuil: 80, sous: 1.5e9 }, { code: 'alertes', nom: 'courriel' }, { code: 'mdps_fichier' }, { code: 'hub_fichier', host: 'hub.exemple.net' }, { code: 'auto', destination: 'depot:essai', cle_differente: true }],
   non_repris: [{ code: 'nr_page' }, { code: 'nr_cle' }] };
 const PORTS = [{ path: '/dev/serial/by-id/essai-a', label: 'u-blox · USB', sur: true }, { path: '/dev/ttyAMA0', label: 'ttyAMA0', sur: false }];
 const SANS = { ...COMPLET, apercu: 'e2', ports: PORTS,
@@ -96,6 +96,41 @@ async function simuler(nav, { langue = 'fr', ecran = { width: 1440, height: 900 
   }
 }
 
+// ---- Droit de mise à jour d'un hub venu du fichier : dit par l'aperçu, coupé d'origine, à cocher
+async function droitHub(nav) {
+  const CLE = 'ed25519:cFGnW0wlNvEuCRrgKIDY5rl8lkYPewl8DDHeE6zMxyM=';
+  const avec = { ...COMPLET, hub_maj: [{ host: 'hub.exemple.net', programme: true, recepteur: true, cle: CLE }],
+    non_repris: [{ code: 'nr_cle', page: true }] };
+  const dits = { fr: [['Mises à jour par le hub', 'hub.exemple.net · programme de la Station, firmware du récepteur', CLE, 'Droit coupé'],
+    'Le hub garde le droit écrit dans le fichier.', 'Clé des mises à jour envoyées depuis la page celle du fichier n\'est pas reprise'],
+  en: [['Updates by the hub', 'hub.exemple.net · Station program, receiver firmware', CLE, 'Right off'],
+    'The hub keeps the right written in the file.', 'Key for updates sent from the page the one in the file is not included'] };
+  for (const [langue, largeur] of [['fr', 390], ['en', 1440]]) {
+    await simuler(nav, { langue, ecran: { width: largeur, height: 900 } }, async ({ pr, main, dlg, s, ouvrir, texte }) => {
+      await ouvrir(avec);
+      const inter = main.locator('#restoMaj'), t = await texte(main);
+      for (const x of [...dits[langue][0], dits[langue][2]]) ok(t.includes(x), 'hub, ' + langue + ' : « ' + x + ' »');
+      eq(await inter.getAttribute('aria-pressed'), 'false', 'hub, ' + langue + ' : droit coupé d\'origine');
+      ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'hub, ' + langue + ' : rien ne dépasse');
+      for (const coche of [false, true]) {
+        if (coche) {
+          await pr.waitForURL('**/vigie/accueil.html', { timeout: 15000 });
+          await pr.goto(BASE + '/vigie/systeme-sauvegardes.html');
+          await main.locator('h1').waitFor();
+          await ouvrir(avec);
+          await inter.click();
+          eq(await inter.getAttribute('aria-pressed'), 'true', 'hub, ' + langue + ' : droit coché');
+          ok((await texte(main)).includes(dits[langue][1]), 'hub, ' + langue + ' : droit coché, dit en clair');
+        }
+        s.envois.length = 0; s.redemarre = false;
+        await main.locator('#restoEnvoi').click();
+        await dlg.waitFor();
+        eq(s.envois.at(-1)[1].choix, { ports: {}, secrets: {}, casters: {}, envoyer: true, hub_maj: coche }, 'hub, ' + langue + ' : réponse envoyée, ' + coche);
+      }
+    });
+  }
+}
+
 // ---- 20. Aperçu et boutons
 async function boutons(nav) {
   await simuler(nav, {}, async ({ pr, main, dlg, s, donner, ouvrir, texte }) => {
@@ -104,7 +139,7 @@ async function boutons(nav) {
     await ouvrir(COMPLET);
     let t = await texte(main);
     for (const x of ['Vérifiez avant de restaurer', 'Fichier de la Station du 20 déc. 2026. Rien n\'a encore changé. Rien à compléter.', 'Base du Verger', '46,500000000° · 2,500000000°', '210,0000 m', '1,2500 m', 'RGF93 v2b', 'TRM57971.00 NONE',
-      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
+      'u-blox ZED-F9P · port série, 115200 bauds', 'caster.exemple.net · VERGER1', 'RINEX 3.04', 'Carte presque pleine les jours les plus anciens seront effacés à 80 %, ou dès qu\'il restera moins de 1,5 Go libres, après 24 heures d\'avertissement', 'courriel', 'Liaison au hub dans le fichier · hub.exemple.net', 'vers depot:essai · clé différente de celle de ce boîtier', 'Mot de passe de la page celui de ce boîtier est gardé',
       'deux bases sous le même nom faussent les rovers', 'environ 20 s sans diffusion']) ok(t.includes(x), '20 aperçu Station : « ' + x + ' »');
     eq(await main.locator('section.p h2').allInnerTexts(), ['Repris', 'Non repris'], '20 rien à compléter : la carte disparaît');
     ok(await main.locator('section.p').first().evaluate((e) => e.classList.contains('c12')), '20 rien à compléter : « Repris » prend toute la largeur');
@@ -380,7 +415,12 @@ async function reel(nav) {
     eq(etat(), avant, '22 ' + nom + ' : rien d\'écrit avant le bouton');
     eq(await main.locator('input').count(), 0, '22 ' + nom + ' : rien à saisir');
     await main.locator('#restoEnvoi').click();
-    await dlg.waitFor();
+    // Geste protégé : premier mot de passe choisi, puis la restauration reprend.
+    await bloc.locator('#sm-mdp2').waitFor();
+    eq(etat(), avant, '22 ' + nom + ' : rien d\'écrit avant le mot de passe');
+    await bloc.locator('#sm-mdp2').fill(mdp);
+    await entrer();
+    await dlg.filter({ hasText: 'Réglages restaurés' }).waitFor();
     ok((await texte(dlg)).includes('Réglages restaurés'), '22 ' + nom + ' : restauré');
     await pr.waitForURL('**/vigie/accueil.html', { timeout: 60000 });
     await main.locator('h1').waitFor();
@@ -390,11 +430,16 @@ async function reel(nav) {
     await main.locator('#garderFichier').waitFor();
     eq(await main.locator('#avecMdp').getAttribute('aria-pressed'), 'true', '19 mots de passe inclus au départ');
     // Avec le mot de passe demandé en local, le téléchargement nécessite une connexion.
-    eq((await ctx.request.post(BASE + '/api/login/setup', { data: { password: mdp } })).status(), 200, '19 connexion en local');
+    // Un secret est déjà enregistré : le premier mot de passe demande de le retaper.
+    eq((await ctx.request.post(BASE + '/api/login/setup', { data: { password: mdp } })).status(), 403, '19 refus sans secret retapé');
+    eq((await ctx.request.post(BASE + '/api/login/setup', { data: { password: mdp, proof: arg('secret') } })).status(), 200, '19 connexion en local');
     eq((await ctx.request.post(BASE + '/api/login/local', { data: { required: true } })).status(), 200, '19 mot de passe local requis');
     eq((await ctx.request.post(BASE + '/api/logout', { data: {} })).status(), 200, '19 fin de session');
     await pr.reload();
-    const [avec] = await Promise.all([pr.waitForEvent('download'), main.locator('#garderFichier').click().then(entrer)]);
+    await pr.waitForURL('**/vigie/connexion.html?retour=systeme-sauvegardes.html');
+    await entrer();
+    await pr.waitForURL('**/vigie/systeme-sauvegardes.html');
+    const [avec] = await Promise.all([pr.waitForEvent('download'), main.locator('#garderFichier').click()]);
     ok(/\.json$/.test(avec.suggestedFilename()), '19 nom du fichier : ' + avec.suggestedFilename());
     await avec.saveAs(path.join(dossier, 'station.json'));
     const a = fs.readFileSync(path.join(dossier, 'station.json'), 'utf8');
@@ -439,7 +484,7 @@ async function reel(nav) {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
     if (STATION) await reel(nav);
-    else { await boutons(nav); await refus(nav); await mises(nav); }
+    else { await boutons(nav); await droitHub(nav); await refus(nav); await mises(nav); }
   } catch (e) { eq(e.message.split('\n')[0], null, 'essai interrompu'); } finally { await nav.close(); }
   console.log(n + ' vérifications, ' + echecs + ' échec(s)');
   process.exit(echecs ? 1 : 0);

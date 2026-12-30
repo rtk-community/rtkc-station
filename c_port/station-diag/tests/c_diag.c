@@ -304,6 +304,8 @@ void c_bk_aller_retour(void);
 void c_bk_purge(void);
 
 void c_agents_ecarts(void);
+void c_agents_place(void);
+void c_agents_ecart(void);
 void run_c_specific(void)
 {
     c_probe_arret();
@@ -315,4 +317,6 @@ void run_c_specific(void)
     c_pilier();
     c_system();
     c_agents_ecarts();
+    c_agents_place();
+    c_agents_ecart();
 }

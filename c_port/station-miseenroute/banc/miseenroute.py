@@ -346,39 +346,39 @@ def scenario_maintenance():
         br, bc = p.appel('ouverture suspendue', 'POST', '/api/maintenance/open', b'{"pipeline":"suspendue"}', O,
                          cookie=True)
         tr, tc = jetons(br, bc)
-        p.appel('état ouvert (suspendue)', 'GET', '/api/maintenance')
+        p.appel('état ouvert (suspendue)', 'GET', '/api/maintenance', cookie=True)
         p.appel('deuxième ouverture', 'POST', '/api/maintenance/open', b'{"pipeline":"base"}', O, cookie=True)
         p.appel('fermeture suspendue', 'POST', '/api/maintenance/close', json.dumps({'token': tr}).encode(), O,
-                corps_c=json.dumps({'token': tc}).encode())
+                corps_c=json.dumps({'token': tc}).encode(), cookie=True)
         # Chaîne en service : entrée choisie, puis entrée active (première entrée de récepteur).
         br, bc = p.appel('ouverture base entrée 2', 'POST', '/api/maintenance/open',
                          b'{"pipeline":"base","input":2,"x":[1,2]}', O, cookie=True)
         tr, tc = jetons(br, bc)
         p.appel('fermeture base 2', 'POST', '/api/maintenance/close', json.dumps({'token': tr}).encode(), O,
-                corps_c=json.dumps({'token': tc}).encode())
+                corps_c=json.dumps({'token': tc}).encode(), cookie=True)
         br, bc = p.appel('ouverture base éphémérides', 'POST', '/api/maintenance/open',
                          b'{"pipeline":"base","input":0}', O, cookie=True)
         tr, tc = jetons(br, bc)
         p.appel('fermeture base 1', 'POST', '/api/maintenance/close', json.dumps({'token': tr}).encode(), O,
-                corps_c=json.dumps({'token': tc}).encode())
+                corps_c=json.dumps({'token': tc}).encode(), cookie=True)
         br, bc = p.appel('ouverture base', 'POST', '/api/maintenance/open', b'{"pipeline":"base","input":null}', O,
                          cookie=True)
         tr, tc = jetons(br, bc)
-        p.appel('état ouvert', 'GET', '/api/maintenance')
+        p.appel('état ouvert', 'GET', '/api/maintenance', cookie=True)
         for k, corps in enumerate([b'{}', b'{"token":1}', b'{"token":"AAAAA-AAAAA"}', b'{"token":""}']):
-            p.appel(f'prolongation refusée {k}', 'POST', '/api/maintenance/extend', corps, O)
-            p.appel(f'fermeture refusée {k}', 'POST', '/api/maintenance/close', corps, O)
+            p.appel(f'prolongation refusée {k}', 'POST', '/api/maintenance/extend', corps, O, cookie=True)
+            p.appel(f'fermeture refusée {k}', 'POST', '/api/maintenance/close', corps, O, cookie=True)
         # Jeton en minuscules, sans tiret, avec espaces : même forme comparée.
         alt = lambda t: json.dumps({'token': ' ' + t.lower().replace('-', ' ') + ' '}).encode()
-        p.appel('prolongation', 'POST', '/api/maintenance/extend', alt(tr), O, corps_c=alt(tc))
+        p.appel('prolongation', 'POST', '/api/maintenance/extend', alt(tr), O, corps_c=alt(tc), cookie=True)
         p.appel('prolongation sans Origin', 'POST', '/api/maintenance/extend', alt(tr),
-                {'Content-Type': 'application/json'}, corps_c=alt(tc))
-        p.appel('état après prolongation', 'GET', '/api/maintenance')
+                {'Content-Type': 'application/json'}, corps_c=alt(tc), cookie=True)
+        p.appel('état après prolongation', 'GET', '/api/maintenance', cookie=True)
         p.appel('fermeture', 'POST', '/api/maintenance/close', json.dumps({'token': tr}).encode(), O,
-                corps_c=json.dumps({'token': tc}).encode())
+                corps_c=json.dumps({'token': tc}).encode(), cookie=True)
         p.appel('fermeture répétée', 'POST', '/api/maintenance/close', json.dumps({'token': tr}).encode(), O,
-                corps_c=json.dumps({'token': tc}).encode())
-        p.appel('état refermé', 'GET', '/api/maintenance')
+                corps_c=json.dumps({'token': tc}).encode(), cookie=True)
+        p.appel('état refermé', 'GET', '/api/maintenance', cookie=True)
         journaux(p, 'maintenance')
     finally:
         for x in procs:

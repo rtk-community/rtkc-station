@@ -22,7 +22,7 @@
       libre: "libre", secours: "Mot de passe oublié", parCourriel: "machine ou courriel des alertes", parMachine: "machine seulement",
       entrer: "Se connecter", choisir: "Choisir un mot de passe", sortir: "Se déconnecter", retour: "Revenir à la station",
       distant: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
-      distantX: "Le mot de passe se crée depuis le réseau local de la station, en accès direct (pas à travers un relais). Ouvrez cette page depuis un appareil branché sur le même réseau que la station.",
+      distantX: "Le mot de passe se crée depuis le réseau local de la station, en accès direct (pas à travers un relais). Ouvrez cette page depuis un appareil branché sur le même réseau que la station. Depuis un autre réseau ou avec Docker, choisissez-le sur la machine : « sudo rtkc-station --reset-password », ou « docker exec -it <conteneur> rtkc-station --reset-password », puis « docker restart <conteneur> ».",
       sorti: "Déconnecté de cet appareil.", entre: "Connecté sur cet appareil.",
       lien: "Lien de réinitialisation", lienX: "Ce lien sert une seule fois et vaut 30 minutes.", nomTitre: "Mot de passe"
     },
@@ -34,7 +34,7 @@
       libre: "open", secours: "Forgotten password", parCourriel: "machine or alert email", parMachine: "machine only",
       entrer: "Sign in", choisir: "Choose a password", sortir: "Sign out", retour: "Back to the station",
       distant: "Remote access: choose a password on the local network first",
-      distantX: "The password is created from the station's local network, with direct access (not through a relay). Open this page from a device on the same network as the station.",
+      distantX: "The password is created from the station's local network, with direct access (not through a relay). Open this page from a device on the same network as the station. From another network or with Docker, choose it on the machine: \"sudo rtkc-station --reset-password\", or \"docker exec -it <container> rtkc-station --reset-password\", then \"docker restart <container>\".",
       sorti: "Signed out on this device.", entre: "Signed in on this device.",
       lien: "Reset link", lienX: "This link works once and lasts 30 minutes.", nomTitre: "Password"
     }
@@ -50,11 +50,11 @@
   function contenu(lg) {
     var t = T[lg], l = S.login, h = SM.entetePage(t.page, SM.esc(t.intro), "");
     if (!l) { return h; }
-    var corps = SM.kv([[t.configure, l.configured && !l.origine ? t.oui : t.non], [t.appareil, l.logged_in ? t.connecte : t.pasConnecte],
-      [t.lecture, l.read_protected ? t.protegee : t.libre], [t.secours, l.forgot_email ? t.parCourriel : t.parMachine]]);
+    var corps = SM.kv([[t.configure, l.configured && !l.origine ? t.oui : t.non], [t.appareil, l.logged_in && !(l.has_session === false && l.configured && !l.origine) ? t.connecte : t.pasConnecte],
+      [t.lecture, l.read_protected || (l.configured && !l.logged_in) ? t.protegee : t.libre], [t.secours, l.forgot_email ? t.parCourriel : t.parMachine]]);
     var b = "";
     if (l.setup_allowed && !l.remote_blocked) { b = SM.bouton(t.choisir, { id: "cx-choisir", genre: "principal", icone: "cadenas" }); }
-    if (l.logged_in) { b += (l.has_session === false ? "" : SM.bouton(t.sortir, { id: "cx-sortir" })) + SM.bouton(t.retour, { id: "cx-retour", genre: "principal" }); }
+    if (l.logged_in) { b += (l.has_session === false && l.configured && !l.origine ? SM.bouton(t.entrer, { id: "cx-entrer", icone: "cadenas" }) : "") + (l.has_session === false ? "" : SM.bouton(t.sortir, { id: "cx-sortir" })) + SM.bouton(t.retour, { id: "cx-retour", genre: "principal" }); }
     else if (!l.remote_blocked && l.configured) { b = SM.bouton(t.entrer, { id: "cx-entrer", genre: "principal", icone: "cadenas" }); }
     var m = l.remote_blocked ? SM.message("warn", t.distant, SM.esc(t.distantX))
       : S.msg ? SM.message(S.msg[0], S.msg[1], "") : "";

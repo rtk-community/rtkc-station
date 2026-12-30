@@ -18,6 +18,7 @@
 
 #include "c_port/compat.h"
 #include "station/st_json.h"
+#include "station/st_place.h"
 #include "station/st_state.h"
 
 #define ST_AG_STEP_S 30
@@ -61,6 +62,10 @@ typedef struct {
     double receiver_offset_m;
     bool has_auto;
     st_auto_view autonomous;
+    /* Propre au C : contrôle de position (st_pilier.h) ; 0 : rien à dire, 1 : la position mesurée s'écarte, 2 : saut. */
+    int ecart;
+    double ecart_enu[3];
+    const char *ecart_ref;
     const st_ag_out *outputs;
     size_t n_outputs;
 } st_ag_chain;
@@ -91,6 +96,8 @@ typedef struct {
     const st_ag_chain *chains;
     size_t n_chains;
     st_ag_hub hub;
+    const st_place_etat *place; /* propre au C : place des enregistrements ; nullptr : rien à dire */
+    const char *config, *config_niveau; /* propre au C : réglages refusés (st_secours.h) ; nullptr : acceptés */
 } st_ag_obs;
 
 /* ---- Fonctions pures --------------------------------------------------------------------- */

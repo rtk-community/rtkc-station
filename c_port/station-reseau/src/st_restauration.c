@@ -253,6 +253,13 @@ static char *hote_net(const char *h)
     return st_strndup(h, strcspn(h, "/?#"));
 }
 
+static void hote(bool *bon, sj *o, const char *k, const char *h)
+{
+    char *s = h ? hote_net(h) : nullptr;
+    if (s) mettre(bon, o, k, sj_str(s));
+    free(s);
+}
+
 static const char *env_de(const st_secret *s) { return s->password_file ? nullptr : s->password_env; }
 
 /* ---- Tables du document ---------------------------------------------------------------------- */
@@ -701,7 +708,7 @@ bool st_resto_export(const char *config_path, bool avec, int64_t now_ms, ge_ds *
     mettre(&x.bon, o, "station_version", sj_str(ST_VERSION));
     mettre(&x.bon, o, "exported_at", sj_str(at.s ? at.s : ""));
     mettre(&x.bon, o, "station_toml", sj_strn(toml.s ? toml.s : "", toml.len));
-    if (st_vigie_settings_load(x.base, &vs, &ign)) mettre(&x.bon, o, "vigie", st_vigie_settings_json(&vs));
+    if (st_vigie_settings_load(x.base, &vs, &ign)) mettre(&x.bon, o, "vigie", st_vigie_settings_export(&vs));
     if (st_osnma_settings_load(x.base, &os, &ign)) mettre(&x.bon, o, "osnma", st_osnma_settings_json(&os));
     ge_ds_free(&ign);
     mettre(&x.bon, o, "missing", manque);
@@ -1025,8 +1032,10 @@ typedef struct {
     ge_ds texte; /* station.toml final */
     char login[64]; /* nom d'attente de secrets/septentrio-login, ou vide */
     const char *hub_url;      /* liaison remise depuis le fichier */
+    sj *hub_droits;           /* droits de mise à jour que le fichier donne à un hub */
+    bool hub_accord;          /* droits cochés par l'utilisateur */
     const char *envoi, *sept; /* sept : « garde », « saisir » ou nullptr */
-    bool hub_boitier, hub_fichier, nr_hub, hub_retire, nr_cle, bon;
+    bool hub_boitier, hub_fichier, nr_hub, hub_retire, nr_cle, nr_cle_page, nr_cle_hub, bon;
     bool manque_ntfy, manque_webhook;
     char *ntfy, *webhook; /* adresses saisies */
 } prep;
@@ -1034,6 +1043,7 @@ typedef struct {
 static void prep_free(prep *p)
 {
     secrets_free(&p->s);
+    sj_free(p->hub_droits);
     free(p->ports);
     for (size_t i = 0; i < p->nw; i++) st_secret_free(&p->w[i].val);
     free(p->w);
@@ -1129,8 +1139,54 @@ static void retirer_hub(prep *p, size_t i)
 
 static bool cles_differentes(const char *a, const char *b) { return a && (!b || strcmp(a, b)); }
 
+/* Droit de mise à jour d'une liaison venue du fichier : montré par l'aperçu (hub, programme ou récepteur,
+ * clé), et coupé avec sa clé tant que l'utilisateur ne l'a pas coché. La liaison elle-même (adresse,
+ * jeton) est reprise. */
+static void droit_du_hub(prep *p, const st_hub_config *h, st_te *t)
+{
+    if (!h->update_signing_key) return; /* sans clé, aucune mise à jour */
+    if (!h->update && !h->receiver_updates) { /* aucun droit à montrer ni à cocher : la clé n'est pas reprise */
+        st_te_remove(t, "update_signing_key");
+        st_te_remove(t, "update_key_history");
+        p->nr_cle_hub = true;
+        return;
+    }
+    sj *o = sj_obj();
+    if (!p->hub_droits) p->hub_droits = sj_arr();
+    if (!o || !p->hub_droits) {
+        sj_free(o);
+        p->bon = false;
+        return;
+    }
+    const char *u = strstr(h->url, "://");
+    hote(&p->bon, o, "host", u ? u + 3 : h->url);
+    mettre(&p->bon, o, "programme", sj_bool(h->update));
+    mettre(&p->bon, o, "recepteur", sj_bool(h->receiver_updates));
+    texte(&p->bon, o, "cle", h->update_signing_key);
+    /* Une base à plusieurs chaînes a souvent la même liaison pour chacune : une seule ligne. */
+    ge_ds a = {0};
+    sj_write(&a, o);
+    bool vu = false;
+    for (size_t i = 0; !vu && i < sj_len(p->hub_droits); i++) {
+        ge_ds b = {0};
+        sj_write(&b, sj_at(p->hub_droits, i));
+        vu = a.s && b.s && !strcmp(a.s, b.s);
+        ge_ds_free(&b);
+    }
+    ge_ds_free(&a);
+    if (vu)
+        sj_free(o);
+    else if (!sj_push(p->hub_droits, o))
+        p->bon = false;
+    if (!p->choix || p->hub_accord) return;
+    st_te_remove(t, "update_signing_key");
+    st_te_remove(t, "update_key_history");
+    if (!st_te_insert(t, "update", st_te_bool(false)) || !st_te_insert(t, "receiver_updates", st_te_bool(false))) p->bon = false;
+}
+
 static void preparer_hub(prep *p)
 {
+    if (p->choix) (void)sj_as_bool(sj_get(p->choix, "hub_maj"), &p->hub_accord);
     if (p->b.a_cfg && p->b.cfg.n_hub) {
         for (size_t i = 0; i < p->cfg.n_hub; i++)
             p->nr_cle |= cles_differentes(p->cfg.hub[i].update_signing_key, p->b.cfg.hub[0].update_signing_key);
@@ -1161,6 +1217,7 @@ static void preparer_hub(prep *p)
             st_te *t = element(p->doc.root, "hub", i);
             poser_secret(p, t, "token_file", nullptr, v, n);
             if (h->ca_file) poser_secret(p, t, "ca_file", nullptr, ca.s, ca.len);
+            droit_du_hub(p, h, t);
             p->hub_fichier = true;
             p->hub_url = h->url;
         }
@@ -1182,7 +1239,8 @@ static void preparer_boitier(prep *p)
         }
     }
     const char *ici = p->b.a_cfg ? p->b.cfg.update_signing_key : nullptr;
-    p->nr_cle |= cles_differentes(p->cfg.update_signing_key, ici);
+    p->nr_cle_page = cles_differentes(p->cfg.update_signing_key, ici);
+    p->nr_cle |= p->nr_cle_page;
     st_te *st = st_te_get(p->doc.root, "station");
     if (st) st_te_remove(st, "update_signing_key");
     if (ici) {
@@ -1449,14 +1507,14 @@ static void sorties_arretees(prep *p)
 /* Clés du premier niveau, et de chaque partie : une question que l'aperçu n'a pas posée est refusée. */
 static bool choix_connus(const prep *p, st_resto_refus *e)
 {
-    static const char *const K[] = {"ports", "secrets", "casters", "envoyer"};
+    static const char *const K[] = {"ports", "secrets", "casters", "envoyer", "hub_maj"};
     const sj *c = p->choix;
     if (!c) return true;
     if (c->kind != SJ_OBJ) return refus(e, "choix_inconnu", nullptr);
     for (size_t i = 0; i < c->o.n; i++) {
         size_t k = 0;
-        while (k < 4 && strcmp(K[k], c->o.m[i].k)) k++;
-        if (k == 4 || c->o.m[i].v->kind != (k == 3 ? SJ_BOOL : SJ_OBJ)) return refus(e, "choix_inconnu", nullptr);
+        while (k < 5 && strcmp(K[k], c->o.m[i].k)) k++;
+        if (k == 5 || c->o.m[i].v->kind != (k >= 3 ? SJ_BOOL : SJ_OBJ)) return refus(e, "choix_inconnu", nullptr);
     }
     return p->f.rtkbase || !sj_len(sj_get(c, "casters")) ? true : refus(e, "choix_inconnu", nullptr);
 }
@@ -1517,6 +1575,8 @@ static bool preparer(prep *p, const st_resto_lieu *l, const char *t, size_t tn, 
     if (!envoi_repondu(p, e) || !preparer_secrets(p, e) || !saisies_connues(p, e) || !preparer_ports(p, e)) return false;
     preparer_ca(p);
     preparer_hub(p);
+    /* Un droit coché que l'aperçu n'a pas proposé. */
+    if (p->hub_accord && p->envoyer && !p->hub_droits) return refus(e, "choix_inconnu", nullptr);
     preparer_boitier(p);
     preparer_septentrio(p);
     if (choix && !p->envoyer) sorties_arretees(p);
@@ -1546,13 +1606,6 @@ static void nombre(bool *bon, sj *o, const char *k, const st_te *v)
 {
     char *s = te_nombre(v);
     mettre(bon, o, k, s ? sj_str(s) : nullptr);
-    free(s);
-}
-
-static void hote(bool *bon, sj *o, const char *k, const char *h)
-{
-    char *s = h ? hote_net(h) : nullptr;
-    if (s) mettre(bon, o, k, sj_str(s));
     free(s);
 }
 
@@ -1636,6 +1689,15 @@ static void repris(prep *p, sj *arr)
         for (size_t i = 0; i < 4; i++)
             if (C[i].v && (o = partie(bon, arr, "alertes", nullptr))) texte(bon, o, "nom", C[i].nom ? C[i].nom : C[i].v);
     }
+    st_vigie_settings vs;
+    ge_ds err = {0};
+    st_vigie_settings_default(&vs);
+    if (p->f.vigie && st_vigie_settings_patch(&vs, p->f.vigie, &err) && vs.enregistrements_plein == ST_PLACE_EFFACER &&
+        (o = partie(bon, arr, "place_effacer", nullptr))) {
+        mettre(bon, o, "seuil", sj_u64(vs.enregistrements_max_pct));
+        if (p->l->effacer_sous) mettre(bon, o, "sous", sj_u64(p->l->effacer_sous));
+    }
+    ge_ds_free(&err);
     bool f = false, b = false;
     for (size_t i = 0; i < p->s.n; i++) f |= p->s.v[i].or == DU_FICHIER, b |= p->s.v[i].or == DU_BOITIER;
     if (f) (void)partie(bon, arr, "mdps_fichier", nullptr);
@@ -1721,7 +1783,8 @@ static void non_repris(prep *p, sj *arr)
     sj *o;
     if (!p->f.rtkbase) (void)partie(bon, arr, "nr_page", nullptr);
     if (p->nr_hub) (void)partie(bon, arr, "nr_hub", nullptr);
-    if (p->nr_cle) (void)partie(bon, arr, "nr_cle", nullptr);
+    if (p->nr_cle && (o = partie(bon, arr, "nr_cle", nullptr)) && p->nr_cle_page) mettre(bon, o, "page", sj_bool(true));
+    if (p->nr_cle_hub && (o = partie(bon, arr, "nr_cle", nullptr))) mettre(bon, o, "hub", sj_bool(true));
     if (p->cfg.has_backup && p->cfg.backup.remote) (void)partie(bon, arr, "nr_rclone", nullptr);
     if (p->sept && (o = partie(bon, arr, "nr_sept", nullptr))) texte(bon, o, "raison", p->sept);
     if (!p->f.rtkbase) return;
@@ -1816,6 +1879,8 @@ sj *st_resto_apercu(const st_resto_lieu *l, const char *fic, size_t n, st_resto_
     mettre(&p.bon, o, "a_completer", b);
     mettre(&p.bon, o, "non_repris", c);
     mettre(&p.bon, o, "ports", ports_json(&p));
+    mettre(&p.bon, o, "hub_maj", p.hub_droits ? p.hub_droits : sj_arr());
+    p.hub_droits = nullptr;
     if (!p.bon) {
         sj_free(o);
         o = nullptr;
@@ -1867,6 +1932,16 @@ static void nettoyer(const char *base, const char *config_path)
 
 static void chemin(ge_ds *d, const char *base, const char *nom) { st_ds_printf(d, "%s/%s", base, nom); }
 
+/* Date du choix fait par cette reprise pour les enregistrements : notée avant, la même si la reprise recommence. */
+static uint64_t date_reprise(const char *base)
+{
+    st_vigie_settings vs;
+    ge_ds ign = {0};
+    (void)st_vigie_settings_load(base, &vs, &ign);
+    ge_ds_free(&ign);
+    return vs.enregistrements_choisi_ms + 1;
+}
+
 static bool ecrire_attente(const prep *p, const char *path)
 {
     bool bon = true;
@@ -1876,6 +1951,7 @@ static bool ecrire_attente(const prep *p, const char *path)
     if (!o) return false;
     mettre(&bon, o, "station_sha256", sj_str(h));
     if (p->f.vigie) mettre(&bon, o, "vigie", sj_clone(p->f.vigie));
+    if (p->f.vigie) mettre(&bon, o, "place_ms", sj_u64(date_reprise(p->b.base.s)));
     if (p->f.osnma) mettre(&bon, o, "osnma", sj_clone(p->f.osnma));
     if (p->login[0]) mettre(&bon, o, "septentrio", sj_str(p->login));
     ge_ds t = {0};
@@ -1980,6 +2056,7 @@ bool st_resto_appliquer(const st_resto_lieu *l, const char *fic, size_t n, const
     sj_free(vide);
     b->sorties_arretees = !p.envoyer && p.envoi && strcmp(p.envoi, "aucun");
     b->hub_non_remis = p.hub_retire;
+    b->hub_maj = p.hub_accord && p.hub_droits;
     for (size_t i = 0; i < p.s.n; i++) b->mots_de_passe |= p.s.v[i].or == DU_FICHIER;
 out:
     prep_free(&p);
@@ -2020,7 +2097,13 @@ void st_resto_reprise(const char *config_path)
         st_osnma_settings os;
         (void)st_vigie_settings_load(base.s, &vs, &e); /* `vs` porte tout ce qui est lisible */
         if (!st_osnma_settings_load(base.s, &os, &e)) st_osnma_settings_default(&os);
-        if (v && st_vigie_settings_patch(&vs, v, &e)) fait = st_vigie_settings_save(base.s, &vs) && fait;
+        /* Un fichier repris est un nouveau choix, même s'il dit la même chose : 24 heures d'avertissement nouvelles. */
+        uint64_t ici_ms = vs.enregistrements_choisi_ms, ms;
+        if (!sj_as_u64(sj_get(o, "place_ms"), &ms) || ms < ici_ms) ms = ici_ms + 1;
+        if (v) st_vigie_place_origine(&vs);
+        bool pris = v && st_vigie_settings_patch(&vs, v, &e);
+        vs.enregistrements_choisi_ms = ms;
+        if (pris) fait = st_vigie_settings_save(base.s, &vs) && fait;
         etape();
         if (q && st_osnma_settings_patch(&os, q, &e)) fait = st_osnma_settings_save(base.s, &os) && fait;
         etape();

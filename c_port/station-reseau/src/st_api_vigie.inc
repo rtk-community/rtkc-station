@@ -17,7 +17,7 @@ static void vigie_settings_get(ctx_t *c, st_resp *out)
 }
 
 /* `POST /api/vigie/settings` (corps JSON partiel, p. ex. `{"historiques":false}`) : connexion
- * demandée ; enregistré dans vigie.json, noté au journal des états ; rend les réglages. */
+ * demandée ; enregistré dans vigie.json (et vigie-ajouts.json), noté au journal des états ; rend les réglages. */
 static void vigie_settings_post(ctx_t *c, st_resp *out)
 {
     if (need_login(c, out)) return;
@@ -220,6 +220,58 @@ static sj *serial_inputs(const st_config *cfg, const st_pipeline_status *ps, siz
     return list;
 }
 
+/* Débit mesuré de chaque enregistrement (octets par jour complet), et place qu'il occupe ; `par_jour` null : inconnu. */
+static sj *place_sorties(const st_api *a)
+{
+    sj *l = sj_arr();
+    for (size_t i = 0; l && i < a->cfg->n_pipelines; i++)
+        for (size_t j = 0; j < a->cfg->pipelines[i].n_outputs; j++) {
+            const st_pipeline *q = &a->cfg->pipelines[i];
+            const st_output *s = &q->outputs[j];
+            if (s->kind != ST_OUT_FILE && s->kind != ST_OUT_RINEX) continue;
+            uint64_t d, n;
+            bool connu = st_place_debit(st_shared_place(a->shared), q->id ? q->id : "", j, &d, &n);
+            sj *o = sj_obj();
+            if (!o || !sj_set(o, "pipeline", sj_str(q->id ? q->id : "")) || !sj_set(o, "index", sj_u64(j)) ||
+                !sj_set(o, "par_jour", connu ? sj_u64(d) : sj_null()) || !sj_set(o, "octets", sj_u64(n)) || !sj_push(l, o)) {
+                sj_free(o);
+                sj_free(l);
+                return nullptr;
+            }
+        }
+    return l;
+}
+
+/* Place des enregistrements au dernier passage (st_place.h) ; `null` avant le premier, ou sans
+ * enregistrement. */
+static sj *place_json(const st_api *a)
+{
+    st_place_etat e;
+    st_place_lire(st_shared_place(a->shared), &e);
+    if (!e.connu) return sj_null();
+    /* `prevu` : ce que le choix « effacer » ferait perdre maintenant ; `null` : rien. */
+    sj *p = e.prevu.jours ? sj_obj() : sj_null();
+    if (e.prevu.jours && !(sj_set(p, "jours", sj_u64(e.prevu.jours)) && sj_set(p, "octets", sj_u64(e.prevu.octets)) &&
+                           sj_set(p, "premier", sj_str(e.prevu.premier)) && sj_set(p, "dernier", sj_str(e.prevu.dernier)) &&
+                           sj_set(p, "jamais_envoyes", sj_u64(e.prevu.attente)))) {
+        sj_free(p);
+        return nullptr;
+    }
+    sj *o = sj_obj();
+    if (sj_set(o, "prevu", p) && sj_set(o, "choix", sj_str(st_place_choix_nom(e.choix))) && sj_set(o, "etat", sj_str(st_place_niveau_nom(e.niveau))) && sj_set(o, "pct", sj_f64(e.pct)) &&
+        sj_set(o, "libre", sj_u64(e.libre)) && sj_set(o, "reserve", sj_u64(e.reserve)) && sj_set(o, "a_publier", sj_u64(e.engage)) && sj_set(o, "effacer_sous", sj_u64(st_place_effacement(e.reserve) + e.engage)) && sj_set(o, "seuil", sj_u64(e.seuil)) && sj_set(o, "jours_effaces", sj_u64(e.jours)) &&
+        sj_set(o, "jours_laisses", sj_u64(e.etrangers)) && sj_set(o, "dossier_lien", sj_bool(e.lien)) && sj_set(o, "gain", sj_str(st_place_gain_nom(e.gain))) &&
+        sj_set(o, "par_jour", e.debit_connu ? sj_u64(e.par_jour) : sj_null()) &&
+        sj_set(o, "jours_restants", e.debit_connu && e.restants < ST_PLACE_JOURS_MAX ? sj_u64(e.restants) : sj_null()) &&
+        sj_set(o, "jours_possibles", e.debit_connu ? sj_u64(e.possibles) : sj_null()) && sj_set(o, "sorties", place_sorties(a)) &&
+        sj_set(o, "jours_demandes", sj_u64(e.demandes)) && sj_set(o, "pause_depuis_ms", e.depuis ? sj_i64(e.depuis) : sj_null()) &&
+        sj_set(o, "disque_absent", e.absent[0] ? sj_str(e.absent) : sj_null()) &&
+        sj_set(o, "dernier_jour", e.dernier[0] ? sj_str(e.dernier) : sj_null()))
+        return o;
+    sj_free(o);
+    return nullptr;
+}
+
 static void vigie_identity(ctx_t *c, st_resp *out)
 {
     const char *sp = getenv("STATION_SERIAL_PATH");
@@ -231,7 +283,7 @@ static void vigie_identity(ctx_t *c, st_resp *out)
     if (o) {
         sj *etat = etat_demarrage(c->a->dir);
         st_api *a = c->a;
-        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) ||
+        if (!sj_set(o, "demarrage", etat ? etat : sj_null()) || !sj_set(o, "place", place_json(a)) ||
             !sj_set(o, "recording_days", a->recording_days ? a->recording_days(a->recording_arg) : sj_arr()) ||
             !sj_set(o, "receiver_inputs", serial_inputs(a->cfg, ps, np)) ||
             !sj_set(o, "receiver_pending", st_rx_pending_list(a->dir, a->cfg)) ||
@@ -255,18 +307,23 @@ static void vigie_identity(ctx_t *c, st_resp *out)
 }
 
 /* `GET /api/records/push?limit=50` : état des envois RINEX (lecture de push.jsonl). */
+static void envois_travail(st_disque *j)
+{
+    sj *o = st_vigie_push_report(j->a->cfg, j->a->dir, (size_t)j->n);
+    if (!o) {
+        err(&j->r, 500, "internal", "mémoire épuisée", true);
+        return;
+    }
+    json_resp(&j->r, 200, o);
+    hdr(&j->r, "cache-control", "no-store");
+}
+
 static void records_push(ctx_t *c, st_resp *out)
 {
     uint64_t limit;
     if (!vigie_u64_param(c, out, "limit", 50, &limit)) return;
-    if (limit > ST_VIGIE_PUSH_LIMIT) limit = ST_VIGIE_PUSH_LIMIT;
-    sj *o = st_vigie_push_report(c->a->cfg, c->a->dir, (size_t)limit);
-    if (!o) {
-        err(out, 500, "internal", "mémoire épuisée", true);
-        return;
-    }
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
+    st_disque *j = disque_demande(c, out, envois_travail);
+    if (j) j->n = limit > ST_VIGIE_PUSH_LIMIT ? ST_VIGIE_PUSH_LIMIT : limit;
 }
 
 /* `POST /api/outputs/reconnect` (bouton « Relancer la liaison ») : les sources NTRIP qui attendent
@@ -339,7 +396,37 @@ static void backup_now(ctx_t *c, st_resp *out)
     }
 }
 
-static void records_purge_preview(ctx_t *c, st_resp *out, uint64_t days);
+static void purge_travail(st_disque *j)
+{
+    st_resp *out = &j->r;
+    ge_ds e = {0};
+    sj *o = j->apercu ? st_vigie_records_purge_preview(j->a->cfg, j->a->dir, j->n, st_now_ms(), &j->octets, &e)
+                      : st_vigie_records_purge(j->a->cfg, j->a->dir, j->n, st_now_ms(), &j->octets, &e);
+    if (!o) {
+        err(out, 422, "purge_refused", e.s ? e.s : j->apercu ? "aperçu refusé" : "purge refusée", false);
+        ge_ds_free(&e);
+        return;
+    }
+    ge_ds_free(&e);
+    j->jours = sj_len(sj_get(o, "deleted"));
+    json_resp(out, 200, o);
+    hdr(out, "cache-control", "no-store");
+}
+
+static void purge_note(st_disque *j)
+{
+    if (j->r.status != 200) return;
+    const int64_t now = st_now_ms();
+    ge_ds why = {0}, at = {0};
+    st_ds_printf(&why, "%zu jour(s) supprimé(s), %llu octets libérés (plus vieux que %llu jours)", j->jours,
+                 (unsigned long long)j->octets, (unsigned long long)j->n);
+    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
+    st_etats_record_event_at(j->a->dir, "Station", "good", "Enregistrements supprimés pour faire de la place",
+                             why.s ? why.s : "", "demande faite depuis la page", "", now, at.s ? at.s : "");
+    fprintf(stderr, "enregistrements : %s\n", why.s ? why.s : "");
+    ge_ds_free(&why);
+    ge_ds_free(&at);
+}
 
 /* `POST /api/records/purge` {"older_than_days": N, "confirm": true} (« Faire de la place ») : mot
  * de passe et confirmation ; chaque purge est notée au journal des états. */
@@ -358,7 +445,10 @@ static void records_purge(ctx_t *c, st_resp *out)
                 (preview || sj_as_bool(sj_get(b, "confirm"), &confirm));
     sj_free(b);
     if (good && preview) {
-        records_purge_preview(c, out, days); /* groupe « systeme » : aperçu, rien n'est supprimé */
+        /* Ce qui serait supprimé (jours, octets, fichiers) et gardé : rien n'est supprimé ni noté. */
+        st_disque *j = disque_demande(c, out, purge_travail);
+        if (j) j->n = days;
+        if (j) j->apercu = true;
         return;
     }
     if (!good) {
@@ -369,27 +459,11 @@ static void records_purge(ctx_t *c, st_resp *out)
         err(out, 422, "purge_unconfirmed", "confirmation requise (confirm: true)", false);
         return;
     }
-    ge_ds e = {0};
-    uint64_t freed = 0;
-    int64_t now = st_now_ms();
-    sj *o = st_vigie_records_purge(c->a->cfg, c->a->dir, days, now, &freed, &e);
-    if (!o) {
-        err(out, 422, "purge_refused", e.s ? e.s : "purge refusée", false);
-        ge_ds_free(&e);
-        return;
-    }
-    ge_ds_free(&e);
-    ge_ds why = {0}, at = {0};
-    st_ds_printf(&why, "%zu jour(s) supprimé(s), %llu octets libérés (plus vieux que %llu jours)",
-                 sj_len(sj_get(o, "deleted")), (unsigned long long)freed, (unsigned long long)days);
-    st_rfc3339(&at, now / 1000, (uint32_t)(now % 1000) * 1000000u);
-    st_etats_record_event_at(c->a->dir, "Station", "good", "Enregistrements supprimés pour faire de la place",
-                             why.s ? why.s : "", "demande faite depuis la page", "", now, at.s ? at.s : "");
-    fprintf(stderr, "enregistrements : %s\n", why.s ? why.s : "");
-    ge_ds_free(&why);
-    ge_ds_free(&at);
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
+    st_disque *j = disque_demande(c, out, purge_travail);
+    if (!j) return;
+    j->n = days;
+    j->efface = true;
+    j->note = purge_note;
 }
 
 /* ---- Enregistrements (page Vigie Enregistrements) --------------------------------------------- */
@@ -504,23 +578,29 @@ static sj *reglages_corps(ctx_t *c, st_resp *out, size_t max)
     return b;
 }
 
-/* Écriture faite : journal, alerte « settings », relance dans 2 s, réponse 202 comme
- * /api/settings/apply. */
-static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause)
+/* Écriture faite : journal, alerte « settings », puis relance dans 2 s (réponse 202). `vif` : enregistrement
+ * arrêté ou repris, déjà appliqué ; rien n'est relancé (réponse 200, restart_in_s = 0) et la porte des
+ * écritures se rouvre. */
+static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause,
+                          const char *relance, bool vif)
 {
     st_api *a = c->a;
     st_settings_journal_at(a->dir, what, backup, -1);
-    fprintf(stderr, "%s : %s ; copie %s ; relance dans 2 s\n", cause, what, backup);
+    fprintf(stderr, "%s : %s ; copie %s ; %s\n", cause, what, backup, vif ? "sans relance" : "relance dans 2 s");
     ge_ds m = {0};
-    st_ds_printf(&m, "%s depuis la page : %s ; redémarrage", cause, what);
+    st_ds_printf(&m, "%s depuis la page : %s%s", cause, what, vif ? "" : " ; redémarrage");
     st_notify_publish("settings", "settings", "info", m.s ? m.s : "");
     ge_ds_free(&m);
-    restart_later(a, cause);
+    if (vif) {
+        st_secours_retenir(a->config_path); /* sans relance, rien d'autre ne mettrait à jour la dernière configuration bonne */
+        st_write_permit_release();
+    } else {
+        restart_later(a, relance);
+    }
     sj *o = sj_obj();
     if (o && sj_set(o, "applied", sj_bool(true)) && sj_set(o, "what", sj_str(what)) &&
-        sj_set(o, "backup", sj_str(base_of(backup))) && sj_set(o, "restart_in_s", sj_u64(2))) {
-        json_resp(out, 202, o);
-        hdr(out, "cache-control", "no-store");
+        sj_set(o, "backup", sj_str(base_of(backup))) && sj_set(o, "restart_in_s", sj_u64(vif ? 0 : 2))) {
+        json_resp(out, vif ? 200 : 202, o);
     } else {
         sj_free(o);
         err(out, 500, "internal", "mémoire épuisée", true);
@@ -561,18 +641,23 @@ static void reglages_many(ctx_t *c, st_resp *out)
     }
     sj_free(b);
     for (size_t i = 0; ok && i < k; ++i)
+        if (reglage_protege(c, &cs[i]) && need_session(c, out)) goto fini;
+    for (size_t i = 0; ok && i < k; ++i)
         if (lecture_refusee(c->a, out, &cs[i])) goto fini;
     if (!ok) {
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
     } else if (write_permit(out, "restart_pending",
                             "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
         ge_ds backup = {0}, what = {0};
+        bool vif = !kx && sans_relance(c->a, cs, k);
         int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
         if (r) {
             st_write_permit_release();
-            err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+            reglage_refuse(out, r, &e);
         } else {
-            reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués");
+            reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués",
+                          "réglages appliqués", vif && appliquer_enregistrements(c->a, cs, k));
+            hdr(out, "cache-control", "no-store");
         }
         ge_ds_free(&backup);
         ge_ds_free(&what);
@@ -714,6 +799,32 @@ static void journal_reglages(const char *dir, const char *level, const char *tit
     ge_ds_free(&at);
 }
 
+/* `POST /api/vigie/place/carte` {"confirm": true} : disque d'enregistrement absent, enregistrer désormais sur celui du
+ * système. Sans effet si aucun disque ne manque. Rend `place`. */
+static void vigie_place_carte(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return;
+    sj *b = json_content_type(c->r) && c->r->body_n <= 4096 ? sj_parse(c->r->body, c->r->body_n) : nullptr;
+    bool oui = false;
+    if (!b || !sj_as_bool(sj_get(b, "confirm"), &oui) || !oui) {
+        sj_free(b);
+        err(out, 422, "corps", "corps attendu : {\"confirm\": true}", false);
+        return;
+    }
+    sj_free(b);
+    st_place *p = st_shared_place(c->a->shared);
+    st_place_etat e;
+    st_place_lire(p, &e);
+    if (e.absent[0]) {
+        ge_ds q = {0};
+        st_place_accepter(p);
+        st_ds_printf(&q, "enregistrements de « %s » acceptés sur le disque du système", e.absent);
+        journal_reglages(c->a->dir, "info", "Disque d'enregistrement changé", q.s ? q.s : "", st_now_ms());
+        ge_ds_free(&q);
+    }
+    json_resp(out, 200, place_json(c->a));
+}
+
 /* `POST …/appliquer` : vrai si station.toml est écrit ; l'appelant redémarre. */
 static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char *dir)
 {
@@ -740,7 +851,9 @@ static bool resto_appliquer(ctx_t *c, st_resp *out, st_resto_lieu l, const char 
         st_write_permit_release();
         resto_refus(out, &e);
     } else {
-        const char *q = r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
+        const char *q = r.hub_maj ? r.mots_de_passe ? "réglages restaurés, avec mots de passe ; mises à jour par le hub autorisées"
+                                                     : "réglages restaurés, sans mots de passe ; mises à jour par le hub autorisées"
+                        : r.mots_de_passe ? "réglages restaurés, avec mots de passe" : "réglages restaurés, sans mots de passe";
         if (r.copie.len) st_settings_journal_at(dir, q, r.copie.s, -1);
         journal_reglages(dir, "info", "Réglages restaurés", q, st_now_ms());
         fprintf(stderr, "%s ; relance\n", q);
@@ -786,7 +899,11 @@ static void restauration_get(ctx_t *c, st_resp *out)
 /* `POST /api/vigie/restauration/export` {"passwords": booléen} : le fichier, composé en mémoire. */
 static void restauration_export(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    /* Même sans mots de passe, le fichier contient la position et l'adresse de courriel des alertes. */
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     sj *b = reglages_corps(c, out, 4096);
     bool avec = false, ok = b && sj_as_bool(sj_get(b, "passwords"), &avec) && b->o.n == 1;
     sj_free(b);
@@ -826,12 +943,19 @@ static void restauration_export(ctx_t *c, st_resp *out)
 
 static void restauration_apercu(ctx_t *c, st_resp *out)
 {
-    if (resto_session(c, out)) resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path});
+    st_place_etat e;
+    st_place_lire(st_shared_place(c->a->shared), &e);
+    if (resto_session(c, out))
+        resto_apercu(c, out, (st_resto_lieu){.config_path = c->a->config_path,
+                                             .effacer_sous = e.connu ? st_place_effacement(e.reserve) + e.engage : 0});
 }
 
 static void restauration_appliquer(ctx_t *c, st_resp *out)
 {
-    if (!resto_session(c, out)) return;
+    if (need_session(c, out)) {
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
     if (!resto_appliquer(c, out, (st_resto_lieu){.config_path = c->a->config_path}, c->a->dir)) return;
     st_notify_publish("settings", "settings", "info", "réglages restaurés depuis la page ; redémarrage");
     restart_later(c->a, "réglages restaurés");
@@ -867,7 +991,7 @@ static size_t reglages_secrets_effaces(const char *config_path)
  * gardés ; une copie de l'ancien station.toml reste dans la liste des copies. */
 static void reglages_reset(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out) || reglage_en_cours(c, out)) return;
+    if (need_session(c, out) || reglage_en_cours(c, out)) return;
     sj *b = reglages_corps(c, out, 4096);
     if (!b) return;
     bool confirm = false;
@@ -908,7 +1032,8 @@ static void reglages_reset(ctx_t *c, st_resp *out)
         ge_ds_free(&vp);
         st_ds_printf(&what, " ; %zu secret(s) effacé(s)%s", ns, vj ? ", vigie.json effacé" : "");
         journal_reglages(c->a->dir, "warn", "Réglages remis à zéro depuis la page", what.s ? what.s : "", st_now_ms());
-        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "remise à zéro");
+        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "remise à zéro", "remise à zéro", false);
+        hdr(out, "cache-control", "no-store");
     }
     ge_ds_free(&backup);
     ge_ds_free(&what);
@@ -1108,7 +1233,7 @@ static void reglages_vue(ctx_t *c, st_resp *out)
             ok = sj_push(hubs, e);
         }
     }
-    sj *flow = autorise(c) ? pair_view(a->flow) : sj_null();
+    sj *flow = gere(c) ? pair_view(a->flow) : sj_null();
     ok = ok && sj_set(p, "previews", prev) && (prev = nullptr, true) && sj_set(p, "hubs", hubs) && (hubs = nullptr, true) &&
          sj_set(p, "flow", flow) && (flow = nullptr, true) && sj_set(o, "technique", t) && (t = nullptr, true) &&
          sj_set(o, "pairing", p) && (p = nullptr, true);
@@ -1197,7 +1322,7 @@ static int moyenne_commentaire(const char *p, size_t n)
  * relu auprès du hub (au plus toutes les 20 s), avec le commentaire et le motif du refus. */
 static void etat_hub_moyenne(ctx_t *c, st_resp *out)
 {
-    bool details = autorise(c);
+    bool details = gere(c);
     int64_t now = st_now_ms();
     sj *l = sj_arr(), *o = l ? sj_obj() : nullptr;
     bool ok = o != nullptr;
@@ -1436,23 +1561,6 @@ static void etat_references(ctx_t *c, st_resp *out)
 
 /* ==== Groupe « systeme » (pages Vigie Système : Sauvegardes, Mises à jour, Disques et données) ==== */
 
-/* `POST /api/records/purge` {"older_than_days": N, "preview": true} : ce que « Faire de la place »
- * supprimerait (jours, octets, fichiers) et ce qui serait gardé, sans rien supprimer ni noter. */
-static void records_purge_preview(ctx_t *c, st_resp *out, uint64_t days)
-{
-    ge_ds e = {0};
-    uint64_t bytes = 0;
-    sj *o = st_vigie_records_purge_preview(c->a->cfg, c->a->dir, days, st_now_ms(), &bytes, &e);
-    if (!o) {
-        err(out, 422, "purge_refused", e.s ? e.s : "aperçu refusé", false);
-        ge_ds_free(&e);
-        return;
-    }
-    ge_ds_free(&e);
-    json_resp(out, 200, o);
-    hdr(out, "cache-control", "no-store");
-}
-
 /* `POST /api/vigie/sauvegarde` {"why": "…"} (bouton « Créer une sauvegarde ») : connexion demandée ;
  * copie des réglages gardée sur le boîtier ; lance aussi la sauvegarde chiffrée quand `[backup]`
  * est réglé (`backup` : started, running, not_configured ou le texte de l'échec). */
@@ -1547,7 +1655,7 @@ static int vigie_copie_lire(const char *config_path, const char *file, const cha
  * demandée (même contenu que /api/settings/copy-diff). */
 static void vigie_sauvegarde_get(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
+    if (need_session(c, out)) return;
     char *name = query_get(c->r->query, "name");
     const char *slash = strrchr(c->a->config_path, '/');
     const char *file = slash ? slash + 1 : c->a->config_path;

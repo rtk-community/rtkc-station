@@ -26,6 +26,10 @@ static bool sortie(sb_t *out, const st_pilier *p, int64_t now, int64_t window_ms
         sb_xs(out, c[k].key);
         sb_tok(out, c[k].level);
         sb_xs(out, c[k].message);
+        /* Propre au C : l'écart dit à la cloche suit la même règle. */
+        double enu[3];
+        const char *ref;
+        if (st_pilier_ecart(p, c[k].key + strlen("pilier:"), now, enu, &ref) != (strcmp(c[k].level, "critical") ? 1 : 2)) return false;
     }
     st_pilier_conds_free(c, n);
     return true;
