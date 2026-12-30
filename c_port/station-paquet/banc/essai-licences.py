@@ -114,7 +114,10 @@ class Licences(unittest.TestCase):
         self.assertEqual(p.stdout, f"{self.archive()}\n")
         with tarfile.open(self.archive()) as a:
             noms = {n.split("/", 1)[1] for n in a.getnames() if "/licences/" in n}
-        self.assertEqual({x[1] for x in self.lignes}, {"musl", "libevent", "OpenSSL", "zlib", "libgcc", "Decipede"})
+        self.assertEqual({x[1] for x in self.lignes},
+                         {"musl", "libevent", "OpenSSL", "zlib", "libgcc", "Decipede", "RTKLIB", "serde_json", "toml-rs",
+                          "rust-url", "chrono", "lettre", "email-encoding", "email_address", "tables Unicode",
+                          "nalgebra", "matrixmultiply"})
         self.assertEqual(noms, {f"licences/{x[0]}" for x in self.lignes} | {"licences/versions.tsv"})
         p = self.controle()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -197,17 +200,31 @@ class Licences(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_code_repris(self):
-        """Mentions que COPYRIGHT de musl ne donne pas, et celle du code réécrit d'après Decipede."""
+        """Mentions que COPYRIGHT de musl ne donne pas, et celles du code réécrit d'après d'autres projets."""
         def mots(t):
             return " ".join(re.sub(r"(?m)^\s*(/\*|\*/|\*)?", " ", t).replace("*/", " ").split())
 
-        for f, droits in (("musl-memcpy-arm.txt", "Copyright (C) 2008 The Android Open Source Project"),
-                          ("decipede.txt", "Copyright (c) 2026, the decipede authors")):
+        bsd = "Redistributions in binary form must reproduce the above copyright notice"
+        mit = "The above copyright notice and this permission notice"
+        unicode = "this copyright and permission notice appear with all copies of the Data Files or Software"
+        for f, droits, avis in (("musl-memcpy-arm.txt", "Copyright (C) 2008 The Android Open Source Project", bsd),
+                                ("decipede.txt", "Copyright (c) 2026, the decipede authors", bsd),
+                                ("rtklib.txt", "Copyright (c) 2007-2020, T. Takasu", bsd),
+                                ("nalgebra.txt", "Copyright 2020 Sébastien Crozet", "Apache License Version 2.0"),
+                                ("matrixmultiply.txt", "Copyright (c) 2016 - 2023 Ulrik Sverdrup", mit),
+                                ("serde_json.txt", "Permission is hereby granted", mit),
+                                ("toml.txt", "Copyright (c) Individual contributors", mit),
+                                ("url.txt", "Copyright (c) 2013-2025 The rust-url developers", mit),
+                                ("chrono.txt", "Copyright (c) 2014, Kang Seonghoon.", mit),
+                                ("lettre.txt", "Copyright (c) 2019-2025 Paolo Barbolini", mit),
+                                ("email-encoding.txt", "Copyright (c) 2021-2026 Paolo Barbolini", mit),
+                                ("email_address.txt", "Copyright (c) 2019 Simon Johnston", mit),
+                                ("unicode.txt", "Copyright © 2020-2024 Unicode, Inc.", unicode)):
             with self.subTest(f):
                 self.assertIn(f, {x[0] for x in self.lignes})
                 t = mots((self.textes / f).read_text(encoding="utf-8"))
                 self.assertIn(droits, t)
-                self.assertIn("Redistributions in binary form must reproduce the above copyright notice", t)
+                self.assertIn(avis, t)
         c = (DEPOT / "c_port/station-majour/src/st_firmware_unicore.c").read_text(encoding="utf-8")
         with self.subTest("st_firmware_unicore.c"):
             self.assertIn("the decipede authors", c)
