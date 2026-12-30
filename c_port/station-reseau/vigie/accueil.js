@@ -77,6 +77,11 @@
       h1ok: "La station diffuse.",
       h1warn: function (n) { return n > 1 ? "La station diffuse, " + n + " points à surveiller." : "La station diffuse, un point à surveiller."; },
       h1err: "La station ne diffuse plus.",
+      h1saut: "La station diffuse, mais une antenne a bougé.", aVerifier: "À vérifier",
+      ecartMes: function (h, v) { return h + " mm à plat et " + v + " mm en hauteur"; },
+      ecartTexte: function (nom, e, q) { return nom + " : la position mesurée s’écarte de " + e + (q ? ", depuis " + q : "") + "."; },
+      sautTexte: function (nom, e, q) { return nom + " : l’antenne a bougé d’un coup, de " + e + (q ? " (" + q + ")" : "") + ". La diffusion continue avec la position déclarée."; },
+      ecartFaire: "Vérifiez la fixation de l’antenne, puis la position déclarée.",
       subOk: function (n, duree, rovers) {
         return (n > 1 ? "Les " + n + " récepteurs envoient leurs corrections." : "Le récepteur envoie ses corrections.") +
           " Programme en marche depuis " + duree + ". " + roversTxt(rovers) + " en ce moment.";
@@ -190,6 +195,11 @@
       h1ok: "The station is broadcasting.",
       h1warn: function (n) { return n > 1 ? "The station is broadcasting, " + n + " things to watch." : "The station is broadcasting, one thing to watch."; },
       h1err: "The station is no longer broadcasting.",
+      h1saut: "The station is broadcasting, but an antenna has moved.", aVerifier: "Check now",
+      ecartMes: function (h, v) { return h + " mm horizontally and " + v + " mm vertically"; },
+      ecartTexte: function (nom, e, q) { return nom + ": the measured position is off by " + e + (q ? ", since " + q : "") + "."; },
+      sautTexte: function (nom, e, q) { return nom + ": the antenna moved suddenly, by " + e + (q ? " (" + q + ")" : "") + ". Broadcasting continues with the declared position."; },
+      ecartFaire: "Check the antenna mount, then the declared position.",
       subOk: function (n, duree, rovers) {
         return (n > 1 ? "All " + n + " receivers are sending corrections." : "The receiver is sending corrections.") +
           " Program running for " + duree + ". " + roversTxtEn(rovers) + " right now.";
@@ -1199,8 +1209,24 @@
       (refusMasquage ? '<p role="alert">' + (fr ? "La liste n’a pas pu être masquée." : "The list could not be hidden.") + '</p>' : "") + '</section>';
   }
 
+  // Contrôle de position (constats « pilier.… » de la Station) : l'écart, depuis quand et quoi vérifier. Orange pour un
+  // écart, rouge pour un saut ; la diffusion continue dans les deux cas.
+  function ecartDe(al, id) {
+    return al.filter(function (x) { return /^pilier\./.test(String(x["class"] || "")) && (x.chains || []).indexOf(id) >= 0; })[0] || null;
+  }
+  function estSaut(x) { return !!x && x["class"] === "pilier.saut"; }
+  function texteEcart(lg, d, x) {
+    var t = T[lg], id = (x.chains || [])[0], saut = estSaut(x), nom = (cherche((d.vigie || {}).pipelines, id) || {}).label || id;
+    var c = cherche(((d.page || {}).pilier || {}).chains, id) || {}, m = saut ? c.jump_enu_m : c.median_enu_m;
+    var vu = saut && nb(c.jump_at_ms) !== null ? c.jump_at_ms : Date.parse(x.since_utc || ""), mm = function (v) { return Math.round(v * 1000); };
+    var e = Array.isArray(m) ? t.ecartMes(mm(Math.hypot(m[0], m[1])), mm(Math.abs(m[2]))) : null;
+    return e ? (saut ? t.sautTexte : t.ecartTexte)(nom, e, isFinite(vu) ? quand(vu, lg) : "") : nom + (lg === "fr" ? " : " : ": ") + x.title + ".";
+  }
+
   function contenu(lg, d, o) {
-    var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d);
+    var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d).map(function (x) {
+      return /^pilier\./.test(String(x["class"] || "")) ? Object.assign({}, x, { cause: texteEcart(lg, d, x), actions: [T[lg].ecartFaire] }) : x;
+    });
     var ids = o.chaines(d);
     var chs = (Array.isArray(st.pipelines) ? st.pipelines : []).slice(0, 64);
     if (!o.muet()) { majDebit(chs, st, o.recu()); }
@@ -1287,7 +1313,7 @@
     });
     var haut = o.muet() ? "" : AvisStation.bandeau(lg, d);
     if (avis.length) haut = haut.replace('class="avis ', 'id="avis-hub" tabindex="-1" class="avis ');
-    html = haut + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre);
+    html = haut + conseil + html + "\n" + recepteurs(lg, chs, etats, info, vg, pts, neutre, al);
     var liens = Vigie.sortiesRtcm(d).filter(function (s) { return s.lien; }).map(function (s) {
       return '<a class="lien-rtcm" href="' + s.lien + '">' + (lg === "fr" ? "Messages RTCM" : "RTCM messages") +
         " · " + esc(s.titre) + "</a>";
@@ -1372,9 +1398,11 @@
     var avertirPosition = positionARegler(lg, d, chs, etats);
     if (avertirPosition) etat = "alerte";
     var t = T[lg], st = d.status || {};
-    var col = { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
-    var kind = { normal: "ok", alerte: "warn", panne: "err" }[etat];
-    var mot = { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
+    var ecarts = chs.filter(function (p, k) { return etats[k] === "ok" || etats[k] === "warn"; }).map(function (p) { return ecartDe(al, p.id); }).filter(Boolean);
+    var saut = etat !== "panne" && ecarts.some(estSaut);
+    var col = saut ? "var(--err)" : { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
+    var kind = saut ? "err" : { normal: "ok", alerte: "warn", panne: "err" }[etat];
+    var mot = saut ? t.aVerifier : { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
     var n = chs.length, rov = chs.reduce(function (s, p) { return s + clients(p); }, 0);
     var h1, sub;
     if (nDiff > 0 && nDiff < n) {
@@ -1388,9 +1416,14 @@
     var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
     if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
       (lg === "fr" ? "Le hub ne sert plus cette base." : "The hub no longer serves this base."); }
+    if (ecarts.length && etat !== "panne") {
+      if (saut) { h1 = t.h1saut; }
+      sub = ecarts.sort(function (x, y) { return estSaut(y) - estSaut(x); }).map(function (x) { return texteEcart(lg, d, x); }).join(" ") + " " + t.ecartFaire +
+        (nDiff < n ? " " + diffusionPartielle(lg, d, chs, etats, nDiff) : "");
+    }
     var quar = chs.filter(function (p) { return enQuarantaine(d, p.id); });
     var autres = chs.filter(function (p, k) { return etats[k] === "err" && quar.indexOf(p) < 0; }).length;
-    if (quar.length) { sub = texteQuarantaine(lg, d, quar) + (autres && nDiff ? " " + t.subPartiel(nDiff, n) : ""); }
+    if (quar.length) { sub = texteQuarantaine(lg, d, quar) + (ecarts.length && nDiff ? " " + sub : autres && nDiff ? " " + t.subPartiel(nDiff, n) : ""); }
     var actions = "";
     if (avertirPosition) {
       h1 = lg === "fr" ? "Position à régler" : "Set the base position";
@@ -1408,7 +1441,7 @@
         actions += '<a class="repere-lien" href="#avis-hub">' + esc(t.voirAlertes(urgents.length)) + "</a>";
       }
       if (al.length) {
-        actions += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
+        actions += '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + btn(t.voirAlertes(al.length), "arrow", "solid", saut ? "var(--err)" : "var(--warn)", ' data-aller="diagnostics.html"') + "</div>";
       }
     }
     var panne = etat === "panne";
@@ -1485,7 +1518,7 @@
       esc(t.hier(heureMinute(new Date(debut + q > now - 86400000 ? debut : debut + q)))) + "</span><span>" + esc(note) + '</span><span style="font-family:' + MONO + '">' + esc(t.maintenant) + "</span></div>";
   }
 
-  function recepteurs(lg, chs, etats, info, vg, pts, neutre) {
+  function recepteurs(lg, chs, etats, info, vg, pts, neutre, al) {
     var t = T[lg], mot = { ok: t.diffuse, warn: t.surveiller, err: t.arrete, mut: t.sansSortie };
     var derive = lg === "fr" ? "Flux dérivé" : "Derived stream";
     var nombre = 0, rangs = chs.map(function (p) { return info(p).derived || p.derived ? 0 : ++nombre; });
@@ -1498,10 +1531,10 @@
         '<div style="display:flex;align-items:center;gap:10px"><span style="width:28px;height:28px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;font:600 13px ' + MONO +
         ";background:" + (on ? "var(--ink)" : "var(--p2)") + ";color:" + (on ? "var(--bg)" : "var(--ink2)") + ';border:1px solid var(--line)">' + (rangs[k] || "↳") + "</span>\n" +
         '<span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(i.label || p.id) +
-        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rangs[k] ? rx.model || t.modeleInconnu : derive) + "</span></span>" + chipc(e, mot[e]) + "</div>\n" +
+        '</span><span style="display:block;font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(rangs[k] ? rx.model || t.modeleInconnu : derive) + "</span></span>" + (e === "warn" && estSaut(ecartDe(al, p.id)) ? chipc("err", t.aVerifier) : chipc(e, mot[e])) + "</div>\n" +
         '<div style="display:flex;gap:6px 16px;flex-wrap:wrap;align-items:baseline;font-size:12px;color:var(--mut)"><span style="font-family:' + MONO + ';font-size:12px;padding:2px 7px;border-radius:6px;border:1px solid var(--line);color:var(--ink2)">' + esc(i.mountpoint || p.id) + "</span>\n" +
         '<span><b style="font:500 15px ' + MONO + ';color:var(--ink)">' + u.length + "/" + ss.length + "</b> " + esc(t.sat) + "</span>" +
-        '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
+        '<span><b style="font:500 15px ' + MONO + ";color:" + (e === "warn" && !ecartDe(al, p.id) ? "var(--warn)" : "var(--ink)") + '">' + (cn === null ? "—" : cn) + "</b> dB-Hz</span>" +
         '<span><b style="font:500 15px ' + MONO + ";color:" + (bps === 0 && !neutre ? "var(--err)" : "var(--ink)") + '">' + esc(kbps(bps, lg)) + "</b> kb/s</span></div></a>";
     });
     var max = nb(vg.max_receivers) || nombre;

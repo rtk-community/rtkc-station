@@ -19,4 +19,4 @@ fuzz-secours: $(STLIB) $(ELIB) $(LIB)
 	    $(BUILD)/fuzz-secours station/fuzz/graines/secours
 
 # Page : jouée avec les autres par station-controles-ui.
-ST_UI += ../scripts/test-station-reparation.cjs
+ST_UI += ../scripts/test-station-reparation.cjs ../scripts/test-station-ecart-position.cjs

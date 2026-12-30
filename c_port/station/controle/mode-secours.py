@@ -233,6 +233,10 @@ listen = "127.0.0.1:{sortie_tcp}"
         assert c["position_unread"] is doute, (quoi, c)
         a = alerte(p)
         assert a["level"] == ("critical" if taire or doute else "warning") and ("en quarantaine" in a["message"]) is taire, (quoi, a)
+        # La cloche et le panneau Alertes lisent les constats, pas la surveillance.
+        if quoi in ("même position", "antenne déplacée"):
+            d = attendre(lambda: [x for x in api("agents")[1]["diagnoses"] if x["class"] == "config.refusee"], 150, "constat", p)
+            assert len(d) == 1 and d[0]["level"] == a["level"] and d[0]["cause"] == a["message"], (quoi, d)
         attendre(lambda: recoit(sortie_b), 40, "autre chaîne", p)
         if not taire:
             attendre(lambda: recoit(sortie_tcp) and recoit(sortie_c), 40, "chaîne", p)

@@ -46,8 +46,36 @@ class Station {
     this.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'essai-vigie-reglages-'));
     this.procs = []; this.fin = false; this.cookie = '';
   }
+  // Un port libre peut être pris par un autre essai lancé en même temps avant que la Station ne l'ouvre : c'est
+  // alors la Station de l'autre essai qui répond. Dans ce cas seulement, on recommence avec un autre port.
   async lancer() {
-    this.port = await portLibre();
+    for (let reste = 3; ; reste--) {
+      await this.preparer();
+      if (await this.estLaNotre()) return;
+      ok(reste > 1, 'port de la Station d\'essai libre');
+      await this.eteindre();
+    }
+  }
+  async portStation() { return portLibre(); }
+  // La Station dit dans son propre journal si elle a ouvert son port, ou s'il était pris (« page fermée »).
+  async estLaNotre() {
+    for (let k = 0; k < 200; k++) {
+      const journal = fs.readFileSync(path.join(this.dir, 'station.log'), 'utf8');
+      if (journal.includes('page fermée sur')) return false;
+      if (journal.includes('interface sur ' + this.url)) return true;
+      await dormir(50);
+    }
+    throw new Error('la Station ne dit pas si sa page est ouverte');
+  }
+  async eteindre() {
+    this.fin = true;
+    const morts = [this.proc, ...this.procs].filter((p) => p && p.exitCode === null && p.signalCode === null).map((p) => new Promise((r) => { p.on('exit', r); p.kill('SIGKILL'); }));
+    await Promise.all(morts);
+    this.procs = []; this.fin = false;
+    this.nettoyer(); fs.mkdirSync(this.dir, { mode: 0o700 });
+  }
+  async preparer() {
+    this.port = await this.portStation();
     this.url = 'http://127.0.0.1:' + this.port;
     const toml = [];
     if (this.mode) toml.push(`mode = "${this.mode}"`);

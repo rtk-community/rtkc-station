@@ -131,8 +131,8 @@ bool st_ag_notified(const char *c)
                                     "diag.records"};
     for (size_t k = 0; k < sizeof N / sizeof N[0]; k++)
         if (!strcmp(N[k], c)) return false;
-    /* Place des enregistrements : la surveillance (st_place_alerte) l'envoie déjà. */
-    return strncmp(c, "place.", 6) != 0;
+    /* Place des enregistrements, contrôle de position, réglages refusés : la surveillance les envoie déjà. */
+    return strncmp(c, "place.", 6) != 0 && strncmp(c, "pilier.", 7) != 0 && strcmp(c, "config.refusee") != 0;
 }
 
 const char *st_ag_band_name(const char *b)
@@ -992,6 +992,11 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
          {"Comparer avec le contrôle de position du hub",
           "Maintenance : remettre la position de la station dans le récepteur, ou corriger la coordonnée déclarée"},
          2},
+        {"position.ecart", "pilier.ecart", "La position mesurée s'écarte de la position déclarée", "", 0.9,
+         {"Vérifier la fixation de l'antenne, puis la position déclarée"}, 1},
+        {"position.saut", "pilier.saut", "L'antenne a bougé d'un coup", "", 0.95,
+         {"La diffusion continue avec la position déclarée", "Vérifier la fixation de l'antenne, puis la position déclarée"}, 2},
+        {"materiel.config", "config.refusee", "Réglages refusés", "", 1.0, {"Voir l'encadré en haut de la page"}, 1},
         {"position.fix_changed", "diag.fix_changed", "Position fixe du récepteur changée",
          "quelqu'un a reprogrammé le récepteur, ou un relevé vient de se terminer", 0.6,
          {"S'assurer que ce changement était voulu"}, 1},
@@ -1692,6 +1697,7 @@ static void agent_materiel(st_ag_engine *e, const st_ag_obs *o, fvec *out)
 static void agent_position(st_ag_engine *e, const st_ag_obs *o, fvec *out)
 {
     int64_t t = o->t_ms;
+    if (o->config) fpush(out, "materiel", st_strdup("materiel.config"), nullptr, o->config_niveau, st_strdup(o->config));
     for (size_t c = 0; c < o->n_chains; c++) {
         const st_ag_chain *ch = &o->chains[c];
         if (ch->suspended || streq(ch->input_state, "absent")) continue;
@@ -1704,6 +1710,13 @@ static void agent_position(st_ag_engine *e, const st_ag_obs *o, fvec *out)
                       fmt("écart autonome médian E/N/H : %.2f/%.2f/%.2f m (%U solutions)", ch->autonomous.median_enu_m[0],
                           ch->autonomous.median_enu_m[1], ch->autonomous.median_enu_m[2],
                           (unsigned long long)ch->autonomous.n_solutions));
+        }
+        if (ch->ecart) {
+            const bool saut = ch->ecart == 2;
+            fpush(out, "position", st_strdup(saut ? "position.saut" : "position.ecart"), ch->id, saut ? "critical" : "warning",
+                  fmt("écart de %U mm à plat et %U mm en hauteur, mesuré depuis %s",
+                      (unsigned long long)round(hypot(ch->ecart_enu[0], ch->ecart_enu[1]) * 1000),
+                      (unsigned long long)round(fabs(ch->ecart_enu[2]) * 1000), ch->ecart_ref ? ch->ecart_ref : "?"));
         }
         if (!ch->has_offset) continue;
         double d = ch->receiver_offset_m;

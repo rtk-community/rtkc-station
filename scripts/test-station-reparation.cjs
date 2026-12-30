@@ -20,6 +20,9 @@ const etats={
 };
 run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
  if(etats[nom])api["/api/status"].rescue=etats[nom];
+ // Comme la Station (essai mode-secours) : les réglages refusés sont un constat, compté par la cloche.
+ const refuses=!!((etats[nom]||{}).config);
+ if(refuses)api["/api/agents"].diagnoses=[{key:"config.refusee","class":"config.refusee",family:"config.refusee",title:"Réglages refusés",cause:"station.toml est refusé",level:"critical",confidence:1,agents:["materiel"],chains:[],evidence:[],actions:["Voir l'encadré en haut de la page"],scope:"local",fleet:null,since_utc:"2026-12-06T09:00:00Z"}];
  // Comme la Station : les sorties d'une chaîne en quarantaine sont arrêtées.
  const tues=((etats[nom]||{}).config||{}).quarantine||[];
  const tout=nom.startsWith("tout-"),visiteur=nom==="tout-sans-connexion";
@@ -28,6 +31,8 @@ run(Object.keys(etats).map(n=>[n,[]]),(api,nom,lg)=>{
  for(const q of tues)for(const o of api["/api/status"].pipelines.find(x=>x.id===q.pipeline).outputs)if(!["file","rinex"].includes(o.kind))Object.assign(o,{state:"disabled",clients:0});
  return async(p,scope,posts)=>{
   const fr=lg==="fr",bloc=scope.locator("main > [data-secours]");
+  const cloche=await scope.locator('header .bar > div:last-child > button').nth(1).innerText();
+  assert.equal(cloche.trim(),refuses?"1":"",nom+" : cloche « "+cloche+" »");
   if(nom==="normal"){assert.equal(await bloc.count(),0);return;}
   assert(await bloc.evaluate(e=>!e.previousElementSibling));
   const texte=(await bloc.innerText()).replace(/\u00a0/g," ");

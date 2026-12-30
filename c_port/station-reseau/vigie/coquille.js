@@ -214,6 +214,9 @@ var Vigie = (function () {
   // Place des enregistrements (classes « place.… » de st_agents.c) : seuls constats que la Station donne en français et que la
   // page traduit, d'après leur classe.
   var PLACE_EN = {
+    "pilier.ecart": ["The measured position is drifting from the declared position", "Broadcasting continues.", "Check the antenna mount, then the declared position"],
+    "pilier.saut": ["The antenna has moved suddenly", "Broadcasting continues with the declared position.", "Check the antenna mount, then the declared position"],
+    "config.refusee": ["Settings refused", "The Station is not running with station.toml.", "See the box at the top of the page"],
     "place.pause": ["Recordings paused: disk almost full", "Streaming continues. The recordings will resume on their own when there is space again."],
     "place.absent": ["Recordings paused: disk missing", "Streaming continues, and nothing is written in its place. Reconnect the disk."],
     "place.muet": ["Recordings disk not responding", "Broadcasting continues, and the measurements are waiting in memory. If the disk stays away for long, the newest measurements will be lost. Check the disk and its cable."],
@@ -224,7 +227,7 @@ var Vigie = (function () {
   };
   function constat(x) {
     var t = x && langue() === "en" ? PLACE_EN[x["class"]] : null;
-    return t ? Object.assign({}, x, { title: t[0], cause: t[1], actions: ["See System › Disks and data"] }) : x;
+    return t ? Object.assign({}, x, { title: t[0], cause: t[1], actions: [t[2] || "See System › Disks and data"] }) : x;
   }
   // Alertes en cours : diagnostics des agents (rapprochés par le coordinateur) de niveau « warning »
   // ou plus ; un diagnostic « info » est un constat, pas une alerte (ni pastille, ni compte).
