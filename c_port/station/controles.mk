@@ -5,7 +5,7 @@ ST_CASES := $(wildcard station/controle/*.mk)
 ST_CHECKS := test-hub-avis $(if $(ST_CASES),$(shell sed -n 's/^\.PHONY: \(test-.*\)/\1/p' $(ST_CASES)))
 ST_PAGES := avertissements maj-en-ligne presentation demarrage premier-reglage
 ST_UI := $(wildcard $(addprefix ../scripts/test-station-vigie-,$(addsuffix .cjs,$(ST_PAGES))))
-ST_EXTRAS := antennes-et-valeurs relecture-listes liaison-hub resultat-alerte signal-retabli mesure ports saisie-nombres
+ST_EXTRAS := calendrier antennes-et-valeurs relecture-listes liaison-hub resultat-alerte signal-retabli mesure ports saisie-nombres
 ST_UI += $(wildcard $(addprefix ../scripts/test-station-,$(addsuffix .cjs,$(ST_EXTRAS))))
 ST_SAN := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
 ST_VG := valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=all
