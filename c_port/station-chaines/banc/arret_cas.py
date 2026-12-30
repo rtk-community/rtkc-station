@@ -472,7 +472,8 @@ class Cas:
         time.sleep(1)
         t = self.regler(True)
         self.attendre('gros fichier publié', lambda: [f for f in self.publies() if jour in f], 60)
-        time.sleep(5)
+        # La publication peut être très courte : compter depuis la reprise, pour laisser passer assez d'époques.
+        self.attendre('mesures suivantes', lambda: len([1 for x, _ in self.r.epoques if x > t + 1.5]) > 7, 60)
         t2 = self.ferme(self.regler(False), 60)
         self.complet([(t + 1.5, t2)], 'reprise pendant la fermeture, au démarrage', [f for f in self.publies() if jour not in f])
 
