@@ -53,6 +53,9 @@ plus, mesuré avec les stations voisines, s’applique sans cette question. Entr
 ITRF2020 et RGF93, l’écart approche un mètre en Europe. Indiquez le repère de votre
 position dans **Réglages › Récepteur › Position**.
 
+Un hub qui n’indique pas encore son repère provoque cette question à chaque correction venant
+de sa référence. Au-delà de 5 m, aucune correction n’est appliquée : refaites une mesure.
+
 ## Recevoir les messages de l’opérateur du hub
 
 Ils s’affichent sur la page. Ils partent aussi par vos alertes (courriel, ntfy, etc.), selon

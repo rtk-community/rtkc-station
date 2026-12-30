@@ -33,6 +33,7 @@ typedef struct {
     bool vol;     /* p est en cours d'envoi */
     bool finie;   /* panne terminée avant l'envoi, « résolu » non voulu : dit dans son message */
     unsigned autres; /* notes sans fin remplacées par p avant d'avoir pu partir */
+    unsigned ecartees; /* notes sans fin perdues pendant l'envoi de p, à compter avec la suivante */
     unsigned essais;
     unsigned doutes; /* essais de p que le serveur a pu prendre malgré l'échec */
     uint64_t retour; /* pas de nouvel essai de p avant cet instant */
@@ -188,7 +189,11 @@ static void poser(etat *c, note *n)
 static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
 {
     if (c->vol) {
-        if (c->suite && !n->suivie && c->suite->rang > n->rang) return;
+        if (c->suite && !n->suivie && c->suite->rang > n->rang) {
+            if (n->rang >= rang_min(a)) c->ecartees++;
+            return;
+        }
+        if (c->suite && !c->suite->suivie && !n->suivie && c->suite->rang >= rang_min(a)) c->ecartees++;
         lacher(&c->suite);
         n->ref++;
         c->suite = n;
@@ -225,6 +230,15 @@ static void arrivee(const st_alertes *a, etat *c, note *n, uint64_t now)
         poser(c, n);
     else if (panne_attend && n->suivie)
         vider(c);
+}
+
+/* La note arrivée pendant un envoi prend sa place, avec le compte de celles perdues entre-temps. */
+static void reprendre(const st_alertes *a, etat *c, note *s, uint64_t now)
+{
+    if (s) arrivee(a, c, s, now);
+    lacher(&s);
+    if (c->p && !c->p->suivie) c->autres += c->ecartees;
+    c->ecartees = 0;
 }
 
 /* ---- table ---------------------------------------------------------------------------------- */
@@ -492,8 +506,7 @@ void st_al_resultat(st_alertes *a, st_al_envoi *env, unsigned rates, unsigned jo
         }
         note *s = c->suite;
         c->suite = nullptr;
-        if (s) arrivee(a, c, s, now);
-        lacher(&s);
+        reprendre(a, c, s, now);
     }
     a->sale = true;
     st_al_envoi_free(env);
@@ -554,7 +567,7 @@ static sj *etat_json(const etat *c, const char *dest)
         ok = sj_set(o, "note", note_json(c->p)) && sj_set(o, "finie", sj_bool(c->finie)) &&
              sj_set(o, "autres", sj_u64(c->autres)) && sj_set(o, "doutes", sj_u64(c->doutes));
     /* arrivée pendant l'envoi de p : elle dit l'état réel si la Station s'arrête là */
-    if (ok && c->suite) ok = sj_set(o, "suite", note_json(c->suite));
+    if (ok && c->suite) ok = sj_set(o, "suite", note_json(c->suite)) && sj_set(o, "ecartees", sj_u64(c->ecartees));
     if (ok) return o;
     sj_free(o);
     return nullptr;
@@ -655,9 +668,8 @@ static void lire_etat(st_alertes *a, etat *c, const sj *o, const char *dest, uin
         /* des redémarrages répétés n'en font pas autant de copies */
         if (c->doutes) c->retour = now + ST_AL_ATTENTE_MAX_MS;
     }
-    note *s = note_lue(a, sj_get(o, "suite"), now);
-    if (s) arrivee(a, c, s, now);
-    lacher(&s);
+    c->ecartees = borne(o, "ecartees", 1000000);
+    reprendre(a, c, note_lue(a, sj_get(o, "suite"), now), now);
     if (!meme && c->p && (c->p->fin || c->finie)) vider(c);
 }
 

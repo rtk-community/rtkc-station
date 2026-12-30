@@ -249,7 +249,17 @@ static void bornes(void)
     note(a, 3001 * S, "message", "hub.operator", "info", "bonne nuit");
     derouler(a, 3001 * S, 3100 * S, 0);
     attendu("pendant un envoi : la plus grave part",
-            "message critical 2 coupure ce soir (et 2 autre(s) du même type, non envoyée(s));");
+            "message critical 2 coupure ce soir (et 3 autre(s) du même type, non envoyée(s));");
+    /* Envoi réussi : les notes perdues pendant l'envoi sont comptées avec la suivante. */
+    note(a, 4000 * S, "message", "hub.operator", "warning", "entretien");
+    C_CHECK(st_al_choisir(a, 4000 * S, &e, &r), "second envoi commencé");
+    note(a, 4000 * S, "message", "hub.operator", "critical", "coupure demain");
+    note(a, 4000 * S, "message", "hub.operator", "info", "bonne soirée");
+    note(a, 4000 * S, "message", "hub.operator", "info", "bonne nuit");
+    st_al_resultat(a, &e, 0, 0, 4000 * S);
+    derouler(a, 4001 * S, 4100 * S, 0);
+    attendu("pendant un envoi réussi : le compte suit",
+            "message critical 2 coupure demain (et 2 autre(s) du même type, non envoyée(s));");
     st_al_free(a);
     a = st_al_new(&c);
     if (!a) return;

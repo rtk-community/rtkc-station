@@ -121,6 +121,9 @@
       corrRefus: { frame_mismatch: "Les repères sont différents. Vérifiez ceux de la Station et du hub.",
         correction_pending: "Une correction est déjà en cours. Attendez un nouveau contrôle du hub.",
         delta_mismatch: "Le hub ne propose plus cet écart. Rechargez la page pour voir sa dernière mesure." },
+      // En français, la Station donne elle-même la raison.
+      corrLoin: function (m) { return m; },
+      corrAutre: function (code, m) { return m; },
       corrOkTitre: "Correction appliquée", corrErrTitre: "La correction n'a pas été appliquée",
       corrConnexion: "Connectez-vous (mot de passe de la Station) pour appliquer la correction.",
       relier: "Relier au hub (Réglages › Appairage)",
@@ -202,6 +205,15 @@
       corrRefus: { frame_mismatch: "The reference frames differ. Check the Station and hub settings.",
         correction_pending: "A correction is already in progress. Wait for a new hub check.",
         delta_mismatch: "The hub no longer suggests this offset. Reload the page to see its latest measurement." },
+      corrLoin: function () { return "The offset is more than 5 m. Take a new measurement instead of applying a correction."; },
+      corrAutre: function (code) {
+        return { hub_observation_stale: "The hub position check is too old or dated in the future. The position is kept.",
+          correction_refused: "The hub refused this correction. The position is kept.",
+          config_changed: "The Station settings changed in the meantime. Reload the page and try again.",
+          no_declared_position: "This receiver has no declared position in station.toml.",
+          hub_unreachable: "The hub cannot be reached. The position is kept." }[code] ||
+          "The Station could not complete the correction. Check the position before trying again.";
+      },
       corrOkTitre: "Correction applied", corrErrTitre: "The correction was not applied",
       corrConnexion: "Sign in (Station password) to apply the correction.",
       relier: "Link to the hub (Settings › Pairing)",
@@ -537,7 +549,11 @@
             corr.verifie = false;
             return true;
           }
-          corr.texte = t.corrRefus[c409] ? t.corrRefus[c409] : e instanceof Vigie.Muet ? t.injoignable : e && e.statut === 401 ? t.corrConnexion : e && e.message ? String(e.message) : "";
+          var message = e && e.message ? String(e.message) : "";
+          // Au-delà de 5 m, recharger ne change rien : il faut une nouvelle mesure.
+          var loin = c409 === "delta_mismatch" && corr.delta && Math.hypot(corr.delta[0], corr.delta[1], corr.delta[2]) > 5;
+          corr.texte = loin ? t.corrLoin(message) : t.corrRefus[c409] ? t.corrRefus[c409] : e instanceof Vigie.Muet ? t.injoignable :
+            e && e.statut === 401 ? t.corrConnexion : message ? t.corrAutre(e.code, message) : "";
         }).then(function (question) {
           fen = question ? "correction" : "corr-resultat";
           if (!question) history.replaceState(null, "", location.pathname + location.search + (choix ? "#r" + (choix + 1) : ""));

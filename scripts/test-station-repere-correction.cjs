@@ -8,9 +8,12 @@ const correction={kind:"corrected",level:"warning",enu:[.032,0,.011],declared:tr
 const cas=[["a-verifier",[correction]],["repere-du-hub",[{...correction,ref_frame:"ITRF2020"}]],
  ["connu",[{...correction,ref_frame:"RGF93",frame_check:false}]],
  ["refus-question",[{...correction,ref_frame:"RGF93",frame_check:false}]],["refus-different",[{...correction,ref_frame:"RGF93",frame_check:false}]],
+ ["refus-trop-loin",[{...correction,enu:[3,4.5,0],ref_frame:"RGF93",frame_check:false}]],
+ ["refus-perime",[{...correction,ref_frame:"RGF93",frame_check:false}]],
  ["voisines-autre-repere",[],"etat-position"],["voisines-attente",[],"etat-position"],
  ["voisines-grand",[],"etat-position"],["voisines-petit",[],"etat-position"]];
-run(cas,(api,nom,lg)=>{const voisines=nom.startsWith("voisines"),grand=nom==="voisines-grand",delta=grand?[.55,.5,.27]:[.032,0,.011];
+run(cas,(api,nom,lg)=>{const voisines=nom.startsWith("voisines"),grand=nom==="voisines-grand",delta=grand?[.55,.5,.27]:nom==="refus-trop-loin"?[3,4.5,0]:[.032,0,.011];
+ if(nom==="refus-trop-loin")api["/api/status"].hubs[0].resources.position_check.body.suggested_delta_enu_m=delta;
  if(voisines){const h=api["/api/status"].hubs[0];Object.assign(h.resources.position_check.body,{suggested_delta_basis:"network",suggested_delta_enu_m:delta});
   if(nom==="voisines-autre-repere")Object.assign(h,{alignment_blocked:true,alignment_frame_differs:true});
   if(nom==="voisines-attente")h.alignment_blocked=true;
@@ -38,6 +41,13 @@ run(cas,(api,nom,lg)=>{const voisines=nom.startsWith("voisines"),grand=nom==="vo
   await cases.check();assert(await oui.isEnabled());
   await cases.uncheck();assert(await oui.isDisabled());await cases.check();
   attendu.frame_checked=true;
+ }
+ if(nom==="refus-trop-loin"||nom==="refus-perime"){
+  const loin=nom==="refus-trop-loin",serveur=loin?"écart de 5.41 m : au-delà de 5 m, refaites une mesure plutôt qu'une correction":"observation du hub périmée";
+  await p.route("**/api/correction/apply",r=>r.fulfill({status:409,json:{error:serveur,code:loin?"delta_mismatch":"hub_observation_stale"}}));
+  await oui.click();await scope.locator(".voile .res").waitFor();const texte=await fen.innerText();
+  const dit=lg==="fr"?serveur:loin?"The offset is more than 5 m.":"The hub position check is too old";
+  assert(texte.includes(dit),texte);if(lg==="en")assert(!texte.includes(serveur),texte);return;
  }
  if(nom.startsWith("refus")){
   const question=nom==="refus-question";let n=0;
