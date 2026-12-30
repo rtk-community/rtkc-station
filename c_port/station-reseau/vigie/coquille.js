@@ -629,7 +629,7 @@ var Vigie = (function () {
   }
   function sansMotDePasse(lg) {
     if (!(etat.donnees.status || {}).password_missing) { return ""; }
-    return '<p class="wrap sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
+    return '<p class="sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
   }
   // Premier mot de passe d'une Station qui a déjà des secrets : `l`, réponse de GET /api/login. Rend null, ou
   // {texte, saisie} : ceux qu'on peut retaper, et s'il y en a.
@@ -666,8 +666,8 @@ var Vigie = (function () {
           contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
         }
       }
-      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sansMotDePasse(lg) +
-        '<main class="main wrap">\n' + sessionTemporaire(lg) + secours(lg) + contenu + "\n</main>";
+      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) +
+        '<main class="main wrap">\n' + sansMotDePasse(lg) + sessionTemporaire(lg) + secours(lg) + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
       accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;
