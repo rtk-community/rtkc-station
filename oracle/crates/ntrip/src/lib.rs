@@ -197,16 +197,13 @@ fn tls_config(ca_pem: Option<&[u8]>) -> Result<Arc<rustls::ClientConfig>> {
             }
         }
     }
-    #[expect(
-        deprecated,
-        reason = "ring reste le moteur de la référence ; en changer demanderait aws-lc-rs et modifierait la négociation TLS"
-    )]
-    let fournisseur = rustls::crypto::ring::default_provider();
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(fournisseur))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| NtripError::Tls(e.to_string()))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| NtripError::Tls(e.to_string()))?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     Ok(Arc::new(cfg))
 }
 

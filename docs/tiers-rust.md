@@ -263,7 +263,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | `cfcb3a22ef46e85b…` | référence, oracles : 9 |
 | `rusticata-macros` | 4.1.0 | MIT/Apache-2.0 | `faf0c4a6ece9950b…` | référence |
 | `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `e5e76742e5294153…` | référence |
-| `rustls` | 0.23.49 | Apache-2.0 OR ISC OR MIT | `4f50569e424c72a5…` | référence, oracles : 9 |
+| `rustls` | 0.23.47 | Apache-2.0 OR ISC OR MIT | `4ac0e747c10d93d8…` | référence, oracles : 9 |
 | `rustls-pemfile` | 2.2.0 | Apache-2.0 OR ISC OR MIT | `dce314e5fee3f399…` | référence, oracles : 9 |
 | `rustls-pki-types` | 1.15.1 | MIT OR Apache-2.0 | `2f4925028c7eb5d1…` | référence, oracles : 9 |
 | `rustls-webpki` | 0.103.16 | ISC | `4443b1b6d39d7c66…` | référence, oracles : 9 |

@@ -528,14 +528,9 @@ impl Session {
         }
         let mut roots = rustls::RootCertStore::empty();
         roots.add(ca_der).context("AC refusée")?;
-        #[expect(
-            deprecated,
-            reason = "ring reste le moteur de la référence ; en changer demanderait aws-lc-rs et modifierait la négociation TLS"
-        )]
-        let fournisseur = rustls::crypto::ring::default_provider();
         let verifier = rustls::client::WebPkiServerVerifier::builder_with_provider(
             Arc::new(roots),
-            Arc::new(fournisseur),
+            Arc::new(rustls::crypto::ring::default_provider()),
         )
         .build()?;
         let server_name = rustls::pki_types::ServerName::try_from(
