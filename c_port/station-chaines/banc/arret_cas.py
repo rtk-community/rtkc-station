@@ -399,6 +399,48 @@ class Cas:
                 self.s.wait(15)
             subprocess.run(['umount', '-l', rinex], check=False)
 
+    def cas_lecture_seule(self):
+        """Disque passé en lecture seule, puis disque parti : l'état ne dit jamais le fichier publié."""
+        rinex, garde = os.path.join(self.d, 'rinex'), os.path.join(self.d, 'garde')
+
+        def mount(*a):
+            subprocess.run(a, check=True)
+
+        def retenu(motif):
+            self.attendre(f'« {motif} » dit', lambda: self.sortie().get('stopping') == motif)
+            time.sleep(4)
+            self.verifier(self.sortie()['state'] != 'disabled' and self.sortie().get('stopping') == motif and
+                          not self.publies(), f'« {motif} » : pas dit arrêté, fichier pas publié')
+
+        def reessayer():
+            r = urllib.request.Request(f'http://{HOTE}:{self.api}/api/records/push/retry', b'{}', {'Content-Type': 'application/json'})
+            with urllib.request.urlopen(r, timeout=10) as x:
+                self.verifier(json.load(x)['retried'] == 1, 'nouvel essai demandé')
+        os.mkdir(rinex)
+        os.mkdir(garde)
+        mount('mount', '-t', 'tmpfs', '-o', 'size=40m', 'tmpfs', garde)
+        mount('mount', '--bind', garde, rinex)
+        try:
+            self.recepteur()
+            self.reglages(True)
+            self.station()
+            self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+            mount('mount', '--bind', garde, rinex)
+            mount('mount', '-o', 'remount,bind,ro', rinex)
+            t = self.regler(False)
+            retenu('error')
+            self.verifier(len(self.tampons()) == 1, 'lecture seule : mesures gardées')
+            mount('umount', '-l', rinex)
+            reessayer()
+            self.ferme(t, 30)
+            self.complet([(self.debut(), t)], 'écriture revenue : fichier publié, complet')
+        finally:
+            if self.s and self.s.poll() is None:
+                self.s.terminate()
+                self.s.wait(15)
+            for x in (rinex, garde):
+                subprocess.run(['umount', '-l', x], check=False)
+
     def cas_place_reprise(self):
         """Arrêt de plus d'un passage de la place, puis reprise : les mesures repartent aussitôt."""
         self.recepteur()
@@ -411,6 +453,28 @@ class Cas:
         self.attendre('mesures suivantes', lambda: time.time() > t2 + 8)
         t3 = self.ferme(self.regler(False))
         self.complet([(self.debut(), t), (t2 + 0.5, t3)], 'reprise après un long arrêt : complet')
+
+    def cas_reprise_place_lente(self):
+        """Sortie arrêtée au démarrage avec un gros tampon, reprise pendant sa publication."""
+        self.recepteur()
+        self.reglages(False)
+        self.station()
+        self.attendre('enregistrement commencé', lambda: self.tampons(4000) and len(self.r.epoques) > 12)
+        self.coupure()
+        with open(self.toml, encoding='utf-8') as f:
+            t = f.read()
+        with open(self.toml, 'w', encoding='utf-8') as f:
+            f.write(t.replace('kind = "rinex"', 'kind = "rinex"\nenabled = false').replace('"hourly"', '"daily"'))
+        with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
+            mesures = f.read()
+        jour, _ = self.gros_jour(mesures)
+        self.station()
+        time.sleep(1)
+        t = self.regler(True)
+        self.attendre('gros fichier publié', lambda: [f for f in self.publies() if jour in f], 60)
+        time.sleep(5)
+        t2 = self.ferme(self.regler(False), 60)
+        self.complet([(t + 1.5, t2)], 'reprise pendant la fermeture, au démarrage', [f for f in self.publies() if jour not in f])
 
     def gros_jour(self, mesures):
         """Tampon d'un jour entier d'avant-hier (--taille époques, une par seconde), fait des trames 1077 de `mesures`
@@ -455,7 +519,12 @@ class Cas:
         with open(os.path.join(self.d, self.tampons()[0]), 'rb') as f:
             mesures = f.read()
         self.jour, self.tow = self.gros_jour(mesures)
-        self.r.remplir = 1500  # plus que la file de diffusion en deux secondes
+        # Plus que la file de diffusion en deux secondes ; pendant huit secondes, pour que la file de l'enregistrement suffise
+        # même si une machine lente met une minute à calculer.
+        self.r.remplir = 1500
+        fin = threading.Timer(8, setattr, (self.r, 'remplir', 0))
+        fin.daemon = True
+        fin.start()
         self.regler(False)
         time.sleep(0.4)
         return self.regler(True)

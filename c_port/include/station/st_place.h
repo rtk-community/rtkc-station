@@ -83,6 +83,8 @@ uint64_t st_place_effacement(uint64_t reserve);
 #define ST_PLACE_MOTIF "enregistrement en pause : "
 #define ST_PLACE_MOTIF_PLEIN ST_PLACE_MOTIF "disque presque plein"
 #define ST_PLACE_MOTIF_ABSENT ST_PLACE_MOTIF "disque absent, rien n'est écrit à sa place"
+/* Erreur d'un enregistrement dont le disque ne rend plus ni réponse ni erreur (station-chaines/src/st_enreg.h). */
+#define ST_PLACE_MUET "disque des enregistrements qui ne répond plus : les mesures attendent en mémoire"
 
 typedef struct st_place st_place;
 

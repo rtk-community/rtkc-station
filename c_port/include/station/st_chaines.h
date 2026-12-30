@@ -59,7 +59,9 @@ bool st_chaines_max_age_ok(uint64_t ms);
 void st_chaines_stop(st_chaines *c);
 /* Vrai quand toutes les tâches de fond (RINEX) ont fini après st_chaines_stop. */
 bool st_chaines_finished(const st_chaines *c);
-void st_chaines_free(st_chaines *c);
+/* Faux : un disque d'enregistrement ne répond plus, son fil est encore là et rien n'est libéré. Le programme doit alors
+ * sortir sans rien libérer d'autre (_exit). */
+bool st_chaines_free(st_chaines *c);
 
 /* `InputCtl::find(pipeline, idx)` puis `pause` / `resume` / `paused`. Faux si inconnue. */
 bool st_chaines_input_pause(st_chaines *c, const char *pipeline, size_t idx);

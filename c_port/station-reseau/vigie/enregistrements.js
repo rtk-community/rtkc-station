@@ -84,10 +84,10 @@
       coupeFichiers: "Désactivé : enregistrement RINEX", coupeDepot: "Désactivé : envoi vers le dépôt",
       coupeTexte: "Rien n'est enregistré tant que ce réglage est coupé.",
       activerRx: function (k) { return "Activer dans Réglages › Récepteur " + k; },
-      marche: "Enregistrer les mesures", enMarche: "En marche", arrete: "Arrêté par vous", rxSuspendu: "Récepteur suspendu : rien n’est enregistré",
+      marche: "Enregistrer les mesures", enMarche: "En marche", muet: "Le disque des enregistrements ne répond plus : les mesures attendent en mémoire. La diffusion continue.", arrete: "Arrêté par vous", rxSuspendu: "Récepteur suspendu : rien n’est enregistré",
       marcheNote: "Arrêter ferme le fichier en cours et garde tous les fichiers. La diffusion des corrections continue, sans redémarrage.",
       arreteNote: "Aucun fichier n’est effacé pendant l’arrêt. Format, jours gardés et dépôt restent réglés.",
-      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient." },
+      ferme: { file: "Arrêt en cours. Le fichier en cours se ferme.", clock: "Arrêté par vous. Les dernières mesures attendent que l’heure de la Station soit sûre, puis seront publiées. Laissez la Station allumée jusque-là.", space: "Arrêté par vous. Plus de place : les dernières mesures sont gardées, mais pas encore publiées. Elles le seront dès que la place revient.", silent: "Arrêté par vous. Le disque des enregistrements ne répond plus : les dernières mesures attendent en mémoire et seront écrites dès son retour. Laissez la Station allumée jusque-là.", error: "Arrêté par vous. Le disque refuse l’écriture : le dernier fichier n’est pas publié. Ses mesures sont gardées sur le disque. Nouvel essai chaque minute.", unreadable: "Arrêté par vous. Le dernier fichier n’a pas pu être publié et ses mesures ne se lisent plus sur le disque. Vérifiez ce disque. Nouvel essai chaque minute." },
       arreteTitre: "Arrêté par vous : enregistrement des mesures", attenteReprise: "à la reprise de l’enregistrement",
       arretQ: "Arrêter l’enregistrement ?", arretOui: "Arrêter", repriseQ: "Reprendre l’enregistrement ?", repriseOui: "Reprendre et supprimer",
       arretDetail: function (n, depot) { return n + ". Le fichier en cours est fermé et gardé" + (depot ? ", puis envoyé au dépôt" : "") + ". La diffusion des corrections continue, sans redémarrage. Vous pourrez reprendre quand vous voulez, avec les mêmes réglages."; },
@@ -193,10 +193,10 @@
       coupeFichiers: "Turned off: RINEX recording", coupeDepot: "Turned off: upload to the repository",
       coupeTexte: "Nothing is recorded while this setting is off.",
       activerRx: function (k) { return "Turn on in Settings › Receiver " + k; },
-      marche: "Record measurements", enMarche: "On", arrete: "Stopped by you", rxSuspendu: "Receiver suspended: nothing is recorded",
+      marche: "Record measurements", enMarche: "On", muet: "The recordings disk has stopped responding: the measurements are waiting in memory. Broadcasting continues.", arrete: "Stopped by you", rxSuspendu: "Receiver suspended: nothing is recorded",
       marcheNote: "Stopping closes the current file and keeps every file. Corrections keep being broadcast, with no restart.",
       arreteNote: "No file is deleted while stopped. Format, days kept and upload settings are unchanged.",
-      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again." },
+      ferme: { file: "Stopping. The current file is being closed.", clock: "Stopped by you. The latest measurements are waiting for a reliable Station time, then will be published. Leave the Station on until then.", space: "Stopped by you. No room left: the latest measurements are kept, but not published yet. They will be as soon as there is room again.", silent: "Stopped by you. The recordings disk has stopped responding: the latest measurements are waiting in memory and will be written as soon as it is back. Leave the Station on until then.", error: "Stopped by you. The disk refuses to be written: the last file is not published. Its measurements are kept on the disk. New attempt every minute.", unreadable: "Stopped by you. The last file could not be published and its measurements can no longer be read on the disk. Check that disk. New attempt every minute." },
       arreteTitre: "Stopped by you: measurement recording", attenteReprise: "when recording resumes",
       arretQ: "Stop recording?", arretOui: "Stop", repriseQ: "Resume recording?", repriseOui: "Resume and delete",
       arretDetail: function (n, depot) { return n + ". The current file is closed and kept" + (depot ? ", then uploaded" : "") + ". Corrections keep being broadcast, with no restart. You can resume whenever you like, with the same settings."; },
@@ -358,7 +358,7 @@
 
   function charger(api) {
     var lireErr = function (c) {
-      return api(c).then(function (v) { return { v: v }; }, function (e) { if (e instanceof Vigie.Muet) { throw e; } return { err: e && e.message ? String(e.message) : "?" }; });
+      return api(c).then(function (v) { return { v: v }; }, function (e) { if (e instanceof Vigie.Muet) { throw e; } return { err: e && e.message ? String(e.message) : "?", code: e && e.code }; });
     };
     return Promise.all([lireErr("/api/records"), lireErr("/api/records/push?limit=500"), lireErr("/api/config"), lireErr("/api/monitor")])
       .then(function (r) { return { records: r[0], push: r[1], config: r[2], monitor: r[3] }; });
@@ -435,7 +435,7 @@
     });
     files.sort(function (u, v) { return (v.debut || 0) - (u.debut || 0) || (u.rx ? u.rx.k : 9) - (v.rx ? v.rx.k : 9) || (u.name < v.name ? -1 : 1); });
     var pushs = push.filter(function (p) { return p.push && dans.some(function (r) { return r.id === p.pipeline; }); });
-    return { rxs: rxs, dans: dans, outs: outs, toutes: toutes, rec: rec, recErr: recErr, files: files, aujourdhui: aujourdhui, cfg: cfg,
+    return { rxs: rxs, dans: dans, outs: outs, toutes: toutes, rec: rec, recErr: recErr, recMuet: !!pg.records && pg.records.code === "disk_silent", files: files, aujourdhui: aujourdhui, cfg: cfg,
       chaines: d.status && Array.isArray(d.status.pipelines) ? d.status.pipelines : [],
       pushs: pushs, pushErr: pushErr, monitor: pg.monitor && pg.monitor.v, partial: !!(rec && rec.partial) };
   }
@@ -489,7 +489,7 @@
       if (m && m.demande && !on && !fin && (etatSortie(x, s) || {}).state === "disabled") { m = { text: t.arretFait }; }
       var susp = ps.some(function (p) { return p.id === s.pipeline && p.enabled === false; });
       return '<div style="display:flex;align-items:center;gap:14px;padding:14px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="font-weight:600;font-size:14.5px;overflow-wrap:anywhere">' + esc(nom) +
-        '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
+        '</div><div data-etat-enr style="font-size:13.5px;color:var(--ink2);line-height:1.5">' + esc(on ? (susp ? t.rxSuspendu : (etatSortie(x, s) || {}).disk_silent ? t.muet : t.enMarche) : fin ? t.ferme[fin] : t.arrete + ". " + t.arreteNote) + "</div>" + (m ? statut(m) : "") + "</div>" +
         '<span role="switch" tabindex="0" class="interrupteur" data-marche="' + i + '" aria-checked="' + on + '" aria-label="' + esc(t.marche + " · " + nom) + '"' +
         (etat.bascule ? ' aria-disabled="true"' : "") + "><span></span></span></div>";
     }).join("");
@@ -590,7 +590,7 @@
 
   function tableau(lg, x) {
     var t = T[lg];
-    if (!x.rec) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
+    if (!x.rec) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, x.recMuet ? t.muet : t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.outs.length) {
       var cible = x.dans.find(function (r) { return r.reglage; });
       var k = cible && cible.reglage;
@@ -598,7 +598,7 @@
       return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.coupeFichiers, t.coupeTexte],
         k ? va(lien + "#enregistrement", "sliders", t.activerRx(k)) : "");
     }
-    if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
+    if (x.outs.every(function (s) { return s.unavailable; })) { return etatVide(lg, "c8", "disk", t.fichiers, "inconnu", [null, x.recMuet ? t.muet : t.inconnuFichiers], va(SOUS, "retry", t.reessayer, " data-recharger")); }
     if (!x.files.length && toutArrete(x)) { return etatVide(lg, "c8", "disk", t.fichiers, "coupe", [t.arreteTitre, t.coupeTexte]); }
     if (!x.files.length) {
       var periodes = periodesDe(x);

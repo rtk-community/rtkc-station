@@ -29,6 +29,11 @@ typedef void (*st_bg_fn)(void *ctx);
 /* `work(ctx)` dans un fil, puis `done(ctx)` dans la boucle. Si le fil ne peut être créé, `work`
  * est appelé sur place et `done` au tour suivant. 0, ou -2 (mémoire). */
 [[nodiscard]] int st_bg_run(struct event_base *base, st_bg_fn work, st_bg_fn done, void *ctx);
+/* Heure (st_mono_ms) depuis laquelle un des fils lancés par le fil appelant n'avance plus : il attend un disque ; maintenant
+ * si tous avancent. À appeler régulièrement. */
+int64_t st_bg_avance(void);
+/* Fils de fond encore en cours, dans tout le programme. */
+int st_bg_actifs(void);
 
 /* ---- Textes ------------------------------------------------------------------------------- */
 /* `String::from_utf8_lossy` (U+FFFD par sous-partie maximale, comme Utf8Chunks). */
@@ -167,6 +172,9 @@ typedef struct {
      * « disque plein »). Propre au C, voir « Purge » de st_rinex_run.c. */
     bool (*low_space)(void *arg, const char *dir);
     void *low_space_arg;
+    /* Les jours plus vieux que keep_days peuvent-ils s'effacer maintenant ? Faux : plus tard. nullptr : toujours. */
+    bool (*effacer)(void *arg);
+    void *effacer_arg;
 } st_rinex_task_opts;
 
 typedef struct st_rinex_task st_rinex_task;
@@ -177,6 +185,8 @@ uint64_t st_rinex_task_open_day(const st_rinex_task *t, int64_t *start);
 [[nodiscard]] st_rinex_task *st_rinex_task_start(const st_rinex_task_opts *o);
 /* Une trame du flux de la chaîne (copiée ; traitée dans l'ordre). 0 ou -2 (mémoire). */
 [[nodiscard]] int st_rinex_task_frame(st_rinex_task *t, const uint8_t *p, size_t n);
+/* Même chose pour une trame reçue plus tôt : heure de la réception (ms Unix) et horloge monotone (0 : maintenant). */
+[[nodiscard]] int st_rinex_task_frame_at(st_rinex_task *t, const uint8_t *p, size_t n, int64_t at_ms, int64_t mono_ms);
 /* Propre au C : les trames suivantes viennent de cette base voisine, prise en secours (nullptr : retour à la
  * station de la chaîne). La période est coupée, et la partie du secours porte l'antenne, le récepteur et la
  * position de cette base, vides s'ils ne sont pas déclarés. Déclaration recopiée. 0 ou -2 (mémoire). */
@@ -190,7 +200,9 @@ void st_rinex_task_close(st_rinex_task *t);
  * disque, sont d'abord publiés sur place (un envoi en cours est coupé), puis envoyés au dépôt. */
 void st_rinex_task_stop(st_rinex_task *t);
 /* Arrêt demandé, fichier en cours pas encore fermé : "file" ; "space" s'il manque de la place pour le publier (nouvel
- * essai dès qu'elle revient) ; "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
+ * essai dès qu'elle revient) ; "error" si le disque refuse de l'écrire (lecture seule, erreur d'écriture), ses mesures
+ * restant sur le disque ; "unreadable" si ces mesures ne s'y lisent plus (nouvel essai chaque minute dans les deux cas) ;
+ * "clock" si ses trames attendent l'heure sûre (la tâche l'attend, et lit encore les
  * éphémérides du flux par st_rinex_task_frame). nullptr : aucun arrêt, ou fichier fermé et publié. */
 const char *st_rinex_task_stopping(const st_rinex_task *t);
 /* Vrai si rien n'est en cours (ni reprise, ni publication, ni trame en attente). */
@@ -221,5 +233,7 @@ void st_rinex_task_abandon(st_rinex_task *t);
  * en tampon (envoi en échec) est lancée tout de suite. Faux si la tâche n'est pas dans sa boucle
  * (reprise initiale, fermeture) ou nulle. */
 bool st_rinex_task_retry_now(st_rinex_task *t);
+/* Serait-elle suivie d'effet ? */
+bool st_rinex_task_can_retry(const st_rinex_task *t);
 
 #endif

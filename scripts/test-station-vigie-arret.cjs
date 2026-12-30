@@ -40,7 +40,7 @@ function station() {
     if (s.api && s.api[chemin]) return s.api[chemin];
     if (chemin === '/api/vigie') return { pipelines: s.pipelines.map((q) => ({ id: q.id, label: noms[q.id], mountpoint: 'BASE' })), max_receivers: 4 };
     if (chemin === '/api/status') return { name: 'Essai', now_ms: Date.now(), health: 'ok', pipelines: s.pipelines.map((q) => ({ id: q.id, inputs: [{ kind: 'serial', state: 'receiving', bytes: 9, last_frame_ms: Date.now() }],
-      outputs: q.outputs.map((o) => ({ kind: o.kind, index: o.index, label: o.label, state: s.attend && o.enabled === false ? 'writing' : etat(o), bytes_sent: 1, ...(s.attend && o.enabled === false ? { stopping: s.attend } : {}) })) })) };
+      outputs: q.outputs.map((o) => ({ kind: o.kind, index: o.index, label: o.label, state: s.attend && o.enabled === false ? 'writing' : etat(o), bytes_sent: 1, ...(s.attend && o.enabled === false ? { stopping: s.attend } : {}), ...(s.muet && o.dir ? { disk_silent: true, state: 'error', last_error: 'disque des enregistrements qui ne répond plus : les mesures attendent en mémoire' } : {}) })) })) };
     if (chemin === '/api/login') return { configured: true, logged_in: true };
     if (chemin === '/api/settings') return { pipelines: s.pipelines, copies: [], journal: s.journal || [], ports: [] };
     if (chemin === '/api/config') return { pipeline: s.pipelines.map((q) => ({ id: q.id, output: q.outputs })) };
@@ -79,6 +79,7 @@ async function ouvrir(nav, s, page, langue, largeur) {
     const q = r.request(), u = new URL(q.url());
     if (u.origin !== BASE) return r.abort();
     if (u.pathname.startsWith('/api/')) {
+      if (s.listeMuette && u.pathname.startsWith('/api/records')) return r.fulfill({ status: 503, json: { code: 'disk_silent', error: 'le disque des enregistrements ne répond plus', retryable: true } });
       if (q.method() === 'GET') return r.fulfill({ json: s.lire(u.pathname) });
       const rep = s.ecrire(u.pathname, q.postDataJSON());
       return r.fulfill({ status: rep.statut, json: rep.json });
@@ -263,10 +264,13 @@ async function reglages(nav, lg) {
 // Arrêt pas encore fini : aucune page ne dit le fichier fermé, ni l'enregistrement en marche.
 async function fermeture(nav, lg) {
   const fr = lg === 'fr';
-  for (const attend of ['file', 'clock', 'space']) {
+  for (const attend of ['file', 'clock', 'space', 'silent', 'error', 'unreadable']) {
     const s = station();
     s.attend = attend; s.sortie('toit', 1).enabled = false;
-    const dit = attend === 'space' ? (fr ? /Arrêté par vous\. Plus de place : les dernières mesures sont gardées, mais pas encore publiées/ : /Stopped by you\. No room left: the latest measurements are kept, but not published yet/) : attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
+    const disque = { silent: fr ? /Arrêté par vous\. Le disque des enregistrements ne répond plus : les dernières mesures attendent en mémoire/ : /Stopped by you\. The recordings disk has stopped responding: the latest measurements are waiting in memory/,
+      error: fr ? /Arrêté par vous\. Le disque refuse l’écriture : le dernier fichier n’est pas publié\. Ses mesures sont gardées sur le disque/ : /Stopped by you\. The disk refuses to be written: the last file is not published\. Its measurements are kept on the disk/,
+      unreadable: fr ? /Arrêté par vous\. Le dernier fichier n’a pas pu être publié et ses mesures ne se lisent plus/ : /Stopped by you\. The last file could not be published and its measurements can no longer be read/ };
+    const dit = disque[attend] ? disque[attend] : attend === 'space' ? (fr ? /Arrêté par vous\. Plus de place : les dernières mesures sont gardées, mais pas encore publiées/ : /Stopped by you\. No room left: the latest measurements are kept, but not published yet/) : attend === 'file' ? (fr ? /Arrêt en cours\. Le fichier en cours se ferme/ : /Stopping\. The current file is being closed/)
       : (fr ? /Arrêté par vous\. Les dernières mesures attendent.*heure.*Laissez la Station allumée/ : /Stopped by you\. The latest measurements are waiting.*time.*Leave the Station on/);
     let v = await ouvrir(nav, s, 'enregistrements.html', lg);
     const ligne = await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText();
@@ -280,6 +284,33 @@ async function fermeture(nav, lg) {
     v = await ouvrir(nav, s, 'etat-liaisons.html', lg);
     const t = await v.main.innerText();
     eq((t.match(fr ? /Arrêt en cours/g : /Stopping/g) || []).length, 2, lg + ' liaisons, ' + attend + ' : « arrêt en cours », tableau et détail');
+    await v.ctx.close();
+  }
+}
+
+// Disque des enregistrements qui ne répond plus : dit en clair par chaque page, jamais « en marche ».
+async function disqueMuet(nav, lg) {
+  const fr = lg === 'fr', dit = fr ? /Le disque des enregistrements ne répond plus : les mesures attendent en mémoire\. La diffusion continue\./ : /The recordings disk has stopped responding: the measurements are waiting in memory\. Broadcasting continues\./;
+  const s = station();
+  s.muet = true;
+  let v = await ouvrir(nav, s, 'reglages.html', lg);
+  ok(dit.test(await v.main.locator('#enregistrement').innerText()), lg + ' réglages, disque muet : dit');
+  await v.ctx.close();
+  v = await ouvrir(nav, s, 'enregistrements.html', lg);
+  ok(dit.test(await v.main.locator('#enr-marche [data-etat-enr]').nth(0).innerText()), lg + ' enregistrements, disque muet : dit par l\'interrupteur');
+  await v.ctx.close();
+  s.listeMuette = true;
+  v = await ouvrir(nav, s, 'enregistrements.html', lg);
+  ok(dit.test(await v.main.innerText()), lg + ' enregistrements, liste refusée : dit');
+  ok(!await deborde(v.pr), lg + ' enregistrements, disque muet : pas de débordement');
+  await v.ctx.close();
+  // La cloche, d'après la classe du constat.
+  s.api = { '/api/agents': { running: true, step_s: 30, agents: [], events: [], diagnoses: [{ class: 'place.muet', key: 'place.muet:toit', family: 'place.muet', level: 'critical',
+    title: 'Disque des enregistrements : il ne répond plus', cause: 'la diffusion continue et les mesures attendent en mémoire', actions: ['Vérifier le disque et son câble'], chains: ['toit'], evidence: [], agents: ['archives'], scope: 'chain' }] } };
+  for (const page of ['accueil.html', 'diagnostics.html']) {
+    v = await ouvrir(nav, s, page, lg);
+    await v.main.getByText(fr ? 'Disque des enregistrements : il ne répond plus' : 'Recordings disk not responding').first().waitFor();
+    ok(await v.main.getByText(fr ? 'Disques et données' : 'Disks and data', { exact: true }).count() > 0, lg + ', ' + page + ' : disque muet dit, avec un lien vers les disques');
     await v.ctx.close();
   }
 }
@@ -344,7 +375,7 @@ async function accueil(nav, lg) {
 (async () => {
   const nav = await chromium.launch(process.env.CSP_CHROME ? { executablePath: process.env.CSP_CHROME } : {});
   try {
-    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, menu, accueil]) {
+    for (const lg of ['fr', 'en']) for (const f of [enregistrements, autres, reglages, fermeture, disqueMuet, menu, accueil]) {
       try { await f(nav, lg); } catch (e) { echecs++; console.log('ÉCHEC ' + lg + ' ' + f.name + ' : ' + String(e.stack).split('\n').slice(0, 9).join('\n')); }
     }
   } finally { await nav.close(); }

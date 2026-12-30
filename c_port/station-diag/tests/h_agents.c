@@ -666,6 +666,22 @@ void c_agents_place(void)
                 "place : un seul constat, son titre et son niveau");
         st_ag_step_free(&s);
     }
+    /* Disque qui ne répond plus : son propre constat, pas « Enregistrement arrêté ». */
+    static const st_ag_out m[] = {{.kind = "rinex", .label = "rinex r", .state = "error", .last_error = ST_PLACE_MUET}};
+    static const st_ag_chain muette = {.id = "base", .input_state = "receiving", .outputs = m, .n_outputs = 1};
+    st_ag_step s = {0};
+    for (int i = 0; i < 2; i++) {
+        st_ag_step_free(&s);
+        st_ag_obs o = {.t_ms = 1796000900000LL + (int64_t)i * 30000, .chains = &muette, .n_chains = 1};
+        C_CHECK(st_ag_engine_step(e, &o, &s), "disque muet : pas");
+    }
+    bool vu = false, arrete = false;
+    for (size_t i = 0; i < s.n_active; i++) {
+        vu |= !strcmp(s.active[i].class_, "place.muet") && !strcmp(s.active[i].level, "critical");
+        arrete |= !strcmp(s.active[i].class_, "diag.records");
+    }
+    C_CHECK(vu && !arrete && !st_ag_notified("place.muet"), "disque muet : dit une fois, comme tel");
+    st_ag_step_free(&s);
     st_ag_engine_free(e);
 }
 

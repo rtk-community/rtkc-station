@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -194,15 +195,139 @@ static void root_join(ge_ds *d, const char *root, const char *path)
     }
 }
 
-/* `canonicalize(p).strip_prefix(root)` puis `Path::new("/").join(r)` : nullptr si impossible. */
-static char *resolve_under(const char *p, const char *root)
+/* Un disque qui ne répond plus retient statvfs et realpath sans rendre d'erreur : l'un et l'autre se font dans un fil,
+ * attendu CAPACITE_MS au plus pour toute une collecte. Tant que ce fil reste retenu, rien n'est redemandé à ce disque : sa place est inconnue,
+ * et un dossier y est situé d'après son chemin tel qu'il est écrit. */
+#define CAPACITE_MS 1000
+typedef struct mesure {
+    struct mesure *suivante;
+    bool finie, abandonnee, ok, nom; /* nom : realpath, sinon statvfs */
+    struct statvfs s;
+    char reel[PATH_MAX];
+    char chemin[];
+} mesure;
+static pthread_mutex_t mesures_v = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mesures_c = PTHREAD_COND_INITIALIZER;
+static mesure *mesures;
+
+/* Sous le verrou : une mesure de ce chemin est-elle retenue ? */
+static bool mesure_retenue(const char *path, size_t n)
 {
-    char rp[PATH_MAX], rr[PATH_MAX];
-    if (!realpath(p, rp)) return nullptr;
+    const mesure *q = mesures;
+    while (q && !(q->abandonnee && !q->nom && strlen(q->chemin) == n && !memcmp(q->chemin, path, n))) q = q->suivante;
+    return q != nullptr;
+}
+
+/* Sous le verrou : ce chemin est-il sous un endroit qui retient déjà un fil ? */
+static bool sous_retenue(const char *path)
+{
+    const mesure *q = mesures;
+    while (q && !(q->abandonnee && path_starts_with(path, q->chemin))) q = q->suivante;
+    return q != nullptr;
+}
+
+/* Sous le verrou. */
+static void mesure_free(mesure *m)
+{
+    for (mesure **p = &mesures; *p; p = &(*p)->suivante)
+        if (*p == m) {
+            *p = m->suivante;
+            break;
+        }
+    free(m);
+}
+
+static void *mesure_fil(void *arg)
+{
+    mesure *m = arg;
+    const bool ok = m->nom ? realpath(m->chemin, m->reel) != nullptr : statvfs(m->chemin, &m->s) == 0;
+    pthread_mutex_lock(&mesures_v);
+    m->ok = ok;
+    m->finie = true;
+    if (m->abandonnee) mesure_free(m);
+    pthread_cond_broadcast(&mesures_c);
+    pthread_mutex_unlock(&mesures_v);
+    return nullptr;
+}
+
+/* 1 : fait ; 0 : refusé ; -1 : pas de réponse. `s` pour statvfs, sinon `reel` (PATH_MAX) pour realpath. */
+static int mesurer(const char *path, struct statvfs *s, char *reel, const struct timespec *fin)
+{
+    struct timespec t;
+    pthread_t th;
+    /* Échéance commune, avec de quoi répondre pour un disque sain demandé après elle. */
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_nsec += 100'000'000;
+    if (t.tv_nsec >= 1'000'000'000) t.tv_sec++, t.tv_nsec -= 1'000'000'000;
+    if (fin->tv_sec > t.tv_sec || (fin->tv_sec == t.tv_sec && fin->tv_nsec > t.tv_nsec)) t = *fin;
+    const size_t n = strlen(path) + 1;
+    int r = 0;
+    pthread_mutex_lock(&mesures_v);
+    const bool retenu = reel ? sous_retenue(path) : mesure_retenue(path, n - 1);
+    mesure *m = retenu ? nullptr : calloc(1, sizeof *m + n);
+    if (retenu) r = -1;
+    if (m) {
+        memcpy(m->chemin, path, n);
+        m->nom = reel != nullptr;
+        m->suivante = mesures;
+        mesures = m;
+        if (pthread_create(&th, nullptr, mesure_fil, m) == 0) {
+            pthread_detach(th);
+            while (!m->finie && pthread_cond_timedwait(&mesures_c, &mesures_v, &t) == 0) {}
+        } else {
+            m->finie = true;
+        }
+        if (!m->finie) {
+            m->abandonnee = true;
+            r = -1;
+        } else {
+            if (m->ok) {
+                r = 1;
+                if (reel) memcpy(reel, m->reel, sizeof m->reel);
+                else *s = m->s;
+            }
+            mesure_free(m);
+        }
+    }
+    pthread_mutex_unlock(&mesures_v);
+    return r;
+}
+
+void st_storage_echeance(struct timespec *fin)
+{
+    clock_gettime(CLOCK_REALTIME, fin);
+    fin->tv_sec += CAPACITE_MS / 1000;
+}
+
+int st_storage_realpath(const char *path, char *reel, const struct timespec *fin)
+{
+    return mesurer(path, nullptr, reel, fin);
+}
+
+static bool capacity(const char *path, uint64_t *total, uint64_t *free_b, const struct timespec *fin)
+{
+    struct statvfs s;
+    if (mesurer(path, &s, nullptr, fin) != 1) return false;
+    uint64_t a, b;
+    if (ckd_mul(&a, (uint64_t)s.f_blocks, (uint64_t)s.f_frsize) ||
+        ckd_mul(&b, (uint64_t)s.f_bavail, (uint64_t)s.f_frsize))
+        return false;
+    *total = a;
+    *free_b = b;
+    return true;
+}
+
+/* `canonicalize(p).strip_prefix(root)` puis `Path::new("/").join(r)` : nullptr si impossible. */
+static char *resolve_under(const char *p, const char *root, const struct timespec *fin)
+{
+    char rp[PATH_MAX];
+    const int r = mesurer(p, nullptr, rp, fin);
+    if (!r) return nullptr;
+    /* Disque muet : le dossier est situé sans être résolu. */
+    if (r < 0 && (size_t)snprintf(rp, sizeof rp, "%s", p) >= sizeof rp) return nullptr;
     /* `strip_prefix(root)` : composants de root (tel quel) en tête de rp. */
     comp a[MAXC], b[MAXC];
     size_t na = comps(rp, a, MAXC), nb = comps(root, b, MAXC);
-    (void)rr;
     if (na > MAXC || nb > MAXC || nb > na) return nullptr;
     for (size_t k = 0; k < nb; k++)
         if (a[k].n != b[k].n || memcmp(a[k].p, b[k].p, a[k].n)) return nullptr;
@@ -213,19 +338,6 @@ static char *resolve_under(const char *p, const char *root)
         ge_ds_catn(&o, a[k].p, a[k].n);
     }
     return st_ds_take(&o);
-}
-
-static bool capacity(const char *path, uint64_t *total, uint64_t *free_b)
-{
-    struct statvfs s;
-    if (statvfs(path, &s) != 0) return false;
-    uint64_t a, b;
-    if (ckd_mul(&a, (uint64_t)s.f_blocks, (uint64_t)s.f_frsize) ||
-        ckd_mul(&b, (uint64_t)s.f_bavail, (uint64_t)s.f_frsize))
-        return false;
-    *total = a;
-    *free_b = b;
-    return true;
 }
 
 typedef struct {
@@ -259,6 +371,8 @@ static void sha256_hex(ge_ds *d, const char *s, size_t n)
 sj *st_storage_collect(const char *sys, const char *mounts, const char *root, const st_storage_path *important,
                        size_t n_imp)
 {
+    struct timespec fin;
+    st_storage_echeance(&fin);
     ge_ds bd = {0};
     sd_join(&bd, sys, "block");
     DIR *dir = opendir(bd.s);
@@ -379,7 +493,7 @@ sj *st_storage_collect(const char *sys, const char *mounts, const char *root, co
             while (*ms == '/') ms++;
             sd_join(&local, root, ms);
             uint64_t total = 0, fr = 0;
-            bool has_cap = capacity(local.s, &total, &fr);
+            bool has_cap = capacity(local.s, &total, &fr, &fin);
             bool has_used = has_cap && total > 0;
             double used = has_used ? 100.0 * (double)(total > fr ? total - fr : 0) / (double)total : 0.0;
             const char *alert = !has_used ? "unknown" : used >= 95.0 ? "critical" : used >= 90.0 ? "warning" : "ok";
@@ -434,7 +548,7 @@ sj *st_storage_collect(const char *sys, const char *mounts, const char *root, co
     for (size_t k = 0; ok && k < n_imp; k++) {
         ge_ds local = {0};
         root_join(&local, root, important[k].path);
-        char *res = resolve_under(local.s, root);
+        char *res = resolve_under(local.s, root, &fin);
         ge_ds_free(&local);
         const mounted_t *hit = nullptr;
         size_t best = 0;
@@ -501,8 +615,18 @@ void st_storage_enrich_smart(sj *report, bool native, const char *smartctl)
         const char *kd = "";
         size_t kn;
         (void)sj_as_str(sj_get(disk, "kind"), &kd, &kn);
-        if (!strcmp(kd, "SD") || !strcmp(kd, "eMMC")) {
-            (void)sj_set(disk, "smart_reason", sj_str("unsupported"));
+        /* Un disque qui ne répond plus retiendrait aussi smartctl. */
+        bool muet = false;
+        const sj *vols = sj_get(disk, "volumes");
+        for (size_t v = 0; !muet && vols && v < sj_len(vols); v++) {
+            const char *m;
+            size_t mn;
+            pthread_mutex_lock(&mesures_v);
+            muet = sj_as_str(sj_get(sj_at(vols, v), "mount"), &m, &mn) && mesure_retenue(m, mn);
+            pthread_mutex_unlock(&mesures_v);
+        }
+        if (muet || !strcmp(kd, "SD") || !strcmp(kd, "eMMC")) {
+            (void)sj_set(disk, "smart_reason", sj_str(muet ? "unavailable" : "unsupported"));
             continue;
         }
         const char *dev = "";

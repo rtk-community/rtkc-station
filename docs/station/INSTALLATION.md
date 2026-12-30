@@ -365,8 +365,24 @@ quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par 
 avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte critique à la pause. Sans jour complet
 d'enregistrement, aucun nombre n'est donné.
 
-Limite connue : si le disque des enregistrements se bloque sans rendre d'erreur (il ne répond plus du tout), la diffusion
-et la page attendent avec lui. Un disque plein ou absent n'est pas concerné.
+Un disque des enregistrements peut aussi se bloquer sans rendre d'erreur : il ne répond plus du tout. La diffusion, la page
+et les enregistrements des autres disques continuent. La page le dit après une dizaine de secondes, et une alerte part. Pendant ce
+temps, les mesures attendent en mémoire, 8 Mo au plus par enregistrement : un quart d'heure à plus d'une heure selon le débit.
+Au retour du disque, elles sont écrites dans l'ordre. Au-delà, les plus récentes sont perdues ; le journal donne leur nombre.
+La liste et le téléchargement des fichiers répondent que ce disque ne répond plus. Une suppression déjà demandée peut encore
+se faire à son retour.
+
+Limites connues :
+
+- cela vaut pour un disque réservé aux enregistrements. Si c'est le disque du système qui se bloque, les réglages et les
+  journaux de la Station attendent avec lui ;
+- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) arrête encore la diffusion et la
+  page pendant qu'elle attend. Choisissez un autre disque que celui des enregistrements, ou un dépôt ;
+- quand la Station s'arrête pendant le blocage, les mesures encore en mémoire sont perdues. Celles déjà écrites sont
+  publiées au démarrage suivant ;
+- selon la panne, Linux lui-même peut empêcher un programme bloqué de se terminer. L'arrêt ou le redémarrage du service
+  attend alors le disque, ou un redémarrage de l'appareil. Les essais bloquent les accès au disque dans le programme ; un
+  disque gelé dans le noyau n'a pas été essayé.
 
 Les sauvegardes chiffrées respectent aussi la réserve : une archive qui l'entamerait n'est pas écrite, et l'état des
 sauvegardes le dit. Le contrôle de la place avant une mise à jour du système, et le nouveau programme de lancement, sont

@@ -26,6 +26,7 @@
 
 #include "station/st_age.h"
 #include "station/st_place.h"
+#include "station/st_storage.h"
 #include "station/st_rinex_run.h"
 #include "station/st_system.h"
 #include "sd_util.h"
@@ -291,12 +292,14 @@ static bool walk(const char *dir, const char *rel, int depth, char *const *ex, s
         ge_ds_cat(&r, rel);
         ge_ds_catn(&r, nm.s, nm.len);
         struct stat st;
+        bool muet = false; /* dossier d'enregistrements sur un disque muet : pas même interrogé */
+        for (size_t j = 0; !muet && !path.oom && j < nex; j++) muet = ex[j][0] == '?' && !strcmp(ex[j] + 1, path.s);
         /* pris au premier niveau, ou n'importe quoi sous secrets/ et receiver/ */
         bool dir_ok = depth > 0 || !strcmp(nm.s, "secrets") || !strcmp(nm.s, "receiver");
         if (r.oom || path.oom || nm.oom) {
             ge_ds_cat(err, "mémoire épuisée");
             ok = false;
-        } else if (liaison_locale(r.s)) {
+        } else if (muet || liaison_locale(r.s)) {
             /* Exclusion volontaire, pas une sauvegarde incomplète. */
         } else if (lstat(path.s, &st) != 0) {
             int no = errno;
@@ -370,11 +373,21 @@ bool st_backup_collect(const char *config_dir, const char *state_dir, const char
     if (!ex) return false;
     char cd[PATH_MAX], sd[PATH_MAX];
     bool ok = true, has_cd = realpath(cdir, cd) != nullptr, has_sd = realpath(sdir, sd) != nullptr;
+    struct timespec fin;
+    st_storage_echeance(&fin);
     for (size_t k = 0; k < nex; k++) {
         char rp[PATH_MAX];
         /* Une sortie rangée dans le dossier même de la configuration (ou de l'état), ou au-dessus,
          * n'en retire pas secrets/ ni receiver/ : ses fichiers n'y sont de toute façon pas pris. */
-        if (!realpath(exclude[k], rp) || (has_cd && path_under(cd, rp)) || (has_sd && path_under(sd, rp))) continue;
+        /* Un dossier d'enregistrements sur un disque muet ne retient personne : noté « ? » et tel qu'il est écrit. */
+        const int ou = st_storage_realpath(exclude[k], rp, &fin);
+        if (ou < 0) {
+            ge_ds m = {0};
+            st_ds_printf(&m, "?%s", exclude[k]);
+            if ((ex[ne] = st_ds_take(&m))) ne++;
+            continue;
+        }
+        if (!ou || (has_cd && path_under(cd, rp)) || (has_sd && path_under(sd, rp))) continue;
         if ((ex[ne] = st_strdup(rp))) ne++;
     }
     if (!realpath(cdir, cd)) {
