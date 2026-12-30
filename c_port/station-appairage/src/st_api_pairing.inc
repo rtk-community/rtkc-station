@@ -764,6 +764,8 @@ static void pair_result(void *arg, st_pair_result rc, const sj *v, const char *w
         }
         /* Accord reçu avant l’annulation d’une demande suivie : la liaison se termine. Le dire. */
         (void)pair_kept_forget(a, s->origin, s->id);
+        /* La demande n'est plus abandonnée : un arrêt ultérieur se dit comme les autres. */
+        f->dropped = f->live = false;
         pair_status(f, "pending", "accepted_first",
                     "Le hub avait déjà accepté la demande. La liaison se termine. "
                     "Vous pourrez ensuite la retirer dans les réglages.");

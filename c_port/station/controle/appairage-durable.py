@@ -249,6 +249,8 @@ class Banc:
             if self.faute == "lent":
                 time.sleep(8)
                 return None, {}
+            if self.faute.startswith("retrait:"):
+                return 200, json.loads(self.faute[8:])
             if self.faute == "deja_accepte":
                 return 409, {"error": "already_accepted"}
             if cible == self.id and self.etat in ("accepted", "done"):
@@ -1067,6 +1069,29 @@ def abandon_apres_accord(b):
     assert b.proc.wait(8) == 76
 
 
+def retrait_non_confirme(b):
+    """Une réponse 200 qui ne dit pas que la demande est close ne vaut pas retrait."""
+    for reponse in ('{}', '{"state": "pending"}', '{"error": "internal"}'):
+        assert b.debut()["state"] == "pending"
+        b.faute = "retrait:" + reponse
+        assert b.annuler_code() == "not_withdrawn", reponse
+        assert (b.id, "not_withdrawn") in b.restes(), (reponse, b.restes())
+        b.faute = ""
+        b.avancer(4000)
+        attendre(lambda: not b.restes(), "demande retirée au nouvel essai")
+
+
+def abandon_puis_reglages(b):
+    """Accord donné avant le clic, puis réglages modifiés : la page dit l'arrêt."""
+    assert b.debut()["state"] == "pending"
+    b.etat = "accepted"
+    assert b.api("pairing/cancel", {})["message_code"] == "accepted_first"
+    b.fichier.write_text(b.fichier.read_text().replace('"Banc"', '"Autre"'))
+    b.avancer(4)
+    attendre(lambda: b.etape()["message_code"] == "settings_conflict", "arrêt dit sur la page")
+    assert not b.confirmations
+
+
 def port_des_stations(b):
     """Adresse d'un service sans HTTPS ou sans réponse : le message parle aussi du port."""
     class Page(http.server.BaseHTTPRequestHandler):
@@ -1142,7 +1167,7 @@ if __name__ == "__main__":
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
                 renommage_en_attente, refus_apres_401, messages_reponse, abandon, abandon_hub_muet, abandon_apres_ouverture,
-                abandon_apres_accord, port_des_stations, confirmation_inconnue, stockage_interrompu,
+                abandon_apres_accord, retrait_non_confirme, abandon_puis_reglages, port_des_stations, confirmation_inconnue, stockage_interrompu,
                 reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
                 heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:

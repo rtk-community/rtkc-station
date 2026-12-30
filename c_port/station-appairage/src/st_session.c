@@ -379,6 +379,11 @@ static void received(void *arg, st_http_result *r)
         result = failure(s, r, v, &why);
     else if (!v || v->kind != SJ_OBJ)
         why = "Réponse d’appairage illisible.";
+    else if (s->op == ST_WITHDRAW && (same_field(v, "state", "accepted") || same_field(v, "state", "done")))
+        result = ST_PAIR_READ; /* déjà acceptée : comme le 409 « already_accepted » */
+    else if (s->op == ST_WITHDRAW && !same_field(v, "state", "cancelled") && !same_field(v, "state", "refused") &&
+             !same_field(v, "state", "expired"))
+        why = "Retrait non confirmé par le hub."; /* seul un état clos vaut retrait */
     else if (s->op == ST_OPEN) {
         why = check_open(s, r, v);
         if (why) s->problem = "identity";

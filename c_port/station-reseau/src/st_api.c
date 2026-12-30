@@ -4110,12 +4110,6 @@ void st_api_free(st_api *a)
     free(a->pair_dir);
     flow_free(a->flow);
     pair_retire_free(a->pair_retire);
-    while (a->qc) { /* au plus celui qui tourne : les autres sont partis avec leur connexion */
-        st_qc *j = a->qc;
-        a->qc = j->next;
-        if (j->lance) pthread_join(j->th, nullptr);
-        qc_free(j);
-    }
     disques_free(a);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a->rx);
