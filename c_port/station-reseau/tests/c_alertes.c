@@ -229,10 +229,41 @@ static void bornes(void)
     note(a, 4 * S, "securite", "securite", "warning", "adresse 3");
     derouler(a, 4 * S, 50 * S, 0);
     attendu("notes sans fin : la dernière, et le compte",
-            "securite warning 2 adresse 3 (et 2 autre(s) du même type avant, non envoyée(s));");
-    char k[32];
+            "securite warning 2 adresse 3 (et 2 autre(s) du même type, non envoyée(s));");
+    /* Une note moins grave ne prend pas la place de celle qui attend, avant, pendant et après un envoi raté. */
+    note(a, 1000 * S, "message", "hub.operator", "critical", "coupure à midi");
+    note(a, 1001 * S, "message", "hub.operator", "info", "bonne journée");
+    derouler(a, 1001 * S, 1002 * S, 0);
+    attendu("la plus grave part", "message critical 2 coupure à midi (et 1 autre(s) du même type, non envoyée(s));");
+    note(a, 2000 * S, "message", "hub.operator", "info", "essai");
+    note(a, 2001 * S, "message", "hub.operator", "critical", "coupure à midi");
+    derouler(a, 2001 * S, 2002 * S, 0);
+    attendu("une note plus grave remplace", "message critical 2 coupure à midi (et 1 autre(s) du même type, non envoyée(s));");
     st_al_envoi e;
     uint64_t r;
+    note(a, 3000 * S, "message", "hub.operator", "warning", "entretien");
+    C_CHECK(st_al_choisir(a, 3000 * S, &e, &r), "envoi commencé");
+    note(a, 3000 * S, "message", "hub.operator", "critical", "coupure ce soir");
+    note(a, 3000 * S, "message", "hub.operator", "info", "bonne soirée");
+    st_al_resultat(a, &e, HOOK, 0, 3000 * S);
+    note(a, 3001 * S, "message", "hub.operator", "info", "bonne nuit");
+    derouler(a, 3001 * S, 3100 * S, 0);
+    attendu("pendant un envoi : la plus grave part",
+            "message critical 2 coupure ce soir (et 3 autre(s) du même type, non envoyée(s));");
+    /* Envoi réussi : les notes perdues pendant l'envoi sont comptées avec la suivante. */
+    note(a, 4000 * S, "message", "hub.operator", "warning", "entretien");
+    C_CHECK(st_al_choisir(a, 4000 * S, &e, &r), "second envoi commencé");
+    note(a, 4000 * S, "message", "hub.operator", "critical", "coupure demain");
+    note(a, 4000 * S, "message", "hub.operator", "info", "bonne soirée");
+    note(a, 4000 * S, "message", "hub.operator", "info", "bonne nuit");
+    st_al_resultat(a, &e, 0, 0, 4000 * S);
+    derouler(a, 4001 * S, 4100 * S, 0);
+    attendu("pendant un envoi réussi : le compte suit",
+            "message critical 2 coupure demain (et 2 autre(s) du même type, non envoyée(s));");
+    st_al_free(a);
+    a = st_al_new(&c);
+    if (!a) return;
+    char k[32];
     note(a, 60 * S, "raised", "grave", "critical", "grave");
     for (unsigned i = 0; i < 3 * ST_AL_MAX; i++) {
         snprintf(k, sizeof k, "k%u", i);

@@ -101,12 +101,12 @@ class Station {
   demarrer() {
     const p = spawn(this.prog, ['--config', path.join(this.dir, 'station.toml')], { cwd: this.dir, env: require('./vigie-environnement.cjs')(this.dir), stdio: ['ignore', 'ignore', fs.openSync(path.join(this.dir, 'station.log'), 'a')] });
     this.proc = p;
-    p.on('exit', (code) => { if (!this.fin && code === 76) this.demarrer(); });
+    p.on('exit', (code) => { if (!this.fin && code === 76) { (this.absences ??= []).push([Date.now(), Infinity]); this.demarrer(); } });
   }
   async attendre(ms = 30000) {
     const t0 = Date.now();
     for (;;) {
-      try { const r = await fetch(this.url + '/api/status'); if (r.status === 200) return; } catch (e) { /* pas encore */ }
+      try { const r = await fetch(this.url + '/api/status'); if (r.status === 200) { for (const a of this.absences || []) a[1] = Math.min(a[1], Date.now()); return; } } catch (e) { /* pas encore */ }
       if (Date.now() - t0 > ms) throw new Error('la Station ne répond pas : ' + fs.readFileSync(path.join(this.dir, 'station.log'), 'utf8').slice(-2000));
       await dormir(150);
     }
@@ -240,7 +240,14 @@ async function ouvrir(nav, st, { largeur = 1440, langue = 'fr' } = {}) {
   const pr = await ctx.newPage();
   await require("./vigie-ouvrir.cjs")(pr);
   pr.fautes = [];
-  pr.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text()); });
+  // Page ouverte pendant un redémarrage voulu : ses appels refusés ne sont pas des fautes. Hors de ces
+  // moments (une seconde de marge), un refus de connexion en reste une.
+  pr.coupures = [];
+  pr.sansReponse = () => pr.coupures.filter(([t]) => !(st.absences || []).some(([a, b]) => t >= a - 1000 && t <= b + 1000)).map(([, m]) => m);
+  pr.on('console', (m) => {
+    if (/net::ERR_(CONNECTION_(REFUSED|RESET)|EMPTY_RESPONSE)$/.test(m.text())) pr.coupures.push([Date.now(), m.text()]);
+    else if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) pr.fautes.push(m.text());
+  });
   pr.on('pageerror', (e) => pr.fautes.push('erreur de script : ' + e.message));
   pr.reponses = [];
   pr.on('response', (r) => { if (r.status() >= 400) pr.reponses.push(r.status() + ' ' + r.request().method() + ' ' + new URL(r.url()).pathname); });
@@ -263,7 +270,7 @@ async function aller(pr, st, page, langue = 'fr') {
   await pr.waitForTimeout(300);
   return bloc;
 }
-async function sansFaute(pr, quoi) { await pr.waitForTimeout(200); eq(pr.fautes, [], quoi + ' : aucune erreur de script ni violation de la politique de sécurité (réponses en erreur : ' + JSON.stringify(pr.reponses) + ')'); }
+async function sansFaute(pr, quoi) { await pr.waitForTimeout(200); eq([...pr.fautes, ...pr.sansReponse()], [], quoi + ' : aucune erreur de script ni violation de la politique de sécurité (réponses en erreur : ' + JSON.stringify(pr.reponses) + ')'); }
 
 // ---- Essais communs : chaque page, deux langues, deux largeurs.
 const TITRES = {

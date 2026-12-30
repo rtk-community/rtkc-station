@@ -1,0 +1,61 @@
+{
+ "url": "https://hub.example",
+ "hub_instance_id": "essai",
+ "events": [
+  {
+   "seq": 1,
+   "at_utc": "2026-01-01T00:09:50Z",
+   "type": "operator_message",
+   "severity": "critical",
+   "message": "Entretien ce soir",
+   "data": {}
+  },
+  {
+   "seq": 2,
+   "at_utc": "2026-01-01T00:09:50Z",
+   "type": "state_changed",
+   "data": {
+    "from": "active",
+    "to": "quarantine",
+    "reason": "moved"
+   }
+  },
+  {
+   "seq": 3,
+   "at_utc": "2026-01-01T00:09:50Z",
+   "type": "reference_changed",
+   "data": {
+    "source": "auto-ppp",
+    "reference_generation": 3,
+    "by": "operator"
+   }
+  },
+  {
+   "seq": 4,
+   "at_utc": "2026-01-01T00:09:50Z",
+   "type": "position_verdict",
+   "data": {
+    "verdict": "moved"
+   }
+  },
+  {
+   "seq": 5,
+   "at": "2026-01-01T00:09:50Z",
+   "type": "alert_opened",
+   "data": {
+    "alert": "watch:moved:r2",
+    "level": "critical"
+   }
+  }
+ ],
+ "resources": {
+  "status": {
+   "fetched_ms": 1767226200000,
+   "stale_after_s": 30,
+   "body": {
+    "state": "quarantine",
+    "mountpoint": "CT01"
+   }
+  }
+ }
+}

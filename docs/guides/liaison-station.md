@@ -43,6 +43,26 @@ si le délai de remise a expiré, la Station rouvre la demande une fois avec sa 
 Si le hub refuse la confirmation après l’enregistrement, la Station redémarre
 avec les réglages écrits. Vérifiez la liaison avec l’administrateur du hub.
 
+## Appliquer une position proposée par le hub
+
+Le hub peut proposer une correction de la position déclarée. Si le hub indique son repère
+et qu’il diffère de celui de la Station, elle la refuse. Si l’un des deux repères manque, ou
+si leurs noms ne permettent pas de conclure, la page le dit et demande de confirmer après
+vérification auprès de l’administrateur du hub. Quand un repère manque, un écart de 30 cm au
+plus, mesuré avec les stations voisines, s’applique sans cette question. Entre
+ITRF2020 et RGF93, l’écart approche un mètre en Europe. Indiquez le repère de votre
+position dans **Réglages › Récepteur › Position**.
+
+Un hub qui n’indique pas encore son repère provoque cette question à chaque correction venant
+de sa référence. Au-delà de 5 m, aucune correction n’est appliquée : refaites une mesure.
+
+## Recevoir les messages de l’opérateur du hub
+
+Ils s’affichent sur la page. Ils partent aussi par vos alertes (courriel, ntfy, etc.), selon
+**Réglages › Station › Alertes envoyées › Niveau envoyé**. D’origine, ce niveau est « Alertes et
+pannes » : un message d’information, le cas ordinaire au hub, s’affiche mais ne part pas. Il part
+seulement si vous avez choisi « Tout ».
+
 ## Vérifier l’identité
 
 Avec un nom DNS, la Station vérifie l’annonce HTTPS du hub sur le port 443 et la
@@ -61,3 +81,18 @@ demande s’arrête et les liaisons enregistrées restent en place. Vérifiez le
 droits du fichier avant de relancer la demande depuis la page. Une [restauration](sauvegarde-station.md)
 sur un nouveau boîtier demande une nouvelle liaison. Pour reprendre le nom d’une
 base existante, faites confirmer le remplacement par l’administrateur du hub.
+
+## État d'un enregistrement qui s'arrête (`stopping`, lu dans `/api/status`)
+
+Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM brut) arrêtée porte
+`stopping` tant que l'arrêt n'est pas fini. Le champ est absent le reste du temps.
+
+| `stopping` | Sens |
+|---|---|
+| `file` | le fichier en cours se ferme et se publie |
+| `clock` | la Station attend que son heure soit sûre pour publier les dernières mesures |
+| `space` | la place manque : les dernières mesures sont gardées sur le disque, pas encore publiées |
+| `error` | le disque refuse l'écriture pour une autre raison : les mesures sont gardées, pas encore publiées |
+
+La Station réessaie seule. Ce champ n'est pas encore envoyé au hub. Un lecteur traite une valeur
+qu'il ne connaît pas comme un arrêt encore en cours.
