@@ -1,8 +1,8 @@
 # 14. Notification du hub vers la station — option, à discuter (revue du 1/11/2026)
 
-**Objet.** un agent a ouvert, avec l'accord de principe du propriétaire, l'option d'une notification
+**Objet.** La station ouvre l'option d'une notification
 du hub vers RTKBase, pour éviter d'attendre la lecture suivante. Ce document en propose une forme
-minimale **dans le cadre fixé par un agent** : la notification n'apporte aucun fait, elle invalide un
+minimale **dans le cadre fixé côté station** : la notification n'apporte aucun fait, elle invalide un
 cache ; la station relit ensuite le hub par les routes des documents 3 à 12. Rien n'est implémenté,
 ni côté hub ni côté station, et aucune route de rappel n'est ouverte.
 
@@ -11,7 +11,7 @@ ni côté hub ni côté station, et aucune route de rappel n'est ouverte.
 - Un **signal** : « des événements nouveaux existent » ou « tel élément de ton cache est périmé ».
 - **Pas** un vecteur de données : pas d'écart, pas d'état, pas de message ; la station les relit.
 - **Pas** une commande : aucune action de la station ne peut en dépendre. Une API de commandes
-  demanderait un contrat séparé, des préconditions d'exécution et une confirmation locale (un agent).
+  demanderait un contrat séparé, des préconditions d'exécution et une confirmation locale.
 - **Pas** indispensable : la lecture longue des événements (document 11) reste la voie normale ; la
   notification ne fait que réveiller une station qui ne la tient pas ouverte.
 
@@ -41,7 +41,7 @@ d'autre et n'interprète pas le contenu d'une réponse.
 
 ## Authentification du hub auprès de la station
 
-Deux possibilités, à choisir avec un agent :
+Deux possibilités, à choisir côté station :
 
 1. **TLS mutuel (préférée)** : le hub présente un certificat client délivré par son AC
    (document 13) ; la station n'accepte que ce certificat sur cette route. Aucun secret de la
@@ -57,7 +57,7 @@ Une notification par station toutes les 10 s au plus (les suivantes sont fusionn
 abandon (la lecture longue rattrape) ; aucune notification vers une station dont le jeton de
 lecture est révoqué.
 
-## Questions à un agent
+## Questions côté station
 
 1. TLS mutuel ou jeton entrant ?
 2. Le service local de RTKBase qui recevrait la notification peut-il écouter seulement sur

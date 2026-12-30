@@ -156,7 +156,7 @@ Les erreurs techniques détaillées passent par le document 15 (`code` : `update
 - Le service systemd reste durci : seul `/var/lib/rtkc-station` est inscriptible ; le lanceur
   et `install.sh` sont à root, le service n'y touche pas.
 - Journal côté hub : qui a publié, qui a planifié, chaque rapport ; côté station : `bin/history/`.
-- **Tunnel obligatoire (4/11, demande du propriétaire)** : les trois routes de mise à jour
+- **Tunnel obligatoire ** : les trois routes de mise à jour
   (`GET /station/update`, `GET /station/update/{id}/binary`, `POST /station/update/report`) ne
   répondent qu'à une connexion venant du tunnel WireGuard du hub (`WG_SUBNET`, 10.88.0.x par
   défaut) ou de la boucle locale ; ailleurs, `403 vpn_required`, même avec un jeton valide et en

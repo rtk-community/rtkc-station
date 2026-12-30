@@ -133,9 +133,9 @@ Station de RTK Community »).
 
 ## Ce que cela demande à RTKBase
 
-Lecture disponible dans la copie PC d’un agent (toutes les 300 s) ; déclaration facultative,
+Lecture disponible dans le client d’essai (toutes les 300 s) ; déclaration facultative,
 **non raccordée pendant la campagne PPP protégée**. Aucun écart n'est appliqué par la station sans
-décision du propriétaire.
+choix du propriétaire de la base.
 
 ## Côté hub
 
@@ -143,7 +143,7 @@ Implémenté le 1/11 : `GET /api/v1/station/position-check` et `/history` (point
 `suggested_delta_enu_m` quand le réseau désigne la station ; `POST /api/v1/station/reference-change`
 (déclaration enregistrée avec idempotence durable, événement `reference_change_declared`, **jamais
 appliquée** : `"applied": false`). `expected_reference_generation` est facultatif (vérifié s'il est
-présent), pour rester compatible avec le client actuel d’un agent. **Usage par la surveillance
+présent), pour rester compatible avec le client actuel. **Usage par la surveillance
 implémenté le 2/11** : si la station a déclaré un changement (effectif dans les 7 derniers jours, ou
 dans l'heure qui vient), un verdict « antenne déplacée » ne lève plus l'alerte `watch:moved` ni
 aucune action automatique (rétrogradation, quarantaine, correction) ; une alerte d'information

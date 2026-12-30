@@ -945,10 +945,10 @@ async function verifier(nav, lg, largeur) {
     // Deux récepteurs diffusent sur trois. Le dernier relevé est affiché à l’heure de Paris.
     s = simuler();
     s.vigie.demarrage = null;
-    s.etat.pipelines = ["un", "deux", "sgc3-um980"].map(id => ({
+    s.etat.pipelines = ["un", "deux", "exa3-um980"].map(id => ({
       id, inputs: [{ state: "receiving" }], outputs: [{ kind: "ntrip", state: "connected" }]
     }));
-    s.vigie.pipelines = [{ id: "sgc3-um980", mountpoint: "SGC2" }, { id: "un" }, { id: "deux" }];
+    s.vigie.pipelines = [{ id: "exa3-um980", mountpoint: "EXA2" }, { id: "un" }, { id: "deux" }];
     const arret = s.etat.pipelines[2];
     const entree = arret.inputs[0];
     Object.assign(entree, { state: "silent", label: "série /dev/ttyUSB0 à 115200 bauds",
@@ -956,8 +956,8 @@ async function verifier(nav, lg, largeur) {
     await ouvrir("accueil.html");
     const phrase = principal.locator("section.reponse h1 + p");
     assert.equal(await phrase.innerText(), fr ?
-      "sgc3-um980 (SGC2) ne donne plus rien depuis 8 h 15 : vérifiez son câble USB." :
-      "sgc3-um980 (SGC2) has sent no data since 08:15 — check its USB cable.");
+      "exa3-um980 (EXA2) ne donne plus rien depuis 8 h 15 : vérifiez son câble USB." :
+      "exa3-um980 (EXA2) has sent no data since 08:15 — check its USB cable.");
     assert.equal(await principal.locator("section.reponse .kpi").first().innerText(), "2");
     await verifierVue();
     entree.last_frame_ms = null;
@@ -972,7 +972,7 @@ async function verifier(nav, lg, largeur) {
     s.reglages.pipelines[0].inputs[0] = voie;
     await relire();
     assert.equal(await debutRx.count(), 1);
-    assert.match(await phrase.innerText(), fr ? /SGC2.*n’envoie pas de mesures/ : /SGC2.*not sending observations/);
+    assert.match(await phrase.innerText(), fr ? /EXA2.*n’envoie pas de mesures/ : /EXA2.*not sending observations/);
     assert.doesNotMatch(await principal.innerText(), /câble|cable/);
     assert.deepEqual(chemins(), []);
     arret.types = { "1077": { count: 1 } };
@@ -985,8 +985,8 @@ async function verifier(nav, lg, largeur) {
     entree.label = "TCP 127.0.0.1:9";
     await relire();
     assert.equal(await phrase.innerText(), fr ?
-      "sgc3-um980 (SGC2) ne donne plus rien : vérifiez sa connexion." :
-      "sgc3-um980 (SGC2) has sent no data — check its connection.");
+      "exa3-um980 (EXA2) ne donne plus rien : vérifiez sa connexion." :
+      "exa3-um980 (EXA2) has sent no data — check its connection.");
     entree.state = "receiving";
     arret.outputs[0].state = "error";
     await relire();

@@ -92,7 +92,7 @@ type inexistant → `422 antenna_unknown` ; `If-Match` périmé → `412`.
 
 ## 12.x Mode base SSR et calcul régional (11/11/2026)
 
-Décision du propriétaire : « c'est d'office Ginan s'il y a SSR ; s'il y a un problème, c'est en
+Règle : « c'est d'office Ginan s'il y a SSR ; s'il y a un problème, c'est en
 orange et on dit pourquoi ».
 
 - `GET /api/v1/meta` annonce `station_features: ["ssr_mode"]`. Une Station n'envoie `ssr_mode`

@@ -43,7 +43,7 @@ nécessaire après une reprise du tunnel, la source NTRIP suit les règles ci-de
 
 ## Ce que cela demande à RTKBase
 
-Le client d'API d’un agent applique déjà ces cadences (copie PC du 1/11). Le reconnecteur NTRIP
+Le client d’API d’essai applique déjà ces cadences. Le reconnecteur NTRIP
 existant de RTKBase n'est pas modifié par ce lot ; ses délais restent à aligner séparément.
 
 ## Côté hub

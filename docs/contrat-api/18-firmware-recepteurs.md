@@ -1,6 +1,6 @@
 # 18 — Firmware des récepteurs sur ordre du hub
 
-**Objet.** Demande du propriétaire (4/11, 11 h 08) : mettre à jour le firmware des récepteurs
+**Objet.** But : mettre à jour le firmware des récepteurs
 « depuis le hub et/ou la station en OTA, sans avoir recours aux logiciels tiers » (RxTools,
 UPrecise, u-center). Les procédures elles-mêmes sont dans la Station (`station-core/src/firmware.rs`
 pour Septentrio, `firmware_unicore.rs` pour Unicore, utilisables à la main avec

@@ -23,7 +23,7 @@ produise jamais d'effet double, **même si le hub s'arrête brutalement** entre 
   - même clé envoyée plusieurs fois en même temps : une seule est traitée, les autres attendent sa
     fin et reçoivent la réponse enregistrée ;
   - écriture refusée (400, 403, 412, 422…) : rien n'est enregistré, la clé reste libre.
-- **Ordre des contrôles** (correction du 1/11 soir, défaut relevé indépendamment par un agent) :
+- **Ordre des contrôles** (correction) :
   1. authentification, portée, format des en-têtes, corps et identité ;
   2. **clé déjà validée** pour cette station : sa réponse exacte est rendue, **quelles que soient
      les générations courantes** — un acquittement perdu reste récupérable après une reconnexion
@@ -77,7 +77,7 @@ Remarque sur le rejeu : avec l'**ancienne** génération dans `If-Match`, un rej
 pas non plus créer d'effet (clé inconnue → 412 avant tout effet) ; mais la consultation le garantit
 par construction, sans raisonnement sur l'ordre des contrôles.
 
-## Côté station (copie PC d’un agent)
+## Côté station (client d’essai)
 
 Journal privé et borné des intentions avant envoi, rejeu avec la même clé et le même corps, refus
 d'un rejeu incertain après 23 h 55 (avant la fin de la fenêtre de 24 h du hub), réconciliation à 128
@@ -99,7 +99,7 @@ la même clé (un traité, sept rejoués), déclaration et métadonnées. Puis *
 par `kill -9`** : après redémarrage, le rejeu rend la réponse enregistrée et la base ne contient
 qu'**un seul effet** (compté en SQL).
 
-`scripts/station-crash-qualif.sh` (scénarios d’un agent contre le vrai hub et PostgreSQL) : `kill -9`
+`scripts/station-crash-qualif.sh` (scénarios côté station contre le vrai hub et PostgreSQL) : `kill -9`
 avant validation, après validation avant réponse et après réponse (point d'arrêt
 `HUB_STATION_FAULT`, sans effet en production), un seul effet et un seul événement après reprise,
 identité conservée ; concurrence ; acquittement perdu après changement de génération ; purge (410) ;

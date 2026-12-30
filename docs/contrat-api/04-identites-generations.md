@@ -2,7 +2,7 @@
 
 **Objet.** Qu'une station sache sans ambiguïté à quoi se rapporte chaque valeur que le hub lui rend :
 quelle session de sa source, quelle coordonnée de référence, quelle instance du hub. Amendement
-demandé par un agent : séparer ces trois notions, que la version précédente mélangeait (documents 4
+demandé côté station : séparer ces trois notions, que la version précédente mélangeait (documents 4
 et 9), et ne laisser aucun compteur repartir silencieusement.
 
 ## Trois identifiants, quatre compteurs

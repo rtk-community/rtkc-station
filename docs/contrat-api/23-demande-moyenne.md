@@ -1,7 +1,6 @@
 # 23 — Demande de nouvelle moyenne par la Station (avec l'accord de l'opérateur)
 
-**Objet.** Décision du propriétaire (17/12/2026) : « oui avec accord de l'opérateur, ça permet de
-savoir que l'antenne va être modifiée ou déplacée ». La Station peut **demander** au hub une
+**Objet.** La demande prévient le hub, avec l’accord de l’opérateur, que l’antenne va être modifiée ou déplacée. La Station peut **demander** au hub une
 nouvelle moyenne de sa position (le levé ordinaire de 24 h, `POST /api/v1/bases/{mp}/surveys`). Le
 hub **ne lance rien tout seul** : la demande apparaît à l'opérateur (alertes, fiche de la base), qui
 l'accepte (le levé part comme s'il l'avait demandé lui-même) ou la refuse, avec un motif

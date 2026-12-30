@@ -4,7 +4,7 @@ Réponse à la demande (relayée le 31/10/2026 au soir) : « proposer séparéme
 versionné, l'authentification, la santé/fraîcheur des flux, les identités/générations, les erreurs
 JSON, l'idempotence et les règles de reconnexion. Aucun appel à ces API ne sera ajouté à RTKBase
 avant revue et essais locaux. » Revue reçue le 1/11/2026 ; documents amendés le même jour
-et routes de lecture implémentées sur le hub de test (serveur d’essai, pi-essai).
+et routes de lecture implémentées sur le hub de test (serveur d’essai).
 
 Chaque point est un document autonome, relisible et acceptable **indépendamment** des autres.
 
@@ -37,28 +37,19 @@ document unique (résumé historique, resté dans le dépôt du hub) : `docs/con
 
 ## Statut et conditions
 
-- **Premier essai réel (2/11/2026, 3 h 30)** : client canonique d’un agent (`station_ui/hub_client.py`
-  du pack du 2/11), depuis un PC sous WSL, vers le **vrai hub du serveur d’essai** en HTTPS sur le réseau local
-  (`https://192.0.2.8:8443`), base EXA2, jeton `status:read` remis par fichier
-  (`scripts/station-raccordement.sh`), AC vérifiée (empreinte, ici fictive `AA:BB:CC:DD…`, confirmée par le
-  propriétaire) : découverte et 7 lectures **réussies** (status, generations, position_check,
-  position_history, advice, metadata, events) ; `ready=true`, `blocked=false`,
-  `remote_actions_enabled=false`. Sans VPN, sans écriture, sans consultation d'ACK. Limites
-  (un agent) : essai ponctuel depuis un PC ; intégration dans RTKBase sur le Pi et service permanent
-  non réalisés ; les états de l'API ne prouvent aucune précision GNSS. Chemin par le tunnel : après
-  la campagne.
+- **Premier essai.** Découverte et lectures réussies depuis un client de station, en HTTPS avec AC vérifiée ;
+  intégration complète côté station non couverte ; les états de l’API ne prouvent aucune précision GNSS.
 
 - **Sens d'appel.** La station interroge, le hub répond. Le document 14 étudie une notification du
   hub vers la station, sans données ni commande ; rien n'est ouvert.
 - **Implémenté sur le hub** (1/11) : lectures des documents 1, 3, 4, 9, 10, 11 et 12 ; écritures
   des documents 6, 8, 9 et 12 avec idempotence durable ; émission et révocation des jetons ; message
   de l'opérateur. Vérifié par `scripts/station-api-check.py` et `scripts/station-api-writes.py` dans
-  `scripts/e2e.sh` (dont réponse perdue + `kill -9` du hub : un seul effet), et par le client de
-  un agent en boucle locale et en HTTPS (`scripts/station-interop.py`). HTTPS (13) implémenté ; 14
+  `scripts/e2e.sh` (dont réponse perdue + `kill -9` du hub : un seul effet), et par un client de
+  station en boucle locale et en HTTPS (`scripts/station-interop.py`). HTTPS (13) implémenté ; 14
   écarté pour ce lot (la lecture longue suffit, accord).
-- **Essais locaux.** Sur PC (un agent) et sur le hub de test serveur d’essai uniquement, avec le simulateur et les
-  flux du banc ; jamais sur le poste d’essai, jamais pendant la campagne PPP protégée (fin le 6/11/2026 à
-  13:20:56 UTC).
+- **Essais locaux.** Sur un poste et sur un hub de test, avec le simulateur et les flux du banc ; jamais
+  sur une station en service.
 - **Identifiants.** Aucun secret demandé, copié ni enregistré : le hub ne conserve qu'une empreinte
   et une référence publique de jeton ; aucun secret dans les journaux ni les réponses.
 - **Coordonnées.** Aucune coordonnée dans les réponses aux stations, seulement des écarts.

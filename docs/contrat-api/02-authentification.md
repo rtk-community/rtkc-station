@@ -9,7 +9,7 @@ l'administration.
 | Élément | Règle |
 | --- | --- |
 | Forme | `Authorization: Bearer st1.<token_id>.<secret>` — `token_id` public (12 caractères), `secret` de 32 caractères aléatoires |
-| Portées | `status:read` (défaut, lecture de sa source seulement, aucun POST) ; `telemetry:write` (facultative, activée seulement si un agent la souhaite) ; `reference:declare` et `metadata:write` (facultatives, documents 9 et 12) ; `operations:read` (consultation sans effet d'une écriture, document 6) |
+| Portées | `status:read` (défaut, lecture de sa source seulement, aucun POST) ; `telemetry:write` (facultative, activée seulement si la station la demande) ; `reference:declare` et `metadata:write` (facultatives, documents 9 et 12) ; `operations:read` (consultation sans effet d'une écriture, document 6) |
 | Émission | par un opérateur (`POST /api/v1/bases/{mp}/station-tokens`, corps `{"scopes": [...], "expires_days": n}`) ; secret rendu **une seule fois** ; liste sans secret (`GET` même chemin) ; révocation `DELETE /api/v1/station-tokens/{token_id}` (implémentés le 1/11) |
 | Stockage serveur | empreinte argon2 + `token_id`, portées, dates ; **jamais le secret** |
 | Stockage station | fichier Linux ordinaire de l'utilisateur du service, mode 0600, sans lien symbolique (client) ; permissions Windows non qualifiées ; jamais dans une URL, un journal ou un dépôt |
@@ -23,7 +23,7 @@ Le jeton n'est jamais accepté en paramètre d'URL sur les routes de station.
 
 ## Ce que cela demande à RTKBase
 
-Fait dans la copie PC d’un agent (1/11) : jeton dans un fichier 0600, en-tête `Authorization`, arrêt
+Fait dans le client d’essai : jeton dans un fichier 0600, en-tête `Authorization`, arrêt
 de tous les appels à 401 ou 403.
 
 ## Côté hub
