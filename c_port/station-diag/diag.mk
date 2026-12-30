@@ -169,6 +169,8 @@ test-hub-avis: $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 	$(ST_RUN) $(BUILD)/test_hub_avis
 fuzz-hub-avis: $(STLIB) $(ELIB) $(LIB)
 	clang-18 $(CFLAGS) -fsanitize=fuzzer,address,undefined station-diag/fuzz/fz_avis.c station-diag/src/st_hub_avis.c $^ $(SDLIBS) $(LDLIBS) -o $(BUILD)/fz_avis
-	$(BUILD)/fz_avis -max_total_time=$(FUZZ_SECONDS)
+	@mkdir -p $(BUILD)/corpus-fz_avis
+	$(BUILD)/fz_avis -runs=0 station-diag/fuzz/graines/sd_avis
+	$(BUILD)/fz_avis -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -artifact_prefix=$(BUILD)/ $(BUILD)/corpus-fz_avis station-diag/fuzz/graines/sd_avis
 
 include station/controles.mk

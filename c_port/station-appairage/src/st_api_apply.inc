@@ -530,6 +530,7 @@ typedef struct {
     st_intent intent;
     bool is_ecef;
     double nw[3];
+    bool frame_checked; /* l'utilisateur confirme que les deux repères sont les mêmes */
     int64_t ref_gen;
     char *mountpoint;
 } corr_t;
@@ -704,6 +705,23 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
             corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
+    if (!x->frame_checked && st_avis_frame_unknown(pc, x->pipe->station.frame)) {
+        /* La page peut dater d'avant ce contrôle du hub : lui donner le repère pour qu'elle pose la question. */
+        st_resp out = {0};
+        sj *o = sj_obj();
+        if (o && sj_set(o, "error", sj_str("Le hub et la Station n'indiquent pas clairement le même repère. "
+                                           "Vérifiez que c'est le même, puis confirmez.")) &&
+            sj_set(o, "code", sj_str("frame_unconfirmed")) && sj_set(o, "retryable", sj_bool(false)) &&
+            sj_set(o, "retry_after_s", sj_null()) && sj_set(o, "request_id", sj_null()) &&
+            sj_set(o, "hub_frame", sj_str(st_avis_hub_frame(pc)))) {
+            json_resp(&out, 409, o);
+        } else {
+            sj_free(o);
+            err(&out, 500, "internal", "mémoire épuisée", true);
+        }
+        corr_end(x, &out, true);
+        goto done;
+    }
     x->ref_gen = ref;
     if (!st_correction_shifted(&x->pipe->station, x->delta, &x->is_ecef, x->nw, &er)) {
         corr_err(x, 409, "no_declared_position", er.s ? er.s : "", false);
@@ -858,6 +876,7 @@ static void correction_apply(ctx_t *c, st_resp *out)
                     while (un && h->url[un - 1] == '/') un--;
                     x->hub_url = st_strndup(h->url, un);
                     memcpy(x->delta, d, sizeof d);
+                    x->frame_checked = sj_as_bool(sj_get(v, "frame_checked"), &x->frame_checked) && x->frame_checked;
                     x->pipe = pipe;
                     if (st_hub_call(cl, "GET", "/api/v1/station/position-check", nullptr, nullptr, 0, 15, corr_got, x) != 0)
                         corr_got(x, -2, nullptr, nullptr);
