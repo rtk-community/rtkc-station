@@ -58,6 +58,7 @@
 #include "st_fin.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
+#include "st_releve.h"
 #include "../../station/src/st_util.h"
 
 /* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
@@ -458,6 +459,7 @@ struct pipe_rt {
     const st_pipeline *p;
     st_pipeline_status *ps;
     st_router *router;
+    st_releve *releve;
     bcast btx;
     st_rtcm_types produced;
     st_rtcm_chain seen; /* pour le verdict « position de la base » seulement (lecture) */
@@ -1139,7 +1141,9 @@ static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f
     if (pr->ins && pr->p->inputs[idx].kind == ST_IN_SERIAL && st_is_observation(t))
         pr->ins[idx].st->serial_observations = true;
     if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
-    if (!st_router_input_mono(pr->router, idx, conn, f, n, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
+    if (!st_router_input_mono(pr->router, idx, conn, f, n, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (rx) st_releve_pas(pr->releve, pr->router, pr->ps, mur, mono);
     if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
     note_switch(pr, sw);
     pipe_deadline(pr);
@@ -1225,7 +1229,9 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
-    if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
+    if (!st_router_tick_mono(pr->router, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    st_releve_pas(pr->releve, pr->router, pr->ps, mur, mono);
     note_switch(pr, sw);
     pipe_deadline(pr);
     for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) enreg_maj(&pr->outs[j]);
@@ -1277,6 +1283,7 @@ static void observation_written(out_rt *o, uint16_t type)
     if (!st_is_observation(type) || (type >= 1071 && (type % 10 == 0 || type % 10 > 7))) return;
     o->last_obs_mono = mono_ms();
     o->wrote_obs = true;
+    st_releve_ecrit(o->pr->releve, o->idx, (int64_t)o->last_obs_mono);
 }
 
 static void out_count(out_rt *o, size_t n)
@@ -3017,6 +3024,20 @@ fail:
     return nullptr;
 }
 
+static sj *releves_cb(void *arg)
+{
+    const st_chaines *c = arg;
+    int64_t mono = (int64_t)mono_ms();
+    sj *liste = sj_arr();
+    if (!liste) return nullptr;
+    for (size_t i = 0; i < c->n; ++i)
+        if (!st_releve_ajouter(c->pipes[i].releve, liste, mono)) {
+            sj_free(liste);
+            return nullptr;
+        }
+    return liste;
+}
+
 bool st_chaines_max_age_ok(uint64_t ms) { return ms >= ST_CHAINES_MAX_AGE_MIN_MS && ms <= ST_CHAINES_MAX_AGE_MAX_MS; }
 
 st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, const char *dir, st_shared *shared,
@@ -3046,12 +3067,14 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
     st_shared_set_sync(shared, sync_cb, c);
     st_shared_set_extra(shared, extra_cb, c);
     st_shared_set_rtcm(shared, rtcm_cb, c);
+    st_shared_set_releves(shared, releves_cb, c);
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
         if (!p->enabled) continue; /* chaîne suspendue : montrée, rien n'est lu ni envoyé */
         pr->raw = raw_tx(c, p->id);
         pr->router = st_router_new(cfg, p, pr->ps, route_emit, route_raw, pr);
+        pr->releve = st_releve_new(p);
         pr->tick = event_new(base, -1, EV_PERSIST, tick_cb, pr);
         pr->deadline = evtimer_new(base, deadline_cb, pr);
         pr->ins = calloc(p->n_inputs + 1, sizeof *pr->ins);
@@ -3121,6 +3144,7 @@ void st_chaines_stop(st_chaines *c)
     if (!c || c->stopping) return;
     c->stopping = true;
     if (c->sh) st_shared_set_rtcm(c->sh, nullptr, nullptr);
+    if (c->sh) st_shared_set_releves(c->sh, nullptr, nullptr);
     if (c->sh) st_shared_set_place(c->sh, nullptr);
     if (c->place_ev) event_del(c->place_ev);
     watch_free_all(c);
@@ -3240,6 +3264,7 @@ bool st_chaines_free(st_chaines *c)
         if (pr->tick) event_free(pr->tick);
         if (pr->deadline) event_free(pr->deadline);
         st_router_free(pr->router);
+        st_releve_free(pr->releve);
     }
     for (size_t i = 0; i < c->n_raws; i++) {
         bcast_close(&c->raws[i]->ch);

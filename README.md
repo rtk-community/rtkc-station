@@ -44,6 +44,8 @@ de `station.toml` est acceptée et sans effet.
 - **Compare** en continu plusieurs récepteurs branchés sur la même antenne et signale un
   récepteur lu deux fois, une bande affaiblie ou des satellites manquants
   ([`docs/guides/fonction-controle-croise.md`](docs/guides/fonction-controle-croise.md)).
+- Le [journal des relèves](docs/guides/fonction-journal-releve.md) de Vigie indique quand
+  une chaîne a perdu son secours et si les sorties ont continué à diffuser les observations.
 - **Reprend une installation RTKBase** : réglages repris et vérifiés avant d'arrêter quoi que ce
   soit, retour à RTKBase possible à tout moment (`--rollback`), et retour automatique si la
   Station ne reçoit pas le récepteur dans les 60 secondes.

@@ -4,8 +4,8 @@
 // (journal des changements d'état de la Station, `journal-etats.jsonl` : liaison au hub, mode base
 // SSR, sécurité, réglages ; 200 dernières lignes). Filtres du dessin (niveau, récepteur, période)
 // appliqués dans la page ; « Télécharger le journal » écrit les lignes affichées dans un fichier
-// texte, sans rien demander de plus à la Station. Le journal ne rattache aujourd'hui aucune ligne à un
-// récepteur : le filtre « Récepteur » le dit (D7). Partie ajoutée (ancien écran, Diagnostics ›
+// texte, sans rien demander de plus à la Station. /api/vigie/releves complète les changements de la
+// Station par les périodes de chaque chaîne, dans l'ordre monotone. Partie ajoutée (ancien écran, Diagnostics ›
 // Journaux : cause probable, que faire, lien vers le réglage, message brut des changements en cours) :
 // après <!-- vigie:ajouts -->.
 /* global Vigie, VigieEtat */
@@ -23,7 +23,18 @@
       sujets: { hub: "Hub", ssr: "Mode base SSR", securite: "Accès", Station: "Station" },
       bloc: { titre: "Journal", icone: "list", vide: "Les événements de la station apparaîtront ici au premier événement.", raison: "Le journal ne se lit pas." },
       videFiltre: "Aucun événement pour ces filtres sur la période choisie.",
-      rxNote: "Le journal note les changements de toute la Station (hub, mode SSR, accès, réglages) : aucune ligne n'est propre à un récepteur.",
+      releves: "Relèves des récepteurs", perime: "Les relèves ne sont pas disponibles.",
+      portee: "32 dernières périodes par chaîne depuis le démarrage. Les durées suivent le temps écoulé, même après une remise à l’heure. Les écritures locales ne confirment pas la réception par les rovers.",
+      motifs: { start: "Première entrée active", waiting: "En attente d’observations", resume: "Retour des observations",
+        silence: "Entrée active silencieuse", frozen: "Époque de mesure figée", priority: "Retour à l’entrée prioritaire",
+        lost: "Une entrée ne fournit plus de mesures", restored: "Retour d’une entrée", changed: "Disponibilité modifiée" },
+      chaine: "Chaîne", entree: "Entrée", principal: "Principal", secours: "Secours", aucune: "aucune",
+      seule: "Sans secours", double: "Secours disponible", arret: "Aucune entrée disponible",
+      mesures: "Dernières observations au début de la période", figee: "figée", manque: "non reçue", sortie: "Sortie",
+      disponible: "disponible", indisponible: "indisponible",
+      continu: "Observations écrites", coupure: "Interruption constatée", muette: "Aucune observation écrite",
+      attente: "Pas encore d’écriture observée", ecart: "écart maximal", sansSortie: "Aucune sortie de diffusion active dans les réglages.",
+      courant: "depuis", pendant: "pendant",
       enCours: "Changements en cours", cause: "Cause probable", faire: "Que faire", brut: "Message brut", reglage: "Ouvrir le réglage",
       depuis: function (h) { return "depuis " + h; }, aucunEnCours: "Aucun changement en cours : le dernier état de chaque sujet est revenu au vert.",
       fichier: "journal-station", entete: "Journal de la Station"
@@ -36,7 +47,18 @@
       sujets: { hub: "Hub", ssr: "SSR base mode", securite: "Access", Station: "Station" },
       bloc: { titre: "Log", icone: "list", vide: "The station events will appear here at the first event.", raison: "The log cannot be read." },
       videFiltre: "No event for these filters over the chosen period.",
-      rxNote: "The log records changes of the whole Station (hub, SSR mode, access, settings): no line belongs to one receiver.",
+      releves: "Receiver failover", perime: "Receiver failover history is unavailable.",
+      portee: "Last 32 periods per chain since startup. Durations use elapsed time even after a clock adjustment. Local writes do not confirm reception by rovers.",
+      motifs: { start: "First active input", waiting: "Waiting for observations", resume: "Observations resumed",
+        silence: "Active input went silent", frozen: "Observation epoch stopped advancing", priority: "Preferred input resumed",
+        lost: "An input stopped providing observations", restored: "An input returned", changed: "Availability changed" },
+      chaine: "Chain", entree: "Input", principal: "Primary", secours: "Backup", aucune: "none",
+      seule: "No backup", double: "Backup available", arret: "No input available",
+      mesures: "Last observations at the start of this period", figee: "frozen", manque: "not received", sortie: "Output",
+      disponible: "available", indisponible: "unavailable",
+      continu: "Observations written", coupure: "Interruption detected", muette: "No observations written",
+      attente: "No write observed yet", ecart: "longest gap", sansSortie: "No distribution output enabled in settings.",
+      courant: "for", pendant: "lasting",
       enCours: "Current changes", cause: "Likely cause", faire: "What to do", brut: "Raw message", reglage: "Open the setting",
       depuis: function (h) { return "since " + h; }, aucunEnCours: "No current change: the last state of each subject is back to green.",
       fichier: "station-log", entete: "Station log"
@@ -69,8 +91,76 @@
     }).sort(function (a, b) { return quand(b) - quand(a); });
   }
 
+  function duree(ms) {
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60);
+    if (ms < 1000) { return ms + " ms"; }
+    return (m >= 60 ? Math.floor(m / 60) + " h " : "") + (m ? (m % 60) + " min " : "") + (s % 60) + " s";
+  }
+  function periodes(lg, pg, ids, noms, now) {
+    var t = T[lg], plage = filtre.periode === "1" ? now - jour(now) : Number(filtre.periode) * 86400000;
+    return (Array.isArray(pg.releves) ? pg.releves : []).filter(function (e) {
+      // Une période en cours peut avoir débuté avant la fenêtre choisie.
+      return e && Array.isArray(e.inputs) && Array.isArray(e.outputs) && e.age_ms - e.duration_ms <= plage &&
+        (filtre.rx === "tous" || filtre.rx === e.chain);
+    }).sort(function (a, b) {
+      // L'heure civile peut reculer, et deux événements peuvent tomber dans la même milliseconde.
+      return a.age_ms - b.age_ms || b.sequence - a.sequence;
+    }).map(function (e) {
+      var index = ids.indexOf(e.chain), nom = t.chaine + " " + e.chain;
+      if (index >= 0 && noms[index] !== e.chain) { nom += " · " + noms[index]; }
+      function entree(i) {
+        if (i === null) { return t.aucune; }
+        var k = e.inputs.findIndex(function (x) { return x.index === i; });
+        var source = k >= 0 && e.inputs[k].source;
+        return (k === 0 ? t.principal : t.secours + " " + k) + " (" + t.entree + " " + (i + 1) +
+          (source ? " · " + t.chaine + " " + source : "") + ")";
+      }
+      var detail = (e.from !== e.to ? entree(e.from) + " → " : "") + entree(e.to);
+      var mesures = e.inputs.map(function (x) {
+        return entree(x.index) + " · " + (x.age_ms === null ? t.manque : duree(x.age_ms)) +
+          " · " + (x.frozen ? t.figee : x.available ? t.disponible : t.indisponible);
+      }).join(" / ");
+      var coupure = e.outputs.some(function (x) { return x.gap; });
+      var sorties = e.outputs.map(function (x) {
+        var etat = x.gap ? (x.writes ? t.coupure : t.muette) : (x.writes ? t.continu : t.attente);
+        return t.sortie + " " + (x.index + 1) + " · " + etat + " · " + t.ecart + " " + duree(x.max_gap_ms);
+      });
+      var etat = e.available === 0 ? t.arret : e.available === 1 ? t.seule : t.double;
+      var kind = e.available === 0 || coupure ? "err" : e.available === 1 ? "warn" : "ok";
+      return { kind: kind, chain: e.chain, seq: e.sequence, date: E.date(e.at_ms, lg) + " " + E.heureSeconde(e.at_ms),
+        nom: nom, raison: t.motifs[e.reason] || t.motifs.changed, detail: detail, mesures: mesures,
+        etat: etat, duree: (e.current ? t.courant : t.pendant) + " " + duree(e.duration_ms),
+        sorties: sorties.length ? sorties.join(" / ") : t.sansSortie };
+    }).filter(function (r) {
+      return filtre.niveau === "tout" || (filtre.niveau === "infos" ? r.kind === "ok" : r.kind !== "ok");
+    });
+  }
+
+  function journalReleves(lg, lignes) {
+    var t = T[lg];
+    if (!lignes.length) { return ""; }
+    var contenu = '<p style="font-size:13px;line-height:1.5;color:var(--ink2)">' + esc(t.portee) + "</p>";
+    contenu += lignes.map(function (r) {
+      return '<article data-releve="' + esc(r.chain) + '" data-sequence="' + esc(String(r.seq)) +
+        '" style="padding:14px 0;border-top:1px solid var(--line);overflow-wrap:anywhere">' +
+        '<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><strong>' +
+        esc(r.nom) + '</strong><span style="font-size:13px;color:var(--mut)">' + esc(r.date) + "</span></div>" +
+        '<p style="margin:8px 0;font-size:15px">' + esc(r.raison) + " · " + esc(r.detail) + "</p>" +
+        E.chipc(r.kind, r.etat) + " " + esc(r.duree) +
+        '<p style="font-size:14px;line-height:1.5;margin:10px 0 6px">' + esc(r.sorties) +
+        '</p><p style="margin:0;color:var(--ink2);font-size:13px;line-height:1.5">' +
+        esc(t.mesures + " · " + r.mesures) + "</p></article>";
+    }).join("");
+    return E.card("list", t.releves, "", contenu, "c12");
+  }
+
   function charger(api) {
-    return api("/api/journal/etats").then(function (j) { return { journal: j }; }, function (e) { if (e instanceof Vigie.Muet) { throw e; } return { journal: null }; });
+    function lire(path) {
+      return api(path).catch(function (e) { if (e instanceof Vigie.Muet) { throw e; } return null; });
+    }
+    return Promise.all([lire("/api/journal/etats"), lire("/api/vigie/releves")]).then(function (p) {
+      return { journal: p[0], releves: p[1] };
+    });
   }
 
   function contenu(lg, d, o) {
@@ -84,11 +174,14 @@
     var html = E.pageHead(t.titre, t.intro, E.btn(t.telecharger, "down", "ghost", null, " data-telecharger")) + "\n" +
       '<div class="g"><section class="p c12">' + filt + "</section>";
     var j = pg.journal, entries = j && Array.isArray(j.entries) ? j.entries : null;
+    var rel = periodes(lg, pg, ids, noms, now);
+    html += journalReleves(lg, rel);
+    if (pg.releves === null) { html += '<p class="c12">' + esc(t.perime) + "</p>"; }
     var ajout = "";
     if (!entries) {
       var c = E.carte(lg, { icone: "list", titre: t.bloc.titre, vide: t.bloc.vide, raison: t.bloc.raison }, "inconnu", "etat-journal.html");
       html += '<section class="p c12">' + c.tete + c.corps + "</section>";
-    } else if (!entries.length) {
+    } else if (!entries.length && !(pg.releves && pg.releves.length)) {
       var v = E.carte(lg, { icone: "list", titre: t.bloc.titre, vide: t.bloc.vide, raison: t.bloc.raison }, "vide");
       html += '<section class="p c12">' + v.tete + v.corps + "</section>";
     } else {
@@ -98,14 +191,14 @@
         if (!jours.length || jours[jours.length - 1].j !== jj) { jours.push({ j: jj, l: [] }); }
         jours[jours.length - 1].l.push(e);
       });
-      if (!jours.length) {
+      if (!jours.length && !rel.length) {
         html += '<section class="p c12"><p style="margin:0;font-size:14px;line-height:1.5;color:var(--ink2)">' + esc(t.videFiltre) + "</p></section>";
       }
       jours.forEach(function (x) {
         html += '<section class="p c12"><h2 style="margin:0 0 6px;font-family:' + E.DISP + ';font-size:18px;font-weight:600">' + esc(titreJour(lg, x.j, auj)) + "</h2>" +
           x.l.map(function (e) { return E.evrow(E.heureMinute(quand(e)), e.title || "", KIND[e.level] || "mut", sujet(lg, e, ids, noms)); }).join("") + "</section>";
       });
-      ajout = ajouts(lg, entries, ids, noms);
+      if (filtre.rx === "tous" && entries.length) { ajout = ajouts(lg, entries, ids, noms); }
     }
     html += "</div>\n<!-- vigie:ajouts -->\n" + ajout;
     return E.finir(html);
@@ -126,8 +219,7 @@
       if (e.link) { h += '<div style="margin-top:8px">' + E.lienBtn(t.reglage, "/" + String(e.link).replace(/^\/+/, ""), "sliders", null) + "</div>"; }
       return h;
     }).join("") : '<p style="margin:0;font-size:13.500px;color:var(--ink2)">' + esc(t.aucunEnCours) + "</p>";
-    var note = filtre.rx !== "tous" ? '<p style="margin:0 0 8px;font-size:13px;color:var(--mut)">' + esc(t.rxNote) + "</p>" : "";
-    return '<div class="g">' + E.card("warn", t.enCours, "", note + corps, "c12") + "</div>";
+    return '<div class="g">' + E.card("warn", t.enCours, "", corps, "c12") + "</div>";
   }
 
   function telecharger(lg, d, o) {
@@ -135,7 +227,14 @@
     var ids = chs.map(function (p) { return p.id; }), noms = chs.map(function (p, k) { return E.nomRx(p, info, k); });
     var j = d.page && d.page.journal, entries = j && Array.isArray(j.entries) ? j.entries : [];
     var st = d.status || {};
-    var txt = t.entete + " — " + (st.name || "") + " — " + new Date().toISOString() + "\n" + filtrer(entries, ids, Date.now()).map(function (e) {
+    var now = Date.now(), rel = periodes(lg, d.page || {}, ids, noms, now);
+    var txt = t.entete + " — " + (st.name || "") + " — " + new Date(now).toISOString() + "\n";
+    if (rel.length) {
+      txt += t.releves + "\n" + rel.map(function (r) {
+        return [r.date, r.seq, r.nom, r.raison, r.detail, r.etat, r.duree, r.sorties, r.mesures].join("\t");
+      }).join("\n") + "\n";
+    }
+    txt += filtrer(entries, ids, now).map(function (e) {
       return [e.at_utc || "", e.level || "", sujet(lg, e, ids, noms), e.title || "", e.cause || "", e.todo || "", e.reason || ""].join("\t");
     }).join("\n") + "\n";
     var url = URL.createObjectURL(new Blob([txt], { type: "text/plain;charset=utf-8" }));

@@ -16,6 +16,7 @@
 #include "gnss_codec/gc_station.h"
 #include "station/st_config.h"
 #include "station/st_route.h"
+#include "../src/st_releve.h"
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
@@ -770,9 +771,125 @@ static bool epoque_fermee(enum coupure cas, bool complement)
     return ok;
 }
 
+static int64_t nombre(const sj *o, const char *cle)
+{
+    int64_t v;
+    return sj_as_i64(sj_get(o, cle), &v) ? v : -1;
+}
+
+static bool texte(const sj *o, const char *cle, const char *s)
+{
+    const char *p;
+    size_t n;
+    return sj_as_str(sj_get(o, cle), &p, &n) && n == strlen(s) && !memcmp(p, s, n);
+}
+
+/* Deux chaînes indépendantes. Pendant les deux relèves du toit, seule la première
+ * sortie continue d'écrire. L'heure civile recule au milieu de la première. */
+static void journal_releve(void)
+{
+    banc_t b[2];
+    if (!ouvrir(&b[0], SECOURS_DIRECT, "")) { CHECK("ouvrir le toit", false); return; }
+    if (!ouvrir(&b[1], SECOURS_DIRECT, "")) {
+        fermer(&b[0]);
+        CHECK("ouvrir la prairie", false);
+        return;
+    }
+    st_output sorties[] = {{.kind = ST_OUT_NTRIP, .enabled = true},
+                           {.kind = ST_OUT_TCP_SERVER, .enabled = true},
+                           {.kind = ST_OUT_RINEX, .enabled = true}};
+    st_pipeline p[] = {b[0].cfg.pipelines[0], b[1].cfg.pipelines[0]};
+    p[0].id = "toit";
+    p[1].id = "prairie";
+    p[0].n_outputs = 3;
+    p[0].outputs = sorties;
+    st_releve *j[] = {st_releve_new(&p[0]), st_releve_new(&p[1])};
+    bool ok = j[0] && j[1];
+    int64_t mono = 0;
+    for (int s = 0; ok && s <= 42; ++s) {
+        mono = 100000 + s * 1000;
+        int64_t mur = T0 + s * 1000 - (s >= 10 ? 3600000 : 0);
+        bool coupe = (s >= 3 && s < 14) || (s >= 22 && s < 33);
+        for (size_t c = 0; c < 2; ++c) {
+            for (size_t i = 0; i < 2; ++i) {
+                if (!c && !i && coupe) continue;
+                uint8_t f[64];
+                size_t n = msm(GPS, i ? ID_V : ID_A, 100000000u + (uint32_t)s * 1000u, false, f, sizeof f);
+                ok = ok && n && st_router_input_mono(b[c].r, i, 1, f, n, mur, mono);
+                st_releve_pas(j[c], b[c].r, &b[c].ps, mur, mono);
+            }
+            ok = ok && st_router_tick_mono(b[c].r, mur, mono);
+            st_releve_pas(j[c], b[c].r, &b[c].ps, mur, mono);
+        }
+        st_releve_ecrit(j[0], 0, mono);
+        if (!coupe) st_releve_ecrit(j[0], 1, mono);
+    }
+    sj *liste = sj_arr(), *copie = sj_arr();
+    for (size_t i = 0; i < 2; ++i)
+        ok = ok && st_releve_ajouter(j[i], liste, mono) && st_releve_ajouter(j[i], copie, mono);
+    CHECK("journal en lecture seule, quatre changements du toit", ok && sj_eq(liste, copie) &&
+          b[0].ps.switches == 4 && b[1].ps.switches == 0);
+    int bascules = 0, retours = 0, prairie = 0;
+    int64_t seq = INT64_MAX, age = -1, dernier_mur = -1;
+    for (size_t i = 0; i < sj_len(liste); ++i) {
+        const sj *e = sj_at(liste, i);
+        if (texte(e, "chain", "prairie")) {
+            ++prairie;
+            CHECK("prairie sur le principal", nombre(e, "to") == 0);
+            continue;
+        }
+        CHECK("ordre monotone du toit", texte(e, "chain", "toit") && nombre(e, "sequence") < seq &&
+              nombre(e, "age_ms") >= age);
+        seq = nombre(e, "sequence");
+        age = nombre(e, "age_ms");
+        if (nombre(e, "from") == 1 && nombre(e, "to") == 0) {
+            ++retours;
+            CHECK("retour du principal", texte(e, "reason", "priority") && nombre(e, "available") == 2);
+            dernier_mur = nombre(e, "at_ms");
+        }
+        if (nombre(e, "from") != 0 || nombre(e, "to") != 1) continue;
+        ++bascules;
+        const sj *ins = sj_get(e, "inputs"), *outs = sj_get(e, "outputs");
+        CHECK("silence du principal et durée sans secours", texte(e, "reason", "silence") &&
+              nombre(e, "available") == 1 && nombre(e, "duration_ms") == 7000 &&
+              nombre(sj_at(ins, 0), "age_ms") == 5000 && nombre(sj_at(ins, 1), "age_ms") == 0);
+        bool trou;
+        CHECK("continuité locale, coupure et exclusion du RINEX", sj_len(outs) == 2 &&
+              nombre(sj_at(outs, 0), "writes") == 7 && sj_as_bool(sj_get(sj_at(outs, 0), "gap"), &trou) && !trou &&
+              nombre(sj_at(outs, 1), "writes") == 0 && sj_as_bool(sj_get(sj_at(outs, 1), "gap"), &trou) && trou);
+        if (bascules == 2) CHECK("heure civile reculée", nombre(e, "at_ms") > dernier_mur);
+    }
+    CHECK("deux cycles et une autre chaîne", bascules == 2 && retours == 2 && prairie > 0);
+    int64_t debut = nombre(sj_at(liste, 0), "sequence");
+    sj_free(liste);
+    sj_free(copie);
+    /* Remplir puis dépasser le tampon par des pertes complètes suivies de reprises. */
+    for (int i = 0; ok && i < 18; ++i) {
+        mono += 6000;
+        ok = st_router_tick_mono(b[0].r, T0 + mono, mono);
+        st_releve_pas(j[0], b[0].r, &b[0].ps, T0 + mono, mono);
+        uint8_t f[64];
+        size_t n = msm(GPS, ID_A, gc_gps_tow_ms(T0 + mono), false, f, sizeof f);
+        mono += 200;
+        ok = ok && n && st_router_input_mono(b[0].r, 0, 1, f, n, T0 + mono, mono);
+        st_releve_pas(j[0], b[0].r, &b[0].ps, T0 + mono, mono);
+    }
+    liste = sj_arr();
+    CHECK("32 périodes, séquence et compteurs après réutilisation", ok && st_releve_ajouter(j[0], liste, mono) &&
+          sj_len(liste) == 32 && nombre(sj_at(liste, 0), "sequence") == debut + 36 &&
+          nombre(sj_at(liste, 31), "sequence") == debut + 5 && sj_is_null(sj_get(sj_at(liste, 1), "to")) &&
+          nombre(sj_at(sj_get(sj_at(liste, 0), "outputs"), 0), "writes") == 0);
+    sj_free(liste);
+    for (size_t i = 0; i < 2; ++i) {
+        st_releve_free(j[i]);
+        fermer(&b[i]);
+    }
+}
+
 void c_secours(void)
 {
     st_mode_herite_set(false);
+    journal_releve();
     c_autre_antenne();
     c_secours_direct();
     c_decalage();
