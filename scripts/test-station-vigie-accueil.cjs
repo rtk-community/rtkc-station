@@ -102,6 +102,61 @@ async function verifierDebits(navig, base, fautes) {
   statut.uptime_s = 0;
   await lire();
   await verifier('— / — / —', 'redémarrage de la Station');
+  // Le port ouvert et la réponse du Hub à une requête ne prouvent pas la présence d'observations.
+  const local = {kind:'ntrip_caster', state:'listening', clients:1, bytes_sent:0, label:'nom-secret'};
+  const flux = {kind:'ntrip', state:'connected', bytes_sent:0, label:'nom-secret'};
+  const fichier = {kind:'file', state:'writing', bytes_sent:0, label:'nom-secret'};
+  const rx = pipelines[0];
+  const serie = {kind:'serial', state:'connected', bytes_sent:0, label:'nom-secret'};
+  const rinex = {kind:'rinex', state:'writing', bytes_sent:0, label:'nom-secret'};
+  rx.outputs = [local, fichier, flux, serie, rinex];
+  rx.types = {1077:{count:0,last_ms:0}};
+  const hub = {pipeline:rx.id, url:'https://confidentiel.invalid', state:'ok', resources:{}};
+  statut.hubs = [hub];
+  const position = {sent:true, type:1005, age_ms:4000};
+  api['/api/vigie/rtcm'] = {known:true, corrections:rx.outputs.map((_,index)=>({chain:rx.id,index,correction_age_ms:100})),
+    outputs:[{chain:rx.id,index:2,base_position:position}]};
+  const vue = p.locator('main [data-installation]');
+  await lire();
+  await vue.locator('[data-bilan-debut]').click();
+  async function point(mesure, distant, attente) {
+    const ms = statut.now_ms + 5000, iso = new Date(ms - 1000).toISOString();
+    if (mesure) rx.types[1077] = {count:rx.types[1077].count + 1, last_ms:ms - 300};
+    if (distant) hub.resources.status = { fetched_ms:ms, stale_after_s:30, body:{
+      observed_at_utc:iso, source:{connected:true}, stream:{epochs:8,last_frame_at_utc:iso}, secret:'interdit' } };
+    rx.outputs.forEach(x => { x.bytes_sent += 200; });
+    await lire(attente);
+    return vue.locator('ul').first().innerText();
+  }
+  let txt = await point(false,false);
+  ok(!txt.includes('observé localement'), 'un port actif sans observations ne valide rien');
+  rx.types[1006] = {count:1,last_ms:statut.now_ms};
+  txt = await point(true,true);
+  ok(txt.includes('Série 4 · observé localement') && txt.includes('Fichier RINEX 5 · observé localement') &&
+    txt.includes('Position 1005/1006 en entrée · observé localement'), 'écriture série, RINEX et position locale 1006');
+  ok(txt.includes('Position 1005/1006 3 · observé localement') && txt.includes('Hub 1 · confirmé à distance'), 'position et confirmation par chaîne');
+  ok(!(await vue.locator('ul').last().innerText()).includes('confirmé à distance'), 'aucune confirmation héritée par la deuxième chaîne');
+  hub.state = 'error';
+  txt = await point(true,false);
+  ok(txt.includes('Caster local 1 · observé localement') && txt.includes('Fichier RTCM 2 · observé localement') &&
+    txt.includes('Hub 1 · non vérifié · 6 s'), 'mobile local et fichier actifs pendant la coupure du Hub');
+  hub.state = 'ok';
+  hub.resources.status.fetched_ms += 10000;
+  txt = await point(true,false);
+  ok(txt.includes('Hub 1 · non vérifié · 11 s'), 'relire le même bilan ne rétablit pas la confirmation');
+  txt = await point(true,true);
+  ok(txt.includes('Hub 1 · confirmé à distance'), 'nouvelle observation confirmée');
+  hub.resources.status.body.source.connected = false;
+  await point(true,false);
+  hub.resources.status.body.source.connected = true;
+  txt = await point(true,false);
+  ok(txt.includes('Hub 1 · non vérifié'), 'une trame non renouvelée après déconnexion reste ancienne');
+  await point(true,true);
+  const [dl] = await Promise.all([p.waitForEvent('download'),vue.locator('[data-bilan-export]').click()]);
+  const json = await require('node:fs/promises').readFile(await dl.path(),'utf8');
+  ok(JSON.parse(json).chaines[0].preuves.some(x=>x.type==='hub' && x.ok) && !/secret|confidentiel|interdit|essai0/.test(json), 'relevé daté sans nom, adresse ou corps de réponse');
+  txt = await point(false,false,120000);
+  ok(!txt.includes('observé localement') && (await vue.innerText()).includes('Terminé'), 'arrêt du bilan et absence de feu vert hérité');
   await p.close();
 }
 

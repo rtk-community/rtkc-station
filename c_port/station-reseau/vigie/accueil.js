@@ -1223,6 +1223,138 @@
     return e ? (saut ? t.sautTexte : t.ecartTexte)(nom, e, isFinite(vu) ? quand(vu, lg) : "") : nom + (lg === "fr" ? " : " : ": ") + x.title + ".";
   }
 
+  // Le bilan n'effectue aucune lecture supplémentaire. Un seul échantillon par rafraîchissement,
+  // même si la coquille dessine les deux langues ou si l'utilisateur change de vue.
+  var bilanSite = null;
+  function bilanInstallation(d, o, chs) {
+    var b = bilanSite, st = d.status || {}, now = st.now_ms;
+    if (!b || b.fini || (b.recu === o.recu() && b.muet === o.muet())) { return; }
+    b.recu = o.recu(); b.muet = o.muet();
+    var age = performance.now() - b.debut, rtcm = (d.page || {}).rtcm || {};
+    var vivant = !b.muet && chs.length > 0 && Number.isSafeInteger(now) && now > 0;
+    var actuel = vivant && b.avant && st.uptime_s >= b.avant.uptime_s && now > b.avant.now_ms &&
+      now - b.avant.now_ms <= 3 * INTERVALLE;
+    b.noms = chs.map(function (p) { return p.id; });
+    var lignes = chs.map(function (p, i) {
+      var precedente = actuel && cherche(b.avant.pipelines, p.id);
+      var entree = entreeActive(p);
+      var observation = !!(precedente && !p.suspended && (p.derived || (entree && entree.state === "receiving")) &&
+        Object.keys(p.types || {}).some(function (k) {
+          var x = p.types[k], y = (precedente.types || {})[k];
+          return /^(100[1-49]|101[0-2]|10[789][1-7]|11[0-3][1-7])$/.test(k) &&
+            x && x.count > (y ? y.count : 0) && x.last_ms > b.avant.now_ms && x.last_ms <= now;
+        }));
+      var preuves = [{ type: "gnss", ok: observation }];
+      if ((p.outputs || []).some(function (x) { return x.state !== "disabled" && ["ntrip_caster", "tcp_server", "serial"].includes(x.kind); })) {
+        var positionEntree = ["1005", "1006"].some(function (type) {
+          var msg = (p.types || {})[type];
+          return msg && msg.count > 0 && msg.last_ms <= now && now - msg.last_ms <= Math.min(120000, age);
+        });
+        preuves.push({ type: "position_entree", ok: observation && positionEntree });
+      }
+      (p.outputs || []).forEach(function (x, j) {
+        if (x.state === "disabled") { return; }
+        var fichier = x.kind === "file" || x.kind === "rinex";
+        if (!fichier && DIFFUSION[x.kind] !== 1) { return; }
+        var a = precedente && (precedente.outputs || [])[j];
+        var avance = a && octetsDepuis([a], [x]) > 0;
+        var mesure = rtcm.known && (rtcm.corrections || []).find(function (r) { return r.chain === p.id && r.index === j; });
+        var frais = actuel && mesure && Number.isFinite(mesure.correction_age_ms) &&
+          mesure.correction_age_ms >= 0 && mesure.correction_age_ms < now - b.avant.now_ms;
+        var client = x.kind !== "ntrip_caster" && x.kind !== "tcp_server" || x.clients > 0;
+        // La progression d'un fichier RINEX prouve une écriture, pas la validité d'une journée.
+        var ok = !!(observation && ACTIVES[x.state] && avance && client && (x.kind === "rinex" || frais));
+        preuves.push({ type: x.kind, sortie: j + 1, ok: ok });
+        if (x.kind === "ntrip") {
+          var sortie = rtcm.known && (rtcm.outputs || []).find(function (r) { return r.chain === p.id && r.index === j; });
+          var pos = sortie && sortie.base_position;
+          preuves.push({ type: "position", sortie: j + 1, ok: !!(ok && pos && pos.sent === true &&
+            (pos.type === 1005 || pos.type === 1006) && Number.isFinite(pos.age_ms) && pos.age_ms >= 0 &&
+            pos.age_ms <= Math.min(120000, age)) });
+        }
+      });
+      // Une réponse HTTP ou un cache relu après une coupure ne constitue pas une nouvelle réception.
+      var hubs = (st.hubs || []).filter(function (h) { return h.pipeline === p.id; });
+      if (!hubs.length) { preuves.push({ type: "hub", ok: false }); }
+      hubs.forEach(function (h, j) {
+        var res = h.resources && h.resources.status, rep = res && res.body || {};
+        var vue = Date.parse(rep.observed_at_utc), trame = Date.parse((rep.stream || {}).last_frame_at_utc);
+        var limite = Math.min(30, res && res.stale_after_s || rep.stale_after_s || 30) * 1000;
+        var lien = JSON.stringify([p.id, h.url, j]), mem = b.hubs.get(lien) || { seuil: 0 };
+        var valide = rep.stream && rep.source && rep.source.connected === true && rep.stream.epochs > 0 &&
+          trame <= vue && vue - trame < limite;
+        if (vivant && valide && trame <= now && (!mem.date || trame > mem.date)) { mem.date = trame; }
+        var confirme = !!(vivant && res && h.state === "ok" && valide && vue <= now && now - trame < limite &&
+          Number.isFinite(res.fetched_ms) && res.fetched_ms <= now && now - res.fetched_ms < limite && trame > mem.seuil);
+        if (!confirme && mem.date) { mem.seuil = Math.max(mem.seuil, mem.date); }
+        b.hubs.set(lien, mem);
+        preuves.push({ type: "hub", liaison: j + 1, ok: confirme,
+          age_s: vivant && mem.date && now >= mem.date ? Math.floor((now - mem.date) / 1000) : null });
+      });
+      preuves.forEach(function (x) {
+        var cle = JSON.stringify([p.id, x.type, x.sortie, x.liaison]);
+        var n = (b.constats.get(cle) || 0) + (x.ok ? 1 : 0);
+        b.constats.set(cle, n);
+        x.releves_positifs = n;
+      });
+      return { chaine: i + 1, preuves: preuves };
+    });
+    b.avant = vivant && age < 120000 ? st : null;
+    b.releves++;
+    b.rapport = { date_utc: new Date().toISOString(), duree_s: Math.floor(age / 1000), releves: b.releves, chaines: lignes };
+    b.fini = age >= 120000;
+  }
+
+  function panneauInstallation(lg, d, o, chs) {
+    var fr = lg === "fr", b = bilanSite;
+    var noms = fr ? { gnss: "Observations GNSS", position_entree: "Position 1005/1006 en entrée", ntrip_caster: "Caster local", tcp_server: "TCP local",
+      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "Hub" } :
+      { gnss: "GNSS observations", position_entree: "Input 1005/1006 position", ntrip_caster: "Local caster", tcp_server: "Local TCP",
+        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "Hub" };
+    bilanInstallation(d, o, chs);
+    var html = '<section class="p" data-installation style="margin-top:16px;overflow-wrap:anywhere"><h2>' +
+      (fr ? "Bilan avant de quitter le site" : "Before leaving the site") + "</h2><p>" +
+      (fr ? "Pendant deux minutes, laissez cette page ouverte. Le dernier relevé distingue les écritures locales des observations confirmées par le Hub. Un fichier sans nouvelle écriture reste non vérifié." :
+        "Keep this page open for two minutes. The latest sample separates local writes from observations confirmed by the Hub. Files with no new writes remain unverified.") + "</p>";
+    if (!b || b.fini) {
+      html += '<button type="button" class="btn" data-bilan-debut>' + (fr ? "Lancer le bilan" : "Start check") + "</button> ";
+    }
+    if (b) {
+      html += '<button type="button" class="btn" data-bilan-export>' + (fr ? "Exporter le relevé JSON" : "Export JSON report") +
+        '</button><p role="status">' + (b.fini ? (fr ? "Terminé" : "Completed") : (fr ? "En cours" : "In progress")) +
+        " · " + b.rapport.duree_s + " s · " + b.rapport.date_utc + "</p><p>" +
+        (fr ? "Les fractions indiquent les relevés positifs sur le total, premier relevé de référence compris." :
+          "Fractions count positive samples out of all readings, including the initial baseline.") + "</p>";
+      b.rapport.chaines.forEach(function (p) {
+        html += "<h3>" + (fr ? "Chaîne " : "Pipeline ") + p.chaine + " · " + esc(b.noms[p.chaine - 1] || "") + "</h3><ul>";
+        p.preuves.forEach(function (x) {
+          var statut = !x.ok ? (fr ? "non vérifié" : "unverified") : x.type === "hub" ?
+            (fr ? "confirmé à distance" : "confirmed remotely") : (fr ? "observé localement" : "observed locally");
+          html += "<li>" + noms[x.type] + (x.sortie || x.liaison ? " " + (x.sortie || x.liaison) : "") +
+            " · <strong>" + statut + "</strong>" + (Number.isFinite(x.age_s) ? " · " + x.age_s + " s" : "") +
+            " · " + x.releves_positifs + "/" + b.rapport.releves + "</li>";
+        });
+        html += "</ul>";
+      });
+    }
+    return html + "</section>";
+  }
+
+  function brancherInstallation(main, o) {
+    var debut = main.querySelector("[data-bilan-debut]"), exporter = main.querySelector("[data-bilan-export]");
+    if (debut) debut.addEventListener("click", function () {
+      bilanSite = { debut: performance.now(), hubs: new Map(), constats: new Map(), releves: 0 };
+      o.rendre();
+    });
+    if (exporter) exporter.addEventListener("click", function () {
+      // Liste fermée de nombres, états et libellés techniques. Aucun nom, chemin, URL, jeton ou corps du Hub.
+      var blob = new Blob([JSON.stringify(bilanSite.rapport, null, 2)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "station-installation.json"; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+  }
+
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d).map(function (x) {
       return /^pilier\./.test(String(x["class"] || "")) ? Object.assign({}, x, { cause: texteEcart(lg, d, x), actions: [T[lg].ecartFaire] }) : x;
@@ -1323,6 +1455,7 @@
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
     html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
     html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !neutre && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += "\n<!-- vigie:ajouts -->\n" + panneauInstallation(lg, d, o, chs);
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -1943,6 +2076,7 @@
   function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
 
   function brancher(main, d, o) {
+    brancherInstallation(main, o);
     AvisStation.brancher(main, d, o);
     if (!main) { return; }
     if (relance && !o.muet() && !main.querySelector("[data-relance]")) {
