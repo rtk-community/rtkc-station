@@ -263,6 +263,9 @@ static const st_pipeline *find_pipe(const st_config *c, const char *id)
     return nullptr;
 }
 
+static int64_t g_since;
+void st_config_valid_since(int64_t unix_s) { g_since = unix_s; }
+
 static const char *port_of(const char *l)
 {
     const char *c = strrchr(l, ':');
@@ -892,6 +895,7 @@ st_valid st_config_validate_mode(const st_config *cfg, st_mode mode, ge_ds *err)
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     st_utc now = {(int64_t)ts.tv_sec, (uint32_t)ts.tv_nsec};
+    if (now.secs < g_since) now = (st_utc){g_since, 0};
     for (size_t i = 0; i < cfg->n_hub; i++) {
         const st_hub_config *h = &cfg->hub[i];
         int r = st_keyrot_validate(h, now, err);

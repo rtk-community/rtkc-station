@@ -632,7 +632,8 @@ static void c_restes(void)
     struct event_base *eb = event_base_new();
     R.b = eb;
     st_bk_run *r = st_backup_run_once(eb, &rem, "Base", ch("conf"), ch("etat"), nullptr, 0, fini, nullptr);
-    (void)event_base_loop(eb, EVLOOP_ONCE);
+    /* l'archive est écrite dans un fil : l'envoi commence à un tour de boucle suivant */
+    for (int k = 0; k < 3 && combien(ch("etat/sauvegardes-envoi"), EXT, nullptr, 0) == 0; k++) (void)event_base_loop(eb, EVLOOP_ONCE);
     C_CHECK(combien(ch("etat/sauvegardes-envoi"), EXT, nullptr, 0) == 1, "restes : envoi en cours");
     /* une autre sauvegarde (demandée à la main) pendant cet envoi ne lui retire pas son archive */
     jouer(&b, "Base", nullptr, 0);

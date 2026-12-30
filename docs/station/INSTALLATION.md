@@ -376,8 +376,8 @@ Limites connues :
 
 - cela vaut pour un disque réservé aux enregistrements. Si c'est le disque du système qui se bloque, les réglages et les
   journaux de la Station attendent avec lui ;
-- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) arrête encore la diffusion et la
-  page pendant qu'elle attend. Choisissez un autre disque que celui des enregistrements, ou un dépôt ;
+- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) attend son retour, sans gêner la
+  diffusion ni la page. L'état des sauvegardes le dit au bout d'une minute ;
 - quand la Station s'arrête pendant le blocage, les mesures encore en mémoire sont perdues. Celles déjà écrites sont
   publiées au démarrage suivant ;
 - selon la panne, Linux lui-même peut empêcher un programme bloqué de se terminer. L'arrêt ou le redémarrage du service
@@ -459,7 +459,44 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
   dimanche, vers 0 h UTC), les éphémérides ne disent pas la semaine avec certitude : un démarrage à ce moment peut
   attendre jusqu'à 6 heures environ, avec la sortie en erreur, puis tout est publié à la bonne date.
 
-## 4. Mettre à jour, désinstaller
+## 4. Si les réglages sont refusés
+
+Après une minute de marche, la Station garde une copie de `station.toml`, sa dernière configuration bonne. Si
+le fichier est ensuite refusé, absent ou illisible, elle démarre avec cette copie et continue de diffuser.
+Un encadré en tête de chaque page donne la raison, avec le numéro de la ligne quand il est connu, et propose
+les copies encore valables :
+
+- **Remettre** remplace le fichier refusé par la copie choisie et redémarre la Station. Le fichier refusé est
+  gardé à côté, sous le nom `station.toml.refusee-<date>` ;
+- vous pouvez aussi corriger le fichier sur la machine. La Station le relit toutes les 30 secondes et
+  redémarre dès qu'il est accepté.
+
+Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
+canaux choisis ; sans copie utilisable, par ceux du fichier refusé quand ils peuvent être lus.
+
+**Antenne déplacée** : si le fichier refusé donne une autre position, une autre antenne ou une autre hauteur que la
+copie, à plus d'un centimètre près, le récepteur concerné passe en quarantaine. Aucune correction ne sort, ni vers les
+casters, ni vers les sorties locales, ni vers un autre récepteur qui s'en sert. Ses enregistrements et les autres
+récepteurs continuent. L'encadré montre les deux positions et une alerte critique part. La quarantaine tient après un
+redémarrage. Elle se termine quand le fichier est corrigé et accepté, quand une copie est remise, ou quand vous
+confirmez dans la page que l'antenne n'a pas bougé (« Garder l'ancienne position »). Si la position ne se lit pas dans le
+fichier refusé, la diffusion continue avec une alerte critique.
+
+Si le fichier refusé réserve la page à la machine ou lui met un mot de passe, la page en tient
+compte tout de suite. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre, avec l'adresse et le mot de
+passe du fichier refusé. S'ils ne peuvent pas être lus (fichier absent, vide, coupé ou illisible, table `[api]` ou son
+adresse absente, réglage ou fichier du mot de passe disparu), la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`, et le journal le dit.
+Depuis un autre ordinateur : `ssh -L 8080:127.0.0.1:8080 compte@station`, puis `http://127.0.0.1:8080`.
+
+Si le port de la page est déjà pris, la page s'ouvre sur le premier port libre parmi les neuf suivants (par
+exemple 8081) et revient à sa place dès que possible. Si l'adresse demandée n'existe pas sur la machine, la
+page attend qu'elle revienne. La diffusion continue dans les deux cas. `sudo journalctl -u rtkc-station`
+donne l'adresse et la raison.
+
+Une seule Station tourne par fichier de réglages. Un deuxième programme lancé avec le même fichier s'arrête et
+le dit, sans rien diffuser.
+
+## 5. Mettre à jour, désinstaller
 
 - Mise à jour : relancer `sudo bash install.sh` (avec `--version X.Y.Z-rc.N` tant qu'il n'y a pas
   de version définitive), **sans `--replace-rtkbase`** même si la station a
@@ -468,7 +505,7 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 
-## 5. Publication des binaires (mainteneurs)
+## 6. Publication des binaires (mainteneurs)
 
 La marche à suivre est dans [`docs/publication.md`](../publication.md). En bref : une étiquette
 `vX.Y.Z` (ou `vX.Y.Z-rc.N` pour une version candidate) lance le flux
@@ -488,7 +525,7 @@ version plus ancienne. Ce téléchargement n'a pas encore été essayé contre u
 publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`) ou par
 `--from-source`.
 
-## 6. Notes de migration d'une installation particulière
+## 7. Notes de migration d'une installation particulière
 
 Les notes qui suivent la migration d'une installation particulière décrivent un réseau, pas le
 logiciel : elles restent dans le dépôt du hub, dossier `docs/station/`.

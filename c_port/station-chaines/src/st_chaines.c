@@ -1068,6 +1068,14 @@ static void follow_cb(bsub *s, void *arg)
     }
 }
 
+/* Canal d'une autre chaîne ; en quarantaine (st_secours.h), un canal où rien n'est jamais envoyé. */
+static const char *source_de(const st_chaines *c, const char *id)
+{
+    for (size_t i = 0; i < c->n; i++)
+        if (c->pipes[i].p->quarantaine && !strcmp(c->pipes[i].p->id, id)) return "";
+    return id;
+}
+
 static void in_start(in_rt *r)
 {
     st_chaines *c = r->pr->c;
@@ -1076,7 +1084,7 @@ static void in_start(in_rt *r)
     r->absent = false;
     if (r->in->kind == ST_IN_CHAIN) {
         r->phase = IN_FOLLOW;
-        bcast *ch = raw_tx(c, r->in->id);
+        bcast *ch = raw_tx(c, source_de(c, r->in->id));
         r->follow = ch ? bsub_new(c->base, ch, follow_cb, r) : nullptr;
         event_assign(r->timer, c->base, -1, 0, follow_timeout, r);
         in_set_state(r, "waiting_data", nullptr);
@@ -3069,7 +3077,7 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
             pr->comp = calloc(p->n_complete_from + 1, sizeof *pr->comp);
             if (!pr->comp) goto fail;
             for (size_t k = 0; k < p->n_complete_from; k++) {
-                bcast *ch = raw_tx(c, p->complete_from[k]);
+                bcast *ch = raw_tx(c, source_de(c, p->complete_from[k]));
                 pr->comp[k] = ch ? bsub_new(base, ch, comp_cb, pr) : nullptr;
                 if (!pr->comp[k]) goto fail;
                 pr->n_comp++;

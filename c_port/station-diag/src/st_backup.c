@@ -1545,7 +1545,13 @@ struct st_bk_run {
     reprise resend;     /* archive à renvoyer (file non nul) */
     reprise *failed_to; /* où la boucle garde une archive non envoyée (nullable) */
     int64_t mono_s;
+    bool travail, annule;  /* le fil écrit l'archive (preparer) ; abandonnée entre-temps */
+    char *echec;           /* ce qui l'en a empêché */
+    bool renvoi;           /* envoyer l'archive de l'essai précédent */
+    void (*lent)(void *);  /* le disque des copies ne répond pas depuis LENT_S ; nullable */
+    int64_t renvoi_max_s;
 };
+#define LENT_S 60
 
 static int64_t now_ms(void)
 {
@@ -1584,6 +1590,7 @@ static void run_free(st_bk_run *r)
     for (size_t k = 0; k < r->n_named; k++) free(r->named[k]);
     free(r->named);
     free(r->manque);
+    free(r->echec);
     ge_ds_free(&r->avis);
     ge_ds_free(&r->undeleted);
     reprise_free(&r->resend);
@@ -2012,9 +2019,13 @@ bool st_backup_run_files(st_bk_run *r, const char *const *named, size_t n)
     return names_dup(&r->named, &r->n_named, named, n);
 }
 
+/* Une archive en cours d'écriture se finit d'abord. */
 void st_backup_run_cancel(st_bk_run *r)
 {
-    if (r) run_free(r);
+    if (!r) return;
+    r->annule = true;
+    while (r->travail && event_base_loop(r->base, EVLOOP_ONCE) == 0) {}
+    run_free(r);
 }
 
 static void send_remote(st_bk_run *r)
@@ -2057,20 +2068,17 @@ static void purge_local(st_bk_run *r, const char *dir)
     ge_ds_free(&e);
 }
 
-static void later_cb(evutil_socket_t fd, short what, void *arg)
+/* Dans un fil : le disque des copies peut ne plus répondre sans rendre d'erreur, et la boucle porte aussi la diffusion.
+ * Seul ce fil touche à `r` d'ici à prepare_fini. */
+static void preparer(void *arg)
 {
-    (void)fd;
-    (void)what;
     st_bk_run *r = arg;
-    event_free(r->later);
-    r->later = nullptr;
     ge_ds e = {0};
     uint8_t(*pks)[32] = nullptr;
     const st_backup_config *cfg = r->cfg;
     if (!st_backup_recipients(cfg->recipients, cfg->n_recipients, &pks, &e)) {
-        char *m = st_ds_take(&e);
-        finish(r, m ? m : "");
-        free(m);
+        r->echec = st_ds_take(&e);
+        if (!r->echec) r->echec = st_strdup("");
         return;
     }
     ge_ds slug = {0}, name = {0}, tmp = {0}, dir = {0}, file = {0}, part = {0};
@@ -2079,12 +2087,16 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
     bool kept = false, replaced = false;
     if (!r->slug || !backup_id(r->state_dir, r->id, &kept, &replaced)) {
         free(pks);
-        finish(r, "identifiant des sauvegardes : tirage impossible (OpenSSL)");
+        r->echec = st_strdup("identifiant des sauvegardes : tirage impossible (OpenSSL)");
         return;
     }
     if (replaced)
         avis_add(r, "identifiant des sauvegardes illisible, remplacé : les archives qui portent l'ancien ne "
                     "seront plus effacées, à retirer à la main");
+    struct stat vieille;
+    if (r->resend.file && (mono_s() - r->resend.mono_s >= r->renvoi_max_s || lstat(r->resend.file, &vieille) != 0 ||
+                           !S_ISREG(vieille.st_mode)))
+        reprise_free(&r->resend);
     if (r->resend.file) {
         /* même archive que l'essai précédent : aucune copie locale de plus, aucune place prise */
         free(pks);
@@ -2100,7 +2112,7 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
         r->st.local = true;
         r->resend = (reprise){0};
         if (r->manque) avis_add(r, r->manque);
-        send_remote(r);
+        r->renvoi = true;
         return;
     }
     if (!kept)
@@ -2214,17 +2226,47 @@ static void later_cb(evutil_socket_t fd, short what, void *arg)
     ge_ds_free(&tmp);
     ge_ds_free(&dir);
     ge_ds_free(&part);
-    if (error) {
-        finish(r, error);
-        free(error);
-        return;
-    }
-    if (cfg->remote) {
+    r->echec = error;
+}
+
+/* Dans la boucle. */
+static void prepare_fini(void *arg)
+{
+    st_bk_run *r = arg;
+    r->travail = false;
+    if (r->annule) return; /* st_backup_run_cancel l'attend */
+    if (r->later) evtimer_del(r->later);
+    if (r->echec) {
+        char *e = r->echec;
+        r->echec = nullptr;
+        finish(r, e);
+        free(e);
+    } else if (r->renvoi || r->cfg->remote) {
         send_remote(r);
+    } else {
+        r->st.ok = true;
+        finish(r, nullptr);
+    }
+}
+
+/* Premier tour : la préparation part dans son fil. Puis, si elle dure : le disque ne répond plus. */
+static void later_cb(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_bk_run *r = arg;
+    if (r->travail) {
+        if (r->lent) r->lent(r->arg);
         return;
     }
-    r->st.ok = true;
-    finish(r, nullptr);
+    r->travail = true;
+    if (st_bg_run(r->base, preparer, prepare_fini, r) != 0) {
+        r->travail = false;
+        finish(r, "mémoire épuisée");
+        return;
+    }
+    const struct timeval tv = {LENT_S, 0};
+    (void)evtimer_add(r->later, &tv);
 }
 
 /* ---- Boucle ------------------------------------------------------------------------------ */
@@ -2302,6 +2344,19 @@ static void run_done(void *arg, const st_bk_status *st)
     arm(l, wait);
 }
 
+/* La sauvegarde attend son disque : dit par son état, en attendant sa fin. */
+static void run_lent(void *arg)
+{
+    (void)arg;
+    static const char T[] = "le disque des sauvegardes ne répond plus : la sauvegarde attend son retour, la diffusion continue";
+    st_log("warn", "station_core::backup", "%s", T);
+    ge_ds at = {0};
+    (void)sd_date(&at, now_ms(), SD_RFC3339_SECS);
+    st_bk_status c = {.at_utc = st_ds_take(&at), .error = st_strdup(T)};
+    status_set(&c);
+    st_bk_status_free(&c);
+}
+
 static void loop_tick(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
@@ -2310,10 +2365,7 @@ static void loop_tick(evutil_socket_t fd, short what, void *arg)
      * refaire une à chaque essai chasserait les copies des jours précédents. */
     reprise again = l->failed;
     l->failed = (reprise){0};
-    struct stat sb;
-    if (again.file && (!(what & EV_TIMEOUT) || mono_s() - again.mono_s >= (int64_t)l->cfg->every_h * 3600 ||
-                       lstat(again.file, &sb) != 0 || !S_ISREG(sb.st_mode)))
-        reprise_free(&again);
+    if (again.file && !(what & EV_TIMEOUT)) reprise_free(&again);
     l->run = st_backup_run_once(l->base, l->cfg, l->station, l->config_dir, l->state_dir,
                                 (const char *const *)l->exclude, l->nex, run_done, l);
     if (l->run && !st_backup_run_files(l->run, (const char *const *)l->named, l->n_named)) {
@@ -2326,6 +2378,8 @@ static void loop_tick(evutil_socket_t fd, short what, void *arg)
         return;
     }
     l->run->resend = again;
+    l->run->renvoi_max_s = (int64_t)l->cfg->every_h * 3600;
+    l->run->lent = run_lent;
     l->run->failed_to = &l->failed;
 }
 
