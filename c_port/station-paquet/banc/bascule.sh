@@ -4,7 +4,7 @@
 # Le conteneur a son propre réseau (aucun port de la machine n'est pris, rien ne sort : faux
 # récepteurs et faux caster tournent dedans, sur 127.0.0.1).
 #
-# PÉRIMÉ (20/12/2026) : procédure remplacée par la voie A pour le poste d’essai (docs/exploitation/voie-a-54.md,
+# PÉRIMÉ (20/12/2026) : procédure remplacée par la voie A (
 # banc/voie-a.sh) ; son étape 3 lance mettre-a-jour.sh sans --vers-programme-unique (refusé, code 2).
 #
 #   c_port/station-paquet/banc/bascule.sh <dossier des paquets> <programme Rust Master x86_64> <faux_recepteur>
