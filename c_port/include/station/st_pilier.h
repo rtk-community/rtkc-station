@@ -41,10 +41,10 @@ typedef struct {
 } st_pilier_cond;
 /* `conditions()` : tableau alloué (triées par clé ; le Rust les rend dans l'ordre d'une table de
  * hachage), *n éléments ; faux si mémoire épuisée. */
-[[nodiscard]] /* Écart mesuré de la chaîne, comme st_pilier_conditions : 0 aucun, 1 « drift » (médiane), 2 « moved » (saut). */
-int st_pilier_ecart(const st_pilier *p, const char *id, int64_t now, double enu[3], const char **reference);
-bool st_pilier_conditions(const st_pilier *p, int64_t now, int64_t window_ms, st_pilier_cond **out,
+[[nodiscard]] bool st_pilier_conditions(const st_pilier *p, int64_t now, int64_t window_ms, st_pilier_cond **out,
                                         size_t *n);
+/* Écart mesuré de la chaîne, comme st_pilier_conditions : 0 aucun, 1 « drift » (médiane), 2 « moved » (saut). */
+[[nodiscard]] int st_pilier_ecart(const st_pilier *p, const char *id, int64_t now, double enu[3], const char **reference);
 void st_pilier_conds_free(st_pilier_cond *c, size_t n);
 /* Suivi d'une chaîne (emprunté ; nullptr si elle n'est pas suivie) : essais. */
 ge_track *st_pilier_track(st_pilier *p, const char *id);
