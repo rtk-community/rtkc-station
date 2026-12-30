@@ -1003,7 +1003,7 @@ static st_pr_status rtklib(ctx *c, ge_sv text, st_pr_parsed *p, const char **err
         double lo = set[0][1], hi = lo;
         for (size_t i = 0; i < ns; i++) {
             double v = set[i][1], ecart = v - set[0][1];
-            if (fabs(v) > 180.0) {
+            if (!isfinite(v) || fabs(v) > 180.0) {
                 free(all);
                 free(fixed);
                 *err = "longitude hors limites dans ce fichier .pos";

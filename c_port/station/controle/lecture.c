@@ -54,6 +54,10 @@ int main(void)
           "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n"
           "2026/12/01 00:01 16 0 20 1\n2026/12/01 00:02 16 179 20 1\n2026/12/01 00:00 16 -179 20 1",
           false, 0, 0, 0, false);
+    check("longitude non numérique", "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n2026/12/01 00:00 16 nan 20 1",
+          false, 0, 0, 0, false);
+    check("longitude hors limites", "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n2026/12/01 00:00 16 181 20 1",
+          false, 0, 0, 0, false);
     check("moyenne cartésienne",
           "% RTKPOST\n% x-ecef(m) y-ecef(m) z-ecef(m)\n"
           "2026/12/01 00:00:00 6378147 1800 0 1\n"
