@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "station/st_advice.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -372,14 +373,36 @@ void st_at_utc(ge_ds *d, int64_t at_utc_s)
 void st_journal_append(const char *base, const char *file, const sj *line)
 {
     ge_ds t = {0}, p = {0};
+    /* Réserver un séparateur en cas de coupure pendant l'écriture précédente.
+     * La ligne et son éventuel séparateur partent ensemble en O_APPEND. */
+    ge_ds_ch(&t, '\n');
     sj_write(&t, line);
     ge_ds_ch(&t, '\n');
     ge_ds_cat(&p, base);
     if (p.len && p.s[p.len - 1] != '/') ge_ds_ch(&p, '/');
     ge_ds_cat(&p, file);
-    int fd = p.oom ? -1 : open(p.s, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0666);
+    int fd = -1;
+    if (!p.oom && !t.oom) {
+        int flags = O_CREAT | O_APPEND | O_CLOEXEC;
+        fd = open(p.s, O_RDWR | flags, 0666);
+        /* Journal en écriture seule : séparer par précaution si la fin est illisible. */
+        if (fd < 0 && errno == EACCES) fd = open(p.s, O_WRONLY | flags, 0666);
+    }
     if (fd >= 0) {
-        if (!t.oom && write(fd, t.s, t.len) < 0) {
+        off_t end = lseek(fd, 0, SEEK_END);
+        size_t pos = end == 0 ? 1 : 0;
+        if (end > 0) {
+            char last;
+            ssize_t r;
+            do r = pread(fd, &last, 1, end - 1);
+            while (r < 0 && errno == EINTR);
+            if (r == 1 && last == '\n') pos = 1;
+        }
+        while (pos < t.len) {
+            ssize_t w = write(fd, t.s + pos, t.len - pos);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) break;
+            pos += (size_t)w;
         }
         close(fd);
     }

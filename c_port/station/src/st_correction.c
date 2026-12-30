@@ -12,8 +12,11 @@
 #include <unistd.h>
 
 #include "gnss_codec/gc_geo.h"
+#include "gnss_codec/gc_rs.h"
 #include "gnss_engine/ge_models.h"
+#include "station/st_advice.h"
 #include "station/st_etats.h"
+#include "station/st_settings.h"
 #include "station/st_tedit.h"
 #include "st_util.h"
 
@@ -342,6 +345,23 @@ void st_correction_journal(const char *base, const char *pipeline, const double 
     st_correction_journal_at(base, pipeline, delta, declaration, backup, (int64_t)ts.tv_sec);
 }
 
+/* Une écriture interrompue au milieu d'une lettre laisse au plus trois octets
+ * d'un caractère UTF-8 en fin d'objet. Tout autre UTF-8 invalide reste refusé. */
+static bool incomplete_object(const char *s, size_t n)
+{
+    if (!n || s[0] != '{') return false;
+    size_t i = n - 1;
+    while (i && (s[i] & 0xc0) == 0x80) i--;
+    if (n - i > 3 || !ge_utf8_valid(s, i)) return false;
+    uint8_t first = (uint8_t)s[i];
+    if (n - i == 1) return first >= 0xc2 && first <= 0xf4;
+    /* Vérifier le préfixe avec le décodeur habituel, sans modifier le fichier. */
+    uint8_t tail[4] = {0x80, 0x80, 0x80, 0x80};
+    memcpy(tail, s + i, n - i);
+    uint32_t cp;
+    return gc_utf8_decode(tail, sizeof tail, &cp) > n - i;
+}
+
 sj *st_read_journal(const char *base, const char *file, size_t n)
 {
     ge_ds p = {0};
@@ -350,18 +370,24 @@ sj *st_read_journal(const char *base, const char *file, size_t n)
     size_t len = 0;
     char *t = p.oom ? nullptr : st_read_small(p.s, (size_t)1 << 30, &len);
     ge_ds_free(&p);
-    if (!out || !t || !ge_utf8_valid(t, len)) {
+    if (!out || !t) {
         free(t);
         return out;
     }
     sj **all = nullptr;
     size_t na = 0, cap = 0;
+    bool recover = !strcmp(file, ST_ADVICE_JOURNAL) || !strcmp(file, ST_SETTINGS_JOURNAL);
     for (size_t i = 0; i < len;) {
         const char *nl = memchr(t + i, '\n', len - i);
         size_t e = nl ? (size_t)(nl - t) : len;
         size_t le = e;
         if (le > i && t[le - 1] == '\r') le--;
-        sj *v = sj_parse(t + i, le - i);
+        bool valid = ge_utf8_valid(t + i, le - i);
+        if (!valid && !(recover && incomplete_object(t + i, le - i))) {
+            n = 0; /* rendre la liste vide et libérer les lignes déjà lues */
+            break;
+        }
+        sj *v = valid ? sj_parse(t + i, le - i) : nullptr;
         if (v) {
             if (na == cap) {
                 cap = cap ? cap * 2 : 16;
