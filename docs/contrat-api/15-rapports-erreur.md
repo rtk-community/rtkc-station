@@ -1,9 +1,8 @@
 # 15. Rapports d'erreur remontés au hub — proposition (2 novembre 2026)
 
-**Objet.** Demande du propriétaire (2/11, 06:44) : « ajoute dans l'API, et pour toi, un enregistrement
-des journaux d'erreur à remonter à Hub de RTK Community pour correction éventuelle ». Qu'une station, un
+**Objet.** Enregistrer par l’API les erreurs à remonter à Hub de RTK Community, pour correction. Qu'une station, un
 rover ou une application signale au hub une erreur qu'il a rencontrée ; que le hub garde aussi ses
-propres erreurs ; et que l'équipe (et un agent, par un export transmis par le propriétaire) les
+propres erreurs ; et que l'équipe (à partir d’un export transmis par le propriétaire de la station) les
 retrouve regroupées, sans secret ni position.
 
 Ce document vaut pour les stations (RTKBase, Station de RTK Community), les rovers (contrat
@@ -62,7 +61,7 @@ Réponse `202 {"accepted": true, "fingerprint": "…"}`. Erreurs au format du do
 - `GET /api/v1/reports/export?since_h=168` — **lot JSON à transmettre pour correction** :
   groupes et 5 échantillons de contexte, version et instance du hub, identifiants d'appareils
   remplacés par une empreinte courte. Sur le Pi : `./scripts/rapports-export.sh` écrit
-  `~/rapports-rtkc-<date>.json` et en affiche le résumé ; le propriétaire le transmet à un agent.
+  `~/rapports-rtkc-<date>.json` et en affiche le résumé ; le propriétaire de la station le transmet à l’équipe.
 
 ## Ce que cela demande à RTKBase (proposition, sans obligation)
 

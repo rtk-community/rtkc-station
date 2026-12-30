@@ -2,7 +2,7 @@
 
 ## Périmètre actuel 0117
 
-Le propriétaire a choisi des invitations individuelles à usage unique installées
+Le choix retenu : des invitations individuelles à usage unique installées
 avec chaque Station, pour un parc dépassant 1 000 stations. Cette tranche fournit
 la **préparation côté Hub**, pas encore l’activation automatique ni son interface.
 

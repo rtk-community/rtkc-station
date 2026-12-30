@@ -1,7 +1,7 @@
 # 13. Transport — implémenté le 1/11/2026 (suite à la revue)
 
 **Objet.** Fixer comment une station joint le hub pour l'API de station, de façon que l'identité du
-hub soit vérifiée même dans le tunnel. un agent a retenu **HTTPS vérifié partout, VPN compris** : un
+hub soit vérifiée même dans le tunnel. Choix retenu : **HTTPS vérifié partout, VPN compris** : un
 indicateur « via_vpn » ne prouve pas la route empruntée. Ce document décrit ce que le hub doit
 servir pour cela.
 
@@ -34,11 +34,11 @@ chaque renouvellement obligerait à reconfigurer chaque station. Avec une AC pro
 n'installe qu'une fois le certificat racine ; les certificats serveur se renouvellent sans
 intervention. La clé privée de l'AC reste sur le hub (fichier 0600), jamais exportée.
 
-## Côté station (un agent, 1/11)
+## Côté station
 
 `PinnedTransport(…, cafile=…)` : magasin privé par `ssl.create_default_context(cafile=…)`,
 vérification du certificat et de l'adresse IP conservée, aucun repli sans vérification ; fichier
-absent → échec fermé. Qualifié par un agent sur un serveur TLS de référence (bonne AC, renouvellement,
+absent → échec fermé. Qualifié sur un serveur TLS de référence (bonne AC, renouvellement,
 magasin système, autre AC, SAN erroné).
 
 Station de RTK Community (Rust, `crates/station-core/src/hub.rs`) suit la même règle : magasin privé réduit
@@ -82,7 +82,7 @@ arrêté reste `network` / `retry` (« Hub momentanément injoignable »). Essai
 
 ## Essais
 
-- Sur mon poste, avec le **client réel d’un agent** (`hub_client.py` du 1/11) contre le hub réel : AC
+- Sur un poste d’essai, avec le **client réel** (`hub_client.py`) contre le hub réel : AC
   du hub → les huit ressources lues en HTTPS vérifié ; magasin système, autre AC, adresse absente
   du certificat → refusés ; HTTP clair hors boucle locale → `403 https_required` ; redémarrage du
   hub → même AC. Un premier certificat sans `Authority Key Identifier` était refusé par Python 3.13

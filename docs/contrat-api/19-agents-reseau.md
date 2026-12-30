@@ -1,7 +1,6 @@
 # Document 19 — Agents de la station et agent réseau du hub
 
-Statut : implémenté (6/11/2026). Demande du propriétaire : « IA interne avec plusieurs agents pour
-le contrôle et le suivi sans avoir recours à une IA externe payante, en corrélation avec le hub ».
+Statut : implémenté (6/11/2026). But : une IA interne, à plusieurs agents, qui aide au contrôle et au suivi sans IA externe payante, en lien avec le hub.
 
 Rien ici n'appelle un modèle extérieur ni ne demande une clé : les agents sont des règles, des
 statistiques apprises sur place (ciel de l'antenne par jour sidéral, régressions) et un

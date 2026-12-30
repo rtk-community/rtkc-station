@@ -59,7 +59,7 @@ aussitôt ; le client compare les deux et relit plus tard.
 
 ## Ce que cela demande à RTKBase
 
-Fait dans la copie PC d’un agent : date du serveur préservée, âge monotone, expiration. Seul point
+Fait dans le client d’essai : date du serveur préservée, âge monotone, expiration. Seul point
 ouvert : le `seq` égal ci-dessus.
 
 ## Côté hub

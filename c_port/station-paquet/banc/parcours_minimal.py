@@ -23,8 +23,7 @@ Ce qui est vérifié : chaque trame d'observation (MSM) envoyée par le récepte
 arrive, dans l'ordre, octet pour octet, CRC juste, à chaque destination et au rover ; l'état
 rendu par /api/status. Ce qui est mesuré : retard ajouté par la Station (caster − relais) et de
 bout en bout (rover − relais), p50/p95/p99/max ; CPU et mémoire du processus de la Station ;
-durée des appels courts de l'interface (/api/status). Le protocole est dans
-docs/mission/mesures-initiales.md.
+durée des appels courts de l'interface (/api/status).
 
 Scénario « lent » : une des destinations NTRIP est un caster qui lit lentement (fenêtre TCP
 réduite, quelques dizaines d'octets par seconde), un client du serveur TCP local lit lentement

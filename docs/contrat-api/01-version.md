@@ -36,5 +36,5 @@ le document 17, `update_signing_key`, clé publique Ed25519 des versions publié
 
 ## Essai local (après accord)
 
-`curl -s http://.8/api/v1/meta` rend la version et les portées ; chaque réponse d'API porte
+`curl -s http://192.0.2.8/api/v1/meta` rend la version et les portées ; chaque réponse d'API porte
 `Api-Version` (vérifié dans `scripts/e2e.sh`).

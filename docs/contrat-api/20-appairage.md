@@ -225,7 +225,7 @@ validation, journal `pairing_auto_cancelled`.
 - Compatibilité : champs ajoutés seulement ; un hub d'avant ignore `pipelines` et ne relie que
   le premier récepteur, une Station d'avant ignore `bases` et `caster_port`.
 
-## 20.6 Côté Station (mission un agent)
+## 20.6 Côté Station
 
 La Station propose une adresse et le bouton « Relier ». Elle demande confirmation avant de remplacer une liaison existante et conserve les fichiers privés en mode 0600. Elle ne confirme qu’après contrôle et écriture des réglages. Le parcours des anciens Hubs peut encore demander d’afficher un code.
 
@@ -234,7 +234,7 @@ La Station propose une adresse et le bouton « Relier ». Elle demande confirmat
 Le tunnel WireGuard (mises à jour OTA, contrat 17) se raccorde à part ; la portée
 `receiver:update` et `receiver_updates = true` restent un double accord explicite (contrat 18).
 
-## État d’intégration local un agent
+## État d’intégration local
 
 Les routes Hub sont intégrées en HTTPS seulement. L’émission du jeton et son audit font partie de la transaction d’acceptation. La confirmation ne réussit qu’après écriture ; une répétition après succès est admise. Un verrou PostgreSQL sérialise admission et quotas (les demandes acceptées non confirmées occupent également une place). Les preuves refusent les dates extrêmes sans débordement. L’AC doit rester celle de l’ouverture ; aucune clé de publication absente ne peut être remise.
 
