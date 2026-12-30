@@ -71,7 +71,7 @@ const test = require("node:test");
 const commun = fs.readFileSync(path.join(dir, "reglages-commun.js"), "utf8");
 const ancien = "https://hub.example";
 const liaison = (id, url = ancien) => ({ pipeline: id, url });
-function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false } = {}) {
+function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false, retrait = {}, restees } = {}) {
   const d = {
     page: {
       set: { pipelines: ids.map(id => ({ id, hub_link: liaison(id) })) },
@@ -80,12 +80,13 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
     status: { logged_in: true, pipelines: ids.map(id => ({ id })),
       hubs: ids.map(id => ({ ...liaison(id), state: refus.includes(id) ? "refused" : "ok" })) }
   };
+  if (restees) d.page.rg.pairing.withdrawals = restees;
   let def;
   const envois = [], dialogues = [], actions = {}, lectures = [], minuteries = new Map();
   let prochaine = 0, relectures = 0;
   let statut = d.status;
   const ctx = vm.createContext({
-    location: { hash: "" }, document: { hidden: false, addEventListener() {} },
+    location: { hash: "" }, document: { hidden: false, addEventListener() {}, querySelector: () => null },
     window: { addEventListener() {}, confirm(t) { dialogues.push(t); return accord; } },
     VigieVue: { sansRecepteur: () => '<div data-sans-recepteur></div>' },
     Vigie: { esc: x => String(x).replaceAll("&", "&amp;").replaceAll("<", "&lt;"), Muet: class {}, page: p => { def = p; } },
@@ -101,7 +102,7 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
         return route === "/api/status" ? statut : d.page.rg;
       }
       envois.push([route, JSON.parse(JSON.stringify(options.corps))]);
-      return {};
+      return route.endsWith("/cancel") ? retrait : {};
     } };
   const html = () => def.contenu(lg, d, o);
   const rendu = html();
@@ -119,7 +120,7 @@ function vue({ ids = ["A"], refus = [], flow = null, lg = "fr", accord = false }
     }
   };
   def.brancher(main, d, o);
-  return { html, d, def, envois, dialogues, clic: k => actions[k](), lectures, relectures: () => relectures,
+  return { html, d, def, champ, envois, dialogues, clic: k => actions[k](), lectures, relectures: () => relectures,
     attente: () => minuteries.size, async suivant(hubs) {
       statut = { ...statut, hubs };
       assert.equal(minuteries.size, 1);
@@ -208,6 +209,7 @@ test("Attente et erreur localisées sans traduire le motif de l'administrateur",
   for (const [state, message_code, mots] of [
     ["waiting", "receiver_absent", /receiver.*disconnected/i],
     ["waiting", "clock", /clock/i],
+    ["waiting", "unreachable", /unreachable.*HTTPS port for Stations/i],
     ["waiting", "serial_wait", /serial number/i],
     ["waiting", "interrupted", /interrupted/i],
     ["error", "confirmation_failed", /rejected the confirmation.*administrator/i],
@@ -222,6 +224,9 @@ test("Attente et erreur localisées sans traduire le motif de l'administrateur",
   }
   const p = vue({ flow: { ...auto, state: "waiting", message_code: "receiver_absent" } });
   contient(p.html(), "Récepteur débranché, la demande reprendra à son retour.");
+  const port = vue({ flow: { ...auto, state: "waiting", message_code: "unreachable" } });
+  contient(port.html(), "Hub injoignable");
+  contient(port.html(), "le port HTTPS des Stations");
   const q = vue({ lg: "en", flow: auto });
   contient(q.html(), "refus du banc");
   const erreur = vue({ flow: { state: "error", message_code: "settings_conflict", url: ancien, pipelines: ["A"] } });
@@ -276,6 +281,77 @@ test("Récepteur supprimé, abandon seul même si une autre chaîne subsiste", a
     p.clic("annuler");
     assert.match(p.dialogues[0], lg === "fr" ? /reprise automatique/ : /automatic retries/);
     assert.deepEqual(p.envois, []);
+  }
+});
+test("Abandon, la page dit si la demande reste sur le hub", async () => {
+  for (const lg of ["fr", "en"]) {
+    for (const [message_code, mots] of [
+      ["cancelled", null],
+      ["not_withdrawn", lg === "fr" ? /pas confirmé son retrait.*réessaiera.*sept jours/ : /not confirmed its withdrawal.*will retry.*seven days/],
+      ["already_accepted", lg === "fr" ? /déjà acceptée.*administrateur/ : /already accepted.*administrator/]
+    ]) {
+      for (const ids of [["A"], []]) {
+        const flow = { state: "error", message_code: ids.length ? "bad_reply" : "receiver_missing", url: ancien, pipelines: ["A"] };
+        const p = vue({ ids, lg, flow, retrait: { state: "cancelled", message: "Message français", message_code } });
+        p.clic("annuler");
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(p.envois, [["/api/pairing/cancel", {}]]);
+        p.d.page.rg.pairing.flow = null;
+        const zone = p.html().match(/<p role="status" data-retour-reglage[^>]*>([^<]*)<\/p>/);
+        assert.ok(zone, "zone de message présente");
+        if (mots) assert.match(zone[1], mots);
+        else assert.equal(zone[1], "");
+        if (lg === "en") assert.ok(!p.html().includes("Message français"));
+      }
+    }
+  }
+});
+test("Demande abandonnée, rappel gardé jusqu’à la réponse du hub", async () => {
+  for (const lg of ["fr", "en"]) {
+    for (const [message_code, mots] of [
+      ["not_withdrawn", lg === "fr" ? /pas confirmé son retrait/ : /not confirmed its withdrawal/],
+      ["already_accepted", lg === "fr" ? /déjà acceptée/ : /already accepted/]
+    ]) {
+      const flow = { state: "error", message_code: "receiver_missing", url: "https://autre.example", pipelines: ["A"] };
+      for (const cas of [{}, { ids: [] }, { flow }]) {
+        const p = vue({ ...cas, lg, restees: [{ url: ancien, message_code }] });
+        const rappel = p.html().split("data-demande-restee")[1];
+        assert.ok(rappel, "rappel présent");
+        assert.match(rappel, mots);
+        contient(rappel, "hub.example");
+        contient(rappel, lg === "fr" ? "Demande abandonnée" : "Dropped request");
+      }
+    }
+  }
+  assert.ok(!vue().html().includes("data-demande-restee"));
+  // Page ouverte : relue seulement quand la réponse du hub change le rappel.
+  const p = vue({ restees: [{ url: ancien, message_code: "not_withdrawn" }] });
+  await p.suivant(p.d.status.hubs);
+  assert.equal(p.relectures(), 0);
+  p.d.page.rg = { pairing: { ...p.d.page.rg.pairing, withdrawals: undefined } };
+  await p.suivant(p.d.status.hubs);
+  assert.equal(p.relectures(), 1);
+  assert.deepEqual(p.envois, []);
+});
+test("Accord donné avant l’abandon, la page dit que la liaison se termine", async () => {
+  for (const lg of ["fr", "en"]) {
+    const flow = { state: "pending", message_code: "", url: ancien, pipelines: ["A"] };
+    const p = vue({ lg, flow, retrait: { state: "pending", message: "Message français", message_code: "accepted_first" } });
+    p.clic("annuler");
+    await new Promise(resolve => setImmediate(resolve));
+    const zone = p.html().match(/<p role="status" data-retour-reglage[^>]*>([^<]*)<\/p>/);
+    assert.match(zone[1], lg === "fr" ? /déjà accepté.*se termine/ : /already accepted.*being completed/);
+  }
+});
+test("Relance, rappel de l’ancienne demande seulement si l’adresse change", async () => {
+  for (const [adresse, rappel] of [["hub.example:443", false], ["autre.example", true]]) {
+    const flow = { state: "error", message_code: "bad_reply", url: ancien, pipelines: ["A"] };
+    const p = vue({ accord: true, flow, retrait: { state: "cancelled", message_code: "not_withdrawn" } });
+    p.champ.value = adresse;
+    p.clic("relancer");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(p.envois.map(x => x[0]), ["/api/pairing/cancel", "/api/pairing/start"]);
+    assert.equal(/pas confirmé son retrait/.test(p.html()), rappel);
   }
 });
 test("no_pairing relit une seule fois les liaisons sans relancer la demande", async () => {

@@ -1242,6 +1242,7 @@ static void reglages_vue(ctx_t *c, st_resp *out)
         }
     }
     sj *flow = gere(c) ? pair_view(a->flow) : sj_null();
+    if (ok && gere(c)) ok = pair_kept_view(a, p);
     ok = ok && sj_set(p, "previews", prev) && (prev = nullptr, true) && sj_set(p, "hubs", hubs) && (hubs = nullptr, true) &&
          sj_set(p, "flow", flow) && (flow = nullptr, true) && sj_set(o, "technique", t) && (t = nullptr, true) &&
          sj_set(o, "pairing", p) && (p = nullptr, true);

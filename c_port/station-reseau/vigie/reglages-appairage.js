@@ -34,6 +34,7 @@
         output_conflict: "Une autre sortie de la Station utilise déjà cette adresse du hub. Retirez-la dans les réglages, puis recommencez.",
         settings_conflict: "Les réglages ont changé après l’accord du hub. Vérifiez-les avant de recommencer.",
         opening: "Connexion au hub…", retry: "Hub injoignable. La Station réessaiera automatiquement.",
+        unreachable: "Hub injoignable. La Station réessaiera automatiquement. Vérifiez aussi l’adresse et le port HTTPS des Stations.",
         busy: "Le hub est occupé. La Station réessaiera automatiquement.",
         rate_limit: "Le hub demande de patienter avant le prochain essai.",
         interrupted: "Échange interrompu. La Station va réessayer.",
@@ -49,7 +50,10 @@
         renewal_delay: "La Station attend avant de renouveler la demande. Elle peut faire une demande par heure.",
         reopening: "La Station renouvelle la demande.",
         confirmation_failed: "Confirmation refusée par le hub. Vérifiez la liaison avec son administrateur.",
-        refused: "Demande refusée par l’administrateur du hub.", cancelled: "Demande annulée."
+        refused: "Demande refusée par l’administrateur du hub.", cancelled: "Demande annulée.",
+        not_withdrawn: "Demande oubliée par la Station, mais le hub n’a pas confirmé son retrait. La Station réessaiera, sauf si l’identité du hub reste à vérifier. L’administrateur du hub peut aussi la refuser, sinon elle expirera dans sept jours au plus.",
+        accepted_first: "Le hub avait déjà accepté la demande. La liaison se termine. Vous pourrez ensuite la retirer dans les réglages.",
+        already_accepted: "Demande oubliée par la Station. Le hub l’avait déjà acceptée. Demandez à son administrateur de vérifier la liaison."
       },
       h1: "Appairage avec le hub", sous: "La Station envoie la demande. L’administrateur du hub clique sur « Accepter ».",
       cAttente: "En attente de l'administrateur", cDebut: function (n) { return "Récepteur " + n + " pas encore relié"; },
@@ -76,7 +80,7 @@
       saisie: "Indiquez l’adresse du hub.", incorrecte: "Vérifiez l’adresse du hub. Indiquez un nom ou une adresse IP, avec le port si nécessaire.",
       aucune: "Aucune demande envoyée", envoi: "Envoi de la demande…", envoyer: "Envoyer la demande", relierB: "Relier", comment: "Comment ça se passe",
       parAdmin: "Refusée par l'administrateur du hub", motif: function (m) { return "Motif : « " + m + " »"; }, sansMotif: "Aucun motif donné par le hub.",
-      expTxt: "Le hub n’a pas reçu de réponse à temps.", annulee: "Demande annulée",
+      expTxt: "Le hub n’a pas reçu de réponse à temps.", annulee: "Demande annulée", restee: "Demande abandonnée",
       relancer: "Relancer la demande", abandonner: "Abandonner",
       relie: function (r) { return r + " relié au hub"; }, confirmation: "Liaison enregistrée. La Station attend la confirmation du hub.",
       codeCompare: function (c) { return "Code de l’ancien hub : " + c + "."; },
@@ -105,6 +109,7 @@
         output_conflict: "Another Station output already uses this hub address. Remove it in Settings, then try again.",
         settings_conflict: "The settings changed after the hub gave its approval. Check them before trying again.",
         opening: "Connecting to the hub…", retry: "Hub unreachable. The Station will retry automatically.",
+        unreachable: "Hub unreachable. The Station will retry automatically. Also check the address and the HTTPS port for Stations.",
         busy: "The hub is busy. The Station will retry automatically.",
         rate_limit: "The hub has asked the Station to wait before trying again.",
         interrupted: "Connection interrupted. The Station will retry.",
@@ -120,7 +125,10 @@
         renewal_delay: "The Station is waiting to renew the request. It can send one request per hour.",
         reopening: "The Station is renewing the request.",
         confirmation_failed: "The hub rejected the confirmation. Check the link with its administrator.",
-        refused: "The hub administrator refused the request.", cancelled: "Request cancelled."
+        refused: "The hub administrator refused the request.", cancelled: "Request cancelled.",
+        not_withdrawn: "The Station has dropped the request, but the hub has not confirmed its withdrawal. The Station will retry unless the identity of the hub still needs checking. The hub administrator can also refuse it. Otherwise it will expire within seven days.",
+        accepted_first: "The hub had already accepted the request. The link is being completed. You can then remove it in Settings.",
+        already_accepted: "The Station has dropped the request. The hub had already accepted it. Ask the hub administrator to check the link."
       },
       h1: "Pairing with the hub", sous: "The station sends a request. The hub administrator clicks “Accept”.",
       cAttente: "Waiting for the administrator", cDebut: function (n) { return "Receiver " + n + " not linked yet"; },
@@ -147,7 +155,7 @@
       saisie: "Enter the hub address.", incorrecte: "Check the hub address. Enter a name or an IP address with the port if needed.",
       aucune: "No request sent", envoi: "Sending request…", envoyer: "Send the request", relierB: "Link", comment: "How it works",
       parAdmin: "Refused by the hub administrator", motif: function (m) { return "Reason: “" + m + "”"; }, sansMotif: "No reason given by the hub.",
-      expTxt: "The hub did not receive an answer in time.", annulee: "Request cancelled",
+      expTxt: "The hub did not receive an answer in time.", annulee: "Request cancelled", restee: "Dropped request",
       relancer: "Send the request again", abandonner: "Give up",
       relie: function (r) { return r + " linked to the hub"; }, confirmation: "Link saved. The station is waiting for confirmation from the hub.",
       codeCompare: function (c) { return "Older hub code: " + c + "."; },
@@ -199,6 +207,20 @@
     // un texte en français seulement. Ne pas le recopier dans la page anglaise.
     return t === T.fr && f.message || defaut;
   }
+  // Une demande oubliée ici peut rester sur le hub. Le dire après l’abandon.
+  function resteAuHub(t, r) {
+    var cle = r && r.message_code;
+    return ["not_withdrawn", "already_accepted", "accepted_first"].includes(cle) ? t.motifs[cle] : "";
+  }
+  // Rappel gardé après un rechargement, jusqu’à la réponse du hub. Ne pas répéter le message du clic.
+  function restees(t, s) {
+    var zone = VR.zoneMessage();
+    return s.restees.map(function (r) {
+      var texte = resteAuHub(t, r);
+      return texte && !zone.includes(esc(texte)) ? '<div class="g" data-demande-restee>' +
+        VR.card("c12", VR.panelHead("hub", t.restee) + VR.p(texte, "margin:0 0 14px;line-height:1.55") + VR.kv(t.hub, hubHote(r.url))) + "</div>" : "";
+    }).join("");
+  }
   function erreurLocale(lg, e) {
     var t = T[lg];
     if (e.statut === 429) return t.trop;
@@ -234,7 +256,7 @@
     var rx = VR.recepteurs(d.page.set), pr = (d.page.rg || {}).pairing || {};
     var flow = pr.flow && Object.assign({}, pr.flow, d.page.poll);
     if (flow && !flow.state) flow.state = "pending";
-    var s = { rx: rx, flow: flow, hubs: pr.hubs || [], previews: pr.previews || [] };
+    var s = { rx: rx, flow: flow, hubs: pr.hubs || [], previews: pr.previews || [], restees: pr.withdrawals || [] };
     // Le service a arrêté la demande. Ne jamais reprendre sa cible sur
     // le premier récepteur restant, même si la liste a changé entre deux lectures.
     if (flow && flow.message_code === "receiver_missing") {
@@ -369,9 +391,9 @@
         (s.flow.automatic ? VR.p(t.arretSuppression, "margin:14px 0") : "") +
         actions(VR.btn(t.abandonner, "x", envoi ? "off" : "sec", ' data-ra="annuler"'));
       return VR.inks(VR.ph(t.h1, "", VR.chipc("err", t.erreur)) +
-        '<div class="g">' + VR.card("c12", retrait) + "</div>") + VR.zoneMessage();
+        '<div class="g">' + VR.card("c12", retrait) + "</div>" + restees(t, s)) + VR.zoneMessage();
     }
-    if (!q) return VigieVue.sansRecepteur(lg, t.h1);
+    if (!q) return VigieVue.sansRecepteur(lg, t.h1) + VR.inks(restees(t, s)) + VR.zoneMessage();
     // Le raccourci ne démarre jamais une demande et ne masque pas un suivi en cours.
     if (viserRemplacement && s.vue === "relie" && q.hub_link && !envoi) {
       versDebut = true;
@@ -461,7 +483,7 @@
     var echec = echecDemande ? '<p class="p" role="alert">' +
       esc((fr ? "Demande non transmise à " : "Request not sent to ") + hubHote(echecDemande.url) + ". " +
         erreurLocale(lg, echecDemande.erreur)) + "</p>" : "";
-    var page = VR.ph(t.h1, sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>";
+    var page = VR.ph(t.h1, sous, chip) + echec + '<div class="g">' + html + tableau(t, lg, d, s) + "</div>" + restees(t, s);
     return VR.inks(page) + "\n<!-- vigie:ajouts -->\n" + ajouts(t, lg, d, s);
   }
 
@@ -485,7 +507,7 @@
     rafraichir = null;
   }
   // Une liaison peut être refusée juste après le redémarrage, ou la Station
-  // avoir repris la demande en arrière-plan. Ne redessiner que sur changement.
+  // avoir repris en arrière-plan une demande ou le retrait d’une ancienne. Ne redessiner que sur changement.
   function surveillerAcces(s, o) {
     var lecture = false;
     function programmer() {
@@ -496,8 +518,10 @@
       lecture = true;
       var changement = false;
       try {
-        var r = await Promise.all([o.api("/api/status"), s.refus.length ? o.api("/api/vigie/reglages") : null]);
-        changement = aRevoir(hubsDe(r[0])) !== s.aRevoir || (r[1] && r[1].pairing && r[1].pairing.flow);
+        var r = await Promise.all([o.api("/api/status"), s.refus.length || s.restees.length ? o.api("/api/vigie/reglages") : null]);
+        var pr = r[1] && r[1].pairing;
+        changement = aRevoir(hubsDe(r[0])) !== s.aRevoir ||
+          (pr && (pr.flow || JSON.stringify(pr.withdrawals || []) !== JSON.stringify(s.restees)));
       } catch (_) { changement = true; }
       lecture = false;
       if (rafraichir !== verifier || document.hidden || envoi) return;
@@ -511,7 +535,7 @@
     suspendre();
     if (envoi || o.muet()) return;
     if (!s.flow) {
-      if (s.vue === "relie" && s.hubs.length) surveillerAcces(s, o);
+      if ((s.vue === "relie" && s.hubs.length) || s.restees.length) surveillerAcces(s, o);
       return;
     }
     if (s.vue === "pending") {
@@ -564,7 +588,11 @@
       echecDemande = null;
       VR.annoncer(o, "", "");
       try {
-        if (relancer && s.flow && s.flow.state !== "done") await poster("cancel", {});
+        // Sur le même hub, la nouvelle demande prend la place de l’ancienne.
+        if (relancer && s.flow && s.flow.state !== "done") {
+          var retrait = resteAuHub(t, await poster("cancel", {}));
+          if (retrait && adresse(s.flow.url, true) !== url) VR.annoncer(o, retrait, "");
+        }
         var reponse = await poster("start", corps);
         oublier();
         // L’accord peut arriver dès la révélation. Le processus qui le renvoie
@@ -592,11 +620,11 @@
       envoi = true;
       o.rendre();
       try {
-        if (s.flow && s.flow.state !== "done") await poster("cancel", {});
+        var reste = s.flow && s.flow.state !== "done" ? resteAuHub(t, await poster("cancel", {})) : "";
         oublier();
         await o.rafraichir();
         envoi = false;
-        o.rendre();
+        VR.annoncer(o, reste, "");
       } catch (e) {
         envoi = false;
         VR.annoncer(o, erreurLocale(lg, e), "err");
