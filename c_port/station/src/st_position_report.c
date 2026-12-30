@@ -997,23 +997,37 @@ static st_pr_status rtklib(ctx *c, ge_sv text, st_pr_parsed *p, const char **err
         *err = "aucune solution dans ce fichier .pos";
         return ST_PR_ERR;
     }
-    bool deplier = !xyz_mode;
-    for (size_t i = 0; deplier && i < ns; i++) deplier = fabs(set[i][1]) <= 180.0;
+    if (!xyz_mode) {
+        /* Le même tour doit contenir toutes les longitudes dans moins d'un demi-tour.
+         * Sinon, le résultat pourrait dépendre de la première ligne du fichier. */
+        double lo = set[0][1], hi = lo;
+        for (size_t i = 0; i < ns; i++) {
+            double v = set[i][1], ecart = v - set[0][1];
+            if (fabs(v) > 180.0) {
+                free(all);
+                free(fixed);
+                *err = "longitude hors limites dans ce fichier .pos";
+                return ST_PR_ERR;
+            }
+            if (fabs(ecart) > 180.0) v -= copysign(360.0, ecart);
+            set[i][1] = v;
+            lo = fmin(lo, v);
+            hi = fmax(hi, v);
+        }
+        if (hi - lo >= 180.0) {
+            free(all);
+            free(fixed);
+            *err = "longitudes trop dispersées pour calculer la position de la base";
+            return ST_PR_ERR;
+        }
+    }
     double n = (double)ns, mean[3];
     for (int k = 0; k < 3; k++) {
         double s = -0.0;
-        for (size_t i = 0; i < ns; i++) {
-            double v = set[i][k];
-            if (k == 1 && deplier) {
-                /* Longitudes proches sur un même tour, même de part et d'autre de l'antiméridien. */
-                double ecart = v - set[0][1];
-                if (fabs(ecart) > 180.0) v -= copysign(360.0, ecart);
-            }
-            s += v;
-        }
+        for (size_t i = 0; i < ns; i++) s += set[i][k];
         mean[k] = s / n;
     }
-    if (deplier && fabs(mean[1]) > 180.0) mean[1] -= copysign(360.0, mean[1]);
+    if (!xyz_mode && fabs(mean[1]) > 180.0) mean[1] -= copysign(360.0, mean[1]);
     free(all);
     free(fixed);
     if (!use_fixed) warn_c(p, "aucune solution fixée : moyenne de solutions flottantes, à vérifier");
