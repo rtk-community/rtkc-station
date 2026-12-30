@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>community.rtk.trouver-ma-station</string>
+  <key>CFBundleName</key><string>Trouver ma Station</string>
+  <key>CFBundleExecutable</key><string>trouver-ma-station</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <!-- La fenêtre du programme est une page du navigateur : rien dans le Dock. -->
+  <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Pour trouver votre Station sur le réseau local. / To find your Station on the local network.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Pour poser le raccourci que vous demandez. / To add the shortcut you ask for.</string>
+</dict></plist>

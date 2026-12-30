@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trouver ma Station</title>
+<style>
+:root{color-scheme:light dark}
+body{font:17px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.6rem}h2{font-size:1.15rem;margin:0;overflow-wrap:anywhere}
+section{border:1px solid #8888;border-radius:10px;padding:1rem;margin:1rem 0}
+button,a.b{font:inherit;padding:.5rem .9rem;border-radius:8px;border:1px solid #2563b0;background:#2563b0;color:#fff;text-decoration:none;cursor:pointer;display:inline-block;margin:.4rem .5rem 0 0}
+button.s{background:none;color:inherit;border-color:#888}
+#langue{float:right;margin:0;padding:.2rem .6rem}
+progress{width:100%}input{font:inherit;width:6rem;padding:.3rem}
+.m{margin:.6rem 0 0}
+</style>
+<button id="langue" class="s" type="button"></button>
+<h1 data-t="titre"></h1>
+<p id="e" role="status"></p>
+<progress id="p" max="1" value="0"></progress>
+<div id="l"></div>
+<div id="aide" hidden><p data-t="verifiez"></p><ul>
+<li data-t="v1"></li><li data-t="v2"></li><li data-t="v3"></li><li data-t="v4"></li></ul></div>
+<p id="grand" hidden data-t="grand"></p>
+<form id="f" novalidate><label><span data-t="port"></span> <input id="port" inputmode="numeric" maxlength="5"></label>
+<button class="s" data-t="encore"></button><p id="pf" class="m" role="alert" hidden data-t="portFaux"></p></form>
+<p><small><span data-t="pied"></span> <a href="licences" target="_blank" data-t="licences"></a></small></p>
+<noscript>Cette page a besoin de JavaScript. / This page needs JavaScript.</noscript>
+<script>
+"use strict";
+const TEXTES = {
+fr: {
+  autre: "English", titre: "Trouver ma Station", cherche: "Recherche sur votre réseau…",
+  une: "Station trouvée.", plusieurs: n => n + " Stations trouvées. Une même Station peut apparaître deux fois si elle a un câble et le Wi‑Fi.",
+  aucune: "Aucune Station trouvée.", sansReseau: "Cet ordinateur n’est relié à aucun réseau local.",
+  arrete: "Le programme est arrêté. Relancez-le pour chercher à nouveau.",
+  verifiez: "Vérifiez que :", v1: "la Station est branchée et allumée depuis deux minutes ;",
+  v2: "cet ordinateur est sur la même box que la Station, pas sur un Wi‑Fi « invité » ;",
+  v3: "le VPN de cet ordinateur est arrêté ;", v4: "le port de la Station est bien 8080 ; sinon, écrivez-le ci-dessous.",
+  grand: "Votre réseau est très grand : seules les 256 adresses proches de celle de cet ordinateur sont essayées.",
+  port: "Autre port, si vous l’avez changé :", encore: "Chercher à nouveau", portFaux: "Écrivez un nombre de 1 à 65535.",
+  pied: "Ce programme ne demande et n’envoie aucun mot de passe. Fermez cette page pour l’arrêter.", licences: "Licences et code source",
+  station: "Station", nom: n => "« " + n + " »", adresse: s => "Adresse " + s.ip + ", port " + s.port,
+  ouvrir: "Ouvrir", raccourci: "Mettre un raccourci sur le bureau", remplacer: "Remplacer l’ancien", deux: "Garder les deux",
+  question: a => "Un raccourci existe déjà vers " + a + ". La Station a-t-elle changé d’adresse, ou en avez-vous deux ? ",
+  "fait": "C’est fait : le raccourci « RTKC Station » est sur votre bureau. Si la Station n’est plus à cette adresse un jour, relancez ce programme.",
+  "deja": "Ce raccourci est déjà sur votre bureau.",
+  "nom-pris": "Un autre fichier porte déjà ce nom sur votre bureau : il n’a pas été touché.",
+  "sans-bureau": "Le dossier Bureau est introuvable. Ouvrez la Station, puis ajoutez-la aux favoris du navigateur.",
+  "echec": "Le raccourci n’a pas pu être écrit (droits, ou protection du dossier Bureau). Ouvrez la Station, puis ajoutez-la aux favoris."
+},
+en: {
+  autre: "Français", titre: "Find my Station", cherche: "Searching your network…",
+  une: "Station found.", plusieurs: n => n + " Stations found. The same Station can appear twice if it uses both a cable and Wi‑Fi.",
+  aucune: "No Station found.", sansReseau: "This computer is not connected to a local network.",
+  arrete: "The program has stopped. Start it again to search again.",
+  verifiez: "Check that:", v1: "the Station is plugged in and has been on for two minutes;",
+  v2: "this computer is on the same router as the Station, not on a “guest” Wi‑Fi;",
+  v3: "the VPN on this computer is off;", v4: "the Station uses port 8080; if not, type its port below.",
+  grand: "Your network is very large: only the 256 addresses close to this computer’s own are tried.",
+  port: "Another port, if you changed it:", encore: "Search again", portFaux: "Type a number from 1 to 65535.",
+  pied: "This program never asks for or sends a password. Close this page to stop it.", licences: "Licences and source code",
+  station: "Station", nom: n => "“" + n + "”", adresse: s => "Address " + s.ip + ", port " + s.port,
+  ouvrir: "Open", raccourci: "Put a shortcut on the desktop", remplacer: "Replace the old one", deux: "Keep both",
+  question: a => "A shortcut to " + a + " already exists. Has the Station changed address, or do you have two? ",
+  "fait": "Done: the “RTKC Station” shortcut is on your desktop. If the Station is no longer at this address one day, start this program again.",
+  "deja": "This shortcut is already on your desktop.",
+  "nom-pris": "Another file already has this name on your desktop: it was not touched.",
+  "sans-bureau": "The Desktop folder cannot be found. Open the Station, then add it to your browser’s bookmarks.",
+  "echec": "The shortcut could not be written (permissions, or protection of the Desktop folder). Open the Station, then add it to your bookmarks."
+}};
+let langue = /^fr\b/i.test(navigator.language) ? "fr" : "en", T = TEXTES[langue], suite, dernier = null;
+const $ = i => document.getElementById(i), vues = new Map();
+const post = c => fetch(c, {method: "POST"}).then(r => { if (!r.ok) throw 0; return r.json(); });
+const el = (t, x, c) => { const e = document.createElement(t); e.textContent = x; if (c) e.className = c; return e; };
+/* Le nom vient du réseau : toujours posé comme du texte (textContent), jamais comme du HTML. */
+function carte(s) {
+  const c = document.createElement("section"), h = document.createElement("h2"), a = el("a", T.ouvrir, "b"),
+    b = el("button", T.raccourci, "s"), m = el("p", "", "m"), n = document.createElement("bdi");
+  const u = s.ip + ":" + s.port;
+  h.append(T.station + " ", n);
+  a.href = "http://" + u + "/"; a.target = "_blank"; a.rel = "noopener noreferrer";
+  m.setAttribute("role", "status");
+  const geste = async mode => {
+    try {
+      const r = await post(mode + "/" + u);
+      if (r.r !== "autre") { m.textContent = T[r.r] || T.echec; return; }
+      const o = el("button", T.remplacer), p = el("button", T.deux, "s");
+      o.onclick = () => geste("remplacer"); p.onclick = () => geste("ajouter");
+      m.replaceChildren(T.question(r.ancienne), document.createElement("br"), o, p);
+    } catch { m.textContent = T.echec; }
+  };
+  b.onclick = () => geste("creer");
+  c.append(h, el("p", T.adresse(s), "m"), a, b, m);
+  $("l").append(c);
+  return n;
+}
+function affiche() {
+  const e = dernier;
+  if (e === "arrete") { $("e").textContent = T.arrete; $("p").hidden = true; return; }
+  if (!e) { $("e").textContent = T.cherche; return; }
+  for (const s of e.stations) {
+    const k = s.ip + ":" + s.port;
+    if (!vues.has(k)) vues.set(k, carte(s));
+    vues.get(k).textContent = s.nom ? T.nom(s.nom) : "";
+  }
+  const n = e.stations.length;
+  $("p").hidden = e.fini; $("p").max = e.total || 1; $("p").value = e.fait;
+  $("e").textContent = !e.fini ? T.cherche : n > 1 ? T.plusieurs(n) : n ? T.une : e.cartes.length ? T.aucune : T.sansReseau;
+  $("aide").hidden = !e.fini || n > 0;
+  $("grand").hidden = !e.cartes.some(c => c.reduite);
+}
+function parle() {
+  T = TEXTES[langue];
+  document.documentElement.lang = langue;
+  document.title = T.titre;
+  for (const x of document.querySelectorAll("[data-t]")) x.textContent = T[x.dataset.t];
+  $("langue").textContent = T.autre; $("langue").lang = langue === "fr" ? "en" : "fr";
+  vide(); affiche();
+}
+function vide() { vues.clear(); $("l").replaceChildren(); }
+async function regarde() {
+  clearTimeout(suite);
+  try { dernier = await (await fetch("etat")).json(); } catch { dernier = "arrete"; }
+  affiche();
+  if (dernier !== "arrete") suite = setTimeout(regarde, dernier.fini ? 20000 : 500);
+}
+$("langue").onclick = () => { langue = langue === "fr" ? "en" : "fr"; parle(); };
+$("f").onsubmit = async v => {
+  v.preventDefault();
+  const p = $("port").value.trim(), bon = !p || (/^[1-9][0-9]{0,4}$/.test(p) && p <= 65535);
+  $("pf").hidden = bon;
+  if (!bon) return;
+  try { await post("chercher/" + p); } catch { /* « regarde » dira que le programme est arrêté */ }
+  dernier = null; vide(); regarde();
+};
+addEventListener("pagehide", () => navigator.sendBeacon("fermee"));
+addEventListener("pageshow", regarde);
+parle();
+</script></html>

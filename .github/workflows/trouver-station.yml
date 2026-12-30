@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# « Trouver ma Station » (c_port/trouver-station) : essais dans des réseaux isolés, contre la vraie Station,
+# puis construction des fichiers à donner, deux fois, octets comparés. Rien n'est publié.
+# Un brouillon ne lance rien. Windows et macOS ne tournent que lancés à la main (workflow_dispatch) : le
+# propriétaire n'a pas encore décidé de les jouer à chaque PR.
+name: Trouver ma Station
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'c_port/trouver-station/**'
+      - 'c_port/station-reseau/vigie/accueil.html'
+      - '.github/workflows/trouver-station.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'c_port/trouver-station/**'
+      - 'c_port/station-reseau/vigie/accueil.html'
+      - '.github/workflows/trouver-station.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trouver-station-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: essais et construction (Linux)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Outils
+        run: |
+          set -eu
+          sudo apt-get update -q
+          sudo apt-get install -y -q gcc-14 clang-18 valgrind libevent-dev libjansson-dev libssl-dev zlib1g-dev
+          python3 -m pip install -q --require-hashes --only-binary=:all: --target "$RUNNER_TEMP/zig" -r c_port/trouver-station/livraison/zig.txt
+          npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+      - name: Vraie Station
+        run: make -s -C c_port -j"$(nproc)" BUILD="$RUNNER_TEMP/st" "$RUNNER_TEMP/st/rtkc-station"
+      # Tout se passe dans des espaces réseau isolés : aucune adresse réelle n'est essayée.
+      - name: Normes, ASan/UBSan, essais, valgrind, fuzz
+        working-directory: c_port/trouver-station
+        run: |
+          set -eu
+          make normes asan
+          sudo make essais STATION="$RUNNER_TEMP/st/rtkc-station"
+          sudo make valgrind
+          make fuzz FUZZ_SECONDS=30
+      - name: Page dans Chrome
+        working-directory: c_port/trouver-station
+        run: |
+          sudo env "PATH=$PATH" NODE_PATH="$RUNNER_TEMP/pw/node_modules" CSP_CHROME="$(command -v google-chrome)" \
+            python3 -I essais/essai.py build/ts-gcc14 --navigateur -
+      - name: Fichiers à donner, deux fois les mêmes octets
+        working-directory: c_port/trouver-station
+        run: |
+          set -eu
+          make livraison B="$RUNNER_TEMP/un" ZIG="$RUNNER_TEMP/zig/ziglang/zig"
+          cp -r "$GITHUB_WORKSPACE" "$RUNNER_TEMP/copie"
+          ZIG_GLOBAL_CACHE_DIR="$RUNNER_TEMP/cache2" make -C "$RUNNER_TEMP/copie/c_port/trouver-station" livraison \
+            B="$RUNNER_TEMP/deux" ZIG="$RUNNER_TEMP/zig/ziglang/zig"
+          diff -r "$RUNNER_TEMP/un/livraison" "$RUNNER_TEMP/deux/livraison"
+          sudo python3 -I essais/essai.py "$RUNNER_TEMP/un/programmes/linux-x86_64"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trouver-ma-station
+          path: ${{ runner.temp }}/un/livraison
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: vrai Windows
+    if: github.event_name == 'workflow_dispatch'
+    needs: linux
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trouver-ma-station
+          path: recu
+      - name: Essai court (127.0.0.1 à 127.0.0.6)
+        run: python -I c_port/trouver-station/essais/essai_local.py recu/trouver-ma-station-windows-x64.exe
+
+  macos:
+    name: vrai Mac
+    if: github.event_name == 'workflow_dispatch'
+    needs: linux
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trouver-ma-station
+          path: recu
+      - name: Paquet signé localement, puis essai court (127.0.0.1 à 127.0.0.6)
+        run: |
+          set -eu
+          sh c_port/trouver-station/livraison/macos.sh recu/trouver-ma-station-macos-non-signe.zip recu/trouver-ma-station-macos.zip
+          ditto -x -k recu/trouver-ma-station-macos.zip sorti
+          sudo ifconfig lo0 alias 127.0.0.2
+          sudo ifconfig lo0 alias 127.0.0.3
+          python3 -I c_port/trouver-station/essais/essai_local.py "sorti/Trouver ma Station.app/Contents/MacOS/trouver-ma-station"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trouver-ma-station-macos
+          path: recu/trouver-ma-station-macos.zip
+          if-no-files-found: error
+          retention-days: 7
