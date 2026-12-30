@@ -31,6 +31,7 @@
 #include <openssl/crypto.h>
 #include <openssl/rand.h>
 
+#include "gnss_codec/gc_bits.h"
 #include "gnss_codec/gc_frame.h"
 #include "gnss_codec/gc_geo.h"
 #include "gnss_codec/gc_msm.h"
@@ -1203,13 +1204,42 @@ static int osnma_copie(pipe_rt *pr, uint8_t *p, size_t n, uint8_t **own, uint8_t
     return 1; /* PASS, ou mémoire épuisée : la trame passe telle quelle (on ne coupe pas pour une panne) */
 }
 
+/* Mesures seulement : ni position, ni antenne, ni éphéméride (types MSM 1 à 7). */
+static bool type_observation(uint16_t t)
+{
+    return st_is_observation(t) && (t < 1071 || (t % 10 >= 1 && t % 10 <= 7));
+}
+
+/* Le récepteur peut continuer à émettre sans voir de satellite. Seule l'horloge de
+ * surveillance de la chaîne dépend de ce contrôle, jamais la transmission des trames. */
+static bool observation_utile(uint16_t t, const uint8_t *f, size_t n)
+{
+    if (!type_observation(t)) return false;
+    size_t off, len;
+    gc_frame_payload(f, n, &off, &len);
+    if (t >= 1071) {
+        gc_msm_header h;
+        return gc_decode_msm_header(f + off, len, &h) == GC_OK && h.n_satellites > 0;
+    }
+    /* Type, station, époque GPS (30 bits) ou GLONASS (27), synchronisation, puis 5 bits de comptage. */
+    gc_bitreader r;
+    gc_br_init(&r, f + off, len);
+    uint64_t satellites;
+    return gc_br_skip(&r, 12 + 12 + (t <= 1004 ? 30 : 27) + 1) && gc_br_u(&r, 5, &satellites) && satellites > 0;
+}
+
 static void route_emit(void *arg, const uint8_t *f, size_t n)
 {
     pipe_rt *pr = arg;
     /* La réécriture peut avoir changé le type sur le fil (1005 en 1006 avec hauteur). */
     uint16_t t = gc_frame_msg_type(f, n);
+    int64_t now = (int64_t)mono_ms();
     st_rtcm_mark(&pr->produced, t);
-    st_rtcm_made(&pr->seen, t, (int64_t)mono_ms());
+    st_rtcm_made(&pr->seen, t, now);
+    if (observation_utile(t, f, n)) {
+        pr->ps->has_last_obs_mono = true;
+        pr->ps->last_obs_mono_ms = now;
+    }
     bcast_send(&pr->btx, f, n, st_mode_herite() ? nullptr : st_router_voisine(pr->router));
 }
 static void route_raw(void *arg, const uint8_t *f, size_t n)
@@ -1274,7 +1304,7 @@ static void client_free(client *k);
  * pas une garantie pour chacun des rovers. Pas de date GPS ou murale. */
 static void observation_written(out_rt *o, uint16_t type)
 {
-    if (!st_is_observation(type) || (type >= 1071 && (type % 10 == 0 || type % 10 > 7))) return;
+    if (!type_observation(type)) return;
     o->last_obs_mono = mono_ms();
     o->wrote_obs = true;
 }

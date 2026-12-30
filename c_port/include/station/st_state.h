@@ -174,6 +174,9 @@ typedef struct {
     st_rcv_announced announced; /* propre au C (données Vigie) */
     /* propre au C : blocage OSNMA en option (st_osnma_bloc.h), écrit par le fil des sorties ; bit i : E(i+1) */
     uint64_t osnma_blocked, osnma_dropped_msgs, osnma_rewritten_msgs, osnma_dropped_sats;
+    /* propre au C (pas dans le JSON) : dernière observation diffusée par la chaîne, horloge monotone (st_mono_ms) */
+    bool has_last_obs_mono;
+    int64_t last_obs_mono_ms;
 } st_pipeline_status;
 
 /* Entrée dont on lit l'état OSNMA (propre au C) : l'entrée active ; sinon, celle qui a donné un état

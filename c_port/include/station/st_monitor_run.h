@@ -15,6 +15,20 @@ typedef struct st_mon_state st_mon_state;
 
 [[nodiscard]] st_mon_state *st_mon_state_new(void);
 void st_mon_state_free(st_mon_state *s);
+/* Dossier où retenir les chaînes déjà en service (C seulement), sous le dossier d'état ; sans lui, la
+ * Station ne les connaît que depuis son démarrage. */
+#define ST_MON_SERVICE_DIR "chaines-en-service"
+[[nodiscard]] bool st_mon_service_dir(st_mon_state *s, const char *state_dir);
+/* Ce que la surveillance a retenu d'une chaîne au démarrage précédent : rien (version qui ne le retenait
+ * pas), muette (st_mon_pipe_muette, ou jamais vue diffuser), ou en service. Ce n'est plus changé tant qu'une
+ * mise à jour attend sa confirmation : l'état d'avant la mise à jour reste lisible après une relance. */
+typedef enum { ST_MON_SERVICE_INCONNU = 0, ST_MON_SERVICE_MUETTE, ST_MON_SERVICE_DIFFUSE } st_mon_service;
+/* `date_ms` (nullptr permis) : instant où cet état a été noté (ms Unix), 0 si rien ne le date. */
+st_mon_service st_mon_service_lire(const char *state_dir, const st_pipeline_status *p, int64_t *date_ms);
+/* État du point de montage avant la mise à jour, inconnu avec les versions sans marqueur. */
+st_mon_service st_mon_caster_lire(const char *state_dir, const st_pipeline_status *p, size_t i);
+/* Note que cette chaîne diffuse, à cet instant. */
+void st_mon_service_noter(const char *state_dir, const st_pipeline_status *p);
 /* Un pas : `now` en ms Unix, `mono_ns` horloge monotone (débits). `extra` : conditions venues
  * d'ailleurs (`pilier::conditions`), placées comme dans `conditions` (empruntées). */
 void st_mon_tick(st_mon_state *s, const st_pipeline_status *pipes, size_t np, int64_t started_ms, const char *base,

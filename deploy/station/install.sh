@@ -904,6 +904,9 @@ fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 PAQUET_VERIFIE=""   # dossier du paquet publié décompressé, une fois sa signature vérifiée
 BIN_INSTALLE="/usr/local/bin/$BIN"   # programme déjà en place, s'il y en a un
+# Version posée par la Station elle-même (bouton de la page, hub) : c'est elle qui tourne. Son programme
+# est dans un dossier du service : lancé sous son compte, jamais par root.
+VERSION_POSEE="$(runuser -u "$COMPTE" -- "$VAR/bin/current/rtkc-station" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || VERSION_POSEE=""
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"; }
 if [ -n "$BINARY" ]; then
   [ -x "$BINARY" ] || die "$BINARY introuvable ou non exécutable"
@@ -949,7 +952,8 @@ else
   # version, correctement signée en son temps. Sans --version, une Station déjà installée ne
   # recule donc jamais ; avec --version, c'est une demande explicite.
   if [ "$VERSION_CHOISIE" = 0 ] && [ -x "$BIN_INSTALLE" ]; then
-    installee="$("$BIN_INSTALLE" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || installee=""
+    installee="${VERSION_POSEE:-}"
+    [ -n "$installee" ] || installee="$("$BIN_INSTALLE" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || installee=""
     rc=0
     version_anterieure "$VERSION" "$installee" || rc=$?
     case "$rc" in
@@ -1447,8 +1451,62 @@ if [ "${IMAGE:-0}" = 0 ] && [ -f "$ETC/station.toml" ]; then
     || die "configuration sans récepteur : contrôle ou mise de côté impossible (vérifier $ETC/station.toml.neuve)"
 fi
 # --- version sans prise en charge de zéro chaîne : fin ---
+# --- version demandée en service : début (deploy/station/test-install-en-service.py) ---
+# Une version posée par la Station (bouton de la page, hub) passe avant le programme installé tant que
+# celui-ci ne change pas : réinstaller le même programme la laissait en service. L'empreinte relevée par le
+# lanceur est donc remplacée : tous les lanceurs oublient alors la version posée et lancent le programme
+# installé. Une mise à jour qui attend sa confirmation est rangée dans l'historique.
+# Tout se fait sous le compte du service, Station arrêtée ; la version posée reste dans son dossier.
+oublier_version_posee() {
+  local posees="$VAR/bin"
+  runuser -u "$COMPTE" -- sh -c '[ -L "$1/current" ] || [ -e "$1/pending.json" ] || [ -L "$1/pending.json" ]' sh "$posees" || return 0
+  trap '' INT TERM HUP   # jusqu'au redémarrage, plus bas : interrompu ici, le script laisserait la base arrêtée
+  systemctl stop rtkc-station 2>/dev/null || true
+  runuser -u "$COMPTE" -- sh -eu -c '
+    b="$1"
+    [ ! -L "$b" ] && [ -d "$b" ] || exit 1
+    umask 077
+    # En cas de coupure, le lanceur doit retrouver soit le contrôle en attente,
+    # soit la preuve durable que le programme installé remplace la version posée.
+    if [ -L "$b/current" ]; then
+      t="$(mktemp "$b/.installed.XXXXXXXX")"
+      printf "%064d\n" 0 > "$t"
+      mv -fT -- "$t" "$b/installed.sha256"
+      sync -- "$b/installed.sha256" "$b"
+    fi
+    if [ -e "$b/pending.json" ] || [ -L "$b/pending.json" ]; then
+      [ ! -L "$b/history" ] || exit 1
+      mkdir -p -- "$b/history"
+      h="$(mktemp "$b/history/$(date -u +%Y%m%dT%H%M%SZ)-pending-replaced-XXXXXXXX.json")"
+      mv -fT -- "$b/pending.json" "$h"
+    fi
+    sync -- "$b"
+  ' sh "$posees" || { systemctl start rtkc-station || true; die "version posée par la Station non écartée ($posees) : la version demandée n'est pas lancée"; }
+}
+# Le programme installé tourne-t-il vraiment ? Même processus deux fois de suite, une fois le lanceur passé.
+# Attente de l'heure comprise. Réponse vide de systemctl : pas de vrai systemd (essais), rien à contrôler.
+version_demandee_tourne() {
+  local pid avant="" voulue
+  voulue="$(sha256sum < "/usr/local/bin/$BIN" | cut -d' ' -f1)"
+  for _ in $(seq 1 60); do
+    pid="$(systemctl show rtkc-station -p MainPID --value 2>/dev/null || true)"
+    [ -n "$pid" ] || return 0
+    if [ "$pid" != 0 ] && ! tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q -- '--launcher-guard' \
+       && [ "$(sha256sum 2>/dev/null < "/proc/$pid/exe" | cut -d' ' -f1)" = "$voulue" ]; then
+      [ "$pid" != "$avant" ] || return 0
+      avant="$pid"
+    else
+      avant=""
+    fi
+    sleep 2
+  done
+  return 1
+}
+# --- version demandée en service : fin ---
+oublier_version_posee
 systemctl enable --now rtkc-station
 systemctl restart rtkc-station
+trap - INT TERM HUP
 ancienne_station_terminer
 
 # --- 5 bis. Pare-feu de la machine (nftables, deploy/pare-feu) ----------------------------------
@@ -1504,6 +1562,10 @@ if [ "$ACTION" = replace ]; then
     exit 1
   fi
 fi
+version_demandee_tourne || {
+  journalctl -u rtkc-station -n 20 --no-pager || true
+  die "la version demandée ($("/usr/local/bin/$BIN" --version | head -n 1)) est installée mais ne tourne pas : voir le journal ci-dessus (journalctl -u rtkc-station)"
+}
 ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 # Une seule adresse écoutée (--replace-rtkbase --listen) : c'est elle qui est annoncée.
 if [ -n "$hote" ] && [ "$hote:$port" = "$LISTEN" ]; then ip="$hote"; fi

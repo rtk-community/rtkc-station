@@ -3802,7 +3802,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     a->mon = st_mon_state_new();
     if (!a->mon) goto fail;
     a->sd = st_sd_new(base, cfg, a->dir, a->config_path, st_shared_started_ms(shared));
-    if (!a->sd || !st_sd_start_agents(a->sd, shared, a->mon)) goto fail;
+    if (!a->sd || !st_mon_service_dir(a->mon, st_sd_state_dir(a->sd))) goto fail;
+    if (!st_sd_start_agents(a->sd, shared, a->mon)) goto fail;
     /* `maintenance::Maint::new` et son chien de garde ; `status`/`busy` lus par la page Système. */
     a->maint = st_maint_new(base);
     if (!a->maint) goto fail;

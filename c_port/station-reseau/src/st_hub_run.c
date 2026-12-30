@@ -1915,8 +1915,8 @@ bool st_hub_link_start(st_hub_link *l, struct event_base *base, const char *base
          * STATION_BASE_DIR, sinon à côté de la configuration. */
         const char *ud = getenv("STATION_BASE_DIR");
         l->update = sj_null();
-        l->upd = st_upd_run_start(l, base, ud ? ud : base_dir, shared, edition_master, cfg->update_min_uptime_s,
-                                  cfg->update_signing_key);
+        l->upd = st_upd_run_start(l, base, ud ? ud : base_dir, base_dir, shared, edition_master,
+                                  cfg->update_min_uptime_s, cfg->update_signing_key);
         if (!l->upd) return false;
     } else {
         l->update = sj_parse("{\"state\":\"disabled\"}", 20);

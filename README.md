@@ -52,7 +52,8 @@ de `station.toml` est acceptée et sans effet.
 - Pour [relier la Station au hub](docs/guides/liaison-station.md), saisissez son adresse puis cliquez
   sur **Relier**. Les invitations par fichier restent disponibles. Les **mises à jour**
   venues du hub sont signées (Ed25519), éteintes tant que vous ne les autorisez pas, et la Station
-  revient d'elle-même à l'ancienne version si la nouvelle démarre mal.
+  revient d'elle-même à l'ancienne version si la nouvelle démarre mal ou si la base ne diffuse
+  plus comme avant.
 - Page web en français ou en anglais.
 
 ## Récepteurs : ce qui est pris en charge

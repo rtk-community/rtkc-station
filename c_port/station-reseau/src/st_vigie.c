@@ -1050,7 +1050,7 @@ static void fc_clear(st_vigie *v);
 #define F_DISPO "disponibilite.jsonl"
 #define F_SYS "signal-constellations.jsonl"
 #define F_SKY "ciel.jsonl"
-#define F_J24 "dernieres-24h.jsonl"
+#define F_J24 ST_VIGIE_24H
 
 st_vigie *st_vigie_new(const char *dir)
 {

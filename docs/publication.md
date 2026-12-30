@@ -417,6 +417,10 @@ fichier ; il ne remplace pas la vérification ci-dessus, faite avant de décompr
 `mettre-a-jour.sh` vient du paquet lui-même.
 Pour un paquet que vous avez construit vous-même (`construire.sh`), qui n'a pas de signature :
 `bash mettre-a-jour.sh --paquet-non-publie`.
+Si la base ne diffusait déjà pas avant la mise à jour (récepteur débranché ou muet), le script le dit
+et la mise à jour peut réussir. Si, avec la nouvelle version, le récepteur n'est plus vu ou n'envoie plus
+rien, ou si un caster refuse la base, il annonce un échec et donne la commande de retour. Si une sortie
+n'est pas encore reliée au bout d'une minute, la mise à jour est faite et le script le signale.
 
 **Station installée à côté d'une ancienne installation.** Avant de changer de nom, la Station
 rangeait ses fichiers ailleurs : `/etc/millipede-station`, `/var/lib/millipede-station` et le
@@ -526,6 +530,19 @@ make -C c_port essai-retour-version ANCIEN=<dossier du paquet 1.0.0-rc.2>/rtkc-s
 Un réglage ajouté à la page après la 1.0.0-rc.2 va dans `vigie-ajouts.json`, jamais dans `vigie.json` : la
 1.0.0-rc.2 refuse le fichier entier pour une seule clé inconnue. La liste des clés est au début de la
 lecture des réglages, dans `c_port/station-reseau/src/st_vigie.c`.
+
+**Après une mise à jour faite depuis la page (ou par le hub) :** la nouvelle version n'est gardée que
+si la base diffuse comme avant. Sinon la Station relance d'abord la nouvelle version, puis revient
+seule à l'ancienne, un quart d'heure environ après la mise à jour. Une Station sans récepteur, à régler
+ou déjà muette se met à jour aussi, depuis la page comme par le hub. Pour choisir vous-même la
+version :
+
+```sh
+sudo bash install.sh --version 1.0.0-rc.2
+```
+
+Le script met en service la version demandée, même si la page en avait posé une autre, et annonce un
+échec si elle ne tourne pas.
 
 ## 7. Limites connues
 

@@ -57,6 +57,8 @@ void st_histo_purge_all_keep(const char *dir, int64_t now_ms, int64_t keep_ms, i
 /* Lignes de `t` ≥ since_ms (tableau JSON possédé, dans l'ordre du fichier) ; `keep` (facultatif)
  * filtre chaque ligne. Fichier absent : tableau vide. nullptr : mémoire épuisée. */
 typedef bool (*st_histo_keep_fn)(const sj *line, void *arg);
+/* Relevés de cinq minutes de chaque chaîne (« dernières 24 heures »). */
+#define ST_VIGIE_24H "dernieres-24h.jsonl"
 [[nodiscard]] sj *st_histo_read(const char *dir, const char *name, int64_t since_ms, st_histo_keep_fn keep, void *arg);
 
 /* ---- Réglages propres au C (`vigie.json`) ---------------------------------------------------- */

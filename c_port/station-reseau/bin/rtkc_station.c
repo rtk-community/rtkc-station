@@ -326,7 +326,7 @@ static int servir(const char *path, int garde)
             const char *os = nullptr;
             size_t on = 0;
             if (og && sj_as_str(og, &os, &on) && on == 6 && !memcmp(os, "manual", 6))
-                confirm = st_mu_confirm_start(base, shared, upd, pend, on_exit_req, &restart);
+                confirm = st_mu_confirm_start(base, shared, upd, dir, pend, on_exit_req, &restart);
             else
                 sj_free(pend);
         }

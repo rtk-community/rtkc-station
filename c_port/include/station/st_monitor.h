@@ -24,6 +24,9 @@
 #define ST_MON_RX_TEMP_WARN_C 75.0
 #define ST_MON_RX_TEMP_CRIT_C 85.0
 #define ST_MON_POSITION_OFFSET_M 0.30
+/* Propres au C : silence du récepteur, puis des mesures, avant l'alerte (secondes). */
+#define ST_MON_SILENCE_S 30.0f
+#define ST_MON_SANS_MESURE_S 40.0f
 
 /* ---- /proc ------------------------------------------------------------------------------- */
 /* `parse_stat` : faux pour None. Sommes en arithmétique modulaire (comme la version optimisée
@@ -100,7 +103,17 @@ typedef struct {
     bool antenna_seen_ok;
     const st_mon_out *outputs;
     size_t n_outputs;
+    /* Propres au C (pas dans le JSON, à zéro dans la comparaison au Rust). `connue` : cette chaîne a déjà
+     * diffusé des mesures, ou reçu son récepteur, depuis l'installation ; elle ne se tait donc plus sans
+     * alerte. `mesure_age_s` : âge de sa dernière observation diffusée, ou temps écoulé depuis le démarrage. */
+    bool connue;
+    st_of32 mesure_age_s;
+    /* Récepteur d'une entrée retiré pendant qu'une autre entrée assure la diffusion (nullptr : aucun). */
+    const char *entree_absente;
 } st_mon_pipe;
+
+/* Vrai si une chaîne connue ne diffuse plus rien : ses alertes ne peuvent pas être dites résolues. */
+bool st_mon_pipe_muette(const st_mon_pipe *p);
 
 /* ---- Alertes ----------------------------------------------------------------------------- */
 typedef struct {
