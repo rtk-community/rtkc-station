@@ -218,6 +218,8 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await ouvrir('enregistrements.html');
     ok((await section('Dépôt').innerText()).includes('Les envois vers le dépôt apparaîtront ici au premier envoi.'), 'dépôt : « Vide » tant qu\'aucun envoi n\'est noté (journal absent)');
 
+    ok((await fr.locator('#aide-depot').innerText()).includes('sudo -u rtkc -H rclone config'), 'dépôt : réglage pour le compte du service');
+
     // Fichiers RINEX d'hier (heures 10 et 11, 12 absente, 13) et journal d'envoi, dans le dossier de la sortie.
     const hier = Date.now() - 86400e3, jh = jourUtc(hier), q = quantieme(hier);
     const mp = id1.toUpperCase().padEnd(4, '0').slice(0, 4);
@@ -393,6 +395,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await en.locator('main h1').waitFor();
     eq((await en.locator('main h1').innerText()).trim(), 'Recordings', 'anglais : titre');
     ok((await en.locator('main').innerText()).includes('Files'), 'anglais : tableau des fichiers');
+    ok((await en.locator('#aide-depot').innerText()).includes('sudo -u rtkc -H rclone config'), 'anglais : réglage pour le compte du service');
     if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
     await en.locator('[data-act=fr]').first().click();
     await fr.locator('main h1').waitFor();
@@ -402,6 +405,11 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     for (const p of ['enregistrements.html', 'enregistrements-r1.html']) {
       await ouvrir(p);
       await pr.waitForTimeout(300);
+      if (p === 'enregistrements.html') {
+        const cmd = fr.locator('#aide-depot code');
+        eq(await cmd.innerText(), 'sudo -u rtkc -H rclone config', 'téléphone : commande à copier seule');
+        ok(await cmd.evaluate(el => el.scrollWidth <= el.clientWidth && el.offsetHeight < 28), 'téléphone : commande entière sur une ligne');
+      }
       ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), 'téléphone (360 px), ' + p + ' : pas de défilement horizontal');
     }
 

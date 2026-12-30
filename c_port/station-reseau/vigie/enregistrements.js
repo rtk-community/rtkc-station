@@ -97,7 +97,8 @@
       accesMarche: "Connectez-vous pour arrêter ou reprendre l’enregistrement.",
       aideDepot: "Les fichiers restent sur la Station. Réglez le dépôt ci-dessous pour y envoyer une copie de vos fichiers RINEX.",
       configurer: "Configurer le dépôt", transfert: "Transfert des fichiers RINEX",
-      aideTransfert: "Installez et configurez rclone sur la Station au préalable. Ce formulaire ne vérifie ni la présence de rclone ni l’accès au dépôt. Indiquez le nom du dépôt puis le dossier, par exemple archives:rinex. Ne saisissez aucun mot de passe, lien ou jeton.",
+      commandeTransfert: "Installez rclone sur la Station. Lancez cette commande pour le compte du service.",
+      aideTransfert: "Ce formulaire ne vérifie ni la présence de rclone ni l’accès au dépôt. Indiquez le nom du dépôt puis le dossier, par exemple archives:rinex. Ne saisissez aucun mot de passe, lien ou jeton.",
       choisirRinex: "Choisissez d’abord le format RINEX dans les réglages du récepteur. Modifier un enregistrement RTCM existant remplacera cette sortie.",
       reglerRinex: "Régler l’enregistrement", sansRinex: "Aucune sortie RINEX disponible.", configIllisible: "Réglages indisponibles. Rechargez la page.",
       validerDepot: "Enregistrer le dépôt", retirerDepot: "Désactiver l’envoi", arretDepot: "L’enregistrement local est conservé.",
@@ -206,7 +207,8 @@
       accesMarche: "Sign in to stop or resume recording.",
       aideDepot: "Files stay on the Station. Set up the repository below to send it a copy of your RINEX files.",
       configurer: "Configure destination", transfert: "RINEX file transfer",
-      aideTransfert: "Install and configure rclone on the Station first. This form does not check whether rclone is installed or whether the remote is accessible. Enter the remote name and folder, for example archives:rinex. Never enter a password, link or token.",
+      commandeTransfert: "Install rclone on the Station. Run this command for the service account.",
+      aideTransfert: "This form does not check whether rclone is installed or whether the remote is accessible. Enter the remote name and folder, for example archives:rinex. Never enter a password, link or token.",
       choisirRinex: "First select RINEX in the receiver settings. Changing an existing RTCM recording will replace that output.",
       reglerRinex: "Recording settings", sansRinex: "No RINEX output available.", configIllisible: "Settings unavailable. Reload the page.",
       validerDepot: "Save destination", retirerDepot: "Disable upload", arretDepot: "Local recording will continue.",
@@ -693,7 +695,9 @@
       });
       html += esc(liens.length ? t.choisirRinex : t.sansRinex) + '<div style="display:flex;flex-wrap:wrap;gap:12px">' + liens.join("") + "</div>";
     } else {
-      html += '<p id="aide-depot" style="margin:0 0 12px;color:var(--ink2)">' + esc(t.aideTransfert) + "</p>";
+      html += '<p id="aide-depot" style="margin:0 0 12px;color:var(--ink2)">' +
+        esc(t.commandeTransfert) + '<code style="display:block;margin:10px 0;color:var(--ink);font-size:14px;white-space:pre-wrap;overflow-wrap:normal">' +
+        'sudo -u rtkc -H rclone config</code>' + esc(t.aideTransfert) + "</p>";
       liste.forEach(function (c, n) {
         var r = c.r, ed = depots[c.cle] || {}, id = "depot-" + n;
         // Pendant le redémarrage /api/config peut encore donner l'ancienne destination.

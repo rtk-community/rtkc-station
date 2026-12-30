@@ -254,7 +254,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -q
-          sudo apt-get install -y -q gcc-14 libevent-dev libjansson-dev libssl-dev zlib1g-dev
+          sudo apt-get install -y -q gcc-14 libevent-dev libjansson-dev libssl-dev zlib1g-dev rclone
       - name: Rust (version fixée)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -303,6 +303,8 @@ jobs:
           # Mot de passe oublié : la commande lancée par sudo, dossier des secrets au compte du
           # service (vrais numéros de compte, dossier jetable, faux systemctl).
           sudo python3 -I c_port/station-cli/banc/mot_de_passe_sudo.py "$C/rtkc-station" "$R/rtkc-station"
+          # Envoi au loin : les commandes du guide des sauvegardes, avec le vrai rclone vers un dossier.
+          sudo python3 -I deploy/station/test-sauvegarde-rclone.py "$C/rtkc-station"
 
   # Licences : le texte de LICENSE est celui de l'AGPL-3.0 (empreinte du texte publié par la FSF),
   # et chaque paquet Rust compilé (référence et oracles) a une licence admise par deny.toml et
