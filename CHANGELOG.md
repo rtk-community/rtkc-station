@@ -5,7 +5,6 @@
 
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
-
 - Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub. La Station respecte le « Niveau envoyé » que vous avez réglé : un message d’information, le cas ordinaire au hub, s’affiche toujours sur la page, mais ne part que si vous avez choisi « Tout ».
 - Après une coupure, la Station indique quelle liaison est interrompue et conseille de vérifier le réseau et le serveur. Elle distingue cette coupure de la première connexion.
 - Un message moins grave ne remplace plus un message plus grave qui attend d’être envoyé.
@@ -41,6 +40,13 @@
 - « Abandonner » retire aussi du hub une demande arrêtée. La page annonce une demande annulée seulement si le hub ne la garde pas, même après un redémarrage de la Station. Si le hub ne répond pas, la page le dit et la Station réessaie, page fermée, pendant sept jours au plus. Si le hub avait déjà accepté la demande, la page indique que la liaison se termine.
 - Quand le hub est injoignable et n’a encore jamais répondu à cette adresse, la page conseille aussi de vérifier l’adresse et le port HTTPS des Stations.
 - Nouveau programme pour ordinateur, « Trouver ma Station » (Windows, macOS, Linux). Il cherche la Station sur le réseau local, donne son adresse et son port, l’ouvre et met un raccourci sur le bureau si on le demande. Page en français et en anglais, sans mot de passe. Pas encore publié, ni essayé sur un vrai Windows ou un vrai Mac.
+- Dans la page anglaise, les conseils et la convention d’antenne lus dans un rapport de position s’affichent en anglais. Ils restaient en français.
+- « Voir la demande », sur l’Accueil, ouvre la demande de moyenne dans État → Position, avec le motif d’un éventuel refus. Sans connexion, la page dit que ce motif s’affiche une fois connecté.
+- L’Accueil montre l’état à jour de la demande de moyenne au relevé suivant, sans attendre une minute. Il donne la date de l’accord et propose une nouvelle demande une fois les 24 h passées. Sans connexion, il propose d’abord de se connecter.
+- Pour une première position, la demande de moyenne au hub propose « Autre motif » et n’annonce plus une antenne déplacée.
+- Quand le hub n’accorde pas à la Station le droit de demander une moyenne, ce refus reste affiché jusqu’à un envoi réussi. Un hub sans cette fonction est relu toutes les 20 secondes au plus.
+- Sur l’Accueil, un hub en panne est indiqué « Injoignable » dans Liaisons, et non plus « Station injoignable ».
+- Pour régler la position, l’Accueil ne renvoie plus vers le calcul en ligne de l’IGN, fermé au 28 décembre 2026. Si la Station est reliée à un hub qui le permet, il propose d’abord de lui demander une nouvelle moyenne, avec l’accord de l’opérateur du hub. Sinon, il invite à faire calculer le fichier de 24 h par un service de calcul et à coller son rapport. Un lien vers le site de l’IGN permet de voir si son service est ouvert.
 - Les paquets publiés se construisent de nouveau. Un fichier du rapport technique empêchait la construction du programme statique. La CI vérifie maintenant cette construction pour chaque PR sortie du brouillon.
 - État → Liaisons indique depuis combien de temps chaque sortie, sauf RINEX, a écrit sa dernière observation RTCM. Un changement d’heure ne fausse pas cette durée. Au-delà d’une minute, cette durée et le délai avant le prochain essai se lisent en minutes, puis en heures.
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».

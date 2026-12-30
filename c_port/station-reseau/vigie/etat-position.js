@@ -24,22 +24,22 @@
   "use strict";
   var E = VigieEtat, esc = E.esc;
   var choix = 0;
-  var m = /^#(?:(?:moyenne|verifier|correction)-)?r([1-4])$/.exec(location.hash);
+  var m = /^#(?:(?:moyenne|demande|verifier|correction)-)?r([1-4])$/.exec(location.hash);
   if (m) { choix = Number(m[1]) - 1; }
   var fen = /^#moyenne(?:-r[1-4])?$/.test(location.hash) ? "moyenne" : location.hash === "#moyenne-resultat" ? "resultat" : null;
   if (/^#verifier-r[1-4]$/.test(location.hash)) { fen = "verifier"; }
   var actualiser;
   window.addEventListener("hashchange", function () {
-    var cible = /^#(moyenne-)?r([1-4])$/.exec(location.hash);
+    var cible = /^#(moyenne-|demande-)?r([1-4])$/.exec(location.hash);
     if (!cible || !actualiser) { return; }
     choix = Number(cible[2]) - 1;
-    fen = cible[1] ? "moyenne" : null;
+    fen = cible[1] === "moyenne-" ? "moyenne" : null;
     actualiser();
   });
   // Correction suggérée par le hub : fenêtre de confirmation (« correction »), envoi (« corr-attente »),
   // résultat (« corr-resultat ») ; corr = {chaine, delta, ok, texte}.
   var corr = null;
-  var saisie = { motif: "antenna_moved", mot: "" }; // gardée quand la page se redessine (toutes les 10 s)
+  var saisie = { motif: null, mot: "" }; // motif null : pas encore choisi ; gardée quand la page se redessine (toutes les 10 s)
   var envoi = null, minuterie = null; // demande en cours : {asked_ms, fin} ; refus de la Station : {erreur}
   var MOTIFS = ["antenna_moved", "antenna_replaced", "receiver_replaced", "other"];
   var SEUIL_H = 15, SEUIL_V = 25; // mm : écart qui déclenche l'alerte du contrôle de position (ge_motion.h)
@@ -77,11 +77,12 @@
       moyAucune: "Aucune demande connue. Si l'antenne va être, ou a été, déplacée ou changée, demandez au hub une nouvelle moyenne de 24 h : un opérateur du hub l'accepte ou la refuse, rien n'est lancé sans son accord.",
       moyEtats: { pending: "En attente de l'opérateur du hub", accepted: "Acceptée : le hub a lancé le levé de 24 h", refused: "Refusée par l'opérateur du hub", replaced: "Remplacée par une demande plus récente" },
       motifs: { antenna_moved: "Antenne déplacée", antenna_replaced: "Antenne changée", receiver_replaced: "Récepteur changé", other: "Autre motif" },
-      moyMotif: "Motif", moyMot: "Commentaire", moyDemandee: "Demandée le", moyDecidee: "Décidée le", moyRefus: "Motif du refus", moyRefusSans: "aucun motif donné",
+      moyMotif: "Motif", moyMot: "Commentaire", moyDemandee: "Demandée le", moyDecidee: "Décidée le", moyRefus: "Motif du refus", moyRefusSans: "aucun motif donné", moyRefusCache: "affiché une fois connecté",
       moyLeve: "Levé du hub", moyLeveN: function (n) { return "n° " + n; },
       moyErreur: function (e) { return "Dernier échange avec le hub refusé : " + e; },
       dlgTitre: "Demander une nouvelle moyenne au hub",
       dlgP1: "La Station annonce au hub que l'antenne va être, ou a été, modifiée ou déplacée, et lui demande un nouveau levé de 24 heures de sa position.",
+      dlgP1Premiere: "La Station demande au hub un levé de 24 heures pour calculer la position de l'antenne.", dlgConnexion: "Se connecter",
       dlgP2: "Rien n'est lancé sans l'accord d'un opérateur du hub. Une nouvelle demande remplace celle qui attend encore ; trois demandes par heure au plus.",
       champMotif: "Motif", champMot: "Commentaire (facultatif)", aideMot: "Une ligne, 280 caractères au plus, montrée à l'opérateur du hub.",
       annuler: "Annuler", envoyer: "Envoyer la demande", enCours: "Envoi en cours…", fermer: "Fermer",
@@ -165,11 +166,12 @@
       moyAucune: "No known request. If the antenna is going to be, or has been, moved or replaced, ask the hub for a new 24 h average: a hub operator accepts or refuses it, nothing is started without their approval.",
       moyEtats: { pending: "Waiting for the hub operator", accepted: "Accepted: the hub started the 24 h survey", refused: "Refused by the hub operator", replaced: "Replaced by a newer request" },
       motifs: { antenna_moved: "Antenna moved", antenna_replaced: "Antenna replaced", receiver_replaced: "Receiver replaced", other: "Other reason" },
-      moyMotif: "Reason", moyMot: "Comment", moyDemandee: "Requested on", moyDecidee: "Decided on", moyRefus: "Refusal reason", moyRefusSans: "no reason given",
+      moyMotif: "Reason", moyMot: "Comment", moyDemandee: "Requested on", moyDecidee: "Decided on", moyRefus: "Refusal reason", moyRefusSans: "no reason given", moyRefusCache: "shown once signed in",
       moyLeve: "Hub survey", moyLeveN: function (n) { return "no. " + n; },
       moyErreur: function (e) { return "Last exchange with the hub refused: " + e; },
       dlgTitre: "Ask the hub for a new average",
       dlgP1: "The Station tells the hub that the antenna is going to be, or has been, changed or moved, and asks it for a new 24-hour survey of its position.",
+      dlgP1Premiere: "The Station asks the hub for a 24-hour survey to compute the position of the antenna.", dlgConnexion: "Sign in",
       dlgP2: "Nothing is started without the approval of a hub operator. A new request replaces the one still waiting; at most three requests per hour.",
       champMotif: "Reason", champMot: "Comment (optional)", aideMot: "One line, 280 characters at most, shown to the hub operator.",
       annuler: "Cancel", envoyer: "Send the request", enCours: "Sending…", fermer: "Close",
@@ -364,7 +366,7 @@
       if (q.comment) { h += E.kv(t.moyMot, q.comment); }
       if (q.requested_at_utc) { h += E.kv(t.moyDemandee, E.date(Date.parse(q.requested_at_utc), lg) + " " + E.heureSeconde(Date.parse(q.requested_at_utc))); }
       if (q.decided_at_utc) { h += E.kv(t.moyDecidee, E.date(Date.parse(q.decided_at_utc), lg) + " " + E.heureSeconde(Date.parse(q.decided_at_utc))); }
-      if (q.state === "refused") { h += E.kv(t.moyRefus, q.refusal_reason || t.moyRefusSans); }
+      if (q.state === "refused") { h += E.kv(t.moyRefus, q.refusal_reason || (pg.position && pg.position.precise ? t.moyRefusSans : t.moyRefusCache)); }
       if (E.nb(q.survey_id) !== null) { h += E.kv(t.moyLeve, t.moyLeveN(q.survey_id)); }
     } else {
       h += para(t.moyAucune);
@@ -372,7 +374,8 @@
     if (x && x.error) { h += para(t.moyErreur(x.error), "var(--errt)"); }
     if (non) { h += para(non, "var(--mut)"); }
     if (!histoBouton(id, pg)) { h += '<div style="margin-top:14px">' + moyBouton(lg, non) + "</div>"; }
-    return E.card("retry", t.moyTitre, "", h, "c6");
+    // Ancre de « Voir la demande » (Accueil) : presentation.js ouvre le volet et y mène.
+    return E.card("retry", t.moyTitre, "", h, "c6", ' id="demande-r' + (choix + 1) + '"');
   }
 
   function para(txt, col) { return '<p style="margin:0 0 8px;font-size:13.500px;line-height:1.55;color:' + (col || "var(--ink2)") + '">' + esc(txt) + "</p>"; }
@@ -494,9 +497,12 @@
       return corr && corr.ok ? E.resultat("ok", t.corrOkTitre, corr.texte, fermer(true)) : E.resultat("err", t.corrErrTitre, corr ? corr.texte : "", fermer(false));
     }
     if (fen === "moyenne" || fen === "attente") {
-      var corps = "<p>" + esc(t.dlgP1) + "</p><p>" + esc(t.dlgP2) + "</p>" + (non ? "<p>" + esc(non) + "</p>" : "") +
+      // Aucune position déclarée : c'est une première mesure, pas une antenne déplacée.
+      var premiere = (pg.position && pg.position.pipelines || []).some(function (y) { return y.id === id && y.declared === false; });
+      var corps = "<p>" + esc(premiere ? t.dlgP1Premiere : t.dlgP1) + "</p><p>" + esc(t.dlgP2) + "</p>" + (non ? "<p>" + esc(non) + "</p>" : "") +
+        (non === t.moyNonConnecte ? "<p>" + E.lienBtn(t.dlgConnexion, "connexion.html?retour=" + encodeURIComponent("etat-position.html#moyenne-r" + (choix + 1)), "user", null) + "</p>" : "") +
         '<div style="display:flex;flex-direction:column;gap:14px;margin-top:14px">' +
-        E.champ("moy-motif", t.champMotif, MOTIFS.map(function (k) { return [k, t.motifs[k]]; }), saisie.motif, fen === "attente" ? " disabled" : "") +
+        E.champ("moy-motif", t.champMotif, MOTIFS.map(function (k) { return [k, t.motifs[k]]; }), saisie.motif || (premiere ? "other" : "antenna_moved"), fen === "attente" ? " disabled" : "") +
         '<div class="fd "><label for="moy-mot">' + esc(t.champMot) + '</label><input id="moy-mot" type="text" maxlength="280" autocomplete="off" aria-describedby="moy-moth"' +
         ' value="' + esc(saisie.mot) + '"' + (fen === "attente" ? " disabled" : "") + '><span class="hint" id="moy-moth">' + esc(t.aideMot) + "</span></div></div>";
       var go = fen === "attente" ? E.btn(t.enCours, "retry", "solid", "var(--ink)", " data-confirmer disabled") :
@@ -520,7 +526,7 @@
     app.insertAdjacentHTML("beforeend", E.finir(dlgHtml(o.langue(), d, o)));
     var v = app.querySelector(".voile");
     var fermer = function () {
-      if (fen === "resultat") { saisie = { motif: "antenna_moved", mot: "" }; }
+      if (fen === "resultat") { saisie = { motif: null, mot: "" }; }
       if (fen === "correction" || fen === "corr-resultat") { if (corr && !corr.ok) { corr = null; } }
       fen = null; envoi = null; clearTimeout(minuterie);
       history.replaceState(null, "", location.pathname + location.search + (choix ? "#r" + (choix + 1) : ""));

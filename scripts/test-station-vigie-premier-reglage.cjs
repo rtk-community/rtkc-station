@@ -208,6 +208,45 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
     const lu = await $("#pf-resultat").innerText();
     for (const mot of ["Essai", "ITRF2020", "2026.1", "<signal>", "ARP", fr ? "Sud" : "South", fr ? "Ouest" : "West"]) assert(lu.includes(mot), mot);
     assert.equal(await $("signal").count(), 0);
+    // Chaque conseil du rapport s’affiche dans la langue de la page. Les phrases viennent du programme : une
+    // phrase ajoutée ou changée là-bas sans sa traduction fait échouer ce contrôle.
+    const source = fs.readFileSync(path.resolve(__dirname, "../c_port/station/src/st_position_report.c"), "utf8");
+    const phrases = [...source.matchAll(/warn_c\(p,\s*((?:"[^"\n]*"\s*)+)\)/g)].map(m => m[1].replace(/"\s*"/g, "").trim().slice(1, -1));
+    assert.equal(phrases.length, 6, "conseils sans valeur");
+    const morceaux = [...source.matchAll(/ge_ds_cat\(&(?:w|p->convention),\s*((?:"[^"\n]*"\s*)+)\)/g)].map(m => m[1].replace(/"\s*"/g, "").trim().slice(1, -1));
+    const suite = (debut, ...valeurs) => {
+      let k = morceaux.indexOf(debut), t = "";
+      assert(k >= 0, debut);
+      for (const v of valeurs) t += morceaux[k++] + v;
+      return t + (morceaux[k] || "");
+    };
+    phrases.push(suite("repère ", "ITRF2020 <b>"), suite("les coordonnées cartésiennes et géographiques du rapport diffèrent de ", "0.12"),
+      suite("hauteur d'antenne ", "1.2500"));
+    const calibree = "Calcul fait avec l'antenne calibrée « ", i = morceaux.indexOf(calibree), j = morceaux.lastIndexOf(calibree);
+    const conventions = [suite("Calcul fait avec l'antenne « ", "ADVNULLANTENNA"),
+      morceaux[i] + "TRM59800.00" + morceaux[i + 1] + "1.2500" + morceaux[i + 2] + "1.2500" + morceaux[i + 3],
+      morceaux[j] + "TRM59800.00" + morceaux[j + 1], morceaux.find(x => x.startsWith("Antenne et hauteur du calcul inconnues"))];
+    for (const convention of conventions) {
+      Object.assign(rapport, { convention, warnings: phrases });
+      await $("#pf-cancel").click();
+      await $("#pf-read").click();
+      await $("#pf-resultat").waitFor();
+      const paragraphes = await $("#pf-resultat p").allTextContents();
+      assert.equal(paragraphes.length, phrases.length + 1);
+      if (fr) assert.deepEqual(paragraphes, [convention, ...phrases]);
+      else {
+        for (const x of paragraphes) assert.doesNotMatch(x, /[éèêàç«»]| (?:le|la|du|de|une|non) |\$\d/, x);
+        assert(paragraphes.some(x => x.startsWith("Frame ITRF2020 <b>: the Centipede network expects RGF93")));
+        assert(paragraphes.some(x => x.includes("differ by 0.12 m")) && paragraphes.some(x => x.includes("height of 1.2500 m with")));
+        for (const valeur of ["ADVNULLANTENNA", "TRM59800.00"]) if (convention.includes(valeur)) assert(paragraphes[0].includes(valeur));
+      }
+      await verifierVue();
+    }
+    delete rapport.convention;
+    rapport.warnings = ["<signal>"];
+    await $("#pf-cancel").click();
+    await $("#pf-read").click();
+    await $("#pf-resultat").waitFor();
     await verifierVue();
     assert.equal(await $("#pf-use, #pf-frame, #pf-origin").count(), 0, "une seule saisie de position");
     assert.equal(await pos("lat").inputValue(), fr ? "-45,000000000" : "-45.000000000");

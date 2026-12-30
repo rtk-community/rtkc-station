@@ -20,6 +20,8 @@ ce que le faux hub a reçu :
    bascule et ouvre le choix des récepteurs.
 4. Réglages d'un récepteur : rechoisir la valeur réelle n'est pas un changement ; « Enregistrer » du
    formulaire « chaînes » sans changement n'envoie rien et ne redémarre pas la station.
+Avant ces pages, par l'API seule : la demande de nouvelle moyenne au hub (GET et POST
+/api/vigie/hub/moyenne), relue au plus toutes les 20 s et dont le refus d'envoi reste connu.
 
 Après chaque écriture, ce script vérifie station.toml, les journaux de la Station et le faux hub.
 Usage : essai_vigie_hub.py --station BIN --faux-recepteur BIN [--valgrind]
@@ -82,6 +84,7 @@ class FauxHub:
 
     def __init__(self):
         self.recu = []
+        self.moyenne = {'GET': None, 'POST': None}  # réponses à survey-request ; None : route inconnue du hub
         self.l = socket.socket()
         self.l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.l.bind(('127.0.0.1', 0))
@@ -105,6 +108,9 @@ class FauxHub:
         if cle == 'POST /api/v1/station/reference-change':
             return rep(202, {'accepted': True, 'applied': False, 'kind': 'reference_change', 'mountpoint': 'ESSAI0',
                              'declaration_id': 17, 'reference_generation': 3})
+        methode = 'POST' if cle.startswith('POST ') else 'GET'
+        if cle.endswith('/api/v1/station/survey-request') and self.moyenne[methode]:
+            return rep(*self.moyenne[methode])
         if cle in ('/api/v1/station/metadata', '/api/v1/station/fleet-context'):
             return rep(200, {})
         return rep(404, {'code': 'not_found', 'error': 'inconnu du faux hub'})
@@ -306,6 +312,43 @@ def attendre(cond, delai=40):
     return False
 
 
+def moyenne(st, hub):
+    """Demande de nouvelle moyenne (contrat 23) : cadence des lectures, refus d'envoi gardé, envoi réussi."""
+    chemin, route = '/api/vigie/hub/moyenne', '/api/v1/station/survey-request'
+
+    def lien():
+        return next(x for x in jlire(st, chemin)['links'] if x['pipeline'] == 'mosaic-x5')
+
+    def envoyer():
+        s, _, b = requete(st.url + chemin, 'POST', json.dumps({'pipeline': 'mosaic-x5', 'reason': 'other'}).encode())
+        return s == 202 or print('envoi refusé par la Station :', s, b[:200])
+
+    lien()
+    ok(attendre(lambda: hub.demandes(route) and not lien()['busy']), 'moyenne : première lecture du hub')
+    ok(lien()['http'] == 404, 'moyenne : hub sans cette fonction, réponse 404 connue')
+    for _ in range(12):
+        lien()
+        time.sleep(0.5)
+    n = len(hub.demandes(route))
+    ok(n == 1, f'moyenne : hub sans cette fonction, une seule lecture en 20 s ({n})')
+    enveloppe = {'api_version': '1.0', 'mountpoint': 'ESSAI0', 'hub_instance_id': 'hub-essai', 'time_scale': 'UTC'}
+    hub.moyenne['GET'] = (200, {**enveloppe, 'request': None})
+    ok(attendre(lambda: lien()['known'] and lien()['http'] is None), 'moyenne : le hub connaît maintenant la demande')
+    hub.moyenne['POST'] = (403, {'code': 'scope_missing', 'error': 'portée absente', 'retryable': False})
+    ok(attendre(envoyer) and attendre(lambda: lien()['http'] == 403), 'moyenne : envoi refusé par le hub (403)')
+    n = len(hub.demandes(route))
+    ok(attendre(lambda: lien() and len(hub.demandes(route)) >= n + 1 and not lien()['busy'], 60), 'moyenne : hub relu après le refus')
+    x = lien()
+    ok(x['http'] == 403 and x['error_code'] == 'scope_missing', f'moyenne : le refus reste connu après cette lecture ({x["http"]})')
+    demande = {'id': 1, 'state': 'pending', 'reason': 'other', 'comment': None, 'requested_at_utc': maintenant(),
+               'decided_at_utc': None, 'refusal_reason': None, 'survey_id': None}
+    hub.moyenne['GET'] = (200, {**enveloppe, 'request': demande})
+    hub.moyenne['POST'] = (201, {**enveloppe, 'request': demande, 'replaced': None})
+    ok(attendre(envoyer) and attendre(lambda: lien()['request'] and not lien()['busy']), 'moyenne : envoi accepté, demande en attente')
+    x = lien()
+    ok(x['http'] is None and x['error'] is None and x['request']['state'] == 'pending', 'moyenne : le refus est oublié après un envoi réussi')
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument('--station', required=True)
@@ -328,6 +371,7 @@ def main():
                                 and ((h.get('resources') or {}).get('position_check') or {}).get('body', {}).get('suggested_delta_enu_m')
                                 for h in jlire(st, '/api/status')['hubs'])),
            'Station reliée au faux hub : contrôle de position et conseils lus (/api/status)')
+        moyenne(st, hub)
         toml0 = st.toml()
         n_toml0 = len(st.codes)
         cmd = ['node', str(RACINE / 'scripts' / 'test-station-vigie-hub.cjs'), '--station', st.url, '--mot-de-passe', MOT_DE_PASSE]

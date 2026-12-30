@@ -653,6 +653,10 @@ class Paire:
             fichier, brut = chemin.rsplit('/', 1)[-1], bc
             outils['corps'] = ('contrôle RINEX', lambda r, c, cmp: controle_rinex(nom, fichier, r, c, cmp))
             outils['en-têtes'] = ('contrôle RINEX', lambda r, c, cmp: longueur_controle(nom, brut, r, c, cmp))
+        if sr == sc == 200 and ui == '/api/position/parse' and CONSEIL_REPERE.encode() in bc:
+            lu = bc
+            outils['corps'] = ('conseil de repère', lambda r, c, cmp: conseil_repere(nom, r, c, cmp))
+            outils['en-têtes'] = ('conseil de repère', lambda r, c, cmp: longueur_controle(nom, lu, r, c, cmp))
         if not JUGE.geler and sr == sc == 200 and ui in ('/api/login', '/api/login/setup', '/api/status', '/api/settings', '/api/devices'):
             reference = JUGE.reference(f'{nom} : corps') if JUGE.rejeu else forme_json(br, self.ports_r)
             with JUGE.controles('accès local'):
@@ -853,6 +857,37 @@ def longueur_controle(nom, bc, er, ec, cmp=None):
         return er, ec
     cmp(f'{nom} : content-length du C', [str(len(bc))], ec.get('content-length'))
     return er, {**ec, 'content-length': er['content-length']}
+
+
+# Conseil d'un rapport de position : le calcul en ligne de l'IGN, fermé le 28/12/2026, n'est plus cité en C.
+CONSEIL_REPERE = 'faites calculer la position dans ce repère'
+CONSEIL_IGN = CONSEIL_REPERE + ' (IGN « Calcul GNSS en ligne »)'
+
+
+def conseil_repere(nom, fr, fc, cmp=None):
+    """Écart voulu de /api/position/parse : chaque conseil du Rust qui cite l'IGN est, en C, le même texte sans
+    cette parenthèse, et aucun autre ne change. Vérifié, puis le texte du Rust est remis dans le corps du C."""
+    cmp = cmp or comparer
+    if not (isinstance(fr, tuple) and isinstance(fc, tuple) and fr[:1] == fc[:1] == ('json',) and
+            isinstance(fr[1], dict) and isinstance(fc[1], dict) and any(CONSEIL_IGN in w for w in fr[1].get('warnings') or [])):
+        return fr, fc
+    cmp(f'{nom} : conseils du C, sans le calcul en ligne de l\'IGN',
+        [w.replace(CONSEIL_IGN, CONSEIL_REPERE) for w in fr[1]['warnings']], fc[1].get('warnings'))
+    return fr, ('json', {**fc[1], 'warnings': fr[1]['warnings']})
+
+
+def essai_conseil_repere():
+    """L'outil : vrai couple ramené à l'égalité ; contre-épreuves en écart (IGN encore cité, autre conseil, autre champ)."""
+    r = {'frame': 'ITRF2020', 'warnings': [f'a : {CONSEIL_IGN}, sinon b', 'x']}
+
+    def essai(**plus):
+        vus = []
+        c = {'frame': 'ITRF2020', 'warnings': [f'a : {CONSEIL_REPERE}, sinon b', 'x'], **plus}
+        a, b = conseil_repere('essai', ('json', r), ('json', c), lambda _n, p, q: vus.append(p != q))
+        return any(vus) or a != b
+    with JUGE.auto_essai('conseil_repere'):
+        comparer('essai conseil_repere : vrai couple ; IGN cité, autre conseil, autre champ', (False, True, True, True),
+                 (essai(), essai(warnings=r['warnings']), essai(warnings=[f'a : {CONSEIL_REPERE}, sinon b', 'y']), essai(frame='RGF93')))
 
 
 def essai_controle_rinex():
@@ -1700,6 +1735,7 @@ def main():
     essai_snmp_nom()
     essai_racine_vigie()
     essai_nom_servi()
+    essai_conseil_repere()
     essai_controle_rinex()
     essai_port_libre()
     essai_forme_json()

@@ -317,6 +317,7 @@ struct st_hub_link {
         sj *request;
         char *error, *error_code, *mp, *reason, *comment;
         bool has_http, has_retry;
+        bool denied; /* dernier envoi refusé en 403 : une relecture réussie ne l'efface pas */
         uint16_t http;
         uint64_t retry_after_s;
     } moy;
@@ -812,6 +813,7 @@ static void moy_erreur(st_hub_link *l, int status, const st_call_error *e, const
     l->moy.http = e ? e->http : (uint16_t)(status > 0 ? status : 0);
     l->moy.has_retry = e && e->has_retry_after;
     l->moy.retry_after_s = e && e->has_retry_after ? e->retry_after_s : 0;
+    l->moy.denied = false;
 }
 
 /* Envoi de la demande gardée (motif, commentaire) au point de montage connu ; faux si impossible. */
@@ -853,9 +855,12 @@ static void moy_fin(st_hub_link *l, int status, sj *v, st_call_error *e, bool po
             }
         }
         l->moy.read = true;
-        set_str(&l->moy.error, nullptr);
-        set_str(&l->moy.error_code, nullptr);
-        l->moy.has_http = l->moy.has_retry = false;
+        if (post) l->moy.denied = false;
+        if (!l->moy.denied) {
+            set_str(&l->moy.error, nullptr);
+            set_str(&l->moy.error_code, nullptr);
+            l->moy.has_http = l->moy.has_retry = false;
+        }
         if (!post && l->moy.pending) {
             /* Demande en attente du point de montage : elle part maintenant. */
             l->moy.pending = false;
@@ -869,6 +874,7 @@ static void moy_fin(st_hub_link *l, int status, sj *v, st_call_error *e, bool po
         /* Échec d'un envoi (toujours montré) ou d'une relecture (montré tant qu'aucun refus d'envoi
          * n'est affiché) : texte, code, statut HTTP et attente demandée par le hub. */
         moy_erreur(l, status, e, "réponse inattendue du hub");
+        l->moy.denied = post && l->moy.has_http && l->moy.http == 403;
     }
     l->moy.pending = false;
     l->moy.busy = false;
@@ -914,7 +920,8 @@ int st_hub_link_moyenne_demander(st_hub_link *l, const char *reason, const char 
 bool st_hub_link_moyenne_lire(st_hub_link *l, int64_t now_ms)
 {
     if (!moy_reliee(l) || l->moy.busy) return false;
-    if (l->moy.read && now_ms >= l->moy.read_ms && now_ms - l->moy.read_ms < 20000) return false;
+    /* Même délai après un échec : un hub sans cette fonction n'est pas relu à chaque page. */
+    if (now_ms >= l->moy.read_ms && now_ms - l->moy.read_ms < 20000) return false;
     l->moy.busy = true;
     l->moy.read_ms = now_ms;
     hub_call(l, "GET", MOY_PATH, nullptr, nullptr, 0, 30, moy_get_done);
