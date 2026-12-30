@@ -23,7 +23,7 @@ def exiger(valide, quoi):
     print('ok   ', quoi, flush=True)
 
 
-def jouer(d, binaire):
+def jouer(d, binaire, effacer_garde):
     api = port()
     base = f'http://{HOTE}:{api}'
     conf = d/'station.toml'
@@ -79,15 +79,11 @@ keep_days=90
         p.terminate()
         exiger(p.wait(60)==0,'arrêt propre')
 
-    p = lancer()
-    try:
-        pret()
-        _, initiale = api_json('login/setup',passe)
-        api_json('logout',{},initiale)
+    def remplir():
         # Ne jamais remplir autre chose que le tmpfs borné de cet essai.
         exiger(os.path.ismount(d) and os.statvfs(d).f_blocks*os.statvfs(d).f_frsize == 48*MO,
                'volume temporaire de 48 Mio')
-        with (d/'remplissage').open('wb',buffering=0) as f:
+        with (d/'remplissage').open('ab',buffering=0) as f:
             try:
                 for _ in range(50):
                     f.write(bytes(MO))
@@ -95,6 +91,43 @@ keep_days=90
                 if e.errno != errno.ENOSPC:
                     raise
         exiger(not os.statvfs(d).f_bavail,'plus aucun bloc libre')
+
+    def page(mode, entree):
+        if os.environ.get('ST_CAPTURES_PLEIN'):
+            subprocess.run(['node','../scripts/test-station-vigie-disque-plein.cjs',base,mode],
+                           input=json.dumps(entree),text=True,check=True,timeout=100)
+
+    p = lancer()
+    try:
+        pret()
+        _, initiale = api_json('login/setup',passe)
+        api_json('logout',{},initiale)
+        if effacer_garde:
+            _, garde = api_json('login',passe)
+            api_json('vigie/settings',{'enregistrements_plein':'effacer'},garde)
+            remplir()
+            _, session = api_json('login',passe)
+            choix = api_json('vigie/settings',{'enregistrements_plein':'pause'},session)[0]
+            exiger(choix.get('place_temporary') and choix['enregistrements_plein']=='pause'
+                   and choix.get('place_saved')=='effacer','mise en pause en mémoire, effacement gardé')
+            page('reprend',passe)
+            arreter(p)
+            p = lancer()
+            pret()
+            (d/'remplissage').unlink()
+            _, session = api_json('login',passe)
+            reglage = api_json('vigie/settings',entete=session)[0]
+            exiger(reglage['enregistrements_plein']=='effacer' and not reglage.get('place_temporary'),
+                   'après redémarrage, le réglage gardé revient, comme annoncé')
+            return
+        _, temoin = api_json('login',passe)
+        _, autre = api_json('login',passe)
+        remplir()
+        api_json('logout',{},autre)
+        etat = api_json('status',entete=temoin)[0]
+        exiger(etat.get('session_temporary') and etat.get('session_disk_full') is True,
+               'un autre appareil déconnecté : la session restante devient temporaire')
+        remplir()  # le fichier des sessions retiré avait rendu un bloc
         api_json('login',{'password':'essai incorrect'},codes=(403,))
         etat, ephemere = api_json('login',passe)
         exiger(ephemere and etat.get('session_temporary') and
@@ -106,17 +139,19 @@ keep_days=90
         _, ephemere = api_json('login',passe)
         api_json('vigie/settings',{'commune':'Autre','enregistrements_plein':'effacer'},ephemere,(422,))
         choix = api_json('vigie/settings',{'enregistrements_plein':'effacer'},ephemere)[0]
+        exiger(choix.get('place_saved')=='pause','réglage gardé annoncé')
         exiger(choix['enregistrements_plein']=='effacer' and choix.get('place_temporary')
                and choix['commune']=='Essai','choix seul en mémoire')
         attendre('choix appliqué au collecteur', lambda: api_json('vigie',entete=ephemere)[0]
                  .get('place',{}).get('choix')=='effacer',30)
-        if os.environ.get('ST_CAPTURES_PLEIN'):
-            subprocess.run(['node','../scripts/test-station-vigie-disque-plein.cjs',base],
-                           input=json.dumps(passe),text=True,check=True,timeout=100)
+        page('plein',passe)
         exiger(ancien.exists(),'jour conservé avant confirmation')
         api_json('records/purge',{'older_than_days':5,'confirm':True},ephemere)
         attendre('jour effacé',lambda: not ancien.exists(),20)
         exiger(os.statvfs(d).f_bavail>0,'place revenue')
+        exiger(api_json('status',entete=ephemere)[0].get('session_disk_full') is False,
+               'place revenue annoncée à la session temporaire')
+        page('revenu',{'cookie':ephemere})
         api_json('vigie/settings',{'commune':'Après'},ephemere)
         exiger(api_json('login',entete=ephemere)[0].get('session_temporary'),
                'la session existante reste temporaire')
@@ -136,9 +171,10 @@ keep_days=90
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as dossier:
-        subprocess.run(['mount','-t','tmpfs','-o','size=48m,mode=0700','tmpfs',dossier],check=True)
-        try:
-            jouer(Path(dossier),str(Path(sys.argv[1]).resolve()))
-        finally:
-            subprocess.run(['umount',dossier],check=True)
+    for effacer_garde in (False, True):
+        with tempfile.TemporaryDirectory() as dossier:
+            subprocess.run(['mount','-t','tmpfs','-o','size=48m,mode=0700','tmpfs',dossier],check=True)
+            try:
+                jouer(Path(dossier),str(Path(sys.argv[1]).resolve()),effacer_garde)
+            finally:
+                subprocess.run(['umount',dossier],check=True)

@@ -65,6 +65,7 @@
       ssdConfTitre: "Déplacer les données ?", ssdConf: function (f, b) { return "Les écritures s'interrompent pendant la copie : " + f + " fichiers, " + b + ". Les données d'origine sont gardées."; }, ssdGo: "Déplacer",
       seuil: "Quand la carte est presque pleine", seuilChamp: "Effacer à partir de (% du disque rempli)",
       choixTemporaire: "Ce choix reste valable jusqu’au redémarrage de la Station. Enregistrez-le à nouveau une fois la place libérée.",
+      reprendEffacer: "Attention : si la Station redémarre avant, elle recommencera à effacer les plus anciens. Libérez de la place, puis enregistrez à nouveau.",
       plein: "Que faire", pleinChoix: { pause: "Mettre en pause", effacer: "Effacer les plus anciens" },
       reserve: "1 à 2 Go selon la carte", sousInconnu: "1,5 à 3 Go, selon la carte,", reserveLibre: function (l, r) { return "Reste " + l + " ; " + r + " sont gardés pour le système et la Station."; },
       debit: function (x) { return "Débit mesuré : " + x + " par jour."; }, debitInconnu: "Débit pas encore mesuré : il faut un jour complet d'enregistrement.",
@@ -156,6 +157,7 @@
       ssdConfTitre: "Move the data?", ssdConf: function (f, b) { return "Writes pause during the copy: " + f + " files, " + b + ". The original data is kept."; }, ssdGo: "Move",
       seuil: "When the card is almost full", seuilChamp: "Delete from (% of the disk used)",
       choixTemporaire: "This choice only applies until the Station restarts. Save it again once space is available.",
+      reprendEffacer: "Warning: if the Station restarts before then, it will start deleting the oldest days again. Free up space, then save again.",
       plein: "What to do", pleinChoix: { pause: "Pause the recordings", effacer: "Delete the oldest days" },
       reserve: "1 to 2 GB depending on the card", sousInconnu: "1.5 to 3 GB, depending on the card,", reserveLibre: function (l, r) { return l + " left; " + r + " are kept for the system and the Station."; },
       debit: function (x) { return "Measured rate: " + x + " per day."; }, debitInconnu: "Rate not measured yet: one full day of recording is needed.",
@@ -335,7 +337,7 @@
     var f = e && (absent ? function () { return t.absent(absent); } : sansGain && e.etat === "rempli" ? function (x) { return t.rempliSeul(x.p); } : e.dossier_lien && e.etat === "rempli" ? function (x) { return t.remplirLien(x.p); } : (efface ? t.seuilEtat : t.pauseEtat)[e.etat]), grave = e && (absent || e.etat === "pause" || e.etat === "rempli");
     var j = e ? jourIso(e.dernier_jour) : "";
     var ligne = function (x, c) { return '<p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:var(' + c + ')">' + esc(x) + "</p>"; };
-    return S.card("disk", t.seuil, "", (p.vg.place_temporary ? ligne(t.choixTemporaire, "--warnt") : "") +
+    return S.card("disk", t.seuil, "", (p.vg.place_temporary ? ligne(messageTemporaire(t, p.vg), "--warnt") : "") +
       ligne((efface ? t.seuilTexte(s, sous(lg, e)) : t.pauseTexte).replace("{r}", e && nb(e.reserve) ? S.taille(e.reserve, lg) : t.reserve), "--ink2") +
       (f ? ligne(f({ p: Math.round(nb(e.pct) || 0) }) + (efface && e.etat === "proche" && e.prevu ? " " + t.prevu(e.prevu.jours, S.taille(e.prevu.octets, lg)) : "") +
         (nb(e.libre) !== null && nb(e.reserve) ? " " + t.reserveLibre(S.taille(e.libre, lg), S.taille(e.reserve, lg)) : "") +
@@ -351,6 +353,10 @@
       (efface ? S.field(t.seuilChamp, String(s), { id: "seuilPlace", attr: (p.vg.place_temporary ? ' readonly' : '') + ' inputmode="numeric" data-avant="' + s + '"' + (e ? ' data-pct="' + esc(String(e.pct)) + '"' : "") }) : "") +
       S.btn(t.enregistrer, "check", "ghost", null, " data-seuil") + "</div>", "c12");
   }
+  // Choix gardé en mémoire : prévenir quand le redémarrage remettrait l'effacement.
+  function messageTemporaire(t, r) {
+    return r.place_saved === "effacer" && r.enregistrements_plein === "pause" ? t.reprendEffacer : t.choixTemporaire;
+  }
   function enregistrerPlein(o, main) {
     var lg = o.langue(), t = T[lg], c = main.querySelector("#pleinChoix"), choix = c.value, avant = c.getAttribute("data-avant");
     var rate = function (x) { S.ouvrir(o, S.resultatHtml("err", t.pleinRefus, x, S.fermerBtn(lg, true))); };
@@ -360,7 +366,7 @@
     }
     function envoyer(fait) {
       o.api("/api/vigie/settings", { methode: "POST", corps: { enregistrements_plein: choix } }).then(function (r) {
-        if (r && r.place_temporary) { fait = t.choixTemporaire; }
+        if (r && r.place_temporary) { fait = messageTemporaire(t, r); }
         S.ouvrir(o, S.resultatHtml("ok", t.seuil, fait, S.fermerBtn(lg, true))); // relue à la fermeture
       }, function (e) { rate(S.message(e)); });
     }

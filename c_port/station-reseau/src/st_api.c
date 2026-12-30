@@ -6,6 +6,7 @@
 #include "station/st_api.h"
 #include "station/st_files.h"
 
+#include <sys/statvfs.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1384,6 +1385,19 @@ static void status_minimal(ctx_t *c, sj *s, st_resp *out)
     err(out, 500, "internal", "état indisponible", true);
 }
 
+/* Plus de place pour écrire le fichier des sessions (dossier d'état, sur le disque du système). Sous 1 Mio,
+ * le disque reste dit plein : retirer ce fichier libère à lui seul un bloc. */
+static bool disque_des_sessions_plein(const char *chemin)
+{
+    char dossier[4096];
+    const char *fin = strrchr(chemin, '/');
+    if (!fin || (size_t)(fin - chemin) >= sizeof dossier) return false;
+    memcpy(dossier, chemin, (size_t)(fin - chemin));
+    dossier[fin - chemin] = 0;
+    struct statvfs v;
+    return statvfs(dossier, &v) == 0 && ((uint64_t)v.f_bavail * v.f_frsize < 1048576 || (v.f_files && v.f_favail == 0));
+}
+
 static void status(ctx_t *c, st_resp *out)
 {
     sj *s = st_shared_snapshot(c->a->shared, st_now_ms());
@@ -1403,7 +1417,9 @@ static void status(ctx_t *c, st_resp *out)
               sj_set(s, "has_session", sj_bool(c->session != nullptr)) &&
               sj_set(s, "local_access", sj_bool(libre(c->a, c->r))) &&
               sj_set(s, "logged_in", sj_bool(autorise(c)));
-    if (ok && st_session_temporaire(&c->a->sessions, c->session)) ok = sj_set(s, "session_temporary", sj_bool(true));
+    if (ok && st_session_temporaire(&c->a->sessions, c->session))
+        ok = sj_set(s, "session_temporary", sj_bool(true)) &&
+             sj_set(s, "session_disk_full", sj_bool(disque_des_sessions_plein(c->a->sessions.path)));
     /* Rappel des pages tant que tout le réseau local peut changer les réglages. */
     if (ok && !st_mode_herite() && c->local && sans_mot_de_passe(c->a)) ok = sj_set(s, "password_missing", sj_bool(true));
     free(tag);
