@@ -899,8 +899,38 @@ static void c_table(void)
     CHECK("POST, succès", response(ST_NTRIP_SOURCE_V2, "HTTP/1.1 200 OK\r\n\r\n", true));
 }
 
+static void c_rupture_ntrip(void)
+{
+    const st_input_status in = {.state = "connected", .has_last_frame_ms = true, .last_frame_ms = 900};
+    st_output_status o = {.label = "TEST", .kind = "ntrip", .state = "retry"};
+    const st_pipeline_status p = {.id = "A", .has_active_input = true, .inputs = &in, .n_inputs = 1,
+                                  .outputs = &o, .n_outputs = 1};
+    const struct {
+        const char *state, *kind, *level, *why;
+        uint64_t sessions;
+    } cas[] = {
+        {"retry", "ntrip", "warn", "A : TEST pas encore relié", 0},
+        {"retry", "ntrip", "warn", "A : liaison interrompue avec TEST. Vérifiez le réseau et le serveur.", 1},
+        {"connecting", "ntrip", "warn", "A : liaison interrompue avec TEST. Vérifiez le réseau et le serveur.", 2},
+        {"auth_refused", "ntrip", "error", "A : mot de passe refusé par TEST", 1},
+        {"connected", "ntrip", "ok", "tout fonctionne", 2},
+        {"disabled", "ntrip", "ok", "tout fonctionne", 1},
+        {"retry", "serial", "warn", "A : TEST pas encore relié", 1},
+    };
+    for (size_t i = 0; i < sizeof cas / sizeof cas[0]; i++) {
+        o.state = cas[i].state;
+        o.kind = cas[i].kind;
+        o.sessions = cas[i].sessions;
+        st_health h = {0};
+        CHECK(cas[i].why, st_overall_health(&p, 1, 1000, &h) && strcmp(h.level, cas[i].level) == 0 &&
+                              strcmp(h.why, cas[i].why) == 0);
+        free(h.why);
+    }
+}
+
 void run_c_specific(void)
 {
+    c_rupture_ntrip();
     c_rtcm_sortie();
     c_secours();
     c_octets_nuls();

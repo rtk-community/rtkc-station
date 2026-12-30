@@ -4,6 +4,7 @@
 ## À venir
 
 - Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub. La Station respecte le « Niveau envoyé » que vous avez réglé : un message d’information, le cas ordinaire au hub, s’affiche toujours sur la page, mais ne part que si vous avez choisi « Tout ».
+- Après une coupure, la Station indique quelle liaison est interrompue et conseille de vérifier le réseau et le serveur. Elle distingue cette coupure de la première connexion.
 - Un message moins grave ne remplace plus un message plus grave qui attend d’être envoyé.
 - Avant d’appliquer une position proposée par le hub, la Station refuse deux repères différents, si le hub indique le sien. Si l’un des repères manque ou n’est pas clair, la page montre ce qui est connu et demande de vérifier. Un petit écart mesuré entre stations voisines (30 cm au plus) reste sans question quand un repère manque. Les noms équivalents d’un même repère sont reconnus, par exemple « ITRF2020 (IGS20) » ou « RGF93 v2b (ETRF2000) ».
 - Dans État → Position, une correction refusée dit pourquoi, aussi en anglais. Si le repère est devenu incertain entre-temps, la page demande de le vérifier au lieu de refuser. Quand une correction mesurée avec les stations voisines ne peut pas être appliquée, la page en donne la raison.
