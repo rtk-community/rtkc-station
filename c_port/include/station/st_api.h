@@ -35,8 +35,8 @@ typedef struct st_shared st_shared;
  * reste utilisable par les tâches qui finissent, jusqu'à st_api_free. */
 void st_api_close(st_api *a);
 void st_api_free(st_api *a);
-/* Une demande de la page est-elle encore retenue par un disque qui ne répond plus ? Attend une seconde au plus. Vrai :
- * st_api_free attendrait sans fin. */
+/* Une demande de la page est-elle encore retenue par un disque qui ne répond plus ? Attend une seconde, et
+ * jusqu'à 20 s un calcul qui avance encore. Vrai : st_api_free attendrait trop, ou sans fin. */
 bool st_api_bloquee(const st_api *a);
 /* État de la surveillance tenu par l'API (pour l'agent SNMP). */
 typedef struct st_mon_state st_mon_state;
