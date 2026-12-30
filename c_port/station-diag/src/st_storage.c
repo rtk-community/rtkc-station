@@ -28,16 +28,6 @@
 #include "../../station/src/st_util.h"
 
 /* `read(path)` : contenu UTF-8 taillé (`trim`), "" sinon. Possédé. */
-static char *rd_path(const char *path)
-{
-    char *s = sd_read_utf8(path, 64u << 20, nullptr);
-    if (!s) return st_strdup("");
-    ge_sv t = ge_sv_trim(ge_sv_cstr(s));
-    char *r = st_strndup(t.p, t.n);
-    free(s);
-    return r;
-}
-
 static char *rd(const char *dir, const char *rel)
 {
     ge_ds p = {0};
@@ -376,7 +366,12 @@ sj *st_storage_collect(const char *sys, const char *mounts, const char *root, co
     ge_ds bd = {0};
     sd_join(&bd, sys, "block");
     DIR *dir = opendir(bd.s);
-    if (!dir) {
+    /* Même une Station sans disque externe voit le montage de sa racine. Sans table,
+     * le diagnostic ne peut pas qualifier les disques de « non montés ». */
+    char *text = dir ? sd_read_utf8(mounts, 64u << 20, nullptr) : nullptr;
+    if (!text || !ge_sv_trim(ge_sv_cstr(text)).n) {
+        if (dir) closedir(dir);
+        free(text);
         ge_ds_free(&bd);
         return unavailable();
     }
@@ -465,8 +460,6 @@ sj *st_storage_collect(const char *sys, const char *mounts, const char *root, co
     /* Montages */
     mounted_t *mnt = nullptr;
     size_t nm = 0;
-    char *text = rd_path(mounts);
-    if (!text) ok = false;
     if (ok) {
         ge_lines it;
         ge_lines_init(&it, text, strlen(text));

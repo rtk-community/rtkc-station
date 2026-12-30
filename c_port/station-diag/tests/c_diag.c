@@ -13,6 +13,7 @@
 #include "station/st_backup.h"
 #include "station/st_diag.h"
 #include "station/st_pilier.h"
+#include "station/st_storage.h"
 #include "station/st_system.h"
 #include "../src/sd_diag_int.h"
 #include "../src/sd_util.h"
@@ -37,6 +38,71 @@ static void c_pilier(void)
     st_pilier_task_free(t);
     C_CHECK(st_pilier_window_of("1") == 10000 && st_pilier_window_of(nullptr) == 600000, "pilier : fenêtre");
     st_pilier_free(p);
+}
+
+static bool ecrire_fichier(const char *chemin, const char *texte)
+{
+    FILE *f = fopen(chemin, "w");
+    if (!f) return false;
+    bool ok = fputs(texte, f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+
+/* Sans la table des montages on ne peut pas conclure qu'un disque est à monter. */
+static void c_montages(void)
+{
+    char d[] = "/tmp/c-diag-montages-XXXXXX";
+    if (!mkdtemp(d)) {
+        C_CHECK(false, "montages : dossier temporaire");
+        return;
+    }
+    char bloc[128], disque[128], dev[128], taille[128], mi[128];
+    snprintf(bloc, sizeof bloc, "%s/block", d);
+    snprintf(disque, sizeof disque, "%s/block/sda", d);
+    snprintf(dev, sizeof dev, "%s/block/sda/dev", d);
+    snprintf(taille, sizeof taille, "%s/block/sda/size", d);
+    snprintf(mi, sizeof mi, "%s/mountinfo", d);
+    C_CHECK(sd_create_dir_all(disque) == 0 && ecrire_fichier(dev, "8:0\n") && ecrire_fichier(taille, "2048\n"),
+            "montages : faux disque");
+    static const struct {
+        const char *table;
+        bool disponible, non_monte;
+    } cas[] = {
+        {nullptr, false, false},
+        {"", false, false},
+        {"1 0 8:0 / / rw - ext4 /dev/sda rw\n", true, false},
+        {"1 0 0:42 / / rw - tmpfs tmpfs rw\n", true, true},
+    };
+    for (size_t i = 0; i < sizeof cas / sizeof cas[0]; i++) {
+        if (cas[i].table) C_CHECK(ecrire_fichier(mi, cas[i].table), "montages : écriture de mountinfo");
+        sj *inv = st_storage_collect(d, mi, d, nullptr, 0);
+        bool disponible;
+        C_CHECK(sj_as_bool(sj_get(inv, "available"), &disponible) && disponible == cas[i].disponible,
+                "montages : disponibilité de l'inventaire");
+        if (!cas[i].disponible) {
+            const char *raison;
+            size_t n;
+            C_CHECK(sj_as_str(sj_get(inv, "reason"), &raison, &n) && !strcmp(raison, "inventory_unavailable"),
+                    "montages : raison de l'indisponibilité");
+        }
+        st_dg_check *checks = nullptr;
+        sj *disques = nullptr;
+        size_t nc = 0;
+        C_CHECK(st_dg_storage_checks(inv, nullptr, 0, nullptr, 0, nullptr, 0, d, nullptr, 0, &checks, &nc, &disques),
+                "montages : diagnostic");
+        bool alerte = false;
+        for (size_t j = 0; j < nc; j++) alerte |= !strcmp(checks[j].key, "disk_unmounted");
+        C_CHECK(alerte == cas[i].non_monte, "montages : alerte seulement si le disque est réellement non monté");
+        st_dg_checks_free(checks, nc);
+        sj_free(disques);
+        sj_free(inv);
+    }
+    unlink(mi);
+    unlink(taille);
+    unlink(dev);
+    rmdir(disque);
+    rmdir(bloc);
+    rmdir(d);
 }
 
 static void c_system(void)
@@ -315,6 +381,7 @@ void run_c_specific(void)
     c_bk_purge();
     c_backup_now();
     c_pilier();
+    c_montages();
     c_system();
     c_agents_ecarts();
     c_agents_place();
