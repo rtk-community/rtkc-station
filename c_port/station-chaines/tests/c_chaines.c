@@ -899,8 +899,38 @@ static void c_table(void)
     CHECK("POST, succès", response(ST_NTRIP_SOURCE_V2, "HTTP/1.1 200 OK\r\n\r\n", true));
 }
 
+/* Le secours sert toujours. Le principal a retrouvé la priorité, mais la fin
+ * de l'époque du secours tarde. À l'échéance, le principal peut être muet. */
+static void c_bascule_attente(bool principal_vivant)
+{
+    st_selector s;
+    if (!st_selector_init(&s, 2, 2000)) {
+        c_fail("bascule différée", "initialisation du sélecteur");
+        return;
+    }
+    bool bascule;
+    (void)st_selector_on_frame(&s, 1, 1077, true, 1000, &bascule);
+    (void)st_selector_on_frame(&s, 0, 1077, false, 1100, &bascule);
+    (void)st_selector_on_frame(&s, 0, 1077, false, 2200, &bascule);
+    (void)st_selector_on_frame(&s, 1, 1077, false, 2500, &bascule);
+    (void)st_selector_on_frame(&s, 0, 1077, false, 3100, &bascule);
+    (void)st_selector_on_frame(&s, 0, 1077, false, principal_vivant ? 4200 : 4000, &bascule);
+    (void)st_selector_on_frame(&s, 1, 1077, false, 4700, &bascule);
+    CHECK("retour au principal en attente", s.has_active && s.active == 1 && s.has_pending && s.pending == 0 &&
+                                             s.pending_since == 3100);
+    bascule = st_selector_on_tick(&s, 6101);
+    if (principal_vivant)
+        CHECK("retour au principal toujours vivant", bascule && s.has_active && s.active == 0);
+    else
+        CHECK("secours gardé si le principal s'est tu", !bascule && s.has_active && s.active == 1);
+    CHECK("attente terminée à son échéance", !s.has_pending);
+    st_selector_free(&s);
+}
+
 void run_c_specific(void)
 {
+    c_bascule_attente(false);
+    c_bascule_attente(true);
     c_rtcm_sortie();
     c_secours();
     c_octets_nuls();
