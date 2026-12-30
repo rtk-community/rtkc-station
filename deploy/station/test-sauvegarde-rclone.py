@@ -241,8 +241,12 @@ def cas_cle_usb():
     Path(CONFIG).write_text(t.replace("[backup]\n", f'[backup]\ndir = "{dossier}"\n'), encoding="utf-8")
     r = sauvegarder()
     assert r["ok"] is False and "Read-only file system" in r["error"] and arrivees() == [], (r, arrivees())
+    # La clé seule, sans le dossier : c'est la première commande du guide qui doit le créer.
+    shutil.rmtree(dossier)
     p = taper(bloc("4.", "ReadWritePaths"))
     assert p.returncode == 0, p.stderr
+    d = os.stat(dossier)
+    assert (d.st_uid, d.st_mode & 0o777) == (pwd.getpwnam("rtkc").pw_uid, 0o700), (d.st_uid, oct(d.st_mode))
     r = sauvegarder()
     envoyee(r)
     assert r["local"] is True and r["file"] in os.listdir(dossier), r
