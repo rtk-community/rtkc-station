@@ -215,9 +215,47 @@ static bool pas(st_dg_track *t, bool mono_connue, int64_t mur, int64_t mono, int
     return mono_connue ? st_dg_track_observe_mono(t, &p, mur, mono) : st_dg_track_observe(t, &p, mur);
 }
 
+static bool c_age_recepteur(int64_t saut, int64_t age, bool mono_pas, bool mono_trame,
+                            const char *niveau, const char *texte)
+{
+    const int64_t mur = 1797600000000, mono = 100000;
+    st_input_status in = {.label = "tcp://127.0.0.1:1", .state = "receiving", .bytes = 100, .frames = 2,
+                          .has_last_frame_ms = true, .last_frame_ms = mur - age,
+                          .has_last_frame_mono = mono_trame, .last_frame_mono_ms = mono - age};
+    st_pipeline_status p = {.id = "toit", .has_active_input = true, .inputs = &in, .n_inputs = 1};
+    st_dg_track *t = st_dg_track_new();
+    st_dg_check *c = nullptr;
+    size_t n = 0;
+    bool ok = t && (mono_pas ? st_dg_track_observe_mono(t, &p, mur + saut, mono)
+                             : st_dg_track_observe(t, &p, mur + saut)) &&
+              st_dg_rx_evaluate(&p, t, mur + saut, nullptr, nullptr, nullptr, 0, nullptr, 0, &c, &n) &&
+              n && !strcmp(c[0].key, "donnees") && !strcmp(c[0].level, niveau) && strstr(c[0].detail, texte);
+    st_dg_checks_free(c, n);
+    st_dg_track_free(t);
+    return ok;
+}
+
 static void c_saut_horloge(void)
 {
     const int64_t W = 1797600000000, M = 100000, J = 4140000;
+    C_CHECK(c_age_recepteur(J, 500, true, true, "ok", "il y a 0 s"), "heure avancée, flux continu");
+    C_CHECK(c_age_recepteur(-J, 1250, true, true, "ok", "il y a 1 s"), "heure reculée, âge positif");
+    C_CHECK(c_age_recepteur(J, 30999, true, true, "ok", "il y a 30 s"), "seuil de silence strict");
+    C_CHECK(c_age_recepteur(-J, 31000, true, true, "critical", "muet depuis 31 s"), "vrai silence malgré le recul");
+    C_CHECK(c_age_recepteur(-J, -1500, true, true, "ok", "il y a 0 s"), "trame reçue pendant le bilan");
+    C_CHECK(c_age_recepteur(J, 500, false, true, "critical", "muet depuis 4140 s"), "pas sans horloge monotone");
+    C_CHECK(c_age_recepteur(J, 500, true, false, "critical", "muet depuis 4140 s"), "trame sans horloge monotone");
+    st_input_status in = {.has_last_frame_ms = true, .last_frame_ms = W - 1250,
+                          .has_last_frame_mono = true, .last_frame_mono_ms = M - 1250};
+    C_CHECK(sd_age_trame_ms(&in, W - J, M) == 1250 && sd_age_trame_ms(&in, W + J, M) == 1250,
+            "agents : âge en millisecondes conservé dans les deux sens");
+    int64_t dernier = M;
+    C_CHECK(!sd_bilan_du(M + 29999, false, &dernier) && dernier == M &&
+                sd_bilan_du(M + 30000, false, &dernier) && dernier == M + 30000,
+            "bilan périodique après 30 s monotones");
+    C_CHECK(sd_bilan_du(M + 31000, true, &dernier) && !sd_bilan_du(M + 60000, false, &dernier) &&
+                sd_bilan_du(M + 61000, false, &dernier),
+            "bilan demandé tout de suite puis reprise de la cadence");
     const char *txt = "";
     for (int mono = 0; mono < 2; mono++) {
         /* Flux continu (une trame par seconde) ; l'heure saute entre la dernière trame et le pas. */

@@ -586,7 +586,7 @@ struct st_dg_task {
     pthread_t th;
     bool busy, joined, inited;
     job *j;
-    int64_t last_wall, last_mono, last_eval, last_save, eval_now;
+    int64_t last_wall, last_mono, last_eval_mono, last_save, eval_now;
 };
 
 static void job_free(job *j)
@@ -1311,6 +1311,14 @@ static void done_cb(evutil_socket_t fd, short what, void *arg)
     }
 }
 
+/* Un recul de l'heure ne doit pas geler le bilan jusqu'au retour de l'ancienne date. */
+bool sd_bilan_du(int64_t mono, bool force, int64_t *dernier_mono)
+{
+    if (!force && wsub(mono, *dernier_mono) < EVAL_EVERY_MS) return false;
+    *dernier_mono = mono;
+    return true;
+}
+
 static void tick(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
@@ -1343,9 +1351,8 @@ static void tick(evutil_socket_t fd, short what, void *arg)
     /* Bilan demandé depuis la page (« Relancer le bilan », st_diag_request) : tout de suite, essais
      * de connexion compris. */
     bool force = DG_DEMANDE.asked;
-    if (!force && wsub(now, t->last_eval) < EVAL_EVERY_MS) return;
+    if (!sd_bilan_du(mono, force, &t->last_eval_mono)) return;
     DG_DEMANDE.asked = false;
-    t->last_eval = now;
     t->eval_now = now;
     if (!start_job(t, force || wsub(now, S.probes_at) >= PROBE_EVERY_MS))
         st_log("warn", "station_core::diag", "diagnostic : bilan non lancé");
@@ -1386,7 +1393,7 @@ st_dg_task *st_diag_start(struct event_base *base, const st_config *cfg, const c
     }
     /* démarrages, puis premier pas tout de suite (premier tic d'`interval`) : le bilan suit */
     t->eval_now = t->last_wall;
-    t->last_eval = t->last_wall;
+    t->last_eval_mono = t->last_mono;
     size_t np = 0;
     const st_pipeline_status *pp = st_shared_pipelines(shared, &np);
     for (size_t i = 0; i < np; i++) {

@@ -10,6 +10,7 @@
 #include "station/st_agents.h"
 #include "station/st_backup.h"
 #include "station/st_diag_run.h"
+#include "station/st_horloge.h"
 #include "station/st_monitor_run.h"
 #include "station/st_shared.h"
 #include "station/st_pilier.h"
@@ -17,6 +18,7 @@
 #include "station/st_settings.h"
 #include "station/st_reports.h"
 #include "station/st_system.h"
+#include "sd_diag_int.h"
 #include "sd_util.h"
 #include "../../station/src/st_util.h"
 
@@ -495,6 +497,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
     }
     size_t np = 0;
     const st_pipeline_status *pp = s->shared ? st_shared_pipelines(s->shared, &np) : nullptr;
+    int64_t mono = st_mono_ms();
     st_ag_chain *cs = np ? keep(k, calloc(np, sizeof *cs)) : nullptr;
     for (size_t i = 0; k->ok && i < np; i++) {
         const st_pipeline_status *p = &pp[i];
@@ -524,7 +527,7 @@ static bool ag_collect(void *ctx, int64_t now, st_ag_obs *o, void **scratch)
         if (s->pilier) c->ecart = st_pilier_ecart(s->pilier, p->id, now, c->ecart_enu, &c->ecart_ref);
         if (inp && inp->has_last_frame_ms) {
             c->has_age = true;
-            c->last_frame_age_s = (double)(now - inp->last_frame_ms) / 1000.0;
+            c->last_frame_age_s = (double)sd_age_trame_ms(inp, now, mono) / 1000.0;
         } else if (m && m->last_frame_age_s.has) {
             c->has_age = true;
             c->last_frame_age_s = (double)m->last_frame_age_s.v;

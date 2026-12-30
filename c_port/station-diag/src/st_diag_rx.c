@@ -49,8 +49,7 @@ struct st_dg_track {
     size_t nwin, capwin;
     bool has_conn;
     uint64_t connections;
-    bool has_last;
-    int64_t last_frame_ms;
+    int64_t observe_mur, observe_mono;
     bool has_silent, has_silent_mono;
     int64_t silent_since, silent_since_mono;
     bool has_recv;
@@ -73,7 +72,10 @@ struct st_dg_track {
 st_dg_track *st_dg_track_new(void)
 {
     st_dg_track *t = calloc(1, sizeof *t);
-    if (t) t->ok = true;
+    if (t) {
+        t->ok = true;
+        t->observe_mono = INT64_MIN;
+    }
     return t;
 }
 
@@ -152,6 +154,15 @@ static const st_input_status *active_input(const st_pipeline_status *p)
     return p->n_inputs ? &p->inputs[0] : nullptr;
 }
 
+int64_t sd_age_trame_ms(const st_input_status *inp, int64_t now, int64_t mono)
+{
+    if (!inp->has_last_frame_ms) return 0;
+    bool use_mono = mono != INT64_MIN && inp->has_last_frame_mono;
+    int64_t age = st_horloge_duree_ms(inp->last_frame_ms, now, use_mono, inp->last_frame_mono_ms, mono);
+    /* Une trame peut arriver pendant les sondes du bilan, après le relevé des deux horloges. */
+    return use_mono && age < 0 ? 0 : age;
+}
+
 bool st_dg_track_observe(st_dg_track *t, const st_pipeline_status *p, int64_t now)
 {
     return st_dg_track_observe_mono(t, p, now, INT64_MIN);
@@ -159,6 +170,8 @@ bool st_dg_track_observe(st_dg_track *t, const st_pipeline_status *p, int64_t no
 
 bool st_dg_track_observe_mono(st_dg_track *t, const st_pipeline_status *p, int64_t now, int64_t mono)
 {
+    t->observe_mur = now;
+    t->observe_mono = mono;
     const st_input_status *inp = active_input(p);
     if (!inp) return t->ok;
     if (t->has_conn && inp->connections > t->connections)
@@ -172,7 +185,7 @@ bool st_dg_track_observe_mono(st_dg_track *t, const st_pipeline_status *p, int64
     /* C seulement : âge et trou mesurés sur l'horloge monotone quand elle est connue (un saut de
      * l'heure murale, heure remise à l'heure après une coupure de courant, n'est pas un trou). */
     bool use_mono = mono != INT64_MIN && inp->has_last_frame_mono;
-    int64_t age = has_age ? st_horloge_duree_ms(inp->last_frame_ms, now, use_mono, inp->last_frame_mono_ms, mono) : 0;
+    int64_t age = sd_age_trame_ms(inp, now, mono);
     if (has_age && age >= GAP_MS) {
         if (!t->has_silent) {
             t->has_silent = true;
@@ -191,8 +204,6 @@ bool st_dg_track_observe_mono(st_dg_track *t, const st_pipeline_status *p, int64
                                          1000)));
         }
     }
-    t->has_last = inp->has_last_frame_ms;
-    t->last_frame_ms = inp->last_frame_ms;
     if (!strcmp(inp->state, "receiving") && has_age && age < GAP_MS) {
         if (!t->has_recv) {
             t->has_recv = true;
@@ -611,7 +622,9 @@ bool st_dg_rx_evaluate(const st_pipeline_status *p, st_dg_track *t, int64_t now,
         T(st_dg_check_add(&c, "Réglages : vitesse du port (essayer 115 200, 460 800, 921 600 bauds)"));
         T(st_dg_check_add(&c, "Récepteur › Écouter : le format détecté s'affiche"));
     } else {
-        int64_t age = inp->has_last_frame_ms ? wsub(now, inp->last_frame_ms) / 1000 : 0;
+        /* Le bilan porte sur le pas observé. Ne jamais réutiliser sa borne pour un autre instant. */
+        int64_t mono = t->observe_mur == now ? t->observe_mono : INT64_MIN;
+        int64_t age = sd_age_trame_ms(inp, now, mono) / 1000;
         if (age > 30) {
             c.level = "critical";
             st_dg_set(&c.detail, sd_fmt("récepteur muet depuis %I s", (long long)age));
