@@ -349,7 +349,7 @@ async function verifier(nav, lg, largeur) {
     assert.equal(await entrer.innerText(), fr ? "Se connecter pour demander une moyenne au hub" : "Sign in to ask the hub for an average");
     await verifierVue();
     // « Voir la demande » ouvre le bon volet et y mène, sans autre geste.
-    const demande = principal.locator("#demande-r1"), fenetre = p.locator(".voile [role=dialog]");
+    const demande = principal.locator("#demande-r1"), voletDemande = p.locator(".voile [role=dialog]");
     const voirLa = async () => {
       await voirDemande.click();
       vue = "etat-position.html#demande-r1";
@@ -359,15 +359,15 @@ async function verifier(nav, lg, largeur) {
         const c = x.getBoundingClientRect();
         return x.querySelector("details").open && c.top >= 0 && c.top < innerHeight;
       }), true, "volet ouvert et visible");
-      assert.equal(await fenetre.count(), 0);
+      assert.equal(await voletDemande.count(), 0);
       await verifierVue();
     };
     await voirLa();
     assert.match(await demande.innerText(), fr ? /affiché une fois connecté/ : /shown once signed in/);
     await p.goto(origine + "/vigie/etat-position.html#moyenne-r1");
     await p.reload();
-    await fenetre.waitFor();
-    assert.equal(await fenetre.locator('a[href="connexion.html?retour=etat-position.html%23moyenne-r1"]').count(), 1, "lien de connexion");
+    await voletDemande.waitFor();
+    assert.equal(await voletDemande.locator('a[href="connexion.html?retour=etat-position.html%23moyenne-r1"]').count(), 1, "lien de connexion");
     s.position.precise = true;
     lien.request.refusal_reason = "Mât à vérifier d’abord";
     await ouvrir("accueil.html");
@@ -377,16 +377,16 @@ async function verifier(nav, lg, largeur) {
     await ouvrir("accueil.html");
     await versHub.click();
     vue = "etat-position.html#moyenne-r1";
-    await fenetre.waitFor();
-    assert.equal(await fenetre.locator("#moy-motif").inputValue(), "other");
-    assert.match(await fenetre.innerText(), fr ? /pour calculer la position de l'antenne/ : /to compute the position of the antenna/);
-    assert.doesNotMatch(await fenetre.locator("p").allInnerTexts().then(x => x.join(" ")), /déplacée|moved/);
+    await voletDemande.waitFor();
+    assert.equal(await voletDemande.locator("#moy-motif").inputValue(), "other");
+    assert.match(await voletDemande.innerText(), fr ? /pour calculer la position de l'antenne/ : /to compute the position of the antenna/);
+    assert.doesNotMatch(await voletDemande.locator("p").allInnerTexts().then(x => x.join(" ")), /déplacée|moved/);
     await verifierVue();
     s.position.pipelines[0].declared = true;
     await p.reload();
-    await fenetre.waitFor();
-    assert.equal(await fenetre.locator("#moy-motif").inputValue(), "antenna_moved");
-    assert.match(await fenetre.innerText(), fr ? /modifiée ou déplacée/ : /changed or moved/);
+    await voletDemande.waitFor();
+    assert.equal(await voletDemande.locator("#moy-motif").inputValue(), "antenna_moved");
+    assert.match(await voletDemande.innerText(), fr ? /modifiée ou déplacée/ : /changed or moved/);
     s.position.pipelines[0].declared = false;
     await ouvrir("accueil.html");
     delete s.etat.hubs;
