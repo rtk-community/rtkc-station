@@ -110,6 +110,8 @@ keep_days=90
             choix = api_json('vigie/settings',{'enregistrements_plein':'pause'},session)[0]
             exiger(choix.get('place_temporary') and choix['enregistrements_plein']=='pause'
                    and choix.get('place_saved')=='effacer','mise en pause en mémoire, effacement gardé')
+            attendre('enregistrements en pause', lambda: api_json('vigie',entete=session)[0]
+                     .get('place',{}).get('etat')=='pause',60)
             page('reprend',passe)
             arreter(p)
             p = lancer()
