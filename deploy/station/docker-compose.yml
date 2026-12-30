@@ -1,7 +1,8 @@
 # Station de RTK Community — exemple de déploiement sur la machine de la base (Raspberry Pi ou autre).
 #   1. sans config/station.toml, la Station crée sa configuration et ouvre l'Accueil
-#      (http://<machine>:8080, sans mot de passe sur le réseau local) ; préparer le
-#      dossier : mkdir -p config && sudo chown 10002 config ;
+#      (http://<machine>:8080) ; préparer le dossier :
+#      mkdir -p config && sudo chown 10002 config ; choisir ensuite le mot de passe de la page :
+#      docker compose exec station rtkc-station --reset-password, puis docker compose restart ;
 #      sinon : copier station.example.toml en config/station.toml et l'adapter ;
 #   2. mettre le mot de passe de la source dans config/secrets/source (chmod 600) ;
 #   3. docker compose up -d

@@ -225,6 +225,8 @@ class Station:
                          ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
             (self.dir / nom).mkdir(parents=True, exist_ok=True)
             self.env[cle] = str(self.dir / nom)
+        # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+        self.env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
         self.cmd = (['valgrind', '--error-exitcode=99', '--leak-check=full', '--errors-for-leak-kinds=definite',
                      f'--suppressions={ICI}/banc/valgrind.supp', '-q'] if valgrind else []) + [binaire, '--config', str(self.dir / 'station.toml')]
         self.codes = []
@@ -316,7 +318,10 @@ def main():
     hub = FauxHub()
     st = Station(os.path.abspath(o.station), os.path.abspath(o.faux_recepteur), hub, o.valgrind)
     try:
+        # Ses secrets existent déjà : le premier mot de passe demande d'en retaper un.
         s, _, _ = requete(st.url + '/api/login/setup', 'POST', json.dumps({'password': MOT_DE_PASSE}).encode())
+        ok(s == 403, 'mot de passe d\'essai refusé sans secret retapé')
+        s, _, _ = requete(st.url + '/api/login/setup', 'POST', json.dumps({'password': MOT_DE_PASSE, 'proof': 'essai-ntrip'}).encode())
         ok(s == 200, 'mot de passe d\'essai choisi')
         # La Station a lu le hub : contrôle de position et conseils dans /api/status.
         ok(attendre(lambda: any(((h.get('resources') or {}).get('stream_advice') or {}).get('body', {}).get('findings')

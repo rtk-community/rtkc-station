@@ -211,6 +211,8 @@ metadata = false
 def lancer(binaire, dossier, port, prefixe):
     env = dict(os.environ)
     env['RUST_LOG'] = 'warn'
+    # Les visiteurs du banc, sur 127.0.0.1, tiennent lieu d'appareils du réseau local.
+    env['STATION_LOCAL_NETWORKS'] = '127.0.0.0/8'
     env['ST_HORLOGE_ETAT'] = 'synchro'  # horloge fiable pour les échanges TLS signés du banc
     log = open(os.path.join(dossier, 'station.log'), 'w')
     p = subprocess.Popen(prefixe + [binaire, '--config', os.path.join(dossier, 'station.toml')], env=env, stdout=log,
@@ -298,7 +300,7 @@ class Station:
             c.close()
 
     def connexion(self):
-        st, _, b = self.http('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}')
+        st, _, b = self.http('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc","proof":"motdepasse"}')
         if st != 200:
             raise SystemExit(f'connexion refusée : {st} {b[:200]}')
 
@@ -1118,7 +1120,9 @@ def main():
         ('POST', '/api/advice/apply', json.dumps({'finding': 'glo', 'patch': {'op': 'glonass_biases', 'value': 'aligned'}}).encode())],
         tls=True)
     # ---- /api/correction/apply
-    corr = lambda d=(0.1, 0.0, 0.0), **k: json.dumps(dict({'delta_enu_m': list(d)}, **k)).encode()
+    # Le faux hub n'indique ni repère ni origine de l'écart : l'utilisateur confirme (la Station Rust ignore
+    # ce champ). Les refus sans confirmation : station/controle/contrat-hub.py.
+    corr = lambda d=(0.1, 0.0, 0.0), **k: json.dumps(dict({'delta_enu_m': list(d), 'frame_checked': True}, **k)).encode()
     scenario('correction', HUB_HTTP, {'GET /api/v1/station/position-check': [pc()],
                                       'POST /api/v1/station/reference-change': [jrep(202, ACK)]},
              [('POST', '/api/correction/apply', corr(comment='  essai du banc  ')),

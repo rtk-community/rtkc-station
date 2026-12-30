@@ -21,6 +21,7 @@ assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
       '/api/status': { pipelines, hub: { state: 'ok' } }, '/api/vigie': { pipelines, max_receivers: 4 },
       '/api/vigie/rtcm': { known: true, outputs: pipelines.map(c => ({ chain: c.id, index: 1, mountpoint: c.outputs[1].mountpoint, types: [] })) },
       '/api/login': { configured: true, logged_in: true },
+      '/api/system': { storage: { available: true, disks: [], placements: [], migration_available: true } }, // contrôleur installé
       '/api/settings': { pipelines, station: {}, copies: [{ name: 'station.toml.sauvegarde-1', size: 20 }] },
       '/api/settings/copy-diff': { lines: [{ k: '+', l: 'essai-copie' }] },
       '/api/backup': { report: { backups: [{ ok: true, file: 'archive.age' }] } },

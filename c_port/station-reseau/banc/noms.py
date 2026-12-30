@@ -228,7 +228,9 @@ class Station:
             os.chmod(f.name, 0o600)
         shutil.copy(os.path.join(racine, 'ac.pem'), self.dir)
         self.log = open(os.path.join(self.dir, 'station.log'), 'w')
-        self.p = subprocess.Popen([CBIN, '--config', os.path.join(self.dir, 'station.toml')], stdout=self.log,
+        # Le visiteur du banc, sur 127.0.0.1, tient lieu d'un appareil du réseau local.
+        self.p = subprocess.Popen([CBIN, '--config', os.path.join(self.dir, 'station.toml')],
+                                  env={**os.environ, 'STATION_LOCAL_NETWORKS': '127.0.0.0/8'}, stdout=self.log,
                                   stderr=self.log, cwd=self.dir)
         for _ in range(600):
             if self.p.poll() is not None:
@@ -245,8 +247,9 @@ class Station:
         self.cookie = None
         t = time.monotonic()
         controle(f'{nom} : démarrage sans attendre les noms', t - debut < TROU_MAX, f'{t - debut:.1f} s')
-        try:
-            self.cookie = demande(port, 'POST', '/api/login/setup', b'{"password":"motdepasse-long"}')[1].split(';')[0]
+        try:    # ses secrets existent déjà : le premier mot de passe demande d'en retaper un
+            self.cookie = demande(port, 'POST', '/api/login/setup',
+                                  b'{"password":"motdepasse-long","proof":"secret-du-banc"}')[1].split(';')[0]
         except OSError:
             pass
         controle(f'{nom} : mot de passe créé', self.cookie is not None, f'{time.monotonic() - t:.1f} s')

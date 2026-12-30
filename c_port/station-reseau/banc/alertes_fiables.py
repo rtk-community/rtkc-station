@@ -283,7 +283,9 @@ def adresses():
             controle('adresses, échec des deux envois', attendre(lambda: etat()['failed'] == 1, 15))
             v = etat()
             controle('adresses, destinations conservées dans les réglages',
-                     (v['channels']['ntfy'], v['channels']['webhook']) == (ntfy, webhook))
+                     v['channels']['ntfy_masked'] and v['channels']['webhook_masked'] and
+                     all(x in open(os.path.join(s.dir, 'station.toml'), encoding='utf-8').read() for x in (ntfy, webhook)))
+            controle('adresses, masquées sans session', ntfy not in json.dumps(v) and webhook not in json.dumps(v))
             cause = 'error sending request: client error (Connect): tcp connect error: Connection refused (os error 111)'
             erreurs = [f'{canal}: {cause}' for canal in ('ntfy', 'webhook')]
             controle('adresses, cause exacte dans le dernier échec', v['last_error'] == ' ; '.join(erreurs))
@@ -414,7 +416,10 @@ def motdepasse():
     rx, w, m = Recepteur(), Canal(), Smtp()
     s = Station('motdepasse', rx, f'webhook = "http://127.0.0.1:{w.port}/x"\nemail_to = "a@b.fr"\n'
                 f'email_smtp = "smtp://127.0.0.1:{m.port}"\nemail_from = "s@b.fr"')
-    s.requete('POST', '/api/login/setup', {'password': 'motdepasse-long'})
+    st, _, _ = s.requete('POST', '/api/login/setup', {'password': 'motdepasse-long'})
+    controle('mot de passe : adresse du webhook à retaper', st == 403, str(st))
+    st, _, _ = s.requete('POST', '/api/login/setup', {'password': 'motdepasse-long', 'proof': f'http://127.0.0.1:{w.port}/x'})
+    controle('mot de passe : choisi', st == 200, str(st))
     s.requete('POST', '/api/login/forgot', {})
     jeton = lambda: [x for x in (re.search(r'reinitialiser=([0-9a-f]+)', c) for c in m.recu) if x]
     controle('mot de passe : lien reçu', attendre(lambda: bool(jeton()), 20), str(m.recu))

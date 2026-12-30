@@ -64,6 +64,7 @@ des mesures, elle conserve ses réglages. Sinon, vérifiez d’abord si le réce
 utilise une position fixe. Le réglage automatique peut la remplacer, notamment sur
 les UM980, UM982 et mosaic. Pour la conserver, utilisez **Système › Entretien**.
 Si vous souhaitez remplacer les réglages, cliquez sur **Régler le récepteur**.
+La page demande alors le mot de passe, ou propose de le choisir s’il n’existe pas encore.
 Gardez l’Accueil ouvert. Si la Station redémarre pour ajouter le récepteur,
 le réglage reprend sur cette page sans second clic.
 
@@ -107,21 +108,43 @@ Vérifiez d’abord son câble. Ce parcours a été essayé sur simulateur uniqu
 
 ### Accès à la page
 
-Utilisez un réseau local de confiance. Par défaut, les appareils qui s'y connectent
-directement peuvent modifier les réglages et télécharger la sauvegarde, y compris après
-une mise à jour. La protection de lecture explicite (`[api] user`) reste active.
+Utilisez un réseau local de confiance. Tant qu'aucun mot de passe n'est choisi, les appareils qui
+s'y connectent directement lisent les pages et font les réglages courants. La clé et
+l'envoi des mises à jour, l'entretien, le réglage et le firmware d'un récepteur, le téléchargement des
+réglages avec les mots de passe, la restauration, la remise à zéro et la liaison à un hub
+demandent toujours le mot de passe ; la page propose de le choisir la première fois. Dès qu'il
+existe, tout changement le demande, même en local ; regarder reste libre.
+La protection de lecture explicite (`[api] user`) reste active.
+Dès qu'un mot de passe existe, un visiteur qui n'est ni connecté ni en accès local libre ne lit
+que la page de connexion, `/health` et un état minimal (`/api/status`).
 Si vous arrivez du sous-réseau d’un tunnel, la Station demande une connexion,
 même si vous ouvrez son adresse locale.
-Dans **Système › Machine**, choisissez un mot de passe pour vous connecter à distance.
+Dans **Système › Machine**, choisissez un mot de passe : il permet de se connecter à distance et
+devient nécessaire pour tout changement, même en local. Regarder les pages reste libre.
+Si la Station contient déjà des mots de passe enregistrés (caster, hub, alertes…), la page demande
+d'en retaper un, au choix, avant de choisir le premier ; la commande de la machine, plus bas, reste
+toujours possible.
 Vous pouvez ensuite cocher « Demander un mot de passe aussi sur le réseau local ».
+Une Station en 1.0.0-rc.1 ou 1.0.0-rc.2 dont le mot de passe avait été choisi le demande encore
+après la mise à jour : la case est déjà cochée. Décochez-la si vous préférez l'accès local libre ;
+votre choix reste aux mises à jour suivantes. Sans mot de passe choisi, l'accès local devient libre,
+comme sur une Station neuve : choisissez-en un dans **Système › Machine**, puis cochez la case si
+vous voulez qu'il soit aussi demandé en local.
 Les identifiants SSH restent ceux de la machine.
 
 La page utilise HTTP. Gardez les sauvegardes contenant des mots de passe sur un réseau
-de confiance. Docker ou un relais silencieux peut remplacer l’adresse du visiteur
-par une adresse locale. Ce visiteur peut alors administrer la Station et télécharger
-les mots de passe, même si vous avez déjà choisi un mot de passe pour la page.
-Fermez cet accès avant une mise à jour et vérifiez que la protection locale est active
-avant de le rouvrir.
+de confiance. L'accès libre est réservé aux appareils du même réseau que la Station, vus
+directement. Une fois le mot de passe choisi, la machine elle-même et le routeur doivent se
+connecter, car un relais peut prendre leur adresse. En IPv6, le routeur n'est reconnu qu'à
+l'adresse que donnent les routes de la machine, le plus souvent `fe80::…`. Depuis un autre réseau ou en conteneur,
+la connexion est toujours nécessaire pour changer un réglage. Le premier mot de passe se
+choisit alors sur la machine : `sudo rtkc-station --reset-password`, ou dans le conteneur
+`docker exec -it <conteneur> rtkc-station --reset-password`, puis `docker restart <conteneur>`.
+
+Pour traiter un autre de vos réseaux comme le réseau local, déclarez-le dans l'environnement
+du service : `STATION_LOCAL_NETWORKS=192.168.2.0/24` (plusieurs réseaux privés séparés par des
+virgules). La Station ne reconnaît pas un relais muet placé sur un autre appareil du même
+réseau : cochez alors « Demander un mot de passe aussi sur le réseau local ».
 
 ### Docker et retour à une ancienne version
 
@@ -281,13 +304,34 @@ pendant l'écriture. `deploy/station/docker-compose.yml` (`stop_grace_period`) e
 garde son ancien délai jusqu'à ce qu'il soit recréé. Avec un autre fichier ou un `docker run` écrit à la
 main, donner ce délai soi-même.
 
+### Arrêter ou reprendre l'enregistrement
+
+L'interrupteur **Enregistrer les mesures** se trouve dans **Réglages → Récepteur → Enregistrement** et en haut de la
+page **Enregistrements**. Il y en a un par enregistrement : arrêter le RINEX n'arrête pas le RTCM brut. Ni l'arrêt ni la
+reprise ne coupent la diffusion des corrections, et la Station ne redémarre pas.
+
+- **Arrêt** : le fichier en cours est fermé, complet jusqu'à l'arrêt, et envoyé au dépôt s'il y en a un. Aucun fichier
+  n'est effacé pendant l'arrêt, même plus vieux que les jours gardés. Les envois en échec attendent la reprise ou le
+  prochain démarrage. Format, jours gardés et dépôt restent réglés, et le choix tient après un redémarrage.
+  Le fichier est d'abord fermé sur place : un dépôt qui ne répond plus ne le retient pas, son envoi suit. Tant que le
+  fichier n'est pas fermé, la page indique « Arrêt en cours ». Si l'heure de la Station n'est pas encore sûre, les
+  dernières mesures attendent, puis sont datées et publiées dès qu'elle l'est. Laisser la machine allumée jusque-là :
+  après un redémarrage de la machine, ces mesures sont gardées, mais ne peuvent plus être datées. Si la place manque,
+  les dernières mesures sont gardées, la page le dit, et le fichier est publié dès que la place revient.
+- **Reprise** : l'heure ou le jour déjà commencé se poursuit dans un nouveau fichier RINEX (`-2`). Pour le RTCM brut, la
+  suite de l'heure s'ajoute au même fichier. La règle des jours gardés s'applique de nouveau : les fichiers trop vieux
+  sont supprimés, et la page dit avant combien de jours sont concernés.
+
+Si `station.toml` a été modifié à la main sans redémarrer la Station, l'arrêt ou la reprise la redémarre pour tout
+appliquer ; la page le dit alors. Dans ce fichier, un enregistrement arrêté porte `enabled = false`.
+
 ### Fichiers enregistrés
 
 Un fichier RINEX publié n'est jamais remplacé par un autre enregistrement. Une même heure (ou un même
 jour) peut donc avoir plusieurs fichiers : `…_01H_…` puis `…_01H-2_…`, `…_01H-3_…`. Une nouvelle partie
 commence quand le numéro de station du flux change, quand l'antenne déclarée change (type, numéro de
 série, hauteur), quand une base voisine prend le relais ou le rend, ou quand la Station reprend une heure
-déjà publiée. Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
+déjà publiée (redémarrage, reprise après un arrêt). Pendant un secours par une base voisine, le fichier porte l'antenne et la position de cette
 base ; ce qu'elle ne déclare pas reste vide. Déclarer une antenne pour la première
 fois ne coupe rien : la partie en cours la prend en entier. Les noms avec `-2` ne suivent pas la
 convention de l'IGS : renommer ou assembler ces fichiers avant de les donner à un service qui l'exige.
@@ -300,6 +344,111 @@ empêché de les ranger : libérer de la place avant de redémarrer la machine. 
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
 
+**Carte presque pleine.** Les jours plus vieux que la durée de conservation sont effacés chaque jour. Si le disque
+des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
+donne deux choix :
+
+- **Mettre en pause** (choix d'origine, sur une Station neuve ou mise à jour) : aucun jour n'est
+  effacé pour faire de la place. Les enregistrements se mettent en pause quand la **réserve** est atteinte : 5 % du disque
+  du système, 1 Go au moins, 2 Go au plus (1 Go sur une carte de 16 Go, 1,6 Go sur 32 Go, 2 Go sur 64 Go). Cette place
+  reste au système, à la diffusion, aux réglages, aux journaux et aux mises à jour. Les enregistrements reprennent seuls
+  quand la place revient (un quart de plus que la réserve) ; le temps de la pause manque dans les fichiers. Un fichier
+  RINEX qui ne tient pas est remis à plus tard : ses mesures restent dans leur tampon, et il se fait seul ensuite. Sur un
+  disque réservé aux enregistrements, la réserve est de 5 %, 512 Mo au plus.
+- **Effacer les plus anciens** : quand le disque est rempli à 95 %, **ou dès qu'il reste moins d'une fois et demie la
+  réserve** (1,5 Go sur une carte de 8 ou 16 Go, 2,4 Go sur 32 Go, 3 Go à partir de 64 Go), les jours les plus anciens
+  sont effacés, même plus récents que la durée de conservation, jusqu'à repasser dessous. Sur 16 Go, cela commence donc
+  vers 91 %. La page donne le chiffre de votre disque, montre d'abord ce qui sera perdu (jours et taille) et demande une confirmation.
+
+La page montre aussi la place libre, le débit mesuré par jour et le nombre de jours que ce disque peut garder. Elle le dit
+quand la durée de conservation réglée ne tient pas : par exemple, 675 Mo par jour pendant 30 jours font 20 Go. Un
+avertissement part quand il reste 7 jours, un second à 2 jours, puis une alerte critique à la pause. Sans jour complet
+d'enregistrement, aucun nombre n'est donné.
+
+Un disque des enregistrements peut aussi se bloquer sans rendre d'erreur : il ne répond plus du tout. La diffusion, la page
+et les enregistrements des autres disques continuent. La page le dit après une dizaine de secondes, et une alerte part. Pendant ce
+temps, les mesures attendent en mémoire, 8 Mo au plus par enregistrement : un quart d'heure à plus d'une heure selon le débit.
+Au retour du disque, elles sont écrites dans l'ordre. Au-delà, les plus récentes sont perdues ; le journal donne leur nombre.
+La liste et le téléchargement des fichiers répondent que ce disque ne répond plus. Une suppression déjà demandée peut encore
+se faire à son retour.
+
+Limites connues :
+
+- cela vaut pour un disque réservé aux enregistrements. Si c'est le disque du système qui se bloque, les réglages et les
+  journaux de la Station attendent avec lui ;
+- une sauvegarde chiffrée rangée sur un disque qui ne répond plus (`dir` de `[backup]`) attend son retour, sans gêner la
+  diffusion ni la page. L'état des sauvegardes le dit au bout d'une minute ;
+- quand la Station s'arrête pendant le blocage, les mesures encore en mémoire sont perdues. Celles déjà écrites sont
+  publiées au démarrage suivant ;
+- selon la panne, Linux lui-même peut empêcher un programme bloqué de se terminer. L'arrêt ou le redémarrage du service
+  attend alors le disque, ou un redémarrage de l'appareil. Les essais bloquent les accès au disque dans le programme ; un
+  disque gelé dans le noyau n'a pas été essayé.
+
+Les sauvegardes chiffrées respectent aussi la réserve : une archive qui l'entamerait n'est pas écrite, et l'état des
+sauvegardes le dit. Le contrôle de la place avant une mise à jour du système, et le nouveau programme de lancement, sont
+posés par `install.sh` : relancez-le une fois (`sudo bash install.sh`). Une mise à jour depuis la page ne remplace que le
+programme.
+
+La diffusion continue dans tous les autres cas, et la Station redémarre normalement même avec un disque plein. Sans ce second
+choix, un seul effacement automatique existe en plus de la durée de conservation : les mesures d'un ancien démarrage
+impossibles à dater, au-delà de 512 Mio (voir ci-dessus).
+
+Avec « Effacer les plus anciens » :
+
+- Tous les enregistrements en marche du même disque comptent ensemble. Un enregistrement arrêté ou suspendu garde tous
+  ses jours. Les jours jamais envoyés au dépôt partent en dernier, et le journal les nomme. La journée en cours et la veille restent toujours, ainsi qu'un jour en cours
+  d'envoi ou de reprise.
+- L'effacement commence au plus tôt 24 heures de marche après ce choix et après l'avertissement (5 points avant le
+  seuil) : copiez avant ce que vous voulez garder.
+- Seuls les fichiers écrits par la Station s'effacent. Un jour où vous avez rangé un autre fichier, un sous-dossier ou
+  un lien reste entier, et la page le compte à part. Un enregistrement dont vous avez changé le nom de station
+  (`marker`) garde aussi ses anciens jours RINEX.
+- Si la place est prise surtout par d'autres fichiers ou par des enregistrements arrêtés, effacer les anciens jours ne suffirait pas : ils sont gardés,
+  et la page vous demande de libérer de la place. Quand la réserve est proche, seul le strict nécessaire est effacé pour
+  s'en éloigner, si cela suffit.
+- Un passage n'efface jamais plus de jours que leur taille ne le demande. Si la place ne revient pas (disque à instantanés,
+  disque réseau, fichier encore ouvert), la Station attend une heure, essaie un seul jour, puis n'efface plus rien jusqu'à un
+  nouveau choix ou un redémarrage : la page le dit, et la pause protège la réserve.
+- Deux enregistrements dans le même dossier comptent une fois. Si l'un est arrêté, rien n'y est effacé. Rien non plus
+  dans un dossier qui est un lien : la page le dit.
+- Le seuil se règle au même endroit, de 50 à 95 %.
+- Chaque enregistrement a ses propres 24 heures. S'il est suspendu puis repris, ou ajouté avec d'anciens jours, ses jours
+  sont annoncés tout de suite, mais rien n'y est effacé avant 24 heures ; d'ici là, seuls les autres donnent de la place.
+- Les 24 heures d'avertissement valent pour un choix, un seuil et un disque. Elles repartent du début si l'un des trois
+  change, même après la reprise d'un fichier de réglages (l'aperçu dit alors que ce fichier active l'effacement, et à
+  quel seuil), si le disque a été débranché, si la Station est restée arrêtée plus d'un jour ou si l'heure a sauté.
+
+**Disque externe.** Quand les enregistrements sont réglés sur un autre disque que celui du système (clé, disque USB, NAS) et
+que ce disque est absent ou pas monté, rien n'est écrit à sa place sur la carte : les enregistrements se mettent en pause,
+la page et les alertes nomment le dossier, et la diffusion continue. Ils reprennent seuls au retour du disque. Un autre
+disque externe monté au même endroit s'utilise sans question. Pour enregistrer désormais sur la carte :
+**Système › Disques et données › Enregistrer sur le disque du système** (le dossier de la carte doit appartenir au compte
+`rtkc`). La Station retient le disque de chaque dossier dans
+`enregistrements-disques.json`. Elle regarde aussi les montages prévus dans `/etc/fstab` : celui qui n'est pas fait met les
+enregistrements en pause, même si la carte servait avant, sauf si vous avez choisi la carte par ce bouton. Ce choix s'oublie
+au retour du disque.
+
+Pour installer un tel disque, le plus simple est de le monter sur `/var/lib/rtkc-station/enregistrements`, avant de
+remplir ce dossier. Le service n'a le droit d'écrire que sous `/etc/rtkc-station` et `/var/lib/rtkc-station`.
+
+```bash
+sudo mkdir -p /var/lib/rtkc-station/enregistrements
+echo 'UUID=<identifiant du disque> /var/lib/rtkc-station/enregistrements ext4 defaults,nofail 0 2' | sudo tee -a /etc/fstab
+sudo mount /var/lib/rtkc-station/enregistrements
+sudo chown rtkc:rtkc /var/lib/rtkc-station/enregistrements
+sudo systemctl restart rtkc-station
+```
+
+Si le disque est déjà monté ailleurs, par exemple sur `/mnt/ssd`, un montage lié convient aussi, dans `/etc/fstab` :
+`/mnt/ssd/enregistrements /var/lib/rtkc-station/enregistrements none bind,nofail,x-systemd.before=rtkc-station.service 0 0`.
+
+Les choix pour une carte presque pleine sont dans `vigie-ajouts.json`. La version 1.0.0-rc.2 ne lit pas ce fichier : après un retour en arrière,
+elle n'efface que les jours plus vieux que la durée de conservation, et les réglages reviennent à la mise à jour
+suivante.
+
+Tant que l'heure n'est pas sûre, la durée de conservation n'efface aucun fichier RTCM brut ; elle s'applique dès que l'heure
+le devient.
+
 **Station sans serveur de temps** (isolée, sans Internet) : une horloge juste ne suffit pas, même gardée par une
 pile ou réglée à la main, car rien ne le prouve à la Station. Sans éphémérides du récepteur, aucun fichier RINEX
 n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'un des deux :
@@ -310,7 +459,44 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
   dimanche, vers 0 h UTC), les éphémérides ne disent pas la semaine avec certitude : un démarrage à ce moment peut
   attendre jusqu'à 6 heures environ, avec la sortie en erreur, puis tout est publié à la bonne date.
 
-## 4. Mettre à jour, désinstaller
+## 4. Si les réglages sont refusés
+
+Après une minute de marche, la Station garde une copie de `station.toml`, sa dernière configuration bonne. Si
+le fichier est ensuite refusé, absent ou illisible, elle démarre avec cette copie et continue de diffuser.
+Un encadré en tête de chaque page donne la raison, avec le numéro de la ligne quand il est connu, et propose
+les copies encore valables :
+
+- **Remettre** remplace le fichier refusé par la copie choisie et redémarre la Station. Le fichier refusé est
+  gardé à côté, sous le nom `station.toml.refusee-<date>` ;
+- vous pouvez aussi corriger le fichier sur la machine. La Station le relit toutes les 30 secondes et
+  redémarre dès qu'il est accepté.
+
+Les réglages ne se modifient pas dans la page tant que le fichier n'est pas réparé. Une alerte part par les
+canaux choisis ; sans copie utilisable, par ceux du fichier refusé quand ils peuvent être lus.
+
+**Antenne déplacée** : si le fichier refusé donne une autre position, une autre antenne ou une autre hauteur que la
+copie, à plus d'un centimètre près, le récepteur concerné passe en quarantaine. Aucune correction ne sort, ni vers les
+casters, ni vers les sorties locales, ni vers un autre récepteur qui s'en sert. Ses enregistrements et les autres
+récepteurs continuent. L'encadré montre les deux positions et une alerte critique part. La quarantaine tient après un
+redémarrage. Elle se termine quand le fichier est corrigé et accepté, quand une copie est remise, ou quand vous
+confirmez dans la page que l'antenne n'a pas bougé (« Garder l'ancienne position »). Si la position ne se lit pas dans le
+fichier refusé, la diffusion continue avec une alerte critique.
+
+Si le fichier refusé réserve la page à la machine ou lui met un mot de passe, la page en tient
+compte tout de suite. Sans copie utilisable, rien n'est diffusé mais la page s'ouvre, avec l'adresse et le mot de
+passe du fichier refusé. S'ils ne peuvent pas être lus (fichier absent, vide, coupé ou illisible, table `[api]` ou son
+adresse absente, réglage ou fichier du mot de passe disparu), la page ne s'ouvre que sur la machine, à `http://127.0.0.1:8080`, et le journal le dit.
+Depuis un autre ordinateur : `ssh -L 8080:127.0.0.1:8080 compte@station`, puis `http://127.0.0.1:8080`.
+
+Si le port de la page est déjà pris, la page s'ouvre sur le premier port libre parmi les neuf suivants (par
+exemple 8081) et revient à sa place dès que possible. Si l'adresse demandée n'existe pas sur la machine, la
+page attend qu'elle revienne. La diffusion continue dans les deux cas. `sudo journalctl -u rtkc-station`
+donne l'adresse et la raison.
+
+Une seule Station tourne par fichier de réglages. Un deuxième programme lancé avec le même fichier s'arrête et
+le dit, sans rien diffuser.
+
+## 5. Mettre à jour, désinstaller
 
 - Mise à jour : relancer `sudo bash install.sh` (avec `--version X.Y.Z-rc.N` tant qu'il n'y a pas
   de version définitive), **sans `--replace-rtkbase`** même si la station a
@@ -319,7 +505,7 @@ n'est publié et la sortie passe en erreur au bout de 5 minutes. Il faut donc l'
 - Désinstallation : `sudo bash install.sh --uninstall` (configuration gardée),
   `--uninstall --purge` (tout effacé, après confirmation).
 
-## 5. Publication des binaires (mainteneurs)
+## 6. Publication des binaires (mainteneurs)
 
 La marche à suivre est dans [`docs/publication.md`](../publication.md). En bref : une étiquette
 `vX.Y.Z` (ou `vX.Y.Z-rc.N` pour une version candidate) lance le flux
@@ -339,7 +525,7 @@ version plus ancienne. Ce téléchargement n'a pas encore été essayé contre u
 publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`) ou par
 `--from-source`.
 
-## 6. Notes de migration d'une installation particulière
+## 7. Notes de migration d'une installation particulière
 
 Les notes qui suivent la migration d'une installation particulière décrivent un réseau, pas le
 logiciel : elles restent dans le dépôt du hub, dossier `docs/station/`.

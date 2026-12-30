@@ -293,12 +293,12 @@ var SM = (function () {
         throw new Refus(0, { error: TXT[langue()].injoignable });
       });
   }
-  // Une écriture refusée faute de connexion (401 login_required, login_setup_required) ouvre la
-  // fenêtre du mot de passe, puis est renvoyée une fois connecté (comme l'ancien écran).
+  // Une écriture refusée faute de connexion (401 login_required, login_setup_required, session_required
+  // pour un geste protégé) ouvre la fenêtre du mot de passe, puis est renvoyée une fois connecté.
   function api(chemin, o) {
     return brut(chemin, o).catch(function (e) {
-      if (e.statut === 401 && (e.code === "login_required" || e.code === "login_setup_required") && document.body) {
-        return connexion("login", o && o.fenetre).then(function (ok) {
+      if (e.statut === 401 && (e.code === "login_required" || e.code === "login_setup_required" || e.code === "session_required") && document.body) {
+        return connexion("login", Object.assign({ geste: e.code === "session_required" }, o && o.fenetre)).then(function (ok) {
           if (!ok) { throw e; }
           return brut(chemin, o);
         });
@@ -316,21 +316,26 @@ var SM = (function () {
       loginX: "Mot de passe de la station : il n'est demandé qu'une fois sur cet appareil, jusqu'à « Se déconnecter » (en haut à droite).",
       setupT: "Choisir un mot de passe",
       setupX: "Ce mot de passe permettra de vous connecter à la station.",
+      gesteX: "Cette action est protégée. Entrez le mot de passe de la station : il n'est demandé qu'une fois sur cet appareil.",
+      gesteSetupX: "Cette action est protégée. Choisissez maintenant le mot de passe de la station : l'action reprend ensuite toute seule, et l'accueil reste libre sur votre réseau.",
       resetT: "Nouveau mot de passe de la station",
       resetX: "Lien à usage unique, valable 30 minutes. Tous les appareils connectés seront déconnectés.",
       codes: {
         origine_locale: "Accès à distance : choisissez d'abord un mot de passe depuis le réseau local",
-        login_locked: "Trop d'essais. Attendez un peu, puis réessayez."
+        login_locked: "Trop d'essais. Attendez un peu, puis réessayez.",
+        setup_proof_required: "Retapez aussi un mot de passe déjà enregistré dans la station.",
+        setup_proof_refused: "Ce n'est aucun des mots de passe enregistrés dans la station. Vérifiez, ou passez par la machine de la station."
       },
       mdp: "Mot de passe", mdpStation: "Mot de passe de la station", mdp2: "Mot de passe, encore",
       mdpNouveau: "Nouveau mot de passe (8 caractères au moins)", huit: "8 caractères au moins.",
       plusTard: "Plus tard", annuler: "Annuler", enregistrer: "Enregistrer et se connecter", entrer: "Se connecter",
       remplacer: "Remplacer le mot de passe", differents: "Les deux mots de passe diffèrent.",
       oublie: "Mot de passe oublié ?", refuse: "Connexion refusée", refuseX: "Refusé",
-      machine: "Sur la machine de la station (toujours possible) : « sudo rtkc-station --reset-password ». La commande demande le nouveau mot de passe, ou en génère un et l'affiche une fois ; tous les appareils sont déconnectés.",
+      machine: "Sur la machine de la station (toujours possible) : « sudo rtkc-station --reset-password ». La commande demande le nouveau mot de passe, ou en génère un et l'affiche une fois ; tous les appareils sont déconnectés. Avec Docker : « docker exec -it <conteneur> rtkc-station --reset-password », puis « docker restart <conteneur> ».",
       courriel: "Par courriel : un lien valable 30 minutes, à usage unique, envoyé à l'adresse des alertes de la station.",
       courrielBtn: "Recevoir le lien par courriel",
       sansCourriel: "Le courriel des alertes n'est pas réglé : seule la voie de la machine est possible.",
+      sansPreuve: "Je n'en connais aucun",
       fermer: "Fermer", affichage: "Affichage"
     },
     en: {
@@ -340,21 +345,26 @@ var SM = (function () {
       loginX: "Station password: it is only asked once on this device, until \"Sign out\" (top right).",
       setupT: "Choose a password",
       setupX: "Use this password to sign in to the station.",
+      gesteX: "This action is protected. Enter the station password: it is only asked once on this device.",
+      gesteSetupX: "This action is protected. Choose the station password now: the action then continues on its own, and the home page stays open on your network.",
       resetT: "New station password",
       resetX: "Single-use link, valid for 30 minutes. All signed-in devices will be signed out.",
       codes: {
         origine_locale: "Remote access: choose a password on the local network first",
-        login_locked: "Too many attempts. Wait a little, then try again."
+        login_locked: "Too many attempts. Wait a little, then try again.",
+        setup_proof_required: "Also retype a password already saved in the station.",
+        setup_proof_refused: "This is none of the passwords saved in the station. Check it, or use the station machine."
       },
       mdp: "Password", mdpStation: "Station password", mdp2: "Password, again",
       mdpNouveau: "New password (at least 8 characters)", huit: "At least 8 characters.",
       plusTard: "Later", annuler: "Cancel", enregistrer: "Save and sign in", entrer: "Sign in",
       remplacer: "Replace the password", differents: "The two passwords differ.",
       oublie: "Forgot the password?", refuse: "Sign-in refused", refuseX: "Refused",
-      machine: "On the station machine (always possible): \"sudo rtkc-station --reset-password\". The command asks for the new password, or generates one and shows it once; all devices are signed out.",
+      machine: "On the station machine (always possible): \"sudo rtkc-station --reset-password\". The command asks for the new password, or generates one and shows it once; all devices are signed out. With Docker: \"docker exec -it <container> rtkc-station --reset-password\", then \"docker restart <container>\".",
       courriel: "By email: a link valid for 30 minutes, single use, sent to the station's alert address.",
       courrielBtn: "Receive the link by email",
       sansCourriel: "The alert email is not set: only the machine route is possible.",
+      sansPreuve: "I do not know any of them",
       fermer: "Close", affichage: "Display"
     }
   };
@@ -377,14 +387,21 @@ var SM = (function () {
       document.addEventListener("vigie:rendu", revenir);
       function fin(ok) {
         document.removeEventListener("vigie:rendu", revenir);
-        document.removeEventListener("keydown", clavier, true);
+        window.removeEventListener("keydown", clavier, true);
         hote.remove(); enCours = null;
         if (avant && avant.focus && document.contains(avant)) { avant.focus(); }
         resolve(ok);
+        if (ok) { document.dispatchEvent(new CustomEvent("vigie:connecte")); }
       }
       function corps() {
         var g = etat.genre, h = "";
         if (g === "reset" || g === "setup") {
+          var pr = g === "setup" ? Vigie.preuves(etat.login, langue()) : null;
+          if (pr) {
+            h += '<p id="sm-preuve-x" style="margin-top:16px">' + esc(pr.texte) + "</p>" + (pr.saisie ? champs(champ({ id: "sm-preuve", label: Vigie.preuveLibelle(langue()), type: "password",
+              attrs: { autocomplete: "off", required: true, "aria-describedby": "sm-preuve-x" } }), 0, { style: "margin-top:12px" }) : "") +
+              '<details style="margin-top:12px"' + (pr.saisie ? "" : " open") + "><summary>" + esc(x.sansPreuve) + "</summary><p>" + esc(x.machine) + "</p></details>";
+          }
           h += champs(champ({ id: "sm-mdp1", label: x.mdpNouveau, type: "password", hint: x.huit,
             attrs: { autocomplete: "new-password", minlength: "8", required: true } }) +
             champ({ id: "sm-mdp2", label: x.mdp2, type: "password", attrs: { autocomplete: "new-password", minlength: "8", required: true } }), 0, { style: "margin-top:16px" });
@@ -404,12 +421,12 @@ var SM = (function () {
       function dessiner() {
         var g = etat.genre;
         var titre = g === "reset" ? x.resetT : g === "setup" ? x.setupT : x.loginT;
-        var t = g === "reset" ? x.resetX : g === "setup" ? x.setupX : x.loginX;
+        var t = g === "reset" ? x.resetX : g === "setup" ? (o.geste ? x.gesteSetupX : x.setupX) : o.geste ? x.gesteX : x.loginX;
         var b = (g === "reset" ? "" : bouton(x.annuler, { id: "sm-plus-tard" })) +
           bouton(g === "reset" ? x.remplacer : g === "setup" ? x.enregistrer : x.entrer, { genre: "principal", type: "submit", id: "sm-go", desactive: etat.occupe });
-        var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-mdp1";
+        var focus = document.activeElement && hote.contains(document.activeElement) ? document.activeElement.id : "sm-preuve";
         var vals = {};
-        ["sm-mdp1", "sm-mdp2"].forEach(function (i) { var e = document.getElementById(i); if (e) { vals[i] = e.value; } });
+        ["sm-preuve", "sm-mdp1", "sm-mdp2"].forEach(function (i) { var e = document.getElementById(i); if (e) { vals[i] = e.value; } });
         hote.innerHTML = '<form id="sm-connexion" novalidate>' + dialogue({ id: "sm-dlg", titre: titre, texte: esc(t), corps: corps(), boutons: b }) + "</form>";
         Object.keys(vals).forEach(function (i) { var e = document.getElementById(i); if (e) { e.value = vals[i]; } });
         var f = document.getElementById(focus) || document.getElementById("sm-mdp1");
@@ -418,16 +435,23 @@ var SM = (function () {
       }
       function envoyer() {
         var g = etat.genre, p1 = document.getElementById("sm-mdp1").value, e2 = document.getElementById("sm-mdp2");
+        var ep = document.getElementById("sm-preuve"), preuve = ep ? ep.value : null;
         if (e2 && p1 !== e2.value) { etat.msg = x.differents; etat.msgGenre = "err"; dessiner(); return; }
         etat.occupe = true; etat.msg = ""; dessiner();
         var chemin = g === "reset" ? "/api/login/reset" : g === "setup" ? "/api/login/setup" : "/api/login";
         var c = g === "reset" ? { token: o.jeton, password: p1 } : { password: p1 };
+        if (g === "setup" && preuve !== null) { c.proof = preuve; }
         brut(chemin, { methode: "POST", corps: c }).then(function () {
           if (g === "reset") { history.replaceState(null, "", location.pathname + location.search); }
           fin(true);
         }, function (e) {
           etat.occupe = false; etat.msg = x.codes[e.code] || e.message; etat.msgGenre = "err";
           if (e.code === "login_exists") { etat.genre = "login"; }
+          // Premier mot de passe demandé, ou secrets apparus depuis : relire ce qu'il faut saisir.
+          if (e.code === "login_setup_required" || e.code === "setup_proof_required") {
+            brut("/api/login").then(function (l) { etat.login = l; if (l.setup_allowed) { etat.genre = "setup"; } }, function () { /* message affiché */ }).then(dessiner);
+            return;
+          }
           dessiner();
         });
       }
@@ -452,11 +476,14 @@ var SM = (function () {
         var v = document.getElementById("sm-dlg");
         if (v) { piege(ev, v); }
       }
-      document.addEventListener("keydown", clavier, true);
+      // Sur window : Échap ferme cette fenêtre seule, pas celle qui est dessous avec sa saisie.
+      window.addEventListener("keydown", clavier, true);
       brut("/api/login").then(function (l) { etat.login = l; }, function () { etat.login = null; }).then(function () {
         if (etat.login && etat.login.remote_blocked && genre !== "reset") {
           fin(false); location.assign("connexion.html"); return;
         }
+        // Aucun mot de passe choisi : le choisir tout de suite, au lieu d'en demander un qui n'existe pas.
+        if (etat.genre === "login" && etat.login && etat.login.setup_allowed) { etat.genre = "setup"; }
         dessiner();
       });
     });

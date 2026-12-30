@@ -60,6 +60,26 @@ si le délai de remise a expiré, la Station rouvre la demande une fois avec sa 
 Si le hub refuse la confirmation après l’enregistrement, la Station redémarre
 avec les réglages écrits. Vérifiez la liaison avec l’administrateur du hub.
 
+## Appliquer une position proposée par le hub
+
+Le hub peut proposer une correction de la position déclarée. Si le hub indique son repère
+et qu’il diffère de celui de la Station, elle la refuse. Si l’un des deux repères manque, ou
+si leurs noms ne permettent pas de conclure, la page le dit et demande de confirmer après
+vérification auprès de l’administrateur du hub. Quand un repère manque, un écart de 30 cm au
+plus, mesuré avec les stations voisines, s’applique sans cette question. Entre
+ITRF2020 et RGF93, l’écart approche un mètre en Europe. Indiquez le repère de votre
+position dans **Réglages › Récepteur › Position**.
+
+Un hub qui n’indique pas encore son repère provoque cette question à chaque correction venant
+de sa référence. Au-delà de 5 m, aucune correction n’est appliquée : refaites une mesure.
+
+## Recevoir les messages de l’opérateur du hub
+
+Ils s’affichent sur la page. Ils partent aussi par vos alertes (courriel, ntfy, etc.), selon
+**Réglages › Station › Alertes envoyées › Niveau envoyé**. D’origine, ce niveau est « Alertes et
+pannes » : un message d’information, le cas ordinaire au hub, s’affiche mais ne part pas. Il part
+seulement si vous avez choisi « Tout ».
+
 ## Vérifier l’identité
 
 Avec un nom DNS, la Station vérifie l’annonce HTTPS du hub sur le port 443 et la

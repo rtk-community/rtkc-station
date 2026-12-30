@@ -9,6 +9,7 @@
 /* Commune aux deux formes de réponse différée : `later_new` (appairage, appels au hub) et
  * `st_resp.later` / `st_later_reply` (points 4 et 5, station-reseau/src/st_api.c). */
 struct st_later {
+    bool visiteur; /* demande sans session (st_resp) */
     st_api *a;
     struct evhttp_request *req; /* st_later_reply : nullptr si la connexion est fermée entre-temps */
     struct evhttp_connection *con;
@@ -163,7 +164,56 @@ static bool lecture_refusee(const st_api *a, st_resp *out, const st_change *ch)
     return true;
 }
 
+static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *backup, const char *cause,
+                          const char *relance, bool vif);
+
+/* ---- Enregistrement arrêté ou repris sans relance (propre au C) ----------------------------- */
+/* Vrai si ces changements ne font qu'arrêter ou reprendre des enregistrements et que station.toml est bien
+ * la configuration en service (un fichier retouché à la main attend une relance) : à voir avant d'écrire. */
+static bool sans_relance(const st_api *a, const st_change *cs, size_t n)
+{
+    if (!a->recording || !n) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (cs[i].op != ST_CH_OUTPUT_ENABLE) return false;
+        const st_fval *p = st_change_field(&cs[i], "pipeline"), *x = st_change_field(&cs[i], "index");
+        const st_pipeline *q = nullptr;
+        for (size_t k = 0; p && p->s && k < a->cfg->n_pipelines && !q; k++)
+            if (!strcmp(a->cfg->pipelines[k].id, p->s)) q = &a->cfg->pipelines[k];
+        if (!q || !x || x->u >= q->n_outputs) return false;
+        st_output_kind kind = q->outputs[x->u].kind;
+        if (kind != ST_OUT_RINEX && kind != ST_OUT_FILE) return false;
+    }
+    size_t len = 0;
+    char *text = st_read_small(a->config_path, 64u << 20, &len), ici[65], la[65];
+    st_config cfg;
+    bool ok = text && ge_utf8_valid(text, len) && st_config_parse(text, len, &cfg);
+    free(text);
+    if (!ok) return false;
+    ok = st_config_fingerprint(&cfg, la) && st_config_fingerprint(a->cfg, ici) && !strcmp(ici, la);
+    st_config_free(&cfg);
+    return ok;
+}
+
+/* station.toml écrit : les enregistrements suivent, tout le reste continue. Faux : relance à faire. */
+static bool appliquer_enregistrements(const st_api *a, const st_change *cs, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!a->recording(a->recording_set_arg, st_change_field(&cs[i], "pipeline")->s,
+                          (size_t)st_change_field(&cs[i], "index")->u, st_change_field(&cs[i], "enabled")->b))
+            return false;
+    return true;
+}
+
 /* ---- POST /api/settings/apply --------------------------------------------------------------- */
+static void reglage_refuse(st_resp *out, int r, const ge_ds *e)
+{
+    const char *m = r == -2 ? "mémoire épuisée" : e->s ? e->s : "";
+    if (r == ST_SETTINGS_SESSION)
+        err(out, 401, "session_required", m, false);
+    else
+        err(out, 422, "settings_refused", m, false);
+}
+
 static void settings_apply(ctx_t *c, st_resp *out)
 {
     sj *v;
@@ -183,7 +233,7 @@ static void settings_apply(ctx_t *c, st_resp *out)
     }
     sj_free(v);
     st_api *a = c->a;
-    if (need_login(c, out) || lecture_refusee(a, out, &ch)) goto out;
+    if ((reglage_protege(c, &ch) ? need_session(c, out) : need_login(c, out)) || lecture_refusee(a, out, &ch)) goto out;
     if (st_sd_maint_busy(a->sd)) {
         err(out, 409, "maintenance_busy", "réglage du récepteur en cours, réessayez dans un instant", true);
         goto out;
@@ -212,6 +262,10 @@ static void settings_apply(ctx_t *c, st_resp *out)
                 goto out;
             }
         }
+    }
+    if (ch.op == ST_CH_UI_PASSWORD_SET && !st_mode_herite() && sans_mot_de_passe(a)) {
+        err(out, 409, "login_setup_required", "aucun mot de passe n'est encore choisi : créez-le d'abord", false);
+        goto out;
     }
     if (ch.op == ST_CH_UI_PASSWORD_SET) {
         const st_fval *pw = st_change_field(&ch, "password"), *cur = st_change_field(&ch, "current");
@@ -248,28 +302,15 @@ static void settings_apply(ctx_t *c, st_resp *out)
     if (!write_permit(out, "restart_pending",
                       "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
         goto out;
+    bool vif = sans_relance(a, &ch, 1);
     ge_ds backup = {0}, what = {0}, e = {0};
     int r = st_settings_rewrite(a->config_path, edition_mode_of(a), &ch, &backup, &what, &e);
     if (r) {
         st_write_permit_release();
-        err(out, 422, "settings_refused", r == -2 ? "mémoire épuisée" : e.s ? e.s : "", false);
+        reglage_refuse(out, r, &e);
     } else {
-        st_settings_journal_at(a->dir, what.s ? what.s : "", backup.s ? backup.s : "", -1);
-        fprintf(stderr, "réglage appliqué : %s ; copie %s ; relance dans 2 s\n", what.s ? what.s : "",
-                backup.s ? backup.s : "");
-        ge_ds m = {0};
-        st_ds_printf(&m, "réglage appliqué depuis la page : %s ; redémarrage", what.s ? what.s : "");
-        st_notify_publish("settings", "settings", "info", m.s ? m.s : "");
-        ge_ds_free(&m);
-        restart_later(a, "changement de réglage");
-        sj *o = sj_obj();
-        if (o && sj_set(o, "applied", sj_bool(true)) && sj_set(o, "what", sj_str(what.s ? what.s : "")) &&
-            sj_set(o, "backup", sj_str(base_of(backup.s ? backup.s : ""))) && sj_set(o, "restart_in_s", sj_u64(2)))
-            json_resp(out, 202, o);
-        else {
-            sj_free(o);
-            err(out, 500, "internal", "mémoire épuisée", true);
-        }
+        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglage appliqué",
+                      "changement de réglage", vif && appliquer_enregistrements(a, &ch, 1));
     }
     ge_ds_free(&backup);
     ge_ds_free(&what);
@@ -489,6 +530,7 @@ typedef struct {
     st_intent intent;
     bool is_ecef;
     double nw[3];
+    bool frame_checked; /* l'utilisateur confirme que les deux repères sont les mêmes */
     int64_t ref_gen;
     char *mountpoint;
 } corr_t;
@@ -663,6 +705,23 @@ static void corr_got(void *arg, int status, sj *pc, st_call_error *e)
             corr_err(x,409,"correction_pending","Attendez un nouveau contrôle du hub.",false);
         goto done;
     }
+    if (!x->frame_checked && st_avis_frame_unknown(pc, x->pipe->station.frame)) {
+        /* La page peut dater d'avant ce contrôle du hub : lui donner le repère pour qu'elle pose la question. */
+        st_resp out = {0};
+        sj *o = sj_obj();
+        if (o && sj_set(o, "error", sj_str("Le hub et la Station n'indiquent pas clairement le même repère. "
+                                           "Vérifiez que c'est le même, puis confirmez.")) &&
+            sj_set(o, "code", sj_str("frame_unconfirmed")) && sj_set(o, "retryable", sj_bool(false)) &&
+            sj_set(o, "retry_after_s", sj_null()) && sj_set(o, "request_id", sj_null()) &&
+            sj_set(o, "hub_frame", sj_str(st_avis_hub_frame(pc)))) {
+            json_resp(&out, 409, o);
+        } else {
+            sj_free(o);
+            err(&out, 500, "internal", "mémoire épuisée", true);
+        }
+        corr_end(x, &out, true);
+        goto done;
+    }
     x->ref_gen = ref;
     if (!st_correction_shifted(&x->pipe->station, x->delta, &x->is_ecef, x->nw, &er)) {
         corr_err(x, 409, "no_declared_position", er.s ? er.s : "", false);
@@ -817,6 +876,7 @@ static void correction_apply(ctx_t *c, st_resp *out)
                     while (un && h->url[un - 1] == '/') un--;
                     x->hub_url = st_strndup(h->url, un);
                     memcpy(x->delta, d, sizeof d);
+                    x->frame_checked = sj_as_bool(sj_get(v, "frame_checked"), &x->frame_checked) && x->frame_checked;
                     x->pipe = pipe;
                     if (st_hub_call(cl, "GET", "/api/v1/station/position-check", nullptr, nullptr, 0, 15, corr_got, x) != 0)
                         corr_got(x, -2, nullptr, nullptr);

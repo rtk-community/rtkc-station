@@ -39,7 +39,20 @@ typedef struct {
     const st_station_rewrite *station; /* nullptr : aucune */
     bool voisine; /* propre au C : `station` est celle d'une base voisine, prise en secours */
     unsigned part;                     /* partie de la période (propre au C, voir plus bas) ; 0 ou 1 : première */
+    /* Propre au C : `octets` de plus dans `dir`, sans toucher à la réserve du disque (st_place_peut) ? Demandé avant chaque
+     * fichier publié, avec sa taille prévue (st_rinex_taille_prevue), puis pendant son écriture. Faux : l'écriture est
+     * remise, rien n'est publié et le tampon reste. nullptr : jamais refusé. */
+    bool (*place)(void *arg, uint64_t octets);
+    void *place_arg;
+    /* Propre au C : les jours sur lesquels la tâche travaille viennent de changer (st_rinex_task_busy_days). nullable ;
+     * même `place_arg`. */
+    void (*jours)(void *arg);
 } st_rinex_settings;
+/* Texte de l'erreur quand `place` refuse. */
+/* Taille prévue du fichier d'observations d'un tampon de `len` octets : 5 fois en texte, 1,5 avec gzip, 2 en Hatanaka,
+ * 0,5 avec les deux (mesuré : 3,85, 1 et 0,32), divisée par le pas. */
+uint64_t st_rinex_taille_prevue(const st_rinex_settings *c, uint64_t len);
+#define ST_RINEX_SANS_PLACE "place insuffisante : fichier remis à plus tard, mesures gardées"
 
 /* ---- Parties d'une période (écart voulu avec le Rust) --------------------------------------- *
  * Le Rust n'a qu'un tampon et qu'un fichier par période : il remplace le fichier déjà publié, ne
@@ -203,6 +216,11 @@ bool st_rinex_same_station(const st_station_rewrite *a, const st_station_rewrite
 [[nodiscard]] bool st_rinex_antenna_text(const st_station_rewrite *s, bool voisine, ge_ds *d);
 [[nodiscard]] bool st_rinex_antenna_parse(const char *b, size_t n, st_station_rewrite *m, bool *voisine);
 void st_rinex_antenna_free(st_station_rewrite *m);
+/* Format chrono "%Y%m%d" accepté par `NaiveDate::parse_from_str` : 8 chiffres, date valide. */
+bool st_ymd8_valid(const char *s, size_t n);
+/* `nom` est-il un fichier que la Station écrit dans le dossier du jour `day` (« AAAAMMJJ ») ? RTCM brut, RINEX de la
+ * station `marker` daté de ce jour, tampon et son antenne, mesures d'heure inconnue, temporaire. Dans le doute : faux. */
+bool st_rinex_day_file_ours(const char *nom, const char *day, const char *marker);
 /* Écrit l'antenne déclarée de `c` à côté du tampon de la partie c->part. */
 void st_rinex_antenna_note(const st_rinex_settings *c, int64_t start);
 /* Efface le tampon `name` du dossier `dirfd` et son fichier d'antenne : 0 ou -errno. */

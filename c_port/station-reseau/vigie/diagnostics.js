@@ -227,7 +227,7 @@
       var det = x.constatsAg(a.findings || 0, e) + (a.role ? " · " + a.role : "") + (a.note ? " · " + a.note : "");
       return V.check(k, String(a.name || a.id || ""), det, null, t.quoi);
     }).join("");
-    var diags = (Array.isArray(ag.diagnoses) ? ag.diagnoses : []).map(function (g) {
+    var diags = (Array.isArray(ag.diagnoses) ? ag.diagnoses : []).map(o.constat).map(function (g) {
       var k = V.niveau(g.level), since = V.msDe(g.since_utc);
       var det = [String(g.cause || "")];
       if (g.scope && x.portee[g.scope]) { det.push(x.portee[g.scope]); }
@@ -249,6 +249,7 @@
     var n = connus ? ag.diagnoses.length : 0;
     var constats = connus && diags ? diags : V.check("mut", connus ? x.rien : x.indisponible, "", null, t.quoi);
     var liens = '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">' + V.lienBtn(x.rapport, "/api/diagnostics/report.txt", "down") +
+      (Array.isArray(ag.diagnoses) && ag.diagnoses.some(function (g) { return /^place\./.test(String(g["class"] || "")); }) ? V.lienBtn(lg === "en" ? "Disks and data" : "Disques et données", o.adresse("systeme-disques.html"), "") : "") +
       V.lienBtn(x.etatsVides, o.adresse("diagnostics-etats-vides.html"), "list") + "</div>";
     return '<div class="g">' +
       V.card("search", x.constats, connus ? x.constatsMeta(n) : "—", constats + (connus ? lignesAg + flotte : "") +

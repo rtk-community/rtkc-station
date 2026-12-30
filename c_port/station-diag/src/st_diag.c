@@ -216,7 +216,8 @@ static bool service_lines(size_t n, st_kline **lines, size_t *nl, char **error)
     int64_t now = wall_ms();
     if (SERVICE.at_ms > 0 && wsub(now, SERVICE.at_ms) < 4000 && SERVICE.n >= n) {
         size_t skip = SERVICE.nl > n ? SERVICE.nl - n : 0;
-        if (!st_klines_clone(SERVICE.lines + skip, SERVICE.nl - skip, lines)) return false;
+        /* Journal vide : SERVICE.lines est nul, on ne le décale pas. */
+        if (!st_klines_clone(skip ? SERVICE.lines + skip : SERVICE.lines, SERVICE.nl - skip, lines)) return false;
         *nl = SERVICE.nl - skip;
         *error = SERVICE.error ? st_strdup(SERVICE.error) : nullptr;
         return true;

@@ -64,12 +64,19 @@ function ok(cond, quoi) { n++; assert(cond, quoi); console.log('ok    ' + quoi);
     ok(/Aucune commande n’est jamais envoyée au récepteur/.test(await fr.locator('main').innerText()), 'garde-fou affiché : aucune commande au récepteur');
     eq((await fr.locator('header .tabs a[aria-current=page], .tabs a.on').first().innerText()).trim().length > 0, true, 'onglet Diagnostics actif');
 
-    await require('./vigie-proteger.cjs')(ctx, base, 'motdepasse-long-essai');
+    const choix = await ctx.request.post(base + '/api/login/setup', { data: { password: 'motdepasse-long-essai' }, headers: { origin: base } });
+    eq(choix.status(), 200, 'mot de passe choisi');
+    const fin = await require('./vigie-proteger.cjs').sansSession(pr, base, '**/api/osnma/settings');
     // ---- Réglages : connexion obligatoire.
     await fr.locator('main [role=switch]').nth(0).click();
     await fr.locator('main [data-ra=enregistrer]').click();
+    // La fenêtre du mot de passe s'ouvre ; refermée sans rien saisir, la page dit le refus.
+    await pr.locator('#sm-dlg #sm-mdp1').waitFor();
+    await pr.keyboard.press('Escape');
+    await pr.locator('#sm-dlg').waitFor({ state: 'detached' });
     await fr.locator('main [role=status]').filter({ hasText: /Connectez-vous|mot de passe de la station/ }).waitFor();
     ok(true, 'enregistrer sans connexion : refusé, la page demande le mot de passe de la Station');
+    await fin();
     eq(await lire('/api/osnma/settings'), { actif: false, alerte: false, delai_s: 600, bloquer: false }, 'refus : rien n\'a changé');
     const rep = await ctx.request.post(base + '/api/login', { data: { password: 'motdepasse-long-essai' }, headers: { origin: base } });
     eq(rep.status(), 200, 'connexion à la Station d’essai');

@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <unistd.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -60,6 +61,7 @@
 #include "../../station-diag/src/sd_diag_int.h"
 #include "../../station-diag/src/sd_util.h"
 #include "station/st_sd.h"
+#include "station/st_secours.h"
 #include "station/st_maint.h"
 #include "station/st_manualupd.h"
 #include "station/st_update.h"
@@ -80,6 +82,7 @@
 #include "station/st_osnma.h"
 #include "station/st_osnma_bloc.h"
 #include "station/st_vigie_ui.h"
+#include "station/st_preuve.h"
 #include "station/st_provenance.h"
 #include "station/st_antennes.h"
 #include "station/st_cnx.h"
@@ -87,25 +90,31 @@
 #include "../../station-cli/src/cli_int.h"
 
 typedef struct st_pairing_flow st_pairing_flow;
-typedef struct st_qc st_qc;
+typedef struct st_disque st_disque;
 
 struct st_api {
     struct event_base *base;
     struct evhttp *http;
+    char ecoute_ip[ST_CNX_IP_MAX]; /* adresse et port d'écoute, lus après l'ouverture */
+    unsigned ecoute_port;
     st_cnxs *cnx; /* connexions de la page : limites et fermeture (st_cnx.h) */
     const st_config *cfg;
     st_shared *shared;
     st_mon_state *mon;
     unsigned downloads; /* téléchargements en cours (4 au plus) */
-    st_qc *qc;          /* contrôles RINEX : le premier tourne, les autres attendent */
+    st_disque *disques; /* demandes de la page sur le disque des enregistrements (st_api_records.inc) */
     struct event *mon_timer;
     char *config_path, *dir;
+    char *demandee; /* adresse de la page réessayée (st_api_listen_secours) */
+    struct event *reouverture;
+    struct evhttp_bound_socket *provisoire;
     st_edition edition;
     st_login *login;
     bool local_password;
     bool caster_busy;
     st_sessions sessions;
     st_per_address per_address;
+    st_preuve_essais preuve_essais; /* limite pour toute la Station, gardée aux relances */
     st_oubli oubli; /* lien « mot de passe oublié » en cours */
     st_flux_history_fn flux_history; /* historique des flux (fluxhist), nullptr : non branché */
     st_flux_report_fn flux_report;
@@ -149,6 +158,8 @@ struct st_api {
     /* Enregistrements (page Vigie) : renvoi des périodes RINEX en échec, nullptr : absent. */
     st_api_reconnect_fn push_retry;
     void *push_retry_arg;
+    st_api_recording_fn recording; /* arrêt et reprise sans relance, nullptr : absent */
+    void *recording_set_arg;
     /* Vigie, groupe « état » (propre au C) : rovers des casters locaux, sel de leur identifiant
      * masqué, historique de la référence relevé une fois au démarrage */
     st_api_rovers_fn rovers;
@@ -237,6 +248,8 @@ static void err(st_resp *r, int status, const char *code, const char *msg, bool 
     r->status = 500;
 }
 
+static void io_error(ge_ds *d, int e) { st_ds_printf(d, "%s (os error %d)", strerror(e), e); }
+
 static void text_resp(st_resp *r, int status, const char *t)
 {
     r->status = status;
@@ -284,16 +297,27 @@ static bool email_configured(const st_api *a)
 
 static bool demande_locale(const st_req *r);
 
+/* Aucun mot de passe choisi par le propriétaire. */
+static bool sans_mot_de_passe(const st_api *a) { return !st_login_configured(a->login) || st_login_origine(a->login); }
+
 /* Un accès direct autorise la gestion sans créer une session réutilisable à distance.
  * En cas de secret illisible la ligne vide signale un refus, pas une Station neuve. */
 static bool libre(const st_api *a, const st_req *r)
 {
     const char *ligne = st_login_line(a->login);
     return !st_mode_herite() && !a->local_password && !st_login_read_protected(a->login) &&
-           (!ligne || *ligne) && demande_locale(r);
+           (!ligne || *ligne) && demande_locale(r) &&
+           (r->passage != ST_PASSAGE_PARTAGE || sans_mot_de_passe(a));
 }
 
 static bool autorise(const ctx_t *c) { return c->session || libre(c->a, c->r); }
+
+/* Droit de gérer : une session, ou l'accès local d'une Station sans mot de passe. Mot de passe choisi : l'accès
+ * local ne fait plus que regarder. */
+static bool gere(const ctx_t *c)
+{
+    return c->session || (libre(c->a, c->r) && sans_mot_de_passe(c->a));
+}
 
 static bool need_login(ctx_t *c, st_resp *out)
 {
@@ -304,6 +328,29 @@ static bool need_login(ctx_t *c, st_resp *out)
         err(out, 401, "login_setup_required",
             "choisissez d'abord le mot de passe de la station (depuis le réseau local)", false);
     return true;
+}
+
+/* Gestes protégés : une session, même depuis le réseau local. La page lit ce code et demande le mot de
+ * passe, ou de le choisir s'il n'y en a pas encore. */
+static bool need_session(ctx_t *c, st_resp *out)
+{
+    if (need_login(c, out)) return true;
+    if (c->session) return false;
+    err(out, 401, "session_required",
+        sans_mot_de_passe(c->a) ? "choisissez le mot de passe de la station pour faire ce changement"
+                                : "entrez le mot de passe de la station pour faire ce changement", false);
+    return true;
+}
+
+/* Clé des mises à jour, liaison au hub et ses droits, retour à une copie des réglages. Dès qu'un mot de passe
+ * existe, les alertes aussi. Les adresses changées sont jugées en écrivant
+ * (sans_session, st_settings.h). */
+static bool reglage_protege(const ctx_t *c, st_change *ch)
+{
+    ch->sans_session = !c->session;
+    return ((ch->op == ST_CH_NOTIFY_SET || ch->op == ST_CH_NOTIFY_REMOVE) && !sans_mot_de_passe(c->a)) ||
+           ch->op == ST_CH_UPDATE_SIGNING_KEY || ch->op == ST_CH_HUB_SET || ch->op == ST_CH_HUB_REMOVE ||
+           ch->op == ST_CH_HUB_STATION_UPDATES || ch->op == ST_CH_CONFIG_RESTORE;
 }
 
 /* ---- Corps JSON (extracteur `Json<T>` d'axum) -------------------------------------------- */
@@ -356,7 +403,10 @@ static bool demande_relayee(const st_req *r)
         if (r->header(r->hctx, noms[i])) return true;
     return false;
 }
-static bool demande_locale(const st_req *r) { return !r->tunnel && !demande_relayee(r) && peer_local(r->peer_ip); }
+static bool demande_locale(const st_req *r)
+{
+    return !r->tunnel && r->passage != ST_PASSAGE_INCERTAIN && !demande_relayee(r) && peer_local(r->peer_ip);
+}
 
 /* Mot de passe d'origine, connu de tous : aucune connexion ni session hors du réseau local. */
 static bool origine_interdite(const st_api *a, const st_req *r)
@@ -373,9 +423,17 @@ static sj *login_json(ctx_t *c)
     sj *o = sj_obj();
     bool conf = st_login_configured(a->login);
     bool premier = !conf || st_login_origine(a->login);
-    sj *list = autorise(c) ? st_sessions_list(&a->sessions, c->session) : sj_arr();
+    sj *list = gere(c) ? st_sessions_list(&a->sessions, c->session) : sj_arr();
+    if (o && c->local && premier && !st_mode_herite()) {
+        /* Ce que la fenêtre du premier mot de passe demandera de retaper (jamais une valeur). */
+        st_preuves p;
+        st_preuves_lire(&p, a->cfg, a->dir);
+        sj *l = st_preuves_requises(&p) ? st_preuves_json(&p) : nullptr;
+        if (l) sj_set(o, "setup_proof", l);
+        st_preuves_free(&p);
+    }
     if (o && list && sj_set(o, "configured", sj_bool(conf)) &&
-        sj_set(o, "setup_allowed", sj_bool(c->local && (!conf || (premier && libre(a, c->r))))) &&
+        sj_set(o, "setup_allowed", sj_bool(c->local && premier)) &&
         sj_set(o, "logged_in", sj_bool(autorise(c))) &&
         sj_set(o, "has_session", sj_bool(c->session != nullptr)) &&
         sj_set(o, "local_access", sj_bool(libre(a, c->r))) &&
@@ -486,7 +544,8 @@ static void login_open(ctx_t *c, st_resp *out)
     const char *pw = b[0].s ? b[0].s : "";
     size_t pn = b[0].s ? b[0].sn : 0;
     st_api *a = c->a;
-    if (!st_login_configured(a->login)) {
+    /* Le mot de passe d'origine n'ouvre pas de session : il ne sert qu'à en choisir un. */
+    if (st_mode_herite() ? !st_login_configured(a->login) : sans_mot_de_passe(a)) {
         err(out, 409, "login_setup_required", "aucun mot de passe n'est encore choisi : créez-le d'abord", false);
         st_serde_values_free(b, 1);
         return;
@@ -521,20 +580,79 @@ static void login_open(ctx_t *c, st_resp *out)
     st_serde_values_free(b, 1);
 }
 
+/* Premier mot de passe d'une Station qui a déjà des secrets : il faut en retaper un. Faux et la réponse de refus. */
+static bool preuve_admise(ctx_t *c, const char *preuve, size_t pn, st_resp *out)
+{
+    st_api *a = c->a;
+    st_preuves p;
+    st_preuves_lire(&p, a->cfg, a->dir);
+    if (!st_preuves_requises(&p)) {
+        st_preuves_free(&p);
+        return true;
+    }
+    ge_ds k = {0};
+    st_ds_printf(&k, "preuve:%s", c->r->peer_ip);
+    uint64_t now = st_mono_ns(), wait = 0, x;
+    const char *cle = k.s ? k.s : "preuve:";
+    bool ok = false;
+    if (!pn) {
+        err(out, 403, "setup_proof_required",
+            "cette Station a déjà des mots de passe enregistrés : pour choisir le sien, retapez l'un d'eux, ou lancez "
+            "sur la machine « sudo rtkc-station --reset-password »", false);
+    } else if (st_per_address_locked(&a->per_address, cle, now, &wait) ||
+               (wait = st_preuve_essais_attente(&a->preuve_essais, now)) > 0) {
+        ge_ds m = {0};
+        st_ds_printf(&m, "trop d'essais : réessayez dans %llu s, ou lancez sur la machine « sudo rtkc-station "
+                         "--reset-password »", (unsigned long long)wait);
+        err(out, 429, "login_locked", m.s ? m.s : "", true);
+        ge_ds_free(&m);
+    } else if (!st_preuve_essais_compter(&a->preuve_essais, a->dir, now)) {
+        /* Compté avant d'être vérifié : sans pouvoir l'écrire, aucun essai. */
+        err(out, 500, "write_failed",
+            "la Station ne peut pas écrire dans son dossier : lancez sur la machine « sudo rtkc-station "
+            "--reset-password »", true);
+    } else if (st_preuves_verifier(&p, preuve, pn)) {
+        st_per_address_success(&a->per_address, cle);
+        st_preuve_essais_effacer(&a->preuve_essais, a->dir);
+        ok = true;
+    } else {
+        bool rafale = st_per_address_fail(&a->per_address, cle, now, &x);
+        if (st_preuve_essais_attente(&a->preuve_essais, now) || rafale) {
+            ge_ds r = {0};
+            st_ds_printf(&r, "dernière adresse : %s ; les essais suivants sont espacés", c->r->peer_ip);
+            garde_note(a, "securite:premier-mot-de-passe", "Essais répétés pour choisir le mot de passe de la Station",
+                       r.s ? r.s : "", "un secret déjà enregistré est mal retapé, ou quelqu'un l'essaie au hasard",
+                       "choisissez le mot de passe sur la machine : sudo rtkc-station --reset-password");
+            ge_ds_free(&r);
+        }
+        err(out, 403, "setup_proof_refused", "ce n'est aucun des mots de passe enregistrés sur cette Station", false);
+    }
+    ge_ds_free(&k);
+    st_preuves_free(&p);
+    return ok;
+}
+
 static void login_setup(ctx_t *c, st_resp *out)
 {
-    sf_value b[1];
-    if (!json_extract(c->r, "LoginRequest", LOGIN_REQUEST, 1, b, out)) return;
+    static const sf_field F[] = {{"password", SF_STRING, true}, {"proof", SF_OPT_STRING, true}};
+    sf_value b[2] = {0};
+    if (!json_extract(c->r, "LoginRequest", F, st_mode_herite() ? 1 : 2, b, out)) return;
     const char *pw = b[0].s ? b[0].s : "";
     size_t pn = b[0].s ? b[0].sn : 0;
     st_api *a = c->a;
-    bool origine = st_login_origine(a->login) && libre(a, c->r);
-    if (st_login_configured(a->login) && !origine) {
+    bool origine = st_login_origine(a->login) && c->local;
+    if (st_login_configured(a->login) && !origine && !(st_login_origine(a->login) && !st_mode_herite())) {
         err(out, 409, "login_exists", "un mot de passe existe déjà : connectez-vous", false);
     } else if (!c->local) {
         err(out, 403, "login_setup_local_only",
-            "le mot de passe se crée depuis le réseau local de la station, en accès direct", false);
-    } else {
+            st_mode_herite()
+                ? "le mot de passe se crée depuis le réseau local de la station, en accès direct"
+                : "le mot de passe se crée depuis le réseau local de la station, en accès direct, ou sur la machine : "
+                  "sudo rtkc-station --reset-password (avec Docker : docker exec, puis docker restart)",
+            false);
+    } else if (!st_mode_herite() && ge_sv_chars(ge_sv_of(pw, pn)) < 8) { /* trop court : avant de compter un essai */
+        err(out, 422, "login_setup_refused", "mot de passe de l'interface : 8 caractères au moins", false);
+    } else if (st_mode_herite() || preuve_admise(c, b[1].s ? b[1].s : "", b[1].s ? b[1].sn : 0, out)) {
         ge_ds line = {0}, e = {0};
         if (origine ? st_login_change(a->login, pw, pn, &line, &e)
                     : st_login_create(a->login, pw, pn, &line, &e)) {
@@ -550,13 +668,36 @@ static void login_setup(ctx_t *c, st_resp *out)
         ge_ds_free(&e);
     }
     if (b[0].s) OPENSSL_cleanse(b[0].s, b[0].sn);
-    st_serde_values_free(b, 1);
+    if (b[1].s) OPENSSL_cleanse(b[1].s, b[1].sn);
+    st_serde_values_free(b, 2);
 }
 
 static void not_ported(ctx_t *c, st_resp *out);
 
 /* Réponse unique de la demande « mot de passe oublié ». */
 #define FORGOT_MESSAGE "Si le courriel des alertes est réglé, un lien valable 30 minutes vient d'y être envoyé."
+
+/* Liens du courriel « mot de passe oublié » : bâtis sur les adresses que la Station connaît d'elle-même
+ * (celle où elle écoute, sinon celles de ses interfaces), jamais sur la demande reçue. Écoute sur toutes
+ * les adresses : la fin de l'adresse est donnée aussi, pour la page ouverte par un autre nom. */
+#define LIEN_REINITIALISER "/vigie/connexion.html#reinitialiser="
+static void liens_reinitialisation(const st_api *a, const char *token, ge_ds *d)
+{
+    char ip[3][ST_CNX_IP_MAX];
+    bool partout = !a->ecoute_ip[0] || !strcmp(a->ecoute_ip, "0.0.0.0") || !strcmp(a->ecoute_ip, "::");
+    size_t n = partout ? st_cnx_adresses(ip, 3) : 1;
+    if (!partout) memcpy(ip[0], a->ecoute_ip, sizeof ip[0]);
+    if (n) ge_ds_cat(d, "ouvrez ce lien dans les 30 minutes (il ne sert qu'une fois) :");
+    for (size_t i = 0; i < n; i++) {
+        bool six = strchr(ip[i], ':') != nullptr;
+        st_ds_printf(d, "\n%shttp://%s%s%s:%u" LIEN_REINITIALISER "%s", i ? "ou " : "", six ? "[" : "", ip[i], six ? "]" : "",
+                     a->ecoute_port, token);
+    }
+    if (partout)
+        st_ds_printf(d, "%s la page de la station à son adresse habituelle, en ajoutant à la fin de l'adresse :\n"
+                     LIEN_REINITIALISER "%s", n ? "\n\nSi ce lien ne s'ouvre pas, ouvrez" :
+                     "dans les 30 minutes (une seule fois), ouvrez", token);
+}
 
 /* `POST /api/login/forgot` : lien de réinitialisation, à usage unique, valable 30 min, envoyé à
  * l'adresse des alertes seulement (`notify::send_reset_mail`, en tâche de fond). Même réponse
@@ -588,28 +729,21 @@ static void login_forgot(ctx_t *c, st_resp *out)
     if (s1 || s2 || st_per_address_locked(&a->per_address, "oubli:station", now, &wait) || !email_configured(a) ||
         !st_login_configured(a->login))
         return;
-    /* Lien vers cette station, seulement par un nom ou une adresse locale. */
-    const char *host = hv(c->r, "host");
-    if (!host || !host[0]) return;
-    ge_ds name = {0};
-    st_host_name(&name, host, strlen(host));
-    uint8_t b[16];
-    bool ip4 = inet_pton(AF_INET, name.s ? name.s : "", b) == 1, ip6 = !ip4 && inet_pton(AF_INET6, name.s ? name.s : "", b) == 1;
-    bool local = ip4 ? st_is_local_peer_v4(b) : ip6 ? st_is_local_peer_v6(b) : true;
-    ge_ds_free(&name);
-    if (!local) return;
     char token[49];
     if (st_oubli_issue(&a->oubli, now, token)) {
+        ge_ds liens = {0};
+        liens_reinitialisation(a, token, &liens);
         ge_ds body = {0};
         /* Écart voulu avec le Rust : le lien mène à la page Vigie de
          * connexion, qui prend le jeton, et non à l'ancienne interface (`/#reinitialiser=`).
          * Déclaré dans banc/alertes.py (lien_vigie). */
         st_ds_printf(&body,
                      "Une réinitialisation du mot de passe de la station a été demandée depuis %s.\n\nPour choisir un "
-                     "nouveau mot de passe, ouvrez ce lien dans les 30 minutes (il ne sert qu'une fois) :\n%s://%s/"
-                     "vigie/connexion.html#reinitialiser=%s\n\nTous les appareils connectés seront déconnectés. "
+                     "nouveau mot de passe, %s\n\nTous les appareils connectés seront déconnectés. "
                      "Si vous n'avez rien demandé, ignorez ce message : le mot de passe actuel reste valable.",
-                     c->r->peer_ip, forwarded_https(c->r) ? "https" : "http", host, token);
+                     c->r->peer_ip, liens.s ? liens.s : "");
+        if (liens.s) OPENSSL_cleanse(liens.s, liens.len);
+        ge_ds_free(&liens);
         st_notify_send_reset_mail(a->base, &a->cfg->notify, a->dir, body.s ? body.s : "");
         if (body.s) OPENSSL_cleanse(body.s, body.len);
         ge_ds_free(&body);
@@ -704,7 +838,8 @@ static void logout(ctx_t *c, st_resp *out)
     }
     const char *cur = c->session;
     bool remote = all || (id && !(cur && strcmp(cur, id) == 0));
-    if (remote && need_login(c, out)) {
+    /* Fermer la session d'un autre appareil demande la sienne. */
+    if (remote && !gere(c) && (st_mode_herite() ? need_login(c, out) : need_session(c, out))) {
         st_serde_values_free(b, 2);
         return;
     }
@@ -725,7 +860,7 @@ static void logout(ctx_t *c, st_resp *out)
     }
     if (gone) fprintf(stderr, "connexion : %zu appareil(s) déconnecté(s)\n", gone);
     sj *o = sj_obj();
-    sj *list = me || !autorise(c) ? sj_arr() : st_sessions_list(&a->sessions, cur);
+    sj *list = me || !gere(c) ? sj_arr() : st_sessions_list(&a->sessions, cur);
     if (o && list && sj_set(o, "ok", sj_bool(true)) && sj_set(o, "revoked", sj_u64(gone)) && sj_set(o, "sessions", list))
         json_resp(out, 200, o);
     else
@@ -1029,11 +1164,32 @@ static void masquer_identifiants(sj *pipes, const char *table)
     }
 }
 
+static void masquer_champ(sj *o, const char *nom, const char *masque)
+{
+    const sj *v = o && o->kind == SJ_OBJ ? sj_get(o, nom) : nullptr;
+    if (!v || sj_is_null(v)) return;
+    sj_remove(o, nom);
+    sj_set(o, masque, sj_bool(true));
+}
+
+/* Dépôt où partent les enregistrements : son nom et son chemin ne regardent que le propriétaire. */
+static void masquer_depots(sj *pipes, const char *table)
+{
+    if (!pipes || pipes->kind != SJ_ARR) return;
+    for (size_t j = 0; j < pipes->a.n; j++) {
+        sj *elems = sj_get_mut(pipes->a.v[j], table);
+        for (size_t k = 0; elems && elems->kind == SJ_ARR && k < elems->a.n; k++)
+            masquer_champ(elems->a.v[k], "push", "push_masked");
+    }
+}
+
 static void masquer_alertes(sj *v)
 {
     if (!v || v->kind != SJ_OBJ) return;
     static const char *const noms[][2] = {
-        {"email_user", "email_user_masked"}, {"telegram_chat_id", "telegram_chat_id_masked"}
+        {"email_user", "email_user_masked"}, {"telegram_chat_id", "telegram_chat_id_masked"},
+        {"ntfy", "ntfy_masked"}, {"webhook", "webhook_masked"},
+        {"email_to", "email_to_masked"}, {"email_from", "email_from_masked"}
     };
     for (size_t i = 0; i < sizeof noms / sizeof *noms; ++i) {
         const sj *champ = sj_get(v, noms[i][0]);
@@ -1043,12 +1199,74 @@ static void masquer_alertes(sj *v)
     }
 }
 
+static const char *cherche(const char *t, size_t n, const char *quoi, size_t k)
+{
+    for (const char *p = t; k && n >= k && (p = memchr(p, quoi[0], (size_t)(t + n - k + 1 - p))); p++)
+        if (!memcmp(p, quoi, k)) return p;
+    return nullptr;
+}
+
+/* Remplace `quoi` (au moins `min` octets) partout dans `t`. */
+static void effacer_texte(ge_ds *t, const char *quoi, size_t n, size_t min)
+{
+    if (!t->s || n < min) return;
+    ge_ds r = {0};
+    size_t i = 0;
+    for (const char *p; i < t->len && (p = cherche(t->s + i, t->len - i, quoi, n)); i = (size_t)(p - t->s) + n) {
+        ge_ds_catn(&r, t->s + i, (size_t)(p - t->s) - i);
+        ge_ds_cat(&r, "•••");
+    }
+    if (!i) return;
+    ge_ds_catn(&r, t->s + i, t->len - i);
+    ge_ds_free(t);
+    if (r.oom) ge_ds_free(&r);
+    *t = r;
+}
+
+/* Dépôt d'envoi (« nom:chemin » de rclone) cité dans un texte : en entier, puis son nom seul (« nom: »). */
+static void effacer_depot(ge_ds *t, const char *d)
+{
+    const char *p = d ? strchr(d, ':') : nullptr;
+    if (!p) return;
+    if (p[1]) effacer_texte(t, d, strlen(d), 1);
+    size_t n = (size_t)(p - d);
+    if (strspn(d, "0123456789") < n) effacer_texte(t, d, n + 1, 3); /* « 12: » est aussi une heure */
+}
+
+static void effacer_depots(const st_config *cfg, ge_ds *t)
+{
+    for (size_t i = 0; i < cfg->n_pipelines; i++)
+        for (size_t j = 0; j < cfg->pipelines[i].n_outputs; j++) effacer_depot(t, cfg->pipelines[i].outputs[j].push);
+    if (cfg->has_backup) effacer_depot(t, cfg->backup.remote);
+}
+
+/* Adresses d'alerte et courriels réglés, où qu'ils soient cités (erreur d'envoi, journal, conseil) : une
+ * adresse de webhook ou un sujet ntfy suffit à publier, et souvent à lire. */
+static void effacer_alertes(const st_config *cfg, ge_ds *t)
+{
+    if (!cfg->has_notify) return;
+    const st_notify_config *n = &cfg->notify;
+    const char *const adresses[] = {n->webhook, n->ntfy};
+    for (size_t i = 0; i < sizeof adresses / sizeof *adresses; i++)
+        if (adresses[i]) effacer_texte(t, adresses[i], strlen(adresses[i]), 4);
+    const char *const courriels[] = {n->email_to, n->email_from, n->email_user};
+    for (size_t i = 0; i < sizeof courriels / sizeof *courriels; i++)
+        for (const char *p = courriels[i]; p && *p;) {
+            size_t k = strcspn(p, ", ");
+            if (memchr(p, '@', k)) effacer_texte(t, p, k, 4);
+            p += k;
+            p += strspn(p, ", ");
+        }
+}
+
 static void masquer_configuration(sj *v)
 {
     if (!v) return;
     sj *pipes = sj_get_mut(v, "pipeline");
     masquer_identifiants(pipes, "input");
     masquer_identifiants(pipes, "output");
+    masquer_depots(pipes, "output");
+    masquer_champ(sj_get_mut(v, "backup"), "remote", "remote_masked");
     masquer_alertes(sj_get_mut(v, "notify"));
 }
 
@@ -1116,11 +1334,62 @@ static void health(ctx_t *c, st_resp *out)
     sj_free(s);
 }
 
+/* Un mot de passe existe et ce visiteur n'est ni connecté ni en accès local libre. */
+static bool lecture_fermee(const ctx_t *c)
+{
+    return !st_mode_herite() && st_login_line(c->a->login) && !autorise(c);
+}
+
+/* État minimal pour un visiteur non connecté : la Station marche-t-elle, reçoit-elle ses récepteurs ? */
+static void status_minimal(ctx_t *c, sj *s, st_resp *out)
+{
+    sj *o = sj_obj(), *l = sj_arr();
+    const sj *ps = sj_get(s, "pipelines");
+    bool ok = o && l;
+    for (size_t i = 0; ok && ps && i < sj_len(ps); i++) {
+        /* « receiving » si une entrée reçoit, sinon l'état de la première. */
+        const sj *entrees = sj_get(sj_at(ps, i), "inputs"), *etat = nullptr;
+        for (size_t k = 0; entrees && k < sj_len(entrees); k++) {
+            const sj *e = sj_get(sj_at(entrees, k), "state");
+            const char *t;
+            size_t n;
+            bool recoit = sj_as_str(e, &t, &n) && !strcmp(t, "receiving");
+            if (!etat || recoit) etat = e;
+            if (recoit) break;
+        }
+        sj *p = sj_obj();
+        ok = p && sj_set(p, "state", etat ? sj_clone(etat) : sj_null());
+        if (ok) ok = sj_push(l, p);
+        else sj_free(p);
+    }
+    ok = ok && sj_set(o, "health", sj_clone(sj_get(s, "health"))) &&
+         sj_set(o, "login_configured", sj_bool(st_login_configured(c->a->login))) &&
+         sj_set(o, "has_session", sj_bool(false)) && sj_set(o, "local_access", sj_bool(false)) &&
+         sj_set(o, "logged_in", sj_bool(false));
+    if (ok) {
+        ok = sj_set(o, "pipelines", l);
+        l = nullptr;
+    }
+    sj_free(l);
+    sj_free(s);
+    if (ok) {
+        json_resp(out, 200, o);
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
+    sj_free(o);
+    err(out, 500, "internal", "état indisponible", true);
+}
+
 static void status(ctx_t *c, st_resp *out)
 {
     sj *s = st_shared_snapshot(c->a->shared, st_now_ms());
     if (!s) {
         err(out, 500, "internal", "état indisponible", true);
+        return;
+    }
+    if (lecture_fermee(c)) {
+        status_minimal(c, s, out);
         return;
     }
     const st_config *cfg = c->a->cfg;
@@ -1131,6 +1400,8 @@ static void status(ctx_t *c, st_resp *out)
               sj_set(s, "has_session", sj_bool(c->session != nullptr)) &&
               sj_set(s, "local_access", sj_bool(libre(c->a, c->r))) &&
               sj_set(s, "logged_in", sj_bool(autorise(c)));
+    /* Rappel des pages tant que tout le réseau local peut changer les réglages. */
+    if (ok && !st_mode_herite() && c->local && sans_mot_de_passe(c->a)) ok = sj_set(s, "password_missing", sj_bool(true));
     free(tag);
     if(ok&&sj_len(sj_get(s,"hubs"))){
         sj *view=st_position_view(cfg,s,true);
@@ -1140,6 +1411,8 @@ static void status(ctx_t *c, st_resp *out)
         sj_free(prefs);sj_free(refs);sj_free(view);
     }
     if(ok)st_online_notice(c->a->online,s);
+    sj *secours = ok ? st_secours_json(autorise(c)) : nullptr;
+    if (secours) ok = sj_set(s, "rescue", secours);
     sj *cap = ok ? st_shared_capacity(c->a->shared, s, st_mono_ns()) : nullptr;
     if (ok && cap && sj_set(s, "capacity", cap)) {
         json_resp(out, 200, s);
@@ -1409,385 +1682,6 @@ static void flux_report(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
-/* ---- Enregistrements -------------------------------------------------------------------- */
-static void records_list(ctx_t *c, st_resp *out)
-{
-    sj *v = st_records_list(c->a->cfg, c->a->dir);
-    if (!v) {
-        err(out, 500, "list_failed", "liste des archives indisponible", true);
-        return;
-    }
-    json_resp(out, 200, v);
-    hdr(out, "cache-control", "no-store");
-}
-
-/* Paramètres communs : pipeline, index (usize, sinon usize::MAX), path. */
-static void rec_query(const st_req *r, char **pipeline, size_t *index, char **rel)
-{
-    *pipeline = query_get(r->query, "pipeline");
-    if (!*pipeline) *pipeline = st_strdup("");
-    char *i = query_get(r->query, "index");
-    uint64_t v;
-    *index = i && ge_parse_uint(ge_sv_cstr(i), SIZE_MAX, &v) ? (size_t)v : SIZE_MAX;
-    free(i);
-    *rel = query_get(r->query, "path");
-    if (!*rel) *rel = st_strdup("");
-}
-
-static void io_error(ge_ds *d, int e) { st_ds_printf(d, "%s (os error %d)", strerror(e), e); }
-
-/* Les erreurs système de st_records portent le texte de strerror seul : on y ajoute « (os error
- * N) » comme l'affichage de std::io::Error (même texte, même numéro). */
-static void rust_io_text(ge_ds *e)
-{
-    if (!e->s) return;
-    for (int k = 1; k < 134; k++) {
-        char t[256]; /* strerror_r (XSI) : aucun tampon alloué par la libc pour un code inconnu */
-        if (strerror_r(k, t, sizeof t) != 0) continue;
-        size_t n = strlen(t);
-        if (e->len >= n && strcmp(e->s + e->len - n, t) == 0 && (e->len == n || e->s[e->len - n - 2] == ':')) {
-            st_ds_printf(e, " (os error %d)", k);
-            return;
-        }
-    }
-}
-
-static void records_file(ctx_t *c, st_resp *out)
-{
-    char *pipeline, *rel;
-    size_t index;
-    rec_query(c->r, &pipeline, &index, &rel);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    if (!pipeline || !rel || !strchr(rel, '/')) {
-        err(out, 400, "bad_path", "chemin AAAAMMJJ/fichier attendu", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, pipeline, index, rel, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (c->a->downloads >= 4) {
-        err(out, 429, "download_busy", "quatre téléchargements déjà en cours : réessayez après leur fin", true);
-    } else {
-        int fd = openat(rec.parent, rec.name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-        struct stat sb;
-        if (fd < 0) {
-            ge_ds m = {0};
-            io_error(&m, errno);
-            err(out, 404, "not_found", m.s, false);
-            ge_ds_free(&m);
-        } else if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode)) {
-            close(fd);
-            err(out, 404, "not_found", "fichier d'enregistrement non ordinaire", false);
-        } else {
-            const char *base = strrchr(rec.name, '/');
-            base = base ? base + 1 : rec.name;
-            char len[32];
-            snprintf(len, sizeof len, "%llu", (unsigned long long)sb.st_size);
-            ge_ds disp = {0};
-            st_ds_printf(&disp, "attachment; filename=\"%s\"", base);
-            out->status = 200;
-            hdr(out, "content-type", "application/octet-stream");
-            hdr(out, "content-length", len);
-            hdr(out, "content-disposition", disp.s ? disp.s : "");
-            hdr(out, "cache-control", "no-store");
-            ge_ds_free(&disp);
-            out->fd_plus1 = fd + 1;
-            out->fd_len = (uint64_t)sb.st_size;
-            out->slot = true;
-        }
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(pipeline);
-    free(rel);
-}
-
-/* JSON de `ObsReport` (ordre des champs de la structure, comme `Json(rep)`). */
-static void gs(ge_ds *d, const ge_string *s)
-{
-    sj *v = sj_strn(s->s ? s->s : "", s->len);
-    sj_write(d, v);
-    sj_free(v);
-}
-
-static void obs_report_json(ge_ds *d, const ge_obs_report *r)
-{
-    ge_ds_cat(d, "{\"version\":");
-    gs(d, &r->version);
-    ge_ds_cat(d, ",\"marker\":");
-    gs(d, &r->marker);
-    ge_ds_cat(d, ",\"receiver\":");
-    gs(d, &r->receiver);
-    ge_ds_cat(d, ",\"antenna\":");
-    gs(d, &r->antenna);
-    st_ds_printf(d, ",\"epochs\":%zu,\"first\":", r->epochs);
-    if (r->has_first)
-        gs(d, &r->first);
-    else
-        ge_ds_cat(d, "null");
-    ge_ds_cat(d, ",\"last\":");
-    if (r->has_last)
-        gs(d, &r->last);
-    else
-        ge_ds_cat(d, "null");
-    ge_ds_cat(d, ",\"interval_s\":");
-    sj *f = r->has_interval ? sj_f64(r->interval_s) : sj_null();
-    sj_write(d, f);
-    sj_free(f);
-    st_ds_printf(d, ",\"gaps\":%zu,\"missing_epochs\":%zu,\"systems\":[", r->gaps, r->missing_epochs);
-    for (size_t i = 0; i < r->n_systems; i++) {
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_ch(d, '"');
-        ge_ds_cp(d, r->obs_types[i].sys);
-        ge_ds_ch(d, '"');
-    }
-    ge_ds_cat(d, "],\"obs_types\":{");
-    for (size_t i = 0; i < r->n_systems; i++) {
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_ch(d, '"');
-        ge_ds_cp(d, r->obs_types[i].sys);
-        ge_ds_cat(d, "\":[");
-        for (size_t j = 0; j < r->obs_types[i].n_types; j++) {
-            if (j) ge_ds_ch(d, ',');
-            gs(d, &r->obs_types[i].types[j]);
-        }
-        ge_ds_ch(d, ']');
-    }
-    st_ds_printf(d, "},\"errors\":%zu,\"warnings\":%zu,\"findings\":[", r->errors, r->warnings);
-    for (size_t i = 0; i < r->n_findings; i++) {
-        if (i) ge_ds_ch(d, ',');
-        st_ds_printf(d, "{\"level\":\"%s\",\"line\":%zu,\"message\":",
-                     r->findings[i].level == GE_LEVEL_ERROR ? "error" : "warning", r->findings[i].line);
-        gs(d, &r->findings[i].message);
-        ge_ds_ch(d, '}');
-    }
-    ge_ds_cat(d, "],\"sats\":[");
-    for (size_t i = 0; i < r->n_sats; i++) {
-        const ge_sat_report *s = &r->sats[i];
-        if (i) ge_ds_ch(d, ',');
-        ge_ds_cat(d, "{\"sat\":");
-        gs(d, &s->sat);
-        st_ds_printf(d, ",\"epochs\":%zu,\"presence\":", s->epochs);
-        sj *p = sj_f64(s->presence);
-        sj_write(d, p);
-        sj_free(p);
-        ge_ds_cat(d, ",\"obs\":{");
-        for (size_t j = 0; j < s->n_obs; j++) {
-            if (j) ge_ds_ch(d, ',');
-            gs(d, &s->obs[j].type);
-            st_ds_printf(d, ":%zu", s->obs[j].count);
-        }
-        st_ds_printf(d, "},\"slips\":%zu}", s->slips);
-    }
-    st_ds_printf(d, "],\"conform\":%s}", r->conform ? "true" : "false");
-}
-
-/* Contrôle d'un fichier RINEX : dans un fil à part, un seul à la fois, les autres en file. Il peut
- * prendre plus d'une seconde et tenir des dizaines de Mo ; dans la boucle, il arrêterait les corrections. */
-#define QC_FILE_MAX 6u
-#define QC_PILE ((size_t)1 << 20)
-
-struct st_qc {
-    st_api *a;
-    st_later *l; /* nullptr : client parti */
-    st_record rec;
-    st_resp r;
-    pthread_t th;
-    bool lance;
-    int tube[2];
-    struct event *ev;
-    st_qc *next;
-};
-
-static void qc_free(void *arg)
-{
-    st_qc *j = arg;
-    if (j->ev) event_free(j->ev);
-    for (int k = 0; k < 2; k++)
-        if (j->tube[k] >= 0) close(j->tube[k]);
-    st_record_close(&j->rec);
-    st_resp_free(&j->r);
-    free(j);
-}
-
-static void *qc_fil(void *arg)
-{
-    st_qc *j = arg;
-    st_resp *out = &j->r;
-    ge_ds text = {0}, e = {0};
-    ge_obs_report rep = {0};
-    if (st_records_check_text(j->rec.parent, j->rec.name, &text, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 422, "unreadable", e.s ? e.s : "", false);
-    } else if (st_rinex_controle(j->rec.name, text.s ? text.s : "", text.len, &rep) != GC_OK) {
-        err(out, 500, "internal", "contrôle interrompu", false);
-    } else {
-        out->status = 200;
-        hdr(out, "content-type", "application/json");
-        obs_report_json(&out->body, &rep);
-        hdr(out, "cache-control", "no-store");
-        ge_obs_report_free(&rep);
-    }
-    ge_ds_free(&text);
-    ge_ds_free(&e);
-    ssize_t w;
-    do w = write(j->tube[1], "x", 1);
-    while (w < 0 && errno == EINTR);
-    return nullptr;
-}
-
-static void qc_suivant(st_api *a);
-
-static void qc_retire(st_qc *j)
-{
-    for (st_qc **p = &j->a->qc; *p; p = &(*p)->next)
-        if (*p == j) {
-            *p = j->next;
-            return;
-        }
-}
-
-static void qc_fin(evutil_socket_t fd, short what, void *arg)
-{
-    (void)fd;
-    (void)what;
-    st_qc *j = arg;
-    st_api *a = j->a;
-    pthread_join(j->th, nullptr);
-    qc_retire(j);
-    if (j->l) st_later_reply(j->l, &j->r);
-    qc_free(j);
-    qc_suivant(a);
-}
-
-static bool qc_lance(st_qc *j)
-{
-    if (pipe(j->tube) != 0) return false;
-    for (int k = 0; k < 2; k++) (void)fcntl(j->tube[k], F_SETFD, FD_CLOEXEC);
-    j->ev = event_new(j->a->base, j->tube[0], EV_READ, qc_fin, j);
-    if (!j->ev || event_add(j->ev, nullptr) != 0) return false;
-    pthread_attr_t at;
-    if (pthread_attr_init(&at) != 0) return false;
-    j->lance = pthread_attr_setstacksize(&at, QC_PILE) == 0 && pthread_create(&j->th, &at, qc_fil, j) == 0;
-    pthread_attr_destroy(&at);
-    return j->lance;
-}
-
-/* Lance le premier de la file s'il ne l'est pas. */
-static void qc_suivant(st_api *a)
-{
-    while (a->qc && !a->qc->lance && !qc_lance(a->qc)) {
-        st_qc *j = a->qc;
-        a->qc = j->next;
-        err(&j->r, 500, "internal", "contrôle interrompu", true);
-        if (j->l) st_later_reply(j->l, &j->r);
-        qc_free(j);
-    }
-}
-
-static void qc_parti(void *arg)
-{
-    st_qc *j = arg;
-    st_later *l = j->l;
-    j->l = nullptr;
-    st_resp r = {0};
-    st_later_reply(l, &r);
-    if (j->lance) return; /* le fil finit, son résultat est jeté */
-    qc_retire(j);
-    qc_free(j);
-}
-
-static void qc_later(st_later *l, void *arg)
-{
-    st_qc *j = arg;
-    st_api *a = j->a;
-    size_t n = 0;
-    st_qc **p = &a->qc;
-    for (; *p; p = &(*p)->next) n++;
-    if (n >= QC_FILE_MAX) {
-        err(&j->r, 429, "check_busy", "des contrôles de fichiers sont déjà en attente : réessayez après leur fin", true);
-        st_later_reply(l, &j->r);
-        qc_free(j);
-        return;
-    }
-    j->l = l;
-    *p = j;
-    st_later_on_gone(l, qc_parti, j);
-    qc_suivant(a);
-}
-
-static void records_check(ctx_t *c, st_resp *out)
-{
-    char *pipeline, *rel;
-    size_t index;
-    rec_query(c->r, &pipeline, &index, &rel);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    st_qc *j = nullptr;
-    if (!pipeline || !rel || !strchr(rel, '/')) {
-        err(out, 400, "bad_path", "chemin AAAAMMJJ/fichier attendu", false);
-    } else if (!strstr(rel, "_MO.")) {
-        err(out, 400, "not_observation", "contrôle prévu pour les fichiers d'observations (…_MO.rnx)", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, pipeline, index, rel, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (!(j = calloc(1, sizeof *j))) {
-        err(out, 500, "internal", "mémoire épuisée", true);
-    } else {
-        *j = (st_qc){.a = c->a, .rec = rec, .tube = {-1, -1}};
-        rec = (st_record){-1, nullptr};
-        out->later = qc_later;
-        out->later_arg = j;
-        out->later_free = qc_free;
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(pipeline);
-    free(rel);
-}
-
-static void records_delete(ctx_t *c, st_resp *out)
-{
-    static const sf_field F[] = {{"pipeline", SF_STRING, false}, {"index", SF_USIZE, false}, {"path", SF_STRING, false}};
-    sf_value b[3];
-    if (!json_extract(c->r, "RecordsDelete", F, 3, b, out)) return;
-    const char *pipeline = b[0].s, *rel = b[2].s;
-    size_t pn = b[0].sn, rn = b[2].sn;
-    uint64_t index = b[1].u;
-    if (need_login(c, out)) {
-        st_serde_values_free(b, 3);
-        return;
-    }
-    char *p = st_strndup(pipeline, pn), *r = st_strndup(rel, rn);
-    st_record rec = {-1, nullptr};
-    ge_ds e = {0};
-    uint64_t freed = 0;
-    if (!p || !r) {
-        err(out, 500, "internal", "mémoire épuisée", false);
-    } else if (st_records_resolve(c->a->cfg, c->a->dir, p, (size_t)index, r, &rec, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 404, "not_found", e.s ? e.s : "", false);
-    } else if (st_records_in_progress(r, st_now_ms() / 1000)) {
-        err(out, 409, "recording_in_progress",
-            "enregistrement en cours : le jour (UTC) et le fichier en cours d'écriture ne se suppriment pas", false);
-    } else if (st_records_delete(rec.parent, rec.name, &freed, &e) != ST_REC_OK) {
-        rust_io_text(&e);
-        err(out, 409, "delete_failed", e.s ? e.s : "", false);
-    } else {
-        fprintf(stderr, "enregistrement supprimé depuis la page : chaîne %s, %s (%llu octets)\n", p, r,
-                (unsigned long long)freed);
-        sj *o = sj_obj();
-        if (o && sj_set(o, "deleted", sj_str(r)) && sj_set(o, "bytes", sj_u64(freed)))
-            json_resp(out, 200, o);
-        else
-            sj_free(o);
-    }
-    st_record_close(&rec);
-    ge_ds_free(&e);
-    free(p);
-    free(r);
-    st_serde_values_free(b, 3);
-}
-
 /* ---- Périphériques série (devices.rs, hotplug::present_in, model_hint) -------------------- */
 static char *attr(const char *dir, const char *name)
 {
@@ -2007,27 +1901,14 @@ static sj *read_json_file(const char *dir, const char *name)
     return v;
 }
 
-/* Avec -c station.toml le dossier vaut « . ». Un nom de fichier sans
- * parent est refusé par st_cf_*. Conserver les mêmes contrôles pour
- * la lecture et l'écriture de la préférence. */
-static int chemin_protection_locale(ge_ds *chemin, const char *dir)
-{
-    char cwd[PATH_MAX];
-    if (!strcmp(dir, ".")) {
-        if (!getcwd(cwd, sizeof cwd)) return -errno;
-        dir = cwd;
-    }
-    st_ds_printf(chemin, "%s/acces-local.json", dir);
-    return chemin->oom ? -ENOMEM : 0;
-}
-
-/* Une préférence endommagée ne doit pas rendre la page libre. */
-static bool protection_locale(const char *dir)
+/* Une préférence endommagée ne doit pas rendre la page libre. Sans préférence, un mot de passe choisi
+ * vient d'une version qui le demandait toujours : il reste demandé (st_uiauth.h). */
+static bool protection_locale(const char *dir, const st_login *l)
 {
     ge_ds chemin = {0}, texte = {0};
-    int rc = chemin_protection_locale(&chemin, dir);
+    int rc = st_acces_local_chemin(&chemin, dir);
     if (!rc) rc = st_cf_read_secret(chemin.s, 1024, &texte);
-    bool active = rc != -ENOENT;
+    bool active = rc != -ENOENT || (st_login_configured(l) && !st_login_origine(l));
     if (!rc) {
         sj *v = sj_parse(texte.s ? texte.s : "", texte.len);
         if (!v || !sj_as_bool(sj_get(v, "required"), &active)) active = true;
@@ -2053,7 +1934,7 @@ static void login_local(ctx_t *c, st_resp *out)
         return;
     }
     ge_ds p = {0};
-    int rc = chemin_protection_locale(&p, a->dir);
+    int rc = st_acces_local_chemin(&p, a->dir);
     const char *corps = active ? "{\"required\":true}\n" : "{\"required\":false}\n";
     if (!rc) rc = st_cf_publish(p.s, corps, strlen(corps), true);
     ge_ds_free(&p);
@@ -2105,6 +1986,7 @@ static void settings(ctx_t *c, st_resp *out)
     if (!c->session) {
         masquer_identifiants(pipes, "inputs");
         masquer_identifiants(pipes, "outputs");
+        masquer_depots(pipes, "outputs");
     }
     sj *ssr = read_json_file(a->dir, "ssr-etat.json");
     if (v && sj_set(v, "pairing_hint", st_pair_hint(a->dir, a->cfg)) && sj_set(v, "ssr_state", ssr ? ssr : sj_null())) {
@@ -2114,6 +1996,26 @@ static void settings(ctx_t *c, st_resp *out)
     }
     sj_free(v);
     err(out, 500, "internal", "réglages indisponibles", true);
+}
+
+/* Ligne d'une copie montrée sans session : une adresse ou un identifiant ne garde que son nom. */
+static sj *ligne_masquee(const sj *l)
+{
+    static const char *const CLES[] = {"://", "@", "user", "ntfy", "webhook", "email", "telegram", "password", "token", "secret",
+                                       "push", "remote"};
+    const char *s;
+    size_t n;
+    if (!sj_as_str(l, &s, &n)) return sj_null();
+    bool cacher = false;
+    for (size_t i = 0; i < sizeof CLES / sizeof *CLES; i++) cacher |= cherche(s, n, CLES[i], strlen(CLES[i])) != nullptr;
+    if (!cacher || (n && *s == '[')) return sj_clone(l);
+    const char *egal = memchr(s, '=', n);
+    ge_ds d = {0};
+    if (egal) ge_ds_catn(&d, s, (size_t)(egal - s) + 1);
+    ge_ds_cat(&d, egal ? " •••" : "•••");
+    sj *r = d.oom ? nullptr : sj_strn(d.s, d.len);
+    ge_ds_free(&d);
+    return r;
 }
 
 static void copy_diff(ctx_t *c, st_resp *out)
@@ -2127,7 +2029,7 @@ static void copy_diff(ctx_t *c, st_resp *out)
         for (size_t i = 0; arr && i < sj_len(lines); i++) {
             const sj *pr = sj_at(lines, i);
             sj *o = sj_obj();
-            if (o && sj_set(o, "k", sj_clone(sj_at(pr, 0))) && sj_set(o, "l", sj_clone(sj_at(pr, 1))))
+            if (o && sj_set(o, "k", sj_clone(sj_at(pr, 0))) && sj_set(o, "l", c->session ? sj_clone(sj_at(pr, 1)) : ligne_masquee(sj_at(pr, 1))))
                 sj_push(arr, o);
             else
                 sj_free(o);
@@ -2340,6 +2242,10 @@ static void system_info(ctx_t *c, st_resp *out)
     if (sp) {
         for (size_t k = 0; k < np; k++) sp[k] = (st_storage_path){paths[k].label, paths[k].path};
         inv = st_storage_collect("/sys", "/proc/self/mountinfo", "/", sp, np);
+        /* Déplacement des données proposé seulement là où son contrôleur est installé. */
+        const char *ctl = getenv("HOST_MAINTENANCE_SOCKET");
+        struct stat cs;
+        if (inv && ctl && lstat(ctl, &cs) == 0 && S_ISSOCK(cs.st_mode)) (void)sj_set(inv, "migration_available", sj_bool(true));
         if (!inv) {
             /* `unwrap_or_else` d'une tâche en échec */
             inv = sj_obj();
@@ -2517,6 +2423,8 @@ static void diag_report(ctx_t *c, st_resp *out)
     ge_ds_free(&d);
     ge_ds_catn(&out->body, t, n);
     free(t);
+    effacer_alertes(a->cfg, &out->body); /* même pour son auteur connecté */
+    effacer_depots(a->cfg, &out->body);
 }
 
 const sf_field ST_ACTION_ONLY[1] = {{"action", SF_STRING, true}};
@@ -2659,6 +2567,12 @@ void st_api_set_push_retry(st_api *a, st_api_reconnect_fn fn, void *arg)
     a->push_retry_arg = arg;
 }
 
+void st_api_set_recording(st_api *a, st_api_recording_fn fn, void *arg)
+{
+    a->recording = fn;
+    a->recording_set_arg = arg;
+}
+
 /* Vigie, groupe « état » : rovers des casters locaux (moteur des chaînes). */
 void st_api_set_rovers(st_api *a, st_api_rovers_fn fn, void *arg)
 {
@@ -2702,7 +2616,8 @@ static void maint_open(ctx_t *c, st_resp *out)
 {
     sf_value b[3];
     if (!json_extract(c->r, "MaintOpen", MAINT_OPEN, 3, b, out)) return;
-    if (need_login(c, out)) {
+    /* Le réglage conseillé de l'Accueil (quick) suit la même règle que l'entretien. */
+    if (need_session(c, out)) {
         st_serde_values_free(b, 3);
         return;
     }
@@ -2813,6 +2728,7 @@ static void maint_firmware(ctx_t *c, st_resp *out)
         err(out, 403, "maintenance_token", "maintenance fermée ou jeton périmé", false);
         return;
     }
+    if (need_session(c, out)) return;
     char *confirm = query_get(c->r->query, "confirm");
     bool ok = confirm && !strcmp(confirm, "true");
     free(confirm);
@@ -3154,7 +3070,7 @@ static void upload_free(void *arg)
  * 75) deux secondes après la réponse. */
 static void update_upload(ctx_t *c, st_resp *out)
 {
-    if (need_login(c, out)) return;
+    if (need_session(c, out)) return;
     if (st_sd_maint_busy(c->a->sd)) {
         err(out, 409, "maintenance_busy", "une opération sur le récepteur est en cours", true);
         return;
@@ -3229,7 +3145,14 @@ static void flux_constellations(ctx_t *c, st_resp *out);
 static void flux_skymap(ctx_t *c, st_resp *out);
 static void vigie_24h(ctx_t *c, st_resp *out);
 static void vigie_identity(ctx_t *c, st_resp *out);
+static void vigie_place_carte(ctx_t *c, st_resp *out);
 static void masquer_demarrage(ctx_t *c, st_resp *out);
+/* Enregistrements : st_api_records.inc, et l'état des envois et la purge dans st_api_vigie.inc. */
+static void records_list(ctx_t *c, st_resp *out);
+static void records_file(ctx_t *c, st_resp *out);
+static void records_check(ctx_t *c, st_resp *out);
+static void records_delete(ctx_t *c, st_resp *out);
+static void disques_free(st_api *a);
 static void records_push(ctx_t *c, st_resp *out);
 static void outputs_reconnect(ctx_t *c, st_resp *out);
 static void backup_list(ctx_t *c, st_resp *out);
@@ -3276,7 +3199,68 @@ static void antennes_reglages(ctx_t *c, st_resp *out);
 static void antennes_maj(ctx_t *c, st_resp *out);
 
 #define NP not_ported
+/* POST /api/rescue {"copy": nom} : remettre une copie valable à la place du fichier refusé, puis relancer. */
+static void rescue_post(ctx_t *c, st_resp *out)
+{
+    static const sf_field F[] = {{"copy", SF_STRING, false}};
+    sf_value b[1];
+    if (!json_extract(c->r, "RescueRequest", F, 1, b, out)) return;
+    st_api *a = c->a;
+    ge_ds e = {0};
+    const char *base = st_sd_state_dir(a->sd);
+    char *copie = st_strndup(b[0].s, b[0].sn);
+    if (need_login(c, out)) {
+        /* réponse déjà donnée */
+    } else if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+        /* réponse déjà donnée */
+    } else if (!copie || !st_secours_remettre(a->config_path, base, edition_mode_of(a), copie, &e)) {
+        st_write_permit_release();
+        err(out, 409, "rescue_refused", e.s ? e.s : "mémoire épuisée", false);
+    } else {
+        restart_later(a, "configuration remise depuis une copie");
+        sj *o = sj_obj();
+        if (o && sj_set(o, "restored", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
+            json_resp(out, 202, o);
+        else
+            sj_free(o);
+    }
+    free(copie);
+    ge_ds_free(&e);
+    st_serde_values_free(b, 1);
+}
+
+/* POST /api/rescue/position {"pipeline": id} : l'ancienne position de cette chaîne est la bonne ; fin de sa quarantaine. */
+static void rescue_position(ctx_t *c, st_resp *out)
+{
+    static const sf_field F[] = {{"pipeline", SF_STRING, false}};
+    sf_value b[1];
+    if (!json_extract(c->r, "RescuePosition", F, 1, b, out)) return;
+    st_api *a = c->a;
+    ge_ds e = {0};
+    char *id = st_strndup(b[0].s, b[0].sn);
+    if (need_login(c, out)) {
+        /* réponse déjà donnée */
+    } else if (!write_permit(out, "restart_pending", "un changement est déjà en cours : rechargez la page")) {
+        /* réponse déjà donnée */
+    } else if (!id || !st_secours_confirmer(a->config_path, id, &e)) {
+        st_write_permit_release();
+        err(out, 409, "rescue_refused", e.s ? e.s : "mémoire épuisée", false);
+    } else {
+        restart_later(a, "ancienne position confirmée depuis la page");
+        sj *o = sj_obj();
+        if (o && sj_set(o, "confirmed", sj_bool(true)) && sj_set(o, "restart_in_s", sj_u64(2)))
+            json_resp(out, 202, o);
+        else
+            sj_free(o);
+    }
+    free(id);
+    ge_ds_free(&e);
+    st_serde_values_free(b, 1);
+}
+
 static const route_t ROUTES[] = {
+    {"/api/rescue", nullptr, rescue_post, nullptr, "POST"},
+    {"/api/rescue/position", nullptr, rescue_position, nullptr, "POST"},
     {"/api/vigie/demarrage/masquer", nullptr, masquer_demarrage, nullptr, "POST"},
     {"/api/vigie", vigie_identity, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/access", vigie_access, nullptr, nullptr, "GET,HEAD"},
@@ -3285,6 +3269,7 @@ static const route_t ROUTES[] = {
     {"/api/osnma/settings", osnma_settings_get, osnma_settings_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/24h", vigie_24h, nullptr, nullptr, "GET,HEAD"},
     /* Groupe reglages. */
+    {"/api/vigie/place/carte", nullptr, vigie_place_carte, nullptr, "POST"},
     {"/api/vigie/settings/apply", nullptr, reglages_many, nullptr, "POST"},
     {"/api/vigie/restauration", restauration_get, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/restauration/export", nullptr, restauration_export, nullptr, "POST"},
@@ -3397,6 +3382,20 @@ static const route_t ROUTES[] = {
 };
 #undef NP
 
+/* Seuls POST admis sans session quand un mot de passe existe : la connexion et un simple calcul. Toute autre
+ * route qui écrit demande une session, sans avoir à le dire. Liste tenue par controle/routes-protegees.py. */
+static const char *const SANS_SESSION[] = {"/api/login",       "/api/login/setup", "/api/login/forgot",
+                                           "/api/login/reset", "/api/logout",      "/api/position/parse"};
+
+static bool ecriture_fermee(const ctx_t *c)
+{
+    const st_req *r = c->r;
+    if (!strcmp(r->method, "GET") || !strcmp(r->method, "HEAD") || st_mode_herite() || sans_mot_de_passe(c->a)) return false;
+    for (size_t i = 0; i < sizeof SANS_SESSION / sizeof *SANS_SESSION; i++)
+        if (!strcmp(r->path, SANS_SESSION[i])) return false;
+    return true;
+}
+
 /* ---- Traitement -------------------------------------------------------------------------- */
 static bool peer_local(const char *ip)
 {
@@ -3451,6 +3450,10 @@ static void dispatch(ctx_t *c, st_resp *out)
             hdr(out, "allow", rt->allow);
             return;
         }
+        if (ecriture_fermee(c) && need_session(c, out)) {
+            hdr(out, "cache-control", "no-store");
+            return;
+        }
         f(c, out);
         return;
     }
@@ -3460,7 +3463,7 @@ static void dispatch(ctx_t *c, st_resp *out)
 /* mark_session : cookie valable, sinon HTTP Basic. Id de session à libérer, ou nullptr. */
 static char *mark_session(st_api *a, const st_req *r)
 {
-    if (origine_interdite(a, r)) return nullptr;
+    if (origine_interdite(a, r) || (!st_mode_herite() && st_login_origine(a->login))) return nullptr;
     char *id = nullptr, *tok = session_cookie(r);
     if (tok) {
         const char *v = st_sessions_validate(&a->sessions, tok, strlen(tok));
@@ -3476,21 +3479,23 @@ static char *mark_session(st_api *a, const st_req *r)
 static bool garde_admise(const st_api *a, const st_req *r, st_resp *out);
 
 /* Limite de corps d'après les en-têtes (st_cnx.h) : les deux envois de fichier, et seulement une fois
- * prouvé le droit que leur route demandera (session ; jeton de la maintenance ouverte). 1 Kio de plus
+ * prouvé le droit que leur route demandera (session, et jeton de la maintenance ouverte pour le firmware). 1 Kio de plus
  * que le fichier : la route refuse elle-même un fichier à peine trop gros. */
 size_t st_api_corps_admis(void *arg, const st_req *r)
 {
     st_api *a = arg;
     if (strcmp(r->method, "POST") != 0 || !garde_admise(a, r, nullptr)) return ST_CNX_CORPS_MAX;
-    if (strcmp(r->path, "/api/maintenance/firmware") == 0) {
+    bool firmware = strcmp(r->path, "/api/maintenance/firmware") == 0;
+    if (firmware) {
         const char *token = hv(r, "x-setup-code");
-        return token && st_maint_token_ok(a->maint, token) ? FIRMWARE_MAX_BYTES + 1024u : ST_CNX_CORPS_MAX;
+        if (!token || !st_maint_token_ok(a->maint, token)) return ST_CNX_CORPS_MAX;
+    } else if (strcmp(r->path, "/api/update/upload") != 0) {
+        return ST_CNX_CORPS_MAX;
     }
-    if (strcmp(r->path, "/api/update/upload") != 0) return ST_CNX_CORPS_MAX;
     char *id = mark_session(a, r);
-    bool ok = id != nullptr || libre(a, r);
+    bool ok = id != nullptr;
     free(id);
-    return ok ? ST_MU_MAX_BYTES + 1024 : ST_CNX_CORPS_MAX;
+    return !ok ? ST_CNX_CORPS_MAX : firmware ? FIRMWARE_MAX_BYTES + 1024u : ST_MU_MAX_BYTES + 1024;
 }
 
 /* garde::layer : Host attendu, puis Origin de toute écriture. Faux et le refus (403) dans out. Station en service. */
@@ -3535,22 +3540,32 @@ void st_api_handle(st_api *a, const st_req *r, st_resp *out)
     ctx_t c = {.a = a, .r = r};
     c.local = demande_locale(r);
     c.session = mark_session(a, r);
-    /* require_login : lecture protégée par l'ancien réglage `[api] user`. */
-    if (st_login_read_protected(a->login) && !c.session) {
+    /* require_login : lecture protégée par l'ancien réglage `[api] user`, ou visiteur ni connecté ni en
+     * accès local libre dès qu'un mot de passe existe (lectures seulement : chaque écriture demande déjà
+     * son droit). Un chemin inconnu reçoit la même réponse. */
+    bool tout = st_login_read_protected(a->login) && !c.session;
+    bool lecture = strcmp(r->method, "GET") == 0 || strcmp(r->method, "HEAD") == 0;
+    if (tout || (lecture && lecture_fermee(&c))) {
         const char *p = r->path;
-        bool open = strcmp(p, "/") == 0 || strcmp(p, "/health") == 0 || strcmp(p, "/pairing") == 0 ||
+        bool open = (!tout && strcmp(p, "/api/status") == 0) || strcmp(p, "/") == 0 || strcmp(p, "/health") == 0 || strcmp(p, "/pairing") == 0 ||
                     strncmp(p, "/ui/", 4) == 0 || strncmp(p, "/polices/", 9) == 0 || strcmp(p, "/vigie") == 0 ||
                     strncmp(p, "/vigie/", 7) == 0 || strcmp(p, "/api/login") == 0 || strcmp(p, "/api/login/setup") == 0 ||
                     strcmp(p, "/api/login/forgot") == 0 || strcmp(p, "/api/login/reset") == 0 ||
                     strcmp(p, "/api/logout") == 0;
         if (!open) {
             need_login(&c, out);
+            if (!tout) hdr(out, "cache-control", "no-store");
             return;
         }
     }
     /* Propre au C : journal des accès à la page (réglage journal_acces, désactivé par défaut). */
     st_vigie_access_note(a->vigie, r->peer_ip, c.session != nullptr, demande_relayee(r), st_now_ms());
     dispatch(&c, out);
+    if (!c.session && strncmp(r->path, "/api/", 5) == 0) {
+        effacer_alertes(a->cfg, &out->body);
+        effacer_depots(a->cfg, &out->body);
+        out->visiteur = true;
+    }
     free(c.session);
 }
 
@@ -3582,13 +3597,6 @@ static bool headers_ok(struct evkeyvalq *h)
 }
 
 /* Fin d'un téléchargement : fichier envoyé en entier, ou connexion fermée avant (client parti). */
-static void download_done(struct evhttp_connection *con, void *arg)
-{
-    (void)con;
-    st_api *a = arg;
-    if (a->downloads) a->downloads--;
-}
-
 /* Réponse différée par `st_resp.later` (points 4 et 5) : la structure `st_later` est commune
  * avec les réponses différées de l'appairage (station-appairage/src/st_api_apply.inc). */
 
@@ -3650,6 +3658,10 @@ void st_later_reply(st_later *l, st_resp *out)
     if (l->watch) event_free(l->watch);
     if (l->req) {
         if (l->con) st_cnx_fermeture(l->con, nullptr, nullptr);
+        if (l->visiteur) {
+            effacer_alertes(l->a->cfg, &out->body);
+            effacer_depots(l->a->cfg, &out->body);
+        }
         send_out(l->a, l->req, l->con, out);
     }
     st_resp_free(out);
@@ -3691,6 +3703,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         .body_n = bn,
         .peer_ip = ip,
         .tunnel = st_cnx_sur_tunnel(con),
+        .passage = st_cnx_passage(con),
         .header = st_cnx_entete,
         .hctx = evhttp_request_get_input_headers(req),
     };
@@ -3702,6 +3715,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         st_later *l = calloc(1, sizeof *l);
         void (*fn)(st_later *, void *) = out.later;
         void *arg = out.later_arg;
+        const bool visiteur = out.visiteur;
         if (l) out.later = nullptr; /* la route garde `arg` : st_resp_free ne le libère pas */
         st_resp_free(&out);
         if (!l) {
@@ -3711,6 +3725,7 @@ static void on_request(struct evhttp_request *req, void *arg)
         l->a = a;
         l->req = req;
         l->con = con;
+        l->visiteur = visiteur;
         if (con) st_cnx_fermeture(con, later_gone, l);
         fn(l, arg);
         return;
@@ -3739,10 +3754,11 @@ static void send_out(st_api *a, struct evhttp_request *req, struct evhttp_connec
 /* Envoi d'une réponse construite (directe ou différée). */
 static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
 {
+    (void)a;
     st_resp out = *outp;
     struct evkeyvalq *oh = evhttp_request_get_output_headers(req);
     for (size_t i = 0; i < out.nh; i++) evhttp_add_header(oh, out.h[i].name, out.h[i].value);
-    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !out.fd_plus1 && out.status != 304) {
+    if (evhttp_request_get_command(req) == EVHTTP_REQ_HEAD && !evhttp_find_header(oh, "content-length") && out.status != 304) {
         /* hyper annonce la longueur du corps qu'aurait eu GET */
         char n[32];
         snprintf(n, sizeof n, "%zu", out.web_head_size ? out.web_head_size : out.body.len);
@@ -3750,18 +3766,8 @@ static void send_resp(st_api *a, struct evhttp_request *req, st_resp *outp)
     }
     struct evbuffer *b = evbuffer_new();
     if (b && out.body.len) evbuffer_add(b, out.body.s, out.body.len);
-    if (out.slot) {
-        struct evhttp_connection *con = evhttp_request_get_connection(req);
-        a->downloads++;
-        st_cnx_fin(con, download_done, a);
-    }
-    if (b && out.fd_plus1 && evhttp_request_get_command(req) != EVHTTP_REQ_HEAD) {
-        /* le tampon prend le descripteur (fermé après l'envoi) */
-        if (evbuffer_add_file(b, out.fd_plus1 - 1, 0, (ev_off_t)out.fd_len) == 0) out.fd_plus1 = 0;
-    }
     evhttp_send_reply(req, out.status, st_http_reason(out.status), b);
     if (b) evbuffer_free(b);
-    outp->fd_plus1 = out.fd_plus1;
 }
 
 /* Dossier de station.toml (possédé). */
@@ -3786,13 +3792,14 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     if (!a->config_path || !a->dir) goto fail;
     a->login = st_login_from_config(cfg->api_password_file, cfg->api_user != nullptr, a->dir);
     if (!a->login) goto fail;
-    a->local_password = protection_locale(a->dir);
+    a->local_password = protection_locale(a->dir, a->login);
     if (st_login_read_protected(a->login))
         fprintf(stderr, "connexion : la lecture aussi demande le mot de passe ([api] user)\n");
     char fp[65];
     st_sess_fingerprint(st_login_line(a->login), fp);
     if (!st_sessions_load(&a->sessions, a->dir, fp)) goto fail;
     st_per_address_init(&a->per_address);
+    st_preuve_essais_lire(&a->preuve_essais, a->dir, st_mono_ns());
     a->mon = st_mon_state_new();
     if (!a->mon) goto fail;
     a->sd = st_sd_new(base, cfg, a->dir, a->config_path, st_shared_started_ms(shared));
@@ -3865,6 +3872,42 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     st_mon_cond *pc = nullptr;
     size_t npc = 0;
     if (!st_sd_pilier_conditions(a->sd, clocks.wall_ms, &pc, &npc)) npc = 0;
+    /* Configuration refusée, page ouverte ailleurs (st_secours.h) : parmi les conditions aussi. */
+    st_secours_cond sc[2];
+    size_t nsc = st_secours_conditions(sc);
+    st_mon_cond *plus = nsc ? realloc(pc, (npc + nsc) * sizeof *pc) : nullptr;
+    if (plus) pc = plus;
+    for (size_t k = 0; plus && k < nsc; k++)
+        pc[npc++] = (st_mon_cond){.key = st_strdup(sc[k].key), .level = sc[k].level, .message = st_strdup(sc[k].message)};
+    /* Place des enregistrements : avertissement avant tout effacement, puis ce qui est fait. */
+    st_place_etat place;
+    bool grave;
+    st_place_lire(st_shared_place(a->shared), &place);
+    char *texte = st_place_alerte(&place, &grave);
+    st_mon_cond *v = texte ? realloc(pc, (npc + 1) * sizeof *v) : nullptr;
+    if (v) {
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements"), .level = grave ? "critical" : "warning"};
+        if (v[npc].key) {
+            v[npc++].message = texte;
+            texte = nullptr;
+        }
+    }
+    free(texte);
+    /* Deux jours ou moins : une seconde alerte, à part, pour qu'elle soit envoyée elle aussi. */
+    if (place.alerter && place.niveau == ST_PLACE_PROCHE && (v = realloc(pc, (npc + 1) * sizeof *v))) {
+        ge_ds m = {0};
+        st_ds_printf(&m, "enregistrements : il reste %u jour(s) au débit mesuré avant %s", (unsigned)place.restants,
+                     place.choix == ST_PLACE_EFFACER ? "d'effacer les jours les plus anciens" : "la mise en pause");
+        pc = v;
+        v[npc] = (st_mon_cond){.key = st_strdup("enregistrements-deux-jours"), .level = "warning", .message = st_ds_take(&m)};
+        if (v[npc].key && v[npc].message) {
+            npc++;
+        } else {
+            free(v[npc].key);
+            free(v[npc].message);
+        }
+    }
     st_mon_tick(a->mon, ps, np, st_shared_started_ms(a->shared), a->dir, clocks.wall_ms, clocks.mono_ns, pc, npc);
     {
         const st_mon_host *h;
@@ -3906,6 +3949,29 @@ static void vigie_tick(evutil_socket_t fd, short what, void *arg)
     etat_references_releve(a, now); /* Vigie, groupe « état » : une fois, au premier relevé */
 }
 
+static bool adresse_ecoute(const char *listen, char host[256], unsigned long *port, ge_ds *err)
+{
+    const char *colon = strrchr(listen, ':');
+    if (!colon || (size_t)(colon - listen) >= 256) {
+        st_ds_printf(err, "écoute de l'API locale sur %s: adresse illisible", listen);
+        return false;
+    }
+    size_t hn = (size_t)(colon - listen);
+    memcpy(host, listen, hn);
+    host[hn] = 0;
+    if (hn >= 2 && host[0] == '[' && host[hn - 1] == ']') {
+        memmove(host, host + 1, hn - 2);
+        host[hn - 2] = 0;
+    }
+    char *end;
+    *port = strtoul(colon + 1, &end, 10);
+    if (*end || *port > 65535) {
+        st_ds_printf(err, "écoute de l'API locale sur %s: port illisible", listen);
+        return false;
+    }
+    return true;
+}
+
 int st_api_listen(st_api *a, const char *listen, ge_ds *err)
 {
     /* Surveillance : un relevé tout de suite (base des débits), puis toutes les 10 s. */
@@ -3924,24 +3990,8 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
         return -1;
     }
     char host[256];
-    const char *colon = strrchr(listen, ':');
-    if (!colon || (size_t)(colon - listen) >= sizeof host) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: adresse illisible", listen);
-        return -1;
-    }
-    size_t hn = (size_t)(colon - listen);
-    memcpy(host, listen, hn);
-    host[hn] = 0;
-    if (hn >= 2 && host[0] == '[' && host[hn - 1] == ']') {
-        memmove(host, host + 1, hn - 2);
-        host[hn - 2] = 0;
-    }
-    char *end;
-    unsigned long port = strtoul(colon + 1, &end, 10);
-    if (*end || port > 65535) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: port illisible", listen);
-        return -1;
-    }
+    unsigned long port;
+    if (!adresse_ecoute(listen, host, &port, err)) return -1;
     a->http = evhttp_new(a->base);
     if (!a->http) {
         ge_ds_cat(err, "evhttp_new");
@@ -3950,6 +4000,7 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
     evhttp_set_default_content_type(a->http, nullptr);
     evhttp_set_allowed_methods(a->http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_HEAD | EVHTTP_REQ_PUT |
                                             EVHTTP_REQ_DELETE | EVHTTP_REQ_OPTIONS | EVHTTP_REQ_PATCH);
+    (void)st_cnx_reseaux(getenv("STATION_LOCAL_NETWORKS"));
     a->cnx = st_cnxs_new(a->base, a->http, ST_CNX_SILENCE_MS, st_api_corps_admis, a);
     if (!a->cnx) {
         ge_ds_cat(err, "mémoire épuisée");
@@ -3958,11 +4009,64 @@ int st_api_listen(st_api *a, const char *listen, ge_ds *err)
     evhttp_set_gencb(a->http, on_request, a);
     struct evhttp_bound_socket *s = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port);
     if (!s) {
-        st_ds_printf(err, "écoute de l'API locale sur %s: %s", listen, strerror(errno));
+        int e = errno;
+        st_ds_printf(err, "écoute de l'API locale sur %s: %s", listen, strerror(e));
+        errno = e;
         return -1;
+    }
+    struct sockaddr_storage sa;
+    socklen_t len = sizeof sa;
+    if (!getsockname(evhttp_bound_socket_get_fd(s), (struct sockaddr *)(void *)&sa, &len)) {
+        bool six = sa.ss_family == AF_INET6;
+        const struct sockaddr_in *v4 = (const void *)&sa;
+        const struct sockaddr_in6 *v6 = (const void *)&sa;
+        a->ecoute_port = ntohs(six ? v6->sin6_port : v4->sin_port);
+        if (!inet_ntop(sa.ss_family, six ? (const void *)&v6->sin6_addr : (const void *)&v4->sin_addr, a->ecoute_ip,
+                       sizeof a->ecoute_ip)) a->ecoute_ip[0] = 0;
     }
     st_cnxs_ecoute(a->cnx, s);
     return 0;
+}
+
+static void reouvrir(evutil_socket_t fd, short what, void *arg)
+{
+    (void)fd;
+    (void)what;
+    st_api *a = arg;
+    char host[256];
+    unsigned long port;
+    ge_ds e = {0};
+    struct evhttp_bound_socket *s = nullptr;
+    if (adresse_ecoute(a->demandee, host, &port, &e)) s = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)port);
+    ge_ds_free(&e);
+    if (!s) return;
+    st_cnxs_ecoute(a->cnx, s);
+    if (a->provisoire) evhttp_del_accept_socket(a->http, a->provisoire);
+    a->provisoire = nullptr;
+    evtimer_del(a->reouverture);
+    st_secours_page(nullptr, nullptr, nullptr);
+    st_log("info", "station_core", "interface de nouveau sur http://%s", a->demandee);
+}
+
+void st_api_listen_secours(st_api *a, const char *listen, const char *cause, bool occupe)
+{
+    char host[256], ouverte[300];
+    unsigned long port;
+    ge_ds e = {0};
+    if (!a->http || !a->cnx) return;
+    a->demandee = st_strdup(listen);
+    a->reouverture = event_new(a->base, -1, EV_PERSIST, reouvrir, a);
+    struct timeval tv = {10, 0};
+    if (!a->demandee || !a->reouverture || event_add(a->reouverture, &tv)) return;
+    if (occupe && adresse_ecoute(listen, host, &port, &e))
+        for (unsigned long k = port + 1; k <= port + 9 && k <= 65535 && !a->provisoire; k++) {
+            a->provisoire = evhttp_bind_socket_with_handle(a->http, host, (uint16_t)k);
+            if (a->provisoire) snprintf(ouverte, sizeof ouverte, strchr(host, ':') ? "[%s]:%lu" : "%s:%lu", host, k);
+        }
+    ge_ds_free(&e);
+    if (a->provisoire) st_cnxs_ecoute(a->cnx, a->provisoire);
+    st_secours_page(listen, a->provisoire ? ouverte : nullptr, cause);
+    if (a->provisoire) fprintf(stderr, "WARN interface sur http://%s en attendant que %s se libère\n", ouverte, listen);
 }
 
 const st_mon_state *st_api_monitor(const st_api *a) { return a->mon; }
@@ -3973,6 +4077,11 @@ uint64_t st_api_max_age_ms(const st_api *a)
 {
     uint64_t s = a && a->vigie ? st_vigie_get_settings(a->vigie)->age_max_s : ST_VIGIE_AGE_MAX_DEFAUT;
     return s * 1000u;
+}
+
+st_place_reglage st_api_place(const st_api *a)
+{
+    return a && a->vigie ? st_vigie_place(a->vigie) : ST_PLACE_REGLAGE_ORIGINE;
 }
 
 void st_api_close(st_api *a)
@@ -4007,6 +4116,7 @@ void st_api_free(st_api *a)
         if (j->lance) pthread_join(j->th, nullptr);
         qc_free(j);
     }
+    disques_free(a);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a->rx);
     if (a->mon_timer) event_free(a->mon_timer);
@@ -4026,6 +4136,8 @@ void st_api_free(st_api *a)
     for (size_t i = 0; i < a->n_declared; i++) free(a->declared[i]);
     free(a->declared);
     free(a->config_path);
+    free(a->demandee);
+    if (a->reouverture) event_free(a->reouverture);
     free(a->dir);
     free(a);
 }
@@ -4034,6 +4146,7 @@ void st_api_free(st_api *a)
  * et envoi que l'API de la station en service. */
 #include "st_api_caster.inc"
 #include "../../station-cli/src/st_api_rx.inc"
+#include "st_api_records.inc"
 #include "st_api_vigie.inc"
 #include "../../station-antennes/src/st_api_antennes.inc"
 #include "../../station-osnma/src/st_api_osnma.inc"

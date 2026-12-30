@@ -109,7 +109,7 @@
 
   function appareils(lg, p) {
     var t = T[lg], l = p.login, ses = l && Array.isArray(l.sessions) ? l.sessions : null, corps;
-    if (!ses || !l.logged_in) {
+    if (!ses || !l.logged_in || (l.configured && !l.origine && l.has_session === false)) {
       corps = '<p style="margin:0;font-size:14px;color:var(--ink2)">' + esc(t.nonConnecte) + "</p>";
     } else if (!ses.length) {
       corps = '<p style="margin:0;font-size:14px;color:var(--ink2)">' + esc(t.aucunAppareil) + "</p>";

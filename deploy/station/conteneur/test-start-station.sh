@@ -97,6 +97,15 @@ check "création : récepteur par numéro de série" "--device $root/dev/ttyUSB0
 check "création : récepteur par port USB" "--device $root/dev/ttyUSB1:/dev/ttyGNSS2"
 check "création : lecture seule, sans capacités" "--read-only --cap-drop ALL"
 check "création : arrêt laissé à l'écriture d'un firmware" "--stop-timeout 1800"
+if grep -q STATION_LOCAL_NETWORKS "$FAKE_DOCKER_STATE"; then
+    echo "ÉCHEC création : aucun réseau déclaré, aucun transmis"
+    fail=1
+fi
+export STATION_LOCAL_NETWORKS=192.168.1.0/24
+fake
+check "création : réseau de confiance transmis" "-e STATION_LOCAL_NETWORKS=192.168.1.0/24"
+unset STATION_LOCAL_NETWORKS
+fake
 before=$(cat "$FAKE_DOCKER_STATE")
 fake --check
 if [ "$(cat "$FAKE_DOCKER_STATE")" = "$before" ]; then

@@ -98,4 +98,37 @@ rm -f "$B/pending.json"; ln -sfn absente "$B/current"
 out=$(run)
 [ "$out" = "installed-v3 --arg" ] && ok "version courante absente : binaire installé" || fail "7 : $out"
 
+# 8. Disque plein (df et écritures simulés) : la Station démarre toujours, sans rien changer.
+mkdir -p "$T/plein"
+printf '#!/bin/sh\nprintf " Avail\\n     0\\n"\n' > "$T/plein/df"
+printf '#!/bin/sh\nexit 1\n' > "$T/plein/mktemp"
+chmod 755 "$T/plein/df" "$T/plein/mktemp"
+plein() { PATH="$T/plein:$PATH" run; }
+ln -sfn 9.9.9 "$B/current"; ln -sfn system "$B/previous"
+[ "$(plein)" = "v999 --arg" ] && ok "disque plein : version courante lancée" || fail "8 : $(cat "$T/err")"
+printf '{"update_id": 10, "version": "9.9.9", "applied_at_utc": "%s", "attempts": 0}\n' "$now" > "$B/pending.json"
+avant=$(sha256sum "$B/pending.json")
+if [ "$(plein)" = "system --arg" ] && [ "$(sha256sum "$B/pending.json")" = "$avant" ] && [ "$(readlink "$B/current")" = 9.9.9 ]; then
+  ok "disque plein pendant une mise à jour : version précédente lancée, mise à jour gardée"
+else
+  fail "8b : $(cat "$T/err")"
+fi
+out=$(run)
+[ "$out" = "v999 --arg" ] && grep -q '"attempts": 1' "$B/pending.json" && ok "place revenue : la mise à jour reprend" || fail "8c : $out"
+# Place revenue après le délai : mise à jour abandonnée, et le compte rendu dit qu'elle n'a pas été lancée.
+rm -f "$B/rollback.json"
+printf '{"update_id": 11, "version": "9.9.9", "applied_at_utc": "%s", "attempts": 0}\n' "$(date -u -d '-20 minutes' +%Y-%m-%dT%H:%M:%SZ)" > "$B/pending.json"
+[ "$(plein)" = "system --arg" ] && [ ! -e "$B/rollback.json" ] || fail "8c, avant : $(cat "$T/err")"
+[ "$(run)" = "system --arg" ] && grep -q '"update_id": 11.*jamais lancée' "$B/rollback.json" && ! grep -q 'pas de confirmation' "$B/rollback.json" \
+  && ok "place revenue trop tard : version précédente gardée, raison juste" || fail "8c, tard : $(cat "$B/rollback.json")"
+rm -f "$B/rollback.json"; ln -sfn 9.9.9 "$B/current"; ln -sfn system "$B/previous"
+rm -f "$B/pending.json"
+mkbin "$T/installed/rtkc-station" installed-v4
+[ "$(plein)" = "installed-v4 --arg" ] && [ -L "$B/current" ] && ok "disque plein, binaire installé changé : il est lancé" || fail "8d : $(cat "$T/err")"
+[ "$(run)" = "installed-v4 --arg" ] && [ ! -e "$B/current" ] && ok "place revenue : changement noté" || fail "8e"
+rm -f "$B/installed.sha256"
+[ "$(plein)" = "installed-v4 --arg" ] && ok "disque plein au premier démarrage : binaire installé lancé" || fail "8f : $(cat "$T/err")"
+ln -sfn 9.9.9 "$B/current"
+[ "$(plein)" = "v999 --arg" ] && ok "disque plein, empreinte absente : version courante lancée" || fail "8g : $(cat "$T/err")"
+
 [ "$fails" -eq 0 ] && echo "lanceur : tous les essais passent" || { echo "lanceur : $fails échec(s)"; exit 1; }

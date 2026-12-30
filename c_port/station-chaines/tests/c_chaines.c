@@ -567,6 +567,8 @@ typedef struct {
     struct event_base *base;
     st_shared *sh;
     int step;
+    const char *vieux; /* heure pas sûre au départ : elle le devient ensuite, le vieux jour doit être encore là */
+    bool garde, sure;
 } fp_t;
 
 static void fp_tick(evutil_socket_t fd, short what, void *arg)
@@ -575,6 +577,24 @@ static void fp_tick(evutil_socket_t fd, short what, void *arg)
     (void)what;
     fp_t *t = arg;
     const st_output_status *os = st_shared_output_mut(t->sh, 0, 0);
+    if (t->vieux) {
+        struct stat sb;
+        ++t->step;
+        if (!t->sure) {
+            /* Une seconde au moins, puis jusqu'à l'ouverture refusée : elle tarde sur une machine lente. */
+            if (t->step >= 20 && os && os->state && !strcmp(os->state, "error")) {
+                t->garde = stat(t->vieux, &sb) == 0;
+                setenv("ST_HORLOGE_ETAT", "synchro", 1);
+                t->sure = true;
+                t->step = 0;
+            } else if (t->step > 600) {
+                event_base_loopbreak(t->base);
+            }
+            return;
+        }
+        if (t->step > 200 || stat(t->vieux, &sb) != 0) event_base_loopbreak(t->base);
+        return;
+    }
     if (++t->step > 200 || (os && os->state && !strcmp(os->state, "error"))) event_base_loopbreak(t->base);
 }
 
@@ -585,8 +605,10 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
-static void c_purge_avant_ouverture(void)
+void c_enreg(void);
+static void c_purge_avant_ouverture(bool sure)
 {
+    setenv("ST_HORLOGE_ETAT", sure ? "synchro" : "non", 1);
     char dir[] = "/tmp/c-chaines-purge-XXXXXX";
     if (!mkdtemp(dir)) return;
     static const uint8_t MSM[] = {0x43, 0x20, 0x07, 0x00, 0x00, 0x0f, 0xa0, 0x00, 0x00, 0x00, 0x00,
@@ -620,7 +642,7 @@ static void c_purge_avant_ouverture(void)
     bool ok = st_config_parse(toml, strlen(toml), &cfg);
     CHECK("purge RTCM : configuration", ok);
     if (!ok) return;
-    fp_t t = {.base = event_base_new()};
+    fp_t t = {.base = event_base_new(), .vieux = sure ? nullptr : vieux};
     t.sh = t.base ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
     st_chaines_opts co = {0};
     st_chaines *ch = t.sh ? st_chaines_start(t.base, &cfg, dir, t.sh, &co) : nullptr;
@@ -632,6 +654,8 @@ static void c_purge_avant_ouverture(void)
     CHECK("purge RTCM : fichier du jour impossible à ouvrir", os && os->state && !strcmp(os->state, "error"));
     struct stat sb;
     CHECK("purge RTCM : vieux jour purgé avant l'ouverture", stat(vieux, &sb) != 0);
+    CHECK("purge RTCM : heure pas sûre, rien d'effacé ; dès qu'elle l'est, la purge due se fait", sure || t.garde);
+    unsetenv("ST_HORLOGE_ETAT");
     if (tick) event_free(tick);
     if (ch) {
         st_chaines_stop(ch);
@@ -653,11 +677,24 @@ static void c_purge_avant_ouverture(void)
 /* Heure pas encore sûre (écarts voulus avec le Rust) : le RTCM brut de l'heure ne s'ajoute pas à un
  * fichier déjà là, il va dans « HH-2.rtcm3 » ; la sortie RINEX garde ses trames en attente. Heure sûre :
  * suite du même fichier, rien en attente. */
+typedef struct {
+    struct event_base *b;
+    st_shared *sh;
+    int step;
+} hs_t;
+
+/* Deux secondes au moins, puis jusqu'à ce que les deux sorties aient commencé : elles tardent sur une machine lente. */
 static void hs_tick(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
-    event_base_loopbreak(arg);
+    hs_t *t = arg;
+    bool parti = true;
+    for (size_t k = 0; k < 2; k++) {
+        const st_output_status *os = st_shared_output_mut(t->sh, 0, k);
+        parti &= os && os->state && strcmp(os->state, "waiting_data") != 0;
+    }
+    if (++t->step > 600 || (t->step >= 40 && parti)) event_base_loopbreak(t->b);
 }
 
 static void hs_run(const char *toml, const char *dir, const char *etat)
@@ -672,8 +709,11 @@ static void hs_run(const char *toml, const char *dir, const char *etat)
     st_chaines_opts co = {0};
     st_chaines *ch = sh ? st_chaines_start(b, &cfg, dir, sh, &co) : nullptr;
     CHECK("heure sûre : chaînes lancées", ch != nullptr);
-    struct timeval tv = {2, 0};
-    if (ch && event_base_once(b, -1, EV_TIMEOUT, hs_tick, b, &tv) == 0) event_base_dispatch(b);
+    hs_t t = {.b = b, .sh = sh};
+    struct event *tick = ch ? event_new(b, -1, EV_PERSIST, hs_tick, &t) : nullptr;
+    struct timeval tv = {0, 50000};
+    if (tick && event_add(tick, &tv) == 0) event_base_dispatch(b);
+    if (tick) event_free(tick);
     if (ch) {
         st_chaines_stop(ch);
         for (int k = 0; k < 2000 && !st_chaines_finished(ch); k++) {
@@ -740,6 +780,34 @@ static void c_heure_sure(void)
     CHECK("heure sûre : plus rien en attente", hs_sh(dir, "ls rinex/.attente-*.rtcm > /dev/null 2>&1") != 0);
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);
     CHECK("heure sûre : dossier effacé", hs_sh("/tmp", cmd) == 0);
+}
+
+/* Arrêt pendant un passage de la place des enregistrements : le passage finit, rien ne reste dans la boucle. */
+static void c_arret_place(void)
+{
+    char dir[] = "/tmp/c-chaines-place-XXXXXX";
+    if (!mkdtemp(dir)) return;
+    char toml[512];
+    snprintf(toml, sizeof toml,
+             "[[pipeline]]\nid = \"base\"\n[[pipeline.input]]\nkind = \"file\"\npath = \"%s/absent.rtcm3\"\n"
+             "[[pipeline.output]]\nkind = \"file\"\ndir = \"%s/brut\"\n", dir, dir);
+    st_config cfg;
+    bool ok = st_config_parse(toml, strlen(toml), &cfg);
+    CHECK("arrêt et place : configuration", ok);
+    if (!ok) return;
+    struct event_base *b = event_base_new();
+    st_shared *sh = b ? st_shared_new(&cfg, dir, ST_EDITION_STATION, 0) : nullptr;
+    st_chaines_opts co = {0};
+    st_chaines *ch = sh ? st_chaines_start(b, &cfg, dir, sh, &co) : nullptr;
+    CHECK("arrêt et place : chaînes lancées", ch != nullptr);
+    if (ch) event_base_loop(b, EVLOOP_NONBLOCK); /* un tour : le passage part dans son fil */
+    CHECK("arrêt et place : passage en cours", ch && !st_chaines_finished(ch));
+    st_chaines_free(ch);
+    CHECK("arrêt et place : passage fini", b && event_base_get_num_events(b, EVENT_BASE_COUNT_ADDED) == 0);
+    st_shared_free(sh);
+    if (b) event_base_free(b);
+    st_config_free(&cfg);
+    CHECK("arrêt et place : dossier effacé", hs_sh(dir, "rm -rf \"$PWD\"") == 0);
 }
 
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
@@ -839,8 +907,11 @@ void run_c_specific(void)
     c_position_initiale();
     c_vigie_reprise();
     c_reconnect();
-    c_purge_avant_ouverture();
+    c_enreg();
+    c_purge_avant_ouverture(true);
+    c_purge_avant_ouverture(false);
     c_heure_sure();
+    c_arret_place();
     c_tail();
     c_tail_slow();
     c_interleaved();

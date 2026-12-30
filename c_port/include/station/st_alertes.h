@@ -6,6 +6,7 @@
  * Écart voulu avec le Rust (notify.rs), qui jette une note tombée dans le silence, perd celle dont
  * l'envoi échoue et oublie tout à l'arrêt. Ici, pour chaque alerte (clé) et chaque canal :
  *  - une note en attente au plus, la dernière : le dernier message reçu dit l'état réel ;
+ *    une note sans fin (message, réglage) ne remplace pas une note plus grave qui attend, elle y est comptée ;
  *  - le silence (`quiet_s`) retarde, il ne supprime pas ; une aggravation part tout de suite ;
  *  - une panne finie pendant son silence ne part pas ; une panne finie avant d'avoir pu partir (canal en
  *    échec) est dite par son « résolu » ;

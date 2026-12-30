@@ -43,6 +43,7 @@ struct st_shared {
     void *extra_arg;
     sj *(*rtcm)(void *);
     void *rtcm_arg;
+    st_place *place;
 };
 
 static sj *take(sj **x)
@@ -167,6 +168,10 @@ void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg)
     s->rtcm_arg = arg;
 }
 
+void st_shared_set_place(st_shared *s, st_place *p) { s->place = p; }
+
+st_place *st_shared_place(const st_shared *s) { return s->place; }
+
 sj *st_shared_rtcm(const st_shared *s)
 {
     if (s->rtcm) return s->rtcm(s->rtcm_arg);
@@ -280,8 +285,16 @@ sj *st_shared_notices(const st_shared *s,sj *hubs,const sj *refs,const sj *read,
                 const sj *res=sj_get(h,"resources");
                 const sj *pc=sj_get(sj_get(res,"position_check"),"body");
                 const sj *gens=sj_get(sj_get(res,"generations"),"body");
-                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now))
+                if(pc && st_avis_blocked(pc,s->corrections,id,p->station.frame,gens,now)){
                     sj_set(hubs->a.v[i],"alignment_blocked",sj_bool(true));
+                    if(st_avis_different_frame(pc,p->station.frame))sj_set(hubs->a.v[i],"alignment_frame_differs",sj_bool(true));
+                }
+                if(st_avis_large(pc))sj_set(hubs->a.v[i],"alignment_large",sj_bool(true));
+                if(st_avis_frame_unknown(pc,p->station.frame)){
+                    sj *f=sj_obj();
+                    if(f)sj_set(f,"hub",sj_str(st_avis_hub_frame(pc)));
+                    sj_set(hubs->a.v[i],"alignment_frame_check",f);
+                }
                 char key[512];
                 int64_t seq=st_avis_read_key(key,h,id)?st_avis_num(read,key):0;
                 st_hub_avis(out,h,p,now,changed,s->corrections,seq,precise);

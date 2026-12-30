@@ -237,6 +237,8 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
   :is(.tabs,.tabs-attente) .fonctions{grid-column:1/-1;justify-content:center;margin:0}
   :is(.tabs,.tabs-attente) a{flex-direction:column;justify-content:center;gap:3px;padding:4px 1px;text-align:center;font-size:13px;overflow-wrap:anywhere}
   :is(.tabs,.tabs-attente) a>span{max-width:100%;white-space:normal}
+  /* Le mot le plus long : entier sur une ligne, dès 320 px. */
+  :is(.tabs,.tabs-attente) a[href="enregistrements.html"]>span{white-space:nowrap;font-size:min(13px,3.15cqw)}
   .subs a{min-height:44px;white-space:normal}
   .rx{grid-auto-flow:row;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));margin:0;padding:0;overflow:visible}
   .rxc[data-rx]>div:first-child>span:nth-child(2)>span{white-space:normal!important;overflow-wrap:anywhere}

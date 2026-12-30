@@ -72,12 +72,22 @@ size_t st_cnx_corps_de(char *tete, size_t n, const char *ip, st_cnx_limite_fn li
 /* Rappel du service, aussi utilisé pour les essais sans corps ni connexion. */
 size_t st_api_corps_admis(void *api, const st_req *r);
 bool st_cnx_sur_tunnel(const struct evhttp_connection *con);
+/* Provenance de la connexion d'après les interfaces et les routes de la machine (st_api.h). */
+st_passage st_cnx_passage(const struct evhttp_connection *con);
+/* `STATION_LOCAL_NETWORKS` : autres réseaux privés à traiter comme le réseau local (« 192.168.2.0/24 »,
+ * séparés par des virgules). Remplace la liste ; rend le nombre de réseaux retenus. */
+/* Adresses de la Station sur ses réseaux, IPv4 d'abord, sans boucle locale, tunnel ni réseau interne de
+ * conteneurs ; aucune en conteneur. Rend leur nombre (max au plus). */
+#define ST_CNX_IP_MAX 46
+size_t st_cnx_adresses(char (*ip)[ST_CNX_IP_MAX], size_t max);
+#define ST_CNX_RESEAUX_MAX 16
+size_t st_cnx_reseaux(const char *texte);
+bool st_cnx_declare(const uint8_t a[16]); /* a : IPv6, ou IPv4 en ::ffff:a.b.c.d */
 /* Une connexion de plus venant de a est-elle de trop, avec les n de l déjà ouvertes (adresses IPv6, IPv4 en
  * ::ffff:a.b.c.d) ? À part pour les essais. */
 bool st_cnx_trop(const uint8_t (*l)[16], size_t n, const uint8_t a[16]);
 
 /* Adresse du pair en texte (« 0.0.0.0 » si inconnue). */
-#define ST_CNX_IP_MAX 46
 void st_cnx_ip(struct evhttp_connection *con, char ip[ST_CNX_IP_MAX]);
 const char *st_cnx_entete(const void *evkeyvalq, const char *name);
 
