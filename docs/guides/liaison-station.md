@@ -81,3 +81,18 @@ demande s’arrête et les liaisons enregistrées restent en place. Vérifiez le
 droits du fichier avant de relancer la demande depuis la page. Une [restauration](sauvegarde-station.md)
 sur un nouveau boîtier demande une nouvelle liaison. Pour reprendre le nom d’une
 base existante, faites confirmer le remplacement par l’administrateur du hub.
+
+## État d'un enregistrement qui s'arrête (`stopping`, lu dans `/api/status`)
+
+Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM brut) arrêtée porte
+`stopping` tant que l'arrêt n'est pas fini. Le champ est absent le reste du temps.
+
+| `stopping` | Sens |
+|---|---|
+| `file` | le fichier en cours se ferme et se publie |
+| `clock` | la Station attend que son heure soit sûre pour publier les dernières mesures |
+| `space` | la place manque : les dernières mesures sont gardées sur le disque, pas encore publiées |
+| `error` | le disque refuse l'écriture pour une autre raison : les mesures sont gardées, pas encore publiées |
+
+La Station réessaie seule. Ce champ n'est pas encore envoyé au hub. Un lecteur traite une valeur
+qu'il ne connaît pas comme un arrêt encore en cours.
