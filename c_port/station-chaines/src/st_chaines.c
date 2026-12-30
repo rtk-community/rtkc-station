@@ -1412,13 +1412,13 @@ static bool fresh_check(fresh *f, bsub *s, struct bufferevent *bev, bool writing
 }
 
 /* Prochaine échéance : la plus vieille donnée atteint `max` (trame à écarter, ou coupure si elle
- * est déjà en partie partie), ou la coupure si le retard dure. Toutes dans le futur après
- * fresh_check. */
+ * est déjà en partie partie), ou la coupure si le retard dure. Une échéance atteinte depuis le dernier
+ * fresh_check demande un réveil dès la prochaine milliseconde. */
 static void fresh_arm(fresh *f, const bsub *s, struct bufferevent *bev, bool writing, uint64_t now, uint64_t max)
 {
     uint64_t due = UINT64_MAX, h, u = fresh_unacked(f, bev);
-    if (writing && f->cur_t && f->cur_t + max + 1 > now) due = f->cur_t + max + 1;
-    if (u && u + max + 1 > now && u + max + 1 < due) due = u + max + 1;
+    if (writing && f->cur_t) due = f->cur_t + max + 1;
+    if (u && u + max + 1 < due) due = u + max + 1;
     if (bsub_oldest(s, &h) && h + max + 1 < due) due = h + max + 1;
     if (f->late_since && f->late_since + max < due) due = f->late_since + max;
     if (due == UINT64_MAX) {
@@ -1773,6 +1773,7 @@ static void src_connected(void *arg, st_ntrip_conn *c, st_ntrip_err *e)
     }
     src_write(o, first, fn, o->first_t);
     free(first);
+    src_pump(o); /* Armer l'échéance de fraîcheur dès la première écriture. */
 }
 
 static void src_wait(out_rt *o)
