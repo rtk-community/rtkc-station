@@ -173,6 +173,8 @@ static void envoi_parti(struct evhttp_connection *con, void *arg)
 {
     (void)con;
     st_disque *j = arg;
+    /* Client parti pendant l'envoi : libevent détache la demande de la connexion et nous la laisse. */
+    if (j->req && !evhttp_request_get_connection(j->req)) evhttp_request_free(j->req);
     j->con = nullptr;
     j->req = nullptr;
     if (!j->lance) disque_quitter(j);
@@ -347,13 +349,23 @@ static st_disque *disque_demande(ctx_t *c, st_resp *out, void (*travail)(st_disq
     return j;
 }
 
-/* Un fil est-il encore retenu par un disque ? Attend au plus une seconde. */
+/* Un fil est-il encore retenu par un disque ? Un calcul qui avance est attendu, 20 s au plus ; une seconde sans
+ * avancer : le disque ne répond plus. */
 bool st_api_bloquee(const st_api *a)
 {
-    for (int k = 0; a && k < 100; k++) {
+    int64_t avant = -1;
+    for (int k = 0, fige = 0; a && k < 2000 && fige < 100; k++) {
         bool actif = false;
-        for (const st_disque *j = a->disques; j; j = j->next) actif = actif || atomic_load(&j->actif);
+        int64_t cpu = 0;
+        for (const st_disque *j = a->disques; j; j = j->next) {
+            if (!atomic_load(&j->actif)) continue;
+            struct timespec t;
+            actif = true;
+            if (j->cpu != -2 && clock_gettime(j->horloge, &t) == 0) cpu += (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+        }
         if (!actif) return false;
+        fige = cpu == avant ? fige + 1 : 0;
+        avant = cpu;
         nanosleep(&(struct timespec){0, 10000000}, nullptr);
     }
     return a != nullptr;
