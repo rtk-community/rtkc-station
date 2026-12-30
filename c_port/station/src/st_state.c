@@ -216,6 +216,10 @@ bool st_overall_health(const st_pipeline_status *pipes, size_t n, int64_t now, s
                 st_ds_printf(&e, "%s : une autre machine alimente sans doute ce point de montage (%s)", p->id,
                              o->label);
                 hraise(out, "error", &e);
+            } else if (o->sessions && eq(o->kind, "ntrip") && (eq(s, "retry") || eq(s, "connecting"))) {
+                st_ds_printf(&e, "%s : liaison interrompue avec %s. Vérifiez le réseau et le serveur.", p->id,
+                             o->label);
+                hraise(out, "warn", &e);
             } else {
                 st_ds_printf(&e, "%s : %s pas encore relié", p->id, o->label);
                 hraise(out, "warn", &e);
