@@ -8,6 +8,14 @@
 static void vigie_settings_get(ctx_t *c, st_resp *out)
 {
     sj *o = st_vigie_settings_json(st_vigie_get_settings(c->a->vigie));
+    if (o && st_vigie_place_temporaire(c->a->vigie)) {
+        st_place_reglage place = st_vigie_place(c->a->vigie);
+        if (!sj_set(o, "enregistrements_plein", sj_str(st_place_choix_nom(place.choix))) ||
+            !sj_set(o, "place_temporary", sj_bool(true))) {
+            sj_free(o);
+            o = nullptr;
+        }
+    }
     if (!o) {
         err(out, 500, "internal", "mémoire épuisée", true);
         return;

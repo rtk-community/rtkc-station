@@ -87,6 +87,7 @@ void st_sess_clear_cookie(ge_ds *d, bool https);
 
 typedef struct {
     char *id, *token_sha256, *created_utc, *last_seen_utc, *peer, *agent;
+    bool temporaire; /* jamais exportée, même après retour de la place */
 } st_sess_entry;
 
 typedef struct {
@@ -106,6 +107,7 @@ void st_sessions_free(st_sessions *s);
 const char *st_sessions_validate_at(st_sessions *s, const char *token, size_t n, int64_t now_ms);
 const char *st_sessions_validate(st_sessions *s, const char *token, size_t n);
 bool st_sessions_revoke_token(st_sessions *s, const char *token, size_t n);
+bool st_session_temporaire(const st_sessions *s, const char *id);
 bool st_sessions_revoke_id(st_sessions *s, const char *id);
 size_t st_sessions_revoke_all(st_sessions *s);
 size_t st_sessions_rekey(st_sessions *s, const char *fingerprint);

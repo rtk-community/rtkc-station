@@ -177,6 +177,7 @@ void st_vigie_free(st_vigie *v);
 const st_vigie_settings *st_vigie_get_settings(const st_vigie *v);
 /* Place des enregistrements en vigueur, pour st_place_passe. */
 st_place_reglage st_vigie_place(const st_vigie *v);
+bool st_vigie_place_temporaire(const st_vigie *v);
 /* Change les réglages (patch JSON) ; enregistre `vigie.json`, note le changement au journal des
  * états, efface les historiques quand `historiques` passe à faux. Faux et *err si refusé. */
 [[nodiscard]] bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err);

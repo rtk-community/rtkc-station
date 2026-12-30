@@ -617,6 +617,14 @@ var Vigie = (function () {
   // un rendu demandé (clic, choix du récepteur, langue) les redessine tout de suite. Seul le premier
   // rendu, et celui d'un bloc de langue qui devient visible, écrit tout.
   // Rappel de toutes les pages tant qu'aucun mot de passe n'est choisi.
+  function sessionTemporaire(lg) {
+    if (!(etat.donnees.status || {}).session_temporary) { return ""; }
+    var texte = lg === "fr" ? "Cette session est valable jusqu’au redémarrage de la Station. Le disque était plein à la connexion." :
+      "This session is valid until the Station restarts. The disk was full at sign-in.";
+    var lien = lg === "fr" ? "Libérer de la place" : "Free up space";
+    return '<p class="wrap sans-mdp" role="status" data-session-temporaire>' + esc(texte) +
+      ' <a href="enregistrements.html#enr-jours">' + esc(lien) + "</a></p>\n";
+  }
   function sansMotDePasse(lg) {
     if (!(etat.donnees.status || {}).password_missing) { return ""; }
     return '<p class="wrap sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
@@ -656,7 +664,7 @@ var Vigie = (function () {
           contenu = '<p role="status" data-redemarrage>' + (lg === "fr" ? "La Station redémarre, environ 10 s." : "The Station is restarting. Allow about 10 seconds.") + "</p>" + contenu;
         }
       }
-      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sansMotDePasse(lg) +
+      var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sessionTemporaire(lg) + sansMotDePasse(lg) +
         '<main class="main wrap">\n' + secours(lg) + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
