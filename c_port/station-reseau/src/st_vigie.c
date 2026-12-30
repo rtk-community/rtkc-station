@@ -3905,6 +3905,85 @@ size_t st_vigie_journal_filter(const char *in, size_t n, int64_t cutoff_ms, char
 
 #define JOURNAL_READ_MAX ((size_t)64 << 20)
 
+/* Somme des octets datés des sept derniers jours UTC terminés. La première date
+ * observée borne la période, pour ne pas diluer un historique encore court. */
+static sj *campagne_journaux(const char *dir, int64_t now)
+{
+    const int64_t jour = 86400000, fin = floor_div(now, jour) * jour;
+    int h = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (h < 0) return sj_null();
+    int64_t debut = fin;
+    uint64_t octets = 0;
+    size_t presents = 0;
+    bool ok = true;
+    for (size_t i = 0; ok && i < ST_VIGIE_JOURNAUX_N; i++) {
+        size_t n;
+        bool absent;
+        char *b = read_at(h, ST_VIGIE_JOURNAUX[i], JOURNAL_READ_MAX, &n, &absent);
+        if (!b) {
+            /* Chaque journal est créé au premier événement de sa catégorie. */
+            ok = absent;
+            continue;
+        }
+        presents++;
+        for (size_t a = 0; a < n;) {
+            const char *e = memchr(b + a, '\n', n - a);
+            int64_t date;
+            if (!e || !line_at(b + a, (size_t)(e - (b + a)), &date)) {
+                ok = false;
+                break;
+            }
+            size_t apres = (size_t)(e - b) + 1;
+            if (date < debut) debut = date;
+            if (date >= fin - 7 * jour && date < fin) octets += apres - a;
+            a = apres;
+        }
+        free(b);
+    }
+    close(h);
+    if (!ok || debut >= fin) return sj_null();
+    int64_t jours = debut < fin - 7 * jour ? 7 : (fin - debut + jour - 1) / jour;
+    sj *o = sj_obj();
+    if (o && sj_set(o, "days", sj_i64(jours)) && sj_set(o, "bytes", sj_u64(octets)) &&
+        sj_set(o, "available", sj_u64(presents)) && sj_set(o, "total", sj_u64(ST_VIGIE_JOURNAUX_N))) return o;
+    sj_free(o);
+    return nullptr;
+}
+
+static sj *campagne_volume(st_place *p, const char *pipeline, size_t index)
+{
+    st_place_volume v;
+    if (!st_place_prevision(p, pipeline, index, &v)) return sj_null();
+    sj *o = sj_obj();
+    if (o && sj_set(o, "volume", sj_u64(v.disque)) && sj_set(o, "system", sj_bool(v.systeme)) &&
+        sj_set(o, "free", sj_u64(v.libre)) && sj_set(o, "reserve", sj_u64(v.reserve)) &&
+        sj_set(o, "committed", sj_u64(v.engage)) && sj_set(o, "active", sj_bool(v.actif)) &&
+        sj_set(o, "push", sj_bool(v.depot))) return o;
+    sj_free(o);
+    return nullptr;
+}
+
+bool st_vigie_campagne(sj *liste, st_place *place, const char *dir, int64_t now_ms)
+{
+    sj *v = sj_get_mut(liste, "recordings");
+    if (!v || v->kind != SJ_ARR) return false;
+    for (size_t i = 0; i < v->a.n; i++) {
+        sj *s = v->a.v[i];
+        const char *pipeline;
+        size_t n;
+        uint64_t index;
+        if (!sj_as_str(sj_get(s, "pipeline"), &pipeline, &n) || !sj_as_u64(sj_get(s, "index"), &index) ||
+            !sj_set(s, "storage", campagne_volume(place, pipeline, (size_t)index))) return false;
+    }
+    sj *o = sj_obj();
+    if (!o || !sj_set(o, "now_ms", sj_i64(now_ms)) || !sj_set(o, "storage", campagne_volume(place, nullptr, 0)) ||
+        !sj_set(o, "logs", campagne_journaux(dir, now_ms))) {
+        sj_free(o);
+        return false;
+    }
+    return sj_set(liste, "campaign", o);
+}
+
 bool st_vigie_journaux_purge(const char *dir, uint32_t days, int64_t now_ms, size_t *removed)
 {
     if (removed) *removed = 0;

@@ -1296,6 +1296,36 @@ bool st_place_absent(const st_place *p, const char *pipeline, size_t index)
     return mesurer_un(p, pipeline, index, &m, &absent) && absent;
 }
 
+bool st_place_prevision(st_place *p, const char *pipeline, size_t index, st_place_volume *v)
+{
+    if (!p) return false;
+    st_place_mesure m = {0};
+    bool absent = false;
+    const dossier *d = pipeline ? mesurer_un(p, pipeline, index, &m, &absent) : nullptr;
+    if (pipeline ? !d || absent : !mesurer(p, p->base, &m)) return false;
+    if (m.manquant || !m.taille) return false;
+    /* Un repli sur le disque parent donnerait une prévision trompeuse si le montage manque. */
+    char *reel = chemin_reel(d ? d->dir : p->base);
+    FILE *f = reel ? table(p->o.montages, "/proc/self/mounts") : nullptr;
+    char b[8192];
+    struct mntent e;
+    size_t n;
+    bool connu = false;
+    while (f && !connu && getmntent_r(f, &e, b, sizeof b)) connu = dessous(reel, &e, &n);
+    if (f) endmntent(f);
+    free(reel);
+    if (!connu) return false;
+    *v = (st_place_volume){.disque = m.disque, .libre = m.libre, .reserve = reserve_de(p, &m), .systeme = m.systeme};
+    if (d) {
+        pthread_mutex_lock(&p->verrou);
+        v->actif = !d->arret;
+        v->depot = d->envoi;
+        v->engage = d->engage;
+        pthread_mutex_unlock(&p->verrou);
+    }
+    return true;
+}
+
 bool st_place_peut(const st_place *p, const char *pipeline, size_t index, uint64_t octets)
 {
     st_place_mesure m;

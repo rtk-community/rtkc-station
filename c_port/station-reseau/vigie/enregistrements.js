@@ -445,7 +445,7 @@
     var x = analyser(lg, d, o);
     if (!x.rxs.length && d.status && Array.isArray(d.status.pipelines)) return VigieVue.sansRecepteur(lg, T[lg].titre);
     var html = entete(lg, x) + '<div class="g">' + marche(lg, x) + stockage(lg, x) + tuiles(lg, x) + tableau(lg, x) + depot(lg, x) + "</div>";
-    html += "\n<!-- vigie:ajouts -->\n" + reglagesDepot(lg, x) + ajouts(lg, x);
+    html += "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + campagne(lg) + '</div>' + reglagesDepot(lg, x) + ajouts(lg, x);
     return inks(html);
   }
 
@@ -557,6 +557,140 @@
       '%;background:var(--G)"></div><div style="width:' + w(rtc) + '%;background:var(--E)"></div><div style="width:' + (autres !== null ? w(autres) : 0) + '%;background:var(--B)"></div></div>\n' +
       '<div style="display:flex;gap:6px 18px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2)">' + leg("var(--G)", t.rinex + " " + taille(rin, lg)) + leg("var(--E)", t.rtcm + " " + taille(rtc, lg)) +
       leg("var(--B)", t.autres + " " + (autres !== null ? taille(autres, lg) : "—")) + '<span style="margin-left:auto;color:var(--mut)">' + esc(place) + "</span></div></div>";
+  }
+
+  // Prévision à la demande : toutes les chaînes partagent les mêmes volumes,
+  // même dans l'onglet d'un seul récepteur. Un instantané, sans écriture.
+  var C = {
+    fr: {
+      titre: "Capacité jusqu’à la fin du chantier", fin: "Fin de campagne à 00 h UTC", calcul: "Calculer", attente: "Calcul en cours…",
+      aide: "Toutes les chaînes. Chaque journée entamée compte en entier. Aucun gain de place par effacement ou transfert.",
+      date: "Choisissez une date après le jour UTC en cours sur la Station.", lecture: "Impossible de lire la prévision sur la Station.",
+      montage: "Volume indisponible. Vérifiez la table de montages et les disques des enregistrements.",
+      mesureAbsente: "Volume indisponible. La place libre ou la réserve n’a pas pu être mesurée.",
+      partiel: "Liste des fichiers incomplète. Le rythme ne peut pas être estimé.", historique: "Historique insuffisant pour",
+      journaux: "Journaux de la Station", jours: "jours prévus", releve: "Relevé", systeme: "système", marge: "Marge prévue", manque: "Il manque",
+      finLe: "Fin le", unJour: "jour prévu", unReleve: "j observé",
+      libre: "Libre", reserve: "Réserve", engage: "Fichiers à terminer", ecritures: "Écritures prévues", jour: "/jour", mesure: "j observés",
+      depot: "Sans confirmation du dépôt", depotInconnu: "État des transferts incomplet", aucun: "Aucune sortie active.",
+      presents: "Journaux disponibles", absents: "Seuls ces journaux sont comptés. Un journal absent peut n’avoir jamais reçu d’événement ou avoir été effacé.",
+      methode: "Moyenne par sortie sur les jours enregistrés parmi les sept derniers jours UTC terminés. Les journaux Vigie sont comptés sur leur période observée. La réserve est déduite une fois par volume. L’état des dépôts couvre ces sept jours et aujourd’hui. Tous les fichiers en attente occupent déjà de la place."
+    },
+    en: {
+      titre: "Storage through the end of fieldwork", fin: "Campaign end at 00:00 UTC", calcul: "Calculate", attente: "Calculating…",
+      aide: "All receivers. Each partial day counts as a full day. No space reclaimed through deletion or transfer.",
+      date: "Choose a date after the current UTC day on the Station.", lecture: "Could not read the forecast from the Station.",
+      montage: "Volume unavailable. Check the mount table and recording drives.",
+      mesureAbsente: "Volume unavailable. Free space or reserve could not be measured.",
+      partiel: "Incomplete file list. The recording rate cannot be estimated.", historique: "Insufficient history for",
+      journaux: "Station logs", jours: "days projected", releve: "Measured", systeme: "system", marge: "Projected margin", manque: "Shortfall",
+      finLe: "End date", unJour: "day projected", unReleve: "day sampled",
+      libre: "Free", reserve: "Reserve", engage: "Files to finish", ecritures: "Projected writes", jour: "/day", mesure: "days sampled",
+      depot: "Not confirmed by the destination", depotInconnu: "Incomplete transfer status", aucun: "No active output.",
+      presents: "Available logs", absents: "Only these logs are counted. A missing log may never have received an event or may have been deleted.",
+      methode: "Each output uses its recorded days over the past seven completed UTC days. Vigie logs use their observed period. The reserve is deducted once per volume. Transfer status covers these seven days and today. All pending files already occupy disk space."
+    }
+  };
+  var finCampagne = "", estimation = null;
+  function prevision(rec, push, fin) {
+    var c = rec && rec.campaign, jour = 86400e3, date = Date.parse(fin + "T00:00:00Z");
+    if (!c || !Number.isSafeInteger(c.now_ms) || !Array.isArray(rec.recordings)) { return { erreur: "lecture" }; }
+    if (!isFinite(date) || jourTexte(jourUtc(date)) !== fin || date <= c.now_ms) { return { erreur: "date" }; }
+    var auj = jourUtc(c.now_ms), debut = jourUtc(c.now_ms - 7 * jour), jours = Math.ceil((date - c.now_ms) / jour);
+    var parVolume = new Map(), inconnu = false, incomplet = false, actif = false;
+    function octets(v) { return Number.isSafeInteger(v) && v >= 0; }
+    function volume(s) {
+      if (!s || !octets(s.volume)) { inconnu = true; return null; }
+      if (![s.free, s.reserve, s.committed].every(octets)) { incomplet = true; return null; }
+      var v = parVolume.get(s.volume);
+      if (!v) {
+        v = { id: s.volume, systeme: s.system, libre: s.free, reserve: s.reserve, engage: 0, taux: 0,
+          lignes: [], manque: [], depot: false, attente: 0, incomplet: false };
+        parVolume.set(s.volume, v);
+      }
+      v.libre = Math.min(v.libre, s.free);
+      v.reserve = Math.max(v.reserve, s.reserve);
+      v.engage += s.committed;
+      return v;
+    }
+    function rythme(v, nom, tailleJours, n) {
+      if (!octets(tailleJours) || !Number.isInteger(n) || n < 1 || n > 7) { v.manque.push(nom); return; }
+      v.lignes.push({ nom: nom, taux: tailleJours / n, jours: n });
+      v.taux += tailleJours / n;
+    }
+    rec.recordings.forEach(function (s) {
+      var st = s.storage, v = volume(st);
+      if (!v) { return; }
+      var nom = (s.kind === "rinex" ? "RINEX" : "RTCM") + " · " + s.pipeline + " #" + (s.index + 1);
+      var historique = (s.days || []).filter(function (j) { return j.day >= debut && j.day < auj; });
+      if (typeof st.active !== "boolean") { incomplet = true; return; }
+      if (st.active) {
+        actif = true;
+        var somme = historique.reduce(function (a, j) { return octets(j.size) && j.size > 0 ? a + j.size : NaN; }, 0);
+        rythme(v, nom, s.unavailable ? null : somme, historique.length);
+      }
+      if (!st.push) { return; }
+      v.depot = true;
+      var p = push && Array.isArray(push.outputs) && push.outputs.find(function (x) { return x.pipeline === s.pipeline && x.index === s.index; });
+      if (!p || !p.push || p.journal === "unreadable") { v.incomplet = true; return; }
+      var recent = p.report && p.report.recent || [], dernier = new Map();
+      recent.forEach(function (r) { if (!dernier.has(r.file)) { dernier.set(r.file, r.state); } });
+      (s.days || []).forEach(function (j) {
+        (j.files || []).forEach(function (f) {
+          if (!dernier.has(f.name) && recent.length >= 500) { v.incomplet = true; }
+          else if (dernier.get(f.name) !== "sent" && octets(f.size)) { v.attente += f.size; }
+        });
+      });
+    });
+    var logs = volume(c.storage);
+    if (logs) {
+      rythme(logs, null, c.logs && c.logs.bytes, c.logs && c.logs.days);
+      if (c.logs && c.logs.available < c.logs.total) { logs.presents = c.logs.available + "/" + c.logs.total; }
+    }
+    if (inconnu || rec.partial) { return { erreur: inconnu ? "montage" : "partiel" }; }
+    if (incomplet) { return { erreur: "mesureAbsente" }; }
+    if (!actif) { return { erreur: "aucun" }; }
+    var volumes = [];
+    parVolume.forEach(function (v) {
+      v.besoin = Math.ceil(v.taux * jours);
+      v.marge = v.libre - v.reserve - v.engage - v.besoin;
+      if (v.lignes.length || v.manque.length || v.engage || v.depot) { volumes.push(v); }
+    });
+    return { jours: jours, date: c.now_ms, fin: date, volumes: volumes };
+  }
+
+  function campagne(lg) {
+    var t = C[lg], r = estimation, html = "";
+    if (r && r.erreur) { html = '<p class="note err">' + esc(t[r.erreur]) + "</p>"; }
+    if (r && r.volumes) {
+      var fin = new Intl.DateTimeFormat(lg === "en" ? "en-GB" : "fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(r.fin);
+      html = '<p style="font-size:13px;color:var(--ink2)">' + esc(t.finLe + " " + fin + " · " + r.jours + " " + (r.jours === 1 ? t.unJour : t.jours) +
+        " · " + t.releve + " " + new Date(r.date).toISOString().slice(0, 16).replace("T", " ") + " UTC") + "</p>";
+      html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:14px">';
+      r.volumes.forEach(function (v) {
+        html += '<div style="min-width:0;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:12px;padding:14px"><strong>' +
+          esc("Volume " + v.id + (v.systeme ? " · " + t.systeme : "")) + "</strong>";
+        if (v.manque.length) {
+          html += '<p class="note err">' + esc(t.historique + " " + v.manque.map(function (s) { return s || t.journaux; }).join(", ")) + "</p>";
+        } else {
+          html += '<p style="font-size:18px;font-weight:600;color:var(--' + (v.marge < 0 ? "err" : "ok") + ')">' +
+            esc((v.marge < 0 ? t.manque : t.marge) + " · " + taille(Math.abs(v.marge), lg)) + "</p>";
+        }
+        html += kv(t.libre, taille(v.libre, lg)) + kv(t.reserve, taille(v.reserve, lg));
+        if (v.engage) { html += kv(t.engage, taille(v.engage, lg)); }
+        v.lignes.forEach(function (l) { html += kv((l.nom || t.journaux) + " · " + l.jours + " " + (l.jours === 1 ? t.unReleve : t.mesure), taille(l.taux, lg) + t.jour); });
+        if (v.presents) { html += kv(t.presents, v.presents) + '<p style="font-size:13px;color:var(--ink2)">' + esc(t.absents) + "</p>"; }
+        if (!v.manque.length) { html += kv(t.ecritures, taille(v.besoin, lg)); }
+        if (v.depot) { html += kv(t.depot, v.incomplet ? t.depotInconnu : taille(v.attente, lg)); }
+        html += "</div>";
+      });
+      html += '</div><p style="font-size:13px;line-height:1.55;color:var(--ink2)">' + esc(t.methode) + "</p>";
+    }
+    return '<section class="p c12" id="enr-campagne">' + panelHead("disk", t.titre, "") +
+      '<p style="font-size:14px;line-height:1.55;color:var(--ink2)">' + esc(t.aide) + '</p><div style="display:flex;align-items:end;gap:12px;flex-wrap:wrap">' +
+      field("enr-fin", t.fin, '<input type="date" id="enr-fin" value="' + esc(finCampagne) + '">') +
+      btn(r && r.charge ? t.attente : t.calcul, null, " data-campagne" + (r && r.charge ? " disabled" : "")) +
+      '</div><div role="status" data-prevision>' + html + "</div></section>";
   }
 
   function tuiles(lg, x) {
@@ -942,6 +1076,26 @@
     var lg = langue(), t = T[lg], x = analyser(lg, d, o);
     brancherDepot(main, lg, x, o);
     brancherMarche(main, lg, x, o);
+    var fin = main.querySelector("#enr-fin"), calcul = main.querySelector("[data-campagne]");
+    if (fin && calcul) {
+      fin.addEventListener("input", function () {
+        finCampagne = fin.value; estimation = null;
+        main.querySelector("[data-prevision]").textContent = "";
+        calcul.disabled = false;
+        calcul.textContent = C[lg].calcul;
+      });
+      calcul.addEventListener("click", function () {
+        finCampagne = fin.value;
+        if (!finCampagne) { estimation = { erreur: "date" }; o.rendre(); return; }
+        var demande = { charge: true };
+        estimation = demande;
+        o.rendre();
+        Promise.all([o.api("/api/records?campaign=1"), o.api("/api/records/push?limit=500").catch(function () { return null; })])
+          .then(function (rep) { return prevision(rep[0], rep[1], finCampagne); })
+          .catch(function () { return { erreur: "lecture" }; })
+          .then(function (r) { if (estimation === demande) { estimation = r; o.rendre(); } });
+      });
+    }
     main.querySelectorAll("[data-recharger]").forEach(function (el) { el.addEventListener("click", function (ev) { ev.preventDefault(); o.rafraichir(); }); });
     var ch = main.querySelector("#enr-cherche");
     if (ch) {

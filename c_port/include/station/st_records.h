@@ -45,6 +45,8 @@ void st_record_close(st_record *r);
                                                        uint64_t text_limit, ge_ds *out, ge_ds *err);
 /* `list(cfg, base)` et `list_bounded` (privée) : valeur JSON possédée (nullptr : mémoire). */
 [[nodiscard]] sj *st_records_list(const st_config *cfg, const char *base);
+/* Prévision Vigie : sept journées UTC terminées et jour en cours (dépôts). */
+[[nodiscard]] sj *st_records_campagne(const st_config *cfg, const char *base, int64_t now_ms);
 [[nodiscard]] sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entries, size_t files,
                                           size_t days, size_t outputs);
 /* `resolve(cfg, base, pipeline, index, rel)`. */

@@ -18,6 +18,7 @@ struct st_disque {
     void (*note)(st_disque *);    /* dans la boucle, une fois le travail fini, client parti ou non ; nullptr : rien */
     bool controle;                /* un seul à la fois : des dizaines de Mo en mémoire */
     bool efface;                  /* supprime des fichiers */
+    bool campagne;                /* prévision demandée depuis Enregistrements */
     bool apercu, tete, complet;   /* purge : aperçu ; fichier : HEAD, quatre téléchargements déjà en cours */
     char *pipeline, *rel;
     size_t index;
@@ -384,8 +385,10 @@ static void disques_free(st_api *a)
 /* ---- Routes ---- */
 static void liste_travail(st_disque *j)
 {
-    sj *v = st_records_list(j->a->cfg, j->a->dir);
-    if (!v) {
+    int64_t now = j->campagne ? st_now_ms() : 0;
+    sj *v = j->campagne ? st_records_campagne(j->a->cfg, j->a->dir, now) : st_records_list(j->a->cfg, j->a->dir);
+    if (!v || (j->campagne && !st_vigie_campagne(v, st_shared_place(j->a->shared), j->a->dir, now))) {
+        sj_free(v);
         err(&j->r, 500, "list_failed", "liste des archives indisponible", true);
         return;
     }
@@ -393,7 +396,14 @@ static void liste_travail(st_disque *j)
     hdr(&j->r, "cache-control", "no-store");
 }
 
-static void records_list(ctx_t *c, st_resp *out) { (void)disque_demande(c, out, liste_travail); }
+static void records_list(ctx_t *c, st_resp *out)
+{
+    st_disque *j = disque_demande(c, out, liste_travail);
+    if (!j) return;
+    char *val = query_get(c->r->query, "campaign");
+    j->campagne = val && !strcmp(val, "1");
+    free(val);
+}
 
 /* Les erreurs système de st_records portent le texte de strerror seul : on y ajoute « (os error
  * N) » comme l'affichage de std::io::Error (même texte, même numéro). */
