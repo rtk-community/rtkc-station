@@ -82,10 +82,8 @@ pub fn verify_hash(stored: &str, password: &str) -> Result<bool> {
     if !(1_000..=10_000_000).contains(&iters) {
         bail!("secrets/ui-password : tours hors limites");
     }
-    let salt = b64().decode(salt).context("secrets/ui-password : sel")?;
-    let hash = b64()
-        .decode(hash)
-        .context("secrets/ui-password : empreinte")?;
+    let salt = crate::texte64::decoder(salt).context("secrets/ui-password : sel")?;
+    let hash = crate::texte64::decoder(hash).context("secrets/ui-password : empreinte")?;
     if !(8..=64).contains(&salt.len()) || hash.len() != 32 {
         bail!("secrets/ui-password : taille de sel ou empreinte invalide");
     }
