@@ -367,11 +367,20 @@ NEW="$SRC/$BIN"
 # test-reprise-ancienne.py).
 EN_SERVICE="$R/usr/local/bin/$BIN"
 [ -x "$NEW" ] || die "$BIN absent du paquet"
-echo "en service : $("$EN_SERVICE" --version 2>/dev/null || echo "$BIN, version inconnue")"
+# Version posée par la Station elle-même (bouton de la page, hub) : c'est elle qui tourne, et elle que le
+# retour arrière doit remettre. Son programme est dans un dossier du service : lancé sous son compte.
+POSEE="$(systemctl show rtkc-station -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^STATION_BASE_DIR=//p' | head -n1 || true)"
+POSEE="${POSEE:-$R/var/lib/rtkc-station}/bin/current/rtkc-station"
+TEXTE_POSEE=""
+if sudo runuser -u rtkc -- test -x "$POSEE" 2>/dev/null; then
+  TEXTE_POSEE="$(sudo runuser -u rtkc -- "$POSEE" --version 2>/dev/null | head -n 1)" || TEXTE_POSEE=""
+fi
+TEXTE_SERVICE="${TEXTE_POSEE:-$("$EN_SERVICE" --version 2>/dev/null | head -n 1)}" || TEXTE_SERVICE=""
+echo "en service : ${TEXTE_SERVICE:-$BIN, version inconnue}"
 echo "nouvelle   : $("$NEW" --version)"
 # Paquet publié : pas de retour à une version antérieure sans le demander. Une ancienne version
 # reste correctement signée ; la signature ne dit pas qu'elle est encore bonne.
-V_SERVICE="$("$EN_SERVICE" --version 2>/dev/null | head -n 1 | awk '{ print $NF }')" || V_SERVICE=""
+V_SERVICE="$(awk '{ print $NF }' <<< "$TEXTE_SERVICE")"
 V_NEUVE="$("$NEW" --version | head -n 1 | awk '{ print $NF }')"
 if [ "$NON_PUBLIE" != 1 ]; then
   rc=0
@@ -401,6 +410,38 @@ CONF="$(systemctl show rtkc-station -p Environment --value 2>/dev/null | tr ' ' 
 CONF="${CONF:-$R/etc/rtkc-station/station.toml}"
 sudo test -f "$CONF" || die "$CONF introuvable"
 echo "configuration : $CONF"
+LISTEN="$(systemctl show rtkc-station -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^STATION_LISTEN=//p' | head -n1 || true)"
+PORT="${LISTEN##*:}"
+PORT="${PORT:-8080}"
+# Santé de la Station, d'après sa page : bonne ; reserve (elle marche, mais signale un manque : récepteur pas
+# vu, sortie pas encore reliée…) ; muette (elle répond, mais signale une panne : récepteur muet, caster qui
+# refuse…) ; absente (pas de réponse).
+sante() {
+  local r
+  if r="$(curl -fsS -m 3 "http://127.0.0.1:$PORT/health" 2>/dev/null)"; then
+    case "$r" in *'"health":"warn"'*) echo reserve ;; *) echo bonne ;; esac
+  elif curl -sS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then echo muette
+  else echo absente; fi
+}
+# Avec « reserve » : aucun récepteur ou aucune chaîne en marche, donc rien n'est diffusé.
+sans_recepteur() { [[ "$1" == "aucun récepteur"* || "$1" == "aucune chaîne active"* ]]; }
+raison() { curl -sS -m 3 "http://127.0.0.1:$PORT/health" 2>/dev/null | sed -n 's/.*"reason":"\([^"]*\)".*/\1/p' || true; }
+# Avant tout changement : une base qui ne diffusait déjà pas n'empêche pas la mise à jour, et n'est pas prise pour un échec.
+for _ in 1 2 3; do
+  SANTE_AVANT="$(sante)"
+  [ "$SANTE_AVANT" != bonne ] || break
+  sleep 2
+done
+RAISON_AVANT="$(raison)"
+DIFFUSAIT=0   # d'après sa page, la base diffusait-elle avant la mise à jour ?
+case "$SANTE_AVANT" in
+  bonne) DIFFUSAIT=1 ;;
+  reserve)
+    sans_recepteur "$RAISON_AVANT" || DIFFUSAIT=1
+    echo "avant la mise à jour, la Station signale : $RAISON_AVANT" ;;
+  muette) echo "avant la mise à jour, la Station répond mais ne diffuse pas : $RAISON_AVANT" ;;
+  absente) echo "avant la mise à jour, la page de la Station ne répond pas sur le port $PORT" ;;
+esac
 
 say "3. Configuration en service contrôlée par la nouvelle version"
 # Le contrôle tourne sous le compte du service, qui n'entre pas forcément dans le dossier où le
@@ -417,7 +458,11 @@ sudo runuser -u rtkc -- "$CHK/$BIN" --config "$CONF" --check \
 umask 077
 SAVE=$(mktemp -d "$HOME/station-avant-maj-$STAMP-XXXXXXXX") || die "sauvegarde privée impossible"
 say "4. Copie du programme en service et de la configuration : $SAVE"
-if [ -f "$EN_SERVICE" ]; then
+if [ -n "${TEXTE_POSEE:-}" ]; then
+  # shellcheck disable=SC2024
+  sudo runuser -u rtkc -- cat -- "$POSEE" > "$SAVE/$BIN" && chmod 0700 "$SAVE/$BIN" \
+    || die "copie du programme en service impossible ; sauvegarde incomplète dans $SAVE"
+elif [ -f "$EN_SERVICE" ]; then
   cp -- "$EN_SERVICE" "$SAVE/$BIN"
 fi
 # Lecture limitée aux droits du service ; écriture sans privilèges dans un dossier neuf.
@@ -504,11 +549,18 @@ PORT="${PORT:-8080}"
 ok=0
 for _ in $(seq 1 30); do
   sleep 2
-  if systemctl is-active --quiet rtkc-station && curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+  systemctl is-active --quiet rtkc-station || continue
+  if curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
     ok=1
     break
   fi
 done
+# La page répond mais signale une panne (récepteur muet…) : le retour est fait, la panne est ailleurs.
+if [ "$ok" = 0 ] && systemctl is-active --quiet rtkc-station \
+   && curl -sS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+  ok=1
+  printf '\nLa Station répond mais ne diffuse pas : vérifier le récepteur et les sorties dans sa page.\n'
+fi
 systemctl --no-pager --lines=8 status rtkc-station || true
 [ "$ok" = 1 ] || die "le service ne répond pas sur le port $PORT (journalctl -u rtkc-station -n 40)"
 printf '\nRetour fait : %s\n' "$("/usr/local/bin/$BIN" --version)"
@@ -521,22 +573,30 @@ say "5. Installation (édition et configuration gardées)"
 	die "installation en échec ; retour arrière : sudo bash $SAVE/retour-arriere.sh"
 
 say "6. Contrôle après redémarrage"
-LISTEN="$(systemctl show rtkc-station -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^STATION_LISTEN=//p' | head -n1 || true)"
-PORT="${LISTEN##*:}"
-PORT="${PORT:-8080}"
-ok=0
+SANTE=absente
 for _ in $(seq 1 30); do
   sleep 2
-  if systemctl is-active --quiet rtkc-station && curl -fsS -m 3 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
-    ok=1
-    break
-  fi
+  SANTE=absente
+  if systemctl is-active --quiet rtkc-station; then SANTE="$(sante)"; fi
+  # « reserve » passe souvent tout seul après un redémarrage (sorties qui se relient) : attendu, sauf si la
+  # base n'allait déjà pas mieux avant.
+  [ "$SANTE" != bonne ] || break
+  if [ "$SANTE" = reserve ] && [ "$SANTE_AVANT" != bonne ] && [ "$(raison)" = "$RAISON_AVANT" ]; then break; fi
 done
 systemctl --no-pager --lines=8 status rtkc-station || true
 ROLLBACK="sudo bash $SAVE/retour-arriere.sh"
-[ "$ok" = 1 ] || die "le service ne répond pas sur le port $PORT ; retour arrière : $ROLLBACK"
+[ "$SANTE" != absente ] || die "le service ne répond pas sur le port $PORT ; retour arrière : $ROLLBACK"
+RAISON="$(raison)"
+if [ "$DIFFUSAIT" = 1 ] && { [ "$SANTE" = muette ] || { [ "$SANTE" = reserve ] && sans_recepteur "$RAISON"; }; }; then
+  die "la nouvelle version répond, mais la base ne diffuse plus comme avant : $RAISON ; retour arrière : $ROLLBACK"
+fi
 
 say "Mise à jour faite : $("$EN_SERVICE" --version)"
+COMME=""; [ "$RAISON" != "$RAISON_AVANT" ] || COMME=", comme avant la mise à jour"
+case "$SANTE" in
+  muette) printf '\nLa Station répond mais ne diffuse pas%s : %s\n' "$COMME" "$RAISON" ;;
+  reserve) printf '\nLa Station signale%s : %s\n' "$COMME" "$RAISON" ;;
+esac
 cat <<EOF
 
 Page : http://$(hostname -I 2>/dev/null | awk '{print $1}'):$PORT  (Ctrl+Maj+R pour recharger)

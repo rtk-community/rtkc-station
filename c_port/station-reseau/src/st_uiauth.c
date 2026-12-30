@@ -672,12 +672,13 @@ static sj *entry_json(const st_sess_entry *e)
 }
 
 /* `persist(sessions)` : 0 ou -errno. */
-static int persist(const st_sessions *s, const st_sess_entry *v, size_t n)
+static int persist(const st_sessions *s, const st_sess_entry *v, size_t n, bool *publie)
 {
     if (!s->path[0]) return 0;
     sj *root = sj_obj(), *arr = sj_arr();
     bool ok = root && arr;
-    for (size_t i = 0; ok && i < n; i++) ok = sj_push(arr, entry_json(&v[i]));
+    for (size_t i = 0; ok && i < n; i++)
+        if (!v[i].temporaire) ok = sj_push(arr, entry_json(&v[i]));
     if (ok) {
         ok = sj_set(root, "fingerprint", sj_str(s->fingerprint)) && sj_set(root, "sessions", arr);
         arr = nullptr;
@@ -688,7 +689,7 @@ static int persist(const st_sessions *s, const st_sess_entry *v, size_t n)
         ge_ds t = {0};
         sj_write_pretty(&t, root);
         ge_ds_ch(&t, '\n');
-        r = t.oom ? -ENOMEM : st_cf_replace_secret(s->path, t.s, t.len);
+        r = t.oom ? -ENOMEM : st_cf_replace_secret_suivi(s->path, t.s, t.len, publie);
         ge_ds_free(&t);
     }
     sj_free(root);
@@ -798,7 +799,7 @@ bool st_sessions_load(st_sessions *s, const char *base, const char *fingerprint)
     ge_ds_free(&text);
     while (s->n > ST_SESS_MAX) entry_free(&s->v[--s->n]);
     if (rewrite) {
-        int e = persist(s, s->v, s->n);
+        int e = persist(s, s->v, s->n, nullptr);
         if (e) fprintf(stderr, "sessions d'action : %s non réécrit (%s)\n", ST_SESS_FILE, strerror(-e));
     }
     return true;
@@ -846,7 +847,7 @@ bool st_sessions_create(st_sessions *s, const char *peer, const char *agent, cha
     ge_ds now = {0};
     now_utc(&now, st_now_ms());
     st_sess_entry e = {st_strdup(idh), st_strdup(th), st_strdup(now.s ? now.s : ""), st_strdup(now.s ? now.s : ""),
-                       take_chars(peer ? peer : "", 64, false), take_chars(agent ? agent : "", 160, true)};
+                       take_chars(peer ? peer : "", 64, false), take_chars(agent ? agent : "", 160, true), false};
     ge_ds_free(&now);
     st_sess_entry *next = malloc((s->n + 1) * sizeof *next);
     if (!e.id || !e.token_sha256 || !e.created_utc || !e.last_seen_utc || !e.peer || !e.agent || !next || t.oom) {
@@ -879,7 +880,18 @@ bool st_sessions_create(st_sessions *s, const char *peer, const char *agent, cha
             next[w++] = next[i];
         }
     }
-    int r = gone ? persist(s, next, w) : -ENOMEM;
+    bool publie = false;
+    int r = gone ? persist(s, next, w, &publie) : -ENOMEM;
+    if ((r == -ENOSPC || r == -EDQUOT) && !publie && !dropped[nn - 1]) {
+        /* La dernière entrée est la nouvelle. Si une ancienne session durable
+         * a dû sortir, elle ne doit pas revenir après le redémarrage. */
+        bool retire = false;
+        for (size_t i = 0; i < ng; ++i) retire |= !gone[i].temporaire;
+        if (!retire || st_cf_remove_secret(s->path) >= 0) {
+            for (size_t i = retire ? 0 : w - 1; i < w; ++i) next[i].temporaire = true;
+            r = 0;
+        }
+    }
     if (r) {
         st_ds_printf(err, "%s : écriture refusée: %s", s->path, strerror(-r));
         entry_free(&e);
@@ -920,7 +932,7 @@ const char *st_sessions_validate_at(st_sessions *s, const char *token, size_t n,
         if (nv) {
             free(s->v[pos].last_seen_utc);
             s->v[pos].last_seen_utc = nv;
-            int e = persist(s, s->v, s->n);
+            int e = persist(s, s->v, s->n, nullptr);
             if (e) fprintf(stderr, "connexion : dernière visite non notée (%s)\n", strerror(-e));
         }
     }
@@ -936,19 +948,33 @@ const char *st_sessions_validate(st_sessions *s, const char *token, size_t n)
 static size_t remove_where(st_sessions *s, bool (*keep)(const st_sess_entry *, const void *), const void *ctx)
 {
     size_t w = 0, before = s->n;
+    bool durable = false;
     for (size_t i = 0; i < s->n; i++) {
         if (keep(&s->v[i], ctx))
             s->v[w++] = s->v[i];
-        else
+        else {
+            durable |= !s->v[i].temporaire;
             entry_free(&s->v[i]);
+        }
     }
     s->n = w;
     size_t gone = before - w;
-    if (gone) {
-        int e = persist(s, s->v, s->n);
+    if (gone && durable) {
+        int e = persist(s, s->v, s->n, nullptr);
+        if ((e == -ENOSPC || e == -EDQUOT) && st_cf_remove_secret(s->path) >= 0) {
+            for (size_t i = 0; i < s->n; ++i) s->v[i].temporaire = true;
+            e = 0;
+        }
         if (e) fprintf(stderr, "connexion : déconnexion non écrite sur le disque (%s)\n", strerror(-e));
     }
     return gone;
+}
+
+bool st_session_temporaire(const st_sessions *s, const char *id)
+{
+    for (size_t i = 0; id && i < s->n; ++i)
+        if (!strcmp(s->v[i].id, id)) return s->v[i].temporaire;
+    return false;
 }
 
 static bool keep_not_hash(const st_sess_entry *e, const void *h) { return !same_str(e->token_sha256, h); }
@@ -980,7 +1006,7 @@ size_t st_sessions_rekey(st_sessions *s, const char *fingerprint)
         free(s->fingerprint);
         s->fingerprint = f;
     }
-    int e = persist(s, s->v, 0);
+    int e = persist(s, s->v, 0, nullptr);
     if (e) fprintf(stderr, "connexion : déconnexion non écrite sur le disque (%s)\n", strerror(-e));
     return n;
 }

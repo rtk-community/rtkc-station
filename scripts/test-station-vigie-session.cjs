@@ -141,6 +141,16 @@ async function preuve(nav, st) {
   for (const p of ['accueil.html', 'reglages.html', 'diagnostics.html']) {
     b = await aller(page, st, p);
     assert.match(await b.locator('.sans-mdp').innerText(), /Aucun mot de passe n'est choisi/);
+    // À la largeur du contenu, comme les cartes de la page.
+    const bords = await b.locator('.sans-mdp').evaluate((e) => {
+      const main = document.querySelector('[data-lang]:not([hidden]) main.main');
+      if (!main) return null;
+      const m = main.getBoundingClientRect(), s = getComputedStyle(main), r = e.getBoundingClientRect(), p = getComputedStyle(e);
+      // Le texte du rappel commence et finit là où commencent et finissent les cartes.
+      return [r.left + parseFloat(p.paddingLeft) - m.left - parseFloat(s.paddingLeft),
+        m.right - parseFloat(s.paddingRight) - r.right + parseFloat(p.paddingRight)];
+    });
+    assert(bords && bords.every((x) => Math.abs(x) <= 2), p + ' : rappel non aligné : ' + bords);
   }
   await b.locator('.sans-mdp a').click();
   await page.waitForURL('**/vigie/systeme.html#mots-de-passe');

@@ -290,6 +290,63 @@ static void rx_conditions(conds_t *c, const st_mon_pipe *p, const st_mon_alerts 
 
 static bool streq(const char *a, const char *b) { return a && b && strcmp(a, b) == 0; }
 
+bool st_mon_pipe_muette(const st_mon_pipe *p)
+{
+    if (!p->connue || p->suspended || streq(p->input_state, "maintenance")) return false;
+    return p->unplugged || (p->mesure_age_s.has && p->mesure_age_s.v > ST_MON_SANS_MESURE_S);
+}
+
+/* Récepteur parti, ou récepteur relié qui n'envoie plus de mesures (antenne coupée, réglages d'usine).
+ * Même clé que le récepteur muet : passer de l'un à l'autre ne dit pas « résolu ». */
+static void recepteur_perdu(conds_t *c, const st_mon_pipe *p)
+{
+    ge_ds k = {0}, m = {0};
+    if (p->unplugged) {
+        if (p->last_frame_age_s.has && p->last_frame_age_s.v <= ST_MON_SILENCE_S) return;
+        key_id(&m, "chaîne ", p->id, " : récepteur débranché");
+        if (p->last_frame_age_s.has) {
+            ge_ds_cat(&m, " depuis ");
+            ge_ds_fixed(&m, (double)p->last_frame_age_s.v, 0, 0);
+            ge_ds_cat(&m, " s");
+        }
+        ge_ds_cat(&m, ", plus aucune mesure n'est diffusée (câble USB ou alimentation du récepteur)");
+    } else {
+        key_id(&m, "chaîne ", p->id, " : le récepteur n'envoie plus de mesures depuis ");
+        ge_ds_fixed(&m, (double)p->mesure_age_s.v, 0, 0);
+        ge_ds_cat(&m, " s (antenne, câble d'antenne ou réglages du récepteur)");
+    }
+    key_id(&k, "input:", p->id, "");
+    push(c, &k, "critical", &m);
+}
+
+/* `key` désigne la chaîne `id` : « sujet:id » ou « sujet:id:suite ». */
+static bool cle_de(const char *key, const char *id)
+{
+    const char *s = strchr(key, ':');
+    size_t n = strlen(id);
+    return s && strncmp(s + 1, id, n) == 0 && (s[1 + n] == 0 || s[1 + n] == ':');
+}
+
+/* Tant que la chaîne ne diffuse rien, ses alertes ouvertes le restent, sauf celles d'une sortie coupée
+ * par l'utilisateur. */
+static void garder_ouvertes(conds_t *c, const st_mon_pipe *p, const st_mon_alerts *active)
+{
+    for (size_t i = 0; active && i < active->n; i++) {
+        const st_mon_alert *a = &active->v[i];
+        if (!cle_de(a->key, p->id)) continue;
+        bool deja = false;
+        for (size_t j = 0; j < c->n && !deja; j++) deja = strcmp(c->v[j].key, a->key) == 0;
+        for (size_t j = 0; j < p->n_outputs && !deja; j++) {
+            ge_ds k = {0};
+            key_id(&k, "output:", p->id, ":");
+            st_ds_u(&k, j);
+            deja = !k.oom && strcmp(k.s, a->key) == 0 && streq(p->outputs[j].state, "disabled");
+            ge_ds_free(&k);
+        }
+        if (!deja) push_lit(c, a->key, streq(a->level, "critical") ? "critical" : "warning", a->message);
+    }
+}
+
 bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np, const st_mon_alerts *active,
                        const st_mon_cond *extra, size_t nextra, st_mon_cond **out, size_t *nout)
 {
@@ -389,12 +446,18 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
     for (size_t i = 0; i < nextra; i++) push_lit(&c, extra[i].key, extra[i].level, extra[i].message);
     for (size_t i = 0; i < np; i++) {
         const st_mon_pipe *p = &pipes[i];
-        if (p->suspended || p->unplugged) continue;
+        if (p->suspended || (p->unplugged && !p->connue)) continue;
+        if (p->unplugged) {
+            recepteur_perdu(&c, p);
+            garder_ouvertes(&c, p, active);
+            continue;
+        }
         if (streq(p->input_state, "maintenance")) {
             ge_ds k = {0}, m = {0};
             key_id(&k, "input:", p->id, "");
             key_id(&m, "chaîne ", p->id, " : récepteur en maintenance (lecture suspendue)");
             push(&c, &k, "warning", &m);
+            if (p->connue) garder_ouvertes(&c, p, active);
             continue;
         }
         if (!p->last_frame_age_s.has) {
@@ -409,6 +472,16 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
             ge_ds_fixed(&m, (double)p->last_frame_age_s.v, 0, 0);
             ge_ds_cat(&m, " s");
             push(&c, &k, "critical", &m);
+        } else if (st_mon_pipe_muette(p)) {
+            recepteur_perdu(&c, p);
+        }
+        if (p->entree_absente) {
+            ge_ds k = {0}, m = {0};
+            key_id(&k, "receiver:", p->id, "");
+            key_id(&m, "chaîne ", p->id, " : récepteur débranché (");
+            ge_ds_cat(&m, p->entree_absente);
+            ge_ds_cat(&m, "), une autre entrée assure la diffusion");
+            push(&c, &k, "warning", &m);
         }
         if (p->crc_errors_step > 0) {
             ge_ds k = {0}, m = {0};
@@ -456,14 +529,16 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
                 level = "critical";
                 ge_ds_cat(&m, " : ");
                 ge_ds_cat(&m, o->last_error ? o->last_error : "erreur");
-            } else if (streq(o->state, "connecting") && !k.oom && was(active, k.s, k.len)) {
-                /* Le début de la tentative ne vaut pas rétablissement de la liaison. */
+            } else if ((streq(o->state, "connecting") || streq(o->state, "waiting_data")) && !k.oom &&
+                       was(active, k.s, k.len)) {
+                /* Ni l'attente de données ni le début de la tentative ne valent rétablissement de la liaison. */
                 for (size_t a = 0; a < active->n; a++) {
                     if (strcmp(active->v[a].key, k.s)) continue;
                     level = streq(active->v[a].level, "critical") ? "critical" : "warning";
                     break;
                 }
-                ge_ds_cat(&m, " : liaison coupée, reconnexion en cours");
+                ge_ds_cat(&m, streq(o->state, "connecting") ? " : liaison coupée, reconnexion en cours"
+                                                            : " : liaison coupée, en attente de données à envoyer");
             } else if (streq(o->state, "retry") || streq(o->state, "conflict")) {
                 level = "warning";
                 ge_ds_cat(&m, " : liaison coupée, nouvel essai");
@@ -480,6 +555,7 @@ bool st_mon_conditions(const st_mon_host *h, const st_mon_pipe *pipes, size_t np
                 ge_ds_free(&m);
             }
         }
+        if (st_mon_pipe_muette(p)) garder_ouvertes(&c, p, active);
     }
     if (c.oom) {
         st_mon_conds_free(c.v, c.n);

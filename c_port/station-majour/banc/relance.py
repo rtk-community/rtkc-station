@@ -514,6 +514,17 @@ def accueil_refuse(s):
     return c
 
 
+def attendre_page(s, p):
+    """État de la page. Sous un préfixe (valgrind), les scénarios du banc tournent ensemble et une page
+    peut dépasser le délai d'une demande : redemander, 300 s au plus. Sinon, une seule demande."""
+    fin = time.time() + (300 if PREFIXE else 0)
+    st = s.requete('GET', p)[0]
+    while st == -1 and time.time() < fin:
+        time.sleep(0.5)
+        st = s.requete('GET', p)[0]
+    return st
+
+
 def arret_page(d, fois):
     """Une vie de la Station avec ce tampon ; durée de son arrêt."""
     os.makedirs(d)
@@ -525,7 +536,7 @@ def arret_page(d, fois):
     s.requete('POST', '/api/login/setup', b'{"password":"motdepasse-du-banc"}', {'Content-Type': 'application/json'})
     pages = ('/api/settings', '/api/devices', '/api/status')
     for p in pages:
-        st = s.requete('GET', p)[0]
+        st = attendre_page(s, p)
         verifier(f'page : {p} répond avant l\'arrêt', st == 200, st)
     muette = None if PREFIXE else accueil_refuse(s)
     s.proc.send_signal(signal.SIGTERM)

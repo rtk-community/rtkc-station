@@ -148,6 +148,7 @@ typedef struct {
     int64_t expires, reveal_before;
     const char *problem;
     uint64_t retry;
+    unsigned wait_s; /* délai d’un retrait, 0 pour cinq secondes */
     void *tls;
     st_pair_op op;
     st_pair_cb cb;

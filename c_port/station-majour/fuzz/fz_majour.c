@@ -6,7 +6,8 @@
  *                   le binaire (les derniers octets) contre le manifeste
  *   1 mj_marker   : marqueurs `bin/pending.json` et `bin/rollback.json` (lecture bornée, sans
  *                   suivre de lien), archivage dans `bin/history/` et bascule A/B sur un dossier
- *                   temporaire, nom de version tiré des premiers octets
+ *                   temporaire, nom de version tiré des premiers octets ; puis les mêmes octets
+ *                   lus comme relevés de cinq minutes (st_diffusion.h)
  *   2 mj_extract  : envoi de mise à jour manuelle (binaire ou archive `.tar.gz` : gzip de flate2,
  *                   TAR de tar 0.4.46), extrait pour les deux éditions avec des bornes réduites
  *   3 mj_version  : réponse d'un binaire à `--version` (UTF-8, préfixe d'édition, version) et
@@ -40,6 +41,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "station/st_diffusion.h"
 #include "station/st_firmware.h"
 #include "station/st_firmware_unicore.h"
 #include "station/st_keyrot.h"
@@ -48,6 +50,7 @@
 #include "station/st_rxjob.h"
 #include "station/st_maint.h"
 #include "station/st_api.h"
+#include "station/st_vigie.h"
 #include "station/st_shared.h"
 #include <event2/event.h>
 #include "../../station-miseenroute/src/sm_util.h"
@@ -132,6 +135,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     sj_free(pv);
     sj_free(pd);
     sj_free(rb);
+    snprintf(p, sizeof p, "%s/" ST_HISTO_DIR, root);
+    if (sm_create_dir_all(p) == 0) {
+        snprintf(p, sizeof p, "%s/" ST_HISTO_DIR "/" ST_VIGIE_24H, root);
+        if (sm_write_file(p, body, bn) == 0) {
+            st_pipeline_status ps = {.id = "base"};
+            st_diffusion *d = st_diffusion_new(root, root, &ps, 1, 1000000);
+            (void)st_diffusion_comme_avant(d, &ps, 1, 0);
+            (void)st_diffusion_sorties(d, root, &ps, 1);
+            (void)st_diffusion_deja_muette(d);
+            st_diffusion_free(d);
+        }
+    }
     sm_rm_rf(root);
     return 0;
 }

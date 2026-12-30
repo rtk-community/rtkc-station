@@ -22,7 +22,7 @@ MJTSRCS    := $(wildcard station-majour/tests/*.c)
 MJTOBJS    := $(patsubst station-majour/tests/%.c,$(BUILD)/mjtobj/%.o,$(MJTSRCS)) $(BUILD)/tobj/harness.o
 MJTEST     := $(BUILD)/test_station_majour
 MJHDRS     := $(SMHDRS) $(wildcard station-majour/src/*.h station-majour/tests/*.h include/station/st_update.h \
-              include/station/st_manualupd.h include/station/st_firmware.h include/station/st_firmware_unicore.h include/station/st_rxjob.h)
+              include/station/st_manualupd.h include/station/st_diffusion.h include/station/st_firmware.h include/station/st_firmware_unicore.h include/station/st_rxjob.h)
 MJORACLE   := $(MJCARGO)/release/station-majour-oracle
 MJRUST     := $(MJCARGO)/release/rtkc-station
 # Le corpus passe par un tube (environ 290 Mo, jamais écrit sur disque).
@@ -94,6 +94,7 @@ test-station-majour: oracle-station-majour | $(MJTMP)
 	$(MAKE) -s BUILD=$(MJBUILD) station-majour
 	TMPDIR=$(MJTMP) $(MJCORPUS) TMPDIR=$(MJTMP) $(MJBUILD)/test_station_majour /dev/stdin
 	$(MAKE) -s banc-station-majour
+	$(MAKE) -s BUILD=$(MJBUILD) essai-maj-confirmation
 
 normes-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	@set -e; for cc in $(NORMES_CC); do \

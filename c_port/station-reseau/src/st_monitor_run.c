@@ -14,12 +14,18 @@
 #include "station/st_system.h"
 
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/timex.h>
+#include <unistd.h>
+
+#include <openssl/sha.h>
 
 #include "../../station/src/st_util.h"
 
@@ -68,6 +74,11 @@ struct st_mon_state {
     uint64_t prev_at, start_ns;
     pipe_counters *prev_pipes;
     size_t n_prev_pipes;
+    /* chaînes déjà en service (voir `chaine_connue`) */
+    char *service_dir, *maj; /* `maj` : marqueur d'une mise à jour qui attend sa confirmation */
+    unsigned char *service; /* par chaîne : SERVICE_… */
+    st_mon_service *note;   /* par chaîne : dernier état retenu */
+    size_t n_service;
 };
 
 st_mon_state *st_mon_state_new(void)
@@ -100,6 +111,7 @@ static void free_pipes(st_mon_state *s)
     for (size_t i = 0; i < s->n_pipes; i++) {
         free((char *)s->pipes[i].id);
         free((char *)s->pipes[i].input_label);
+        free((char *)s->pipes[i].entree_absente);
         if (s->outs) {
             for (size_t j = 0; j < s->pipes[i].n_outputs; j++) {
                 free((char *)s->outs[i][j].label);
@@ -162,6 +174,10 @@ void st_mon_state_free(st_mon_state *s)
     free(s->hist);
     st_mon_netdev_free(s->prev.net, s->prev.n_net);
     free_prev_pipes(s);
+    free(s->service_dir);
+    free(s->maj);
+    free(s->service);
+    free(s->note);
     free(s);
 }
 
@@ -510,6 +526,252 @@ static float rate(uint64_t now, bool has, uint64_t before, double dt_s)
     return (float)((double)(now > before ? now - before : 0) / dt_s);
 }
 
+/* Chaîne déjà en service : elle a diffusé des mesures depuis l'installation. C'est retenu d'un démarrage à
+ * l'autre par un fichier vide (rien à relire dedans) nommé d'après la chaîne et ses entrées : un récepteur
+ * qui ne revient pas après une coupure de courant est signalé, une Station neuve sans récepteur ne l'est pas. */
+enum { SERVICE_A_LIRE = 0, SERVICE_NON, SERVICE_OUI };
+
+static char *sous(const char *dir, const char *nom)
+{
+    ge_ds d = {0};
+    ge_ds_cat(&d, dir);
+    if (d.len && d.s[d.len - 1] != '/') ge_ds_ch(&d, '/');
+    ge_ds_cat(&d, nom);
+    return st_ds_take(&d);
+}
+
+bool st_mon_service_dir(st_mon_state *s, const char *state_dir)
+{
+    free(s->service_dir);
+    free(s->maj);
+    s->service_dir = sous(state_dir, ST_MON_SERVICE_DIR);
+    s->maj = sous(state_dir, "bin/pending.json");
+    if (!s->service_dir || !s->maj) return false;
+    /* Dossier présent : une chaîne qui n'y est pas n'a jamais diffusé. */
+    struct stat st;
+    if (lstat(s->maj, &st) != 0 && errno == ENOENT) (void)mkdir(s->service_dir, 0700);
+    return true;
+}
+
+static void nom_marque(const st_pipeline_status *p, const char *label, char nom[33])
+{
+    ge_ds t = {0};
+    ge_ds_cat(&t, p->id);
+    for (size_t i = 0; i < p->n_inputs; i++) {
+        ge_ds_ch(&t, '\n');
+        ge_ds_cat(&t, p->inputs[i].label ? p->inputs[i].label : "");
+    }
+    if (label) {
+        ge_ds_ch(&t, '\n');
+        ge_ds_cat(&t, label);
+    }
+    unsigned char h[SHA256_DIGEST_LENGTH];
+    nom[0] = 0;
+    if (!t.oom) {
+        SHA256((const unsigned char *)(t.s ? t.s : ""), t.len, h);
+        for (size_t i = 0; i < 16; i++) snprintf(nom + 2 * i, 3, "%02x", h[i]);
+    }
+    ge_ds_free(&t);
+}
+
+static void service_nom(const st_pipeline_status *p, char nom[33]) { nom_marque(p, nullptr, nom); }
+
+#define MUETTE "-muette"
+
+static int service_ouvrir(const char *dir) { return open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); }
+
+static bool present(int d, const char *nom, int64_t *date_ms)
+{
+    struct stat st;
+    if (fstatat(d, nom, &st, AT_SYMLINK_NOFOLLOW) != 0) return false;
+    if (date_ms) *date_ms = (int64_t)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
+    return true;
+}
+
+/* Fichier vide, daté de maintenant : une version qui ne tient pas cet état à jour laisse la date ancienne. */
+static void vide(int d, const char *nom)
+{
+    int f = openat(d, nom, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (f < 0) return;
+    (void)futimens(f, nullptr);
+    (void)close(f);
+}
+
+/* Même format que pour les chaînes : fichiers vides, sans contenu à interpréter. Le nom identifie
+ * la destination, pas sa place dans la liste. Une transition renomme le marqueur existant. */
+static st_mon_service caster(int d, const st_pipeline_status *p, size_t i, bool noter)
+{
+    char cle[33], oui[48], non[48];
+    const st_output_status *o = &p->outputs[i];
+    if (!o->label) return ST_MON_SERVICE_INCONNU;
+    nom_marque(p, o->label, cle);
+    if (!*cle) return ST_MON_SERVICE_INCONNU;
+    snprintf(oui, sizeof oui, "ntrip-%s-oui", cle);
+    snprintf(non, sizeof non, "ntrip-%s-non", cle);
+    if (!noter) {
+        if (present(d, oui, nullptr)) return ST_MON_SERVICE_DIFFUSE;
+        return present(d, non, nullptr) ? ST_MON_SERVICE_MUETTE : ST_MON_SERVICE_INCONNU;
+    }
+    bool ok = o->state && !strcmp(o->state, "connected");
+    const char *nom = ok ? oui : non;
+    if (!present(d, nom, nullptr) && renameat(d, ok ? non : oui, d, nom) != 0 && errno == ENOENT)
+        vide(d, nom);
+    return ok ? ST_MON_SERVICE_DIFFUSE : ST_MON_SERVICE_MUETTE;
+}
+
+st_mon_service st_mon_caster_lire(const char *state_dir, const st_pipeline_status *p, size_t i)
+{
+    char *dir = sous(state_dir, ST_MON_SERVICE_DIR);
+    int d = dir ? service_ouvrir(dir) : -1;
+    free(dir);
+    if (d < 0) return ST_MON_SERVICE_INCONNU;
+    st_mon_service r = caster(d, p, i, false);
+    (void)close(d);
+    return r;
+}
+
+static void retenir_casters(st_mon_state *s, const st_pipeline_status *p)
+{
+    if (!s->service_dir) return;
+    int d = -1;
+    for (size_t i = 0; i < p->n_outputs; i++) {
+        if (!p->outputs[i].kind || strcmp(p->outputs[i].kind, "ntrip")) continue;
+        if (d < 0) {
+            struct stat st;
+            if (lstat(s->maj, &st) == 0 || errno != ENOENT) return;
+            d = service_ouvrir(s->service_dir);
+            if (d < 0) return;
+        }
+        (void)caster(d, p, i, true);
+    }
+    if (d >= 0) (void)close(d);
+}
+
+/* La chaîne diffuse (`muette` : ou se tait). */
+static void marquer(int d, const char nom[33], bool muette)
+{
+    char m[33 + sizeof MUETTE];
+    snprintf(m, sizeof m, "%s" MUETTE, nom);
+    if (muette) {
+        vide(d, m);
+        return;
+    }
+    vide(d, nom);
+    (void)unlinkat(d, m, 0);
+}
+
+st_mon_service st_mon_service_lire(const char *state_dir, const st_pipeline_status *p, int64_t *date_ms)
+{
+    if (date_ms) *date_ms = 0;
+    char nom[33], muette[33 + sizeof MUETTE];
+    service_nom(p, nom);
+    char *dir = sous(state_dir, ST_MON_SERVICE_DIR);
+    int d = dir && nom[0] ? service_ouvrir(dir) : -1;
+    free(dir);
+    if (d < 0) return ST_MON_SERVICE_INCONNU;
+    snprintf(muette, sizeof muette, "%s" MUETTE, nom);
+    st_mon_service r = present(d, nom, date_ms) && !present(d, muette, date_ms) ? ST_MON_SERVICE_DIFFUSE : ST_MON_SERVICE_MUETTE;
+    (void)close(d);
+    return r;
+}
+
+void st_mon_service_noter(const char *state_dir, const st_pipeline_status *p)
+{
+    char nom[33];
+    service_nom(p, nom);
+    char *dir = sous(state_dir, ST_MON_SERVICE_DIR);
+    if (dir && nom[0] && (mkdir(dir, 0700) == 0 || errno == EEXIST)) {
+        int d = service_ouvrir(dir);
+        if (d >= 0) {
+            marquer(d, nom, false);
+            (void)close(d);
+        }
+    }
+    free(dir);
+}
+
+/* `noter` : la chaîne vient de diffuser des mesures. Un disque plein ou en lecture seule ne change que la
+ * mémoire d'un démarrage à l'autre. */
+static bool chaine_connue(st_mon_state *s, size_t k, const st_pipeline_status *p, bool noter)
+{
+    if (k >= s->n_service) return noter;
+    unsigned char *e = &s->service[k];
+    if (*e == SERVICE_OUI || !s->service_dir) return noter || *e == SERVICE_OUI;
+    if (*e == SERVICE_NON && !noter) return false;
+    char nom[33];
+    service_nom(p, nom);
+    if (!nom[0]) return noter;
+    if (noter && mkdir(s->service_dir, 0700) != 0 && errno != EEXIST) {
+        *e = SERVICE_OUI;
+        return true;
+    }
+    int d = service_ouvrir(s->service_dir);
+    bool la = d >= 0 && present(d, nom, nullptr);
+    if (!la && noter && d >= 0) vide(d, nom);
+    if (d >= 0) (void)close(d);
+    *e = la || noter ? SERVICE_OUI : SERVICE_NON;
+    return *e == SERVICE_OUI;
+}
+
+/* Retient si la chaîne se tait, au changement seulement, et jamais pendant qu'une mise à jour attend sa
+ * confirmation. */
+static void retenir(st_mon_state *s, size_t k, const st_pipeline_status *p, st_mon_service etat)
+{
+    if (k >= s->n_service || !s->service_dir || s->note[k] == etat) return;
+    struct stat st;
+    if (lstat(s->maj, &st) == 0) return;
+    char nom[33];
+    service_nom(p, nom);
+    int d = nom[0] ? service_ouvrir(s->service_dir) : -1;
+    if (d >= 0) {
+        marquer(d, nom, etat == ST_MON_SERVICE_MUETTE);
+        (void)close(d);
+    }
+    s->note[k] = etat;
+}
+
+/* Une entrée reste connue même si le secours change. On ne consulte que les entrées encore
+ * configurées et on ne crée le marqueur qu'après une vraie trame de cette entrée. */
+static bool entree_connue(int d, const st_pipeline_status *p, const st_input_status *in)
+{
+    if (d < 0 || !in->label) return in->has_last_frame_ms;
+    char cle[33], nom[48];
+    nom_marque(&(st_pipeline_status){.id = p->id}, in->label, cle);
+    if (!*cle) return in->has_last_frame_ms;
+    snprintf(nom, sizeof nom, "entree-%s", cle);
+    if (present(d, nom, nullptr)) return true;
+    if (in->has_last_frame_ms) vide(d, nom);
+    return in->has_last_frame_ms;
+}
+
+/* Champs propres au C : ce qu'il faut pour dire qu'une chaîne en service ne diffuse plus. */
+static void mesures(st_mon_state *s, size_t k, const st_pipeline_status *p, st_mon_pipe *pn, int64_t now, int64_t mono_ms)
+{
+    /* Au démarrage, « en attente » ne dit rien de la liaison précédente. Attendre la première
+     * observation, comme pour le marqueur de la chaîne. */
+    if (p->has_last_obs_mono) retenir_casters(s, p);
+    bool connue = chaine_connue(s, k, p, p->has_last_obs_mono);
+    pn->connue = connue || pn->last_frame_age_s.has;
+    int64_t depuis = p->has_last_obs_mono ? p->last_obs_mono_ms : (int64_t)(s->start_ns / 1000000u);
+    if (connue && mono_ms >= depuis) pn->mesure_age_s = (st_of32){true, (float)(mono_ms - depuis) / 1000.0f};
+    if (st_mon_pipe_muette(pn)) retenir(s, k, p, ST_MON_SERVICE_MUETTE);
+    else if (p->has_last_obs_mono && pn->mesure_age_s.has && pn->mesure_age_s.v <= ST_MON_SANS_MESURE_S)
+        retenir(s, k, p, ST_MON_SERVICE_DIFFUSE);
+    int d = s->service_dir ? service_ouvrir(s->service_dir) : -1;
+    for (size_t i = 0; i < p->n_inputs; i++) {
+        const st_input_status *in = &p->inputs[i];
+        if (!entree_connue(d, p, in) || pn->unplugged || st_mon_pipe_muette(pn) ||
+            pn->entree_absente || strcmp(in->state, "absent") != 0) continue;
+        int64_t age = in->has_last_frame_ms
+            ? st_horloge_duree_ms(in->last_frame_ms, now, in->has_last_frame_mono && mono_ms > 0,
+                                  in->last_frame_mono_ms, mono_ms)
+            : mono_ms - (int64_t)(s->start_ns / 1000000u);
+        if ((float)age / 1000.0f <= ST_MON_SILENCE_S) continue;
+        pn->entree_absente = st_strdup(in->label);
+    }
+    if (d >= 0) (void)close(d);
+}
+
 static bool sample_pipes(st_mon_state *s, const st_pipeline_status *ps, size_t np, double dt_s, int64_t now,
                          int64_t mono_ms, pipe_counters **out_c)
 {
@@ -522,6 +784,13 @@ static bool sample_pipes(st_mon_state *s, const st_pipeline_status *ps, size_t n
         return false;
     }
     s->n_pipes = np;
+    if (s->n_service != np) {
+        free(s->service);
+        free(s->note);
+        s->service = calloc(np + 1, 1);
+        s->note = calloc(np + 1, sizeof *s->note);
+        s->n_service = s->service && s->note ? np : 0;
+    }
     for (size_t k = 0; k < np; k++) {
         const st_pipeline_status *p = &ps[k];
         const pipe_counters *prev = k < s->n_prev_pipes ? &s->prev_pipes[k] : nullptr;
@@ -569,6 +838,7 @@ static bool sample_pipes(st_mon_state *s, const st_pipeline_status *ps, size_t n
                             inp->has_rx_health;
         if (pn->has_rx_health) pn->rx_health = inp->rx_health;
         pn->antenna_seen_ok = inp && inp->antenna_seen_ok;
+        mesures(s, k, p, pn, now, mono_ms);
         s->outs[k] = calloc(p->n_outputs + 1, sizeof **s->outs);
         pc[k] = (pipe_counters){ib, ifr, crc, calloc(p->n_outputs + 1, sizeof *pc[k].out), p->n_outputs};
         if (!s->outs[k] || !pc[k].out || !pn->id) {
@@ -671,8 +941,9 @@ void st_mon_tick(st_mon_state *s, const st_pipeline_status *ps, size_t np, int64
     free_prev_pipes(s);
     s->prev_pipes = pc;
     s->n_prev_pipes = np;
+    /* Sans récepteur ou sans mesures, rien ne prouve la fin d'une alerte d'avant le redémarrage. */
     for (size_t i = 0; i < s->n_pipes; i++)
-        if (s->pipes[i].unplugged) st_notify_inconnue(s->pipes[i].id);
+        if (s->pipes[i].unplugged || st_mon_pipe_muette(&s->pipes[i])) st_notify_inconnue(s->pipes[i].id);
     st_mon_cond *cv;
     size_t nc;
     bool early = first || st_monitor_starting(s->start_ns, mono_ns);

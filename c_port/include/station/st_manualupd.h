@@ -58,11 +58,13 @@ void st_mu_abandon(st_mu_job *j);
                                       size_t shan, const char *key, const sj *release, sj **out, ge_ds *err);
 
 /* `confirm(shared, base_dir, pending)` : confirmation de la mise à jour manuelle au démarrage
- * (une minute de marche saine, au plus tard 5 min ; sinon arrêt avec le code 75 via exit_fn). */
+ * (une minute de marche saine, au plus tard 5 min ; sinon arrêt avec le code 75 via exit_fn).
+ * Propre au C : seulement si la base diffuse comme avant (st_diffusion.h ; `config_dir` : dossier de la
+ * configuration, où sont les relevés). Une base déjà muette avant la mise à jour ne l'empêche pas. */
 typedef void (*st_mu_exit_fn)(void *ctx, int code, const char *cause);
 typedef struct st_mu_confirm st_mu_confirm;
 [[nodiscard]] st_mu_confirm *st_mu_confirm_start(struct event_base *base, st_shared *shared, const char *base_dir,
-                                                 sj *pending, st_mu_exit_fn exit_fn, void *ctx);
+                                                 const char *config_dir, sj *pending, st_mu_exit_fn exit_fn, void *ctx);
 void st_mu_confirm_free(st_mu_confirm *c);
 
 /* Essai : tailles demandées par `read_to_end` (Vec de capacité cap0) ou `io::copy` vers `sink`

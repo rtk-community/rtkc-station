@@ -617,6 +617,16 @@ var Vigie = (function () {
   // un rendu demandé (clic, choix du récepteur, langue) les redessine tout de suite. Seul le premier
   // rendu, et celui d'un bloc de langue qui devient visible, écrit tout.
   // Rappel de toutes les pages tant qu'aucun mot de passe n'est choisi.
+  // Session gardée en mémoire : ouverte ou conservée alors que le disque n'acceptait plus d'écriture.
+  function sessionTemporaire(lg) {
+    var st = etat.donnees.status || {};
+    if (!st.session_temporary) { return ""; }
+    var plein = st.session_disk_full !== false;
+    var texte = lg === "fr" ? "Le disque " + (plein ? "est" : "était") + " plein. Il faudra vous reconnecter après un redémarrage de la Station." :
+      "The disk " + (plein ? "is" : "was") + " full. You will need to sign in again after the Station restarts.";
+    var lien = plein ? ' <a href="enregistrements.html#enr-jours">' + esc(lg === "fr" ? "Libérer de la place" : "Free up space") + "</a>" : "";
+    return '<p class="session-temporaire" role="status" data-session-temporaire>' + esc(texte) + lien + "</p>\n";
+  }
   function sansMotDePasse(lg) {
     if (!(etat.donnees.status || {}).password_missing) { return ""; }
     return '<p class="wrap sans-mdp" role="note">' + esc(TXT[lg].sansMdp) + ' <a href="systeme.html#mots-de-passe">' + esc(TXT[lg].choisirMdp) + "</a></p>\n";
@@ -657,7 +667,7 @@ var Vigie = (function () {
         }
       }
       var html = entete(lg) + onglets(lg, d.onglet) + G[lg].menu + "\n" + sousOnglets(lg, d.onglet, d.sous) + sansMotDePasse(lg) +
-        '<main class="main wrap">\n' + secours(lg) + contenu + "\n</main>";
+        '<main class="main wrap">\n' + sessionTemporaire(lg) + secours(lg) + contenu + "\n</main>";
       if (periodique === true && app.vigieHtml === html) { pareil = true; return; }
       accord.periodique = periodique === true; accord.differe = false; accord.grapheFait = false;
       accord.graphes = !accord.periodique || Date.now() - grapheLe >= GRAPHE_MS;

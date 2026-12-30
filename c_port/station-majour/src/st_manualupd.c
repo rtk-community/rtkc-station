@@ -23,7 +23,11 @@
 #include <unistd.h>
 
 #include "gnss_codec/gc_rs.h"
+#include "station/st_correction.h"
+#include "station/st_diffusion.h"
+#include "station/st_etats.h"
 #include "station/st_files.h"
+#include "station/st_horloge.h"
 #include "station/st_notify.h"
 #include "station/st_state.h"
 #include "station/st_system.h"
@@ -793,6 +797,7 @@ struct st_mu_confirm {
     st_shared *shared;
     char *base_dir;
     sj *pending;
+    st_diffusion *avant;
     char *ver;
     struct event *timer;
     struct timespec started;
@@ -822,13 +827,17 @@ static void confirm_tick(evutil_socket_t fd, short what, void *arg)
         const st_pipeline_status *p = &ps[i];
         for (size_t j = 0; j < p->n_inputs; j++)
             if (p->inputs[j].state && !strcmp(p->inputs[j].state, "receiving")) receiving = true;
-        if (!st_unplugged(p)) all_off = false;
+        bool coupee = p->n_inputs > 0; /* propre au C : chaîne coupée dans les réglages */
+        for (size_t j = 0; j < p->n_inputs; j++) coupee = coupee && p->inputs[j].state && !strcmp(p->inputs[j].state, "disabled");
+        if (!st_unplugged(p) && !coupee) all_off = false;
         for (size_t j = 0; j < p->n_outputs; j++) {
             const char *s = p->outputs[j].state ? p->outputs[j].state : "";
             if (!strcmp(s, "connected") || !strcmp(s, "listening") || !strcmp(s, "writing")) connected = true;
         }
     }
-    if ((el >= 60 && (receiving || all_off)) || (el >= 240 && connected)) {
+    bool comme_avant = st_diffusion_comme_avant(c->avant, ps, np, st_mono_ms());
+    if (comme_avant && ((el >= 60 && (receiving || all_off)) ||
+                        (el >= 240 && (connected || st_diffusion_deja_muette(c->avant))))) {
         ge_ds e = {0};
         if (!st_upd_archive(c->base_dir, "pending", c->pending, &e)) {
             st_log("error", "station_core::manualupd", "mise à jour manuelle %s : archivage refusé : %s", c->ver,
@@ -848,16 +857,16 @@ static void confirm_tick(evutil_socket_t fd, short what, void *arg)
         return;
     }
     if (el > 300) {
-        st_log("error", "station_core::manualupd",
-               "mise à jour manuelle %s : rien ne marche après 5 min ; arrêt pour retour arrière", c->ver);
+        st_log("error", "station_core::manualupd", "mise à jour manuelle %s : %s après 5 min ; arrêt pour retour arrière",
+               c->ver, comme_avant ? "rien ne marche" : "la base ne diffuse plus comme avant");
         if (c->exit_fn) c->exit_fn(c->ctx, ST_UPD_EXIT_RESTART, "mise à jour installée");
         return;
     }
     confirm_arm(c);
 }
 
-st_mu_confirm *st_mu_confirm_start(struct event_base *base, st_shared *shared, const char *base_dir, sj *pending,
-                                   st_mu_exit_fn exit_fn, void *ctx)
+st_mu_confirm *st_mu_confirm_start(struct event_base *base, st_shared *shared, const char *base_dir,
+                                   const char *config_dir, sj *pending, st_mu_exit_fn exit_fn, void *ctx)
 {
     st_mu_confirm *c = calloc(1, sizeof *c);
     if (!c) {
@@ -875,7 +884,13 @@ st_mu_confirm *st_mu_confirm_start(struct event_base *base, st_shared *shared, c
     size_t sl;
     c->ver = v && sj_as_str(v, &s, &sl) ? st_strndup(s, sl) : st_strdup("?");
     c->timer = evtimer_new(base, confirm_tick, c);
-    if (!c->base_dir || !c->ver || !c->timer) {
+    size_t np;
+    const st_pipeline_status *ps = st_shared_pipelines(shared, &np);
+    int64_t applied = st_now_ms();
+    int32_t decalage;
+    if (sj_as_str(sj_get(pending, "applied_at_utc"), &s, &sl)) (void)st_parse_rfc3339(s, sl, &applied, &decalage);
+    c->avant = st_diffusion_new(base_dir, config_dir, ps, np, applied);
+    if (!c->base_dir || !c->ver || !c->timer || !c->avant) {
         st_mu_confirm_free(c);
         return nullptr;
     }
@@ -890,6 +905,7 @@ void st_mu_confirm_free(st_mu_confirm *c)
 {
     if (!c) return;
     if (c->timer) event_free(c->timer);
+    st_diffusion_free(c->avant);
     sj_free(c->pending);
     free(c->base_dir);
     free(c->ver);

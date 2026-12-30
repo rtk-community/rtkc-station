@@ -11,7 +11,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 [`THIRD_PARTY.md`](../THIRD_PARTY.md). Certains ne sont compilés que sur d'autres systèmes
 (Windows, macOS) : le Cargo.lock les garde tous.
 
-405 paquets. « oracles : n » : nombre d'oracles `c_port/oracle-station*` qui le compilent.
+406 paquets. « oracles : n » : nombre d'oracles `c_port/oracle-station*` qui le compilent.
 
 | Paquet | Version | Licence | Empreinte SHA-256 (Cargo.lock) | Compilé par |
 |---|---|---|---|---|
@@ -194,7 +194,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `mime_guess` | 2.0.5 | MIT | `f7c44f8e672c00fe…` | référence, oracles : 9 |
 | `minimal-lexical` | 0.2.1 | MIT/Apache-2.0 | `68354c5c6bd36d73…` | référence |
 | `miniz_oxide` | 0.9.1 | MIT OR Zlib OR Apache-2.0 | `b63fbc4a50860e98…` | référence, oracles : 9 |
-| `mio` | 1.2.4 | MIT | `1788edb87fdc09c7…` | référence, oracles : 9 |
+| `mio` | 1.2.6 | MIT | `2cdc282e00476816…` | référence, oracles : 9 |
 | `mio-serial` | 5.0.7 | MIT | `6d4ba3f20276f21b…` | référence, oracles : 9 |
 | `ml-kem` | 0.2.3 | Apache-2.0 OR MIT | `8de49b3df74c3549…` | référence, oracles : 9 |
 | `nalgebra` | 0.33.3 | Apache-2.0 | `9d43ddcacf343185…` | référence, oracles : 9 |
@@ -263,7 +263,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `rustc_version` | 0.4.1 | MIT OR Apache-2.0 | `cfcb3a22ef46e85b…` | référence, oracles : 9 |
 | `rusticata-macros` | 4.1.0 | MIT/Apache-2.0 | `faf0c4a6ece9950b…` | référence |
 | `rustix` | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | `e5e76742e5294153…` | référence |
-| `rustls` | 0.23.46 | Apache-2.0 OR ISC OR MIT | `48e13bd8c0e9365c…` | référence, oracles : 9 |
+| `rustls` | 0.23.47 | Apache-2.0 OR ISC OR MIT | `4ac0e747c10d93d8…` | référence, oracles : 9 |
 | `rustls-pemfile` | 2.2.0 | Apache-2.0 OR ISC OR MIT | `dce314e5fee3f399…` | référence, oracles : 9 |
 | `rustls-pki-types` | 1.15.1 | MIT OR Apache-2.0 | `2f4925028c7eb5d1…` | référence, oracles : 9 |
 | `rustls-webpki` | 0.103.16 | ISC | `4443b1b6d39d7c66…` | référence, oracles : 9 |
@@ -278,9 +278,9 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `secrecy` | 0.10.3 | Apache-2.0 OR MIT | `e891af8454733087…` | référence, oracles : 9 |
 | `self_cell` | 1.3.0 | Apache-2.0 OR GPL-2.0-only | `2ab42ca02749e120…` | référence, oracles : 9 |
 | `semver` | 1.0.28 | MIT OR Apache-2.0 | `8a7852d02fc84898…` | référence, oracles : 9 |
-| `serde` | 1.0.229 | MIT OR Apache-2.0 | `4148590afebada38…` | référence, oracles : 9 |
-| `serde_core` | 1.0.229 | MIT OR Apache-2.0 | `67dca2c9c51e58a4…` | référence, oracles : 9 |
-| `serde_derive` | 1.0.229 | MIT OR Apache-2.0 | `e7a5d71263a5a7d4…` | référence, oracles : 9 |
+| `serde` | 1.0.230 | MIT OR Apache-2.0 | `8437a8b4601ee770…` | référence, oracles : 9 |
+| `serde_core` | 1.0.230 | MIT OR Apache-2.0 | `10d1b8f4d9b0d838…` | référence, oracles : 9 |
+| `serde_derive` | 1.0.230 | MIT OR Apache-2.0 | `b0ae7ca74a3d1f19…` | référence, oracles : 9 |
 | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | `debc07d7854b58df…` | référence, oracles : 9 |
 | `serde_path_to_error` | 0.1.20 | MIT OR Apache-2.0 | `10a9ff822e371bb5…` | référence, oracles : 9 |
 | `serde_spanned` | 1.1.3 | MIT OR Apache-2.0 | `9c187e0a369471c5…` | référence, oracles : 9 |
@@ -327,7 +327,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `time-macros` | 0.2.32 | MIT OR Apache-2.0 | `7e689342a48d2ea9…` | référence, oracles : 9 |
 | `tinystr` | 0.8.5 | Unicode-3.0 | `abc840c238154d58…` | référence, oracles : 9 |
 | `tinyvec` | 1.13.3 | Zlib OR Apache-2.0 OR MIT | `fd3ca314f692efd6…` | référence, oracles : 9 |
-| `tokio` | 1.54.1 | MIT | `b52fd3255258d26f…` | référence, oracles : 9 |
+| `tokio` | 1.55.1 | MIT | `a24fcb985fb32250…` | référence, oracles : 9 |
 | `tokio-macros` | 2.7.2 | MIT | `78773a2a397f4515…` | référence, oracles : 9 |
 | `tokio-rustls` | 0.26.6 | MIT OR Apache-2.0 | `c9cc2678c2cdd569…` | référence, oracles : 9 |
 | `tokio-serial` | 5.5.0 | MIT | `dd00f5f8b1e01c3e…` | référence, oracles : 9 |
@@ -388,6 +388,7 @@ des preuves de parité. Le programme livré, la Station C, n'en contient aucun :
 | `windows-core` | 0.62.2 | MIT OR Apache-2.0 | `b8e83a14d34d0623…` | oracles : 7 |
 | `windows-implement` | 0.60.2 | MIT OR Apache-2.0 | `053e2e040ab57b9d…` | oracles : 7 |
 | `windows-interface` | 0.59.3 | MIT OR Apache-2.0 | `3f316c4a2570ba26…` | oracles : 7 |
+| `windows-link` | 0.101.0 | MIT OR Apache-2.0 | `f4e57b2aae53a240…` | référence, oracles : 9 |
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | `f0805222e57f7521…` | référence, oracles : 9 |
 | `windows-result` | 0.4.1 | MIT OR Apache-2.0 | `7781fa89eaf60850…` | oracles : 7 |
 | `windows-strings` | 0.5.1 | MIT OR Apache-2.0 | `7837d08f69c77cf6…` | oracles : 7 |

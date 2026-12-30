@@ -69,6 +69,7 @@ class Banc:
         self.dernier = 0
         self.corps = []
         self.retraits = 0
+        self.attente_hub = set()  # demandes que l'administrateur du hub peut encore accepter
         self.decoupe = ""
         self.chaine = ["base"]
         self.pile = pile
@@ -192,6 +193,8 @@ class Banc:
                 return 401, {"code": "unauthorized"}
             return 200, {}
         assert not req.headers.get("Authorization")
+        if self.faute == "muet":
+            return None, {}
         obj = json.loads(corps) if corps else {}
         if req.path == "/api/v1/pairing":
             self.ouvertures += 1
@@ -219,7 +222,11 @@ class Banc:
         cle.verify(base64.b64decode(req.headers["x-pairing-signature"]), msg.encode())
         chemin = "/api/v1/pairing/" + self.id
         if req.path == chemin + "/reveal":
+            if self.faute == "revelation_muette":
+                return None, {}
             self.revelations += 1
+            # Comme le vrai hub, la nouvelle demande remplace celle qui attendait avec la même clé.
+            self.attente_hub = {self.id}
             assert self.id and self.ca in self.livre.read_text().replace("\\n", "\n")
             nonce = obj["station_nonce"]
             assert self.commit == hashlib.sha256(base64.b64decode(nonce)).hexdigest()
@@ -230,9 +237,25 @@ class Banc:
             if self.faute == "retard":
                 self.faute = ""
                 return 409, {"error": "too_late"}
+            if self.faute == "autre_demande":
+                return 200, dict(code="0000-0000", state=self.etat)
+            if self.faute == "illisible":
+                return 200, dict(state=self.etat)
             return 200, dict(code=self.code, state=self.etat)
-        if req.path == chemin + "/withdraw":
+        if req.path.endswith("/withdraw"):
+            cible = req.path.split("/")[-2]
+            assert cible in self.ids
             self.retraits += 1
+            if self.faute == "lent":
+                time.sleep(8)
+                return None, {}
+            if self.faute.startswith("retrait:"):
+                return 200, json.loads(self.faute[8:])
+            if self.faute == "deja_accepte":
+                return 409, {"error": "already_accepted"}
+            if cible == self.id and self.etat in ("accepted", "done"):
+                return 409, {"error": "already_accepted"}
+            self.attente_hub.discard(cible)
             return 200, dict(state="cancelled")
         if req.path == chemin + "/confirm":
             assert corps == b"{}"
@@ -262,7 +285,7 @@ class Banc:
         if self.faute == "echue":
             self.faute, self.etat = "", "pending"
             return 200, dict(code=self.code, state="expired", decided_at=date(self.temps - 3610))
-        rep = dict(code=self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
+        rep = dict(code="0000-0000" if self.faute == "autre_suivi" else self.code, state=self.etat, reason="Refus du banc" if self.etat == "refused" else None)
         if self.etat == "accepted":
             base = dict(pipeline="base", mountpoint="BASE-2", token=self.jeton, source_user="banc", source_password=self.mot)
             bases = [dict(base, pipeline=x, mountpoint=x.upper()+"-2") for x in self.chaine]
@@ -331,6 +354,15 @@ class Banc:
 
     def etape(self):
         return self.api("vigie/reglages")["pairing"]["flow"]
+
+    def annuler_code(self):
+        rep = self.api("pairing/cancel", {})
+        assert rep["state"] == "cancelled", rep
+        return rep["message_code"]
+
+    def restes(self):
+        livre = json.loads(self.livre.read_text())
+        return [(x["id"], x["message_code"]) for x in livre.get("withdrawals", [])]
 
     def annuler(self):
         assert self.api("pairing/cancel", {})["state"] == "cancelled"
@@ -835,6 +867,251 @@ def coupure(b):
     assert b.confirmations == [b.id] and b.ouvertures == 1
 
 
+def messages_reponse(b):
+    """Une réponse pour une autre demande et une réponse illisible n'ont pas le même message."""
+    b.faute = "autre_demande"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("error", "identity"), rep
+    b.annuler()
+    b.faute = "illisible"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("error", "bad_reply"), rep
+    b.annuler()
+    b.faute = ""
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "autre_suivi"
+    b.avancer(4)
+    rep = b.suivre()
+    assert (rep["state"], rep["message_code"]) == ("error", "identity"), rep
+    assert not b.confirmations
+
+
+def abandon(b):
+    """Après un arrêt, l'abandon retire la demande du hub, ou dit qu'elle y reste."""
+    def arretee(faute="illisible"):
+        b.faute = faute
+        assert b.debut()["state"] == "error"
+        b.faute = ""
+        return b.retraits
+
+    def remplacee():
+        """Une nouvelle demande sur le même hub prend la place de celles qui y restaient."""
+        b.faute = ""
+        assert b.debut()["state"] == "pending"
+        assert b.annuler_code() == "cancelled" and b.restes() == [] and not b.attente_hub
+
+    def oubliee(code, retraits, limite=2):
+        debut = time.monotonic()
+        rep = b.api("pairing/cancel", {})
+        assert time.monotonic() - debut < limite, "réponse trop lente"
+        assert (rep["state"], rep["message_code"]) == ("cancelled", code), rep
+        assert b.retraits == retraits and b.etape() is None
+        assert json.loads(b.livre.read_text())["request"] is None
+        gets = b.gets
+        time.sleep(1.2)
+        assert b.gets == gets and not b.confirmations
+
+    n = arretee()
+    oubliee("cancelled", n + 1)
+    # Même retrait après un redémarrage de la Station.
+    n = arretee()
+    b.lancer()
+    oubliee("cancelled", n + 1)
+    n = arretee()
+    b.faute = "lent"
+    oubliee("not_withdrawn", n + 1, 7)
+    remplacee()
+    n = arretee()
+    b.faute = "deja_accepte"
+    oubliee("already_accepted", n + 1)
+    remplacee()
+    # Identité à vérifier : aucun échange, mais l'utilisateur est prévenu.
+    n = arretee("autre_demande")
+    oubliee("not_withdrawn", n)
+    b.avancer(4000)
+    time.sleep(1.5)
+    assert b.retraits == n and len(b.restes()) == 1
+    remplacee()
+    # Clé illisible : retrait impossible à signer.
+    b.faute = ""
+    assert b.debut()["state"] == "pending"
+    b.arret()
+    b.cle.chmod(0o644)
+    b.lancer()
+    n = b.retraits
+    oubliee("not_withdrawn", n)
+    b.cle.chmod(0o600)
+    b.avancer(3700)
+    attendre(lambda: not b.restes(), "retrait repris avec la clé de nouveau lisible")
+    assert b.retraits == n + 1 and not b.attente_hub
+    n = b.retraits
+    # Demande déjà refusée : plus rien à retirer.
+    assert b.debut()["state"] == "pending"
+    b.etat = "refused"
+    b.avancer(4)
+    assert b.suivre()["state"] == "refused"
+    oubliee("cancelled", n)
+    # Réglages changés pendant l'accord : le hub, qui a accepté, garde la demande.
+    b.etat = "pending"
+    assert b.debut()["state"] == "pending"
+    b.etat, b.faute = "accepted", "renommage"
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "settings_conflict"
+    b.faute = ""
+    assert b.retraits == n + 1
+    oubliee("already_accepted", n + 2)
+    # Hub qui demande de patienter : le délai est respecté.
+    b.etat = "pending"
+    assert b.debut()["state"] == "pending"
+    b.faute = "limite"
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "rate_limit"
+    oubliee("not_withdrawn", n + 2)
+
+
+def abandon_hub_muet(b):
+    """Le hub ne répond plus pendant une reprise : rien n'est annoncé annulé sans sa réponse,
+    et la Station reprend le retrait jusqu'à cette réponse."""
+    def reprise_muette():
+        b.faute, b.etat = "", "pending"
+        assert b.debut()["state"] == "pending"
+        ancienne = b.id
+        assert b.attente_hub == {ancienne}
+        b.arret()
+        b.faute = "muet"
+        b.lancer()
+        attendre(lambda: b.etape()["message_code"] == "retry", "hub sans réponse")
+        return ancienne
+
+    ancienne = reprise_muette()
+    # Ce hub a déjà répondu à cette adresse : le message ne met pas le port en cause.
+    assert "port" not in b.etape()["message"]
+    assert b.annuler_code() == "not_withdrawn"
+    assert b.etape() is None and b.attente_hub == {ancienne}
+    assert b.restes() == [(ancienne, "not_withdrawn")]
+    vues = b.api("vigie/reglages")["pairing"]["withdrawals"]
+    assert vues == [{"url": b.url, "message_code": "not_withdrawn"}], vues
+    # Une autre page qui abandonne à son tour reçoit la même réponse.
+    assert b.annuler_code() == "not_withdrawn"
+    # Le retrait reste dû après un redémarrage, puis se fait au retour du hub.
+    b.lancer()
+    b.avancer(400)
+    time.sleep(1.5)
+    assert b.restes() == [(ancienne, "not_withdrawn")] and b.attente_hub == {ancienne}
+    b.faute = ""
+    b.avancer(400)
+    attendre(lambda: not b.restes(), "retrait au retour du hub")
+    assert not b.attente_hub and b.retraits == 1 and b.etape() is None
+    assert "withdrawals" not in b.api("vigie/reglages")["pairing"]
+    # Demande acceptée entre-temps par l'administrateur : le dire, sans insister.
+    ancienne = reprise_muette()
+    assert b.annuler_code() == "not_withdrawn"
+    b.faute, b.etat = "", "accepted"
+    b.avancer(400)
+    attendre(lambda: b.restes() == [(ancienne, "already_accepted")], "accord antérieur signalé")
+    n = b.retraits
+    b.avancer(4000)
+    time.sleep(1.5)
+    assert b.retraits == n and not b.confirmations
+    b.avancer(86400)
+    attendre(lambda: not b.restes(), "fin du rappel")
+    # Passé sept jours, la demande n'existe plus sur le hub.
+    ancienne = reprise_muette()
+    assert b.annuler_code() == "not_withdrawn"
+    b.avancer(7 * 86400 + 60)
+    attendre(lambda: not b.restes(), "demande échue")
+    # Une nouvelle demande acceptée par le hub remplace l'ancienne.
+    ancienne = reprise_muette()
+    b.faute = ""
+    b.avancer(35)
+    attendre(lambda: b.etape()["state"] == "pending", "reprise au retour du hub")
+    assert b.id != ancienne and b.restes() == [] and b.attente_hub == {b.id}
+    n = b.retraits
+    assert b.annuler_code() == "cancelled" and not b.attente_hub and b.retraits == n + 1
+
+
+def abandon_apres_ouverture(b):
+    """Demande rouverte mais pas encore présentée : l'ancienne attend toujours, les deux sont retirées."""
+    assert b.debut()["state"] == "pending"
+    ancienne = b.id
+    b.arret()
+    b.faute = "revelation_muette"
+    b.lancer()
+    attendre(lambda: b.ouvertures == 2 and b.etape()["message_code"] == "retry", "présentation sans réponse")
+    assert b.attente_hub == {ancienne}
+    b.avancer(35)
+    assert b.annuler_code() in ("cancelled", "not_withdrawn")
+    b.faute = ""
+    b.avancer(400)
+    attendre(lambda: not b.restes(), "les deux demandes retirées")
+    assert not b.attente_hub and b.retraits >= 2
+    # Réglages modifiés pendant l'attente, puis hub sans réponse.
+    assert b.debut()["state"] == "pending"
+    ancienne = b.id
+    b.fichier.write_text(b.fichier.read_text().replace('"Banc"', '"Autre"'))
+    b.avancer(4)
+    assert b.suivre()["message_code"] == "settings_changed"
+    b.faute = "muet"
+    b.avancer(4)
+    attendre(lambda: b.etape()["message_code"] == "retry", "hub sans réponse")
+    assert b.annuler_code() == "not_withdrawn"
+    assert b.attente_hub == {ancienne} and b.restes() == [(ancienne, "not_withdrawn")]
+
+
+def abandon_apres_accord(b):
+    """Accord donné juste avant le clic : la liaison se termine et la réponse le dit."""
+    assert b.debut()["state"] == "pending"
+    b.etat = "accepted"
+    rep = b.api("pairing/cancel", {})
+    assert (rep["state"], rep["message_code"]) == ("pending", "accepted_first"), rep
+    b.avancer(4)
+    attendre(lambda: b.confirmations, "liaison terminée")
+    assert b.proc.wait(8) == 76
+
+
+def retrait_non_confirme(b):
+    """Une réponse 200 qui ne dit pas que la demande est close ne vaut pas retrait."""
+    for reponse in ('{}', '{"state": "pending"}', '{"error": "internal"}'):
+        assert b.debut()["state"] == "pending"
+        b.faute = "retrait:" + reponse
+        assert b.annuler_code() == "not_withdrawn", reponse
+        assert (b.id, "not_withdrawn") in b.restes(), (reponse, b.restes())
+        b.faute = ""
+        b.avancer(4000)
+        attendre(lambda: not b.restes(), "demande retirée au nouvel essai")
+
+
+def abandon_puis_reglages(b):
+    """Accord donné avant le clic, puis réglages modifiés : la page dit l'arrêt."""
+    assert b.debut()["state"] == "pending"
+    b.etat = "accepted"
+    assert b.api("pairing/cancel", {})["message_code"] == "accepted_first"
+    b.fichier.write_text(b.fichier.read_text().replace('"Banc"', '"Autre"'))
+    b.avancer(4)
+    attendre(lambda: b.etape()["message_code"] == "settings_conflict", "arrêt dit sur la page")
+    assert not b.confirmations
+
+
+def port_des_stations(b):
+    """Adresse d'un service sans HTTPS ou sans réponse : le message parle aussi du port."""
+    class Page(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    page = b.pile.enter_context(http.server.ThreadingHTTPServer((IP, 0), Page))
+    threading.Thread(target=page.serve_forever, daemon=True).start()
+    b.pile.callback(page.shutdown)
+    for port in (page.server_port, 1):
+        rep = b.debut(url=f"{IP}:{port}")
+        assert (rep["state"], rep["message_code"]) == ("waiting", "unreachable"), rep
+        assert "Hub injoignable" in rep["message"] and "port HTTPS des Stations" in rep["message"], rep
+        b.annuler()
+    # Une panne après l'accord ne met pas l'adresse en cause.
+    b.etat, b.faute = "accepted", "perte"
+    rep = b.debut()
+    assert (rep["state"], rep["message_code"]) == ("confirming", "retry"), rep
+
+
 def horloge(b):
     b.avancer(7200)
     b.env["ST_HORLOGE_ETAT"] = "non"
@@ -889,7 +1166,8 @@ if __name__ == "__main__":
     for cas in (attente, autorite, delais, changements, confirmation, tronquee, coupure, horloge,
                 port_absent, port_auxiliaire, serie, sans_numero, autre_numero, renommage, pendant_accord, decoupees,
                 remise_expiree, refus_confirmation, cle_indisponible, groupe, chaine_supprimee,
-                renommage_en_attente, refus_apres_401, confirmation_inconnue, stockage_interrompu,
+                renommage_en_attente, refus_apres_401, messages_reponse, abandon, abandon_hub_muet, abandon_apres_ouverture,
+                abandon_apres_accord, retrait_non_confirme, abandon_puis_reglages, port_des_stations, confirmation_inconnue, stockage_interrompu,
                 reglage_illisible, confirmation_horloge, confirmation_expiree, sortie_en_conflit, attente_longue,
                 heure_sans_serveur, heure_inconnue, chemin_relatif):
         if sys.argv[3:] and cas.__name__ not in sys.argv[3:]:

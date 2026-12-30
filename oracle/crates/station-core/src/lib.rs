@@ -66,6 +66,7 @@ pub mod state;
 pub mod storage_inventory;
 pub mod sync;
 pub mod system;
+mod texte64;
 pub mod ubxcfg;
 pub mod uiauth;
 pub mod update;

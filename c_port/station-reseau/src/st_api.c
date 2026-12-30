@@ -6,6 +6,7 @@
 #include "station/st_api.h"
 #include "station/st_files.h"
 
+#include <sys/statvfs.h>
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -138,6 +139,7 @@ struct st_api {
     const char *restart_cause; /* texte constant du programme */
     st_pairing_flow *flow;     /* démarche d'appairage en cours (`PairingFlow`) */
     sj *pair_book;
+    struct st_pair_retire *pair_retire; /* retrait en cours d'une demande abandonnée */
     char *pair_dir; /* dossier des réglages, toujours absolu */
     int64_t pair_collect_at;
     struct event *pair_timer;
@@ -423,6 +425,7 @@ static sj *login_json(ctx_t *c)
     bool conf = st_login_configured(a->login);
     bool premier = !conf || st_login_origine(a->login);
     sj *list = gere(c) ? st_sessions_list(&a->sessions, c->session) : sj_arr();
+    if (o && st_session_temporaire(&a->sessions, c->session)) sj_set(o, "session_temporary", sj_bool(true));
     if (o && c->local && premier && !st_mode_herite()) {
         /* Ce que la fenêtre du premier mot de passe demandera de retaper (jamais une valeur). */
         st_preuves p;
@@ -465,6 +468,8 @@ static void open_session(ctx_t *c, st_resp *out)
     if (v) {
         sj_set(v, "logged_in", sj_bool(true));
         sj_set(v, "has_session", sj_bool(true));
+        if (st_session_temporaire(&a->sessions, id)) sj_set(v, "session_temporary", sj_bool(true));
+        else (void)sj_remove(v, "session_temporary");
         sj_set(v, "sessions", st_sessions_list(&a->sessions, id));
     }
     json_resp(out, 200, v);
@@ -1380,6 +1385,19 @@ static void status_minimal(ctx_t *c, sj *s, st_resp *out)
     err(out, 500, "internal", "état indisponible", true);
 }
 
+/* Plus de place pour écrire le fichier des sessions (dossier d'état, sur le disque du système). Sous 1 Mio,
+ * le disque reste dit plein : retirer ce fichier libère à lui seul un bloc. */
+static bool disque_des_sessions_plein(const char *chemin)
+{
+    char dossier[4096];
+    const char *fin = strrchr(chemin, '/');
+    if (!fin || (size_t)(fin - chemin) >= sizeof dossier) return false;
+    memcpy(dossier, chemin, (size_t)(fin - chemin));
+    dossier[fin - chemin] = 0;
+    struct statvfs v;
+    return statvfs(dossier, &v) == 0 && ((uint64_t)v.f_bavail * v.f_frsize < 1048576 || (v.f_files && v.f_favail == 0));
+}
+
 static void status(ctx_t *c, st_resp *out)
 {
     sj *s = st_shared_snapshot(c->a->shared, st_now_ms());
@@ -1399,6 +1417,9 @@ static void status(ctx_t *c, st_resp *out)
               sj_set(s, "has_session", sj_bool(c->session != nullptr)) &&
               sj_set(s, "local_access", sj_bool(libre(c->a, c->r))) &&
               sj_set(s, "logged_in", sj_bool(autorise(c)));
+    if (ok && st_session_temporaire(&c->a->sessions, c->session))
+        ok = sj_set(s, "session_temporary", sj_bool(true)) &&
+             sj_set(s, "session_disk_full", sj_bool(disque_des_sessions_plein(c->a->sessions.path)));
     /* Rappel des pages tant que tout le réseau local peut changer les réglages. */
     if (ok && !st_mode_herite() && c->local && sans_mot_de_passe(c->a)) ok = sj_set(s, "password_missing", sj_bool(true));
     free(tag);
@@ -3802,7 +3823,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     a->mon = st_mon_state_new();
     if (!a->mon) goto fail;
     a->sd = st_sd_new(base, cfg, a->dir, a->config_path, st_shared_started_ms(shared));
-    if (!a->sd || !st_sd_start_agents(a->sd, shared, a->mon)) goto fail;
+    if (!a->sd || !st_mon_service_dir(a->mon, st_sd_state_dir(a->sd))) goto fail;
+    if (!st_sd_start_agents(a->sd, shared, a->mon)) goto fail;
     /* `maintenance::Maint::new` et son chien de garde ; `status`/`busy` lus par la page Système. */
     a->maint = st_maint_new(base);
     if (!a->maint) goto fail;
@@ -4091,6 +4113,7 @@ void st_api_close(st_api *a)
         a->pair_timer = nullptr;
     }
     if (a->flow) a->flow->session.closing = true;
+    if (a->pair_retire) a->pair_retire->session.closing = true;
     st_webrelay_close();
     if (a->http) evhttp_free(a->http);
     a->http = nullptr;
@@ -4107,6 +4130,7 @@ void st_api_free(st_api *a)
     sj_free(a->pair_book);
     free(a->pair_dir);
     flow_free(a->flow);
+    pair_retire_free(a->pair_retire);
     disques_free(a);
     /* après evhttp_free : les réponses en attente n'ont plus de requête */
     st_rxhost_free(a->rx);

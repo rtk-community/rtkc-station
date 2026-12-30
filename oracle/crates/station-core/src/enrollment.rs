@@ -182,7 +182,7 @@ pub async fn run(
         "identité d'invitation invalide"
     );
     ensure!(
-        B64.decode(&i.secret)?.len() == 32,
+        crate::texte64::decoder(&i.secret)?.len() == 32,
         "secret d'invitation invalide"
     );
     let (_, url) = crate::hub::check_url(&i.url)?;
@@ -226,7 +226,7 @@ pub async fn run(
         j.schema == 1 && j.invitation_hash == hash,
         "journal d'une autre invitation"
     );
-    let key = ring::signature::Ed25519KeyPair::from_pkcs8(&B64.decode(&j.pkcs8)?)
+    let key = ring::signature::Ed25519KeyPair::from_pkcs8(&crate::texte64::decoder(&j.pkcs8)?)
         .map_err(|_| anyhow::anyhow!("clé de reprise invalide"))?;
     let path = format!("/api/v1/station-enrollment/{}", i.id);
     if j.binding.is_none() {

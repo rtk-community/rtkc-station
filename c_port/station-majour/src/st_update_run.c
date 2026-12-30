@@ -17,6 +17,9 @@
 
 #include <openssl/crypto.h>
 
+#include "station/st_diffusion.h"
+#include "station/st_etats.h"
+#include "station/st_horloge.h"
 #include "station/st_keyrot.h"
 #include "station/st_provenance.h"
 #include "station/st_sd.h"
@@ -38,7 +41,8 @@ typedef enum {
 struct st_upd_run {
     st_hub_link *l;
     struct event_base *base;
-    char *dir, *key;
+    char *dir, *config_dir, *key;
+    st_diffusion *avant; /* ce que diffusait la base avant la mise à jour à confirmer */
     st_shared *shared;
     bool master;
     int64_t min_uptime_s;
@@ -128,22 +132,23 @@ static sj *obj_full(const char *state, int64_t id, const char *version, const ch
     return o;
 }
 
-/* `chain_up(shared, st)`. */
-static bool chain_up(st_upd_run *r)
+/* `chain_up(shared, st)`. Propre au C : une chaîne sans récepteur, déjà muette ou coupée ne bloque pas une mise à
+ * jour (st_diffusion_sorties ; `avant` nullptr : mise à jour pas encore faite). */
+static bool chain_up(st_upd_run *r, const st_diffusion *avant)
 {
     size_t np = 0;
     const st_pipeline_status *ps = r->shared ? st_shared_pipelines(r->shared, &np) : nullptr;
-    for (size_t i = 0; i < np; i++) {
-        if (!ps[i].n_outputs) continue;
-        bool any = false;
-        for (size_t k = 0; k < ps[i].n_outputs; k++) {
-            const char *s = ps[i].outputs[k].state;
-            if (s && (!strcmp(s, "connected") || !strcmp(s, "listening") || !strcmp(s, "writing"))) any = true;
-        }
-        if (!any) return false;
-    }
+    if (!st_diffusion_sorties(avant, r->dir, ps, np)) return false;
     const char *st = mj_hub_state(r->l);
     return st && !strcmp(st, "ok");
+}
+
+/* La base diffuse comme avant la mise à jour. Récepteur déjà muet avant : rien à attendre de lui. */
+static bool comme_avant(const st_upd_run *r)
+{
+    size_t np = 0;
+    const st_pipeline_status *ps = r->shared ? st_shared_pipelines(r->shared, &np) : nullptr;
+    return st_diffusion_comme_avant(r->avant, ps, np, st_mono_ms());
 }
 
 static void step(st_upd_run *r);
@@ -563,7 +568,7 @@ static void plan_tick(st_upd_run *r)
         ge_ds_free(&why);
     }
     int64_t uptime = (now_ms() - r->started_ms) / 1000;
-    if (uptime < r->min_uptime_s || !chain_up(r)) {
+    if (uptime < r->min_uptime_s || !chain_up(r, nullptr)) {
         ge_ds why = {0};
         st_ds_printf(&why, "chaîne pas encore stable (%lld s)", (long long)uptime);
         status(r, obj_full("waiting", id, version, why.s));
@@ -585,7 +590,7 @@ static void confirm_tick(st_upd_run *r)
     if (!sj_as_i64(sj_get(p, "update_id"), &id)) id = 0;
     int64_t now = now_ms();
     int64_t elapsed = (now - r->started_ms) / 1000;
-    if (chain_up(r)) {
+    if (chain_up(r, r->avant) && comme_avant(r)) {
         st_utc a;
         bool has_a = parse_utc(sj_get(p, "applied_at_utc"), &a);
         double duration = 0;
@@ -655,6 +660,12 @@ static void start_confirm(st_upd_run *r)
     if (!sj_as_i64(sj_get(p, "update_id"), &id)) id = 0;
     if (!sj_as_i64(sj_get(p, "confirm_within_s"), &w)) w = 300;
     r->confirm_within = w < 60 ? 60 : w > 600 ? 600 : w;
+    st_utc a;
+    size_t np = 0;
+    const st_pipeline_status *ps = r->shared ? st_shared_pipelines(r->shared, &np) : nullptr;
+    st_diffusion_free(r->avant);
+    r->avant = st_diffusion_new(r->dir, r->config_dir, ps, np,
+                                parse_utc(sj_get(p, "applied_at_utc"), &a) ? a.secs * 1000 + a.nanos / 1000000 : st_now_ms());
     const char *vp = "?";
     size_t vn = 1;
     if (!sj_as_str(sj_get(p, "version"), &vp, &vn)) vp = "?", vn = 1;
@@ -762,21 +773,22 @@ static void boot(st_upd_run *r)
     start_confirm(r);
 }
 
-st_upd_run *st_upd_run_start(st_hub_link *l, struct event_base *base, const char *upd_dir, st_shared *shared,
-                             bool master, uint64_t min_uptime_s, const char *pinned_key)
+st_upd_run *st_upd_run_start(st_hub_link *l, struct event_base *base, const char *upd_dir, const char *config_dir,
+                             st_shared *shared, bool master, uint64_t min_uptime_s, const char *pinned_key)
 {
     st_upd_run *r = calloc(1, sizeof *r);
     if (!r) return nullptr;
     r->l = l;
     r->base = base;
     r->dir = st_strdup(upd_dir);
+    r->config_dir = st_strdup(config_dir);
     r->key = pinned_key ? st_strdup(pinned_key) : nullptr;
     r->shared = shared;
     r->master = master;
     r->min_uptime_s = min_uptime_s > INT64_MAX ? INT64_MAX : (int64_t)min_uptime_s;
     r->started_ms = now_ms();
     r->timer = evtimer_new(base, timer_cb, r);
-    if (!r->dir || !r->timer || (pinned_key && !r->key)) {
+    if (!r->dir || !r->config_dir || !r->timer || (pinned_key && !r->key)) {
         st_upd_run_free(r);
         return nullptr;
     }
@@ -792,6 +804,8 @@ void st_upd_run_free(st_upd_run *r)
     if (!r) return;
     if (r->timer) event_free(r->timer);
     free(r->dir);
+    free(r->config_dir);
+    st_diffusion_free(r->avant);
     if (r->key) {
         OPENSSL_cleanse(r->key, strlen(r->key));
         free(r->key);

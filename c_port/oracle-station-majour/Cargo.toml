@@ -19,7 +19,7 @@ anyhow = "1"
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
 ring = "=0.17.14"
-base64 = "0.22"
+base64 = "0.23"
 libc = "0.2"
 tokio = { version = "1", features = ["full"] }
 # receiver_job.rs compilé tel quel dans l'oracle (src/rj.rs) : mêmes versions que station-core.
