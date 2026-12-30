@@ -35,6 +35,22 @@ int main(void)
     check("ligne de base", "% RTKPOST\n% e-baseline(m) n-baseline(m) u-baseline(m)\n2026/12/01 00:00 1 2 3 1", false,0,0,0,false);
     check("dms", "% RTKPOST\n% latitude(d'\") longitude(d'\") height(m)\n2026/12/01 00:00 48 30 0 2 0 0 20 1", false,0,0,0,false);
     check("degrés", "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n2026/12/01 00:00 48 2 3 1", true,48,2,3,false);
+    check("antiméridien",
+          "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n"
+          "2026/12/01 00:00:00 16.25 179.9999999 20 1\n"
+          "2026/12/01 00:01:00 16.25 -179.9999997 22 1\n"
+          "2026/12/01 00:02:00 15 170 200 2",
+          true, 16.25, -179.9999999, 21, false);
+    check("antiméridien trajet inverse",
+          "% RTKPOST\n% latitude(deg) longitude(deg) height(m)\n"
+          "2026/12/01 00:00:00 16.25 -179.9999999 20 2\n"
+          "2026/12/01 00:01:00 16.25 179.9999997 22 2",
+          true, 16.25, 179.9999999, 21, false);
+    check("moyenne cartésienne",
+          "% RTKPOST\n% x-ecef(m) y-ecef(m) z-ecef(m)\n"
+          "2026/12/01 00:00:00 6378147 1800 0 1\n"
+          "2026/12/01 00:01:00 6378147 -1800 0 1",
+          true, 0, 0, 10, false);
     check("même ligne","Latitude: 48.5 N Longitude: 2.5 E\nEll. height: 170.5",true,48.5,2.5,170.5,false);
     check("ell abrégé","Lat: 48\nLon: 2\nHauteur ell.: 170.5",true,48,2,170.5,false);
     check("ell isolé","Lat: 48\nLon: 2\nh ell: 170.5",true,48,2,170.5,false);
