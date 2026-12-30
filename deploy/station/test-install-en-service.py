@@ -99,9 +99,13 @@ class EnService(unittest.TestCase):
         for _ in range(200):
             pid = self.systemctl("show", "rtkc-station", "-p", "MainPID", "--value").stdout.strip()
             self.assertNotEqual(pid, "0", self.journal())
-            if pathlib.Path(f"/proc/{pid}/exe").resolve().name.startswith(("rtkc-station", "ancien", "neuf")) \
-                    and b"station-launcher.sh" not in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes():
-                return empreinte(f"/proc/{pid}/exe")
+            proc = pathlib.Path(f"/proc/{pid}")
+            # Même ligne de commande avant et après : le programme n'a pas changé pendant la lecture.
+            avant = (proc / "cmdline").read_bytes()
+            nom, somme = (proc / "exe").resolve().name, empreinte(proc / "exe")
+            if avant and avant == (proc / "cmdline").read_bytes() and b"station-launcher.sh" not in avant \
+                    and nom.startswith(("rtkc-station", "ancien", "neuf")):
+                return somme
             R.time.sleep(.05)
         self.fail("lanceur bloqué : " + self.journal())
 
