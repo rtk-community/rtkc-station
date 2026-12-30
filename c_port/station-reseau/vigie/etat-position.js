@@ -121,9 +121,14 @@
       corrRefus: { frame_mismatch: "Les repères sont différents. Vérifiez ceux de la Station et du hub.",
         correction_pending: "Une correction est déjà en cours. Attendez un nouveau contrôle du hub.",
         delta_mismatch: "Le hub ne propose plus cet écart. Rechargez la page pour voir sa dernière mesure." },
-      // En français, la Station donne elle-même la raison.
-      corrLoin: function (m) { return m; },
-      corrAutre: function (code, m) { return m; },
+      corrLoin: function () { return "L'écart dépasse 5 m. Refaites une mesure au lieu d'appliquer une correction."; },
+      corrAutre: function (code, m) {
+        return { hub_observation_stale: "Le contrôle de position du hub est trop ancien ou daté dans le futur. La position est gardée.",
+          correction_refused: "Le hub a refusé cette correction. La position est gardée.",
+          config_changed: "Les réglages de la Station ont changé entre-temps. Rechargez la page et recommencez.",
+          no_declared_position: "Ce récepteur n'a pas de position déclarée dans station.toml.",
+          hub_unreachable: "Le hub ne répond pas. La position est gardée." }[code] || m;
+      },
       corrOkTitre: "Correction appliquée", corrErrTitre: "La correction n'a pas été appliquée",
       corrConnexion: "Connectez-vous (mot de passe de la Station) pour appliquer la correction.",
       relier: "Relier au hub (Réglages › Appairage)",

@@ -46,8 +46,8 @@ run(cas,(api,nom,lg)=>{const voisines=nom.startsWith("voisines"),grand=nom==="vo
   const loin=nom==="refus-trop-loin",serveur=loin?"écart de 5.41 m : au-delà de 5 m, refaites une mesure plutôt qu'une correction":"observation du hub périmée";
   await p.route("**/api/correction/apply",r=>r.fulfill({status:409,json:{error:serveur,code:loin?"delta_mismatch":"hub_observation_stale"}}));
   await oui.click();await scope.locator(".voile .res").waitFor();const texte=await fen.innerText();
-  const dit=lg==="fr"?serveur:loin?"The offset is more than 5 m.":"The hub position check is too old";
-  assert(texte.includes(dit),texte);if(lg==="en")assert(!texte.includes(serveur),texte);return;
+  const dit=lg==="fr"?(loin?"L'écart dépasse 5 m.":"Le contrôle de position du hub est trop ancien"):loin?"The offset is more than 5 m.":"The hub position check is too old";
+  assert(texte.includes(dit),texte);assert(!texte.includes(serveur),texte);return;
  }
  if(nom.startsWith("refus")){
   const question=nom==="refus-question";let n=0;
