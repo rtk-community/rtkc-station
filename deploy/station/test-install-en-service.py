@@ -95,12 +95,12 @@ class EnService(unittest.TestCase):
         return self.lancer()
 
     def qui_tourne(self):
-        """Empreinte du programme du service, une fois le lanceur passé."""
+        """Empreinte du programme du service, une fois le lanceur passé (contrôle, puis script, puis Station)."""
         for _ in range(200):
             pid = self.systemctl("show", "rtkc-station", "-p", "MainPID", "--value").stdout.strip()
             self.assertNotEqual(pid, "0", self.journal())
             if pathlib.Path(f"/proc/{pid}/exe").resolve().name.startswith(("rtkc-station", "ancien", "neuf")) \
-                    and b"--launcher-guard" not in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes():
+                    and b"station-launcher.sh" not in pathlib.Path(f"/proc/{pid}/cmdline").read_bytes():
                 return empreinte(f"/proc/{pid}/exe")
             R.time.sleep(.05)
         self.fail("lanceur bloqué : " + self.journal())
@@ -172,8 +172,11 @@ class EnService(unittest.TestCase):
 
     def test_echec_dit_quand_la_station_ne_demarre_pas(self):
         self.poser()
-        self.toml.write_text(self.toml.read_text().replace("version = 1", "version = 1\ninconnu ="))
-        p = self.installer(self.ancien)
+        # Un fichier de réglages refusé ne suffit pas : la Station démarre pour le dire dans sa page.
+        casse = self.r / "casse"
+        casse.write_text(f'#!/bin/sh\ncase " $* " in *" --launcher-guard "*) echo casse >&2; exit 1 ;; esac\nexec {self.ancien} "$@"\n')
+        casse.chmod(0o755)
+        p = self.installer(casse)
         self.assertNotEqual(p.returncode, 0, p.stdout)
         self.assertNotIn("en service :", p.stdout)
         self.assertIn("ne tourne pas", p.stderr)
