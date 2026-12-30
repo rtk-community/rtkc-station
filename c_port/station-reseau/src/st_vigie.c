@@ -869,16 +869,21 @@ static bool texte_reglages(ge_ds *t, const sj *o)
     return t->s && !t->oom && t->len <= REGLAGES_MAX;
 }
 
-static bool ecrire_a_cote(int d, const char *tmp, const ge_ds *t)
+static bool ecrire_a_cote(int d, const char *tmp, const ge_ds *t, bool *plein)
 {
     (void)unlinkat(d, tmp, 0);
     int fd = openat(d, tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     bool ok = fd >= 0 && write_all(fd, t->s, t->len) && fsync(fd) == 0;
-    if (fd >= 0) ok = close(fd) == 0 && ok;
+    int cause = ok ? 0 : errno;
+    if (fd >= 0 && close(fd) != 0 && ok) {
+        cause = errno;
+        ok = false;
+    }
+    if (!ok && plein) *plein = cause == ENOSPC || cause == EDQUOT;
     return ok;
 }
 
-bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
+static bool sauver_reglages(const char *dir, const st_vigie_settings *s, bool *plein)
 {
     static const char TA[] = "." ST_VIGIE_AJOUTS ".tmp", TP[] = "." ST_VIGIE_FILE ".tmp";
     int d = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -904,7 +909,7 @@ bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
         if (l.principal == LU_ENTIER) l.principal = LU_PARTIEL;
         ok = texte_reglages(&ta, connus);
     }
-    ok = ok && ecrire_a_cote(d, TA, &ta) && ecrire_a_cote(d, TP, &tp) && mettre_de_cote(d, ST_VIGIE_AJOUTS, l.ajouts) &&
+    ok = ok && ecrire_a_cote(d, TA, &ta, plein) && ecrire_a_cote(d, TP, &tp, plein) && mettre_de_cote(d, ST_VIGIE_AJOUTS, l.ajouts) &&
          mettre_de_cote(d, ST_VIGIE_FILE, l.principal);
     /* Les ajouts d'abord : une coupure entre les deux ne perd aucun réglage retiré de vigie.json. */
     ok = ok && renameat(d, TA, d, ST_VIGIE_AJOUTS) == 0 && renameat(d, TP, d, ST_VIGIE_FILE) == 0;
@@ -921,6 +926,11 @@ bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
     sj_free(connus);
     sj_free(inconnues);
     return ok;
+}
+
+bool st_vigie_settings_save(const char *dir, const st_vigie_settings *s)
+{
+    return sauver_reglages(dir, s, nullptr);
 }
 
 /* ==== Collecteur =============================================================================== */
@@ -1010,6 +1020,9 @@ typedef struct {
 struct st_vigie {
     char *dir;
     st_vigie_settings s;
+    bool place_temporaire;
+    st_place_choix choix_temporaire;
+    uint64_t date_temporaire;
     uint32_t place_tour; /* choix « effacer » faits depuis le démarrage (st_place_reglage) */
     int64_t purge_day; /* jour (UTC, depuis 1970) de la dernière purge ; INT64_MIN : jamais */
     ec_acc *ec;
@@ -1699,9 +1712,12 @@ const st_vigie_settings *st_vigie_get_settings(const st_vigie *v) { return &v->s
 
 st_place_reglage st_vigie_place(const st_vigie *v)
 {
-    return (st_place_reglage){.choix = v->s.enregistrements_plein, .seuil = v->s.enregistrements_max_pct, .tour = v->place_tour,
-                              .choisi = v->s.enregistrements_choisi_ms};
+    return (st_place_reglage){.choix = v->place_temporaire ? v->choix_temporaire : v->s.enregistrements_plein,
+                              .seuil = v->s.enregistrements_max_pct, .tour = v->place_tour,
+                              .choisi = v->place_temporaire ? v->date_temporaire : v->s.enregistrements_choisi_ms};
 }
+
+bool st_vigie_place_temporaire(const st_vigie *v) { return v->place_temporaire; }
 
 bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
 {
@@ -1710,12 +1726,27 @@ bool st_vigie_apply(st_vigie *v, const sj *patch, int64_t now_ms, ge_ds *err)
     n.enregistrements_choisi_ms = v->s.enregistrements_choisi_ms;
     if (n.enregistrements_plein != v->s.enregistrements_plein || n.enregistrements_max_pct != v->s.enregistrements_max_pct)
         st_vigie_place_dater(&n, now_ms);
-    if (!st_vigie_settings_save(v->dir, &n)) {
+    const st_place_choix avant = st_vigie_place(v).choix;
+    bool choix = sj_get(patch, "enregistrements_plein") != nullptr;
+    bool bascule = choix && n.enregistrements_plein == ST_PLACE_EFFACER && avant != ST_PLACE_EFFACER;
+    bool plein = false;
+    if (!sauver_reglages(v->dir, &n, &plein)) {
+        /* Seulement la demande isolée et validée. Aucun autre réglage ne
+         * doit pouvoir enregistrer ce choix sans nouvelle confirmation. */
+        if (plein && choix && patch->kind == SJ_OBJ && patch->o.n == 1) {
+            v->place_temporaire = true;
+            v->choix_temporaire = n.enregistrements_plein;
+            v->date_temporaire = n.enregistrements_choisi_ms;
+            v->place_tour += bascule;
+            st_log("warn", "station_core", "disque plein, choix des enregistrements valable jusqu'au redémarrage");
+            return true;
+        }
         ge_ds_cat(err, "écriture de " ST_VIGIE_FILE " impossible");
         return false;
     }
     bool was = v->s.historiques, acc_was = v->s.journal_acces;
-    v->place_tour += n.enregistrements_plein == ST_PLACE_EFFACER && v->s.enregistrements_plein != ST_PLACE_EFFACER;
+    if (choix) v->place_temporaire = false;
+    v->place_tour += bascule;
     v->s = n;
     ge_ds why = {0};
     if (sj_count_key(patch, "code")) st_ds_printf(&why, "%scode = %s", why.len ? ", " : "", n.code[0] ? n.code : "(aucun)");

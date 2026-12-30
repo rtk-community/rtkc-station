@@ -106,6 +106,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-arret-enregistrement
 	$(MAKE) -s BUILD=$(SCBUILD) essai-enregistrement-muet
 	$(MAKE) -s BUILD=$(SCBUILD) essai-place
+	$(MAKE) -s BUILD=$(SCBUILD) essai-connexion-pleine
 	$(MAKE) -s BUILD=$(SCBUILD) essai-reserve
 	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
 	$(MAKE) -s BUILD=$(SCBUILD) test-delais-station
@@ -155,6 +156,14 @@ essai-enregistrement-muet: station-chaines $(BUILD)/faux_recepteur $(BUILD)/disq
 	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/enregistrement_muet.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --muet $(BUILD)/disque_muet.so
+
+# Contrôle sur tmpfs. Avec ST_CAPTURES_PLEIN=essai, vérifie aussi la page dans Chromium.
+.PHONY: essai-connexion-pleine
+$(BUILD)/test-connexion-pleine: station-chaines/banc/connexion_pleine.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRBIN_LIBS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+essai-connexion-pleine: $(BUILD)/rtkc-station $(BUILD)/test-connexion-pleine
+	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -IB station-chaines/banc/connexion_pleine.py $(BUILD)/rtkc-station $(BUILD)/test-connexion-pleine
 
 # Disque des enregistrements qui se remplit (propre au C), sur un petit disque en mémoire. Jouée par la CI avec
 # test-station-chaines, et sous ASan avec asan-station-chaines.

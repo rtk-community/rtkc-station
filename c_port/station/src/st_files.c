@@ -526,8 +526,9 @@ static int secret_directory(const char *parent)
     return r;
 }
 
-static int write_secret(const char *path, const void *p, size_t n, bool replace)
+static int write_secret(const char *path, const void *p, size_t n, bool replace, bool *publie)
 {
+    if (publie) *publie = false;
     char *parent, *name;
     int e = parent_name(path, &parent, &name);
     if (e) return e;
@@ -575,6 +576,7 @@ static int write_secret(const char *path, const void *p, size_t n, bool replace)
     if (!r) {
         if (replace) {
             if (renameat(dir, tmp, dir, name) != 0) r = -errno;
+            else if (publie) *publie = true;
         } else {
             if (linkat(dir, tmp, dir, name, 0) != 0)
                 r = -errno;
@@ -591,8 +593,13 @@ out:
     return r;
 }
 
-int st_cf_replace_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, true); }
-int st_cf_create_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, false); }
+int st_cf_replace_secret_suivi(const char *path, const void *p, size_t n, bool *publie)
+{
+    return write_secret(path, p, n, true, publie);
+}
+
+int st_cf_replace_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, true, nullptr); }
+int st_cf_create_secret(const char *path, const void *p, size_t n) { return write_secret(path, p, n, false, nullptr); }
 
 int st_cf_publish(const char *path, const void *p, size_t n, bool replace)
 {

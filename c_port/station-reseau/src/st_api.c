@@ -423,6 +423,7 @@ static sj *login_json(ctx_t *c)
     bool conf = st_login_configured(a->login);
     bool premier = !conf || st_login_origine(a->login);
     sj *list = gere(c) ? st_sessions_list(&a->sessions, c->session) : sj_arr();
+    if (o && st_session_temporaire(&a->sessions, c->session)) sj_set(o, "session_temporary", sj_bool(true));
     if (o && c->local && premier && !st_mode_herite()) {
         /* Ce que la fenêtre du premier mot de passe demandera de retaper (jamais une valeur). */
         st_preuves p;
@@ -465,6 +466,8 @@ static void open_session(ctx_t *c, st_resp *out)
     if (v) {
         sj_set(v, "logged_in", sj_bool(true));
         sj_set(v, "has_session", sj_bool(true));
+        if (st_session_temporaire(&a->sessions, id)) sj_set(v, "session_temporary", sj_bool(true));
+        else (void)sj_remove(v, "session_temporary");
         sj_set(v, "sessions", st_sessions_list(&a->sessions, id));
     }
     json_resp(out, 200, v);
@@ -1399,6 +1402,7 @@ static void status(ctx_t *c, st_resp *out)
               sj_set(s, "has_session", sj_bool(c->session != nullptr)) &&
               sj_set(s, "local_access", sj_bool(libre(c->a, c->r))) &&
               sj_set(s, "logged_in", sj_bool(autorise(c)));
+    if (ok && st_session_temporaire(&c->a->sessions, c->session)) ok = sj_set(s, "session_temporary", sj_bool(true));
     /* Rappel des pages tant que tout le réseau local peut changer les réglages. */
     if (ok && !st_mode_herite() && c->local && sans_mot_de_passe(c->a)) ok = sj_set(s, "password_missing", sj_bool(true));
     free(tag);

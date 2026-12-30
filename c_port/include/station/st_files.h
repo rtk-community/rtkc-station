@@ -47,6 +47,8 @@ int st_cf_read_secret(const char *path, uint64_t limit, ge_ds *out);
 int st_cf_read_external(const char *path, ge_ds *out);
 /* `read_secret` avec le texte de l'erreur Rust (`{:#}` de la cause) dans err. */
 int st_cf_read_secret_err(const char *path, uint64_t limit, ge_ds *out, ge_ds *err);
+/* Distingue un disque plein avant le renommage d’un échec de synchronisation après celui-ci. */
+int st_cf_replace_secret_suivi(const char *path, const void *p, size_t n, bool *publie);
 int st_cf_replace_secret(const char *path, const void *p, size_t n);
 int st_cf_create_secret(const char *path, const void *p, size_t n);
 /* Propre au C : fichier privé (0600) posé d'un coup dans un dossier existant, dont les droits ne changent
