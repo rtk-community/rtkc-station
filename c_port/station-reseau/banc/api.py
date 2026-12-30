@@ -954,6 +954,8 @@ def fichiers(d):
             if rel.endswith('.log') or rel.startswith('etat-programme') or rel.startswith('fluxhist') \
                     or rel.startswith('diag') or rel.startswith('agents') or rel.startswith('etats-'):
                 continue
+            if rel == '.station.toml.derniere-bonne':  # propre au C, après une minute de marche (st_secours.h, test-mode-secours)
+                continue
             if rel == 'enregistrements-disques.json':  # propre au C : disque de chaque dossier d'enregistrement (st_place.h)
                 continue
             with open(p, 'rb') as f:
