@@ -595,6 +595,16 @@ static bool diags_du_rust(const st_ag_obs *o, const st_ag_finding *f, size_t nf,
         x->n_actions = 2;
         faits++;
     }
+    /* écart 3 : le conseil sur le dépôt donne la commande avec le compte du service ; l'ancienne est
+     * refusée, puis remise pour comparer le reste au Rust */
+    for (size_t k = 0; k < *nd; k++) {
+        st_ag_diag *x = &(*d)[k];
+        if (strcmp(x->class_, "diag.push")) continue;
+        if (x->n_actions < 1 ||
+            strcmp(x->actions[0], "Vérifier le dépôt avec « sudo -u rtkc -H rclone lsd nom: » sur la station"))
+            return false;
+        texte(&x->actions[0], "Vérifier le dépôt avec « rclone lsd » sur la station");
+    }
     return faits == bouge;
 }
 
