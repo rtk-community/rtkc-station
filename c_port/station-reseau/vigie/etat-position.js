@@ -124,10 +124,8 @@
       corrLoin: function () { return "L'écart dépasse 5 m. Refaites une mesure au lieu d'appliquer une correction."; },
       corrAutre: function (code, m) {
         return { hub_observation_stale: "Le contrôle de position du hub est trop ancien ou daté dans le futur. La position est gardée.",
-          correction_refused: "Le hub a refusé cette correction. La position est gardée.",
           config_changed: "Les réglages de la Station ont changé entre-temps. Rechargez la page et recommencez.",
-          no_declared_position: "Ce récepteur n'a pas de position déclarée dans station.toml.",
-          hub_unreachable: "Le hub ne répond pas. La position est gardée." }[code] || m;
+          no_declared_position: "Ce récepteur n'a pas de position déclarée dans station.toml." }[code] || m; // sinon, la raison précise donnée par le hub ou la Station
       },
       corrOkTitre: "Correction appliquée", corrErrTitre: "La correction n'a pas été appliquée",
       corrConnexion: "Connectez-vous (mot de passe de la Station) pour appliquer la correction.",
