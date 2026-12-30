@@ -231,6 +231,8 @@ def main():
                 lester('machine', reserve + MO)
                 suivi.relever()
                 controle(bool(attendre(en_pause, 150)), f'{quoi} : réserve atteinte, en pause')
+                controle(lire('/api/status')['health_reason'] == 'base : ' + MOTIF,
+                         'le bilan de la Station indique le motif de la pause')
                 avant = octets()
                 time.sleep(15)
                 bas, silence = suivi.relever()
@@ -305,6 +307,8 @@ def main():
             suivi.relever()
             debrancher()
             controle(bool(attendre(lambda: en_pause(ABSENT), 30)), 'second disque démonté : RTCM brut et RINEX en pause, motif clair')
+            controle(lire('/api/status')['health_reason'] == 'base : ' + ABSENT,
+                     'le bilan de la Station indique le motif de la pause')
             time.sleep(15)
             controle(not os.listdir(usb), f'rien n\'est écrit à sa place sur la carte ({octets("usb")} octets)')
             controle(suivi.relever()[1] < 3, 'second disque démonté : diffusion sans trou')
