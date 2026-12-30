@@ -144,9 +144,11 @@ async function preuve(nav, st) {
     // À la largeur du contenu, comme les cartes de la page.
     const bords = await b.locator('.sans-mdp').evaluate((e) => {
       const main = document.querySelector('[data-lang]:not([hidden]) main.main');
-      if (!main || !main.contains(e)) return null;
-      const m = main.getBoundingClientRect(), s = getComputedStyle(main), r = e.getBoundingClientRect();
-      return [r.left - m.left - parseFloat(s.paddingLeft), m.right - parseFloat(s.paddingRight) - r.right];
+      if (!main) return null;
+      const m = main.getBoundingClientRect(), s = getComputedStyle(main), r = e.getBoundingClientRect(), p = getComputedStyle(e);
+      // Le texte du rappel commence et finit là où commencent et finissent les cartes.
+      return [r.left + parseFloat(p.paddingLeft) - m.left - parseFloat(s.paddingLeft),
+        m.right - parseFloat(s.paddingRight) - r.right + parseFloat(p.paddingRight)];
     });
     assert(bords && bords.every((x) => Math.abs(x) <= 2), p + ' : rappel non aligné : ' + bords);
   }
