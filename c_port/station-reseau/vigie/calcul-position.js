@@ -26,7 +26,7 @@ var VigieCalcul = (function () {
       refus: {
         chaine_externe: "Ce récepteur reçoit les mesures d'une autre base : sa position ne se calcule pas ici.",
         antenne_absente: "Aucune antenne étalonnée n'est déclarée. Choisissez votre antenne plus haut : sans elle, la hauteur serait fausse de plusieurs centimètres.",
-        enregistrement_absent: "Il faut un enregistrement quotidien à 30 s. Ajoutez-le dans la carte « Enregistrement », puis revenez ici."
+        enregistrement_absent: "Il faut un enregistrement quotidien des mesures. Ajoutez-le dans la carte « Enregistrement », puis revenez ici."
       },
       indispo: {
         unite_ancienne: "Relancez l'installateur une fois pour permettre ce calcul.",
@@ -82,7 +82,7 @@ var VigieCalcul = (function () {
       veilleAttend: function (n) { return n === 1 ? "1 journée de mesures mise de côté." : n + " journées de mesures mises de côté."; },
       veilleManque: {
         antenne_absente: "En attente : aucune antenne étalonnée n'est déclarée.",
-        enregistrement_absent: "En attente : il faut un enregistrement quotidien à 30 s.",
+        enregistrement_absent: "En attente : il faut un enregistrement quotidien des mesures.",
         enregistrement_arrete: "En attente : l'enregistrement quotidien des mesures est arrêté.",
         chaine_externe: "Ce récepteur reçoit les mesures d'une autre base : il n'est pas surveillé.",
         unite_ancienne: "En attente : relancez l'installateur une fois."
@@ -116,7 +116,7 @@ var VigieCalcul = (function () {
       refus: {
         chaine_externe: "This receiver gets another base's measurements: its position is not computed here.",
         antenne_absente: "No calibrated antenna is declared. Choose your antenna above: without it, the height would be wrong by several centimetres.",
-        enregistrement_absent: "A daily 30 s recording is needed. Add it in the “Recording” card, then come back."
+        enregistrement_absent: "A daily recording of the measurements is needed. Add it in the “Recording” card, then come back."
       },
       indispo: {
         unite_ancienne: "Run the installer once to allow this computation.",
@@ -172,7 +172,7 @@ var VigieCalcul = (function () {
       veilleAttend: function (n) { return n === 1 ? "1 day of measurements set aside." : n + " days of measurements set aside."; },
       veilleManque: {
         antenne_absente: "Waiting: no calibrated antenna is declared.",
-        enregistrement_absent: "Waiting: a daily 30 s recording is needed.",
+        enregistrement_absent: "Waiting: a daily recording of the measurements is needed.",
         enregistrement_arrete: "Waiting: the daily recording of measurements is stopped.",
         chaine_externe: "This receiver gets another base's measurements: it is not monitored.",
         unite_ancienne: "Waiting: run the installer once again."
