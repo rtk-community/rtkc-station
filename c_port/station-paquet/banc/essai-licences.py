@@ -51,7 +51,7 @@ class Licences(unittest.TestCase):
         self.nom = f"rtkc-station-c-{self.numero}-{CIBLE}"
         # Copie des seuls fichiers lus : l'essai peut y retirer un texte sans toucher au dépôt.
         self.depot = self.t / "depot"
-        for f in ("c_port/station-paquet", "deploy/station", "tools"):
+        for f in ("c_port/station-paquet", "deploy/station", "deploy/pare-feu", "tools"):
             shutil.copytree(DEPOT / f, self.depot / f)
         (self.depot / "c_port/station").mkdir()
         shutil.copy(DEPOT / "c_port/station/VERSION", self.depot / "c_port/station/VERSION")

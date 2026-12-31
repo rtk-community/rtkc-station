@@ -163,7 +163,7 @@ $(BUILD)/machine_banc.so: station/machine_banc.c
 	$(CC) $(WARN) -O2 -shared -fPIC $< -o $@
 
 .PHONY: essai-vigie-station essai-vigie-station-maquettes
-essai-vigie-station: station-reseau $(BUILD)/faux_recepteur $(BUILD)/machine_banc.so
+essai-vigie-station: station-reseau $(BUILD)/rtkc-station-publication $(BUILD)/faux_recepteur $(BUILD)/machine_banc.so
 	python3 -I station-reseau/tools/essai_vigie_station.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --pages $(SRVIGIE_PAGES)
 essai-vigie-station-maquettes: station-reseau $(BUILD)/faux_recepteur
@@ -286,8 +286,11 @@ essai-vigie-moyenne-hub: station-reseau
 # (station-rinex), comme `run` de lib.rs.
 SRBIN_LIBS := $(BUILD)/libstation_chaines.a $(BUILD)/libstation_rinex.a
 
-$(SRBIN) $(BUILD)/rtkc-station-horloge: station-reseau/bin/rtkc_station.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRHDRS)
+$(SRBIN) $(BUILD)/rtkc-station-publication $(BUILD)/rtkc-station-horloge: station-reseau/bin/rtkc_station.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRHDRS)
 	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SR_RETARD) $(SRBIN_LIBS) $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+
+$(BUILD)/rtkc-station-publication: private SR_RETARD := station/controle/publication.c -Wl,--wrap=st_online_key
+$(BUILD)/rtkc-station-publication: station/controle/publication.c
 
 $(BUILD)/rtkc-station-horloge: private SR_RETARD := station-reseau/tools/retard_horloge.c -Wl,--wrap=st_sd_pilier_conditions
 $(BUILD)/rtkc-station-horloge: station-reseau/tools/retard_horloge.c

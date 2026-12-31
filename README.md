@@ -104,13 +104,14 @@ sudo apt update && sudo apt install -y curl openssl python3
 Puis installez la version candidate :
 
 ```sh
-curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/main/deploy/station/install.sh
+curl -fsSLO https://github.com/rtk-community/rtkc-station/raw/v1.0.0-rc.2/deploy/station/install.sh
 less install.sh                                   # le lire avant de le lancer
 sudo bash install.sh --version 1.0.0-rc.2
 ```
 
 - Le script télécharge le paquet de votre machine, **vérifie sa signature** et l'installe ; rien n'est
-  à compiler. Le numéro est obligatoire tant qu'il n'y a pas de version définitive.
+  à compiler. Le numéro est obligatoire tant qu'il n'y a pas de version définitive ; il est aussi dans
+  l'adresse du script, car chaque version s'installe avec le sien.
 - Il demande si la Station peut télécharger la liste des antennes de l'IGS (réponse par défaut :
   non).
 - Il pose un pare-feu, puis demande si votre accès marche toujours. Ouvrez une deuxième session
@@ -129,7 +130,7 @@ le premier récepteur et enregistrer ses mesures. Vous décidez de la position e
 Sur un réseau local de confiance, l'accès direct est libre par défaut. Dans Système › Machine,
 vous pouvez choisir un mot de passe pour l'accès à distance et l'exiger aussi en local.
 
-**Mettre à jour** : relancez la même commande avec le nouveau numéro et vos options
+**Mettre à jour** : relancez ces commandes avec le nouveau numéro aux deux endroits et vos options
 (`--sans-pare-feu` par exemple). Les réglages sont gardés.
 
 **Remplacer RTKBase** : `sudo bash install.sh --version 1.0.0-rc.2 --replace-rtkbase` ; pour y

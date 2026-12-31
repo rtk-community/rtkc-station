@@ -30,7 +30,8 @@ RACINE = Path(__file__).resolve().parent.parent
 # Socle : même chemin des deux côtés.
 SOCLE = ("c_port/src", "c_port/engine/src", "c_port/include/c_port", "c_port/include/gnss_codec",
          "c_port/include/gnss_engine", "c_port/include/gc_test", "c_port/include/ge_test",
-         "c_port/tests/harness.c")
+         "c_port/tests/harness.c",
+         "deploy/pare-feu/rtkc-pare-feu")  # outil du pare-feu, livré avec la Station
 CONTRAT = "docs/contrat-api"
 # Fichiers du hub seul : la Station ne décode pas tout RTCM.
 HUB_SEUL = frozenset(("c_port/src/gc_rtcm_full.c", "c_port/src/gc_rtcm_tables.h",
@@ -42,7 +43,7 @@ LEVE_FICHIERS = ("compat.h", "mh_common.h", "disque_reserve.h", "leve_controle_r
     "leve_outils", "leve_calcul", "leve_controle") for x in "ch"))
 
 MOTIF = (r"^[0-9a-f]{64}  (c_port/(src|engine/src|leve|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/"
-         r"|c_port/tests/harness\.c$|docs/contrat-api/)")
+         r"|c_port/tests/harness\.c$|docs/contrat-api/|deploy/pare-feu/)")
 COPIE = re.compile(MOTIF)
 LIGNE = re.compile(r"[0-9a-f]{64}  \S.*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -133,6 +134,8 @@ def ecrire(p, octets):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_bytes(octets)
+    if p.is_file():
+        os.chmod(tmp, p.stat().st_mode & 0o777)  # un programme copié reste exécutable
     os.replace(tmp, p)
 
 

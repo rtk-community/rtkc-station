@@ -23,6 +23,7 @@ on:
       - .github/workflows/images.yml
       - deploy/station/image/**
       - deploy/station/install.sh
+      - deploy/pare-feu/**
 
 permissions:
   contents: read

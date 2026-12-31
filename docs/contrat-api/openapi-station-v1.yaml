@@ -538,13 +538,15 @@ paths:
   /station/update:
     get:
       tags: [retour]
-      summary: Mise à jour de la Station planifiée pour cette base (contrat 17), par le tunnel seulement
+      summary: Mise à jour de la Station planifiée pour cette base avec les deux signatures (contrat 17)
       x-statut: implémenté
       x-portee: status:read
+      parameters:
+        - $ref: "#/components/parameters/ProgrammeStation"
       responses:
         "200": { description: "entrée planifiée : version, manifeste signé (Ed25519), fenêtre" }
         "204": { description: rien de planifié }
-        "403": { description: "hors du tunnel WireGuard du hub (code `vpn_required`)" }
+        "403": { description: "connexion sans tunnel et sans prise en charge vérifiée des deux signatures en HTTPS (code `vpn_required`)" }
         default: { $ref: "#/components/responses/Erreur" }
   /station/update/{id}/binary:
     get:
@@ -552,7 +554,9 @@ paths:
       summary: Binaire de la version planifiée (Range accepté) (contrat 17)
       x-statut: implémenté
       x-portee: status:read
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/ProgrammeStation"
       responses:
         "200": { description: binaire }
         "206": { description: reprise }
@@ -564,7 +568,9 @@ paths:
       x-statut: implémenté
       x-portee: status:read
       x-portee-alternative: telemetry:write
-      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/ProgrammeStation"
       requestBody:
         required: true
         content:
@@ -579,7 +585,7 @@ paths:
                 duration_s: { type: number }
                 stream_gap_s: { type: number }
       responses:
-        "200": { description: enregistré }
+        "202": { description: enregistré }
         "409": { description: "état final déjà rapporté (code `state_final`)" }
         default: { $ref: "#/components/responses/Erreur" }
   /station/receiver-update:
@@ -639,6 +645,12 @@ components:
       scheme: bearer
       description: "`st1.<token_id>.<secret>` ; empreinte argon2 seule côté hub (document 2)"
   parameters:
+    ProgrammeStation:
+      name: X-Station-Update
+      in: header
+      required: false
+      schema: { type: string, examples: ['project-v1/1.0.0/x86_64-gnu'] }
+      description: Capacité de vérifier les deux signatures, version installée et architecture. Requis sur HTTPS hors tunnel pour le programme. Inapplicable au micrologiciel.
     CleIdempotence:
       name: Idempotency-Key
       in: header

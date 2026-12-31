@@ -546,7 +546,7 @@ static void plan_tick(st_upd_run *r)
     r->id = id;
     sj_free(r->plan);
     r->plan = body;
-    if (!st_upd_check_announce(body, r->key, ed, arch, ST_UPD_VERSION, &e)) {
+    if (!st_upd_check_delivery(body, r->key, ed, arch, ST_UPD_VERSION, &e)) {
         const char *state = strstr(e.s, "signature") ? "failed" : "skipped";
         st_log("warn", "station_core::update", "mise à jour %s : %s", version, e.s);
         status(r, obj_full(state, id, version, e.s));

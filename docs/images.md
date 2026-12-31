@@ -83,7 +83,7 @@ Sur une machine Debian 13 (arm64 de préférence), avec les paquets listés dans
 ```sh
 sudo deploy/station/image/construire.sh orange-pi-zero3 sortie --paquet rtkc-station-c-X.Y.Z-aarch64-unknown-linux-musl.tar.gz
 sudo deploy/station/image/essai-demarrage.sh sortie/<image>.img virt journaux     # raspi3b pour Raspberry Pi
-sudo deploy/station/image/essai-local.sh <paquet de cette machine> <rtkc-pare-feu>  # sans Debian ni carte
+sudo deploy/station/image/essai-local.sh <paquet de cette machine>  # sans Debian ni carte
 ```
 
 `construire.sh` arrête tout si un pilote, le device tree ou le noyau attendu manque : l'image d'une

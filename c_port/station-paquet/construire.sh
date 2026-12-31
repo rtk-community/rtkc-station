@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Paquet de la Station C (port C23, c_port/station*) pour une Station en service : un seul
 # programme, rtkc-station (une seule Station, AGENTS.md § 1), et les fichiers d'installation
-# de deploy/station, sauf mettre-a-jour.sh, propre au paquet C (c_port/station-paquet/
+# de deploy/station et l'outil du pare-feu, sauf mettre-a-jour.sh, propre au paquet C (c_port/station-paquet/
 # mettre-a-jour.sh : passage d'une Station ou d'une ancienne Master au programme unique,
 # configuration contrôlée par le nouveau programme avant tout changement, programme, lanceur,
 # service et provenance d'avant gardés, retour-arriere.sh). rtkc-station-master est une copie
@@ -132,7 +132,8 @@ cp -- "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master"
 cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Master différente" >&2; exit 1; }
 cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
    "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" "$DEPOT/deploy/station/rtkc-pride" \
-   "$DEPOT/deploy/station/station.example.toml" "$DEPOT/LICENSE" "$OUT/$D/"
+   "$DEPOT/deploy/station/station.example.toml" "$DEPOT/deploy/pare-feu/rtkc-pare-feu" \
+   "$DEPOT/LICENSE" "$OUT/$D/"
 mkdir "$OUT/$D/licences"
 cp "$ICI/licences"/* "$OUT/$D/licences/"
 COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
