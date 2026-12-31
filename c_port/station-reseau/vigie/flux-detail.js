@@ -17,36 +17,36 @@
     fr: {
       titre: "Détail par récepteur", intro: "Les chiffres bruts de chaque flux RTCM, pour comparer avec ce que reçoit le caster.",
       spark: "Débit reçu du récepteur, dernière heure", sparkVide: "pas encore de relevé",
-      debit: "Débit envoyé", trames: "Trames par minute", octets: "Octets aujourd'hui", age: "Âge des corrections", modele: "Modèle", nonAnnonce: "non annoncé",
+      debit: "Débit envoyé", trames: "Trames observées par minute", octets: "Octets aujourd'hui", age: "Âge des corrections", modele: "Modèle", nonAnnonce: "non annoncé",
       aucun: "Aucun récepteur n'est déclaré dans la Station.", rien: "Les chiffres de chaque récepteur apparaîtront ici dès les premières mesures.", reglerRx: "Réglages › Récepteur 1",
       // ajouts
       detail: function (k, n) { return "Détail de " + k + " · " + n; }, detailMeta: "relevés toutes les 10 s",
-      msgs: "Messages RTCM par seconde", sats: "Satellites par constellation", cn0: "C/N0 moyen par bande (dB-Hz, au-dessus de 15°)", recu: "Débit reçu du récepteur (o/s)", lat: "Latence (ms)",
+      msgs: "Messages RTCM observés par seconde", sats: "Satellites par constellation", cn0: "C/N0 moyen par bande (dB-Hz, au-dessus de 15°)", recu: "Débit reçu du récepteur (o/s)", lat: "Latence (ms)",
       vide: "Pas encore de relevé sur cette période.",
       nuage: "C/N0 selon la hauteur", nuageMeta: "dB-Hz · un point par signal", ciel: "Vue du ciel", cielMeta: function (n) { return n + " satellites · nord en haut · pâle = signal faible"; },
       attente: "En attente des éphémérides et de la position de l'antenne.",
       autonome: "Contrôle autonome", autoTxt: function (e, n) { return "E/N/H : " + e + " m · " + n + " solutions"; }, autoAttente: "En attente de solutions récentes.",
       autoNote: "Contrôle grossier, au mètre près : la Station calcule seule sa position avec les mesures de code du récepteur et la compare à la position déclarée.",
-      entrees: "Entrées", sorties: "Sorties", messages: "Messages", etat: "État", nbTrames: "Trames", derniere: "Dernière", type: "Type", debitT: "Débit", nombre: "Nombre", ageT: "Âge",
+      entrees: "Entrées", sorties: "Sorties", messages: "Messages RTCM observés", etat: "État", nbTrames: "Trames", derniere: "Dernière", type: "Type", debitT: "Débit", nombre: "Nombre", ageT: "Âge",
       secours: function (k) { return "secours " + k; }, active: "active", aucune: "aucune", aucunMsg: "aucun",
-      bilan: function (p) { return p.frames_out + " trames émises · " + (p.rewritten || 0) + " réécrites · " + (p.injected || 0) + " injectées · " + (p.filtered || 0) + " filtrées" + (p.standby_frames ? " · " + p.standby_frames + " de secours écartées" : ""); },
+      bilan: function (p) { return p.frames_out + " trames produites · " + (p.rewritten || 0) + " réécrites · " + (p.injected || 0) + " injectées · " + (p.filtered || 0) + " filtrées" + (p.standby_frames ? " · " + p.standby_frames + " de secours écartées" : ""); },
       ilYa: function (s) { return "il y a " + s + " s"; }
     },
     en: {
       titre: "Per receiver", intro: "Raw figures for each RTCM stream, to compare with what the caster receives.",
       spark: "Data received from the receiver, last hour", sparkVide: "no reading yet",
-      debit: "Data sent", trames: "Frames per minute", octets: "Bytes today", age: "Correction age", modele: "Model", nonAnnonce: "not announced",
+      debit: "Data sent", trames: "Frames observed per minute", octets: "Bytes today", age: "Correction age", modele: "Model", nonAnnonce: "not announced",
       aucun: "No receiver is declared in the Station.", rien: "The figures of each receiver will appear here as soon as the first measurements arrive.", reglerRx: "Settings › Receiver 1",
       detail: function (k, n) { return "Detail of " + k + " · " + n; }, detailMeta: "readings every 10 s",
-      msgs: "RTCM messages per second", sats: "Satellites per constellation", cn0: "Mean C/N0 per band (dB-Hz, above 15°)", recu: "Data received from the receiver (B/s)", lat: "Latency (ms)",
+      msgs: "Observed RTCM messages per second", sats: "Satellites per constellation", cn0: "Mean C/N0 per band (dB-Hz, above 15°)", recu: "Data received from the receiver (B/s)", lat: "Latency (ms)",
       vide: "No reading yet over this period.",
       nuage: "C/N0 by elevation", nuageMeta: "dB-Hz · one dot per signal", ciel: "Sky view", cielMeta: function (n) { return n + " satellites · north up · pale = weak signal"; },
       attente: "Waiting for the ephemerides and the antenna position.",
       autonome: "Autonomous check", autoTxt: function (e, n) { return "E/N/U: " + e + " m · " + n + " solutions"; }, autoAttente: "Waiting for recent solutions.",
       autoNote: "Coarse check, to the metre: the Station computes its own position from the receiver's code measurements and compares it with the declared position.",
-      entrees: "Inputs", sorties: "Outputs", messages: "Messages", etat: "State", nbTrames: "Frames", derniere: "Last", type: "Type", debitT: "Rate", nombre: "Count", ageT: "Age",
+      entrees: "Inputs", sorties: "Outputs", messages: "Observed RTCM messages", etat: "State", nbTrames: "Frames", derniere: "Last", type: "Type", debitT: "Rate", nombre: "Count", ageT: "Age",
       secours: function (k) { return "backup " + k; }, active: "active", aucune: "none", aucunMsg: "none",
-      bilan: function (p) { return p.frames_out + " frames sent · " + (p.rewritten || 0) + " rewritten · " + (p.injected || 0) + " injected · " + (p.filtered || 0) + " filtered" + (p.standby_frames ? " · " + p.standby_frames + " backup frames dropped" : ""); },
+      bilan: function (p) { return p.frames_out + " frames produced · " + (p.rewritten || 0) + " rewritten · " + (p.injected || 0) + " injected · " + (p.filtered || 0) + " filtered" + (p.standby_frames ? " · " + p.standby_frames + " backup frames dropped" : ""); },
       ilYa: function (s) { return s + " s ago"; }
     }
   };
@@ -168,7 +168,7 @@
     return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-top:18px">' +
       tb(t.entrees, [t.etat, t.nbTrames, t.derniere], ins.length ? ins : [vide(3, t.aucune)]) +
       tb(t.sorties, [t.etat, t.nbTrames], outs.length ? outs : [vide(2, t.aucune)]) +
-      tb(t.messages, [t.type, t.debitT, t.nombre, t.ageT], types.length ? types : [vide(4, t.aucunMsg)]) + "</div>";
+      tb(t.messages, [t.type, t.debitT, t.nombre, t.ageT], types.length ? types : [vide(4, t.aucunMsg)]) + "</div>" + F.aideMessages(lg);
   }
   function bouton(texte, on, attr) {
     return '<button type="button" aria-pressed="' + (on ? "true" : "false") + '"' + attr + ' style="display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:10px;' +

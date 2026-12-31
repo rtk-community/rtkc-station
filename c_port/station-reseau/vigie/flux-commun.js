@@ -48,8 +48,10 @@ var VigieFlux = (function () {
       offX: "Rien n'est enregistré tant que ce réglage est coupé.", inconnuT: "Donnée inconnue",
       inconnuX: function (r) { return r + " La valeur n'est pas zéro : elle n'est pas connue."; },
       activer: function (o) { return "Activer dans " + o; }, reessayer: "Réessayer",
-      historiques: "historiques", donnees: "Réglages › Données", diffusion: "diffusion", rx1: "Réglages › Récepteur 1",
-      kbs: "kb/s", hz: "Hz", s: "s", nonEnvoye: "non envoyé", nonDispo: "non disponible", inconnu: "inconnu", nonLu: "La Station n'a pas donné cette mesure.",
+      historiques: "historiques", donnees: "Réglages › Données",
+      kbs: "kb/s", hz: "Hz", s: "s", nonDispo: "non disponible", inconnu: "inconnu", nonLu: "La Station n'a pas donné cette mesure.",
+      messagesAide: "La Station compte ces messages après traitement du flux, avant le filtrage par sortie.",
+      messagesLien: "Vérifier les transmissions par destination dans Liaisons",
       periode: "Période", h1: "1 h", h6: "6 h", h24: "24 h",
       etqVide: "Vide", etqOff: "Désactivé", etqInconnu: "Inconnu"
     },
@@ -61,8 +63,10 @@ var VigieFlux = (function () {
       offX: "Nothing is recorded while this setting is off.", inconnuT: "Unknown data",
       inconnuX: function (r) { return r + " The value is not zero: it is not known."; },
       activer: function (o) { return "Turn on in " + o; }, reessayer: "Try again",
-      historiques: "history", donnees: "Settings › Data", diffusion: "broadcast", rx1: "Settings › Receiver 1",
-      kbs: "kb/s", hz: "Hz", s: "s", nonEnvoye: "not sent", nonDispo: "not available", inconnu: "unknown", nonLu: "The Station did not give this measurement.",
+      historiques: "history", donnees: "Settings › Data",
+      kbs: "kb/s", hz: "Hz", s: "s", nonDispo: "not available", inconnu: "unknown", nonLu: "The Station did not give this measurement.",
+      messagesAide: "The Station counts these messages after processing the stream, before filtering each output.",
+      messagesLien: "Check transmissions by destination in Links",
       periode: "Period", h1: "1 h", h6: "6 h", h24: "24 h",
       etqVide: "Empty", etqOff: "Turned off", etqInconnu: "Unknown"
     }
@@ -300,6 +304,11 @@ var VigieFlux = (function () {
   }
   function parId(liste) { var o = {}; (liste || []).forEach(function (c) { if (c && c.id) { o[c.id] = c; } }); return o; }
 
+  function aideMessages(lg) {
+    var t = T[lg];
+    return '<p class="note-rtcm">' + esc(t.messagesAide) + '</p><a class="lien-rtcm" href="etat-liaisons.html">' + esc(t.messagesLien) + "</a>";
+  }
+
   // Noms des messages RTCM (Contenu) ; types MSM d'après leur famille.
   var MSG = {
     fr: { 1005: "Position de la base", 1006: "Position de la base", 1007: "Antenne", 1008: "Antenne et numéro de série", 1033: "Antenne et récepteur",
@@ -324,5 +333,5 @@ var VigieFlux = (function () {
     ACTIVES: ACTIVES, T: T, nb: nb, ico: ico, panelHead: panelHead, card: card, pageHead: pageHead, kv: kv, tbl: tbl, vide: vide, videHisto: videHisto, bloc: bloc,
     recepteurs: recepteurs, montrerDebranches: montrerDebranches, choisi: choisi, rxpick: rxpick, hm: hm, axe24: axe24, courbes: courbes, bornes: bornes,
     signalMoyen: signalMoyen, mesure: mesure, utilises: utilises, rovers: rovers, diffusions: diffusions, noterDebit: noterDebit, debit: debit, derniers: derniers,
-    parId: parId, nomMessage: nomMessage, f1: f1, etat: etat, BANDES: BANDES };
+    parId: parId, nomMessage: nomMessage, aideMessages: aideMessages, f1: f1, etat: etat, BANDES: BANDES };
 })();

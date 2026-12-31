@@ -5,7 +5,7 @@
 // partie ajoutée), /api/flux/skymap (signal moyen par direction sur 24 heures). Azimut et hauteur ne
 // sont connus qu'avec la position de la base et les éphémérides : sans elles, « inconnu » (D7). Partie
 // ajoutée (fonctions de l'ancien écran sans place dans le dessin, crates/station-core/src/ui
-// station.html : « Ce que votre base a partagé », messages RTCM envoyés) : après <!-- vigie:ajouts -->.
+// station.html : « Ce que votre base a partagé », messages RTCM observés) : après <!-- vigie:ajouts -->.
 /* global VigieVue, Vigie, VigieEtat */
 (function () {
   "use strict";
@@ -54,8 +54,8 @@
       brouillage: "Brouillage (selon le récepteur)", critique: "critique", avert: "avertissement",
       corrompues: "Trames corrompues", ident: "Identifiant de station",
       ANT: { ok: "alimentée, courant normal", short: "court-circuit ou surintensité", open: "circuit ouvert (câble coupé ?)", no_current: "aucun courant tiré (port sans alimentation d'un séparateur, ou câble coupé)", unknown: "non surveillée par le récepteur" },
-      rtcm: "Messages RTCM envoyés", rtcmCols: ["Type", "Nombre", "Dernier"], ilYa: function (s) { return "il y a " + s + " s"; },
-      aucunRtcm: "Aucun message reçu du récepteur pour le moment.", aucuneObs: "Pas encore d'observation reçue."
+      rtcm: "Messages RTCM observés sur cette chaîne", rtcmCols: ["Type", "Nombre", "Dernier"], ilYa: function (s) { return "il y a " + s + " s"; },
+      aucunRtcm: "Aucun message RTCM observé pour le moment.", aucuneObs: "Pas encore d'observation reçue."
     },
     en: {
       titre: "Sky and signal", intro: "What the antenna sees right now: each satellite, its direction, its elevation and its signal strength.",
@@ -90,8 +90,8 @@
       brouillage: "Jamming (per the receiver)", critique: "critical", avert: "warning",
       corrompues: "Corrupted frames", ident: "Station identifier",
       ANT: { ok: "powered, normal current", short: "short circuit or overcurrent", open: "open circuit (cut cable?)", no_current: "no current drawn (port without splitter power, or cut cable)", unknown: "not monitored by the receiver" },
-      rtcm: "RTCM messages sent", rtcmCols: ["Type", "Count", "Last"], ilYa: function (s) { return s + " s ago"; },
-      aucunRtcm: "No message received from the receiver yet.", aucuneObs: "No observation received yet."
+      rtcm: "RTCM messages observed on this chain", rtcmCols: ["Type", "Count", "Last"], ilYa: function (s) { return s + " s ago"; },
+      aucunRtcm: "No RTCM messages observed yet.", aucuneObs: "No observation received yet."
     }
   };
 
@@ -284,9 +284,7 @@
       return '<tr><td class="m">' + esc(k) + '</td><td class="m">' + esc(Vigie.nombre(E.nb(v.count) || 0, lg)) + '</td><td class="m">' +
         esc(E.nb(v.last_ms) === null ? "—" : t.ilYa(Math.max(0, Math.round((now - v.last_ms) / 1000)))) + "</td></tr>";
     }), 320) : '<p style="margin:0;font-size:13px;color:var(--ink2)">' + esc(t.aucunRtcm) + "</p>";
-    var diffuse = E.diffusions(p).some(function (x) { return E.ACTIVES[x.state] && x.bytes_sent > 0; });
-    var titre = diffuse ? t.rtcm : lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver";
-    o.push(E.card("cast", titre, "", rtcm, "c6"));
+    o.push(E.card("cast", t.rtcm, "", rtcm, "c6"));
     var reste = rows.slice(PREMIERS);
     if (reste.length) { o.push(E.card("chip", t.autres, t.autresMeta(reste.length), E.tbl(t.cols, reste, 600), "c12")); }
     return '<div class="g">' + o.join("") + "</div>";

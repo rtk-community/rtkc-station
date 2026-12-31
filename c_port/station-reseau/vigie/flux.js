@@ -37,8 +37,8 @@
       perdues: "Trames perdues 24 h", rovers: "Rovers servis", depuis: function (h) { return " depuis " + h; },
       chiffresInconnu: "Aucun récepteur ne répond.",
       chiffresVide: "Les chiffres de chaque récepteur apparaîtront ici dès les premières mesures.",
-      rtcm: "Messages RTCM envoyés", rtcmMeta: "fréquence par récepteur", type: "Type", contenu: "Contenu",
-      rtcmVide: "Les messages envoyés aux rovers apparaîtront ici dès le premier message envoyé.",
+      rtcm: "Messages RTCM observés par récepteur", rtcmMeta: "dernière cadence mesurée", type: "Type", contenu: "Contenu",
+      rtcmVide: "Les messages apparaîtront dès que la Station les aura observés.", nonObserve: "non observé",
       rtcmInconnu: "Le compteur des messages n'est pas lisible.",
       // ajouts
       detail: "Comparaison détaillée", detailMeta: "en ce moment et sur 24 heures",
@@ -81,8 +81,8 @@
       perdues: "Lost frames 24 h", rovers: "Rovers served", depuis: function (h) { return " since " + h; },
       chiffresInconnu: "No receiver answers.",
       chiffresVide: "The figures of each receiver will appear here as soon as the first measurements arrive.",
-      rtcm: "RTCM messages sent", rtcmMeta: "rate per receiver", type: "Type", contenu: "Content",
-      rtcmVide: "The messages sent to rovers will appear here as soon as the first message is sent.",
+      rtcm: "RTCM messages observed per receiver", rtcmMeta: "last measured rate", type: "Type", contenu: "Content",
+      rtcmVide: "Messages will appear when the Station observes them.", nonObserve: "not observed",
       rtcmInconnu: "The message counter cannot be read.",
       detail: "Detailed comparison", detailMeta: "right now and over 24 hours",
       flux: "Stream", fluxAide: "receiver input, outputs", sorties: function (u, n) { return n ? u + " of " + n + " output(s) running" : "no output"; },
@@ -185,28 +185,25 @@
     var t = T[lg], pg = d.page, hist = F.parId(pg.hist && pg.hist.chains), types = {};
     rs.forEach(function (r) { Object.keys(r.p.types || {}).forEach(function (ty) { types[ty] = 1; }); });
     var liste = Object.keys(types).sort(function (a, b) { return Number(a) - Number(b); });
-    var diffuse = rs.some(function (r) {
-      return F.diffusions(r.p).some(function (x) { return F.ACTIVES[x.state] && x.bytes_sent > 0; });
-    });
-    var titre = diffuse ? t.rtcm : lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver";
-    if (!liste.length) {
-      var sans = rs.length && rs.every(function (r) { return !F.diffusions(r.p).length; });
-      return sans ? F.bloc(lg, "off", "cast", titre, F.vide(lg, "off", { reglage: F.T[lg].diffusion, ou: F.T[lg].rx1, href: "reglages.html" }), "c5")
-        : F.bloc(lg, "vide", "cast", titre, F.vide(lg, "vide", { quand: diffuse ? t.rtcmVide : lg === "fr" ? "Les messages apparaîtront dès leur réception." : "Messages appear as soon as they are received." }), "c5");
+    var aide = F.aideMessages(lg);
+    var lisible = d.status && Array.isArray(d.status.pipelines);
+    if (lisible && !liste.length) {
+      return F.bloc(lg, "vide", "cast", t.rtcm, F.vide(lg, "vide", { quand: t.rtcmVide }) + aide, "c5");
     }
-    // Messages envoyés, mais leur compteur par seconde (/api/flux/history) n'a pas pu être lu : « inconnu ».
-    if (!pg.hist) { return F.bloc(lg, "inconnu", "cast", titre, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }), "c5"); }
+    // L'historique échantillonne les compteurs par chaîne, en amont des filtres propres aux sorties.
+    if (!lisible || !pg.hist) { return F.bloc(lg, "inconnu", "cast", t.rtcm, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }) + aide, "c5"); }
     var taux = {};
     rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); });
     var rows = liste.map(function (ty) {
       return '<tr><td class="m">' + esc(ty) + "</td><td>" + esc(F.nomMessage(lg, ty)) + "</td>" + rs.map(function (r) {
         var v = r.p.types && r.p.types[ty] ? taux[r.id][ty] : undefined;
-        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : diffuse ? F.T[lg].nonEnvoye : "—")
+        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : t.nonObserve)
           : Vigie.nombre(v, lg, v >= 0.95 || v === 0 ? 0 : 1) + " " + F.T[lg].hz;
         return '<td class="m">' + esc(txt) + "</td>";
       }).join("") + "</tr>";
     });
-    return F.card("cast", titre, t.rtcmMeta, F.tbl([t.type, t.contenu].concat(rs.map(function (r) { return String(r.k + 1); })), rows, 520), "c5");
+    var head = [t.type, t.contenu].concat(rs.map(function (r) { return F.T[lg].rx(r.k, r.nom); }));
+    return F.card("cast", t.rtcm, t.rtcmMeta, F.tbl(head, rows, 520) + aide, "c5");
   }
 
   // ---- ajouts (fonctions de l'ancien écran)

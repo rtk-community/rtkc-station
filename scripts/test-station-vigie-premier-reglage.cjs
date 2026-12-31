@@ -358,13 +358,17 @@ async function verifier(nav, lg, largeur, voletsFermes = false) {
     await ouvrir("enregistrements.html");
     assert.equal(await $('a[href="reglages.html#enregistrement"]').first().isVisible(), true);
     flux.types = { 1077: { count: 18 }, 1097: { count: 19 } };
-    for (const page of ["etat-ciel.html", "flux.html"]) {
-      flux.outputs = [];
-      await ouvrir(page);
-      assert.match(await principal.innerText(), fr ? /Messages reçus du récepteur/ : /Messages received from the receiver/);
-      flux.outputs = [{ kind: "ntrip", state: "connected", bytes_sent: 1200, index: 0 }];
-      await ouvrir(page);
-      assert.match(await principal.innerText(), fr ? /Messages RTCM envoyés/ : /RTCM messages sent/);
+    for (const sorties of [[{ kind: "ntrip", state: "connected", bytes_sent: 1200, index: 0 }], []]) {
+      flux.outputs = sorties;
+      await ouvrir("etat-ciel.html");
+      const ciel = await principal.innerText();
+      assert.match(ciel, fr ? /Messages RTCM observés sur cette chaîne/ : /RTCM messages observed on this chain/);
+      assert.match(ciel, /1077[\s\S]*1097/);
+      await ouvrir("flux.html");
+      const messages = $("section.p.c5");
+      assert.equal(await messages.locator("h2").innerText(), fr ? "Messages RTCM observés par récepteur" : "RTCM messages observed per receiver");
+      assert.equal(await messages.locator('a[href="etat-liaisons.html"]').isVisible(), true);
+      await verifierVue();
     }
     for (const nom of ["status", "vigie", "settings"]) api["/api/" + nom].pipelines = [];
     await ouvrir("enregistrements.html");

@@ -132,7 +132,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       ok(/ %$/.test(await cel(4, k)) && r && typeof r.availability_pct === 'number', `Chiffres : disponibilité 24 h du récepteur ${k + 1} (/api/flux/report)`);
     }
     const types = new Set(chs.flatMap((p) => Object.keys(p.types || {})));
-    eq(await F.locator('main section.p.c5 table tbody tr').count(), types.size, 'Messages RTCM envoyés : un type par ligne (types de /api/status)');
+    eq(await F.locator('main section.p.c5 table tbody tr').count(), types.size, 'Messages RTCM observés : un type par ligne (types de /api/status)');
     const sigVide = !j24.points.some((p) => chs.some((c) => c.id === p.chain));
     eq(await F.locator('main section.p.c12').first().locator('.vide').count(), sigVide ? 1 : 0, sigVide ? 'Signal moyen : « Rien encore enregistré » (pas encore de point de 5 min)' : 'Signal moyen : courbe dessinée');
     const mq = await marques();
@@ -247,7 +247,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     coupe = false;
 
     // ---- Messages RTCM « inconnu » : compteur des messages (/api/flux/history) en erreur ; puis
-    // « Réessayer » (contre-épreuve : la liste revient, sans étiquette). Types envoyés attendus (10 s au plus).
+    // « Réessayer » (contre-épreuve : la liste revient, sans étiquette). Types observés attendus (10 s au plus).
     const avecTypes = async () => { const s2 = await lire('/api/status'); return chs.some((c) => Object.keys((s2.pipelines.find((p) => p.id === c.id) || {}).types || {}).length); };
     for (let i = 0; i < 20 && !(await avecTypes()); i++) await new Promise((r) => setTimeout(r, 500));
     ok(await avecTypes(), 'messages RTCM envoyés par les faux récepteurs (types dans /api/status)');
@@ -276,7 +276,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     // ---- Station muette (récepteur déclaré, rien reçu) : chaque bloc dit « Vide », aucun chiffre inventé.
     if (a.muette) {
       const vides = [['flux.html', 'main section.p.c12 >> nth=0', 'Signal moyen'], ['flux.html', 'main section.p.c7', 'Chiffres du moment'],
-        ['flux.html', 'main section.p.c5', 'Messages RTCM envoyés'], ['flux-qualite.html', 'main section.p.c12 >> nth=0', 'Indicateurs de qualité'],
+        ['flux.html', 'main section.p.c5', 'Messages RTCM observés par récepteur'], ['flux-qualite.html', 'main section.p.c12 >> nth=0', 'Indicateurs de qualité'],
         ['flux-dispo.html', 'main section.p.c12 >> nth=0', '30 derniers jours'], ['flux-dispo.html', 'main section.p.c12 >> nth=1', 'Coupures'],
         ['flux-detail.html', 'main > .g >> nth=0 >> section.p >> nth=0', 'Détail par récepteur']];
       for (const [p, sel, nom] of vides) {
