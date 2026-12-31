@@ -191,6 +191,8 @@ webhook = "http://127.0.0.1:{hub.server_port}/avis"
                     p.wait()
             hub.shutdown()
             hub.server_close()
+        if telemetrie:
+            assert p.returncode == 0, (p.returncode, journal.read_text(errors="replace")[-2000:])
 
 
 def refusee(corps, code):
