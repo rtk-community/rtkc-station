@@ -44,7 +44,7 @@
       detail: "Comparaison détaillée", detailMeta: "en ce moment et sur 24 heures",
       flux: "Flux", fluxAide: "entrée du récepteur, sorties", sorties: function (u, n) { return n ? u + " sortie(s) en service sur " + n : "aucune sortie"; },
       suivis: "Satellites suivis", cn0: "C/N0 moyen", cn0Aide: "force du signal, dB-Hz",
-      sauts: "Sauts de cycle", sautsAide: "pour 1 000 mesures, dernier quart d'heure", premiere: "premier quart d'heure pas encore fini",
+      sauts: "Sauts de cycle", sautsAide: "pour 1 000 mesures de phase, dernière fenêtre", premiere: "aucune mesure disponible",
       latence: "Latence", latenceAide: "retard du flux, ms", p5095: function (a, b) { return "24 h : médiane " + a + " ms, 95 % sous " + b + " ms"; },
       dispoAide: "depuis 24 h au plus", coupures: function (n) { return n ? n + " coupure(s) de plus de 30 s" : "aucune coupure de plus de 30 s"; },
       position: "Position", posSrc: { declared: "déclarée", injected: "émise par la station", receiver: "du récepteur" }, posAbsente: "absente",
@@ -87,7 +87,7 @@
       detail: "Detailed comparison", detailMeta: "right now and over 24 hours",
       flux: "Stream", fluxAide: "receiver input, outputs", sorties: function (u, n) { return n ? u + " of " + n + " output(s) running" : "no output"; },
       suivis: "Satellites tracked", cn0: "Mean C/N0", cn0Aide: "signal strength, dB-Hz",
-      sauts: "Cycle slips", sautsAide: "per 1,000 measurements, last quarter hour", premiere: "first quarter hour not over yet",
+      sauts: "Cycle slips", sautsAide: "per 1,000 phase measurements, latest window", premiere: "no measurement available",
       latence: "Latency", latenceAide: "stream delay, ms", p5095: function (a, b) { return "24 h: median " + a + " ms, 95% under " + b + " ms"; },
       dispoAide: "over 24 h at most", coupures: function (n) { return n ? n + " outage(s) over 30 s" : "no outage over 30 s"; },
       position: "Position", posSrc: { declared: "declared", injected: "sent by the station", receiver: "from the receiver" }, posAbsente: "missing",
@@ -231,7 +231,7 @@
       }),
       ligne(t.sauts, t.sautsAide, function (r) {
         var sg = rep[r.id] && rep[r.id].signal && rep[r.id].signal.last;
-        return sg && nb(sg.slips_per_1000) !== null ? esc(nf(sg.slips_per_1000, 1)) : "—" + sub(t.premiere);
+        return sg && nb(sg.slips_per_1000) !== null ? esc(nf(sg.slips_per_1000, 3)) : "—" + sub(t.premiere);
       }),
       ligne(t.latence, t.latenceAide, function (r) {
         var l = nb(r.p.obs && r.p.obs.latency_ms), x = rep[r.id] && rep[r.id].latency_ms;

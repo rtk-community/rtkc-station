@@ -176,6 +176,24 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     }
     ok(await F.locator('main [data-ajout=qualite] tbody tr').count() === chs.length, 'ajout : tableau « Qualité sur 24 heures » de l\'ancien écran, une ligne par récepteur');
 
+    // Fenêtre terminée avec un résultat local et (si présent) un second récepteur non évalué.
+    const qcUrl = '**/api/flux/report?hours=24';
+    const signal = {
+      last: { igs_ok: true, mp_rms_sys_m: { G: 0.299 }, mp_rms_m: { G1: 0.298 }, slips: 1,
+        slips_per_1000: 0.999, completeness: 0.9501 }
+    };
+    await pr.route(qcUrl, (r) => r.fulfill({ json: { ...repq, chains: repq.chains.map((c) => ({
+      ...c, signal: c.id === chs[0].id ? signal : { last: { igs_ok: null } }
+    })) } }));
+    await ouvrir('flux-qualite.html');
+    const indicateurs = F.locator('main section.p.c12').first();
+    await indicateurs.getByRole('link', { name: 'Guide IGS CORS, § 5.3', exact: true }).waitFor();
+    ok((await indicateurs.innerText()).includes('5°') && (await indicateurs.innerText()).includes('0,299'), 'Qualité : recommandation IGS à 5° et RMS local en mètres');
+    const seuils = indicateurs.getByRole('row', { name: /Seuils de la Station/ });
+    ok((await seuils.innerText()).includes('seuils respectés'), 'Qualité : résultat local par récepteur');
+    if (chs.length > 1) ok((await seuils.innerText()).includes('données insuffisantes'), 'Qualité : données insuffisantes distinctes');
+    await pr.unroute(qcUrl);
+
     // ---- Disponibilité (flux-dispo.html)
     await ouvrir('flux-dispo.html');
     eq(norm(await F.locator('main h1').innerText()), 'Disponibilité', 'Disponibilité : titre de la maquette');
