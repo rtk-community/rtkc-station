@@ -388,5 +388,7 @@ extern const char *const ST_VIGIE_JOURNAUX[ST_VIGIE_JOURNAUX_N];
 /* Réécriture d'un morceau de journal en mémoire (pour l'essai et le fuzz) : garde les lignes dont
  * `at_utc` ≥ cutoff_ms ou illisible ; rend la longueur gardée dans `out` (même tampon possible). */
 size_t st_vigie_journal_filter(const char *in, size_t n, int64_t cutoff_ms, char *out, size_t *removed);
+/* GET /api/records?campaign=1 : complète une liste fraîche dans le fil disque, sans écrire. */
+[[nodiscard]] bool st_vigie_campagne(sj *liste, st_place *place, const char *dir, int64_t now_ms);
 
 #endif

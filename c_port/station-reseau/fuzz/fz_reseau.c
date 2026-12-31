@@ -971,6 +971,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
         snprintf(p, sizeof p, "%s/journal-etats.jsonl", b);
         sys_put(p, d, n);
+        /* Le relevé de campagne ne peut compter ni plus de sept jours, ni
+         * plus d'octets que le journal fourni, même avec une ligne coupée. */
+        sj *liste = sj_obj();
+        if (liste && sj_set(liste, "recordings", sj_arr()) &&
+            st_vigie_campagne(liste, nullptr, b, 1797163200000LL)) {
+            const sj *logs = sj_get(sj_get(liste, "campaign"), "logs");
+            uint64_t jours, octets;
+            if (!sj_is_null(logs) && (!sj_as_u64(sj_get(logs, "days"), &jours) || !jours || jours > 7 ||
+                                      !sj_as_u64(sj_get(logs, "bytes"), &octets) || octets > n)) abort();
+        }
+        sj_free(liste);
         size_t rm = 0;
         (void)st_vigie_journaux_purge(b, 7u + (data[0] >> 3), 1797163200000LL, &rm);
         unlink(p);

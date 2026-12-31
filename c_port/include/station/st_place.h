@@ -159,6 +159,13 @@ const char *st_place_motif(const st_place *p, const char *pipeline, size_t index
 bool st_place_libre(const st_place *p, const char *pipeline, size_t index, uint64_t *libre);
 /* Le disque de cet enregistrement manque-t-il en ce moment ? Mesure le disque, comme st_place_peut. */
 bool st_place_absent(const st_place *p, const char *pipeline, size_t index);
+/* Lecture seule, dans le fil disque. Même volume et même réserve que la pause.
+ * pipeline nul : volume des journaux de la Station. Aucune identité persistante. */
+typedef struct {
+    uint64_t disque, libre, reserve, engage;
+    bool systeme, actif, depot;
+} st_place_volume;
+[[nodiscard]] bool st_place_prevision(st_place *p, const char *pipeline, size_t index, st_place_volume *v);
 /* Enregistrer désormais sur le disque du système, pour chaque dossier dont le disque est absent en ce moment. Pris en
  * compte au passage suivant. */
 void st_place_accepter(st_place *p);

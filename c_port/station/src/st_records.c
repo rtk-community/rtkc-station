@@ -514,8 +514,9 @@ static sj *list_day(int day_fd, const char *rinex_day, size_t *entries_left, siz
     return arr;
 }
 
-sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entries_left, size_t files_left,
-                            size_t days_left, size_t outputs_max)
+#define CAMP_DAYS 8u /* Sept journées UTC terminées et aujourd'hui. */
+static sj *list_period(const st_config *cfg, const char *base, size_t entries_left, size_t files_left,
+                       size_t days_left, size_t outputs_max, const char (*period)[9])
 {
     sj *outs = sj_arr();
     bool partial = false;
@@ -540,20 +541,26 @@ sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entri
             bool unavailable = root < 0;
             if (root >= 0) {
                 entries es = {0};
-                bounded_entries(root, &entries_left, &partial, &es);
-                char **names = calloc(es.n ? es.n : 1, sizeof *names);
-                size_t nn = 0;
-                for (size_t e = 0; names && e < es.n; e++)
-                    if (es.v[e].dir && is_day(es.v[e].name)) names[nn++] = es.v[e].name;
-                if (names) qsort(names, nn, sizeof *names, cmp_str);
+                /* En prévision, ouvrir directement les huit dates : même les noms des
+                 * anciens dossiers n'entament pas le budget de lecture. */
+                char **names = nullptr;
+                size_t nn = period ? CAMP_DAYS : 0;
+                if (!period) {
+                    bounded_entries(root, &entries_left, &partial, &es);
+                    names = calloc(es.n ? es.n : 1, sizeof *names);
+                    for (size_t e = 0; names && e < es.n; e++)
+                        if (es.v[e].dir && is_day(es.v[e].name)) names[nn++] = es.v[e].name;
+                    if (names) qsort(names, nn, sizeof *names, cmp_str);
+                }
                 for (size_t e = nn; e-- > 0;) {
-                    const char *day = names[e];
+                    const char *day = period ? period[e] : names[e];
                     if (days_left == 0) {
                         partial = true;
                         break;
                     }
-                    days_left--;
                     int dfd = st_ad_child(root, day);
+                    if (period && dfd == -ENOENT) continue;
+                    days_left--;
                     if (dfd < 0) {
                         partial = true;
                         continue;
@@ -611,6 +618,26 @@ sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entri
     (void)sj_set(r, "recordings", outs);
     (void)sj_set(r, "partial", sj_bool(partial));
     return r;
+}
+
+sj *st_records_list_bounded(const st_config *cfg, const char *base, size_t entries_left, size_t files_left,
+                            size_t days_left, size_t outputs_max)
+{
+    return list_period(cfg, base, entries_left, files_left, days_left, outputs_max, nullptr);
+}
+
+sj *st_records_campagne(const st_config *cfg, const char *base, int64_t now_ms)
+{
+    char period[CAMP_DAYS][9];
+    for (size_t i = 0; i < CAMP_DAYS; i++) {
+        int64_t s = now_ms / 1000 - (int64_t)i * 86400;
+        time_t t = (time_t)s;
+        struct tm utc;
+        char *date = period[CAMP_DAYS - 1 - i];
+        if (s < 0 || (int64_t)t != s || !gmtime_r(&t, &utc) || !strftime(date, sizeof period[0], "%Y%m%d", &utc))
+            return nullptr;
+    }
+    return list_period(cfg, base, ST_LIST_ENTRIES, ST_LIST_FILES, ST_LIST_DAYS, ST_LIST_OUTPUTS, period);
 }
 
 sj *st_records_list(const st_config *cfg, const char *base)

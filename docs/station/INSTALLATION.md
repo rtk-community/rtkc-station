@@ -368,6 +368,37 @@ empêché de les ranger : libérer de la place avant de redémarrer la machine. 
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
 
+**Prévoir la place avant de quitter le chantier.** Dans **Enregistrements › Capacité jusqu’à la fin du chantier**,
+choisissez la date de fin puis **Calculer**. La date correspond à minuit UTC au début du jour choisi. Pour enregistrer
+jusqu’au soir du 4 janvier, choisissez le 5 janvier. À partir du 1er janvier à midi, la prévision compte quatre jours.
+Le calcul fonctionne sans connexion au Hub et prend toutes les chaînes en compte, même dans l’onglet d’un seul récepteur.
+
+- Les dossiers du même système de fichiers partagent la même place. Le numéro du volume vaut pour ce relevé.
+  Les partitions qui ont chacune leur espace libre font l’objet de calculs séparés.
+- Vigie soustrait une fois la réserve du volume et la place déjà engagée pour terminer les fichiers RINEX.
+  Elle additionne ensuite les écritures prévues de chaque sortie active. Le rythme de chaque sortie est la
+  moyenne de ses journées enregistrées parmi les sept derniers jours UTC terminés. Les interruptions pendant
+  ces journées peuvent réduire la moyenne. Les journaux locaux de Vigie comptent sur le volume système
+  d’après les octets datés de la même période, limitée à l’historique disponible.
+- Chacun des cinq journaux est créé au premier événement de sa catégorie. Si certains manquent, Vigie
+  indique combien ont été lus et additionne uniquement leurs écritures. Un journal effacé ne se distingue
+  pas d’un journal jamais créé. La prévision risque donc de sous-estimer les écritures dans ce cas.
+  Sans aucun événement antérieur au jour en cours, ou si un journal existant est illisible, la marge
+  du volume des journaux reste inconnue.
+- Avec 9 Go après réserve et 2 Go de RTCM plus 1 Go de RINEX par jour, il manque 3 Go pour quatre jours,
+  avant d’ajouter les journaux. Les fichiers sans confirmation du dépôt occupent déjà de la place.
+  La quantité sans confirmation porte sur les sept jours terminés et le jour en cours. Les fichiers plus anciens
+  restent compris dans l’espace occupé. Le calcul ne promet aucun gain après un transfert ou une purge.
+- Si un volume ou sa réserve restent inconnus, vérifiez les montages et relancez le calcul. Un historique
+  insuffisant empêche de donner une marge pour le volume concerné. Si le journal d’envoi est incomplet, la
+  quantité en attente reste inconnue. Le calcul ne modifie aucun réglage et ne supprime aucun fichier.
+
+La prévision est datée. Recalculez-la après un changement de support ou de réglage. Elle ne tient pas compte des
+futures écritures des autres logiciels. L’option `GET /api/records?campaign=1` limite le relevé des fichiers aux
+huit dates utiles et ajoute les mesures des volumes et les totaux des journaux. La lecture ordinaire de
+`/api/records` reste inchangée. Si les limites de lecture de la Station sont atteintes même sur cette période,
+Vigie signale la liste incomplète et ne donne pas de prévision.
+
 **Carte presque pleine.** Les jours plus vieux que la durée de conservation sont effacés chaque jour. Si le disque
 des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
 donne deux choix :
