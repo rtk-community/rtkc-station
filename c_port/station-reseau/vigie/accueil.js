@@ -1369,9 +1369,9 @@
   function panneauInstallation(lg, d, o, chs) {
     var fr = lg === "fr", b = bilanSite;
     var noms = fr ? { gnss: "Observations GNSS", position_entree: "Position 1005/1006 en entrée", ntrip_caster: "Caster local", tcp_server: "TCP local",
-      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "hub" } :
+      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "Hub" } :
       { gnss: "GNSS observations", position_entree: "Input 1005/1006 position", ntrip_caster: "Local caster", tcp_server: "Local TCP",
-        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "hub" };
+        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "Hub" };
     bilanInstallation(d, o, chs);
     var html = '<section class="p" data-installation style="margin-top:16px;overflow-wrap:anywhere"><h2>' +
       (fr ? "Bilan avant de quitter le site" : "Before leaving the site") + "</h2><p>" +
