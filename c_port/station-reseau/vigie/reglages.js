@@ -484,6 +484,17 @@
     var drop = ouvertAuxAutres ? types : retirer;
     return { keep_types: keep, drop_types: drop.filter(function (n) { return !coche(n); }) };
   }
+  function sortieInchangee(ancienne, ch) {
+    if (!ancienne || ancienne.kind !== "ntrip" || ch.op !== "caster_set" ||
+        Object.prototype.hasOwnProperty.call(ch, "user") || ch.password !== null) return false;
+    return ["host", "port", "mountpoint", "version", "name", "tls"].every(function (cle) {
+      return ancienne[cle] === ch[cle];
+    }) && ancienne.antenna === (ch.antenna || "declared") &&
+      ["keep_types", "drop_types"].every(function (cle) {
+        return Array.isArray(ancienne[cle]) && ancienne[cle].length === ch[cle].length &&
+          ancienne[cle].every(function (type, i) { return type === ch[cle][i]; });
+      });
+  }
   function avertirPosition(t, d, q) {
     var position = (d.page.pos && d.page.pos.pipelines || []).find(function (x) { return x.id === q.id; });
     if (position ? position.declared !== false : !q.station || q.station.has_position !== false) return "";
@@ -1037,8 +1048,9 @@
     on("sortie", function (b) { enregistrerSortie(b, false); });
     on("tous", function () { enregistrerSortie(sortie.querySelector('[data-ra="sortie"]'), true); });
     function enregistrerSortie(b, confirmerTous) {
+      if (envoi) return;
       var f = VR.lire(b.closest("section")), kind = b.getAttribute("data-kind"), idx = b.getAttribute("data-index");
-      var ch;
+      var ch, ancien;
       if (kind === "ntrip") {
         var origine = idx === null ? {} : q.outputs.find(function (x) { return x.index === Number(idx); });
         var filtre = filtres(origine, f);
@@ -1066,11 +1078,15 @@
       if (idx === null && !ch.user) delete ch.user;
       if (idx !== null) {
         ch.index = Number(idx);
-        var ancien = q.outputs.find(function (x) { return x.index === ch.index; });
+        ancien = q.outputs.find(function (x) { return x.index === ch.index; });
         if (ancien && (ancien.user_masked ? !ch.user : (ancien.user || null) === ch.user)) delete ch.user;
         else if (ancien && ancien.user && ch.user === null) ch.user = "";
       }
       var soumise = saisieSortie, edition = ouvert, retour = VR.pour(o, "sortie");
+      if (sortieInchangee(ancien, ch)) {
+        VR.annoncer(retour, t.rienAChanger, "ok");
+        return;
+      }
       sauver([ch], function () {
         if (soumise !== saisieSortie || edition !== ouvert) { return false; }
         saisieSortie = null;
