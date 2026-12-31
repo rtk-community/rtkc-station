@@ -31,6 +31,7 @@ class Hub(ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Reponse)
+        self.releves, self.fonctions, self.statuts = [], None, []
         self.repere, self.declarations, self.avis, self.message = None, 0, [], heure()
         self.ecart, self.origine = DELTA, "hub_reference"
         self.messages = [("info", "bonne journée"), ("warning", "entretien ce soir")]
@@ -67,8 +68,15 @@ class Reponse(BaseHTTPRequestHandler):
                               "suggested_delta_enu_m": h.ecart, **origine,
                               "methods": {"network": None, "rtk_links": [], "ppp": None}})
         elif chemin == "/api/v1/station/status":
-            self.rendre(200, {"state": "active", "stale_after_s": 30})
-        elif chemin in ("/api/v1/meta", "/api/v1/station/generations"):
+            if h.fonctions is None:
+                self.rendre(200, {"state": "active", "stale_after_s": 30})
+            else:
+                h.statuts.append(time.monotonic())
+                self.rendre(409, {"code": "no_observation", "error": "aucune fenêtre", "retryable": True,
+                                  "retry_after_s": 30})
+        elif chemin == "/api/v1/meta":
+            self.rendre(200, {"source_generation": 4, "station_features": h.fonctions or []})
+        elif chemin == "/api/v1/station/generations":
             self.rendre(200, {"source_generation": 4, "station_features": []})
         else:
             self.rendre(404, {"code": "not_found", "error": "inconnu", "retryable": False})
@@ -78,6 +86,10 @@ class Reponse(BaseHTTPRequestHandler):
         if self.path == "/avis":
             self.server.avis.append((corps["key"], corps["level"], corps["message"]))
             self.rendre(200, {})
+        elif self.path == "/api/v1/station/telemetry":
+            self.server.releves.append(corps)
+            self.rendre(202, {"accepted": True, "kind": "telemetry", "sample_id": corps["sample_id"],
+                              "next_after_s": 60, "accepted_at_utc": heure()})
         elif self.path == "/api/v1/station/reference-change":
             self.server.declarations += 1
             self.rendre(202, {"accepted": True, "applied": False, "kind": "reference_change", "declaration_id": 17,
@@ -121,7 +133,7 @@ prefixe = shlex.split(sys.argv[2]) if len(sys.argv) > 2 else []
 
 
 @contextlib.contextmanager
-def station(niveau, **reglages_hub):
+def station(niveau, telemetrie=False, **reglages_hub):
     """Une Station et son hub simulé, chacun neuf ; `niveau` : celui des alertes envoyées, None pour celui d'origine."""
     global port, p, journal
     with tempfile.TemporaryDirectory() as dossier:
@@ -152,7 +164,7 @@ frame = "RGF93"
 url = "http://127.0.0.1:{hub.server_port}"
 token_file = "jeton"
 pipeline = "base"
-telemetry = false
+telemetry = {str(telemetrie).lower()}
 reports = false
 metadata = false
 [notify]
@@ -229,3 +241,16 @@ with station("info", origine="network", messages=[("info", "bonne journée")]) a
     hub.ecart = PETIT
     appliquee({"pipeline": "base", "delta_enu_m": PETIT})
     print("Écart entre voisines : question si l'écart est grand, aucune s'il est petit.")
+
+# Négociation sur /meta même en l’absence de fenêtre d’analyse, sans réglage supplémentaire sur la Station.
+with station(None, telemetrie=True) as (hub, cfg):
+    attendre(lambda: hub.releves, 90, "télémétrie vers un hub ancien")
+    assert "recording" not in hub.releves[0], hub.releves[0].keys()
+    print("Ancien hub : télémétrie inchangée.")
+
+with station(None, telemetrie=True, fonctions=["recording"]) as (hub, cfg):
+    attendre(lambda: hub.releves, 90, "télémétrie vers un hub qui annonce la fonction")
+    assert hub.statuts and all(b - a >= 29.9 for a, b in zip(hub.statuts, hub.statuts[1:])), hub.statuts
+    assert hub.releves[0].get("mountpoint") == "CT01"
+    assert hub.releves[0].get("recording") == {"state": "off"}, hub.releves[0].get("recording")
+    print("Hub compatible : aucun enregistrement configuré, aucune mesure de disque inventée.")

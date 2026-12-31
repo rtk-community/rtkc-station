@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
+
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub. La Station respecte le « Niveau envoyé » que vous avez réglé : un message d’information, le cas ordinaire au hub, s’affiche toujours sur la page, mais ne part que si vous avez choisi « Tout ».
 - Un message moins grave ne remplace plus un message plus grave qui attend d’être envoyé.

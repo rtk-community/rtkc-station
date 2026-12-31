@@ -99,6 +99,15 @@ droits du fichier avant de relancer la demande depuis la page. Une [restauration
 sur un nouveau boîtier demande une nouvelle liaison. Pour reprendre le nom d’une
 base existante, faites confirmer le remplacement par l’administrateur du hub.
 
+## Enregistrement sur la Station
+
+Quand la télémétrie est active et que le hub annonce la fonction dans `/api/v1/meta`, sa fiche de base
+indique si la Station enregistre, attend des mesures ou a désactivé l’enregistrement. En cas de pause
+involontaire, vérifiez la cause indiquée et la place libre du disque, si la Station a pu la mesurer.
+Une sortie en pause reste signalée même si une autre enregistre. La reprise ou un arrêt volontaire
+lève l’alerte au prochain relevé. L’absence de renseignement ne garantit pas que la Station écrit.
+Aucun nom de disque ni chemin de fichier n’est envoyé dans ce relevé.
+
 ## État d'un enregistrement qui s'arrête (`stopping`, lu dans `/api/status`)
 
 Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM brut) arrêtée porte
@@ -111,5 +120,5 @@ Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM bru
 | `space` | la place manque : les dernières mesures sont gardées sur le disque, pas encore publiées |
 | `error` | le disque refuse l'écriture pour une autre raison : les mesures sont gardées, pas encore publiées |
 
-La Station réessaie seule. Ce champ n'est pas encore envoyé au hub. Un lecteur traite une valeur
+La Station réessaie seule. Le détail de cette fermeture reste sur la Station. Un lecteur traite une valeur
 qu'il ne connaît pas comme un arrêt encore en cours.

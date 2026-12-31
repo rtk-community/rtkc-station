@@ -39,6 +39,7 @@ typedef struct {
     uint64_t dev, ino;
     uint64_t disque; /* mesuré au dernier passage : pour les autres fils, qui ne lisent jamais `m` ni `lu` */
     bool mesure;
+    uint64_t libre; /* dernière mesure publiée sous le verrou */
     bool note, note_systeme, note_acceptee; /* disque noté pour ce dossier (ST_PLACE_DISQUES) ; celui du système, accepté */
     bool vu_une_fois, illisible; /* mesuré, ou essayé ; disque illisible : l'écriture dira elle-même pourquoi */
     uint64_t engage; /* st_place_engager */
@@ -901,6 +902,24 @@ static uint32_t jours_restants(const st_place *p, uint64_t disque, uint64_t libr
     return ST_PLACE_JOURS_MAX;
 }
 
+/* Seule la copie faite par le fil des mesures est lue. Aucun accès au disque ici. */
+bool st_place_libre(const st_place *p, const char *pipeline, size_t index, uint64_t *libre)
+{
+    if (!p || !pipeline || !libre) return false;
+    bool ok = false;
+    pthread_mutex_t *v = (pthread_mutex_t *)&p->verrou;
+    pthread_mutex_lock(v);
+    for (size_t i = 0; i < p->n; i++) {
+        const dossier *d = &p->v[i];
+        if (d->index != index || strcmp(d->pipeline, pipeline)) continue;
+        ok = d->mesure && !d->arret && !d->disque_absent && !d->illisible;
+        if (ok) *libre = d->libre;
+        break;
+    }
+    pthread_mutex_unlock(v);
+    return ok;
+}
+
 bool st_place_debit(const st_place *p, const char *pipeline, size_t index, uint64_t *par_jour, uint64_t *octets)
 {
     bool r = false;
@@ -1038,6 +1057,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
         d->illisible = !lisible;
         d->disque = d->m.disque;
         d->mesure = d->lu && !d->arret;
+        if (d->mesure) d->libre = d->m.libre;
         if (d->disque_absent || !lisible) d->pause = false;
         d->disque_absent = manque;
         if (manque) d->pause = true;
@@ -1218,6 +1238,7 @@ st_place_jour *st_place_passe(st_place *p, int64_t now_ms, int64_t mono_ms, cons
             /* Rien d'autre sous le verrou : la diffusion lit la pause, elle n'attend jamais le disque. */
             pthread_mutex_lock(&p->verrou);
             p->v[k].pause = pause;
+            p->v[k].libre = m.libre;
             p->v[k].vu_une_fois = true;
             p->v[k].marge = m.libre > garde ? m.libre - garde : 0;
             pthread_mutex_unlock(&p->verrou);
