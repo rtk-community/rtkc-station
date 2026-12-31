@@ -11,11 +11,56 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "station/st_advice.h"
 #include "station/st_backoff.h"
 #include "station/st_config.h"
+#include "station/st_correction.h"
 #include "station/st_horloge.h"
 #include "station/st_json.h"
 #include "station/st_rs.h"
+#include "station/st_settings.h"
+
+static void c_journal(const char *file, const char *fin, bool lisible)
+{
+    char dir[] = "/tmp/st-journal-XXXXXX", path[128];
+    if (!mkdtemp(dir)) {
+        C_CHECK(false, "journal : dossier temporaire");
+        return;
+    }
+    snprintf(path, sizeof path, "%s/%s", dir, file);
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        C_CHECK(false, "journal : fichier temporaire");
+        rmdir(dir);
+        return;
+    }
+    fputs("{\"a\":1}", f);
+    fputs(fin, f);
+    fclose(f);
+    sj *line = sj_obj();
+    C_CHECK(sj_set(line, "b", sj_u64(2)), "journal : préparer la reprise");
+    st_journal_append(dir, file, line);
+    sj_free(line);
+
+    char voulu[128], lu[128];
+    size_t n = strlen(fin);
+    int len = snprintf(voulu, sizeof voulu, "{\"a\":1}%s%s{\"b\":2}\n", fin, n && fin[n - 1] == '\n' ? "" : "\n");
+    f = fopen(path, "rb");
+    C_CHECK(f && fread(lu, 1, sizeof lu, f) == (size_t)len && !memcmp(lu, voulu, (size_t)len),
+            "journal : préfixe préservé et nouvelle ligne séparée");
+    if (f) fclose(f);
+    sj *entries = st_read_journal(dir, file, 2);
+    uint64_t a, b;
+    if (lisible) {
+        C_CHECK(sj_len(entries) == 2 && sj_as_u64(sj_get(sj_at(entries, 0), "a"), &a) && a == 1 &&
+                sj_as_u64(sj_get(sj_at(entries, 1), "b"), &b) && b == 2, "journal : lignes entières dans l'ordre");
+    } else {
+        C_CHECK(sj_len(entries) == 0, "journal : UTF-8 invalide hors coupure toujours refusé");
+    }
+    sj_free(entries);
+    unlink(path);
+    rmdir(dir);
+}
 
 static void c_json(void)
 {
@@ -196,6 +241,14 @@ void run_c_specific(void)
     run_c_toml11();
     run_c_enregistrement();
     c_json();
+    c_journal(ST_ADVICE_JOURNAL, "\n", true);
+    c_journal(ST_SETTINGS_JOURNAL, "", true);
+    c_journal(ST_ADVICE_JOURNAL, "\n{\"what\":\"avant la cou", true);
+    c_journal(ST_SETTINGS_JOURNAL, "\n{\"what\":\"r\xc3", true);
+    c_journal(ST_ADVICE_JOURNAL, "\n{\"what\":\"\xe2\x82", true);
+    c_journal(ST_SETTINGS_JOURNAL, "\n{\"what\":\"\xf0\x9f\x8c", true);
+    c_journal(ST_ADVICE_JOURNAL, "\n\xff\n", false);
+    c_journal(ST_SETTINGS_JOURNAL, "\n{\"what\":\"\xff", false);
     c_dur();
     c_secret_lisible();
 }

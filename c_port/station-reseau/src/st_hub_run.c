@@ -27,6 +27,7 @@
 #include "station/st_monitor.h"
 #include "station/st_netc.h"
 #include "station/st_osnma.h"
+#include "station/st_place.h"
 #include "station/st_reports.h"
 #include "station/st_settings.h"
 #include "station/st_shared.h"
@@ -694,10 +695,9 @@ static void arm_tick(st_hub_link *l)
     event_add(l->tick, &tv);
 }
 
-static bool hub_has(st_hub_link *l, const char *feature)
+static bool fonction_annoncee(const sj *s, const char *cle, const char *feature)
 {
-    const sj *s = res_body(l, "status");
-    const sj *f = s ? sj_get(s, "features") : nullptr;
+    const sj *f = s ? sj_get(s, cle) : nullptr;
     if (!f || f->kind != SJ_ARR) return false;
     for (size_t i = 0; i < f->a.n; i++) {
         const char *p;
@@ -705,6 +705,11 @@ static bool hub_has(st_hub_link *l, const char *feature)
         if (sj_as_str(f->a.v[i], &p, &n) && n == strlen(feature) && memcmp(p, feature, n) == 0) return true;
     }
     return false;
+}
+
+static bool hub_has(st_hub_link *l, const char *feature)
+{
+    return fonction_annoncee(res_body(l, "status"), "features", feature);
 }
 
 static bool source_generation(st_hub_link *l, int64_t *g)
@@ -1000,7 +1005,19 @@ static void finish_round(st_hub_link *l, st_call_error *e)
             l->state = st_hub_link_state(e);
             uint64_t d = secs * 1000u + ms; /* `as_millis() as i64` (repli) */
             int64_t retry_at = (int64_t)((uint64_t)now + d);
-            l->has_next_try = true;
+            /* Sans fenêtre QC, le statut et les conseils ne peuvent pas encore être lus.
+             * Conserver pour chaque route son délai de reprise, sans suspendre la télémétrie
+             * annoncée indépendamment dans /meta. */
+            bool sans_fenetre = l->job >= 0 && (!strcmp(CAD[l->job].name, "status") ||
+                                !strcmp(CAD[l->job].name, "stream_advice")) &&
+                                l->telemetry_on && e->has_http && e->http == 409 && e->code &&
+                                !strcmp(e->code, "no_observation") &&
+                                fonction_annoncee(res_body(l, "meta"), "station_features", "recording");
+            if (sans_fenetre) {
+                res_remove(l, CAD[l->job].name);
+                if (retry_at < now + 30000) retry_at = now + 30000;
+            }
+            l->has_next_try = !sans_fenetre;
             l->next_try_ms = retry_at;
             if (l->job >= 0) {
                 l->next_due[l->job] = retry_at;
@@ -1257,12 +1274,54 @@ static sj *host_info(void)
     return o;
 }
 
+/* Contrat 08. Une seule chaîne, jamais un message libre ni un chemin. Une erreur prime
+ * sur l'attente, puis sur l'écriture. À état égal, préférer le volume le plus rempli. */
+static sj *etat_enregistrement(st_hub_link *l)
+{
+    size_t n;
+    const st_pipeline_status *ps = st_shared_pipelines(l->shared, &n);
+    if (!ps || l->pidx >= n) return nullptr;
+    const st_pipeline_status *p = &ps[l->pidx];
+    const st_place *place = st_shared_place(l->shared);
+    enum rang { ARRET, ECRITURE, ATTENTE, PAUSE } priorite = ARRET;
+    static const char *const etats[] = {"off", "writing", "waiting", "paused"};
+    const char *motif = nullptr;
+    uint64_t libre = 0;
+    bool mesure = false;
+    for (size_t i = 0; i < p->n_outputs; i++) {
+        const st_output_status *o = &p->outputs[i];
+        if (!o->kind || (strcmp(o->kind, "file") && strcmp(o->kind, "rinex"))) continue;
+        if (!o->state) return nullptr;
+        if (!strcmp(o->state, "disabled")) continue;
+        enum rang rang = !strcmp(o->state, "error") ? PAUSE : !strcmp(o->state, "writing") ? ECRITURE : ATTENTE;
+        if (rang < priorite) continue;
+        const char *raison = nullptr;
+        if (rang == PAUSE) {
+            const char *e = o->last_error ? o->last_error : "";
+            raison = !strcmp(e, ST_PLACE_MOTIF_PLEIN) ? "space" : !strcmp(e, ST_PLACE_MOTIF_ABSENT) ? "missing" :
+                     !strcmp(e, ST_PLACE_MUET) ? "unresponsive" : "io";
+        }
+        uint64_t octets = 0;
+        bool lu = (!raison || !strcmp(raison, "space")) && st_place_libre(place, p->id, i, &octets) && octets <= INT64_MAX;
+        if (rang == priorite && (!lu || (mesure && octets >= libre))) continue;
+        priorite = rang;
+        motif = raison;
+        mesure = lu;
+        libre = octets;
+    }
+    sj *r = sj_obj();
+    if (r && sj_set(r, "state", sj_str(etats[priorite])) &&
+        (!motif || sj_set(r, "reason", sj_str(motif))) && (!mesure || sj_set(r, "free_bytes", sj_u64(libre)))) return r;
+    sj_free(r);
+    return nullptr;
+}
+
 /* `telemetry_body(shared, pidx, sample_id)`. */
 static sj *telemetry_body(st_hub_link *l, const char *sample)
 {
-    int64_t now = now_ms();
     size_t np;
     const st_pipeline_status *ps = st_shared_pipelines(l->shared, &np);
+    int64_t now = now_ms(), mono = st_mono_ms();
     const st_pipeline_status *p = l->pidx < np ? &ps[l->pidx] : nullptr;
     sj *receiver = nullptr, *net = nullptr;
     ge_ds mount = {0};
@@ -1313,10 +1372,14 @@ static sj *telemetry_body(st_hub_link *l, const char *sample)
             ge_ds_catn(&kind, "", 0);
             if (ge_ws_next(&it, &t)) ge_ds_sv(&kind, t);
         }
+        /* Une mise à l'heure modifie la date UTC, pas l'âge de la dernière trame. */
+        int64_t age = inp && inp->has_last_frame_ms
+                          ? st_horloge_duree_ms(inp->last_frame_ms, now, inp->has_last_frame_mono,
+                                               inp->last_frame_mono_ms, mono)
+                          : -1;
         receiver = sj_obj();
         if (receiver &&
-            !(sj_set(receiver, "last_byte_age_s",
-                     inp && inp->has_last_frame_ms ? sj_f64((double)(now - inp->last_frame_ms) / 1000.0) : sj_null()) &&
+            !(sj_set(receiver, "last_byte_age_s", age >= 0 ? sj_f64((double)age / 1000.0) : sj_null()) &&
               sj_set(receiver, "crc_errors", inp ? sj_u64(inp->crc_errors) : sj_null()) &&
               sj_set(receiver, "connections", inp ? sj_u64(inp->connections) : sj_null()) &&
               sj_set(receiver, "active_input", p->has_active_input ? sj_u64(p->active_input) : sj_null()) &&
@@ -1464,6 +1527,10 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
         char id[37], im[32];
         uuid4(id);
         sj *body = telemetry_body(l, id);
+        if (body && fonction_annoncee(res_body(l, "meta"), "station_features", "recording")) {
+            sj *etat = etat_enregistrement(l);
+            if (etat) (void)sj_set(body, "recording", etat);
+        }
         /* Résumé des agents (`agents::telemetry_summary`) quand le hub l'accepte ; rien avant
          * leur premier pas. */
         if (body && hub_has(l, "agents")) {
@@ -1483,6 +1550,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
             (void)sj_set(body, "osnma", st_osnma_view_json(in2 ? &in2->osnma : &none, &os, now_ms()));
         }
         const sj *st = res_body(l, "status");
+        if (!st && body && sj_get(body, "recording")) st = res_body(l, "generations");
         const sj *mp = st ? sj_get(st, "mountpoint") : nullptr;
         const char *p;
         size_t n;

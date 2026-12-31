@@ -20,6 +20,50 @@ static int simulated_time(clockid_t id, struct timespec *out)
 #undef clock_gettime
 #include "station/st_delays.h"
 
+static void verifier_age(st_mon_state *m, const st_pipeline_status *p, uint64_t mono_ms, float age, bool silence)
+{
+    const st_mon_host *host;
+    const st_mon_pipe *pipes;
+    const st_mon_alerts *active;
+    size_t np;
+    st_mon_tick(m, p, 1, 3700000, ".", (int64_t)mono_ms, mono_ms * 1000000, nullptr, 0);
+    st_mon_view(m, &host, &pipes, &np, &active);
+    bool muet = false;
+    for (size_t i = 0; i < active->n; i++)
+        if (strcmp(active->v[i].key, "input:base") == 0) muet = true;
+    assert(np == 1 && pipes[0].last_frame_age_s.has);
+    assert(muet == silence);
+    assert(pipes[0].last_frame_age_s.v == age);
+}
+
+static void secours_et_remise_a_l_heure(void)
+{
+    st_mon_state *m = st_mon_state_new();
+    assert(m);
+    st_input_status in[] = {
+        {.label = "principal", .state = "receiving", .has_last_frame_ms = true, .last_frame_ms = 3700000,
+         .has_last_frame_mono = true, .last_frame_mono_ms = 100000},
+        {.label = "secours", .state = "connecting"},
+    };
+    st_pipeline_status p = {.id = "base", .inputs = in, .n_inputs = 2, .has_active_input = true};
+    st_mon_tick(m, &p, 1, 3700000, ".", 3700000, 100000000000ULL, nullptr, 0);
+
+    /* L'heure recule d'une heure avant la relève. La dernière trame du principal
+     * paraît plus récente, mais elle a déjà 31 s à la fin du délai de démarrage. */
+    in[0].state = "silent";
+    in[1] = (st_input_status){.label = "secours", .state = "receiving", .has_last_frame_ms = true,
+                              .last_frame_ms = 130000, .has_last_frame_mono = true, .last_frame_mono_ms = 130000};
+    p.active_input = 1;
+    verifier_age(m, &p, 131000, 1, false);
+    verifier_age(m, &p, 161000, 31, true);
+
+    /* Sans horodatage monotone, garder la date murale la plus récente de la chaîne. */
+    in[0].has_last_frame_mono = in[1].has_last_frame_mono = false;
+    in[0].last_frame_ms = 170000;
+    verifier_age(m, &p, 171000, 1, false);
+    st_mon_state_free(m);
+}
+
 int main(void)
 {
     st_selector s;
@@ -54,6 +98,7 @@ int main(void)
         assert(raised==(j==2));
     }
     st_mon_state_free(monitor);
+    secours_et_remise_a_l_heure();
     st_log_clear(); /* journal en mémoire (global) rendu */
 
     st_station_rewrite rewrite = {.has_ecef = true, .ecef = {4e6, 1e6, 5e6}, .inject_every_s = 1};

@@ -13,6 +13,7 @@
 #include "station/st_backup.h"
 #include "station/st_diag.h"
 #include "station/st_pilier.h"
+#include "station/st_storage.h"
 #include "station/st_system.h"
 #include "../src/sd_diag_int.h"
 #include "../src/sd_util.h"
@@ -37,6 +38,71 @@ static void c_pilier(void)
     st_pilier_task_free(t);
     C_CHECK(st_pilier_window_of("1") == 10000 && st_pilier_window_of(nullptr) == 600000, "pilier : fenêtre");
     st_pilier_free(p);
+}
+
+static bool ecrire_fichier(const char *chemin, const char *texte)
+{
+    FILE *f = fopen(chemin, "w");
+    if (!f) return false;
+    bool ok = fputs(texte, f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+
+/* Sans la table des montages on ne peut pas conclure qu'un disque est à monter. */
+static void c_montages(void)
+{
+    char d[] = "/tmp/c-diag-montages-XXXXXX";
+    if (!mkdtemp(d)) {
+        C_CHECK(false, "montages : dossier temporaire");
+        return;
+    }
+    char bloc[128], disque[128], dev[128], taille[128], mi[128];
+    snprintf(bloc, sizeof bloc, "%s/block", d);
+    snprintf(disque, sizeof disque, "%s/block/sda", d);
+    snprintf(dev, sizeof dev, "%s/block/sda/dev", d);
+    snprintf(taille, sizeof taille, "%s/block/sda/size", d);
+    snprintf(mi, sizeof mi, "%s/mountinfo", d);
+    C_CHECK(sd_create_dir_all(disque) == 0 && ecrire_fichier(dev, "8:0\n") && ecrire_fichier(taille, "2048\n"),
+            "montages : faux disque");
+    static const struct {
+        const char *table;
+        bool disponible, non_monte;
+    } cas[] = {
+        {nullptr, false, false},
+        {"", false, false},
+        {"1 0 8:0 / / rw - ext4 /dev/sda rw\n", true, false},
+        {"1 0 0:42 / / rw - tmpfs tmpfs rw\n", true, true},
+    };
+    for (size_t i = 0; i < sizeof cas / sizeof cas[0]; i++) {
+        if (cas[i].table) C_CHECK(ecrire_fichier(mi, cas[i].table), "montages : écriture de mountinfo");
+        sj *inv = st_storage_collect(d, mi, d, nullptr, 0);
+        bool disponible;
+        C_CHECK(sj_as_bool(sj_get(inv, "available"), &disponible) && disponible == cas[i].disponible,
+                "montages : disponibilité de l'inventaire");
+        if (!cas[i].disponible) {
+            const char *raison;
+            size_t n;
+            C_CHECK(sj_as_str(sj_get(inv, "reason"), &raison, &n) && !strcmp(raison, "inventory_unavailable"),
+                    "montages : raison de l'indisponibilité");
+        }
+        st_dg_check *checks = nullptr;
+        sj *disques = nullptr;
+        size_t nc = 0;
+        C_CHECK(st_dg_storage_checks(inv, nullptr, 0, nullptr, 0, nullptr, 0, d, nullptr, 0, &checks, &nc, &disques),
+                "montages : diagnostic");
+        bool alerte = false;
+        for (size_t j = 0; j < nc; j++) alerte |= !strcmp(checks[j].key, "disk_unmounted");
+        C_CHECK(alerte == cas[i].non_monte, "montages : alerte seulement si le disque est réellement non monté");
+        st_dg_checks_free(checks, nc);
+        sj_free(disques);
+        sj_free(inv);
+    }
+    unlink(mi);
+    unlink(taille);
+    unlink(dev);
+    rmdir(disque);
+    rmdir(bloc);
+    rmdir(d);
 }
 
 static void c_system(void)
@@ -215,9 +281,47 @@ static bool pas(st_dg_track *t, bool mono_connue, int64_t mur, int64_t mono, int
     return mono_connue ? st_dg_track_observe_mono(t, &p, mur, mono) : st_dg_track_observe(t, &p, mur);
 }
 
+static bool c_age_recepteur(int64_t saut, int64_t age, bool mono_pas, bool mono_trame,
+                            const char *niveau, const char *texte)
+{
+    const int64_t mur = 1797600000000, mono = 100000;
+    st_input_status in = {.label = "tcp://127.0.0.1:1", .state = "receiving", .bytes = 100, .frames = 2,
+                          .has_last_frame_ms = true, .last_frame_ms = mur - age,
+                          .has_last_frame_mono = mono_trame, .last_frame_mono_ms = mono - age};
+    st_pipeline_status p = {.id = "toit", .has_active_input = true, .inputs = &in, .n_inputs = 1};
+    st_dg_track *t = st_dg_track_new();
+    st_dg_check *c = nullptr;
+    size_t n = 0;
+    bool ok = t && (mono_pas ? st_dg_track_observe_mono(t, &p, mur + saut, mono)
+                             : st_dg_track_observe(t, &p, mur + saut)) &&
+              st_dg_rx_evaluate(&p, t, mur + saut, nullptr, nullptr, nullptr, 0, nullptr, 0, &c, &n) &&
+              n && !strcmp(c[0].key, "donnees") && !strcmp(c[0].level, niveau) && strstr(c[0].detail, texte);
+    st_dg_checks_free(c, n);
+    st_dg_track_free(t);
+    return ok;
+}
+
 static void c_saut_horloge(void)
 {
     const int64_t W = 1797600000000, M = 100000, J = 4140000;
+    C_CHECK(c_age_recepteur(J, 500, true, true, "ok", "il y a 0 s"), "heure avancée, flux continu");
+    C_CHECK(c_age_recepteur(-J, 1250, true, true, "ok", "il y a 1 s"), "heure reculée, âge positif");
+    C_CHECK(c_age_recepteur(J, 30999, true, true, "ok", "il y a 30 s"), "seuil de silence strict");
+    C_CHECK(c_age_recepteur(-J, 31000, true, true, "critical", "muet depuis 31 s"), "vrai silence malgré le recul");
+    C_CHECK(c_age_recepteur(-J, -1500, true, true, "ok", "il y a 0 s"), "trame reçue pendant le bilan");
+    C_CHECK(c_age_recepteur(J, 500, false, true, "critical", "muet depuis 4140 s"), "pas sans horloge monotone");
+    C_CHECK(c_age_recepteur(J, 500, true, false, "critical", "muet depuis 4140 s"), "trame sans horloge monotone");
+    st_input_status in = {.has_last_frame_ms = true, .last_frame_ms = W - 1250,
+                          .has_last_frame_mono = true, .last_frame_mono_ms = M - 1250};
+    C_CHECK(sd_age_trame_ms(&in, W - J, M) == 1250 && sd_age_trame_ms(&in, W + J, M) == 1250,
+            "agents : âge en millisecondes conservé dans les deux sens");
+    int64_t dernier = M;
+    C_CHECK(!sd_bilan_du(M + 29999, false, &dernier) && dernier == M &&
+                sd_bilan_du(M + 30000, false, &dernier) && dernier == M + 30000,
+            "bilan périodique après 30 s monotones");
+    C_CHECK(sd_bilan_du(M + 31000, true, &dernier) && !sd_bilan_du(M + 60000, false, &dernier) &&
+                sd_bilan_du(M + 61000, false, &dernier),
+            "bilan demandé tout de suite puis reprise de la cadence");
     const char *txt = "";
     for (int mono = 0; mono < 2; mono++) {
         /* Flux continu (une trame par seconde) ; l'heure saute entre la dernière trame et le pas. */
@@ -315,6 +419,7 @@ void run_c_specific(void)
     c_bk_purge();
     c_backup_now();
     c_pilier();
+    c_montages();
     c_system();
     c_agents_ecarts();
     c_agents_place();

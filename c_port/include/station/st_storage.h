@@ -20,7 +20,7 @@ typedef struct {
     const char *path;
 } st_storage_path;
 
-/* `collect(sys, mounts, root, important)`. */
+/* `mounts` est au format /proc/self/mountinfo. Table illisible ou vide : inventaire indisponible. */
 [[nodiscard]] sj *st_storage_collect(const char *sys, const char *mounts, const char *root,
                                      const st_storage_path *important, size_t n);
 /* `smart_health(bytes, code)`. */

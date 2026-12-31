@@ -9,6 +9,12 @@
 
 #include "station/st_diag.h"
 
+/* Âge partagé entre le suivi, la ligne « Données reçues » et les agents.
+ * INT64_MIN pour mono conserve le calcul mural des relevés sans horloge monotone. */
+int64_t sd_age_trame_ms(const st_input_status *inp, int64_t now, int64_t mono);
+/* Avance l'échéance seulement si le bilan est lancé. Les deux dates sont monotones. */
+[[nodiscard]] bool sd_bilan_du(int64_t mono, bool force, int64_t *dernier_mono);
+
 /* `format!` restreint : %s (chaîne), %S (pointeur, longueur), %I (long long), %U (unsigned long
  * long), %.Nf et %+.Nf (flottant comme Rust `{:.N}`, `{:+.N}`), %%. nullptr si mémoire. */
 char *sd_fmt(const char *f, ...);

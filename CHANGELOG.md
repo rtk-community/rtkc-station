@@ -3,8 +3,10 @@
 
 ## À venir
 
+- Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
+- À l’import d’un fichier de position RTKLIB, des mesures proches de part et d’autre du méridien de 180° donnent maintenant une position près de ce méridien. La moyenne pouvait auparavant placer la base près de Greenwich. La Station refuse une série trop dispersée pour en déduire une longitude sans ambiguïté.
 - Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub. La Station respecte le « Niveau envoyé » que vous avez réglé : un message d’information, le cas ordinaire au hub, s’affiche toujours sur la page, mais ne part que si vous avez choisi « Tout ».
 - Après une coupure, la Station indique quelle liaison est interrompue et conseille de vérifier le réseau et le serveur. Elle distingue cette coupure de la première connexion.
 - Un message moins grave ne remplace plus un message plus grave qui attend d’être envoyé.
@@ -27,6 +29,7 @@
 - Si `station.toml` est refusé au démarrage, la Station continue de diffuser avec sa dernière configuration bonne. La page indique la ligne en cause et permet de remettre une copie. Si le fichier refusé donne une autre position ou une autre antenne, le récepteur concerné passe en quarantaine : aucune correction ne sort, une alerte critique part et la page montre les deux positions. Il reprend quand le fichier est accepté, ou quand vous confirmez l’ancienne position. Sans copie utilisable, elle s’ouvre seule pour réparer, et reste sur la machine si ses réglages ne peuvent pas être lus. Si le port de la page est déjà pris, la page s’ouvre sur un port voisin et la diffusion continue. Un deuxième programme lancé avec le même fichier de réglages s’arrête en le disant. Une horloge en retard après une coupure de courant ne fait plus refuser une configuration déjà acceptée.
 - Accueil. Quand la position mesurée s’écarte peu à peu de la position déclarée, la page passe à l’orange et donne l’écart ; après un déplacement brusque de l’antenne, elle passe au rouge. La diffusion continue dans les deux cas. La cloche compte ces écarts et les réglages refusés.
 - Après la mise à jour, une Station qui a un mot de passe choisi le demande aussi sur le réseau local tant que vous n’avez pas réglé cette option vous-même dans Système → Machine. Votre choix est gardé aux mises à jour suivantes. Une 1.0.0-rc.1 ou 1.0.0-rc.2 sans mot de passe choisi devient libre en local, comme une Station neuve : choisissez-en un dans Système → Machine. Une bande le rappelle sur toutes les pages tant qu’aucun mot de passe n’est choisi.
+- Dans Flux → Disponibilité, les dates du calendrier suivent les journées UTC mesurées, même à l’ouest de Greenwich. Chaque case précise le jour, la disponibilité, le nombre et la durée des coupures quand ces valeurs sont connues. La liste garde les heures locales.
 - L’aperçu d’un fichier de réglages dit à quel hub il donne le droit d’installer des mises à jour, pour quoi et avec quelle clé. Ce droit reste coupé tant que vous ne le cochez pas ; pour remplacer un boîtier par sa propre sauvegarde, il suffit de le cocher.
 - Le courriel « mot de passe oublié » et la protection des adresses d’envoi sont améliorés ; la mise à jour est conseillée. Le courriel donne aussi la fin de l’adresse, pour l’ajouter à votre adresse habituelle quand la page s’ouvre par un autre nom ou en conteneur.
 - Dès qu’un mot de passe existe, tout changement demande une connexion, même sur le réseau local : réglages, sorties, enregistrements, effacement, relance, extinction, mises à jour et liaison à un hub. L’accès local libre sert à regarder. Quand la connexion manque ou se termine, la page ouvre la fenêtre du mot de passe, garde ce qui est saisi, puis reprend l’action. La liste des appareils connectés et leur déconnexion sont réservées à un appareil connecté.
@@ -52,6 +55,8 @@
 - Dans État → Liaisons, une sortie qui attend le récepteur, ou que le caster refuse, le dit en français ou en anglais. La page affichait un nom interne, par exemple « waiting_data ».
 - Le programme gardait en double deux tables utilisées pour les noms de domaine avec accents. Il n’en garde plus qu’un exemplaire. La construction s’arrête si les deux exemplaires d’origine deviennent différents.
 - Les pages, les scripts et les polices de l’interface sont enregistrés compressés dans le programme, qui prend ainsi moins de place. Un fichier utilisé à deux endroits n’y est gardé qu’une fois. Un navigateur qui ne sait pas lire la forme compressée reçoit le fichier d’origine.
+- Si le récepteur principal cesse de transmettre pendant que la Station attend la fin des mesures du secours, la Station reste sur le secours tant qu’il fonctionne.
+- Le journal et l’API de disponibilité par chaîne comptent toutes les coupures de réception mesurées, même après la centième. La carte et la liste dans Vigie ainsi que la recherche de la coupure la plus longue s’appuient sur les détails conservés, au plus cent par période de fonctionnement et par jour. Les anciens journaux gardent les nombres enregistrés.
 - Quand un récepteur se fige pendant une époque déjà commencée (les mesures d’un même instant), la Station finit cette époque avant de passer au secours, même si un complément d’un autre récepteur est actif ou si c’est le secours qui revient au milieu de l’époque. Elle attend environ trois secondes au plus. Au retour, la dernière époque du secours est finie de la même façon. Pendant le délai de retour, elle reste sur un secours à jour au lieu de passer par un secours en retard.
 - Quand rien n’est déclaré pour la base (ni position, ni identifiant, ni antenne), deux récepteurs d’une même chaîne n’envoient plus leurs mesures sous le même identifiant de station. Le premier récepteur entendu après le démarrage prend son numéro habituel : celui qu’il annonce pour le principal, ce numéro plus un pour le premier secours. L’autre prend le numéro suivant si le sien est déjà pris. Réglez `station_id` pour que le principal ait toujours le même numéro.
 - À la bascule, la première époque du nouveau récepteur est transmise quand la Station a vu ce récepteur finir la précédente. Elle était perdue jusqu’ici. Elle le reste juste après une reconnexion, avec les anciens messages 1004 et 1012, et quand elle est prise en cours de route.
@@ -66,10 +71,10 @@
 - Quand un récepteur répète une ancienne mesure sans s’arrêter, la Station passe sur le secours et y reste jusqu’à une vraie reprise. Le retour demande au moins trois époques nouvelles, puis le délai de secours habituel sans coupure. Avec deux récepteurs de secours, la Station ne passe plus sans fin de l’un à l’autre quand le premier envoie peu d’époques, par exemple une toutes les sept secondes. L’écart entre deux époques doit rester plus court que le délai de secours (`failover_after_s`, dix secondes d’origine).
 - Un filtre qui retire les derniers messages MSM ne laisse plus l’époque ouverte pour le rover. La Station marque la dernière trame gardée comme fin d’époque, y compris sur une liaison lente. Elle attend une demi-seconde au plus.
 - Une nouvelle connexion à un caster reçoit d’abord la position et la description de l’antenne, puis les mesures. Une position plus ancienne ne repart jamais après une plus récente.
+- Diffusion NTRIP. Si la première trame reste bloquée et que le récepteur ne produit plus rien, la Station contrôle son âge dès le premier envoi, sans attendre la trame suivante.
 - Pendant un secours, le décalage d’antenne appliqué est celui de la base qui a mesuré. La Station le signale dans son journal si cette base ne déclare pas sa position ou son antenne.
 - Un caster qui répond par sa liste de flux au lieu d’accepter l’envoi est signalé comme un refus.
 - Pour les essais, un programme compare un rover à un point connu et un autre simule 30 jours de fonctionnement. Ils ne sont pas installés avec la Station.
-
 - Après le clic « Régler le récepteur », la Station écoute chaque vitesse avant toute commande. Un récepteur qui envoie déjà ses mesures garde ses réglages et la vitesse trouvée est enregistrée. Avant, l’Accueil répondait « Aucun réglage nécessaire » et la chaîne restait muette.
 - Quand le port d’une chaîne est absent, l’Accueil propose aussi le récepteur de remplacement branché sur un adaptateur série à une autre vitesse. Il était ignoré jusqu’ici.
 - Le numéro de série et le mode d’un récepteur Unicore sont lus même si une trame binaire précède la réponse. L’enregistrement proposé après une interruption n’est plus refusé à tort.
@@ -83,31 +88,18 @@
 - L’Accueil attend la clôture du fichier de 24 h pour le déclarer prêt et tient compte des sorties configurées. La confirmation OSNMA reste visible. Une nouvelle modification efface la confirmation précédente.
 - On peut retirer séparément Telegram et le compte SMTP. La préférence d’accès local fonctionne aussi avec le chemin relatif `station.toml`. Une connexion depuis le sous-réseau d’un tunnel nécessite une identification même si elle vise l’adresse locale de la Station.
 - Les essais d’installation vérifient le premier démarrage de l’image. Les bancs de comparaison suivent les évolutions de l’aide, de la maintenance et de la Vigie, et libèrent les ports simulés avant détection.
-
 - L’Accueil suit la journée RINEX en cours et distingue une position manquante ou approximative, un envoi coupé et un récepteur à régler. Le service reprend la lecture après le réglage, même si la page est fermée, et garde la trace des réglages qui restent à enregistrer.
-
 - Sur une Station neuve, la lecture et les réglages courants sont libres sur le réseau local jusqu’au choix d’un mot de passe ; ensuite, seule la lecture le reste. « Demander un mot de passe aussi sur le réseau local » réserve aux personnes connectées la lecture comme les changements ; seuls la page de connexion, `/health` et un état minimal restent ouverts. Pour une Station mise à jour, voir plus haut « Après la mise à jour ».
-
 - Sur l’Accueil, régler après un clic un récepteur sans mesures, vérifier ses observations avant l’enregistrement et nommer le récepteur arrêté quand les autres diffusent.
-
 - Dans Réglages, coller un rapport de calcul, confirmer l’identifiant de station, essayer un caster sur demande et saisir la clé publique des mises à jour. L’ancien assistant est retiré et son adresse mène à l’Accueil.
-
 - Sur une Station sans chaîne et en détection automatique, écoute en lecture seule du premier récepteur, choix si plusieurs conviennent et enregistrement local en RINEX 3.04. L’Accueil propose les jours UTC terminés qui ont au moins 95 % des époques attendues.
-
 - La Station ouvre l’Accueil complet dès le premier démarrage, même sans récepteur. L’accès direct sur le réseau local est libre par défaut et la protection par mot de passe se règle dans Système. La lecture protégée et l’accès à distance restent contrôlés.
-
 - Vigie ouvre les détails visés par les raccourcis et affiche tous les sous-onglets sur téléphone.
-
 - Vigie. Le même affichage s’étend aux pages de détail, à la connexion et à la mise en route. La page Machine rassemble les réglages et le diagnostic matériel.
-
 - Vigie garde les volets ouverts après une coupure et distingue les messages des alertes. Les confirmations de position indiquent les directions en toutes lettres.
-
 - Vigie. Les pages Accueil, Récepteur, Appairage et Mises à jour regroupent les détails dans des volets. La version installée et les composants sont accessibles avec les mises à jour.
-
 - La lecture des rapports refuse les angles ambigus et demande les hauteurs incertaines. Une copie de mise à jour interrompue peut aussi reprendre depuis le hub.
-
 - Rapports de position, avertissements et mises à jour. La Station reconnaît les directions écrites en toutes lettres, évite les alertes en double, reprend une installation interrompue et prévient dès le démarrage si deux récepteurs utilisent le même port.
-
 - Mises à jour. La Station peut chercher chaque jour les versions publiées et vérifier leur manifeste signé. L’installation depuis GitHub demande une confirmation.
 - Accueil. La Station signale les quarantaines, les écarts de position et les messages du hub. Elle vérifie les mesures et empêche de répéter une correction déjà envoyée.
 - Sauvegardes. Système › Sauvegardes a deux nouveaux boutons. « Télécharger mes réglages » donne un seul fichier avec toute la base, mots de passe compris (en clair, la page le dit) ou sans ; le fichier sans mots de passe contient encore la position et l'adresse de courriel des alertes, et la page le dit aussi. « Choisir mon fichier » restaure ce fichier ou un `settings.conf` de RTKBase : la Station le reconnaît, montre ce qu'elle reprend, ce qu'il reste à compléter et ce qu'elle ne reprend pas, et n'écrit rien avant « Restaurer et envoyer » ou « Restaurer sans envoyer ». Une Station neuve le propose dès le premier écran (« J'ai déjà un fichier de réglages »). Un mot de passe du boîtier n'est repris que pour le même destinataire ; un champ laissé vide arrête cet envoi seulement ; une coupure de courant laisse les anciens réglages ou les nouveaux, jamais un mélange. Le mot de passe de la page et la clé des mises à jour du boîtier restent. « Réglages en fichier » quitte Réglages › Avancé, et les routes `/api/vigie/settings/export` et `/import` sont retirées ; les fichiers qu'elles ont faits sont toujours acceptés. Essayé sur PC avec de faux casters et un faux récepteur, pas sur un vrai boîtier.

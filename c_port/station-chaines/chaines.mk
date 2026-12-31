@@ -175,10 +175,15 @@ essai-place: station-chaines $(BUILD)/faux_recepteur
 
 # Réserve du disque (propre au C), sur un petit disque en mémoire. Jouée par la CI avec test-station-chaines, et sous
 # ASan avec asan-station-chaines.
-essai-reserve: station-chaines $(BUILD)/faux_recepteur
+essai-reserve: station-chaines $(BUILD)/faux_recepteur essai-hub-reserve
 	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/reserve.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
+
+.PHONY: essai-hub-reserve
+essai-hub-reserve: $(BUILD)/rtkc-station $(BUILD)/faux_recepteur
+	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I station/controle/contrat-hub.py "$(BUILD)/rtkc-station" "" --reserve "$(BUILD)/faux_recepteur"
 
 normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
 	@set -e; for cc in $(NORMES_CC); do \
