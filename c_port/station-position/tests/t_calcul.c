@@ -515,6 +515,11 @@ static void t_pannes(void)
         VERIFIE(executer(ST_CALC_MEMOIRE, ligne) == ST_SORTIE_LIMITE);
     }
     panne = 0;
+    /* Un ancien résultat qui ne se retire pas n'est pas un « dossier absent » : le dossier est là. */
+    (void)unlink(ch("resultat.json"));
+    VERIFIE(mkdir(ch("resultat.json"), 0700) == 0);
+    VERIFIE(executer(ST_CALC_MEMOIRE, ligne) == ST_SORTIE_PANNE);
+    VERIFIE(rmdir(ch("resultat.json")) == 0);
     VERIFIE(mkdir(ch("prepare"), 0700) == 0);
     pj_ecrire(g_dir, "prepare/ancien", "x", 1);
     VERIFIE(symlink("../mesures.rnx", ch("prepare/lien")) == 0);
