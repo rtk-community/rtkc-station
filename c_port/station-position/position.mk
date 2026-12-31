@@ -157,6 +157,8 @@ valgrind-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD)/vg OPT="-O1 -g" $(SPBUILD)/vg/rtkc-station
 	SERVICE_LANCEUR="valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect \
 		--child-silent-after-fork=yes --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp" $(call SPSERVICE,$(SPBUILD)/vg)
+	ENVOI_LANCEUR="valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+		--suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp" $(call SPENVOI,$(SPBUILD)/vg)
 	ST_ESSAI_VALGRIND=1 $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque valgrind -q --error-exitcode=99 --leak-check=full \
 		--show-leak-kinds=all --errors-for-leak-kinds=all --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 		$(SPBUILD)/vg/test_station_produits

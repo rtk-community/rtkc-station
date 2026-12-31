@@ -89,7 +89,7 @@ def corps(kind="applied", ident="calc-1", **k):
 
 class Station:
     def __init__(self, prog, d, url, jeton="st1.aaaa.bbbb"):
-        self.a = [prog, d, url, jeton]
+        self.a = os.environ.get("ENVOI_LANCEUR", "").split() + [prog, d, url, jeton]
         self.lancer()
 
     def lancer(self):
