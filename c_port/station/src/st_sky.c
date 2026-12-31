@@ -4,6 +4,7 @@
 #include "station/st_sky.h"
 
 #include <math.h>
+#include <stdckdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,6 @@
 #include "gnss_codec/gc_frame.h"
 #include "gnss_codec/gc_geo.h"
 #include "gnss_codec/gc_msm.h"
-#include "gnss_codec/gc_rs.h"
 #include "gnss_codec/gc_sat.h"
 #include "gnss_codec/gc_station.h"
 #include "gnss_engine/ge_spp.h"
@@ -226,8 +226,8 @@ bool st_sky_view(st_sky *s, int64_t now_ms, const st_sat_view **out, size_t *n)
     size_t k = 0;
     for (size_t i = 0; i < s->n_sats; i++) {
         int64_t d;
-        d = gc_wrap_sub(now_ms, s->sats[i].t); /* repli (version optimisée) */
-        bool keep = d < ST_SKY_KEEP_MS;
+        /* Après un recul de l’horloge, les mesures datées du futur ne sont plus fiables. */
+        bool keep = !ckd_sub(&d, now_ms, s->sats[i].t) && d >= 0 && d < ST_SKY_KEEP_MS;
         if (keep)
             s->sats[k++] = s->sats[i];
         else
