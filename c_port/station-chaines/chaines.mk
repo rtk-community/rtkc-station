@@ -93,6 +93,16 @@ $(SCCORPUS): oracle-station-chaines
 
 corpus-station-chaines: $(SCCORPUS)
 
+# Comparer les lignes entières, version du champ Server comprise. Le binaire
+# distribué continue de porter station/VERSION. Le gel historique reste distinct.
+# Version annoncée par la référence : celle de son manifeste.
+ST_VERSION_ORACLE ?= $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' ../oracle/Cargo.toml | head -n 1)
+.PHONY: test-parite-chaines
+test-parite-chaines: corpus-station-chaines
+	@test -n "$(ST_VERSION_ORACLE)" || { echo "Version de référence absente"; exit 1; }
+	$(MAKE) -s BUILD=$(SCBUILD)/parite ST_VERSION=$(ST_VERSION_ORACLE) $(SCBUILD)/parite/test_station_chaines
+	$(STRUN) $(SCBUILD)/parite/test_station_chaines -q $(SCCORPUS)
+
 # Jeux du banc : produits par l'oracle s'ils manquent (dossier ST_JEUX, comme le banc).
 ST_JEUX ?= /tmp/essai-0/sc-jeux
 export ST_JEUX
@@ -107,6 +117,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-compteurs-caster
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
+	$(MAKE) -s test-parite-chaines
 	$(MAKE) -s banc-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-routage-rtcm
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base

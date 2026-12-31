@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Essais : le caster local est comparé ligne à ligne à la référence, champ de version compris, à version égale.
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
