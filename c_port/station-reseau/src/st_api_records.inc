@@ -402,6 +402,7 @@ static void records_list(ctx_t *c, st_resp *out)
     if (!j) return;
     char *val = query_get(c->r->query, "campaign");
     j->campagne = val && !strcmp(val, "1");
+    j->controle = j->campagne; /* la prévision lit les journaux en mémoire : une à la fois */
     free(val);
 }
 

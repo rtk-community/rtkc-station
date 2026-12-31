@@ -461,6 +461,8 @@ static int servir(const char *path, int garde)
     st_etats_task_free(etats_task);
     /* Un disque d'enregistrement ne répond plus : son fil est encore là, et se sert de tout ce qui suit. Tout ce qui devait
      * s'écrire ailleurs l'est déjà, et les connexions sont fermées. */
+    /* Laisser d’abord finir les lectures de disque demandées par les pages : elles lisent l’état des chaînes. */
+    (void)st_api_bloquee(api);
     const bool chaines_finies = st_chaines_free(chaines);
     /* Une sauvegarde qui avance se finit. */
     for (int k = 0; k < 300 && st_bg_actifs(); k++) {
