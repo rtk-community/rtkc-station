@@ -3190,6 +3190,7 @@ static void records_push_retry(ctx_t *c, st_resp *out);
 static void flux_compteurs(ctx_t *c, st_resp *out);
 static void flux_coupures(ctx_t *c, st_resp *out);
 /* Groupe reglages (pages Vigie « Réglages »), st_api_vigie.inc. */
+static void profiles(ctx_t *c, st_resp *out);
 static void reglages_many(ctx_t *c, st_resp *out);
 static void restauration_get(ctx_t *c, st_resp *out);
 static void restauration_export(ctx_t *c, st_resp *out);
@@ -3293,6 +3294,7 @@ static const route_t ROUTES[] = {
     /* Groupe reglages. */
     {"/api/vigie/place/carte", nullptr, vigie_place_carte, nullptr, "POST"},
     {"/api/vigie/settings/apply", nullptr, reglages_many, nullptr, "POST"},
+    {"/api/vigie/profils", profiles, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/restauration", restauration_get, nullptr, nullptr, "GET,HEAD"},
     {"/api/vigie/restauration/export", nullptr, restauration_export, nullptr, "POST"},
     {"/api/vigie/restauration/apercu", nullptr, restauration_apercu, nullptr, "POST"},

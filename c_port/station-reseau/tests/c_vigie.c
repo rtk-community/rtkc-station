@@ -1667,6 +1667,26 @@ static void c_vigie_purge_envois(void)
     free(d);
 }
 
+#include "../src/st_profiles.h"
+
+static void c_profiles(void)
+{
+    const char *json = "{\"pipeline\":[{\"output\":[{\"kind\":\"file\"},{\"kind\":\"ntrip\","
+                       "\"host\":\"adresse-masquee\",\"msm\":\"msm4_1hz\",\"rover_check\":true},"
+                       "{\"kind\":\"ntrip_caster\"}]}]}";
+    sj *cfg = sj_parse(json, strlen(json));
+    ge_ds d = {0};
+    profile_cards(&d, cfg);
+    C_CHECK(d.s && strstr(d.s, "sortie 2") && !strstr(d.s, "sortie 1") && !strstr(d.s, "adresse-masquee"),
+            "profils : rangs réels, aucune adresse");
+    C_CHECK(d.s && strstr(d.s, "MSM4 à 1 Hz au plus · valeur active") && strstr(d.s, "rover_check = false"),
+            "profils : envoi déjà configuré");
+    C_CHECK(d.s && strstr(d.s, "Flux original · valeur active") && strstr(d.s, "auto_description = true"),
+            "profils : choix par défaut du caster local");
+    ge_ds_free(&d);
+    sj_free(cfg);
+}
+
 /* Lignes de disponibilité aux valeurs extrêmes (fichier abîmé) : ignorées, aucun débordement
  * (essai lancé aussi sous UBSan). */
 static void c_vigie_dispo_bornes(void)
@@ -2907,6 +2927,7 @@ void run_c_vigie(void)
     c_vigie_dispo();
     c_vigie_continuite();
     c_vigie_dispo_bornes();
+    c_profiles();
     c_vigie_hub();
     c_histo_fichiers();
     c_vigie_reglages();
