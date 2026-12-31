@@ -19,7 +19,7 @@ SPBUILD    ?= $(ST16BUILD)/position
 SPCALCUL   := station-position/src/sp_calcul.c
 # Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
 # PRIDE, les téléchargements et le jugement.
-SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c station-position/src/sp_extrait.c
+SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c station-position/src/sp_extrait.c station-position/src/sp_envoi.c
 SPSRCS     := $(filter-out $(SPCALCUL) $(SPSVC),$(wildcard station-position/src/*.c))
 SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))
@@ -87,7 +87,12 @@ SPTSVC     := $(BUILD)/service-essai
 $(SPTSVC): $(BUILD)/sptobj/service_essai.o $(SRLIB) $(SRBIN_LIBS) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
 
-station-position: $(SPTSVC) $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
+# L'envoi au hub mené pas à pas, face à un faux hub.
+SPTENVOI   := $(BUILD)/envoi-essai
+$(SPTENVOI): $(BUILD)/sptobj/envoi_essai.o $(SRLIB) $(SRBIN_LIBS) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+
+station-position: $(SPTENVOI) $(SPTSVC) $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
 
 # $(call SPESSAIS,dossier[,lanceur]) : les deux programmes d'essai.
 SPREF    := station-position/tests/ref/journee.json
@@ -96,10 +101,14 @@ SPESSAIS = $(SPLANCE) $(SPBUILD)/disque $(2) $(1)/test_station_position && \
 
 # $(call SPSERVICE,dossier) : le service, de l'attente au contrôle par PRIDE (127.0.0.1 seulement).
 SPSERVICE = $(SPSANSRES) python3 -I station-position/banc/service.py $(1)/service-essai $(1)/rtkc-station
+# $(call SPENVOI,dossier[,lanceur])
+SPENVOI = $(SPSANSRES) python3 -I station-position/banc/envoi.py $(1)/envoi-essai
 
 test-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD) station-position $(SPBUILD)/rtkc-station
 	$(call SPSERVICE,$(SPBUILD))
+	# Envoi au hub : contrat 24, faux hub.
+	$(call SPENVOI,$(SPBUILD))
 	# Extrait à 30 s : mêmes époques et même position qu'un fichier à 30 s.
 	python3 -I station-position/banc/extrait.py $(SPBUILD)/rtkc-station $(SPBUILD)/leve-seul
 	# Appliquer : la Station publiée le refuse ; la même, construite comme après l'épreuve, l'écrit et la remet.
@@ -119,6 +128,7 @@ normes-station-position:
 	  $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_suivi; \
 	  $(MAKE) -s CC=$$cc BUILD=$(SPBUILD)/normes-$$cc $(SPBUILD)/normes-$$cc/rtkc-station; \
 	  $(call SPSERVICE,$(SPBUILD)/normes-$$cc); \
+	  $(call SPENVOI,$(SPBUILD)/normes-$$cc); \
 	  $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_produits; \
 	done
 
@@ -129,7 +139,7 @@ asan-station-position:
 	$(STRUN) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_suivi
 	$(MAKE) -s BUILD=$(SPBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
 		LDFLAGS="-fsanitize=address,undefined" $(SPBUILD)/asan/rtkc-station
-	export $(STRUN); $(call SPSERVICE,$(SPBUILD)/asan)
+	export $(STRUN); $(call SPSERVICE,$(SPBUILD)/asan); $(call SPENVOI,$(SPBUILD)/asan)
 	$(STRUN) $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_produits
 
 valgrind-station-position:

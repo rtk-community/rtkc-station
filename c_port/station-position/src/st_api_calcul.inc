@@ -56,6 +56,7 @@ static bool calcul_dossier_rinex(void *ctx, const char *pipeline, ge_ds *dir)
 }
 
 static const char *calcul_indisponible(const st_api *a);
+static sj *calcul_texte_ou_nul(const char *s);
 static const st_pipeline *calcul_chaine(const st_api *a, const char *id);
 static bool calcul_en_service(const st_pipeline *p, st_svc_position *pos);
 static const char *calcul_refus_chaine(const st_pipeline *p);
@@ -112,6 +113,89 @@ static bool calcul_place(void *ctx, const char *pipeline, uint64_t octets)
     return !place || !o || st_place_peut(place, pipeline, (size_t)(o - p->outputs), octets);
 }
 
+/* ---- Envoi au hub (contrat 24) : seulement dans une version dont le calcul a réussi son épreuve ----------- */
+static st_hub_client *calcul_client(void *ctx, const char *pipeline)
+{
+    const st_api *a = ctx;
+    const st_hub_config *h = hub_of(a->cfg, pipeline);
+    if (!h) return nullptr;
+    ge_ds err = {0};
+    st_hub_client *c = st_hub_client_from_config(a->base, h, a->dir, &err);
+    ge_ds_free(&err);
+    return c;
+}
+
+/* Les champs que le calcul ne connaît pas. `diffusee` : écart à la position diffusée, ou nul. `jours` : la
+ * surveillance, journées gardées ; 0 : position appliquée. */
+static void calcul_deposer(st_api *a, const char *pipeline, sj *c, const char *applique_le, sj *diffusee, unsigned jours)
+{
+    sj *serie = jours ? sj_obj() : sj_null();
+    bool ok = c && serie && diffusee && (!jours || (sj_set(serie, "days", sj_u64(jours)) && sj_set(serie, "state", sj_str("not_enough")))) &&
+              sj_set(c, "kind", sj_str(applique_le ? "applied" : "monitoring")) &&
+              sj_set(c, "applied_at_utc", calcul_texte_ou_nul(applique_le));
+    if (ok) ok = sj_set(c, "from_broadcast", diffusee), diffusee = nullptr;
+    if (ok) ok = sj_set(c, "series", serie), serie = nullptr;
+    ok = ok && sj_set(c, "software_version", sj_str(ST_VERSION));
+    sj_free(diffusee);
+    sj_free(serie);
+    if (ok)
+        (void)st_envoi_deposer(a->envoi, pipeline, c);
+    else
+        sj_free(c);
+}
+
+/* Écart d'une position (ITRF2020 hors d'Europe, ETRF2000 en Europe) à la position diffusée de la chaîne. */
+static bool calcul_ecart(const st_pipeline *p, const double itrf[3], const double *etrf, double *plat, double *haut)
+{
+    st_svc_position service;
+    if (!p || !calcul_en_service(p, &service)) return false;
+    bool europe = !strncmp(service.repere, "ETRF", 4) || !strncmp(service.repere, "ETRS", 4) || !strncmp(service.repere, "RGF93", 5);
+    const double *x = europe ? etrf : itrf;
+    if (!x) return false;
+    double e, n;
+    gc_enu_delta((gc_ecef){service.ecef_m[0], service.ecef_m[1], service.ecef_m[2]}, (gc_ecef){x[0], x[1], x[2]}, &e, &n, haut);
+    *plat = hypot(e, n);
+    return true;
+}
+
+static void calcul_journee_envoyee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues)
+{
+    st_api *a = ctx;
+    if (!a->envoi) return;
+    sj *c = st_svc_envoi(svc, true);
+    if (!c) c = st_svc_envoi(svc, false);
+    if (!c) return;
+    bool retenu = false;
+    (void)sj_as_bool(sj_get(c, "retained"), &retenu);
+    sj *ecart = sj_null();
+    st_svc_bilan b;
+    st_svc_resume(svc, &b);
+    double plat, haut;
+    if (retenu && calcul_ecart(calcul_chaine(a, d->pipeline), b.itrf_m, b.etrf ? b.etrf_m : nullptr, &plat, &haut)) {
+        sj_free(ecart);
+        ecart = sj_obj();
+        if (ecart && !(sj_set(ecart, "horizontal_m", sj_f64(plat)) && sj_set(ecart, "up_m", sj_f64(haut)))) {
+            sj_free(ecart);
+            ecart = nullptr;
+        }
+    }
+    /* Journée écartée comprise : la suite compte au moins elle. */
+    calcul_deposer(a, d->pipeline, c, nullptr, ecart, retenues ? retenues : 1);
+}
+
+/* La position vient d'être écrite : la dire au hub. La file est sur la carte, elle survit à la relance. */
+static void calcul_applique_envoyee(st_api *a, const char *pipeline, bool final)
+{
+    if (!a->envoi) return;
+    sj *c = st_svc_envoi(a->calcul, final);
+    if (!c) return;
+    time_t t = time(nullptr);
+    struct tm tm;
+    char quand[32] = "";
+    if (gmtime_r(&t, &tm)) (void)strftime(quand, sizeof quand, "%Y-%m-%dT%H:%M:%SZ", &tm);
+    calcul_deposer(a, pipeline, c, quand, sj_null(), 0);
+}
+
 static st_svc *calcul_nouveau(st_api *a)
 {
     ge_ds d = {0};
@@ -121,11 +205,16 @@ static st_svc *calcul_nouveau(st_api *a)
                             .pride_sortie = ST_PRIDE_SORTIE, .occupe = calcul_veille_occupe};
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
     if (s && st_svc_possible(s)) {
-        const st_veille_env ve = {.chaine = calcul_surveillee, .place = calcul_place, .manuel_occupe = calcul_manuel_occupe, .ctx = a};
+        const st_veille_env ve = {.chaine = calcul_surveillee, .place = calcul_place, .manuel_occupe = calcul_manuel_occupe,
+                                  .calculee = calcul_journee_envoyee, .ctx = a};
         ge_ds v = {0};
         st_ds_printf(&v, "%s/surveillance", d.s);
         if (!v.oom) a->veille = st_veille_new(a->base, v.s, &env, &ve);
         ge_ds_free(&v);
+        if (ST_LEVE_NIVEAU <= 2) {
+            const st_envoi_env ee = {.client = calcul_client, .ctx = a};
+            a->envoi = st_envoi_new(a->base, d.s, &ee);
+        }
     }
     ge_ds_free(&d);
     return s;
@@ -234,6 +323,7 @@ static void calcul_cacher(sj *o)
     }
     (void)sj_set(o, "applique", sj_null());
     (void)sj_set(o, "provenance", sj_null());
+    (void)sj_set(o, "envoi", sj_null()); /* le contrôle du hub donne des écarts */
     sj *v = sj_get_mut(o, "surveillance");
     if (v && v->kind == SJ_OBJ) {
         (void)sj_set(v, "jours", sj_arr());
@@ -284,8 +374,6 @@ static sj *calcul_chaines(const st_api *a)
     }
     return l;
 }
-
-static sj *calcul_texte_ou_nul(const char *s);
 
 /* La dernière journée de la suite, et son écart à la position diffusée : jamais de coordonnée. */
 static sj *calcul_dernier(const st_api *a, const sj *vue)
@@ -348,6 +436,7 @@ static void calcul_vue(ctx_t *c, st_resp *out)
     sj *veille = a->veille ? st_veille_vue(a->veille) : nullptr;
     if (veille) (void)sj_set(veille, "dernier", calcul_dernier(a, veille));
     ok = ok && sj_set(o, "surveillance", veille ? veille : sj_null());
+    ok = ok && sj_set(o, "envoi", a->envoi ? st_envoi_vue(a->envoi) : sj_null());
     ok = ok && sj_set(o, "hub", sj_bool(a->cfg->n_hub > 0));
     ok = ok && sj_set(o, "indisponible", bloque ? sj_str(bloque) : sj_null()) && sj_set(o, "chaines", calcul_chaines(a)) &&
          sj_set(o, "niveau", sj_u64(ST_LEVE_NIVEAU)) && sj_set(o, "gere", sj_bool(autorise(c)));
@@ -744,7 +833,10 @@ static void calcul_appliquer(ctx_t *c, st_resp *out)
     calcul_note note = {a->calcul, final, &ch.apres, avait ? &avant : nullptr};
     bool protege = false;
     for (size_t k = 0; k < nc; k++) protege = reglage_protege(c, &chs[k]) || protege;
-    if (!protege || !need_session(c, out)) calcul_ecrire(c, out, chs, nc, calcul_noter, &note, "position calculée appliquée");
+    if (!protege || !need_session(c, out)) {
+        calcul_ecrire(c, out, chs, nc, calcul_noter, &note, "position calculée appliquée");
+        if (out->status == 200 || out->status == 202) calcul_applique_envoyee(a, chaine->id, final);
+    }
     for (size_t k = 0; k < nc; k++) st_change_free(&chs[k]);
 }
 
@@ -782,6 +874,7 @@ static void calcul_remettre(ctx_t *c, st_resp *out)
         return;
     }
     calcul_ecrire(c, out, chs, nc, calcul_oublier, a->calcul, "ancienne position remise");
+    if ((out->status == 200 || out->status == 202) && a->envoi) st_envoi_retirer(a->envoi);
     for (size_t k = 0; k < nc; k++) st_change_free(&chs[k]);
 }
 

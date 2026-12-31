@@ -903,6 +903,60 @@ bool st_svc_choisir(const st_svc *s, bool final, st_svc_choix *c)
     return true;
 }
 
+sj *st_svc_envoi(const st_svc *s, bool final)
+{
+    const st_suivi *e = &s->e;
+    int q = final ? ST_FINAL : ST_RAPIDE;
+    const sj *r = e->resultat[q];
+    double heures;
+    char verdict[16], genre[16];
+    if (!s->possible || !r || (e->etape != ST_ETAPE_PRET && e->etape != ST_ETAPE_REFUSE) || !mot(r, "verdict", verdict, sizeof verdict) ||
+        !mot(r, "products_kind", genre, sizeof genre) || (strcmp(genre, "rapid") != 0 && strcmp(genre, "final") != 0) ||
+        !sj_as_f64(sj_get(r, "hours"), &heures) || !(heures >= 12))
+        return nullptr;
+    const st_suivi_controle *c = &e->controle[q];
+    bool desaccord = c->etat == ST_CTRL_ECART, accord = c->etat == ST_CTRL_ACCORD;
+    double xyz[3], sigma[3], annee;
+    bool etrf = trois(sj_get(sj_get(r, "etrf2000"), "arp"), xyz);
+    bool retenu = e->etape == ST_ETAPE_PRET && !desaccord && strcmp(verdict, "refuse") != 0 &&
+                  (etrf || trois(sj_get(sj_get(r, "itrf2020"), "arp"), xyz)) && trois(sj_get(r, "sigma_enu"), sigma);
+    int64_t a;
+    uint32_t m, d;
+    ge_civil_from_days(e->jour, &a, &m, &d);
+    char jour[32];
+    snprintf(jour, sizeof jour, "%04d-%02u-%02u", (int)a, (unsigned)m, (unsigned)d);
+    if (!sj_as_f64(sj_get(r, "epoch_year"), &annee)) annee = (double)a + (double)(e->jour - ge_days_from_civil(a, 1, 1)) / 365.25;
+    const char *pourquoi = e->raison_pride[q][0] ? e->raison_pride[q] : s->pride ? "absent" : "off";
+    const sj *raisons = sj_get(r, "raisons");
+    sj *o = sj_obj(), *pride = sj_obj(), *ant = sj_obj(), *pos = retenu ? sj_arr() : sj_null(), *ec = retenu ? sj_arr() : sj_null();
+    bool ok = o && pride && ant && pos && ec;
+    for (size_t k = 0; ok && retenu && k < 3; k++) ok = sj_push(pos, sj_f64(xyz[k])) && sj_push(ec, sj_f64(sigma[k]));
+    ok = ok && sj_set(pride, "status", sj_str(accord ? "agreed" : desaccord ? "disagreed" : "not_checked")) &&
+         sj_set(pride, "reason", accord || desaccord ? sj_null() : sj_str(pourquoi)) &&
+         sj_set(pride, "horizontal_m", accord || desaccord ? sj_f64(c->plat_m) : sj_null()) &&
+         sj_set(pride, "up_m", accord || desaccord ? sj_f64(c->haut_m) : sj_null()) &&
+         sj_set(ant, "igs_type", sj_str(e->saisie.antenne)) && sj_set(ant, "radome", sj_str(e->saisie.radome[0] ? e->saisie.radome : "NONE")) &&
+         sj_set(ant, "arp_height_m", sj_f64(e->saisie.hauteur_m));
+    ok = ok && sj_set(o, "computation_id", sj_str(e->id)) && sj_set(o, "retained", sj_bool(retenu)) && sj_set(o, "point", sj_str("arp")) &&
+         sj_set(o, "ref_frame", sj_str(etrf ? "ETRF2000" : "ITRF2020")) && sj_set(o, "epoch_year", sj_f64(annee)) &&
+         sj_set(o, "observed_day", sj_str(jour)) && sj_set(o, "duration_h", sj_f64(heures > 24 ? 24 : heures)) &&
+         sj_set(o, "products", sj_str(genre)) &&
+         /* « refuse » n'accompagne qu'un résultat non retenu ; un désaccord de PRIDE se lit dans « pride ». */
+         sj_set(o, "verdict", sj_str(retenu && !strcmp(verdict, "refuse") ? "confirm" : verdict)) &&
+         sj_set(o, "reasons", raisons ? sj_clone(raisons) : sj_arr());
+    if (ok) ok = sj_set(o, "ecef_m", pos), pos = nullptr;
+    if (ok) ok = sj_set(o, "sigma_enu_m", ec), ec = nullptr;
+    if (ok) ok = sj_set(o, "pride", pride), pride = nullptr;
+    if (ok) ok = sj_set(o, "antenna", ant), ant = nullptr;
+    sj_free(pride);
+    sj_free(ant);
+    sj_free(pos);
+    sj_free(ec);
+    if (ok) return o;
+    sj_free(o);
+    return nullptr;
+}
+
 static st_suivi_position vers_suivi(const st_svc_position *p)
 {
     st_suivi_position r = {.pco = p->pco};

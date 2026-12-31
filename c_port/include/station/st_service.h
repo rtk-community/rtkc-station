@@ -99,6 +99,10 @@ typedef struct {
 } st_svc_bilan;
 void st_svc_resume(const st_svc *s, st_svc_bilan *b);
 
+/* Ce calcul, avec les champs du contrat d'envoi au hub (docs/station/contrat-24-position-calculee.md) qui
+ * viennent de lui ; nul : rien à envoyer. */
+[[nodiscard]] sj *st_svc_envoi(const st_svc *s, bool final);
+
 /* ---- Surveillance : la position de chaque journée (sp_veille.c) ------------------------------------ */
 /* Allumée d'origine seulement dans une version dont le calcul a réussi son épreuve. */
 #define ST_VEILLE_DEFAUT (ST_LEVE_NIVEAU <= 2)
@@ -114,6 +118,8 @@ typedef struct {
     bool (*place)(void *ctx, const char *pipeline, uint64_t octets);
     /* Le service du calcul lancé à la main : il passe devant. */
     bool (*manuel_occupe)(void *ctx);
+    /* Une journée vient d'entrer dans la suite ; `retenues` : journées gardées avec une position. nul : rien. */
+    void (*calculee)(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues);
     void *ctx;
 } st_veille_env;
 /* `dossier` : <calcul>/surveillance. `service` : environnement du calcul (mêmes programmes et serveurs). */

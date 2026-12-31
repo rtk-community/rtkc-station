@@ -42,6 +42,26 @@ static bool jamais(void *ctx)
     return false;
 }
 
+/* La dernière journée que la surveillance a signalée, telle qu'elle partirait au hub. */
+static char g_calculee[8192] = "null";
+static void envoi_texte(const st_svc *svc, char *out, size_t cap)
+{
+    sj *c = st_svc_envoi(svc, true);
+    if (!c) c = st_svc_envoi(svc, false);
+    ge_ds t = {0};
+    if (c) sj_write(&t, c);
+    snprintf(out, cap, "%s", t.s ? t.s : "null");
+    ge_ds_free(&t);
+    sj_free(c);
+}
+static void calculee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues)
+{
+    (void)ctx;
+    (void)d;
+    (void)retenues;
+    envoi_texte(svc, g_calculee, sizeof g_calculee);
+}
+
 static int64_t heure(void *ctx) { return ((essai *)ctx)->heure; }
 static void diffusion(void *ctx, st_svc_diffusion *d)
 {
@@ -93,7 +113,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(mot, "ouvrir")) {
             s = st_svc_new(b, argv[1], &env);
         } else if (!strcmp(mot, "veille_ouvrir")) {
-            const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .ctx = &e};
+            const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .calculee = calculee, .ctx = &e};
             ge_ds d = {0};
             st_ds_printf(&d, "%s-veille", argv[1]);
             veille = st_veille_new(b, d.s, &env, &ve);
@@ -107,6 +127,12 @@ int main(int argc, char **argv)
             st_output_purge(e.rinex, (uint32_t)v, e.heure / 1000); /* la purge des enregistrements */
         } else if (!strcmp(mot, "antenne") && sscanf(ligne, "%*s %63s", a) == 1) {
             snprintf(g_antenne, sizeof g_antenne, "%.20s", a);
+        } else if (!strcmp(mot, "veille_envoi")) {
+            puts(g_calculee);
+        } else if (s && !strcmp(mot, "envoi")) {
+            char l[8192];
+            envoi_texte(s, l, sizeof l);
+            puts(l);
         } else if (veille && !strcmp(mot, "veille_etat")) {
             sj *o = st_veille_vue(veille);
             ge_ds t = {0};

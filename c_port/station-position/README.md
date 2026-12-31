@@ -155,3 +155,11 @@ serveur sur 127.0.0.1, faux calcul et faux PRIDE), puis `normes-`, `asan-`, `val
 bornée s'essaie seulement hors AddressSanitizer et valgrind, qui en demandent beaucoup eux-mêmes. Réponse
 attendue du calcul et sa provenance : `tests/ref/`. `banc/leve_seul.c` fabrique la journée simulée, et refait
 le calcul par les seules sources communes.
+
+## Envoi au hub (contrat 24)
+
+`src/sp_envoi.c` : la position appliquée (après le contrôle de position et la déclaration `reference-change`) et
+chaque journée de la surveillance, gardées dans `position/envoi.json` avec leur clé d'idempotence. Rien n'est
+créé tant que le calcul est à l'essai (`ST_LEVE_NIVEAU` > 2), et rien ne part sans appairage. Essais :
+`banc/envoi.py` (faux hub : hub d'avant, 429, 503, coupure, refus) et `banc/appliquer.py` (Station entière).
+La surveillance annonce toujours `not_enough` : les seuils de mouvement ne sont pas encore choisis.

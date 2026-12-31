@@ -5,7 +5,8 @@
  * données précises sont publiées, par le même service que le calcul à la main, et gardée dans une suite bornée.
  *
  * Aucun mouvement n'est signalé : les seuils et le nombre de jours ne sont pas encore choisis
- * (docs/pride/protocole-surveillance.md). Rien n'est appliqué, et rien n'est envoyé. */
+ * (docs/pride/protocole-surveillance.md). Rien n'est appliqué ; l'envoi au hub est l'affaire
+ * de l'appelant (env.calculee). */
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <errno.h>
@@ -413,7 +414,16 @@ void st_veille_tic(st_veille *v)
 
     st_svc_resume(v->svc, &b);
     if (b.fin == ST_SVC_PRET || b.fin == ST_SVC_REFUSE) {
-        if (!deja_calcule(v, b.jour) && !noter(v, &b)) return;
+        if (!deja_calcule(v, b.jour)) {
+            if (!noter(v, &b)) return;
+            const sj *l = sj_get(v->suite, "jours");
+            unsigned retenues = 0;
+            for (size_t k = 0; l && k < sj_len(l); k++) {
+                bool r;
+                retenues += sj_as_bool(sj_get(sj_at(l, k), "retenu"), &r) && r;
+            }
+            if (v->env.calculee) v->env.calculee(v->env.ctx, v->svc, &d, retenues);
+        }
         extrait_retirer_jour(v, b.jour);
         st_svc_oublier(v->svc);
         st_svc_resume(v->svc, &b);

@@ -60,6 +60,8 @@ if sc.get("sortie", 0):
     sys.exit(sc["sortie"])
 r = {"id": q["id"], "jour": q["jour"], "antenne": q["antenne"], "radome": q["radome"], "hauteur_m": q["hauteur_m"],
      "version": "essai", "verdict": sc.get("verdict", "ok"), "raisons": sc.get("raisons", []),
+     "epoch_year": 2026.93, "hours": 24.0, "sigma_enu": [0.002, 0.002, 0.005],
+     "products_kind": "final" if q["produits"] == "final" else "rapid",
      "mesures_n": {"antenne": sc["nom"]}, "sans_antenne": 0, "galileo_non_utilise": False,
      "point": "arp", "repere": "ITRF2020", "itrf2020": {"arp": sc["arp"], "arp_llh": [48.0, -4.0, 70.0]}}
 open(os.path.join(d, "resultat.json"), "w").write(json.dumps(r))
@@ -225,6 +227,11 @@ def cas(b):
     q = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
     verifie(q["produits"] == "rapide" and q["voisine"] is False and q["jour"] == "2026-12-06", f"demande : {q}")
     verifie(os.listdir(os.path.join(b.d, "position/travail")) == [], "travail vidé après le contrôle")
+    # Ce qui partirait au hub (contrat 24).
+    c = json.loads(b.dire("envoi"))
+    verifie(c and c["retained"] and c["pride"]["status"] == "agreed" and c["pride"]["reason"] is None and len(c["ecef_m"]) == 3
+            and c["ref_frame"] == "ITRF2020" and c["observed_day"] == "2026-12-06" and 12 <= c["duration_h"] <= 24
+            and c["products"] == "rapid" and c["antenna"]["radome"] == "NONE", f"envoi : {c}")
     b.demonter()
 
     # Désaccord de 5 cm : dit, jamais « vérifiée ».
@@ -232,6 +239,9 @@ def cas(b):
     e = b.calculer(lambda: b.pride_repond(ecart=(0.0, 0.05, 0.0)))
     c = e["controle"]
     verifie(c["etat"] == "ecart" and c["plat_m"] > 0.04, f"désaccord : {c} {e['raison_pride']}")
+    v = json.loads(b.dire("envoi"))
+    verifie(v and v["retained"] is False and v["ecef_m"] is None and v["sigma_enu_m"] is None and v["pride"]["status"] == "disagreed",
+            f"désaccord : non retenu, sans coordonnées : {v}")
     b.demonter()
 
     # PRIDE en échec, puis absent, puis éteint : notre calcul reste, avec la raison.
@@ -381,6 +391,9 @@ def surveillance(b, gardes):
     verifie(len(j) == 1 and j[0]["jour"] == "2026-12-06" and j[0]["retenu"] and j[0]["pride"] == "agreed" and len(j[0]["itrf2020"]) == 3,
             f"journée notée : {e}")
     verifie(not os.path.exists(extrait()), "extrait effacé après le calcul")
+    c = json.loads(b.dire("veille_envoi"))
+    verifie(c and c["retained"] and c["products"] == "final" and c["observed_day"] == "2026-12-06" and c["pride"]["status"] == "agreed",
+            f"journée signalée : {c}")
     vu = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
     verifie(vu["produits"] == "final", f"données définitives : {vu['produits']}")
     # Autre antenne : la suite repart de zéro.

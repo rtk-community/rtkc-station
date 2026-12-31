@@ -13,7 +13,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import http.server
 import urllib.error
 import urllib.request
 
@@ -38,7 +40,7 @@ def etat(controle="accord", verdict="ok"):
     vide = {"etat": "absent", "haut_m": None, "plat_m": None}
     mesure = {"etat": controle, "haut_m": 0.004 if controle == "accord" else 0.06, "plat_m": 0.003}
     resultat = {"antenne": ANTENNE, "galileo_non_utilise": False, "hauteur_m": 2.043, "id": "essai-1", "jour": "2026-12-20",
-                "mesures_n": {}, "point": "arp", "radome": "", "raisons": [] if verdict == "ok" else ["essai_un"],
+                "mesures_n": {}, "hours": 24.0, "products_kind": "rapid", "sigma_enu": [0.002, 0.002, 0.005], "point": "arp", "radome": "", "raisons": [] if verdict == "ok" else ["essai_un"],
                 "repere": "ETRF2000 (RGF93 v2b)", "sans_antenne": 0, "verdict": verdict, "version": "essai", "epoch_year": 2026.97,
                 "antenna": {"pco_neu": {"G1": [0.001, -0.002, 0.0665]}},
                 "itrf2020": {"arp": [XYZ[0] - 0.5, XYZ[1], XYZ[2]], "arp_llh": [48.38, -4.49, 65.8]},
@@ -54,8 +56,33 @@ def etat(controle="accord", verdict="ok"):
             "table": None, "table_reprise": False, "vise": "rapide"}
 
 
+class Hub(http.server.BaseHTTPRequestHandler):
+    """Faux hub : ne répond qu'aux routes de la position ; le reste de la liaison reçoit 404."""
+    recus = []
+
+    def log_message(self, *a):
+        pass
+
+    def servir(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        corps = self.rfile.read(n)
+        r = {"/api/v1/station/position-check": (200, {"mountpoint": "ESSAI01", "reference": {"source_generation": 4}}),
+             "/api/v1/station/reference-change": (200, {"applied": False}),
+             "/api/v1/station/computed-position": (201, {"accepted": True, "check": "pending"})}.get(self.path, (404, {"code": "not_found"}))
+        if r[0] != 404:
+            Hub.recus.append((self.command, self.path, json.loads(corps) if corps else None))
+        t = json.dumps(r[1]).encode()
+        self.send_response(r[0])
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(t)))
+        self.end_headers()
+        self.wfile.write(t)
+
+    do_GET = do_POST = servir
+
+
 class Station:
-    def __init__(self, prog, racine, nom, sortie_nulle=False, hauteur=2.043, avant=""):
+    def __init__(self, prog, racine, nom, sortie_nulle=False, hauteur=2.043, avant="", hub=None):
         self.prog, self.d = os.path.abspath(prog), os.path.join(racine, nom)
         os.makedirs(os.path.join(self.d, "position"), mode=0o700)
         self.port = port()
@@ -67,6 +94,12 @@ class Station:
             f'[pipeline.station]\nstation_id = 7\nantenna = "{ANTENNE}     NONE"\nantenna_height_m = {hauteur}\n{avant}'
             f'[[pipeline.input]]\nkind = "tcp"\naddress = "127.0.0.1:{port()}"\n'
             f'[[pipeline.output]]\nkind = "file"\ndir = "archives"\n{nul}')
+        if hub:
+            with open(os.path.join(self.d, "jeton"), "w") as f:
+                f.write("st1.essai.essai\n")
+            os.chmod(os.path.join(self.d, "jeton"), 0o600)
+            with open(self.toml, "a") as f:
+                f.write(f'\n[[hub]]\nurl = "{hub}"\ntoken_file = "jeton"\n')
         self.p = None
 
     def ecrire(self, e):
@@ -194,9 +227,44 @@ def main():
         verifie("ecef = [4231160.0, -332740.0, 4745120.0]" in t and 'frame = "RGF93"' in t and 'origin = "rapport IGN"' in t
                 and "antenna_pco" not in t, "ancienne position remise : " + t)
         s.eteindre()
+
+        # Le hub apprend la position appliquée, après la relance ; la Station publiée ne lui envoie rien.
+        h = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+        threading.Thread(target=h.serve_forever, daemon=True).start()
+        s = Station(ouvert, r, "hub", hub=f"http://127.0.0.1:{h.server_port}")
+        s.ecrire(etat())
+        s.lancer()
+        code, j = s.appliquer()
+        verifie(code in (200, 202), f"application, reliée : {code} {j}")
+        s.relancee()
+        for _ in range(900):
+            if any(c == "/api/v1/station/computed-position" for _, c, _ in Hub.recus):
+                break
+            time.sleep(0.1)
+        chemins = [c for _, c, _ in Hub.recus]
+        verifie(chemins == ["/api/v1/station/position-check", "/api/v1/station/reference-change", "/api/v1/station/computed-position"],
+                f"envoi au hub : {chemins}")
+        if len(chemins) == 3:
+            d = Hub.recus[2][2]
+            verifie(d["kind"] == "applied" and d["mountpoint"] == "ESSAI01" and d["ecef_m"] == XYZ and d["duration_h"] == 24
+                    and d["pride"]["status"] == "agreed" and d["ref_frame"] == "ETRF2000" and d["products"] == "rapid"
+                    and d["antenna"] == {"igs_type": ANTENNE, "radome": "NONE", "arp_height_m": 2.043}, f"corps envoyé : {d}")
+        code, j = s.http("GET", "/api/position/calcul")
+        verifie((j.get("envoi") or {}).get("applique", {}).get("etat") == "envoye", f"état de l'envoi : {j.get('envoi')}")
+        s.eteindre()
+        Hub.recus = []
+        s = Station(ferme, r, "ferme-hub", hub=f"http://127.0.0.1:{h.server_port}")
+        s.ecrire(etat())
+        s.lancer()
+        code, j = s.appliquer()
+        time.sleep(35)
+        verifie(not Hub.recus and j.get("code") == "calcul_a_l_essai" and s.http("GET", "/api/position/calcul")[1].get("envoi") is None,
+                f"Station publiée : rien n'est envoyé : {Hub.recus}")
+        s.eteindre()
+        h.shutdown()
     if echecs:
         sys.exit(f"appliquer : {len(echecs)} échec(s)")
-    print("appliquer : 9 Stations, 0 échec")
+    print("appliquer : 11 Stations, 0 échec")
 
 
 if __name__ == "__main__":

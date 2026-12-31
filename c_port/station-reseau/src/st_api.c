@@ -89,6 +89,7 @@
 #include "station/st_antennes.h"
 #include "station/st_pride.h"
 #include "station/st_service.h"
+#include "station/st_envoi.h"
 #include "station/st_cnx.h"
 #include "../../station/src/st_util.h"
 #include "../../station-cli/src/cli_int.h"
@@ -155,6 +156,7 @@ struct st_api {
     st_antennes *antennes;     /* liste des antennes de l'IGS, propre au C (st_antennes.h) */
     st_svc *calcul;            /* calcul de la position, propre au C (st_service.h) */
     st_veille *veille;         /* surveillance : la position de chaque journée */
+    st_envoi *envoi;           /* envoi au hub ; nul tant que le calcul est à l'essai */
     st_osnma_settings osnma;   /* OSNMA en lecture seule, propre au C (st_osnma.h) : éteint par défaut */
     struct {
         char id[64];
@@ -4166,6 +4168,7 @@ void st_api_free(st_api *a)
     if (a->vigie) st_upd_set_consent(nullptr, nullptr);
     st_vigie_free(a->vigie);
     st_veille_free(a->veille);
+    st_envoi_free(a->envoi);
     st_svc_free(a->calcul);
     st_antennes_free(a->antennes);
     st_mon_state_free(a->mon);
