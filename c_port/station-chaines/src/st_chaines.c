@@ -52,6 +52,7 @@
 #include "station/st_pipeline.h"
 #include "station/st_place.h"
 #include "station/st_resolve.h"
+#include "st_integrity.h"
 #include "station/st_rinex.h"
 #include "station/st_rinex_run.h"
 #include "station/st_route.h"
@@ -3148,13 +3149,19 @@ static sj *rtcm_cb(void *arg)
     const st_chaines *c = arg;
     sj *r = sj_obj();
     if (!r || !sj_set(r, "known", sj_bool(true)) || !sj_set(r, "since_ms", sj_i64(st_shared_started_ms(c->sh))) ||
-        !sj_set(r, "outputs", sj_arr()) || !sj_set(r, "corrections", sj_arr()))
+        !sj_set(r, "integrity", sj_arr()) || !sj_set(r, "outputs", sj_arr()) || !sj_set(r, "corrections", sj_arr()))
         goto fail;
     uint64_t mono = mono_ms();
     sj *ages = sj_get_mut(r, "corrections");
     sj *outs = sj_get_mut(r, "outputs");
     for (size_t i = 0; i < c->n; i++) {
         const pipe_rt *pr = &c->pipes[i];
+        sj *diag = st_integrity_json(pr->router);
+        if (!diag || !sj_set(diag, "chain", sj_str(pr->p->id)) || !sj_set(diag, "active", sj_bool(pr->router != nullptr))) {
+            sj_free(diag);
+            goto fail;
+        }
+        if (!sj_push(sj_get_mut(r, "integrity"), diag)) goto fail;
         for (size_t j = 0; j < pr->p->n_outputs; j++) {
             const st_output *spec = &pr->p->outputs[j];
             if (spec->kind == ST_OUT_RINEX) continue;

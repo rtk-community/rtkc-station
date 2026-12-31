@@ -16,6 +16,7 @@
 #include "gnss_codec/gc_msm.h"
 #include "gnss_codec/gc_station.h"
 #include "gnss_codec/gc_time.h"
+#include "st_integrity.h"
 
 #ifdef ST_REPLAY_BOUNDARY
 #include "../tests/route_boundary.h"
@@ -41,10 +42,8 @@ static void payload_of(const uint8_t *raw, size_t n, const uint8_t **p, size_t *
 
 bool st_is_observation(uint16_t t) { return (t >= 1001 && t <= 1004) || (t >= 1009 && t <= 1012) || (t >= 1071 && t <= 1137); }
 
-bool st_closes_epoch(const uint8_t *payload, size_t n)
+static bool closes_legacy(const uint8_t *payload, size_t n)
 {
-    gc_msm_header h;
-    if (gc_decode_msm_header(payload, n, &h) == GC_OK) return !h.multiple_message;
     uint16_t t = gc_msg_type(payload, n);
     size_t bit;
     if (t >= 1001 && t <= 1004)
@@ -54,6 +53,12 @@ bool st_closes_epoch(const uint8_t *payload, size_t n)
     else
         return false;
     return bit / 8 < n && ((payload[bit / 8] >> (7 - bit % 8)) & 1) == 0;
+}
+
+bool st_closes_epoch(const uint8_t *payload, size_t n)
+{
+    gc_msm_header h;
+    return gc_decode_msm_header(payload, n, &h) == GC_OK ? !h.multiple_message : closes_legacy(payload, n);
 }
 
 /* ---- Selector ----------------------------------------------------------------------------- */
@@ -742,6 +747,7 @@ struct st_router {
     st_processor *proc;
     st_proc_status pst;
     st_sky sky;
+    st_integrity integrity;
     bool *is_chain;
     ptrdiff_t *rank; /* -1 : complément */
     size_t n_receivers;
@@ -963,11 +969,32 @@ static void rcv_txt(char *d, const gc_rtcm_str *s)
 
 /* Propre au C (données Vigie) : matériel annoncé par le récepteur dans son 1033, lu avant toute
  * réécriture ; ne change ni la trame ni l'état comparé au Rust. */
+sj *st_integrity_json(const st_router *r)
+{
+    if (!r) return sj_obj();
+    const st_integrity *v = &r->integrity;
+    sj *o = sj_obj();
+    if (o && sj_set(o, "msm", sj_u64(v->msm)) && sj_set(o, "time_reversals", sj_u64(v->backwards)) &&
+        sj_set(o, "mixed_epochs", sj_u64(v->mixed)) && sj_set(o, "references", sj_u64(v->positions)) &&
+        sj_set(o, "itrf_changes", sj_u64(v->frames)) && sj_set(o, "offset_confirmations", sj_u64(v->changes)))
+        return o;
+    sj_free(o);
+    return nullptr;
+}
+
 static void note_announced(st_router *r, const uint8_t *f, size_t n, int64_t now)
 {
-    if (gc_frame_msg_type(f, n) != 1033) return;
+    uint16_t t = gc_frame_msg_type(f, n);
+    if (t != 1033 && t != 1005 && t != 1006) return;
     size_t off, plen;
     gc_frame_payload(f, n, &off, &plen);
+    if (t != 1033) {
+        /* Même chemin pour une référence reçue avant le premier MSM
+         * et réémise lorsque la source est identifiée. */
+        gc_station_position pos;
+        if (gc_decode_1005(f + off, plen, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos);
+        return;
+    }
     gc_receiver_info *i = malloc(sizeof *i);
     if (!i) return;
     if (gc_decode_1033(f + off, plen, i) == GC_OK) {
@@ -1256,6 +1283,8 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
     } else {
         end_of_epoch = st_closes_epoch(pl, pn);
     }
+    gc_msm_header header; /* relevé de cohérence, après le sélecteur */
+    bool msm = gc_decode_msm_header(pl, pn, &header) == GC_OK;
     bool had = r->sel.has_active;
     size_t before = r->sel.active;
     bool switched = false;
@@ -1275,6 +1304,7 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (st_sky_begin_source(&r->sky, idx, connection)) {
             ok = flush_tail(r, false) && ok;
             r->ps->has_autonomous = false;
+            r->integrity = (st_integrity){0};
             r->ps->has_msm_station_id = false;
             r->ps->announced = (st_rcv_announced){0};
             r->has_id = false;
@@ -1300,7 +1330,10 @@ bool st_router_input_mono(st_router *r, size_t idx, uint64_t connection, const u
         if (!r->is_chain[idx]) {
             r->raw(r->arg, raw, n);
             note_announced(r, raw, n, now);
+        } else if (t == 1005 || t == 1006) {
+            note_announced(r, raw, n, now);
         }
+        if (msm) st_integrity_msm(&r->integrity, &header);
         ok = st_eph_seen_note_receiver(&r->eph, raw, n, now) && ok;
         if (r->has_complete) {
             st_frames fs = {0};
