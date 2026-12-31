@@ -79,3 +79,15 @@ autre seuil sur les mêmes données.
 Un tableau par cas, avec **chaque** mauvais cas et chaque désaccord nommés (station, jour, écarts), sans
 moyenne qui les cache ; les durées et la mémoire de PRIDE ; les retouches des fichiers ; les écarts au
 protocole. Les mesures elles-mêmes ne sont pas copiées dans le dépôt : adresses et empreintes SHA-256.
+
+## Correction avant toute mesure (31/12/2026)
+
+Aucune comparaison n'a encore été faite. Deux points changent, et seulement eux :
+
+- **Vérité.** La combinaison hebdomadaire de l'IGS n'est pas lisible sans compte depuis la machine des
+  mesures. La vérité est la solution quotidienne **finale** de CODE pour le jour mesuré
+  (`COD0OPSFIN_…_01D_01D_SOL.SNX`, repère IGS20), ramenée au bas de l'antenne avec la hauteur de
+  l'en-tête. Limite : elle partage les orbites et les horloges des deux calculs, donc une erreur de ces
+  produits n'y paraîtrait pas. Une station absente de cette solution est remplacée.
+- **Position autonome.** Notre calcul a besoin de la position autonome que la Station relève elle-même.
+  Elle est remplacée par la position approchée de l'en-tête RINEX.
