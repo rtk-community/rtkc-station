@@ -268,6 +268,8 @@ struct st_hub_link {
     resource res[NRES];
     size_t nres;
     uint64_t requests, telemetry_sent, telemetry_refused, reports_sent, reports_dropped;
+    uint64_t telemetry_4xx, resumed_calls;
+    bool resume_pending;
     sj *events;
     int64_t event_cursor;
     bool resync;
@@ -674,6 +676,10 @@ static void hub_call(st_hub_link *l, const char *method, const char *path, const
     if (!t || st_hub_call(l->client, method, path, body, extra, nextra, timeout_s, tramp_done, t) != 0) {
         free(t);
         cb(l, -1, nullptr, err_new(false, 0, "network", "mémoire épuisée", true, false, 0, nullptr));
+    } else if (l->resume_pending && l->job != -2 && l->job_now >= l->next_try_ms) {
+        /* Premier appel de la boucle principale réellement relancé après le délai. */
+        l->resumed_calls++;
+        l->resume_pending = false;
     }
 }
 
@@ -750,6 +756,7 @@ bool st_hub_link_relancer(st_hub_link *l, int64_t now)
     l->rl.rev_before = l->metadata_revision;
     set_str(&l->rl.error, nullptr);
     /* liaison rouverte : attente remise à zéro, métadonnées relues (`meta`) au prochain tour */
+    l->resume_pending = false;
     l->attempts = 0;
     l->has_next_try = false;
     l->resync = true;
@@ -1002,6 +1009,7 @@ static void finish_round(st_hub_link *l, st_call_error *e)
         }
         if (r > 0) {
             l->attempts++;
+            l->resume_pending = true;
             l->state = st_hub_link_state(e);
             uint64_t d = secs * 1000u + ms; /* `as_millis() as i64` (repli) */
             int64_t retry_at = (int64_t)((uint64_t)now + d);
@@ -1189,6 +1197,7 @@ static void got_telemetry(st_hub_link *l, int status, sj *v, st_call_error *e)
         l->telemetry_sent++;
     } else {
         l->telemetry_refused++;
+        if (e->has_http && e->http >= 400 && e->http < 500) l->telemetry_4xx++;
         if (strcmp(e->code, "generation_mismatch") == 0) res_remove(l, "generations");
     }
     finish_round(l, e);
@@ -1316,6 +1325,18 @@ static sj *etat_enregistrement(st_hub_link *l)
     return nullptr;
 }
 
+/* Double accord : télémétrie de cette liaison déjà active et URL exacte choisie
+ * par l'exploitant. Aucun chemin, libellé de sortie ou message d'erreur transmis. */
+static bool diagnostic_hub(const st_hub_link *l, sj *services)
+{
+    const char *dest = getenv("STATION_DIAGNOSTIC_HUB");
+    if (!l->telemetry_on || !dest || !*dest || !l->cfg->url || strcmp(dest, l->cfg->url) != 0) return true;
+    return sj_set(services, "telemetry_4xx", sj_u64(l->telemetry_4xx)) &&
+           sj_set(services, "telemetry_errors", sj_u64(l->telemetry_refused)) &&
+           sj_set(services, "resumed_calls", sj_u64(l->resumed_calls)) &&
+           sj_set(services, "reports_dropped", sj_u64(l->reports_dropped));
+}
+
 /* `telemetry_body(shared, pidx, sample_id)`. */
 static sj *telemetry_body(st_hub_link *l, const char *sample)
 {
@@ -1424,7 +1445,7 @@ static sj *telemetry_body(st_hub_link *l, const char *sample)
               sj_set(o, "sample_id", sj_str(sample)) && sj_set(o, "observed_at_utc", sj_str(at.s ? at.s : "")) &&
               sj_set(o, "time_scale", sj_str("UTC")) && sj_set(o, "host", host_info()) &&
               sj_set(o, "network", net ? net : sj_null()) && sj_set(o, "receiver", receiver ? receiver : sj_null()) &&
-              sj_set(o, "services", svc);
+              diagnostic_hub(l, svc) && sj_set(o, "services", svc);
     ge_ds_free(&at);
     ge_ds_free(&mount);
     if (!ok) {

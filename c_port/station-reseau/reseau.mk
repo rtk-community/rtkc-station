@@ -330,6 +330,12 @@ banc-station-reseau: station-rust-reseau
 	$(SRBANC_LIM) $(CURDIR)/$(SRBUILD)/rtkc-station $(SRBANC_PREFIXE)
 	$(SRBANC_NOMS) $(CURDIR)/$(SRBUILD)/rtkc-station
 
+# Compteurs de télémétrie envoyés au hub sur réglage, contre de faux hubs sur la boucle locale.
+.PHONY: essai-diagnostic-hub
+essai-diagnostic-hub: station-reseau
+	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
+	  python3 -I -B station-reseau/banc/diagnostic_hub.py $(CURDIR)/$(BUILD)/rtkc-station
+
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
@@ -340,6 +346,7 @@ test-station-reseau: corpus-station-reseau
 	$(MAKE) -s essai-vigie-saisie
 	$(MAKE) -s essai-vigie-affichage
 	$(MAKE) -s essai-vigie-restauration
+	$(MAKE) -s BUILD=$(SRBUILD) essai-diagnostic-hub
 	$(MAKE) -s banc-station-reseau
 
 normes-station-reseau: corpus-station-reseau station-rust-reseau
