@@ -28,13 +28,17 @@ static const st_pipeline *calcul_chaine(const st_api *a, const char *id)
     return nullptr;
 }
 
-/* La sortie RINEX quotidienne à 30 s, celle qui marche d'abord. */
+/* Une sortie RINEX quotidienne dont le pas divise 30 s, celle qui marche d'abord : la journée est extraite à
+ * 30 s. */
 static const st_output *calcul_sortie(const st_pipeline *p)
 {
     const st_output *r = nullptr;
     for (size_t k = 0; p && k < p->n_outputs; k++) {
         const st_output *o = &p->outputs[k];
-        if (o->kind == ST_OUT_RINEX && o->period == ST_RINEX_DAILY && fabs(o->interval_s - 30.0) < 0.5 && (!r || !r->enabled)) r = o;
+        long pas = lround(o->interval_s);
+        if (o->kind == ST_OUT_RINEX && o->period == ST_RINEX_DAILY && fabs(o->interval_s - (double)pas) < 0.01 && pas > 0 &&
+            30 % pas == 0 && (!r || !r->enabled))
+            r = o;
     }
     return r;
 }
@@ -56,6 +60,7 @@ static const st_pipeline *calcul_chaine(const st_api *a, const char *id);
 static bool calcul_en_service(const st_pipeline *p, st_svc_position *pos);
 static const char *calcul_refus_chaine(const st_pipeline *p);
 static void calcul_antenne(const st_station_rewrite *s, char type[21], char radome[21]);
+static const st_output *calcul_sortie(const st_pipeline *p);
 
 static bool calcul_veille_occupe(void *ctx)
 {
@@ -97,6 +102,16 @@ static const char *calcul_surveillee(void *ctx, st_svc_demande *d, ge_ds *dossie
     return manque;
 }
 
+/* La réserve de la carte pleine, comme pour les enregistrements. */
+static bool calcul_place(void *ctx, const char *pipeline, uint64_t octets)
+{
+    const st_api *a = ctx;
+    const st_place *place = a->shared ? st_shared_place(a->shared) : nullptr;
+    const st_pipeline *p = calcul_chaine(a, pipeline);
+    const st_output *o = calcul_sortie(p);
+    return !place || !o || st_place_peut(place, pipeline, (size_t)(o - p->outputs), octets);
+}
+
 static st_svc *calcul_nouveau(st_api *a)
 {
     ge_ds d = {0};
@@ -106,7 +121,7 @@ static st_svc *calcul_nouveau(st_api *a)
                             .pride_sortie = ST_PRIDE_SORTIE, .occupe = calcul_veille_occupe};
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
     if (s && st_svc_possible(s)) {
-        const st_veille_env ve = {.chaine = calcul_surveillee, .manuel_occupe = calcul_manuel_occupe, .ctx = a};
+        const st_veille_env ve = {.chaine = calcul_surveillee, .place = calcul_place, .manuel_occupe = calcul_manuel_occupe, .ctx = a};
         ge_ds v = {0};
         st_ds_printf(&v, "%s/surveillance", d.s);
         if (!v.oom) a->veille = st_veille_new(a->base, v.s, &env, &ve);

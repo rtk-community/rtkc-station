@@ -103,12 +103,15 @@ void st_svc_resume(const st_svc *s, st_svc_bilan *b);
 /* Allumée d'origine seulement dans une version dont le calcul a réussi son épreuve. */
 #define ST_VEILLE_DEFAUT (ST_LEVE_NIVEAU <= 2)
 #define ST_VEILLE_EXTRAITS 30  /* journées mises de côté, au plus, et leur âge en jours */
+#define ST_VEILLE_OCTETS (200ull << 20) /* et au plus */
 #define ST_VEILLE_SUITE 120    /* journées gardées dans la suite */
 
 typedef struct st_veille st_veille;
 typedef struct {
     /* La chaîne surveillée et son antenne ; nul si tout est là, sinon le code de ce qui manque. */
     const char *(*chaine)(void *ctx, st_svc_demande *d, ge_ds *dossier_rinex);
+    /* La réserve de la carte pleine permet-elle `octets` de plus ? nul : toujours. */
+    bool (*place)(void *ctx, const char *pipeline, uint64_t octets);
     /* Le service du calcul lancé à la main : il passe devant. */
     bool (*manuel_occupe)(void *ctx);
     void *ctx;
@@ -124,6 +127,16 @@ void st_veille_ceder(st_veille *v);
 [[nodiscard]] bool st_veille_regler(st_veille *v, bool allumee, bool rapide);
 /* {"allumee","rapide","manque","extraits","jours":[…]} ; nul : mémoire. */
 [[nodiscard]] sj *st_veille_vue(const st_veille *v);
+
+/* « …<motif>SSS_MO.rnx|crx[.gz] » : des observations dont le pas divise 30 s. */
+[[nodiscard]] bool st_svc_observations(const char *nom, const char *motif);
+
+/* ---- Extrait à 30 s d'une journée (sp_extrait.c), dans un processus à part --------------------------- */
+/* `source` (RINEX, gzip ou Hatanaka) écrit à 30 s et compressé dans `vers`, pertes de verrouillage reportées.
+ * Faux : rien n'est écrit. */
+[[nodiscard]] bool st_extrait_faire(const char *source, const char *vers);
+/* « rtkc-station --extraire-journee <source> <vers> ». */
+int st_extrait_commande(const char *source, const char *vers);
 
 /* ---- Appliquer, au clic seulement ------------------------------------------------------------------ */
 typedef struct {

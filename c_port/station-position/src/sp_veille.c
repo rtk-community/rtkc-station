@@ -13,7 +13,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -41,6 +44,9 @@ struct st_veille {
     const char *manque;
     sj *suite; /* {"format","chaine","empreinte","jours":[…]} */
     int64_t reprise_ms;
+    pid_t extrait;          /* processus d'extraction en cours, ou 0 */
+    char extrait_jour[16];  /* son dossier */
+    int64_t extrait_ms;     /* pas de nouvel essai avant */
 };
 
 static int64_t maintenant(const st_veille *v)
@@ -222,31 +228,112 @@ static void extrait_retirer_jour(const st_veille *v, int64_t jour)
     extrait_retirer(v, nom);
 }
 
-/* Met la journée de côté : un lien vers les fichiers publiés (rien de plus sur la carte), sinon une copie. La
- * purge des enregistrements retire ses noms, pas les nôtres. */
-static void extraire(st_veille *v, const char *source, int64_t jour)
+/* Octets déjà mis de côté. */
+static uint64_t extraits_octets(const st_veille *v)
 {
-    char nom[16];
-    jour_nom(jour, "%04d%02u%02u", nom);
-    char *de = sous(source, nom), *vers = sous(v->extraits, nom);
-    DIR *h = de ? opendir(de) : nullptr;
-    if (h && vers && mkdir(vers, 0700) == 0) {
-        unsigned n = 0;
+    uint64_t total = 0;
+    DIR *h = opendir(v->extraits);
+    struct dirent *j;
+    while (h && (j = readdir(h)) != nullptr) {
+        if (j->d_name[0] == '.') continue;
+        int d = openat(dirfd(h), j->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        DIR *g = d >= 0 ? fdopendir(d) : nullptr;
         struct dirent *f;
-        while ((f = readdir(h)) != nullptr && n < 8) {
-            if (f->d_name[0] == '.' || (!strstr(f->d_name, "_01D_30S_MO.") && !strstr(f->d_name, "_01D_MN."))) continue;
-            char *a = sous(de, f->d_name), *b = sous(vers, f->d_name);
+        while (g && (f = readdir(g)) != nullptr) {
             struct stat s;
-            if (a && b && lstat(a, &s) == 0 && S_ISREG(s.st_mode)) {
-                /* Un disque à part (autre volume) : copie ; la marque et le compte d'époques restent au lien. */
-                if (st_svc_poser(a, b)) n++;
-            }
-            free(a);
-            free(b);
+            if (f->d_name[0] != '.' && fstatat(dirfd(g), f->d_name, &s, AT_SYMLINK_NOFOLLOW) == 0) total += (uint64_t)s.st_size;
         }
-        if (!n) (void)rmdir(vers);
+        if (g) closedir(g);
+        else if (d >= 0) close(d);
     }
     if (h) closedir(h);
+    return total;
+}
+
+/* La place : nos bornes, la réserve de la carte pleine, et 500 Mo libres. */
+static bool place(const st_veille *v, const char *chaine, uint64_t prevu)
+{
+    struct statvfs s;
+    if (statvfs(v->extraits, &s) != 0 || !st_prod_place_ok((uint64_t)s.f_bavail * s.f_frsize, (uint64_t)s.f_blocks * s.f_frsize)) return false;
+    return extraits_octets(v) + prevu <= ST_VEILLE_OCTETS && (!v->env.place || v->env.place(v->env.ctx, chaine, prevu));
+}
+
+/* Le processus d'extraction est-il fini ? Raté : le dossier part, nouvel essai une heure plus tard. */
+static void extrait_suivre(st_veille *v, int64_t t)
+{
+    if (!v->extrait) return;
+    int statut;
+    pid_t w = waitpid(v->extrait, &statut, WNOHANG);
+    if (!w || (w < 0 && errno == EINTR)) return;
+    v->extrait = 0;
+    if (w < 0 || !WIFEXITED(statut) || WEXITSTATUS(statut)) {
+        extrait_retirer(v, v->extrait_jour);
+        v->extrait_ms = t + 3600000;
+    }
+}
+
+static void extrait_arreter(st_veille *v)
+{
+    if (!v->extrait) return;
+    (void)kill(v->extrait, SIGKILL);
+    int statut;
+    while (waitpid(v->extrait, &statut, 0) < 0 && errno == EINTR) {}
+    v->extrait = 0;
+    extrait_retirer(v, v->extrait_jour);
+}
+
+/* Met la journée de côté : un extrait à 30 s, compressé, et les éphémérides. La purge des enregistrements ne
+ * le touche pas. */
+static void extraire(st_veille *v, const char *chaine, const char *source, int64_t jour, int64_t t)
+{
+    if (v->extrait || t < v->extrait_ms) return;
+    char nom[16];
+    jour_nom(jour, "%04d%02u%02u", nom);
+    char *de = sous(source, nom), *vers = sous(v->extraits, nom), *obs = nullptr, *nav = nullptr, prefixe[64] = "", ephem[256] = "";
+    DIR *h = de ? opendir(de) : nullptr;
+    struct dirent *f;
+    while (h && (f = readdir(h)) != nullptr) {
+        const char *p = strstr(f->d_name, "_01D_");
+        if (!p || f->d_name[0] == '.' || strlen(f->d_name) >= sizeof ephem) continue;
+        if (st_svc_observations(f->d_name, "_01D_") && (size_t)(p - f->d_name) < sizeof prefixe) {
+            free(obs);
+            obs = sous(de, f->d_name);
+            memcpy(prefixe, f->d_name, (size_t)(p - f->d_name));
+            prefixe[p - f->d_name] = '\0';
+        } else if (!strncmp(p, "_01D_MN.rnx", 11)) {
+            free(nav);
+            nav = sous(de, f->d_name);
+            memcpy(ephem, f->d_name, strlen(f->d_name) + 1);
+        }
+    }
+    if (h) closedir(h);
+    struct stat so;
+    /* Extrait prévu : au plus le trentième d'un fichier à 1 s, avec une marge. */
+    if (obs && nav && vers && lstat(obs, &so) == 0 && place(v, chaine, (uint64_t)so.st_size / 4 + (1 << 20)) && mkdir(vers, 0700) == 0) {
+        char *n = sous(vers, ephem);
+        ge_ds o = {0};
+        st_ds_printf(&o, "%s/%s_01D_30S_MO.rnx.gz", vers, prefixe);
+        pid_t p = n && !o.oom && st_svc_poser(nav, n) ? fork() : -1;
+        if (p == 0) {
+            int nul = open("/dev/null", O_RDWR);
+            if (nul < 0 || dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(nul, 2) < 0) _exit(127);
+            for (int fd = 3; fd < 4096; fd++) (void)close(fd);
+            char *const argv[] = {(char *)(uintptr_t)v->service.programme, (char *)"--extraire-journee", obs, o.s, nullptr};
+            char *const envp[] = {nullptr};
+            execve(argv[0], argv, envp);
+            _exit(127);
+        }
+        if (p > 0) {
+            v->extrait = p;
+            memcpy(v->extrait_jour, nom, sizeof v->extrait_jour);
+        } else {
+            extrait_retirer(v, nom);
+        }
+        free(n);
+        ge_ds_free(&o);
+    }
+    free(obs);
+    free(nav);
     free(de);
     free(vers);
 }
@@ -320,7 +407,8 @@ void st_veille_tic(st_veille *v)
         return;
     }
     /* La veille, dix minutes après sa fin. */
-    if (t >= aujourdhui * J_MS + 10 * 60000 && !deja_calcule(v, aujourdhui - 1)) extraire(v, source.s, aujourdhui - 1);
+    extrait_suivre(v, t);
+    if (t >= aujourdhui * J_MS + 10 * 60000 && !deja_calcule(v, aujourdhui - 1)) extraire(v, d.pipeline, source.s, aujourdhui - 1, t);
     ge_ds_free(&source);
 
     st_svc_resume(v->svc, &b);
@@ -338,7 +426,7 @@ void st_veille_tic(st_veille *v)
         if (t < v->reprise_ms) return;
     }
     v->reprise_ms = 0;
-    if (!jour || v->env.manuel_occupe(v->env.ctx)) return;
+    if (!jour || v->extrait || v->env.manuel_occupe(v->env.ctx)) return;
     d.jour = jour;
     d.definitives = !v->rapide;
     d.final = false;
@@ -396,6 +484,7 @@ void st_veille_free(st_veille *v)
 {
     if (!v) return;
     if (v->tic) event_free(v->tic);
+    extrait_arreter(v);
     st_svc_free(v->svc);
     sj_free(v->suite);
     free(v->dossier);

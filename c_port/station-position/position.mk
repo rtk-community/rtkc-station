@@ -19,7 +19,7 @@ SPBUILD    ?= $(ST16BUILD)/position
 SPCALCUL   := station-position/src/sp_calcul.c
 # Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
 # PRIDE, les téléchargements et le jugement.
-SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c
+SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c station-position/src/sp_extrait.c
 SPSRCS     := $(filter-out $(SPCALCUL) $(SPSVC),$(wildcard station-position/src/*.c))
 SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))
@@ -100,6 +100,8 @@ SPSERVICE = $(SPSANSRES) python3 -I station-position/banc/service.py $(1)/servic
 test-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD) station-position $(SPBUILD)/rtkc-station
 	$(call SPSERVICE,$(SPBUILD))
+	# Extrait à 30 s : mêmes époques et même position qu'un fichier à 30 s.
+	python3 -I station-position/banc/extrait.py $(SPBUILD)/rtkc-station $(SPBUILD)/leve-seul
 	# Appliquer : la Station publiée le refuse ; la même, construite comme après l'épreuve, l'écrit et la remet.
 	$(MAKE) -s BUILD=$(SPBUILD)/niveau2 OPT="-O2 -DST_LEVE_NIVEAU=2" $(SPBUILD)/niveau2/rtkc-station
 	$(SPSANSRES) python3 -I station-position/banc/appliquer.py $(SPBUILD)/rtkc-station $(SPBUILD)/niveau2/rtkc-station

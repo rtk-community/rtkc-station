@@ -46,7 +46,7 @@ FAUX_CALCUL = r'''#!/usr/bin/python3 -I
 import json, os, sys, time
 ici = os.path.dirname(os.path.abspath(__file__))
 sc = json.load(open(os.path.join(ici, "scenario.json")))
-if sys.argv[1] == "--preparer-second":
+if sys.argv[1] in ("--preparer-second", "--extraire-journee"):
     os.execv(sc["station"], [sc["station"]] + sys.argv[1:])
 assert sys.argv[1] == "--calculer-position"
 d = sys.argv[2]
@@ -353,7 +353,12 @@ def surveillance(b):
     # gardés, le calcul n'a lieu que deux semaines plus tard).
     b.dire("veille_regler 1 definitives")
     b.dire("veille_tic")
-    verifie(os.path.isdir(extrait()) and len(os.listdir(extrait())) == 2, "extrait posé")
+    for _ in range(20):
+        b.dire("veille_tic")
+        if os.path.isdir(extrait()) and sorted(n[-6:] for n in os.listdir(extrait())) == ["rnx.gz", "rnx.gz"]:
+            break
+    obs = [n for n in os.listdir(extrait()) if "_30S_MO" in n]
+    verifie(len(obs) == 1 and os.stat(os.path.join(extrait(), obs[0])).st_nlink == 1, f"extrait à 30 s, à part : {os.listdir(extrait())}")
     shutil.rmtree(os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d")))
     definitives()
     b.dire(f"heure {ms(8)}")

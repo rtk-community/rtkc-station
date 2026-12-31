@@ -80,6 +80,7 @@ const char *st_suivi_raison_texte(const char *code, bool anglais)
          "The recorded day is not complete. The Station waits for the next one."},
         {"journee_trop_courte", "La dernière journée comptait moins de 12 h de mesures. La Station attend la suivante.",
          "The last day had less than 12 h of measurements. The Station waits for the next one."},
+        {"extrait", "La journée enregistrée n’a pas pu être lue.", "The recorded day could not be read."},
         {"journee_absente", "Aucune journée complète n’a été enregistrée.", "No complete day has been recorded."},
         {"enregistrement_absent", "L’enregistrement quotidien à 30 s n’existe plus.", "The daily 30 s recording is gone."},
         {"demande", "La demande de calcul a été refusée. Relancez le calcul.",

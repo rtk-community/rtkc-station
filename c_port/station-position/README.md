@@ -41,9 +41,14 @@ PRIDE depuis la page, envoi au hub.
 ## Surveillance (`src/sp_veille.c`)
 
 Une seconde file du même service, dans `position/surveillance/`. La veille est mise de côté dans
-`extraits/` (liens durs, 30 jours au plus) pour survivre à la purge des enregistrements, puis calculée 14 jours
+`extraits/` : un **extrait à 30 s compressé** (`sp_extrait.c`, environ 2 Mo par jour même si l'enregistrement
+est à 1 s), 30 jours et 200 Mo au plus, soumis à la réserve de carte pleine, pour survivre à la purge des
+enregistrements, puis calculée 14 jours
 plus tard avec les données définitives (2 jours avec les rapides). La suite (`suite.json`, 120 jours) repart de
-zéro quand l'antenne, sa hauteur ou le récepteur changent. **Aucun mouvement n'est signalé** : les seuils sont
+zéro quand l'antenne, sa hauteur ou le récepteur changent. Le calcul à la main lit le même extrait : tout enregistrement quotidien dont le pas divise 30 s convient. Un
+fichier Hatanaka de plus de 192 Mo décompressés n'est pas extrait.
+
+**Aucun mouvement n'est signalé** : les seuils sont
 dans `docs/pride/protocole-surveillance.md` et pas encore choisis. Rien n'est envoyé au hub. Volume mesuré le
 31/12/2026 : 6,0 Mo par jour (définitives, gzip), 29,2 Mo (rapides, non compressées), table d'antennes 7,8 Mo
 tous les 60 jours.

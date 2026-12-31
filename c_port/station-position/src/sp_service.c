@@ -42,7 +42,7 @@
 #define REGLAGES "reglages.json"
 #define NAVIGATION "navigation.rnx.gz"
 
-typedef enum { FILS_AUCUN, FILS_CALCUL, FILS_SECOND } fils_quoi;
+typedef enum { FILS_AUCUN, FILS_CALCUL, FILS_SECOND, FILS_EXTRAIT } fils_quoi;
 typedef enum { PRIDE_AUCUN, PRIDE_ROTATION, PRIDE_PREPARE, PRIDE_ATTEND } pride_pas;
 
 struct st_svc {
@@ -61,6 +61,8 @@ struct st_svc {
     pride_pas pas;
     int64_t pride_ms;
     char rotation[ST_PROD_NOM + 1];
+
+    bool voisine; /* de la journée en cours d'extraction */
 
     int64_t regarde_ms, pertes_ms;
     uint64_t perdues;
@@ -224,11 +226,15 @@ static bool finit_par(const char *nom, const char *fin)
     return n >= m && !strcmp(nom + n - m, fin);
 }
 
-static bool observations(const char *nom, const char *motif)
+bool st_svc_observations(const char *nom, const char *motif)
 {
     const char *p = strstr(nom, motif);
     if (!p) return false;
     p += strlen(motif);
+    if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9' || p[2] != 'S') return false;
+    int pas = (p[0] - '0') * 10 + (p[1] - '0');
+    if (!pas || 30 % pas || strncmp(p + 3, "_MO", 3) != 0) return false;
+    p += 6;
     return !strcmp(p, ".rnx") || !strcmp(p, ".rnx.gz") || !strcmp(p, ".crx") || !strcmp(p, ".crx.gz");
 }
 
@@ -252,7 +258,7 @@ static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, g
         return absent;
     }
     char motif_o[48], motif_n[32];
-    snprintf(motif_o, sizeof motif_o, "_R_%04d%03d0000_01D_30S_MO", (int)a, (int)(jour - premier + 1));
+    snprintf(motif_o, sizeof motif_o, "_R_%04d%03d0000_01D_", (int)a, (int)(jour - premier + 1));
     snprintf(motif_n, sizeof motif_n, "_R_%04d%03d0000_01D_MN.rnx", (int)a, (int)(jour - premier + 1));
     char fo[256] = "", fn[256] = "";
     unsigned n_obs = 0;
@@ -261,7 +267,7 @@ static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, g
     while ((f = readdir(h)) != nullptr) {
         if (f->d_name[0] == '.' || finit_par(f->d_name, ".tmp") || strlen(f->d_name) >= sizeof fo) continue;
         if (strstr(f->d_name, "_01D-")) parties = true;
-        if (observations(f->d_name, motif_o)) {
+        if (st_svc_observations(f->d_name, motif_o)) {
             memcpy(fo, f->d_name, strlen(f->d_name) + 1);
             n_obs++;
         }
@@ -279,7 +285,7 @@ static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, g
         st_rinex_compte c;
         r = !obs->oom && !nav->oom && lstat(obs->s, &so) == 0 && S_ISREG(so.st_mode) ? JOUR_PRET : JOUR_INCOMPLET;
         if (r == JOUR_PRET && getxattr(obs->s, ST_RINEX_COMPTE, &c, sizeof c) == (ssize_t)sizeof c &&
-            c.taille == (uint64_t)so.st_size && c.epoques < EPOQUES_MIN)
+            c.taille == (uint64_t)so.st_size && c.attendues && c.epoques * 2880 < (uint64_t)EPOQUES_MIN * c.attendues)
             r = JOUR_COURT;
         char v;
         *voisine = r == JOUR_PRET && getxattr(obs->s, ST_RINEX_VOISINE, &v, 1) >= 0;
@@ -294,13 +300,13 @@ static void attendre_fichier(st_svc *s, int64_t t)
     bool voisine = false;
     jour_etat r = journee(s, s->e.jour, t, &obs, &nav, &voisine);
     if (r == JOUR_PRET) {
+        /* La diffusion passe avant : l'extrait attend qu'elle aille bien. */
         char *m = sous(s->dossier, ST_SUIVI_MESURES), *n = sous(s->dossier, NAVIGATION);
-        st_suivi_provenance p = s->e.provenance;
-        p.voisine = voisine ? ST_VOISINE_OUI : ST_VOISINE_NON;
-        if (m && n && st_svc_poser(obs.s, m) && st_svc_poser(nav.s, n)) {
-            if (st_suivi_fichier_pret(&s->e, &p, t, hasard())) (void)enregistrer(s);
-        } else if (st_suivi_echouer(&s->e, t, "disque")) {
-            (void)enregistrer(s);
+        if (regarder(s, t) == 0) {
+            char *argv[] = {(char *)(uintptr_t)s->env.programme, (char *)"--extraire-journee", obs.s, m, nullptr};
+            s->voisine = voisine;
+            if (!(m && n && st_svc_poser(nav.s, n) && fils_lancer(s, FILS_EXTRAIT, argv)) && st_suivi_echouer(&s->e, t, "disque"))
+                (void)enregistrer(s);
         }
         free(m);
         free(n);
@@ -655,6 +661,11 @@ void st_svc_tic(st_svc *s)
             int code = w == s->pid && WIFEXITED(statut) ? WEXITSTATUS(statut) : -1;
             if (quoi == FILS_CALCUL) {
                 calcul_fini(s, code, t);
+            } else if (quoi == FILS_EXTRAIT) {
+                st_suivi_provenance p = s->e.provenance;
+                p.voisine = s->voisine ? ST_VOISINE_OUI : ST_VOISINE_NON;
+                if (code == 0 ? st_suivi_fichier_pret(&s->e, &p, t, hasard()) : st_suivi_echouer(&s->e, t, "extrait"))
+                    (void)enregistrer(s);
             } else if (s->e.etape == ST_ETAPE_CONTROLE) {
                 if (code == 0)
                     pride_deposer(s, t);
@@ -665,9 +676,13 @@ void st_svc_tic(st_svc *s)
             fils_tuer(s);
             if (st_suivi_remettre_plus_tard(&s->e, t)) (void)enregistrer(s);
             ranger(s, t);
+        } else if (quoi == FILS_EXTRAIT && regarder(s, t) >= 2) {
+            fils_tuer(s); /* reprise quand la diffusion ira bien */
         } else if (t - s->fils_ms >= (quoi == FILS_CALCUL ? CALCUL_MAX_MS : SECOND_MAX_MS)) {
             fils_tuer(s);
-            if (quoi == FILS_CALCUL) {
+            if (quoi == FILS_EXTRAIT) {
+                if (st_suivi_echouer(&s->e, t, "duree")) (void)enregistrer(s);
+            } else if (quoi == FILS_CALCUL) {
                 if (st_suivi_echouer(&s->e, t, "duree")) (void)enregistrer(s);
                 ranger(s, t);
             } else {
