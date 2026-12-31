@@ -31,8 +31,9 @@ import threading
 import time
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-CBIN, SIMU = sys.argv[1], sys.argv[2]
-PREFIXE = sys.argv[3:]
+# CPUB : même programme, construit avec la clé d'essai de publication (mise à jour par le hub).
+CBIN, SIMU, CPUB = sys.argv[1], sys.argv[2], sys.argv[3]
+PREFIXE = sys.argv[4:]
 FAUX_RCLONE = os.path.join(ICI, '../../station-rinex/banc/faux-rclone')
 RACINE = f'/tmp/essai-0/smj-rl-{os.getpid():07d}'
 # Envoi rclone retenu ce temps ; la sortie doit prendre nettement moins (borne plus large sous un
@@ -139,7 +140,7 @@ class SeptLent(Sept):
 class Banc:
     """Une Station C et son récepteur simulé."""
 
-    def __init__(self, nom, config=SIMPLE, prefixe=None, fichiers=None, pause=PAUSE):
+    def __init__(self, nom, config=SIMPLE, prefixe=None, fichiers=None, pause=PAUSE, binaire=CBIN):
         self.nom = nom
 
         def recepteur():
@@ -154,7 +155,7 @@ class Banc:
                 f.write(t)
         with VERROU:  # le modèle de station.toml est une variable du banc maintfw.py
             MF['CONFIG'] = config
-            self.s = MF['Station'](nom, CBIN, (prefixe or []) + PREFIXE, self.rx)
+            self.s = MF['Station'](nom, binaire, (prefixe or []) + PREFIXE, self.rx)
 
     def json(self, chemin, corps):
         st, _, b = self.s.requete('POST', chemin, json.dumps(corps).encode(), {'Content-Type': 'application/json'})
@@ -327,11 +328,11 @@ def avec_hub(nom, hub, options):
     return AVEC_HUB.replace('{h}', str(hub.port)).replace('{hub}', jeton).replace('{options}', options)
 
 
-def ordre_du_hub(nom, scripts, options, cle_etat, code):
+def ordre_du_hub(nom, scripts, options, cle_etat, code, binaire=CBIN):
     """Écriture depuis la page (plus longue que la période de lecture du hub), et un ordre du hub qui
     demande de relancer la Station : il attend la fin, puis la relance se fait."""
     hub = M['FauxHub'](scripts)
-    b = Banc(nom, avec_hub(nom, hub, options), fichiers=M['CHOIX_TOUTES'], pause=0.16)
+    b = Banc(nom, avec_hub(nom, hub, options), fichiers=M['CHOIX_TOUTES'], pause=0.16, binaire=binaire)
     b.s.ouvrir()
     st, r = b.ecrire()
     verifier(f'{nom} : écriture acceptée', st == 202, (st, r))
@@ -355,10 +356,13 @@ def ordre_du_hub(nom, scripts, options, cle_etat, code):
 
 def mise_a_jour_du_hub():
     """Mise à jour de la Station (plan regardé toutes les 30 s)."""
-    exe = open(CBIN, 'rb').read()
+    exe = open(CPUB, 'rb').read()
+    # lue par le seul programme d'essai ; les autres l'ignorent
+    os.environ['ESSAI_PUBLICATION'] = M['PROJET']['PUBLIQUE']
     ordre_du_hub('hub-station', {M['UPD']: [M['rep'](200, M['plan'](exe))],
                                  M['BINAIRE']: [M['rep'](200, exe, brut=True)]},
-                 f'update = true\nupdate_min_uptime_s = 0\nupdate_signing_key = "{M["PUB"]}"', 'update', 75)
+                 f'update = true\nupdate_min_uptime_s = 0\nupdate_signing_key = "{M["PUB"]}"', 'update', 75,
+                 binaire=CPUB)
 
 
 def firmware_du_hub():
