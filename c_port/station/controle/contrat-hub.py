@@ -31,7 +31,7 @@ class Hub(ThreadingHTTPServer):
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), Reponse)
-        self.releves, self.fonctions, self.statuts = [], None, []
+        self.releves, self.fonctions, self.statuts, self.conseils = [], None, [], []
         self.repere, self.declarations, self.avis, self.message = None, 0, [], heure()
         self.ecart, self.origine = DELTA, "hub_reference"
         self.messages = [("info", "bonne journée"), ("warning", "entretien ce soir")]
@@ -74,6 +74,10 @@ class Reponse(BaseHTTPRequestHandler):
                 h.statuts.append(time.monotonic())
                 self.rendre(409, {"code": "no_observation", "error": "aucune fenêtre", "retryable": True,
                                   "retry_after_s": 30})
+        elif chemin == "/api/v1/station/stream-advice" and h.fonctions is not None:
+            h.conseils.append(time.monotonic())
+            self.rendre(409, {"code": "no_observation", "error": "pas encore d’analyse du flux", "retryable": True,
+                              "retry_after_s": 120})
         elif chemin == "/api/v1/meta":
             self.rendre(200, {"source_generation": 4, "station_features": h.fonctions or []})
         elif chemin == "/api/v1/station/generations":
@@ -133,7 +137,7 @@ prefixe = shlex.split(sys.argv[2]) if len(sys.argv) > 2 else []
 
 
 @contextlib.contextmanager
-def station(niveau, telemetrie=False, **reglages_hub):
+def station(niveau, telemetrie=False, entree=9, disque=None, **reglages_hub):
     """Une Station et son hub simulé, chacun neuf ; `niveau` : celui des alertes envoyées, None pour celui d'origine."""
     global port, p, journal
     with tempfile.TemporaryDirectory() as dossier:
@@ -146,6 +150,7 @@ def station(niveau, telemetrie=False, **reglages_hub):
         (rep / "jeton").write_text("st1.essai.local\n")
         (rep / "jeton").chmod(0o600)
         cfg, journal = rep / "station.toml", rep / "journal"
+        sortie_fichier = f'[[pipeline.output]]\nkind = "file"\ndir = "{disque}"\nkeep_days = 90\n' if disque else ""
         cfg.write_text(f"""version = 1
 [station]
 name = "Essai"
@@ -155,8 +160,8 @@ listen = "127.0.0.1:{port}"
 id = "base"
 [[pipeline.input]]
 kind = "tcp"
-address = "127.0.0.1:9"
-[pipeline.station]
+address = "127.0.0.1:{entree}"
+{sortie_fichier}[pipeline.station]
 station_id = 0
 llh = {LLH}
 frame = "RGF93"
@@ -198,6 +203,49 @@ def appliquee(corps):
     code, r = api("correction/apply", corps)
     assert code == 202 and r["applied"] and hub.declarations == 1, (code, r)
     assert p.wait(60) == 76 and cfg.read_bytes() != avant
+
+
+def essai_reserve(simulateur):
+    """Petit disque jetable. Aucun remplissage du dossier de la machine."""
+    with tempfile.TemporaryDirectory() as dossier:
+        disque = Path(dossier)
+        subprocess.run(["mount", "-t", "tmpfs", "-o", "size=32m", "tmpfs", disque], check=True)
+        try:
+            v = os.statvfs(disque)
+            assert v.f_blocks * v.f_frsize == 32 << 20 and os.path.ismount(disque)
+            lest = disque / "lest"
+            with lest.open("wb") as fd:
+                os.posix_fallocate(fd.fileno(), 0, 31 << 20)
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                entree = s.getsockname()[1]
+            source = subprocess.Popen([simulateur, "rtcm", "11", str(entree)], stdout=subprocess.DEVNULL)
+            try:
+                with station(None, telemetrie=True, fonctions=["recording"], entree=entree, disque=disque) as (hub, _):
+                    def recu(etat):
+                        return next((r["recording"] for r in hub.releves if r.get("recording", {}).get("state") == etat), None)
+
+                    attendre(lambda: recu("paused"), 100, "réserve non signalée")
+                    pause = recu("paused")
+                    assert set(pause) == {"state", "reason", "free_bytes"} and pause["reason"] == "space", pause
+                    assert type(pause["free_bytes"]) is int and 0 <= pause["free_bytes"] <= 1 << 20, pause
+                    print(json.dumps(pause, sort_keys=True), flush=True)
+                    lest.unlink()
+                    attendre(lambda: recu("writing"), 150, "reprise non signalée")
+                    reprise = recu("writing")
+                    assert set(reprise) == {"state", "free_bytes"} and reprise["free_bytes"] > 16 << 20, reprise
+                    assert any(f.is_file() and f.stat().st_size for f in disque.rglob("*")), "aucune donnée sur le disque"
+                    print(json.dumps(reprise, sort_keys=True), flush=True)
+            finally:
+                source.terminate()
+                source.wait(15)
+        finally:
+            subprocess.run(["umount", disque], check=True)
+
+
+if len(sys.argv) == 5 and sys.argv[3] == "--reserve":
+    essai_reserve(Path(sys.argv[4]).resolve())
+    sys.exit(0)
 
 
 with station(None) as (hub, cfg):
@@ -251,6 +299,7 @@ with station(None, telemetrie=True) as (hub, cfg):
 with station(None, telemetrie=True, fonctions=["recording"]) as (hub, cfg):
     attendre(lambda: hub.releves, 90, "télémétrie vers un hub qui annonce la fonction")
     assert hub.statuts and all(b - a >= 29.9 for a, b in zip(hub.statuts, hub.statuts[1:])), hub.statuts
+    assert len(hub.conseils) == 1, hub.conseils
     assert hub.releves[0].get("mountpoint") == "CT01"
     assert hub.releves[0].get("recording") == {"state": "off"}, hub.releves[0].get("recording")
     print("Hub compatible : aucun enregistrement configuré, aucune mesure de disque inventée.")

@@ -998,14 +998,16 @@ static void finish_round(st_hub_link *l, st_call_error *e)
             l->state = st_hub_link_state(e);
             uint64_t d = secs * 1000u + ms; /* `as_millis() as i64` (repli) */
             int64_t retry_at = (int64_t)((uint64_t)now + d);
-            /* Sans fenêtre QC, le statut ne peut pas encore être lu. Garder son délai,
-             * sans suspendre la télémétrie négociée indépendamment dans /meta. */
-            bool sans_fenetre = l->job >= 0 && !strcmp(CAD[l->job].name, "status") &&
+            /* Sans fenêtre QC, le statut et les conseils ne peuvent pas encore être lus.
+             * Conserver pour chaque route son délai de reprise, sans suspendre la télémétrie
+             * annoncée indépendamment dans /meta. */
+            bool sans_fenetre = l->job >= 0 && (!strcmp(CAD[l->job].name, "status") ||
+                                !strcmp(CAD[l->job].name, "stream_advice")) &&
                                 l->telemetry_on && e->has_http && e->http == 409 && e->code &&
                                 !strcmp(e->code, "no_observation") &&
                                 fonction_annoncee(res_body(l, "meta"), "station_features", "recording");
             if (sans_fenetre) {
-                res_remove(l, "status");
+                res_remove(l, CAD[l->job].name);
                 if (retry_at < now + 30000) retry_at = now + 30000;
             }
             l->has_next_try = !sans_fenetre;
