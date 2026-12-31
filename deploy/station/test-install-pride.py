@@ -26,7 +26,7 @@ def faux(dossier, nom, corps):
 
 
 class Service(unittest.TestCase):
-    def jouer(self, sortie, lien=False, demande=True, internet=True, attente=False):
+    def jouer(self, sortie, lien=False, demande=True, internet=True, attente=False, coupe=False):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             outils = d / "outils"
@@ -40,7 +40,8 @@ class Service(unittest.TestCase):
             if attente:
                 (d / "etat").mkdir()
                 (d / "etat/attente").write_text("")
-            commande = faux(d, "rtkc-pride", f'echo "$DEBIAN_FRONTEND $*" >> {d}/appels\nexit {sortie}\n')
+            commande = faux(d, "rtkc-pride", f'echo "$DEBIAN_FRONTEND $*" >> {d}/appels\n'
+                            + ('kill -9 "$PPID"\n' if coupe else "") + f'exit {sortie}\n')
             (d / "demandes").mkdir()
             gardee = d / "gardee"
             gardee.write_text("à garder\n")
@@ -59,11 +60,11 @@ class Service(unittest.TestCase):
 
     def test_reussie(self):
         code, etat, appels, reste, _ = self.jouer(0)
-        self.assertEqual((code, etat, appels, reste), (0, "fait\n", "noninteractive installer --oui\n", False))
+        self.assertEqual((code, etat, appels, reste, self.attend), (0, "fait\n", "noninteractive installer --oui\n", False, False))
 
     def test_ratee_dite_et_non_reprise(self):
         code, etat, _, reste, _ = self.jouer(1)
-        self.assertEqual((code, etat, reste), (1, "echec\n", False))
+        self.assertEqual((code, etat, reste, self.attend), (1, "echec\n", False, False))
 
     def test_lien_pose_par_le_compte(self):
         code, _, _, reste, gardee = self.jouer(0, lien=True)
@@ -73,6 +74,15 @@ class Service(unittest.TestCase):
         code, etat, appels, reste, _ = self.jouer(0, internet=False)
         self.assertEqual((code, etat, appels, reste, self.attend), (0, "attente\n", "", False, True))
         # La minuterie relance sans demande : l'attente suffit.
+        code, etat, appels, _, _ = self.jouer(0, demande=False, attente=True)
+        self.assertEqual((code, etat, self.attend), (0, "fait\n", False))
+        self.assertIn("installer --oui", appels)
+
+    def test_coupe_en_cours_puis_reprise(self):
+        # Courant coupé pendant la compilation : le service meurt, la marque d'attente reste.
+        code, etat, _, reste, _ = self.jouer(0, coupe=True)
+        self.assertEqual((code, etat, reste, self.attend), (-9, "en_cours\n", False, True))
+        # Au redémarrage, la minuterie relance sans demande.
         code, etat, appels, _, _ = self.jouer(0, demande=False, attente=True)
         self.assertEqual((code, etat, self.attend), (0, "fait\n", False))
         self.assertIn("installer --oui", appels)

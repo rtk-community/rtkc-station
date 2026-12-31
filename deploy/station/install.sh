@@ -1478,22 +1478,25 @@ demande="$1/demande"; etat="$2"; commande="$3"; compte="$4"
 [ -e "$demande" ] || [ -L "$demande" ] || [ -e "$etat/attente" ] || exit 0
 install -d -m 0755 "$etat"
 dire() { printf '%s\n' "$1" > "$etat/etat.tmp" && chmod 0644 "$etat/etat.tmp" && mv -f "$etat/etat.tmp" "$etat/etat"; }
+# L'attente est posée avant de retirer la demande, et ne part qu'à « fait » ou « echec » : après une
+# coupure de courant en pleine installation, la minuterie reprend.
+: > "$etat/attente"
 # Retirée sous le compte qui l'a écrite : un lien posé là ne fait rien effacer d'autre.
 runuser -u "$compte" -- rm -f -- "$demande"
 # Sans internet (image au premier démarrage, coupure) : la minuterie réessaiera, sans alerte.
 if ! curl -fsS --max-time 60 -o /dev/null https://github.com 2>/dev/null; then
-  : > "$etat/attente"
   dire attente
   exit 0
 fi
-rm -f "$etat/attente"
 dire en_cours
 # Les listes d'une image neuve datent de sa construction : les outils à installer s'y trouveraient pas.
 command -v gfortran >/dev/null || apt-get update > "$etat/journal.apt" 2>&1 || true
 if DEBIAN_FRONTEND=noninteractive bash "$commande" installer --oui > "$etat/journal" 2>&1; then
   dire fait
+  rm -f "$etat/attente"
 else
   dire echec
+  rm -f "$etat/attente"
   logger -t rtkc-station "PRIDE : installation non réussie (voir $etat/journal)" 2>/dev/null || true
   exit 1
 fi
