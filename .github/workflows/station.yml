@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Le socle GNSS et le contrat sont des copies du dépôt du hub (fichier EXPORT) : ils ne se
+  # Le socle GNSS, le contrat et l'outil du pare-feu sont des copies du dépôt du hub (fichier EXPORT) : ils ne se
   # modifient pas ici. Toute différence avec les empreintes de l'export fait échouer la CI.
   socle:
     name: socle et contrat identiques à l'export
@@ -33,12 +33,12 @@ jobs:
       - name: Empreintes du socle et du contrat
         run: |
           set -eu
-          motif='^[0-9a-f]{64}  (c_port/(src|engine/src|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/|c_port/tests/harness\.c$|docs/contrat-api/)'
+          motif='^[0-9a-f]{64}  (c_port/(src|engine/src|include/(c_port|gnss_codec|gnss_engine|gc_test|ge_test))/|c_port/tests/harness\.c$|docs/contrat-api/|deploy/pare-feu/)'
           grep -E "$motif" EXPORT > "$RUNNER_TEMP/attendu.txt"
           sha256sum -c --quiet "$RUNNER_TEMP/attendu.txt"
           find c_port/src c_port/engine/src c_port/include/c_port c_port/include/gnss_codec \
             c_port/include/gnss_engine c_port/include/gc_test c_port/include/ge_test \
-            c_port/tests/harness.c docs/contrat-api -type f | LC_ALL=C sort > "$RUNNER_TEMP/present.txt"
+            c_port/tests/harness.c docs/contrat-api deploy/pare-feu -type f | LC_ALL=C sort > "$RUNNER_TEMP/present.txt"
           cut -c67- "$RUNNER_TEMP/attendu.txt" | LC_ALL=C sort | diff - "$RUNNER_TEMP/present.txt"
 
   # Aucun secret dans Git, sur tout l'historique. gitleaks à version et empreinte fixées (les
@@ -254,7 +254,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -q
-          sudo apt-get install -y -q gcc-14 libevent-dev libjansson-dev libssl-dev zlib1g-dev rclone
+          sudo apt-get install -y -q gcc-14 libevent-dev libjansson-dev libssl-dev zlib1g-dev rclone nftables
       - name: Rust (version fixée)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -296,6 +296,8 @@ jobs:
           python3 deploy/station/test-rollback-catalogue.py
           python3 deploy/station/test-station-request.py
           python3 deploy/station/test-pare-feu-empreinte.py
+          # Installation complète sans réseau, dans un système jetable (sudo : montages et comptes).
+          sudo python3 -I deploy/station/test-install-hors-ligne.py "$C/rtkc-station"
           sh deploy/station/conteneur/test-start-station.sh
           # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
           # (clés jetables créées par l'essai).
