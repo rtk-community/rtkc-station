@@ -5,10 +5,11 @@
 reportées, marque « base voisine », fichiers abîmés ; puis le même calcul de position sur une journée simulée à 30 s
 et sur l'extrait de la même journée enrichie d'époques intermédiaires.
 
-Usage : python3 -I station-position/banc/extrait.py <rtkc-station> <leve-seul>"""
+Usage : python3 -I station-position/banc/extrait.py <rtkc-station> <leve-seul> <crx-essai>"""
 import gzip
 import json
 import os
+import random
 import subprocess
 import sys
 import tempfile
@@ -121,10 +122,92 @@ def meme_resultat(station, leve, d):
         verifie(premier == second, "même résultat au bit près sur l'extrait")
 
 
+def crx(outil, mode, de, vers):
+    with open(de, "rb") as e, open(vers, "wb") as s:
+        subprocess.run([outil, mode], stdin=e, stdout=s, check=True, timeout=1800)
+
+
+TYPES = {"G": 12, "E": 12, "R": 8, "C": 8}
+ENTETE = (etiq(f"{3.04:9.2f}{'':11}{'OBSERVATION DATA':<20}M", "RINEX VERSION / TYPE")
+          + "".join(etiq(f"{s}  {n:3d} " + " ".join(f"C{k}C" for k in range(min(n, 13))), "SYS / # / OBS TYPES") for s, n in TYPES.items())
+          + etiq(f"{1:10.3f}", "INTERVAL") + etiq("", "END OF HEADER"))
+
+
+def varie(chemin, n, hasard):
+    """Des satellites qui vont et viennent, des trous, des indicateurs, des événements, l'horloge parfois."""
+    sats = [f"{s}{k:02d}" for s in TYPES for k in range(1, 13)]
+    with open(chemin, "w") as f:
+        f.write(ENTETE)
+        for t in range(n):
+            if hasard.random() < 0.01:
+                f.write(f"> {'':29}4  1\n" + etiq("essai", "COMMENT"))
+            vus = [x for x in sats if hasard.random() < 0.7]
+            horloge = f"{'':6}{hasard.uniform(-1e-3, 1e-3):15.12f}" if hasard.random() < 0.3 else ""
+            f.write(epoque(t, len(vus))[:-1] + horloge + "\n")
+            for x in vus:
+                f.write(obs(x, [(None, " ", " ") if hasard.random() < 0.1 else
+                                (hasard.uniform(-1e8, 3e8), hasard.choice("    1"), hasard.choice(" 5679"))
+                                for _ in range(TYPES[x[0]])]))
+
+
+def grosse(chemin):
+    """Une journée entière à 1 s, 40 satellites : plus de 500 Mo en clair."""
+    sats = [f"{s}{k:02d}" for s in TYPES for k in range(1, 11)]
+    with open(chemin, "w") as f:
+        f.write(ENTETE)
+        fixes = {x: [2.1e7 + 977 * i + 13 * k for k in range(TYPES[x[0]])] for i, x in enumerate(sats)}
+        lignes = ["".join(x + "".join(f"{v + d:14.3f} 7" for v in fixes[x]) + "\n" for x in sats) for d in range(61)]
+        for t in range(86400):
+            f.write(epoque(t, len(sats)))
+            f.write(lignes[t % 61])
+
+
+def hatanaka(station, outil, d):
+    hasard = random.Random(1)
+    clair, comprime = os.path.join(d, "varie.rnx"), os.path.join(d, "varie.crx")
+    varie(clair, 1500, hasard)
+    crx(outil, "compresser", clair, comprime)
+    crx(outil, "decompresser", comprime, os.path.join(d, "bloc.rnx"))
+    a, b = os.path.join(d, "a.gz"), os.path.join(d, "b.gz")
+    verifie(extraire(station, os.path.join(d, "bloc.rnx"), a) == 0 and extraire(station, comprime, b) == 0, "extraction variée")
+    verifie(gzip.open(a, "rb").read() == gzip.open(b, "rb").read(), "Hatanaka ligne à ligne : même extrait que le moteur d'un bloc")
+    # Plus de 500 Mo en clair : mémoire bornée et mesurée.
+    clair, comprime = os.path.join(d, "grosse.rnx"), os.path.join(d, "grosse.crx.gz")
+    grosse(clair)
+    taille = os.path.getsize(clair)
+    with open(clair, "rb") as e, open(comprime, "wb") as s:
+        p = subprocess.Popen([outil, "compresser"], stdin=e, stdout=subprocess.PIPE)
+        q = subprocess.Popen(["gzip", "-1"], stdin=p.stdout, stdout=s)
+        verifie(p.wait(1800) == 0 and q.wait(1800) == 0, "compression de la grosse journée")
+    os.unlink(clair)
+    sortie = os.path.join(d, "grosse.extrait.gz")
+    r = subprocess.run([sys.executable, "-I", "-c",
+                        "import resource,subprocess,sys;c=subprocess.run(sys.argv[1:],env={}).returncode;"
+                        "print(c,resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)",
+                        station, "--extraire-journee", comprime, sortie], capture_output=True, text=True, timeout=1800)
+    code, memoire = (int(x) for x in r.stdout.split())
+    print(f"Hatanaka : {taille / 1e6:.0f} Mo en clair ; mémoire au plus {memoire / 1024:.0f} Mo")
+    verifie(taille > 500e6 and code == 0, f"grosse journée lue : {code}")
+    verifie(memoire < 64 * 1024, f"mémoire bornée : {memoire} Kio")
+    verifie(sum(1 for l in gzip.open(sortie, "rt") if l.startswith(">")) == 2880, "2880 époques à 30 s")
+    # Au-delà du plafond : écarté, avec son code, rien n'est écrit.
+    r = subprocess.run([station, "--extraire-journee", comprime, sortie + ".non", "50"], env={}, capture_output=True, timeout=1800)
+    verifie(r.returncode == 3 and not os.path.exists(sortie + ".non"), f"trop grosse : {r.returncode}")
+    # Fichiers abîmés.
+    for nom, corps in (("coupe", open(os.path.join(d, "varie.crx"), "rb").read()[:5000] + b"x&y\n"),
+                       ("charabia", ENTETE.encode())):
+        x = os.path.join(d, nom + ".crx")
+        open(x, "wb").write(corps if nom == "coupe" else open(os.path.join(d, "varie.crx"), "rb").read().split(b"END OF HEADER\n")[0]
+                            + b"END OF HEADER\nn'importe quoi\n")
+        verifie(extraire(station, x, x + ".gz") == 1 and not os.path.exists(x + ".gz"), f"Hatanaka {nom} refusé")
+
+
 def main():
     station, leve = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    outil = os.path.abspath(sys.argv[3])
     with tempfile.TemporaryDirectory() as d:
         contenu(station, d)
+        hatanaka(station, outil, d)
         meme_resultat(station, leve, d)
     if echecs:
         sys.exit(f"extrait à 30 s : {len(echecs)} échec(s)")

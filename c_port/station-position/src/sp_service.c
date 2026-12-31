@@ -664,7 +664,7 @@ void st_svc_tic(st_svc *s)
             } else if (quoi == FILS_EXTRAIT) {
                 st_suivi_provenance p = s->e.provenance;
                 p.voisine = s->voisine ? ST_VOISINE_OUI : ST_VOISINE_NON;
-                if (code == 0 ? st_suivi_fichier_pret(&s->e, &p, t, hasard()) : st_suivi_echouer(&s->e, t, "extrait"))
+                if (code == 0 ? st_suivi_fichier_pret(&s->e, &p, t, hasard()) : st_suivi_echouer(&s->e, t, code == ST_EXTRAIT_TROP_GROS ? "journee_trop_grosse" : "extrait"))
                     (void)enregistrer(s);
             } else if (s->e.etape == ST_ETAPE_CONTROLE) {
                 if (code == 0)

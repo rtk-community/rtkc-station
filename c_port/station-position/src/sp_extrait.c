@@ -17,14 +17,16 @@
 #include <sys/xattr.h>
 #include <zlib.h>
 
-#include "gnss_engine/ge_crinex.h"
 #include "station/st_service.h"
 #include "../../station/src/st_rinex_compte.h"
+#include "sp_crx.h"
 
 #define LIGNE 2048                       /* 64 observations de 16 caractères et l'identifiant */
 #define OBS_MAX 64
 #define SATS 512
-#define HATANAKA_MAX ((size_t)192 << 20) /* un fichier Hatanaka se décompresse d'un bloc */
+/* Plafond contre un fichier fabriqué pour épuiser la machine : une journée à 1 s, quatre constellations et
+ * quatre fréquences, fait moins de 1 Gio en clair. */
+#define CLAIR_MAX (4ull << 30)
 
 typedef struct {
     char id[3];
@@ -33,44 +35,44 @@ typedef struct {
 
 typedef struct {
     gzFile de, vers;
-    const char *texte; /* Hatanaka décompressé, sinon nul */
-    size_t reste;
+    sp_crx *crx;              /* Hatanaka, sinon nul */
+    unsigned long long lu, max; /* octets clairs lus, et leur plafond */
+    bool trop;
 } flux;
 
-/* Une ligne sans sa fin ; faux : fin ou ligne trop longue. */
-static bool lire(flux *f, char *l, size_t *n, bool *erreur)
+/* Une ligne du fichier sans sa fin : 1 ; fin : 0 ; illisible, trop longue ou fichier trop gros : -1. */
+static int ligne_fichier(void *ctx, char *l, size_t cap, size_t *n)
 {
-    if (f->texte) {
-        if (!f->reste) return false;
-        const char *fin = memchr(f->texte, '\n', f->reste);
-        size_t k = fin ? (size_t)(fin - f->texte) : f->reste;
-        if (k >= LIGNE) {
-            *erreur = true;
-            return false;
-        }
-        memcpy(l, f->texte, k);
-        f->texte += k + (fin != nullptr);
-        f->reste -= k + (fin != nullptr);
-        while (k && l[k - 1] == '\r') k--;
-        l[k] = '\0';
-        *n = k;
-        return true;
-    }
-    if (!gzgets(f->de, l, LIGNE)) {
+    flux *f = ctx;
+    if (!gzgets(f->de, l, (int)cap)) {
         int e;
         (void)gzerror(f->de, &e);
-        *erreur = e != Z_OK && e != Z_STREAM_END;
-        return false;
+        return e != Z_OK && e != Z_STREAM_END ? -1 : 0;
     }
     size_t k = strlen(l);
-    if (k && l[k - 1] != '\n' && !gzeof(f->de)) {
-        *erreur = true;
-        return false;
+    if (k && l[k - 1] != '\n' && !gzeof(f->de)) return -1;
+    f->lu += k;
+    if (f->lu > f->max) {
+        f->trop = true;
+        return -1;
     }
     while (k && (l[k - 1] == '\n' || l[k - 1] == '\r')) k--;
     l[k] = '\0';
     *n = k;
-    return true;
+    return 1;
+}
+
+/* La ligne RINEX suivante ; faux : fin ou erreur. */
+static bool lire(flux *f, char *l, size_t *n, bool *erreur)
+{
+    char grande[SP_CRX_LIGNE];
+    int r = f->crx ? sp_crx_ligne(f->crx, grande, sizeof grande, n) : ligne_fichier(f, grande, sizeof grande, n);
+    if (r == 1 && *n < LIGNE) {
+        memcpy(l, grande, *n + 1);
+        return true;
+    }
+    *erreur = r != 0;
+    return false;
 }
 
 static bool ecrire(flux *f, const char *l, size_t n)
@@ -145,49 +147,11 @@ static bool epoques(flux *f, satellite *sats)
     return !erreur && !entete;
 }
 
-/* Fichier Hatanaka : entier en mémoire, borné. */
-static char *hatanaka(gzFile de, const char *debut, size_t deja, size_t *n)
-{
-    size_t cap = 1 << 20, k = deja;
-    char *t = malloc(cap);
-    if (t) memcpy(t, debut, deja);
-    while (t) {
-        if (k == cap) {
-            char *p = cap < HATANAKA_MAX ? realloc(t, cap * 2) : nullptr;
-            if (!p) {
-                free(t);
-                return nullptr;
-            }
-            t = p;
-            cap *= 2;
-        }
-        int r = gzread(de, t + k, (unsigned)(cap - k));
-        if (r < 0) {
-            free(t);
-            return nullptr;
-        }
-        if (!r) break;
-        k += (size_t)r;
-    }
-    if (!t) return nullptr;
-    ge_string clair = {0};
-    ge_crx_error e = {0};
-    bool ok = ge_crx_decompress_limited(t, k, HATANAKA_MAX, &clair, &e) == 0 && clair.s;
-    ge_crx_error_free(&e);
-    free(t);
-    if (!ok) {
-        ge_string_free(&clair);
-        return nullptr;
-    }
-    *n = clair.len;
-    return clair.s;
-}
-
-bool st_extrait_faire(const char *source, const char *vers)
+st_extrait_issue st_extrait_faire(const char *source, const char *vers, unsigned long long max)
 {
     size_t nv = strlen(vers);
     char *tmp = malloc(nv + 5);
-    if (!tmp) return false;
+    if (!tmp) return ST_EXTRAIT_RATE;
     memcpy(tmp, vers, nv);
     memcpy(tmp + nv, ".tmp", 5);
     int a = open(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -195,29 +159,20 @@ bool st_extrait_faire(const char *source, const char *vers)
     if (a < 0 || fstat(a, &st) != 0 || !S_ISREG(st.st_mode)) {
         if (a >= 0) close(a);
         free(tmp);
-        return false;
+        return ST_EXTRAIT_RATE;
     }
     (void)unlink(tmp);
     int b = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    flux f = {.de = gzdopen(a, "rb"), .vers = b >= 0 ? gzdopen(b, "wb6") : nullptr};
+    flux f = {.de = gzdopen(a, "rb"), .vers = b >= 0 ? gzdopen(b, "wb6") : nullptr, .max = max ? max : CLAIR_MAX};
     if (!f.de) close(a);
     if (b >= 0 && !f.vers) close(b);
     satellite *sats = malloc(SATS * sizeof *sats);
-    char *clair = nullptr;
     bool ok = f.de && f.vers && sats;
     if (ok) {
         char tete[96];
         int k = gzread(f.de, tete, sizeof tete);
-        ok = k > 0;
-        if (ok && k >= 72 && !memcmp(tete + 60, "CRINEX VERS", 11)) {
-            size_t n = 0;
-            clair = hatanaka(f.de, tete, (size_t)k, &n);
-            ok = clair != nullptr;
-            f.texte = clair;
-            f.reste = n;
-        } else if (ok) {
-            ok = gzrewind(f.de) == 0;
-        }
+        ok = k > 0 && gzrewind(f.de) == 0;
+        if (ok && k >= 72 && !memcmp(tete + 60, "CRINEX VERS", 11)) ok = (f.crx = sp_crx_new(ligne_fichier, &f)) != nullptr;
     }
     ok = ok && epoques(&f, sats);
     if (f.vers) ok = gzclose(f.vers) == Z_OK && ok;
@@ -227,15 +182,15 @@ bool st_extrait_faire(const char *source, const char *vers)
     if (ok && getxattr(source, ST_RINEX_VOISINE, &v, 1) == 1) ok = setxattr(tmp, ST_RINEX_VOISINE, "1", 1, 0) == 0;
     ok = ok && rename(tmp, vers) == 0;
     if (!ok) (void)unlink(tmp);
-    free(clair);
+    sp_crx_free(f.crx);
     free(sats);
     free(tmp);
-    return ok;
+    return ok ? ST_EXTRAIT_FAIT : f.trop ? ST_EXTRAIT_TROP_GROS : ST_EXTRAIT_RATE;
 }
 
-int st_extrait_commande(const char *source, const char *vers)
+int st_extrait_commande(const char *source, const char *vers, unsigned long long max)
 {
     /* Après la diffusion. */
     if (nice(19) == -1) errno = 0; /* refusée : on continue */
-    return st_extrait_faire(source, vers) ? 0 : 1;
+    return (int)st_extrait_faire(source, vers, max);
 }

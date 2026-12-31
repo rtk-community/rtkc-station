@@ -140,11 +140,13 @@ void st_veille_ceder(st_veille *v);
 [[nodiscard]] bool st_svc_observations(const char *nom, const char *motif);
 
 /* ---- Extrait à 30 s d'une journée (sp_extrait.c), dans un processus à part --------------------------- */
-/* `source` (RINEX, gzip ou Hatanaka) écrit à 30 s et compressé dans `vers`, pertes de verrouillage reportées.
- * Faux : rien n'est écrit. */
-[[nodiscard]] bool st_extrait_faire(const char *source, const char *vers);
-/* « rtkc-station --extraire-journee <source> <vers> ». */
-int st_extrait_commande(const char *source, const char *vers);
+/* `source` (RINEX, gzip ou Hatanaka), lu au fil de l'eau, écrit à 30 s et compressé dans `vers`, pertes de
+ * verrouillage reportées. Autre que « fait » : rien n'est écrit. `max` : octets en clair lus au plus (0 : le
+ * plafond ordinaire). La valeur est le code de sortie de la commande. */
+typedef enum { ST_EXTRAIT_FAIT = 0, ST_EXTRAIT_RATE = 1, ST_EXTRAIT_TROP_GROS = 3 } st_extrait_issue;
+[[nodiscard]] st_extrait_issue st_extrait_faire(const char *source, const char *vers, unsigned long long max);
+/* « rtkc-station --extraire-journee <source> <vers> [<mébioctets>] ». */
+int st_extrait_commande(const char *source, const char *vers, unsigned long long max);
 
 /* ---- Appliquer, au clic seulement ------------------------------------------------------------------ */
 typedef struct {

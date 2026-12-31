@@ -19,7 +19,7 @@ SPBUILD    ?= $(ST16BUILD)/position
 SPCALCUL   := station-position/src/sp_calcul.c
 # Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
 # PRIDE, les téléchargements et le jugement.
-SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c station-position/src/sp_extrait.c station-position/src/sp_envoi.c
+SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c station-position/src/sp_extrait.c station-position/src/sp_envoi.c station-position/src/sp_crx.c
 SPSRCS     := $(filter-out $(SPCALCUL) $(SPSVC),$(wildcard station-position/src/*.c))
 SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))
@@ -92,7 +92,12 @@ SPTENVOI   := $(BUILD)/envoi-essai
 $(SPTENVOI): $(BUILD)/sptobj/envoi_essai.o $(SRLIB) $(SRBIN_LIBS) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
 
-station-position: $(SPTENVOI) $(SPTSVC) $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
+# Compression et décompression d'un bloc du moteur, pour comparer la décompression ligne à ligne.
+SPTCRX     := $(BUILD)/crx-essai
+$(SPTCRX): $(BUILD)/sptobj/crx_essai.o $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(STLIBS) $(LDLIBS) -o $@
+
+station-position: $(SPTCRX) $(SPTENVOI) $(SPTSVC) $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
 
 # $(call SPESSAIS,dossier[,lanceur]) : les deux programmes d'essai.
 SPREF    := station-position/tests/ref/journee.json
@@ -110,7 +115,7 @@ test-station-position:
 	# Envoi au hub : contrat 24, faux hub.
 	$(call SPENVOI,$(SPBUILD))
 	# Extrait à 30 s : mêmes époques et même position qu'un fichier à 30 s.
-	python3 -I station-position/banc/extrait.py $(SPBUILD)/rtkc-station $(SPBUILD)/leve-seul
+	python3 -I station-position/banc/extrait.py $(SPBUILD)/rtkc-station $(SPBUILD)/leve-seul $(SPBUILD)/crx-essai
 	# Appliquer : la Station publiée le refuse ; la même, construite comme après l'épreuve, l'écrit et la remet.
 	$(MAKE) -s BUILD=$(SPBUILD)/niveau2 OPT="-O2 -DST_LEVE_NIVEAU=2" $(SPBUILD)/niveau2/rtkc-station
 	$(SPSANSRES) python3 -I station-position/banc/appliquer.py $(SPBUILD)/rtkc-station $(SPBUILD)/niveau2/rtkc-station
@@ -178,6 +183,13 @@ fuzz-station-position:
 	     station-position/fuzz/graines/second > $(SPBUILD)/fuzz/fz_second.log 2>&1; then \
 	  tail -n 40 $(SPBUILD)/fuzz/fz_second.log; exit 1; fi; \
 	echo "fz_second : $$(grep -E '^stat::number_of_executed_units' $(SPBUILD)/fuzz/fz_second.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"
+	@set -e; \
+	clang $(FUZZ_FLAGS) station-position/fuzz/fz_crx.c station-position/src/sp_crx.c $(ESRCS) $(SRCS) $(STLIBS) -lm -o $(SPBUILD)/fuzz/fz_crx; \
+	mkdir -p $(SPBUILD)/fuzz/corpus-crx; \
+	if ! $(SPBUILD)/fuzz/fz_crx -max_total_time=$(FUZZ_SECONDS) -max_len=65536 -rss_limit_mb=2048 -artifact_prefix=$(SPBUILD)/fuzz/ \
+	     -print_final_stats=1 $(SPBUILD)/fuzz/corpus-crx station-position/fuzz/graines/crx > $(SPBUILD)/fuzz/fz_crx.log 2>&1; then \
+	  tail -n 40 $(SPBUILD)/fuzz/fz_crx.log; exit 1; fi; \
+	echo "fz_crx : $$(grep -E '^stat::number_of_executed_units' $(SPBUILD)/fuzz/fz_crx.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"
 
 normes-station: normes-station-position
 asan-station: asan-station-position

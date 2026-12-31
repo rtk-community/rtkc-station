@@ -538,8 +538,9 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "--calculer-position") == 0) return st_calc_commande(argv[2]);
     /* `--preparer-second DOSSIER <7 noms>` : processus à part qui prépare les fichiers de PRIDE. */
     if (argc >= 3 && strcmp(argv[1], "--preparer-second") == 0) return st_second_commande(argc - 2, argv + 2);
-    /* `--extraire-journee SOURCE VERS` : processus à part, extrait à 30 s d'une journée enregistrée. */
-    if (argc == 4 && strcmp(argv[1], "--extraire-journee") == 0) return st_extrait_commande(argv[2], argv[3]);
+    /* `--extraire-journee SOURCE VERS [MIO]` : processus à part, extrait à 30 s d'une journée enregistrée. */
+    if ((argc == 4 || argc == 5) && strcmp(argv[1], "--extraire-journee") == 0)
+        return st_extrait_commande(argv[2], argv[3], argc == 5 ? strtoull(argv[4], nullptr, 10) << 20 : 0);
     st_secret_set_warn(secret_warn);
     /* Une seule Station, tout est pro d'origine : plus de mode simple/pro (st_edition_mode). */
     /* Mises à jour signées : une ancienne Master accepte aussi le programme publié en « station ». */
