@@ -18,6 +18,7 @@
 
 #include <zlib.h>
 
+#include "../src/sp_reserve.h"
 #include "gnss_codec/gc_common.h"
 #include "gnss_engine/ge_crinex.h"
 #include "gnss_engine/ge_products.h"
@@ -988,6 +989,9 @@ static void t_textes(void)
 /* Carte presque pleine : de la place reste, mais moins que la réserve de la Station. Rien n'est écrit. */
 static void t_reserve(void)
 {
+    static const uint64_t TAILLES[] = {0, 1000, 512U << 20, 8000000000ULL, 32000000000ULL, 64000000000ULL, 1000000000000ULL};
+    for (size_t i = 0; i < sizeof TAILLES / sizeof *TAILLES; i++)
+        VERIFIE(sp_reserve_octets(TAILLES[i]) == st_place_reserve(TAILLES[i], true));
     ge_ds d = {0};
     pf_orbites(&d, &(pf_options){0});
     poser_ds("brut", &d);
