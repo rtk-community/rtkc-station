@@ -47,7 +47,7 @@
       casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", locaux: "Clients locaux", connectes: function (n) { return n + " connecté" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
       cols: ["Récepteur", "Destination", "Point de montage", "Dernière écriture RTCM", "Clients locaux", "État"],
-      jamais: "Jamais écrit", observation: "Observation", horsRtcm: "Format RINEX", fileDepuis: "En attente ",
+      jamais: "Jamais écrit", aucunClient: "Aucun client", observation: "Observation", horsRtcm: "Format RINEX", fileDepuis: "En attente ",
       precisionAge: "Âge de la dernière trame RTCM entièrement écrite par la Station depuis son démarrage. L’âge de la dernière observation apparaît séparément. Pour un serveur, cette mesure porte sur le dernier client servi. La réception par la destination reste à vérifier.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Connecté"], listening: ["ok", "En écoute"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
@@ -129,7 +129,7 @@
       casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", locaux: "Local clients", connectes: function (n) { return n + " connected"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
       cols: ["Receiver", "Destination", "Mountpoint", "Last RTCM write", "Local clients", "Status"],
-      jamais: "Never written", observation: "Observation", horsRtcm: "RINEX format", fileDepuis: "Queued ",
+      jamais: "Never written", aucunClient: "No client", observation: "Observation", horsRtcm: "RINEX format", fileDepuis: "Queued ",
       precisionAge: "Age of the last complete RTCM frame written during this run. The last observation is shown separately. For a server, this measures the last client written to. Check reception at the destination separately.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Connected"], listening: ["ok", "Listening"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
@@ -274,11 +274,16 @@
     var n = E.nb(ms);
     return n === null || n < 0 ? "—" : age(lg, n);
   }
-  function ecritures(lg, mesure, kind) {
+  function ecritures(lg, mesure, x) {
     var t = T[lg];
-    if (kind === "rinex") { return esc(t.horsRtcm); }
+    if (x.kind === "rinex") { return esc(t.horsRtcm); }
     var dernier = mesure ? mesure.rtcm_age_ms : undefined;
     var correction = mesure ? mesure.correction_age_ms : undefined;
+    // Rien d'écrit : une seule ligne. Un serveur sans client attend, ce n'est pas une panne.
+    if (dernier === null && (correction === null || correction === undefined)) {
+      var serveur = x.kind === "ntrip_caster" || x.kind === "tcp_server";
+      return '<span data-age-rtcm>' + esc(serveur && x.clients === 0 ? t.aucunClient : t.jamais) + "</span>";
+    }
     var obs = correction !== undefined ? '<br><small data-age-observation>' + esc(t.observation + " · " + ageEcriture(lg, correction)) + "</small>" : "";
     return '<span data-age-rtcm>' + esc(ageEcriture(lg, dernier)) + "</span>" + obs;
   }
@@ -297,7 +302,7 @@
         var cl = (x.kind === "ntrip_caster" || x.kind === "tcp_server") && E.nb(x.clients) !== null ? String(x.clients) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
-          ecritures(lg, mesure, x.kind), esc(cl), E.chipc(etat[0], etat[1]) + file
+          ecritures(lg, mesure, x), esc(cl), E.chipc(etat[0], etat[1]) + file
         ], [1, 2, 3, 4]));
       });
     });

@@ -126,8 +126,8 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       eq(await cel(0, k), util + ' / ' + p.sky.length, `Chiffres : satellites avec signal reçu du récepteur ${k + 1} (ciel de /api/status)`);
       const c = cpt.chains.find((x) => x.id === p.id);
       ok((await cel(5, k)).startsWith(fr(c.lost_24h)), `Chiffres : trames perdues 24 h du récepteur ${k + 1} = ${c.lost_24h} (/api/flux/compteurs, route ajoutée en C)`);
-      const rov = p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((s, o) => s + o.clients, 0);
-      eq(await cel(6, k), fr(rov), `Chiffres : rovers servis du récepteur ${k + 1} (clients des sorties)`);
+      const loc = p.outputs.filter((o) => (o.kind === 'ntrip_caster' || o.kind === 'tcp_server') && o.state !== 'disabled').reduce((s, o) => s + o.clients, 0);
+      eq(await cel(6, k), fr(loc), `Chiffres : clients locaux du récepteur ${k + 1} (casters et serveurs de la Station)`);
       const r = rep.chains.find((x) => x.id === p.id);
       ok(/ %$/.test(await cel(4, k)) && r && typeof r.availability_pct === 'number', `Chiffres : disponibilité 24 h du récepteur ${k + 1} (/api/flux/report)`);
     }

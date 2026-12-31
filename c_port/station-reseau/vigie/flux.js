@@ -34,7 +34,7 @@
       aucuneBaisse: function (n) { return n > 1 ? "Aucun récepteur ne baisse en ce moment (moins de " + BAISSE_CN0 + " dB-Hz sous sa médiane des 24 heures)." : "Pas de baisse du signal en ce moment (moins de " + BAISSE_CN0 + " dB-Hz sous sa médiane des 24 heures)."; },
       chiffres: "Chiffres du moment", mesure: "Mesure",
       satU: "Satellites avec signal reçu", sigM: "Signal moyen", debit: "Débit envoyé", age: "Âge des corrections", dispo: "Disponibilité 24 h",
-      perdues: "Trames perdues 24 h", rovers: "Rovers servis", depuis: function (h) { return " depuis " + h; },
+      perdues: "Trames perdues 24 h", clientsLocaux: "Clients locaux", depuis: function (h) { return " depuis " + h; },
       chiffresInconnu: "Aucun récepteur ne répond.",
       chiffresVide: "Les chiffres de chaque récepteur apparaîtront ici dès les premières mesures.",
       rtcm: "Messages RTCM observés par récepteur", rtcmMeta: "dernière cadence mesurée par récepteur", type: "Type", contenu: "Contenu",
@@ -78,7 +78,7 @@
       aucuneBaisse: function (n) { return n > 1 ? "No receiver is dropping right now (less than " + BAISSE_CN0 + " dB-Hz below its 24-hour median)." : "No signal drop right now (less than " + BAISSE_CN0 + " dB-Hz below its 24-hour median)."; },
       chiffres: "Current figures", mesure: "Figure",
       satU: "Satellites with signal received", sigM: "Average signal", debit: "Data sent", age: "Correction age", dispo: "24 h availability",
-      perdues: "Lost frames 24 h", rovers: "Rovers served", depuis: function (h) { return " since " + h; },
+      perdues: "Lost frames 24 h", clientsLocaux: "Local clients", depuis: function (h) { return " since " + h; },
       chiffresInconnu: "No receiver answers.",
       chiffresVide: "The figures of each receiver will appear here as soon as the first measurements arrive.",
       rtcm: "RTCM messages observed per receiver", rtcmMeta: "last measured rate per receiver", type: "Type", contenu: "Content",
@@ -167,7 +167,7 @@
     var rows = [
       ligne(t.satU, function (r) { return { v: F.utilises(r.p) + " / " + (r.p.sky || []).length }; }),
       ligne(t.sigM, function (r) { var s = F.signalMoyen(r.p); return { v: s === null ? "—" : Vigie.nombre(Math.round(s), lg) + " dB-Hz", warn: s !== null && (s < SEUIL_CN0 || bas[r.id] !== undefined) }; }),
-      ligne(t.debit, function (r) { var b = F.debit(r.id); return { v: b === null ? "—" : Vigie.nombre(b * 8 / 1000, lg, 1) + " " + F.T[lg].kbs }; }),
+      ligne(t.debit, function (r) { return { v: F.debitTexte(lg, r.id, d.page.j24 && d.page.j24.points) }; }),
       ligne(t.age, function (r) { var l = nb(r.p.obs && r.p.obs.latency_ms); return { v: l === null ? "—" : Vigie.nombre(l / 1000, lg, 1) + " s" }; }),
       ligne(t.dispo, function (r) { var x = rep[r.id]; return { v: x && nb(x.availability_pct) !== null ? Vigie.nombre(x.availability_pct, lg, 2) + " %" : "—" }; }),
       ligne(t.perdues, function (r) {
@@ -176,7 +176,7 @@
         var court = nb(x.since_ms) !== null && Date.now() - x.since_ms < 86400000;
         return { v: Vigie.nombre(x.lost_24h, lg) + (court ? t.depuis(F.hm(x.since_ms)) : "") };
       }),
-      ligne(t.rovers, function (r) { return { v: Vigie.nombre(F.rovers(r.p), lg) }; })
+      ligne(t.clientsLocaux, function (r) { var n = F.clientsLocaux(r.p); return { v: n === null ? "—" : Vigie.nombre(n, lg) }; })
     ];
     return F.card("chip", t.chiffres, "", F.tbl(head, rows, 460), "c7");
   }
@@ -192,12 +192,12 @@
     }
     // L'historique échantillonne les compteurs par chaîne, en amont des filtres propres aux sorties.
     if (!lisible || !pg.hist) { return F.bloc(lg, "inconnu", "cast", t.rtcm, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }) + aide, "c5"); }
-    var taux = {};
-    rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); });
+    var taux = {}, moy = {};
+    rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); moy[r.id] = F.moyennes(hist[r.id]); });
     var rows = liste.map(function (ty) {
       return '<tr><td class="m">' + esc(ty) + "</td><td>" + esc(F.nomMessage(lg, ty)) + "</td>" + rs.map(function (r) {
         var connu = r.p.types && r.p.types[ty];
-        var txt = connu ? F.cadenceRtcm(lg, taux[r.id][ty]) : t.nonObserve;
+        var txt = connu ? F.cadenceRtcm(lg, taux[r.id][ty], moy[r.id][ty]) : t.nonObserve;
         return '<td class="m">' + esc(txt) + "</td>";
       }).join("") + "</tr>";
     });

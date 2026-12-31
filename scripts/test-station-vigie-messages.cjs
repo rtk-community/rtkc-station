@@ -69,7 +69,7 @@ for (const lg of ["fr", "en"]) {
     assert.ok(carte.includes(action));
     assert.match(carte, /<th>1 · A<\/th><th>2 · B<\/th>/);
     assert.ok(carte.includes('>1077</td><td>GPS (MSM7)</td><td class="m">1 Hz</td><td class="m">' + nonObserve + '</td>'));
-    assert.match(carte, />1005<\/td><td>[^<]+<\/td><td class="m">0 Hz<\/td>/);
+    assert.match(carte, />1005<\/td><td>[^<]+<\/td><td class="m">rare<\/td>/); // observé, hors du dernier relevé : pas « 0 Hz »
     assert.ok(carte.includes('>1097</td><td>Galileo (MSM7)</td><td class="m">' + nonObserve + '</td><td class="m">—</td>'));
     assert.doesNotMatch(carte, /envoyé|\bsent\b|MONT/);
 

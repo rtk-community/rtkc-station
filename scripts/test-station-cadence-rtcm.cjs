@@ -23,7 +23,7 @@ for (const nom of ["flux-commun.js", "flux.js", "flux-detail.js"]) {
 }
 
 const maintenant = Date.now();
-const taux = { 1005: [0.01, null], 1006: [0, 0.1], 1019: [1, 0], 1077: [0, 1.25], 1087: [10, 12.34], 1097: [null, null] };
+const taux = { 1005: [0.01, null], 1006: [0, 0.1], 1019: [1, 0], 1077: [0, 1.25], 1087: [10, 12.34], 1097: [null, null], 1033: [0, 0] };
 const types = Object.fromEntries(Object.keys(taux).map(n => [n, { count: 60, last_ms: maintenant }]));
 const d = { status: { now_ms: maintenant, pipelines: [
   { id: "A", inputs: [{ state: "receiving", bytes: 42, label: "A" }], outputs: [{ state: "connected", bytes_sent: 42 }], types },
@@ -44,7 +44,8 @@ for (const lg of ["fr", "en"]) {
     for (const [type, attendu] of [
       [1005, fr ? "0,01 Hz (≈ 0,6 msg/min)" : "0.01 Hz (≈ 0.6 msg/min)"],
       [1006, fr ? "0,1 Hz (≈ 6 msg/min)" : "0.1 Hz (≈ 6 msg/min)"],
-      [1019, "0 Hz"],
+      [1019, fr ? "toutes les 2 s" : "every 2 s"],
+      [1033, fr ? "rare" : "rare"],
       [1077, fr ? "1,25 Hz" : "1.25 Hz"],
       [1087, fr ? "12,34 Hz" : "12.34 Hz"],
       [1097, "—"]

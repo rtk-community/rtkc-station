@@ -1369,21 +1369,21 @@
   function panneauInstallation(lg, d, o, chs) {
     var fr = lg === "fr", b = bilanSite;
     var noms = fr ? { gnss: "Observations GNSS", position_entree: "Position 1005/1006 en entrée", ntrip_caster: "Caster local", tcp_server: "TCP local",
-      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "Hub" } :
+      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "hub" } :
       { gnss: "GNSS observations", position_entree: "Input 1005/1006 position", ntrip_caster: "Local caster", tcp_server: "Local TCP",
-        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "Hub" };
+        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "hub" };
     bilanInstallation(d, o, chs);
     var html = '<section class="p" data-installation style="margin-top:16px;overflow-wrap:anywhere"><h2>' +
       (fr ? "Bilan avant de quitter le site" : "Before leaving the site") + "</h2><p>" +
-      (fr ? "Pendant deux minutes, laissez cette page ouverte. Le dernier relevé distingue les écritures locales des observations confirmées par le Hub. Un fichier sans nouvelle écriture reste non vérifié." :
-        "Keep this page open for two minutes. The latest sample separates local writes from observations confirmed by the Hub. Files with no new writes remain unverified.") + "</p>";
+      (fr ? "Pendant deux minutes, laissez cette page ouverte. Le dernier relevé distingue les écritures locales des observations confirmées par le hub. Un fichier sans nouvelle écriture reste non vérifié." :
+        "Keep this page open for two minutes. The latest sample separates local writes from observations confirmed by the hub. Files with no new writes remain unverified.") + "</p>";
     if (!b || b.fini) {
       html += btn(fr ? "Lancer le bilan" : "Start check", "", "ghost", null, " data-bilan-debut") + " ";
     }
     if (b) {
       html += btn(fr ? "Exporter le relevé JSON" : "Export JSON report", "", "ghost", null, " data-bilan-export") +
         '<p role="status">' + (b.fini ? (fr ? "Terminé" : "Completed") : (fr ? "En cours" : "In progress")) +
-        " · " + b.rapport.duree_s + " s · " + b.rapport.date_utc + "</p><p>" +
+        " · " + b.rapport.duree_s + " s · " + (fr ? "dernier relevé : " : "latest sample: ") + esc(quand(Date.parse(b.rapport.date_utc), lg)) + "</p><p>" +
         (fr ? "Les fractions indiquent les relevés positifs sur le total, premier relevé de référence compris." :
           "Fractions count positive samples out of all readings, including the initial baseline.") + "</p>";
       b.rapport.chaines.forEach(function (p) {
@@ -1391,7 +1391,12 @@
         p.preuves.forEach(function (x) {
           var statut = !x.ok ? (fr ? "non vérifié" : "unverified") : x.type === "hub" ?
             (fr ? "confirmé à distance" : "confirmed remotely") : (fr ? "observé localement" : "observed locally");
-          html += "<li>" + noms[x.type] + (x.sortie || x.liaison ? " " + (x.sortie || x.liaison) : "") +
+          // Le numéro est celui de la sortie dans les réglages ; une liaison au hub n'est numérotée
+          // que s'il y en a plusieurs.
+          var numero = x.sortie ? " (" + (fr ? "sortie " : "output ") + x.sortie + ")" :
+            x.liaison && p.preuves.filter(function (y) { return y.type === "hub"; }).length > 1 ?
+              " (" + (fr ? "liaison " : "link ") + x.liaison + ")" : "";
+          html += "<li>" + noms[x.type] + numero +
             " · <strong>" + statut + "</strong>" + (Number.isFinite(x.age_s) ? " · " + x.age_s + " s" : "") +
             " · " + x.releves_positifs + "/" + b.rapport.releves + "</li>";
         });

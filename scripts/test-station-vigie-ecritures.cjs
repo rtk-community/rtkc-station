@@ -62,10 +62,14 @@ for (const lg of ["fr", "en"]) {
     assert.deepEqual(valeurs(html, "age-rtcm", "span"),
       fr ? ["23,6 s", "1,2 s", "Jamais écrit", "0,0 s"] : ["23.6 s", "1.2 s", "Never written", "0.0 s"]);
     const observation = valeurs(html, "age-observation", "small");
-    assert.equal(observation.length, 4);
+    assert.equal(observation.length, 3, "rien d'écrit : une seule ligne, sans la répéter pour l'observation");
     assert.ok(observation[0].includes(fr ? "Jamais écrit" : "Never written"));
     assert.ok(observation[1].includes("1 min"));
-    assert.ok(observation[3].includes(fr ? "15,2 s" : "15.2 s"));
+    assert.ok(observation[2].includes(fr ? "15,2 s" : "15.2 s"));
+    const sans = donnees();
+    sans.status.pipelines[1].outputs[0].clients = 0;
+    sans.page.rtcm.corrections[0] = { chain: "b", index: 0, rtcm_age_ms: null, correction_age_ms: null };
+    assert.equal(valeurs(bloc(rendu(lg, sans)), "age-rtcm", "span")[3], fr ? "Aucun client" : "No client", "caster en écoute sans client");
     assert.match(html, /RINEX/);
     delete d.page.rtcm.corrections[1].rtcm_age_ms;
     assert.equal(valeurs(bloc(rendu(lg, d)), "age-rtcm", "span")[1], "—", "l'ancien contrat ne mesure que l'observation");

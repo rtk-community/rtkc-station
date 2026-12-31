@@ -70,12 +70,12 @@
   function carte(lg, d, r) {
     var t = T[lg], h = F.parId(d.page.hist && d.page.hist.chains)[r.id], cpt = F.parId(d.page.cpt && d.page.cpt.chains)[r.id], p = r.p;
     var sp = spark(h, r.col);
-    var b = F.debit(r.id), lat = nb(p.obs && p.obs.latency_ms), der = F.derniers(h), tpm = null;
+    var lat = nb(p.obs && p.obs.latency_ms), der = F.derniers(h), tpm = null;
     Object.keys(p.types || {}).forEach(function (ty) { if (der[ty] !== undefined) { tpm = (tpm || 0) + der[ty] * 60; } });
     var oct = cpt ? nb(cpt.bytes_today) : null;
     return F.card("cast", F.T[lg].rx(r.k, r.nom), r.mp || "", '<div style="font-size:12.5px;color:var(--mut)">' + esc(t.spark) + "</div>" +
       (sp || '<div style="height:48px;display:flex;align-items:center;font-size:12.5px;color:var(--mut)">' + esc(t.sparkVide) + "</div>") +
-      F.kv(t.debit, b === null ? "—" : Vigie.nombre(b * 8 / 1000, lg, 1) + " " + F.T[lg].kbs) +
+      F.kv(t.debit, F.debitTexte(lg, r.id, d.page.j24 && d.page.j24.points)) +
       F.kv(t.trames, tpm === null ? "—" : Vigie.nombre(Math.round(tpm), lg)) +
       F.kv(t.octets, oct === null ? "—" : oct >= 1000 ? Vigie.nombre(Math.round(oct / 1000), lg) + " k" : Vigie.nombre(oct, lg)) +
       F.kv(t.age, lat === null ? "—" : Vigie.nombre(lat / 1000, lg, 1) + " s") +
@@ -150,7 +150,7 @@
       '<svg role="img" aria-label="' + esc(t.ciel) + '" viewBox="0 0 ' + S + " " + S + '" style="width:100%;max-width:320px;display:block;margin:4px auto 0">' + g.join("") + "</svg></div>";
   }
   function tableaux(lg, d, p, h) {
-    var t = T[lg], now = (d.status && nb(d.status.now_ms)) || Date.now(), der = F.derniers(h), nf = function (v) { return Vigie.nombre(v || 0, lg); };
+    var t = T[lg], now = (d.status && nb(d.status.now_ms)) || Date.now(), der = F.derniers(h), moy = F.moyennes(h), nf = function (v) { return Vigie.nombre(v || 0, lg); };
     var ins = (p.inputs || []).map(function (i, k) {
       return "<tr><td>" + esc((k === (p.active_input || 0) ? "● " : "○ ") + F.etat(lg, i.state)) + sub(i.label + (k > 0 ? " · " + t.secours(k) : "")) + (i.last_error && i.state !== "receiving" ? sub(i.last_error) : "") +
         '</td><td class="m">' + esc(nf(i.frames)) + '</td><td class="m">' + esc(nb(i.last_frame_ms) ? t.ilYa(Math.max(0, Math.round((now - i.last_frame_ms) / 1000))) : "—") + "</td></tr>";
@@ -160,7 +160,7 @@
     });
     var types = Object.keys(p.types || {}).sort(function (a, b) { return Number(a) - Number(b); }).map(function (ty) {
       var v = p.types[ty], r = der[ty];
-      return '<tr><td>' + esc(ty) + sub(F.nomMessage(lg, ty)) + '</td><td class="m">' + esc(F.cadenceRtcm(lg, r)) +
+      return '<tr><td>' + esc(ty) + sub(F.nomMessage(lg, ty)) + '</td><td class="m">' + esc(F.cadenceRtcm(lg, r, moy[ty])) +
         '</td><td class="m">' + esc(nf(v.count)) + '</td><td class="m">' + esc(nb(v.last_ms) ? Math.max(0, Math.round((now - v.last_ms) / 1000)) + " s" : "—") + "</td></tr>";
     });
     var vide = function (n, x) { return '<tr><td colspan="' + n + '" style="color:var(--mut)">' + esc(x) + "</td></tr>"; };

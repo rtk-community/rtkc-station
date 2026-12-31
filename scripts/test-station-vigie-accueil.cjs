@@ -161,27 +161,28 @@ async function verifierDebits(navig, base, fautes) {
   ok(!txt.includes('observé localement'), 'un port actif sans observations ne valide rien');
   rx.types[1006] = {count:1,last_ms:statut.now_ms};
   txt = await point(true,true);
-  ok(txt.includes('Série 4 · observé localement') && txt.includes('Fichier RINEX 5 · observé localement') &&
+  ok(txt.includes('Série (sortie 4) · observé localement') && txt.includes('Fichier RINEX (sortie 5) · observé localement') &&
     txt.includes('Position 1005/1006 en entrée · observé localement'), 'écriture série, RINEX et position locale 1006');
-  ok(txt.includes('Position 1005/1006 3 · observé localement') && txt.includes('Hub 1 · confirmé à distance'), 'position et confirmation par chaîne');
+  ok(txt.includes('Position 1005/1006 (sortie 3) · observé localement') && txt.includes('hub · confirmé à distance'), 'position et confirmation par chaîne');
   ok(!(await vue.locator('ul').last().innerText()).includes('confirmé à distance'), 'aucune confirmation héritée par la deuxième chaîne');
   hub.state = 'error';
   txt = await point(true,false);
-  ok(txt.includes('Caster local 1 · observé localement') && txt.includes('Fichier RTCM 2 · observé localement') &&
-    txt.includes('Hub 1 · non vérifié · 6 s'), 'mobile local et fichier actifs pendant la coupure du Hub');
+  ok(txt.includes('Caster local (sortie 1) · observé localement') && txt.includes('Fichier RTCM (sortie 2) · observé localement') &&
+    txt.includes('hub · non vérifié · 6 s'), 'mobile local et fichier actifs pendant la coupure du Hub');
   hub.state = 'ok';
   hub.resources.status.fetched_ms += 10000;
   txt = await point(true,false);
-  ok(txt.includes('Hub 1 · non vérifié · 11 s'), 'relire le même bilan ne rétablit pas la confirmation');
+  ok(txt.includes('hub · non vérifié · 11 s'), 'relire le même bilan ne rétablit pas la confirmation');
   txt = await point(true,true);
-  ok(txt.includes('Hub 1 · confirmé à distance'), 'nouvelle observation confirmée');
+  ok(txt.includes('hub · confirmé à distance'), 'nouvelle observation confirmée');
   hub.resources.status.body.source.connected = false;
   await point(true,false);
   hub.resources.status.body.source.connected = true;
   txt = await point(true,false);
-  ok(txt.includes('Hub 1 · non vérifié'), 'une trame non renouvelée après déconnexion reste ancienne');
+  ok(txt.includes('hub · non vérifié'), 'une trame non renouvelée après déconnexion reste ancienne');
   await point(true,true);
   const [dl] = await Promise.all([p.waitForEvent('download'),vue.locator('[data-bilan-export]').click()]);
+  ok(/dernier relevé : \d\d:\d\d/.test(await vue.innerText()) && !/\d{4}-\d\d-\d\dT/.test(await vue.innerText()), 'heure du relevé écrite comme dans la page');
   const json = await require('node:fs/promises').readFile(await dl.path(),'utf8');
   ok(JSON.parse(json).chaines[0].preuves.some(x=>x.type==='hub' && x.ok) && !/secret|confidentiel|interdit|essai0/.test(json), 'relevé daté sans nom, adresse ou corps de réponse');
   txt = await point(false,false,120000);

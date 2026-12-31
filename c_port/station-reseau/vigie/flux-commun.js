@@ -49,7 +49,7 @@ var VigieFlux = (function () {
       inconnuX: function (r) { return r + " La valeur n'est pas zéro : elle n'est pas connue."; },
       activer: function (o) { return "Activer dans " + o; }, reessayer: "Réessayer",
       historiques: "historiques", donnees: "Réglages › Données",
-      kbs: "kb/s", hz: "Hz", s: "s", nonDispo: "non disponible", inconnu: "inconnu", nonLu: "La Station n'a pas donné cette mesure.",
+      kbs: "kb/s", hz: "Hz", s: "s", rare: "rare", toutes: function (x) { return "toutes les " + x + " s"; }, enMesure: "mesure en cours", nonDispo: "non disponible", inconnu: "inconnu", nonLu: "La Station n'a pas donné cette mesure.",
       messagesAide: "La Station compte ces messages après traitement du flux, avant le filtrage par sortie.",
       messagesLien: "Vérifier les transmissions par destination dans Liaisons",
       periode: "Période", h1: "1 h", h6: "6 h", h24: "24 h",
@@ -64,7 +64,7 @@ var VigieFlux = (function () {
       inconnuX: function (r) { return r + " The value is not zero: it is not known."; },
       activer: function (o) { return "Turn on in " + o; }, reessayer: "Try again",
       historiques: "history", donnees: "Settings › Data",
-      kbs: "kb/s", hz: "Hz", s: "s", nonDispo: "not available", inconnu: "unknown", nonLu: "The Station did not give this measurement.",
+      kbs: "kb/s", hz: "Hz", s: "s", rare: "rare", toutes: function (x) { return "every " + x + " s"; }, enMesure: "measuring", nonDispo: "not available", inconnu: "unknown", nonLu: "The Station did not give this measurement.",
       messagesAide: "The Station counts these messages after processing the stream, before filtering each output.",
       messagesLien: "Check transmissions by destination in Links",
       periode: "Period", h1: "1 h", h6: "6 h", h24: "24 h",
@@ -294,8 +294,14 @@ var VigieFlux = (function () {
   }
   function debit(id) { return debits[id] ? debits[id].bps : null; }
   // L'historique fournit les cadences au centième de message par seconde.
-  function cadenceRtcm(lg, v) {
+  // Un message observé mais absent du dernier relevé n'est pas à « 0 Hz » : les éphémérides arrivent
+  // à intervalles longs. On dit cet intervalle, d'après la moyenne de l'historique, sinon « rare ».
+  function cadenceRtcm(lg, v, moyenne) {
     if (nb(v) === null || v < 0) { return "—"; }
+    if (v === 0) {
+      var s = moyenne > 0 ? Math.round(1 / moyenne) : 0;
+      return s >= 2 && s <= 600 ? T[lg].toutes(s) : T[lg].rare;
+    }
     var texte = Vigie.nombre(Math.round(v * 100) / 100, lg) + " " + T[lg].hz;
     if (v > 0 && v < 1) {
       // Un ordre de grandeur pour les cadences lentes, même si les messages arrivent par salves.
@@ -311,6 +317,26 @@ var VigieFlux = (function () {
       for (var i = v.length - 1; i >= 0; i--) { if (nb(v[i]) !== null) { o[ty] = v[i]; return; } }
     });
     return o;
+  }
+  function moyennes(h) {
+    var o = {};
+    Object.keys((h && h.types) || {}).forEach(function (ty) {
+      var v = h.types[ty].filter(function (x) { return nb(x) !== null; });
+      if (v.length) { o[ty] = v.reduce(function (a, b) { return a + b; }, 0) / v.length; }
+    });
+    return o;
+  }
+  // Débit envoyé : d'un relevé à l'autre de la page ; au premier affichage, le dernier point gardé par
+  // la Station, sinon « mesure en cours » (et non « — », qui se lit comme une absence).
+  function debitTexte(lg, id, pts) {
+    var b = debit(id);
+    for (var k = (pts || []).length - 1; b === null && k >= 0; k--) { if (pts[k].chain === id && nb(pts[k].out_bps) !== null) { b = pts[k].out_bps; } }
+    return b === null ? T[lg].enMesure : Vigie.nombre(b * 8 / 1000, lg, 1) + " " + T[lg].kbs;
+  }
+  // « Clients locaux » : ceux des casters et serveurs de la Station ; inconnu sans serveur local.
+  function clientsLocaux(p) {
+    var l = diffusions(p).filter(function (x) { return x.kind === "ntrip_caster" || x.kind === "tcp_server"; });
+    return !l.length || l.some(function (x) { return nb(x.clients) === null; }) ? null : l.reduce(function (s, x) { return s + x.clients; }, 0);
   }
   function parId(liste) { var o = {}; (liste || []).forEach(function (c) { if (c && c.id) { o[c.id] = c; } }); return o; }
 
@@ -343,5 +369,5 @@ var VigieFlux = (function () {
     ACTIVES: ACTIVES, T: T, nb: nb, ico: ico, panelHead: panelHead, card: card, pageHead: pageHead, kv: kv, tbl: tbl, vide: vide, videHisto: videHisto, bloc: bloc,
     recepteurs: recepteurs, montrerDebranches: montrerDebranches, choisi: choisi, rxpick: rxpick, hm: hm, axe24: axe24, courbes: courbes, bornes: bornes,
     signalMoyen: signalMoyen, mesure: mesure, utilises: utilises, rovers: rovers, diffusions: diffusions, noterDebit: noterDebit, debit: debit, derniers: derniers,
-    cadenceRtcm: cadenceRtcm, parId: parId, nomMessage: nomMessage, aideMessages: aideMessages, f1: f1, etat: etat, BANDES: BANDES };
+    cadenceRtcm: cadenceRtcm, moyennes: moyennes, debitTexte: debitTexte, clientsLocaux: clientsLocaux, parId: parId, nomMessage: nomMessage, aideMessages: aideMessages, f1: f1, etat: etat, BANDES: BANDES };
 })();
