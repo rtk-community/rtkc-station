@@ -105,7 +105,7 @@ def enregistrements():
 
 # ---- Flux : neuf blocs du catalogue, sur quatre pages (premier groupe de cartes, main > div.g:nth-child(2)).
 BLOCS = {  # bloc du catalogue (rang) : (page, rang de la carte dans la page, nom)
-    1: ('flux', 1, 'Signal moyen'), 2: ('flux', 2, 'Chiffres du moment'), 3: ('flux', 3, 'Messages RTCM envoyés'),
+    1: ('flux', 1, 'Signal moyen'), 2: ('flux', 2, 'Chiffres du moment'), 3: ('flux', 3, 'Messages RTCM observés par récepteur'),
     4: ('flux-qualite', 1, 'Signal par direction'), 5: ('flux-qualite', 2, 'Signal par constellation'),
     6: ('flux-qualite', 3, 'Indicateurs de qualité'), 7: ('flux-dispo', 4, '30 derniers jours'), 8: ('flux-dispo', 5, 'Coupures'),
     9: ('flux-detail', 1, 'Détail par récepteur')}
@@ -120,8 +120,9 @@ def cibles_flux(page, etat, blocs=None):
         # États « désactivé » qui n'existent pas dans la Station : « Chiffres du moment » (la maquette dit
         # « Ne peut pas être désactivé ») ; « Indicateurs de qualité » et « Détail par récepteur » (calculés
         # en mémoire pour chaque récepteur, /api/flux/report et /api/flux/history, sans réglage qui les
-        # coupe : le réglage « historiques » ne les touche pas). Pas de cible.
-        if n in (2, 6, 9) and etat == 'coupe':
+        # coupe : le réglage « historiques » ne les touche pas). Les messages RTCM observés sont
+        # comptés même sans sortie de diffusion. Pas de cible.
+        if n in (2, 3, 6, 9) and etat == 'coupe':
             continue
         out.append({'nom': nom, 'maquette': cat(n, ETATS[etat]), 'page': f'main > div.g:nth-child(2) > section.p:nth-child({rang})'})
     return out

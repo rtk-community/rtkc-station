@@ -34,17 +34,17 @@
       aucuneBaisse: function (n) { return n > 1 ? "Aucun récepteur ne baisse en ce moment (moins de " + BAISSE_CN0 + " dB-Hz sous sa médiane des 24 heures)." : "Pas de baisse du signal en ce moment (moins de " + BAISSE_CN0 + " dB-Hz sous sa médiane des 24 heures)."; },
       chiffres: "Chiffres du moment", mesure: "Mesure",
       satU: "Satellites avec signal reçu", sigM: "Signal moyen", debit: "Débit envoyé", age: "Âge des corrections", dispo: "Disponibilité 24 h",
-      perdues: "Trames perdues 24 h", rovers: "Rovers servis", depuis: function (h) { return " depuis " + h; },
+      perdues: "Trames perdues 24 h", clientsLocaux: "Clients locaux", depuis: function (h) { return " depuis " + h; },
       chiffresInconnu: "Aucun récepteur ne répond.",
       chiffresVide: "Les chiffres de chaque récepteur apparaîtront ici dès les premières mesures.",
-      rtcm: "Messages RTCM envoyés", rtcmMeta: "fréquence par récepteur", type: "Type", contenu: "Contenu",
-      rtcmVide: "Les messages envoyés aux rovers apparaîtront ici dès le premier message envoyé.",
+      rtcm: "Messages RTCM observés par récepteur", rtcmMeta: "dernière cadence mesurée par récepteur", type: "Type", contenu: "Contenu",
+      rtcmVide: "Les messages apparaîtront dès que la Station les aura observés.", nonObserve: "non observé",
       rtcmInconnu: "Le compteur des messages n'est pas lisible.",
       // ajouts
       detail: "Comparaison détaillée", detailMeta: "en ce moment et sur 24 heures",
       flux: "Flux", fluxAide: "entrée du récepteur, sorties", sorties: function (u, n) { return n ? u + " sortie(s) en service sur " + n : "aucune sortie"; },
       suivis: "Satellites suivis", cn0: "C/N0 moyen", cn0Aide: "force du signal, dB-Hz",
-      sauts: "Sauts de cycle", sautsAide: "pour 1 000 mesures, dernier quart d'heure", premiere: "premier quart d'heure pas encore fini",
+      sauts: "Sauts de cycle", sautsAide: "pour 1 000 mesures de phase, dernière fenêtre", premiere: "aucune mesure disponible",
       latence: "Latence", latenceAide: "retard du flux, ms", p5095: function (a, b) { return "24 h : médiane " + a + " ms, 95 % sous " + b + " ms"; },
       dispoAide: "depuis 24 h au plus", coupures: function (n) { return n ? n + " coupure(s) de plus de 30 s" : "aucune coupure de plus de 30 s"; },
       position: "Position", posSrc: { declared: "déclarée", injected: "émise par la station", receiver: "du récepteur" }, posAbsente: "absente",
@@ -78,16 +78,16 @@
       aucuneBaisse: function (n) { return n > 1 ? "No receiver is dropping right now (less than " + BAISSE_CN0 + " dB-Hz below its 24-hour median)." : "No signal drop right now (less than " + BAISSE_CN0 + " dB-Hz below its 24-hour median)."; },
       chiffres: "Current figures", mesure: "Figure",
       satU: "Satellites with signal received", sigM: "Average signal", debit: "Data sent", age: "Correction age", dispo: "24 h availability",
-      perdues: "Lost frames 24 h", rovers: "Rovers served", depuis: function (h) { return " since " + h; },
+      perdues: "Lost frames 24 h", clientsLocaux: "Local clients", depuis: function (h) { return " since " + h; },
       chiffresInconnu: "No receiver answers.",
       chiffresVide: "The figures of each receiver will appear here as soon as the first measurements arrive.",
-      rtcm: "RTCM messages sent", rtcmMeta: "rate per receiver", type: "Type", contenu: "Content",
-      rtcmVide: "The messages sent to rovers will appear here as soon as the first message is sent.",
+      rtcm: "RTCM messages observed per receiver", rtcmMeta: "last measured rate per receiver", type: "Type", contenu: "Content",
+      rtcmVide: "Messages will appear when the Station observes them.", nonObserve: "not observed",
       rtcmInconnu: "The message counter cannot be read.",
       detail: "Detailed comparison", detailMeta: "right now and over 24 hours",
       flux: "Stream", fluxAide: "receiver input, outputs", sorties: function (u, n) { return n ? u + " of " + n + " output(s) running" : "no output"; },
       suivis: "Satellites tracked", cn0: "Mean C/N0", cn0Aide: "signal strength, dB-Hz",
-      sauts: "Cycle slips", sautsAide: "per 1,000 measurements, last quarter hour", premiere: "first quarter hour not over yet",
+      sauts: "Cycle slips", sautsAide: "per 1,000 phase measurements, latest window", premiere: "no measurement available",
       latence: "Latency", latenceAide: "stream delay, ms", p5095: function (a, b) { return "24 h: median " + a + " ms, 95% under " + b + " ms"; },
       dispoAide: "over 24 h at most", coupures: function (n) { return n ? n + " outage(s) over 30 s" : "no outage over 30 s"; },
       position: "Position", posSrc: { declared: "declared", injected: "sent by the station", receiver: "from the receiver" }, posAbsente: "missing",
@@ -167,7 +167,7 @@
     var rows = [
       ligne(t.satU, function (r) { return { v: F.utilises(r.p) + " / " + (r.p.sky || []).length }; }),
       ligne(t.sigM, function (r) { var s = F.signalMoyen(r.p); return { v: s === null ? "—" : Vigie.nombre(Math.round(s), lg) + " dB-Hz", warn: s !== null && (s < SEUIL_CN0 || bas[r.id] !== undefined) }; }),
-      ligne(t.debit, function (r) { var b = F.debit(r.id); return { v: b === null ? "—" : Vigie.nombre(b * 8 / 1000, lg, 1) + " " + F.T[lg].kbs }; }),
+      ligne(t.debit, function (r) { return { v: F.debitTexte(lg, r.id, d.page.j24 && d.page.j24.points) }; }),
       ligne(t.age, function (r) { var l = nb(r.p.obs && r.p.obs.latency_ms); return { v: l === null ? "—" : Vigie.nombre(l / 1000, lg, 1) + " s" }; }),
       ligne(t.dispo, function (r) { var x = rep[r.id]; return { v: x && nb(x.availability_pct) !== null ? Vigie.nombre(x.availability_pct, lg, 2) + " %" : "—" }; }),
       ligne(t.perdues, function (r) {
@@ -176,7 +176,7 @@
         var court = nb(x.since_ms) !== null && Date.now() - x.since_ms < 86400000;
         return { v: Vigie.nombre(x.lost_24h, lg) + (court ? t.depuis(F.hm(x.since_ms)) : "") };
       }),
-      ligne(t.rovers, function (r) { return { v: Vigie.nombre(F.rovers(r.p), lg) }; })
+      ligne(t.clientsLocaux, function (r) { var n = F.clientsLocaux(r.p); return { v: n === null ? "—" : Vigie.nombre(n, lg) }; })
     ];
     return F.card("chip", t.chiffres, "", F.tbl(head, rows, 460), "c7");
   }
@@ -185,28 +185,24 @@
     var t = T[lg], pg = d.page, hist = F.parId(pg.hist && pg.hist.chains), types = {};
     rs.forEach(function (r) { Object.keys(r.p.types || {}).forEach(function (ty) { types[ty] = 1; }); });
     var liste = Object.keys(types).sort(function (a, b) { return Number(a) - Number(b); });
-    var diffuse = rs.some(function (r) {
-      return F.diffusions(r.p).some(function (x) { return F.ACTIVES[x.state] && x.bytes_sent > 0; });
-    });
-    var titre = diffuse ? t.rtcm : lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver";
-    if (!liste.length) {
-      var sans = rs.length && rs.every(function (r) { return !F.diffusions(r.p).length; });
-      return sans ? F.bloc(lg, "off", "cast", titre, F.vide(lg, "off", { reglage: F.T[lg].diffusion, ou: F.T[lg].rx1, href: "reglages.html" }), "c5")
-        : F.bloc(lg, "vide", "cast", titre, F.vide(lg, "vide", { quand: diffuse ? t.rtcmVide : lg === "fr" ? "Les messages apparaîtront dès leur réception." : "Messages appear as soon as they are received." }), "c5");
+    var aide = F.aideMessages(lg);
+    var lisible = d.status && Array.isArray(d.status.pipelines);
+    if (lisible && !liste.length) {
+      return F.bloc(lg, "vide", "cast", t.rtcm, F.vide(lg, "vide", { quand: t.rtcmVide }) + aide, "c5");
     }
-    // Messages envoyés, mais leur compteur par seconde (/api/flux/history) n'a pas pu être lu : « inconnu ».
-    if (!pg.hist) { return F.bloc(lg, "inconnu", "cast", titre, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }), "c5"); }
-    var taux = {};
-    rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); });
+    // L'historique échantillonne les compteurs par chaîne, en amont des filtres propres aux sorties.
+    if (!lisible || !pg.hist) { return F.bloc(lg, "inconnu", "cast", t.rtcm, F.vide(lg, "inconnu", { raison: t.rtcmInconnu, href: "flux.html" }) + aide, "c5"); }
+    var taux = {}, moy = {};
+    rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); moy[r.id] = F.moyennes(hist[r.id]); });
     var rows = liste.map(function (ty) {
       return '<tr><td class="m">' + esc(ty) + "</td><td>" + esc(F.nomMessage(lg, ty)) + "</td>" + rs.map(function (r) {
-        var v = r.p.types && r.p.types[ty] ? taux[r.id][ty] : undefined;
-        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : diffuse ? F.T[lg].nonEnvoye : "—")
-          : Vigie.nombre(v, lg, v >= 0.95 || v === 0 ? 0 : 1) + " " + F.T[lg].hz;
+        var connu = r.p.types && r.p.types[ty];
+        var txt = connu ? F.cadenceRtcm(lg, taux[r.id][ty], moy[r.id][ty]) : t.nonObserve;
         return '<td class="m">' + esc(txt) + "</td>";
       }).join("") + "</tr>";
     });
-    return F.card("cast", titre, t.rtcmMeta, F.tbl([t.type, t.contenu].concat(rs.map(function (r) { return String(r.k + 1); })), rows, 520), "c5");
+    var head = [t.type, t.contenu].concat(rs.map(function (r) { return F.T[lg].rx(r.k, r.nom); }));
+    return F.card("cast", t.rtcm, t.rtcmMeta, F.tbl(head, rows, 520) + aide, "c5");
   }
 
   // ---- ajouts (fonctions de l'ancien écran)
@@ -235,7 +231,7 @@
       }),
       ligne(t.sauts, t.sautsAide, function (r) {
         var sg = rep[r.id] && rep[r.id].signal && rep[r.id].signal.last;
-        return sg && nb(sg.slips_per_1000) !== null ? esc(nf(sg.slips_per_1000, 1)) : "—" + sub(t.premiere);
+        return sg && nb(sg.slips_per_1000) !== null ? esc(nf(sg.slips_per_1000, 3)) : "—" + sub(t.premiere);
       }),
       ligne(t.latence, t.latenceAide, function (r) {
         var l = nb(r.p.obs && r.p.obs.latency_ms), x = rep[r.id] && rep[r.id].latency_ms;

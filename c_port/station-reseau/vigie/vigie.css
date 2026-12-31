@@ -128,6 +128,8 @@ button:hover{filter:brightness(1.12)}
 .types-rtcm>div{display:grid;grid-template-columns:5ch 1fr;gap:3px 12px;padding:9px 0;border-top:1px solid var(--line)}
 .types-rtcm dt{font-weight:600;grid-row:span 2}
 .types-rtcm dd{margin:0}
+.types-rtcm>[data-reprise-sortie]{display:block}
+.types-rtcm>[data-reprise-sortie] dd{margin-top:3px}
 .types-rtcm .m,.note-rtcm{font-size:13px;color:var(--ink2)}
 [data-rtcm]{overflow-wrap:anywhere}
 .position-base{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--p2);font-size:14px;line-height:1.45}
@@ -225,11 +227,30 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
 [data-menu]{display:contents}
 [data-menu][hidden],[data-lang][hidden]{display:none}
 
+/* Accueil : dépannage du récepteur sélectionné, avant ses graphiques sur téléphone. */
+.depannage-accueil{display:none}
+@container (width < 900px){
+  .depannage-accueil{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px}
+  .depannage-accueil h2,.depannage-accueil p,.depannage-accueil ul{margin:0}
+  .depannage-accueil h2{font-size:18px}
+  .depannage-accueil p,.depannage-accueil small{font-size:13px;color:var(--ink2)}
+  .depannage-reception{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:14px}
+  .depannage-reception select{min-width:0;max-width:100%;min-height:44px;padding:0 6px;border:1px solid var(--line);border-radius:8px;background:var(--p2);color:var(--ink);font:inherit}
+  .depannage-accueil ul{padding:0;list-style:none}
+  .depannage-accueil li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+  .depannage-accueil strong{overflow-wrap:anywhere;min-width:0}
+  .depannage-accueil li small{flex-basis:100%}
+  .depannage-accueil .repere-lien{display:inline-flex;align-items:center;justify-self:start;min-height:44px}
+}
+
 /* Liaisons : conserver l'ordre de lecture du trajet dans les deux orientations. */
 .chemin-liaisons{display:flex;align-items:flex-start;padding-bottom:6px}
 .etape-liaison{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;flex:1 1 0;min-width:96px;overflow-wrap:anywhere}
 .etape-liaison>div{max-width:100%;min-width:0}
 .trait-liaison{flex:0 1 60px;height:2px;margin-top:28px;background:var(--line)}
+/* Avec des témoins, laisser la largeur de la grille aux deux tableaux. */
+/* Les sorties prennent toute la largeur, les rovers connectés dessous : aucune colonne cachée. */
+.g>.tableau-liaisons,.g>.tableau-liaisons+.c5{grid-column:1/-1}
 .tableau-liaisons .lib-col{display:none}
 
 @container (width < 900px){

@@ -38,10 +38,10 @@ const borne = page.contenu("fr", d);
 assert.ok(borne.includes("<details><summary"));
 assert.ok(borne.includes("<li>1 janv. · 99.00 % · au moins 100 coupures terminées, 1 h 24 sans diffusion, une coupure en cours</li>"));
 // La liste détaillée est bornée : la tuile donne alors un minimum, pas un total contraire au calendrier.
-assert.ok(borne.includes(">au moins 100</div>"));
+assert.ok(borne.includes(">environ 100</div>"));
 assert.ok(borne.includes("durée totale au moins 2 h 00"));
 assert.ok(borne.includes("parmi les coupures détaillées"));
-assert.ok(!fr.includes("au moins"));
+assert.ok(!fr.includes("au moins") && !fr.includes("environ"));
 // Une journée passée dit son compte et son total.
 d.page.dispo.chains[0].days = [{ day: "2025-12-31", availability_pct: 95.83, down_s: 3600, cuts: 1 }, { day: "2025-12-30", availability_pct: 100, down_s: 0, cuts: 0 }, jour];
 const passe = page.contenu("fr", d);

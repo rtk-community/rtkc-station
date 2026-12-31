@@ -4,6 +4,7 @@
  * st_route.h. */
 #include "station/st_route.h"
 #include "st_fin.h"
+#include "st_releve.h"
 
 #include <stdckdint.h>
 #include <stdio.h>
@@ -774,6 +775,18 @@ struct st_router {
     st_cnr *vcnr;
     char (*vsig)[12];
 };
+
+bool st_router_observation(const st_router *r, size_t index, int64_t *mono, bool *figee)
+{
+    if (index >= r->p->n_inputs || r->rank[index] < 0) return false;
+    size_t i = (size_t)r->rank[index];
+    if (r->sel.last_obs[i] == NEVER) return false;
+    const st_progress *v = &r->sel.progress[i];
+    *figee = v->frozen;
+    /* Les répétitions d'une époque figée ne sont pas de nouvelles observations. */
+    *mono = v->valid ? v->advanced : r->sel.last_obs[i];
+    return true;
+}
 
 static bool input_of(const st_router *r, size_t *out)
 {

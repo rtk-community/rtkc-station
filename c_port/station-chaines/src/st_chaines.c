@@ -59,6 +59,7 @@
 #include "st_fin.h"
 #include "station/st_rover_gga.h"
 #include "st_rtcm_sortie.h"
+#include "st_releve.h"
 #include "../../station/src/st_util.h"
 
 /* Agent NTRIP : nouveau nom dans le programme unique (décision du 17/12/2026), ancien nom de l'oracle ailleurs. */
@@ -376,6 +377,13 @@ typedef struct {
 } fresh; /* sortie série : `cur_t`, `late_since`, `loss_t` et `ev` seulement (voir ser_fresh) */
 
 typedef struct client client;
+typedef enum { SRC_SANS_MESURE, SRC_DEMARRAGE, SRC_RECONNEXION } src_phase;
+typedef struct {
+    src_phase phase;
+    bool attend, observation_en_cours;
+    uint64_t debut, delai;
+} src_mesure;
+
 typedef struct out_rt {
     pipe_rt *pr;
     size_t idx;
@@ -401,10 +409,13 @@ typedef struct out_rt {
     size_t first_n;
     uint64_t first_t;
     st_rtcm_tx rtcm; /* écritures de cette seule source NTRIP */
+    src_mesure reprise;
     bool writing;
     size_t cur;
     fresh fr;
     uint16_t serial_type;
+    bool wrote_rtcm;
+    uint64_t last_rtcm_mono; /* dernière trame RTCM complète écrite sur la sortie */
     bool wrote_obs;
     uint64_t last_obs_mono; /* dernier envoi local de la sortie, même après déconnexion */
     /* fraîcheur (propre au C) : trames écartées car trop vieilles, coupures pour retard (sources
@@ -415,7 +426,8 @@ typedef struct out_rt {
     struct evconnlistener *lis;
     st_resolve *res; /* adresse d'écoute donnée par un nom : recherche en cours */
     client *clients;
-    size_t n_clients, pending;
+    size_t n_clients; /* places occupées, y compris pendant l'envoi du 200 NTRIP */
+    size_t pending;
     st_lc_settings lc;
     ge_ds lc_user, lc_pw;
     st_lc_attempts att;
@@ -438,7 +450,7 @@ struct client {
     struct bufferevent *bev;
     bsub *sub;
     struct event *t;
-    int phase; /* 0 en-tête, 1 réponse, 2 flux */
+    int phase; /* 0 en-tête, 1 réponse 200, 2 flux, 3 réponse sans flux */
     bool lc, v2, permit, place, writing;
     size_t cur;
     fresh fr;
@@ -451,6 +463,8 @@ struct client {
     int64_t since_ms;
     st_rover_gga gga;
     int64_t gga_ms;
+    bool wrote_obs;
+    uint64_t last_obs_mono;
 };
 
 struct pipe_rt {
@@ -459,6 +473,7 @@ struct pipe_rt {
     const st_pipeline *p;
     st_pipeline_status *ps;
     st_router *router;
+    st_releve *releve;
     bcast btx;
     st_rtcm_types produced;
     st_rtcm_chain seen; /* pour le verdict « position de la base » seulement (lecture) */
@@ -1140,7 +1155,9 @@ static void route_input(pipe_rt *pr, size_t idx, uint64_t conn, const uint8_t *f
     if (pr->ins && pr->p->inputs[idx].kind == ST_IN_SERIAL && st_is_observation(t))
         pr->ins[idx].st->serial_observations = true;
     if (rx) st_rtcm_heard(&pr->seen, st_is_observation(t), (int64_t)mono_ms());
-    if (!st_router_input_mono(pr->router, idx, conn, f, n, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
+    if (!st_router_input_mono(pr->router, idx, conn, f, n, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    if (rx) st_releve_pas(pr->releve, pr->router, pr->ps, mur, mono);
     if (rx && pr->ps->has_active_input && pr->ps->active_input == idx) st_rtcm_mark(&pr->seen.received, t);
     note_switch(pr, sw);
     pipe_deadline(pr);
@@ -1255,7 +1272,9 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
-    if (!st_router_tick_mono(pr->router, st_now_ms(), (int64_t)mono_ms())) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
+    if (!st_router_tick_mono(pr->router, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
+    st_releve_pas(pr->releve, pr->router, pr->ps, mur, mono);
     note_switch(pr, sw);
     pipe_deadline(pr);
     for (size_t j = 0; pr->outs && j < pr->p->n_outputs; j++) enreg_maj(&pr->outs[j]);
@@ -1304,9 +1323,15 @@ static void client_free(client *k);
  * pas une garantie pour chacun des rovers. Pas de date GPS ou murale. */
 static void observation_written(out_rt *o, uint16_t type)
 {
-    if (!type_observation(type)) return;
-    o->last_obs_mono = mono_ms();
-    o->wrote_obs = true;
+    if (!type) return; /* Aucun type lu, ou écriture écartée. */
+    const uint64_t now = mono_ms();
+    o->last_rtcm_mono = now;
+    o->wrote_rtcm = true;
+    if (type_observation(type)) {
+        o->last_obs_mono = now;
+        o->wrote_obs = true;
+        st_releve_ecrit(o->pr->releve, o->idx, (int64_t)now);
+    }
 }
 
 static void out_count(out_rt *o, size_t n)
@@ -1499,7 +1524,12 @@ static void src_end_session(out_rt *o, const char *end)
     st_ds_printf(&w, "source %s:%u/%s : %s", o->o->host, (unsigned)o->o->port, o->o->mountpoint, end);
     warn("station_core::output", &w);
     ge_ds_free(&w);
-    uint64_t el = mono_ms() - o->since;
+    uint64_t now = mono_ms();
+    /* Plusieurs tentatives sans observation utile font partie de la même reprise. */
+    if (!o->reprise.attend) {
+        o->reprise = (src_mesure){.phase = SRC_RECONNEXION, .attend = true, .debut = now};
+    }
+    uint64_t el = now - o->since;
     st_backoff_session_ended(&o->bo, (st_dur){.secs = el / 1000, .nanos = (uint32_t)(el % 1000) * 1000000u});
     src_backoff(o, ST_CAUSE_DISCONNECT);
 }
@@ -1572,6 +1602,7 @@ static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
     fresh_write(&o->fr, t, after > before ? after - before : 0, n, mono_ms(), max_age_of(o->pr->c));
     o->writing = true;
     o->cur = n;
+    o->reprise.observation_en_cours = o->reprise.attend && observation_utile(o->rtcm.current, p, n);
     timer_in(o->wtimer, WRITE_TIMEOUT_MS);
 }
 
@@ -1627,7 +1658,12 @@ static void src_drained(void *arg)
     if (!o->conn || !o->writing) return;
     /* L'écrivain ne confie qu'une trame à la fois au tampon, en-tête NTRIP compris. */
     size_t left = evbuffer_get_length(bufferevent_get_output(st_ntrip_conn_bev(o->conn)));
-    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)mono_ms())) return;
+    uint64_t now = mono_ms();
+    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)now)) return;
+    if (o->reprise.attend && o->reprise.observation_en_cours && now >= o->reprise.debut) {
+        o->reprise.delai = now - o->reprise.debut;
+        o->reprise.attend = false;
+    }
     observation_written(o, o->rtcm.current);
     fresh_handed(&o->fr);
     event_del(o->wtimer);
@@ -1866,6 +1902,7 @@ static void src_start(out_rt *o)
     event_assign(o->timer, c->base, -1, 0, src_timer, o);
     event_assign(o->wtimer, c->base, -1, 0, src_wtimeout, o);
     event_assign(o->idle, c->base, -1, 0, src_idle, o);
+    o->reprise = (src_mesure){.phase = SRC_DEMARRAGE, .attend = true, .debut = mono_ms()};
     src_wait(o);
 }
 
@@ -1885,7 +1922,7 @@ static void client_free(client *k)
     if (k->permit) o->pending--;
     if (k->place) {
         o->n_clients--;
-        o->st->clients = o->n_clients;
+        if (k->phase == 2) o->st->clients--;
         if (k->lc) {
             ge_ds m = {0};
             st_ds_printf(&m, "caster local %s : rover %s parti", o->o->listen, k->peer);
@@ -1919,10 +1956,10 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
     k->writing = false;
     event_del(k->t);
     if (k->phase == 1) {
-        /* réponse 200 partie : place comptée, flux */
+        /* réponse 200 partie : le client entre en flux */
         out_rt *o = k->o;
         k->phase = 2;
-        o->st->clients = k->cur; /* nombre rendu par `admit` */
+        o->st->clients++;
         o->st->sessions++;
         k->since_ms = st_now_ms();
         ge_ds m = {0};
@@ -1943,6 +1980,11 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
         return;
     }
     observation_written(k->o, k->pending_type);
+    /* Un autre client du même caster peut avoir une file différente. */
+    if (k->lc && type_observation(k->pending_type)) {
+        k->wrote_obs = true;
+        k->last_obs_mono = k->o->last_obs_mono;
+    }
     fresh_handed(&k->fr);
     out_count(k->o, k->cur);
     cl_pump(k);
@@ -2125,7 +2167,6 @@ static void lc_head(struct bufferevent *bev, void *arg)
         } else {
             o->n_clients++;
             k->place = true;
-            k->cur = o->n_clients;
             k->permit = false;
             o->pending--;
             if (rq.v2)
@@ -2658,6 +2699,8 @@ static void enreg_maj(out_rt *o)
     o->st->bytes_sent = rinex ? x->rinex.bytes_sent : x->octets;
     o->st->frames_sent = rinex ? x->rinex.frames_sent : x->trames;
     o->st->lagged_frames = o->perdues + x->perdues;
+    o->wrote_rtcm = !rinex && x->trames > 0;
+    o->last_rtcm_mono = x->last_write_ms;
     o->wrote_obs = x->observe;
     o->last_obs_mono = x->observe_ms;
 }
@@ -2996,12 +3039,32 @@ static bool correction_json(sj *list, const char *chain, size_t index, const out
 {
     sj *item = sj_obj();
     bool known = o && o->wrote_obs && now >= o->last_obs_mono;
+    bool wrote = o && o->wrote_rtcm && now >= o->last_rtcm_mono;
     if (!item || !sj_set(item, "chain", sj_str(chain)) || !sj_set(item, "index", sj_u64(index)) ||
-        !sj_set(item, "correction_age_ms", known ? sj_u64(now - o->last_obs_mono) : sj_null())) {
+        !sj_set(item, "correction_age_ms", known ? sj_u64(now - o->last_obs_mono) : sj_null()) ||
+        !sj_set(item, "rtcm_age_ms", wrote ? sj_u64(now - o->last_rtcm_mono) : sj_null())) {
         sj_free(item);
         return false;
     }
     return sj_push(list, item);
+}
+
+/* Dernière phase démarrage/reconnexion d'une source NTRIP, au temps de la Station.
+ * La durée mesure l'attente de la première observation avec des satellites,
+ * jusqu'à l'écriture complète locale. Le transport ne confirme pas sa réception. */
+static bool reprise_json(sj *out, const out_rt *o, uint64_t now)
+{
+    if (!o || o->reprise.phase == SRC_SANS_MESURE || now < o->reprise.debut) return true;
+    const src_mesure *r = &o->reprise;
+    sj *mesure = sj_obj();
+    if (!mesure ||
+        !sj_set(mesure, "phase", sj_str(r->phase == SRC_DEMARRAGE ? "startup" : "reconnect")) ||
+        !sj_set(mesure, "pending", sj_bool(r->attend)) ||
+        !sj_set(mesure, "duration_ms", sj_u64(r->attend ? now - r->debut : r->delai))) {
+        sj_free(mesure);
+        return false;
+    }
+    return sj_set(out, "recovery", mesure);
 }
 
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
@@ -3039,6 +3102,10 @@ static sj *rtcm_cb(void *arg)
                 sj_free(out);
                 out = nullptr;
             }
+            if (out && !reprise_json(out, o, mono)) {
+                sj_free(out);
+                goto fail;
+            }
             if (!sj_push(outs, out)) goto fail;
         }
     }
@@ -3046,6 +3113,20 @@ static sj *rtcm_cb(void *arg)
 fail:
     sj_free(r);
     return nullptr;
+}
+
+static sj *releves_cb(void *arg)
+{
+    const st_chaines *c = arg;
+    int64_t mono = (int64_t)mono_ms();
+    sj *liste = sj_arr();
+    if (!liste) return nullptr;
+    for (size_t i = 0; i < c->n; ++i)
+        if (!st_releve_ajouter(c->pipes[i].releve, liste, mono)) {
+            sj_free(liste);
+            return nullptr;
+        }
+    return liste;
 }
 
 bool st_chaines_max_age_ok(uint64_t ms) { return ms >= ST_CHAINES_MAX_AGE_MIN_MS && ms <= ST_CHAINES_MAX_AGE_MAX_MS; }
@@ -3077,12 +3158,14 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
     st_shared_set_sync(shared, sync_cb, c);
     st_shared_set_extra(shared, extra_cb, c);
     st_shared_set_rtcm(shared, rtcm_cb, c);
+    st_shared_set_releves(shared, releves_cb, c);
     for (size_t i = 0; i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
         if (!p->enabled) continue; /* chaîne suspendue : montrée, rien n'est lu ni envoyé */
         pr->raw = raw_tx(c, p->id);
         pr->router = st_router_new(cfg, p, pr->ps, route_emit, route_raw, pr);
+        pr->releve = st_releve_new(p);
         pr->tick = event_new(base, -1, EV_PERSIST, tick_cb, pr);
         pr->deadline = evtimer_new(base, deadline_cb, pr);
         pr->ins = calloc(p->n_inputs + 1, sizeof *pr->ins);
@@ -3152,6 +3235,7 @@ void st_chaines_stop(st_chaines *c)
     if (!c || c->stopping) return;
     c->stopping = true;
     if (c->sh) st_shared_set_rtcm(c->sh, nullptr, nullptr);
+    if (c->sh) st_shared_set_releves(c->sh, nullptr, nullptr);
     if (c->sh) st_shared_set_place(c->sh, nullptr);
     if (c->place_ev) event_del(c->place_ev);
     watch_free_all(c);
@@ -3271,6 +3355,7 @@ bool st_chaines_free(st_chaines *c)
         if (pr->tick) event_free(pr->tick);
         if (pr->deadline) event_free(pr->deadline);
         st_router_free(pr->router);
+        st_releve_free(pr->releve);
     }
     for (size_t i = 0; i < c->n_raws; i++) {
         bcast_close(&c->raws[i]->ch);
@@ -3379,6 +3464,7 @@ size_t st_chaines_reconnect_now(st_chaines *c)
 size_t st_chaines_rovers(st_chaines *c, st_chaines_rover_fn fn, void *arg)
 {
     size_t n = 0;
+    uint64_t now = mono_ms();
     for (size_t i = 0; c && i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         if (!pr->outs) continue;
@@ -3390,6 +3476,10 @@ size_t st_chaines_rovers(st_chaines *c, st_chaines_rover_fn fn, void *arg)
                 st_chaines_rover r = {.pipeline = pr->p->id, .mountpoint = o->o->mountpoint, .peer = k->peer,
                                       .since_ms = k->since_ms, .gga = k->gga.last_n ? k->gga.last : nullptr,
                                       .gga_n = k->gga.last_n, .gga_ms = k->gga_ms};
+                if (k->wrote_obs && k->last_obs_mono <= now) {
+                    r.wrote_obs = true;
+                    r.obs_age_ms = now - k->last_obs_mono;
+                }
                 if (fn) fn(arg, &r);
                 n++;
             }

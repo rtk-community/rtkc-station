@@ -12,7 +12,7 @@
 //     Station (vrai client sur 127.0.0.1, avec une phrase GGA) : identifiant masqué, point de montage,
 //     solution « fixe RTK » ; relance de la liaison au hub : fenêtre, envoi, refus 401 dit (aucun mot de
 //     passe choisi), Échap ferme ;
-//   - journal : état vide, filtres, téléchargement ;
+//   - journal : état vide, relèves après remise à l'heure, filtres, téléchargement ;
 //   - états vides : 11 blocs, 3 cartes chacun ;
 //   - anglais, téléphone (360 px, sans défilement horizontal) pour chaque page.
 // Usage : node scripts/test-station-vigie-etat.cjs --station http://127.0.0.1:PORT
@@ -84,12 +84,25 @@ function rover(port, mp) {
     return pr;
   };
   // Anglais (menu « Affichage »), puis retour au français ; téléphone (360 px) sans défilement horizontal.
-  const anglaisTelephone = async (pr, page, titreEn) => {
+  const anglaisTelephone = async (pr, page, titreEn, detailEn) => {
     const fr = pr.locator('[data-lang="fr"]'), en = pr.locator('[data-lang="en"]');
-    await fr.locator('[data-act=menu]').first().click();
-    await fr.locator('[data-act=en]').first().click();
+    const afficher = fr.locator('header [data-act=menu][aria-controls]');
+    const fermer = fr.locator('[data-menu] [data-act=menu]');
+    const actif = el => el === document.activeElement;
+    await afficher.press('Enter');
+    ok(await fermer.evaluate(actif), page + ' : focus dans Affichage');
+    await fr.locator('[data-menu] [data-act=still]').press('Escape');
+    ok(await afficher.evaluate(actif), page + ' : retour après Échap');
+    eq(await afficher.getAttribute('aria-expanded'), 'false', page + ' : menu fermé');
+    await afficher.press('Enter');
+    await fermer.press('Enter');
+    ok(await afficher.evaluate(actif), page + ' : retour après Fermer');
+    await afficher.press('Enter');
+    await fr.locator('[data-act=en]').first().press('Enter');
     await en.locator('main h1').waitFor();
+    ok(await en.locator('[data-act=en]').first().evaluate(actif), page + ' : focus sur la langue choisie');
     eq((await en.locator('main h1').innerText()).trim(), titreEn, page + ' : anglais');
+    if (detailEn) ok((await en.locator('main').innerText()).includes(detailEn), page + ' : ' + detailEn);
     if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
     await en.locator('[data-act=fr]').first().click();
     if (await fr.locator('[data-act=fr]').first().isVisible()) await fr.locator('[data-act=menu]').first().click();
@@ -216,6 +229,8 @@ function rover(port, mp) {
       eq(rv.rovers.length, 1, 'rovers : un rover branché (/api/vigie/rovers)');
       const tr = await fr.locator('main section.p.c5 tbody tr').first().innerText();
       ok(tr.includes('Rover ' + rv.rovers[0].id.toUpperCase()) && tr.includes(m[2]), 'rovers : identifiant masqué et point de montage');
+      eq(rv.rovers[0].differential_age_s, 1, 'rovers : champ 13 de la GGA du témoin');
+      ok(tr.includes('Âge différentiel déclaré') && tr.includes('1,0 s'), 'rovers : âge déclaré dans la ligne du témoin');
       ok(tr.includes('fixe RTK'), 'rovers : solution tirée de sa phrase GGA');
       ok(!/127\.0\.0\.1/.test(await fr.locator('main section.p.c5').innerText()), 'rovers : adresse du rover jamais montrée');
       // Relance de la liaison au hub. La Station d'essai n'a pas de hub : la fenêtre le dit et le bouton
@@ -293,7 +308,7 @@ function rover(port, mp) {
           await vue.locator('main h1').waitFor();
           const etape = vue.locator('main .etape-liaison').filter({ has: pc.getByText('Hub', { exact: true }) });
           eq(await etape.locator('> div').last().textContent(), hub, 'liaisons, ' + lg + ' : étape « Hub » en cours de connexion');
-          eq((await vue.locator('main .tableau-liaisons tbody small').first().textContent()).trim(), file, 'liaisons, ' + lg + ' : attente de la sortie en retard');
+          eq((await vue.locator('main .tableau-liaisons tbody td:last-child small').first().textContent()).trim(), file, 'liaisons, ' + lg + ' : attente de la sortie en retard');
         }
         await pc.locator('[data-lang="en"] [data-act=fr]').first().click();
         await pc.close();
@@ -307,7 +322,7 @@ function rover(port, mp) {
         pe.on('pageerror', (e) => fautes.push('liaisons (états et durées) : erreur de script : ' + e.message));
         const lentes = { late: true, pending_age_ms: 754000, max_age_ms: 10000, stale_frames: 0, late_cuts: 0 };
         const cas = [ // état, complément, âge de la dernière écriture, prochain essai ; puis textes attendus
-          { state: 'waiting_data', age: null, fr: ['Jamais envoyé', 'Attend le récepteur'], en: ['Never sent', 'Waiting for the receiver'] },
+          { state: 'waiting_data', age: null, fr: ['Jamais écrit', 'Attend le récepteur'], en: ['Never written', 'Waiting for the receiver'] },
           { state: 'retry', age: 59900, essai: 40, fr: ['59,9 s', 'Nouvel essai'], en: ['59.9 s', 'Retrying'] },
           { state: 'auth_refused', age: 60000, essai: 600, fr: ['1 min', 'Mot de passe refusé'], en: ['1 min', 'Password refused'] },
           { state: 'not_found', age: 3723000, essai: 300, fr: ['1 h 02', 'Point de montage inconnu'], en: ['1 h 02', 'Unknown mountpoint'] },
@@ -322,7 +337,7 @@ function rover(port, mp) {
           r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
         });
         await pe.route('**/api/vigie/rtcm', (r) => r.fulfill({ json: { known: true, outputs: [],
-          corrections: cas.map((c, index) => ({ chain: chs[0].id, index, correction_age_ms: c.age })) } }));
+          corrections: cas.map((c, index) => ({ chain: chs[0].id, index, correction_age_ms: c.age, rtcm_age_ms: c.age })) } }));
         await pe.goto(base + '/vigie/etat-liaisons.html');
         for (const [lg, details] of [['fr', ['Nouvel essai dans 40 s.', 'Nouvel essai dans 10 min.', 'Nouvel essai dans 5 min.', 'Données en attente depuis 12 min (au plus 10 s)']],
           ['en', ['Next attempt in 40 s.', 'Next attempt in 10 min.', 'Next attempt in 5 min.', 'Data waiting for 12 min (at most 10 s)']]]) {
@@ -336,7 +351,7 @@ function rover(port, mp) {
           eq(await lignes.count(), cas.length, 'liaisons, ' + lg + ' : une ligne par état');
           for (let i = 0; i < cas.length; i++) {
             const valeur = async (k) => (await lignes.nth(i).locator('td').nth(k).locator('> span').last().textContent()).trim();
-            eq(await valeur(3), cas[i][lg][0], 'liaisons, ' + lg + ' : dernière écriture, sortie « ' + cas[i].state + ' »');
+            eq(await lignes.nth(i).locator('[data-age-rtcm]').textContent(), cas[i][lg][0], 'liaisons, ' + lg + ' : dernière écriture, sortie « ' + cas[i].state + ' »');
             eq(await valeur(5), cas[i][lg][1], 'liaisons, ' + lg + ' : état « ' + cas[i].state + ' »');
           }
           const tout = (await vue.locator('main').innerText()).replace(/\s+/g, ' ');
@@ -484,31 +499,36 @@ function rover(port, mp) {
         const chaine = etat.pipelines[0];
         const rang = chaine.outputs.findIndex(x => x.kind === 'ntrip_caster');
         await pl.route('**/api/vigie/rtcm', r => r.fulfill({ json: { known: true, outputs: [],
-          corrections: [{chain: chaine.id, index: rang, correction_age_ms: ageEcrit}] } }));
+          corrections: [{chain: chaine.id, index: rang, correction_age_ms: ageEcrit, rtcm_age_ms: ageEcrit}] } }));
         await pl.route('**/api/status', marquer);
         await pl.goto(base + '/vigie/etat-liaisons.html');
         const lf = pl.locator('[data-lang="fr"]');
         await lf.locator('main h1').waitFor();
         await pl.waitForFunction(() => /En retard/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
         const ligne = (await lf.locator('main section.p.c7 tbody tr').allInnerTexts()).find((t) => t.includes('En retard')) || '';
+        const chemin = (bloc) => bloc.locator('main section').filter({ has: pl.locator('.chemin-liaisons') }).innerText();
+        ok((await chemin(lf)).includes('En retard') && (await chemin(lf)).includes('à vérifier'), 'le résumé signale la sortie en retard');
         ok(ligne.includes('7,4 s') && !ligne.includes('Diffuse'), 'liaisons (retard) : « En retard », âge des données en attente (' + ligne.replace(/\s+/g, ' ') + ')');
         const tout = await lf.locator('main').innerText();
         ok(tout.includes('Données en attente depuis 7,4 s (au plus 10 s)') && tout.includes('trames écartées car trop vieilles : 3') &&
           tout.includes('coupures pour retard : 1'), 'liaisons (retard) : détail de la sortie');
         const ageLigne = () => pl.locator('[data-lang="fr"] main section.p.c7 tbody tr')
           .filter({ hasText: 'En retard' }).first().locator('td').nth(3).innerText();
-        ok((await ageLigne()).includes('Jamais envoyé'), 'aucune correction écrite malgré l’entrée active');
+        ok((await ageLigne()).includes('Jamais écrit'), 'aucune correction écrite malgré l’entrée active');
         for (const ms of [3200, 11500]) {
           ageEcrit = ms;
           await pl.reload();
           const age = await ageLigne();
           ok(age.includes(ms === 3200 ? '3,2 s' : '11,5 s'), 'sortie bloquée, le temps depuis la dernière écriture augmente');
         }
-        // Sans retard (`late` faux) : rien ne change, « Diffuse ».
+        // Sans retard, le caster local reste en écoute.
         fresh.late = false;
         await pl.reload();
         await lf.locator('main h1').waitFor();
-        await pl.waitForFunction(() => /Diffuse/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
+        const reprise = lf.locator('main section.p.c7 tbody tr').nth(rang);
+        await reprise.getByText('En écoute', { exact: true }).waitFor({ timeout: 20000 });
+        ok((await reprise.innerText()).includes(m[2]), 'reprise sur le point de montage testé');
+        ok(!(await chemin(lf)).includes('En retard'), 'le résumé suit la reprise');
         ok(!(await lf.locator('main section.p.c7').innerText()).includes('En retard'), 'liaisons (retard) : plus en retard, plus dit');
         // Anglais (choix gardé par le navigateur : remis en français ensuite, comme anglaisTelephone).
         fresh.late = true;
@@ -518,6 +538,7 @@ function rover(port, mp) {
         await lf.locator('[data-act=en]').first().click();
         const le = pl.locator('[data-lang="en"]');
         await pl.waitForFunction(() => /\bLate\b/.test((document.querySelector('[data-lang="en"] main section.p.c7') || {}).innerText || ''), null, { timeout: 20000 });
+        ok((await chemin(le)).includes('Late') && (await chemin(le)).includes('to check'), 'summary flags the late output');
         ok((await le.locator('main section.p.c7').innerText()).includes('11.5 s'), 'last local write, blocked output');
         ok((await le.locator('main').innerText()).includes('Data waiting for 7.4 s (at most 10 s)'), 'liaisons (retard) : anglais, « Late » et détail');
         if (!(await le.locator('[data-act=fr]').first().isVisible())) await le.locator('[data-act=menu]').first().click();
@@ -537,6 +558,8 @@ function rover(port, mp) {
       const j = await lire('/api/journal/etats');
       const pr = await ouvrir('etat-journal.html');
       const fr = pr.locator('[data-lang="fr"]');
+      eq((await lire('/api/vigie/releves')).length, 0, 'journal : aucune chaîne configurée avec secours');
+      ok(!(await fr.locator('main').innerText()).includes('Relèves des récepteurs'), 'journal : aucun panneau de relèves vide');
       for (const id of ['f-niveau', 'f-rx', 'f-periode']) ok(await fr.locator('main #' + id).count() === 1, 'journal : filtre ' + id);
       eq(await fr.locator('main #f-rx option').count(), chs.length + 1, 'journal : « Tous » et un choix par récepteur');
       if (!j.entries.length) ok((await fr.locator('main').innerText()).includes('Rien encore enregistré'), 'journal : vide, dit');
@@ -547,6 +570,45 @@ function rover(port, mp) {
       ok(/journal-station/.test(dl.suggestedFilename()), 'journal : téléchargement (' + dl.suggestedFilename() + ')');
       await anglaisTelephone(pr, 'journal', 'Log');
       await pr.close();
+    }
+    if (chs.length > 1) {
+      // L'entrée 1 est réservée aux éphémérides. Le premier récepteur est donc en entrée 2.
+      // Le retour a lieu après le recul de l'horloge, et deux événements ont le même âge.
+      const toit = chs[0].id, mat = chs[1].id, now = Date.now();
+      const silence = { chain: toit, sequence: 3, at_ms: now + 3600000, age_ms: 8000, duration_ms: 7000,
+        current: false, from: 1, to: 2, available: 1, reason: 'silence',
+        inputs: [{ index: 1, age_ms: 5000, available: false }, { index: 2, source: 'voisine', age_ms: 0, available: true }],
+        outputs: [{ index: 0, gap: false, writes: 7, max_gap_ms: 1000 }] };
+      const retour = { ...silence, sequence: 4, at_ms: now - 1000, age_ms: 1000, duration_ms: 0,
+        from: 2, to: 2, available: 2, reason: 'restored', inputs: [{ index: 1, age_ms: 0, available: true }, silence.inputs[1]],
+        outputs: [{ index: 0, gap: false, writes: 0, max_gap_ms: 0 }] };
+      const huitJours = 8 * 86400000;
+      const exemples = [silence, retour, { ...retour, sequence: 5, to: 1, reason: 'priority', current: true, duration_ms: 1000 },
+        { ...silence, chain: mat, at_ms: now - huitJours, current: true, age_ms: huitJours, duration_ms: huitJours,
+          outputs: [{ index: 0, gap: true, writes: 1, max_gap_ms: huitJours }] }];
+      await ctx.route('**/api/vigie/releves', (r) => r.fulfill({ json: exemples }));
+      const pr = await ouvrir('etat-journal.html');
+      const fr = pr.locator('[data-lang="fr"] main');
+      const lignes = fr.locator('[data-releve]');
+      eq(await lignes.count(), 4, 'journal : deux chaînes dont une période en cours depuis plus de sept jours');
+      ok((await fr.innerText()).includes('Interruption constatée'), 'journal : interruption sur la seconde chaîne');
+      await fr.locator('#f-rx').selectOption(toit);
+      eq(await lignes.evaluateAll((els) => els.map((e) => e.dataset.sequence).join(',')), '5,4,3',
+        'journal : ordre monotone et départage par séquence après filtrage');
+      const texte = await lignes.last().innerText();
+      ok(texte.includes('Principal (Entrée 2) → Secours 1 (Entrée 3 · Chaîne voisine)') && texte.includes('5 s'),
+        'journal : entrées et dernière observation identifiées');
+      ok(texte.includes('Sans secours') && texte.includes('pendant 7 s') && texte.includes('Observations écrites') &&
+        !(await fr.innerText()).includes('Interruption constatée'), 'journal : perte de secours sans arrêt des corrections');
+      const [dl] = await Promise.all([pr.waitForEvent('download'), fr.locator('[data-telecharger]').click()]);
+      const fichier = await require('node:fs/promises').readFile(await dl.path(), 'utf8');
+      ok(fichier.includes('Chaîne ' + toit) && !fichier.includes('Chaîne ' + mat) &&
+        fichier.indexOf('\t5\t') < fichier.indexOf('\t3\t') && fichier.includes('pendant 7 s'), 'journal : export ordonné et filtré');
+      await fr.locator('#f-niveau').selectOption('alertes');
+      eq(await lignes.count(), 1, 'journal : perte de secours classée en alerte');
+      await anglaisTelephone(pr, 'journal des relèves', 'Log', 'No backup');
+      await pr.close();
+      await ctx.unroute('**/api/vigie/releves');
     }
 
     // ---- États vides

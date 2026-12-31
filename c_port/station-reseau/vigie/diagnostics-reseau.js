@@ -17,6 +17,9 @@
       tests: "Tests", passage: function (h) { return "dernier passage à " + h; },
       cols: ["Test", "Cible", "Résultat", "État"], caster: function (n) { return "Caster " + n; },
       ms: function (n) { return n + " ms"; }, aucunCaster: "aucun caster configuré",
+      bilan: "Bilan de liaison",
+      portee: "Le test TCP vérifie l’accès au port du caster. Il ne vérifie ni le point de montage ni la transmission des corrections.",
+      liaisons: "Voir les écritures RTCM par sortie",
       hub: "Réponse du hub", hubMeta: "ms, 24 heures", hubNom: "Hub", hubAria: "Temps de réponse du hub sur 24 heures",
       hubTxt: function (h, u, f) {
         return (h !== null ? "Dernière réponse en " + h + " ms" : "Pas de réponse récente") + (u !== null ? ", " + u + " ms d'habitude" : "") + "." +
@@ -33,6 +36,9 @@
       tests: "Tests", passage: function (h) { return "last run at " + h; },
       cols: ["Test", "Target", "Result", "Status"], caster: function (n) { return "Caster " + n; },
       ms: function (n) { return n + " ms"; }, aucunCaster: "no caster configured",
+      bilan: "Link summary",
+      portee: "The TCP test checks whether the caster port is reachable. It does not check the mountpoint or the flow of corrections.",
+      liaisons: "View RTCM writes by output",
       hub: "Hub response", hubMeta: "ms, 24 hours", hubNom: "Hub", hubAria: "Hub response time over 24 hours",
       hubTxt: function (h, u, f) {
         return (h !== null ? "Last answer in " + h + " ms" : "No recent answer") + (u !== null ? ", usually " + u + " ms" : "") + "." +
@@ -67,16 +73,23 @@
     if (!r.at_utc || !net) { return '<div class="c7">' + V.carte("tests", "vide", lg, o) + "</div>"; }
     // Dans l'ordre des essais de la Station (comme le dessin), sans tri.
     var rows = (Array.isArray(net.checks) ? net.checks : []).map(function (c) {
-      var k = V.niveau(c.level);
-      return "<tr><td>" + esc(V.titre(c, lg)) + '</td><td class="m">' + esc(cible(c, net)) + '</td><td class="m">' + esc(c.detail || "—") + "</td><td>" +
+      var caster = /^caster:/.test(c.key);
+      var k = caster && c.level === "info" ? "warn" : V.niveau(c.level);
+      var titre = (caster ? x.bilan + " · " : "") + V.titre(c, lg);
+      return "<tr><td>" + esc(titre) + '</td><td class="m">' + esc(cible(c, net)) + '</td><td class="m">' + esc(c.detail || "—") + "</td><td>" +
         V.chipc(k, t.etats[k]) + "</td></tr>";
     });
-    (Array.isArray(net.probes) ? net.probes : []).forEach(function (p) {
-      var bon = typeof p.tcp_ms === "number", k = bon ? "ok" : "err";
-      rows.push("<tr><td>" + esc(x.caster(p.name)) + '</td><td class="m">' + esc(p.host + ":" + p.port) + '</td><td class="m">' +
-        esc(bon ? x.ms(p.tcp_ms) : (p.dns_error || p.tcp_error || "—")) + "</td><td>" + V.chipc(k, t.etats[k]) + "</td></tr>");
+    var probes = Array.isArray(net.probes) ? net.probes : [];
+    probes.forEach(function (p) {
+      // Même seuil que le bilan de st_diag_net.c. Sans mesure ni erreur, le résultat reste inconnu.
+      var mesure = typeof p.tcp_ms === "number";
+      var k = mesure ? (p.tcp_ms > 1000 ? "warn" : "ok") : (p.dns_error || p.tcp_error ? "err" : "unk");
+      rows.push("<tr><td>" + esc("TCP · " + x.caster(p.name)) + '</td><td class="m">' + esc(p.host + ":" + p.port) + '</td><td class="m">' +
+        esc(mesure ? x.ms(p.tcp_ms) : (p.dns_error || p.tcp_error || "—")) + "</td><td>" + V.chipc(k, t.etats[k]) + "</td></tr>");
     });
-    return V.card("hub", x.tests, x.passage(V.hm(V.msDe(r.at_utc))), V.tbl(x.cols, rows, 600), "c7");
+    var note = probes.length ? '<p style="margin:12px 0;color:var(--ink2)">' + esc(x.portee) + "</p>" +
+      V.lienBtn(x.liaisons, o.adresse("etat-liaisons.html"), "flux") : "";
+    return V.card("hub", x.tests, x.passage(V.hm(V.msDe(r.at_utc))), V.tbl(x.cols, rows, 600) + note, "c7");
   }
 
   function graduation(m) {

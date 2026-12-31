@@ -43,6 +43,8 @@ struct st_shared {
     void *extra_arg;
     sj *(*rtcm)(void *);
     void *rtcm_arg;
+    sj *(*releves)(void *);
+    void *releves_arg;
     st_place *place;
 };
 
@@ -166,6 +168,17 @@ void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg)
 {
     s->rtcm = fn;
     s->rtcm_arg = arg;
+}
+
+void st_shared_set_releves(st_shared *s, sj *(*fn)(void *), void *arg)
+{
+    s->releves = fn;
+    s->releves_arg = arg;
+}
+
+sj *st_shared_releves(const st_shared *s)
+{
+    return s->releves ? s->releves(s->releves_arg) : sj_arr();
 }
 
 void st_shared_set_place(st_shared *s, st_place *p) { s->place = p; }

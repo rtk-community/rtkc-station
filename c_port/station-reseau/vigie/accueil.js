@@ -83,14 +83,11 @@
       ecartTexte: function (nom, e, q) { return nom + " : la position mesurée s’écarte de " + e + (q ? ", depuis " + q : "") + "."; },
       sautTexte: function (nom, e, q) { return nom + " : l’antenne a bougé d’un coup, de " + e + (q ? " (" + q + ")" : "") + ". La diffusion continue avec la position déclarée."; },
       ecartFaire: "Vérifiez la fixation de l’antenne, puis la position déclarée.",
-      subOk: function (n, duree, rovers) {
-        return (n > 1 ? "Les " + n + " récepteurs envoient leurs corrections." : "Le récepteur envoie ses corrections.") +
-          " Programme en marche depuis " + duree + ". " + roversTxt(rovers) + " en ce moment.";
+      subOk: function (n, duree) {
+        return (n > 1 ? "Les " + n + " récepteurs envoient leurs corrections." : "Le récepteur envoie ses corrections.") + " Programme en marche depuis " + duree + ".";
       },
-      subWarn: function (n, titres, rovers) {
-        if (!rovers) return (n > 1 ? "Les " + n + " récepteurs diffusent. " : "Le récepteur diffuse. ") + titres;
-        return (n > 1 ? "Les " + n + " récepteurs diffusent et les rovers reçoivent leurs corrections." : "Le récepteur diffuse et les rovers reçoivent leurs corrections.") +
-          " " + titres;
+      subWarn: function (n, titres) {
+        return (n > 1 ? "Les " + n + " récepteurs diffusent. " : "Le récepteur diffuse. ") + titres;
       },
       subPartiel: function (k, n) { return k + " récepteur" + (k > 1 ? "s" : "") + " sur " + n + " diffuse" + (k > 1 ? "nt" : "") + "."; },
       subErr: function (n, sans) {
@@ -101,7 +98,8 @@
       relancer: "Relancer la liaison", diagReseau: "Diagnostic réseau", relance: "Relance demandée.",
       relanceEchec: function (e) { return "Relance refusée : " + e; },
       kRx: "Récepteurs qui diffusent", sur: function (n) { return "sur " + n; }, auMax: function (n) { return n + " au maximum"; },
-      kRovers: "Rovers servis", enCeMoment: "en ce moment", plusAucun: "plus aucun",
+      kClients: "Clients locaux", enCeMoment: "en ce moment", sansServeur: "Aucun serveur local",
+      externe: "Rovers à vérifier sur le caster extérieur.",
       kDebit: "Débit envoyé", lesRx: function (n) { return n > 1 ? "les " + n + " récepteurs" : "le récepteur"; },
       kDispo: "Disponibilité 24 h", mesurees: function (h) { return h ? "sur " + h + " mesurées" : "pas encore mesurée"; },
       bandeAria: "Diffusion sur les dernières 24 heures, par quart d'heure",
@@ -150,10 +148,11 @@
       hubOk: function (rtt, rev) { return (rtt !== null ? "Réponse en " + rtt + " ms." : "Temps de réponse pas encore mesuré.") + (rev !== null ? " Réglages révision " + rev + "." : ""); },
       hubErr: function (e, s) { return (e ? e + "." : "Plus de réponse.") + (s !== null ? " Prochain essai dans " + s + " s." : ""); },
       caster: "Caster", sorties: "Sorties", sansDiffusion: "Aucune sortie de diffusion réglée pour ce récepteur.",
-      sortieFaits: function (mp, n) { return (mp ? "Point de montage " + mp + ". " : "") + roversTxt(n) + " en ce moment."; },
+      clients: function (n) { return n + (n > 1 ? " clients locaux connectés." : " client local connecté."); },
+      montage: function (mp) { return "Point de montage " + mp + ". "; },
       sortieErr: function (e) { return e ? e + "." : "Rien ne part."; },
-      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
-      rtcmEnvoyes: "Messages RTCM envoyés", rtcmPrets: "Messages RTCM prêts à partir", aucunMessage: "aucun message reçu",
+      etatsSortie: { connected: "Connecté", listening: "En écoute", writing: "Écriture en cours", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
+      rtcmObserves: "Messages RTCM observés sur cette chaîne", aucunMessage: "aucun message reçu",
       alertes: "Alertes", enCours: function (n) { return n + " en cours"; },
       aucuneAlerte: "Aucune alerte en cours", rienAttention: "Rien ne demande votre attention.",
       alertesInconnues: "inconnu", alertesInconnuesTitre: "Alertes inconnues",
@@ -201,14 +200,11 @@
       ecartTexte: function (nom, e, q) { return nom + ": the measured position is off by " + e + (q ? ", since " + q : "") + "."; },
       sautTexte: function (nom, e, q) { return nom + ": the antenna moved suddenly, by " + e + (q ? " (" + q + ")" : "") + ". Broadcasting continues with the declared position."; },
       ecartFaire: "Check the antenna mount, then the declared position.",
-      subOk: function (n, duree, rovers) {
-        return (n > 1 ? "All " + n + " receivers are sending corrections." : "The receiver is sending corrections.") +
-          " Program running for " + duree + ". " + roversTxtEn(rovers) + " right now.";
+      subOk: function (n, duree) {
+        return (n > 1 ? "All " + n + " receivers are sending corrections." : "The receiver is sending corrections.") + " Program running for " + duree + ".";
       },
-      subWarn: function (n, titres, rovers) {
-        if (!rovers) return (n > 1 ? "All " + n + " receivers are broadcasting. " : "The receiver is broadcasting. ") + titres;
-        return (n > 1 ? "All " + n + " receivers are broadcasting and rovers are getting their corrections." : "The receiver is broadcasting and rovers are getting their corrections.") +
-          " " + titres;
+      subWarn: function (n, titres) {
+        return (n > 1 ? "All " + n + " receivers are broadcasting. " : "The receiver is broadcasting. ") + titres;
       },
       subPartiel: function (k, n) { return k + " of " + n + " receivers broadcasting."; },
       subErr: function (n, sans) {
@@ -219,7 +215,8 @@
       relancer: "Restart the link", diagReseau: "Network diagnosis", relance: "Restart requested.",
       relanceEchec: function (e) { return "Restart refused: " + e; },
       kRx: "Receivers broadcasting", sur: function (n) { return "of " + n; }, auMax: function (n) { return n + " at most"; },
-      kRovers: "Rovers served", enCeMoment: "right now", plusAucun: "none left",
+      kClients: "Local clients", enCeMoment: "right now", sansServeur: "No local server",
+      externe: "Check the external caster for its rovers.",
       kDebit: "Data sent", lesRx: function (n) { return n > 1 ? "all " + n + " receivers" : "the receiver"; },
       kDispo: "24 h availability", mesurees: function (h) { return h ? "over " + h + " measured" : "not measured yet"; },
       bandeAria: "Broadcast over the last 24 hours, per quarter hour",
@@ -268,10 +265,11 @@
       hubOk: function (rtt, rev) { return (rtt !== null ? "Replies in " + rtt + " ms." : "Response time not measured yet.") + (rev !== null ? " Settings revision " + rev + "." : ""); },
       hubErr: function (e, s) { return (e ? e + "." : "No reply.") + (s !== null ? " Next attempt in " + s + " s." : ""); },
       caster: "Caster", sorties: "Outputs", sansDiffusion: "No broadcast output set for this receiver.",
-      sortieFaits: function (mp, n) { return (mp ? "Mountpoint " + mp + ". " : "") + roversTxtEn(n) + " right now."; },
+      clients: function (n) { return n + (n === 1 ? " local client connected." : " local clients connected."); },
+      montage: function (mp) { return "Mountpoint " + mp + ". "; },
       sortieErr: function (e) { return e ? e + "." : "Nothing goes out."; },
-      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
-      rtcmEnvoyes: "RTCM messages sent", rtcmPrets: "RTCM messages ready to send", aucunMessage: "no message received",
+      etatsSortie: { connected: "Connected", listening: "Listening", writing: "Writing", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
+      rtcmObserves: "Observed RTCM messages", aucunMessage: "no message received",
       alertes: "Alerts", enCours: function (n) { return n + " active"; },
       aucuneAlerte: "No active alerts", rienAttention: "Nothing needs your attention.",
       alertesInconnues: "unknown", alertesInconnuesTitre: "Alerts unknown",
@@ -309,9 +307,6 @@
       jours: function (n) { return n + (n > 1 ? " days" : " day"); }, hierA: "yesterday ", O: "W"
     }
   };
-  function roversTxt(n) { return n + (n > 1 ? " rovers servis" : " rover servi"); }
-  function roversTxtEn(n) { return n + (n === 1 ? " rover served" : " rovers served"); }
-
   // ---- éléments du dessin (generateur/gen.py)
   var esc = Vigie.esc;
   function a(col, pct) { return "color-mix(in srgb," + col + " " + pct + "%,transparent)"; }
@@ -429,7 +424,18 @@
     var vise = al.some(function (x) { return Array.isArray(x.chains) && x.chains.indexOf(p.id) >= 0; });
     return vise || actives < d.length ? "warn" : "ok";
   }
-  function clients(p) { return diffusions(p).reduce(function (s, o) { return s + (nb(o.clients) || 0); }, 0); }
+  function serveurLocal(o) { return o.kind === "ntrip_caster" || o.kind === "tcp_server"; }
+  function clientsLocaux(sorties) {
+    var locaux = sorties.filter(serveurLocal);
+    if (!locaux.length || locaux.some(function (o) { return nb(o.clients) === null; })) { return null; }
+    return locaux.reduce(function (s, o) { return s + o.clients; }, 0);
+  }
+  function faitsSortie(t, s) {
+    if (s.kind === "serial") { return ""; }
+    var point = s.kind === "ntrip" || s.kind === "ntrip_caster" ? s.mountpoint : "";
+    var texte = s.kind === "ntrip" ? t.externe : nb(s.clients) === null ? t.nonDispo : t.clients(s.clients);
+    return (point ? t.montage(point) : "") + texte;
+  }
 
   function duree(s, lg) {
     s = Math.max(0, Math.floor(s));
@@ -1278,6 +1284,194 @@
     return e ? (saut ? t.sautTexte : t.ecartTexte)(nom, e, isFinite(vu) ? quand(vu, lg) : "") : nom + (lg === "fr" ? " : " : ": ") + x.title + ".";
   }
 
+  // Le bilan n'effectue aucune lecture supplémentaire. Un seul échantillon par rafraîchissement,
+  // même si la coquille dessine les deux langues ou si l'utilisateur change de vue.
+  var bilanSite = null;
+  function bilanInstallation(d, o, chs) {
+    var b = bilanSite, st = d.status || {}, now = st.now_ms;
+    if (!b || b.fini || (b.recu === o.recu() && b.muet === o.muet())) { return; }
+    b.recu = o.recu(); b.muet = o.muet();
+    var age = performance.now() - b.debut, rtcm = (d.page || {}).rtcm || {};
+    var vivant = !b.muet && chs.length > 0 && Number.isSafeInteger(now) && now > 0;
+    var actuel = vivant && b.avant && st.uptime_s >= b.avant.uptime_s && now > b.avant.now_ms &&
+      now - b.avant.now_ms <= 3 * INTERVALLE;
+    b.noms = chs.map(function (p) { return p.id; });
+    var lignes = chs.map(function (p, i) {
+      var precedente = actuel && cherche(b.avant.pipelines, p.id);
+      var entree = entreeActive(p);
+      var observation = !!(precedente && !p.suspended && (p.derived || (entree && entree.state === "receiving")) &&
+        Object.keys(p.types || {}).some(function (k) {
+          var x = p.types[k], y = (precedente.types || {})[k];
+          return /^(100[1-49]|101[0-2]|10[789][1-7]|11[0-3][1-7])$/.test(k) &&
+            x && x.count > (y ? y.count : 0) && x.last_ms > b.avant.now_ms && x.last_ms <= now;
+        }));
+      var preuves = [{ type: "gnss", ok: observation }];
+      if ((p.outputs || []).some(function (x) { return x.state !== "disabled" && ["ntrip_caster", "tcp_server", "serial"].includes(x.kind); })) {
+        var positionEntree = ["1005", "1006"].some(function (type) {
+          var msg = (p.types || {})[type];
+          return msg && msg.count > 0 && msg.last_ms <= now && now - msg.last_ms <= Math.min(120000, age);
+        });
+        preuves.push({ type: "position_entree", ok: observation && positionEntree });
+      }
+      (p.outputs || []).forEach(function (x, j) {
+        if (x.state === "disabled") { return; }
+        var fichier = x.kind === "file" || x.kind === "rinex";
+        if (!fichier && DIFFUSION[x.kind] !== 1) { return; }
+        var a = precedente && (precedente.outputs || [])[j];
+        var avance = a && octetsDepuis([a], [x]) > 0;
+        var mesure = rtcm.known && (rtcm.corrections || []).find(function (r) { return r.chain === p.id && r.index === j; });
+        var frais = actuel && mesure && Number.isFinite(mesure.correction_age_ms) &&
+          mesure.correction_age_ms >= 0 && mesure.correction_age_ms < now - b.avant.now_ms;
+        var client = x.kind !== "ntrip_caster" && x.kind !== "tcp_server" || x.clients > 0;
+        // La progression d'un fichier RINEX prouve une écriture, pas la validité d'une journée.
+        var ok = !!(observation && ACTIVES[x.state] && avance && client && (x.kind === "rinex" || frais));
+        preuves.push({ type: x.kind, sortie: j + 1, ok: ok });
+        if (x.kind === "ntrip") {
+          var sortie = rtcm.known && (rtcm.outputs || []).find(function (r) { return r.chain === p.id && r.index === j; });
+          var pos = sortie && sortie.base_position;
+          preuves.push({ type: "position", sortie: j + 1, ok: !!(ok && pos && pos.sent === true &&
+            (pos.type === 1005 || pos.type === 1006) && Number.isFinite(pos.age_ms) && pos.age_ms >= 0 &&
+            pos.age_ms <= Math.min(120000, age)) });
+        }
+      });
+      // Une réponse HTTP ou un cache relu après une coupure ne constitue pas une nouvelle réception.
+      var hubs = (st.hubs || []).filter(function (h) { return h.pipeline === p.id; });
+      if (!hubs.length) { preuves.push({ type: "hub", ok: false }); }
+      hubs.forEach(function (h, j) {
+        var res = h.resources && h.resources.status, rep = res && res.body || {};
+        var vue = Date.parse(rep.observed_at_utc), trame = Date.parse((rep.stream || {}).last_frame_at_utc);
+        var limite = Math.min(30, res && res.stale_after_s || rep.stale_after_s || 30) * 1000;
+        var lien = JSON.stringify([p.id, h.url, j]), mem = b.hubs.get(lien) || { seuil: 0 };
+        var valide = rep.stream && rep.source && rep.source.connected === true && rep.stream.epochs > 0 &&
+          trame <= vue && vue - trame < limite;
+        if (vivant && valide && trame <= now && (!mem.date || trame > mem.date)) { mem.date = trame; }
+        var confirme = !!(vivant && res && h.state === "ok" && valide && vue <= now && now - trame < limite &&
+          Number.isFinite(res.fetched_ms) && res.fetched_ms <= now && now - res.fetched_ms < limite && trame > mem.seuil);
+        if (!confirme && mem.date) { mem.seuil = Math.max(mem.seuil, mem.date); }
+        b.hubs.set(lien, mem);
+        preuves.push({ type: "hub", liaison: j + 1, ok: confirme,
+          age_s: vivant && mem.date && now >= mem.date ? Math.floor((now - mem.date) / 1000) : null });
+      });
+      preuves.forEach(function (x) {
+        var cle = JSON.stringify([p.id, x.type, x.sortie, x.liaison]);
+        var n = (b.constats.get(cle) || 0) + (x.ok ? 1 : 0);
+        b.constats.set(cle, n);
+        x.releves_positifs = n;
+      });
+      return { chaine: i + 1, preuves: preuves };
+    });
+    b.avant = vivant && age < 120000 ? st : null;
+    b.releves++;
+    b.rapport = { date_utc: new Date().toISOString(), duree_s: Math.floor(age / 1000), releves: b.releves, chaines: lignes };
+    b.fini = age >= 120000;
+  }
+
+  function panneauInstallation(lg, d, o, chs) {
+    var fr = lg === "fr", b = bilanSite;
+    var noms = fr ? { gnss: "Observations GNSS", position_entree: "Position 1005/1006 en entrée", ntrip_caster: "Caster local", tcp_server: "TCP local",
+      serial: "Série", file: "Fichier RTCM", rinex: "Fichier RINEX", ntrip: "Émission NTRIP", position: "Position 1005/1006", hub: "Hub" } :
+      { gnss: "GNSS observations", position_entree: "Input 1005/1006 position", ntrip_caster: "Local caster", tcp_server: "Local TCP",
+        serial: "Serial", file: "RTCM file", rinex: "RINEX file", ntrip: "NTRIP transmission", position: "1005/1006 position", hub: "Hub" };
+    bilanInstallation(d, o, chs);
+    var html = '<section class="p" data-installation style="margin-top:16px;overflow-wrap:anywhere"><h2>' +
+      (fr ? "Bilan avant de quitter le site" : "Before leaving the site") + "</h2><p>" +
+      (fr ? "Pendant deux minutes, laissez cette page ouverte. Le dernier relevé distingue les écritures locales des observations confirmées par le hub. Un fichier sans nouvelle écriture reste non vérifié." :
+        "Keep this page open for two minutes. The latest sample separates local writes from observations confirmed by the hub. Files with no new writes remain unverified.") + "</p>";
+    if (!b || b.fini) {
+      html += btn(fr ? "Lancer le bilan" : "Start check", "", "ghost", null, " data-bilan-debut") + " ";
+    }
+    if (b) {
+      html += btn(fr ? "Exporter le relevé JSON" : "Export JSON report", "", "ghost", null, " data-bilan-export") +
+        '<p role="status">' + (b.fini ? (fr ? "Terminé" : "Completed") : (fr ? "En cours" : "In progress")) +
+        " · " + b.rapport.duree_s + " s · " + (fr ? "dernier relevé : " : "latest sample: ") + esc(quand(Date.parse(b.rapport.date_utc), lg)) + "</p><p>" +
+        (fr ? "Les fractions indiquent les relevés positifs sur le total, premier relevé de référence compris." :
+          "Fractions count positive samples out of all readings, including the initial baseline.") + "</p>";
+      b.rapport.chaines.forEach(function (p) {
+        html += "<h3>" + (fr ? "Chaîne " : "Pipeline ") + p.chaine + " · " + esc(b.noms[p.chaine - 1] || "") + "</h3><ul>";
+        p.preuves.forEach(function (x) {
+          var statut = !x.ok ? (fr ? "non vérifié" : "unverified") : x.type === "hub" ?
+            (fr ? "confirmé à distance" : "confirmed remotely") : (fr ? "observé localement" : "observed locally");
+          // Le numéro est celui de la sortie dans les réglages ; une liaison au hub n'est numérotée
+          // que s'il y en a plusieurs.
+          var numero = x.sortie ? " (" + (fr ? "sortie " : "output ") + x.sortie + ")" :
+            x.liaison && p.preuves.filter(function (y) { return y.type === "hub"; }).length > 1 ?
+              " (" + (fr ? "liaison " : "link ") + x.liaison + ")" : "";
+          html += "<li>" + noms[x.type] + numero +
+            " · <strong>" + statut + "</strong>" + (Number.isFinite(x.age_s) ? " · " + x.age_s + " s" : "") +
+            " · " + x.releves_positifs + "/" + b.rapport.releves + "</li>";
+        });
+        html += "</ul>";
+      });
+    }
+    return html + "</section>";
+  }
+
+  function brancherInstallation(main, o) {
+    var debut = main.querySelector("[data-bilan-debut]"), exporter = main.querySelector("[data-bilan-export]");
+    if (debut) debut.addEventListener("click", function () {
+      bilanSite = { debut: performance.now(), hubs: new Map(), constats: new Map(), releves: 0 };
+      o.rendre();
+    });
+    if (exporter) exporter.addEventListener("click", function () {
+      // Liste fermée de nombres, états et libellés techniques. Aucun nom, chemin, URL, jeton ou corps du Hub.
+      var blob = new Blob([JSON.stringify(bilanSite.rapport, null, 2)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "station-installation.json"; a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+  }
+
+  var DEPANNAGE = {
+    fr: {
+      titre: "Dépannage", recepteur: "Récepteur", recue: "Données reçues", sansDonnees: "Aucune donnée reçue",
+      suspendu: "Suspendu", inconnu: "État inconnu", age: "Dernière observation RTCM écrite par la Station",
+      aucune: "Aucune depuis le démarrage", ageInconnu: "Âge inconnu", pasDeSortie: "Aucune sortie de diffusion configurée",
+      sortie: "Sortie", lien: "Détails des liaisons",
+      etats: { connected: "Connecté", listening: "En écoute", writing: "Écriture en cours", connecting: "Connexion",
+        waiting_data: "En attente de données", retry: "Nouvel essai prévu", disabled: "Désactivée", error: "En erreur",
+        auth_refused: "Authentification refusée", conflict: "Montage occupé", not_found: "Montage inconnu" }
+    },
+    en: {
+      titre: "Troubleshooting", recepteur: "Receiver", recue: "Data received", sansDonnees: "No data received",
+      suspendu: "Paused", inconnu: "Unknown status", age: "Last RTCM observation written by the Station",
+      aucune: "None since startup", ageInconnu: "Unknown age", pasDeSortie: "No broadcast output configured",
+      sortie: "Output", lien: "Link details",
+      etats: { connected: "Connected", listening: "Listening", writing: "Writing", connecting: "Connecting",
+        waiting_data: "Waiting for data", retry: "Retry scheduled", disabled: "Disabled", error: "Error",
+        auth_refused: "Authentication refused", conflict: "Mountpoint occupied", not_found: "Unknown mountpoint" }
+    }
+  };
+
+  function depannageMobile(lg, chs, info, rtcm) {
+    var p = chs[choix], t = DEPANNAGE[lg], e = entreeActive(p);
+    var reception = p.suspended || (e && ["maintenance", "disabled"].includes(e.state)) ? t.suspendu :
+      recoit(p) ? t.recue : e && e.state ? t.sansDonnees : t.inconnu;
+    var ages = new Map();
+    if (rtcm && rtcm.known === true && Array.isArray(rtcm.corrections)) {
+      rtcm.corrections.forEach(function (x) { if (x && x.chain === p.id) { ages.set(x.index, x.correction_age_ms); } });
+    }
+    var sorties = [];
+    (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (o, k) {
+      // L'indice est celui de l'API, y compris si un enregistrement précède cette sortie.
+      if (!o || !Object.hasOwn(DIFFUSION, o.kind)) { return; }
+      var age = ages.get(k), ms = nb(age), temps = t.ageInconnu;
+      if (age === null) { temps = t.aucune; }
+      else if (ms !== null && ms >= 0) { temps = ms < 60000 ? nombre(ms / 1000, lg, 1) + " s" : duree(ms / 1000, lg); }
+      var retard = Object.hasOwn(ACTIVES, o.state) && o.freshness && o.freshness.late === true;
+      var etat = retard ? T[lg].enRetard : (Object.hasOwn(t.etats, o.state) ? t.etats[o.state] : t.inconnu);
+      sorties.push("<li><strong>" + esc(o.label || o.mountpoint || t.sortie + " " + (k + 1)) + "</strong><span>" +
+        esc(etat) + "</span><small>" + esc(temps) + "</small></li>");
+    });
+    function nom(x) { return info(x).label || x.id; }
+    var choisir = chs.length > 1 ? '<label for="depannage-rx">' + t.recepteur + '</label><select id="depannage-rx">' +
+      chs.map(function (x, k) { return '<option value="' + k + '"' + (k === choix ? " selected" : "") + ">" + esc(nom(x)) + "</option>"; }).join("") + "</select>" :
+      "<strong>" + esc(nom(p)) + "</strong>";
+    return '<section class="p depannage-accueil" aria-labelledby="titre-depannage"><h2 id="titre-depannage">' + t.titre + "</h2>" +
+      '<div class="depannage-reception">' + choisir + "<span>" + esc(reception) + "</span></div>" +
+      (sorties.length ? "<p>" + t.age + "</p><ul>" + sorties.join("") + "</ul>" : "<p>" + t.pasDeSortie + "</p>") +
+      lienDebut("etat-liaisons.html", t.lien) + "</section>";
+  }
+
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d).map(function (x) {
       return /^pilier\./.test(String(x["class"] || "")) ? Object.assign({}, x, { cause: texteEcart(lg, d, x), actions: [T[lg].ecartFaire] }) : x;
@@ -1353,6 +1547,7 @@
       } else if (!o.muet() && demarrage && vg.demarrage.masque) html += lienDebut("reglages-station.html#ajout-recepteur", t.ajouter);
       return inks(svgvars(o.muet() ? staleFin(html) : html));
     }
+    if (!o.muet() && chs[choix]) { html += depannageMobile(lg, chs, info, pg.rtcm); }
     if (premier && !o.muet()) html += proposer(lg, vg, pg.remplacements || []);
     var avis = o.muet() ? [] : st.hub_notices || [];
     // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
@@ -1376,8 +1571,9 @@
     if (liens.length) { html += '<div class="sorties-rtcm">' + liens.join("") + "</div>"; }
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
-    html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
+    html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss) + "</div>";
     html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !neutre && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
+    html += "\n<!-- vigie:ajouts -->\n" + panneauInstallation(lg, d, o, chs);
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
   }
@@ -1458,15 +1654,15 @@
     var col = saut ? "var(--err)" : { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
     var kind = saut ? "err" : { normal: "ok", alerte: "warn", panne: "err" }[etat];
     var mot = saut ? t.aVerifier : { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
-    var n = chs.length, rov = chs.reduce(function (s, p) { return s + clients(p); }, 0);
+    var n = chs.length;
     var h1, sub;
     if (nDiff > 0 && nDiff < n) {
       h1 = etat === "alerte" ? t.h1warn(Math.max(al.length, 1)) : t.h1ok;
       sub = diffusionPartielle(lg, d, chs, etats, nDiff);
-    } else if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg), rov); }
+    } else if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg)); }
     else if (etat === "alerte") {
       var titres = al.map(function (x) { return String(x.title || "") + "."; }).join(" ");
-      h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres, rov);
+      h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
     } else { h1 = t.h1err; sub = t.subErr(n, sans); }
     var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
     if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
@@ -1501,10 +1697,14 @@
     }
     var panne = etat === "panne";
     var dispo = dispo24(pts);
-    var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
+    var sorties = chs.reduce(function (l, p) { return l.concat(diffusions(p)); }, []);
+    var locaux = clientsLocaux(sorties), externe = sorties.some(function (s) { return s.kind === "ntrip"; });
+    var detail = !sorties.some(serveurLocal) ? (externe ? t.externe : t.sansServeur) :
+      locaux === null ? t.nonDispo + (externe ? ". " + t.externe : "") : externe ? t.externe :
+      chs.map(function (p) { return clientsLocaux(diffusions(p)); }).filter(function (v) { return v !== null; }).join(" + ");
     var bps = debit.premier || muettes.length ? sommeDernier(chs, pts) : debit.bps;
     var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
-      kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
+      kpi(t.kClients, locaux === null ? "—" : String(locaux), locaux === null ? "" : t.enCeMoment, "var(--ink)", detail) + "\n" +
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
       kpi(t.kDispo, dispo.pct === null ? "—" : nombre(dispo.pct, lg, 2), "%", "var(--ink)", t.mesurees(dispo.h));
     var b = bande(lg, pts);
@@ -1830,7 +2030,7 @@
       '<p style="margin:0;font-size:12.500px;color:var(--mut)">' + esc(sub) + "</p></div>";
   }
 
-  function liaisons(lg, d, p, ss, etatP, mp) {
+  function liaisons(lg, d, p, ss) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, host = (pg.monitor && pg.monitor.host) || null;
     var e = entreeActive(p), vit = recoit(p), sysN = {};
     ss.forEach(function (s) { if (s.used) { sysN[s.sys] = 1; } });
@@ -1883,7 +2083,7 @@
       // destination trop lente (`freshness` de /api/status, propre au C) : « en retard », pas « diffuse »
       var tard = act && s.freshness && s.freshness.late;
       n3 = node("cast", titre, s.label || "", chipc(tard ? "warn" : act ? "ok" : "err", tard ? t.enRetard : t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
-        act ? t.sortieFaits(s.mountpoint || mp || "", clients(p)) : t.sortieErr(s.last_error), act ? "var(--ok)" : "var(--err)", true);
+        act ? faitsSortie(t, s) : t.sortieErr(s.last_error), tard ? "var(--warn)" : act ? "var(--ok)" : "var(--err)", true);
     }
     var types = Object.keys((p && p.types) || {}).sort(function (x, y) { return Number(x) - Number(y); });
     var rtcm = types.length ? types.map(function (m) {
@@ -1892,7 +2092,7 @@
     return '<section class="p c4">' + panelHead("hub", t.liaisons, t.antenneAuxRovers) + "\n" +
       '<div style="display:flex;flex-direction:column">' + n0 + n1 + n2 + n3 + "</div>\n" +
       '<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px"><span style="font-size:12.500px;color:var(--mut)">' +
-      esc(etatP === "ok" || etatP === "warn" ? t.rtcmEnvoyes : (lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver")) + '</span><div style="display:flex;gap:6px;flex-wrap:wrap">' + rtcm + "</div></div></section>";
+      esc(t.rtcmObserves) + '</span><div style="display:flex;gap:6px;flex-wrap:wrap">' + rtcm + "</div></div></section>";
   }
   function hostUrl(u) { var m = /^[a-z]+:\/\/([^/]+)/i.exec(String(u || "")); return m ? m[1] : String(u || ""); }
 
@@ -1998,6 +2198,7 @@
   function staleFin(html) { return html.replace(/en direct · |live · /g, "") + "\n</div>"; }
 
   function brancher(main, d, o) {
+    brancherInstallation(main, o);
     AvisStation.brancher(main, d, o);
     if (!main) { return; }
     if (relance && !o.muet() && !main.querySelector("[data-relance]")) {
@@ -2045,6 +2246,15 @@
         montrerDetail();
       });
     });
+    var rxDepannage = main.querySelector("#depannage-rx");
+    if (rxDepannage) {
+      rxDepannage.addEventListener("change", function () {
+        var k = Number(rxDepannage.value);
+        if (!Number.isInteger(k) || k < 0 || k >= nbChaines || k === choix) { return; }
+        history.replaceState(history.state, "", "#r" + (k + 1));
+        o.rendre();
+      });
+    }
     main.querySelectorAll("[data-aller]").forEach(function (el) {
       el.addEventListener("click", function (ev) { ev.preventDefault(); location.assign(o.adresse(el.getAttribute("data-aller"))); });
     });

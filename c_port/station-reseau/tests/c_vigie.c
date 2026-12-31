@@ -1219,6 +1219,98 @@ static void put_file(const char *d, const char *rel, size_t n)
     if (f) fclose(f);
 }
 
+static void c_campagne(void)
+{
+    char *d = tmpdir();
+    C_CHECK(d != nullptr, "campagne : dossier temporaire");
+    if (!d) return;
+    char table[512], journal[512], p[512];
+    snprintf(table, sizeof table, "%s/montages", d);
+    snprintf(journal, sizeof journal, "%s/%s", d, ST_VIGIE_JOURNAUX[0]);
+    st_output sorties[] = {{.kind = ST_OUT_FILE, .enabled = true, .dir = "brut"},
+                            {.kind = ST_OUT_RINEX, .enabled = true, .dir = "rinex", .push = "depot:essai"}};
+    st_pipeline pp = {.id = "base", .enabled = true, .outputs = sorties, .n_outputs = 2};
+    st_config cfg = {.pipelines = &pp, .n_pipelines = 1};
+    for (size_t i = 0; i < 2; i++) {
+        snprintf(p, sizeof p, "%s/%s", d, sorties[i].dir);
+        C_CHECK(mkdir(p, 0700) == 0, "campagne : dossier de sortie");
+    }
+    st_place_opts opt = {.montages = table, .reserve = 123456};
+    st_place *place = st_place_new(&cfg, d, &opt);
+    const int64_t now = 1797163200000LL; /* 13 décembre 2026 à midi UTC */
+    sj *r = st_records_list(&cfg, d);
+    const sj *s = sj_get(r, "recordings");
+    C_CHECK(place && sj_len(s) == 2 && !sj_get(r, "campaign") && !sj_get(sj_at(s, 0), "storage"),
+            "campagne : liste ordinaire inchangée");
+    C_CHECK(st_vigie_campagne(r, place, d, now) && sj_is_null(sj_get(sj_at(s, 0), "storage")) &&
+                sj_is_null(sj_get(sj_get(r, "campaign"), "logs")), "campagne : table absente, historique inconnu");
+    FILE *f = fopen(table, "w");
+    if (f) {
+        fputs("/dev/test / ext4 rw 0 0\n", f);
+        fclose(f);
+    }
+    const char ligne[] = "{\"at_utc\":\"2026-12-12T11:00:00Z\"}\n";
+    f = fopen(journal, "w");
+    if (f) {
+        fputs(ligne, f);
+        fputs("{\"at_utc\":\"2026-12-13T10:00:00Z\"}\n", f);
+        fclose(f);
+    }
+    if (place) st_place_engager(place, "base", 1, 150);
+    C_CHECK(st_vigie_campagne(r, place, d, now), "campagne : nouvel instantané");
+    const sj *a = sj_get(sj_at(s, 0), "storage"), *b = sj_get(sj_at(s, 1), "storage");
+    const sj *c = sj_get(r, "campaign"), *logs = sj_get(c, "logs");
+    uint64_t n;
+    bool oui;
+    C_CHECK(sj_as_u64(sj_get(a, "volume"), &n) && sj_eq(sj_get(a, "volume"), sj_get(b, "volume")) &&
+                sj_eq(sj_get(a, "volume"), sj_get(sj_get(c, "storage"), "volume")),
+            "campagne : RTCM, RINEX et journaux sur le même volume");
+    C_CHECK(sj_as_u64(sj_get(a, "reserve"), &n) && n == 123456 && sj_as_bool(sj_get(a, "active"), &oui) && oui &&
+                sj_as_u64(sj_get(b, "committed"), &n) && n == 150 && sj_as_bool(sj_get(b, "push"), &oui) && oui,
+            "campagne : réserve, enregistrement actif, engagement et dépôt");
+    C_CHECK(sj_as_u64(sj_get(logs, "bytes"), &n) && n == strlen(ligne) && sj_as_u64(sj_get(logs, "days"), &n) && n == 1,
+            "campagne : octets de la veille, jour courant exclu");
+    sj_free(r);
+    for (size_t i = 1; i < 3; i++) {
+        snprintf(p, sizeof p, "%s/%s", d, ST_VIGIE_JOURNAUX[i]);
+        f = fopen(p, "w");
+        if (f) {
+            fputs(ligne, f);
+            fclose(f);
+        }
+    }
+    /* Plus d'entrées à la racine que la liste ordinaire ne peut en parcourir. */
+    size_t k = 0;
+    for (; k < ST_LIST_ENTRIES + 9; k++) {
+        time_t t = (time_t)(now / 1000 - (int64_t)k * 86400);
+        struct tm utc;
+        char jour[9];
+        if (!gmtime_r(&t, &utc) || !strftime(jour, sizeof jour, "%Y%m%d", &utc)) break;
+        snprintf(p, sizeof p, "%s/brut/%s", d, jour);
+        if (mkdir(p, 0700) != 0) break;
+    }
+    r = st_records_list(&cfg, d);
+    C_CHECK(k == ST_LIST_ENTRIES + 9 && sj_as_bool(sj_get(r, "partial"), &oui) && oui,
+            "campagne : liste ordinaire plafonnée");
+    sj_free(r);
+    r = st_records_campagne(&cfg, d, now);
+    const sj *jours = sj_get(sj_at(sj_get(r, "recordings"), 0), "days");
+    C_CHECK(sj_as_bool(sj_get(r, "partial"), &oui) && !oui && sj_len(jours) == 8,
+            "campagne : sept jours terminés et aujourd'hui malgré les archives anciennes");
+    C_CHECK(st_vigie_campagne(r, place, d, now), "campagne : trois journaux créés");
+    logs = sj_get(sj_get(r, "campaign"), "logs");
+    C_CHECK(sj_as_u64(sj_get(logs, "available"), &n) && n == 3 && sj_as_u64(sj_get(logs, "total"), &n) && n == 5 &&
+                sj_as_u64(sj_get(logs, "bytes"), &n) && n == 3 * strlen(ligne),
+            "campagne : signaler les journaux absents et compter les octets effectivement observés");
+    put_file(d, ST_VIGIE_JOURNAUX[3], 10);
+    C_CHECK(st_vigie_campagne(r, place, d, now) && sj_is_null(sj_get(sj_get(r, "campaign"), "logs")),
+            "campagne : un journal présent mais illisible invalide la mesure");
+    sj_free(r);
+    st_place_free(place);
+    rm_rf(d);
+    free(d);
+}
+
 /* Faire de la place : dossiers de jour plus vieux que N jours, jamais le jour en cours. */
 static void c_vigie_purge(void)
 {
@@ -1908,6 +2000,7 @@ static void c_etat_rover(void)
             "rover : solution flottante, distance à 0,1 km, âge de la GGA");
     C_CHECK(o && sj_as_str(sj_get(o, "id"), &s, &n) && n == 4 && !sj_get(o, "peer") && !sj_get(o, "lat"),
             "rover : identifiant masqué, ni adresse ni position rendues");
+    C_CHECK(o && sj_is_null(sj_get(o, "observation_age_ms")) && sj_is_null(sj_get(o, "differential_age_s")), "rover : âge différentiel absent");
     char id1[8] = "";
     if (o && sj_as_str(sj_get(o, "id"), &s, &n)) memcpy(id1, s, n);
     sj_free(o);
@@ -1915,6 +2008,23 @@ static void c_etat_rover(void)
     C_CHECK(o && sj_as_str(sj_get(o, "id"), &s, &n) && memcmp(id1, s, 4) != 0, "rover : identifiant qui dépend du sel");
     sj_free(o);
     r.has_base = false;
+    r.wrote_obs = true;
+    r.obs_age_ms = 270;
+    const char *ages[] = {"1.5", "0", "-1", "1.2.3"};
+    for (size_t i = 0; i < sizeof ages / sizeof *ages; i++) {
+        char ligne[100];
+        snprintf(ligne, sizeof ligne, "$GNGGA,1,4713.1,N,00036.7,W,4,12,0.8,87.4,M,47.0,M,%s,0042", ages[i]);
+        r.gga = ligne;
+        r.gga_n = strlen(ligne);
+        o = st_vigie_rover(&r, 42, 9000);
+        C_CHECK(sj_as_i64(sj_get(o, "observation_age_ms"), &age) && age == 270,
+                "rover : dernière observation de la connexion même sans position de base");
+        double valeur = -1;
+        const sj *a = sj_get(o, "differential_age_s");
+        C_CHECK(i < 2 ? sj_as_f64(a, &valeur) && valeur == (i ? 0.0 : 1.5) : sj_is_null(a),
+                "rover : âge différentiel déclaré par le témoin, zéro distinct de l'absence");
+        sj_free(o);
+    }
     r.gga = nullptr;
     o = st_vigie_rover(&r, 42, 9000);
     C_CHECK(o && sj_is_null(sj_get(o, "dist_km")) && sj_is_null(sj_get(o, "solution")),
@@ -2732,6 +2842,7 @@ void run_c_vigie(void)
     c_vigie_illisible();
     c_vigie_identite();
     c_vigie_envois();
+    c_campagne();
     c_vigie_sauvegardes();
     c_vigie_purge();
     c_records_en_cours();

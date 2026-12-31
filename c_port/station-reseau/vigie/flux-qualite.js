@@ -4,7 +4,7 @@
 // (flux-etats-vides.html). Sources : /api/flux/skymap (signal par case de 10° d'azimut et de hauteur,
 // 24 heures, regroupé ici en secteurs de 30°), /api/flux/constellations (signal moyen par
 // constellation, toutes les 5 min), /api/flux/report?hours=24 (qualité du signal de la dernière
-// fenêtre : multitrajets, sauts de cycle, complétude, seuils IGS ; disponibilité, latence, satellites
+// fenêtre : multitrajets, sauts de cycle, complétude, seuils de la Station ; disponibilité, latence, satellites
 // et C/N0 moyens sur 24 heures), /api/flux/compteurs (masque de hauteur et durée de la fenêtre de
 // qualité du signal). Fonction de l'ancien écran sans place dans le dessin
 // (crates/station-core/src/ui/flux.js, quality) : le tableau « Qualité sur 24 heures », après <!--
@@ -13,6 +13,7 @@
 (function () {
   "use strict";
   var F = VigieFlux, esc = Vigie.esc, nb = F.nb;
+  var IGS = "https://files.igs.org/pub/resource/guidelines/Guidelines_for_Continuously_Operating_Reference_Stations_in_the_IGS.pdf#page=33";
   var LO = 30, HI = 46; // échelle des couleurs de la carte (dB-Hz), celle du dessin
   var QUARTS = { fr: ["nord-est", "sud-est", "sud-ouest", "nord-ouest"], en: ["north-east", "south-east", "south-west", "north-west"] };
 
@@ -22,51 +23,63 @@
       dir: "Signal par direction", dirMeta: function (k) { return "récepteur " + k + ", 24 heures"; },
       dirAria: "Signal moyen par direction et par hauteur, sur 24 heures", nord: "N", est: "E", sud: "S", ouest: "O",
       dirVide: "Les secteurs se remplissent dès que la Station connaît la direction des satellites (éphémérides et position de l'antenne).",
-      faible: function (q, v, a, h) { return "Le quart " + q + " est plus faible (" + v + " dB-Hz contre " + a + " ailleurs)" + (h ? ", surtout près de l'horizon" : "") + " sur les dernières 24 heures."; },
-      egal: "Aucune direction nettement plus faible : moins de 2 dB-Hz d'écart entre les quarts du ciel sur 24 heures.",
-      absent: function (qs) { return "Aucun signal reçu " + (qs.length > 1 ? "des quarts " : "du quart ") + qs.join(", ") + " sur 24 heures : obstacle, masque ou satellites pas encore passés."; },
+      faible: function (q, v, a, h) { return "Le quart " + q + " est plus faible (" + v + " dB-Hz contre " + a +
+        " pour la moyenne pondérée des trois autres quarts)" + (h ? ", avec une moyenne plus basse sous 30° d’élévation" : "") + "."; },
+      egal: "Le quart le plus faible est à moins de 2 dB-Hz de la moyenne des trois autres quarts, pondérée par le nombre de relevés.",
+      absent: function (qs) { return "Aucun relevé " + (qs.length > 1 ? "dans les quarts " : "dans le quart ") + qs.join(", ") + " sur 24 heures."; },
+      quarts: "Relevés par quart du ciel", dirCols: ["Direction", "C/N₀ moyen (dB-Hz)", "Relevés de satellites"],
+      dirNote: "Chaque relevé compte une fois dans la moyenne et correspond au meilleur C/N₀ mesuré pour un satellite de direction connue.",
       cons: "Signal par constellation", consMeta: "dB-Hz, 24 heures", consAria: "Signal moyen par constellation sur 24 heures",
       consVide: "Aucune moyenne reçue sur les dernières 24 heures.",
       entetes: ["Constellation", "Dernière", "Min. – max.", "Fenêtres"],
       detail: function (m) { return "C/N₀ moyen sur " + m + " min, en dB-Hz. Heure locale de fin de fenêtre. Un blanc indique une mesure absente."; },
       ind: "Indicateurs de qualité", indMeta: function (m) { return "dernière fenêtre de " + m + " min"; }, indicateur: "Indicateur",
-      sauts: "Sauts de cycle par heure", mp1: "Multitrajets L1 (MP1)", mp2: "Multitrajets L2 (MP2)", compl: "Mesures complètes", masque: "Masque de hauteur",
-      indVide: function (m) { return "Les indicateurs apparaîtront à la fin de la première fenêtre de " + m + " min de mesures."; },
+      sauts: "Sauts de cycle par heure", tauxSauts: "Sauts pour 1 000 mesures de phase",
+      mp1: "Multitrajets L1 (MP1)", mp2: "Multitrajets L2 (MP2)", mpMax: "Multitrajet RMS maximal par constellation",
+      compl: "Complétude estimée", masque: "Masque de hauteur", evaluation: "Seuils de la Station",
+      indVide: function (m) { return "Les indicateurs apparaîtront à la fin de la première fenêtre" + (m ? " de " + m + " min" : "") + " de mesures."; },
       indInconnu: "Le rapport de qualité du signal n'a pas pu être lu.",
-      horsIgs: function (ks) { return (ks.length > 1 ? "Les récepteurs " + ks.join(", ") + " dépassent" : "Le récepteur " + ks[0] + " dépasse") + " un seuil IGS (multitrajets 0,30 m, 1 saut pour 1 000 mesures, 95 % de mesures complètes)."; },
-      igsOk: "Tous les récepteurs mesurés respectent les seuils IGS (multitrajets 0,30 m, 1 saut pour 1 000 mesures, 95 % de mesures complètes).",
       // ajout
       qual: "Qualité sur 24 heures", qualMeta: function (d) { return "depuis " + d; }, rx: "Récepteur", dispo: "Disponibilité",
       coupures: "Coupures de plus de 30 s", latence: "Latence médiane / 95 %", satsMoy: "Satellites moyens", cn0Moy: "C/N0 moyen (dB-Hz)",
       signal: "Signal (dernière fenêtre)", aucune: "aucune", derniere: function (d, s) { return "dernière " + d + ", " + s; },
-      conforme: "conforme IGS", hors: "hors seuils IGS", premiere: "première fenêtre en cours",
-      sigDetail: function (mp, sl, c) { return "multitrajet " + mp + " m · " + sl + " saut(s) / 1 000 · complétude " + c; },
-      qualNote: "Ce que la Station a reçu de chaque récepteur, relevé toutes les 10 s, 24 h au plus. Signal : multitrajet de code par bande (m), sauts de cycle, complétude au-dessus du masque, seuils IGS (0,30 m, 1 pour 1 000, 95 %)."
+      conforme: "seuils respectés", hors: "hors seuils", insuffisant: "données insuffisantes", premiere: "aucune fenêtre disponible",
+      mesureLocale: "Seuils appliqués au RTCM reçu : multitrajet RMS < 0,30 m par constellation mesurée, < 1 saut pour 1 000 mesures de phase, complétude estimée > 95 %. Cette estimation utilise les satellites et les époques vus dans le flux, avec le masque ci-dessus.",
+      noteIgs: "L’IGS recommande notamment une complétude > 95 % des observations attendues à 5° d’élévation.",
+      lienIgs: "Guide IGS CORS, § 5.3",
+      sigDetail: function (mp, sl, c) { return "multitrajet " + mp + " m · " + sl + " saut(s) / 1 000 phases · complétude estimée " + c; },
+      qualNote: "Ce que la Station a reçu de chaque récepteur, relevé toutes les 10 s, 24 h au plus. La dernière fenêtre est évaluée selon les seuils de la Station."
     },
     en: {
       titre: "Signal quality", intro: "Where and how the signal degrades around the antenna. Brighter areas are better.",
       dir: "Signal by direction", dirMeta: function (k) { return "receiver " + k + ", 24 hours"; },
       dirAria: "Mean signal by direction and elevation, over 24 hours", nord: "N", est: "E", sud: "S", ouest: "W",
       dirVide: "The sectors fill in as soon as the Station knows the direction of the satellites (ephemerides and antenna position).",
-      faible: function (q, v, a, h) { return "The " + q + " quarter is weaker (" + v + " dB-Hz against " + a + " elsewhere)" + (h ? ", mostly near the horizon" : "") + " over the last 24 hours."; },
-      egal: "No clearly weaker direction: less than 2 dB-Hz between the quarters of the sky over 24 hours.",
-      absent: function (qs) { return "No signal received from the " + qs.join(", ") + " quarter" + (qs.length > 1 ? "s" : "") + " over 24 hours: obstruction, mask or satellites not passed yet."; },
+      faible: function (q, v, a, h) { return "The " + q + " quarter is weaker (" + v + " dB-Hz versus " + a +
+        " for the weighted average of the other three quarters)" + (h ? ", with a lower average below 30° elevation" : "") + "."; },
+      egal: "The weakest quarter is less than 2 dB-Hz away from the average of the other three quarters, weighted by the number of readings.",
+      absent: function (qs) { return "No readings in the " + qs.join(", ") + " quarter" + (qs.length > 1 ? "s" : "") + " over 24 hours."; },
+      quarts: "Readings by sky quarter", dirCols: ["Direction", "Mean C/N₀ (dB-Hz)", "Satellite readings"],
+      dirNote: "Each reading has equal weight in the average and uses the strongest C/N₀ measured for one satellite with a known direction.",
       cons: "Signal by constellation", consMeta: "dB-Hz, 24 hours", consAria: "Average signal by constellation over 24 hours",
       consVide: "No averages received in the last 24 hours.",
       entetes: ["Constellation", "Latest", "Min – max", "Windows"],
       detail: function (m) { return "Mean C/N₀ over " + m + " min, in dB-Hz. Local time at the end of each window. Gaps indicate missing readings."; },
       ind: "Quality indicators", indMeta: function (m) { return "last " + m + "-min window"; }, indicateur: "Indicator",
-      sauts: "Cycle slips per hour", mp1: "L1 multipath (MP1)", mp2: "L2 multipath (MP2)", compl: "Complete observations", masque: "Elevation mask",
-      indVide: function (m) { return "The indicators will appear at the end of the first " + m + "-min window of measurements."; },
+      sauts: "Cycle slips per hour", tauxSauts: "Slips per 1,000 phase measurements",
+      mp1: "L1 multipath (MP1)", mp2: "L2 multipath (MP2)", mpMax: "Highest constellation multipath RMS",
+      compl: "Estimated completeness", masque: "Elevation mask", evaluation: "Station thresholds",
+      indVide: function (m) { return "The indicators will appear at the end of the first " + (m ? m + "-min " : "") + "window of measurements."; },
       indInconnu: "The signal quality report could not be read.",
-      horsIgs: function (ks) { return (ks.length > 1 ? "Receivers " + ks.join(", ") + " exceed" : "Receiver " + ks[0] + " exceeds") + " an IGS threshold (multipath 0.30 m, 1 slip per 1,000 measurements, 95% complete measurements)."; },
-      igsOk: "All measured receivers meet the IGS thresholds (multipath 0.30 m, 1 slip per 1,000 measurements, 95% complete measurements).",
       qual: "Quality over 24 hours", qualMeta: function (d) { return "since " + d; }, rx: "Receiver", dispo: "Availability",
       coupures: "Outages over 30 s", latence: "Median / 95% latency", satsMoy: "Average satellites", cn0Moy: "Average C/N0 (dB-Hz)",
       signal: "Signal (last window)", aucune: "none", derniere: function (d, s) { return "last " + d + ", " + s; },
-      conforme: "meets IGS", hors: "outside IGS thresholds", premiere: "first window in progress",
-      sigDetail: function (mp, sl, c) { return "multipath " + mp + " m · " + sl + " slip(s) / 1,000 · completeness " + c; },
-      qualNote: "What the Station received from each receiver, read every 10 s, 24 h at most. Signal: code multipath per band (m), cycle slips, completeness above the mask, IGS thresholds (0.30 m, 1 per 1,000, 95%)."
+      conforme: "meets thresholds", hors: "outside thresholds", insuffisant: "insufficient data", premiere: "no window available",
+      mesureLocale: "Thresholds applied to incoming RTCM: multipath RMS < 0.30 m per measured constellation, < 1 slip per 1,000 phase measurements, estimated completeness > 95%. This estimate uses the satellites and epochs seen in the stream, with the elevation mask above.",
+      noteIgs: "The IGS recommends, among other criteria, completeness > 95% of expected observations at 5° elevation.",
+      lienIgs: "IGS CORS guidelines, § 5.3",
+      sigDetail: function (mp, sl, c) { return "multipath " + mp + " m · " + sl + " slip(s) / 1,000 phase measurements · estimated completeness " + c; },
+      qualNote: "What the Station received from each receiver, read every 10 s, 24 h at most. The latest window is assessed against the Station thresholds."
     }
   };
 
@@ -111,6 +124,7 @@
       var key = Math.floor(el / 30) + ":" + Math.floor(((az % 360) + 360) % 360 / 30);
       s[key] = (s[key] || 0) + m * w; n[key] = (n[key] || 0) + w;
     });
+    if (!Object.keys(n).length) { return null; }
     var o = ['<svg role="img" aria-label="' + esc(t.dirAria) + '" viewBox="-124 -124 248 248" style="width:100%;max-width:420px;display:block;margin:0 auto">'];
     var anneaux = [[100, 66.7, 0], [66.7, 33.3, 1], [33.3, 0, 2]];
     anneaux.forEach(function (a) {
@@ -135,8 +149,8 @@
     o.push("</svg>");
     return { svg: o.join(""), s: s, n: n };
   }
-  function noteCarte(lg, t, c) {
-    var q = [0, 1, 2, 3].map(function (i) {
+  function quarts(c) {
+    return [0, 1, 2, 3].map(function (i) {
       var s = 0, n = 0, bas = null, autres = [];
       [0, 1, 2].forEach(function (b) {
         var sb = 0, nn = 0;
@@ -145,6 +159,8 @@
       });
       return { v: n ? s / n : null, n: n, horizon: bas !== null && autres.length && autres.every(function (a) { return bas < a; }) };
     });
+  }
+  function noteCarte(lg, t, q) {
     var vides = [0, 1, 2, 3].filter(function (i) { return !q[i].n; });
     if (vides.length) { return t.absent(vides.map(function (i) { return QUARTS[lg][i]; })); }
     var w = 0;
@@ -152,8 +168,19 @@
     var sa = 0, na = 0;
     q.forEach(function (x, i) { if (i !== w) { sa += x.v * x.n; na += x.n; } });
     var ail = sa / na;
-    if (ail - q[w].v < 2) { return t.egal; }
-    return t.faible(QUARTS[lg][w], Vigie.nombre(Math.round(q[w].v), lg), Vigie.nombre(Math.round(ail), lg), q[w].horizon);
+    // Les arrondis des sommes et des moyennes peuvent placer un écart exact de 2 juste sous le seuil.
+    var margeArrondi = 1e-12; // dB-Hz
+    if (ail - q[w].v < 2 - margeArrondi) { return t.egal; }
+    return t.faible(QUARTS[lg][w], Vigie.nombre(q[w].v, lg, 1), Vigie.nombre(ail, lg, 1), q[w].horizon);
+  }
+  function relevesCarte(lg, t, q) {
+    var lignes = q.map(function (x, i) {
+      var valeur = x.v === null ? "—" : Vigie.nombre(x.v, lg, 1);
+      return '<tr><th scope="row">' + esc(QUARTS[lg][i]) + '</th><td class="m">' + esc(valeur) +
+        '</td><td class="m">' + esc(Vigie.nombre(x.n, lg, 0)) + "</td></tr>";
+    });
+    return '<details class="types"><summary>' + esc(t.quarts) + "</summary>" + F.tbl(t.dirCols, lignes, 0) +
+      '<p style="margin:8px 0 0;font-size:12px;color:var(--ink2)">' + esc(t.dirNote) + "</p></details>";
   }
   function direction(lg, d, r) {
     var t = T[lg], sky = d.page.sky, k = r ? r.k + 1 : 1;
@@ -163,12 +190,13 @@
     var ch = r && sky && Array.isArray(sky.chains) ? sky.chains.filter(function (c) { return c.id === r.id; })[0] : null;
     var cells = ch && Array.isArray(ch.cells) ? ch.cells : [];
     if (!sky) { return sans("inconnu", F.vide(lg, "inconnu", { raison: F.T[lg].nonLu, href: "flux-qualite.html" + (location.hash || "") })); }
-    if (!cells.length) { return sans("vide", F.vide(lg, "vide", { quand: t.dirVide })); }
     var c = carte(lg, t, cells);
+    if (!c) { return sans("vide", F.vide(lg, "vide", { quand: t.dirVide })); }
+    var q = quarts(c);
     var echelle = '<div style="display:flex;align-items:center;gap:10px;justify-content:center;margin-top:12px;font-size:12.5px;color:var(--ink2)"><span>' + LO +
       ' dB-Hz</span><span aria-hidden="true" style="width:160px;height:10px;border-radius:5px;background:linear-gradient(90deg,color-mix(in srgb,var(--G) 18%,transparent),var(--G))"></span><span>' +
       HI + " dB-Hz</span></div>";
-    return head(c.svg + echelle + '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(noteCarte(lg, t, c)) + "</p>");
+    return head(c.svg + echelle + '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(noteCarte(lg, t, q)) + "</p>" + relevesCarte(lg, t, q));
   }
   function constellations(lg, d) {
     var t = T[lg], cs = d.page.cons, now = nb(d.status && d.status.now_ms) || Date.now();
@@ -221,6 +249,9 @@
     Object.keys(mp || {}).forEach(function (k) { if (k.charAt(1) === bande && nb(mp[k]) !== null && (v === null || mp[k] > v)) { v = mp[k]; } });
     return v;
   }
+  function etatSeuils(t, s) {
+    return s && s.igs_ok === true ? t.conforme : s && s.igs_ok === false ? t.hors : t.insuffisant;
+  }
   function indicateurs(lg, d, rs) {
     var t = T[lg], rep = F.parId(d.page.rep && d.page.rep.chains), cpt = d.page.cpt || {};
     var fen = nb(cpt.signal_window_s), min = fen ? Math.round(fen / 60) : null, masque = nb(cpt.elevation_mask_deg);
@@ -229,20 +260,27 @@
     // Pas d'état « désactivé » : les indicateurs sont calculés en mémoire pour chaque récepteur, sans
     // réglage qui les coupe (historiques compris). Rapport illisible : « inconnu ».
     if (!d.page.rep) { return F.bloc(lg, "inconnu", "liste", t.ind, F.vide(lg, "inconnu", { raison: t.indInconnu, href: "flux-qualite.html" + (location.hash || "") }), "c12"); }
-    if (!rs.some(sg)) { return F.bloc(lg, "vide", "liste", t.ind, F.vide(lg, "vide", { quand: t.indVide(min || 15) }), "c12"); }
+    if (!rs.some(sg)) { return F.bloc(lg, "vide", "liste", t.ind, F.vide(lg, "vide", { quand: t.indVide(min) }), "c12"); }
     var nf = function (v, dec, u) { return v === null ? "—" : Vigie.nombre(v, lg, dec) + (u || ""); };
     var ligne = function (label, fn) { return "<tr><td>" + esc(label) + "</td>" + rs.map(function (r) { return '<td class="m">' + esc(fn(r, sg(r))) + "</td>"; }).join("") + "</tr>"; };
     var rows = [
       ligne(t.sauts, function (r, s) { return s && nb(s.slips) !== null && fen ? nf(Math.round(s.slips * 3600 / fen), 0) : "—"; }),
-      ligne(t.mp1, function (r, s) { return s ? nf(pire(s.mp_rms_m, "1"), 2, " m") : "—"; }),
-      ligne(t.mp2, function (r, s) { return s ? nf(pire(s.mp_rms_m, "2"), 2, " m") : "—"; }),
-      ligne(t.compl, function (r, s) { return s && nb(s.completeness) !== null ? nf(s.completeness * 100, 1, " %") : "—"; }),
-      ligne(t.masque, function () { return masque === null ? "—" : nf(masque, 0, "°"); })
+      ligne(t.tauxSauts, function (r, s) { return s ? nf(nb(s.slips_per_1000), 3) : "—"; }),
+      ligne(t.mpMax, function (r, s) {
+        var valeurs = s && s.mp_rms_sys_m || {};
+        var mesures = Object.keys(valeurs).map(function (k) { return nb(valeurs[k]); }).filter(function (v) { return v !== null; });
+        return mesures.length ? nf(Math.max.apply(null, mesures), 3, " m") : "—";
+      }),
+      ligne(t.mp1, function (r, s) { return s ? nf(pire(s.mp_rms_m, "1"), 3, " m") : "—"; }),
+      ligne(t.mp2, function (r, s) { return s ? nf(pire(s.mp_rms_m, "2"), 3, " m") : "—"; }),
+      ligne(t.compl, function (r, s) { return s && nb(s.completeness) !== null ? nf(s.completeness * 100, 2, " %") : "—"; }),
+      ligne(t.masque, function () { return masque === null ? "—" : nf(masque, 0, "°"); }),
+      ligne(t.evaluation, function (r, s) { return etatSeuils(t, s); })
     ];
-    var hors = rs.filter(function (r) { var s = sg(r); return s && s.igs_ok === false; }).map(function (r) { return r.k + 1; });
-    var note = hors.length ? t.horsIgs(hors) : rs.some(function (r) { var s = sg(r); return s && s.igs_ok === true; }) ? t.igsOk : "";
     return head(F.tbl([t.indicateur].concat(rs.map(function (r) { return F.T[lg].rx(r.k, r.nom); })), rows, 520) +
-      (note ? '<p style="margin:12px 0 0;font-size:13px;color:var(--mut)">' + esc(note) + "</p>" : ""));
+      '<p style="margin:12px 0 0;font-size:13px;color:var(--mut)">' + esc(t.mesureLocale) + '</p>' +
+      '<p style="margin:8px 0 0;font-size:13px;color:var(--mut)">' + esc(t.noteIgs) +
+      ' <a href="' + IGS + '" rel="noreferrer">' + esc(t.lienIgs) + '</a></p>');
   }
 
   // ---- ajout : tableau « Qualité » de l'ancien écran
@@ -259,8 +297,8 @@
       var sats = Object.keys(c.sats || {}).map(function (k) { return (F.NOM_SYS[k] || k) + " " + nf(c.sats[k], 1); }).join(" · ") || "—";
       var cn = Object.keys(c.cn0 || {}).map(function (k) { return (F.BANDES[k] || k) + " " + nf(c.cn0[k], 1); }).join(" · ") || "—";
       var mp = s ? Object.keys(s.mp_rms_m || {}).filter(function (k) { return nb(s.mp_rms_m[k]) !== null; }).map(function (k) { return k + " " + nf(s.mp_rms_m[k], 2); }).join(" · ") : "";
-      var sig = s ? esc(s.igs_ok === true ? t.conforme : s.igs_ok === false ? t.hors : "—") +
-        sub(t.sigDetail(mp || "—", nf(s.slips_per_1000, 1), nb(s.completeness) === null ? "—" : nf(s.completeness * 100, 1) + " %")) : esc(t.premiere);
+      var sig = s ? esc(etatSeuils(t, s)) +
+        sub(t.sigDetail(mp || "—", nf(s.slips_per_1000, 3), nb(s.completeness) === null ? "—" : nf(s.completeness * 100, 2) + " %")) : esc(t.premiere);
       return "<tr><td>" + esc(F.T[lg].rx(r.k, r.nom)) + '</td><td class="m">' + esc(nf(c.availability_pct, 1) + " %") + "</td><td>" +
         (g.length ? esc(g.length + " · " + duree(lg, c.down_s || 0)) + sub(t.derniere(date(g[g.length - 1].from_ms), duree(lg, g[g.length - 1].s))) : esc(t.aucune)) +
         '</td><td class="m">' + esc(nb(l.p50) === null ? "—" : nf(l.p50, 0) + " / " + nf(l.p95, 0) + " ms") + "</td><td>" + esc(sats) + "</td><td>" + esc(cn) + "</td><td>" + sig + "</td></tr>";

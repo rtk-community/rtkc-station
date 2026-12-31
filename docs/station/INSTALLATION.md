@@ -207,6 +207,26 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation vers trois casters ;
 un Raspberry Pi de 1 Go suffit.
 
+### Vérifier le site avant de partir
+
+Sur l’accueil de Vigie, lancez **Bilan avant de quitter le site**. Laissez la page ouverte
+deux minutes avec un mobile local connecté. Les lectures habituelles de Vigie suffisent.
+Le bilan ne relance aucune liaison et ne change aucun réglage. Vous pouvez exporter un
+relevé JSON daté pendant ou après la mesure. L’export utilise les numéros des chaînes
+et des sorties dans l’ordre affiché. Il exclut leurs noms, les adresses et les coordonnées.
+
+- **Observé localement** indique de nouvelles observations GNSS. Sur une sortie RTCM,
+  les octets doivent progresser et la Station doit avoir écrit des observations récentes.
+  La position 1005 ou 1006 en entrée est distincte de celle transmise sur chaque sortie NTRIP.
+- **Confirmé à distance** indique que le Hub associé à la chaîne a répondu avec une source
+  connectée, des époques et une trame récente. Le délai maximal est de 30 secondes.
+  Après une coupure, la même trame ne suffit plus. L’âge de la dernière trame connue reste visible.
+- **Non vérifié** indique que le dernier relevé ne suffit pas. Regardez aussi le nombre de
+  relevés positifs depuis le début. Un fichier RINEX qui attend sa prochaine écriture peut
+  rester non vérifié. Contrôlez les fichiers clos dans **Enregistrements**.
+
+La réception du mobile et la précision de la position restent à vérifier sur place.
+
 ## 2. Remplacer RTKBase
 
 **Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Une Station neuve
@@ -347,6 +367,37 @@ elles sont rangées sous `heure-inconnue-….rtcm3`, sans fichier RINEX. C'est a
 empêché de les ranger : libérer de la place avant de redémarrer la machine. L'attente prend au plus
 512 Mio par sortie RINEX, tous démarrages compris : au-delà, les fichiers des démarrages précédents sont effacés,
 le plus ancien d'abord, puis les mesures suivantes ne sont plus gardées.
+
+**Prévoir la place avant de quitter le chantier.** Dans **Enregistrements › Capacité jusqu’à la fin du chantier**,
+choisissez la date de fin puis **Calculer**. La date correspond à minuit UTC au début du jour choisi. Pour enregistrer
+jusqu’au soir du 4 janvier, choisissez le 5 janvier. À partir du 1er janvier à midi, la prévision compte quatre jours.
+Le calcul fonctionne sans connexion au Hub et prend toutes les chaînes en compte, même dans l’onglet d’un seul récepteur.
+
+- Les dossiers du même système de fichiers partagent la même place. Le numéro du volume vaut pour ce relevé.
+  Les partitions qui ont chacune leur espace libre font l’objet de calculs séparés.
+- Vigie soustrait une fois la réserve du volume et la place déjà engagée pour terminer les fichiers RINEX.
+  Elle additionne ensuite les écritures prévues de chaque sortie active. Le rythme de chaque sortie est la
+  moyenne de ses journées enregistrées parmi les sept derniers jours UTC terminés. Les interruptions pendant
+  ces journées peuvent réduire la moyenne. Les journaux locaux de Vigie comptent sur le volume système
+  d’après les octets datés de la même période, limitée à l’historique disponible.
+- Chacun des cinq journaux est créé au premier événement de sa catégorie. Si certains manquent, Vigie
+  indique combien ont été lus et additionne uniquement leurs écritures. Un journal effacé ne se distingue
+  pas d’un journal jamais créé. La prévision risque donc de sous-estimer les écritures dans ce cas.
+  Sans aucun événement antérieur au jour en cours, ou si un journal existant est illisible, la marge
+  du volume des journaux reste inconnue.
+- Avec 9 Go après réserve et 2 Go de RTCM plus 1 Go de RINEX par jour, il manque 3 Go pour quatre jours,
+  avant d’ajouter les journaux. Les fichiers sans confirmation du dépôt occupent déjà de la place.
+  La quantité sans confirmation porte sur les sept jours terminés et le jour en cours. Les fichiers plus anciens
+  restent compris dans l’espace occupé. Le calcul ne promet aucun gain après un transfert ou une purge.
+- Si un volume ou sa réserve restent inconnus, vérifiez les montages et relancez le calcul. Un historique
+  insuffisant empêche de donner une marge pour le volume concerné. Si le journal d’envoi est incomplet, la
+  quantité en attente reste inconnue. Le calcul ne modifie aucun réglage et ne supprime aucun fichier.
+
+La prévision est datée. Recalculez-la après un changement de support ou de réglage. Elle ne tient pas compte des
+futures écritures des autres logiciels. L’option `GET /api/records?campaign=1` limite le relevé des fichiers aux
+huit dates utiles et ajoute les mesures des volumes et les totaux des journaux. La lecture ordinaire de
+`/api/records` reste inchangée. Si les limites de lecture de la Station sont atteintes même sur cette période,
+Vigie signale la liste incomplète et ne donne pas de prévision.
 
 **Carte presque pleine.** Les jours plus vieux que la durée de conservation sont effacés chaque jour. Si le disque
 des enregistrements se remplit quand même, **Système › Disques et données › Quand la carte est presque pleine**
@@ -533,3 +584,11 @@ publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`
 
 Les notes qui suivent la migration d'une installation particulière décrivent un réseau, pas le
 logiciel : elles restent dans le dépôt du hub, dossier `docs/station/`.
+
+## Page Disponibilité : comptage des coupures
+
+Le tableau « Coupures mesurées par récepteur » compte par jour UTC. Les interruptions entre deux
+périodes de mesure d’un même jour sont comprises. Une coupure qui se prolonge après minuit UTC peut
+compter sur les deux jours ; quand les deux parties sont gardées, la liste les réunit. La coupure en
+cours n’est ajoutée qu’à sa fin. Les journaux écrits par une version ancienne peuvent compter moins
+de coupures qu’il n’y en a eu.

@@ -304,13 +304,17 @@ typedef struct {
     const char *gga; /* dernière phrase GGA du rover, nullptr : aucune */
     size_t gga_n;
     int64_t gga_ms;
+    bool wrote_obs; /* au moins une observation écrite sur cette connexion */
+    uint64_t obs_age_ms;
     bool has_base;
     double base_lat, base_lon;
 } st_vigie_rover_in;
 /* `GET /api/vigie/rovers`, une ligne : `chain`, `mountpoint`, `id` (masqué : hachage de l'adresse
  * avec `salt`, jamais l'adresse), `since_ms`, `solution` (none, single, dgnss, fixed, float, other ;
  * null sans GGA lisible), `quality`, `dist_km` (à 0,1 km, null sans position du rover ou de la
- * base), `gga_age_s`. Aucune position n'est rendue ni gardée. */
+ * base), `gga_age_s`, `differential_age_s` (champ 13, sinon null),
+ * `observation_age_ms` (dernière écriture d’observation sur la connexion, sinon null).
+ * Aucune position n'est rendue ni gardée. */
 [[nodiscard]] sj *st_vigie_rover(const st_vigie_rover_in *r, uint64_t salt, int64_t now_ms);
 
 /* Historique de la référence (position déclarée de chaque chaîne) : `references.jsonl` du dossier
@@ -388,5 +392,7 @@ extern const char *const ST_VIGIE_JOURNAUX[ST_VIGIE_JOURNAUX_N];
 /* Réécriture d'un morceau de journal en mémoire (pour l'essai et le fuzz) : garde les lignes dont
  * `at_utc` ≥ cutoff_ms ou illisible ; rend la longueur gardée dans `out` (même tampon possible). */
 size_t st_vigie_journal_filter(const char *in, size_t n, int64_t cutoff_ms, char *out, size_t *removed);
+/* GET /api/records?campaign=1 : complète une liste fraîche dans le fil disque, sans écrire. */
+[[nodiscard]] bool st_vigie_campagne(sj *liste, st_place *place, const char *dir, int64_t now_ms);
 
 #endif

@@ -122,7 +122,79 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     eq(await subs.count(), 1 + chs.length, 'sous-onglets : « Tous » et un par récepteur');
     for (let k = 0; k < chs.length; k++) eq(await subs.nth(k + 1).getAttribute('href'), 'enregistrements-r' + (k + 1) + '.html', `sous-onglet du récepteur ${k + 1}`);
 
+    ok(await fr.locator('main').evaluate(el => {
+      const repere = [...el.childNodes].find(n => n.nodeType === Node.COMMENT_NODE && n.data.trim() === 'vigie:ajouts');
+      return !!repere && !!(repere.compareDocumentPosition(el.querySelector('#enr-campagne')) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }), 'la prévision de campagne se place après la maquette Vigie');
     let rec = await lire('/api/records');
+    const mesure = await lire('/api/records?campaign=1');
+    ok(!rec.campaign && mesure.campaign && mesure.campaign.storage && mesure.campaign.storage.reserve > 0 &&
+      mesure.recordings.length >= 2 && mesure.recordings.every(s => s.storage && s.storage.active &&
+        s.storage.volume === mesure.campaign.storage.volume && s.storage.free > 0),
+    'campagne : la vraie Station rattache les deux sorties et les journaux au même volume, sur demande');
+
+    // Capacités reproductibles et date de la Station distincte du navigateur.
+    const go = 1e9;
+    const volume = (id) => ({ volume: id, system: id === 1, free: 10 * go, reserve: go, committed: 0, active: true, push: false });
+    const brut = { pipeline: 'toit', index: 0, kind: 'rtcm', storage: volume(1),
+      days: [{ day: '20271231', size: 2 * go }, { day: '20280101', size: 8 * go }] };
+    const rinex = { pipeline: 'mat', index: 1, kind: 'rinex', storage: { ...volume(1), push: true },
+      days: [{ day: '20271231', size: go, files: [{ name: 'en-attente.rnx', size: go }] }] };
+    const campagne = { campaign: { now_ms: Date.UTC(2028, 0, 1, 12), storage: volume(1), logs: { bytes: 0, days: 7, available: 3, total: 5 } },
+      recordings: [brut, rinex], partial: false };
+    const depotCampagne = { outputs: [{ pipeline: 'mat', index: 1, push: true, report: { recent: [] } }] };
+    await pr.route('**/api/records?campaign=1', r => r.fulfill({ json: campagne }));
+    await pr.route('**/api/records/push?*', r => r.fulfill({ json: depotCampagne }));
+    const prevoir = async (fin = '2028-01-05') => {
+      await fr.locator('#enr-fin').fill(fin);
+      await fr.locator('[data-campagne]').click();
+      await fr.locator('[data-prevision] > *').first().waitFor({ timeout: 5000 });
+      return fr.locator('[data-prevision]').innerText();
+    };
+    ok((await prevoir('2028-01-01')).includes('Choisissez une date'), 'campagne : fin passée sur la Station');
+    ok((await prevoir('2028-01-02')).includes('Fin le 2 janvier 2028 · 1 jour prévu'),
+      'campagne : confirmation de la date UTC en toutes lettres et journée entamée comptée en entier');
+    const deficit = await prevoir();
+    ok(/Journaux disponibles\s+3\/5/.test(deficit) && deficit.includes('journal absent'), 'campagne : les journaux absents sont signalés');
+    ok(deficit.includes('Il manque · 3,0 Go') && /Sans confirmation du dépôt\s+1,0 Go/.test(deficit),
+      'campagne : quatre jours à 2 + 1 Go, 9 Go après réserve, le fichier en attente ne compte pas deux fois');
+    depotCampagne.outputs[0].journal = 'unreadable';
+    const inconnu = await prevoir();
+    ok(inconnu.includes('État des transferts incomplet') && inconnu.includes('Il manque · 3,0 Go'),
+      'campagne : le journal de transfert illisible ne libère aucune place');
+    delete depotCampagne.outputs[0].journal;
+    brut.storage.active = false;
+    ok((await prevoir()).includes('Marge prévue · 5,0 Go'), 'campagne : arrêt de la sortie RTCM');
+    brut.storage.active = true;
+    rinex.storage.volume = 2;
+    rinex.storage.system = false;
+    const deuxVolumes = await prevoir();
+    ok(deuxVolumes.includes('Marge prévue · 1,0 Go') && deuxVolumes.includes('Marge prévue · 5,0 Go'),
+      'campagne : une marge distincte sur chaque volume');
+    campagne.campaign.logs.bytes = 7 * go;
+    rinex.storage.committed = go;
+    const charges = await prevoir();
+    ok(charges.includes('Il manque · 3,0 Go') && charges.includes('Marge prévue · 4,0 Go'),
+      'campagne : journaux sur le volume système et place réservée pour terminer le RINEX');
+    await pr.setViewportSize({ width: 360, height: 800 });
+    ok(await pr.evaluate(() => document.documentElement.scrollWidth <= 360), 'campagne : deux volumes lisibles sur téléphone');
+    await pr.setViewportSize({ width: 1440, height: 900 });
+    campagne.campaign.logs = null;
+    const sansLogs = await prevoir();
+    ok(sansLogs.includes('Historique insuffisant pour Journaux de la Station') && sansLogs.includes('Marge prévue · 4,0 Go'),
+      'campagne : les journaux absents laissent le second volume mesurable');
+    rinex.days = [];
+    ok((await prevoir()).includes('Historique insuffisant pour RINEX'), 'campagne : historique absent');
+    campagne.partial = true;
+    ok((await prevoir()).includes('Liste des fichiers incomplète'), 'campagne : historique tronqué');
+    campagne.partial = false;
+    rinex.storage.reserve = null;
+    ok((await prevoir()).includes('réserve n’a pas pu être mesurée'), 'campagne : réserve inconnue');
+    rinex.storage = null;
+    const absent = await prevoir();
+    ok(absent.includes('table de montages') && !absent.includes('Marge prévue'), 'campagne : volume inconnu sans verdict partiel');
+    await pr.unroute('**/api/records?campaign=1');
+    await pr.unroute('**/api/records/push?*');
     const ids = chs.map((c) => c.id);
     const auj = jourUtc(Date.now());
     const fichiersDe = (r, filtre) => r.recordings.filter((s) => ids.includes(s.pipeline) && (!filtre || filtre(s)))
@@ -394,6 +466,7 @@ const RINEX = path.join(__dirname, '..', 'oracle', 'crates', 'gnss-engine', 'tes
     await fr.locator('[data-act=en]').first().click();
     await en.locator('main h1').waitFor();
     eq((await en.locator('main h1').innerText()).trim(), 'Recordings', 'anglais : titre');
+    ok((await en.locator('#enr-campagne').innerText()).includes('Campaign end'), 'anglais : prévision de stockage');
     ok((await en.locator('main').innerText()).includes('Files'), 'anglais : tableau des fichiers');
     ok((await en.locator('#aide-depot').innerText()).includes('sudo -u rtkc -H rclone config'), 'anglais : réglage pour le compte du service');
     if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();

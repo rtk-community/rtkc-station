@@ -40,17 +40,17 @@
   var T = {
     fr: {
       titre: "Liaisons", intro: "Le chemin des corrections, de l'antenne jusqu'aux rovers, et l'état de chaque étape.",
-      relancer: "Relancer la liaison au hub", chemin: "Chemin des corrections", toutVa: "tout fonctionne", rien: "Rien de réglé",
+      relancer: "Relancer la liaison au hub", chemin: "Chemin des corrections", toutVa: "Aucune anomalie signalée", sansSortie: "Aucune sortie de diffusion", externe: "Nombre inconnu ici", rien: "Rien de réglé",
       aVoir: function (n) { return n + " étape" + (n > 1 ? "s" : "") + " à vérifier"; },
       antennes: "Antennes", rx: function (n) { return n + " récepteur" + (n > 1 ? "s" : ""); },
       boitier: "Ce boîtier", hub: "Hub", aucunHub: "aucun hub", relie: "relié", injoignable: "injoignable", attente: "en attente",
-      casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
+      casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", locaux: "Clients locaux", connectes: function (n) { return n + " connecté" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
-      cols: ["Récepteur", "Caster", "Point de montage", "Dernière écriture", "Rovers", "État"],
-      jamais: "Jamais envoyé", fileDepuis: "En attente ",
-      precisionAge: "Temps depuis la dernière observation RTCM écrite par la Station, depuis son démarrage. Sur un serveur, il suffit d’une écriture vers un client. Ce délai ne confirme pas la réception par le caster ou le rover.",
+      cols: ["Récepteur", "Destination", "Point de montage", "Dernière écriture RTCM", "Clients locaux", "État"],
+      jamais: "Jamais écrit", aucunClient: "Aucun client", observation: "Observation", horsRtcm: "Format RINEX", fileDepuis: "En attente ",
+      precisionAge: "Âge de la dernière trame RTCM entièrement écrite par la Station depuis son démarrage. L’âge de la dernière observation apparaît séparément. Pour un serveur, cette mesure porte sur le dernier client servi. La réception par la destination reste à vérifier.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
-      etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
+      etats: { connected: ["ok", "Connecté"], listening: ["ok", "En écoute"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
         refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"],
         waiting_data: ["warn", "Attend le récepteur"], retry: ["warn", "Nouvel essai"], auth_refused: ["err", "Mot de passe refusé"], not_found: ["err", "Point de montage inconnu"] },
       // sortie reliée mais destination trop lente (`freshness` de /api/status, propre au C)
@@ -60,11 +60,11 @@
           " s) ; trames écartées car trop vieilles : " + (f.stale_frames || 0) + " ; coupures pour retard : " + (f.late_cuts || 0) + ".";
       },
       roversT: "Rovers connectés", affiches: function (n) { return n + " affiché" + (n > 1 ? "s" : ""); },
-      roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis"],
+      roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis", "Diagnostic du témoin"],
       sol: { fixed: ["ok", "fixe RTK"], float: ["warn", "flottant"], dgnss: ["warn", "DGNSS"], single: ["warn", "autonome"], none: ["mut", "sans position"], other: ["mut", "autre"] },
       solInconnue: "inconnue", distInconnue: "inconnue",
       masques: "Les noms des rovers sont masqués : la Station montre un identifiant tiré au hasard à son démarrage, jamais leur adresse ni leur position.",
-      exterieurs: function (n) { return "Rovers servis par " + (n > 1 ? "les " + n + " casters extérieurs" : "le caster extérieur") + " : non disponible ici, seul ce caster les connaît."; },
+      noteExterne: "Pour connaître les rovers connectés à un caster extérieur, consultez ce caster.",
       rtt: "Temps de réponse du hub", ms24: "ms, 24 heures", rttAria: "Temps de réponse du hub sur 24 heures",
       blocs: {
         rovers: { titre: "Rovers connectés", icone: "user", vide: "Les rovers servis apparaîtront ici au premier rover connecté.", fonction: "caster de la station", reglage: "Réglages › Récepteur 1",
@@ -122,17 +122,17 @@
     },
     en: {
       titre: "Links", intro: "The path of the corrections, from the antenna to the rovers, and the state of each step.",
-      relancer: "Restart the hub link", chemin: "Correction path", toutVa: "all working", rien: "Nothing configured",
+      relancer: "Restart the hub link", chemin: "Correction path", toutVa: "No issues reported", sansSortie: "No broadcast output", externe: "Count unknown here", rien: "Nothing configured",
       aVoir: function (n) { return n + " step" + (n > 1 ? "s" : "") + " to check"; },
       antennes: "Antennas", rx: function (n) { return n + " receiver" + (n > 1 ? "s" : ""); },
       boitier: "This box", hub: "Hub", aucunHub: "no hub", relie: "linked", injoignable: "unreachable", attente: "waiting",
-      casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
+      casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", locaux: "Local clients", connectes: function (n) { return n + " connected"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
-      cols: ["Receiver", "Caster", "Mountpoint", "Last write", "Rovers", "Status"],
-      jamais: "Never sent", fileDepuis: "Queued ",
-      precisionAge: "Time since the Station last wrote an RTCM observation during this run. For a server, a write to any client counts. This does not confirm receipt by the caster or rover.",
+      cols: ["Receiver", "Destination", "Mountpoint", "Last RTCM write", "Local clients", "Status"],
+      jamais: "Never written", aucunClient: "No client", observation: "Observation", horsRtcm: "RINEX format", fileDepuis: "Queued ",
+      precisionAge: "Age of the last complete RTCM frame written during this run. The last observation is shown separately. For a server, this measures the last client written to. Check reception at the destination separately.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
-      etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
+      etats: { connected: ["ok", "Connected"], listening: ["ok", "Listening"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
         refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"],
         waiting_data: ["warn", "Waiting for the receiver"], retry: ["warn", "Retrying"], auth_refused: ["err", "Password refused"], not_found: ["err", "Unknown mountpoint"] },
       // output linked but destination too slow (`freshness` of /api/status, C only)
@@ -142,11 +142,11 @@
           " s); frames dropped as too old: " + (f.stale_frames || 0) + "; disconnections for lateness: " + (f.late_cuts || 0) + ".";
       },
       roversT: "Connected rovers", affiches: function (n) { return n + " shown"; },
-      roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for"],
+      roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for", "Witness diagnostics"],
       sol: { fixed: ["ok", "RTK fixed"], float: ["warn", "float"], dgnss: ["warn", "DGNSS"], single: ["warn", "standalone"], none: ["mut", "no position"], other: ["mut", "other"] },
       solInconnue: "unknown", distInconnue: "unknown",
       masques: "Rover names are masked: the Station shows an identifier drawn at random at start-up, never their address or position.",
-      exterieurs: function (n) { return "Rovers served by " + (n > 1 ? "the " + n + " external casters" : "the external caster") + ": not available here, only that caster knows them."; },
+      noteExterne: "Check the external caster for its connected rovers.",
       rtt: "Hub response time", ms24: "ms, 24 hours", rttAria: "Hub response time over 24 hours",
       blocs: {
         rovers: { titre: "Connected rovers", icone: "user", vide: "The rovers served will appear here when the first rover connects.", fonction: "station caster", reglage: "Settings › Receiver 1",
@@ -220,13 +220,22 @@
       E.a(col, 40) + ";color:" + col + '">' + E.ico(icon, 26) + "</div>" + '<div style="font-weight:600;font-size:14.5px">' + esc(titre) + '</div><div style="font-family:' + MONO + ';font-size:12px;color:var(--mut)">' + esc(sous) + "</div></div>";
   }
 
+  function enRetard(x) {
+    return x.freshness && x.freshness.late && E.ACTIVES[x.state];
+  }
+
   function chemin(lg, chs, st, pg) {
     var t = T[lg], h = hubDe(st);
     var recoit = chs.filter(function (p) { var e = E.entreeActive(p); return e && e.state === "receiving"; }).length;
-    var diff = [], nClients = 0;
-    chs.forEach(function (p) { E.diffusions(p).forEach(function (x) { diff.push(x); nClients += x.kind === "ntrip_caster" || x.kind === "tcp_server" ? E.nb(x.clients) || 0 : 0; }); });
+    var diff = [];
+    chs.forEach(function (p) { diff = diff.concat(E.diffusions(p)); });
+    var retard = diff.some(enRetard);
+    // Seuls les serveurs locaux connaissent leur nombre de connexions.
+    var locaux = diff.filter(function (x) { return x.kind === "ntrip_caster" || x.kind === "tcp_server"; });
+    var externe = diff.some(function (x) { return x.kind === "ntrip"; });
+    var clients = locaux.length && locaux.every(function (x) { return E.nb(x.clients) !== null; }) ?
+      locaux.reduce(function (s, x) { return s + E.nb(x.clients); }, 0) : null;
     var act = diff.filter(function (x) { return E.ACTIVES[x.state]; }).length;
-    var rov = pg.rovers && Array.isArray(pg.rovers.rovers) ? pg.rovers.rovers.length : nClients;
     var mon = pg.monitor && pg.monitor.host ? pg.monitor.host.hostname : null;
     var rtt = pg.hubH && E.nb(pg.hubH.rtt_ms) !== null ? Math.round(pg.hubH.rtt_ms) : null;
     var et = [
@@ -234,14 +243,15 @@
       ["box", t.boitier, mon || "—", "ok"],
       ["hub", t.hub, !h ? t.aucunHub : h.state === "ok" ? (rtt !== null ? rtt + " ms" : t.relie) : h.state === "error" || h.state === "refused" ? t.injoignable : t.attente,
         !h ? "mut" : h.state === "ok" ? "ok" : h.state === "error" || h.state === "refused" ? "err" : "warn"],
-      ["cast", t.casters, t.sorties(diff.length), !diff.length ? "mut" : act === diff.length ? "ok" : act ? "warn" : "err"],
-      ["user", t.rovers, t.servis(rov), rov ? "ok" : "mut"]
+      ["cast", t.casters, retard ? t.enRetard : t.sorties(diff.length), !diff.length ? "mut" : !retard && act === diff.length ? "ok" : act ? "warn" : "err"],
+      ["user", locaux.length ? t.locaux : t.rovers, clients !== null ? t.connectes(clients) : !locaux.length && externe ? t.externe : "—", clients ? "ok" : "mut"]
     ];
     var n = et.filter(function (x) { return x[3] === "warn" || x[3] === "err"; }).length;
     var c = et.map(function (x, j) {
       return noeud(x[0], x[1], x[2], x[3]) + (j < et.length - 1 ? '<div class="trait-liaison" aria-hidden="true"></div>' : "");
     }).join("");
-    return E.card("hub", t.chemin, !chs.length ? t.rien : n ? t.aVoir(n) : t.toutVa, '<div class="chemin-liaisons">' + c + "</div>", "c12");
+    var note = externe ? '<p class="note-rtcm">' + esc(t.noteExterne) + "</p>" : "";
+    return E.card("hub", t.chemin, !chs.length ? t.rien : n ? t.aVoir(n) : diff.length ? t.toutVa : t.sansSortie, '<div class="chemin-liaisons">' + c + "</div>" + note, "c12");
   }
 
   // Sur téléphone chaque valeur reprend le titre de sa colonne. Les lecteurs
@@ -259,25 +269,40 @@
     if (x.state === "disabled" && (x.kind === "rinex" || x.kind === "file")) { return ["mut", lg === "fr" ? "Arrêté par vous" : "Stopped by you"]; }
     return T[lg].etats[x.state] || ["warn", String(x.state || "")];
   }
+  function ageEcriture(lg, ms) {
+    if (ms === null) { return T[lg].jamais; }
+    var n = E.nb(ms);
+    return n === null || n < 0 ? "—" : age(lg, n);
+  }
+  function ecritures(lg, mesure, x) {
+    var t = T[lg];
+    if (x.kind === "rinex") { return esc(t.horsRtcm); }
+    var dernier = mesure ? mesure.rtcm_age_ms : undefined;
+    var correction = mesure ? mesure.correction_age_ms : undefined;
+    // Rien d'écrit : une seule ligne. Un serveur sans client attend, ce n'est pas une panne.
+    if (dernier === null && (correction === null || correction === undefined)) {
+      var serveur = x.kind === "ntrip_caster" || x.kind === "tcp_server";
+      return '<span data-age-rtcm>' + esc(serveur && x.clients === 0 ? t.aucunClient : t.jamais) + "</span>";
+    }
+    var obs = correction !== undefined ? '<br><small data-age-observation>' + esc(t.observation + " · " + ageEcriture(lg, correction)) + "</small>" : "";
+    return '<span data-age-rtcm>' + esc(ageEcriture(lg, dernier)) + "</span>" + obs;
+  }
   function sorties(lg, chs, info, rtcm, o) {
     var t = T[lg], rows = [], act = 0;
     var ages = rtcm && rtcm.known && Array.isArray(rtcm.corrections) ? rtcm.corrections : [];
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x, index) {
-        var fr = x.freshness && x.freshness.late && E.ACTIVES[x.state] ? x.freshness : null;
+        var fr = enRetard(x) ? x.freshness : null;
         var etat = fr ? ["warn", t.enRetard] : etatSortie(lg, x);
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
-        var ms = mesure && E.nb(mesure.correction_age_ms);
-        var ecrit = mesure && mesure.correction_age_ms === null ? t.jamais :
-          ms != null && ms >= 0 ? age(lg, ms) : "—";
         var file = fr && E.nb(fr.pending_age_ms) !== null ?
           "<br><small>" + esc(t.fileDepuis + age(lg, fr.pending_age_ms)) + "</small>" : "";
-        var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
+        var cl = (x.kind === "ntrip_caster" || x.kind === "tcp_server") && E.nb(x.clients) !== null ? String(x.clients) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
-          esc(ecrit), esc(cl), E.chipc(etat[0], etat[1]) + file
+          ecritures(lg, mesure, x), esc(cl), E.chipc(etat[0], etat[1]) + file
         ], [1, 2, 3, 4]));
       });
     });
@@ -286,30 +311,50 @@
       '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>", "c7 tableau-liaisons");
   }
 
+  // L'écriture est propre à cette connexion. Le retour GGA peut venir d'un
+  // rover qui utilise une autre source de corrections, ou ne rien préciser.
+  function temoin(lg, p, x) {
+    var fr = lg === "fr", e = E.entreeActive(p);
+    var obs = E.nb(x.observation_age_ms), gga = E.nb(x.gga_age_s), diff = E.nb(x.differential_age_s);
+    var entree = !e ? (fr ? "entrée inconnue" : "input unknown") : e.state === "receiving" ?
+      (fr ? "réception" : "receiving") : (fr ? "vérifier l’entrée" : "check input");
+    var ecriture = obs !== null && obs >= 0 ? (fr ? "Observation écrite · " : "Observation written · ") + age(lg, obs) :
+      x.observation_age_ms === null ? (fr ? "Aucune observation écrite" : "No observation written") :
+        (fr ? "Écriture inconnue" : "Write unknown");
+    var retour = gga === null || gga < 0 ? (fr ? "Âge GGA inconnu" : "GGA age unknown") :
+      (gga > 30 ? (fr ? "GGA ancienne · " : "Old GGA · ") : "GGA · ") + age(lg, gga * 1000);
+    var declare = diff !== null && diff >= 0 ?
+      (fr ? "Âge différentiel déclaré · " : "Reported differential age · ") + Vigie.nombre(diff, lg, 1) + " s" :
+      (fr ? "Âge différentiel non déclaré" : "Differential age not reported");
+    return [p.id + " · " + entree, ecriture, retour, declare].map(function (v) { return esc(v); }).join("<br>");
+  }
+
   function rovers(lg, chs, pg, o) {
     var t = T[lg], r = pg.rovers;
-    var ext = 0;
-    chs.forEach(function (p) { ext += (Array.isArray(p.outputs) ? p.outputs : []).filter(function (x) { return x.kind === "ntrip"; }).length; });
-    var note = function () {
-      return '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.masques + (ext ? " " + t.exterieurs(ext) : "")) + "</p>";
-    };
     if (!chs.length) return bloc(lg, "rovers", "vide", "c5", o);
     if (!r || !Array.isArray(r.rovers) || r.known === false) { return bloc(lg, "rovers", "inconnu", "c5", o); }
     if (!r.local_casters) { return bloc(lg, "rovers", "coupe", "c5", o, "reglages.html"); }
-    var ids = chs.map(function (p) { return p.id; });
-    var liste = r.rovers.filter(function (x) { return ids.indexOf(x.chain) >= 0; });
+    var chaines = new Map(chs.map(function (p) { return [p.id, p]; }));
+    var liste = r.rovers.filter(function (x) { return chaines.has(x.chain); });
     if (!liste.length) { return bloc(lg, "rovers", "vide", "c5", o); }
     var now = Date.now();
     var rows = liste.map(function (x) {
       var s = x.solution && t.sol[x.solution] ? t.sol[x.solution] : null;
+      var ancienne = E.nb(x.gga_age_s) === null || x.gga_age_s < 0 || x.gga_age_s > 30;
       return ligne(t.roversCols, [
         esc("Rover " + String(x.id || "").toUpperCase()), esc(x.mountpoint || "—"),
         esc(E.nb(x.dist_km) !== null ? Vigie.nombre(x.dist_km, lg, 1) + " km" : t.distInconnue),
-        s ? E.chipc(s[0], s[1]) : E.chipc("mut", t.solInconnue),
-        esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—")
+        s ? E.chipc(ancienne ? "mut" : s[0], s[1]) : E.chipc("mut", t.solInconnue),
+        esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—"),
+        temoin(lg, chaines.get(x.chain), x)
       ], [0, 1, 2, 4]);
     });
-    return E.card("user", t.roversT, t.affiches(liste.length), E.tbl(t.roversCols, rows, 520) + note(), "c5 tableau-liaisons");
+    var aide = lg === "fr" ?
+      "Repérez le rover témoin par son identifiant et son montage. Vérifiez que les âges de l’écriture et de la GGA restent faibles au fil des relevés. Après 30 s sans GGA, la solution est ancienne. Le champ 13 indique l’âge différentiel lors de cette GGA. Seul le rover peut confirmer la source utilisée." :
+      "Find the witness by ID and mountpoint. Check that the write and GGA ages stay low across samples. After 30 s without GGA the solution is old. Field 13 gives the differential age at that GGA. Only the rover can confirm the source used.";
+    return E.card("user", t.roversT, t.affiches(liste.length), '<p class="note-rtcm">' + esc(aide) + "</p>" +
+      E.tbl(t.roversCols, rows, 760) +
+       '<p style="margin:12px 0 0;font-size:12.5px;color:var(--mut)">' + esc(t.masques) + "</p>", "c5 tableau-liaisons temoins");
   }
 
   function reponse(lg, st, pg, o) {
@@ -398,19 +443,109 @@
     return E.card("list", t.echanges, "", '<details data-echanges' + (echOuvert ? " open" : "") + '><summary style="cursor:pointer;min-height:32px;font-size:14px">' + esc(t.echangesResume) + "</summary>" + corps + "</details>", "c12 tableau-liaisons");
   }
 
+  // Instantané volontaire, par type et par destination NTRIP. Aucun hôte,
+  // identifiant local, secret, nom de récepteur ou emplacement dans le relevé.
+  function trajets(chs, st, pg) {
+    var rtcm = pg.rtcm, chemins = [];
+    if (!rtcm || !rtcm.known || !Array.isArray(rtcm.outputs) || !Number.isSafeInteger(st.now_ms) || st.now_ms <= 0 || st.now_ms > 8640000000000000 - 5000) { return chemins; }
+    rtcm.outputs.forEach(function (s) {
+      if (!s || !Number.isInteger(s.index) || s.index < 0 || !Array.isArray(s.types) ||
+          typeof s.mountpoint !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(s.mountpoint)) { return; }
+      var k = chs.findIndex(function (p) { return p.id === s.chain; }), p = chs[k];
+      var sortie = p && Array.isArray(p.outputs) && p.outputs[s.index];
+      if (!sortie || sortie.kind !== "ntrip" || (sortie.mountpoint || pointMontage(sortie)) !== s.mountpoint) { return; }
+      var e = E.entreeActive(p);
+      var types = s.types.filter(function (x) { return x && Number.isInteger(x.type) && x.type > 0 && x.type < 4096; });
+      if (types.length) { chemins.push({ rx: k + 1, index: s.index, mp: s.mountpoint, entree: e && e.last_frame_ms,
+        produits: p.types || {}, types: types, at: st.now_ms }); }
+    });
+    return chemins;
+  }
+
+  function releve(chemin, x) {
+    function date(v) { return Number.isSafeInteger(v) && v > 0 && v <= chemin.at + 5000 ? v : null; }
+    var produit = chemin.produits[x.type], ecrit = x.sent > 0 ? date(x.last_ms) : null;
+    var etat = ["excluded", "pending", "not_produced", "sent"].includes(x.state) ? x.state : "unavailable";
+    if (etat === "sent" && !ecrit) { etat = "unavailable"; }
+    return { format: "rtkc-path-1", mountpoint: chemin.mp, at_ms: chemin.at, type: x.type,
+      input_ms: date(chemin.entree), produced_ms: produit && produit.count > 0 ? date(produit.last_ms) : null,
+      written_ms: ecrit, state: etat, reason: ["drop", "keep", "pipeline", "osnma"].includes(x.reason) ? x.reason : null };
+  }
+
+  function comparer(chemins, lg, bouton) {
+    var fr = lg === "fr", volet = document.createElement("dialog");
+    volet.style.cssText = "width:min(92vw,540px);max-height:88vh;overflow:auto;background:var(--p);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px";
+    function ajouter(tag, texte) {
+      var e = document.createElement(tag);
+      e.textContent = texte || "";
+      volet.appendChild(e);
+      return e;
+    }
+    function choix(titre) {
+      var e = ajouter("label", titre), select = document.createElement("select");
+      select.style.cssText = "display:block;width:100%;margin:5px 0 12px;min-height:44px";
+      e.appendChild(select);
+      return select;
+    }
+    var titre = fr ? "Comparer avec le Hub" : "Compare with Hub";
+    volet.setAttribute("aria-label", titre);
+    ajouter("h2", titre);
+    ajouter("p", fr ? "Choisissez la sortie reliée à ce Hub. Copiez le relevé dans la fiche de la base, sous Chronologie. Il reste valable deux minutes." :
+      "Choose the output connected to this Hub. Copy the snapshot to Timeline on the base page. It is valid for two minutes.");
+    var sortie = choix("Destination"), type = choix(fr ? "Message RTCM" : "RTCM message");
+    chemins.forEach(function (c) {
+      sortie.add(new Option(c.mp + " · R" + c.rx + (fr ? " · sortie " : " · output ") + (c.index + 1)));
+    });
+    var resume = ajouter("p"), code = ajouter("textarea");
+    code.readOnly = true;
+    code.setAttribute("aria-label", fr ? "Relevé à copier" : "Snapshot to copy");
+    code.style.cssText = "display:block;box-sizing:border-box;width:100%;min-height:7em;margin-bottom:12px";
+    function afficher() {
+      var c = chemins[sortie.selectedIndex], r = releve(c, c.types[type.selectedIndex]);
+      function iso(ms) { return ms ? new Date(ms).toISOString() : "—"; }
+      resume.textContent = (fr ? "Produit · " : "Produced · ") + iso(r.produced_ms) +
+        (fr ? " / Écrit · " : " / Written · ") + iso(r.written_ms);
+      code.value = JSON.stringify(r);
+    }
+    function changer() {
+      type.replaceChildren();
+      var liste = chemins[sortie.selectedIndex].types;
+      liste.forEach(function (x) { type.add(new Option(String(x.type))); });
+      type.selectedIndex = Math.max(0, liste.findIndex(function (x) { return x.produced && x.sent > 0; }));
+      afficher();
+    }
+    sortie.onchange = changer;
+    type.onchange = afficher;
+    changer();
+    var selection = ajouter("button", fr ? "Sélectionner le relevé" : "Select snapshot");
+    var fermer = ajouter("button", fr ? "Fermer" : "Close");
+    [selection, fermer].forEach(function (b) { b.type = "button"; b.className = "btn ghost"; b.style.minHeight = "44px"; });
+    selection.onclick = function () { code.focus(); code.select(); };
+    fermer.onclick = function () { volet.close(); };
+    volet.onclose = function () {
+      volet.remove();
+      var retour = bouton.isConnected ? bouton : document.querySelector("main [data-trajet-hub]");
+      if (retour) { retour.focus(); }
+    };
+    document.body.appendChild(volet);
+    volet.showModal();
+  }
+
   function ajouts(lg, chs, info, st, pg) {
     var t = T[lg], now = E.nb(st.now_ms) || Date.now(), o = [];
     var lignes = [];
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x) {
         var fr = x.freshness && typeof x.freshness === "object" ? x.freshness : null;
-        var etat = fr && fr.late && E.ACTIVES[x.state] ? ["warn", t.enRetard] : etatSortie(lg, x);
+        var etat = enRetard(x) ? ["warn", t.enRetard] : etatSortie(lg, x);
         var txt = (x.name ? x.name + " : " : "") + String(x.label || "") + " — " + etat[1] + (x.last_error ? ". " + x.last_error : "") + (fr ? "." + t.retard(fr) : "") +
           (E.nb(x.next_retry_ms) !== null && x.state !== "connected" ? t.nouvelEssai(Math.max(0, Math.round((x.next_retry_ms - now) / 1000))) : "");
         lignes.push(E.kvl((k + 1) + " · " + (t.kinds[x.kind] || x.kind), txt));
       });
     });
-    if (lignes.length) { o.push(E.card("cast", t.detailSorties, "", lignes.join(""), "c6")); }
+    var comparaison = trajets(chs, st, pg).length ?
+      E.btn(lg === "fr" ? "Comparer avec le Hub" : "Compare with Hub", "hub", "ghost", null, ' data-trajet-hub aria-haspopup="dialog"') : "";
+    if (lignes.length) { o.push(E.card("cast", t.detailSorties, "", lignes.join("") + comparaison, "c6")); }
     var h = hubDe(st);
     if (h) {
       var rl = pg.relance && Array.isArray(pg.relance.links) ? pg.relance.links[0] : null;
@@ -426,6 +561,20 @@
 
   // Position de la base (1005 ou 1006) sur une sortie : envoyée ou non, pourquoi, et quoi faire.
   // Le verdict vient de la Station (`base_position` de /api/vigie/rtcm) ; sans lui, rien n'est déduit.
+  function repriseSortie(lg, r) {
+    if (!r || (r.phase !== "startup" && r.phase !== "reconnect") || typeof r.pending !== "boolean" ||
+        E.nb(r.duration_ms) === null || r.duration_ms < 0) { return ""; }
+    var fr = lg === "fr", duree = age(lg, r.duration_ms);
+    var evenement = r.phase === "startup" ? (fr ? "le démarrage" : "startup") : (fr ? "la coupure" : "the disconnection");
+    var texte = r.pending ?
+      (fr ? "Première observation en attente depuis " : "Waiting for the first observation for ") + duree :
+      (fr ? "Première observation écrite " : "First observation written ") + duree +
+        (fr ? " après " : " after ") + evenement;
+    if (r.pending) { texte += (fr ? " · depuis " : " · since ") + evenement; }
+    var titre = r.phase === "startup" ? (fr ? "Démarrage" : "Startup") : (fr ? "Reprise" : "Recovery");
+    return '<div data-reprise-sortie="' + r.phase + '"><dt>' + titre + "</dt><dd>" + esc(texte) + "</dd></div>";
+  }
+
   var POSITION = {
     fr: {
       titre: "Position de la base", sep: " : ", oui: "envoyée", non: "non envoyée", attente: "en attente",
@@ -501,6 +650,25 @@
       (cible ? '<a class="lien-rtcm" href="' + cible + '">' + esc(r[3]) + "</a>" : "") + "</p>";
   }
 
+  function resumeFiltres(lg, types) {
+    var fr = lg === "fr", groupes = { drop: [], keep: [], pipeline: [], osnma: [] };
+    var libelles = fr ? {
+      drop: "Types explicitement exclus", keep: "Types hors de la sélection", pipeline: "Filtre de la chaîne", osnma: "Contrôle OSNMA"
+    } : {
+      drop: "Explicitly excluded types", keep: "Types outside the selection", pipeline: "Pipeline filter", osnma: "OSNMA check"
+    };
+    types.forEach(function (x) { if (x && Object.hasOwn(groupes, x.reason) && Number.isInteger(x.type)) { groupes[x.reason].push(x.type); } });
+    var lignes = Object.keys(groupes).filter(function (k) { return groupes[k].length; }).map(function (k) {
+      var valeurs = groupes[k];
+      var texte = valeurs.slice(0, 12).join(", ");
+      if (valeurs.length > 12) { texte += " (+" + (valeurs.length - 12) + ")"; }
+      return "<li>" + esc(libelles[k] + " · " + texte) + "</li>";
+    });
+    if (!lignes.length) { return ""; }
+    return '<div class="note-rtcm" data-filtres-rtcm><strong>' + esc(fr ? "Filtres et contrôles signalés" : "Reported filters and checks") +
+      "</strong><ul>" + lignes.join("") + "</ul></div>";
+  }
+
   function suiviRtcm(lg, d) {
     var fr = lg === "fr", bilan = d.page && d.page.rtcm;
     var titre = fr ? "Messages RTCM par sortie" : "RTCM messages by output";
@@ -513,18 +681,18 @@
     var causes = fr ? { keep: "absent de la sélection", drop: "exclusion explicite", pipeline: "filtre de la chaîne", osnma: "contrôle OSNMA" }
       : { keep: "outside selection", drop: "explicit exclusion", pipeline: "pipeline filter", osnma: "OSNMA check" };
     var cartes = Vigie.sortiesRtcm(d).map(function (s) {
-      var lignes = s.types.map(function (x) {
+      var lignes = [repriseSortie(lg, s.reprise)].concat(s.types.map(function (x) {
         var preuve = x.sent > 0 && x.last_ms > 0;
         var etat = x.state === "sent" && !preuve ? "unavailable" : x.state;
         var texte = (etats[etat] || etats.unavailable) + (causes[x.reason] ? " · " + causes[x.reason] : "");
         var dernier = preuve ? x.sent + " · " + E.date(x.last_ms, lg) + " " + E.heureSeconde(x.last_ms) : "—";
         return '<div data-type="' + esc(x.type) + '"><dt>' + esc(x.type) + '</dt><dd>' + esc(texte) +
           '</dd><dd class="m">' + esc(dernier) + "</dd></div>";
-      });
+      }));
       var lien = s.lien ? '<a class="lien-rtcm" href="' + s.lien + '">' + (fr ? "Messages RTCM" : "RTCM messages") + " · " + esc(s.titre) + "</a>" : "";
-      return E.card("cast", s.titre, debut, positionBase(lg, s) + '<p class="note-rtcm">' +
+      return E.card("cast", s.titre, debut, positionBase(lg, s) + resumeFiltres(lg, s.types) + lien + '<p class="note-rtcm">' +
         esc(fr ? "Trames écrites par la Station et dernière écriture complète vers le caster." : "Frames written by the Station and last complete write to the caster.") +
-        '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>" + lien, "c6", " data-rtcm");
+        '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>", "c6", " data-rtcm");
     });
     return cartes.join("");
   }
@@ -650,6 +818,15 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    var ouvrir = main.querySelector("[data-trajet-hub]");
+    if (ouvrir) {
+      ouvrir.disabled = Boolean(o.muet && o.muet());
+      ouvrir.onclick = function () {
+        if (o.muet && o.muet()) { return; }
+        var chemins = trajets(E.chaines(d, o), d.status || {}, d.page || {});
+        if (chemins.length) { comparer(chemins, o.langue(), ouvrir); }
+      };
+    }
     var b = main.querySelector("[data-relancer]");
     if (b) {
       b.addEventListener("click", function () {

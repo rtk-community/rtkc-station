@@ -70,6 +70,9 @@ async function verifierDebits(navig, base, fautes) {
     await p.waitForFunction(n => Vigie.rendus.faits > n, avant);
   }
   await verifier('24,0 / 8,0 / 16,0', 'dernier historique au chargement');
+  const clients = p.locator('main .kpi').nth(1);
+  eq(await clients.innerText(), '—', 'caster distant seul, nombre de clients inconnu ici');
+  ok((await p.locator('main').innerText()).includes('caster extérieur'), 'la portée du compteur est expliquée');
   a.bytes_sent += 5000;
   await lire();
   await verifier('12,0 / 8,0 / 4,0', 'deux relevés distincts');
@@ -102,6 +105,89 @@ async function verifierDebits(navig, base, fautes) {
   statut.uptime_s = 0;
   await lire();
   await verifier('— / — / —', 'redémarrage de la Station');
+  {
+  const local = { kind: 'ntrip_caster', state: 'listening', label: 'local', clients: 0 };
+  pipelines[0].outputs.push(local);
+  await lire();
+  eq(await clients.innerText(), '0', 'un serveur local sans client permet de mesurer zéro');
+  local.clients = 3;
+  pipelines[1].outputs.push({ kind: 'tcp_server', state: 'listening', clients: 2, label: 'TCP' });
+  await lire();
+  eq(await clients.innerText(), '5', 'clients locaux NTRIP et TCP');
+  const liaison = p.locator('main section.p.c4').nth(1);
+  ok((await liaison.innerText()).includes('caster extérieur'), 'la première sortie est distante, son compteur reste inconnu');
+  ok(!(await liaison.innerText()).includes('5 clients'), 'le total local n’est pas attribué à cette sortie');
+  delete local.clients;
+  await lire();
+  eq(await clients.innerText(), '—', 'un compteur local manquant rend le total inconnu');
+  const entete = p.locator('main section.p').first();
+  ok((await entete.innerText()).includes('non disponible') && (await entete.innerText()).includes('caster extérieur'), 'portée et mesure absente');
+  pipelines[1].mountpoint = 'PREMIER';
+  c.state = 'retry';
+  pipelines[1].outputs[1] = { kind: 'ntrip_caster', state: 'listening', label: 'local/SECOND', clients: 0, bytes_sent: 0 };
+  await lire();
+  const texte = await liaison.innerText();
+  ok(texte.includes('local/SECOND') && !texte.includes('PREMIER'), 'aucun montage hérité de la première sortie');
+  ok(!/rovers reçoivent leurs corrections|rovers are getting/.test(await entete.innerText()), 'une écoute ne fait pas dire que des rovers reçoivent');
+  }
+  {
+  // Le port ouvert et la réponse du Hub à une requête ne prouvent pas la présence d'observations.
+  const local = {kind:'ntrip_caster', state:'listening', clients:1, bytes_sent:0, label:'nom-secret'};
+  const flux = {kind:'ntrip', state:'connected', bytes_sent:0, label:'nom-secret'};
+  const fichier = {kind:'file', state:'writing', bytes_sent:0, label:'nom-secret'};
+  const rx = pipelines[0];
+  const serie = {kind:'serial', state:'connected', bytes_sent:0, label:'nom-secret'};
+  const rinex = {kind:'rinex', state:'writing', bytes_sent:0, label:'nom-secret'};
+  rx.outputs = [local, fichier, flux, serie, rinex];
+  rx.types = {1077:{count:0,last_ms:0}};
+  const hub = {pipeline:rx.id, url:'https://confidentiel.invalid', state:'ok', resources:{}};
+  statut.hubs = [hub];
+  const position = {sent:true, type:1005, age_ms:4000};
+  api['/api/vigie/rtcm'] = {known:true, corrections:rx.outputs.map((_,index)=>({chain:rx.id,index,correction_age_ms:100})),
+    outputs:[{chain:rx.id,index:2,base_position:position}]};
+  const vue = p.locator('main [data-installation]');
+  await lire();
+  await vue.locator('[data-bilan-debut]').click();
+  async function point(mesure, distant, attente) {
+    const ms = statut.now_ms + 5000, iso = new Date(ms - 1000).toISOString();
+    if (mesure) rx.types[1077] = {count:rx.types[1077].count + 1, last_ms:ms - 300};
+    if (distant) hub.resources.status = { fetched_ms:ms, stale_after_s:30, body:{
+      observed_at_utc:iso, source:{connected:true}, stream:{epochs:8,last_frame_at_utc:iso}, secret:'interdit' } };
+    rx.outputs.forEach(x => { x.bytes_sent += 200; });
+    await lire(attente);
+    return vue.locator('ul').first().innerText();
+  }
+  let txt = await point(false,false);
+  ok(!txt.includes('observé localement'), 'un port actif sans observations ne valide rien');
+  rx.types[1006] = {count:1,last_ms:statut.now_ms};
+  txt = await point(true,true);
+  ok(txt.includes('Série (sortie 4) · observé localement') && txt.includes('Fichier RINEX (sortie 5) · observé localement') &&
+    txt.includes('Position 1005/1006 en entrée · observé localement'), 'écriture série, RINEX et position locale 1006');
+  ok(txt.includes('Position 1005/1006 (sortie 3) · observé localement') && txt.includes('Hub · confirmé à distance'), 'position et confirmation par chaîne');
+  ok(!(await vue.locator('ul').last().innerText()).includes('confirmé à distance'), 'aucune confirmation héritée par la deuxième chaîne');
+  hub.state = 'error';
+  txt = await point(true,false);
+  ok(txt.includes('Caster local (sortie 1) · observé localement') && txt.includes('Fichier RTCM (sortie 2) · observé localement') &&
+    txt.includes('Hub · non vérifié · 6 s'), 'mobile local et fichier actifs pendant la coupure du Hub');
+  hub.state = 'ok';
+  hub.resources.status.fetched_ms += 10000;
+  txt = await point(true,false);
+  ok(txt.includes('Hub · non vérifié · 11 s'), 'relire le même bilan ne rétablit pas la confirmation');
+  txt = await point(true,true);
+  ok(txt.includes('Hub · confirmé à distance'), 'nouvelle observation confirmée');
+  hub.resources.status.body.source.connected = false;
+  await point(true,false);
+  hub.resources.status.body.source.connected = true;
+  txt = await point(true,false);
+  ok(txt.includes('Hub · non vérifié'), 'une trame non renouvelée après déconnexion reste ancienne');
+  await point(true,true);
+  const [dl] = await Promise.all([p.waitForEvent('download'),vue.locator('[data-bilan-export]').click()]);
+  ok(/dernier relevé : \d\d:\d\d/.test(await vue.innerText()) && !/\d{4}-\d\d-\d\dT/.test(await vue.innerText()), 'heure du relevé écrite comme dans la page');
+  const json = await require('node:fs/promises').readFile(await dl.path(),'utf8');
+  ok(JSON.parse(json).chaines[0].preuves.some(x=>x.type==='hub' && x.ok) && !/secret|confidentiel|interdit|essai0/.test(json), 'relevé daté sans nom, adresse ou corps de réponse');
+  txt = await point(false,false,120000);
+  ok(!txt.includes('observé localement') && (await vue.innerText()).includes('Terminé'), 'arrêt du bilan et absence de feu vert hérité');
+  }
   await p.close();
 }
 
@@ -167,8 +253,8 @@ async function verifierDebits(navig, base, fautes) {
     eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs qui diffusent');
     const sousKpi = await fr.locator('main section.p').first().locator('.c5 > div').nth(0).innerText();
     ok(sousKpi.includes('sur ' + chs.length) && sousKpi.includes('4 au maximum'), 'bandeau : « sur N », 4 au maximum');
-    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((z, o) => z + o.clients, 0), 0);
-    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : rovers servis (clients des sorties)');
+    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind === 'ntrip_caster' || o.kind === 'tcp_server').reduce((z, o) => z + o.clients, 0), 0);
+    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : clients des serveurs locaux');
     eq(await fr.locator('main [role=img][aria-label*="quart d\'heure"] > div').count(), 96, 'bandeau : 96 quarts d\'heure');
 
     // Cartes des récepteurs.

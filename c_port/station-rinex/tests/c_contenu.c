@@ -542,6 +542,13 @@ static void minuit_tampon(void)
     }
 }
 
+static bool pgm_deux(const char *texte)
+{
+    const char *pgm = texte ? strchr(texte, '\n') : nullptr;
+    return pgm && strchr(pgm + 1, '\n') && strcspn(pgm + 1, "\n") >= 79 &&
+           strncmp(pgm + 61, "PGM / RUN BY / DATE", 19) == 0;
+}
+
 /* Éphémérides GLONASS (1020) de part et d'autre de minuit dans un tampon journalier. */
 static void minuit_navigation(void)
 {
@@ -557,6 +564,7 @@ static void minuit_navigation(void)
     fclose(f);
     char *nav = nullptr;
     free(publie(ch, JOUR, ST_RINEX_DAILY, 1, nullptr, &nav, nullptr, 0));
+    C_CHECK(pgm_deux(nav), "navigation RINEX 4.02 : PGM en ligne 2");
     static const char *const D[] = {"\nR03 2026 10 31 23 45 00", "\nR03 2026 11 01 00 15 00",
                                     "\nR03 2026 11 01 23 45 00", "\nR03 2026 11 02 00 15 00"};
     size_t n = 0;
@@ -819,6 +827,49 @@ static void haut_debit(void)
     }
 }
 
+/* Exercices de conformité à partir d'un fichier d'observations réellement publié. */
+static void ordre_pgm(const char *t)
+{
+    bool correcte = pgm_deux(t);
+    C_CHECK(correcte, "observations RINEX 4.02 : PGM en ligne 2");
+    if (!correcte) return;
+    const char *pgm = strchr(t, '\n') + 1;
+    const char *suite = strchr(pgm, '\n') + 1;
+    const char *fin = strchr(suite, '\n');
+    C_CHECK(fin, "observations RINEX 4.02 : en-tête terminé");
+    if (!fin) return;
+    const char *apres = fin + 1;
+    size_t debut = (size_t)(pgm - t), longueur = (size_t)(suite - pgm), autre = (size_t)(apres - suite);
+
+    ge_ds texte = {0};
+    ge_ds_catn(&texte, t, debut);
+    ge_ds_catn(&texte, suite, autre);
+    ge_ds_catn(&texte, pgm, longueur);
+    ge_ds_cat(&texte, apres);
+    constats(nullptr, texte.s, texte.len, 1, 0, "la deuxième ligne doit être PGM", "contrôle : PGM déplacé");
+    ge_obs_report q = {0};
+    C_CHECK(ge_check_obs(texte.s, texte.len, &q) == GC_OK && q.n_findings == 1 && q.findings[0].line == 2,
+            "contrôle : diagnostic sur la ligne 2");
+    ge_obs_report_free(&q);
+    /* En 3.05, garder la tolérance d'ordre tout en demandant l'enregistrement de phase. */
+    memcpy(texte.s + 5, "3.05", 4);
+    constats(nullptr, texte.s, texte.len, 1, 0, "obligatoire absent : SYS / PHASE SHIFT",
+             "contrôle 3.05 : PGM déplacé, seul SYS / PHASE SHIFT manque");
+    ge_ds_free(&texte);
+
+    ge_ds_catn(&texte, t, (size_t)(suite - t));
+    ge_ds_catn(&texte, pgm, longueur);
+    ge_ds_cat(&texte, suite);
+    constats(nullptr, texte.s, texte.len, 0, 0, nullptr, "contrôle : historique PGM contigu");
+    ge_ds_free(&texte);
+
+    ge_ds_catn(&texte, t, (size_t)(apres - t));
+    ge_ds_catn(&texte, pgm, longueur);
+    ge_ds_cat(&texte, apres);
+    constats(nullptr, texte.s, texte.len, 1, 0, "PGM / RUN BY / DATE supplémentaires", "contrôle : historique PGM séparé");
+    ge_ds_free(&texte);
+}
+
 static void controle(void)
 {
     static const mesure M[] = {{.sys = 'G', .prn = 5}, {.sys = 'E', .prn = 7}};
@@ -831,6 +882,7 @@ static void controle(void)
     size_t n = t ? strlen(t) : 0;
     C_CHECK(!strcmp(nom, "TEST00FRA_R_20263050200_01H_30S_MO.rnx"), "contrôle : nom du fichier");
     constats(nom, t, n, 0, 0, nullptr, "contrôle : heure entière, rien à dire");
+    ordre_pgm(t);
     /* Coupé dans la première valeur de la dernière ligne (« E07  24… »), puis juste après elle, puis au
      * milieu de ses décimales. */
     size_t l = n - 1;

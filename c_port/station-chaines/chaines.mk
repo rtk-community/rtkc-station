@@ -5,6 +5,7 @@
 # dossier de compilation propre (SCBUILD, build-station16/chaines par défaut), oracle Rust séparé
 # (oracle-station-chaines, cible Cargo dans $(SCBUILD)/cargo).
 #   make station-chaines          bibliothèque, test_station_chaines, exécutables
+#   make essai-compteurs-caster   compte des clients du caster local, sans réseau
 #   make test-station-chaines     oracle -> corpus -> comparaison, puis le banc des chaînes et
 #                                 l'essai de la position de la base
 #   make essai-position-base      vraie Station C seule, en 2 min 20 : pourquoi la 1005 ou la 1006
@@ -75,6 +76,13 @@ $(SCTEST): $(SCTOBJS) $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 
 station-chaines: $(SCLIB) $(SCTEST) $(SRBIN) $(SRBINM)
 
+.PHONY: essai-compteurs-caster
+$(BUILD)/test_compteurs_caster: station-chaines/banc/compteurs_caster.c $(SCLIB) $(SRXLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SCLIBS) $(LDLIBS) -o $@
+
+essai-compteurs-caster: $(BUILD)/test_compteurs_caster
+	$(STRUN) $<
+
 oracle-station-chaines:
 	$(ST_RUST_GARDE)
 	cd oracle-station-chaines && CARGO_TARGET_DIR=$(SCORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
@@ -97,8 +105,10 @@ banc-station-chaines: station-rust-reseau jeux-station-chaines
 
 test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) essai-compteurs-caster
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) essai-routage-rtcm
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
@@ -156,6 +166,13 @@ essai-enregistrement-muet: station-chaines $(BUILD)/faux_recepteur $(BUILD)/disq
 	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/enregistrement_muet.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --muet $(BUILD)/disque_muet.so
+
+# 50 séries de 1 240 trames, trois filtres en mémoire. Aucun accès réseau.
+.PHONY: essai-routage-rtcm
+$(BUILD)/rejeu-sorties: station-chaines/banc/rejeu_sorties.c $(SCLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SCLIBS) $(LDLIBS) -o $@
+essai-routage-rtcm: $(BUILD)/rejeu-sorties
+	$(STRUN) $<
 
 # Contrôle sur tmpfs. Avec ST_CAPTURES_PLEIN=essai, vérifie aussi la page dans Chromium.
 .PHONY: essai-connexion-pleine

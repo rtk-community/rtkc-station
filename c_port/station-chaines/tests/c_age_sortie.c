@@ -9,10 +9,14 @@ static bool compare(st_shared *sh, bool debut)
     const sj *a = sj_get(v, "corrections");
     const sj *x = sj_get(sj_at(a, 0), "correction_age_ms");
     const sj *y = sj_get(sj_at(a, 1), "correction_age_ms");
-    int64_t t, u;
-    bool ok = sj_len(a) == 2 && x && y &&
-              (debut ? sj_is_null(x) && sj_is_null(y) :
-               sj_as_i64(x, &t) && t >= 0 && sj_as_i64(y, &u) && u >= t + 90);
+    const sj *f = sj_get(sj_at(a, 0), "rtcm_age_ms");
+    const sj *g = sj_get(sj_at(a, 1), "rtcm_age_ms");
+    int64_t t, u, v1, v2;
+    bool ok = sj_len(a) == 2 && x && y && f && g &&
+              (debut ? sj_is_null(x) && sj_is_null(y) && sj_is_null(f) && sj_is_null(g) :
+               sj_as_i64(x, &t) && t >= 0 && sj_as_i64(y, &u) && u >= t + 90 &&
+               sj_as_i64(f, &v1) && v1 >= 0 && t >= v1 + 90 &&
+               sj_as_i64(g, &v2) && v2 >= 0 && u >= v2 + 90);
     sj_free(v);
     return ok;
 }
@@ -41,6 +45,17 @@ static bool replay_age(struct event_base *base, st_shared *sh, peer *in, peer *a
             (i != 1 && (!read_bytes(base, b, got, n) || memcmp(f, got, n)))) return false;
     }
     for (int i = 0; i < 50; i++) pump(base);
+    /* Les écritures ont réellement quitté les files locales. La référence 1005
+     * et la 1097 écartée sur B ne comptent pas dans le journal des relèves. */
+    sj *liste = st_shared_releves(sh);
+    const sj *e = sj_at(liste, 0), *outs = sj_get(e, "outputs");
+    uint64_t active, x, y;
+    bool releve = sj_as_u64(sj_get(e, "to"), &active) && active == 1 && sj_len(sj_get(e, "inputs")) == 2 &&
+                  sj_len(outs) == 2 && sj_as_u64(sj_get(sj_at(outs, 0), "writes"), &x) && x == 2 &&
+                  sj_as_u64(sj_get(sj_at(outs, 1), "writes"), &y) && y == 1;
+    sj_free(liste);
+    if (releve) c_ok();
+    else c_fail("Relèves", "entrée active après les éphémérides, deux écritures sur A et une sur B");
     return debut && compare(sh, false);
 }
 
@@ -48,15 +63,18 @@ void c_age_sortie(void);
 void c_age_sortie(void)
 {
     char dir[] = "/tmp/c-age-XXXXXX", toml[768];
-    peer in = {-1, -1, 0}, a = {-1, -1, 0}, b = {-1, -1, 0};
+    peer in = {-1, -1, 0}, a = {-1, -1, 0}, b = {-1, -1, 0}, ephem = {-1, -1, 0}, secours = {-1, -1, 0};
     bool ok = false;
     st_mode_herite_set(false);
     if (!mkdtemp(dir) || !listen_local(&in) || !listen_local(&a) || !listen_local(&b)) goto end;
+    if (!listen_local(&ephem) || !listen_local(&secours)) goto end;
     snprintf(toml, sizeof toml, "[[pipeline]]\nid=\"base\"\n[[pipeline.input]]\n"
+             "kind=\"tcp\"\naddress=\"127.0.0.1:%u\"\nrole=\"ephemeris\"\n[[pipeline.input]]\n"
+             "kind=\"tcp\"\naddress=\"127.0.0.1:%u\"\n[[pipeline.input]]\n"
              "kind=\"tcp\"\naddress=\"127.0.0.1:%u\"\n[[pipeline.output]]\n"
              "kind=\"ntrip\"\nversion=1\nhost=\"127.0.0.1\"\nport=%u\nmountpoint=\"A\"\n"
              "[[pipeline.output]]\nkind=\"ntrip\"\nversion=1\nhost=\"127.0.0.1\"\n"
-             "port=%u\nmountpoint=\"B\"\ndrop_types=[1097]\n", in.port, a.port, b.port);
+             "port=%u\nmountpoint=\"B\"\ndrop_types=[1097]\n", ephem.port, in.port, secours.port, a.port, b.port);
     st_config cfg;
     if (!st_config_parse(toml, strlen(toml), &cfg)) goto end;
     struct event_base *base = event_base_new();
@@ -68,10 +86,12 @@ void c_age_sortie(void)
     st_config_free(&cfg);
 end:
     close_local(&in);
+    close_local(&ephem);
+    close_local(&secours);
     close_local(&a);
     close_local(&b);
     rmdir(dir);
     st_mode_herite_set(true);
     if (ok) c_ok();
-    else c_fail("Vigie", "aucun envoi, puis âges distincts malgré la 1005 et une première mesure de 60 s");
+    else c_fail("Vigie", "aucune écriture, puis âges des observations et des dernières trames distincts après la 1005");
 }

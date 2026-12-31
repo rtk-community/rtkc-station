@@ -409,6 +409,7 @@ async function messagesRtcm(nav, st) {
     { keep_types: [1005, 1077], drop_types: [1005] }
   ].map((filtre, index) => ({ ...filtre, kind: 'ntrip', host: 'caster.invalid', port: 2101,
     mountpoint: 'ESSAI' + (index + 1), index, version: 2 }));
+  Object.assign(sorties[2], { name: null, user: null, tls: false, antenna: 'declared' });
   set.pipelines[0].outputs = sorties;
   const envois = [];
   await pr.route('**/api/settings', r => r.fulfill({ json: set }));
@@ -435,6 +436,9 @@ async function messagesRtcm(nav, st) {
   eq(await form.locator('[data-f="keep_types"],[data-f="drop_types"]').count(), 0, 'RTCM : aucune liste à saisir');
   ok(await caseDe(4089).isChecked() && !(await caseDe(1005).isChecked()), 'RTCM : type inconnu gardé et 1005 exclue');
   ok(await pr.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'RTCM : pas de débordement à 390 px');
+  await sauver.click();
+  await form.getByText("Rien à enregistrer : aucun changement, la station n'est pas redémarrée.").waitFor();
+  eq(envois, [], 'RTCM : aucun envoi si les réglages de la destination sont inchangés');
   await form.locator('[data-f="name"]').fill('Essai');
   eq(await enregistrer(2), [sorties[2].keep_types, sorties[2].drop_types], 'RTCM : ordre et doublons inchangés si on renomme');
   ok((await b.locator('main .save [role=status]').innerText()).includes('ESSAI3 · R1'), 'RTCM : confirmation nommée');

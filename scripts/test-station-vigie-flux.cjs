@@ -126,13 +126,13 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       eq(await cel(0, k), util + ' / ' + p.sky.length, `Chiffres : satellites avec signal reçu du récepteur ${k + 1} (ciel de /api/status)`);
       const c = cpt.chains.find((x) => x.id === p.id);
       ok((await cel(5, k)).startsWith(fr(c.lost_24h)), `Chiffres : trames perdues 24 h du récepteur ${k + 1} = ${c.lost_24h} (/api/flux/compteurs, route ajoutée en C)`);
-      const rov = p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((s, o) => s + o.clients, 0);
-      eq(await cel(6, k), fr(rov), `Chiffres : rovers servis du récepteur ${k + 1} (clients des sorties)`);
+      const loc = p.outputs.filter((o) => (o.kind === 'ntrip_caster' || o.kind === 'tcp_server') && o.state !== 'disabled').reduce((s, o) => s + o.clients, 0);
+      eq(await cel(6, k), fr(loc), `Chiffres : clients locaux du récepteur ${k + 1} (casters et serveurs de la Station)`);
       const r = rep.chains.find((x) => x.id === p.id);
       ok(/ %$/.test(await cel(4, k)) && r && typeof r.availability_pct === 'number', `Chiffres : disponibilité 24 h du récepteur ${k + 1} (/api/flux/report)`);
     }
     const types = new Set(chs.flatMap((p) => Object.keys(p.types || {})));
-    eq(await F.locator('main section.p.c5 table tbody tr').count(), types.size, 'Messages RTCM envoyés : un type par ligne (types de /api/status)');
+    eq(await F.locator('main section.p.c5 table tbody tr').count(), types.size, 'Messages RTCM observés : un type par ligne (types de /api/status)');
     const sigVide = !j24.points.some((p) => chs.some((c) => c.id === p.chain));
     eq(await F.locator('main section.p.c12').first().locator('.vide').count(), sigVide ? 1 : 0, sigVide ? 'Signal moyen : « Rien encore enregistré » (pas encore de point de 5 min)' : 'Signal moyen : courbe dessinée');
     const mq = await marques();
@@ -176,6 +176,24 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     }
     ok(await F.locator('main [data-ajout=qualite] tbody tr').count() === chs.length, 'ajout : tableau « Qualité sur 24 heures » de l\'ancien écran, une ligne par récepteur');
 
+    // Fenêtre terminée avec un résultat local et (si présent) un second récepteur non évalué.
+    const qcUrl = '**/api/flux/report?hours=24';
+    const signal = {
+      last: { igs_ok: true, mp_rms_sys_m: { G: 0.299 }, mp_rms_m: { G1: 0.298 }, slips: 1,
+        slips_per_1000: 0.999, completeness: 0.9501 }
+    };
+    await pr.route(qcUrl, (r) => r.fulfill({ json: { ...repq, chains: repq.chains.map((c) => ({
+      ...c, signal: c.id === chs[0].id ? signal : { last: { igs_ok: null } }
+    })) } }));
+    await ouvrir('flux-qualite.html');
+    const indicateurs = F.locator('main section.p.c12').first();
+    await indicateurs.getByRole('link', { name: 'Guide IGS CORS, § 5.3', exact: true }).waitFor();
+    ok((await indicateurs.innerText()).includes('5°') && (await indicateurs.innerText()).includes('0,299'), 'Qualité : recommandation IGS à 5° et RMS local en mètres');
+    const seuils = indicateurs.getByRole('row', { name: /Seuils de la Station/ });
+    ok((await seuils.innerText()).includes('seuils respectés'), 'Qualité : résultat local par récepteur');
+    if (chs.length > 1) ok((await seuils.innerText()).includes('données insuffisantes'), 'Qualité : données insuffisantes distinctes');
+    await pr.unroute(qcUrl);
+
     // ---- Disponibilité (flux-dispo.html)
     await ouvrir('flux-dispo.html');
     eq(norm(await F.locator('main h1').innerText()), 'Disponibilité', 'Disponibilité : titre de la maquette');
@@ -190,7 +208,16 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       'Coupures : liste de /api/flux/coupures (route ajoutée en C)' + (nOut ? '' : ' : aucune sur cette Station d\'essai'));
     const nk = Number(norm(await F.locator('main .kpi').nth(1).innerText()).replace(/\s/g, ''));
     ok(nOut ? nk >= 1 && nk <= nOut : nk === 0, 'Coupures : nombre affiché (' + nk + ', coupures regroupées « Tous » quand elles touchent tous les récepteurs)');
+    // Les bandes attendent une minute de mesure (avant : ni bande ni « 0,0 % ») : la Station d'essai est
+    // trop récente, sa réponse est reprise avec dix minutes de mesure.
+    await pr.route('**/api/flux/report?*', async (r) => {
+      const j = await (await r.fetch()).json();
+      for (const c of j.chains) c.from_ms = c.to_ms - 600000;
+      await r.fulfill({ json: j });
+    });
+    await ouvrir('flux-dispo.html');
     ok(await F.locator('main [data-ajout=bandes] [role=img] > div').count() >= chs.length, 'ajout : bandes des dernières 24 heures de l\'ancien écran');
+    await pr.unroute('**/api/flux/report?*');
 
     // ---- Détail par récepteur (flux-detail.html)
     await ouvrir('flux-detail.html');
@@ -247,7 +274,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     coupe = false;
 
     // ---- Messages RTCM « inconnu » : compteur des messages (/api/flux/history) en erreur ; puis
-    // « Réessayer » (contre-épreuve : la liste revient, sans étiquette). Types envoyés attendus (10 s au plus).
+    // « Réessayer » (contre-épreuve : la liste revient, sans étiquette). Types observés attendus (10 s au plus).
     const avecTypes = async () => { const s2 = await lire('/api/status'); return chs.some((c) => Object.keys((s2.pipelines.find((p) => p.id === c.id) || {}).types || {}).length); };
     for (let i = 0; i < 20 && !(await avecTypes()); i++) await new Promise((r) => setTimeout(r, 500));
     ok(await avecTypes(), 'messages RTCM envoyés par les faux récepteurs (types dans /api/status)');
@@ -276,7 +303,7 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
     // ---- Station muette (récepteur déclaré, rien reçu) : chaque bloc dit « Vide », aucun chiffre inventé.
     if (a.muette) {
       const vides = [['flux.html', 'main section.p.c12 >> nth=0', 'Signal moyen'], ['flux.html', 'main section.p.c7', 'Chiffres du moment'],
-        ['flux.html', 'main section.p.c5', 'Messages RTCM envoyés'], ['flux-qualite.html', 'main section.p.c12 >> nth=0', 'Indicateurs de qualité'],
+        ['flux.html', 'main section.p.c5', 'Messages RTCM observés par récepteur'], ['flux-qualite.html', 'main section.p.c12 >> nth=0', 'Indicateurs de qualité'],
         ['flux-dispo.html', 'main section.p.c12 >> nth=0', '30 derniers jours'], ['flux-dispo.html', 'main section.p.c12 >> nth=1', 'Coupures'],
         ['flux-detail.html', 'main > .g >> nth=0 >> section.p >> nth=0', 'Détail par récepteur']];
       for (const [p, sel, nom] of vides) {
