@@ -48,6 +48,9 @@ int st_semver_cmp_precedence(const st_semver *a, const st_semver *b);
  * texte de l'erreur dans err. */
 bool st_upd_check_announce(const sj *body, const char *key, const char *edition, const char *arch,
                            const char *current, ge_ds *err);
+/* Livraison du hub, contrôlée avant tout accord ou téléchargement (contrat 17). */
+bool st_upd_check_delivery(const sj *body, const char *key, const char *edition, const char *arch,
+                           const char *current, ge_ds *err);
 /* `check_binary(bytes, manifest)`. */
 bool st_upd_check_binary(const uint8_t *p, size_t n, const sj *manifest, ge_ds *err);
 /* `version_name_ok`. */

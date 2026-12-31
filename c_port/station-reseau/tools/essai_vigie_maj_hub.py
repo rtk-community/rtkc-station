@@ -29,6 +29,7 @@ Usage : essai_vigie_maj_hub.py --station BIN
 import argparse
 import base64
 import hashlib
+import runpy
 import json
 import os
 import shutil
@@ -77,15 +78,19 @@ def arch():
     return {'arm': 'armv7'}.get(m, m) + '-gnu'
 
 
+PROJET = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'station-majour/banc/publication.py'))
+
+
 def plan(version, ident=7):
     m = {'edition': 'station', 'arch': arch(), 'version': version, 'size': len(PAQUET),
          'sha256': hashlib.sha256(PAQUET).hexdigest(), 'published_at_utc': '2026-12-01T12:00:00Z',
          'hub_instance_id': 'hub-essai'}
+    m['project'] = PROJET['publication'](m)
     sig = 'ed25519:' + base64.b64encode(CLE.sign(canonique(m))).decode()
     t = lambda d: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + d))
     rel = dict(m, url=f'/api/v1/station/update/{ident}/binary', manifest=m, signature=sig,
                notes='Reprise plus rapide après une coupure. Paquet de l\'essai local.')
-    del rel['published_at_utc'], rel['hub_instance_id']
+    del rel['published_at_utc'], rel['hub_instance_id'], rel['project']
     return {'update_id': ident, 'release': rel, 'not_before_utc': t(-3600), 'not_after_utc': t(7200),
             'confirm_within_s': 300}
 
@@ -154,7 +159,8 @@ class FauxHub:
             chemin = cible.split('?')[0]
             cle = chemin if methode == 'GET' else f'{methode} {chemin}'
             self.recu.append((cle, corps))
-            c.sendall(self.routes.get(cle, rep(404, {'code': 'not_found', 'error': 'inconnu du faux hub'})))
+            reponse = self.routes.get(cle, rep(404, {'code': 'not_found', 'error': 'inconnu du faux hub'}))
+            c.sendall(reponse(tete) if callable(reponse) else reponse)
         except OSError:
             pass
         finally:
@@ -204,7 +210,7 @@ class Station:
         (self.dir / 'station.toml').write_text(BASE.format(port=self.port, h=hub.port, cle=PUB))
         if vigie is not None:
             (self.dir / 'vigie.json').write_text(json.dumps(vigie))
-        env = dict(os.environ, STATION_BASE_DIR=str(self.dir), RUST_LOG='warn')
+        env = dict(os.environ, ESSAI_PUBLICATION=PROJET["PUBLIQUE"], STATION_BASE_DIR=str(self.dir), RUST_LOG='warn')
         for cle, nom in [('STATION_DEV_DIR', 'dev'), ('STATION_SYS_DIR', 'sys'), ('STATION_SERIAL_BY_ID', 'dev/serial/by-id'),
                          ('STATION_SERIAL_BY_PATH', 'dev/serial/by-path')]:
             (self.dir / nom).mkdir(parents=True, exist_ok=True)
