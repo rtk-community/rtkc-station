@@ -44,7 +44,7 @@ Réponse 200 `application/json`, **moins de 4 096 octets** (limite du firmware),
 | `ntrip_mountpoint`, `ntrip_user`, `ntrip_password` | mountpoint de la base ; identifiants de **source** de la base (émis par le hub à la création, jamais recopiés ailleurs) |
 | `telemetry_url` | `https://<hub>/api/v1/decipede/<jeton>/telemetry?b=<id>` |
 | `firmware_url` | `https://<hub>/api/v1/decipede/<jeton>/firmware.json` si un manifeste est publié, sinon absente |
-| `base_mode`, `base_lat`, `base_lon`, `base_alt` | `fixed` + la **référence contrôlée** de la base, **ramenée à l'antenne** (ellipsoïdales, altitude ellipsoïdale), quand elle existe : saisie, donnée à la création, moyenne PPP ou levé adopté, alignement sur le réseau, correction automatique ; sinon `time` avec `base_duration` 300 et `base_pdop` 2. Une position lue dans la 1005 de la base ne suffit pas, ni un repère au sol sans hauteur d'antenne sûre ([détail](../hub-c/point-reference.md#bases-decipede)) |
+| `base_mode`, `base_lat`, `base_lon`, `base_alt` | `fixed` + la **référence contrôlée** de la base, **ramenée à l'antenne** (ellipsoïdales, altitude ellipsoïdale), quand elle existe : saisie, donnée à la création, moyenne PPP ou levé adopté, alignement sur le réseau, correction automatique ; sinon `time` avec `base_duration` 300 et `base_pdop` 2. Une position lue dans la 1005 de la base ne suffit pas, ni un repère au sol sans hauteur d'antenne sûre ([détail](https://github.com/rtk-community/rtkc-hub/blob/main/docs/hub-c/point-reference.md#bases-decipede)) |
 | `rtcm_interval` | 1 |
 | `signal_group` | 2 (défaut du firmware ; réglable par base) |
 | `ota_interval_h`, `download_jitter_s`, `maint_window` | 6, 3600, `02:00-04:00` (réglables par réseau) |
