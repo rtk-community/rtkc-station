@@ -108,6 +108,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-compteurs-caster
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s banc-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) essai-routage-rtcm
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
 	$(MAKE) -s BUILD=$(SCBUILD) essai-serie-age
@@ -165,6 +166,13 @@ essai-enregistrement-muet: station-chaines $(BUILD)/faux_recepteur $(BUILD)/disq
 	unshare -rnm python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/enregistrement_muet.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --muet $(BUILD)/disque_muet.so
+
+# 50 séries de 1 240 trames, trois filtres en mémoire. Aucun accès réseau.
+.PHONY: essai-routage-rtcm
+$(BUILD)/rejeu-sorties: station-chaines/banc/rejeu_sorties.c $(SCLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SCLIBS) $(LDLIBS) -o $@
+essai-routage-rtcm: $(BUILD)/rejeu-sorties
+	$(STRUN) $<
 
 # Contrôle sur tmpfs. Avec ST_CAPTURES_PLEIN=essai, vérifie aussi la page dans Chromium.
 .PHONY: essai-connexion-pleine
