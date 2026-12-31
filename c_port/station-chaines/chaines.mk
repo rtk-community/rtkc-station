@@ -83,6 +83,14 @@ $(BUILD)/test_compteurs_caster: station-chaines/banc/compteurs_caster.c $(SCLIB)
 essai-compteurs-caster: $(BUILD)/test_compteurs_caster
 	$(STRUN) $<
 
+# Exécution à partir de c_port, uniquement dans le banc isolé.
+.PHONY: banc-ressources
+DUREE ?= 120
+ARCHIVE ?= 0
+banc-ressources: station-chaines/banc/ressources.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DLENGTH=$(DUREE) $(if $(filter 1,$(ARCHIVE)),-DARCHIVE) $^ $(LDLIBS) -o $(BUILD)/ressources
+	unshare -rn python3 -I station-miseenroute/banc/sans-reseau $(BUILD)/ressources "$(AVANT)" "$(APRES)"
+
 oracle-station-chaines:
 	$(ST_RUST_GARDE)
 	cd oracle-station-chaines && CARGO_TARGET_DIR=$(SCORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
@@ -119,6 +127,7 @@ test-station-chaines: corpus-station-chaines
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
 	$(MAKE) -s test-parite-chaines
 	$(MAKE) -s banc-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) banc-ressources DUREE=5 AVANT=$(SCBUILD)/rtkc-station APRES=$(SCBUILD)/rtkc-station
 	$(MAKE) -s BUILD=$(SCBUILD) essai-routage-rtcm
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk

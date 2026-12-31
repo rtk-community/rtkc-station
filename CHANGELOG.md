@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Banc : comparer le temps processeur, la mémoire, les écritures et le délai de deux versions de la Station, sur la machine seule.
 - Essais : le caster local est comparé ligne à ligne à la référence, champ de version compris, à version égale.
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 
