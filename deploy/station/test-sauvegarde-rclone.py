@@ -102,6 +102,8 @@ def preparer(station, rclone, m):
         if os.path.lexists(f"/usr/local/bin/{nom}"):
             os.unlink(f"/usr/local/bin/{nom}")
         shutil.copy(copie, f"/usr/local/bin/{nom}")
+    # Machine neuve : pas de variable imposée à tous les comptes. Celles de GitHub ont XDG_CONFIG_HOME, que rclone suit.
+    Path("/etc/environment").write_text("", encoding="utf-8")
     # Pas de systemd dans cette vue : le guide le relance, l'essai lit lui-même ce que le guide a écrit.
     os.makedirs("/usr/local/sbin", exist_ok=True)
     Path("/usr/local/sbin/systemctl").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
