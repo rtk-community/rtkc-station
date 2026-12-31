@@ -95,6 +95,7 @@ def rotation(mjd=61380):
 
 def antenne(nom, serie, haut):
     e = etiq("", "START OF ANTENNA") + etiq(f"{nom:<20}{serie}", "TYPE / SERIAL NO")
+    e += etiq("IGS20_2447", "SINEX CODE")
     z = 0 if haut == 0 else 1
     for f, n, est, dh in (("G01", .77, .32, 0), ("G02", -.12, 1.10, -5.97), ("E01", .77, .32, 0), ("E05", .08, .22, -4.58)):
         e += etiq(f"   {f}", "START OF FREQUENCY")
@@ -303,6 +304,9 @@ class Banc:
         # Un fichier public répète chaque message Galileo (I/NAV et F/NAV) : des milliers de doublons.
         un = ephemerides().split("END OF HEADER\n")[1]
         self.attendu("éphémérides répétées", "ok", fichiers=entrees(**{"ephemerides.rnx": ephemerides() + un * 700}), p=pos())
+        # Les horloges annoncent l'édition de leur jour ; la table de la Station est plus récente et PRIDE écrit la sienne.
+        self.attendu("table plus récente que les horloges", "ok",
+                     fichiers=entrees(**{"horloges.clk": horloges(table="IGS20_2425")}), p=pos())
         r = self.attendu("mesures à 1 s", "ok", fichiers=entrees(**{"mesures.rnx": rinex(7200, pas=1)}), p=pos(fin="1 59 30.00"))
         self.verifier(r["epoques"] == 240, "réduites à 30 s")
 
