@@ -207,6 +207,26 @@ lecture seule hors de ces deux dossiers, aucun privilège).
 Ressources : 20 Mo de mémoire pour relayer un récepteur multiconstellation vers trois casters ;
 un Raspberry Pi de 1 Go suffit.
 
+### Vérifier le site avant de partir
+
+Sur l’accueil de Vigie, lancez **Bilan avant de quitter le site**. Laissez la page ouverte
+deux minutes avec un mobile local connecté. Les lectures habituelles de Vigie suffisent.
+Le bilan ne relance aucune liaison et ne change aucun réglage. Vous pouvez exporter un
+relevé JSON daté pendant ou après la mesure. L’export utilise les numéros des chaînes
+et des sorties dans l’ordre affiché. Il exclut leurs noms, les adresses et les coordonnées.
+
+- **Observé localement** indique de nouvelles observations GNSS. Sur une sortie RTCM,
+  les octets doivent progresser et la Station doit avoir écrit des observations récentes.
+  La position 1005 ou 1006 en entrée est distincte de celle transmise sur chaque sortie NTRIP.
+- **Confirmé à distance** indique que le Hub associé à la chaîne a répondu avec une source
+  connectée, des époques et une trame récente. Le délai maximal est de 30 secondes.
+  Après une coupure, la même trame ne suffit plus. L’âge de la dernière trame connue reste visible.
+- **Non vérifié** indique que le dernier relevé ne suffit pas. Regardez aussi le nombre de
+  relevés positifs depuis le début. Un fichier RINEX qui attend sa prochaine écriture peut
+  rester non vérifié. Contrôlez les fichiers clos dans **Enregistrements**.
+
+La réception du mobile et la précision de la position restent à vérifier sur place.
+
 ## 2. Remplacer RTKBase
 
 **Vous venez de RTKBase ? Récupérez d'abord `settings.conf` : flasher efface la carte.** Une Station neuve
