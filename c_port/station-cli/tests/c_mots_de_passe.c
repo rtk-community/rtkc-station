@@ -177,7 +177,9 @@ static void apres_changement(const cible *c)
 
 static void retirer(const char *d)
 {
-    static const char *const N[] = {"secrets/ui-password", "secrets/sessions.json", "journal-etats.jsonl", "diag-demarrages.json", "acces-local.json", "chaines-en-service", "station.toml"};
+    static const char *const N[] = {"secrets/ui-password", "secrets/sessions.json", "journal-etats.jsonl", "diag-demarrages.json", "acces-local.json", "chaines-en-service", "station.toml",
+        /* Dossiers de la position, créés au démarrage : retirés seulement s'ils sont vides. */
+        "position/surveillance/extraits", "position/surveillance/travail", "position/surveillance", "position/travail", "position"};
     char p[256];
     for (size_t k = 0; k < sizeof N / sizeof *N; k++) {
         snprintf(p, sizeof p, "%s/%s", d, N[k]);
