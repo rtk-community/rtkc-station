@@ -276,6 +276,15 @@ dossiers() {
   fi
 }
 
+# Une coupure de courant laisse le dossier de travail sur le disque : seuls les vrais dossiers de ce nom créés
+# par l'administrateur sont retirés, jamais à travers un lien.
+retirer_restes() {
+  local r
+  for r in "$RACINE"/opt/.pride-pppar.??????; do
+    if [ -d "$r" ] && [ ! -L "$r" ] && [ "$(stat -c %u -- "$r")" = 0 ]; then effacer_dossier "$r"; fi
+  done
+}
+
 T=""
 nettoyer() { if [ -n "$T" ]; then effacer_dossier "$T"; fi; }
 
@@ -286,6 +295,10 @@ installer() {
   # Une Station plus ancienne ne connaît pas la commande : elle rend alors un autre texte.
   { "$STATION" --second-calcul aide 2>&1 || true; } | grep -q 'second-calcul calculer' || die "cette Station est trop ancienne : mettez-la d'abord à jour"
   install -d -m 0755 "$RACINE/opt"
+  # Une seule installation à la fois ; le verrou tombe avec le programme, même après une coupure.
+  exec 9<"$RACINE/opt"
+  flock -n 9 || die "une installation de PRIDE PPP-AR est déjà en cours"
+  retirer_restes
   if [ -e "$DOSSIER" ] && ! est_a_nous "$DOSSIER"; then die "$DOSSIER existe et ne vient pas de cette commande : rien n'est changé"; fi
   place_suffisante
   cat <<'TEXTE'
