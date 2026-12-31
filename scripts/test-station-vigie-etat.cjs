@@ -293,7 +293,7 @@ function rover(port, mp) {
           await vue.locator('main h1').waitFor();
           const etape = vue.locator('main .etape-liaison').filter({ has: pc.getByText('Hub', { exact: true }) });
           eq(await etape.locator('> div').last().textContent(), hub, 'liaisons, ' + lg + ' : étape « Hub » en cours de connexion');
-          eq((await vue.locator('main .tableau-liaisons tbody small').first().textContent()).trim(), file, 'liaisons, ' + lg + ' : attente de la sortie en retard');
+          eq((await vue.locator('main .tableau-liaisons tbody td:last-child small').first().textContent()).trim(), file, 'liaisons, ' + lg + ' : attente de la sortie en retard');
         }
         await pc.locator('[data-lang="en"] [data-act=fr]').first().click();
         await pc.close();
