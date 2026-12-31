@@ -70,6 +70,7 @@
 - Quand un récepteur répète une ancienne mesure sans s’arrêter, la Station passe sur le secours et y reste jusqu’à une vraie reprise. Le retour demande au moins trois époques nouvelles, puis le délai de secours habituel sans coupure. Avec deux récepteurs de secours, la Station ne passe plus sans fin de l’un à l’autre quand le premier envoie peu d’époques, par exemple une toutes les sept secondes. L’écart entre deux époques doit rester plus court que le délai de secours (`failover_after_s`, dix secondes d’origine).
 - Un filtre qui retire les derniers messages MSM ne laisse plus l’époque ouverte pour le rover. La Station marque la dernière trame gardée comme fin d’époque, y compris sur une liaison lente. Elle attend une demi-seconde au plus.
 - Une nouvelle connexion à un caster reçoit d’abord la position et la description de l’antenne, puis les mesures. Une position plus ancienne ne repart jamais après une plus récente.
+- Diffusion NTRIP. Si la première trame reste bloquée et que le récepteur ne produit plus rien, la Station contrôle son âge dès le premier envoi, sans attendre la trame suivante.
 - Pendant un secours, le décalage d’antenne appliqué est celui de la base qui a mesuré. La Station le signale dans son journal si cette base ne déclare pas sa position ou son antenne.
 - Un caster qui répond par sa liste de flux au lieu d’accepter l’envoi est signalé comme un refus.
 - Pour les essais, un programme compare un rover à un point connu et un autre simule 30 jours de fonctionnement. Ils ne sont pas installés avec la Station.
