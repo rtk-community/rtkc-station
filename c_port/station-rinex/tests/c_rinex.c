@@ -1554,6 +1554,37 @@ static void c_heure_retard(void)
     cl_stop(&e);
 }
 
+/* L'heure se règle pendant que le récepteur reste muet, avec ou sans relance du service. */
+static void c_heure_sans_trame(void)
+{
+    for (int relance = 0; relance < 2; relance++) {
+        cl_env e;
+        C_CHECK(pa_start(&e, "pa-sans-trame", nullptr, ST_HORLOGE_NON_SYNCHRO),
+                "heure sans trame : tâche démarrée");
+        if (!e.t) return;
+        cl_feed(&e, CL_H1 + 10, CL_H1 + 14);
+        C_CHECK(st_rinex_task_retry_now(e.t), "heure sans trame : tour avant synchronisation");
+        cl_spin(&e, 20);
+        C_CHECK(pa_left(&e, ".attente-") == 1 && pa_left(&e, ".spool-") == 0,
+                "heure sans trame : observations en attente tant que l'heure est incertaine");
+
+        pa_etat = ST_HORLOGE_SYNCHRO;
+        if (relance) {
+            pa_end(&e, true);
+            pa_task(&e);
+        } else {
+            C_CHECK(st_rinex_task_retry_now(e.t), "heure sans trame : tour après synchronisation");
+        }
+        cl_spin(&e, 20);
+        C_CHECK(pa_left(&e, ".attente-") == 0 && pa_left(&e, ".spool-") == 1,
+                "heure sans trame : tampon daté sans nouvelle trame");
+        pa_end(&e, false);
+        C_CHECK(pa_epochs(&e, PA_OBS) == 5 && pa_left(&e, ".spool-") == 0,
+                "heure sans trame : cinq époques publiées à la bonne date");
+        cl_stop(&e);
+    }
+}
+
 /* Éphémérides de `want` satellites d'une constellation, t0e à CL_H1. */
 static void pa_eph_n(cl_env *e, gc_constellation sys, size_t want)
 {
@@ -3309,6 +3340,7 @@ static void c_parties(void)
     c_numero_file();
     c_antenne_attente();
     c_heure_retard();
+    c_heure_sans_trame();
     c_heure_ephemerides();
     c_heure_inconnue();
     c_jamais_remplace();
