@@ -63,6 +63,9 @@ void st_shared_set_extra(st_shared *s, st_shared_extra_fn fn, void *arg);
  * hors du relevé partagé avec le hub. Le résultat appartient à l'appelant. */
 void st_shared_set_rtcm(st_shared *s, sj *(*fn)(void *), void *arg);
 [[nodiscard]] sj *st_shared_rtcm(const st_shared *s);
+/* Journal local, hors du statut transmis au Hub. Tableau possédé par l'appelant. */
+void st_shared_set_releves(st_shared *s, sj *(*fn)(void *), void *arg);
+[[nodiscard]] sj *st_shared_releves(const st_shared *s);
 /* Place des enregistrements (st_place.h), donnée par le moteur des chaînes et retirée à son arrêt ;
  * empruntée, nullptr : aucune. */
 void st_shared_set_place(st_shared *s, st_place *p);

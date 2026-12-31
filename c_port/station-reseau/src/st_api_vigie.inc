@@ -1528,6 +1528,18 @@ static void etat_rovers(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
+/* Les rangs désignent les entrées et sorties de la chaîne, sans adresse ni contenu RTCM. */
+static void etat_releves(ctx_t *c, st_resp *out)
+{
+    sj *v = st_shared_releves(c->a->shared);
+    if (!v) {
+        err(out, 500, "internal", "journal des relèves indisponible", true);
+        return;
+    }
+    json_resp(out, 200, v);
+    hdr(out, "cache-control", "no-store");
+}
+
 /* GET /api/vigie/rtcm : état des écritures par type et par sortie, sans adresse,
  * identifiants de connexion, coordonnées ni contenu des trames. */
 static void etat_rtcm(ctx_t *c, st_resp *out)
