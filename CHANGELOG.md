@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
+
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
 - À l’import d’un fichier de position RTKLIB, des mesures proches de part et d’autre du méridien de 180° donnent maintenant une position près de ce méridien. La moyenne pouvait auparavant placer la base près de Greenwich. La Station refuse une série trop dispersée pour en déduire une longitude sans ambiguïté.
