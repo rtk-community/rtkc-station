@@ -8,9 +8,13 @@ Un autre logiciel peut vérifier la position de votre base. PRIDE PPP-AR vient d
 - Rien n'est envoyé à ses auteurs. Le calcul se fait sans réseau.
 - Un accord entre les deux calculs n'est pas une preuve : ils utilisent les mêmes mesures et la même antenne saisie.
 - Aucune précision n'est promise. **Non essayé sur un vrai Raspberry Pi.**
-- La page de la Station ne propose pas encore ce calcul : il se lance par la commande décrite plus bas.
+- Dans la page, **Réglages** : la carte « Calculer la position de la base » lance notre calcul, puis PRIDE s’il est installé et allumé (il est allumé d’origine). La commande décrite plus bas reste possible.
 
 ## Installer
+
+- **Installation neuve** de la Station (`install.sh`) : PRIDE est demandé à la fin, sans que la Station l’attende ; un échec n’arrête rien. `--sans-pride` le refuse.
+- **Station déjà installée** : relancez une fois l’installateur, puis bouton **Installer PRIDE** dans la carte.
+- À la main :
 
 Il faut un système 64 bits, 500 Mo de mémoire libre et 500 Mo de place. Une carte de 512 Mo de mémoire ne convient pas. Le fichier `rtkc-pride` est dans le paquet de la Station et dans `deploy/station/`.
 

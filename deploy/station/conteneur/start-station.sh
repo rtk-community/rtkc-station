@@ -135,7 +135,8 @@ create() {
         -p "$STATION_PORT:8080" \
         -v "$STATION_DATA/config:/etc/rtkc-station" \
         -v "$STATION_DATA/data:/var/lib/rtkc-station" \
-        --label "rtkc.receivers=$mapping"
+        --label "rtkc.receivers=$mapping" \
+        -e STATION_OOM=continue
     if [ -n "$STATION_LOCAL_NETWORKS" ]; then
         set -- "$@" -e "STATION_LOCAL_NETWORKS=$STATION_LOCAL_NETWORKS"
     fi

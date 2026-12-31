@@ -8,9 +8,13 @@ Another program can check the position of your base. PRIDE PPP-AR comes from Wuh
 - Nothing is sent to its authors. The calculation runs without network access.
 - Agreement between the two calculations is not proof: they use the same measurements and the same antenna entry.
 - No accuracy is promised. **Not tested on a real Raspberry Pi.**
-- The Station page does not offer this calculation yet: it is started with the command described below.
+- In the page, **Settings**: the “Compute the base position” card runs our computation, then PRIDE if it is installed and on (it is on by default). The command described below still works.
 
 ## Install
+
+- **New Station installation** (`install.sh`): PRIDE is requested at the end and the Station does not wait for it; a failure stops nothing. `--sans-pride` declines it.
+- **Existing Station**: run the installer once again, then use the **Install PRIDE** button in the card.
+- By hand:
 
 You need a 64-bit system, 500 MB of free memory and 500 MB of free space. A board with 512 MB of memory is not suitable. The `rtkc-pride` file is in the Station package and in `deploy/station/`.
 
