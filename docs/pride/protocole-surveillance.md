@@ -10,7 +10,7 @@ La surveillance ne déplace jamais la position d'une base : elle signale, une pe
 ## Mêmes règles que le seuil d'accord
 
 Données publiques de l'IGS seulement (mêmes sources). Deux jeux sans station ni jour communs, et sans
-station ni jour du protocole du seuil. Les fichiers de l'épreuve ne sont téléchargés qu'après le choix des
+station ni jour du protocole du seuil (seule exception, les groupes de voisines : voir plus bas). Les fichiers de l'épreuve ne sont téléchargés qu'après le choix des
 valeurs, écrit et commité. Une seule épreuve. Chaque fausse alerte et chaque mouvement manqué est nommé.
 
 **Stations du mouvement lent**, choisies sur leurs fiches IGS et le catalogue des séismes de l'USGS
