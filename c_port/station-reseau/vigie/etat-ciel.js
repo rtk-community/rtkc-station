@@ -113,18 +113,30 @@
   // quart de l'horizon) ; sinon la case n'est pas comparée. 8 dB-Hz : au-dessus des écarts normaux entre
   // satellites (un satellite géostationnaire, qui reste dans sa case, est plus faible d'environ 5 dB-Hz).
   var MESURES_MIN = 30, CASES_MIN = 8, RANG_REF = 0.8;
-  function reference(v) {
-    v = v.slice().sort(function (x, y) { return x - y; });
-    var k = (v.length - 1) * RANG_REF, i = Math.floor(k);
-    return i + 1 < v.length ? v[i] + (k - i) * (v[i + 1] - v[i]) : v[i];
+  // Le percentile exclut la case courante : sauter une occurrence dans la tranche triée.
+  function referenceSans(v, cn0) {
+    var rang = v.indexOf(cn0), autres = v.length - 1;
+    var k = (autres - 1) * RANG_REF, i = Math.floor(k);
+    var bas = v[i < rang ? i : i + 1];
+    if (i + 1 === autres) { return bas; }
+    var haut = v[i + 1 < rang ? i + 1 : i + 2];
+    return bas + (k - i) * (haut - bas);
   }
   function comparerDirections(cells) {
     var c = cells.filter(function (x) { return x && E.nb(x.cn0) !== null && E.nb(x.az) !== null && E.nb(x.el) !== null && E.nb(x.n) !== null; });
     var sures = c.filter(function (x) { return x.n >= MESURES_MIN; }), faibles = [], comparees = 0;
+    var tranches = new Map();
     sures.forEach(function (x) {
-      var autres = sures.filter(function (y) { return y !== x && y.el === x.el; });
-      if (autres.length < CASES_MIN) { return; }
-      var m = reference(autres.map(function (y) { return y.cn0; }));
+      if (!tranches.has(x.el)) { tranches.set(x.el, []); }
+      tranches.get(x.el).push(x.cn0);
+    });
+    tranches.forEach(function (v) {
+      if (v.length > CASES_MIN) { v.sort(function (x, y) { return x - y; }); }
+    });
+    sures.forEach(function (x) {
+      var v = tranches.get(x.el);
+      if (v.length <= CASES_MIN) { return; }
+      var m = referenceSans(v, x.cn0);
       comparees++;
       if (m - x.cn0 >= ECART_CN0) { faibles.push({ az: x.az, el: x.el, cn0: x.cn0, n: x.n, ref: m }); }
     });
