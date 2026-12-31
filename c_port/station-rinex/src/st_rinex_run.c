@@ -2191,7 +2191,8 @@ static void tick_cb(evutil_socket_t fd, short what, void *p)
     if (t->phase == PH_INIT) init_envoi(t);
     if (t->retenu) arret_refaire(t);
     if (t->phase != PH_LOOP || t->closing) return;
-    if (t->sure && t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
+    /* L'horloge peut se régler pendant que le récepteur est muet. */
+    if (t->attente.fd >= 0) event_active(t->pump, EV_TIMEOUT, 0);
     if (t->has_current && t->spool >= 0) {
         if (t->spool_failed || t->busy) return;
         job *j = job_new(t, JOB_TICK);
@@ -3221,7 +3222,7 @@ static void pump_cb(evutil_socket_t fd, short what, void *p)
         return;
     }
     if (!t->abandon) {
-        if (t->arret && !t->sure) check_clock(t, nullptr, 0);
+        if (!t->sure && (t->arret || t->attente.fd >= 0)) check_clock(t, nullptr, 0);
         if (attend_heure(t)) { /* arrêt : les trames gardées seront datées, puis publiées */
             event_add(t->pump, &(struct timeval){1, 0});
             return;
