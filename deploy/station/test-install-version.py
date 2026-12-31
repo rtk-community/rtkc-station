@@ -8,6 +8,8 @@ version » n'était jamais cherchée. Toute installation en ligne échouait au t
 
 Prend le vrai morceau du script et l'exécute sur un faux os-release. Sans root ni réseau.
 
+Documentation : chaque version s'installe avec le script de son étiquette.
+
 Usage : python3 -I deploy/station/test-install-version.py"""
 import pathlib
 import re
@@ -52,6 +54,22 @@ class NumeroDemande(unittest.TestCase):
     def test_une_seule_lecture(self):
         lignes = [l for l in TEXTE.splitlines() if "/etc/os-release" in l and not l.lstrip().startswith("#")]
         self.assertEqual(len(lignes), 1, "os-release lu ailleurs, hors du morceau essayé")
+
+
+class CommandesDeLaDocumentation(unittest.TestCase):
+    def test_script_de_la_version(self):
+        depot, vus = pathlib.Path(__file__).resolve().parents[2], set()
+        for page in [*depot.glob("*.md"), *(depot / "docs").rglob("*.md")]:
+            nom = str(page.relative_to(depot))
+            for commandes in re.findall(r"```\w*\n(.*?)```", page.read_text(encoding="utf-8"), re.S):
+                script = re.search(r"/raw/([^/\s]+)/deploy/station/install\.sh", commandes)
+                version = re.search(r"install\.sh --version (\S+)", commandes)
+                if script and version:
+                    vus.add(nom)
+                    with self.subTest(nom):
+                        self.assertEqual(script.group(1), "v" + version.group(1))
+        self.assertLessEqual({"README.md", "README.en.md", "INSTALL.md", "docs/station/INSTALLATION.md",
+                              "docs/guides/installer-station.md"}, vus)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,10 @@
 #include "gc_common.h"
 
 #define GC_IGS_SSR_MSG 4076u
+/* IGS SSR v1.00, tableau 7 : IDF001 (extension réservée) et IDF003 (temps de semaine).
+ * https://files.igs.org/pub/data/format/igs_ssr_v1.pdf#page=26 */
+#define GC_IGS_SSR_VERSION_EXTENSION 7u
+#define GC_IGS_SSR_MAX_EPOCH_S 604799u
 /* Charge SSR la plus longue qu'un encodeur puisse produire avant toute vérification de
  * longueur de trame (63 satellites × 31 biais de phase : 8 043 octets). */
 #define GC_SSR_MAX_LEN 8192u
@@ -33,6 +37,13 @@ const char *gc_ssr_kind_name(gc_ssr_kind k);
 [[nodiscard]] int gc_igs_ssr_kind(uint8_t subtype, gc_constellation *c, gc_ssr_kind *k);
 /* `igs_ssr_subtype(c, kind)`. */
 [[nodiscard]] int gc_igs_ssr_subtype(gc_constellation c, gc_ssr_kind k, uint8_t *out);
+
+/* Intervalles discrets DF391 (RTCM) et IDF004 (IGS SSR, v1.00, tableau 7). */
+static inline unsigned gc_ssr_update_interval_seconds(uint8_t index)
+{
+    static const unsigned secondes[] = {1, 2, 5, 10, 15, 30, 60, 120, 240, 300, 600, 900, 1800, 3600, 7200, 10800};
+    return secondes[index & 15u];
+}
 
 /* `update_interval_s(index)` (DF391). */
 double gc_update_interval_s(uint8_t index);

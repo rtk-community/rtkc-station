@@ -7,9 +7,10 @@ l'arbre `bin/` (versions, liens, marqueurs, historique). Masqués (forme vérifi
 ports, durées mesurées, et la copie de l'exécutable en cours (`@exe`).
 
 À lancer dans un espace de noms réseau sans sortie (station-miseenroute/banc/sans-reseau).
-Usage : python3 -I banc/majour.py <rtkc-station Rust> <rtkc-station C> [préfixe C…]"""
+Usage : python3 -I banc/majour.py <rtkc-station Rust> <rtkc-station-publication C> [préfixe C…]"""
 import base64
 import hashlib
+import runpy
 import importlib.util
 import json
 import os
@@ -109,15 +110,19 @@ def arch():
     return {'arm': 'armv7'}.get(m, m) + '-gnu'
 
 
+PROJET = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'publication.py'))
+
+
 def plan(binaire, version='9.9.9', cle=CLE, debut=-3600, fin=3600, ident=7, edition='station', taille=None,
          sha=None):
     m = {'edition': edition, 'arch': arch(), 'version': version, 'size': taille or len(binaire),
          'sha256': sha or hashlib.sha256(binaire).hexdigest(), 'published_at_utc': '2026-11-04T12:00:00Z',
          'hub_instance_id': 'hub-banc'}
+    m['project'] = PROJET['publication'](m)
     sig = 'ed25519:' + base64.b64encode(cle.sign(canonique(m))).decode()
     t = lambda d: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + d))
     rel = dict(m, url=f'/api/v1/station/update/{ident}/binary', manifest=m, signature=sig)
-    del rel['published_at_utc'], rel['hub_instance_id']
+    del rel['published_at_utc'], rel['hub_instance_id'], rel['project']
     return {'update_id': ident, 'release': rel, 'not_before_utc': t(debut), 'not_after_utc': t(fin),
             'confirm_within_s': 300}
 
@@ -295,7 +300,7 @@ class Station:
                 f.write(contenu.replace('@moi', moi))
             os.chmod(p, 0o600)
         self.ports = [self.dir, str(faux.port), str(self.port), moi]
-        env = dict(os.environ)
+        env = dict(os.environ, ESSAI_PUBLICATION=PROJET["PUBLIQUE"])
         env['RUST_LOG'] = 'warn'
         env['STATION_BASE_DIR'] = self.dir
         self.log = open(os.path.join(self.dir, 'station.log'), 'w')

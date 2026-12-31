@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Mise à jour confirmée seulement si la base diffuse comme avant (horloge simulée : quelques secondes).
-MAJ_HUB_SIMULE := ,--wrap=mj_hub_state,--wrap=mj_hub_stopping,--wrap=mj_hub_resource,--wrap=mj_hub_set_status,--wrap=mj_hub_post_json,--wrap=st_upd_check_announce,--wrap=st_sd_exit
+MAJ_HUB_SIMULE := ,--wrap=mj_hub_state,--wrap=mj_hub_stopping,--wrap=mj_hub_resource,--wrap=mj_hub_set_status,--wrap=mj_hub_post_json,--wrap=st_upd_check_delivery,--wrap=st_sd_exit
 .PHONY: test-maj-confirmation
 test-maj-confirmation: $(SRLIB) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=clock_gettime,--wrap=event_add$(MAJ_HUB_SIMULE) station/controle/maj-confirmation.c $^ $(SDLIBS) $(LDLIBS) -o $(BUILD)/test_maj_confirmation

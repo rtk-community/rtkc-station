@@ -208,6 +208,10 @@ const norm = (s) => s.replace(/[  ]/g, ' ').trim();
       'Coupures : liste de /api/flux/coupures (route ajoutée en C)' + (nOut ? '' : ' : aucune sur cette Station d\'essai'));
     const nk = Number(norm(await F.locator('main .kpi').nth(1).innerText()).replace(/\s/g, ''));
     ok(nOut ? nk >= 1 && nk <= nOut : nk === 0, 'Coupures : nombre affiché (' + nk + ', coupures regroupées « Tous » quand elles touchent tous les récepteurs)');
+    // Les bandes attendent une minute de mesure (avant : ni bande ni « 0,0 % »).
+    const mesuree = async () => (await lire('/api/flux/report?hours=24')).chains.every((c) => c.to_ms - c.from_ms >= 60000);
+    for (let i = 0; i < 160 && !(await mesuree()); i++) await new Promise((r) => setTimeout(r, 500));
+    await ouvrir('flux-dispo.html');
     ok(await F.locator('main [data-ajout=bandes] [role=img] > div').count() >= chs.length, 'ajout : bandes des dernières 24 heures de l\'ancien écran');
 
     // ---- Détail par récepteur (flux-detail.html)

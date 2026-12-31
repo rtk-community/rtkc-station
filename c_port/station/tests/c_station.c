@@ -82,7 +82,7 @@ static void c_ciel_horloge(void)
     }
     for (size_t i = 0; i < s.n_sats; i++) {
         s.sats[i].t = dates[i];
-        snprintf(s.sats[i].sat_s, sizeof s.sats[i].sat_s, "G%02zu", i + 1);
+        snprintf(s.sats[i].sat_s, sizeof s.sats[i].sat_s, "G%02u", (unsigned)(i + 1) % 100u);
     }
     const st_sat_view *v;
     size_t n;

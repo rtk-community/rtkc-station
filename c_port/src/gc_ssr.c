@@ -170,9 +170,7 @@ int gc_igs_ssr_subtype(gc_constellation c, gc_ssr_kind k, uint8_t *out)
 
 double gc_update_interval_s(uint8_t index)
 {
-    static const double T[16] = {1.0,   2.0,   5.0,   10.0,   15.0,   30.0,   60.0,   120.0,
-                                 240.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0};
-    return T[index & 15];
+    return (double)gc_ssr_update_interval_seconds(index);
 }
 
 uint8_t gc_update_interval_index(double secs)
@@ -822,13 +820,15 @@ static int decode_inner(gc_bitreader *r, gc_ssr_message *m)
         uint64_t version, subtype;
         RU(3, version);
         RU(8, subtype);
-        if (gc_igs_ssr_kind((uint8_t)subtype, &h->constellation, &h->kind) != GC_OK)
+        if (version == GC_IGS_SSR_VERSION_EXTENSION ||
+            gc_igs_ssr_kind((uint8_t)subtype, &h->constellation, &h->kind) != GC_OK)
             return GC_NONE;
         h->format.igs = true;
         h->format.version = (uint8_t)version;
         h->epoch_is_tod = false;
         int rc = read_header_tail(r, h, 20);
         if (rc != GC_OK) return rc;
+        if (h->epoch_s > GC_IGS_SSR_MAX_EPOCH_S) return GC_NONE;
     } else {
         if (gc_rtcm_ssr_kind((uint16_t)t, &h->constellation, &h->kind) != GC_OK) return GC_NONE;
         h->epoch_is_tod = h->constellation == GC_GLONASS;
@@ -1225,6 +1225,8 @@ static int encode_view(enc_t *e, const view_t *v, bool igs)
     uint8_t subtype;
     if (gc_igs_ssr_subtype(h->constellation, kind, &subtype) != GC_OK) return unsupported(e);
     uint8_t version = h->format.igs ? h->format.version : 1;
+    if (version == GC_IGS_SSR_VERSION_EXTENSION) return fail_hdr(e, "version IGS SSR", version);
+    if (h->epoch_s > GC_IGS_SSR_MAX_EPOCH_S) return fail_hdr(e, "époque", h->epoch_s);
     gc_bw_u(&e->w, GC_IGS_SSR_MSG, 12);
     TRY(header_u(e, version, 3, "version IGS SSR"));
     gc_bw_u(&e->w, subtype, 8);
@@ -1542,11 +1544,13 @@ int gc_decode_igs_ssr_header(const uint8_t *payload, size_t len, gc_igs_ssr_head
     RU(12, t);
     if ((uint16_t)t != GC_IGS_SSR_MSG) return GC_NONE;
     RU(3, v);
+    if (v == GC_IGS_SSR_VERSION_EXTENSION) return GC_NONE;
     h.version = (uint8_t)v;
     RU(8, v);
     h.subtype = (uint8_t)v;
     if (gc_igs_ssr_kind(h.subtype, &h.constellation, &h.kind) != GC_OK) return GC_NONE;
     RU(20, v);
+    if (v > GC_IGS_SSR_MAX_EPOCH_S) return GC_NONE;
     h.epoch_s = (uint32_t)v;
     RU(4, v);
     h.update_interval = (uint8_t)v;
