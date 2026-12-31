@@ -9,6 +9,9 @@
 #include <sys/xattr.h>
 
 #define ST_RINEX_COMPTE "user.rtkc.epochs.v1"
+/* Posé sur les fichiers qui portent les mesures d'une base voisine, prise en secours : le calcul de la position
+ * de notre base ne doit pas les prendre pour les siennes. */
+#define ST_RINEX_VOISINE "user.rtkc.voisine"
 typedef struct {
     uint64_t debut_utc, epoques, attendues;
     uint64_t taille, secondes, nanos;

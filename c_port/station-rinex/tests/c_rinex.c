@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <sys/resource.h>
+#include <sys/xattr.h>
 #include <time.h>
 
 #include <event2/event.h>
@@ -3136,6 +3137,14 @@ static bool sec_est(const cl_env *e, const char *rel, int n, const char *ant, co
     return ok;
 }
 
+/* La marque « base voisine » suit le fichier publié : le calcul de la position écarte ces journées. */
+static bool sec_marque(const cl_env *e, const char *rel)
+{
+    char c[1024], v;
+    snprintf(c, sizeof c, "%s/%s", e->dir, rel);
+    return getxattr(c, "user.rtkc.voisine", &v, 1) == 1;
+}
+
 static void cl_feed_libre(cl_env *e, int64_t from, int64_t to);
 static void sec_bascule(cl_env *e, const st_station_rewrite *v, uint16_t id)
 {
@@ -3189,6 +3198,8 @@ static void c_secours_rinex(void)
         C_CHECK(sec_est(&e, PA_OBS2, coupure ? 8 : 5, vn, SEC_V), "secours : la partie 2 porte la base voisine");
         C_CHECK(sec_est(&e, PA_OBS3, attente ? 6 : 4, an, SEC_A), "secours : au retour, la station de la chaîne");
         C_CHECK(pa_left(&e, PA_BASE "-4_") == 0 && !e.st.last_error, "secours : trois parties, aucune erreur");
+        C_CHECK(!sec_marque(&e, PA_OBS) && sec_marque(&e, PA_OBS2) && !sec_marque(&e, PA_OBS3),
+                "secours : seule la partie de la base voisine est marquée");
         cl_stop(&e);
     }
     /* Envoi lent : les parties suivantes attendent la reprise, faite plus tard, pendant un secours. Celle de la

@@ -1233,6 +1233,7 @@ static int emit_spool(emit_ctx *x, sink *out)
  * filtrage de la période et du pas. Le fichier ne sera renommé qu'après. */
 static void note_epochs(int fd, const emit_ctx *x)
 {
+    if (x->c->voisine && !st_mode_herite()) (void)fsetxattr(fd, ST_RINEX_VOISINE, "1", 1, 0);
     double step = x->c->interval_s;
     if (x->c->period != ST_RINEX_DAILY || !(step >= 1 && step <= 3600) ||
         x->start < 0 || x->start % 86400 || st_mode_herite()) return;
@@ -2102,6 +2103,8 @@ static int publish_closed(const st_rinex_settings *c, const snapshot *sp, int di
     st_station_rewrite m;
     bool voisine, has = meta_read(dirfd, name, &m, &voisine);
     if (has && (voisine || !st_rinex_same_antenna(&m, c->station))) old.station = &m;
+    /* La marque vient du tampon, pas de l'état du moment : une base voisine a toujours sa fiche à côté du sien. */
+    old.voisine = has && voisine;
     int r = publish_snapshot(&old, sp, dirfd, name, start, nav, out, held, tm, err);
     if (has) st_rinex_antenna_free(&m);
     return r;

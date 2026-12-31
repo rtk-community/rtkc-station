@@ -41,7 +41,6 @@
 #define JOURNEES_MAX 7   /* journées incomplètes avant d'abandonner */
 #define REGLAGES "reglages.json"
 #define NAVIGATION "navigation.rnx.gz"
-#define ATTR_VOISINE "user.rtkc.voisine"
 
 typedef enum { FILS_AUCUN, FILS_CALCUL, FILS_SECOND } fils_quoi;
 typedef enum { PRIDE_AUCUN, PRIDE_ROTATION, PRIDE_PREPARE, PRIDE_ATTEND } pride_pas;
@@ -125,6 +124,13 @@ bool st_svc_poser(const char *de, const char *vers)
             break;
         }
         ok = write(b, t, (size_t)k) == k;
+    }
+    /* Les marques du fichier suivent la copie (voisine, époques) ; un volume sans attributs les perd. */
+    static const char *const MARQUES[] = {ST_RINEX_VOISINE, ST_RINEX_COMPTE};
+    for (size_t k = 0; ok && k < 2; k++) {
+        char v[64];
+        ssize_t n = fgetxattr(a, MARQUES[k], v, sizeof v);
+        if (n > 0) (void)fsetxattr(b, MARQUES[k], v, (size_t)n, 0);
     }
     close(a);
     if (b >= 0) ok = close(b) == 0 && ok;
@@ -276,7 +282,7 @@ static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, g
             c.taille == (uint64_t)so.st_size && c.epoques < EPOQUES_MIN)
             r = JOUR_COURT;
         char v;
-        *voisine = r == JOUR_PRET && getxattr(obs->s, ATTR_VOISINE, &v, 1) >= 0;
+        *voisine = r == JOUR_PRET && getxattr(obs->s, ST_RINEX_VOISINE, &v, 1) >= 0;
     }
     ge_ds_free(&dir);
     return r;
