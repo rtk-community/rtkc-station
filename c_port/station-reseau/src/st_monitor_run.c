@@ -797,20 +797,23 @@ static bool sample_pipes(st_mon_state *s, const st_pipeline_status *ps, size_t n
         const st_input_status *inp =
             p->has_active_input && p->active_input < p->n_inputs ? &p->inputs[p->active_input] : nullptr;
         uint64_t ib = 0, ifr = 0, crc = 0;
-        bool has_last = false, has_last_mono = false;
-        int64_t last = 0, last_mono = 0;
+        bool has_last = false;
+        int64_t age_ms = 0;
         bool all_disabled = p->n_inputs > 0;
         for (size_t i = 0; i < p->n_inputs; i++) {
-            ib += p->inputs[i].bytes;
-            ifr += p->inputs[i].frames;
-            crc += p->inputs[i].crc_errors;
-            if (p->inputs[i].has_last_frame_ms && (!has_last || p->inputs[i].last_frame_ms > last)) {
+            const st_input_status *in = &p->inputs[i];
+            ib += in->bytes;
+            ifr += in->frames;
+            crc += in->crc_errors;
+            /* Comparer les âges, pas les dates murales : après une remise à l'heure,
+             * une ancienne trame du principal peut être datée après celle du secours. */
+            if (in->has_last_frame_ms) {
+                int64_t age = st_horloge_duree_ms(in->last_frame_ms, now, in->has_last_frame_mono && mono_ms > 0,
+                                                 in->last_frame_mono_ms, mono_ms);
+                if (!has_last || age < age_ms) age_ms = age;
                 has_last = true;
-                last = p->inputs[i].last_frame_ms;
-                has_last_mono = p->inputs[i].has_last_frame_mono;
-                last_mono = p->inputs[i].last_frame_mono_ms;
             }
-            if (strcmp(p->inputs[i].state, "disabled") != 0) all_disabled = false;
+            if (strcmp(in->state, "disabled") != 0) all_disabled = false;
         }
         size_t sats = 0;
         for (size_t i = 0; i < p->obs.n_satellites; i++) sats += p->obs.satellites[i].n;
@@ -824,9 +827,6 @@ static bool sample_pipes(st_mon_state *s, const st_pipeline_status *ps, size_t n
         pn->input_state = inp ? inp->state : nullptr;
         pn->in_bps = rate(ib, prev != nullptr, prev ? prev->in_bytes : 0, dt_s);
         pn->in_fps = rate(ifr, prev != nullptr, prev ? prev->in_frames : 0, dt_s);
-        /* Âge de la dernière trame sur l'horloge monotone (C seulement) : un saut de l'heure murale
-         * (heure remise à l'heure après une coupure de courant) ne fait pas croire à un silence. */
-        int64_t age_ms = st_horloge_duree_ms(last, now, has_last_mono && mono_ms > 0, last_mono, mono_ms);
         pn->last_frame_age_s = (st_of32){has_last, has_last ? (float)age_ms / 1000.0f : 0};
         pn->crc_errors_step = prev ? (crc > prev->crc ? crc - prev->crc : 0) : 0;
         pn->satellites = sats;
