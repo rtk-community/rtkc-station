@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Socle GNSS, contrat d’API et outil du pare-feu synchronisés depuis 02d1f0e50e9a4d9139e36166dbf537dcedd4ed7c
+# Contrat 15 synchronisé depuis 79aee41a810317f616af9fb0f097ed7c7cb80661
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1202,7 +1203,7 @@ b4d6272c583420b13315fdc2524901d610a47c0d252ec99f2bfc04c75dc16bde  docs/contrat-a
 9d11674c4d91bdcceaba3af46862299f1224701046ef8fe386e5fdf9037b9748  docs/contrat-api/12-metadonnees-station.md
 f992163aaf95ee2bbc321243f52da452e9746f8a382b2a9d64961afe1350ca44  docs/contrat-api/13-transport.md
 d02ede5f1cbf71688c02dd1d22b4513e3fe8398a0c5a1ee34cf2665b47ae26c0  docs/contrat-api/14-notification-entrante.md
-d5b9601d3fbfe8623f7f22bb140acbdba42a1cbe2512f9d1b8b99741976b21bc  docs/contrat-api/15-rapports-erreur.md
+a20aeb7b4a6b3fe7cacd019a1920b96d8a49d0c58462b0e284c1bff29ad2676c  docs/contrat-api/15-rapports-erreur.md
 4d9b3464cea3353779d8832795fc92459faeef9b148d39c2b750e9b75a069b8a  docs/contrat-api/16-decipede.md
 db0c8cfbb9a1079297dad14d87c0633b6b3bf2a3d46e5ee1cc574110ff532243  docs/contrat-api/17-mises-a-jour.md
 a3bc6ee506a08b6629d95bfca10f9ac998a9e67898b4af883af52de01451e394  docs/contrat-api/18-firmware-recepteurs.md
