@@ -230,7 +230,7 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
 /* Accueil : dépannage du récepteur sélectionné, avant ses graphiques sur téléphone. */
 .depannage-accueil{display:none}
 @container (width < 900px){
-  .depannage-accueil{display:grid;gap:8px;padding:14px}
+  .depannage-accueil{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:14px}
   .depannage-accueil h2,.depannage-accueil p,.depannage-accueil ul{margin:0}
   .depannage-accueil h2{font-size:18px}
   .depannage-accueil p,.depannage-accueil small{font-size:13px;color:var(--ink2)}
