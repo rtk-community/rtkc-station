@@ -1378,11 +1378,11 @@
       (fr ? "Pendant deux minutes, laissez cette page ouverte. Le dernier relevé distingue les écritures locales des observations confirmées par le Hub. Un fichier sans nouvelle écriture reste non vérifié." :
         "Keep this page open for two minutes. The latest sample separates local writes from observations confirmed by the Hub. Files with no new writes remain unverified.") + "</p>";
     if (!b || b.fini) {
-      html += '<button type="button" class="btn" data-bilan-debut>' + (fr ? "Lancer le bilan" : "Start check") + "</button> ";
+      html += btn(fr ? "Lancer le bilan" : "Start check", "", "ghost", null, " data-bilan-debut") + " ";
     }
     if (b) {
-      html += '<button type="button" class="btn" data-bilan-export>' + (fr ? "Exporter le relevé JSON" : "Export JSON report") +
-        '</button><p role="status">' + (b.fini ? (fr ? "Terminé" : "Completed") : (fr ? "En cours" : "In progress")) +
+      html += btn(fr ? "Exporter le relevé JSON" : "Export JSON report", "", "ghost", null, " data-bilan-export") +
+        '<p role="status">' + (b.fini ? (fr ? "Terminé" : "Completed") : (fr ? "En cours" : "In progress")) +
         " · " + b.rapport.duree_s + " s · " + b.rapport.date_utc + "</p><p>" +
         (fr ? "Les fractions indiquent les relevés positifs sur le total, premier relevé de référence compris." :
           "Fractions count positive samples out of all readings, including the initial baseline.") + "</p>";
