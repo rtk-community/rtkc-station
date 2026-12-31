@@ -1,6 +1,6 @@
 /*
  * Contrôle qualité par signal d'une base (port de crates/gnss-engine/src/sigqc.rs) :
- * multitrajet de code par bande, sauts de cycle, complétude et seuils locaux.
+ * multitrajet de code par bande, sauts de cycle, complétude, verdict IGS.
  */
 #ifndef GE_SIGQC_H
 #define GE_SIGQC_H
@@ -10,9 +10,6 @@
 
 #include "gnss_engine/ge_obs.h"
 
-/* Repères IGS CORS v1.1, § 5.3, appliqués ici aux seules données RTCM reçues.
- * La complétude locale utilise un masque de 10°, le guide IGS retient 5°.
- * Le champ historique igs_ok représente le résultat de cette comparaison locale. */
 #define GE_MP_MAX_M 0.30
 #define GE_SLIPS_PER_1000_MAX 1.0
 #define GE_COMPLETENESS_MIN 0.95
