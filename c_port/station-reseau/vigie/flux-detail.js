@@ -27,7 +27,7 @@
       attente: "En attente des éphémérides et de la position de l'antenne.",
       autonome: "Contrôle autonome", autoTxt: function (e, n) { return "E/N/H : " + e + " m · " + n + " solutions"; }, autoAttente: "En attente de solutions récentes.",
       autoNote: "Contrôle grossier, au mètre près : la Station calcule seule sa position avec les mesures de code du récepteur et la compare à la position déclarée.",
-      entrees: "Entrées", sorties: "Sorties", messages: "Messages", etat: "État", nbTrames: "Trames", derniere: "Dernière", type: "Type", debitT: "Débit", nombre: "Nombre", ageT: "Âge",
+      entrees: "Entrées", sorties: "Sorties", messages: "Messages", etat: "État", nbTrames: "Trames", derniere: "Dernière", type: "Type", debitT: "Dernière cadence", nombre: "Nombre", ageT: "Âge",
       secours: function (k) { return "secours " + k; }, active: "active", aucune: "aucune", aucunMsg: "aucun",
       bilan: function (p) { return p.frames_out + " trames émises · " + (p.rewritten || 0) + " réécrites · " + (p.injected || 0) + " injectées · " + (p.filtered || 0) + " filtrées" + (p.standby_frames ? " · " + p.standby_frames + " de secours écartées" : ""); },
       ilYa: function (s) { return "il y a " + s + " s"; }
@@ -44,7 +44,7 @@
       attente: "Waiting for the ephemerides and the antenna position.",
       autonome: "Autonomous check", autoTxt: function (e, n) { return "E/N/U: " + e + " m · " + n + " solutions"; }, autoAttente: "Waiting for recent solutions.",
       autoNote: "Coarse check, to the metre: the Station computes its own position from the receiver's code measurements and compares it with the declared position.",
-      entrees: "Inputs", sorties: "Outputs", messages: "Messages", etat: "State", nbTrames: "Frames", derniere: "Last", type: "Type", debitT: "Rate", nombre: "Count", ageT: "Age",
+      entrees: "Inputs", sorties: "Outputs", messages: "Messages", etat: "State", nbTrames: "Frames", derniere: "Last", type: "Type", debitT: "Last rate", nombre: "Count", ageT: "Age",
       secours: function (k) { return "backup " + k; }, active: "active", aucune: "none", aucunMsg: "none",
       bilan: function (p) { return p.frames_out + " frames sent · " + (p.rewritten || 0) + " rewritten · " + (p.injected || 0) + " injected · " + (p.filtered || 0) + " filtered" + (p.standby_frames ? " · " + p.standby_frames + " backup frames dropped" : ""); },
       ilYa: function (s) { return s + " s ago"; }
@@ -160,7 +160,7 @@
     });
     var types = Object.keys(p.types || {}).sort(function (a, b) { return Number(a) - Number(b); }).map(function (ty) {
       var v = p.types[ty], r = der[ty];
-      return '<tr><td>' + esc(ty) + sub(F.nomMessage(lg, ty)) + '</td><td class="m">' + esc(r === undefined ? "—" : Vigie.nombre(r, lg, r >= 10 || r === 0 ? 0 : 1) + "/s") +
+      return '<tr><td>' + esc(ty) + sub(F.nomMessage(lg, ty)) + '</td><td class="m">' + esc(F.cadenceRtcm(lg, r)) +
         '</td><td class="m">' + esc(nf(v.count)) + '</td><td class="m">' + esc(nb(v.last_ms) ? Math.max(0, Math.round((now - v.last_ms) / 1000)) + " s" : "—") + "</td></tr>";
     });
     var vide = function (n, x) { return '<tr><td colspan="' + n + '" style="color:var(--mut)">' + esc(x) + "</td></tr>"; };

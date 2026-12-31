@@ -37,7 +37,7 @@
       perdues: "Trames perdues 24 h", rovers: "Rovers servis", depuis: function (h) { return " depuis " + h; },
       chiffresInconnu: "Aucun récepteur ne répond.",
       chiffresVide: "Les chiffres de chaque récepteur apparaîtront ici dès les premières mesures.",
-      rtcm: "Messages RTCM envoyés", rtcmMeta: "fréquence par récepteur", type: "Type", contenu: "Contenu",
+      rtcm: "Messages RTCM envoyés", rtcmMeta: "dernière cadence mesurée par récepteur", type: "Type", contenu: "Contenu",
       rtcmVide: "Les messages envoyés aux rovers apparaîtront ici dès le premier message envoyé.",
       rtcmInconnu: "Le compteur des messages n'est pas lisible.",
       // ajouts
@@ -81,7 +81,7 @@
       perdues: "Lost frames 24 h", rovers: "Rovers served", depuis: function (h) { return " since " + h; },
       chiffresInconnu: "No receiver answers.",
       chiffresVide: "The figures of each receiver will appear here as soon as the first measurements arrive.",
-      rtcm: "RTCM messages sent", rtcmMeta: "rate per receiver", type: "Type", contenu: "Content",
+      rtcm: "RTCM messages sent", rtcmMeta: "last measured rate per receiver", type: "Type", contenu: "Content",
       rtcmVide: "The messages sent to rovers will appear here as soon as the first message is sent.",
       rtcmInconnu: "The message counter cannot be read.",
       detail: "Detailed comparison", detailMeta: "right now and over 24 hours",
@@ -200,9 +200,8 @@
     rs.forEach(function (r) { taux[r.id] = F.derniers(hist[r.id]); });
     var rows = liste.map(function (ty) {
       return '<tr><td class="m">' + esc(ty) + "</td><td>" + esc(F.nomMessage(lg, ty)) + "</td>" + rs.map(function (r) {
-        var v = r.p.types && r.p.types[ty] ? taux[r.id][ty] : undefined;
-        var txt = v === undefined ? (r.p.types && r.p.types[ty] ? "—" : diffuse ? F.T[lg].nonEnvoye : "—")
-          : Vigie.nombre(v, lg, v >= 0.95 || v === 0 ? 0 : 1) + " " + F.T[lg].hz;
+        var connu = r.p.types && r.p.types[ty];
+        var txt = !connu && diffuse ? F.T[lg].nonEnvoye : F.cadenceRtcm(lg, connu ? taux[r.id][ty] : undefined);
         return '<td class="m">' + esc(txt) + "</td>";
       }).join("") + "</tr>";
     });

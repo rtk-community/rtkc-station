@@ -9,6 +9,7 @@ ST_EXTRAS := calendrier antennes-et-valeurs relecture-listes liaison-hub resulta
 ST_UI += $(wildcard $(addprefix ../scripts/test-station-,$(addsuffix .cjs,$(ST_EXTRAS))))
 ST_SAN := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
 ST_VG := valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=all
+ST_UI += $(wildcard ../scripts/test-station-cadence-rtcm.cjs)
 .PHONY: test-station-controles station-controles-ui station-controles-asan station-controles-vg
 test-station-c test-station-diag: test-station-controles
 test-station-controles: $(ST_CHECKS) station-controles-ui
