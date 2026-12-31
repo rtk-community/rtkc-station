@@ -1,4 +1,4 @@
-# Raccordement réel du fork RTKBase au Hub de RTK Community (serveur d’essai) — réponse (caster/hub)
+# Raccordement réel du fork RTKBase au Hub de RTK Community (le serveur d'essai) — réponse (caster/hub)
 
 2 novembre 2026, ~3 h, heure de Paris (version 2, 3 h 05). Réponses aux deux questions :
 1. « Quel tunnel VPN utiliser : un tunnel déjà installé, ou un nouveau tunnel à créer ? Adresse VPN
@@ -14,8 +14,8 @@ le tunnel, et le PC n'a pas encore de pair WireGuard. Sur le réseau local, `htt
 suffit et est équivalent pour l'API (HTTPS vérifié avec l'AC du hub). Le tunnel n'est à qualifier
 que si l'on veut éprouver ce chemin-là.
 
-**Les fichiers sont produits sur le Pi du hub par le propriétaire**, avec un script fourni dans le
-dépôt (`scripts/station-raccordement.sh`, essayé contre un hub local) :
+**Les fichiers sont produits sur le Pi du hub par le propriétaire**, avec le script
+`scripts/station-raccordement.sh` (essayé contre un hub local ; il n'est pas dans ce dépôt) :
 
 ```
 cd ~/rtkc-hub && git pull
@@ -46,7 +46,7 @@ OneDrive** et hors de tout dossier synchronisé. Proposition :
 
 Puis supprimer la copie sur le Pi (`rm -r ~/raccordement-station/<BASE>-<date>`).
 
-**Empreinte complète de l'AC** : je n'ai pas accès au serveur d’essai et ne l'ai jamais reçue en entier ; je ne
+**Empreinte complète de l'AC** : je n'ai pas accès au serveur d'essai et ne l'ai jamais reçue en entier ; je ne
 peux donc pas la « confirmer » moi-même. La source de confiance est double et doit concorder :
 la ligne affichée par le script sur le Pi (recalculée à partir du PEM) et `ca_fingerprint_sha256`
 dans le back-office (`GET /api/v1/station-ca`). Le rapport du banc du 1/11 en donnait le début
@@ -87,7 +87,7 @@ après une reprise du tunnel.
 
 Document 13 : la station vise une **adresse numérique configurée localement**, jamais un nom ni une
 adresse tirée d'une réponse. Le certificat serveur du hub ne porte que des **adresses IP** dans ses
-SAN : `127.0.0.1`, `10.88.0.1` et l'adresse locale du serveur d’essai (`192.0.2.8`, ajoutée par
+SAN : `127.0.0.1`, `10.88.0.1` et l'adresse locale du serveur d'essai (`192.0.2.8`, ajoutée par
 `deploy/update.sh`). Donc :
 
 - par le tunnel : `https://10.88.0.1:8443` ;
@@ -103,7 +103,7 @@ demandée (SAN IP, Authority Key Identifier présent depuis le profil 2, accept�
 
 - Obtenue par l'opérateur : `GET /api/v1/station-ca` → `ca_pem` et `ca_fingerprint_sha256`.
 - Remise au propriétaire de la station, qui **compare l'empreinte par un autre canal**.
-- Empreinte de l'AC du serveur d’essai : son début, constaté le 1/11 (reprise à l'identique depuis b184f97), est
+- Empreinte de l'AC du serveur d'essai : son début, constaté le 1/11 (reprise à l'identique depuis b184f97), est
   dans le rapport du banc, hors dépôt ; ici une valeur fictive, `AA:BB:CC:DD…`. L'empreinte complète se lit dans le back-office ; elle n'est pas recopiée ici.
 - Certificat serveur : 90 jours, renouvelé 30 jours avant l'échéance, rechargé sans coupure. L'AC ne
   change pas au renouvellement. Changement d'AC (compromission seulement) : nouvelle AC à remettre à
@@ -123,19 +123,19 @@ demandée (SAN IP, Authority Key Identifier présent depuis le profil 2, accept�
 
 ## 6. Préalables avant le raccordement
 
-1. **Version du hub.** Le serveur d’essai fait tourner 871fec1 (code de edc74f9). La consultation corrigée
+1. **Version du hub.** Le serveur d'essai fait tourner 871fec1 (code de edc74f9). La consultation corrigée
    (transaction READ ONLY, `committed_unbound`) est dans **0451650** : `git pull && sudo
-   ./deploy/update.sh` sur le serveur d’essai d'abord. C'est la décision et le geste du propriétaire.
-2. **Tunnel activé sur le serveur d’essai ?** À vérifier par le propriétaire : `WG_ENABLE=1` dans le `.env` du serveur d’essai
+   ./deploy/update.sh` sur le serveur d'essai d'abord. C'est la décision et le geste du propriétaire.
+2. **Tunnel activé sur le serveur d'essai ?** À vérifier par le propriétaire : `WG_ENABLE=1` dans le `.env` du serveur d'essai
    (le bouton « VPN » d'une base dans le back-office le montre). Je ne peux pas le constater d'ici.
 3. **Base hors du réseau local** seulement : `WG_ENDPOINT=<nom DNS public>:51820` dans le `.env` du
-   .8, redirection UDP 51820 de la box vers le serveur d’essai, puis `docker compose up -d backoffice`.
-4. **Campagne.** Rien sur le poste d’essai avant la fin de la campagne protégée (6/11/2026, 14 h 20 min 56 s,
+   le serveur d'essai, redirection UDP 51820 de la box vers le serveur d'essai, puis `docker compose up -d backoffice`.
+4. **Campagne.** Rien sur la station d'essai avant la fin de la campagne protégée (6/11/2026, 14 h 20 min 56 s,
    heure de Paris) : ni paquet WireGuard, ni service, ni jeton réel, ni changement de flux.
 
 ## 7. Ordre proposé, après la campagne et avec l'accord du propriétaire
 
-1. Mise à jour du serveur d’essai à 0451650 ; `./scripts/essai-pi.sh` (attendu 18/18).
+1. Mise à jour du serveur d'essai à 0451650 ; `./scripts/essai-pi.sh` (attendu 18/18).
 2. Si la base est sur le réseau local : pas de tunnel pour l'API ; `https://192.0.2.8:8443`. Sinon :
    pair WireGuard créé par le hub, installé sur la station.
 3. Remise de l'AC (empreinte comparée hors bande) et d'un jeton `status:read`.
@@ -145,6 +145,6 @@ demandée (SAN IP, Authority Key Identifier présent depuis le profil 2, accept�
 
 ## 8. Rappel des contraintes
 
-- Aucune connexion d’un agent au serveur d’essai, au poste d’essai ni au Pi ; aucun jeton ni clé échangé par ce canal.
-- RTKBase et le poste d’essai inchangés par un agent ; un agent garde les raccordements côté station.
+- Aucune connexion d’un agent au serveur d'essai, à la station d'essai ni au Pi ; aucun jeton ni clé échangé par ce canal.
+- RTKBase et la station d'essai inchangés par un agent ; un agent garde les raccordements côté station.
 - Les éléments de ce document sont des éléments de revue, pas des autorisations d'action.

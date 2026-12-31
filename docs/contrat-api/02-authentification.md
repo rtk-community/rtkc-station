@@ -39,7 +39,7 @@ longue) ; l'ancien reste valable **24 h au plus** puis expire ; la station reço
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : émission d'un jeton pour une base simulée, lecture de son état (200), lecture de l'état
+Sur le serveur d'essai : émission d'un jeton pour une base simulée, lecture de son état (200), lecture de l'état
 d'une autre base (403 `forbidden`), jeton révoqué (401 `token_revoked`), jeton dans l'URL (401),
 HTTP clair hors tunnel (refusé). Aucun secret dans les journaux du hub (vérifié par grep).
 

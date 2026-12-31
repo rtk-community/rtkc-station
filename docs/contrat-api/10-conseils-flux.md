@@ -102,7 +102,7 @@ Ajouté le 2/11, à partir de l'analyse minute du flux (module ciel et signaux) 
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : base simulée sans 1033 → `antenna_generic` ; avec 1004/1012 ajoutés → `legacy_obs_duplicate` ;
+Sur le serveur d'essai : base simulée sans 1033 → `antenna_generic` ; avec 1004/1012 ajoutés → `legacy_obs_duplicate` ;
 époques décalées de 0,1 s → `epoch_off_grid` en avertissement ; retour à la configuration normale →
 liste vide à la fenêtre suivante.
 

@@ -73,6 +73,6 @@ sans le choix explicite du propriétaire de la station.
 
 ## Côté hub
 
-Implémenté le 2/11 (`crates/hub/src/reports.rs`, `crates/hub/src/api/reports.rs`, migration 0022,
-`scripts/rapports-export.sh`) ; vérifié dans `scripts/e2e.sh` (expurgation, regroupement, export
+Implémenté le 2/11 (`crates/hub/src/reports.rs`, `crates/hub/src/api/reports.rs`, migration 0022) ;
+vérifié par `scripts/rapports-check.py`, que lance `scripts/e2e.sh` (expurgation, regroupement, export
 sans jeton, quota anonyme, erreurs du hub présentes).

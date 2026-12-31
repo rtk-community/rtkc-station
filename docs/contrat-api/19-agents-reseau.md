@@ -109,7 +109,11 @@ d'abord les modes communs :
   quand le mode commun cesse ;
 - `GET /api/v1/fleet/agents` (équipe) rend les modes communs **avec** les bases touchées et les
   diagnostics de chaque station ; `GET /api/v1/agent/brief` les reprend (`internal_agents`) pour
-  les comptes IA.
+  les comptes IA. Chaque base de ce résumé porte aussi `causes` : la cause de ses pannes selon le hub, sa
+  certitude, ses preuves et ce qui manque (`docs/hub-c/ia-interne.md`) ; liste vide sans panne, `null` si la
+  lecture a échoué. Le texte d'une alerte et le champ `cause` d'un mode commun donnent une cause générale,
+  écrite sans ces mesures : en cas de désaccord, `causes` fait foi. `hors_table` avec la
+  preuve `relayee`, `quarantaine` ou `archivee` : base d'un autre caster, ou retirée par le hub ; pas une Station à dépanner.
 
 ## 5. Effets sur la station
 

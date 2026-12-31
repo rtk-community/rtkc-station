@@ -82,7 +82,6 @@ plus « hub momentanément injoignable ».
 
 ## Essai local
 
-`scripts/station-api-check.py` (dans `scripts/e2e.sh`, et sur le hub de test par
-`scripts/api-station-banc.sh`) : en-têtes, enveloppe, dates, fraîcheur, `seq` croissant entre deux
+`scripts/station-api-check.py` (lancé par `scripts/e2e.sh`) : en-têtes, enveloppe, dates, fraîcheur, `seq` croissant entre deux
 lectures à 11 s, aucune coordonnée ni aucun secret. À ajouter : source coupée (le hub cesse de dater,
 la réponse devient périmée).

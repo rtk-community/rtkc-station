@@ -1,11 +1,19 @@
 # 16 — Stations Decipede
 
+**La configuration et la télémétrie des Decipede par le hub ne sont pas encore proposées : elles sont éteintes
+d'origine.** Une Decipede se branche comme une base NTRIP ordinaire (adresse du caster, point de montage,
+identifiants, donnés par la configuration signée de son propre réseau), ou comme un rover NTRIP ordinaire.
+
+La suite décrit ce que fait le hub quand `HUB_DECIPEDE=on` est dans `.env`, ou quand il a déjà un jeton de réseau
+(16.1). Autrement, un premier jeton est refusé (`403 feature_disabled`), la page **Bases › Decipede** n'est ni au
+menu ni dans l'Index, et les quatre routes du firmware répondent 404 sans détail, comme pour un mauvais jeton.
+
 Decipede (https://github.com/philippebourcier/decipede) est un firmware de station de base
-(RP2350 + UM980) qui n'a pas de serveur : il va chercher sa configuration à une URL fixée dans
+(carte RP2350 et récepteur GNSS) qui n'a pas de serveur : il va chercher sa configuration à une URL fixée dans
 le firmware (`CONFIG_URL?b=<identifiant>`), envoie sa télémétrie à `telemetry_url` et ses mises à
 jour à `firmware_url`, toutes deux lues dans la configuration. Ce document décrit comment le hub
 tient ces trois rôles pour qu'une station Decipede soit une base de premier rang du réseau,
-sans toucher au firmware. Comparaison : `docs/decipede-et-rtkc.md`.
+sans toucher au firmware.
 
 ## 16.1 Identité, secret de réseau, appairage
 
@@ -17,6 +25,7 @@ sans toucher au firmware. Comparaison : `docs/decipede-et-rtkc.md`.
   créé par un administrateur (`POST /api/v1/decipede/network`), **affiché une seule fois**, stocké
   haché (argon2). Il peut être renouvelé ; l'ancien reste valable `grace_h` heures (défaut 48)
   pour laisser les stations télécharger la nouvelle configuration, qui ne contient pas le jeton.
+- **Jeton déjà créé** : il marche et se renouvelle même si `HUB_DECIPEDE` est éteint ; rien n'est effacé ni changé.
 - **Appairage** : une station inconnue qui se présente avec un bon jeton est **enregistrée comme
   vue** (`decipede_seen` : identifiant, première et dernière vue, adresse, version annoncée) et
   reçoit 404 `not_paired`. Un administrateur l'associe à une base (`PATCH /api/v1/bases/{mp}` avec
@@ -35,7 +44,7 @@ Réponse 200 `application/json`, **moins de 4 096 octets** (limite du firmware),
 | `ntrip_mountpoint`, `ntrip_user`, `ntrip_password` | mountpoint de la base ; identifiants de **source** de la base (émis par le hub à la création, jamais recopiés ailleurs) |
 | `telemetry_url` | `https://<hub>/api/v1/decipede/<jeton>/telemetry?b=<id>` |
 | `firmware_url` | `https://<hub>/api/v1/decipede/<jeton>/firmware.json` si un manifeste est publié, sinon absente |
-| `base_mode`, `base_lat`, `base_lon`, `base_alt` | `fixed` + la **référence contrôlée** de la base (ref_x/y/z → ellipsoïdales, altitude ellipsoïdale) quand elle existe ; sinon `time` avec `base_duration` 300 et `base_pdop` 2 jusqu'à ce que le hub ait une référence (levé PPP, contrôle par les voisines) |
+| `base_mode`, `base_lat`, `base_lon`, `base_alt` | `fixed` + la **référence contrôlée** de la base, **ramenée à l'antenne** (ellipsoïdales, altitude ellipsoïdale), quand elle existe : saisie, donnée à la création, moyenne PPP ou levé adopté, alignement sur le réseau, correction automatique ; sinon `time` avec `base_duration` 300 et `base_pdop` 2. Une position lue dans la 1005 de la base ne suffit pas, ni un repère au sol sans hauteur d'antenne sûre ([détail](../hub-c/point-reference.md#bases-decipede)) |
 | `rtcm_interval` | 1 |
 | `signal_group` | 2 (défaut du firmware ; réglable par base) |
 | `ota_interval_h`, `download_jitter_s`, `maint_window` | 6, 3600, `02:00-04:00` (réglables par réseau) |
@@ -44,6 +53,11 @@ Réponse 200 `application/json`, **moins de 4 096 octets** (limite du firmware),
 Les clés que le hub ne gère pas ne sont pas envoyées (le firmware garde ses valeurs). `ETag` =
 empreinte du corps ; `If-None-Match` → 304. Chaque livraison est journalisée (identifiant,
 génération de référence servie) : la fiche de base montre « configuration servie à … ».
+
+`GET /bases` et `GET /bases/{mp}` portent, pour une base Decipede, `decipede_position` : `mode` (`fixed` ou `time`),
+ce que le hub donnera à la prochaine demande, et `reason` si c'est `time` : `no_reference` (pas de position),
+`not_checked` (position lue dans le flux, non contrôlée) ou `antenna_height` (repère au sol, hauteur d'antenne
+absente ou incertaine). Sinon `reason` vaut `null`.
 
 ## 16.3 `POST /api/v1/decipede/{jeton}/telemetry?b=<id>`
 
@@ -61,17 +75,18 @@ station (document 12, table `telemetry`) sous la forme :
  "antenna": {"imu": {"rms_max_delta": …, "pitch_delta_deg": …, "roll_delta_deg": …}}}
 ```
 
-Constats (document 10, `advice`) ajoutés aux règles existantes :
+La réponse 202 signale deux constats. Chacun ouvre un avertissement pour la base.
 
-- `antenna_tilt_changed` : `|pitch_delta|` ou `|roll_delta|` > 0,5° (réglable) — l'antenne a bougé
-  (confirmé ou infirmé ensuite par le PPP du hub) ;
-- `vibration_high` : `rms_max_delta` au-dessus du seuil (mât, vent) ;
-- `jamming_suspected` : AGC d'une bande s'écartant de plus de 6 dB de sa médiane sur 24 h ;
-- `pps_lost` : `pps` faux alors que la station était en service ;
-- `receiver_resets` : `gnss_resets` qui augmente.
+- **Inclinaison** (`antenna_tilt_changed`) quand la variation absolue de tangage ou de
+  roulis dépasse le seuil réglé (0,5° par défaut). Le retour sous ce seuil ne ferme
+  pas à lui seul l’alerte.
+- **PPS** (`pps_lost`) quand `pps` vaut faux. Une mesure à vrai ferme l’alerte.
+  L’absence du champ laisse son état inchangé.
 
-Pas d'`Idempotency-Key` côté firmware : la clé de rejeu est (`id`, `ts`) ; un doublon est 202 sans
-nouvelle ligne.
+Si l’horodatage sort de la fenêtre admise pour les Stations, le Hub date le relevé à réception.
+
+Pas d'`Idempotency-Key` côté firmware : la clé de rejeu est (`id`, `ts`) ; un doublon reçoit 202 sans
+nouvelle ligne quand l’heure transmise est admise. Cette garantie ne couvre pas une date remplacée par l’heure de réception.
 
 ## 16.4 `GET /api/v1/decipede/{jeton}/firmware.json`
 
@@ -85,7 +100,9 @@ montre la version annoncée (`fw` de la télémétrie) contre la version publié
 ## 16.5 Back-office et API d'administration
 
 - `POST /api/v1/decipede/network` (admin) : crée ou renouvelle le jeton ; réponse `{"config_url":
-  "…", "note": "affiché une seule fois"}`.
+  "…", "note": "affiché une seule fois"}`. Sans jeton à renouveler et sans `HUB_DECIPEDE=on` : `403 feature_disabled`.
+- `GET /api/v1/me` porte `decipede` quand la page est proposée : `{"creation": true}` si `HUB_DECIPEDE=on`, `false` si
+  seul un jeton déjà créé la garde.
 - `GET /api/v1/decipede/seen` (opérateur) : stations vues non associées ; `DELETE …/seen/{id}`.
 - `PATCH /api/v1/bases/{mp}` : `decipede_id` (associer), `null` (dissocier) ; `decipede` :
   `{"signal_group": 2, "ntp_server": false, "tilt_alarm_deg": 0.5}`.
@@ -97,12 +114,11 @@ montre la version annoncée (`fw` de la télémétrie) contre la version publié
 - Tout passe en HTTPS, sur l'écouteur TLS du hub (`HUB_TLS_BIND`, AC propre au hub) ; le firmware
   vérifie le certificat avec `provision/ca.pem` = `GET /api/v1/station-ca`. `CONFIG_URL`,
   `telemetry_url` et `firmware_url` désignent `HUB_DECIPEDE_URL`, sinon
-  `https://<première adresse de HUB_TLS_SANS hors boucle locale et tunnel>:<port de HUB_TLS_BIND>`.
+  `https://<première adresse de HUB_TLS_SANS hors boucle locale et tunnel>:<HUB_TLS_PORT, sinon port de HUB_TLS_BIND>`.
 - Le firmware retombe en HTTP pour `config.json` après trois échecs TLS (`src/config.c`) : le hub
   **ne sert rien en HTTP** sur les quatre routes du firmware (404 muet, comme un mauvais jeton),
   sauf depuis la boucle locale (essais) ou si `HUB_STATION_HTTP=any`. Le repli lui-même expose
-  l'URL (donc le jeton) et, chez un serveur qui répondrait sur le port 80, la configuration ;
-  issue proposée à l'auteur : `deploy/decipede/upstream/issue-config-http-fallback.md`.
+  l'URL (donc le jeton) et, chez un serveur qui répondrait sur le port 80, la configuration.
 - Le mot de passe de source n'est donné qu'à la station associée, par le jeton de réseau ; il est
   renouvelable depuis la fiche de base (la configuration suivante le porte).
 - Le jeton de réseau n'ouvre rien d'autre que ces trois chemins.
@@ -114,3 +130,5 @@ montre la version annoncée (`fw` de la télémétrie) contre la version publié
   MSM7 au caster avec les identifiants reçus, envoie une télémétrie, vérifie le manifeste) ; e2e :
   station vue → associée → configurée → base active avec télémétrie et constat `antenna_tilt_changed`
   provoqué.
+- `make -C c/rtkc-hub essai-decipede-attente` : hub neuf, interrupteur allumé, hub qui a déjà un jeton (redémarré) ;
+  API, menu, Index et page en français et en anglais.
