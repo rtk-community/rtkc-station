@@ -86,7 +86,7 @@ function rover(port, mp) {
   // Anglais (menu « Affichage »), puis retour au français ; téléphone (360 px) sans défilement horizontal.
   const anglaisTelephone = async (pr, page, titreEn) => {
     const fr = pr.locator('[data-lang="fr"]'), en = pr.locator('[data-lang="en"]');
-    const afficher = fr.locator('header [data-act=menu]');
+    const afficher = fr.locator('header [data-act=menu][aria-controls]');
     const fermer = fr.locator('[data-menu] [data-act=menu]');
     const actif = el => el === document.activeElement;
     await afficher.press('Enter');
