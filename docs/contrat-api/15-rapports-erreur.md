@@ -60,8 +60,8 @@ Réponse `202 {"accepted": true, "fingerprint": "…"}`. Erreurs au format du do
 - `PATCH /api/v1/reports/{fingerprint}` `{"status": "acknowledged" | "fixed" | "ignored" | "open", "note": "…"}`.
 - `GET /api/v1/reports/export?since_h=168` — **lot JSON à transmettre pour correction** :
   groupes et 5 échantillons de contexte, version et instance du hub, identifiants d'appareils
-  remplacés par une empreinte courte. Sur le Pi : `./scripts/rapports-export.sh` écrit
-  `~/rapports-rtkc-<date>.json` et en affiche le résumé ; le propriétaire de la station le transmet à l’équipe.
+  remplacés par une empreinte courte. L’opérateur enregistre la réponse JSON et
+  vérifie son contenu avant de décider de sa transmission.
 
 ## Ce que cela demande à RTKBase (proposition, sans obligation)
 
