@@ -52,6 +52,43 @@ static bool adresse(const char *texte, const char *attendue)
     return conforme;
 }
 
+/* Le Hub reçoit une durée, même si la Station a remis sa pendule à l'heure entre deux trames. */
+static bool age_transmis(st_hub_link *l, bool mono, int64_t saut, bool presente)
+{
+    st_input_status *in = st_shared_input_mut(l->shared, 0, 0);
+    in->has_last_frame_ms = presente;
+    in->has_last_frame_mono = mono;
+    in->last_frame_ms = now_ms() - 1250 - saut;
+    in->last_frame_mono_ms = st_mono_ms() - 1250;
+    sj *corps = telemetry_body(l, "essai");
+    const sj *rx = corps ? sj_get(corps, "receiver") : nullptr;
+    const sj *age = rx ? sj_get(rx, "last_byte_age_s") : nullptr;
+    int64_t fin = mono ? st_mono_ms() - in->last_frame_mono_ms : now_ms() - in->last_frame_ms;
+    double s = 0;
+    bool mesure = presente && (mono || saut >= 0);
+    bool ok = age && (mesure ? sj_as_f64(age, &s) && s >= 1.25 && s <= (double)fin / 1000.0 : age->kind == SJ_NULL);
+    if (!ok) fprintf(stderr, "Saut %lld ms, âge transmis %.3f s\n", (long long)saut, s);
+    sj_free(corps);
+    return ok;
+}
+
+static bool age_recepteur(void)
+{
+    st_input in = {.kind = ST_IN_TCP, .address = "127.0.0.1:1"};
+    st_pipeline p = {.id = "toit", .enabled = true, .inputs = &in, .n_inputs = 1};
+    st_config cfg = {.pipelines = &p, .n_pipelines = 1};
+    st_hub_link l = {.shared = st_shared_new(&cfg, ".", ST_EDITION_STATION, 0)};
+    if (!l.shared) return false;
+    st_shared_pipeline_mut(l.shared, 0)->has_active_input = true;
+    bool avance = age_transmis(&l, true, 3600000, true);
+    bool recul = age_transmis(&l, true, -3600000, true);
+    bool repli = age_transmis(&l, false, 0, true);
+    bool futur = age_transmis(&l, false, -3600000, true);
+    bool absent = age_transmis(&l, false, 0, false);
+    st_shared_free(l.shared);
+    return avance && recul && repli && futur && absent;
+}
+
 int main(void)
 {
     if (!adresse("hub.test", "https://hub.test:8443") ||
@@ -87,5 +124,7 @@ int main(void)
     printf("Curseur %d / nouvelle déclaration %d / échéances %d\n", (int)kept, (int)retry, (int)clock_ok);
     bool jeton = refus_jeton();
     printf("Refus 401 propre à chaque liaison, levé au succès %d\n", (int)jeton);
-    return kept && retry && clock_ok && jeton ? 0 : 1;
+    bool age = age_recepteur();
+    printf("Âge des trames après remise à l'heure %d\n", (int)age);
+    return kept && retry && clock_ok && jeton && age ? 0 : 1;
 }

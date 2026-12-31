@@ -1260,9 +1260,9 @@ static sj *host_info(void)
 /* `telemetry_body(shared, pidx, sample_id)`. */
 static sj *telemetry_body(st_hub_link *l, const char *sample)
 {
-    int64_t now = now_ms();
     size_t np;
     const st_pipeline_status *ps = st_shared_pipelines(l->shared, &np);
+    int64_t now = now_ms(), mono = st_mono_ms();
     const st_pipeline_status *p = l->pidx < np ? &ps[l->pidx] : nullptr;
     sj *receiver = nullptr, *net = nullptr;
     ge_ds mount = {0};
@@ -1313,10 +1313,14 @@ static sj *telemetry_body(st_hub_link *l, const char *sample)
             ge_ds_catn(&kind, "", 0);
             if (ge_ws_next(&it, &t)) ge_ds_sv(&kind, t);
         }
+        /* Une mise à l'heure modifie la date UTC, pas l'âge de la dernière trame. */
+        int64_t age = inp && inp->has_last_frame_ms
+                          ? st_horloge_duree_ms(inp->last_frame_ms, now, inp->has_last_frame_mono,
+                                               inp->last_frame_mono_ms, mono)
+                          : -1;
         receiver = sj_obj();
         if (receiver &&
-            !(sj_set(receiver, "last_byte_age_s",
-                     inp && inp->has_last_frame_ms ? sj_f64((double)(now - inp->last_frame_ms) / 1000.0) : sj_null()) &&
+            !(sj_set(receiver, "last_byte_age_s", age >= 0 ? sj_f64((double)age / 1000.0) : sj_null()) &&
               sj_set(receiver, "crc_errors", inp ? sj_u64(inp->crc_errors) : sj_null()) &&
               sj_set(receiver, "connections", inp ? sj_u64(inp->connections) : sj_null()) &&
               sj_set(receiver, "active_input", p->has_active_input ? sj_u64(p->active_input) : sj_null()) &&
