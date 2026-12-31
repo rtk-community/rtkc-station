@@ -23,11 +23,17 @@
       cal: "30 derniers jours", calMeta: "une case par jour UTC", terminees: "Coupures terminées", parJour: "Détail par jour", sans: "aucune mesure ce jour",
       leg: ["99,5 % et plus", "de 97 à 99,5 %", "moins de 97 %"],
       calVide: "Les cases se remplissent jour après jour, à partir des premières minutes de mesures.",
-      liste: "Coupures", listeMeta: "30 jours", debut: "Début", duree: "Durée", rx: "Récepteur", cause: "Cause", tous: "Tous",
+      listeMeta: "30 jours", debut: "Début", duree: "Durée", rx: "Récepteur", cause: "Cause", tous: "Tous",
       causes: { reception: "Flux du récepteur interrompu", station: "Station arrêtée (programme ou machine)" }, enCours: "en cours",
       listeVide: "Aucune coupure de plus de 30 s sur 30 jours.",
       listeRien: "La liste des coupures apparaîtra ici à la fin du premier jour de mesures.",
       // ajout
+      bilan: "Coupures mesurées par récepteur", nombre: "Nombre", dureeCumulee: "Durée cumulée",
+      bilanPeriode: function (n) { return n + (n === 1 ? " jour" : " jours"); },
+      bilanVide: "Le bilan apparaît avec les premières mesures de disponibilité.",
+      bilanInfo: "Les interruptions entre deux périodes de mesure d’un même jour sont incluses. Le cumul du jour exclut la coupure en cours. Une coupure qui se prolonge après minuit UTC peut compter sur les deux jours. Quand les deux parties sont conservées, la liste les réunit. Les anciens journaux peuvent sous-compter les coupures.",
+      details: "Coupures listées", listee: " listée",
+      detailInfo: "La liste regroupe les coupures communes et montre les événements conservés.",
       bandes: "Dernières 24 heures", bandesMeta: "une bande par récepteur", bandesAria: "Disponibilité du flux dans le temps",
       recu: "flux reçu", trou: "coupure de plus de 30 s", recuPct: function (id, p) { return id + " : flux reçu " + p + " % du temps"; },
       trouT: function (id, d, q) { return id + " : coupure de " + d + ", le " + q; }
@@ -39,10 +45,16 @@
       cal: "Last 30 days", calMeta: "one cell per UTC day", terminees: "Completed outages", parJour: "Daily details", sans: "no measurement that day",
       leg: ["99.5 % and above", "97 to 99.5 %", "below 97 %"],
       calVide: "The boxes fill in day after day, from the first minutes of measurements.",
-      liste: "Outages", listeMeta: "30 days", debut: "Start", duree: "Duration", rx: "Receiver", cause: "Cause", tous: "All",
+      listeMeta: "30 days", debut: "Start", duree: "Duration", rx: "Receiver", cause: "Cause", tous: "All",
       causes: { reception: "Receiver stream interrupted", station: "Station stopped (program or machine)" }, enCours: "ongoing",
       listeVide: "No outage over 30 s in 30 days.",
       listeRien: "The list of outages will appear here at the end of the first day of measurements.",
+      bilan: "Measured outages by receiver", nombre: "Count", dureeCumulee: "Total duration",
+      bilanPeriode: function (n) { return n + (n === 1 ? " day" : " days"); },
+      bilanVide: "The summary appears with the first availability measurements.",
+      bilanInfo: "Gaps between two measurement periods on the same day are included. Today’s total excludes the current outage. An outage that continues past UTC midnight may count on both days. When both parts are kept, the list combines them. Older logs may undercount outages.",
+      details: "Listed outages", listee: " listed",
+      detailInfo: "The list groups shared outages and shows the events for which details are available.",
       bandes: "Last 24 hours", bandesMeta: "one strip per receiver", bandesAria: "Stream availability over time",
       recu: "stream received", trou: "outage over 30 s", recuPct: function (id, p) { return id + ": stream received " + p + "% of the time"; },
       trouT: function (id, d, q) { return id + ": outage of " + d + ", on " + q; }
@@ -113,8 +125,8 @@
     lignes.forEach(function (l) { if (!lg1 || l.s > lg1.s) { lg1 = l; } });
     var connu = d.page.coup && d.page.coup.enabled !== false;
     return big(t.dispo30, moy === null ? "—" : Vigie.nombre(moy, lg, 2) + " %", t.objectif + depuis) +
-      big(t.coupures, connu ? Vigie.nombre(lignes.length, lg) : "—", connu ? (lignes.length ? t.totale(duree(total)) : t.aucuneX) : F.T[lg].nonDispo) +
-      big(t.longue, lg1 ? duree(lg1.s) : connu ? t.aucune : "—", lg1 ? jourCourt(lg, lg1.from_ms) + ", " + t.causes[lg1.cause].charAt(0).toLowerCase() + t.causes[lg1.cause].slice(1) : connu ? t.aucuneX : F.T[lg].nonDispo);
+      big(t.details, connu ? Vigie.nombre(lignes.length, lg) : "—", connu ? (lignes.length ? t.totale(duree(total)) : t.aucuneX) : F.T[lg].nonDispo) +
+      big(t.longue + t.listee, lg1 ? duree(lg1.s) : connu ? t.aucune : "—", lg1 ? jourCourt(lg, lg1.from_ms) + ", " + t.causes[lg1.cause].charAt(0).toLowerCase() + t.causes[lg1.cause].slice(1) : connu ? t.aucuneX : F.T[lg].nonDispo);
   }
 
   function calendrier(lg, d, rs) {
@@ -172,10 +184,29 @@
       return F.mesure(r.p) || jours(r).some(function (x) { return (nb(x.availability_pct) || 0) > 0 || (nb(x.down_s) || 0) > 0 || (nb(x.cuts) || 0) > 0; });
     });
   }
+  function bilan(lg, d, rs) {
+    var t = T[lg], ds = d.page.dispo, cls = "c12 bilan-coupures";
+    var sans = function (genre, b) { return F.bloc(lg, genre, "flux", t.bilan, b, cls); };
+    if (ds && ds.enabled === false) { return sans("off", F.videHisto(lg)); }
+    if (!ds) { return sans("inconnu", F.vide(lg, "inconnu", { raison: F.T[lg].nonLu, href: "flux-dispo.html" })); }
+    if (!joursVus(d, rs)) { return sans("vide", F.vide(lg, "vide", { quand: t.bilanVide })); }
+    // Le cumul par chaîne vient de la disponibilité, indépendamment des détails conservés.
+    var par = F.parId(ds.chains);
+    var rows = rs.map(function (r) {
+      var x = joursVus(d, [r]) ? par[r.id] : null;
+      var n = x ? nb(x.cuts) : null, s = x ? nb(x.down_s) : null;
+      return '<tr><td>' + esc(F.T[lg].rx(r.k, r.nom)) + '</td><td class="m">' +
+        esc(n === null ? "—" : Vigie.nombre(n, lg)) + '</td><td class="m">' + esc(s === null ? "—" : duree(s)) + "</td></tr>";
+    });
+    var periode = Number.isInteger(ds.days) && ds.days > 0 ? t.bilanPeriode(ds.days) : "";
+    return F.card("flux", t.bilan, periode, F.tbl([t.rx, t.nombre, t.dureeCumulee], rows, 0) +
+      '<p style="font-size:12.5px;color:var(--ink2)">' + esc(t.bilanInfo) + "</p>", cls);
+  }
   function liste(lg, d, rs, lignes) {
     var t = T[lg], c = d.page.coup;
-    var head = function (b) { return F.card("warn", t.liste, t.listeMeta, b, "c12"); };
-    var sans = function (genre, b) { return F.bloc(lg, genre, "liste", t.liste, b, "c12"); };
+    var head = function (b) { return F.card("warn", t.coupures, t.listeMeta, '<p style="font-size:12.5px;color:var(--ink2)">' +
+      esc(t.detailInfo) + "</p>" + b, "c12 liste-coupures"); };
+    var sans = function (genre, b) { return F.bloc(lg, genre, "liste", t.coupures, b, "c12 liste-coupures"); };
     if (c && c.enabled === false) { return sans("off", F.videHisto(lg)); }
     if (!c) { return sans("inconnu", F.vide(lg, "inconnu", { raison: F.T[lg].nonLu, href: "flux-dispo.html" })); }
     // Aucune coupure et aucun jour encore enregistré (disponibilité lue) : rien n'est encore enregistré,
@@ -222,7 +253,7 @@
     var t = T[lg], rs = F.recepteurs(d);
     var lignes = d.page.coup && Array.isArray(d.page.coup.outages) ? regrouper(rs, d.page.coup.outages) : [];
     var aj = bandes(lg, d, rs);
-    return F.pageHead(t.titre, t.intro(rs.length)) + '<div class="g">' + chiffres(lg, d, rs, lignes) + calendrier(lg, d, rs) + liste(lg, d, rs, lignes) + "</div>" +
+    return F.pageHead(t.titre, t.intro(rs.length)) + '<div class="g">' + chiffres(lg, d, rs, lignes) + calendrier(lg, d, rs) + liste(lg, d, rs, lignes) + bilan(lg, d, rs) + "</div>" +
       (aj ? "\n<!-- vigie:ajouts -->\n" + '<div class="g">' + aj + "</div>" : "");
   }
   function brancher(main, d, o) {
