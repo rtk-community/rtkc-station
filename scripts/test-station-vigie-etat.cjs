@@ -86,9 +86,21 @@ function rover(port, mp) {
   // Anglais (menu « Affichage »), puis retour au français ; téléphone (360 px) sans défilement horizontal.
   const anglaisTelephone = async (pr, page, titreEn) => {
     const fr = pr.locator('[data-lang="fr"]'), en = pr.locator('[data-lang="en"]');
-    await fr.locator('[data-act=menu]').first().click();
-    await fr.locator('[data-act=en]').first().click();
+    const afficher = fr.locator('header [data-act=menu]');
+    const fermer = fr.locator('[data-menu] [data-act=menu]');
+    const actif = el => el === document.activeElement;
+    await afficher.press('Enter');
+    ok(await fermer.evaluate(actif), page + ' : focus dans Affichage');
+    await fr.locator('[data-menu] [data-act=still]').press('Escape');
+    ok(await afficher.evaluate(actif), page + ' : retour après Échap');
+    eq(await afficher.getAttribute('aria-expanded'), 'false', page + ' : menu fermé');
+    await afficher.press('Enter');
+    await fermer.press('Enter');
+    ok(await afficher.evaluate(actif), page + ' : retour après Fermer');
+    await afficher.press('Enter');
+    await fr.locator('[data-act=en]').first().press('Enter');
     await en.locator('main h1').waitFor();
+    ok(await en.locator('[data-act=en]').first().evaluate(actif), page + ' : focus sur la langue choisie');
     eq((await en.locator('main h1').innerText()).trim(), titreEn, page + ' : anglais');
     if (!(await en.locator('[data-act=fr]').first().isVisible())) await en.locator('[data-act=menu]').first().click();
     await en.locator('[data-act=fr]').first().click();
