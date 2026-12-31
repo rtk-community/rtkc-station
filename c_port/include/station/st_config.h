@@ -50,6 +50,9 @@ typedef struct {
     st_input_role role;
 } st_input;
 
+/* Valeurs de `msm` d'une sortie NTRIP, dans l'ordre de `msm_profile`. */
+#define ST_MSM_PROFILES 4
+extern const char *const st_msm_profiles[ST_MSM_PROFILES];
 typedef enum { ST_OUT_NTRIP, ST_OUT_NTRIP_CASTER, ST_OUT_SERIAL, ST_OUT_TCP_SERVER, ST_OUT_FILE, ST_OUT_RINEX } st_output_kind;
 typedef struct {
     st_output_kind kind;

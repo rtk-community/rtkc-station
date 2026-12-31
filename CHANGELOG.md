@@ -3,17 +3,17 @@
 
 ## À venir
 
+- Les choix d’envoi d’une sortie se règlent dans Réglages, en français et en anglais.
 - Module C pour un microcontrôleur qui surveille à part la diffusion et l’alimentation. Il n’est pas dans la Station et n’a jamais été essayé sur une vraie carte.
 - Sur réglage (`RTKC_IMU_PIPELINE`), la Station signale les chocs et une inclinaison persistante lus d’un capteur, sans changer la diffusion. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`STATION_DIAGNOSTIC_HUB`), la télémétrie dit aussi les refus du hub, les reprises et les rapports abandonnés. Éteint d'origine.
 - Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
-- Nouvelle page de lecture seule, à l’adresse /api/vigie/profils : les lignes de réglage à écrire pour chaque sortie NTRIP. En français, sans lien depuis les autres pages pour l’instant.
 - Nouvelle page de lecture seule, à l’adresse /api/vigie/permanence : réception, diffusion et relecture de chaque sortie, maintenant et sur 30 jours. En français, sans lien depuis les autres pages pour l’instant.
 - Disponibilité : les journées comptent à part les relevés observés, ceux où le récepteur a envoyé des données et ceux où elles sont parties vers un caster.
-- Sorties NTRIP : sur réglage (`rover_check`), la Station relit anonymement son propre point de montage et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint d'origine.
+- Réglages → une sortie vers un caster : « Rover de contrôle ». La Station relit son point de montage sans mot de passe et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint au départ.
 - Diagnostic : la Station compte les retours en arrière du temps, les époques mélangées et les changements de référence du récepteur actif. Les corrections ne changent pas.
-- Sorties NTRIP : sur réglage, envoyer en MSM4 ou à une époque par seconde au plus (`msm`), et faire décrire au caster local les trames réellement diffusées (`auto_description`). Éteint d'origine.
+- Réglages → une sortie : « Messages envoyés » (flux d’origine ou MSM4), « Cadence » (toutes les époques ou une par seconde au plus) et, pour le caster local, « Description automatique du flux local ». Flux d’origine et éteint au départ.
 - Banc : comparer le temps processeur, la mémoire, les écritures et le délai de deux versions de la Station, sur la machine seule.
 - Essais : le caster local est comparé ligne à ligne à la référence, champ de version compris, à version égale.
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.

@@ -617,33 +617,6 @@ static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *
     }
 }
 
-#include "st_profiles.h"
-
-static void profiles(ctx_t *c, st_resp *out)
-{
-    sj *cfg = redacted(c->a->cfg);
-    if (!cfg) {
-        err(out, 500, "internal", "aperçu indisponible", true);
-        return;
-    }
-    out->status = 200;
-    hdr(out, "content-type", "text/html; charset=utf-8");
-    hdr(out, "cache-control", "no-store");
-    hdr(out, "content-security-policy", ST_CSP_VIGIE);
-    hdr(out, "referrer-policy", "no-referrer");
-    ge_ds_cat(&out->body, "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-              "<title>Profils NTRIP · Vigie</title><link rel=stylesheet href=/vigie/vigie.css>"
-              "<body class=app><main style='max-width:48rem;margin:auto;padding:1rem'>"
-              "<nav class=tabs><a href=/vigie/etat-liaisons.html>Retour aux liaisons</a></nav>"
-              "<h1>Préparer une sortie NTRIP</h1><p>Ouvrir un choix pour voir la ligne à utiliser. Cette vue ne modifie rien.</p>"
-              "<p>Lors de la maintenance, dans la section [[pipeline.output]] correspondante de station.toml, remplacer la clé "
-              "existante ou ajouter la ligne une seule fois. Compter toutes les sorties de chaque chaîne à partir de 1. "
-              "Conserver les autres lignes. Vérifier la prise en charge par la version installée avant application.</p>");
-    profile_cards(&out->body, cfg);
-    ge_ds_cat(&out->body, "</main></body></html>");
-    sj_free(cfg);
-}
-
 /* `POST /api/vigie/settings/apply` {"changes": [changement, …]} : les changements de
  * /api/settings/apply (même forme), appliqués dans l'ordre et écrits en une fois. */
 static void reglages_many(ctx_t *c, st_resp *out)

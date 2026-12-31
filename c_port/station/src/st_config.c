@@ -305,13 +305,13 @@ static bool fo_user(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output)
 static bool fo_name(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->name); }
 static bool fo_drop(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_u16v(v, c, &o->drop_types, &o->n_drop); }
 static bool fo_keep(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_u16v(v, c, &o->keep_types, &o->n_keep); }
-static const char *const MSM_PROFILES[] = {"original", "msm4", "1hz", "msm4_1hz"};
+const char *const st_msm_profiles[ST_MSM_PROFILES] = {"original", "msm4", "1hz", "msm4_1hz"};
 static bool fo_msm(void *obj, const st_tv *v, bool c)
 {
     (void)c;
     OBJ(st_output);
     int index;
-    if (!rd_enum(v, MSM_PROFILES, 4, &index)) return false;
+    if (!rd_enum(v, st_msm_profiles, ST_MSM_PROFILES, &index)) return false;
     o->msm_profile = (unsigned)index;
     return true;
 }
@@ -1043,7 +1043,7 @@ static void output_json(ge_ds *d, const st_output *o)
     }
     if (o->msm_profile) {
         K("msm", false);
-        js(d, MSM_PROFILES[o->msm_profile]);
+        js(d, st_msm_profiles[o->msm_profile]);
     }
     switch (o->kind) {
     case ST_OUT_NTRIP:
