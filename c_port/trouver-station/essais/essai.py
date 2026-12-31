@@ -187,6 +187,17 @@ try:
         serveur(("192.168.78.42", 8080), station('"Base de la ferme"'.encode())); page(maison, "une")
         ip("-n", PC, "addr", "del", "192.168.78.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "192.168.79.10/24", "dev", "eth0")
         page(maison, "aucune")
+        ip("-n", PC, "addr", "del", "192.168.79.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "192.168.78.10/24", "dev", "eth0")
+        for x in bureau.iterdir(): x.unlink()
+        (bureau / "RTKC Station.desktop").write_text("à moi")
+        page(maison, "nom-pris")
+        V("fichier gardé, second raccourci à côté", sorted(x.name for x in bureau.iterdir()) == ["RTKC Station 192-168-78-42.desktop", "RTKC Station.desktop"]
+          and (bureau / "RTKC Station.desktop").read_text() == "à moi")
+        foule = [serveur((f"192.168.77.{100 + k}", 8080), station(b'"Base ' + str(k + 1).encode() + b'"')) for k in range(18)]
+        ip("-n", PC, "addr", "del", "192.168.78.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "192.168.77.10/24", "dev", "eth0")
+        page(maison, "foule")
+        ip("-n", PC, "link", "set", "eth0", "down")
+        page(maison, "inutilisable")
         raise Fini
     p = Prog(maison)
     e, duree = p.attend()
@@ -196,6 +207,7 @@ try:
     V("Stations trouvées, fausses réponses écartées", trouve == attendu, f"{trouve}")
     V(f"réseau de 254 adresses en {duree:.1f} s, au plus 100 par seconde", 2.4 <= duree < 15 and e["total"] == 254, str(e["total"]))
     V("carte du VPN ignorée", [c["ip"] for c in e["cartes"]] == ["192.168.77.10"], str(e["cartes"]))
+    V("liste complète : rien à signaler", e.get("trop") is False and e.get("inutilisable") is False, str(e))
     tout = b"".join(b"".join(x) for x in RECU.values())
     V("aucun mot de passe, cookie ni POST vers le réseau", not any(m in tout.lower() for m in (b"authorization", b"cookie", b"post ", b"password")))
     V("réponse au goutte-à-goutte abandonnée", len(RECU[("192.168.77.27", 8080)]) == 1, str(len(RECU[("192.168.77.27", 8080)])))
@@ -238,6 +250,15 @@ try:
     if A.station:
         V("vraie Station à lecture protégée, port changé : trouvée, nom non public", {"ip": "192.168.77.31", "port": 8099, "nom": ""} in e["stations"], str(e["stations"]))
     V("port faux refusé", all(p.req("POST", "chercher/" + x)[0] == 404 for x in ("70000", "0", "80a", "8080%20")))
+    for onglet in ("premier", "second"): p.req("GET", "etat/" + onglet)
+    p.req("POST", "fermee/second"); time.sleep(8)
+    V("un onglet fermé, l'autre ouvert : le programme continue", p.p.poll() is None)
+    p.req("POST", "fermee/premier"); t = time.time()
+    try: p.p.wait(12)
+    except subprocess.TimeoutExpired: pass
+    V("dernier onglet fermé : le programme s'arrête", p.p.poll() == 0 and 4 <= time.time() - t < 10, f"{p.p.poll()} {time.time() - t:.0f} s")
+    if p.p.poll() is None: p.p.kill()
+    p = Prog(maison); p.attend()
     n = p.fin()
     V("s'arrête seul quand la page est fermée", n is not None and 4 <= n < 10 and p.p.returncode == 0, f"{n} {p.p.returncode}")
 
@@ -245,13 +266,50 @@ try:
     foule = [serveur((f"192.168.77.{100 + k}", 8080), station(b'"' + b"n" * (80 + k) + b'"')) for k in range(18)]
     p = Prog(maison); e, _ = p.attend(); p.fin()
     V("dix-huit Stations de plus : seize au plus dans la liste", len(e["stations"]) == 16, str(len(e["stations"])))
+    V("liste coupée : le programme le dit", e.get("trop") is True, str(e.get("trop")))
     ip("-n", PC, "addr", "del", "192.168.77.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "192.168.78.10/24", "dev", "eth0")
     p = Prog(maison); e, _ = p.attend(); p.fin()
     V("aucune Station", e["stations"] == [] and len(e["cartes"]) == 1 and e["total"] == 254, str(e))
     ip("-n", PC, "link", "set", "eth0", "down")
     p = Prog(maison); e, duree = p.attend(); p.fin()
     V("aucun réseau : dit tout de suite", e["cartes"] == [] and e["total"] == 0 and duree < 2, str(e))
+    V("VPN seul : des cartes, mais aucune utilisable", e.get("inutilisable") is True, str(e))
+    ip("-n", PC, "link", "set", "tun0", "down")
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("plus aucune carte : relié à aucun réseau", e["cartes"] == [] and e.get("inutilisable") is False, str(e))
+    ip("-n", PC, "link", "add", "usb0", "type", "veth", "peer", "name", "usbb")
+    for n in ("usb0", "usbb"): ip("-n", PC, "link", "set", n, "up")
+    ip("-n", PC, "addr", "add", "169.254.7.9/16", "broadcast", "169.254.255.255", "dev", "usb0")
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("adresse 169.254 seule : inutilisable", e["cartes"] == [] and e.get("inutilisable") is True, str(e))
+    ip("-n", PC, "link", "del", "usb0"); ip("-n", PC, "link", "set", "tun0", "up")
     ip("-n", PC, "link", "set", "eth0", "up"); ip("-n", PC, "addr", "del", "192.168.78.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "192.168.77.10/24", "dev", "eth0")
+
+    # La carte du réseau est un pont (routeur, commutateur externe) : gardé s'il porte la passerelle, ou seul.
+    ip("-n", PC, "addr", "del", "192.168.77.10/24", "dev", "eth0")
+    ip("-n", PC, "link", "add", "br-lan", "type", "bridge"); ip("-n", PC, "link", "set", "eth0", "master", "br-lan")
+    ip("-n", PC, "addr", "add", "192.168.77.10/24", "broadcast", "192.168.77.255", "dev", "br-lan"); ip("-n", PC, "link", "set", "br-lan", "up")
+    time.sleep(2)
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("pont seul, sans passerelle : essayé à défaut", [c["ip"] for c in e["cartes"]] == ["192.168.77.10"], str(e["cartes"]))
+    ip("-n", PC, "link", "add", "usb0", "type", "veth", "peer", "name", "usbb")
+    for n in ("usb0", "usbb"): ip("-n", PC, "link", "set", n, "up")
+    ip("-n", PC, "addr", "add", "192.168.90.10/24", "broadcast", "192.168.90.255", "dev", "usb0")
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("pont sans passerelle à côté d'une autre carte : écarté", [c["ip"] for c in e["cartes"]] == ["192.168.90.10"], str(e["cartes"]))
+    ip("-n", PC, "route", "add", "default", "via", "192.168.77.254", "dev", "br-lan")
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("pont qui porte la passerelle : essayé", sorted(c["ip"] for c in e["cartes"]) == ["192.168.77.10", "192.168.90.10"]
+      and "192.168.77.20" in [x["ip"] for x in e["stations"]], str(e["cartes"]))
+    ip("-n", PC, "route", "del", "default"); ip("-n", PC, "route", "add", "default", "via", "10.8.0.1", "dev", "tun0")
+    p = Prog(maison); e, _ = p.attend(); p.fin()
+    V("VPN porteur de la passerelle : jamais essayé", "10.8.0.2" not in [c["ip"] for c in e["cartes"]], str(e["cartes"]))
+    ip("-n", PC, "link", "del", "usb0"); ip("-n", PC, "link", "del", "br-lan"); ip("-n", PC, "link", "set", "eth0", "up")
+    ip("-n", PC, "addr", "add", "192.168.77.10/24", "dev", "eth0")
+
+    rien = subprocess.run(["make", "-n", "-B", "tout"], cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
+                          env={"PATH": os.environ["PATH"]}).stdout
+    V("make sans CC emploie gcc-14", any(l.startswith("gcc-14 ") for l in rien.splitlines()), rien[-200:])
 
     (maison / ".config/user-dirs.dirs").write_text('XDG_DESKTOP_DIR="$HOME/"\n')
     ip("-n", PC, "addr", "del", "192.168.77.10/24", "dev", "eth0"); ip("-n", PC, "addr", "add", "10.20.30.40/8", "dev", "eth0")

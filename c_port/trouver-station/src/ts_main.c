@@ -34,6 +34,7 @@ typedef int prise;
 #include <stdlib.h>
 #include <string.h>
 
+enum { PAGES = 16, PAGE_ID = 13 };
 enum { SONDES = 64, CLIENTS = 8, STATIONS = 16, ECART_MS = 10, CONNEXION_MS = 1500, REPONSE_MS = 4000 };
 /* Une page laissée en arrière-plan n'est rappelée qu'une fois par minute par le navigateur. */
 enum { SILENCE_MS = 180000, FERMEE_MS = 5000 };
@@ -73,6 +74,8 @@ static struct {
     sonde sondes[SONDES];
     station stations[STATIONS];
     size_t nstations;
+    bool trop, inutilisable; /* plus de Stations que la liste n'en tient ; des cartes, mais aucune utilisable */
+    char pages[PAGES][PAGE_ID];
     int64_t prochaine, arret;
     client clients[CLIENTS];
     char jeton[33], hote[32];
@@ -140,9 +143,12 @@ static void sonde_lue(sonde *x)
 {
     int suite = -1;
     if (x->etape == 0 && ts_accueil_reconnu(x->b, x->n)) suite = 1;
-    if (x->etape == 1 && ts_titre_reconnu(x->b, x->n) && !station_de(x->ip, x->port) && G.nstations < STATIONS) {
-        G.stations[G.nstations++] = (station){.ip = x->ip, .port = x->port};
-        suite = 2;
+    if (x->etape == 1 && ts_titre_reconnu(x->b, x->n) && !station_de(x->ip, x->port)) {
+        if (G.nstations < STATIONS) {
+            G.stations[G.nstations++] = (station){.ip = x->ip, .port = x->port};
+            suite = 2;
+        } else
+            G.trop = true;
     }
     if (x->etape == 2) {
         station *t = station_de(x->ip, x->port);
@@ -194,7 +200,11 @@ static void cherche(uint16_t autre)
 {
     for (size_t k = 0; k < SONDES; k++)
         if (G.sondes[k].s != AUCUNE) sonde_finie(&G.sondes[k]);
-    G.ncartes = G.essai_local ? 1 : ts_sys_cartes(G.cartes);
+    ts_candidate vues[TS_CANDIDATES_MAX];
+    bool autres = false;
+    G.ncartes = G.essai_local ? 1 : ts_cartes_choisies(vues, ts_sys_cartes(vues, &autres), G.cartes);
+    G.inutilisable = !G.ncartes && autres;
+    G.trop = false;
     G.ports[0] = TS_PORT;
     G.ports[1] = autre;
     G.nports = autre && autre != TS_PORT ? 2 : 1;
@@ -310,8 +320,9 @@ typedef struct {
 static void etat(client *c)
 {
     texte t = {0};
-    ajoute(&t, "{\"fini\":%s,\"fait\":%u,\"total\":%u,\"cartes\":[", fini() ? "true" : "false", (unsigned)G.fait,
-           (unsigned)G.total);
+    ajoute(&t, "{\"fini\":%s,\"fait\":%u,\"total\":%u,\"trop\":%s,\"inutilisable\":%s,\"cartes\":[",
+           fini() ? "true" : "false", (unsigned)G.fait, (unsigned)G.total, G.trop ? "true" : "false",
+           G.inutilisable ? "true" : "false");
     for (size_t k = 0; k < G.ncartes; k++) {
         uint32_t i = G.cartes[k].ip;
         ajoute(&t, "%s{\"ip\":\"%u.%u.%u.%u\",\"reduite\":%s}", k ? "," : "", (unsigned)(i >> 24),
@@ -342,6 +353,34 @@ static const station *station_nommee(const char *s)
         if (strcmp(a, s) == 0) return t;
     }
     return nullptr;
+}
+
+/* Les pages ouvertes se nomment dans leurs demandes : fermer un onglet ne doit pas arrêter le programme tant
+ * qu'un autre est ouvert. Une page en arrière-plan n'est rappelée que rarement par le navigateur. */
+static bool page_nommee(const char *id)
+{
+    size_t n = strlen(id);
+    return n > 0 && n < PAGE_ID && strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789") == n;
+}
+
+static void page_vue(const char *id)
+{
+    size_t libre = PAGES;
+    for (size_t k = 0; k < PAGES; k++) {
+        if (strcmp(G.pages[k], id) == 0) return;
+        if (!*G.pages[k] && libre == PAGES) libre = k;
+    }
+    if (libre < PAGES) strcpy(G.pages[libre], id);
+}
+
+static bool page_fermee(const char *id)
+{
+    bool reste = false;
+    for (size_t k = 0; k < PAGES; k++) {
+        if (strcmp(G.pages[k], id) == 0) G.pages[k][0] = '\0';
+        reste = reste || *G.pages[k];
+    }
+    return reste;
 }
 
 /* Hôte exact (contre un nom de domaine détourné vers 127.0.0.1) et jeton dans le chemin. Les gestes
@@ -380,8 +419,13 @@ static void demande(client *c, int64_t t)
         etat(c);
         return;
     }
-    if (post && strcmp(p, "fermee") == 0) {
-        G.arret = t + FERMEE_MS;
+    if (!post && strncmp(p, "etat/", 5) == 0 && page_nommee(p + 5)) {
+        page_vue(p + 5);
+        etat(c);
+        return;
+    }
+    if (post && (strcmp(p, "fermee") == 0 || (strncmp(p, "fermee/", 7) == 0 && page_nommee(p + 7)))) {
+        if (!page_fermee(p[6] ? p + 7 : "")) G.arret = t + FERMEE_MS;
         reponse(c, "200 OK", "application/json", "{}", 2);
         return;
     }

@@ -10,23 +10,57 @@ bool ts_ip_privee(uint32_t ip)
     return ip >> 24 == 10u || ip >> 20 == 0xAC1u || ip >> 16 == 0xC0A8u;
 }
 
-/* VPN, conteneurs et machines virtuelles : nom de la carte (Linux, macOS) ou description (Windows). */
-bool ts_carte_virtuelle(const char *nom)
+/* Nom de la carte (Linux, macOS) ou description (Windows). */
+ts_sorte ts_sorte_de(const char *nom)
 {
-    static const char *const debuts[] = {"tun", "tap", "wg", "utun", "ppp", "docker", "br-", "veth", "virbr", "vmnet",
-                                         "vmenet", "vboxnet", "bridge", "tailscale", "zt", "lxc", "lxd", "incus",
-                                         "podman", "cni", "nordlynx", "proton"};
-    static const char *const mots[] = {"tap-", "vpn", "wireguard", "wintun", "tailscale", "zerotier", "hyper-v",
-                                       "vmware", "virtualbox", "docker", "anyconnect", "fortinet"};
+    static const struct {
+        const char *mot;
+        ts_sorte sorte;
+        bool debut;
+    } table[] = {
+        /* Les VPN d'abord : « TAP-Windows Adapter » ne doit pas passer pour autre chose. */
+        {"tun", TS_VPN, true}, {"tap", TS_VPN, true}, {"wg", TS_VPN, true}, {"utun", TS_VPN, true},
+        {"ppp", TS_VPN, true}, {"tailscale", TS_VPN, false}, {"zt", TS_VPN, true}, {"nordlynx", TS_VPN, true},
+        {"proton", TS_VPN, true}, {"tap-", TS_VPN, false}, {"vpn", TS_VPN, false}, {"wireguard", TS_VPN, false},
+        {"wintun", TS_VPN, false}, {"zerotier", TS_VPN, false}, {"anyconnect", TS_VPN, false},
+        {"fortinet", TS_VPN, false},
+        {"docker", TS_VIRTUELLE, false}, {"veth", TS_VIRTUELLE, true}, {"virbr", TS_VIRTUELLE, true},
+        {"vmnet", TS_VIRTUELLE, true}, {"vmenet", TS_VIRTUELLE, true}, {"vboxnet", TS_VIRTUELLE, true},
+        {"lxc", TS_VIRTUELLE, true}, {"lxd", TS_VIRTUELLE, true}, {"incus", TS_VIRTUELLE, true},
+        {"podman", TS_VIRTUELLE, true}, {"cni", TS_VIRTUELLE, true}, {"vmware", TS_VIRTUELLE, false},
+        {"virtualbox", TS_VIRTUELLE, false},
+        {"br-", TS_REPLI, true}, {"bridge", TS_REPLI, true}, {"hyper-v", TS_REPLI, false},
+    };
     char m[256];
     size_t n = 0;
     for (; nom[n] && n + 1 < sizeof m; n++) m[n] = (char)(nom[n] >= 'A' && nom[n] <= 'Z' ? nom[n] + 32 : nom[n]);
     m[n] = '\0';
-    for (size_t k = 0; k < sizeof debuts / sizeof *debuts; k++)
-        if (strncmp(m, debuts[k], strlen(debuts[k])) == 0) return true;
-    for (size_t k = 0; k < sizeof mots / sizeof *mots; k++)
-        if (strstr(m, mots[k])) return true;
-    return false;
+    for (size_t k = 0; k < sizeof table / sizeof *table; k++)
+        if (table[k].debut ? strncmp(m, table[k].mot, strlen(table[k].mot)) == 0 : strstr(m, table[k].mot) != nullptr)
+            return table[k].sorte;
+    return TS_NORMALE;
+}
+
+/* Une même adresse n'est gardée qu'une fois. */
+static size_t ajoute(ts_carte c[TS_CARTES_MAX], size_t n, ts_carte x)
+{
+    ts_plage p, q;
+    if (n >= TS_CARTES_MAX || !ts_plage_de(x, &p)) return n;
+    for (size_t k = 0; k < n; k++)
+        if (ts_plage_de(c[k], &q) && q.premiere == p.premiere && q.nombre == p.nombre) return n;
+    c[n] = x;
+    return n + 1;
+}
+
+size_t ts_cartes_choisies(const ts_candidate *v, size_t nv, ts_carte c[TS_CARTES_MAX])
+{
+    size_t n = 0;
+    for (size_t k = 0; k < nv; k++)
+        if (v[k].sorte == TS_NORMALE || (v[k].sorte != TS_VPN && v[k].passerelle)) n = ajoute(c, n, v[k].carte);
+    if (n) return n;
+    for (size_t k = 0; k < nv; k++)
+        if (v[k].sorte == TS_REPLI) n = ajoute(c, n, v[k].carte);
+    return n;
 }
 
 bool ts_plage_de(ts_carte c, ts_plage *p)

@@ -47,7 +47,17 @@ give it your password.
 - Has the Station been on for two minutes?
 - Is the computer on the same router, and not on a "guest" Wi‑Fi?
 - Is a VPN running on the computer? Stop it during the search.
+- On a Mac, allow access to the local network, then **Search again**.
 - Did you change port 8080? Type yours in the page, then **Search again**.
+
+## What the program does not search
+
+- VPNs, containers and virtual machines are ignored, except a virtual adapter that carries the computer's
+  default gateway (Windows and Linux). Bridges and Hyper-V are tried when no other adapter is left.
+- Only private addresses are tried (10.x, 172.16 to 172.31, 192.168). A 169.254 address (none received
+  from the router), a 100.64 or a public one is not: the page then says that no usable local network
+  was found.
+- At most 16 Stations are shown.
 
 ## The shortcut no longer works?
 

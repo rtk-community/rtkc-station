@@ -11,12 +11,14 @@ on:
     paths:
       - 'c_port/trouver-station/**'
       - 'c_port/station-reseau/vigie/accueil.html'
+      - 'c_port/station-reseau/src/st_api.c'
       - '.github/workflows/trouver-station.yml'
   push:
     branches: [main]
     paths:
       - 'c_port/trouver-station/**'
       - 'c_port/station-reseau/vigie/accueil.html'
+      - 'c_port/station-reseau/src/st_api.c'
       - '.github/workflows/trouver-station.yml'
   workflow_dispatch:
 

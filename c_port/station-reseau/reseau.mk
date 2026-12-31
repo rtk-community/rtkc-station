@@ -333,6 +333,7 @@ banc-station-reseau: station-rust-reseau
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
+	python3 -I station-reseau/tools/essai_accueil_reconnu.py $(CURDIR)/$(SRBUILD)/rtkc-station
 	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s essai-vigie-conservation
 	$(MAKE) -s essai-vigie-arret

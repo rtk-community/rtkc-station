@@ -31,17 +31,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Une même adresse n'est gardée qu'une fois. */
-static size_t ajoute(ts_carte c[TS_CARTES_MAX], size_t n, uint32_t ip, unsigned prefixe)
+static size_t note(ts_candidate v[TS_CANDIDATES_MAX], size_t n, uint32_t ip, unsigned prefixe, const char *nom,
+                   bool passerelle)
 {
-    ts_plage p;
-    ts_carte x = {.ip = ip, .prefixe = (uint8_t)prefixe};
-    if (n >= TS_CARTES_MAX || prefixe > 32 || !ts_plage_de(x, &p)) return n;
-    for (size_t k = 0; k < n; k++) {
-        ts_plage q;
-        if (ts_plage_de(c[k], &q) && q.premiere == p.premiere && q.nombre == p.nombre) return n;
-    }
-    c[n] = x;
+    if (n >= TS_CANDIDATES_MAX || prefixe > 32) return n;
+    v[n] = (ts_candidate){.carte = {.ip = ip, .prefixe = (uint8_t)prefixe}, .sorte = ts_sorte_de(nom),
+                          .passerelle = passerelle};
     return n + 1;
 }
 
@@ -63,9 +58,10 @@ bool ts_sys_hasard(uint8_t *b, size_t n)
     return BCryptGenRandom(nullptr, b, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
 }
 
-size_t ts_sys_cartes(ts_carte c[TS_CARTES_MAX])
+size_t ts_sys_cartes(ts_candidate v[TS_CANDIDATES_MAX], bool *autres)
 {
     size_t n = 0;
+    *autres = false;
     ULONG t = 32768;
     IP_ADAPTER_ADDRESSES *l = nullptr;
     ULONG r = ERROR_BUFFER_OVERFLOW;
@@ -73,19 +69,24 @@ size_t ts_sys_cartes(ts_carte c[TS_CARTES_MAX])
         free(l);
         l = malloc(t);
         if (!l) return 0;
-        r = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+        r = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
+                                     GAA_FLAG_INCLUDE_GATEWAYS,
                                  nullptr, l, &t);
     }
     for (IP_ADAPTER_ADDRESSES *a = r == NO_ERROR ? l : nullptr; a; a = a->Next) {
         char d[256] = "";
-        if (a->OperStatus != IfOperStatusUp ||
-            (a->IfType != IF_TYPE_ETHERNET_CSMACD && a->IfType != IF_TYPE_IEEE80211))
-            continue;
+        if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+        bool local = a->IfType == IF_TYPE_ETHERNET_CSMACD || a->IfType == IF_TYPE_IEEE80211, passerelle = false;
+        for (IP_ADAPTER_GATEWAY_ADDRESS_LH *g = a->FirstGatewayAddress; g; g = g->Next) {
+            const struct sockaddr_in *s = (const void *)g->Address.lpSockaddr;
+            if (s->sin_family == AF_INET && s->sin_addr.s_addr != 0) passerelle = true;
+        }
         WideCharToMultiByte(CP_UTF8, 0, a->Description, -1, d, sizeof d - 1, nullptr, nullptr);
-        if (ts_carte_virtuelle(d)) continue;
         for (IP_ADAPTER_UNICAST_ADDRESS *u = a->FirstUnicastAddress; u; u = u->Next) {
             const struct sockaddr_in *s = (const void *)u->Address.lpSockaddr;
-            if (s->sin_family == AF_INET) n = ajoute(c, n, ntohl(s->sin_addr.s_addr), u->OnLinkPrefixLength);
+            if (s->sin_family != AF_INET) continue;
+            *autres = true;
+            if (local) n = note(v, n, ntohl(s->sin_addr.s_addr), u->OnLinkPrefixLength, d, passerelle);
         }
     }
     free(l);
@@ -164,22 +165,46 @@ int64_t ts_sys_ms(void)
 
 bool ts_sys_hasard(uint8_t *b, size_t n) { return getentropy(b, n) == 0; }
 
-size_t ts_sys_cartes(ts_carte c[TS_CARTES_MAX])
+/* La carte porte-t-elle la passerelle par défaut ? (Linux ; macOS : inconnu.) */
+static bool passerelle(const char *nom)
+{
+#ifndef __APPLE__
+    FILE *f = fopen("/proc/net/route", "r");
+    char ligne[256], carte[32];
+    bool oui = false;
+    while (f && !oui && fgets(ligne, sizeof ligne, f)) {
+        unsigned long dest = 1, saut = 0, masque = 1;
+        unsigned drapeaux = 0;
+        oui = sscanf(ligne, "%31s %lx %lx %x %*s %*s %*s %lx", carte, &dest, &saut, &drapeaux, &masque) == 5 &&
+              strcmp(carte, nom) == 0 && dest == 0 && masque == 0 && (drapeaux & 3u) == 3u;
+    }
+    if (f) fclose(f);
+    return oui;
+#else
+    (void)nom;
+    return false;
+#endif
+}
+
+size_t ts_sys_cartes(ts_candidate v[TS_CANDIDATES_MAX], bool *autres)
 {
     struct ifaddrs *l = nullptr;
     size_t n = 0;
+    *autres = false;
     if (getifaddrs(&l) != 0) return 0;
     for (const struct ifaddrs *a = l; a; a = a->ifa_next) {
         const unsigned veut = IFF_UP | IFF_RUNNING | IFF_BROADCAST;
-        if (!a->ifa_addr || !a->ifa_netmask || a->ifa_addr->sa_family != AF_INET || (a->ifa_flags & veut) != veut ||
-            (a->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)) || ts_carte_virtuelle(a->ifa_name))
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || (a->ifa_flags & IFF_LOOPBACK) ||
+            (a->ifa_flags & (IFF_UP | IFF_RUNNING)) != (IFF_UP | IFF_RUNNING))
             continue;
+        *autres = true;
+        if (!a->ifa_netmask || (a->ifa_flags & veut) != veut || (a->ifa_flags & IFF_POINTOPOINT)) continue;
         struct sockaddr_in s, m;
         memcpy(&s, a->ifa_addr, sizeof s);
         memcpy(&m, a->ifa_netmask, sizeof m);
         unsigned px = 0;
-        for (uint32_t v = ntohl(m.sin_addr.s_addr); v & 0x80000000u; v <<= 1) px++;
-        n = ajoute(c, n, ntohl(s.sin_addr.s_addr), px);
+        for (uint32_t x = ntohl(m.sin_addr.s_addr); x & 0x80000000u; x <<= 1) px++;
+        n = note(v, n, ntohl(s.sin_addr.s_addr), px, a->ifa_name, passerelle(a->ifa_name));
     }
     freeifaddrs(l);
     return n;

@@ -39,14 +39,20 @@ const exige = (x, m) => { if (!x) throw new Error(m); console.log("ok    page : 
     await autre.getByText("Garder les deux").click();
     await autre.getByText("C’est fait").waitFor();
     exige(true, "raccourci, puis question et deuxième raccourci");
-    await p.fill("#port", "70000"); await p.getByText("Chercher à nouveau").click();
+    await p.fill("#port", "70000"); await p.getByRole("button", {name: "Chercher à nouveau"}).click();
     exige(await p.locator("#pf").isVisible(), "port impossible expliqué");
-    await p.fill("#port", "8099"); await p.getByText("Chercher à nouveau").click();
+    await p.fill("#port", "8099"); await p.getByRole("button", {name: "Chercher à nouveau"}).click();
     await p.locator("section", {hasText: "8099"}).waitFor({timeout: 60000});
     await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
     exige(await sections.count() === 3, "autre port : la Station du port 8099 apparaît");
     await p.reload(); await p.waitForTimeout(7000);
     exige(await sections.count() === 3, "page rechargée : le programme continue");
+    /* La première page vient d'interroger : sa prochaine demande est dans 20 s. */
+    await p.reload(); await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
+    const second = await ouvre("fr-FR", "light", 760);
+    await second.locator("section").first().waitFor();
+    await second.close({runBeforeUnload: true}); await p.waitForTimeout(7000);
+    exige(await p.evaluate(() => fetch("etat").then(r => r.ok, () => false)), "second onglet fermé : le premier répond toujours");
     await p.getByText("English").click();
     exige(/^3 Stations found/.test(await etat.textContent()) && await nord.getByText("Put a shortcut").count() === 1, "passage en anglais");
     const en = await ouvre("en-GB", "dark", 390);
@@ -54,6 +60,35 @@ const exige = (x, m) => { if (!x) throw new Error(m); console.log("ok    page : 
     exige(await en.title() === "Find my Station" && await en.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "navigateur anglais, petit écran : rien ne déborde");
     await photo(en, "3-anglais-sombre-petit-ecran");
     await en.context().close();
+  } else if (scenario === "nom-pris") {
+    await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
+    await p.getByText("Mettre un raccourci").click();
+    await p.getByText("Un autre fichier porte déjà ce nom").waitFor();
+    await photo(p, "6-nom-deja-pris");
+    await p.getByRole("button", {name: "Garder les deux"}).click();
+    await p.getByText("C’est fait").waitFor();
+    exige(true, "nom déjà pris : « Garder les deux »");
+    /* Le programme ne répond plus (la demande n'aboutit pas), dit comme tel ; cette page n'est pas surveillée. */
+    const c = await nav.newContext({locale: "fr-FR", viewport: {width: 760, height: 520}, deviceScaleFactor: 2});
+    const seul = await c.newPage();
+    await seul.goto(url);
+    await seul.locator("section").first().waitFor();
+    await seul.route(/\/creer\//, r => r.abort("connectionrefused"));
+    await seul.getByText("Mettre un raccourci").click();
+    await seul.locator("section p[role=status]").first().filter({hasText: /\S/}).waitFor();
+    exige(await seul.locator("section p[role=status]").first().textContent() === "Le programme est arrêté. Relancez-le.",
+      "programme arrêté : dit sur le bouton, pas un problème de droits");
+    await photo(seul, "4b-programme-arrete");
+    await c.close();
+  } else if (scenario === "foule") {
+    await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 90000});
+    exige(await sections.count() === 16 && await p.locator("#trop").isVisible(), "plus de 16 Stations : la page le dit");
+    await p.setViewportSize({width: 760, height: 620});
+    if (images !== "-") await p.screenshot({path: `${images}/5-liste-limitee.png`});
+  } else if (scenario === "inutilisable") {
+    await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
+    exige((await etat.textContent()).startsWith("Aucun réseau local utilisable trouvé"), "cartes inutilisables : dit comme tel");
+    await photo(p, "2-aucun-reseau-utilisable");
   } else if (scenario === "une") {
     await p.setViewportSize({width: 760, height: 480});
     await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
@@ -62,6 +97,7 @@ const exige = (x, m) => { if (!x) throw new Error(m); console.log("ok    page : 
   } else {
     await p.waitForFunction(() => document.getElementById("p").hidden, null, {timeout: 60000});
     exige(await etat.textContent() === "Aucune Station trouvée." && await p.locator("#aide").isVisible(), "aucune Station : conseils affichés");
+    exige((await p.locator("#aide").textContent()).includes("Sur Mac, acceptez l’accès au réseau local, puis « Chercher à nouveau »"), "conseil pour le Mac");
     await photo(p, "4-aucune-station");
   }
   exige(pb.length === 0, "aucune erreur ni code exécuté " + pb.join(" ; "));
