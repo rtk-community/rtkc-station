@@ -86,6 +86,8 @@ static void reperes(const char *contrat)
     char chemin[512];
     snprintf(chemin, sizeof chemin, "%s/09-controle-position.md", contrat);
     sj *pc = exemple(chemin), *ref = sj_get_mut(pc, "reference");
+    controle(!strcmp(st_avis_hub_frame(pc), "ETRF2000"), "repère du hub lu dans l'exemple du contrat");
+    sj_remove(ref, "ref_frame");
     controle(!st_avis_frame_unknown(pc, "RGF93"), "rien à corriger : aucune question");
     sj_set(pc, "suggested_delta_basis", sj_str("network"));
     controle(!st_avis_frame_unknown(pc, "RGF93"), "écart mesuré entre voisines : aucune question");

@@ -365,6 +365,28 @@ static bool projection(const char *t, size_t n, st_pr_status *result, st_pr_pars
     return true;
 }
 
+/* Le conseil sur le repère ne renvoie plus à un service en particulier : l'ancien texte est refusé,
+ * puis remis pour comparer le reste au Rust. */
+static bool prior_advice(st_pr_parsed *p)
+{
+    static const char now[] = "faites calculer la position dans ce repère", then[] = " (IGN « Calcul GNSS en ligne »)";
+    for (size_t j = 0; j < p->n_warnings; j++)
+    {
+        const char *w = p->warnings[j].s, *at = w ? strstr(w, now) : nullptr;
+        if (!at) continue;
+        if (strstr(w, then)) return false;
+        size_t head = (size_t)(at - w) + sizeof now - 1;
+        ge_ds old = {0};
+        ge_ds_catn(&old, w, head);
+        ge_ds_cat(&old, then);
+        ge_ds_cat(&old, w + head);
+        if (old.oom) return false;
+        ge_ds_free(&p->warnings[j]);
+        p->warnings[j] = old;
+    }
+    return true;
+}
+
 static bool h_report(tr_t *in, sb_t *out)
 {
     size_t n;
@@ -396,6 +418,11 @@ static bool h_report(tr_t *in, sb_t *out)
         if (quoted(t,n,err)) err="aucune position reconnue dans ce texte : saisissez-la à la main";
         sb_x(out, err, strlen(err));
         return true;
+    }
+    if (!prior_advice(&p))
+    {
+        st_pr_free(&p);
+        return false;
     }
     ge_ds d = {0};
     st_pr_json(&d, &p);

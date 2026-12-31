@@ -107,6 +107,24 @@ every_h = 24
 keep = 14
 ```
 
+**Autoriser ce dossier.** Le service n'a le droit d'écrire que dans ses propres dossiers. Sans les
+commandes ci-dessous, chaque sauvegarde échoue (« Read-only file system » dans l'historique), et l'envoi
+au loin avec elle. Clé USB branchée et montée, sur la Station :
+
+```bash
+sudo install -d -m 0700 -o rtkc -g rtkc /media/usb/rtkc-station
+sudo mkdir -p /etc/systemd/system/rtkc-station.service.d
+printf '[Service]\nReadWritePaths=-/media/usb/rtkc-station\n' |
+  sudo tee /etc/systemd/system/rtkc-station.service.d/sauvegarde.conf
+sudo systemctl daemon-reload
+sudo systemctl restart rtkc-station
+```
+
+Mettez votre propre chemin s'il est différent, aux deux endroits comme dans `dir`. La diffusion s'arrête
+le temps du redémarrage. Le tiret devant le chemin laisse la Station démarrer sans la clé ; une clé
+branchée après demande de relancer le service. Sur une clé en FAT ou exFAT, la première commande peut
+refuser de donner le dossier à `rtkc` : c'est au montage qu'il faut choisir ce compte (option `uid=`).
+
 Pour avoir la copie **sur votre PC** : soit vous recopiez de temps en temps le dossier de la clé
 USB, soit vous montez un dossier partagé du PC sur la Station et vous mettez son chemin dans `dir`.
 Les archives restent chiffrées dans tous les cas.
@@ -142,8 +160,13 @@ Sur la Station :
 
 ```bash
 sudo apt install rclone
-sudo rclone config
+sudo -u rtkc -H rclone config
 ```
+
+`-u rtkc -H` est nécessaire : la Station tourne sous le compte `rtkc` et ne lit que la configuration de
+ce compte, `/var/lib/rtkc-station/.config/rclone/rclone.conf`. Avec `sudo rclone config`, comme le disait
+ce guide auparavant, le réglage va dans le dossier de `root`, que la Station ne peut pas lire : voir
+« rclone est déjà réglé, mais rien ne part » plus bas.
 
 Dans `rclone config` : « n » (nouveau dépôt), un nom (par exemple `monnuage`), puis le type
 **drive** pour Google Drive ou **onedrive** pour OneDrive. Rclone vous donne ensuite un lien à
@@ -162,12 +185,42 @@ keep = 14
 ```
 
 Les deux destinations (`dir` et `remote`) peuvent être utilisées en même temps : la meilleure
-protection est une copie locale **et** une copie cloud.
+protection est une copie locale **et** une copie cloud. Pour le cloud seul, retirez la ligne `dir`.
 
 Si le cloud ne répond pas, la Station renvoie la même archive à chaque nouvel essai (toutes les
 heures), jusqu'à la sauvegarde suivante : une longue panne n'use pas les copies locales des jours
 précédents. Si l'envoi réussit mais que les anciennes archives du cloud ne peuvent pas être effacées
 (compte sans droit de suppression, par exemple), l'historique le dit.
+
+L'envoi des fichiers RINEX (`push`) passe par la même configuration de rclone.
+
+### rclone est déjà réglé, mais rien ne part
+
+L'historique des sauvegardes dit « didn't find section in config file » : rclone a été réglé pour `root`
+au lieu de `rtkc`. Ces commandes recopient le réglage pour la Station, sans rien redemander au cloud :
+
+```bash
+sudo test -s /root/.config/rclone/rclone.conf &&
+sudo cat /root/.config/rclone/rclone.conf | sudo -u rtkc sh -c 'umask 077; set -C
+  mkdir -p /var/lib/rtkc-station/.config/rclone &&
+  cat > /var/lib/rtkc-station/.config/rclone/rclone.conf'
+```
+
+- Une configuration déjà présente pour `rtkc` n'est **jamais remplacée** : la commande répond « File
+  exists » (ou « cannot overwrite ») et ne change rien. Ajoutez alors le dépôt qui manque avec
+  `sudo -u rtkc -H rclone config`.
+- L'original reste dans le dossier de `root`. Ni `station.toml` ni les autres réglages ne changent, et la
+  Station n'a pas à redémarrer. Contrôle : `sudo -u rtkc -H rclone listremotes`, puis l'étape 4.
+- Rien ne se passe ? Le réglage est ailleurs. `sudo rclone config file`, ou `rclone config file` sans
+  `sudo`, donne son chemin, à mettre à la place des deux premiers de la commande.
+- Un réglage qui nomme un autre fichier (clé SSH, compte de service Google) : ce fichier doit aussi être
+  lisible par `rtkc`. Une configuration de rclone protégée par un mot de passe ne marche pas : la Station
+  ne peut pas le saisir.
+- Vos envois marchent déjà, par exemple avec `RCLONE_CONFIG` dans le service : ne changez rien.
+
+Cette configuration contient l'accès à votre cloud. Elle n'est ni dans le fichier de réglages ni dans les
+archives : sur une Station refaite, il faut refaire `sudo -u rtkc -H rclone config`. Une désinstallation
+avec `--purge` l'efface.
 
 Cette étape est une **action réelle** (la Station contacte un service extérieur) : à ne faire
 qu'avec l'accord du propriétaire de la base. Rappel pour la vie privée : la position d'une base
@@ -179,9 +232,12 @@ confidentialité si la base n'est pas qu'à vous.
 Sur la Station :
 
 ```bash
-sudo -u rtkc env STATION_BASE_DIR=/var/lib/rtkc-station \
+sudo -u rtkc -H env STATION_BASE_DIR=/var/lib/rtkc-station \
   rtkc-station --config /etc/rtkc-station/station.toml --backup-now
 ```
+
+Cette commande n'a pas les limites du service : elle peut réussir alors que la sauvegarde automatique
+échoue. Regardez donc aussi l'historique le lendemain, ou sept minutes après avoir relancé le service.
 
 C'est le compte et le dossier d'état du service : la copie contient tout, et elle compte dans les `keep`
 archives gardées. Sans `STATION_BASE_DIR`, la commande prend le dossier de `station.toml` comme dossier
@@ -222,7 +278,9 @@ fichier de réglages » et donnez le fichier. Vérifiez l'aperçu, puis restaure
 ## 9. Ce qui n'a pas été essayé
 
 - Le texte vient du manuel (§ 14) et de l'aide du programme ; je n'ai **pas** fait de sauvegarde
-  vers un vrai Google Drive ou OneDrive (il faut un compte et l'accord du propriétaire).
+  vers un vrai Google Drive ou OneDrive (il faut un compte et l'accord du propriétaire). Les commandes
+  des étapes 3 et 4 sont essayées avec un dossier de la machine à la place du cloud
+  (`deploy/station/test-sauvegarde-rclone.py`).
 - Les menus exacts de `rclone config` changent d'une version à l'autre : suivez les questions
   affichées.
 

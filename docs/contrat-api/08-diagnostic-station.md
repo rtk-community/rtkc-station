@@ -84,9 +84,24 @@ récepteurs eux-mêmes, toujours comme un conseil.
   depuis le hub) : la station envoie, le hub écoute. Conforme aux conditions.
 - Aucun redémarrage ni réglage à distance.
 
-## Essai local proposé (serveur d’essai seulement)
+## Essai local proposé (le serveur d'essai seulement)
 
 `gnss-sim` gagnerait un envoi de télémétrie fictive (`--telemetry`) : coupure internet simulée
 (reconnexions + silence), sous-tension (`undervoltage: true`), erreurs série ; le scénario de
 `scripts/e2e.sh` vérifie que le verdict et la notification du propriétaire (webhook local) suivent.
 Ajouté après accord sur ce document.
+
+## État d'un enregistrement qui s'arrête (`stopping`, lu dans `/api/status`)
+
+Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM brut) arrêtée porte
+`stopping` tant que l'arrêt n'est pas fini. Le champ est absent le reste du temps.
+
+| `stopping` | Sens |
+|---|---|
+| `file` | le fichier en cours se ferme et se publie |
+| `clock` | la Station attend que son heure soit sûre pour publier les dernières mesures |
+| `space` | la place manque : les dernières mesures sont gardées sur le disque, pas encore publiées |
+| `error` | le disque refuse l'écriture pour une autre raison : les mesures sont gardées, pas encore publiées |
+
+La Station réessaie seule. Ce champ n'est pas encore envoyé au hub. Un lecteur traite une valeur
+qu'il ne connaît pas comme un arrêt encore en cours.

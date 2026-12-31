@@ -11,8 +11,11 @@ de connexion stable.
 
 ## Source NTRIP (station → caster, port 2101)
 
-Le caster ne libère le point de montage d'une session morte qu'après 60 s sans données
-(`source_read_timeout`, valeur amont par défaut) : une source qui revient trop vite reçoit 409.
+Une source qui revient avec les mêmes identifiants reprend son point de montage en quatre secondes
+environ si son ancienne liaison ne répond plus (`session_takeover` de caster.yaml, allumé d'origine) : la
+réponse attend ce contrôle. Par l'accès TLS (port 443), c'est le frontal qui ferme l'ancienne liaison, en
+30 secondes en général et jusqu'à une minute sur un réseau mobile lent : d'ici là, 409. Si l'ancienne répond encore, elle garde la place et la nouvelle reçoit 409 ; un
+caster sans ce réglage ne libère la place qu'après 60 s sans données (`source_read_timeout`).
 
 | Réponse ou événement | Conduite |
 | --- | --- |
@@ -43,7 +46,7 @@ nécessaire après une reprise du tunnel, la source NTRIP suit les règles ci-de
 
 ## Ce que cela demande à RTKBase
 
-Le client d'API d’un agent applique déjà ces cadences (copie PC du 1/11). Le reconnecteur NTRIP
+Le client d’API d’essai applique déjà ces cadences. Le reconnecteur NTRIP
 existant de RTKBase n'est pas modifié par ce lot ; ses délais restent à aligner séparément.
 
 ## Côté hub
@@ -56,7 +59,7 @@ transformation) : recul × [0,5 ; 1,0], jamais moins de 2 s.
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai avec le simulateur : source coupée puis relancée (reprise à 5 s), deux sources sur le même
+Sur le serveur d'essai avec le simulateur : source coupée puis relancée (reprise à 5 s), deux sources sur le même
 point de montage (409 pendant 60 s, puis reprise), mauvais mot de passe (arrêt, nouvel essai à
 10 min), point de montage en quarantaine (404, 5 min) ; client d'API soumis à 429 avec `Retry-After`
 respecté.

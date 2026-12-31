@@ -129,9 +129,9 @@ var VigieVue = (function () {
     if (!el || !main.contains(el)) return;
     ancre = "";
     montrer(el);
-    // Ces deux cartes n'existent qu'une fois les données reçues. Les autres
+    // Ces cartes n'existent qu'une fois les données reçues. Les autres
     // destinations conservent leur propre prise de focus (retour de version…).
-    if (el.id === "programme" || el.id === "materiel") {
+    if (/^(?:programme|materiel|demande-r\d)$/.test(el.id)) {
       el.tabIndex = -1;
       el.focus({preventScroll:true});
       el.scrollIntoView({block:"start"});

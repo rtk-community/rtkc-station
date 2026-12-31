@@ -12,6 +12,7 @@
 #include "station/st_state.h"
 #include "st_th.h"
 #include "st_th_state.h"
+#include "../src/st_util.h"
 
 static const char *s_of(const sj *v)
 {
@@ -224,6 +225,52 @@ void th_pipe_of(const sj *j, st_pipeline_status *p)
     }
 }
 
+/* Deux phrases du bilan disent le motif au lieu de « pas encore relié » : enregistrement en pause et
+ * liaison interrompue. L'ancien texte est refusé, puis remis pour comparer le reste au Rust. */
+static bool prior_why(const st_pipeline_status *p, size_t np, st_health *h)
+{
+    char *kept = nullptr;
+    bool stale = false, plain = false;
+    for (size_t k = 0; k < np; k++)
+        for (size_t j = 0; j < p[k].n_outputs; j++)
+        {
+            const st_output_status *o = &p[k].outputs[j];
+            const char *s = o->state ? o->state : "", *kind = o->kind ? o->kind : "";
+            bool paused = !strcmp(s, "error") && (!strcmp(kind, "file") || !strcmp(kind, "rinex"));
+            bool lost = o->sessions && !strcmp(kind, "ntrip") && (!strcmp(s, "retry") || !strcmp(s, "connecting"));
+            ge_ds old = {0}, now = {0};
+            st_ds_printf(&old, "%s : %s pas encore relié", p[k].id, o->label);
+            if (paused)
+            {
+                const char *m = o->last_error ? o->last_error : "";
+                if (strcmp(m, "enregistrement en pause : disque presque plein") &&
+                    strcmp(m, "enregistrement en pause : disque absent, rien n'est écrit à sa place"))
+                    m = "écriture de l'enregistrement interrompue";
+                st_ds_printf(&now, "%s : %s", p[k].id, m);
+            }
+            else if (lost)
+                st_ds_printf(&now, "%s : liaison interrompue avec %s. Vérifiez le réseau et le serveur.", p[k].id,
+                             o->label);
+            if (old.oom || now.oom) return false;
+            if (!strcmp(h->why, old.s))
+            {
+                if (paused || lost) stale = true;
+                else plain = true;
+            }
+            if (!kept && (paused || lost) && !strcmp(h->why, now.s))
+                kept = st_ds_take(&old);
+            ge_ds_free(&old);
+            ge_ds_free(&now);
+        }
+    if (kept)
+    {
+        free(h->why);
+        h->why = kept;
+        return true;
+    }
+    return !stale || plain;
+}
+
 static bool h_state(tr_t *in, sb_t *out)
 {
     size_t n;
@@ -243,6 +290,7 @@ static bool h_state(tr_t *in, sb_t *out)
     }
     st_health h;
     if (!st_overall_health(p, np, now, &h)) return false;
+    if (!prior_why(p, np, &h)) return false;
     sb_tok(out, h.level);
     sb_x(out, h.why, strlen(h.why));
     free(h.why);

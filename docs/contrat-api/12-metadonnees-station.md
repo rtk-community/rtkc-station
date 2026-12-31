@@ -43,7 +43,9 @@ appliquer les corrections de centre de phase de l'ANTEX IGS, générer une sourc
   (composantes E et N de la même convention).
 - **Règle contre la double application** : le hub ne retranche ni n'ajoute jamais `arp_height_m`
   ou les excentricités à la 1005, qui est déjà à l'ARP. Ces valeurs ne servent qu'à exprimer un
-  résultat au repère au sol, et cette conversion est toujours indiquée dans la réponse. Les
+  résultat au repère au sol, et cette conversion est toujours indiquée dans la réponse. Seul cas
+  inverse : une référence du hub enregistrée au repère au sol est ramenée à l'ARP avant diffusion
+  (`docs/hub-c/point-reference.md`). Les
   corrections ANTEX (décalage et variations du centre de phase) s'appliquent **à partir de l'ARP**,
   séparément.
 - **Antenne générique ou inconnue** : calibration non établie ; aucune obligation ANTEX. Le hub
@@ -86,13 +88,13 @@ qui diffère du déclaré reste prioritaire (constat `antenna_mismatch` du docum
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : base simulée émettant `ADVNULLANTENNA` et un décalage vertical de centre de phase
+Sur le serveur d'essai : base simulée émettant `ADVNULLANTENNA` et un décalage vertical de centre de phase
 connu → écart vertical visible sur la liaison RTK ; déclaration du type exact → écart corrigé ;
 type inexistant → `422 antenna_unknown` ; `If-Match` périmé → `412`.
 
 ## 12.x Mode base SSR et calcul régional (11/11/2026)
 
-Décision du propriétaire : « c'est d'office Ginan s'il y a SSR ; s'il y a un problème, c'est en
+Règle : « c'est d'office Ginan s'il y a SSR ; s'il y a un problème, c'est en
 orange et on dit pourquoi ».
 
 - `GET /api/v1/meta` annonce `station_features: ["ssr_mode"]`. Une Station n'envoie `ssr_mode`

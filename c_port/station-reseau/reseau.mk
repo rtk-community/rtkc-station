@@ -255,7 +255,7 @@ essai-retour-version: station-reseau
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-reseau/tools/essai_retour_version.py --station $(BUILD)/rtkc-station --publiee "$(ANCIEN)"
 
-# Parcours minimal récepteur → Station → caster → client (lot ST1, docs/mission/reproduire.md) : la
+# Parcours minimal récepteur → Station → caster → client : la
 # vraie Station C, un faux récepteur, un relais qui date les trames, un faux caster NTRIP, un rover
 # et un client TCP, dans un espace réseau sans sortie (unshare -rn). PARCOURS_SCENARIO=s1|lent,
 # PARCOURS_DUREE (s), PARCOURS_RESULTAT (fichier JSON), PARCOURS_ARGS (autres options).
@@ -333,6 +333,7 @@ banc-station-reseau: station-rust-reseau
 test-station-reseau: corpus-station-reseau
 	$(MAKE) -s BUILD=$(SRBUILD) station-reseau
 	$(SRBUILD)/test_station_reseau $(SRCORPUS)
+	python3 -I station-reseau/tools/essai_accueil_reconnu.py $(CURDIR)/$(SRBUILD)/rtkc-station
 	$(MAKE) -s essai-vigie-secours
 	$(MAKE) -s essai-vigie-conservation
 	$(MAKE) -s essai-vigie-arret

@@ -34,8 +34,12 @@ pour enregistrer les mesures au format RINEX 3.04, un fichier par jour au pas de
 30 secondes. Si vous connaissez déjà la position,
 indiquez-la dans la page. Sinon,
 suivez l'avancement sur l'Accueil. Quand le fichier de 24 h est prêt, téléchargez-le,
-envoyez-le à l'IGN et collez le rapport dans la Station. Vérifiez la position avant
-de configurer les sorties. La Station n'envoie aucune correction tant que vous
+faites-le calculer par un service de calcul et collez le rapport dans la Station. Le
+service en ligne de l'IGN était fermé le 28 décembre 2026 ; l'Accueil mène au site
+<https://rgp.ign.fr/>, qui indique s'il est ouvert. Si la Station est reliée à un hub
+qui le permet, l'Accueil propose d'abord de lui demander une moyenne de 24 h. L'opérateur
+du hub doit l'accepter, puis vous communiquer la position à saisir. La Station ne calcule
+pas elle-même une position précise. Vérifiez la position avant de configurer les sorties. La Station n'envoie aucune correction tant que vous
 n'avez pas configuré de diffusion.
 
 **Position approximative.** Sans position déclarée, la Station peut relayer la position

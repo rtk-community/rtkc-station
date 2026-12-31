@@ -1,0 +1,19 @@
+TROUVER MA STATION
+
+Ce programme cherche votre Station sur le réseau local. La réponse s'affiche dans votre navigateur.
+
+1. Dans le gestionnaire de fichiers : clic droit sur « trouver-ma-station », puis « Exécuter comme
+   un programme » (le nom exact dépend de votre bureau).
+2. Si rien ne s'ouvre : ouvrez un terminal dans ce dossier, tapez ./trouver-ma-station puis Entrée,
+   et ouvrez l'adresse affichée dans votre navigateur.
+
+--------------------------------------------------------------------------------------------------
+
+FIND MY STATION
+
+This program looks for your Station on the local network. The answer appears in your browser.
+
+1. In the file manager: right-click "trouver-ma-station", then "Run as a Program" (the exact
+   wording depends on your desktop).
+2. If nothing opens: open a terminal in this folder, type ./trouver-ma-station then Enter, and open
+   the address it prints in your browser.

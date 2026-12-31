@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 Jean-Charles Lavaux */
 /* Port de station-core/src/state.rs, autonomous.rs, crosscheck.rs (voir st_state.h). */
 #include "station/st_state.h"
+#include "station/st_place.h"
 #include "station/st_config.h"
 
 #include <math.h>
@@ -198,7 +199,14 @@ bool st_overall_health(const st_pipeline_status *pipes, size_t n, int64_t now, s
             const char *s = o->state ? o->state : "";
             ge_ds e = {0};
             if (eq(s, "connected") || eq(s, "listening") || eq(s, "writing") || eq(s, "disabled")) continue;
-            if (eq(s, "auth_refused")) {
+            if (eq(s, "error") && (eq(o->kind, "file") || eq(o->kind, "rinex"))) {
+                /* Le bilan est public. Ne pas y copier le chemin ni une erreur système quelconque. */
+                const char *motif = o->last_error;
+                if (!eq(motif, ST_PLACE_MOTIF_PLEIN) && !eq(motif, ST_PLACE_MOTIF_ABSENT))
+                    motif = "écriture de l'enregistrement interrompue";
+                st_ds_printf(&e, "%s : %s", p->id, motif);
+                hraise(out, "warn", &e);
+            } else if (eq(s, "auth_refused")) {
                 st_ds_printf(&e, "%s : mot de passe refusé par %s", p->id, o->label);
                 hraise(out, "error", &e);
             } else if (eq(s, "not_found")) {
@@ -208,6 +216,10 @@ bool st_overall_health(const st_pipeline_status *pipes, size_t n, int64_t now, s
                 st_ds_printf(&e, "%s : une autre machine alimente sans doute ce point de montage (%s)", p->id,
                              o->label);
                 hraise(out, "error", &e);
+            } else if (o->sessions && eq(o->kind, "ntrip") && (eq(s, "retry") || eq(s, "connecting"))) {
+                st_ds_printf(&e, "%s : liaison interrompue avec %s. Vérifiez le réseau et le serveur.", p->id,
+                             o->label);
+                hraise(out, "warn", &e);
             } else {
                 st_ds_printf(&e, "%s : %s pas encore relié", p->id, o->label);
                 hraise(out, "warn", &e);

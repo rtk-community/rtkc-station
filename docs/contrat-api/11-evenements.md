@@ -60,11 +60,11 @@ vers la station, aucune commande.
 | `state_changed` | état de modération de la base modifié (opérateur ou surveillance) | `from`, `to`, `by` (`operator`, `watch`, `hub` si non attribué), `reason` (`manual`, `archive`, `moved`, `restored`, `corrected`) |
 | `alert_opened`, `alert_closed` | alerte du hub concernant cette base | identifiant d'alerte, écarts éventuels (jamais de coordonnée) |
 | `position_verdict` | changement du verdict du document 9 | `verdict`, `offset_enu_m`, `identifiable` |
-| `reference_changed` | nouvelle génération de référence (1005 changée, déclaration du document 9, adoption par l'opérateur ou la surveillance) | `reference_generation`, `source` |
+| `reference_changed` | nouvelle génération de référence (1005 changée, déclaration du document 9, adoption par l'opérateur ou la surveillance, point ou hauteur d'antenne d'une référence au repère au sol) | `reference_generation`, `source` |
 | `advice_changed` | constat du document 10 apparu, disparu ou changé de gravité (comparé chaque minute) | `code`, `present`, `severity` (si présent) |
 | `token_rotation_due` | jeton de station à renouveler sous 7 jours (document 2) | `token_id`, `expires_at_utc` |
 | `update_key_rotation` | clé de publication du hub changée (contrat 17, § 17.7 bis) | `statement` (`old_key`, `new_key`, `seq`, `hub_instance_id`), `signature_old`, `signature_new` |
-| `operator_message` | message libre de l'opérateur à cette base ou à toutes | — |
+| `operator_message` | message libre de l'opérateur à cette base ou à toutes ; proposé par un compte IA et approuvé, il finit par « (rédigé avec une IA, approuvé par un opérateur) », ajouté par le hub C | `proposal` (numéro de la proposition), seulement s'il vient d'un compte IA |
 | `update_planned` | une mise à jour de la Station est planifiée pour cette base (document 17) : relire `GET /station/update` | `version`, `not_before_utc`, `not_after_utc`, `rollout_id` |
 | `update_reported` | état rapporté par la station pour une mise à jour (document 17) | `update_id`, `state`, `version`, `reason` |
 
@@ -93,6 +93,6 @@ posés par le hub dans la transaction (opérateur : `manual` ou `archive` ; surv
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : base simulée mise en quarantaine par l'opérateur → `state_changed` rendu en moins de 2 s
+Sur le serveur d'essai : base simulée mise en quarantaine par l'opérateur → `state_changed` rendu en moins de 2 s
 à une lecture longue en attente ; reprise avec `after` → aucun doublon ; `after` antérieur à la
 rétention → `410 events_expired`.

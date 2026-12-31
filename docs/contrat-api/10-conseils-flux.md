@@ -3,7 +3,7 @@
 **Objet.** Le hub analyse en continu le flux de chaque base (types de messages, cadence, signaux,
 datation, antenne déclarée, décodage). Ce qu'il y trouve se traduit souvent par un réglage précis
 de RTKBase. Ce document propose de le rendre à la station sous forme de **constats codés**, que
-l'interface de RTKBase peut afficher, et que un agent peut transformer en réglages côté station s'il
+l'interface de RTKBase peut afficher, et que la station peut transformer en réglages côté station s'il
 le juge utile. Le hub ne change rien à la station.
 
 **Informatif uniquement** (accord). Aucun constat ne justifie de supprimer un message ou de
@@ -69,14 +69,14 @@ validée sur une ligne de base nulle, pas une preuve d'équivalence physique des
 | `switches_frequent` | plus de 3 bascules entre récepteurs dans l'heure (télémétrie de la station, document 8) : **avertissement** | vérifier le récepteur principal (câble, alimentation, port, liaison TCP) |
 | `crosscheck_<nature>` | constat `warn` du contrôle croisé du groupe d'antenne remonté par la station (`weak_band`, `missing_satellites`, `same_receiver`) | comparer les réglages des récepteurs du groupe ; vérifier le répartiteur |
 
-Les seuils sont ceux du hub (`docs/exploitation.md`) et publiés avec la réponse si un agent le souhaite.
+Les seuils sont ceux du hub (`docs/exploitation.md`) et publiés avec la réponse sur demande.
 Un constat disparaît dès que la fenêtre suivante ne le montre plus.
 
 ## Ce que cela demande à RTKBase
 
 Rien avant revue. Une fois adopté : lecture toutes les 10 à 60 min ; afficher les constats et
-l'action suggérée ; **aucun réglage automatique** depuis cette réponse (décision du propriétaire ou
-d’un agent).
+l'action suggérée ; **aucun réglage automatique** depuis cette réponse (la décision reste au
+propriétaire de la station).
 
 ## Côté hub
 
@@ -102,7 +102,7 @@ Ajouté le 2/11, à partir de l'analyse minute du flux (module ciel et signaux) 
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : base simulée sans 1033 → `antenna_generic` ; avec 1004/1012 ajoutés → `legacy_obs_duplicate` ;
+Sur le serveur d'essai : base simulée sans 1033 → `antenna_generic` ; avec 1004/1012 ajoutés → `legacy_obs_duplicate` ;
 époques décalées de 0,1 s → `epoch_off_grid` en avertissement ; retour à la configuration normale →
 liste vide à la fenêtre suivante.
 

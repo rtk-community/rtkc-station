@@ -515,7 +515,7 @@ static st_pr_status finish(ctx *c, st_pr_parsed *p, const char **err)
             ge_ds_cat(&w, "repère ");
             ge_ds_sv(&w, f);
             ge_ds_cat(&w, " : le réseau Centipède attend RGF93 / ETRS89. La Station ne convertit pas : "
-                          "faites calculer la position dans ce repère (IGN « Calcul GNSS en ligne »), "
+                          "faites calculer la position dans ce repère, "
                           "sinon l'écart peut atteindre plusieurs décimètres");
             warn(p, &w);
         }

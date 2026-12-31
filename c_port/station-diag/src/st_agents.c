@@ -1002,7 +1002,7 @@ bool st_ag_coordinate(const st_ag_obs *o, const st_ag_finding *f, size_t nf, st_
          {"S'assurer que ce changement était voulu"}, 1},
         {"archives.push_failed", "diag.push", "Envoi des enregistrements en échec",
          "dépôt rclone injoignable ou identifiants refusés", 0.7,
-         {"Vérifier le dépôt avec « rclone lsd » sur la station", "Les fichiers restent en local jusqu'à leur purge"},
+         {"Vérifier le dépôt avec « sudo -u rtkc -H rclone lsd nom: » sur la station", "Les fichiers restent en local jusqu'à leur purge"},
          2},
         {"archives.silent", "place.muet", "Disque des enregistrements : il ne répond plus",
          "la diffusion continue et les mesures attendent en mémoire ; si le disque tarde trop, les plus récentes seront perdues", 0.95,

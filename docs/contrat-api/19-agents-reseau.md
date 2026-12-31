@@ -1,7 +1,6 @@
 # Document 19 — Agents de la station et agent réseau du hub
 
-Statut : implémenté (6/11/2026). Demande du propriétaire : « IA interne avec plusieurs agents pour
-le contrôle et le suivi sans avoir recours à une IA externe payante, en corrélation avec le hub ».
+Statut : implémenté (6/11/2026). But : une IA interne, à plusieurs agents, qui aide au contrôle et au suivi sans IA externe payante, en lien avec le hub.
 
 Rien ici n'appelle un modèle extérieur ni ne demande une clé : les agents sont des règles, des
 statistiques apprises sur place (ciel de l'antenne par jour sidéral, régressions) et un
@@ -109,7 +108,11 @@ d'abord les modes communs :
   quand le mode commun cesse ;
 - `GET /api/v1/fleet/agents` (équipe) rend les modes communs **avec** les bases touchées et les
   diagnostics de chaque station ; `GET /api/v1/agent/brief` les reprend (`internal_agents`) pour
-  les comptes IA.
+  les comptes IA. Chaque base de ce résumé porte aussi `causes` : la cause de ses pannes selon le hub, sa
+  certitude, ses preuves et ce qui manque (`docs/hub-c/ia-interne.md`) ; liste vide sans panne, `null` si la
+  lecture a échoué. Le texte d'une alerte et le champ `cause` d'un mode commun donnent une cause générale,
+  écrite sans ces mesures : en cas de désaccord, `causes` fait foi. `hors_table` avec la
+  preuve `relayee`, `quarantaine` ou `archivee` : base d'un autre caster, ou retirée par le hub ; pas une Station à dépanner.
 
 ## 5. Effets sur la station
 
