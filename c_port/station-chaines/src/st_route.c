@@ -317,7 +317,12 @@ bool st_selector_on_tick(st_selector *s, int64_t now)
 {
     bool active_alive = s->has_active && (alive(s, s->active, now) || finishing(s, now));
     if (active_alive) {
-        if (s->has_pending && now - s->pending_since > EPOCH_WAIT_MAX_MS) return switch_to(s, true, s->pending, now);
+        if (s->has_pending && now - s->pending_since > EPOCH_WAIT_MAX_MS) {
+            /* La fin d'époque a tardé : la cible peut s'être tue entre-temps. */
+            size_t w;
+            if (desired(s, now, &w) && w == s->pending) return switch_to(s, true, w, now);
+            s->has_pending = false;
+        }
         return false;
     }
     size_t w = 0;
