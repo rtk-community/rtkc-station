@@ -453,6 +453,8 @@ struct client {
     int64_t since_ms;
     st_rover_gga gga;
     int64_t gga_ms;
+    bool wrote_obs;
+    uint64_t last_obs_mono;
 };
 
 struct pipe_rt {
@@ -1951,6 +1953,11 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
         return;
     }
     observation_written(k->o, k->pending_type);
+    /* Un autre client du même caster peut avoir une file différente. */
+    if (k->lc && type_observation(k->pending_type)) {
+        k->wrote_obs = true;
+        k->last_obs_mono = k->o->last_obs_mono;
+    }
     fresh_handed(&k->fr);
     out_count(k->o, k->cur);
     cl_pump(k);
@@ -3404,6 +3411,7 @@ size_t st_chaines_reconnect_now(st_chaines *c)
 size_t st_chaines_rovers(st_chaines *c, st_chaines_rover_fn fn, void *arg)
 {
     size_t n = 0;
+    uint64_t now = mono_ms();
     for (size_t i = 0; c && i < c->n; i++) {
         pipe_rt *pr = &c->pipes[i];
         if (!pr->outs) continue;
@@ -3415,6 +3423,10 @@ size_t st_chaines_rovers(st_chaines *c, st_chaines_rover_fn fn, void *arg)
                 st_chaines_rover r = {.pipeline = pr->p->id, .mountpoint = o->o->mountpoint, .peer = k->peer,
                                       .since_ms = k->since_ms, .gga = k->gga.last_n ? k->gga.last : nullptr,
                                       .gga_n = k->gga.last_n, .gga_ms = k->gga_ms};
+                if (k->wrote_obs && k->last_obs_mono <= now) {
+                    r.wrote_obs = true;
+                    r.obs_age_ms = now - k->last_obs_mono;
+                }
                 if (fn) fn(arg, &r);
                 n++;
             }

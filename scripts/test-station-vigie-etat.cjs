@@ -229,6 +229,8 @@ function rover(port, mp) {
       eq(rv.rovers.length, 1, 'rovers : un rover branché (/api/vigie/rovers)');
       const tr = await fr.locator('main section.p.c5 tbody tr').first().innerText();
       ok(tr.includes('Rover ' + rv.rovers[0].id.toUpperCase()) && tr.includes(m[2]), 'rovers : identifiant masqué et point de montage');
+      eq(rv.rovers[0].differential_age_s, 1, 'rovers : champ 13 de la GGA du témoin');
+      ok(tr.includes('Âge différentiel déclaré') && tr.includes('1,0 s'), 'rovers : âge déclaré dans la ligne du témoin');
       ok(tr.includes('fixe RTK'), 'rovers : solution tirée de sa phrase GGA');
       ok(!/127\.0\.0\.1/.test(await fr.locator('main section.p.c5').innerText()), 'rovers : adresse du rover jamais montrée');
       // Relance de la liaison au hub. La Station d'essai n'a pas de hub : la fenêtre le dit et le bouton
