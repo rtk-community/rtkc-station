@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`STATION_DIAGNOSTIC_HUB`), la télémétrie dit aussi les refus du hub, les reprises et les rapports abandonnés. Éteint d'origine.
 - Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
 - Nouvelle page de lecture seule, à l’adresse /api/vigie/profils : les lignes de réglage à écrire pour chaque sortie NTRIP. En français, sans lien depuis les autres pages pour l’instant.

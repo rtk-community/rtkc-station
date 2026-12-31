@@ -295,6 +295,8 @@ fuzz-temoin-rtk: $(LIB)
 # sc_lc_requete : équivalent C de la cible Rust localcaster_request (fuzz/fuzz_targets).
 SCFUZZ_TOUTES := sc_lcaster sc_sink sc_route sc_ntrip sc_hotplug sc_receivers sc_lc_requete
 SCFUZZ_CIBLES ?= $(SCFUZZ_TOUTES)
+# Cibles à part, chacune avec son propre fichier (fuzz/fz_<nom>.c).
+SCFUZZ_SEULS ?= capture
 fuzz-station-chaines: $(SRVIGIE_C)
 	@mkdir -p $(SCBUILD)/fuzz
 	@set -e; for c in $(SCFUZZ_CIBLES); do \
@@ -306,6 +308,14 @@ fuzz-station-chaines: $(SRVIGIE_C)
 	       > $(SCBUILD)/fuzz/fz_$$c.log 2>&1; then \
 	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
 	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SCBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
+	done
+	@set -e; for c in $(SCFUZZ_SEULS); do \
+	  clang $(FUZZ_FLAGS) station-chaines/fuzz/fz_$$c.c $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
+	  mkdir -p $(SCBUILD)/fuzz/corpus-$$c; \
+	  if ! $(SCBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
+	       -artifact_prefix=$(SCBUILD)/fuzz/ $(SCBUILD)/fuzz/corpus-$$c > $(SCBUILD)/fuzz/fz_$$c.log 2>&1; then \
+	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
+	  echo "fz_$$c : aucun plantage en $(FUZZ_SECONDS) s"; \
 	done
 
 fuzz-station: fuzz-station-chaines

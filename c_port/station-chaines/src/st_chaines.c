@@ -40,6 +40,7 @@
 #include "gnss_engine/ge_sbf.h"
 #include "gnss_engine/ge_time.h"
 #include "gnss_engine/ge_ubx.h"
+#include "st_capture.h"
 #include "station/st_backoff.h"
 #include "station/st_etats.h"
 #include "station/st_files.h"
@@ -477,6 +478,7 @@ struct client {
 };
 
 struct pipe_rt {
+    st_capture *capture;
     st_chaines *c;
     size_t i;
     const st_pipeline *p;
@@ -1319,6 +1321,7 @@ static void route_emit(void *arg, const uint8_t *f, size_t n)
     uint16_t t = gc_frame_msg_type(f, n);
     int64_t now = (int64_t)mono_ms();
     st_rtcm_mark(&pr->produced, t);
+    if (pr->capture) st_capture_frame(pr->capture, (uint64_t)now, pr->ps->switches, f, n);
     st_rtcm_made(&pr->seen, t, now);
     if (observation_utile(t, f, n)) {
         pr->ps->has_last_obs_mono = true;
@@ -1361,6 +1364,7 @@ static void tick_cb(evutil_socket_t fd, short what, void *arg)
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
+    if (pr->capture) st_capture_tick(pr->capture, mono_ms());
     if (pr->c->sampling) check_next(pr->c, mono_ms());
     int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
     if (!st_router_tick_mono(pr->router, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
@@ -3281,6 +3285,17 @@ st_chaines *st_chaines_start(struct event_base *base, const st_config *cfg, cons
         pipe_rt *pr = &c->pipes[i];
         const st_pipeline *p = pr->p;
         if (!p->enabled) continue; /* chaîne suspendue : montrée, rien n'est lu ni envoyé */
+        const char *spec = getenv("RTKC_CAPTURE");
+        const char *dir = st_capture_target(spec, p->id);
+        /* Une directive explicite, même vide, remplace l’ancien couple. */
+        if (!spec) {
+            const char *legacy = getenv("RTKC_CAPTURE_PIPELINE");
+            if (legacy && *legacy && !strcmp(legacy, p->id)) dir = getenv("RTKC_CAPTURE_DIR");
+        }
+        if (dir && *dir) {
+            pr->capture = st_capture_open(dir);
+            if (!pr->capture) fprintf(stderr, "WARN capture RTCM : volume dédié indisponible\n");
+        }
         pr->raw = raw_tx(c, p->id);
         pr->router = st_router_new(cfg, p, pr->ps, route_emit, route_raw, pr);
         pr->releve = st_releve_new(p);
@@ -3384,6 +3399,7 @@ void st_chaines_stop(st_chaines *c)
             if (o->idle) event_del(o->idle);
             if (o->fr.ev) event_del(o->fr.ev);
         }
+        st_capture_tick(pr->capture, UINT64_MAX);
         if (pr->tick) event_del(pr->tick);
         if (pr->deadline) event_del(pr->deadline);
     }
@@ -3406,6 +3422,8 @@ static bool enregs_finis(const st_chaines *c, bool *muets)
 
 bool st_chaines_finished(const st_chaines *c)
 {
+    for (size_t i = 0; c && i < c->n; i++)
+        if (!st_capture_done(c->pipes[i].capture)) return false;
     return !c || (!c->place_job && enregs_finis(c, nullptr));
 }
 
@@ -3478,6 +3496,7 @@ bool st_chaines_free(st_chaines *c)
         bcast_close(&pr->btx);
         if (pr->tick) event_free(pr->tick);
         if (pr->deadline) event_free(pr->deadline);
+        st_capture_free(pr->capture);
         st_router_free(pr->router);
         st_releve_free(pr->releve);
     }
