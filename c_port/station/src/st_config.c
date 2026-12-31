@@ -305,6 +305,16 @@ static bool fo_user(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output)
 static bool fo_name(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->name); }
 static bool fo_drop(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_u16v(v, c, &o->drop_types, &o->n_drop); }
 static bool fo_keep(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_u16v(v, c, &o->keep_types, &o->n_keep); }
+static const char *const MSM_PROFILES[] = {"original", "msm4", "1hz", "msm4_1hz"};
+static bool fo_msm(void *obj, const st_tv *v, bool c)
+{
+    (void)c;
+    OBJ(st_output);
+    int index;
+    if (!rd_enum(v, MSM_PROFILES, 4, &index)) return false;
+    o->msm_profile = (unsigned)index;
+    return true;
+}
 static bool fo_antenna(void *obj, const st_tv *v, bool c)
 {
     (void)c;
@@ -316,6 +326,12 @@ static bool fo_antenna(void *obj, const st_tv *v, bool c)
 }
 static bool fo_tls(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_bool(v, &o->tls); }
 static bool fo_ca(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->ca_file); }
+static bool fo_auto_description(void *obj, const st_tv *v, bool c)
+{
+    (void)c;
+    OBJ(st_output);
+    return rd_bool(v, &o->auto_description);
+}
 static bool fo_listen(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->listen); }
 static bool fo_maxc(void *obj, const st_tv *v, bool c) { OBJ(st_output); return rd_uint(v, c, UINT64_MAX, &o->max_clients); }
 static bool fo_device(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output); return rd_str(v, &o->device); }
@@ -355,8 +371,11 @@ static bool fo_push(void *obj, const st_tv *v, bool c) { (void)c; OBJ(st_output)
 static const fdef OUT_NTRIP[] = {{"enabled", fo_enabled, false}, {"host", fo_host, true},      {"port", fo_port, false},
                                  {"mountpoint", fo_mount, true},   {"version", fo_version, false}, {"user", fo_user, false},
                                  {"name", fo_name, false},         {"drop_types", fo_drop, false}, {"keep_types", fo_keep, false},
+                                 {"msm", fo_msm, false},
                                  {"antenna", fo_antenna, false},   {"tls", fo_tls, false},         {"ca_file", fo_ca, false}};
 static const fdef OUT_CASTER[] = {{"enabled", fo_enabled, false}, {"listen", fo_listen, true}, {"mountpoint", fo_mount, true},
+                                  {"auto_description", fo_auto_description, false},
+                                  {"msm", fo_msm, false},
                                   {"user", fo_user, false},       {"max_clients", fo_maxc, false}};
 static const fdef OUT_SERIAL[] = {{"enabled", fo_enabled, false}, {"device", fo_device, true}, {"baud", fo_baud, false}};
 static const fdef OUT_TCP[] = {{"enabled", fo_enabled, false}, {"listen", fo_listen, true}, {"max_clients", fo_maxc, false}};
@@ -1015,6 +1034,10 @@ static void output_json(ge_ds *d, const st_output *o)
         K("enabled", false);
         jb(d, false);
     }
+    if (o->msm_profile) {
+        K("msm", false);
+        js(d, MSM_PROFILES[o->msm_profile]);
+    }
     switch (o->kind) {
     case ST_OUT_NTRIP:
         K("host", false);
@@ -1047,6 +1070,10 @@ static void output_json(ge_ds *d, const st_output *o)
     case ST_OUT_NTRIP_CASTER:
         K("listen", false);
         js(d, o->listen);
+        if (o->auto_description) {
+            K("auto_description", false);
+            jb(d, true);
+        }
         K("mountpoint", false);
         js(d, o->mountpoint);
         K("user", false);

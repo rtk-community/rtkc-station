@@ -16,6 +16,9 @@
 
 #include "gc_test/harness.h"
 #include "station/st_lcaster.h"
+#include "../src/st_profil.h"
+#include "../src/st_table.h"
+#include "gnss_codec/gc_bits.h"
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
@@ -744,6 +747,49 @@ static int hs_sh(const char *dir, const char *cmd)
     return system(s);
 }
 
+static void c_description(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\n"
+                               "kind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                               "auto_description=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("description locale, choix", ok && cfg.pipelines[0].outputs[0].auto_description);
+    if (ok) st_config_free(&cfg);
+    static const char choix[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:10\"\nmountpoint=\"C\"\n"
+                                "auto_description=false\n";
+    ok = st_config_parse(choix, sizeof choix - 1, &cfg);
+    CHECK("description automatique éteinte d'origine et refus explicite",
+          ok && !cfg.pipelines[0].outputs[0].auto_description && !cfg.pipelines[0].outputs[1].auto_description);
+    if (ok) st_config_free(&cfg);
+    st_lc_settings settings = {.mountpoint = "B", .name = "base"};
+    st_table table = {0};
+    uint8_t pl[22] = {0x43, 0x20, 7};
+    gc_frame f;
+    ge_ds d = {0};
+    CHECK("description locale, MSM4", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 1000, nullptr);
+    st_table_note(&table, f.raw, f.len, 2000, nullptr);
+    st_table_response(&d, &settings, true, &table, 3000);
+    CHECK("description locale, fréquence et débit", d.s && strstr(d.s, "STR;B;base;RTCM 3;1074(1);0;GPS;") &&
+          strstr(d.s, ";none;N;N;224;\r\nENDSOURCETABLE\r\n"));
+    ge_ds_free(&d);
+    pl[0] = 0x44; pl[1] = 0x60; pl[2] = 8;
+    CHECK("description locale, autre station", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 3100, nullptr);
+    st_table_response(&d, &settings, false, &table, 3200);
+    CHECK("description locale, bascule", d.s && !strstr(d.s, "1074") && strstr(d.s, ";1094;0;GAL;"));
+    ge_ds_free(&d);
+    st_table_response(&d, &settings, true, &table, 123100);
+    CHECK("description locale, expiration", d.s && !strstr(d.s, "1094") && !strstr(d.s, "GAL"));
+    ge_ds_free(&d);
+    st_lc_sourcetable_response(&d, &settings, false);
+    CHECK("description par défaut inchangée", d.s && strstr(d.s, ";RTCM 3.3;;2;GNSS;"));
+    ge_ds_free(&d);
+}
+
 static void c_heure_sure(void)
 {
     char dir[] = "/tmp/c-chaines-heure-XXXXXX";
@@ -809,6 +855,60 @@ static void c_arret_place(void)
     if (b) event_base_free(b);
     st_config_free(&cfg);
     CHECK("arrêt et place : dossier effacé", hs_sh(dir, "rm -rf \"$PWD\"") == 0);
+}
+
+static void count_sent(void *arg, const uint8_t *f, size_t n, const void *source)
+{
+    (void)source;
+    CHECK("cadence, CRC", !gc_crc24q(f, n));
+    (*(int *)arg)++;
+}
+
+static void c_profil(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                               "host=\"127.0.0.1\"\nmountpoint=\"B\"\nmsm=\"msm4_1hz\"\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("profil par destination", ok && cfg.pipelines[0].outputs[0].msm_profile == 3);
+    if (ok) st_config_free(&cfg);
+    st_rate rate = {0};
+    int sent = 0;
+    for (int j = 0; j < 5; j++) {
+        uint8_t pl[64];
+        gc_bitwriter w;
+        gc_bw_init(&w, pl, sizeof pl);
+        gc_bw_u(&w, 1077, 12); gc_bw_u(&w, 17, 12); gc_bw_u(&w, 500 * j, 30);
+        gc_bw_u(&w, j == 3, 1); gc_bw_u(&w, 0, 18);
+        gc_bw_u(&w, 1, 64); gc_bw_u(&w, 1, 32); gc_bw_u(&w, 1, 1);
+        gc_bw_u(&w, 74, 8); gc_bw_u(&w, 0, 4); gc_bw_u(&w, 215, 10); gc_bw_i(&w, 44, 14);
+        gc_bw_i(&w, -64, 20); gc_bw_i(&w, 48, 24); gc_bw_u(&w, 64, 10);
+        gc_bw_u(&w, 1, 1); gc_bw_u(&w, 736, 10); gc_bw_i(&w, -42, 15);
+        gc_frame input, out;
+        CHECK("MSM7", gc_encode_frame(pl, gc_bw_len_bytes(&w), input.raw, sizeof input.raw, &input.len) == GC_OK);
+        bool converted = st_to_msm4(input.raw, input.len, &out);
+        CHECK("MSM4", converted && out.len < input.len && gc_frame_msg_type(out.raw, out.len) == 1074 &&
+              gc_crc24q(out.raw, out.len) == 0 && st_fin_same(st_fin_read(input.raw, input.len), st_fin_read(out.raw, out.len)));
+        if (converted) {
+            gc_bitreader r;
+            gc_br_init(&r, out.raw + 3, out.len - 6);
+            int64_t x;
+            uint64_t u;
+            CHECK("distance, phase, verrouillage, demi-cycle, C/N0",
+                  gc_br_skip(&r, 188) && gc_br_i(&r, 15, &x) && x == -2 &&
+                  gc_br_i(&r, 22, &x) && x == 12 && gc_br_u(&r, 4, &u) && u == 2 &&
+                  gc_br_u(&r, 1, &u) && u == 1 && gc_br_u(&r, 6, &u) && u == 46);
+        }
+        st_rate_feed(&rate, input.raw, input.len, j * 500, nullptr, count_sent, &sent);
+        CHECK("troncature, ne rien convertir", !st_to_msm4(input.raw, input.len - 1, &out));
+    }
+    CHECK("une époque par seconde et reprise intacte de la trame isolée", sent == 4);
+    /* Un profil à l'arrêt ne doit laisser aucun paramètre implicite. */
+    const char original[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                            "host=\"127.0.0.1\"\nmountpoint=\"B\"\n";
+    ok = st_config_parse(original, sizeof original - 1, &cfg);
+    CHECK("sans choix, aucune transformation", ok && cfg.pipelines[0].outputs[0].msm_profile == 0);
+    if (ok) st_config_free(&cfg);
 }
 
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
@@ -964,6 +1064,7 @@ void run_c_specific(void)
     c_bascule_attente(true);
     c_rtcm_sortie();
     c_secours();
+    c_profil();
     c_octets_nuls();
     c_position_initiale();
     c_vigie_reprise();
@@ -972,6 +1073,7 @@ void run_c_specific(void)
     c_enreg();
     c_purge_avant_ouverture(true);
     c_purge_avant_ouverture(false);
+    c_description();
     c_heure_sure();
     c_arret_place();
     c_tail();
