@@ -1223,6 +1223,57 @@
     return e ? (saut ? t.sautTexte : t.ecartTexte)(nom, e, isFinite(vu) ? quand(vu, lg) : "") : nom + (lg === "fr" ? " : " : ": ") + x.title + ".";
   }
 
+  var DEPANNAGE = {
+    fr: {
+      titre: "Dépannage", recepteur: "Récepteur", recue: "Données reçues", sansDonnees: "Aucune donnée reçue",
+      suspendu: "Suspendu", inconnu: "État inconnu", age: "Dernière observation RTCM écrite par la Station",
+      aucune: "Aucune depuis le démarrage", ageInconnu: "Âge inconnu", pasDeSortie: "Aucune sortie de diffusion configurée",
+      sortie: "Sortie", lien: "Détails des liaisons",
+      etats: { connected: "Connecté", listening: "En écoute", writing: "Écriture en cours", connecting: "Connexion",
+        waiting_data: "En attente de données", retry: "Nouvel essai prévu", disabled: "Désactivée", error: "En erreur",
+        auth_refused: "Authentification refusée", conflict: "Montage occupé", not_found: "Montage inconnu" }
+    },
+    en: {
+      titre: "Troubleshooting", recepteur: "Receiver", recue: "Data received", sansDonnees: "No data received",
+      suspendu: "Paused", inconnu: "Unknown status", age: "Last RTCM observation written by the Station",
+      aucune: "None since startup", ageInconnu: "Unknown age", pasDeSortie: "No broadcast output configured",
+      sortie: "Output", lien: "Link details",
+      etats: { connected: "Connected", listening: "Listening", writing: "Writing", connecting: "Connecting",
+        waiting_data: "Waiting for data", retry: "Retry scheduled", disabled: "Disabled", error: "Error",
+        auth_refused: "Authentication refused", conflict: "Mountpoint occupied", not_found: "Unknown mountpoint" }
+    }
+  };
+
+  function depannageMobile(lg, chs, info, rtcm) {
+    var p = chs[choix], t = DEPANNAGE[lg], e = entreeActive(p);
+    var reception = p.suspended || (e && ["maintenance", "disabled"].includes(e.state)) ? t.suspendu :
+      recoit(p) ? t.recue : e && e.state ? t.sansDonnees : t.inconnu;
+    var ages = new Map();
+    if (rtcm && rtcm.known === true && Array.isArray(rtcm.corrections)) {
+      rtcm.corrections.forEach(function (x) { if (x && x.chain === p.id) { ages.set(x.index, x.correction_age_ms); } });
+    }
+    var sorties = [];
+    (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (o, k) {
+      // L'indice est celui de l'API, y compris si un enregistrement précède cette sortie.
+      if (!o || !Object.hasOwn(DIFFUSION, o.kind)) { return; }
+      var age = ages.get(k), ms = nb(age), temps = t.ageInconnu;
+      if (age === null) { temps = t.aucune; }
+      else if (ms !== null && ms >= 0) { temps = ms < 60000 ? nombre(ms / 1000, lg, 1) + " s" : duree(ms / 1000, lg); }
+      var retard = Object.hasOwn(ACTIVES, o.state) && o.freshness && o.freshness.late === true;
+      var etat = retard ? T[lg].enRetard : (Object.hasOwn(t.etats, o.state) ? t.etats[o.state] : t.inconnu);
+      sorties.push("<li><strong>" + esc(o.label || o.mountpoint || t.sortie + " " + (k + 1)) + "</strong><span>" +
+        esc(etat) + "</span><small>" + esc(temps) + "</small></li>");
+    });
+    function nom(x) { return info(x).label || x.id; }
+    var choisir = chs.length > 1 ? '<label for="depannage-rx">' + t.recepteur + '</label><select id="depannage-rx">' +
+      chs.map(function (x, k) { return '<option value="' + k + '"' + (k === choix ? " selected" : "") + ">" + esc(nom(x)) + "</option>"; }).join("") + "</select>" :
+      "<strong>" + esc(nom(p)) + "</strong>";
+    return '<section class="p depannage-accueil" aria-labelledby="titre-depannage"><h2 id="titre-depannage">' + t.titre + "</h2>" +
+      '<div class="depannage-reception">' + choisir + "<span>" + esc(reception) + "</span></div>" +
+      (sorties.length ? "<p>" + t.age + "</p><ul>" + sorties.join("") + "</ul>" : "<p>" + t.pasDeSortie + "</p>") +
+      lienDebut("etat-liaisons.html", t.lien) + "</section>";
+  }
+
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, vg = d.vigie || {}, al = o.alertes(d).map(function (x) {
       return /^pilier\./.test(String(x["class"] || "")) ? Object.assign({}, x, { cause: texteEcart(lg, d, x), actions: [T[lg].ecartFaire] }) : x;
@@ -1298,6 +1349,7 @@
       } else if (!o.muet() && demarrage && vg.demarrage.masque) html += lienDebut("reglages-station.html#ajout-recepteur", t.ajouter);
       return inks(svgvars(o.muet() ? staleFin(html) : html));
     }
+    if (!o.muet() && chs[choix]) { html += depannageMobile(lg, chs, info, pg.rtcm); }
     if (premier && !o.muet()) html += proposer(lg, vg, pg.remplacements || []);
     var avis = o.muet() ? [] : st.hub_notices || [];
     // Le bandeau et le panneau se partagent les avis du hub. Ne pas recompter
@@ -1990,6 +2042,15 @@
         montrerDetail();
       });
     });
+    var rxDepannage = main.querySelector("#depannage-rx");
+    if (rxDepannage) {
+      rxDepannage.addEventListener("change", function () {
+        var k = Number(rxDepannage.value);
+        if (!Number.isInteger(k) || k < 0 || k >= nbChaines || k === choix) { return; }
+        history.replaceState(history.state, "", "#r" + (k + 1));
+        o.rendre();
+      });
+    }
     main.querySelectorAll("[data-aller]").forEach(function (el) {
       el.addEventListener("click", function (ev) { ev.preventDefault(); location.assign(o.adresse(el.getAttribute("data-aller"))); });
     });
