@@ -1,5 +1,9 @@
 # 9. Contrôle de position par le réseau — proposition amendée (revue du 1/11/2026)
 
+Le contrôle de position est indépendant de la livraison du programme
+([contrat 17](17-mises-a-jour.md)). Une mise à jour ne déclare aucun déplacement
+et ne vaut jamais acceptation d'une nouvelle position.
+
 **Objet.** Rendre à la station ce que le hub sait de la position de son antenne : contrôle par les
 bases voisines (lignes de base RTK), ajustement réseau (quelle station a bougé), PPP, dérive dans
 le temps. Aujourd'hui seul l'opérateur du hub le voit ; le propriétaire de la base n'en sait rien
@@ -23,7 +27,7 @@ la station connaît la sienne, le hub ne la réécrit pas.
   "api_version": "1.0", "mountpoint": "CT01",
   "observed_at_utc": "2026-11-01T15:00:00.000Z", "time_scale": "UTC", "stale_after_s": 120,
   "hub_instance_id": "8f0c…",
-  "reference": { "source": "rtcm1005", "generation": 3, "reference_generation": 3,
+  "reference": { "source": "rtcm1005", "ref_frame": "ETRF2000", "generation": 3, "reference_generation": 3,
                  "source_generation": 2 },
   "accuracy_qualified": false,
   "verdict": "stable",
@@ -45,18 +49,24 @@ la station connaît la sienne, le hub ne la réécrit pas.
 | Champ | Définition |
 | --- | --- |
 | `reference.generation` | `reference_generation` du document 4 : les écarts se rapportent à **cette** référence ; `source_generation` est donnée pour information (un changement de session n'invalide pas le contrôle) |
+| `reference.ref_frame` | repère de la position retenue par le hub : `ETRF2000` ou `ITRF2020` ; `null` si la base n'a pas de position. Champ facultatif, ajouté le 29/12/2026 : une Station plus ancienne l'ignore, un hub plus ancien ne l'envoie pas |
 | `verdict` | `stable`, `moved` (déplacement attribué à cette station), `ambiguous` (deux stations seulement, ou réseau non identifiable), `unknown` (pas assez de données ou ajustement de plus de 10 min) |
 | `accuracy_qualified` | toujours `false` : ni le verdict, ni le PPP, ni la fixation RTK ne qualifient la précision de la station |
 | `methods.network` | ajustement réseau : déplacement estimé de **cette** station, poids final (≪ 1 : c'est elle qui a bougé) |
 | `rtk_links` | une entrée par voisine utilisée ; `offset_enu_m` est l'écart de la station calculé depuis la position déclarée de la voisine |
 | `drift_mm_per_day` | pente sur l'historique réseau, publiée seulement au-delà de 6 points sur 6 h |
-| `suggested_delta_enu_m` | écart à **ajouter à la coordonnée déclarée** (la 1005 de la station). Renseigné si `verdict = moved` (déplacement estimé par le réseau), et/ou si la référence retenue par le hub n'est plus la 1005 (adoption PPP, correction réseau, saisie de l'opérateur) : l'écart référence − 1005 s'y ajoute, dès 1 cm. **Le hub ne l'applique jamais** ; le propriétaire décide (dans RTKBase, ou par le bouton « Appliquer la correction » de Station de RTK Community) |
+| `suggested_delta_enu_m` | écart à **ajouter à la coordonnée déclarée** (la 1005 de la station). Renseigné si `verdict = moved` (déplacement estimé par le réseau), et/ou si la référence retenue par le hub n'est plus la 1005 (adoption PPP, correction réseau, saisie de l'opérateur) : l'écart référence − 1005 s'y ajoute, dès 1 cm ; une référence au repère au sol est d'abord ramenée à l'ARP, et sans hauteur d'antenne sûre cet écart n'est pas donné. **Le hub ne l'applique jamais** ; le propriétaire décide (dans RTKBase, ou par le bouton « Appliquer la correction » de Station de RTK Community) |
 | `suggested_delta_basis` | provenance de l'écart suggéré : `network`, `hub_reference` ou `network+hub_reference` ; `null` sans suggestion (ajouté le 4/11) |
 
 ## Repère, époque, point de référence et incertitude (amendement)
 
 - **Repère des écarts.** Est, nord, haut locaux à la station, en mètres, **différences** entre une
   estimation du hub et la référence retenue (`reference.source`). Aucun repère absolu n'est affirmé.
+- **Repère de la position retenue.** `reference.ref_frame` permet à la Station de le comparer à celui
+  qu'elle a déclaré. S'ils diffèrent, la Station n'applique pas la correction suggérée : son API locale
+  répond `409 frame_mismatch` (« Les repères du hub et de la Station sont différents. »). Elle tient pour
+  un même repère, comme le hub, `ITRF2020`, `IGS20`, `ITRF` et `WGS84` d'une part, `ETRF2000`, `ETRS89` et
+  `RGF93` (`v2`, `v2b`) d'autre part. Ce refus reste entre la Station et sa page : rien n'est envoyé au hub.
 - **Lignes de base et réseau.** Écarts relatifs entre stations : ils ne dépendent pas, au premier
   ordre, du repère des coordonnées déclarées, à condition que toutes les références du réseau
   soient dans le même repère et à la même époque. Le hub ne le vérifie pas ; c'est une hypothèse
@@ -64,10 +74,12 @@ la station connaît la sienne, le hub ne la réécrit pas.
 - **PPP.** Le PPP du hub produit des positions dans le repère des orbites utilisées (radiodiffusées
   ou SSR, proche de l'ITRF courant, époque d'observation). Une référence déclarée en ETRF ou à une
   époque de référence en diffère de plusieurs centimètres en Europe : l'écart PPP n'est **pas**
-  superposable à la référence sans transformation, et n'est rendu qu'à titre indicatif.
+  superposable à la référence sans transformation, et n'est rendu qu'à titre indicatif. Le hub fait la
+  conversion de repère avant de calculer l'écart ; il ne rattrape le mouvement du sol que si la position
+  porte une date et une vitesse (`docs/hub-c/point-reference.md`).
 - **Point de référence.** La 1005 est la position du point de référence d'antenne (ARP) : les
-  écarts se rapportent à l'ARP. Aucune hauteur d'antenne n'est ajoutée ni retranchée par le hub
-  (document 12).
+  écarts se rapportent à l'ARP. Aucune hauteur d'antenne n'est ajoutée à la 1005 ni retranchée par le
+  hub (document 12).
 - **Incertitude.** `sigma_u_m` est l'écart-type formel du filtre (bruit), pas une exactitude ; il
   ignore les multitrajets, les variations de centre de phase non corrigées et les erreurs de
   référence des voisines.
@@ -86,10 +98,19 @@ nouvelle 1005 parte :
 
 `reason` ∈ `new_survey`, `antenna_moved`, `network_suggestion`, `correction`. En-têtes
 `Idempotency-Key` (UUID) et `If-Match: "<source_generation>"`. `412` si
-`expected_reference_generation` n'est plus la référence courante. Réponse
-`202 {"accepted": true, "reference_generation": 4}`. Le hub ouvre alors une nouvelle génération de référence
-(document 4), remet à zéro les fenêtres de surveillance de cette base et ne lève pas d'alerte
-« antenne déplacée » pour l'écart attendu. La déclaration ne contient **pas** la coordonnée : le hub
+`expected_reference_generation` n'est plus la référence courante. Réponse 202 pour la génération 3 en cours avant lecture de la nouvelle coordonnée.
+
+```json
+{
+  "accepted": true, "kind": "reference_change", "mountpoint": "CT01",
+  "declaration_id": 42, "reference_generation": 3, "applied": false,
+  "time_scale": "UTC", "accepted_at_utc": "2026-12-01T10:00:00Z",
+  "note": "déclaration enregistrée ; la nouvelle coordonnée sera lue dans la prochaine 1005"
+}
+```
+
+Le changement attendu ne déclenche pas d’alerte « antenne déplacée » lors de la lecture de la nouvelle référence.
+La déclaration ne contient **pas** la coordonnée : le hub
 la lit dans la prochaine 1005. Sans déclaration, le comportement actuel reste (saut de 1005 traité
 comme un déplacement possible, avec confiance moindre).
 
@@ -153,7 +174,7 @@ régression de `scripts/e2e.sh` (pas encore de scénario dédié).
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai, avec `gnss-sim world` : trois bases simulées, l'une déclarée à 0,2 m de sa vraie
+Sur le serveur d'essai, avec `gnss-sim world` : trois bases simulées, l'une déclarée à 0,2 m de sa vraie
 position → `verdict = moved` et `suggested_delta_enu_m` à quelques mm du décalage simulé ;
 déclaration d'un changement puis nouvelle 1005 → nouvelle génération, aucune alerte ; deux bases
 seulement → `ambiguous`.

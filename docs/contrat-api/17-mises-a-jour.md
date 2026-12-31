@@ -1,8 +1,7 @@
 # 17 — Mises à jour des stations (versions de Station de RTK Community en OTA)
 
-**Objet.** Demande du propriétaire (4/11, 11 h 09) : les versions de Station de RTK Community se mettent à
-jour « en OTA, programmées comme bon nous semble, par lot, par heure ». Le dépôt étant privé, le
-hub est la seule source des binaires. Ce document fixe le contrat entre le hub (qui publie et
+**Objet.** Le dépôt de la Station est public. Pour les mises à jour planifiées,
+le Hub distribue les binaires aux Stations. Ce document fixe le contrat entre le hub (qui publie et
 planifie) et la station (qui décide, télécharge, vérifie, bascule et rend compte), dans le cadre
 des documents 11 (événements), 14 (notification = réveil, jamais une commande) et 15 (rapports).
 
@@ -22,17 +21,26 @@ des documents 11 (événements), 14 (notification = réveil, jamais une commande
 
 ## 17.2 Versions publiées (hub)
 
-`POST /api/v1/updates/releases` (admin, `multipart/form-data` ou corps binaire + en-têtes) :
-`version` (semver), `edition` (`station`, `master`), `arch` (`aarch64-musl`, `armv7-musl`,
-`x86_64-musl`), `notes` (≤ 8 Kio), le fichier. Le hub range le binaire sous
-`HUB_UPDATES_DIR/<edition>/<version>/<arch>/rtkc-station`, calcule le SHA-256, signe le
-**manifeste** et refuse un doublon (version + édition + architecture).
+L'administrateur dépose l'exécutable ELF dans le corps de
+`POST /api/v1/updates/releases/upload`. Il indique `X-Version`, `X-Edition` (`station`),
+`X-Arch` et, s'il le souhaite, `X-Notes`. L'en-tête `X-Project-Manifest` contient
+le fichier officiel `*.manifest.json` encodé en base64 standard avec bourrage
+(6 144 octets au maximum avant encodage). Ce document contient `manifest` et `signature`.
 
-Manifeste signé (ce que la station vérifie, octets canoniques = JSON compact, clés triées) :
+Le hub vérifie la signature Ed25519 du projet avec la clé de publication de la Station.
+Il compare l'édition, l'architecture, la version, la taille et l'empreinte SHA-256
+du binaire. Sans preuve officielle concordante, le dépôt est refusé. Les anciens
+dépôts restent consultables. Seules les versions vérifiées sont proposées aux bases.
+L'installation manuelle sur place garde ses propres règles.
+
+Le hub ajoute le document complet sous `project` dans son propre manifeste et signe
+l'ensemble avec sa clé. Chacune des deux signatures porte sur le JSON compact de son
+manifeste avec les clés triées. Exemple abrégé du manifeste du hub :
 
 ```json
 {"edition":"station","arch":"aarch64-musl","version":"0.6.0","size":9123456,
- "sha256":"…","published_at_utc":"2026-11-04T12:00:00Z","hub_instance_id":"8f0c…"}
+ "sha256":"…","published_at_utc":"2026-11-04T12:00:00Z","hub_instance_id":"8f0c…",
+ "project":{"manifest":{"version":"0.6.0","…":"…"},"signature":"ed25519:…"}}
 ```
 
 `GET /api/v1/updates/releases` (opérateur) : liste ; `DELETE …/releases/{id}` (admin, refusé si un
@@ -103,7 +111,7 @@ normale. `GET /api/v1/station/update/{id}/binary` : le binaire (jeton de station
 
 1. Hors fenêtre : rien. Dans la fenêtre, **préconditions** : chaîne en service depuis plus de
    5 min (pas en pleine reprise), pas de mise à jour en cours, espace disque ≥ 3 × la taille,
-   version différente de la courante, édition et architecture égales aux siennes, horloge
+   version strictement plus récente que la courante, édition et architecture égales aux siennes, horloge
    synchronisée. Sinon `skipped` avec la raison (relu au prochain passage dans la fenêtre).
 2. **Téléchargement** dans `bin/<version>/` (reprise par `Range`), **vérification** taille,
    SHA-256, signature du manifeste avec la clé épinglée, et cohérence manifeste ↔ annonce.
@@ -139,7 +147,10 @@ conteneurs l'architecture `aarch64-gnu` ou `x86_64-gnu`, et `-musl` pour les ins
 
 ## 17.6 Rapports
 
-`POST /api/v1/station/update/{id}/report` (jeton de station, `telemetry:write`, idempotent par
+Après la fin de la fenêtre, le hub clôt les entrées en attente avec la raison « fenêtre manquée ».
+Un téléchargement ou une application déjà commencé bénéficie de 24 h supplémentaires, puis un rapport reçu après clôture obtient 409.
+
+`POST /api/v1/station/update/{id}/report` (jeton de station, `status:read` ou `telemetry:write`, idempotent par
 `Idempotency-Key`) : `{"state": "downloading|applied|confirmed|failed|rolled_back|skipped",
 "version": "…", "reason": "…", "duration_s": 42, "stream_gap_s": 9, "occurred_at_utc": "…"}`.
 Le hub met à jour l'entrée, le plan (compte des échecs, pause), la flotte, et journalise.
@@ -156,14 +167,20 @@ Les erreurs techniques détaillées passent par le document 15 (`code` : `update
 - Le service systemd reste durci : seul `/var/lib/rtkc-station` est inscriptible ; le lanceur
   et `install.sh` sont à root, le service n'y touche pas.
 - Journal côté hub : qui a publié, qui a planifié, chaque rapport ; côté station : `bin/history/`.
-- **Tunnel obligatoire (4/11, demande du propriétaire)** : les trois routes de mise à jour
-  (`GET /station/update`, `GET /station/update/{id}/binary`, `POST /station/update/report`) ne
-  répondent qu'à une connexion venant du tunnel WireGuard du hub (`WG_SUBNET`, 10.88.0.x par
-  défaut) ou de la boucle locale ; ailleurs, `403 vpn_required`, même avec un jeton valide et en
-  HTTPS. L'adresse examinée est celle de la connexion (jamais un en-tête de mandataire). Une
-  station reliée au hub sans tunnel garde les lectures ordinaires et les événements, mais ne reçoit
-  aucun plan ni binaire. `HUB_UPDATES_VPN=off` lève la garde (essais seulement). En conteneur, la
-  publication de port Docker conserve l'adresse source des connexions venant du tunnel.
+- **Programme de la Station.** La Station vérifie la signature du hub avec sa clé épinglée,
+  puis la signature du projet avec sa clé de publication embarquée. Elle exige les cinq mêmes
+  valeurs dans les deux manifestes et dans l'annonce. Ces contrôles s'appliquent aussi dans
+  le tunnel, avant tout téléchargement. La version doit être strictement plus récente.
+  La taille et l'empreinte sont contrôlées à nouveau sur le fichier reçu.
+- **Transport.** Sur HTTPS, une Station qui vérifie les deux signatures annonce
+  `X-Station-Update: project-v1/1.0.0/x86_64-gnu` (version installée et architecture)
+  sur chaque requête du programme (`GET /station/update`, `GET /station/update/{id}/binary`,
+  `POST /station/update/{id}/report`). Hors tunnel, le hub exige à la fois une connexion TLS,
+  cette capacité et une version stable au moins égale à 1.0.0. La version seule ne suffit pas.
+  Les anciennes Stations gardent le tunnel WireGuard. La boucle locale reste disponible
+  pour les essais. L'adresse et le transport proviennent de la connexion.
+  Sans la voie requise, le hub répond `403 vpn_required`. Le micrologiciel du récepteur
+  garde son circuit distinct ([contrat 18](18-firmware-recepteurs.md)).
 
 ## 17.7 bis Changement de la clé de publication
 

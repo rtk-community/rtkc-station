@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Contrats 13, 20 et 21 synchronisés depuis dc812b686a769f154638c9f2d610bfe948bc1ebe
+# Contrats 09, 17 et 18 synchronisés depuis 3900164d5298ede800c7be12cc50f07b5cf49545
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1194,7 +1195,7 @@ a2faa6da63fca2b6f48f22bb5a421e745a34efdff1a4b5b85f3335e9582c2dc3  docs/contrat-a
 2dc321f20bc8283f4efb813c31be84ff79f0d771eee5d78dfee48222793b54e6  docs/contrat-api/06-idempotence.md
 cf6dfb6876fcbe7f13af4a423467ffa76cfd513ab0426ea79fd3b88b1b9735b3  docs/contrat-api/07-reconnexion.md
 a31dc213823a4dadca5c149cd0cdca6bb036dd5a045a502e82c28976d6e35e36  docs/contrat-api/08-diagnostic-station.md
-c32d692dfb47ae09824a7b221e22c2aea0aa657872c80cb7dc6be73c1ead0240  docs/contrat-api/09-controle-position.md
+2e92f0193c1b86aa1ffeebf5dd96e67e838e3e5c51b6bfab829ad528a8e1b300  docs/contrat-api/09-controle-position.md
 3a69b14214db49c46f56aa735af60ff9d1573833e570a9980245e10384d37091  docs/contrat-api/10-conseils-flux.md
 7c8969223dd316ddcda6ae4d4711d445a5bfbf9ec89c0a97836ee177706eb951  docs/contrat-api/11-evenements.md
 e6f425af7c0613c10beaf3612d1492cad33ae0462af1870e0f898df9278e683b  docs/contrat-api/12-metadonnees-station.md
@@ -1202,8 +1203,8 @@ e6f425af7c0613c10beaf3612d1492cad33ae0462af1870e0f898df9278e683b  docs/contrat-a
 c704f34b7027d361faf8c42667e9b993518d080266e2581209e53b75db6e1283  docs/contrat-api/14-notification-entrante.md
 f0fa4ea3bf4474b3007e0996527c7373735aee531fa94c5aff03daf63b1f0a17  docs/contrat-api/15-rapports-erreur.md
 6183b7104b23b8596462f663f85bba48dbb640b509d13c1ccc27e7e84d2d6955  docs/contrat-api/16-decipede.md
-850e9bd15e9b101c47fdbb9c119a9f14d933fdc49f642a2a12504b1fb0f188c5  docs/contrat-api/17-mises-a-jour.md
-9c3c3924d3b9a0f82fe75b828664f0af38efb43030fa4f934eacf86bc4e33f90  docs/contrat-api/18-firmware-recepteurs.md
+e3eb6b0f46481b6d1b7d41cac84e6d34ee333354992b6e11cc58bcc2da09e764  docs/contrat-api/17-mises-a-jour.md
+17189d6422e034be3a80cb9ce9891ecf5a286067c83086564e434308ddcca9b2  docs/contrat-api/18-firmware-recepteurs.md
 7801ca0141be28c53b691332571d2525c15bf7dd16c85506471e41e0931018f7  docs/contrat-api/19-agents-reseau.md
 a91282842c7e609d5cb4ca91bd67642b093e24c2bc279aaaaf4f8d08d2198e9b  docs/contrat-api/20-appairage.md
 e3037ed09ee61ecf9739ebafc8689c3a0334d80dcf609acd46341660d76d4468  docs/contrat-api/21-appairage-en-lot.md
