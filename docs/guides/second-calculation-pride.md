@@ -12,7 +12,7 @@ Another program can check the position of your base. PRIDE PPP-AR comes from Wuh
 
 ## Install
 
-- **New Station installation** (`install.sh`): PRIDE is requested at the end and the Station does not wait for it; a failure stops nothing. `--sans-pride` declines it.
+- **New Station installation** (`install.sh`): PRIDE is requested at the end and the Station does not wait for it; a failure stops nothing. Without internet it tries again later. A system image does not contain PRIDE: it installs it on first boot. `--sans-pride` declines it.
 - **Existing Station**: run the installer once again, then use the **Install PRIDE** button in the card.
 - By hand:
 

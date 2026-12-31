@@ -139,7 +139,7 @@ static bool calcul_installable(void)
     return la;
 }
 
-/* « en_cours », « echec » ou « fait », écrit par l'unité ; nul : rien. Une demande pas encore prise compte comme
+/* « en_cours », « attente » (sans internet), « echec » ou « fait », écrit par l'unité ; nul : rien. Une demande pas encore prise compte comme
  * en cours. */
 static const char *calcul_installation(const st_api *a)
 {
@@ -153,7 +153,7 @@ static const char *calcul_installation(const st_api *a)
         char t[16] = "";
         ssize_t n = read(fd, t, sizeof t - 1);
         close(fd);
-        if (n > 0) r = !strncmp(t, "en_cours", 8) ? "en_cours" : !strncmp(t, "echec", 5) ? "echec" : !strncmp(t, "fait", 4) ? "fait" : nullptr;
+        if (n > 0) r = !strncmp(t, "en_cours", 8) ? "en_cours" : !strncmp(t, "echec", 5) ? "echec" : !strncmp(t, "attente", 7) ? "attente" : !strncmp(t, "fait", 4) ? "fait" : nullptr;
     }
     ge_ds_free(&c);
     ge_ds_free(&d);

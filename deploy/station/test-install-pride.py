@@ -26,7 +26,7 @@ def faux(dossier, nom, corps):
 
 
 class Service(unittest.TestCase):
-    def jouer(self, sortie, lien=False, demande=True):
+    def jouer(self, sortie, lien=False, demande=True, internet=True, attente=False):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             outils = d / "outils"
@@ -34,6 +34,12 @@ class Service(unittest.TestCase):
             # « runuser -u compte -- commande » : la commande, sous le compte de l'essai.
             faux(outils, "runuser", 'shift 3\nexec "$@"\n')
             faux(outils, "logger", "exit 0\n")
+            faux(outils, "curl", "exit 0\n" if internet else "exit 6\n")
+            faux(outils, "apt-get", "exit 0\n")
+            faux(outils, "gfortran", "exit 0\n")
+            if attente:
+                (d / "etat").mkdir()
+                (d / "etat/attente").write_text("")
             commande = faux(d, "rtkc-pride", f'echo "$DEBIAN_FRONTEND $*" >> {d}/appels\nexit {sortie}\n')
             (d / "demandes").mkdir()
             gardee = d / "gardee"
@@ -48,6 +54,7 @@ class Service(unittest.TestCase):
                                env={"PATH": f"{outils}:/usr/bin:/bin"}, capture_output=True, text=True, timeout=30)
             etat = (d / "etat/etat").read_text() if (d / "etat/etat").exists() else None
             appels = (d / "appels").read_text() if (d / "appels").exists() else ""
+            self.attend = (d / "etat/attente").exists()
             return r.returncode, etat, appels, os.path.lexists(d / "demandes/demande"), gardee.read_text()
 
     def test_reussie(self):
@@ -61,6 +68,14 @@ class Service(unittest.TestCase):
     def test_lien_pose_par_le_compte(self):
         code, _, _, reste, gardee = self.jouer(0, lien=True)
         self.assertEqual((code, reste, gardee), (0, False, "à garder\n"))
+
+    def test_sans_internet_puis_nouvel_essai(self):
+        code, etat, appels, reste, _ = self.jouer(0, internet=False)
+        self.assertEqual((code, etat, appels, reste, self.attend), (0, "attente\n", "", False, True))
+        # La minuterie relance sans demande : l'attente suffit.
+        code, etat, appels, _, _ = self.jouer(0, demande=False, attente=True)
+        self.assertEqual((code, etat, self.attend), (0, "fait\n", False))
+        self.assertIn("installer --oui", appels)
 
     def test_sans_demande(self):
         code, etat, appels, _, _ = self.jouer(0, demande=False)
@@ -77,19 +92,25 @@ class InstallationNeuve(unittest.TestCase):
             faux(outils, "runuser", "exit 1\n" if runuser_echoue else 'shift 3\nexec "$@"\n')
             cmd = faux(d, "rtkc-pride", "exit 0\n") if commande else d / "absente"
             prelude = (f"set -euo pipefail\nsay() {{ echo \"$*\"; }}\nwarn() {{ echo \"$*\"; }}\n"
-                       f"NEUVE={neuve}; SANS_PRIDE={sans}; IMAGE={image}; PRIDE_CMD={cmd}; PRIDE_DIR={d}/demandes\n")
+                       f"NEUVE={neuve}; SANS_PRIDE={sans}; IMAGE={image}; PRIDE_CMD={cmd}; PRIDE_DIR={d}/demandes; PRIDE_ETAT={d}/etat\n")
             r = subprocess.run(["bash", "-c", prelude + NEUVE + "echo fin\n"], env={"PATH": f"{outils}:/usr/bin:/bin"},
                                capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(r.stdout.endswith("fin\n"), r.stdout)
+            self.attente = (d / "etat/attente").exists()
             return (d / "demandes/demande").exists(), r.stdout
 
     def test_demande_posee(self):
         for machine in ("x86_64", "aarch64"):
             self.assertTrue(self.jouer(machine=machine)[0], machine)
 
+    def test_image_demande_pour_le_premier_demarrage(self):
+        # Rien dans le dossier de la Station (verifier-image.sh) : seulement la marque de l'attente.
+        self.assertFalse(self.jouer(image=1, machine="aarch64")[0])
+        self.assertTrue(self.attente)
+
     def test_pas_de_demande(self):
-        for cas in ({"neuve": 0}, {"sans": 1}, {"image": 1}, {"machine": "armv7l"}, {"commande": False}):
+        for cas in ({"neuve": 0}, {"sans": 1}, {"machine": "armv7l"}, {"commande": False}):
             self.assertFalse(self.jouer(**cas)[0], cas)
 
     def test_echec_sans_arreter_l_installation(self):

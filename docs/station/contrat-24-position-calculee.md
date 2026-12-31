@@ -91,7 +91,9 @@ envoyée. Rien reçu : `{"check": null}`.
 3. `agrees` **ne lève jamais seul** l'attente NEAR : l'opérateur le voit et décide.
 4. `disagrees` ou `series.state=moved_suspected` : « À surveiller » (orange) sur la base. Réutiliser
    l'alerte de déplacement existante (`watch:moved`, document 9) avec la source « calcul de la Station »,
-   sans doubler une alerte ouverte par le réseau ; un changement déclaré (`watch:declared`) la remplace.
+   sans doubler une alerte ouverte par le réseau : **une seule alerte pour un même mouvement**, qu'il vienne
+   de la Station ou des voisines. Un changement déclaré (`watch:declared`) la remplace. Entre 30 et 100 km,
+   le hub ne désigne aucune base (protocole de la surveillance : classe non prouvée).
 5. `verdict=confirm` et ses raisons sont montrés. `pride.status=not_checked` aussi, tel quel.
 6. Les seuils d'accord du hub sont fixés par le protocole (à part de ceux de PRIDE). Avant l'épreuve, le
    hub montre les écarts sans dire « d'accord ».

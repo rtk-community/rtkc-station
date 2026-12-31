@@ -873,11 +873,11 @@ if [ "$ACTION" = uninstall ]; then
   rm -f /etc/systemd/system/rtkc-station-power.path /etc/systemd/system/rtkc-station-power.service
   rm -f /etc/systemd/system/rtkc-station-os.path /etc/systemd/system/rtkc-station-os.service
   rm -f /usr/local/libexec/rtkc/station-request.py
-  systemctl disable --now rtkc-pride-install.path rtkc-pride-install.service 2>/dev/null || true
+  systemctl disable --now rtkc-pride-install.path rtkc-pride-install.timer rtkc-pride-install.service 2>/dev/null || true
   if [ -e /opt/pride-pppar/ORIGINE ] && [ -x /usr/local/libexec/rtkc/rtkc-pride ]; then
     bash /usr/local/libexec/rtkc/rtkc-pride retirer --oui || warn "PRIDE PPP-AR non retiré : sudo rtkc-pride retirer"
   fi
-  rm -f /etc/systemd/system/rtkc-pride-install.path /etc/systemd/system/rtkc-pride-install.service
+  rm -f /etc/systemd/system/rtkc-pride-install.path /etc/systemd/system/rtkc-pride-install.service /etc/systemd/system/rtkc-pride-install.timer
   rm -f /usr/local/libexec/rtkc/station-pride.sh /usr/local/libexec/rtkc/rtkc-pride
   rm -rf /var/lib/rtkc-pride-install
   systemctl daemon-reload
@@ -1451,12 +1451,21 @@ cat > /usr/local/libexec/rtkc/station-pride.sh <<'EOF2'
 # Installe PRIDE à la demande de la page. Arguments : dossier de la demande, dossier d'état, commande, compte.
 set -u
 demande="$1/demande"; etat="$2"; commande="$3"; compte="$4"
-[ -e "$demande" ] || [ -L "$demande" ] || exit 0
+[ -e "$demande" ] || [ -L "$demande" ] || [ -e "$etat/attente" ] || exit 0
 install -d -m 0755 "$etat"
 dire() { printf '%s\n' "$1" > "$etat/etat.tmp" && chmod 0644 "$etat/etat.tmp" && mv -f "$etat/etat.tmp" "$etat/etat"; }
-dire en_cours
 # Retirée sous le compte qui l'a écrite : un lien posé là ne fait rien effacer d'autre.
 runuser -u "$compte" -- rm -f -- "$demande"
+# Sans internet (image au premier démarrage, coupure) : la minuterie réessaiera, sans alerte.
+if ! curl -fsS --max-time 60 -o /dev/null https://github.com 2>/dev/null; then
+  : > "$etat/attente"
+  dire attente
+  exit 0
+fi
+rm -f "$etat/attente"
+dire en_cours
+# Les listes d'une image neuve datent de sa construction : les outils à installer s'y trouveraient pas.
+command -v gfortran >/dev/null || apt-get update > "$etat/journal.apt" 2>&1 || true
 if DEBIAN_FRONTEND=noninteractive bash "$commande" installer --oui > "$etat/journal" 2>&1; then
   dire fait
 else
@@ -1477,7 +1486,8 @@ EOF2
 poser_unite rtkc-pride-install.service <<EOF2
 [Unit]
 Description=RTKC Station : installation de PRIDE PPP-AR demandée depuis la page
-After=network-online.target
+After=network-online.target rtkc-station.service
+Wants=network-online.target
 [Service]
 Type=oneshot
 TimeoutStartSec=12h
@@ -1487,6 +1497,16 @@ CPUSchedulingPolicy=idle
 IOSchedulingClass=idle
 OOMScoreAdjust=900
 ExecStart=/usr/local/libexec/rtkc/station-pride.sh $PRIDE_DIR $PRIDE_ETAT $PRIDE_CMD rtkc
+EOF2
+poser_unite rtkc-pride-install.timer <<EOF2
+[Unit]
+Description=RTKC Station : nouvel essai de l'installation de PRIDE restée sans internet
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=6h
+RandomizedDelaySec=1h
+[Install]
+WantedBy=timers.target
 EOF2
 # --- PRIDE : fin ---
 
@@ -1499,6 +1519,7 @@ systemctl enable rtkc-station-power.service rtkc-station-os.service 2>/dev/null 
 systemctl enable --now rtkc-station-power.path 2>/dev/null || warn "redémarrage de la machine depuis la page indisponible (rtkc-station-power.path)"
 systemctl enable --now rtkc-station-os.path 2>/dev/null || warn "mise à jour du système depuis la page indisponible (rtkc-station-os.path)"
 systemctl enable --now rtkc-pride-install.path 2>/dev/null || warn "installation de PRIDE depuis la page indisponible (rtkc-pride-install.path)"
+systemctl enable --now rtkc-pride-install.timer 2>/dev/null || true
 # --- version sans prise en charge de zéro chaîne : début ---
 # Avant tout lancement, y compris enable --now. Une version ancienne (rc.2) ne
 # peut pas lire la configuration initiale : la conserver à côté sous le compte du service.
@@ -1583,11 +1604,15 @@ systemctl restart rtkc-station
 trap - INT TERM HUP
 ancienne_station_terminer
 # --- PRIDE, installation neuve : début (deploy/station/test-install-pride.py) ---
-# 64 bits seulement ; « rtkc-pride » contrôle lui-même la mémoire et la place, et dit ce qui manque.
-if [ "$NEUVE" = 1 ] && [ "${SANS_PRIDE:-0}" = 0 ] && [ "${IMAGE:-0}" = 0 ] && [ -x "$PRIDE_CMD" ]; then
+# 64 bits seulement ; « rtkc-pride » contrôle lui-même la mémoire et la place, et dit ce qui manque. Image
+# système : rien de PRIDE n'y est mis, la demande y est seulement déposée pour le premier démarrage.
+if [ "$NEUVE" = 1 ] && [ "${SANS_PRIDE:-0}" = 0 ] && [ -x "$PRIDE_CMD" ]; then
   case "$(uname -m)" in
     x86_64|amd64|aarch64|arm64)
-      if runuser -u rtkc -- sh -c 'umask 077; mkdir -p "$1" && : > "$1/demande"' sh "$PRIDE_DIR"; then
+      # Image : aucune donnée dans le dossier de la Station ; la minuterie du premier démarrage fera le reste.
+      if [ "${IMAGE:-0}" = 1 ] && install -d -m 0755 "$PRIDE_ETAT" && : > "$PRIDE_ETAT/attente"; then
+        say "PRIDE PPP-AR n'est pas dans l'image : il sera installé au premier démarrage avec internet"
+      elif [ "${IMAGE:-0}" = 0 ] && runuser -u rtkc -- sh -c 'umask 077; mkdir -p "$1" && : > "$1/demande"' sh "$PRIDE_DIR"; then
         say "PRIDE PPP-AR (vérification de la position) : installation lancée à part, la Station n'attend pas"
         echo "  suivi : journalctl -u rtkc-pride-install -f"
       else

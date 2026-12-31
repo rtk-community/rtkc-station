@@ -52,6 +52,7 @@ var VigieCalcul = (function () {
       prideBesoin: "Il faut un système 64 bits et 500 Mo de mémoire et de place libres. L'installation peut durer longtemps.",
       prideInstallation: "Installation de PRIDE en cours. Vous pouvez quitter la page.",
       prideRate: "L'installation de PRIDE n'a pas réussi. La Station marche comme avant.",
+      prideAttente: "PRIDE attend une connexion à internet pour s'installer. Nouvel essai tout seul.",
       prideSans: "Le calcul reste possible, sans second avis.",
       prideAncien: "Relancez l'installateur de la Station une fois pour pouvoir installer PRIDE d'ici.",
       accord2: "Vérifiée par PRIDE", accord3: "PRIDE d'accord", accord3Texte: "PRIDE trouve la même position. Ce contrôle est encore à l'essai.",
@@ -132,6 +133,7 @@ var VigieCalcul = (function () {
       prideBesoin: "It needs a 64-bit system and 500 MB of free memory and space. Installing can take a long time.",
       prideInstallation: "Installing PRIDE. You can leave this page.",
       prideRate: "Installing PRIDE did not succeed. The Station works as before.",
+      prideAttente: "PRIDE is waiting for an internet connection to install. It will try again by itself.",
       prideSans: "The computation still works, without a second opinion.",
       prideAncien: "Run the Station installer once to be able to install PRIDE from here.",
       accord2: "Checked by PRIDE", accord3: "PRIDE agrees", accord3Texte: "PRIDE finds the same position. This check is still on trial.",
@@ -298,6 +300,7 @@ var VigieCalcul = (function () {
     if (!pr.allume) h += p(t.prideSans, "color:var(--ink2);margin-top:8px");
     else if (!pr.installe) {
       if (encours) h += p(t.prideInstallation, "color:var(--ink2);margin-top:8px");
+      else if (pr.installation === "attente") h += p(t.prideAttente, "color:var(--ink2);margin-top:8px");
       else if (!pr.installable) h += p(t.prideAncien, "color:var(--mut);font-size:13px;margin-top:8px");
       else {
         if (pr.installation === "echec") h += p(t.prideRate, "color:var(--errt);margin-top:8px");

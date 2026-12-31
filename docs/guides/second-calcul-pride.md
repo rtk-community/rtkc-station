@@ -12,7 +12,7 @@ Un autre logiciel peut vérifier la position de votre base. PRIDE PPP-AR vient d
 
 ## Installer
 
-- **Installation neuve** de la Station (`install.sh`) : PRIDE est demandé à la fin, sans que la Station l’attende ; un échec n’arrête rien. `--sans-pride` le refuse.
+- **Installation neuve** de la Station (`install.sh`) : PRIDE est demandé à la fin, sans que la Station l’attende ; un échec n’arrête rien. Sans internet, nouvel essai plus tard. Une image système ne contient pas PRIDE : elle l’installe à son premier démarrage. `--sans-pride` le refuse.
 - **Station déjà installée** : relancez une fois l’installateur, puis bouton **Installer PRIDE** dans la carte.
 - À la main :
 
