@@ -376,6 +376,13 @@ typedef struct {
 } fresh; /* sortie série : `cur_t`, `late_since`, `loss_t` et `ev` seulement (voir ser_fresh) */
 
 typedef struct client client;
+typedef enum { SRC_SANS_MESURE, SRC_DEMARRAGE, SRC_RECONNEXION } src_phase;
+typedef struct {
+    src_phase phase;
+    bool attend, observation_en_cours;
+    uint64_t debut, delai;
+} src_mesure;
+
 typedef struct out_rt {
     pipe_rt *pr;
     size_t idx;
@@ -401,6 +408,7 @@ typedef struct out_rt {
     size_t first_n;
     uint64_t first_t;
     st_rtcm_tx rtcm; /* écritures de cette seule source NTRIP */
+    src_mesure reprise;
     bool writing;
     size_t cur;
     fresh fr;
@@ -1499,7 +1507,12 @@ static void src_end_session(out_rt *o, const char *end)
     st_ds_printf(&w, "source %s:%u/%s : %s", o->o->host, (unsigned)o->o->port, o->o->mountpoint, end);
     warn("station_core::output", &w);
     ge_ds_free(&w);
-    uint64_t el = mono_ms() - o->since;
+    uint64_t now = mono_ms();
+    /* Plusieurs tentatives sans observation utile font partie de la même reprise. */
+    if (!o->reprise.attend) {
+        o->reprise = (src_mesure){.phase = SRC_RECONNEXION, .attend = true, .debut = now};
+    }
+    uint64_t el = now - o->since;
     st_backoff_session_ended(&o->bo, (st_dur){.secs = el / 1000, .nanos = (uint32_t)(el % 1000) * 1000000u});
     src_backoff(o, ST_CAUSE_DISCONNECT);
 }
@@ -1572,6 +1585,7 @@ static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
     fresh_write(&o->fr, t, after > before ? after - before : 0, n, mono_ms(), max_age_of(o->pr->c));
     o->writing = true;
     o->cur = n;
+    o->reprise.observation_en_cours = o->reprise.attend && observation_utile(o->rtcm.current, p, n);
     timer_in(o->wtimer, WRITE_TIMEOUT_MS);
 }
 
@@ -1627,7 +1641,12 @@ static void src_drained(void *arg)
     if (!o->conn || !o->writing) return;
     /* L'écrivain ne confie qu'une trame à la fois au tampon, en-tête NTRIP compris. */
     size_t left = evbuffer_get_length(bufferevent_get_output(st_ntrip_conn_bev(o->conn)));
-    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)mono_ms())) return;
+    uint64_t now = mono_ms();
+    if (!st_rtcm_drained(&o->rtcm, &o->writing, left, st_now_ms(), (int64_t)now)) return;
+    if (o->reprise.attend && o->reprise.observation_en_cours && now >= o->reprise.debut) {
+        o->reprise.delai = now - o->reprise.debut;
+        o->reprise.attend = false;
+    }
     observation_written(o, o->rtcm.current);
     fresh_handed(&o->fr);
     event_del(o->wtimer);
@@ -1865,6 +1884,7 @@ static void src_start(out_rt *o)
     event_assign(o->timer, c->base, -1, 0, src_timer, o);
     event_assign(o->wtimer, c->base, -1, 0, src_wtimeout, o);
     event_assign(o->idle, c->base, -1, 0, src_idle, o);
+    o->reprise = (src_mesure){.phase = SRC_DEMARRAGE, .attend = true, .debut = mono_ms()};
     src_wait(o);
 }
 
@@ -3003,6 +3023,24 @@ static bool correction_json(sj *list, const char *chain, size_t index, const out
     return sj_push(list, item);
 }
 
+/* Dernière phase démarrage/reconnexion d'une source NTRIP, au temps de la Station.
+ * La durée mesure l'attente de la première observation avec des satellites,
+ * jusqu'à l'écriture complète locale. Le transport ne confirme pas sa réception. */
+static bool reprise_json(sj *out, const out_rt *o, uint64_t now)
+{
+    if (!o || o->reprise.phase == SRC_SANS_MESURE || now < o->reprise.debut) return true;
+    const src_mesure *r = &o->reprise;
+    sj *mesure = sj_obj();
+    if (!mesure ||
+        !sj_set(mesure, "phase", sj_str(r->phase == SRC_DEMARRAGE ? "startup" : "reconnect")) ||
+        !sj_set(mesure, "pending", sj_bool(r->attend)) ||
+        !sj_set(mesure, "duration_ms", sj_u64(r->attend ? now - r->debut : r->delai))) {
+        sj_free(mesure);
+        return false;
+    }
+    return sj_set(out, "recovery", mesure);
+}
+
 /* Photographier la file à la demande dans la boucle des chaînes. Une trame écartée pour
  * retard, perdue ou abandonnée à la coupure ne peut ainsi rester affichée en attente. */
 static sj *rtcm_cb(void *arg)
@@ -3037,6 +3075,10 @@ static sj *rtcm_cb(void *arg)
             if (!sj_set(out, "base_position", b)) { /* `b` pris, ou libéré si `out` manque */
                 sj_free(out);
                 out = nullptr;
+            }
+            if (out && !reprise_json(out, o, mono)) {
+                sj_free(out);
+                goto fail;
             }
             if (!sj_push(outs, out)) goto fail;
         }
