@@ -466,6 +466,20 @@
 
   // Position de la base (1005 ou 1006) sur une sortie : envoyée ou non, pourquoi, et quoi faire.
   // Le verdict vient de la Station (`base_position` de /api/vigie/rtcm) ; sans lui, rien n'est déduit.
+  function repriseSortie(lg, r) {
+    if (!r || (r.phase !== "startup" && r.phase !== "reconnect") || typeof r.pending !== "boolean" ||
+        E.nb(r.duration_ms) === null || r.duration_ms < 0) { return ""; }
+    var fr = lg === "fr", duree = age(lg, r.duration_ms);
+    var evenement = r.phase === "startup" ? (fr ? "le démarrage" : "startup") : (fr ? "la coupure" : "the disconnection");
+    var texte = r.pending ?
+      (fr ? "Première observation en attente depuis " : "Waiting for the first observation for ") + duree :
+      (fr ? "Première observation écrite " : "First observation written ") + duree +
+        (fr ? " après " : " after ") + evenement;
+    if (r.pending) { texte += (fr ? " · depuis " : " · since ") + evenement; }
+    var titre = r.phase === "startup" ? (fr ? "Démarrage" : "Startup") : (fr ? "Reprise" : "Recovery");
+    return '<div data-reprise-sortie="' + r.phase + '"><dt>' + titre + "</dt><dd>" + esc(texte) + "</dd></div>";
+  }
+
   var POSITION = {
     fr: {
       titre: "Position de la base", sep: " : ", oui: "envoyée", non: "non envoyée", attente: "en attente",
@@ -572,14 +586,14 @@
     var causes = fr ? { keep: "absent de la sélection", drop: "exclusion explicite", pipeline: "filtre de la chaîne", osnma: "contrôle OSNMA" }
       : { keep: "outside selection", drop: "explicit exclusion", pipeline: "pipeline filter", osnma: "OSNMA check" };
     var cartes = Vigie.sortiesRtcm(d).map(function (s) {
-      var lignes = s.types.map(function (x) {
+      var lignes = [repriseSortie(lg, s.reprise)].concat(s.types.map(function (x) {
         var preuve = x.sent > 0 && x.last_ms > 0;
         var etat = x.state === "sent" && !preuve ? "unavailable" : x.state;
         var texte = (etats[etat] || etats.unavailable) + (causes[x.reason] ? " · " + causes[x.reason] : "");
         var dernier = preuve ? x.sent + " · " + E.date(x.last_ms, lg) + " " + E.heureSeconde(x.last_ms) : "—";
         return '<div data-type="' + esc(x.type) + '"><dt>' + esc(x.type) + '</dt><dd>' + esc(texte) +
           '</dd><dd class="m">' + esc(dernier) + "</dd></div>";
-      });
+      }));
       var lien = s.lien ? '<a class="lien-rtcm" href="' + s.lien + '">' + (fr ? "Messages RTCM" : "RTCM messages") + " · " + esc(s.titre) + "</a>" : "";
       return E.card("cast", s.titre, debut, positionBase(lg, s) + resumeFiltres(lg, s.types) + lien + '<p class="note-rtcm">' +
         esc(fr ? "Trames écrites par la Station et dernière écriture complète vers le caster." : "Frames written by the Station and last complete write to the caster.") +
