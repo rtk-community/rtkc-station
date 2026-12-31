@@ -12,6 +12,7 @@
 #include <time.h>
 
 #include <event2/event.h>
+#include <openssl/ssl.h>
 
 #include "station/st_netc.h"
 #include "station/st_service.h"
@@ -102,5 +103,7 @@ int main(int argc, char **argv)
     st_svc_free(s);
     if (b) event_base_free(b);
     st_netc_cleanup();
-    return b && ca ? 0 : 1;
+    bool ok = b && ca;
+    SSL_CTX_free(ca);
+    return ok ? 0 : 1;
 }
