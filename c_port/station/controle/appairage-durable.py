@@ -554,6 +554,9 @@ def confirmation_expiree(b):
     b.avancer(31)
     b.lancer()
     attendre(lambda: b.revelations == 2, "réouverture après une confirmation trop tardive", 20)
+    # Le hub a reçu la demande, pas forcément la Station sa réponse : avancer l'heure trop tôt
+    # repousserait la prochaine relecture de cinq minutes.
+    attendre(lambda: b.etape()["state"] == "pending", "nouvelle demande prise en compte", 20)
     b.etat = "accepted"
     b.avancer(305)
     attendre(lambda: len(b.confirmations) == 3, "nouvelle confirmation", 20)
