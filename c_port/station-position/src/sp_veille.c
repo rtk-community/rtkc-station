@@ -213,6 +213,53 @@ static bool noter(st_veille *v, const st_svc_bilan *b)
     return sj_set(v->suite, "jours", neuve) && ecrire_json(v->dossier, "suite.json", v->suite);
 }
 
+/* ==== Mouvement =============================================================================== */
+#define MJD_1970 40587
+
+static bool lire_trois(const sj *v, double x[3])
+{
+    return v && sj_len(v) == 3 && sj_as_f64(sj_at(v, 0), &x[0]) && sj_as_f64(sj_at(v, 1), &x[1]) && sj_as_f64(sj_at(v, 2), &x[2]);
+}
+
+/* La règle du protocole sur la suite. Sans seuils : rien n'est jugé. En Europe (toutes les positions
+ * retenues ont leur ETRF2000), le mouvement de la plaque est déjà retiré. */
+static const char *juger(const st_veille *v)
+{
+    const sj *l = sj_get(v->suite, "jours");
+    size_t n = l ? sj_len(l) : 0, m = 0;
+    if (!v->env.seuils || !n || n > ST_VEILLE_SUITE) return "not_enough";
+    st_mv_jour *j = calloc(n, sizeof *j);
+    if (!j) return "not_enough";
+    bool europe = true;
+    for (size_t k = 0; k < n; k++) {
+        const sj *x = sj_at(l, k);
+        const char *p;
+        size_t pn;
+        unsigned an, mois, jour;
+        bool retenu = false;
+        if (!sj_as_bool(sj_get(x, "retenu"), &retenu) || !retenu || !sj_as_str(sj_get(x, "jour"), &p, &pn) || pn != 10 ||
+            sscanf(p, "%4u-%2u-%2u", &an, &mois, &jour) != 3 || !lire_trois(sj_get(x, "itrf2020"), j[m].itrf))
+            continue;
+        j[m].jour = (long)ge_days_from_civil((int64_t)an, mois, jour) + MJD_1970;
+        j[m].retenu = true;
+        europe = lire_trois(sj_get(x, "etrf2000"), j[m].etrf) && europe;
+        m++;
+    }
+    for (size_t k = 0; k < m; k++) j[k].europe = europe;
+    /* Hors d'Europe, la date de la position diffusée n'est pas connue : elle n'est pas comparée. */
+    st_mv_diffusee d = {0};
+    if (europe && m && v->env.diffusee && v->env.diffusee(v->env.ctx, d.xyz)) {
+        d.presente = true;
+        d.jour = j[m - 1].jour;
+    }
+    const st_mv_avis a = st_mv_evaluer(j, m, v->env.seuils, &d, 0);
+    free(j);
+    return a.etat == ST_MV_STABLE      ? "stable"
+           : a.etat == ST_MV_MOUVEMENT ? "moved_suspected"
+           : a.etat == ST_MV_PLAQUE_INCONNUE ? "plate_unknown"
+                                             : "not_enough";
+}
+
 /* ==== Extraits ================================================================================ */
 /* Retire le dossier d'une journée mise de côté : deux niveaux, sans suivre de lien. */
 static void extrait_retirer(const st_veille *v, const char *nom)
@@ -432,7 +479,7 @@ void st_veille_tic(st_veille *v)
                 bool r;
                 retenues += sj_as_bool(sj_get(sj_at(l, k), "retenu"), &r) && r;
             }
-            if (v->env.calculee) v->env.calculee(v->env.ctx, v->svc, &d, retenues);
+            if (v->env.calculee) v->env.calculee(v->env.ctx, v->svc, &d, retenues, juger(v));
         }
         extrait_retirer_jour(v, b.jour);
         st_svc_oublier(v->svc);
@@ -560,6 +607,7 @@ sj *st_veille_vue(const st_veille *v)
     bool ok = o && sj_set(o, "allumee", sj_bool(v->allumee)) && sj_set(o, "rapide", sj_bool(v->rapide)) &&
               sj_set(o, "avis", sj_bool(v->allumee && !v->avis_lu && !v->manque && v->suite)) &&
               sj_set(o, "manque", v->allumee && v->manque ? sj_str(v->manque) : sj_null()) && sj_set(o, "extraits", sj_u64(n)) &&
+              sj_set(o, "etat", sj_str(juger(v))) &&
               sj_set(o, "jours", l ? sj_clone(l) : sj_arr());
     if (ok) return o;
     sj_free(o);

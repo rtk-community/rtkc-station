@@ -417,6 +417,25 @@ def surveillance(b, gardes, pleine=False):
     b.demonter()
 
 
+def mouvement(b):
+    """La suite jugée par la règle du protocole, avec des seuils d'essai."""
+    for nom, saut, attendu in (("immobile", 0.0, "stable"), ("saut", 0.05, "moved_suspected"), ("court", None, "not_enough")):
+        b.monter()
+        d = os.path.join(b.d, "position-veille")
+        os.makedirs(d, mode=0o700)
+        jours = []
+        for k in range(16 if saut is None else 20):
+            x = [4201000.0 + (saut if saut and k >= 17 else 0.0), 189000.0, 4780000.0]
+            jours.append({"jour": str(datetime.date(2026, 1, 1) + datetime.timedelta(k)), "retenu": True, "pride": "agreed",
+                          "itrf2020": x, "etrf2000": x, "sigma_enu_m": None})
+        with open(os.path.join(d, "suite.json"), "w") as f:
+            json.dump({"format": 1, "chaine": "base", "empreinte": "x", "jours": jours}, f)
+        b.dire("veille_ouvrir")
+        etat = json.loads(b.dire("veille_etat"))["etat"]
+        verifie(etat == attendu, f"mouvement {nom} : {etat}")
+        b.demonter()
+
+
 def avis(b):
     """Allumée toute seule (mise à jour) : un avis, une fois ; « Compris » survit à la relance."""
     b.monter()
@@ -449,6 +468,7 @@ def main():
         surveillance(b, 1)
         surveillance(b, 7, pleine=True)
         avis(b)
+        mouvement(b)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")
     print(f"service du calcul : {b.cas} cas, 0 échec")

@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include "station/st_json.h"
+#include "station/st_mouvement.h"
 #include "station/st_produits.h"
 
 /* L'état (st_suivi.h) et le calcul (st_calcul.h) restent derrière ce fichier : l'API de la Station a d'autres
@@ -110,6 +111,8 @@ void st_svc_resume(const st_svc *s, st_svc_bilan *b);
 #define ST_VEILLE_OCTETS (200ull << 20) /* et au plus */
 #define ST_VEILLE_SUITE 120    /* journées gardées dans la suite */
 
+/* Ce que la surveillance conclut de sa suite (st_mouvement.h) : « not_enough », « stable »,
+ * « moved_suspected » ou « plate_unknown ». */
 typedef struct st_veille st_veille;
 typedef struct {
     /* La chaîne surveillée et son antenne ; nul si tout est là, sinon le code de ce qui manque. */
@@ -118,8 +121,14 @@ typedef struct {
     bool (*place)(void *ctx, const char *pipeline, uint64_t octets);
     /* Le service du calcul lancé à la main : il passe devant. */
     bool (*manuel_occupe)(void *ctx);
-    /* Une journée vient d'entrer dans la suite ; `retenues` : journées gardées avec une position. nul : rien. */
-    void (*calculee)(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues);
+    /* Une journée vient d'entrer dans la suite ; `retenues` : journées gardées avec une position ; `etat` :
+     * ce que la suite dit du mouvement. nul : rien. */
+    void (*calculee)(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues, const char *etat);
+    /* Seuils du protocole (docs/pride/seuils-surveillance.json) ; nul tant qu'ils ne sont pas choisis et
+     * éprouvés : aucun mouvement n'est alors jugé. */
+    const st_mv_seuils *seuils;
+    /* La position diffusée, en Europe (ETRF2000) ; faux : aucune à comparer. nul : jamais. */
+    bool (*diffusee)(void *ctx, double etrf[3]);
     void *ctx;
 } st_veille_env;
 /* `dossier` : <calcul>/surveillance. `service` : environnement du calcul (mêmes programmes et serveurs). */
@@ -133,7 +142,7 @@ void st_veille_ceder(st_veille *v);
 [[nodiscard]] bool st_veille_regler(st_veille *v, bool allumee, bool rapide);
 /* L'avis « la surveillance est allumée » a été lu. Choisir sur l'interrupteur le lit aussi. */
 [[nodiscard]] bool st_veille_avis_lu(st_veille *v);
-/* {"allumee","rapide","avis","manque","extraits","jours":[…]} ; nul : mémoire. */
+/* {"allumee","rapide","avis","manque","extraits","etat","jours":[…]} ; nul : mémoire. */
 [[nodiscard]] sj *st_veille_vue(const st_veille *v);
 
 /* « …<motif>SSS_MO.rnx|crx[.gz] » : des observations dont le pas divise 30 s. */

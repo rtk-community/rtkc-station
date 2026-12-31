@@ -127,10 +127,11 @@ static st_hub_client *calcul_client(void *ctx, const char *pipeline)
 
 /* Les champs que le calcul ne connaît pas. `diffusee` : écart à la position diffusée, ou nul. `jours` : la
  * surveillance, journées gardées ; 0 : position appliquée. */
-static void calcul_deposer(st_api *a, const char *pipeline, sj *c, const char *applique_le, sj *diffusee, unsigned jours)
+static void calcul_deposer(st_api *a, const char *pipeline, sj *c, const char *applique_le, sj *diffusee, unsigned jours,
+                           const char *etat)
 {
     sj *serie = jours ? sj_obj() : sj_null();
-    bool ok = c && serie && diffusee && (!jours || (sj_set(serie, "days", sj_u64(jours)) && sj_set(serie, "state", sj_str("not_enough")))) &&
+    bool ok = c && serie && diffusee && (!jours || (sj_set(serie, "days", sj_u64(jours)) && sj_set(serie, "state", sj_str(etat)))) &&
               sj_set(c, "kind", sj_str(applique_le ? "applied" : "monitoring")) &&
               sj_set(c, "applied_at_utc", calcul_texte_ou_nul(applique_le));
     if (ok) ok = sj_set(c, "from_broadcast", diffusee), diffusee = nullptr;
@@ -158,7 +159,7 @@ static bool calcul_ecart(const st_pipeline *p, const double itrf[3], const doubl
     return true;
 }
 
-static void calcul_journee_envoyee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues)
+static void calcul_journee_envoyee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues, const char *etat)
 {
     st_api *a = ctx;
     if (!a->envoi) return;
@@ -180,7 +181,9 @@ static void calcul_journee_envoyee(void *ctx, const st_svc *svc, const st_svc_de
         }
     }
     /* Journée écartée comprise : la suite compte au moins elle. */
-    calcul_deposer(a, d->pipeline, c, nullptr, ecart, retenues ? retenues : 1);
+    /* Le contrat ne connaît pas « plaque inconnue » : rien n'est jugé. */
+    calcul_deposer(a, d->pipeline, c, nullptr, ecart, retenues ? retenues : 1,
+                   !strcmp(etat, "plate_unknown") ? "not_enough" : etat);
 }
 
 /* La position vient d'être écrite : la dire au hub. La file est sur la carte, elle survit à la relance. */
@@ -193,7 +196,23 @@ static void calcul_applique_envoyee(st_api *a, const char *pipeline, bool final)
     struct tm tm;
     char quand[32] = "";
     if (gmtime_r(&t, &tm)) (void)strftime(quand, sizeof quand, "%Y-%m-%dT%H:%M:%SZ", &tm);
-    calcul_deposer(a, pipeline, c, quand, sj_null(), 0);
+    calcul_deposer(a, pipeline, c, quand, sj_null(), 0, nullptr);
+}
+
+/* La position diffusée par la chaîne surveillée, si elle est donnée en Europe. */
+static bool calcul_diffusee(void *ctx, double etrf[3])
+{
+    const st_api *a = ctx;
+    for (size_t i = 0; i < a->cfg->n_pipelines; i++) {
+        const st_pipeline *p = &a->cfg->pipelines[i];
+        st_svc_position s;
+        if (calcul_refus_chaine(p)) continue;
+        if (!calcul_en_service(p, &s) || (strncmp(s.repere, "ETRF", 4) && strncmp(s.repere, "ETRS", 4) && strncmp(s.repere, "RGF93", 5)))
+            return false;
+        memcpy(etrf, s.ecef_m, sizeof s.ecef_m);
+        return true;
+    }
+    return false;
 }
 
 static st_svc *calcul_nouveau(st_api *a)
@@ -206,7 +225,8 @@ static st_svc *calcul_nouveau(st_api *a)
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
     if (s && st_svc_possible(s)) {
         const st_veille_env ve = {.chaine = calcul_surveillee, .place = calcul_place, .manuel_occupe = calcul_manuel_occupe,
-                                  .calculee = calcul_journee_envoyee, .ctx = a};
+                                  .calculee = calcul_journee_envoyee,
+                                  .diffusee = calcul_diffusee, .ctx = a};
         ge_ds v = {0};
         st_ds_printf(&v, "%s/surveillance", d.s);
         if (!v.oom) a->veille = st_veille_new(a->base, v.s, &env, &ve);

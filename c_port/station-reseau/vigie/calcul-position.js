@@ -73,7 +73,7 @@ var VigieCalcul = (function () {
       veilleNet: "Elle télécharge chaque jour les données de l'université de Berne et de l'IGS. Ces serveurs voient votre adresse internet et le jour demandé. Pour arrêter : éteignez l'interrupteur.",
       savoir: "En savoir plus",
       veilleStable: "Aucun mouvement vu", veilleBouge: "Mouvement possible", veillePeu: "Pas encore assez de journées",
-      veilleAttente: "En attente",
+      veilleAttente: "En attente", veillePlaque: "Mouvement non jugé à cet endroit",
       veilleVerifier: "La base continue d'émettre, rien n'est changé. Vérifiez l'antenne et son support.",
       veilleRien: "Aucune journée calculée pour l'instant.",
       veilleAllumer: "Surveiller la position",
@@ -163,7 +163,7 @@ var VigieCalcul = (function () {
       veilleNet: "It downloads data from the University of Bern and the IGS every day. These servers see your internet address and the requested day. To stop: turn the switch off.",
       savoir: "Learn more",
       veilleStable: "No movement seen", veilleBouge: "Possible movement", veillePeu: "Not enough days yet",
-      veilleAttente: "Waiting",
+      veilleAttente: "Waiting", veillePlaque: "Movement not judged at this place",
       veilleVerifier: "The base keeps broadcasting, nothing is changed. Check the antenna and its mount.",
       veilleRien: "No day computed yet.",
       veilleAllumer: "Monitor the position",
@@ -335,7 +335,8 @@ var VigieCalcul = (function () {
     if (!v) return "";
     var x = v.dernier, bouge = v.etat === "moved_suspected";
     var puce = !v.allumee ? VR.chipc("mut", t.veilleEteinte) : v.manque ? VR.chipc("warn", t.veilleAttente) :
-      bouge ? VR.chipc("warn", t.veilleBouge) : v.etat === "stable" ? VR.chipc("ok", t.veilleStable) : VR.chipc("mut", t.veillePeu);
+      bouge ? VR.chipc("warn", t.veilleBouge) : v.etat === "stable" ? VR.chipc("ok", t.veilleStable) :
+      v.etat === "plate_unknown" ? VR.chipc("mut", t.veillePlaque) : VR.chipc("mut", t.veillePeu);
     var h = '<div style="display:flex;margin-bottom:10px">' + puce + "</div>";
     if (v.allumee && v.manque) h += p(t.veilleManque[v.manque] || v.manque, "color:var(--ink)");
     else if (v.allumee) {

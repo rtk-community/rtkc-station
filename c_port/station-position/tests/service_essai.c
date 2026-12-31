@@ -54,8 +54,11 @@ static void envoi_texte(const st_svc *svc, char *out, size_t cap)
     ge_ds_free(&t);
     sj_free(c);
 }
-static void calculee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues)
+/* Des seuils d'essai seulement : ceux de la Station attendent l'épreuve. */
+static const st_mv_seuils g_seuils = {.jours = 3, .relatif_m = {0.010, 0.020}, .diffusee_m = {0.020, 0.040}};
+static void calculee(void *ctx, const st_svc *svc, const st_svc_demande *d, unsigned retenues, const char *etat)
 {
+    (void)etat;
     (void)ctx;
     (void)d;
     (void)retenues;
@@ -113,7 +116,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(mot, "ouvrir")) {
             s = st_svc_new(b, argv[1], &env);
         } else if (!strcmp(mot, "veille_ouvrir")) {
-            const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .calculee = calculee, .ctx = &e};
+            const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .calculee = calculee, .seuils = &g_seuils, .ctx = &e};
             ge_ds d = {0};
             st_ds_printf(&d, "%s-veille", argv[1]);
             veille = st_veille_new(b, d.s, &env, &ve);
