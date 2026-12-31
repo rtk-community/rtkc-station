@@ -32,6 +32,8 @@ DEDANS = "RTKC_ESSAI_HORS_LIGNE"
 PAQUET = pathlib.Path("/tmp/paquet")
 ETC = pathlib.Path("/etc/rtkc-station")
 OUTIL = pathlib.Path("/usr/local/sbin/rtkc-pare-feu")
+COUCHE = "/tmp/couche"   # couche du dessus, vue du dedans
+EN_MEMOIRE = ("tmp", "run", "etc/rtkc", "etc/rtkc-station", "var/lib/rtkc", "var/lib/rtkc-station", "usr/local")
 FAUX = {
     "systemctl": r"""#!/bin/bash
 S=/tmp/services; c=$1; shift; echo "$c $*" >> /tmp/appels
@@ -72,12 +74,14 @@ def preparer():
     monter("-t", "overlay", "overlay", "-o", f"lowerdir=/,upperdir={t}/haut,workdir={t}/travail", str(r))
     monter("--rbind", "/dev", str(r / "dev"))
     monter("-t", "proc", "proc", str(r / "proc"))
-    for d in ("tmp", "run", "etc/rtkc", "etc/rtkc-station", "var/lib/rtkc", "var/lib/rtkc-station", "usr/local"):
+    for d in EN_MEMOIRE:
         (r / d).mkdir(parents=True, exist_ok=True)
         monter("-t", "tmpfs", "tmpfs", str(r / d))
         (r / d).chmod(0o1777 if d == "tmp" else 0o755)
-    for d in ("run/systemd/system", "usr/local/bin", "usr/local/sbin", "etc/systemd/system", "tmp/services", "tmp/paquet"):
+    for d in ("run/systemd/system", "usr/local/bin", "usr/local/sbin", "etc/systemd/system", "tmp/services", "tmp/paquet",
+              COUCHE[1:]):
         (r / d).mkdir(parents=True, exist_ok=True)
+    monter("--bind", str(t / "haut"), str(r / COUCHE[1:]))
     p = r / "tmp/paquet"
     for f in ("deploy/station/install.sh", "deploy/station/station-launcher.sh", "deploy/station/rtkc-station.service",
               "deploy/pare-feu/rtkc-pare-feu"):
@@ -93,9 +97,12 @@ def preparer():
 
 
 def etat():
-    """Tout ce qu'une installation peut toucher : chemin, droits, propriétaire, taille, date."""
+    """Tout ce qui a été écrit dans le système jetable : chemin, droits, propriétaire, taille, date.
+
+    La couche du dessus reçoit chaque fichier créé, changé ou effacé, où qu'il soit ; les dossiers en
+    mémoire posés par-dessus sont lus à part. La machine d'essai, elle, peut bouger sans fausser l'essai."""
     vu = {}
-    for d in ("/etc", "/run", "/usr/local", "/var"):
+    for d in (COUCHE, *("/" + d for d in EN_MEMOIRE if d != "tmp")):
         for racine, dossiers, fichiers in os.walk(d):
             for p in [racine] + [os.path.join(racine, n) for n in dossiers + fichiers]:
                 s = os.lstat(p)
