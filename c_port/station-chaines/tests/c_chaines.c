@@ -28,6 +28,7 @@
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
 
 void c_rtcm_sortie(void);
+void c_continuite_ntrip(void);
 void c_secours(void);
 
 static void sink(void *arg, const uint8_t *f, size_t n)
@@ -966,6 +967,7 @@ void run_c_specific(void)
     c_octets_nuls();
     c_position_initiale();
     c_vigie_reprise();
+    c_continuite_ntrip();
     c_reconnect();
     c_enreg();
     c_purge_avant_ouverture(true);
