@@ -100,8 +100,10 @@ async function verifier() {
     const bilanMinuit = panneau(aMinuit, "bilan-coupures");
     assert.deepEqual(lignes(bilanMinuit)[0].slice(1), ["2", "2 min"]);
     assert.equal(lignes(panneau(aMinuit, "liste-coupures")).length, 1);
-    assert.ok(bilanMinuit.includes(lg === "fr" ? "minuit UTC peut compter sur les deux jours" : "UTC midnight may count on both days"));
-    assert.ok(bilanMinuit.includes(lg === "fr" ? "la liste les réunit" : "the list combines them"));
+    // La note dit simplement ce que le tableau compte ; les cas de minuit sont dans la documentation.
+    assert.ok(bilanMinuit.includes(lg === "fr" ? "Le tableau compte aussi les coupures courtes ou anciennes dont le détail n&#39;est plus gardé. La coupure en cours n&#39;y est pas encore." :
+      "The table also counts short or old outages whose details are no longer kept. The current outage is not in it yet."));
+    assert.ok(panneau(aMinuit, "liste-coupures").includes(lg === "fr" ? "La liste montre les coupures dont le détail est gardé." : "The list shows the outages whose details are kept."));
 
     const sansDetail = rendu(lg, {...page, coup: null});
     assert.deepEqual(lignes(panneau(sansDetail, "bilan-coupures")), lignes(bilan));
@@ -117,6 +119,23 @@ async function verifier() {
     assert.deepEqual(lignes(incomplet).map(l => l.slice(1)), [["0", "0 s"], ["—", "45 s"]]);
     const recepteurAbsent = panneau(rendu(lg, dispositions([zeros])), "bilan-coupures");
     assert.deepEqual(lignes(recepteurAbsent).map(l => l.slice(1)), [["0", "0 s"], ["—", "—"]]);
+
+    // Liste incomplète : la tuile et le tableau donnent le même compte.
+    const bornes = rendu(lg, {...page,
+      dispo: {...dispo, chains: [{...toit, cuts: 138, days: [{...jour, cuts: 137, down_s: 1200}, {...jour, cuts: 1, down_s: 3600}]}, jardin]} });
+    assert.ok(bornes.includes(">" + (lg === "fr" ? "environ 138" : "about 138") + "</div>"), "tuile : compte du tableau");
+    assert.ok(bornes.includes(lg === "fr" ? "durée totale au moins " : "total duration at least "), "la durée reste un minimum");
+    assert.equal(lignes(panneau(bornes, "bilan-coupures"))[0][1], "138");
+
+    // Une durée sans coupure comptée ne se dit pas.
+    const incoherent = panneau(rendu(lg, dispositions([{...toit, cuts: 0, down_s: 12}, jardin])), "bilan-coupures");
+    assert.deepEqual(lignes(incoherent)[0].slice(1), ["0", "—"]);
+
+    // Vingt secondes de mesure : ni bande « flux reçu » ni « 0,0 % ».
+    const bande = secondes => ({chains: pipelines.map(p => ({id: p.id, from_ms: date - secondes * 1000, to_ms: date, availability_pct: 0, gaps: []}))});
+    assert.doesNotMatch(rendu(lg, {...page, rep: bande(20)}), /data-ajout="bandes"/);
+    assert.doesNotMatch(rendu(lg, {...page, rep: bande(0)}), /data-ajout="bandes"/);
+    assert.match(rendu(lg, {...page, rep: bande(600)}), /data-ajout="bandes"/);
 
     const muette = {status: {pipelines: pipelines.map(p => ({...p, inputs: [{frames: 0}]}))}};
     const jourSansMesure = {day: jour.day, availability_pct: 0, cuts: 0, down_s: 0};
