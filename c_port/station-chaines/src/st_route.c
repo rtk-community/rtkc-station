@@ -976,7 +976,8 @@ sj *st_integrity_json(const st_router *r)
     sj *o = sj_obj();
     if (o && sj_set(o, "msm", sj_u64(v->msm)) && sj_set(o, "time_reversals", sj_u64(v->backwards)) &&
         sj_set(o, "mixed_epochs", sj_u64(v->mixed)) && sj_set(o, "references", sj_u64(v->positions)) &&
-        sj_set(o, "itrf_changes", sj_u64(v->frames)) && sj_set(o, "offset_confirmations", sj_u64(v->changes)))
+        sj_set(o, "itrf_changes", sj_u64(v->frames)) && sj_set(o, "offset_confirmations", sj_u64(v->changes)) &&
+        sj_set(o, "offset_duration_ms", v->confirmed ? sj_i64(v->last_offset_ms - v->first_offset_ms) : sj_null()))
         return o;
     sj_free(o);
     return nullptr;
@@ -992,7 +993,7 @@ static void note_announced(st_router *r, const uint8_t *f, size_t n, int64_t now
         /* Même chemin pour une référence reçue avant le premier MSM
          * et réémise lorsque la source est identifiée. */
         gc_station_position pos;
-        if (gc_decode_1005(f + off, plen, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos);
+        if (gc_decode_1005(f + off, plen, &pos) == GC_OK) st_integrity_position(&r->integrity, &pos, now);
         return;
     }
     gc_receiver_info *i = malloc(sizeof *i);

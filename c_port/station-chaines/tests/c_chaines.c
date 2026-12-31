@@ -62,15 +62,18 @@ static void check_integrity(void)
     st_integrity_msm(&v, &h);
     CHECK("nouvel identifiant", v.backwards == 1);
     gc_station_position p = {.x = 4000000};
-    st_integrity_position(&v, &p);
+    st_integrity_position(&v, &p, 0);
     p.x += 0.1;
-    st_integrity_position(&v, &p);
+    st_integrity_position(&v, &p, 1000);
     CHECK("attendre une confirmation", !v.changes);
     p.itrf_year++;
-    st_integrity_position(&v, &p);
+    st_integrity_position(&v, &p, 6000);
+    CHECK("durée bornée par les observations", v.confirmed && v.last_offset_ms - v.first_offset_ms == 5000);
     CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
+    st_integrity_position(&v, &p, 5000);
+    CHECK("horloge en recul, nouvelle série", !v.confirmed);
     p.station_id++;
-    st_integrity_position(&v, &p);
+    st_integrity_position(&v, &p, 7000);
     CHECK("autre base", v.changes == 1 && !v.displaced);
 }
 

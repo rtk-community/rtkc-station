@@ -8,7 +8,8 @@
 /* Récepteur sélectionné, avant toute réécriture. Aucun compteur n'intervient
  * dans le choix d'une source ni dans la décision de transmettre. */
 typedef struct {
-    int64_t last[GC_N_CONSTELLATIONS], start;
+    int64_t last[GC_N_CONSTELLATIONS], start, first_offset_ms, last_offset_ms;
+    bool confirmed;
     unsigned seen, series;
     uint16_t station, ref_station;
     uint8_t itrf;
@@ -53,7 +54,7 @@ static inline void st_integrity_msm(st_integrity *v, const gc_msm_header *h)
     v->series = h->multiple_message ? v->series | bit : 0;
 }
 
-static inline void st_integrity_position(st_integrity *v, const gc_station_position *p)
+static inline void st_integrity_position(st_integrity *v, const gc_station_position *p, int64_t now)
 {
     v->positions++;
     if (!v->reference || v->ref_station != p->station_id) {
@@ -63,7 +64,7 @@ static inline void st_integrity_position(st_integrity *v, const gc_station_posit
         v->x = p->x;
         v->y = p->y;
         v->z = p->z;
-        v->displaced = false;
+        v->confirmed = v->displaced = false;
         return;
     }
     if (p->itrf_year != v->itrf) v->frames++;
@@ -72,7 +73,12 @@ static inline void st_integrity_position(st_integrity *v, const gc_station_posit
     /* Deux annonces consécutives à plus de 5 cm de la référence initiale.
      * Ceci décrit les coordonnées déclarées, pas un mouvement physique. */
     bool outside = x*x + y*y + z*z > 0.05 * 0.05;
-    if (outside && v->displaced) v->changes++;
+    /* Durée entre deux annonces constatées, sans extrapoler pendant un silence. */
+    v->confirmed = outside && v->displaced && now >= 0 && v->first_offset_ms >= 0 &&
+                   now >= v->last_offset_ms;
+    if (v->confirmed) v->changes++;
+    else v->first_offset_ms = now;
+    v->last_offset_ms = now;
     v->displaced = outside;
 }
 
