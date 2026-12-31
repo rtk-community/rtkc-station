@@ -25,6 +25,22 @@ typedef struct {
     const char *rinex;
 } essai;
 
+/* La chaîne que la surveillance suit : antenne et hauteur viennent de l'essai. */
+static char g_antenne[21] = "TRM57971.00";
+static const char *veillee(void *ctx, st_svc_demande *d, ge_ds *dossier)
+{
+    const essai *e = ctx;
+    if (!strcmp(e->rinex, "-")) return "enregistrement_absent";
+    ge_ds_cat(dossier, e->rinex);
+    *d = (st_svc_demande){.pipeline = "base", .antenne = g_antenne, .radome = "", .serie = "", .recepteur = "essai", .hauteur_m = 2.0431};
+    return nullptr;
+}
+static bool jamais(void *ctx)
+{
+    (void)ctx;
+    return false;
+}
+
 static int64_t heure(void *ctx) { return ((essai *)ctx)->heure; }
 static void diffusion(void *ctx, st_svc_diffusion *d)
 {
@@ -63,6 +79,7 @@ int main(int argc, char **argv)
                             .maintenant = heure, .tic_ms = 3600000};
     struct event_base *b = event_base_new();
     st_svc *s = nullptr;
+    st_veille *veille = nullptr;
     char ligne[512];
     while (b && ca && fgets(ligne, sizeof ligne, stdin)) {
         ligne[strcspn(ligne, "\n")] = '\0';
@@ -74,6 +91,26 @@ int main(int argc, char **argv)
             e.heure = v;
         } else if (!strcmp(mot, "ouvrir")) {
             s = st_svc_new(b, argv[1], &env);
+        } else if (!strcmp(mot, "veille_ouvrir")) {
+            const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .ctx = &e};
+            ge_ds d = {0};
+            st_ds_printf(&d, "%s-veille", argv[1]);
+            veille = st_veille_new(b, d.s, &env, &ve);
+            ge_ds_free(&d);
+        } else if (veille && !strcmp(mot, "veille_tic")) {
+            st_veille_tic(veille);
+            vivre(b, 150);
+        } else if (veille && !strcmp(mot, "veille_regler") && sscanf(ligne, "%*s %lld %63s", &v, a) == 2) {
+            printf("regler %d\n", (int)st_veille_regler(veille, v != 0, !strcmp(a, "rapide")));
+        } else if (!strcmp(mot, "antenne") && sscanf(ligne, "%*s %63s", a) == 1) {
+            snprintf(g_antenne, sizeof g_antenne, "%.20s", a);
+        } else if (veille && !strcmp(mot, "veille_etat")) {
+            sj *o = st_veille_vue(veille);
+            ge_ds t = {0};
+            if (o) sj_write(&t, o);
+            puts(t.s ? t.s : "null");
+            ge_ds_free(&t);
+            sj_free(o);
         } else if (!strcmp(mot, "fermer")) {
             st_svc_free(s);
             s = nullptr;
@@ -101,6 +138,7 @@ int main(int argc, char **argv)
         fflush(stdout);
     }
     st_svc_free(s);
+    st_veille_free(veille);
     if (b) event_base_free(b);
     st_netc_cleanup();
     bool ok = b && ca;

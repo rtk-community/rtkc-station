@@ -328,6 +328,58 @@ def cas(b):
     b.demonter()
 
 
+def surveillance(b):
+    extrait = lambda: os.path.join(b.d, "position-veille/extraits", JOUR.strftime("%Y%m%d"))
+
+    def vue():
+        return json.loads(b.dire("veille_etat"))
+
+    def definitives():
+        d = os.path.join(b.d, "serveur/CODE/2026")
+        os.makedirs(d, exist_ok=True)
+        for fin in ("05M_ORB.SP3", "01D_OSB.BIA", "30S_CLK.CLK", "01D_ERP.ERP"):
+            with gzip.open(os.path.join(d, f"COD0OPSFIN_2026{DOY:03d}0000_01D_{fin}.gz"), "wt") as f:
+                f.write("definitif\n")
+
+    # Version non éprouvée : éteinte d'origine, rien n'est mis de côté.
+    b.monter()
+    b.dire("veille_ouvrir")
+    b.dire(f"heure {ms(1, 0, 20)}")
+    b.dire("veille_tic")
+    e = vue()
+    verifie(e["allumee"] is False and e["rapide"] is False and e["extraits"] == 0 and not os.path.exists(extrait()),
+            f"éteinte d'origine : {e}")
+    # Allumée : la veille est mise de côté, et la purge des enregistrements ne l'emporte pas (7 jours ou 1 jour
+    # gardés, le calcul n'a lieu que deux semaines plus tard).
+    b.dire("veille_regler 1 definitives")
+    b.dire("veille_tic")
+    verifie(os.path.isdir(extrait()) and len(os.listdir(extrait())) == 2, "extrait posé")
+    shutil.rmtree(os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d")))
+    definitives()
+    b.dire(f"heure {ms(8)}")
+    b.dire("veille_tic")
+    e = vue()
+    verifie(e["extraits"] == 1 and e["jours"] == [], f"trop tôt pour les définitives : {e}")
+    b.dire(f"heure {ms(14, 1)}")
+    for _ in range(120):
+        b.dire("veille_tic")
+        b.pride_repond()
+        e = vue()
+        if e["jours"] and not e["extraits"]:
+            break
+    j = e["jours"]
+    verifie(len(j) == 1 and j[0]["jour"] == "2026-12-06" and j[0]["retenu"] and j[0]["pride"] == "agreed" and len(j[0]["itrf2020"]) == 3,
+            f"journée notée : {e}")
+    verifie(not os.path.exists(extrait()), "extrait effacé après le calcul")
+    vu = json.load(open(os.path.join(b.d, "calcul/demande-vue.json")))
+    verifie(vu["produits"] == "final", f"données définitives : {vu['produits']}")
+    # Autre antenne : la suite repart de zéro.
+    b.dire("antenne LEIAR25.R4")
+    b.dire("veille_tic")
+    verifie(vue()["jours"] == [], "antenne changée : suite vidée")
+    b.demonter()
+
+
 def main():
     essai, station = sys.argv[1], sys.argv[2]
     with tempfile.TemporaryDirectory() as r:
@@ -337,6 +389,7 @@ def main():
                         "-keyout", f"{r}/cle.pem", "-out", f"{r}/cert.pem"], check=True, capture_output=True)
         b = Banc(essai, station, r)
         cas(b)
+        surveillance(b)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")
     print(f"service du calcul : {b.cas} cas, 0 échec")

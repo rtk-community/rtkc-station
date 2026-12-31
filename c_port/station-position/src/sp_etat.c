@@ -342,7 +342,8 @@ bool st_suivi_lancer(st_suivi *e, const st_suivi_demande *d, int64_t maintenant,
         return false;
     st_suivi n = {.jour = d->jour, .depuis_ms = maintenant, .etape = ST_ETAPE_ATTENTE_FICHIER, .saisie = d->saisie,
                   .provenance = d->provenance, .table = e->table, .applique = e->applique};
-    n.options.final = d->final;
+    n.options.final = d->final && !d->definitives;
+    n.vise_final = d->definitives;
     n.options.arreter_apres = d->arreter_apres;
     if (!copier(n.id, sizeof n.id, d->id) || !copier(n.pipeline, sizeof n.pipeline, d->pipeline) ||
         !copier(n.options.sortie, sizeof n.options.sortie, d->arreter_apres ? d->sortie : nullptr) || !coherent(&n))
@@ -356,7 +357,7 @@ bool st_suivi_fichier_pret(st_suivi *e, const st_suivi_provenance *p, int64_t ma
 {
     if (e->etape != ST_ETAPE_ATTENTE_FICHIER || !provenance_ok(p)) return false;
     e->provenance = *p;
-    attendre(e, maintenant, max64(maintenant, st_suivi_premier_ms(e->jour, false, hasard)), "");
+    attendre(e, maintenant, max64(maintenant, st_suivi_premier_ms(e->jour, e->vise_final, hasard)), "");
     return true;
 }
 

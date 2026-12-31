@@ -51,14 +51,67 @@ static bool calcul_dossier_rinex(void *ctx, const char *pipeline, ge_ds *dir)
     return !dir->oom;
 }
 
+static const char *calcul_indisponible(const st_api *a);
+static const st_pipeline *calcul_chaine(const st_api *a, const char *id);
+static bool calcul_en_service(const st_pipeline *p, st_svc_position *pos);
+static const char *calcul_refus_chaine(const st_pipeline *p);
+static void calcul_antenne(const st_station_rewrite *s, char type[21], char radome[21]);
+
+static bool calcul_veille_occupe(void *ctx)
+{
+    const st_api *a = ctx;
+    return a->veille && st_veille_travaille(a->veille);
+}
+static bool calcul_manuel_occupe(void *ctx)
+{
+    const st_api *a = ctx;
+    return a->calcul && st_svc_travaille(a->calcul);
+}
+
+/* La première chaîne où tout est là, ou ce qui manque à la première. La surveillance n'allume jamais un
+ * enregistrement. */
+static const char *calcul_surveillee(void *ctx, st_svc_demande *d, ge_ds *dossier)
+{
+    st_api *a = ctx;
+    const char *manque = calcul_indisponible(a);
+    if (manque) return manque;
+    manque = "chaine_inconnue";
+    for (size_t i = 0; i < a->cfg->n_pipelines; i++) {
+        const st_pipeline *p = &a->cfg->pipelines[i];
+        const char *r = calcul_refus_chaine(p);
+        const st_output *o = calcul_sortie(p);
+        if (!r && (!p->enabled || !o->enabled)) r = "enregistrement_arrete";
+        if (r) {
+            if (i == 0) manque = r;
+            continue;
+        }
+        if (!calcul_dossier_rinex(a, p->id, dossier)) continue;
+        /* Valables jusqu'à l'appel suivant : la boucle est seule. */
+        static char type[21], radome[21];
+        calcul_antenne(&p->station, type, radome);
+        const st_station_rewrite *s = &p->station;
+        *d = (st_svc_demande){.pipeline = p->id, .antenne = type, .radome = radome, .serie = s->antenna_serial,
+                              .recepteur = s->receiver, .hauteur_m = s->has_antenna_height ? s->antenna_height_m : 0};
+        return nullptr;
+    }
+    return manque;
+}
+
 static st_svc *calcul_nouveau(st_api *a)
 {
     ge_ds d = {0};
     st_ds_printf(&d, "%s/position", mu_base(a));
     const st_svc_env env = {.diffusion = calcul_diffusion, .dossier_rinex = calcul_dossier_rinex, .ctx = a,
                             .programme = "/proc/self/exe", .pride_moteur = ST_PRIDE_MOTEUR, .pride_echange = ST_PRIDE_ECHANGE,
-                            .pride_sortie = ST_PRIDE_SORTIE};
+                            .pride_sortie = ST_PRIDE_SORTIE, .occupe = calcul_veille_occupe};
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
+    if (s && st_svc_possible(s)) {
+        const st_veille_env ve = {.chaine = calcul_surveillee, .manuel_occupe = calcul_manuel_occupe, .ctx = a};
+        ge_ds v = {0};
+        st_ds_printf(&v, "%s/surveillance", d.s);
+        if (!v.oom) a->veille = st_veille_new(a->base, v.s, &env, &ve);
+        ge_ds_free(&v);
+    }
     ge_ds_free(&d);
     return s;
 }
@@ -166,6 +219,11 @@ static void calcul_cacher(sj *o)
     }
     (void)sj_set(o, "applique", sj_null());
     (void)sj_set(o, "provenance", sj_null());
+    sj *v = sj_get_mut(o, "surveillance");
+    if (v && v->kind == SJ_OBJ) {
+        (void)sj_set(v, "jours", sj_arr());
+        (void)sj_set(v, "dernier", sj_null());
+    }
 }
 
 static sj *calcul_raisons(const st_svc *s)
@@ -214,6 +272,35 @@ static sj *calcul_chaines(const st_api *a)
 
 static sj *calcul_texte_ou_nul(const char *s);
 
+/* La dernière journée de la suite, et son écart à la position diffusée : jamais de coordonnée. */
+static sj *calcul_dernier(const st_api *a, const sj *vue)
+{
+    const sj *jours = sj_get(vue, "jours");
+    size_t n = jours ? sj_len(jours) : 0;
+    if (!n) return sj_null();
+    const sj *j = sj_at(jours, n - 1);
+    sj *o = sj_obj();
+    bool ok = o && sj_set(o, "jour", sj_clone(sj_get(j, "jour"))) && sj_set(o, "retenu", sj_clone(sj_get(j, "retenu"))) &&
+              sj_set(o, "pride", sj_clone(sj_get(j, "pride")));
+    const st_pipeline *p = nullptr;
+    for (size_t i = 0; i < a->cfg->n_pipelines && !p; i++)
+        if (!calcul_refus_chaine(&a->cfg->pipelines[i])) p = &a->cfg->pipelines[i];
+    st_svc_position service;
+    if (ok && p && calcul_en_service(p, &service)) {
+        bool europe = !strncmp(service.repere, "ETRF", 4) || !strncmp(service.repere, "ETRS", 4) || !strncmp(service.repere, "RGF93", 5);
+        const sj *v = sj_get(j, europe ? "etrf2000" : "itrf2020");
+        double x[3];
+        if (v && sj_len(v) == 3 && sj_as_f64(sj_at(v, 0), &x[0]) && sj_as_f64(sj_at(v, 1), &x[1]) && sj_as_f64(sj_at(v, 2), &x[2])) {
+            double e, nn, u;
+            gc_enu_delta((gc_ecef){service.ecef_m[0], service.ecef_m[1], service.ecef_m[2]}, (gc_ecef){x[0], x[1], x[2]}, &e, &nn, &u);
+            ok = sj_set(o, "plat_m", sj_f64(hypot(e, nn))) && sj_set(o, "haut_m", sj_f64(u));
+        }
+    }
+    if (ok) return o;
+    sj_free(o);
+    return nullptr;
+}
+
 /* `GET /api/position/calcul` */
 static void calcul_vue(ctx_t *c, st_resp *out)
 {
@@ -243,6 +330,9 @@ static void calcul_vue(ctx_t *c, st_resp *out)
         }
     }
     const char *bloque = calcul_indisponible(a);
+    sj *veille = a->veille ? st_veille_vue(a->veille) : nullptr;
+    if (veille) (void)sj_set(veille, "dernier", calcul_dernier(a, veille));
+    ok = ok && sj_set(o, "surveillance", veille ? veille : sj_null());
     ok = ok && sj_set(o, "hub", sj_bool(a->cfg->n_hub > 0));
     ok = ok && sj_set(o, "indisponible", bloque ? sj_str(bloque) : sj_null()) && sj_set(o, "chaines", calcul_chaines(a)) &&
          sj_set(o, "niveau", sj_u64(ST_LEVE_NIVEAU)) && sj_set(o, "gere", sj_bool(autorise(c)));
@@ -378,6 +468,7 @@ static void calcul_lancer(ctx_t *c, st_resp *out)
     const st_svc_demande d = {.pipeline = pipeline, .jour = jour, .final = final, .antenne = type, .radome = radome,
                               .serie = s->antenna_serial, .recepteur = s->receiver,
                               .hauteur_m = s->has_antenna_height ? s->antenna_height_m : 0, .antenne_en_place = en_place};
+    if (a->veille) st_veille_ceder(a->veille);
     switch (st_svc_lancer(a->calcul, &d)) {
     case ST_SVC_OK:
         calcul_vue(c, out);
@@ -704,4 +795,18 @@ static void calcul_installer(ctx_t *c, st_resp *out)
     }
     calcul_vue(c, out);
     out->status = 202;
+}
+
+/* `POST /api/position/calcul/surveillance` : {"allumee", "rapide"} */
+static void calcul_surveillance(ctx_t *c, st_resp *out)
+{
+    static const char *const CLES[] = {"allumee", "rapide", nullptr};
+    sj *q = calcul_corps(c, out, CLES);
+    if (!q) return;
+    bool allumee = false, rapide = false;
+    bool lu = sj_as_bool(sj_get(q, "allumee"), &allumee) && sj_as_bool(sj_get(q, "rapide"), &rapide);
+    sj_free(q);
+    if (!lu) err(out, 422, "corps_invalide", "demande refusée", false);
+    else if (!c->a->veille || !st_veille_regler(c->a->veille, allumee, rapide)) calcul_refuser(out, "disque");
+    else calcul_vue(c, out);
 }

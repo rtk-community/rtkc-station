@@ -5,6 +5,8 @@
 
 - Position de la base. Dans Réglages, la Station peut calculer sa position avec 24 h de mesures et la faire vérifier par PRIDE PPP-AR (facultatif). Le résultat est à l’essai : il est à lire seulement, rien n’est appliqué.
 
+- Surveillance de la position (éteinte d’origine tant que le calcul est à l’essai) : la Station met de côté les mesures de chaque journée, recalcule la position quand les données précises sont publiées et garde la suite. Elle n’envoie rien et ne signale pas encore de mouvement.
+
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.

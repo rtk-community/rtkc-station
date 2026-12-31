@@ -105,7 +105,7 @@ static bool enregistrer(st_svc *s)
 }
 
 /* Lien dur, sinon copie (dossiers sur deux disques). */
-static bool poser(const char *de, const char *vers)
+bool st_svc_poser(const char *de, const char *vers)
 {
     (void)unlink(vers);
     if (link(de, vers) == 0) return true;
@@ -291,7 +291,7 @@ static void attendre_fichier(st_svc *s, int64_t t)
         char *m = sous(s->dossier, ST_SUIVI_MESURES), *n = sous(s->dossier, NAVIGATION);
         st_suivi_provenance p = s->e.provenance;
         p.voisine = voisine ? ST_VOISINE_OUI : ST_VOISINE_NON;
-        if (m && n && poser(obs.s, m) && poser(nav.s, n)) {
+        if (m && n && st_svc_poser(obs.s, m) && st_svc_poser(nav.s, n)) {
             if (st_suivi_fichier_pret(&s->e, &p, t, hasard())) (void)enregistrer(s);
         } else if (st_suivi_echouer(&s->e, t, "disque")) {
             (void)enregistrer(s);
@@ -398,7 +398,7 @@ static void pride_preparer(st_svc *s, int64_t t)
     const st_prod_fichier *lot = s->e.produits[q];
     char *m = sous(s->travail, ST_SUIVI_MESURES), *nav = sous(s->travail, NAVIGATION);
     char *m0 = sous(s->dossier, ST_SUIVI_MESURES), *nav0 = sous(s->dossier, NAVIGATION);
-    bool ok = m && nav && m0 && nav0 && poser(m0, m) && poser(nav0, nav);
+    bool ok = m && nav && m0 && nav0 && st_svc_poser(m0, m) && st_svc_poser(nav0, nav);
     free(m);
     free(nav);
     free(m0);
@@ -540,7 +540,7 @@ static bool demande_ecrire(st_svc *s)
     sj_free(o);
     char *c = sous(s->travail, ST_CALC_DEMANDE), *m0 = sous(s->dossier, ST_SUIVI_MESURES), *m1 = sous(s->travail, ST_SUIVI_MESURES),
          *a0 = sous(s->dossier, ST_PROD_TABLE), *a1 = sous(s->travail, ST_PROD_TABLE);
-    ok = ok && !t.oom && c && m0 && m1 && a0 && a1 && st_cf_publish(c, t.s, t.len, true) == 0 && poser(m0, m1) && poser(a0, a1);
+    ok = ok && !t.oom && c && m0 && m1 && a0 && a1 && st_cf_publish(c, t.s, t.len, true) == 0 && st_svc_poser(m0, m1) && st_svc_poser(a0, a1);
     free(c);
     free(m0);
     free(m1);
@@ -620,7 +620,7 @@ static void telecharger(st_svc *s, int64_t t)
 {
     st_prod_avance a;
     st_prod_avancement(s->prod, &a);
-    if (a.en_cours) return;
+    if (a.en_cours || (s->env.occupe && s->env.occupe(s->env.ctx))) return;
     /* La diffusion et la mémoire d'abord : rien n'est téléchargé pour un calcul qui ne partirait pas. */
     if (regarder(s, t) > 0) {
         if (st_suivi_retenir(&s->e, t, "diffusion")) (void)enregistrer(s);
@@ -804,7 +804,7 @@ st_svc_issue st_svc_lancer(st_svc *s, const st_svc_demande *d)
     if (et != ST_ETAPE_INACTIF && et != ST_ETAPE_PRET && et != ST_ETAPE_REFUSE && et != ST_ETAPE_ECHEC) return ST_SVC_EN_COURS;
     char id[32];
     snprintf(id, sizeof id, "calc-%lld-%08x", (long long)(t / 1000), (unsigned)hasard());
-    st_suivi_demande n = {.id = id, .pipeline = d->pipeline, .jour = d->jour, .final = d->final,
+    st_suivi_demande n = {.id = id, .pipeline = d->pipeline, .jour = d->jour, .final = d->final, .definitives = d->definitives,
                           .saisie = {.hauteur_m = d->hauteur_m, .antenne_confirmee = d->antenne_en_place}};
     if ((size_t)snprintf(n.saisie.antenne, sizeof n.saisie.antenne, "%s", d->antenne ? d->antenne : "") >= sizeof n.saisie.antenne ||
         (size_t)snprintf(n.saisie.radome, sizeof n.saisie.radome, "%s", d->radome ? d->radome : "") >= sizeof n.saisie.radome ||
@@ -916,6 +916,45 @@ bool st_svc_remise_faite(st_svc *s)
     if (!s->possible) return false;
     st_suivi_remise_faite(&s->e);
     return enregistrer(s);
+}
+
+void st_svc_oublier(st_svc *s)
+{
+    if (!s->possible) return;
+    interrompre(s);
+    st_prod_fichier table = s->e.table;
+    st_suivi_liberer(&s->e);
+    s->e.table = table;
+    (void)enregistrer(s);
+    ranger(s, maintenant(s));
+}
+
+bool st_svc_travaille(const st_svc *s)
+{
+    st_prod_avance a;
+    st_svc_avancement(s, &a);
+    return a.en_cours || s->fils != FILS_AUCUN || s->e.etape == ST_ETAPE_TELECHARGEMENT || s->e.etape == ST_ETAPE_CALCUL ||
+           s->e.etape == ST_ETAPE_CONTROLE;
+}
+
+void st_svc_resume(const st_svc *s, st_svc_bilan *b)
+{
+    const st_suivi *e = &s->e;
+    *b = (st_svc_bilan){.jour = e->jour, .pride = "not_checked"};
+    switch (e->etape) {
+    case ST_ETAPE_INACTIF: return;
+    case ST_ETAPE_REFUSE: b->fin = ST_SVC_REFUSE; return;
+    case ST_ETAPE_ECHEC: b->fin = ST_SVC_ECHEC; return;
+    case ST_ETAPE_PRET: break;
+    default: b->fin = ST_SVC_ATTEND; return;
+    }
+    int q = e->resultat[ST_FINAL] ? ST_FINAL : ST_RAPIDE;
+    const sj *r = e->resultat[q];
+    b->fin = trois(sj_get(sj_get(r, "itrf2020"), "arp"), b->itrf_m) ? ST_SVC_PRET : ST_SVC_REFUSE;
+    b->etrf = trois(sj_get(sj_get(r, "etrf2000"), "arp"), b->etrf_m);
+    (void)trois(sj_get(r, "sigma_enu"), b->sigma_m);
+    if (e->controle[q].etat == ST_CTRL_ACCORD) b->pride = "agreed";
+    if (e->controle[q].etat == ST_CTRL_ECART) b->pride = "disagreed";
 }
 
 bool st_svc_pride_allume(const st_svc *s) { return s->pride; }

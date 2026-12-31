@@ -137,6 +137,7 @@ typedef struct {
     st_suivi_saisie saisie;
     st_suivi_provenance provenance;
     bool fichier_pret; /* la journée est déjà copiée dans ST_SUIVI_MESURES */
+    bool definitives;  /* calculer tout de suite avec les données définitives, sans passer par les rapides */
 } st_suivi_demande;
 /* Clic : depuis inactif, pret, refuse ou echec. Les anciens résultats partent ; `applique` et la table restent. */
 [[nodiscard]] bool st_suivi_lancer(st_suivi *e, const st_suivi_demande *d, int64_t maintenant, uint32_t hasard);

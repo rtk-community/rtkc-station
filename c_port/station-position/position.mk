@@ -19,7 +19,7 @@ SPBUILD    ?= $(ST16BUILD)/position
 SPCALCUL   := station-position/src/sp_calcul.c
 # Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
 # PRIDE, les téléchargements et le jugement.
-SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c
+SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c station-position/src/sp_veille.c
 SPSRCS     := $(filter-out $(SPCALCUL) $(SPSVC),$(wildcard station-position/src/*.c))
 SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))

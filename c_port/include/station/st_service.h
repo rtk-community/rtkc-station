@@ -37,6 +37,8 @@ typedef struct {
     const char *pride_moteur, *pride_echange, *pride_sortie;
     /* Essais seulement : adresses et certificat des téléchargements (voir st_prod_essai). */
     const st_prod_essai *produits;
+    /* Un autre calcul de la Station est-il en train de télécharger ou de calculer ? nul : jamais. */
+    bool (*occupe)(void *ctx);
     /* Essais : heure (ms Unix) et cadence ; 0 ou nul : réelles. */
     int64_t (*maintenant)(void *ctx);
     unsigned tic_ms;
@@ -71,12 +73,57 @@ typedef struct {
     const char *antenne, *radome, *serie, *recepteur;
     double hauteur_m;
     bool antenne_en_place; /* « cette antenne était déjà là ce jour-là » */
+    bool definitives;      /* données définitives d'emblée (surveillance) */
 } st_svc_demande;
 
 typedef enum { ST_SVC_OK, ST_SVC_EN_COURS, ST_SVC_INVALIDE, ST_SVC_PANNE } st_svc_issue;
 [[nodiscard]] st_svc_issue st_svc_lancer(st_svc *s, const st_svc_demande *d);
 /* « Arrêter » : sans effet s'il n'y a rien à arrêter. */
 void st_svc_arreter(st_svc *s);
+
+/* Revient à « inactif » (surveillance : résultat noté, ou suite repartie de zéro). La table reste. */
+void st_svc_oublier(st_svc *s);
+/* Lien dur, sinon copie (dossiers sur deux volumes) ; `vers` est remplacé. */
+[[nodiscard]] bool st_svc_poser(const char *de, const char *vers);
+/* Téléchargement, calcul ou contrôle en cours. */
+[[nodiscard]] bool st_svc_travaille(const st_svc *s);
+
+/* Ce qu'un calcul terminé a donné. */
+typedef enum { ST_SVC_RIEN, ST_SVC_ATTEND, ST_SVC_PRET, ST_SVC_REFUSE, ST_SVC_ECHEC } st_svc_fin;
+typedef struct {
+    st_svc_fin fin;
+    int64_t jour;
+    double itrf_m[3], etrf_m[3], sigma_m[3];
+    bool etrf;            /* etrf_m rempli (zone européenne) */
+    const char *pride;    /* « agreed », « not_checked » ou « disagreed » */
+} st_svc_bilan;
+void st_svc_resume(const st_svc *s, st_svc_bilan *b);
+
+/* ---- Surveillance : la position de chaque journée (sp_veille.c) ------------------------------------ */
+/* Allumée d'origine seulement dans une version dont le calcul a réussi son épreuve. */
+#define ST_VEILLE_DEFAUT (ST_LEVE_NIVEAU <= 2)
+#define ST_VEILLE_EXTRAITS 30  /* journées mises de côté, au plus, et leur âge en jours */
+#define ST_VEILLE_SUITE 120    /* journées gardées dans la suite */
+
+typedef struct st_veille st_veille;
+typedef struct {
+    /* La chaîne surveillée et son antenne ; nul si tout est là, sinon le code de ce qui manque. */
+    const char *(*chaine)(void *ctx, st_svc_demande *d, ge_ds *dossier_rinex);
+    /* Le service du calcul lancé à la main : il passe devant. */
+    bool (*manuel_occupe)(void *ctx);
+    void *ctx;
+} st_veille_env;
+/* `dossier` : <calcul>/surveillance. `service` : environnement du calcul (mêmes programmes et serveurs). */
+[[nodiscard]] st_veille *st_veille_new(struct event_base *base, const char *dossier, const st_svc_env *service,
+                                       const st_veille_env *env);
+void st_veille_free(st_veille *v);
+void st_veille_tic(st_veille *v);
+[[nodiscard]] bool st_veille_travaille(const st_veille *v);
+/* Le calcul à la main commence : la surveillance s'arrête et reprendra plus tard. */
+void st_veille_ceder(st_veille *v);
+[[nodiscard]] bool st_veille_regler(st_veille *v, bool allumee, bool rapide);
+/* {"allumee","rapide","manque","extraits","jours":[…]} ; nul : mémoire. */
+[[nodiscard]] sj *st_veille_vue(const st_veille *v);
 
 /* ---- Appliquer, au clic seulement ------------------------------------------------------------------ */
 typedef struct {

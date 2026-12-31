@@ -61,6 +61,24 @@ var VigieCalcul = (function () {
       immobile: function (j) { return "L'antenne n'a pas bougé depuis le " + j + "."; },
       petit: "La Station ne peut pas voir un petit déplacement.",
       jaiVerifie: "J'ai vérifié l'antenne, sa hauteur et l'endroit.",
+      veille: "Surveillance de la position",
+      veilleDit: "Chaque jour, la Station recalcule la position avec les mesures de la veille et garde la suite. Elle n'envoie rien et ne change jamais la position.",
+      veillePas: "Elle ne signale pas encore de mouvement : les seuils sont à l'essai. Quand ce sera le cas, un mouvement lent sera signalé après une à deux semaines. Un mouvement brusque est surveillé par le hub, si la base y est reliée.",
+      veilleNet: "Elle télécharge chaque jour les données de l'université de Berne et de l'IGS. Ces serveurs voient votre adresse internet et le jour demandé. Pour arrêter : éteignez l'interrupteur.",
+      veilleAllumer: "Surveiller la position",
+      veilleRapide: "Plus rapide : environ 29 Mo par jour (875 Mo par mois) au lieu de 6 Mo (180 Mo par mois). Résultat après deux jours au lieu de deux semaines.",
+      veilleAllumee: "Allumée", veilleEteinte: "Éteinte",
+      veilleAttend: function (n) { return n === 1 ? "1 journée de mesures mise de côté." : n + " journées de mesures mises de côté."; },
+      veilleManque: {
+        antenne_absente: "En attente : aucune antenne étalonnée n'est déclarée.",
+        enregistrement_absent: "En attente : il faut un enregistrement quotidien à 30 s.",
+        enregistrement_arrete: "En attente : l'enregistrement quotidien à 30 s est arrêté.",
+        chaine_externe: "Ce récepteur reçoit les mesures d'une autre base : il n'est pas surveillé.",
+        unite_ancienne: "En attente : relancez l'installateur une fois."
+      },
+      veilleDernier: function (j) { return "Dernière journée calculée : " + j + "."; },
+      veilleEcart: function (p, h) { return "Écart à la position diffusée : " + p + "\u00a0cm à plat, " + h + "\u00a0cm en hauteur."; },
+      veilleNon: "Journée non retenue.",
       applique: "La base diffusera cette position. Les corrections s'arrêtent quelques secondes pendant le redémarrage.",
       versHub: "Elle sera aussi envoyée à votre hub, qui la compare aux bases voisines. Vos mesures restent ici.",
       appliquer: "Appliquer cette position", appliquee: function (q) { return "Position appliquée le " + q + "."; },
@@ -123,6 +141,24 @@ var VigieCalcul = (function () {
       immobile: function (j) { return "The antenna has not moved since " + j + "."; },
       petit: "The Station cannot see a small movement.",
       jaiVerifie: "I have checked the antenna, its height and the location.",
+      veille: "Position monitoring",
+      veilleDit: "Every day, the Station computes the position again from the previous day's measurements and keeps the series. It sends nothing and never changes the position.",
+      veillePas: "It does not report movement yet: the thresholds are still on trial. Once it does, a slow movement will be reported after one to two weeks. A sudden movement is watched by the hub, if the base is linked to one.",
+      veilleNet: "It downloads data from the University of Bern and the IGS every day. These servers see your internet address and the requested day. To stop: turn the switch off.",
+      veilleAllumer: "Monitor the position",
+      veilleRapide: "Faster: about 29 MB a day (875 MB a month) instead of 6 MB (180 MB a month). Result after two days instead of two weeks.",
+      veilleAllumee: "On", veilleEteinte: "Off",
+      veilleAttend: function (n) { return n === 1 ? "1 day of measurements set aside." : n + " days of measurements set aside."; },
+      veilleManque: {
+        antenne_absente: "Waiting: no calibrated antenna is declared.",
+        enregistrement_absent: "Waiting: a daily 30 s recording is needed.",
+        enregistrement_arrete: "Waiting: the daily 30 s recording is stopped.",
+        chaine_externe: "This receiver gets another base's measurements: it is not monitored.",
+        unite_ancienne: "Waiting: run the installer once again."
+      },
+      veilleDernier: function (j) { return "Last day computed: " + j + "."; },
+      veilleEcart: function (p, h) { return "Difference from the broadcast position: " + p + "\u00a0cm horizontally, " + h + "\u00a0cm in height."; },
+      veilleNon: "Day not retained.",
       applique: "The base will broadcast this position. Corrections stop for a few seconds during the restart.",
       versHub: "It will also be sent to your hub, which compares it with neighbouring bases. Your measurements stay here.",
       appliquer: "Apply this position", appliquee: function (q) { return "Position applied on " + q + "."; },
@@ -271,9 +307,28 @@ var VigieCalcul = (function () {
     return h + "</div>";
   }
 
+  function surveillance(lg, d) {
+    var t = T[lg], v = d.surveillance;
+    if (!v) return "";
+    var h = '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
+      '<h3 style="margin:0;font-size:15px">' + esc(t.veille) + "</h3>" + (v.allumee ? VR.chipc("ok", t.veilleAllumee) : VR.chipc("mut", t.veilleEteinte)) + "</div>" +
+      p(t.veilleDit, "color:var(--mut);font-size:13px") + p(t.veillePas, "color:var(--mut);font-size:13px") + p(t.veilleNet, "color:var(--mut);font-size:13px") +
+      (d.gere ? VR.swRow(t.veilleAllumer, "", VR.sw(v.allumee, t.veilleAllumer, ' data-calc="veille"')) : "");
+    if (!v.allumee) return h + "</div>";
+    if (d.gere) h += VR.swRow(t.veilleRapide, "", VR.sw(v.rapide, t.veilleRapide, ' data-calc="rapide"'));
+    if (v.manque) h += p(t.veilleManque[v.manque] || v.manque, "color:var(--warnt);margin-top:8px");
+    else if (v.extraits) h += p(t.veilleAttend(v.extraits), "color:var(--ink2);margin-top:8px");
+    var x = v.dernier;
+    if (x) {
+      h += p(t.veilleDernier(jourTexte(lg, x.jour)) + " " + (!x.retenu ? t.veilleNon : x.plat_m == null ? "" :
+        t.veilleEcart(VR.num(x.plat_m * 100, lg, 1), VR.num(x.haut_m * 100, lg, 1))), "color:var(--ink);margin-top:8px");
+    }
+    return h + "</div>";
+  }
+
   function dessiner(noeud, o, chaine) {
     var lg = o.langue(), t = T[lg];
-    var contenu = etat ? corps(lg, etat, chaine) + pride(lg, etat) : p(t.chargement);
+    var contenu = etat ? corps(lg, etat, chaine) + pride(lg, etat) + surveillance(lg, etat) : p(t.chargement);
     noeud.innerHTML = VR.inks(VR.panelHead("pin", t.titre) + contenu +
       (message ? '<p role="alert" style="margin:12px 0 0;color:var(--errt);font-size:14px">' + esc(message[lg]) + "</p>" : ""));
     brancher(noeud, o, chaine);
@@ -319,6 +374,16 @@ var VigieCalcul = (function () {
       envoyer(noeud, o, chaine, "appliquer", { id: etat.id, final: x.final, antenne_immobile: immobile, confirm: verifie });
     });
     clic("remettre", function () { envoyer(noeud, o, chaine, "remettre", { id: etat.id }); });
+    var regler = function (cle, champ) {
+      var b = un(cle);
+      if (b) VR.brancherSwitch(b, function () {
+        var v = etat.surveillance, corps_ = { allumee: v.allumee, rapide: v.rapide };
+        corps_[champ] = b.getAttribute("aria-checked") !== "true";
+        envoyer(noeud, o, chaine, "surveillance", corps_);
+      });
+    };
+    regler("veille", "allumee");
+    regler("rapide", "rapide");
     var s = un("pride");
     if (s) VR.brancherSwitch(s, function () { envoyer(noeud, o, chaine, "pride", { allume: s.getAttribute("aria-checked") !== "true" }); });
   }

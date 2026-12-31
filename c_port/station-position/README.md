@@ -38,6 +38,19 @@ Le calcul demande `STATION_OOM=continue` (unité systemd) ; sans elle la page le
 Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve, installation de
 PRIDE depuis la page, envoi au hub.
 
+## Surveillance (`src/sp_veille.c`)
+
+Une seconde file du même service, dans `position/surveillance/`. La veille est mise de côté dans
+`extraits/` (liens durs, 30 jours au plus) pour survivre à la purge des enregistrements, puis calculée 14 jours
+plus tard avec les données définitives (2 jours avec les rapides). La suite (`suite.json`, 120 jours) repart de
+zéro quand l'antenne, sa hauteur ou le récepteur changent. **Aucun mouvement n'est signalé** : les seuils sont
+dans `docs/pride/protocole-surveillance.md` et pas encore choisis. Rien n'est envoyé au hub. Volume mesuré le
+31/12/2026 : 6,0 Mo par jour (définitives, gzip), 29,2 Mo (rapides, non compressées), table d'antennes 7,8 Mo
+tous les 60 jours.
+
+Pas encore fait : la marque « base voisine » sur les fichiers enregistrés (une journée prise en secours n'est
+donc pas écartée d'elle-même), l'avis unique sur l'Accueil, la correction du mouvement des plaques.
+
 ## Ce que fait la commande
 
 **Limites du processus de calcul** (`src/sp_limites.c`). Le calcul se fera dans un processus à part, qui

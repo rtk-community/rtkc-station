@@ -154,6 +154,7 @@ struct st_api {
     void *reconnect_arg;
     st_antennes *antennes;     /* liste des antennes de l'IGS, propre au C (st_antennes.h) */
     st_svc *calcul;            /* calcul de la position, propre au C (st_service.h) */
+    st_veille *veille;         /* surveillance : la position de chaque journée */
     st_osnma_settings osnma;   /* OSNMA en lecture seule, propre au C (st_osnma.h) : éteint par défaut */
     struct {
         char id[64];
@@ -3229,6 +3230,7 @@ static void calcul_lancer(ctx_t *c, st_resp *out);
 static void calcul_arreter(ctx_t *c, st_resp *out);
 static void calcul_pride(ctx_t *c, st_resp *out);
 static void calcul_installer(ctx_t *c, st_resp *out);
+static void calcul_surveillance(ctx_t *c, st_resp *out);
 static void calcul_appliquer(ctx_t *c, st_resp *out);
 static void calcul_remettre(ctx_t *c, st_resp *out);
 
@@ -3327,6 +3329,7 @@ static const route_t ROUTES[] = {
     {"/api/position/calcul/lancer", nullptr, calcul_lancer, nullptr, "POST"},
     {"/api/position/calcul/arreter", nullptr, calcul_arreter, nullptr, "POST"},
     {"/api/position/calcul/pride", nullptr, calcul_pride, nullptr, "POST"},
+    {"/api/position/calcul/surveillance", nullptr, calcul_surveillance, nullptr, "POST"},
     {"/api/position/calcul/pride/installer", nullptr, calcul_installer, nullptr, "POST"},
     {"/api/position/calcul/appliquer", nullptr, calcul_appliquer, nullptr, "POST"},
     {"/api/position/calcul/remettre", nullptr, calcul_remettre, nullptr, "POST"},
@@ -4162,6 +4165,7 @@ void st_api_free(st_api *a)
     if (a->vigie_timer) event_free(a->vigie_timer);
     if (a->vigie) st_upd_set_consent(nullptr, nullptr);
     st_vigie_free(a->vigie);
+    st_veille_free(a->veille);
     st_svc_free(a->calcul);
     st_antennes_free(a->antennes);
     st_mon_state_free(a->mon);
