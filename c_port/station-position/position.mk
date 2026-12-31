@@ -17,9 +17,13 @@ SPBUILD    ?= $(ST16BUILD)/position
 # sp_calcul.c est à part : lui seul appelle les sources communes, et seul le programme l'appelle. Les fuzz
 # des autres modules, qui compilent SRSRCS, n'en ont pas besoin.
 SPCALCUL   := station-position/src/sp_calcul.c
-SPSRCS     := $(filter-out $(SPCALCUL),$(wildcard station-position/src/*.c))
+# Le service et la préparation des fichiers pour PRIDE : seul le programme les appelle, et ils s'appuient sur
+# PRIDE, les téléchargements et le jugement.
+SPSVC      := station-position/src/sp_service.c station-position/src/sp_second.c
+SPSRCS     := $(filter-out $(SPCALCUL) $(SPSVC),$(wildcard station-position/src/*.c))
 SPLEVE     := $(wildcard leve/*.c)
 SPOBJS     := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSRCS))
+SPSVCOBJS  := $(patsubst station-position/src/%.c,$(BUILD)/spobj/%.o,$(SPSVC))
 SPCOBJS    := $(BUILD)/spobj/sp_calcul.o $(patsubst leve/%.c,$(BUILD)/spobj/leve/%.o,$(SPLEVE))
 SPLHDRS    := $(EHDRS) $(wildcard leve/*.h leve/*.def)
 SPHDRS     := $(STHDRS) $(SPLHDRS) $(wildcard station-position/src/*.h station-position/tests/*.h)
@@ -39,7 +43,7 @@ SPLANCE    := sh station-position/banc/en-memoire.sh
 # Les téléchargements s'essaient en plus dans un réseau privé : 127.0.0.1 seulement, rien ne peut sortir.
 SPSANSRES  := unshare -rn python3 -I station-miseenroute/banc/sans-reseau
 
-$(SRLIB): $(SPOBJS) $(SPCOBJS)
+$(SRLIB): $(SPOBJS) $(SPCOBJS) $(SPSVCOBJS)
 SRSRCS     += $(SPSRCS)
 
 .PHONY: station-position test-station-position normes-station-position asan-station-position \
@@ -78,15 +82,24 @@ $(SPTSUIVI): $(BUILD)/sptobj/t_suivi.o $(SPSANSNET) $(STLIB) $(ELIB) $(LIB)
 $(SPTPROD): $(BUILD)/sptobj/t_produits.o $(SPOBJS) $(SPNETC) $(STLIB) $(ELIB) $(LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SPNETLIBS) $(STLIBS) $(LDLIBS) -o $@
 
-station-position: $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
+# Le service mené pas à pas : même édition de liens que le programme.
+SPTSVC     := $(BUILD)/service-essai
+$(SPTSVC): $(BUILD)/sptobj/service_essai.o $(SRLIB) $(SRBIN_LIBS) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
+
+station-position: $(SPTSVC) $(SPTEST) $(SPCTEST) $(SPBANC) $(SPTSUIVI) $(SPTPROD)
 
 # $(call SPESSAIS,dossier[,lanceur]) : les deux programmes d'essai.
 SPREF    := station-position/tests/ref/journee.json
 SPESSAIS = $(SPLANCE) $(SPBUILD)/disque $(2) $(1)/test_station_position && \
            $(SPLANCE) $(SPBUILD)/disque $(2) $(1)/test_station_position_calcul $(SPREF)
 
+# $(call SPSERVICE,dossier) : le service, de l'attente au contrôle par PRIDE (127.0.0.1 seulement).
+SPSERVICE = $(SPSANSRES) python3 -I station-position/banc/service.py $(1)/service-essai $(1)/rtkc-station
+
 test-station-position:
-	$(MAKE) -s BUILD=$(SPBUILD) station-position
+	$(MAKE) -s BUILD=$(SPBUILD) station-position $(SPBUILD)/rtkc-station
+	$(call SPSERVICE,$(SPBUILD))
 	$(call SPESSAIS,$(SPBUILD))
 	$(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_suivi
 	$(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_produits

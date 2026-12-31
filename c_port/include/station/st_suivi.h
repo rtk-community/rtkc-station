@@ -103,6 +103,7 @@ typedef struct {
     st_prod_fichier produits[2][ST_PROD_LOT]; /* [ST_RAPIDE], [ST_FINAL] ; noms vides : pas de lot */
     sj *resultat[2];                      /* st_calc_resultat.o ; refusés : sans coordonnées */
     st_suivi_controle controle[2];
+    char raison_pride[2][65];            /* pourquoi PRIDE n'a pas vérifié : code ; vide sinon */
     st_suivi_applique applique;           /* survit d'un calcul à l'autre */
 } st_suivi;
 

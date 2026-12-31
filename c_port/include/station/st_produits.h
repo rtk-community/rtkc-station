@@ -82,6 +82,8 @@ typedef struct {
     bool table;             /* demande de la table d'antennes, sinon du lot */
     st_prod_fichier f[ST_PROD_LOT]; /* lot complet, si ST_PROD_OK */
     st_prod_fichier antennes;       /* table, si ST_PROD_OK */
+    bool rotation;                  /* demande de la rotation de la Terre seule */
+    st_prod_fichier erp;            /* son fichier, si ST_PROD_OK */
 } st_prod_fin;
 
 /* Fin d'une demande, appelée une fois depuis la boucle. Une demande qui échoue ne laisse aucun fichier ;
@@ -107,6 +109,8 @@ void st_prod_free(st_prod *p);
  * (cb n'est alors jamais appelé). */
 [[nodiscard]] bool st_prod_lancer_lot(st_prod *p, int64_t jour, bool final, st_prod_cb cb, void *ctx);
 [[nodiscard]] bool st_prod_lancer_table(st_prod *p, st_prod_cb cb, void *ctx);
+/* Rotation de la Terre du même jour (PRIDE seulement : notre calcul ne s'en sert pas), dans « travail ». */
+[[nodiscard]] bool st_prod_lancer_rotation(st_prod *p, int64_t jour, bool final, st_prod_cb cb, void *ctx);
 /* Arrêt immédiat : liaison fermée, fichiers de la demande retirés, cb jamais appelé. Sans effet sinon. */
 void st_prod_arreter(st_prod *p);
 

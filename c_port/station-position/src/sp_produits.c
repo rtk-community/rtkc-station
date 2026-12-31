@@ -213,7 +213,7 @@ struct st_prod {
     char *code, *table_url;
     struct event *fin_ev, *garde_ev;
 
-    bool en_cours, table, final;
+    bool en_cours, table, rotation, final;
     int64_t jour;
     st_prod_cb cb;
     void *ctx;
@@ -269,6 +269,8 @@ static void lot_retirer(st_prod *p)
         p->fin.f[k] = (st_prod_fichier){0};
     }
     p->fin.antennes = (st_prod_fichier){0};
+    if (p->fin.erp.nom[0]) (void)unlinkat(p->travail, p->fin.erp.nom, 0);
+    p->fin.erp = (st_prod_fichier){0};
 }
 
 static void demande_fermer(st_prod *p)
@@ -286,6 +288,7 @@ static void finir(st_prod *p, st_prod_issue issue)
     if (issue != ST_PROD_OK) lot_retirer(p);
     p->fin.issue = issue;
     p->fin.table = p->table;
+    p->fin.rotation = p->rotation;
     event_active(p->fin_ev, 0, 0);
 }
 
@@ -326,9 +329,10 @@ static void abime(st_prod *p)
 static void fichier_suivant(st_prod *p)
 {
     p->autre_forme = p->fichier_repris = false;
-    if (!p->table && ++p->i < ST_PROD_LOT) {
+    bool seul = p->table || p->rotation;
+    if (!seul && ++p->i < ST_PROD_LOT) {
         fichier_lancer(p);
-    } else if (p->table || st_prod_meme_lot(p->fin.f)) {
+    } else if (seul || st_prod_meme_lot(p->fin.f)) {
         finir(p, ST_PROD_OK);
     } else if (p->lot_repris) {
         finir(p, ST_PROD_MELANGE);
@@ -500,6 +504,18 @@ static void fichier_lancer(st_prod *p)
         ok = snprintf(p->nom, sizeof p->nom, "%s", ST_PROD_TABLE) > 0 &&
              (size_t)snprintf(p->adresse, sizeof p->adresse, "%s", p->table_url) < sizeof p->adresse;
         p->f = &p->fin.antennes;
+    } else if (p->rotation) {
+        int64_t an, premier, v;
+        uint32_t m, d;
+        bool gz = p->final != p->autre_forme;
+        ge_civil_from_days(p->jour, &an, &m, &d);
+        ok = st_prep_jour((int)an, m, d, &v) && st_prep_jour((int)an, 1, 1, &premier) &&
+             snprintf(p->nom, sizeof p->nom, "COD0OPS%s_%04d%03d0000_01D_01D_ERP.ERP%s", p->final ? "FIN" : "RAP", (int)an,
+                      (int)(p->jour - premier + 1), gz ? ".gz" : "") > 0;
+        char annee[8] = "";
+        if (p->final) snprintf(annee, sizeof annee, "%04d/", (int)an);
+        ok = ok && (size_t)snprintf(p->adresse, sizeof p->adresse, "%s%s%s", p->code, annee, p->nom) < sizeof p->adresse;
+        p->f = &p->fin.erp;
     } else {
         /* Rapides : sans « .gz » d'abord ; finals : avec. */
         bool gz = p->final != p->autre_forme;
@@ -576,12 +592,13 @@ void st_prod_free(st_prod *p)
     free(p);
 }
 
-static bool lancer(st_prod *p, bool table, int64_t jour, bool final, st_prod_cb cb, void *ctx)
+static bool lancer(st_prod *p, bool table, bool rotation, int64_t jour, bool final, st_prod_cb cb, void *ctx)
 {
     char nom[ST_PROD_NOM + 1];
     if (p->en_cours || (!table && !st_prod_nom(ST_PROD_ORBITES, jour, final, nom))) return false;
     p->en_cours = true;
     p->table = table;
+    p->rotation = rotation;
     p->jour = jour;
     p->final = final;
     p->cb = cb;
@@ -598,8 +615,9 @@ static bool lancer(st_prod *p, bool table, int64_t jour, bool final, st_prod_cb 
     return true;
 }
 
-bool st_prod_lancer_lot(st_prod *p, int64_t jour, bool final, st_prod_cb cb, void *ctx) { return lancer(p, false, jour, final, cb, ctx); }
-bool st_prod_lancer_table(st_prod *p, st_prod_cb cb, void *ctx) { return lancer(p, true, 0, false, cb, ctx); }
+bool st_prod_lancer_lot(st_prod *p, int64_t jour, bool final, st_prod_cb cb, void *ctx) { return lancer(p, false, false, jour, final, cb, ctx); }
+bool st_prod_lancer_table(st_prod *p, st_prod_cb cb, void *ctx) { return lancer(p, true, false, 0, false, cb, ctx); }
+bool st_prod_lancer_rotation(st_prod *p, int64_t jour, bool final, st_prod_cb cb, void *ctx) { return lancer(p, false, true, jour, final, cb, ctx); }
 
 void st_prod_arreter(st_prod *p)
 {
@@ -614,7 +632,7 @@ void st_prod_avancement(const st_prod *p, st_prod_avance *a)
 {
     *a = (st_prod_avance){.en_cours = p->en_cours, .table = p->en_cours && p->table};
     if (!p->en_cours) return;
-    a->total = p->table ? 1 : ST_PROD_LOT;
-    a->n = p->table || p->i >= ST_PROD_LOT ? a->total : p->i + 1;
+    a->total = p->table || p->rotation ? 1 : ST_PROD_LOT;
+    a->n = p->table || p->rotation || p->i >= ST_PROD_LOT ? a->total : p->i + 1;
     a->recus = p->recus;
 }

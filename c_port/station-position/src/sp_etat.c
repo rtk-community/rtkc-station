@@ -76,6 +76,12 @@ const char *st_suivi_raison_texte(const char *code, bool anglais)
          "This result comes from another version of the program. Run the computation again."},
         {"mesures_absentes", "La copie de la journée de mesures a disparu.", "The copy of the day of measurements is gone."},
         {"panne", "Le calcul s’est arrêté sur une panne.", "The computation stopped on a failure."},
+        {"journee_incomplete", "La journée enregistrée n’est pas complète. La Station attend la suivante.",
+         "The recorded day is not complete. The Station waits for the next one."},
+        {"journee_absente", "Aucune journée complète n’a été enregistrée.", "No complete day has been recorded."},
+        {"enregistrement_absent", "L’enregistrement quotidien à 30 s n’existe plus.", "The daily 30 s recording is gone."},
+        {"demande", "La demande de calcul a été refusée. Relancez le calcul.",
+         "The computation request was rejected. Run the computation again."},
     };
     for (size_t k = 0; code && k < sizeof T / sizeof *T; k++)
         if (!strcmp(code, T[k].code)) return anglais ? T[k].en : T[k].fr;
@@ -214,13 +220,16 @@ static bool coherent(const st_suivi *e)
                !e->saisie.radome[0] && !e->saisie.serie[0] && !e->saisie.recepteur[0] && e->saisie.hauteur_m == 0.0 &&
                !e->saisie.antenne_confirmee && e->provenance.voisine == ST_VOISINE_INCONNU && !e->provenance.autonome &&
                lot_vide(e->produits[0]) && lot_vide(e->produits[1]) && !e->resultat[0] && !e->resultat[1] &&
-               e->controle[0].etat == ST_CTRL_ABSENT && e->controle[1].etat == ST_CTRL_ABSENT;
+               e->controle[0].etat == ST_CTRL_ABSENT && e->controle[1].etat == ST_CTRL_ABSENT && !e->raison_pride[0][0] &&
+               !e->raison_pride[1][0];
     }
     if (!nom_simple(e->id) || !nom_simple(e->pipeline) || !jour_ok(e->jour) || !saisie_ok(&e->saisie) ||
         !provenance_ok(&e->provenance) || !affichable(e->options.sortie) || e->options.arreter_apres != (e->options.sortie[0] != 0))
         return false;
     for (int k = 0; k < 2; k++)
-        if ((!lot_vide(e->produits[k]) && !lot_ok(e->produits[k])) || !controle_ok(e, k)) return false;
+        if ((!lot_vide(e->produits[k]) && !lot_ok(e->produits[k])) || !controle_ok(e, k) ||
+            (e->raison_pride[k][0] && !code_simple(e->raison_pride[k])))
+            return false;
     bool a = accepte(e);
     switch (e->etape) {
     case ST_ETAPE_ATTENTE_FICHIER: return !a && !e->prochain_ms;
@@ -271,6 +280,7 @@ static void vider_resultat(st_suivi *e, int quel)
     sj_free(e->resultat[quel]);
     e->resultat[quel] = nullptr;
     e->controle[quel] = (st_suivi_controle){0};
+    e->raison_pride[quel][0] = '\0';
 }
 
 void st_suivi_liberer(st_suivi *e)
@@ -726,7 +736,8 @@ bool st_suivi_json(const st_suivi *e, ge_ds *out)
               sj_set(o, "provenance", provenance_json(&e->provenance)) && sj_set(o, "table", fichier_json(&e->table)) &&
               sj_set(o, "produits", produits_json(e)) && sj_set(o, "resultat", resultat_json(e->resultat[0])) &&
               sj_set(o, "resultat_final", resultat_json(e->resultat[1])) && sj_set(o, "controle", controle_json(&e->controle[0])) &&
-              sj_set(o, "controle_final", controle_json(&e->controle[1])) && sj_set(o, "applique", applique_json(&e->applique));
+              sj_set(o, "controle_final", controle_json(&e->controle[1])) &&
+              sj_set(o, "raison_pride", sj_str(e->raison_pride[0])) && sj_set(o, "raison_pride_final", sj_str(e->raison_pride[1])) && sj_set(o, "applique", applique_json(&e->applique));
     size_t avant = out->len;
     if (ok) {
         sj_write(out, o);
@@ -935,7 +946,7 @@ static bool lire(const sj *o, st_calc_raison_connue connue, st_suivi *e)
     if (!o || o->kind != SJ_OBJ || !sj_as_u64(sj_get(o, "format"), &format) || format != 1) return false;
     if (!cles(o, CLES("format", "id", "pipeline", "jour", "etape", "depuis_ms", "prochain_ms", "vise", "essais", "remises", "refus",
                       "produits_repris", "table_reprise", "retenu_ms", "raison", "options", "saisie", "provenance", "table", "produits",
-                      "resultat", "resultat_final", "controle", "controle_final", "applique")))
+                      "resultat", "resultat_final", "controle", "controle_final", "raison_pride", "raison_pride_final", "applique")))
         return false;
     if (!l_texte(o, "id", e->id, sizeof e->id) || !l_texte(o, "pipeline", e->pipeline, sizeof e->pipeline) || !l_jour(o, jour, &e->jour) ||
         (jour[0] != 0) != (e->id[0] != 0))
@@ -952,7 +963,9 @@ static bool lire(const sj *o, st_calc_raison_connue connue, st_suivi *e)
         !l_saisie(sj_get(o, "saisie"), &e->saisie) || !l_provenance(sj_get(o, "provenance"), &e->provenance) ||
         !l_fichier(sj_get(o, "table"), &e->table) || !cles(p, CLES("rapide", "final")) || !l_lot(sj_get(p, VISE[0]), e->produits[0]) ||
         !l_lot(sj_get(p, VISE[1]), e->produits[1]) || !l_controle(sj_get(o, "controle"), &e->controle[0]) ||
-        !l_controle(sj_get(o, "controle_final"), &e->controle[1]) || !l_applique(sj_get(o, "applique"), &e->applique))
+        !l_controle(sj_get(o, "controle_final"), &e->controle[1]) ||
+        !l_texte(o, "raison_pride", e->raison_pride[0], sizeof e->raison_pride[0]) ||
+        !l_texte(o, "raison_pride_final", e->raison_pride[1], sizeof e->raison_pride[1]) || !l_applique(sj_get(o, "applique"), &e->applique))
         return false;
     if (!l_resultat(sj_get(o, "resultat"), e->id, jour, connue, &e->resultat[0]) ||
         !l_resultat(sj_get(o, "resultat_final"), e->id, jour, connue, &e->resultat[1]))
