@@ -9,9 +9,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "station/st_suivi.h"
+#include "station/st_json.h"
+#include "station/st_produits.h"
 
+/* L'état (st_suivi.h) et le calcul (st_calcul.h) restent derrière ce fichier : l'API de la Station a d'autres
+ * noms « verdict ». */
 struct event_base;
+
+/* Niveau de promesse (protocole du levé, § 9) : 3, résultat à lire seulement, aucun bouton et aucune
+ * application par l'API ; 2, applicable au clic. Seul un commit qui cite les résultats de l'épreuve le change. */
+#ifndef ST_LEVE_NIVEAU
+#define ST_LEVE_NIVEAU 3
+#endif
 
 /* Ce que la Station dit de sa diffusion, maintenant. */
 typedef struct {
@@ -43,20 +52,31 @@ void st_svc_free(st_svc *s);
 /* Un tour. La minuterie l'appelle ; les essais aussi. */
 void st_svc_tic(st_svc *s);
 
-const st_suivi *st_svc_etat(const st_svc *s);
+/* L'état gardé, en JSON (etat.json) ; faux : mémoire. */
+[[nodiscard]] bool st_svc_json(const st_svc *s, ge_ds *out);
+/* Phrase de la dernière raison (attente, panne) ; nul : aucune, ou raison du jugement. */
+const char *st_svc_raison(const st_svc *s, bool anglais);
+/* Raisons du jugement sur le dernier résultat (refus ou à confirmer), en une phrase ; faux : aucune. */
+[[nodiscard]] bool st_svc_jugement(const st_svc *s, bool anglais, ge_ds *out);
 /* Dossier utilisable ? Faux : ne pas calculer. */
 [[nodiscard]] bool st_svc_possible(const st_svc *s);
 /* Avancement du téléchargement. */
 void st_svc_avancement(const st_svc *s, st_prod_avance *a);
 
+/* Ce que le clic « Calculer » fige. */
+typedef struct {
+    const char *pipeline;
+    int64_t jour; /* jours depuis 1970 */
+    bool final;   /* affiner avec les données définitives */
+    const char *antenne, *radome, *serie, *recepteur;
+    double hauteur_m;
+    bool antenne_en_place; /* « cette antenne était déjà là ce jour-là » */
+} st_svc_demande;
+
 typedef enum { ST_SVC_OK, ST_SVC_EN_COURS, ST_SVC_INVALIDE, ST_SVC_PANNE } st_svc_issue;
-/* Clic « Calculer » : `d->id` est posé ici s'il est nul. */
-[[nodiscard]] st_svc_issue st_svc_lancer(st_svc *s, const st_suivi_demande *d);
+[[nodiscard]] st_svc_issue st_svc_lancer(st_svc *s, const st_svc_demande *d);
 /* « Arrêter » : sans effet s'il n'y a rien à arrêter. */
 void st_svc_arreter(st_svc *s);
-/* Note une position appliquée, ou remise : à appeler AVANT d'écrire station.toml. */
-[[nodiscard]] bool st_svc_appliquer(st_svc *s, bool final, const st_suivi_position *apres, const st_suivi_position *avant);
-[[nodiscard]] bool st_svc_remise_faite(st_svc *s);
 
 /* ---- Contrôle par PRIDE ---------------------------------------------------------------------------- */
 /* Allumé d'origine ; le choix est gardé dans <dossier>/reglages.json. */

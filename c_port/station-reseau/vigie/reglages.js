@@ -7,7 +7,7 @@
 // antennes de l'IGS, si téléchargée). Écritures : barre « Enregistrer » (un seul envoi, un seul
 // redémarrage) et formulaires de la partie ajoutée (fonctions de l'ancien écran : sorties,
 // enregistrement complet, position, antenne, chaînes, récepteur).
-/* global VigieVue, Vigie, VR */
+/* global VigieVue, Vigie, VR, VigieCalcul */
 (function () {
   "use strict";
   var esc = VR.esc;
@@ -838,7 +838,7 @@
         html = html.replace(emplacement, function () { return formSortie(t, d, q, oo); });
       }
     }
-    plus += formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
+    plus += VigieCalcul.carte() + formPosition(t, lg, d, q) + formChaines(t, d, q) + formRecepteur(t, q) + "</div>";
     return VR.inks(html) + "\n<!-- vigie:ajouts -->\n" + plus + saveBar;
   }
 
@@ -846,6 +846,7 @@
     var lg = o.langue(), t = T[lg], q = rxDe(d);
     if (!q) { return; }
     var k = q.id + ":";
+    VigieCalcul.monter(main, o, q.id);
     // Fichier en cours qui se ferme : page relue jusqu'à la fin, sauf pendant une saisie.
     clearTimeout(suivi);
     if (!VR.compter(k) && enregistrements(q).some(function (x) { return (statutSortie(d, q, x.index) || {}).stopping === "file"; })) { suivi = setTimeout(o.rafraichir, 3000); }

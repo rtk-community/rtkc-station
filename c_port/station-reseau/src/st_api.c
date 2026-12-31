@@ -86,6 +86,8 @@
 #include "station/st_preuve.h"
 #include "station/st_provenance.h"
 #include "station/st_antennes.h"
+#include "station/st_pride.h"
+#include "station/st_service.h"
 #include "station/st_cnx.h"
 #include "../../station/src/st_util.h"
 #include "../../station-cli/src/cli_int.h"
@@ -150,6 +152,7 @@ struct st_api {
     st_api_reconnect_fn reconnect; /* relance des sources NTRIP (propre au C), nullptr : absente */
     void *reconnect_arg;
     st_antennes *antennes;     /* liste des antennes de l'IGS, propre au C (st_antennes.h) */
+    st_svc *calcul;            /* calcul de la position, propre au C (st_service.h) */
     st_osnma_settings osnma;   /* OSNMA en lecture seule, propre au C (st_osnma.h) : éteint par défaut */
     struct {
         char id[64];
@@ -3218,6 +3221,12 @@ static void antennes_vue(ctx_t *c, st_resp *out);
 static void antennes_liste(ctx_t *c, st_resp *out);
 static void antennes_reglages(ctx_t *c, st_resp *out);
 static void antennes_maj(ctx_t *c, st_resp *out);
+/* Calcul de la position (station-position/src/st_api_calcul.inc). */
+static st_svc *calcul_nouveau(st_api *a);
+static void calcul_vue(ctx_t *c, st_resp *out);
+static void calcul_lancer(ctx_t *c, st_resp *out);
+static void calcul_arreter(ctx_t *c, st_resp *out);
+static void calcul_pride(ctx_t *c, st_resp *out);
 
 #define NP not_ported
 /* POST /api/rescue {"copy": nom} : remettre une copie valable à la place du fichier refusé, puis relancer. */
@@ -3310,6 +3319,10 @@ static const route_t ROUTES[] = {
     /* groupe « systeme » */
     {"/api/vigie/sauvegarde", vigie_sauvegarde_get, vigie_sauvegarde_post, nullptr, "GET,HEAD,POST"},
     {"/api/vigie/maj", vigie_maj, vigie_maj_post, nullptr, "GET,HEAD,POST"},
+    {"/api/position/calcul", calcul_vue, nullptr, nullptr, "GET,HEAD"},
+    {"/api/position/calcul/lancer", nullptr, calcul_lancer, nullptr, "POST"},
+    {"/api/position/calcul/arreter", nullptr, calcul_arreter, nullptr, "POST"},
+    {"/api/position/calcul/pride", nullptr, calcul_pride, nullptr, "POST"},
     {"/api/antennes", antennes_vue, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/liste", antennes_liste, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/reglages", nullptr, antennes_reglages, nullptr, "POST"},
@@ -3849,6 +3862,8 @@ st_api *st_api_new(struct event_base *base, const st_config *cfg, const char *co
     st_upd_set_consent(st_vigie_maj_consent, a->vigie);
     a->antennes = st_antennes_new(base, a->dir);
     if (!a->antennes) goto fail;
+    a->calcul = calcul_nouveau(a);
+    if (!a->calcul) goto fail;
     st_declared_hosts(getenv("STATION_ALLOWED_HOSTS") ? getenv("STATION_ALLOWED_HOSTS") : "", &a->declared,
                       &a->n_declared);
     pair_boot(a);
@@ -4140,6 +4155,7 @@ void st_api_free(st_api *a)
     if (a->vigie_timer) event_free(a->vigie_timer);
     if (a->vigie) st_upd_set_consent(nullptr, nullptr);
     st_vigie_free(a->vigie);
+    st_svc_free(a->calcul);
     st_antennes_free(a->antennes);
     st_mon_state_free(a->mon);
     st_sd_free(a->sd);
@@ -4166,4 +4182,5 @@ void st_api_free(st_api *a)
 #include "st_api_records.inc"
 #include "st_api_vigie.inc"
 #include "../../station-antennes/src/st_api_antennes.inc"
+#include "../../station-position/src/st_api_calcul.inc"
 #include "../../station-osnma/src/st_api_osnma.inc"

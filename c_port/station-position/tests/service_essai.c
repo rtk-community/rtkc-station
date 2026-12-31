@@ -79,9 +79,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(mot, "retard") && sscanf(ligne, "%*s %lld", &v) == 1) {
             e.retard = v != 0;
         } else if (s && !strcmp(mot, "lancer") && sscanf(ligne, "%*s %lld %63s %lf %63s", &v, a, &h, c) == 4) {
-            st_suivi_demande d = {.pipeline = "base", .jour = v, .saisie = {.hauteur_m = h}};
-            snprintf(d.saisie.antenne, sizeof d.saisie.antenne, "%s", a);
-            snprintf(d.saisie.radome, sizeof d.saisie.radome, "%s", strcmp(c, "-") ? c : "");
+            const st_svc_demande d = {.pipeline = "base", .jour = v, .antenne = a, .radome = strcmp(c, "-") ? c : "", .hauteur_m = h};
             printf("lancer %d\n", (int)st_svc_lancer(s, &d));
         } else if (s && !strcmp(mot, "arreter")) {
             st_svc_arreter(s);
@@ -92,7 +90,7 @@ int main(int argc, char **argv)
             vivre(b, 150);
         } else if (s && !strcmp(mot, "etat")) {
             ge_ds t = {0};
-            if (st_suivi_json(st_svc_etat(s), &t))
+            if (st_svc_json(s, &t))
                 fputs(t.s, stdout);
             else
                 puts("etat incoherent");

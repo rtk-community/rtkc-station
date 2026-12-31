@@ -18,13 +18,16 @@
 #include <unistd.h>
 
 #include <event2/event.h>
+#include <jansson.h>
 
 #include "gnss_engine/ge_time.h"
 #include "station/st_files.h"
 #include "station/st_pride.h"
 #include "station/st_service.h"
+#include "station/st_suivi.h"
 #include "station/st_system.h"
 #include "../../station/src/st_rinex_compte.h"
+#include "../../leve/leve_adoption_texte.h"
 #include "../../station/src/st_util.h"
 
 #define H_MS (3600 * 1000LL)
@@ -761,8 +764,31 @@ void st_svc_free(st_svc *s)
     free(s);
 }
 
-const st_suivi *st_svc_etat(const st_svc *s) { return &s->e; }
+bool st_svc_json(const st_svc *s, ge_ds *out) { return st_suivi_json(&s->e, out); }
+const char *st_svc_raison(const st_svc *s, bool anglais) { return st_suivi_raison_texte(s->e.raison, anglais); }
 bool st_svc_possible(const st_svc *s) { return s->possible; }
+
+bool st_svc_jugement(const st_svc *s, bool anglais, ge_ds *out)
+{
+    const sj *r = s->e.resultat[s->e.resultat[ST_FINAL] ? ST_FINAL : ST_RAPIDE];
+    const sj *mesures = sj_get(r, "mesures_n");
+    if (!mesures) return false;
+    ge_ds t = {0};
+    sj_write(&t, mesures);
+    json_t *j = t.oom ? nullptr : json_loadb(t.s, t.len, 0, nullptr);
+    ge_ds_free(&t);
+    if (!j) return false;
+    mh_leve_mesures m = mh_leve_mesures_vides();
+    mh_leve_mesures_relire(j, &m);
+    const mh_leve_decision d = mh_leve_controler(&m);
+    mh_buf b = {0};
+    if (d.verdict != MH_LEVE_ACCEPTE) mh_leve_texte(&m, &d, anglais, &b);
+    bool ok = b.len > 0 && !b.failed;
+    if (ok) ge_ds_catn(out, b.data, b.len);
+    mh_buf_free(&b);
+    json_decref(j);
+    return ok && !out->oom;
+}
 
 void st_svc_avancement(const st_svc *s, st_prod_avance *a)
 {
@@ -770,16 +796,23 @@ void st_svc_avancement(const st_svc *s, st_prod_avance *a)
     if (s->prod) st_prod_avancement(s->prod, a);
 }
 
-st_svc_issue st_svc_lancer(st_svc *s, const st_suivi_demande *d)
+st_svc_issue st_svc_lancer(st_svc *s, const st_svc_demande *d)
 {
     if (!s->possible) return ST_SVC_PANNE;
     int64_t t = maintenant(s);
     st_suivi_etape et = s->e.etape;
     if (et != ST_ETAPE_INACTIF && et != ST_ETAPE_PRET && et != ST_ETAPE_REFUSE && et != ST_ETAPE_ECHEC) return ST_SVC_EN_COURS;
-    st_suivi_demande n = *d;
     char id[32];
     snprintf(id, sizeof id, "calc-%lld-%08x", (long long)(t / 1000), (unsigned)hasard());
-    if (!n.id) n.id = id;
+    st_suivi_demande n = {.id = id, .pipeline = d->pipeline, .jour = d->jour, .final = d->final,
+                          .saisie = {.hauteur_m = d->hauteur_m, .antenne_confirmee = d->antenne_en_place}};
+    if ((size_t)snprintf(n.saisie.antenne, sizeof n.saisie.antenne, "%s", d->antenne ? d->antenne : "") >= sizeof n.saisie.antenne ||
+        (size_t)snprintf(n.saisie.radome, sizeof n.saisie.radome, "%s", d->radome ? d->radome : "") >= sizeof n.saisie.radome ||
+        (size_t)snprintf(n.saisie.serie, sizeof n.saisie.serie, "%s", d->serie ? d->serie : "") >= sizeof n.saisie.serie)
+        return ST_SVC_INVALIDE;
+    /* Le récepteur n'est qu'un libellé : un nom trop long est laissé de côté. */
+    if ((size_t)snprintf(n.saisie.recepteur, sizeof n.saisie.recepteur, "%s", d->recepteur ? d->recepteur : "") >= sizeof n.saisie.recepteur)
+        n.saisie.recepteur[0] = '\0';
     interrompre(s);
     if (!st_suivi_lancer(&s->e, &n, t, hasard())) return ST_SVC_INVALIDE;
     s->journees = 0;
@@ -794,18 +827,6 @@ void st_svc_arreter(st_svc *s)
     interrompre(s);
     if (st_suivi_arreter(&s->e, t)) (void)enregistrer(s);
     ranger(s, t);
-}
-
-bool st_svc_appliquer(st_svc *s, bool final, const st_suivi_position *apres, const st_suivi_position *avant)
-{
-    return s->possible && st_suivi_appliquer(&s->e, maintenant(s), final, apres, avant) && enregistrer(s);
-}
-
-bool st_svc_remise_faite(st_svc *s)
-{
-    if (!s->possible) return false;
-    st_suivi_remise_faite(&s->e);
-    return enregistrer(s);
 }
 
 bool st_svc_pride_allume(const st_svc *s) { return s->pride; }
