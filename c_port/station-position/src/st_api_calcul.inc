@@ -507,7 +507,7 @@ static void calcul_refuser(st_resp *out, const char *code)
          "run the installer once to allow this computation"},
         {"disque", 409, "le dossier du calcul n'est pas utilisable", "the computation folder cannot be used"},
         {"antenne_absente", 422, "aucune antenne étalonnée n'est déclarée", "no calibrated antenna is declared"},
-        {"enregistrement_absent", 422, "aucun enregistrement quotidien à 30 s", "no daily 30 s recording"},
+        {"enregistrement_absent", 422, "aucun enregistrement quotidien des mesures", "no daily recording of the measurements"},
         {"chaine_externe", 422, "cette chaîne reçoit les mesures d'une autre base", "this chain receives another base's measurements"},
     };
     for (size_t k = 0; k < sizeof T / sizeof *T; k++)

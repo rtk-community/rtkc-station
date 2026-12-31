@@ -84,7 +84,7 @@ const char *st_suivi_raison_texte(const char *code, bool anglais)
          "The recorded day is too large to be read: it is discarded."},
         {"extrait", "La journée enregistrée n’a pas pu être lue.", "The recorded day could not be read."},
         {"journee_absente", "Aucune journée complète n’a été enregistrée.", "No complete day has been recorded."},
-        {"enregistrement_absent", "L’enregistrement quotidien à 30 s n’existe plus.", "The daily 30 s recording is gone."},
+        {"enregistrement_absent", "L’enregistrement quotidien des mesures n’existe plus.", "The daily recording of the measurements is gone."},
         {"demande", "La demande de calcul a été refusée. Relancez le calcul.",
          "The computation request was rejected. Run the computation again."},
     };
