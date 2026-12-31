@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Contrats 13, 20 et 21 synchronisés depuis dc812b686a769f154638c9f2d610bfe948bc1ebe
+# Export ciblé depuis rtk-community/rtkc-hub 068580a67fb1184d96be77c6907cf9eb0575c87f · c_port/engine/src/ge_rinexqc.c
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -49,7 +50,7 @@ c5ac309266f58ccf1f090fd0b0bd9e14f9c4ccedf815aba407f40b1d8ae8a48d  c_port/engine/
 e44fb78e7ab4d4d04275087d9e29d89bb5dbbed16f8a2fe4170f9e6c2918df2e  c_port/engine/src/ge_products.c
 fa6352333e65632a4219c05f72a1c1f13a8b38c5c69f582e1960ae0b961d04dd  c_port/engine/src/ge_products_int.h
 b3298e540b276f48d8a8b4c62f81d79202eeee506def785a1e2aec8b11c7db7c  c_port/engine/src/ge_products_write.c
-5ce24cb506d95ae7d279cb5017a933bb4a08f34140aa7e057f1f75f96dcd2bdd  c_port/engine/src/ge_rinexqc.c
+94a79a6a136c9396d1d031024ddab1a0758de5e7f27e3541b2fddc8c946c9ab6  c_port/engine/src/ge_rinexqc.c
 8fca1087c5c5a554ef0f488e7c3f152d9d530b91fec10f8932fb377a28070e66  c_port/engine/src/ge_rsx.h
 2bb8282b80264d9b264abecaf61f7ba0b43d8b753073003a5243cca24e287ec8  c_port/engine/src/ge_sbf.c
 0214b205c59a12001d5682a919792467c2df79525b9437fd49068d5c3750c0fa  c_port/engine/src/ge_series.c
