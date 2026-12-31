@@ -4024,6 +4024,12 @@ sj *st_vigie_rover(const st_vigie_rover_in *r, uint64_t salt, int64_t now_ms)
     rover_id(salt, r->peer, id);
     st_gga g;
     bool lu = r->gga && st_rover_gga_parse(r->gga, r->gga_n, &g);
+    /* Le champ 13 est facultatif. Il décrit la correction vue par le rover
+     * à la date de la GGA, indépendamment de notre dernière écriture. */
+    const char *champ = nullptr;
+    size_t taille = 0;
+    double age = 0;
+    bool age_lu = lu && st_gga_field(r->gga, r->gga_n, 13, &champ, &taille) && st_gga_num(champ, taille, &age);
     bool dist = lu && g.has_pos && r->has_base && g.quality > 0;
     double km = dist ? round(haversine_km(r->base_lat, r->base_lon, g.lat, g.lon) * 10.0) / 10.0 : 0.0;
     sj *o = sj_obj();
@@ -4033,6 +4039,8 @@ sj *st_vigie_rover(const st_vigie_rover_in *r, uint64_t salt, int64_t now_ms)
               sj_set(o, "solution", lu ? sj_str(gga_solution(g.quality)) : sj_null()) &&
               sj_set(o, "quality", lu ? sj_i64(g.quality) : sj_null()) &&
               sj_set(o, "dist_km", dist ? sj_f64(km) : sj_null()) &&
+              sj_set(o, "observation_age_ms", r->wrote_obs ? sj_u64(r->obs_age_ms) : sj_null()) &&
+              sj_set(o, "differential_age_s", age_lu ? sj_f64(age) : sj_null()) &&
               sj_set(o, "gga_age_s", lu && r->gga_ms > 0 && now_ms >= r->gga_ms ? sj_i64((now_ms - r->gga_ms) / 1000) : sj_null());
     if (!ok) {
         sj_free(o);

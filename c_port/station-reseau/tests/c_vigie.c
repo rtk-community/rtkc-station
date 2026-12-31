@@ -1908,6 +1908,7 @@ static void c_etat_rover(void)
             "rover : solution flottante, distance à 0,1 km, âge de la GGA");
     C_CHECK(o && sj_as_str(sj_get(o, "id"), &s, &n) && n == 4 && !sj_get(o, "peer") && !sj_get(o, "lat"),
             "rover : identifiant masqué, ni adresse ni position rendues");
+    C_CHECK(o && sj_is_null(sj_get(o, "observation_age_ms")) && sj_is_null(sj_get(o, "differential_age_s")), "rover : âge différentiel absent");
     char id1[8] = "";
     if (o && sj_as_str(sj_get(o, "id"), &s, &n)) memcpy(id1, s, n);
     sj_free(o);
@@ -1915,6 +1916,23 @@ static void c_etat_rover(void)
     C_CHECK(o && sj_as_str(sj_get(o, "id"), &s, &n) && memcmp(id1, s, 4) != 0, "rover : identifiant qui dépend du sel");
     sj_free(o);
     r.has_base = false;
+    r.wrote_obs = true;
+    r.obs_age_ms = 270;
+    const char *ages[] = {"1.5", "0", "-1", "1.2.3"};
+    for (size_t i = 0; i < sizeof ages / sizeof *ages; i++) {
+        char ligne[100];
+        snprintf(ligne, sizeof ligne, "$GNGGA,1,4713.1,N,00036.7,W,4,12,0.8,87.4,M,47.0,M,%s,0042", ages[i]);
+        r.gga = ligne;
+        r.gga_n = strlen(ligne);
+        o = st_vigie_rover(&r, 42, 9000);
+        C_CHECK(sj_as_i64(sj_get(o, "observation_age_ms"), &age) && age == 270,
+                "rover : dernière observation de la connexion même sans position de base");
+        double valeur = -1;
+        const sj *a = sj_get(o, "differential_age_s");
+        C_CHECK(i < 2 ? sj_as_f64(a, &valeur) && valeur == (i ? 0.0 : 1.5) : sj_is_null(a),
+                "rover : âge différentiel déclaré par le témoin, zéro distinct de l'absence");
+        sj_free(o);
+    }
     r.gga = nullptr;
     o = st_vigie_rover(&r, 42, 9000);
     C_CHECK(o && sj_is_null(sj_get(o, "dist_km")) && sj_is_null(sj_get(o, "solution")),

@@ -60,7 +60,7 @@
           " s) ; trames écartées car trop vieilles : " + (f.stale_frames || 0) + " ; coupures pour retard : " + (f.late_cuts || 0) + ".";
       },
       roversT: "Rovers connectés", affiches: function (n) { return n + " affiché" + (n > 1 ? "s" : ""); },
-      roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis"],
+      roversCols: ["Rover", "Point de montage", "Distance", "Solution", "Connecté depuis", "Diagnostic du témoin"],
       sol: { fixed: ["ok", "fixe RTK"], float: ["warn", "flottant"], dgnss: ["warn", "DGNSS"], single: ["warn", "autonome"], none: ["mut", "sans position"], other: ["mut", "autre"] },
       solInconnue: "inconnue", distInconnue: "inconnue",
       masques: "Les noms des rovers sont masqués : la Station montre un identifiant tiré au hasard à son démarrage, jamais leur adresse ni leur position.",
@@ -142,7 +142,7 @@
           " s); frames dropped as too old: " + (f.stale_frames || 0) + "; disconnections for lateness: " + (f.late_cuts || 0) + ".";
       },
       roversT: "Connected rovers", affiches: function (n) { return n + " shown"; },
-      roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for"],
+      roversCols: ["Rover", "Mountpoint", "Distance", "Solution", "Connected for", "Witness diagnostics"],
       sol: { fixed: ["ok", "RTK fixed"], float: ["warn", "float"], dgnss: ["warn", "DGNSS"], single: ["warn", "standalone"], none: ["mut", "no position"], other: ["mut", "other"] },
       solInconnue: "unknown", distInconnue: "unknown",
       masques: "Rover names are masked: the Station shows an identifier drawn at random at start-up, never their address or position.",
@@ -286,6 +286,24 @@
       '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>", "c7 tableau-liaisons");
   }
 
+  // L'écriture est propre à cette connexion. Le retour GGA peut venir d'un
+  // rover qui utilise une autre source de corrections, ou ne rien préciser.
+  function temoin(lg, p, x) {
+    var fr = lg === "fr", e = E.entreeActive(p);
+    var obs = E.nb(x.observation_age_ms), gga = E.nb(x.gga_age_s), diff = E.nb(x.differential_age_s);
+    var entree = !e ? (fr ? "entrée inconnue" : "input unknown") : e.state === "receiving" ?
+      (fr ? "réception" : "receiving") : (fr ? "vérifier l’entrée" : "check input");
+    var ecriture = obs !== null && obs >= 0 ? (fr ? "Observation écrite · " : "Observation written · ") + age(lg, obs) :
+      x.observation_age_ms === null ? (fr ? "Aucune observation écrite" : "No observation written") :
+        (fr ? "Écriture inconnue" : "Write unknown");
+    var retour = gga === null || gga < 0 ? (fr ? "Âge GGA inconnu" : "GGA age unknown") :
+      (gga > 30 ? (fr ? "GGA ancienne · " : "Old GGA · ") : "GGA · ") + age(lg, gga * 1000);
+    var declare = diff !== null && diff >= 0 ?
+      (fr ? "Âge différentiel déclaré · " : "Reported differential age · ") + Vigie.nombre(diff, lg, 1) + " s" :
+      (fr ? "Âge différentiel non déclaré" : "Differential age not reported");
+    return [p.id + " · " + entree, ecriture, retour, declare].map(function (v) { return esc(v); }).join("<br>");
+  }
+
   function rovers(lg, chs, pg, o) {
     var t = T[lg], r = pg.rovers;
     var ext = 0;
@@ -296,20 +314,26 @@
     if (!chs.length) return bloc(lg, "rovers", "vide", "c5", o);
     if (!r || !Array.isArray(r.rovers) || r.known === false) { return bloc(lg, "rovers", "inconnu", "c5", o); }
     if (!r.local_casters) { return bloc(lg, "rovers", "coupe", "c5", o, "reglages.html"); }
-    var ids = chs.map(function (p) { return p.id; });
-    var liste = r.rovers.filter(function (x) { return ids.indexOf(x.chain) >= 0; });
+    var chaines = new Map(chs.map(function (p) { return [p.id, p]; }));
+    var liste = r.rovers.filter(function (x) { return chaines.has(x.chain); });
     if (!liste.length) { return bloc(lg, "rovers", "vide", "c5", o); }
     var now = Date.now();
     var rows = liste.map(function (x) {
       var s = x.solution && t.sol[x.solution] ? t.sol[x.solution] : null;
+      var ancienne = E.nb(x.gga_age_s) === null || x.gga_age_s < 0 || x.gga_age_s > 30;
       return ligne(t.roversCols, [
         esc("Rover " + String(x.id || "").toUpperCase()), esc(x.mountpoint || "—"),
         esc(E.nb(x.dist_km) !== null ? Vigie.nombre(x.dist_km, lg, 1) + " km" : t.distInconnue),
-        s ? E.chipc(s[0], s[1]) : E.chipc("mut", t.solInconnue),
-        esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—")
+        s ? E.chipc(ancienne ? "mut" : s[0], s[1]) : E.chipc("mut", t.solInconnue),
+        esc(E.nb(x.since_ms) !== null ? E.duree((now - x.since_ms) / 1000) : "—"),
+        temoin(lg, chaines.get(x.chain), x)
       ], [0, 1, 2, 4]);
     });
-    return E.card("user", t.roversT, t.affiches(liste.length), E.tbl(t.roversCols, rows, 520) + note(), "c5 tableau-liaisons");
+    var aide = lg === "fr" ?
+      "Repérez le rover témoin par son identifiant et son montage. Vérifiez que les âges de l’écriture et de la GGA restent faibles au fil des relevés. Après 30 s sans GGA, la solution est ancienne. Le champ 13 indique l’âge différentiel lors de cette GGA. Seul le rover peut confirmer la source utilisée." :
+      "Find the witness by ID and mountpoint. Check that the write and GGA ages stay low across samples. After 30 s without GGA the solution is old. Field 13 gives the differential age at that GGA. Only the rover can confirm the source used.";
+    return E.card("user", t.roversT, t.affiches(liste.length), '<p class="note-rtcm">' + esc(aide) + "</p>" +
+      E.tbl(t.roversCols, rows, 760) + note(), "c5 tableau-liaisons temoins");
   }
 
   function reponse(lg, st, pg, o) {

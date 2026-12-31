@@ -1480,7 +1480,8 @@ static void etat_rover_cb(void *arg, const st_chaines_rover *r)
     etat_rovers_ctx *x = arg;
     if (x->oom) return;
     st_vigie_rover_in in = {.pipeline = r->pipeline, .mountpoint = r->mountpoint, .peer = r->peer,
-                            .since_ms = r->since_ms, .gga = r->gga, .gga_n = r->gga_n, .gga_ms = r->gga_ms};
+                            .since_ms = r->since_ms, .gga = r->gga, .gga_n = r->gga_n, .gga_ms = r->gga_ms,
+                            .wrote_obs = r->wrote_obs, .obs_age_ms = r->obs_age_ms};
     const sj *pipes = sj_get(x->pos, "pipelines");
     for (size_t i = 0; i < sj_len(pipes); i++) {
         const sj *p = sj_at(pipes, i), *llh = sj_get(p, "llh");

@@ -304,13 +304,17 @@ typedef struct {
     const char *gga; /* dernière phrase GGA du rover, nullptr : aucune */
     size_t gga_n;
     int64_t gga_ms;
+    bool wrote_obs; /* au moins une observation écrite sur cette connexion */
+    uint64_t obs_age_ms;
     bool has_base;
     double base_lat, base_lon;
 } st_vigie_rover_in;
 /* `GET /api/vigie/rovers`, une ligne : `chain`, `mountpoint`, `id` (masqué : hachage de l'adresse
  * avec `salt`, jamais l'adresse), `since_ms`, `solution` (none, single, dgnss, fixed, float, other ;
  * null sans GGA lisible), `quality`, `dist_km` (à 0,1 km, null sans position du rover ou de la
- * base), `gga_age_s`. Aucune position n'est rendue ni gardée. */
+ * base), `gga_age_s`, `differential_age_s` (champ 13, sinon null),
+ * `observation_age_ms` (dernière écriture d’observation sur la connexion, sinon null).
+ * Aucune position n'est rendue ni gardée. */
 [[nodiscard]] sj *st_vigie_rover(const st_vigie_rover_in *r, uint64_t salt, int64_t now_ms);
 
 /* Historique de la référence (position déclarée de chaque chaîne) : `references.jsonl` du dossier

@@ -88,6 +88,8 @@ typedef struct st_chaines_rover {
     const char *gga;
     size_t gga_n;
     int64_t gga_ms;
+    bool wrote_obs; /* au moins une observation écrite sur cette connexion */
+    uint64_t obs_age_ms;
 } st_chaines_rover;
 typedef void (*st_chaines_rover_fn)(void *arg, const st_chaines_rover *r);
 size_t st_chaines_rovers(st_chaines *c, st_chaines_rover_fn fn, void *arg);
