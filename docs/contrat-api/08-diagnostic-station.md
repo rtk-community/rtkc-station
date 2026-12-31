@@ -91,6 +91,29 @@ récepteurs eux-mêmes, toujours comme un conseil.
 `scripts/e2e.sh` vérifie que le verdict et la notification du propriétaire (webhook local) suivent.
 Ajouté après accord sur ce document.
 
+## Enregistrement de la chaîne
+
+Si `GET /api/v1/meta` annonce `recording` dans `station_features`, la Station peut ajouter à son échantillon de télémétrie l’objet facultatif suivant.
+
+```json
+{"recording":{"state":"paused","reason":"space","free_bytes":0}}
+```
+
+Sans annonce, elle omet l’objet pour rester compatible avec les hubs plus anciens. Un échantillon sans cet objet reste accepté. L’absence de renseignement ne prouve aucune reprise.
+
+| `state` | Sens |
+|---|---|
+| `off` | Aucun enregistrement demandé pour cette chaîne. |
+| `waiting` | Enregistrement demandé, écriture encore à confirmer. |
+| `writing` | Les sorties d’enregistrement actives écrivent. |
+| `paused` | Au moins un enregistrement est interrompu. |
+
+`reason` est obligatoire pour `paused` et absent dans les autres cas. Les causes admises sont `space` (réserve atteinte), `missing` (volume absent), `unresponsive` (volume sans réponse) et `io` (autre erreur d’écriture). `free_bytes` est un entier positif ou nul, facultatif. Il indique la dernière mesure de place disponible pour l’enregistrement concerné. Sans mesure fiable, la clé est omise. Aucun chemin, nom de disque ou texte libre ne circule.
+
+Pour plusieurs sorties de la même chaîne, une pause prime sur l’attente de données, qui prime sur l’écriture. Si toutes les sorties d’enregistrement sont désactivées ou absentes, l’état est `off`. À état égal, la Station retient la plus petite place libre mesurée. Il ne s’agit pas d’un total entre disques.
+
+Pour le propriétaire de la base, les opérateurs et les administrateurs, la fiche reprend le dernier état observé avec `observed_at_utc` et `stale` (plus de cinq minutes). Un arrêt involontaire ouvre une alerte par base. Une reprise ou un arrêt volontaire plus récent la résout. Un échantillon en retard ne remplace jamais un état plus récent.
+
 ## État d'un enregistrement qui s'arrête (`stopping`, lu dans `/api/status`)
 
 Dans `/api/status` de la Station, une sortie d'enregistrement (RINEX ou RTCM brut) arrêtée porte

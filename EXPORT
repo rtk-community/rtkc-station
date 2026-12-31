@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Contrat d’API synchronisé depuis b00bd9fe212d356df999087bb9ac9fadb022c605
+# Contrat 08 synchronisé depuis 627d5acb5
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1193,7 +1194,7 @@ c211582d33df9acf5893fd8bb42fd9da24c2287f58810f8879556ac8222ebb07  docs/contrat-a
 b4d6272c583420b13315fdc2524901d610a47c0d252ec99f2bfc04c75dc16bde  docs/contrat-api/05-erreurs-json.md
 823be52ee4dd7ec3adb852e51cf40aaa5cae6e8f45fc64bc5b30a00511368969  docs/contrat-api/06-idempotence.md
 7184c853a10cc3e9ad634a3999104353c89d993f332b5ec75d14be67bf5da90d  docs/contrat-api/07-reconnexion.md
-6e544aa061a47f2c7db052f6d6dcbe96d5bd0e23334f99d543550391c34e63c4  docs/contrat-api/08-diagnostic-station.md
+35bc74fc4290921b36ed67cd143db0c25ca18d8451d1b9535db28b4dab065b80  docs/contrat-api/08-diagnostic-station.md
 79174b3013e9bd247850b75d8c3700e1b3891262b92b86f7f872d76a7ffe2b52  docs/contrat-api/09-controle-position.md
 1c03561b8fdc5f570058905834bfd00a24c240fbf0d8b5b2000f32796c25648d  docs/contrat-api/10-conseils-flux.md
 7020de39803e9df4e2ed6841954ab28b8f6c638a5ba5cea7aa795b3b30a587dd  docs/contrat-api/11-evenements.md
