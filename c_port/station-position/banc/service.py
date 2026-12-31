@@ -98,7 +98,8 @@ class Banc:
             f.write("antennes\n")
         self.serveur_lancer()
         adr = f"https://127.0.0.1:{self.httpd.server_address[1]}"
-        self.p = subprocess.Popen([self.essai, f"{d}/position", f"{d}/rinex", adr + "/CODE/", adr + "/igs20.atx.gz",
+        lanceur = os.environ.get("SERVICE_LANCEUR", "").split()
+        self.p = subprocess.Popen(lanceur + [self.essai, f"{d}/position", f"{d}/rinex", adr + "/CODE/", adr + "/igs20.atx.gz",
                                    f"{self.r}/cert.pem", prog, f"{d}/moteur", f"{d}/echange", f"{d}/sortie"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.dire(f"heure {ms(0, 12)}")
@@ -195,7 +196,7 @@ class Banc:
         if self.p:
             self.p.stdin.close()
             try:
-                self.p.wait(20)
+                self.p.wait(120)
             except subprocess.TimeoutExpired:
                 self.p.kill()
                 verifie(False, "le programme d'essai ne s'arrête pas")

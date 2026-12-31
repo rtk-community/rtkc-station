@@ -7,11 +7,32 @@ publiques, sans hub. **Aujourd'hui, une commande lancée à la main**, sur des f
 
 Elle lit `<dossier>/demande.json` et écrit `<dossier>/resultat.json`. Elle ne lit aucun réglage, n'ouvre
 aucune connexion et ne change rien à la Station. **Le calcul est à l'essai : son résultat est à lire
-seulement.** Pas encore de service, de téléchargement, d'API ni de page.
+seulement.**
 
 Propre à la Station C23, sans équivalent Rust. En-tête : `include/station/st_calcul.h`. Le calcul et la
 règle qui le juge sont les **sources communes au hub et à la Station**, `c_port/leve` : elles se corrigent
 au hub, et se recopient par `tools/socle_hub.py`.
+
+## Le service, l'API et la page
+
+`src/sp_service.c` (`include/station/st_service.h`) : au clic, la Station attend la journée de 24 h
+(sortie RINEX quotidienne à 30 s), télécharge les données précises (`sp_produits.c`, rien sans ce clic),
+lance la commande ci-dessous à part, puis fait vérifier le résultat par PRIDE PPP-AR s'il est installé et
+allumé (`sp_second.c` prépare ses fichiers, `station-pride` le lance). L'état est gardé dans
+`<dossier de la Station>/position/` (`sp_etat.c`). La diffusion passe avant : calcul arrêté et remis.
+
+| Route | Rôle |
+| --- | --- |
+| `GET /api/position/calcul` | état, résultat, contrôle ; coordonnées seulement avec la connexion |
+| `POST /api/position/calcul/lancer` | `{"pipeline","jour"?,"final"?,"antenne_en_place"?}` |
+| `POST /api/position/calcul/arreter` | `{}` |
+| `POST /api/position/calcul/pride` | `{"allume"}` : allumé d'origine |
+
+La carte est dans Réglages (`vigie/calcul-position.js`). **Rien n'est appliqué** : ni bouton ni route.
+Le calcul demande `STATION_OOM=continue` (unité systemd) ; sans elle la page le dit.
+
+Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve, installation de
+PRIDE depuis la page, application au clic, envoi au hub.
 
 ## Ce que fait la commande
 
@@ -107,7 +128,8 @@ qui peut prendre beaucoup plus de temps.
 
 ## Essais
 
-`make test-station-position`, puis `normes-`, `asan-`, `valgrind-` et `fuzz-station-position`. La mémoire
+`make test-station-position` (dont `banc/service.py` : le service de bout en bout, fichiers fabriqués,
+serveur sur 127.0.0.1, faux calcul et faux PRIDE), puis `normes-`, `asan-`, `valgrind-` et `fuzz-station-position`. La mémoire
 bornée s'essaie seulement hors AddressSanitizer et valgrind, qui en demandent beaucoup eux-mêmes. Réponse
 attendue du calcul et sa provenance : `tests/ref/`. `banc/leve_seul.c` fabrique la journée simulée, et refait
 le calcul par les seules sources communes.

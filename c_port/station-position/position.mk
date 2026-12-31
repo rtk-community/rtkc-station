@@ -112,6 +112,8 @@ normes-station-position:
 	  $(MAKE) -s CC=$$cc BUILD=$(SPBUILD)/normes-$$cc station-position; \
 	  $(call SPESSAIS,$(SPBUILD)/normes-$$cc); \
 	  $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_suivi; \
+	  $(MAKE) -s CC=$$cc BUILD=$(SPBUILD)/normes-$$cc $(SPBUILD)/normes-$$cc/rtkc-station; \
+	  $(call SPSERVICE,$(SPBUILD)/normes-$$cc); \
 	  $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/normes-$$cc/test_station_produits; \
 	done
 
@@ -120,6 +122,9 @@ asan-station-position:
 		LDFLAGS="-fsanitize=address,undefined" station-position
 	export $(STRUN); $(call SPESSAIS,$(SPBUILD)/asan)
 	$(STRUN) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_suivi
+	$(MAKE) -s BUILD=$(SPBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
+		LDFLAGS="-fsanitize=address,undefined" $(SPBUILD)/asan/rtkc-station
+	export $(STRUN); $(call SPSERVICE,$(SPBUILD)/asan)
 	$(STRUN) $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_produits
 
 valgrind-station-position:
@@ -129,6 +134,9 @@ valgrind-station-position:
 		--show-leak-kinds=all --errors-for-leak-kinds=all --child-silent-after-fork=yes)
 	$(SPLANCE) $(SPBUILD)/disque valgrind -q --error-exitcode=99 --leak-check=full \
 		--show-leak-kinds=all --errors-for-leak-kinds=all $(SPBUILD)/vg/test_station_suivi
+	$(MAKE) -s BUILD=$(SPBUILD)/vg OPT="-O1 -g" $(SPBUILD)/vg/rtkc-station
+	SERVICE_LANCEUR="valgrind -q --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite,indirect \
+		--child-silent-after-fork=yes --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp" $(call SPSERVICE,$(SPBUILD)/vg)
 	ST_ESSAI_VALGRIND=1 $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque valgrind -q --error-exitcode=99 --leak-check=full \
 		--show-leak-kinds=all --errors-for-leak-kinds=all --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 		$(SPBUILD)/vg/test_station_produits
@@ -146,6 +154,15 @@ fuzz-station-position:
 	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SPBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
 	  k=$$((k+1)); \
 	done
+	@set -e; \
+	clang $(FUZZ_FLAGS) station-position/fuzz/fz_second.c station-position/src/sp_second.c $(PRSRCS) $(STSRCS) $(ESRCS) $(SRCS) $(STLIBS) -lz -lm \
+	  -o $(SPBUILD)/fuzz/fz_second; \
+	mkdir -p $(SPBUILD)/fuzz/corpus-second; \
+	if ! FZ_POSITION=$(SPBUILD)/fuzz/travail-second $(SPBUILD)/fuzz/fz_second -max_total_time=$(FUZZ_SECONDS) -max_len=65536 \
+	     -rss_limit_mb=2048 -artifact_prefix=$(SPBUILD)/fuzz/ -print_final_stats=1 $(SPBUILD)/fuzz/corpus-second \
+	     station-position/fuzz/graines/second > $(SPBUILD)/fuzz/fz_second.log 2>&1; then \
+	  tail -n 40 $(SPBUILD)/fuzz/fz_second.log; exit 1; fi; \
+	echo "fz_second : $$(grep -E '^stat::number_of_executed_units' $(SPBUILD)/fuzz/fz_second.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"
 
 normes-station: normes-station-position
 asan-station: asan-station-position
