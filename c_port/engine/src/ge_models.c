@@ -771,3 +771,32 @@ double ge_antenna_satellite_correction(const ge_antenna_model *a, gc_constellati
     double nadir = ge_deg(acos(gc_clamp(e[2], -1.0, 1.0)));
     return -ge_dot(pco, e) + pcv_at(a, key, nadir, 0.0);
 }
+
+bool ge_antenna_satellite_variation_complete(const ge_antenna_model *a)
+{
+    if (!a || !a->n_pco || !(a->zen[2] > 0.0 && a->zen[0] <= a->zen[1])) return false;
+    for (size_t i = 0; i < a->n_pco; i++) {
+        const ge_ant_pcv *p = ge_antenna_pcv(a, a->pco[i].key);
+        if (!p || !p->noazi.n) return false;
+    }
+    return true;
+}
+
+double ge_antenna_satellite_variation(const ge_antenna_model *a, ge_ant_key key, const double sat[3],
+                                      const double rcv[3], const double sun[3])
+{
+    const ge_ant_pcv *p = ge_antenna_pcv(a, key);
+    if (!p) return 0.0;
+    double d[3], los[3], z[3], down[3];
+    ge_sub(rcv, sat, d);
+    ge_unit(d, los);
+    ge_scale(sat, -1.0, z);
+    ge_unit(z, down);
+    double nadir = ge_deg(acos(gc_clamp(ge_dot(down, los), -1.0, 1.0))), azi = 0.0;
+    if (a->dazi > 0.0 && p->n_azi > 0) {
+        double ex[3], ey[3];
+        ge_satellite_axes(sat, sun, ex, ey, nullptr);
+        azi = ge_deg(atan2(ge_dot(ex, los), ge_dot(ey, los)));
+    }
+    return pcv_at(a, key, nadir, azi);
+}

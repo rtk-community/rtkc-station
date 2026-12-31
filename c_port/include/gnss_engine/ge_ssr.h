@@ -29,6 +29,7 @@ typedef struct {
     bool has;
     ge_ssr_stamp s;
     gc_orbit_corr v;
+    bool igs; /* reçue en IGS SSR : `v.iod` suit IDF012 */
 } ge_timed_orbit;
 typedef struct {
     bool has;
@@ -109,8 +110,10 @@ const ge_ssr_sat *ge_ssr_store_sat(const ge_ssr_store *s, gc_sat sat);
 [[nodiscard]] int ge_ssr_orbit_age(const ge_ssr_store *s, gc_sat sat, ge_epoch t, double *out);
 /* `iod_candidates(eph)` : 1 à 3 valeurs dans out, rend leur nombre. */
 size_t ge_ssr_iod_candidates(const ge_ephemeris *e, uint32_t out[3]);
-/* `matching_eph(nav, sat, iod, t)` : nullptr si aucune. */
-const ge_ephemeris *ge_ssr_matching_eph(const ge_nav_store *nav, gc_sat sat, uint32_t iod, ge_epoch t);
+/* Numéro IGS SSR de cette éphéméride (gc_igs_iod). */
+[[nodiscard]] size_t ge_ssr_igs_iod(const ge_ephemeris *e, uint32_t out[3]);
+/* `matching_eph(nav, sat, iod, t)` : nullptr si aucune. `igs` : numéro au sens de la norme IGS SSR seulement. */
+const ge_ephemeris *ge_ssr_matching_eph(const ge_nav_store *nav, gc_sat sat, uint32_t iod, bool igs, ge_epoch t);
 /* ---- Lot 2c : écriture directe dans le magasin (`store.sats.entry(sat)`, simulateur, flux
  * combiné) ---------------------------------------------------------------------------------- */
 /* Entrée du satellite (créée vide si absente) ; nullptr si la mémoire est épuisée. */

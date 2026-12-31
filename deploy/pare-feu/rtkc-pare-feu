@@ -800,13 +800,18 @@ def cmd_installer(args):
     option = f"--station {src}" if args.station or src.name == "station.toml" else f"--hub {src.parent}"
     if shutil.which("nft") is None and shutil.which("apt-get"):
         subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", "nftables"], check=False)
-    exiger_nft()
+    # --sans-appliquer pose l'outil même sans nftables (machine hors ligne) : il servira plus tard.
+    if not args.sans_appliquer:
+        exiger_nft()
     poser_outil()
     if poser_unites(src, option, reprise=not args.sans_reprise):
         print("services repris sous leur nouveau nom (rtkc-pare-feu*), toujours gardés au démarrage")
     print("outil installé : /usr/local/sbin/rtkc-pare-feu (ancien nom rtkc-pare-feu : lien)")
     if args.sans_appliquer:
         print("pare-feu NON appliqué (installation sans terminal) : sudo rtkc-pare-feu appliquer")
+        if shutil.which("nft") is None:
+            print("nftables manque (commande « nft » introuvable) : installez-le avant avec "
+                  "« sudo apt-get install nftables ».", file=sys.stderr)
         return
     cmd_appliquer(args)
 

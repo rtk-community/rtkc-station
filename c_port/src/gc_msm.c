@@ -127,6 +127,63 @@ int gc_decode_msm_header(const uint8_t *payload, size_t len, gc_msm_header *out)
     return GC_OK;
 }
 
+int gc_msm_observations(const uint8_t *payload, size_t len, gc_msm_header *out)
+{
+    if (!payload || !out) return GC_ERR_NULL;
+    gc_msm_header h;
+    if (gc_decode_msm_header(payload, len, &h) != GC_OK || !h.cells) return GC_NONE;
+    if (h.epoch.kind == GC_EPOCH_GLONASS ? h.epoch.tod_ms >= 86400000 : h.epoch.tow >= 604800000)
+        return GC_NONE;
+    static const unsigned sat_bits[] = {0, 10, 10, 10, 18, 36, 18, 36};
+    static const unsigned cell_bits[] = {0, 15, 27, 42, 48, 63, 65, 80};
+    const size_t ns = h.n_satellites, ng = h.n_signals, mask = ns * ng;
+    const unsigned lv = h.level;
+    const size_t bits = 169 + mask + ns * sat_bits[lv] + h.cells * cell_bits[lv];
+    /* Trop court : refusé. Un bourrage en trop après les cellules ne change rien. */
+    if ((bits + 7) / 8 > len) return GC_NONE;
+
+    gc_bitreader r;
+    gc_br_init(&r, payload, len);
+    uint64_t active;
+    if (!gc_br_skip(&r, 169) || !gc_br_u(&r, mask, &active)) return GC_NONE;
+    bool valid_range[64] = {0}, sats[64] = {0}, sigs[32] = {0};
+    for (size_t i = 0; i < ns; i++) {
+        uint64_t whole = 0;
+        if (lv >= 4 && !gc_br_u(&r, 8, &whole)) return GC_NONE;
+        valid_range[i] = whole != 255; /* DF397 */
+    }
+    if (!gc_br_skip(&r, ns * (sat_bits[lv] - (lv >= 4 ? 8u : 0u)))) return GC_NONE;
+    /* Les mesures fines sont groupées par champ, dans l'ordre des cellules actives. */
+    const unsigned widths[] = {lv == 2 ? 0u : (lv >= 6 ? 20u : 15u),
+                               lv == 1 ? 0u : (lv >= 6 ? 24u : 22u)};
+    bool measured[64] = {0};
+    for (size_t j = 0; j < 2; j++) {
+        unsigned w = widths[j];
+        if (!w) continue;
+        for (size_t i = 0; i < h.cells; i++) {
+            uint64_t v;
+            if (!gc_br_u(&r, w, &v)) return GC_NONE;
+            if (v != (UINT64_C(1) << (w - 1))) measured[i] = true;
+        }
+    }
+    size_t cell = 0;
+    h.cells = 0;
+    for (size_t k = 0; k < mask; k++) {
+        if (!(active & (UINT64_C(1) << (mask - 1 - k)))) continue;
+        if (!measured[cell++] || !valid_range[k / ng]) continue;
+        sats[k / ng] = sigs[k % ng] = true;
+        h.cells++;
+    }
+    if (!h.cells) return GC_NONE;
+    h.n_satellites = h.n_signals = 0;
+    for (size_t i = 0; i < ns; i++)
+        if (sats[i]) h.satellites[h.n_satellites++] = h.satellites[i];
+    for (size_t i = 0; i < ng; i++)
+        if (sigs[i]) h.signals[h.n_signals++] = h.signals[i];
+    *out = h;
+    return GC_OK;
+}
+
 int gc_msm_bands(const gc_msm_header *h, const char *out[32], size_t *n)
 {
     if (!h || !out || !n) return GC_ERR_NULL;

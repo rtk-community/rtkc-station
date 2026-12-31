@@ -52,6 +52,11 @@ $(BUILD)/tobj/%.o: tests/%.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# Isoler VFPv4 dans un seul objet. Le reste du programme fonctionne aussi sur Cortex-A9.
+$(BUILD)/eobj/cp_fma_arm.o: engine/src/cp_fma_arm.c $(EHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(if $(filter arm%,$(shell $(CC) $(CFLAGS) -dumpmachine)),-mfpu=vfpv4-d16) -c $< -o $@
+
 $(BUILD)/eobj/%.o: engine/src/%.c $(EHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@

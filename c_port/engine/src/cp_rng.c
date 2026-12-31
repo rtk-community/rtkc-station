@@ -1,5 +1,7 @@
 /* Générateur reproductible : port de rand 0.8 / rand_chacha 0.3 / rand_core 0.6 /
- * rand_distr 0.4 (Apache-2.0 ou MIT, projet Rand). Voir include/c_port/rng.h. */
+ * rand_distr 0.4 (Apache-2.0 ou MIT, projet Rand). Voir include/c_port/rng.h.
+ * Copyright 2018 Developers of the Rand project, Copyright (c) 2014 The Rust Project Developers.
+ * Pris sous licence MIT : texte complet dans THIRD_PARTY.md. */
 #include "c_port/rng.h"
 
 #include <math.h>

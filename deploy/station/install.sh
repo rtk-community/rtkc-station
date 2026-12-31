@@ -1000,7 +1000,7 @@ say "$("$TMP/$BIN" --version)"
 # Contrôlé dès maintenant : un outil absent ou différent arrête l'installation avant qu'elle ne touche
 # au système (rien n'est exécuté). Nouvelle copie de l'outil : FW_SHA256 ici et sa ligne dans EXPORT
 # changent avec elle (docs/publication.md, « Outil du pare-feu »).
-FW_SHA256=f6f8960559e3a502339c323a4baf3437244c7ea6d601f33d50e709e6b47f9456
+FW_SHA256=45aed88b23cdaf543c07fac796a2262ccc9db433b1b565ab340fabfe604b6894
 FW_EN_PLACE=/usr/local/sbin/rtkc-pare-feu
 pare_feu_empreinte_ok() { [ "$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)" = "$FW_SHA256" ]; }
 FW_TOOL=""

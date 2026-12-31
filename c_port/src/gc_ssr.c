@@ -170,9 +170,7 @@ int gc_igs_ssr_subtype(gc_constellation c, gc_ssr_kind k, uint8_t *out)
 
 double gc_update_interval_s(uint8_t index)
 {
-    static const double T[16] = {1.0,   2.0,   5.0,   10.0,   15.0,   30.0,   60.0,   120.0,
-                                 240.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0, 10800.0};
-    return T[index & 15];
+    return (double)gc_ssr_update_interval_seconds(index);
 }
 
 uint8_t gc_update_interval_index(double secs)
