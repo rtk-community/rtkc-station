@@ -42,6 +42,7 @@ import os
 import pathlib
 import pwd
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -188,6 +189,7 @@ class Modele:
         self.wg_iface = None
         self.tunnel_hub = None
         self.ssh_client = None
+        self.repli_ipv4 = []  # Station seulement, SSH et page d’administration
 
     def ouvrir(self, proto, ports, source, raison):
         ports = sorted({int(p) for p in ports if p})
@@ -219,7 +221,14 @@ def modele_hub(env, ssh=(22,), ecoutes=(), client=None):
     caster = int(env.get("CASTER_PORT_PUBLIC") or 2101)
     public = "public" in [p.strip() for p in (env.get("COMPOSE_PROFILES") or "").split(",")]
     m.publier([admin], "lan", "administration du hub (réseau local seulement, jamais le tunnel)")
-    m.publier([tls], "lan", "HTTPS des stations du réseau local")
+    # À internet (serveur loué) seulement si le hub y refuse les comptes : sans HUB_TLS_ADMIN=vpn, ce port
+    # sert aussi l'administration (c/rtkc-hub/tools/essai_port_stations.py).
+    if oui(env.get("PARE_FEU_TLS_INTERNET")) and env.get("HUB_TLS_ADMIN") == "vpn":
+        m.publier([tls], "partout", "HTTPS des stations ouvert à internet (choix de l'installation) ; comptes refusés hors du tunnel")
+    else:
+        m.publier([tls], "lan", "HTTPS des stations du réseau local" + (
+            " ; PARE_FEU_TLS_INTERNET ignoré : ajoutez d'abord HUB_TLS_ADMIN=vpn à .env, lancez « docker compose up -d "
+            "backoffice » (le hub ne lit .env qu'à ce moment), puis de nouveau le pare-feu" if oui(env.get("PARE_FEU_TLS_INTERNET")) else ""))
     if wg:
         m.publier([tls], "tunnel", "HTTPS des stations par le tunnel WireGuard")
         m.publier([caster], "tunnel", "caster NTRIP : bases par le tunnel")
@@ -246,9 +255,11 @@ def modele_station(cfg, ssh=(22,), ecoutes=(), client=None):
         m.lan6 = list(LAN6)
     m.ssh_client = client
     m.tunnel_hub = fw.get("tunnel_hub", "10.88.0.1")
+    ssh = tuple(ssh)
     m.ouvrir("tcp", ssh, "lan", "SSH : administration de la machine")
     m.ouvrir("udp", [5353], "lan", "noms en .local (mDNS)")
     api = port_de(cfg.get("api", {}).get("listen"), 8080)
+    m.repli_ipv4 = sorted({int(p) for p in (*ssh, api) if p})
     m.ouvrir("tcp", [api], "lan", "interface de la station")
     m.ouvrir("tcp", [api], "tunnel", "interface de la station lue par le hub (tunnel)")
     m.ouvrir("tcp", [8091], "lan", "relais vers la page du récepteur (ouvert à la demande, 30 min)")
@@ -387,6 +398,11 @@ def regles(m):
         w(f"    {ip} saddr != {lan} ct state new update @balayage{fam} {{ {ip} saddr limit rate over {BALAYAGE_PAR_MINUTE}/minute burst {BALAYAGE_RAFALE} packets }} add @bloques{fam} {{ {ip} saddr }} log prefix \"{PREFIXE}-balayage \" level warn")
         w(f"    {ip} saddr {lan} ct state new update @balayagelan{fam} {{ {ip} saddr limit rate over {BALAYAGE_PAR_MINUTE}/minute burst {BALAYAGE_RAFALE} packets }} limit rate 6/minute log prefix \"{PREFIXE}-balayage-lan \" level warn")
     w(f'    limit rate 6/minute log prefix "{PREFIXE}-refus " level info')
+    if m.repli_ipv4:
+        # Après les autorisations et les compteurs. Si le nom a aussi une adresse
+        # IPv4, le client peut l’essayer sans attendre la fin du délai IPv6.
+        ports = ", ".join(map(str, m.repli_ipv4))
+        w(f"    meta nfproto ipv6 ct state new tcp dport {{ {ports} }} reject with tcp reset")
     w("  }")
     if m.role == "hub":
         w("")
@@ -424,6 +440,8 @@ def explication(m):
     if m.connus:
         lignes.append("Appareils connus (refusés sans alerte de balayage) : " + ", ".join(m.connus))
     lignes.append("Réseau local déclaré : " + ", ".join(m.lan4 + m.lan6))
+    if m.repli_ipv4:
+        lignes.append("Si SSH ou la page ne répond pas par son nom, utilisez l’adresse IPv4 locale de la Station.")
     lignes.append("Tout ce qui sort reste permis.")
     return "\n".join(lignes)
 
@@ -449,7 +467,16 @@ def detecter(args):
 
 
 def nft(*a, entree=None):
+    exiger_nft()
     return subprocess.run(["nft", *a], input=entree, capture_output=True, text=True)
+
+
+def exiger_nft():
+    """Sans nftables, rien ne marche : le dire, avec la commande à relancer."""
+    if shutil.which("nft") is None:
+        relancer = shlex.join(["sudo", "python3", os.path.abspath(sys.argv[0]), *sys.argv[1:]])
+        sys.exit("nftables manque (commande « nft » introuvable) : installez-le avec « sudo apt-get install nftables », "
+                 f"puis relancez « {relancer} ».")
 
 
 def ecrire_et_verifier(texte):
@@ -491,6 +518,8 @@ def cmd_appliquer(args):
     print()
     print(f"Règles appliquées. Retour automatique dans {RETOUR_S // 60} minutes si rien n'est confirmé.")
     print("Ouvrez MAINTENANT une nouvelle session SSH (et la page d'administration) sans fermer celle-ci.")
+    if m.repli_ipv4:
+        print("Pour tester en IPv4, utilisez ssh -4 avec votre identifiant et le nom de la Station.")
     if sys.stdin.isatty():
         try:
             import select
@@ -769,8 +798,9 @@ def poser_outil(dossier="/usr/local/sbin"):
 def cmd_installer(args):
     _, src = detecter(args)
     option = f"--station {src}" if args.station or src.name == "station.toml" else f"--hub {src.parent}"
-    if shutil.which("nft") is None:
+    if shutil.which("nft") is None and shutil.which("apt-get"):
         subprocess.run(["apt-get", "install", "-y", "-q", "--no-install-recommends", "nftables"], check=False)
+    exiger_nft()
     poser_outil()
     if poser_unites(src, option, reprise=not args.sans_reprise):
         print("services repris sous leur nouveau nom (rtkc-pare-feu*), toujours gardés au démarrage")
