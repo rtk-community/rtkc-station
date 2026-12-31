@@ -289,6 +289,16 @@ var VigieFlux = (function () {
     });
   }
   function debit(id) { return debits[id] ? debits[id].bps : null; }
+  // L'historique fournit les cadences au centième de message par seconde.
+  function cadenceRtcm(lg, v) {
+    if (nb(v) === null || v < 0) { return "—"; }
+    var texte = Vigie.nombre(Math.round(v * 100) / 100, lg) + " " + T[lg].hz;
+    if (v > 0 && v < 1) {
+      // Un ordre de grandeur pour les cadences lentes, même si les messages arrivent par salves.
+      texte += " (≈ " + Vigie.nombre(Math.round(v * 600) / 10, lg) + " msg/min)";
+    }
+    return texte;
+  }
   // Dernier débit de chaque type de message (/api/flux/history, messages par seconde).
   function derniers(h) {
     var o = {};
@@ -324,5 +334,5 @@ var VigieFlux = (function () {
     ACTIVES: ACTIVES, T: T, nb: nb, ico: ico, panelHead: panelHead, card: card, pageHead: pageHead, kv: kv, tbl: tbl, vide: vide, videHisto: videHisto, bloc: bloc,
     recepteurs: recepteurs, montrerDebranches: montrerDebranches, choisi: choisi, rxpick: rxpick, hm: hm, axe24: axe24, courbes: courbes, bornes: bornes,
     signalMoyen: signalMoyen, mesure: mesure, utilises: utilises, rovers: rovers, diffusions: diffusions, noterDebit: noterDebit, debit: debit, derniers: derniers,
-    parId: parId, nomMessage: nomMessage, f1: f1, etat: etat, BANDES: BANDES };
+    cadenceRtcm: cadenceRtcm, parId: parId, nomMessage: nomMessage, f1: f1, etat: etat, BANDES: BANDES };
 })();
