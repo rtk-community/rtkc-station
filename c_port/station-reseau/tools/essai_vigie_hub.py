@@ -317,11 +317,16 @@ def moyenne(st, hub):
     chemin, route = '/api/vigie/hub/moyenne', '/api/v1/station/survey-request'
 
     def lien():
-        return next(x for x in jlire(st, chemin)['links'] if x['pipeline'] == 'mosaic-x5')
+        return next(x for x in json.loads(requete(st.url + chemin, entetes=biscuit)[2])['links'] if x['pipeline'] == 'mosaic-x5')
 
     def envoyer():
-        s, _, b = requete(st.url + chemin, 'POST', json.dumps({'pipeline': 'mosaic-x5', 'reason': 'other'}).encode())
+        s, _, b = requete(st.url + chemin, 'POST', json.dumps({'pipeline': 'mosaic-x5', 'reason': 'other'}).encode(), biscuit)
         return s == 202 or print('envoi refusé par la Station :', s, b[:200])
+
+    # Modifier demande une connexion : la demande se fait avec la session de la personne.
+    s, h, _ = requete(st.url + '/api/login', 'POST', json.dumps({'password': MOT_DE_PASSE}).encode())
+    biscuit = {'cookie': (h.get('Set-Cookie') or h.get('set-cookie') or '').split(';')[0]}
+    ok(s == 200 and biscuit['cookie'], 'moyenne : connexion')
 
     lien()
     ok(attendre(lambda: hub.demandes(route) and not lien()['busy']), 'moyenne : première lecture du hub')
