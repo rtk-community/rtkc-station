@@ -43,11 +43,27 @@ manifeste avec les clés triées. Exemple abrégé du manifeste du hub :
  "project":{"manifest":{"version":"0.6.0","…":"…"},"signature":"ed25519:…"}}
 ```
 
-`GET /api/v1/updates/releases` (opérateur) : liste ; `DELETE …/releases/{id}` (admin, refusé si un
-plan actif la vise). La clé publique du hub : `GET /api/v1/meta` → `"update_signing_key":
-"ed25519:<base64>"` ; la station l'**épingle** à la première lecture (ou l'opérateur la lui donne
-dans `station.toml`), et refuse une clé différente sauf rotation annoncée par `update_key_rotation`
-(déclaration signée par l'ancienne clé : § 17.7 bis, côté hub le 7/11).
+`GET /api/v1/updates/releases` (opérateur) renvoie la liste. Le champ facultatif
+`official` de chaque version indique si la preuve du projet correspond au fichier.
+Le booléen `receiver_firmware` indique si le hub autorise les micrologiciels (document 18).
+
+Avec `?preview=true`, le champ facultatif `preview` donne le `release_id` de la première
+version officielle de la liste et les `stations` envisagées. Il vaut `null` si aucune
+version ne convient. Chaque ligne donne le point de montage (`mountpoint`), le réseau
+(`network`), la version et l'architecture connues (`version`, `arch`), la voie observée
+(`path` vaut `tunnel`, `https`, `outside` ou `unknown`) et la décision (`eligible`, `reason`).
+Seul le motif `ready` autorise la sélection. Les motifs `pending`, `vpn_required`,
+`edition`, `architecture` et `current` signalent respectivement un contact à attendre,
+un tunnel nécessaire, une édition ou une architecture différente et une version déjà
+installée ou plus récente. Le dernier contact authentifié avec le service de mise à jour
+reste en mémoire moins de vingt minutes. Il peut disparaître plus tôt en cas de
+redémarrage ou de remplacement dans le cache. Le hub vérifie de nouveau le choix à la
+création du plan et contrôle le transport à chaque requête.
+
+`DELETE …/releases/{id}` (admin) refuse une version visée par un plan actif.
+La Station utilise la clé du hub épinglée dans `station.toml`. Le champ
+`update_signing_key` de `GET /api/v1/meta` donne sa valeur publique.
+La rotation suit les déclarations de `update_key_rotations` (§ 17.7 bis).
 
 Mise à jour manuelle (page de la Station, hors plan) : `GET …/releases/{id}/binary` et
 `GET …/releases/{id}/signed.json` (opérateur, en pièce jointe) donnent le binaire et
@@ -69,8 +85,10 @@ Mise à jour manuelle (page de la Station, hors plan) : `GET …/releases/{id}/b
  "window_min": 120, "jitter_min": 15, "max_failures": 2, "pause_on_failure": true}
 ```
 
-- `select` : union des critères, limitée aux bases **actives ou dégradées** dont la station a
-  déclaré une édition et une architecture (document 12, `software`) compatibles avec la version.
+- `select` réunit les critères. Le hub retient les bases locales **actives ou dégradées**
+  joignables selon le § 17.2. Il compare les caractéristiques connues de la Station
+  (annonce HTTPS ou document 12, `software`) avec la version choisie. La Station contrôle
+  toujours elle-même la compatibilité avant le téléchargement.
 - `batches` : parts cumulées (`share`) de l'effectif trié par point de montage (stable) ou listes
   explicites (`mountpoints`) ; `min` : effectif minimal du lot (canari). Chaque station reçoit
   `not_before = at_utc + aléa(0, jitter_min)` et `not_after = not_before + window_min`.
@@ -184,10 +202,10 @@ Les erreurs techniques détaillées passent par le document 15 (`code` : `update
 
 ## 17.7 bis Changement de la clé de publication
 
-Côté hub (7/11) : `POST /api/v1/updates/signing-key/rotate` (administrateur, double
-authentification ; corps `{"reason": "…", "force": true}`). **Tant que la Station ne suit pas la
-chaîne, `force` est exigé (409 sinon)** : chaque station dont la clé est épinglée refuse les
-ordres et les mises à jour jusqu'à ce qu'elle reçoive la nouvelle clé à la main. La nouvelle clé
+L'administrateur confirme le changement par `POST /api/v1/updates/signing-key/rotate`
+avec double authentification et le corps `{"reason": "…", "force": true}`.
+La confirmation explicite reste obligatoire (409 si elle manque).
+La nouvelle clé
 est d'abord préparée (`signing.key.new-*`), la déclaration enregistrée, puis seulement la clé
 mise en service ; après un arrêt entre les deux, le démarrage suivant la met en service. Le hub crée une nouvelle clé, garde
 l'ancienne à part (`signing.key.prev-<horodatage>`, reprise par la sauvegarde chiffrée), re-signe
@@ -207,14 +225,15 @@ signée (octets canoniques du `statement`, comme le manifeste) par l'**ancienne*
 - comme événement `update_key_rotation` (`warning`, document 11) à chaque base non archivée,
   `data` = la déclaration.
 
-Ce que fait la station (à réaliser côté Station) : quand une signature échoue avec sa clé
-épinglée, ou à l'événement, elle relit la chaîne de `/meta` et la suit **de proche en proche
-depuis sa clé épinglée** : une déclaration n'est retenue que si son `old_key` est la clé courante,
-si ses deux signatures sont valables et si `kind` est `rtkc-update-key-rotation` ; la clé
-courante devient alors `new_key`. `hub_instance_id` est seulement informatif : il change à chaque
-restauration de la base (document 4), alors que la chaîne des clés, elle, continue. Au bout de la chaîne, la station réécrit sa clé épinglée
-(`[hub] update_signing_key`, ou `[station]` pour l'envoi manuel) et le note dans son journal.
-Une clé qui n'est pas reliée à la clé épinglée n'est jamais acceptée.
+Depuis la version **1.0.0-rc.1**, une Station qui dispose déjà de la clé du hub
+lit la chaîne dans `/meta` et la vérifie de proche en proche. Pour chaque changement,
+`old_key` doit correspondre à la clé courante, les deux signatures doivent être valables
+et `kind` doit valoir `rtkc-update-key-rotation`. La Station adopte alors `new_key`.
+Elle attend la fin des opérations en cours avant d'enregistrer la nouvelle clé
+`update_signing_key` du bloc `[[hub]]` et de demander un redémarrage (code 76).
+Une clé sans lien vérifiable avec la clé épinglée est refusée. Une ancienne version
+qui ne suit pas la chaîne demande une intervention sur place. La clé de l'envoi manuel
+dans `[station]` reste distincte.
 
 Limite : la déclaration protège un changement **prévu** (migration, durée de vie). Une clé
 **compromise** peut aussi signer une déclaration vers la clé d'un attaquant : dans ce cas, la
