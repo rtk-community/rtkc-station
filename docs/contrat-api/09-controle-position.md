@@ -1,5 +1,9 @@
 # 9. Contrôle de position par le réseau — proposition amendée (revue du 1/11/2026)
 
+Le contrôle de position est indépendant de la livraison du programme
+([contrat 17](17-mises-a-jour.md)). Une mise à jour ne déclare aucun déplacement
+et ne vaut jamais acceptation d'une nouvelle position.
+
 **Objet.** Rendre à la station ce que le hub sait de la position de son antenne : contrôle par les
 bases voisines (lignes de base RTK), ajustement réseau (quelle station a bougé), PPP, dérive dans
 le temps. Aujourd'hui seul l'opérateur du hub le voit ; le propriétaire de la base n'en sait rien

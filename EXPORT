@@ -2,9 +2,7 @@
 commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
-# Contrat d’API synchronisé depuis b00bd9fe212d356df999087bb9ac9fadb022c605
-# (sauf un lien de 16-decipede.md, mort hors du dépôt du hub, remplacé par le chemin de la page)
-# Contrat 08 synchronisé depuis 627d5acb5
+# Contrat d’API synchronisé depuis 335dc7e1a80db0e06b9cd789ed0d3b933335c951
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1197,25 +1195,25 @@ b4d6272c583420b13315fdc2524901d610a47c0d252ec99f2bfc04c75dc16bde  docs/contrat-a
 823be52ee4dd7ec3adb852e51cf40aaa5cae6e8f45fc64bc5b30a00511368969  docs/contrat-api/06-idempotence.md
 7184c853a10cc3e9ad634a3999104353c89d993f332b5ec75d14be67bf5da90d  docs/contrat-api/07-reconnexion.md
 35bc74fc4290921b36ed67cd143db0c25ca18d8451d1b9535db28b4dab065b80  docs/contrat-api/08-diagnostic-station.md
-79174b3013e9bd247850b75d8c3700e1b3891262b92b86f7f872d76a7ffe2b52  docs/contrat-api/09-controle-position.md
+1f9b013d9bb851d61b4701eab2cf0668daf72377a32ec39098f2de337f5ece64  docs/contrat-api/09-controle-position.md
 1c03561b8fdc5f570058905834bfd00a24c240fbf0d8b5b2000f32796c25648d  docs/contrat-api/10-conseils-flux.md
 7020de39803e9df4e2ed6841954ab28b8f6c638a5ba5cea7aa795b3b30a587dd  docs/contrat-api/11-evenements.md
 9d11674c4d91bdcceaba3af46862299f1224701046ef8fe386e5fdf9037b9748  docs/contrat-api/12-metadonnees-station.md
 f992163aaf95ee2bbc321243f52da452e9746f8a382b2a9d64961afe1350ca44  docs/contrat-api/13-transport.md
 d02ede5f1cbf71688c02dd1d22b4513e3fe8398a0c5a1ee34cf2665b47ae26c0  docs/contrat-api/14-notification-entrante.md
 d5b9601d3fbfe8623f7f22bb140acbdba42a1cbe2512f9d1b8b99741976b21bc  docs/contrat-api/15-rapports-erreur.md
-767378e50f77889967f8121f8290b710136a189dc353fc6b65d58a806bd3202d  docs/contrat-api/16-decipede.md
-8818d7493744ab2564894ac00287026f3b0302d5efd1f039e0c8232bc27b172e  docs/contrat-api/17-mises-a-jour.md
-9887bf20dd1a55d3e9794fde2938f3e8e67b87597fe9548d1071597e3e8a02ec  docs/contrat-api/18-firmware-recepteurs.md
+4d9b3464cea3353779d8832795fc92459faeef9b148d39c2b750e9b75a069b8a  docs/contrat-api/16-decipede.md
+db0c8cfbb9a1079297dad14d87c0633b6b3bf2a3d46e5ee1cc574110ff532243  docs/contrat-api/17-mises-a-jour.md
+a3bc6ee506a08b6629d95bfca10f9ac998a9e67898b4af883af52de01451e394  docs/contrat-api/18-firmware-recepteurs.md
 3cfb21f54bf34c90572a8e7ea4056321ea46d14a7dfd98c22423909604825e5a  docs/contrat-api/19-agents-reseau.md
 bbc00e93e04de97a4a7987c2bea260520a6ee000cf358de4beee10c336d59833  docs/contrat-api/20-appairage.md
 cf6eed68de8eb5964d59d76e66c6452b6efe7c5aa237e380c2b81ce89e38d62e  docs/contrat-api/21-appairage-en-lot.md
 39fd3599674dde331880a59838e8044c2a384da199a37bdfb88f90184536186e  docs/contrat-api/22-etat-moteur-reseau.md
 5efc3a48dd0a013fee5c129b7bdd5fc41122a1ed139068c93b2e2901a1031faf  docs/contrat-api/23-demande-moyenne.md
-d94e7a97b94d40ad942e7075efe7f47bfb5c5ac81008865adfdf8a9d1f453f74  docs/contrat-api/README.md
+6493c4c3134d4ffee75daf4c6163c59a7c93b70c61f726bc85a920609061c566  docs/contrat-api/README.md
 a2dfd45327b31c641d48f366b3e3db0a6482539fe90da4fe29b7dee8ed279fdd  docs/contrat-api/exemples/etat-moteur-reseau-rejeu.json
 e16b518931feaa3e6c8b8a85243e46111b4323314889756a0014e9e766c52272  docs/contrat-api/exemples/etat-moteur-reseau.json
-da0c9fbaa3bce266deaaaa83f67c06c63d4bf43f402157f7682ab39968ede4d9  docs/contrat-api/openapi-station-v1.yaml
+e9ccc3a3eebdda716926ca327fe16f60e6b20b32c3a55770fda0ef26fab5c92b  docs/contrat-api/openapi-station-v1.yaml
 e7b6aaaf6e0ed95f972a8cfc73cac0907a05e89999d07ada2a161e6a53c9cedb  docs/exploitation/station-unique.md
 7cd3b099d794d170610296ff8ff61fa9772a8127b5ec5c6daebed848e3c45e3a  docs/guides/fonction-antennes-igs.md
 0fc00ca7a223ac63d20e7ad69da6718b9aafcb3afe1875a41ab3727807c6ad27  docs/guides/fonction-controle-croise.md

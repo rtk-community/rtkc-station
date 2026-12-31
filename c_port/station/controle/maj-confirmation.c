@@ -78,8 +78,8 @@ void __wrap_mj_hub_post_json(st_hub_link *l, const char *route, const sj *corps,
     (void)corps;
     cb(ctx, 202, nullptr, nullptr);
 }
-bool __wrap_st_upd_check_announce(const sj *o, const char *cle, const char *ed, const char *arch, const char *v, ge_ds *e);
-bool __wrap_st_upd_check_announce(const sj *o, const char *cle, const char *ed, const char *arch, const char *v, ge_ds *e)
+bool __wrap_st_upd_check_delivery(const sj *o, const char *cle, const char *ed, const char *arch, const char *v, ge_ds *e);
+bool __wrap_st_upd_check_delivery(const sj *o, const char *cle, const char *ed, const char *arch, const char *v, ge_ds *e)
 {
     (void)cle;
     (void)ed;

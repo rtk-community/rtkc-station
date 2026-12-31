@@ -59,7 +59,7 @@ MJBANCFW   := $(BUILD)/banc_firmware
 $(MJBANCFW): station-majour/banc/banc_firmware.c $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(MJHDRS)
 	$(CC) $(CFLAGS) $(LDFLAGS) $< $(SRLIB) $(STLIB) $(ELIB) $(LIB) $(SRLIBS) -lpthread $(LDLIBS) -o $@
 
-station-majour: $(MJTEST) $(SRBIN) $(MJBANCFW) $(BUILD)/faux_recepteur
+station-majour: $(MJTEST) $(SRBIN) $(BUILD)/rtkc-station-publication $(MJBANCFW) $(BUILD)/faux_recepteur
 
 oracle-station-majour:
 	$(ST_RUST_GARDE)
@@ -83,7 +83,7 @@ MJBANC6 = $(SMSANS) python3 -I station-majour/banc/relance.py
 
 banc-station-majour: station-rust-majour oracle-station-majour
 	$(MAKE) -s BUILD=$(MJBUILD) station-majour
-	$(MJBANC) $(CURDIR)/$(MJBUILD)/rtkc-station $(MJBANC_PREFIXE)
+	$(MJBANC) $(CURDIR)/$(MJBUILD)/rtkc-station-publication $(MJBANC_PREFIXE)
 	$(MJBANC2) $(CURDIR)/$(MJBUILD)/rtkc-station $(MJBANC_PREFIXE)
 	$(MJBANC3) $(CURDIR)/$(MJBUILD)/banc_firmware $(MJBANC_PREFIXE)
 	$(MJBANC4) $(CURDIR)/$(MJBUILD)/rtkc-station $(MJBANC_PREFIXE)
@@ -101,7 +101,7 @@ normes-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	  echo "== station (tranche 2, point 5) : $$cc -std=c23"; \
 	  $(MAKE) -s CC=$$cc BUILD=$(MJBUILD)/normes-$$cc station-majour; \
 	  TMPDIR=$(MJTMP) $(MJCORPUS) TMPDIR=$(MJTMP) $(MJBUILD)/normes-$$cc/test_station_majour -q /dev/stdin; \
-	  $(MJBANC) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station; \
+	  $(MJBANC) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station-publication; \
 	  $(MJBANC2) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station; \
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/normes-$$cc/banc_firmware; \
 	  $(MJBANC4) $(CURDIR)/$(MJBUILD)/normes-$$cc/rtkc-station; \
@@ -116,7 +116,7 @@ asan-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 	@set -e; d=$(CURDIR)/$(MJBUILD)/asan/banc-$$(date +%s%N); mkdir -p $$d; \
 	  export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1:log_path=$$d/asan \
 	    UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1; \
-	  $(MJBANC) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
+	  $(MJBANC) $(CURDIR)/$(MJBUILD)/asan/rtkc-station-publication; \
 	  $(MJBANC2) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
 	  $(MJBANC3) $(CURDIR)/$(MJBUILD)/asan/banc_firmware; \
 	  $(MJBANC4) $(CURDIR)/$(MJBUILD)/asan/rtkc-station; \
@@ -135,7 +135,8 @@ valgrind-station-majour: oracle-station-majour station-rust-majour | $(MJTMP)
 		$(MJBUILD)/vg/test_station_majour -q /dev/stdin
 	@set -e; d=$(CURDIR)/$(MJBUILD)/vg/banc-$$(date +%s%N); mkdir -p $$d; \
 	  for b in "$(MJBANC)" "$(MJBANC2)" "$(MJBANC4)" "$(MJBANC5)"; do \
-	  $$b $(CURDIR)/$(MJBUILD)/vg/rtkc-station valgrind -q --leak-check=full \
+	  exe=rtkc-station; if test "$$b" = "$(MJBANC)"; then exe=rtkc-station-publication; fi; \
+	  $$b $(CURDIR)/$(MJBUILD)/vg/$$exe valgrind -q --leak-check=full \
 	    --suppressions=$(CURDIR)/station-reseau/banc/valgrind.supp \
 	    --show-leak-kinds=all --errors-for-leak-kinds=all --trace-children=no --child-silent-after-fork=yes \
 	    --log-file=$$d/vg-%p.log; done; \
@@ -202,7 +203,11 @@ fuzz-enligne: $(SRLIB) $(STLIB) $(ELIB) $(LIB) | $(BUILD)/cle_publication.h
 	clang-18 $(CFLAGS) -I$(BUILD) -fsanitize=fuzzer,address,undefined station-majour/fuzz/fz_enligne.c station-majour/src/st_enligne.c $^ $(SMLIBS) $(LDLIBS) -o $(BUILD)/fz_enligne
 	$(BUILD)/fz_enligne -max_total_time=$(FUZZ_SECONDS)
 
-ST_ONLINE_TESTS := test-enligne test-version-enligne
+.PHONY: test-publication-hub
+test-publication-hub: $(BUILD)/rtkc-station-publication $(BUILD)/rtkc-station
+	$(SMSANS) python3 -I station/controle/publication.py $(abspath $<) $(abspath $(BUILD)/rtkc-station)
+
+ST_ONLINE_TESTS := test-enligne test-version-enligne test-publication-hub
 test-station-c test-station-majour: $(ST_ONLINE_TESTS)
 fuzz-station-majour: fuzz-enligne
 .PHONY: station-enligne-asan station-enligne-vg

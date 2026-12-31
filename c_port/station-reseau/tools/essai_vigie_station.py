@@ -471,7 +471,7 @@ def main():
         __import__('runpy').run_path(str(ICI / 'tools' / 'essai_vigie_systeme.py'))['page'](o, 'systeme-disques', Station, requete, ok, RACINE)
         __import__('runpy').run_path(str(ICI / 'tools' / 'essai_vigie_systeme.py'))['page'](o, 'systeme-arret', Station, requete, ok, RACINE)
         __import__('runpy').run_path(str(ICI / 'tools' / 'essai_vigie_systeme.py'))['page'](o, 'systeme-etats-vides', Station, requete, ok, RACINE)
-        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_maj_hub.py'), '--station', o.station], cwd=RACINE).returncode == 0, 'systeme-maj avec un hub local (accord, Installer, faux paquet signé) dans Chromium')
+        ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_maj_hub.py'), '--station', o.station + '-publication'], cwd=RACINE).returncode == 0, 'systeme-maj avec un hub local (accord, Installer, faux paquet signé) dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_hub.py'), '--station', o.station, '--faux-recepteur', o.faux_recepteur], cwd=RACINE).returncode == 0,
            'fonctions du hub de l\'ancienne page (correction, conseils, échanges, SSR) et défauts des réglages, avec un hub local, dans Chromium')
         ok(subprocess.run([sys.executable, '-I', str(ICI / 'tools' / 'essai_vigie_restauration.py'), '--station', o.station], cwd=RACINE).returncode == 0,
