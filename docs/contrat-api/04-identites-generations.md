@@ -11,7 +11,7 @@ et 9), et ne laisser aucun compteur repartir silencieusement.
 | --- | --- | --- | --- |
 | `hub_instance_id` | tout le hub (UUID) | nouvelle base de données du hub (installation, restauration d'une sauvegarde) : **tous** les compteurs ci-dessous perdent leur sens | toutes les réponses de station et `/meta` |
 | `source_generation` | point de montage | nouvelle session de la source : pour une base qui se connecte à ce caster, chaque session de source ouverte par le caster ; pour une base lue sur un autre caster, chaque reprise du flux après plus de 60 s de silence vu par le hub | `status.source.generation` (et `source_generation`), `generations`, `metadata.generation`, `position-check.reference.source_generation` |
-| `reference_generation` | point de montage | changement de la coordonnée de référence retenue par le hub (prise dans la 1005, adoption PPP ou réseau, saisie manuelle, remise à la 1005) | `position-check.reference.generation` (et `reference_generation`), `status.position.reference.reference_generation`, `generations` |
+| `reference_generation` | point de montage | changement de la coordonnée de référence retenue par le hub (prise dans la 1005, adoption PPP ou réseau, saisie manuelle, remise à la 1005), ou, pour une référence au repère au sol, du point ou de la hauteur d'antenne qui déplacent la position diffusée | `position-check.reference.generation` (et `reference_generation`), `status.position.reference.reference_generation`, `generations` |
 
 | Compteur | Règle |
 | --- | --- |

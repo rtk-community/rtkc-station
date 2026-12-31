@@ -4,7 +4,7 @@ Réponse à la demande (relayée le 31/10/2026 au soir) : « proposer séparéme
 versionné, l'authentification, la santé/fraîcheur des flux, les identités/générations, les erreurs
 JSON, l'idempotence et les règles de reconnexion. Aucun appel à ces API ne sera ajouté à RTKBase
 avant revue et essais locaux. » Revue reçue le 1/11/2026 ; documents amendés le même jour
-et routes de lecture implémentées sur le hub de test (serveur d’essai).
+et routes de lecture implémentées sur le hub de test (un serveur d'essai).
 
 Chaque point est un document autonome, relisible et acceptable **indépendamment** des autres.
 
@@ -25,15 +25,15 @@ Chaque point est un document autonome, relisible et acceptable **indépendamment
 | 13 | [13-transport.md](13-transport.md) | HTTPS vérifié avec une AC propre au hub, adresse numérique | `cafile` qualifié côté client | **implémenté** (8443, AC du hub, refus HTTP) |
 | 14 | [14-notification-entrante.md](14-notification-entrante.md) | option : signal d'invalidation du hub vers la station | lecture longue suffisante pour ce lot | non implémenté (volontairement) |
 | 15 | [15-rapports-erreur.md](15-rapports-erreur.md) | rapports d'erreur des stations, rovers et applications, et erreurs du hub, expurgés et regroupés ; export pour correction | — | **implémenté** (2/11) |
-| 16 | [16-decipede.md](16-decipede.md) | stations Decipede (firmware RP2350 + UM980) : le hub sert `config.json`, reçoit la télémétrie, publie le manifeste OTA ; jeton de réseau, appairage | — (4/11) | implémenté (tranche 1) |
+| 16 | [16-decipede.md](16-decipede.md) | stations Decipede, éteint d’origine (`HUB_DECIPEDE`) : le hub sert `config.json`, reçoit la télémétrie, publie le manifeste OTA ; jeton de réseau, appairage | — (4/11) | implémenté (tranche 1) |
 | 17 | [17-mises-a-jour.md](17-mises-a-jour.md) | versions de la Station signées (Ed25519) et planifiées par lot et par heure ; la station lit, vérifie, bascule A/B, confirme ou revient en arrière ; par le tunnel seulement | — (4/11) | implémenté (systemd et Docker) |
 | 18 | [18-firmware-recepteurs.md](18-firmware-recepteurs.md) | firmware des récepteurs (Septentrio, Unicore) : dépôt sur le hub, manifeste signé, ordre par base et fenêtre ; la station vérifie, exécute hors chaîne (code 77) et rapporte ; double accord (`receiver_updates`, portée `receiver:update`) | — (4/11) | implémenté (doublures ; vrai récepteur : essai de banc à faire) |
 | 19 | [19-agents-reseau.md](19-agents-reseau.md) | agents de la station (diagnostics sans IA externe) rendus dans la télémétrie, fonctions annoncées dans `status.features`, modes communs du réseau rendus aux stations (`/station/fleet-context`) ; le hub retient ses actions automatiques en mode commun | — (6/11) | implémenté |
 | 23 | [23-demande-moyenne.md](23-demande-moyenne.md) | la Station demande une nouvelle moyenne (levé de 24 h) ; l'opérateur accepte ou refuse, rien n'est lancé sans lui | — (17/12) | implémenté (hub C et Station C) |
 
 Résumé machine : [openapi-station-v1.yaml](openapi-station-v1.yaml) (OpenAPI 3.1, validé ; les
-documents font foi). Ancien
-document unique (résumé historique, resté dans le dépôt du hub) : `docs/contrat-api-stations-v1.md`.
+documents font foi). L'ancien
+document unique n'est pas dans ce dépôt.
 
 ## Statut et conditions
 

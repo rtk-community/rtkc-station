@@ -1,8 +1,7 @@
 # 17 — Mises à jour des stations (versions de Station de RTK Community en OTA)
 
-**Objet.** Demande du propriétaire (4/11, 11 h 09) : les versions de Station de RTK Community se mettent à
-jour « en OTA, programmées comme bon nous semble, par lot, par heure ». Le dépôt étant privé, le
-hub est la seule source des binaires. Ce document fixe le contrat entre le hub (qui publie et
+**Objet.** Le dépôt de la Station est public. Pour les mises à jour planifiées,
+le Hub distribue les binaires aux Stations. Ce document fixe le contrat entre le hub (qui publie et
 planifie) et la station (qui décide, télécharge, vérifie, bascule et rend compte), dans le cadre
 des documents 11 (événements), 14 (notification = réveil, jamais une commande) et 15 (rapports).
 
@@ -139,7 +138,10 @@ conteneurs l'architecture `aarch64-gnu` ou `x86_64-gnu`, et `-musl` pour les ins
 
 ## 17.6 Rapports
 
-`POST /api/v1/station/update/{id}/report` (jeton de station, `telemetry:write`, idempotent par
+Après la fin de la fenêtre, le hub clôt les entrées en attente avec la raison « fenêtre manquée ».
+Un téléchargement ou une application déjà commencé bénéficie de 24 h supplémentaires, puis un rapport reçu après clôture obtient 409.
+
+`POST /api/v1/station/update/{id}/report` (jeton de station, `status:read` ou `telemetry:write`, idempotent par
 `Idempotency-Key`) : `{"state": "downloading|applied|confirmed|failed|rolled_back|skipped",
 "version": "…", "reason": "…", "duration_s": 42, "stream_gap_s": 9, "occurred_at_utc": "…"}`.
 Le hub met à jour l'entrée, le plan (compte des échecs, pause), la flotte, et journalise.

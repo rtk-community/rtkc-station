@@ -60,5 +60,5 @@ et `405 method_not_allowed` en JSON.
 
 ## Essai local (après accord)
 
-Sur le serveur d’essai : chaque ligne du tableau provoquée par le simulateur ou `curl` et vérifiée (statut, `code`,
+Sur le serveur d'essai : chaque ligne du tableau provoquée par le simulateur ou `curl` et vérifiée (statut, `code`,
 `retryable`, en-têtes), y compris une route inexistante et une méthode non permise.

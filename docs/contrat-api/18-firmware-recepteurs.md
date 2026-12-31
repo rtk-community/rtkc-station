@@ -133,5 +133,5 @@ rejoué à l'identique rend `200`, un autre `409`.
   alerte ; second ordre simultané et suppression d'un firmware visé refusés (`409`) ; ordre futur
   annulé.
 - **Sur un vrai récepteur** : jamais sans l'accord et la présence du propriétaire ; premier essai
-  Septentrio sur le banc du poste d’essai (format exact de `lif, Identification` à confirmer), Unicore sur un
+  Septentrio sur le banc de la station d'essai (format exact de `lif, Identification` à confirmer), Unicore sur un
   UM980 de banc (redémarrage par `RESET` logiciel, invites du chargeur à confirmer).
