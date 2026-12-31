@@ -328,7 +328,8 @@ def cas(b):
     b.demonter()
 
 
-def surveillance(b):
+def surveillance(b, gardes):
+    """`gardes` : jours d'enregistrements gardés par la purge de la Station."""
     extrait = lambda: os.path.join(b.d, "position-veille/extraits", JOUR.strftime("%Y%m%d"))
 
     def vue():
@@ -359,12 +360,16 @@ def surveillance(b):
             break
     obs = [n for n in os.listdir(extrait()) if "_30S_MO" in n]
     verifie(len(obs) == 1 and os.stat(os.path.join(extrait(), obs[0])).st_nlink == 1, f"extrait à 30 s, à part : {os.listdir(extrait())}")
-    shutil.rmtree(os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d")))
     definitives()
     b.dire(f"heure {ms(8)}")
     b.dire("veille_tic")
     e = vue()
     verifie(e["extraits"] == 1 and e["jours"] == [], f"trop tôt pour les définitives : {e}")
+    # La vraie purge des enregistrements, comme la Station la fait, emporte la journée d'origine.
+    origine = os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d"))
+    b.dire(f"heure {ms(gardes + 2, 1)}")
+    b.dire(f"purge {gardes}")
+    verifie(not os.path.exists(origine) and os.path.isdir(extrait()), f"purge à {gardes} jour(s) : l'extrait reste")
     b.dire(f"heure {ms(14, 1)}")
     for _ in range(120):
         b.dire("veille_tic")
@@ -394,7 +399,8 @@ def main():
                         "-keyout", f"{r}/cle.pem", "-out", f"{r}/cert.pem"], check=True, capture_output=True)
         b = Banc(essai, station, r)
         cas(b)
-        surveillance(b)
+        surveillance(b, 7)
+        surveillance(b, 1)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")
     print(f"service du calcul : {b.cas} cas, 0 échec")

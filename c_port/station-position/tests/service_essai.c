@@ -15,6 +15,7 @@
 #include <openssl/ssl.h>
 
 #include "station/st_netc.h"
+#include "station/st_rinex_run.h"
 #include "station/st_service.h"
 #include "../../station/src/st_util.h"
 
@@ -102,6 +103,8 @@ int main(int argc, char **argv)
             vivre(b, 150);
         } else if (veille && !strcmp(mot, "veille_regler") && sscanf(ligne, "%*s %lld %63s", &v, a) == 2) {
             printf("regler %d\n", (int)st_veille_regler(veille, v != 0, !strcmp(a, "rapide")));
+        } else if (!strcmp(mot, "purge") && sscanf(ligne, "%*s %lld", &v) == 1) {
+            st_output_purge(e.rinex, (uint32_t)v, e.heure / 1000); /* la purge des enregistrements */
         } else if (!strcmp(mot, "antenne") && sscanf(ligne, "%*s %63s", a) == 1) {
             snprintf(g_antenne, sizeof g_antenne, "%.20s", a);
         } else if (veille && !strcmp(mot, "veille_etat")) {
