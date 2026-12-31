@@ -16,6 +16,37 @@
 #include "station/st_horloge.h"
 #include "station/st_json.h"
 #include "station/st_rs.h"
+#include "station/st_sky.h"
+
+/* Une remise à l’heure peut laisser dans le ciel des satellites datés du futur.
+ * Le premier relevé après la correction doit garder les seules mesures récentes. */
+static void c_ciel_horloge(void)
+{
+    st_sky s;
+    st_sky_new(&s, nullptr);
+    const int64_t now = 1700000000000;
+    const int64_t dates[] = {now + 3600000, now, now - ST_SKY_KEEP_MS, now - ST_SKY_KEEP_MS + 1, INT64_MIN};
+    s.n_sats = s.cap_sats = sizeof dates / sizeof *dates;
+    s.sats = calloc(s.n_sats, sizeof *s.sats);
+    if (!s.sats) {
+        C_CHECK(false, "allocation des satellites");
+        s.n_sats = 0;
+        st_sky_free(&s);
+        return;
+    }
+    for (size_t i = 0; i < s.n_sats; i++) {
+        s.sats[i].t = dates[i];
+        snprintf(s.sats[i].sat_s, sizeof s.sats[i].sat_s, "G%02zu", i + 1);
+    }
+    const st_sat_view *v;
+    size_t n;
+    C_CHECK(st_sky_view(&s, now, &v, &n) && n == 2 && !strcmp(v[0].sat, "G02") && !strcmp(v[1].sat, "G04"),
+            "ciel après remise à l’heure : mesures de 0 à 9 999 ms uniquement");
+    C_CHECK(st_sky_view(&s, now + 1, &v, &n) && n == 1 && !strcmp(v[0].sat, "G02"),
+            "ciel : expiration à dix secondes");
+    C_CHECK(st_sky_view(&s, now + 3600000, &v, &n) && n == 0, "une ancienne mesure ne réapparaît pas");
+    st_sky_free(&s);
+}
 
 static void c_json(void)
 {
@@ -190,6 +221,7 @@ void run_c_enregistrement(void);
 void run_c_specific(void)
 {
     c_horloge();
+    c_ciel_horloge();
     run_c_provenance();
     run_c_u128();
     run_c_capacite32();
