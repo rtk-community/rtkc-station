@@ -23,7 +23,7 @@
       cal: "30 derniers jours", calMeta: "une case par jour UTC", parJour: "Détail par jour", sans: "aucune mesure ce jour", joursUtc: "Jours UTC.",
       jour: function (n, v, d) { return n === 0 ? "aucune coupure" : (v ? "au moins " : "") + n + (n > 1 ? " coupures" : " coupure") + (d ? ", " + d + " au total" : ""); },
       enCoursJour: function (n, v, d) { return (n === 0 ? "aucune coupure terminée" : (v ? "au moins " : "") + n + (n > 1 ? " coupures terminées" : " coupure terminée")) + (d ? ", " + d + " sans diffusion" : ""); },
-      uneEnCours: "une coupure en cours", auMoins: function (x) { return "au moins " + x; }, detaillees: "parmi les coupures détaillées",
+      uneEnCours: "une coupure en cours", auMoins: function (x) { return "au moins " + x; }, environ: function (x) { return "environ " + x; }, detaillees: "parmi les coupures détaillées",
       leg: ["99,5 % et plus", "de 97 à 99,5 %", "moins de 97 %"],
       calVide: "Les cases se remplissent jour après jour, à partir des premières minutes de mesures.",
       listeMeta: "30 jours", debut: "Début", duree: "Durée", rx: "Récepteur", cause: "Cause", tous: "Tous",
@@ -47,7 +47,7 @@
       cal: "Last 30 days", calMeta: "one cell per UTC day", parJour: "Daily details", sans: "no measurement that day", joursUtc: "UTC days.",
       jour: function (n, v, d) { return n === 0 ? "no outage" : (v ? "at least " : "") + n + (n > 1 ? " outages" : " outage") + (d ? ", " + d + " in total" : ""); },
       enCoursJour: function (n, v, d) { return (n === 0 ? "no completed outage" : (v ? "at least " : "") + n + (n > 1 ? " completed outages" : " completed outage")) + (d ? ", " + d + " without broadcast" : ""); },
-      uneEnCours: "one outage ongoing", auMoins: function (x) { return "at least " + x; }, detaillees: "among the detailed outages",
+      uneEnCours: "one outage ongoing", auMoins: function (x) { return "at least " + x; }, environ: function (x) { return "about " + x; }, detaillees: "among the detailed outages",
       leg: ["99.5 % and above", "97 to 99.5 %", "below 97 %"],
       calVide: "The boxes fill in day after day, from the first minutes of measurements.",
       listeMeta: "30 days", debut: "Start", duree: "Duration", rx: "Receiver", cause: "Cause", tous: "All",
@@ -142,7 +142,8 @@
     // Liste incomplète : la tuile reprend le compte par récepteur, celui du tableau.
     if (borne) { rs.forEach(function (r) { nMin = Math.max(nMin, nb((ds[r.id] || {}).cuts) || 0); }); }
     return big(t.dispo30, moy === null ? "—" : Vigie.nombre(moy, lg, 2) + " %", t.objectif + depuis) +
-      big(t.coupures, !connu ? "—" : borne ? t.auMoins(Vigie.nombre(nMin, lg)) : Vigie.nombre(lignes.length, lg),
+      // Un compte venu des journées peut compter deux fois une coupure à cheval sur minuit : « environ ».
+      big(t.coupures, !connu ? "—" : borne ? (nMin > lignes.length ? t.environ : t.auMoins)(Vigie.nombre(nMin, lg)) : Vigie.nombre(lignes.length, lg),
         !connu ? F.T[lg].nonDispo : borne ? t.totale(t.auMoins(duree(sMin))) : lignes.length ? t.totale(duree(total)) : t.aucuneX) +
       big(t.longue, lg1 ? duree(lg1.s) : connu && !borne ? t.aucune : "—", lg1 ? jourCourt(lg, lg1.from_ms) + ", " + t.causes[lg1.cause].charAt(0).toLowerCase() + t.causes[lg1.cause].slice(1) +
         (borne ? " · " + t.detaillees : "") : connu ? (borne ? t.detaillees : t.aucuneX) : F.T[lg].nonDispo);

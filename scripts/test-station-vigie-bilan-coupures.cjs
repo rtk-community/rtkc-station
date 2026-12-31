@@ -123,7 +123,8 @@ async function verifier() {
     // Liste incomplète : la tuile et le tableau donnent le même compte.
     const bornes = rendu(lg, {...page,
       dispo: {...dispo, chains: [{...toit, cuts: 138, days: [{...jour, cuts: 137, down_s: 1200}, {...jour, cuts: 1, down_s: 3600}]}, jardin]} });
-    assert.ok(bornes.includes(">" + (lg === "fr" ? "au moins 138" : "at least 138") + "</div>"), "tuile : compte du tableau");
+    assert.ok(bornes.includes(">" + (lg === "fr" ? "environ 138" : "about 138") + "</div>"), "tuile : compte du tableau");
+    assert.ok(bornes.includes(lg === "fr" ? "durée totale au moins " : "total duration at least "), "la durée reste un minimum");
     assert.equal(lignes(panneau(bornes, "bilan-coupures"))[0][1], "138");
 
     // Une durée sans coupure comptée ne se dit pas.
