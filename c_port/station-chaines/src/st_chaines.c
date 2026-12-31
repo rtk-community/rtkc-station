@@ -416,7 +416,8 @@ typedef struct out_rt {
     struct evconnlistener *lis;
     st_resolve *res; /* adresse d'écoute donnée par un nom : recherche en cours */
     client *clients;
-    size_t n_clients, pending;
+    size_t n_clients; /* places occupées, y compris pendant l'envoi du 200 NTRIP */
+    size_t pending;
     st_lc_settings lc;
     ge_ds lc_user, lc_pw;
     st_lc_attempts att;
@@ -439,7 +440,7 @@ struct client {
     struct bufferevent *bev;
     bsub *sub;
     struct event *t;
-    int phase; /* 0 en-tête, 1 réponse, 2 flux */
+    int phase; /* 0 en-tête, 1 réponse 200, 2 flux, 3 réponse sans flux */
     bool lc, v2, permit, place, writing;
     size_t cur;
     fresh fr;
@@ -1892,7 +1893,7 @@ static void client_free(client *k)
     if (k->permit) o->pending--;
     if (k->place) {
         o->n_clients--;
-        o->st->clients = o->n_clients;
+        if (k->phase == 2) o->st->clients--;
         if (k->lc) {
             ge_ds m = {0};
             st_ds_printf(&m, "caster local %s : rover %s parti", o->o->listen, k->peer);
@@ -1926,10 +1927,10 @@ static void cl_write_done(struct bufferevent *bev, void *arg)
     k->writing = false;
     event_del(k->t);
     if (k->phase == 1) {
-        /* réponse 200 partie : place comptée, flux */
+        /* réponse 200 partie : le client entre en flux */
         out_rt *o = k->o;
         k->phase = 2;
-        o->st->clients = k->cur; /* nombre rendu par `admit` */
+        o->st->clients++;
         o->st->sessions++;
         k->since_ms = st_now_ms();
         ge_ds m = {0};
@@ -2132,7 +2133,6 @@ static void lc_head(struct bufferevent *bev, void *arg)
         } else {
             o->n_clients++;
             k->place = true;
-            k->cur = o->n_clients;
             k->permit = false;
             o->pending--;
             if (rq.v2)
