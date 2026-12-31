@@ -54,7 +54,7 @@ for (const lg of ["fr", "en"]) {
   }
   assert.ok(comparaison.includes(fr ? "dernière cadence mesurée par récepteur" : "last measured rate per receiver"));
   assert.ok(detail.includes(fr ? "<th>Dernière cadence</th>" : "<th>Last rate</th>"));
-  assert.ok(ligne(comparaison, 1005).includes(fr ? ">non envoyé</td>" : ">not sent</td>"));
+  assert.ok(ligne(comparaison, 1005).includes(fr ? ">non observé</td>" : ">not observed</td>"));
   const absent = { ...d, page: {} };
   assert.ok(pages["flux.html"].contenu(lg, absent).includes(fr ? "Le compteur des messages n'est pas lisible." : "The message counter cannot be read."));
   assert.ok(ligne(pages["flux-detail.html"].contenu(lg, absent), 1005).includes(">—</td>"));
