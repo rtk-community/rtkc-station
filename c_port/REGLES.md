@@ -49,3 +49,10 @@ ajouté ici.
 
 - `trouver-station/` (programme pour Windows, macOS et Linux) : sockets du système au lieu de libevent,
   pas d'OpenSSL ; pas d'oracle Rust, la fonction est nouvelle. Raison dans son `LISEZMOI.md`.
+
+Le codec IGS SSR (RTCM 4076) suit les champs IDF001, IDF003, IDF006 et IDF024 du
+[format IGS SSR v1.00](https://files.igs.org/pub/data/format/igs_ssr_v1.pdf).
+Pour ces champs, les vecteurs indépendants de `make check-igs-ssr` font foi.
+L'oracle Rust historique accepte la version réservée 7 et des secondes hors
+semaine, place le repère régional avant l'IOD SSR et utilise d'anciennes tables
+de signaux.
