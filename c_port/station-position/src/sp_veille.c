@@ -42,6 +42,7 @@ struct st_veille {
     st_svc *svc;
     struct event *tic;
     bool allumee, rapide;
+    bool avis_lu; /* l'avis unique de l'Accueil, ou un choix sur l'interrupteur */
     const char *manque;
     sj *suite; /* {"format","chaine","empreinte","jours":[…]} */
     int64_t reprise_ms;
@@ -482,6 +483,7 @@ st_veille *st_veille_new(struct event_base *base, const char *dossier, const st_
     bool b;
     if (sj_as_bool(sj_get(r, "allumee"), &b)) v->allumee = b;
     if (sj_as_bool(sj_get(r, "rapide"), &b)) v->rapide = b;
+    if (sj_as_bool(sj_get(r, "avis_lu"), &b)) v->avis_lu = b;
     sj_free(r);
     v->suite = lire_json(dossier, "suite.json");
     v->tic = event_new(base, -1, EV_PERSIST, tic, v);
@@ -510,17 +512,30 @@ void st_veille_ceder(st_veille *v)
     if (st_veille_travaille(v)) st_svc_oublier(v->svc);
 }
 
-bool st_veille_regler(st_veille *v, bool allumee, bool rapide)
+static bool reglages_ecrire(const st_veille *v, bool allumee, bool rapide)
 {
     sj *o = sj_obj();
     bool ok = o && sj_set(o, "format", sj_u64(1)) && sj_set(o, "allumee", sj_bool(allumee)) && sj_set(o, "rapide", sj_bool(rapide)) &&
-              ecrire_json(v->dossier, "veille.json", o);
+              sj_set(o, "avis_lu", sj_bool(true)) && ecrire_json(v->dossier, "veille.json", o);
     sj_free(o);
-    if (!ok) return false;
+    return ok;
+}
+
+bool st_veille_regler(st_veille *v, bool allumee, bool rapide)
+{
+    if (!reglages_ecrire(v, allumee, rapide)) return false;
     bool change = v->rapide != rapide || (v->allumee && !allumee);
+    v->avis_lu = true;
     v->allumee = allumee;
     v->rapide = rapide;
     if (change && v->svc) st_svc_oublier(v->svc);
+    return true;
+}
+
+bool st_veille_avis_lu(st_veille *v)
+{
+    if (!reglages_ecrire(v, v->allumee, v->rapide)) return false;
+    v->avis_lu = true;
     return true;
 }
 
@@ -534,6 +549,7 @@ sj *st_veille_vue(const st_veille *v)
     while (h && (f = readdir(h)) != nullptr) n += f->d_name[0] != '.';
     if (h) closedir(h);
     bool ok = o && sj_set(o, "allumee", sj_bool(v->allumee)) && sj_set(o, "rapide", sj_bool(v->rapide)) &&
+              sj_set(o, "avis", sj_bool(v->allumee && !v->avis_lu && !v->manque && v->suite)) &&
               sj_set(o, "manque", v->allumee && v->manque ? sj_str(v->manque) : sj_null()) && sj_set(o, "extraits", sj_u64(n)) &&
               sj_set(o, "jours", l ? sj_clone(l) : sj_arr());
     if (ok) return o;

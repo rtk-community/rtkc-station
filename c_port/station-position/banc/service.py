@@ -403,6 +403,25 @@ def surveillance(b, gardes):
     b.demonter()
 
 
+def avis(b):
+    """Allumée toute seule (mise à jour) : un avis, une fois ; « Compris » survit à la relance."""
+    b.monter()
+    d = os.path.join(b.d, "position-veille")
+    os.makedirs(d, mode=0o700)
+    with open(os.path.join(d, "veille.json"), "w") as f:
+        json.dump({"format": 1, "allumee": True, "rapide": False}, f)
+    b.dire("veille_ouvrir")
+    b.dire(f"heure {ms(1, 0, 20)}")
+    b.dire("veille_tic")
+    verifie(json.loads(b.dire("veille_etat"))["avis"] is True, "avis à montrer")
+    b.dire("veille_lu")
+    verifie(json.loads(b.dire("veille_etat"))["avis"] is False, "avis lu")
+    b.dire("veille_ouvrir")
+    b.dire("veille_tic")
+    verifie(json.loads(b.dire("veille_etat"))["avis"] is False, "lu, même après la relance")
+    b.demonter()
+
+
 def main():
     essai, station = sys.argv[1], sys.argv[2]
     with tempfile.TemporaryDirectory() as r:
@@ -414,6 +433,7 @@ def main():
         cas(b)
         surveillance(b, 7)
         surveillance(b, 1)
+        avis(b)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")
     print(f"service du calcul : {b.cas} cas, 0 échec")

@@ -131,7 +131,9 @@ void st_veille_tic(st_veille *v);
 /* Le calcul à la main commence : la surveillance s'arrête et reprendra plus tard. */
 void st_veille_ceder(st_veille *v);
 [[nodiscard]] bool st_veille_regler(st_veille *v, bool allumee, bool rapide);
-/* {"allumee","rapide","manque","extraits","jours":[…]} ; nul : mémoire. */
+/* L'avis « la surveillance est allumée » a été lu. Choisir sur l'interrupteur le lit aussi. */
+[[nodiscard]] bool st_veille_avis_lu(st_veille *v);
+/* {"allumee","rapide","avis","manque","extraits","jours":[…]} ; nul : mémoire. */
 [[nodiscard]] sj *st_veille_vue(const st_veille *v);
 
 /* « …<motif>SSS_MO.rnx|crx[.gz] » : des observations dont le pas divise 30 s. */

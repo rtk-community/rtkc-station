@@ -908,13 +908,15 @@ static void calcul_installer(ctx_t *c, st_resp *out)
 /* `POST /api/position/calcul/surveillance` : {"allumee", "rapide"} */
 static void calcul_surveillance(ctx_t *c, st_resp *out)
 {
-    static const char *const CLES[] = {"allumee", "rapide", nullptr};
+    static const char *const CLES[] = {"allumee", "rapide", "avis_lu", nullptr};
     sj *q = calcul_corps(c, out, CLES);
     if (!q) return;
-    bool allumee = false, rapide = false;
-    bool lu = sj_as_bool(sj_get(q, "allumee"), &allumee) && sj_as_bool(sj_get(q, "rapide"), &rapide);
+    bool allumee = false, rapide = false, avis = false;
+    bool vu = sj_len(q) == 1 && sj_as_bool(sj_get(q, "avis_lu"), &avis) && avis;
+    bool lu = vu || (sj_len(q) == 2 && sj_as_bool(sj_get(q, "allumee"), &allumee) && sj_as_bool(sj_get(q, "rapide"), &rapide));
     sj_free(q);
     if (!lu) err(out, 422, "corps_invalide", "demande refusée", false);
-    else if (!c->a->veille || !st_veille_regler(c->a->veille, allumee, rapide)) calcul_refuser(out, "disque");
+    else if (!c->a->veille || !(vu ? st_veille_avis_lu(c->a->veille) : st_veille_regler(c->a->veille, allumee, rapide)))
+        calcul_refuser(out, "disque");
     else calcul_vue(c, out);
 }

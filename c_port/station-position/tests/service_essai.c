@@ -127,6 +127,8 @@ int main(int argc, char **argv)
             st_output_purge(e.rinex, (uint32_t)v, e.heure / 1000); /* la purge des enregistrements */
         } else if (!strcmp(mot, "antenne") && sscanf(ligne, "%*s %63s", a) == 1) {
             snprintf(g_antenne, sizeof g_antenne, "%.20s", a);
+        } else if (veille && !strcmp(mot, "veille_lu")) {
+            printf("lu %d\n", (int)st_veille_avis_lu(veille));
         } else if (!strcmp(mot, "veille_envoi")) {
             puts(g_calculee);
         } else if (s && !strcmp(mot, "envoi")) {

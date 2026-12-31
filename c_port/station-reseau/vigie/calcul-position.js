@@ -10,6 +10,7 @@ var VigieCalcul = (function () {
   "use strict";
   var esc = VR.esc;
   var etat = null, minuterie = null, envoi = false, message = null, coche = false;
+  var savoir = false;
   var formulaire = false, detail = false, immobile = false, verifie = false, aConfirmer = false;
 
   var T = {
@@ -63,9 +64,18 @@ var VigieCalcul = (function () {
       petit: "La Station ne peut pas voir un petit déplacement.",
       jaiVerifie: "J'ai vérifié l'antenne, sa hauteur et l'endroit.",
       veille: "Surveillance de la position",
-      veilleDit: "Chaque jour, la Station recalcule la position avec les mesures de la veille et garde la suite. Elle n'envoie rien et ne change jamais la position.",
+      veilleDit: "Chaque jour, la Station recalcule la position avec les mesures de la veille.",
+      veilleJamais: "Elle ne change jamais la position.",
+      veilleHub: "Elle envoie au hub la position calculée, jamais vos mesures.",
+      veilleSansHub: "Reliez la base à un hub pour surveiller aussi un déplacement brusque.",
+      veilleVieuxHub: "Votre hub ne reçoit pas encore la position calculée.",
       veillePas: "Elle ne signale pas encore de mouvement : les seuils sont à l'essai. Quand ce sera le cas, un mouvement lent sera signalé après une à deux semaines. Un mouvement brusque est surveillé par le hub, si la base y est reliée.",
       veilleNet: "Elle télécharge chaque jour les données de l'université de Berne et de l'IGS. Ces serveurs voient votre adresse internet et le jour demandé. Pour arrêter : éteignez l'interrupteur.",
+      savoir: "En savoir plus",
+      veilleStable: "Aucun mouvement vu", veilleBouge: "Mouvement possible", veillePeu: "Pas encore assez de journées",
+      veilleAttente: "En attente",
+      veilleVerifier: "La base continue d'émettre, rien n'est changé. Vérifiez l'antenne et son support.",
+      veilleRien: "Aucune journée calculée pour l'instant.",
       veilleAllumer: "Surveiller la position",
       veilleRapide: "Plus rapide", veilleRapideTexte: "Résultat après deux jours au lieu de deux semaines. Environ 29 Mo par jour (875 Mo par mois) au lieu de 6 Mo (180 Mo par mois).",
       veilleAllumee: "Allumée", veilleEteinte: "Éteinte",
@@ -79,7 +89,7 @@ var VigieCalcul = (function () {
       },
       veilleDernier: function (j) { return "Dernière journée calculée : " + j + "."; },
       veilleEcart: function (p, h) { return "Écart à la position diffusée : " + p + "\u00a0cm à plat, " + h + "\u00a0cm en hauteur."; },
-      veilleNon: "Journée non retenue.",
+      veilleNon: "Journée écartée : notre calcul ne la retient pas.", veillePride: "Journée écartée : PRIDE ne trouve pas la même position.",
       applique: "La base diffusera cette position. Les corrections s'arrêtent quelques secondes pendant le redémarrage.",
       versHub: "Elle sera aussi envoyée à votre hub, qui la compare aux bases voisines. Vos mesures restent ici.",
       appliquer: "Appliquer cette position", appliquee: function (q) { return "Position appliquée le " + q + "."; },
@@ -144,9 +154,18 @@ var VigieCalcul = (function () {
       petit: "The Station cannot see a small movement.",
       jaiVerifie: "I have checked the antenna, its height and the location.",
       veille: "Position monitoring",
-      veilleDit: "Every day, the Station computes the position again from the previous day's measurements and keeps the series. It sends nothing and never changes the position.",
+      veilleDit: "Every day, the Station computes the position again from the previous day's measurements.",
+      veilleJamais: "It never changes the position.",
+      veilleHub: "It sends the hub the computed position, never your measurements.",
+      veilleSansHub: "Link the base to a hub to watch for a sudden movement too.",
+      veilleVieuxHub: "Your hub does not receive the computed position yet.",
       veillePas: "It does not report movement yet: the thresholds are still on trial. Once it does, a slow movement will be reported after one to two weeks. A sudden movement is watched by the hub, if the base is linked to one.",
       veilleNet: "It downloads data from the University of Bern and the IGS every day. These servers see your internet address and the requested day. To stop: turn the switch off.",
+      savoir: "Learn more",
+      veilleStable: "No movement seen", veilleBouge: "Possible movement", veillePeu: "Not enough days yet",
+      veilleAttente: "Waiting",
+      veilleVerifier: "The base keeps broadcasting, nothing is changed. Check the antenna and its mount.",
+      veilleRien: "No day computed yet.",
       veilleAllumer: "Monitor the position",
       veilleRapide: "Faster", veilleRapideTexte: "Result after two days instead of two weeks. About 29 MB a day (875 MB a month) instead of 6 MB (180 MB a month).",
       veilleAllumee: "On", veilleEteinte: "Off",
@@ -160,7 +179,7 @@ var VigieCalcul = (function () {
       },
       veilleDernier: function (j) { return "Last day computed: " + j + "."; },
       veilleEcart: function (p, h) { return "Difference from the broadcast position: " + p + "\u00a0cm horizontally, " + h + "\u00a0cm in height."; },
-      veilleNon: "Day not retained.",
+      veilleNon: "Day discarded: our computation does not retain it.", veillePride: "Day discarded: PRIDE does not find the same position.",
       applique: "The base will broadcast this position. Corrections stop for a few seconds during the restart.",
       versHub: "It will also be sent to your hub, which compares it with neighbouring bases. Your measurements stay here.",
       appliquer: "Apply this position", appliquee: function (q) { return "Position applied on " + q + "."; },
@@ -310,30 +329,45 @@ var VigieCalcul = (function () {
     return h + "</div>";
   }
 
+  // Carte à part : l'état d'abord, l'interrupteur, deux phrases, le reste derrière « En savoir plus ».
   function surveillance(lg, d) {
     var t = T[lg], v = d.surveillance;
     if (!v) return "";
-    var h = '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
-      '<h3 style="margin:0;font-size:15px">' + esc(t.veille) + "</h3>" + (v.allumee ? VR.chipc("ok", t.veilleAllumee) : VR.chipc("mut", t.veilleEteinte)) + "</div>" +
-      p(t.veilleDit, "color:var(--mut);font-size:13px") + p(t.veillePas, "color:var(--mut);font-size:13px") + p(t.veilleNet, "color:var(--mut);font-size:13px") +
-      (d.gere ? VR.swRow(t.veilleAllumer, "", VR.sw(v.allumee, t.veilleAllumer, ' data-calc="veille"')) : "");
-    if (!v.allumee) return h + "</div>";
-    if (d.gere) h += VR.swRow(t.veilleRapide, t.veilleRapideTexte, VR.sw(v.rapide, t.veilleRapide, ' data-calc="rapide"'));
-    if (v.manque) h += p(t.veilleManque[v.manque] || v.manque, "color:var(--warnt);margin-top:8px");
-    else if (v.extraits) h += p(t.veilleAttend(v.extraits), "color:var(--ink2);margin-top:8px");
-    var x = v.dernier;
-    if (x) {
-      h += p(t.veilleDernier(jourTexte(lg, x.jour)) + " " + (!x.retenu ? t.veilleNon : x.plat_m == null ? "" :
-        t.veilleEcart(VR.num(x.plat_m * 100, lg, 1), VR.num(x.haut_m * 100, lg, 1))), "color:var(--ink);margin-top:8px");
+    var x = v.dernier, bouge = v.etat === "moved_suspected";
+    var puce = !v.allumee ? VR.chipc("mut", t.veilleEteinte) : v.manque ? VR.chipc("warn", t.veilleAttente) :
+      bouge ? VR.chipc("warn", t.veilleBouge) : v.etat === "stable" ? VR.chipc("ok", t.veilleStable) : VR.chipc("mut", t.veillePeu);
+    var h = '<div style="display:flex;margin-bottom:10px">' + puce + "</div>";
+    if (v.allumee && v.manque) h += p(t.veilleManque[v.manque] || v.manque, "color:var(--ink)");
+    else if (v.allumee) {
+      if (bouge) h += p(t.veilleVerifier, "color:var(--warnt)");
+      if (x) {
+        h += p(t.veilleDernier(jourTexte(lg, x.jour)) + " " + (!x.retenu ? (x.pride === "disagreed" ? t.veillePride : t.veilleNon) :
+          x.plat_m == null ? "" : t.veilleEcart(VR.num(x.plat_m * 100, lg, 1), VR.num(x.haut_m * 100, lg, 1))), "color:var(--ink)");
+      } else h += p(t.veilleRien, "color:var(--ink)");
+      if (v.extraits) h += p(t.veilleAttend(v.extraits), "color:var(--mut);font-size:13px");
     }
-    return h + "</div>";
+    if (d.gere) h += VR.swRow(t.veilleAllumer, "", VR.sw(v.allumee, t.veilleAllumer, ' data-calc="veille"'));
+    var relie = d.hub && d.envoi;
+    h += p(t.veilleDit + " " + (relie && !d.envoi.hub_ancien ? t.veilleHub : d.hub ? t.veilleJamais : t.veilleSansHub), "color:var(--mut);font-size:13px");
+    if (relie && d.envoi.hub_ancien) h += p(t.veilleVieuxHub, "color:var(--mut);font-size:13px");
+    h += '<details data-calc="savoir"' + (savoir ? " open" : "") + '><summary style="cursor:pointer;font-size:13.5px;text-decoration:underline">' +
+      esc(t.savoir) + "</summary>" + (relie || !d.hub ? p(t.veilleJamais, "color:var(--mut);font-size:13px;margin-top:10px") : "") +
+      p(t.veillePas, "color:var(--mut);font-size:13px;margin-top:10px") + p(t.veilleNet, "color:var(--mut);font-size:13px") +
+      (d.gere && v.allumee ? VR.swRow(t.veilleRapide, t.veilleRapideTexte, VR.sw(v.rapide, t.veilleRapide, ' data-calc="rapide"')) : "") + "</details>";
+    return VR.panelHead("pin", t.veille) + h;
   }
 
   function dessiner(noeud, o, chaine) {
     var lg = o.langue(), t = T[lg];
-    var contenu = etat ? corps(lg, etat, chaine) + pride(lg, etat) + surveillance(lg, etat) : p(t.chargement);
+    var contenu = etat ? corps(lg, etat, chaine) + pride(lg, etat) : p(t.chargement);
     noeud.innerHTML = VR.inks(VR.panelHead("pin", t.titre) + contenu +
       (message ? '<p role="alert" style="margin:12px 0 0;color:var(--errt);font-size:14px">' + esc(message[lg]) + "</p>" : ""));
+    var carte = noeud.parentNode.querySelector("[data-surveillance]");
+    if (carte) {
+      var s = etat ? surveillance(lg, etat) : "";
+      carte.innerHTML = VR.inks(s);
+      carte.hidden = !s;
+    }
     brancher(noeud, o, chaine);
   }
 
@@ -359,7 +393,13 @@ var VigieCalcul = (function () {
   }
 
   function brancher(noeud, o, chaine) {
-    var un = function (cle) { return noeud.querySelector('[data-calc="' + cle + '"]'); };
+    var carte = noeud.parentNode.querySelector("[data-surveillance]");
+    var un = function (cle) {
+      var q = '[data-calc="' + cle + '"]';
+      return noeud.querySelector(q) || (carte && carte.querySelector(q));
+    };
+    var sa = un("savoir");
+    if (sa) sa.addEventListener("toggle", function () { savoir = sa.open; });
     var clic = function (cle, fn) { var b = un(cle); if (b) b.addEventListener("click", function () { if (b.getAttribute("aria-disabled") !== "true") fn(); }); };
     var c = un("affiner");
     if (c) c.addEventListener("change", function () { coche = c.checked; });
@@ -393,7 +433,9 @@ var VigieCalcul = (function () {
 
   return {
     // Carte vide, remplie après le rendu de la page.
-    carte: function () { return VR.card("c12", "", ' id="calcul" data-calcul tabindex="-1"'); },
+    carte: function () {
+      return VR.card("c12", "", ' id="calcul" data-calcul tabindex="-1"') + VR.card("c12", "", ' id="surveillance" data-surveillance tabindex="-1" hidden');
+    },
     monter: function (main, o, chaine) {
       var noeud = main.querySelector("[data-calcul]");
       if (!noeud) { clearTimeout(minuterie); return; }
