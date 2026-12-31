@@ -74,24 +74,21 @@
     fr: {
       enService: "En service", aSurveiller: "À surveiller", arretee: "Diffusion arrêtée",
       enDirect: function (h) { return "en direct · relevé à " + h; },
-      h1ok: "La station diffuse.",
-      h1warn: function (n) { return n > 1 ? "La station diffuse, " + n + " points à surveiller." : "La station diffuse, un point à surveiller."; },
+      h1ok: "La station est en service.",
+      h1warn: function (n) { return n > 1 ? "La station est en service, " + n + " points à surveiller." : "La station est en service, un point à surveiller."; },
       h1err: "La station ne diffuse plus.",
-      h1saut: "La station diffuse, mais une antenne a bougé.", aVerifier: "À vérifier",
+      h1saut: "Une antenne a bougé.", aVerifier: "À vérifier",
       ecartMes: function (h, v) { return h + " mm à plat et " + v + " mm en hauteur"; },
       ecartTexte: function (nom, e, q) { return nom + " : la position mesurée s’écarte de " + e + (q ? ", depuis " + q : "") + "."; },
       sautTexte: function (nom, e, q) { return nom + " : l’antenne a bougé d’un coup, de " + e + (q ? " (" + q + ")" : "") + ". La diffusion continue avec la position déclarée."; },
       ecartFaire: "Vérifiez la fixation de l’antenne, puis la position déclarée.",
-      subOk: function (n, duree, rovers) {
-        return (n > 1 ? "Les " + n + " récepteurs envoient leurs corrections." : "Le récepteur envoie ses corrections.") +
-          " Programme en marche depuis " + duree + ". " + roversTxt(rovers) + " en ce moment.";
+      subOk: function (n, duree) {
+        return (n > 1 ? "Les " + n + " récepteurs ont une sortie active." : "Le récepteur a une sortie active.") + " Programme en marche depuis " + duree + ".";
       },
-      subWarn: function (n, titres, rovers) {
-        if (!rovers) return (n > 1 ? "Les " + n + " récepteurs diffusent. " : "Le récepteur diffuse. ") + titres;
-        return (n > 1 ? "Les " + n + " récepteurs diffusent et les rovers reçoivent leurs corrections." : "Le récepteur diffuse et les rovers reçoivent leurs corrections.") +
-          " " + titres;
+      subWarn: function (n, titres) {
+        return (n > 1 ? "Les " + n + " récepteurs ont une sortie active. " : "Le récepteur a une sortie active. ") + titres;
       },
-      subPartiel: function (k, n) { return k + " récepteur" + (k > 1 ? "s" : "") + " sur " + n + " diffuse" + (k > 1 ? "nt" : "") + "."; },
+      subPartiel: function (k, n) { return k + " récepteur" + (k > 1 ? "s" : "") + " sur " + n + (k > 1 ? " ont" : " a") + " une sortie active."; },
       subErr: function (n, sans) {
         return sans ? "Aucune sortie de diffusion n'est réglée : les rovers ne reçoivent aucune correction de cette base."
           : "Arrêt sur " + (n > 1 ? "les " + n + " récepteurs" : "le récepteur") + ". Les rovers ne reçoivent plus aucune correction de cette base.";
@@ -99,8 +96,9 @@
       voirAlertes: function (n) { return n > 1 ? "Voir les " + n + " alertes" : "Voir l'alerte"; },
       relancer: "Relancer la liaison", diagReseau: "Diagnostic réseau", relance: "Relance demandée.",
       relanceEchec: function (e) { return "Relance refusée : " + e; },
-      kRx: "Récepteurs qui diffusent", sur: function (n) { return "sur " + n; }, auMax: function (n) { return n + " au maximum"; },
-      kRovers: "Rovers servis", enCeMoment: "en ce moment", plusAucun: "plus aucun",
+      kRx: "Récepteurs avec sortie active", sur: function (n) { return "sur " + n; }, auMax: function (n) { return n + " au maximum"; },
+      kClients: "Clients locaux", enCeMoment: "en ce moment", sansServeur: "Aucun serveur local",
+      externe: "Rovers à vérifier sur le caster extérieur.",
       kDebit: "Débit envoyé", lesRx: function (n) { return n > 1 ? "les " + n + " récepteurs" : "le récepteur"; },
       kDispo: "Disponibilité 24 h", mesurees: function (h) { return h ? "sur " + h + " mesurées" : "pas encore mesurée"; },
       bandeAria: "Diffusion sur les dernières 24 heures, par quart d'heure",
@@ -110,7 +108,7 @@
       bandeFaible: function (h) { return "Signal affaibli depuis " + h + "."; },
       bandeCoupures: function (n, h) { return n + " quart" + (n > 1 ? "s" : "") + " d'heure avec coupure, le dernier à " + h + "."; },
       recepteurs: "Récepteurs", choisir: "choisissez celui à détailler",
-      diffuse: "Diffuse", surveiller: "À surveiller", arrete: "Arrêté", sansSortie: "Sans diffusion",
+      diffuse: "Sortie active", surveiller: "À surveiller", arrete: "Arrêté", sansSortie: "Sans diffusion",
       modeleInconnu: "matériel non annoncé (1033)", sat: "sat.",
       ajouter: "Ajouter un récepteur", branches: function (n, m) { return n + " sur " + m + " branchés"; },
       detail: "Détail", recepteur: function (k, l) { return "Récepteur " + k + (l ? " · " + l : ""); },
@@ -149,10 +147,11 @@
       hubOk: function (rtt, rev) { return (rtt !== null ? "Réponse en " + rtt + " ms." : "Temps de réponse pas encore mesuré.") + (rev !== null ? " Réglages révision " + rev + "." : ""); },
       hubErr: function (e, s) { return (e ? e + "." : "Plus de réponse.") + (s !== null ? " Prochain essai dans " + s + " s." : ""); },
       caster: "Caster", sorties: "Sorties", sansDiffusion: "Aucune sortie de diffusion réglée pour ce récepteur.",
-      sortieFaits: function (mp, n) { return (mp ? "Point de montage " + mp + ". " : "") + roversTxt(n) + " en ce moment."; },
+      clients: function (n) { return n + (n > 1 ? " clients locaux connectés." : " client local connecté."); },
+      montage: function (mp) { return "Point de montage " + mp + ". "; },
       sortieErr: function (e) { return e ? e + "." : "Rien ne part."; },
-      etatsSortie: { connected: "Diffuse", listening: "Diffuse", writing: "Diffuse", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
-      rtcmEnvoyes: "Messages RTCM envoyés", rtcmPrets: "Messages RTCM prêts à partir", aucunMessage: "aucun message reçu",
+      etatsSortie: { connected: "Connecté", listening: "En écoute", writing: "Écriture en cours", connecting: "Connexion", error: "Injoignable" }, enRetard: "En retard",
+      rtcmObserves: "Messages RTCM observés sur cette chaîne", aucunMessage: "aucun message reçu",
       alertes: "Alertes", enCours: function (n) { return n + " en cours"; },
       aucuneAlerte: "Aucune alerte en cours", rienAttention: "Rien ne demande votre attention.",
       alertesInconnues: "inconnu", alertesInconnuesTitre: "Alertes inconnues",
@@ -178,7 +177,7 @@
       injoignable: "Station injoignable",
       dernierRelevé: function (h, d) { return "dernier relevé reçu à " + h + ", il y a " + d; },
       h1Muet: "Cette page ne reçoit plus rien de la station.",
-      subMuet: "La station diffuse peut-être encore : c’est le lien entre cet écran et le boîtier qui est coupé. Les valeurs plus bas sont les dernières reçues, elles ne bougent plus.",
+      subMuet: "La station est en service peut-être encore : c’est le lien entre cet écran et le boîtier qui est coupé. Les valeurs plus bas sont les dernières reçues, elles ne bougent plus.",
       reessayer: "Réessayer maintenant", essaiAuto: "Nouvel essai automatique toutes les 2 secondes.",
       queFaire: "Que faire",
       faire: ["Vérifiez que cet appareil est sur le même réseau que la station (Wi-Fi ou câble).",
@@ -192,24 +191,21 @@
     en: {
       enService: "Running", aSurveiller: "Watch", arretee: "Broadcast stopped",
       enDirect: function (h) { return "live · read at " + h; },
-      h1ok: "The station is broadcasting.",
-      h1warn: function (n) { return n > 1 ? "The station is broadcasting, " + n + " things to watch." : "The station is broadcasting, one thing to watch."; },
+      h1ok: "The station is running.",
+      h1warn: function (n) { return n > 1 ? "The station is running, " + n + " things to watch." : "The station is running, one thing to watch."; },
       h1err: "The station is no longer broadcasting.",
-      h1saut: "The station is broadcasting, but an antenna has moved.", aVerifier: "Check now",
+      h1saut: "An antenna has moved.", aVerifier: "Check now",
       ecartMes: function (h, v) { return h + " mm horizontally and " + v + " mm vertically"; },
       ecartTexte: function (nom, e, q) { return nom + ": the measured position is off by " + e + (q ? ", since " + q : "") + "."; },
       sautTexte: function (nom, e, q) { return nom + ": the antenna moved suddenly, by " + e + (q ? " (" + q + ")" : "") + ". Broadcasting continues with the declared position."; },
       ecartFaire: "Check the antenna mount, then the declared position.",
-      subOk: function (n, duree, rovers) {
-        return (n > 1 ? "All " + n + " receivers are sending corrections." : "The receiver is sending corrections.") +
-          " Program running for " + duree + ". " + roversTxtEn(rovers) + " right now.";
+      subOk: function (n, duree) {
+        return (n > 1 ? "All " + n + " receivers have an active output." : "The receiver has an active output.") + " Program running for " + duree + ".";
       },
-      subWarn: function (n, titres, rovers) {
-        if (!rovers) return (n > 1 ? "All " + n + " receivers are broadcasting. " : "The receiver is broadcasting. ") + titres;
-        return (n > 1 ? "All " + n + " receivers are broadcasting and rovers are getting their corrections." : "The receiver is broadcasting and rovers are getting their corrections.") +
-          " " + titres;
+      subWarn: function (n, titres) {
+        return (n > 1 ? "All " + n + " receivers have an active output. " : "The receiver has an active output. ") + titres;
       },
-      subPartiel: function (k, n) { return k + " of " + n + " receivers broadcasting."; },
+      subPartiel: function (k, n) { return k + " of " + n + " receivers with an active output."; },
       subErr: function (n, sans) {
         return sans ? "No broadcast output is set: rovers get no corrections from this base."
           : "Stopped on " + (n > 1 ? "all " + n + " receivers" : "the receiver") + ". Rovers no longer get any corrections from this base.";
@@ -217,8 +213,9 @@
       voirAlertes: function (n) { return n > 1 ? "See the " + n + " alerts" : "See the alert"; },
       relancer: "Restart the link", diagReseau: "Network diagnosis", relance: "Restart requested.",
       relanceEchec: function (e) { return "Restart refused: " + e; },
-      kRx: "Receivers broadcasting", sur: function (n) { return "of " + n; }, auMax: function (n) { return n + " at most"; },
-      kRovers: "Rovers served", enCeMoment: "right now", plusAucun: "none left",
+      kRx: "Receivers with active outputs", sur: function (n) { return "of " + n; }, auMax: function (n) { return n + " at most"; },
+      kClients: "Local clients", enCeMoment: "right now", sansServeur: "No local server",
+      externe: "Check the external caster for its rovers.",
       kDebit: "Data sent", lesRx: function (n) { return n > 1 ? "all " + n + " receivers" : "the receiver"; },
       kDispo: "24 h availability", mesurees: function (h) { return h ? "over " + h + " measured" : "not measured yet"; },
       bandeAria: "Broadcast over the last 24 hours, per quarter hour",
@@ -228,7 +225,7 @@
       bandeFaible: function (h) { return "Weak signal since " + h + "."; },
       bandeCoupures: function (n, h) { return n + " quarter hour" + (n > 1 ? "s" : "") + " with an outage, the last at " + h + "."; },
       recepteurs: "Receivers", choisir: "pick one to see its details",
-      diffuse: "Broadcasting", surveiller: "Watch", arrete: "Stopped", sansSortie: "Not broadcasting",
+      diffuse: "Active output", surveiller: "Watch", arrete: "Stopped", sansSortie: "Not broadcasting",
       modeleInconnu: "hardware not announced (1033)", sat: "sats",
       ajouter: "Add a receiver", branches: function (n, m) { return n + " of " + m + " connected"; },
       detail: "Details", recepteur: function (k, l) { return "Receiver " + k + (l ? " · " + l : ""); },
@@ -267,10 +264,11 @@
       hubOk: function (rtt, rev) { return (rtt !== null ? "Replies in " + rtt + " ms." : "Response time not measured yet.") + (rev !== null ? " Settings revision " + rev + "." : ""); },
       hubErr: function (e, s) { return (e ? e + "." : "No reply.") + (s !== null ? " Next attempt in " + s + " s." : ""); },
       caster: "Caster", sorties: "Outputs", sansDiffusion: "No broadcast output set for this receiver.",
-      sortieFaits: function (mp, n) { return (mp ? "Mountpoint " + mp + ". " : "") + roversTxtEn(n) + " right now."; },
+      clients: function (n) { return n + (n === 1 ? " local client connected." : " local clients connected."); },
+      montage: function (mp) { return "Mountpoint " + mp + ". "; },
       sortieErr: function (e) { return e ? e + "." : "Nothing goes out."; },
-      etatsSortie: { connected: "Broadcasting", listening: "Broadcasting", writing: "Broadcasting", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
-      rtcmEnvoyes: "RTCM messages sent", rtcmPrets: "RTCM messages ready to send", aucunMessage: "no message received",
+      etatsSortie: { connected: "Connected", listening: "Listening", writing: "Writing", connecting: "Connecting", error: "Unreachable" }, enRetard: "Late",
+      rtcmObserves: "Observed RTCM messages", aucunMessage: "no message received",
       alertes: "Alerts", enCours: function (n) { return n + " active"; },
       aucuneAlerte: "No active alerts", rienAttention: "Nothing needs your attention.",
       alertesInconnues: "unknown", alertesInconnuesTitre: "Alerts unknown",
@@ -308,9 +306,6 @@
       jours: function (n) { return n + (n > 1 ? " days" : " day"); }, hierA: "yesterday ", O: "W"
     }
   };
-  function roversTxt(n) { return n + (n > 1 ? " rovers servis" : " rover servi"); }
-  function roversTxtEn(n) { return n + (n === 1 ? " rover served" : " rovers served"); }
-
   // ---- éléments du dessin (generateur/gen.py)
   var esc = Vigie.esc;
   function a(col, pct) { return "color-mix(in srgb," + col + " " + pct + "%,transparent)"; }
@@ -428,7 +423,18 @@
     var vise = al.some(function (x) { return Array.isArray(x.chains) && x.chains.indexOf(p.id) >= 0; });
     return vise || actives < d.length ? "warn" : "ok";
   }
-  function clients(p) { return diffusions(p).reduce(function (s, o) { return s + (nb(o.clients) || 0); }, 0); }
+  function serveurLocal(o) { return o.kind === "ntrip_caster" || o.kind === "tcp_server"; }
+  function clientsLocaux(sorties) {
+    var locaux = sorties.filter(serveurLocal);
+    if (!locaux.length || locaux.some(function (o) { return nb(o.clients) === null; })) { return null; }
+    return locaux.reduce(function (s, o) { return s + o.clients; }, 0);
+  }
+  function faitsSortie(t, s) {
+    if (s.kind === "serial") { return ""; }
+    var point = s.kind === "ntrip" || s.kind === "ntrip_caster" ? s.mountpoint : "";
+    var texte = s.kind === "ntrip" ? t.externe : nb(s.clients) === null ? t.nonDispo : t.clients(s.clients);
+    return (point ? t.montage(point) : "") + texte;
+  }
 
   function duree(s, lg) {
     s = Math.max(0, Math.floor(s));
@@ -1321,7 +1327,7 @@
     if (liens.length) { html += '<div class="sorties-rtcm">' + liens.join("") + "</div>"; }
     var p = chs[choix], ss = sats(p);
     html += '\n<div class="g">' + ciel(lg, ss) + signal(lg, ss) + position(lg, p, pg) + "</div>";
-    html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss, etats[choix], p ? info(p).mountpoint : null) + "</div>";
+    html += '\n<div class="g">' + courbes(lg, p, pts, pg.j24) + liaisons(lg, d, p, ss) + "</div>";
     html += '\n<div class="g">' + alertesPanneau(lg, al, pg.journal, etat === "panne" && !neutre && !o.muet(), o.alertesConnues(d), conseil, avis.length > 1 ? AvisStation.autres(lg, d) : "", avis.length) + logiciel(lg, st, vg, pg.update, chs, info) + "</div>";
     if (o.muet()) { html = staleFin(html); }
     return inks(svgvars(html));
@@ -1403,15 +1409,15 @@
     var col = saut ? "var(--err)" : { normal: "var(--ok)", alerte: "var(--warn)", panne: "var(--err)" }[etat];
     var kind = saut ? "err" : { normal: "ok", alerte: "warn", panne: "err" }[etat];
     var mot = saut ? t.aVerifier : { normal: t.enService, alerte: t.aSurveiller, panne: t.arretee }[etat];
-    var n = chs.length, rov = chs.reduce(function (s, p) { return s + clients(p); }, 0);
+    var n = chs.length;
     var h1, sub;
     if (nDiff > 0 && nDiff < n) {
       h1 = etat === "alerte" ? t.h1warn(Math.max(al.length, 1)) : t.h1ok;
       sub = diffusionPartielle(lg, d, chs, etats, nDiff);
-    } else if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg), rov); }
+    } else if (etat === "normal") { h1 = t.h1ok; sub = t.subOk(n, duree(nb(st.uptime_s) || 0, lg)); }
     else if (etat === "alerte") {
       var titres = al.map(function (x) { return String(x.title || "") + "."; }).join(" ");
-      h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres, rov);
+      h1 = t.h1warn(Math.max(al.length, 1)); sub = t.subWarn(n, titres);
     } else { h1 = t.h1err; sub = t.subErr(n, sans); }
     var q = (st.hub_notices || []).find(function (x) { return x.kind === "quarantine"; });
     if (q) { sub = q.level === "unknown" ? (lg === "fr" ? "Diffusion par le hub inconnue." : "Hub service unknown.") :
@@ -1446,10 +1452,14 @@
     }
     var panne = etat === "panne";
     var dispo = dispo24(pts);
-    var parChaine = chs.map(function (p) { return clients(p); }).join(" + ");
+    var sorties = chs.reduce(function (l, p) { return l.concat(diffusions(p)); }, []);
+    var locaux = clientsLocaux(sorties), externe = sorties.some(function (s) { return s.kind === "ntrip"; });
+    var detail = !sorties.some(serveurLocal) ? (externe ? t.externe : t.sansServeur) :
+      locaux === null ? t.nonDispo + (externe ? ". " + t.externe : "") : externe ? t.externe :
+      chs.map(function (p) { return clientsLocaux(diffusions(p)); }).filter(function (v) { return v !== null; }).join(" + ");
     var bps = debit.premier || muettes.length ? sommeDernier(chs, pts) : debit.bps;
     var kpis = kpi(t.kRx, String(nDiff), t.sur(n), panne ? "var(--err)" : "var(--ink)", t.auMax(nb((d.vigie || {}).max_receivers) || n)) + "\n" +
-      kpi(t.kRovers, String(rov), t.enCeMoment, panne ? "var(--err)" : "var(--ink)", panne ? t.plusAucun : parChaine) + "\n" +
+      kpi(t.kClients, locaux === null ? "—" : String(locaux), locaux === null ? "" : t.enCeMoment, "var(--ink)", detail) + "\n" +
       kpi(t.kDebit, kbps(bps, lg), "kb/s", bps === 0 ? "var(--err)" : "var(--ink)", t.lesRx(n)) + "\n" +
       kpi(t.kDispo, dispo.pct === null ? "—" : nombre(dispo.pct, lg, 2), "%", "var(--ink)", t.mesurees(dispo.h));
     var b = bande(lg, pts);
@@ -1775,7 +1785,7 @@
       '<p style="margin:0;font-size:12.500px;color:var(--mut)">' + esc(sub) + "</p></div>";
   }
 
-  function liaisons(lg, d, p, ss, etatP, mp) {
+  function liaisons(lg, d, p, ss) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, host = (pg.monitor && pg.monitor.host) || null;
     var e = entreeActive(p), vit = recoit(p), sysN = {};
     ss.forEach(function (s) { if (s.used) { sysN[s.sys] = 1; } });
@@ -1828,7 +1838,7 @@
       // destination trop lente (`freshness` de /api/status, propre au C) : « en retard », pas « diffuse »
       var tard = act && s.freshness && s.freshness.late;
       n3 = node("cast", titre, s.label || "", chipc(tard ? "warn" : act ? "ok" : "err", tard ? t.enRetard : t.etatsSortie[s.state] || (act ? t.diffuse : t.arrete)),
-        act ? t.sortieFaits(s.mountpoint || mp || "", clients(p)) : t.sortieErr(s.last_error), act ? "var(--ok)" : "var(--err)", true);
+        act ? faitsSortie(t, s) : t.sortieErr(s.last_error), tard ? "var(--warn)" : act ? "var(--ok)" : "var(--err)", true);
     }
     var types = Object.keys((p && p.types) || {}).sort(function (x, y) { return Number(x) - Number(y); });
     var rtcm = types.length ? types.map(function (m) {
@@ -1837,7 +1847,7 @@
     return '<section class="p c4">' + panelHead("hub", t.liaisons, t.antenneAuxRovers) + "\n" +
       '<div style="display:flex;flex-direction:column">' + n0 + n1 + n2 + n3 + "</div>\n" +
       '<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px"><span style="font-size:12.500px;color:var(--mut)">' +
-      esc(etatP === "ok" || etatP === "warn" ? t.rtcmEnvoyes : (lg === "fr" ? "Messages reçus du récepteur" : "Messages received from the receiver")) + '</span><div style="display:flex;gap:6px;flex-wrap:wrap">' + rtcm + "</div></div></section>";
+      esc(t.rtcmObserves) + '</span><div style="display:flex;gap:6px;flex-wrap:wrap">' + rtcm + "</div></div></section>";
   }
   function hostUrl(u) { var m = /^[a-z]+:\/\/([^/]+)/i.exec(String(u || "")); return m ? m[1] : String(u || ""); }
 

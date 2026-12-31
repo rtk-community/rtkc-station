@@ -70,6 +70,9 @@ async function verifierDebits(navig, base, fautes) {
     await p.waitForFunction(n => Vigie.rendus.faits > n, avant);
   }
   await verifier('24,0 / 8,0 / 16,0', 'dernier historique au chargement');
+  const clients = p.locator('main .kpi').nth(1);
+  eq(await clients.innerText(), '—', 'caster distant seul, nombre de clients inconnu ici');
+  ok((await p.locator('main').innerText()).includes('caster extérieur'), 'la portée du compteur est expliquée');
   a.bytes_sent += 5000;
   await lire();
   await verifier('12,0 / 8,0 / 4,0', 'deux relevés distincts');
@@ -102,6 +105,29 @@ async function verifierDebits(navig, base, fautes) {
   statut.uptime_s = 0;
   await lire();
   await verifier('— / — / —', 'redémarrage de la Station');
+  const local = { kind: 'ntrip_caster', state: 'listening', label: 'local', clients: 0 };
+  pipelines[0].outputs.push(local);
+  await lire();
+  eq(await clients.innerText(), '0', 'un serveur local sans client permet de mesurer zéro');
+  local.clients = 3;
+  pipelines[1].outputs.push({ kind: 'tcp_server', state: 'listening', clients: 2, label: 'TCP' });
+  await lire();
+  eq(await clients.innerText(), '5', 'clients locaux NTRIP et TCP');
+  const liaison = p.locator('main section.p.c4').nth(1);
+  ok((await liaison.innerText()).includes('caster extérieur'), 'la première sortie est distante, son compteur reste inconnu');
+  ok(!(await liaison.innerText()).includes('5 clients'), 'le total local n’est pas attribué à cette sortie');
+  delete local.clients;
+  await lire();
+  eq(await clients.innerText(), '—', 'un compteur local manquant rend le total inconnu');
+  const entete = p.locator('main section.p').first();
+  ok((await entete.innerText()).includes('non disponible') && (await entete.innerText()).includes('caster extérieur'), 'portée et mesure absente');
+  pipelines[1].mountpoint = 'PREMIER';
+  c.state = 'retry';
+  pipelines[1].outputs[1] = { kind: 'ntrip_caster', state: 'listening', label: 'local/SECOND', clients: 0, bytes_sent: 0 };
+  await lire();
+  const texte = await liaison.innerText();
+  ok(texte.includes('local/SECOND') && !texte.includes('PREMIER'), 'aucun montage hérité de la première sortie');
+  ok(!/La station diffuse|récepteurs diffusent/.test(await entete.innerText()), 'une écoute ne prouve pas une transmission');
   await p.close();
 }
 
@@ -151,24 +177,24 @@ async function verifierDebits(navig, base, fautes) {
     ok(position.pipelines.length === chs.length && position.pipelines.every((p) => p.declared === false), 'Station d\'essai : aucune position déclarée (/api/position)');
     eq(await titreBandeau(), 'Position à régler', 'bandeau : position non déclarée signalée');
     eq(await bandeau.locator('a.repere-lien[href$="#position"]').first().getAttribute('href'), 'reglages.html#position', 'bandeau : lien vers le réglage de la position');
-    // Même Station, positions déclarées (seule réponse remplacée) : le bandeau dit que la Station diffuse.
+    // Même Station, positions déclarées (seule réponse remplacée) : le bandeau dit que la Station est en service.
     // (Les agents de la machine d'essai peuvent signaler l'horloge ou la charge : « À surveiller ».)
     const declarees = (r) => r.fulfill({ json: { ...position, pipelines: position.pipelines.map((p) => ({ ...p, declared: true })) } });
     await pr.route('**/api/position', declarees);
     await pr.reload();
     await fr.locator('main h1').waitFor();
     const h1 = await titreBandeau();
-    ok(ag0.diagnoses.length ? h1.startsWith('La station diffuse, ') : h1 === 'La station diffuse.', 'bandeau : la station diffuse (« ' + h1 + ' »)');
+    ok(ag0.diagnoses.length ? h1.startsWith('La station est en service, ') : h1 === 'La station est en service.', 'bandeau : la station est en service (« ' + h1 + ' »)');
     await pr.unroute('**/api/position', declarees);
     await pr.reload();
     await fr.locator('main h1').waitFor();
     eq(await titreBandeau(), 'Position à régler', 'bandeau : vraie réponse de la Station de nouveau lue');
     const kpis = fr.locator('main section.p').first().locator('.kpi');
-    eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs qui diffusent');
+    eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs avec sortie active');
     const sousKpi = await fr.locator('main section.p').first().locator('.c5 > div').nth(0).innerText();
     ok(sousKpi.includes('sur ' + chs.length) && sousKpi.includes('4 au maximum'), 'bandeau : « sur N », 4 au maximum');
-    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((z, o) => z + o.clients, 0), 0);
-    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : rovers servis (clients des sorties)');
+    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind === 'ntrip_caster' || o.kind === 'tcp_server').reduce((z, o) => z + o.clients, 0), 0);
+    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : clients des serveurs locaux');
     eq(await fr.locator('main [role=img][aria-label*="quart d\'heure"] > div').count(), 96, 'bandeau : 96 quarts d\'heure');
 
     // Cartes des récepteurs.
@@ -178,7 +204,7 @@ async function verifierDebits(navig, base, fautes) {
       const t = await cartes.nth(k).innerText();
       const id = vg.pipelines[k];
       ok(t.includes(id.label || id.id) && t.includes(id.mountpoint || id.id), `récepteur ${k + 1} : nom et point de montage (${id.label || id.id})`);
-      ok(t.includes('Diffuse') || t.includes('À surveiller'), `récepteur ${k + 1} : diffuse`);
+      ok(t.includes('Sortie active') || t.includes('À surveiller'), `récepteur ${k + 1} : sortie active`);
       const vus = chs[k].sky.length, util = chs[k].sky.filter((s) => Object.keys(s.cnr || {}).length).length;
       ok(t.includes(util + '/' + vus), `récepteur ${k + 1} : satellites ${util}/${vus} (ciel de /api/status)`);
     }
@@ -333,7 +359,7 @@ async function verifierDebits(navig, base, fautes) {
       await fm.locator('[data-act=en]').first().click();
       const em = pm.locator('[data-lang="en"]');
       await pm.waitForFunction(() => /Latitude/.test((document.querySelector('[data-lang="en"] main section.p.c3') || {}).innerText || ''), null, { timeout: 20000 });
-      ok((await em.locator('main h1').first().innerText()).trim().startsWith('The station is broadcasting'), 'anglais : bandeau, position déclarée');
+      ok((await em.locator('main h1').first().innerText()).trim().startsWith('The station is running'), 'anglais : bandeau, position déclarée');
       const te = await em.locator('main section.p.c3').innerText();
       ok((te.match(/hidden \(sign in\)/g) || []).length === 3 && !/unknown/.test(te), 'position masquée : anglais « hidden (sign in) »');
       // Choix de langue gardé par le navigateur : remis en français.
