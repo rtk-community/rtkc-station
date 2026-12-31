@@ -137,6 +137,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-enregistrement-muet
 	$(MAKE) -s BUILD=$(SCBUILD) essai-place
 	$(MAKE) -s BUILD=$(SCBUILD) essai-connexion-pleine
+	$(MAKE) -s BUILD=$(SCBUILD) essai-superviseur
 	$(MAKE) -s BUILD=$(SCBUILD) essai-reserve
 	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
 	$(MAKE) -s BUILD=$(SCBUILD) test-delais-station
@@ -147,6 +148,17 @@ essai-position-base: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/position_base.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
+
+SCGUARD := station-chaines/superviseur
+.PHONY: essai-superviseur fuzz-superviseur
+essai-superviseur: $(SCGUARD)/veille.c $(SCGUARD)/essai.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $(BUILD)/essai-superviseur
+	$(BUILD)/essai-superviseur
+
+fuzz-superviseur:
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(SCGUARD)/veille.c $(SCGUARD)/fuzz.c -o $(BUILD)/fz-superviseur
+	$(BUILD)/fz-superviseur -runs=200000 -max_len=4096 -print_final_stats=1
 
 # Âge des corrections sur la sortie série (propre au C). Jouée par la CI avec test-station-chaines,
 # et sous ASan avec asan-station-chaines.
@@ -228,7 +240,7 @@ normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-
 	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc station-chaines; \
 	  $(SCBUILD)/normes-$$cc/test_station_chaines -q $(SCCORPUS); \
 	  $(SCBANC) $(CURDIR)/$(SCBUILD)/normes-$$cc/rtkc-station; \
-	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc essai-temoin-rtk essai-endurance; \
+	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc essai-temoin-rtk essai-endurance essai-superviseur; \
 	done
 
 asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
@@ -309,6 +321,7 @@ fuzz-station-chaines: $(SRVIGIE_C)
 	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
 	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SCBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
 	done
+	$(MAKE) -s CC=clang BUILD=$(SCBUILD)/fuzz fuzz-superviseur
 	@set -e; for c in $(SCFUZZ_SEULS); do \
 	  clang $(FUZZ_FLAGS) station-chaines/fuzz/fz_$$c.c $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
 	  mkdir -p $(SCBUILD)/fuzz/corpus-$$c; \
