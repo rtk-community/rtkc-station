@@ -5,6 +5,8 @@
 
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.
+- À l’import d’un fichier de position RTKLIB, des mesures proches de part et d’autre du méridien de 180° donnent maintenant une position près de ce méridien. La moyenne pouvait auparavant placer la base près de Greenwich. La Station refuse une série trop dispersée pour en déduire une longitude sans ambiguïté.
+
 - Un message de l’opérateur du hub part maintenant aussi par les alertes choisies (courriel, ntfy, etc.), et la page donne la date des événements du hub. La Station respecte le « Niveau envoyé » que vous avez réglé : un message d’information, le cas ordinaire au hub, s’affiche toujours sur la page, mais ne part que si vous avez choisi « Tout ».
 - Après une coupure, la Station indique quelle liaison est interrompue et conseille de vérifier le réseau et le serveur. Elle distingue cette coupure de la première connexion.
 - Un message moins grave ne remplace plus un message plus grave qui attend d’être envoyé.
