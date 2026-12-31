@@ -144,7 +144,7 @@ asan-station-position:
 	$(STRUN) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_suivi
 	$(MAKE) -s BUILD=$(SPBUILD)/asan OPT="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
 		LDFLAGS="-fsanitize=address,undefined" $(SPBUILD)/asan/rtkc-station
-	export $(STRUN); $(call SPSERVICE,$(SPBUILD)/asan); $(call SPENVOI,$(SPBUILD)/asan)
+	export $(STRUN); $(call SPSERVICE,$(SPBUILD)/asan) && $(call SPENVOI,$(SPBUILD)/asan)
 	$(STRUN) $(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/asan/test_station_produits
 
 valgrind-station-position:

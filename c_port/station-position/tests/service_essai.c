@@ -116,6 +116,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(mot, "ouvrir")) {
             s = st_svc_new(b, argv[1], &env);
         } else if (!strcmp(mot, "veille_ouvrir")) {
+            st_veille_free(veille); /* rouverte : la relance de la Station */
             const st_veille_env ve = {.chaine = veillee, .manuel_occupe = jamais, .calculee = calculee, .seuils = &g_seuils, .ctx = &e};
             ge_ds d = {0};
             st_ds_printf(&d, "%s-veille", argv[1]);
