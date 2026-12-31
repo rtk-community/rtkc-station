@@ -584,3 +584,11 @@ publiée : en cas d'échec, installer depuis le paquet téléchargé (`--binary`
 
 Les notes qui suivent la migration d'une installation particulière décrivent un réseau, pas le
 logiciel : elles restent dans le dépôt du hub, dossier `docs/station/`.
+
+## Page Disponibilité : comptage des coupures
+
+Le tableau « Coupures mesurées par récepteur » compte par jour UTC. Les interruptions entre deux
+périodes de mesure d’un même jour sont comprises. Une coupure qui se prolonge après minuit UTC peut
+compter sur les deux jours ; quand les deux parties sont gardées, la liste les réunit. La coupure en
+cours n’est ajoutée qu’à sa fin. Les journaux écrits par une version ancienne peuvent compter moins
+de coupures qu’il n’y en a eu.
