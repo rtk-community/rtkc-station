@@ -67,6 +67,13 @@ static bool existe(const char *nom)
 }
 
 /* Calcule dans un fils ; rend le code de sortie, et dans `ligne` ce que la commande écrirait. */
+/* Un fichier de résultat : un dossier de ce nom, posé par un essai, n'en est pas un. */
+static bool resultat_ecrit(void)
+{
+    struct stat s;
+    return stat(ch("resultat.json"), &s) == 0 && S_ISREG(s.st_mode);
+}
+
 static int executer(uint64_t memoire, char ligne[200])
 {
     int t[2];
@@ -93,7 +100,7 @@ static int executer(uint64_t memoire, char ligne[200])
     }
     const int code = p > 0 && WIFEXITED(s) ? WEXITSTATUS(s) : -1;
     /* Rien ne reste du travail ; un résultat si, et seulement si, un verdict est rendu. */
-    VERIFIE(!existe("prepare") && existe("resultat.json") == (code == 0));
+    VERIFIE(!existe("prepare") && resultat_ecrit() == (code == 0));
     /* Une ligne, un mot de la liste fermée, ni chemin ni nombre. */
     char mot[64];
     if (code == 0)
