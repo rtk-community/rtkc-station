@@ -546,7 +546,12 @@ int ge_write_rinex_nav_dated(const ge_nav_store *nav, ge_rinex_version version, 
                 row4(&d, toe_s, kk->cic, kk->omega0, kk->cis);
                 row4(&d, kk->i0, kk->crc, kk->omega, kk->omega_dot);
                 row4(&d, kk->idot, l6b, week, l6d);
-                row4(&d, l7a, (double)kk->health, l7c, l7d);
+                /* RINEX 3.04/3.05 A8 et 4.02 : E1B, E5a, E5b en groupes de trois bits. */
+                uint32_t health = kk->health;
+                if (sat.sys == GC_GALILEO && !kk->health_rinex)
+                    health = kk->source == GE_SRC_GAL_FNAV ? (health & 7u) << 3
+                                                           : (health & 7u) | ((health & 56u) << 3);
+                row4(&d, l7a, (double)health, l7c, l7d);
                 row4(&d, toc_tow, l8b, 0.0, 0.0);
             } else {
                 const ge_glo_eph *g = &e->g;
@@ -556,13 +561,26 @@ int ge_write_rinex_nav_dated(const ge_nav_store *nav, ge_rinex_version version, 
                 civil_line(&d, c);
                 fortran_d(&d, -g->taun);
                 fortran_d(&d, g->gamn);
-                fortran_d(&d, ge_epoch_to_glonass_tod(g->toe, nullptr));
+                /* La semaine UTC commence le dimanche. Le message peut précéder
+                 * l'époque orbitale, y compris au changement de jour. */
+                ge_epoch trame = g->tk_slot ? ge_epoch_from_glonass_tod(30.0 * (g->tk_slot - 1), g->toe, nullptr)
+                                            : g->toe;
+                double utc = ge_epoch_to_unix_utc(trame, nullptr) - (double)GE_GPS_EPOCH_UNIX;
+                fortran_d(&d, utc - 604800.0 * floor(utc / 604800.0));
                 ge_ds_ch(&d, '\n');
                 double health = g->healthy ? 0.0 : 1.0;
                 row4(&d, g->pos[0] / 1e3, g->vel[0] / 1e3, g->acc[0] / 1e3, health);
                 row4(&d, g->pos[1] / 1e3, g->vel[1] / 1e3, g->acc[1] / 1e3, (double)g->channel);
                 row4(&d, g->pos[2] / 1e3, g->vel[2] / 1e3, g->acc[2] / 1e3, (double)g->age_days);
-                if (version == GE_RINEX_V402) row4(&d, 0.0, 0.0, 0.0, 0.0);
+                if (version == GE_RINEX_V305) {
+                    /* A10 : drapeaux inconnus laissés blancs, indice FT inconnu = 15. */
+                    ge_ds_rep(&d, ' ', 23);
+                    fortran_d(&d, g->dtaun);
+                    fortran_d(&d, 15.0);
+                    ge_ds_rep(&d, ' ', 19);
+                    ge_ds_ch(&d, '\n');
+                } else if (version == GE_RINEX_V402)
+                    row4(&d, 0.0, 0.0, 0.0, 0.0);
             }
         }
         free(ephs);

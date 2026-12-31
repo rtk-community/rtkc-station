@@ -115,12 +115,28 @@ class Licences(unittest.TestCase):
         with tarfile.open(self.archive()) as a:
             noms = {n.split("/", 1)[1] for n in a.getnames() if "/licences/" in n}
         self.assertEqual({x[1] for x in self.lignes},
-                         {"musl", "libevent", "OpenSSL", "zlib", "libgcc", "Decipede", "RTKLIB", "serde_json", "toml-rs",
+                         {"musl", "libevent", "OpenSSL", "zlib", "Jansson", "libgcc", "Decipede", "RTKLIB", "serde_json", "toml-rs",
                           "rust-url", "chrono", "lettre", "email-encoding", "email_address", "tables Unicode",
                           "nalgebra", "matrixmultiply"})
         self.assertEqual(noms, {f"licences/{x[0]}" for x in self.lignes} | {"licences/versions.tsv"})
         p = self.controle()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+    def test_jansson(self):
+        """Jansson, lié avec les sources du levé : posé, écrit dans CONSTRUCTION, avec ses deux licences."""
+        self.ecrire_programme(APROPOS.replace('[["', '[["Jansson","2","MIT"],["', 1))
+        p = self.construire()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.controle()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        construction = (self.t / "flux" / self.nom / "CONSTRUCTION").read_text(encoding="utf-8")
+        self.assertRegex(construction, r"(?m)^  jansson-static-[0-9.]+-r[0-9]+$")
+        script = (DEPOT / "c_port/station-paquet/construire.sh").read_text(encoding="utf-8")
+        poses = re.search(r'(?m)^PAQUETS="(.*)"$', script).group(1).split()
+        self.assertLessEqual({x[2] for x in self.lignes if x[2] != "-"} | {"jansson-dev"}, set(poses))
+        texte = (self.textes / "jansson.txt").read_text(encoding="utf-8")
+        for droits in ("Copyright (c) 2009-2024 Petri Lehtinen", "1991, 2000, 2001 by Lucent Technologies"):
+            self.assertIn(droits, texte)
 
     def test_flux_refuse_un_paquet_incomplet(self):
         self.assertEqual(self.construire().returncode, 0)
@@ -153,7 +169,7 @@ class Licences(unittest.TestCase):
             (self.racine / ".paquets").write_text("", encoding="utf-8")
 
         def nouvelle():
-            self.ecrire_programme(APROPOS.replace('[["', '[["Jansson","2.14","MIT"],["', 1))
+            self.ecrire_programme(APROPOS.replace('[["', '[["Autre","1.0","MIT"],["', 1))
 
         def sans_paquet():
             # « Decipede » n'est pas une bibliothèque : son texte n'en couvre aucune.
@@ -169,7 +185,7 @@ class Licences(unittest.TestCase):
                                         (absent, "openssl.txt absent", False),
                                         (version, "en version 3.9.9", False),
                                         (introuvable, "introuvable", False),
-                                        (nouvelle, "Jansson : bibliothèque liée sans texte", True),
+                                        (nouvelle, "Autre : bibliothèque liée sans texte", True),
                                         (sans_paquet, "Decipede : bibliothèque liée sans texte", True)):
             with self.subTest(quoi.__name__):
                 self.doCleanups()

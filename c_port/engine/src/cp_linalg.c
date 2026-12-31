@@ -203,6 +203,28 @@ double cp_dot_static(const double *x, const double *y, size_t n)
     return cp_dot(x, 1, y, 1, n);
 }
 
+/* Seule la chaîne ci-dessous peut émettre une instruction absente du processeur
+ * de base. Le reste du binaire doit rester utilisable sur ARMv7 sans VFPv4. */
+#if defined(__arm__) && defined(__linux__)
+#include <sys/auxv.h>
+double cp_fma_arm(const double *x, size_t pas, const double *y, size_t n);
+#define chaine_fma cp_fma_arm
+#define CP_FMA_ARM
+static bool fma_disponible(void) { return (getauxval(AT_HWCAP) & (1UL << 16)) != 0; }
+#elif defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define CP_FMA __attribute__((target("fma"), noinline))
+static bool fma_disponible(void) { return __builtin_cpu_supports("fma") != 0; }
+#endif
+
+#ifdef CP_FMA
+CP_FMA static double chaine_fma(const double *x, size_t pas, const double *y, size_t n)
+{
+    double s = 0.0;
+    for (size_t i = 0; i < n; ++i) s = __builtin_fma(x[i * pas], y[i], s);
+    return s;
+}
+#endif
+
 /* Bloc KC du noyau dgemm de matrixmultiply. */
 #define CP_GEMM_KC 256
 
@@ -215,6 +237,9 @@ int cp_mat_mul(cp_mat *out, const cp_mat *a, const cp_mat *b)
     int rc = mk(&t, m, n);
     if (rc) return rc;
     if (m > 5 && n > 5 && k > 5) {
+#if defined(CP_FMA) || defined(CP_FMA_ARM)
+        const bool materiel = fma_disponible();
+#endif
         /* matrixmultiply::dgemm (noyaux FMA : AVX2+FMA, AVX-512, NEON) : par élément, une
          * chaîne s = fma(a, b, s) depuis +0 sur chaque bloc de KC termes, les blocs s'ajoutant
          * à C (β = 1 après le premier). */
@@ -224,7 +249,12 @@ int cp_mat_mul(cp_mat *out, const cp_mat *a, const cp_mat *b)
                 for (size_t l0 = 0; l0 < k; l0 += CP_GEMM_KC) {
                     size_t l1 = l0 + CP_GEMM_KC < k ? l0 + CP_GEMM_KC : k;
                     double s = 0.0;
-                    for (size_t l = l0; l < l1; l++) s = fma(CP_AT(a, i, l), CP_AT(b, l, j), s);
+#if defined(CP_FMA) || defined(CP_FMA_ARM)
+                    if (materiel)
+                        s = chaine_fma(&CP_AT(a, i, l0), m, &CP_AT(b, l0, j), l1 - l0);
+                    else
+#endif
+                        for (size_t l = l0; l < l1; l++) s = fma(CP_AT(a, i, l), CP_AT(b, l, j), s);
                     c = l0 == 0 ? s : c + s;
                 }
                 CP_AT(&t, i, j) = c;

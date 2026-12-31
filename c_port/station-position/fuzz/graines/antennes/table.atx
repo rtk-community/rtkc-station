@@ -1,0 +1,70 @@
+     1.4            M                                       ANTEX VERSION / SYST
+                                                            END OF HEADER
+                                                            START OF ANTENNA
+BLOCK IIF           G01                                     TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  10.0   5.0                                        ZEN1 / ZEN2 / DZEN
+  2020     1     1     0     0    0.0000000                 VALID FROM
+   G01                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GALILEO-2           E02                                     TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  10.0   5.0                                        ZEN1 / ZEN2 / DZEN
+  2020     1     1     0     0    0.0000000                 VALID FROM
+   E01                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   E01                                                      END OF FREQUENCY
+   E05                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   E05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+GLONASS-M           R03                                     TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  10.0   5.0                                        ZEN1 / ZEN2 / DZEN
+  2020     1     1     0     0    0.0000000                 VALID FROM
+   R01                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   R01                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+ESSAI900.00     NONE                                        TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  10.0   5.0                                        ZEN1 / ZEN2 / DZEN
+   G01                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G02                                                      END OF FREQUENCY
+                                                            END OF ANTENNA
+                                                            START OF ANTENNA
+ESSAI900.00     DOME                                        TYPE / SERIAL NO
+     0.0                                                    DAZI
+     0.0  10.0   5.0                                        ZEN1 / ZEN2 / DZEN
+   G01                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G01                                                      END OF FREQUENCY
+   G02                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G02                                                      END OF FREQUENCY
+   G05                                                      START OF FREQUENCY
+      1.25     -0.50     90.00                              NORTH / EAST / UP
+   NOAZI    0.00   -0.25   -1.00
+   G05                                                      END OF FREQUENCY
+                                                            END OF ANTENNA

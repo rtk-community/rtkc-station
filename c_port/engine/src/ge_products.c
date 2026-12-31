@@ -621,6 +621,7 @@ int ge_parse_rinex_nav(const char *text, size_t n, ge_nav_store *nav, size_t *n_
             k->tgd[1] = tgd[1];
             k->ura_index = ura;
             k->health = health;
+            k->health_rinex = sat.sys == GC_GALILEO;
             k->healthy = health == 0;
         }
         bool ok;
@@ -1455,6 +1456,23 @@ static bool pp_clock(const ge_precise_provider *pp, gc_sat sat, ge_epoch t, doub
 
 static uint32_t letter(gc_constellation s) { return (uint32_t)(unsigned char)gc_sys_letter(s); }
 
+/* Même choix de fréquence que `pp_sat_pco` et `pp_sat_pco_delta` : une variation ne va qu'avec son
+ * décalage. L'appliquer à une bande et pas à l'autre serait amplifié par l'élimination de l'ionosphère. */
+int ge_antex_satellite_variation(const ge_antex *atx, gc_sat sat, uint8_t band, ge_epoch t, const double sat_pos[3],
+                                 const double rcv_pos[3], double *out)
+{
+    if (!sat_pos || !rcv_pos || !out) return GC_ERR_NULL;
+    const ge_antenna_model *a = ge_antex_satellite(atx, sat, t);
+    if (!a || !a->n_pco) return GC_NONE;
+    const ge_ant_pco *own = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), band});
+    const ge_ant_pco *ref = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), 1});
+    ge_ant_key key = own && ref ? own->key : ref ? ref->key : a->pco[0].key;
+    double sun[3];
+    ge_sun_moon_ecef(t, sun, nullptr);
+    *out = ge_antenna_satellite_variation(a, key, sat_pos, rcv_pos, sun);
+    return GC_OK;
+}
+
 static bool pp_sat_pco(const ge_precise_provider *pp, gc_sat sat, uint8_t band, const double com[3], ge_epoch t_tx,
                        double pco[3], double ex[3], double ey[3], double ez[3])
 {
@@ -1491,6 +1509,13 @@ static int pp_sat_pco_delta(const void *ctx, gc_sat sat, uint8_t band, ge_epoch 
     ge_satellite_axes(com, sun, ex, ey, ez);
     for (int k = 0; k < 3; k++) out[k] = d[0] * ex[k] + d[1] * ey[k] + d[2] * ez[k];
     return GC_OK;
+}
+
+static int pp_sat_pcv(const void *ctx, gc_sat sat, uint8_t band, ge_epoch t_tx, const double sat_pos[3],
+                      const double rcv_pos[3], double *out)
+{
+    const ge_precise_provider *pp = ctx;
+    return ge_antex_satellite_variation(pp->antex, sat, band, t_tx, sat_pos, rcv_pos, out);
 }
 
 static int pp_sat_state(const void *ctx, gc_sat sat, ge_epoch t_tx, ge_sat_state *out)
@@ -1550,7 +1575,7 @@ static int pp_glo_channel(const void *ctx, gc_sat sat, int8_t *out)
 }
 
 static const ge_sat_provider_vt PRECISE_VT = {pp_sat_state,     pp_code_bias,   pp_phase_bias,
-                                              pp_sat_pco_delta, pp_glo_channel, "pr\xc3\xa9" "cis (SP3/CLK)"};
+                                              pp_sat_pco_delta, pp_sat_pcv, pp_glo_channel, "pr\xc3\xa9" "cis (SP3/CLK)"};
 
 ge_sat_provider ge_precise_provider_as(const ge_precise_provider *pp)
 {

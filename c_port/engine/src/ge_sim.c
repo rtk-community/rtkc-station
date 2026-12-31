@@ -599,7 +599,7 @@ static int tp_glo(const void *ctx, gc_sat sat, int8_t *out)
 {
     return ge_nav_store_glo_channel(&((const ge_sim_world *)ctx)->nav, sat, out);
 }
-static const ge_sat_provider_vt TRUTH_VT = {tp_state, tp_code, tp_phase, nullptr, tp_glo, "v\xc3\xa9rit\xc3\xa9"};
+static const ge_sat_provider_vt TRUTH_VT = {tp_state, tp_code, tp_phase, nullptr, nullptr, tp_glo, "v\xc3\xa9rit\xc3\xa9"};
 
 ge_sat_provider ge_sim_provider(const ge_sim_world *w)
 {

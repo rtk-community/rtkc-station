@@ -41,7 +41,7 @@ EHDRS   := $(HDRS) $(wildcard include/gnss_engine/*.h include/ge_test/*.h engine
 .PHONY: all test normes asan valgrind fuzz clean
 
 all: station station-reseau station-rinex station-chaines station-diag station-miseenroute \
-     station-appairage station-cli station-majour station-antennes station-osnma
+     station-appairage station-cli station-majour station-antennes station-osnma station-position
 
 $(BUILD)/obj/%.o: src/%.c $(HDRS)
 	@mkdir -p $(dir $@)
@@ -51,6 +51,11 @@ $(BUILD)/obj/%.o: src/%.c $(HDRS)
 $(BUILD)/tobj/%.o: tests/%.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+# Isoler VFPv4 dans un seul objet. Le reste du programme fonctionne aussi sur Cortex-A9.
+$(BUILD)/eobj/cp_fma_arm.o: engine/src/cp_fma_arm.c $(EHDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(if $(filter arm%,$(shell $(CC) $(CFLAGS) -dumpmachine)),-mfpu=vfpv4-d16) -c $< -o $@
 
 $(BUILD)/eobj/%.o: engine/src/%.c $(EHDRS)
 	@mkdir -p $(dir $@)
@@ -98,5 +103,6 @@ include station-cli/cli.mk
 include station-majour/majour.mk
 include station-antennes/antennes.mk
 include station-osnma/osnma.mk
+include station-position/position.mk
 
 include $(sort $(wildcard station/controle/*.mk))

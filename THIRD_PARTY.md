@@ -15,7 +15,7 @@ pas ici : ils ont leur fiche dans [`tiers/`](tiers/LISEZMOI.md).
 Le paquet (`c_port/station-paquet/construire.sh`) lie ces bibliothèques **en statique** : elles
 sont donc **dans** les programmes `rtkc-station` et `rtkc-station-master` livrés. Elles
 viennent des paquets `musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static
-zlib-dev zlib-static linux-headers` d'**Alpine 3.22** (dépôt `main`),
+zlib-dev zlib-static jansson-dev jansson-static linux-headers` d'**Alpine 3.22** (dépôt `main`),
 posés par `apk` dans une image `alpine:3.22` épinglée par son empreinte
 (`sha256:49340b34…e898f`).
 
@@ -25,6 +25,7 @@ posés par `apk` dans une image `alpine:3.22` épinglée par son empreinte
 | libevent | https://libevent.org, paquets Alpine `libevent-dev`, `libevent-static` | 2.1.13 | BSD-3-Clause | `licences/libevent.txt` |
 | OpenSSL | https://openssl.org, paquets Alpine `openssl-dev`, `openssl-libs-static` | 3.5.10 | Apache-2.0 | `licences/openssl.txt` (OpenSSL 3.5.10 n'a pas de fichier `NOTICE`) |
 | zlib | https://zlib.net, paquets Alpine `zlib-dev`, `zlib-static` | 1.4 | Zlib | `licences/zlib.txt` |
+| Jansson (calcul de position, sources communes avec le hub) | https://github.com/akheron/jansson, paquets Alpine `jansson-dev`, `jansson-static` | 2.14.1 | MIT ; licence de Lucent Technologies pour la conversion des nombres (`src/dtoa.c`) | `licences/jansson.txt` (les deux textes) |
 | bibliothèque d'exécution de GCC (`libgcc` et ses fichiers de démarrage) | paquet Alpine `gcc` | 14.2.0 | GPL-3.0-or-later avec l'exception GCC Runtime Library 3.1 | `licences/libgcc-GPL-3.0.txt`, `licences/libgcc-exception-3.1.txt` : `clang-18` la prend dans la racine Alpine pour tout programme statique |
 | en-têtes du noyau Linux | paquet Alpine `linux-headers` | **inconnue dans le dépôt** | GPL-2.0-only WITH Linux-syscall-note | en-têtes seulement, à la compilation : rien de lié |
 
