@@ -70,6 +70,9 @@ async function verifierDebits(navig, base, fautes) {
     await p.waitForFunction(n => Vigie.rendus.faits > n, avant);
   }
   await verifier('24,0 / 8,0 / 16,0', 'dernier historique au chargement');
+  const clients = p.locator('main .kpi').nth(1);
+  eq(await clients.innerText(), '—', 'caster distant seul, nombre de clients inconnu ici');
+  ok((await p.locator('main').innerText()).includes('caster extérieur'), 'la portée du compteur est expliquée');
   a.bytes_sent += 5000;
   await lire();
   await verifier('12,0 / 8,0 / 4,0', 'deux relevés distincts');
@@ -102,6 +105,32 @@ async function verifierDebits(navig, base, fautes) {
   statut.uptime_s = 0;
   await lire();
   await verifier('— / — / —', 'redémarrage de la Station');
+  {
+  const local = { kind: 'ntrip_caster', state: 'listening', label: 'local', clients: 0 };
+  pipelines[0].outputs.push(local);
+  await lire();
+  eq(await clients.innerText(), '0', 'un serveur local sans client permet de mesurer zéro');
+  local.clients = 3;
+  pipelines[1].outputs.push({ kind: 'tcp_server', state: 'listening', clients: 2, label: 'TCP' });
+  await lire();
+  eq(await clients.innerText(), '5', 'clients locaux NTRIP et TCP');
+  const liaison = p.locator('main section.p.c4').nth(1);
+  ok((await liaison.innerText()).includes('caster extérieur'), 'la première sortie est distante, son compteur reste inconnu');
+  ok(!(await liaison.innerText()).includes('5 clients'), 'le total local n’est pas attribué à cette sortie');
+  delete local.clients;
+  await lire();
+  eq(await clients.innerText(), '—', 'un compteur local manquant rend le total inconnu');
+  const entete = p.locator('main section.p').first();
+  ok((await entete.innerText()).includes('non disponible') && (await entete.innerText()).includes('caster extérieur'), 'portée et mesure absente');
+  pipelines[1].mountpoint = 'PREMIER';
+  c.state = 'retry';
+  pipelines[1].outputs[1] = { kind: 'ntrip_caster', state: 'listening', label: 'local/SECOND', clients: 0, bytes_sent: 0 };
+  await lire();
+  const texte = await liaison.innerText();
+  ok(texte.includes('local/SECOND') && !texte.includes('PREMIER'), 'aucun montage hérité de la première sortie');
+  ok(!/rovers reçoivent leurs corrections|rovers are getting/.test(await entete.innerText()), 'une écoute ne fait pas dire que des rovers reçoivent');
+  }
+  {
   // Le port ouvert et la réponse du Hub à une requête ne prouvent pas la présence d'observations.
   const local = {kind:'ntrip_caster', state:'listening', clients:1, bytes_sent:0, label:'nom-secret'};
   const flux = {kind:'ntrip', state:'connected', bytes_sent:0, label:'nom-secret'};
@@ -157,6 +186,7 @@ async function verifierDebits(navig, base, fautes) {
   ok(JSON.parse(json).chaines[0].preuves.some(x=>x.type==='hub' && x.ok) && !/secret|confidentiel|interdit|essai0/.test(json), 'relevé daté sans nom, adresse ou corps de réponse');
   txt = await point(false,false,120000);
   ok(!txt.includes('observé localement') && (await vue.innerText()).includes('Terminé'), 'arrêt du bilan et absence de feu vert hérité');
+  }
   await p.close();
 }
 
@@ -222,8 +252,8 @@ async function verifierDebits(navig, base, fautes) {
     eq(await kpis.nth(0).innerText(), String(chs.length), 'bandeau : récepteurs qui diffusent');
     const sousKpi = await fr.locator('main section.p').first().locator('.c5 > div').nth(0).innerText();
     ok(sousKpi.includes('sur ' + chs.length) && sousKpi.includes('4 au maximum'), 'bandeau : « sur N », 4 au maximum');
-    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind !== 'file' && o.kind !== 'rinex').reduce((z, o) => z + o.clients, 0), 0);
-    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : rovers servis (clients des sorties)');
+    const rovers = chs.reduce((s, p) => s + p.outputs.filter((o) => o.kind === 'ntrip_caster' || o.kind === 'tcp_server').reduce((z, o) => z + o.clients, 0), 0);
+    eq(await kpis.nth(1).innerText(), String(rovers), 'bandeau : clients des serveurs locaux');
     eq(await fr.locator('main [role=img][aria-label*="quart d\'heure"] > div').count(), 96, 'bandeau : 96 quarts d\'heure');
 
     // Cartes des récepteurs.
