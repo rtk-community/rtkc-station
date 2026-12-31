@@ -157,6 +157,13 @@ essai-enregistrement-muet: station-chaines $(BUILD)/faux_recepteur $(BUILD)/disq
 	  python3 -I station-chaines/banc/enregistrement_muet.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur --muet $(BUILD)/disque_muet.so
 
+# 50 séries de 1 240 trames, trois filtres en mémoire. Aucun accès réseau.
+.PHONY: essai-routage-rtcm
+$(BUILD)/rejeu-sorties: station-chaines/banc/rejeu_sorties.c $(SCLIB) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(SCLIBS) $(LDLIBS) -o $@
+essai-routage-rtcm: $(BUILD)/rejeu-sorties
+	$(STRUN) $<
+
 # Contrôle sur tmpfs. Avec ST_CAPTURES_PLEIN=essai, vérifie aussi la page dans Chromium.
 .PHONY: essai-connexion-pleine
 $(BUILD)/test-connexion-pleine: station-chaines/banc/connexion_pleine.c $(SRBIN_LIBS) $(SRLIB) $(STLIB) $(ELIB) $(LIB)
