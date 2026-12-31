@@ -73,7 +73,7 @@ struct st_enreg {
     bool arrete;
     const char *etat;
     char *erreur;
-    uint64_t n_octets, n_trames, observe_ms;
+    uint64_t n_octets, n_trames, last_write_ms, observe_ms;
     bool observe;
     /* RTCM */
     int fd;
@@ -247,10 +247,11 @@ static void rtcm_trame(st_enreg *e, const entree *x, avis a)
         }
         off += (size_t)w;
     }
+    e->last_write_ms = (uint64_t)st_mono_ms();
     const uint16_t type = gc_frame_msg_type(x->p, x->n);
     if (st_is_observation(type) && !(type >= 1071 && (type % 10 == 0 || type % 10 > 7))) {
         e->observe = true;
-        e->observe_ms = (uint64_t)st_mono_ms();
+        e->observe_ms = e->last_write_ms;
     }
     e->n_octets += x->n;
     e->n_trames++;
@@ -467,7 +468,7 @@ static bool autre(const char *a, const char *b) { return a != b && (!a || !b || 
 static void publier(st_enreg *e)
 {
     st_enreg_etat x = {.etat = e->etat, .erreur = e->erreur, .octets = e->n_octets, .trames = e->n_trames,
-                       .observe = e->observe, .observe_ms = e->observe_ms, .arrete = e->arrete, .rinex = e->rst};
+                       .last_write_ms = e->last_write_ms, .observe = e->observe, .observe_ms = e->observe_ms, .arrete = e->arrete, .rinex = e->rst};
     if (e->rt) {
         x.stopping = e->presse ? "file" : st_rinex_task_stopping(e->rt);
         x.boucle = st_rinex_task_can_retry(e->rt);

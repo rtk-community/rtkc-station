@@ -406,6 +406,8 @@ typedef struct out_rt {
     size_t cur;
     fresh fr;
     uint16_t serial_type;
+    bool wrote_rtcm;
+    uint64_t last_rtcm_mono; /* dernière trame RTCM complète écrite sur la sortie */
     bool wrote_obs;
     uint64_t last_obs_mono; /* dernier envoi local de la sortie, même après déconnexion */
     /* fraîcheur (propre au C) : trames écartées car trop vieilles, coupures pour retard (sources
@@ -1313,10 +1315,15 @@ static void client_free(client *k);
  * pas une garantie pour chacun des rovers. Pas de date GPS ou murale. */
 static void observation_written(out_rt *o, uint16_t type)
 {
-    if (!type_observation(type)) return;
-    o->last_obs_mono = mono_ms();
-    o->wrote_obs = true;
-    st_releve_ecrit(o->pr->releve, o->idx, (int64_t)o->last_obs_mono);
+    if (!type) return; /* Aucun type lu, ou écriture écartée. */
+    const uint64_t now = mono_ms();
+    o->last_rtcm_mono = now;
+    o->wrote_rtcm = true;
+    if (type_observation(type)) {
+        o->last_obs_mono = now;
+        o->wrote_obs = true;
+        st_releve_ecrit(o->pr->releve, o->idx, (int64_t)now);
+    }
 }
 
 static void out_count(out_rt *o, size_t n)
@@ -2672,6 +2679,8 @@ static void enreg_maj(out_rt *o)
     o->st->bytes_sent = rinex ? x->rinex.bytes_sent : x->octets;
     o->st->frames_sent = rinex ? x->rinex.frames_sent : x->trames;
     o->st->lagged_frames = o->perdues + x->perdues;
+    o->wrote_rtcm = !rinex && x->trames > 0;
+    o->last_rtcm_mono = x->last_write_ms;
     o->wrote_obs = x->observe;
     o->last_obs_mono = x->observe_ms;
 }
@@ -3010,8 +3019,10 @@ static bool correction_json(sj *list, const char *chain, size_t index, const out
 {
     sj *item = sj_obj();
     bool known = o && o->wrote_obs && now >= o->last_obs_mono;
+    bool wrote = o && o->wrote_rtcm && now >= o->last_rtcm_mono;
     if (!item || !sj_set(item, "chain", sj_str(chain)) || !sj_set(item, "index", sj_u64(index)) ||
-        !sj_set(item, "correction_age_ms", known ? sj_u64(now - o->last_obs_mono) : sj_null())) {
+        !sj_set(item, "correction_age_ms", known ? sj_u64(now - o->last_obs_mono) : sj_null()) ||
+        !sj_set(item, "rtcm_age_ms", wrote ? sj_u64(now - o->last_rtcm_mono) : sj_null())) {
         sj_free(item);
         return false;
     }
