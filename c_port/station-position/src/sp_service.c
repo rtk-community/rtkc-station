@@ -829,6 +829,95 @@ void st_svc_arreter(st_svc *s)
     ranger(s, t);
 }
 
+static bool trois(const sj *v, double out[3])
+{
+    if (!v || sj_len(v) != 3) return false;
+    for (size_t k = 0; k < 3; k++)
+        if (!sj_as_f64(sj_at(v, k), &out[k])) return false;
+    return true;
+}
+
+static bool mot(const sj *o, const char *cle, char *out, size_t cap)
+{
+    const char *p;
+    size_t n;
+    if (!sj_as_str(sj_get(o, cle), &p, &n) || n >= cap || memchr(p, 0, n)) return false;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return true;
+}
+
+bool st_svc_choisir(const st_svc *s, bool final, st_svc_choix *c)
+{
+    const st_suivi *e = &s->e;
+    int q = final ? ST_FINAL : ST_RAPIDE;
+    *c = (st_svc_choix){0};
+    if (!s->possible || e->etape != ST_ETAPE_PRET || !st_suivi_accepte(e, q)) return false;
+    const sj *r = e->resultat[q];
+    char verdict[16];
+    double annee;
+    if (!mot(r, "verdict", verdict, sizeof verdict) || !mot(r, "repere", c->apres.repere, sizeof c->apres.repere) ||
+        !sj_as_f64(sj_get(r, "epoch_year"), &annee) || !(annee > 1980 && annee < 2200))
+        return false;
+    bool etrf = !strncmp(c->apres.repere, "ETRF2000", 8);
+    if (!trois(sj_get(sj_get(r, etrf ? "etrf2000" : "itrf2020"), "arp"), c->apres.ecef_m)) return false;
+    memcpy(c->id, e->id, sizeof c->id);
+    memcpy(c->pipeline, e->pipeline, sizeof c->pipeline);
+    c->confirmer = strcmp(verdict, "ok") != 0;
+    c->desaccord = e->controle[q].etat == ST_CTRL_ECART;
+    double neu[3];
+    if (trois(sj_get(sj_get(sj_get(r, "antenna"), "pco_neu"), "G1"), neu)) {
+        c->pco = true;
+        for (int k = 0; k < 3; k++) c->pco_neu_mm[k] = neu[k] * 1000.0;
+    }
+    int64_t a;
+    uint32_t m, d;
+    ge_civil_from_days(e->jour, &a, &m, &d);
+    snprintf(c->apres.origine, sizeof c->apres.origine, "Station, calcul PPP du %04d-%02u-%02u, CODE %s, époque %.2f", (int)a,
+             (unsigned)m, (unsigned)d, final ? "final" : "provisoire", annee);
+    memcpy(c->antenne, e->saisie.antenne, sizeof c->antenne);
+    memcpy(c->radome, e->saisie.radome, sizeof c->radome);
+    memcpy(c->serie, e->saisie.serie, sizeof c->serie);
+    c->hauteur_m = e->saisie.hauteur_m;
+    return true;
+}
+
+static st_suivi_position vers_suivi(const st_svc_position *p)
+{
+    st_suivi_position r = {.pco = p->pco};
+    memcpy(r.ecef_m, p->ecef_m, sizeof r.ecef_m);
+    memcpy(r.repere, p->repere, sizeof r.repere);
+    memcpy(r.origine, p->origine, sizeof r.origine);
+    memcpy(r.pco_mm, p->pco_mm, sizeof r.pco_mm);
+    return r;
+}
+
+bool st_svc_appliquer(st_svc *s, bool final, const st_svc_position *apres, const st_svc_position *avant)
+{
+    st_suivi_position n = vers_suivi(apres), o = avant ? vers_suivi(avant) : (st_suivi_position){0};
+    return s->possible && st_suivi_appliquer(&s->e, maintenant(s), final, &n, avant ? &o : nullptr) && enregistrer(s);
+}
+
+bool st_svc_remise(const st_svc *s, const char *id, const st_svc_position *en_service, st_svc_position *avant)
+{
+    st_suivi_position n = vers_suivi(en_service);
+    if (!s->possible || strcmp(s->e.applique.id, id) != 0 || !st_suivi_remise_possible(&s->e, &n)) return false;
+    const st_suivi_position *a = &s->e.applique.avant;
+    *avant = (st_svc_position){.pco = a->pco};
+    memcpy(avant->ecef_m, a->ecef_m, sizeof avant->ecef_m);
+    memcpy(avant->repere, a->repere, sizeof avant->repere);
+    memcpy(avant->origine, a->origine, sizeof avant->origine);
+    memcpy(avant->pco_mm, a->pco_mm, sizeof avant->pco_mm);
+    return true;
+}
+
+bool st_svc_remise_faite(st_svc *s)
+{
+    if (!s->possible) return false;
+    st_suivi_remise_faite(&s->e);
+    return enregistrer(s);
+}
+
 bool st_svc_pride_allume(const st_svc *s) { return s->pride; }
 bool st_svc_pride_installe(const st_svc *s) { return st_pride_installe(s->env.pride_moteur); }
 

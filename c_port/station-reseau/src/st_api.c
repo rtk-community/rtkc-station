@@ -85,6 +85,7 @@
 #include "station/st_vigie_ui.h"
 #include "station/st_preuve.h"
 #include "station/st_provenance.h"
+#include "gnss_codec/gc_geo.h"
 #include "station/st_antennes.h"
 #include "station/st_pride.h"
 #include "station/st_service.h"
@@ -3227,6 +3228,8 @@ static void calcul_vue(ctx_t *c, st_resp *out);
 static void calcul_lancer(ctx_t *c, st_resp *out);
 static void calcul_arreter(ctx_t *c, st_resp *out);
 static void calcul_pride(ctx_t *c, st_resp *out);
+static void calcul_appliquer(ctx_t *c, st_resp *out);
+static void calcul_remettre(ctx_t *c, st_resp *out);
 
 #define NP not_ported
 /* POST /api/rescue {"copy": nom} : remettre une copie valable à la place du fichier refusé, puis relancer. */
@@ -3323,6 +3326,8 @@ static const route_t ROUTES[] = {
     {"/api/position/calcul/lancer", nullptr, calcul_lancer, nullptr, "POST"},
     {"/api/position/calcul/arreter", nullptr, calcul_arreter, nullptr, "POST"},
     {"/api/position/calcul/pride", nullptr, calcul_pride, nullptr, "POST"},
+    {"/api/position/calcul/appliquer", nullptr, calcul_appliquer, nullptr, "POST"},
+    {"/api/position/calcul/remettre", nullptr, calcul_remettre, nullptr, "POST"},
     {"/api/antennes", antennes_vue, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/liste", antennes_liste, nullptr, nullptr, "GET,HEAD"},
     {"/api/antennes/reglages", nullptr, antennes_reglages, nullptr, "POST"},

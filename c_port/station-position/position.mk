@@ -100,6 +100,9 @@ SPSERVICE = $(SPSANSRES) python3 -I station-position/banc/service.py $(1)/servic
 test-station-position:
 	$(MAKE) -s BUILD=$(SPBUILD) station-position $(SPBUILD)/rtkc-station
 	$(call SPSERVICE,$(SPBUILD))
+	# Appliquer : la Station publiée le refuse ; la même, construite comme après l'épreuve, l'écrit et la remet.
+	$(MAKE) -s BUILD=$(SPBUILD)/niveau2 OPT="-O2 -DST_LEVE_NIVEAU=2" $(SPBUILD)/niveau2/rtkc-station
+	$(SPSANSRES) python3 -I station-position/banc/appliquer.py $(SPBUILD)/rtkc-station $(SPBUILD)/niveau2/rtkc-station
 	$(call SPESSAIS,$(SPBUILD))
 	$(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_suivi
 	$(SPSANSRES) $(SPLANCE) $(SPBUILD)/disque $(SPBUILD)/test_station_produits

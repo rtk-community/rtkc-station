@@ -78,6 +78,35 @@ typedef enum { ST_SVC_OK, ST_SVC_EN_COURS, ST_SVC_INVALIDE, ST_SVC_PANNE } st_sv
 /* « Arrêter » : sans effet s'il n'y a rien à arrêter. */
 void st_svc_arreter(st_svc *s);
 
+/* ---- Appliquer, au clic seulement ------------------------------------------------------------------ */
+typedef struct {
+    double ecef_m[3];
+    char repere[129], origine[641];
+    bool pco;          /* antenna_pco_l1_neu_mm présent */
+    double pco_mm[3];
+} st_svc_position;
+
+/* Ce que l'application d'un résultat demande de savoir. */
+typedef struct {
+    char id[65], pipeline[33];
+    bool confirmer;    /* verdict à confirmer */
+    bool desaccord;    /* PRIDE ne trouve pas la même position : ni appliquée ni envoyée */
+    bool pco;          /* l'étalonnage a le centre de phase L1 */
+    st_svc_position apres;
+    double pco_neu_mm[3];
+    char antenne[21], radome[21], serie[21]; /* saisie figée au lancement */
+    double hauteur_m;
+} st_svc_choix;
+
+/* Faux : aucun résultat applicable (absent, refusé, ou étape non « prêt »). */
+[[nodiscard]] bool st_svc_choisir(const st_svc *s, bool final, st_svc_choix *c);
+/* Note la position appliquée et celle d'avant (nul : aucune) : à appeler AVANT d'écrire station.toml. */
+[[nodiscard]] bool st_svc_appliquer(st_svc *s, bool final, const st_svc_position *apres, const st_svc_position *avant);
+/* L'ancienne position peut-elle être remise sur la chaîne *pipeline ? Faux si celle en service n'est plus la
+ * nôtre. */
+[[nodiscard]] bool st_svc_remise(const st_svc *s, const char *id, const st_svc_position *en_service, st_svc_position *avant);
+[[nodiscard]] bool st_svc_remise_faite(st_svc *s);
+
 /* ---- Contrôle par PRIDE ---------------------------------------------------------------------------- */
 /* Allumé d'origine ; le choix est gardé dans <dossier>/reglages.json. */
 [[nodiscard]] bool st_svc_pride_allume(const st_svc *s);

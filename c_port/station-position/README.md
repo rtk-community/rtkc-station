@@ -28,11 +28,15 @@ allumé (`sp_second.c` prépare ses fichiers, `station-pride` le lance). L'état
 | `POST /api/position/calcul/arreter` | `{}` |
 | `POST /api/position/calcul/pride` | `{"allume"}` : allumé d'origine |
 
-La carte est dans Réglages (`vigie/calcul-position.js`). **Rien n'est appliqué** : ni bouton ni route.
+| `POST /api/position/calcul/appliquer` | `{"id","final"?,"antenne_immobile","confirm"?}` |
+| `POST /api/position/calcul/remettre` | `{"id"}` : l'ancienne position |
+
+La carte est dans Réglages (`vigie/calcul-position.js`). **Dans la version publiée, rien ne s'applique**
+(`ST_LEVE_NIVEAU` 3 : ni bouton ni route) tant que l'épreuve n'est pas réussie.
 Le calcul demande `STATION_OOM=continue` (unité systemd) ; sans elle la page le dit.
 
 Pas encore fait : « enregistrer 24 h puis arrêter », position autonome d'une base neuve, installation de
-PRIDE depuis la page, application au clic, envoi au hub.
+PRIDE depuis la page, envoi au hub.
 
 ## Ce que fait la commande
 

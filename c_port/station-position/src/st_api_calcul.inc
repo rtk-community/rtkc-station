@@ -195,6 +195,7 @@ static void calcul_vue(ctx_t *c, st_resp *out)
         }
     }
     const char *bloque = calcul_indisponible(a);
+    ok = ok && sj_set(o, "hub", sj_bool(a->cfg->n_hub > 0));
     ok = ok && sj_set(o, "indisponible", bloque ? sj_str(bloque) : sj_null()) && sj_set(o, "chaines", calcul_chaines(a)) &&
          sj_set(o, "niveau", sj_u64(ST_LEVE_NIVEAU)) && sj_set(o, "gere", sj_bool(autorise(c)));
     if (!ok) {
@@ -363,4 +364,269 @@ static void calcul_pride(ctx_t *c, st_resp *out)
     if (!lu) err(out, 422, "corps_invalide", "demande refusée", false);
     else if (!c->a->calcul || !st_svc_possible(c->a->calcul) || !st_svc_pride_regler(c->a->calcul, allume)) calcul_refuser(out, "disque");
     else calcul_vue(c, out);
+}
+
+/* ---- Appliquer, remettre ------------------------------------------------------------------------ */
+static void calcul_non(st_resp *out, int statut, const char *code, const char *fr, const char *en)
+{
+    sj *o = sj_obj();
+    if (o && sj_set(o, "error", sj_str(fr)) && sj_set(o, "error_en", sj_str(en)) && sj_set(o, "code", sj_str(code)) &&
+        sj_set(o, "retryable", sj_bool(false)) && sj_set(o, "retry_after_s", sj_null()) && sj_set(o, "request_id", sj_null())) {
+        json_resp(out, statut, o);
+        hdr(out, "cache-control", "no-store");
+        return;
+    }
+    sj_free(o);
+    err(out, 500, "internal", "mémoire épuisée", true);
+}
+
+/* Position en service d'une chaîne, telle que station.toml la porte ; faux : aucune. */
+static bool calcul_en_service(const st_pipeline *p, st_svc_position *pos)
+{
+    *pos = (st_svc_position){0};
+    if (!p || !p->has_station || !st_station_position_ecef(&p->station, pos->ecef_m)) return false;
+    snprintf(pos->repere, sizeof pos->repere, "%s", p->station.frame ? p->station.frame : "");
+    snprintf(pos->origine, sizeof pos->origine, "%s", p->station.origin ? p->station.origin : "");
+    pos->pco = p->station.has_pco;
+    if (pos->pco) memcpy(pos->pco_mm, p->station.antenna_pco_l1_neu_mm, sizeof pos->pco_mm);
+    return true;
+}
+
+static sj *calcul_trois(const double v[3])
+{
+    sj *a = sj_arr();
+    for (size_t k = 0; a && k < 3; k++)
+        if (!sj_push(a, sj_f64(v[k]))) {
+            sj_free(a);
+            return nullptr;
+        }
+    return a;
+}
+
+static sj *calcul_texte_ou_nul(const char *s) { return s && *s ? sj_str(s) : sj_null(); }
+
+/* Les changements de station.toml d'une nouvelle position. La table de l'antenne n'est réécrite que si le
+ * décalage L1 change : « antenna_set » remplace tout, chaque champ en place est donc repris. */
+static size_t calcul_changements(const st_pipeline *p, const st_svc_position *pos, bool pco_change, st_change out[2])
+{
+    size_t n = 0;
+    sj *o = sj_obj();
+    bool ok = o && sj_set(o, "op", sj_str("position_set")) && sj_set(o, "pipeline", sj_str(p->id)) &&
+              sj_set(o, "ecef", calcul_trois(pos->ecef_m)) && sj_set(o, "frame", calcul_texte_ou_nul(pos->repere)) &&
+              sj_set(o, "origin", calcul_texte_ou_nul(pos->origine)) && st_change_from_json(o, &out[0]);
+    sj_free(o);
+    if (!ok) return 0;
+    n = 1;
+    if (!pco_change) return n;
+    const st_station_rewrite *s = &p->station;
+    o = sj_obj();
+    ok = o && sj_set(o, "op", sj_str("antenna_set")) && sj_set(o, "pipeline", sj_str(p->id)) &&
+         sj_set(o, "antenna", calcul_texte_ou_nul(s->antenna)) && sj_set(o, "antenna_serial", calcul_texte_ou_nul(s->antenna_serial)) &&
+         sj_set(o, "antenna_group", calcul_texte_ou_nul(s->antenna_group)) &&
+         sj_set(o, "antenna_height_m", s->has_antenna_height ? sj_f64(s->antenna_height_m) : sj_null()) &&
+         sj_set(o, "pco_l1_neu_mm", pos->pco ? calcul_trois(pos->pco_mm) : sj_null()) && st_change_from_json(o, &out[1]);
+    sj_free(o);
+    if (ok) return 2;
+    st_change_free(&out[0]);
+    return 0;
+}
+
+static bool calcul_maj_en_attente(const st_api *a)
+{
+    ge_ds p = {0};
+    st_ds_printf(&p, "%s/bin/pending.json", st_sd_state_dir(a->sd));
+    struct stat s;
+    bool la = !p.oom && stat(p.s, &s) == 0;
+    ge_ds_free(&p);
+    return la;
+}
+
+/* Écrit station.toml et annonce la relance, comme un réglage. `avant_ecriture` note l'état d'abord. */
+static void calcul_ecrire(ctx_t *c, st_resp *out, st_change *chs, size_t n, bool (*avant_ecriture)(void *), void *arg,
+                          const char *cause)
+{
+    st_api *a = c->a;
+    if (st_sd_maint_busy(a->sd) || calcul_maj_en_attente(a)) {
+        calcul_non(out, 409, "calcul_indisponible", "une mise à jour ou un réglage du récepteur est en cours, réessayez ensuite",
+                   "an update or a receiver setup is in progress, try again afterwards");
+        return;
+    }
+    if (!write_permit(out, "restart_pending", "un changement vient d'être enregistré : la station redémarre, rechargez la page"))
+        return;
+    ge_ds backup = {0}, what = {0}, e = {0};
+    int r = -1;
+    if (avant_ecriture(arg))
+        r = st_settings_rewrite_many(a->config_path, edition_mode_of(a), chs, n, nullptr, 0, &backup, &what, &e);
+    if (r) {
+        st_write_permit_release();
+        reglage_refuse(out, r, &e);
+    } else {
+        reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", cause, "changement de réglage", false);
+    }
+    ge_ds_free(&backup);
+    ge_ds_free(&what);
+    ge_ds_free(&e);
+}
+
+typedef struct {
+    st_svc *s;
+    bool final;
+    const st_svc_position *apres, *avant;
+} calcul_note;
+
+static bool calcul_noter(void *arg)
+{
+    const calcul_note *n = arg;
+    return st_svc_appliquer(n->s, n->final, n->apres, n->avant);
+}
+
+static bool calcul_oublier(void *arg) { return st_svc_remise_faite(arg); }
+
+/* La base a-t-elle bougé depuis la journée ? Écart à plat entre la position autonome actuelle (mesurée autour de
+ * la position déclarée) et la position calculée. */
+static bool calcul_deplacee(const st_api *a, const st_pipeline *p, const double nouvelle[3], bool *connue)
+{
+    double declaree[3];
+    size_t n = 0;
+    const st_pipeline_status *s = a->shared ? st_shared_pipelines(a->shared, &n) : nullptr;
+    *connue = false;
+    if (!p->has_station || !st_station_position_ecef(&p->station, declaree)) return false;
+    for (size_t i = 0; s && i < n; i++) {
+        if (strcmp(s[i].id, p->id) != 0 || !s[i].has_autonomous || s[i].autonomous_position.n_solutions < 60) continue;
+        double e, nn, u;
+        gc_enu_delta((gc_ecef){declaree[0], declaree[1], declaree[2]}, (gc_ecef){nouvelle[0], nouvelle[1], nouvelle[2]}, &e, &nn, &u);
+        *connue = true;
+        return hypot(e - s[i].autonomous_position.median_enu_m[0], nn - s[i].autonomous_position.median_enu_m[1]) > 10.0;
+    }
+    return false;
+}
+
+/* `POST /api/position/calcul/appliquer` : {"id", "final"?, "antenne_immobile", "confirm"?}. La page n'envoie
+ * jamais de coordonnées : elles viennent de l'état gardé. */
+static void calcul_appliquer(ctx_t *c, st_resp *out)
+{
+    static const char *const CLES[] = {"id", "final", "antenne_immobile", "confirm", nullptr};
+    st_api *a = c->a;
+    sj *q = calcul_corps(c, out, CLES);
+    if (!q) return;
+    const char *p;
+    size_t n;
+    char id[65] = "";
+    bool final = false, immobile = false, confirme = false;
+    bool lu = sj_as_str(sj_get(q, "id"), &p, &n) && n && n < sizeof id &&
+              (!sj_get(q, "final") || sj_as_bool(sj_get(q, "final"), &final)) &&
+              (!sj_get(q, "antenne_immobile") || sj_as_bool(sj_get(q, "antenne_immobile"), &immobile)) &&
+              (!sj_get(q, "confirm") || sj_as_bool(sj_get(q, "confirm"), &confirme));
+    if (lu) memcpy(id, p, n);
+    sj_free(q);
+    st_svc_choix ch;
+    const st_pipeline *chaine = nullptr;
+    if (!lu) {
+        err(out, 422, "corps_invalide", "demande refusée", false);
+        return;
+    }
+    if (ST_LEVE_NIVEAU > 2) {
+        calcul_non(out, 409, "calcul_a_l_essai", "le calcul est à l'essai : son résultat est à lire seulement",
+                   "the computation is on trial: its result is for reading only");
+        return;
+    }
+    if (!a->calcul || !st_svc_choisir(a->calcul, final, &ch) || strcmp(ch.id, id) != 0) {
+        calcul_non(out, 404, "calcul_inconnu", "ce résultat n'existe plus", "this result no longer exists");
+        return;
+    }
+    chaine = calcul_chaine(a, ch.pipeline);
+    char type[21] = "", radome[21] = "";
+    if (chaine && chaine->has_station) calcul_antenne(&chaine->station, type, radome);
+    double hauteur = chaine && chaine->has_station && chaine->station.has_antenna_height ? chaine->station.antenna_height_m : 0;
+    if (!chaine || strcmp(type, ch.antenne) != 0 || strcmp(radome, ch.radome) != 0 || fabs(hauteur - ch.hauteur_m) > 1e-4) {
+        calcul_non(out, 409, "calcul_perime", "l'antenne ou sa hauteur ont changé depuis ce calcul",
+                   "the antenna or its height changed since this computation");
+        return;
+    }
+    if (ch.desaccord) {
+        calcul_non(out, 409, "desaccord_pride", "PRIDE ne trouve pas la même position : elle n'est pas appliquée",
+                   "PRIDE does not find the same position: it is not applied");
+        return;
+    }
+    if (!immobile) {
+        calcul_non(out, 409, "antenne_immobile_requise", "confirmez que l'antenne n'a pas bougé",
+                   "confirm that the antenna has not moved");
+        return;
+    }
+    bool connue;
+    if (calcul_deplacee(a, chaine, ch.apres.ecef_m, &connue)) {
+        calcul_non(out, 409, "base_deplacee", "la position mesurée maintenant est à plus de 10 m : la base a peut-être bougé",
+                   "the position measured now is more than 10 m away: the base may have moved");
+        return;
+    }
+    if ((ch.confirmer || !connue) && !confirme) {
+        calcul_non(out, 409, "calcul_a_confirmer", "ce résultat est à vérifier avant d'être appliqué",
+                   "this result must be checked before it is applied");
+        return;
+    }
+    bool nulle = false;
+    for (size_t k = 0; k < chaine->n_outputs; k++)
+        if (chaine->outputs[k].kind == ST_OUT_NTRIP && chaine->outputs[k].antenna == ST_ANT_NULL) nulle = true;
+    st_svc_position avant;
+    bool avait = calcul_en_service(chaine, &avant);
+    if (nulle) {
+        if (!ch.pco) {
+            calcul_non(out, 409, "calcul_refuse", "l'étalonnage de l'antenne n'a pas de centre de phase L1, demandé par une sortie",
+                       "the antenna calibration has no L1 phase centre, required by an output");
+            return;
+        }
+        ch.apres.pco = true;
+        memcpy(ch.apres.pco_mm, ch.pco_neu_mm, sizeof ch.apres.pco_mm);
+    } else {
+        ch.apres.pco = avait && avant.pco;
+        if (ch.apres.pco) memcpy(ch.apres.pco_mm, avant.pco_mm, sizeof ch.apres.pco_mm);
+    }
+    st_change chs[2];
+    size_t nc = calcul_changements(chaine, &ch.apres, nulle, chs);
+    if (!nc) {
+        err(out, 500, "internal", "mémoire épuisée", true);
+        return;
+    }
+    calcul_note note = {a->calcul, final, &ch.apres, avait ? &avant : nullptr};
+    bool protege = false;
+    for (size_t k = 0; k < nc; k++) protege = reglage_protege(c, &chs[k]) || protege;
+    if (!protege || !need_session(c, out)) calcul_ecrire(c, out, chs, nc, calcul_noter, &note, "position calculée appliquée");
+    for (size_t k = 0; k < nc; k++) st_change_free(&chs[k]);
+}
+
+/* `POST /api/position/calcul/remettre` : {"id"} */
+static void calcul_remettre(ctx_t *c, st_resp *out)
+{
+    static const char *const CLES[] = {"id", nullptr};
+    st_api *a = c->a;
+    sj *q = calcul_corps(c, out, CLES);
+    if (!q) return;
+    const char *p;
+    size_t n;
+    char id[65] = "";
+    bool lu = sj_as_str(sj_get(q, "id"), &p, &n) && n && n < sizeof id;
+    if (lu) memcpy(id, p, n);
+    sj_free(q);
+    if (!lu) {
+        err(out, 422, "corps_invalide", "demande refusée", false);
+        return;
+    }
+    const st_pipeline *chaine = nullptr;
+    st_svc_position service, avant;
+    for (size_t i = 0; a->calcul && i < a->cfg->n_pipelines && !chaine; i++)
+        if (calcul_en_service(&a->cfg->pipelines[i], &service) && st_svc_remise(a->calcul, id, &service, &avant))
+            chaine = &a->cfg->pipelines[i];
+    if (!chaine) {
+        calcul_non(out, 409, "calcul_rien_a_remettre", "aucune position d'avant à remettre", "no previous position to restore");
+        return;
+    }
+    bool pco_change = avant.pco != service.pco || (avant.pco && memcmp(avant.pco_mm, service.pco_mm, sizeof avant.pco_mm) != 0);
+    st_change chs[2];
+    size_t nc = calcul_changements(chaine, &avant, pco_change, chs);
+    if (!nc) {
+        err(out, 500, "internal", "mémoire épuisée", true);
+        return;
+    }
+    calcul_ecrire(c, out, chs, nc, calcul_oublier, a->calcul, "ancienne position remise");
+    for (size_t k = 0; k < nc; k++) st_change_free(&chs[k]);
 }
