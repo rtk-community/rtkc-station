@@ -3,6 +3,7 @@ commit 7b4635aeeaf5100733ce9bb76642217d458676ae
 variante oracle
 liste 0d64e1aee8b9eb938add071507cfc7f71c853ba7
 # Contrat d’API synchronisé depuis b00bd9fe212d356df999087bb9ac9fadb022c605
+# (sauf un lien de 16-decipede.md, mort hors du dépôt du hub, remplacé par le chemin de la page)
 # empreintes sha256 de chaque fichier exporté
 fa8e78ef8fbccca8d648e546a5243926f114925db676a012a14153d829655a4d  .gitattributes
 26d2be0e7afa9fe3bd63b43fabaa0f5a6d0ff71650b7c3c873248469aae0a6e5  .github/ISSUE_TEMPLATE/config.yml
@@ -1201,7 +1202,7 @@ b4d6272c583420b13315fdc2524901d610a47c0d252ec99f2bfc04c75dc16bde  docs/contrat-a
 f992163aaf95ee2bbc321243f52da452e9746f8a382b2a9d64961afe1350ca44  docs/contrat-api/13-transport.md
 d02ede5f1cbf71688c02dd1d22b4513e3fe8398a0c5a1ee34cf2665b47ae26c0  docs/contrat-api/14-notification-entrante.md
 d5b9601d3fbfe8623f7f22bb140acbdba42a1cbe2512f9d1b8b99741976b21bc  docs/contrat-api/15-rapports-erreur.md
-a8e1f2bcae50a76f165c72b796d4f6f52e29bcbeb66f65017c63bffd946edc8b  docs/contrat-api/16-decipede.md
+767378e50f77889967f8121f8290b710136a189dc353fc6b65d58a806bd3202d  docs/contrat-api/16-decipede.md
 8818d7493744ab2564894ac00287026f3b0302d5efd1f039e0c8232bc27b172e  docs/contrat-api/17-mises-a-jour.md
 9887bf20dd1a55d3e9794fde2938f3e8e67b87597fe9548d1071597e3e8a02ec  docs/contrat-api/18-firmware-recepteurs.md
 3cfb21f54bf34c90572a8e7ea4056321ea46d14a7dfd98c22423909604825e5a  docs/contrat-api/19-agents-reseau.md
