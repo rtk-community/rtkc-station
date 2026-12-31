@@ -123,6 +123,34 @@ const MDP = 'essai-diagnostics-' + process.pid + '-' + Date.now();
     eq((await tests.first().locator('td').first().innerText()).trim(), dg.network.checks[0].title, 'réseau : essais dans l\'ordre de la Station');
     ok((await fr.locator('main').innerText()).includes('Désactivé : liaison au hub'), 'réseau : réponse du hub désactivée (aucun hub réglé)');
 
+    // Un port joignable ne renseigne ni sur le point de montage ni sur les corrections écrites.
+    const probes = [{ name: 'Essai', host: 'caster.example.org', port: 2101, tcp_ms: 0 },
+      { name: 'Attente', host: 'pending.example.org', port: 2101 },
+      { name: 'Lent', host: 'slow.example.org', port: 2101, tcp_ms: 1001 },
+      { name: 'Secours', host: 'backup.example.org', port: 2101, tcp_error: 'Délai dépassé' }];
+    const checks = [...dg.network.checks, { key: 'caster:caster.example.org:2101', title: 'Caster Essai',
+      detail: 'Nombreuses reconnexions', level: 'info' }];
+    const bilan = (r) => r.fulfill({ json: { ...dg, network: { ...dg.network, checks, probes } } });
+    await pr.route('**/api/diagnostics', bilan);
+    await ouvrir('diagnostics-reseau.html');
+    const panneau = fr.locator('main > div.g').first().locator('section.p.c7');
+    const lien = panneau.locator('a[href="etat-liaisons.html"]');
+    const synthese = await tests.nth(checks.length - 1).innerText();
+    ok(synthese.includes('Bilan de liaison · Caster Essai') && synthese.includes('À surveiller'), 'liaison instable malgré un bon TCP');
+    ok((await tests.nth(checks.length).innerText()).includes('TCP · Caster Essai'), 'la ligne indique le protocole testé');
+    const etatSonde = (k) => tests.nth(checks.length + k).locator('td').last().innerText();
+    eq(await etatSonde(0), 'Bon', 'mesure de 0 ms');
+    eq(await etatSonde(1), 'Inconnu', 'aucune mesure ni erreur');
+    eq(await etatSonde(2), 'À surveiller', 'délai supérieur à une seconde');
+    ok((await tests.last().innerText()).includes('Délai dépassé'), 'un échec garde sa cause');
+    ok((await panneau.innerText()).includes('ni le point de montage'), 'limite du test TCP');
+    eq(await lien.innerText(), 'Voir les écritures RTCM par sortie', 'une seule action vers Liaisons');
+    checks.pop();
+    probes.length = 0;
+    await ouvrir('diagnostics-reseau.html');
+    eq(await lien.count(), 0, 'sans sonde, pas de renvoi après le test TCP');
+    await pr.unroute('**/api/diagnostics', bilan);
+
     // ---- Micro-ordinateur
     await ouvrir('diagnostics-machine.html');
     dg = await lire('/api/diagnostics');
