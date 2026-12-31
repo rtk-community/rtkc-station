@@ -124,10 +124,10 @@ class Station:
                 time.sleep(0.05)
         raise RuntimeError("la Station ne répond pas : " + open(os.path.join(self.d, "journal")).read()[-2000:])
 
-    def http(self, methode, chemin, corps=None):
+    def http(self, methode, chemin, corps=None, entetes=None):
         q = urllib.request.Request(f"http://127.0.0.1:{self.port}{chemin}", method=methode,
                                    data=None if corps is None else json.dumps(corps).encode(),
-                                   headers={"Content-Type": "application/json"} if corps is not None else {})
+                                   headers=dict(entetes or {}, **({"Content-Type": "application/json"} if corps is not None else {})))
         ouvreur = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             with ouvreur.open(q, timeout=10) as r:
@@ -161,6 +161,34 @@ class Station:
 
     def reglages(self):
         return open(self.toml).read()
+
+
+def relecture(prog, r):
+    # Deux récepteurs, le premier sans enregistrement en marche : l'écart est celui de la chaîne surveillée.
+    ici = f'ecef = [{XYZ[0]}, {XYZ[1]}, {XYZ[2]}]\nframe = "ETRF2000"\n'
+    s = Station(prog, r, "deux", avant=ici, pas=30.0)
+    t = s.reglages()
+    autre = (f'[[pipeline]]\nid = "autre"\n[pipeline.station]\nstation_id = 8\nantenna = "{ANTENNE}     NONE"\n'
+             f'antenna_height_m = 2.043\necef = [{XYZ[0] + 100}, {XYZ[1]}, {XYZ[2]}]\nframe = "ETRF2000"\n'
+             f'[[pipeline.input]]\nkind = "tcp"\naddress = "127.0.0.1:{port()}"\n'
+             f'[[pipeline.output]]\nkind = "rinex"\ndir = "rinex-autre"\nperiod = "daily"\ninterval_s = 30.0\nenabled = false\n\n')
+    open(s.toml, "w").write(t.replace("[[pipeline]]", autre + "[[pipeline]]", 1))
+    d = os.path.join(s.d, "position/surveillance")
+    os.makedirs(d, mode=0o700)
+    with open(os.path.join(d, "suite.json"), "w") as f:
+        json.dump({"format": 1, "chaine": "base", "empreinte": "x", "jours": [
+            {"jour": "2026-12-20", "retenu": True, "pride": "agreed", "itrf2020": XYZ, "etrf2000": XYZ, "sigma_enu_m": None}]}, f)
+    s.lancer()
+    v = s.http("GET", "/api/position/calcul")[1]["surveillance"]
+    verifie(v["dernier"] and v["dernier"].get("plat_m", 99) < 0.001, f"écart contre la chaîne surveillée : {v['dernier']}")
+    s.eteindre()
+    # Un visiteur ne reçoit ni coordonnées ni phrase qui donnerait un écart.
+    s = Station(prog, r, "visiteur")
+    s.ecrire(etat())
+    s.lancer()
+    code, j = s.http("GET", "/api/position/calcul", entetes={"X-Forwarded-For": "203.0.113.5"})  # demande relayée
+    verifie(code == 200 and j["gere"] is False and j.get("jugement") is None, f"visiteur : {code} {j.get('gere')} {j.get('jugement')}")
+    s.eteindre()
 
 
 def a_une_seconde(prog, r):
@@ -302,9 +330,10 @@ def main():
         h.shutdown()
 
         a_une_seconde(ferme, r)
+        relecture(ferme, r)
     if echecs:
         sys.exit(f"appliquer : {len(echecs)} échec(s)")
-    print("appliquer : 12 Stations, 0 échec")
+    print("appliquer : 14 Stations, 0 échec")
 
 
 if __name__ == "__main__":

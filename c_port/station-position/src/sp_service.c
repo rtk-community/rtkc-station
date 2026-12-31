@@ -167,33 +167,35 @@ static void fils_tuer(st_svc *s)
     s->fils = FILS_AUCUN;
 }
 
-/* Entrée et sorties sur /dev/null, erreurs dans <travail>/erreur.txt, aucun autre descripteur, aucune
- * variable d'environnement : le processus n'a rien à dire à systemd ni au réseau. */
+pid_t st_svc_processus(const char *erreur, char *const argv[])
+{
+    pid_t p = fork();
+    if (p != 0) return p;
+    int nul = open("/dev/null", O_RDWR), err = erreur ? open(erreur, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600) : nul;
+    if (nul < 0 || err < 0 || dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(err, 2) < 0) _exit(127);
+    long max = sysconf(_SC_OPEN_MAX);
+    for (int fd = 3; fd < (max > 0 && max < 65536 ? (int)max : 65536); fd++) (void)close(fd);
+    /* Le noyau tue ce processus avant la diffusion. */
+    int o = open("/proc/self/oom_score_adj", O_WRONLY);
+    if (o >= 0) {
+        ssize_t k = write(o, "1000", 4);
+        (void)k;
+        (void)close(o);
+    }
+    sigset_t vide;
+    sigemptyset(&vide);
+    sigprocmask(SIG_SETMASK, &vide, nullptr);
+    char *const envp[] = {nullptr};
+    execve(argv[0], argv, envp);
+    _exit(127);
+}
+
 static bool fils_lancer(st_svc *s, fils_quoi quoi, char *const argv[])
 {
     char *erreur = sous(s->travail, "erreur.txt");
     if (!erreur) return false;
     (void)unlink(erreur);
-    pid_t p = fork();
-    if (p == 0) {
-        int nul = open("/dev/null", O_RDWR), err = open(erreur, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (nul < 0 || err < 0 || dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(err, 2) < 0) _exit(127);
-        long max = sysconf(_SC_OPEN_MAX);
-        for (int fd = 3; fd < (max > 0 && max < 65536 ? (int)max : 65536); fd++) (void)close(fd);
-        /* Le noyau tue ce processus avant la diffusion. */
-        int o = open("/proc/self/oom_score_adj", O_WRONLY);
-        if (o >= 0) {
-            ssize_t k = write(o, "1000", 4);
-            (void)k;
-            (void)close(o);
-        }
-        sigset_t vide;
-        sigemptyset(&vide);
-        sigprocmask(SIG_SETMASK, &vide, nullptr);
-        char *const envp[] = {nullptr};
-        execve(argv[0], argv, envp);
-        _exit(127);
-    }
+    pid_t p = st_svc_processus(erreur, argv);
     free(erreur);
     if (p < 0) return false;
     s->fils = quoi;
@@ -1015,7 +1017,7 @@ bool st_svc_travaille(const st_svc *s)
 void st_svc_resume(const st_svc *s, st_svc_bilan *b)
 {
     const st_suivi *e = &s->e;
-    *b = (st_svc_bilan){.jour = e->jour, .pride = "not_checked"};
+    *b = (st_svc_bilan){.jour = e->jour, .pride = "not_checked", .raison = e->raison};
     switch (e->etape) {
     case ST_ETAPE_INACTIF: return;
     case ST_ETAPE_REFUSE: b->fin = ST_SVC_REFUSE; return;

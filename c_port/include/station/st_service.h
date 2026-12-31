@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #include "station/st_json.h"
 #include "station/st_mouvement.h"
@@ -97,6 +98,7 @@ typedef struct {
     double itrf_m[3], etrf_m[3], sigma_m[3];
     bool etrf;            /* etrf_m rempli (zone européenne) */
     const char *pride;    /* « agreed », « not_checked » ou « disagreed » */
+    const char *raison;   /* code de la panne ou du refus ; vide : aucune. Vaut jusqu'au prochain tour. */
 } st_svc_bilan;
 void st_svc_resume(const st_svc *s, st_svc_bilan *b);
 
@@ -156,6 +158,11 @@ typedef enum { ST_EXTRAIT_FAIT = 0, ST_EXTRAIT_RATE = 1, ST_EXTRAIT_TROP_GROS = 
 [[nodiscard]] st_extrait_issue st_extrait_faire(const char *source, const char *vers, unsigned long long max);
 /* « rtkc-station --extraire-journee <source> <vers> [<mébioctets>] ». */
 int st_extrait_commande(const char *source, const char *vers, unsigned long long max);
+
+/* Un processus à part de ce programme : entrée et sortie sur /dev/null, erreurs dans le fichier neuf `erreur`
+ * (nul : /dev/null), aucun autre descripteur, aucune variable d'environnement, aucun signal bloqué, et tué par
+ * le noyau avant la diffusion. Son numéro, ou -1. */
+pid_t st_svc_processus(const char *erreur, char *const argv[]);
 
 /* ---- Appliquer, au clic seulement ------------------------------------------------------------------ */
 typedef struct {

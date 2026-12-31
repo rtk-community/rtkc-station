@@ -14,6 +14,7 @@ import json
 import math
 import os
 import shutil
+import signal
 import ssl
 import struct
 import subprocess
@@ -46,6 +47,10 @@ FAUX_CALCUL = r'''#!/usr/bin/python3 -I
 import json, os, sys, time
 ici = os.path.dirname(os.path.abspath(__file__))
 sc = json.load(open(os.path.join(ici, "scenario.json")))
+if sys.argv[1] == "--extraire-journee":  # ce que le processus d'extraction a reçu
+    etat = dict(l.split(":\t", 1) for l in open("/proc/self/status").read().splitlines() if ":\t" in l)
+    open(os.path.join(ici, "fils.json"), "w").write(json.dumps(
+        {"oom": open("/proc/self/oom_score_adj").read().strip(), "bloques": int(etat["SigBlk"], 16)}))
 if sys.argv[1] in ("--preparer-second", "--extraire-journee"):
     os.execv(sc["station"], [sc["station"]] + sys.argv[1:])
 assert sys.argv[1] == "--calculer-position"
@@ -55,6 +60,8 @@ open(os.path.join(ici, "demande-vue.json"), "w").write(json.dumps(q))
 for n in q["fichiers"].values():
     assert os.path.isfile(os.path.join(d, n)), n
 time.sleep(sc.get("dort", 0))
+if q["jour"] == sc.get("echec_jour"):
+    sys.exit(7)
 if sc.get("sortie", 0):
     print(sc.get("ligne", "calcul_impossible : essai"), file=sys.stderr)
     sys.exit(sc["sortie"])
@@ -104,7 +111,9 @@ class Banc:
         lanceur = os.environ.get("SERVICE_LANCEUR", "").split()
         self.p = subprocess.Popen(lanceur + [self.essai, f"{d}/position", f"{d}/rinex", adr + "/CODE/", adr + "/igs20.atx.gz",
                                    f"{self.r}/cert.pem", prog, f"{d}/moteur", f"{d}/echange", f"{d}/sortie"],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                  # Un signal bloqué par la Station ne doit pas le rester chez ses processus.
+                                  preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1}))
         self.dire(f"heure {ms(0, 12)}")
         self.dire("ouvrir")
 
@@ -377,6 +386,8 @@ def surveillance(b, gardes, pleine=False):
         b.dire("veille_tic")
         if os.path.isdir(extrait()) and sorted(n[-6:] for n in os.listdir(extrait())) == ["rnx.gz", "rnx.gz"]:
             break
+    fils = json.load(open(os.path.join(b.d, "calcul/fils.json")))
+    verifie(fils == {"oom": "1000", "bloques": 0}, f"processus d'extraction : tué avant la diffusion, aucun signal bloqué : {fils}")
     obs = [n for n in os.listdir(extrait()) if "_30S_MO" in n]
     verifie(len(obs) == 1 and os.stat(os.path.join(extrait(), obs[0])).st_nlink == 1, f"extrait à 30 s, à part : {os.listdir(extrait())}")
     definitives()
@@ -414,6 +425,50 @@ def surveillance(b, gardes, pleine=False):
     b.dire("antenne LEIAR25.R4")
     b.dire("veille_tic")
     verifie(vue()["jours"] == [], "antenne changée : suite vidée")
+    b.demonter()
+
+
+def bloquee(b):
+    """Une journée qui échoue à chaque fois ne retient pas les suivantes ; un dossier resté à moitié part."""
+    veille_ = datetime.timedelta(1)
+    avant = (JOUR - veille_).strftime("%Y-%m-%d")
+    b.monter(echec_jour=avant)
+    d = os.path.join(b.d, "position-veille")
+    extraits = os.path.join(d, "extraits")
+    for jour, doy in ((JOUR - veille_, DOY - 1), (JOUR, DOY)):
+        x = os.path.join(extraits, jour.strftime("%Y%m%d"))
+        os.makedirs(x, mode=0o700)
+        for fin in ("30S_MO", "MN"):
+            shutil.copy(os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d"), f"BASE00XXX_R_2026{DOY:03d}0000_01D_{fin}.rnx.gz"),
+                        os.path.join(x, f"BASE00XXX_R_2026{doy:03d}0000_01D_{fin}.rnx.gz"))
+    coupe = os.path.join(extraits, "20261201")  # Station tuée pendant l'extraction : les éphémérides seules
+    os.makedirs(coupe)
+    open(os.path.join(coupe, "BASE00XXX_R_20263350000_01D_MN.rnx.gz"), "w").close()
+    open(os.path.join(coupe, "BASE00XXX_R_20263350000_01D_30S_MO.rnx.gz.tmp"), "w").close()
+    serveur = os.path.join(b.d, "serveur/CODE/2026")
+    os.makedirs(serveur, exist_ok=True)
+    for doy in (DOY - 1, DOY):
+        for fin in ("05M_ORB.SP3", "01D_OSB.BIA", "30S_CLK.CLK", "01D_ERP.ERP"):
+            with gzip.open(os.path.join(serveur, f"COD0OPSFIN_2026{doy:03d}0000_01D_{fin}.gz"), "wt") as f:
+                f.write("definitif\n")
+    shutil.rmtree(os.path.join(b.d, "rinex"))
+    b.dire("veille_ouvrir")
+    verifie(not os.path.exists(coupe), "dossier sans observations retiré au démarrage")
+    b.dire("veille_regler 1 definitives")
+    jours, compte = [], None
+    for k in range(48):
+        b.dire(f"heure {ms(14, 1) + k * 7 * 3600000}")
+        for _ in range(12):
+            b.dire("veille_tic")
+            b.pride_repond()
+        jours = json.loads(b.dire("veille_etat"))["jours"]
+        if os.path.exists(os.path.join(d, "suite.json")):
+            compte = json.load(open(os.path.join(d, "suite.json"))).get("echec") or compte
+        if len(jours) == 2:
+            break
+    verifie([(j["jour"], j["retenu"]) for j in jours] == [(avant, False), (JOUR.strftime("%Y-%m-%d"), True)],
+            f"après trois échecs, la journée suivante : {[(j['jour'], j['retenu']) for j in jours]}")
+    verifie(compte == {"jour": avant, "n": 3}, f"échecs comptés sur la carte : {compte}")
     b.demonter()
 
 
@@ -469,6 +524,7 @@ def main():
         surveillance(b, 7, pleine=True)
         avis(b)
         mouvement(b)
+        bloquee(b)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")
     print(f"service du calcul : {b.cas} cas, 0 échec")

@@ -56,6 +56,7 @@ static bool calcul_dossier_rinex(void *ctx, const char *pipeline, ge_ds *dir)
 }
 
 static const char *calcul_indisponible(const st_api *a);
+static const st_pipeline *calcul_chaine_veillee(const st_api *a);
 static sj *calcul_texte_ou_nul(const char *s);
 static const st_pipeline *calcul_chaine(const st_api *a, const char *id);
 static bool calcul_en_service(const st_pipeline *p, st_svc_position *pos);
@@ -74,6 +75,21 @@ static bool calcul_manuel_occupe(void *ctx)
     return a->calcul && st_svc_travaille(a->calcul);
 }
 
+/* Ce qui empêche de surveiller cette chaîne ; nul : tout est là. */
+static const char *calcul_refus_veille(const st_pipeline *p)
+{
+    const char *r = calcul_refus_chaine(p);
+    return !r && (!p->enabled || !calcul_sortie(p)->enabled) ? "enregistrement_arrete" : r;
+}
+
+/* La chaîne surveillée : la première où tout est là. La même pour le calcul et pour les écarts. */
+static const st_pipeline *calcul_chaine_veillee(const st_api *a)
+{
+    for (size_t i = 0; i < a->cfg->n_pipelines; i++)
+        if (!calcul_refus_veille(&a->cfg->pipelines[i])) return &a->cfg->pipelines[i];
+    return nullptr;
+}
+
 /* La première chaîne où tout est là, ou ce qui manque à la première. La surveillance n'allume jamais un
  * enregistrement. */
 static const char *calcul_surveillee(void *ctx, st_svc_demande *d, ge_ds *dossier)
@@ -81,26 +97,16 @@ static const char *calcul_surveillee(void *ctx, st_svc_demande *d, ge_ds *dossie
     st_api *a = ctx;
     const char *manque = calcul_indisponible(a);
     if (manque) return manque;
-    manque = "chaine_inconnue";
-    for (size_t i = 0; i < a->cfg->n_pipelines; i++) {
-        const st_pipeline *p = &a->cfg->pipelines[i];
-        const char *r = calcul_refus_chaine(p);
-        const st_output *o = calcul_sortie(p);
-        if (!r && (!p->enabled || !o->enabled)) r = "enregistrement_arrete";
-        if (r) {
-            if (i == 0) manque = r;
-            continue;
-        }
-        if (!calcul_dossier_rinex(a, p->id, dossier)) continue;
-        /* Valables jusqu'à l'appel suivant : la boucle est seule. */
-        static char type[21], radome[21];
-        calcul_antenne(&p->station, type, radome);
-        const st_station_rewrite *s = &p->station;
-        *d = (st_svc_demande){.pipeline = p->id, .antenne = type, .radome = radome, .serie = s->antenna_serial,
-                              .recepteur = s->receiver, .hauteur_m = s->has_antenna_height ? s->antenna_height_m : 0};
-        return nullptr;
-    }
-    return manque;
+    const st_pipeline *p = calcul_chaine_veillee(a);
+    if (!p || !calcul_dossier_rinex(a, p->id, dossier))
+        return a->cfg->n_pipelines ? calcul_refus_veille(&a->cfg->pipelines[0]) : "chaine_inconnue";
+    /* Valables jusqu'à l'appel suivant : la boucle est seule. */
+    static char type[21], radome[21];
+    calcul_antenne(&p->station, type, radome);
+    const st_station_rewrite *s = &p->station;
+    *d = (st_svc_demande){.pipeline = p->id, .antenne = type, .radome = radome, .serie = s->antenna_serial,
+                          .recepteur = s->receiver, .hauteur_m = s->has_antenna_height ? s->antenna_height_m : 0};
+    return nullptr;
 }
 
 /* La réserve de la carte pleine, comme pour les enregistrements. */
@@ -202,17 +208,12 @@ static void calcul_applique_envoyee(st_api *a, const char *pipeline, bool final)
 /* La position diffusée par la chaîne surveillée, si elle est donnée en Europe. */
 static bool calcul_diffusee(void *ctx, double etrf[3])
 {
-    const st_api *a = ctx;
-    for (size_t i = 0; i < a->cfg->n_pipelines; i++) {
-        const st_pipeline *p = &a->cfg->pipelines[i];
-        st_svc_position s;
-        if (calcul_refus_chaine(p)) continue;
-        if (!calcul_en_service(p, &s) || (strncmp(s.repere, "ETRF", 4) && strncmp(s.repere, "ETRS", 4) && strncmp(s.repere, "RGF93", 5)))
-            return false;
-        memcpy(etrf, s.ecef_m, sizeof s.ecef_m);
-        return true;
-    }
-    return false;
+    st_svc_position s;
+    if (!calcul_en_service(calcul_chaine_veillee(ctx), &s) ||
+        (strncmp(s.repere, "ETRF", 4) && strncmp(s.repere, "ETRS", 4) && strncmp(s.repere, "RGF93", 5)))
+        return false;
+    memcpy(etrf, s.ecef_m, sizeof s.ecef_m);
+    return true;
 }
 
 static st_svc *calcul_nouveau(st_api *a)
@@ -343,6 +344,7 @@ static void calcul_cacher(sj *o)
     }
     (void)sj_set(o, "applique", sj_null());
     (void)sj_set(o, "provenance", sj_null());
+    (void)sj_set(o, "jugement", sj_null()); /* sa phrase peut donner un écart */
     (void)sj_set(o, "envoi", sj_null()); /* le contrôle du hub donne des écarts */
     sj *v = sj_get_mut(o, "surveillance");
     if (v && v->kind == SJ_OBJ) {
@@ -405,9 +407,7 @@ static sj *calcul_dernier(const st_api *a, const sj *vue)
     sj *o = sj_obj();
     bool ok = o && sj_set(o, "jour", sj_clone(sj_get(j, "jour"))) && sj_set(o, "retenu", sj_clone(sj_get(j, "retenu"))) &&
               sj_set(o, "pride", sj_clone(sj_get(j, "pride")));
-    const st_pipeline *p = nullptr;
-    for (size_t i = 0; i < a->cfg->n_pipelines && !p; i++)
-        if (!calcul_refus_chaine(&a->cfg->pipelines[i])) p = &a->cfg->pipelines[i];
+    const st_pipeline *p = calcul_chaine_veillee(a);
     st_svc_position service;
     if (ok && p && calcul_en_service(p, &service)) {
         bool europe = !strncmp(service.repere, "ETRF", 4) || !strncmp(service.repere, "ETRS", 4) || !strncmp(service.repere, "RGF93", 5);

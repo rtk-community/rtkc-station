@@ -39,6 +39,7 @@ var VigieCalcul = (function () {
       controle: "Notre calcul est fini. PRIDE PPP-AR le vérifie. Votre base continue d'émettre.",
       echec: function (r) { return "Calcul non terminé : " + r + " Vos mesures sont gardées."; },
       refuse: function (r) { return "Position non retenue : " + r + "."; },
+      refusSeul: "Position non retenue.",
       confirmer: function (r) { return "À vérifier avant de s'y fier : " + r + "."; },
       pret: function (j) { return "Position calculée avec la journée du " + j + "."; },
       provisoire: "Résultat provisoire.", final: "Résultat affiné (données définitives).",
@@ -129,6 +130,7 @@ var VigieCalcul = (function () {
       controle: "Our computation is done. PRIDE PPP-AR is checking it. Your base keeps transmitting.",
       echec: function (r) { return "Computation not finished: " + r + " Your measurements are kept."; },
       refuse: function (r) { return "Position not accepted: " + r + "."; },
+      refusSeul: "Position not accepted.",
       confirmer: function (r) { return "Check before relying on it: " + r + "."; },
       pret: function (j) { return "Position computed from the day of " + j + "."; },
       provisoire: "Provisional result.", final: "Refined result (final data).",
@@ -301,7 +303,7 @@ var VigieCalcul = (function () {
     if (fini && !formulaire) {
       if (e === "pret") h = resultat(lg, t, d) + application(lg, t, d);
       else if (e === "echec") h = p(t.echec(minuscule(raison) || (lg === "fr" ? "panne." : "failure.")), "color:var(--errt)");
-      else h = p(t.refuse(sansPoint(minuscule(texteBi(d.jugement, lg) || raison || d.raison))), "color:var(--errt)");
+      else h = p(!d.jugement && !raison ? t.refusSeul : t.refuse(sansPoint(minuscule(texteBi(d.jugement, lg) || raison || d.raison))), "color:var(--errt)");
       return h + (d.gere && q ? '<div style="margin-top:14px">' + bouton(t.reessayer, "sec", "nouveau") + "</div>" : "");
     }
     if (!d.gere || !q) return p(t.explication, "color:var(--ink)");

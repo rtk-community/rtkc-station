@@ -33,6 +33,7 @@
 #define AGE_DEFINITIVES 14 /* jours avant de calculer : les données définitives sont publiées */
 #define AGE_RAPIDES 2
 #define REPRISE_MS (6 * 3600000LL) /* après un échec */
+#define ECHECS_MAX 3               /* de la même journée, pour une raison qui lui est propre */
 #define SUITE_MAX ((size_t)64 << 10)
 #define REFERENCE 14 /* premières journées retenues, gardées : la référence du mouvement */
 
@@ -371,16 +372,8 @@ static void extraire(st_veille *v, const char *chaine, const char *source, int64
         char *n = sous(vers, ephem);
         ge_ds o = {0};
         st_ds_printf(&o, "%s/%s_01D_30S_MO.rnx.gz", vers, prefixe);
-        pid_t p = n && !o.oom && st_svc_poser(nav, n) ? fork() : -1;
-        if (p == 0) {
-            int nul = open("/dev/null", O_RDWR);
-            if (nul < 0 || dup2(nul, 0) < 0 || dup2(nul, 1) < 0 || dup2(nul, 2) < 0) _exit(127);
-            for (int fd = 3; fd < 4096; fd++) (void)close(fd);
-            char *const argv[] = {(char *)(uintptr_t)v->service.programme, (char *)"--extraire-journee", obs, o.s, nullptr};
-            char *const envp[] = {nullptr};
-            execve(argv[0], argv, envp);
-            _exit(127);
-        }
+        char *const argv[] = {(char *)(uintptr_t)v->service.programme, (char *)"--extraire-journee", obs, o.s, nullptr};
+        pid_t p = n && !o.oom && st_svc_poser(nav, n) ? st_svc_processus(nullptr, argv) : -1;
         if (p > 0) {
             v->extrait = p;
             memcpy(v->extrait_jour, nom, sizeof v->extrait_jour);
@@ -420,6 +413,59 @@ static unsigned extraits_trier(st_veille *v, int64_t aujourdhui, int64_t age, in
     }
     closedir(h);
     return n;
+}
+
+/* Une Station tuée pendant une extraction laisse un dossier sans observations : il part, la journée pourra être
+ * refaite. L'extrait, lui, n'existe que complet (renommé à la fin). */
+static void extraits_nettoyer(const st_veille *v)
+{
+    DIR *h = opendir(v->extraits);
+    struct dirent *f;
+    while (h && (f = readdir(h)) != nullptr) {
+        if (f->d_name[0] == '.') continue;
+        int d = openat(dirfd(h), f->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        DIR *g = d >= 0 ? fdopendir(d) : nullptr;
+        struct dirent *x;
+        bool complet = false;
+        while (g && (x = readdir(g)) != nullptr) complet = complet || st_svc_observations(x->d_name, "_01D_");
+        if (g) {
+            closedir(g);
+            if (!complet) extrait_retirer(v, f->d_name);
+        } else if (d >= 0) {
+            close(d);
+        }
+    }
+    if (h) closedir(h);
+}
+
+/* La raison tient-elle à la journée elle-même ? Le réseau, les données précises, la diffusion, la mémoire et la
+ * place ne la condamnent pas. */
+static bool raison_de_la_journee(const char *r)
+{
+    static const char *const R[] = {"extrait",        "journee_trop_grosse", "journee_absente", "journee_incomplete",
+                                    "journee_trop_courte", "mesures_absentes", "panne",           "duree",
+                                    "demande",        "coupures"};
+    for (size_t k = 0; k < sizeof R / sizeof *R; k++)
+        if (!strcmp(r, R[k])) return true;
+    return false;
+}
+
+/* Compte un échec de plus de cette journée, gardé avec la suite ; rend le total. */
+static unsigned echec_compter(st_veille *v, int64_t jour)
+{
+    char nom[16];
+    jour_nom(jour, "%04d-%02u-%02u", nom);
+    const sj *avant = sj_get(v->suite, "echec");
+    double n = 0;
+    if (!texte_vaut(avant, "jour", nom) || !sj_as_f64(sj_get(avant, "n"), &n) || !(n >= 0 && n < ECHECS_MAX)) n = 0;
+    sj *o = sj_obj();
+    if (!o || !sj_set(o, "jour", sj_str(nom)) || !sj_set(o, "n", sj_u64((uint64_t)n + 1))) {
+        sj_free(o);
+        return 0;
+    }
+    if (!sj_set(v->suite, "echec", o)) return 0;
+    (void)ecrire_json(v->dossier, "suite.json", v->suite);
+    return (unsigned)n + 1;
 }
 
 /* ==== Tour ==================================================================================== */
@@ -494,6 +540,13 @@ void st_veille_tic(st_veille *v)
     }
     v->reprise_ms = 0;
     if (!jour || v->extrait || v->env.manuel_occupe(v->env.ctx)) return;
+    /* Une journée qui échoue à chaque fois ne retient pas les suivantes. */
+    if (b.fin == ST_SVC_ECHEC && raison_de_la_journee(b.raison) && echec_compter(v, b.jour) >= ECHECS_MAX) {
+        if (!deja_calcule(v, b.jour) && !noter(v, &b)) return;
+        extrait_retirer_jour(v, b.jour);
+        st_svc_oublier(v->svc);
+        return;
+    }
     d.jour = jour;
     d.definitives = !v->rapide;
     d.final = false;
@@ -535,6 +588,7 @@ st_veille *st_veille_new(struct event_base *base, const char *dossier, const st_
         return nullptr;
     }
     (void)mkdir(v->extraits, 0700);
+    extraits_nettoyer(v);
     sj *r = lire_json(dossier, "veille.json");
     bool b;
     if (sj_as_bool(sj_get(r, "allumee"), &b)) v->allumee = b;
