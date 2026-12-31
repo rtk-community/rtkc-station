@@ -917,12 +917,12 @@ elif [ "$FROM_SOURCE" = 1 ]; then
   command -v git >/dev/null || die "git requis pour --from-source"
   c23() { for c in gcc-14 clang-18; do command -v "$c" >/dev/null && { echo "$c"; return 0; }; done; return 1; }
   libs_ok() { command -v make >/dev/null && command -v pkg-config >/dev/null \
-    && pkg-config --exists libevent_core libevent_extra libevent_openssl openssl zlib; }
+    && pkg-config --exists libevent_core libevent_extra libevent_openssl openssl zlib jansson; }
   if ! c23 >/dev/null || ! libs_ok; then
-    command -v apt-get >/dev/null || die "compilateur C23 (gcc 14 ou clang 18), make, pkg-config, libevent, OpenSSL et zlib requis"
-    confirm "Installer les outils de construction par apt (gcc-14, make, pkg-config, libevent-dev, libssl-dev, zlib1g-dev) ?" \
+    command -v apt-get >/dev/null || die "compilateur C23 (gcc 14 ou clang 18), make, pkg-config, libevent, OpenSSL, zlib et Jansson requis"
+    confirm "Installer les outils de construction par apt (gcc-14, make, pkg-config, libevent-dev, libssl-dev, zlib1g-dev, libjansson-dev) ?" \
       || die "outils de construction requis"
-    apt-get install -y -q gcc-14 make pkg-config libevent-dev libssl-dev zlib1g-dev \
+    apt-get install -y -q gcc-14 make pkg-config libevent-dev libssl-dev zlib1g-dev libjansson-dev \
       || die "outils de construction introuvables (gcc 14 n'existe qu'à partir de Debian 13 ou Ubuntu 24.04) : installer le paquet publié (sans --from-source) ou --binary"
   fi
   CC_C23="$(c23)" || die "aucun compilateur C23 (gcc 14 ou clang 18) : installer le paquet publié (sans --from-source) ou --binary"

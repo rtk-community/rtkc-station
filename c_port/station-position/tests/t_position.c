@@ -4,6 +4,8 @@
  * des fichiers fabriqués. Le premier dossier reçoit les fichiers, le second n'a presque pas de place ;
  * position.mk les monte en mémoire, ils disparaissent avec le programme. */
 #define _DEFAULT_SOURCE 1
+#include <fcntl.h>
+#include <sys/statvfs.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -983,6 +985,27 @@ static void t_textes(void)
             !st_prep_jour(1970, 1, 1, &j) && !st_prep_jour(2026, 4, 31, &j));
 }
 
+/* Carte presque pleine : de la place reste, mais moins que la réserve de la Station. Rien n'est écrit. */
+static void t_reserve(void)
+{
+    ge_ds d = {0};
+    pf_orbites(&d, &(pf_options){0});
+    poser_ds("brut", &d);
+    char de[400];
+    snprintf(de, sizeof de, "%s", ch("brut"));
+    struct statvfs v;
+    if (statvfs(g_dir, &v) != 0) exit(2);
+    const off_t libre = (off_t)((uint64_t)v.f_bavail * v.f_frsize), garde = 50 << 20;
+    int fd = open(ch("rempli"), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0 || libre <= garde || posix_fallocate(fd, 0, libre - garde) != 0 || close(fd) != 0) exit(2);
+    st_prep_fichier f;
+    ATTENDU(st_prep_orbites(de, ch("pret"), g_jour, &f), ST_PREP_PLACE);
+    VERIFIE(!existe("pret") && !existe("pret.part"));
+    if (unlink(ch("rempli")) != 0) exit(2);
+    ATTENDU(st_prep_orbites(de, ch("pret"), g_jour, &f), ST_PREP_OK);
+    (void)unlink(ch("pret"));
+}
+
 /* Dossier sans place (petit disque monté par l'appelant) : dit, et rien ne reste. */
 static void t_plein(const char *plein)
 {
@@ -1036,6 +1059,7 @@ int main(int argc, char **argv)
     t_antennes();
     t_produits();
     t_tout();
+    t_reserve();
     t_plein(argv[2]);
     printf("position : %d vérifications, %d échec(s)\n", essais, echecs);
     return echecs != 0;

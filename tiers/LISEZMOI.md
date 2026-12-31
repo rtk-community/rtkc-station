@@ -20,7 +20,7 @@ La conversion des mesures, le RINEX et la compression Hatanaka sont faits par no
 
 Ne sont pas ici, mais dans [`THIRD_PARTY.md`](../THIRD_PARTY.md) :
 
-- les bibliothèques liées dans le programme (musl, libevent, OpenSSL, zlib) : elles en font partie ;
+- les bibliothèques liées dans le programme (musl, libevent, OpenSSL, zlib, Jansson) : elles en font partie ;
 - le code repris d'un autre projet et réécrit chez nous, et les polices.
 
 ## Un dossier : toujours les mêmes fichiers

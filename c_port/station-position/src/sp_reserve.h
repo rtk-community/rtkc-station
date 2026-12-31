@@ -12,11 +12,13 @@
 #include <string.h>
 #include <sys/statvfs.h>
 
-#define SP_RESERVE_OCTETS 100000000ULL /* ce qui doit rester libre après le fichier écrit */
+#include "station/st_place.h"
+
 /* « os error 28 » : le calcul classe la panne comme un manque de place. */
 #define MH_RESERVE_TEXTE "disque presque plein (os error 28)"
 
-/* Avant d'écrire un gros fichier. Place inconnue : permis, l'écriture dira l'erreur. */
+/* Avant d'écrire : la réserve de la Station pour le disque du système (st_place.h) doit rester libre après le
+ * fichier. Place inconnue : permis, l'écriture dira l'erreur. */
 static inline bool mh_reserve_permet(const char *chemin, uint64_t octets)
 {
     char c[4096];
@@ -31,7 +33,7 @@ static inline bool mh_reserve_permet(const char *chemin, uint64_t octets)
     }
     const uint64_t u = v.f_frsize ? v.f_frsize : v.f_bsize;
     const uint64_t libre = (uint64_t)v.f_bavail * u;
-    return !v.f_blocks || (libre >= octets && libre - octets >= SP_RESERVE_OCTETS);
+    return !v.f_blocks || (libre >= octets && libre - octets >= st_place_reserve((uint64_t)v.f_blocks * u, true));
 }
 
 #endif

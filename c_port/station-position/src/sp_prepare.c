@@ -22,6 +22,7 @@
 #include "gnss_engine/ge_time.h"
 #include "station/st_calcul.h"
 #include "../../station/src/st_util.h"
+#include "sp_reserve.h"
 
 #define MIO ((uint64_t)1 << 20)
 /* Tailles décompressées. 24 h à 30 s : RINEX, moins de 40 Mio ; la table igs20 dépasse déjà 60 Mio. */
@@ -272,6 +273,8 @@ static st_prep_err ecrivain_ouvrir(const char *vers, ecrivain **out)
 
 static void vider(ecrivain *e, const char *p, size_t n)
 {
+    /* La carte garde sa réserve : le calcul ne la remplit pas. */
+    if (e->err == ST_PREP_OK && n && !mh_reserve_permet(e->part, n)) e->err = ST_PREP_PLACE;
     while (n && e->err == ST_PREP_OK) {
         ssize_t w = write(e->fd, p, n);
         if (w < 0 && errno == EINTR) continue;
