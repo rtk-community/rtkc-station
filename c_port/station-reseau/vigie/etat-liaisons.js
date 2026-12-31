@@ -46,9 +46,9 @@
       boitier: "Ce boîtier", hub: "Hub", aucunHub: "aucun hub", relie: "relié", injoignable: "injoignable", attente: "en attente",
       casters: "Casters", sorties: function (n) { return n + " sortie" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " servi" + (n > 1 ? "s" : ""); },
       sortiesT: "Sorties", actives: function (n) { return n + " sortie" + (n > 1 ? "s" : "") + " active" + (n > 1 ? "s" : ""); },
-      cols: ["Récepteur", "Caster", "Point de montage", "Dernière écriture", "Rovers", "État"],
-      jamais: "Jamais envoyé", fileDepuis: "En attente ",
-      precisionAge: "Temps depuis la dernière observation RTCM écrite par la Station, depuis son démarrage. Sur un serveur, il suffit d’une écriture vers un client. Ce délai ne confirme pas la réception par le caster ou le rover.",
+      cols: ["Récepteur", "Destination", "Point de montage", "Dernière écriture RTCM", "Rovers", "État"],
+      jamais: "Jamais écrit", observation: "Observation", horsRtcm: "Format RINEX", fileDepuis: "En attente ",
+      precisionAge: "Âge de la dernière trame RTCM entièrement écrite par la Station depuis son démarrage. L’âge de la dernière observation apparaît séparément. Pour un serveur, cette mesure porte sur le dernier client servi. La réception par la destination reste à vérifier.",
       local: function (p) { return "caster de la station" + (p ? " :" + p : ""); }, fichiers: "fichiers", serveur: function (p) { return "serveur TCP" + (p ? " :" + p : ""); }, serie: "port série",
       etats: { connected: ["ok", "Diffuse"], listening: ["ok", "Diffuse"], writing: ["ok", "Enregistre"], connecting: ["warn", "Connexion"], error: ["err", "Injoignable"],
         refused: ["err", "Refusé"], conflict: ["err", "Conflit"], disabled: ["mut", "Suspendue"], idle: ["mut", "En attente"],
@@ -128,9 +128,9 @@
       boitier: "This box", hub: "Hub", aucunHub: "no hub", relie: "linked", injoignable: "unreachable", attente: "waiting",
       casters: "Casters", sorties: function (n) { return n + " output" + (n > 1 ? "s" : ""); }, rovers: "Rovers", servis: function (n) { return n + " served"; },
       sortiesT: "Outputs", actives: function (n) { return n + " active output" + (n > 1 ? "s" : ""); },
-      cols: ["Receiver", "Caster", "Mountpoint", "Last write", "Rovers", "Status"],
-      jamais: "Never sent", fileDepuis: "Queued ",
-      precisionAge: "Time since the Station last wrote an RTCM observation during this run. For a server, a write to any client counts. This does not confirm receipt by the caster or rover.",
+      cols: ["Receiver", "Destination", "Mountpoint", "Last RTCM write", "Rovers", "Status"],
+      jamais: "Never written", observation: "Observation", horsRtcm: "RINEX format", fileDepuis: "Queued ",
+      precisionAge: "Age of the last complete RTCM frame written during this run. The last observation is shown separately. For a server, this measures the last client written to. Check reception at the destination separately.",
       local: function (p) { return "station caster" + (p ? " :" + p : ""); }, fichiers: "files", serveur: function (p) { return "TCP server" + (p ? " :" + p : ""); }, serie: "serial port",
       etats: { connected: ["ok", "Broadcasting"], listening: ["ok", "Broadcasting"], writing: ["ok", "Recording"], connecting: ["warn", "Connecting"], error: ["err", "Unreachable"],
         refused: ["err", "Refused"], conflict: ["err", "Conflict"], disabled: ["mut", "Suspended"], idle: ["mut", "Waiting"],
@@ -259,6 +259,19 @@
     if (x.state === "disabled" && (x.kind === "rinex" || x.kind === "file")) { return ["mut", lg === "fr" ? "Arrêté par vous" : "Stopped by you"]; }
     return T[lg].etats[x.state] || ["warn", String(x.state || "")];
   }
+  function ageEcriture(lg, ms) {
+    if (ms === null) { return T[lg].jamais; }
+    var n = E.nb(ms);
+    return n === null || n < 0 ? "—" : age(lg, n);
+  }
+  function ecritures(lg, mesure, kind) {
+    var t = T[lg];
+    if (kind === "rinex") { return esc(t.horsRtcm); }
+    var dernier = mesure ? mesure.rtcm_age_ms : undefined;
+    var correction = mesure ? mesure.correction_age_ms : undefined;
+    var obs = correction !== undefined ? '<br><small data-age-observation>' + esc(t.observation + " · " + ageEcriture(lg, correction)) + "</small>" : "";
+    return '<span data-age-rtcm>' + esc(ageEcriture(lg, dernier)) + "</span>" + obs;
+  }
   function sorties(lg, chs, info, rtcm, o) {
     var t = T[lg], rows = [], act = 0;
     var ages = rtcm && rtcm.known && Array.isArray(rtcm.corrections) ? rtcm.corrections : [];
@@ -269,15 +282,12 @@
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
-        var ms = mesure && E.nb(mesure.correction_age_ms);
-        var ecrit = mesure && mesure.correction_age_ms === null ? t.jamais :
-          ms != null && ms >= 0 ? age(lg, ms) : "—";
         var file = fr && E.nb(fr.pending_age_ms) !== null ?
           "<br><small>" + esc(t.fileDepuis + age(lg, fr.pending_age_ms)) + "</small>" : "";
         var cl = x.kind === "ntrip_caster" || x.kind === "tcp_server" ? String(E.nb(x.clients) || 0) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
-          esc(ecrit), esc(cl), E.chipc(etat[0], etat[1]) + file
+          ecritures(lg, mesure, x.kind), esc(cl), E.chipc(etat[0], etat[1]) + file
         ], [1, 2, 3, 4]));
       });
     });
@@ -501,6 +511,25 @@
       (cible ? '<a class="lien-rtcm" href="' + cible + '">' + esc(r[3]) + "</a>" : "") + "</p>";
   }
 
+  function resumeFiltres(lg, types) {
+    var fr = lg === "fr", groupes = { drop: [], keep: [], pipeline: [], osnma: [] };
+    var libelles = fr ? {
+      drop: "Types explicitement exclus", keep: "Types hors de la sélection", pipeline: "Filtre de la chaîne", osnma: "Contrôle OSNMA"
+    } : {
+      drop: "Explicitly excluded types", keep: "Types outside the selection", pipeline: "Pipeline filter", osnma: "OSNMA check"
+    };
+    types.forEach(function (x) { if (x && Object.hasOwn(groupes, x.reason) && Number.isInteger(x.type)) { groupes[x.reason].push(x.type); } });
+    var lignes = Object.keys(groupes).filter(function (k) { return groupes[k].length; }).map(function (k) {
+      var valeurs = groupes[k];
+      var texte = valeurs.slice(0, 12).join(", ");
+      if (valeurs.length > 12) { texte += " (+" + (valeurs.length - 12) + ")"; }
+      return "<li>" + esc(libelles[k] + " · " + texte) + "</li>";
+    });
+    if (!lignes.length) { return ""; }
+    return '<div class="note-rtcm" data-filtres-rtcm><strong>' + esc(fr ? "Filtres et contrôles signalés" : "Reported filters and checks") +
+      "</strong><ul>" + lignes.join("") + "</ul></div>";
+  }
+
   function suiviRtcm(lg, d) {
     var fr = lg === "fr", bilan = d.page && d.page.rtcm;
     var titre = fr ? "Messages RTCM par sortie" : "RTCM messages by output";
@@ -522,9 +551,9 @@
           '</dd><dd class="m">' + esc(dernier) + "</dd></div>";
       });
       var lien = s.lien ? '<a class="lien-rtcm" href="' + s.lien + '">' + (fr ? "Messages RTCM" : "RTCM messages") + " · " + esc(s.titre) + "</a>" : "";
-      return E.card("cast", s.titre, debut, positionBase(lg, s) + '<p class="note-rtcm">' +
+      return E.card("cast", s.titre, debut, positionBase(lg, s) + resumeFiltres(lg, s.types) + lien + '<p class="note-rtcm">' +
         esc(fr ? "Trames écrites par la Station et dernière écriture complète vers le caster." : "Frames written by the Station and last complete write to the caster.") +
-        '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>" + lien, "c6", " data-rtcm");
+        '</p><dl class="types-rtcm">' + lignes.join("") + "</dl>", "c6", " data-rtcm");
     });
     return cartes.join("");
   }

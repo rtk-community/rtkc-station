@@ -154,6 +154,17 @@ void c_enreg(void)
         st_enreg_place(e, 2, false);
         for (int k = 0; k < 200 && !s.trames; k++, st_enreg_lire(e, &s)) usleep(20000);
         CHECK("enregistrement à part, lancé par une reprise : puis s'écrit", s.trames == 1);
+        CHECK("enregistrement RTCM : première observation à l’heure de son écriture",
+              s.observe && s.observe_ms == s.last_write_ms);
+        const uint64_t obs_avant = s.observe_ms;
+        usleep(20000);
+        const uint8_t ref[19] = {0x3e, 0xd0}; /* type 1005 */
+        size_t longueur = 0;
+        const bool encodee = gc_encode_frame(ref, sizeof ref, m, sizeof m, &longueur) == GC_OK && longueur > 0;
+        if (encodee) st_enreg_trame(e, m, longueur, nullptr, t);
+        for (int k = 0; k < 200 && s.trames < 2; k++, st_enreg_lire(e, &s)) usleep(20000);
+        CHECK("enregistrement RTCM : une référence rajeunit l’écriture, avec la même dernière observation",
+              encodee && s.trames == 2 && s.last_write_ms > obs_avant && s.observe_ms == obs_avant);
         st_enreg_finir(e);
         st_enreg_free(e);
     }

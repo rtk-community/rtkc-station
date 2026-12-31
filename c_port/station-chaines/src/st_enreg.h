@@ -43,6 +43,7 @@ typedef struct {
     const char *etat; /* littéral */
     char *erreur;     /* possédé */
     uint64_t octets, trames, perdues;
+    uint64_t last_write_ms; /* dernière trame du fichier RTCM (horloge monotone), si trames > 0 */
     st_rinex_status rinex;  /* possédé (st_rinex_status_free) */
     const char *stopping;   /* littéral, st_rinex_task_stopping ; nullptr : rien à attendre */
     bool arrete;            /* le dernier arrêt demandé est pris en compte */

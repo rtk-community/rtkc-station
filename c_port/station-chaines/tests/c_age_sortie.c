@@ -9,10 +9,14 @@ static bool compare(st_shared *sh, bool debut)
     const sj *a = sj_get(v, "corrections");
     const sj *x = sj_get(sj_at(a, 0), "correction_age_ms");
     const sj *y = sj_get(sj_at(a, 1), "correction_age_ms");
-    int64_t t, u;
-    bool ok = sj_len(a) == 2 && x && y &&
-              (debut ? sj_is_null(x) && sj_is_null(y) :
-               sj_as_i64(x, &t) && t >= 0 && sj_as_i64(y, &u) && u >= t + 90);
+    const sj *f = sj_get(sj_at(a, 0), "rtcm_age_ms");
+    const sj *g = sj_get(sj_at(a, 1), "rtcm_age_ms");
+    int64_t t, u, v1, v2;
+    bool ok = sj_len(a) == 2 && x && y && f && g &&
+              (debut ? sj_is_null(x) && sj_is_null(y) && sj_is_null(f) && sj_is_null(g) :
+               sj_as_i64(x, &t) && t >= 0 && sj_as_i64(y, &u) && u >= t + 90 &&
+               sj_as_i64(f, &v1) && v1 >= 0 && t >= v1 + 90 &&
+               sj_as_i64(g, &v2) && v2 >= 0 && u >= v2 + 90);
     sj_free(v);
     return ok;
 }
@@ -73,5 +77,5 @@ end:
     rmdir(dir);
     st_mode_herite_set(true);
     if (ok) c_ok();
-    else c_fail("Vigie", "aucun envoi, puis âges distincts malgré la 1005 et une première mesure de 60 s");
+    else c_fail("Vigie", "aucune écriture, puis âges des observations et des dernières trames distincts après la 1005");
 }

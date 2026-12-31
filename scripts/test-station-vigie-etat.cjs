@@ -307,7 +307,7 @@ function rover(port, mp) {
         pe.on('pageerror', (e) => fautes.push('liaisons (états et durées) : erreur de script : ' + e.message));
         const lentes = { late: true, pending_age_ms: 754000, max_age_ms: 10000, stale_frames: 0, late_cuts: 0 };
         const cas = [ // état, complément, âge de la dernière écriture, prochain essai ; puis textes attendus
-          { state: 'waiting_data', age: null, fr: ['Jamais envoyé', 'Attend le récepteur'], en: ['Never sent', 'Waiting for the receiver'] },
+          { state: 'waiting_data', age: null, fr: ['Jamais écrit', 'Attend le récepteur'], en: ['Never written', 'Waiting for the receiver'] },
           { state: 'retry', age: 59900, essai: 40, fr: ['59,9 s', 'Nouvel essai'], en: ['59.9 s', 'Retrying'] },
           { state: 'auth_refused', age: 60000, essai: 600, fr: ['1 min', 'Mot de passe refusé'], en: ['1 min', 'Password refused'] },
           { state: 'not_found', age: 3723000, essai: 300, fr: ['1 h 02', 'Point de montage inconnu'], en: ['1 h 02', 'Unknown mountpoint'] },
@@ -322,7 +322,7 @@ function rover(port, mp) {
           r.fulfill({ contentType: 'application/json', body: JSON.stringify(v) });
         });
         await pe.route('**/api/vigie/rtcm', (r) => r.fulfill({ json: { known: true, outputs: [],
-          corrections: cas.map((c, index) => ({ chain: chs[0].id, index, correction_age_ms: c.age })) } }));
+          corrections: cas.map((c, index) => ({ chain: chs[0].id, index, correction_age_ms: c.age, rtcm_age_ms: c.age })) } }));
         await pe.goto(base + '/vigie/etat-liaisons.html');
         for (const [lg, details] of [['fr', ['Nouvel essai dans 40 s.', 'Nouvel essai dans 10 min.', 'Nouvel essai dans 5 min.', 'Données en attente depuis 12 min (au plus 10 s)']],
           ['en', ['Next attempt in 40 s.', 'Next attempt in 10 min.', 'Next attempt in 5 min.', 'Data waiting for 12 min (at most 10 s)']]]) {
@@ -336,7 +336,7 @@ function rover(port, mp) {
           eq(await lignes.count(), cas.length, 'liaisons, ' + lg + ' : une ligne par état');
           for (let i = 0; i < cas.length; i++) {
             const valeur = async (k) => (await lignes.nth(i).locator('td').nth(k).locator('> span').last().textContent()).trim();
-            eq(await valeur(3), cas[i][lg][0], 'liaisons, ' + lg + ' : dernière écriture, sortie « ' + cas[i].state + ' »');
+            eq(await lignes.nth(i).locator('[data-age-rtcm]').textContent(), cas[i][lg][0], 'liaisons, ' + lg + ' : dernière écriture, sortie « ' + cas[i].state + ' »');
             eq(await valeur(5), cas[i][lg][1], 'liaisons, ' + lg + ' : état « ' + cas[i].state + ' »');
           }
           const tout = (await vue.locator('main').innerText()).replace(/\s+/g, ' ');
@@ -484,7 +484,7 @@ function rover(port, mp) {
         const chaine = etat.pipelines[0];
         const rang = chaine.outputs.findIndex(x => x.kind === 'ntrip_caster');
         await pl.route('**/api/vigie/rtcm', r => r.fulfill({ json: { known: true, outputs: [],
-          corrections: [{chain: chaine.id, index: rang, correction_age_ms: ageEcrit}] } }));
+          corrections: [{chain: chaine.id, index: rang, correction_age_ms: ageEcrit, rtcm_age_ms: ageEcrit}] } }));
         await pl.route('**/api/status', marquer);
         await pl.goto(base + '/vigie/etat-liaisons.html');
         const lf = pl.locator('[data-lang="fr"]');
@@ -497,7 +497,7 @@ function rover(port, mp) {
           tout.includes('coupures pour retard : 1'), 'liaisons (retard) : détail de la sortie');
         const ageLigne = () => pl.locator('[data-lang="fr"] main section.p.c7 tbody tr')
           .filter({ hasText: 'En retard' }).first().locator('td').nth(3).innerText();
-        ok((await ageLigne()).includes('Jamais envoyé'), 'aucune correction écrite malgré l’entrée active');
+        ok((await ageLigne()).includes('Jamais écrit'), 'aucune correction écrite malgré l’entrée active');
         for (const ms of [3200, 11500]) {
           ageEcrit = ms;
           await pl.reload();
