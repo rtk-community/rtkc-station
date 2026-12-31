@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Interface Vigie de la Station C : carte « Calculer la position de la base » (Réglages › Position, #calcul).
 // Données : GET /api/position/calcul (étape, résultat, contrôle PRIDE, chaînes) ; écritures :
-// .../lancer, .../arreter, .../pride. La page n'envoie jamais de coordonnées, et rien n'est appliqué ici.
+// .../lancer, .../arreter, .../pride, .../pride/installer, .../appliquer, .../remettre. La page n'envoie jamais de
+// coordonnées ; le bouton « Appliquer » n'existe que si la Station le permet (niveau 2).
+// Un résultat présent passe en premier ; le formulaire ne revient qu'avec « Calculer à nouveau ».
 // La carte se relit seule pendant un calcul, sans redessiner le reste de la page (les saisies en cours restent).
 /* global Vigie, VR */
 var VigieCalcul = (function () {
   "use strict";
   var esc = VR.esc;
   var etat = null, minuterie = null, envoi = false, message = null, coche = false;
+  var formulaire = false, detail = false, immobile = false, verifie = false, aConfirmer = false;
 
   var T = {
     fr: {
       titre: "Calculer la position de la base",
-      explication: "La Station peut calculer sa position avec 24 h de mesures. Aucune mesure ni position n'est envoyée.",
+      explication: "La Station peut calculer sa position avec 24 h de mesures (12 h au moins). Vos mesures ne quittent pas la Station.",
       telecharge: "Elle télécharge environ 40 Mo la première fois, puis environ 6 Mo pour l'affinage : données de l'université de Berne et de l'IGS. Ces serveurs voient votre adresse internet et le jour demandé.",
-      antenne: function (n, h) { return "Antenne posée : " + n + ", hauteur " + h + " m. Est-ce exact ?"; },
-      mauvaise: "Une mauvaise antenne choisie dans la liste ne peut pas être détectée.",
+      antenne: function (n, h) { return "Antenne posée : " + n + ", hauteur " + h + "\u00a0m."; },
+      mauvaise: "Vérifiez bien le modèle : la Station ne peut pas voir si ce n'est pas le bon.",
       affiner: "Affiner le résultat quand les données définitives sont publiées (une à deux semaines).",
       calculer: "Calculer", arreter: "Arrêter", reessayer: "Calculer à nouveau",
       enPlace: function (j) { return "Cette antenne était-elle déjà en place le " + j + ", à cette hauteur ?"; },
@@ -44,11 +47,24 @@ var VigieCalcul = (function () {
       pride: "Contrôle par PRIDE PPP-AR",
       prideDit: "Un second logiciel, venu de l'université de Wuhan, refait le calcul sur les mêmes mesures. Il n'est pas livré avec la Station.",
       prideAllume: "Vérifier par PRIDE",
-      pridePret: "Prêt", prideAbsent: "Pas installé", prideEteint: "Éteint",
-      prideInstaller: "Pour l'installer, tapez sur la Station : sudo rtkc-pride installer",
+      pridePret: "Prêt", prideAbsent: "Pas installé", prideEteint: "Éteint", prideEnCours: "Installation en cours",
+      prideInstaller: "Installer PRIDE",
+      prideBesoin: "Il faut un système 64 bits et 500 Mo de mémoire et de place libres. L'installation peut durer longtemps.",
+      prideInstallation: "Installation de PRIDE en cours. Vous pouvez quitter la page.",
+      prideRate: "L'installation de PRIDE n'a pas réussi. La Station marche comme avant.",
+      prideSans: "Le calcul reste possible, sans second avis.",
+      prideAncien: "Relancez l'installateur de la Station une fois pour pouvoir installer PRIDE d'ici.",
       accord2: "Vérifiée par PRIDE", accord3: "PRIDE d'accord", accord3Texte: "PRIDE trouve la même position. Ce contrôle est encore à l'essai.",
-      ecartTitre: "PRIDE ne trouve pas la même position",
-      ecart: function (p, h) { return "Écart : " + p + " cm à plat, " + h + " cm en hauteur. Cette position n'est ni appliquée ni envoyée. Vérifiez l'antenne, sa hauteur, et refaites une journée."; },
+      ecartTitre: "PRIDE pas d'accord",
+      ecart: function (p, h) { return "PRIDE ne trouve pas la même position. Écart : " + p + "\u00a0cm à plat, " + h + "\u00a0cm en hauteur. Cette position n'est ni appliquée ni envoyée. Vérifiez l'antenne, sa hauteur, et refaites une journée."; },
+      voirDetail: "Voir le détail",
+      immobile: function (j) { return "L'antenne n'a pas bougé depuis le " + j + "."; },
+      petit: "La Station ne peut pas voir un petit déplacement.",
+      jaiVerifie: "J'ai vérifié l'antenne, sa hauteur et l'endroit.",
+      applique: "La base diffusera cette position. Les corrections s'arrêtent quelques secondes pendant le redémarrage.",
+      versHub: "Elle sera aussi envoyée à votre hub, qui la compare aux bases voisines. Vos mesures restent ici.",
+      appliquer: "Appliquer cette position", appliquee: function (q) { return "Position appliquée le " + q + "."; },
+      remettre: "Remettre l'ancienne position",
       nonVerif: "Non vérifiée par PRIDE",
       raisonsPride: {
         pride_absent: "PRIDE n'est pas installé.", pride_eteint: "le contrôle est éteint.", diffusion: "la diffusion des corrections est passée d'abord.",
@@ -61,10 +77,10 @@ var VigieCalcul = (function () {
     },
     en: {
       titre: "Compute the base position",
-      explication: "The Station can compute its position from 24 h of measurements. No measurement or position is sent.",
+      explication: "The Station can compute its position from 24 h of measurements (at least 12 h). Your measurements never leave the Station.",
       telecharge: "It downloads about 40 MB the first time, then about 6 MB to refine: data from the University of Bern and the IGS. These servers see your internet address and the requested day.",
-      antenne: function (n, h) { return "Installed antenna: " + n + ", height " + h + " m. Is this correct?"; },
-      mauvaise: "A wrong antenna chosen from the list cannot be detected.",
+      antenne: function (n, h) { return "Installed antenna: " + n + ", height " + h + "\u00a0m."; },
+      mauvaise: "Check the model carefully: the Station cannot tell if it is the wrong one.",
       affiner: "Refine the result when final data is published (one to two weeks).",
       calculer: "Compute", arreter: "Stop", reessayer: "Compute again",
       enPlace: function (j) { return "Was this antenna already in place on " + j + ", at this height?"; },
@@ -93,11 +109,24 @@ var VigieCalcul = (function () {
       pride: "Check by PRIDE PPP-AR",
       prideDit: "A second program, from Wuhan University, redoes the computation on the same measurements. It is not shipped with the Station.",
       prideAllume: "Check with PRIDE",
-      pridePret: "Ready", prideAbsent: "Not installed", prideEteint: "Off",
-      prideInstaller: "To install it, type on the Station: sudo rtkc-pride installer",
+      pridePret: "Ready", prideAbsent: "Not installed", prideEteint: "Off", prideEnCours: "Installing",
+      prideInstaller: "Install PRIDE",
+      prideBesoin: "It needs a 64-bit system and 500 MB of free memory and space. Installing can take a long time.",
+      prideInstallation: "Installing PRIDE. You can leave this page.",
+      prideRate: "Installing PRIDE did not succeed. The Station works as before.",
+      prideSans: "The computation still works, without a second opinion.",
+      prideAncien: "Run the Station installer once to be able to install PRIDE from here.",
       accord2: "Checked by PRIDE", accord3: "PRIDE agrees", accord3Texte: "PRIDE finds the same position. This check is still on trial.",
-      ecartTitre: "PRIDE does not find the same position",
-      ecart: function (p, h) { return "Difference: " + p + " cm horizontally, " + h + " cm in height. This position is neither applied nor sent. Check the antenna, its height, and record another day."; },
+      ecartTitre: "PRIDE disagrees",
+      ecart: function (p, h) { return "PRIDE does not find the same position. Difference: " + p + "\u00a0cm horizontally, " + h + "\u00a0cm in height. This position is neither applied nor sent. Check the antenna, its height, and record another day."; },
+      voirDetail: "Show details",
+      immobile: function (j) { return "The antenna has not moved since " + j + "."; },
+      petit: "The Station cannot see a small movement.",
+      jaiVerifie: "I have checked the antenna, its height and the location.",
+      applique: "The base will broadcast this position. Corrections stop for a few seconds during the restart.",
+      versHub: "It will also be sent to your hub, which compares it with neighbouring bases. Your measurements stay here.",
+      appliquer: "Apply this position", appliquee: function (q) { return "Position applied on " + q + "."; },
+      remettre: "Restore the previous position",
       nonVerif: "Not checked by PRIDE",
       raisonsPride: {
         pride_absent: "PRIDE is not installed.", pride_eteint: "the check is turned off.", diffusion: "sending corrections came first.",
@@ -121,6 +150,11 @@ var VigieCalcul = (function () {
   function degres(lg, v, pos, neg) { return VR.num(Math.abs(v), lg, 8) + "° " + (v < 0 ? neg : pos); }
   function texteBi(o, lg) { return o && o[lg] ? o[lg] : ""; }
   function sansPoint(s) { return String(s).replace(/[.\s]+$/, ""); }
+  function minuscule(s) { return s ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
+  function case_(cle, coche_, texte) {
+    return '<label style="display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;font-size:14px;line-height:1.5"><input type="checkbox" data-calc="' +
+      cle + '"' + (coche_ ? " checked" : "") + ' style="width:20px;height:20px;flex:none">' + esc(texte) + "</label>";
+  }
   function p(texte, style) { return VR.p(texte, "margin:0 0 12px;font-size:14px;line-height:1.55;" + (style || "color:var(--ink2)")); }
   function bande(genre, titre, texte) {
     var col = { ok: "var(--ok)", warn: "var(--warn)", err: "var(--err)", mut: "var(--ink2)" }[genre];
@@ -131,60 +165,110 @@ var VigieCalcul = (function () {
     return VR.btn(texte, "", genre, ' data-calc="' + acte + '"' + (inactif || envoi ? ' aria-disabled="true"' : ""));
   }
 
-  function resultat(lg, t, d) {
-    var final = !!d.resultat_final, r = d.resultat_final || d.resultat;
-    var c = final ? d.controle_final : d.controle, raison = final ? d.raison_pride_final : d.raison_pride;
-    if (!r) return "";
-    var h = p(t.pret(jourTexte(lg, r.jour)) + " " + (final ? t.final : t.provisoire), "color:var(--ink);font-weight:600");
-    if (c && c.etat === "accord") h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
-    else if (c && c.etat === "ecart") h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
-    else if (d.etape !== "controle") h += bande("mut", t.nonVerif, raison ? (lg === "fr" ? "Raison : " : "Reason: ") + (t.raisonsPride[raison] || t.raisonAutre) : "");
-    if (r.verdict === "confirm" && texteBi(d.jugement, lg)) h += bande("warn", lg === "fr" ? "À vérifier" : "To check", t.confirmer(sansPoint(texteBi(d.jugement, lg))));
+  // Le résultat à montrer : l'affinage s'il est là.
+  function choisi(d) {
+    var final = !!d.resultat_final;
+    return { final: final, r: final ? d.resultat_final : d.resultat, c: final ? d.controle_final : d.controle,
+      raison: final ? d.raison_pride_final : d.raison_pride };
+  }
+
+  function coordonnees(lg, t, r) {
     var pos = r.etrf2000 || r.itrf2020;
-    if (pos && pos.arp_llh) {
-      h += '<h3 style="margin:16px 0 4px;font-size:15px">' + esc(t.position) + "</h3>" +
-        VR.kv(t.latlon, degres(lg, pos.arp_llh[0], "N", "S") + ", " + degres(lg, pos.arp_llh[1], lg === "fr" ? "E" : "E", lg === "fr" ? "O" : "W")) +
-        VR.kv(t.hauteur, VR.num(pos.arp_llh[2], lg, 3) + " m") + VR.kv(t.repere, r.repere || "ITRF2020") + (r.systems ? VR.kv(t.satellites, r.systems) : "");
-    }
+    if (!pos || !pos.arp_llh) return "";
+    return '<h3 style="margin:16px 0 4px;font-size:15px">' + esc(t.position) + "</h3>" +
+      VR.kv(t.latlon, degres(lg, pos.arp_llh[0], "N", "S") + ", " + degres(lg, pos.arp_llh[1], "E", lg === "fr" ? "O" : "W")) +
+      // La hauteur et son unité restent sur la même ligne.
+      VR.kv(t.hauteur, VR.num(pos.arp_llh[2], lg, 3) + "\u00a0m").replace('text-align:right">', 'text-align:right;white-space:nowrap;flex:none">') +
+      VR.kv(t.repere, r.repere || "ITRF2020") +
+      (r.systems ? VR.kv(t.satellites, r.systems) : "");
+  }
+
+  function resultat(lg, t, d) {
+    var x = choisi(d), r = x.r, c = x.c;
+    if (!r) return "";
+    var h = p(t.pret(jourTexte(lg, r.jour)) + " " + (x.final ? t.final : t.provisoire), "color:var(--ink);font-weight:600");
+    var desaccord = c && c.etat === "ecart";
+    if (c && c.etat === "accord") h += bande("ok", d.niveau <= 2 ? t.accord2 : t.accord3, d.niveau <= 2 ? "" : t.accord3Texte);
+    else if (desaccord) h += bande("err", t.ecartTitre, t.ecart(VR.num(c.plat_m * 100, lg, 1), VR.num(c.haut_m * 100, lg, 1)));
+    else if (d.etape !== "controle") h += bande("mut", t.nonVerif, x.raison ? (lg === "fr" ? "Raison : " : "Reason: ") + (t.raisonsPride[x.raison] || t.raisonAutre) : "");
+    if (r.verdict === "confirm" && texteBi(d.jugement, lg)) h += bande("warn", lg === "fr" ? "À vérifier" : "To check", t.confirmer(sansPoint(texteBi(d.jugement, lg))));
+    // En désaccord, les coordonnées sont repliées : personne ne doit les recopier sans le vouloir.
+    if (desaccord) {
+      h += '<details data-calc="detail"' + (detail ? " open" : "") + ' style="margin:0 0 4px"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:14px;color:var(--ink);text-decoration:underline;text-underline-offset:3px">' +
+        esc(t.voirDetail) + "</summary>" + coordonnees(lg, t, r) + "</details>";
+    } else h += coordonnees(lg, t, r);
     if (d.niveau > 2) h += p(t.essai, "color:var(--warnt);margin-top:12px");
     return h;
   }
 
+  // Appliquer : seulement si la Station le permet, et jamais en désaccord.
+  function application(lg, t, d) {
+    var x = choisi(d), h = "";
+    if (d.niveau > 2 || !d.gere || d.etape !== "pret" || !x.r || (x.c && x.c.etat === "ecart")) return "";
+    if (d.applique && d.applique.id === d.id && d.applique.final === x.final) {
+      return '<div style="margin-top:12px">' + p(t.appliquee(quand(lg, d.applique.date_ms)), "color:var(--okt)") +
+        (d.applique.avant ? bouton(t.remettre, "sec", "remettre") : "") + "</div>";
+    }
+    var confirmer = x.r.verdict === "confirm" || aConfirmer;
+    h += '<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:14px">' + case_("immobile", immobile, t.immobile(jourTexte(lg, x.r.jour))) +
+      p(t.petit, "color:var(--mut);font-size:13px") + (confirmer ? case_("verifie", verifie, t.jaiVerifie) : "") +
+      p(t.applique + (d.hub ? " " + t.versHub : ""), "color:var(--ink2)") +
+      bouton(t.appliquer, "pri", "appliquer", !immobile || (confirmer && !verifie)) + "</div>";
+    return h;
+  }
+
+  function formulaireHtml(lg, t, d, q) {
+    if (q.raison) return p(t.refus[q.raison] || q.raison, "color:var(--warnt)");
+    return p(t.explication, "color:var(--ink)") + p(t.telecharge, "color:var(--mut);font-size:13px") +
+      p(t.antenne(q.antenne + (q.radome ? " " + q.radome : ""), VR.num(q.hauteur_m, lg, 3)), "color:var(--ink);font-weight:600;margin-bottom:4px") +
+      p(t.mauvaise, "color:var(--warnt);font-size:13px") + case_("affiner", coche, t.affiner) + bouton(t.calculer, "pri", "lancer");
+  }
+
   function corps(lg, d, chaine) {
-    var t = T[lg], h = p(t.explication, "color:var(--ink)") + p(t.telecharge, "color:var(--mut);font-size:13px");
-    if (d.indisponible) return h + p(t.indispo[d.indisponible] || d.indisponible, "color:var(--warnt)");
+    var t = T[lg];
+    if (d.indisponible) return p(t.explication, "color:var(--ink)") + p(t.indispo[d.indisponible] || d.indisponible, "color:var(--warnt)");
     var q = (d.chaines || []).filter(function (x) { return x.id === chaine; })[0];
-    var e = d.etape, encours = EN_COURS.indexOf(e) >= 0;
-    var autre = d.pipeline && d.pipeline !== chaine && encours;
-    if (autre) return h + p(lg === "fr" ? "Un calcul est en cours pour le récepteur « " + d.pipeline + " »." : "A computation is running for receiver “" + d.pipeline + "”.") +
+    var e = d.etape, encours = EN_COURS.indexOf(e) >= 0, sien = d.pipeline === chaine;
+    if (d.pipeline && !sien && encours) return p(lg === "fr" ? "Un calcul est en cours pour le récepteur « " + d.pipeline + " »." : "A computation is running for receiver “" + d.pipeline + "”.") +
       (d.gere ? bouton(t.arreter, "sec", "arreter") : "");
-    var j = jourTexte(lg, d.jour), raison = texteBi(d.raison_texte, lg);
-    if (e === "attente_fichier") h += p((raison ? raison + " " : "") + t.attente_fichier(j), "color:var(--ink)");
-    else if (e === "attente_produits") h += p((raison ? raison + " " : "") + t.attente_produits(quand(lg, d.prochain_ms)), "color:var(--ink)");
-    else if (e === "telechargement") h += p(t.telechargement(d.avancement && d.avancement.n, d.avancement && d.avancement.total), "color:var(--ink)");
-    else if (e === "calcul") h += p(t.calcul, "color:var(--ink)");
-    else if (e === "controle") h += p(t.controle, "color:var(--ink)") + resultat(lg, t, d);
-    else if (d.pipeline === chaine && e === "pret") h += resultat(lg, t, d);
-    else if (d.pipeline === chaine && e === "echec") h += p(t.echec(raison || (lg === "fr" ? "panne." : "failure.")), "color:var(--errt)");
-    else if (d.pipeline === chaine && e === "refuse") h += p(t.refuse(sansPoint(texteBi(d.jugement, lg) || raison || d.raison)), "color:var(--errt)");
-    if (!d.gere) return h;
-    if (encours) return h + '<div style="margin-top:4px">' + bouton(t.arreter, "sec", "arreter") + "</div>";
-    if (!q) return h;
-    if (q.raison) return h + p(t.refus[q.raison] || q.raison, "color:var(--warnt)");
-    h += p(t.antenne(q.antenne + (q.radome ? " " + q.radome : ""), VR.num(q.hauteur_m, lg, 3)), "color:var(--ink)") +
-      '<label style="display:flex;gap:10px;align-items:flex-start;margin:0 0 12px;font-size:14px;line-height:1.5"><input type="checkbox" data-calc="affiner"' +
-      (coche ? " checked" : "") + ' style="width:20px;height:20px;flex:none">' + esc(t.affiner) + "</label>" + p(t.mauvaise, "color:var(--warnt);font-size:13px");
-    return h + bouton(e === "inactif" ? t.calculer : t.reessayer, "pri", "lancer");
+    var j = jourTexte(lg, d.jour), raison = texteBi(d.raison_texte, lg), h = "";
+    if (encours) {
+      if (e === "attente_fichier") h = p((raison ? raison + " " : "") + t.attente_fichier(j), "color:var(--ink)");
+      else if (e === "attente_produits") h = p((raison ? raison + " " : "") + t.attente_produits(quand(lg, d.prochain_ms)), "color:var(--ink)");
+      else if (e === "telechargement") h = p(t.telechargement(d.avancement && d.avancement.n, d.avancement && d.avancement.total), "color:var(--ink)");
+      else if (e === "calcul") h = p(t.calcul, "color:var(--ink)");
+      else h = p(t.controle, "color:var(--ink)") + resultat(lg, t, d);
+      return h + (d.gere ? '<div style="margin-top:4px">' + bouton(t.arreter, "sec", "arreter") + "</div>" : "");
+    }
+    var fini = sien && (e === "pret" || e === "echec" || e === "refuse");
+    if (fini && !formulaire) {
+      if (e === "pret") h = resultat(lg, t, d) + application(lg, t, d);
+      else if (e === "echec") h = p(t.echec(minuscule(raison) || (lg === "fr" ? "panne." : "failure.")), "color:var(--errt)");
+      else h = p(t.refuse(sansPoint(minuscule(texteBi(d.jugement, lg) || raison || d.raison))), "color:var(--errt)");
+      return h + (d.gere && q ? '<div style="margin-top:14px">' + bouton(t.reessayer, "sec", "nouveau") + "</div>" : "");
+    }
+    if (!d.gere || !q) return p(t.explication, "color:var(--ink)");
+    return formulaireHtml(lg, t, d, q);
   }
 
   function pride(lg, d) {
     var t = T[lg], pr = d.pride;
     if (!pr) return "";
-    var chip = !pr.allume ? VR.chipc("mut", t.prideEteint) : pr.installe ? VR.chipc("ok", t.pridePret) : VR.chipc("warn", t.prideAbsent);
-    return '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
+    var encours = pr.installation === "en_cours" && !pr.installe;
+    var chip = !pr.allume ? VR.chipc("mut", t.prideEteint) : pr.installe ? VR.chipc("ok", t.pridePret) : encours ? VR.chipc("mut", t.prideEnCours) : VR.chipc("warn", t.prideAbsent);
+    var h = '<div style="border-top:1px solid var(--line);margin-top:16px;padding-top:14px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">' +
       '<h3 style="margin:0;font-size:15px">' + esc(t.pride) + "</h3>" + chip + "</div>" + p(t.prideDit, "color:var(--mut);font-size:13px") +
-      (d.gere ? VR.swRow(t.prideAllume, "", VR.sw(pr.allume, t.prideAllume, ' data-calc="pride"')) : "") +
-      (pr.allume && !pr.installe ? p(t.prideInstaller, "color:var(--mut);font-size:13px;margin-top:8px") : "") + "</div>";
+      (d.gere ? VR.swRow(t.prideAllume, "", VR.sw(pr.allume, t.prideAllume, ' data-calc="pride"')) : "");
+    if (!pr.allume) h += p(t.prideSans, "color:var(--ink2);margin-top:8px");
+    else if (!pr.installe) {
+      if (encours) h += p(t.prideInstallation, "color:var(--ink2);margin-top:8px");
+      else if (!pr.installable) h += p(t.prideAncien, "color:var(--mut);font-size:13px;margin-top:8px");
+      else {
+        if (pr.installation === "echec") h += p(t.prideRate, "color:var(--errt);margin-top:8px");
+        h += p(t.prideBesoin, "color:var(--mut);font-size:13px;margin-top:8px") + (d.gere ? bouton(t.prideInstaller, "sec", "installer") : "");
+      }
+    }
+    return h + "</div>";
   }
 
   function dessiner(noeud, o, chaine) {
@@ -200,7 +284,7 @@ var VigieCalcul = (function () {
     return o.api("/api/position/calcul").then(function (d) { etat = d; }, function () { /* Station muette : la coquille le dit */ }).then(function () {
       if (!noeud.isConnected) return;
       dessiner(noeud, o, chaine);
-      if (etat && EN_COURS.indexOf(etat.etape) >= 0) minuterie = setTimeout(function () { relire(noeud, o, chaine); }, 5000);
+      if (etat && (EN_COURS.indexOf(etat.etape) >= 0 || (etat.pride && etat.pride.installation === "en_cours" && !etat.pride.installe))) minuterie = setTimeout(function () { relire(noeud, o, chaine); }, 5000);
     });
   }
 
@@ -210,18 +294,32 @@ var VigieCalcul = (function () {
     message = null;
     o.api("/api/position/calcul/" + chemin, { methode: "POST", corps: corps_ }).then(function () { /* relu */ }, function (e) {
       var j = e && e.corps;
+      // La Station ne sait pas si la base a bougé : elle demande une vérification de plus.
+      if (j && j.code === "calcul_a_confirmer") aConfirmer = true;
       message = { fr: (j && j.error) || VR.erreurTexte("fr", e), en: (j && j.error_en) || VR.erreurTexte("en", e) };
     }).then(function () { envoi = false; return relire(noeud, o, chaine); });
   }
 
   function brancher(noeud, o, chaine) {
-    var b = noeud.querySelector('[data-calc="lancer"]');
-    var c = noeud.querySelector('[data-calc="affiner"]');
+    var un = function (cle) { return noeud.querySelector('[data-calc="' + cle + '"]'); };
+    var clic = function (cle, fn) { var b = un(cle); if (b) b.addEventListener("click", function () { if (b.getAttribute("aria-disabled") !== "true") fn(); }); };
+    var c = un("affiner");
     if (c) c.addEventListener("change", function () { coche = c.checked; });
-    if (b) b.addEventListener("click", function () { envoyer(noeud, o, chaine, "lancer", { pipeline: chaine, final: coche }); });
-    var a = noeud.querySelector('[data-calc="arreter"]');
-    if (a) a.addEventListener("click", function () { envoyer(noeud, o, chaine, "arreter", {}); });
-    var s = noeud.querySelector('[data-calc="pride"]');
+    var im = un("immobile"), ve = un("verifie");
+    if (im) im.addEventListener("change", function () { immobile = im.checked; dessiner(noeud, o, chaine); });
+    if (ve) ve.addEventListener("change", function () { verifie = ve.checked; dessiner(noeud, o, chaine); });
+    var de = un("detail");
+    if (de) de.addEventListener("toggle", function () { detail = de.open; });
+    clic("lancer", function () { formulaire = false; envoyer(noeud, o, chaine, "lancer", { pipeline: chaine, final: coche }); });
+    clic("nouveau", function () { formulaire = true; dessiner(noeud, o, chaine); });
+    clic("arreter", function () { envoyer(noeud, o, chaine, "arreter", {}); });
+    clic("installer", function () { envoyer(noeud, o, chaine, "pride/installer", {}); });
+    clic("appliquer", function () {
+      var x = choisi(etat);
+      envoyer(noeud, o, chaine, "appliquer", { id: etat.id, final: x.final, antenne_immobile: immobile, confirm: verifie });
+    });
+    clic("remettre", function () { envoyer(noeud, o, chaine, "remettre", { id: etat.id }); });
+    var s = un("pride");
     if (s) VR.brancherSwitch(s, function () { envoyer(noeud, o, chaine, "pride", { allume: s.getAttribute("aria-checked") !== "true" }); });
   }
 
