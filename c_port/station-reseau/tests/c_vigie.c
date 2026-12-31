@@ -626,6 +626,43 @@ static void dispo_run(st_vigie *v, st_input_status *in, st_pipeline_status *p, i
     }
 }
 
+static void c_vigie_continuite(void)
+{
+    char *d = tmpdir();
+    if (!d) return;
+    st_vigie *v = st_vigie_new(d);
+    st_input_status in = {.state = "receiving"};
+    st_output_status os[2] = {{.kind = "ntrip"}, {.kind = "file"}};
+    st_pipeline_status p = {.id = "test", .inputs = &in, .n_inputs = 1, .outputs = os, .n_outputs = 2};
+    const int64_t start = 20800LL * DAY;
+    for (int i = 0; v && i <= 360; i++) {
+        in.bytes += 100;
+        os[1].bytes_sent += 100;
+        if (i <= 120) os[0].bytes_sent += 100;
+        st_vigie_sample(v, start + i * ST_VIGIE_STEP_MS, nullptr, &p, 1, nullptr);
+    }
+    st_vigie_free(v);
+    v = st_vigie_new(d);
+    if (v) {
+        for (int i = 366; i <= 370; i++) {
+            if (i == 368) os[0].bytes_sent = 0;
+            else os[0].bytes_sent++;
+            st_vigie_sample(v, start + i * ST_VIGIE_STEP_MS, nullptr, &p, 1, nullptr);
+        }
+        sj *r = st_vigie_dispo(v, 30, start + 370 * ST_VIGIE_STEP_MS);
+        const sj *a = sj_get(sj_at(sj_get(r, "chains"), 0), "continuity");
+        uint64_t x;
+        C_CHECK(sj_as_u64(sj_get(a, "input_steps"), &x) && x == 360, "continuité : entrées");
+        C_CHECK(sj_as_u64(sj_get(a, "sent_steps"), &x) && x == 123, "continuité : NTRIP seul");
+        C_CHECK(sj_as_u64(sj_get(a, "observed_steps"), &x) && x == 363, "continuité : redémarrage et compteur remis à zéro");
+        C_CHECK(sj_as_u64(sj_get(a, "unknown_steps"), &x) && x == 29*8640 + 7, "continuité : jours absents et interruption");
+        sj_free(r);
+        st_vigie_free(v);
+    } else c_fail("continuité", "vigie");
+    rm_rf(d);
+    free(d);
+}
+
 static void c_vigie_dispo(void)
 {
     char *d = tmpdir();
@@ -2833,6 +2870,7 @@ void run_c_vigie(void)
     c_vigie_24h();
     c_vigie_24h_remplacement();
     c_vigie_dispo();
+    c_vigie_continuite();
     c_vigie_dispo_bornes();
     c_vigie_hub();
     c_histo_fichiers();

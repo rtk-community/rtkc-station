@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Disponibilité : les journées comptent à part les relevés observés, ceux où le récepteur a envoyé des données et ceux où elles sont parties vers un caster.
 - Sorties NTRIP : sur réglage (`rover_check`), la Station relit anonymement son propre point de montage et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint d'origine.
 - Diagnostic : la Station compte les retours en arrière du temps, les époques mélangées et les changements de référence du récepteur actif. Les corrections ne changent pas.
 - Sorties NTRIP : sur réglage, envoyer en MSM4 ou à une époque par seconde au plus (`msm`), et faire décrire au caster local les trames réellement diffusées (`auto_description`). Éteint d'origine.
