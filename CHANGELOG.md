@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
 - Nouvelle page de lecture seule, à l’adresse /api/vigie/profils : les lignes de réglage à écrire pour chaque sortie NTRIP. En français, sans lien depuis les autres pages pour l’instant.
 - Nouvelle page de lecture seule, à l’adresse /api/vigie/permanence : réception, diffusion et relecture de chaque sortie, maintenant et sur 30 jours. En français, sans lien depuis les autres pages pour l’instant.
 - Disponibilité : les journées comptent à part les relevés observés, ceux où le récepteur a envoyé des données et ceux où elles sont parties vers un caster.
