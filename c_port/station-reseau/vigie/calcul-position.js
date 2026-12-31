@@ -66,7 +66,7 @@ var VigieCalcul = (function () {
       veillePas: "Elle ne signale pas encore de mouvement : les seuils sont à l'essai. Quand ce sera le cas, un mouvement lent sera signalé après une à deux semaines. Un mouvement brusque est surveillé par le hub, si la base y est reliée.",
       veilleNet: "Elle télécharge chaque jour les données de l'université de Berne et de l'IGS. Ces serveurs voient votre adresse internet et le jour demandé. Pour arrêter : éteignez l'interrupteur.",
       veilleAllumer: "Surveiller la position",
-      veilleRapide: "Plus rapide : environ 29 Mo par jour (875 Mo par mois) au lieu de 6 Mo (180 Mo par mois). Résultat après deux jours au lieu de deux semaines.",
+      veilleRapide: "Plus rapide", veilleRapideTexte: "Résultat après deux jours au lieu de deux semaines. Environ 29 Mo par jour (875 Mo par mois) au lieu de 6 Mo (180 Mo par mois).",
       veilleAllumee: "Allumée", veilleEteinte: "Éteinte",
       veilleAttend: function (n) { return n === 1 ? "1 journée de mesures mise de côté." : n + " journées de mesures mises de côté."; },
       veilleManque: {
@@ -146,7 +146,7 @@ var VigieCalcul = (function () {
       veillePas: "It does not report movement yet: the thresholds are still on trial. Once it does, a slow movement will be reported after one to two weeks. A sudden movement is watched by the hub, if the base is linked to one.",
       veilleNet: "It downloads data from the University of Bern and the IGS every day. These servers see your internet address and the requested day. To stop: turn the switch off.",
       veilleAllumer: "Monitor the position",
-      veilleRapide: "Faster: about 29 MB a day (875 MB a month) instead of 6 MB (180 MB a month). Result after two days instead of two weeks.",
+      veilleRapide: "Faster", veilleRapideTexte: "Result after two days instead of two weeks. About 29 MB a day (875 MB a month) instead of 6 MB (180 MB a month).",
       veilleAllumee: "On", veilleEteinte: "Off",
       veilleAttend: function (n) { return n === 1 ? "1 day of measurements set aside." : n + " days of measurements set aside."; },
       veilleManque: {
@@ -315,7 +315,7 @@ var VigieCalcul = (function () {
       p(t.veilleDit, "color:var(--mut);font-size:13px") + p(t.veillePas, "color:var(--mut);font-size:13px") + p(t.veilleNet, "color:var(--mut);font-size:13px") +
       (d.gere ? VR.swRow(t.veilleAllumer, "", VR.sw(v.allumee, t.veilleAllumer, ' data-calc="veille"')) : "");
     if (!v.allumee) return h + "</div>";
-    if (d.gere) h += VR.swRow(t.veilleRapide, "", VR.sw(v.rapide, t.veilleRapide, ' data-calc="rapide"'));
+    if (d.gere) h += VR.swRow(t.veilleRapide, t.veilleRapideTexte, VR.sw(v.rapide, t.veilleRapide, ' data-calc="rapide"'));
     if (v.manque) h += p(t.veilleManque[v.manque] || v.manque, "color:var(--warnt);margin-top:8px");
     else if (v.extraits) h += p(t.veilleAttend(v.extraits), "color:var(--ink2);margin-top:8px");
     var x = v.dernier;
