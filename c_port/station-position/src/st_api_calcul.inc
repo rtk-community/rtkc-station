@@ -54,13 +54,57 @@ static bool calcul_dossier_rinex(void *ctx, const char *pipeline, ge_ds *dir)
 static st_svc *calcul_nouveau(st_api *a)
 {
     ge_ds d = {0};
-    st_ds_printf(&d, "%s/position", a->dir);
+    st_ds_printf(&d, "%s/position", mu_base(a));
     const st_svc_env env = {.diffusion = calcul_diffusion, .dossier_rinex = calcul_dossier_rinex, .ctx = a,
                             .programme = "/proc/self/exe", .pride_moteur = ST_PRIDE_MOTEUR, .pride_echange = ST_PRIDE_ECHANGE,
                             .pride_sortie = ST_PRIDE_SORTIE};
     st_svc *s = d.oom ? nullptr : st_svc_new(a->base, d.s, &env);
     ge_ds_free(&d);
     return s;
+}
+
+/* ---- Installation de PRIDE depuis la page --------------------------------------------------- */
+/* La Station ne peut rien installer : elle dépose une demande, et une unité systemd posée par l'installateur
+ * (deploy/station/install.sh) lance « rtkc-pride installer » en administrateur, sans aucun paramètre venu d'ici.
+ * RTKC_PRIDE_RACINE : préfixe des essais, comme dans rtkc-pride. */
+#define CALCUL_UNITE "/etc/systemd/system/rtkc-pride-install.path"
+#define CALCUL_ETAT "/var/lib/rtkc-pride-install/etat"
+
+static void calcul_chemin(const char *chemin, ge_ds *out)
+{
+    const char *racine = getenv("RTKC_PRIDE_RACINE");
+    st_ds_printf(out, "%s%s", racine ? racine : "", chemin);
+}
+
+static bool calcul_installable(void)
+{
+    ge_ds c = {0};
+    calcul_chemin(CALCUL_UNITE, &c);
+    struct stat s;
+    bool la = !c.oom && stat(c.s, &s) == 0;
+    ge_ds_free(&c);
+    return la;
+}
+
+/* « en_cours », « echec » ou « fait », écrit par l'unité ; nul : rien. Une demande pas encore prise compte comme
+ * en cours. */
+static const char *calcul_installation(const st_api *a)
+{
+    ge_ds c = {0}, d = {0};
+    calcul_chemin(CALCUL_ETAT, &c);
+    st_ds_printf(&d, "%s/pride-install/demande", mu_base(a));
+    struct stat s;
+    const char *r = !d.oom && stat(d.s, &s) == 0 ? "en_cours" : nullptr;
+    int fd = r || c.oom ? -1 : open(c.s, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        char t[16] = "";
+        ssize_t n = read(fd, t, sizeof t - 1);
+        close(fd);
+        if (n > 0) r = !strncmp(t, "en_cours", 8) ? "en_cours" : !strncmp(t, "echec", 5) ? "echec" : !strncmp(t, "fait", 4) ? "fait" : nullptr;
+    }
+    ge_ds_free(&c);
+    ge_ds_free(&d);
+    return r;
 }
 
 /* ---- Ce qui manque pour calculer ------------------------------------------------------------ */
@@ -168,6 +212,8 @@ static sj *calcul_chaines(const st_api *a)
     return l;
 }
 
+static sj *calcul_texte_ou_nul(const char *s);
+
 /* `GET /api/position/calcul` */
 static void calcul_vue(ctx_t *c, st_resp *out)
 {
@@ -184,6 +230,8 @@ static void calcul_vue(ctx_t *c, st_resp *out)
         ok = pride && avance &&
              sj_set(pride, "allume", sj_bool(st_svc_pride_allume(a->calcul))) &&
              sj_set(pride, "installe", sj_bool(st_svc_pride_installe(a->calcul))) &&
+             sj_set(pride, "installable", sj_bool(calcul_installable())) &&
+             sj_set(pride, "installation", calcul_texte_ou_nul(calcul_installation(a))) &&
              (!av.en_cours || (sj_set(avance, "n", sj_u64(av.n)) && sj_set(avance, "total", sj_u64(av.total))));
         if (ok) {
             ok = sj_set(o, "pride", pride);
@@ -629,4 +677,31 @@ static void calcul_remettre(ctx_t *c, st_resp *out)
     }
     calcul_ecrire(c, out, chs, nc, calcul_oublier, a->calcul, "ancienne position remise");
     for (size_t k = 0; k < nc; k++) st_change_free(&chs[k]);
+}
+
+/* `POST /api/position/calcul/pride/installer` : {} ; dépose la demande, sans effet si elle attend déjà. */
+static void calcul_installer(ctx_t *c, st_resp *out)
+{
+    static const char *const CLES[] = {nullptr};
+    st_api *a = c->a;
+    sj *q = calcul_corps(c, out, CLES);
+    if (!q) return;
+    sj_free(q);
+    if (!calcul_installable()) {
+        calcul_non(out, 409, "unite_ancienne", "relancez l'installateur une fois pour permettre cette installation",
+                   "run the installer once to allow this installation");
+        return;
+    }
+    ge_ds d = {0}, f = {0};
+    st_ds_printf(&d, "%s/pride-install", mu_base(a));
+    st_ds_printf(&f, "%s/pride-install/demande", mu_base(a));
+    bool ok = !d.oom && !f.oom && (mkdir(d.s, 0700) == 0 || errno == EEXIST) && st_cf_publish(f.s, "1\n", 2, true) == 0;
+    ge_ds_free(&d);
+    ge_ds_free(&f);
+    if (!ok) {
+        calcul_refuser(out, "disque");
+        return;
+    }
+    calcul_vue(c, out);
+    out->status = 202;
 }

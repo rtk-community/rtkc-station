@@ -37,7 +37,7 @@
 #define CALCUL_MAX_MS (2 * H_MS)
 #define SECOND_MAX_MS (30 * 60000LL)
 #define PRIDE_MAX_MS (150 * 60000LL)
-#define EPOQUES_MIN 2760 /* 23 h à 30 s */
+#define EPOQUES_MIN 1440 /* 12 h à 30 s : en dessous, la règle refuse ; 24 h conseillées */
 #define JOURNEES_MAX 7   /* journées incomplètes avant d'abandonner */
 #define REGLAGES "reglages.json"
 #define NAVIGATION "navigation.rnx.gz"
@@ -210,7 +210,7 @@ static void fils_erreur(const st_svc *s, char *out, size_t cap)
 }
 
 /* ==== Journée de mesures ====================================================================== */
-typedef enum { JOUR_PAS_ENCORE, JOUR_PRET, JOUR_INCOMPLET, JOUR_ABSENT } jour_etat;
+typedef enum { JOUR_PAS_ENCORE, JOUR_PRET, JOUR_INCOMPLET, JOUR_COURT, JOUR_ABSENT } jour_etat;
 
 static bool finit_par(const char *nom, const char *fin)
 {
@@ -226,7 +226,7 @@ static bool observations(const char *nom, const char *motif)
     return !strcmp(p, ".rnx") || !strcmp(p, ".rnx.gz") || !strcmp(p, ".crx") || !strcmp(p, ".crx.gz");
 }
 
-/* La journée `jour` de la chaîne : fichiers publiés d'une seule pièce, au moins 23 h d'époques. */
+/* La journée `jour` de la chaîne : fichiers publiés d'une seule pièce, au moins 12 h d'époques. */
 static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, ge_ds *nav, bool *voisine)
 {
     int64_t a, premier;
@@ -274,7 +274,7 @@ static jour_etat journee(const st_svc *s, int64_t jour, int64_t t, ge_ds *obs, g
         r = !obs->oom && !nav->oom && lstat(obs->s, &so) == 0 && S_ISREG(so.st_mode) ? JOUR_PRET : JOUR_INCOMPLET;
         if (r == JOUR_PRET && getxattr(obs->s, ST_RINEX_COMPTE, &c, sizeof c) == (ssize_t)sizeof c &&
             c.taille == (uint64_t)so.st_size && c.epoques < EPOQUES_MIN)
-            r = JOUR_INCOMPLET;
+            r = JOUR_COURT;
         char v;
         *voisine = r == JOUR_PRET && getxattr(obs->s, ATTR_VOISINE, &v, 1) >= 0;
     }
@@ -303,12 +303,12 @@ static void attendre_fichier(st_svc *s, int64_t t)
         bool sortie = s->env.dossier_rinex(s->env.ctx, s->e.pipeline, &d);
         ge_ds_free(&d);
         if (st_suivi_echouer(&s->e, t, sortie ? "journee_absente" : "enregistrement_absent")) (void)enregistrer(s);
-    } else if (r == JOUR_INCOMPLET) {
+    } else if (r == JOUR_INCOMPLET || r == JOUR_COURT) {
         if (++s->journees >= JOURNEES_MAX) {
             if (st_suivi_echouer(&s->e, t, "journee_absente")) (void)enregistrer(s);
         } else {
             s->e.jour++;
-            snprintf(s->e.raison, sizeof s->e.raison, "journee_incomplete");
+            snprintf(s->e.raison, sizeof s->e.raison, "%s", r == JOUR_COURT ? "journee_trop_courte" : "journee_incomplete");
             (void)enregistrer(s);
         }
     }

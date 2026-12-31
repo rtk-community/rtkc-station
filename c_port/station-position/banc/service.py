@@ -15,6 +15,7 @@ import math
 import os
 import shutil
 import ssl
+import struct
 import subprocess
 import sys
 import tempfile
@@ -299,6 +300,23 @@ def cas(b):
     verifie(e["etape"] == "attente_produits" and e["essais"] == 0, f"reprise : {e['etape']} {e['essais']}")
     b.dire("arreter")
     verifie(b.etat()["etape"] == "inactif", "arrêter")
+    b.demonter()
+
+    # Moins de 12 h de mesures (compte gardé avec le fichier) : la journée suivante est attendue.
+    b.monter()
+    obs = os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d"), f"BASE00XXX_R_2026{DOY:03d}0000_01D_30S_MO.rnx.gz")
+    st = os.stat(obs)
+    compte = struct.pack("=6Q", 0, 1439, 2880, st.st_size, 0, 0)
+    try:
+        os.setxattr(obs, "user.rtkc.epochs.v1", compte)
+    except OSError:
+        print("attributs étendus absents : journée trop courte non essayée ici", file=sys.stderr)
+    else:
+        b.lancer()
+        b.dire(f"heure {ms(1, 0, 20)}")
+        e = b.jusqu_a(["attente_produits"], 3)
+        verifie(e["etape"] == "attente_fichier" and e["raison"] == "journee_trop_courte" and e["jour"] == "2026-12-07",
+                f"moins de 12 h : {e['etape']} {e['raison']} {e['jour']}")
     b.demonter()
 
     # Aucune journée : échec deux jours après, pas d'attente sans fin.
