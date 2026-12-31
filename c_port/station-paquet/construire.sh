@@ -131,7 +131,7 @@ file "$OUT/$D/rtkc-station" | grep -q "statically linked" || { echo "rtkc-statio
 cp -- "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master"
 cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Master différente" >&2; exit 1; }
 cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
-   "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" \
+   "$DEPOT/deploy/station/station-launcher.sh" "$ICI/mettre-a-jour.sh" "$DEPOT/deploy/station/rtkc-pride" \
    "$DEPOT/deploy/station/station.example.toml" "$DEPOT/LICENSE" "$OUT/$D/"
 mkdir "$OUT/$D/licences"
 cp "$ICI/licences"/* "$OUT/$D/licences/"

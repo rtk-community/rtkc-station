@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Second calcul de la position par PRIDE PPP-AR : programme extérieur, facultatif, installé seulement à la
+# demande. PRIDE PPP-AR (université de Wuhan, GPL-3.0) n'est ni dans ce dépôt, ni dans les paquets ou images de
+# la Station : cette commande le prend dans son dépôt officiel, à un commit fixé, et le construit sur cette
+# machine, dans son propre dossier. La Station le lance ensuite comme un programme à part.
+#
+#   sudo bash rtkc-pride installer [--oui]   prend, vérifie et construit PRIDE PPP-AR
+#   sudo rtkc-pride verifier                 contrôle les fichiers installés et le service
+#   sudo rtkc-pride retirer [--oui]          retire tout
+#
+# Neuf fichiers de src/otl/ interdisent la copie sans accord écrit de leur auteur : ce dossier n'est jamais
+# téléchargé. Rien n'est envoyé à PrideLab. Non essayé sur un vrai Raspberry Pi.
+# Guide : docs/guides/second-calcul-pride.md
+set -euo pipefail
+export LC_ALL=C
+umask 022
+
+DEPOT="${RTKC_PRIDE_DEPOT:-https://github.com/PrideLab/pride-pppar}"
+COMMIT=4eadc6900a7ae6f2cf2026879892399c939b0f64
+# SHA-256 de la liste « empreinte  fichier » de tous les fichiers pris, dans l'ordre des noms.
+SOURCES_SHA256=ae1bb1762b636c6560b52eabe657ea4df90539a2fedfd4b1f41721160d3e07bb
+# RACINE : préfixe pour les essais (vide en service) ; systemd et les comptes ne sont alors pas touchés.
+RACINE="${RTKC_PRIDE_RACINE:-}"
+DOSSIER="$RACINE/opt/pride-pppar"
+VAR="$RACINE/var/lib/rtkc-pride"
+ECHANGE="$RACINE/var/lib/rtkc-station/pride"
+UNITES="$RACINE/etc/systemd/system"
+COMMANDE="$RACINE/usr/local/sbin/rtkc-pride"
+STATION="$RACINE/usr/local/bin/rtkc-station"
+COMPTE=rtkc-pride
+LIBRE_MIO=500
+
+say()  { printf '==> %s\n' "$*"; }
+warn() { printf '!!  %s\n' "$*" >&2; }
+die()  { printf 'xx  %s\n' "$*" >&2; exit 1; }
+
+ACTION="${1:-aide}"
+OUI=0
+case "${2:-}" in "") ;; --oui) OUI=1 ;; *) die "option inconnue : $2" ;; esac
+
+confirmer() {
+  local r
+  [ "$OUI" = 1 ] && return 0
+  printf '%s [o/N] ' "$1"
+  read -r r </dev/tty || return 1
+  case "$r" in o|O|oui|OUI|y|Y|yes) return 0 ;; *) return 1 ;; esac
+}
+
+est_a_nous() { [ -f "$1/ORIGINE" ] && [ ! -L "$1" ] && grep -q '^installe_par rtkc-pride$' "$1/ORIGINE"; }
+
+# effacer_dossier <chemin> : seulement un dossier de cette commande, jamais à travers un lien.
+effacer_dossier() {
+  case "$1" in
+    "$DOSSIER"|"$DOSSIER".ancien|"$VAR"|"$ECHANGE"|"$RACINE"/opt/.pride-pppar.??????) ;;
+    *) die "effacement refusé : $1" ;;
+  esac
+  if [ -L "$1" ]; then rm -f -- "$1"; elif [ -d "$1" ]; then rm -rf --one-file-system -- "$1"; fi
+}
+
+memoire_mio() { awk '/^MemAvailable:/ { print int($2 / 1024) }' "${RTKC_PRIDE_MEMINFO:-/proc/meminfo}"; }
+disque_mio()  { df -Pk "$1" | awk 'NR == 2 { print int($4 / 1024) }'; }
+
+place_suffisante() {
+  local m d
+  m="$(memoire_mio)"
+  [ "${m:-0}" -ge "$LIBRE_MIO" ] || die "mémoire libre insuffisante : ${m:-0} Mio, il en faut $LIBRE_MIO (une carte de 512 Mo ne convient pas) ; rien n'est installé"
+  d="$(disque_mio "$RACINE/opt")"
+  [ "${d:-0}" -ge "$LIBRE_MIO" ] || die "place libre insuffisante sur le disque : ${d:-0} Mio, il en faut $LIBRE_MIO ; rien n'est installé"
+}
+
+outils() {
+  local o manque=""
+  for o in git gfortran gcc make ar bc awk sed setpriv sha256sum; do command -v "$o" >/dev/null || manque="$manque $o"; done
+  [ -n "$manque" ] || return 0
+  command -v apt-get >/dev/null || die "commandes absentes :$manque ; installez-les puis recommencez"
+  confirmer "Installer les outils de construction de la distribution (manquent :$manque) ?" || die "abandon ; rien n'est installé"
+  apt-get install -y --no-install-recommends git ca-certificates gfortran gcc libc6-dev make bc util-linux
+  for o in $manque; do command -v "$o" >/dev/null || die "$o toujours absent"; done
+}
+
+compte() {
+  [ -z "$RACINE" ] || return 0
+  if ! getent passwd "$COMPTE" >/dev/null; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$COMPTE"
+  fi
+  [ "$(id -u "$COMPTE")" != 0 ] || die "le compte $COMPTE est administrateur : refusé"
+  [ "$(id -nG "$COMPTE")" = "$COMPTE" ] || die "le compte $COMPTE a d'autres groupes ($(id -nG "$COMPTE")) : refusé"
+}
+
+# sans_droit <commande...> : sous le compte à part, sans l'environnement de l'administrateur.
+sans_droit() {
+  local u g v e=()
+  if [ -n "$RACINE" ]; then u=64123; g=64123; else u="$(id -u "$COMPTE")"; g="$(id -g "$COMPTE")"; fi
+  for v in https_proxy HTTPS_PROXY GIT_SSL_CAINFO; do if [ -n "${!v:-}" ]; then e+=("$v=${!v}"); fi; done
+  nice -n 19 setpriv --reuid "$u" --regid "$g" --clear-groups --no-new-privs \
+    env -i "${e[@]}" PATH=/usr/bin:/bin LC_ALL=C HOME="$T/maison" TMPDIR="$T/maison" GIT_TERMINAL_PROMPT=0 \
+    GIT_CONFIG_NOSYSTEM=1 GIT_NO_LAZY_FETCH="${SANS_SUITE:-0}" "$@"
+}
+
+prendre() {
+  local s="$T/source"
+  sans_droit git init -q "$s"
+  sans_droit git -C "$s" remote add origin "$DEPOT"
+  local r
+  for r in extensions.partialClone=origin remote.origin.promisor=true remote.origin.partialclonefilter=blob:none \
+           core.sparseCheckout=true core.sparseCheckoutCone=false core.autocrlf=false gc.auto=0; do
+    sans_droit git -C "$s" config "${r%%=*}" "${r#*=}"
+  done
+  # Liste de ce qui est pris : ce qui n'y est pas n'est jamais demandé au serveur, src/otl compris.
+  sans_droit tee "$s/.git/info/sparse-checkout" >/dev/null <<'LISTE'
+/LICENSE.txt
+/src/arsig/
+/src/header/
+/src/lib/
+/src/lsq/
+/src/mhm/
+/src/orbit/
+/src/redig/
+/src/spp/
+/src/tedit/
+/src/utils/
+/scripts/pdp3.sh
+/table/config_template
+/table/file_name
+/table/gpt3_1.grd
+/table/oceanload
+/table/orography_ell
+/table/orography_ell_1x1
+/table/sat_parameters
+LISTE
+  # Sans le filtre, Git avertit puis télécharge tout. Vérifier l’annonce avant toute demande d’objet.
+  local annonce
+  annonce="$(sans_droit env GIT_TRACE_PACKET=1 git -C "$s" -c protocol.version=2 ls-remote origin HEAD 2>&1)" ||
+    die "téléchargement impossible depuis $DEPOT"
+  grep -Eq '< fetch=([^ ]+ )*filter( |$)' <<<"$annonce" ||
+    die "filtre indisponible : téléchargement refusé pour exclure src/otl"
+  sans_droit git -C "$s" -c protocol.version=2 fetch -q --depth 1 --no-tags --filter=blob:none origin "$COMMIT" || die "téléchargement impossible depuis $DEPOT"
+  sans_droit git -C "$s" checkout -q --detach "$COMMIT" || die "téléchargement incomplet"
+  [ "$(sans_droit git -C "$s" rev-parse HEAD)" = "$COMMIT" ] || die "commit différent de celui attendu : refusé"
+  # Plus aucun téléchargement tardif : le lien avec le serveur est coupé avant les contrôles.
+  sans_droit git -C "$s" remote remove origin
+  SANS_SUITE=1
+  local presents interdits
+  presents="$(sans_droit git -C "$s" cat-file --batch-all-objects --batch-check='%(objecttype) %(objectname)' | awk '$1 == "blob" { print $2 }' | sort)"
+  interdits="$(sans_droit git -C "$s" ls-tree -r HEAD -- src/otl | awk '{ print $3 }' | sort -u)"
+  [ -n "$interdits" ] || die "src/otl introuvable dans ce commit : contrôle impossible, refusé"
+  if [ -e "$s/src/otl" ] || [ -n "$(comm -12 <(printf '%s\n' "$presents") <(printf '%s\n' "$interdits"))" ]; then
+    die "un fichier de src/otl a été téléchargé : refusé"
+  fi
+  [ -z "$(find "$s" -path "$s/.git" -prune -o ! -type f ! -type d -print)" ] || die "lien ou fichier spécial dans les sources : refusé"
+  local obtenue
+  obtenue="$(cd "$s" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+  [ "$obtenue" = "$SOURCES_SHA256" ] || die "empreinte des sources différente de celle attendue ($obtenue) : refusé"
+}
+
+construire() {
+  local s="$T/source" d f
+  # Ce qui n'est pas construit est copié avant que la construction puisse y toucher.
+  install -d -m 0755 "$T/final" "$T/final/bin" "$T/final/table" "$T/final/outils"
+  install -m 0755 "$s/scripts/pdp3.sh" "$T/final/bin/pdp3"
+  install -m 0644 "$s"/table/* "$T/final/table/"
+  install -m 0644 "$s/LICENSE.txt" "$T/final/LICENSE.txt"
+  # Une tâche à la fois : un seul fichier demande déjà environ 410 Mio de mémoire. src/Makefile n'est pas employé.
+  for d in lib spp orbit tedit lsq redig arsig utils mhm; do
+    say "Construction de $d"
+    sans_droit make -s -j1 -C "$s/src/$d" >"$T/construction.log" 2>&1 \
+      || { tail -n 20 "$T/construction.log" >&2; die "construction impossible ($d) ; rien n'est installé"; }
+  done
+  # Rien du compte sans droit ne tourne plus quand l'administrateur copie ses fichiers.
+  if [ -z "$RACINE" ]; then pkill -KILL -u "$COMPTE" || true; fi
+  for f in arsig/arsig lsq/lsq tedit/tedit redig/redig orbit/sp3orb spp/spp mhm/mhm utils/get_ctrl utils/pbopos utils/xyz2enu; do
+    if [ -L "$s/src/$f" ] || [ ! -f "$s/src/$f" ]; then die "programme absent après la construction : $f"; fi
+    install -m 0755 "$s/src/$f" "$T/final/bin/"
+  done
+  # À nous. PRIDE refuse de partir sans « otl », et cherche des tables sur Internet à chaque calcul : le premier ne
+  # fait rien (la marée vient d'un fichier de la Station), les deux autres répondent tout de suite « indisponible ».
+  printf '#!/bin/sh\nexit 0\n' >"$T/final/outils/otl"
+  printf '#!/bin/sh\nexit 1\n' >"$T/final/outils/curl"
+  printf '#!/bin/sh\nexit 1\n' >"$T/final/outils/wget"
+  chmod 0755 "$T"/final/outils/*
+  cat >"$T/final/ORIGINE" <<ORIGINE
+installe_par rtkc-pride
+programme PRIDE PPP-AR 3.3.0
+depot $DEPOT
+commit $COMMIT
+licence GPL-3.0 (LICENSE.txt)
+non_pris src/otl
+compilateur $(gfortran --version | head -n 1)
+date $(date -u +%Y-%m-%dT%H:%M:%SZ)
+ORIGINE
+  (cd "$T/final" && find . -type f ! -name EMPREINTES -print0 | sort -z | xargs -0 sha256sum) >"$T/EMPREINTES"
+  install -m 0644 "$T/EMPREINTES" "$T/final/EMPREINTES"
+  if ldd "$T"/final/bin/lsq | grep -q 'not found'; then die "bibliothèque absente pour lsq"; fi
+}
+
+unites() {
+  install -d -m 0755 "$UNITES"
+  cat >"$UNITES/rtkc-pride.service" <<'UNITE'
+# Second calcul de la position (PRIDE PPP-AR, facultatif) : posé et retiré par rtkc-pride. Compte à part, sans
+# réseau ni accès aux réglages de la Station, après la diffusion pour le processeur, le disque et la mémoire.
+[Unit]
+Description=Second calcul de la position de la base (PRIDE PPP-AR, facultatif)
+Documentation=https://github.com/rtk-community/rtkc-station/blob/main/docs/guides/second-calcul-pride.md
+ConditionPathExists=/var/lib/rtkc-station/pride/demande/demande.json
+StartLimitIntervalSec=3600
+StartLimitBurst=12
+
+[Service]
+Type=oneshot
+User=rtkc-pride
+Group=rtkc-pride
+ExecStart=/usr/local/bin/rtkc-station --second-calcul calculer /run/rtkc-pride-echange/demande /var/lib/rtkc-pride/resultat
+# 1 : calcul impossible ; la raison est dans resultat.json, la Station la lit.
+SuccessExitStatus=1
+BindReadOnlyPaths=/var/lib/rtkc-station/pride:/run/rtkc-pride-echange
+ReadWritePaths=/var/lib/rtkc-pride/resultat
+InaccessiblePaths=-/etc/rtkc-station
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=600M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=64
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+OOMScoreAdjust=1000
+LimitCORE=0
+# Le programme arrête lui-même le calcul à 2 h ; systemd arrête tout le groupe s'il ne l'a pas fait.
+TimeoutStartSec=7500
+KillMode=control-group
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+UMask=0027
+UNITE
+  cat >"$UNITES/rtkc-pride.path" <<'UNITE'
+# Lance le second calcul quand la Station dépose une demande (posé et retiré par rtkc-pride).
+[Unit]
+Description=Demandes de second calcul de la Station
+
+[Path]
+PathChanged=/var/lib/rtkc-station/pride/depart
+Unit=rtkc-pride.service
+
+[Install]
+WantedBy=multi-user.target
+UNITE
+  chmod 0644 "$UNITES/rtkc-pride.service" "$UNITES/rtkc-pride.path"
+}
+
+dossiers() {
+  # Un lien posé par le compte de la Station ne doit pas faire changer le propriétaire d'un autre dossier.
+  [ ! -L "$ECHANGE" ] || die "$ECHANGE est un lien : refusé"
+  install -d -m 0755 "$VAR"
+  if [ -n "$RACINE" ]; then
+    install -d -m 0755 "$ECHANGE"
+    install -d -m 2750 -o 64123 "$VAR/resultat"
+  else
+    [ -d "$ECHANGE" ] || setpriv --reuid rtkc --regid rtkc --clear-groups mkdir -m 0755 "$ECHANGE"
+    install -d -m 2750 -o "$COMPTE" -g rtkc "$VAR/resultat"
+  fi
+}
+
+T=""
+nettoyer() { if [ -n "$T" ]; then effacer_dossier "$T"; fi; }
+
+installer() {
+  [ "$(id -u)" = 0 ] || die "à lancer avec sudo"
+  case "$(uname -m)" in x86_64|aarch64) ;; *) die "système 64 bits nécessaire (ici : $(uname -m)) ; rien n'est installé" ;; esac
+  [ -x "$STATION" ] || die "la Station n'est pas installée sur cette machine"
+  # Une Station plus ancienne ne connaît pas la commande : elle rend alors un autre texte.
+  { "$STATION" --second-calcul aide 2>&1 || true; } | grep -q 'second-calcul calculer' || die "cette Station est trop ancienne : mettez-la d'abord à jour"
+  install -d -m 0755 "$RACINE/opt"
+  if [ -e "$DOSSIER" ] && ! est_a_nous "$DOSSIER"; then die "$DOSSIER existe et ne vient pas de cette commande : rien n'est changé"; fi
+  place_suffisante
+  cat <<'TEXTE'
+PRIDE PPP-AR est un programme de l'université de Wuhan (GPL-3.0). Il vérifie la position de votre base par un second
+calcul ; il ne décide de rien et la Station marche sans lui.
+ - Il est téléchargé depuis son dépôt officiel sur GitHub et construit ici. Comptez plusieurs minutes, peut-être
+   bien plus sur un Raspberry Pi : non essayé sur un vrai Raspberry Pi.
+ - Rien n'est envoyé à PrideLab. Le calcul se fait sans réseau.
+ - Certains de ses fichiers n'ont pas de licence écrite. Ceux dont la copie est interdite ne sont pas téléchargés.
+TEXTE
+  confirmer "Installer PRIDE PPP-AR dans $DOSSIER ?" || die "abandon ; rien n'est installé"
+  outils
+  compte
+  trap nettoyer EXIT
+  T="$(mktemp -d "$RACINE/opt/.pride-pppar.XXXXXX")"
+  chmod 0755 "$T"
+  if [ -n "$RACINE" ]; then install -d -m 0700 -o 64123 -g 64123 "$T/maison" "$T/source"
+  else install -d -m 0700 -o "$COMPTE" -g "$COMPTE" "$T/maison" "$T/source"; fi
+  say "Téléchargement (commit ${COMMIT:0:12})"
+  prendre
+  say "Sources vérifiées ; src/otl non téléchargé"
+  place_suffisante
+  construire
+  if [ -e "$DOSSIER" ]; then
+    effacer_dossier "$DOSSIER.ancien"
+    mv -T "$DOSSIER" "$DOSSIER.ancien"
+  fi
+  mv -T "$T/final" "$DOSSIER"
+  effacer_dossier "$DOSSIER.ancien"
+  dossiers
+  unites
+  install -d -m 0755 "$(dirname "$COMMANDE")"
+  [ "$(realpath "$0")" = "$(realpath -m "$COMMANDE")" ] || install -m 0755 "$0" "$COMMANDE"
+  if [ -z "$RACINE" ]; then
+    systemctl daemon-reload
+    systemctl enable --now rtkc-pride.path
+  fi
+  verifier
+  say "Terminé. Pour tout retirer : sudo rtkc-pride retirer"
+}
+
+verifier() {
+  local mal=0
+  est_a_nous "$DOSSIER" || die "PRIDE PPP-AR n'est pas installé par cette commande"
+  grep -q "^commit $COMMIT\$" "$DOSSIER/ORIGINE" || { warn "un autre commit est installé"; mal=1; }
+  (cd "$DOSSIER" && sha256sum --quiet --strict -c EMPREINTES) || { warn "un fichier installé a changé"; mal=1; }
+  if ! diff -q <(cd "$DOSSIER" && find . ! -type d ! -name EMPREINTES | sort) <(cut -c67- "$DOSSIER/EMPREINTES" | sort) >/dev/null; then
+    warn "un fichier a été ajouté ou retiré"; mal=1
+  fi
+  [ -s "$DOSSIER/LICENSE.txt" ] || { warn "licence de PRIDE absente"; mal=1; }
+  [ -z "$(find "$DOSSIER" \( ! -user root -o -perm /022 \) ! -type l -print -quit)" ] || { warn "un fichier est modifiable par un autre compte"; mal=1; }
+  [ -d "$VAR/resultat" ] && [ -d "$ECHANGE" ] || { warn "dossier d'échange absent"; mal=1; }
+  if [ -z "$RACINE" ]; then
+    getent passwd "$COMPTE" >/dev/null || { warn "compte $COMPTE absent"; mal=1; }
+    systemctl is-active --quiet rtkc-pride.path || { warn "service rtkc-pride.path arrêté"; mal=1; }
+  fi
+  [ "$mal" = 0 ] || die "installation abîmée : relancez « sudo rtkc-pride installer »"
+  say "PRIDE PPP-AR en place, fichiers conformes (commit ${COMMIT:0:12})"
+}
+
+retirer() {
+  [ "$(id -u)" = 0 ] || die "à lancer avec sudo"
+  if [ -e "$DOSSIER" ] && ! est_a_nous "$DOSSIER"; then die "$DOSSIER ne vient pas de cette commande : rien n'est retiré"; fi
+  confirmer "Retirer PRIDE PPP-AR, son compte et ses résultats ? La Station n'est pas touchée." || die "abandon ; rien n'est retiré"
+  if [ -z "$RACINE" ]; then
+    systemctl disable --now rtkc-pride.path 2>/dev/null || true
+    systemctl stop rtkc-pride.service 2>/dev/null || true
+  fi
+  rm -f -- "$UNITES/rtkc-pride.path" "$UNITES/rtkc-pride.service"
+  if [ -z "$RACINE" ]; then
+    systemctl daemon-reload
+    systemctl reset-failed rtkc-pride.service 2>/dev/null || true
+    if getent passwd "$COMPTE" >/dev/null; then
+      pkill -KILL -u "$COMPTE" || true
+      userdel "$COMPTE" || warn "compte $COMPTE non retiré"
+    fi
+  fi
+  effacer_dossier "$DOSSIER"
+  effacer_dossier "$DOSSIER.ancien"
+  effacer_dossier "$VAR"
+  effacer_dossier "$ECHANGE"
+  rm -f -- "$COMMANDE"
+  say "PRIDE PPP-AR est retiré. Les outils de la distribution restent ; s'ils ne servent plus : sudo apt remove gfortran bc"
+}
+
+case "$ACTION" in
+  installer) installer ;;
+  verifier) verifier ;;
+  retirer) retirer ;;
+  aide|-h|--help) sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "commande inconnue : $ACTION (installer, verifier, retirer)" ;;
+esac
+exit 0

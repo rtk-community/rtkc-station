@@ -143,3 +143,13 @@ les fichiers livrés. Leurs textes sont dans chaque programme, au lien « Licenc
 | mingw-w64 (démarrage et bibliothèque C) | Windows | 13.0, copie fournie par Zig | ZPL-2.1, et parties BSD ou du domaine public | [`mingw-w64.txt`](c_port/trouver-station/licences/mingw-w64.txt) |
 
 Windows et macOS fournissent eux-mêmes leurs bibliothèques système : elles ne sont pas livrées.
+
+## 7. Programme extérieur, jamais distribué (facultatif)
+
+Rien de ce programme n'est dans le dépôt, les paquets ou les images. À la demande de la personne qui administre la Station,
+`deploy/station/rtkc-pride` le prend chez son éditeur, le construit sur sa machine et l'installe dans
+`/opt/pride-pppar`. La Station le lance comme un programme à part ([guide](docs/guides/second-calcul-pride.md)).
+
+| Composant | Origine | Version | Licence | Remarques |
+| --- | --- | --- | --- | --- |
+| PRIDE PPP-AR (PrideLab, université de Wuhan) | https://github.com/PrideLab/pride-pppar | 3.3.0, commit `4eadc6900a7ae6f2cf2026879892399c939b0f64` | GPL-3.0 (`LICENSE.txt`, laissé dans le dossier) | quelques fichiers n'ont pas de licence écrite. Neuf fichiers de `src/otl/` interdisent la copie sans accord écrit : ce dossier n'est ni téléchargé ni construit |
