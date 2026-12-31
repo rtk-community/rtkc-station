@@ -301,13 +301,13 @@
     return "<br><small data-relecture>" + esc((fr ? "Rover de contrôle : " : "Check rover: ") + texte) + "</small>";
   }
   // Ce que le flux du récepteur a montré d'incohérent ; rien à dire : rien d'écrit.
-  function incoherences(lg, chs, rtcm) {
+  function incoherences(lg, chs, info, rtcm) {
     var fr = lg === "fr", releves = rtcm && rtcm.known && Array.isArray(rtcm.integrity) ? rtcm.integrity : [];
-    return chs.map(function (p) {
+    return chs.map(function (p, k) {
       var v = releves.find(function (x) { return x && x.chain === p.id; }) || {}, dits = [];
       if (v.mixed_epochs || v.time_reversals) { dits.push(fr ? "Incohérence de temps observée dans le flux du récepteur." : "Time inconsistency seen in the receiver stream."); }
       if (v.itrf_changes || v.offset_confirmations) { dits.push(fr ? "La position annoncée par le récepteur a changé. Vérifiez les coordonnées et le repère." : "The position announced by the receiver has changed. Check the coordinates and the frame."); }
-      return dits.length ? '<p class="note-rtcm" data-incoherence>' + esc(p.id + " · " + dits.join(" ")) + "</p>" : "";
+      return dits.length ? '<p class="note-rtcm" data-incoherence>' + esc((k + 1) + " · " + E.nomRx(p, info, k) + " · " + dits.join(" ")) + "</p>" : "";
     }).join("");
   }
   function sorties(lg, chs, info, rtcm, o) {
@@ -333,7 +333,7 @@
     });
     if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
     return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680) +
-      '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>" + incoherences(lg, chs, rtcm), "c7 tableau-liaisons");
+      '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>" + incoherences(lg, chs, info, rtcm), "c7 tableau-liaisons");
   }
 
   // L'écriture est propre à cette connexion. Le retour GGA peut venir d'un

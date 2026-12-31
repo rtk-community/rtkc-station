@@ -522,7 +522,7 @@
       s("cadence", t.envCadence, v.indexOf("1hz") >= 0 ? "1hz" : "", [["", t.envToutes], ["1hz", t.envSeconde]]);
   }
   function interrupteurEnvoi(cle, titre, aide, actif) {
-    return VR.swRow(titre, aide, VR.sw(!!actif, titre, ' data-f="' + cle + '"'));
+    return '<div style="margin-top:16px">' + VR.swRow(titre, aide, VR.sw(!!actif, titre, ' data-f="' + cle + '"')) + '</div>';
   }
   // Seul ce qui change part : sans choix, le réglage en place reste.
   function poserEnvoi(ch, f, origine) {

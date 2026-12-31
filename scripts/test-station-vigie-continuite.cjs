@@ -66,7 +66,10 @@ for (const lg of ["fr", "en"]) {
     rtcm.integrity[0] = { chain: "toit", mixed_epochs: 2, itrf_changes: 1 };
     assert.match(rendu(), fr ? /Incohérence de temps/ : /Time inconsistency/);
     assert.match(rendu(), fr ? /position annoncée par le récepteur a changé/ : /position announced by the receiver has changed/);
+    p.label = "FERME";
+    assert.match(rendu(), /data-incoherence>1 · FERME · /, "nommée comme dans le tableau, sans l’identifiant interne");
+    delete p.label;
     p.id = rtcm.integrity[0].chain = "<b>";
-    assert.ok(rendu().includes("&lt;b&gt; · ") && !rendu().includes("<b> · "), "identifiant écrit en texte");
+    assert.ok(rendu().includes("1 · &lt;b&gt; · ") && !rendu().includes("<b> · "), "nom écrit en texte");
   });
 }
