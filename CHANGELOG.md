@@ -114,6 +114,17 @@
 - Réglages. Un port série déjà pris par un récepteur actif est refusé au moment où on le choisit, le dernier récepteur actif ne peut plus être retiré, et un nombre coupé par une espace est refusé. Changer d'antenne efface les anciens décalages. Une liste ouverte n'est plus refermée par la mise à jour de la page
 - Entretien et diagnostic. Le suivi d'une mesure de position reprend après une erreur ; l'envoi d'un fichier au récepteur dit ce qui a été transmis avant une coupure ; l'essai d'une alerte attend son vrai résultat ; le diagnostic n'annonce plus un accès Internet quand toutes les sorties sont coupées
 - Pare-feu. Une mise à jour de la Station au terminal garde le pare-feu déjà en service : l'outil et les règles sont renouvelés sans question. Avant, répondre « Entrée » ou ne pas répondre en deux minutes retirait un pare-feu pourtant déjà gardé. La question reste à la première pose
+- Accueil. « Bilan avant de quitter le site » : pendant deux minutes, la Station vérifie ce qui est réellement écrit ou confirmé par le hub, et le relevé s’exporte.
+- Accueil. L’état distingue les sorties actives et les clients locaux, sans affirmer que des rovers reçoivent. Sur petit écran, un panneau « Dépannage » montre chaque sortie du récepteur choisi.
+- État → Journal. Les changements de récepteur et la continuité des sorties sont notés.
+- Enregistrements. « Capacité jusqu’à la fin du chantier » prévoit la place nécessaire sur chaque disque jusqu’à la date choisie.
+- État → Liaisons. La page signale une sortie en retard, donne la dernière écriture RTCM et la dernière observation, et après une reprise le temps jusqu’à la première observation écrite.
+- État → Liaisons. Un rover témoin du caster local peut être suivi, avec les âges d’écriture et de sa dernière position (GGA).
+- État → Liaisons. Le test du caster est présenté à part des écritures RTCM, et un relevé peut être comparé avec le hub.
+- Le nombre de clients du caster local ne compte que les connexions établies.
+- Après une remise à l’heure, la page Ciel écarte les satellites datés du futur et l’enregistrement RINEX reprend sans attendre une nouvelle trame.
+- Réglages. Enregistrer une destination NTRIP inchangée ne redémarre plus la Station.
+- Affichage. Au clavier, le menu garde la sélection, puis la rend à son bouton à la fermeture.
 
 ## 1.0.0-rc.2 — 25 décembre 2026
 
