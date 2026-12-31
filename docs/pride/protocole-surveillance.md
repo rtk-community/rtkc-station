@@ -95,9 +95,10 @@ Si la méthode de mesure entre bases du hub diffère de ce qui précède au mome
 ## Forme des valeurs
 
 Après le réglage et avant l'épreuve, les valeurs retenues sont commitées dans
-`docs/pride/seuils-surveillance.json` : `{"version":1,"eprouve":false,"jours":D,"relatif_mm":[plat,haut],
+`docs/pride/seuils-surveillance.json` : `{"version":1,"eprouve":false,"mouvement_eprouve":false,"jours":D,"relatif_mm":[plat,haut],
 "diffusee_mm":[plat,haut],"voisines":{"jusqu_a_km":30,"mm":[plat,haut],"jours":N,"voisines_min":2}}`.
-`eprouve` passe à vrai seulement si l'épreuve est réussie. La Station envoie sa mesure du jour ; le hub ne
+`eprouve` couvre la comparaison aux voisines, `mouvement_eprouve` le signalement d'un mouvement ;
+une clé absente vaut faux. Chacune passe à vrai seulement si son épreuve est réussie. La Station envoie sa mesure du jour ; le hub ne
 montre qu'**une** alerte pour un même mouvement, qu'elle vienne de la Station ou des voisines.
 
 ## Portée
