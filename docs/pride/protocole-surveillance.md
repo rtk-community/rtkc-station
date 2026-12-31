@@ -28,7 +28,7 @@ ou le catalogue signale un événement avant la mesure est remplacée par la sui
 ## Mouvement lent (une base seule)
 
 Chaque jour : la position du bas de l'antenne, en ITRF2020 à la date, par notre calcul ; le mouvement
-prévu des plaques est retiré avec la vitesse publiée par l'IGS. Référence : médiane des 14 premiers jours
+prévu des plaques est retiré (voir ci-dessous). Référence : médiane des 14 premiers jours
 valides. Alerte : la médiane des **D** derniers jours valides s'écarte de la référence de plus de **P** à
 plat ou **H** en hauteur.
 
