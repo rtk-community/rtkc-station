@@ -473,7 +473,21 @@ static bool ligne_eph(const char *p, size_t n)
     return true;
 }
 
-st_pride_err st_pride_net_ephemerides(FILE *de, FILE *vers, const st_pride_demande *d)
+/* Un message par satellite et par heure de référence (au pas de 16 s), sur la veille, le jour et le lendemain. */
+#define EPH_PAS 16
+#define EPH_PAR_SAT (3 * 86400 / EPH_PAS)
+#define EPH_MOTS ((size_t)ST_PRIDE_SYS * 64 * EPH_PAR_SAT / 64)
+#define EPH_MAX 8000
+
+static bool deja_vu(uint64_t *vus, int c, long prn, long jour, double sod)
+{
+    const size_t i = ((size_t)c * 64 + (size_t)prn) * EPH_PAR_SAT + (size_t)jour * (86400 / EPH_PAS) + (size_t)sod / EPH_PAS;
+    const bool vu = vus[i / 64] >> (i % 64) & 1;
+    vus[i / 64] |= UINT64_C(1) << (i % 64);
+    return vu;
+}
+
+static st_pride_err ephemerides_copier(FILE *de, FILE *vers, const st_pride_demande *d, uint64_t *vus)
 {
     lecteur r = {.f = de};
     double v;
@@ -499,18 +513,30 @@ st_pride_err st_pride_net_ephemerides(FILE *de, FILE *vers, const st_pride_deman
         long j;
         double sod;
         if (r.n < 23 || !date6((ge_sv){r.l + 3, 20}, &j, &sod) || j < jour - 1 || j > jour + 1 || !ligne_eph(r.l + 1, r.n - 1) ||
-            ++n[c] > 4000)
+            prn < 0 || prn > 63 || !(sod >= 0 && sod < 86400))
             return ST_PRIDE_PRODUIT;
+        /* Les fichiers publics répètent un même message : seul le premier est gardé. Ses lignes sont relues. */
+        const bool double_ = deja_vu(vus, c, prn, j - jour + 1, sod);
+        if (!double_ && ++n[c] > EPH_MAX) return ST_PRIDE_PRODUIT;
         if (c == ST_PRIDE_G) gps |= UINT64_C(1) << prn;
-        fprintf(vers, "%s\n", r.l);
+        if (!double_) fprintf(vers, "%s\n", r.l);
         for (int i = 0; i < 7; i++) {
             if (!ligne(&r) || (r.n && r.l[0] != ' ') || !ligne_eph(r.l, r.n)) return ST_PRIDE_PRODUIT;
-            fprintf(vers, "%s\n", r.l);
+            if (!double_) fprintf(vers, "%s\n", r.l);
         }
         lu = ligne(&r);
     }
     if (__builtin_popcountll(gps) < 8) return ST_PRIDE_PRODUIT;
     return fin(&r, vers, ST_PRIDE_PRODUIT);
+}
+
+st_pride_err st_pride_net_ephemerides(FILE *de, FILE *vers, const st_pride_demande *d)
+{
+    uint64_t *vus = calloc(EPH_MOTS, sizeof *vus);
+    if (!vus) return ST_PRIDE_MEMOIRE;
+    const st_pride_err e = ephemerides_copier(de, vers, d, vus);
+    free(vus);
+    return e;
 }
 
 /* ==== Orbites (SP3) ============================================================================= */

@@ -300,6 +300,9 @@ class Banc:
         r = self.attendu("Galileo E1 et E5b", "ok", fichiers=entrees(**{"mesures.rnx": rinex(types_e="C1C L1C C7Q L7Q")}),
                          p=pos(amb="YES  GPS    10"), mode='ecrire; echo "$*"')
         self.verifier(r["gps_seul"] and "-sys G " in self.journal(), "GPS seul signalé")
+        # Un fichier public répète chaque message Galileo (I/NAV et F/NAV) : des milliers de doublons.
+        un = ephemerides().split("END OF HEADER\n")[1]
+        self.attendu("éphémérides répétées", "ok", fichiers=entrees(**{"ephemerides.rnx": ephemerides() + un * 700}), p=pos())
         r = self.attendu("mesures à 1 s", "ok", fichiers=entrees(**{"mesures.rnx": rinex(7200, pas=1)}), p=pos(fin="1 59 30.00"))
         self.verifier(r["epoques"] == 240, "réduites à 30 s")
 

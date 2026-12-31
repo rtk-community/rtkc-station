@@ -437,10 +437,12 @@ static st_calc_sortie dans_travail(const char *dossier, const st_calc_demande *d
     return r;
 }
 
-/* Retirer seulement les restes du calcul précédent. Aucun parcours de sous-dossier ni de lien. */
-static bool reprendre(const char *dossier)
+/* Retirer seulement les restes du calcul précédent. Aucun parcours de sous-dossier ni de lien.
+ * `absent` : le dossier lui-même n'existe pas. */
+static bool reprendre(const char *dossier, bool *absent)
 {
     int racine = open(dossier, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    *absent = racine < 0 && errno == ENOENT;
     if (racine < 0) return false;
     bool ok = unlinkat(racine, ST_CALC_RESULTAT, 0) == 0 || errno == ENOENT;
     int fd = openat(racine, PREPARE, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -475,8 +477,9 @@ static bool reprendre(const char *dossier)
 
 st_calc_sortie st_calc_executer(const char *dossier, uint64_t memoire, ge_ds *err)
 {
-    if (!reprendre(dossier)) {
-        if (errno == ENOENT) {
+    bool absent;
+    if (!reprendre(dossier, &absent)) {
+        if (absent) {
             st_calc_ligne_erreur(err, ST_MOT_DEMANDE, "dossier absent");
             return ST_SORTIE_DEMANDE;
         }

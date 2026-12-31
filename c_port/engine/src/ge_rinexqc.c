@@ -480,6 +480,7 @@ int ge_check_obs(const char *text, size_t tn, ge_obs_report *out)
         return GC_ERR_NOMEM;
     }
     bool seen[N_LABELS] = {0};
+    bool pgm_precedent = false;
     double vnum = 0.0;
     bool has_cur = false;
     uint32_t cur_sys = 0;
@@ -509,6 +510,14 @@ int ge_check_obs(const char *text, size_t tn, ge_obs_report *out)
             lb[label.n] = 0;
             if (memchr(label.p, 0, label.n) == nullptr) known = label_idx(lb);
         }
+        /* RINEX 4, § 5.2.1 : l'historique PGM doit prolonger la deuxième ligne sans interruption. */
+        bool pgm = known >= 0 && strcmp(LABELS[known], "PGM / RUN BY / DATE") == 0;
+        if (vnum >= 4.0 && vnum < 5.0) {
+            if (n == 2 && !pgm) ERR(&c, n, "la deuxième ligne doit être PGM / RUN BY / DATE");
+            if (n > 2 && pgm && seen[known] && !pgm_precedent)
+                ERR(&c, n, "les lignes PGM / RUN BY / DATE supplémentaires doivent suivre la deuxième ligne");
+        }
+        pgm_precedent = pgm;
         if (known < 0) {
             if (label.n == 0) {
                 ERR(&c, n, "en-tête : étiquette absente des colonnes 61 à 80");

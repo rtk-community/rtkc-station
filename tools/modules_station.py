@@ -16,10 +16,12 @@ import sys
 from pathlib import Path
 
 CONTROLES = ('normes', 'test', 'asan', 'valgrind')
-# Parts de durées voisines (mesures de la CI du 22/12/2026 : 28 à 34 min pour normes).
+# Mesures de la CI du 31/12/2026 : réunis, chaines, diag, appairage et majour prenaient 88 min pour
+# « test », presque la limite de 90 min de station.yml ; chaines seul en prend 65.
 PARTS = (('cli', 'antennes', 'osnma', 'position'),
          ('socle', 'reseau', 'rinex', 'miseenroute'),
-         ('chaines', 'diag', 'appairage', 'majour', 'pride'))
+         ('chaines',),
+         ('diag', 'appairage', 'majour', 'pride'))
 
 
 def prerequis(cible):
@@ -73,7 +75,7 @@ def essai():
     assert sorted(toutes) == sorted(['controle-version-station', *m])
     assert 'test-station-nouveau' in parts[0]['cibles'].split()
     assert parts[0]['cibles'].startswith('controle-version-station ')
-    assert [p['nom'] for p in decouper('asan', [], ['asan-station-socle', 'asan-station-diag'])] == ['asan 2', 'asan 3']
+    assert [p['nom'] for p in decouper('asan', [], ['asan-station-socle', 'asan-station-diag'])] == ['asan 2', 'asan 4']
     PARTS_ORIGINE = PARTS
     globals()['PARTS'] = (*PARTS, ('cli',))
     try:
