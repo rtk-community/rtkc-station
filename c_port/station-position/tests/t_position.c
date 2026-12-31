@@ -18,6 +18,7 @@
 
 #include <zlib.h>
 
+#include "station/st_mouvement.h"
 #include "../src/sp_reserve.h"
 #include "gnss_codec/gc_common.h"
 #include "gnss_engine/ge_crinex.h"
@@ -986,6 +987,67 @@ static void t_textes(void)
             !st_prep_jour(1970, 1, 1, &j) && !st_prep_jour(2026, 4, 31, &j));
 }
 
+/* ---- Mouvement lent ---------------------------------------------------------------------------- */
+static void t_mouvement(void)
+{
+    static const double BRUX[3] = {4027881.6, 306998.9, 4919499.4}, ZECK[3] = {3451174.6, 3060335.5, 4391955.4};
+    double v[3], w[3];
+    VERIFIE(st_mv_vitesse_plaque(BRUX, v));
+    /* Eurasie à Bruxelles : environ 23 mm par an vers le nord-est. */
+    const double norme = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    VERIFIE(norme > 0.021 && norme < 0.026 && v[1] > 0.015);
+    VERIFIE(!st_mv_vitesse_plaque(ZECK, w)); /* Caucase : plaque non dite */
+    VERIFIE(!st_mv_vitesse_plaque((double[3]){0, 0, 0}, w));
+
+    const st_mv_seuils s = {.jours = 5, .relatif_m = {0.008, 0.016}, .diffusee_m = {0.030, 0.050}};
+    st_mv_jour j[40] = {0};
+    for (size_t i = 0; i < 40; i++) {
+        j[i].jour = 61000 + (long)i;
+        j[i].retenu = true;
+        for (int q = 0; q < 3; q++) j[i].itrf[q] = BRUX[q] + v[q] * (double)i / 365.25; /* la plaque seule */
+    }
+    const st_mv_diffusee d = {.presente = true, .jour = 61000, .xyz = {BRUX[0], BRUX[1], BRUX[2]}};
+    st_mv_avis a = st_mv_evaluer(j, 18, &s, &d, 0);
+    VERIFIE(a.etat == ST_MV_PAS_ASSEZ && a.retenus == 18);
+    a = st_mv_evaluer(j, 19, &s, &d, 0);
+    VERIFIE(a.etat == ST_MV_STABLE && a.reference_m[0] < 0.0005 && a.diffusee_m[0] < 0.0005);
+    a = st_mv_evaluer(j, 40, &s, &d, 0);
+    VERIFIE(a.etat == ST_MV_STABLE && a.reference_m[0] < 0.0005);
+    /* Saut de 2 cm vers l'est sur les cinq derniers jours. */
+    for (size_t i = 35; i < 40; i++) j[i].itrf[1] += 0.020;
+    a = st_mv_evaluer(j, 40, &s, nullptr, 0);
+    VERIFIE(a.etat == ST_MV_MOUVEMENT && a.contre_reference && !a.contre_diffusee && a.reference_m[0] > 0.015);
+    /* Deux jours seulement de saut : la médiane de cinq ne bouge pas. */
+    a = st_mv_evaluer(j, 37, &s, nullptr, 0);
+    VERIFIE(a.etat == ST_MV_STABLE);
+    /* Changement déclaré : on repart de zéro. */
+    a = st_mv_evaluer(j, 40, &s, &d, 61034);
+    VERIFIE(a.etat == ST_MV_PAS_ASSEZ && a.retenus == 5);
+    /* Journée non retenue : comptée pour rien. */
+    j[0].retenu = false;
+    a = st_mv_evaluer(j, 19, &s, &d, 0);
+    VERIFIE(a.etat == ST_MV_PAS_ASSEZ && a.retenus == 18);
+    j[0].retenu = true;
+    /* Position diffusée fausse de 5 cm : dit, même sans mouvement. */
+    const st_mv_diffusee fausse = {.presente = true, .jour = 61000, .xyz = {BRUX[0], BRUX[1] + 0.05, BRUX[2]}};
+    a = st_mv_evaluer(j, 30, &s, &fausse, 0);
+    VERIFIE(a.etat == ST_MV_MOUVEMENT && a.contre_diffusee && !a.contre_reference);
+    /* Plaque inconnue hors d'Europe ; en ETRF2000, rien à retirer. */
+    for (size_t i = 0; i < 40; i++) memcpy(j[i].itrf, ZECK, sizeof ZECK);
+    a = st_mv_evaluer(j, 40, &s, nullptr, 0);
+    VERIFIE(a.etat == ST_MV_PLAQUE_INCONNUE);
+    for (size_t i = 0; i < 40; i++) {
+        j[i].europe = true;
+        memcpy(j[i].etrf, BRUX, sizeof BRUX);
+    }
+    a = st_mv_evaluer(j, 40, &s, nullptr, 0);
+    VERIFIE(a.etat == ST_MV_STABLE);
+    j[3].jour = j[2].jour; /* jours mal rangés */
+    a = st_mv_evaluer(j, 40, &s, nullptr, 0);
+    VERIFIE(a.etat == ST_MV_PAS_ASSEZ);
+    VERIFIE(!strcmp(st_mv_etat_code(ST_MV_PLAQUE_INCONNUE), "plaque_inconnue"));
+}
+
 /* Carte presque pleine : de la place reste, mais moins que la réserve de la Station. Rien n'est écrit. */
 static void t_reserve(void)
 {
@@ -1064,6 +1126,7 @@ int main(int argc, char **argv)
     t_produits();
     t_tout();
     t_reserve();
+    t_mouvement();
     t_plein(argv[2]);
     printf("position : %d vérifications, %d échec(s)\n", essais, echecs);
     return echecs != 0;
