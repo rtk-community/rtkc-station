@@ -338,7 +338,7 @@ def cas(b):
     b.demonter()
 
 
-def surveillance(b, gardes):
+def surveillance(b, gardes, pleine=False):
     """`gardes` : jours d'enregistrements gardés par la purge de la Station."""
     extrait = lambda: os.path.join(b.d, "position-veille/extraits", JOUR.strftime("%Y%m%d"))
 
@@ -354,6 +354,15 @@ def surveillance(b, gardes):
 
     # Version non éprouvée : éteinte d'origine, rien n'est mis de côté.
     b.monter()
+    anciens = []
+    if pleine:  # suite au plus : la référence du mouvement (14 premières journées retenues) doit rester
+        d = os.path.join(b.d, "position-veille")
+        os.makedirs(d, mode=0o700)
+        anciens = [str(datetime.date(2026, 1, 1) + datetime.timedelta(k)) for k in range(120)]
+        with open(os.path.join(d, "suite.json"), "w") as f:
+            json.dump({"format": 1, "chaine": "base", "empreinte": "TRM57971.00||2.0431|essai",
+                       "jours": [{"jour": j, "retenu": k != 2, "pride": "agreed", "itrf2020": None, "etrf2000": None,
+                                  "sigma_enu_m": None} for k, j in enumerate(anciens)]}, f)
     b.dire("veille_ouvrir")
     b.dire(f"heure {ms(1, 0, 20)}")
     b.dire("veille_tic")
@@ -374,7 +383,7 @@ def surveillance(b, gardes):
     b.dire(f"heure {ms(8)}")
     b.dire("veille_tic")
     e = vue()
-    verifie(e["extraits"] == 1 and e["jours"] == [], f"trop tôt pour les définitives : {e}")
+    verifie(e["extraits"] == 1 and len(e["jours"]) == len(anciens), f"trop tôt pour les définitives : {e['extraits']}")
     # La vraie purge des enregistrements, comme la Station la fait, emporte la journée d'origine.
     origine = os.path.join(b.d, "rinex", JOUR.strftime("%Y%m%d"))
     b.dire(f"heure {ms(gardes + 2, 1)}")
@@ -385,9 +394,14 @@ def surveillance(b, gardes):
         b.dire("veille_tic")
         b.pride_repond()
         e = vue()
-        if e["jours"] and not e["extraits"]:
+        if len(e["jours"]) and e["jours"][-1]["jour"] == "2026-12-06" and not e["extraits"]:
             break
     j = e["jours"]
+    if pleine:
+        # 14 retenues : les 15 premières dates moins la journée écartée ; la plus ancienne ensuite sort.
+        garde = [x["jour"] for x in j[:15]]
+        verifie(len(j) == 120 and garde == anciens[:15] and j[15]["jour"] == anciens[16], f"référence gardée : {len(j)} {garde}")
+        j = j[-1:]
     verifie(len(j) == 1 and j[0]["jour"] == "2026-12-06" and j[0]["retenu"] and j[0]["pride"] == "agreed" and len(j[0]["itrf2020"]) == 3,
             f"journée notée : {e}")
     verifie(not os.path.exists(extrait()), "extrait effacé après le calcul")
@@ -433,6 +447,7 @@ def main():
         cas(b)
         surveillance(b, 7)
         surveillance(b, 1)
+        surveillance(b, 7, pleine=True)
         avis(b)
     if echecs:
         sys.exit(f"service du calcul : {len(echecs)} échec(s)")

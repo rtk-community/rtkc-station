@@ -34,6 +34,7 @@
 #define AGE_RAPIDES 2
 #define REPRISE_MS (6 * 3600000LL) /* après un échec */
 #define SUITE_MAX ((size_t)64 << 10)
+#define REFERENCE 14 /* premières journées retenues, gardées : la référence du mouvement */
 
 struct st_veille {
     char *dossier, *extraits;
@@ -167,7 +168,7 @@ static sj *trois(const double x[3])
     return a;
 }
 
-/* La journée calculée entre dans la suite, à sa date ; les plus anciennes sortent. */
+/* La journée calculée entre dans la suite, à sa date ; pleine, les plus anciennes après la référence sortent. */
 static bool noter(st_veille *v, const st_svc_bilan *b)
 {
     char nom[16];
@@ -180,9 +181,17 @@ static bool noter(st_veille *v, const st_svc_bilan *b)
               sj_set(j, "etrf2000", retenu && b->etrf ? trois(b->etrf_m) : sj_null()) &&
               sj_set(j, "sigma_enu_m", retenu ? trois(b->sigma_m) : sj_null());
     const sj *l = sj_get(v->suite, "jours");
-    size_t n = l ? sj_len(l) : 0, debut = n + 1 > ST_VEILLE_SUITE ? n + 1 - ST_VEILLE_SUITE : 0;
+    size_t n = l ? sj_len(l) : 0, trop = n + 1 > ST_VEILLE_SUITE ? n + 1 - ST_VEILLE_SUITE : 0, reference = 0;
     bool mis = false;
-    for (size_t k = debut; ok && k < n; k++) {
+    for (size_t k = 0; ok && k < n; k++) {
+        /* Les plus anciennes sortent, après la référence. */
+        bool r;
+        if (reference < REFERENCE && sj_as_bool(sj_get(sj_at(l, k), "retenu"), &r) && r) {
+            reference++;
+        } else if (trop && reference >= REFERENCE) {
+            trop--;
+            continue;
+        }
         const char *p;
         size_t pn;
         if (!mis && sj_as_str(sj_get(sj_at(l, k), "jour"), &p, &pn) && pn == 10 && memcmp(p, nom, 10) > 0) {
