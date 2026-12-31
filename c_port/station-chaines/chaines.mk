@@ -296,7 +296,7 @@ fuzz-temoin-rtk: $(LIB)
 SCFUZZ_TOUTES := sc_lcaster sc_sink sc_route sc_ntrip sc_hotplug sc_receivers sc_lc_requete
 SCFUZZ_CIBLES ?= $(SCFUZZ_TOUTES)
 # Cibles à part, chacune avec son propre fichier (fuzz/fz_<nom>.c).
-SCFUZZ_SEULS ?= capture
+SCFUZZ_SEULS ?= capture imu
 fuzz-station-chaines: $(SRVIGIE_C)
 	@mkdir -p $(SCBUILD)/fuzz
 	@set -e; for c in $(SCFUZZ_CIBLES); do \

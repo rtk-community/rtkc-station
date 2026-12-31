@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Sur réglage (`RTKC_IMU_PIPELINE`), la Station signale les chocs et une inclinaison persistante lus d’un capteur, sans changer la diffusion. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`STATION_DIAGNOSTIC_HUB`), la télémétrie dit aussi les refus du hub, les reprises et les rapports abandonnés. Éteint d'origine.
 - Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
