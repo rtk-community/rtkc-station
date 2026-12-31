@@ -22,9 +22,12 @@
       dir: "Signal par direction", dirMeta: function (k) { return "récepteur " + k + ", 24 heures"; },
       dirAria: "Signal moyen par direction et par hauteur, sur 24 heures", nord: "N", est: "E", sud: "S", ouest: "O",
       dirVide: "Les secteurs se remplissent dès que la Station connaît la direction des satellites (éphémérides et position de l'antenne).",
-      faible: function (q, v, a, h) { return "Le quart " + q + " est plus faible (" + v + " dB-Hz contre " + a + " ailleurs)" + (h ? ", surtout près de l'horizon" : "") + " sur les dernières 24 heures."; },
-      egal: "Aucune direction nettement plus faible : moins de 2 dB-Hz d'écart entre les quarts du ciel sur 24 heures.",
-      absent: function (qs) { return "Aucun signal reçu " + (qs.length > 1 ? "des quarts " : "du quart ") + qs.join(", ") + " sur 24 heures : obstacle, masque ou satellites pas encore passés."; },
+      faible: function (q, v, a, h) { return "Le quart " + q + " est plus faible (" + v + " dB-Hz contre " + a +
+        " pour la moyenne pondérée des trois autres quarts)" + (h ? ", avec une moyenne plus basse sous 30° d’élévation" : "") + "."; },
+      egal: "Le quart le plus faible est à moins de 2 dB-Hz de la moyenne des trois autres quarts, pondérée par le nombre de relevés.",
+      absent: function (qs) { return "Aucun relevé " + (qs.length > 1 ? "dans les quarts " : "dans le quart ") + qs.join(", ") + " sur 24 heures."; },
+      quarts: "Relevés par quart du ciel", dirCols: ["Direction", "C/N₀ moyen (dB-Hz)", "Relevés de satellites"],
+      dirNote: "Chaque relevé compte une fois dans la moyenne et correspond au meilleur C/N₀ mesuré pour un satellite de direction connue.",
       cons: "Signal par constellation", consMeta: "dB-Hz, 24 heures", consAria: "Signal moyen par constellation sur 24 heures",
       consVide: "Aucune moyenne reçue sur les dernières 24 heures.",
       entetes: ["Constellation", "Dernière", "Min. – max.", "Fenêtres"],
@@ -48,9 +51,12 @@
       dir: "Signal by direction", dirMeta: function (k) { return "receiver " + k + ", 24 hours"; },
       dirAria: "Mean signal by direction and elevation, over 24 hours", nord: "N", est: "E", sud: "S", ouest: "W",
       dirVide: "The sectors fill in as soon as the Station knows the direction of the satellites (ephemerides and antenna position).",
-      faible: function (q, v, a, h) { return "The " + q + " quarter is weaker (" + v + " dB-Hz against " + a + " elsewhere)" + (h ? ", mostly near the horizon" : "") + " over the last 24 hours."; },
-      egal: "No clearly weaker direction: less than 2 dB-Hz between the quarters of the sky over 24 hours.",
-      absent: function (qs) { return "No signal received from the " + qs.join(", ") + " quarter" + (qs.length > 1 ? "s" : "") + " over 24 hours: obstruction, mask or satellites not passed yet."; },
+      faible: function (q, v, a, h) { return "The " + q + " quarter is weaker (" + v + " dB-Hz versus " + a +
+        " for the weighted average of the other three quarters)" + (h ? ", with a lower average below 30° elevation" : "") + "."; },
+      egal: "The weakest quarter is less than 2 dB-Hz away from the average of the other three quarters, weighted by the number of readings.",
+      absent: function (qs) { return "No readings in the " + qs.join(", ") + " quarter" + (qs.length > 1 ? "s" : "") + " over 24 hours."; },
+      quarts: "Readings by sky quarter", dirCols: ["Direction", "Mean C/N₀ (dB-Hz)", "Satellite readings"],
+      dirNote: "Each reading has equal weight in the average and uses the strongest C/N₀ measured for one satellite with a known direction.",
       cons: "Signal by constellation", consMeta: "dB-Hz, 24 hours", consAria: "Average signal by constellation over 24 hours",
       consVide: "No averages received in the last 24 hours.",
       entetes: ["Constellation", "Latest", "Min – max", "Windows"],
@@ -111,6 +117,7 @@
       var key = Math.floor(el / 30) + ":" + Math.floor(((az % 360) + 360) % 360 / 30);
       s[key] = (s[key] || 0) + m * w; n[key] = (n[key] || 0) + w;
     });
+    if (!Object.keys(n).length) { return null; }
     var o = ['<svg role="img" aria-label="' + esc(t.dirAria) + '" viewBox="-124 -124 248 248" style="width:100%;max-width:420px;display:block;margin:0 auto">'];
     var anneaux = [[100, 66.7, 0], [66.7, 33.3, 1], [33.3, 0, 2]];
     anneaux.forEach(function (a) {
@@ -135,8 +142,8 @@
     o.push("</svg>");
     return { svg: o.join(""), s: s, n: n };
   }
-  function noteCarte(lg, t, c) {
-    var q = [0, 1, 2, 3].map(function (i) {
+  function quarts(c) {
+    return [0, 1, 2, 3].map(function (i) {
       var s = 0, n = 0, bas = null, autres = [];
       [0, 1, 2].forEach(function (b) {
         var sb = 0, nn = 0;
@@ -145,6 +152,8 @@
       });
       return { v: n ? s / n : null, n: n, horizon: bas !== null && autres.length && autres.every(function (a) { return bas < a; }) };
     });
+  }
+  function noteCarte(lg, t, q) {
     var vides = [0, 1, 2, 3].filter(function (i) { return !q[i].n; });
     if (vides.length) { return t.absent(vides.map(function (i) { return QUARTS[lg][i]; })); }
     var w = 0;
@@ -152,8 +161,19 @@
     var sa = 0, na = 0;
     q.forEach(function (x, i) { if (i !== w) { sa += x.v * x.n; na += x.n; } });
     var ail = sa / na;
-    if (ail - q[w].v < 2) { return t.egal; }
-    return t.faible(QUARTS[lg][w], Vigie.nombre(Math.round(q[w].v), lg), Vigie.nombre(Math.round(ail), lg), q[w].horizon);
+    // Les arrondis des sommes et des moyennes peuvent placer un écart exact de 2 juste sous le seuil.
+    var margeArrondi = 1e-12; // dB-Hz
+    if (ail - q[w].v < 2 - margeArrondi) { return t.egal; }
+    return t.faible(QUARTS[lg][w], Vigie.nombre(q[w].v, lg, 1), Vigie.nombre(ail, lg, 1), q[w].horizon);
+  }
+  function relevesCarte(lg, t, q) {
+    var lignes = q.map(function (x, i) {
+      var valeur = x.v === null ? "—" : Vigie.nombre(x.v, lg, 1);
+      return '<tr><th scope="row">' + esc(QUARTS[lg][i]) + '</th><td class="m">' + esc(valeur) +
+        '</td><td class="m">' + esc(Vigie.nombre(x.n, lg, 0)) + "</td></tr>";
+    });
+    return '<details class="types"><summary>' + esc(t.quarts) + "</summary>" + F.tbl(t.dirCols, lignes, 0) +
+      '<p style="margin:8px 0 0;font-size:12px;color:var(--ink2)">' + esc(t.dirNote) + "</p></details>";
   }
   function direction(lg, d, r) {
     var t = T[lg], sky = d.page.sky, k = r ? r.k + 1 : 1;
@@ -163,12 +183,13 @@
     var ch = r && sky && Array.isArray(sky.chains) ? sky.chains.filter(function (c) { return c.id === r.id; })[0] : null;
     var cells = ch && Array.isArray(ch.cells) ? ch.cells : [];
     if (!sky) { return sans("inconnu", F.vide(lg, "inconnu", { raison: F.T[lg].nonLu, href: "flux-qualite.html" + (location.hash || "") })); }
-    if (!cells.length) { return sans("vide", F.vide(lg, "vide", { quand: t.dirVide })); }
     var c = carte(lg, t, cells);
+    if (!c) { return sans("vide", F.vide(lg, "vide", { quand: t.dirVide })); }
+    var q = quarts(c);
     var echelle = '<div style="display:flex;align-items:center;gap:10px;justify-content:center;margin-top:12px;font-size:12.5px;color:var(--ink2)"><span>' + LO +
       ' dB-Hz</span><span aria-hidden="true" style="width:160px;height:10px;border-radius:5px;background:linear-gradient(90deg,color-mix(in srgb,var(--G) 18%,transparent),var(--G))"></span><span>' +
       HI + " dB-Hz</span></div>";
-    return head(c.svg + echelle + '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(noteCarte(lg, t, c)) + "</p>");
+    return head(c.svg + echelle + '<p style="margin:12px 0 0;font-size:13px;color:var(--ink2)">' + esc(noteCarte(lg, t, q)) + "</p>" + relevesCarte(lg, t, q));
   }
   function constellations(lg, d) {
     var t = T[lg], cs = d.page.cons, now = nb(d.status && d.status.now_ms) || Date.now();
