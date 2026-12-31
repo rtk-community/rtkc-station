@@ -333,8 +333,10 @@ const char *st_pride_verifier(const st_pride_pos *p, const st_pride_demande *d, 
                 if (fabs(v[i] - b->pco_mm[c][k][i]) > 0.011) return "etalonnage";
         }
     }
-    /* PRIDE écrit l'édition lue dans la table, qui peut être plus récente que celle des horloges. */
-    if (strcmp(p->table, b->table) != 0 && strcmp(p->table, b->table_lue) != 0) return "table_antennes";
+    /* PRIDE écrit l'édition lue dans la table : celle des horloges (« IGS20_2425 »), ou une plus récente du même repère. */
+    if (strcmp(p->table, b->table) != 0
+        && (strcmp(p->table, b->table_lue) != 0 || memcmp(b->table_lue, b->table, 6) != 0
+            || strcmp(b->table_lue + 6, b->table + 6) < 0)) return "table_antennes";
     if (!p->maree_solide || !p->maree_pole || p->maree_ocean != b->maree) return "marees";
     if (!p->ambiguites || !p->fixees[ST_PRIDE_G]) return "ambiguites";
     if (p->mesures < 4 * b->epoques) return "mesures";
