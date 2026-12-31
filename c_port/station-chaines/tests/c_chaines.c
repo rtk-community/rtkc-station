@@ -23,6 +23,8 @@
 #include "station/st_route.h"
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
+#include "../src/st_rover.h"
+#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_frame.h"
 #include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_bits.h"
@@ -664,6 +666,38 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
+static void c_rover(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"A\"\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"B\"\n"
+                               "rover_check=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("rover actif sur la seule sortie choisie", ok && !cfg.pipelines[0].outputs[0].rover_check &&
+          cfg.pipelines[0].outputs[1].rover_check);
+    if (ok) st_config_free(&cfg);
+    st_sample a = {0}, b = {0};
+    st_rover rover = {.active = &a};
+    st_rover_start(&rover, &b, nullptr, nullptr, nullptr, false, 1);
+    CHECK("rover unique", rover.active == &a && !b.state);
+    for (int i = 0; i < 2; i++) {
+        int64_t now = 1790000000000LL + i * 1000;
+        uint32_t t = (uint32_t)gc_gps_tow_ms(now);
+        uint8_t pl[30] = {0x43, 0x20, 7, (uint8_t)(t >> 22), (uint8_t)(t >> 14),
+                          (uint8_t)(t >> 6), (uint8_t)(t << 2), [9] = 64, [17] = 64, [21] = 64};
+        gc_frame f;
+        CHECK("rover, trame", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+        CHECK("rover, trame étrangère", !st_rover_observe(&rover, f.raw, f.len, now));
+        st_sample_sent(&a, f.raw, f.len);
+        CHECK("rover, trop ancienne", !st_rover_observe(&rover, f.raw, f.len, now + 8000));
+        CHECK("rover, fragment", !st_rover_observe(&rover, f.raw, 4, now));
+        CHECK("rover, progrès confirmé", st_rover_observe(&rover, f.raw + 4, f.len - 4, now) == (i == 1));
+        if (!i) CHECK("rover, répétition", !st_rover_observe(&rover, f.raw, f.len, now + 1));
+    }
+    st_rover_stop(&rover);
+}
+
 void c_enreg(void);
 static void c_purge_avant_ouverture(bool sure)
 {
@@ -1129,6 +1163,7 @@ void run_c_specific(void)
     c_purge_avant_ouverture(true);
     c_purge_avant_ouverture(false);
     c_description();
+    c_rover();
     c_heure_sure();
     c_arret_place();
     c_tail();

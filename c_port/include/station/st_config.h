@@ -53,6 +53,7 @@ typedef struct {
 typedef enum { ST_OUT_NTRIP, ST_OUT_NTRIP_CASTER, ST_OUT_SERIAL, ST_OUT_TCP_SERVER, ST_OUT_FILE, ST_OUT_RINEX } st_output_kind;
 typedef struct {
     st_output_kind kind;
+    bool rover_check; /* GET de contrôle anonyme, désactivé par défaut */
     bool enabled;
     char *host; /* ntrip */
     uint16_t port;

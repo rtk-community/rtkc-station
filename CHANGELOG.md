@@ -3,6 +3,7 @@
 
 ## À venir
 
+- Sorties NTRIP : sur réglage (`rover_check`), la Station relit anonymement son propre point de montage et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint d'origine.
 - Diagnostic : la Station compte les retours en arrière du temps, les époques mélangées et les changements de référence du récepteur actif. Les corrections ne changent pas.
 - Sorties NTRIP : sur réglage, envoyer en MSM4 ou à une époque par seconde au plus (`msm`), et faire décrire au caster local les trames réellement diffusées (`auto_description`). Éteint d'origine.
 - Banc : comparer le temps processeur, la mémoire, les écritures et le délai de deux versions de la Station, sur la machine seule.

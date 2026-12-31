@@ -49,6 +49,7 @@
 #include "station/st_loops.h"
 #include "station/st_osnma_bloc.h"
 #include "station/st_ntrip.h"
+#include "st_rover.h"
 #include "station/st_pipeline.h"
 #include "station/st_place.h"
 #include "station/st_resolve.h"
@@ -404,6 +405,7 @@ typedef struct out_rt {
     ge_ds pw, ca;
     char *user;
     st_ntrip_mode mode;
+    st_sample *sample;
     st_backoff bo;
     bsub *sub;
     st_ntrip_open *open;
@@ -505,6 +507,9 @@ struct st_chaines {
     size_t n_raws;
     pipe_rt *pipes;
     size_t n;
+    st_rover rover;
+    uint64_t next_scan;
+    bool sampling;
     bool stopping;
     struct rwatch **watch; /* abonnés extérieurs de `raw_tx` (st_chaines_raw_watch) */
     size_t n_watch;
@@ -1330,12 +1335,33 @@ static void route_raw(void *arg, const uint8_t *f, size_t n)
 }
 
 static void enreg_maj(out_rt *o);
+
+/* Servir l'échéance la plus ancienne, même si plusieurs casters restent muets. */
+static void check_next(st_chaines *c, uint64_t now)
+{
+    if (c->rover.active || now < c->next_scan || c->stopping) return;
+    c->next_scan = now + 500;
+    out_rt *next = nullptr;
+    for (size_t i = 0; i < c->n; i++) {
+        pipe_rt *p = c->pipes + i;
+        for (size_t j = 0; p->outs && j < p->p->n_outputs; j++) {
+            out_rt *o = p->outs + j;
+            if (o->conn && o->sample && o->sample->cursor && o->sample->next <= now &&
+                (!next || next->sample->next > o->sample->next)) next = o;
+        }
+    }
+    if (next)
+        st_rover_start(&c->rover, next->sample, c->base, &next->ep, next->o->mountpoint,
+                       next->mode == ST_NTRIP_SOURCE_V1, now);
+}
+
 static void tick_cb(evutil_socket_t fd, short what, void *arg)
 {
     (void)fd;
     (void)what;
     pipe_rt *pr = arg;
     uint64_t sw = pr->ps->switches;
+    if (pr->c->sampling) check_next(pr->c, mono_ms());
     int64_t mur = st_now_ms(), mono = (int64_t)mono_ms();
     if (!st_router_tick_mono(pr->router, mur, mono)) fprintf(stderr, "WARN route : mémoire épuisée\n");
     st_releve_pas(pr->releve, pr->router, pr->ps, mur, mono);
@@ -1580,6 +1606,11 @@ static void src_end_session(out_rt *o, const char *end)
     fresh_reset(&o->fr);
     st_ntrip_conn_free(o->conn);
     o->conn = nullptr;
+    if (o->sample) {
+        if (o->pr->c->rover.active == o->sample) st_rover_stop(&o->pr->c->rover);
+        uint64_t next = o->sample->next;
+        *o->sample = (st_sample){.next = next};
+    }
     if (o->writing) st_rtcm_missed(&o->rtcm, o->rtcm.current, ST_RTCM_FAILED);
     o->writing = false;
     o->st->has_connected_since_ms = false;
@@ -1667,6 +1698,7 @@ static void src_write(out_rt *o, const uint8_t *p, size_t n, uint64_t t)
         src_end_session(o, "coupure : Cannot allocate memory (os error 12)");
         return;
     }
+    if (o->sample) st_sample_sent(o->sample, p, n);
     size_t after = evbuffer_get_length(ob);
     fresh_write(&o->fr, t, after > before ? after - before : 0, n, mono_ms(), max_age_of(o->pr->c));
     o->writing = true;
@@ -1967,6 +1999,10 @@ static void src_start(out_rt *o)
                           .ca_pem = k == 1 ? (const uint8_t *)o->ca.s : nullptr,
                           .ca_len = o->ca.len};
     o->mode = out->version == 1 ? ST_NTRIP_SOURCE_V1 : ST_NTRIP_SOURCE_V2;
+    if (out->rover_check) {
+        o->sample = calloc(1, sizeof *o->sample);
+        if (o->sample) c->sampling = true;
+    }
     st_backoff_init(&o->bo);
     event_assign(o->timer, c->base, -1, 0, src_timer, o);
     event_assign(o->wtimer, c->base, -1, 0, src_wtimeout, o);
@@ -3183,7 +3219,8 @@ static sj *rtcm_cb(void *arg)
                 sj_free(out);
                 out = nullptr;
             }
-            if (out && !reprise_json(out, o, mono)) {
+            if (out && (!reprise_json(out, o, mono) ||
+                        (o && o->sample && !sj_set(out, "rover_check", st_sample_json(o->sample))))) {
                 sj_free(out);
                 goto fail;
             }
@@ -3315,6 +3352,7 @@ void st_chaines_stop(st_chaines *c)
 {
     if (!c || c->stopping) return;
     c->stopping = true;
+    st_rover_stop(&c->rover);
     if (c->sh) st_shared_set_rtcm(c->sh, nullptr, nullptr);
     if (c->sh) st_shared_set_releves(c->sh, nullptr, nullptr);
     if (c->sh) st_shared_set_place(c->sh, nullptr);
@@ -3419,6 +3457,7 @@ bool st_chaines_free(st_chaines *c)
             free(o->rate);
             bcast_close(&o->adapted);
             if (o->has_shaper) st_shaper_free(&o->shaper);
+            free(o->sample);
             free(o->rtcm.stats);
             free(o->first);
             st_secret_free(&o->pw);
