@@ -3,13 +3,12 @@
 
 ## À venir
 
-- Les choix d’envoi d’une sortie se règlent dans Réglages, en français et en anglais.
 - Module C pour un microcontrôleur qui surveille à part la diffusion et l’alimentation. Il n’est pas dans la Station et n’a jamais été essayé sur une vraie carte.
 - Sur réglage (`RTKC_IMU_PIPELINE`), la Station signale les chocs et une inclinaison persistante lus d’un capteur, sans changer la diffusion. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.
 - Sur réglage (`STATION_DIAGNOSTIC_HUB`), la télémétrie dit aussi les refus du hub, les reprises et les rapports abandonnés. Éteint d'origine.
 - Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
-- Nouvelle page de lecture seule, à l’adresse /api/vigie/permanence : réception, diffusion et relecture de chaque sortie, maintenant et sur 30 jours. En français, sans lien depuis les autres pages pour l’instant.
+- Flux → Disponibilité montre la part des relevés de 10 s où au moins une destination a été servie. État → Liaisons dit le résultat du rover de contrôle et les incohérences de temps ou de position du flux, quand il y en a.
 - Disponibilité : les journées comptent à part les relevés observés, ceux où le récepteur a envoyé des données et ceux où elles sont parties vers un caster.
 - Réglages → une sortie vers un caster : « Rover de contrôle ». La Station relit son point de montage sans mot de passe et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint au départ.
 - Diagnostic : la Station compte les retours en arrière du temps, les époques mélangées et les changements de référence du récepteur actif. Les corrections ne changent pas.

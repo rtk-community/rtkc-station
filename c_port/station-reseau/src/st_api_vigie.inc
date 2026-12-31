@@ -1541,46 +1541,6 @@ static void etat_releves(ctx_t *c, st_resp *out)
     hdr(out, "cache-control", "no-store");
 }
 
-#include "st_permanence.h"
-
-/* Aucun rafraîchissement périodique ni lecture de fichier pour la vue courante. */
-static void permanence(ctx_t *c, st_resp *out)
-{
-    uint64_t days;
-    if (!vigie_u64_param(c, out, "days", 0, &days)) return;
-    size_t n = 0;
-    const st_pipeline_status *ps = st_shared_pipelines(c->a->shared, &n);
-    int64_t now = st_now_ms(), mono = st_mono_ms();
-    sj *v = days ? st_vigie_dispo(c->a->vigie, 30, now) : st_shared_rtcm(c->a->shared);
-    out->status = 200;
-    hdr(out, "content-type", "text/html; charset=utf-8");
-    hdr(out, "cache-control", "no-store");
-    hdr(out, "content-security-policy", ST_CSP_VIGIE);
-    hdr(out, "referrer-policy", "no-referrer");
-    ge_ds *d = &out->body;
-    ge_ds_cat(d, "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-              "<title>Continuité · Vigie</title><link rel=stylesheet href=/vigie/vigie.css>"
-              "<body class=app><main style='max-width:60rem;margin:auto;padding:1rem;overflow-wrap:anywhere'>"
-              "<nav class=tabs><a href=/vigie/accueil.html>Vigie</a><a href=/api/vigie/permanence>Maintenant</a>"
-              "<a href='?days=30'>30 jours</a><a href=/vigie/etat-liaisons.html>Liaisons</a>"
-              "<a href=/vigie/flux-qualite.html>Signal et multitrajets</a></nav>");
-    if (days) st_ds_printf(d, "<h1>Continuité sur %llu jours UTC</h1><p>Intervalles de 10 s. Un envoi vers au moins "
-                          "une destination suffit. Une base lente peut laisser des intervalles vides.</p>",
-                          (unsigned long long)permanence_count(v, "days"));
-    else ge_ds_cat(d, "<h1>État de la diffusion</h1><p>Relevé à l’ouverture. Une connexion ouverte ne garantit pas la réception chez le rover.</p>");
-    if (!n || !v) ge_ds_cat(d, "<p>Relevé indisponible.</p>");
-    for (size_t i = 0; v && i < n; i++) {
-        ge_ds_cat(d, "<section class=p><h2>");
-        permanence_id(d, ps[i].id);
-        ge_ds_cat(d, "</h2>");
-        if (days) permanence_history(d, permanence_find(sj_get(v, "chains"), "id", ps[i].id, SIZE_MAX));
-        else permanence_live(d, &ps[i], v, mono, now);
-        ge_ds_cat(d, "</section>");
-    }
-    ge_ds_cat(d, "</main></body></html>");
-    sj_free(v);
-}
-
 /* GET /api/vigie/rtcm : état des écritures par type et par sortie, sans adresse,
  * identifiants de connexion, coordonnées ni contenu des trames. */
 static void etat_rtcm(ctx_t *c, st_resp *out)

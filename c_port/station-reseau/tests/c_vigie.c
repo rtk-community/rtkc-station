@@ -469,41 +469,6 @@ static sj *pilier_json(double e)
     return sj_parse(b, strlen(b));
 }
 
-#include "../src/st_permanence.h"
-
-static void c_permanence(void)
-{
-    ge_ds d = {0};
-    st_output_status o = {.kind = "ntrip", .state = "connected", .has_connected_since_ms = true, .connected_since_ms = 80};
-    st_pipeline_status p = {.id = "A<&", .outputs = &o, .n_outputs = 1};
-    const char *json = "{\"outputs\":[{\"chain\":\"A<&\",\"index\":0,\"base_position\":{\"sent\":true,\"last_ms\":70},"
-                       "\"rover_check\":{\"state\":\"ok\",\"checked_ms\":90}}]}";
-    sj *r = sj_parse(json, strlen(json));
-    permanence_id(&d, p.id);
-    permanence_live(&d, &p, r, 100, 100);
-    C_CHECK(d.s && strstr(d.s, "A&lt;&amp;") && strstr(d.s, "position à confirmer") && strstr(d.s, "flux relu"),
-            "permanence : position de la session précédente et relecture courante");
-    ge_ds_free(&d);
-    permanence_live(&d, &p, r, 100, 120091);
-    C_CHECK(d.s && !strstr(d.s, "flux relu") && strstr(d.s, "non confirmée"), "relecture périmée");
-    ge_ds_free(&d);
-    const char *incident = "{\"integrity\":[{\"chain\":\"A<&\",\"offset_duration_ms\":5000}],"
-        "\"outputs\":[{\"chain\":\"A<&\",\"index\":0,\"rover_check\":{\"state\":\"different\",\"checked_ms\":90}}]}";
-    sj *bad = sj_parse(incident, strlen(incident));
-    permanence_live(&d, &p, bad, 100, 100);
-    C_CHECK(d.s && strstr(d.s, "flux différent") && strstr(d.s, "5.0 s entre observations"), "durée et diagnostic");
-    ge_ds_free(&d);
-    sj_free(bad);
-    o.state = "retry";
-    permanence_live(&d, &p, r, 100, 100);
-    C_CHECK(d.s && strstr(d.s, "sans connexion") && !strstr(d.s, "flux relu"), "permanence : réessai");
-    ge_ds_free(&d);
-    permanence_history(&d, nullptr);
-    C_CHECK(d.s && strstr(d.s, "Aucun relevé"), "permanence : historique ancien");
-    ge_ds_free(&d);
-    sj_free(r);
-}
-
 static void c_vigie_ecart(void)
 {
     char *d = tmpdir();
@@ -2924,7 +2889,6 @@ void run_c_vigie(void)
     c_vigie_acces_connexions();
     c_vigie_effacements_separes();
     c_vigie_ecart();
-    c_permanence();
     c_vigie_flux_compteurs(); /* groupe « flux » */
     c_vigie_flux_coupures();
     c_etat_gga();

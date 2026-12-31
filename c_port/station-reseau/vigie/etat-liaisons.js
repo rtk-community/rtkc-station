@@ -287,9 +287,33 @@
     var obs = correction !== undefined ? '<br><small data-age-observation>' + esc(t.observation + " · " + ageEcriture(lg, correction)) + "</small>" : "";
     return '<span data-age-rtcm>' + esc(ageEcriture(lg, dernier)) + "</span>" + obs;
   }
+  // Rover de contrôle : le dernier résultat, seulement sur les sorties où il est allumé.
+  function relecture(lg, controle, maintenant) {
+    if (!controle) { return ""; }
+    var fr = lg === "fr", age_s = Math.round((maintenant - E.nb(controle.checked_ms)) / 1000), etat = controle.state;
+    var recent = E.nb(controle.checked_ms) !== null && age_s >= 0 && age_s <= 120;
+    var texte = etat === "ok" && recent ? (fr ? "flux relu il y a " + age_s + " s" : "stream read back " + age_s + " s ago")
+      : etat === "different" ? (fr ? "flux différent, vérifiez le point de montage et les messages envoyés" : "different stream, check the mount point and the messages sent")
+      : etat === "auth_required" ? (fr ? "le caster refuse la relecture sans mot de passe" : "the caster refuses reading without a password")
+      : etat === "one_epoch" || etat === "stale" ? (fr ? "progression non confirmée" : "progress not confirmed")
+      : etat === "ok" || etat === "waiting" || etat === "checking" ? (fr ? "vérification en cours" : "check in progress")
+      : fr ? "relecture impossible" : "reading back failed";
+    return "<br><small data-relecture>" + esc((fr ? "Rover de contrôle : " : "Check rover: ") + texte) + "</small>";
+  }
+  // Ce que le flux du récepteur a montré d'incohérent ; rien à dire : rien d'écrit.
+  function incoherences(lg, chs, rtcm) {
+    var fr = lg === "fr", releves = rtcm && rtcm.known && Array.isArray(rtcm.integrity) ? rtcm.integrity : [];
+    return chs.map(function (p) {
+      var v = releves.find(function (x) { return x && x.chain === p.id; }) || {}, dits = [];
+      if (v.mixed_epochs || v.time_reversals) { dits.push(fr ? "Incohérence de temps observée dans le flux du récepteur." : "Time inconsistency seen in the receiver stream."); }
+      if (v.itrf_changes || v.offset_confirmations) { dits.push(fr ? "La position annoncée par le récepteur a changé. Vérifiez les coordonnées et le repère." : "The position announced by the receiver has changed. Check the coordinates and the frame."); }
+      return dits.length ? '<p class="note-rtcm" data-incoherence>' + esc(p.id + " · " + dits.join(" ")) + "</p>" : "";
+    }).join("");
+  }
   function sorties(lg, chs, info, rtcm, o) {
     var t = T[lg], rows = [], act = 0;
     var ages = rtcm && rtcm.known && Array.isArray(rtcm.corrections) ? rtcm.corrections : [];
+    var maintenant = E.nb(o.maintenant) || Date.now();
     chs.forEach(function (p, k) {
       (Array.isArray(p.outputs) ? p.outputs : []).forEach(function (x, index) {
         var fr = enRetard(x) ? x.freshness : null;
@@ -297,18 +321,19 @@
         if (E.ACTIVES[x.state]) { act++; }
         var caster = x.kind === "ntrip" ? hote(x.label) : x.kind === "ntrip_caster" ? t.local(port(x.label)) : x.kind === "tcp_server" ? t.serveur(port(x.label)) : x.kind === "serial" ? t.serie : t.fichiers;
         var mesure = ages.find(function (a) { return a && a.chain === p.id && a.index === index; });
+        var releve = rtcm && Array.isArray(rtcm.outputs) ? rtcm.outputs.find(function (a) { return a && a.chain === p.id && a.index === index; }) : null;
         var file = fr && E.nb(fr.pending_age_ms) !== null ?
           "<br><small>" + esc(t.fileDepuis + age(lg, fr.pending_age_ms)) + "</small>" : "";
         var cl = (x.kind === "ntrip_caster" || x.kind === "tcp_server") && E.nb(x.clients) !== null ? String(x.clients) : "—";
         rows.push(ligne(t.cols, [
           esc((k + 1) + " · " + E.nomRx(p, info, k)), esc(caster), esc(pointMontage(x) || "—"),
-          ecritures(lg, mesure, x), esc(cl), E.chipc(etat[0], etat[1]) + file
+          ecritures(lg, mesure, x), esc(cl), E.chipc(etat[0], etat[1]) + file + relecture(lg, releve && releve.rover_check, maintenant)
         ], [1, 2, 3, 4]));
       });
     });
     if (!rows.length) { return bloc(lg, "sorties", "vide", "c7", o); }
     return E.card("cast", t.sortiesT, t.actives(act), E.tbl(t.cols, rows, 680) +
-      '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>", "c7 tableau-liaisons");
+      '<p class="note-rtcm">' + esc(t.precisionAge) + "</p>" + incoherences(lg, chs, rtcm), "c7 tableau-liaisons");
   }
 
   // L'écriture est propre à cette connexion. Le retour GGA peut venir d'un
@@ -707,7 +732,7 @@
   function contenu(lg, d, o) {
     var t = T[lg], st = d.status || {}, pg = d.page || {}, chs = E.chaines(d, o), info = E.infos(d, o);
     var html = E.pageHead(t.titre, t.intro, E.btn(t.relancer, "retry", "ghost", null, " data-relancer")) + "\n" +
-      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, pg.rtcm, o) + rovers(lg, chs, pg, o) + suiviRtcm(lg, d) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
+      '<div class="g">' + chemin(lg, chs, st, pg) + sorties(lg, chs, info, pg.rtcm, Object.assign({ maintenant: st.now_ms }, o)) + rovers(lg, chs, pg, o) + suiviRtcm(lg, d) + reponse(lg, st, pg, o) + "</div>\n<!-- vigie:ajouts -->\n" +
       ajouts(lg, chs, info, st, pg);
     return E.finir(html);
   }

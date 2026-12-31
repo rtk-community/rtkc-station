@@ -527,6 +527,10 @@ async function reglagesEnvoi(nav, st) {
   await appliquer({ op: 'caster_remove', pipeline: caster.pipeline, index: o.index });
 
   eq((await st.http('GET', '/api/vigie/profils')).s, 404, 'envoi : plus de page à part');
+  eq((await st.http('GET', '/api/vigie/permanence')).s, 404, 'continuité : plus de page à part');
+  const dispo = await st.lire('/api/flux/disponibilite?days=30');
+  ok(dispo.chains.every((c) => c.continuity && Number.isInteger(c.continuity.observed_steps) && Number.isInteger(c.continuity.sent_steps)),
+    'continuité : les relevés d’envoi sont lus avec la disponibilité');
   // Formulaire : textes des deux langues, deux largeurs, ce qui part à l'enregistrement.
   const textes = {
     fr: ['Messages envoyés', 'Flux d’origine', 'Cadence', 'Toutes les époques', 'Une par seconde au plus', 'Rover de contrôle', 'Description automatique du flux local', 'Modifier la sortie '],
