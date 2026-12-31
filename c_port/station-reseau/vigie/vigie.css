@@ -225,6 +225,22 @@ dialog.voile [data-oui]{background:var(--ink);color:var(--bg)}
 [data-menu]{display:contents}
 [data-menu][hidden],[data-lang][hidden]{display:none}
 
+/* Accueil : dépannage du récepteur sélectionné, avant ses graphiques sur téléphone. */
+.depannage-accueil{display:none}
+@container (width < 900px){
+  .depannage-accueil{display:grid;gap:8px;padding:14px}
+  .depannage-accueil h2,.depannage-accueil p,.depannage-accueil ul{margin:0}
+  .depannage-accueil h2{font-size:18px}
+  .depannage-accueil p,.depannage-accueil small{font-size:13px;color:var(--ink2)}
+  .depannage-reception{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:14px}
+  .depannage-reception select{min-width:0;max-width:100%;min-height:44px;padding:0 6px;border:1px solid var(--line);border-radius:8px;background:var(--p2);color:var(--ink);font:inherit}
+  .depannage-accueil ul{padding:0;list-style:none}
+  .depannage-accueil li{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;padding:6px 0;border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+  .depannage-accueil strong{overflow-wrap:anywhere;min-width:0}
+  .depannage-accueil li small{flex-basis:100%}
+  .depannage-accueil .repere-lien{display:inline-flex;align-items:center;justify-self:start;min-height:44px}
+}
+
 /* Liaisons : conserver l'ordre de lecture du trajet dans les deux orientations. */
 .chemin-liaisons{display:flex;align-items:flex-start;padding-bottom:6px}
 .etape-liaison{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;flex:1 1 0;min-width:96px;overflow-wrap:anywhere}
