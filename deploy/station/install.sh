@@ -543,7 +543,8 @@ ancienne_station_remettre() {
   local i a n f l c u
   REPRISE=0
   warn "reprise interrompue : remise en service de l'ancienne Station (sauvegarde gardée : $SAUV)"
-  for u in "$(basename -- "$UNIT")" rtkc-station-power.path rtkc-station-os.path rtkc-station-power.service rtkc-station-os.service; do
+  for u in "$(basename -- "$UNIT")" rtkc-station-power.path rtkc-station-os.path rtkc-station-power.service rtkc-station-os.service \
+           rtkc-pride-install.path rtkc-pride-install.timer rtkc-pride-install.service; do
     systemctl disable --now "$u" >/dev/null 2>&1
   done
   for f in "$SAUV/config"/*.toml; do
@@ -560,7 +561,8 @@ ancienne_station_remettre() {
     if [ -d "$n" ] && [ ! -e "$a" ]; then mv -T -- "$n" "$a" || warn "dossier non remis : $n → $a"; fi
   done
   for f in "$SYSTEMD_DIR/$RTKC_ANCIEN_PREFIXE-station"* "$SYSTEMD_DIR"/rtkc-station* \
-           "$SYSTEMD_DIR"/*.wants/"$RTKC_ANCIEN_PREFIXE-station"* "$SYSTEMD_DIR"/*.wants/rtkc-station*; do
+           "$SYSTEMD_DIR"/*.wants/"$RTKC_ANCIEN_PREFIXE-station"* "$SYSTEMD_DIR"/*.wants/rtkc-station* \
+           "$SYSTEMD_DIR"/rtkc-pride-install* "$SYSTEMD_DIR"/*.wants/rtkc-pride-install*; do
     if [ -e "$f" ] || [ -L "$f" ]; then rm -rf -- "$f"; fi
   done
   for f in "$SAUV/systemd"/* "$SAUV/systemd"/.[!.]*; do
@@ -1633,7 +1635,7 @@ ancienne_station_terminer
 # --- PRIDE, installation neuve : début (deploy/station/test-install-pride.py) ---
 # 64 bits seulement ; « rtkc-pride » contrôle lui-même la mémoire et la place, et dit ce qui manque. Image
 # système : rien de PRIDE n'y est mis, la demande y est seulement déposée pour le premier démarrage.
-if [ "$NEUVE" = 1 ] && [ "${SANS_PRIDE:-0}" = 0 ] && [ -x "$PRIDE_CMD" ]; then
+if [ "${NEUVE:-0}" = 1 ] && [ "${SANS_PRIDE:-0}" = 0 ] && [ -x "$PRIDE_CMD" ]; then
   case "$(uname -m)" in
     x86_64|amd64|aarch64|arm64)
       # Image : aucune donnée dans le dossier de la Station ; la minuterie du premier démarrage fera le reste.
