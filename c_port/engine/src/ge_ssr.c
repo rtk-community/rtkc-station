@@ -221,10 +221,10 @@ static bool pbias_eq(const gc_phase_bias *a, const gc_phase_bias *b)
            a->discontinuity_counter == b->discontinuity_counter && a->bias == b->bias;
 }
 
-static up_t up_orbit(ge_timed_orbit *c, const ge_ssr_stamp *st, const gc_orbit_corr *v)
+static up_t up_orbit(ge_timed_orbit *c, const ge_ssr_stamp *st, const gc_orbit_corr *v, bool igs)
 {
     up_t r = up_check(c->has, &c->s, st, c->has && orbit_eq(&c->v, v));
-    if (r == UP_REPLACED) *c = (ge_timed_orbit){true, *st, *v};
+    if (r == UP_REPLACED) *c = (ge_timed_orbit){true, *st, *v, igs};
     return r;
 }
 
@@ -293,7 +293,7 @@ int ge_ssr_ingest(ge_ssr_store *s, const gc_ssr_message *m, ge_epoch received, s
     s->solution_id = h->solution_id;
     ge_epoch epoch = ge_ssr_epoch_of(s, h, received);
     double udi = gc_ssr_header_update_interval_s(h);
-    ge_epoch t0 = s->opts.half_interval ? ge_epoch_add_secs(epoch, udi / 2.0) : epoch;
+    ge_epoch t0 = s->opts.half_interval ? ge_epoch_add_secs(epoch, gc_ssr_reference_offset_s(h->update_interval)) : epoch;
     double max_age;
     switch (m->body.kind) {
     case GC_SSR_ORBIT: max_age = s->opts.max_age_orbit_s; break;
@@ -359,10 +359,10 @@ int ge_ssr_ingest(ge_ssr_store *s, const gc_ssr_message *m, ge_epoch received, s
             break;
         }
         switch (b->kind) {
-        case GC_SSR_ORBIT: COUNT(up_orbit(&e->orbit, &st, &b->v.orbit[i])); break;
+        case GC_SSR_ORBIT: COUNT(up_orbit(&e->orbit, &st, &b->v.orbit[i], h->format.igs)); break;
         case GC_SSR_CLOCK: COUNT(up_clock(&e->clock, &st, &b->v.clock[i])); break;
         case GC_SSR_ORBIT_CLOCK: {
-            up_t ro = up_orbit(&e->orbit, &st, &b->v.orbit_clock[i].orbit);
+            up_t ro = up_orbit(&e->orbit, &st, &b->v.orbit_clock[i].orbit, h->format.igs);
             up_t rc = up_clock(&e->clock, &st, &b->v.orbit_clock[i].clock);
             up_t r = (ro == UP_CONTRADICTION || rc == UP_CONTRADICTION) ? UP_CONTRADICTION
                      : (ro == UP_REPLACED || rc == UP_REPLACED)         ? UP_REPLACED
@@ -473,14 +473,22 @@ size_t ge_ssr_iod_candidates(const ge_ephemeris *e, uint32_t out[3])
     return 1;
 }
 
-const ge_ephemeris *ge_ssr_matching_eph(const ge_nav_store *nav, gc_sat sat, uint32_t iod, ge_epoch t)
+size_t ge_ssr_igs_iod(const ge_ephemeris *e, uint32_t out[3])
+{
+    gc_constellation sys = e->glonass ? GC_GLONASS : e->k.sat.sys;
+    double sow = 0.0;
+    if (sys == GC_BEIDOU) ge_epoch_to_bdt(e->k.toe, nullptr, &sow);
+    return gc_igs_iod(sys, ge_eph_iode(e), sow, out);
+}
+
+const ge_ephemeris *ge_ssr_matching_eph(const ge_nav_store *nav, gc_sat sat, uint32_t iod, bool igs, ge_epoch t)
 {
     if (!nav) return nullptr;
     const ge_ephemeris *best = nullptr, *e;
     for (size_t k = 0; (e = ge_nav_store_all(nav, sat, k)); k++) {
         uint32_t c[3];
-        size_t nc = ge_ssr_iod_candidates(e, c);
         bool in = false;
+        size_t nc = igs ? ge_ssr_igs_iod(e, c) : ge_ssr_iod_candidates(e, c);
         for (size_t q = 0; q < nc; q++) in |= c[q] == iod;
         if (!ge_eph_healthy(e) || !in) continue;
         if (fabs(ge_epoch_diff(t, ge_eph_toe(e))) > 1.5 * ge_eph_max_age(e)) continue;
@@ -512,7 +520,7 @@ int ge_ssr_precise_state(const ge_ssr_store *s, const ge_nav_store *nav, gc_sat 
         fabs(ge_epoch_diff(t, clock->s.epoch)) > s->opts.max_age_clock_s)
         return GC_NONE;
     if (clock->s.contradicted || !goes_with(&orbit->s, &clock->s)) return GC_NONE;
-    const ge_ephemeris *eph = ge_ssr_matching_eph(nav, sat, orbit->v.iod, t);
+    const ge_ephemeris *eph = ge_ssr_matching_eph(nav, sat, orbit->v.iod, orbit->igs, t);
     if (!eph) return GC_NONE;
     ge_sat_state st = ge_eph_state(eph, t);
     double r[3], v[3];

@@ -168,5 +168,8 @@ double ge_antenna_satellite_correction(const ge_antenna_model *a, gc_constellati
  * la table n'a pas de motif pour `key`. `sun` : position du Soleil (m, repère terrestre). */
 double ge_antenna_satellite_variation(const ge_antenna_model *a, ge_ant_key key, const double sat[3],
                                       const double rcv[3], const double sun[3]);
+/* Chaque bande de l'antenne qui a un décalage a aussi sa variation. Sinon, corriger une bande et pas l'autre
+ * serait amplifié par l'élimination de l'ionosphère. */
+bool ge_antenna_satellite_variation_complete(const ge_antenna_model *a);
 
 #endif

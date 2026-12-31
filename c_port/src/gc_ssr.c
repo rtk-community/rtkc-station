@@ -190,6 +190,20 @@ uint8_t gc_update_interval_index(double secs)
     return best;
 }
 
+double gc_ssr_reference_offset_s(uint8_t index)
+{
+    return (index & 15) ? gc_update_interval_s(index) / 2.0 : 0.0;
+}
+
+size_t gc_igs_iod(gc_constellation c, uint32_t issue, double toe_s, uint32_t out[3])
+{
+    out[0] = issue & 0xff;
+    if (c != GC_BEIDOU) return 1;
+    if (!(toe_s >= 0.0 && toe_s < 604800.0) || fmod(toe_s, 720.0) != 0.0) return 0;
+    out[0] = (uint32_t)(toe_s / 720.0) % 240u;
+    return 1;
+}
+
 double gc_ssr_ura_m(uint8_t raw)
 {
     unsigned cls = (raw >> 3) & 7u, value = raw & 7u;
@@ -221,20 +235,17 @@ static const char *const RTCM_QZS[] = {"1C", "1S", "1L", "2S", "2L", "2X", "5I",
 static const char *const RTCM_SBS[] = {"1C", "5I", "5Q", "5X"};
 static const char *const RTCM_BDS[] = {"2I", "2Q", "2X", "6I", "6Q", "6X", "7I", "7Q", "7X"};
 
-static const char *const IGS_GPS[] = {"1C", "1P", "1W", "1S", "1L", "1X", "2C", "2S", "2L",
-                                      "2X", "2P", "2W", "",   "",   "5I", "5Q", "5X"};
-static const char *const IGS_GLO[] = {"1C", "1P", "2C", "2P", "4A", "4B", "4X",
-                                      "6A", "6B", "6X", "3I", "3Q", "3X"};
-static const char *const IGS_GAL[] = {"1A", "1B", "1C", "1X", "1Z", "5I", "5Q",
-                                      "5X", "7I", "7Q", "7X", "8I", "8Q", "8X",
-                                      "6A", "6B", "6C", "6X", "6Z"};
-static const char *const IGS_QZS[] = {"1C", "1S", "1L", "2S", "2L", "2X", "5I",
-                                      "5Q", "5X", "6S", "6L", "6X", "1X", "1Z",
-                                      "5D", "5P", "5Z", "6E", "6Z"};
-static const char *const IGS_SBS[] = {"1C", "5I", "5Q", "5X"};
-static const char *const IGS_BDS[] = {"2I", "2Q", "2X", "6I", "6Q", "6X", "7I", "7Q", "7X",
-                                      "1D", "1P", "1X", "5D", "5P", "5X", "1A", "6D", "6P",
-                                      "6Z", "7D", "7P", "7Z", "8D", "8P", "8X"};
+/* IGS SSR v1.00, IDF024. « "" » : indice réservé par la norme, jamais lu ni écrit comme un signal. */
+static const char *const IGS_GPS[] = {"1C", "1P", "1W", "1S", "1L", "2C", "2D", "2S", "2L",
+                                      "",   "2P", "2W", "",   "",   "5I", "5Q"};
+static const char *const IGS_GLO[] = {"1C", "1P", "2C", "2P", "4A", "4B", "6A", "6B", "3I", "3Q"};
+static const char *const IGS_GAL[] = {"1A", "1B", "1C", "",   "",   "5I", "5Q", "",   "7I",
+                                      "7Q", "",   "",   "",   "",   "6A", "6B", "6C"};
+static const char *const IGS_QZS[] = {"1C", "1S", "1L", "2S", "2L", "",   "5I", "5Q", "",
+                                      "6S", "6L", "",   "",   "",   "",   "",   "",   "6E"};
+static const char *const IGS_SBS[] = {"1C", "5I", "5Q"};
+static const char *const IGS_BDS[] = {"2I", "2Q", "",   "6I", "6Q", "",   "7I", "7Q", "",  "1D",
+                                      "1P", "",   "5D", "5P", "",   "1A", "",   "",   "6A"};
 
 #define TAB(a) a, sizeof(a) / sizeof(a[0])
 
@@ -773,6 +784,8 @@ static int read_body(gc_bitreader *r, gc_ssr_body *b, size_t n_sat, size_t id_bi
 }
 
 /* En-tête commun après le numéro (RTCM) ou le sous-type (IGS). */
+/* Fin de l'en-tête. L'indicateur de repère régional des orbites est avant l'IOD SSR en RTCM (1057…), après
+ * l'identifiant de solution en IGS SSR (v1.00, tableaux 8 et 12). */
 static int read_header_tail(gc_bitreader *r, gc_ssr_header *h, size_t epoch_bits)
 {
     uint64_t v;
@@ -781,16 +794,15 @@ static int read_header_tail(gc_bitreader *r, gc_ssr_header *h, size_t epoch_bits
     RU(4, v);
     h->update_interval = (uint8_t)v;
     if (!gc_br_bool(r, &h->multiple_message)) return GC_NONE;
-    if (h->kind == GC_SSR_ORBIT || h->kind == GC_SSR_ORBIT_CLOCK) {
-        if (!gc_br_bool(r, &h->regional_crs)) return GC_NONE;
-        h->has_regional_crs = true;
-    }
+    h->has_regional_crs = h->kind == GC_SSR_ORBIT || h->kind == GC_SSR_ORBIT_CLOCK;
+    if (h->has_regional_crs && !h->format.igs && !gc_br_bool(r, &h->regional_crs)) return GC_NONE;
     RU(4, v);
     h->iod_ssr = (uint8_t)v;
     RU(16, v);
     h->provider_id = (uint16_t)v;
     RU(4, v);
     h->solution_id = (uint8_t)v;
+    if (h->has_regional_crs && h->format.igs && !gc_br_bool(r, &h->regional_crs)) return GC_NONE;
     if (h->kind == GC_SSR_PHASE_BIAS) {
         if (!gc_br_bool(r, &h->dispersive_bias_consistency)) return GC_NONE;
         if (!gc_br_bool(r, &h->mw_consistency)) return GC_NONE;
@@ -1148,11 +1160,12 @@ static int write_header_tail(enc_t *e, const gc_ssr_header *h, bool more, gc_ssr
     TRY(header_u(e, h->epoch_s, epoch_bits, "époque"));
     TRY(header_u(e, h->update_interval, 4, "intervalle de mise à jour"));
     gc_bw_bool(&e->w, more);
-    if (kind == GC_SSR_ORBIT || kind == GC_SSR_ORBIT_CLOCK)
-        gc_bw_bool(&e->w, h->has_regional_crs && h->regional_crs);
+    bool repere = kind == GC_SSR_ORBIT || kind == GC_SSR_ORBIT_CLOCK;
+    if (repere && !e->igs) gc_bw_bool(&e->w, h->has_regional_crs && h->regional_crs);
     TRY(header_u(e, h->iod_ssr, 4, "IOD SSR"));
     gc_bw_u(&e->w, h->provider_id, 16);
     TRY(header_u(e, h->solution_id, 4, "identifiant de solution"));
+    if (repere && e->igs) gc_bw_bool(&e->w, h->has_regional_crs && h->regional_crs);
     if (kind == GC_SSR_PHASE_BIAS) {
         gc_bw_bool(&e->w, h->has_dispersive_bias_consistency && h->dispersive_bias_consistency);
         gc_bw_bool(&e->w, h->has_mw_consistency && h->mw_consistency);
@@ -1538,16 +1551,16 @@ int gc_decode_igs_ssr_header(const uint8_t *payload, size_t len, gc_igs_ssr_head
     RU(4, v);
     h.update_interval = (uint8_t)v;
     if (!gc_br_bool(r, &h.multiple_message)) return GC_NONE;
-    if (h.kind == GC_SSR_ORBIT || h.kind == GC_SSR_ORBIT_CLOCK) {
-        if (!gc_br_bool(r, &h.regional_crs)) return GC_NONE;
-        h.has_regional_crs = true;
-    }
     RU(4, v);
     h.iod_ssr = (uint8_t)v;
     RU(16, v);
     h.provider_id = (uint16_t)v;
     RU(4, v);
     h.solution_id = (uint8_t)v;
+    if (h.kind == GC_SSR_ORBIT || h.kind == GC_SSR_ORBIT_CLOCK) {
+        if (!gc_br_bool(r, &h.regional_crs)) return GC_NONE;
+        h.has_regional_crs = true;
+    }
     if (h.kind == GC_SSR_PHASE_BIAS) {
         if (!gc_br_bool(r, &h.dispersive_bias_consistency)) return GC_NONE;
         if (!gc_br_bool(r, &h.mw_consistency)) return GC_NONE;

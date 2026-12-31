@@ -3,6 +3,9 @@
  * parse_internal pour les éléments Numeric, Space, Literal, Fixed::Nanosecond), format/scan.rs
  * (number, nanosecond, timezone_offset, colon_or_space), format/parsed.rs (set_*, to_datetime)
  * et format/formatting.rs (write_rfc3339). Comparé à chrono par l'oracle (tools/compare_chrono.py).
+ *
+ * chrono : Copyright (c) 2014--2026, Kang Seonghoon and contributors. Pris sous licence MIT : texte
+ * complet dans THIRD_PARTY.md.
  */
 #include "chrono.h"
 

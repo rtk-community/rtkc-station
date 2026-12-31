@@ -29,7 +29,7 @@ typedef struct {
 /* Codes stables : contrat de l'API, à ne pas renommer. */
 const char *mh_leve_verdict_code(mh_leve_verdict v);
 const char *mh_leve_raison_code(mh_leve_raison r);
-/* Contrôle du protocole (« N7 »), ou "" pour une raison propre au hub. */
+/* Contrôle de la règle N (« N7 »), ou "" pour une raison propre au hub. */
 const char *mh_leve_raison_controle(mh_leve_raison r);
 /* Verdict que cette raison impose à elle seule. */
 mh_leve_verdict mh_leve_raison_verdict(mh_leve_raison r);

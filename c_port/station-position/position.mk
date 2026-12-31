@@ -42,10 +42,11 @@ $(BUILD)/sptobj/%.o: station-position/tests/%.c $(SPHDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-# Sources communes, telles quelles : POSIX, sans extension de la libc.
-$(BUILD)/spobj/leve/%.o: leve/%.c $(SPLHDRS)
+# Sources communes, telles quelles : POSIX, sans extension de la libc. Seule la réserve du disque est celle
+# de la Station (sp_reserve.h) au lieu de celle du hub.
+$(BUILD)/spobj/leve/%.o: leve/%.c $(SPLHDRS) station-position/src/sp_reserve.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -c $< -o $@
+	$(CC) $(CFLAGS) -D_POSIX_C_SOURCE=200809L -include station-position/src/sp_reserve.h -c $< -o $@
 
 $(BUILD)/sptobj/%.o: station-position/banc/%.c $(SPHDRS)
 	@mkdir -p $(dir $@)

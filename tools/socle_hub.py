@@ -37,7 +37,7 @@ HUB_SEUL = frozenset(("c_port/src/gc_rtcm_full.c", "c_port/src/gc_rtcm_tables.h"
                       "c_port/include/gnss_codec/gc_rtcm_full.h"))
 # Levé : c/rtkc-hub/src au hub, c_port/leve ici. Liste fermée.
 LEVE_HUB, LEVE = "c/rtkc-hub/src", "c_port/leve"
-LEVE_FICHIERS = ("compat.h", "mh_common.h", "leve_controle_raisons.def", *(f"{m}.{x}" for m in (
+LEVE_FICHIERS = ("compat.h", "mh_common.h", "disque_reserve.h", "leve_controle_raisons.def", *(f"{m}.{x}" for m in (
     "buf", "text", "json", "chrono", "ppp_cli", "ppp_post", "leve_adoption", "leve_adoption_texte",
     "leve_outils", "leve_calcul", "leve_controle") for x in "ch"))
 

@@ -772,6 +772,16 @@ double ge_antenna_satellite_correction(const ge_antenna_model *a, gc_constellati
     return -ge_dot(pco, e) + pcv_at(a, key, nadir, 0.0);
 }
 
+bool ge_antenna_satellite_variation_complete(const ge_antenna_model *a)
+{
+    if (!a || !a->n_pco || !(a->zen[2] > 0.0 && a->zen[0] <= a->zen[1])) return false;
+    for (size_t i = 0; i < a->n_pco; i++) {
+        const ge_ant_pcv *p = ge_antenna_pcv(a, a->pco[i].key);
+        if (!p || !p->noazi.n) return false;
+    }
+    return true;
+}
+
 double ge_antenna_satellite_variation(const ge_antenna_model *a, ge_ant_key key, const double sat[3],
                                       const double rcv[3], const double sun[3])
 {

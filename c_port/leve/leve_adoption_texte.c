@@ -18,6 +18,7 @@ typedef enum { TEXTE, REPONSE, JOURS, FAMILLE, NOMBRE, ENTIER } genre;
 #define N MH_LEVE_CLES_N
 #define M MH_LEVE_CLES_MESURES
 #define E MH_LEVE_CLES_ECARTS
+#define C MH_LEVE_CLES_CALCUL
 static const struct {
 	const char *nom;
 	genre genre;
@@ -59,10 +60,18 @@ static const struct {
     CLE(etalonnage_l2, REPONSE, N | M),
     CLE(voisine, REPONSE, N),
     CLE(autonome_plan_m, NOMBRE, N | E),
+    CLE(duree_calcul_h, NOMBRE, N | C),
+    CLE(trou_calcul_h, NOMBRE, N | C),
+    CLE(part_calculee, NOMBRE, N | C),
+    CLE(pas_calcul_s, NOMBRE, N | C),
+    CLE(part_4gal_calcul, NOMBRE, N | C),
+    CLE(fin_plan_m, NOMBRE, N | C),
+    CLE(fin_haut_m, NOMBRE, N | C),
 };
 #undef N
 #undef M
 #undef E
+#undef C
 #undef CLE
 #define N_CLES (sizeof CLES / sizeof *CLES)
 #define SANS_OBJET "sans_objet"
@@ -227,8 +236,11 @@ mh_leve_mesures mh_leve_lire(const json_t *result)
 {
 	mh_leve_mesures m = mh_leve_mesures_vides();
 	const json_t *n = json_object_get(result, "mesures_n");
-	if (json_is_object(n))
+	if (json_is_object(n)) {
 		mh_leve_mesures_relire(n, &m);
+		/* Clé absente, et non pas nulle : levé d'une version qui ne la connaissait pas. */
+		m.ancien_calcul = !json_object_get(n, "part_calculee");
+	}
 	else
 		lire_ancien(result, &m);
 	const json_t *f = json_object_get(result, "fixed"), *s = json_object_get(result, "solutions");
@@ -261,6 +273,17 @@ static void longueur(double m, double limite, bool en, char out[48])
 		snprintf(out, 48, "%s", en ? "more than 1000 km" : "plus de 1000 km");
 	else
 		snprintf(out, 48, m < 1.0 ? "%.2f cm" : "%.2f m", m < 1.0 ? m * 100.0 : m);
+	virgule(out, en);
+}
+
+/* « 523,40 m », « 312,5 km », « plus de 1000 km ». */
+static void distance(double m, double limite, bool en, char out[48])
+{
+	if (m < 1000.0 || !(m < 1e6)) {
+		longueur(m, limite, en, out);
+		return;
+	}
+	snprintf(out, 48, "%.1f km", m / 1000.0);
 	virgule(out, en);
 }
 
@@ -337,28 +360,53 @@ static void raison_texte(const mh_leve_mesures *m, mh_leve_raison r, bool en, mh
 	case MH_LEVE_PRODUITS_FAMILLES:
 		DIRE("des produits rapides et des produits finaux ont été mélangés", "rapid and final products were mixed");
 		break;
+	case MH_LEVE_CADENCE:
+		DIRE("la cadence de la base ne convient pas à un levé : le calcul prend une mesure toutes les 30 s, à 0 et 30 s ; régler la base "
+		     "sur 1, 2, 3, 5, 6, 10, 15 ou 30 s (4, 12, 20 et 60 s conviennent aussi)",
+		     "the measurement interval of the base does not suit a survey: the computation takes one measurement every 30 s, at 0 and "
+		     "30 s; set the base to 1, 2, 3, 5, 6, 10, 15 or 30 s (4, 12, 20 and 60 s also work)");
+		break;
+	case MH_LEVE_INCOMPLET:
+		if (!(m->part_calculee >= 0.0 && m->part_calculee <= 1.0)) {
+			DIRE("rien ne dit quelle part des mesures a servi au calcul", "it is not known how much of the measurements was used");
+			break;
+		}
+		decimale(m->part_calculee * 100.0, false, en, v);
+		mh_buf_putf(o,
+			    en ? "incomplete computation: only %s%% of the measurements gave a position (limit: %.0f%%)"
+			       : "calcul incomplet : seulement %s %% des mesures ont donné une position (limite : %.0f %%)",
+			    v, 100.0 * MH_LEVE_PART_CALCULEE);
+		break;
 	case MH_LEVE_DUREE_REFUS:
-	case MH_LEVE_DUREE:
-		if (!(m->duree_h >= 0.0) || isinf(m->duree_h)) {
+	case MH_LEVE_DUREE: {
+		double h = mh_leve_duree(m);
+		if (!(h >= 0.0) || isinf(h)) {
 			DIRE("la durée des mesures n'est pas connue", "the duration of the measurements is unknown");
 			break;
 		}
-		decimale(m->duree_h, false, en, v);
-		mh_buf_putf(o, en ? "there are %s h of measurements" : "il y a %s h de mesures", v);
+		decimale(h, false, en, v);
+		/* Calcul plus court que les mesures : le dire, sinon la durée surprend. */
+		mh_buf_putf(o,
+			    h < m->duree_h ? en ? "only %s h of measurements were computed" : "seulement %s h de mesures ont été calculées"
+					   : en ? "there are %s h of measurements" : "il y a %s h de mesures",
+			    v);
 		mh_buf_putf(o, refus ? en ? " (limit: %.0f h)" : " (limite : %.0f h)" : en ? " (expected: %.0f h)" : " (attendu : %.0f h)",
 			    refus ? MH_LEVE_DUREE_REFUS_H : MH_LEVE_DUREE_H);
 		break;
-	case MH_LEVE_TROU:
-		if (!(m->trou_h >= 0.0) || isinf(m->trou_h)) {
+	}
+	case MH_LEVE_TROU: {
+		double trou = mh_leve_trou(m);
+		if (!(trou >= 0.0) || isinf(trou)) {
 			DIRE("rien ne dit s'il manque des mesures", "it is not known whether measurements are missing");
 			break;
 		}
-		decimale(m->trou_h, true, en, v);
+		decimale(trou, true, en, v);
 		mh_buf_putf(o,
 			    en ? "%s h of measurements are missing in a row (expected: %.0f h at most)"
 			       : "il manque %s h de mesures à la suite (attendu : %.0f h au plus)",
 			    v, MH_LEVE_TROU_H);
 		break;
+	}
 	case MH_LEVE_GPS_REFUS:
 	case MH_LEVE_GPS:
 		if (!(m->part_5gps >= 0.0 && m->part_5gps <= 1.0)) {
@@ -373,6 +421,18 @@ static void raison_texte(const mh_leve_mesures *m, mh_leve_raison r, bool en, mh
 			    v);
 		mh_buf_putf(o, refus ? en ? " (limit: %.0f%%)" : " (limite : %.0f %%)" : en ? " (expected: %.0f%%)" : " (attendu : %.0f %%)",
 			    100.0 * (refus ? MH_LEVE_PART_GPS_REFUS : MH_LEVE_PART_GPS));
+		break;
+	case MH_LEVE_ECARTES:
+		if (!(m->satellites_ecartes >= 0.0) || isinf(m->satellites_ecartes)) {
+			DIRE("rien ne dit combien de satellites la table d'antennes n'a pas",
+			     "it is not known how many satellites the antenna table lacks");
+			break;
+		}
+		mh_buf_putf(o,
+			    en ? "%.0f satellites are missing from the antenna table and were left out of the computation (expected: %d at "
+				 "most)"
+			       : "%.0f satellites manquent dans la table d'antennes et ont été écartés du calcul (attendu : %d au plus)",
+			    m->satellites_ecartes, MH_LEVE_ECARTES_MAX);
 		break;
 	case MH_LEVE_ECART_REFUS:
 	case MH_LEVE_ECART:
@@ -395,15 +455,35 @@ static void raison_texte(const mh_leve_mesures *m, mh_leve_raison r, bool en, mh
 			    MH_LEVE_PLAN_M, MH_LEVE_HAUT_M, refus);
 		break;
 	case MH_LEVE_MOITIES_REFUS:
-	case MH_LEVE_MOITIES:
+	case MH_LEVE_MOITIES: {
+		double c_plan, c_haut;
+		mh_leve_seuil_c(m, &c_plan, &c_haut);
 		ecart_texte(o, "les positions des deux moitiés des mesures s'écartent",
 			    "the positions of the two halves of the measurements differ by", en, m->moities_plan_m, m->moities_haut_m,
-			    m->c_plan_m >= MH_LEVE_PLAN_M ? m->c_plan_m : MH_LEVE_C_PLAN_M,
-			    m->c_haut_m >= MH_LEVE_HAUT_M ? m->c_haut_m : MH_LEVE_C_HAUT_M, refus);
+			    c_plan, c_haut, refus);
 		break;
+	}
 	case MH_LEVE_SANS_MOITIE:
 		DIRE("une moitié des mesures ne donne pas de position : rien ne dit si l'antenne a bougé",
 		     "one half of the measurements gives no position: it is not known whether the antenna moved");
+		break;
+	case MH_LEVE_FIN: {
+		char a_[48], b_[48];
+		longueur(m->fin_plan_m, MH_LEVE_FIN_M, en, a_);
+		longueur(m->fin_haut_m, MH_LEVE_FIN_M, en, b_);
+		snprintf(v, sizeof v, "%.4g cm", MH_LEVE_FIN_M * 100.0);
+		virgule(v, en);
+		mh_buf_putf(o,
+			    en ? "the last %.0f hours, computed alone, differ from the position by %s horizontally and %s in height (expected: "
+				 "%s): the antenna may have moved near the end"
+			       : "les %.0f dernières heures, calculées seules, s'écartent de la position de %s en plan et de %s en hauteur "
+				 "(attendu : %s) : l'antenne a peut-être bougé vers la fin",
+			    MH_LEVE_FIN_H, a_, b_, v);
+		break;
+	}
+	case MH_LEVE_SANS_FIN:
+		DIRE("les dernières heures, calculées seules, ne donnent pas de position : rien ne dit si l'antenne a bougé vers la fin",
+		     "the last hours, computed alone, give no position: it is not known whether the antenna moved near the end");
 		break;
 	case MH_LEVE_SIGMA_REFUS:
 	case MH_LEVE_SIGMA:
@@ -447,6 +527,58 @@ static void raison_texte(const mh_leve_mesures *m, mh_leve_raison r, bool en, mh
 		DIRE("ce levé vient d'une version plus ancienne, qui ne faisait pas tous les contrôles",
 		     "this survey comes from an older version, which did not run all the checks");
 		break;
+	case MH_LEVE_BASE_ARCHIVEE: DIRE("la base est archivée : elle ne diffuse plus", "the base is archived: it no longer broadcasts"); break;
+	case MH_LEVE_ANTENNE_AUTRE:
+		DIRE("l'antenne de la base n'est plus celle avec laquelle ce levé a été calculé",
+		     "the antenna of the base is no longer the one this survey was computed with");
+		break;
+	case MH_LEVE_REPERE_HAUTEUR:
+	case MH_LEVE_HAUTEUR: {
+		char h[2][48];
+		const double hm[2] = {m->base.hauteur_leve_m, m->base.hauteur_base_m};
+		for (int i = 0; i < 2; i++) {
+			if (isnan(hm[i]))
+				snprintf(h[i], sizeof h[i], "%s", en ? "none" : "aucune");
+			else
+				snprintf(h[i], sizeof h[i], "%.3f m", hm[i]);
+			virgule(h[i], en);
+		}
+		mh_buf_putf(o, en ? "the antenna height of the base has changed since this survey (%s, then %s): "
+				  : "la hauteur d'antenne de la base a changé depuis ce levé (%s, puis %s) : ", h[0], h[1]);
+		if (refus)
+			DIRE("le repère au sol peut être faux de la différence", "the ground marker may be wrong by the difference");
+		else
+			DIRE("si l'antenne a été rehaussée ou abaissée, elle n'est plus à cette position ; si seule la valeur saisie était "
+			     "fausse, la position de l'antenne reste bonne",
+			     "if the antenna was raised or lowered, it is no longer at this position; if only the typed value was wrong, the "
+			     "position of the antenna is still good");
+		break;
+	}
+	case MH_LEVE_DEPLACEE:
+		if (m->base.remplacee)
+			DIRE("l'antenne a été déclarée remplacée", "the antenna was declared replaced");
+		else
+			DIRE("l'antenne a été déclarée déplacée", "the antenna was declared moved");
+		mh_buf_putf(o, en ? " on %s, after this survey started" : " le %s, après le début de ce levé",
+			    m->base.deplacee_le ? m->base.deplacee_le : "?");
+		break;
+	case MH_LEVE_TRES_LOIN:
+	case MH_LEVE_LOIN: {
+		/* La plus grande des distances connues, et ce qu'elle mesure. */
+		bool annonce = !(m->base.reference_m >= fmax(m->base.reference_m, m->base.annoncee_m));
+		double limite = refus ? MH_LEVE_TRES_LOIN_M : MH_LEVE_LOIN_M;
+		distance(annonce ? m->base.annoncee_m : m->base.reference_m, limite, en, v);
+		mh_buf_putf(o, en ? "this survey is %s away from " : "ce levé est à %s de ", v);
+		if (annonce)
+			DIRE("la position que la base annonce (1005)", "the position the base announces (1005)");
+		else
+			DIRE("la position de référence actuelle de la base", "the current reference position of the base");
+		if (refus)
+			mh_buf_putf(o, en ? " (limit: 50 km)" : " (limite : 50 km)");
+		else
+			mh_buf_putf(o, en ? " (expected: 10 m at most)" : " (attendu : 10 m au plus)");
+		break;
+	}
 	case MH_LEVE_N_RAISONS: break;
 	}
 #undef DIRE
@@ -459,6 +591,38 @@ void mh_leve_texte(const mh_leve_mesures *m, const mh_leve_decision *d, bool en,
 			mh_buf_puts(out, en ? "; " : " ; ");
 		raison_texte(m, d->raisons[i], en, out);
 	}
+}
+
+const char *mh_leve_conseil(const mh_leve_decision *d, bool en)
+{
+	size_t i = 0;
+	while (i < d->n && mh_leve_raison_verdict(d->raisons[i]) != MH_LEVE_REFUSE)
+		i++;
+	if (i == d->n)
+		return "";
+#define DIRE(fr, anglais) return en ? anglais : fr
+	switch (d->raisons[i]) {
+	case MH_LEVE_ANTENNE_ABSENTE:
+	case MH_LEVE_ANTENNE_INCONNUE:
+		DIRE("Déclarer l'antenne de la base, puis refaire un levé de 24 h", "Declare the antenna of the base, then run a new 24 h survey");
+	case MH_LEVE_SANS_SATELLITES:
+		DIRE("Mettre à jour la table d'antennes de l'IGS (igs20.atx), puis refaire le levé",
+		     "Update the IGS antenna table (igs20.atx), then run the survey again");
+	case MH_LEVE_CADENCE:
+		DIRE("Régler la cadence de la base, puis refaire un levé de 24 h", "Set the measurement interval of the base, then run a new 24 h survey");
+	case MH_LEVE_BASE_ARCHIVEE: DIRE("Réactiver la base, puis adopter ce levé", "Reactivate the base, then adopt this survey");
+	case MH_LEVE_ANTENNE_AUTRE:
+		DIRE("Si l'antenne a été remplacée, refaire un levé ; si sa déclaration est fausse, la corriger",
+		     "If the antenna was replaced, run a new survey; if its declaration is wrong, correct it");
+	case MH_LEVE_REPERE_HAUTEUR:
+		DIRE("Si l'antenne a été rehaussée ou abaissée, refaire un levé ; si seule la valeur saisie était fausse, adopter l'ARP",
+		     "If the antenna was raised or lowered, run a new survey; if only the typed value was wrong, adopt the ARP");
+	case MH_LEVE_TRES_LOIN:
+		DIRE("Vérifier la position de la base : si elle est juste, ce levé n'est pas le sien ; si elle est fausse, la corriger d'abord",
+		     "Check the position of the base: if it is right, this survey is not its own; if it is wrong, correct it first");
+	default: DIRE("Refaire un levé, 24 h de préférence", "Run a new survey, preferably 24 h");
+	}
+#undef DIRE
 }
 
 json_t *mh_leve_avis(const mh_leve_mesures *m, const mh_leve_decision *d)

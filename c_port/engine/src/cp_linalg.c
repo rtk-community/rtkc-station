@@ -1,6 +1,9 @@
 /*
  * Algèbre linéaire : port pas à pas de nalgebra 0.33.3 (Apache-2.0) et du noyau dgemm de
  * matrixmultiply 0.3.11 (MIT ou Apache-2.0), pour des résultats identiques au bit près.
+ * nalgebra : texte de la licence dans c_port/engine/LICENSE-nalgebra.txt. matrixmultiply, pris sous MIT :
+ * Copyright (c) 2016 - 2023 Ulrik Sverdrup "bluss", (c) 2018 R. Janis Goldschmidt, (c) 2021 DutchGhost ;
+ * texte complet dans THIRD_PARTY.md.
  * Voir include/c_port/linalg.h et c_port/README.md.
  */
 #include "c_port/linalg.h"

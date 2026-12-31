@@ -50,6 +50,7 @@ static void juger_antenne(const char *nom, const char *codes[MH_LEVE_N_RAISONS],
     m.antenne = nom;
     m.antenne_dans_table = MH_LEVE_NON;
     m.satellites_dans_table = MH_LEVE_SANS_OBJET;
+    m.satellites_ecartes = 0.0; /* aucun calcul : aucun satellite écarté */
     const mh_leve_decision d = mh_leve_controler(&m);
     mh_leve_decision n1 = {.verdict = MH_LEVE_REFUSE};
     for (size_t k = 0; k < d.n; k++)
@@ -158,6 +159,12 @@ static bool champs_mesures(void *ctx, sj *o)
     json_t *v;
     json_object_foreach(json_object_get(ctx, "mesures_n"), cle, v)
         if (!sj_set(o, cle, convertir(v))) return false;
+    /* Des mesures écartées pour leur heure ne passent pas sous silence : la phrase du hub, dans les deux langues. */
+    size_t k;
+    json_array_foreach(json_object_get(ctx, "warnings_text"), k, v)
+        if (json_is_string(json_object_get(v, "code")) && !strcmp(json_string_value(json_object_get(v, "code")), "epochs_off_time") &&
+            !sj_set(o, "epochs_off_time", convertir(v)))
+            return false;
     return true;
 }
 
@@ -173,8 +180,9 @@ static bool position(sj *o, const json_t *res, const char *repere)
     return sj_set(o, repere, p);
 }
 
-/* Le centre de phase et le repère au sol ne sont pas proposés comme positions : ils n'y sont pas. Les
- * avertissements du hub non plus : ils parlent de son recalcul, et les raisons disent le reste. */
+/* Le centre de phase et le repère au sol ne sont pas proposés comme positions : ils n'y sont pas. Des
+ * avertissements du hub, seul « epochs_off_time » est gardé (dans les mesures) : les autres parlent de son
+ * recalcul, et les raisons disent le reste. */
 static bool champs_calcul(void *ctx, sj *o)
 {
     static const char *const CHAMPS[] = {

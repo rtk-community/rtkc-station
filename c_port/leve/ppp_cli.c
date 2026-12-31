@@ -2,6 +2,7 @@
  * Copyright (C) 2024-2026 RTK Community */
 /* Outils communs des commandes de mh-ppp : voir ppp_cli.h. */
 #include "ppp_cli.h"
+#include "disque_reserve.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -81,8 +82,15 @@ int mh_cli_read_lossy(const char *path, mh_buf *out, char *err, size_t el)
 	return 0;
 }
 
+#define MH_CLI_GROS ((size_t)1024 * 1024)
+
 int mh_cli_write(const char *path, const void *d, size_t n, char *err, size_t el)
 {
+	/* Les résumés (quelques Ko) passent toujours ; produits, RINEX et CSV gardent la réserve. */
+	if (n >= MH_CLI_GROS && !mh_reserve_permet(path, n)) {
+		snprintf(err, el, "%s", MH_RESERVE_TEXTE);
+		return -1;
+	}
 	/* File::create : O_WRONLY | O_CREAT | O_TRUNC, mode 0666 (umask) */
 	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
 	if (fd < 0) {

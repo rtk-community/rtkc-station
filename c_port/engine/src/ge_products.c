@@ -1001,6 +1001,29 @@ static double *pcv_values(ge_sv line, size_t *n)
     return v;
 }
 
+static bool bornees(const double *v, size_t n, double max)
+{
+    for (size_t i = 0; i < n; i++)
+        if (!(fabs(v[i]) <= max)) return false;
+    return true;
+}
+
+/* Valeurs possibles pour une antenne de satellite (m). Dans igs20.atx, au plus 3,5 m de décalage et 43 mm de
+ * variation. NaN et infini sont refusés aussi. */
+static bool antenne_possible(const ge_antenna_model *a)
+{
+    const double PCO_MAX = 10.0, PCV_MAX = 0.2;
+    for (size_t i = 0; i < a->n_pco; i++)
+        if (!bornees(a->pco[i].v, 3, PCO_MAX)) return false;
+    for (size_t i = 0; i < a->n_pcv; i++) {
+        const ge_ant_pcv *p = &a->pcv[i];
+        if (!bornees(p->noazi.v, p->noazi.n, PCV_MAX)) return false;
+        for (size_t k = 0; k < p->n_azi; k++)
+            if (!bornees(p->azi[k].v, p->azi[k].n, PCV_MAX)) return false;
+    }
+    return true;
+}
+
 static int antex_add_receiver(ge_antex *a, ge_string serial, ge_antenna_model *m)
 {
     for (size_t i = 0; i < a->n_receivers; i++) {
@@ -1104,7 +1127,8 @@ int ge_parse_antex(const char *text, size_t n, ge_antex *out)
                         goto fail;
                     }
                     se->v[se->n++] = (ge_antex_sat_entry){has_from ? vfrom : ge_epoch_new(0, 0.0),
-                                                          has_until ? vuntil : ge_epoch_new(INT64_MAX / 4, 0.0), cur};
+                                                          has_until ? vuntil : ge_epoch_new(INT64_MAX / 4, 0.0), cur,
+                                                          !antenne_possible(&cur)};
                 } else {
                     ge_string sc = {0};
                     if (!ge_str_set(&sc, ge_str_sv(&serial))) {
@@ -1313,18 +1337,28 @@ int ge_antex_receiver_names(const ge_antex *a, ge_strings *out)
     return GC_OK;
 }
 
-const ge_antenna_model *ge_antex_satellite(const ge_antex *a, gc_sat sat, ge_epoch t)
+static const ge_antenna_model *antex_satellite(const ge_antex *a, gc_sat sat, ge_epoch t, bool utile)
 {
     if (!a) return nullptr;
     for (size_t q = 0; q < a->n_sats; q++) {
         if (!sat_eq(a->sats[q].sat, sat)) continue;
         for (size_t i = 0; i < a->sats[q].n; i++) {
             const ge_antex_sat_entry *e = &a->sats[q].v[i];
-            if (ge_epoch_diff(t, e->from) >= 0.0 && ge_epoch_diff(t, e->until) <= 0.0) return &e->model;
+            if (!(utile && e->fausse) && ge_epoch_diff(t, e->from) >= 0.0 && ge_epoch_diff(t, e->until) <= 0.0) return &e->model;
         }
         return nullptr;
     }
     return nullptr;
+}
+
+const ge_antenna_model *ge_antex_satellite(const ge_antex *a, gc_sat sat, ge_epoch t)
+{
+    return antex_satellite(a, sat, t, false);
+}
+
+const ge_antenna_model *ge_antex_satellite_utile(const ge_antex *a, gc_sat sat, ge_epoch t)
+{
+    return antex_satellite(a, sat, t, true);
 }
 
 int ge_receiver_antenna(const ge_antex *a, const ge_rinex_obs_header *h, ge_antenna_model *out)
@@ -1462,8 +1496,8 @@ int ge_antex_satellite_variation(const ge_antex *atx, gc_sat sat, uint8_t band, 
                                  const double rcv_pos[3], double *out)
 {
     if (!sat_pos || !rcv_pos || !out) return GC_ERR_NULL;
-    const ge_antenna_model *a = ge_antex_satellite(atx, sat, t);
-    if (!a || !a->n_pco) return GC_NONE;
+    const ge_antenna_model *a = ge_antex_satellite_utile(atx, sat, t);
+    if (!ge_antenna_satellite_variation_complete(a)) return GC_NONE;
     const ge_ant_pco *own = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), band});
     const ge_ant_pco *ref = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), 1});
     ge_ant_key key = own && ref ? own->key : ref ? ref->key : a->pco[0].key;
@@ -1477,7 +1511,7 @@ static bool pp_sat_pco(const ge_precise_provider *pp, gc_sat sat, uint8_t band, 
                        double pco[3], double ex[3], double ey[3], double ez[3])
 {
     if (!pp->antex) return false;
-    const ge_antenna_model *a = ge_antex_satellite(pp->antex, sat, t_tx);
+    const ge_antenna_model *a = ge_antex_satellite_utile(pp->antex, sat, t_tx);
     if (!a) return false;
     const ge_ant_pco *p = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), band});
     if (!p) p = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), 1});
@@ -1494,7 +1528,7 @@ static int pp_sat_pco_delta(const void *ctx, gc_sat sat, uint8_t band, ge_epoch 
 {
     const ge_precise_provider *pp = ctx;
     if (!pp->antex) return GC_NONE;
-    const ge_antenna_model *a = ge_antex_satellite(pp->antex, sat, t_tx);
+    const ge_antenna_model *a = ge_antex_satellite_utile(pp->antex, sat, t_tx);
     if (!a) return GC_NONE;
     const ge_ant_pco *own = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), band});
     const ge_ant_pco *ref = ge_antenna_pco(a, (ge_ant_key){letter(sat.sys), 1});

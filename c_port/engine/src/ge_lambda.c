@@ -1,4 +1,8 @@
-/* LAMBDA : port de crates/gnss-engine/src/lambda.rs. */
+/* LAMBDA : port de crates/gnss-engine/src/lambda.rs.
+ *
+ * ltdl, gauss, perm, reduction et search sont adaptées de RTKLIB, src/lambda.c (LD, gauss, perm,
+ * reduction, search). Copyright (C) 2007-2008 by T.TAKASU, All rights reserved. Licence
+ * BSD-2-Clause : texte complet dans THIRD_PARTY.md. */
 #include "gnss_engine/ge_lambda.h"
 
 #include <float.h>

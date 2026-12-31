@@ -27,6 +27,7 @@ NODISCARD int mh_cli_read(const char *path, mh_buf *out, char *err, size_t el);
 /* textfile::read_lossy : UTF-8 remplacé par U+FFFD là où il ne se lit pas. */
 NODISCARD int mh_cli_read_lossy(const char *path, mh_buf *out, char *err, size_t el);
 /* std::fs::write : 0, ou -1 et le message. */
+/* Refusé sous la réserve du disque pour un gros fichier (disque_reserve.h). */
 NODISCARD int mh_cli_write(const char *path, const void *d, size_t n, char *err, size_t el);
 /* str::parse::<f64>() : 0 et la valeur, ou -1 et « invalid float literal »… */
 NODISCARD int mh_cli_f64(const char *s, double *out, char *err, size_t el);

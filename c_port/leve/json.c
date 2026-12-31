@@ -206,7 +206,7 @@ static void put(const json_t *v, mh_buf *out, int depth)
 
 static void put_ex(const json_t *v, mh_buf *out, int depth, int pretty)
 {
-	if (depth > 2048) {
+	if (!v || depth > 2048) { /* pas de valeur : la mémoire a manqué en la créant */
 		out->failed = true;
 		return;
 	}

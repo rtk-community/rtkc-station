@@ -360,12 +360,14 @@ const char *mh_parse_f64(const char *s, size_t n, double *out)
 	}
 	if (j != n)
 		return "invalid float literal";
-	char *tmp = malloc(n + 1);
+	char court[64]; /* les nombres ordinaires (dates, mesures) ne demandent pas de mémoire */
+	char *tmp = n < sizeof court ? court : malloc(n + 1);
 	if (!tmp)
-		return "invalid float literal";
+		return "out of memory";
 	memcpy(tmp, s, n);
 	tmp[n] = 0;
 	*out = strtod(tmp, nullptr); /* ERANGE : ±inf ou 0 arrondi, comme dec2flt */
-	free(tmp);
+	if (tmp != court)
+		free(tmp);
 	return nullptr;
 }

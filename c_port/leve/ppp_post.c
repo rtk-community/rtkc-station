@@ -475,19 +475,6 @@ static void sp3_series_sort(ge_sp3_series *s)
 	}
 }
 
-static void clk_series_sort(ge_clk_series *s)
-{
-	for (size_t i = 1; i < s->n; i++) {
-		ge_clk_point x = s->v[i];
-		size_t j = i;
-		while (j > 0 && cmp_t(x.t, s->v[j - 1].t) < 0) {
-			s->v[j] = s->v[j - 1];
-			j--;
-		}
-		s->v[j] = x;
-	}
-}
-
 static int product_text(const char *f, mh_buf *t, char *err, size_t el)
 {
 	mh_buf_init(t, SIZE_MAX / 2);
@@ -581,6 +568,36 @@ fail:
 	return -1;
 }
 
+/* Dates d'horloge gardées pour un satellite : six jours à la seconde, un mois à cinq secondes. */
+#define CLK_DATES_MAX 600000
+
+/* Ajoute à `dst` les dates de `src`, les deux dans l'ordre du temps (ge_parse_clk trie) : une seule passe. À moins d'une
+ * milliseconde d'une date déjà gardée, la valeur est laissée : la première lue l'emporte. 0, -1 (mémoire) ou 1 (trop). */
+static int clk_reunir(ge_clk_series *dst, const ge_clk_series *src)
+{
+	if (!src->n)
+		return 0;
+	size_t cap = dst->n + src->n, i = 0, j = 0, n = 0;
+	ge_clk_point *v = malloc(cap * sizeof *v);
+	if (!v)
+		return -1;
+	while (i < dst->n || j < src->n) {
+		if (i < dst->n && (j >= src->n || cmp_t(src->v[j].t, dst->v[i].t) >= 0)) {
+			v[n++] = dst->v[i++];
+			continue;
+		}
+		const ge_clk_point *pt = &src->v[j++];
+		if ((n && fabs(ge_epoch_diff(v[n - 1].t, pt->t)) < 1e-3) || (i < dst->n && fabs(ge_epoch_diff(dst->v[i].t, pt->t)) < 1e-3))
+			continue;
+		v[n++] = *pt;
+	}
+	free(dst->v);
+	dst->v = v;
+	dst->n = n;
+	dst->cap = cap;
+	return n > CLK_DATES_MAX ? 1 : 0;
+}
+
 static int merge_clk(const strv *files, ge_clock_file *out, char *err, size_t el)
 {
 	memset(out, 0, sizeof *out);
@@ -621,27 +638,15 @@ static int merge_clk(const strv *files, ge_clock_file *out, char *err, size_t el
 				memset(dst, 0, sizeof *dst);
 				dst->sat = src->sat;
 			}
-			for (size_t j = 0; j < src->n; j++) {
-				const ge_clk_point *pt = &src->v[j];
-				bool dup = false;
-				for (size_t q = 0; q < dst->n && !dup; q++)
-					dup = fabs(ge_epoch_diff(dst->v[q].t, pt->t)) < 1e-3;
-				if (dup)
-					continue;
-				if (dst->n == dst->cap) {
-					size_t cc = dst->cap ? dst->cap * 2 : 256;
-					ge_clk_point *p = realloc(dst->v, cc * sizeof *p);
-					if (!p) {
-						ge_clock_file_free(&c);
-						mh_cli_ioerr(ENOMEM, err, el);
-						goto fail;
-					}
-					dst->v = p;
-					dst->cap = cc;
-				}
-				dst->v[dst->n++] = *pt;
+			int f_rc = clk_reunir(dst, src);
+			if (f_rc != 0) {
+				ge_clock_file_free(&c);
+				if (f_rc > 0)
+					snprintf(err, el, "%s : trop de dates pour un satellite (plus de %d)", f, CLK_DATES_MAX);
+				else
+					mh_cli_ioerr(ENOMEM, err, el);
+				goto fail;
 			}
-			clk_series_sort(dst);
 		}
 		ge_clock_file_free(&c);
 	}
@@ -968,10 +973,33 @@ typedef struct {
 	ge_epoch t0;
 	/* antennes de satellite : table des produits précis, satellites calculés sans entrée valable */
 	const ge_antex *sat_atx;
-	gc_sat *sat_sans;
-	size_t n_sat_sans;
+	bool sat_antennes; /* le calcul applique les antennes de satellite : dire celles qui manquent */
+	gc_sat *sat_sans, *sat_sans_pcv;
+	size_t n_sat_sans, n_sat_sans_pcv;
+	size_t n_steps;	   /* pas qui ont une solution */
+	size_t n_galileo;  /* ceux où au moins MH_LEVE_N_GALILEO Galileo ont servi */
+	size_t n_hors_heure; /* pas perdus : leurs mesures sont toutes trop loin de l'heure du pas */
+	double gap_s;	   /* plus long intervalle entre deux solutions */
 	size_t n_sat_avec; /* --sat-antennas : satellites employés, trouvés dans la table */
 } run_state;
+
+/* Ajoute `sat` à une liste triée, une seule fois. */
+static bool noter_sat(gc_sat **v, size_t *n, gc_sat sat)
+{
+	size_t k = 0;
+	while (k < *n && gc_sat_cmp((*v)[k], sat) != 0)
+		k++;
+	if (k < *n)
+		return true;
+	gc_sat *p = realloc(*v, (*n + 1) * sizeof *p);
+	if (!p)
+		return false;
+	*v = p;
+	for (k = (*n)++; k > 0 && gc_sat_cmp(p[k - 1], sat) > 0; k--)
+		p[k] = p[k - 1];
+	p[k] = sat;
+	return true;
+}
 
 /* --sat-antennas : satellites qui ont orbite et horloge, mais pas d'antenne dans la table, écartés du calcul. Si aucun
  * satellite employé n'y est, rien n'est écarté : le compte nul le dit, et le levé sera refusé (règle N). */
@@ -1018,62 +1046,136 @@ static int ecarter_sans_antenne(run_state *st, epochs *eps, const ge_ppp_config 
 		}
 		eps->v[i].n_sats = w;
 	}
-	st->sat_sans = malloc(ns * sizeof *st->sat_sans);
-	if (!st->sat_sans)
-		return -1;
-	/* Triés, comme ceux que le calcul note lui-même. */
-	for (size_t q = 0; q < ns; q++) {
-		size_t k = q;
-		for (; k > 0 && gc_sat_cmp(st->sat_sans[k - 1], sans[q]) > 0; k--)
-			st->sat_sans[k] = st->sat_sans[k - 1];
-		st->sat_sans[k] = sans[q];
-	}
-	st->n_sat_sans = ns;
+	for (size_t q = 0; q < ns; q++)
+		if (!noter_sat(&st->sat_sans, &st->n_sat_sans, sans[q]))
+			return -1;
 	return 0;
 }
 
-/* Satellites de la solution absents de la table à cette date : ni décalage ni variation pour eux. */
+/* Satellites de la solution absents de la table à cette date (ni décalage ni variation pour eux), ou dont une
+ * bande n'a pas de variation (décalage seul). */
 static void sats_sans_antenne(run_state *st, const ge_ppp_solution *s)
 {
-	if (!st->sat_atx || st->sat_atx->n_sats == 0)
-		return;
-	for (size_t i = 0; i < s->n_sats; i++) {
+	for (size_t i = 0; st->sat_antennes && i < s->n_sats; i++) {
 		gc_sat sat = s->sats[i].sat;
-		size_t k = 0;
-		while (k < st->n_sat_sans && gc_sat_cmp(st->sat_sans[k], sat) != 0)
-			k++;
-		if (k < st->n_sat_sans || ge_antex_satellite(st->sat_atx, sat, s->t))
-			continue;
-		gc_sat *p = realloc(st->sat_sans, (st->n_sat_sans + 1) * sizeof *p);
-		if (!p) {
-			st->oom = true;
-			return;
-		}
-		st->sat_sans = p;
-		for (k = st->n_sat_sans++; k > 0 && gc_sat_cmp(p[k - 1], sat) > 0; k--)
-			p[k] = p[k - 1];
-		p[k] = sat;
+		const ge_antenna_model *a = ge_antex_satellite_utile(st->sat_atx, sat, s->t);
+		if (!a)
+			st->oom |= !noter_sat(&st->sat_sans, &st->n_sat_sans, sat);
+		else if (!ge_antenna_satellite_variation_complete(a))
+			st->oom |= !noter_sat(&st->sat_sans_pcv, &st->n_sat_sans_pcv, sat);
 	}
 }
 
+/* Écrit la liste dans `sum`, et à l'écran après `quoi`. */
+static void dire_sats(json_t *sum, const char *cle, const gc_sat *v, size_t n, const char *quoi)
+{
+	if (!n)
+		return;
+	mh_buf noms;
+	mh_buf_init(&noms, 0);
+	json_t *l = json_array();
+	for (size_t i = 0; l && i < n; i++) {
+		char nom[16];
+		gc_sat_format(v[i], nom, sizeof nom);
+		mh_buf_putf(&noms, "%s%s", i ? ", " : "", nom);
+		json_array_append_new(l, json_string(nom));
+	}
+	json_object_set_new(sum, cle, l);
+	if (!mh_buf_failed(&noms))
+		fprintf(stderr, "attention : %s : %s\n", quoi, noms.data);
+	mh_buf_free(&noms);
+}
+
+static bool dans_la_fenetre(const post_args *a, ge_epoch t)
+{
+	int64_t w;
+	double tow;
+	ge_epoch_to_gps(t, &w, &tow);
+	double g = (double)w * 604800.0 + tow;
+	return (!a->has_start || g >= a->start) && (!a->has_end || g <= a->end);
+}
+
+/* Flux temps réel : époque à l'heure exacte du pas seulement, on ne sait pas encore si une meilleure vient. */
 static bool keep(run_state *st, ge_epoch t)
 {
 	ge_epoch base = st->has_t0 ? st->t0 : t;
 	st->t0 = base;
 	st->has_t0 = true;
-	int64_t w;
-	double tow;
-	ge_epoch_to_gps(t, &w, &tow);
-	double g = (double)w * 604800.0 + tow;
 	const post_args *a = st->args;
-	bool in_window = (!a->has_start || g >= a->start) && (!a->has_end || g <= a->end);
 	double dec = a->has_dec ? a->dec : 0.0;
-	if (!in_window)
+	if (!dans_la_fenetre(a, t))
 		return false;
 	if (dec <= 0.0)
 		return true;
 	double q = ge_epoch_diff(t, base) / dec;
 	return fabs(q - round(q)) < 1e-6;
+}
+
+/* Fichiers : fenêtre et décimation. Un pas qui a une époque à l'heure exacte garde celle-là, comme toujours ; sinon il
+ * garde la plus proche, à moins d'une demi-seconde (MH_LEVE_HEURE_S, la même tolérance que la règle N). */
+static void garder_epoques(run_state *st, epochs *eps)
+{
+	const post_args *a = st->args;
+	double dec = a->has_dec ? a->dec : 0.0;
+	size_t w = 0;
+	for (size_t i = 0; i < eps->n;) {
+		/* Époques i à j-1 : celles du même pas. */
+		size_t j = i + 1, proche = i;
+		bool exacte = dec <= 0.0;
+		double ecart = INFINITY;
+		if (dec > 0.0) {
+			double rang = round(ge_epoch_diff(eps->v[i].t, st->t0) / dec);
+			for (j = i; j < eps->n; j++) {
+				double dt = ge_epoch_diff(eps->v[j].t, st->t0);
+				if (j > i && (round(dt / dec) > rang || round(dt / dec) < rang))
+					break;
+				if (!dans_la_fenetre(a, eps->v[j].t))
+					continue;
+				exacte = exacte || fabs(dt / dec - rang) < 1e-6;
+				if (fabs(dt - rang * dec) < ecart) {
+					ecart = fabs(dt - rang * dec);
+					proche = j;
+				}
+			}
+		}
+		if (!exacte && ecart >= MH_LEVE_HEURE_S && ecart < INFINITY)
+			st->n_hors_heure++;
+		for (size_t k = i; k < j; k++) {
+			double q = dec > 0.0 ? ge_epoch_diff(eps->v[k].t, st->t0) / dec : 0.0;
+			bool garde = dans_la_fenetre(a, eps->v[k].t) &&
+				     (exacte ? fabs(q - round(q)) < 1e-6 : k == proche && ecart < MH_LEVE_HEURE_S);
+			if (garde)
+				eps->v[w++] = eps->v[k];
+			else
+				ge_epoch_obs_free(&eps->v[k]);
+		}
+		i = j;
+	}
+	eps->n = w;
+}
+
+/* Pas couverts par les solutions, plus long intervalle entre deux d'entre elles, et pas où Galileo a servi (règle N : N4, N5
+ * et N7 du calcul). */
+static void noter_pas(run_state *st, const ge_ppp_solution *s)
+{
+	ge_epoch t = s->t;
+	double dec = st->args->has_dec && st->args->dec > 0.0 ? st->args->dec : 0.0;
+	if (st->n_steps) {
+		double dt = ge_epoch_diff(t, st->last.t);
+		st->gap_s = fmax(st->gap_s, dt);
+		if (dec > 0.0 && round(ge_epoch_diff(t, st->t0) / dec) <= round(ge_epoch_diff(st->last.t, st->t0) / dec))
+			return;
+	}
+	st->n_steps++;
+	/* Galileo que la solution a employés : la phase d'au moins deux bandes, gardée par le filtre. */
+	size_t galileo = 0;
+	for (size_t i = 0; i < s->n_sats; i++) {
+		size_t bandes = 0;
+		for (size_t k = 0; k < s->sats[i].n_residuals; k++)
+			bandes += s->sats[i].residuals[k].has_phase;
+		galileo += s->sats[i].sat.sys == GC_GALILEO && bandes >= 2;
+	}
+	st->n_galileo += galileo >= MH_LEVE_N_GALILEO;
 }
 
 static void process(run_state *st, const ge_epoch_obs *e, const ge_sat_provider *prov)
@@ -1086,6 +1188,7 @@ static void process(run_state *st, const ge_epoch_obs *e, const ge_sat_provider 
 	int r = ge_ppp_process(&st->ppp, e, prov, &s, &perr);
 	if (r == GC_OK) {
 		sats_sans_antenne(st, &s);
+		noter_pas(st, &s);
 		if (s.fixed)
 			st->n_fixed++;
 		if (mh_ppp_solid_fix(&s))
@@ -1341,16 +1444,7 @@ int mh_ppp_post(int argc, char **argv, char *err, size_t el)
 		st.has_t0 = true;
 		st.t0 = eps.v[0].t;
 	}
-	{
-		size_t w = 0;
-		for (size_t i = 0; i < eps.n; i++) {
-			if (keep(&st, eps.v[i].t))
-				eps.v[w++] = eps.v[i];
-			else
-				ge_epoch_obs_free(&eps.v[i]);
-		}
-		eps.n = w;
-	}
+	garder_epoques(&st, &eps);
 	if (eps.n == 0 && !streaming_ssr) {
 		snprintf(err, el, "aucune époque dans la fenêtre");
 		goto out;
@@ -1562,6 +1656,7 @@ int mh_ppp_post(int argc, char **argv, char *err, size_t el)
 	ppp_made = true;
 	st.n_epochs = eps.n;
 	st.sat_atx = !has_atx ? nullptr : has_sp3 ? &atx : mh_ppp_ssr_sat_antex(&atx);
+	st.sat_antennes = has_sp3 || st.sat_atx;
 	if (streaming_ssr) {
 		st.n_epochs = 0;
 		ge_feeder fd;
@@ -1611,11 +1706,17 @@ int mh_ppp_post(int argc, char **argv, char *err, size_t el)
 	double mean[3];
 	bool has_mean = mh_ppp_mean_value(&st.fixed_mean, mean);
 	json_t *sum = json_object();
+	if (!sum) {
+		mh_cli_ioerr(ENOMEM, err, el);
+		goto out;
+	}
 	json_object_set_new(sum, "epochs", json_integer((json_int_t)st.n_epochs));
 	json_object_set_new(sum, "solutions", json_integer((json_int_t)st.n_rows));
 	json_object_set_new(sum, "fixed", json_integer((json_int_t)st.n_fixed));
 	json_object_set_new(sum, "ar_refusals", counter_json(&st.refusals));
 	json_object_set_new(sum, "errors", json_integer((json_int_t)st.n_err));
+	if (st.n_hors_heure) /* absent sinon : le résumé d'une session régulière ne change pas */
+		json_object_set_new(sum, "steps_off_time", json_integer((json_int_t)st.n_hors_heure));
 	json_object_set_new(sum, "error_kinds", counter_json(&st.errors));
 	json_object_set_new(sum, "provider", json_string(provider_kind));
 	json_object_set_new(sum, "ar", json_boolean(ar));
@@ -1647,25 +1748,20 @@ int mh_ppp_post(int argc, char **argv, char *err, size_t el)
 		json_object_set_new(sum, "fixed_mean_llh", json_null());
 	json_object_set_new(sum, "fixed_mean_n", json_integer((json_int_t)st.fixed_mean.n));
 	json_object_set_new(sum, "antenna", antenna_info ? json_incref(antenna_info) : json_null());
-	if (st.n_sat_sans) {
-		mh_buf noms;
-		mh_buf_init(&noms, 0);
-		json_t *l = json_array();
-		for (size_t i = 0; l && i < st.n_sat_sans; i++) {
-			char nom[16];
-			gc_sat_format(st.sat_sans[i], nom, sizeof nom);
-			mh_buf_putf(&noms, "%s%s", i ? ", " : "", nom);
-			json_array_append_new(l, json_string(nom));
-		}
-		json_object_set_new(sum, "satellites_without_antenna", l);
-		if (!mh_buf_failed(&noms))
-			fprintf(stderr,
-				"attention : satellites absents de la table des antennes à cette date, %s : %s\n",
-				args.sat_antennas ? "écartés du calcul" : "calculés sans correction d'antenne", noms.data);
-		mh_buf_free(&noms);
-	}
-	if (args.sat_antennas)
+	bool aucune = !st.sat_atx || st.sat_atx->n_sats == 0;
+	dire_sats(sum, "satellites_without_antenna", st.sat_sans, st.n_sat_sans,
+		  aucune ? "aucune antenne de satellite dans la table des antennes, position faussée de plusieurs centimètres"
+		  : args.sat_antennas && st.n_sat_avec
+			  ? "satellites absents de la table des antennes à cette date, écartés du calcul"
+			  : "satellites absents de la table des antennes à cette date, calculés sans correction d'antenne");
+	dire_sats(sum, "satellites_without_variation", st.sat_sans_pcv, st.n_sat_sans_pcv,
+		  "satellites dont une bande n'a pas de variation dans la table des antennes, calculés avec le décalage seul");
+	if (args.sat_antennas) {
 		json_object_set_new(sum, "satellites_with_antenna", json_integer((json_int_t)st.n_sat_avec));
+		json_object_set_new(sum, "steps", json_integer((json_int_t)st.n_steps));
+		json_object_set_new(sum, "longest_gap_s", mh_cli_jf(st.gap_s));
+		json_object_set_new(sum, "galileo_steps", json_integer((json_int_t)st.n_galileo));
+	}
 	json_object_set_new(sum, "ocean_loading", ocean_info ? json_incref(ocean_info) : json_null());
 	if (args.has_pole) {
 		json_t *pa = json_array();
@@ -1723,6 +1819,7 @@ out:
 		free(st.rows[i].ar_reason);
 	free(st.rows);
 	free(st.sat_sans);
+	free(st.sat_sans_pcv);
 	if (st.has_last)
 		ge_ppp_solution_free(&st.last);
 	counter_free(&st.errors);

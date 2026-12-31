@@ -350,6 +350,77 @@ static void t_station(void)
     sj_free(r.o);
 }
 
+/* ---- Ce qui sert vraiment au calcul --------------------------------------------------------- */
+/* Ajoute `ajout` secondes à l'heure des époques à partir de l'époque `depuis`. */
+static void decaler_heures(size_t depuis, double ajout)
+{
+    size_t n, k = 0;
+    char *obs = st_read_small(ch("mesures.rnx"), 64U << 20, &n);
+    if (!obs) pj_echec("mesures");
+    for (char *p = strstr(obs, "\n> "); p; p = strstr(p + 1, "\n> "), k++) {
+        char *sec = p + 19; /* « > 2026 12 23 00 00 » puis les secondes en F11.7 */
+        char texte[12];
+        if (k < depuis) continue;
+        memcpy(texte, sec, 11);
+        texte[11] = '\0';
+        const int ecrit = snprintf(texte, sizeof texte, "%11.7f", strtod(texte, nullptr) + ajout);
+        if (ecrit != 11) pj_echec("heure");
+        memcpy(sec, texte, 11);
+    }
+    pj_ecrire(g_dir, "mesures.rnx", obs, n);
+    free(obs);
+}
+
+/* Retire les horloges Galileo à partir de l'heure `h`. */
+static void horloges_galileo_jusqu_a(int h)
+{
+    size_t n;
+    char *t = st_read_small(ch("horloges.essai"), 64U << 20, &n);
+    if (!t) pj_echec("horloges");
+    ge_ds d = {0};
+    for (const char *p = t, *f; p < t + n; p = f) {
+        const char *fin = memchr(p, '\n', (size_t)(t + n - p));
+        f = fin ? fin + 1 : t + n;
+        /* « AS E01  2026 12 23 HH … » */
+        if (f - p > 22 && !memcmp(p, "AS E", 4) && atoi(p + 19) >= h) continue;
+        ge_ds_catn(&d, p, (size_t)(f - p));
+    }
+    if (d.oom) pj_echec("mémoire");
+    pj_ecrire(g_dir, "horloges.essai", d.s, d.len);
+    ge_ds_free(&d);
+    free(t);
+}
+
+static void t_employe(void)
+{
+    st_calc_resultat r;
+    /* Une journée à 30 s donne un fichier de plus d'un Mio : la réserve faite pour un hub ne l'arrête pas. */
+    pj_fabriquer(g_dir, &(pj_options){.pas_s = 30}, &g_v);
+    VERIFIE(calcul(&r) == ST_VERDICT_OK);
+    sj_free(r.o);
+    /* « Sans radôme » s'écrit « NONE » ou rien : la même antenne. */
+    pj_fabriquer(g_dir, &(pj_options){.entete = "AUTRE123"}, &g_v);
+    demande("\"ESSAI900.00\",\"radome\":\"DOME\"", "\"AUTRE123\",\"radome\":\"NONE\"");
+    VERIFIE(calcul(&r) >= 0 && !raison(&r, "antenna_differs_from_file"));
+    sj_free(r.o);
+    /* La seconde partie de la journée datée une milliseconde plus tard : elle reste employée. */
+    pj_fabriquer(g_dir, &(pj_options){.pas_s = ACCEPTABLE}, &g_v);
+    decaler_heures(660, 0.001);
+    VERIFIE(calcul(&r) >= 0 && nombre(sj_get(r.o, "mesures_n"), "duree_calcul_h") > 23.9);
+    VERIFIE(!sj_get(sj_get(r.o, "mesures_n"), "epochs_off_time"));
+    sj_free(r.o);
+    /* Plus d'une demi-seconde : écartées, et dit ; la durée se juge sur ce qui sert au calcul. */
+    pj_fabriquer(g_dir, &(pj_options){.pas_s = ACCEPTABLE}, &g_v);
+    decaler_heures(660, 0.6);
+    VERIFIE(calcul(&r) == ST_VERDICT_REFUSE && raison(&r, "too_short") && sj_get(sj_get(r.o, "mesures_n"), "epochs_off_time"));
+    sj_free(r.o);
+    /* Galileo observé toute la journée, mais corrigé ses trois premières heures seulement : pas de second avis. */
+    pj_fabriquer(g_dir, &(pj_options){.pas_s = ACCEPTABLE}, &g_v);
+    horloges_galileo_jusqu_a(3);
+    VERIFIE(calcul(&r) >= 0 && raison(&r, "no_second_opinion"));
+    sj_free(r.o);
+}
+
 /* ---- Journées qui ne valent pas -------------------------------------------------------------- */
 static void t_journees(void)
 {
@@ -472,10 +543,13 @@ static void t_pannes(void)
 /* ---- Règle et repères ------------------------------------------------------------------------ */
 static void t_regle(void)
 {
-    /* Liste fermée : toutes les raisons de la règle, sauf celle que seul le hub peut rendre. */
+    /* Liste fermée : toutes les raisons de la règle, sauf les huit que seul le hub peut rendre. */
+    static const char *const HUB[] = {"older_version", "base_archived", "antenna_changed_since", "marker_height_changed",
+                                      "too_far_from_base", "antenna_moved_since", "antenna_height_changed", "far_from_base"};
+    for (size_t k = 0; k < sizeof HUB / sizeof *HUB; k++) VERIFIE(!st_calc_raison_regle(HUB[k]));
     size_t n = 0;
     for (int k = 0; k < MH_LEVE_N_RAISONS; k++) n += st_calc_raison_regle(mh_leve_raison_code((mh_leve_raison)k));
-    VERIFIE(n == MH_LEVE_N_RAISONS - 1 && !st_calc_raison_regle("older_version") && !st_calc_raison_regle("autre") && !st_calc_raison_regle(""));
+    VERIFIE(n == MH_LEVE_N_RAISONS - sizeof HUB / sizeof *HUB && !st_calc_raison_regle("autre") && !st_calc_raison_regle(""));
     static const struct {
         const char *ville;
         double lat, lon;
@@ -522,7 +596,8 @@ int main(int argc, char **argv)
     } else {
         t_normale(argv[1]);
         t_station();
-        t_journees();
+        t_employe();
+    t_journees();
         t_entete();
         t_pannes();
     }
