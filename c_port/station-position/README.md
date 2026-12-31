@@ -48,8 +48,8 @@ dans `docs/pride/protocole-surveillance.md` et pas encore choisis. Rien n'est en
 31/12/2026 : 6,0 Mo par jour (définitives, gzip), 29,2 Mo (rapides, non compressées), table d'antennes 7,8 Mo
 tous les 60 jours.
 
-Pas encore fait : la marque « base voisine » sur les fichiers enregistrés (une journée prise en secours n'est
-donc pas écartée d'elle-même), l'avis unique sur l'Accueil, la correction du mouvement des plaques.
+Les fichiers enregistrés pendant un secours portent la marque `user.rtkc.voisine` (station) : leur journée
+n'est pas retenue. Pas encore fait : l'avis unique sur l'Accueil, la correction du mouvement des plaques.
 
 ## Ce que fait la commande
 
