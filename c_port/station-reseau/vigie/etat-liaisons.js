@@ -398,6 +398,94 @@
     return E.card("list", t.echanges, "", '<details data-echanges' + (echOuvert ? " open" : "") + '><summary style="cursor:pointer;min-height:32px;font-size:14px">' + esc(t.echangesResume) + "</summary>" + corps + "</details>", "c12 tableau-liaisons");
   }
 
+  // Instantané volontaire, par type et par destination NTRIP. Aucun hôte,
+  // identifiant local, secret, nom de récepteur ou emplacement dans le relevé.
+  function trajets(chs, st, pg) {
+    var rtcm = pg.rtcm, chemins = [];
+    if (!rtcm || !rtcm.known || !Array.isArray(rtcm.outputs) || !Number.isSafeInteger(st.now_ms) || st.now_ms <= 0 || st.now_ms > 8640000000000000 - 5000) { return chemins; }
+    rtcm.outputs.forEach(function (s) {
+      if (!s || !Number.isInteger(s.index) || s.index < 0 || !Array.isArray(s.types) ||
+          typeof s.mountpoint !== "string" || !/^[A-Za-z0-9._-]{1,100}$/.test(s.mountpoint)) { return; }
+      var k = chs.findIndex(function (p) { return p.id === s.chain; }), p = chs[k];
+      var sortie = p && Array.isArray(p.outputs) && p.outputs[s.index];
+      if (!sortie || sortie.kind !== "ntrip" || (sortie.mountpoint || pointMontage(sortie)) !== s.mountpoint) { return; }
+      var e = E.entreeActive(p);
+      var types = s.types.filter(function (x) { return x && Number.isInteger(x.type) && x.type > 0 && x.type < 4096; });
+      if (types.length) { chemins.push({ rx: k + 1, index: s.index, mp: s.mountpoint, entree: e && e.last_frame_ms,
+        produits: p.types || {}, types: types, at: st.now_ms }); }
+    });
+    return chemins;
+  }
+
+  function releve(chemin, x) {
+    function date(v) { return Number.isSafeInteger(v) && v > 0 && v <= chemin.at + 5000 ? v : null; }
+    var produit = chemin.produits[x.type], ecrit = x.sent > 0 ? date(x.last_ms) : null;
+    var etat = ["excluded", "pending", "not_produced", "sent"].includes(x.state) ? x.state : "unavailable";
+    if (etat === "sent" && !ecrit) { etat = "unavailable"; }
+    return { format: "rtkc-path-1", mountpoint: chemin.mp, at_ms: chemin.at, type: x.type,
+      input_ms: date(chemin.entree), produced_ms: produit && produit.count > 0 ? date(produit.last_ms) : null,
+      written_ms: ecrit, state: etat, reason: ["drop", "keep", "pipeline", "osnma"].includes(x.reason) ? x.reason : null };
+  }
+
+  function comparer(chemins, lg, bouton) {
+    var fr = lg === "fr", volet = document.createElement("dialog");
+    volet.style.cssText = "width:min(92vw,540px);max-height:88vh;overflow:auto;background:var(--p);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px";
+    function ajouter(tag, texte) {
+      var e = document.createElement(tag);
+      e.textContent = texte || "";
+      volet.appendChild(e);
+      return e;
+    }
+    function choix(titre) {
+      var e = ajouter("label", titre), select = document.createElement("select");
+      select.style.cssText = "display:block;width:100%;margin:5px 0 12px;min-height:44px";
+      e.appendChild(select);
+      return select;
+    }
+    var titre = fr ? "Comparer avec le Hub" : "Compare with Hub";
+    volet.setAttribute("aria-label", titre);
+    ajouter("h2", titre);
+    ajouter("p", fr ? "Choisissez la sortie reliée à ce Hub. Copiez le relevé dans la fiche de la base, sous Chronologie. Il reste valable deux minutes." :
+      "Choose the output connected to this Hub. Copy the snapshot to Timeline on the base page. It is valid for two minutes.");
+    var sortie = choix("Destination"), type = choix(fr ? "Message RTCM" : "RTCM message");
+    chemins.forEach(function (c) {
+      sortie.add(new Option(c.mp + " · R" + c.rx + (fr ? " · sortie " : " · output ") + (c.index + 1)));
+    });
+    var resume = ajouter("p"), code = ajouter("textarea");
+    code.readOnly = true;
+    code.setAttribute("aria-label", fr ? "Relevé à copier" : "Snapshot to copy");
+    code.style.cssText = "display:block;box-sizing:border-box;width:100%;min-height:7em;margin-bottom:12px";
+    function afficher() {
+      var c = chemins[sortie.selectedIndex], r = releve(c, c.types[type.selectedIndex]);
+      function iso(ms) { return ms ? new Date(ms).toISOString() : "—"; }
+      resume.textContent = (fr ? "Produit · " : "Produced · ") + iso(r.produced_ms) +
+        (fr ? " / Écrit · " : " / Written · ") + iso(r.written_ms);
+      code.value = JSON.stringify(r);
+    }
+    function changer() {
+      type.replaceChildren();
+      var liste = chemins[sortie.selectedIndex].types;
+      liste.forEach(function (x) { type.add(new Option(String(x.type))); });
+      type.selectedIndex = Math.max(0, liste.findIndex(function (x) { return x.produced && x.sent > 0; }));
+      afficher();
+    }
+    sortie.onchange = changer;
+    type.onchange = afficher;
+    changer();
+    var selection = ajouter("button", fr ? "Sélectionner le relevé" : "Select snapshot");
+    var fermer = ajouter("button", fr ? "Fermer" : "Close");
+    [selection, fermer].forEach(function (b) { b.type = "button"; b.className = "btn ghost"; b.style.minHeight = "44px"; });
+    selection.onclick = function () { code.focus(); code.select(); };
+    fermer.onclick = function () { volet.close(); };
+    volet.onclose = function () {
+      volet.remove();
+      var retour = bouton.isConnected ? bouton : document.querySelector("main [data-trajet-hub]");
+      if (retour) { retour.focus(); }
+    };
+    document.body.appendChild(volet);
+    volet.showModal();
+  }
+
   function ajouts(lg, chs, info, st, pg) {
     var t = T[lg], now = E.nb(st.now_ms) || Date.now(), o = [];
     var lignes = [];
@@ -410,7 +498,9 @@
         lignes.push(E.kvl((k + 1) + " · " + (t.kinds[x.kind] || x.kind), txt));
       });
     });
-    if (lignes.length) { o.push(E.card("cast", t.detailSorties, "", lignes.join(""), "c6")); }
+    var comparaison = trajets(chs, st, pg).length ?
+      E.btn(lg === "fr" ? "Comparer avec le Hub" : "Compare with Hub", "hub", "ghost", null, ' data-trajet-hub aria-haspopup="dialog"') : "";
+    if (lignes.length) { o.push(E.card("cast", t.detailSorties, "", lignes.join("") + comparaison, "c6")); }
     var h = hubDe(st);
     if (h) {
       var rl = pg.relance && Array.isArray(pg.relance.links) ? pg.relance.links[0] : null;
@@ -650,6 +740,15 @@
 
   function brancher(main, d, o) {
     if (!main) { return; }
+    var ouvrir = main.querySelector("[data-trajet-hub]");
+    if (ouvrir) {
+      ouvrir.disabled = Boolean(o.muet && o.muet());
+      ouvrir.onclick = function () {
+        if (o.muet && o.muet()) { return; }
+        var chemins = trajets(E.chaines(d, o), d.status || {}, d.page || {});
+        if (chemins.length) { comparer(chemins, o.langue(), ouvrir); }
+      };
+    }
     var b = main.querySelector("[data-relancer]");
     if (b) {
       b.addEventListener("click", function () {
