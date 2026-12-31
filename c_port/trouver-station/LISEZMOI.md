@@ -9,7 +9,9 @@ local et pose un raccourci sur le bureau. Guide pour l'utilisateur :
 
 - **Recherche** : `GET` sur le port 8080, et sur un autre port si la personne l'écrit, aux adresses privées
   des cartes de l'ordinateur. Au plus 8 cartes, 1 022 adresses par carte (au-delà, les 256 voisines), 100
-  essais par seconde. VPN, conteneurs et machines virtuelles sont écartés d'après le nom de la carte.
+  essais par seconde. VPN, conteneurs et machines virtuelles sont reconnus au nom de la carte.
+  Un VPN n'est jamais essayé ; une carte virtuelle l'est si elle porte la passerelle par défaut (Windows,
+  Linux) ; les ponts et Hyper-V le sont aussi quand il ne reste aucune autre carte.
 - **Reconnaissance** : `/` doit répondre 302 vers `/vigie/accueil.html`, et cette page porter le titre
   « RTKC Station — ». Le nom vient de `/api/status` si la lecture est libre. **Changer l'un des deux côté
   Station rend les Stations introuvables** : `essai.py --station` échoue alors.

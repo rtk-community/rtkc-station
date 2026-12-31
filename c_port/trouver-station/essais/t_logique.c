@@ -21,10 +21,26 @@ int main(void)
     V(!ts_plage_de((ts_carte){IP(8, 8, 8, 8), 24}, &p) && !ts_plage_de((ts_carte){IP(100, 64, 0, 1), 24}, &p));
     V(!ts_plage_de((ts_carte){IP(169, 254, 1, 1), 16}, &p) && !ts_plage_de((ts_carte){IP(172, 32, 0, 1), 24}, &p));
     V(!ts_plage_de((ts_carte){IP(10, 0, 0, 1), 31}, &p) && !ts_plage_de((ts_carte){IP(10, 0, 0, 1), 0}, &p));
-    V(ts_carte_virtuelle("tun0") && ts_carte_virtuelle("docker0") && ts_carte_virtuelle("utun3"));
-    V(ts_carte_virtuelle("TAP-Windows Adapter V9") && ts_carte_virtuelle("Hyper-V Virtual Ethernet Adapter"));
-    V(!ts_carte_virtuelle("eth0") && !ts_carte_virtuelle("enp3s0") && !ts_carte_virtuelle("en0") && !ts_carte_virtuelle("wlan0"));
-    V(!ts_carte_virtuelle("Intel(R) Wi-Fi 6 AX201 160MHz") && !ts_carte_virtuelle("Realtek PCIe GbE Family Controller"));
+    V(ts_sorte_de("tun0") == TS_VPN && ts_sorte_de("utun3") == TS_VPN && ts_sorte_de("TAP-Windows Adapter V9") == TS_VPN);
+    V(ts_sorte_de("Fortinet Virtual Ethernet Adapter") == TS_VPN && ts_sorte_de("docker0") == TS_VIRTUELLE);
+    V(ts_sorte_de("Hyper-V Virtual Ethernet Adapter") == TS_REPLI && ts_sorte_de("Microsoft Hyper-V Network Adapter") == TS_REPLI);
+    V(ts_sorte_de("br-lan") == TS_REPLI && ts_sorte_de("bridge0") == TS_REPLI && ts_sorte_de("VMware Virtual Adapter") == TS_VIRTUELLE);
+    V(ts_sorte_de("eth0") == TS_NORMALE && ts_sorte_de("enp3s0") == TS_NORMALE && ts_sorte_de("en0") == TS_NORMALE);
+    V(ts_sorte_de("Intel(R) Wi-Fi 6 AX201 160MHz") == TS_NORMALE && ts_sorte_de("Realtek PCIe GbE Family Controller") == TS_NORMALE);
+
+    /* Quelles cartes essayer. */
+    ts_carte c[TS_CARTES_MAX];
+#define CARTE(net, s, g) {.carte = {IP(192, 168, net, 10), 24}, .sorte = (s), .passerelle = (g)}
+    ts_candidate a1[] = {CARTE(1, TS_NORMALE, false), CARTE(2, TS_REPLI, false), CARTE(3, TS_VIRTUELLE, false), CARTE(4, TS_VPN, true)};
+    V(ts_cartes_choisies(a1, 4, c) == 1 && c[0].ip == IP(192, 168, 1, 10)); /* ni repli, ni conteneur, ni VPN */
+    ts_candidate a2[] = {CARTE(1, TS_NORMALE, false), CARTE(2, TS_REPLI, true), CARTE(3, TS_VIRTUELLE, true)};
+    V(ts_cartes_choisies(a2, 3, c) == 3); /* la passerelle par défaut fait garder une carte virtuelle */
+    ts_candidate a3[] = {CARTE(3, TS_VIRTUELLE, false), CARTE(2, TS_REPLI, false), CARTE(4, TS_VPN, false)};
+    V(ts_cartes_choisies(a3, 3, c) == 1 && c[0].ip == IP(192, 168, 2, 10)); /* il ne reste rien : Hyper-V, ponts */
+    ts_candidate a4[] = {CARTE(4, TS_VPN, true), CARTE(3, TS_VIRTUELLE, false)};
+    V(ts_cartes_choisies(a4, 2, c) == 0);
+    ts_candidate a5[] = {{.carte = {IP(169, 254, 1, 1), 16}}, CARTE(2, TS_REPLI, false), CARTE(2, TS_REPLI, false)};
+    V(ts_cartes_choisies(a5, 3, c) == 1); /* la carte ordinaire inutilisable ne compte pas ; doublon écarté */
 
     uint16_t n = 0;
     V(port("8080", &n) && n == 8080 && port("65535", &n) && n == 65535);

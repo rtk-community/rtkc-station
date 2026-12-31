@@ -47,7 +47,18 @@ connaissez pas apparaît, ne lui donnez pas votre mot de passe.
 - La Station est-elle allumée depuis deux minutes ?
 - L'ordinateur est-il sur la même box, et pas sur un Wi‑Fi « invité » ?
 - Un VPN est-il en marche sur l'ordinateur ? Arrêtez-le le temps de la recherche.
+- Sur Mac, acceptez l'accès au réseau local, puis **Chercher à nouveau**.
 - Avez-vous changé le port 8080 ? Écrivez le vôtre dans la page, puis **Chercher à nouveau**.
+
+## Ce que le programme ne cherche pas
+
+- Les VPN, les conteneurs et les machines virtuelles sont ignorés, sauf une carte virtuelle qui porte la
+  passerelle par défaut de l'ordinateur (Windows et Linux). Les ponts et Hyper-V sont essayés s'il ne
+  reste aucune autre carte.
+- Seules les adresses privées sont essayées (10.x, 172.16 à 172.31, 192.168). Une adresse 169.254
+  (pas d'adresse reçue de la box), 100.64 ou publique ne l'est pas : la page dit alors qu'aucun réseau
+  local utilisable n'a été trouvé.
+- Au plus 16 Stations sont affichées.
 
 ## Le raccourci ne marche plus ?
 

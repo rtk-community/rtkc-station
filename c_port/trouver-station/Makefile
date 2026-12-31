@@ -4,6 +4,9 @@
 #   make essais     gcc-14 et clang-18, ASan/UBSan, essais dans des réseaux isolés (root : ip netns)
 #   make valgrind   mêmes essais sous valgrind         make fuzz   FUZZ_SECONDS par cible
 #   make livraison  Windows, macOS et Linux depuis une machine Linux ; ZIG=<zig 0.14.1> (livraison/zig.txt)
+ifeq ($(origin CC),default)
+CC := gcc-14
+endif
 B ?= build
 ZIG ?= zig
 VERSION ?= développement

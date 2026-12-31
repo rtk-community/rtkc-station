@@ -11,7 +11,12 @@ const ts_format ts_sys_format = TS_DESKTOP;
 bool ts_sys_debut(void) { return true; }
 int64_t ts_sys_ms(void) { return 0; }
 bool ts_sys_hasard(uint8_t *b, size_t n) { memset(b, 0, n); return true; }
-size_t ts_sys_cartes(ts_carte c[TS_CARTES_MAX]) { c[0] = (ts_carte){.ip = 0xC0A8010Au, .prefixe = 24}; return 1; }
+size_t ts_sys_cartes(ts_candidate v[TS_CANDIDATES_MAX], bool *autres)
+{
+    v[0] = (ts_candidate){.carte = {.ip = 0xC0A8010Au, .prefixe = 24}};
+    *autres = true;
+    return 1;
+}
 bool ts_sys_bureau(char *out, size_t cap) { return snprintf(out, cap, "/bureau") > 0; }
 long ts_sys_lire(const char *chemin, char *b, size_t cap) { (void)b, (void)cap; return strncmp(chemin, "/bureau/RTKC Station", 20) == 0 ? -1 : (abort(), 0); }
 bool ts_sys_ecrire(const char *chemin, const char *b, size_t n, bool remplacer)
