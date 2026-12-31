@@ -960,6 +960,7 @@ typedef struct {
     uint64_t prev_bytes;
     int64_t first, last, last_ok;
     size_t ticks, alive;
+    size_t cuts; /* nombre total, y compris les coupures dont le détail n'est pas gardé */
     int64_t gf[DISPO_GAPS], gs[DISPO_GAPS]; /* coupures : début (ms), durée (s) */
     size_t ng;
     int64_t down_s;
@@ -1157,6 +1158,7 @@ static void dispo_gap(dispo_acc *a, int64_t from, int64_t to)
 {
     int64_t s = (to - from) / 1000;
     a->down_s += s;
+    a->cuts++;
     if (a->ng < DISPO_GAPS) {
         a->gf[a->ng] = from;
         a->gs[a->ng] = s;
@@ -1185,7 +1187,7 @@ static void dispo_line(const dispo_acc *a, int64_t end, ge_ds *d)
         sj_set(o, "from_ms", sj_i64(a->first)) && sj_set(o, "to_ms", sj_i64(end)) &&
         sj_set(o, "expected", sj_i64(expected)) && sj_set(o, "alive", sj_u64(a->alive)) &&
         sj_set(o, "availability_pct", sj_f64(pct)) && sj_set(o, "down_s", sj_i64(a->down_s)) &&
-        sj_set(o, "cuts", sj_u64(a->ng)) && sj_set(o, "gaps", g))
+        sj_set(o, "cuts", sj_u64(a->cuts)) && sj_set(o, "gaps", g))
         line_of(d, a->day * 86400000LL, o);
     else if (!ok)
         sj_free(g);
@@ -2244,7 +2246,7 @@ sj *st_vigie_dispo(const st_vigie *v, uint64_t days, int64_t now_ms)
                 break;
             }
         }
-        ok = g && dday_add(&dv, &n, a->chain, dd, a->first, a->last, (int64_t)a->alive, a->down_s, a->ng, g);
+        ok = g && dday_add(&dv, &n, a->chain, dd, a->first, a->last, (int64_t)a->alive, a->down_s, a->cuts, g);
         sj_free(g);
     }
     sj_free(lines);
