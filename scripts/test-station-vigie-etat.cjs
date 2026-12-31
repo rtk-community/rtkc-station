@@ -492,6 +492,8 @@ function rover(port, mp) {
         await lf.locator('main h1').waitFor();
         await pl.waitForFunction(() => /En retard/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
         const ligne = (await lf.locator('main section.p.c7 tbody tr').allInnerTexts()).find((t) => t.includes('En retard')) || '';
+        const chemin = (bloc) => bloc.locator('main section').filter({ has: pl.locator('.chemin-liaisons') }).innerText();
+        ok((await chemin(lf)).includes('En retard') && (await chemin(lf)).includes('à vérifier'), 'le résumé signale la sortie en retard');
         ok(ligne.includes('7,4 s') && !ligne.includes('Diffuse'), 'liaisons (retard) : « En retard », âge des données en attente (' + ligne.replace(/\s+/g, ' ') + ')');
         const tout = await lf.locator('main').innerText();
         ok(tout.includes('Données en attente depuis 7,4 s (au plus 10 s)') && tout.includes('trames écartées car trop vieilles : 3') &&
@@ -505,11 +507,14 @@ function rover(port, mp) {
           const age = await ageLigne();
           ok(age.includes(ms === 3200 ? '3,2 s' : '11,5 s'), 'sortie bloquée, le temps depuis la dernière écriture augmente');
         }
-        // Sans retard (`late` faux) : rien ne change, « Diffuse ».
+        // Sans retard, le caster local reste en écoute.
         fresh.late = false;
         await pl.reload();
         await lf.locator('main h1').waitFor();
-        await pl.waitForFunction(() => /Diffuse/.test(document.querySelector('[data-lang="fr"] main section.p.c7').innerText), null, { timeout: 20000 });
+        const reprise = lf.locator('main section.p.c7 tbody tr').nth(rang);
+        await reprise.getByText('En écoute', { exact: true }).waitFor({ timeout: 20000 });
+        ok((await reprise.innerText()).includes(m[2]), 'reprise sur le point de montage testé');
+        ok(!(await chemin(lf)).includes('En retard'), 'le résumé suit la reprise');
         ok(!(await lf.locator('main section.p.c7').innerText()).includes('En retard'), 'liaisons (retard) : plus en retard, plus dit');
         // Anglais (choix gardé par le navigateur : remis en français ensuite, comme anglaisTelephone).
         fresh.late = true;
@@ -519,6 +524,7 @@ function rover(port, mp) {
         await lf.locator('[data-act=en]').first().click();
         const le = pl.locator('[data-lang="en"]');
         await pl.waitForFunction(() => /\bLate\b/.test((document.querySelector('[data-lang="en"] main section.p.c7') || {}).innerText || ''), null, { timeout: 20000 });
+        ok((await chemin(le)).includes('Late') && (await chemin(le)).includes('to check'), 'summary flags the late output');
         ok((await le.locator('main section.p.c7').innerText()).includes('11.5 s'), 'last local write, blocked output');
         ok((await le.locator('main').innerText()).includes('Data waiting for 7.4 s (at most 10 s)'), 'liaisons (retard) : anglais, « Late » et détail');
         if (!(await le.locator('[data-act=fr]').first().isVisible())) await le.locator('[data-act=menu]').first().click();
