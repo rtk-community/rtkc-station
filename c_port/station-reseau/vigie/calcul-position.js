@@ -83,7 +83,7 @@ var VigieCalcul = (function () {
       veilleManque: {
         antenne_absente: "En attente : aucune antenne étalonnée n'est déclarée.",
         enregistrement_absent: "En attente : il faut un enregistrement quotidien à 30 s.",
-        enregistrement_arrete: "En attente : l'enregistrement quotidien à 30 s est arrêté.",
+        enregistrement_arrete: "En attente : l'enregistrement quotidien des mesures est arrêté.",
         chaine_externe: "Ce récepteur reçoit les mesures d'une autre base : il n'est pas surveillé.",
         unite_ancienne: "En attente : relancez l'installateur une fois."
       },
@@ -173,7 +173,7 @@ var VigieCalcul = (function () {
       veilleManque: {
         antenne_absente: "Waiting: no calibrated antenna is declared.",
         enregistrement_absent: "Waiting: a daily 30 s recording is needed.",
-        enregistrement_arrete: "Waiting: the daily 30 s recording is stopped.",
+        enregistrement_arrete: "Waiting: the daily recording of measurements is stopped.",
         chaine_externe: "This receiver gets another base's measurements: it is not monitored.",
         unite_ancienne: "Waiting: run the installer once again."
       },

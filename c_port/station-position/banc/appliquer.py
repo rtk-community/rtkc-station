@@ -7,6 +7,7 @@ La Station « ferme » est celle qu'on publie (résultat à lire seulement) ; la
 avec ST_LEVE_NIVEAU=2, comme après une épreuve réussie.
 
 Usage : python3 -I station-position/banc/appliquer.py <rtkc-station fermée> <rtkc-station ouverte>"""
+import gzip
 import json
 import os
 import socket
@@ -82,7 +83,7 @@ class Hub(http.server.BaseHTTPRequestHandler):
 
 
 class Station:
-    def __init__(self, prog, racine, nom, sortie_nulle=False, hauteur=2.043, avant="", hub=None):
+    def __init__(self, prog, racine, nom, sortie_nulle=False, hauteur=2.043, avant="", hub=None, pas=None):
         self.prog, self.d = os.path.abspath(prog), os.path.join(racine, nom)
         os.makedirs(os.path.join(self.d, "position"), mode=0o700)
         self.port = port()
@@ -94,6 +95,9 @@ class Station:
             f'[pipeline.station]\nstation_id = 7\nantenna = "{ANTENNE}     NONE"\nantenna_height_m = {hauteur}\n{avant}'
             f'[[pipeline.input]]\nkind = "tcp"\naddress = "127.0.0.1:{port()}"\n'
             f'[[pipeline.output]]\nkind = "file"\ndir = "archives"\n{nul}')
+        if pas:  # enregistrement quotidien à ce pas, et aucun à 30 s
+            with open(self.toml, "a") as f:
+                f.write(f'\n[[pipeline.output]]\nkind = "rinex"\ndir = "rinex"\nperiod = "daily"\ninterval_s = {pas}\n')
         if hub:
             with open(os.path.join(self.d, "jeton"), "w") as f:
                 f.write("st1.essai.essai\n")
@@ -157,6 +161,40 @@ class Station:
 
     def reglages(self):
         return open(self.toml).read()
+
+
+def a_une_seconde(prog, r):
+    """Une Station qui n'enregistre qu'à 1 s n'est pas dite en attente, et sa veille est mise de côté à 30 s."""
+    while time.gmtime().tm_hour == 0 and time.gmtime().tm_min < 11:  # la veille est prise dix minutes après minuit
+        time.sleep(5)
+    s = Station(prog, r, "seconde", pas=1.0)
+    d = os.path.join(s.d, "position/surveillance")
+    os.makedirs(d, mode=0o700)
+    with open(os.path.join(d, "veille.json"), "w") as f:
+        json.dump({"format": 1, "allumee": True, "rapide": False}, f)
+    hier = time.gmtime(time.time() - 86400)
+    jour = time.strftime("%Y%m%d", hier)
+    source = os.path.join(s.d, "rinex", jour)
+    os.makedirs(source)
+    nom = f"ESSA00XXX_R_{hier.tm_year}{hier.tm_yday:03d}0000_01D"
+    etiq = lambda v, e: f"{v:<60}{e}\n"
+    with open(os.path.join(source, nom + "_01S_MO.rnx"), "w") as f:
+        f.write(etiq(f"{3.04:9.2f}{'':11}{'OBSERVATION DATA':<20}M", "RINEX VERSION / TYPE")
+                + etiq("G    1 C1C", "SYS / # / OBS TYPES") + etiq(f"{1:10.3f}", "INTERVAL") + etiq("", "END OF HEADER"))
+        for t in range(120):
+            f.write(time.strftime("> %Y %m %d", hier) + f" 00 {t // 60:02d}{t % 60:11.7f}  0  1\nG01{2.1e7 + t:14.3f} 7\n")
+    with open(os.path.join(source, nom + "_MN.rnx"), "w") as f:
+        f.write("essai\n")
+    s.lancer()
+    extrait = os.path.join(d, "extraits", jour, nom + "_30S_MO.rnx.gz")
+    for _ in range(1800):
+        if os.path.exists(extrait):
+            break
+        time.sleep(0.1)
+    v = s.http("GET", "/api/position/calcul")[1].get("surveillance") or {}
+    verifie(v.get("allumee") is True and v.get("manque") is None and v.get("extraits") == 1, f"à 1 s : {v}")
+    verifie(os.path.exists(extrait) and sum(l.startswith(">") for l in gzip.open(extrait, "rt")) == 4, "journée à 1 s mise de côté à 30 s")
+    s.eteindre()
 
 
 def main():
@@ -262,9 +300,11 @@ def main():
                 f"Station publiée : rien n'est envoyé : {Hub.recus}")
         s.eteindre()
         h.shutdown()
+
+        a_une_seconde(ferme, r)
     if echecs:
         sys.exit(f"appliquer : {len(echecs)} échec(s)")
-    print("appliquer : 11 Stations, 0 échec")
+    print("appliquer : 12 Stations, 0 échec")
 
 
 if __name__ == "__main__":

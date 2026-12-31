@@ -84,7 +84,7 @@ def calculer(station, d):
 
 
 def meme_resultat(station, leve, d):
-    """Une journée simulée à 30 s ; entre ses époques, d'autres mesures (faussées) toutes les 5 s. L'extrait doit
+    """Une journée simulée à 30 s ; entre ses époques, d'autres mesures (faussées) toutes les secondes. L'extrait doit
     redonner la journée à 30 s, ligne pour ligne, et la même position au bit près."""
     j = os.path.join(d, "trente")
     os.mkdir(j)
@@ -102,14 +102,14 @@ def meme_resultat(station, leve, d):
             sec = int(float(lignes[0][18:29]))
             # Les époques intermédiaires qui précèdent celle-ci.
             avant = h * 3600 + mi * 60 + sec
-            for t in range(max(avant - 25, 0), avant, 5):
+            for t in range(max(avant - 29, 0), avant):
                 f.write(f"{lignes[0][:13]}{t // 3600:02d} {t // 60 % 60:02d}{t % 60:11.7f}{lignes[0][29:]}\n")
                 f.write("".join(x[:3] + f"{float(x[3:17] or 0) + 1234.5:14.3f}" + x[17:] + "\n" for x in lignes[1:] if x))
             f.write(bloc if bloc.endswith("\n") else bloc + "\n")
     extrait = os.path.join(j, "extrait.rnx.gz")
     premier = calculer(station, j)
-    verifie(extraire(station, fin, extrait) == 0, "extraction de la journée à 5 s")
-    print(f"journée à 5 s : {os.path.getsize(fin) / 1e6:.0f} Mo ; extrait à 30 s compressé : {os.path.getsize(extrait) / 1e6:.1f} Mo")
+    verifie(extraire(station, fin, extrait) == 0, "extraction de la journée à 1 s")
+    print(f"journée à 1 s : {os.path.getsize(fin) / 1e6:.0f} Mo ; extrait à 30 s compressé : {os.path.getsize(extrait) / 1e6:.1f} Mo")
     rendu = gzip.open(extrait, "rt").read().split("END OF HEADER\n")[1]
     verifie([x.rstrip() for x in rendu.split("\n") if x] == [x.rstrip() for x in corps.split("\n") if x],
             "l'extrait redonne la journée à 30 s, ligne pour ligne")
