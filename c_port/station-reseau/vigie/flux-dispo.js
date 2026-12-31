@@ -20,7 +20,7 @@
       titre: "Disponibilité", intro: function (n) { return n > 1 ? "Part du temps où chaque récepteur a diffusé, jour par jour, sur 30 jours." : "Part du temps où le récepteur a diffusé, jour par jour, sur 30 jours."; },
       dispo30: "Disponibilité sur 30 jours", objectif: "objectif 99,5 %", depuis: function (j) { return " · mesurée depuis le " + j; }, coupures: "Coupures", totale: function (d) { return "durée totale " + d; },
       longue: "Plus longue coupure", aucune: "aucune", aucuneX: "aucune coupure de plus de 30 s",
-      cal: "30 derniers jours", calMeta: "une case par jour", sans: "aucune mesure ce jour",
+      cal: "30 derniers jours", calMeta: "une case par jour UTC", terminees: "Coupures terminées", parJour: "Détail par jour", sans: "aucune mesure ce jour",
       leg: ["99,5 % et plus", "de 97 à 99,5 %", "moins de 97 %"],
       calVide: "Les cases se remplissent jour après jour, à partir des premières minutes de mesures.",
       liste: "Coupures", listeMeta: "30 jours", debut: "Début", duree: "Durée", rx: "Récepteur", cause: "Cause", tous: "Tous",
@@ -36,7 +36,7 @@
       titre: "Availability", intro: function (n) { return n > 1 ? "Share of time each receiver broadcast, day by day, over 30 days." : "Share of time the receiver broadcast, day by day, over 30 days."; },
       dispo30: "30-day availability", objectif: "target 99.5 %", depuis: function (j) { return " · measured since " + j; }, coupures: "Outages", totale: function (d) { return "total duration " + d; },
       longue: "Longest outage", aucune: "none", aucuneX: "no outage over 30 s",
-      cal: "Last 30 days", calMeta: "one cell per day", sans: "no measurement that day",
+      cal: "Last 30 days", calMeta: "one cell per UTC day", terminees: "Completed outages", parJour: "Daily details", sans: "no measurement that day",
       leg: ["99.5 % and above", "97 to 99.5 %", "below 97 %"],
       calVide: "The boxes fill in day after day, from the first minutes of measurements.",
       liste: "Outages", listeMeta: "30 days", debut: "Start", duree: "Duration", rx: "Receiver", cause: "Cause", tous: "All",
@@ -55,15 +55,20 @@
       .then(function (r) { return { dispo: r[0], coup: r[1], rep: r[2] }; });
   }
 
-  function jourCourt(lg, ms) { var d = new Date(ms); return lg === "en" ? d.getDate() + " " + MOIS.en[d.getMonth()] : d.getDate() + " " + MOIS.fr[d.getMonth()]; }
+  // L'API regroupe les mesures par jour UTC. Les instants des coupures restent en heure locale.
+  function jourCourt(lg, ms, utc) {
+    var d = new Date(ms);
+    return (utc ? d.getUTCDate() : d.getDate()) + " " + MOIS[lg][utc ? d.getUTCMonth() : d.getMonth()];
+  }
   function deux(n) { return String(n).padStart(2, "0"); }
   function quand(lg, ms) { var d = new Date(ms); return jourCourt(lg, ms) + " " + deux(d.getHours()) + ":" + deux(d.getMinutes()); }
   // Durées : « 6 min », « 2 h 04 », « 45 s ».
   function duree(s) {
     s = Math.max(0, Math.round(s));
     if (s < 60) { return s + " s"; }
-    if (s < 3600) { return Math.round(s / 60) + " min"; }
-    return Math.floor(s / 3600) + " h " + deux(Math.round(s % 3600 / 60));
+    var minutes = Math.round(s / 60);
+    if (minutes < 60) { return minutes + " min"; }
+    return Math.floor(minutes / 60) + " h " + deux(minutes % 60);
   }
 
   // Coupures regroupées : une même coupure (même cause, débuts à moins d'une minute) sur tous les
@@ -102,7 +107,7 @@
     rs.forEach(function (r) { var x = ds[r.id]; if (x && nb(x.availability_pct) !== null) { v.push(x.availability_pct); } });
     var premier = null;
     rs.forEach(function (r) { var x = ds[r.id], j = x && Array.isArray(x.days) && x.days.length ? x.days[0].day : null; if (j && (!premier || j < premier)) { premier = j; } });
-    var depuis = premier && Date.parse(premier + "T00:00:00Z") > Date.now() - (JOURS - 1) * 86400000 ? t.depuis(jourCourt(lg, Date.parse(premier + "T00:00:00Z"))) : "";
+    var depuis = premier && Date.parse(premier + "T00:00:00Z") > Date.now() - (JOURS - 1) * 86400000 ? t.depuis(jourCourt(lg, Date.parse(premier + "T00:00:00Z"), true)) : "";
     var moy = v.length ? v.reduce(function (a, b) { return a + b; }, 0) / v.length : null;
     var total = lignes.reduce(function (s, l) { return s + l.s; }, 0), lg1 = null;
     lignes.forEach(function (l) { if (!lg1 || l.s > lg1.s) { lg1 = l; } });
@@ -123,25 +128,36 @@
     var aujourdhui = Math.floor(Date.now() / 86400000), jours = [];
     for (var i = JOURS - 1; i >= 0; i--) { jours.push((aujourdhui - i) * 86400000); }
     var cle = function (ms) { return new Date(ms).toISOString().slice(0, 10); };
+    var details = [];
     var grille = rs.map(function (r) {
-      var parJour = {};
+      var parJour = {}, lignes = [];
       ((par[r.id] && par[r.id].days) || []).forEach(function (x) { parJour[x.day] = x; });
       var cases = jours.map(function (ms) {
-        var x = parJour[cle(ms)], v = x ? nb(x.availability_pct) : null;
-        if (v === null) { return '<div class="" title="' + esc(t.sans) + '" style="height:30px;border-radius:4px;background:var(--line);opacity:1"></div>'; }
-        var c = v >= 99.5 ? ["", "var(--ok)", 0.6] : v >= 97 ? ["hw", "var(--warn)", 1] : ["he", "var(--err)", 1];
-        return '<div class="' + c[0] + '" title="' + esc(Vigie.nombre(v, lg, 2) + " %") + '" style="height:30px;border-radius:4px;background:' + c[1] + ";opacity:" + c[2] + '"></div>';
+        var date = cle(ms), x = parJour[date], v = x ? nb(x.availability_pct) : null;
+        var info = date + " UTC · " + (v === null ? t.sans : Vigie.nombre(v, lg, 2) + " %");
+        if (v !== null && nb(x.cuts) !== null) {
+          // La Station garde au plus 100 coupures par segment, mais cumule toute la durée.
+          info += " · " + (ms === aujourdhui * 86400000 ? t.terminees : t.coupures) +
+            (x.cuts >= 100 ? " ≥ " : " ") + Vigie.nombre(x.cuts, lg);
+        }
+        if (v !== null && nb(x.down_s) !== null) { info += " · " + duree(x.down_s); }
+        lignes.push("<li>" + esc(info) + "</li>");
+        var c = v === null ? ["", "var(--line)", 1] : v >= 99.5 ? ["", "var(--ok)", 0.6] : v >= 97 ? ["hw", "var(--warn)", 1] : ["he", "var(--err)", 1];
+        return '<div class="' + c[0] + '" role="img" aria-label="' + esc(info) + '" title="' + esc(info) +
+          '" style="height:30px;border-radius:4px;background:' + c[1] + ";opacity:" + c[2] + '"></div>';
       }).join("");
+      details.push('<details><summary style="cursor:pointer;padding:12px 0">' + esc(t.parJour + " · " + F.T[lg].rx(r.k, r.nom)) +
+        "</summary><ul>" + lignes.reverse().join("") + "</ul></details>");
       return '<div style="display:flex;align-items:center;gap:10px"><span style="flex:0 0 120px;font-size:13.5px;color:var(--ink2)">' + esc(F.T[lg].rx(r.k, r.nom)) +
         '</span><div style="flex:1;display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px;min-width:420px">' + cases + "</div></div>";
     }).join("");
     var axe = '<div style="display:flex;gap:10px"><span style="flex:0 0 120px"></span><div style="flex:1;display:flex;justify-content:space-between;font-family:' + F.MONO +
-      ';font-size:11px;color:var(--mut);min-width:420px">' + [0, 8, 16, 24, 29].map(function (i) { return "<span>" + esc(jourCourt(lg, jours[i])) + "</span>"; }).join("") + "</div></div>";
+      ';font-size:11px;color:var(--mut);min-width:420px">' + [0, 8, 16, 24, 29].map(function (i) { return "<span>" + esc(jourCourt(lg, jours[i], true)) + "</span>"; }).join("") + "</div></div>";
     var leg = '<div style="display:flex;gap:8px 18px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2);margin-top:12px">' +
       '<span style="display:inline-flex;gap:6px;align-items:center"><span aria-hidden="true" style="width:12px;height:12px;border-radius:3px;background:var(--ok);opacity:.6"></span>' + esc(t.leg[0]) + "</span>" +
       '<span style="display:inline-flex;gap:6px;align-items:center"><span aria-hidden="true" class="hw" style="width:12px;height:12px;border-radius:3px;background:var(--warn)"></span>' + esc(t.leg[1]) + "</span>" +
       '<span style="display:inline-flex;gap:6px;align-items:center"><span aria-hidden="true" class="he" style="width:12px;height:12px;border-radius:3px;background:var(--err)"></span>' + esc(t.leg[2]) + "</span></div>";
-    return head('<div style="overflow-x:auto;display:flex;flex-direction:column;gap:8px">' + grille + axe + "</div>" + leg);
+    return head('<div style="overflow-x:auto;display:flex;flex-direction:column;gap:8px">' + grille + axe + "</div>" + leg + details.join(""));
   }
 
   // Au moins un jour enregistré pour les récepteurs montrés, et quelque chose de mesuré : un récepteur qui
