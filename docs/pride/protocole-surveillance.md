@@ -32,6 +32,13 @@ prévu des plaques est retiré (voir ci-dessous). Référence : médiane des 14 
 valides. Alerte : la médiane des **D** derniers jours valides s'écarte de la référence de plus de **P** à
 plat ou **H** en hauteur.
 
+**Position diffusée** : la position du jour est aussi comparée à celle que la base diffuse, portée dans le
+même repère et à la même date (hors d'Europe, en ITRF2020, le déplacement de la plaque depuis la date de
+cette position est retiré : ce n'est pas un mouvement de la base ; en Europe, ETRF2000 le retire). Même
+règle de D jours, avec ses propres seuils, essayés en mm (plat, hauteur) : (15, 30), (20, 40), (30, 60),
+(50, 100). Sur le réglage, la position diffusée est la médiane des 14 premiers jours ; l'écart absolu entre
+une position déclarée et la vérité n'est pas jugé par cette épreuve.
+
 **Mouvement des plaques** : comme le fera une vraie Station, qui n'a pas de vitesse publiée pour son point.
 La vitesse vient du modèle de plaque ITRF2020 (Altamimi et al., 2023), la plaque étant choisie à partir de la
 seule position. La vitesse publiée par l'IGS n'est qu'un témoin : on écrit l'écart entre les deux, elle ne
@@ -70,8 +77,8 @@ positions déclarées.
 
 Peu de groupes publics de l'IGS conviennent. WTZR et ONSA servent aussi au protocole du seuil, à d'autres
 jours. Les bases à quelques mètres les unes des autres partagent le même ciel : leur accord est plus facile
-que celui de deux bases à 50 km. La classe de 30 à 100 km n'a qu'une paire (ONSA et SPT0) : elle ne pourra
-pas être déclarée prouvée.
+que celui de deux bases à 50 km. La classe de 30 à 100 km n'a qu'une paire (ONSA et SPT0) : elle est **non
+prouvée**, et le hub n'y désigne aucune base.
 
 Deux classes de distance : jusqu'à 30 km, et de 30 à 100 km. Seuils essayés (plat, hauteur) en mm :
 (10, 20), (15, 30), (20, 40), (30, 60) ; jours de suite au-delà : 1, 2, 3. Une base n'est désignée que si
@@ -84,6 +91,14 @@ hauteur. Choix sur le réglage : aucune fausse désignation d'abord, puis la dé
 
 Si la méthode de mesure entre bases du hub diffère de ce qui précède au moment de l'épreuve, elle est
 écrite ici **avant** toute mesure, dans un commit à part ; après, seulement dans le rapport.
+
+## Forme des valeurs
+
+Après le réglage et avant l'épreuve, les valeurs retenues sont commitées dans
+`docs/pride/seuils-surveillance.json` : `{"version":1,"eprouve":false,"jours":D,"relatif_mm":[plat,haut],
+"diffusee_mm":[plat,haut],"voisines":{"jusqu_a_km":30,"mm":[plat,haut],"jours":N,"voisines_min":2}}`.
+`eprouve` passe à vrai seulement si l'épreuve est réussie. La Station envoie sa mesure du jour ; le hub ne
+montre qu'**une** alerte pour un même mouvement, qu'elle vienne de la Station ou des voisines.
 
 ## Portée
 
