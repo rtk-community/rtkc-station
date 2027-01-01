@@ -83,7 +83,7 @@ pub struct ReglagesBases {
 }
 
 impl Default for ReglagesBases {
-    /// Décision du propriétaire (18/11) : trois liaisons d'accord, saut de plus de 10 cm,
+    /// Trois liaisons d'accord, saut de plus de 10 cm,
     /// confirmé 2,5 min, réintégration après 30 min de calme ; nouvelle position proposée après
     /// une heure. Mesuré à 30 s (dix jours) et à 1 Hz (deux heures) : à 1 Hz, la marche
     /// confirmée est jugée à 6 cm (bruit : 4 cm au plus ; un retour de 12 cm lu 9 cm).

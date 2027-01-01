@@ -35,7 +35,7 @@ PORTS_RENDUS = set()
 def port_libre():
     """Port libre sur 127.0.0.1, jamais rendu deux fois dans un même banc : le noyau peut redonner
     un port qu'il vient de rendre, et deux ports égaux font refuser la configuration d'une station
-    (« port pris deux fois ») ou rendent vivant un port censé être mort (10/12/2026)."""
+    (« port pris deux fois ») ou rendent vivant un port censé être mort."""
     while True:
         s = socket.socket()
         s.bind(('127.0.0.1', 0))

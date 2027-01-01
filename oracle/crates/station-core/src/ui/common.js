@@ -71,7 +71,7 @@
     for (var c = n.firstChild; c; c = c.nextSibling) translateNode(c);
   }
   /* ---------- Connexion : un mot de passe, donné une fois, jusqu'à « Se déconnecter » ---------- */
-  // Décision du propriétaire (11/11/2026, choix A) : plus de code d'action ni de code TOTP par geste.
+  // Plus de code d'action ni de code TOTP par geste.
   // Une opération refusée faute de connexion (401 login_required / login_setup_required) ouvre la
   // fenêtre de connexion (ou de création du mot de passe à la première visite), puis est renvoyée
   // d'elle-même : les pages n'ont rien à faire.

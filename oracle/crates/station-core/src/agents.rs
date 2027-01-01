@@ -1,6 +1,4 @@
-//! Agents de la station (6/11 ; demande du propriétaire : « IA interne avec plusieurs agents pour
-//! le contrôle et le suivi sans avoir recours à une IA externe payante, en corrélation avec le
-//! hub »).
+//! Agents de la station.
 //!
 //! Six agents travaillent sur la station même, toutes les 30 s, sans réseau ni modèle externe :
 //!
@@ -727,7 +725,7 @@ impl Engine {
             }
             // Récepteur débranché : en attente, pas une panne. Au-delà de 6 h, une simple
             // information : la chaîne est peut-être restée sur un récepteur qui n'est plus là
-            // (chaîne « fantôme » du poste d’essai, 7/11).
+            // (chaîne « fantôme »).
             if c.input_state.as_deref() == Some("absent") {
                 self.first_bad
                     .retain(|k, _| !k.starts_with(&format!("{}|", c.id)));

@@ -2,7 +2,7 @@
 # Logiciels d'autres projets
 
 Tous les programmes extérieurs que la Station emploie ont leur place ici : **un sous-dossier par
-logiciel, jamais leurs sources** (décision du propriétaire). Le dépôt garde seulement nos fichiers : la
+logiciel, jamais leurs sources**. Le dépôt garde seulement nos fichiers : la
 version, les empreintes, la recette, la licence. Le hub suit la même règle.
 
 ## Où est quoi

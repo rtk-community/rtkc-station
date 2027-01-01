@@ -14,7 +14,7 @@
 #include "station/st_uiauth.h"
 #include "../../station/src/st_util.h"
 
-/* En-tête Server du caster local : nouveau nom dans le programme unique (décision du 17/12/2026). */
+/* En-tête Server du caster local : nouveau nom dans le programme unique. */
 #define AGENT st_prov_texte("RTK Community-Station/" ST_VERSION, "RTKC-Station/" ST_VERSION)
 
 void st_lc_request_free(st_lc_request *r)
@@ -126,7 +126,7 @@ static void describe(ge_ds *d, const st_lc_settings *s, const st_table *table, u
         st_table_describe(d, s, table, now);
         return;
     }
-    /* Réseau et générateur : nouveau nom dans le programme unique (décision du 17/12/2026). */
+    /* Réseau et générateur : nouveau nom dans le programme unique. */
     st_ds_printf(d, ";RTCM 3.3;;2;GNSS;%s;FRA;", st_prov_texte("RTK Community", "RTKC"));
     ge_ds_fixed(d, lat, 0, 1);
     ge_ds_ch(d, ';');

@@ -1457,7 +1457,7 @@ static void c_vigie_acces(void)
     free(d);
 }
 
-/* Chaque réglage n'efface que ses propres données (décision du propriétaire du 13/12/2026). */
+/* Chaque réglage n'efface que ses propres données. */
 static void c_vigie_effacements_separes(void)
 {
     char *d = tmpdir();

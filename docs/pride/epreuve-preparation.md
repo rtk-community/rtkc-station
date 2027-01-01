@@ -1,8 +1,7 @@
 # Épreuve du seuil PRIDE : ce qui est fixé d'avance
 
-Écrit et commité le 01/01/2027 UTC, **avant tout téléchargement d'un fichier de l'épreuve**. Autorisée
-par la session principale, **une seule fois**. Les critères du protocole et le
-seuil gelé (10 mm à plat, 20 mm en hauteur) ne changent pas.
+Écrit et commité le 01/01/2027 UTC, **avant tout téléchargement d'un fichier de l'épreuve**, qui est jouée
+**une seule fois**. Les critères du protocole et le seuil gelé (10 mm à plat, 20 mm en hauteur) ne changent pas.
 
 ## Ce qui est mesuré
 

@@ -1,6 +1,5 @@
 /*
- * Charte commune du hub et de la Station (décision du propriétaire, 11/11/2026 :
- * « le hub est mieux, aligne Station dessus »). Une seule source, lue à la compilation par les
+ * Charte commune du hub et de la Station. Une seule source, lue à la compilation par les
  * deux programmes (include_str!) et servie à /charte.css (hub) et /ui/charte.css (Station).
  *
  * 1. Jetons du hub, recopiés tels quels de crates/hub/static/index.html (couleurs des thèmes clair
@@ -114,7 +113,7 @@ h1, h2 { font-family: var(--font-titres); }
 .vide { display: flex; align-items: center; gap: 10px; padding: 14px; color: var(--ink-2); }
 .vide svg { flex: none; width: 28px; height: 28px; color: var(--accent); opacity: .85; }
 
-/* Règle commune (propriétaire, 11/11) : aucun bouton destructeur en rouge au repos. « Refuser »,
+/* Règle commune : aucun bouton destructeur en rouge au repos. « Refuser »,
  * « Supprimer », « Révoquer », « Archiver »… sont des boutons secondaires neutres ; le rouge
  * n'apparaît que dans la confirmation (fenêtre du hub, formulaire de confirmation de la
  * Station), qui dit ce qui s'arrête. */

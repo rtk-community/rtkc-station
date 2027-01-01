@@ -14,8 +14,7 @@ faux_recepteur.c, flux RTCM simulé) et une sortie « caster local » par récep
 2. GET /api/vigie (max_receivers, installed_ms, plus de champ « mode ») et GET /api/vigie/24h ; POST
    /api/outputs/reconnect (bouton « Relancer la liaison »).
 3. La page Accueil dans Chromium (scripts/test-station-vigie-accueil.cjs), politique de sécurité en
-   mode bloquant, deux récepteurs (une seule Station, toutes les fonctions pour tous, décision du
-   16/12/2026) ; la coquille commune (scripts/test-station-vigie-coquille.cjs : pastilles d'alerte, connexion),
+   mode bloquant, deux récepteurs (une seule Station, toutes les fonctions pour tous) ; la coquille commune (scripts/test-station-vigie-coquille.cjs : pastilles d'alerte, connexion),
    aussi sur une Station à lecture protégée ; le rendu partiel (scripts/test-station-vigie-rendu-partiel.cjs :
    relectures sans redessin complet, défilement et focus gardés, onglet caché sans relecture).
 4. Avec --maquettes DOSSIER (docs/maquettes/station-accueil/vigie/ de la branche
@@ -259,7 +258,7 @@ def compression(st):
 
 
 def ancien_nom_du_hub(binaire):
-    """Une Station existante garde tout (décision du 17/12/2026, « tout renommer, anciens noms acceptés ») :
+    """Une Station existante garde tout (« tout renommer, anciens noms acceptés ») :
     station.toml écrit avant le renommage, sortie du hub nommée « Hub de RTK Community » (écrite par l'ancien
     appairage), et une autre nommée « RTKC Hub » (nouvel appairage). Le modèle « SSR » déplace vers la
     chaîne A les sorties de B qui ne vont pas au hub : les deux sorties du hub restent sur B (reconnues

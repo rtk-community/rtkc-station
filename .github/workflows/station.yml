@@ -150,7 +150,7 @@ jobs:
           # Les bancs s'isolent dans un espace réseau privé (unshare -r -n).
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -r -n true
-      # Version de Rust fixée par rust-toolchain.toml (décision du propriétaire du 08/12/2026).
+      # Version de Rust fixée par rust-toolchain.toml.
       - name: Rust (version fixée)
         run: |
           set -eu
@@ -178,7 +178,7 @@ jobs:
   # Fuzz (libFuzzer, clang, ASan + UBSan) : FUZZ_SECONDS par cible, comme `make fuzz`, mais une
   # tâche par module (chaque prérequis de fuzz-station, lu dans le Makefile par
   # tools/modules_station.py : un module ajouté est fuzzé sans toucher ce fichier). En une seule tâche, compilation (2 min par cible) et fuzz
-  # dépassaient 2 h (14/12/2026) ; un module prend au plus 30 min environ.
+  # dépassaient 2 h ; un module prend au plus 30 min environ.
   modules:
     name: liste des modules
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false

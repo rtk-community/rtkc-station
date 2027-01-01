@@ -105,7 +105,7 @@ pub struct ApiConfig {
     /// Adresse d'écoute de l'API locale et de l'interface.
     #[serde(default = "default_listen")]
     pub listen: String,
-    /// Connexion (décision du propriétaire, 11/11/2026, choix A) : un seul mot de passe, haché
+    /// Connexion : un seul mot de passe, haché
     /// dans `password_file` (`secrets/ui-password` par défaut, créé à la première visite) ; il est
     /// demandé une fois, la session dure jusqu'à « Se déconnecter ». Toute modification exige d'être
     /// connecté. `user` (ancien réglage « exiger un mot de passe ») : la lecture aussi demande alors
@@ -616,7 +616,7 @@ fn one() -> f64 {
     1.0
 }
 
-/// Casters NTRIP d'une chaîne dans l'édition Station (comme RTKBase : principal, secondaire, hub) ;
+/// Casters NTRIP d'une chaîne dans l'édition Station (principal, secondaire, hub) ;
 /// les enregistrements (RTCM, RINEX) ne comptent pas.
 pub const MAX_STATION_OUTPUTS: usize = 3;
 
@@ -1054,8 +1054,7 @@ impl Config {
                         p.id
                     );
                 }
-                // Enregistrements (RTCM, RINEX), caster local, serveur TCP et sortie série : comme
-                // RTKBase, dans les deux éditions (décision du propriétaire, 5/11) ; les entrées
+                // Enregistrements (RTCM, RINEX), caster local, serveur TCP et sortie série :, dans les deux éditions ; les entrées
                 // de secours restent Master.
             }
         }
@@ -1114,7 +1113,7 @@ impl Config {
             }
         }
         // Plusieurs récepteurs : les deux éditions (une chaîne par récepteur). L'édition Station
-        // garde une entrée par chaîne et jusqu'à trois casters (comme RTKBase) ; entrées de
+        // garde une entrée par chaîne et jusqu'à trois casters ; entrées de
         // secours, serveur TCP et fichiers restent Master.
         Ok(())
     }
@@ -1194,7 +1193,7 @@ password_file = "secrets/club"
     #[test]
     fn fonctions_master_refusees_par_l_edition_station() {
         let mut c = Config::parse(SIMPLE).unwrap();
-        // Sorties locales : les deux éditions (comme RTKBase).
+        // Sorties locales : les deux éditions.
         c.pipelines[0].outputs.push(Output::TcpServer {
             enabled: true,
             listen: "0.0.0.0:5016".into(),
@@ -1318,7 +1317,7 @@ password_file = "secrets/club"
         assert!(f.passes(1077) && !f.passes(1087));
     }
 
-    /// Trois casters comme RTKBase : Centipède en ADVNULLANTENNA (centre de phase L1), le hub avec
+    /// Trois casters : Centipède en ADVNULLANTENNA (centre de phase L1), le hub avec
     /// l'antenne réelle, un troisième filtré ; un quatrième relève de Station Master.
     #[test]
     fn plusieurs_casters_par_chaine() {

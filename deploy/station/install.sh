@@ -1514,7 +1514,7 @@ EOF2
 # l'avancement d'apt (APT::Status-Fd, barre de progression de la page) et le journal d'apt dans
 # un dossier à root ($OS_STATUS, lisible par le groupe rtkc), jamais dans le dossier de la
 # station : un lien posé par le compte rtkc ne peut pas détourner une écriture de root
-# (revue du 7/11, C1).
+# (C1).
 OS_DIR="$VAR/os"
 request_dir "$OS_DIR"
 runuser -u rtkc -- rm -f -- "$OS_DIR/state" "$OS_DIR/state.tmp" "$OS_DIR/progress" "$OS_DIR/log"

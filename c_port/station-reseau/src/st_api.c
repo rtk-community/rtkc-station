@@ -2329,8 +2329,7 @@ static void system_logs_txt(ctx_t *c, st_resp *out)
     out->status = 200;
     hdr(out, "content-type", "text/plain; charset=utf-8");
     hdr(out, "cache-control", "no-store");
-    /* Nom du fichier téléchargé : « rtkc-… » dans le programme unique (décision du 17/12/2026,
-     * « tout renommer »), celui du Rust sinon. */
+    /* Nom du fichier téléchargé : « rtkc-… » dans le programme unique (« tout renommer »), celui du Rust sinon. */
     hdr(out, "content-disposition", st_prov_texte("attachment; filename=\"rtkc-station.log\"", "attachment; filename=\"rtkc-station.log\""));
     st_logs_text(&out->body);
 }

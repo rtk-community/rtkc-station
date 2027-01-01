@@ -177,11 +177,11 @@ def nom_unique(v):
     return v
 
 
-# Nom servi (règle du 17/12/2026) : le programme unique dit « RTKC Station » là où le Rust dit
+# Nom servi : le programme unique dit « RTKC Station » là où le Rust dit
 # « Station de RTK Community » (après nom_unique pour une Master), dans ces phrases seulement : sortie de
 # --check, journal et réponse « edition_name » de l'assistant, commentaire écrit par l'assistant en tête
-# de station.toml, commentaire en tête de la reprise de RTKBase et son message sur str2str (décision du
-# 17/12/2026 : tout renommer). Seul endroit de ce banc où l'écart est admis ; ailleurs (--version et -V,
+# de station.toml, commentaire en tête de la reprise de RTKBase et son message sur str2str (tout
+# renommer). Seul endroit de ce banc où l'écart est admis ; ailleurs (--version et -V,
 # décision D3) le nom est comparé tel quel. L'ancienne page de l'assistant n'est plus servie par le C :
 # voir page_assistant.
 NOM_RUST, NOM_C = 'Station de RTK Community', 'RTKC Station'
@@ -550,7 +550,7 @@ def requete(port, methode, chemin, corps=None, entetes=None, *, brut=False):
     return r.status, sorted(garde.items()), texte if brut else masquer(texte)
 
 
-# Racine de l'assistant (décision du 17/12/2026) : le programme unique C ne sert plus l'ancienne page
+# Racine de l'assistant : le programme unique C ne sert plus l'ancienne page
 # de l'assistant (setup.html, propre au Rust) ; « / » mène à l'assistant Vigie, comme « /vigie ».
 VIGIE_ASSISTANT = (302, [('cache-control', 'no-store'), ('location', '/vigie/mise-en-route.html')], '')
 

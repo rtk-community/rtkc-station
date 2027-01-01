@@ -53,7 +53,7 @@ void run_c_specific(void)
     ge_ds_free(&nonce);
 
     /* Nom d'un hub trouvé (annonce /.well-known/rtkc-hub) : celui qu'il annonce, sinon, pour le
-     * programme unique, le nom du produit « RTKC Hub » (décision du 17/12/2026) ; jamais l'ancien nom
+     * programme unique, le nom du produit « RTKC Hub » ; jamais l'ancien nom
      * inventé par la Station. Les éditions gardent le texte exact du Rust (contre-épreuve plus bas). */
     st_prov_unique_set(true);
     struct {
