@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Démarrage. Si le stockage passe en lecture seule ou si le suivi de mise à jour est incomplet, la Station relance le programme installé, suspend les mises à jour et affiche une alerte critique.
+
 ## 1.0.0-rc.3 — 2 janvier 2027
 
 Version candidate, pour essais. Ce qui change et ce qu'il faut lire avant de mettre à jour depuis la
