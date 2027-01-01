@@ -23,12 +23,19 @@ from pathlib import Path
 DEPOT = Path(__file__).resolve().parents[3]
 CIBLE = "x86_64-unknown-linux-musl"
 APROPOS = '[["OpenSSL","3","Apache-2.0"],["libevent","2","BSD-3-Clause"],["musl","1","MIT"],["zlib","1","Zlib"]]'
+ENTETES = """  Type: DYN (Position-Independent Executable file)
+  GNU_STACK 0x0 0x0 0x0 0x0 0x0 RW 0
+  GNU_RELRO 0x0 0x0 0x0 0x1 0x1 R 0
+ 0x000000006ffffffb (FLAGS_1) Flags: NOW PIE
+ 77: 0040180a 10 FUNC GLOBAL DEFAULT 6 __stack_chk_fail
+"""
 FAUX = {
     "docker": "exit 9",
     "clang-18": 'echo "faux clang 18"',
     "ld.lld": "exit 9",
     # strip : une copie ; make : écrit le faux programme à l'endroit demandé (dernier argument).
-    "llvm-strip-18": 'cp -- "$3" "$2"',
+    "llvm-strip-18": 'if [[ $1 = --keep-symbol=__stack_chk_fail ]]; then shift; fi; cp -- "$3" "$2"',
+    "readelf": "cat <<'ELF'\n" + ENTETES + "ELF\n",
     "make": 'for d; do :; done; mkdir -p "$(dirname "$d")"; cp -- "$FAUX_PROGRAMME" "$d"',
     "file": 'echo "ELF 64-bit LSB executable, x86-64, statically linked"',
 }
@@ -107,6 +114,28 @@ class Licences(unittest.TestCase):
         with tarfile.open(d / "paquets/x86_64" / self.archive().name, "w:gz") as a:
             a.add(d / self.nom, arcname=self.nom)
         return self.lancer("bash", "-c", etape("Contrôle du paquet"), cwd=d)
+
+    def test_controle_du_programme_livre(self):
+        # Un fichier déclaré statique par file ne suffit pas. Rejouer la vraie étape,
+        # en ne changeant à chaque tour qu'une propriété de la copie livrée.
+        p = self.construire()
+        self.assertEqual(p.returncode, 0, p.stderr)
+        lecteur = self.t / "bin/readelf"
+        for ancien, nouveau, attendu in [
+            ("DYN", "EXEC", "DYN"), ("GNU_RELRO", "NOTE", "GNU_RELRO"),
+            (" RW ", " RWE ", "GNU_STACK"), ("GNU_STACK", "NOTE", "GNU_STACK"),
+            (" NOW ", " ", "immédiate"), (" PIE", "", "PIE"),
+            ("DEFAULT 6", "DEFAULT UND", "__stack_chk_fail"),
+            ("__stack_chk_fail", "__autre", "__stack_chk_fail"),
+            ("  Type:", "  INTERP 0x1\n  Type:", "interpréteur"),
+            ("  Type:", "  0x01 (NEEDED) libc\n  Type:", "bibliothèque"),
+        ]:
+            with self.subTest(attendu=attendu):
+                texte = ENTETES.replace(ancien, nouveau)
+                lecteur.write_text("#!/bin/sh\ncat <<'ELF'\n" + texte + "ELF\n", encoding="utf-8")
+                r = self.controle()
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(attendu, r.stderr)
 
     def test_paquet_complet(self):
         p = self.construire()

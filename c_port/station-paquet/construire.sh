@@ -91,7 +91,7 @@ RACINE="${RACINE:-$TRAVAIL/racine}"
 # (station-reseau/reseau.mk) ; le reste de la Station garde st_json.h.
 PAQUETS="musl-dev gcc libevent-dev libevent-static openssl-dev openssl-libs-static zlib-dev zlib-static jansson-dev jansson-static linux-headers"
 
-for outil in docker clang-18 ld.lld llvm-strip-18 python3 make sha256sum strings; do
+for outil in docker clang-18 ld.lld llvm-strip-18 readelf python3 make sha256sum strings; do
   command -v "$outil" >/dev/null || { echo "outil absent : $outil" >&2; exit 1; }
 done
 clang-18 -x c -fsyntax-only - >/dev/null <<'C' || { echo "en-têtes absents : installer zlib1g-dev et libssl-dev" >&2; exit 1; }
@@ -117,17 +117,27 @@ python3 -I "$DEPOT/tools/licences_paquet.py" racine "$RACINE/.paquets" >&2
 # 2. Compilation (cibles de c_port/Makefile, dossier propre).
 B="$TRAVAIL/build"
 CC="clang-18 --target=$TRIPLE --sysroot=$RACINE"
-# Outils de construction (vigie/embarquer, station-reseau/tools/compacter) : compilés pour la machine qui construit.
-make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 LDFLAGS="-static -fuse-ld=lld" ST_VERSION="$ANNONCE" \
+# Options du programme livré. Les outils de construction tournent sur l'hôte.
+PROTECTION="-fstack-protector-strong -ftrivial-auto-var-init=zero -fPIE"
+case "$ARCH" in
+  x86_64) PROTECTION+=" -fstack-clash-protection -fcf-protection=full" ;;
+  aarch64) PROTECTION+=" -fstack-clash-protection -mbranch-protection=standard" ;;
+  armv7) ;; # clang 18 ne propose pas ces deux options sur ARM 32 bits.
+esac
+LIEN="-static-pie -fuse-ld=lld -Wl,-z,relro,-z,now,-z,noexecstack"
+# Les bibliothèques statiques viennent de la racine Alpine, sans recompilation.
+# Les en-têtes fortify supplémentaires de musl ne font pas partie de cette racine.
+make -s -C "$DEPOT/c_port" -j"$(nproc)" BUILD="$B" CC="$CC" CC_HOTE=clang-18 EXTRA_CFLAGS="$PROTECTION" LDFLAGS="$LIEN" ST_VERSION="$ANNONCE" \
   "$B/rtkc-station"
 
 # 3. Paquet : programmes C + fichiers d'installation de deploy/station (inchangés).
 D="rtkc-station-c-$VERSION-$TARGET"
 rm -rf "${OUT:?}/$D"
 mkdir -p "$OUT/$D"
-llvm-strip-18 -o "$OUT/$D/rtkc-station" "$B/rtkc-station"
+llvm-strip-18 --keep-symbol=__stack_chk_fail -o "$OUT/$D/rtkc-station" "$B/rtkc-station"
 chmod 0755 "$OUT/$D/rtkc-station"
-file "$OUT/$D/rtkc-station" | grep -q "statically linked" || { echo "rtkc-station : binaire non statique" >&2; exit 1; }
+file "$OUT/$D/rtkc-station" | grep -Eq 'statically linked|static-pie linked' || { echo "rtkc-station : binaire non statique" >&2; exit 1; }
+python3 -I "$DEPOT/tools/verifier_paquet_elf.py" "$OUT/$D/rtkc-station"
 cp -- "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master"
 cmp -s "$OUT/$D/rtkc-station" "$OUT/$D/rtkc-station-master" || { echo "copie Master différente" >&2; exit 1; }
 cp "$DEPOT/deploy/station/install.sh" "$DEPOT/deploy/station/rtkc-station.service" \
@@ -143,7 +153,8 @@ COMMIT="$(git -C "$DEPOT" rev-parse HEAD 2>/dev/null || echo inconnu)"
   echo "commit : $COMMIT"
   echo "construit le : $(date -u '+%Y-%m-%d %H:%M UTC')"
   echo "cible : $TARGET (statique, musl)"
-  echo "compilateur : $(clang-18 --version | head -n1) ; -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off"
+  echo "compilateur : $(clang-18 --version | head -n1) ; -std=c23 -Wall -Wextra -Wpedantic -Werror -O2 -ffp-contract=off $PROTECTION"
+  echo "édition de liens : $LIEN"
   echo "racine : $IMAGE, miroir $MIROIR"
   echo "paquets Alpine :"
   sed 's/^/  /' "$RACINE/.paquets" 2>/dev/null || true

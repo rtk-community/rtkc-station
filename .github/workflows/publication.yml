@@ -238,7 +238,8 @@ jobs:
           type="$(file -b "$nom/rtkc-station")"
           echo "$type"
           printf '%s\n' "$type" | grep -Eq "$ELF"
-          printf '%s\n' "$type" | grep -q 'statically linked'
+          printf '%s\n' "$type" | grep -Eq 'statically linked|static-pie linked'
+          python3 -I "$GITHUB_WORKSPACE/tools/verifier_paquet_elf.py" "$nom/rtkc-station"
           cmp "$nom/rtkc-station" "$nom/rtkc-station-master"
           # Les scripts du paquet sont ceux du dépôt, donc avec la clé de publication contrôlée
           # par la tâche « version » : c'est avec elle qu'ils vérifieront la version suivante.
