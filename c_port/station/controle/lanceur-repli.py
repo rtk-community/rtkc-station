@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Démarrage et reprise avec le seul programme installé. Réseau et montages isolés."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+ICI = Path(__file__).resolve().parent
+LANCEUR = ICI.parents[2] / "deploy/station/station-launcher.sh"
+spec = importlib.util.spec_from_file_location("base_muette", ICI / "base-muette.py")
+B = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(B)
+CLE = "maintenance-stockage"
+
+
+def relever(dossier):
+    return {p.name: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+            for p in dossier.iterdir()}
+
+
+class Base(B.Station):
+    montee = False
+
+    def ouvrir_caster(self, port):
+        self.caster = socket.create_server(("127.0.0.1", port))
+        self.recu = threading.Event()
+
+        def recevoir():
+            with self.caster.accept()[0] as lien:
+                lien.settimeout(45)
+                requete = lien.recv(8192)
+                lien.sendall(b"ICY 200 OK\r\n\r\n" if requete.startswith(b"SOURCE") else b"HTTP/1.1 200 OK\r\n\r\n")
+                observations = B.trame(1077, 60)
+                recu = b""
+                while bloc := lien.recv(4096):
+                    recu = recu[-len(observations):] + bloc
+                    if observations in recu:
+                        self.recu.set()
+
+        threading.Thread(target=recevoir, daemon=True).start()
+
+    def lancer(self):
+        self.journal = self.dir.with_suffix(".log")
+        versions = self.dir / "bin"
+        versions.mkdir()
+        (versions / "history").mkdir()
+        (versions / ".update.lock").touch(mode=0o600)
+        empreinte = hashlib.sha256(B.programme.read_bytes()).hexdigest()
+        cas = self.dir.name
+        (versions / "installed.sha256").write_text("" if cas == "empreinte" else empreinte + "\n")
+        if cas == "en_attente":
+            (versions / "pending.json").write_text('{"update_id":22,')
+        vide = self.dir / "simulation"
+        vide.mkdir()
+        if cas == "lecture_seule":
+            # Montage privé créé uniquement par la cible d'essai.
+            subprocess.run(["mount", "--bind", self.dir, self.dir], check=True)
+            self.montee = True
+            subprocess.run(["mount", "-o", "remount,bind,ro", self.dir], check=True)
+            assert os.statvfs(self.dir).f_flag & os.ST_RDONLY
+        self.avant = relever(versions)
+        self.reglages = (self.dir / "station.toml").read_bytes()
+        super().lancer(["bash", LANCEUR, B.programme],
+                       **{"STATION_" + cle: str(vide) for cle in ("DEV_DIR", "SYS_DIR", "SERIAL_BY_ID", "SERIAL_BY_PATH")})
+
+
+def essayer(cas, mots):
+    s = Base.__new__(Base)
+    try:
+        s.__init__(cas)
+        assert s.recu.wait(30), "aucune observation sur le caster simulé"
+        alerte = B.attendre(lambda: s.alertes().get(CLE), 45, "alerte absente de la page")
+        assert alerte["level"] == "critical" and mots in alerte["message"], alerte
+        assert B.programme.samefile(f"/proc/{s.p.pid}/exe")
+        s.terminer()
+        assert s.avant == relever(s.dir / "bin")
+        assert s.reglages == (s.dir / "station.toml").read_bytes()
+        print(cas, "programme installé, trame 1077 reçue, alerte critique, réglages et versions inchangés", flush=True)
+    finally:
+        try:
+            if hasattr(s, "p") and s.p.poll() is None:
+                s.terminer()
+        finally:
+            if s.montee:
+                subprocess.run(["umount", s.dir], check=True)
+            s.fermer()
+
+
+if __name__ == "__main__":
+    B.programme, B.prefixe = Path(sys.argv[1]).resolve(), []
+    with tempfile.TemporaryDirectory() as B.travail:
+        for cas, mots in (("lecture_seule", "lecture seule"), ("empreinte", "empreinte"), ("en_attente", "incomplète")):
+            essayer(cas, mots)

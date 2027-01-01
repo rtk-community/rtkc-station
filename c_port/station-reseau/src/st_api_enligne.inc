@@ -30,6 +30,11 @@ static void online_status(ctx_t *c, st_resp *out) {
 static void online_action(ctx_t *c, st_resp *out, bool install) {
   if (need_login(c, out))
     return;
+  const char *motif = st_upd_suspension();
+  if (install && motif) {
+    err(out, 409, "update_suspended", motif, false);
+    return;
+  }
   if (!json_content_type(c->r)) {
     text_resp(out, 415, "application/json");
     return;

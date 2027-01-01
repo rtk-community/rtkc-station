@@ -3091,6 +3091,11 @@ static void upload_free(void *arg)
 static void update_upload(ctx_t *c, st_resp *out)
 {
     if (need_session(c, out)) return;
+    const char *motif = st_upd_suspension();
+    if (motif) {
+        err(out, 409, "update_suspended", motif, false);
+        return;
+    }
     if (st_sd_maint_busy(c->a->sd)) {
         err(out, 409, "maintenance_busy", "une opération sur le récepteur est en cours", true);
         return;
@@ -3902,6 +3907,17 @@ static void mon_tick(evutil_socket_t fd, short what, void *arg)
     if (plus) pc = plus;
     for (size_t k = 0; plus && k < nsc; k++)
         pc[npc++] = (st_mon_cond){.key = st_strdup(sc[k].key), .level = sc[k].level, .message = st_strdup(sc[k].message)};
+    const char *motif = st_upd_suspension();
+    if (motif && (plus = realloc(pc, (npc + 1) * sizeof *pc))) {
+        pc = plus;
+        pc[npc] = (st_mon_cond){.key = st_strdup("maintenance-stockage"), .level = "critical",
+                                .message = st_strdup(motif)};
+        if (pc[npc].key && pc[npc].message) npc++;
+        else {
+            free(pc[npc].key);
+            free(pc[npc].message);
+        }
+    }
     /* Place des enregistrements : avertissement avant tout effacement, puis ce qui est fait. */
     st_place_etat place;
     bool grave;

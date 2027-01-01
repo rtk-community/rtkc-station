@@ -608,6 +608,11 @@ st_mu_job *st_mu_install(struct event_base *base, const char *base_dir, bool mas
                          const char *sha, size_t shan, const char *key, const sj *release, st_mu_cb cb, void *arg)
 {
     ge_ds e = {0};
+    const char *motif = st_upd_suspension();
+    if (motif) {
+        cb(arg, nullptr, motif);
+        return nullptr;
+    }
     inst_t *t = calloc(1, sizeof *t);
     if (!t) {
         cb(arg, nullptr, "mémoire épuisée");
