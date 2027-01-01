@@ -83,8 +83,10 @@ static const vdesc VARIANTS[ST_CH__N] = {
                            {"tls", FT_BOOL, D_DEF},
                            {"drop_types", FT_VU16, D_DEF},
                            {"keep_types", FT_VU16, D_DEF},
-                           {"antenna", FT_OSTR, D_DEF}},
-                          13},
+                           {"antenna", FT_OSTR, D_DEF},
+                           {"msm", FT_OSTR, D_DEF},
+                           {"rover_check", FT_BOOL, D_DEF}},
+                          15},
     [ST_CH_CASTER_REMOVE] = {"caster_remove", {{"pipeline", FT_STR, D_REQ}, {"index", FT_USIZE, D_REQ}}, 2},
     [ST_CH_RECEIVER_ADD] = {"receiver_add",
                             {{"id", FT_OSTR, D_DEF},
@@ -116,8 +118,10 @@ static const vdesc VARIANTS[ST_CH__N] = {
                           {"password", FT_OSTR, D_DEF},
                           {"max_clients", FT_OUSIZE, D_DEF},
                           {"device", FT_OSTR, D_DEF},
-                          {"baud", FT_OU32, D_DEF}},
-                         10},
+                          {"baud", FT_OU32, D_DEF},
+                          {"msm", FT_OSTR, D_DEF},
+                          {"auto_description", FT_BOOL, D_DEF}},
+                         12},
     [ST_CH_OUTPUT_ENABLE] = {"output_enable",
                              {{"pipeline", FT_STR, D_REQ}, {"index", FT_USIZE, D_REQ}, {"enabled", FT_BOOL, D_REQ}},
                              3},
@@ -583,6 +587,30 @@ static bool set_or_remove(st_te *t, const char *k, const char *v)
     return true;
 }
 
+/* Messages envoyés et cadence d'une sortie NTRIP (`msm`) : absent, le réglage en place reste ; « original » le retire. */
+static bool msm_connu(const st_fval *v)
+{
+    if (!v->has || !v->s) return true;
+    for (size_t i = 0; i < ST_MSM_PROFILES; i++)
+        if (!strcmp(v->s, st_msm_profiles[i])) return true;
+    return false;
+}
+
+static bool poser_msm(st_te *o, const st_fval *v)
+{
+    if (!v->has || !v->s) return true;
+    return set_or_remove(o, "msm", strcmp(v->s, st_msm_profiles[0]) ? v->s : nullptr);
+}
+
+/* Interrupteur éteint d'origine : la clé n'est écrite qu'allumé. */
+static bool poser_interrupteur(st_te *o, const char *cle, const st_fval *v)
+{
+    if (!v->has) return true;
+    if (v->b) return st_te_insert(o, cle, st_te_bool(true));
+    st_te_remove(o, cle);
+    return true;
+}
+
 static bool set_types(st_te *t, const char *k, const uint16_t *ty, size_t n)
 {
     if (!n) {
@@ -800,6 +828,10 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
         ge_ds_cat(err, USER_ERR);
         FAIL();
     }
+    if (!msm_connu(F("msm"))) {
+        ge_ds_cat(err, "choix des messages envoyés inconnu");
+        FAIL();
+    }
     name = oclean(F("name"));
     const char *password = F("password")->has && *F("password")->s ? F("password")->s : nullptr;
     for (size_t i = 0; i < dt->n + kt->n; i++) {
@@ -876,6 +908,7 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
         if (!unchanged &&
             (!set_types(o, "drop_types", dt->v16, dt->n) || !set_types(o, "keep_types", kt->v16, kt->n)))
             OOM();
+        if (!poser_msm(o, F("msm")) || !poser_interrupteur(o, "rover_check", F("rover_check"))) OOM();
         if (antenna && !strcmp(antenna, "null")) {
             if (!ins_str(o, "antenna", "null")) OOM();
         } else if (antenna) {
@@ -900,7 +933,8 @@ static int caster_set(bool local_identity, st_te_doc *doc, const st_change *c, c
                   set_or_remove(o, "user", user) && ins_str(o, "password_file", rel.s) &&
                   set_or_remove(o, "name", name) && (!F("tls")->b || st_te_insert(o, "tls", st_te_bool(true))) &&
                   set_types(o, "drop_types", dt->v16, dt->n) && set_types(o, "keep_types", kt->v16, kt->n) &&
-                  (!(antenna && !strcmp(antenna, "null")) || ins_str(o, "antenna", "null"));
+                  (!(antenna && !strcmp(antenna, "null")) || ins_str(o, "antenna", "null")) &&
+                  poser_msm(o, F("msm")) && poser_interrupteur(o, "rover_check", F("rover_check"));
         if (!ok) {
             st_te_free(o);
             OOM();
@@ -1796,6 +1830,18 @@ static int local_set(st_te_doc *doc, const st_change *c, const st_config *cur, s
             }
         }
         if (mc->has && !ins_int(o, "max_clients", (int64_t)mc->u)) OOM();
+        if (!msm_connu(F("msm"))) {
+            ge_ds_cat(err, "choix des messages envoyés inconnu");
+            FAIL();
+        }
+        if (ancien && idx->u < ancien->n_outputs && ancien->outputs[idx->u].kind == ST_OUT_NTRIP_CASTER) {
+            const st_output *a_garder = &ancien->outputs[idx->u];
+            if (!F("msm")->has && a_garder->msm_profile && !ins_str(o, "msm", st_msm_profiles[a_garder->msm_profile])) OOM();
+            if (!F("auto_description")->has && a_garder->auto_description &&
+                !st_te_insert(o, "auto_description", st_te_bool(true)))
+                OOM();
+        }
+        if (!poser_msm(o, F("msm")) || !poser_interrupteur(o, "auto_description", F("auto_description"))) OOM();
         st_ds_printf(&what, "caster local %s/%s", listen, mp);
     } else if (!strcmp(kind, "tcp_server")) {
         if (!listen) {
@@ -3605,7 +3651,9 @@ static sj *output_json(const st_output *o, size_t k)
              sj_set(v, "has_password", sj_bool(st_secret_is_set(&o->secret))) &&
              sj_set(v, "antenna", sj_str(o->antenna == ST_ANT_NULL ? "null" : "declared")) &&
              sj_set(v, "drop_types", types_json(o->drop_types, o->n_drop)) &&
-             sj_set(v, "keep_types", types_json(o->keep_types, o->n_keep));
+             sj_set(v, "keep_types", types_json(o->keep_types, o->n_keep)) &&
+             (!o->msm_profile || sj_set(v, "msm", sj_str(st_msm_profiles[o->msm_profile]))) &&
+             (!o->rover_check || sj_set(v, "rover_check", sj_bool(true)));
         break;
     case ST_OUT_TCP_SERVER:
         ok = sj_set(v, "kind", sj_str("tcp_server")) && sj_set(v, "listen", sj_str(o->listen)) &&
@@ -3615,7 +3663,9 @@ static sj *output_json(const st_output *o, size_t k)
         ok = sj_set(v, "kind", sj_str("ntrip_caster")) && sj_set(v, "listen", sj_str(o->listen)) &&
              sj_set(v, "mountpoint", sj_str(o->mountpoint)) && sj_set(v, "user", ostr(o->user)) &&
              sj_set(v, "has_password", sj_bool(st_secret_is_set(&o->secret))) &&
-             sj_set(v, "max_clients", sj_u64(o->max_clients));
+             sj_set(v, "max_clients", sj_u64(o->max_clients)) &&
+             (!o->msm_profile || sj_set(v, "msm", sj_str(st_msm_profiles[o->msm_profile]))) &&
+             (!o->auto_description || sj_set(v, "auto_description", sj_bool(true)));
         break;
     case ST_OUT_SERIAL:
         ok = sj_set(v, "kind", sj_str("serial")) && sj_set(v, "device", sj_str(o->device)) &&

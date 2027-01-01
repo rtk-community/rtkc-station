@@ -70,6 +70,9 @@ static sj *type_json(const st_pipeline *p, const st_output *o, uint16_t t, bool 
                      const st_rtcm_stat *stat)
 {
     bool allowed = st_filter_passes(o->drop_types, o->n_drop, o->keep_types, o->n_keep, t);
+    /* La sélection porte sur le type reçu avant conversion. */
+    if ((o->msm_profile & 1) && t >= 1074 && t <= 1134 && t % 10 == 4 && stat && stat->sent)
+        allowed |= st_filter_passes(o->drop_types, o->n_drop, o->keep_types, o->n_keep, t + 3);
     bool active = p->enabled && st_output_enabled(o);
     pending = active && allowed && pending;
     const char *state = "unavailable", *reason = nullptr;

@@ -303,6 +303,8 @@ jobs:
           # Installation complète sans réseau, dans un système jetable (sudo : montages et comptes).
           sudo python3 -I deploy/station/test-install-hors-ligne.py "$C/rtkc-station"
           sh deploy/station/conteneur/test-start-station.sh
+          # Image de conteneur : construite, puis premier démarrage sans réseau ni périphérique.
+          python3 -I deploy/station/conteneur/test-image.py
           # Signature de publication : paquet signé accepté ; signature absente ou fausse refusée
           # (clés jetables créées par l'essai).
           python3 -I deploy/station/test-signature-paquet.py

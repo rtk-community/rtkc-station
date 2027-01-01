@@ -83,6 +83,14 @@ $(BUILD)/test_compteurs_caster: station-chaines/banc/compteurs_caster.c $(SCLIB)
 essai-compteurs-caster: $(BUILD)/test_compteurs_caster
 	$(STRUN) $<
 
+# Exécution à partir de c_port, uniquement dans le banc isolé.
+.PHONY: banc-ressources
+DUREE ?= 120
+ARCHIVE ?= 0
+banc-ressources: station-chaines/banc/ressources.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DLENGTH=$(DUREE) $(if $(filter 1,$(ARCHIVE)),-DARCHIVE) $^ $(LDLIBS) -o $(BUILD)/ressources
+	unshare -rn python3 -I station-miseenroute/banc/sans-reseau $(BUILD)/ressources "$(AVANT)" "$(APRES)"
+
 oracle-station-chaines:
 	$(ST_RUST_GARDE)
 	cd oracle-station-chaines && CARGO_TARGET_DIR=$(SCORACLE_DIR) RUSTUP_TOOLCHAIN=$(STATION_RUST) cargo build --release --offline --locked
@@ -92,6 +100,16 @@ $(SCCORPUS): oracle-station-chaines
 	$(SCORACLE) > $(SCCORPUS).tmp && mv $(SCCORPUS).tmp $(SCCORPUS)
 
 corpus-station-chaines: $(SCCORPUS)
+
+# Comparer les lignes entières, version du champ Server comprise. Le binaire
+# distribué continue de porter station/VERSION. Le gel historique reste distinct.
+# Version annoncée par la référence : celle de son manifeste.
+ST_VERSION_ORACLE ?= $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' ../oracle/Cargo.toml | head -n 1)
+.PHONY: test-parite-chaines
+test-parite-chaines: corpus-station-chaines
+	@test -n "$(ST_VERSION_ORACLE)" || { echo "Version de référence absente"; exit 1; }
+	$(MAKE) -s BUILD=$(SCBUILD)/parite ST_VERSION=$(ST_VERSION_ORACLE) $(SCBUILD)/parite/test_station_chaines
+	$(STRUN) $(SCBUILD)/parite/test_station_chaines -q $(SCCORPUS)
 
 # Jeux du banc : produits par l'oracle s'ils manquent (dossier ST_JEUX, comme le banc).
 ST_JEUX ?= /tmp/essai-0/sc-jeux
@@ -107,7 +125,9 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-compteurs-caster
 	$(SCBUILD)/test_station_chaines $(SCCORPUS)
+	$(MAKE) -s test-parite-chaines
 	$(MAKE) -s banc-station-chaines
+	$(MAKE) -s BUILD=$(SCBUILD) banc-ressources DUREE=5 AVANT=$(SCBUILD)/rtkc-station APRES=$(SCBUILD)/rtkc-station
 	$(MAKE) -s BUILD=$(SCBUILD) essai-routage-rtcm
 	$(MAKE) -s BUILD=$(SCBUILD) essai-position-base
 	$(MAKE) -s BUILD=$(SCBUILD) essai-temoin-rtk
@@ -117,6 +137,7 @@ test-station-chaines: corpus-station-chaines
 	$(MAKE) -s BUILD=$(SCBUILD) essai-enregistrement-muet
 	$(MAKE) -s BUILD=$(SCBUILD) essai-place
 	$(MAKE) -s BUILD=$(SCBUILD) essai-connexion-pleine
+	$(MAKE) -s BUILD=$(SCBUILD) essai-superviseur
 	$(MAKE) -s BUILD=$(SCBUILD) essai-reserve
 	$(MAKE) -s BUILD=$(SCBUILD) essai-endurance
 	$(MAKE) -s BUILD=$(SCBUILD) test-delais-station
@@ -127,6 +148,17 @@ essai-position-base: station-chaines $(BUILD)/faux_recepteur
 	unshare -rn python3 -I $(CURDIR)/station-miseenroute/banc/sans-reseau \
 	  python3 -I station-chaines/banc/position_base.py --station $(BUILD)/rtkc-station \
 	  --faux-recepteur $(BUILD)/faux_recepteur
+
+SCGUARD := station-chaines/superviseur
+.PHONY: essai-superviseur fuzz-superviseur
+essai-superviseur: $(SCGUARD)/veille.c $(SCGUARD)/essai.c $(LIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $(BUILD)/essai-superviseur
+	$(BUILD)/essai-superviseur
+
+fuzz-superviseur:
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $(SCGUARD)/veille.c $(SCGUARD)/fuzz.c -o $(BUILD)/fz-superviseur
+	$(BUILD)/fz-superviseur -runs=200000 -max_len=4096 -print_final_stats=1
 
 # Âge des corrections sur la sortie série (propre au C). Jouée par la CI avec test-station-chaines,
 # et sous ASan avec asan-station-chaines.
@@ -208,7 +240,7 @@ normes-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-
 	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc station-chaines; \
 	  $(SCBUILD)/normes-$$cc/test_station_chaines -q $(SCCORPUS); \
 	  $(SCBANC) $(CURDIR)/$(SCBUILD)/normes-$$cc/rtkc-station; \
-	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc essai-temoin-rtk essai-endurance; \
+	  $(MAKE) -s CC=$$cc BUILD=$(SCBUILD)/normes-$$cc essai-temoin-rtk essai-endurance essai-superviseur; \
 	done
 
 asan-station-chaines: corpus-station-chaines station-rust-reseau jeux-station-chaines
@@ -275,6 +307,8 @@ fuzz-temoin-rtk: $(LIB)
 # sc_lc_requete : équivalent C de la cible Rust localcaster_request (fuzz/fuzz_targets).
 SCFUZZ_TOUTES := sc_lcaster sc_sink sc_route sc_ntrip sc_hotplug sc_receivers sc_lc_requete
 SCFUZZ_CIBLES ?= $(SCFUZZ_TOUTES)
+# Cibles à part, chacune avec son propre fichier (fuzz/fz_<nom>.c).
+SCFUZZ_SEULS ?= capture imu
 fuzz-station-chaines: $(SRVIGIE_C)
 	@mkdir -p $(SCBUILD)/fuzz
 	@set -e; for c in $(SCFUZZ_CIBLES); do \
@@ -286,6 +320,15 @@ fuzz-station-chaines: $(SRVIGIE_C)
 	       > $(SCBUILD)/fuzz/fz_$$c.log 2>&1; then \
 	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
 	  echo "fz_$$c : $$(grep -E '^stat::number_of_executed_units' $(SCBUILD)/fuzz/fz_$$c.log | tr -s ' ') ; aucun plantage en $(FUZZ_SECONDS) s"; \
+	done
+	$(MAKE) -s CC=clang BUILD=$(SCBUILD)/fuzz fuzz-superviseur
+	@set -e; for c in $(SCFUZZ_SEULS); do \
+	  clang $(FUZZ_FLAGS) station-chaines/fuzz/fz_$$c.c $(STSRCS) $(ESRCS) $(SRCS) $(SCLIBS) -lm -o $(SCBUILD)/fuzz/fz_$$c; \
+	  mkdir -p $(SCBUILD)/fuzz/corpus-$$c; \
+	  if ! $(SCBUILD)/fuzz/fz_$$c -max_total_time=$(FUZZ_SECONDS) -max_len=8192 -rss_limit_mb=2048 \
+	       -artifact_prefix=$(SCBUILD)/fuzz/ $(SCBUILD)/fuzz/corpus-$$c > $(SCBUILD)/fuzz/fz_$$c.log 2>&1; then \
+	    tail -n 40 $(SCBUILD)/fuzz/fz_$$c.log; exit 1; fi; \
+	  echo "fz_$$c : aucun plantage en $(FUZZ_SECONDS) s"; \
 	done
 
 fuzz-station: fuzz-station-chaines

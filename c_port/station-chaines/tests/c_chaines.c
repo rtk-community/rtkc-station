@@ -15,17 +15,70 @@
 #include <event2/event.h>
 
 #include "gc_test/harness.h"
+#include "../src/st_capture.h"
 #include "station/st_lcaster.h"
+#include "../src/st_profil.h"
+#include "../src/st_table.h"
+#include "gnss_codec/gc_bits.h"
+#include "../src/st_imu.h"
+#include <fcntl.h>
 #include "station/st_ntrip.h"
 #include "station/st_route.h"
 #include "station/st_chaines.h"
 #include "station/st_shared.h"
+#include "../src/st_rover.h"
+#include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_frame.h"
 #include "gnss_codec/gc_time.h"
 #include "gnss_codec/gc_bits.h"
 #include "gnss_codec/gc_station.h"
 
 #define CHECK(what, cond) ((cond) ? c_ok() : c_fail(what, #cond))
+
+#include "../src/st_integrity.h"
+#include "gnss_codec/gc_time.h"
+
+static void check_integrity(void)
+{
+    st_integrity v = {0};
+    gc_msm_header h = {.constellation = GC_GPS, .epoch.tow = 604799000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 0;
+    h.multiple_message = true;
+    st_integrity_msm(&v, &h);
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_BDS_TOW, .tow = 604786000};
+    h.constellation = GC_BEIDOU;
+    st_integrity_msm(&v, &h);
+    h.constellation = GC_GLONASS;
+    h.epoch = (gc_msm_epoch){.kind = GC_EPOCH_GLONASS, .tod_ms = 10800000 - gc_current_gps_utc_leap_s()*1000};
+    st_integrity_msm(&v, &h);
+    CHECK("semaine, minuit et échelles de temps", !v.backwards && !v.mixed && v.msm == 4);
+    h.multiple_message = false;
+    h.constellation = GC_GALILEO;
+    h.epoch = (gc_msm_epoch){.tow = 1000};
+    st_integrity_msm(&v, &h);
+    h.epoch.tow = 500;
+    st_integrity_msm(&v, &h);
+    CHECK("écart entre constellations et retour de temps", v.mixed == 1 && v.backwards == 1);
+    h.station_id++;
+    h.epoch.tow = 0;
+    st_integrity_msm(&v, &h);
+    CHECK("nouvel identifiant", v.backwards == 1);
+    gc_station_position p = {.x = 4000000};
+    st_integrity_position(&v, &p, 0);
+    p.x += 0.1;
+    st_integrity_position(&v, &p, 1000);
+    CHECK("attendre une confirmation", !v.changes);
+    p.itrf_year++;
+    st_integrity_position(&v, &p, 6000);
+    CHECK("durée bornée par les observations", v.confirmed && v.last_offset_ms - v.first_offset_ms == 5000);
+    CHECK("différence persistante et repère", v.changes == 1 && v.frames == 1);
+    st_integrity_position(&v, &p, 5000);
+    CHECK("horloge en recul, nouvelle série", !v.confirmed);
+    p.station_id++;
+    st_integrity_position(&v, &p, 7000);
+    CHECK("autre base", v.changes == 1 && !v.displaced);
+}
 
 void c_rtcm_sortie(void);
 void c_continuite_ntrip(void);
@@ -254,6 +307,19 @@ static void c_announced(void)
         n = frame_1033("U-BLOX ZED-F9P", "HPG 1.32", f, sizeof f);
         (void)st_router_input(r, 0, 1, f, n, 2000);
         CHECK("annonce : remplacée", !strcmp(ps.announced.receiver, "U-BLOX ZED-F9P") && ps.announced.at_ms == 2000);
+        uint8_t ref[19] = {0x3e, 0xd0, 7};
+        CHECK("intégrité : référence reçue", gc_encode_frame(ref, sizeof ref, f, sizeof f, &n) == GC_OK &&
+              st_router_input(r, 0, 1, f, n, 2100));
+        sj *diag = st_integrity_json(r);
+        uint64_t refs;
+        CHECK("intégrité : référence comptée une seule fois",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 1);
+        sj_free(diag);
+        CHECK("intégrité : nouvelle session", st_router_input(r, 0, 2, m, mn, 2200));
+        diag = st_integrity_json(r);
+        CHECK("intégrité : ancienne référence oubliée",
+              sj_as_u64(sj_get(diag, "references"), &refs) && refs == 0);
+        sj_free(diag);
     }
     st_router_free(r);
     st_config_free(&cfg);
@@ -606,6 +672,77 @@ static void put_text(const char *path, const char *s, size_t n)
     if (f) fclose(f);
 }
 
+static void c_imu(void)
+{
+    char dir[] = "/tmp/c-imu-XXXXXX", path[128];
+    CHECK("refus hors tube", !st_imu_open("/dev/null", true) && !st_imu_open(nullptr, false));
+    if (!mkdtemp(dir)) { CHECK("dossier IMU", false); return; }
+    snprintf(path, sizeof path, "%s/mesures", dir);
+    CHECK("tube IMU", !mkfifo(path, 0600));
+    st_imu *s = st_imu_open(path, true);
+    int w = open(path, O_WRONLY | O_NONBLOCK);
+    CHECK("connexion IMU", s && w >= 0);
+    if (s && w >= 0) {
+        for (unsigned i = 1; i <= 5; i++) {
+            CHECK("simulation IMU", write(w, "0 0 1000\n", 9) == 9);
+            st_imu_poll(s, i * 1000);
+        }
+        CHECK("référence stable", s->baseline == 5 && !s->alarm);
+        st_imu_feed(s, "0 0 ", 4, 6000);
+        st_imu_feed(s, "2200\n0 0 2200\n", 14, 6000);
+        CHECK("choc unique", s->shocks == 1 && !s->alarm);
+        const char tilt[] = "174 0 985\n";
+        for (unsigned i = 0; i < 80; i++) st_imu_feed(s, tilt, sizeof tilt - 1, 7000);
+        CHECK("rafale sans alerte", !s->alarm);
+        for (unsigned i = 8; i <= 17; i++) st_imu_feed(s, tilt, sizeof tilt - 1, i * 1000);
+        CHECK("inclinaison durable", s->angle > 9 && s->angle < 11 && s->alarm);
+        CHECK("capteur absent", !st_imu_fresh(s, 21000));
+        st_imu_feed(s, "0 0 1000\n", 9, 22000);
+        CHECK("retour au repos", !s->alarm && st_imu_fresh(s, 22000));
+        char bad[100] = {0};
+        bad[99] = '\n';
+        st_imu_feed(s, bad, sizeof bad, 23000);
+        st_imu_feed(s, "32001 0 0\n", 10, 23000);
+        CHECK("entrées invalides", s->rejected == 2);
+    }
+    if (w >= 0) close(w);
+    st_imu_free(s);
+    unlink(path);
+    rmdir(dir);
+}
+
+static void c_rover(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"A\"\n"
+                               "[[pipeline.output]]\nkind=\"ntrip\"\nhost=\"127.0.0.1\"\nmountpoint=\"B\"\n"
+                               "rover_check=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("rover actif sur la seule sortie choisie", ok && !cfg.pipelines[0].outputs[0].rover_check &&
+          cfg.pipelines[0].outputs[1].rover_check);
+    if (ok) st_config_free(&cfg);
+    st_sample a = {0}, b = {0};
+    st_rover rover = {.active = &a};
+    st_rover_start(&rover, &b, nullptr, nullptr, nullptr, false, 1);
+    CHECK("rover unique", rover.active == &a && !b.state);
+    for (int i = 0; i < 2; i++) {
+        int64_t now = 1790000000000LL + i * 1000;
+        uint32_t t = (uint32_t)gc_gps_tow_ms(now);
+        uint8_t pl[30] = {0x43, 0x20, 7, (uint8_t)(t >> 22), (uint8_t)(t >> 14),
+                          (uint8_t)(t >> 6), (uint8_t)(t << 2), [9] = 64, [17] = 64, [21] = 64};
+        gc_frame f;
+        CHECK("rover, trame", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+        CHECK("rover, trame étrangère", !st_rover_observe(&rover, f.raw, f.len, now));
+        st_sample_sent(&a, f.raw, f.len);
+        CHECK("rover, trop ancienne", !st_rover_observe(&rover, f.raw, f.len, now + 8000));
+        CHECK("rover, fragment", !st_rover_observe(&rover, f.raw, 4, now));
+        CHECK("rover, progrès confirmé", st_rover_observe(&rover, f.raw + 4, f.len - 4, now) == (i == 1));
+        if (!i) CHECK("rover, répétition", !st_rover_observe(&rover, f.raw, f.len, now + 1));
+    }
+    st_rover_stop(&rover);
+}
+
 void c_enreg(void);
 static void c_purge_avant_ouverture(bool sure)
 {
@@ -744,6 +881,49 @@ static int hs_sh(const char *dir, const char *cmd)
     return system(s);
 }
 
+static void c_description(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\n"
+                               "kind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                               "auto_description=true\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("description locale, choix", ok && cfg.pipelines[0].outputs[0].auto_description);
+    if (ok) st_config_free(&cfg);
+    static const char choix[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:9\"\nmountpoint=\"B\"\n"
+                                "[[pipeline.output]]\nkind=\"ntrip_caster\"\nlisten=\"127.0.0.1:10\"\nmountpoint=\"C\"\n"
+                                "auto_description=false\n";
+    ok = st_config_parse(choix, sizeof choix - 1, &cfg);
+    CHECK("description automatique éteinte d'origine et refus explicite",
+          ok && !cfg.pipelines[0].outputs[0].auto_description && !cfg.pipelines[0].outputs[1].auto_description);
+    if (ok) st_config_free(&cfg);
+    st_lc_settings settings = {.mountpoint = "B", .name = "base"};
+    st_table table = {0};
+    uint8_t pl[22] = {0x43, 0x20, 7};
+    gc_frame f;
+    ge_ds d = {0};
+    CHECK("description locale, MSM4", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 1000, nullptr);
+    st_table_note(&table, f.raw, f.len, 2000, nullptr);
+    st_table_response(&d, &settings, true, &table, 3000);
+    CHECK("description locale, fréquence et débit", d.s && strstr(d.s, "STR;B;base;RTCM 3;1074(1);0;GPS;") &&
+          strstr(d.s, ";none;N;N;224;\r\nENDSOURCETABLE\r\n"));
+    ge_ds_free(&d);
+    pl[0] = 0x44; pl[1] = 0x60; pl[2] = 8;
+    CHECK("description locale, autre station", gc_encode_frame(pl, sizeof pl, f.raw, sizeof f.raw, &f.len) == GC_OK);
+    st_table_note(&table, f.raw, f.len, 3100, nullptr);
+    st_table_response(&d, &settings, false, &table, 3200);
+    CHECK("description locale, bascule", d.s && !strstr(d.s, "1074") && strstr(d.s, ";1094;0;GAL;"));
+    ge_ds_free(&d);
+    st_table_response(&d, &settings, true, &table, 123100);
+    CHECK("description locale, expiration", d.s && !strstr(d.s, "1094") && !strstr(d.s, "GAL"));
+    ge_ds_free(&d);
+    st_lc_sourcetable_response(&d, &settings, false);
+    CHECK("description par défaut inchangée", d.s && strstr(d.s, ";RTCM 3.3;;2;GNSS;"));
+    ge_ds_free(&d);
+}
+
 static void c_heure_sure(void)
 {
     char dir[] = "/tmp/c-chaines-heure-XXXXXX";
@@ -809,6 +989,60 @@ static void c_arret_place(void)
     if (b) event_base_free(b);
     st_config_free(&cfg);
     CHECK("arrêt et place : dossier effacé", hs_sh(dir, "rm -rf \"$PWD\"") == 0);
+}
+
+static void count_sent(void *arg, const uint8_t *f, size_t n, const void *source)
+{
+    (void)source;
+    CHECK("cadence, CRC", !gc_crc24q(f, n));
+    (*(int *)arg)++;
+}
+
+static void c_profil(void)
+{
+    static const char toml[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                               "host=\"127.0.0.1\"\nmountpoint=\"B\"\nmsm=\"msm4_1hz\"\n";
+    st_config cfg;
+    bool ok = st_config_parse(toml, sizeof toml - 1, &cfg);
+    CHECK("profil par destination", ok && cfg.pipelines[0].outputs[0].msm_profile == 3);
+    if (ok) st_config_free(&cfg);
+    st_rate rate = {0};
+    int sent = 0;
+    for (int j = 0; j < 5; j++) {
+        uint8_t pl[64];
+        gc_bitwriter w;
+        gc_bw_init(&w, pl, sizeof pl);
+        gc_bw_u(&w, 1077, 12); gc_bw_u(&w, 17, 12); gc_bw_u(&w, 500 * j, 30);
+        gc_bw_u(&w, j == 3, 1); gc_bw_u(&w, 0, 18);
+        gc_bw_u(&w, 1, 64); gc_bw_u(&w, 1, 32); gc_bw_u(&w, 1, 1);
+        gc_bw_u(&w, 74, 8); gc_bw_u(&w, 0, 4); gc_bw_u(&w, 215, 10); gc_bw_i(&w, 44, 14);
+        gc_bw_i(&w, -64, 20); gc_bw_i(&w, 48, 24); gc_bw_u(&w, 64, 10);
+        gc_bw_u(&w, 1, 1); gc_bw_u(&w, 736, 10); gc_bw_i(&w, -42, 15);
+        gc_frame input, out;
+        CHECK("MSM7", gc_encode_frame(pl, gc_bw_len_bytes(&w), input.raw, sizeof input.raw, &input.len) == GC_OK);
+        bool converted = st_to_msm4(input.raw, input.len, &out);
+        CHECK("MSM4", converted && out.len < input.len && gc_frame_msg_type(out.raw, out.len) == 1074 &&
+              gc_crc24q(out.raw, out.len) == 0 && st_fin_same(st_fin_read(input.raw, input.len), st_fin_read(out.raw, out.len)));
+        if (converted) {
+            gc_bitreader r;
+            gc_br_init(&r, out.raw + 3, out.len - 6);
+            int64_t x;
+            uint64_t u;
+            CHECK("distance, phase, verrouillage, demi-cycle, C/N0",
+                  gc_br_skip(&r, 188) && gc_br_i(&r, 15, &x) && x == -2 &&
+                  gc_br_i(&r, 22, &x) && x == 12 && gc_br_u(&r, 4, &u) && u == 2 &&
+                  gc_br_u(&r, 1, &u) && u == 1 && gc_br_u(&r, 6, &u) && u == 46);
+        }
+        st_rate_feed(&rate, input.raw, input.len, j * 500, nullptr, count_sent, &sent);
+        CHECK("troncature, ne rien convertir", !st_to_msm4(input.raw, input.len - 1, &out));
+    }
+    CHECK("une époque par seconde et reprise intacte de la trame isolée", sent == 4);
+    /* Un profil à l'arrêt ne doit laisser aucun paramètre implicite. */
+    const char original[] = "[[pipeline]]\nid=\"base\"\ninput=[]\n[[pipeline.output]]\nkind=\"ntrip\"\n"
+                            "host=\"127.0.0.1\"\nmountpoint=\"B\"\n";
+    ok = st_config_parse(original, sizeof original - 1, &cfg);
+    CHECK("sans choix, aucune transformation", ok && cfg.pipelines[0].outputs[0].msm_profile == 0);
+    if (ok) st_config_free(&cfg);
 }
 
 /* Octets nuls dans l'en-tête (trouvé par la cible fuzz sc_lc_requete, équivalent C de
@@ -957,6 +1191,59 @@ static void c_bascule_attente(bool principal_vivant)
     st_selector_free(&s);
 }
 
+static void wait_clip(st_capture *c)
+{
+    st_capture_tick(c, UINT64_MAX);
+    for (unsigned i = 0; i < 2000 && !st_capture_done(c); i++)
+        nanosleep(&(struct timespec){0, 1000000}, nullptr);
+    CHECK("capture terminée", st_capture_done(c));
+}
+
+static void c_capture(void)
+{
+    const char *target = st_capture_target("B=/mnt/archives/extraits", "B");
+    CHECK("une chaîne précise", target && !strcmp(target, "/mnt/archives/extraits"));
+    CHECK("capture inactive et chemins refusés",
+          !st_capture_target(nullptr, "B") && !st_capture_target("", "B") &&
+          !st_capture_target("BX=/volume/B", "B") && !st_capture_target("B=/volume/B", "BX") &&
+          !st_capture_target("=//", "") && !st_capture_target("B=relatif", "B") &&
+          !st_capture_target("B=", "B") && !st_capture_target("B=/", "B"));
+    CHECK("refus du stockage système", !st_capture_open("/") && !st_capture_open(nullptr));
+    char dir[] = "/dev/shm/rtcm-XXXXXX", path[128], moved[128];
+    CHECK("dossier en mémoire", mkdtemp(dir));
+    st_capture *c = st_capture_open(dir);
+    CHECK("volume de simulation", c);
+    if (!c) return;
+    for (unsigned i = 0; i < 140; i++) {
+        unsigned char b = (unsigned char)i;
+        st_capture_frame(c, i * 60000, 0, &b, 1);
+    }
+    CHECK("base lente régulière", st_capture_done(c));
+    st_capture_frame(c, 9000000, 0, "A", 1);
+    st_capture_frame(c, 9001000, 0, "B", 1);
+    wait_clip(c);
+    snprintf(path, sizeof path, "%s/incident-01.rtcm3", dir);
+    FILE *f = fopen(path, "rb");
+    CHECK("extrait reçu", f);
+    if (f) {
+        for (int i = 12; i < 140; i++) CHECK("ordre circulaire", fgetc(f) == i);
+        CHECK("après reprise", fgetc(f) == 'A' && fgetc(f) == 'B' && fgetc(f) == EOF);
+        fclose(f);
+    }
+    snprintf(moved, sizeof moved, "%s-alt", dir);
+    CHECK("retrait du dossier", !rename(dir, moved) && !mkdir(dir, 0700));
+    st_capture_frame(c, 9002000, 1, "C", 1);
+    wait_clip(c);
+    CHECK("aucun repli", access(path, F_OK) && !rmdir(dir) && !rename(moved, dir));
+    st_capture_frame(c, 9003000, 2, "D", 1);
+    wait_clip(c);
+    CHECK("premier extrait conservé", !unlink(path));
+    snprintf(path, sizeof path, "%s/incident-02.rtcm3", dir);
+    CHECK("reprise sur le volume initial", !unlink(path));
+    st_capture_free(c);
+    CHECK("aucun résidu", !rmdir(dir));
+}
+
 void run_c_specific(void)
 {
     c_rupture_ntrip();
@@ -964,14 +1251,19 @@ void run_c_specific(void)
     c_bascule_attente(true);
     c_rtcm_sortie();
     c_secours();
+    c_profil();
     c_octets_nuls();
     c_position_initiale();
     c_vigie_reprise();
     c_continuite_ntrip();
+    c_imu();
     c_reconnect();
     c_enreg();
     c_purge_avant_ouverture(true);
     c_purge_avant_ouverture(false);
+    c_description();
+    c_rover();
+    c_capture();
     c_heure_sure();
     c_arret_place();
     c_tail();
@@ -1008,4 +1300,5 @@ void run_c_specific(void)
     CHECK("tic sans entrée", !st_selector_on_tick(&s, 5));
     (void)sw;
     st_selector_free(&s);
+    check_integrity();
 }

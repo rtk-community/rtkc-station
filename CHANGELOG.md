@@ -6,6 +6,18 @@
 - Position de la base. Dans Réglages, la Station peut calculer sa position avec 24 h de mesures et la faire vérifier par PRIDE PPP-AR (facultatif). Le résultat est à l’essai : il est à lire seulement, rien n’est appliqué.
 
 - Surveillance de la position (éteinte d’origine tant que le calcul est à l’essai) : la Station met de côté les mesures de chaque journée, recalcule la position quand les données précises sont publiées et garde la suite. Elle n’envoie rien et ne signale pas encore de mouvement.
+- Module C pour un microcontrôleur qui surveille à part la diffusion et l’alimentation. Il n’est pas dans la Station et n’a jamais été essayé sur une vraie carte.
+- Sur réglage (`RTKC_IMU_PIPELINE`), la Station signale les chocs et une inclinaison persistante lus d’un capteur, sans changer la diffusion. Éteint d’origine, jamais essayé sur du vrai matériel.
+- Sur réglage (`RTKC_CAPTURE`), la Station garde un extrait des trames autour d’une interruption ou d’une bascule, sur un volume dédié. Éteint d’origine, jamais essayé sur du vrai matériel.
+- Sur réglage (`STATION_DIAGNOSTIC_HUB`), la télémétrie dit aussi les refus du hub, les reprises et les rapports abandonnés. Éteint d'origine.
+- Conteneur : la recette de l’image citée par `docker-compose.yml` est dans le dépôt, avec un essai de premier démarrage.
+- Flux → Disponibilité montre la part des relevés de 10 s où au moins une destination a été servie. État → Liaisons dit le résultat du rover de contrôle et les incohérences de temps ou de position du flux, quand il y en a.
+- Disponibilité : les journées comptent à part les relevés observés, ceux où le récepteur a envoyé des données et ceux où elles sont parties vers un caster.
+- Réglages → une sortie vers un caster : « Rover de contrôle ». La Station relit son point de montage sans mot de passe et vérifie que ses trames y arrivent. Un seul contrôle à la fois, éteint au départ.
+- Diagnostic : la Station compte les retours en arrière du temps, les époques mélangées et les changements de référence du récepteur actif. Les corrections ne changent pas.
+- Réglages → une sortie : « Messages envoyés » (flux d’origine ou MSM4), « Cadence » (toutes les époques ou une par seconde au plus) et, pour le caster local, « Description automatique du flux local ». Flux d’origine et éteint au départ.
+- Banc : comparer le temps processeur, la mémoire, les écritures et le délai de deux versions de la Station, sur la machine seule.
+- Essais : le caster local est comparé ligne à ligne à la référence, champ de version compris, à version égale.
 
 ## 1.0.0-rc.3 — 2 janvier 2027
 
