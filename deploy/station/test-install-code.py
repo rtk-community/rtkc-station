@@ -65,6 +65,7 @@ class ProtectionRTKBase(unittest.TestCase):
         faux = r"""
 set -euo pipefail
 ETC=$1; ACTIF=$2; IMAGE=$3; ANCIEN=$4; SANS_REPRISE=$5; ACTIVE=$6
+STATE=$ETC/services.before; A_STATE_DIR=$ETC/avant
 A_ETC=$ETC/avant; A_COMPTE=rtkc; COMPTE=rtkc; ACTION=install
 ancienne_station_presente() { [ "$ANCIEN" = 1 ]; }
 systemctl() {

@@ -3,6 +3,8 @@
 
 ## À venir
 
+- Installation. La Station reprend un fichier de réglages privé de RTKBase. Le retour vérifie les services à relancer et retire le pare-feu propre à la Station, comme la désinstallation.
+
 - Quand le hub annonce la fonction, la télémétrie lui indique l’état des enregistrements de la chaîne, la cause d’une pause et la place disponible si elle est connue.
 - Disque plein. La connexion et le choix de gestion des anciens enregistrements restent possibles en mémoire jusqu’au redémarrage.
 - Enregistrements. Le bilan de la Station indique une pause faute de place ou un disque absent quand les écritures sont interrompues.

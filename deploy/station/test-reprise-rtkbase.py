@@ -66,6 +66,7 @@ for u in "${l[@]}"; do case "$c" in
           [ ! -e @R@/ctrl_c ] || [ "$u" != str2str_tcp ] || kill -INT 0
           [ "$(cat @R@/panne 2>/dev/null)" != "$u" ] || exit 1
           : > "$S/$u.enabled"; [ $now = 0 ] || : > "$S/$u.active" ;;
+  stop) rm -f "${S:?}/${u:?}.active" ;;
   start|restart) : > "$S/$u.active"
            # Session SSH fermée pendant que la Station démarre.
            [ ! -e @R@/session_fermee ] || kill -HUP $PPID
@@ -190,6 +191,109 @@ class RepriseRtkbase(unittest.TestCase):
         self.assertIn("rien n'a changé", p.stderr)
         self.assertIn(dit, p.stderr)
         self.assertEqual(self.photo(), avant, "un refus ne doit rien toucher")
+
+    def pare_feu_station(self):
+        unite = self.r / "etc/systemd/system"
+        programme = self.r / "usr/local/sbin/rtkc-pare-feu"
+        programme.parent.mkdir(exist_ok=True)
+        programme.write_text("#!/bin/sh\n[ \"$1\" = couper ] || exit 1\necho couper >> " + str(self.r / "appels") + "\n")
+        programme.chmod(0o755)
+        nft = self.r / "outils/nft"
+        nft.write_text("#!/bin/sh\nexit 0\n")
+        nft.chmod(0o755)
+        regles = self.r / "etc/rtkc/pare-feu.nft"
+        regles.parent.mkdir(exist_ok=True)
+        regles.write_text("test")
+        prefixe = "rtkc-pare-feu"
+        for fin in (".service", "-config.path", "-surveiller.timer", "-config.service", "-surveiller.service"):
+            fichier = unite / (prefixe + fin)
+            fichier.write_text(f"PathChanged={self.toml}\n" if fin == "-config.path" else
+                               f"ExecStart={programme} --station {self.toml} surveiller\n")
+            for etat in ("active", "enabled"):
+                (self.r / "sd" / (fichier.name.removesuffix(".service") + "." + etat)).touch()
+        return programme, regles
+
+    def test_retour_puis_installation_simple_refusee(self):
+        self.reussi(self.reprendre())
+        self.reussi(self.lancer("--rollback"))
+        avant = self.photo()
+        p = self.lancer()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--replace-rtkbase", p.stderr)
+        self.assertEqual(self.photo(), avant)
+
+    def test_retour_coupe_la_protection_station(self):
+        self.reussi(self.reprendre())
+        outil, regles = self.pare_feu_station()
+        self.reussi(self.lancer("--rollback"))
+        self.assertIn("couper", (self.r / "appels").read_text().splitlines())
+        self.assertFalse(list((self.r / "sd").glob("rtkc-pare-feu*.active")))
+        self.assertTrue(outil.exists() and regles.exists())
+        self.assertEqual(self.en_service(), (sorted(SERVICES), False))
+
+    def test_desinstallation_retrait_station(self):
+        self.reussi(self.reprendre())
+        outil, regles = self.pare_feu_station()
+        p = self.lancer("--uninstall", "--purge")
+        self.reussi(p)
+        self.assertIn("couper", (self.r / "appels").read_text().splitlines())
+        self.assertFalse(list((self.r / "sd").glob("rtkc-pare-feu*.active")))
+        self.assertFalse(list((self.r / "etc/systemd/system").glob("rtkc-pare-feu*")))
+        self.assertFalse(outil.exists())
+        self.assertFalse(regles.exists())
+        self.assertTrue(self.releve.exists())
+        for reste in ("rtkc-station-reprise", "rtkc-station-rtkbase", "compte rtkc"):
+            self.assertIn(reste, p.stdout + p.stderr)
+
+    def test_desinstallation_garde_la_protection_partagee(self):
+        self.reussi(self.reprendre())
+        outil, regles = self.pare_feu_station()
+        (self.r / "opt/rtkc-hub").mkdir()
+        p = self.lancer("--uninstall")
+        self.reussi(p)
+        self.assertTrue(outil.exists() and regles.exists())
+        self.assertTrue((self.r / "sd/rtkc-pare-feu.active").exists())
+        self.assertNotIn("couper", (self.r / "appels").read_text().splitlines())
+        self.assertIn("Hub", p.stdout + p.stderr)
+
+    def test_reglages_septentrio(self):
+        source = self.r / "opt/rtkbase/settings.conf"
+        source.write_text(SETTINGS.replace("u-blox_ZED-F9P", "Septentrio_Mosaic-X5")
+                          .replace("receiver_format='ubx'", "receiver_format='sbf'"))
+        cfg = source.parent / "receiver_cfg"
+        cfg.mkdir()
+        (cfg / "Septentrio_Mosaic-X5_4.15.cfg").write_text("login, essai, fictif, vide, vide\n")
+        self.reussi(self.reprendre("--edition", "master", "--settings", str(source)))
+        utilisateur = self.toml.parent / "secrets/septentrio-login"
+        self.assertEqual(utilisateur.read_text().splitlines(), ["essai", "fictif"])
+        self.assertNotIn("fictif", self.toml.read_text())
+        self.assertEqual(utilisateur.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(list((self.r / "tmp").iterdir()))
+
+    def test_reglages_prives(self):
+        source = self.r / "reglages choisis.conf"
+        source.write_text(SETTINGS.replace("ESSAIA", "CHOIX"))
+        source.chmod(0o600)
+        self.reussi(self.reprendre("--settings", str(source)))
+        self.assertEqual(self.casters(), ["CHOIX", "ESSAIB"])
+        self.assertFalse(list((self.r / "tmp").iterdir()))
+        self.assertEqual(source.read_text(), SETTINGS.replace("ESSAIA", "CHOIX"))
+
+    def test_reglages_refuses_avant_arret(self):
+        source = self.r / "dossier-prive"
+        source.mkdir(mode=0o700)
+        lien = source / "lien"
+        lien.symlink_to(self.r / "opt/rtkbase/settings.conf")
+        gros = source / "gros"
+        gros.write_bytes(b"X" * (4 * 1024 * 1024 + 1))
+        for fichier in (source, lien, gros, source / "absent"):
+            with self.subTest(fichier=fichier):
+                avant = self.photo()
+                p = self.reprendre("--settings", str(fichier))
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("settings.conf", p.stderr)
+                self.assertEqual(self.photo(), avant)
+                self.assertEqual(self.en_service(), (sorted(SERVICES), False))
 
     def test_reprise_apres_premier_demarrage_sans_recepteur(self):
         """Le programme doit recevoir --replace même lorsque le fichier ne porte aucune chaîne."""
