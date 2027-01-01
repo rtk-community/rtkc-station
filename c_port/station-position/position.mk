@@ -110,6 +110,8 @@ SPSERVICE = $(SPSANSRES) python3 -I station-position/banc/service.py $(1)/servic
 SPENVOI = $(SPSANSRES) python3 -I station-position/banc/envoi.py $(1)/envoi-essai
 
 test-station-position:
+	# Seuil d'accord avec PRIDE : celui de l'épreuve, partout dans le programme.
+	python3 -I station-position/banc/seuil.py
 	# Les deux interrupteurs de l'épreuve : basculés l'un sans l'autre, rien ne se construit.
 	@mkdir -p $(SPBUILD)
 	for d in -DST_LEVE_NIVEAU=3 -DST_PRIDE_EPROUVE=0; do \
