@@ -5,7 +5,7 @@
 
 - Récepteurs. Sur une Station neuve, la recherche de vitesse continue après des octets illisibles si la Station peut vérifier que le port est libre.
 - Publication. Un contrôle hebdomadaire compare les bibliothèques liées à la Station aux versions Alpine sur les trois architectures.
-- Démarrage. Si le stockage passe en lecture seule, la Station relance la version en service ; si le suivi de mise à jour est incomplet, le programme installé. Elle suspend alors les mises à jour et affiche une alerte critique.
+- Démarrage. Si le stockage ne s’écrit plus (lecture seule, ou disque plein avant la première préparation), la Station relance la version en service ; si le suivi de mise à jour est incomplet, le programme installé. Elle suspend alors les mises à jour et affiche une alerte critique.
 
 ## 1.0.0-rc.3 — 2 janvier 2027
 

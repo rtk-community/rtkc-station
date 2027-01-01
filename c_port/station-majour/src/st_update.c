@@ -941,6 +941,12 @@ static int version_confirmee(int bin)
     return fd;
 }
 
+/* Disque qui refuse l'écriture : lecture seule, erreur, plein (ou quota atteint). */
+static bool disque_refuse(int code)
+{
+    return code == EROFS || code == EIO || code == ENOSPC || code == EDQUOT;
+}
+
 /* Sans verrou inscriptible, ne rien modifier dans bin/. La version confirmée reste en service, car elle
  * seule est sûre de relire ses réglages ; sinon, ou si elle ne démarre pas, le programme installé, qui
  * assure déjà cette garde, reprend les arguments de service. */
@@ -970,13 +976,13 @@ int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
     static bool averti;
     if (!base) base = rtkc_chemin_repli("/var/lib/rtkc-station", "/var/lib/rtkc-station", &averti);
     int bin = st_upd_versions(base);
-    if (bin == -EROFS || bin == -EIO) return secours_disque(-bin, -1, argv, err);
+    if (bin < 0 && disque_refuse(-bin)) return secours_disque(-bin, -1, argv, err);
     if (bin < 0) return dir_err(err, bin);
     int ouverture = 0;
     int lock = update_lock(bin, err, &ouverture), rc = -1, cur_fd = -1, prev_fd = -1, hist = -1, hist_fd = -1, dir_fd = -1,
         lock_fd = -1;
     char *cur = nullptr, *prev = nullptr;
-    if (ouverture == EROFS || ouverture == EIO) {
+    if (disque_refuse(ouverture)) {
         return secours_disque(ouverture, bin, argv, err);
     }
     if (lock < 0) goto out;
@@ -987,7 +993,12 @@ int st_upd_launcher_guard(int argc, char **argv, ge_ds *err)
             goto out;
         }
     } else if (errno != EEXIST) {
-        io(err, errno);
+        const int code = errno;
+        if (disque_refuse(code)) {
+            close(lock);
+            return secours_disque(code, bin, argv, err);
+        }
+        io(err, code);
         goto out;
     }
     hist = st_ad_child(bin, "history");

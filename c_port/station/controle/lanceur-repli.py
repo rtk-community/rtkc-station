@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Démarrage et reprise avec le seul programme installé. Réseau et montages isolés."""
+import errno
 import hashlib
 import importlib.util
 import os
@@ -26,6 +27,7 @@ def relever(dossier):
 
 class Base(B.Station):
     montee = False
+    plein = None
 
     def ouvrir_caster(self, port):
         self.caster = socket.create_server(("127.0.0.1", port))
@@ -63,12 +65,17 @@ class Base(B.Station):
         self.journal = self.dir.with_suffix(".log")
         versions = self.dir / "bin"
         versions.mkdir()
-        (versions / "history").mkdir()
-        (versions / ".update.lock").touch(mode=0o600)
-        empreinte = hashlib.sha256(B.programme.read_bytes()).hexdigest()
         cas = self.dir.name
+        if cas == "plein_sans_verrou":
+            # Petit système de fichiers privé, dont tous les numéros de fichier seront pris.
+            subprocess.run(["mount", "-t", "tmpfs", "-o", "size=96m,nr_inodes=32", "tmpfs", versions], check=True)
+            self.plein = versions
+        (versions / "history").mkdir()
+        if cas != "plein_sans_verrou":
+            (versions / ".update.lock").touch(mode=0o600)
+        empreinte = hashlib.sha256(B.programme.read_bytes()).hexdigest()
         (versions / "installed.sha256").write_text("" if cas.startswith("empreinte") else empreinte + "\n")
-        if cas in ("empreinte", "lecture_seule_version"):
+        if cas in ("empreinte", "lecture_seule_version", "plein_sans_verrou"):
             # Une version posée par la Station est en service et confirmée.
             (versions / "9.9.9").mkdir()
             shutil.copy2(B.programme, versions / "9.9.9" / "rtkc-station")
@@ -83,6 +90,13 @@ class Base(B.Station):
             self.montee = True
             subprocess.run(["mount", "-o", "remount,bind,ro", self.dir], check=True)
             assert os.statvfs(self.dir).f_flag & os.ST_RDONLY
+        if cas == "plein_sans_verrou":
+            try:
+                for i in range(64):
+                    (versions / f"bourre{i}").touch()
+                raise AssertionError("le petit disque ne se remplit pas")
+            except OSError as e:
+                assert e.errno == errno.ENOSPC, e
         self.avant = relever(versions)
         self.reglages = (self.dir / "station.toml").read_bytes()
         super().lancer(["bash", LANCEUR, B.programme],
@@ -100,7 +114,7 @@ def essayer(cas, mots):
         constat = B.attendre(lambda: next((d for d in s.lire("agents")["diagnoses"] if d["class"] == "maj.suspendue"), None),
                              150, "constat absent des pages")
         assert constat["level"] == "critical" and mots in constat["cause"], constat
-        attendu = s.dir / "bin/9.9.9/rtkc-station" if cas == "lecture_seule_version" else B.programme
+        attendu = s.dir / "bin/9.9.9/rtkc-station" if cas in ("lecture_seule_version", "plein_sans_verrou") else B.programme
         assert attendu.samefile(f"/proc/{s.p.pid}/exe"), os.readlink(f"/proc/{s.p.pid}/exe")
         s.terminer()
         assert s.avant == relever(s.dir / "bin")
@@ -117,6 +131,8 @@ def essayer(cas, mots):
         finally:
             if s.montee:
                 subprocess.run(["umount", s.dir], check=True)
+            if s.plein:
+                subprocess.run(["umount", s.plein], check=True)
             s.fermer()
 
 
@@ -144,6 +160,7 @@ if __name__ == "__main__":
     B.programme, B.prefixe = Path(sys.argv[1]).resolve(), []
     with tempfile.TemporaryDirectory() as B.travail:
         for cas, mots in (("lecture_seule", "lecture seule"), ("lecture_seule_version", "lecture seule"),
-                          ("empreinte", "empreinte"), ("en_attente", "incomplète")):
+                          ("empreinte", "empreinte"), ("en_attente", "incomplète"),
+                          ("plein_sans_verrou", "écriture")):
             essayer(cas, mots)
         reparer_empreinte()
