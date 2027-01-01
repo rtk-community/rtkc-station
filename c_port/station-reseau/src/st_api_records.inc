@@ -26,6 +26,12 @@ struct st_disque {
     size_t jours;
     st_resp r;
 
+    /* Changement de dossier RINEX. Le fil n'effectue aucune écriture. */
+    st_preparation *preparation;
+    bool permis, lot;
+    st_change *reprises;
+    size_t n_reprises;
+
     pthread_t th;
     atomic_bool actif;
     bool lance, muet;
@@ -81,6 +87,14 @@ static bool disque_lance(st_disque *j)
     return true;
 }
 
+static void disque_annule_reglage(st_disque *j)
+{
+    if (!j->permis) return;
+    st_settings_annuler(j->preparation);
+    st_write_permit_release();
+    j->permis = false;
+}
+
 static void disque_free(void *arg)
 {
     st_disque *j = arg;
@@ -89,6 +103,10 @@ static void disque_free(void *arg)
     for (int k = 0; k < 2; k++)
         if (j->tube[k] >= 0) close(j->tube[k]);
     st_resp_free(&j->r);
+    disque_annule_reglage(j);
+    st_preparation_free(j->preparation);
+    for (size_t i = 0; i < j->n_reprises; i++) st_change_free(&j->reprises[i]);
+    free(j->reprises);
     free(j->bloc);
     free(j->pipeline);
     free(j->rel);
@@ -107,6 +125,7 @@ static void disque_retire(st_disque *j)
 /* ---- Boucle ---- */
 static void disque_repond(st_disque *j, st_resp *r)
 {
+    disque_annule_reglage(j);
     st_later *l = j->l;
     j->l = nullptr;
     st_later_reply(l, r);

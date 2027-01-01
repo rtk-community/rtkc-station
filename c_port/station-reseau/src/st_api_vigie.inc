@@ -617,6 +617,73 @@ static void reglages_fait(ctx_t *c, st_resp *out, const char *what, const char *
     }
 }
 
+static void resultat_reglage(ctx_t *c, st_resp *out, int r, const ge_ds *e, const ge_ds *backup,
+                             const ge_ds *what, bool lot, const st_change *reprises, size_t n)
+{
+    if (r) {
+        st_write_permit_release();
+        reglage_refuse(out, r, e);
+        return;
+    }
+    reglages_fait(c, out, what->s ? what->s : "", backup->s ? backup->s : "",
+                  lot ? "réglages appliqués" : "réglage appliqué",
+                  lot ? "réglages appliqués" : "changement de réglage",
+                  n && appliquer_enregistrements(c->a, reprises, n));
+    if (lot) hdr(out, "cache-control", "no-store");
+}
+
+static void examiner_dossiers(st_disque *j) { st_settings_examiner(j->preparation); }
+
+static void dossiers_examines(st_disque *j)
+{
+    /* Après un délai dépassé ou un départ, le verrou est déjà libéré. */
+    if (!j->l || !j->permis) return;
+    ge_ds backup = {0}, what = {0}, e = {0};
+    int r = st_settings_terminer(j->preparation, j->a->config_path, &backup, &what, &e);
+    j->permis = false; /* le résultat libère le droit d'écriture ou programme la relance */
+    resultat_reglage(&(ctx_t){.a = j->a}, &j->r, r, &e, &backup, &what, j->lot, j->reprises, j->n_reprises);
+    ge_ds_free(&e);
+    ge_ds_free(&backup);
+    ge_ds_free(&what);
+}
+
+static void ecrire_changements(ctx_t *c, st_resp *out, bool lot, st_change *cs, size_t n,
+                                const st_settings_extra *xs, size_t nx)
+{
+    bool vif = !nx && sans_relance(c->a, cs, n);
+    ge_ds backup = {0}, what = {0}, e = {0};
+    st_preparation *p = nullptr;
+    int r = st_settings_preparer(c->a->config_path, edition_mode_of(c->a), lot, cs, n, xs, nx,
+                                 &backup, &what, &e, &p);
+    if (r != ST_SETTINGS_DISQUE) {
+        resultat_reglage(c, out, r, &e, &backup, &what, lot, cs, vif ? n : 0);
+    } else {
+        st_change *reprises = vif ? calloc(n, sizeof *reprises) : nullptr;
+        st_disque *j = vif && !reprises ? nullptr : disque_demande(c, out, examiner_dossiers);
+        if (!j) {
+            if (vif && !reprises) err(out, 500, "internal", "mémoire épuisée", true);
+            st_preparation_free(p);
+            st_write_permit_release();
+            free(reprises);
+        } else {
+            j->index = SIZE_MAX;
+            j->note = dossiers_examines;
+            j->preparation = p;
+            j->permis = true;
+            j->lot = lot;
+            if (vif) {
+                memcpy(reprises, cs, n * sizeof *cs);
+                memset(cs, 0, n * sizeof *cs);
+                j->reprises = reprises;
+                j->n_reprises = n;
+            }
+        }
+    }
+    ge_ds_free(&backup);
+    ge_ds_free(&what);
+    ge_ds_free(&e);
+}
+
 /* `POST /api/vigie/settings/apply` {"changes": [changement, …]} : les changements de
  * /api/settings/apply (même forme), appliqués dans l'ordre et écrits en une fois. */
 static void reglages_many(ctx_t *c, st_resp *out)
@@ -658,19 +725,7 @@ static void reglages_many(ctx_t *c, st_resp *out)
         err(out, 422, "settings_refused", e.len ? e.s : "changement illisible (forme de /api/settings/apply)", false);
     } else if (write_permit(out, "restart_pending",
                             "un changement vient d'être enregistré : la station redémarre, rechargez la page")) {
-        ge_ds backup = {0}, what = {0};
-        bool vif = !kx && sans_relance(c->a, cs, k);
-        int r = st_settings_rewrite_many(c->a->config_path, edition_mode_of(c->a), cs, k, xs, kx, &backup, &what, &e);
-        if (r) {
-            st_write_permit_release();
-            reglage_refuse(out, r, &e);
-        } else {
-            reglages_fait(c, out, what.s ? what.s : "", backup.s ? backup.s : "", "réglages appliqués",
-                          "réglages appliqués", vif && appliquer_enregistrements(c->a, cs, k));
-            hdr(out, "cache-control", "no-store");
-        }
-        ge_ds_free(&backup);
-        ge_ds_free(&what);
+        ecrire_changements(c, out, true, cs, k, xs, kx);
     }
 fini:
     ge_ds_free(&e);
