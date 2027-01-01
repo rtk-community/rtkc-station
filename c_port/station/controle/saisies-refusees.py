@@ -67,6 +67,20 @@ def principal():
                     assert r["code"] == "settings_refused", (nom, r)
             assert (d / "station.toml").read_bytes() == avant and not list(d.glob("secrets/*"))
         print(len(refus), "saisies refusées, seules et en lot", flush=True)
+        # Le dossier RINEX est réservé par le résultat de toute la demande.
+        for premiere in (False, True):
+            debut = CONFIG.replace('kind = "file"', 'kind = "rinex"') if premiere else CONFIG
+            (d / "station.toml").write_text(debut)
+            autre = enregistrement("./archives/", kind="rinex")
+            requetes = [(UN, {"change": autre}), (LOT, {"changes": [autre]})] if premiere else [
+                (LOT, {"changes": [enregistrement("archives", kind="rinex", index=0), autre]})]
+            with service(d):
+                avant = (d / "station.toml").read_bytes()
+                for route, corps in requetes:
+                    r = appel(APPAREIL, route, corps, code=422)[1]
+                    assert r["code"] == "settings_refused" and "dossier" in r["error"] and "RINEX" in r["error"], r
+                    assert (d / "station.toml").read_bytes() == avant
+        print("dossier RINEX partagé refusé seul, en lot et dans un lot qui change le format", flush=True)
         # Les saisies ordinaires passent toujours, accents et dossier d'un disque compris.
         for change in (caster(mountpoint="BASE_01-é", user="prénom.nom@exemple"), local(user="équipe"),
                        enregistrement("mes archives/base"), enregistrement("secrets-du-ciel"), enregistrement(str(d / "disque/base")),
