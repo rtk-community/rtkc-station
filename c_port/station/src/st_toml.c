@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Lecteur TOML (voir st_toml.h). Suit toml_parser 1.1.5 (lexème « atome », jonction des
  * scalaires, décodeur des scalaires) et toml 1.2.1 (de/parser : tables courantes, implicites,
  * pointées, en ligne, tableaux de tables), et toml_datetime 1.1.3 (lecture et affichage). */

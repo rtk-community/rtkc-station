@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de `receiver_job::run` (receiver_job.rs, contrat 18) sur la boucle libevent : inventaire
  * des résultats en attente et leur rapport au hub (archivage une fois acceptés), puis toutes les
  * 10 s l'ordre gardé par la liaison (`receiver_update`) : fenêtre, contrôle de la signature,

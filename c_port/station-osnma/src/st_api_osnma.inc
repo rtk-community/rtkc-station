@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Routes d'OSNMA en lecture seule (propres au C, sans équivalent Rust : le Rust répond 404), incluses
  * à la fin de st_api.c (mêmes réponses et mêmes contrôles de connexion que les routes portées).
  * Voir include/station/st_osnma.h et docs/guides/osnma.md. */

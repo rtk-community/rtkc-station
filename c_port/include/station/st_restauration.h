@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Réglages gardés dans un fichier (propre au C, sans équivalent Rust) : composer le fichier à télécharger,
  * reconnaître un fichier de la Station ou un settings.conf de RTKBase, en faire l'aperçu, l'appliquer.
  * Sans HTTP : les routes sont dans st_api_vigie.inc, communes à la Station en service et à l'assistant.

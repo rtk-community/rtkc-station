@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (oracle-station), sans Rust (sortie du Rust,
  * étape 8 : c_port/station/gel-oracles/README.md). Outils communs aux fichiers g_station*.c :
  * sortie des cas, écritures de Rust (`{}`, `{:e}`, `{:?}` d'un f64), listes de chaînes. */

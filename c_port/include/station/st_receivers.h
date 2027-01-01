@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/receivers.rs (lot A, tranche 2, moteur des chaînes) : profils de
  * récepteurs (u-blox ZED-X20P en base RTCM 3 et en sortie brute, débit des ports série u-blox,
  * Unicore UM980/UM982, Septentrio mosaic), rendu lisible (`render`) et récepteurs simulés qui

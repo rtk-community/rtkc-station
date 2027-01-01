@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_rapport.rs
  * (Unicode, rapports de position collés), m_state.rs (état des chaînes, bascules, contrôle
  * autonome). Les états des chaînes sont écrits par l'écriture JSON du C (st_pipeline_json),

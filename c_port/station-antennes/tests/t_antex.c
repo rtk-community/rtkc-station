@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Essais unitaires de la lecture ANTEX (include/station/st_antex.h) : fichiers fabriqués en ANTEX
  * 1.4 et 2.0, antennes individuelles et de satellite écartées, doublons, fins de ligne, octets
  * hors ASCII, nombres, fichiers tronqués ou qui ne sont pas des ANTEX, bornes. */

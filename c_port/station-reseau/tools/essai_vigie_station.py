@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Copyright (C) 2024-2026 Jean-Charles Lavaux
+# Copyright (C) 2024-2026 RTK Community
 """Interface Vigie de la Station C, de bout en bout, sur 127.0.0.1 seulement (aucun vrai récepteur,
 aucun hub, aucun caster) : la vraie Station C, deux faux récepteurs (station-paquet/banc/
 faux_recepteur.c, flux RTCM simulé) et une sortie « caster local » par récepteur.

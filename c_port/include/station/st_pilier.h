@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/pilier.rs (lot A, tranche 2, point 6) : contrôle de position de
  * l'antenne par la station elle-même. Une ligne de base RTK (gnss_engine::baseline, ambiguïtés
  * fixées) entre le récepteur de référence et celui de la chaîne, appariée à la même seconde, suit

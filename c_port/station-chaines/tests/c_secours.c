@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : pendant un secours, jamais les mesures de deux antennes sous un même
  * identifiant de station (écart voulu avec la Station Rust, voir st_route.h). La chaîne A lit le
  * récepteur du toit, B un second récepteur de la même antenne (il complète BeiDou), V une base

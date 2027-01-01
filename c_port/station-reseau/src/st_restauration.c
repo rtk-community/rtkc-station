@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Réglages gardés dans un fichier : voir include/station/st_restauration.h.
  *
  * Une seule préparation sert à l'aperçu et à l'application : le fichier devient un document station.toml

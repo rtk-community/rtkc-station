@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Assistant de mise en route, partie sans réseau (station-core/src/setup.rs) : `build_config`,
  * `add_receiver`, `write_files` / `write_files_named`, `write_private`. Lot A, tranche 2,
  * point 7 (station-cli). */

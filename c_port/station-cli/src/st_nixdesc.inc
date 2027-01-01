@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Généré depuis nix 0.26.4 (src/errno.rs, `desc`) : textes de nix::Errno::desc sous Linux. */
     case EPERM: return "Operation not permitted";
     case ENOENT: return "No such file or directory";

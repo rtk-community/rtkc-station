@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/diag/receiver.rs : suivi d'une chaîne d'un pas à l'autre (`Track`)
  * et ses neuf lignes de diagnostic (données, trames, messages, constellations, signal, antenne,
  * redémarrages, USB, heure), avec les constats des agents repris. */

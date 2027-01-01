@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* `manualupd::extract` : binaire de l'édition, l'envoi lui-même ou le membre de même nom d'une
  * archive `.tar.gz`, lu exactement comme le Rust : `flate2::read::GzDecoder` 1.1.11 (moteur
  * miniz_oxide 0.9.1 : décodage par tranches dans un anneau de 32 Kio, erreurs collantes, tampon

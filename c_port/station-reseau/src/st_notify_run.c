@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/notify.rs, envois (lot A, tranche 2) : file `Q`, `publish`,
  * `alert_event`, `run` (niveau, silence, canaux, journal, état), `send`, `send_mail`,
  * `send_reset_mail`, sur la boucle libevent. Voir st_notify.h ; ce qui part et quand : st_alertes.h. */

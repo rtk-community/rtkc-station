@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle des mises à jour : m_firmware.rs (Identification::parse,
  * UpgradeReport et journal, identify/upgrade sur la liaison simulée, load_suf), dans l'ordre de
  * main.rs : parse, rapport, procedure, charger. Les rapports sont écrits par les fonctions C de

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Trames reçues avant que l'heure soit sûre (propre au C, écart voulu avec le Rust) : le RTCM ne dit
  * que l'heure dans la semaine ; la date vient de l'horloge. Tant qu'elle n'est pas sûre, les trames
  * attendent dans « .attente-<démarrage>.rtcm » du dossier de la sortie, chacune avec son instant

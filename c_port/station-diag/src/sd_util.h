@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Outils internes du point 6 de la tranche 2 : dates de chrono, lecture de fichiers, texte
  * « lossy », lancement d'une commande de la liste fixe. */
 #ifndef SD_UTIL_H

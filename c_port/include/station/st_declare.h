@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de `correction_intent::Journal::declare` (station-core, lot A, tranche 2) : déclaration
  * d'un changement de référence au hub, durable avant toute requête. Une intention encore
  * incertaine n'autorise qu'une consultation du registre d'opérations du hub (GET), jamais un

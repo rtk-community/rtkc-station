@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/receiver_job.rs (contrat 18), sauf la boucle `run` de la liaison au
  * hub (st_rxjob_run.c) : ordre signé, tâche et résultat (serde), fichiers de la tâche, dossier des
  * résultats, exécution au démarrage (`run_pending`, bloquante, avant la boucle libevent) et mise

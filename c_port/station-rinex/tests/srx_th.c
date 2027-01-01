@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Aides du banc de la tranche 2 (voir srx_th.h). */
 #include "srx_th.h"
 #include "../../station/tests/st_rinex_repere.h"

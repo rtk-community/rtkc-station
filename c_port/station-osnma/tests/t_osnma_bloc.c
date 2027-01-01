@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Essais unitaires du blocage OSNMA (st_osnma_bloc.h) sur des trames RTCM MSM inventées.
  *
  * La preuve principale : pour chaque niveau MSM1 à MSM7, le message réécrit sans un ou plusieurs

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Trames FABRIQUÉES pour les essais d'OSNMA (jeu inventé : aucune donnée réelle, aucun flux de
  * récepteur). Le bloc OSNMA suit le format SUPPOSÉ de st_osnma.h ; les autres trames (UBX
  * NAV-PVT/MON-HW de forme valide, bloc SBF d'un autre numéro) servent à vérifier qu'un récepteur

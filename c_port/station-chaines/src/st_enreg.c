@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Un enregistrement dans son propre fil (voir st_enreg.h). */
 #define _POSIX_C_SOURCE 200809L
 #include "st_enreg.h"

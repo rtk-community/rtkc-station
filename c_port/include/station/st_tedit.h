@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Document TOML sans perte à la manière de toml_edit 0.25.19 (`DocumentMut`) : lecture
  * (toml_parser 1.1.5, lexèmes et événements), décor (blancs et commentaires avant et après chaque
  * clé, valeur, en-tête), représentation d'origine des clés et des valeurs, position des tables,

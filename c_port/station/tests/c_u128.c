@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Contrôles propres au C : entiers de 128 bits portables (st_u128.h), qui remplacent
  * `unsigned __int128` pour que la Station se construise sur armv7 (Raspberry Pi 32 bits).
  * 1. Bornes des entiers du lecteur TOML (i64 min et max, u64, i128, u128, dépassements, arrondi

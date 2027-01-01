@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Générateur des entrées de l'oracle du socle (suite, voir g_station.c) : m_sky.rs, m_flux.rs,
  * m_sigqual.rs. Les flux RTCM viennent du monde simulé du moteur C (SimWorld, éphémérides,
  * MSM7), dont la parité est celle du moteur (lot 3 bis) ; les états des chaînes sont écrits par

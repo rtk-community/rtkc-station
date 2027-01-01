@@ -31,7 +31,7 @@ fn mapping(f: impl Fn(char) -> Vec<char>) -> Vec<(u32, Vec<u32>)> {
 
 pub fn print() {
     println!("/* SPDX-License-Identifier: AGPL-3.0-or-later");
-    println!(" * Copyright (C) 2024-2026 Jean-Charles Lavaux */");
+    println!(" * Copyright (C) 2024-2026 RTK Community */");
     println!("/* Tables Unicode de la bibliothèque standard de Rust (rustc de l'oracle), générées par");
     println!(" * `station-oracle --tables-unicode` : ne pas modifier à la main. */");
     println!("#ifndef ST_UNICODE_TABLES_H");

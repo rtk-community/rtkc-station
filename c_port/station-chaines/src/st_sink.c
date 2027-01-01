@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* `Sink` d'input.rs : tramage RTCM et conversion des données brutes (lot A, tranche 2). Voir
  * st_route.h. */
 #include "station/st_route.h"

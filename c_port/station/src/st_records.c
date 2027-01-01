@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Port de station-core/src/records.rs (voir st_records.h). La décompression gzip suit
  * flate2 1.1.11 (`MultiGzDecoder`) : en-tête lu ici comme `GzHeaderParser` (drapeaux réservés
  * refusés, champs nom et commentaire bornés à 65535 octets, CRC d'en-tête), corps en deflate brut

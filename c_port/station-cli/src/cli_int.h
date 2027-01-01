@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later
- * Copyright (C) 2024-2026 Jean-Charles Lavaux */
+ * Copyright (C) 2024-2026 RTK Community */
 /* Parties internes de l'exécutable (station-cli) : commandes en réseau et outils de chemins. */
 #ifndef ST_CLI_INT_H
 #define ST_CLI_INT_H
